@@ -94,7 +94,7 @@ PSEUDO="cr.yandex/crpy/bai-pseudonymizer@sha256:$(hex 3)"
 MASK="cr.yandex/crpy/bai-mask@sha256:$(hex 4)"
 BASE="cr.yandex/crpx/pragmatika-app-base@sha256:$(hex 5)"
 write_lock() {
-  printf '%s\n' "BAI_VERSION=1.1.12-pragmatika.1" "BAI_IMAGE_APP=$APP" \
+  printf '%s\n' "BAI_VERSION=1.1.12-pragmatika.2" "BAI_IMAGE_APP=$APP" \
     "BAI_IMAGE_APP_BASE=$BASE" "BAI_IMAGE_DOCUMENTS=$DOCS" "BAI_IMAGE_PSEUDONYMIZER=$PSEUDO" \
     "BAI_IMAGE_MASK=$MASK" >"$1"
 }

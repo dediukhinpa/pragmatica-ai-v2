@@ -33,7 +33,7 @@ EXIT_STUCK=4
 SERVER_WAIT_S=10
 VOLUME_ROWS=3
 VER_FROM="1.1.11-pragmatika.1"
-VER_TO="1.1.12-pragmatika.1"
+VER_TO="1.1.12-pragmatika.2"
 # Digest app и documents боя - закреплены в патче (состояние после G9q4).
 H_OLD_APP="7fc173b46a41dbbd572aaf10d05f28ae828a5eaab0d2924428c342d39bcdbea8"
 H_OLD_DOCS="69319c5553caf23ddc42a75d503c68117b9d545b235d25f26ed0adba521ed064"
@@ -609,8 +609,8 @@ for args in "--bogus" "--steps nosuch"; do
 done
 assert "стенд: префикс проекта и метка этапа" \
   "grep -qx 'PROJECT=\"pragmatika-p9w\"' '$SYNTH_SH' \
-   && grep -qx 'STAGE_LABEL=\"bai.stage=pd\"' '$SYNTH_SH' \
-   && grep -qx '  bai.stage: pd' '$STANDIN_YML'"
+   && grep -qx 'STAGE_LABEL=\"bai.stage=pe\"' '$SYNTH_SH' \
+   && grep -qx '  bai.stage: pe' '$STANDIN_YML'"
 assert "стенд: порты на хост не публикуются" "! grep -qE '^[[:space:]]*ports:' '$STANDIN_YML'"
 assert "стенд: метка этапа у каждого сервиса, сети и тома надстройки" \
   "awk '/^[a-z]/ { section = \$1 }
@@ -643,7 +643,7 @@ pkg_refuse delkey "lock теряет ключ" "BAI_IMAGE_ALLOY" "pkg_lock_edit 
 pkg_refuse addkey "lock добавляет ключ" "BAI_IMAGE_NEWSVC" \
   "echo 'BAI_IMAGE_NEWSVC=r/n@sha256:$H_BASE' >>\"\$PKG/images.lock\"; pkg_lock_edit ''"
 pkg_refuse wrongver "версия пакета не $VER_TO" "$VER_TO" \
-  "pkg_lock_edit 's|^BAI_VERSION=.*|BAI_VERSION=1.1.12-pragmatika.2|'"
+  "pkg_lock_edit 's|^BAI_VERSION=.*|BAI_VERSION=1.1.12-pragmatika.1|'"
 for pair in "BAI_IMAGE_APP|$OLD_APP" "BAI_IMAGE_DOCUMENTS|$OLD_DOCS" \
   "BAI_IMAGE_PSEUDONYMIZER|$OLD_PSEUDO" "BAI_IMAGE_MASK|$OLD_MASK"; do
   key="${pair%%|*}"

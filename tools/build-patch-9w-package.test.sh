@@ -21,7 +21,7 @@ EXIT_FAILED=1
 EXIT_USAGE=2
 EXIT_REFUSED=3
 VER_FROM="1.1.11-pragmatika.1"
-VER_TO="1.1.12-pragmatika.1"
+VER_TO="1.1.12-pragmatika.2"
 
 ok() { PASS=$((PASS + 1)); echo "PASS $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
@@ -240,6 +240,8 @@ for key in BAI_IMAGE_APP BAI_IMAGE_APP_BASE BAI_IMAGE_DOCUMENTS BAI_IMAGE_PSEUDO
   lock_case images.lock "s|^$key=.*|$key=r/x:latest|" "$key по тегу" "нет $key"
 done
 lock_case images.lock "s|^BAI_VERSION=.*|BAI_VERSION=$VER_FROM|" "версия lock прежняя" \
+  "BAI_VERSION=$VER_TO"
+lock_case images.lock "s|^BAI_VERSION=.*|BAI_VERSION=1.1.12-pragmatika.1|" "lock первой редакции" \
   "BAI_VERSION=$VER_TO"
 lock_case prev.lock "s|^BAI_VERSION=.*|BAI_VERSION=1.1.10-pragmatika.2|" "prev не G9q4" \
   "после патча G9q4"

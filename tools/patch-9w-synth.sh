@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Проверка патч-пакета G9w на синтетическом «бое» (локальный стенд). Настоящие образы postgres,
 # pseudonymizer, mask, documents и app: прежние из lock боя после G9q4 (этап 9v), новые из lock
-# этапа pd. Настоящие compose-файлы проекта из HEAD, копия PLATFORM-VERSION 1.1.11 из коммита
+# этапа pe. Настоящие compose-файлы проекта из HEAD, копия PLATFORM-VERSION 1.1.11 из коммита
 # P9W_PLATFORM_REV, синтетический .env. Вместо шлюза моделей - заглушка model-stub, каналов нет,
 # выхода наружу у app нет, порты на хост не публикуются. Настоящий бой не затрагивается:
-# compose-проект pragmatika-p9w, контейнеры, сети и тома с меткой bai.stage=pd, пути стенда под
+# compose-проект pragmatika-p9w, контейнеры, сети и тома с меткой bai.stage=pe, пути стенда под
 # $SYNTH. Все значения в проверках выдуманы.
 #
 # Тяжёлый прогон: скрипт сам перезапускается под `flock` на heavy.lock (P9W_NO_LOCK=1 - без
@@ -43,7 +43,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 REPORTS="${HOME}/reports"
-STAGE="${STAGE_DIR:-$REPORTS/pii-130/stage-pd}"
+STAGE="${STAGE_DIR:-$REPORTS/pii-130/stage-pe}"
 OUT="${OUT:-$STAGE/synth}"
 SYNTH="${SYNTH:-$STAGE/tmp/synth-9w}"
 LOCK="${LOCK:-$STAGE/images.lock}"
@@ -56,7 +56,7 @@ HEAVY_LOCK="${HEAVY_LOCK:-$REPORTS/business-ai-modular/heavy.lock}"
 RES_STATE="${RES_STATE:-$REPORTS/pii-130/res.state}"
 
 PROJECT="pragmatika-p9w"
-STAGE_LABEL="bai.stage=pd"
+STAGE_LABEL="bai.stage=pe"
 LIVE="$SYNTH/opt/pragmatika-v2"
 DEPLOY="$LIVE/deploy"
 PKG="$SYNTH/pkg"
@@ -524,7 +524,7 @@ step_prepare() {
     || { result "prepare: сборка пакета" FAIL "см. build.log"; return 1; }
   (cd "$PKG" && sha256sum -c --quiet MANIFEST.sha256) \
     || { result "prepare: манифест пакета" FAIL "не сходится"; return 1; }
-  result "prepare: пакет собран" ok "манифест сходится, lock и подписи этапа pd"
+  result "prepare: пакет собран" ok "манифест сходится, lock и подписи этапа pe"
 
   # Прежний стек. Настройки postgres облегчены (общий хост); сам patch.sh postgres не трогает.
   printf '%s' "$POSTGRES_LIGHT" >"$SYNTH/postgres-light.yml"

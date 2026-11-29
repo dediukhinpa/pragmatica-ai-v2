@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Сборка патч-пакета G9w (платформа 1.1.11 -> 1.1.12, labops-pii 1.3.0; меняются ЧЕТЫРЕ образа:
-# pseudonymizer, mask, documents, app, оба образа проекта 1.1.12-pragmatika.1; из файлов дерева
+# pseudonymizer, mask, documents, app; образы проекта: app 1.1.12-pragmatika.2, documents
+# 1.1.12-pragmatika.1 (его входы с первой редакции не менялись); из файлов дерева
 # заменяются только images.lock и deploy/platform/PLATFORM-VERSION): каталог, который переносят на
 # боевой хост и запускают там `bash patch.sh` (см. OWNER-RUNBOOK.md). Ставится строго после
 # патча G9q4. Красная зона: запускает владелец.
@@ -9,7 +10,7 @@
 #   bash tools/build-patch-9w-package.sh --out КАТАЛОГ --lock ФАЙЛ [--signatures ФАЙЛ]
 #        [--prev-lock ФАЙЛ] [--platform-lock ФАЙЛ] [--cosign-pub ФАЙЛ] [--runbook ФАЙЛ]
 #        [--gateway-package АРХИВ] [--tgz ФАЙЛ] [--help]
-#   --lock             images.lock этапа pd (новый, образы по digest)
+#   --lock             images.lock этапа pe (новый, образы по digest)
 #   --prev-lock        lock боя после патча G9q4 (images.lock этапа 9v)
 #   --platform-lock    lock выпуска платформы 1.1.12
 #   --runbook          OWNER-RUNBOOK.md, кладётся в корень пакета как есть
@@ -35,7 +36,7 @@
 # кладётся: проверяется перед записью манифеста (в том числе внутри архива шлюза). Миграций (db)
 # в патче нет.
 #
-# Проверки сборки: lock содержит BAI_VERSION=1.1.12-pragmatika.1 и образы app, documents,
+# Проверки сборки: lock содержит BAI_VERSION=1.1.12-pragmatika.2 и образы app, documents,
 # pseudonymizer, mask, основу app по digest; с --prev-lock (BAI_VERSION 1.1.11-pragmatika.1, app и
 # documents на digest, закреплённых в patch.sh) lock отличается от него ТОЛЬКО ключами
 # BAI_VERSION, BAI_IMAGE_APP, BAI_IMAGE_APP_BASE, BAI_IMAGE_DOCUMENTS, BAI_IMAGE_DOCUMENTS_BASE,
@@ -76,7 +77,7 @@ PROJECT_IMAGE_KEYS="BAI_IMAGE_APP BAI_IMAGE_DOCUMENTS BAI_IMAGE_APP_BASE BAI_IMA
 PLATFORM_VERSION_FILE="platform/PLATFORM-VERSION"
 PLATFORM_BASE_FILE="platform/compose.base.yml"
 PLATFORM_VERSION="1.1.12"
-TARGET_LOCK_VERSION="1.1.12-pragmatika.1"
+TARGET_LOCK_VERSION="1.1.12-pragmatika.2"
 PREV_LOCK_VERSION="1.1.11-pragmatika.1"
 FORBIDDEN_RE='(^|/)(\.env|\.env\..*|secrets\.env|.*\.key|.*\.pem|.*\.bak.*)$'
 ALLOWED_RE='(^|/)\.env\.example$'

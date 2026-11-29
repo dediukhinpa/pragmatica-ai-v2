@@ -2,10 +2,10 @@
 # используется. Настоящие образы postgres, pseudonymizer, mask, documents и app из lock; вместо
 # шлюза моделей - заглушка model-stub (на образе app). Каналов нет, у app нет выхода наружу
 # (сеть egress снята), порты на хост не публикуются. Данные postgres - в именованном томе стенда
-# (на бою - каталог хоста). Все контейнеры, сети и тома помечены bai.stage=pd.
+# (на бою - каталог хоста). Все контейнеры, сети и тома помечены bai.stage=pe.
 # Переменные: STANDIN_DIR - каталог с model-stub.ts, STUB_IMAGE - образ с bun для заглушки.
 x-stand-labels: &stand_labels
-  bai.stage: pd
+  bai.stage: pe
 
 services:
   model-stub:

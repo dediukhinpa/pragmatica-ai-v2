@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Патч G9w: платформа 1.1.11 -> 1.1.12 (labops-pii 1.3.0) и образы проекта 1.1.12-pragmatika.1
+# Патч G9w: платформа 1.1.11 -> 1.1.12 (labops-pii 1.3.0), образы проекта app 1.1.12-pragmatika.2 и
+# documents 1.1.12-pragmatika.1, версия lock 1.1.12-pragmatika.2
 # (КРАСНАЯ ЗОНА: запускает только владелец на боевом хосте). Меняются ЧЕТЫРЕ образа: pseudonymizer,
 # mask, documents и app. Из файлов дерева заменяются ТОЛЬКО images.lock и
 # platform/PLATFORM-VERSION. compose.yml, compat.env, compose.project.yml и
@@ -101,7 +102,7 @@ PLATFORM_BASE_NAME="compose.base.yml"
 PLATFORM_FROM="1.1.11"
 PLATFORM_TO="1.1.12"
 LOCK_VERSION_FROM="1.1.11-pragmatika.1"
-LOCK_VERSION_TO="1.1.12-pragmatika.1"
+LOCK_VERSION_TO="1.1.12-pragmatika.2"
 # Боевое состояние после G9q4: образы app и documents (digest из images.lock этапа 9v).
 FROM_APP_DIGEST="sha256:7fc173b46a41dbbd572aaf10d05f28ae828a5eaab0d2924428c342d39bcdbea8"
 FROM_DOCS_DIGEST="sha256:69319c5553caf23ddc42a75d503c68117b9d545b235d25f26ed0adba521ed064"
