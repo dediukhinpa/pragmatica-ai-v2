@@ -716,7 +716,7 @@ check_not_applied() {
   live_platform="$(platform_version "$LIVE_DEPLOY/$PLATFORM_VERSION_FILE")"
   if cmp -s "$LIVE_DEPLOY/images.lock" "$LOCK_SRC" || [[ "$live_ver" == "$LOCK_VERSION_TO" ]] \
     || [[ "$live_platform" == "$PLATFORM_TO" ]]; then
-    refuse "патч pii-1.3.1 уже применён (lock боя ${live_ver:-?}, платформа боя ${live_platform:-?}," \
+    refuse "патч pii-1.3.1 уже применён (lock ${live_ver:-?}, платформа ${live_platform:-?}," \
       "версия пакета $LOCK_VERSION_TO): повторный запуск ничего не меняет"
   fi
   check "патч pii-1.3.1 ещё не применён" ok "lock боя ${live_ver:-?} отличается от пакета"
