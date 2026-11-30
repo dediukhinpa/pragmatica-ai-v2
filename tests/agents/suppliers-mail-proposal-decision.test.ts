@@ -92,7 +92,23 @@ describe('«да»', () => {
     box.getMessage = async (id) => (id === 'm2' ? null : original(id));
     const out = await decide({ decision: 'create' });
     expect(out.items?.map((item) => item.result)).toEqual(['created', 'skipped', 'created']);
+    expect(out.items?.[1]?.reason).toBe('letter_gone');
     expect(await cards()).toHaveLength(2);
+  });
+
+  test('в полном тексте письма названия нет: берётся показанное и подтверждённое', async () => {
+    await proposeThree();
+    const box = await world.deps.mailboxes.forEmployee(EMPLOYEE_A);
+    const original = box.getMessage.bind(box);
+    box.getMessage = async (id) => {
+      const message = await original(id);
+      return message === null || id !== 'm2'
+        ? message
+        : { ...message, subject: 'Каталог', body: 'Добрый день! Каталог во вложении.' };
+    };
+    const out = await decide({ decision: 'create' });
+    expect(out.items?.map((item) => item.result)).toEqual(['created', 'created', 'created']);
+    expect(await namesOf()).toContain(supplierOf(2).name);
   });
 
   test('поставщик успел появиться в базе: пункт exists, дубля нет', async () => {

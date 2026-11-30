@@ -203,7 +203,9 @@ export const askManagerToChoose = defineTool<AskInput, { asked: boolean }, Order
       await deps.chat.reply(context.threadId, { text: parts.closing }, closingKey(input));
       context.noteShown?.(parts.closing);
       // Отмечаем после отправки: сбой отправки не «съедает» фразу, повтор шага её покажет.
-      if (photoHint !== undefined) await markPhotoHintShown(deps.state, input.requestId);
+      if (photoHint !== undefined) {
+        await markPhotoHintShown(deps.state, context.threadId, input.requestId);
+      }
     }
     // Файл Excel - дополнение к шорт-листу: его сбой ход не роняет (ловится и пишется в журнал).
     await sendShortlistXlsx(deps, context.threadId, proposal, askKey(input));

@@ -28,6 +28,7 @@ const DOCX_ROUTES = [
   '/docx/pages',
   '/docx/party-block',
   '/docx/replace-signatory',
+  '/docx/xlsx-price-column',
 ];
 
 function has(rows: readonly RouteRow[], service: string, method: string, path: string): boolean {
@@ -46,7 +47,7 @@ describe('tools/route-manifest.ts: реальное дерево', () => {
     expect(result.problems).toEqual([]);
   });
 
-  test('находит все пять /docx/* как POST documents (в том числе /docx/pages)', () => {
+  test('находит все шесть /docx/* как POST documents (в том числе /docx/pages)', () => {
     for (const path of DOCX_ROUTES) {
       expect(has(result.rows, 'documents', 'POST', path)).toBe(true);
       expect(kindOf(result.rows, 'documents', 'POST', path)).toBe('route');

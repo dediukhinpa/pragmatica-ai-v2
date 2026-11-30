@@ -2,9 +2,12 @@ bitrix24	POST	/{method}	external
 documents	POST	/authorship	route
 documents	POST	/docx/amend	route
 documents	POST	/docx/classify	route
+documents	POST	/docx/minpromtorg-fetch	route
+documents	POST	/docx/minpromtorg-index	route
 documents	POST	/docx/pages	route
 documents	POST	/docx/party-block	route
 documents	POST	/docx/replace-signatory	route
+documents	POST	/docx/xlsx-price-column	route
 documents	POST	/edit-prices	route
 documents	POST	/export-table	route
 documents	POST	/images/detect-text	route

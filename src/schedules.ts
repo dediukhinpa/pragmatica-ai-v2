@@ -10,6 +10,8 @@ import {
 } from '@business-ai/core/compose';
 import type { ProjectSchedule } from '@business-ai/core';
 import { DAY_MS, HOUR_MS } from './kit/domain/time';
+import { DEFAULT_BUSINESS_TIMEZONE } from './kit/domain/monitoring';
+import { saveRegistryIndex } from './minpromtorg-registry';
 import { ORDER_CALC_AGENT_ID, type OrderCalcDeps } from './agents/order-calc';
 import { runOrdersDigest } from './agents/order-calc/orders-digest';
 import { PRICES_AGENT_ID, type PricesDeps } from './agents/prices';
@@ -35,6 +37,10 @@ export const CHAT_ATTACHMENTS_PURGE_JOB = 'chat-attachments.purge';
 export const CHAT_ATTACHMENTS_PURGE_FIRST_DELAY_MS = 15 * 60_000;
 /** Обзор почты сотрудников: предложения завести карточки поставщиков. */
 export const SUPPLIER_MAIL_PROPOSALS_JOB = 'suppliers.mail-proposals';
+/** Суточный забор реестра Минпромторга (основной путь обновления индекса по ИНН). */
+export const MINPROMTORG_REFRESH_JOB = 'suppliers.minpromtorg-refresh';
+/** Часы забора реестра по поясу бизнеса: раз в сутки ночью, вне рабочего времени. */
+export const MINPROMTORG_REFRESH_AT = ['04:00'] as const;
 /** Как часто тикает обзор почты: проход раз в несколько суток, тик только проверяет слот. */
 export const SUPPLIER_MAIL_PROPOSALS_TICK_INTERVAL_MS = HOUR_MS;
 
@@ -222,6 +228,38 @@ function mailProposalsHandler(options: DefaultJobsOptions): JobHandler {
 }
 
 /**
+ * Суточный забор реестра Минпромторга: забор с источника (куковый обход бот-защиты в сервисе
+ * документов), разбор в индекс по ИНН и запись в состояние. Осечка ожидаема (путь хрупкий),
+ * поэтому не роняет задачу: повтор - завтра по расписанию. В журнал идут только счётчики.
+ */
+function minpromtorgRefreshHandler(options: DefaultJobsOptions): JobHandler {
+  return async (_task, now) => {
+    const runtime = pragmatikaRuntime();
+    const minpromtorg = runtime?.minpromtorg;
+    if (runtime === undefined || minpromtorg === undefined) return;
+    try {
+      const parsed = await minpromtorg.client.fetchIndex({
+        url: minpromtorg.url,
+        userAgent: minpromtorg.userAgent,
+      });
+      await saveRegistryIndex(runtime.state, {
+        ...parsed,
+        loadedAt: now.toISOString(),
+        source: 'gisp',
+      });
+      options.log?.('minpromtorg_refresh', {
+        innCount: parsed.innCount,
+        rowCount: parsed.rowCount,
+      });
+    } catch (error) {
+      options.log?.('minpromtorg_refresh_failed', {
+        reason: error instanceof Error ? error.name : 'error',
+      });
+    }
+  };
+}
+
+/**
  * Плановые задачи Прагматики. Обработчики регистрируются всегда (задача в очереди переживает
  * выключение флага), повторяющаяся постановка - только при включённом флаге (`enabled`).
  */
@@ -249,6 +287,12 @@ export const PROJECT_SCHEDULES: readonly ProjectSchedule[] = [
     handler: chatAttachmentsPurgeHandler,
     repeat: { everyMs: DAY_MS, firstRunDelayMs: CHAT_ATTACHMENTS_PURGE_FIRST_DELAY_MS },
     enabled: (config) => projectOf(config).CHAT_ATTACHMENTS_STORE_ENABLED === 'true',
+  },
+  {
+    name: MINPROMTORG_REFRESH_JOB,
+    handler: minpromtorgRefreshHandler,
+    repeat: { dailyAt: MINPROMTORG_REFRESH_AT, timeZone: DEFAULT_BUSINESS_TIMEZONE },
+    enabled: (config) => projectOf(config).MINPROMTORG_REFRESH_ENABLED === 'true',
   },
   { name: SUPPLIER_CRM_SYNC_JOB, handler: () => async () => undefined },
 ];

@@ -18,6 +18,8 @@ type PragmatikaApp = ReturnType<typeof buildPragmatika>['app'];
 const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
   'documents': [
     'askToConfirmWebFields',
+    'checkContractorsInRegistry',
+    'checkSuppliersInRegistry',
     'checkTemplateFields',
     'createFile',
     'fillTemplate',
@@ -41,6 +43,7 @@ const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
   'order-calc': [
     'askManagerToChoose',
     'buildShortlist',
+    'checkContractorsInRegistry',
     'closeOrder',
     'compareQuotes',
     'confirmQuoteReplacement',
@@ -61,6 +64,8 @@ const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
   ],
   'prices': [
     'answerPriceFileSupplier',
+    'checkContractorsInRegistry',
+    'checkSuppliersInRegistry',
     'commitPriceImport',
     'createFile',
     'editPricesInSourceFile',
@@ -68,6 +73,7 @@ const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
     'listPriceFiles',
     'listStalePriceFiles',
     'listStalePriceSuppliers',
+    'loadMinpromtorgRegistry',
     'lookupSupplierInBase',
     'normalizePriceTable',
     'previewPriceChanges',
@@ -137,6 +143,16 @@ describe('сборка агентов Прагматики', () => {
     expect(app.registry.get('site-export').model).toBe('site-export-alias');
   });
 
+  test('подсказки про «да1,2» и PDF-пересчёт привязаны к своим агентам', () => {
+    const { app } = buildPragmatika();
+    const orderCalc = app.registry.get('order-calc').prompt;
+    const prices = app.registry.get('prices').prompt;
+    expect(orderCalc).toContain('да1,2');
+    expect(orderCalc).not.toContain('от100 шт');
+    expect(prices).toContain('от100 шт');
+    expect(prices).not.toContain('да1,2');
+  });
+
   test('все флаги выключены: наборы инструментов равны эталону прежней сборки', () => {
     // Режимы этапа 8z включены по умолчанию; выключатель возвращает прежний набор.
     const { app } = buildPragmatika({
@@ -204,7 +220,11 @@ describe('сборка агентов Прагматики', () => {
     const on = buildPragmatika({ SUPPLIER_CARDS_ENABLED: 'true' }).app;
     const had = toolsOf(cards, 'order-calc');
     const added = toolsOf(on, 'order-calc').filter((n) => !had.includes(n));
-    expect(added).toEqual(['findSuppliersForBase', 'prepareDiscoveredSupplierCards']);
+    expect(added).toEqual([
+      'findSuppliersForBase',
+      'prepareContactsFromSite',
+      'prepareDiscoveredSupplierCards',
+    ]);
     for (const id of ['prices', 'documents', 'site-export']) {
       expect(toolsOf(on, id)).toEqual(toolsOf(cards, id));
     }

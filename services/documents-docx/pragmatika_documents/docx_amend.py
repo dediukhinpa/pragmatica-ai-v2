@@ -236,6 +236,13 @@ LABEL_VALUE_NUMERIC = re.compile(
 LABEL_VALUE_REST = re.compile(
     rf"^\s*(?P<label>{REST_ALTERNATION})\s*[:№]?\s*(?P<value>.+)$", re.IGNORECASE
 )
+# Коды юрлица, которые дописываются в уже заполненный блок нашей стороны. Адрес, счета и
+# контакты туда не дописываются: они бывают разными, и выбрать за сотрудника нельзя.
+ENTITY_CODE = re.compile(
+    r"(?<!\w)(?P<label>ОГРН|ОКПО|ОКТМО|ОКАТО|ОКОГУ|ОКФС|ОКОПФ|ОКВЭД2?|ОКПД2?)(?!\w)"
+    r"\s*[:№\-–—]?\s*(?P<value>\d[\d.]*(?:\s*[,;]\s*\d[\d.]*)*)",
+    re.IGNORECASE,
+)
 # Банк в строках реквизитов печатается без метки: «в АО «Банк»».
 BANK_LINE = re.compile(r"^\s*в\s+(?P<value>.+)$")
 EMAIL_LINE = re.compile(r"^\s*(?P<value>[^\s@]+@[^\s@]+\.[^\s@]+)\s*$")
@@ -818,12 +825,85 @@ def _insert_before_content(block: _Block, created: Any) -> None:
         block.heading.addnext(created)
 
 
+def _entity_codes(text: str) -> dict[str, str]:
+    """Коды юрлица из текста: метка заглавными -> значение (первое вхождение)."""
+    codes: dict[str, str] = {}
+    for match in ENTITY_CODE.finditer(text):
+        codes.setdefault(match.group("label").upper(), match.group("value").rstrip("."))
+    return codes
+
+
+def _own_filled_cell(body: Any, inn: str) -> Any | None:
+    """Единственная ячейка, где из всех ИНН стоит только наш; иначе None."""
+    found: list[Any] = []
+    for cell in body.iter(W_TC):
+        text = "\n".join(_text(p) for p in cell if p.tag == W_P)
+        inns = {
+            match.group("value")
+            for match in LABEL_VALUE_NUMERIC.finditer(text)
+            if _label_key(match) == "inn"
+        }
+        if inns == {inn}:
+            found.append(cell)
+    return found[0] if len(found) == 1 else None
+
+
+def _append_missing_codes(body: Any, own: OwnRequisites, report: AmendReport) -> set[str] | None:
+    """Дописывает недостающие коды в заполненный блок нашей стороны.
+
+    Блок ищется по нашему ИНН: в таблице сторон над реквизитами часто стоит название компании,
+    а не роль. Имеющийся текст не меняется; код с другим значением не дописывается, о нём нота.
+
+    Returns:
+        Вставленные строки; None - блока с нашим ИНН нет или дописывать нечего.
+    """
+    inn = _our_fields(own.lines).get("inn")
+    cell = None if inn is None else _own_filled_cell(body, inn)
+    if cell is None:
+        return None
+    paragraphs = [p for p in cell if p.tag == W_P]
+    present = _entity_codes("\n".join(_text(p) for p in paragraphs))
+    inserted: set[str] = set()
+    anchor: Any = None
+    for paragraph in paragraphs:
+        kind = _line_kind(_text(paragraph))
+        if kind == "signature":
+            break
+        if kind != "blank":
+            anchor = paragraph
+    if anchor is None:
+        return None
+    model = anchor
+    for label, value in _entity_codes("\n".join(own.lines)).items():
+        if label in present:
+            if present[label] != value:
+                report.notes.append(
+                    f"{label} в договоре отличается от присланного: в файле оставлен прежний."
+                )
+            continue
+        line = f"{label} {value}"
+        created = _new_paragraph_like(model, line, plain=False)
+        anchor.addnext(created)
+        anchor = created
+        inserted.add(line)
+        report.lines_added += 1
+    if not inserted:
+        return None
+    report.customer_block_filled = True
+    report.party_block_filled = True
+    return inserted
+
+
 def _fill_customer_block(body: Any, own: OwnRequisites, report: AmendReport) -> set[str]:
     """Вписывает наши реквизиты в блок заказчика; возвращает вставленные строки."""
     blocks = _candidate_blocks(body, CUSTOMER_ROLES)
+    free = [block for block in blocks if _fillable(block)]
+    if not free:
+        appended = _append_missing_codes(body, own, report)
+        if appended is not None:
+            return appended
     if not blocks:
         raise AmendError(ERR_BLOCK_NOT_FOUND, "блок «Заказчик» не найден")
-    free = [block for block in blocks if _fillable(block)]
     if not free:
         raise AmendError(ERR_BLOCK_FILLED, "в блоке «Заказчик» уже есть данные")
     block = max(free, key=lambda item: (_slot_score(item), -item.position))

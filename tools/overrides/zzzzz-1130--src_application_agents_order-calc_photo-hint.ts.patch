@@ -1,0 +1,29 @@
+--- src/application/agents/order-calc/photo-hint.ts
++++ src/application/agents/order-calc/photo-hint.ts
+@@ -11,7 +11,8 @@
+  */
+ 
+ /** Что увидено при чтении фото, ключ - тред: заявка при чтении ещё не сохранена. */
+-export const PHOTO_SEEN_NAMESPACE = 'order-calc:photo-seen';
++// v2: счётчики прежней версии не сбрасывались, и фраза о старом фото шла под новыми заявками.
++export const PHOTO_SEEN_NAMESPACE = 'order-calc:photo-seen.v2';
+ /** Признак «фраза уже показана», ключ - заявка: повторный показ шорт-листа её не повторяет. */
+ export const PHOTO_HINT_SHOWN_NAMESPACE = 'order-calc:photo-hint-shown';
+ 
+@@ -95,10 +96,15 @@
+   }
+ }
+ 
+-/** Отметить, что фраза по заявке показана (один раз на заявку). */
++/**
++ * Отметить, что фраза по заявке показана (один раз на заявку), и забыть счётчики треда: фото
++ * относились к этой заявке, под следующей заявкой того же чата фраза была бы ложной.
++ */
+ export async function markPhotoHintShown(
+   store: WorkflowStateStore,
++  threadId: string,
+   requestId: string,
+ ): Promise<void> {
++  await writeState(store, PHOTO_SEEN_NAMESPACE, threadId, { sources: {} });
+   await writeState(store, PHOTO_HINT_SHOWN_NAMESPACE, requestId, { shown: true });
+ }

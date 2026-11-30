@@ -60,6 +60,10 @@ const ID_LIST_SEPARATOR = ',';
 const OWN_COMPANY_SEPARATOR = ';';
 /** Последний допустимый час суток для часа обзора почты. */
 const MAX_HOUR_OF_DAY = 23;
+/** entityTypeId компаний Bitrix24 по умолчанию (стандартный тип «компания»). */
+const DEFAULT_CONTRACTOR_ENTITY_TYPE_ID = 4;
+/** categoryId категории «контрагенты» Bitrix24 по умолчанию (у заказчика). */
+const DEFAULT_CONTRACTOR_CATEGORY_ID = 8;
 /** Отдел в настройке: `department:<id>` либо числовой id отдела портала. */
 const STAFF_DEPARTMENT_PATTERN = /^(?:department:)?\d{1,15}$/;
 /** Числовой id сотрудника портала. */
@@ -209,6 +213,10 @@ export const pragmatikaConfigSchema = z.object({
    * проектный разбор заявки (`DealPurchaseRequestReader`), платформа карту не знает.
    */
   BITRIX24_DEAL_FIELD_MAP: emptyAsUnset(dealFieldMapEnvSchema.optional()),
+  /** entityTypeId компаний Bitrix24 для чтения контрагентов (обычно 4; сверить на портале). */
+  BITRIX24_CONTRACTOR_ENTITY_TYPE_ID: positiveInt(DEFAULT_CONTRACTOR_ENTITY_TYPE_ID),
+  /** categoryId категории «контрагенты» Bitrix24 (у заказчика 8; сверить на портале). */
+  BITRIX24_CONTRACTOR_CATEGORY_ID: positiveInt(DEFAULT_CONTRACTOR_CATEGORY_ID),
   /** Инструменты приёма заявки (из текста, ссылки на задачу или сделку). */
   ORDER_CALC_INTAKE_ENABLED: flag(),
   /** Проверка полноты запроса до поиска поставщиков. */
@@ -370,6 +378,12 @@ export const pragmatikaConfigSchema = z.object({
   PRICE_DISK_SYNC_ENABLED: flag(),
   /** Первичный импорт существующих прайсов с диска (только вместе с синхронизацией). */
   PRICE_DISK_INITIAL_IMPORT_ENABLED: flag(),
+  /** Суточный забор реестра Минпромторга (основной путь обновления; по умолчанию выключен). */
+  MINPROMTORG_REFRESH_ENABLED: flag(),
+  /** Переопределение прямого URL реестра (по умолчанию — зашитый в сервис документов). */
+  MINPROMTORG_REGISTRY_URL: emptyAsUnset(z.string().url().optional()),
+  /** Переопределение браузерного User-Agent для забора реестра. */
+  MINPROMTORG_USER_AGENT: emptyAsUnset(z.string().trim().min(1).optional()),
   /** Адрес ящика-источника для разового прохода по общему ящику (команда, не служба). */
   INFO_MAILBOX_ENRICH_ADDRESS: emptyAsUnset(z.string().trim().min(1).optional()),
   /** Обращений к модели за один запуск команды разового прохода. */

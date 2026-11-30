@@ -60,6 +60,9 @@ const STATUSES = [
   'unavailable',
 ] as const;
 const ITEM_RESULTS = ['created', 'exists', 'declined', 'skipped', 'open'] as const;
+/** Почему пункт пропущен: нужно сотруднику, чтобы понять, что делать дальше. */
+const SKIP_REASONS = ['letter_gone', 'no_name', 'invalid_card', 'several_cards'] as const;
+type SkipReason = (typeof SKIP_REASONS)[number];
 
 const inputSchema = z.object({
   decision: z.enum(DECISIONS),
@@ -76,7 +79,15 @@ const outputSchema = z.object({
   /** Текст для сотрудника в одну строку: перескажи его своими словами. */
   message: z.string(),
   /** Итог по каждому пункту предложения. */
-  items: z.array(z.object({ number: z.number(), result: z.enum(ITEM_RESULTS) })).optional(),
+  items: z
+    .array(
+      z.object({
+        number: z.number(),
+        result: z.enum(ITEM_RESULTS),
+        reason: z.enum(SKIP_REASONS).optional(),
+      }),
+    )
+    .optional(),
   repeatQuestion: z.boolean().optional(),
   question: z.string().optional(),
 });
@@ -179,6 +190,8 @@ const TEMPORARY_OMITTED: ReadonlySet<string> = new Set(['fetch_failed', 'allowli
 /** Итог по пункту: `unavailable` - письмо временно недоступно, `gone` - письма больше нет. */
 interface ItemOutcome {
   result: 'created' | 'exists' | 'skipped' | 'unavailable' | 'gone';
+  /** Причина пропуска (при `skipped` и `gone`). */
+  reason?: SkipReason;
   supplierId?: string;
   /** Реквизиты письма не применены к существующей карточке (этап 233): нужен человек. */
   requisitesWithheld?: boolean;
@@ -217,9 +230,11 @@ async function createFromItem(
     throw error;
   }
   const message = await mailbox.getMessage(item.messageId);
-  if (message === null) return { result: 'gone' };
+  if (message === null) return { result: 'gone', reason: 'letter_gone' };
   if (message.contentOmitted !== undefined) {
-    return { result: TEMPORARY_OMITTED.has(message.contentOmitted) ? 'unavailable' : 'gone' };
+    return TEMPORARY_OMITTED.has(message.contentOmitted)
+      ? { result: 'unavailable' }
+      : { result: 'gone', reason: 'letter_gone' };
   }
   const sender = message.from.toLowerCase();
   const text = [
@@ -243,7 +258,13 @@ async function createFromItem(
     },
     text,
   );
-  if (fields.name === undefined) return { result: 'skipped' };
+  // Предложение строится по предпросмотру письма, а здесь письмо целиком: его текст может
+  // отличаться, и название не находится. Оно уже прошло проверки при предложении, сотрудник его
+  // видел и подтвердил, поэтому берётся из пункта (кроме названия нашей компании).
+  if (fields.name === undefined && item.label !== '' && !filter.isOwnText(item.label)) {
+    fields.name = item.label;
+  }
+  if (fields.name === undefined) return { result: 'skipped', reason: 'no_name' };
   let outcome: EnrichmentOutcome;
   try {
     outcome = await enrichOrCreateSupplier(
@@ -281,7 +302,9 @@ async function createFromItem(
     );
   } catch (error) {
     // Репозиторий отклонил карточку целиком: повтор даст то же, пункт закрываем.
-    if (isDomainError(error) && error.code === 'invalid_input') return { result: 'skipped' };
+    if (isDomainError(error) && error.code === 'invalid_input') {
+      return { result: 'skipped', reason: 'invalid_card' };
+    }
     throw error;
   }
   const found = outcome.supplierId === null ? {} : { supplierId: outcome.supplierId };
@@ -314,8 +337,8 @@ async function createFromItem(
     case 'unchanged':
       return { result: 'exists', ...found, ...held };
     default:
-      // Несколько подходящих карточек или поставщик без названия: решает человек в базе.
-      return { result: 'skipped' };
+      // Несколько подходящих карточек: решает человек в базе.
+      return { result: 'skipped', reason: 'several_cards' };
   }
 }
 
@@ -333,11 +356,18 @@ function resultOf(status: ItemStatus): ItemResult {
 }
 
 /** Итог по пунктам для ответа модели. */
-function summary(proposal: Proposal): Array<{ number: number; result: ItemResult }> {
-  return proposal.items.map((item) => ({
-    number: item.number,
-    result: resultOf(item.status),
-  }));
+function summary(
+  proposal: Proposal,
+  reasons: ReadonlyMap<number, SkipReason> = new Map(),
+): NonNullable<Output['items']> {
+  return proposal.items.map((item) => {
+    const reason = reasons.get(item.number);
+    return {
+      number: item.number,
+      result: resultOf(item.status),
+      ...(reason === undefined ? {} : { reason }),
+    };
+  });
 }
 
 /** Статус пункта предложения -> статус отметки о поставщике (повторно не предлагается никогда). */
@@ -429,11 +459,17 @@ async function decide(
   let postponed = 0;
   let requisitesWithheld = false;
   let requisitesOffered = false;
+  const reasons = new Map<number, SkipReason>();
   for (const number of toCreate) {
     const item = proposal.items.find((candidate) => candidate.number === number);
     if (item === undefined) continue;
     const outcome = await createFromItem(deps, userId, item);
     if (outcome.requisitesWithheld === true) requisitesWithheld = true;
+    if (outcome.reason !== undefined) {
+      reasons.set(number, outcome.reason);
+      // Только код причины: названий и адресов в журнале нет.
+      deps.log?.('supplier_mail_proposal_item_skipped', { reason: outcome.reason });
+    }
     // Запрос подтверждения один на ответ (ждущим остаётся последний показ): по первой карточке.
     if (outcome.requisiteOffer !== undefined && !requisitesOffered) {
       requisitesOffered = await offerRequisites(
@@ -453,7 +489,11 @@ async function decide(
     proposal = { ...proposal, unavailable: proposal.unavailable + 1 };
     await saveProposal(deps, proposal);
     deps.log?.('supplier_mail_proposal_letters_unavailable', { items: postponed });
-    return { status: 'unavailable', message: LETTERS_UNAVAILABLE_TEXT, items: summary(proposal) };
+    return {
+      status: 'unavailable',
+      message: LETTERS_UNAVAILABLE_TEXT,
+      items: summary(proposal, reasons),
+    };
   }
   const counts = {
     created: proposal.items.filter((item) => item.status === 'created').length,
@@ -473,14 +513,19 @@ async function decide(
     status: 'done',
     message:
       'Готово: created - заведена новая карточка, exists - поставщик уже был в базе ' +
-      '(пустые поля дополнены), skipped - письмо недоступно или в нём нет названия, declined - ' +
-      'отклонён. Коротко скажи сотруднику итог по номерам; реквизиты не проверены.' +
+      '(пустые поля дополнены), skipped - карточка не заведена, declined - отклонён. Причина ' +
+      'skipped в reason: letter_gone - письма больше нет в ящике или оно слишком большое; ' +
+      'no_name - в письме нет названия компании; invalid_card - база не приняла данные письма; ' +
+      'several_cards - под письмо подходит несколько карточек базы, выбрать должен сотрудник. ' +
+      'Коротко скажи сотруднику итог по номерам, у каждого skipped назови причину и предложи ' +
+      'завести или поправить карточку по данным, которые он пришлёт в чат; реквизиты не ' +
+      'проверены.' +
       (requisitesWithheld
         ? requisitesOffered
           ? REQUISITES_OFFERED_TEXT
           : REQUISITES_WITHHELD_TEXT
         : ''),
-    items: summary(proposal),
+    items: summary(proposal, reasons),
   };
 }
 

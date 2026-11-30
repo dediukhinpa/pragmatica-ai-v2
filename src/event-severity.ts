@@ -24,6 +24,11 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Этап 9t: ход сотрудника закончился без текста даже после автоповтора платформы, вместо
   // пустого сообщения сотруднику ушло сообщение об ошибке. Ответа сотрудник не получил - serious.
   empty_reply_guarded: 'serious',
+  answer_limit_reached: 'serious',
+  // Суточный забор реестра Минпромторга: успех - счётчики (info); осечка хрупкого забора -
+  // warning (индекс не обновился, повтор завтра по расписанию, оповещение владельцу).
+  minpromtorg_refresh: 'info',
+  minpromtorg_refresh_failed: 'warning',
   // Этап 9q: карта чисел вне таблиц pptx - подсказка, сбой сервиса оставляет правку по таблицам.
   price_spots_unavailable: 'warning',
   shortlist_paging: 'info',
@@ -34,6 +39,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   shortlist_paging_web_failed: 'warning',
   supplier_discovery: 'info',
   supplier_discovery_prepare: 'info',
+  supplier_site_contacts: 'info',
   supplier_discovery_base_scan_capped: 'warning',
   // Этап 230: наши реквизиты как данные. Нет записи юрлица - договор не собран (fail closed);
   // печатный блок шаблона расходится с записью - тоже отказ; запись изменена сотрудником
@@ -151,6 +157,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_mail_proposals_abandoned: 'warning',
   supplier_mail_proposals_employee_failed: 'warning',
   supplier_mail_proposal_decision: 'info',
+  supplier_mail_proposal_item_skipped: 'warning',
   // Этап 233: реквизиты из письма не применены автоматически, ждут подтверждения человека.
   supplier_mail_requisites_withheld: 'warning',
   // Этап 233: правку с реквизитами письма показать не удалось, осталась пометка на карточке.

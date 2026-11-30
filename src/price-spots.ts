@@ -23,6 +23,8 @@ import {
 const PRICE_EPSILON = 1e-6;
 /** Сколько карт держим в памяти процесса (по файлу одна). */
 const SPOT_CACHE_MAX = 8;
+/** Окно контекста сервиса: контекст короче окна - это абзац целиком. */
+const CONTEXT_WINDOW = 200;
 /** Метка места числа в тексте слайда: та же, что у таблицы слайда. */
 export const SLIDE_PLACE_PREFIX = 'Слайд';
 /** Метка места числа в тексте страницы PDF: та же, что у таблицы страницы. */
@@ -37,6 +39,8 @@ export interface SpotQuery {
   table?: number | undefined;
   row?: number | undefined;
   rowText?: string | undefined;
+  /** Править и цены «от N», «до N», диапазоны (сотрудник просил менять все цены). */
+  includeFrom?: boolean | undefined;
 }
 
 /** Нормализация текста для сравнения: регистр и пробелы не важны. */
@@ -111,14 +115,42 @@ const RANGE_BEFORE = /\d\s*[-–—]\s*$/u;
 /** Дефис и цифра после числа («100-120»): число - край диапазона. */
 const RANGE_AFTER = /^\s*[-–—]\s*\d/u;
 
+/** Валюта сразу после числа или после второго края диапазона («15 до 20 рублей»). */
+const MONEY_AFTER =
+  /^\s*(?:(?:до|[-–—])\s*\d[\d\s.,]*)?(?:₽|\$|€|руб|р(?![\p{L}])|usd|eur|rub)/iu;
+/** Валюта в самом числе («190 руб», «$5»): сервис отдаёт её вместе с числом. */
+const MONEY_IN_TEXT = /₽|\$|€|руб|р\.|usd|eur|rub/iu;
+
+/**
+ * Где число стоит в контексте; -1 - неизвестно. В коротком абзаце pptx контекст равен абзацу, и
+ * место известно точно; иначе число должно встречаться в контексте один раз.
+ */
+function positionInContext(spot: Pick<PriceSpot, 'text' | 'context'> & { start?: number }): number {
+  const { start, text, context } = spot;
+  if (start !== undefined && context.length < CONTEXT_WINDOW && context.startsWith(text, start)) {
+    return start;
+  }
+  const first = context.indexOf(text);
+  return first >= 0 && context.indexOf(text, first + 1) < 0 ? first : -1;
+}
+
+/** Стоит ли рядом с числом валюта: тираж, размер и объём ценой не считаются. */
+export function isMoneySpot(spot: PriceSpot): boolean {
+  if (MONEY_IN_TEXT.test(spot.text)) return true;
+  const at = positionInContext(spot);
+  return at >= 0 && MONEY_AFTER.test(spot.context.slice(at + spot.text.length));
+}
+
 /**
  * Стоит ли число в контексте как «от N», «до N» или край диапазона. Таблица такие ячейки не
  * правит (текстовая цена), текстовый блок - тоже. Если число встречается в окне несколько раз,
  * положение неизвестно, и число не исключается: сервис всё равно сверит его с `expected`.
  */
-export function isQualifiedInContext(spot: Pick<PriceSpot, 'text' | 'context'>): boolean {
-  const first = spot.context.indexOf(spot.text);
-  if (first < 0 || spot.context.indexOf(spot.text, first + 1) >= 0) return false;
+export function isQualifiedInContext(
+  spot: Pick<PriceSpot, 'text' | 'context'> & { start?: number },
+): boolean {
+  const first = positionInContext(spot);
+  if (first < 0) return false;
   const before = spot.context.slice(0, first);
   const after = spot.context.slice(first + spot.text.length);
   return QUALIFIER_BEFORE.test(before) || RANGE_BEFORE.test(before) || RANGE_AFTER.test(after);
@@ -171,7 +203,8 @@ export function findSpotCandidates(spots: readonly PriceSpot[], query: SpotQuery
     const matches = isPdfSpot(spot)
       ? pdfMatches(spot, query, wanted)
       : isPptxSpot(spot) && pptxMatches(spot, query, wanted);
-    return matches && isPlainPrice(spot.text, query.oldPrice) && !isQualifiedInContext(spot);
+    if (!matches || !isPlainPrice(spot.text, query.oldPrice)) return false;
+    return !isQualifiedInContext(spot) || (query.includeFrom === true && isMoneySpot(spot));
   });
 }
 

@@ -23,6 +23,7 @@ import {
 import { DAY_MS } from './kit/domain/time';
 import { LEGACY_PROJECT_PROMPTS } from './legacy-tool-texts';
 import { buildDealRequestPorts } from './adapters/deal-request-ports';
+import { buildContractorPorts } from './adapters/contractor-ports';
 import { diskSyncJobHooks, pricesWaitThreadOf } from './lifecycle-disk-sync';
 import { senderAllowlistOf } from './mail-sender-lookup';
 import { PRAGMATIKA_PORTS_KEY, buildPragmatikaPorts } from './ports';
@@ -72,6 +73,7 @@ export const pragmatikaProject = defineProject({
   ports: (env) => ({
     [PRAGMATIKA_PORTS_KEY]: buildPragmatikaPorts(env),
     ...buildDealRequestPorts(env),
+    ...buildContractorPorts(env),
   }),
   migrationsDir: 'db/app',
   eval: pragmatikaEval,

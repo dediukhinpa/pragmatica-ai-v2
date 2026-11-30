@@ -1,0 +1,35 @@
+--- src/application/agents/suppliers/card-request.ts
++++ src/application/agents/suppliers/card-request.ts
+@@ -154,16 +154,30 @@
+ export const pendingRequestSchema = z.object({
+   token: z.string().min(1),
+   actions: z.array(z.enum(['save', 'create', 'update', 'edit', 'cancel'])),
++  /** Проход рантайма, в котором был показ: показы одного прохода ждут ответа вместе. */
++  segmentId: z.string().min(1).optional(),
++  /** Все показы этого прохода по порядку (последний - `token`); нет - показ был один. */
++  tokens: z.array(z.string().min(1)).optional(),
+ });
+ export type PendingSupplierRequest = z.infer<typeof pendingRequestSchema>;
+ 
+-/** Запомнить показ как ждущий ответа в треде (прежний ждущий вытесняется). */
++/**
++ * Запомнить показ как ждущий ответа в треде. Показ прошлого прохода вытесняется, показы этого
++ * же прохода копятся в `tokens`: иначе «да, всех» на четыре карточки записывало одну.
++ */
+ export async function notePendingSupplierRequest(
+   state: WorkflowStateStore,
+   threadId: string,
+   pending: PendingSupplierRequest,
+ ): Promise<void> {
+-  await writeState(state, SUPPLIER_PENDING_NAMESPACE, threadId, pending);
++  const previous = await pendingSupplierRequest(state, threadId);
++  const together =
++    previous !== null &&
++    pending.segmentId !== undefined &&
++    previous.segmentId === pending.segmentId;
++  const earlier = together ? (previous.tokens ?? [previous.token]) : [];
++  const tokens = [...earlier.filter((token) => token !== pending.token), pending.token];
++  await writeState(state, SUPPLIER_PENDING_NAMESPACE, threadId, { ...pending, tokens });
+ }
+ 
+ /** Ждущий ответа показ треда; null - нет. */

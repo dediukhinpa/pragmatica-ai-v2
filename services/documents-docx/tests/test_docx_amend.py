@@ -237,6 +237,43 @@ def test_filled_customer_block_is_refused_and_nothing_written(client: TestClient
     assert resp.json()["detail"]["error"] == "customer_block_filled"
 
 
+def _side_by_side(our_lines: list[str]) -> bytes:
+    """Договор без слова «Заказчик» в таблице: сверху названия сторон, ниже реквизиты."""
+    document = docx.Document()
+    document.add_paragraph("ДОГОВОР № 5 от 05.11.2026")
+    table = document.add_table(rows=2, cols=2)
+    _cell_lines(table.cell(0, 0), [OUR_NAME])
+    _cell_lines(table.cell(0, 1), EXECUTOR_LINES[:1])
+    _cell_lines(table.cell(1, 0), our_lines)
+    _cell_lines(table.cell(1, 1), EXECUTOR_LINES[1:])
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+def test_missing_codes_are_added_to_filled_own_block(client: TestClient) -> None:
+    """Наш блок найден по ИНН: дописаны только недостающие коды, чужая ячейка прежняя."""
+    filled = [*OUR_LINES[1:], "ОКПО 11111111", SIGNATURE]
+    codes = ["ОГРН 1027700000001, ОКПО 22222222", "ОКТМО 65701000"]
+    own = {"name": OUR_NAME, "lines": [*OUR_LINES, *codes]}
+    resp = _post(client, _side_by_side(filled), own_requisites=own)
+    rows = _document(resp).tables[0].rows
+    ours = [p.text for p in rows[1].cells[0].paragraphs]
+    assert ours == [*filled[:-1], "ОГРН 1027700000001", "ОКТМО 65701000", SIGNATURE]
+    assert [p.text for p in rows[1].cells[1].paragraphs] == EXECUTOR_LINES[1:]
+    notes = resp.json()["notes"]
+    assert any("ОКПО" in note for note in notes)
+    assert not any("22222222" in note for note in notes)
+
+
+def test_filled_own_block_without_missing_codes_is_refused(client: TestClient) -> None:
+    """Дописывать нечего или ИНН не наш: файл не меняется."""
+    for lines in (OUR_LINES[1:], ["ИНН 9999999999"]):
+        resp = _post(client, _side_by_side(lines), own_requisites=_own())
+        assert resp.status_code == 422
+        assert resp.json()["detail"]["error"] == "customer_block_not_found"
+
+
 def test_missing_customer_block_is_refused(client: TestClient) -> None:
     document = docx.Document()
     document.add_paragraph("ДОГОВОР № 5 от 05.11.2026")

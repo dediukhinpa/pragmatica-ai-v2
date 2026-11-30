@@ -102,10 +102,13 @@ export interface TurnScope {
   deps: SupplierCardsDeps;
   userId: string;
   chatThreadId: string;
+  /** Проход рантайма: показы одного прохода ждут ответа вместе. */
+  segmentId?: string | undefined;
 }
 
 export async function turnScope(host: SupplierCardsHost, context: Parameters<typeof requireEmployee>[0] & {
   threadId: string;
+  segmentId?: string | undefined;
 }): Promise<TurnScope> {
   const deps = requirePort(host.supplierCards, MODULE_NAME);
   const userId = requireEmployee(context);
@@ -119,7 +122,7 @@ export async function turnScope(host: SupplierCardsHost, context: Parameters<typ
       'Карточка показывается только в чате сотрудника: из этого запуска показать некому.',
     );
   }
-  return { deps, userId, chatThreadId };
+  return { deps, userId, chatThreadId, segmentId: context.segmentId };
 }
 
 /** Карточка в виде для модели: маскированные контакты, без полного ИНН. */
@@ -376,6 +379,7 @@ export async function showRequest(
   await notePendingSupplierRequest(scope.deps.state, scope.chatThreadId, {
     token,
     actions: shown.actions,
+    ...(scope.segmentId === undefined ? {} : { segmentId: scope.segmentId }),
   });
   return token;
 }

@@ -33,6 +33,7 @@ import type { SupplierMailProposalsDeps } from '../agents/suppliers/mail-proposa
 import { buildBackgroundCommands } from '../background-wiring';
 import { HttpSignatoryInflector } from '../adapters/http-signatory-inflector';
 import { dealRequestsOf } from '../adapters/deal-request-ports';
+import { contractorsOf } from '../adapters/contractor-ports';
 import { PlatformBackedCrm } from '../adapters/platform-crm';
 import { assertCrossChecks, type PragmatikaConfig } from '../config';
 import { restoreLegacyTools } from '../legacy-tools';
@@ -43,10 +44,18 @@ import {
   docxPagesEventOf,
   type DocxLayoutClient,
 } from '../docx-pages-client';
+import { installAnswerLimits } from './answer-limits';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { withPriceCopyTools } from './price-copy-tools';
+import { HttpMinpromtorgClient } from '../minpromtorg-client';
+import { withMinpromtorgTools } from '../minpromtorg-tools';
+import { HttpPriceColumnClient } from '../price-column-client';
+import { PRICE_COLUMN_PROMPT } from '../price-column';
 import { configureTurnRuntimeWrap } from './turn-runtime-wrap';
+import { CONTACT_VALUES_PROMPT } from '../contact-values-prompt';
 import { IMAGE_WARNINGS_PROMPT } from '../image-warnings-prompt';
+import { ORDINAL_CONFIRM_PROMPT } from '../ordinal-confirm-prompt';
+import { PDF_PRICE_FALLBACK_PROMPT } from '../pdf-price-fallback-prompt';
 import { PRICE_FILE_ONCE_PROMPT } from '../price-edit-prompt';
 import { PRICES_SCAN_FLOW_PROMPT, withScanFlowTools } from '../scan-price-flow';
 import { turnFileChat } from '../turn-file-buffer';
@@ -113,6 +122,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // Пустой итог хода сотрудника не уходит «Готово.»: сообщение об ошибке и событие в журнал
   // (этап 9t). Обёртки рантайма ставятся здесь: до его создания сборка доходит именно через эту
   // функцию, а флаг читается при каждом вызове (false - прежнее поведение платформы).
+  installAnswerLimits();
   configureEmptyReplyGuard({
     enabled: project.EMPTY_REPLY_GUARD_ENABLED === 'true',
     log: services.log,
@@ -288,6 +298,15 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     chatAttachments,
     supplierCards,
     mailProposals: proposals,
+    minpromtorg: {
+      client: new HttpMinpromtorgClient({
+        baseUrl: config.documents.baseUrl,
+        telemetry: ctx.services.telemetry,
+      }),
+      url: project.MINPROMTORG_REGISTRY_URL,
+      userAgent: project.MINPROMTORG_USER_AGENT,
+    },
+    contractors: contractorsOf(ctx.ports.extra),
     // Разовые команды владельца (проход по ящику, обследование, CRM); модель - при вызове.
     background: buildBackgroundCommands(ctx, {
       mailConnected,
@@ -784,12 +803,19 @@ function declarationsOf(
     project.PRICE_EDIT_FIRST_ENABLED === 'true';
   // Сканы прайсов (этап 9v): инструмент правки по скану и охрана reportToManager.
   const scanFlow = project.PRICES_SCAN_FLOW_ENABLED === 'true';
+  const priceEditFirst = project.PRICE_EDIT_FIRST_ENABLED === 'true';
+  // Срок тот же, что у разбора файла: запрос ждёт очереди сервиса документов.
+  const priceColumn = new HttpPriceColumnClient({
+    baseUrl: config.documents.baseUrl,
+    timeoutMs: config.documents.parseTimeoutMs,
+  });
   // Этап 9v: предупреждения о картинках по слайдам; false (VISION_TEXT_FIRST) - прежний промпт.
   const imageWarnings = config.vision.textFirst;
-  return restored.map((declaration) => ({
+  return restored.map((declaration) => withMinpromtorgTools({
     // Этап 9t: xlsx-копия прайса собирается кодом, скрипт получает совет при большом выводе
     ...withPriceCopyTools(withScanFlowTools(declaration, { enabled: scanFlow }), {
       copy: project.PRICE_EDIT_FIRST_ENABLED === 'true',
+      column: priceColumn,
       // Этап 9u: повторная отправка последнего файла правки («вышли файл»)
       resend: onceFile,
     }),
@@ -798,9 +824,14 @@ function declarationsOf(
       `${declaration.id === PRICES_AGENT_ID && onceFile ? PRICE_FILE_ONCE_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID && scanFlow ? PRICES_SCAN_FLOW_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID && imageWarnings ? IMAGE_WARNINGS_PROMPT : ''}` +
+      `${declaration.id === PRICES_AGENT_ID && priceEditFirst ? PRICE_COLUMN_PROMPT : ''}` +
+      `${declaration.id === ORDER_CALC_AGENT_ID ? ORDINAL_CONFIRM_PROMPT : ''}` +
+      `${declaration.id === PRICES_AGENT_ID ? PDF_PRICE_FALLBACK_PROMPT : ''}` +
+      CONTACT_VALUES_PROMPT +
       `\n${REPLY_LANGUAGE_PROMPT_RULE}\n`,
   }));
 }
+
 
 /** Клиент раскладки docx по страницам (этап 9p); нет при выключенном `DOCX_PAGES_ENABLED`. */
 function docxLayoutOf(ctx: Context): DocxLayoutClient | undefined {
