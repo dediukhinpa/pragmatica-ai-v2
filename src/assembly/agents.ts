@@ -43,6 +43,7 @@ import {
   docxPagesEventOf,
   type DocxLayoutClient,
 } from '../docx-pages-client';
+import { installAnswerLimits } from './answer-limits';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { withPriceCopyTools } from './price-copy-tools';
 import { HttpPriceColumnClient } from '../price-column-client';
@@ -116,6 +117,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // Пустой итог хода сотрудника не уходит «Готово.»: сообщение об ошибке и событие в журнал
   // (этап 9t). Обёртки рантайма ставятся здесь: до его создания сборка доходит именно через эту
   // функцию, а флаг читается при каждом вызове (false - прежнее поведение платформы).
+  installAnswerLimits();
   configureEmptyReplyGuard({
     enabled: project.EMPTY_REPLY_GUARD_ENABLED === 'true',
     log: services.log,

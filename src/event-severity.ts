@@ -24,6 +24,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Этап 9t: ход сотрудника закончился без текста даже после автоповтора платформы, вместо
   // пустого сообщения сотруднику ушло сообщение об ошибке. Ответа сотрудник не получил - serious.
   empty_reply_guarded: 'serious',
+  answer_limit_reached: 'serious',
   // Этап 9q: карта чисел вне таблиц pptx - подсказка, сбой сервиса оставляет правку по таблицам.
   price_spots_unavailable: 'warning',
   shortlist_paging: 'info',

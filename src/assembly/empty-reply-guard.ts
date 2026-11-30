@@ -6,6 +6,7 @@ import type {
   AgentRunSpec,
   AgentRuntime,
 } from '@business-ai/core';
+import { clearAnswerLimit, isAnswerLimited } from './answer-limits';
 
 /**
  * Защита от пустого ответа сотруднику (этап 9t, живой баг на большом docx).
@@ -31,6 +32,23 @@ export const EMPTY_REPLY_TEXT =
   'Не получилось подготовить ответ. Исходный файл не менялся. Если файл или сообщение ' +
   'уже пришли выше, пользуйтесь ими; иначе повторите просьбу, а если ошибка повторится, ' +
   'обратитесь к руководителю.';
+
+/** Событие журнала: ответ агента оборван пределом длины, сотруднику сказана причина. */
+export const ANSWER_LIMIT_EVENT = 'answer_limit_reached';
+
+const ANSWER_LIMIT_ADVICE =
+  'Разделите задачу на части (например, по 10 позиций или по одному листу) и отправляйте их ' +
+  'по очереди. То, что уже пришло в чат или записано, сохранилось.';
+
+/** Ответа нет: он целиком не поместился в предел. */
+export const ANSWER_LIMIT_TEXT =
+  'Задача слишком большая для одного ответа: достигнут предел длины, поэтому она выполнена не ' +
+  `до конца. ${ANSWER_LIMIT_ADVICE}`;
+
+/** Дописывается к ответу, который оборвался на середине. */
+export const ANSWER_LIMIT_NOTE =
+  'Внимание: ответ выше неполный, он оборвался на пределе длины. ' +
+  `Напишите «продолжи». Если не поможет: ${ANSWER_LIMIT_ADVICE}`;
 
 /** Журнал защиты: только коды и числа. */
 type GuardLog = (event: string, fields?: Record<string, string | number>) => void;
@@ -74,33 +92,102 @@ function isEmptyOutcome(result: AgentRunResult): boolean {
   );
 }
 
-/** Заменить пустой итог сообщением и записать событие; прочие итоги возвращаются как есть. */
-function guardResult(
+/** Записать событие; сбой журнала не должен отнять у сотрудника сообщение. */
+function report(event: string, agentId: string | undefined, operation: GuardedOperation): void {
+  try {
+    current.log?.(event, { agent: agentId ?? 'unknown', operation });
+  } catch {
+    // Журнал вторичен.
+  }
+}
+
+/**
+ * Пустой итог заменить сообщением, оборванный пределом - дополнить причиной; прочие итоги
+ * возвращаются как есть.
+ */
+export function guardResult(
   result: AgentRunResult,
   agentId: string | undefined,
   operation: GuardedOperation,
   options: AgentRunOptions | undefined,
+  answerLimited: boolean = isAnswerLimited(result.threadId),
 ): AgentRunResult {
-  if (!current.enabled || !isEmployeeTurn(options) || !isEmptyOutcome(result)) return result;
-  try {
-    current.log?.(EMPTY_REPLY_EVENT, { agent: agentId ?? 'unknown', operation });
-  } catch {
-    // Журнал вторичен: его сбой не должен отнять у сотрудника сообщение.
+  if (!current.enabled || !isEmployeeTurn(options)) return result;
+  const empty = isEmptyOutcome(result);
+  if (answerLimited && result.status === 'completed' && result.turnEndedByTool !== true) {
+    report(ANSWER_LIMIT_EVENT, agentId, operation);
+    const output = empty ? ANSWER_LIMIT_TEXT : `${result.output}\n\n${ANSWER_LIMIT_NOTE}`;
+    return { ...result, output };
   }
+  if (!empty) return result;
+  report(EMPTY_REPLY_EVENT, agentId, operation);
   return { ...result, output: EMPTY_REPLY_TEXT };
+}
+
+/**
+ * Сбой «вызов инструмента оборван пределом» превратить в ответ с причиной: иначе чат пишет общее
+ * «попробуйте позже», а повтор даст то же. Класс ошибки платформа не экспортирует, поэтому она
+ * узнаётся по имени и причине. Прочие сбои уходят дальше без изменений.
+ */
+function limitResultOf(
+  error: unknown,
+  threadId: string,
+  agentId: string | undefined,
+  operation: GuardedOperation,
+  options: AgentRunOptions | undefined,
+): AgentRunResult {
+  const truncated =
+    error instanceof Error &&
+    error.name === 'ModelStepError' &&
+    (error as Error & { reason?: unknown }).reason === 'truncated';
+  if (!truncated || !current.enabled || !isEmployeeTurn(options)) throw error;
+  report(ANSWER_LIMIT_EVENT, agentId, operation);
+  return { threadId, status: 'completed', output: ANSWER_LIMIT_TEXT };
+}
+
+/** Выполнить ход с чистой отметкой предела и заменой итога. */
+async function guardRun(
+  work: () => Promise<AgentRunResult>,
+  threadId: string,
+  agentId: string | undefined,
+  operation: GuardedOperation,
+  options: AgentRunOptions | undefined,
+): Promise<AgentRunResult> {
+  clearAnswerLimit(threadId);
+  try {
+    const result = await work();
+    return guardResult(result, agentId, operation, options, isAnswerLimited(threadId));
+  } catch (error) {
+    return limitResultOf(error, threadId, agentId, operation, options);
+  } finally {
+    clearAnswerLimit(threadId);
+  }
 }
 
 /** Поток событий с заменой итога в завершающем `done`. */
 async function* guardEvents(
   events: AsyncIterable<AgentEvent>,
+  threadId: string,
   agentId: string | undefined,
   operation: GuardedOperation,
   options: AgentRunOptions | undefined,
 ): AsyncGenerator<AgentEvent> {
-  for await (const event of events) {
-    yield event.type === 'done'
-      ? { type: 'done', result: guardResult(event.result, agentId, operation, options) }
-      : event;
+  clearAnswerLimit(threadId);
+  try {
+    for await (const event of events) {
+      if (event.type !== 'done') {
+        yield event;
+        continue;
+      }
+      const isLimited = isAnswerLimited(threadId);
+      const result = guardResult(event.result, agentId, operation, options, isLimited);
+      yield { type: 'done', result };
+    }
+  } catch (error) {
+    const result = limitResultOf(error, threadId, agentId, operation, options);
+    yield { type: 'done', result };
+  } finally {
+    clearAnswerLimit(threadId);
   }
 }
 
@@ -117,8 +204,8 @@ function install(): void {
     input: string,
     options?: AgentRunOptions,
   ): Promise<AgentRunResult> {
-    const result = await run.call(this, spec, threadId, input, options);
-    return guardResult(result, spec.id, 'run', options);
+    const work = () => run.call(this, spec, threadId, input, options);
+    return guardRun(work, threadId, spec.id, 'run', options);
   };
   proto.stream = function guardedStream(
     this: AgentRuntime,
@@ -128,7 +215,7 @@ function install(): void {
     options?: AgentRunOptions,
   ): AsyncIterable<AgentEvent> {
     const events = stream.call(this, spec, threadId, input, options);
-    return guardEvents(events, spec.id, 'stream', options);
+    return guardEvents(events, threadId, spec.id, 'stream', options);
   };
   proto.resume = async function guardedResume(
     this: AgentRuntime,
@@ -136,8 +223,8 @@ function install(): void {
     input: string,
     options?: AgentRunOptions,
   ): Promise<AgentRunResult> {
-    const result = await resume.call(this, threadId, input, options);
-    return guardResult(result, undefined, 'resume', options);
+    const work = () => resume.call(this, threadId, input, options);
+    return guardRun(work, threadId, undefined, 'resume', options);
   };
   proto.streamResume = function guardedStreamResume(
     this: AgentRuntime,
@@ -147,6 +234,7 @@ function install(): void {
   ): AsyncIterable<AgentEvent> {
     return guardEvents(
       streamResume.call(this, threadId, input, options),
+      threadId,
       undefined,
       'stream_resume',
       options,
