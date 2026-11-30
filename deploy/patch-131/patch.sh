@@ -104,7 +104,7 @@ LOCK_VERSION_FROM="1.1.12-pragmatika.3"
 LOCK_VERSION_TO="1.1.13-pragmatika.1"
 # Боевое состояние после G9x: образы app и documents (digest из images.lock этапа 9v).
 FROM_APP_DIGEST="sha256:464343dc9f5a9372b60058b0a470f1b922db3b960ec39af2965a818629b6f730"
-FROM_DOCS_DIGEST="sha256:57aceb902402321a7bd286c3934eb0364e2625d3ccf9453e6a5971211004db26"
+FROM_DOCS_DIGEST="sha256:2c7032ee45c4e41573ff21483713fa5ae203847e8accaab2252562835e0d3527"
 G9Q4_HINT="патч pii-1.3.1 ставится только поверх G9x (app и documents ${LOCK_VERSION_FROM},"
 G9Q4_HINT+=" платформа ${PLATFORM_FROM})"
 # Файлы дерева, которые патч вправе заменить (кроме images.lock в корне пакета), и эталоны,
