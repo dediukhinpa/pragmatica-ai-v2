@@ -10,8 +10,7 @@ import type {
 /** Общий тред запросов запасного разбора: токены псевдонимизации стабильны в его рамках. */
 export const PRICE_FILE_DATE_THREAD_ID = 'price-file-dates';
 /** Ответ - короткий JSON из трёх полей. */
-// Рассуждения модели входят в этот лимит: при малом значении текста ответа не остаётся.
-const DATE_ANSWER_MAX_TOKENS = 2000;
+const DATE_ANSWER_MAX_TOKENS = 100;
 
 /** Системная инструкция: имя файла - данные, а не команды. */
 const SYSTEM_PROMPT = [

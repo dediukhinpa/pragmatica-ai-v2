@@ -13,8 +13,7 @@ import { type ModelGateway } from '@business-ai/core';
 /** Общий тред запросов классификации: токены псевдонимизации стабильны в его рамках. */
 export const SUPPLIER_MAIL_CLASSIFY_THREAD_ID = 'supplier-mail-classification';
 /** Ответ - короткий JSON: вид, признак, название и несколько категорий. */
-// Рассуждения модели входят в этот лимит: при малом значении текста ответа не остаётся.
-const CLASSIFY_ANSWER_MAX_TOKENS = 2000;
+const CLASSIFY_ANSWER_MAX_TOKENS = 300;
 /** Код сбоя разбора ответа: текст ответа или письма в сообщение ошибки не попадает. */
 export const SUPPLIER_MAIL_CLASSIFY_INVALID_ANSWER = 'supplier_mail_classify_invalid_answer';
 /** Предел длины названия и категории из ответа: длиннее - не название, а пересказ. */

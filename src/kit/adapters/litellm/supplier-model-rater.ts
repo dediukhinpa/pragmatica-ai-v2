@@ -11,8 +11,7 @@ import type { SupplierRateOptions, SupplierRater } from '../../ports/supplier-ra
 /** Общий тред запросов оценки: токены псевдонимизации стабильны в его рамках. */
 export const SUPPLIER_RATING_THREAD_ID = 'supplier-rating';
 /** Ответ - короткий JSON: оценка и обоснование до 200 символов (с запасом на кириллицу). */
-// Рассуждения модели входят в этот лимит: при малом значении текста ответа не остаётся.
-const RATING_ANSWER_MAX_TOKENS = 2000;
+const RATING_ANSWER_MAX_TOKENS = 300;
 /** Код сбоя разбора ответа: текст ответа и факты в сообщение ошибки не попадают. */
 export const SUPPLIER_RATING_INVALID_ANSWER = 'supplier_rating_invalid_answer';
 

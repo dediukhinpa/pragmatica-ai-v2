@@ -13,8 +13,7 @@ import { type ModelGateway } from '@business-ai/core';
 /** Общий тред запросов оценки писем: токены псевдонимизации стабильны в его рамках. */
 export const PRICE_MAIL_ASSESS_THREAD_ID = 'price-mail-assessment';
 /** Ответ - короткий JSON из двух полей. */
-// Рассуждения модели входят в этот лимит: при малом значении текста ответа не остаётся.
-const ASSESS_ANSWER_MAX_TOKENS = 2000;
+const ASSESS_ANSWER_MAX_TOKENS = 80;
 /** Код сбоя разбора ответа: текст ответа или письма в сообщение ошибки не попадает. */
 export const PRICE_MAIL_ASSESS_INVALID_ANSWER = 'price_mail_assess_invalid_answer';
 
