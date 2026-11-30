@@ -1,6 +1,7 @@
 import type { Clock, ConversationHistorySearch, WorkflowStateStore } from '@business-ai/core';
 import type { BackgroundCommands } from './background-wiring';
 import type { ChatAttachmentArchive } from './chat-attachments';
+import type { MinpromtorgClient } from './minpromtorg-client';
 import type { OrderCalcDeps } from './agents/order-calc';
 import type { PricesDeps } from './agents/prices';
 import type { SupplierCardButtons } from './agents/suppliers/card-approval';
@@ -13,6 +14,15 @@ import type { ExportedFile } from '@business-ai/core';
 export interface MailProposalsRuntime {
   deps: SupplierMailProposalsDeps;
   options: SupplierMailProposalsOptions;
+}
+
+/** Реестр Минпромторга: клиент сервиса документов и переопределения забора. */
+export interface MinpromtorgRuntime {
+  client: MinpromtorgClient;
+  /** Переопределение URL реестра; не задано - умолчание сервиса документов. */
+  url?: string | undefined;
+  /** Переопределение браузерного User-Agent забора. */
+  userAgent?: string | undefined;
 }
 
 /** Карточки поставщиков: сервис нажатий, зависимости и загрузчик файла-шаблона. */
@@ -48,6 +58,8 @@ export interface PragmatikaRuntime {
   background?: BackgroundCommands | undefined;
   /** Архив файлов чатов (этап 9s): чистка по сроку и объёму ежедневной задачей. */
   chatAttachments?: ChatAttachmentArchive | undefined;
+  /** Реестр Минпромторга: клиент забора/разбора для суточной задачи и инструментов. */
+  minpromtorg?: MinpromtorgRuntime | undefined;
 }
 
 /** Один процесс - одно приложение: последняя сборка и есть действующая. */

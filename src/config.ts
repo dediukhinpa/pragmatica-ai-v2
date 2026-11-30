@@ -370,6 +370,12 @@ export const pragmatikaConfigSchema = z.object({
   PRICE_DISK_SYNC_ENABLED: flag(),
   /** Первичный импорт существующих прайсов с диска (только вместе с синхронизацией). */
   PRICE_DISK_INITIAL_IMPORT_ENABLED: flag(),
+  /** Суточный забор реестра Минпромторга (основной путь обновления; по умолчанию выключен). */
+  MINPROMTORG_REFRESH_ENABLED: flag(),
+  /** Переопределение прямого URL реестра (по умолчанию — зашитый в сервис документов). */
+  MINPROMTORG_REGISTRY_URL: emptyAsUnset(z.string().url().optional()),
+  /** Переопределение браузерного User-Agent для забора реестра. */
+  MINPROMTORG_USER_AGENT: emptyAsUnset(z.string().trim().min(1).optional()),
   /** Адрес ящика-источника для разового прохода по общему ящику (команда, не служба). */
   INFO_MAILBOX_ENRICH_ADDRESS: emptyAsUnset(z.string().trim().min(1).optional()),
   /** Обращений к модели за один запуск команды разового прохода. */

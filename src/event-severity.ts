@@ -25,6 +25,10 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // пустого сообщения сотруднику ушло сообщение об ошибке. Ответа сотрудник не получил - serious.
   empty_reply_guarded: 'serious',
   answer_limit_reached: 'serious',
+  // Суточный забор реестра Минпромторга: успех - счётчики (info); осечка хрупкого забора -
+  // warning (индекс не обновился, повтор завтра по расписанию, оповещение владельцу).
+  minpromtorg_refresh: 'info',
+  minpromtorg_refresh_failed: 'warning',
   // Этап 9q: карта чисел вне таблиц pptx - подсказка, сбой сервиса оставляет правку по таблицам.
   price_spots_unavailable: 'warning',
   shortlist_paging: 'info',

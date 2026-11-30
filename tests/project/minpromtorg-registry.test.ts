@@ -14,9 +14,24 @@ function sampleIndex(): RegistryIndex {
     rowCount: 5,
     innCount: 3,
     byInn: {
-      '7714672850': { inn: '7714672850', name: 'ООО «Модерн»', productCount: 19, products: ['Поло'] },
-      '0216008900': { inn: '0216008900', name: 'ООО «Башкир»', productCount: 1, products: ['Валенки'] },
-      '123456789012': { inn: '123456789012', name: 'ИП Петров', productCount: 2, products: ['Носки'] },
+      '7714672850': {
+        inn: '7714672850',
+        name: 'ООО «Модерн»',
+        productCount: 19,
+        products: ['Поло'],
+      },
+      '0216008900': {
+        inn: '0216008900',
+        name: 'ООО «Башкир»',
+        productCount: 1,
+        products: ['Валенки'],
+      },
+      '123456789012': {
+        inn: '123456789012',
+        name: 'ИП Петров',
+        productCount: 2,
+        products: ['Носки'],
+      },
     },
   };
 }

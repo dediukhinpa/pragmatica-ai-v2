@@ -46,6 +46,7 @@ import {
 import { installAnswerLimits } from './answer-limits';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { withPriceCopyTools } from './price-copy-tools';
+import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { HttpPriceColumnClient } from '../price-column-client';
 import { PRICE_COLUMN_PROMPT } from '../price-column';
 import { configureTurnRuntimeWrap } from './turn-runtime-wrap';
@@ -293,6 +294,14 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     chatAttachments,
     supplierCards,
     mailProposals: proposals,
+    minpromtorg: {
+      client: new HttpMinpromtorgClient({
+        baseUrl: config.documents.baseUrl,
+        telemetry: ctx.services.telemetry,
+      }),
+      url: project.MINPROMTORG_REGISTRY_URL,
+      userAgent: project.MINPROMTORG_USER_AGENT,
+    },
     // Разовые команды владельца (проход по ящику, обследование, CRM); модель - при вызове.
     background: buildBackgroundCommands(ctx, {
       mailConnected,
