@@ -24,6 +24,7 @@ const OWNED_ROOT_FILES = [
   'model-clients.ts',
   'minpromtorg-client.ts',
   'minpromtorg-registry.ts',
+  'minpromtorg-tools.ts',
   'docx-pages.ts',
   'price-column.ts',
   'price-column-client.ts',

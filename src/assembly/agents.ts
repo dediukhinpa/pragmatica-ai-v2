@@ -47,6 +47,7 @@ import { installAnswerLimits } from './answer-limits';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { withPriceCopyTools } from './price-copy-tools';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
+import { withMinpromtorgTools } from '../minpromtorg-tools';
 import { HttpPriceColumnClient } from '../price-column-client';
 import { PRICE_COLUMN_PROMPT } from '../price-column';
 import { configureTurnRuntimeWrap } from './turn-runtime-wrap';
@@ -806,7 +807,7 @@ function declarationsOf(
   });
   // Этап 9v: предупреждения о картинках по слайдам; false (VISION_TEXT_FIRST) - прежний промпт.
   const imageWarnings = config.vision.textFirst;
-  return restored.map((declaration) => ({
+  return restored.map((declaration) => withMinpromtorgTools({
     // Этап 9t: xlsx-копия прайса собирается кодом, скрипт получает совет при большом выводе
     ...withPriceCopyTools(withScanFlowTools(declaration, { enabled: scanFlow }), {
       copy: project.PRICE_EDIT_FIRST_ENABLED === 'true',
@@ -824,6 +825,7 @@ function declarationsOf(
       `\n${REPLY_LANGUAGE_PROMPT_RULE}\n`,
   }));
 }
+
 
 /** Клиент раскладки docx по страницам (этап 9p); нет при выключенном `DOCX_PAGES_ENABLED`. */
 function docxLayoutOf(ctx: Context): DocxLayoutClient | undefined {
