@@ -31,6 +31,10 @@ RUN apt-get update \
         "libreoffice-impress-nogui=${LIBREOFFICE_VERSION}" \
         fonts-dejavu-core fonts-liberation2 \
     && rm -rf /var/lib/apt/lists/*
+# httpx нужен проектному модулю minpromtorg_index (запрос в реестр Минпромторга по цепочке
+# редиректов с сохранением кук). Платформенная база его не содержит, а слой добавляет код только
+# копированием, поэтому зависимость ставится явно. Нужен доступ к PyPI при сборке.
+RUN pip install --no-cache-dir httpx==0.29.0
 COPY --chown=root:root services/documents-docx/pragmatika_documents /app/pragmatika_documents
 USER 10001:10001
 # Тот же порт и healthcheck, что у базы (/health платформы); входит в проектный слой только
