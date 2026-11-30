@@ -70,6 +70,7 @@ const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
     'listPriceFiles',
     'listStalePriceFiles',
     'listStalePriceSuppliers',
+    'loadMinpromtorgRegistry',
     'lookupSupplierInBase',
     'normalizePriceTable',
     'previewPriceChanges',

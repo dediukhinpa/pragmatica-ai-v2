@@ -2,8 +2,9 @@ import { z } from 'zod';
 import { defineTool } from '@business-ai/core';
 import type { AgentDeclaration, AnyToolDefinition } from '@business-ai/core';
 import { DOCUMENTS_AGENT_ID } from './agents/documents/deps';
-import { PRICES_AGENT_ID } from './agents/prices/deps';
-import { loadRegistryIndex, matchInns } from './minpromtorg-registry';
+import { PRICES_AGENT_ID, type PricesDeps } from './agents/prices/deps';
+import { openPriceSource } from './agents/prices/price-sources';
+import { loadRegistryIndex, matchInns, saveRegistryIndex } from './minpromtorg-registry';
 import { pragmatikaRuntime } from './runtime';
 
 /**
@@ -106,6 +107,80 @@ export const checkSuppliersInRegistry = defineTool<CheckInput, CheckOutput, obje
   },
 });
 
+/** Имя инструмента запасной загрузки реестра присланным файлом. */
+export const LOAD_MINPROMTORG_REGISTRY_TOOL = 'loadMinpromtorgRegistry';
+
+const LOAD_STATUSES = ['ok', 'not_available', 'not_found', 'invalid'] as const;
+
+const loadInputSchema = z.object({
+  /** Путь присланного сотрудником файла реестра (xlsx) из его сообщения. */
+  path: z.string().min(1),
+});
+interface LoadInput {
+  path: string;
+}
+
+const loadOutputSchema = z.object({
+  status: z.enum(LOAD_STATUSES),
+  innCount: z.number().int().nonnegative(),
+  loadedAt: z.string().nullable(),
+  message: z.string(),
+});
+type LoadOutput = z.infer<typeof loadOutputSchema>;
+
+/** Ответ загрузки без разбора. */
+function loadFail(status: LoadOutput['status'], message: string): LoadOutput {
+  return { status, innCount: 0, loadedAt: null, message };
+}
+
+/**
+ * Запасной путь обновления реестра: сотрудник прислал файл реестра (xlsx) - разобрать его в
+ * индекс по ИНН и сохранить. Основной путь - суточный серверный забор; это на случай, когда
+ * забор недоступен. Файл крупный (~60 МБ): нужен поднятый `B24_ATTACHMENT_MAX_BYTES`.
+ */
+export const loadMinpromtorgRegistry = defineTool<LoadInput, LoadOutput, PricesDeps>({
+  name: LOAD_MINPROMTORG_REGISTRY_TOOL,
+  readsFile: true,
+  description:
+    'Загрузить реестр Минпромторга из присланного сотрудником файла (xlsx) - запасной путь, ' +
+    'когда суточный серверный забор недоступен. Вызывай, только когда сотрудник прямо прислал ' +
+    'файл реестра российской промышленной продукции и просит его загрузить/обновить. Передай ' +
+    'path присланного файла. После загрузки сверять ИНН можно checkSuppliersInRegistry. ' +
+    'status=not_found - файла по пути нет; status=invalid - это не книга реестра.',
+  inputSchema: loadInputSchema,
+  outputSchema: loadOutputSchema,
+  async execute(input, deps, context): Promise<LoadOutput> {
+    const runtime = pragmatikaRuntime();
+    const client = runtime?.minpromtorg?.client;
+    if (runtime === undefined || client === undefined) {
+      return loadFail('not_available', 'Загрузка реестра сейчас недоступна.');
+    }
+    let fileName: string;
+    let bytes: Uint8Array;
+    try {
+      const source = await openPriceSource(deps, input.path, context);
+      fileName = source.name;
+      bytes = await source.read();
+    } catch {
+      return loadFail('not_found', 'Файл реестра по этому пути не найден.');
+    }
+    let parsed;
+    try {
+      parsed = await client.indexFile({ fileName, bytes });
+    } catch {
+      return loadFail('invalid', 'Файл не распознан как реестр промышленной продукции.');
+    }
+    const loadedAt = runtime.clock.now().toISOString();
+    await saveRegistryIndex(runtime.state, { ...parsed, loadedAt, source: 'upload' });
+    return {
+      status: 'ok',
+      innCount: parsed.innCount,
+      loadedAt,
+      message: `Реестр загружен: ${parsed.innCount} производителей, данные от ${loadedAt}.`,
+    };
+  },
+});
+
 /** Подсказка агенту про инструмент сверки с реестром (добавляется к промпту prices/documents). */
 export const MINPROMTORG_PROMPT =
   '\n\nРеестр российской промышленной продукции (реестр Минпромторга, ГИСП, ПП 719): когда ' +
@@ -114,20 +189,30 @@ export const MINPROMTORG_PROMPT =
   'Назови, кто в реестре (с продукцией) и кого нет. Если реестр ещё не загружен (not_loaded), ' +
   'честно скажи, что данные реестра пока не поступили.';
 
+/** Подсказка про запасную загрузку реестра файлом (добавляется к промпту prices). */
+export const MINPROMTORG_LOAD_PROMPT =
+  '\nЕсли сотрудник прислал файл реестра промышленной продукции и просит его загрузить/обновить, ' +
+  'вызови loadMinpromtorgRegistry с path этого файла (обычно реестр обновляется сам раз в сутки, ' +
+  'это запасной путь).';
+
 /**
- * Добавляет инструмент сверки с реестром Минпромторга агентам поставщиков (`prices`,
- * `documents`) и дописывает подсказку к промпту. Остальные агенты не трогает.
+ * Добавляет инструменты реестра Минпромторга агентам поставщиков и дописывает подсказки. Сверка
+ * (`checkSuppliersInRegistry`) - на `prices` и `documents`; запасная загрузка файлом
+ * (`loadMinpromtorgRegistry`) - только на `prices` (там есть доступ к присланному файлу).
+ * Остальные агенты не трогает; повторное применение инструменты не задваивает.
  */
 export function withMinpromtorgTools(declaration: AgentDeclaration): AgentDeclaration {
-  if (declaration.id !== PRICES_AGENT_ID && declaration.id !== DOCUMENTS_AGENT_ID) {
-    return declaration;
+  const isPrices = declaration.id === PRICES_AGENT_ID;
+  if (!isPrices && declaration.id !== DOCUMENTS_AGENT_ID) return declaration;
+  const tools = [...declaration.tools];
+  let prompt = declaration.prompt;
+  if (!tools.some((tool) => tool.name === CHECK_SUPPLIERS_IN_REGISTRY_TOOL)) {
+    tools.push(checkSuppliersInRegistry as unknown as AnyToolDefinition);
+    prompt = `${prompt}${MINPROMTORG_PROMPT}`;
   }
-  if (declaration.tools.some((tool) => tool.name === CHECK_SUPPLIERS_IN_REGISTRY_TOOL)) {
-    return declaration;
+  if (isPrices && !tools.some((tool) => tool.name === LOAD_MINPROMTORG_REGISTRY_TOOL)) {
+    tools.push(loadMinpromtorgRegistry as unknown as AnyToolDefinition);
+    prompt = `${prompt}${MINPROMTORG_LOAD_PROMPT}`;
   }
-  return {
-    ...declaration,
-    tools: [...declaration.tools, checkSuppliersInRegistry as unknown as AnyToolDefinition],
-    prompt: `${declaration.prompt}${MINPROMTORG_PROMPT}`,
-  };
+  return { ...declaration, tools, prompt };
 }

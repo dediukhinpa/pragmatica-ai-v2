@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { ToolContext, WorkflowStateStore } from '@business-ai/core';
 import type { AgentDeclaration } from '@business-ai/core';
 import { PRICES_AGENT_ID } from '../../src/agents/prices/deps';
+import { DOCUMENTS_AGENT_ID } from '../../src/agents/documents/deps';
 import { ORDER_CALC_AGENT_ID } from '../../src/agents/order-calc/deps';
 import {
   MINPROMTORG_INDEX_KEY,
@@ -10,6 +11,7 @@ import {
 } from '../../src/minpromtorg-registry';
 import {
   CHECK_SUPPLIERS_IN_REGISTRY_TOOL,
+  LOAD_MINPROMTORG_REGISTRY_TOOL,
   checkSuppliersInRegistry,
   withMinpromtorgTools,
 } from '../../src/minpromtorg-tools';
@@ -93,10 +95,19 @@ describe('withMinpromtorgTools', () => {
     return { id, tools: [], prompt: 'база' } as unknown as AgentDeclaration;
   }
 
-  test('добавляет инструмент и подсказку агенту prices', () => {
+  test('добавляет сверку и запасную загрузку агенту prices', () => {
     const result = withMinpromtorgTools(declaration(PRICES_AGENT_ID));
-    expect(result.tools.some((tool) => tool.name === CHECK_SUPPLIERS_IN_REGISTRY_TOOL)).toBe(true);
+    const names = result.tools.map((tool) => tool.name);
+    expect(names).toContain(CHECK_SUPPLIERS_IN_REGISTRY_TOOL);
+    expect(names).toContain(LOAD_MINPROMTORG_REGISTRY_TOOL);
     expect(result.prompt).toContain('реестр');
+  });
+
+  test('агенту documents даёт только сверку, без загрузки файлом', () => {
+    const result = withMinpromtorgTools(declaration(DOCUMENTS_AGENT_ID));
+    const names = result.tools.map((tool) => tool.name);
+    expect(names).toContain(CHECK_SUPPLIERS_IN_REGISTRY_TOOL);
+    expect(names).not.toContain(LOAD_MINPROMTORG_REGISTRY_TOOL);
   });
 
   test('не трогает агента order-calc', () => {
