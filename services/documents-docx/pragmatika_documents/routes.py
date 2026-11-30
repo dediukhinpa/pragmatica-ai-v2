@@ -52,6 +52,7 @@ from pragmatika_documents.docx_amend import (
 )
 from pragmatika_documents.docx_pages import document_pages
 from pragmatika_documents.docx_signatory import SignatoryForms, replace_signatory
+from pragmatika_documents.xlsx_column import add_price_column
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,8 @@ ROUTE_PARTY_BLOCK = "/docx/party-block"
 ROUTE_REPLACE_SIGNATORY = "/docx/replace-signatory"
 ROUTE_CLASSIFY = "/docx/classify"
 ROUTE_PAGES = "/docx/pages"
+# Префикс общий с остальными проектными ручками: по нему их отличают проверки выкатки.
+ROUTE_PRICE_COLUMN = "/docx/xlsx-price-column"
 # Все маршруты пакета: по ним проверка маршрутов и тесты отличают проектные ручки.
 DOCX_ROUTES = (
     ROUTE_AMEND,
@@ -70,9 +73,12 @@ DOCX_ROUTES = (
     ROUTE_REPLACE_SIGNATORY,
     ROUTE_CLASSIFY,
     ROUTE_PAGES,
+    ROUTE_PRICE_COLUMN,
 )
 ERR_BAD_REQUEST = "bad_request"
 MAX_SIGNATORY_FORM_CHARS = 200
+MAX_COLUMN_TITLE_CHARS = 100
+MAX_PRICE_FACTOR = 100
 
 
 class OwnRequisitesModel(BaseModel):
@@ -171,6 +177,20 @@ class PagesParams(BaseModel):
 
 class PagesRequest(PagesParams):
     """Тело /docx/pages: документ (docx, .doc или RTF) в base64."""
+
+    content_base64: str
+
+
+class PriceColumnParams(BaseModel):
+    """Параметры колонки «цена × коэффициент»: имя файла, заголовок и коэффициент."""
+
+    file_name: str = Field(min_length=1)
+    title: str = Field(min_length=1, max_length=MAX_COLUMN_TITLE_CHARS)
+    factor: float = Field(gt=0, le=MAX_PRICE_FACTOR)
+
+
+class PriceColumnRequest(PriceColumnParams):
+    """Тело запроса новой колонки цены: xlsx в base64."""
 
     content_base64: str
 
@@ -378,4 +398,24 @@ def register_docx_routes(
 
         return await _guarded(
             file_route(request, PagesRequest, PagesParams, decode_docx, run, gate)
+        )
+
+    @app.post(ROUTE_PRICE_COLUMN)
+    async def price_column_route(request: Request) -> Response:
+        """Добавляет на листы xlsx колонку «цена × коэффициент», исходные ячейки не меняет.
+
+        Ответ `{sheets: [...], content_base64}`; если цен не нашлось, файла в ответе нет.
+        """
+
+        def run(
+            data: Source, body: PriceColumnParams, _sink: BinaryIO | None
+        ) -> dict[str, Any]:
+            result = add_price_column(read_all(data), body.title, body.factor, cfg.limits)
+            answer: dict[str, Any] = {"sheets": result.sheets_as_dicts()}
+            if any(item.written > 0 for item in result.sheets):
+                answer[RESULT_CONTENT_KEY] = result.content
+            return answer
+
+        return await _guarded(
+            file_route(request, PriceColumnRequest, PriceColumnParams, decode_docx, run, gate)
         )

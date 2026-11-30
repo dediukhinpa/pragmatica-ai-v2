@@ -45,6 +45,8 @@ import {
 } from '../docx-pages-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { withPriceCopyTools } from './price-copy-tools';
+import { HttpPriceColumnClient } from '../price-column-client';
+import { PRICE_COLUMN_PROMPT } from '../price-column';
 import { configureTurnRuntimeWrap } from './turn-runtime-wrap';
 import { CONTACT_VALUES_PROMPT } from '../contact-values-prompt';
 import { IMAGE_WARNINGS_PROMPT } from '../image-warnings-prompt';
@@ -785,12 +787,19 @@ function declarationsOf(
     project.PRICE_EDIT_FIRST_ENABLED === 'true';
   // Сканы прайсов (этап 9v): инструмент правки по скану и охрана reportToManager.
   const scanFlow = project.PRICES_SCAN_FLOW_ENABLED === 'true';
+  const priceEditFirst = project.PRICE_EDIT_FIRST_ENABLED === 'true';
+  // Срок тот же, что у разбора файла: запрос ждёт очереди сервиса документов.
+  const priceColumn = new HttpPriceColumnClient({
+    baseUrl: config.documents.baseUrl,
+    timeoutMs: config.documents.parseTimeoutMs,
+  });
   // Этап 9v: предупреждения о картинках по слайдам; false (VISION_TEXT_FIRST) - прежний промпт.
   const imageWarnings = config.vision.textFirst;
   return restored.map((declaration) => ({
     // Этап 9t: xlsx-копия прайса собирается кодом, скрипт получает совет при большом выводе
     ...withPriceCopyTools(withScanFlowTools(declaration, { enabled: scanFlow }), {
       copy: project.PRICE_EDIT_FIRST_ENABLED === 'true',
+      column: priceColumn,
       // Этап 9u: повторная отправка последнего файла правки («вышли файл»)
       resend: onceFile,
     }),
@@ -799,6 +808,7 @@ function declarationsOf(
       `${declaration.id === PRICES_AGENT_ID && onceFile ? PRICE_FILE_ONCE_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID && scanFlow ? PRICES_SCAN_FLOW_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID && imageWarnings ? IMAGE_WARNINGS_PROMPT : ''}` +
+      `${declaration.id === PRICES_AGENT_ID && priceEditFirst ? PRICE_COLUMN_PROMPT : ''}` +
       CONTACT_VALUES_PROMPT +
       `\n${REPLY_LANGUAGE_PROMPT_RULE}\n`,
   }));

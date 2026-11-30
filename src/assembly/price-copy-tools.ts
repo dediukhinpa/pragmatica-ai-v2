@@ -1,6 +1,8 @@
 import type { AgentDeclaration, AnyToolDefinition } from '@business-ai/core';
 import { PRICES_AGENT_ID } from '../agents/prices/deps';
 import { PRICE_EDIT_DIRECT_TOOL, PRICE_ROUNDING_NOTE } from '../price-edit-direct';
+import { createAddPriceColumn } from '../price-column';
+import type { PriceColumnClient } from '../price-column-client';
 import { resendLastPriceFile } from '../price-last-file';
 import { createPriceFileCopy } from './price-file-copy';
 
@@ -86,6 +88,8 @@ export interface PriceCopyToolsOptions {
    * к описанию правки цены правило округления. Нет поля или false - набор прежний.
    */
   resend?: boolean;
+  /** Клиент новой колонки цены; есть - агент получает `addPriceColumn`. */
+  column?: PriceColumnClient;
 }
 
 /**
@@ -105,6 +109,12 @@ export function withPriceCopyTools(
   });
   const present = tools.some((tool) => tool.name === COPY_TOOL_NAME);
   if (options.copy && !present) tools.push(createPriceFileCopy as unknown as AnyToolDefinition);
+  if (options.copy && options.column !== undefined) {
+    const column = createAddPriceColumn(options.column);
+    if (!tools.some((tool) => tool.name === column.name)) {
+      tools.push(column as unknown as AnyToolDefinition);
+    }
+  }
   const resendPresent = tools.some((tool) => tool.name === RESEND_TOOL_NAME);
   if (options.resend === true && !resendPresent) {
     tools.push(resendLastPriceFile as unknown as AnyToolDefinition);
