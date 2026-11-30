@@ -153,6 +153,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_mail_proposals_abandoned: 'warning',
   supplier_mail_proposals_employee_failed: 'warning',
   supplier_mail_proposal_decision: 'info',
+  supplier_mail_proposal_item_skipped: 'warning',
   // Этап 233: реквизиты из письма не применены автоматически, ждут подтверждения человека.
   supplier_mail_requisites_withheld: 'warning',
   // Этап 233: правку с реквизитами письма показать не удалось, осталась пометка на карточке.
