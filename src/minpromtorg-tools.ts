@@ -5,7 +5,10 @@ import { DOCUMENTS_AGENT_ID } from './agents/documents/deps';
 import { PRICES_AGENT_ID, type PricesDeps } from './agents/prices/deps';
 import { openPriceSource } from './agents/prices/price-sources';
 import { loadRegistryIndex, matchInns, saveRegistryIndex } from './minpromtorg-registry';
+import { matchContractors } from './crm-contractors';
 import { pragmatikaRuntime } from './runtime';
+import { isDomainError } from '@business-ai/core';
+import { ORDER_CALC_AGENT_ID } from './agents/order-calc/deps';
 
 /**
  * Инструмент сверки ИНН с реестром российской промышленной продукции (ГИСП, Минпромторг):
@@ -181,6 +184,151 @@ export const loadMinpromtorgRegistry = defineTool<LoadInput, LoadOutput, PricesD
   },
 });
 
+/** Имя инструмента сверки контрагентов Bitrix24 с реестром. */
+export const CHECK_CONTRACTORS_IN_REGISTRY_TOOL = 'checkContractorsInRegistry';
+/** Сколько названий контрагентов принимаем за точечный вызов. */
+export const MAX_CONTRACTOR_NAMES = 50;
+/** Сколько контрагентов возвращаем списком в каждой группе (остальное - числом). */
+export const MAX_CONTRACTORS_IN_OUTPUT = 100;
+
+const contractorInputSchema = z.object({
+  /**
+   * Названия контрагентов для точечной проверки; пусто - проверить ВСЕХ контрагентов из CRM
+   * (тяжело: читается весь список батчами).
+   */
+  names: z.array(z.string()).max(MAX_CONTRACTOR_NAMES).optional(),
+});
+interface ContractorCheckInput {
+  names?: string[] | undefined;
+}
+
+const CONTRACTOR_STATUSES = [
+  'ok',
+  'not_loaded',
+  'not_available',
+  'not_configured',
+  'external_error',
+] as const;
+
+const contractorHitSchema = z.object({
+  title: z.string(),
+  inn: z.string(),
+  name: z.string(),
+  productCount: z.number().int().nonnegative(),
+  products: z.array(z.string()),
+});
+
+const contractorOutputSchema = z.object({
+  status: z.enum(CONTRACTOR_STATUSES),
+  loadedAt: z.string().nullable(),
+  /** Сколько контрагентов прочитано из CRM. */
+  scanned: z.number().int().nonnegative(),
+  /** Контрагенты, чей ИНН есть в реестре. */
+  inRegistry: z.array(contractorHitSchema),
+  inRegistryCount: z.number().int().nonnegative(),
+  /** Контрагенты с ИНН, которого в реестре нет. */
+  notInRegistry: z.array(z.object({ title: z.string(), inn: z.string() })),
+  notInRegistryCount: z.number().int().nonnegative(),
+  /** Названия контрагентов без ИНН в CRM (проверить нельзя). */
+  withoutInn: z.array(z.string()),
+  withoutInnCount: z.number().int().nonnegative(),
+  message: z.string(),
+});
+type ContractorCheckOutput = z.infer<typeof contractorOutputSchema>;
+
+/** Ответ без сверки контрагентов. */
+function emptyContractors(
+  status: ContractorCheckOutput['status'],
+  message: string,
+): ContractorCheckOutput {
+  return {
+    status,
+    loadedAt: null,
+    scanned: 0,
+    inRegistry: [],
+    inRegistryCount: 0,
+    notInRegistry: [],
+    notInRegistryCount: 0,
+    withoutInn: [],
+    withoutInnCount: 0,
+    message,
+  };
+}
+
+/**
+ * Сверить контрагентов из CRM Bitrix24 с реестром Минпромторга. ИНН берётся из реквизитов
+ * контрагента в CRM; сверка - по готовому индексу реестра. Контрагенты читаются по запросу: по
+ * названиям (точечно) или все (батчами). Нужен настроенный портал Bitrix24.
+ */
+export const checkContractorsInRegistry = defineTool<
+  ContractorCheckInput,
+  ContractorCheckOutput,
+  object
+>({
+  name: CHECK_CONTRACTORS_IN_REGISTRY_TOOL,
+  description:
+    'Сверить контрагентов из CRM (Bitrix24) с реестром российской промышленной продукции (реестр ' +
+    'Минпромторга, ГИСП, ПП 719). Вызывай, когда сотрудник спрашивает, кто из НАШИХ контрагентов/' +
+    'поставщиков есть в реестре. Передай names с названиями конкретных контрагентов для точечной ' +
+    'проверки; пусто - проверятся ВСЕ контрагенты (это дольше). ИНН берётся из реквизитов ' +
+    'контрагента в CRM. В ответе: inRegistry - кто в реестре (с производителем и продукцией), ' +
+    'notInRegistry - кого в реестре нет, withoutInn - у кого в CRM нет ИНН (проверить нельзя), ' +
+    'loadedAt - дата данных реестра. status=not_loaded - реестр ещё не загружен; ' +
+    'status=not_configured - CRM к проверке не подключена; status=external_error - CRM недоступна.',
+  inputSchema: contractorInputSchema,
+  outputSchema: contractorOutputSchema,
+  async execute(input): Promise<ContractorCheckOutput> {
+    const runtime = pragmatikaRuntime();
+    if (runtime === undefined) {
+      return emptyContractors('not_available', 'Сверка контрагентов сейчас недоступна.');
+    }
+    const reader = runtime.contractors;
+    if (reader === undefined) {
+      return emptyContractors(
+        'not_configured',
+        'Сверка контрагентов не настроена: CRM Bitrix24 к проверке не подключена.',
+      );
+    }
+    const index = await loadRegistryIndex(runtime.state);
+    if (index === null) {
+      return emptyContractors(
+        'not_loaded',
+        'Реестр Минпромторга ещё не загружен: данные для сверки пока не поступили.',
+      );
+    }
+    let contractors;
+    try {
+      contractors = await reader.listContractors({ names: input.names });
+    } catch (error) {
+      const reason = isDomainError(error) ? error.message : 'CRM недоступна';
+      return emptyContractors('external_error', `Не удалось прочитать контрагентов: ${reason}`);
+    }
+    const match = matchContractors(index, contractors);
+    const hits = match.inRegistry.slice(0, MAX_CONTRACTORS_IN_OUTPUT).map((hit) => ({
+      title: hit.title,
+      inn: hit.inn,
+      name: hit.company.name,
+      productCount: hit.company.productCount,
+      products: hit.company.products,
+    }));
+    return {
+      status: 'ok',
+      loadedAt: index.loadedAt,
+      scanned: match.scanned,
+      inRegistry: hits,
+      inRegistryCount: match.inRegistry.length,
+      notInRegistry: match.notInRegistry.slice(0, MAX_CONTRACTORS_IN_OUTPUT),
+      notInRegistryCount: match.notInRegistry.length,
+      withoutInn: match.withoutInn.slice(0, MAX_CONTRACTORS_IN_OUTPUT),
+      withoutInnCount: match.withoutInn.length,
+      message:
+        `Проверено контрагентов: ${match.scanned}; в реестре ${match.inRegistry.length}, ` +
+        `нет в реестре ${match.notInRegistry.length}, без ИНН в CRM ${match.withoutInn.length}; ` +
+        `данные реестра от ${index.loadedAt}.`,
+    };
+  },
+});
+
 /** Подсказка агенту про инструмент сверки с реестром (добавляется к промпту prices/documents). */
 export const MINPROMTORG_PROMPT =
   '\n\nРеестр российской промышленной продукции (реестр Минпромторга, ГИСП, ПП 719): когда ' +
@@ -195,6 +343,13 @@ export const MINPROMTORG_LOAD_PROMPT =
   'вызови loadMinpromtorgRegistry с path этого файла (обычно реестр обновляется сам раз в сутки, ' +
   'это запасной путь).';
 
+/** Подсказка про сверку контрагентов CRM с реестром (prices/documents/order-calc). */
+export const MINPROMTORG_CONTRACTOR_PROMPT =
+  '\n\nКогда сотрудник спрашивает, кто из НАШИХ контрагентов (из CRM/Битрикс24) есть в реестре ' +
+  'промышленной продукции, вызови checkContractorsInRegistry: с names - если названы конкретные ' +
+  'контрагенты, без names - чтобы проверить всех (это дольше). Назови, кто в реестре, кого нет и ' +
+  'у кого в CRM не заполнен ИНН (таких проверить нельзя).';
+
 /**
  * Добавляет инструменты реестра Минпромторга агентам поставщиков и дописывает подсказки. Сверка
  * (`checkSuppliersInRegistry`) - на `prices` и `documents`; запасная загрузка файлом
@@ -203,14 +358,24 @@ export const MINPROMTORG_LOAD_PROMPT =
  */
 export function withMinpromtorgTools(declaration: AgentDeclaration): AgentDeclaration {
   const isPrices = declaration.id === PRICES_AGENT_ID;
-  if (!isPrices && declaration.id !== DOCUMENTS_AGENT_ID) return declaration;
+  const isDocuments = declaration.id === DOCUMENTS_AGENT_ID;
+  const isOrderCalc = declaration.id === ORDER_CALC_AGENT_ID;
+  if (!isPrices && !isDocuments && !isOrderCalc) return declaration;
   const tools = [...declaration.tools];
   let prompt = declaration.prompt;
-  if (!tools.some((tool) => tool.name === CHECK_SUPPLIERS_IN_REGISTRY_TOOL)) {
+  const has = (name: string): boolean => tools.some((tool) => tool.name === name);
+  // Сверка списка ИНН от сотрудника - на агентах поставщиков (prices, documents).
+  if ((isPrices || isDocuments) && !has(CHECK_SUPPLIERS_IN_REGISTRY_TOOL)) {
     tools.push(checkSuppliersInRegistry as unknown as AnyToolDefinition);
     prompt = `${prompt}${MINPROMTORG_PROMPT}`;
   }
-  if (isPrices && !tools.some((tool) => tool.name === LOAD_MINPROMTORG_REGISTRY_TOOL)) {
+  // Сверка контрагентов CRM - на всех трёх (включая order-calc, где работают с заказами).
+  if (!has(CHECK_CONTRACTORS_IN_REGISTRY_TOOL)) {
+    tools.push(checkContractorsInRegistry as unknown as AnyToolDefinition);
+    prompt = `${prompt}${MINPROMTORG_CONTRACTOR_PROMPT}`;
+  }
+  // Запасная загрузка файлом - только на prices (там есть доступ к присланному файлу).
+  if (isPrices && !has(LOAD_MINPROMTORG_REGISTRY_TOOL)) {
     tools.push(loadMinpromtorgRegistry as unknown as AnyToolDefinition);
     prompt = `${prompt}${MINPROMTORG_LOAD_PROMPT}`;
   }

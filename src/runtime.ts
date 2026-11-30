@@ -2,6 +2,7 @@ import type { Clock, ConversationHistorySearch, WorkflowStateStore } from '@busi
 import type { BackgroundCommands } from './background-wiring';
 import type { ChatAttachmentArchive } from './chat-attachments';
 import type { MinpromtorgClient } from './minpromtorg-client';
+import type { CrmContractorsReader } from './crm-contractors';
 import type { OrderCalcDeps } from './agents/order-calc';
 import type { PricesDeps } from './agents/prices';
 import type { SupplierCardButtons } from './agents/suppliers/card-approval';
@@ -60,6 +61,8 @@ export interface PragmatikaRuntime {
   chatAttachments?: ChatAttachmentArchive | undefined;
   /** Реестр Минпромторга: клиент забора/разбора для суточной задачи и инструментов. */
   minpromtorg?: MinpromtorgRuntime | undefined;
+  /** Читатель контрагентов Bitrix24 для сверки с реестром; нет портала - не задан. */
+  contractors?: CrmContractorsReader | undefined;
 }
 
 /** Один процесс - одно приложение: последняя сборка и есть действующая. */

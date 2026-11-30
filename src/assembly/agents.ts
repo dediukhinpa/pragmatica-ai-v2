@@ -33,6 +33,7 @@ import type { SupplierMailProposalsDeps } from '../agents/suppliers/mail-proposa
 import { buildBackgroundCommands } from '../background-wiring';
 import { HttpSignatoryInflector } from '../adapters/http-signatory-inflector';
 import { dealRequestsOf } from '../adapters/deal-request-ports';
+import { contractorsOf } from '../adapters/contractor-ports';
 import { PlatformBackedCrm } from '../adapters/platform-crm';
 import { assertCrossChecks, type PragmatikaConfig } from '../config';
 import { restoreLegacyTools } from '../legacy-tools';
@@ -303,6 +304,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
       url: project.MINPROMTORG_REGISTRY_URL,
       userAgent: project.MINPROMTORG_USER_AGENT,
     },
+    contractors: contractorsOf(ctx.ports.extra),
     // Разовые команды владельца (проход по ящику, обследование, CRM); модель - при вызове.
     background: buildBackgroundCommands(ctx, {
       mailConnected,

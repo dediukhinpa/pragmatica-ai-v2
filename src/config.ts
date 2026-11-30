@@ -60,6 +60,10 @@ const ID_LIST_SEPARATOR = ',';
 const OWN_COMPANY_SEPARATOR = ';';
 /** Последний допустимый час суток для часа обзора почты. */
 const MAX_HOUR_OF_DAY = 23;
+/** entityTypeId компаний Bitrix24 по умолчанию (стандартный тип «компания»). */
+const DEFAULT_CONTRACTOR_ENTITY_TYPE_ID = 4;
+/** categoryId категории «контрагенты» Bitrix24 по умолчанию (у заказчика). */
+const DEFAULT_CONTRACTOR_CATEGORY_ID = 8;
 /** Отдел в настройке: `department:<id>` либо числовой id отдела портала. */
 const STAFF_DEPARTMENT_PATTERN = /^(?:department:)?\d{1,15}$/;
 /** Числовой id сотрудника портала. */
@@ -209,6 +213,10 @@ export const pragmatikaConfigSchema = z.object({
    * проектный разбор заявки (`DealPurchaseRequestReader`), платформа карту не знает.
    */
   BITRIX24_DEAL_FIELD_MAP: emptyAsUnset(dealFieldMapEnvSchema.optional()),
+  /** entityTypeId компаний Bitrix24 для чтения контрагентов (обычно 4; сверить на портале). */
+  BITRIX24_CONTRACTOR_ENTITY_TYPE_ID: positiveInt(DEFAULT_CONTRACTOR_ENTITY_TYPE_ID),
+  /** categoryId категории «контрагенты» Bitrix24 (у заказчика 8; сверить на портале). */
+  BITRIX24_CONTRACTOR_CATEGORY_ID: positiveInt(DEFAULT_CONTRACTOR_CATEGORY_ID),
   /** Инструменты приёма заявки (из текста, ссылки на задачу или сделку). */
   ORDER_CALC_INTAKE_ENABLED: flag(),
   /** Проверка полноты запроса до поиска поставщиков. */

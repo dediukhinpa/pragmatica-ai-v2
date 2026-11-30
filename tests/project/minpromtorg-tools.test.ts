@@ -10,11 +10,14 @@ import {
   type RegistryIndex,
 } from '../../src/minpromtorg-registry';
 import {
+  CHECK_CONTRACTORS_IN_REGISTRY_TOOL,
   CHECK_SUPPLIERS_IN_REGISTRY_TOOL,
   LOAD_MINPROMTORG_REGISTRY_TOOL,
+  checkContractorsInRegistry,
   checkSuppliersInRegistry,
   withMinpromtorgTools,
 } from '../../src/minpromtorg-tools';
+import type { CrmContractorsReader } from '../../src/crm-contractors';
 import {
   clearPragmatikaRuntime,
   setPragmatikaRuntime,
@@ -90,6 +93,62 @@ describe('checkSuppliersInRegistry.execute', () => {
   });
 });
 
+/** Рантайм с состоянием и (опционально) читателем контрагентов. */
+function useRuntimeWithContractors(
+  state: WorkflowStateStore,
+  contractors: CrmContractorsReader | undefined,
+): void {
+  setPragmatikaRuntime({ state, contractors } as unknown as PragmatikaRuntime);
+}
+
+describe('checkContractorsInRegistry.execute', () => {
+  test('без рантайма — not_available', async () => {
+    const out = await checkContractorsInRegistry.execute({}, {}, CONTEXT);
+    expect(out.status).toBe('not_available');
+  });
+
+  test('без читателя контрагентов — not_configured', async () => {
+    useRuntimeWithContractors(stateWith(index()), undefined);
+    const out = await checkContractorsInRegistry.execute({}, {}, CONTEXT);
+    expect(out.status).toBe('not_configured');
+  });
+
+  test('индекс не загружен — not_loaded', async () => {
+    useRuntimeWithContractors(stateWith(null), { listContractors: async () => [] });
+    const out = await checkContractorsInRegistry.execute({}, {}, CONTEXT);
+    expect(out.status).toBe('not_loaded');
+  });
+
+  test('сверяет контрагентов из CRM с реестром', async () => {
+    const reader: CrmContractorsReader = {
+      listContractors: async () => [
+        { id: '1', title: 'Модерн', inn: '7714672850' },
+        { id: '2', title: 'Чужая', inn: '9999999999' },
+        { id: '3', title: 'Без ИНН' },
+      ],
+    };
+    useRuntimeWithContractors(stateWith(index()), reader);
+    const out = await checkContractorsInRegistry.execute({}, {}, CONTEXT);
+    expect(out.status).toBe('ok');
+    expect(out.scanned).toBe(3);
+    expect(out.inRegistryCount).toBe(1);
+    expect(out.inRegistry[0]?.name).toBe('ООО «Модерн»');
+    expect(out.notInRegistryCount).toBe(1);
+    expect(out.withoutInn).toEqual(['Без ИНН']);
+  });
+
+  test('сбой CRM — external_error', async () => {
+    const reader: CrmContractorsReader = {
+      listContractors: async () => {
+        throw new Error('портал упал');
+      },
+    };
+    useRuntimeWithContractors(stateWith(index()), reader);
+    const out = await checkContractorsInRegistry.execute({}, {}, CONTEXT);
+    expect(out.status).toBe('external_error');
+  });
+});
+
 describe('withMinpromtorgTools', () => {
   function declaration(id: string): AgentDeclaration {
     return { id, tools: [], prompt: 'база' } as unknown as AgentDeclaration;
@@ -103,16 +162,24 @@ describe('withMinpromtorgTools', () => {
     expect(result.prompt).toContain('реестр');
   });
 
-  test('агенту documents даёт только сверку, без загрузки файлом', () => {
+  test('агенту documents даёт сверку ИНН и контрагентов, без загрузки файлом', () => {
     const result = withMinpromtorgTools(declaration(DOCUMENTS_AGENT_ID));
     const names = result.tools.map((tool) => tool.name);
     expect(names).toContain(CHECK_SUPPLIERS_IN_REGISTRY_TOOL);
+    expect(names).toContain(CHECK_CONTRACTORS_IN_REGISTRY_TOOL);
     expect(names).not.toContain(LOAD_MINPROMTORG_REGISTRY_TOOL);
   });
 
-  test('не трогает агента order-calc', () => {
-    const original = declaration(ORDER_CALC_AGENT_ID);
-    const result = withMinpromtorgTools(original);
+  test('агенту order-calc даёт только сверку контрагентов', () => {
+    const result = withMinpromtorgTools(declaration(ORDER_CALC_AGENT_ID));
+    const names = result.tools.map((tool) => tool.name);
+    expect(names).toEqual([CHECK_CONTRACTORS_IN_REGISTRY_TOOL]);
+    expect(names).not.toContain(CHECK_SUPPLIERS_IN_REGISTRY_TOOL);
+    expect(names).not.toContain(LOAD_MINPROMTORG_REGISTRY_TOOL);
+  });
+
+  test('не трогает посторонних агентов', () => {
+    const result = withMinpromtorgTools(declaration('site-export'));
     expect(result.tools).toHaveLength(0);
     expect(result.prompt).toBe('база');
   });

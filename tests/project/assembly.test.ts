@@ -18,6 +18,7 @@ type PragmatikaApp = ReturnType<typeof buildPragmatika>['app'];
 const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
   'documents': [
     'askToConfirmWebFields',
+    'checkContractorsInRegistry',
     'checkSuppliersInRegistry',
     'checkTemplateFields',
     'createFile',
@@ -42,6 +43,7 @@ const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
   'order-calc': [
     'askManagerToChoose',
     'buildShortlist',
+    'checkContractorsInRegistry',
     'closeOrder',
     'compareQuotes',
     'confirmQuoteReplacement',
@@ -62,6 +64,7 @@ const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
   ],
   'prices': [
     'answerPriceFileSupplier',
+    'checkContractorsInRegistry',
     'checkSuppliersInRegistry',
     'commitPriceImport',
     'createFile',

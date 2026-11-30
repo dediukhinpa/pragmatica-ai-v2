@@ -22,6 +22,7 @@ const OWNED_ROOT_FILES = [
   'docx-pages-client.ts',
   'docx-pages-prompt.ts',
   'model-clients.ts',
+  'crm-contractors.ts',
   'minpromtorg-client.ts',
   'minpromtorg-registry.ts',
   'minpromtorg-tools.ts',
