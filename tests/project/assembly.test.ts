@@ -143,6 +143,16 @@ describe('сборка агентов Прагматики', () => {
     expect(app.registry.get('site-export').model).toBe('site-export-alias');
   });
 
+  test('подсказки про «да1,2» и PDF-пересчёт привязаны к своим агентам', () => {
+    const { app } = buildPragmatika();
+    const orderCalc = app.registry.get('order-calc').prompt;
+    const prices = app.registry.get('prices').prompt;
+    expect(orderCalc).toContain('да1,2');
+    expect(orderCalc).not.toContain('от100 шт');
+    expect(prices).toContain('от100 шт');
+    expect(prices).not.toContain('да1,2');
+  });
+
   test('все флаги выключены: наборы инструментов равны эталону прежней сборки', () => {
     // Режимы этапа 8z включены по умолчанию; выключатель возвращает прежний набор.
     const { app } = buildPragmatika({

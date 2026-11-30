@@ -54,6 +54,8 @@ import { PRICE_COLUMN_PROMPT } from '../price-column';
 import { configureTurnRuntimeWrap } from './turn-runtime-wrap';
 import { CONTACT_VALUES_PROMPT } from '../contact-values-prompt';
 import { IMAGE_WARNINGS_PROMPT } from '../image-warnings-prompt';
+import { ORDINAL_CONFIRM_PROMPT } from '../ordinal-confirm-prompt';
+import { PDF_PRICE_FALLBACK_PROMPT } from '../pdf-price-fallback-prompt';
 import { PRICE_FILE_ONCE_PROMPT } from '../price-edit-prompt';
 import { PRICES_SCAN_FLOW_PROMPT, withScanFlowTools } from '../scan-price-flow';
 import { turnFileChat } from '../turn-file-buffer';
@@ -823,6 +825,8 @@ function declarationsOf(
       `${declaration.id === PRICES_AGENT_ID && scanFlow ? PRICES_SCAN_FLOW_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID && imageWarnings ? IMAGE_WARNINGS_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID && priceEditFirst ? PRICE_COLUMN_PROMPT : ''}` +
+      `${declaration.id === ORDER_CALC_AGENT_ID ? ORDINAL_CONFIRM_PROMPT : ''}` +
+      `${declaration.id === PRICES_AGENT_ID ? PDF_PRICE_FALLBACK_PROMPT : ''}` +
       CONTACT_VALUES_PROMPT +
       `\n${REPLY_LANGUAGE_PROMPT_RULE}\n`,
   }));
