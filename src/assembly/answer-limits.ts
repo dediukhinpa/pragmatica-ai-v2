@@ -1,10 +1,10 @@
-import {
-  AnthropicModelGateway,
-  AnthropicWebPageReader,
-  AnthropicWebSearch,
-  GatewayImageReader,
-} from '@business-ai/adapters';
 import type { ModelRequest, ModelResponse, ModelStreamEvent } from '@business-ai/core';
+import {
+  PlatformImageReader,
+  PlatformModelGateway,
+  PlatformWebPageReader,
+  PlatformWebSearch,
+} from '../model-clients';
 
 /**
  * Пределы ответа модели (решение владельца 30.11: предел не должен мешать сотруднику).
@@ -104,10 +104,10 @@ function patchGateway(proto: Patchable): void {
 
 /** Поставить обёртки (один раз за процесс). */
 export function installAnswerLimits(): void {
-  const gateway = AnthropicModelGateway.prototype as unknown as Patchable;
+  const gateway = PlatformModelGateway.prototype as unknown as Patchable;
   if (gateway[INSTALLED] === true) return;
   patchGateway(gateway);
-  for (const client of [AnthropicWebSearch, AnthropicWebPageReader, GatewayImageReader]) {
+  for (const client of [PlatformWebSearch, PlatformWebPageReader, PlatformImageReader]) {
     patchRequest(client.prototype as unknown as Patchable);
   }
   gateway[INSTALLED] = true;

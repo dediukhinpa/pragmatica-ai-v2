@@ -1,10 +1,10 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import {
-  AnthropicModelGateway,
-  AnthropicWebPageReader,
-  AnthropicWebSearch,
-  GatewayImageReader,
-} from '@business-ai/adapters';
+  PlatformImageReader,
+  PlatformModelGateway,
+  PlatformWebPageReader,
+  PlatformWebSearch,
+} from '../../src/model-clients';
 import type { AgentRunResult } from '@business-ai/core';
 import { buildDeclaration, callTool, scriptedRuntime } from '@business-ai/testing';
 import {
@@ -46,7 +46,7 @@ function gatewayOf(stopReason: string, bodies: Array<Record<string, unknown>>) {
       usage: { input_tokens: 1, output_tokens: 1 },
     });
   }) as unknown as typeof fetch;
-  return new AnthropicModelGateway({
+  return new PlatformModelGateway({
     baseUrl: 'http://gateway.test',
     apiKey: 'test',
     defaultMaxTokens: AGENT_MAX_TOKENS,
@@ -74,10 +74,10 @@ describe('нижняя граница предела ответа', () => {
   });
 
   test('поиск, чтение страниц и фото идут через обёртку, повтор её не удваивает', () => {
-    const before = AnthropicModelGateway.prototype.complete;
+    const before = PlatformModelGateway.prototype.complete;
     installAnswerLimits();
-    expect(AnthropicModelGateway.prototype.complete).toBe(before);
-    for (const client of [AnthropicWebSearch, AnthropicWebPageReader, GatewayImageReader]) {
+    expect(PlatformModelGateway.prototype.complete).toBe(before);
+    for (const client of [PlatformWebSearch, PlatformWebPageReader, PlatformImageReader]) {
       const proto = client.prototype as unknown as { request: { name: string } };
       expect(proto.request.name).toBe('limitedRequest');
     }

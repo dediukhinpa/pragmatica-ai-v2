@@ -21,6 +21,7 @@ const OWNED_ROOT_FILES = [
   'document-places.ts',
   'docx-pages-client.ts',
   'docx-pages-prompt.ts',
+  'model-clients.ts',
   'docx-pages.ts',
   'price-column.ts',
   'price-column-client.ts',

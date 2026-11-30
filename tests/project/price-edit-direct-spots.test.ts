@@ -417,7 +417,7 @@ describe('просьба менять все цены', () => {
   const run = (edit: { includeFrom?: boolean; allPlaces?: boolean }, oldPrice: number) =>
     editPriceInFile.execute({ path, edits: [{ oldPrice, newPrice: 11_946, ...edit }] }, deps, ctx);
 
-  test('одинаковые блоки: без allPlaces вопрос, с ним правятся оба, тираж не трогается', async () => {
+  test('одинаковые блоки: без allPlaces вопрос, с ним правятся оба, тираж прежний', async () => {
     const block = '1 набор - 6400 рублей';
     const spots = [
       at('4', block, '6400'),
