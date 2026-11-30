@@ -403,3 +403,51 @@ describe('ожидание, записанное до 9q, читается', () 
     expect(priceEditFollowupSchema.safeParse({ ...base, changes: [withSpot] }).success).toBe(true);
   });
 });
+
+describe('просьба менять все цены', () => {
+  const at = (shape: string, context: string, text: string): PptxPriceSpot => ({
+    kind: 'pptx',
+    slide: 22,
+    shape,
+    paragraph: 1,
+    start: context.lastIndexOf(text),
+    text,
+    context,
+  });
+  const run = (edit: { includeFrom?: boolean; allPlaces?: boolean }, oldPrice: number) =>
+    editPriceInFile.execute({ path, edits: [{ oldPrice, newPrice: 11_946, ...edit }] }, deps, ctx);
+
+  test('одинаковые блоки: без allPlaces вопрос, с ним правятся оба, тираж не трогается', async () => {
+    const block = '1 набор - 6400 рублей';
+    const spots = [
+      at('4', block, '6400'),
+      at('9', block, '6400'),
+      at('10', 'тираж до конца года: 6400 шт', '6400'),
+    ];
+    await setup(new StubSpotReader(mapOf(spots)));
+    expect((await run({}, 6400)).status).toBe('ambiguous');
+    const out = await run({ allPlaces: true }, 6400);
+    expect(out.status).toBe('sent');
+    expect(editor.requests[0]?.edits.map((edit) => edit.shape)).toEqual(['4', '9']);
+  });
+
+  test('то же число в таблице: allPlaces не угадывает, а спрашивает', async () => {
+    expect((await run({ allPlaces: true }, 680)).status).toBe('ambiguous');
+    expect(editor.requests).toHaveLength(0);
+  });
+
+  test('«от N» и диапазон правятся только с includeFrom, «от 100 шт» никогда', async () => {
+    const line = 'от 100 шт — от 190 руб от 300 шт — от 190 руб';
+    const range = 'от 15 до 20 рублей за шт';
+    await setup(
+      new StubSpotReader(
+        mapOf([at('3', line, '190 руб'), at('3', line, '100'), at('7', range, '15')]),
+      ),
+    );
+    expect((await run({}, 190)).status).toBe('not_found');
+    expect((await run({ includeFrom: true }, 100)).status).toBe('not_found');
+    expect((await run({ includeFrom: true }, 190)).status).toBe('sent');
+    expect((await run({ includeFrom: true }, 15)).status).toBe('sent');
+    expect(editor.requests[0]?.edits[0]?.start).toBe(line.lastIndexOf('190 руб'));
+  });
+});

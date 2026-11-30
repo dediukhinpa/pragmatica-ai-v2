@@ -40,6 +40,7 @@ import {
 import { labelTables, type TableLabel } from './price-table-places';
 import {
   findSpotCandidates,
+  isMoneySpot,
   isPlainPrice,
   loadSpotMap,
   normalizeText as normalize,
@@ -138,6 +139,10 @@ const editSpecSchema = z.object({
    * файлом в конце хода).
    */
   decimals: z.number().int().min(0).max(PRICE_DECIMALS_MAX).optional(),
+  /** Править и цены «от N», «до N», диапазоны в тексте: сотрудник просил менять все цены. */
+  includeFrom: z.boolean().optional(),
+  /** Править эту цену во всех подходящих местах текста, а не спрашивать, в каком. */
+  allPlaces: z.boolean().optional(),
 });
 type EditSpec = z.infer<typeof editSpecSchema>;
 
@@ -313,6 +318,17 @@ function findCandidates(
 
 /** Метка таблицы, когда место не определено. */
 const NO_LABEL: TableLabel = { kind: null, text: null };
+
+/**
+ * Места, которые правит указание; null - сотрудника надо спросить. Несколько мест сразу
+ * (`allPlaces`) - только числа в тексте с валютой рядом: в таблице то же число бывает тиражом.
+ */
+function placesOf(found: readonly Candidate[], spec: EditSpec): Candidate[] | null {
+  if (found.length === 1) return [...found];
+  if (spec.allPlaces !== true || found.some((item) => item.spot === undefined)) return null;
+  const money = found.filter((item) => item.spot !== undefined && isMoneySpot(item.spot));
+  return money.length === 0 ? null : money;
+}
 
 /** Описание указания сотрудника для сообщений («цена 680», «слайд 11»). */
 function describeSpec(spec: EditSpec): string {
@@ -527,7 +543,10 @@ export const editPriceInFile = serializedPerTurn(defineTool<DirectInput, DirectO
     'rowText (название позиции, артикул). Если oldPrice встречается в файле несколько раз и ' +
     'указание места не различает их, файл НЕ правится: status=ambiguous, варианты в variants - ' +
     'задай сотруднику ОДИН короткий вопрос с вариантами (слайд/строка) и повтори вызов с ' +
-    'уточнением. status=not_found - такой цены на этом месте нет, ничего не придумывай. ' +
+    'уточнением. Просил менять ВСЕ цены (умножить, прибавить процент) - вопросов о месте не ' +
+    'нужно: у чисел в тексте передай allPlaces=true (одинаковые цены во всех блоках) и ' +
+    'includeFrom=true (цены «от N» и диапазоны; слова вокруг и тиражи не меняются). ' +
+    'status=not_found - такой цены на этом месте нет, ничего не придумывай. ' +
     'После status=sent в ТОМ ЖЕ ответе: перечисли изменения из changes (было → стало, место); ' +
     'если supplier=null - спроси «это поставщик X?» или «как называется поставщик?»; спроси ' +
     '«обновить цены этих позиций в базе?». В базу ничего не пиши без явного «да» сотрудника ' +
@@ -595,7 +614,8 @@ export const editPriceInFile = serializedPerTurn(defineTool<DirectInput, DirectO
               (spotMap?.truncated === true ? ` ${SPOTS_TRUNCATED_NOTE}` : ''),
         };
       }
-      if (found.length > 1) {
+      const places = placesOf(found, spec);
+      if (places === null) {
         return {
           ...none,
           status: 'ambiguous' as const,
@@ -605,13 +625,13 @@ export const editPriceInFile = serializedPerTurn(defineTool<DirectInput, DirectO
             'указание сотрудника не различает места. Файл не изменён и не отправлен. Задай ' +
             'ОДИН короткий вопрос с вариантами из variants (слайд или страница и строка), без ' +
             'других вопросов. После ответа вызови инструмент снова с slide/page/sheet и ' +
-            'row или rowText.',
+            'row или rowText. Если сотрудник уже просил менять все цены, не спрашивай: ' +
+            'повтори с allPlaces=true (места в тексте) или с row (ячейки таблиц).',
         };
       }
-      const [only] = found;
+      const [only] = places;
       if (only === undefined) continue;
-      const cellKey = placeKey(only);
-      if (taken.has(cellKey)) {
+      if (places.some((item) => taken.has(placeKey(item)))) {
         throw new DomainError('invalid_input', 'Две правки указывают на одну и ту же ячейку.');
       }
       // Округление не должно обнулить цену или вернуть прежнюю: модель увидит причину и
@@ -631,9 +651,11 @@ export const editPriceInFile = serializedPerTurn(defineTool<DirectInput, DirectO
             'старой: править нечего. Передай decimals, если сотрудник просил больше знаков.',
         );
       }
-      taken.add(cellKey);
-      planned.push(only);
-      specs.push(spec);
+      for (const item of places) {
+        taken.add(placeKey(item));
+        planned.push(item);
+        specs.push(spec);
+      }
     }
     // Правки прежних отправок хода: место, названное заново, берёт новую цену, остальные
     // остаются в файле. Повтор той же отправки (после сбоя) прежних правок не подмешивает.
@@ -644,11 +666,12 @@ export const editPriceInFile = serializedPerTurn(defineTool<DirectInput, DirectO
       const parsedSpec = editSpecSchema.safeParse(entry.spec);
       if (!parsedSpec.success) continue;
       const found = findCandidates(parsed, labels, parsedSpec.data, spots);
-      const [only] = found;
-      if (found.length !== 1 || only === undefined || taken.has(placeKey(only))) continue;
-      taken.add(placeKey(only));
-      carriedPlanned.push(only);
-      carriedSpecs.push(parsedSpec.data);
+      for (const item of placesOf(found, parsedSpec.data) ?? []) {
+        if (taken.has(placeKey(item))) continue;
+        taken.add(placeKey(item));
+        carriedPlanned.push(item);
+        carriedSpecs.push(parsedSpec.data);
+      }
     }
     planned.unshift(...carriedPlanned);
     specs.unshift(...carriedSpecs);

@@ -118,7 +118,8 @@ export const listPriceSpots = defineTool<SpotsInput, SpotsOutput, PricesDeps>({
     'из readPriceFile, или просит «что за цены на слайде N» и «на странице N». Передай path ' +
     'файла и, если известны, slide (презентация) или page (pdf). Это только список: цену правит ' +
     'editPriceInFile (передай slide или page и слова из текста вокруг числа в rowText). Числа ' +
-    'с editable=false («от N», диапазон) как точная цена не правятся. status=not_available - ' +
+    'с editable=false («от N», диапазон) правятся только с includeFrom=true, когда сотрудник ' +
+    'просил менять все цены. status=not_available - ' +
     'сервис не вернул карту (выключено или сбой): скажи, что числа вне таблиц сейчас не вижу. ' +
     'Цены в картинках и диаграммах (unreachableCount) не правятся никогда.',
   inputSchema,
