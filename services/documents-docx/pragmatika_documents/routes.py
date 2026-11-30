@@ -10,11 +10,17 @@ from __future__ import annotations
 
 import base64
 import logging
+import tempfile
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any, BinaryIO
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from openpyxl.utils.exceptions import InvalidFileException
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
+from zipfile import BadZipFile
 
 from documents.api import (
     DETAIL_CORRUPT,
@@ -32,7 +38,7 @@ from documents.file_routes import RESULT_CONTENT_KEY
 from documents.models import CorruptDocumentError, DocumentTooLargeError
 from documents.office_convert import ERR_SPOOL_UNAVAILABLE, ConversionError, prepare_docx
 from documents.priority_gate import PriorityGate
-from documents.source import Source, read_all
+from documents.source import Source, open_source, read_all
 from pragmatika_documents.contract_kind import (
     MAX_OWN_VALUE_CHARS,
     MAX_OWN_VALUES,
@@ -52,6 +58,14 @@ from pragmatika_documents.docx_amend import (
 )
 from pragmatika_documents.docx_pages import document_pages
 from pragmatika_documents.docx_signatory import SignatoryForms, replace_signatory
+from pragmatika_documents.minpromtorg_index import (
+    DEFAULT_REGISTRY_URL,
+    DEFAULT_USER_AGENT,
+    RegistryFetchError,
+    RegistryFormatError,
+    build_registry_index,
+    fetch_registry_file,
+)
 from pragmatika_documents.xlsx_column import add_price_column
 
 logger = logging.getLogger(__name__)
@@ -66,6 +80,10 @@ ROUTE_CLASSIFY = "/docx/classify"
 ROUTE_PAGES = "/docx/pages"
 # Префикс общий с остальными проектными ручками: по нему их отличают проверки выкатки.
 ROUTE_PRICE_COLUMN = "/docx/xlsx-price-column"
+# Забор реестра Минпромторга с источника и разбор в индекс по ИНН (суточная задача).
+ROUTE_MINPROMTORG_FETCH = "/docx/minpromtorg-fetch"
+# Разбор присланного файла реестра в индекс по ИНН (запасной путь: сотрудник прислал XLSX).
+ROUTE_MINPROMTORG_INDEX = "/docx/minpromtorg-index"
 # Все маршруты пакета: по ним проверка маршрутов и тесты отличают проектные ручки.
 DOCX_ROUTES = (
     ROUTE_AMEND,
@@ -74,7 +92,12 @@ DOCX_ROUTES = (
     ROUTE_CLASSIFY,
     ROUTE_PAGES,
     ROUTE_PRICE_COLUMN,
+    ROUTE_MINPROMTORG_FETCH,
+    ROUTE_MINPROMTORG_INDEX,
 )
+# Коды отказов ручек реестра (машинные, без значений наружу).
+ERR_REGISTRY_FETCH = "registry_fetch_failed"
+ERR_REGISTRY_FORMAT = "registry_format"
 ERR_BAD_REQUEST = "bad_request"
 MAX_SIGNATORY_FORM_CHARS = 200
 MAX_COLUMN_TITLE_CHARS = 100
@@ -193,6 +216,39 @@ class PriceColumnRequest(PriceColumnParams):
     """Тело запроса новой колонки цены: xlsx в base64."""
 
     content_base64: str
+
+
+# Ошибки битого/нечитаемого xlsx при разборе реестра: наружу уходят как 422 registry_format.
+_REGISTRY_CORRUPT_ERRORS = (RegistryFormatError, BadZipFile, InvalidFileException)
+
+
+class RegistryIndexParams(BaseModel):
+    """Параметры разбора присланного файла реестра: имя файла."""
+
+    file_name: str = Field(min_length=1)
+
+
+class RegistryIndexRequest(RegistryIndexParams):
+    """Тело запроса разбора реестра: xlsx в base64."""
+
+    content_base64: str
+
+
+async def _read_json_object(request: Request) -> dict[str, Any]:
+    """Тело запроса как объект; пустое или не объект — пустой словарь (все поля опциональны)."""
+    try:
+        payload = await request.json()
+    except (ValueError, TypeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _fetch_and_index(url: str, user_agent: str) -> dict[str, Any]:
+    """Забирает файл реестра во временную папку и строит индекс по ИНН (блокирующе)."""
+    with tempfile.TemporaryDirectory(prefix="minpromtorg-") as tmp_dir:
+        destination = Path(tmp_dir) / "registry.xlsx"
+        fetch_registry_file(destination, url=url, user_agent=user_agent)
+        return build_registry_index(destination).as_dict()
 
 
 def decode_docx(content_base64: str) -> bytes:
@@ -419,3 +475,45 @@ def register_docx_routes(
         return await _guarded(
             file_route(request, PriceColumnRequest, PriceColumnParams, decode_docx, run, gate)
         )
+
+    @app.post(ROUTE_MINPROMTORG_FETCH)
+    async def minpromtorg_fetch_route(request: Request) -> Response:
+        """Забирает реестр Минпромторга с источника и отдаёт индекс по ИНН.
+
+        Основной путь обновления (суточная задача). Тело JSON необязательно: `url` и
+        `user_agent` переопределяют умолчания. Ответ — `{sheet, row_count, inn_count, by_inn}`.
+        Источник не отдал книгу - 503 `registry_fetch_failed`; книга не распознана - 422
+        `registry_format`. Разбор блокирующий (~мин), поэтому идёт в пуле потоков.
+        """
+        payload = await _read_json_object(request)
+        url = str(payload.get("url") or DEFAULT_REGISTRY_URL)
+        user_agent = str(payload.get("user_agent") or DEFAULT_USER_AGENT)
+        try:
+            answer = await run_in_threadpool(_fetch_and_index, url, user_agent)
+        except RegistryFetchError as exc:
+            logger.warning("забор реестра не удался: %s", exc)
+            raise HTTPException(HTTP_UNAVAILABLE, {"error": ERR_REGISTRY_FETCH}) from exc
+        except _REGISTRY_CORRUPT_ERRORS as exc:
+            raise HTTPException(HTTP_UNPROCESSABLE, {"error": ERR_REGISTRY_FORMAT}) from exc
+        return JSONResponse(answer)
+
+    @app.post(ROUTE_MINPROMTORG_INDEX)
+    async def minpromtorg_index_route(request: Request) -> Response:
+        """Разбирает присланный файл реестра (xlsx) в индекс по ИНН (запасной путь).
+
+        Книга не распознана - 422 `registry_format`; размер сверх предела - 413. Ответ тот же,
+        что у `minpromtorg-fetch`.
+        """
+
+        def run(data: Source, _body: RegistryIndexParams, _sink: BinaryIO | None) -> dict[str, Any]:
+            with open_source(data) as handle:
+                return build_registry_index(handle).as_dict()
+
+        try:
+            return await _guarded(
+                file_route(
+                    request, RegistryIndexRequest, RegistryIndexParams, decode_docx, run, gate
+                )
+            )
+        except _REGISTRY_CORRUPT_ERRORS as exc:
+            raise HTTPException(HTTP_UNPROCESSABLE, {"error": ERR_REGISTRY_FORMAT}) from exc
