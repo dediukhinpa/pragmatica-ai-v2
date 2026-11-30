@@ -41,6 +41,7 @@ import { reminderValidator, scheduleReminder } from './schedule-reminder';
 import { searchKnowledgeSuppliers, searchWeb } from './search-sources';
 import { SHORTLIST_PAGING_PROMPT, showMoreSuppliers } from '../../shortlist-paging';
 import { SUPPLIER_DISCOVERY_PROMPT, supplierDiscoveryTools } from '../../supplier-discovery';
+import { prepareContactsFromSite } from '../../supplier-site-contacts';
 import { quoteSummaryValidator, sendQuoteSummary } from './send-quote-summary';
 import { withRequestRef } from './request-title';
 import { ORDER_CALC_GREETING, ORDER_CALC_MAIL_GREETING } from './greeting';
@@ -224,7 +225,9 @@ export function createOrderCalcAgent(options: OrderCalcAgentOptions): AgentDecla
       // Допустимые заявки инструмент проверяет сам по последней сводке.
       .concat(reminderReply ? [answerOrderReminder] : [])
       // Без withRequestRef: у инструментов пополнения базы нет заявки (этап 8z).
-      .concat(options.supplierDiscovery === true ? supplierDiscoveryTools : []),
+      .concat(options.supplierDiscovery === true
+        ? [...supplierDiscoveryTools, prepareContactsFromSite]
+        : []),
     validators: [
       selectionValidator,
       quoteValidator,

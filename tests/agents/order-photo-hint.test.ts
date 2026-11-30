@@ -12,7 +12,11 @@ import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { readIntakeSource } from '../../src/agents/order-calc/read-intake-source';
 import { searchKnowledgeSuppliers, searchWeb } from '../../src/agents/order-calc/search-sources';
 import { type OrderCalcDeps } from '../../src/agents/order-calc/deps';
-import { PHOTO_HINT_LINE, notePhotosSeen } from '../../src/agents/order-calc/photo-hint';
+import {
+  PHOTO_HINT_LINE,
+  notePhotosSeen,
+  photoHintLine,
+} from '../../src/agents/order-calc/photo-hint';
 import { loadProposal, saveProposal } from '../../src/agents/order-calc/state';
 import type { ShortlistProposal } from '../../src/kit/domain/shortlist';
 import { BUSY_PHOTO_LINE, UNREADABLE_PHOTO_LINE } from '@business-ai/core';
@@ -122,8 +126,22 @@ describe('этап 189: фраза о непрочитанных фото стр
     expect(texts().join('\n')).not.toContain(UNREADABLE_PHOTO_LINE);
   });
 
-  test('старая запись состояния без поля unreadable валидна: общая фраза', async () => {
+  test('после показа счётчики забыты: под следующей заявкой фразы о старом фото нет', async () => {
+    await notePhotosSeen(deps.state, CTX.threadId, 'task', 1, [UNAVAILABLE]);
+    await show();
+    expect(texts().join('\n')).toContain(PHOTO_HINT_LINE);
+    expect(await photoHintLine(deps.state, CTX.threadId, 'req-next')).toBeUndefined();
+  });
+
+  test('запись прежней версии, которая не сбрасывалась, не читается', async () => {
     await deps.state.put('order-calc:photo-seen', CTX.threadId, {
+      sources: { task: { images: 1, read: 0 } },
+    });
+    expect(await photoHintLine(deps.state, CTX.threadId, 'req-next')).toBeUndefined();
+  });
+
+  test('старая запись состояния без поля unreadable валидна: общая фраза', async () => {
+    await deps.state.put('order-calc:photo-seen.v2', CTX.threadId, {
       sources: { task: { images: 1, read: 0 } },
     });
     await show();

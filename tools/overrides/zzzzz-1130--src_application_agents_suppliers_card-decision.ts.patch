@@ -1,0 +1,79 @@
+--- src/application/agents/suppliers/card-decision.ts
++++ src/application/agents/suppliers/card-decision.ts
+@@ -38,7 +38,10 @@
+     .string()
+     .min(1)
+     .optional()
+-    .describe('requestId из ответа prepare*; нет - последний показ в этом чате'),
++    .describe(
++      'requestId из ответа prepare*; нет - единственный ждущий показ в этом чате. Показано ' +
++        'несколько карточек - вызови по разу на каждую со своим requestId',
++    ),
+   /**
+    * Поправка сотрудника к показанной карточке в том же ответе («сохрани, но телефон другой»):
+    * накладывается на поля показа (поле целиком заменяется), затем карточка проверяется заново.
+@@ -86,16 +89,54 @@
+ const ACCESS_DENIED_TEXT =
+   'Записывать карточки поставщиков в общую базу могут только руководители отделов и ' +
+   'менеджеры закупок с доступом.';
++/** Название карточки без имени в списке ждущих. */
++const UNNAMED_CARD = 'без названия';
+ const CHANGES_NOT_ALLOWED_TEXT =
+   'Поправку можно передать только для карточки; для заметки и пачки подготовь их заново.';
+ 
+-/** Токен запроса, к которому относится ответ: явный id или последний показ треда. */
++/** Показы последнего прохода, которые ещё ждут ответа (пачка из файла сюда не входит). */
++async function openTokens(
++  deps: SupplierCardsDeps,
++  threadId: string,
++): Promise<Array<{ token: string; name: string }>> {
++  const pending = await pendingSupplierRequest(deps.state, threadId);
++  const open: Array<{ token: string; name: string }> = [];
++  for (const token of pending?.tokens ?? []) {
++    const request = await readState(
++      deps.state,
++      SUPPLIER_CARD_REQUEST_NAMESPACE,
++      token,
++      cardRequestSchema,
++    );
++    if (request === null || request.closedAt !== undefined) continue;
++    open.push({ token, name: request.fields?.name ?? UNNAMED_CARD });
++  }
++  return open;
++}
++
++/**
++ * Показов несколько, а id не передан: угадывать нельзя, иначе «да, всех» четыре раза записало бы
++ * одну и ту же карточку. Исключение, а не результат: результат сохранился бы для повтора.
++ */
++function severalPendingError(open: ReadonlyArray<{ token: string; name: string }>): DomainError {
++  const list = open.map((item) => `${item.token} - ${item.name}`).join('; ');
++  return new DomainError(
++    'invalid_input',
++    `Ждут ответа несколько карточек, ничего не записано. Вызови инструмент отдельно для ` +
++      `каждой, о которой ответил сотрудник, с её requestId: ${list}`,
++  );
++}
++
++/** Токен запроса, к которому относится ответ: явный id или единственный ждущий показ треда. */
+ async function resolveToken(
+   deps: SupplierCardsDeps,
+   threadId: string,
+   input: Pick<Input, 'requestId'>,
+ ): Promise<string | null> {
+   if (input.requestId !== undefined) return input.requestId;
++  const open = await openTokens(deps, threadId);
++  if (open.length > 1) throw severalPendingError(open);
++  if (open[0] !== undefined) return open[0].token;
+   return (await pendingSupplierRequest(deps.state, threadId))?.token ?? null;
+ }
+ 
+@@ -147,6 +188,8 @@
+   idempotencyPredecessor: async (input, host, threadId) => {
+     const deps = host.supplierCards;
+     if (deps === undefined || input.requestId !== undefined) return '';
++    const open = await openTokens(deps, threadId);
++    if (open.length > 0) return open.map((item) => item.token).join(',');
+     return (await pendingSupplierRequest(deps.state, threadId))?.token ?? '';
+   },
+   async execute(input, host, context) {

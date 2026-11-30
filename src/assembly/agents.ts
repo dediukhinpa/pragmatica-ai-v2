@@ -46,6 +46,7 @@ import {
 import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { withPriceCopyTools } from './price-copy-tools';
 import { configureTurnRuntimeWrap } from './turn-runtime-wrap';
+import { CONTACT_VALUES_PROMPT } from '../contact-values-prompt';
 import { IMAGE_WARNINGS_PROMPT } from '../image-warnings-prompt';
 import { PRICE_FILE_ONCE_PROMPT } from '../price-edit-prompt';
 import { PRICES_SCAN_FLOW_PROMPT, withScanFlowTools } from '../scan-price-flow';
@@ -798,6 +799,7 @@ function declarationsOf(
       `${declaration.id === PRICES_AGENT_ID && onceFile ? PRICE_FILE_ONCE_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID && scanFlow ? PRICES_SCAN_FLOW_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID && imageWarnings ? IMAGE_WARNINGS_PROMPT : ''}` +
+      CONTACT_VALUES_PROMPT +
       `\n${REPLY_LANGUAGE_PROMPT_RULE}\n`,
   }));
 }

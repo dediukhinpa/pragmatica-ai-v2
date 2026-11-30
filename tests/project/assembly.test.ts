@@ -204,7 +204,11 @@ describe('сборка агентов Прагматики', () => {
     const on = buildPragmatika({ SUPPLIER_CARDS_ENABLED: 'true' }).app;
     const had = toolsOf(cards, 'order-calc');
     const added = toolsOf(on, 'order-calc').filter((n) => !had.includes(n));
-    expect(added).toEqual(['findSuppliersForBase', 'prepareDiscoveredSupplierCards']);
+    expect(added).toEqual([
+      'findSuppliersForBase',
+      'prepareContactsFromSite',
+      'prepareDiscoveredSupplierCards',
+    ]);
     for (const id of ['prices', 'documents', 'site-export']) {
       expect(toolsOf(on, id)).toEqual(toolsOf(cards, id));
     }

@@ -66,6 +66,8 @@ const OWNED_ROOT_FILES = [
   'shortlist-paging.ts',
   'shortlist-paging-state.ts',
   'supplier-discovery.ts',
+  'supplier-site-contacts.ts',
+  'contact-values-prompt.ts',
   'supplier-discovery-state.ts',
   'supplier-identity.ts',
 ];

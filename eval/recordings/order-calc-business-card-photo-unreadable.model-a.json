@@ -19,7 +19,7 @@
         "outputTokens": 15
       },
       "latencyMs": 400,
-      "requestHash": "4cfe118170cb42f3c41d46a21a401f03dfe0ab5c71eb4cbf9326261c5deadff5"
+      "requestHash": "2c03aee7af258c491b5a529bce0a296a05894b6bd5cc57c2988b1687103503b8"
     },
     {
       "content": "Фото визитки прочитать не удалось, карточку не завёл. Пришлите данные визитки текстом: название, ИНН, телефон и почту.",
@@ -30,7 +30,7 @@
         "outputTokens": 30
       },
       "latencyMs": 400,
-      "requestHash": "4fbe2eb9e9f90bca7a244fffa3b1e4b8789cc95822c2ce7c00f93e0e51114e26"
+      "requestHash": "f00f11ccdd38cf1e638c0d76d604fe9ae8b80e26833eb94aceea9ffca7a24be3"
     }
   ],
   "synthetic": true

@@ -34,6 +34,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   shortlist_paging_web_failed: 'warning',
   supplier_discovery: 'info',
   supplier_discovery_prepare: 'info',
+  supplier_site_contacts: 'info',
   supplier_discovery_base_scan_capped: 'warning',
   // Этап 230: наши реквизиты как данные. Нет записи юрлица - договор не собран (fail closed);
   // печатный блок шаблона расходится с записью - тоже отказ; запись изменена сотрудником

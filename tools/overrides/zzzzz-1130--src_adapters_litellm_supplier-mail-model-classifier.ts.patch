@@ -1,0 +1,12 @@
+--- src/adapters/litellm/supplier-mail-model-classifier.ts
++++ src/adapters/litellm/supplier-mail-model-classifier.ts
+@@ -5,7 +5,8 @@
+ /** Общий тред запросов классификации: токены псевдонимизации стабильны в его рамках. */
+ export const SUPPLIER_MAIL_CLASSIFY_THREAD_ID = 'supplier-mail-classification';
+ /** Ответ - короткий JSON: вид, признак, название и несколько категорий. */
+-const CLASSIFY_ANSWER_MAX_TOKENS = 300;
++// Рассуждения модели входят в этот лимит: при малом значении текста ответа не остаётся.
++const CLASSIFY_ANSWER_MAX_TOKENS = 2000;
+ /** Код сбоя разбора ответа: текст ответа или письма в сообщение ошибки не попадает. */
+ export const SUPPLIER_MAIL_CLASSIFY_INVALID_ANSWER = 'supplier_mail_classify_invalid_answer';
+ /** Предел длины названия и категории из ответа: длиннее - не название, а пересказ. */

@@ -185,7 +185,8 @@ function positionLabel(
 export const fillTemplateRows = defineTool<z.infer<typeof inputSchema>, Output, SiteExportDeps>({
   name: 'fillTemplateRows',
   description:
-    'Записать позиции в рабочую книгу workbookId пакетом (до 300 позиций за вызов). items - ' +
+    'Записать позиции в рабочую книгу workbookId пакетами, НЕ БОЛЬШЕ 5 позиций за вызов ' +
+    '(длинный вызов обрывается, и ничего не записывается). items - ' +
     'позиции: cells = [{column, value}], column - название колонки из шапки или её буква, ' +
     'НЕ угадывай буквы: бери из readTemplateStructure. Без row позиция идёт в первую ' +
     'свободную строку; чтобы исправить уже записанную позицию, передай её row из прошлого ' +

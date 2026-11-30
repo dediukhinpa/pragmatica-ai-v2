@@ -1,0 +1,37 @@
+--- tests/application/agents/order-photo-hint.test.ts
++++ tests/application/agents/order-photo-hint.test.ts
+@@ -5,7 +5,7 @@
+ import { readIntakeSource } from '../../../src/application/agents/order-calc/read-intake-source';
+ import { searchKnowledgeSuppliers, searchWeb } from '../../../src/application/agents/order-calc/search-sources';
+ import { type OrderCalcDeps } from '../../../src/application/agents/order-calc/deps';
+-import { PHOTO_HINT_LINE, notePhotosSeen } from '../../../src/application/agents/order-calc/photo-hint';
++import { PHOTO_HINT_LINE, notePhotosSeen, photoHintLine } from '../../../src/application/agents/order-calc/photo-hint';
+ import { loadProposal, saveProposal } from '../../../src/application/agents/order-calc/state';
+ import type { ShortlistProposal } from '../../../src/domain/shortlist';
+ import { BUSY_PHOTO_LINE, UNREADABLE_PHOTO_LINE } from '@business-ai/core';
+@@ -115,10 +115,24 @@
+     expect(texts().join('\n')).not.toContain(UNREADABLE_PHOTO_LINE);
+   });
+ 
+-  test('старая запись состояния без поля unreadable валидна: общая фраза', async () => {
++  test('после показа счётчики забыты: под следующей заявкой фразы о старом фото нет', async () => {
++    await notePhotosSeen(deps.state, CTX.threadId, 'task', 1, [UNAVAILABLE]);
++    await show();
++    expect(texts().join('\n')).toContain(PHOTO_HINT_LINE);
++    expect(await photoHintLine(deps.state, CTX.threadId, 'req-next')).toBeUndefined();
++  });
++
++  test('запись прежней версии, которая не сбрасывалась, не читается', async () => {
+     await deps.state.put('order-calc:photo-seen', CTX.threadId, {
+       sources: { task: { images: 1, read: 0 } },
+     });
++    expect(await photoHintLine(deps.state, CTX.threadId, 'req-next')).toBeUndefined();
++  });
++
++  test('старая запись состояния без поля unreadable валидна: общая фраза', async () => {
++    await deps.state.put('order-calc:photo-seen.v2', CTX.threadId, {
++      sources: { task: { images: 1, read: 0 } },
++    });
+     await show();
+     expect(texts().join('\n')).toContain(PHOTO_HINT_LINE);
+   });
