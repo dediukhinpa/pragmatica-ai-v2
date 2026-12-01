@@ -56,8 +56,16 @@ from pragmatika_documents.docx_amend import (
     read_party_block,
     validate_number_edit,
 )
+from pragmatika_documents.docx_appendix import extract_appendix
 from pragmatika_documents.docx_pages import document_pages
 from pragmatika_documents.docx_signatory import SignatoryForms, replace_signatory
+from pragmatika_documents.docx_specification import (
+    SpecificationDeal,
+    SpecificationLine,
+    refill_specification,
+)
+from pragmatika_documents.forms import FORM_MIME_TYPES, fill_form, open_form, scan_form
+from pragmatika_documents.form_model import FieldValue
 from pragmatika_documents.minpromtorg_index import (
     DEFAULT_REGISTRY_URL,
     DEFAULT_USER_AGENT,
@@ -84,6 +92,12 @@ ROUTE_PRICE_COLUMN = "/docx/xlsx-price-column"
 ROUTE_MINPROMTORG_FETCH = "/docx/minpromtorg-fetch"
 # Разбор присланного файла реестра в индекс по ИНН (запасной путь: сотрудник прислал XLSX).
 ROUTE_MINPROMTORG_INDEX = "/docx/minpromtorg-index"
+# Приложение № 1 нашего шаблона отдельным файлом и новая спецификация по присланной форме.
+ROUTE_APPENDIX = "/docx/appendix-extract"
+ROUTE_SPEC_REFILL = "/docx/spec-refill"
+# Поля присланной формы (docx, doc, rtf, xlsx) и их заполнение.
+ROUTE_FORM_FIELDS = "/docx/form-fields"
+ROUTE_FORM_FILL = "/docx/form-fill"
 # Все маршруты пакета: по ним проверка маршрутов и тесты отличают проектные ручки.
 DOCX_ROUTES = (
     ROUTE_AMEND,
@@ -94,6 +108,10 @@ DOCX_ROUTES = (
     ROUTE_PRICE_COLUMN,
     ROUTE_MINPROMTORG_FETCH,
     ROUTE_MINPROMTORG_INDEX,
+    ROUTE_APPENDIX,
+    ROUTE_SPEC_REFILL,
+    ROUTE_FORM_FIELDS,
+    ROUTE_FORM_FILL,
 )
 # Коды отказов ручек реестра (машинные, без значений наружу).
 ERR_REGISTRY_FETCH = "registry_fetch_failed"
@@ -102,6 +120,21 @@ ERR_BAD_REQUEST = "bad_request"
 MAX_SIGNATORY_FORM_CHARS = 200
 MAX_COLUMN_TITLE_CHARS = 100
 MAX_PRICE_FACTOR = 100
+# Пределы запроса новых ручек; смысл значений проверяют сами операции.
+MAX_SPEC_LINES = 500
+MAX_FORM_VALUES = 300
+MAX_PARAM_CHARS = 4000
+# Параметры /docx/spec-refill, которые без изменений переходят в данные новой сделки.
+DEAL_PARAMS = {
+    "total",
+    "total_text",
+    "vat_rate",
+    "vat_sum",
+    "spec_number",
+    "spec_date",
+    "contract_number",
+    "contract_date",
+}
 
 
 class OwnRequisitesModel(BaseModel):
@@ -218,6 +251,92 @@ class PriceColumnRequest(PriceColumnParams):
     content_base64: str
 
 
+class AppendixParams(BaseModel):
+    """Параметры /docx/appendix-extract: имя файла и номер приложения."""
+
+    file_name: str = Field(min_length=1)
+    number: int
+
+
+class AppendixRequest(AppendixParams):
+    """Тело /docx/appendix-extract: наш шаблон договора в base64."""
+
+    content_base64: str
+
+
+class SpecificationLineModel(BaseModel):
+    """Позиция новой спецификации: значения посчитаны ядром."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(max_length=MAX_PARAM_CHARS)
+    quantity: str = Field(max_length=MAX_PARAM_CHARS)
+    unit_price: str = Field(max_length=MAX_PARAM_CHARS)
+    line_sum: str = Field(max_length=MAX_PARAM_CHARS)
+    characteristics: str | None = Field(default=None, max_length=MAX_PARAM_CHARS)
+    term: str | None = Field(default=None, max_length=MAX_PARAM_CHARS)
+
+
+class SpecRefillParams(BaseModel):
+    """Параметры /docx/spec-refill: данные новой сделки; нет значения - встанет маркер."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    file_name: str = Field(min_length=1)
+    appendix_number: int | None = None
+    lines: list[SpecificationLineModel] = Field(min_length=1, max_length=MAX_SPEC_LINES)
+    total: str = Field(min_length=1, max_length=MAX_PARAM_CHARS)
+    total_text: str = Field(min_length=1, max_length=MAX_PARAM_CHARS)
+    vat_rate: str | None = Field(default=None, max_length=MAX_PARAM_CHARS)
+    vat_sum: str | None = Field(default=None, max_length=MAX_PARAM_CHARS)
+    spec_number: str | None = Field(default=None, max_length=MAX_PARAM_CHARS)
+    spec_date: str | None = Field(default=None, max_length=MAX_PARAM_CHARS)
+    contract_number: str | None = Field(default=None, max_length=MAX_PARAM_CHARS)
+    contract_date: str | None = Field(default=None, max_length=MAX_PARAM_CHARS)
+
+
+class SpecRefillRequest(SpecRefillParams):
+    """Тело /docx/spec-refill: присланный договор и данные новой сделки."""
+
+    content_base64: str
+
+
+class FormFieldsParams(BaseModel):
+    """Параметры /docx/form-fields: имя файла (формат определяется по содержимому)."""
+
+    file_name: str = Field(min_length=1)
+
+
+class FormFieldsRequest(FormFieldsParams):
+    """Тело /docx/form-fields: присланная форма в base64."""
+
+    content_base64: str
+
+
+class FormValueModel(BaseModel):
+    """Значение поля формы; `replace_current` - только для замены именно этого значения."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(max_length=MAX_PARAM_CHARS)
+    label: str = Field(max_length=MAX_PARAM_CHARS)
+    value: str = Field(max_length=MAX_PARAM_CHARS)
+    replace_current: str | None = Field(default=None, max_length=MAX_PARAM_CHARS)
+
+
+class FormFillParams(BaseModel):
+    """Параметры /docx/form-fill: имя файла и значения по номерам найденных полей."""
+
+    file_name: str = Field(min_length=1)
+    values: list[FormValueModel] = Field(min_length=1, max_length=MAX_FORM_VALUES)
+
+
+class FormFillRequest(FormFillParams):
+    """Тело /docx/form-fill: присланная форма и значения."""
+
+    content_base64: str
+
+
 # Ошибки битого/нечитаемого xlsx при разборе реестра: наружу уходят как 422 registry_format.
 _REGISTRY_CORRUPT_ERRORS = (RegistryFormatError, BadZipFile, InvalidFileException)
 
@@ -257,6 +376,11 @@ def decode_docx(content_base64: str) -> bytes:
         return base64.b64decode(content_base64, validate=True)
     except ValueError as exc:
         raise AmendError(ERR_BAD_REQUEST, "content_base64 не является base64") from exc
+
+
+def _stem(file_name: str) -> str:
+    """Имя файла без расширения."""
+    return file_name.rsplit(".", 1)[0] if "." in file_name else file_name
 
 
 def amend_refusal(exc: AmendError | ConversionError) -> HTTPException:
@@ -337,9 +461,8 @@ def register_docx_routes(
             result = amend_counterparty_contract(
                 prepared.content, own, cfg.limits, party=body.party, number_edit=edit
             )
-            stem = body.file_name.rsplit(".", 1)[0] if "." in body.file_name else body.file_name
             return {
-                "file_name": safe_file_name(stem, "docx"),
+                "file_name": safe_file_name(_stem(body.file_name), "docx"),
                 "mime_type": DOCX_MIME,
                 "converted_from": prepared.converted_from,
                 **result.report.as_dict(),
@@ -454,6 +577,97 @@ def register_docx_routes(
 
         return await _guarded(
             file_route(request, PagesRequest, PagesParams, decode_docx, run, gate)
+        )
+
+    @app.post(ROUTE_APPENDIX)
+    async def appendix_route(request: Request) -> Response:
+        """Вырезает приложение с заданным номером из нашего шаблона договора.
+
+        Ответ `{file_name, mime_type, appendix_number, placeholders}` и файл. Отказ 422:
+        `appendix_not_found`, `appendix_ambiguous`, `appendix_unbalanced`. Схема всех ручек
+        спецификаций и форм: `CONTRACT-SPEC.md`.
+        """
+
+        def run(data: Source, body: AppendixParams, _sink: BinaryIO | None) -> dict[str, Any]:
+            result = extract_appendix(read_all(data), body.number, cfg.limits)
+            return {
+                "file_name": safe_file_name(_stem(body.file_name), "docx"),
+                "mime_type": result.mime_type,
+                "appendix_number": result.number,
+                "placeholders": list(result.placeholders),
+                RESULT_CONTENT_KEY: result.content,
+            }
+
+        return await _guarded(
+            file_route(request, AppendixRequest, AppendixParams, decode_docx, run, gate)
+        )
+
+    @app.post(ROUTE_SPEC_REFILL)
+    async def spec_refill_route(request: Request) -> Response:
+        """Собирает новую спецификацию по форме из присланного договора (docx, .doc, RTF).
+
+        В отчёте названия заполненных полей, пропусков и фрагменты формы, которые нужно
+        проверить. Исходный файл не меняется.
+        """
+
+        def run(data: Source, body: SpecRefillParams, _sink: BinaryIO | None) -> dict[str, Any]:
+            deal = SpecificationDeal(
+                lines=tuple(SpecificationLine(**line.model_dump()) for line in body.lines),
+                **body.model_dump(include=DEAL_PARAMS),
+            )
+            prepared = prepare_docx(read_all(data), cfg.limits)
+            result = refill_specification(
+                prepared.content, deal, cfg.limits, number=body.appendix_number
+            )
+            return {
+                "file_name": safe_file_name(_stem(body.file_name), "docx"),
+                "mime_type": result.mime_type,
+                "converted_from": prepared.converted_from,
+                **result.report.as_dict(),
+                RESULT_CONTENT_KEY: result.content,
+            }
+
+        return await _guarded(
+            file_route(request, SpecRefillRequest, SpecRefillParams, decode_docx, run, gate)
+        )
+
+    @app.post(ROUTE_FORM_FIELDS)
+    async def form_fields_route(request: Request) -> Response:
+        """Находит поля присланной формы (docx, .doc, RTF, xlsx); файл не меняется.
+
+        PDF и скан - 422 `pdf_not_fillable`, прочие форматы - `unsupported_format`.
+        """
+
+        def run(data: Source, _body: FormFieldsParams, _sink: BinaryIO | None) -> dict[str, Any]:
+            form = open_form(read_all(data), cfg.limits)
+            scan = scan_form(form, cfg.limits)
+            return {"converted_from": form.converted_from, **scan.as_dict()}
+
+        return await _guarded(
+            file_route(request, FormFieldsRequest, FormFieldsParams, decode_docx, run, gate)
+        )
+
+    @app.post(ROUTE_FORM_FILL)
+    async def form_fill_route(request: Request) -> Response:
+        """Записывает значения в поля копии формы; если писать нечего, файла в ответе нет."""
+
+        def run(data: Source, body: FormFillParams, _sink: BinaryIO | None) -> dict[str, Any]:
+            form = open_form(read_all(data), cfg.limits)
+            values = [FieldValue(**item.model_dump()) for item in body.values]
+            result = fill_form(form, values, cfg.limits)
+            answer: dict[str, Any] = {
+                "file_name": safe_file_name(_stem(body.file_name), form.format),
+                "mime_type": FORM_MIME_TYPES[form.format],
+                "format": form.format,
+                "converted_from": form.converted_from,
+                **result.report.as_dict(),
+            }
+            if result.content is not None:
+                answer[RESULT_CONTENT_KEY] = result.content
+            return answer
+
+        return await _guarded(
+            file_route(request, FormFillRequest, FormFillParams, decode_docx, run, gate)
         )
 
     @app.post(ROUTE_PRICE_COLUMN)
