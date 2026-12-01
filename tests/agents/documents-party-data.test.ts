@@ -7,7 +7,7 @@ import { handoffForReview } from '../../src/agents/documents/handoff-for-review'
 import { supplierNumberKeyPrefix } from '../../src/agents/documents/party-data';
 import { supplierRequisitesRecord } from '../../src/kit/domain/requisites';
 import { type DealDocument } from '../../src/kit/domain/models';
-import { type SupplierCard } from '../../src/kit/domain/supplier-card';
+import { AUTO_CONTACT_SOURCE_PREFIX, type SupplierCard } from '../../src/kit/domain/supplier-card';
 import type { RenderRequest } from '@business-ai/core';
 import { FULL_SUPPLIER } from '../kit/support/supplier-fixtures';
 import {
@@ -143,6 +143,16 @@ describe('«От Исполнителя» из карточки поставщи
       'seller_email',
       'seller_phone',
     ]);
+  });
+
+  test('имя, записанное в карточку без сотрудника, в договор само не подставляется', async () => {
+    const source = `${AUTO_CONTACT_SOURCE_PREFIX}https://checko.ru/company/x, 2026-01-15`;
+    await setCard([{ fullName: SELLER_NAME, phone: SELLER_PHONE, source, isPrimary: true }]);
+    const out = await check(contract(), MG_READY, REQUESTER);
+    expect(out.missingLabels).toContain('seller_contactName');
+    const fields = await rendered(contract(), MG_READY, REQUESTER);
+    expect(JSON.stringify(fields)).not.toContain(SELLER_NAME);
+    expect(fields['seller_phone']).toBe(SELLER_PHONE);
   });
 
   test('слово сотрудника главнее карточки', async () => {

@@ -47,6 +47,8 @@ const NOT_CURRENT = new RegExp(
     'и\\.\\s?о\\.|(?<![\\p{L}])(?:до|по)\\s+\\d',
   'iu',
 );
+/** Отдельная строка с датой окончания: относится к человеку перед ней. */
+const ENDED = /^(?:с\s+[\d.]+\s+)?(?:до|по)\s+\d/iu;
 /** Строки между учредителями, которые список не прерывают: доля, сумма, ИНН, компания. */
 const OWNER_DETAIL =
   /^(?:доля|размер|сумма|инн|с\s+\d|ооо|оао|зао|пао|ао)(?![\p{L}])|^[^\p{L}]*(?:руб\.?|%)?$/iu;
@@ -68,21 +70,19 @@ function personIn(line: string): string | undefined {
 
 /** Имя сразу после подписи руководителя; между ними допустима только должность директора. */
 function directorAfter(lines: readonly string[], index: number): string | undefined {
-  const [first = '', ...next] = lines.slice(index, index + DIRECTOR_LINES_MAX + 1);
-  if (NOT_CURRENT.test(first)) return undefined;
-  let rest = first.replace(DIRECTOR_LABEL, '');
-  for (const line of next) {
-    if (rest !== '') break;
-    if (NOT_CURRENT.test(line)) return undefined;
-    rest = line.replace(DIRECTOR_LABEL, '');
+  let at = index;
+  let rest = (lines[at] ?? '').replace(DIRECTOR_LABEL, '');
+  while (rest === '' && at < index + DIRECTOR_LINES_MAX) {
+    at += 1;
+    rest = (lines[at] ?? '').replace(DIRECTOR_LABEL, '');
   }
-  return personIn(rest);
+  // Другой текст («Ликвидатор ...») не начинается с ФИО, записи о прошлом отсекает `personIn`.
+  return ENDED.test(lines[at + 1] ?? '') ? undefined : personIn(rest);
 }
 
 /** Имена после подписи «Учредители» до первой незнакомой строки. */
 function ownersAfter(lines: readonly string[], index: number): string[] {
   const first = (lines[index] ?? '').replace(OWNERS_LABEL, '');
-  if (NOT_CURRENT.test(lines[index] ?? '')) return [];
   const section = [
     ...(COUNT_ONLY.test(first) ? [] : [first]),
     ...lines.slice(index + 1, index + 1 + OWNER_LINES_MAX),
@@ -90,8 +90,15 @@ function ownersAfter(lines: readonly string[], index: number): string[] {
   const owners: string[] = [];
   for (const line of section) {
     const person = personIn(line);
-    if (person !== undefined) owners.push(person);
-    else if (NOT_CURRENT.test(line) || !OWNER_DETAIL.test(line)) break;
+    if (person !== undefined) {
+      owners.push(person);
+    } else if (ENDED.test(line) || (OWNER_DETAIL.test(line) && NOT_CURRENT.test(line))) {
+      // «Доля 50% до 2019»: владелец перед этой строкой вышел.
+      owners.pop();
+      break;
+    } else if (!OWNER_DETAIL.test(line)) {
+      break;
+    }
   }
   return owners;
 }

@@ -200,6 +200,10 @@ describe('подтверждение поставщика', () => {
   test('ИНН в карточке нет: одного названия мало, нужен тот же сайт', async () => {
     expect(await run(await worldWith({}))).toEqual([]);
     expect(namesOf(await run(await worldWith(noInn)))).toEqual([DIRECTOR, OWNER]);
+    // Сайта нет ни в карточке, ни в реестре: два пустых значения - не совпадение.
+    const noSite = registryPage({ site: 'https://vk.com' });
+    const noSites = evidenceOf({ registryPages: [noSite], sitePages: [] });
+    expect(await run(await worldWith({}), noSites)).toEqual([]);
     const other = evidenceOf({ registryPages: [registryPage({ site: 'https://other.test' })] });
     const contacts = await run(await worldWith(noInn), other);
     // Реестр не подтверждён, а сайт карточки - да: только общие контакты.
@@ -325,6 +329,11 @@ describe('только пустое', () => {
     }));
     const world = await worldWith({ inn: INN_ALPHA, contacts });
     expect(await run(world)).toEqual(contacts);
+    // Место одно: записывается первый человек, а не отбрасывается вся запись.
+    const oneLeft = await worldWith({ inn: INN_ALPHA, contacts: contacts.slice(1) });
+    const saved = await run(oneLeft, evidenceOf({ sitePages: [] }));
+    expect(saved).toHaveLength(MAX_CONTACTS);
+    expect(saved.at(-1)?.fullName).toBe(DIRECTOR);
   });
 });
 

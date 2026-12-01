@@ -513,6 +513,8 @@ describe('обогащение карточек базы: страницы дл�
     h.deps.contactAutosave = { start: async () => null };
     await build(h);
     expect((await entryOf(h))?.webEnrichment?.match).toBe('inn');
+    // Запрет - обычный случай: сбоем он в журнале не выглядит.
+    expect(h.logged.some((item) => item.event === 'contact_autosave_failed')).toBe(false);
   });
 
   test('сбой проверки права или записи обогащение не ломает, в журнале только код', async () => {

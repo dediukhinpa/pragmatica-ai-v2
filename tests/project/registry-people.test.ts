@@ -28,6 +28,8 @@ describe('директор', () => {
       `<div>Руководитель</div><div>Конкурсный управляющий</div><div>${DIRECTOR}</div>`,
       `<div>Руководитель</div><div>Ликвидатор ${DIRECTOR}</div>`,
       `<div>Руководитель: врио ${DIRECTOR}</div>`,
+      `<div>Руководитель</div><div>${DIRECTOR}</div><div>с 01.02.2015 по 12.03.2020</div>`,
+      `<div>Руководитель: ${DIRECTOR}</div><div>до 12.03.2020</div>`,
     ];
     for (const html of pages) expect(parseRegistryPeople(html)).toEqual(NONE);
   });
@@ -63,6 +65,14 @@ describe('владельцы', () => {
       const html = `<h2>Учредители</h2><p>${OWNER}</p><p>${line}</p><p>${DIRECTOR}</p>`;
       expect(ownersOf(html)).toEqual([OWNER]);
     }
+    // Дата выхода на следующей строке относится к владельцу перед ней.
+    for (const ended of ['Доля 50% до 2019', 'до 12.03.2020', 'с 01.02.2015 по 12.03.2020']) {
+      const html = `<h2>Учредители</h2><p>${DIRECTOR}</p><p>Доля 50%</p><p>${OWNER}</p>`;
+      expect(ownersOf(`${html}<p>${ended}</p>`)).toEqual([DIRECTOR]);
+    }
+    // Вышедший владелец отмечен в своей же строке.
+    const left = `<h2>Учредители</h2><p>${OWNER} до 12.03.2020</p><p>${DIRECTOR}</p>`;
+    expect(ownersOf(left)).toEqual([]);
     expect(ownersOf(`<h2>Бывшие учредители</h2><p>${OWNER}</p>`)).toEqual([]);
     expect(ownersOf(`<h2>Учредители (история)</h2><p>${OWNER}</p>`)).toEqual([]);
   });

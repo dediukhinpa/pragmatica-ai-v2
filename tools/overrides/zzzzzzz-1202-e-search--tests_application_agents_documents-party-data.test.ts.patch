@@ -1,0 +1,28 @@
+--- tests/application/agents/documents-party-data.test.ts
++++ tests/application/agents/documents-party-data.test.ts
+@@ -7,7 +7,7 @@
+ import { supplierNumberKeyPrefix } from '../../../src/application/agents/documents/party-data';
+ import { supplierRequisitesRecord } from '../../../src/domain/requisites';
+ import { type DealDocument } from '../../../src/domain/models';
+-import { type SupplierCard } from '../../../src/domain/supplier-card';
++import { AUTO_CONTACT_SOURCE_PREFIX, type SupplierCard } from '../../../src/domain/supplier-card';
+ import type { RenderRequest } from '@business-ai/core';
+ import { FULL_SUPPLIER } from '../../support/supplier-fixtures';
+ import { OWN_COMPANY, CTX, buildDocument, buildDocumentsDeps, putFile, withSources } from './support';
+@@ -138,6 +138,16 @@
+     ]);
+   });
+ 
++  test('имя, записанное в карточку без сотрудника, в договор само не подставляется', async () => {
++    const source = `${AUTO_CONTACT_SOURCE_PREFIX}https://checko.ru/company/x, 2026-01-15`;
++    await setCard([{ fullName: SELLER_NAME, phone: SELLER_PHONE, source, isPrimary: true }]);
++    const out = await check(contract(), MG_READY, REQUESTER);
++    expect(out.missingLabels).toContain('seller_contactName');
++    const fields = await rendered(contract(), MG_READY, REQUESTER);
++    expect(JSON.stringify(fields)).not.toContain(SELLER_NAME);
++    expect(fields['seller_phone']).toBe(SELLER_PHONE);
++  });
++
+   test('слово сотрудника главнее карточки', async () => {
+     await setCard([
+       { fullName: SELLER_NAME, phone: SELLER_PHONE, email: SELLER_EMAIL, isPrimary: true },
