@@ -18,6 +18,7 @@ const OWNED_ROOT_FILES = [
   'chat-attachments-cli.ts',
   'lifecycle-disk-sync.ts',
   'documents-paged-reader.ts',
+  'document-forms-client.ts',
   'document-places.ts',
   'docx-pages-client.ts',
   'docx-pages-prompt.ts',
