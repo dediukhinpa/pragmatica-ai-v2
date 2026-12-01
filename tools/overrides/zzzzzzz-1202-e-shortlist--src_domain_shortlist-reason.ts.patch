@@ -99,7 +99,7 @@
  /** Ключ позиции заявки у цены; без позиции все цены - одна позиция. */
  function positionKey(sample: MarketPriceSample): string {
    return sample.item?.trim().toLowerCase() ?? '';
-@@ -131,75 +80,6 @@
+@@ -131,80 +80,15 @@
    return similar.size === 0 ? head : `${head}, похожий${DASH}${by(similar.size)}`;
  }
  
@@ -174,8 +174,18 @@
 -
  /**
   * Строка без цен: где поставщик найден. Совпадение по товару заявки без цены - карточка или
-  * прайс базы по названию позиции, страница из поиска в интернете, пост в канале.
-@@ -214,6 +94,77 @@
+- * прайс базы по названию позиции, страница из поиска в интернете, пост в канале.
++ * прайс базы по названию позиции, страница из поиска в интернете, пост в канале. Названного
++ * сотрудником поставщика поиск мог и не найти: он в списке, потому что его назвали.
+  */
+ function foundWithoutPrices(entry: ShortlistEntry): ReasonPart {
++  if (entry.namedByManager === true) {
++    return { text: 'добавлен по вашему указанию, цен по заявке нет', origin: 'base' };
++  }
+   if (entry.sources.includes('knowledge')) {
+     return { text: 'найден в базе по товару заявки, цен в прайсах нет', origin: 'base' };
+   }
+@@ -214,6 +98,77 @@
    return { text: 'найден поиском по товару заявки, цен на странице нет', origin: 'web' };
  }
  
@@ -253,7 +263,7 @@
  function noted(part: ReasonPart): string {
    if (part.origin === 'web') return withWebNote(part.text);
    return part.origin === 'telegram' ? withTelegramNote(part.text) : part.text;
-@@ -221,30 +172,18 @@
+@@ -221,30 +176,18 @@
  
  /**
   * Строка «Почему в списке» для одной строки шорт-листа. `singlePosition` - в заявке одна
@@ -294,7 +304,7 @@
    return parts.map(noted).join(PART_SEPARATOR).slice(0, SHORTLIST_CODE_REASON_MAX_CHARS);
  }
  
-@@ -264,12 +203,8 @@
+@@ -264,12 +207,8 @@
   */
  export function withShortlistReasons(
    entries: readonly ShortlistEntry[],

@@ -67,6 +67,18 @@ describe('«Почему в списке»: критерий считает ко
     );
   });
 
+  test('названный сотрудником без цен: поиск по товару ему не приписывается', () => {
+    for (const sources of [['knowledge' as const], ['knowledge' as const, 'web' as const]]) {
+      const named = entry({ sources, namedByManager: true });
+      expect(shortlistReasonText(named, true)).toBe(
+        'добавлен по вашему указанию, цен по заявке нет; нет данных: срок, сайт',
+      );
+    }
+    // С ценами причина прежняя: совпадение по товару есть.
+    const priced = entry({ prices: [rub(10, { item: 'A' })], namedByManager: true });
+    expect(shortlistReasonText(priced, true)).toStartWith('тот же товар, что в заявке');
+  });
+
   test('совпадение по ценам одного внешнего источника помечено, вместе с базой - нет', () => {
     const page = { webPrices: [rub(100, { item: 'A' })] };
     expect(shortlistReasonText(entry({ sources: ['web'], ...page }), true)).toStartWith(

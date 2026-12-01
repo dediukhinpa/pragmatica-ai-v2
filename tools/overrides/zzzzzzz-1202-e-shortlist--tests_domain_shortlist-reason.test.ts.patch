@@ -11,7 +11,7 @@
  import type { ShortlistEntry } from '../../src/domain/shortlist';
  import {
    shortlistReasonText,
-@@ -26,152 +22,118 @@
+@@ -26,152 +22,130 @@
    ...extra,
  });
  
@@ -148,29 +148,42 @@
  
 -  test('цена сайта - со средней по интернету и с пометкой только у этой части', () => {
 -    const webMarket = computeMarketAverage([rub(100, { item: 'A' }), rub(300, { item: 'A' })]);
--    const text = shortlistReasonText(
--      entry({ sources: ['web'], webPrices: [rub(100, { item: 'A' })] }),
--      { webMarket },
--      true,
++  test('названный сотрудником без цен: поиск по товару ему не приписывается', () => {
++    for (const sources of [['knowledge' as const], ['knowledge' as const, 'web' as const]]) {
++      const named = entry({ sources, namedByManager: true });
++      expect(shortlistReasonText(named, true)).toBe(
++        'добавлен по вашему указанию, цен по заявке нет; нет данных: срок, сайт',
++      );
++    }
++    // С ценами причина прежняя: совпадение по товару есть.
++    const priced = entry({ prices: [rub(10, { item: 'A' })], namedByManager: true });
++    expect(shortlistReasonText(priced, true)).toStartWith('тот же товар, что в заявке');
++  });
++
 +  test('совпадение по ценам одного внешнего источника помечено, вместе с базой - нет', () => {
 +    const page = { webPrices: [rub(100, { item: 'A' })] };
 +    expect(shortlistReasonText(entry({ sources: ['web'], ...page }), true)).toStartWith(
 +      'тот же товар, что в заявке (ИЗ ИНТЕРНЕТА)',
-     );
--    expect(text).toBe(
--      'тот же товар, что в заявке; A: 100 ₽ — в 2 раза дешевле средней по интернету (200 ₽),' +
--        ' самая низкая из 2 цен (ИЗ ИНТЕРНЕТА)',
++    );
 +    const channel = [rub(100, { item: 'A', fromTelegram: true })];
 +    expect(shortlistReasonText(entry({ prices: channel }), true)).toStartWith(
 +      'тот же товар, что в заявке (из Telegram-канала)',
-     );
++    );
 +    expect(
 +      shortlistReasonText(entry({ prices: [rub(90, { item: 'A' })], ...page }), true),
 +    ).toStartWith('тот же товар, что в заявке; ');
 +  });
 +
 +  test('по видам: что подошло и чего нет; вида нет - о нём не пишет', () => {
-+    const text = shortlistReasonText(
+     const text = shortlistReasonText(
+-      entry({ sources: ['web'], webPrices: [rub(100, { item: 'A' })] }),
+-      { webMarket },
+-      true,
+-    );
+-    expect(text).toBe(
+-      'тот же товар, что в заявке; A: 100 ₽ — в 2 раза дешевле средней по интернету (200 ₽),' +
+-        ' самая низкая из 2 цен (ИЗ ИНТЕРНЕТА)',
+-    );
 +      entry({
 +        kinds: ['stock', 'contract', 'branding'],
 +        articles: [rub(10, { sku: 'K-1' }), rub(20, { sku: 'K-2' })],

@@ -82,9 +82,13 @@ function coverageText(samples: readonly PricedSample[], singlePosition: boolean)
 
 /**
  * Строка без цен: где поставщик найден. Совпадение по товару заявки без цены - карточка или
- * прайс базы по названию позиции, страница из поиска в интернете, пост в канале.
+ * прайс базы по названию позиции, страница из поиска в интернете, пост в канале. Названного
+ * сотрудником поставщика поиск мог и не найти: он в списке, потому что его назвали.
  */
 function foundWithoutPrices(entry: ShortlistEntry): ReasonPart {
+  if (entry.namedByManager === true) {
+    return { text: 'добавлен по вашему указанию, цен по заявке нет', origin: 'base' };
+  }
   if (entry.sources.includes('knowledge')) {
     return { text: 'найден в базе по товару заявки, цен в прайсах нет', origin: 'base' };
   }
