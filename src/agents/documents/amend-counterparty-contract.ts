@@ -27,6 +27,8 @@ import { AWAITING_REVIEW, REVIEW_NAMESPACE, type DocumentsDeps } from './deps';
 import { readRecentEmployeeMessages } from './employee-messages';
 import { ownRequisitesNotFilledMessage, resolveOwnRequisites } from './own-requisites';
 import { entityNamedIn } from './template-registry';
+import { deliverWithReport, reportInstruction } from '../../fill-report';
+import { findEmptyPlaces } from '../../form-scan';
 
 /** Сколько имён файлов называем сотруднику, если договоров в чате несколько. */
 const MAX_NAMES_LISTED = 10;
@@ -539,7 +541,50 @@ export const amendCounterpartyContract = defineTool<AmendInput, AmendOutput, Doc
           : `${input.numberEdit.mode}:${input.numberEdit.text}`,
         input.requisites === undefined ? 'own' : sha256HexSync(JSON.stringify(input.requisites)),
       );
-      await requirePort(deps.chat, 'канал чата').sendFile(threadId, file, key);
+      const added: string[] = [];
+      const filled = amended.partyBlockFilled ?? amended.customerBlockFilled;
+      if (filled) {
+        added.push(
+          input.party === 'executor'
+            ? 'реквизиты вписаны в пустые места блока исполнителя (поставщика)'
+            : 'реквизиты вписаны в сторону заказчика',
+        );
+      }
+      // В «заполнено» - только сделанное: «номер не найден, не изменён» туда не попадает.
+      const done = [...added];
+      const number = numberSummary(amended);
+      const numberChanged =
+        amended.numberStatus === 'appended' || amended.numberStatus === 'replaced';
+      if (number !== undefined) added.push(number);
+      if (number !== undefined && numberChanged) done.push(number);
+      const missing = (amended.notFound ?? []).map((code) => NOT_FOUND_TEXTS[code] ?? code);
+      // Пустые места ищем в готовом файле: правка знает только о своей стороне договора (п.11).
+      const places =
+        deps.fillReport === true
+          ? await findEmptyPlaces(deps.documentForms, amended, context.signal)
+          : { labels: [], incomplete: undefined };
+      const reported = await deliverWithReport({
+        chat: requirePort(deps.chat, 'канал чата'),
+        enabled: deps.fillReport,
+        log: deps.log,
+        employeeThreadId: context.threadId,
+        fileThreadId: threadId,
+        file,
+        key,
+        report: {
+          fileName: amended.fileName,
+          filled: done,
+          remaining: places.labels,
+          incomplete: places.incomplete,
+          notes: [
+            ...(number !== undefined && !numberChanged ? [number] : []),
+            ...missing.map((text) => `не найдено в документе: ${text}`),
+            ...(amended.unfilledPlaceholders > 0
+              ? [`пустых мест в блоке стороны: ${amended.unfilledPlaceholders}`]
+              : []),
+          ],
+        },
+      });
       const sentAt = (deps.clock?.now() ?? new Date()).toISOString();
       await deps.state?.put(
         REVIEW_NAMESPACE,
@@ -553,18 +598,6 @@ export const amendCounterpartyContract = defineTool<AmendInput, AmendOutput, Doc
         }),
         { done: true },
       );
-      const added: string[] = [];
-      const filled = amended.partyBlockFilled ?? amended.customerBlockFilled;
-      if (filled) {
-        added.push(
-          input.party === 'executor'
-            ? 'реквизиты вписаны в пустые места блока исполнителя (поставщика)'
-            : 'реквизиты вписаны в сторону заказчика',
-        );
-      }
-      const number = numberSummary(amended);
-      if (number !== undefined) added.push(number);
-      const missing = (amended.notFound ?? []).map((code) => NOT_FOUND_TEXTS[code] ?? code);
       const notFoundText =
         missing.length === 0 ? '' : ` Не найдено в документе: ${missing.join(', ')}.`;
       const notesText = amended.notes.length === 0 ? '' : ` ${amended.notes.join(' ')}`;
@@ -589,7 +622,7 @@ export const amendCounterpartyContract = defineTool<AmendInput, AmendOutput, Doc
               ? ''
               : CONVERTED_NOTE.replace('{format}', FORMAT_NAMES[amended.convertedFrom])
           }`,
-        ),
+        ) + reportInstruction(reported),
       };
     } catch (error) {
       if (!(error instanceof ContractAmendRefusedError)) throw error;

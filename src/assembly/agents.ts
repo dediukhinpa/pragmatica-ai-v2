@@ -46,7 +46,9 @@ import {
   type DocxLayoutClient,
 } from '../docx-pages-client';
 import { installAnswerLimits } from './answer-limits';
+import { HttpDocumentFormsClient } from '../document-forms-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
+import { configureFillReportGuard } from './fill-report-guard';
 import { withPriceCopyTools } from './price-copy-tools';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
@@ -137,6 +139,11 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     enabled: project.PRICE_FILE_ONCE_PER_TURN_ENABLED === 'true',
     stepTextEnabled: project.STEP_TEXT_SEPARATE_ENABLED === 'true',
     pricesAgentId: PRICES_AGENT_ID,
+    log: services.log,
+  });
+  // Список «заполнено / осталось» (п.11): в конце хода код проверяет, что он дошёл.
+  configureFillReportGuard({
+    enabled: project.DOCUMENTS_FILL_REPORT_ENABLED === 'true',
     log: services.log,
   });
   // Архив файлов, присланных сотрудниками ботам (этап 9s): перехват файловых событий канала.
@@ -381,6 +388,18 @@ function buildDocumentsDeps(
     // Номер договора присваивает база: счётчик по (юрлицо, год).
     contractNumbering: own.contractNumbering,
     enabledKinds: project.DOCUMENTS_ENABLED_KINDS,
+    fillReport: project.DOCUMENTS_FILL_REPORT_ENABLED === 'true',
+    // Клиент нужен и списку: пустые места присланного договора ищет та же ручка форм.
+    ...(project.DOCUMENTS_SPECS_FORMS_ENABLED === 'true' ||
+    project.DOCUMENTS_FILL_REPORT_ENABLED === 'true'
+      ? {
+          documentForms: new HttpDocumentFormsClient({
+            baseUrl: config.documents.baseUrl,
+            timeoutMs: project.DOCUMENTS_CONTRACT_TIMEOUT_MS,
+            telemetry: services.telemetry,
+          }),
+        }
+      : {}),
     ...(amend
       ? {
           contractAmender: new HttpContractAmender({
@@ -774,6 +793,8 @@ function declarationsOf(
       chatAttachments: ports.attachments !== undefined,
       counterpartyAmend: project.DOCUMENTS_COUNTERPARTY_AMEND_ENABLED === 'true',
       ownRequisitesUpdate: project.OWN_REQUISITES_DB_ENABLED === 'true',
+      specsForms: project.DOCUMENTS_SPECS_FORMS_ENABLED === 'true',
+      fillReport: project.DOCUMENTS_FILL_REPORT_ENABLED === 'true',
       ...cardsOption,
     }),
     createOrderCalcAgent({

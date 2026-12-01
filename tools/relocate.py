@@ -70,6 +70,16 @@ PROJECT_SPECS = {
     ("src/application/agents/prices/read-price-file.ts", "../../price-table-places"),
     ("src/application/agents/documents/employee-messages.ts", "../../turn-captions"),
     ("src/application/agents/documents/own-signatory.ts", "../../signatory-nominative"),
+    ("src/application/agents/documents/amend-counterparty-contract.ts", "../../fill-report"),
+    ("src/application/agents/documents/amend-counterparty-contract.ts", "../../form-scan"),
+    ("src/application/agents/documents/declaration.ts", "../../documents-forms-prompt"),
+    ("src/application/agents/documents/declaration.ts", "../../form-tools"),
+    ("src/application/agents/documents/declaration.ts", "../../specification-tools"),
+    ("src/application/agents/documents/deps.ts", "../../document-forms-client"),
+    ("src/application/agents/documents/handoff-for-review.ts", "../../fill-report"),
+    ("src/application/agents/documents/handoff-for-review.ts", "../../template-fill-report"),
+    ("src/application/agents/documents/save-document.ts", "../../fill-report"),
+    ("src/application/agents/documents/save-document.ts", "../../template-fill-report"),
 }
 # Пути-литералы относительно файла теста: `join(import.meta.dir, '../x')` и
 # `new URL('../x', import.meta.url)`. Цель - файл или каталог в любом месте дерева.

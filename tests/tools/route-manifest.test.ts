@@ -24,10 +24,14 @@ const EXIT_USAGE = 2;
 /** Проектные маршруты, которых не хватило на бою (404 у платформенного documents). */
 const DOCX_ROUTES = [
   '/docx/amend',
+  '/docx/appendix-extract',
   '/docx/classify',
+  '/docx/form-fields',
+  '/docx/form-fill',
   '/docx/pages',
   '/docx/party-block',
   '/docx/replace-signatory',
+  '/docx/spec-refill',
   '/docx/xlsx-price-column',
 ];
 
@@ -47,7 +51,7 @@ describe('tools/route-manifest.ts: реальное дерево', () => {
     expect(result.problems).toEqual([]);
   });
 
-  test('находит все шесть /docx/* как POST documents (в том числе /docx/pages)', () => {
+  test('находит все проектные /docx/* как POST documents (в том числе /docx/pages)', () => {
     for (const path of DOCX_ROUTES) {
       expect(has(result.rows, 'documents', 'POST', path)).toBe(true);
       expect(kindOf(result.rows, 'documents', 'POST', path)).toBe('route');

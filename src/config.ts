@@ -238,6 +238,10 @@ export const pragmatikaConfigSchema = z.object({
   ORDER_REMINDER_REPLY_ENABLED: flag(),
   /** Режим «дополнить присланный договор исполнителя». */
   DOCUMENTS_COUNTERPARTY_AMEND_ENABLED: flag(),
+  /** Отдельная спецификация (нужен вид contract) и заполнение присланных форм (п.11). */
+  DOCUMENTS_SPECS_FORMS_ENABLED: flag(),
+  /** Список «заполнено / осталось» после каждого документа: решение владельца, включён. */
+  DOCUMENTS_FILL_REPORT_ENABLED: flagOn(),
   /** Наши реквизиты из БД (таблица own_legal_entities). */
   OWN_REQUISITES_DB_ENABLED: flag(),
   /** Чей ящик читает плановый разбор прайс-почты (запуск не от сотрудника). */
