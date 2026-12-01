@@ -83,11 +83,13 @@ describe('локация и город из интернета', () => {
     expect(text).toContain('(с НДС)');
   });
 
-  test('интернет-кандидат своей локации встаёт в её группу (этап 169), без локаций порядок прежний',
+  test('после обогащения источники не перемешиваются: база, канал, интернет',
     () => {
       const web = entry('ext', { sources: ['web'], city: 'Москва' });
-      const mixed = [entry('a'), entry('b', { city: 'Москва' }), web];
-      expect(ids(regroupByLocation(mixed, LOCATIONS))).toEqual(['b', 'ext', 'a']);
-      expect(ids(regroupByLocation(mixed, []))).toEqual(['a', 'b', 'ext']);
+      const channel = entry('tg', { sources: ['telegram'] });
+      const mixed = [entry('a'), entry('b', { city: 'Москва' }), channel, web];
+      // Город сортирует только внутри источника: москвич из интернета остаётся последним.
+      expect(ids(regroupByLocation(mixed, LOCATIONS))).toEqual(['b', 'a', 'tg', 'ext']);
+      expect(ids(regroupByLocation(mixed, []))).toEqual(['a', 'b', 'tg', 'ext']);
     });
 });

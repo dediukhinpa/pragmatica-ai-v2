@@ -31,6 +31,7 @@ import { pluralRu, type PluralForms } from '@business-ai/core';
 import { priceDateNotes } from '../../kit/domain/latest-price';
 import { type PriceVat } from '../../kit/domain/models';
 import { unitSuffix } from '../../kit/domain/units';
+import { isChannelEntry } from '../../kit/domain/shortlist-compare';
 import { matchesLocation } from '../../kit/domain/shortlist-location';
 import type { ChatBlock, ChatBlockRow } from '@business-ai/core';
 
@@ -267,16 +268,21 @@ export function marketView(
 /**
  * Строка о числе сравнённых кандидатов; нет данных или счёт совпал - пусто.
  * Сравниваются только кандидаты базы (`shortlist-compare.ts`), а в шорт-лист после сравнения
- * добавляются интернет-кандидаты и названные сотрудником поставщики, поэтому сравнённых бывает
- * меньше показанных. Фраза считает ровно показанное и не говорит «отобрано» там, где число
+ * добавляются кандидаты Telegram-канала (`channel` - они есть в списке), интернет-кандидаты и
+ * названные сотрудником поставщики, поэтому сравнённых бывает меньше показанных. Фраза считает ровно показанное и не говорит «отобрано» там, где число
  * меньше: иначе читатель видит противоречие «отобрано 9, в шорт-листе - 10».
  */
-export function comparedLine(compared: number | undefined, shown: number): string | undefined {
+export function comparedLine(
+  compared: number | undefined,
+  shown: number,
+  channel = false,
+): string | undefined {
   if (compared === undefined || compared === shown) return undefined;
   if (compared < shown) {
     return (
       `Сравнено ${compared} из ${shown} ${pluralRu(shown, CANDIDATE_OF_FORMS)}, ` +
-      'остальные добавлены без сравнения (из интернета или по названию).'
+      'остальные добавлены без сравнения ' +
+      `(${channel ? `${TELEGRAM_SOURCE_MARK}, ` : ''}из интернета или по названию).`
     );
   }
   return (
@@ -311,7 +317,11 @@ export function shortlistHeaderLines(
     false,
     proposal.telegramMarket,
   );
-  const compared = comparedLine(proposal.compared, proposal.entries.length);
+  const compared = comparedLine(
+    proposal.compared,
+    proposal.entries.length,
+    proposal.entries.some(isChannelEntry),
+  );
   return [
     ...shortlistTitleLines(label),
     ...view.base,

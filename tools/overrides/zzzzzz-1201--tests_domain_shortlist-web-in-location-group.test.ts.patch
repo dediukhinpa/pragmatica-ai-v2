@@ -1,0 +1,82 @@
+--- tests/domain/shortlist-web-in-location-group.test.ts
++++ tests/domain/shortlist-web-in-location-group.test.ts
+@@ -2,7 +2,10 @@
+ import { orderShortlistByRule } from '../../src/domain/shortlist-compare';
+ import { type ShortlistEntry } from '../../src/domain/shortlist';
+ 
+-/** Этап 169: интернет-кандидат встаёт в группу своей локации. Только синтетика. */
++/**
++ * Порядок источников важнее локации (решение владельца 01.12.2026, отменяет этап 169): база,
++ * Telegram-канал, интернет; город упорядочивает только внутри источника. Синтетика.
++ */
+ 
+ const ids = (entries: readonly ShortlistEntry[]): string[] => entries.map((e) => e.supplierId);
+ 
+@@ -21,8 +24,35 @@
+ const web = (id: string, city?: string): ShortlistEntry =>
+   entry(id, { sources: ['web'], ...(city === undefined ? {} : { city }) });
+ 
+-describe('порядок по локации действует и на интернет-кандидатов', () => {
+-  test('Москва из интернета выше Петербурга и поставщиков без города', () => {
++const channel = (id: string, city?: string): ShortlistEntry =>
++  entry(id, { sources: ['telegram'], ...(city === undefined ? {} : { city }) });
++
++describe('источник важнее локации, локация действует внутри источника', () => {
++  test('Москва названа: база, канал, интернет; внутри каждого Москва первой', () => {
++    const pool = [
++      web('wk', 'Казань'),
++      web('wm', 'Москва'),
++      channel('cn'),
++      channel('cm', 'Москва'),
++      entry('perm', { city: 'Пермь' }),
++      entry('bm', { city: 'Москва' }),
++    ];
++    expect(ids(orderShortlistByRule(pool, 6, ['Москва']))).toEqual([
++      'bm',
++      'perm',
++      'cm',
++      'cn',
++      'wm',
++      'wk',
++    ]);
++  });
++
++  test('при нехватке мест канал из названной локации занимает их первым', () => {
++    const pool = [entry('b1'), channel('c1'), channel('c2'), channel('cm', 'Москва'), web('w1')];
++    expect(ids(orderShortlistByRule(pool, 2, ['Москва']))).toEqual(['b1', 'cm']);
++  });
++
++  test('Москва из интернета ниже базы из другого города и без города', () => {
+     const pool = [
+       entry('spb', { city: 'Санкт-Петербург' }),
+       entry('n1'),
+@@ -34,14 +64,14 @@
+     expect(ids(orderShortlistByRule(pool, 6, ['Москва']))).toEqual([
+       'm1',
+       'm2',
+-      'wm',
+       'spb',
+       'n1',
+       'n2',
++      'wm',
+     ]);
+   });
+ 
+-  test('две локации: сначала Екатеринбург, затем Москва, интернет внутри своей группы', () => {
++  test('две локации: в базе и в интернете сначала Екатеринбург, затем Москва', () => {
+     const pool = [
+       entry('m1', { city: 'Москва' }),
+       web('wm', 'Москва'),
+@@ -51,10 +81,10 @@
+     ];
+     expect(ids(orderShortlistByRule(pool, 5, ['Екатеринбург', 'Москва']))).toEqual([
+       'e1',
+-      'we',
+       'm1',
+-      'wm',
+       'n1',
++      'we',
++      'wm',
+     ]);
+   });
+ 
