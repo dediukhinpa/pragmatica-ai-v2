@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { ORDER_CALC_PROMPT } from '../../src/agents/order-calc/prompt';
+import {
+  SHORTLIST_CARDS_PROMPT,
+  SHORTLIST_CARDS_TOOL,
+} from '../../src/agents/order-calc/shortlist-cards-file';
 import { PRICES_PROMPT } from '../../src/agents/prices/prompt';
 import { SUPPLIER_BATCH_MAX_ROWS } from '../../src/agents/suppliers/deps';
 import {
@@ -52,27 +56,34 @@ describe('опция supplierCards: без неё декларации преж�
     const plain = createOrderCalcAgent({ model: MODEL });
     expect(plain.prompt).toBe(ORDER_CALC_PROMPT + SESSION_SUMMARY_PROMPT + FILE_TOOL_PROMPT);
     expect(plain.greeting).toBe(ORDER_CALC_GREETING);
-    for (const name of MODULE_TOOLS) expect(names(plain)).not.toContain(name);
+    for (const name of [...MODULE_TOOLS, SHORTLIST_CARDS_TOOL]) {
+      expect(names(plain)).not.toContain(name);
+    }
   });
 
   test('с опцией: инструменты, дополнение промпта и три кнопки приветствия', () => {
-    for (const [base, withCards, greeting] of [
+    // Файл карточек шорт-листа (п.9, 01.12.2026) есть только у агента, который его показывает.
+    for (const [base, withCards, greeting, ownTools, ownPrompt] of [
       [
         createPricesAgent({ model: MODEL }),
         createPricesAgent({ model: MODEL, supplierCards: {} }),
         PRICES_GREETING,
+        [],
+        '',
       ],
       [
         createOrderCalcAgent({ model: MODEL }),
         createOrderCalcAgent({ model: MODEL, supplierCards: {} }),
         ORDER_CALC_GREETING,
+        [SHORTLIST_CARDS_TOOL],
+        SHORTLIST_CARDS_PROMPT,
       ],
     ] as const) {
-      expect(names(withCards)).toEqual([...names(base), ...MODULE_TOOLS]);
+      expect(names(withCards)).toEqual([...names(base), ...MODULE_TOOLS, ...ownTools]);
       // Правило про сводку прошлых диалогов всегда последнее: карточки вставляются перед ним.
       const tail = SESSION_SUMMARY_PROMPT + FILE_TOOL_PROMPT;
       expect(withCards.prompt).toBe(
-        base.prompt.slice(0, -tail.length) + SUPPLIER_CARDS_PROMPT + tail,
+        base.prompt.slice(0, -tail.length) + SUPPLIER_CARDS_PROMPT + ownPrompt + tail,
       );
       expect(withCards.validators).toEqual(base.validators);
       const added = withCards.greeting?.buttons.slice(greeting.buttons.length) ?? [];
