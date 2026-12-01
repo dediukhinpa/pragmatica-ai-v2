@@ -7,6 +7,10 @@ import {
   MemorySupplierRepository,
 } from '../../src/kit/adapters/memory/repositories.owned';
 import {
+  MemoryTelegramChannelSource,
+  MemoryTelegramPostExtractor,
+} from '../../src/kit/adapters/memory/telegram-channel-source';
+import {
   MemoryWebCandidateEnricher,
   MemoryWebQueryPlanner,
 } from '../../src/kit/adapters/memory/web-candidate-model';
@@ -19,7 +23,10 @@ import { loadChoiceAsk } from '../../src/agents/order-calc/choice-confirmation';
 import { recordSelection } from '../../src/agents/order-calc/record-selection';
 import { searchKnowledgeSuppliers, searchWeb } from '../../src/agents/order-calc/search-sources';
 import { loadProposal } from '../../src/agents/order-calc/state';
-import { isWebOnlyEntry } from '../../src/kit/domain/shortlist-compare';
+import {
+  isWebOnlyEntry,
+  sourceRankOf,
+} from '../../src/kit/domain/shortlist-compare';
 import {
   normalizeSupplierName,
   type ShortlistEntry,
@@ -319,6 +326,83 @@ describe('showMoreSuppliers: соотношение базы и интернет
     // Осталась одна из базы, две добирает интернет, и база исчерпана.
     expect([next.fromBase, next.fromWeb]).toEqual([1, 2]);
     expect((await loadPageState(deps.state, REQUEST_ID))?.baseExhausted).toBe(true);
+  });
+});
+
+/** Подключить канал: `count` постов, в каждом свой поставщик с ценой на «Арматуру». */
+function addChannel(target: PagingDeps, count: number): MemoryTelegramChannelSource {
+  const posts = Array.from({ length: count }, (_, index) => ({
+    channel: 'suppliers',
+    messageId: index + 1,
+    date: PRICE_DATE,
+    text: `Канальный поставщик ${pad(index + 1)}. Арматура 12 мм`,
+  }));
+  const source = new MemoryTelegramChannelSource(posts);
+  const extractor = new MemoryTelegramPostExtractor((post) => ({
+    name: post.text.split('.')[0],
+    prices: [{ item: 'Арматура', amount: 1, currency: 'RUB' }],
+  }));
+  target.telegramChannel = { source, extractor, maxPosts: count };
+  return source;
+}
+
+describe('showMoreSuppliers: закрытый Telegram-канал (решение владельца 01.12.2026)', () => {
+  const ranksOf = (entries: readonly ShortlistEntry[]): number[] => entries.map(sourceRankOf);
+  /** Порядок источников не убывает: база, канал, интернет, без перемешивания. */
+  const expectOrdered = (entries: readonly ShortlistEntry[]): void => {
+    const ranks = ranksOf(entries);
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+  };
+
+  test('первая выдача: 6 база, 3 канал, 1 интернет, хотя канал дешевле базы', async () => {
+    deps = await setup({ base: 6, web: HITS_PER_SEARCH });
+    addChannel(deps, 3);
+    await firstPage(deps);
+    expect(ranksOf(await entriesOf(deps))).toEqual([0, 0, 0, 0, 0, 0, 1, 1, 1, 2]);
+  });
+
+  test('база заполнила список: канал ждёт «ещё» и идёт после остатка базы', async () => {
+    deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    const channel = addChannel(deps, 3);
+    await firstPage(deps);
+    const page1 = await entriesOf(deps);
+    expect(ranksOf(page1).every((rank) => rank === 0)).toBe(true);
+    const asked = channel.queries.length;
+
+    const sentBefore = deps.chat.outbox.length;
+    const out = await more(deps, 2);
+    expect([out.fromBase, out.fromTelegram, out.fromWeb]).toEqual([BASE_LEFTOVER, 3, 3]);
+    expect(sentText(deps, sentBefore)).toContain(
+      'Из базы знаний: 4, из Telegram-канала: 3, из интернета: 3.',
+    );
+    // Страница берёт уже найденные посты: канал повторно не опрашивается.
+    expect(channel.queries).toHaveLength(asked);
+    expectOrdered(await entriesOf(deps));
+    expectNoRepeats(await entriesOf(deps));
+  });
+
+  test('канал добрал первую выдачу: база исчерпана, остаток канала раньше интернета', async () => {
+    deps = await setup({ base: 2, web: HITS_PER_SEARCH });
+    addChannel(deps, 11);
+    await firstPage(deps);
+    expect(ranksOf(await entriesOf(deps))).toEqual([0, 0, 1, 1, 1, 1, 1, 1, 1, 1]);
+
+    const out = await more(deps, 2);
+    // Строки канала не выдают себя за базу: повторного поиска по базе нет.
+    expect((await loadPageState(deps.state, REQUEST_ID))?.baseExhausted).toBe(true);
+    expect((await loadPageState(deps.state, REQUEST_ID))?.baseExtra).toBeUndefined();
+    expect([out.fromBase, out.fromTelegram, out.fromWeb]).toEqual([0, 3, 7]);
+    expectOrdered(await entriesOf(deps));
+    expectNoRepeats(await entriesOf(deps));
+  });
+
+  test('канал выключен: поля fromTelegram нет, строка сообщения прежняя', async () => {
+    deps = await setup({ base: 7, web: HITS_PER_SEARCH });
+    await firstPage(deps);
+    const sentBefore = deps.chat.outbox.length;
+    const out = await more(deps, 2);
+    expect('fromTelegram' in out).toBe(false);
+    expect(sentText(deps, sentBefore)).toContain('Из базы знаний: 0, из интернета: 10.');
   });
 });
 

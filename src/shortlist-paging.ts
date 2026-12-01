@@ -40,7 +40,12 @@ import {
   planWebQueries,
   type WebFound,
 } from './agents/order-calc/web-enrichment';
-import { isWebOnlyEntry, regroupByLocation } from './kit/domain/shortlist-compare';
+import {
+  isBaseEntry,
+  isChannelEntry,
+  isWebOnlyEntry,
+  regroupByLocation,
+} from './kit/domain/shortlist-compare';
 import {
   LOCATION_INPUT_MAX_LENGTH,
   assignedLocation,
@@ -59,6 +64,7 @@ import {
   type SupplierSource,
 } from './kit/domain/shortlist';
 import type { PurchaseRequest } from './kit/domain/models';
+import { TELEGRAM_SOURCE_MARK } from './kit/domain/telegram-source';
 import type { SupplierCard } from './kit/domain/supplier-card';
 import type { ChatBlock, ChatMessage } from '@business-ai/core';
 import {
@@ -85,13 +91,14 @@ import { SupplierIdentitySet, type SupplierIdentityInput } from './supplier-iden
  *
  * Правило каждой страницы: невыданные подходящие поставщики из базы в порядке ранжирования
  * (то же ранжирование, что у первой выдачи: `mergeCandidates` + `orderShortlistPool`), остаток
- * до `count` добирает интернет. Как только в какой-то выдаче база не заполнила `count` мест,
- * `baseExhausted` становится истиной навсегда для этого состояния: база больше не
- * запрашивается, страницы идут из интернета. Заполнила все места - следующая страница снова
- * начинается с остатка базы.
+ * до `count` добирает закрытый Telegram-канал (уже найденные посты, повторно канал не
+ * опрашивается), а после него интернет. Как только в какой-то выдаче база не заполнила
+ * `count` мест, `baseExhausted` становится истиной навсегда для этого состояния: база больше
+ * не запрашивается, страницы идут из остатка канала и интернета. Заполнила все места -
+ * следующая страница снова начинается с остатка базы.
  *
  * Первая выдача считается по сохранённому шорт-листу: «база» - строки с источником `knowledge`
- * (и `telegram`: канал ранжируется на уровне базы, `isWebOnlyEntry`). Поставщики, названные
+ * (`isBaseEntry`; строка только из канала базой не считается). Поставщики, названные
  * сотрудником (`namedByManager`), идут вне лимита ранжирования и места базы не занимают: их
  * учёт сломал бы правило («10 из базы» превратилось бы в «9 из базы + 1 названный»).
  *
@@ -196,6 +203,8 @@ interface ShowMoreOutput {
   /** Сколько новых поставщиков показано на этой странице. */
   shown: number;
   fromBase: number;
+  /** Из закрытого Telegram-канала; нет поля - таких строк на странице нет. */
+  fromTelegram?: number | undefined;
   fromWeb: number;
   /** Всего показано менеджеру по заявке (все страницы). */
   totalShown: number;
@@ -221,6 +230,7 @@ const showMoreOutputSchema = z.object({
   page: z.number().int().nonnegative(),
   shown: z.number().int().nonnegative(),
   fromBase: z.number().int().nonnegative(),
+  fromTelegram: z.number().int().positive().optional(),
   fromWeb: z.number().int().nonnegative(),
   totalShown: z.number().int().nonnegative(),
   exhausted: z.boolean(),
@@ -294,9 +304,20 @@ function builtWithSmallerLimit(proposal: ShortlistProposal, ranked: number): boo
   return ranked < SHORTLIST_MAX_SIZE && proposal.truncated > 0;
 }
 
-/** Сколько строк занимает база (источник `knowledge` или канал, не «только веб»). */
+/** Сколько строк занимает база (источник `knowledge`); канал и интернет не в счёт. */
 function baseCountOf(entries: readonly ShortlistEntry[]): number {
-  return entries.filter((entry) => !isWebOnlyEntry(entry)).length;
+  return entries.filter(isBaseEntry).length;
+}
+
+/** Сколько строк каждого источника на странице: база, Telegram-канал, интернет. */
+function sourceCounts(page: readonly ShortlistEntry[]): {
+  fromBase: number;
+  fromTelegram: number;
+  fromWeb: number;
+} {
+  const fromBase = baseCountOf(page);
+  const fromTelegram = page.filter(isChannelEntry).length;
+  return { fromBase, fromTelegram, fromWeb: page.length - fromBase - fromTelegram };
 }
 
 /**
@@ -362,7 +383,7 @@ function poolResults(work: Work): SourceResult[] {
   }));
 }
 
-/** Слияние пула тем же правилом, что у первой выдачи (база первой, интернет добирает). */
+/** Слияние пула тем же правилом, что у первой выдачи: база, затем канал, затем интернет. */
 function mergePool(work: Work, results: readonly SourceResult[]): MergeOutcome {
   return mergeCandidates(results, {
     limit: work.count,
@@ -727,11 +748,12 @@ async function pageMessage(
   notes: PageNotes,
 ): Promise<{ cards: ChatMessage; closing: string }> {
   const label = await requestLabel(deps, proposal.requestId);
-  const fromBase = baseCountOf(page);
+  const { fromBase, fromTelegram, fromWeb } = sourceCounts(page);
+  const telegramPart = fromTelegram === 0 ? '' : ` ${TELEGRAM_SOURCE_MARK}: ${fromTelegram},`;
   const header = [
     ...shortlistTitleLines(label),
     `Следующие поставщики: №${offset + 1}–${offset + page.length} (страница ${pageNumber}).`,
-    `Из базы знаний: ${fromBase}, из интернета: ${page.length - fromBase}.`,
+    `Из базы знаний: ${fromBase},${telegramPart} из интернета: ${fromWeb}.`,
   ];
   const lines = page.flatMap((entry, index) => entryLines(entry, offset + index));
   const text = [...header, CARDS_SEPARATOR, ...lines].join('\n');
@@ -859,13 +881,16 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
     const bothExhausted = state.baseExhausted && state.webExhausted && !built.webLimited;
     const exhausted = page.length < input.count && bothExhausted;
     state.expiresAt = pageStateExpiry(now);
-    const fromBase = baseCountOf(page);
-    const counts = { page: state.page, totalShown, fromBase, fromWeb: page.length - fromBase };
+    const { fromBase, fromTelegram, fromWeb } = sourceCounts(page);
+    // Без строк канала поля нет: ответ модели и журнал при выключенном источнике прежние.
+    const telegramCount = fromTelegram === 0 ? {} : { fromTelegram };
+    const counts = { page: state.page, totalShown, fromBase, ...telegramCount, fromWeb };
     deps.log?.('shortlist_paging', {
       page: state.page + (page.length > 0 ? 1 : 0),
       shown: page.length,
       fromBase,
-      fromWeb: counts.fromWeb,
+      ...telegramCount,
+      fromWeb,
       searches: state.webSearchesDone,
       baseExhausted: state.baseExhausted,
       webExhausted: state.webExhausted,
@@ -927,8 +952,9 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       requestId: input.requestId,
       page: nextState.page,
       shown: page.length,
-      fromBase: counts.fromBase,
-      fromWeb: counts.fromWeb,
+      fromBase,
+      ...telegramCount,
+      fromWeb,
       totalShown: next.entries.length,
       exhausted: notes.exhausted,
       version: next.version,
