@@ -14,7 +14,12 @@ import {
   type PriceTableInput,
 } from './normalize-price-table';
 import { runSavedScript, type SavedScriptOutcome } from './script-import';
-import { isForeignStaging, recordSource, stagingImportId } from './staging-source';
+import {
+  isForeignStaging,
+  recordSource,
+  releaseUnattended,
+  stagingImportId,
+} from './staging-source';
 import { appendSourceCells, discardSourceCells } from './source-cells';
 
 export { stagingImportId } from './staging-source';
@@ -187,6 +192,7 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
       defaultCurrency: currencyCode,
     });
     const tableDataRows = countDataRows(table, input.headerRows, input.columns);
+    await releaseUnattended(deps, importId, context);
     const totalStaged = await deps.staging.append(
       importId,
       { supplierId: input.supplierId, fileHash: source.hash },

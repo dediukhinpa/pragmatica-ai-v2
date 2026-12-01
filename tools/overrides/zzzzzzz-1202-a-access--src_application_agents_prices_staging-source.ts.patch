@@ -8,7 +8,7 @@
  
  /** Идентификатор импорта: один файл одного поставщика = один импорт (повторы безопасны). */
  export function stagingImportId(supplierId: string, fileHash: string): string {
-@@ -7,16 +8,34 @@
+@@ -7,16 +8,50 @@
  }
  
  /**
@@ -26,6 +26,22 @@
 +): Promise<boolean> {
 +  if (!isUnattendedDiskTurn(caller)) return false;
 +  return (await loadImportMeta(deps, importId))?.unattended !== true;
++}
++
++/**
++ * Снять признак планового набора до того, как его дополнит сотрудник. После добавления строк
++ * было бы поздно: сбой между двумя записями оставил бы его строки в наборе, который плановый
++ * ход считает своим.
++ */
++export async function releaseUnattended(
++  deps: PricesDeps,
++  importId: string,
++  caller: PriceWriteCaller,
++): Promise<void> {
++  if (isUnattendedDiskTurn(caller)) return;
++  const meta = await loadImportMeta(deps, importId);
++  if (meta?.unattended !== true) return;
++  await saveImportMeta(deps, importId, { ...meta, unattended: undefined });
 +}
 +
 +/**

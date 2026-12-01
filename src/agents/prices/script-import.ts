@@ -17,7 +17,7 @@ import { SCRIPT_UNCONFIRMED_NAMESPACE, type PricesDeps } from './deps';
 import { recordDiskSyncOutcome } from './disk-sync-outcome';
 import { issuesToWarnings } from './import-checks';
 import { assertSourceSupplier, type PriceSource } from './price-sources';
-import { recordSource, stagingImportId } from './staging-source';
+import { recordSource, releaseUnattended, stagingImportId } from './staging-source';
 import {
   TEXT_MAX_CHARS,
   parseScriptItems,
@@ -262,6 +262,7 @@ export async function stageScriptItems(
   ];
   const importId = stagingImportId(supplierId, source.price.hash);
   const before = await deps.staging.load(importId);
+  await releaseUnattended(deps, importId, params.context);
   if (before !== null) await deps.staging.discard(importId);
   await deps.staging.append(
     importId,

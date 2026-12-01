@@ -1,15 +1,20 @@
 --- src/application/agents/prices/stage-price-rows.ts
 +++ src/application/agents/prices/stage-price-rows.ts
-@@ -7,7 +7,7 @@
+@@ -7,7 +7,12 @@
  import type { PricesDeps } from './deps';
  import { MAX_SKIPPED_LISTED, openPriceTable, priceTableInputShape, rejectedSchema, skippedSchema, type PriceTableInput } from './normalize-price-table';
  import { runSavedScript, type SavedScriptOutcome } from './script-import';
 -import { recordSource, stagingImportId } from './staging-source';
-+import { isForeignStaging, recordSource, stagingImportId } from './staging-source';
++import {
++  isForeignStaging,
++  recordSource,
++  releaseUnattended,
++  stagingImportId,
++} from './staging-source';
  import { appendSourceCells, discardSourceCells } from './source-cells';
  
  export { stagingImportId } from './staging-source';
-@@ -102,8 +102,11 @@
+@@ -102,8 +107,11 @@
    }),
    async execute(input, deps, context) {
      const { source, parsed, table } = await openPriceTable(deps, input, context);
@@ -22,7 +27,7 @@
      if (auto.output !== null) return auto.output;
      const fromRow = Math.max(input.fromRow ?? input.headerRows, input.headerRows);
      const toRow = Math.min(input.toRow ?? Infinity, fromRow + STAGE_CHUNK_ROWS, table.length);
-@@ -131,8 +134,7 @@
+@@ -131,8 +139,7 @@
      if (parsed.truncated) {
        warnings.push('Файл прочитан не целиком (лимиты разбора): часть позиций не попала.');
      }
@@ -32,7 +37,15 @@
        await deps.staging.discard(importId);
        await discardSourceCells(deps, importId);
      }
-@@ -179,7 +181,7 @@
+@@ -165,6 +172,7 @@
+       defaultCurrency: currencyCode,
+     });
+     const tableDataRows = countDataRows(table, input.headerRows, input.columns);
++    await releaseUnattended(deps, importId, context);
+     const totalStaged = await deps.staging.append(
+       importId,
+       { supplierId: input.supplierId, fileHash: source.hash },
+@@ -179,7 +187,7 @@
        },
        deps.clock.now(),
      );

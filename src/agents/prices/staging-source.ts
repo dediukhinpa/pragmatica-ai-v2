@@ -30,6 +30,22 @@ export async function isForeignStaging(
 }
 
 /**
+ * Снять признак планового набора до того, как его дополнит сотрудник. После добавления строк
+ * было бы поздно: сбой между двумя записями оставил бы его строки в наборе, который плановый
+ * ход считает своим.
+ */
+export async function releaseUnattended(
+  deps: PricesDeps,
+  importId: string,
+  caller: PriceWriteCaller,
+): Promise<void> {
+  if (isUnattendedDiskTurn(caller)) return;
+  const meta = await loadImportMeta(deps, importId);
+  if (meta?.unattended !== true) return;
+  await saveImportMeta(deps, importId, { ...meta, unattended: undefined });
+}
+
+/**
  * Запомнить, откуда импорт (диск, чат, письмо) и плановый ли ход его дополнил последним; для
  * вложения письма отметить, что оно разобрано в импорт: только после этого письмо можно
  * пометить обработанным.

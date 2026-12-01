@@ -1,6 +1,6 @@
 --- src/application/agents/prices/script-import.ts
 +++ src/application/agents/prices/script-import.ts
-@@ -8,6 +8,7 @@
+@@ -8,11 +8,12 @@
  import { readState, recordWorkOwner, requirePort, stableHash, writeState } from '@business-ai/core';
  import { workSubject } from '../shared/work-owner.owned';
  import { buildScriptRequest, SCRIPT_RESULT_SAMPLE_SIZE as PRICE_ITEMS_SAMPLE_SIZE, readScriptFile } from '@business-ai/core';
@@ -8,7 +8,21 @@
  import { SCRIPT_UNCONFIRMED_NAMESPACE, type PricesDeps } from './deps';
  import { recordDiskSyncOutcome } from './disk-sync-outcome';
  import { issuesToWarnings } from './import-checks';
-@@ -261,12 +262,18 @@
+ import { assertSourceSupplier, type PriceSource } from './price-sources';
+-import { recordSource, stagingImportId } from './staging-source';
++import { recordSource, releaseUnattended, stagingImportId } from './staging-source';
+ import { TEXT_MAX_CHARS, parseScriptItems, toPriceItems, type ScriptPriceItem } from './script-price-items';
+ import { countSourceDataRows, collapseExactDuplicates, countSourceItemUnits, diffItems, reconcileScriptItems } from './script-reconcile';
+ import { tableFormFingerprint } from './table-form';
+@@ -246,6 +247,7 @@
+   ];
+   const importId = stagingImportId(supplierId, source.price.hash);
+   const before = await deps.staging.load(importId);
++  await releaseUnattended(deps, importId, params.context);
+   if (before !== null) await deps.staging.discard(importId);
+   await deps.staging.append(
+     importId,
+@@ -261,12 +263,18 @@
      },
      deps.clock.now(),
    );
