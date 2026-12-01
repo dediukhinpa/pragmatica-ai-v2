@@ -23,6 +23,11 @@ const OWNED_ROOT_FILES = [
   'docx-pages-prompt.ts',
   'model-clients.ts',
   'crm-contractors.ts',
+  // П.12 от 01.12: ночное обновление поставщиков из CRM и его отчёт.
+  'crm-suppliers-findings.ts',
+  'crm-suppliers-nightly.ts',
+  'crm-suppliers-report.ts',
+  'crm-suppliers-run.ts',
   'ordinal-confirm-prompt.ts',
   'pdf-price-fallback-prompt.ts',
   'minpromtorg-client.ts',

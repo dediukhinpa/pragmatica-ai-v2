@@ -30,7 +30,7 @@ import { createSupplierCardService } from '../agents/suppliers/card-approval';
 import type { SupplierCardsDeps } from '../agents/suppliers/deps';
 import type { SupplierCardsAgentOptions } from '../agents/suppliers/tools';
 import type { SupplierMailProposalsDeps } from '../agents/suppliers/mail-proposal-store';
-import { buildBackgroundCommands } from '../background-wiring';
+import { buildBackgroundCommands, buildCrmRunner } from '../background-wiring';
 import { HttpSignatoryInflector } from '../adapters/http-signatory-inflector';
 import { dealRequestsOf } from '../adapters/deal-request-ports';
 import { contractorsOf } from '../adapters/contractor-ports';
@@ -118,7 +118,10 @@ export function managerThreadOf(ctx: Context): string {
  */
 export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   const { config, project, services, ports: external } = ctx;
-  assertCrossChecks(project, { employeeMailboxEnabled: config.agents.employeeMailboxEnabled });
+  assertCrossChecks(project, {
+    employeeMailboxEnabled: config.agents.employeeMailboxEnabled,
+    bitrix24Configured: config.bitrix24 !== undefined,
+  });
   // Пустой итог хода сотрудника не уходит «Готово.»: сообщение об ошибке и событие в журнал
   // (этап 9t). Обёртки рантайма ставятся здесь: до его создания сборка доходит именно через эту
   // функцию, а флаг читается при каждом вызове (false - прежнее поведение платформы).
@@ -284,6 +287,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     // Дополнение карточки из документа: общие значения читает тот же разбор.
     supplierCards.deps.parser = parser;
   }
+  const crmRunner = buildCrmRunner(ctx);
   setPragmatikaRuntime({
     clock,
     state,
@@ -307,11 +311,21 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
       userAgent: project.MINPROMTORG_USER_AGENT,
     },
     contractors: contractorsOf(ctx.ports.extra),
+    // Флаг выключен - записи нет, и задача из очереди не тронет ни портал, ни базу.
+    crmNightly:
+      project.CRM_SUPPLIERS_NIGHTLY_ENABLED === 'true' && crmRunner !== undefined
+        ? {
+            runner: crmRunner,
+            hour: project.CRM_SUPPLIERS_NIGHTLY_HOUR,
+            reportThreadId: project.CRM_SUPPLIERS_REPORT_THREAD_ID,
+          }
+        : undefined,
     // Разовые команды владельца (проход по ящику, обследование, CRM); модель - при вызове.
     background: buildBackgroundCommands(ctx, {
       mailConnected,
       classifier: () =>
         new ModelSupplierMailClassifier(modelsOf(ctx), ctx.modelOf(PRICES_AGENT_ID)),
+      crmPass: crmRunner,
     }),
   });
   return {

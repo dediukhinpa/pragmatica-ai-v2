@@ -5,12 +5,13 @@ import {
 } from '@business-ai/adapters';
 import type { ProjectContext } from '@business-ai/core';
 import { LookupSenderAllowlist } from '@business-ai/core/compose';
-import type { SupplierCrmSyncOptions, SupplierCrmSyncResult } from './agents/suppliers/crm-sync';
+import { crmSupplierPortsOf } from './adapters/crm-supplier-ports';
 import { findSuppliersByAddress } from './agents/shared/supplier-email-index';
 import type { BackfillApplyDeps } from './agents/suppliers/mail-backfill-apply';
 import type { SupplierMailEnrichDeps } from './agents/suppliers/mail-enrich';
 import type { MailTrustSurveyDeps } from './agents/suppliers/mail-trust-survey';
 import type { PragmatikaConfig } from './config';
+import { createCrmSuppliersRunner, type CrmSuppliersRunner } from './crm-suppliers-run';
 import { pragmatikaPortsOf } from './ports';
 
 /**
@@ -18,7 +19,8 @@ import { pragmatikaPortsOf } from './ports';
  * CRM). В прежней сборке их отдавал `ProductionApp` (`infoMailboxBackfill`, `mailTrustSurvey`,
  * `crmSuppliersPass`); платформенный `ProductionApp` их не содержит, поэтому проект собирает их
  * сам из тех же сервисов, что и агентов. Службе они не нужны и нигде не запускаются: берёт их
- * только `src/background-cli.ts`.
+ * только `src/background-cli.ts`. Исключение - проход по CRM: тот же проход запускает ночная
+ * задача (если включена), иначе у двух запусков разошлись бы правила записи и блокировка.
  */
 export interface BackgroundCommands {
   mailBackfill: {
@@ -38,8 +40,8 @@ export interface BackgroundCommands {
    * `undefined` - почта не подключена.
    */
   mailSurvey: () => MailTrustSurveyDeps | undefined;
-  /** Проход по CRM; нет - порта компаний CRM-поставщиков в сборке нет (см. G-11). */
-  crmPass?: { run: (options: SupplierCrmSyncOptions) => Promise<SupplierCrmSyncResult> };
+  /** Проход по CRM; нет - портал Битрикс24 в этой сборке не подключён. */
+  crmPass?: CrmSuppliersRunner | undefined;
 }
 
 /** Что сборке агентов известно лучше, чем контексту. */
@@ -48,9 +50,36 @@ export interface BackgroundWiringInput {
   mailConnected: boolean;
   /** Классификатор писем на шлюзе модели; создаётся при вызове команды, не при старте службы. */
   classifier: () => SupplierMailEnrichDeps['classifier'];
+  /** Проход по CRM (`buildCrmRunner`): общий с ночной задачей. */
+  crmPass: CrmSuppliersRunner | undefined;
 }
 
 type Context = ProjectContext<PragmatikaConfig>;
+
+/**
+ * Собрать проход по компаниям CRM; портала нет - `undefined`. Ничего не запускает и не читает:
+ * к порталу и базе обращается только сам запуск.
+ */
+export function buildCrmRunner(ctx: Context): CrmSuppliersRunner | undefined {
+  const ports = crmSupplierPortsOf(ctx.ports.extra);
+  if (ports === undefined) return undefined;
+  const { project, services } = ctx;
+  return createCrmSuppliersRunner({
+    pass: {
+      suppliers: pragmatikaPortsOf(ctx.ports.extra).suppliers,
+      state: services.state,
+      clock: services.clock,
+      crm: ports.crm,
+      ownCompanyNames: project.OWN_COMPANY_NAMES,
+      ownCompanyRequisites: project.OWN_COMPANY_REQUISITES ?? [],
+      audit: services.audit,
+      log: services.log,
+    },
+    lock: ports.lock,
+    missingMaxPercent: project.CRM_SUPPLIERS_MISSING_MAX_PERCENT,
+    log: services.log,
+  });
+}
 
 /** Собрать зависимости разовых команд из контекста сборки. Ничего не запускает и не читает. */
 export function buildBackgroundCommands(
@@ -120,5 +149,6 @@ export function buildBackgroundCommands(
         log: services.log,
       };
     },
+    crmPass: input.crmPass,
   };
 }

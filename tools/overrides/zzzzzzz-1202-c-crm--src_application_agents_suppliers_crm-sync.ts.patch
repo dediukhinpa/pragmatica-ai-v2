@@ -1,0 +1,847 @@
+--- src/application/agents/suppliers/crm-sync.ts
++++ src/application/agents/suppliers/crm-sync.ts
+@@ -1,23 +1,25 @@
+-import { z } from 'zod';
+ import { ExternalAccessDeniedError, isDomainError } from '@business-ai/core';
+ import type { AuditRepository, Clock, WorkflowStateStore } from '@business-ai/core';
+ import type { CrmSupplierCompany, CrmSuppliers, CrmSuppliersCursor, CrmSuppliersPage } from '../../../ports/crm-suppliers';
+-import type { SupplierRepository } from '../../../ports/repositories.owned';
+-import { failureName, joinKey, readState, writeState, type FailureLog } from '@business-ai/core';
+-import { DomainIndex, enrichOrCreateSupplier, type EnrichmentFields, type EnrichmentOutcome } from './card-enrichment';
++import { failureName, joinKey, type FailureLog } from '@business-ai/core';
++import { DomainIndex, type EnrichmentFields, type EnrichmentSuppliers } from './card-enrichment';
++import { SUPPLIER_CRM_SYNC_AUTHOR, applyCrmCompany, type CompanyApplied, type SupplierCrmDifference } from './crm-sync-apply';
+ import { fieldsOf, ownMailDomains } from './crm-sync-fields';
++import { PreviewCrmLinks, StateCrmLinks, type CrmLink, type CrmLinks } from './crm-sync-links';
++import { PreviewSuppliers } from './crm-sync-preview';
+ import { SUPPLIER_AUDIT_ENRICH } from './deps';
+ import { OwnCompanyFilter } from './own-company-filter';
+ 
+ /**
+- * Разовый проход по компаниям Bitrix24 CRM (этапы 221/243): компании с признаком «поставщик»
+- * (Клиенты -> Компании, воронка «Поставщики» ИЛИ тип «поставщик») создают и дополняют карточки
+- * базы. Расписания НЕТ: проход запускает владелец вручную командой `src/crm-suppliers-sync.ts`
+- * (обёртка `deploy/scripts/crm-suppliers-sync.sh`), реестр поставщиков в CRM не ведётся.
+- * Компании читаются порциями с паузой между запросами к порталу, запись делает код через
+- * `enrichOrCreateSupplier`: сопоставление по ИНН, почте, домену, названию, новые карточки
+- * сразу боевые (этап 240), у существующих заполняются только пустые поля, расхождения не
+- * перезаписывают, а считаются. Модель не участвует.
++ * Проход по компаниям Bitrix24 CRM: компании с признаком «поставщик» (Клиенты -> Компании,
++ * воронка «Поставщики» ИЛИ тип «поставщик») создают и дополняют карточки базы. Один и тот же
++ * проход запускают ночная задача (`suppliers.crm-sync`) и ручная команда `crm-suppliers-sync`.
++ * Каждый запуск читает список целиком: портал может не менять дату компании при правке одних
++ * реквизитов, и чтение «только изменённого» такую правку пропустило бы.
++ *
++ * Правила записи (решение владельца 01.12, 9а) - в `crm-sync-apply.ts`: заполняются только
++ * пустые поля, новые компании заводятся сразу, заполненное не меняется, карточки не удаляются,
++ * расхождения возвращаются для руководителя закупок. Модель не участвует.
+  *
+  * CRM - внутренний источник, доверенный в части происхождения значений (проверки «значение
+  * дословно есть в тексте» нет: текста нет). Остаются проверки, не зависящие от доверия: ИНН
+@@ -32,18 +34,19 @@
+  * проходом, а в рамках одного запуска разбор повторно не идёт, даже если порт отдал её дважды
+  * (`seen`); более свежая версия разбирается заново.
+  *
++ * Неполное чтение не равно полному: компания, часть данных которой портал не отдал, не
++ * разбирается (без ИНН или почты её легко задвоить), а вывод «компании в CRM больше нет»
++ * делается только по списку, прочитанному целиком, без сомнений в фильтре и если пропало не
++ * подозрительно много (`findMissing`).
++ *
+  * Повторный запуск без дублей: курсор живёт только в памяти запуска (каждый запуск читает с
+  * начала), а запись идемпотентна - связь «компания -> карточка», ключ источника заметки и
+- * сопоставление не дают второй карточки и второй заметки. `--dry-run` ничего не пишет.
++ * сопоставление не дают второй карточки и второй заметки. Пробный запуск (`dryRun`) идёт тем же
++ * кодом, но карточки и связи пишет в память (`PreviewSuppliers`, `PreviewCrmLinks`).
+  */
+ 
+-/**
+- * Связь «компания CRM -> карточка поставщика»: ключ - id компании, значение - id карточки.
+- * Без неё переименование компании в CRM (ИНН в CRM нет) дало бы вторую карточку. Не входит в
+- * `WORKFLOW_STATE_STALE_SCOPE`: записей не больше числа компаний-поставщиков в CRM, а потеря
+- * связи ведёт к дублю.
+- */
+-export const SUPPLIER_CRM_LINK_NAMESPACE = 'suppliers:crm-link.v1';
++export { SUPPLIER_CRM_LINK_NAMESPACE } from './crm-sync-links';
++export type { SupplierCrmDifference } from './crm-sync-apply';
+ /**
+  * Устаревшее пространство суточного счётчика (до этапа 243): новый код его не пишет, имя нужно
+  * ретенции состояния, чтобы старые записи ушли по сроку.
+@@ -58,25 +61,25 @@
+ const READ_BUDGET_MS = 5 * MS_PER_MINUTE;
+ /** Бюджет обработки одной порции компаний (отсчёт - от конца чтения). */
+ const PROCESS_BUDGET_MS = 5 * MS_PER_MINUTE;
+-/** Автор записей в карточках и аудите. */
+-const SUPPLIER_CRM_SYNC_AUTHOR = 'supplier-crm-sync';
+ /** Имя обязанности в аудите. */
+ const DUTY = 'supplier-crm-sync';
+-/** Подпись источника для заметки: без названия компании и её id (ИП называют по ФИО). */
+-const SOURCE_LABEL = 'компания поставщика';
+-/** Префикс ключа источника: по нему заметка идемпотентна. */
+-const SOURCE_KEY_PREFIX = 'crm:';
++/** Доля связанных компаний (в процентах), пропажа которой за раз ещё не подозрительна. */
++export const SUPPLIER_CRM_MISSING_MAX_PERCENT = 10;
++/**
++ * Столько пропавших за раз не подозрительны при любой доле: в небольшой базе десять процентов -
++ * это одна-две компании, и обычная уборка в CRM выглядела бы сбоем.
++ */
++const MISSING_ALWAYS_PLAUSIBLE = 5;
++const PERCENT = 100;
+ /**
+  * Поля, совпадение которых с нашими реквизитами означает «это наша компания». КПП нет: он
+  * принадлежит филиалу и бывает общим у разных юрлиц, по нему чужого поставщика не отбрасывают.
+  */
+ const OWN_IDENTITY_FIELDS: readonly string[] = ['name', 'inn', 'ogrn'];
+ 
+-const linkSchema = z.object({ supplierId: z.string().min(1), at: z.string().min(1) });
+-
+ /** Зависимости задачи. */
+ export interface SupplierCrmSyncDeps {
+-  suppliers: SupplierRepository;
++  suppliers: EnrichmentSuppliers;
+   state: WorkflowStateStore;
+   clock: Clock;
+   crm: CrmSuppliers;
+@@ -94,7 +97,7 @@
+ 
+ /** Параметры прохода. */
+ export interface SupplierCrmSyncOptions {
+-  /** Пробный режим: сопоставление и счётчики те же, но карточки, связи и аудит не пишутся. */
++  /** Пробный режим: тот же проход и итог, но карточки, заметки, связи и аудит не пишутся. */
+   dryRun?: boolean | undefined;
+   /** Сколько новых компаний разобрать за запуск; не задано - без предела (до конца списка). */
+   maxCompanies?: number | undefined;
+@@ -102,22 +105,92 @@
+   pageSize?: number | undefined;
+   /** Пауза между порциями, мс; не задано - `SUPPLIER_CRM_PAUSE_MS`. */
+   pauseMs?: number | undefined;
++  /** Время на весь проход, мс; не задано - только бюджеты порции. */
++  totalBudgetMs?: number | undefined;
++  /** Внешняя остановка (срок задачи, потеря блокировки): после неё ничего не пишется. */
++  signal?: AbortSignal | undefined;
++  /** Допустимая доля пропавших за раз; не задано - `SUPPLIER_CRM_MISSING_MAX_PERCENT`. */
++  missingMaxPercent?: number | undefined;
+ }
+ 
+ /**
+  * Почему проход остановился до конца списка: `limit` - разобрано `maxCompanies`, `budget` -
+- * вышло время порции или чтение не двигается вперёд, `access_denied` - у вебхука нет прав на
+- * CRM. Повторный запуск безопасен (запись идемпотентна) и читает список с начала.
++ * вышло время прохода или порции либо чтение не двигается вперёд, `timeout` - портал не ответил
++ * за время чтения порции, `cancelled` - остановлен снаружи, `access_denied` - у вебхука нет прав
++ * на CRM, `portal_failure` - портал недоступен или ответил ошибкой. Повторный запуск безопасен
++ * (запись идемпотентна) и читает список с начала.
+  */
+-type SupplierCrmStop = 'none' | 'limit' | 'budget' | 'access_denied';
++export type SupplierCrmStop =
++  | 'none'
++  | 'limit'
++  | 'budget'
++  | 'timeout'
++  | 'cancelled'
++  | 'access_denied'
++  | 'portal_failure';
++
++/** Чем закончился разбор компании (имена совпадают со счётчиками итога). */
++export type SupplierCrmAction =
++  | 'created'
++  | 'enriched'
++  | 'unchanged'
++  | 'ambiguous'
++  | 'skippedOwn'
++  | 'noName'
++  | 'rejected'
++  | 'linkMismatch'
++  | 'overLimit'
++  | 'unread';
++
++/** Разобранная компания. Контактов нет: у них названо только поле. */
++export interface SupplierCrmItem {
++  companyId: string;
++  /** Название компании в CRM. */
++  title: string;
++  action: SupplierCrmAction;
++  /** Карточка компании; не найдена или не выбрана - null. */
++  supplierId: string | null;
++  supplierName: string | null;
++  /** Заполненные поля (`overLimit` - незаполненные, `unread` - непрочитанные части). */
++  fields: string[];
++  differences: SupplierCrmDifference[];
++  /** Карточки, между которыми выбирает человек. */
++  candidates: Array<{ supplierId: string; supplierName: string | null }>;
++}
++
++/** Связанная компания, которой в разделе CRM больше нет: карточка остаётся. */
++export interface SupplierCrmMissing {
++  companyId: string;
++  supplierId: string;
++  /** Название карточки (компании в CRM уже нет, спросить название там нельзя). */
++  supplierName: string;
++}
++
++/**
++ * Проверка пропавших компаний: `done` - проведена, `incomplete` - список прочитан не целиком
++ * или под сомнением фильтр, `suspicious` - пропало подозрительно много, вывод не сделан.
++ */
++export type SupplierCrmMissingCheck = 'done' | 'incomplete' | 'suspicious';
++
++/** Сомнение в фильтре признака «поставщик» у прохода чтения. */
++export interface SupplierCrmFilterSuspect {
++  pass: string;
++  reason: 'marker_mismatch' | 'empty_first_pass';
++}
+ 
+-/** Итог прохода: только счётчики (названия, ИНН и контакты в итог не попадают). */
++/** Итог прохода. Счётчики можно печатать, списки - только в закрытый файл отчёта. */
+ export interface SupplierCrmSyncResult {
+-  /** Пробный запуск: ничего не записано, `created` и `enriched` - «было бы». */
++  /** Пробный запуск: ничего не записано, все счётчики и списки - «было бы». */
+   dryRun: boolean;
+   stoppedBy: SupplierCrmStop;
+-  /** Id компаний CRM, которые решает человек (двусмысленно, расхождение ИНН, отклонено). */
++  /** Id компаний CRM, которые решает человек. */
+   needsReview: string[];
++  /** Все разобранные компании. */
++  items: SupplierCrmItem[];
++  /** Связанные компании, которых в CRM больше нет (включая найденные прежними проходами). */
++  missing: SupplierCrmMissing[];
++  missingCheck: SupplierCrmMissingCheck;
++  filterSuspects: SupplierCrmFilterSuspect[];
+   /** Проходы чтения (признаки «поставщик») через `+`: `category-8+companyType-SUPPLIER`. */
+   passes: string;
+   /** Компании, разобранные в этом запуске (считаются в `maxCompanies`). */
+@@ -126,17 +199,23 @@
+   replayed: number;
+   /** Строки списка без признака «поставщик» (портал проигнорировал фильтр). */
+   markerMismatch: number;
++  /** Строки списка, которые не удалось разобрать: список считается неполным. */
++  unreadableRows: number;
+   created: number;
+   enriched: number;
+   unchanged: number;
+   /** Несколько подходящих карточек или только общий домен: ничего не записано. */
+   ambiguous: number;
+-  /** Компания совпала с нашей (название, ИНН, КПП, ОГРН): пропущена целиком. */
++  /** Компания совпала с нашей (название, ИНН, ОГРН): пропущена целиком. */
+   skippedOwn: number;
+   /** Нет названия: карточку не завести. */
+   noName: number;
+   /** Репозиторий отклонил значения компании. */
+   rejected: number;
++  /** Портал отдал компанию не целиком (поля, реквизиты, контакты): не разбиралась. */
++  unread: number;
++  /** Пустые поля есть, но у карточки слишком длинные списки: запись обрезала бы их. */
++  overLimit: number;
+   /** Связанная карточка пропала: связь снята, компания сопоставлена заново. */
+   linkReset: number;
+   /** Связанная карточка с другим ИНН: ничего не записано, решает человек. */
+@@ -145,6 +224,10 @@
+   conflicts: number;
+   /** Компания, уже разобранная в этом запуске по другому признаку: повторно не разбиралась. */
+   duplicates: number;
++  /** Связанных компаний, которые до этого прохода пропавшими не считались. */
++  linked: number;
++  /** Сколько из них не нашлось в этот раз (при `suspicious` пропавшими они не признаны). */
++  newlyMissing: number;
+ }
+ 
+ function emptyResult(dryRun: boolean, passes: readonly string[]): SupplierCrmSyncResult {
+@@ -152,10 +235,15 @@
+     dryRun,
+     needsReview: [],
+     stoppedBy: 'none',
++    items: [],
++    missing: [],
++    missingCheck: 'incomplete',
++    filterSuspects: [],
+     passes: passes.join('+'),
+     scanned: 0,
+     replayed: 0,
+     markerMismatch: 0,
++    unreadableRows: 0,
+     created: 0,
+     enriched: 0,
+     unchanged: 0,
+@@ -163,19 +251,30 @@
+     skippedOwn: 0,
+     noName: 0,
+     rejected: 0,
++    unread: 0,
++    overLimit: 0,
+     linkReset: 0,
+     linkMismatch: 0,
+     conflicts: 0,
+     duplicates: 0,
++    linked: 0,
++    newlyMissing: 0,
+   };
+ }
+ 
+ /** Состояние одного прохода. */
+ interface RunContext {
+   deps: SupplierCrmSyncDeps;
++  options: SupplierCrmSyncOptions;
++  /** Карточки и связи: настоящие либо, в пробном режиме, с записью в память. */
++  suppliers: EnrichmentSuppliers;
++  links: CrmLinks;
+   now: Date;
+-  dryRun: boolean;
++  /** Когда кончается время всего прохода (мс); нет предела - бесконечность. */
++  deadline: number;
+   result: SupplierCrmSyncResult;
++  /** Итоги по id компании: повторный разбор уточняет прежнюю запись, а не добавляет вторую. */
++  items: Map<string, SupplierCrmItem>;
+   filter: OwnCompanyFilter;
+   domains: DomainIndex;
+   /** Корпоративные домены нашей почты: адреса на них не берутся. */
+@@ -188,19 +287,19 @@
+    * версии: более свежую версию той же компании разбирают заново.
+    */
+   seen: Map<string, number>;
+-  /** Пробный запуск: ключи (ИНН, название) карточек, которые были бы заведены. */
+-  wouldCreate: Set<string>;
++  /** Компании, которых нет среди разобранных, но которые в CRM есть (отданы другим проходом). */
++  covered: Set<string>;
+ }
+ 
+ /** Запись аудита: кто, какая карточка, сколько полей; значений нет. Сбой аудита не роняет. */
+ async function auditWrite(
+   ctx: RunContext,
+   company: CrmSupplierCompany,
+-  outcome: EnrichmentOutcome,
++  applied: CompanyApplied,
+ ): Promise<void> {
+   const { audit, log, clock } = ctx.deps;
+-  if (audit === undefined || ctx.dryRun) return;
+-  const supplierId = outcome.supplierId ?? '';
++  if (audit === undefined || ctx.result.dryRun) return;
++  const supplierId = applied.supplierId ?? '';
+   try {
+     await audit.append(
+       {
+@@ -209,8 +308,8 @@
+         agent: DUTY,
+         action: SUPPLIER_AUDIT_ENRICH,
+         details:
+-          `supplier=${supplierId} fields=${outcome.addedFields.length} ` +
+-          `conflicts=${outcome.conflicts.length}`,
++          `supplier=${supplierId} fields=${applied.fields.length} ` +
++          `conflicts=${applied.differences.length}`,
+         result: 'ok',
+       },
+       joinKey('suppliers-crm-sync', company.id, supplierId),
+@@ -225,49 +324,28 @@
+   ctx: RunContext,
+   companyId: string,
+   supplierId: string,
+-  known: string | null,
++  known: CrmLink | null,
+ ): Promise<void> {
+-  if (known === supplierId || ctx.dryRun) return;
+-  await writeState(ctx.deps.state, SUPPLIER_CRM_LINK_NAMESPACE, companyId, {
+-    supplierId,
+-    at: ctx.now.toISOString(),
+-  });
++  if (known?.supplierId === supplierId && known.missingSince === undefined) return;
++  await ctx.links.set(companyId, { supplierId, at: ctx.now.toISOString() });
+ }
+ 
+ /** Записать компанию в карточку; повторяет сопоставление без связи, если карточка пропала. */
+-async function enrichCompany(
++async function applyCompany(
+   ctx: RunContext,
+   company: CrmSupplierCompany,
+   fields: EnrichmentFields,
+   linked: string | null,
+-): Promise<EnrichmentOutcome> {
+-  const { deps } = ctx;
+-  const run = (supplierId: string | null): Promise<EnrichmentOutcome> =>
+-    enrichOrCreateSupplier(
+-      { suppliers: deps.suppliers, clock: deps.clock, domains: ctx.domains },
+-      {
+-        key: `${SOURCE_KEY_PREFIX}${company.id}`,
+-        label: SOURCE_LABEL,
+-        ...(supplierId === null ? {} : { supplierId }),
+-      },
+-      fields,
+-      {
+-        // Пробный запуск карточек не заводит: «было бы создано» считается ниже по ключам.
+-        createIfMissing: !ctx.dryRun,
+-        origin: 'crm',
+-        author: SUPPLIER_CRM_SYNC_AUTHOR,
+-        existingCards: 'enrich',
+-        ...(ctx.dryRun ? { dryRun: true } : {}),
+-      },
+-    );
+-  const outcome = await run(linked);
+-  if (linked !== null && outcome.kind === 'not_found' && outcome.reason === 'supplier_missing') {
++): Promise<CompanyApplied> {
++  const deps = { suppliers: ctx.suppliers, clock: ctx.deps.clock, domains: ctx.domains };
++  const applied = await applyCrmCompany(deps, company.id, fields, linked);
++  if (linked !== null && applied.kind === 'not_found' && applied.reason === 'supplier_missing') {
+     // Карточку удалили: связь устарела, компания сопоставляется как новая (без дубля по ИНН).
+     ctx.result.linkReset += 1;
+-    if (!ctx.dryRun) await deps.state.delete(SUPPLIER_CRM_LINK_NAMESPACE, company.id);
+-    return run(null);
++    await ctx.links.remove(company.id);
++    return applyCrmCompany(deps, company.id, fields, null);
+   }
+-  return outcome;
++  return applied;
+ }
+ 
+ /**
+@@ -276,91 +354,125 @@
+  * созданную карточку и завела вторую, а пересборка индекса после каждой карточки читала бы
+  * всю базу заново.
+  */
+-async function refreshDomains(ctx: RunContext, outcome: EnrichmentOutcome): Promise<void> {
+-  if (outcome.supplierId === null || ctx.dryRun) return;
+-  const summary = await ctx.deps.suppliers.get(outcome.supplierId);
++async function refreshDomains(ctx: RunContext, supplierId: string): Promise<void> {
++  const summary = await ctx.suppliers.get(supplierId);
+   if (summary !== null) ctx.domains.add(summary);
+ }
+ 
++/** Действия, после которых в карточку что-то записано. */
++const WRITTEN: ReadonlySet<SupplierCrmAction> = new Set(['created', 'enriched']);
++/** Действия, после которых решает человек. */
++const REVIEWED: ReadonlySet<SupplierCrmAction> = new Set([
++  'ambiguous',
++  'rejected',
++  'linkMismatch',
++  'overLimit',
++  'unread',
++]);
++
++/**
++ * Учесть итог компании. Повторный разбор (компанию изменили посреди прохода) сохраняет
++ * сделанную раньше запись: «создана», а затем «без изменений» - это по-прежнему «создана».
++ */
++function record(
++  ctx: RunContext,
++  company: CrmSupplierCompany,
++  action: SupplierCrmAction,
++  applied: Partial<Omit<CompanyApplied, 'kind' | 'reason'>> = {},
++): void {
++  const { result } = ctx;
++  result[action] += 1;
++  if (REVIEWED.has(action) && !result.needsReview.includes(company.id)) {
++    result.needsReview.push(company.id);
++  }
++  const before = ctx.items.get(company.id);
++  const wrote = before !== undefined && WRITTEN.has(before.action);
++  const keepAction = wrote && (action === 'unchanged' || action === 'enriched');
++  ctx.items.set(company.id, {
++    companyId: company.id,
++    title: company.title,
++    action: keepAction ? before.action : action,
++    supplierId: applied.supplierId ?? null,
++    supplierName: null,
++    fields: [...new Set([...(keepAction ? before.fields : []), ...(applied.fields ?? [])])],
++    differences: applied.differences ?? [],
++    candidates: (applied.candidateIds ?? []).map((id) => ({ supplierId: id, supplierName: null })),
++  });
++}
++
++/** Подписать карточки названиями: по id человек карточку не узнает. */
++async function nameCards(ctx: RunContext): Promise<void> {
++  const nameOf = async (id: string | null): Promise<string | null> =>
++    id === null ? null : ((await ctx.suppliers.get(id))?.name ?? null);
++  for (const item of ctx.items.values()) {
++    item.supplierName = await nameOf(item.supplierId);
++    for (const candidate of item.candidates) {
++      candidate.supplierName = await nameOf(candidate.supplierId);
++    }
++  }
++}
++
++/** Каким действием закончился разбор. */
++function actionOf(applied: CompanyApplied): SupplierCrmAction {
++  if (applied.kind === 'over_limit') return 'overLimit';
++  if (applied.kind !== 'not_found') return applied.kind;
++  const { reason } = applied;
++  return reason === 'supplier_inn_mismatch' || reason === 'inn_of_other_card'
++    ? 'linkMismatch'
++    : 'noName';
++}
++
+ /** Разобрать одну компанию CRM. */
+ async function processCompany(ctx: RunContext, company: CrmSupplierCompany): Promise<void> {
+   const { result, deps } = ctx;
+   if (company.replayed === true) result.replayed += 1;
+   else result.scanned += 1;
++  if (company.unread !== undefined && company.unread.length > 0) {
++    // Без реквизитов или почты сопоставление ошибётся и заведёт вторую карточку.
++    record(ctx, company, 'unread', { fields: company.unread });
++    deps.log?.('supplier_crm_sync_unread', {
++      companyId: company.id,
++      parts: company.unread.join(','),
++    });
++    return;
++  }
+   const cleaned = ctx.filter.clean({ ...fieldsOf(company, ctx.ownDomains), origin: 'document' });
+   if (cleaned.dropped.some((field) => OWN_IDENTITY_FIELDS.includes(field))) {
+-    result.skippedOwn += 1;
++    record(ctx, company, 'skippedOwn');
+     return;
+   }
+   // Пометка происхождения нужна фильтру, а не узлу обогащения (у него свой `origin`).
+   const { origin: _filterOrigin, ...fields } = cleaned.fields;
+-  const known = await readState(deps.state, SUPPLIER_CRM_LINK_NAMESPACE, company.id, linkSchema);
+-  let outcome: EnrichmentOutcome;
++  const known = await ctx.links.get(company.id);
++  let applied: CompanyApplied;
+   try {
+-    outcome = await enrichCompany(ctx, company, fields, known?.supplierId ?? null);
++    applied = await applyCompany(ctx, company, fields, known?.supplierId ?? null);
+   } catch (error) {
+     // Репозиторий отклонил карточку целиком: повтор даст то же, компанию пропускаем.
+     if (!(isDomainError(error) && error.code === 'invalid_input')) throw error;
+-    result.rejected += 1;
+-    result.needsReview.push(company.id);
++    record(ctx, company, 'rejected', { supplierId: known?.supplierId ?? null });
+     deps.log?.('supplier_crm_sync_rejected', { code: error.code });
+     return;
+   }
+-  result.conflicts += outcome.conflicts.length;
+-  switch (outcome.kind) {
+-    case 'created':
+-      result.created += 1;
+-      await refreshDomains(ctx, outcome);
+-      await auditWrite(ctx, company, outcome);
+-      break;
+-    case 'enriched':
+-      result.enriched += 1;
+-      // Дополнение могло дать карточке основной адрес почты - новый домен для сопоставления.
+-      await refreshDomains(ctx, outcome);
+-      await auditWrite(ctx, company, outcome);
+-      break;
+-    case 'unchanged':
+-      result.unchanged += 1;
+-      break;
+-    case 'ambiguous':
+-      result.ambiguous += 1;
+-      result.needsReview.push(company.id);
+-      return;
+-    case 'not_found':
+-      if (outcome.reason === 'supplier_inn_mismatch' || outcome.reason === 'inn_of_other_card') {
+-        result.linkMismatch += 1;
+-        result.needsReview.push(company.id);
+-        // Расхождение решает человек: в журнал идут только id карточки и компании, без значений.
+-        deps.log?.('supplier_crm_sync_link_mismatch', {
+-          supplierId: known?.supplierId ?? '',
+-          companyId: company.id,
+-        });
+-      } else if (ctx.dryRun && outcome.reason === undefined && fields.name !== undefined) {
+-        countWouldCreate(ctx, fields);
+-      } else {
+-        result.noName += 1;
+-      }
+-      return;
++  const action = actionOf(applied);
++  result.conflicts += applied.differences.length;
++  if (action === 'linkMismatch') {
++    record(ctx, company, action, { ...applied, supplierId: known?.supplierId ?? null });
++    // Расхождение решает человек: в журнал идут только id карточки и компании, без значений.
++    deps.log?.('supplier_crm_sync_link_mismatch', {
++      supplierId: known?.supplierId ?? '',
++      companyId: company.id,
++    });
++    return;
+   }
+-  if (outcome.supplierId !== null) {
+-    await linkCompany(ctx, company.id, outcome.supplierId, known?.supplierId ?? null);
++  record(ctx, company, action, applied);
++  if (applied.supplierId === null) return;
++  if (WRITTEN.has(action)) {
++    // Дополнение тоже могло дать карточке основной адрес почты - новый домен для сопоставления.
++    await refreshDomains(ctx, applied.supplierId);
++    await auditWrite(ctx, company, applied);
+   }
+-}
+-
+-/**
+- * Пробный запуск: карточки нет и она была бы заведена. Вторая компания с тем же ИНН или названием
+- * в настоящем проходе нашла бы уже заведённую карточку и дополнила её, поэтому считается так же.
+- */
+-function countWouldCreate(
+-  ctx: RunContext,
+-  fields: { name?: string | undefined; inn?: string | undefined },
+-): void {
+-  const keys = [fields.inn, fields.name?.trim().toLowerCase()].filter(
+-    (key): key is string => key !== undefined && key !== '',
+-  );
+-  if (keys.some((key) => ctx.wouldCreate.has(key))) ctx.result.enriched += 1;
+-  else ctx.result.created += 1;
+-  for (const key of keys) ctx.wouldCreate.add(key);
++  await linkCompany(ctx, company.id, applied.supplierId, known);
+ }
+ 
+ /** Позиция `left` в порядке курсора позже `right` (время изменения, затем числовой id). */
+@@ -386,24 +498,62 @@
+   page: CrmSuppliersPage,
+   firstPass: boolean,
+ ): void {
+-  const { pass } = ctx;
+-  if (page.markerMismatch > 0) {
++  const { pass, result } = ctx;
++  const suspect = (reason: SupplierCrmFilterSuspect['reason']): void => {
+     ctx.deps.log?.('supplier_crm_sync_filter_suspect', {
+-      reason: 'marker_mismatch',
++      reason,
+       count: page.markerMismatch,
+       pass,
+     });
++    const known = result.filterSuspects.some((item) => item.pass === pass);
++    if (!known) result.filterSuspects.push({ pass, reason });
++  };
++  if (page.markerMismatch > 0) {
++    suspect('marker_mismatch');
+   } else if (firstPass && page.companies.length === 0 && page.viewedUntil === null) {
+     // Проход, чьи компании целиком отданы другим проходом, строки всё же просматривает
+     // (`viewedUntil`): это не пустой признак.
+-    ctx.deps.log?.('supplier_crm_sync_filter_suspect', {
+-      reason: 'empty_first_pass',
+-      count: 0,
+-      pass,
++    suspect('empty_first_pass');
++  }
++}
++
++/**
++ * Прочитать порцию. Сбой портала не роняет проход: причина ложится в `stoppedBy`, и вызывающий
++ * видит и её, и то, что успели разобрать. Прочие ошибки (наши) пробрасываются.
++ */
++async function readPage(ctx: RunContext, limit: number): Promise<CrmSuppliersPage | null> {
++  const { deps, options, result } = ctx;
++  const left = ctx.deadline - deps.clock.now().getTime();
++  const timeout = AbortSignal.timeout(Math.max(1, Math.min(READ_BUDGET_MS, left)));
++  const signal =
++    options.signal === undefined ? timeout : AbortSignal.any([timeout, options.signal]);
++  try {
++    return await deps.crm.listSupplierCompanies({
++      pass: ctx.pass,
++      after: ctx.cursor,
++      limit,
++      signal,
+     });
++  } catch (error) {
++    if (options.signal?.aborted === true) result.stoppedBy = 'cancelled';
++    // Чтение прервал срок всего прохода, а не срок порции: портал тут может быть ни при чём.
++    else if (timeout.aborted) result.stoppedBy = left < READ_BUDGET_MS ? 'budget' : 'timeout';
++    else if (error instanceof ExternalAccessDeniedError) result.stoppedBy = 'access_denied';
++    else if (isDomainError(error) && error.code === 'external_failure') {
++      result.stoppedBy = 'portal_failure';
++    } else throw error;
++    if (result.stoppedBy === 'access_denied') deps.log?.('supplier_crm_sync_access_denied', {});
++    return null;
+   }
+ }
+ 
++/** Пора ли остановиться: внешняя отмена или кончилось время прохода. */
++function isStopped(ctx: RunContext): boolean {
++  if (ctx.options.signal?.aborted === true) ctx.result.stoppedBy = 'cancelled';
++  else if (ctx.deps.clock.now().getTime() >= ctx.deadline) ctx.result.stoppedBy = 'budget';
++  return ctx.result.stoppedBy !== 'none';
++}
++
+ /**
+  * Прочитать и разобрать один проход (признак «поставщик»). Курсор прохода лежит в `ctx.cursor`.
+  * Возвращает, есть ли за порцией ещё компании. Остановка по бюджету времени - `ctx.result`.
+@@ -411,17 +561,16 @@
+ async function readPass(ctx: RunContext, limit: number): Promise<boolean> {
+   const { deps, result } = ctx;
+   const saved = ctx.cursor;
+-  const page = await deps.crm.listSupplierCompanies({
+-    pass: ctx.pass,
+-    after: saved,
+-    limit,
+-    signal: AbortSignal.timeout(READ_BUDGET_MS),
+-  });
++  const page = await readPage(ctx, limit);
++  if (page === null) return false;
+   result.markerMismatch += page.markerMismatch;
++  result.unreadableRows += page.unreadable;
++  for (const id of page.coveredIds) ctx.covered.add(id);
+   reportFilterSuspicion(ctx, page, saved === null);
+   // Бюджет обработки считается от конца чтения: долгий портал не должен его съедать.
+   const processingDeadline = deps.clock.now().getTime() + PROCESS_BUDGET_MS;
+   for (const company of page.companies) {
++    if (isStopped(ctx)) break;
+     if (deps.clock.now().getTime() >= processingDeadline) {
+       result.stoppedBy = 'budget';
+       break;
+@@ -468,61 +617,130 @@
+ }
+ 
+ /**
+- * Разовый проход по компаниям CRM (этап 243): все проходы чтения по очереди, порциями
+- * (`pageSize`) с паузой (`pauseMs`) между запросами к порталу, до конца списка либо до
+- * `maxCompanies`. Расписания и суточного предела нет; курсор только в памяти запуска, поэтому
+- * повторный запуск читает список с начала, а запись идемпотентна (дублей карточек и заметок нет).
+- * Нет прав вебхука на CRM - остановка `access_denied` без падения; временный сбой портала
+- * пробрасывается вызывающему.
++ * Список прочитан целиком и ему можно верить: проход дошёл до конца, все строки разобраны, а
++ * фильтр «поставщик» сомнений не вызвал. Только по такому списку видно, кого в CRM больше нет.
++ */
++function isListComplete(result: SupplierCrmSyncResult): boolean {
++  return (
++    result.stoppedBy === 'none' &&
++    result.unreadableRows === 0 &&
++    result.filterSuspects.length === 0
++  );
++}
++
++/**
++ * Найти связанные компании, которых в разделе CRM больше нет (удалены, в архиве, выведены из
++ * раздела). Карточки остаются. Слишком много пропавших за раз похоже на сбой фильтра или урезанные
++ * права вебхука (портал тогда молча отдаёт меньше строк), поэтому вывод не делается.
++ */
++async function findMissing(ctx: RunContext): Promise<void> {
++  const { result, options } = ctx;
++  if (!isListComplete(result) || options.signal?.aborted === true) return;
++  const known: Array<{ missing: SupplierCrmMissing; link: CrmLink }> = [];
++  const fresh: typeof known = [];
++  for (const [companyId, link] of await ctx.links.all()) {
++    if (link.missingSince === undefined) result.linked += 1;
++    if (ctx.seen.has(companyId) || ctx.covered.has(companyId)) {
++      // Компания вернулась в раздел: следующая пропажа снова будет новой.
++      if (link.missingSince !== undefined) {
++        await ctx.links.set(companyId, { supplierId: link.supplierId, at: link.at });
++      }
++      continue;
++    }
++    const supplier = await ctx.suppliers.get(link.supplierId);
++    // Карточки уже нет (например, дубль слили): сообщать не о чем.
++    if (supplier === null) continue;
++    const missing = { companyId, supplierId: link.supplierId, supplierName: supplier.name };
++    (link.missingSince === undefined ? fresh : known).push({ missing, link });
++  }
++  result.newlyMissing = fresh.length;
++  const percent = options.missingMaxPercent ?? SUPPLIER_CRM_MISSING_MAX_PERCENT;
++  const allowed = Math.max(
++    MISSING_ALWAYS_PLAUSIBLE,
++    Math.floor((result.linked * percent) / PERCENT),
++  );
++  result.missing = known.map((item) => item.missing);
++  if (fresh.length > allowed) {
++    result.missingCheck = 'suspicious';
++    ctx.deps.log?.('supplier_crm_sync_missing_suspect', {
++      count: fresh.length,
++      linked: result.linked,
++    });
++    return;
++  }
++  for (const { missing, link } of fresh) {
++    await ctx.links.set(missing.companyId, { ...link, missingSince: ctx.now.toISOString() });
++    result.missing.push(missing);
++  }
++  result.missingCheck = 'done';
++}
++
++/** Прочитать все проходы по очереди; причина ранней остановки - в `stoppedBy`. */
++async function readAll(ctx: RunContext): Promise<void> {
++  const { deps, options, result } = ctx;
++  const pageSize = options.pageSize ?? SUPPLIER_CRM_PAGE_SIZE;
++  const pauseMs = options.pauseMs ?? SUPPLIER_CRM_PAUSE_MS;
++  for (const pass of deps.crm.passes) {
++    ctx.pass = pass;
++    ctx.cursor = null;
++    for (;;) {
++      const remaining =
++        options.maxCompanies === undefined ? pageSize : options.maxCompanies - result.scanned;
++      if (remaining <= 0) {
++        result.stoppedBy = 'limit';
++        return;
++      }
++      if (isStopped(ctx)) return;
++      const before = ctx.cursor;
++      const hasMore = await readPass(ctx, Math.min(pageSize, remaining));
++      if (result.stoppedBy !== 'none') return;
++      if (!hasMore) break;
++      // Порция есть, а чтение не сдвинулось: иначе цикл не кончился бы никогда.
++      if (sameCursor(before, ctx.cursor)) {
++        result.stoppedBy = 'budget';
++        return;
++      }
++      await pause(deps, pauseMs);
++    }
++  }
++}
++
++/**
++ * Проход по компаниям CRM: все проходы чтения по очереди, порциями (`pageSize`) с паузой
++ * (`pauseMs`) между запросами к порталу, до конца списка либо до `maxCompanies`,
++ * `totalBudgetMs` или внешней отмены. Курсор только в памяти запуска, поэтому повторный запуск
++ * читает список с начала, а запись идемпотентна (дублей карточек и заметок нет). Отказ в
++ * правах, сбой и таймаут портала не роняют проход: причина в `stoppedBy`, а проверка
++ * пропавших компаний тогда не проводится. Ошибки нашей базы пробрасываются.
+  */
+ export async function runSupplierCrmPass(
+   deps: SupplierCrmSyncDeps,
+   options: SupplierCrmSyncOptions = {},
+ ): Promise<SupplierCrmSyncResult> {
+   const dryRun = options.dryRun === true;
+-  const result = emptyResult(dryRun, deps.crm.passes);
+-  const pageSize = options.pageSize ?? SUPPLIER_CRM_PAGE_SIZE;
+-  const pauseMs = options.pauseMs ?? SUPPLIER_CRM_PAUSE_MS;
++  const now = deps.clock.now();
++  const suppliers = dryRun ? new PreviewSuppliers(deps.suppliers, deps.clock) : deps.suppliers;
++  const stored = new StateCrmLinks(deps.state);
+   const ctx: RunContext = {
+     deps,
+-    now: deps.clock.now(),
+-    dryRun,
+-    result,
++    options,
++    suppliers,
++    links: dryRun ? new PreviewCrmLinks(stored) : stored,
++    now,
++    deadline: now.getTime() + (options.totalBudgetMs ?? Number.POSITIVE_INFINITY),
++    result: emptyResult(dryRun, deps.crm.passes),
++    items: new Map(),
+     filter: new OwnCompanyFilter(deps.ownCompanyNames, deps.ownCompanyRequisites),
+-    domains: new DomainIndex(deps.suppliers),
++    domains: new DomainIndex(suppliers),
+     ownDomains: ownMailDomains(deps.ownCompanyRequisites),
+     pass: '',
+     cursor: null,
+     seen: new Map(),
+-    wouldCreate: new Set(),
++    covered: new Set(),
+   };
+-  try {
+-    for (const pass of deps.crm.passes) {
+-      ctx.pass = pass;
+-      ctx.cursor = null;
+-      for (;;) {
+-        const remaining =
+-          options.maxCompanies === undefined ? pageSize : options.maxCompanies - result.scanned;
+-        if (remaining <= 0) {
+-          result.stoppedBy = 'limit';
+-          return result;
+-        }
+-        const before = ctx.cursor;
+-        const hasMore = await readPass(ctx, Math.min(pageSize, remaining));
+-        if (result.stoppedBy !== 'none') return result;
+-        if (!hasMore) break;
+-        // Порция есть, а чтение не сдвинулось: иначе цикл не кончился бы никогда.
+-        if (sameCursor(before, ctx.cursor)) {
+-          result.stoppedBy = 'budget';
+-          return result;
+-        }
+-        await pause(deps, pauseMs);
+-      }
+-    }
+-  } catch (error) {
+-    if (!(error instanceof ExternalAccessDeniedError)) throw error;
+-    result.stoppedBy = 'access_denied';
+-    deps.log?.('supplier_crm_sync_access_denied', {});
+-  }
+-  return result;
++  await readAll(ctx);
++  await findMissing(ctx);
++  await nameCards(ctx);
++  ctx.result.items = [...ctx.items.values()];
++  return ctx.result;
+ }

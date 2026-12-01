@@ -24,6 +24,7 @@ import { DAY_MS } from './kit/domain/time';
 import { LEGACY_PROJECT_PROMPTS } from './legacy-tool-texts';
 import { buildDealRequestPorts } from './adapters/deal-request-ports';
 import { buildContractorPorts } from './adapters/contractor-ports';
+import { buildCrmSupplierPorts } from './adapters/crm-supplier-ports';
 import { diskSyncJobHooks, pricesWaitThreadOf } from './lifecycle-disk-sync';
 import { senderAllowlistOf } from './mail-sender-lookup';
 import { PRAGMATIKA_PORTS_KEY, buildPragmatikaPorts } from './ports';
@@ -74,6 +75,7 @@ export const pragmatikaProject = defineProject({
     [PRAGMATIKA_PORTS_KEY]: buildPragmatikaPorts(env),
     ...buildDealRequestPorts(env),
     ...buildContractorPorts(env),
+    ...buildCrmSupplierPorts(env),
   }),
   migrationsDir: 'db/app',
   eval: pragmatikaEval,
@@ -85,6 +87,7 @@ export const pragmatikaProject = defineProject({
     supplierCards: project.SUPPLIER_CARDS_ENABLED,
     priceDiskSync: project.PRICE_DISK_SYNC_ENABLED,
     supplierMailProposals: project.SUPPLIER_MAIL_PROPOSALS_ENABLED,
+    crmSuppliersNightly: project.CRM_SUPPLIERS_NIGHTLY_ENABLED,
     documentKinds: (project.DOCUMENTS_ENABLED_KINDS ?? []).join(',') || 'all',
   }),
   // Допуск отправителей почты по базе поставщиков, как до манифеста (без него - только

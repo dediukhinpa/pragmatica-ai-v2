@@ -1,0 +1,64 @@
+/**
+ * Сборка чтения компаний-поставщиков CRM и блокировки прохода для `ports.extra`. Портала нет -
+ * пустой объект: ночная задача и ручная команда сообщают, что портал не настроен.
+ */
+
+import type { Bitrix24PortalClient, PgClient } from '@business-ai/adapters';
+import type { CrmSuppliers } from '../kit/ports/crm-suppliers';
+import { Bitrix24CrmSuppliers, type Bitrix24SupplierMarker } from './bitrix24-crm-suppliers';
+import { PostgresRunLock, type RunLock } from './run-lock';
+
+/** Ключ в `ProjectContext.ports.extra`. */
+export const CRM_SUPPLIERS_PORTS_KEY = 'pragmatika.crmSuppliers';
+/** Стандартный тип компании «Поставщик»: действует, если не задан ни один признак. */
+const DEFAULT_COMPANY_TYPE = 'SUPPLIER';
+
+/** Что нужно проходу по CRM от окружения. */
+export class CrmSupplierPorts {
+  constructor(
+    readonly crm: CrmSuppliers,
+    readonly lock: RunLock,
+  ) {}
+}
+
+/** Настройки признаков «поставщик». */
+export interface CrmSupplierMarkerConfig {
+  CRM_SUPPLIERS_CATEGORY_ID?: number | undefined;
+  CRM_SUPPLIERS_COMPANY_TYPE?: string | undefined;
+}
+
+/** Что нужно сборке: портал платформы, пул базы и признаки «поставщик». */
+export interface CrmSupplierPortsEnv {
+  portal: { portal: Bitrix24PortalClient } | undefined;
+  db: Pick<PgClient, 'query'>;
+  config: { project: CrmSupplierMarkerConfig };
+}
+
+/** Признаки «поставщик»: сначала воронка (основной раздел), затем тип компании. */
+export function supplierMarkersOf(project: CrmSupplierMarkerConfig): Bitrix24SupplierMarker[] {
+  const { CRM_SUPPLIERS_CATEGORY_ID: id, CRM_SUPPLIERS_COMPANY_TYPE: type } = project;
+  if (id === undefined) return [{ kind: 'companyType', value: type ?? DEFAULT_COMPANY_TYPE }];
+  const category: Bitrix24SupplierMarker = { kind: 'category', id };
+  return type === undefined ? [category] : [category, { kind: 'companyType', value: type }];
+}
+
+/** Порты прохода по CRM для `ports.extra`; портала нет - пусто. */
+export function buildCrmSupplierPorts(env: CrmSupplierPortsEnv): Record<string, unknown> {
+  if (env.portal === undefined) return {};
+  const crm = new Bitrix24CrmSuppliers({
+    portal: env.portal.portal,
+    markers: supplierMarkersOf(env.config.project),
+    logger: (event, fields) => {
+      console.log(JSON.stringify({ event, ...fields }));
+    },
+  });
+  return { [CRM_SUPPLIERS_PORTS_KEY]: new CrmSupplierPorts(crm, new PostgresRunLock(env.db)) };
+}
+
+/** Достать порты прохода из `ports.extra`; нет - `undefined`. */
+export function crmSupplierPortsOf(
+  extra: Readonly<Record<string, unknown>> | undefined,
+): CrmSupplierPorts | undefined {
+  const found = extra?.[CRM_SUPPLIERS_PORTS_KEY];
+  return found instanceof CrmSupplierPorts ? found : undefined;
+}

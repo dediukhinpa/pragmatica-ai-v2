@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DIRECTORY_DEPARTMENT_PREFIX } from '@business-ai/core';
+import { DIRECTORY_DEPARTMENT_PREFIX, parseBindingThread } from '@business-ai/core';
 import { emptyAsUnset, flag, positiveInt, splitList } from '@business-ai/core/compose';
 import { dealFieldMapSchema } from './adapters/deal-field-map';
 import {
@@ -8,6 +8,7 @@ import {
   CHAT_ATTACHMENTS_MAX_RETENTION_DAYS,
   CHAT_ATTACHMENTS_MIN_RETENTION_DAYS,
 } from './chat-attachments';
+import { CRM_SUPPLIERS_NIGHTLY_HOUR } from './crm-suppliers-nightly';
 import { DEFAULT_PRICE_MIN_COSINE } from './kit/adapters/postgres/price-repository';
 import {
   PRICE_STALE_PREFIX_SEPARATOR,
@@ -28,6 +29,7 @@ import {
   TELEGRAM_SEARCH_MAX_POSTS_DEFAULT,
   TELEGRAM_SEARCH_MAX_POSTS_LIMIT,
 } from './agents/order-calc/telegram-source';
+import { SUPPLIER_CRM_MISSING_MAX_PERCENT } from './agents/suppliers/crm-sync';
 import {
   SUPPLIER_MAIL_BACKFILL_WINDOW_DAYS,
   SUPPLIER_MAIL_MAX_CLASSIFY_PER_RUN,
@@ -58,8 +60,10 @@ export const PRAGMATIKA_MODELS = {
 const ID_LIST_SEPARATOR = ',';
 /** Разделитель названий и реквизитов наших юрлиц: в названиях бывают запятые. */
 const OWN_COMPANY_SEPARATOR = ';';
-/** Последний допустимый час суток для часа обзора почты. */
+/** Последний допустимый час суток для часа плановых проходов. */
 const MAX_HOUR_OF_DAY = 23;
+/** Наибольший процент. */
+const MAX_PERCENT = 100;
 /** entityTypeId компаний Bitrix24 по умолчанию (стандартный тип «компания»). */
 const DEFAULT_CONTRACTOR_ENTITY_TYPE_ID = 4;
 /** categoryId категории «контрагенты» Bitrix24 по умолчанию (у заказчика). */
@@ -92,6 +96,15 @@ export function isValidTimeZone(timeZone: string): boolean {
 export function isSiteTemplatePath(value: string): boolean {
   if (value.startsWith('/') || value.includes('\\') || !/\.xlsx$/i.test(value)) return false;
   return value.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
+}
+
+/**
+ * Личный тред сотрудника с ботом (`<бот>/<id сотрудника>`). Отчёт по CRM называет компании и
+ * реквизиты, поэтому групповой чат и просто id сюда не подходят: это ранний отказ при запуске.
+ */
+export function isPersonalThread(value: string): boolean {
+  const binding = parseBindingThread(value);
+  return binding !== null && USER_ID_PATTERN.test(binding.userId);
 }
 
 /**
@@ -423,6 +436,33 @@ export const pragmatikaConfigSchema = z.object({
   ),
   /** Признак «поставщик» - категория компаний CRM (id воронки). */
   CRM_SUPPLIERS_CATEGORY_ID: emptyAsUnset(z.coerce.number().int().positive().optional()),
+  /**
+   * Ночное обновление базы поставщиков из CRM. Выключено: включает владелец после пробного
+   * прохода (`crm-suppliers-sync` без `--apply`) и его отчёта.
+   */
+  CRM_SUPPLIERS_NIGHTLY_ENABLED: emptyAsUnset(flag()),
+  /** Не раньше какого часа (0-23) по `BUSINESS_TIMEZONE` начинается ночной проход. */
+  CRM_SUPPLIERS_NIGHTLY_HOUR: emptyAsUnset(
+    z.coerce.number().int().min(0).max(MAX_HOUR_OF_DAY).default(CRM_SUPPLIERS_NIGHTLY_HOUR),
+  ),
+  /**
+   * Кому уходит отчёт ночного прохода: личный тред руководителя закупок. Не задан - отчёт
+   * никому не уходит (запасного получателя нет намеренно), пункты ждут появления настройки.
+   */
+  CRM_SUPPLIERS_REPORT_THREAD_ID: emptyAsUnset(
+    z
+      .string()
+      .trim()
+      .refine(isPersonalThread, 'нужен личный тред <бот>/<id сотрудника>')
+      .optional(),
+  ),
+  /**
+   * Порог подозрительной пропажи: если из раздела CRM сразу исчезла большая доля связанных
+   * компаний, это считается сбоем фильтра или прав, а не удалением. До 5 компаний - не сбой.
+   */
+  CRM_SUPPLIERS_MISSING_MAX_PERCENT: emptyAsUnset(
+    z.coerce.number().int().min(0).max(MAX_PERCENT).default(SUPPLIER_CRM_MISSING_MAX_PERCENT),
+  ),
   /** Сколько дней открытый заказ без КП показывается в утренней сводке отдельной строкой. */
   ORDER_DIGEST_OPEN_MAX_DAYS: emptyAsUnset(positiveInt(ORDER_DIGEST_OPEN_MAX_DAYS)),
   /** Часовой пояс бизнеса (IANA): по нему считаются рабочий день и час проверок. */
@@ -437,6 +477,8 @@ export type PragmatikaConfig = z.infer<typeof pragmatikaConfigSchema>;
 /** Что нужно кросс-проверке из платформенной конфигурации. */
 export interface PlatformFacts {
   employeeMailboxEnabled: boolean;
+  /** Портал Битрикс24 настроен (`BITRIX24_WEBHOOK_URL`). */
+  bitrix24Configured: boolean;
 }
 
 /**
@@ -461,6 +503,15 @@ export function crossCheckErrors(project: PragmatikaConfig, platform: PlatformFa
     }
     if ((project.OWN_COMPANY_REQUISITES ?? []).length === 0) {
       errors.push('SUPPLIER_MAIL_PROPOSALS_ENABLED требует OWN_COMPANY_REQUISITES');
+    }
+  }
+  if (project.CRM_SUPPLIERS_NIGHTLY_ENABLED === 'true') {
+    if (!platform.bitrix24Configured) {
+      errors.push('CRM_SUPPLIERS_NIGHTLY_ENABLED требует BITRIX24_WEBHOOK_URL');
+    }
+    // Без реквизитов нашу фирму, заведённую в CRM поставщиком, нечем отсеять.
+    if ((project.OWN_COMPANY_REQUISITES ?? []).length === 0) {
+      errors.push('CRM_SUPPLIERS_NIGHTLY_ENABLED требует OWN_COMPANY_REQUISITES');
     }
   }
   return errors;

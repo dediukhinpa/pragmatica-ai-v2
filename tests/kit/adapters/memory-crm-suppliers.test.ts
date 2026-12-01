@@ -36,6 +36,8 @@ test('компания в обоих проходах отдаётся перв�
   expect(first.companies.map((item) => item.id)).toEqual(['2', '3']);
   expect(second.companies.map((item) => item.id)).toEqual(['1']);
   expect(second.viewedUntil).toEqual({ modifiedAt: company(3, 3).modifiedAt, id: '3' });
+  // Отданная первым проходом компания в CRM есть: потребитель не сочтёт её пропавшей.
+  expect([first.coveredIds, second.coveredIds]).toEqual([[], ['3']]);
 });
 
 test('проход целиком покрыт первым: пусто, но курсор просмотра двигается', async () => {

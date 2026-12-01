@@ -1,0 +1,36 @@
+--- tests/application/agents/suppliers-crm-sync-union.test.ts
++++ tests/application/agents/suppliers-crm-sync-union.test.ts
+@@ -59,6 +59,8 @@
+           hasMore: false,
+           viewedUntil: last === undefined ? null : { modifiedAt: last.modifiedAt, id: last.id },
+           markerMismatch: 0,
++          coveredIds: [],
++          unreadable: 0,
+         } satisfies CrmSuppliersPage;
+       },
+     };
+@@ -88,7 +90,14 @@
+       passes: BOTH,
+       listSupplierCompanies: async (query) => {
+         afters.set(query.pass ?? '', query.after);
+-        return { companies: [], hasMore: false, viewedUntil: null, markerMismatch: 0 };
++        return {
++          companies: [],
++          hasMore: false,
++          viewedUntil: null,
++          markerMismatch: 0,
++          coveredIds: [],
++          unreadable: 0,
++        };
+       },
+     };
+     const w = build({ crm });
+@@ -151,6 +160,8 @@
+         hasMore: false,
+         viewedUntil: { modifiedAt: same.modifiedAt, id: same.id },
+         markerMismatch: 0,
++        coveredIds: [],
++        unreadable: 0,
+       }),
+     };
+     const w = build({ crm });
