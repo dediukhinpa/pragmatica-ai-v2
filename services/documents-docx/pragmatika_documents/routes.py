@@ -128,6 +128,7 @@ MAX_PARAM_CHARS = 4000
 DEAL_PARAMS = {
     "total",
     "total_text",
+    "total_words",
     "vat_rate",
     "vat_sum",
     "spec_number",
@@ -287,6 +288,7 @@ class SpecRefillParams(BaseModel):
     lines: list[SpecificationLineModel] = Field(min_length=1, max_length=MAX_SPEC_LINES)
     total: str = Field(min_length=1, max_length=MAX_PARAM_CHARS)
     total_text: str = Field(min_length=1, max_length=MAX_PARAM_CHARS)
+    total_words: str | None = Field(default=None, max_length=MAX_PARAM_CHARS)
     vat_rate: str | None = Field(default=None, max_length=MAX_PARAM_CHARS)
     vat_sum: str | None = Field(default=None, max_length=MAX_PARAM_CHARS)
     spec_number: str | None = Field(default=None, max_length=MAX_PARAM_CHARS)

@@ -4,7 +4,9 @@
 эти функции вызываются после него. Обычные гиперссылки разрешены. Внешний шаблон
 (`attachedTemplate`) в Word есть у многих безобидных файлов, но через него подгружают чужой код,
 поэтому в копии сотруднику эта связь удаляется (`drop_attached_template`). Остальные внешние
-связи (картинки по ссылке, OLE, другие книги) и макросы - отказ.
+связи (картинки по ссылке, OLE, DDE, другие книги, подключения к данным) и макросы - отказ.
+Отказ и для вложенного целиком документа (`altChunk`): Word показывает его как часть текста, а
+код его не видит, поэтому ни очистить, ни перечислить пустые места в нём нельзя.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import io
 import logging
 import zipfile
 import zlib
+from collections.abc import Iterable
 from typing import Any
 
 from docx.oxml.ns import qn
@@ -20,18 +23,26 @@ from lxml import etree
 
 from documents.models import CorruptDocumentError
 from pragmatika_documents.docx_amend import AmendError
+from pragmatika_documents.docx_clean import field_codes, field_name
 
 logger = logging.getLogger(__name__)
 
 ERR_MACROS = "macros_not_allowed"
 ERR_EXTERNAL_LINKS = "external_links_not_allowed"
 ERR_TRACKED_CHANGES = "tracked_changes"
+ERR_EMBEDDED = "embedded_document_not_allowed"
 
 CONTENT_TYPES_PART = "[Content_Types].xml"
 RELS_SUFFIX = ".rels"
 MACRO_CONTENT_MARK = b"macroenabled"
 # Части, которых в документе без активного содержимого не бывает.
 ACTIVE_PART_MARKS = ("vbaproject", "vbadata", "activex/", "macrosheets/")
+# Связь с другой книгой бывает и без внешней ссылки в .rels (DDE): часть сама по себе - отказ.
+EXTERNAL_PART_MARKS = ("xl/externallinks/", "xl/connections.xml")
+# Документ, который Word подставляет в текст при открытии.
+EMBEDDED_RELATIONS = ("/aFChunk", "/subDocument")
+# Поля Word, которые при обновлении обращаются к другой программе.
+ACTIVE_FIELDS = frozenset({"DDE", "DDEAUTO"})
 EXTERNAL_MODE = "external"
 REL_ATTACHED_TEMPLATE = "/attachedTemplate"
 REL_SETTINGS = "/settings"
@@ -59,7 +70,8 @@ def assert_safe_package(data: bytes) -> None:
         data: Байты docx или xlsx, уже прошедшие `check_archive`.
 
     Raises:
-        AmendError: `macros_not_allowed` или `external_links_not_allowed`.
+        AmendError: `macros_not_allowed`, `external_links_not_allowed` или
+            `embedded_document_not_allowed`.
         CorruptDocumentError: Архив или связи не читаются.
     """
     try:
@@ -68,6 +80,8 @@ def assert_safe_package(data: bytes) -> None:
             lowered = [name.lower() for name in names]
             if any(mark in name for name in lowered for mark in ACTIVE_PART_MARKS):
                 raise AmendError(ERR_MACROS, "в файле есть макросы")
+            if any(name.startswith(EXTERNAL_PART_MARKS) for name in lowered):
+                raise AmendError(ERR_EXTERNAL_LINKS, "книга связана с другими данными")
             if CONTENT_TYPES_PART in names:
                 if MACRO_CONTENT_MARK in archive.read(CONTENT_TYPES_PART).lower():
                     raise AmendError(ERR_MACROS, "тип файла с макросами")
@@ -79,24 +93,33 @@ def assert_safe_package(data: bytes) -> None:
 
 
 def _check_relations(raw: bytes) -> None:
-    """Внешняя связь, кроме разрешённых, - отказ."""
+    """Внешняя связь, кроме разрешённых, и вложенный целиком документ - отказ."""
     for relation in _parse(raw):
         if not isinstance(relation.tag, str):
             continue
+        kind = relation.get("Type") or ""
         if (relation.get("TargetMode") or "").lower() != EXTERNAL_MODE:
-            continue
-        if not (relation.get("Type") or "").endswith(ALLOWED_EXTERNAL_SUFFIXES):
+            if kind.endswith(EMBEDDED_RELATIONS):
+                raise AmendError(ERR_EMBEDDED, "в файл вложен другой документ")
+        elif not kind.endswith(ALLOWED_EXTERNAL_SUFFIXES):
             raise AmendError(ERR_EXTERNAL_LINKS, "в файле есть внешние связи")
 
 
-def assert_no_tracked_changes(root: Any) -> None:
-    """Отклоняет документ с непринятыми правками (режим рецензирования).
+def assert_plain_markup(roots: Iterable[Any]) -> None:
+    """Отклоняет документ с непринятыми правками или полем, которое зовёт другую программу.
+
+    Args:
+        roots: Вся разметка с текстом: тело, колонтитулы, сноски. Правка в колонтитуле так же
+            хранит удалённый текст прежней сделки, как и в теле.
 
     Raises:
-        AmendError: `tracked_changes`.
+        AmendError: `tracked_changes` или `external_links_not_allowed`.
     """
-    if next(root.iter(*TRACKED_TAGS), None) is not None:
-        raise AmendError(ERR_TRACKED_CHANGES, "в документе есть непринятые правки")
+    for root in roots:
+        if next(root.iter(*TRACKED_TAGS), None) is not None:
+            raise AmendError(ERR_TRACKED_CHANGES, "в документе есть непринятые правки")
+        if any(field_name(code) in ACTIVE_FIELDS for code in field_codes(root)):
+            raise AmendError(ERR_EXTERNAL_LINKS, "в документе есть поле DDE")
 
 
 def drop_attached_template(document: Any) -> None:
@@ -115,10 +138,11 @@ def drop_attached_template(document: Any) -> None:
 
 
 __all__ = [
+    "ERR_EMBEDDED",
     "ERR_EXTERNAL_LINKS",
     "ERR_MACROS",
     "ERR_TRACKED_CHANGES",
-    "assert_no_tracked_changes",
+    "assert_plain_markup",
     "assert_safe_package",
     "drop_attached_template",
 ]

@@ -48,6 +48,7 @@ from pragmatika_documents.docx_appendix import (
     linked_header_roots,
     save,
 )
+from pragmatika_documents.docx_clean import note_parts
 from pragmatika_documents.docx_specification import _cells
 from pragmatika_documents.form_model import (
     FORMAT_DOCX,
@@ -77,7 +78,7 @@ from pragmatika_documents.form_model import (
     squeeze,
 )
 from pragmatika_documents.package_safety import (
-    assert_no_tracked_changes,
+    assert_plain_markup,
     assert_safe_package,
     drop_attached_template,
 )
@@ -495,7 +496,8 @@ def _load(data: bytes, limits: DocumentLimits) -> tuple[Any, _Scanner]:
     deadline = Deadline(limits.max_ooxml_seconds)
     document = _open(data, limits, deadline)
     assert_safe_package(data)
-    assert_no_tracked_changes(document.element.body)
+    notes = [note.root for note in note_parts(document)]
+    assert_plain_markup([document.element.body, *linked_header_roots(document), *notes])
     return document, _Scanner(document, deadline)
 
 

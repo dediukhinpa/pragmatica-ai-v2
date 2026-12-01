@@ -8,8 +8,9 @@
 openpyxl только читает книгу. Пишет платформенный `write_cells` на уровне XML: формулы не
 создаются никогда, ячейка с формулой не перезаписывается, остальные части архива остаются
 прежними. Значение, похожее на формулу, отклоняется совсем: текст «=...» станет формулой, если
-человек откроет ячейку на правку. После записи код сверяет все ячейки с исходными, а книге с
-формулами ставит признак пересчёта при открытии, иначе итоги показывали бы старые числа.
+человек откроет ячейку на правку. После записи код сверяет все ячейки с исходными. У формул
+убираются сохранённые результаты, и книге ставится пересчёт при открытии: просмотрщик, который
+формулы не считает, показал бы итоги прежней сделки, а пустая ячейка никого не обманет.
 """
 
 from __future__ import annotations
@@ -66,6 +67,9 @@ SHEET_VISIBLE = "visible"
 DATA_TYPE_FORMULA = "f"
 TEXT_FORMAT = "@"
 WORKBOOK_PART = "xl/workbook.xml"
+SHEET_PREFIX = "xl/worksheets/"
+XML_SUFFIX = ".xml"
+FORMULA_MARK = b"<f"
 CALC_TAG = "calcPr"
 # Что по схеме книги идёт перед calcPr: после последнего из этих узлов он и вставляется.
 BEFORE_CALC = frozenset(
@@ -376,15 +380,35 @@ def _content(value: Any) -> str:
 
 
 def _force_recalculation(content: bytes) -> bytes:
-    """Ставит книге пересчёт при открытии: сохранённые итоги формул уже устарели."""
+    """Убирает сохранённые результаты формул и ставит книге пересчёт при открытии."""
     out = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(content)) as source, zipfile.ZipFile(out, "w") as target:
         for info in source.infolist():
             data = source.read(info.filename)
             if info.filename == WORKBOOK_PART:
                 data = _with_recalculation(data)
+            elif _is_sheet(info.filename) and FORMULA_MARK in data:
+                data = _without_results(data)
             target.writestr(info, data, compress_type=info.compress_type)
     return out.getvalue()
+
+
+def _is_sheet(name: str) -> bool:
+    return name.startswith(SHEET_PREFIX) and name.endswith(XML_SUFFIX)
+
+
+def _without_results(raw: bytes) -> bytes:
+    """Лист, в котором у ячеек с формулами нет сохранённых значений."""
+    parser = etree.XMLParser(resolve_entities=False, no_network=True)
+    root = etree.fromstring(raw, parser)
+    for cell in root.iter("{*}c"):
+        if cell.find("{*}f") is None:
+            continue
+        for result in cell.findall("{*}v"):
+            cell.remove(result)
+        # Тип относится к сохранённому значению; без значения он только мешает чтению.
+        cell.attrib.pop("t", None)
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
 
 
 def _with_recalculation(raw: bytes) -> bytes:

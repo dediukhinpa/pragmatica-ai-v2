@@ -71,6 +71,7 @@ def test_fields_are_found_by_structure() -> None:
 
 def test_values_are_written_and_the_rest_is_untouched() -> None:
     source = _form()
+    untouched = bytes(source)
     scan = scan_docx(source, LIMITS)
     result = _fill(
         source,
@@ -92,7 +93,7 @@ def test_values_are_written_and_the_rest_is_untouched() -> None:
     assert [item["label"] for item in result.report.remaining] == [
         "адрес склада", "телефон диспетчера",
     ]
-    assert source == _form() or len(source) > 0
+    assert source == untouched
 
 
 def test_split_run_keeps_its_format() -> None:
@@ -226,6 +227,14 @@ def test_unsafe_files_are_refused() -> None:
     with pytest.raises(AmendError) as macros:
         scan_docx(with_part(_form(), "word/vbaProject.bin", b"x"), LIMITS)
     assert macros.value.code == "macros_not_allowed"
+    document = docx.Document(io.BytesIO(_form()))
+    header = document.sections[0].header.paragraphs[0]._p
+    deleted = OxmlElement("w:del")
+    deleted.set(qn("w:id"), "1")
+    header.append(deleted)
+    with pytest.raises(AmendError) as tracked:
+        scan_docx(to_bytes(document), LIMITS)
+    assert tracked.value.code == "tracked_changes"
 
 
 def test_change_outside_the_fields_stops_the_file(monkeypatch: pytest.MonkeyPatch) -> None:

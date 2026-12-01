@@ -98,7 +98,6 @@ def test_values_formulas_and_types() -> None:
     assert sheet["A4"].value == "Договор К-7 от 01.12.2026"
     assert (sheet["D8"].value, sheet["D11"].value) == ("=B8*C8", "=SUM(D8:D9)")
     assert sheet["B8"].border.left.style == "thin"
-    assert source == source[:]
 
 
 def test_formulas_are_recalculated_on_open() -> None:
@@ -106,6 +105,25 @@ def test_formulas_are_recalculated_on_open() -> None:
     assert result.content is not None
     raw = zipfile.ZipFile(io.BytesIO(result.content)).read("xl/workbook.xml")
     assert raw.count(b'fullCalcOnLoad="1"') == 1
+
+
+def test_saved_results_of_formulas_are_dropped() -> None:
+    """Просмотрщик без пересчёта не должен показать итог прежней сделки."""
+    name = "xl/worksheets/sheet1.xml"
+    source = _form()
+    raw = zipfile.ZipFile(io.BytesIO(source)).read(name)
+    # openpyxl результатов не хранит: ставим их так, как их сохраняет Excel.
+    stale = raw.replace(b"<f>B8*C8</f><v></v>", b"<f>B8*C8</f><v>98765</v>").replace(
+        b"<f>B8*C8</f><v/>", b"<f>B8*C8</f><v>98765</v>"
+    )
+    assert b"98765" in stale
+    prepared = with_part(source, name, stale)
+    assert openpyxl.load_workbook(io.BytesIO(prepared), data_only=True)["Заявка"]["D8"].value
+    result = _fill(prepared, ("Количество: Кружка", "5"))
+    assert result.content is not None
+    assert b"98765" not in zipfile.ZipFile(io.BytesIO(result.content)).read(name)
+    assert _sheet(result)["D8"].value == "=B8*C8"
+    assert _sheet(result)["B8"].value == 5
 
 
 def test_book_without_formulas_keeps_its_settings() -> None:
@@ -195,3 +213,11 @@ def test_unsafe_books_are_refused() -> None:
         with pytest.raises(AmendError) as caught:
             scan_xlsx(with_part(_form(), part, body), LIMITS)
         assert caught.value.code == code
+
+
+@pytest.mark.parametrize("part", ["xl/externalLinks/externalLink1.xml", "xl/connections.xml"])
+def test_links_to_other_data_are_refused_without_relations(part: str) -> None:
+    """У связи DDE и подключения к базе внешней ссылки в .rels нет."""
+    with pytest.raises(AmendError) as caught:
+        scan_xlsx(with_part(_form(), part, b"<a/>"), LIMITS)
+    assert caught.value.code == "external_links_not_allowed"

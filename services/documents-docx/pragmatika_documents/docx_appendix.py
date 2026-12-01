@@ -627,15 +627,19 @@ def cut_range(layout: _Layout, start: int, end: int) -> None:
     prune_relations(layout.document)
 
 
-def linked_header_roots(document: Any) -> list[Any]:
-    """Разметка колонтитулов, на которые ссылается документ."""
-    roots: list[Any] = []
+def linked_header_parts(document: Any) -> list[Any]:
+    """Части колонтитулов, на которые ссылается документ."""
+    parts: list[Any] = []
     for reference in document.element.body.iter(W_HEADER_REF, W_FOOTER_REF):
         part = document.part.related_parts.get(reference.get(R_ID))
-        element = getattr(part, "element", None)
-        if element is not None and element not in roots:
-            roots.append(element)
-    return roots
+        if getattr(part, "element", None) is not None and part not in parts:
+            parts.append(part)
+    return parts
+
+
+def linked_header_roots(document: Any) -> list[Any]:
+    """Разметка колонтитулов, на которые ссылается документ."""
+    return [part.element for part in linked_header_parts(document)]
 
 
 def _placeholders(document: Any) -> tuple[str, ...]:
@@ -710,6 +714,7 @@ __all__ = [
     "ERR_APPENDIX_UNBALANCED",
     "extract_appendix",
     "keep_specification",
+    "linked_header_parts",
     "linked_header_roots",
     "prune_relations",
     "save",

@@ -12,7 +12,8 @@
 так, что столбец не определить, - отказ. Цена в договорах с НДС, поэтому в столбец «без НДС»
 встаёт маркер. Прочий текст с цифрами (сроки, проценты, ссылки на ГОСТ) остаётся из формы и
 возвращается в отчёте (`kept`): молча старое условие не переезжает. Стороны и реквизиты берутся
-из присланного файла, отчёт говорит об этом. Значения документа в лог не пишутся.
+из присланного файла, отчёт говорит об этом. Что в файле не видно в тексте (свойства, скрытый
+текст, привязки, коды полей), убирает `docx_clean`. Значения документа в лог не пишутся.
 """
 
 from __future__ import annotations
@@ -53,14 +54,21 @@ from pragmatika_documents.docx_amend import (
 )
 from pragmatika_documents.docx_appendix import (
     W_TBL,
-    _has_object,
     keep_specification,
+    linked_header_parts,
     linked_header_roots,
     prune_relations,
     save,
 )
+from pragmatika_documents.docx_clean import (
+    CleanReport,
+    drop_invisible_data,
+    normalize_text,
+    note_parts,
+    watermark_texts,
+)
 from pragmatika_documents.package_safety import (
-    assert_no_tracked_changes,
+    assert_plain_markup,
     assert_safe_package,
     drop_attached_template,
 )
@@ -108,6 +116,8 @@ TITLE_AMOUNT = "сумма"
 TITLE_TOTAL = "общая сумма"
 TITLE_VAT_SUM = "сумма НДС"
 TITLE_VAT_RATE = "ставка НДС"
+TITLE_TOTAL_WORDS = "общая сумма прописью"
+TITLE_AMOUNT_WORDS = "сумма прописью"
 TITLE_ITEMS = "позиции, количество, цены и суммы"
 
 _MONTHS = (
@@ -124,6 +134,28 @@ MONEY = re.compile(
     rf"(?<![\d.,]){_AMOUNT}\s*(?:\([^()]{{3,200}}\)\s*)?"
     r"(?:руб(?:л(?:ь|я|ей))?(?!\w)\.?|₽|RUB(?!\w))"
     r"(?:\s*,?\s*\d{1,2}\s*коп(?:ейк\w+|еек)?(?!\w)\.?)?(?:\s*\([^()]{3,200}\))?",
+    re.IGNORECASE,
+)
+# Сумма словами без числа перед ней: «Пятнадцать тысяч рублей 00 копеек».
+_NUMERAL = (
+    r"(?:ноль|один|одна|одну|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|"
+    r"\w{3,5}надцать|двадцать|тридцать|сорок|пятьдесят|шестьдесят|семьдесят|восемьдесят|"
+    r"девяносто|сто|двести|триста|четыреста|\w{4,6}сот|тысяч\w{0,2}|миллион\w{0,2}|"
+    r"миллиард\w{0,2})(?!\w)"
+)
+_WORDS = rf"(?:\(\s*)?{_NUMERAL}(?:\s+{_NUMERAL})*(?:\s*\))?"
+_WORDS_MONEY = (
+    rf"{_WORDS}\s*руб(?:л\w+)?(?!\w)\.?"
+    rf"(?:\s*,?\s*(?:\d{{1,2}}|{_WORDS})\s*коп(?:ейк\w+|еек)?(?!\w)\.?)?"
+)
+WORDS_MONEY = re.compile(rf"(?<!\w){_WORDS_MONEY}", re.IGNORECASE)
+# Та же сумма словами сразу после числа: «15 873,00 руб., пятнадцать тысяч ... рублей».
+WORDS_TAIL = re.compile(rf"[\s,;:–—-]*{_WORDS_MONEY}", re.IGNORECASE)
+WORDS_LABEL = re.compile(r"сумм\w*\s+прописью[^.;\d]{0,20}$", re.IGNORECASE)
+# Другая валюта: новые цены в рублях, поэтому замены нет, только маркер.
+FOREIGN_MONEY = re.compile(
+    rf"[$€¥]\s?{_AMOUNT}(?![\d.,]*\d)"
+    rf"|(?<![\d.,]){_AMOUNT}\s*(?:[$€¥]|(?:USD|EUR|CNY|доллар\w*|евро|юан\w*)(?!\w))",
     re.IGNORECASE,
 )
 VAT_RATE = re.compile(r"(?P<head>НДС\s*\(?\s*)(?P<rate>\d{1,2}(?:[.,]\d+)?)\s*%", re.IGNORECASE)
@@ -179,6 +211,19 @@ WITHOUT_VAT = re.compile(r"без\s+(?:уч[её]та\s+)?ндс", re.IGNORECASE
 REQUISITE_HINT = re.compile(
     r"(?<!\w)(?:инн|кпп|огрн(?:ип)?|бик|окпо|октмо|индекс|адрес|тел(?:ефон)?|р\s*/\s*с|к\s*/\s*с|"
     r"сч[её]т\s*№?\s*\d{9,})(?!\w)|(?<!\d)\d{6}\s*,",
+    re.IGNORECASE,
+)
+
+# Ссылка в тексте: она может вести к макету или файлам прежней сделки.
+URL = re.compile(r"https?://|(?<!\w)www\.", re.IGNORECASE)
+# Место доставки - условие сделки, даже если в строке нет цифр.
+DELIVERY_PLACE = re.compile(
+    r"(?:адрес|место|пункт)\w*\s+(?:достав|отгруз|поставк|разгруз|самовывоз|назначен)",
+    re.IGNORECASE,
+)
+# Место и способ доставки - условие прежней сделки, а не реквизит стороны.
+DELIVERY_HINT = re.compile(
+    r"достав|отгруз|самовывоз|грузополуч|грузоотправ|склад|разгруз|пункт\w*\s+назначен",
     re.IGNORECASE,
 )
 
@@ -238,6 +283,7 @@ class SpecificationDeal:
     Attributes:
         lines: Позиции; цены и суммы с НДС.
         total: Итог числом для таблицы; `total_text` - итог для текста с валютой и прописью.
+        total_words: Итог только словами с валютой; нет - на его месте встаёт маркер.
         vat_rate: Ставка НДС в процентах без знака «%».
         vat_sum: Сумма НДС в составе итога.
     """
@@ -245,6 +291,7 @@ class SpecificationDeal:
     lines: tuple[SpecificationLine, ...]
     total: str
     total_text: str
+    total_words: str | None = None
     vat_rate: str | None = None
     vat_sum: str | None = None
     spec_number: str | None = None
@@ -269,6 +316,9 @@ class RefillReport:
     old_items_removed: int = 0
     old_names_left: int = 0
     images_kept: int = 0
+    images_removed: int = 0
+    hidden_removed: int = 0
+    choices_kept: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         """Поля ответа."""
@@ -635,27 +685,46 @@ def _scrub_total_label(
         _Edit(match.start("rate"), match.end(), _rate_text(values))
         for match in VAT_RATE.finditer(text)
     ]
+
+    def is_free(start: int, end: int) -> bool:
+        return all(end <= edit.start or start >= edit.end for edit in edits)
+
+    # Число копеек и пропись рядом с суммой заменяются вместе с ней.
+    money = [span for span in _money_spans(text) if is_free(*span)]
+    whole = values.deal.total_text if title == TITLE_TOTAL else value
+    edits.extend(_Edit(start, end, values.put(title, whole)) for start, end in money)
+    # Сумма словами без числа: «00» в «рублей 00 копеек» - её часть, а не отдельная сумма.
+    words = [match for match in WORDS_MONEY.finditer(text) if is_free(*match.span())]
+    for match in words:
+        new = _words_value(title, values)
+        edits.append(_Edit(match.start(), match.end(), new))
     amounts = [
         match
         for match in PLAIN_AMOUNT.finditer(text)
-        if not any(match.start() < edit.end and edit.start < match.end() for edit in edits)
+        if not (money or words) and is_free(*match.span())
     ]
-    # Число копеек и пропись рядом с суммой заменяются вместе с ней.
-    money = [
-        match
-        for match in MONEY.finditer(text)
-        if not any(match.start() < edit.end and edit.start < match.end() for edit in edits)
-    ]
-    if money:
-        whole = values.deal.total_text if title == TITLE_TOTAL else value
-        edits.extend(_Edit(m.start(), m.end(), values.put(title, whole)) for m in money)
-    else:
-        edits.extend(_Edit(m.start(), m.end(), values.put(title, value)) for m in amounts)
+    edits.extend(_Edit(m.start(), m.end(), values.put(title, value)) for m in amounts)
     _apply(paragraph, edits)
-    return bool(money or amounts)
+    return bool(money or words or amounts)
 
 
 # ---------------------------------------------------------------- текст вне таблицы
+
+
+def _money_spans(text: str) -> list[tuple[int, int]]:
+    """Суммы в рублях вместе с той же суммой словами сразу после числа."""
+    spans: list[tuple[int, int]] = []
+    for match in MONEY.finditer(text):
+        tail = WORDS_TAIL.match(text, match.end())
+        spans.append((match.start(), match.end() if tail is None else tail.end()))
+    return spans
+
+
+def _words_value(title: str, values: _Values) -> str:
+    """Итог словами; для остальных сумм ядро слов не передаёт, поэтому маркер."""
+    if title == TITLE_TOTAL:
+        return values.put(TITLE_TOTAL_WORDS, values.deal.total_words)
+    return values.put(TITLE_AMOUNT_WORDS, None)
 
 
 def _rate_text(values: _Values) -> str:
@@ -702,7 +771,7 @@ def _scrub(paragraph: Any, previous: str, title_zone: bool, values: _Values) -> 
     одного номера или даты («№ 5 от 05.11.2026» под строкой «к договору поставки»).
     """
     text = _text(paragraph)
-    if not DIGIT.search(text):
+    if not DIGIT.search(text) and not WORDS_MONEY.search(text):
         return
     edits: list[_Edit] = []
     taken: list[tuple[int, int]] = [match.span() for match in MARKER.finditer(text)]
@@ -721,15 +790,29 @@ def _scrub(paragraph: Any, previous: str, title_zone: bool, values: _Values) -> 
             before = f"{previous} {before}"
         return before.replace("\n", " ")[-CONTEXT_CHARS - KEPT_CHARS :]
 
-    for match in MONEY.finditer(text):
+    for span in _money_spans(text):
+        if not free(*span):
+            continue
+        before = context(span[0])
+        if VAT_OWNER.search(before):
+            add(*span, values.put(TITLE_VAT_SUM, _with_currency(values.deal.vat_sum)))
+        elif (owner := TOTAL_OWNER.search(before)) and not NOT_TOTAL.search(owner.group(0)):
+            add(*span, values.put(TITLE_TOTAL, values.deal.total_text))
+        else:
+            add(*span, values.put(TITLE_AMOUNT, None))
+    for match in WORDS_MONEY.finditer(text):
         if not free(*match.span()):
             continue
         before = context(match.start())
-        if VAT_OWNER.search(before):
-            add(*match.span(), values.put(TITLE_VAT_SUM, _with_currency(values.deal.vat_sum)))
-        elif (owner := TOTAL_OWNER.search(before)) and not NOT_TOTAL.search(owner.group(0)):
-            add(*match.span(), values.put(TITLE_TOTAL, values.deal.total_text))
-        else:
+        owner = TOTAL_OWNER.search(before) or WORDS_LABEL.search(before)
+        is_total = (
+            owner is not None
+            and not VAT_OWNER.search(before)
+            and not NOT_TOTAL.search(owner.group(0))
+        )
+        add(*match.span(), _words_value(TITLE_TOTAL if is_total else TITLE_AMOUNT, values))
+    for match in FOREIGN_MONEY.finditer(text):
+        if free(*match.span()):
             add(*match.span(), values.put(TITLE_AMOUNT, None))
     for match in VAT_RATE.finditer(text):
         if free(match.start("rate"), match.end()):
@@ -766,8 +849,8 @@ def _is_place_and_date(text: str, match: re.Match[str]) -> bool:
     return re.fullmatch(r"\W*(?:(?:г\.|город)\s*[А-ЯЁ][\w-]*)?\W*(?:г\.?)?\W*", rest) is not None
 
 
-def _scrub_roots(document: Any, table: Any, values: _Values) -> None:
-    """Проходит весь текст спецификации и колонтитулы, кроме новых строк позиций и итогов."""
+def _scrub_roots(document: Any, table: Any, notes: list[Any], values: _Values) -> None:
+    """Проходит текст, колонтитулы и сноски, кроме новых строк позиций и итогов."""
     header = _read_header(table)
     done: set[Any] = set()
     if header is not None:
@@ -789,6 +872,9 @@ def _scrub_roots(document: Any, table: Any, values: _Values) -> None:
         for paragraph in root.iter(W_P):
             _scrub(paragraph, previous, True, values)
             previous = _text(paragraph).strip() or previous
+    for root in notes:
+        for paragraph in root.iter(W_P):
+            _scrub(paragraph, "", False, values)
     previous = ""
     title_zone = True
     for node in document.element.body.iter(W_P, W_TBL):
@@ -802,7 +888,9 @@ def _scrub_roots(document: Any, table: Any, values: _Values) -> None:
         previous = before or previous
 
 
-def _collect_kept(document: Any, old_names: set[str], values: _Values) -> None:
+def _collect_kept(
+    document: Any, notes: list[Any], old_names: set[str], values: _Values
+) -> None:
     """Собирает текст формы с цифрами, который не заменён, и упоминания прежних позиций."""
     report = values.report
     new_names = {" ".join(line.name.lower().split()) for line in values.deal.lines}
@@ -810,9 +898,9 @@ def _collect_kept(document: Any, old_names: set[str], values: _Values) -> None:
         name.lower() for name in old_names if name.lower() not in new_names
     }
     left: set[str] = set()
-    for root in [document.element.body, *linked_header_roots(document)]:
-        for paragraph in root.iter(W_P):
-            text = " ".join(_text(paragraph).split())
+    for root in [document.element.body, *linked_header_roots(document), *notes]:
+        texts = [*map(_text, root.iter(W_P)), *watermark_texts(root)]
+        for text in (" ".join(raw.split()) for raw in texts):
             lowered = text.lower()
             if text in values.written:
                 continue
@@ -825,7 +913,8 @@ def _collect_kept(document: Any, old_names: set[str], values: _Values) -> None:
             rest = MARKER.sub("", text)
             for value in sorted(values.written, key=len, reverse=True):
                 rest = rest.replace(value, "")
-            if not mentioned and (not DIGIT.search(rest) or _is_requisite(text)):
+            condition = DIGIT.search(rest) or DELIVERY_PLACE.search(text) or URL.search(text)
+            if not mentioned and (not condition or _is_requisite(text)):
                 continue
             if re.fullmatch(r"\W*\d{1,3}\W*", text):
                 continue  # номер строки или столбца
@@ -833,13 +922,12 @@ def _collect_kept(document: Any, old_names: set[str], values: _Values) -> None:
             if len(report.kept) < MAX_KEPT:
                 report.kept.append(text[:KEPT_CHARS])
     report.old_names_left = len(left)
-    report.images_kept = sum(
-        1 for node in document.element.body if _has_object(node)
-    )
 
 
 def _is_requisite(text: str) -> bool:
     """Строка реквизитов стороны: она остаётся из формы и называется в отчёте одной фразой."""
+    if DELIVERY_HINT.search(text):
+        return False
     return bool(
         LABEL_VALUE_NUMERIC.search(text)
         or LABEL_VALUE_REST.match(text)
@@ -885,20 +973,40 @@ def refill_specification(
     deadline = Deadline(limits.max_ooxml_seconds)
     document = _open(data, limits, deadline)
     assert_safe_package(data)
-    assert_no_tracked_changes(document.element.body)
+    notes = note_parts(document)
+    markup = [
+        document.element.body, *linked_header_roots(document), *(note.root for note in notes)
+    ]
+    assert_plain_markup(markup)
     report = RefillReport()
+    cleaned = CleanReport()
+    # Границы спецификации ищутся по тому тексту, который видит человек.
+    normalize_text(document, markup, cleaned)
+    for note in notes:
+        note.store()
+    deadline.check()
     report.appendix_number = keep_specification(document, number, deadline)
     drop_attached_template(document)
     deadline.check()
     table, header = _find_items_table(document.element.body)
     values = _Values(deal, report)
     old_names = _replace_items(table, header, values)
+    # После вырезания сносок меньше: остались те, на которые ссылается спецификация.
+    notes = note_parts(document)
+    drop_invisible_data(document, linked_header_parts(document), notes, cleaned)
     # Фото прежних товаров удалены вместе со строками: их файлы тоже не должны остаться.
     prune_relations(document)
     deadline.check()
-    _scrub_roots(document, table, values)
+    note_roots = [note.root for note in notes]
+    _scrub_roots(document, table, note_roots, values)
     deadline.check()
-    _collect_kept(document, old_names, values)
+    _collect_kept(document, note_roots, old_names, values)
+    for note in notes:
+        note.store()
+    report.images_kept = cleaned.images_kept
+    report.images_removed = cleaned.images_removed
+    report.hidden_removed = cleaned.hidden_removed
+    report.choices_kept = cleaned.choices_kept
     for title, value in (
         (TITLE_SPEC_NUMBER, deal.spec_number),
         (TITLE_SPEC_DATE, deal.spec_date),
