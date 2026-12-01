@@ -13,6 +13,7 @@
 import type { Bitrix24PortalClient } from '@business-ai/adapters';
 import { DomainError } from '@business-ai/core';
 import { z } from 'zod';
+import { MAX_CONTACTS } from '../kit/domain/supplier-card';
 import { CRM_SUPPLIERS_CURSOR_MARGIN_MS } from '../kit/ports/crm-suppliers';
 import type {
   CrmSupplierCompany,
@@ -43,8 +44,11 @@ const CHUNK_SIZE = 50;
 const MAX_COMPANY_PAGES = 400;
 /** Предел страниц реквизитов и контактов на порцию из {@link CHUNK_SIZE} компаний. */
 const MAX_AUX_PAGES = 20;
-/** Контактов компании не больше: остальные сотрудник найдёт в CRM. */
-export const CRM_SUPPLIER_MAX_CONTACTS = 5;
+/**
+ * Контактов компании не больше предела карточки. Меньший предел терял бы их навсегда: список
+ * контактов карточки CRM заполняет один раз, пока он пуст.
+ */
+export const CRM_SUPPLIER_MAX_CONTACTS = MAX_CONTACTS;
 /** Сколько значений мультиполя (почта, телефон, сайт) берётся из компании. */
 const MAX_MULTI_FIELD_VALUES = 5;
 /** Окончание ISO-времени с миллисекундами и Z: портал ждёт смещение в виде `+00:00`. */

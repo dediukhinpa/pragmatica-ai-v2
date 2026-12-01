@@ -11,6 +11,7 @@ import {
   crmSupplierPortsOf,
   supplierMarkersOf,
 } from '../../src/adapters/crm-supplier-ports';
+import { MAX_CONTACTS } from '../../src/kit/domain/supplier-card';
 import type { CrmSuppliersPage } from '../../src/kit/ports/crm-suppliers';
 import { FakeCrmPortal, READ_METHODS, minuteOf, type FakeCompany } from './crm-portal-fake';
 
@@ -286,6 +287,8 @@ describe('поля компании', () => {
     portal.add({ id: 1, minute: 1, contacts }, { id: 2, minute: 2 });
     const [item] = (await adapter().listSupplierCompanies({ after: null, limit: 5 })).companies;
     expect(item?.contacts).toHaveLength(CRM_SUPPLIER_MAX_CONTACTS);
+    // Меньший предел терял бы контакты навсегда: пустой список заполняется один раз.
+    expect(CRM_SUPPLIER_MAX_CONTACTS).toBe(MAX_CONTACTS);
     expect(item?.contacts[0]).toEqual({
       fullName: 'Фамилия2 Имя2',
       position: 'Должность2',
