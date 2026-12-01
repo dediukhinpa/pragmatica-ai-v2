@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { DomainError, type ValidationIssue } from '@business-ai/core';
 import { schemaValidator, type AgentValidator } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
+import { priceWriteVerdict } from '../../price-write-right';
 import { priceListHash } from './employee-updates';
 import type { PricesDeps } from './deps';
 import {
@@ -21,7 +22,12 @@ import {
   recordWritten,
   type PriceImportOutput,
 } from './save-price-import';
-import { stagingImportId } from './staging-source';
+import { isForeignStaging, stagingImportId } from './staging-source';
+
+/** Плановый ход нашёл набор, который собрал не он. */
+const FOREIGN_STAGING_TEXT =
+  'Позиции этого файла добавил другой ход, плановая загрузка их не записывает. Начните ' +
+  'заново: stagePriceRows с reset=true, затем commitPriceImport.';
 
 const inputSchema = z.object({ supplierId: z.string().min(1), fileHash: z.string().min(1) });
 
@@ -131,6 +137,9 @@ export const commitPriceImport = defineTool<CommitInput, PriceImportOutput, Pric
     if (candidate === null) {
       throw new DomainError('not_found', 'Нет добавленных позиций для этого файла.');
     }
+    if (await isForeignStaging(deps, candidate.importId, context)) {
+      throw new DomainError('conflict', FOREIGN_STAGING_TEXT);
+    }
     // Проверки повторяются прямо перед записью, от состояния базы на этот момент; запись
     // атомарна и идемпотентна.
     // Прайс читается и хэшируется один раз: вердикт идёт и в проверку основы, и в запись.
@@ -141,10 +150,23 @@ export const commitPriceImport = defineTool<CommitInput, PriceImportOutput, Pric
       verdict.existing,
       verdict.baseHash,
     );
-    const result = await writeImport(deps, candidate, priceImportKey(input), stale, verdict);
+    // Отказ по праву бросается до записи и до очистки staging: после обращения в отдел закупок
+    // накопленный набор может зафиксировать сотрудник с правом.
+    const result = await writeImport(
+      deps,
+      context,
+      candidate,
+      priceImportKey(input),
+      stale,
+      verdict,
+    );
     await deps.staging.discard(candidate.importId);
-    // Зафиксировано (записано или предложено человеку): версия скрипта этого импорта подтверждена.
-    await confirmScriptVersion(deps, candidate.importId);
+    // Зафиксировано (записано или предложено человеку): версия скрипта этого импорта
+    // подтверждена. Предложение доступно всем, а подтверждённый скрипт плановый ход запустит
+    // сам, поэтому подтверждает его только тот, кто вправе писать цены.
+    if ((await priceWriteVerdict(deps, context)) === 'allowed') {
+      await confirmScriptVersion(deps, candidate.importId);
+    }
     await recordWritten(deps, context.threadId, result.status, candidate.items, {
       supplierId: input.supplierId,
       path: candidate.sourceFile,

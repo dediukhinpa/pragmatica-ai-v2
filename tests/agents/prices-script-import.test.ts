@@ -17,7 +17,7 @@ import type {
   ScriptSandbox,
 } from '@business-ai/core';
 import { buildFullPricesDeps, type FullPricesDeps } from './prices-support';
-import { CTX, SUPPLIER_ID, priceCsv, putFile } from './support';
+import { PRICE_WRITER_CTX as CTX, SUPPLIER_ID, priceCsv, putFile } from './support';
 
 const STATS = {
   durationMs: 1,

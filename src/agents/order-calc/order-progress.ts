@@ -3,6 +3,7 @@ import { daysBetween, localDateKey } from '@business-ai/core';
 import { readState, writeState } from '@business-ai/core';
 import { ORDER_CLOSED_NAMESPACE, type OrderCalcDeps } from './deps';
 import { loadReplies, type ReplyChannel, type StoredReply } from './reply-store';
+import { supplierOfRequest } from './request-suppliers';
 import { sentAtFor, type SentRecord } from './state';
 
 /**
@@ -109,8 +110,12 @@ export async function loadOrderProgress(
       }));
     let name = names.get(supplierId);
     if (name === undefined) {
-      name = (await deps.suppliers.get(supplierId))?.name ?? unknownName;
-      names.set(supplierId, name);
+      const stored = await deps.suppliers.get(supplierId);
+      // Общий для заявок кэш хранит только названия из базы: поставщик вне базы известен лишь
+      // своей заявке, в другой он мог быть записан иначе.
+      if (stored !== null) names.set(supplierId, stored.name);
+      const known = stored ?? (await supplierOfRequest(deps, requestId, supplierId));
+      name = known?.name ?? unknownName;
     }
     suppliers.push({
       supplierId,

@@ -14,6 +14,7 @@ import {
   priceCsv,
   putFile,
   toolMessages,
+  PRICE_WRITER_TURN,
 } from './support';
 
 const COLUMNS = { name: 0, price: 1 };
@@ -68,7 +69,7 @@ describe('агент «Актуализация прайса (ИИ агент)»
         return say('Прайс обновлён');
       },
     );
-    const result = await runtime.run(spec, 't1', 'проверь прайсы');
+    const result = await runtime.run(spec, 't1', 'проверь прайсы', PRICE_WRITER_TURN);
     expect(result).toMatchObject({ status: 'completed', output: 'Прайс обновлён' });
     const stored = await deps.prices.listBySupplier(SUPPLIER_ID);
     expect(stored.map((i) => [i.productName, i.price])).toEqual([
@@ -106,7 +107,7 @@ describe('агент «Актуализация прайса (ИИ агент)»
         return say('Прайс записан, скачок цены ушёл на проверку');
       },
     );
-    await runtime.run(spec, 't1', 'проверь прайсы');
+    await runtime.run(spec, 't1', 'проверь прайсы', PRICE_WRITER_TURN);
     // Скачок решения человека не требует: запись прошла, модель не получила замечаний.
     expect(toolMessages(gateway.requests[2]).join('\n')).not.toContain('price_jump');
     expect((await deps.prices.listBySupplier(SUPPLIER_ID))[0]?.price).toBe(40);

@@ -19,6 +19,7 @@ import {
   buildDocumentsDeps,
   buildPricesDeps,
   lastToolResult,
+  PRICE_WRITER_TURN,
 } from './support';
 
 /**
@@ -106,7 +107,7 @@ describe('инвариант: модели не уходят серии цифр
         return say(`Прайс обновлён, файл ${String(seen[2]?.['fileHash'])}`);
       },
     );
-    const result = await runtime.run(spec, 't1', 'проверь прайсы');
+    const result = await runtime.run(spec, 't1', 'проверь прайсы', PRICE_WRITER_TURN);
 
     // Модель видела хэш в буквенном виде и время строкой, а не числом.
     const listed = (seen[0]?.['files'] as Array<Record<string, unknown>>)[0];

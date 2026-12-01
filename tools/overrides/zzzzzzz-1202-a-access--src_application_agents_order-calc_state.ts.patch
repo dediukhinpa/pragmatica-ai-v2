@@ -1,0 +1,31 @@
+--- src/application/agents/order-calc/state.ts
++++ src/application/agents/order-calc/state.ts
+@@ -5,11 +5,28 @@
+ import { readState, resolveRecipientThread, writeState } from '@business-ai/core';
+ import { workSubject } from '../shared/work-owner.owned';
+ 
++/**
++ * Поставщик, который есть только в этой заявке: его выбрал сотрудник без права на карточки, и
++ * в общую базу он не занесён. Хранится минимум, нужный для запроса и ответа.
++ */
++const requestSupplierSchema = z.object({
++  id: z.string().min(1),
++  name: z.string().min(1),
++  email: z.string().min(1).optional(),
++});
++export type RequestSupplier = z.infer<typeof requestSupplierSchema>;
++
+ /** Выбранный менеджером шорт-лист: единственный допустимый список адресатов. */
+ export const selectionSchema = z.object({
+   requestId: z.string().min(1),
+   supplierIds: z.array(z.string().min(1)).min(1),
+   createdAt: z.string(),
++  /**
++   * Выбранные, которых нет в общей базе (см. `request-suppliers.ts`). Нет поля - все в базе.
++   * Лежит рядом с выбором, а не берётся из шорт-листа: шорт-лист пересобирается, и запись о
++   * поставщике, которому уже готовили запрос, пропала бы.
++   */
++  requestSuppliers: z.array(requestSupplierSchema).optional(),
+ });
+ export type Selection = z.infer<typeof selectionSchema>;
+ 

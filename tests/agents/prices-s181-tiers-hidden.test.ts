@@ -13,7 +13,7 @@ import type {
   ScriptSandbox,
 } from '@business-ai/core';
 import { buildFullPricesDeps, type FullPricesDeps } from './prices-support';
-import { CTX, SUPPLIER_ID, putFile } from './support';
+import { PRICE_WRITER_CTX as CTX, SUPPLIER_ID, putFile } from './support';
 
 /** Этап 181 (п.4): тиражи сверх лимита и скрытые листы - предупреждение, а не отказ/пропуск. */
 

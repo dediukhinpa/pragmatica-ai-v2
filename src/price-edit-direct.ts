@@ -37,6 +37,7 @@ import {
   saveFollowup,
   type FollowupChange,
 } from './price-edit-followup';
+import { PRICE_BASE_READ_ONLY_NOTE, priceWriteVerdict } from './price-write-right';
 import { labelTables, type TableLabel } from './price-table-places';
 import {
   findSpotCandidates,
@@ -549,8 +550,9 @@ export const editPriceInFile = serializedPerTurn(defineTool<DirectInput, DirectO
     'status=not_found - такой цены на этом месте нет, ничего не придумывай. ' +
     'После status=sent в ТОМ ЖЕ ответе: перечисли изменения из changes (было → стало, место); ' +
     'если supplier=null - спроси «это поставщик X?» или «как называется поставщик?»; спроси ' +
-    '«обновить цены этих позиций в базе?». В базу ничего не пиши без явного «да» сотрудника ' +
-    '(потом getPendingPriceEdit и запись способом из инструкции). Те же строгие ' +
+    '«обновить цены этих позиций в базе?». Если в message сказано, что у сотрудника нет права ' +
+    'менять цены в базе, этих вопросов не задавай. В базу ничего не пиши без явного «да» ' +
+    'сотрудника (потом getPendingPriceEdit и запись способом из инструкции). Те же строгие ' +
     'проверки, что у editPricesInSourceFile: pdf при любом сомнении не отправляется (' +
     'status=unsupported_format, причины в message), pptx - цены в таблицах слайдов и в текстовых ' +
     'блоках и группах (у такого числа в variants и changes стоит textBlock=true, а вместо ' +
@@ -847,11 +849,16 @@ export const editPriceInFile = serializedPerTurn(defineTool<DirectInput, DirectO
             'названию файла или тексту он очевиден, найди его через searchSuppliers) либо «как ' +
             'называется поставщик?». '
           : `Поставщик: ${supplier.name}; назови его и спроси, верно ли. `;
+      // Файл получают все. Без права вопрос о базе закончился бы отказом на ответе «да»; сбой
+      // справочника вопроса не отменяет: право перепроверяется при записи.
       const closing =
-        'В ТОМ ЖЕ итоговом ответе: 1) перечисли изменения из changes (было → стало, место); ' +
-        `2) ${ask}3) спроси «обновить цены этих позиций в базе?». В базу пока ничего не ` +
-        'записано и не будет записано без явного «да» сотрудника; без ответа база остаётся ' +
-        'прежней.';
+        (await priceWriteVerdict(deps, context)) === 'denied'
+          ? 'В ТОМ ЖЕ итоговом ответе перечисли изменения из changes (было → стало, место). ' +
+            PRICE_BASE_READ_ONLY_NOTE
+          : 'В ТОМ ЖЕ итоговом ответе: 1) перечисли изменения из changes (было → стало, ' +
+            `место); 2) ${ask}3) спроси «обновить цены этих позиций в базе?». В базу пока ` +
+            'ничего не записано и не будет записано без явного «да» сотрудника; без ответа ' +
+            'база остаётся прежней.';
       const converted = edited.convertedFrom === undefined ? '' : ` ${CONVERTED_PPT_NOTE}`;
       const counts = `Изменено ячеек: ${edited.changed}, пропущено: ${skipped.length}.`;
       const message = onceAtEnd

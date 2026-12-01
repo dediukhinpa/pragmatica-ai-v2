@@ -15,11 +15,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 8417,
+        "inputTokens": 8676,
         "outputTokens": 15
       },
       "latencyMs": 400,
-      "requestHash": "929abe8a5ca0d0066caddf58d9560f0eee92b245f0d663d1fd6b6b5196ecb2b0"
+      "requestHash": "d29175bb67ab4c8d17be76b1a7bd35fa817476bd0f1187ccfab026a9afe29023"
     },
     {
       "content": "",
@@ -35,11 +35,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 8507,
+        "inputTokens": 8765,
         "outputTokens": 36
       },
       "latencyMs": 400,
-      "requestHash": "daa2163c73a99dde7a19de386cc4bbe9d397ed780baf025ab46c385dd11f67dd"
+      "requestHash": "0ef3a0c561025f92c9ddfedc9cb8d961de455eb089112557370fe57532d5eda4"
     },
     {
       "content": "",
@@ -62,22 +62,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 8741,
+        "inputTokens": 9000,
         "outputTokens": 52
       },
       "latencyMs": 400,
-      "requestHash": "7f73ffe494e7576ee826e11eb2b9194773f42122ca9eeff226faa067aed5160c"
+      "requestHash": "be655bec29fd4c1fb37746d5a08a170658a7036ef458f6dd785f1dcaca6ce3b4"
     },
     {
       "content": "Файл не изменён и не отправлен: страница 1, текст «Итого за единицу: 1 250,00 USD» - новое число длиннее старого и не помещается на его месте. Могу подготовить xlsx-копию с новой ценой, если вы согласны.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 8991,
+        "inputTokens": 9249,
         "outputTokens": 52
       },
       "latencyMs": 400,
-      "requestHash": "dcb5f7d37d513f3c3620fda58c4a874a328d4b36b2e9b4872777b009e674cdab"
+      "requestHash": "ddaeabbfe1484c3558c7a424d775bf698e6a406a7f05a9222b7bebffc6361a32"
     }
   ],
   "synthetic": true

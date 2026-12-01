@@ -14,7 +14,12 @@ import {
   type PriceTableInput,
 } from './normalize-price-table';
 import { runSavedScript, type SavedScriptOutcome } from './script-import';
-import { recordSource, stagingImportId } from './staging-source';
+import {
+  isForeignStaging,
+  recordSource,
+  releaseUnattended,
+  stagingImportId,
+} from './staging-source';
 import { appendSourceCells, discardSourceCells } from './source-cells';
 
 export { stagingImportId } from './staging-source';
@@ -122,8 +127,11 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
   }),
   async execute(input, deps, context) {
     const { source, parsed, table } = await openPriceTable(deps, input, context);
+    const importId = stagingImportId(input.supplierId, source.hash);
+    // Плановый ход чужой набор не продолжает, а собирает свой заново: см. `isForeignStaging`.
+    const reset = input.reset || (await isForeignStaging(deps, importId, context));
     // Сохранённый скрипт поставщика идёт первым и без модели; не подошёл - обычный разбор.
-    const auto = await autoScriptStep(deps, input, { source, parsed }, context);
+    const auto = await autoScriptStep(deps, { ...input, reset }, { source, parsed }, context);
     if (auto.output !== null) return auto.output;
     const fromRow = Math.max(input.fromRow ?? input.headerRows, input.headerRows);
     const toRow = Math.min(input.toRow ?? Infinity, fromRow + STAGE_CHUNK_ROWS, table.length);
@@ -151,8 +159,7 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
     if (parsed.truncated) {
       warnings.push('Файл прочитан не целиком (лимиты разбора): часть позиций не попала.');
     }
-    const importId = stagingImportId(input.supplierId, source.hash);
-    if (input.reset) {
+    if (reset) {
       await deps.staging.discard(importId);
       await discardSourceCells(deps, importId);
     }
@@ -185,6 +192,7 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
       defaultCurrency: currencyCode,
     });
     const tableDataRows = countDataRows(table, input.headerRows, input.columns);
+    await releaseUnattended(deps, importId, context);
     const totalStaged = await deps.staging.append(
       importId,
       { supplierId: input.supplierId, fileHash: source.hash },
@@ -199,7 +207,7 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
       },
       deps.clock.now(),
     );
-    await recordSource(deps, importId, source.path, source.meta);
+    await recordSource(deps, importId, source.path, source.meta, context);
     // Координаты цен нужны правке цен в исходном файле; их сбой не должен ронять разбор прайса:
     // без записи правка на месте просто недоступна (как для старых импортов).
     await appendSourceCells(

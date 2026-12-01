@@ -21,7 +21,7 @@
         "outputTokens": 17
       },
       "latencyMs": 650,
-      "requestHash": "ceb012b94644ea2916c8a0260a46dc4992dc69d949c630a1c410edf97142afbf"
+      "requestHash": "68f239869466c646b0252a44d44ae5cd03014a7edfcbac93e7f6165d39a2b07a"
     },
     {
       "content": "",
@@ -64,7 +64,7 @@
         "outputTokens": 110
       },
       "latencyMs": 650,
-      "requestHash": "ad2d0c8e908c82095eb5f07f2c5c4d83987e96756f9392fa811d2230fc450f48"
+      "requestHash": "ce8899c14a7d89dab753a1c6a3ab9300bb289051c8ac2831e125eef56b4db8f4"
     },
     {
       "content": "Документ выпущен с предупреждениями: нужен поставщик из базы и сверка с КП.",
@@ -75,7 +75,7 @@
         "outputTokens": 20
       },
       "latencyMs": 650,
-      "requestHash": "2bc8fae78440047b26fb82296f234e2530d112eae5d3da4d9975bb21449c7f88"
+      "requestHash": "abb70d4e28f02d1359efae3839b5ceb7ff4a1d31d387d16b42fa4bc849c209e7"
     }
   ],
   "synthetic": true

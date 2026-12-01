@@ -1,0 +1,85 @@
+--- tests/application/agents/prices-disk-supplier.test.ts
++++ tests/application/agents/prices-disk-supplier.test.ts
+@@ -7,9 +7,9 @@
+ import { fileRefOf } from '../../../src/application/agents/prices/file-ref';
+ import { recordEmployeeContact } from '@business-ai/core';
+ import { isDomainError, type StaffPerson } from '@business-ai/core';
+-import type { IdGenerator } from '@business-ai/core';
++import type { AccessDecision, AccessRequest, IdGenerator } from '@business-ai/core';
+ import { RESPONSIBLE_THREAD, buildFullPricesDeps, encode, type FullPricesDeps } from './prices-support';
+-import { CTX, FILE_REF_SECRET, SUPPLIER_ID } from './support';
++import { CTX, FILE_REF_SECRET, PRICE_WRITER_CTX, SUPPLIER_ID } from './support';
+ import { SwitchableAccess } from './suppliers-support';
+ 
+ let counter = 0;
+@@ -154,7 +154,7 @@
+     const out = await answerPriceFileSupplier.execute(
+       { file: 'ромашка  прайс.csv', supplierId: SUPPLIER_ID },
+       deps,
+-      CTX,
++      PRICE_WRITER_CTX,
+     );
+     expect(out).toMatchObject({ supplierId: SUPPLIER_ID, created: false, queued: true });
+     expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ enqueued: 1 });
+@@ -346,6 +346,7 @@
+     // Бот пишет первым только при политике доступа, допускающей сотрудника (ревью 217).
+     const access = new MemoryAccessPolicy();
+     access.allow({ userId: newcomer.userId, botId: PRICES_AGENT_ID, action: 'chat.message' });
++    access.allow({ userId: newcomer.userId, botId: PRICES_AGENT_ID, action: 'prices.write_base' });
+     deps = { ...deps, recipientOpenThread: true, access };
+     put('Разное/Новиков/второй.csv');
+     await runPriceDiskSync(deps, scheduler);
+@@ -404,9 +405,18 @@
+ });
+ 
+ describe('новая карточка по ответу о файле: право руководителя отдела (этап 234)', () => {
++  /** Цены писать можно всегда, переключается только право на карточки. */
++  class CardAccess extends SwitchableAccess {
++    override async decide(request?: AccessRequest): Promise<AccessDecision> {
++      if (request?.action === 'prices.write_base') {
++        return { allowed: true, reason: 'allowed', message: '' };
++      }
++      return super.decide();
++    }
++  }
+   let right: SwitchableAccess;
+   beforeEach(async () => {
+-    right = new SwitchableAccess();
++    right = new CardAccess();
+     deps = { ...deps, access: right };
+     put('Прайс.csv');
+     await runPriceDiskSync(deps, scheduler);
+@@ -414,6 +424,33 @@
+   const answer = (input: { newSupplierName?: string; supplierId?: string }) =>
+     answerPriceFileSupplier.execute({ file: 'Прайс.csv', ...input }, deps, HEAD_CTX);
+ 
++  test('без права записи цен ответ не принимается и для существующего поставщика', async () => {
++    const chatOnly = new MemoryAccessPolicy();
++    chatOnly.allow({ userId: 'u-boss', botId: PRICES_AGENT_ID, action: 'chat.message' });
++    deps = { ...deps, access: chatOnly };
++    for (const input of [{ supplierId: SUPPLIER_ID }, { newSupplierName: 'Лотос' }]) {
++      const error = await answer(input).catch((e: unknown) => e);
++      expect(isDomainError(error) && error.code).toBe('access_denied');
++      expect(String((error as Error).message)).toContain('права менять цены в базе у вас нет');
++    }
++    // Ответ не записан: плановый тик файл не берёт, карточка не заведена.
++    expect(await allSuppliers()).toHaveLength(1);
++    expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ enqueued: 0 });
++    // Право выдали: тот же ответ проходит, файл уходит в загрузку.
++    chatOnly.allow({ userId: 'u-boss', botId: PRICES_AGENT_ID, action: 'prices.write_base' });
++    expect(await answer({ supplierId: SUPPLIER_ID })).toMatchObject({ queued: true });
++    expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ enqueued: 1 });
++  });
++
++  test('сбой проверки права записи цен: временный отказ, ответ не записан', async () => {
++    deps = { ...deps, access: new SwitchableAccess() };
++    (deps.access as SwitchableAccess).mode = 'down';
++    const error = await answer({ supplierId: SUPPLIER_ID }).catch((e: unknown) => e);
++    expect(isDomainError(error) && error.code).toBe('access_denied');
++    expect(String((error as Error).message)).toContain('Повторите позже');
++    expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ enqueued: 0 });
++  });
++
+   test('не руководитель: карточка не создаётся, ответ не записан, текст понятный', async () => {
+     right.mode = 'deny';
+     const error = await answer({ newSupplierName: 'Лотос' }).catch((e: unknown) => e);

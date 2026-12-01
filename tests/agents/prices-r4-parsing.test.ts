@@ -11,7 +11,7 @@ import { previewPriceChanges } from '../../src/agents/prices/price-changes';
 import { recordEmployeePriceUpdates } from '../../src/agents/prices/employee-updates';
 import { stagePriceRows } from '../../src/agents/prices/stage-price-rows';
 import { isDomainError } from '@business-ai/core';
-import { CTX, SUPPLIER_ID, existingPrice, putFile } from './support';
+import { PRICE_WRITER_CTX as CTX, SUPPLIER_ID, existingPrice, putFile } from './support';
 import { COLUMNS, buildFullPricesDeps, skuItem, type FullPricesDeps } from './prices-support';
 
 /** Правки со слов сотрудника записывает только ход сотрудника (R7-07). */

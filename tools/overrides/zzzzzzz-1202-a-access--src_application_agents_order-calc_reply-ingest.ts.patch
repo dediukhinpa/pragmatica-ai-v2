@@ -1,0 +1,79 @@
+--- src/application/agents/order-calc/reply-ingest.ts
++++ src/application/agents/order-calc/reply-ingest.ts
+@@ -5,8 +5,9 @@
+ import { buildSupplierEmailIndex, suppliersByAddress, type SupplierEmailIndex } from '../shared/supplier-email-index';
+ import { INBOX_CURSOR_NAMESPACE, INBOX_MAX_PAGES, INBOX_PAGE_SIZE, REPLY_WINDOW_DAYS, UNASSIGNED_FILES_NAMESPACE, UNASSIGNED_MAIL_NAMESPACE, type OrderCalcDeps } from './deps';
+ import { ensureMailIndex, heldMessageIdsFor, indexHeldMail, unindexHeldMail } from './mail-index';
+-import { UNVERIFIED_SENDER_NOTE, buildSentIndex, candidateNames, candidateSchema, holdForManager, loadAllSent, loadUnassignedBody, mailToken, routeMail, type MailRoute, type RouteCandidate, type SentIndex } from './reply-routing';
++import { UNVERIFIED_SENDER_NOTE, buildSentIndex, candidateNames, candidateSchema, holdForManager, loadAllSent, loadUnassignedBody, mailToken, routeMail, scopeSentIndex, type MailRoute, type RouteCandidate, type SentIndex } from './reply-routing';
+ import { listOpenSelections } from './open-selections';
++import { loadRequestAddresses, requestPairsByAddress, type RequestAddressIndex } from './request-suppliers';
+ import { attachmentKey, mailAttachmentPartSchema, storeEmail, toMailParts, type MailParts } from './reply-store';
+ import { loadProposal, orderRecipient, type Selection, type SentRecord } from './state';
+ import { requestLabels } from './request-title';
+@@ -194,6 +195,7 @@
+   readonly added = new Map<string, number>();
+   private routing: RoutingData | undefined;
+   private openSelections: Selection[] | undefined;
++  private requestAddresses: RequestAddressIndex | undefined;
+   private pending: string[] = [];
+   private pendingLoaded = false;
+ 
+@@ -222,6 +224,13 @@
+     return this.routing;
+   }
+ 
++  /** Адреса поставщиков вне базы по заявкам владельца ящика; собираются один раз за проход. */
++  private async addressesOfRequests(sent: readonly SentRecord[]): Promise<RequestAddressIndex> {
++    const { state, clock } = this.deps;
++    this.requestAddresses ??= await loadRequestAddresses(state, sent, clock.now());
++    return this.requestAddresses;
++  }
++
+   /**
+    * Выбор менеджера, по которому запрос ещё не записан ни у кого (R6-01-06): ответ на него
+    * может прийти раньше записи об отправке (`partial`/`in_doubt`). Читается индекс открытых
+@@ -422,11 +431,14 @@
+   private async place(message: InboxMessage, index: SupplierEmailIndex): Promise<PlaceOutcome> {
+     const { sent, sentIndex, sentSupplierIds } = await this.routingData();
+     const registryIds = suppliersByAddress(index, message.from).map((supplier) => supplier.id);
+-    let supplierIds = sentSupplierIds.filter((id) => registryIds.includes(id));
+-    // Адреса нет в базе (контакт удалён или сменён): ответ на НАШЕ письмо по `inReplyTo` всё
+-    // равно относится к поставщику, но отправитель не подтверждён.
++    // Поставщик, выбранный сотрудником без права на карточки: его адрес знает только заявка.
++    const pairs = requestPairsByAddress(await this.addressesOfRequests(sent), message.from);
++    const addressIds = new Set([...registryIds, ...pairs.map((pair) => pair.supplierId)]);
++    let supplierIds = sentSupplierIds.filter((id) => addressIds.has(id));
++    // Адреса нет ни в базе, ни в заявке (контакт удалён или сменён): ответ на НАШЕ письмо по
++    // `inReplyTo` всё равно относится к поставщику, но отправитель не подтверждён.
+     let forceUnverified = false;
+-    if (registryIds.length === 0) {
++    if (addressIds.size === 0) {
+       supplierIds = suppliersRepliedTo(sent, message.inReplyTo);
+       if (supplierIds.length === 0) return 'skipped';
+       forceUnverified = true;
+@@ -439,8 +451,8 @@
+       if (full !== null && full.contentOmitted === undefined) letter = full;
+     }
+     const parts: MailParts = {
+-      // Адрес в карточке поставщика (registryIds) - основание доверия при включённой модели
+-      // (этап 233); цены из письма в базу не пишутся и так.
++      // Адрес в карточке поставщика (registryIds) или в записи выбора заявки - основание доверия
++      // при включённой модели (этап 233); цены из письма в базу не пишутся и так.
+       ...toMailParts(
+         letter,
+         !forceUnverified && isMailSenderTrusted(letter, true, this.deps.senderTrust),
+@@ -458,9 +470,11 @@
+               inReplyTo: letter.inReplyTo,
+             },
+             supplierIds,
+-            sentIndex,
++            scopeSentIndex(sentIndex, registryIds, pairs),
+           );
+-    const known = [...new Set([...registryIds, ...supplierIds])];
++    // Ждать записи об отправке может только поставщик из базы: открытые выборы общие для всех
++    // сотрудников, и поставщик вне базы привязал бы письмо к чужой заявке.
++    const known = forceUnverified ? supplierIds : registryIds;
+     if (route.kind === 'none') {
+       // Запрос мог уйти, а запись об отправке ещё не появилась: письмо не теряется за курсором.
+       if (!(await this.awaitsSentRecord(known, letter.receivedAt))) return 'skipped';

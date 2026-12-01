@@ -27,7 +27,7 @@ import type {
   ScriptSandbox,
 } from '@business-ai/core';
 import { buildFullPricesDeps, type FullPricesDeps } from './prices-support';
-import { CTX, SUPPLIER_ID, existingPrice, priceCsv, putFile } from './support';
+import { PRICE_WRITER_CTX as CTX, SUPPLIER_ID, existingPrice, priceCsv, putFile } from './support';
 
 /** Этап 177: у агента прайсов вместо отказа - результат и предупреждения (не диск). */
 
@@ -73,7 +73,7 @@ function doubtful(source: ImportCandidate['source']): ImportCandidate {
 
 describe('A1-A6: замечания к данным не из диска - предупреждения', () => {
   test('чат: строки, дубль, усечение, дата - результат и warnings, дубль не включён', async () => {
-    const result = await writeImport(deps, doubtful('intake'), 'key-chat');
+    const result = await writeImport(deps, CTX, doubtful('intake'), 'key-chat');
     expect(result.status).toBe('proposed_not_written');
     // Болт (первое вхождение) и Гайка; второй Болт с другой ценой выбирать нельзя.
     expect(result.proposed).toBe(2);
@@ -89,14 +89,16 @@ describe('A1-A6: замечания к данным не из диска - пр�
   });
 
   test('диск: то же самое по-прежнему validation_failed (запись в базу цен)', async () => {
-    const error = await writeImport(deps, doubtful('disk'), 'key-disk').catch((e: unknown) => e);
+    const error = await writeImport(deps, CTX, doubtful('disk'), 'key-disk').catch(
+      (e: unknown) => e,
+    );
     expect(isDomainError(error) && error.code).toBe('validation_failed');
   });
 
   test('чужой поставщик в предложении остаётся блоком (чужие данные)', async () => {
     const candidate = doubtful('mail');
     const foreign = { ...existingPrice('Чужое', 1), supplierId: 'other' };
-    const error = await writeImport(deps, { ...candidate, items: [foreign] }, 'key-foreign')
+    const error = await writeImport(deps, CTX, { ...candidate, items: [foreign] }, 'key-foreign')
       .catch((e: unknown) => e);
     expect(isDomainError(error) && error.code).toBe('validation_failed');
   });

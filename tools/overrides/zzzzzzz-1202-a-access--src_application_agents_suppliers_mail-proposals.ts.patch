@@ -1,0 +1,43 @@
+--- src/application/agents/suppliers/mail-proposals.ts
++++ src/application/agents/suppliers/mail-proposals.ts
+@@ -9,7 +9,7 @@
+ import { extractSupplierFromText } from './extract-supplier';
+ import { autoEnrichExisting } from './mail-proposal-auto-enrich';
+ import { BODY_MAX_CHARS, SYSTEM_SENDERS, SUPPLIER_MAIL_INVALID_ANSWER_MAX_ATTEMPTS, classifyWithTimeout, domainOf, fieldsOf, isCorporateDomain, isOwnAddress, ownAddressesOf, retryLimitOf, stripQuotedReply, type OwnAddresses } from './mail-enrich';
+-import { SUPPLIER_MAIL_PROPOSAL_CURSOR_NAMESPACE, SUPPLIER_MAIL_PROPOSAL_DRAFT_NAMESPACE, SUPPLIER_MAIL_PROPOSAL_MAX_ITEMS, SUPPLIER_MAIL_PROPOSAL_MSG_NAMESPACE, SUPPLIER_MAIL_PROPOSAL_NAMESPACE, SUPPLIER_MAIL_PROPOSAL_QUOTA_NAMESPACE, SUPPLIER_MAIL_PROPOSAL_ROTATION_NAMESPACE, ROTATION_KEY, closeSupersededProposal, displayLabel, displaySubject, draftSchema, lastProposal, markSupplierKeys, msgSchema, pointerKey, proposalKey, proposalSchema, proposalText, readSeenSupplier, rotationSchema, supplierKeysOf, type Candidate, type Draft, type Proposal, type ProposalItem, type SupplierMailProposalsDeps } from './mail-proposal-store';
++import { SUPPLIER_MAIL_PROPOSAL_CURSOR_NAMESPACE, SUPPLIER_MAIL_PROPOSAL_DRAFT_NAMESPACE, SUPPLIER_MAIL_PROPOSAL_MAX_ITEMS, SUPPLIER_MAIL_PROPOSAL_MSG_NAMESPACE, SUPPLIER_MAIL_PROPOSAL_NAMESPACE, SUPPLIER_MAIL_PROPOSAL_QUOTA_NAMESPACE, SUPPLIER_MAIL_PROPOSAL_ROTATION_NAMESPACE, ROTATION_KEY, closeSupersededProposal, displayLabel, displaySubject, draftSchema, lastProposal, mailProposalVerdict, markSupplierKeys, msgSchema, pointerKey, proposalKey, proposalSchema, proposalText, readSeenSupplier, rotationSchema, supplierKeysOf, type Candidate, type Draft, type Proposal, type ProposalItem, type SupplierMailProposalsDeps } from './mail-proposal-store';
+ import { OwnCompanyFilter } from './own-company-filter';
+ 
+ /**
+@@ -231,16 +231,18 @@
+ }
+ 
+ /**
+- * Вердикт доступа сотрудника: чат с агентом-адресатом. Права `suppliers.confirm_card` не требуется:
+- * предложение получает и подтверждает сам сотрудник, с чьей почты найдены письма (решение
+- * владельца 10.11.2026).
++ * Вердикт доступа сотрудника: чат с агентом-адресатом и право на карточки. Предложение - это
++ * вопрос «завести карточку?», поэтому получает его только тот, кто вправе её завести (решение
++ * владельца 01.12.2026; прежнее решение 10.11 права не требовало). Ящик сотрудника без права
++ * не просматривается вовсе: новые сотрудники не становятся источником записей в базу. Нет
++ * политики - отказ.
+  */
+ async function accessVerdict(
+   deps: SupplierMailProposalsDeps,
+   userId: string,
+ ): Promise<'allowed' | 'denied' | 'unavailable'> {
+   const { access } = deps;
+-  if (access === undefined) return 'allowed';
++  if (access === undefined) return 'denied';
+   for (const action of [CHAT_ACCESS_ACTION]) {
+     const request = { userId, botId: deps.addresseeAgentId, action };
+     try {
+@@ -255,7 +257,7 @@
+       return 'unavailable';
+     }
+   }
+-  return 'allowed';
++  return mailProposalVerdict(deps, userId);
+ }
+ 
+ /**

@@ -14,7 +14,7 @@ import { type PricesDeps } from '../../src/agents/prices/deps';
 import { isDomainError } from '@business-ai/core';
 import type { ParsedDocument } from '@business-ai/core';
 import {
-  CTX,
+  PRICE_WRITER_CTX as CTX,
   MANAGER_THREAD,
   SUPPLIER_ID,
   buildPricesDeps,

@@ -6,7 +6,7 @@ import {
 import { previewPriceChanges } from '../../src/agents/prices/price-changes';
 import { findPriceJumps, nextConfirmedPrices } from '../../src/kit/domain/price-diff';
 import { validatePriceImport } from '../../src/kit/domain/validators.owned';
-import { CTX, SUPPLIER_ID } from './support';
+import { PRICE_WRITER_CTX as CTX, SUPPLIER_ID } from './support';
 import { buildFullPricesDeps, skuItem, stageDiskCsv, type FullPricesDeps } from './prices-support';
 
 const TOTAL = 100;

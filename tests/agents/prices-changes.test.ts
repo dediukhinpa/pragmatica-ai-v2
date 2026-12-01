@@ -5,7 +5,7 @@ import { recordEmployeePriceUpdates } from '../../src/agents/prices/employee-upd
 import { stagePriceRows } from '../../src/agents/prices/stage-price-rows';
 import { type ToolContext } from '@business-ai/core';
 import { isDomainError } from '@business-ai/core';
-import { CTX, MANAGER_THREAD, SUPPLIER_ID, putFile } from './support';
+import { PRICE_WRITER_CTX as CTX, MANAGER_THREAD, SUPPLIER_ID, putFile } from './support';
 import {
   EMPLOYEE_THREAD,
   COLUMNS,

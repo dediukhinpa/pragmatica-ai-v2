@@ -1,0 +1,20 @@
+--- tests/application/agents/digit-series-invariant.test.ts
++++ tests/application/agents/digit-series-invariant.test.ts
+@@ -12,7 +12,7 @@
+ import { digitSeriesOf, wireText } from '@business-ai/testing';
+ import { ORDER_REQUEST, buildOrderDeps, markRequestsSent } from './order-support';
+ import { GOOD_DESCRIPTION, buildSiteDeps } from './site-support';
+-import { MODEL_ALIAS, SUPPLIER_ID, buildDocument, buildDocumentsDeps, buildPricesDeps, lastToolResult } from './support';
++import { MODEL_ALIAS, SUPPLIER_ID, buildDocument, buildDocumentsDeps, buildPricesDeps, lastToolResult, PRICE_WRITER_TURN } from './support';
+ 
+ /**
+  * Инвариант ядра: ни один запрос к модели не содержит серии из 10 и более цифр подряд вне
+@@ -99,7 +99,7 @@
+         return say(`Прайс обновлён, файл ${String(seen[2]?.['fileHash'])}`);
+       },
+     );
+-    const result = await runtime.run(spec, 't1', 'проверь прайсы');
++    const result = await runtime.run(spec, 't1', 'проверь прайсы', PRICE_WRITER_TURN);
+ 
+     // Модель видела хэш в буквенном виде и время строкой, а не числом.
+     const listed = (seen[0]?.['files'] as Array<Record<string, unknown>>)[0];
