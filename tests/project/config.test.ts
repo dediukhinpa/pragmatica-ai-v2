@@ -95,7 +95,7 @@ describe('предметная схема окружения', () => {
 });
 
 describe('проверки связей между переменными', () => {
-  const NO_MAILBOX = { employeeMailboxEnabled: false };
+  const NO_MAILBOX = { employeeMailboxEnabled: false, bitrix24Configured: false };
 
   test('по умолчанию связей нарушено нет', () => {
     expect(crossCheckErrors(configWith(), NO_MAILBOX)).toEqual([]);
@@ -141,6 +141,41 @@ describe('проверки связей между переменными', () =
       'SUPPLIER_MAIL_PROPOSALS_ENABLED требует OWN_COMPANY_REQUISITES',
     ]);
     expect(() => assertCrossChecks(config, NO_MAILBOX)).toThrow(/Некорректная конфигурация/);
+  });
+
+  test('ночное обновление из CRM требует портал и реквизиты своей компании', () => {
+    const on = { CRM_SUPPLIERS_NIGHTLY_ENABLED: 'true' };
+    expect(crossCheckErrors(configWith(on), NO_MAILBOX)).toEqual([
+      'CRM_SUPPLIERS_NIGHTLY_ENABLED требует BITRIX24_WEBHOOK_URL',
+      'CRM_SUPPLIERS_NIGHTLY_ENABLED требует OWN_COMPANY_REQUISITES',
+    ]);
+    const ready = configWith({ ...on, OWN_COMPANY_REQUISITES: 'ООО Тест, ИНН 7701234567' });
+    expect(crossCheckErrors(ready, { ...NO_MAILBOX, bitrix24Configured: true })).toEqual([]);
+    // Флаг выключен: портал и реквизиты не требуются.
+    expect(crossCheckErrors(configWith(), NO_MAILBOX)).toEqual([]);
+    expect(() => buildPragmatika(on)).toThrow(/BITRIX24_WEBHOOK_URL/);
+  });
+
+  test('получатель отчёта CRM - только личный тред сотрудника с ботом', () => {
+    const parsed = configWith({ CRM_SUPPLIERS_REPORT_THREAD_ID: ' prices/15 ' });
+    expect(parsed.CRM_SUPPLIERS_REPORT_THREAD_ID).toBe('prices/15');
+    expect(
+      configWith({ CRM_SUPPLIERS_REPORT_THREAD_ID: '' }).CRM_SUPPLIERS_REPORT_THREAD_ID,
+    ).toBeUndefined();
+    for (const value of ['15', 'prices/', 'prices/chat15', 'prices/15/1', '/15']) {
+      expect(() => configWith({ CRM_SUPPLIERS_REPORT_THREAD_ID: value })).toThrow(/личный тред/);
+    }
+  });
+
+  test('час и порог пропажи CRM - только в допустимых границах', () => {
+    for (const [name, value] of [
+      ['CRM_SUPPLIERS_NIGHTLY_HOUR', '24'],
+      ['CRM_SUPPLIERS_NIGHTLY_HOUR', '-1'],
+      ['CRM_SUPPLIERS_MISSING_MAX_PERCENT', '101'],
+      ['CRM_SUPPLIERS_MISSING_MAX_PERCENT', '1.5'],
+    ] as const) {
+      expect(() => configWith({ [name]: value })).toThrow();
+    }
   });
 
   test('сборка с нарушенной связью падает на старте, не на первой просьбе', () => {

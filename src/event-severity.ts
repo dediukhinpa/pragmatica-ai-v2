@@ -151,6 +151,18 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_crm_sync_filter_suspect: 'warning',
   crm_suppliers_sync_ignored: 'warning',
   bitrix24_crm_suppliers: 'info',
+  // П.12 от 01.12: ночной проход. Занятая блокировка - штатно (идёт ручной проход, тик
+  // повторится). Незаконченный проход, потеря блокировки, непрочитанные части карточек и
+  // подозрительная пропажа означают неполные сведения: на них смотрит владелец.
+  supplier_crm_sync_busy: 'info',
+  supplier_crm_sync_incomplete: 'warning',
+  supplier_crm_sync_lock_lost: 'warning',
+  supplier_crm_sync_unlock_failed: 'warning',
+  supplier_crm_sync_unread: 'warning',
+  supplier_crm_sync_missing_suspect: 'warning',
+  // Пункты отчёта не потеряны, но их никто не видит: ждут получателя или следующей отправки.
+  supplier_crm_report_no_recipient: 'warning',
+  supplier_crm_report_failed: 'warning',
   // Этап 222: обзор почты сотрудников и предложения завести карточки. Сбой оценки письма или
   // ящика одного сотрудника - пропуск без остановки прохода; закрытое после предела повторов
   // письмо и сбой записи ответа - потеря сведений, на неё смотрит человек. Итог прохода и ответ

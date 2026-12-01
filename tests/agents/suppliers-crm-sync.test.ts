@@ -177,7 +177,7 @@ describe('сопоставление с существующими карточ�
 });
 
 describe('связь компании с карточкой', () => {
-  test('переименованная в CRM компания дополняет ту же карточку, а не создаёт вторую', async () => {
+  test('переименованная в CRM компания остаётся за той же карточкой, второй нет', async () => {
     world.crm.set(company(10, 1, { title: 'ООО «Вега Трейд»', phones: ['+7 495 000-11-22'] }));
     await runSupplierCrmPass(world.deps, OPTIONS);
     const [first] = await allCards(world);
@@ -194,7 +194,9 @@ describe('связь компании с карточкой', () => {
     const cards = await allCards(world);
     expect(cards).toHaveLength(1);
     expect(cards[0]?.id).toBe(first?.id);
-    expect(cards[0]?.contacts.some((c) => c.email === 'b@vega.test')).toBe(true);
+    // Решение 01.12 (9а): список контактов не пуст - CRM его не дополняет, разница в отчёте.
+    expect(cards[0]?.contacts.some((c) => c.email === 'b@vega.test')).toBe(false);
+    expect(result.items[0]?.differences.map((item) => item.field)).toEqual(['name', 'contacts']);
   });
 
   test('связь хранится по id компании и не входит в удаляемое по сроку состояние', async () => {
@@ -401,9 +403,12 @@ describe('разовый проход: порции, предел, пробны�
     expect(events(blocked, 'supplier_crm_sync_access_denied')).toHaveLength(1);
   });
 
-  test('временный сбой портала пробрасывается, повтор после сбоя дочитывает', async () => {
+  test('временный сбой портала: остановка portal_failure, повтор дочитывает', async () => {
     world.crm.failing = true;
-    await expect(runSupplierCrmPass(world.deps, OPTIONS)).rejects.toThrow();
+    expect(await runSupplierCrmPass(world.deps, OPTIONS)).toMatchObject({
+      stoppedBy: 'portal_failure',
+      missingCheck: 'incomplete',
+    });
     world.crm.failing = false;
     world.crm.set(company(10, 1, { title: 'ООО «Вега Трейд»' }));
     expect((await runSupplierCrmPass(world.deps, OPTIONS)).created).toBe(1);
@@ -431,7 +436,14 @@ describe('разовый проход: порции, предел, пробны�
       passes: ['default'],
       listSupplierCompanies: async () => {
         calls += 1;
-        return { companies: [], hasMore: true, viewedUntil: null, markerMismatch: 0 };
+        return {
+          companies: [],
+          hasMore: true,
+          viewedUntil: null,
+          markerMismatch: 0,
+          coveredIds: [],
+          unreadable: 0,
+        };
       },
     };
     const w = build({ crm: stuck });
@@ -453,6 +465,8 @@ describe('разовый проход: порции, предел, пробны�
           hasMore: first,
           viewedUntil: viewed,
           markerMismatch: first ? 4 : 0,
+          coveredIds: [],
+          unreadable: 0,
         };
       },
     };

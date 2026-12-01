@@ -22,15 +22,19 @@ import { runStalePriceFilesCheck } from './agents/prices/stale-price-files';
 import { runSupplierMailProposals } from './agents/suppliers/mail-proposals';
 import { auditChatAttachments, CHAT_ATTACHMENTS_PURGE_ACTION } from './assembly/chat-attachments';
 import type { PragmatikaConfig } from './config';
+import { runCrmSuppliersNightly } from './crm-suppliers-nightly';
 import { pragmatikaRuntime } from './runtime';
 
 /** Синхронизация цен с диска (диск - источник правды). */
 export const PRICE_DISK_SYNC_JOB = 'prices.disk-sync';
 /**
- * Устаревшая задача CRM-синхронизации поставщиков: расписания больше нет (разовый проход), но
- * задача могла остаться в очереди, и без обработчика она давала бы `unknown_job`.
+ * Ночное обновление поставщиков из CRM (решение владельца 01.12 заменило «только вручную» от
+ * 09.11). Ставится только по флагу, а обработчик есть всегда: задача в очереди переживает его
+ * выключение.
  */
 export const SUPPLIER_CRM_SYNC_JOB = 'suppliers.crm-sync';
+/** Как часто тикает задача: проход идёт раз в сутки, тик только проверяет час и отметку дня. */
+export const SUPPLIER_CRM_SYNC_TICK_INTERVAL_MS = HOUR_MS;
 /** Очистка архива файлов чатов по сроку и по объёму (этап 9s). */
 export const CHAT_ATTACHMENTS_PURGE_JOB = 'chat-attachments.purge';
 /** Первая очистка после старта службы: не мешает запуску и приёму первых сообщений. */
@@ -260,6 +264,44 @@ function minpromtorgRefreshHandler(options: DefaultJobsOptions): JobHandler {
 }
 
 /**
+ * Ночной проход по компаниям CRM. Флаг выключен - ничего не делает, даже не читает базу. В
+ * журнал идут только счётчики и коды; ошибка базы пробрасывается, её повторит воркер.
+ */
+function supplierCrmSyncHandler(options: DefaultJobsOptions): JobHandler {
+  return async (_task, _now, signal) => {
+    const runtime = pragmatikaRuntime();
+    const nightly = runtime?.crmNightly;
+    if (runtime === undefined || nightly === undefined) return;
+    const outcome = await runCrmSuppliersNightly(
+      {
+        state: runtime.state,
+        clock: runtime.clock,
+        timezone: runtime.timezone,
+        runner: nightly.runner,
+        hour: nightly.hour,
+        chat: options.chat,
+        threadId: nightly.reportThreadId,
+        log: options.log,
+      },
+      signal,
+    );
+    // Тик идёт раз в час, проход - раз в сутки: «не время» и «уже сделано» в журнал не пишем.
+    if (outcome.status !== 'done') return;
+    const { status: _status, report, ...counters } = outcome;
+    options.log?.('supplier_crm_sync', {
+      ...counters,
+      report: report.status,
+      reportSent: report.sent,
+      reportPending: report.pending,
+    });
+    if (outcome.stoppedBy !== 'none') {
+      // Иначе сбой портала был бы виден только полем итога с классом `info`.
+      options.log?.('supplier_crm_sync_incomplete', { reason: outcome.stoppedBy });
+    }
+  };
+}
+
+/**
  * Плановые задачи Прагматики. Обработчики регистрируются всегда (задача в очереди переживает
  * выключение флага), повторяющаяся постановка - только при включённом флаге (`enabled`).
  */
@@ -294,5 +336,10 @@ export const PROJECT_SCHEDULES: readonly ProjectSchedule[] = [
     repeat: { dailyAt: MINPROMTORG_REFRESH_AT, timeZone: DEFAULT_BUSINESS_TIMEZONE },
     enabled: (config) => projectOf(config).MINPROMTORG_REFRESH_ENABLED === 'true',
   },
-  { name: SUPPLIER_CRM_SYNC_JOB, handler: () => async () => undefined },
+  {
+    name: SUPPLIER_CRM_SYNC_JOB,
+    handler: supplierCrmSyncHandler,
+    repeat: { everyMs: SUPPLIER_CRM_SYNC_TICK_INTERVAL_MS },
+    enabled: (config) => projectOf(config).CRM_SUPPLIERS_NIGHTLY_ENABLED === 'true',
+  },
 ];

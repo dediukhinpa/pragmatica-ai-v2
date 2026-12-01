@@ -63,6 +63,8 @@ describe('оба признака', () => {
           hasMore: false,
           viewedUntil: last === undefined ? null : { modifiedAt: last.modifiedAt, id: last.id },
           markerMismatch: 0,
+          coveredIds: [],
+          unreadable: 0,
         } satisfies CrmSuppliersPage;
       },
     };
@@ -92,7 +94,14 @@ describe('оба признака', () => {
       passes: BOTH,
       listSupplierCompanies: async (query) => {
         afters.set(query.pass ?? '', query.after);
-        return { companies: [], hasMore: false, viewedUntil: null, markerMismatch: 0 };
+        return {
+          companies: [],
+          hasMore: false,
+          viewedUntil: null,
+          markerMismatch: 0,
+          coveredIds: [],
+          unreadable: 0,
+        };
       },
     };
     const w = build({ crm });
@@ -155,6 +164,8 @@ describe('компания переходит между множествами'
         hasMore: false,
         viewedUntil: { modifiedAt: same.modifiedAt, id: same.id },
         markerMismatch: 0,
+        coveredIds: [],
+        unreadable: 0,
       }),
     };
     const w = build({ crm });
