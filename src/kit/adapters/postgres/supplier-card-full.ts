@@ -1,10 +1,10 @@
 import { z } from 'zod';
+import { supplierLocationSchema, supplierOfferingSchema } from '../../domain/supplier-card-extra';
 import {
   DOCUMENT_FLOWS,
   MATERIAL_KINDS,
   PACKAGING_KINDS,
   PACKAGING_PRICINGS,
-  SUPPLIER_KINDS,
   type SupplierFullKey,
   type SupplierFullParts,
   type SupplierLegalEntity,
@@ -26,13 +26,17 @@ interface FullColumn {
   key: Exclude<SupplierFullKey, 'legalEntities' | 'materials'>;
   column: string;
   kind: ColumnKind;
-  /** Схема значения, если оно из перечисления. */
+  /** Схема значения перечисления; для `json` - схема массива, она обязательна. */
   schema?: z.ZodTypeAny;
 }
 
+/** Оборот по годам: массив `{ year, rub }` (столбец `turnover_by_year`). */
+const turnoverYears = z.array(z.object({ year: z.number().int(), rub: z.number() }));
+
 const FULL_COLUMNS: readonly FullColumn[] = [
   { key: 'logoRef', column: 'logo_ref', kind: 'text' },
-  { key: 'supplierKind', column: 'supplier_kind', kind: 'text', schema: z.enum(SUPPLIER_KINDS) },
+  { key: 'supplierKinds', column: 'supplier_kinds', kind: 'list' },
+  { key: 'analytics', column: 'analytics', kind: 'text' },
   { key: 'foundedYear', column: 'founded_year', kind: 'int' },
   { key: 'agencyDiscountPercent', column: 'agency_discount_percent', kind: 'num' },
   { key: 'minOrderAmount', column: 'min_order_amount', kind: 'text' },
@@ -57,6 +61,18 @@ const FULL_COLUMNS: readonly FullColumn[] = [
   { key: 'technicalRequirements', column: 'technical_requirements', kind: 'text' },
   { key: 'pragmatikaPortfolio', column: 'pragmatika_portfolio', kind: 'text' },
   { key: 'transportInfo', column: 'transport_info', kind: 'text' },
+  {
+    key: 'locations',
+    column: 'locations',
+    kind: 'json',
+    schema: z.array(supplierLocationSchema),
+  },
+  {
+    key: 'offerings',
+    column: 'offerings',
+    kind: 'json',
+    schema: z.array(supplierOfferingSchema),
+  },
   { key: 'marketingSupport', column: 'marketing_support', kind: 'text' },
   { key: 'trainingFormats', column: 'training_formats', kind: 'list' },
   { key: 'exclusivity', column: 'exclusivity', kind: 'text' },
@@ -68,7 +84,7 @@ const FULL_COLUMNS: readonly FullColumn[] = [
   { key: 'competitiveAdvantages', column: 'competitive_advantages', kind: 'text' },
   { key: 'customers', column: 'customers', kind: 'text' },
   { key: 'turnoverRub', column: 'turnover_rub', kind: 'num' },
-  { key: 'turnoverByYear', column: 'turnover_by_year', kind: 'json' },
+  { key: 'turnoverByYear', column: 'turnover_by_year', kind: 'json', schema: turnoverYears },
   { key: 'okved', column: 'okved', kind: 'text' },
   { key: 'employeeCount', column: 'employee_count', kind: 'int' },
 ];
@@ -86,16 +102,18 @@ const jsonStrings = z
   .transform((text): unknown => JSON.parse(text))
   .pipe(z.array(z.string()));
 
-/** Оборот по годам: JSON-текст массива `{ year, rub }` (столбец `turnover_by_year`). */
-const jsonTurnoverYears = z
-  .string()
-  .transform((text): unknown => JSON.parse(text))
-  .pipe(z.array(z.object({ year: z.number().int(), rub: z.number() })));
+/** JSON-текст столбца, разобранный по схеме этого столбца. */
+function jsonOf(schema: z.ZodTypeAny): z.ZodTypeAny {
+  return z
+    .string()
+    .transform((text): unknown => JSON.parse(text))
+    .pipe(schema);
+}
 
 /** Схема одного столбца по его виду (NULL допустим у всех, кроме списков). */
 function columnSchema(item: FullColumn): z.ZodTypeAny {
   if (item.kind === 'list') return jsonStrings;
-  if (item.kind === 'json') return jsonTurnoverYears.nullable();
+  if (item.kind === 'json') return jsonOf(item.schema ?? z.array(z.unknown())).nullable();
   if (item.kind === 'int' || item.kind === 'num') return z.union([z.null(), numeric]);
   if (item.kind === 'bool') return z.boolean().nullable();
   return (item.schema ?? z.string()).nullable();

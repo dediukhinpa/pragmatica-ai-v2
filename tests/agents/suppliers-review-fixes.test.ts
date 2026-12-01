@@ -129,7 +129,7 @@ describe('потерянное обновление и тихая перезап
     const tokenB = (await lastShown(world.chat, THREAD_B)).token;
 
     const first = await world.service.press(pressOf(tokenA, USER_A, THREAD_A, 'save'));
-    expect(first).toEqual({ kind: 'saved', mode: 'updated' });
+    expect(first).toMatchObject({ kind: 'saved', mode: 'updated' });
     const second = await world.service.press(pressOf(tokenB, USER_B, THREAD_B, 'save'));
     expect(second).toEqual({ kind: 'card_changed' });
     expect(supplierCardOutcomeText(second)).toContain('Подготовьте правку заново');
@@ -177,7 +177,7 @@ describe('потерянное обновление и тихая перезап
     await prepareSupplierCard.execute(args, world.host, ctxB());
     const tokenB = (await lastShown(world.chat, THREAD_B)).token;
 
-    expect(await world.service.press(pressOf(tokenA, USER_A, THREAD_A, 'save'))).toEqual({
+    expect(await world.service.press(pressOf(tokenA, USER_A, THREAD_A, 'save'))).toMatchObject({
       kind: 'saved',
       mode: 'created',
     });

@@ -141,6 +141,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_crm_sync: 'info',
   supplier_crm_sync_rejected: 'warning',
   supplier_crm_sync_audit_failed: 'warning',
+  // Список 01.12, п. 7-8: тип или вид уже записан в карточку, не записалась строка аудита.
+  supplier_classify_audit_failed: 'warning',
   supplier_crm_sync_access_denied: 'warning',
   // Ревью 221: расхождение связи компании с карточкой решает человек; фильтр признака
   // «поставщик» на портале, скорее всего, не сработал или не нашёл ни одной компании.

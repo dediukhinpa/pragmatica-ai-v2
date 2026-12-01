@@ -143,12 +143,12 @@ describe('импорт: НДС, скидка, оборот, ОКВЭД, упак
 });
 
 describe('шаблон xlsx: числовые колонки и списки', () => {
-  test('67 колонок, прежние заголовки распознаются как псевдонимы новых', () => {
-    expect(SUPPLIER_TEMPLATE_COLUMNS).toHaveLength(67);
+  test('68 колонок, прежние заголовки распознаются как псевдонимы новых', () => {
+    expect(SUPPLIER_TEMPLATE_COLUMNS).toHaveLength(68);
     const old = ['Название*', 'ИНН', 'Скидка для агентства', 'НДС', 'Оборот за 2-3 года'];
     expect(matchSupplierHeaders(old)?.size).toBe(old.length);
     const now = SUPPLIER_TEMPLATE_COLUMNS.map((column) => column.header);
-    expect(matchSupplierHeaders(now)?.size).toBe(67);
+    expect(matchSupplierHeaders(now)?.size).toBe(68);
   });
 
   test('правила ячеек: упаковка - список из трёх значений, скидка - число, оборот - текст', () => {

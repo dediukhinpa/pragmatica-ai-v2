@@ -104,7 +104,7 @@ describe('рейтинг и полная карточка (разд. 10.9 ТЗ)'
     turnoverRub: 150_000_000,
     okved: '32.99',
     employeeCount: 120,
-    supplierKind: 'production_only',
+    supplierKinds: ['contract'],
     vatMode: 'with_vat',
     vatRatePercent: 20,
   };

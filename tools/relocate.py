@@ -32,6 +32,9 @@ SPEC_RE = re.compile(
     r"""(?P<head>(?:from\s*|import\s*\(\s*|import\s+|require\(\s*|mock\.module\(\s*))"""
     r"""(?P<q>['"])(?P<spec>\.{1,2}(?:/[^'"\n]*)?)(?P=q)"""
 )
+# Проектные файлы, которые лежат в дереве L1 только ради тестов (PROJECT_EXTRA в
+# sync-agents.sh): в раскладку v2 и в манифест они не переносятся.
+PROJECT_FILES = {"docs/templates/supplier-template.xlsx"}
 RESOLVE_SUFFIXES = ("", ".ts", ".tsx", ".json", "/index.ts")
 # Предел длины строки проекта: однострочный импорт длиннее переносится по имени в строке.
 MAX_LINE = 100
@@ -147,6 +150,7 @@ def main() -> None:
     files = {p.relative_to(args.tree).as_posix() for p in args.tree.rglob("*") if p.is_file()}
     # Служебные отчёты sync_agents.py в проект не попадают.
     files -= {"GAPS.tsv", "UNRESOLVED.tsv", "BARE-DEPS.txt"}
+    files -= PROJECT_FILES
     if args.out.exists():
         shutil.rmtree(args.out)
     unresolved = 0

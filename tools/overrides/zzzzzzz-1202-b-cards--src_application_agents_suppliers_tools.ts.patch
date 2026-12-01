@@ -1,0 +1,18 @@
+--- src/application/agents/suppliers/tools.ts
++++ src/application/agents/suppliers/tools.ts
+@@ -1,6 +1,7 @@
+ import type { AnyToolDefinition } from '@business-ai/core';
+ import { createSupplierFromAttachment } from './attachment-create';
+ import { confirmSupplierRequest } from './card-decision';
++import { classifySupplier } from './classify-supplier';
+ import { exportSuppliers } from './export-suppliers';
+ import { enrichSupplierCard } from './enrich-card-tool';
+ import { lookupSupplierInBase } from './supplier-lookup';
+@@ -38,6 +39,7 @@
+     createSupplierFromAttachment,
+     enrichSupplierCard,
+     prepareSupplierCardEdit,
++    classifySupplier,
+     addSupplierNote,
+     confirmSupplierRequest,
+     rememberForMe,

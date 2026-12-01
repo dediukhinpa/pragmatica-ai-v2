@@ -1,0 +1,185 @@
+--- src/domain/supplier-card.ts
++++ src/domain/supplier-card.ts
+@@ -23,6 +23,42 @@
+   inactive: 'не действующий',
+ };
+ 
++/**
++ * Главный тип из набора: действующий, затем потенциальный, затем не действующий. По нему
++ * работает отбор: поставщик скрыт, только если других типов, кроме «не действующий», нет.
++ */
++export function primaryStatus(statuses: readonly SupplierStatus[]): SupplierStatus | undefined {
++  return SUPPLIER_STATUSES.find((status) => statuses.includes(status));
++}
++
++/** Все типы карточки: набор, а без него единственный `status`. */
++export function cardStatuses(card: {
++  status: SupplierStatus;
++  statuses?: readonly SupplierStatus[] | undefined;
++}): SupplierStatus[] {
++  return card.statuses === undefined || card.statuses.length === 0
++    ? [card.status]
++    : [...card.statuses];
++}
++
++/** Все типы карточки словами, через запятую. */
++export function statusesLabel(card: Parameters<typeof cardStatuses>[0]): string {
++  return cardStatuses(card)
++    .map((status) => SUPPLIER_STATUS_LABELS[status])
++    .join(', ');
++}
++
++/** Роль контакта из обязательных (доработки 01.12.2026). */
++export const CONTACT_ROLES = ['director', 'owner', 'pragmatika_manager'] as const;
++export type ContactRole = (typeof CONTACT_ROLES)[number];
++export const CONTACT_ROLE_LABELS: Readonly<Record<ContactRole, string>> = {
++  director: 'генеральный директор',
++  owner: 'владелец',
++  pragmatika_manager: 'ответственный за работу с Прагматикой',
++};
++/** Роли, которые в карточке может занимать только один контакт (владельцев бывает много). */
++export const SINGLE_CONTACT_ROLES: readonly ContactRole[] = ['director', 'pragmatika_manager'];
++
+ /** Откуда пришла запись: чат, файл-шаблон, пересланное письмо. */
+ export const SUPPLIER_CARD_SOURCES = ['chat', 'file', 'email'] as const;
+ export type SupplierCardSource = (typeof SUPPLIER_CARD_SOURCES)[number];
+@@ -30,7 +66,10 @@
+ /** Пределы длины и числа записей (совпадают с CHECK в миграции 018). */
+ export const MAX_SUPPLIER_NAME_LENGTH = 300;
+ export const MAX_WEBSITE_LENGTH = 200;
+-export const MAX_CONTACTS = 10;
++/** С запасом: на бою встречались карточки с 15 контактами, прежний предел 10 мешал их править. */
++export const MAX_CONTACTS = 30;
++/** Откуда взят контакт: ссылка или название источника и дата (CHECK миграции 027). */
++export const MAX_CONTACT_SOURCE_LENGTH = 500;
+ export const MAX_CONTACT_NAME_LENGTH = 150;
+ export const MAX_CONTACT_POSITION_LENGTH = 100;
+ export const MAX_EMAIL_LENGTH = 254;
+@@ -74,6 +113,10 @@
+   email?: string | undefined;
+   phone?: string | undefined;
+   messenger?: string | undefined;
++  /** Роли из обязательных: один человек может быть и директором, и владельцем. */
++  roles?: ContactRole[] | undefined;
++  /** Источник, если контакт найден не сотрудником: страница или реестр и дата. */
++  source?: string | undefined;
+   /** Основной контакт: ровно один, если контакты есть. */
+   isPrimary: boolean;
+ }
+@@ -112,7 +155,13 @@
+   extends Omit<Supplier, 'email' | 'contactName'>,
+     SupplierFullParts {
+   website?: string | undefined;
++  /** Главный тип (`primaryStatus` набора `statuses`); без набора - единственный тип. */
+   status: SupplierStatus;
++  /**
++   * Все типы поставщика. Нет - сотрудник тип ещё не называл, действует `status` по умолчанию:
++   * по этому признаку агент знает, что тип нужно уточнить.
++   */
++  statuses?: SupplierStatus[] | undefined;
+   contacts: SupplierContact[];
+   supplies: SupplierSupplies;
+   terms: SupplierTerms;
+@@ -214,12 +263,17 @@
+   const fullName = cleanText(contact.fullName);
+   const position = cleanText(contact.position);
+   const messenger = cleanText(contact.messenger);
++  const source = cleanText(contact.source);
++  // Порядок ролей единый, чтобы одинаковые наборы не выглядели правкой карточки.
++  const roles = CONTACT_ROLES.filter((role) => contact.roles?.includes(role) === true);
+   return {
+     ...(fullName === undefined ? {} : { fullName }),
+     ...(position === undefined ? {} : { position }),
+     ...(email === undefined ? {} : { email: normalizeEmail(email) }),
+     ...(phone === undefined ? {} : { phone: normalizePhone(phone) }),
+     ...(messenger === undefined ? {} : { messenger }),
++    ...(roles.length === 0 ? {} : { roles }),
++    ...(source === undefined ? {} : { source }),
+     isPrimary: contact.isPrimary,
+   };
+ }
+@@ -263,6 +317,15 @@
+       createdAt: note.createdAt,
+     })),
+   };
++  const statuses = [...new Set(card.statuses ?? [])].sort(
++    (a, b) => SUPPLIER_STATUSES.indexOf(a) - SUPPLIER_STATUSES.indexOf(b),
++  );
++  if (statuses.length === 0) {
++    delete normalized.statuses;
++  } else {
++    normalized.statuses = statuses;
++    normalized.status = primaryStatus(statuses) ?? card.status;
++  }
+   for (const key of ['website', 'createdBy', 'updatedBy'] as const) {
+     const value = cleanText(card[key]);
+     if (value === undefined) delete normalized[key];
+@@ -303,6 +366,30 @@
+   'directorName',
+ ] as const;
+ 
++/** Должности, по которым роль понятна без отметки (карточки, заведённые раньше). */
++const ROLE_POSITIONS: Readonly<Partial<Record<ContactRole, RegExp>>> = {
++  director: /^(генеральный директор|ген\.?\s?директор|гендиректор|директор)$/iu,
++  owner: /(^|[^\p{L}])(владелец|учредитель|собственник)/iu,
++};
++
++/** Занимает ли контакт роль: отметкой или по должности. */
++export function contactHasRole(contact: SupplierContact, role: ContactRole): boolean {
++  if (contact.roles?.includes(role) === true) return true;
++  const pattern = ROLE_POSITIONS[role];
++  return pattern !== undefined && pattern.test(contact.position?.trim() ?? '');
++}
++
++/**
++ * Обязательные контакты, которых в карточке нет: генеральный директор, владелец,
++ * ответственный за работу с Прагматикой (сотрудник поставщика). Сохранить карточку их
++ * отсутствие не мешает: агент ищет их или спрашивает сотрудника.
++ */
++export function missingContactRoles(card: Pick<SupplierCard, 'contacts'>): ContactRole[] {
++  return CONTACT_ROLES.filter(
++    (role) => !card.contacts.some((contact) => contactHasRole(contact, role)),
++  );
++}
++
+ /** Основной контакт карточки; undefined, если контактов нет. */
+ export function primaryContact(contacts: readonly SupplierContact[]): SupplierContact | undefined {
+   return contacts.find((contact) => contact.isPrimary) ?? contacts[0];
+@@ -332,6 +419,7 @@
+ export interface SupplierCardParts extends SupplierAssessmentParts, SupplierFullParts {
+   website?: string | undefined;
+   status: SupplierStatus;
++  statuses?: SupplierStatus[] | undefined;
+   /** Сохранённые контакты; пусто - контакт выводится из `email`/`contactName` записи. */
+   contacts: SupplierContact[];
+   supplies: SupplierSupplies;
+@@ -478,6 +566,7 @@
+   checkLimit(issues, contact.position, MAX_CONTACT_POSITION_LENGTH, 'contact_position_too_long',
+     label);
+   checkLimit(issues, contact.messenger, MAX_MESSENGER_LENGTH, 'contact_messenger_too_long', label);
++  checkLimit(issues, contact.source, MAX_CONTACT_SOURCE_LENGTH, 'contact_source_too_long', label);
+   if (contact.email !== undefined) {
+     const tooLong = contact.email.length > MAX_EMAIL_LENGTH;
+     if (tooLong || !EMAIL_CHECK.safeParse(contact.email).success) {
+@@ -550,7 +639,7 @@
+     const bad = card.website.length > MAX_WEBSITE_LENGTH || !WEBSITE_PATTERN.test(card.website);
+     if (bad) pushIssue(issues, 'website_invalid', 'Сайт записан неверно.');
+   }
+-  if (!SUPPLIER_STATUSES.includes(card.status)) {
++  if (cardStatuses(card).some((status) => !SUPPLIER_STATUSES.includes(status))) {
+     const message = 'Тип поставщика: допустимы «действующий», «потенциальный», «не действующий».';
+     pushIssue(issues, 'status_invalid', message);
+   }
+@@ -566,6 +655,12 @@
+       pushIssue(issues, 'contact_primary_multiple', 'Основной контакт должен быть один.');
+     }
+   }
++  for (const role of SINGLE_CONTACT_ROLES) {
++    if (card.contacts.filter((contact) => contact.roles?.includes(role) === true).length > 1) {
++      const message = `Роль «${CONTACT_ROLE_LABELS[role]}» может быть только у одного контакта.`;
++      pushIssue(issues, 'contact_role_multiple', message);
++    }
++  }
+   checkList(issues, card.supplies.categories, 'Категории', 'categories');
+   checkList(issues, card.supplies.brands, 'Бренды', 'brands');
+   checkList(issues, card.supplies.regions, 'Регионы', 'regions');

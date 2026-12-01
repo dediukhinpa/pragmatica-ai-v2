@@ -3,6 +3,7 @@ import { ACTION_EXPORT_SUPPLIERS } from '../../kit/domain/access.owned';
 import { DomainError, isDomainError } from '@business-ai/core';
 import {
   SUPPLIER_STATUSES,
+  cardStatuses,
   type SupplierCard,
   type SupplierStatus,
 } from '../../kit/domain/supplier-card';
@@ -125,7 +126,8 @@ function includesFolded(haystack: readonly string[], needle: string): boolean {
 /** Проверка карточки по фильтру сотрудника: условия действуют вместе. */
 function matchesFilter(card: SupplierCard, input: ExportInput): boolean {
   const status: SupplierStatus | undefined = input.status;
-  if (status !== undefined && card.status !== status) return false;
+  // У поставщика может быть несколько типов: он подходит, если среди них есть нужный.
+  if (status !== undefined && !cardStatuses(card).includes(status)) return false;
   const query = foldText(input.query ?? '');
   if (query !== '' && !foldText(card.name).includes(query)) return false;
   const category = foldText(input.category ?? '');

@@ -1,12 +1,14 @@
 import { z } from 'zod';
 import {
   cardFromParts,
+  CONTACT_ROLES,
   duplicateReasons,
   findDuplicateKeys,
   normalizeEmail,
   normalizeInn,
   parseSupplierNote,
   prepareCardForWrite,
+  primaryStatus,
   sortDuplicates,
   SUPPLIER_CARD_SOURCES,
   SUPPLIER_NOTES_READ_LIMIT,
@@ -18,6 +20,7 @@ import {
   type SupplierCard,
   type SupplierContact,
   type SupplierNote,
+  type SupplierStatus,
 } from '../../domain/supplier-card';
 import { DomainError } from '@business-ai/core';
 import { WORD_START_SEPARATORS, wordStartPattern } from '../../domain/product-search';
@@ -94,6 +97,7 @@ const cardRow = z.object({
   director_name: z.string().nullable(),
   website: z.string().nullable(),
   status: z.enum(SUPPLIER_STATUSES),
+  supplier_types: z.string(),
   categories: z.string(),
   brands: z.string(),
   regions: z.string(),
@@ -122,6 +126,8 @@ const contactRow = z.object({
   email: z.string().nullable(),
   phone: z.string().nullable(),
   messenger: z.string().nullable(),
+  roles: z.string(),
+  source: z.string().nullable(),
   is_primary: z.boolean(),
 });
 
@@ -146,6 +152,20 @@ const jsonList = z
   .string()
   .transform((text): unknown => JSON.parse(text))
   .pipe(z.array(z.string()));
+
+const jsonRoles = jsonList.pipe(z.array(z.enum(CONTACT_ROLES)));
+const jsonStatuses = jsonList.pipe(z.array(z.enum(SUPPLIER_STATUSES)));
+
+/**
+ * Набор типов карточки. Прежний образ (после отката) меняет только `status`: если главный тип
+ * набора с ним не сошёлся, набор устарел и верить надо `status`. Пустой набор - тип сотрудник
+ * ещё не называл.
+ */
+function storedStatuses(raw: string, status: SupplierStatus): SupplierStatus[] | undefined {
+  const statuses = jsonStatuses.parse(raw);
+  if (statuses.length === 0) return undefined;
+  return primaryStatus(statuses) === status ? statuses : [status];
+}
 
 /** Сколько строк просматривает поиск дублей: страховка от слишком частого слова в названии. */
 const DUPLICATE_SCAN_LIMIT = 500;
@@ -173,7 +193,7 @@ const ARRAY_OF = (position: number): string =>
 
 const CARD_COLUMNS = `id, name, email, contact_name, inn, kpp, ogrn, legal_address, bank_name,
   bik, settlement_account, correspondent_account, director_name, website, status,
-  to_jsonb(categories)::text AS categories, to_jsonb(brands)::text AS brands,
+  to_jsonb(supplier_types)::text AS supplier_types, to_jsonb(categories)::text AS categories, to_jsonb(brands)::text AS brands,
   to_jsonb(regions)::text AS regions, payment_terms, delivery_terms, min_batch, lead_time,
   discounts, created_by, updated_by, source, production_city, address, strengths, weaknesses,
   defect_rate_percent, created_at, updated_at, ${FULL_SELECT_COLUMNS}`;
@@ -200,7 +220,8 @@ const CARD_UPDATE_CLAUSE = `UPDATE SET name = EXCLUDED.name, email = EXCLUDED.em
            settlement_account = EXCLUDED.settlement_account,
            correspondent_account = EXCLUDED.correspondent_account,
            director_name = EXCLUDED.director_name, website = EXCLUDED.website,
-           status = EXCLUDED.status, categories = EXCLUDED.categories,
+           status = EXCLUDED.status, supplier_types = EXCLUDED.supplier_types,
+           categories = EXCLUDED.categories,
            brands = EXCLUDED.brands, regions = EXCLUDED.regions,
            payment_terms = EXCLUDED.payment_terms, delivery_terms = EXCLUDED.delivery_terms,
            min_batch = EXCLUDED.min_batch, lead_time = EXCLUDED.lead_time,
@@ -393,11 +414,11 @@ export class PostgresSupplierRepository implements SupplierRepository {
            website, status, categories, brands, regions, payment_terms, delivery_terms,
            min_batch, lead_time, discounts, created_by, updated_by, source,
            created_at, updated_at, production_city, address, strengths, weaknesses,
-           defect_rate_percent)
+           defect_rate_percent, supplier_types)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
            ${ARRAY_OF(16)}, ${ARRAY_OF(17)}, ${ARRAY_OF(18)}, $19, $20, $21, $22, $23, $24,
            $25, $26, COALESCE($27::timestamptz, now()), COALESCE($28::timestamptz, now()),
-           $29, $30, $31, $32, $33)
+           $29, $30, $31, $32, $33, ${ARRAY_OF(34)})
          ON CONFLICT (id) DO ${options.createOnly === true ? 'NOTHING' : CARD_UPDATE_CLAUSE}
          RETURNING id`,
         [
@@ -434,6 +455,7 @@ export class PostgresSupplierRepository implements SupplierRepository {
           card.strengths ?? null,
           card.weaknesses ?? null,
           card.defectRatePercent ?? null,
+          jsonParam(card.statuses ?? []),
         ],
       );
       // Создание: строка уже появилась (прежний upsert вне блокировки) - не затираем её.
@@ -452,10 +474,13 @@ export class PostgresSupplierRepository implements SupplierRepository {
       if (card.contacts.length > 0) {
         await tx.query(
           `INSERT INTO supplier_contacts (supplier_id, sort_order, full_name, job_title, email,
-             phone, messenger, is_primary)
+             phone, messenger, is_primary, roles, source)
            SELECT $1, (e.ord - 1)::integer, e.value->>'fullName', e.value->>'position',
                   e.value->>'email', e.value->>'phone', e.value->>'messenger',
-                  (e.value->>'isPrimary')::boolean
+                  (e.value->>'isPrimary')::boolean,
+                  ARRAY(SELECT jsonb_array_elements_text(
+                    COALESCE(e.value->'roles', '[]'::jsonb))),
+                  e.value->>'source'
            FROM jsonb_array_elements($2::text::jsonb) WITH ORDINALITY AS e(value, ord)
            ORDER BY e.ord`,
           [card.id, JSON.stringify(card.contacts)],
@@ -647,7 +672,8 @@ async function loadCards(db: PgClient, ids: readonly string[]): Promise<Supplier
   const contactRows = parseRows(
     contactRow,
     await db.query(
-      `SELECT supplier_id, full_name, job_title, email, phone, messenger, is_primary
+      `SELECT supplier_id, full_name, job_title, email, phone, messenger, is_primary,
+              to_jsonb(roles)::text AS roles, source
        FROM supplier_contacts WHERE supplier_id = ANY(${ARRAY_OF(1)})
        ORDER BY supplier_id, sort_order, id`,
       [idList],
@@ -668,12 +694,15 @@ async function loadCards(db: PgClient, ids: readonly string[]): Promise<Supplier
   const contacts = new Map<string, SupplierContact[]>();
   for (const row of contactRows) {
     const list = contacts.get(row.supplier_id) ?? [];
+    const roles = jsonRoles.parse(row.roles);
     list.push({
       ...(row.full_name === null ? {} : { fullName: row.full_name }),
       ...(row.job_title === null ? {} : { position: row.job_title }),
       ...(row.email === null ? {} : { email: row.email }),
       ...(row.phone === null ? {} : { phone: row.phone }),
       ...(row.messenger === null ? {} : { messenger: row.messenger }),
+      ...(roles.length === 0 ? {} : { roles }),
+      ...(row.source === null ? {} : { source: row.source }),
       isPrimary: row.is_primary,
     });
     contacts.set(row.supplier_id, list);
@@ -706,6 +735,7 @@ function toCard(
   full: SupplierFullParts,
 ): SupplierCard {
   const optional = (value: string | null): string | undefined => value ?? undefined;
+  const statuses = storedStatuses(row.supplier_types, row.status);
   const supplier: Supplier = {
     id: row.id,
     name: row.name,
@@ -726,6 +756,7 @@ function toCard(
   return cardFromParts(supplier, {
     ...(row.website === null ? {} : { website: row.website }),
     status: row.status,
+    ...(statuses === undefined ? {} : { statuses }),
     contacts,
     supplies: {
       categories: jsonList.parse(row.categories),

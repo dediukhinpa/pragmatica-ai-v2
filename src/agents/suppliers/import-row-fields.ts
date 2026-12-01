@@ -41,6 +41,7 @@ export interface ExtraRowFields {
 /** Ключи колонок -> поля карточки с тем же названием (текстовые, без разбора). */
 const PLAIN_TEXT_KEYS = [
   'logoRef',
+  'analytics',
   'kpp',
   'ogrn',
   'legalAddress',
@@ -78,6 +79,9 @@ const FORMAT_HINTS: Partial<Record<SupplierColumnKey, string>> = {
     'ожидается «год: сумма» через «;», например 2025: 150 млн; 2024: 120 млн; ' +
     '2023: 100 млн (или одна сумма в рублях).',
   okved: 'ожидается код ОКВЭД 2, например 32.99 или 47.19.1.',
+  supplierKinds:
+    'ожидается: готовая складская продукция, контрактная продукция, услуги по нанесению ' +
+    '(несколько - через «;»).',
   packaging: 'ожидается одно значение: нет, транспортная или подарочная.',
 };
 
@@ -248,7 +252,6 @@ export function parseExtraRowFields(get: CellGetter): ExtraRowFields {
     else bad('okved');
   }
   const enums = [
-    ['supplierKind', SUPPLIER_KINDS, SUPPLIER_KIND_LABELS],
     ['documentFlow', DOCUMENT_FLOWS, DOCUMENT_FLOW_LABELS],
     ['packaging', PACKAGING_KINDS, PACKAGING_KIND_LABELS],
     ['packagingPricing', PACKAGING_PRICINGS, PACKAGING_PRICING_LABELS],
@@ -273,6 +276,14 @@ export function parseExtraRowFields(get: CellGetter): ExtraRowFields {
     );
     if (codes.includes('unknown')) bad('trainingFormats');
     else fields['trainingFormats'] = codes;
+  }
+  const kinds = get('supplierKinds');
+  if (kinds !== undefined) {
+    const codes = splitItems(kinds, LIST_SPLIT).map((item) =>
+      enumOf(item, SUPPLIER_KINDS, SUPPLIER_KIND_LABELS),
+    );
+    if (codes.includes('unknown')) bad('supplierKinds');
+    else fields['supplierKinds'] = codes;
   }
   for (const key of ['technologies', 'personalizationTypes'] as const) {
     const value = get(key);

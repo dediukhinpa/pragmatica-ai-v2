@@ -11,6 +11,15 @@ import {
   roundRubles,
   type VatMode,
 } from './supplier-card-values';
+import {
+  normalizeLocations,
+  normalizeOfferings,
+  supplierLocationSchema,
+  supplierOfferingSchema,
+  validateExtraParts,
+  type SupplierLocation,
+  type SupplierOffering,
+} from './supplier-card-extra';
 import type { ValidationIssue } from '@business-ai/core';
 
 /**
@@ -20,17 +29,17 @@ import type { ValidationIssue } from '@business-ai/core';
  * файл в базе знаний, а не самим файлом. Тексты замечаний значений полей не содержат.
  */
 
-/** Вид поставщика (разд. 10.1): что делает с продукцией. */
-export const SUPPLIER_KINDS = [
-  'production_only',
-  'production_and_branding',
-  'branding_only',
-] as const;
+/**
+ * Виды поставщика (доработки 01.12.2026), их может быть несколько. Заменили прежнее
+ * единственное значение «изготавливает / наносит»: старый столбец `supplier_kind` остался в
+ * базе только ради отката образа.
+ */
+export const SUPPLIER_KINDS = ['stock', 'contract', 'branding'] as const;
 export type SupplierKind = (typeof SUPPLIER_KINDS)[number];
 export const SUPPLIER_KIND_LABELS: Readonly<Record<SupplierKind, string>> = {
-  production_only: 'только изготавливает',
-  production_and_branding: 'изготавливает и наносит',
-  branding_only: 'только наносит',
+  stock: 'готовая складская продукция',
+  contract: 'контрактная продукция',
+  branding: 'услуги по нанесению',
 };
 
 /** Документооборот (разд. 10.5): через ЭДО или нет. */
@@ -79,6 +88,8 @@ export const MAX_REF_LENGTH = 500;
 export const MAX_FULL_TERM_LENGTH = 300;
 export const MAX_FULL_TEXT_LENGTH = 1000;
 export const MAX_FULL_LONG_TEXT_LENGTH = 2000;
+/** Краткая сводка о поставщике (CHECK миграции 027). */
+export const MAX_ANALYTICS_LENGTH = 4000;
 /** Длина каноничного ОКВЭД `NN.NN.NN`; на входе допустима запись длиннее (с названием). */
 export const MAX_OKVED_LENGTH = 8;
 const MAX_OKVED_INPUT_LENGTH = 200;
@@ -130,7 +141,10 @@ export interface SupplierMaterial {
 export interface SupplierFullParts {
   /** Ссылка на файл логотипа в базе знаний (10.1). */
   logoRef?: string | undefined;
-  supplierKind?: SupplierKind | undefined;
+  /** Виды поставщика: складская продукция, контрактная, нанесение. */
+  supplierKinds?: SupplierKind[] | undefined;
+  /** Краткая сводка для выбора поставщика с источниками и датами. */
+  analytics?: string | undefined;
   foundedYear?: number | undefined;
   /** Размер скидки от цены поставщика для рекламного агентства, % (0-100) (10.3). */
   agencyDiscountPercent?: number | undefined;
@@ -158,6 +172,10 @@ export interface SupplierFullParts {
   technicalRequirements?: string | undefined;
   pragmatikaPortfolio?: string | undefined;
   transportInfo?: string | undefined;
+  /** Все офисы, склады и производства с данными для транспортных компаний (10.7). */
+  locations?: SupplierLocation[] | undefined;
+  /** Контрактная продукция и услуги по нанесению: описание, условия, цены, кейсы. */
+  offerings?: SupplierOffering[] | undefined;
   marketingSupport?: string | undefined;
   trainingFormats?: TrainingFormat[] | undefined;
   exclusivity?: string | undefined;
@@ -182,7 +200,8 @@ export interface SupplierFullParts {
 /** Ключи всех полей полной карточки (порядок - как в ТЗ). */
 export const SUPPLIER_FULL_KEYS = [
   'logoRef',
-  'supplierKind',
+  'supplierKinds',
+  'analytics',
   'foundedYear',
   'agencyDiscountPercent',
   'minOrderAmount',
@@ -204,6 +223,8 @@ export const SUPPLIER_FULL_KEYS = [
   'technicalRequirements',
   'pragmatikaPortfolio',
   'transportInfo',
+  'locations',
+  'offerings',
   'marketingSupport',
   'trainingFormats',
   'exclusivity',
@@ -224,6 +245,7 @@ export type SupplierFullKey = (typeof SUPPLIER_FULL_KEYS)[number];
 /** Текстовые поля: предельная длина и название для сообщений людям. */
 export const SUPPLIER_FULL_TEXT_FIELDS = {
   logoRef: { limit: MAX_REF_LENGTH, label: 'Логотип (ссылка на файл)' },
+  analytics: { limit: MAX_ANALYTICS_LENGTH, label: 'Краткая сводка о поставщике' },
   minOrderAmount: { limit: MAX_FULL_TERM_LENGTH, label: 'Минимальная сумма заказа' },
   samplesTerms: { limit: MAX_FULL_TERM_LENGTH, label: 'Условия бесплатных образцов' },
   paymentNotes: { limit: MAX_FULL_TEXT_LENGTH, label: 'Комментарии по видам оплат' },
@@ -257,7 +279,10 @@ const listItems = z.array(shortText(MAX_FULL_LIST_ITEM_LENGTH)).max(MAX_FULL_LIS
  */
 export const supplierFullFieldsShape = {
   logoRef: shortText(MAX_REF_LENGTH).optional(),
-  supplierKind: z.enum(SUPPLIER_KINDS).optional(),
+  supplierKinds: z.array(z.enum(SUPPLIER_KINDS)).optional(),
+  // Длину, как и число адресов и предложений, режет `card-sanitize.ts` с предупреждением: отказ
+  // схемы сотруднику не нужен (этап 177).
+  analytics: z.string().trim().min(1).optional(),
   foundedYear: z.number().int().min(MIN_FOUNDED_YEAR).max(MAX_FOUNDED_YEAR).optional(),
   agencyDiscountPercent: z.number().min(MIN_PERCENT).max(MAX_PERCENT).optional(),
   minOrderAmount: shortText(MAX_FULL_TERM_LENGTH).optional(),
@@ -296,6 +321,8 @@ export const supplierFullFieldsShape = {
   technicalRequirements: shortText(MAX_FULL_LONG_TEXT_LENGTH).optional(),
   pragmatikaPortfolio: shortText(MAX_FULL_LONG_TEXT_LENGTH).optional(),
   transportInfo: shortText(MAX_FULL_TEXT_LENGTH).optional(),
+  locations: z.array(supplierLocationSchema).optional(),
+  offerings: z.array(supplierOfferingSchema).optional(),
   marketingSupport: shortText(MAX_FULL_TEXT_LENGTH).optional(),
   trainingFormats: z.array(z.enum(TRAINING_FORMATS)).max(TRAINING_FORMATS.length).optional(),
   exclusivity: shortText(MAX_FULL_TEXT_LENGTH).optional(),
@@ -405,8 +432,13 @@ export function normalizeFullParts(card: SupplierFullParts): SupplierFullParts {
   set('vatRatePercent', vatRate);
   // Ставка без режима означает плательщика НДС.
   set('vatMode', card.vatMode ?? (vatRate === undefined ? undefined : 'with_vat'));
+  set(
+    'supplierKinds',
+    SUPPLIER_KINDS.filter((kind) => card.supplierKinds?.includes(kind) === true),
+  );
+  set('locations', normalizeLocations(card.locations));
+  set('offerings', normalizeOfferings(card.offerings));
   for (const key of [
-    'supplierKind',
     'foundedYear',
     'samplesAvailable',
     'samplesQuantity',
@@ -531,7 +563,10 @@ export function validateFullParts(card: SupplierFullParts): ValidationIssue[] {
       message: 'Логотип: нужна ссылка на файл в базе знаний, а не само содержимое.',
     });
   }
-  checkEnum(issues, card.supplierKind, SUPPLIER_KINDS, 'supplier_kind_invalid', 'Вид поставщика');
+  for (const kind of card.supplierKinds ?? []) {
+    checkEnum(issues, kind, SUPPLIER_KINDS, 'supplier_kind_invalid', 'Вид поставщика');
+  }
+  issues.push(...validateExtraParts(card));
   checkEnum(issues, card.documentFlow, DOCUMENT_FLOWS, 'document_flow_invalid', 'Документооборот');
   checkEnum(issues, card.packaging, PACKAGING_KINDS, 'packaging_invalid', 'Упаковка');
   checkEnum(

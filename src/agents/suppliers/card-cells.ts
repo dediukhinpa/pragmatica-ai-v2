@@ -6,7 +6,11 @@ import {
   TRAINING_FORMAT_LABELS,
   type MaterialKind,
 } from '../../kit/domain/supplier-card-full';
-import { SUPPLIER_STATUS_LABELS, type SupplierCard } from '../../kit/domain/supplier-card';
+import {
+  SUPPLIER_STATUS_LABELS,
+  cardStatuses,
+  type SupplierCard,
+} from '../../kit/domain/supplier-card';
 import { VAT_MODE_LABELS } from '../../kit/domain/supplier-card-values';
 import type { TableCell } from '@business-ai/core';
 import type { SupplierColumnKey } from './supplier-template';
@@ -85,8 +89,10 @@ function legalEntitiesCell(card: SupplierCard): TableCell {
 const READERS: Readonly<Record<SupplierColumnKey, CellReader>> = {
   name: (card) => card.name,
   logoRef: (card) => text(card.logoRef),
-  supplierKind: (card) => label(SUPPLIER_KIND_LABELS, card.supplierKind),
-  status: (card) => SUPPLIER_STATUS_LABELS[card.status],
+  supplierKinds: (card) =>
+    list((card.supplierKinds ?? []).map((kind) => SUPPLIER_KIND_LABELS[kind])),
+  status: (card) => list(cardStatuses(card).map((status) => SUPPLIER_STATUS_LABELS[status])),
+  analytics: (card) => text(card.analytics),
   inn: (card) => text(card.inn),
   kpp: (card) => text(card.kpp),
   ogrn: (card) => text(card.ogrn),

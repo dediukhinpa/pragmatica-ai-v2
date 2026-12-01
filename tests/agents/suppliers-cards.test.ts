@@ -94,6 +94,8 @@ describe('запись только после кнопки', () => {
       // Вторая запись без показа (этап 218): только пустые поля существующей карточки.
       'enrichSupplierCard',
       'prepareSupplierCardEdit',
+      // Третья: только тип и вид, право то же, что у правки карточки.
+      'classifySupplier',
       'addSupplierNote',
       'confirmSupplierRequest',
       'rememberForMe',
@@ -108,7 +110,7 @@ describe('запись только после кнопки', () => {
   test('«Сохранить» записывает карточку: автор и источник из нажатия и запроса', async () => {
     const token = await showAlpha({ source: 'email' });
     const outcome = await world.service.press(pressOf(token, USER_A, THREAD_A, 'save'));
-    expect(outcome).toEqual({ kind: 'saved', mode: 'created' });
+    expect(outcome).toMatchObject({ kind: 'saved', mode: 'created' });
     const [card] = await world.suppliers.searchCards({ inn: INN_ALPHA, limit: 10 });
     expect(card?.name).toBe('Альфа Металл');
     expect(card?.createdBy).toBe(USER_A);
@@ -303,7 +305,7 @@ describe('дубли и выбор «обновить / создать нову�
     const outcome = await world.service.press(
       pressOf(parseSupplierCardButton(update)?.token ?? '', USER_A, THREAD_A, 'update'),
     );
-    expect(outcome).toEqual({ kind: 'saved', mode: 'updated' });
+    expect(outcome).toMatchObject({ kind: 'saved', mode: 'updated' });
     const cards = await world.suppliers.searchCards({ limit: 10 });
     expect(cards).toHaveLength(1);
     expect(cards[0]?.supplies.brands).toEqual(['Bosch']);
@@ -317,7 +319,7 @@ describe('дубли и выбор «обновить / создать нову�
     await prepareSupplierCard.execute({ name: 'Альфа Металл' }, world.host, ctxA());
     const { token } = await lastShown(world.chat, THREAD_A);
     const outcome = await world.service.press(pressOf(token, USER_A, THREAD_A, 'create'));
-    expect(outcome).toEqual({ kind: 'saved', mode: 'created' });
+    expect(outcome).toMatchObject({ kind: 'saved', mode: 'created' });
     const cards = await world.suppliers.searchCards({ limit: 10 });
     expect(cards).toHaveLength(2);
     expect(new Set(cards.map((card) => card.id)).size).toBe(2);
@@ -385,7 +387,7 @@ describe('правка и заметка к общей карточке', () => 
     expect(text).toContain('после правки');
     expect(text).toContain('Сайт: alfa.example.ru');
     const outcome = await world.service.press(pressOf(token, USER_A, THREAD_A, 'save'));
-    expect(outcome).toEqual({ kind: 'saved', mode: 'updated' });
+    expect(outcome).toMatchObject({ kind: 'saved', mode: 'updated' });
     const card = await world.suppliers.getCard(id);
     expect(card?.website).toBe('alfa.example.ru');
     expect(card?.status).toBe('active');

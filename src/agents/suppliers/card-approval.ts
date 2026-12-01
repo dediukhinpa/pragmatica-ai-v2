@@ -16,6 +16,7 @@ import {
   newCardId,
   type CardBuildContext,
 } from './card-fields';
+import { cardFollowUps } from './card-follow-ups';
 import {
   BATCH_REQUEST_SPEC,
   CARD_REQUEST_SPEC,
@@ -78,7 +79,14 @@ export interface SupplierCardRef {
 
 /** Итог нажатия: тексты ответа сотруднику строит `supplierCardOutcomeText`. */
 export type SupplierCardOutcome =
-  | { kind: 'saved'; mode: 'created' | 'updated'; warnings?: string[] }
+  | {
+      kind: 'saved';
+      mode: 'created' | 'updated';
+      supplierId: string;
+      /** Что осталось уточнить по записанной карточке: тип, вид, обязательные контакты. */
+      followUps: string[];
+      warnings?: string[];
+    }
   | { kind: 'note_added' }
   | { kind: 'pair_note_saved' }
   | { kind: 'pair_note_full' }
@@ -408,7 +416,7 @@ class SupplierCardServiceImpl implements SupplierCardService {
       }
       // Создание не заменяет чужую карточку, правка пишется только поверх прочитанной версии.
       const expected = built.existing?.updatedAt;
-      await this.deps.suppliers.saveCard(
+      const saved = await this.deps.suppliers.saveCard(
         card,
         built.isNew
           ? { createOnly: true }
@@ -421,6 +429,8 @@ class SupplierCardServiceImpl implements SupplierCardService {
       return {
         kind: 'saved',
         mode: built.isNew ? 'created' : 'updated',
+        supplierId: saved.id,
+        followUps: cardFollowUps(saved),
         ...(sanitized.warnings.length === 0 ? {} : { warnings: sanitized.warnings }),
       };
     } catch (error) {

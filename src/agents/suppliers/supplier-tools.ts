@@ -2,14 +2,15 @@ import { z } from 'zod';
 import { confirmCardVerdict } from './confirm-card-right';
 import { DomainError } from '@business-ai/core';
 import {
+  CONTACT_ROLE_LABELS,
   DUPLICATE_REASON_LABELS,
   MAX_EMAIL_LENGTH,
   MAX_NOTE_LENGTH,
   MAX_SUPPLY_ITEM_LENGTH,
-  SUPPLIER_STATUS_LABELS,
   normalizeInn,
   normalizeSupplierCard,
   primaryContact,
+  statusesLabel,
   validateSupplierCard,
   type DuplicateMatch,
   type SupplierCard,
@@ -131,6 +132,8 @@ const maskedContactSchema = z.object({
   position: z.string().optional(),
   email: z.string().optional(),
   phone: z.string().optional(),
+  /** Роли словами: генеральный директор, владелец, ответственный за работу с Прагматикой. */
+  roles: z.array(z.string()).optional(),
   isPrimary: z.boolean(),
 });
 export const cardViewSchema = z.object({
@@ -161,6 +164,9 @@ function maskedContact(contact: SupplierContact): z.infer<typeof maskedContactSc
     ...(contact.position === undefined ? {} : { position: maskDigitSeries(contact.position) }),
     ...(contact.email === undefined ? {} : { email: maskEmail(contact.email) }),
     ...(contact.phone === undefined ? {} : { phone: maskPhone(contact.phone) }),
+    ...(contact.roles === undefined || contact.roles.length === 0
+      ? {}
+      : { roles: contact.roles.map((role) => CONTACT_ROLE_LABELS[role]) }),
     isPrimary: contact.isPrimary,
   };
 }
@@ -179,7 +185,7 @@ export function cardViewForModel(card: SupplierCard): CardView {
   return {
     id: card.id,
     name: maskDigitSeries(card.name),
-    status: SUPPLIER_STATUS_LABELS[card.status],
+    status: statusesLabel(card),
     hasInn: card.inn !== undefined,
     ...(card.inn === undefined ? {} : { innLast4: innLast4(card.inn) }),
     ...(card.website === undefined ? {} : { website: maskDigitSeries(card.website) }),
@@ -387,6 +393,8 @@ export async function showRequest(
 /** Поля инструмента подготовки новой карточки: без полей «убрать» (они для правки). */
 export const prepareFieldsSchema = supplierCardFieldsSchema.omit({
   removeContacts: true,
+  removeLocations: true,
+  removeOfferings: true,
   clear: true,
   removeCategories: true,
   removeBrands: true,

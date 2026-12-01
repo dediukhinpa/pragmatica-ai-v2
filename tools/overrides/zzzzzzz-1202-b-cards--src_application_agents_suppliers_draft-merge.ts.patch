@@ -1,0 +1,45 @@
+--- src/application/agents/suppliers/draft-merge.ts
++++ src/application/agents/suppliers/draft-merge.ts
+@@ -1,5 +1,6 @@
+ import { SUPPLIER_FULL_KEYS } from '../../../domain/supplier-card-full';
+-import { normalizeEmail, type SupplierCard, type SupplierContact } from '../../../domain/supplier-card';
++import { SINGLE_CONTACT_ROLES, normalizeEmail, type SupplierCard, type SupplierContact } from '../../../domain/supplier-card';
++import { mergeLocations, mergeOfferings } from '../../../domain/supplier-card-extra';
+ import { normalizeProductName, normalizeSku } from '../../../domain/price-diff';
+ import { type PriceItem } from '../../../domain/models';
+ 
+@@ -98,14 +99,33 @@
+     const value = from[key];
+     if (fillable[key] === undefined && value !== undefined) fillable[key] = cloneValue(value);
+   }
++  // Адреса и предложения - списки записей: недостающие добавляются, у совпавших заполняются
++  // только пустые поля (значения карточки не затираются).
++  if (target.locations !== undefined && draft.locations !== undefined) {
++    merged.locations = mergeLocations(target.locations, draft.locations, false);
++  }
++  if (target.offerings !== undefined && draft.offerings !== undefined) {
++    merged.offerings = mergeOfferings(target.offerings, draft.offerings, false);
++  }
+   for (const key of TERM_KEYS) {
+     const value = draft.terms[key];
+     if (merged.terms[key] === undefined && value !== undefined) merged.terms[key] = value;
+   }
+   for (const contact of draft.contacts) {
+     if (merged.contacts.some((item) => sameContact(item, contact))) continue;
++    // Роль директора или ответственного, уже занятая в карточке, у донора снимается: менять
++    // человека в этой роли может только сотрудник.
++    const roles = contact.roles?.filter(
++      (role) =>
++        !SINGLE_CONTACT_ROLES.includes(role) ||
++        !merged.contacts.some((item) => item.roles?.includes(role) === true),
++    );
+     // Основной контакт настоящей карточки остаётся; без контактов основным станет первый.
+-    merged.contacts.push({ ...contact, isPrimary: merged.contacts.length === 0 });
++    merged.contacts.push({
++      ...contact,
++      ...(roles === undefined ? {} : { roles }),
++      isPrimary: merged.contacts.length === 0,
++    });
+   }
+   const knownNotes = new Set(
+     target.notes.map((note) => `${note.authorId}|${note.createdAt}|${note.text}`),

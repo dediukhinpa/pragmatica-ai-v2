@@ -1,0 +1,25 @@
+--- src/domain/supplier-rating-facts.ts
++++ src/domain/supplier-rating-facts.ts
+@@ -31,8 +31,11 @@
+   version: number;
+   /** Тип поставщика (разд. 10.1): действующий / потенциальный / не действующий. */
+   status: SupplierStatus;
+-  /** Вид поставщика (разд. 10.1). */
+-  supplierKind?: SupplierKind | undefined;
++  /**
++   * Виды поставщика. Версия фактов из-за них не меняется: у карточек без видов запись прежняя,
++   * поэтому их оценки остаются в кэше, а у остальных хэш изменится сам.
++   */
++  supplierKinds?: SupplierKind[] | undefined;
+   foundedYear?: number | undefined;
+   /** Процент брака по заказам, 0-100 (разд. 10.9). 0 - «брака нет». */
+   defectRatePercent?: number | undefined;
+@@ -85,7 +88,7 @@
+   return {
+     version: SUPPLIER_RATING_FACTS_VERSION,
+     status: card.status,
+-    supplierKind: card.supplierKind,
++    supplierKinds: card.supplierKinds,
+     foundedYear: finiteNumber(card.foundedYear),
+     defectRatePercent: finiteNumber(card.defectRatePercent),
+     strengths: factText(card.strengths),

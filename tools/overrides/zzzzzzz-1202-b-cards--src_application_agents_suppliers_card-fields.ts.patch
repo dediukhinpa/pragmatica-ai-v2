@@ -1,0 +1,214 @@
+--- src/application/agents/suppliers/card-fields.ts
++++ src/application/agents/suppliers/card-fields.ts
+@@ -1,6 +1,7 @@
+ import { z } from 'zod';
+-import { DEFAULT_SUPPLIER_STATUS, SUPPLIER_STATUSES, normalizeEmail, normalizeSupplierCard, supplierCardIdFromHash, supplierCardIdSeed, type SupplierAssessmentParts, type SupplierCard, type SupplierCardSource, type SupplierContact, type SupplierTerms } from '../../../domain/supplier-card';
++import { CONTACT_ROLES, DEFAULT_SUPPLIER_STATUS, SINGLE_CONTACT_ROLES, SUPPLIER_STATUSES, normalizeEmail, normalizeSupplierCard, primaryStatus, supplierCardIdFromHash, supplierCardIdSeed, type SupplierAssessmentParts, type SupplierCard, type SupplierCardSource, type SupplierContact, type SupplierStatus, type SupplierTerms } from '../../../domain/supplier-card';
+ import { SUPPLIER_FULL_KEYS, pickFullParts, supplierFullFieldsShape } from '../../../domain/supplier-card-full';
++import { LOCATION_KINDS, OFFERING_KINDS, mergeLocations, mergeOfferings, type SupplierLocation, type SupplierOffering } from '../../../domain/supplier-card-extra';
+ import { stableHash } from '@business-ai/core';
+ import { maskEmail } from './card-view';
+ 
+@@ -40,6 +41,17 @@
+   email: shortText().optional(),
+   phone: shortText().optional(),
+   messenger: shortText().optional(),
++  /** Роли из обязательных; переданный список заменяет прежний у этого контакта. */
++  roles: z
++    .array(z.enum(CONTACT_ROLES))
++    .optional()
++    .describe(
++      'director - генеральный директор, owner - владелец, pragmatika_manager - сотрудник ' +
++        'поставщика, ответственный за работу с Прагматикой',
++    ),
++  source: shortText()
++    .optional()
++    .describe('Откуда контакт, если его назвал не сотрудник: страница или реестр и дата'),
+   isPrimary: z.boolean().optional(),
+ });
+ export type ContactFields = z.infer<typeof contactFieldsSchema>;
+@@ -58,6 +70,23 @@
+   });
+ type RemoveContactFields = z.infer<typeof removeContactSchema>;
+ 
++/** Какой адрес убрать: совпасть должны все названные признаки. */
++const removeLocationSchema = z
++  .object({
++    kind: z.enum(LOCATION_KINDS).optional(),
++    city: shortText().optional(),
++    address: shortText().optional(),
++  })
++  .refine((value) => value.city !== undefined || value.address !== undefined, {
++    message: 'Укажите город или адрес, который нужно убрать.',
++  });
++
++/** Какое предложение убрать: по названию, при необходимости ещё и по виду. */
++const removeOfferingSchema = z.object({
++  kind: z.enum(OFFERING_KINDS).optional(),
++  name: shortText(),
++});
++
+ /** Поля карточки, которые правка может очистить (значение неверно, а нового нет). */
+ const CLEARABLE_CARD_FIELDS = [
+   'inn',
+@@ -94,7 +123,15 @@
+   settlementAccount: shortText().optional(),
+   correspondentAccount: shortText().optional(),
+   directorName: shortText().optional(),
++  /** Единственный тип. Нужно несколько - `statuses` (при обоих полях действует `statuses`). */
+   status: z.enum(SUPPLIER_STATUSES).optional(),
++  statuses: z
++    .array(z.enum(SUPPLIER_STATUSES))
++    .optional()
++    .describe(
++      'Все типы поставщика целиком (список заменяет прежний): active - действующий, ' +
++        'new - потенциальный, inactive - не действующий. Только со слов сотрудника или из файла',
++    ),
+   /** Контакты: новые добавляются, совпавшие по адресу (или ФИО) дополняются. */
+   contacts: z.array(contactFieldsSchema).optional(),
+   categories: supplyList.optional(),
+@@ -112,9 +149,10 @@
+   /** Процент брака по заказам, 0-100 (разд. 10.9). */
+   defectRatePercent: z.number().optional(),
+   /**
+-   * Поля полной карточки (разд. 10.1-10.9 ТЗ): вид поставщика, скидки, образцы, НДС,
++   * Поля полной карточки (разд. 10.1-10.9 ТЗ): виды поставщика, скидки, образцы, НДС,
+    * документооборот, юрлица, упаковка, технологии, ссылки на материалы, сервис, оценка.
+-   * Значение (и список целиком) заменяет прежнее.
++   * Значение (и список целиком) заменяет прежнее, кроме `locations` и `offerings`: они
++   * дополняются, иначе правка одного адреса стирала бы остальные.
+    */
+   ...supplierFullFieldsShape,
+   /** Заметка к карточке: добавляется, автор - сотрудник, нажавший кнопку. */
+@@ -125,6 +163,9 @@
+    * данными.
+    */
+   removeContacts: z.array(removeContactSchema).optional(),
++  /** Убрать адреса и предложения (только при правке), выполняется до добавления новых. */
++  removeLocations: z.array(removeLocationSchema).optional(),
++  removeOfferings: z.array(removeOfferingSchema).optional(),
+   /** Очистить поле карточки (только при правке): нужно, когда прежнее значение неверно. */
+   clear: z.array(z.enum(CLEARABLE_CARD_FIELDS)).max(CLEARABLE_CARD_FIELDS.length).optional(),
+   /** Убрать из списков «что поставляет» (только при правке существующей карточки). */
+@@ -151,6 +192,8 @@
+     ...(fields.email === undefined ? {} : { email: normalizeEmail(fields.email) }),
+     ...(fields.phone === undefined ? {} : { phone: fields.phone }),
+     ...(fields.messenger === undefined ? {} : { messenger: fields.messenger }),
++    ...(fields.roles === undefined ? {} : { roles: [...fields.roles] }),
++    ...(fields.source === undefined ? {} : { source: fields.source }),
+     isPrimary: fields.isPrimary === true,
+   };
+ }
+@@ -177,6 +220,15 @@
+   };
+ }
+ 
++/**
++ * Типы, которые назвал источник: набор, а без него единственный `status`. Не назван ни один -
++ * undefined: карточка остаётся без набора, и агент уточнит тип у сотрудника.
++ */
++function statusesOf(fields: SupplierCardFields): SupplierStatus[] | undefined {
++  if (fields.statuses !== undefined && fields.statuses.length > 0) return [...fields.statuses];
++  return fields.status === undefined ? undefined : [fields.status];
++}
++
+ /** Заданные реквизиты юрлица, кроме ИНН. */
+ function requisitesOf(fields: SupplierCardFields): Partial<Record<RequisiteKey, string>> {
+   const result: Partial<Record<RequisiteKey, string>> = {};
+@@ -199,13 +251,15 @@
+   context: CardBuildContext,
+   id: string,
+ ): SupplierCard {
++  const statuses = statusesOf(fields);
+   return {
+     id,
+     name: fields.name ?? '',
+     ...(fields.inn === undefined ? {} : { inn: fields.inn }),
+     ...(fields.website === undefined ? {} : { website: fields.website }),
+     ...requisitesOf(fields),
+-    status: fields.status ?? DEFAULT_SUPPLIER_STATUS,
++    status: primaryStatus(statuses ?? []) ?? DEFAULT_SUPPLIER_STATUS,
++    ...(statuses === undefined ? {} : { statuses }),
+     contacts: (fields.contacts ?? []).map(toContact),
+     supplies: {
+       categories: [...(fields.categories ?? [])],
+@@ -266,17 +320,59 @@
+     } else {
+       result[index] = { ...found, ...contact, isPrimary: found.isPrimary || contact.isPrimary };
+     }
++    const keep = index < 0 ? result.length - 1 : index;
+     // Контакт, объявленный основным, снимает отметку с остальных.
+     if (contact.isPrimary) {
+-      const keep = index < 0 ? result.length - 1 : index;
+       result.forEach((item, position) => {
+         item.isPrimary = position === keep;
+       });
+     }
++    // Новый директор (или ответственный) сменяет прежнего: роль переходит, сам контакт остаётся.
++    const taken = SINGLE_CONTACT_ROLES.filter((role) => contact.roles?.includes(role) === true);
++    result.forEach((item, position) => {
++      if (position === keep || item.roles === undefined) return;
++      item.roles = item.roles.filter((role) => !taken.includes(role));
++    });
+   }
+   return result;
+ }
+ 
++const foldPlace = (value: string | undefined): string =>
++  (value ?? '').trim().toLowerCase().replaceAll('ё', 'е');
++
++/** Адреса после правки: сначала убираются названные, затем добавляются и уточняются новые. */
++function editLocations(
++  current: readonly SupplierLocation[],
++  fields: SupplierCardFields,
++): SupplierLocation[] {
++  const kept = current.filter(
++    (item) =>
++      !(fields.removeLocations ?? []).some(
++        (target) =>
++          (target.kind === undefined || target.kind === item.kind) &&
++          (target.city === undefined || foldPlace(target.city) === foldPlace(item.city)) &&
++          (target.address === undefined || foldPlace(target.address) === foldPlace(item.address)),
++      ),
++  );
++  return mergeLocations(kept, fields.locations ?? [], true);
++}
++
++/** Предложения после правки: правила те же, что у адресов. */
++function editOfferings(
++  current: readonly SupplierOffering[],
++  fields: SupplierCardFields,
++): SupplierOffering[] {
++  const kept = current.filter(
++    (item) =>
++      !(fields.removeOfferings ?? []).some(
++        (target) =>
++          (target.kind === undefined || target.kind === item.kind) &&
++          foldPlace(target.name) === foldPlace(item.name),
++      ),
++  );
++  return mergeOfferings(kept, fields.offerings ?? [], true);
++}
++
+ function unionList(
+   current: readonly string[],
+   add: readonly string[] | undefined,
+@@ -345,7 +441,17 @@
+   if (fields.name !== undefined) card.name = fields.name;
+   if (fields.inn !== undefined) card.inn = fields.inn;
+   if (fields.website !== undefined) card.website = fields.website;
+-  if (fields.status !== undefined) card.status = fields.status;
++  const statuses = statusesOf(fields);
++  if (statuses !== undefined) {
++    card.statuses = statuses;
++    card.status = primaryStatus(statuses) ?? card.status;
++  }
++  if (fields.locations !== undefined || fields.removeLocations !== undefined) {
++    card.locations = editLocations(existing.locations ?? [], fields);
++  }
++  if (fields.offerings !== undefined || fields.removeOfferings !== undefined) {
++    card.offerings = editOfferings(existing.offerings ?? [], fields);
++  }
+   // «Без НДС» отменяет прежнюю ставку (ставка бывает только у плательщика).
+   if (fields.vatMode === 'no_vat' && fields.vatRatePercent === undefined) {
+     delete card.vatRatePercent;

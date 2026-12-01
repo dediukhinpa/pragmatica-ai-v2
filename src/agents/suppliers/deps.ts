@@ -89,3 +89,4 @@ export const SUPPLIER_AUDIT_CANCEL = 'suppliers.card_cancel';
 export const SUPPLIER_AUDIT_EDIT = 'suppliers.card_edit';
 export const SUPPLIER_AUDIT_EXPORT = 'suppliers.export';
 export const SUPPLIER_AUDIT_ENRICH = 'suppliers.card_enrich';
+export const SUPPLIER_AUDIT_CLASSIFY = 'suppliers.card_classify';

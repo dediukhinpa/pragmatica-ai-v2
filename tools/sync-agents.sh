@@ -2,8 +2,8 @@
 # Синхронизация агентов Прагматики из старого репозитория в v2.
 # Использование: tools/sync-agents.sh <коммит старого репо>
 # Читает ТОЛЬКО git-объекты старого репо (SRC_REPO), рабочее дерево не трогает. Генерирует
-# src/agents, src/kit, tests/agents, tests/kit и файлы из SYNC_EXTRA; список с контрольными
-# суммами - tools/sync-manifest.tsv. Повторный запуск на том же коммите изменений не даёт.
+# src/agents, src/kit, tests/agents, tests/kit; список с контрольными суммами -
+# tools/sync-manifest.tsv. Повторный запуск на том же коммите изменений не даёт.
 # Файлы src/agents/** руками не править: правила - в sync_agents.py, relocate.py, overrides/.
 set -euo pipefail
 
@@ -12,8 +12,10 @@ REPO="$(cd "$HERE/.." && pwd)"
 SRC_REPO="${SRC_REPO:-$HOME/pragmatika-purchasing}"
 REF="${1:?коммит старого репо}"
 
-# Файлы проекта вне core/ и shared/, на которые ссылаются тесты агентов (путь в старом репо).
-SYNC_EXTRA=(docs/templates/supplier-template.xlsx)
+# Проектные файлы, которые читают тесты агентов: кладутся в дерево L1, но не порождаются и в
+# манифест не входят (PROJECT_FILES в relocate.py). Шаблон Excel после списка 01.12 собирает
+# docs/templates/build_supplier_template.py: в старом репозитории прежний набор колонок.
+PROJECT_EXTRA=(docs/templates/supplier-template.xlsx)
 
 echo "sync-agents: ref=$REF repo=$REPO"
 COMMIT="$(git -C "$SRC_REPO" rev-parse --verify "$REF^{commit}")"
@@ -28,9 +30,9 @@ fi
 SCRATCH="${SYNC_SCRATCH:-$(mktemp -d "${TMPDIR:-/tmp}/sync-agents.XXXXXX")}"
 [ "${KEEP_SCRATCH:-0}" = "1" ] || trap 'rm -rf "${SCRATCH:?}"' EXIT
 
-# 1. Деревья core/ и shared/ старого репо и нужные файлы - из git-объектов.
+# 1. Деревья core/ и shared/ старого репо - из git-объектов.
 mkdir -p "$SCRATCH/src"
-git -C "$SRC_REPO" archive "$COMMIT" core/src core/tests shared "${SYNC_EXTRA[@]}" \
+git -C "$SRC_REPO" archive "$COMMIT" core/src core/tests shared \
   | tar -x -C "$SCRATCH/src"
 
 # 2. Вид платформы: исходники установленных пакетов в раскладке packages/<имя>/src.
@@ -47,9 +49,9 @@ PLATFORM_VERSION="$(python3 -I -c \
 L1="$SCRATCH/l1"
 python3 -I "$HERE/sync_agents.py" --src "$SCRATCH/src" --platform "$PLAT" --out "$L1" \
   --owned "$HERE/owned-symbols.txt" --renames "$HERE/renames.txt" --seeds "$HERE/sync-seeds.txt"
-for pair in "${SYNC_EXTRA[@]}"; do
-  mkdir -p "$L1/$(dirname "$pair")"
-  cp "$SCRATCH/src/$pair" "$L1/$pair"
+for file in "${PROJECT_EXTRA[@]}"; do
+  mkdir -p "$L1/$(dirname "$file")"
+  cp "$REPO/$file" "$L1/$file"
 done
 # Снимок шорт-листа, который читают тесты агентов: core/tests/fixtures -> tests/fixtures.
 mkdir -p "$L1/tests/fixtures"

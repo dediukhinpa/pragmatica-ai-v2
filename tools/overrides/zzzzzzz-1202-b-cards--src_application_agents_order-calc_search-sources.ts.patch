@@ -1,0 +1,20 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -4,6 +4,7 @@
+ import { isStalePrice, latestPerLine } from '../../../domain/latest-price';
+ import { leadTimeOrUndefined, priceDateNotInFuture } from '../../../domain/lead-time';
+ import { primaryContact, supplierFromCard, type SupplierCard } from '../../../domain/supplier-card';
++import { cardPlace } from '../../../domain/supplier-card-extra';
+ import { productQueryWithoutPackaging, significantProductTokens, splitProductParts, wordStartMatches, wordStartShare } from '../../../domain/product-search';
+ import { type PriceItem, type PurchaseRequest } from '../../../domain/models';
+ import { type MarketPriceSample } from '../../../domain/market-price';
+@@ -271,8 +272,7 @@
+     score,
+     // Документ-подсказка, по которому найден поставщик: id документа, без текста.
+     ...(reference === undefined ? {} : { reference }),
+-    ...(card.productionCity === undefined ? {} : { city: card.productionCity }),
+-    ...(card.address === undefined ? {} : { address: card.address }),
++    ...cardPlace(card),
+     ...(contacts === undefined ? {} : { contacts }),
+     ...(leadTime === undefined ? {} : { leadTime }),
+     ...(card.website === undefined ? {} : { website: card.website }),

@@ -24,7 +24,7 @@ describe('полная карточка: поля, правка, показ (р�
   test('схема принимает все поля раздела 10 и отклоняет неверные', () => {
     const ok = supplierCardFieldsSchema.safeParse({
       name: 'Х',
-      supplierKind: 'branding_only',
+      supplierKinds: ['stock', 'branding'],
       documentFlow: 'edo',
       packaging: 'transport',
       trainingFormats: ['online'],
@@ -36,7 +36,7 @@ describe('полная карточка: поля, правка, показ (р�
     });
     expect(ok.success).toBe(true);
     for (const bad of [
-      { supplierKind: 'всё' },
+      { supplierKinds: ['всё'] },
       { documentFlow: 'почта' },
       { trainingFormats: ['video'] },
       { employeeCount: 1.5 },
@@ -85,7 +85,7 @@ describe('полная карточка: поля, правка, показ (р�
     expect(old).not.toContain('Юридические лица');
     const shown = describeSupplierCard({ ...FULL_CARD, ...FULL_SECTION_10 }, 'Карточка');
     expect(shown).toContain('Тип поставщика: действующий');
-    expect(shown).toContain('Вид поставщика: изготавливает и наносит');
+    expect(shown).toContain('Вид поставщика: контрактная продукция, услуги по нанесению');
     expect(shown).toContain('Документооборот: ЭДО');
     expect(shown).toContain('Юридические лица: ООО «МеталлТорг» (ИНН 7707083893); ИП Петров');
     expect(shown).toContain('Упаковка: подарочная, отдельный прайс');
@@ -134,7 +134,7 @@ describe('шаблон xlsx и импорт колонок раздела 10', (
   test('разбор строки: перечисления по подписи, да/нет, числа, юрлица, ссылки', () => {
     const { fields, issues } = parseExtraRowFields(
       cells({
-        supplierKind: 'Только наносит',
+        supplierKinds: 'Готовая складская продукция; услуги по нанесению',
         documentFlow: 'ЭДО',
         packaging: 'транспортная',
         packagingPricing: 'входит в стоимость',
@@ -152,7 +152,7 @@ describe('шаблон xlsx и импорт колонок раздела 10', (
     );
     expect(issues).toEqual([]);
     expect(fields).toMatchObject({
-      supplierKind: 'branding_only',
+      supplierKinds: ['stock', 'branding'],
       documentFlow: 'edo',
       packaging: 'transport',
       packagingPricing: 'included',
@@ -178,7 +178,7 @@ describe('шаблон xlsx и импорт колонок раздела 10', (
 
   test('неверные значения: замечание с названием колонки, без значения ячейки', () => {
     const { fields, issues } = parseExtraRowFields(
-      cells({ supplierKind: 'секретное', foundedYear: 'ХХХ', hasQualityControl: 'может быть' }),
+      cells({ supplierKinds: 'секретное', foundedYear: 'ХХХ', hasQualityControl: 'может быть' }),
     );
     expect(fields).toEqual({});
     expect(issues).toHaveLength(3);
@@ -200,8 +200,8 @@ describe('загрузка файла с колонками раздела 10', 
         row({
           name: 'Полная',
           inn: '7707083893',
-          supplierKind: 'изготавливает и наносит',
-          status: 'потенциальный',
+          supplierKinds: 'контрактная продукция; услуги по нанесению',
+          status: 'действующий; потенциальный',
           documentFlow: 'ЭДО',
           legalEntities: 'ООО «Полная» 7707083893',
           presentations: 'Поставщики/Полная/p.pdf',
@@ -209,7 +209,7 @@ describe('загрузка файла с колонками раздела 10', 
           employeeCount: '50',
         }),
         row({ name: 'Старая запись', inn: '5001007322', status: 'не работаем' }),
-        row({ name: 'Ошибка', supplierKind: 'неведомо', okved: '00.12' }),
+        row({ name: 'Ошибка', supplierKinds: 'неведомо', okved: '00.12' }),
       ],
     ];
     await importSuppliersFile(world.deps, {
@@ -226,8 +226,9 @@ describe('загрузка файла с колонками раздела 10', 
     const cards = await world.suppliers.searchCards({ query: 'Полная', limit: 5 });
     expect(cards).toHaveLength(1);
     expect(cards[0]).toMatchObject({
-      supplierKind: 'production_and_branding',
-      status: 'new',
+      supplierKinds: ['contract', 'branding'],
+      status: 'active',
+      statuses: ['active', 'new'],
       documentFlow: 'edo',
       legalEntities: [{ name: 'ООО «Полная»', inn: '7707083893' }],
       materials: [{ kind: 'presentation', ref: 'Поставщики/Полная/p.pdf' }],

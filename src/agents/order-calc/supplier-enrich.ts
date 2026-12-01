@@ -21,6 +21,7 @@ import { extractWebPageFactsByCode, parseWebPageFacts } from '../../kit/domain/w
 import { supplierSearchName } from '../../kit/domain/price-draft-name';
 import { type ShortlistEntry } from '../../kit/domain/shortlist';
 import { type SupplierCard } from '../../kit/domain/supplier-card';
+import { cardPlace, cardSearchCity } from '../../kit/domain/supplier-card-extra';
 import type { SupplierSiteChooser } from '../../kit/ports/web-candidate-model';
 import type { WebSearchHit } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
@@ -120,7 +121,7 @@ function missingOf(card: SupplierCard): Missing {
   return {
     email: !card.contacts.some((contact) => contact.email !== undefined),
     phone: !card.contacts.some((contact) => contact.phone !== undefined),
-    city: card.productionCity === undefined,
+    city: cardPlace(card).city === undefined,
     site: card.website === undefined,
   };
 }
@@ -166,7 +167,7 @@ function fingerprintOf(card: SupplierCard): string {
     ENRICH_RULES_VERSION,
     supplierSearchName(card.name),
     card.inn ?? null,
-    card.productionCity ?? null,
+    cardSearchCity(card) ?? null,
   ]);
 }
 
@@ -217,9 +218,10 @@ function searchQueryOf(deps: OrderCalcDeps, card: SupplierCard): SupplierQueries
   if (name === '') return null;
   const piiAllowed = deps.webSearchQueryPiiAllowed === true;
   const parts = [name];
-  if (card.productionCity !== undefined) parts.push(card.productionCity);
+  const city = cardSearchCity(card);
+  if (city !== undefined) parts.push(city);
   if (piiAllowed && card.inn !== undefined) parts.push(card.inn);
-  const siteQuery = [name, card.productionCity].filter((part) => part !== undefined).join(' ');
+  const siteQuery = [name, city].filter((part) => part !== undefined).join(' ');
   parts.push(QUERY_REQUISITES_WORD);
   const query = parts.join(' ');
   // Без разрешения на ПДн в запросе действует полная проверка: ФИО и номера не уходят.
@@ -409,7 +411,7 @@ async function siteFromSearch(
     chooser.chooseSite(
       {
         name: card.name,
-        ...(card.productionCity === undefined ? {} : { city: card.productionCity }),
+        ...(cardSearchCity(card) === undefined ? {} : { city: cardSearchCity(card) }),
         products: [...products],
         hits: candidates.map((hit) => ({
           title: hit.title.slice(0, HIT_TITLE_MAX_CHARS),
@@ -476,7 +478,7 @@ async function enrichOne(
         chooser.checkName(
           {
             name: card.name,
-            ...(card.productionCity === undefined ? {} : { city: card.productionCity }),
+            ...(cardSearchCity(card) === undefined ? {} : { city: cardSearchCity(card) }),
             products,
           },
           { signal },

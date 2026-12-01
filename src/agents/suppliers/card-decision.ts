@@ -89,6 +89,10 @@ const outputSchema = z.object({
   status: z.enum(STATUSES),
   /** Итог для сотрудника без содержимого карточки: перескажи его своими словами. */
   message: z.string(),
+  /** Id записанной карточки (только saved): для classifySupplier и дальнейших правок. */
+  supplierId: z.string().optional(),
+  /** Что осталось уточнить по записанной карточке (только saved). */
+  followUps: z.array(z.string()).optional(),
 });
 type Output = z.infer<typeof outputSchema>;
 
@@ -168,7 +172,13 @@ async function applyChanges(
 }
 
 function result(outcome: SupplierCardOutcome): Output {
-  return { status: outcome.kind, message: supplierCardOutcomeText(outcome) };
+  return {
+    status: outcome.kind,
+    message: supplierCardOutcomeText(outcome),
+    ...(outcome.kind === 'saved'
+      ? { supplierId: outcome.supplierId, followUps: outcome.followUps }
+      : {}),
+  };
 }
 
 /** Записать решение сотрудника по показанной карточке, заметке, «Запомнить?» или пачке. */

@@ -69,7 +69,8 @@ export const FULL_CARD: SupplierCard = {
 /** Все поля раздела 10 ТЗ (миграции 024 и 025) для проверки записи и чтения целиком. */
 export const FULL_SECTION_10: Partial<SupplierCard> = {
   logoRef: 'Поставщики/МеталлТорг/logo.png',
-  supplierKind: 'production_and_branding',
+  supplierKinds: ['contract', 'branding'],
+  analytics: 'делает ежедневники на заказ',
   foundedYear: 2005,
   agencyDiscountPercent: 10,
   minOrderAmount: 'от 50 000 руб.',
@@ -98,6 +99,32 @@ export const FULL_SECTION_10: Partial<SupplierCard> = {
   technicalRequirements: 'макет в векторе',
   pragmatikaPortfolio: 'заказы 2024-2025',
   transportInfo: 'въезд со двора',
+  locations: [
+    { kind: 'office', city: 'Москва', address: 'ул. Офисная, 1' },
+    {
+      kind: 'warehouse',
+      city: 'Казань',
+      address: 'ул. Складская, 5',
+      schedule: 'пн-пт 9-18',
+      contact: 'диспетчер, +7 900 000-00-00',
+      entry: 'пропуск',
+      loading: 'рампа',
+      note: 'фуры до 20 т',
+    },
+  ],
+  offerings: [
+    {
+      kind: 'contract',
+      name: 'ежедневники',
+      description: 'кожзам, твёрдый переплёт',
+      terms: 'от 100 шт., 20 дней',
+      prices: 'от 350 руб.',
+      cases: 'example.ru/cases',
+      salesPoints: 'свой переплётный цех',
+      source: 'example.ru',
+      date: '01.12.2026',
+    },
+  ],
   marketingSupport: 'каталоги',
   trainingFormats: ['online', 'offline'],
   exclusivity: 'по направлению «ручки»',

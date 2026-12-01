@@ -107,13 +107,22 @@ const LEGACY_STATUS_WORDS: Readonly<Record<string, SupplierStatus>> = {
   'не работаем': 'inactive',
 };
 
-function statusOf(value: string | undefined): SupplierStatus | 'unknown' | undefined {
-  if (value === undefined) return undefined;
+function statusOf(value: string): SupplierStatus | 'unknown' {
   const lower = value.trim().toLowerCase();
   const direct = SUPPLIER_STATUSES.find((status) => status === lower);
   if (direct !== undefined) return direct;
   const byLabel = SUPPLIER_STATUSES.find((status) => SUPPLIER_STATUS_LABELS[status] === lower);
   return byLabel ?? LEGACY_STATUS_WORDS[lower] ?? 'unknown';
+}
+
+/** Типы из ячейки: их может быть несколько; хоть один не распознан - ячейка не принята. */
+export function statusesOfCell(
+  value: string | undefined,
+): SupplierStatus[] | 'unknown' | undefined {
+  const items = listOf(value);
+  if (items === undefined) return undefined;
+  const codes = items.map(statusOf);
+  return codes.includes('unknown') ? 'unknown' : (codes as SupplierStatus[]);
 }
 
 function listOf(value: string | undefined): string[] | undefined {
@@ -165,8 +174,8 @@ function parseSupplierRow(
   const get = (key: SupplierColumnKey): string | undefined => cellOf(cells, columns, key);
   const issues: string[] = [];
   const warnings: string[] = [];
-  const status = statusOf(get('status'));
-  if (status === 'unknown') {
+  const statuses = statusesOfCell(get('status'));
+  if (statuses === 'unknown') {
     warnings.push('Статус: допустимы «действующий», «потенциальный», «не действующий».');
   }
   const contact: ContactFields = {
@@ -192,7 +201,7 @@ function parseSupplierRow(
     ...(get('name') === undefined ? {} : { name: get('name') }),
     ...(get('inn') === undefined ? {} : { inn: get('inn') }),
     ...(get('website') === undefined ? {} : { website: get('website') }),
-    ...(status === undefined || status === 'unknown' ? {} : { status }),
+    ...(statuses === undefined || statuses === 'unknown' ? {} : { statuses }),
     ...(hasContact ? { contacts: [contact] } : {}),
     ...(listOf(get('categories')) === undefined ? {} : { categories: listOf(get('categories')) }),
     ...(listOf(get('brands')) === undefined ? {} : { brands: listOf(get('brands')) }),

@@ -14,6 +14,7 @@ import {
   supplierFromCard,
   type SupplierCard,
 } from '../../kit/domain/supplier-card';
+import { cardPlace } from '../../kit/domain/supplier-card-extra';
 import {
   productQueryWithoutPackaging,
   significantProductTokens,
@@ -306,8 +307,7 @@ export function candidateOfCard(
     score,
     // Документ-подсказка, по которому найден поставщик: id документа, без текста.
     ...(reference === undefined ? {} : { reference }),
-    ...(card.productionCity === undefined ? {} : { city: card.productionCity }),
-    ...(card.address === undefined ? {} : { address: card.address }),
+    ...cardPlace(card),
     ...(contacts === undefined ? {} : { contacts }),
     ...(leadTime === undefined ? {} : { leadTime }),
     ...(card.website === undefined ? {} : { website: card.website }),

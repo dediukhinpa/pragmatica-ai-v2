@@ -114,6 +114,7 @@ const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
 /** Инструменты, которые добавляет включение карточек поставщиков. */
 const SUPPLIER_CARD_TOOLS = [
   'addSupplierNote',
+  'classifySupplier',
   'confirmSupplierRequest',
   'createSupplierFromAttachment',
   'enrichSupplierCard',

@@ -204,6 +204,7 @@ export class MemorySupplierRepository implements SupplierRepository {
     }
     const parts: SupplierCardParts = {
       status: card.status,
+      ...(card.statuses === undefined ? {} : { statuses: [...card.statuses] }),
       contacts: card.contacts.map((contact) => ({ ...contact })),
       supplies: card.supplies,
       terms: card.terms,
