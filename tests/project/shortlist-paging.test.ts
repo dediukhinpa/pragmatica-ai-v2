@@ -787,7 +787,7 @@ describe('showMoreSuppliers: файл Excel после страницы (п.9, 0
     return world;
   }
 
-  test('файл уходит один раз и содержит все показанные строки, не только новую страницу', async () => {
+  test('файл уходит один раз и содержит строки всех страниц', async () => {
     deps = await withArticles();
     await firstPage(deps);
     const before = deps.chat.outbox.filter((record) => 'file' in record).length;
@@ -805,7 +805,7 @@ describe('showMoreSuppliers: файл Excel после страницы (п.9, 0
     expect(sentText(deps, 0)).not.toContain(XLSX_NOT_SENT_NOTE);
   });
 
-  test('файл не ушёл: страница показана, состояние не откатывается, сотруднику сказано', async () => {
+  test('файл не ушёл: страница показана и сохранена, сотруднику сказано', async () => {
     deps = await withArticles();
     const { version } = await firstPage(deps);
     const sent = deps.chat.outbox.length;
