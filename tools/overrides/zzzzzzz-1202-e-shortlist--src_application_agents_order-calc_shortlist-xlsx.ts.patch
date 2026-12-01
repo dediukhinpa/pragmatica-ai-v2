@@ -21,7 +21,15 @@
  
  /**
   * Файл Excel с полной таблицей шорт-листа (этап 113): карточки в чате показывают до трёх цен
-@@ -32,7 +34,6 @@
+@@ -25,14 +27,13 @@
+ /** Префикс имени файла: «Шорт-лист_<номер заявки>.xlsx». */
+ const FILE_NAME_PREFIX = 'Шорт-лист_';
+ /** Символы, недопустимые в имени файла на портале и в файловых системах. */
+-const FILE_NAME_FORBIDDEN = /[\\/:*?"<>|\s]+/gu;
++export const FILE_NAME_FORBIDDEN = /[\\/:*?"<>|\s]+/gu;
+ /** Пометка цены, как в карточке чата. */
+ const APPROXIMATE_NOTE = '(приблизительно, по части слов позиции)';
+ const RATING_MODEL_LABEL = 'оценка модели';
  const RATING_RULE_LABEL = 'по правилу';
  /** Разделитель нескольких значений в одной ячейке: перенос строки. */
  const CELL_SEPARATOR = '\n';
@@ -147,7 +155,7 @@
 + * Ячейка, которая не станет формулой. Сервис выгрузки сам пишет строки текстом; это второй слой:
 + * названия, контакты, сроки и описания в таблице - чужие тексты.
 + */
-+function textCell(cell: TableCell): TableCell {
++export function textCell(cell: TableCell): TableCell {
 +  return typeof cell === 'string' && PHONE_START.test(cell) ? cell : safeCell(cell);
 +}
 +

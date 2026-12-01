@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { MemoryAuditRepository, MemoryPairNoteStore } from '@business-ai/adapters';
 import { DomainError, createToolContext } from '@business-ai/core';
 import type { ToolContext, WebSearch, WebSearchHit } from '@business-ai/core';
 import {
@@ -45,6 +46,7 @@ import {
   SHORTLIST_WEB_STEPS_PER_CALL,
   loadPageState,
 } from '../../src/shortlist-paging-state';
+import { sendShortlistCards } from '../../src/agents/order-calc/shortlist-cards-file';
 import { XLSX_NOT_SENT_NOTE } from '../../src/agents/order-calc/shortlist-xlsx';
 import {
   MAIL_OWNER,
@@ -827,6 +829,57 @@ describe('showMoreSuppliers: файл Excel после страницы (п.9, 0
     const text = sentText(deps, sent);
     expect(text).toContain('Артикул 1:');
     expect(text).not.toContain('Excel');
+  });
+});
+
+describe('showMoreSuppliers: карточки показанных страниц (ответ 2 владельца)', () => {
+  const cardFiles = (world: PagingDeps): string[] =>
+    world.chat.outbox.flatMap((record) =>
+      'file' in record && record.file.name.startsWith('Карточки_')
+        ? [new TextDecoder().decode(record.file.content as Uint8Array)]
+        : [],
+    );
+
+  async function withCards(): Promise<PagingDeps> {
+    const world = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    world.supplierCards = {
+      suppliers: world.suppliers,
+      chat: world.chat,
+      clock: world.clock,
+      state: world.state,
+      pairNotes: new MemoryPairNoteStore(),
+      audit: new MemoryAuditRepository(),
+    };
+    return world;
+  }
+
+  test('после страницы в файле карточки базы со всех страниц', async () => {
+    deps = await withCards();
+    await firstPage(deps);
+    expect(cardFiles(deps)).toHaveLength(1);
+    expect(cardFiles(deps)[0]).not.toContain('Базовый поставщик 14');
+    await more(deps, 2);
+    expect(cardFiles(deps)).toHaveLength(2);
+    for (let index = 1; index <= BASE_LARGE; index += 1) {
+      expect(cardFiles(deps)[1]).toContain(`Базовый поставщик ${pad(index)}`);
+    }
+    expect(cardFiles(deps)[1]).not.toContain('Веб Поставщик');
+    const sent = await sendShortlistCards.execute({ requestId: REQUEST_ID }, deps, turn(3));
+    expect(sent.suppliers).toBe(BASE_LARGE);
+  });
+
+  test('страница не дошла: файл только по прежнему списку', async () => {
+    deps = await withCards();
+    await firstPage(deps);
+    const reply = deps.chat.reply.bind(deps.chat);
+    deps.chat.reply = async (threadId, message, key) => {
+      if (key.startsWith('order-more:')) throw new Error('канал недоступен');
+      return reply(threadId, message, key);
+    };
+    await expect(more(deps, 2)).rejects.toThrow('канал недоступен');
+    expect(cardFiles(deps)).toHaveLength(1);
+    const sent = await sendShortlistCards.execute({ requestId: REQUEST_ID }, deps, turn(3));
+    expect(sent.suppliers).toBe(SHORTLIST_PAGE_SIZE);
   });
 });
 

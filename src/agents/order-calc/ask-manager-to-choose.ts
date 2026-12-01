@@ -13,6 +13,7 @@ import { workSubject } from '../shared/work-owner.owned';
 import { assertEmployeeChatTurn } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
 import { assertOrderOwner } from './order-access';
+import { offerShortlistCards } from './shortlist-cards-file';
 import {
   loadChoiceConfirmation,
   loadOpenChoiceAsks,
@@ -254,6 +255,8 @@ export const askManagerToChoose = defineTool<AskInput, { asked: boolean }, Order
       );
       context.noteShown?.(XLSX_NOT_SENT_NOTE);
     }
+    // Карточки показанных поставщиков базы (ответ 2 владельца): право и файл - после показа.
+    await offerShortlistCards(deps, context, proposal);
     return { asked: true };
   },
 });

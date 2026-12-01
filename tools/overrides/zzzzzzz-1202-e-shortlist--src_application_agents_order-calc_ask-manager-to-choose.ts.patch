@@ -9,7 +9,12 @@
  import type { ChatBlock, ChatMessage } from '@business-ai/core';
  import { defineTool } from '@business-ai/core';
  import { predecessorOf, recordWorkOwner } from '@business-ai/core';
-@@ -13,8 +13,8 @@
+@@ -9,12 +9,13 @@
+ import { assertEmployeeChatTurn } from '@business-ai/core';
+ import type { OrderCalcDeps } from './deps';
+ import { assertOrderOwner } from './order-access';
++import { offerShortlistCards } from './shortlist-cards-file';
+ import { loadChoiceConfirmation, loadOpenChoiceAsks, noteUnclearChoiceAnswer, recordChoicePicks, saveChoiceAsk, type OutsidePickMatch } from './choice-confirmation';
  import { findCard } from './named-suppliers';
  import { CARD_CREATE_DENIED_NOTE, cardCreateVerdict, lookupNameOfPick, registerCardOffer } from './supplier-card-offer';
  import { requestLabel } from './request-title';
@@ -20,7 +25,7 @@
  import { markPhotoHintShown, photoHintLine } from './photo-hint';
  import { loadCompleteness, loadProposal } from './state';
  
-@@ -62,7 +62,7 @@
+@@ -62,7 +63,7 @@
  const CARDS_SEPARATOR = '──── карточки поставщиков ────';
  
  /**
@@ -29,7 +34,7 @@
   * сравнено), нумерованный список и один призыв ответить текстом (кнопок нет, решение владельца
   * 26.10.2026) либо вопрос, если выдача пуста. `text` - полный текстовый откат; при `attach`
   * к нему добавлены карточки поставщиков (`blocks`), а шапка идёт обычным текстом над ними
-@@ -79,10 +79,20 @@
+@@ -79,10 +80,20 @@
    return buildChoiceParts(proposal, attach, label, missing, photoHint).full;
  }
  
@@ -52,7 +57,7 @@
    /** Примечания, напоминание и вопрос выбора: отдельное обычное сообщение чата. */
    closing?: string | undefined;
    /** Всё одним текстом. */
-@@ -95,6 +105,7 @@
+@@ -95,6 +106,7 @@
    label: string | undefined,
    missing: readonly { label: string }[],
    photoHint?: string,
@@ -60,7 +65,7 @@
  ): ChoiceParts {
    const notes = unavailableNote(proposal.sources);
    if (proposal.entries.length === 0) {
-@@ -106,10 +117,17 @@
+@@ -106,10 +118,17 @@
          'Уточните запрос (другие названия или артикулы) или пришлите поставщиков для запроса.',
        ].join('\n'),
      };
@@ -80,7 +85,7 @@
    const reminder = missingReminderLine(missing);
    // Напоминание и вопрос - отдельным абзацем чата: внутри вложения портал рисует их как часть
    // таблицы последней карточки, и главный вопрос сотрудника терялся (этап 171).
-@@ -120,15 +138,24 @@
+@@ -120,15 +139,24 @@
      ...(photoHint === undefined ? [] : [photoHint]),
      CHOICE_PROMPT,
    ].join('\n\n');
@@ -114,7 +119,7 @@
  }
  
  /**
-@@ -175,10 +202,16 @@
+@@ -175,10 +203,16 @@
        await requestLabel(deps, input.requestId),
        await missingOfRequest(deps, input.requestId),
        photoHint,
@@ -134,7 +139,7 @@
      // Свой ключ повторной отправки: повтор шага не задваивает вопрос.
      if (parts.closing !== undefined) {
        await deps.chat.reply(context.threadId, { text: parts.closing }, closingKey(input));
-@@ -189,7 +222,16 @@
+@@ -189,7 +223,18 @@
        }
      }
      // Файл Excel - дополнение к шорт-листу: его сбой ход не роняет (ловится и пишется в журнал).
@@ -149,6 +154,8 @@
 +      );
 +      context.noteShown?.(XLSX_NOT_SENT_NOTE);
 +    }
++    // Карточки показанных поставщиков базы (ответ 2 владельца): право и файл - после показа.
++    await offerShortlistCards(deps, context, proposal);
      return { asked: true };
    },
  });

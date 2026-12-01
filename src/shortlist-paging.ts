@@ -21,6 +21,7 @@ import { loadChoiceConfirmation, saveChoiceAsk } from './agents/order-calc/choic
 import { findCard } from './agents/order-calc/named-suppliers';
 import { assertOrderOwner } from './agents/order-calc/order-access';
 import { requestLabel } from './agents/order-calc/request-title';
+import { offerShortlistCards } from './agents/order-calc/shortlist-cards-file';
 import { orderShortlistPool } from './agents/order-calc/shortlist-compare';
 import { shortlistTitleLines, showSuppliers } from './agents/order-calc/shortlist-message';
 import {
@@ -973,6 +974,8 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
           });
         });
     }
+    // Карточки всех показанных страниц: право и файл - только после показа.
+    await offerShortlistCards(deps, context, next);
     return {
       status: 'shown',
       requestId: input.requestId,

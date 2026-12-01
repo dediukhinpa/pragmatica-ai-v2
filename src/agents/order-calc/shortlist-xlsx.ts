@@ -54,7 +54,7 @@ export const SHORTLIST_INFO_SHEET_NAME = 'Заявка';
 /** Префикс имени файла: «Шорт-лист_<номер заявки>.xlsx». */
 const FILE_NAME_PREFIX = 'Шорт-лист_';
 /** Символы, недопустимые в имени файла на портале и в файловых системах. */
-const FILE_NAME_FORBIDDEN = /[\\/:*?"<>|\s]+/gu;
+export const FILE_NAME_FORBIDDEN = /[\\/:*?"<>|\s]+/gu;
 /** Пометка цены, как в карточке чата. */
 const APPROXIMATE_NOTE = '(приблизительно, по части слов позиции)';
 const RATING_MODEL_LABEL = 'оценка модели';
@@ -228,7 +228,7 @@ const PHONE_START = /^\+\d[\d ()-]{9,}(?=$|[,;\s])/u;
  * Ячейка, которая не станет формулой. Сервис выгрузки сам пишет строки текстом; это второй слой:
  * названия, контакты, сроки и описания в таблице - чужие тексты.
  */
-function textCell(cell: TableCell): TableCell {
+export function textCell(cell: TableCell): TableCell {
   return typeof cell === 'string' && PHONE_START.test(cell) ? cell : safeCell(cell);
 }
 
