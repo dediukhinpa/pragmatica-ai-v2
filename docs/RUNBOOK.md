@@ -555,34 +555,34 @@ find ...`, затем `docker cp pragmatika-app-1:<abs из find> .`. Разме
 терминале на шлюзе. Не вводить их через `!` в сессии агента и при записи терминала: номер и код
 при вводе видны на экране.
 
-### Шлюз: секреты и вход
+### Шлюз: секреты, вход и служба
+
+Всё делает `deploy/telegram/setup-gateway.sh`: проверки, канал в `.env` (с бэкапом), файлы секретов
+(700/600, uid 10001), токен службы, вход аккаунта, запуск только `tg-reader` и контрольный поиск.
+Маршрут nginx и флаг агента он не включает. Повторный запуск безопасен: готовые файлы не
+перезаписываются, второй вход не делается. Тест: `tools/setup-telegram-gateway.test.sh`.
+
+```bash
+# с Fornex, в обычном терминале (не через `!` в сессии агента)
+scp deploy/telegram/setup-gateway.sh pragmatika-gw:/root/setup-telegram.sh
+ssh -t pragmatika-gw 'bash /root/setup-telegram.sh'
+```
+
+Скрипт спросит ссылку на любой пост канала, `api_id` и `api_hash` (не виден). Затем `tg-login`
+спросит по-английски номер (`phone`), код (`code`) и облачный пароль (`password`, не виден).
+Код обычно приходит в открытый Telegram этого аккаунта, а не по SMS. Его нельзя пересылать и
+снимать на скриншот: он перестаёт действовать. Ждать «код 200, постов: ...» и «ГОТОВО». Ноль
+постов при коде 200 - не ошибка: канал читается, но слова «поставщик» в нём нет.
+
+«Вход выполнен, но канал недоступен» значит, что сессия есть: вступить в канал или исправить
+`TELEGRAM_CHANNELS` в `.env` и запустить скрипт снова. Полный id закрытого канала - это
+`-(1000000000000 + номер из ссылки t.me/c/<номер>/<пост>)`.
+
+### Шлюз: маршрут (только после выкатки образа app и проверки полноты поиска)
 
 ```bash
 cd /opt/pragmatika/gateway
-free -m                                     # доступно меньше 600 МиБ - не продолжать
-cp -a .env ".env.bak-tg-$(date +%F-%H%M%S)" # бэкап (копия с правами 600)
-install -d -m 700 -o 10001 -g 10001 /etc/pragmatika/telegram
-read -r  -p 'api_id: '   API_ID;   printf '%s' "$API_ID"   > /etc/pragmatika/telegram/api_id
-read -rs -p 'api_hash: ' API_HASH; printf '%s' "$API_HASH" > /etc/pragmatika/telegram/api_hash
-unset API_ID API_HASH; echo
-openssl rand -hex 32 | tr -d '\n' > /etc/pragmatika/telegram/service_token
-chown 10001:10001 /etc/pragmatika/telegram/{api_id,api_hash,service_token}
-chmod 600 /etc/pragmatika/telegram/{api_id,api_hash,service_token}
-# в .env добавить строку: TELEGRAM_CHANNELS=<имя без @ или -100...>, несколько - через запятую
-docker compose --profile telegram-login build tg-login
-docker compose --profile telegram-login run --rm --no-deps tg-login
-```
-
-Ждать «Сессия записана» и «Каналы доступны». «Нет доступа к каналам» значит, что вход выполнен,
-но аккаунт не состоит в канале или неверен id: исправить и продолжать, повторный вход не нужен
-(`--force` только после отзыва сессии). Если id закрытого канала неизвестен, его можно взять из
-ссылки на любой пост: `t.me/c/1234567890/55` означает `-1001234567890`.
-
-### Шлюз: служба и маршрут
-
-```bash
-docker compose --profile telegram up -d --build --no-deps tg-reader
-docker compose --profile telegram ps tg-reader   # ждать healthy
+cp -a .env ".env.bak-tg-route-$(date +%F-%H%M%S)"
 # в .env добавить строку: TELEGRAM_ROUTE_ENABLED=1
 docker compose up -d --no-deps nginx             # пересоздание, пара секунд без моделей
 ```
