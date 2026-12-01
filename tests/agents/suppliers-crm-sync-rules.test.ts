@@ -9,6 +9,10 @@ import { cardFromFields, newCardId } from '../../src/agents/suppliers/card-field
 import { PreviewSuppliers } from '../../src/agents/suppliers/crm-sync-preview';
 import type { EnrichmentSuppliers } from '../../src/agents/suppliers/card-enrichment';
 import { MAX_CONTACTS, type SupplierCard } from '../../src/kit/domain/supplier-card';
+import {
+  MAX_SUPPLIER_LOCATIONS,
+  MAX_SUPPLIER_OFFERINGS,
+} from '../../src/kit/domain/supplier-card-extra';
 import { ExternalAccessDeniedError } from '@business-ai/core';
 import type { CrmSuppliers } from '../../src/kit/ports/crm-suppliers';
 import { INN_ALPHA, INN_BETA } from './suppliers-support';
@@ -176,6 +180,50 @@ describe('в существующей карточке заполняется т
     expect(result).toMatchObject({ overLimit: 1, enriched: 0, needsReview: ['10'] });
     expect(result.items[0]).toMatchObject({ action: 'overLimit', fields: ['kpp'] });
   });
+
+  for (const [title, extra] of [
+    [
+      'адреса',
+      {
+        locations: Array.from({ length: MAX_SUPPLIER_LOCATIONS + 1 }, (_, index) => ({
+          kind: 'warehouse' as const,
+          city: `Город ${index}`,
+        })),
+      },
+    ],
+    [
+      'предложения',
+      {
+        offerings: Array.from({ length: MAX_SUPPLIER_OFFERINGS + 1 }, (_, index) => ({
+          kind: 'contract' as const,
+          name: `Изделие ${index}`,
+        })),
+      },
+    ],
+  ] as const) {
+    test(`карточка сверх предела (${title}) не пишется вовсе`, async () => {
+      const existing = await seed(world, { name: 'Вега Трейд' });
+      const many: SupplierCard = { ...existing, ...extra };
+      let saves = 0;
+      const suppliers: EnrichmentSuppliers = new Proxy(world.suppliers, {
+        get(target, key) {
+          if (key === 'getCard') return async () => structuredClone(many);
+          if (key === 'saveCard') {
+            return async () => {
+              saves += 1;
+              throw new Error('запись такой карточки недопустима');
+            };
+          }
+          const value: unknown = Reflect.get(target, key);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      world.crm.set(company(10, 1, { title: 'Вега Трейд', kpp: '770701001' }));
+      const result = await runSupplierCrmPass({ ...world.deps, suppliers }, OPTIONS);
+      expect(saves).toBe(0);
+      expect(result.items[0]).toMatchObject({ action: 'overLimit', fields: ['kpp'] });
+    });
+  }
 
   test('новая компания: статус по умолчанию, все её поля названы в итоге', async () => {
     world.crm.set(
