@@ -19,19 +19,16 @@ import {
 } from '../../kit/domain/telegram-source';
 import {
   formatPrice,
-  formatPriceAmount,
   formatPriceTiers,
   formatPriceWithQualifier,
-  type MarketAverage,
-  type MarketAverageGroup,
   type MarketPriceSample,
 } from '../../kit/domain/market-price';
 import { formatSupplierRating } from '../../kit/domain/supplier-rating';
 import { pluralRu, type PluralForms } from '@business-ai/core';
 import { priceDateNotes } from '../../kit/domain/latest-price';
 import { type PriceVat } from '../../kit/domain/models';
-import { unitSuffix } from '../../kit/domain/units';
 import { isChannelEntry } from '../../kit/domain/shortlist-compare';
+import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
 import { matchesLocation } from '../../kit/domain/shortlist-location';
 import type { ChatBlock, ChatBlockRow } from '@business-ai/core';
 
@@ -43,25 +40,12 @@ import type { ChatBlock, ChatBlockRow } from '@business-ai/core';
 /** Сколько цен одного поставщика показывается в строке; остальные - счётчиком. */
 const PRICES_SHOWN_PER_SUPPLIER = 3;
 
-const BASE_LABEL = 'Средняя цена по нашей базе';
-const WEB_LABEL = 'Средняя цена по интернету';
-const TELEGRAM_LABEL = 'Средняя цена по Telegram-каналу';
-/** Пометка среднего, когда у части позиций есть тиражи. */
-const TIERS_NOTE = 'Для позиций с тиражами взята цена минимального тиража.';
-/**
- * Скидка от суммы заказа в расчёте заказа НЕ применяется (итог зависит от самой скидки и от
- * состава заказа): цена только показывается и в среднее не входит.
- */
-const ORDER_SUM_NOTE = 'Скидки от суммы заказа в среднюю не входят.';
-/** Пометка среднего, посчитанного только по нижним границам («от», диапазон). */
-const LOWER_BOUND_NOTE = 'Оценка снизу: учтены только цены «от» и диапазоны.';
 /** Пометка цены, найденной по части слов позиции: возможно, другой товар. */
 const APPROXIMATE_NOTE = '(приблизительно, по части слов позиции)';
-/** Нет ни одной цены (и любого другого сведения) - так и пишется, без «средней». */
+/** Нет ни одной цены (и любого другого сведения) - так и пишется. */
 const NO_DATA = 'нет данных';
 /** Знаки валют в сообщении о шорт-листе; прочие валюты - кодом. */
 const CURRENCY_SIGNS: Readonly<Record<string, string>> = { RUB: '₽' };
-const SUPPLIER_FORMS: PluralForms = ['поставщик', 'поставщика', 'поставщиков'];
 // После «из»: «из 21 кандидата», «из 22 кандидатов».
 const CANDIDATE_OF_FORMS: PluralForms = ['кандидата', 'кандидатов', 'кандидатов'];
 const COMPARED_OF_FORMS: PluralForms = [
@@ -72,21 +56,14 @@ const COMPARED_OF_FORMS: PluralForms = [
 const BULLET = '• ';
 const DASH = ' — ';
 
-/** Жирный BB-код портала (в таблице Excel жирного нет). */
-type Bold = (text: string) => string;
-const bbBold: Bold = (text) => `[B]${text}[/B]`;
-const plainBold: Bold = (text) => text;
+/** Жирный BB-код портала. */
+const bbBold = (text: string): string => `[B]${text}[/B]`;
 
 /**
  * Подпись заявки, когда названия нет под рукой (старые вызовы и тесты): внутренний
  * идентификатор сотруднику не показывается никогда.
  */
 export const DEFAULT_REQUEST_LABEL = 'заявка';
-
-/** Сумма с валютой и единицей для сообщения о шорт-листе: «1 431,90 ₽/кг». Только здесь. */
-function moneyText(amount: number, currency: string, unit?: string | undefined): string {
-  return `${formatPriceAmount(amount)} ${currencySign(currency)}${unitSuffix(unit)}`;
-}
 
 /** Знак валюты для показа менеджеру: «₽» вместо RUB, остальные валюты - кодом. */
 function currencySign(currency: string): string {
@@ -179,92 +156,6 @@ export function webPriceText(price: MarketPriceSample, currency: string): string
   return label === undefined ? text : `${label}: ${text}`;
 }
 
-/** Группа средней: «396,66 ₽ (10 поставщиков, от 122,40 до 905 ₽)»; с позицией - «мёд — …». */
-function groupText(group: MarketAverageGroup): string {
-  const value = moneyText(group.average, group.currency, group.unit);
-  const range =
-    group.n > 1 && group.min !== group.max
-      ? `, от ${formatPriceAmount(group.min)} до ` +
-        moneyText(group.max, group.currency, group.unit)
-      : '';
-  const count = `${group.n} ${pluralRu(group.n, SUPPLIER_FORMS)}`;
-  const head = group.item === undefined ? '' : `${group.item}${DASH}`;
-  return `${head}${value} (${count}${range})`;
-}
-
-/** Блок одной средней: заголовок и значения (одна группа - одной строкой, иначе списком). */
-function averageBlock(
-  label: string,
-  average: MarketAverage | undefined,
-  bold: Bold,
-  missing: string,
-  origin: 'web' | 'telegram' | undefined = undefined,
-): string[] {
-  if (average === undefined || average.status === 'none') {
-    return [`${bold(`${label}:`)} ${average === undefined ? missing : NO_DATA}`];
-  }
-  // Средняя по интернету посчитана по ценам со страниц, по каналу - по ценам постов: каждое
-  // значение с пометкой своего источника.
-  const text = (group: MarketAverageGroup): string => {
-    if (origin === 'web') return withWebNote(groupText(group));
-    return origin === 'telegram' ? withTelegramNote(groupText(group)) : groupText(group);
-  };
-  const [only, ...more] = average.groups;
-  if (only !== undefined && more.length === 0) return [`${bold(`${label}:`)} ${text(only)}`];
-  return [bold(label), ...average.groups.map((group) => `${BULLET}${text(group)}`)];
-}
-
-/** Что показать про средние: блоки по базе и интернету и короткая пометка под ними. */
-export interface MarketView {
-  base: string[];
-  web: string[];
-  /** Средняя по Telegram-каналу; пусто, пока у канала цен нет (источник выключен). */
-  telegram: string[];
-  /** Пометки (тиражи, скидки от суммы, оценка снизу) одной строкой; пусто - не применимо. */
-  note: string;
-}
-
-/**
- * Две средние перед списком поставщиков: «по нашей базе» (последняя цена каждого поставщика
- * из прайсов базы) и «по интернету» (цены со страниц веб-кандидатов). Считает код; порога
- * числа цен нет, в каждой группе подписано, по скольким поставщикам она посчитана. Запись без
- * поля `market` (сохранена до его появления) для базы - «не рассчитывалась». `plain` - без
- * BB-кодов (таблица Excel).
- */
-export function marketView(
-  market: MarketAverage | undefined,
-  webMarket: MarketAverage | undefined,
-  webPricesUnmatched = 0,
-  hasTiers = false,
-  hasOrderSumTiers = false,
-  plain = false,
-  telegramMarket: MarketAverage | undefined = undefined,
-): MarketView {
-  const bold = plain ? plainBold : bbBold;
-  const base = averageBlock(BASE_LABEL, market, bold, 'не рассчитывалась');
-  // Несколько позиций в заявке: цены сайтов не привязаны к позициям и не усредняются.
-  const web =
-    webPricesUnmatched > 0
-      ? [`${bold(`${WEB_LABEL}:`)} ${NO_DATA} (несколько позиций, цены сайтов — в карточках)`]
-      : averageBlock(WEB_LABEL, webMarket, bold, NO_DATA, 'web');
-  // Блок канала есть, только когда у канала нашлись цены: без источника шапка прежняя.
-  const telegram =
-    telegramMarket === undefined || telegramMarket.status === 'none'
-      ? []
-      : averageBlock(TELEGRAM_LABEL, telegramMarket, bold, NO_DATA, 'telegram');
-  const lowerBound = [market, webMarket, telegramMarket].some(
-    (average) => average?.status === 'ok' && average.groups.some((group) => group.lowerBound),
-  );
-  const note = [
-    hasTiers ? TIERS_NOTE : '',
-    hasOrderSumTiers ? ORDER_SUM_NOTE : '',
-    lowerBound ? LOWER_BOUND_NOTE : '',
-  ]
-    .filter((part) => part !== '')
-    .join(' ');
-  return { base, web, telegram, note };
-}
-
 /**
  * Строка о числе сравнённых кандидатов; нет данных или счёт совпал - пусто.
  * Сравниваются только кандидаты базы (`shortlist-compare.ts`), а в шорт-лист после сравнения
@@ -299,24 +190,13 @@ export function shortlistTitleLines(label: string = DEFAULT_REQUEST_LABEL): stri
 }
 
 /**
- * Шапка сообщения о шорт-листе: заголовок, номер заявки, две средние с пометками и строка о
- * числе сравнённых кандидатов. Блоки разделены пустой строкой.
+ * Шапка сообщения о шорт-листе: заголовок, название заявки и строка о числе сравнённых
+ * кандидатов. Средней цены в ней нет (решение владельца 01.12.2026, п.6).
  */
 export function shortlistHeaderLines(
   proposal: ShortlistProposal,
   label: string = DEFAULT_REQUEST_LABEL,
 ): string[] {
-  const view = marketView(
-    proposal.market,
-    proposal.webMarket,
-    proposal.webPricesUnmatched,
-    proposal.entries.some((entry) => entry.prices?.some((price) => price.tiers !== undefined)),
-    proposal.entries.some((entry) =>
-      entry.prices?.some((price) => price.tierBasis === 'order_sum'),
-    ),
-    false,
-    proposal.telegramMarket,
-  );
   const compared = comparedLine(
     proposal.compared,
     proposal.entries.length,
@@ -324,12 +204,7 @@ export function shortlistHeaderLines(
   );
   return [
     ...shortlistTitleLines(label),
-    ...view.base,
-    '',
-    ...view.web,
-    ...(view.telegram.length === 0 ? [] : ['', ...view.telegram]),
-    ...(view.note === '' ? [] : [view.note]),
-    ...(compared === undefined ? [] : ['', compared]),
+    ...(compared === undefined ? [] : [compared]),
   ];
 }
 
@@ -367,25 +242,6 @@ function noted(origin: Origin, text: string): string {
 /** Цена с пометкой «из Telegram-канала», если она из канала (происхождение у каждой цены). */
 export function telegramPriceNoted(price: MarketPriceSample, text: string): string {
   return price.fromTelegram === true ? withTelegramNote(text) : text;
-}
-
-/** Есть ли в строке хоть что-то из интернета: поля, цены страниц, обогащение карточки. */
-function hasWebData(entry: Entry): boolean {
-  return (
-    webFieldsOfEntry(entry).length > 0 ||
-    webPricesOf(entry).length > 0 ||
-    entry.webEnrichment !== undefined
-  );
-}
-
-/**
- * Причина выбора от модели ранжирования: она писалась по фактам обоих источников, поэтому
- * при любых данных из интернета в строке помечается целиком.
- */
-function rankReasonText(entry: Entry, reason: string): string {
-  if (hasWebData(entry)) return withWebNote(reason);
-  // Сведения из канала модель тоже видела: причина помечается целиком, как у интернета.
-  return (entry.telegramFields ?? []).length > 0 ? withTelegramNote(reason) : reason;
 }
 
 /** Значение с пометкой источника поля: «ИЗ ИНТЕРНЕТА», «из Telegram-канала» либо без пометки. */
@@ -501,7 +357,7 @@ export function webMatchWarning(entry: Entry): string | undefined {
 
 function costText(entry: Entry): string {
   const prices = entry.prices ?? [];
-  // Веб-кандидат: цены со страницы поставщика (в «среднюю по базе» они не входят).
+  // Веб-кандидат: цены со страницы поставщика.
   const web = webPricesOf(entry);
   if (prices.length === 0 && web.length > 0) {
     const shown = web
@@ -626,12 +482,9 @@ function entryFields(entry: Entry): EntryField[] {
   add('Город', placeText(entry) || webPlaceText(entry));
   add('Контакты', contactsText(entry) || webContactsText(entry));
   // «Почему в списке» собирает код после обогащения (`reason`, пометки источника - у частей).
-  // Записи, сохранённые раньше, показывают фразу модели ранжирования, как прежде.
-  if (entry.reason !== undefined) {
-    add(REASON_LABEL, entry.reason);
-  } else if (entry.rankReason !== undefined) {
-    add(REASON_LABEL, rankReasonText(entry, entry.rankReason));
-  }
+  // У прежних записей её нет или она сравнивала цену со средней: собирается по данным строки.
+  // Фраза модели ранжирования не показывается: в ней могла быть и средняя цена, и оценка.
+  add(REASON_LABEL, entry.reason ?? shortlistReasonText(entry, false));
   const site = siteOf(entry);
   if (site !== undefined) {
     add(SITE_LABEL, site.text, site.url === undefined ? {} : { link: site.url });

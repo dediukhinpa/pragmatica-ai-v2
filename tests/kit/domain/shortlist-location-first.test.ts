@@ -128,12 +128,10 @@ describe('топ-10 из базы, интернет только добирае�
   });
   const options = { limit: SHORTLIST_MAX_SIZE, externalId: (n: string) => `ext-${n}` };
 
-  test('ровно 10 из базы: интернет в топ не попал, средняя по интернету считается', () => {
+  test('ровно 10 из базы: интернет в топ не попал', () => {
     const outcome = mergeCandidates([baseCandidates(10), webCandidates(5)], options);
     expect(outcome.entries).toHaveLength(SHORTLIST_MAX_SIZE);
     expect(outcome.entries.every((e) => e.sources.includes('knowledge'))).toBe(true);
-    expect(outcome.webMarket?.status).toBe('ok');
-    expect(outcome.market?.status).toBe('ok');
   });
 
   test('7 из базы и 5 из интернета: 7 + 3', () => {

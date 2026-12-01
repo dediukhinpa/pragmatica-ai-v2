@@ -58,15 +58,6 @@ interface BuildShortlistOutput {
     hasPrice: boolean;
     hasRating: boolean;
   }>;
-  /**
-   * Средняя стоимость посчитана кодом и показана менеджеру в сообщении; модели - только
-   * статус и число найденных цен.
-   */
-  marketStatus: 'ok' | 'none';
-  pricesFound: number;
-  /** То же для средней по интернету (цены веб-кандидатов). */
-  webMarketStatus: 'ok' | 'none';
-  webPricesFound: number;
   truncated: number;
   /**
    * Сколько поставщиков нашей базы в показанном шорт-листе, у скольких из них есть цена и
@@ -198,8 +189,8 @@ export const buildShortlist = defineTool<
   name: 'buildShortlist',
   description:
     'Собрать шорт-лист по заявке из результатов searchKnowledgeSuppliers и searchWeb ' +
-    '(запусти их перед этим). Возвращает supplierId, источники и оценку; среднюю стоимость, ' +
-    'город, контакты, срок и рейтинг считает и показывает менеджеру код, не пересказывай их; ' +
+    '(запусти их перед этим). Возвращает supplierId, источники и оценку; цены, город, ' +
+    'контакты, срок и рейтинг показывает менеджеру код, не пересказывай их; ' +
     'baseSuppliersShown/baseSuppliersWithPrice/documentHints - числа по нашей базе в показе ' +
     '(документы-подсказки - не найденные цены); про базу не утверждай больше этого. ' +
     `недоступные источники помечены. limit не больше ${SHORTLIST_MAX_SIZE}. ` +
@@ -236,10 +227,6 @@ export const buildShortlist = defineTool<
         hasRating: z.boolean(),
       }),
     ),
-    marketStatus: z.enum(['ok', 'none']),
-    webMarketStatus: z.enum(['ok', 'none']),
-    webPricesFound: z.number().int().nonnegative(),
-    pricesFound: z.number().int().nonnegative(),
     truncated: z.number().int().nonnegative(),
     baseSuppliersShown: z.number().int().nonnegative(),
     baseSuppliersWithPrice: z.number().int().nonnegative(),
@@ -290,7 +277,6 @@ export const buildShortlist = defineTool<
     const merged = mergeCandidates(results, {
       limit: input.limit,
       locations,
-      ...(request === null ? {} : { positionCount: request.items.length }),
       externalId: (normalized) => `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`,
     });
     // Модель (с проверкой кодом) или правило упорядочивает пул: покрытие позиций ценами,
@@ -357,7 +343,6 @@ export const buildShortlist = defineTool<
     // итоговым данным - после поиска, обогащения и проверки сайтов (замечания 26.11.2026).
     const shown = withShortlistReasons(
       await checkShownSites(deps, context, located),
-      { market: merged.market, webMarket: merged.webMarket, telegramMarket: merged.telegramMarket },
       request?.items.length,
     );
     // Не показано: всё активное за вычетом показанных (пул сравнения - только его часть).
@@ -407,14 +392,6 @@ export const buildShortlist = defineTool<
       entries: shown,
       truncated,
       sources: statuses,
-      market: merged.market ?? { status: 'none' },
-      webMarket: merged.webMarket ?? { status: 'none' },
-      // Средняя по каналу пишется, только когда у канала есть цены: при выключенном источнике
-      // запись и отпечаток шорт-листа прежние.
-      ...(merged.telegramMarket === undefined ? {} : { telegramMarket: merged.telegramMarket }),
-      ...(merged.webPricesUnmatched === undefined
-        ? {}
-        : { webPricesUnmatched: merged.webPricesUnmatched }),
       ...(ordered === undefined
         ? {}
         : { compared: ordered.compared, orderMethod: ordered.method }),
@@ -432,10 +409,6 @@ export const buildShortlist = defineTool<
         hasPrice: (entry.prices ?? []).length > 0 || webPricesOf(entry).length > 0,
         hasRating: typeof entry.rating === 'number',
       })),
-      marketStatus: (proposal.market ?? { status: 'none' }).status,
-      pricesFound: proposal.market?.status === 'ok' ? proposal.market.found : 0,
-      webMarketStatus: (proposal.webMarket ?? { status: 'none' }).status,
-      webPricesFound: proposal.webMarket?.status === 'ok' ? proposal.webMarket.found : 0,
       truncated: proposal.truncated,
       ...baseCounts(proposal.entries),
       ...(deps.supplierCards === undefined || saveSuggestions(proposal.entries).length === 0

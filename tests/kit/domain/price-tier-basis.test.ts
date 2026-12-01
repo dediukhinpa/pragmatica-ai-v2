@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { computeMarketAverage, formatPriceTiers } from '../../../src/kit/domain/market-price';
+import { formatPriceTiers } from '../../../src/kit/domain/market-price';
 import { findPriceJumps } from '../../../src/kit/domain/price-diff';
 import { priceItemSchema } from '../../../src/kit/domain/models';
 import { item } from './support/price-fixtures';
@@ -36,25 +36,6 @@ describe('основание тиража: схема позиции', () => {
       false,
     );
     expect(priceItemSchema.safeParse({ ...base, priceTierBasis: 'weight' }).success).toBe(false);
-  });
-});
-
-describe('основание тиража: среднее по базе', () => {
-  test('скидочная цена по сумме заказа не идёт в точное среднее при наличии точных', () => {
-    const avg = computeMarketAverage([
-      { item: 'Одеяло', amount: 1500, currency: 'RUB' },
-      { item: 'Одеяло', amount: 1200, currency: 'RUB', tierBasis: 'order_sum', tiers: SUM_TIERS },
-    ]);
-    expect(avg).toMatchObject({ status: 'ok', found: 1 });
-    if (avg.status === 'ok') expect(avg.groups[0]?.average).toBe(1500);
-  });
-
-  test('если других цен нет, она остаётся как оценка снизу', () => {
-    const avg = computeMarketAverage([
-      { item: 'Одеяло', amount: 1200, currency: 'RUB', tierBasis: 'order_sum', tiers: SUM_TIERS },
-    ]);
-    if (avg.status !== 'ok') throw new Error('ожидалась группа');
-    expect(avg.groups[0]?.lowerBound).toBe(true);
   });
 });
 

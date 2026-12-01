@@ -227,19 +227,15 @@ export {
 } from './latest-price';
 export { leadTimeOrUndefined, looksLikeLeadTime, priceDateNotInFuture } from './lead-time';
 export {
-  MarketAverage,
-  MarketAverageGroup,
   MarketPriceSample,
   PRICE_OUTLIER_FACTOR,
   PRICE_OUTLIER_MIN_GROUP,
-  computeMarketAverage,
   dropPriceOutliers,
   formatPrice,
   formatPriceAmount,
   formatPriceBounds,
   formatPriceTiers,
   formatPriceWithQualifier,
-  marketAverageSchema,
   marketPriceSampleSchema,
   shownPrice,
 } from './market-price';

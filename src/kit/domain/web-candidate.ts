@@ -10,7 +10,7 @@ import { hasPersonName } from '@business-ai/core';
  * «нет данных».
  */
 
-/** Цена веб-кандидата структурно: число, валюта и единица (для «средней по интернету»). */
+/** Цена веб-кандидата структурно: число, валюта и единица. */
 export interface WebPrice {
   amount: number;
   /** Код валюты из `WEB_PRICE_CURRENCIES`. */
@@ -179,7 +179,7 @@ const WEB_NOTE_MAX_CHARS = 120;
 
 /**
  * Цены по позициям: `[{item, amount, currency, unit?, offer?, exact?}]`. `exact: false` - товар
- * страницы лишь похож на позицию: цена показывается с пометкой и в среднюю не идёт.
+ * страницы лишь похож на позицию: цена показывается с пометкой и точной не считается.
  */
 function parseItemPrices(value: unknown): MarketPriceSample[] {
   if (!Array.isArray(value)) return [];

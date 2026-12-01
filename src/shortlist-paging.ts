@@ -388,7 +388,6 @@ function mergePool(work: Work, results: readonly SourceResult[]): MergeOutcome {
   return mergeCandidates(results, {
     limit: work.count,
     locations: work.locations,
-    positionCount: work.request.items.length,
     externalId: (normalized) => `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`,
   });
 }
@@ -618,7 +617,6 @@ async function enrichWebEntries(
       [{ source: 'web', status: 'ok', candidates: [markWebFields(main), ...others] }],
       {
         limit: 1,
-        positionCount: items.length,
         externalId: (normalized) => `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`,
       },
     );
@@ -721,10 +719,6 @@ function extendedProposal(
     entries,
     truncated: remaining,
     sources: proposal.sources,
-    market: proposal.market,
-    webMarket: proposal.webMarket,
-    telegramMarket: proposal.telegramMarket,
-    webPricesUnmatched: proposal.webPricesUnmatched,
     // `compared` и `orderMethod` описывают только первую выдачу: на расширенном списке строка
     // «сравнено N из M» вводила бы в заблуждение, поэтому поля не переносятся.
   };
@@ -876,8 +870,8 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       shownIds: new Set(state.shownIds),
     };
     const built = await buildPage(work);
-    // «Почему в списке» - по итоговым данным страницы и средним первой выдачи (как у неё).
-    const page = withShortlistReasons(built.page, proposal, request.items.length);
+    // «Почему в списке» - по итоговым данным страницы, тем же правилом, что у первой выдачи.
+    const page = withShortlistReasons(built.page, request.items.length);
     const bothExhausted = state.baseExhausted && state.webExhausted && !built.webLimited;
     const exhausted = page.length < input.count && bothExhausted;
     state.expiresAt = pageStateExpiry(now);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { computeMarketAverage, formatPriceTiers } from '../../../src/kit/domain/market-price';
+import { formatPriceTiers } from '../../../src/kit/domain/market-price';
 import { diffPrices, findPriceJumps } from '../../../src/kit/domain/price-diff';
 import { priceItemSchema } from '../../../src/kit/domain/models';
 import { item } from './support/price-fixtures';
@@ -39,16 +39,6 @@ describe('схема позиции с тиражами', () => {
         priceTiers: [{ minQuantity: 0.5, price: 1 }, T100(1)],
       }).success,
     ).toBe(false);
-  });
-});
-
-describe('средняя по базе считается по цене минимального тиража', () => {
-  test('в среднее идёт amount (цена минимального тиража), тиражи его не меняют', () => {
-    const average = computeMarketAverage([
-      { amount: 12, currency: 'RUB', tiers: [T50(12), T100(6)] },
-      { amount: 8, currency: 'RUB' },
-    ]);
-    expect(average).toMatchObject({ status: 'ok', groups: [{ n: 2, average: 10 }] });
   });
 });
 

@@ -463,7 +463,7 @@ function settlePrices(
   return {
     items,
     share: new Map(items.map((item) => [item.supplierId, 1])),
-    // Близкий товар помечается приблизительной ценой: в среднюю по базе он не входит.
+    // Близкий товар помечается приблизительной ценой: точной ценой он не считается.
     approximate: new Set(analogs.keys()),
     analogs,
     reasons,
@@ -517,7 +517,7 @@ async function findPricesByWordStart(
   return {
     items: kept.map((entry) => entry.item),
     share: new Map([...share].filter(([id]) => suppliers.has(id))),
-    // Неполное совпадение: цена возможно другого товара, в «среднюю по базе» её не берём.
+    // Неполное совпадение: цена возможно другого товара, точной она не считается.
     approximate: new Set(kept.filter((entry) => entry.share < 1).map((entry) => entry.item)),
     analogs: new Map(),
     reasons: new Map(),
@@ -740,7 +740,7 @@ export const knowledgeSearch = {
           shortQueriesForItem(request, query);
         // Поставщик -> позиция заявки -> доля совпавших слов (1 у строгого совпадения).
         const covered = new Map<string, Map<string, number>>();
-        // Цены прайса по поставщикам и позициям заявки (для строки шорт-листа и среднего).
+        // Цены прайса по поставщикам и позициям заявки (для строки шорт-листа).
         const pricesOf = new Map<string, MarketPriceSample[]>();
         const cardsMatched = new Map<string, { card: SupplierCard; queries: Set<string> }>();
         const scope = knowledgeScopeOf(input);

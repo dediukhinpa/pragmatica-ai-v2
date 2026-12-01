@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { computeMarketAverage, type MarketPriceSample } from '../../src/kit/domain/market-price';
+import type { MarketPriceSample } from '../../src/kit/domain/market-price';
 import { PRICE_PROPOSAL_NAMESPACE } from '../../src/agents/prices/deps';
 import {
   listProposals,
@@ -79,16 +79,13 @@ describe('диск - источник правды по ценам', () => {
     expect(await deps.state.list(PRICE_PROPOSAL_NAMESPACE, null, 10)).toEqual([]);
   });
 
-  test('шорт-лист показывает справку, а среднее по рынку её не учитывает', () => {
+  test('шорт-лист показывает справку рядом с ценой диска', () => {
     const note = 'свежая неподтверждённая цена 100 RUB (письмо от 24.10.2026, на диск не внесена)';
     const prices: MarketPriceSample[] = [
       { item: 'Болт', amount: 10, currency: 'RUB', unconfirmed: note },
       { item: 'Болт', amount: 20, currency: 'RUB' },
       { item: 'Болт', amount: 30, currency: 'RUB' },
     ];
-    const market = computeMarketAverage(prices);
-    expect(market.status).toBe('ok');
-    if (market.status === 'ok') expect(market.groups[0]?.average).toBe(20);
     const lines = entryLines(
       {
         supplierId: SUPPLIER_ID,

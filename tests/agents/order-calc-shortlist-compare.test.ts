@@ -209,9 +209,10 @@ describe('причина выбора в строке шорт-листа', () =
     references: [],
   };
 
-  test('есть причина от модели - поле показано; нет (правило) - поля нет', () => {
-    const withReason = entryLines({ ...base, rankReason: 'точный товар, цена ниже' }, 0).join('\n');
-    expect(withReason).toContain('Почему в списке: точный товар, цена ниже');
-    expect(entryLines(base, 0).join('\n')).not.toContain('Почему в списке');
+  test('фраза модели не показывается: причину собирает код', () => {
+    const withReason = entryLines({ ...base, rankReason: 'точный товар, цена ниже' }, 0);
+    expect(withReason.join('\n')).not.toContain('цена ниже');
+    expect(withReason).toEqual(entryLines(base, 0));
+    expect(withReason.join('\n')).toContain('Почему в списке: найден в базе по товару заявки');
   });
 });

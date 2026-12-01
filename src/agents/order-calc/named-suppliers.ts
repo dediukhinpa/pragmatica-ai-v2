@@ -216,7 +216,6 @@ async function entryOfCard(
   }
   const merged = mergeCandidates([...extra, ...own], {
     limit: 1,
-    positionCount: positions.length,
     externalId: (normalized) => `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`,
   });
   const [entry] = merged.entries;

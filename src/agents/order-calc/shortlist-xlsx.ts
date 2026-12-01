@@ -19,7 +19,6 @@ import {
   dateNotes,
   telegramPriceNoted,
   leadTimeText,
-  marketView,
   placeText,
   priceLabel,
   siteOf,
@@ -52,7 +51,6 @@ const RATING_MODEL_LABEL = 'оценка модели';
 const RATING_RULE_LABEL = 'по правилу';
 /** Разделитель нескольких значений в одной ячейке: перенос строки. */
 const CELL_SEPARATOR = '\n';
-const SECOND_FRACTION_DIGITS = 2;
 /** Пустое сведение в таблице (решение владельца 28.10: все колонки ТЗ заполнены всегда). */
 const NO_DATA = 'нет данных';
 
@@ -62,7 +60,7 @@ export const SHORTLIST_COLUMNS = [
   'Поставщик',
   'Источник',
   'Стоимость',
-  'Средняя/мин',
+  'Минимальная цена',
   'Срок',
   'Рейтинг',
   'Обоснование рейтинга',
@@ -108,7 +106,7 @@ function pricesCell(entry: Entry): string {
   return prices.map((price) => telegramPriceNoted(price, priceCell(price))).join(CELL_SEPARATOR);
 }
 
-/** Выборка цен для среднего и минимума: цены с пометкой «приблизительно» в расчёт не берём. */
+/** Выборка цен для минимума: цены с пометкой «приблизительно» в расчёт не берём. */
 type StatSample = Pick<
   MarketPriceSample,
   'amount' | 'currency' | 'unit' | 'item' | 'vat' | 'fromTelegram'
@@ -120,17 +118,17 @@ function statsSamples(entry: Entry): StatSample[] {
   return samples.filter((price) => price.approximate !== true);
 }
 
-/** Считается ли «Средняя/мин» по ценам со страниц (цен базы нет): тогда она из интернета. */
+/** Считается ли минимум по ценам со страниц (цен базы нет): тогда он из интернета. */
 function statsFromWeb(entry: Entry): boolean {
   return (entry.prices ?? []).length === 0 && webPricesOf(entry).length > 0;
 }
 
 /**
- * «Средняя/мин» по группам одной позиции, валюты, единицы и признака НДС; одна цена - только
- * «мин». НДС в ключе группы: цена с НДС и без НДС несопоставимы, среднее между ними вводило бы
- * в заблуждение (ревью этапа 214); у строки группы стоит та же пометка НДС, что у цены.
+ * Минимальная цена по группам одной позиции, валюты, единицы и признака НДС. НДС в ключе
+ * группы: цена с НДС и без НДС несопоставимы (ревью этапа 214); у строки группы стоит та же
+ * пометка НДС, что у цены. Средней здесь нет (решение владельца 01.12.2026, п.6).
  */
-function averageCell(entry: Entry): string {
+function minPriceCell(entry: Entry): string {
   const groups = new Map<string, StatSample[]>();
   for (const sample of statsSamples(entry)) {
     const key = JSON.stringify([
@@ -138,7 +136,7 @@ function averageCell(entry: Entry): string {
       sample.currency,
       sample.unit === undefined ? '' : normalizeUnit(sample.unit),
       vatNote(sample.vat),
-      // Цены базы и канала в одну среднюю не смешиваются (у канала своя пометка).
+      // Цены базы и канала в одну группу не смешиваются (у канала своя пометка).
       sample.fromTelegram === true,
     ]);
     groups.set(key, [...(groups.get(key) ?? []), sample]);
@@ -149,17 +147,14 @@ function averageCell(entry: Entry): string {
     const [first] = group;
     if (first === undefined) continue;
     const amounts = group.map((sample) => sample.amount);
-    const min = Math.min(...amounts);
-    const mean = amounts.reduce((sum, amount) => sum + amount, 0) / amounts.length;
-    const fmt = (amount: number): string =>
-      formatPrice({ amount, currency: first.currency, unit: first.unit });
+    const min = formatPrice({
+      amount: Math.min(...amounts),
+      currency: first.currency,
+      unit: first.unit,
+    });
     const head = first.item === undefined ? '' : `${first.item}: `;
-    const body =
-      group.length === 1
-        ? `${head}мин ${fmt(min)}`
-        : `${head}ср. ${fmt(Number(mean.toFixed(SECOND_FRACTION_DIGITS)))}, мин ${fmt(min)}`;
-    const text = `${body} (${vatNote(first.vat)})`;
-    // Среднее и минимум по ценам страниц - тоже сведения из интернета; по ценам канала - из канала.
+    const text = `${head}${min} (${vatNote(first.vat)})`;
+    // Минимум по ценам страниц - тоже сведение из интернета, по ценам канала - из канала.
     if (fromWeb) lines.push(withWebNote(text));
     else lines.push(telegramPriceNoted(first, text));
   }
@@ -198,7 +193,7 @@ function entryRow(entry: Entry, index: number): TableCell[] {
     entry.name,
     entry.sources.map((source) => sourceLabel(source)).join(', '),
     orNoData(pricesCell(entry)),
-    averageCell(entry),
+    minPriceCell(entry),
     orNoData(leadTimeText(entry)),
     orNoData(ratingCell(entry)),
     ratingWhyCell(entry),
@@ -216,26 +211,13 @@ function dateText(createdAt: string): string {
 }
 
 /**
- * Листы файла: «Шорт-лист» (по строке на поставщика) и «Заявка» (номер, дата, средние по базе и
- * по интернету, сколько кандидатов сравнено). Чистая функция: время берётся из шорт-листа.
+ * Листы файла: «Шорт-лист» (по строке на поставщика) и «Заявка» (название, дата, сколько
+ * кандидатов сравнено). Чистая функция: время берётся из шорт-листа.
  */
 export function buildShortlistSheets(
   proposal: ShortlistProposal,
   label: string = DEFAULT_REQUEST_LABEL,
 ): TableSheet[] {
-  const hasTiers = proposal.entries.some((entry) =>
-    entry.prices?.some((price) => price.tiers !== undefined),
-  );
-  const view = marketView(
-    proposal.market,
-    proposal.webMarket,
-    proposal.webPricesUnmatched,
-    hasTiers,
-    false,
-    true,
-    proposal.telegramMarket,
-  );
-  const cell = (lines: readonly string[]): string => lines.join(CELL_SEPARATOR);
   const shown = proposal.entries.length;
   const info: TableCell[][] = [
     ['Заявка', label],
@@ -244,10 +226,6 @@ export function buildShortlistSheets(
     ...(proposal.compared !== undefined && proposal.compared !== shown
       ? [['Сравнено кандидатов', proposal.compared]]
       : []),
-    ['Средняя по базе', cell(view.base)],
-    ['Средняя по интернету', cell(view.web)],
-    ...(view.telegram.length === 0 ? [] : [['Средняя по Telegram-каналу', cell(view.telegram)]]),
-    ...(view.note === '' ? [] : [['Пометки', view.note]]),
   ];
   return [
     {

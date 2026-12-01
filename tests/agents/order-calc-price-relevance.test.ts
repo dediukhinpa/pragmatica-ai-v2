@@ -120,7 +120,7 @@ describe('проверка релевантности строк прайсов 
     expect(items[0]?.names.map((n) => n.name)).toContain('Сокочай Имбирь, Апельсин и Мёд');
   });
 
-  test('отсеянная строка не даёт цену в шорт-лист и среднюю', async () => {
+  test('отсеянная строка не даёт цену в шорт-лист', async () => {
     const deps = await seed();
     deps.priceRelevance = new MemoryPriceRelevanceChecker(teaRejecting);
     await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);

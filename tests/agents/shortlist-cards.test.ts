@@ -85,12 +85,6 @@ function proposalOf(entries: Entry[], truncated = 0, compared = COMPARED): Short
       { source: 'knowledge', status: 'ok' },
       { source: 'web', status: 'ok' },
     ],
-    market: {
-      status: 'ok',
-      found: 2,
-      groups: [{ currency: 'RUB', unit: 'т', n: 2, average: 60500, min: 60000, max: 61000 }],
-    },
-    webMarket: { status: 'none' },
   };
 }
 
@@ -113,9 +107,8 @@ describe('шорт-лист карточками', () => {
     expect(JSON.stringify(message.blocks)).not.toContain('не указано');
   });
 
-  test('сверху обе средние, а текст-откат остаётся полным', () => {
-    expect(message.blocksLead).toContain('[B]Средняя цена по нашей базе:[/B] 60 500 ₽/т');
-    expect(message.blocksLead).toContain('[B]Средняя цена по интернету:[/B] нет данных');
+  test('средней цены нет, а текст-откат остаётся полным', () => {
+    expect(JSON.stringify(message)).not.toMatch(/средн/iu);
     expect(message.text).toContain('1. Поставщик: Поставщик 1');
     expect(message.text).toContain('Можно ответить своими словами');
   });
@@ -157,7 +150,7 @@ describe('шорт-лист карточками', () => {
       expect(names.slice(0, 5)).toEqual(['Стоимость', 'Срок', 'Рейтинг', 'Город', 'Контакты']);
     }
     const nine = grids[8]?.rows ?? [];
-    expect(nine.map((row) => row.value)).toEqual(Array(5).fill('нет данных'));
+    expect(nine.slice(0, 5).map((row) => row.value)).toEqual(Array(5).fill('нет данных'));
   });
 
   test('строка «сколько сравнено»: склонение, пусто при равенстве и без данных', () => {
