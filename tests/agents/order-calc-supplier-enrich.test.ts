@@ -470,6 +470,67 @@ describe('обогащение карточек базы: отраслевые �
   });
 });
 
+describe('обогащение карточек базы: страницы для автосохранения контактов', () => {
+  const pages = { 'luna-pack.example': [{ url: `${SITE}/`, text: 'Главная страница' }] };
+  const enricher = () => new MemoryWebCandidateEnricher(() => ({}));
+
+  test('порта нет (флаг выключен): карточка не меняется, ФИО никуда не попадает', async () => {
+    const h = await harness({ pages, enricher: enricher() });
+    const before = await h.deps.suppliers.getCard('luna');
+    await build(h);
+    expect(await h.deps.suppliers.getCard('luna')).toEqual(before);
+    const stored = await h.deps.state.get(SUPPLIER_ENRICH_NAMESPACE, 'luna');
+    expect(JSON.stringify([stored, h.logged, await entryOf(h)])).not.toContain('Руководов');
+    expect(h.logged.some((item) => item.event.startsWith('contact_autosave'))).toBe(false);
+  });
+
+  test('порт есть: получает страницы поставщика, в кэш и журнал они не попадают', async () => {
+    const saved: unknown[] = [];
+    // Почты в реестре нет: сайт читается, и его страницы тоже нужны записи.
+    const html = registryHtml(INN).replace(',"email":"sales@luna-pack.example"', '');
+    const h = await harness({
+      pages,
+      enricher: enricher(),
+      registry: { [REGISTRY_URL]: html, [OTHER_REGISTRY_URL]: registryHtml(OTHER_INN) },
+    });
+    const save = async (evidence: unknown): Promise<void> => void saved.push(evidence);
+    h.deps.contactAutosave = { start: async () => ({ save }) };
+    await build(h);
+    // Страница другой компании (чужой ИНН) записи не передаётся.
+    expect(saved).toEqual([
+      {
+        supplierId: 'luna',
+        registryPages: [{ url: REGISTRY_URL, html }],
+        sitePages: [{ url: `${SITE}/`, text: 'Главная страница' }],
+      },
+    ]);
+    const stored = await h.deps.state.get(SUPPLIER_ENRICH_NAMESPACE, 'luna');
+    expect(JSON.stringify([stored, h.logged])).not.toContain('Руководов');
+  });
+
+  test('запись в этом ходе запрещена: обогащение идёт как обычно', async () => {
+    const h = await harness();
+    h.deps.contactAutosave = { start: async () => null };
+    await build(h);
+    expect((await entryOf(h))?.webEnrichment?.match).toBe('inn');
+  });
+
+  test('сбой проверки права или записи обогащение не ломает, в журнале только код', async () => {
+    const failing = async (): Promise<never> => {
+      throw new DomainError('conflict', DIRECTOR);
+    };
+    for (const start of [failing, async () => ({ save: failing })]) {
+      const h = await harness();
+      h.deps.contactAutosave = { start };
+      await build(h);
+      expect((await entryOf(h))?.webEnrichment?.match).toBe('inn');
+      const failed = h.logged.filter((item) => item.event === 'contact_autosave_failed');
+      // Имя класса ошибки, без её текста: в тексте могут быть данные.
+      expect(failed.map((item) => item.fields)).toEqual([{ code: 'DomainError' }]);
+    }
+  });
+});
+
 describe('текст запроса поставщику: почта из интернета', () => {
   test('вместо «адрес не найден» - найденная почта с пометкой', async () => {
     const h = await harness();

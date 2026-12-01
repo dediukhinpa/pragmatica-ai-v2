@@ -1,7 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { removeTempDirs } from '@business-ai/testing';
 import type { OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import { attachModelAdapters, type ModelAdapterInput } from '../../src/assembly/model-adapters';
 import { pragmatikaConfigSchema } from '../../src/config';
+import { pragmatikaRuntime } from '../../src/runtime';
+import { buildPragmatika } from './support';
+
+afterAll(removeTempDirs);
 
 /**
  * Флаги сводки и отраслевых сайтов (доработки 01.12.2026, п.4 и 5) в сборке: по умолчанию
@@ -45,6 +50,23 @@ function attach(env: Record<string, string> = {}): Attached {
   attachModelAdapters(input as unknown as ModelAdapterInput);
   return { orderCalc, logged };
 }
+
+describe('флаг записи контактов без ответа сотрудника', () => {
+  /** Есть ли порт записи в настоящей сборке. */
+  function autosaveWith(env: Record<string, string>): boolean {
+    buildPragmatika(env);
+    return pragmatikaRuntime()?.orderCalc.contactAutosave !== undefined;
+  }
+
+  test('по умолчанию выключен, включается только вместе с карточками', () => {
+    const cards = { SUPPLIER_CARDS_ENABLED: 'true' };
+    const on = { SUPPLIER_CONTACTS_AUTOSAVE_ENABLED: 'true' };
+    expect(autosaveWith(cards)).toBe(false);
+    expect(autosaveWith({ ...cards, SUPPLIER_CONTACTS_AUTOSAVE_ENABLED: '' })).toBe(false);
+    expect(autosaveWith({ ...on, SUPPLIER_CARDS_ENABLED: 'false' })).toBe(false);
+    expect(autosaveWith({ ...cards, ...on })).toBe(true);
+  });
+});
 
 describe('флаги сводки и отраслевых сайтов', () => {
   test('по умолчанию выключены; заполненный список сам ничего не включает', () => {

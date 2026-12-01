@@ -1,0 +1,17 @@
+--- src/application/agents/documents/party-data.ts
++++ src/application/agents/documents/party-data.ts
+@@ -1,4 +1,4 @@
+-import { primaryContact, supplierFromCard } from '../../../domain/supplier-card';
++import { contactNameForUse, primaryContact, supplierFromCard } from '../../../domain/supplier-card';
+ import { type ChecklistItem } from '../../../domain/supplier-document';
+ import { type DealDocument } from '../../../domain/models';
+ import type { TurnInitiator } from '@business-ai/core';
+@@ -92,7 +92,7 @@
+       ? await supplierOfRequest(deps, doc.requestId, doc.supplierId)
+       : supplierFromCard(card);
+   const main = card === null ? undefined : primaryContact(card.contacts);
+-  const name = main?.fullName ?? supplier?.contactName;
++  const name = contactNameForUse(main) ?? supplier?.contactName;
+   const email = main?.email ?? supplier?.email;
+   const phone = main?.phone;
+   const clean = (value: string | undefined): string | undefined => {

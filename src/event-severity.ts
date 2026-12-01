@@ -47,6 +47,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_site_contacts: 'info',
   // П.4 и 5: сводка по кандидатам и отраслевые сайты. Сбой не мешает пополнению базы, сводки
   // просто нет. Отброшенные адреса списка - ошибка в настройке, её должен увидеть владелец.
+  contact_autosave: 'info',
+  contact_autosave_failed: 'warning',
+  contact_autosave_audit_failed: 'warning',
   supplier_digest: 'info',
   supplier_digest_failed: 'warning',
   industry_sites: 'info',

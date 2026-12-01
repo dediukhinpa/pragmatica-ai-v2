@@ -71,6 +71,7 @@ import {
   DEFAULT_PRICE_STALE_EXCLUDE_PATTERN as DEFAULT_STALE_EXCLUDE,
 } from '../kit/domain/price-stale-scope';
 import { pragmatikaPortsOf } from '../ports';
+import { createContactAutosave } from '../supplier-contact-autosave';
 import {
   setPragmatikaRuntime,
   type MailProposalsRuntime,
@@ -627,6 +628,9 @@ function wireSupplierCards(
   deps.documents.supplierCards = cardsDeps;
   deps.siteExport.supplierCards = cardsDeps;
   deps.orderCalc.supplierCards = cardsDeps;
+  if (project.SUPPLIER_CONTACTS_AUTOSAVE_ENABLED === 'true') {
+    deps.orderCalc.contactAutosave = createContactAutosave(cardsDeps);
+  }
   // Правило про фото визитки в промпте - только когда фото читаются как текст (режим tokens).
   const cardsOption: { supplierCards?: SupplierCardsAgentOptions } = {
     supplierCards: config.vision.textGate.mode === 'tokens' ? { businessCardPhoto: true } : {},

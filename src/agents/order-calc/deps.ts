@@ -5,7 +5,7 @@ import type { SupplierEnrichSettings } from './supplier-enrich';
 import type { SupplierRatingDeps } from './supplier-rating';
 import type { TelegramChannelDeps } from './telegram-source';
 import type { AgentCallCapable, AgentCallDeps } from '@business-ai/core';
-import type { HandoffCapable, HandoffDeps } from '@business-ai/core';
+import type { HandoffCapable, HandoffDeps, ToolContext } from '@business-ai/core';
 import type { MailSenderTrustSettings } from '@business-ai/core';
 import type { ConversationHistoryHost } from '@business-ai/core';
 import type { CreateFileHost } from '@business-ai/core';
@@ -233,6 +233,12 @@ export interface OrderCalcDeps extends HandoffCapable,
    */
   industrySites?: IndustrySitesSettings | undefined;
   /**
+   * Запись найденных контактов в карточку без ответа сотрудника
+   * (`SUPPLIER_CONTACTS_AUTOSAVE_ENABLED`). Нет - люди на страницах реестров не разбираются и
+   * в карточку ничего не пишется.
+   */
+  contactAutosave?: ContactAutosave | undefined;
+  /**
    * Обогащение карточек поставщиков базы через интернет (этап 121): бюджет на сборку и сутки
    * (`WEB_ENRICH_SUPPLIERS_*`). Нет - обогащения нет. Нужен также читатель страниц с `readUrl`.
    */
@@ -255,6 +261,25 @@ export interface OrderCalcDeps extends HandoffCapable,
 /** Настройки ответа на напоминание. */
 interface ReminderReplySettings {
   timezone: string;
+}
+
+/** Страницы, прочитанные обогащением одного поставщика; что из них взять, решает запись. */
+export interface ContactAutosaveEvidence {
+  supplierId: string;
+  /** Страницы реестров, совпавшие с поставщиком (по ИНН или по названию). */
+  registryPages: Array<{ url: string; html: string }>;
+  /** Страницы сайта. Сайт поставщика это или нет, запись проверяет сама. */
+  sitePages: Array<{ url: string; text: string }>;
+}
+
+/** Запись контактов в одном ходе, право сотрудника уже проверено. */
+export interface ContactAutosaveSession {
+  save(evidence: ContactAutosaveEvidence): Promise<void>;
+}
+
+export interface ContactAutosave {
+  /** `null` - писать нельзя: ход начал не сотрудник, права нет или его не удалось проверить. */
+  start(context: ToolContext): Promise<ContactAutosaveSession | null>;
 }
 
 /** Отраслевые сайты: список Прагматики и пределы расхода (их соблюдает код). */

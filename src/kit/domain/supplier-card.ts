@@ -401,6 +401,21 @@ export function missingContactRoles(card: Pick<SupplierCard, 'contacts'>): Conta
   );
 }
 
+/** Начало `source` контакта, который код нашёл и записал сам, без ответа сотрудника. */
+export const AUTO_CONTACT_SOURCE_PREFIX = 'Найдено автоматически: ';
+
+/**
+ * ФИО контакта для модели, шорт-листа и документов. Имя человека, записанное без сотрудника
+ * (директор и владельцы из реестров), туда не идёт: сотрудник видит его в самой карточке.
+ */
+export function contactNameForUse(
+  contact: Pick<SupplierContact, 'fullName' | 'source'> | undefined,
+): string | undefined {
+  return contact?.source?.startsWith(AUTO_CONTACT_SOURCE_PREFIX) === true
+    ? undefined
+    : contact?.fullName;
+}
+
 /** Основной контакт карточки; undefined, если контактов нет. */
 export function primaryContact(contacts: readonly SupplierContact[]): SupplierContact | undefined {
   return contacts.find((contact) => contact.isPrimary) ?? contacts[0];
@@ -413,11 +428,12 @@ export function primaryContact(contacts: readonly SupplierContact[]): SupplierCo
 export function supplierFromCard(card: SupplierCard): Supplier {
   const main = primaryContact(card.contacts);
   const email = main?.email ?? card.contacts.find((contact) => contact.email !== undefined)?.email;
+  const contactName = contactNameForUse(main);
   const supplier: Supplier = {
     id: card.id,
     name: card.name,
     ...(email === undefined ? {} : { email }),
-    ...(main?.fullName === undefined ? {} : { contactName: main.fullName }),
+    ...(contactName === undefined ? {} : { contactName }),
   };
   for (const key of ['inn', ...OTHER_REQUISITES] as const) {
     const value = card[key];

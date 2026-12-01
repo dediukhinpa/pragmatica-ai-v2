@@ -7,6 +7,7 @@ import {
   MAX_EMAIL_LENGTH,
   MAX_NOTE_LENGTH,
   MAX_SUPPLY_ITEM_LENGTH,
+  contactNameForUse,
   normalizeInn,
   normalizeSupplierCard,
   primaryContact,
@@ -159,8 +160,10 @@ export const cardViewSchema = z.object({
 export type CardView = z.infer<typeof cardViewSchema>;
 
 function maskedContact(contact: SupplierContact): z.infer<typeof maskedContactSchema> {
+  // Имя, записанное без сотрудника, модели не отдаётся; роли видны: по ним ясно, кого нет.
+  const fullName = contactNameForUse(contact);
   return {
-    ...(contact.fullName === undefined ? {} : { fullName: maskDigitSeries(contact.fullName) }),
+    ...(fullName === undefined ? {} : { fullName: maskDigitSeries(fullName) }),
     ...(contact.position === undefined ? {} : { position: maskDigitSeries(contact.position) }),
     ...(contact.email === undefined ? {} : { email: maskEmail(contact.email) }),
     ...(contact.phone === undefined ? {} : { phone: maskPhone(contact.phone) }),

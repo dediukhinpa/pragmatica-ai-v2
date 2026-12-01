@@ -127,7 +127,8 @@ describe('источники сводки', () => {
 
 describe('текст сводки', () => {
   test('ссылки, дата и «не нашли» подставлены кодом, неиспользованных ссылок нет', () => {
-    const accepted = acceptQuotes({ items: [item('prices', 1, 'Цена набора от 450 руб')] }, SOURCES);
+    const prices = item('prices', 1, 'Цена набора от 450 руб');
+    const accepted = acceptQuotes({ items: [prices] }, SOURCES);
     const text = buildDigestText('ёлочные игрушки', accepted, SOURCES, DATE);
     expect(text).toContain('Цены: «Цена набора от 450 руб» [1]');
     expect(text).toContain(`Источники, просмотрены ${DATE}:\n[1] https://elka.test/about`);

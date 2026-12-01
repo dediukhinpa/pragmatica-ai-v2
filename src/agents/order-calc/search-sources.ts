@@ -10,6 +10,7 @@ import {
 import { isStalePrice, latestPerLine } from '../../kit/domain/latest-price';
 import { leadTimeOrUndefined, priceDateNotInFuture } from '../../kit/domain/lead-time';
 import {
+  contactNameForUse,
   primaryContact,
   supplierFromCard,
   type SupplierCard,
@@ -275,7 +276,7 @@ function specializationOf(card: SupplierCard): string | undefined {
 function contactsLine(card: SupplierCard): string | undefined {
   const main = primaryContact(card.contacts);
   if (main === undefined) return undefined;
-  const parts = [main.fullName, main.phone, main.email].filter(
+  const parts = [contactNameForUse(main), main.phone, main.email].filter(
     (part): part is string => part !== undefined,
   );
   return parts.length === 0 ? undefined : parts.join(', ');

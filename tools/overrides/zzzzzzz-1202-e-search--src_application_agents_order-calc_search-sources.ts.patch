@@ -1,0 +1,20 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -3,7 +3,7 @@
+ import { SUPPLIER_SOURCES, normalizeSupplierName, type SourceResult, type SupplierCandidate, type SupplierSource } from '../../../domain/shortlist';
+ import { isStalePrice, latestPerLine } from '../../../domain/latest-price';
+ import { leadTimeOrUndefined, priceDateNotInFuture } from '../../../domain/lead-time';
+-import { primaryContact, supplierFromCard, type SupplierCard } from '../../../domain/supplier-card';
++import { contactNameForUse, primaryContact, supplierFromCard, type SupplierCard } from '../../../domain/supplier-card';
+ import { cardPlace } from '../../../domain/supplier-card-extra';
+ import { productQueryWithoutPackaging, significantProductTokens, splitProductParts, wordStartMatches, wordStartShare } from '../../../domain/product-search';
+ import { type PriceItem, type PurchaseRequest } from '../../../domain/models';
+@@ -240,7 +240,7 @@
+ function contactsLine(card: SupplierCard): string | undefined {
+   const main = primaryContact(card.contacts);
+   if (main === undefined) return undefined;
+-  const parts = [main.fullName, main.phone, main.email].filter(
++  const parts = [contactNameForUse(main), main.phone, main.email].filter(
+     (part): part is string => part !== undefined,
+   );
+   return parts.length === 0 ? undefined : parts.join(', ');

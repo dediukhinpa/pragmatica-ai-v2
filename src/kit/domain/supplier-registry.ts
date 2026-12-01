@@ -100,14 +100,14 @@ function decodeEntities(text: string): string {
 }
 
 /** Текст без тегов, сущности подставлены, пробелы схлопнуты. */
-function plainText(html: string): string {
+export function plainText(html: string): string {
   return decodeEntities(html.replace(/<[^>]*>/gu, ' '))
     .replace(/\s+/gu, ' ')
     .trim();
 }
 
 /** Страница без скриптов, стилей и комментариев (кроме JSON-LD, он берётся отдельно). */
-function stripNoise(html: string): string {
+export function stripNoise(html: string): string {
   return html
     .replace(/<!--[\s\S]*?-->/gu, ' ')
     .replace(/<script\b(?![^>]*ld\+json)[\s\S]*?<\/script>/giu, ' ')

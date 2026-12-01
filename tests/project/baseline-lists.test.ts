@@ -77,6 +77,8 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['SUPPLIER_DISCOVERY_ENABLED', 'true'],
   // Доработки 01.12.2026, п.4 и 5: платные, по умолчанию выключены.
   ['SUPPLIER_DIGEST_ENABLED', 'false'],
+  // Ответ 3: до согласования с юристом выключено.
+  ['SUPPLIER_CONTACTS_AUTOSAVE_ENABLED', 'false'],
   ['WEB_INDUSTRY_SITES_ENABLED', 'false'],
   ['WEB_INDUSTRY_SITES', undefined],
   ['WEB_INDUSTRY_SEARCHES_PER_SUPPLIER', 2],

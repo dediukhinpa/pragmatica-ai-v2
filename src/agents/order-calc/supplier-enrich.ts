@@ -23,7 +23,7 @@ import { type ShortlistEntry } from '../../kit/domain/shortlist';
 import { type SupplierCard } from '../../kit/domain/supplier-card';
 import { cardPlace, cardSearchCity } from '../../kit/domain/supplier-card-extra';
 import type { SupplierSiteChooser } from '../../kit/ports/web-candidate-model';
-import type { WebSearchHit } from '@business-ai/core';
+import type { WebPage, WebSearchHit } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
 import {
   externalQueryProblem,
@@ -35,9 +35,14 @@ import {
   stableHash,
   toStoredJson,
 } from '@business-ai/core';
-import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './deps';
+import {
+  EXTERNAL_SUPPLIER_PREFIX,
+  type ContactAutosaveEvidence,
+  type ContactAutosaveSession,
+  type OrderCalcDeps,
+} from './deps';
 import { codeOf, enrichmentQuery, withTimeout } from './web-enrichment';
-import { readCandidatePageTexts } from './web-page-facts';
+import { labelledPageText, readCandidatePages } from './web-page-facts';
 
 /**
  * Обогащение карточек поставщиков базы через интернет (этап 121, тема 4). Для показанного в
@@ -45,8 +50,9 @@ import { readCandidatePageTexts } from './web-page-facts';
  * сайта: поиск (Яндекс) по названию, затем страницы реестров юрлиц (checko, rusprofile,
  * list-org), которые разбирает КОД по разметке, затем сайт поставщика (чтение страниц и
  * извлечение фактов существующим обогащением). Найденное показывается в шорт-листе с
- * пометкой «из интернета». В карточку без подтверждения сотрудника ничего не пишется; ФИО
- * руководителя с реестра не читается вовсе, страницы реестров модели не отдаются.
+ * пометкой «из интернета». Страницы реестров модели не отдаются, ФИО этот модуль не читает. В
+ * карточку без ответа сотрудника ничего не пишется, кроме контактов при включённом
+ * `contactAutosave`: ему передаются уже прочитанные страницы, проверки и запись - там.
  */
 
 /** Пространство кэша: ключ - поставщик, значение - результат с отметкой времени. */
@@ -261,6 +267,7 @@ async function findInRegistries(
   context: ToolContext,
   card: SupplierCard,
   urls: readonly string[],
+  evidence: ContactAutosaveEvidence | undefined,
 ): Promise<SupplierEnrichment | null> {
   let best: SupplierEnrichment | null = null;
   for (const url of urls.slice(0, REGISTRY_READS_PER_SUPPLIER)) {
@@ -272,6 +279,7 @@ async function findInRegistries(
     if (data === null) continue;
     const match = matchRegistry({ name: supplierSearchName(card.name), inn: card.inn }, data);
     if (match === null) continue;
+    evidence?.registryPages.push({ url: outcome.pages[0]?.url ?? url, html });
     const page = withoutIndustrySite(deps, enrichmentFromRegistry(match, data));
     if (best === null) {
       best = page;
@@ -293,11 +301,14 @@ export async function enrichFromSite(
   context: ToolContext,
   card: Pick<SupplierCard, 'name'>,
   siteUrl: string,
+  onPages?: (pages: readonly WebPage[]) => void,
 ): Promise<Partial<SupplierEnrichment>> {
   const enricher = deps.webEnricher;
   if (enricher === undefined) return {};
-  const texts = await readCandidatePageTexts(deps, context, siteUrl);
-  if (texts.length === 0) return {};
+  const pages = await readCandidatePages(deps, context, siteUrl);
+  if (pages.length === 0) return {};
+  onPages?.(pages);
+  const texts = pages.map(labelledPageText);
   try {
     const raw = await withTimeout(
       (signal) => enricher.extract({ name: card.name, url: siteUrl, texts }, { signal }),
@@ -486,6 +497,7 @@ async function enrichOne(
   card: SupplierCard,
   query: SupplierQueries,
   stats: EnrichStats,
+  evidence: ContactAutosaveEvidence | undefined,
 ): Promise<OneResult> {
   // Без сайта и ИНН в карточке: сначала короткая проверка, что название - компания. «Вяленые
   // фрукты и орехи» - категория из имени файла прайса, поиск по ней приводит на мусор (28.10).
@@ -526,7 +538,7 @@ async function enrichOne(
   const registryUrls = search.hits
     .filter((hit) => registryKindOfUrl(hit.url) !== null)
     .map((hit) => hit.url);
-  const registry = await findInRegistries(deps, context, card, registryUrls);
+  const registry = await findInRegistries(deps, context, card, registryUrls, evidence);
   let found: SupplierEnrichment | null = registry;
   // Сайт: найденный на реестре (после совпадения), указанный в карточке, иначе из выдачи.
   let siteUrl = siteUrlOf(registry?.site ?? card.website);
@@ -548,7 +560,9 @@ async function enrichOne(
   if (siteUrl !== null) {
     const base: SupplierEnrichment = found ?? { match: 'site', site: siteUrl };
     if (needsSiteRead(base, card)) {
-      const facts = await enrichFromSite(deps, context, card, siteUrl);
+      const facts = await enrichFromSite(deps, context, card, siteUrl, (pages) =>
+        evidence?.sitePages.push(...pages.map(({ url, text }) => ({ url, text }))),
+      );
       siteHit = Object.keys(facts).length > 0;
       if (siteHit) {
         found = {
@@ -581,6 +595,41 @@ async function enrichOne(
     }
   }
   return { found, registryHit: registry !== null, siteHit, searchSite, notCompany: false };
+}
+
+/**
+ * Начать запись контактов; `null` - её нет или она в этом ходе запрещена. Сбой проверки права
+ * равен отказу: обогащение идёт как обычно, в карточки ничего не пишется.
+ */
+async function startAutosave(
+  deps: OrderCalcDeps,
+  context: ToolContext,
+): Promise<ContactAutosaveSession | null> {
+  if (deps.contactAutosave === undefined) return null;
+  try {
+    return await deps.contactAutosave.start(context);
+  } catch (error) {
+    if (context.signal?.aborted === true) throw error;
+    deps.log?.('contact_autosave_failed', { code: codeOf(error) });
+    return null;
+  }
+}
+
+/** Записать контакты одного поставщика. Сбой записи не портит уже найденное обогащением. */
+async function autosaveContacts(
+  deps: OrderCalcDeps,
+  context: ToolContext,
+  session: ContactAutosaveSession | null,
+  evidence: ContactAutosaveEvidence | undefined,
+): Promise<void> {
+  if (session === null || evidence === undefined) return;
+  if (evidence.registryPages.length === 0 && evidence.sitePages.length === 0) return;
+  try {
+    await session.save(evidence);
+  } catch (error) {
+    if (context.signal?.aborted === true) throw error;
+    deps.log?.('contact_autosave_failed', { code: codeOf(error) });
+  }
 }
 
 /**
@@ -626,6 +675,7 @@ export async function enrichShownSuppliers(
     .map((id) => cards.get(id))
     .filter((card): card is SupplierCard => card !== undefined && anyMissing(missingOf(card)));
   stats.candidates = targets.length;
+  const autosave = targets.length === 0 ? null : await startAutosave(deps, context);
   let stopped = false;
 
   await mapPool(targets, settings.concurrency, async (card) => {
@@ -641,7 +691,9 @@ export async function enrichShownSuppliers(
     if (query === null) return;
     stats.tried += 1;
     try {
-      const one = await enrichOne(deps, context, card, query, stats);
+      const evidence: ContactAutosaveEvidence | undefined =
+        autosave === null ? undefined : { supplierId: card.id, registryPages: [], sitePages: [] };
+      const one = await enrichOne(deps, context, card, query, stats, evidence);
       if (one.registryHit) stats.registryHit += 1;
       if (one.siteHit) stats.siteHit += 1;
       if (one.searchSite) stats.searchSite += 1;
@@ -652,6 +704,7 @@ export async function enrichShownSuppliers(
       // Исключение - вердикт «не компания»: он не сбой, а ответ модели, повтор дал бы тот же
       // вызов на каждой сборке; null в кэше читается как «найденного нет».
       if (one.found !== null || one.notCompany) await saveCached(deps, card, one.found);
+      await autosaveContacts(deps, context, autosave, evidence);
       const rest = one.found === null ? null : onlyMissing(one.found, card);
       if (rest !== null) found.set(card.id, rest);
     } catch (error) {

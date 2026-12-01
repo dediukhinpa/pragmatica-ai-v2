@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  AUTO_CONTACT_SOURCE_PREFIX,
   cardFromParts,
+  contactNameForUse,
   duplicateReasons,
   findDuplicateKeys,
   DUPLICATE_REASON_LABELS,
@@ -171,6 +173,17 @@ describe('связь с прежним Supplier', () => {
     expect(supplier.contactName).toBe('Петров Пётр');
     expect(supplier.inn).toBe(FULL_CARD.inn);
     expect('contacts' in supplier).toBe(false);
+  });
+
+  test('имя, записанное без сотрудника, в прежнюю запись, шорт-лист и документы не идёт', () => {
+    const contact = { fullName: 'Руководов Иван Петрович', phone: '+78435550101', isPrimary: true };
+    const auto = { ...contact, source: `${AUTO_CONTACT_SOURCE_PREFIX}https://checko.ru/x` };
+    expect(contactNameForUse(auto)).toBeUndefined();
+    expect('contactName' in supplierFromCard({ ...FULL_CARD, contacts: [auto] })).toBe(false);
+    // Источник, указанный сотрудником, имя не прячет.
+    const known = { ...contact, source: 'визитка' };
+    expect(contactNameForUse(known)).toBe(contact.fullName);
+    expect(contactNameForUse(undefined)).toBeUndefined();
   });
 
   test('primaryContact: помеченный, иначе первый', () => {
