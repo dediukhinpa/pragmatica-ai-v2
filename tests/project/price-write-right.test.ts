@@ -16,13 +16,18 @@ import {
 } from '@business-ai/core';
 import { ACTION_WRITE_PRICE_BASE, PROJECT_ACCESS_RESTRICTIONS } from '../../src/access-actions';
 import { commitPriceImport } from '../../src/agents/prices/commit-price-import';
-import { PRICES_AGENT_ID } from '../../src/agents/prices/deps';
+import {
+  PRICES_AGENT_ID,
+  SCRIPT_UNCONFIRMED_NAMESPACE,
+} from '../../src/agents/prices/deps';
 import { employeeAccessVerdict } from '../../src/agents/prices/employee-threads';
 import { DISK_SYNC_THREAD_PREFIX } from '../../src/agents/prices/price-disk-sync';
+import { loadImportMeta, saveImportMeta } from '../../src/agents/prices/price-state';
 import { readPriceFile } from '../../src/agents/prices/read-price-file';
 import { runDataScript } from '../../src/agents/prices/run-data-script';
 import { savePriceImport } from '../../src/agents/prices/save-price-import';
 import { stagePriceRows } from '../../src/agents/prices/stage-price-rows';
+import { stagingImportId } from '../../src/agents/prices/staging-source';
 import { tableFormFingerprint } from '../../src/agents/prices/table-form';
 import {
   MemorySupplierPriceScripts,
@@ -414,6 +419,27 @@ describe('сохранённый скрипт разбора - отложенн�
         expect(summary['scriptVersion']).toBeNull();
         expect(saved).toBeNull();
       }
+    });
+  }
+
+  for (const [name, access, confirmed] of [
+    ['с правом', granted(ACTION_WRITE_PRICE_BASE), true],
+    ['без права', granted('chat.message'), false],
+  ] as const) {
+    test(`предложение фиксирует сотрудник ${name}: скрипт подтверждён - ${confirmed}`, async () => {
+      // Скрипт сохранил сотрудник с правом, метка «не подтверждён» стоит.
+      await runScript(granted(ACTION_WRITE_PRICE_BASE));
+      const hash = (await deps.files.stat(FILE))?.hash ?? '';
+      const importId = stagingImportId(SUPPLIER_ID, hash);
+      const mark = () => deps.state.get(SCRIPT_UNCONFIRMED_NAMESPACE, `import:${importId}`);
+      expect(await mark()).not.toBeNull();
+      // Набор из чата в базу не пишется: предложить его может каждый, отказа здесь нет.
+      const meta = await loadImportMeta(deps, importId);
+      if (meta === null) throw new Error('нет сведений об импорте');
+      await saveImportMeta(deps, importId, { ...meta, source: 'intake' });
+      const out = await commit(hash, WRITER_CTX, withAccess(access));
+      expect(out.status).toBe('proposed_not_written');
+      expect((await mark()) === null).toBe(confirmed);
     });
   }
 });
