@@ -17,9 +17,13 @@ from docx.shared import Pt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from spec_fixtures import our_template as specification_template  # noqa: E402
+from spec_fixtures import supplier_contract as old_deal_contract  # noqa: E402
 from test_contract_kind import OUR_INN, OUR_NAME, our_template, supplier_contract  # noqa: E402
 from test_docx_amend import OUR_LINES, make_contract  # noqa: E402
 from test_docx_signatory import _template as signatory_template  # noqa: E402
+from test_form_docx import _form as docx_form  # noqa: E402
+from test_form_xlsx import _form as xlsx_form  # noqa: E402
 
 
 def _rtf_escape(text: str) -> str:
@@ -125,6 +129,11 @@ FIXTURES = {
     "supplier.docx": supplier_contract,
     "contract.rtf": rtf_contract,
     "contract-numbered.docx": title_contract,
+    "spec-template-ready.docx": specification_template,
+    "spec-template-contract.docx": lambda: specification_template("contract"),
+    "old-deal.docx": old_deal_contract,
+    "form.docx": docx_form,
+    "form.xlsx": xlsx_form,
 }
 # Параметры для теста вынесены в JSON, чтобы тест не знал внутренностей построителей.
 META = {"ownName": OUR_NAME, "ownInn": OUR_INN, "ownLines": OUR_LINES}
