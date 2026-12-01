@@ -324,6 +324,29 @@ describe('право на файл', () => {
     expect(files().at(-1)).not.toContain('БезКонтакта');
   });
 
+  test('кандидат из интернета в файл не идёт, даже если нашлась карточка с его id', async () => {
+    await show(turn('op-1'));
+    const proposal = (await loadProposal(deps, REQUEST_ID)) as ShortlistProposal;
+    const [first] = proposal.entries;
+    if (first === undefined) throw new Error('список пуст');
+    const name = 'Кандидат из интернета';
+    await deps.suppliers.saveCard({
+      id: 'ext-1',
+      name,
+      status: 'new',
+      contacts: [],
+      supplies: { categories: [], brands: [], regions: [] },
+      terms: {},
+      notes: [],
+    });
+    const web = { ...first, supplierId: 'ext-1', name };
+    const next = { ...proposal, entries: [...proposal.entries, web] };
+    await saveProposal(deps, next);
+    expect(await grantShortlistCards(deps, turn('op-2'), next)).toBe(true);
+    expect((await resend(turn('op-3'))).suppliers).toBe(2);
+    expect(files().at(-1)).not.toContain(name);
+  });
+
   test('сбой чтения состояния или карточек - отказ, файла нет', async () => {
     await show(turn('op-1'));
     const getCards = deps.suppliers.getCards.bind(deps.suppliers);

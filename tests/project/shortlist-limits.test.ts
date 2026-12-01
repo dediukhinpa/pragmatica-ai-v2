@@ -182,6 +182,15 @@ describe('пределы Битрикс24', () => {
     }
   });
 
+  test('сокращённая строка отмечена и без лишних артикулов, полная - нет', () => {
+    const long = { ...heaviest(1), articles: [] };
+    expect(showSuppliers([long], 0, true).shortened).toBe(true);
+    const short: Entry = {
+      supplierId: 's1', name: 'Н', sources: ['knowledge'], score: 1, references: [],
+    };
+    expect(showSuppliers([short], 0, true).shortened).toBe(false);
+  });
+
   test('короткие и длинные поставщики вперемешку: разрез только между ними', () => {
     for (const short of [1, 400, 900, 1000, 1500]) {
       const mixed = entries.map((entry, index) =>

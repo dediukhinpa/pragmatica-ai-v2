@@ -256,19 +256,45 @@ describe('другие и отраслевые сайты', () => {
     expect(other.searches).toEqual(['Фабрика alpha Кружка керамическая']);
   });
 
+  test('на других сайтах ищется только то, чего нет на сайте поставщика', async () => {
+    const text =
+      'Фабрика alpha: керамические кружки от 120 ₽.\n' +
+      'Фабрика alpha: керамические кружки отгружаем за 4 дня.\nСайт alpha.test';
+    const world = await worldWith({
+      sites: { 'alpha.test': PRICE_LINE }, urls: { [url]: text }, hits, industry: INDUSTRY,
+    });
+    const row = await addOne(world, entry('alpha', { leadTime: undefined }));
+    expect((row.webDetails ?? []).map((item) => [item.kind, item.url])).toEqual([
+      ['stock', 'https://alpha.test/'],
+      ['leadTime', url],
+    ]);
+  });
+
+  test('предложения с другого сайта не склеиваются: они могли стоять далеко', async () => {
+    const apart =
+      'Фабрика alpha, керамические кружки.\n' +
+      'Цена 120 ₽ за набор, Фабрика alpha.\nФабрика alpha: сайт alpha.test';
+    const world = await worldWith({ urls: { [url]: apart }, hits, industry: INDUSTRY });
+    expect(quotesOf(await addOne(world, entry('alpha')))).toEqual([]);
+    // Текст действительно дошёл до поиска цитат: на своём сайте строки стоят подряд.
+    const own = await worldWith({ sites: { 'alpha.test': apart } });
+    expect(quotesOf(await addOne(own, entry('alpha')))).toHaveLength(1);
+  });
+
   test('без привязки к поставщику текст не берётся; ИНН карточки привязкой служит', async () => {
     const text = `Фабрика alpha: керамические кружки от 120 ₽. ИНН ${INN_ALPHA}`;
-    const run = async (inn: string | undefined): Promise<string[]> => {
+    const run = async (inn: string | undefined): Promise<{ found: number; searches: number }> => {
       const world = await worldWith({ urls: { [url]: text }, hits, industry: INDUSTRY });
       const name = 'ООО «Фабрика alpha»';
       const card = { id: 'alpha', name, ...(inn === undefined ? {} : { inn }) };
       await world.deps.suppliers.upsert(card);
-      return quotesOf(await addOne(world, entry('alpha', { website: undefined })));
+      const row = await addOne(world, entry('alpha', { website: undefined }));
+      return { found: quotesOf(row).length, searches: world.searches.length };
     };
-    expect(await run(INN_ALPHA)).toHaveLength(1);
-    expect(await run(INN_BETA)).toEqual([]);
+    expect(await run(INN_ALPHA)).toEqual({ found: 1, searches: 1 });
+    expect(await run(INN_BETA)).toEqual({ found: 0, searches: 1 });
     // Нет ни сайта, ни ИНН: привязать текст не к чему, и поиск не тратится.
-    expect(await run(undefined)).toEqual([]);
+    expect(await run(undefined)).toEqual({ found: 0, searches: 0 });
   });
 
   test('название кандидата из выдачи годится, только если оно есть на его сайте', async () => {

@@ -482,8 +482,11 @@ describe('showMoreSuppliers: закрытый Telegram-канал (решени�
 
   test('канал выключили посреди выдачи: его находки больше не показываются', async () => {
     await withDeepChannel(BASE_LARGE, 3, 9);
-    const first = await more(deps, 2, BASE_LEFTOVER + 1);
-    expect([first.fromBase, first.fromTelegram]).toEqual([BASE_LEFTOVER, 1]);
+    // Восьмому месту прежних постов не хватает: доп. запрос находит три, показан один.
+    const first = await more(deps, 2, BASE_LEFTOVER + 4);
+    expect([first.fromBase, first.fromTelegram]).toEqual([BASE_LEFTOVER, 4]);
+    const extra = (await loadPageState(deps.state, REQUEST_ID))?.telegramExtra;
+    expect(extra?.candidates).toHaveLength(3);
     delete deps.telegramChannel;
     const out = await more(deps, 3);
     expect('fromTelegram' in out).toBe(false);

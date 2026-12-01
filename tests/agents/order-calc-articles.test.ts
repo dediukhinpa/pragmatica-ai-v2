@@ -78,7 +78,7 @@ async function candidateOf(deps: OrderTestDeps, id: string) {
 }
 
 describe('артикулы из прайса', () => {
-  test('несколько подходящих артикулов с остатком, датой и описанием; цена строки одна', async () => {
+  test('несколько артикулов с остатком, датой и описанием; цена строки одна', async () => {
     const deps = await seed([{ id: 'a', kinds: ['stock'], rows: MUGS }]);
     deps.priceRelevance = checkerBy((name) => (name.includes('керам') ? 'exact' : 'wrong'));
     const found = await candidateOf(deps, 'a');
@@ -109,7 +109,11 @@ describe('артикулы из прайса', () => {
   test('похожий товар - только без точных и с пометкой, отвергнутый - никогда', async () => {
     const deps = await seed([
       { id: 'a', kinds: ['stock'], rows: MUGS },
-      { id: 'b', kinds: ['stock'], rows: [{ productName: 'Кружка стеклянная', sku: 'G-2', price: 9 }] },
+      {
+        id: 'b',
+        kinds: ['stock'],
+        rows: [{ productName: 'Кружка стеклянная', sku: 'G-2', price: 9 }],
+      },
     ]);
     deps.priceRelevance = checkerBy((name) => (name.includes('керам') ? 'exact' : 'analog'));
     const exact = await candidateOf(deps, 'a');

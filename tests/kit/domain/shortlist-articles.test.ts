@@ -51,10 +51,14 @@ describe('pickArticles', () => {
     expect(skus(picked)).toEqual(['K2', 'R1']);
   });
 
-  test('повтор артикула - одна строка из более свежего прайса, разные номера не склеиваются', () => {
+  test('повтор артикула - строка из более свежего прайса, разные номера не склеены', () => {
     const picked = pickArticles([
       article('Кружка', 'K1', 90, { priceDate: '2026-01-01', stockQuantity: 5 }),
-      article('Кружка', 'k1 ', 120, { offer: 'кружка k1', priceDate: '2026-06-01', stockQuantity: 0 }),
+      article('Кружка', 'k1 ', 120, {
+        offer: 'кружка k1',
+        priceDate: '2026-06-01',
+        stockQuantity: 0,
+      }),
       article('Кружка', 'K2', 100, { offer: 'Кружка K1' }),
     ]);
     expect(picked.map((sample) => [sample.amount, sample.stockQuantity])).toEqual([

@@ -1,6 +1,6 @@
 --- /dev/null
 +++ tests/application/agents/order-calc-articles.test.ts
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,158 @@
 +import { describe, expect, test } from 'bun:test';
 +import { MemoryPriceRelevanceChecker } from '../../../src/adapters/memory/price-relevance';
 +import { buildShortlist } from '../../../src/application/agents/order-calc/build-shortlist';
@@ -81,7 +81,7 @@
 +}
 +
 +describe('артикулы из прайса', () => {
-+  test('несколько подходящих артикулов с остатком, датой и описанием; цена строки одна', async () => {
++  test('несколько артикулов с остатком, датой и описанием; цена строки одна', async () => {
 +    const deps = await seed([{ id: 'a', kinds: ['stock'], rows: MUGS }]);
 +    deps.priceRelevance = checkerBy((name) => (name.includes('керам') ? 'exact' : 'wrong'));
 +    const found = await candidateOf(deps, 'a');
@@ -112,7 +112,11 @@
 +  test('похожий товар - только без точных и с пометкой, отвергнутый - никогда', async () => {
 +    const deps = await seed([
 +      { id: 'a', kinds: ['stock'], rows: MUGS },
-+      { id: 'b', kinds: ['stock'], rows: [{ productName: 'Кружка стеклянная', sku: 'G-2', price: 9 }] },
++      {
++        id: 'b',
++        kinds: ['stock'],
++        rows: [{ productName: 'Кружка стеклянная', sku: 'G-2', price: 9 }],
++      },
 +    ]);
 +    deps.priceRelevance = checkerBy((name) => (name.includes('керам') ? 'exact' : 'analog'));
 +    const exact = await candidateOf(deps, 'a');
