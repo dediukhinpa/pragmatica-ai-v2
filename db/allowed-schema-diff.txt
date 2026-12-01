@@ -11,3 +11,7 @@ FUNCTION hybrid_search(text, public.vector, integer, text, text, integer, intege
 FUNCTION knowledge_fts_query(text)	платформенная редакция: STABLE вместо IMMUTABLE, комментарии тела без слов предметной области
 FUNCTION hybrid_search_suppliers(text, public.vector, integer, integer, integer, integer, double precision)	предметная функция читает столбец scope (app/026) вместо supplier_id
 TABLE jobs	платформа 1.1.x (миграция 021): столбцы daily_at, time_zone и ограничение jobs_daily_schedule_check для расписания «часы дня»; у Прагматики не используются, откат — rollback/021_down.sql
+TABLE suppliers	миграция app/027: типы, виды, адреса, предложения и сводка поставщика; откат - rollback/027_down.sql
+TABLE supplier_contacts	миграция app/027: роли и источник контакта; откат - rollback/027_down.sql
+TABLE price_items	миграция app/027: остаток, его дата и описание товара; откат - rollback/027_down.sql
+TABLE import_staging_items	миграция app/027: остаток, его дата и описание товара до записи в базу; откат - rollback/027_down.sql
