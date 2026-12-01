@@ -88,6 +88,16 @@ describe('withinTurnReserve', () => {
     await expect(cancelled).rejects.toThrow();
   });
 
+  test('ход отменён, а действие зависло: отмена не выдаётся за нехватку времени', async () => {
+    const turn = new AbortController();
+    const context = { ...contextWith(30), signal: turn.signal };
+    const hung = withinTurnReserve(clock, context, () => {
+      turn.abort(new Error('отмена хода'));
+      return new Promise(() => undefined);
+    });
+    await expect(hung).rejects.toThrow('отмена хода');
+  });
+
   test('сигнал сравнения срабатывает в начале запаса и вместе с отменой хода', async () => {
     expect(reserveSignal(clock, CTX)).toBe(CTX.signal);
     const soon = reserveSignal(clock, contextWith(-5_000));

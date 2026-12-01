@@ -99,6 +99,18 @@ describe('buildShortlistSheets', () => {
     expect(at('Сайт')).toBe('https://one.test/price');
   });
 
+  test('минимальная цена - наименьшая в группе, а не средняя (п.6)', () => {
+    const prices = [300, 100, 500].map((amount) => ({
+      amount, currency: 'RUB', item: 'Кружка',
+    }));
+    const [sheet] = buildShortlistSheets(proposal([entry(1, { prices })]));
+    if (sheet === undefined) throw new Error('нет листа');
+    const shown = String(column(sheet, 'Минимальная цена')[0]);
+    expect(shown).toMatch(/^Кружка: 100(?!\d)/u);
+    expect(shown).not.toContain('300');
+    expect(shown.split('\n')).toHaveLength(1);
+  });
+
   test('веб-цена с пометкой «ИЗ ИНТЕРНЕТА»; черновик и «нет контактов» не помечаются', () => {
     expect(String(column(main, 'Стоимость')[1])).toContain('(ИЗ ИНТЕРНЕТА)');
     expect(String(column(main, 'Минимальная цена')[1])).toContain('(ИЗ ИНТЕРНЕТА)');

@@ -277,6 +277,31 @@ describe('сборка', () => {
     expect(offeringRequestOf(request, { sample: 'да' }).technology).toContain('вышивкой');
   });
 
+  test('в историю хода идёт маска, сотруднику - номер артикула целиком', async () => {
+    const input = { requestId: REQUEST_ID };
+    await searchKnowledgeSuppliers.execute(input, deps, CTX);
+    const built = await buildShortlist.execute(input, deps, CTX);
+    const { loadProposal, saveProposal } = await import(
+      '../../src/agents/order-calc/state'
+    );
+    const saved = await loadProposal(deps, REQUEST_ID);
+    if (saved === null) throw new Error('шорт-лист не сохранён');
+    await saveProposal(deps, {
+      ...saved,
+      entries: saved.entries.map((row) => ({
+        ...row, kinds: ['stock'], articles: [article(LONG_SKU)],
+      })),
+    });
+    const history: string[] = [];
+    await askManagerToChoose.execute({ ...input, version: built.version }, deps, {
+      ...CTX,
+      noteShown: (text) => history.push(text),
+    });
+    expect(JSON.stringify(deps.chat.outbox)).toContain(LONG_SKU);
+    expect(history.join('\n')).toContain('***0017');
+    expect(history.join('\n')).not.toContain(LONG_SKU);
+  });
+
   test('файл обещан, но не отправлен - сотруднику сказано, шаг не падает', async () => {
     const rows = Array.from({ length: 5 }, (_, n) => article(`K-${n}`));
     deps.tableExporter = {

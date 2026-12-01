@@ -1,6 +1,6 @@
 --- /dev/null
 +++ tests/application/agents/shortlist-time-reserve.test.ts
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,237 @@
 +import { describe, expect, test } from 'bun:test';
 +import { FixedClock, MemoryWebPageReader, MemoryWebSearch } from '@business-ai/adapters';
 +import type { ToolContext, WebSearchHit } from '@business-ai/core';
@@ -76,6 +76,16 @@
 +      throw new Error('прервано');
 +    });
 +    await expect(cancelled).rejects.toThrow();
++  });
++
++  test('ход отменён, а действие зависло: отмена не выдаётся за нехватку времени', async () => {
++    const turn = new AbortController();
++    const context = { ...contextWith(30), signal: turn.signal };
++    const hung = withinTurnReserve(clock, context, () => {
++      turn.abort(new Error('отмена хода'));
++      return new Promise(() => undefined);
++    });
++    await expect(hung).rejects.toThrow('отмена хода');
 +  });
 +
 +  test('сигнал сравнения срабатывает в начале запаса и вместе с отменой хода', async () => {

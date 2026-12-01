@@ -3,7 +3,9 @@ import { MemoryAuditRepository, MemoryPairNoteStore } from '@business-ai/adapter
 import {
   createToolContext,
   isDomainError,
+  joinKey,
   recordWorkOwner,
+  writeState,
   type ToolContext,
 } from '@business-ai/core';
 import { askManagerToChoose } from '../../src/agents/order-calc/ask-manager-to-choose';
@@ -11,6 +13,7 @@ import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
 import {
   SHORTLIST_CARDS_AUDIT_ACTION,
+  SHORTLIST_CARDS_NAMESPACE,
   SHORTLIST_CARDS_TTL_MS,
   SHORTLIST_CARD_FIELDS,
   buildShortlistCardsSheet,
@@ -311,6 +314,23 @@ describe('право на файл', () => {
     deps.clock.advance(1);
     expect(await codeOf(turn('op-c'))).toBe('access_denied');
     expect(files()).toHaveLength(2);
+  });
+
+  test('срок права не читается как дата - отказ, а не бессрочное право', async () => {
+    const version = await show(turn('op-1'));
+    const proposal = (await loadProposal(deps, REQUEST_ID)) as ShortlistProposal;
+    const grant = {
+      requestId: REQUEST_ID,
+      version,
+      threadId: MANAGER_THREAD,
+      userId: MAIL_OWNER,
+      supplierIds: proposal.entries.map((entry) => entry.supplierId),
+      expiresAt: 'не дата',
+    };
+    const key = joinKey(MANAGER_THREAD, REQUEST_ID);
+    await writeState(deps.state, SHORTLIST_CARDS_NAMESPACE, key, grant, { done: true });
+    expect(await codeOf(turn('op-a'))).toBe('access_denied');
+    expect(files()).toHaveLength(1);
   });
 
   test('поставщик, которого не было при показе, в файл не попадает', async () => {

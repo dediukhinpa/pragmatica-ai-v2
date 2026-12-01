@@ -508,6 +508,10 @@ describe('showMoreSuppliers: закрытый Telegram-канал (решени�
     const out = await more(deps, 2);
     expect('fromTelegram' in out).toBe(false);
     expect(sentText(deps, sentBefore)).toContain('Из базы знаний: 0, из интернета: 10.');
+    // Канал не спрашивали: запись «недоступен» помешала бы запросу, когда его включат.
+    const state = await loadPageState(deps.state, REQUEST_ID);
+    expect(state).not.toBeNull();
+    expect(state?.telegramExtra).toBeUndefined();
   });
 });
 
@@ -927,7 +931,7 @@ describe('showMoreSuppliers: файл Excel после страницы (п.9, 0
   /** Пять подходящих артикулов: больше, чем помещается в чат, поэтому страница сокращена. */
   const SKUS = ['A-1', 'A-2', 'A-3', 'A-4', 'A-5'];
 
-  async function withArticles(): Promise<PagingDeps> {
+  async function withArticles(skus: readonly string[] = SKUS): Promise<PagingDeps> {
     const world = await setup({ base: BASE_LARGE, web: 0 });
     for (let index = 1; index <= BASE_LARGE; index += 1) {
       const id = `base-${pad(index)}`;
@@ -936,7 +940,7 @@ describe('showMoreSuppliers: файл Excel после страницы (п.9, 0
       await world.suppliers.saveCard({ ...card, supplierKinds: ['stock'] });
       await world.prices.saveImport(
         id,
-        SKUS.map((sku) => ({
+        skus.map((sku) => ({
           supplierId: id,
           productName: `Арматура 12 мм ${sku}`,
           sku,
@@ -979,6 +983,21 @@ describe('showMoreSuppliers: файл Excel после страницы (п.9, 0
     expect(out.status).toBe('shown');
     expect((await loadProposal(deps, REQUEST_ID))?.version).not.toBe(version);
     expect(sentText(deps, sent)).toContain(XLSX_NOT_SENT_NOTE);
+  });
+
+  test('в историю хода страница идёт с маской, сотруднику - номер целиком', async () => {
+    const longSku = '4600000000017';
+    deps = await withArticles([longSku]);
+    await firstPage(deps);
+    const sent = deps.chat.outbox.length;
+    const history: string[] = [];
+    await showMoreSuppliers.execute({ requestId: REQUEST_ID }, deps, {
+      ...turn(2),
+      noteShown: (text) => history.push(text),
+    });
+    expect(sentText(deps, sent)).toContain(`арт. ${longSku}`);
+    expect(history.join('\n')).toContain('арт. ***0017');
+    expect(history.join('\n')).not.toContain(`арт. ${longSku}`);
   });
 
   test('файлы выключены: страница на файл не ссылается', async () => {

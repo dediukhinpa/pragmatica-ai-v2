@@ -424,6 +424,31 @@ describe('нехватка времени', () => {
     expect(result?.unchecked).toBe('time');
   });
 
+  test('сайт ответил после срока: новых платных поисков нет', async () => {
+    const world = await worldWith({
+      sites: { 'alpha.test': LEAD_LINE }, industry: INDUSTRY,
+    });
+    let searches = 0;
+    world.deps.web.search = async () => {
+      searches += 1;
+      return [];
+    };
+    let answer = (): void => undefined;
+    const late = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const readSite = world.reader.readSite.bind(world.reader);
+    world.reader.readSite = async (site, options) => {
+      await late;
+      return readSite(site, options);
+    };
+    const list = await world.details.add(contextWith(world, 30), [entry('alpha')], WANTED);
+    expect(list[0]?.unchecked).toBe('time');
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(searches).toBe(0);
+  });
+
   test('отмена самого хода пробрасывается, а не выдаётся за нехватку времени', async () => {
     const world = await worldWith();
     const controller = new AbortController();
