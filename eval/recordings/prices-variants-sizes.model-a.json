@@ -69,24 +69,25 @@
             "kind": "import_done",
             "path": "variants.csv",
             "fileHash": "h-1",
+            "updated": 3,
             "needsReview": 0
           }
         }
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7267,
-        "outputTokens": 33
+        "inputTokens": 7246,
+        "outputTokens": 36
       },
       "latencyMs": 400,
-      "requestHash": "9ec6540813a9b52992cdd757084888dcab3f29b3ff1d0b985e55c7936e3a4108"
+      "requestHash": "b97e9a13ce357bcb1244b8d3042a94f4c0455e40ad36918c612ac3ac8f24e88a"
     },
     {
       "content": "Прайс обновлён, менеджеру отправлена сводка",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7329,
+        "inputTokens": 7311,
         "outputTokens": 12
       },
       "latencyMs": 400,

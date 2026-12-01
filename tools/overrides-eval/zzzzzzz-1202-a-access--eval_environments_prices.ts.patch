@@ -1,0 +1,56 @@
+--- eval/environments/prices.ts
++++ eval/environments/prices.ts
+@@ -1,5 +1,6 @@
+ import {
+   FixedClock,
++  MemoryAccessPolicy,
+   MemoryChatChannel,
+   MemoryDocumentParser,
+   MemoryFileSource,
+@@ -12,13 +13,14 @@
+   MemoryPriceRepository,
+   MemorySupplierRepository,
+ } from '../../src/kit/adapters/memory/repositories.owned';
++import { ACTION_WRITE_PRICE_BASE } from '../../src/access-actions';
+ import { createPricesAgent } from '../../src/agents/prices/declaration';
+ import {
+   employeeEditKey,
+   saveEmployeeFileEdits,
+   type EmployeeFileEdit,
+ } from '../../src/employee-file-edits';
+-import { type PricesDeps } from '../../src/agents/prices/deps';
++import { PRICES_AGENT_ID, type PricesDeps } from '../../src/agents/prices/deps';
+ import type { PricesCase } from '../cases';
+ import { MANAGER_THREAD } from '../constants';
+ import { chatMessageCount } from '@business-ai/eval';
+@@ -105,7 +107,16 @@
+   const intake = new MemoryIntakeStore(clock);
+   const editor = new DeckPriceEditor(priceSpots, priceEditRefusal);
+   await seedEmployeeFileEdits(state, testCase, clock.now());
++  // Кейсы оценивают разбор и запись, а не доступ: у сотрудника кейса есть право писать цены.
++  // Без него запись отклоняется, и сценарий успешного импорта проверял бы отказ.
++  const access = new MemoryAccessPolicy();
++  access.allow({
++    userId: EVAL_EMPLOYEE_USER,
++    botId: PRICES_AGENT_ID,
++    action: ACTION_WRITE_PRICE_BASE,
++  });
+   const deps: PricesDeps = {
++    access,
+     files,
+     fileRefSecret: EVAL_FILE_REF_SECRET,
+     parser: withChat ? new DeckMarkdownParser() : new MemoryDocumentParser(),
+@@ -159,10 +170,11 @@
+     }),
+     toolDeps: deps,
+     probe: (name, arg) => runProbe('prices', probes, name, arg),
++    // Ход начат сотрудником: право записи цен проверяется у него, а правка файла и ответ
++    // «да»/«нет» идут в его треде.
++    runContext: { initiator: { kind: 'user' as const, userId: EVAL_EMPLOYEE_USER } },
+     ...(withChat
+       ? {
+-          // Ход начат сотрудником в чате: правка файла и ответ «да»/«нет» идут в его треде.
+-          runContext: { initiator: { kind: 'user' as const, userId: EVAL_EMPLOYEE_USER } },
+           // Файлы чата лежат в хранилище приёма этого треда до первого хода.
+           beforeRun: async (threadId: string) => {
+             for (const file of chatFiles) {

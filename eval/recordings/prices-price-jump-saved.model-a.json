@@ -63,24 +63,25 @@
             "kind": "import_done",
             "path": "price.csv",
             "fileHash": "h-1",
+            "updated": 1,
             "needsReview": 0
           }
         }
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7189,
-        "outputTokens": 32
+        "inputTokens": 7169,
+        "outputTokens": 35
       },
       "latencyMs": 400,
-      "requestHash": "9ec6540813a9b52992cdd757084888dcab3f29b3ff1d0b985e55c7936e3a4108"
+      "requestHash": "c90202a91feee8a3b68258f497a3f58eb00861b0c239c8b4b813ded638c6637e"
     },
     {
       "content": "Прайс обновлён, скачок цены записан как обычная цена",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7250,
+        "inputTokens": 7233,
         "outputTokens": 14
       },
       "latencyMs": 400,
