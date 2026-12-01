@@ -178,6 +178,18 @@ describe('спецификация по присланному договору'
     expect(report).toContain('стороны, реквизиты и остальной текст взяты из присланного файла');
   });
 
+  test('пустые места готового файла названы, маркер сервиса дважды не посчитан', async () => {
+    const world = await fileWorld();
+    const place = { id: 'p', kind: 'marker', current: '', options: [] };
+    const fields = ['артикул', 'подпись', 'подпись'].map((label) => ({ ...place, label }));
+    world.forms.form = { ...world.forms.form, fields };
+    world.forms.refill = { gaps: ['артикул', 'срок'] };
+    await runFile(world);
+    expect(world.chat.texts(THREAD)[0]).toContain(
+      'Осталось заполнить (4):\n- срок\n- артикул\n- подпись (мест: 2)\n',
+    );
+  });
+
   test('позиции прежней сделки из самого договора и его копии не принимаются', async () => {
     const copy = { name: 'Копия.docx', text: OLD.text };
     const world = await fileWorld([OLD, copy]);
