@@ -35,6 +35,7 @@ import { HttpSignatoryInflector } from '../adapters/http-signatory-inflector';
 import { dealRequestsOf } from '../adapters/deal-request-ports';
 import { contractorsOf } from '../adapters/contractor-ports';
 import { PlatformBackedCrm } from '../adapters/platform-crm';
+import { XlsxFormWorkbook } from '../adapters/xlsx-form-workbook';
 import { assertCrossChecks, type PragmatikaConfig } from '../config';
 import { restoreLegacyTools } from '../legacy-tools';
 import { HttpContractAmender } from '../kit/adapters/http/http-contract-amender';
@@ -586,6 +587,7 @@ function wireSupplierCards(
     prices: own.prices,
     parser: deps.prices.parser,
     tableExporter: services.tableExporter,
+    formWorkbook: new XlsxFormWorkbook(),
     log: services.log,
   };
   deps.prices.supplierCards = cardsDeps;

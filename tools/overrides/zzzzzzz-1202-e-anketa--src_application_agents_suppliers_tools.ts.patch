@@ -1,0 +1,18 @@
+--- src/application/agents/suppliers/tools.ts
++++ src/application/agents/suppliers/tools.ts
+@@ -8,6 +8,7 @@
+ import { recordSupplierLookupDecision } from './supplier-lookup-offer';
+ import { forgetMyNote, rememberForMe, whatDoYouRemember } from './pair-notes';
+ import { addSupplierNote, findSupplierCard, prepareSupplierCard, prepareSupplierCardEdit } from './supplier-tools';
++import { issueSupplierUpdateForm } from './update-form-tool';
+ 
+ /**
+  * Опция фабрик агента «Актуализация прайса (ИИ агент)» и агента «Поиск поставщика (ИИ агент)»:
+@@ -42,6 +43,7 @@
+     classifySupplier,
+     addSupplierNote,
+     confirmSupplierRequest,
++    issueSupplierUpdateForm,
+     rememberForMe,
+     whatDoYouRemember,
+     forgetMyNote,

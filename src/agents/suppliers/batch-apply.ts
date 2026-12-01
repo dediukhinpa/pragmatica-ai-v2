@@ -4,6 +4,7 @@ import { sanitizeSupplierCard } from './card-sanitize';
 import { applyFieldsToCard, cardFromFields, newCardId, type CardBuildContext } from './card-fields';
 import type { SupplierBatchRequest, SupplierBatchRow } from './card-request';
 import type { SupplierCardsDeps } from './deps';
+import { applyFormChanges, duplicateKeysChanged } from './update-form-changes';
 
 /** Строка пачки, не попавшая в запись, и код причины (без значений полей). */
 export interface BatchRowResult {
@@ -30,6 +31,7 @@ const BATCH_CODE_ALREADY_EXISTS = 'already_exists';
 const BATCH_CODE_INVALID = 'invalid';
 const BATCH_CODE_TARGET_MISSING = 'target_missing';
 const BATCH_CODE_CARD_CHANGED = 'card_changed';
+const BATCH_CODE_NO_CHANGES = 'no_changes';
 const CONFLICT_ERROR_CODE = 'conflict';
 const BATCH_CODE_UNEXPECTED = 'unexpected';
 const BATCH_CODE_EXTERNAL_FAILURE = 'external_failure';
@@ -66,9 +68,30 @@ function candidateOf(card: SupplierCard): {
   };
 }
 
-/** Предупреждения строки в общий список с номером строки. */
-function addRowWarnings(into: string[], row: number, warnings: readonly string[]): void {
-  for (const warning of warnings) into.push(`строка ${row}: ${warning}`);
+/** Предупреждения строки в общий список с номером строки (у анкеты - карточки в показе). */
+function addRowWarnings(
+  into: string[],
+  row: SupplierBatchRow,
+  warnings: readonly string[],
+): void {
+  const label = row.form === undefined ? 'строка' : 'карточка';
+  for (const warning of warnings) into.push(`${label} ${row.row}: ${warning}`);
+}
+
+/**
+ * Правка анкетой сделала карточку похожей на другую, о которой при показе не предупреждали
+ * (появилась позже): такую запись сотрудник не подтверждал.
+ */
+async function formDuplicateAppeared(
+  deps: SupplierCardsDeps,
+  row: SupplierBatchRow,
+  existing: SupplierCard,
+  card: SupplierCard,
+): Promise<boolean> {
+  if (row.form === undefined || !duplicateKeysChanged(existing, card)) return false;
+  const known = row.duplicateIds ?? [];
+  const matches = await deps.suppliers.findDuplicates(card);
+  return matches.some((match) => !known.includes(match.supplierId));
 }
 
 /** Записать новую строку: повторная проверка и поиск дублей на момент записи. */
@@ -100,7 +123,7 @@ async function createRow(
     }
     throw error;
   }
-  addRowWarnings(warnings, row.row, sanitized.warnings);
+  addRowWarnings(warnings, row, sanitized.warnings);
   return 'created';
 }
 
@@ -125,10 +148,19 @@ async function updateRow(
   ) {
     return { row: row.row, code: BATCH_CODE_CARD_CHANGED };
   }
-  const sanitized = sanitizeSupplierCard(applyFieldsToCard(existing, row.fields, context));
+  // Анкета пересчитывается той же функцией, что и показ: записывается то, что видел сотрудник.
+  const form = row.form === undefined ? null : applyFormChanges(existing, row.form, context);
+  if (form !== null && form.lines.length === 0) {
+    return { row: row.row, code: BATCH_CODE_NO_CHANGES };
+  }
+  const sanitized =
+    form ?? sanitizeSupplierCard(applyFieldsToCard(existing, row.fields, context));
   const card = sanitized.card;
   if (validateSupplierCard(card).length > 0) {
     return { row: row.row, code: BATCH_CODE_INVALID };
+  }
+  if (await formDuplicateAppeared(deps, row, existing, card)) {
+    return { row: row.row, code: BATCH_CODE_DUPLICATE_APPEARED };
   }
   let saved: SupplierCard;
   try {
@@ -146,7 +178,7 @@ async function updateRow(
     // Версия карточки после нашей записи: на повторе она не считается чужой правкой.
     if (saved.updatedAt !== undefined) ownWrites.set(row.targetId, saved.updatedAt);
   }
-  addRowWarnings(warnings, row.row, sanitized.warnings);
+  addRowWarnings(warnings, row, sanitized.warnings);
   return 'updated';
 }
 

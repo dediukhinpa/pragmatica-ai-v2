@@ -13,6 +13,7 @@ import {
   prepareSupplierCard,
   prepareSupplierCardEdit,
 } from './supplier-tools';
+import { issueSupplierUpdateForm } from './update-form-tool';
 
 /**
  * Опция фабрик агента «Актуализация прайса (ИИ агент)» и агента «Поиск поставщика (ИИ агент)»:
@@ -47,6 +48,7 @@ export function supplierCardsTools(): AnyToolDefinition[] {
     classifySupplier,
     addSupplierNote,
     confirmSupplierRequest,
+    issueSupplierUpdateForm,
     rememberForMe,
     whatDoYouRemember,
     forgetMyNote,

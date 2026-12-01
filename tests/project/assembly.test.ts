@@ -123,6 +123,7 @@ const SUPPLIER_CARD_TOOLS = [
   'prepareSupplierCard',
   'prepareSupplierCardEdit',
   'rememberForMe',
+  'issueSupplierUpdateForm',
   'whatDoYouRemember',
 ];
 

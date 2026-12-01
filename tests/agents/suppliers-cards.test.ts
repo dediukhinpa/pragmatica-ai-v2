@@ -98,6 +98,8 @@ describe('запись только после кнопки', () => {
       'classifySupplier',
       'addSupplierNote',
       'confirmSupplierRequest',
+      // Только файл сотруднику: карточки меняет загрузка анкеты и confirmSupplierRequest.
+      'issueSupplierUpdateForm',
       'rememberForMe',
       'whatDoYouRemember',
       'forgetMyNote',

@@ -439,7 +439,7 @@ const HEADER_STRIP = /[*:.,;()«»"'_]/g;
 const HEADER_SPACES = /[\s\-–—/]+/g;
 
 /** Заголовок для сравнения: регистр, «ё», знаки и пробелы не важны. */
-function normalizeHeader(raw: string): string {
+export function normalizeHeader(raw: string): string {
   return raw
     .toLowerCase()
     .replace(/ё/g, 'е')

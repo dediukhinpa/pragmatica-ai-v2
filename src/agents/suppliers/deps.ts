@@ -10,6 +10,7 @@ import type {
   WorkflowStateStore,
 } from '@business-ai/core';
 import type { PriceRepository, SupplierRepository } from '../../kit/ports/repositories.owned';
+import type { FormWorkbookBuilder } from './update-form-workbook';
 
 /**
  * Зависимости модуля карточек поставщиков. Модуль не отдельный агент: его инструменты
@@ -35,6 +36,8 @@ export interface SupplierCardsDeps {
   parser?: DocumentParser | undefined;
   /** Сборка файла-шаблона из строк. Без него шаблон отдаётся готовым файлом репозитория. */
   tableExporter?: TableExporter | undefined;
+  /** Сборка анкеты обновления (xlsx с выделением пустых полей). Без неё анкета не отправляется. */
+  formWorkbook?: FormWorkbookBuilder | undefined;
   /**
    * Права сотрудников: запись в общую базу по ответу текстом требует того же права
    * `suppliers.confirm_card`, что и кнопка. Нет политики - такая запись запрещена.
@@ -90,3 +93,4 @@ export const SUPPLIER_AUDIT_EDIT = 'suppliers.card_edit';
 export const SUPPLIER_AUDIT_EXPORT = 'suppliers.export';
 export const SUPPLIER_AUDIT_ENRICH = 'suppliers.card_enrich';
 export const SUPPLIER_AUDIT_CLASSIFY = 'suppliers.card_classify';
+export const SUPPLIER_AUDIT_UPDATE_FORM = 'suppliers.update_form';

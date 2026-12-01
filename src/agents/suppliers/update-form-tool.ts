@@ -1,0 +1,475 @@
+import { z } from 'zod';
+import {
+  CONTACT_ROLE_LABELS,
+  SUPPLIER_STATUSES,
+  missingContactRoles,
+  type SupplierCard,
+} from '../../kit/domain/supplier-card';
+import { SUPPLIER_KINDS } from '../../kit/domain/supplier-card-full';
+import { OFFERING_KINDS, OFFERING_KIND_LABELS } from '../../kit/domain/supplier-card-extra';
+import {
+  DomainError,
+  assertEmployeeChatTurn,
+  defineTool,
+  isDomainError,
+  joinKey,
+  requirePort,
+  stableHash,
+  type ToolContext,
+} from '@business-ai/core';
+import { type OperationTurn } from '../../kit/application/tool.owned';
+import { FILE_MAX_BYTES } from '../shared/create-file.owned';
+import {
+  CONFIRM_CARD_DENIED_TEXT,
+  confirmCardUnavailableError,
+  confirmCardVerdict,
+} from './confirm-card-right';
+import {
+  SUPPLIER_AUDIT_UPDATE_FORM,
+  SUPPLIER_BATCH_MAX_ROWS,
+  type SupplierCardsDeps,
+  type SupplierCardsHost,
+} from './deps';
+import { matchesSupplierFilter, resolveExportColumns } from './export-suppliers';
+import {
+  FORM_CARDS_SHEET,
+  FORM_CARD_COLUMNS,
+  FORM_CODE_HEADER,
+  FORM_CONTACT_COLUMN_KEYS,
+  FORM_CONTROL_HEADER,
+  FORM_ERASE_WORD,
+  FORM_ID_HEADER,
+  FORM_RECORD_LAYOUTS,
+  FORM_RECORD_SHEETS,
+  FORM_REMOVE_HEADER,
+  FORM_SUPPLIER_HEADER,
+  cardRecordCells,
+  encodeFormControl,
+  formCardText,
+  recordCodes,
+  type FormCardColumn,
+  type FormRecordCells,
+  type FormRecordSheet,
+} from './update-form-layout';
+import type { FormCell, FormSheet, FormWorkbookBuilder } from './update-form-workbook';
+
+/**
+ * Анкета обновления базы поставщиков (доработки 01.12.2026, п.13): файл Excel с карточками, где
+ * пустые поля выделены. Сотрудник заполняет его и присылает обратно, изменения показывает и
+ * записывает `update-form-import`. Значения читает и пишет в файл код, в модель они не идут.
+ *
+ * Право то же, что у правки карточек (решение владельца): кто может записать изменения, тому
+ * анкета и доступна. Предела числа поставщиков нет; число сотрудника соблюдается.
+ */
+
+export const SUPPLIER_UPDATE_FORM_TOOL = 'issueSupplierUpdateForm';
+
+const MODULE_NAME = 'карточки поставщиков';
+/** Размер страницы чтения базы и предохранитель обхода: база длиннее - отказ, а не усечение. */
+const PAGE_SIZE = 200;
+const MAX_PAGES = 200;
+const ISO_DATE_LENGTH = 10;
+const XLSX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+const ID_WIDTH = 24;
+const NAME_WIDTH = 36;
+const CARD_WIDTH = 26;
+const CODE_WIDTH = 20;
+const REMOVE_WIDTH = 18;
+const GUIDE_WIDTHS = [22, 36, 90] as const;
+/** На листе карточек закреплены id и название, на листах записей - id и поставщик. */
+const FROZEN_COLUMNS = 2;
+
+const inputSchema = z.object({
+  fields: z
+    .array(z.string())
+    .optional()
+    .describe('Поля, которые назвал сотрудник (название и ИНН добавятся сами). Не назвал - нет'),
+  sections: z
+    .array(z.enum(FORM_RECORD_SHEETS))
+    .optional()
+    .describe(
+      'Листы списков, если сотрудник назвал их: contacts - все контакты, locations - адреса ' +
+        'офисов, складов и производств, offerings - контрактная продукция и нанесение',
+    ),
+  query: z.string().optional().describe('Часть названия поставщика'),
+  category: z.string().optional().describe('Товарная группа поставщика'),
+  brand: z.string().optional().describe('Бренд поставщика'),
+  status: z
+    .enum(SUPPLIER_STATUSES)
+    .optional()
+    .describe('active - действующий, new - потенциальный, inactive - не действующий'),
+  kind: z
+    .enum(SUPPLIER_KINDS)
+    .optional()
+    .describe('stock - готовая продукция, contract - контрактная, branding - нанесение'),
+  onlyIncomplete: z
+    .boolean()
+    .optional()
+    .describe('true - только карточки, где выбранные поля или списки не заполнены'),
+  limit: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Сколько поставщиков взять. Только если число назвал сотрудник, сам не ограничивай'),
+});
+type FormInput = z.infer<typeof inputSchema>;
+
+const outputSchema = z.object({
+  status: z.literal('sent'),
+  /** Что сказать сотруднику; значений из базы здесь нет. */
+  message: z.string(),
+  suppliers: z.number().int(),
+  files: z.number().int(),
+});
+type FormOutput = z.infer<typeof outputSchema>;
+
+const FILTER_KEYS = [
+  'query',
+  'category',
+  'brand',
+  'status',
+  'kind',
+  'onlyIncomplete',
+  'limit',
+] as const;
+
+const EMPTY_TEXT = 'По этим условиям поставщиков в базе нет, анкета не создана.';
+const BASE_TOO_LONG_TEXT =
+  'База не прочитана до конца, анкета не создана. Предложи сузить выборку.';
+const TOO_LARGE_TEXT =
+  'Карточка одного из поставщиков не помещается в файл, анкета не отправлена. Предложи взять ' +
+  'меньше полей.';
+
+/** Что войдёт в анкету. */
+interface FormPlan {
+  columns: readonly FormCardColumn[];
+  sheets: readonly FormRecordSheet[];
+}
+
+const NAME_FIELD = 'name';
+
+/** Колонки и листы: без названных полей и листов - вся карточка. */
+function planForm(input: FormInput): FormPlan {
+  const fields = (input.fields ?? []).filter((field) => field.trim() !== '');
+  const sections = input.sections ?? [];
+  if (fields.length === 0 && sections.length === 0) {
+    return { columns: FORM_CARD_COLUMNS, sheets: FORM_RECORD_SHEETS };
+  }
+  // Названы только листы: на основном листе остаются название и ИНН, чтобы узнать поставщика.
+  const wanted = resolveExportColumns(fields.length === 0 ? [NAME_FIELD] : fields);
+  const keys = new Set<string>(wanted.map((column) => column.key));
+  const contacts = FORM_CONTACT_COLUMN_KEYS.some((key) => keys.has(key));
+  return {
+    columns: FORM_CARD_COLUMNS.filter((column) => keys.has(column.key)),
+    sheets: FORM_RECORD_SHEETS.filter(
+      (sheet) => sections.includes(sheet) || (sheet === 'contacts' && contacts),
+    ),
+  };
+}
+
+/**
+ * Заготовки строк для того, чего в карточке не хватает: недостающие роли контактов, адрес,
+ * предложения под указанный вид. Незаполненная заготовка при загрузке пропускается.
+ */
+function blankRecords(card: SupplierCard, sheet: FormRecordSheet): FormRecordCells[] {
+  if (sheet === 'contacts') {
+    return missingContactRoles(card).map((role) => ({ roles: CONTACT_ROLE_LABELS[role] }));
+  }
+  if (sheet === 'locations') return (card.locations ?? []).length === 0 ? [{}] : [];
+  const offered = new Set((card.offerings ?? []).map((item) => item.kind));
+  return OFFERING_KINDS.filter(
+    (kind) => card.supplierKinds?.includes(kind) === true && !offered.has(kind),
+  ).map((kind) => ({ kind: OFFERING_KIND_LABELS[kind] }));
+}
+
+/** Есть ли в карточке что заполнить из выбранного. */
+function isIncomplete(card: SupplierCard, plan: FormPlan): boolean {
+  const emptyCell = plan.columns.some(
+    ({ key }) => key !== 'note' && formCardText(card, key) === '',
+  );
+  return emptyCell || plan.sheets.some((sheet) => blankRecords(card, sheet).length > 0);
+}
+
+/** Карточки по условиям сотрудника; null - база длиннее обхода. */
+async function selectCards(
+  deps: SupplierCardsDeps,
+  input: FormInput,
+  plan: FormPlan,
+): Promise<SupplierCard[] | null> {
+  const limit = input.limit ?? Number.POSITIVE_INFINITY;
+  const selected: SupplierCard[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const suppliers = await deps.suppliers.listPage(after, PAGE_SIZE);
+    const last = suppliers.at(-1);
+    if (last === undefined) return selected;
+    after = last.id;
+    for (const card of await deps.suppliers.getCards(suppliers.map((item) => item.id))) {
+      if (!matchesSupplierFilter(card, input)) continue;
+      if (input.kind !== undefined && card.supplierKinds?.includes(input.kind) !== true) continue;
+      if (input.onlyIncomplete === true && !isIncomplete(card, plan)) continue;
+      selected.push(card);
+      if (selected.length >= limit) return selected;
+    }
+    if (suppliers.length < PAGE_SIZE) return selected;
+  }
+  return null;
+}
+
+const header = (text: string): FormCell => ({ text, style: 'header' });
+const service = (text: string): FormCell => ({ text, style: 'service' });
+/** Ячейка для заполнения: пустая выделяется, если её просят заполнить. */
+const editable = (text: string, optional: boolean): FormCell => ({
+  text,
+  style: text === '' && !optional ? 'empty' : 'text',
+});
+
+function cardsSheet(cards: readonly SupplierCard[], plan: FormPlan): FormSheet {
+  const keys = plan.columns.map((column) => column.key);
+  return {
+    name: FORM_CARDS_SHEET,
+    frozenColumns: FROZEN_COLUMNS,
+    columns: [
+      { width: ID_WIDTH },
+      ...keys.map((key) => ({ width: key === 'name' ? NAME_WIDTH : CARD_WIDTH })),
+      { width: CODE_WIDTH, hidden: true },
+    ],
+    rows: [
+      [FORM_ID_HEADER, ...plan.columns.map((item) => item.header), FORM_CONTROL_HEADER].map(
+        header,
+      ),
+      ...cards.map((card) => [
+        service(card.id),
+        ...keys.map((key) => editable(formCardText(card, key), key === 'note')),
+        service(encodeFormControl(card, keys)),
+      ]),
+    ],
+  };
+}
+
+function recordsSheet(cards: readonly SupplierCard[], sheet: FormRecordSheet): FormSheet {
+  const { title, columns } = FORM_RECORD_LAYOUTS[sheet];
+  const rowOf = (card: SupplierCard, cells: FormRecordCells, code: string): FormCell[] => [
+    service(card.id),
+    service(card.name),
+    service(code),
+    ...columns.map((item) => editable(cells[item.key] ?? '', item.optional === true)),
+    editable('', true),
+  ];
+  return {
+    name: title,
+    frozenColumns: FROZEN_COLUMNS,
+    columns: [
+      { width: ID_WIDTH },
+      { width: NAME_WIDTH },
+      { width: CODE_WIDTH },
+      ...columns.map(({ width }) => ({ width })),
+      { width: REMOVE_WIDTH },
+    ],
+    rows: [
+      [
+        FORM_ID_HEADER,
+        FORM_SUPPLIER_HEADER,
+        FORM_CODE_HEADER,
+        ...columns.map((item) => item.header),
+        FORM_REMOVE_HEADER,
+      ].map(header),
+      ...cards.flatMap((card) => {
+        const records = cardRecordCells(card, sheet);
+        const codes = recordCodes(records);
+        return [
+          ...records.map((cells, index) => rowOf(card, cells, codes[index] ?? '')),
+          ...blankRecords(card, sheet).map((cells) => rowOf(card, cells, '')),
+        ];
+      }),
+    ],
+  };
+}
+
+const GUIDE_SHEET = 'Как заполнить';
+const GUIDE_RULES: readonly string[] = [
+  'Заполните выделенные цветом ячейки, при необходимости поправьте остальные.',
+  `Пустая ячейка ничего не меняет. Чтобы стереть значение, напишите «${FORM_ERASE_WORD}».`,
+  'Новое значение заменяет прежнее целиком, в том числе в ячейках со списками.',
+  'Колонки с пометкой «не менять» и заголовки не трогайте. Сортируйте только лист целиком.',
+  `Чтобы убрать контакт, адрес или предложение, напишите «${FORM_ERASE_WORD}» в колонке ` +
+    `«${FORM_REMOVE_HEADER}».`,
+  'Новый контакт, адрес или предложение: добавьте строку, скопируйте в неё id карточки, код ' +
+    'записи оставьте пустым.',
+  'Новых поставщиков эта анкета не добавляет, для них есть обычный шаблон.',
+  'Пришлите файл в тот же чат: агент покажет, что изменится, и спросит подтверждение.',
+];
+
+function guideSheet(plan: FormPlan): FormSheet {
+  const rows: Array<readonly string[]> = [
+    ...GUIDE_RULES.map((rule) => ['Общее', '', rule]),
+    ...plan.columns.map((item) => [FORM_CARDS_SHEET, item.header, item.hint]),
+    ...plan.sheets.flatMap((sheet) => {
+      const { title, columns } = FORM_RECORD_LAYOUTS[sheet];
+      return columns.map((item) => [title, item.header, item.hint]);
+    }),
+  ];
+  return {
+    name: GUIDE_SHEET,
+    frozenColumns: 0,
+    columns: GUIDE_WIDTHS.map((width) => ({ width })),
+    rows: [
+      ['Лист', 'Колонка', 'Что писать'].map(header),
+      ...rows.map((row) => row.map((text): FormCell => ({ text, style: 'text' }))),
+    ],
+  };
+}
+
+/**
+ * Файлы анкеты. В одном файле не больше карточек, чем принимает загрузка, и не больше размера
+ * вложения: иначе выданную анкету нельзя было бы загрузить обратно. Не поместилось - пополам.
+ */
+function buildFiles(
+  workbook: FormWorkbookBuilder,
+  cards: readonly SupplierCard[],
+  plan: FormPlan,
+): Array<{ bytes: Uint8Array; suppliers: number }> {
+  if (cards.length <= SUPPLIER_BATCH_MAX_ROWS) {
+    const bytes = workbook.build([
+      cardsSheet(cards, plan),
+      ...plan.sheets.map((sheet) => recordsSheet(cards, sheet)),
+      guideSheet(plan),
+    ]);
+    if (bytes.length <= FILE_MAX_BYTES) return [{ bytes, suppliers: cards.length }];
+    if (cards.length === 1) throw new DomainError('invalid_input', TOO_LARGE_TEXT);
+  }
+  const half = Math.ceil(cards.length / 2);
+  const size = cards.length > SUPPLIER_BATCH_MAX_ROWS ? SUPPLIER_BATCH_MAX_ROWS : half;
+  return [
+    ...buildFiles(workbook, cards.slice(0, size), plan),
+    ...buildFiles(workbook, cards.slice(size), plan),
+  ];
+}
+
+type AuditResult = 'ok' | 'denied' | 'unavailable' | 'empty' | 'base_too_long' | 'too_large';
+
+/** Запись аудита: числа, ключи полей и имена фильтров, без значений из базы и из фильтров. */
+async function auditForm(
+  deps: SupplierCardsDeps,
+  context: ToolContext,
+  userId: string,
+  result: AuditResult,
+  details: string,
+  part = 0,
+): Promise<void> {
+  try {
+    await deps.audit.append(
+      {
+        at: deps.clock.now().toISOString(),
+        actor: `user:${userId}`,
+        agent: context.agentId,
+        action: SUPPLIER_AUDIT_UPDATE_FORM,
+        details,
+        result,
+      },
+      joinKey(SUPPLIER_AUDIT_UPDATE_FORM, context.operationId, result, String(part)),
+    );
+  } catch (error) {
+    // Файл уже у сотрудника (или отказ уже дан): сбой журнала ответ не ломает, но виден в логе.
+    deps.log?.('supplier_update_form_audit_failed', {
+      code: isDomainError(error) ? error.code : 'unexpected',
+    });
+  }
+}
+
+/** Исполнитель и реплика в ключе повтора: платформа может передать только номер реплики. */
+function turnKey(turn: OperationTurn | number | undefined): string {
+  if (turn === undefined) return 'unknown:0';
+  if (typeof turn === 'number') return `unknown:${turn}`;
+  const { initiator, turnNumber } = turn;
+  return `${initiator.kind === 'user' ? initiator.userId : initiator.kind}:${turnNumber}`;
+}
+
+const AFTER_SENT_TEXT =
+  'Скажи сотруднику коротко: заполнить выделенные цветом ячейки, пустая ячейка ничего не ' +
+  `меняет, слово «${FORM_ERASE_WORD}» стирает значение, колонки «не менять» не трогать. ` +
+  'Готовый файл прислать в этот же чат: система покажет изменения и спросит подтверждение. ' +
+  'Значения из файла не пересказывай.';
+
+/** Отправить сотруднику анкету обновления базы поставщиков. */
+export const issueSupplierUpdateForm = defineTool<FormInput, FormOutput, SupplierCardsHost>({
+  name: SUPPLIER_UPDATE_FORM_TOOL,
+  description:
+    'Отправить сотруднику в чат анкету Excel, чтобы он дополнил или исправил карточки ' +
+    'поставщиков: пустые поля выделены, заполненный файл он присылает обратно. Без fields и ' +
+    'sections в анкете вся карточка. Выборку сужают query, category, brand, status, kind, ' +
+    'onlyIncomplete. Предела числа поставщиков нет: limit - только число, которое назвал ' +
+    'сотрудник. Значения в ответ не приходят. Нужно право на запись карточек.',
+  sideEffect: true,
+  // Повтор отправил бы в чат ещё один файл с данными поставщиков, поэтому только по кнопке.
+  replay: 'confirm',
+  inputSchema,
+  outputSchema,
+  idempotencyKey: (input) => `supplier-update-form:${stableHash(input)}`,
+  // Ключ общий на все треды: без треда, сотрудника и реплики второй сотрудник получил бы чужой
+  // результат вместо своего файла.
+  idempotencyPredecessor: async (_input, _host, threadId, turn) => `${threadId}:${turnKey(turn)}`,
+  async execute(input, host, context) {
+    const userId = assertEmployeeChatTurn(context);
+    const deps = requirePort(host.supplierCards, MODULE_NAME);
+    const verdict = await confirmCardVerdict(deps.access, { userId, botId: context.agentId });
+    if (verdict === 'unavailable') {
+      await auditForm(deps, context, userId, 'unavailable', '');
+      throw confirmCardUnavailableError();
+    }
+    if (verdict === 'denied') {
+      await auditForm(deps, context, userId, 'denied', '');
+      throw new DomainError('access_denied', CONFIRM_CARD_DENIED_TEXT);
+    }
+    const workbook = requirePort(deps.formWorkbook, 'сборка файла Excel');
+    const plan = planForm(input);
+    const filters = FILTER_KEYS.filter((key) => input[key] !== undefined);
+    const scope =
+      `fields=${plan.columns.map((column) => column.key).join(',')} ` +
+      `sheets=${plan.sheets.join(',')} filters=${filters.join(',')}`;
+    const cards = await selectCards(deps, input, plan);
+    if (cards === null) {
+      await auditForm(deps, context, userId, 'base_too_long', scope);
+      throw new DomainError('invalid_input', BASE_TOO_LONG_TEXT);
+    }
+    if (cards.length === 0) {
+      await auditForm(deps, context, userId, 'empty', scope);
+      throw new DomainError('not_found', EMPTY_TEXT);
+    }
+    // Все файлы собираются до отправки первого: при отказе сотрудник не получит половину.
+    let files: ReturnType<typeof buildFiles>;
+    try {
+      files = buildFiles(workbook, cards, plan);
+    } catch (error) {
+      if (isDomainError(error)) await auditForm(deps, context, userId, 'too_large', scope);
+      throw error;
+    }
+    const date = deps.clock.now().toISOString().slice(0, ISO_DATE_LENGTH);
+    for (const [index, file] of files.entries()) {
+      const part = index + 1;
+      const suffix = files.length === 1 ? '' : ` (часть ${part} из ${files.length})`;
+      await deps.chat.sendFile(
+        context.threadId,
+        {
+          name: `Анкета поставщиков ${date}${suffix}.xlsx`,
+          mimeType: XLSX_MIME_TYPE,
+          content: file.bytes,
+        },
+        joinKey(SUPPLIER_AUDIT_UPDATE_FORM, context.operationId, String(part)),
+      );
+      // Запись на каждый отправленный файл: сбой на следующем не скроет уже выданные данные.
+      const details = `part=${part}/${files.length} rows=${file.suppliers} ${scope}`;
+      await auditForm(deps, context, userId, 'ok', details, part);
+    }
+    return {
+      status: 'sent',
+      message:
+        `Анкета отправлена: поставщиков ${cards.length}, файлов ${files.length}. ` +
+        AFTER_SENT_TEXT,
+      suppliers: cards.length,
+      files: files.length,
+    };
+  },
+});

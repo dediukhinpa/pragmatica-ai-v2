@@ -98,6 +98,8 @@ export type SupplierCardOutcome =
       failed: BatchRowResult[];
       /** Что очищено или обрезано в строках (этап 177); пусто - без замечаний. */
       warnings?: string[];
+      /** Пачка из анкеты: номера в итоге - это номера карточек в показе, а не строки файла. */
+      form?: boolean;
     }
   | { kind: 'edit_requested' }
   | { kind: 'cancelled' }
@@ -521,8 +523,12 @@ class SupplierCardServiceImpl implements SupplierCardService {
     press: SupplierCardPress,
   ): Promise<SupplierCardOutcome> {
     const loaded: Loaded = { kind: 'batch', request };
-    const wantsUpdate = press.action === 'update';
-    const allowed = press.action === 'save' || (wantsUpdate && request.duplicates.length > 0);
+    // В анкете есть только правки карточек: «да, сохраняй» (save) записывает их, иначе согласие
+    // закрыло бы запрос, ничего не записав.
+    const wantsUpdate = press.action === 'update' || request.form === true;
+    const allowed =
+      press.action === 'save' ||
+      (press.action === 'update' && request.duplicates.length > 0);
     if (!allowed) return { kind: 'wrong_action' };
     const context: CardBuildContext = {
       userId: press.userId,
@@ -562,7 +568,7 @@ class SupplierCardServiceImpl implements SupplierCardService {
       `created=${result.created} updated=${result.updated} skipped=${result.skipped.length} ` +
         `failed=${result.failed.length}`,
     );
-    return { kind: 'batch_done', ...result };
+    return { kind: 'batch_done', ...result, ...(request.form === true ? { form: true } : {}) };
   }
 
   /** Аудит: только токен, код и числа; ни названий, ни ИНН, ни адресов. */
@@ -605,12 +611,13 @@ const ROW_CODE_TEXT: Readonly<Record<string, string>> = {
   invalid: 'не указано название поставщика',
   card_changed: 'карточку изменили во время записи, обновите её отдельно',
   target_missing: 'карточка для обновления не найдена',
+  no_changes: 'такие значения в карточке уже есть',
 };
 
-function rowsText(rows: readonly BatchRowResult[]): string {
+function rowsText(rows: readonly BatchRowResult[], label: string): string {
   const shown = rows.slice(0, BATCH_REPORT_ROWS_LIMIT).map((item) => {
     const reason = ROW_CODE_TEXT[item.code] ?? `ошибка (${item.code})`;
-    return `- строка ${item.row}: ${reason}`;
+    return `- ${label} ${item.row}: ${reason}`;
   });
   const rest = rows.length - shown.length;
   return [...shown, ...(rest > 0 ? [`- и ещё ${rest}`] : [])].join('\n');
@@ -641,14 +648,21 @@ export function supplierCardOutcomeText(outcome: SupplierCardOutcome): string {
     case 'pair_note_full':
       return 'Личных записей уже максимум: удалите ненужные (попросите «что ты помнишь»).';
     case 'batch_done': {
+      const label = outcome.form === true ? 'карточка' : 'строка';
       const lines = [
         `Записано новых: ${outcome.created}. Обновлено существующих: ${outcome.updated}.`,
       ];
       if (outcome.skipped.length > 0) {
-        lines.push(`Пропущено: ${outcome.skipped.length}.`, rowsText(outcome.skipped));
+        lines.push(
+          `Пропущено: ${outcome.skipped.length}.`,
+          rowsText(outcome.skipped, label),
+        );
       }
       if (outcome.failed.length > 0) {
-        lines.push(`Не удалось записать: ${outcome.failed.length}.`, rowsText(outcome.failed));
+        lines.push(
+          `Не удалось записать: ${outcome.failed.length}.`,
+          rowsText(outcome.failed, label),
+        );
         if (outcome.failed.some((item) => isRetryableBatchCode(item.code))) {
           lines.push('Это сбой хранилища: подтвердите запись ещё раз, запишутся только они.');
         }

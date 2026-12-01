@@ -15,11 +15,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7300,
+        "inputTokens": 7390,
         "outputTokens": 15
       },
       "latencyMs": 650,
-      "requestHash": "47c74cedb120447f5948c80a97e29a38eff4fde08c8e0b2453b94e6ac4e06c1d"
+      "requestHash": "33ef9ac7a25c06b57da98a30cb8f875d5613c6df3ae11d053959d2dabc9f7ba6"
     },
     {
       "content": "",
@@ -34,11 +34,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7427,
+        "inputTokens": 7517,
         "outputTokens": 19
       },
       "latencyMs": 650,
-      "requestHash": "13f068da0e22e13701be193fc2a337552519ebc3ed97ddd8eea0d057f2723315"
+      "requestHash": "7f6bda82792639080d011965748100ada2395c642ee7cdf4c0da5c74b258fcc0"
     },
     {
       "content": "",
@@ -54,22 +54,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7476,
+        "inputTokens": 7566,
         "outputTokens": 62
       },
       "latencyMs": 650,
-      "requestHash": "2b2937d38756e404f16449b0d7e87d1df5bc0d39b17eaecd966178b3411638a1"
+      "requestHash": "3090bb00c5c1db86920dde5cedcbcb70b5c39fb1fa22fa173e3915c6bb555471"
     },
     {
       "content": "Завёл карточку поставщика по визитке. Проверьте её в общей базе.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7771,
+        "inputTokens": 7860,
         "outputTokens": 17
       },
       "latencyMs": 650,
-      "requestHash": "35e1885eef22ef194d20873d211321cdd35cbb084cb440bd81d2d40b00f302b1"
+      "requestHash": "a97efa6e9a5ba2f265c916e9208c4ec781ae9ae52437f264d80ac3a8d8e82063"
     }
   ],
   "synthetic": true

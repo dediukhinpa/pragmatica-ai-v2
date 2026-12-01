@@ -1,0 +1,11 @@
+--- src/application/agents/suppliers/supplier-template.ts
++++ src/application/agents/suppliers/supplier-template.ts
+@@ -434,7 +434,7 @@
+ const HEADER_SPACES = /[\s\-–—/]+/g;
+ 
+ /** Заголовок для сравнения: регистр, «ё», знаки и пробелы не важны. */
+-function normalizeHeader(raw: string): string {
++export function normalizeHeader(raw: string): string {
+   return raw
+     .toLowerCase()
+     .replace(/ё/g, 'е')

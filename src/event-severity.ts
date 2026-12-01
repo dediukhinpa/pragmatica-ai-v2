@@ -98,6 +98,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_rating_cache_read_failed: 'serious',
   supplier_rating_cache_write_failed: 'serious',
   supplier_rating_model_failed: 'serious',
+  supplier_update_form_audit_failed: 'serious',
   supplier_template_failed: 'serious',
   supplier_template_file_unavailable: 'serious',
   order_reply_held_overflow: 'warning',
