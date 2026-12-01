@@ -1,0 +1,11 @@
+--- tests/application/agents/prices-changes.test.ts
++++ tests/application/agents/prices-changes.test.ts
+@@ -5,7 +5,7 @@
+ import { stagePriceRows } from '../../../src/application/agents/prices/stage-price-rows';
+ import { type ToolContext } from '@business-ai/core';
+ import { isDomainError } from '@business-ai/core';
+-import { CTX, MANAGER_THREAD, SUPPLIER_ID, putFile } from './support';
++import { PRICE_WRITER_CTX as CTX, MANAGER_THREAD, SUPPLIER_ID, putFile } from './support';
+ import { EMPLOYEE_THREAD, COLUMNS, RESPONSIBLE_THREAD, SCHEDULER_CTX, buildFullPricesDeps, skuCsv, skuItem, stageDiskCsv, type FullPricesDeps } from './prices-support';
+ 
+ let deps: FullPricesDeps;

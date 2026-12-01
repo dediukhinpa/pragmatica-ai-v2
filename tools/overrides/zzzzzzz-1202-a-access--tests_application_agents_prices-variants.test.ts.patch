@@ -1,0 +1,11 @@
+--- tests/application/agents/prices-variants.test.ts
++++ tests/application/agents/prices-variants.test.ts
+@@ -5,7 +5,7 @@
+ import { priceImportValidator, savePriceImport } from '../../../src/application/agents/prices/save-price-import';
+ import { stagePriceRows } from '../../../src/application/agents/prices/stage-price-rows';
+ import { stagedImportValidator } from '../../../src/application/agents/prices/commit-price-import';
+-import { CTX, SUPPLIER_ID, putFile } from './support';
++import { PRICE_WRITER_CTX as CTX, SUPPLIER_ID, putFile } from './support';
+ import { buildFullPricesDeps, type FullPricesDeps } from './prices-support';
+ 
+ let deps: FullPricesDeps;

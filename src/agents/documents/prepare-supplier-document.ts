@@ -13,6 +13,7 @@ import { quoteTotal } from '../../kit/domain/supplier-document';
 import { supplierRequisitesRecord, validateSupplierRequisites } from '../../kit/domain/requisites';
 import { defineTool, type ToolDefinition } from '@business-ai/core';
 import { requirePort, stableHash } from '@business-ai/core';
+import { supplierOfRequest } from '../order-calc/request-suppliers';
 import { disabledKindMessage } from './enabled-kinds';
 import { resolveRenderContext } from './contract-number';
 import { todayIso } from './issue-date';
@@ -142,7 +143,8 @@ const assembleSupplierDocument = defineTool<PrepareInput, PrepareOutput, Documen
     // Выключенный вид отклоняется кодом (`DOCUMENTS_ENABLED_KINDS`), схема от флага не зависит.
     const disabled = disabledKindMessage(deps, input.kind);
     if (disabled !== undefined) return { ready: false, questions: [disabled] };
-    const supplier = await deps.suppliers.get(input.supplierId);
+    // Выбранный сотрудником без права на карточки поставщик записан только в заявке.
+    const supplier = await supplierOfRequest(deps, input.requestId, input.supplierId);
     if (supplier === null) {
       return {
         ready: false,

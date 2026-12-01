@@ -25,7 +25,7 @@ import type { PricesDeps } from '../../src/agents/prices/deps';
 import type { ToolContext } from '@business-ai/core';
 import { documentFieldPaths } from '../../src/kit/domain/document-sources';
 import { type DealDocument, type PriceItem } from '../../src/kit/domain/models';
-import type { Clock, ModelRequest, WorkflowStateStore } from '@business-ai/core';
+import type { AccessPolicy, Clock, ModelRequest, WorkflowStateStore } from '@business-ai/core';
 
 export const SUPPLIER_ID = 's1';
 export const MANAGER_THREAD = 'manager-thread';
@@ -35,6 +35,15 @@ export const CTX: ToolContext = createToolContext({
   agentId: 'test-agent',
   operationId: 'op-1',
 });
+/** Ход сотрудника, которому можно писать цены в базу (см. `ALLOW_ALL_ACCESS`). */
+export const PRICE_WRITER_CTX: ToolContext = {
+  ...CTX,
+  initiator: { kind: 'user', userId: 'price-writer' },
+};
+/** То же для хода рантайма (`AgentRuntime.run`). */
+export const PRICE_WRITER_TURN = { context: { initiator: PRICE_WRITER_CTX.initiator } } as const;
+/** Право есть у всех: тесты импорта проверяют разбор и запись, а не доступ. */
+const ALLOW_ALL_ACCESS: AccessPolicy = { isAllowed: async () => true };
 export const MODEL_ALIAS = 'test-model';
 const FILE_MTIME = 1_000;
 /** Секрет идентификаторов файлов в тестах. */
@@ -61,6 +70,7 @@ export async function buildPricesDeps(): Promise<PricesDeps & { chat: MemoryChat
     chat: new MemoryChatChannel(),
     clock: new FixedClock(),
     managerThreadId: MANAGER_THREAD,
+    access: ALLOW_ALL_ACCESS,
   };
 }
 

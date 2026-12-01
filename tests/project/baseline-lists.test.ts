@@ -135,11 +135,11 @@ const BASELINE_ACCESS_ACTIONS = [
   'suppliers.export',
 ];
 
-/** Допустимые отличия от эталона (этап 8y, строка в allowed-diff). */
-const EXTRA_ACCESS_ACTIONS = ['suppliers.manage_cards'];
+/** Допустимые отличия от эталона: менеджеры закупок (этап 8y) и запись цен в базу. */
+const EXTRA_ACCESS_ACTIONS = ['suppliers.manage_cards', 'prices.write_base'];
 
 describe('эталон прежней сборки', () => {
-  test('реестр действий доступа: прежние 11 плюс действие менеджеров закупок (этап 8y)', () => {
+  test('реестр действий доступа: прежние 11, менеджеры закупок и запись цен', () => {
     const known = [...knownAccessActions(pragmatikaProject.accessActions)].sort();
     expect(known).toEqual([...BASELINE_ACCESS_ACTIONS, ...EXTRA_ACCESS_ACTIONS].sort());
   });
@@ -153,6 +153,7 @@ describe('эталон прежней сборки', () => {
     expect(ruleRequiredActions).toEqual([
       'documents.update_own_requisites',
       'suppliers.manage_cards',
+      'prices.write_base',
     ]);
   });
 

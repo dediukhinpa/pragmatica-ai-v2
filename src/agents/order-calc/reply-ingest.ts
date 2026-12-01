@@ -40,11 +40,17 @@ import {
   loadUnassignedBody,
   mailToken,
   routeMail,
+  scopeSentIndex,
   type MailRoute,
   type RouteCandidate,
   type SentIndex,
 } from './reply-routing';
 import { listOpenSelections } from './open-selections';
+import {
+  loadRequestAddresses,
+  requestPairsByAddress,
+  type RequestAddressIndex,
+} from './request-suppliers';
 import {
   attachmentKey,
   mailAttachmentPartSchema,
@@ -238,6 +244,7 @@ class InboxIngest {
   readonly added = new Map<string, number>();
   private routing: RoutingData | undefined;
   private openSelections: Selection[] | undefined;
+  private requestAddresses: RequestAddressIndex | undefined;
   private pending: string[] = [];
   private pendingLoaded = false;
 
@@ -264,6 +271,13 @@ class InboxIngest {
       };
     }
     return this.routing;
+  }
+
+  /** Адреса поставщиков вне базы по заявкам владельца ящика; собираются один раз за проход. */
+  private async addressesOfRequests(sent: readonly SentRecord[]): Promise<RequestAddressIndex> {
+    const { state, clock } = this.deps;
+    this.requestAddresses ??= await loadRequestAddresses(state, sent, clock.now());
+    return this.requestAddresses;
   }
 
   /**
@@ -466,11 +480,14 @@ class InboxIngest {
   private async place(message: InboxMessage, index: SupplierEmailIndex): Promise<PlaceOutcome> {
     const { sent, sentIndex, sentSupplierIds } = await this.routingData();
     const registryIds = suppliersByAddress(index, message.from).map((supplier) => supplier.id);
-    let supplierIds = sentSupplierIds.filter((id) => registryIds.includes(id));
-    // Адреса нет в базе (контакт удалён или сменён): ответ на НАШЕ письмо по `inReplyTo` всё
-    // равно относится к поставщику, но отправитель не подтверждён.
+    // Поставщик, выбранный сотрудником без права на карточки: его адрес знает только заявка.
+    const pairs = requestPairsByAddress(await this.addressesOfRequests(sent), message.from);
+    const addressIds = new Set([...registryIds, ...pairs.map((pair) => pair.supplierId)]);
+    let supplierIds = sentSupplierIds.filter((id) => addressIds.has(id));
+    // Адреса нет ни в базе, ни в заявке (контакт удалён или сменён): ответ на НАШЕ письмо по
+    // `inReplyTo` всё равно относится к поставщику, но отправитель не подтверждён.
     let forceUnverified = false;
-    if (registryIds.length === 0) {
+    if (addressIds.size === 0) {
       supplierIds = suppliersRepliedTo(sent, message.inReplyTo);
       if (supplierIds.length === 0) return 'skipped';
       forceUnverified = true;
@@ -483,8 +500,8 @@ class InboxIngest {
       if (full !== null && full.contentOmitted === undefined) letter = full;
     }
     const parts: MailParts = {
-      // Адрес в карточке поставщика (registryIds) - основание доверия при включённой модели
-      // (этап 233); цены из письма в базу не пишутся и так.
+      // Адрес в карточке поставщика (registryIds) или в записи выбора заявки - основание доверия
+      // при включённой модели (этап 233); цены из письма в базу не пишутся и так.
       ...toMailParts(
         letter,
         !forceUnverified && isMailSenderTrusted(letter, true, this.deps.senderTrust),
@@ -502,9 +519,11 @@ class InboxIngest {
               inReplyTo: letter.inReplyTo,
             },
             supplierIds,
-            sentIndex,
+            scopeSentIndex(sentIndex, registryIds, pairs),
           );
-    const known = [...new Set([...registryIds, ...supplierIds])];
+    // Ждать записи об отправке может только поставщик из базы: открытые выборы общие для всех
+    // сотрудников, и поставщик вне базы привязал бы письмо к чужой заявке.
+    const known = forceUnverified ? supplierIds : registryIds;
     if (route.kind === 'none') {
       // Запрос мог уйти, а запись об отправке ещё не появилась: письмо не теряется за курсором.
       if (!(await this.awaitsSentRecord(known, letter.receivedAt))) return 'skipped';

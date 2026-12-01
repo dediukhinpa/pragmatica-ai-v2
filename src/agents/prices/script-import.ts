@@ -12,6 +12,7 @@ import {
   SCRIPT_RESULT_SAMPLE_SIZE as PRICE_ITEMS_SAMPLE_SIZE,
   readScriptFile,
 } from '@business-ai/core';
+import { priceWriteVerdict } from '../../price-write-right';
 import { SCRIPT_UNCONFIRMED_NAMESPACE, type PricesDeps } from './deps';
 import { recordDiskSyncOutcome } from './disk-sync-outcome';
 import { issuesToWarnings } from './import-checks';
@@ -276,12 +277,18 @@ export async function stageScriptItems(
     },
     deps.clock.now(),
   );
-  await recordSource(deps, importId, source.price.path, { ...source.price.meta, viaScript: true });
+  const meta = { ...source.price.meta, viaScript: true };
+  await recordSource(deps, importId, source.price.path, meta, params.context);
   const subject = workSubject.import(source.price.hash);
   await recordWorkOwner(deps.state, subject, params.context, deps.log);
   await recordDiskSyncOutcome(deps, params.context.threadId, { viaScript: true });
+  // Сохранённый скрипт потом разбирает прайсы поставщика с диска в плановом ходе, без человека:
+  // это отложенная запись цен. Скрипт сотрудника без права служит только его набору.
+  const mayRemember = (await priceWriteVerdict(deps, params.context)) === 'allowed';
   const version =
-    params.createdBy === null ? null : await rememberScript(deps, params, params.createdBy, importId);
+    params.createdBy === null || !mayRemember
+      ? null
+      : await rememberScript(deps, params, params.createdBy, importId);
   const withVariants = valid.filter((item: ScriptPriceItem) => (item.variant ?? '') !== '');
   deps.dataScriptLog?.(SCRIPT_STAGED_EVENT, {
     agent: params.context.agentId,

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { MemoryAccessPolicy } from '@business-ai/adapters';
+import { isDomainError } from '@business-ai/core';
 import {
   SUPPLIER_MAIL_PROPOSAL_NAMESPACE,
   SUPPLIER_MAIL_PROPOSAL_SEEN_NAMESPACE,
@@ -32,6 +33,15 @@ let world: ProposalWorld;
 async function proposeThree(): Promise<void> {
   for (let n = 1; n <= 3; n += 1) world.mailboxes.deliver(EMPLOYEE_A, letter(`m${n}`, n));
   await runSupplierMailProposals(world.deps, OPTIONS);
+}
+
+/** Политика новых сотрудников: чат с ботом есть, права на карточки нет. */
+function chatOnly(): MemoryAccessPolicy {
+  const policy = new MemoryAccessPolicy();
+  for (const userId of [EMPLOYEE_A, EMPLOYEE_B]) {
+    policy.allow({ userId, botId: ADDRESSEE_AGENT, action: 'chat.message' });
+  }
+  return policy;
 }
 
 beforeEach(() => {
@@ -129,18 +139,51 @@ describe('«да»', () => {
     expect(await cards()).toHaveLength(3);
   });
 
-  test('сотрудник без права suppliers.confirm_card подтверждает своё предложение', async () => {
-    // Решение владельца 10.11.2026: отвечает получатель, право руководителя не требуется.
-    const chatOnly = new MemoryAccessPolicy();
-    for (const userId of [EMPLOYEE_A, EMPLOYEE_B]) {
-      chatOnly.allow({ userId, botId: ADDRESSEE_AGENT, action: 'chat.message' });
+  test('без права на карточки предложение не показывается, письма не разбираются', async () => {
+    // Решение владельца 01.12.2026: доступа к боту мало, нужно право на карточки.
+    world.deps.access = chatOnly();
+    for (let n = 1; n <= 3; n += 1) world.mailboxes.deliver(EMPLOYEE_A, letter(`m${n}`, n));
+    const result = await runSupplierMailProposals(world.deps, OPTIONS);
+    expect(result).toMatchObject({ scanned: 0, proposed: 0 });
+    expect(result.skippedDenied).toBeGreaterThan(0);
+    expect(world.sentTo(EMPLOYEE_A)).toEqual([]);
+    expect(world.classifier.calls).toBe(0);
+    expect(await cards()).toEqual([]);
+  });
+
+  test('право отозвали после показа: ни «да», ни «нет» не принимаются и не запоминаются', async () => {
+    await proposeThree();
+    const granted = world.deps.access;
+    world.deps.access = chatOnly();
+    for (const decision of ['create', 'decline'] as const) {
+      const error = await decide({ decision }).catch((e: unknown) => e);
+      expect(isDomainError(error) && error.code).toBe('access_denied');
+      expect(String((error as Error).message)).toContain('Ответ на предложение не записан');
     }
-    world.deps.access = chatOnly;
+    expect(await cards()).toEqual([]);
+    // Справка хода тоже не подсказывает модели открытое предложение.
+    expect(await openMailProposalBlock(world.deps, threadOf(EMPLOYEE_A))).toBeNull();
+    // Нет политики - тот же отказ; право вернули - предложение осталось открытым.
+    world.deps.access = undefined;
+    const noPolicy = await decide({ decision: 'create' }).catch((e: unknown) => e);
+    expect(isDomainError(noPolicy) && noPolicy.code).toBe('access_denied');
+    world.deps.access = granted;
+    expect(await openMailProposalBlock(world.deps, threadOf(EMPLOYEE_A))).not.toBeNull();
+    expect((await decide({ decision: 'create' })).status).toBe('done');
+    expect(await cards()).toHaveLength(3);
+  });
+
+  test('права менеджера закупок (suppliers.manage_cards) достаточно', async () => {
+    const managers = chatOnly();
+    managers.allow({
+      userId: EMPLOYEE_A,
+      botId: ADDRESSEE_AGENT,
+      action: 'suppliers.manage_cards',
+    });
+    world.deps.access = managers;
     await proposeThree();
     expect(world.sentTo(EMPLOYEE_A)).toHaveLength(1);
-    const out = await decide({ decision: 'create' });
-    expect(out.status).toBe('done');
-    expect(await cards()).toHaveLength(3);
+    expect((await decide({ decision: 'create' })).status).toBe('done');
   });
 
   test('чужой сотрудник не может ответить на чужое предложение, карточек нет', async () => {
@@ -163,13 +206,29 @@ describe('«да»', () => {
     expect(world.sentTo(EMPLOYEE_A)).toHaveLength(1);
   });
 
-  test('сбой справочника руководителей не мешает: право не проверяется', async () => {
+  test('сбой справочника - временный отказ: карточек нет, повтор после сбоя проходит', async () => {
     await proposeThree();
     const right = new SwitchableAccess();
     world.deps.access = right;
     right.mode = 'down';
+    const error = await decide({ decision: 'create' }).catch((e: unknown) => e);
+    expect(isDomainError(error) && error.code).toBe('access_denied');
+    expect(String((error as Error).message)).toContain('временный сбой');
+    expect(await cards()).toEqual([]);
+    // Справка хода остаётся: иначе короткое «да» после сбоя потеряло бы смысл.
+    expect(await openMailProposalBlock(world.deps, threadOf(EMPLOYEE_A))).not.toBeNull();
+    right.mode = 'allow';
     expect((await decide({ decision: 'create' })).status).toBe('done');
     expect(await cards()).toHaveLength(3);
+  });
+
+  test('сбой справочника при обзоре: ящик не читается, предложений нет', async () => {
+    const right = new SwitchableAccess();
+    right.mode = 'down';
+    world.deps.access = right;
+    for (let n = 1; n <= 3; n += 1) world.mailboxes.deliver(EMPLOYEE_A, letter(`m${n}`, n));
+    expect((await runSupplierMailProposals(world.deps, OPTIONS)).scanned).toBe(0);
+    expect(world.sentTo(EMPLOYEE_A)).toEqual([]);
   });
 });
 

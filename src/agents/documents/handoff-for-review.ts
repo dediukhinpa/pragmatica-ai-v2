@@ -13,6 +13,7 @@ import { warningIssue, type ValidationIssue } from '@business-ai/core';
 import { schemaValidator, type AgentValidator } from '@business-ai/core';
 import { defineTool, type ToolContext } from '@business-ai/core';
 import { joinKey, requirePort, toStoredJson } from '@business-ai/core';
+import { supplierOfRequest } from '../order-calc/request-suppliers';
 import { assertDocumentBuildable, documentWarnings } from './checks';
 import { documentFingerprint } from './fingerprint';
 import { webFieldsStatus } from './web-confirmation';
@@ -361,7 +362,10 @@ export const handoffForReview = defineTool<HandoffInput, HandoffOutput, Document
       ...(doc.supplierId === undefined ? [NOT_SUPPLIER_DOCUMENT_WARNING] : []),
     ]);
     const state = requirePort(deps.state, 'хранилище статусов документов');
-    const supplier = doc.supplierId === undefined ? null : await deps.suppliers.get(doc.supplierId);
+    const supplier =
+      doc.supplierId === undefined
+        ? null
+        : await supplierOfRequest(deps, doc.requestId, doc.supplierId);
     // Поставщика с таким id нет: не отказ, а предупреждение supplier_not_found уже в списке;
     // чек-лист строится без карточки (значения в документе - со слов сотрудника).
     // КП берём, только если документ ссылается на заявку и поставщик известен; нет КП -

@@ -44,7 +44,7 @@
         "outputTokens": 108
       },
       "latencyMs": 650,
-      "requestHash": "2af4aeda022ba7de26554b0b0cf25223c2e23b645ecb21a675d0f9ff793755df"
+      "requestHash": "a75e6e67d7851db56e4989d2273061174a4b44b96107d93ae3be50be5f5dcaa4"
     },
     {
       "content": "Акт сверки выпущен",
@@ -55,7 +55,7 @@
         "outputTokens": 5
       },
       "latencyMs": 650,
-      "requestHash": "f40cd091c5f2940de03f1bdbbbbb184f578b6f021fb4312bac6ce8cbdd5dcae0"
+      "requestHash": "1dfca70e9a904a6e7b47f18271e876bb1fb13ad8db3942c14b37cc6d6ee2b7ea"
     }
   ],
   "synthetic": true

@@ -1,0 +1,11 @@
+--- tests/application/agents/prices-script-import.test.ts
++++ tests/application/agents/prices-script-import.test.ts
+@@ -9,7 +9,7 @@
+ import { isDomainError } from '@business-ai/core';
+ import type { JsonValue, ScriptRunOutcome, ScriptRunRequest, ScriptSandbox } from '@business-ai/core';
+ import { buildFullPricesDeps, type FullPricesDeps } from './prices-support';
+-import { CTX, SUPPLIER_ID, priceCsv, putFile } from './support';
++import { PRICE_WRITER_CTX as CTX, SUPPLIER_ID, priceCsv, putFile } from './support';
+ 
+ const STATS = {
+   durationMs: 1,

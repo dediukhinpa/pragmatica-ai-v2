@@ -5,7 +5,7 @@ import {
   stagedImportValidator,
 } from '../../src/agents/prices/commit-price-import';
 import { previewPriceChanges } from '../../src/agents/prices/price-changes';
-import { CTX, SUPPLIER_ID } from './support';
+import { PRICE_WRITER_CTX as CTX, SUPPLIER_ID } from './support';
 import { buildFullPricesDeps, skuItem, stageDiskCsv, type FullPricesDeps } from './prices-support';
 
 /** Тема D: у поставщика несколько прайс-файлов (значки, медали), версии заменяют друг друга. */

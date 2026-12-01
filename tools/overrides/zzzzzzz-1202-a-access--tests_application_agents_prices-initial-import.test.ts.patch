@@ -1,0 +1,10 @@
+--- tests/application/agents/prices-initial-import.test.ts
++++ tests/application/agents/prices-initial-import.test.ts
+@@ -24,6 +24,7 @@
+     threadId: diskSyncThreadId(path),
+     agentId: PRICES_AGENT_ID,
+     operationId: `op-${path}`,
++    initiator: { kind: 'scheduler' },
+   });
+ 
+ let deps: FullPricesDeps;

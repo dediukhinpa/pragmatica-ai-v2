@@ -1,0 +1,41 @@
+--- tests/application/agents/suppliers-lookup.test.ts
++++ tests/application/agents/suppliers-lookup.test.ts
+@@ -174,15 +174,33 @@
+     expect(await byName(NEW_NAME)).toHaveLength(0);
+   });
+ 
+-  test('без права: no_permission, карточки нет', async () => {
++  test('без права вопрос не задаётся, и ответ «да» карточку не создаёт', async () => {
+     const context = turnContext(USER_B, THREAD_B);
+-    await lookup({ name: NEW_NAME }, context);
+-    const out = await decide({ decision: 'create' }, context);
+-    expect(out.status).toBe('no_permission');
++    const found = await lookup({ name: NEW_NAME }, context);
++    expect(found).toMatchObject({ status: 'none', offer: 'not_offered' });
++    expect(found.question).toBeUndefined();
++    expect((await decide({ decision: 'create' }, context)).status).toBe('not_asked');
+     expect(await byName(NEW_NAME)).toHaveLength(0);
++  });
++
++  test('право отозвали между вопросом и ответом: no_permission, карточки нет', async () => {
++    expect((await lookup({ name: NEW_NAME })).offer).toBe('asked');
++    world.deps.access = new MemoryAccessPolicy();
++    expect((await decide({ decision: 'create' })).status).toBe('no_permission');
+     world.deps.access = undefined;
+-    await lookup({ name: NEW_NAME });
+     expect((await decide({ decision: 'create' })).status).toBe('no_permission');
++    expect(await byName(NEW_NAME)).toHaveLength(0);
++  });
++
++  test('сбой справочника вопроса не отменяет, но карточку не создаёт', async () => {
++    const right = new SwitchableAccess();
++    right.mode = 'down';
++    world.deps.access = right;
++    expect((await lookup({ name: NEW_NAME })).offer).toBe('asked');
++    expect((await decide({ decision: 'create' })).status).toBe('unavailable');
++    expect(await byName(NEW_NAME)).toHaveLength(0);
++    right.mode = 'allow';
++    expect((await decide({ decision: 'create' })).status).toBe('created');
+   });
+ 
+   test('сбой справочника: unavailable, не отказ; повтор после восстановления', async () => {

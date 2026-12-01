@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { commitPriceImport } from "../../src/agents/prices/commit-price-import";
 import { previewPriceChanges } from "../../src/agents/prices/price-changes";
 import * as employeeUpdates from "../../src/agents/prices/employee-updates";
-import { CTX, SUPPLIER_ID } from "./support";
+import { PRICE_WRITER_CTX as CTX, SUPPLIER_ID } from "./support";
 import { buildFullPricesDeps, skuItem, stageDiskCsv, type FullPricesDeps } from "./prices-support";
 
 let base: FullPricesDeps;

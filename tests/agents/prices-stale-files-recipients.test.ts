@@ -275,11 +275,9 @@ describe('файлы уходят в общий поток', () => {
 
   test('у сотрудника нет права писать агенту: ответственному', async () => {
     const access = new MemoryAccessPolicy();
-    access.allow({
-      userId: PETROVA.userId,
-      botId: PRICES_AGENT_ID,
-      action: 'chat.message',
-    });
+    for (const action of ['chat.message', 'prices.write_base']) {
+      access.allow({ userId: PETROVA.userId, botId: PRICES_AGENT_ID, action });
+    }
     world.deps = { ...world.deps, access };
     put(STALE_A);
     put(STALE_B);
@@ -860,6 +858,7 @@ describe('личный тред без обращения к боту (этап 
     const policy = new MemoryAccessPolicy();
     for (const person of people) {
       policy.allow({ userId: person.userId, botId: PRICES_AGENT_ID, action: 'chat.message' });
+      policy.allow({ userId: person.userId, botId: PRICES_AGENT_ID, action: 'prices.write_base' });
     }
     return policy;
   }
@@ -901,8 +900,19 @@ describe('личный тред без обращения к боту (этап 
     expect(textOf(RESPONSIBLE_THREAD)).toContain(DALMATOV_PATH);
   });
 
+  test('чат с ботом открыт, но права записи цен нет: файл ответственному', async () => {
+    const access = new MemoryAccessPolicy();
+    access.allow({ userId: DALMATOV.userId, botId: PRICES_AGENT_ID, action: 'chat.message' });
+    world.deps = { ...world.deps, ...OPEN, access };
+    await knowThreads(DALMATOV);
+    await run();
+    expect(world.deps.chat.outboxOf('bot/u-dalmatov')).toHaveLength(0);
+    expect(world.deps.chat.outboxOf('prices/u-dalmatov')).toHaveLength(0);
+    expect(textOf(RESPONSIBLE_THREAD)).toContain(DALMATOV_PATH);
+  });
+
   test('с флагом, но без политики доступа: бот первым не пишет, файл ответственному', async () => {
-    world.deps = { ...world.deps, ...OPEN };
+    world.deps = { ...world.deps, ...OPEN, access: undefined };
     await run();
     expect(world.deps.chat.outboxOf('prices/u-dalmatov')).toHaveLength(0);
     expect(textOf(RESPONSIBLE_THREAD)).toContain(DALMATOV_PATH);

@@ -1,0 +1,64 @@
+--- src/application/agents/suppliers/mail-proposal-store.ts
++++ src/application/agents/suppliers/mail-proposal-store.ts
+@@ -6,6 +6,7 @@
+ import type { SupplierMailClassifier } from '../../../ports/supplier-mail-classifier';
+ import type { SupplierRepository } from '../../../ports/repositories.owned';
+ import { readState, stableHash, writeState } from '@business-ai/core';
++import { confirmCardVerdict, type ConfirmCardVerdict } from './confirm-card-right';
+ import type { SupplierCardsDeps } from './deps';
+ import type { SenderTrustPolicy } from './sender-trust';
+ 
+@@ -161,7 +162,10 @@
+   mailboxes: MailboxDirectory;
+   /** Канал чата: предложение уходит в тред сотрудника с ботом-адресатом. */
+   chat: ChatChannel;
+-  /** Права сотрудников: чат с агентом (права `suppliers.confirm_card` для предложений не нужно). Нет политики - допущены все. */
++  /**
++   * Права сотрудников: чат с агентом и запись карточек (решение владельца 01.12.2026 отменило
++   * решение 10.11 для сотрудников без этого права). Нет политики - предложений никому нет.
++   */
+   access?: AccessPolicy | undefined;
+   /** Агент-адресат (бот «Поиск поставщика»): по нему проверяются права и реестр обращений. */
+   addresseeAgentId: string;
+@@ -200,6 +204,18 @@
+   supplierCards?: SupplierCardsDeps | undefined;
+ }
+ 
++/**
++ * Право сотрудника на предложения по почте: то же, что на любую запись карточек
++ * (`suppliers.confirm_card` или `suppliers.manage_cards`), под ботом-адресатом. Одна функция на
++ * показ, справку хода и ответ: предложенное без права нельзя было бы подтвердить.
++ */
++export function mailProposalVerdict(
++  deps: Pick<SupplierMailProposalsDeps, 'access' | 'addresseeAgentId'>,
++  userId: string,
++): Promise<ConfirmCardVerdict> {
++  return confirmCardVerdict(deps.access, { userId, botId: deps.addresseeAgentId });
++}
++
+ /** Ключ предложения в пространстве предложений. */
+ export const proposalKey = (threadId: string, id: string): string => `${threadId}:${id}`;
+ /** Ключ указателя на последнее предложение треда. */
+@@ -368,10 +384,12 @@
+ /**
+  * Системный блок хода с открытым предложением треда: модель не видит сообщения кода в истории,
+  * и без блока короткое «да» осталось бы без контекста. Нет открытого доставленного предложения
+- * (или оно старше двух недель) - null.
++ * (или оно старше двух недель) - null. Сотруднику без права на карточки справка не даётся:
++ * иначе модель обещала бы запись, которую код отклонит. При сбое справочника справка остаётся:
++ * инструмент ответа сам скажет о временном сбое, а без неё «да» потеряло бы смысл.
+  */
+ export async function openMailProposalBlock(
+-  deps: Pick<SupplierMailProposalsDeps, 'state' | 'clock'>,
++  deps: Pick<SupplierMailProposalsDeps, 'state' | 'clock' | 'access' | 'addresseeAgentId'>,
+   threadId: string,
+ ): Promise<SystemContextBlock | null> {
+   const proposal = await lastProposal(deps.state, threadId);
+@@ -380,6 +398,7 @@
+   if (Number.isNaN(age) || age > BLOCK_MAX_AGE_DAYS * DAY_MS) return null;
+   const open = proposal.items.filter((item) => item.status === 'open');
+   if (open.length === 0) return null;
++  if ((await mailProposalVerdict(deps, proposal.userId)) === 'denied') return null;
+   const lines = [
+     '[Справка системы: сотруднику отправлено предложение завести карточки поставщиков по его ' +
+       'письмам; оно ждёт ответа. Это не просьба сотрудника.]',

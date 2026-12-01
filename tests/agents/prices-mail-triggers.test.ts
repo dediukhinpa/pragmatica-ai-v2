@@ -492,6 +492,9 @@ describe('R6-03-03: получатели фильтруются по полит�
     const deps = await buildTriggerDeps();
     const access = new MemoryAccessPolicy();
     access.allow({ userId: USER_2, botId: PRICES_AGENT_ID, action: 'chat.message' });
+    access.allow({ userId: USER_2, botId: PRICES_AGENT_ID, action: 'prices.write_base' });
+    // Чат с ботом открыт всем, но ящик просматривается только у тех, кто ведёт цены.
+    access.allow({ userId: USER_1, botId: PRICES_AGENT_ID, action: 'chat.message' });
     deps.mailboxes.deliver(USER_1, triggerMail('m1'));
     deps.mailboxes.deliver(USER_2, triggerMail('m2'));
     const result = await runPriceMailTriggers({ ...deps, access }, OPTIONS);
@@ -764,8 +767,10 @@ describe('ящики всех подключённых сотрудников (�
     deps.mailboxes.connect(NEWCOMER, NEWCOMER_ADDRESS);
     deps.mailboxes.deliver(NEWCOMER, triggerMail('m1'));
     const access = new MemoryAccessPolicy();
-    access.allow({ userId: USER_1, botId: PRICES_AGENT_ID, action: 'chat.message' });
-    access.allow({ userId: USER_2, botId: PRICES_AGENT_ID, action: 'chat.message' });
+    for (const userId of [USER_1, USER_2]) {
+      access.allow({ userId, botId: PRICES_AGENT_ID, action: 'chat.message' });
+      access.allow({ userId, botId: PRICES_AGENT_ID, action: 'prices.write_base' });
+    }
     const result = await runPriceMailTriggers({ ...deps, access }, OPTIONS);
     expect(result).toMatchObject({ employees: 2, notified: 0, skippedDenied: 1 });
     expect(await deps.state.get(TRIGGER_CURSOR_NAMESPACE, NEWCOMER)).toBeNull();

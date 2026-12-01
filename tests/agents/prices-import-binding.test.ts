@@ -19,7 +19,14 @@ import { stagingImportId } from '../../src/agents/prices/staging-source';
 import { isDomainError } from '@business-ai/core';
 import { type PriceItem } from '../../src/kit/domain/models';
 import { callTool, say, scriptedRuntime } from '../kit/adapters/mastra/support';
-import { CTX, MODEL_ALIAS, SUPPLIER_ID, putFile, toolMessages } from './support';
+import {
+  PRICE_WRITER_CTX as CTX,
+  PRICE_WRITER_TURN,
+  MODEL_ALIAS,
+  SUPPLIER_ID,
+  putFile,
+  toolMessages,
+} from './support';
 import {
   COLUMNS,
   buildFullPricesDeps,
@@ -67,7 +74,7 @@ async function runAgent(tool: string, args: Record<string, unknown>): Promise<st
     [callTool('c1', tool, args), say('готово')],
     { runtime: { idempotency: new MemoryIdempotencyStore() } },
   );
-  await runtime.run(spec, 't1', 'обнови прайс');
+  await runtime.run(spec, 't1', 'обнови прайс', PRICE_WRITER_TURN);
   return toolMessages(gateway.requests[1]).join('');
 }
 

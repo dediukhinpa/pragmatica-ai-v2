@@ -31,11 +31,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6751,
+        "inputTokens": 6932,
         "outputTokens": 49
       },
       "latencyMs": 650,
-      "requestHash": "eb29c58413d5562f33811cc6c8c034e617b074fff3246e9a8f035991e7d7a19d"
+      "requestHash": "3df0a4e05192f584aa88954f515424e4d7819a53b46d9e94704092a7209bbb4b"
     },
     {
       "content": "",
@@ -65,11 +65,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6991,
+        "inputTokens": 7172,
         "outputTokens": 67
       },
       "latencyMs": 650,
-      "requestHash": "345246542ff415f491d490217691e17208dc103ebbd18ff1320b5ff1a752a3b3"
+      "requestHash": "da3c2bff228e1a9b32c983081c1d556799ce68181010e53b127957bb87504003"
     },
     {
       "content": "",
@@ -81,29 +81,28 @@
             "kind": "import_done",
             "path": "tiers.csv",
             "fileHash": "h-1",
-            "updated": 2,
             "needsReview": 0
           }
         }
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7095,
-        "outputTokens": 35
+        "inputTokens": 7296,
+        "outputTokens": 32
       },
       "latencyMs": 650,
-      "requestHash": "d1ac00c8c908bc2b66fdb1112fc3939bd6120d68c11ad6947374218f8d880ce3"
+      "requestHash": "9ec6540813a9b52992cdd757084888dcab3f29b3ff1d0b985e55c7936e3a4108"
     },
     {
       "content": "Прайс обновлён, менеджеру отправлена сводка",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7159,
+        "inputTokens": 7358,
         "outputTokens": 12
       },
       "latencyMs": 650,
-      "requestHash": "e16451e37fe7c8873b0eacdf38aeb2526827eb42c66712bcb346f52e7e8917af"
+      "requestHash": "018de7cf8b177b3b8efa61afccbf63758d72f5319b675752b88b95f0d951541e"
     }
   ],
   "synthetic": true

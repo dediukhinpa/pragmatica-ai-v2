@@ -1,0 +1,20 @@
+--- src/application/agents/order-calc/record-supplier-reply.ts
++++ src/application/agents/order-calc/record-supplier-reply.ts
+@@ -9,6 +9,7 @@
+ import { MANUAL_REPLY_CHANNELS, attachmentKey, loadReplies, replyFilesNamespace, storeReply, type StoredReply } from './reply-store';
+ import { offerQuoteReplacements } from './quote-replacement';
+ import { assertOrderOwner } from './order-access';
++import { supplierOfRequest } from './request-suppliers';
+ import { loadSelection } from './state';
+ import { requestLabel } from './request-title';
+ 
+@@ -111,7 +112,8 @@
+       `Поставщик ${input.supplierId} не входит в выбор менеджера по заявке ${input.requestId}.`,
+     );
+   }
+-  return (await deps.suppliers.get(input.supplierId))?.name ?? input.supplierId;
++  const supplier = await supplierOfRequest(deps, input.requestId, input.supplierId);
++  return supplier?.name ?? input.supplierId;
+ }
+ 
+ /** Текст показа сотруднику (собирает код: название поставщика в модель не уходит). */

@@ -8,7 +8,7 @@ import {
 } from '../../src/agents/prices/price-proposals';
 import { writeImport } from '../../src/agents/prices/import-checks';
 import { entryLines } from '../../src/agents/order-calc/shortlist-message';
-import { SUPPLIER_ID, existingPrice } from './support';
+import { PRICE_WRITER_CTX, SUPPLIER_ID, existingPrice } from './support';
 import { buildFullPricesDeps, type FullPricesDeps } from './prices-support';
 
 /** Решение владельца 26.10.2026: диск - источник правды, остальное - предложения. */
@@ -22,6 +22,7 @@ describe('диск - источник правды по ценам', () => {
   test('импорт не с диска не трогает базу цен и создаёт предложение', async () => {
     const result = await writeImport(
       deps,
+      PRICE_WRITER_CTX,
       {
         supplierId: SUPPLIER_ID,
         importId: 'imp-mail',
@@ -61,6 +62,7 @@ describe('диск - источник правды по ценам', () => {
     });
     const result = await writeImport(
       deps,
+      PRICE_WRITER_CTX,
       {
         supplierId: SUPPLIER_ID,
         importId: 'imp-disk',

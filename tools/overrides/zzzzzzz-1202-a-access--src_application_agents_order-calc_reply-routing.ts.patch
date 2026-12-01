@@ -1,0 +1,53 @@
+--- src/application/agents/order-calc/reply-routing.ts
++++ src/application/agents/order-calc/reply-routing.ts
+@@ -4,6 +4,7 @@
+ import { stateEntries } from '@business-ai/core';
+ import { hasPressIdentity, readState, stableHash, toStoredJson, writeState } from '@business-ai/core';
+ import { REPLY_WINDOW_DAYS, SENT_NAMESPACE, STATE_SCAN_MAX_PAGES, STATE_SCAN_PAGE, UNASSIGNED_FILES_NAMESPACE, UNASSIGNED_MAIL_NAMESPACE, type OrderCalcDeps } from './deps';
++import { supplierOfRequest } from './request-suppliers';
+ import { closeUnassignedIndex, ensureMailIndex, indexUnassignedMail, unassignedMessageIdByToken, unassignedMessageIdsFor } from './mail-index';
+ import { attachmentBodySchema, attachmentKey, mailAttachmentPartSchema, mailEntries, replyKey, storeEmail, type MailParts } from './reply-store';
+ import { loadProposal, orderRecipient, logScanLimit, sentAtFor, sentSchema, type SentRecord } from './state';
+@@ -101,6 +102,30 @@
+   sent instanceof Map;
+ 
+ /**
++ * Индекс отправок для письма с одного адреса. Поставщик, чей адрес нашёлся в общей базе
++ * (`registryIds`), привязывается к любой своей заявке, как раньше. Поставщик, чей адрес записан
++ * только в заявке (`pairs`), - лишь к этой заявке: id поставщика вне базы у разных заявок общий,
++ * а адреса в них могут отличаться.
++ */
++export function scopeSentIndex(
++  index: SentIndex,
++  registryIds: readonly string[],
++  pairs: readonly RouteCandidate[],
++): SentIndex {
++  const own = pairs.filter((pair) => !registryIds.includes(pair.supplierId));
++  if (own.length === 0) return index;
++  const scoped = new Map(index);
++  for (const supplierId of new Set(own.map((pair) => pair.supplierId))) {
++    const allowed = new Set(
++      own.filter((pair) => pair.supplierId === supplierId).map((pair) => pair.requestId),
++    );
++    const entries = index.get(supplierId) ?? [];
++    scoped.set(supplierId, entries.filter((entry) => allowed.has(entry.requestId)));
++  }
++  return scoped;
++}
++
++/**
+  * Привязать письмо отправителя к заявке. Кандидаты - только заявки, по которым ЭТОМУ
+  * поставщику уже ушёл запрос, и только если письмо получено после отправки (и не позже окна
+  * `REPLY_WINDOW_DAYS`): старое письмо ответом не считается. Дальше:
+@@ -322,8 +347,9 @@
+ ): Promise<Map<string, string>> {
+   const names = new Map<string, string>();
+   for (const candidate of candidates) {
+-    const supplier = await deps.suppliers.get(candidate.supplierId);
+-    names.set(candidate.supplierId, supplier?.name ?? candidate.supplierId);
++    const { requestId, supplierId } = candidate;
++    const supplier = await supplierOfRequest(deps, requestId, supplierId);
++    names.set(supplierId, supplier?.name ?? supplierId);
+   }
+   return names;
+ }

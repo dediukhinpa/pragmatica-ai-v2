@@ -1,0 +1,11 @@
+--- tests/application/agents/idempotency-return.test.ts
++++ tests/application/agents/idempotency-return.test.ts
+@@ -7,7 +7,7 @@
+ import { saveSelection, saveSent, loadSent } from '../../../src/application/agents/order-calc/state';
+ import { scheduleReminder } from '../../../src/application/agents/order-calc/schedule-reminder';
+ import { storeReply } from '../../../src/application/agents/order-calc/reply-store';
+-import { CREATED_AT, CTX, SUPPLIER_ID } from './support';
++import { CREATED_AT, PRICE_WRITER_CTX as CTX, SUPPLIER_ID } from './support';
+ import { MAIL_OWNER, REQUEST_ID, buildOrderDeps, prepareRequestsText } from './order-support';
+ import { buildFullPricesDeps, skuItem, stageDiskCsv, type FullPricesDeps } from './prices-support';
+ 

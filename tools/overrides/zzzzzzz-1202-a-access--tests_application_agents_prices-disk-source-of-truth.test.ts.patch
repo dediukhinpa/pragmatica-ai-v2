@@ -1,0 +1,27 @@
+--- tests/application/agents/prices-disk-source-of-truth.test.ts
++++ tests/application/agents/prices-disk-source-of-truth.test.ts
+@@ -4,7 +4,7 @@
+ import { listProposals, savePriceProposal, unconfirmedLookup } from '../../../src/application/agents/prices/price-proposals';
+ import { writeImport } from '../../../src/application/agents/prices/import-checks';
+ import { entryLines } from '../../../src/application/agents/order-calc/shortlist-message';
+-import { SUPPLIER_ID, existingPrice } from './support';
++import { PRICE_WRITER_CTX, SUPPLIER_ID, existingPrice } from './support';
+ import { buildFullPricesDeps, type FullPricesDeps } from './prices-support';
+ 
+ /** Решение владельца 26.10.2026: диск - источник правды, остальное - предложения. */
+@@ -18,6 +18,7 @@
+   test('импорт не с диска не трогает базу цен и создаёт предложение', async () => {
+     const result = await writeImport(
+       deps,
++      PRICE_WRITER_CTX,
+       {
+         supplierId: SUPPLIER_ID,
+         importId: 'imp-mail',
+@@ -57,6 +58,7 @@
+     });
+     const result = await writeImport(
+       deps,
++      PRICE_WRITER_CTX,
+       {
+         supplierId: SUPPLIER_ID,
+         importId: 'imp-disk',

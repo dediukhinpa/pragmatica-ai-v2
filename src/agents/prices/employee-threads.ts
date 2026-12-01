@@ -1,5 +1,7 @@
 import { bindingThreadId, isValidBotId } from '@business-ai/core';
 import { listEmployees } from '@business-ai/core';
+import type { AccessPolicy } from '@business-ai/core';
+import { employeePriceWriteVerdict } from '../../price-write-right';
 import { PRICES_AGENT_ID, type PricesDeps } from './deps';
 
 /**
@@ -12,9 +14,12 @@ const CHAT_ACCESS_ACTION = 'chat.message';
 export type EmployeeAccessVerdict = 'allowed' | 'denied' | 'unavailable';
 
 /**
- * Решение политики для сотрудника. Нет политики - допущен (прежнее поведение). Сбой каталога
- * (`directory_unavailable`) или самой политики закрывает уведомление, но не считается отказом:
- * слот остаётся открытым, и следующий тик проверит снова.
+ * Может ли бот сам писать сотруднику и просматривать его ящик: вопрос «чей это прайс», недельная
+ * сводка, письма с ценами. Доступа к диалогу мало, нужно и право записи цен: бот открыт всем
+ * сотрудникам, а цены ведут не все. Иначе вопрос ушёл бы тому, чей ответ код отклонит (файл
+ * застрял бы), а ящики остальных просматривались бы без их просьбы. Нет политики - допущен
+ * (прежнее поведение). Сбой каталога (`directory_unavailable`) или самой политики закрывает
+ * уведомление, но не считается отказом: слот остаётся открытым, следующий тик проверит снова.
  */
 export async function employeeAccessVerdict(
   deps: PricesDeps,
@@ -22,6 +27,12 @@ export async function employeeAccessVerdict(
 ): Promise<EmployeeAccessVerdict> {
   const { access } = deps;
   if (access === undefined) return 'allowed';
+  const chat = await chatVerdict(access, userId);
+  return chat === 'allowed' ? employeePriceWriteVerdict(access, userId) : chat;
+}
+
+/** Допуск сотрудника к диалогу с агентом. */
+async function chatVerdict(access: AccessPolicy, userId: string): Promise<EmployeeAccessVerdict> {
   const request = { userId, botId: PRICES_AGENT_ID, action: CHAT_ACCESS_ACTION };
   try {
     if (access.decide === undefined) {

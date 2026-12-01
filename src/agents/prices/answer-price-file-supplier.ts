@@ -8,6 +8,7 @@ import {
   confirmCardVerdict,
 } from '../suppliers/confirm-card-right';
 import { createAutoSupplierCard } from '../suppliers/draft-card';
+import { assertMayWritePrices } from '../../price-write-right';
 import { PRICES_AGENT_ID, responsibleThread, type PricesDeps } from './deps';
 import {
   listPendingSupplierFiles,
@@ -116,7 +117,9 @@ async function assertMayCreateCard(deps: PricesDeps, context: ToolContext): Prom
 /**
  * Записать ответ сотрудника на вопрос «чей это прайс». Общего инструмента заведения поставщика
  * у агента нет: этот работает только для файла, по которому код уже задал вопрос. Сам файл
- * импортирует следующий тик синхронизации с найденным или созданным поставщиком.
+ * импортирует следующий тик синхронизации с найденным или созданным поставщиком. Ответ - это
+ * отложенная запись цен (её выполнит плановый ход без человека), поэтому право записи цен
+ * проверяется здесь, на ответившем сотруднике, и для существующего поставщика тоже.
  */
 export const answerPriceFileSupplier = defineTool<AnswerInput, AnswerOutput, PricesDeps>({
   name: 'answerPriceFileSupplier',
@@ -131,7 +134,8 @@ export const answerPriceFileSupplier = defineTool<AnswerInput, AnswerOutput, Pri
     'поставщика. ' +
     'Карточка создаётся только для ' +
     'файла из вопроса. Импорт файла выполнит плановая синхронизация в течение 10 минут: сам ' +
-    'файл не импортируй.',
+    'файл не импортируй. Отказ из-за права записи цен передай сотруднику его словами: файл не ' +
+    'загружен, ответ на вопрос даёт отдел закупок.',
   sideEffect: true,
   inputSchema,
   outputSchema,
@@ -148,6 +152,7 @@ export const answerPriceFileSupplier = defineTool<AnswerInput, AnswerOutput, Pri
     }
     const target = pickPending(deps, await listPendingSupplierFiles(state), input.file);
     assertAnswerAllowed(deps, target, context.threadId);
+    await assertMayWritePrices(deps, context);
     let supplierId: string;
     let created = false;
     if (input.supplierId !== undefined) {

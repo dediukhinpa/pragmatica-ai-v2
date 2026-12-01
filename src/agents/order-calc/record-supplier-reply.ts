@@ -22,6 +22,7 @@ import {
 } from './reply-store';
 import { offerQuoteReplacements } from './quote-replacement';
 import { assertOrderOwner } from './order-access';
+import { supplierOfRequest } from './request-suppliers';
 import { loadSelection } from './state';
 import { requestLabel } from './request-title';
 
@@ -124,7 +125,8 @@ async function assertSupplierSelected(deps: OrderCalcDeps, input: Input): Promis
       `Поставщик ${input.supplierId} не входит в выбор менеджера по заявке ${input.requestId}.`,
     );
   }
-  return (await deps.suppliers.get(input.supplierId))?.name ?? input.supplierId;
+  const supplier = await supplierOfRequest(deps, input.requestId, input.supplierId);
+  return supplier?.name ?? input.supplierId;
 }
 
 /** Текст показа сотруднику (собирает код: название поставщика в модель не уходит). */

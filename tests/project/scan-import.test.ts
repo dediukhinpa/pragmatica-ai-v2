@@ -9,7 +9,7 @@ import {
   ScanTableDocumentParser,
   withScanTableParser,
 } from '../../src/scan-price-parser';
-import { CTX, SUPPLIER_ID, putFile } from '../agents/support';
+import { CTX, PRICE_WRITER_CTX, SUPPLIER_ID, putFile } from '../agents/support';
 import {
   EMPLOYEE_THREAD,
   buildFullPricesDeps,
@@ -79,7 +79,11 @@ describe('скан-прайс с диска: позиции в базу без �
 
   test('запись: понятные позиции в базе, спорные нет, источник - файл-скан', async () => {
     const page = await readPriceFile.execute({ path: SCAN_FILE }, deps, CTX);
-    const out = await savePriceImport.execute(importArgs(SCAN_FILE, page.hash), deps, CTX);
+    const out = await savePriceImport.execute(
+      importArgs(SCAN_FILE, page.hash),
+      deps,
+      PRICE_WRITER_CTX,
+    );
     expect(out).toMatchObject({ supplierId: SUPPLIER_ID, saved: 2, changed: 2 });
     const items = await deps.prices.listBySupplier(SUPPLIER_ID);
     expect(items.map((item) => [item.productName, item.price]).sort()).toEqual([

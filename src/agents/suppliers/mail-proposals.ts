@@ -58,6 +58,7 @@ import {
   displaySubject,
   draftSchema,
   lastProposal,
+  mailProposalVerdict,
   markSupplierKeys,
   msgSchema,
   pointerKey,
@@ -294,16 +295,18 @@ function overBudget(ctx: RunContext): boolean {
 }
 
 /**
- * Вердикт доступа сотрудника: чат с агентом-адресатом. Права `suppliers.confirm_card` не требуется:
- * предложение получает и подтверждает сам сотрудник, с чьей почты найдены письма (решение
- * владельца 10.11.2026).
+ * Вердикт доступа сотрудника: чат с агентом-адресатом и право на карточки. Предложение - это
+ * вопрос «завести карточку?», поэтому получает его только тот, кто вправе её завести (решение
+ * владельца 01.12.2026; прежнее решение 10.11 права не требовало). Ящик сотрудника без права
+ * не просматривается вовсе: новые сотрудники не становятся источником записей в базу. Нет
+ * политики - отказ.
  */
 async function accessVerdict(
   deps: SupplierMailProposalsDeps,
   userId: string,
 ): Promise<'allowed' | 'denied' | 'unavailable'> {
   const { access } = deps;
-  if (access === undefined) return 'allowed';
+  if (access === undefined) return 'denied';
   for (const action of [CHAT_ACCESS_ACTION]) {
     const request = { userId, botId: deps.addresseeAgentId, action };
     try {
@@ -318,7 +321,7 @@ async function accessVerdict(
       return 'unavailable';
     }
   }
-  return 'allowed';
+  return mailProposalVerdict(deps, userId);
 }
 
 /**

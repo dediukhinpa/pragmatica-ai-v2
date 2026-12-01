@@ -1,0 +1,20 @@
+--- tests/application/agents/prices-import-binding.test.ts
++++ tests/application/agents/prices-import-binding.test.ts
+@@ -13,7 +13,7 @@
+ import { isDomainError } from '@business-ai/core';
+ import { type PriceItem } from '../../../src/domain/models';
+ import { callTool, say, scriptedRuntime } from '../../adapters/mastra/support';
+-import { CTX, MODEL_ALIAS, SUPPLIER_ID, putFile, toolMessages } from './support';
++import { PRICE_WRITER_CTX as CTX, PRICE_WRITER_TURN, MODEL_ALIAS, SUPPLIER_ID, putFile, toolMessages } from './support';
+ import { COLUMNS, buildFullPricesDeps, encode, mailMessage, skuCsv, skuItem, stageDiskCsv, type FullPricesDeps, USER_1, USER_THREAD_1, employeeContext } from './prices-support';
+ 
+ const PATH = 'price.csv';
+@@ -49,7 +49,7 @@
+     [callTool('c1', tool, args), say('готово')],
+     { runtime: { idempotency: new MemoryIdempotencyStore() } },
+   );
+-  await runtime.run(spec, 't1', 'обнови прайс');
++  await runtime.run(spec, 't1', 'обнови прайс', PRICE_WRITER_TURN);
+   return toolMessages(gateway.requests[1]).join('');
+ }
+ 

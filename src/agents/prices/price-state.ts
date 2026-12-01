@@ -42,6 +42,8 @@ export const importMetaSchema = z.object({
   baseHash: z.string().optional(),
   /** Позиции разобраны скриптом (этап 111): обычный разбор по столбцам этот импорт не дополняет. */
   viaScript: z.boolean().optional(),
+  /** Последним набор дополнял плановый ход синхронизации диска, а не сотрудник. */
+  unattended: z.boolean().optional(),
   /** Что сотрудник написал к своим правкам (для листа «Источник»). */
   notes: z.array(z.string()).default([]),
 });
