@@ -33,7 +33,34 @@
    })
    .strict();
  export type ScriptPriceItem = z.infer<typeof scriptPriceItemSchema>;
-@@ -139,6 +152,29 @@
+@@ -76,6 +89,17 @@
+   };
+ }
+ 
++/**
++ * Ключи, которыми скрипт может назвать НДС. Признак ставит только код по исходнику
++ * (`script-vat.ts`), поэтому названное скриптом отбрасывается и цене не мешает.
++ */
++const VAT_KEYS: ReadonlySet<string> = new Set(['vat', 'price_vat', 'priceVat']);
++
++function dropVatKeys(value: unknown): unknown {
++  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
++  return Object.fromEntries(Object.entries(value).filter(([key]) => !VAT_KEYS.has(key)));
++}
++
+ const TEXT_FIELDS = ['name', 'variant', 'sku', 'note'] as const;
+ 
+ /**
+@@ -105,7 +129,7 @@
+   const textTrimmed: number[] = [];
+   let tiersDropped = 0;
+   raw.forEach((original, position) => {
+-    const cut = trimExtraTiers(original);
++    const cut = trimExtraTiers(dropVatKeys(original));
+     tiersDropped += cut.dropped;
+     const { value, trimmed } = trimLongText(cut.value);
+     if (trimmed) textTrimmed.push(position + 1);
+@@ -139,6 +163,29 @@
    return variant === '' || containsWhole(sku, variant) ? sku : `${sku} / ${variant}`;
  }
  
@@ -63,7 +90,7 @@
  function toTier(tier: z.infer<typeof scriptTierSchema>): PriceTier {
    return {
      minQuantity: tier.min_quantity,
-@@ -155,6 +191,8 @@
+@@ -155,6 +202,8 @@
    date: string;
    /** Валюта, если позиция её не назвала; нет - рубли. */
    defaultCurrency?: string | undefined;
@@ -72,7 +99,7 @@
  }
  
  /**
-@@ -167,6 +205,8 @@
+@@ -167,6 +216,8 @@
    context: ScriptItemsContext,
  ): PriceItem[] {
    const fallback = context.defaultCurrency ?? DEFAULT_PRICE_CURRENCY;
@@ -81,7 +108,7 @@
    return items.map((item): PriceItem => {
      const sku = skuWithVariant(item);
      const tiers = item.tiers === undefined || item.tiers.length === 0 ? undefined : item.tiers;
-@@ -183,6 +223,7 @@
+@@ -183,6 +234,7 @@
          : {}),
        ...(item.price_qualifier === undefined ? {} : { priceQualifier: item.price_qualifier }),
        ...(item.price_max === undefined ? {} : { priceMax: item.price_max }),

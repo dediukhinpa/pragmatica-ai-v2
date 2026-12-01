@@ -9,6 +9,7 @@ import {
   stockCountsSchema,
   type StockCounts,
 } from '../../kit/domain/price-stock';
+import { countVat, vatCountsSchema, type VatCounts } from '../../kit/domain/price-vat';
 import type { PricesDeps } from './deps';
 import {
   MAX_SKIPPED_LISTED,
@@ -83,6 +84,8 @@ interface StageOutput {
   warnings?: string[] | undefined;
   /** Сколько позиций куска с остатком, его датой и описанием; нет - столбцов не указали. */
   stockCounts?: StockCounts | undefined;
+  /** Сколько позиций куска с каждым признаком НДС; нет - признака нет ни у одной. */
+  vatCounts?: VatCounts | undefined;
   /** Файл разобран сохранённым скриптом поставщика (без столбцов): остальные вызовы не нужны. */
   viaSavedScript?: boolean | undefined;
   /** Сохранённый скрипт не подошёл (ошибка или не прошёл сверку): разбор обычным путём. */
@@ -131,6 +134,7 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
     truncated: z.boolean(),
     warnings: z.array(z.string()).optional(),
     stockCounts: stockCountsSchema.optional(),
+    vatCounts: vatCountsSchema.optional(),
     viaSavedScript: z.boolean().optional(),
     savedScriptFailed: z.boolean().optional(),
   }),
@@ -180,10 +184,12 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
         columns: input.columns,
         defaultCurrency: currencyCode,
         date: deps.clock.now().toISOString(),
+        soleTable: parsed.tables.length === 1,
       },
       fromRow,
       toRow,
     );
+    const vatCounts = countVat(rows.items);
     if (rows.rejected.length > 0) {
       warnings.push(
         `Строк, которые не удалось разобрать: ${rows.rejected.length} (пропущены, значения не ` +
@@ -250,6 +256,7 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
       truncated: parsed.truncated,
       warnings,
       ...(hasStockColumns(input.columns) ? { stockCounts: countStockFields(rows.items) } : {}),
+      ...(vatCounts === undefined ? {} : { vatCounts }),
       ...(auto.failed ? { savedScriptFailed: true } : {}),
     };
   },

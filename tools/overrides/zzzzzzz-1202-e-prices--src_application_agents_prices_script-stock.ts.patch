@@ -1,9 +1,10 @@
 --- /dev/null
 +++ src/application/agents/prices/script-stock.ts
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,275 @@
 +import type { PriceItem } from '../../../domain/models';
 +import { isNotStockDateHeader, isStockHeader, parseStockCell, parseStockDate, stockDateInHeader } from '../../../domain/price-stock';
 +import { forEachSourceRow, itemPrices, itemWords, mostlyFound, numberKey, numbersOf, wordsOf, type NumberContext, type ScriptSource } from './script-reconcile';
++import { columnHeaders } from './table-vat';
 +
 +/**
 + * Сверка остатка, его даты и описания позиций скрипта с исходником. Столбцы таблицы код видит
@@ -22,8 +23,12 @@
 +  headerDay: string | undefined;
 +}
 +
-+/** Строка исходника, в которой ищем позицию. */
-+interface StockRow {
++/** Строка исходника, в которой ищем позицию. Ею пользуется и сверка НДС (`script-vat.ts`). */
++export interface StockRow {
++  /** Номер таблицы, ячейки строки и заголовки столбцов над ней (см. `columnHeaders`). */
++  table: number;
++  cells: readonly string[];
++  names: readonly string[];
 +  context: NumberContext;
 +  /** Число строки -> столбцы, где оно стоит: ячейка цены сама себе остатком не служит. */
 +  numbers: ReadonlyMap<string, readonly number[]>;
@@ -52,13 +57,15 @@
 +/** Текст ячейки для поиска строки по точному названию. */
 +const nameKey = (text: string): string => text.replace(SPACE_RUN, ' ').trim().toLowerCase();
 +
++/** Что известно о строке до разбора её ячеек. */
++type RowPlace = Pick<
++  StockRow,
++  'table' | 'cells' | 'names' | 'context' | 'headerDigits'
++>;
++
 +/** Собрать из строки таблицы всё, с чем сверяются позиции. */
-+function stockRowOf(
-+  cells: readonly string[],
-+  headers: readonly string[],
-+  headerDigits: ReadonlySet<string>,
-+  context: NumberContext,
-+): StockRow {
++function stockRowOf(place: RowPlace, headers: readonly string[]): StockRow {
++  const { cells } = place;
 +  const numbers = new Map<string, number[]>();
 +  const stock: StockSpot[] = [];
 +  const days = new Set<string>();
@@ -76,7 +83,7 @@
 +    if (day.kind === 'ok' && !isNotStockDateHeader(header)) days.add(day.day);
 +  });
 +  const digits = new Set(digitRuns(cells.join(' ')));
-+  return { context, numbers, stock, days, digits, headerDigits };
++  return { ...place, numbers, stock, days, digits };
 +}
 +
 +/** Строка относится к позиции: её название стоит в строке, блоке или названии таблицы. */
@@ -86,7 +93,7 @@
 +}
 +
 +/** Поиск строки позиции: сначала по точному названию в ячейке, затем перебором с пределом. */
-+class ItemRows {
++export class ItemRows {
 +  private readonly byPrice = new Map<string, StockRow[]>();
 +  private readonly byName = new Map<string, StockRow[]>();
 +  private checksLeft: number;
@@ -95,16 +102,21 @@
 +    this.checksLeft = maxChecks;
 +    let table = -1;
 +    let headers: string[] = [];
++    let names: readonly string[] = [];
++    let block: (readonly string[])[] = [];
 +    let headerDigits: ReadonlySet<string> = new Set();
 +    let afterHeader = false;
 +    forEachSourceRow(source, ({ table: current, cells, isHeader, context }) => {
 +      if (current !== table) {
 +        table = current;
 +        headers = [];
++        names = [];
 +        headerDigits = new Set();
 +        afterHeader = false;
 +      }
 +      if (isHeader) {
++        if (!afterHeader) block = [];
++        block.push(cells);
 +        cells.forEach((cell, column) => {
 +          if (cell === '') return;
 +          // Шапка из нескольких строк склеивается, новая шапка ниже по листу заменяет прежнюю.
@@ -112,7 +124,12 @@
 +          headers[column] = `${above} ${cell}`.trim();
 +        });
 +        headerDigits = new Set(digitRuns(headers.join(' ')));
-+      } else this.add(stockRowOf(cells, headers, headerDigits, context), cells);
++      } else {
++        // Название группы или товар без цены шапку столбцов не меняют.
++        if (afterHeader) names = columnHeaders(block) ?? names;
++        const place = { table: current, cells, names, context, headerDigits };
++        this.add(stockRowOf(place, headers), cells);
++      }
 +      afterHeader = isHeader;
 +    });
 +  }
@@ -146,6 +163,29 @@
 +      if (rows.some(matches)) return true;
 +    }
 +    return false;
++  }
++
++  /**
++   * Все строки позиции, где стоит её цена `price`: с точным названием, а без них - с его словами.
++   * Предел перебора исчерпан - `undefined`: по части строк вывод делать нельзя.
++   */
++  rowsOf(item: PriceItem, price: string): readonly StockRow[] | undefined {
++    const collect = (
++      rows: readonly StockRow[],
++      test: (row: StockRow) => boolean,
++    ): StockRow[] | undefined => {
++      const found: StockRow[] = [];
++      for (const row of rows) {
++        if (!this.spend()) return undefined;
++        if (test(row)) found.push(row);
++      }
++      return found;
++    };
++    const named = this.byName.get(nameKey(item.productName)) ?? [];
++    const own = collect(named, (row) => row.numbers.has(price));
++    if (own === undefined || own.length > 0) return own;
++    const words = itemWords(item);
++    return collect(this.byPrice.get(price) ?? [], (row) => hasItemName(row, words));
 +  }
 +
 +  private spend(): boolean {

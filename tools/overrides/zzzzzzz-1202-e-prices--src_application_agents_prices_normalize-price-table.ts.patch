@@ -1,14 +1,15 @@
 --- src/application/agents/prices/normalize-price-table.ts
 +++ src/application/agents/prices/normalize-price-table.ts
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  import { z } from 'zod';
  import { DomainError } from '@business-ai/core';
  import { PRICE_TIER_BASES, priceItemSchema, type PriceItem } from '../../../domain/models';
 +import { countStockFields, stockCountsSchema, type StockCounts } from '../../../domain/price-stock';
++import { countVat, vatCountsSchema, type VatCounts } from '../../../domain/price-vat';
  import { defineTool } from '@business-ai/core';
  import type { PricesDeps } from './deps';
  import type { MailAccess } from './price-state';
-@@ -46,8 +47,34 @@
+@@ -46,8 +48,35 @@
     * названия получают название группы.
     */
    groupHeaderRows: z.boolean().optional(),
@@ -33,7 +34,8 @@
 +/**
 + * Позиция для модели: без описания. Это свободный текст поставщика (в нём бывают телефоны и
 + * адреса), а до 500 описаний по 1000 знаков - ещё и мегабайты в истории диалога. Для проверки
-+ * столбцов модели хватает остатка, его даты и числа описаний (`stockCounts`).
++ * столбцов модели хватает остатка, его даты и числа описаний (`stockCounts`). Признак НДС
++ * (`priceVat`) виден: это одно из трёх слов, и ставит его только код.
 + */
 +function withoutDescription(item: PriceItem): PriceItem {
 +  const { description: _description, ...rest } = item;
@@ -43,16 +45,26 @@
  export const rejectedSchema = z.object({ row: z.number().int(), reason: z.string() });
  export const skippedSchema = z.object({
    row: z.number().int(),
-@@ -178,6 +205,8 @@
+@@ -152,6 +181,7 @@
+     columns: input.columns,
+     defaultCurrency: currency.kind === 'ok' ? currency.currency : currency.header,
+     date: deps.clock.now().toISOString(),
++    soleTable: parsed.tables.length === 1,
+   });
+   const currencyConflict =
+     currency.kind === 'mismatch' ? { header: currency.header, explicit: currency.explicit } : null;
+@@ -178,6 +208,10 @@
    skippedRows: Array<z.infer<typeof skippedSchema>>;
    skippedCount: number;
    warnings: string[];
 +  /** Сколько позиций с остатком, его датой и описанием; нет - таких столбцов не указали. */
 +  stockCounts?: StockCounts | undefined;
++  /** Сколько позиций с каждым признаком НДС; нет - признака нет ни у одной. */
++  vatCounts?: VatCounts | undefined;
  }
  
  /**
-@@ -194,6 +223,7 @@
+@@ -194,6 +228,7 @@
      'таблицы, число строк заголовка и номера столбцов (name, price или - при нескольких ценах за тиражи - priceTiers ' +
      '[{column, minQuantity}] (и tierBasis=order_sum, если порог в шапке - сумма заказа в рублях), ' +
      'при наличии sku и currency; для вариантов - variantColumns до трёх столбцов размера/цвета/веса/фасовки, ' +
@@ -60,15 +72,20 @@
      'для названия только в строке-заголовке группы или в объединённой ячейке - ' +
      'groupHeaderRows=true либо group). Матрица «размер × тираж» (название товара - строкой-заголовком группы): ' +
      'name и variantColumns=[тот же столбец размера], groupHeaderRows=true, priceTiers; диапазоны в ячейках тиражей сохраняются. Название и ключ с вариантами собирает код. Валюта берётся из заголовка столбца цены («Цена, USD»); defaultCurrency ' +
-@@ -219,6 +249,7 @@
+@@ -219,9 +254,12 @@
      skippedCount: z.number().int(),
      /** Предупреждения разбора (валюта заголовка вместо аргумента и т. п.). */
      warnings: z.array(z.string()),
 +    stockCounts: stockCountsSchema.optional(),
++    vatCounts: vatCountsSchema.optional(),
    }),
    async execute(input, deps, context) {
      const table = await parsePriceTable(deps, input, context);
-@@ -235,13 +266,14 @@
++    const vatCounts = countVat(table.items);
+     // Расхождение валюты - не отказ: позиции уже разобраны с валютой заголовка, сотруднику
+     // уходит предупреждение (этап 177).
+     const warnings = [
+@@ -235,13 +273,14 @@
            ]),
        ...tierWarnings(input.columns),
        ...table.sheetWarnings,
@@ -84,11 +101,12 @@
        itemsCount: table.items.length,
        itemsTruncated,
        ...(itemsTruncated ? { hint: ITEMS_TRUNCATED_HINT } : {}),
-@@ -249,6 +281,7 @@
+@@ -249,6 +288,8 @@
        skippedRows: table.skipped.slice(0, MAX_SKIPPED_LISTED),
        skippedCount: table.skipped.length,
        warnings,
 +      ...(hasStockColumns(input.columns) ? { stockCounts: countStockFields(table.items) } : {}),
++      ...(vatCounts === undefined ? {} : { vatCounts }),
      };
    },
  });
