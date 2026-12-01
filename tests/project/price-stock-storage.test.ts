@@ -106,10 +106,12 @@ describe('PostgresPriceRepository: запись и выборки', () => {
     await repo.saveImport('s1', [STOCK_ITEM, ITEM], 'key-1' as never);
     const insert = queries.find((query) => query.sql.includes('INSERT INTO price_items'));
     const sql = insert?.sql.replace(/\s+/g, ' ') ?? '';
-    expect(sql).toContain('source_file, stock_quantity, stock_date, description) SELECT');
+    expect(sql).toContain(
+      'source_file, stock_quantity, stock_date, description, price_vat) SELECT',
+    );
     expect(sql).toContain(
       "COALESCE($5::text, e.value->>'sourceFile'), (e.value->>'stockQuantity')::numeric, " +
-        "(e.value->>'stockDate')::date, e.value->>'description' FROM",
+        "(e.value->>'stockDate')::date, e.value->>'description', e.value->>'priceVat' FROM",
     );
     const batch = JSON.parse(String(insert?.params[3])) as Array<Record<string, unknown>>;
     expect(batch[0]).toMatchObject(STOCK_FIELDS);
@@ -181,10 +183,12 @@ describe('промежуточная таблица', () => {
     await staging.append('i1', header, chunk, new Date(DATE));
     const insert = queries.find((query) => query.sql.includes('INSERT INTO import_staging_items'));
     const sql = insert?.sql.replace(/\s+/g, ' ') ?? '';
-    expect(sql).toContain('price_tier_basis, stock_quantity, stock_date, description) SELECT');
+    expect(sql).toContain(
+      'price_tier_basis, stock_quantity, stock_date, description, price_vat) SELECT',
+    );
     expect(sql).toContain(
       "(e.value->>'stockQuantity')::numeric, (e.value->>'stockDate')::date, " +
-        "e.value->>'description' FROM",
+        "e.value->>'description', e.value->>'priceVat' FROM",
     );
     expect(JSON.parse(String(insert?.params[1]))).toEqual([STOCK_ITEM]);
     const loaded = await staging.load('i1');

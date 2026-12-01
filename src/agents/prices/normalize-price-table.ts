@@ -6,6 +6,7 @@ import {
   stockCountsSchema,
   type StockCounts,
 } from '../../kit/domain/price-stock';
+import { countVat, vatCountsSchema, type VatCounts } from '../../kit/domain/price-vat';
 import { defineTool } from '@business-ai/core';
 import type { PricesDeps } from './deps';
 import type { MailAccess } from './price-state';
@@ -78,7 +79,8 @@ export function hasStockColumns(columns: PriceTableInput['columns']): boolean {
 /**
  * Позиция для модели: без описания. Это свободный текст поставщика (в нём бывают телефоны и
  * адреса), а до 500 описаний по 1000 знаков - ещё и мегабайты в истории диалога. Для проверки
- * столбцов модели хватает остатка, его даты и числа описаний (`stockCounts`).
+ * столбцов модели хватает остатка, его даты и числа описаний (`stockCounts`). Признак НДС
+ * (`priceVat`) виден: это одно из трёх слов, и ставит его только код.
  */
 function withoutDescription(item: PriceItem): PriceItem {
   const { description: _description, ...rest } = item;
@@ -189,6 +191,7 @@ export async function parsePriceTable(
     columns: input.columns,
     defaultCurrency: currency.kind === 'ok' ? currency.currency : currency.header,
     date: deps.clock.now().toISOString(),
+    soleTable: parsed.tables.length === 1,
   });
   const currencyConflict =
     currency.kind === 'mismatch' ? { header: currency.header, explicit: currency.explicit } : null;
@@ -217,6 +220,8 @@ interface NormalizeOutput {
   warnings: string[];
   /** Сколько позиций с остатком, его датой и описанием; нет - таких столбцов не указали. */
   stockCounts?: StockCounts | undefined;
+  /** Сколько позиций с каждым признаком НДС; нет - признака нет ни у одной. */
+  vatCounts?: VatCounts | undefined;
 }
 
 /**
@@ -260,9 +265,11 @@ export const normalizePriceTable = defineTool<PriceTableInput, NormalizeOutput, 
     /** Предупреждения разбора (валюта заголовка вместо аргумента и т. п.). */
     warnings: z.array(z.string()),
     stockCounts: stockCountsSchema.optional(),
+    vatCounts: vatCountsSchema.optional(),
   }),
   async execute(input, deps, context) {
     const table = await parsePriceTable(deps, input, context);
+    const vatCounts = countVat(table.items);
     // Расхождение валюты - не отказ: позиции уже разобраны с валютой заголовка, сотруднику
     // уходит предупреждение (этап 177).
     const warnings = [
@@ -292,6 +299,7 @@ export const normalizePriceTable = defineTool<PriceTableInput, NormalizeOutput, 
       skippedCount: table.skipped.length,
       warnings,
       ...(hasStockColumns(input.columns) ? { stockCounts: countStockFields(table.items) } : {}),
+      ...(vatCounts === undefined ? {} : { vatCounts }),
     };
   },
 });

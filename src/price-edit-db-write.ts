@@ -214,7 +214,8 @@ export const writeEditedPricesToDb = defineTool<WriteInput, WriteOutput, PricesD
           );
           continue;
         }
-        const { priceQualifier: _q, priceMax: _m, ...exact } = previous;
+        // Признак НДС относился к прежней цене: у новой без подтверждения его нет.
+        const { priceQualifier: _q, priceMax: _m, priceVat: _v, ...exact } = previous;
         item = { ...exact, price: change.newPrice, date: nowIso };
       } else if (
         match.addIfMissing &&

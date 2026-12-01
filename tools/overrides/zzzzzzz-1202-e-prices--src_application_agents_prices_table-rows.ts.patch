@@ -1,14 +1,18 @@
 --- src/application/agents/prices/table-rows.ts
 +++ src/application/agents/prices/table-rows.ts
-@@ -2,6 +2,7 @@
+@@ -1,8 +1,11 @@
+ import { DomainError } from '@business-ai/core';
  import { MAX_PRICE_TIERS, type PriceItem, type PriceQualifier, type PriceTier, type PriceTierBasis } from '../../../domain/models';
++import { readVat, type VatText } from '../../../domain/price-vat';
  import { parseNumberText } from '../../../domain/number-text';
  import { priceItemKey } from '../../../domain/price-diff';
 +import { emptyStockReport, hasOtherStockUnit, isNotStockDateHeader, isNotStockHeader, parseStockCell, parseStockDate, sameDescription, sameStock, stockDateInHeader, stockFieldsOf, stockToday, stockWarnings, type StockDateCell, type StockReading } from '../../../domain/price-stock';
  import { PRICE_CELL_MAX_CHARS, PRICE_WITH_PREFIX, PRICE_WITH_SUFFIX, currenciesInHeader, currencyOfMark, normalizePriceCell } from './currencies';
++import { columnHeaders, headHeaders, isTitleRow, mentionsVat, neighbourVat, resolveVat, sameHeaderVat, tableVatOf, unclearVatWarnings, vatNeighbours, type TableVat } from './table-vat';
  import { DEFAULT_PRICE_CURRENCY } from './deps';
  
-@@ -60,6 +61,12 @@
+ const PRICE_CURRENCY_FALLBACK = DEFAULT_PRICE_CURRENCY;
+@@ -60,6 +63,12 @@
    group?: number | undefined;
    /** Название строки без названия берётся из ближайшей выше строки-заголовка группы. */
    groupHeaderRows?: boolean | undefined;
@@ -21,19 +25,28 @@
  }
  
  /** Столбец цены одного тиража. */
-@@ -190,6 +197,11 @@
+@@ -160,6 +169,8 @@
+   defaultCurrency: string;
+   /** Дата цен (ISO), одна на весь импорт. */
+   date: string;
++  /** Таблица в файле одна: общая фраза об НДС может стоять и под ценами. */
++  soleTable?: boolean | undefined;
+ }
+ 
+ /** Строка, которая не позиция прайса (группа, «по запросу», итог, шапка): только показать. */
+@@ -190,6 +201,11 @@
    skipped: SkippedRow[];
    /** Строк данных-позиций в диапазоне (без пропущенных). */
    sourceRowCount: number;
 +  /**
-+   * Что не взято из столбцов остатка, его даты и описания. Запись цен эти предупреждения не
-+   * блокируют: у строки просто «нет данных».
++   * Что не взято из столбцов остатка, его даты и описания и у скольких позиций НДС указан
++   * неоднозначно. Запись цен эти предупреждения не блокируют: у строки просто «нет данных».
 +   */
 +  stockWarnings: string[];
  }
  
  /**
-@@ -534,6 +546,10 @@
+@@ -534,6 +550,12 @@
    /** Итоговое название: «<название> <вариант1> <вариант2>»; пусто, если названия нет нигде. */
    name: string;
    sku: string;
@@ -41,10 +54,12 @@
 +  stockConflict: boolean;
 +  /** У схлопнутого дубля другое описание: описание не берётся. */
 +  descriptionConflict: boolean;
++  /** У схлопнутого дубля другой признак НДС рядом с ценой: признак не берётся. */
++  vatConflict: boolean;
  }
  
  /** План разбора строки таблицы (одинаков для счёта строк и для разбора позиций). */
-@@ -610,6 +626,87 @@
+@@ -610,6 +632,162 @@
    ].join('\u0000');
  }
  
@@ -129,23 +144,100 @@
 +  };
 +}
 +
++/** Столбцы рядом с ценами, где может стоять признак НДС; в таблице нет слова «НДС» - пусто. */
++function vatColumnsOf(
++  table: readonly string[][],
++  headerRows: number,
++  columns: PriceColumns,
++): number[] {
++  if (!mentionsVat(table)) return [];
++  const priceColumns = priceColumnsOf(columns).map((entry) => entry.column);
++  const headers = headHeaders(table.slice(0, headerRows));
++  return vatNeighbours(table, priceColumns, (column) => headers[column] ?? '');
++}
++
++/** Откуда берётся признак НДС строк таблицы. */
++interface VatSource {
++  header: VatText;
++  neighbours: number[];
++  table: TableVat;
++}
++
++/**
++ * Признак по заголовкам ВЫБРАННЫХ столбцов цены: у столбцов «с НДС» и «без НДС» он свой. Строки
++ * над таблицей заголовком не считаются (их разбирает `tableVatOf`). Другой признак ниже по
++ * листу или вторая шапка без признака делают весь столбец неясным.
++ */
++function headerVatOf(
++  table: readonly string[][],
++  headerRows: number,
++  columns: PriceColumns,
++  plan: readonly PlannedRow[],
++): VatText {
++  const headers = headHeaders(table.slice(0, headerRows));
++  // Идущие подряд строки без цен: среди них бывает вторая шапка, в том числе из двух строк.
++  const blocks: string[][][] = [[]];
++  table.forEach((row, index) => {
++    if (index < headerRows) return;
++    if (plan[index]?.kind === 'data') blocks.push([]);
++    else blocks.at(-1)?.push(row);
++  });
++  const repeated = blocks.flatMap((block) => {
++    const found = columnHeaders(block);
++    return found === undefined ? [] : [found];
++  });
++  const below = table.slice(headerRows);
++  return sameHeaderVat(
++    priceColumnsOf(columns).map(({ column }) => {
++      // Строки с непригодной ценой («по запросу, с НДС») тоже спорят с заголовком столбца.
++      const mentions = below.flatMap((row) => {
++        const read = readVat(cellOf(row, column));
++        return read.kind === 'absent' || isTitleRow(row) ? [] : [read];
++      });
++      const all = [headers, ...repeated].map((names) => readVat(names[column] ?? ''));
++      return sameHeaderVat([...all, ...mentions]);
++    }),
++  );
++}
++
++function vatSourceOf(
++  table: readonly string[][],
++  params: TableRowParams,
++  plan: readonly PlannedRow[],
++): VatSource | undefined {
++  const { headerRows, columns } = params;
++  if (!mentionsVat(table)) return undefined;
++  const isData = (row: PlannedRow): boolean => row.kind === 'data';
++  return {
++    header: headerVatOf(table, headerRows, columns, plan),
++    neighbours: vatColumnsOf(table, headerRows, columns),
++    table: tableVatOf(table, {
++      first: plan.findIndex(isData),
++      last: plan.length - 1 - [...plan].reverse().findIndex(isData),
++      sole: params.soleTable === true,
++    }),
++  };
++}
++
  /**
   * План разбора всей таблицы. Здесь строится название позиции (группы, объединённые ячейки,
   * варианты), пропускаются повторные шапки и схлопываются полные дубли: счёт строк исходника
-@@ -627,6 +724,7 @@
+@@ -627,6 +805,8 @@
    const groupMode = columns.groupHeaderRows === true || columns.group !== undefined;
    const nameIsVariant = (columns.variantColumns ?? []).includes(columns.name);
    const firstSeen = new Map<string, number>();
 +  const stockColumns = stockColumnsOf(table, headerRows, columns);
++  const vatColumns = vatColumnsOf(table, headerRows, columns);
    let groupName = '';
    let lastName = '';
    for (let index = 0; index < table.length; index += 1) {
-@@ -676,11 +774,21 @@
+@@ -676,11 +856,24 @@
        tiers: rowClass.tiers,
        name: composeName(base, variants),
        sku: composeSku(cellOf(row, columns.sku), variants),
 +      stockConflict: false,
 +      descriptionConflict: false,
++      vatConflict: false,
      };
      if (item.name !== '' && item.price.kind === 'ok') {
        const key = duplicateKey(item, row, columns);
@@ -158,11 +250,13 @@
 +          const reading = stockReadingOf(row, stockColumns);
 +          if (!sameStock(before, reading)) kept.stockConflict = true;
 +          if (!sameDescription(before, reading)) kept.descriptionConflict = true;
++          const vats = [table[first] ?? [], row].map((r) => neighbourVat(r, vatColumns));
++          if (JSON.stringify(vats[0]) !== JSON.stringify(vats[1])) kept.vatConflict = true;
 +        }
          plan.push({
            kind: 'skip',
            reason: `полный дубль строки ${first} (те же название, варианты и цена), схлопнут`,
-@@ -719,6 +827,10 @@
+@@ -719,6 +912,10 @@
      columns.variantColumns ?? [],
      columns.group ?? null,
      columns.groupHeaderRows === true,
@@ -173,18 +267,20 @@
    ]);
    let plans = tablePlans.get(table);
    const cached = plans?.get(key);
-@@ -813,6 +925,10 @@
+@@ -813,6 +1010,12 @@
    let sourceRowCount = 0;
    const priceCols = priceColumnsOf(params.columns).map((item) => item.column);
    const plan = planOf(table, params.headerRows, params.columns);
 +  const stockColumns = stockColumnsOf(table, params.headerRows, params.columns);
 +  const stockReport = emptyStockReport();
++  const vatSource = vatSourceOf(table, params, plan);
++  let unclearVat = 0;
 +  // Дата цен - момент разбора: от него же считается «будущая» дата остатка.
 +  const today = stockToday(new Date(params.date));
    const last = Math.min(to, table.length);
    for (let rowIndex = Math.max(from, params.headerRows); rowIndex < last; rowIndex += 1) {
      const row = table[rowIndex] ?? [];
-@@ -844,6 +960,10 @@
+@@ -844,6 +1047,20 @@
        rejected.push({ row: rowIndex, reason: 'валюта в цене и в столбце различаются' });
      } else if (currency === null) rejected.push({ row: rowIndex, reason: 'валюта не распознана' });
      else {
@@ -192,13 +288,24 @@
 +      if (planned.stockConflict || planned.descriptionConflict) stockReport.conflicts += 1;
 +      if (planned.stockConflict) reading.quantity = { kind: 'empty' };
 +      if (planned.descriptionConflict) reading.description = '';
++      let vat =
++        vatSource === undefined
++          ? undefined
++          : resolveVat(
++              vatSource.header,
++              neighbourVat(row, vatSource.neighbours),
++              vatSource.table,
++            );
++      if (planned.vatConflict) vat = 'unclear';
++      if (vat === 'unclear') unclearVat += 1;
        const item: PriceItem = {
          supplierId: params.supplierId,
          productName: name,
-@@ -857,10 +977,18 @@
+@@ -857,10 +1074,23 @@
            : {}),
          ...(price.qualifier === undefined ? {} : { priceQualifier: price.qualifier }),
          ...(price.max === undefined ? {} : { priceMax: price.max }),
++        ...(vat === undefined || vat === 'unclear' ? {} : { priceVat: vat }),
 +        ...stockFieldsOf(reading, today, stockReport),
        };
        items.push(item);
@@ -212,6 +319,10 @@
 +    rejected,
 +    skipped,
 +    sourceRowCount,
-+    stockWarnings: [...stockColumns.warnings, ...stockWarnings(stockReport)],
++    stockWarnings: [
++      ...stockColumns.warnings,
++      ...stockWarnings(stockReport),
++      ...unclearVatWarnings(unclearVat),
++    ],
 +  };
  }

@@ -106,6 +106,17 @@ function trimExtraTiers(value: unknown): { value: unknown; dropped: number } {
   };
 }
 
+/**
+ * Ключи, которыми скрипт может назвать НДС. Признак ставит только код по исходнику
+ * (`script-vat.ts`), поэтому названное скриптом отбрасывается и цене не мешает.
+ */
+const VAT_KEYS: ReadonlySet<string> = new Set(['vat', 'price_vat', 'priceVat']);
+
+function dropVatKeys(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !VAT_KEYS.has(key)));
+}
+
 const TEXT_FIELDS = ['name', 'variant', 'sku', 'note'] as const;
 
 /**
@@ -135,7 +146,7 @@ export function parseScriptItems(raw: readonly unknown[]): ParsedScriptItems {
   const textTrimmed: number[] = [];
   let tiersDropped = 0;
   raw.forEach((original, position) => {
-    const cut = trimExtraTiers(original);
+    const cut = trimExtraTiers(dropVatKeys(original));
     tiersDropped += cut.dropped;
     const { value, trimmed } = trimLongText(cut.value);
     if (trimmed) textTrimmed.push(position + 1);
