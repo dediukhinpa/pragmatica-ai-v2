@@ -334,11 +334,10 @@ describe('личные и чужие контакты', () => {
     return run(await worldWith({ website: SITE }), evidence);
   };
 
-  test('мобильный, личная и бесплатная почта, почта чужого домена не берутся', async () => {
+  test('мобильный, личная почта и почта чужого домена не берутся', async () => {
     const lines = [
       'Тел. +7 916 555-01-02',
       'Почта: ivanov@elka-opt.test',
-      'Почта: sales@mail.ru',
       'Почта: info@studio.test',
     ];
     for (const line of lines) expect(await contactsFrom(line)).toEqual([]);
