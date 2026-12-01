@@ -7,6 +7,10 @@ import {
   normalizePhone,
   type SupplierCard,
 } from '../../kit/domain/supplier-card';
+import {
+  MAX_SUPPLIER_LOCATIONS,
+  MAX_SUPPLIER_OFFERINGS,
+} from '../../kit/domain/supplier-card-extra';
 import { normalizeSupplierName } from '../../kit/domain/shortlist';
 import {
   enrichOrCreateSupplier,
@@ -60,7 +64,8 @@ export interface SupplierCrmDifference {
 export interface CompanyApplied {
   /**
    * Как у общего обогащения, плюс `over_limit`: пустые поля есть, но запись обрезала бы
-   * списки карточки (контактов или видов продукции больше предела), поэтому не пишем ничего.
+   * списки карточки (контакты, виды продукции, адреса или предложения больше предела),
+   * поэтому не пишем ничего.
    */
   kind: EnrichmentOutcome['kind'] | 'over_limit';
   supplierId: string | null;
@@ -149,7 +154,10 @@ export function emptyFieldsOnly(
  */
 function isOverLimit(card: SupplierCard): boolean {
   return (
-    card.contacts.length > MAX_CONTACTS || card.supplies.categories.length > MAX_SUPPLY_ITEMS
+    card.contacts.length > MAX_CONTACTS ||
+    card.supplies.categories.length > MAX_SUPPLY_ITEMS ||
+    (card.locations?.length ?? 0) > MAX_SUPPLIER_LOCATIONS ||
+    (card.offerings?.length ?? 0) > MAX_SUPPLIER_OFFERINGS
   );
 }
 
