@@ -1,0 +1,32 @@
+--- src/adapters/postgres/rows.owned.ts
++++ src/adapters/postgres/rows.owned.ts
+@@ -1,5 +1,6 @@
+ import { z } from 'zod';
+ import { PRICE_QUALIFIERS, PRICE_TIER_BASES, PRICE_VAT_VALUES, priceTierSchema, type PriceItem } from '../../domain/models';
++import { isStockDay } from '../../domain/price-stock';
+ import type { PgRow } from '@business-ai/adapters';
+ import { isoTimestamp, numeric, parseRows } from '@business-ai/adapters';
+ 
+@@ -24,6 +25,11 @@
+   price_max: numeric.nullable().optional(),
+   // НДС цены (миграция 039): NULL - не размечен, в позицию не попадает.
+   price_vat: z.enum(PRICE_VAT_VALUES).nullable().optional(),
++  // Остаток, его дата и описание (миграция проекта 027): NULL - в прайсе нет данных. Дату
++  // запрос отдаёт текстом YYYY-MM-DD (`to_char`): тип date драйвер сдвинул бы по часовому поясу.
++  stock_quantity: numeric.nullable().optional(),
++  stock_date: z.string().refine(isStockDay).nullable().optional(),
++  description: z.string().nullable().optional(),
+ };
+ /** Строка столбцов `priceFields` -> позиция без поставщика (`sku` опускается при NULL). */
+ function mapPriceFields(
+@@ -40,6 +46,10 @@
+     ...(row.price_qualifier == null ? {} : { priceQualifier: row.price_qualifier }),
+     ...(row.price_max == null ? {} : { priceMax: row.price_max }),
+     ...(row.price_vat == null ? {} : { priceVat: row.price_vat }),
++    // Остаток 0 - это значение («нет на складе»), а не отсутствие данных.
++    ...(row.stock_quantity == null ? {} : { stockQuantity: row.stock_quantity }),
++    ...(row.stock_date == null ? {} : { stockDate: row.stock_date }),
++    ...(row.description == null ? {} : { description: row.description }),
+   };
+ }
+ /** Строка позиции без поставщика (поставщик известен из заголовка загрузки). */

@@ -104,7 +104,8 @@ export const runDataScript = createRunDataScriptTool<PricesDeps>(openPricesDataS
         'price_items (список позиций {name, price>0, variant?, sku?, note?, currency? (USD), ' +
         'tier_basis?: quantity|order_sum, tiers?: [{min_quantity>0, price>0}] (порог по ' +
         'возрастанию, цена позиции = цене первого тиража), price_qualifier?: from|range, ' +
-        'price_max?}, лишние ключи - ошибка; для прайса поставщика укажи supplierId: позиции ' +
+        'price_max?, stock?, stock_date?, description? (текст ячейки как есть)}, ' +
+        'лишние ключи - ошибка; для прайса поставщика укажи supplierId: позиции ' +
         'пройдут сверку и лягут в staging (дальше commitPriceImport), вернётся сводка, не ' +
         'сами позиции; onEmployeeRequest=true, если сотрудник просил исправить разбор)',
       inputShape: {

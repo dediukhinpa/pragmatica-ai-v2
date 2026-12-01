@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { DomainError } from '@business-ai/core';
 import { MAX_PRICE_TIERS, type PriceItem } from '../../kit/domain/models';
 import { priceItemKey } from '../../kit/domain/price-diff';
+import { countStockFields, emptyStockReport, stockWarnings } from '../../kit/domain/price-stock';
 import type { JsonValue, ParsedDocument } from '@business-ai/core';
 import type { PriceScriptAuthor } from '../../kit/ports/supplier-price-scripts';
 import type { ToolContext } from '@business-ai/core';
@@ -31,6 +32,7 @@ import {
   diffItems,
   reconcileScriptItems,
 } from './script-reconcile';
+import { confirmScriptStock, unconfirmedStockWarnings } from './script-stock';
 import { tableFormFingerprint } from './table-form';
 
 /** События журнала скриптов: только коды и числа. */
@@ -94,7 +96,13 @@ interface IssueSummary {
 /** Итог: сверка не пройдена (позиции не записаны) либо позиции в staging. */
 export type StageScriptResult =
   | { accepted: false; issues: IssueSummary[]; count: number }
-  | { accepted: true; staged: number; summary: Record<string, JsonValue> };
+  | {
+      accepted: true;
+      staged: number;
+      summary: Record<string, JsonValue>;
+      /** Предупреждения об остатке и описании: они не зависят от строгого режима. */
+      stockWarnings: string[];
+    };
 
 function sampleOf(items: readonly PriceItem[]): JsonValue[] {
   return items.slice(0, PRICE_ITEMS_SAMPLE_SIZE).map((item) => ({
@@ -105,6 +113,9 @@ function sampleOf(items: readonly PriceItem[]): JsonValue[] {
     tiers: item.priceTiers?.length ?? 0,
     tierBasis: item.priceTierBasis ?? 'quantity',
     priceQualifier: item.priceQualifier ?? null,
+    // Описания здесь нет намеренно: свободный текст поставщика модели не отдаётся.
+    stock: item.stockQuantity ?? null,
+    stockDate: item.stockDate ?? null,
   }));
 }
 
@@ -219,8 +230,12 @@ export async function stageScriptItems(
   const { items: parsedItems, invalid, textTrimmed, tiersDropped } = parseScriptItems(params.raw);
   const parsedTrimmed = textTrimmed ?? [];
   // Точные повторы строк исходника (лист с повторяющимися товарами) схлопываются до сверки.
-  const valid = collapseExactDuplicates(parsedItems);
-  const items = toPriceItems(valid, { supplierId, date: deps.clock.now().toISOString() });
+  const stockReport = emptyStockReport();
+  const valid = collapseExactDuplicates(parsedItems, stockReport);
+  const { items, unconfirmed } = confirmScriptStock(
+    toPriceItems(valid, { supplierId, date: deps.clock.now().toISOString(), stockReport }),
+    { tables: parsed.tables, names: parsed.tableNames, fileName: source.name },
+  );
   const allIssues = reconcileScriptItems({
     rawCount: params.raw.length,
     parsed: { items: valid, invalid, textTrimmed: [] },
@@ -249,6 +264,7 @@ export async function stageScriptItems(
         return true;
       })
     : items;
+  const stockNotes = [...stockWarnings(stockReport), ...unconfirmedStockWarnings(unconfirmed)];
   const warnings = [
     ...issuesToWarnings(allIssues),
     ...((parsedTrimmed.length > 0)
@@ -259,6 +275,7 @@ export async function stageScriptItems(
       ? [`Тиражей больше ${MAX_PRICE_TIERS}: у позиций оставлены первые ${MAX_PRICE_TIERS}, ` +
         `отброшено тиражей: ${tiersDropped}.`]
       : []),
+    ...stockNotes,
   ];
   const importId = stagingImportId(supplierId, source.price.hash);
   const before = await deps.staging.load(importId);
@@ -298,6 +315,7 @@ export async function stageScriptItems(
   return {
     accepted: true,
     staged: kept.length,
+    stockWarnings: stockNotes,
     summary: {
       accepted: true,
       supplierId,
@@ -308,6 +326,7 @@ export async function stageScriptItems(
       withVariants: withVariants.length,
       // Валюту скрипт не назвал: взята по умолчанию, сотруднику об этом надо сказать.
       currencyAssumed: valid.filter((item) => item.currency === undefined).length,
+      stockCounts: { ...countStockFields(kept) },
       truncated: parsed.truncated,
       scriptVersion: version,
       sample: sampleOf(kept),
@@ -325,7 +344,7 @@ export async function stageScriptItems(
 /** Итог попытки сохранённого скрипта. */
 export type SavedScriptOutcome =
   | { status: 'none' }
-  | { status: 'applied'; staged: number; version: number }
+  | { status: 'applied'; staged: number; version: number; warnings: string[] }
   | { status: 'failed'; code: string };
 
 /**
@@ -393,5 +412,7 @@ export async function runSavedScript(
     return { status: 'failed', code: staged.issues[0]?.code ?? 'reconcile_failed' };
   }
   note('ok');
-  return { status: 'applied', staged: staged.staged, version: saved.version };
+  // Замечания сверки в строгом режиме - отказ, поэтому здесь только остаток и описание.
+  const { staged: count, stockWarnings: warnings } = staged;
+  return { status: 'applied', staged: count, version: saved.version, warnings };
 }

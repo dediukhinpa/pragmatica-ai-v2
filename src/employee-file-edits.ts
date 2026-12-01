@@ -3,6 +3,7 @@ import { readState, writeState } from '@business-ai/core';
 import type { WorkflowStateStore } from '@business-ai/core';
 import { priceItemKey } from './kit/domain/price-diff';
 import type { PriceItem } from './kit/domain/models';
+import { omitStockFields, pickStockFields } from './kit/domain/price-stock';
 import { priceFileStream } from './kit/domain/price-file-stream';
 
 /**
@@ -132,7 +133,9 @@ export function protectEmployeeEdits(
       Date.parse(row.date) === Date.parse(entry.editedAt);
     if (!stillOurs || Date.parse(entry.editedAt) <= fileEnd) return item;
     kept += 1;
-    return row;
+    // Сотрудник подтвердил цену, а не остаток: остаток, его дата и описание - из этого файла.
+    // Нет их в файле - «нет данных»: прежний остаток этим файлом не подтверждён.
+    return { ...omitStockFields(row), ...pickStockFields(item) };
   });
   return { items: result, kept };
 }

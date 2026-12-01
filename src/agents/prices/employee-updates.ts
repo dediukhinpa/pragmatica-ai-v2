@@ -109,8 +109,22 @@ function latestPricesRows(items: readonly PriceItem[]): Array<[string, ...Array<
       item.price,
       item.currency,
       ...(item.priceQualifier === undefined ? [] : [item.priceQualifier, item.priceMax ?? 0]),
+      ...stockMarks(item),
     ])
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
+
+/**
+ * Остаток, его дата и описание в отпечатке прайса, тоже только если они есть. Запись меняет
+ * прайс целиком: без них правка цены, начатая до загрузки нового остатка, прошла бы сверку базы
+ * и вернула старый остаток. Метки полей нужны, чтобы остаток без даты и описание не совпали.
+ */
+function stockMarks(item: PriceItem): Array<string | number> {
+  return [
+    ...(item.stockQuantity === undefined ? [] : ['stock', item.stockQuantity]),
+    ...(item.stockDate === undefined ? [] : ['stockDate', item.stockDate]),
+    ...(item.description === undefined ? [] : ['description', item.description]),
+  ];
 }
 
 function toCandidate(item: PriceItem): z.infer<typeof candidateSchema> {
@@ -196,6 +210,8 @@ function planUpdate(
       return question(index, 'same_price', `Цена «${old.productName}» уже ${old.price}.`, [old]);
     }
     // Признак («от», диапазон) и его верхняя граница относились к прежней цене - снимаются.
+    // Остаток с его датой и описание от цены не зависят и остаются; дата остатка не обновляется,
+    // хотя дата цены новая: иначе старый остаток выглядел бы свежим.
     const { priceQualifier: _q, priceMax: _m, ...exact } = old;
     return { item: { ...exact, price: update.price, date: now }, old };
   }

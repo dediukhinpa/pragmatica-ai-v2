@@ -17,11 +17,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6934,
+        "inputTokens": 7095,
         "outputTokens": 19
       },
       "latencyMs": 650,
-      "requestHash": "d299ae8affed9a92d871fa5c03128bac6170c1b318d82b4c68f7814677035143"
+      "requestHash": "b78ffb161b112e05519652835fddc1d1534021fd9760b74999753a0c07233896"
     },
     {
       "content": "",
@@ -41,11 +41,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7087,
+        "inputTokens": 7248,
         "outputTokens": 32
       },
       "latencyMs": 650,
-      "requestHash": "46d4619ce9c9301db07f85a00f1c904f908d087c3e1f8ac4116dfddd32891610"
+      "requestHash": "c8605caea7203b9046f74d277f950b28a5a5aed74a155257137f3892010b1219"
     },
     {
       "content": "",
@@ -66,11 +66,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7266,
+        "inputTokens": 7427,
         "outputTokens": 51
       },
       "latencyMs": 650,
-      "requestHash": "199b96b3ace11e4421d924ed3a64aab917927e40bd031707563f9d06a94fe72c"
+      "requestHash": "6a8a482c9d49d58af8afdb5e53af3ff575719a45fee8eeaf508d4a954797495e"
     },
     {
       "content": "",
@@ -89,22 +89,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7353,
+        "inputTokens": 7514,
         "outputTokens": 35
       },
       "latencyMs": 650,
-      "requestHash": "ff996648bb19faab0b377c5b5e4e9048c6daab52a1f054b59882d4293720af4f"
+      "requestHash": "48c6fcee94f8baf80bd610e4af4f4bd01e29802057948e898b34b87b602d4ba8"
     },
     {
       "content": "Прайс обновлён",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7418,
+        "inputTokens": 7579,
         "outputTokens": 4
       },
       "latencyMs": 650,
-      "requestHash": "018de7cf8b177b3b8efa61afccbf63758d72f5319b675752b88b95f0d951541e"
+      "requestHash": "46616fece58d7430476c2cabf96f190ae4771381d220bc955e9093dadfd6ce4d"
     }
   ],
   "synthetic": true
