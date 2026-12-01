@@ -87,6 +87,64 @@ describe('контакты с сайта для сохранённых карт�
   });
 });
 
+describe('адреса и данные для перевозчиков с сайта', () => {
+  const PLACES = 'Склад: г. Казань, ул. Складская, д. 5. График работы: 9-18. Въезд: по пропуску';
+
+  /** Карточка с сайтом, на странице которого подписан склад. */
+  async function worldWithCard(): Promise<{ world: DiscoveryWorld; id: string }> {
+    const page = companyPage({ legal: 'ООО «Бетон»', extra: PLACES });
+    const world = await buildDiscoveryWorld({
+      hitsBySearch: [],
+      pages: sitePages({ [SITE]: page }),
+    });
+    return { world, id: await saveOne(world, 'Бетон Шоп', `https://${SITE}`) };
+  }
+
+  test('адрес без контактов: показан, записан после ответа, повтор - no_changes', async () => {
+    const { world, id } = await worldWithCard();
+    const input = { supplierIds: [id] };
+    const out = await prepareContactsFromSite.execute(input, world.deps, turn('site'));
+    expect(out.results[0]?.status).toBe('shown');
+    expect(JSON.stringify(out)).not.toContain('Складская');
+    expect(shownCards(world.deps).at(-1)).toContain('Складская');
+    expect((await world.deps.suppliers.getCard(id))?.locations ?? []).toEqual([]);
+    const requestId = out.results[0]?.requestId ?? '';
+    await confirmSupplierRequest.execute({ decision: 'save', requestId }, world.deps, turn('ok'));
+    expect((await world.deps.suppliers.getCard(id))?.locations).toEqual([
+      {
+        kind: 'warehouse',
+        city: 'Казань',
+        address: 'г. Казань, ул. Складская, д. 5',
+        schedule: '9-18',
+        entry: 'по пропуску',
+      },
+    ]);
+    const again = await prepareContactsFromSite.execute(input, world.deps, turn('again'));
+    expect(again.results[0]?.status).toBe('no_changes');
+  });
+
+  test('записанное сотрудником не заменяется, дополняются только пустые поля места', async () => {
+    const { world, id } = await worldWithCard();
+    const card = await world.deps.suppliers.getCard(id);
+    if (card === null) throw new Error('нет карточки');
+    const own = { kind: 'warehouse' as const, city: 'Казань', schedule: 'круглосуточно' };
+    await world.deps.suppliers.saveCard({ ...card, locations: [own] });
+    const input = { supplierIds: [id] };
+    const out = await prepareContactsFromSite.execute(input, world.deps, turn('site'));
+    const requestId = out.results[0]?.requestId ?? '';
+    await confirmSupplierRequest.execute({ decision: 'save', requestId }, world.deps, turn('ok'));
+    expect((await world.deps.suppliers.getCard(id))?.locations).toEqual([
+      {
+        kind: 'warehouse',
+        city: 'Казань',
+        address: 'г. Казань, ул. Складская, д. 5',
+        schedule: 'круглосуточно',
+        entry: 'по пропуску',
+      },
+    ]);
+  });
+});
+
 describe('несколько карточек в одном показе', () => {
   test('ответ без requestId ничего не пишет, с requestId сохраняются все карточки', async () => {
     const world = await buildDiscoveryWorld({ hitsBySearch: [] });

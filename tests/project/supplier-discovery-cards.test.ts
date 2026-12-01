@@ -194,6 +194,71 @@ describe('prepareDiscoveredSupplierCards: поля только из подтв�
   });
 });
 
+describe('prepareDiscoveredSupplierCards: адреса и данные для перевозчиков', () => {
+  const WAREHOUSE = 'г. Казань, ул. Складская, д. 5';
+  const PLACES =
+    `Склад: ${WAREHOUSE}. График работы: пн-пт 9:00-18:00. Въезд: по пропуску. ` +
+    'Погрузка: задняя.';
+
+  /** Мир с одним кандидатом, на странице которого подписан склад. */
+  async function worldWithPlaces(): Promise<DiscoveryWorld> {
+    const world = await buildDiscoveryWorld({
+      hitsBySearch: [[hit(SHAR, 'Шар-Маркет', 'Ёлочные игрушки')]],
+      pages: sitePages({
+        [SHAR]: companyPage({ legal: 'ООО «Шар-Маркет»', phone: PHONE, extra: PLACES }),
+      }),
+    });
+    await findSuppliersForBase.execute({ query: QUERY }, world.deps, employeeContext());
+    return world;
+  }
+
+  test('место со страницы показано в карточке и передано на запись целиком', async () => {
+    const world = await worldWithPlaces();
+    const out = await prepare(world, [1]);
+    const request = await requestOf(world, out.results[0]?.requestId ?? '');
+    expect(request.fields?.locations).toEqual([
+      {
+        kind: 'warehouse',
+        city: 'Казань',
+        address: WAREHOUSE,
+        schedule: 'пн-пт 9:00-18:00',
+        entry: 'по пропуску',
+        loading: 'задняя',
+      },
+    ]);
+    expect(shownCards(world.deps)[0]).toContain('ул. Складская');
+    // Телефон один: строка места в выжимке не создаёт лишних контактов.
+    expect(request.fields?.contacts).toHaveLength(1);
+  });
+
+  test('адрес, которого нет в выжимке источника, в карточку не проходит', async () => {
+    const world = await worldWithPlaces();
+    const now = world.deps.clock.now();
+    const state = await loadDiscoveryState(world.deps.state, THREAD, now);
+    const item = state?.candidates[0];
+    if (state === null || item === undefined) throw new Error('нет состояния');
+    item.locations = [{ kind: 'warehouse', address: 'ул. Выдуманная, д. 99' }];
+    await saveDiscoveryState(world.deps.state, THREAD, state);
+    const out = await prepare(world, [1]);
+    const request = await requestOf(world, out.results[0]?.requestId ?? '');
+    expect(request.fields?.locations).toBeUndefined();
+    expect(shownCards(world.deps).join('\n')).not.toContain('Выдуманная');
+  });
+
+  test('предложение с сотрудником выбрасывается вместе с адресом: имя не сохраняется', async () => {
+    const world = await buildDiscoveryWorld({
+      hitsBySearch: [[hit(SHAR, 'Шар-Маркет', 'Ёлочные игрушки')]],
+      pages: sitePages({
+        [SHAR]: 'ООО «Шар-Маркет» продаёт игрушки.\nСклад: ул. Складская, д. 5, менеджер Руководов',
+      }),
+    });
+    await findSuppliersForBase.execute({ query: QUERY }, world.deps, employeeContext());
+    const state = await loadDiscoveryState(world.deps.state, THREAD, world.deps.clock.now());
+    expect(state?.candidates[0]?.locations).toBeUndefined();
+    expect(JSON.stringify(state)).not.toContain('Руководов');
+  });
+});
+
 describe('prepareDiscoveredSupplierCards: права, номера, записи', () => {
   test('без права записи - отказ прежним текстом ДО показа карточек; поиск доступен', async () => {
     const world = await worldWithList();

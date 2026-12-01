@@ -46,6 +46,16 @@ describe('состояние пополнения базы', () => {
     expect(open).toEqual([]);
   });
 
+  test('список, записанный до появления адресов, читается; места хранятся целиком', async () => {
+    const store = new MemoryWorkflowStateStore();
+    const state = newDiscoveryState({ query: 'ёлочные игрушки', now: NOW });
+    const place = { kind: 'warehouse' as const, city: 'Казань', entry: 'по пропуску' };
+    state.candidates.push(candidate(1, true), { ...candidate(2, true), locations: [place] });
+    await saveDiscoveryState(store, THREAD, state);
+    const loaded = await loadDiscoveryState(store, THREAD, NOW);
+    expect(loaded?.candidates.map((item) => item.locations)).toEqual([undefined, [place]]);
+  });
+
   test('после срока жизни состояние не читается: список начинается заново', async () => {
     const store = new MemoryWorkflowStateStore(() => NOW.getTime());
     await saveDiscoveryState(store, THREAD, newDiscoveryState({ query: 'ёлка', now: NOW }));
