@@ -76,6 +76,8 @@ describe('buildShortlistSheets', () => {
     expect([...SHORTLIST_COLUMNS]).toEqual([
       '№', 'Поставщик', 'Источник', 'Стоимость', 'Минимальная цена', 'Срок', 'Рейтинг',
       'Обоснование рейтинга', 'Город/адрес', 'Контакты', 'Сайт', 'Пометки',
+      // П.9 (01.12.2026): новые столбцы - после прежних.
+      'Вид', 'Артикулы', 'Контрактная продукция', 'Нанесение', 'Почему в списке',
     ]);
     expect(main.rows).toHaveLength(4);
     for (const row of main.rows) expect(row).toHaveLength(main.columns.length);

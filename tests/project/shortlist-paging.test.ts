@@ -45,6 +45,7 @@ import {
   SHORTLIST_WEB_STEPS_PER_CALL,
   loadPageState,
 } from '../../src/shortlist-paging-state';
+import { XLSX_NOT_SENT_NOTE } from '../../src/agents/order-calc/shortlist-xlsx';
 import {
   MAIL_OWNER,
   ORDER_REQUEST,
@@ -756,6 +757,76 @@ describe('showMoreSuppliers: показ, выбор и обогащение', ()
     expect(out.page).toBe(2);
     expect(out.totalShown).toBe(SHORTLIST_PAGE_SIZE * 2);
     expectNoRepeats(await entriesOf(deps));
+  });
+});
+
+describe('showMoreSuppliers: файл Excel после страницы (п.9, 01.12.2026)', () => {
+  /** Пять подходящих артикулов: больше, чем помещается в чат, поэтому страница сокращена. */
+  const SKUS = ['A-1', 'A-2', 'A-3', 'A-4', 'A-5'];
+
+  async function withArticles(): Promise<PagingDeps> {
+    const world = await setup({ base: BASE_LARGE, web: 0 });
+    for (let index = 1; index <= BASE_LARGE; index += 1) {
+      const id = `base-${pad(index)}`;
+      const card = await world.suppliers.getCard(id);
+      if (card === null) throw new Error('нет карточки');
+      await world.suppliers.saveCard({ ...card, supplierKinds: ['stock'] });
+      await world.prices.saveImport(
+        id,
+        SKUS.map((sku) => ({
+          supplierId: id,
+          productName: `Арматура 12 мм ${sku}`,
+          sku,
+          price: BASE_PRICE_START + index,
+          currency: 'RUB',
+          date: PRICE_DATE,
+        })),
+        `seed-articles-${id}`,
+      );
+    }
+    return world;
+  }
+
+  test('файл уходит один раз и содержит все показанные строки, не только новую страницу', async () => {
+    deps = await withArticles();
+    await firstPage(deps);
+    const before = deps.chat.outbox.filter((record) => 'file' in record).length;
+    const out = await more(deps, 2);
+    expect(out.status).toBe('shown');
+    const files = deps.chat.outbox.filter((record) => 'file' in record);
+    expect(files).toHaveLength(before + 1);
+    const last = files.at(-1);
+    if (last === undefined || !('file' in last)) throw new Error('файл не отправлен');
+    const content = new TextDecoder().decode(last.file.content as Uint8Array);
+    const all = await entriesOf(deps);
+    expect(all.length).toBeGreaterThan(SHORTLIST_PAGE_SIZE);
+    for (const entry of all) expect(content).toContain(entry.name);
+    expect(sentText(deps, 0)).toContain('в файле Excel');
+    expect(sentText(deps, 0)).not.toContain(XLSX_NOT_SENT_NOTE);
+  });
+
+  test('файл не ушёл: страница показана, состояние не откатывается, сотруднику сказано', async () => {
+    deps = await withArticles();
+    const { version } = await firstPage(deps);
+    const sent = deps.chat.outbox.length;
+    deps.tableExporter = {
+      export: () => Promise.reject(new Error('сервис недоступен')),
+    } as unknown as PagingDeps['tableExporter'];
+    const out = await more(deps, 2);
+    expect(out.status).toBe('shown');
+    expect((await loadProposal(deps, REQUEST_ID))?.version).not.toBe(version);
+    expect(sentText(deps, sent)).toContain(XLSX_NOT_SENT_NOTE);
+  });
+
+  test('файлы выключены: страница на файл не ссылается', async () => {
+    deps = await withArticles();
+    deps.shortlistXlsxEnabled = false;
+    await firstPage(deps);
+    const sent = deps.chat.outbox.length;
+    expect((await more(deps, 2)).status).toBe('shown');
+    const text = sentText(deps, sent);
+    expect(text).toContain('Артикул 1:');
+    expect(text).not.toContain('Excel');
   });
 });
 

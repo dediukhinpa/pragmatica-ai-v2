@@ -12,6 +12,8 @@ import {
   type SourceRank,
 } from './shortlist-compare';
 import { pickArticles } from './shortlist-articles';
+import { shortlistOfferingSchema, type ShortlistOffering } from './shortlist-profile';
+import { SUPPLIER_KINDS, type SupplierKind } from './supplier-card-full';
 import { locationIndexOf } from './shortlist-location';
 import { SUPPLIER_RATING_RATIONALE_MAX_LENGTH } from './supplier-rating-verdict';
 import { supplierEnrichmentSchema, type SupplierEnrichment } from './supplier-enrichment';
@@ -247,6 +249,15 @@ export interface ShortlistEntry extends SupplierDetails {
   reason?: string | undefined;
   /** Проверка сайта перед показом (`checkShownSites`): открывается ли ссылка. */
   siteCheck?: SiteCheck | undefined;
+  /**
+   * Виды поставщика из карточки (п.9, 01.12.2026). Пусто - карточки нет или вид в ней не
+   * указан, в показе «вид не указан»; поля нет - карточку не прочитали (сбой, прежняя запись).
+   */
+  kinds?: SupplierKind[] | undefined;
+  /** Предложения карточки, подходящие запросу (`matchOfferings`). */
+  offerings?: ShortlistOffering[] | undefined;
+  /** Поставщик наносит, но технология в заявке не названа: подобрать прайс не к чему. */
+  technologyMissing?: true | undefined;
 }
 
 /** Предел длины строки «Почему в списке», собранной кодом. */
@@ -286,6 +297,9 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   rankReason: z.string().min(1).max(SHORTLIST_REASON_MAX_CHARS).optional(),
   reason: z.string().min(1).max(SHORTLIST_CODE_REASON_MAX_CHARS).optional(),
   siteCheck: siteCheckSchema.optional(),
+  kinds: z.array(z.enum(SUPPLIER_KINDS)).optional(),
+  offerings: z.array(shortlistOfferingSchema).optional(),
+  technologyMissing: z.literal(true).optional(),
   ...supplierDetailsShape,
 });
 

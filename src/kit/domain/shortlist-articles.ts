@@ -18,6 +18,33 @@ export const SHORTLIST_ARTICLES_IN_CHAT = 3;
  */
 export const ARTICLE_DESCRIPTION_MAX_CHARS = 300;
 
+const URLS = /(?:https?:\/\/|www\.)\S+/giu;
+/** Зоны адресов без «https://» и «www.»: портал делает ссылкой и такой адрес. */
+const ZONES =
+  'ru|рф|рус|su|com|net|org|info|biz|pro|me|io|by|kz|shop|store|online|site|link|xyz|test';
+const BARE_DOMAINS = new RegExp(
+  String.raw`(?<![\p{L}\d@.-])[\p{L}\d-]+(?:\.[\p{L}\d-]+)*\.(?:${ZONES})(?![\p{L}\d])\S*`,
+  'giu',
+);
+const BB_TAGS = /\[\/?[a-z*][^\]]{0,200}\]/giu;
+const HTML_TAGS = /<\/?[a-z][^>]{0,200}>/giu;
+const MARKUP_CHARS = /[*`~|[\]<>]+/gu;
+
+/**
+ * Чужой текст (прайс, карточка) для показа в чате и Excel: без ссылок, тегов и знаков разметки,
+ * одной строкой. Иначе описание из файла поставщика стало бы ссылкой или оформлением портала.
+ */
+export function plainForeignText(text: string): string {
+  return text
+    .replace(BB_TAGS, ' ')
+    .replace(HTML_TAGS, ' ')
+    .replace(URLS, ' ')
+    .replace(BARE_DOMAINS, ' ')
+    .replace(MARKUP_CHARS, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
 /** Краткое описание артикула одной строкой; пустое - нет описания. */
 export function articleDescription(text: string | undefined): string | undefined {
   const clean = (text ?? '').replace(/\s+/gu, ' ').trim();

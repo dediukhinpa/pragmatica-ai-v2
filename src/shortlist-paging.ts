@@ -22,11 +22,16 @@ import { findCard } from './agents/order-calc/named-suppliers';
 import { assertOrderOwner } from './agents/order-calc/order-access';
 import { requestLabel } from './agents/order-calc/request-title';
 import { orderShortlistPool } from './agents/order-calc/shortlist-compare';
+import { shortlistTitleLines, showSuppliers } from './agents/order-calc/shortlist-message';
 import {
-  entryCardBlocks,
-  entryLines,
-  shortlistTitleLines,
-} from './agents/order-calc/shortlist-message';
+  offeringRequestOf,
+  withSupplierProfiles,
+} from './agents/order-calc/shortlist-profiles';
+import {
+  XLSX_NOT_SENT_NOTE,
+  isXlsxPlanned,
+  sendShortlistXlsx,
+} from './agents/order-calc/shortlist-xlsx';
 import {
   loadCompleteness,
   loadProposal,
@@ -66,7 +71,7 @@ import {
 import type { PurchaseRequest } from './kit/domain/models';
 import { TELEGRAM_SOURCE_MARK } from './kit/domain/telegram-source';
 import type { SupplierCard } from './kit/domain/supplier-card';
-import type { ChatBlock, ChatMessage } from '@business-ai/core';
+import type { ChatMessage } from '@business-ai/core';
 import {
   SHORTLIST_BASE_RESEARCH_LIMIT,
   SHORTLIST_CACHE_MAX,
@@ -114,9 +119,9 @@ import { SupplierIdentitySet, type SupplierIdentityInput } from './supplier-iden
  * (страницы 1..N+1, новая версия), вопрос выбора (`saveChoiceAsk`) переоткрыт на новой версии,
  * поэтому `recordManagerChoice` принимает номера сквозной нумерации, а `recordSelection` и
  * `validateShortlistSelection` видят всех. Менеджеру показывается ТОЛЬКО новая страница, номера
- * продолжаются (11-20). Файл Excel не отправляется: он строится при `askManagerToChoose` и
- * покажет все строки, если вопрос задать заново. Прежнее подтверждение выбора относится к
- * прежней версии и не действует: `choiceNeedsRepeat` просит спросить выбор заново.
+ * продолжаются (11-20). После страницы уходит файл Excel со всеми показанными строками: на
+ * него ссылается сокращённая страница. Прежнее подтверждение выбора относится к прежней
+ * версии и не действует: `choiceNeedsRepeat` просит спросить выбор заново.
  */
 
 /** Сколько кандидатов базы проверяется за одно сопоставление веб-кандидата с карточками. */
@@ -691,10 +696,14 @@ async function buildPage(work: Work): Promise<PageBuild> {
     state.baseExhausted = true;
   }
   const withWeb = await enrichWebEntries(work, ordered);
-  const enriched = await checkShownSites(
+  const enriched = await withSupplierProfiles(
     work.deps,
-    work.context,
-    await enrichShownSuppliers(work.deps, work.context, withWeb),
+    await checkShownSites(
+      work.deps,
+      work.context,
+      await enrichShownSuppliers(work.deps, work.context, withWeb),
+    ),
+    offeringRequestOf(request, work.fields),
   );
   const arranged = regroupByLocation(enriched, work.locations).map((entry) => {
     const group = work.locations.length === 0 ? undefined : assignedLocation(entry, work.locations);
@@ -732,6 +741,15 @@ interface PageNotes {
   webLimited: boolean;
 }
 
+/** Сообщения страницы и текст карточек для истории модели (чужие тексты замаскированы). */
+interface PageMessage {
+  cards: ChatMessage;
+  modelText: string;
+  closing: string;
+  /** Показано не всё: остальное - в файле Excel, если он будет. */
+  shortened: boolean;
+}
+
 /** Сообщение менеджеру: только новая страница с продолжением номеров и закрывающий абзац. */
 async function pageMessage(
   deps: OrderCalcDeps,
@@ -740,7 +758,7 @@ async function pageMessage(
   offset: number,
   pageNumber: number,
   notes: PageNotes,
-): Promise<{ cards: ChatMessage; closing: string }> {
+): Promise<PageMessage> {
   const label = await requestLabel(deps, proposal.requestId);
   const { fromBase, fromTelegram, fromWeb } = sourceCounts(page);
   const telegramPart = fromTelegram === 0 ? '' : ` ${TELEGRAM_SOURCE_MARK}: ${fromTelegram},`;
@@ -749,8 +767,11 @@ async function pageMessage(
     `Следующие поставщики: №${offset + 1}–${offset + page.length} (страница ${pageNumber}).`,
     `Из базы знаний: ${fromBase},${telegramPart} из интернета: ${fromWeb}.`,
   ];
-  const lines = page.flatMap((entry, index) => entryLines(entry, offset + index));
-  const text = [...header, CARDS_SEPARATOR, ...lines].join('\n');
+  const shown = showSuppliers(page, offset, isXlsxPlanned(deps));
+  // Пустая строка после шапки и между поставщиками: по ней портал режет длинный текст.
+  const lead = [...header, CARDS_SEPARATOR].join('\n');
+  const text = `${lead}\n\n${shown.text}`;
+  const modelText = `${lead}\n\n${shown.modelText}`;
   const closingLines = [
     ...(notes.webLimited ? [WEB_LIMITED_MESSAGE] : []),
     ...(notes.pagesLimit ? [NOTE_PAGES_LIMIT] : []),
@@ -760,12 +781,9 @@ async function pageMessage(
     ...(notes.exhausted || notes.pagesLimit ? [] : [NOTE_MORE]),
   ];
   const closing = closingLines.join('\n\n');
-  if (deps.shortlistAttachEnabled === false) return { cards: { text }, closing };
-  const blocks: ChatBlock[] = page.flatMap((entry, index): ChatBlock[] => [
-    ...entryCardBlocks(entry, offset + index),
-    { kind: 'delimiter' },
-  ]);
-  return { cards: { text, blocks, blocksLead: header.join('\n') }, closing };
+  const rest = { modelText, closing, shortened: shown.shortened };
+  if (deps.shortlistAttachEnabled === false) return { cards: { text }, ...rest };
+  return { cards: { text, blocks: shown.blocks, blocksLead: header.join('\n') }, ...rest };
 }
 
 /** Ключи повторной отправки сообщений страницы: одна страница - одна пара сообщений. */
@@ -920,6 +938,7 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
     await saveProposal(deps, next);
     await saveChoiceAsk(deps.state, deps.clock, context.threadId, next);
     await savePageState(deps.state, nextState);
+    let shortened = false;
     try {
       const message = await pageMessage(
         deps,
@@ -930,7 +949,8 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
         notes,
       );
       await deps.chat.reply(context.threadId, message.cards, cardsKey(next));
-      context.noteShown?.(message.cards.text);
+      context.noteShown?.(message.modelText);
+      shortened = message.shortened;
       await deps.chat.reply(context.threadId, { text: message.closing }, closingKey(next));
       context.noteShown?.(message.closing);
     } catch (error) {
@@ -940,6 +960,18 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       if (loaded !== null && resumed) await savePageState(deps.state, loaded);
       else await deletePageState(deps.state, input.requestId);
       throw error;
+    }
+    // Файл со всем списком, как у первой выдачи: на него ссылается сокращённая страница. Он
+    // дополнение, и его сбой показанную страницу не отменяет.
+    const file = await sendShortlistXlsx(deps, context.threadId, next, cardsKey(next));
+    if (isXlsxPlanned(deps) && shortened && file !== 'sent') {
+      await deps.chat
+        .reply(context.threadId, { text: XLSX_NOT_SENT_NOTE }, `${cardsKey(next)}:xlsx-failed`)
+        .catch((error: unknown) => {
+          deps.log?.('shortlist_xlsx_note_failed', {
+            code: error instanceof DomainError ? error.code : 'error',
+          });
+        });
     }
     return {
       status: 'shown',

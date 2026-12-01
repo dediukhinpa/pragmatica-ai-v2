@@ -1,6 +1,14 @@
 --- src/application/agents/order-calc/build-shortlist.ts
 +++ src/application/agents/order-calc/build-shortlist.ts
-@@ -36,15 +36,6 @@
+@@ -13,6 +13,7 @@
+ import { loadCompleteness, loadSourceResult, saveProposal } from './state';
+ import { enrichShownSuppliers } from './supplier-enrich';
+ import { checkShownSites } from './site-check';
++import { offeringRequestOf, withSupplierProfiles } from './shortlist-profiles';
+ import { withShortlistReasons } from '../../../domain/shortlist-reason';
+ 
+ interface BuildShortlistInput {
+@@ -36,15 +37,6 @@
      hasPrice: boolean;
      hasRating: boolean;
    }>;
@@ -16,7 +24,7 @@
    truncated: number;
    /**
     * Сколько поставщиков нашей базы в показанном шорт-листе, у скольких из них есть цена и
-@@ -176,8 +167,8 @@
+@@ -176,8 +168,8 @@
    name: 'buildShortlist',
    description:
      'Собрать шорт-лист по заявке из результатов searchKnowledgeSuppliers и searchWeb ' +
@@ -27,7 +35,7 @@
      'baseSuppliersShown/baseSuppliersWithPrice/documentHints - числа по нашей базе в показе ' +
      '(документы-подсказки - не найденные цены); про базу не утверждай больше этого. ' +
      `недоступные источники помечены. limit не больше ${SHORTLIST_MAX_SIZE}. ` +
-@@ -214,10 +205,6 @@
+@@ -214,10 +206,6 @@
          hasRating: z.boolean(),
        }),
      ),
@@ -38,7 +46,7 @@
      truncated: z.number().int().nonnegative(),
      baseSuppliersShown: z.number().int().nonnegative(),
      baseSuppliersWithPrice: z.number().int().nonnegative(),
-@@ -268,7 +255,6 @@
+@@ -268,7 +256,6 @@
      const merged = mergeCandidates(results, {
        limit: input.limit,
        locations,
@@ -46,15 +54,23 @@
        externalId: (normalized) => `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`,
      });
      // Модель (с проверкой кодом) или правило упорядочивает пул: покрытие позиций ценами,
-@@ -335,7 +321,6 @@
+@@ -333,9 +320,13 @@
+     });
+     // Сайт показывается, только если ссылка открывается; «Почему в списке» считает код по
      // итоговым данным - после поиска, обогащения и проверки сайтов (замечания 26.11.2026).
++    const fields = (await loadCompleteness(deps, input.requestId))?.values;
      const shown = withShortlistReasons(
-       await checkShownSites(deps, context, located),
+-      await checkShownSites(deps, context, located),
 -      { market: merged.market, webMarket: merged.webMarket, telegramMarket: merged.telegramMarket },
++      await withSupplierProfiles(
++        deps,
++        await checkShownSites(deps, context, located),
++        offeringRequestOf(request, fields),
++      ),
        request?.items.length,
      );
      // Не показано: всё активное за вычетом показанных (пул сравнения - только его часть).
-@@ -385,14 +370,6 @@
+@@ -385,14 +376,6 @@
        entries: shown,
        truncated,
        sources: statuses,
@@ -69,7 +85,7 @@
        ...(ordered === undefined
          ? {}
          : { compared: ordered.compared, orderMethod: ordered.method }),
-@@ -410,10 +387,6 @@
+@@ -410,10 +393,6 @@
          hasPrice: (entry.prices ?? []).length > 0 || webPricesOf(entry).length > 0,
          hasRating: typeof entry.rating === 'number',
        })),

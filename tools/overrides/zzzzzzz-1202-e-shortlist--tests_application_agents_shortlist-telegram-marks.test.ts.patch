@@ -8,6 +8,15 @@
  import { TELEGRAM_SOURCE_MARK, type TelegramField } from '../../../src/domain/telegram-source';
  import { WEB_SOURCE_MARK } from '../../../src/domain/supplier-enrichment';
  import { type ShortlistProposal } from '../../../src/domain/shortlist';
+@@ -126,7 +126,7 @@
+       prices: prices.map((price) => ({ ...price, fromTelegram: true as const })),
+       telegramFields: ['prices'],
+     });
+-    expect(textValue(tg, 'Стоимость')).toContain(`(НДС не указан) ${MARK}`);
++    expect(textValue(tg, 'Стоимость')).toContain(`(НДС: нет данных) ${MARK}`);
+     expect(cardValue(tg, 'Стоимость')).toContain(MARK);
+     expect(xlsxValue(tg, 'Стоимость')).toContain(MARK);
+     const own = entry({ sources: ['knowledge'], prices });
 @@ -157,19 +157,19 @@
      expect(first).not.toContain(TELEGRAM_SOURCE_MARK);
    });

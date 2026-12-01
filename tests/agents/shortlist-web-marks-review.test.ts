@@ -242,7 +242,7 @@ describe('п.2: xlsx «Минимальная цена» не смешивает
     expect(lines).toHaveLength(3);
     expect(lines.some((line) => line.includes('с НДС') && !line.includes('без НДС'))).toBe(true);
     expect(lines.some((line) => line.includes('без НДС'))).toBe(true);
-    expect(lines.some((line) => line.includes('НДС не указан'))).toBe(true);
+    expect(lines.some((line) => line.includes('НДС: нет данных'))).toBe(true);
   });
 
   test('две цены одного признака НДС: минимальная, пометка одна', () => {

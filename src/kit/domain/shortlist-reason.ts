@@ -16,6 +16,8 @@ import { withTelegramNote } from './telegram-source';
  * цена), по скольким - только похожий (аналог или цена по части слов позиции). Со средней
  * ценой строка не сравнивает: средней в шорт-листе нет (решение владельца 01.12.2026, п.6).
  * Цен нет совсем - где найден: в базе, поиском в интернете или в канале по товару заявки.
+ * Дальше - что подошло по виду поставщика (артикулы, контрактная продукция, технология) и
+ * какие показанные сведения есть, а каких нет (п.9, 01.12.2026). Оценок в строке нет.
  * Части из интернета и из канала помечены каждая отдельно, а не вся строка.
  */
 
@@ -91,6 +93,72 @@ function foundWithoutPrices(entry: ShortlistEntry): ReasonPart {
   return { text: 'найден поиском по товару заявки, цен на странице нет', origin: 'web' };
 }
 
+/** Источник всех цен строки: если он один и внешний, совпадение тоже из него. */
+function commonOrigin(samples: readonly PricedSample[]): PriceOrigin {
+  const origins = new Set(samples.map((item) => item.origin));
+  const [only] = origins;
+  return origins.size === 1 && only !== undefined ? only : 'base';
+}
+
+/** Что подошло по видам поставщика; вида нет - ничего не добавляется. */
+function kindParts(entry: ShortlistEntry): string[] {
+  const kinds = entry.kinds ?? [];
+  const offers = (kind: 'contract' | 'branding'): boolean =>
+    entry.offerings?.some((offering) => offering.kind === kind) === true;
+  const parts: string[] = [];
+  if (kinds.includes('stock')) {
+    const articles = entry.articles ?? [];
+    const exact = articles.filter(isExact).length;
+    if (exact > 0) parts.push(`подходящих артикулов: ${exact}`);
+    else if (articles.length > 0) parts.push(`похожих артикулов: ${articles.length}`);
+    else parts.push('подходящих артикулов в прайсе не найдено');
+  }
+  if (kinds.includes('contract')) {
+    parts.push(
+      offers('contract')
+        ? 'есть контрактная продукция по запросу'
+        : 'контрактной продукции по запросу в карточке нет',
+    );
+  }
+  if (kinds.includes('branding')) {
+    if (offers('branding')) parts.push('есть нужная технология нанесения');
+    else if (entry.technologyMissing === true) {
+      parts.push('технология нанесения в заявке не названа');
+    }
+    else parts.push('нужной технологии нанесения в карточке нет');
+  }
+  return parts;
+}
+
+/** Есть ли у строки рабочий сайт (не открывшийся при проверке не считается). */
+function hasSite(entry: ShortlistEntry): boolean {
+  if (entry.references.some((reference) => /^https?:\/\//u.test(reference))) return true;
+  if (entry.siteCheck !== undefined) return entry.siteCheck.status !== 'broken';
+  return entry.website !== undefined || entry.webEnrichment?.site !== undefined;
+}
+
+/**
+ * Какие показанные сведения есть и каких нет. О ценах говорит первая часть строки, а контактов
+ * здесь нет по решению владельца 28.10: они видны в своём поле.
+ */
+function elementParts(entry: ShortlistEntry): string[] {
+  const elements: ReadonlyArray<readonly [name: string, present: boolean]> = [
+    ['срок', entry.leadTime !== undefined],
+    ['сайт', hasSite(entry)],
+  ];
+  const names = (present: boolean): string =>
+    elements
+      .filter(([, has]) => has === present)
+      .map(([name]) => name)
+      .join(', ');
+  const present = names(true);
+  const missing = names(false);
+  return [
+    ...(present === '' ? [] : [`есть ${present}`]),
+    ...(missing === '' ? [] : [`нет данных: ${missing}`]),
+  ];
+}
+
 function noted(part: ReasonPart): string {
   if (part.origin === 'web') return withWebNote(part.text);
   return part.origin === 'telegram' ? withTelegramNote(part.text) : part.text;
@@ -104,8 +172,11 @@ export function shortlistReasonText(entry: ShortlistEntry, singlePosition: boole
   const samples = pricedSamples(entry);
   const parts: ReasonPart[] = [
     samples.length > 0
-      ? { text: coverageText(samples, singlePosition), origin: 'base' }
+      ? { text: coverageText(samples, singlePosition), origin: commonOrigin(samples) }
       : foundWithoutPrices(entry),
+    ...[...kindParts(entry), ...elementParts(entry)].map(
+      (text): ReasonPart => ({ text, origin: 'base' }),
+    ),
   ];
   return parts.map(noted).join(PART_SEPARATOR).slice(0, SHORTLIST_CODE_REASON_MAX_CHARS);
 }

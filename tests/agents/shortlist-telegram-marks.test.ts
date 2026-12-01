@@ -130,7 +130,7 @@ describe('сведения канала помечены «из Telegram-кан�
       prices: prices.map((price) => ({ ...price, fromTelegram: true as const })),
       telegramFields: ['prices'],
     });
-    expect(textValue(tg, 'Стоимость')).toContain(`(НДС не указан) ${MARK}`);
+    expect(textValue(tg, 'Стоимость')).toContain(`(НДС: нет данных) ${MARK}`);
     expect(cardValue(tg, 'Стоимость')).toContain(MARK);
     expect(xlsxValue(tg, 'Стоимость')).toContain(MARK);
     const own = entry({ sources: ['knowledge'], prices });

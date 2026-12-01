@@ -1,15 +1,17 @@
 --- tests/application/agents/shortlist-xlsx.test.ts
 +++ tests/application/agents/shortlist-xlsx.test.ts
-@@ -69,7 +69,7 @@
+@@ -69,32 +69,34 @@
      expect(main.columns).toEqual([...SHORTLIST_COLUMNS]);
      // Порядок колонок задан владельцем.
      expect([...SHORTLIST_COLUMNS]).toEqual([
 -      '№', 'Поставщик', 'Источник', 'Стоимость', 'Средняя/мин', 'Срок', 'Рейтинг',
 +      '№', 'Поставщик', 'Источник', 'Стоимость', 'Минимальная цена', 'Срок', 'Рейтинг',
        'Обоснование рейтинга', 'Город/адрес', 'Контакты', 'Сайт', 'Пометки',
++      // П.9 (01.12.2026): новые столбцы - после прежних.
++      'Вид', 'Артикулы', 'Контрактная продукция', 'Нанесение', 'Почему в списке',
      ]);
      expect(main.rows).toHaveLength(4);
-@@ -77,24 +77,24 @@
+     for (const row of main.rows) expect(row).toHaveLength(main.columns.length);
      expect(column(main, '№')).toEqual([1, 2, 3, 4]);
    });
  
@@ -40,7 +42,7 @@
      expect(column(main, 'Пометки')[2]).toBe('');
      expect(JSON.stringify(sheets)).not.toContain('нет контактов');
      expect(JSON.stringify(sheets)).not.toContain('не проверено, создана автоматически');
-@@ -107,7 +107,7 @@
+@@ -107,7 +109,7 @@
      for (const name of ['Стоимость', 'Срок', 'Рейтинг', 'Город/адрес', 'Контакты']) {
        expect(at(name)).toBe('нет данных');
      }
@@ -49,7 +51,7 @@
        expect(at(name)).toBe('');
      }
      expect(JSON.stringify(sheets)).not.toContain('не указано');
-@@ -118,8 +118,7 @@
+@@ -118,8 +120,7 @@
      expect(dump['Заявка']).toBe('заявка');
      expect(dump['Дата']).toBe('28.10.2026');
      expect(dump['Сравнено кандидатов']).toBe(20);

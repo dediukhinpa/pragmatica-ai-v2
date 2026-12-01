@@ -1,4 +1,4 @@
-import { DomainError } from '@business-ai/core';
+import { DomainError, safeCell } from '@business-ai/core';
 import {
   formatPrice,
   formatPriceTiers,
@@ -6,6 +6,8 @@ import {
   type MarketPriceSample,
 } from '../../kit/domain/market-price';
 import { formatSupplierRating } from '../../kit/domain/supplier-rating';
+import { SHORTLIST_ARTICLES_MAX } from '../../kit/domain/shortlist-articles';
+import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
 import { type ShortlistProposal, webPricesOf } from '../../kit/domain/shortlist';
 import { withWebNote } from '../../kit/domain/supplier-enrichment';
 import { normalizeUnit } from '../../kit/domain/units';
@@ -13,7 +15,15 @@ import type { TableCell, TableSheet } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
 import { SUMMARY_FILE_FORMAT } from './deps';
 import { requestLabel } from './request-title';
-import { DEFAULT_REQUEST_LABEL, SIMILAR_NOTE } from './shortlist-message';
+import {
+  DEFAULT_REQUEST_LABEL,
+  OFFERING_LABELS,
+  SIMILAR_NOTE,
+  articleText,
+  kindsText,
+  noOfferingsText,
+  offeringText,
+} from './shortlist-message';
 import {
   contactsText,
   dateNotes,
@@ -68,6 +78,12 @@ export const SHORTLIST_COLUMNS = [
   'Контакты',
   'Сайт',
   'Пометки',
+  // Порядок прежних столбцов задан владельцем: новые (п.9, 01.12.2026) стоят после них.
+  'Вид',
+  'Артикулы',
+  OFFERING_LABELS[0][1],
+  OFFERING_LABELS[1][1],
+  'Почему в списке',
 ] as const;
 
 /** Одна цена текстом: тиражи, «от»/диапазон, справка о неподтверждённой, «приблизительно». */
@@ -186,6 +202,36 @@ function orNoData(value: string): string {
   return value.trim() === '' ? NO_DATA : value;
 }
 
+/** Артикулы готовой продукции, по одному на строку ячейки; у других видов ячейка пустая. */
+function articlesCell(entry: Entry): string {
+  if (entry.kinds?.includes('stock') !== true) return '';
+  return orNoData(
+    (entry.articles ?? [])
+      .slice(0, SHORTLIST_ARTICLES_MAX)
+      .map((price) => articleText(price, price.currency, { description: true }))
+      .join(CELL_SEPARATOR),
+  );
+}
+
+/** Предложения вида, по одному на строку ячейки; у других видов ячейка пустая. */
+function offeringsCell(entry: Entry, kind: (typeof OFFERING_LABELS)[number][0]): string {
+  if (entry.kinds?.includes(kind) !== true) return '';
+  const own = (entry.offerings ?? []).filter((offering) => offering.kind === kind);
+  if (own.length === 0) return noOfferingsText(entry, kind);
+  return own.map((offering) => offeringText(offering, { description: true })).join(CELL_SEPARATOR);
+}
+
+/** Телефон в начале ячейки («+7 843 …»): это не формула, апостроф ему не нужен. */
+const PHONE_START = /^\+\d[\d ()-]{9,}(?=$|[,;\s])/u;
+
+/**
+ * Ячейка, которая не станет формулой. Сервис выгрузки сам пишет строки текстом; это второй слой:
+ * названия, контакты, сроки и описания в таблице - чужие тексты.
+ */
+function textCell(cell: TableCell): TableCell {
+  return typeof cell === 'string' && PHONE_START.test(cell) ? cell : safeCell(cell);
+}
+
 /** Строка таблицы одного поставщика; пустое сведение колонок ТЗ - «нет данных». */
 function entryRow(entry: Entry, index: number): TableCell[] {
   return [
@@ -201,7 +247,12 @@ function entryRow(entry: Entry, index: number): TableCell[] {
     orNoData(contactsText(entry) || webContactsText(entry)),
     siteOf(entry)?.text ?? '',
     notesCell(entry),
-  ];
+    kindsText(entry.kinds),
+    articlesCell(entry),
+    offeringsCell(entry, 'contract'),
+    offeringsCell(entry, 'branding'),
+    entry.reason ?? shortlistReasonText(entry, false),
+  ].map(textCell);
 }
 
 /** Дата заявки (дд.мм.гггг) из `createdAt`; нечитаемая дата - как есть. */
@@ -220,7 +271,7 @@ export function buildShortlistSheets(
 ): TableSheet[] {
   const shown = proposal.entries.length;
   const info: TableCell[][] = [
-    ['Заявка', label],
+    ['Заявка', textCell(label)],
     ['Дата', dateText(proposal.createdAt)],
     ['Поставщиков в списке', shown],
     ...(proposal.compared !== undefined && proposal.compared !== shown
@@ -248,6 +299,17 @@ export type ShortlistXlsxOutcome = 'sent' | 'disabled' | 'empty' | 'unavailable'
 
 type XlsxDeps = Pick<OrderCalcDeps, 'tableExporter' | 'chat' | 'log' | 'shortlistXlsxEnabled'> &
   Partial<Pick<OrderCalcDeps, 'state' | 'requests'>>;
+
+/** Будет ли отправлен файл: только тогда сообщение может ссылаться на него. */
+export function isXlsxPlanned(
+  deps: Pick<OrderCalcDeps, 'tableExporter' | 'shortlistXlsxEnabled'>,
+): boolean {
+  return deps.shortlistXlsxEnabled !== false && deps.tableExporter !== undefined;
+}
+
+/** Файл обещан в сообщении, но не отправлен. */
+export const XLSX_NOT_SENT_NOTE =
+  'Файл Excel с полным списком отправить не удалось: в сообщении выше показано не всё.';
 
 /**
  * Отправить в тред менеджера файл Excel с шорт-листом. Не бросает: выгрузка недоступна или

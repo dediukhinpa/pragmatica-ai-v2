@@ -247,6 +247,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   intake_attachments_failed: 'warning',
   shortlist_xlsx_unavailable: 'warning',
   shortlist_xlsx_failed: 'warning',
+  shortlist_xlsx_note_failed: 'warning',
+  shortlist_profiles_failed: 'warning',
   supplier_site_model_failed: 'warning',
   supplier_contacts_search_failed: 'warning',
   site_pages_pick_failed: 'warning',

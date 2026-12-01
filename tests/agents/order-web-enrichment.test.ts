@@ -140,7 +140,7 @@ describe('searchWeb: обогащение кандидатов', () => {
     if (proposal === null) throw new Error('нет шорт-листа');
     const lines = buildChoiceMessage(proposal).text.split('\n');
     const at = lines.findIndex((line) => line.includes('Поставщик: Арматура-Центр'));
-    expect(lines[at + 1]).toContain('1 250,50 ₽/м (НДС не указан) (ИЗ ИНТЕРНЕТА)');
+    expect(lines[at + 1]).toContain('1 250,50 ₽/м (НДС: нет данных) (ИЗ ИНТЕРНЕТА)');
     expect(lines[at + 2]).toContain('Срок: 3-5 дней (ИЗ ИНТЕРНЕТА)');
     expect(lines[at + 3]).toContain('Рейтинг: нет данных');
     expect(lines[at + 4]).toContain('Город: Казань (ИЗ ИНТЕРНЕТА)');
@@ -152,10 +152,11 @@ describe('searchWeb: обогащение кандидатов', () => {
       true,
     );
     // Затем причина, собранная кодом, и ссылка.
-    expect(lines[empty + 6]).toContain('Почему в списке: найден поиском по товару заявки');
-    expect(lines[empty + 7]).toContain('Сайт: https://empty.test (ИЗ ИНТЕРНЕТА)');
-    expect(lines[at + 6]).toContain('Почему в списке: тот же товар, что в заявке');
-    expect(lines[at + 7]).toContain('Сайт: https://armatura.test (ИЗ ИНТЕРНЕТА)');
+    expect(lines[empty + 6]).toContain('Вид: вид не указан');
+    expect(lines[empty + 7]).toContain('Почему в списке: найден поиском по товару заявки');
+    expect(lines[empty + 8]).toContain('Сайт: https://empty.test (ИЗ ИНТЕРНЕТА)');
+    expect(lines[at + 7]).toContain('Почему в списке: тот же товар, что в заявке (ИЗ ИНТЕРНЕТА)');
+    expect(lines[at + 8]).toContain('Сайт: https://armatura.test (ИЗ ИНТЕРНЕТА)');
   });
 
   /** Выдача из N разных сайтов; запросы `site:` записываются, на них те же сайты отвечают. */
@@ -228,7 +229,7 @@ describe('searchWeb: обогащение кандидатов', () => {
     ]);
   });
 
-  test('НДС цены со страницы доходит до шорт-листа, иначе «НДС не указан»', async () => {
+  test('НДС цены со страницы доходит до шорт-листа, иначе «НДС: нет данных»', async () => {
     const names = (await deps.requests.get(REQUEST_ID))?.items.map((item) => item.name) ?? [];
     const [first = 'позиция'] = names;
     deps.webEnricher = new MemoryWebCandidateEnricher((page) =>
@@ -250,7 +251,7 @@ describe('searchWeb: обогащение кандидатов', () => {
       return lines[at + 1] ?? '';
     };
     expect(priceOf('Арматура-Центр')).toContain('(без НДС) (ИЗ ИНТЕРНЕТА)');
-    expect(priceOf('Молчун')).toContain('(НДС не указан) (ИЗ ИНТЕРНЕТА)');
+    expect(priceOf('Молчун')).toContain('(НДС: нет данных) (ИЗ ИНТЕРНЕТА)');
   });
 
   test('сбой модели кандидата не убирает', async () => {

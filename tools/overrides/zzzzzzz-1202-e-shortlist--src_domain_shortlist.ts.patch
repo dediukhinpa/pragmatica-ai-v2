@@ -1,15 +1,17 @@
 --- src/domain/shortlist.ts
 +++ src/domain/shortlist.ts
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,9 @@
  import { z } from 'zod';
 -import { computeMarketAverage, dropPriceOutliers, marketAverageSchema, marketPriceSampleSchema, type MarketAverage, type MarketPriceSample } from './market-price';
 +import { marketPriceSampleSchema, type MarketPriceSample } from './market-price';
  import { SHORTLIST_COMPARE_POOL, SHORTLIST_ORDER_METHODS, SHORTLIST_REASON_MAX_CHARS, SOURCE_RANKS, orderShortlistByRule, shortlistTierOf, sourceRankOf, type ShortlistOrderMethod, type SourceRank } from './shortlist-compare';
 +import { pickArticles } from './shortlist-articles';
++import { shortlistOfferingSchema, type ShortlistOffering } from './shortlist-profile';
++import { SUPPLIER_KINDS, type SupplierKind } from './supplier-card-full';
  import { locationIndexOf } from './shortlist-location';
  import { SUPPLIER_RATING_RATIONALE_MAX_LENGTH } from './supplier-rating-verdict';
  import { supplierEnrichmentSchema, type SupplierEnrichment } from './supplier-enrichment';
-@@ -87,13 +88,18 @@
+@@ -87,13 +90,18 @@
    /** Лучшие цены поставщика из прайса базы знаний, по позициям заявки; из веба цен нет. */
    prices?: MarketPriceSample[] | undefined;
    /**
@@ -30,7 +32,7 @@
     */
    webPrices?: MarketPriceSample[] | undefined;
    /** Срок поставки текстом из условий карточки (у веб-кандидата - со страницы). */
-@@ -136,6 +142,7 @@
+@@ -136,6 +144,7 @@
    address: z.string().min(1).optional(),
    contacts: z.string().min(1).optional(),
    prices: z.array(marketPriceSampleSchema).optional(),
@@ -38,7 +40,7 @@
    webPrice: z
      .object({
        amount: z.number().positive(),
-@@ -225,7 +232,7 @@
+@@ -225,11 +234,20 @@
    rankReason?: string | undefined;
    /**
     * «Почему в списке», собранное кодом после обогащения (`withShortlistReasons`): в показе
@@ -47,7 +49,30 @@
     */
    reason?: string | undefined;
    /** Проверка сайта перед показом (`checkShownSites`): открывается ли ссылка. */
-@@ -300,6 +307,27 @@
+   siteCheck?: SiteCheck | undefined;
++  /**
++   * Виды поставщика из карточки (п.9, 01.12.2026). Пусто - карточки нет или вид в ней не
++   * указан, в показе «вид не указан»; поля нет - карточку не прочитали (сбой, прежняя запись).
++   */
++  kinds?: SupplierKind[] | undefined;
++  /** Предложения карточки, подходящие запросу (`matchOfferings`). */
++  offerings?: ShortlistOffering[] | undefined;
++  /** Поставщик наносит, но технология в заявке не названа: подобрать прайс не к чему. */
++  technologyMissing?: true | undefined;
+ }
+ 
+ /** Предел длины строки «Почему в списке», собранной кодом. */
+@@ -269,6 +287,9 @@
+   rankReason: z.string().min(1).max(SHORTLIST_REASON_MAX_CHARS).optional(),
+   reason: z.string().min(1).max(SHORTLIST_CODE_REASON_MAX_CHARS).optional(),
+   siteCheck: siteCheckSchema.optional(),
++  kinds: z.array(z.enum(SUPPLIER_KINDS)).optional(),
++  offerings: z.array(shortlistOfferingSchema).optional(),
++  technologyMissing: z.literal(true).optional(),
+   ...supplierDetailsShape,
+ });
+ 
+@@ -300,6 +321,27 @@
    return cleaned;
  }
  
@@ -75,7 +100,7 @@
  /** Состояние источника в шорт-листе: ok, недоступен или вообще не запрашивался. */
  export interface SourceStatus {
    source: SupplierSource;
-@@ -325,26 +353,6 @@
+@@ -325,26 +367,6 @@
    truncated: number;
    sources: SourceStatus[];
    /**
@@ -102,7 +127,7 @@
     * Сколько кандидатов сравнивалось по критериям (срок, цена, рейтинг) и чем упорядочен
     * список: `model` - порядок дала модель, `rule` - правило кода. Нет в записях, сохранённых
     * до появления полей.
-@@ -354,7 +362,7 @@
+@@ -354,7 +376,7 @@
  }
  export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef, unknown> =
    z.preprocess(
@@ -111,7 +136,7 @@
      z.object({
        requestId: z.string().min(1),
        version: z.string().min(1),
-@@ -363,10 +371,6 @@
+@@ -363,10 +385,6 @@
        entries: z.array(shortlistEntrySchema),
        truncated: z.number().int().nonnegative(),
        sources: z.array(sourceStatusSchema),
@@ -122,7 +147,7 @@
        compared: z.number().int().positive().optional(),
        orderMethod: z.enum(SHORTLIST_ORDER_METHODS).optional(),
      }),
-@@ -387,11 +391,6 @@
+@@ -387,11 +405,6 @@
    limit: number;
    /** Идентификатор для кандидата не из базы: детерминированный по нормализованному названию. */
    externalId: (normalizedName: string) => string;
@@ -134,7 +159,7 @@
    /** Сколько кандидатов сравнивать; по умолчанию `SHORTLIST_COMPARE_POOL`. */
    poolSize?: number | undefined;
    /** Названные сотрудником локации по порядку упоминания: их поставщики идут первыми. */
-@@ -412,6 +411,7 @@
+@@ -412,6 +425,7 @@
    address: string | undefined;
    contacts: string | undefined;
    prices: Map<string, MarketPriceSample>;
@@ -142,7 +167,7 @@
    webPrice: WebPrice | undefined;
    webPrices: MarketPriceSample[] | undefined;
    leadTime: string | undefined;
-@@ -438,20 +438,6 @@
+@@ -438,20 +452,6 @@
    pool?: ShortlistEntry[] | undefined;
    /** Сколько активных кандидатов не показано (из пула и сверх него). */
    truncated: number;
@@ -163,7 +188,7 @@
    /** Сколько поставщиков исключено, потому что у карточки статус «не работаем» (нет - 0). */
    excludedInactive?: number | undefined;
  }
-@@ -505,6 +491,7 @@
+@@ -505,6 +505,7 @@
          address: undefined,
          contacts: undefined,
          prices: new Map(),
@@ -171,7 +196,7 @@
          webPrice: undefined,
          webPrices: undefined,
          leadTime: undefined,
-@@ -559,6 +546,7 @@
+@@ -559,6 +560,7 @@
      for (const price of candidate.prices ?? []) {
        addPrice(group.prices, source === 'telegram' ? { ...price, fromTelegram: true } : price);
      }
@@ -179,7 +204,7 @@
      group.status = mergeStatus(group.status, candidate.status);
      if (candidate.reference !== undefined && !group.references.includes(candidate.reference)) {
        group.references.push(candidate.reference);
-@@ -594,30 +582,6 @@
+@@ -594,30 +596,6 @@
        Number(b.email !== undefined) - Number(a.email !== undefined) ||
        (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
    );
@@ -210,7 +235,7 @@
    const poolLimit = options.poolSize ?? SHORTLIST_COMPARE_POOL;
    const pool = ranked
      .slice(0, poolLimit)
-@@ -627,10 +591,6 @@
+@@ -627,10 +605,6 @@
    return {
      entries: kept,
      ...(pool.length === 0 ? {} : { pool }),
@@ -221,7 +246,7 @@
      truncated: ranked.length - kept.length,
      ...(all.length > active.length ? { excludedInactive: all.length - active.length } : {}),
    };
-@@ -649,6 +609,7 @@
+@@ -649,6 +623,7 @@
      ...(group.address === undefined ? {} : { address: group.address }),
      ...(group.contacts === undefined ? {} : { contacts: group.contacts }),
      ...(group.prices.size === 0 ? {} : { prices: [...group.prices.values()] }),
@@ -229,7 +254,7 @@
      ...(group.webPrice === undefined ? {} : { webPrice: group.webPrice }),
      ...(group.webPrices === undefined ? {} : { webPrices: group.webPrices }),
      ...(group.leadTime === undefined ? {} : { leadTime: group.leadTime }),
-@@ -812,7 +773,7 @@
+@@ -812,7 +787,7 @@
   * Добавить цену поставщика; для одной позиции, валюты и единицы остаётся одна. Точная цена
   * важнее приблизительной, даже если та ниже: иначе чужой товар вытеснил бы нашу. Среди равных по
   * точности цена базы важнее цены канала даже при большей сумме (канал не подменяет базу и

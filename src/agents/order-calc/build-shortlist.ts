@@ -35,6 +35,7 @@ import { orderShortlistPool, webShownCount } from './shortlist-compare';
 import { loadCompleteness, loadSourceResult, saveProposal } from './state';
 import { enrichShownSuppliers } from './supplier-enrich';
 import { checkShownSites } from './site-check';
+import { offeringRequestOf, withSupplierProfiles } from './shortlist-profiles';
 import { withShortlistReasons } from '../../kit/domain/shortlist-reason';
 
 interface BuildShortlistInput {
@@ -341,8 +342,13 @@ export const buildShortlist = defineTool<
     });
     // Сайт показывается, только если ссылка открывается; «Почему в списке» считает код по
     // итоговым данным - после поиска, обогащения и проверки сайтов (замечания 26.11.2026).
+    const fields = (await loadCompleteness(deps, input.requestId))?.values;
     const shown = withShortlistReasons(
-      await checkShownSites(deps, context, located),
+      await withSupplierProfiles(
+        deps,
+        await checkShownSites(deps, context, located),
+        offeringRequestOf(request, fields),
+      ),
       request?.items.length,
     );
     // Не показано: всё активное за вычетом показанных (пул сравнения - только его часть).

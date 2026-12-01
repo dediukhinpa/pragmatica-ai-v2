@@ -17,7 +17,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 3780,
+        "inputTokens": 3786,
         "outputTokens": 22
       },
       "latencyMs": 650,
@@ -36,7 +36,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 3862,
+        "inputTokens": 3868,
         "outputTokens": 18
       },
       "latencyMs": 650,
@@ -55,7 +55,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 3922,
+        "inputTokens": 3928,
         "outputTokens": 20
       },
       "latencyMs": 650,
@@ -74,11 +74,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4145,
+        "inputTokens": 4152,
         "outputTokens": 19
       },
       "latencyMs": 650,
-      "requestHash": "52482e75d79132c5c2be431bdce37d758f7c5f6c2cb22cbd4d705aa5055a5461"
+      "requestHash": "0e7be1a9b9e1534d9e49dc737f4ad88d7cf33806cfba0c577225430722f44290"
     },
     {
       "content": "",
@@ -88,17 +88,17 @@
           "name": "askManagerToChoose",
           "arguments": {
             "requestId": "req-1",
-            "version": "wyqrmnqjjhkqsmmm"
+            "version": "mygshmzqrkmgwvym"
           }
         }
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4367,
+        "inputTokens": 4374,
         "outputTokens": 27
       },
       "latencyMs": 650,
-      "requestHash": "52482e75d79132c5c2be431bdce37d758f7c5f6c2cb22cbd4d705aa5055a5461"
+      "requestHash": "0e7be1a9b9e1534d9e49dc737f4ad88d7cf33806cfba0c577225430722f44290"
     },
     {
       "content": "",
@@ -118,7 +118,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4128,
+        "inputTokens": 4187,
         "outputTokens": 34
       },
       "latencyMs": 650,
@@ -141,7 +141,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4203,
+        "inputTokens": 4262,
         "outputTokens": 26
       },
       "latencyMs": 650,
@@ -152,7 +152,7 @@
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 4269,
+        "inputTokens": 4328,
         "outputTokens": 13
       },
       "latencyMs": 650,
