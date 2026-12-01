@@ -73,6 +73,9 @@ describe('остаток из ячейки', () => {
     }
     expect(parseStockCell(String(MAX_STOCK_QUANTITY))).toEqual(ok(MAX_STOCK_QUANTITY));
     expect(stockOfNumber(MAX_STOCK_QUANTITY + 0.001)).toEqual(UNREAD);
+    // Граница длины: 64 знака ещё ячейка с числом, 65 - уже нет.
+    expect(parseStockCell(`12,${'0'.repeat(61)}`)).toEqual(ok(12));
+    expect(parseStockCell(`12,${'0'.repeat(62)}`)).toEqual(UNREAD);
     // Предел держит время разбора: ячейка Excel бывает в 32 767 знаков.
     const started = performance.now();
     expect(parseStockCell('1 '.repeat(16_000))).toEqual(UNREAD);

@@ -155,7 +155,8 @@ describe('PostgresPriceRepository: запись и выборки', () => {
   });
 
   test('сверка базы перед записью видит остаток', async () => {
-    const repo = new PostgresPriceRepository(fakeClient([STOCK_ROW]));
+    const queries: Query[] = [];
+    const repo = new PostgresPriceRepository(fakeClient([STOCK_ROW], queries));
     const seen: PriceItem[][] = [];
     await repo.saveImport('s1', [ITEM], 'key-2' as never, {
       isExpectedBase: (current) => {
@@ -164,6 +165,9 @@ describe('PostgresPriceRepository: запись и выборки', () => {
       },
     });
     expect(seen[0]?.[0]).toMatchObject(STOCK_FIELDS);
+    const base = queries.find((query) => query.sql.endsWith('supplier_id = $1 ORDER BY id'));
+    expect(base?.sql).toMatch(DATE_TEXT);
+    expect(base?.sql).toMatch(/\bstock_quantity\b.*\bdescription\b/);
   });
 });
 

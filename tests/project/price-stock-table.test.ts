@@ -4,6 +4,7 @@ import { normalizePriceTable } from '../../src/agents/prices/normalize-price-tab
 import { priceImportValidator, savePriceImport } from '../../src/agents/prices/save-price-import';
 import { stagePriceRows } from '../../src/agents/prices/stage-price-rows';
 import { parseTableRows, type PriceColumns } from '../../src/agents/prices/table-rows';
+import { MAX_PRICE_TIERS } from '../../src/kit/domain/models';
 import type { PriceStockFields } from '../../src/kit/domain/price-stock';
 import { buildFullPricesDeps, type FullPricesDeps } from '../agents/prices-support';
 import { PRICE_WRITER_CTX as CTX, SUPPLIER_ID, putFile } from '../agents/support';
@@ -142,6 +143,19 @@ describe('разбор строк', () => {
       expect([columns, out.stockWarnings.length]).toEqual([columns, 1]);
       expect(out.stockWarnings[0]).toContain('уже занят');
     }
+    // Тираж сверх предела отброшен из цен, но его столбец всё равно с ценами, а не с остатком.
+    const extra = MAX_PRICE_TIERS + 1;
+    const priceTiers = Array.from({ length: extra }, (_, index) => ({
+      column: index + 1,
+      minQuantity: (index + 1) * 10,
+    }));
+    const prices = priceTiers.map((_, index) => String(extra * 10 - index));
+    const many = parse([['Ручка', ...prices]], { name: 0, priceTiers, stock: extra }, [
+      'Наименование',
+      ...priceTiers.map((tier) => `от ${tier.minQuantity}`),
+    ]);
+    expect(many.items).toHaveLength(1);
+    expect(many.items.map(stockOf)).toEqual([{}]);
     // Один столбец не может быть и остатком, и описанием.
     const twice = parse(rows, { name: 0, price: 1, stock: 3, description: 3 }, head);
     expect(stockOf(twice.items[0])).toEqual({ stockQuantity: 3 });
