@@ -1,0 +1,47 @@
+--- src/application/agents/order-calc/deps.ts
++++ src/application/agents/order-calc/deps.ts
+@@ -18,7 +18,7 @@
+ import type { PriceRelevanceChecker } from '../../../ports/price-relevance';
+ import type { PriceRepository, PurchaseRequestRepository, SupplierRepository } from '../../../ports/repositories.owned';
+ import type { SupplierQuoteRepository } from '../../../ports/supplier-quote-repository';
+-import type { SitePagePicker, SupplierSiteChooser, WebCandidateEnricher, WebHitClassifier, WebQueryPlanner } from '../../../ports/web-candidate-model';
++import type { SitePagePicker, SupplierDigester, SupplierSiteChooser, WebCandidateEnricher, WebHitClassifier, WebQueryPlanner } from '../../../ports/web-candidate-model';
+ 
+ /** Идентификатор агента «Поиск поставщика (ИИ агент)». */
+ export const ORDER_CALC_AGENT_ID = 'order-calc';
+@@ -196,6 +196,16 @@
+    */
+   webEnrichBudget?: WebEnrichBudget | undefined;
+   /**
++   * Сводка о поставщике при пополнении базы (`SUPPLIER_DIGEST_ENABLED`): цитаты со страниц по
++   * разделам. Нет - сводки нет.
++   */
++  supplierDigester?: SupplierDigester | undefined;
++  /**
++   * Отраслевые сайты как второй источник сводки (`WEB_INDUSTRY_SITES_ENABLED`). Нет - читается
++   * только сайт самого поставщика, дополнительных платных поисков нет.
++   */
++  industrySites?: IndustrySitesSettings | undefined;
++  /**
+    * Обогащение карточек поставщиков базы через интернет (этап 121): бюджет на сборку и сутки
+    * (`WEB_ENRICH_SUPPLIERS_*`). Нет - обогащения нет. Нужен также читатель страниц с `readUrl`.
+    */
+@@ -220,6 +230,18 @@
+   timezone: string;
+ }
+ 
++/** Отраслевые сайты: список Прагматики и пределы расхода (их соблюдает код). */
++export interface IndustrySitesSettings {
++  /** Проверенные регистрируемые домены списка; пустой список - только выбор из выдачи. */
++  domains: readonly string[];
++  /** Платных поисков на одного поставщика. */
++  searchesPerSupplier: number;
++  /** Платных поисков на один вызов инструмента (на всех поставщиков вместе). */
++  searchesPerCall: number;
++  /** Страниц, читаемых на одного поставщика. */
++  pagesPerSupplier: number;
++}
++
+ /** Бюджет обогащения веб-кандидатов на одну заявку. */
+ export interface WebEnrichBudget {
+   /** Скольких лучших кандидатов обогащать (по умолчанию - весь показ). */

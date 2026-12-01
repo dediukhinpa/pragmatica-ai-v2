@@ -1,0 +1,33 @@
+--- src/ports/web-candidate-model.ts
++++ src/ports/web-candidate-model.ts
+@@ -104,6 +104,30 @@
+   pickPages(input: SitePagesChoiceInput, options: WebModelOptions): Promise<unknown>;
+ }
+ 
++/** Источник сводки: номер и текст страницы, уже очищенный кодом от ПДн и контактов. */
++export interface SupplierDigestSource {
++  number: number;
++  text: string;
++}
++
++/** Вход сводки о поставщике: адресов страниц и данных заявки здесь нет. */
++export interface SupplierDigestInput {
++  /** Что искал сотрудник (запрос уже прошёл проверку внешнего запроса). */
++  query: string;
++  name: string;
++  sources: SupplierDigestSource[];
++}
++
++/**
++ * Подбирает для сводки дословные цитаты из присланных источников (п.5 доработок 01.12.2026).
++ * Модель выбирает цитаты и раздел, но не пишет своих утверждений: цитату сверяет код, ссылки и
++ * даты тоже ставит код. Нет цитаты - в разделе будет «не нашли».
++ */
++export interface SupplierDigester {
++  /** Сырой `{"items":[{"section":"...","source":1,"quote":"..."}]}`; проверяет код. */
++  digest(input: SupplierDigestInput, options: WebModelOptions): Promise<unknown>;
++}
++
+ /** Результат поиска для выбора сайта: заголовок, адрес, фрагмент (без контактов). */
+ export interface SupplierSiteHit {
+   title: string;

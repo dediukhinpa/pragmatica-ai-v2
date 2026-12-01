@@ -66,6 +66,11 @@ const candidateSchema = z.object({
    * появления, читается по-прежнему.
    */
   locations: z.array(supplierLocationSchema).optional(),
+  /**
+   * Сводка: проверенные цитаты страниц (без ПДн и контактов) со ссылками и датой. Полных
+   * текстов страниц здесь нет. Поле есть только при включённых сводках.
+   */
+  analytics: z.string().optional(),
   evidence: z.string(),
   /** Кандидат уже показан сотруднику списком. */
   shown: z.boolean(),

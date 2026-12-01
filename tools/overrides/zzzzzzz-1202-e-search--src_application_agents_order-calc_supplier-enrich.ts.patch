@@ -1,0 +1,103 @@
+--- src/application/agents/order-calc/supplier-enrich.ts
++++ src/application/agents/order-calc/supplier-enrich.ts
+@@ -137,13 +137,24 @@
+  */
+ const ENRICH_RULES_VERSION = 9;
+ 
+-/** Ключ кэша зависит от того, что искали: правка названия или ИНН в карточке сбрасывает кэш. */
+-function fingerprintOf(card: SupplierCard): string {
++/** Отраслевые сайты из списка: сайтом поставщика быть не могут. Выключены - список пуст. */
++function industryDomainsOf(deps: OrderCalcDeps): readonly string[] {
++  return deps.industrySites?.domains ?? [];
++}
++
++/**
++ * Ключ кэша зависит от того, что искали: правка названия или ИНН в карточке сбрасывает кэш.
++ * Список отраслевых сайтов входит в ключ, когда он есть: иначе сайт, найденный до появления
++ * списка, показывался бы как сайт поставщика весь срок кэша.
++ */
++function fingerprintOf(deps: OrderCalcDeps, card: SupplierCard): string {
++  const industry = industryDomainsOf(deps);
+   return stableHash([
+     ENRICH_RULES_VERSION,
+     supplierSearchName(card.name),
+     card.inn ?? null,
+     cardSearchCity(card) ?? null,
++    ...(industry.length === 0 ? [] : [[...industry].sort()]),
+   ]);
+ }
+ 
+@@ -158,7 +169,7 @@
+     // Повреждённый кэш - как будто его нет: платить за поиск лучше, чем ронять сборку.
+     return null;
+   }
+-  if (cached === null || cached.fingerprint !== fingerprintOf(card)) return null;
++  if (cached === null || cached.fingerprint !== fingerprintOf(deps, card)) return null;
+   const age = deps.clock.now().getTime() - Date.parse(cached.fetchedAt);
+   if (!Number.isFinite(age) || age < 0 || age >= SUPPLIER_ENRICH_CACHE_DAYS * MS_PER_DAY) {
+     return null;
+@@ -173,7 +184,7 @@
+ ): Promise<void> {
+   const value = {
+     fetchedAt: deps.clock.now().toISOString(),
+-    fingerprint: fingerprintOf(card),
++    fingerprint: fingerprintOf(deps, card),
+     result,
+   };
+   // `done`: запись не «живое состояние», её уберёт обычная ретенция; срок кэша проверяется
+@@ -205,6 +216,13 @@
+   return { query, siteQuery, piiAllowed };
+ }
+ 
++/** Убрать сайт, если это отраслевой сайт из списка: сайтом поставщика он не бывает. */
++function withoutIndustrySite(deps: OrderCalcDeps, found: SupplierEnrichment): SupplierEnrichment {
++  const { site, ...rest } = found;
++  if (site === undefined) return found;
++  return industryDomainsOf(deps).includes(registrableDomain(site)) ? rest : found;
++}
++
+ /** Поля, при наличии которых чтение следующих страниц реестра не нужно. */
+ const REGISTRY_FULL_FIELDS = ['city', 'phone', 'email', 'site'] as const;
+ 
+@@ -230,7 +248,7 @@
+     if (data === null) continue;
+     const match = matchRegistry({ name: supplierSearchName(card.name), inn: card.inn }, data);
+     if (match === null) continue;
+-    const page = enrichmentFromRegistry(match, data);
++    const page = withoutIndustrySite(deps, enrichmentFromRegistry(match, data));
+     if (best === null) {
+       best = page;
+     } else if (page.match === 'inn' && best.match !== 'inn') {
+@@ -367,8 +385,9 @@
+ ): Promise<SiteChoice> {
+   const name = supplierSearchName(card.name);
+   const withModel = deps.supplierSiteChooser !== undefined;
++  const excluded = industryDomainsOf(deps);
+   if (!withModel) {
+-    const first = supplierSiteFromHits(name, hits);
++    const first = supplierSiteFromHits(name, hits, excluded);
+     if (first !== null) return { url: first, by: 'rule', modelFailed: false };
+   }
+   const search = await runAuditedWebSearch(deps, context, query.siteQuery, {
+@@ -378,9 +397,10 @@
+   });
+   const all = [...hits, ...search.hits];
+   if (!withModel) {
+-    return { url: supplierSiteFromHits(name, search.hits), by: 'rule', modelFailed: false };
++    const url = supplierSiteFromHits(name, search.hits, excluded);
++    return { url, by: 'rule', modelFailed: false };
+   }
+-  const candidates = supplierSiteCandidates(all).slice(0, SITE_CHOICE_HITS_MAX);
++  const candidates = supplierSiteCandidates(all, excluded).slice(0, SITE_CHOICE_HITS_MAX);
+   if (candidates.length === 0) return { url: null, by: 'model_none', modelFailed: false };
+   const urls = candidates.map((hit) => hit.url);
+   const answer = await askChooser(deps, context, (chooser, signal) =>
+@@ -400,7 +420,7 @@
+   );
+   const chosen = answer === undefined ? undefined : parseSupplierSiteChoice(answer, urls);
+   if (chosen === undefined) {
+-    return { url: supplierSiteFromHits(name, all), by: 'rule', modelFailed: true };
++    return { url: supplierSiteFromHits(name, all, excluded), by: 'rule', modelFailed: true };
+   }
+   return { url: chosen, by: chosen === null ? 'model_none' : 'model', modelFailed: false };
+ }

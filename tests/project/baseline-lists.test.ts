@@ -75,6 +75,13 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   // Этап 8z: по решению владельца включены по умолчанию (false - выключатель).
   ['SHORTLIST_PAGING_ENABLED', 'true'],
   ['SUPPLIER_DISCOVERY_ENABLED', 'true'],
+  // Доработки 01.12.2026, п.4 и 5: платные, по умолчанию выключены.
+  ['SUPPLIER_DIGEST_ENABLED', 'false'],
+  ['WEB_INDUSTRY_SITES_ENABLED', 'false'],
+  ['WEB_INDUSTRY_SITES', undefined],
+  ['WEB_INDUSTRY_SEARCHES_PER_SUPPLIER', 2],
+  ['WEB_INDUSTRY_SEARCHES_PER_CALL', 10],
+  ['WEB_INDUSTRY_PAGES_PER_SUPPLIER', 2],
   // Этап 9p: включены по умолчанию (false - выключатель).
   ['PRICE_EDIT_FIRST_ENABLED', 'true'],
   ['DOCX_PAGES_ENABLED', 'true'],

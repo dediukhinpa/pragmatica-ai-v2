@@ -40,6 +40,7 @@ import type {
 import type { SupplierQuoteRepository } from '../../kit/ports/supplier-quote-repository';
 import type {
   SitePagePicker,
+  SupplierDigester,
   SupplierSiteChooser,
   WebCandidateEnricher,
   WebHitClassifier,
@@ -222,6 +223,16 @@ export interface OrderCalcDeps extends HandoffCapable,
    */
   webEnrichBudget?: WebEnrichBudget | undefined;
   /**
+   * Сводка о поставщике при пополнении базы (`SUPPLIER_DIGEST_ENABLED`): цитаты со страниц по
+   * разделам. Нет - сводки нет.
+   */
+  supplierDigester?: SupplierDigester | undefined;
+  /**
+   * Отраслевые сайты как второй источник сводки (`WEB_INDUSTRY_SITES_ENABLED`). Нет - читается
+   * только сайт самого поставщика, дополнительных платных поисков нет.
+   */
+  industrySites?: IndustrySitesSettings | undefined;
+  /**
    * Обогащение карточек поставщиков базы через интернет (этап 121): бюджет на сборку и сутки
    * (`WEB_ENRICH_SUPPLIERS_*`). Нет - обогащения нет. Нужен также читатель страниц с `readUrl`.
    */
@@ -244,6 +255,18 @@ export interface OrderCalcDeps extends HandoffCapable,
 /** Настройки ответа на напоминание. */
 interface ReminderReplySettings {
   timezone: string;
+}
+
+/** Отраслевые сайты: список Прагматики и пределы расхода (их соблюдает код). */
+export interface IndustrySitesSettings {
+  /** Проверенные регистрируемые домены списка; пустой список - только выбор из выдачи. */
+  domains: readonly string[];
+  /** Платных поисков на одного поставщика. */
+  searchesPerSupplier: number;
+  /** Платных поисков на один вызов инструмента (на всех поставщиков вместе). */
+  searchesPerCall: number;
+  /** Страниц, читаемых на одного поставщика. */
+  pagesPerSupplier: number;
 }
 
 /** Бюджет обогащения веб-кандидатов на одну заявку. */

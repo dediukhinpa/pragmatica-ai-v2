@@ -15,12 +15,14 @@ import { ModelSupplierRater } from '../kit/adapters/litellm/supplier-model-rater
 import { ModelTelegramPostExtractor } from '../kit/adapters/litellm/telegram-post-extractor';
 import {
   ModelSitePagePicker,
+  ModelSupplierDigester,
   ModelSupplierSiteChooser,
   ModelWebCandidateEnricher,
   ModelWebHitClassifier,
   ModelWebQueryPlanner,
 } from '../kit/adapters/litellm/web-candidate-model';
 import type { PragmatikaPorts } from '../ports';
+import { parseIndustryDomains } from '../supplier-industry-sites';
 
 /** Всё, что нужно подключению адаптеров на модели. */
 export interface ModelAdapterInput {
@@ -111,6 +113,24 @@ function attachWebModels(input: ModelAdapterInput, orderCalcModel: string): void
   }
   if (project.WEB_HIT_CLASSIFY_ENABLED === 'true') {
     orderCalc.webClassifier = new ModelWebHitClassifier(models, orderCalcModel);
+  }
+  if (project.SUPPLIER_DIGEST_ENABLED === 'true') {
+    orderCalc.supplierDigester = new ModelSupplierDigester(pageModels, orderCalcModel);
+  }
+  // Отраслевые сайты нужны только сводке: без неё включённый флаг ничего не тратит.
+  if (
+    project.WEB_INDUSTRY_SITES_ENABLED === 'true' &&
+    project.SUPPLIER_DIGEST_ENABLED === 'true'
+  ) {
+    const { domains, rejected } = parseIndustryDomains(project.WEB_INDUSTRY_SITES ?? []);
+    // Только числа: список задаёт владелец, но в журнал его не пишем.
+    if (rejected > 0) services.log('industry_sites_rejected', { rejected, kept: domains.length });
+    orderCalc.industrySites = {
+      domains,
+      searchesPerSupplier: project.WEB_INDUSTRY_SEARCHES_PER_SUPPLIER,
+      searchesPerCall: project.WEB_INDUSTRY_SEARCHES_PER_CALL,
+      pagesPerSupplier: project.WEB_INDUSTRY_PAGES_PER_SUPPLIER,
+    };
   }
 }
 

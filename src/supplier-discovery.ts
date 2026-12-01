@@ -14,11 +14,11 @@ import {
   runAuditedWebSearch,
   stableHash,
 } from '@business-ai/core';
-import type { ToolContext } from '@business-ai/core';
+import type { ToolContext, WebPage } from '@business-ai/core';
 import type { OrderCalcDeps } from './agents/order-calc/deps';
 import type { WebFound } from './agents/order-calc/web-enrichment';
 import { refineWebHits } from './agents/order-calc/web-hits';
-import { readCandidatePageTexts } from './agents/order-calc/web-page-facts';
+import { labelledPageText, readCandidatePages } from './agents/order-calc/web-page-facts';
 import { maskDigitSeries } from './agents/suppliers/card-view';
 import {
   CONFIRM_CARD_DENIED_TEXT,
@@ -37,7 +37,10 @@ import type { PurchaseRequest } from './kit/domain/models';
 import { SHORTLIST_MAX_SIZE } from './kit/domain/shortlist';
 import { LOCATION_KIND_LABELS, type SupplierLocation } from './kit/domain/supplier-card-extra';
 import { extractWebPageFactsByCode } from './kit/domain/web-candidate';
+import { SENTENCE_BREAK, isAboutPerson } from './page-sentences';
+import { DIGEST_SOURCES_MAX, buildSupplierDigest } from './supplier-digest';
 import { SupplierIdentitySet, validInnOf } from './supplier-identity';
+import { readIndustryPages, type IndustryBudget } from './supplier-industry-sites';
 import {
   DISCOVERY_CANDIDATES_MAX,
   DISCOVERY_EVIDENCE_MAX_CHARS,
@@ -80,7 +83,10 @@ import { parseSiteLocations } from './supplier-site-locations';
  * интернета отмечено заметкой с адресом страницы, тип карточки - «потенциальный». (г) Город
  * идёт в `productionCity`: шорт-лист показывает именно его как город поставщика. (д) Адреса
  * офисов, складов и производств с данными для перевозчиков берёт код и только с подписью вида
- * места на странице (`supplier-site-locations.ts`).
+ * места на странице (`supplier-site-locations.ts`). (е) Сводка (`supplier-digest.ts`) и
+ * отраслевые сайты (`supplier-industry-sites.ts`) включаются отдельными флагами, по умолчанию
+ * выключены. Сводку видит сотрудник и, после его подтверждения, карточка; модели агента она
+ * при поиске не отдаётся: это чужой текст.
  */
 
 /** Сколько кандидатов показывается за один вызов по умолчанию и не больше (как шорт-лист). */
@@ -194,23 +200,6 @@ export function isCorporateRoleMailbox(address: string): boolean {
     .filter((token) => token !== '');
   if (tokens.length === 0) return false;
   return tokens.every((token) => ROLE_MAILBOX_TOKENS.has(token));
-}
-
-/**
- * Границы предложений: перевод строки или точка после слова (не короче четырёх знаков, чтобы
- * «г.», «ул.», «тел.», «моб.» предложение не рвали).
- */
-const SENTENCE_BREAK = /\n+|(?<=[\p{L}\p{N}]{4,}[.!?])\s+/u;
-/** Слова, по которым предложение говорит о сотруднике компании, а не о самой компании. */
-const PERSONAL_SENTENCE_MARKERS = new RegExp(
-  'директор|руководител|менеджер|бухгалтер|специалист|начальник|заведующ|представител|' +
-    'моб\\.|мобильн|личн',
-  'iu',
-);
-
-/** Предложение о человеке: названо ФИО либо должность, моб. номер или личная почта. */
-function isAboutPerson(sentence: string): boolean {
-  return PERSONAL_SENTENCE_MARKERS.test(sentence) || hasPersonName(sentence);
 }
 
 /**
@@ -410,6 +399,8 @@ interface Round {
   searchesThisCall: number;
   skipped: number;
   limited: boolean;
+  /** Остаток платных поисков по отраслевым сайтам на этот вызов. */
+  industry: IndustryBudget;
 }
 
 /** Известен ли поставщик базе: по множеству и точечной проверкой дублей (ИНН, почта, название). */
@@ -427,8 +418,37 @@ async function isKnownToBase(
 }
 
 /** Прочитать страницы сайта кандидата: пусто, если читатель не настроен или чтение не вышло. */
-async function readPages(round: Round, found: WebFound): Promise<string[]> {
-  return readCandidatePageTexts(round.deps, round.context, found.hit.url);
+async function readPages(round: Round, found: WebFound): Promise<WebPage[]> {
+  return readCandidatePages(round.deps, round.context, found.hit.url);
+}
+
+/** Новый кандидат и прочитанные страницы его сайта (в состоянии страницы не хранятся). */
+interface AddedCandidate {
+  item: DiscoveredCandidate;
+  pages: readonly WebPage[];
+}
+
+/**
+ * Сводки по новым кандидатам: страницы их сайтов и, если включены, отраслевых. Считаются только
+ * для новых: известный базе поставщик сюда не доходит. Без сводок отраслевые сайты не читаются:
+ * их текст нужен только сводке, платить за него зря не за что.
+ */
+async function addDigests(round: Round, added: readonly AddedCandidate[]): Promise<void> {
+  const { deps, context, state } = round;
+  if (deps.supplierDigester === undefined) return;
+  await mapPool(added, DISCOVERY_READ_CONCURRENCY, async ({ item, pages }) => {
+    const { name, nameConfirmed, inn, domain } = item;
+    const target = { name, nameConfirmed, inn, domain, query: state.query };
+    const industry = await readIndustryPages(deps, context, target, round.industry);
+    // Отраслевым страницам место оставлено заранее: страниц сайта бывает больше предела.
+    const own = pages.slice(0, Math.max(0, DIGEST_SOURCES_MAX - industry.length));
+    const analytics = await buildSupplierDigest(deps, context, {
+      name,
+      query: state.query,
+      pages: [...own, ...industry],
+    });
+    if (analytics !== undefined) item.analytics = analytics;
+  });
 }
 
 /** Один платный поиск и разбор выдачи в новых кандидатов состояния. */
@@ -477,18 +497,28 @@ async function searchRound(round: Round): Promise<void> {
   const toRead = fresh.slice(0, Math.min(round.readsLeft, needed));
   round.readsLeft -= toRead.length;
   const pages = await mapPool(toRead, DISCOVERY_READ_CONCURRENCY, (item) => readPages(round, item));
+  const added: AddedCandidate[] = [];
   for (const [index, item] of toRead.entries()) {
-    await addCandidate(round, item, pages[index] ?? []);
+    const own = pages[index] ?? [];
+    const candidate = await addCandidate(round, item, own);
+    if (candidate !== null) added.push({ item: candidate, pages: own });
   }
+  await addDigests(round, added);
 }
 
-/** Разобрать страницы кандидата, отсеять известных и добавить в состояние. */
-async function addCandidate(round: Round, item: WebFound, pages: readonly string[]): Promise<void> {
+/**
+ * Разобрать страницы кандидата, отсеять известных и добавить в состояние; null - не добавлен.
+ */
+async function addCandidate(
+  round: Round,
+  item: WebFound,
+  pages: readonly WebPage[],
+): Promise<DiscoveredCandidate | null> {
   const { state } = round;
   const domain = registrableDomain(item.hit.url);
   const website = originOf(item.hit.url);
   const facts = deriveDiscoveredFacts({
-    texts: [item.hit.title, item.hit.snippet, ...pages],
+    texts: [item.hit.title, item.hit.snippet, ...pages.map(labelledPageText)],
     candidateName: item.candidate.name,
     domain,
     query: state.query,
@@ -499,12 +529,12 @@ async function addCandidate(round: Round, item: WebFound, pages: readonly string
   round.seen.add(identity);
   round.seen.add({ name: item.candidate.name, url: item.hit.url });
   if (knownToBase) round.skipped += 1;
-  if (knownToBase || alreadySeen) return;
+  if (knownToBase || alreadySeen) return null;
   if (state.candidates.length >= DISCOVERY_CANDIDATES_MAX) {
     state.exhausted = true;
-    return;
+    return null;
   }
-  state.candidates.push({
+  const candidate: DiscoveredCandidate = {
     number: state.nextNumber,
     name: facts.name,
     nameConfirmed: facts.nameConfirmed,
@@ -519,8 +549,10 @@ async function addCandidate(round: Round, item: WebFound, pages: readonly string
     ...(facts.locations.length === 0 ? {} : { locations: facts.locations }),
     evidence: buildEvidence({ facts, website, sourceUrl: item.hit.url }),
     shown: false,
-  });
+  };
+  state.candidates.push(candidate);
   state.nextNumber += 1;
+  return candidate;
 }
 
 /** Кандидаты, ещё не показанные сотруднику, по порядку номеров. */
@@ -564,6 +596,18 @@ function candidateListText(input: {
   ].join('\n');
 }
 
+/** Сообщение со сводками показанных кандидатов; его тоже отправляет код. */
+function digestListText(shown: readonly DiscoveredCandidate[]): string {
+  return [
+    'Сводки по кандидатам:',
+    ...shown.map(
+      (item) =>
+        `${item.number}. ${item.name}\n` +
+        (item.analytics ?? 'Сводки нет: страницы не прочитаны или модель не ответила.'),
+    ),
+  ].join('\n\n');
+}
+
 const findInputSchema = z.object({
   /** Что искать: название товара или категории, без слов команды и без ПДн. */
   query: z.string().trim().min(2).max(DISCOVERY_QUERY_MAX_CHARS),
@@ -601,7 +645,8 @@ const NO_CHAT_TEXT =
   'Список кандидатов показывается только в чате сотрудника: из этого запуска показать некому.';
 const FOUND_MESSAGE =
   'Список кандидатов уже показан сотруднику: не пересказывайте его и не добавляйте контакты. ' +
-  'Коротко скажите, что показано, и предложите назвать номера («заведи 1, 3, 5»).';
+  'Коротко скажите, что показано, и предложите назвать номера («заведи 1, 3, 5»). Сводки по ' +
+  'кандидатам, если они включены, тоже показаны системой: не пересказывайте их по памяти.';
 const NONE_MESSAGE =
   'Новых подходящих поставщиков по запросу не нашлось: найденные уже есть в базе или были ' +
   'показаны. Скажите это сотруднику, ничего не выдумывайте и не предлагайте других.';
@@ -663,6 +708,7 @@ export const findSuppliersForBase = defineTool<FindInput, FindOutput, OrderCalcD
       searchesThisCall: 0,
       skipped: 0,
       limited: false,
+      industry: { searchesLeft: deps.industrySites?.searchesPerCall ?? 0 },
     };
     try {
       return await runFind(round);
@@ -712,6 +758,10 @@ async function runFind(round: Round): Promise<FindOutput> {
     });
     const key = stableHash(['discovery', threadId, state.queryKey, state.searchesDone, shown]);
     await deps.chat.reply(threadId, { text }, `discovery:${key}`);
+    if (deps.supplierDigester !== undefined) {
+      const digests = { text: digestListText(shown) };
+      await deps.chat.reply(threadId, digests, `discovery-digest:${key}`);
+    }
     for (const item of shown) item.shown = true;
   }
   deps.log?.('supplier_discovery', {
@@ -812,6 +862,7 @@ function cardInput(item: DiscoveredCandidate, query: string, now: Date): Record<
     ...(item.categories.length === 0 ? {} : { categories: item.categories }),
     ...(item.city === undefined ? {} : { productionCity: item.city }),
     ...(item.locations === undefined ? {} : { locations: item.locations }),
+    ...(item.analytics === undefined ? {} : { analytics: item.analytics }),
     note: sourceNote(item, query, now),
     source: 'chat',
     sourceText: item.evidence,

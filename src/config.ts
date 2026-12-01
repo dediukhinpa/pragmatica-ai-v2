@@ -31,6 +31,14 @@ import {
 } from './agents/order-calc/telegram-source';
 import { SUPPLIER_CRM_MISSING_MAX_PERCENT } from './agents/suppliers/crm-sync';
 import {
+  INDUSTRY_PAGES_PER_SUPPLIER,
+  INDUSTRY_PAGES_PER_SUPPLIER_LIMIT,
+  INDUSTRY_SEARCHES_PER_CALL,
+  INDUSTRY_SEARCHES_PER_CALL_LIMIT,
+  INDUSTRY_SEARCHES_PER_SUPPLIER,
+  INDUSTRY_SEARCHES_PER_SUPPLIER_LIMIT,
+} from './supplier-industry-sites';
+import {
   SUPPLIER_MAIL_BACKFILL_WINDOW_DAYS,
   SUPPLIER_MAIL_MAX_CLASSIFY_PER_RUN,
 } from './agents/suppliers/mail-enrich';
@@ -312,6 +320,34 @@ export const pragmatikaConfigSchema = z.object({
    * инструментов нет, а запуск не падает (флаг включён по умолчанию).
    */
   SUPPLIER_DISCOVERY_ENABLED: flagOn(),
+  /**
+   * Сводка по каждому новому кандидату пополнения базы (доработки 01.12.2026, п.5): один вызов
+   * модели на кандидата, не больше десяти за вызов инструмента. Платных поисков не добавляет.
+   */
+  SUPPLIER_DIGEST_ENABLED: emptyAsUnset(flag()),
+  /**
+   * Отраслевые сайты как второй источник сводки (п.4): платные поиски по названию поставщика и
+   * по сайтам списка. Работает только вместе со сводкой; выключено - поисков нет.
+   */
+  WEB_INDUSTRY_SITES_ENABLED: emptyAsUnset(flag()),
+  /** Сайты списка Прагматики (через запятую). Пусто - только сайты из выдачи. */
+  WEB_INDUSTRY_SITES: emptyAsUnset(splitList(',').optional()),
+  /** Платных поисков на одного поставщика и на один вызов инструмента, страниц на поставщика. */
+  WEB_INDUSTRY_SEARCHES_PER_SUPPLIER: emptyAsUnset(
+    positiveInt(INDUSTRY_SEARCHES_PER_SUPPLIER).pipe(
+      z.number().max(INDUSTRY_SEARCHES_PER_SUPPLIER_LIMIT),
+    ),
+  ),
+  WEB_INDUSTRY_SEARCHES_PER_CALL: emptyAsUnset(
+    positiveInt(INDUSTRY_SEARCHES_PER_CALL).pipe(
+      z.number().max(INDUSTRY_SEARCHES_PER_CALL_LIMIT),
+    ),
+  ),
+  WEB_INDUSTRY_PAGES_PER_SUPPLIER: emptyAsUnset(
+    positiveInt(INDUSTRY_PAGES_PER_SUPPLIER).pipe(
+      z.number().max(INDUSTRY_PAGES_PER_SUPPLIER_LIMIT),
+    ),
+  ),
   /**
    * Правка цены в файле сотрудника сразу, без вопроса о поставщике (этап 9p): файл уходит в тот
    * же чат, а в ответе - список изменений и вопрос «обновить цены в базе?»; в базу пишется только

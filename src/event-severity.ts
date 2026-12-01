@@ -45,6 +45,14 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_discovery: 'info',
   supplier_discovery_prepare: 'info',
   supplier_site_contacts: 'info',
+  // П.4 и 5: сводка по кандидатам и отраслевые сайты. Сбой не мешает пополнению базы, сводки
+  // просто нет. Отброшенные адреса списка - ошибка в настройке, её должен увидеть владелец.
+  supplier_digest: 'info',
+  supplier_digest_failed: 'warning',
+  industry_sites: 'info',
+  industry_sites_search_failed: 'warning',
+  industry_sites_read_failed: 'warning',
+  industry_sites_rejected: 'warning',
   supplier_discovery_base_scan_capped: 'warning',
   // Этап 230: наши реквизиты как данные. Нет записи юрлица - договор не собран (fail closed);
   // печатный блок шаблона расходится с записью - тоже отказ; запись изменена сотрудником

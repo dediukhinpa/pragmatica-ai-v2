@@ -242,12 +242,15 @@ export async function refineWebHits(
   request: PurchaseRequest,
   found: readonly WebFound[],
 ): Promise<RefinedWebHits> {
+  // Отраслевой сайт из списка - источник сведений о поставщиках, а не поставщик.
+  const industryDomains = deps.industrySites?.domains ?? [];
   // Зарубежные зоны режем, только если заявка не про импорт: иначе «из Китая» дал бы пустоту.
   const allowForeign = requestMentionsImport(await requestTexts(deps, request));
   const usable = found.filter(({ hit }) => {
     // Площадку определяем по полному хосту: `market.yandex.ru` - маркетплейс, `yandex.ru` - нет.
     const host = hostOfUrl(hit.url);
     if (host === '' || isMarketplaceHost(host)) return false;
+    if (industryDomains.includes(registrableDomain(host))) return false;
     return allowForeign || !isForeignHost(host);
   });
   const groups = groupByDomain(usable);

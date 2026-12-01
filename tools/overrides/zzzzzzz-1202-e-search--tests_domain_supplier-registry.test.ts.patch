@@ -1,0 +1,33 @@
+--- tests/domain/supplier-registry.test.ts
++++ tests/domain/supplier-registry.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, test } from 'bun:test';
+-import { enrichmentFromRegistry, matchRegistry, parseRegistryPage, registryKindOfUrl, supplierSiteFromHits } from '../../src/domain/supplier-registry';
++import { enrichmentFromRegistry, matchRegistry, parseRegistryPage, registryKindOfUrl, supplierSiteCandidates, supplierSiteFromHits } from '../../src/domain/supplier-registry';
+ import { supplierSearchName } from '../../src/domain/price-draft-name';
+ 
+ // Всё ниже - синтетика: вымышленные компании, ИНН с верной контрольной суммой.
+@@ -169,6 +169,23 @@
+   });
+ });
+ 
++describe('отраслевые сайты из списка не бывают сайтом поставщика', () => {
++  const PORTAL = { title: 'Луна-Пак: обзор', url: 'https://news.otrasl.example/luna-pak' };
++  const OWN = { title: 'Луна-Пак', url: 'https://luna-pack.example/' };
++
++  test('сайт из списка отсеян вместе с поддоменом, сайт компании остаётся', () => {
++    const hits = [PORTAL, OWN];
++    expect(supplierSiteCandidates(hits, ['otrasl.example'])).toEqual([OWN]);
++    expect(supplierSiteFromHits('Луна-Пак', hits, ['otrasl.example'])).toBe(OWN.url);
++    expect(supplierSiteFromHits('Луна-Пак', [PORTAL], ['otrasl.example'])).toBeNull();
++  });
++
++  test('без списка отбор прежний', () => {
++    expect(supplierSiteCandidates([PORTAL, OWN])).toEqual([PORTAL, OWN]);
++    expect(supplierSiteFromHits('Луна-Пак', [PORTAL, OWN])).toBe(PORTAL.url);
++  });
++});
++
+ describe('enrichmentFromRegistry и название для запроса', () => {
+   test('берёт первые контакты, реквизиты и пометку совпадения', () => {
+     const data = parseRegistryPage(CHECKO_HTML);

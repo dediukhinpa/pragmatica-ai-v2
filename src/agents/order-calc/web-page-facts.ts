@@ -22,8 +22,24 @@ export function siteHostOf(url: string): string {
   }
 }
 
+/** Текст страницы с пометкой источника: в таком виде он идёт в извлечение. */
+export function labelledPageText(page: Pick<WebPage, 'url' | 'text'>): string {
+  return `${PAGE_TEXT_LABEL} ${page.url}:\n${page.text}`;
+}
+
+/** Прочитать сайт кандидата и вернуть тексты страниц (см. `readCandidatePages`). */
+export async function readCandidatePageTexts(
+  deps: OrderCalcDeps,
+  context: ToolContext,
+  url: string,
+  catalog?: WebCatalogHint,
+): Promise<string[]> {
+  return (await readCandidatePages(deps, context, url, catalog)).map(labelledPageText);
+}
+
 /**
- * Прочитать сайт кандидата и вернуть тексты страниц для `webEnricher.extract`.
+ * Прочитать сайт кандидата и вернуть непустые страницы для `webEnricher.extract` и сводки (ей
+ * нужен адрес каждой страницы).
  *
  * Хост берётся из самой ссылки кандидата (а не из склейки по домену в другой дорожке), чтобы
  * модуль не зависел от её кода. Пустой массив - при отсутствии читателя, невалидном хосте,
@@ -33,12 +49,12 @@ export function siteHostOf(url: string): string {
  * `catalog` - слова позиций и адрес из выдачи: если на главной и контактах цен нет, читатель
  * добавит до двух страниц каталога (чтений больше, вызовов модели столько же).
  */
-export async function readCandidatePageTexts(
+export async function readCandidatePages(
   deps: OrderCalcDeps,
   context: ToolContext,
   url: string,
   catalog?: WebCatalogHint,
-): Promise<string[]> {
+): Promise<WebPage[]> {
   if (deps.webPageReader === undefined) return [];
   const host = siteHostOf(url);
   if (host === '') return [];
@@ -53,9 +69,7 @@ export async function readCandidatePageTexts(
     }
     const pages = [...outcome.pages];
     await addPickedPages(deps, context, host, pages, outcome.siteLinks ?? [], catalog);
-    return pages
-      .filter((page) => page.text.trim() !== '')
-      .map((page) => `${PAGE_TEXT_LABEL} ${page.url}:\n${page.text}`);
+    return pages.filter((page) => page.text.trim() !== '');
   } catch (error) {
     // Отмена хода - не сбой чтения: её нельзя глотать, иначе обогащение продолжит платные
     // шаги (второй поиск, extract) после отмены. Внешняя обёртка поиска уже умеет отмену.

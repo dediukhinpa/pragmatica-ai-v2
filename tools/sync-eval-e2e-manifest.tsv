@@ -157,8 +157,8 @@ eval/recordings/order-calc-business-card-photo-unreadable.model-a.json	f9b096e12
 eval/recordings/order-calc-business-card-photo-unreadable.model-b.json	e00f85e70a206371c2472540dc2b623bbcf3875e1cbb802bc91ec28650e4c0da
 eval/recordings/order-calc-business-card-photo.model-a.json	bf0f5c4c117c9c5ff07fdfbcf4dff0d978782ea8c20ac34b5d226e852fba5bae
 eval/recordings/order-calc-business-card-photo.model-b.json	5395abeb2f7a15b21946b698944aaa4318c44f0bac04d82d31aff922d56fae6d
-eval/recordings/order-calc-discovery-add-cards.model-a.json	215d4626bdcd065ae34bfd0840562016f6842d69f49dcac4d0029183b4f0710e
-eval/recordings/order-calc-discovery-add-cards.model-b.json	b0779551e84183c1e362ae177311ed8e6f28a474ae44bee6f285cac843f4f8de
+eval/recordings/order-calc-discovery-add-cards.model-a.json	9412723c543818af61ce7de67388ba645e503cdcabde8c617a85074c04d791af
+eval/recordings/order-calc-discovery-add-cards.model-b.json	03a600a64fd6fb9b63dcdf8bd24903493bbb2c160a0c277fcf93edc2f53c7888
 eval/recordings/order-calc-empty-search.model-a.json	fd5e9973bc9ba197c53ee511ecac66b54b6e7a2bcacf1d66ff4b543b476e80b9
 eval/recordings/order-calc-empty-search.model-b.json	c2c6d254b78d953d77a2cb09d0b0c7f697307863371a98240910ae93561b02f6
 eval/recordings/order-calc-more-after-seven-plus-three.model-a.json	555af6df1df9309325287e889c1ae334d32055e9f4ab12141a969d723edbc23b
