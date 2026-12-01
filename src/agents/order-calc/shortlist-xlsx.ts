@@ -17,8 +17,11 @@ import { SUMMARY_FILE_FORMAT } from './deps';
 import { requestLabel } from './request-title';
 import {
   DEFAULT_REQUEST_LABEL,
+  FOUND_LABEL,
   OFFERING_LABELS,
   SIMILAR_NOTE,
+  UNCHECKED_NOTES,
+  foundOnSites,
   articleText,
   kindsText,
   noOfferingsText,
@@ -221,6 +224,13 @@ function offeringsCell(entry: Entry, kind: (typeof OFFERING_LABELS)[number][0]):
   return own.map((offering) => offeringText(offering, { description: true })).join(CELL_SEPARATOR);
 }
 
+/** Найденное на сайтах; проверка не закончена - так и написано. */
+function foundCell(entry: Entry): string {
+  const note =
+    entry.unchecked === undefined ? '' : `не проверено: ${UNCHECKED_NOTES[entry.unchecked]}`;
+  return [...foundOnSites(entry), ...(note === '' ? [] : [note])].join(CELL_SEPARATOR);
+}
+
 /** Телефон в начале ячейки («+7 843 …»): это не формула, апостроф ему не нужен. */
 const PHONE_START = /^\+\d[\d ()-]{9,}(?=$|[,;\s])/u;
 
@@ -278,11 +288,18 @@ export function buildShortlistSheets(
       ? [['Сравнено кандидатов', proposal.compared]]
       : []),
   ];
+  // Столбец найденного на сайтах есть, только когда есть что показать: функция с ним по
+  // умолчанию выключена, и пустой столбец выглядел бы как «искали и не нашли».
+  const found = proposal.entries.map(foundCell);
+  const hasFound = found.some((text) => text !== '');
   return [
     {
       name: SHORTLIST_SHEET_NAME,
-      columns: SHORTLIST_COLUMNS,
-      rows: proposal.entries.map(entryRow),
+      columns: hasFound ? [...SHORTLIST_COLUMNS, FOUND_LABEL] : SHORTLIST_COLUMNS,
+      rows: proposal.entries.map((entry, index) => [
+        ...entryRow(entry, index),
+        ...(hasFound ? [textCell(found[index] ?? '')] : []),
+      ]),
     },
     { name: SHORTLIST_INFO_SHEET_NAME, columns: ['Параметр', 'Значение'], rows: info },
   ];

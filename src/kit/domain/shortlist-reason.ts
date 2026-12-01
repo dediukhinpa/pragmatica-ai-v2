@@ -1,6 +1,7 @@
 import { pluralRu, type PluralForms } from '@business-ai/core';
 import type { MarketPriceSample } from './market-price';
 import { SHORTLIST_CODE_REASON_MAX_CHARS, type ShortlistEntry } from './shortlist';
+import { webDetailsOfKind } from './shortlist-web-details';
 import { withWebNote } from './supplier-enrichment';
 import { withTelegramNote } from './telegram-source';
 
@@ -130,6 +131,11 @@ function kindParts(entry: ShortlistEntry): string[] {
   return parts;
 }
 
+/** Срок найден на сайте: в показе он стоит цитатой с источником и датой. */
+function foundLeadTime(entry: ShortlistEntry): boolean {
+  return webDetailsOfKind(entry.webDetails, 'leadTime').length > 0;
+}
+
 /** Есть ли у строки рабочий сайт (не открывшийся при проверке не считается). */
 function hasSite(entry: ShortlistEntry): boolean {
   if (entry.references.some((reference) => /^https?:\/\//u.test(reference))) return true;
@@ -143,7 +149,7 @@ function hasSite(entry: ShortlistEntry): boolean {
  */
 function elementParts(entry: ShortlistEntry): string[] {
   const elements: ReadonlyArray<readonly [name: string, present: boolean]> = [
-    ['срок', entry.leadTime !== undefined],
+    ['срок', entry.leadTime !== undefined || foundLeadTime(entry)],
     ['сайт', hasSite(entry)],
   ];
   const names = (present: boolean): string =>

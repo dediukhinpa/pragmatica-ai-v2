@@ -13,6 +13,12 @@ import {
 } from './shortlist-compare';
 import { pickArticles } from './shortlist-articles';
 import { shortlistOfferingSchema, type ShortlistOffering } from './shortlist-profile';
+import {
+  UNCHECKED_REASONS,
+  webDetailSchema,
+  type UncheckedReason,
+  type WebDetail,
+} from './shortlist-web-details';
 import { SUPPLIER_KINDS, type SupplierKind } from './supplier-card-full';
 import { locationIndexOf } from './shortlist-location';
 import { SUPPLIER_RATING_RATIONALE_MAX_LENGTH } from './supplier-rating-verdict';
@@ -258,6 +264,10 @@ export interface ShortlistEntry extends SupplierDetails {
   offerings?: ShortlistOffering[] | undefined;
   /** Поставщик наносит, но технология в заявке не названа: подобрать прайс не к чему. */
   technologyMissing?: true | undefined;
+  /** Недостающее с сайта поставщика и отраслевых сайтов: дословные цитаты (п.9, п.4). */
+  webDetails?: WebDetail[] | undefined;
+  /** Проверка в интернете не закончена: не хватило времени хода или лимита. */
+  unchecked?: UncheckedReason | undefined;
 }
 
 /** Предел длины строки «Почему в списке», собранной кодом. */
@@ -300,6 +310,8 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   kinds: z.array(z.enum(SUPPLIER_KINDS)).optional(),
   offerings: z.array(shortlistOfferingSchema).optional(),
   technologyMissing: z.literal(true).optional(),
+  webDetails: z.array(webDetailSchema).optional(),
+  unchecked: z.enum(UNCHECKED_REASONS).optional(),
   ...supplierDetailsShape,
 });
 

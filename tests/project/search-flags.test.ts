@@ -119,6 +119,35 @@ describe('флаги сводки и отраслевых сайтов', () => {
     expect(logged).toEqual([]);
   });
 
+  test('дополнение шорт-листа: только своим флагом, модель веб-поиска ему не нужна', () => {
+    const others = {
+      SUPPLIER_DIGEST_ENABLED: 'true',
+      WEB_INDUSTRY_SITES_ENABLED: 'true',
+      WEB_INDUSTRY_SITES: SITES,
+    };
+    expect(attach(others).orderCalc.webDetails).toBeUndefined();
+    const { orderCalc, logged } = attach({
+      SHORTLIST_WEB_DETAILS_ENABLED: 'true',
+      WEB_SEARCH_MODEL_ENABLED: 'false',
+      WEB_INDUSTRY_SITES: SITES,
+    });
+    expect(orderCalc.webEnricher).toBeUndefined();
+    // Другие сайты включаются отдельно: список сам поисков не открывает.
+    expect(orderCalc.webDetails?.industryDomains).toEqual([]);
+    expect(logged).toEqual([]);
+  });
+
+  test('дополнение и отраслевые сайты без сводки: пополнение базы их не получает', () => {
+    const { orderCalc, logged } = attach({
+      SHORTLIST_WEB_DETAILS_ENABLED: 'true',
+      WEB_INDUSTRY_SITES_ENABLED: 'true',
+      WEB_INDUSTRY_SITES: SITES,
+    });
+    expect(orderCalc.webDetails?.industryDomains).toEqual(['otrasl.test']);
+    expect(orderCalc.industrySites).toBeUndefined();
+    expect(logged).toHaveLength(1);
+  });
+
   test('предел выше потолка, ноль или не число не принимаются', () => {
     const cases = [
       ['WEB_INDUSTRY_SEARCHES_PER_SUPPLIER', '6'],
@@ -126,6 +155,10 @@ describe('флаги сводки и отраслевых сайтов', () => {
       ['WEB_INDUSTRY_PAGES_PER_SUPPLIER', '4'],
       ['WEB_INDUSTRY_SEARCHES_PER_CALL', '0'],
       ['WEB_INDUSTRY_SEARCHES_PER_CALL', 'много'],
+      ['SHORTLIST_WEB_DETAILS_SUPPLIERS', '11'],
+      ['SHORTLIST_WEB_DETAILS_SEARCHES', '11'],
+      ['SHORTLIST_WEB_DETAILS_SUPPLIERS', '0'],
+      ['SHORTLIST_WEB_DETAILS_SEARCHES', 'много'],
     ] as const;
     for (const [name, value] of cases) {
       const result = pragmatikaConfigSchema.safeParse({ ...REQUIRED_ENV, [name]: value });

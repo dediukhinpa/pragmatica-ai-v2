@@ -1,6 +1,6 @@
 --- src/application/agents/order-calc/shortlist-message.ts
 +++ src/application/agents/order-calc/shortlist-message.ts
-@@ -1,14 +1,18 @@
+@@ -1,14 +1,19 @@
  import { SOURCE_LABELS, webPricesOf, type ShortlistProposal, type SupplierSource, type WebField, webFieldsOfEntry } from '../../../domain/shortlist';
  import { ENRICH_NAME_MATCH_NOTE, WEB_SOURCE_MARK, enrichmentContactsLine, withWebNote } from '../../../domain/supplier-enrichment';
  import { TELEGRAM_SOURCE_MARK, withTelegramNote, type TelegramField } from '../../../domain/telegram-source';
@@ -15,18 +15,23 @@
 +import { shortlistReasonText } from '../../../domain/shortlist-reason';
  import { matchesLocation } from '../../../domain/shortlist-location';
 +import { SHORTLIST_ARTICLES_IN_CHAT, plainForeignText } from '../../../domain/shortlist-articles';
++import { UNCHECKED_REASONS, webDetailHost, webDetailsOfKind, type UncheckedReason, type WebDetail } from '../../../domain/shortlist-web-details';
 +import type { ShortlistOffering } from '../../../domain/shortlist-profile';
 +import { SUPPLIER_KIND_LABELS, type SupplierKind } from '../../../domain/supplier-card-full';
 +import { maskDigitSeries, redactTextRisks } from '@business-ai/core';
  import type { ChatBlock, ChatBlockRow } from '@business-ai/core';
  
  /**
-@@ -18,26 +22,85 @@
+@@ -18,26 +23,92 @@
  
  /** Сколько цен одного поставщика показывается в строке; остальные - счётчиком. */
  const PRICES_SHOWN_PER_SUPPLIER = 3;
 +/** Сколько предложений одного вида показывается при сокращении. */
 +const OFFERINGS_SHORT = 1;
++/** Сколько цитат с сайтов показывается при сокращении. */
++const FOUND_SHORT = 1;
++/** Предел имени сайта у цитаты: обычные имена короче. */
++const HOST_MAX_CHARS = 60;
 +
 +/**
 + * Предел текста одного поставщика. Портал режет текст кусками по 4000 знаков, ищет для разреза
@@ -42,6 +47,8 @@
 +  descriptions: boolean;
 +  prices: number;
 +  offerings: number;
++  /** Сколько цитат с сайтов. Цитата показывается целиком: обрезанная потеряла бы источник. */
++  found: number;
 +  /** Предел второстепенных значений (цены, рейтинг, город, предложения); нет - целиком. */
 +  valueChars?: number | undefined;
 +  /** Не показывать условия цены и справку о неподтверждённой цене. */
@@ -59,6 +66,15 @@
 +  descriptions: true,
 +  prices: PRICES_SHOWN_PER_SUPPLIER,
 +  offerings: Number.POSITIVE_INFINITY,
++  found: Number.POSITIVE_INFINITY,
++};
++/** Короткий вид: первый артикул, одна цена и одно предложение вида, без описаний. */
++const SHORT_VIEW: EntryView = {
++  articles: 1,
++  descriptions: false,
++  prices: 1,
++  offerings: OFFERINGS_SHORT,
++  found: 0,
 +};
 +/**
 + * Порядок сокращения при нехватке места: артикулы сверх первого, затем описания, затем длинные
@@ -70,17 +86,9 @@
 +  { ...FULL_VIEW, articles: 2 },
 +  { ...FULL_VIEW, articles: 1 },
 +  { ...FULL_VIEW, articles: 1, descriptions: false },
-+  { articles: 1, descriptions: false, prices: 1, offerings: OFFERINGS_SHORT, valueChars: 200 },
-+  { articles: 1, descriptions: false, prices: 1, offerings: OFFERINGS_SHORT, valueChars: 60 },
-+  {
-+    articles: 1,
-+    descriptions: false,
-+    prices: 1,
-+    offerings: OFFERINGS_SHORT,
-+    valueChars: 30,
-+    barePrices: true,
-+    requiredChars: 450,
-+  },
++  { ...SHORT_VIEW, found: FOUND_SHORT, valueChars: 200 },
++  { ...SHORT_VIEW, valueChars: 60 },
++  { ...SHORT_VIEW, valueChars: 30, barePrices: true, requiredChars: 450 },
 +];
 +
 +/** Как показывать строку. */
@@ -121,7 +129,7 @@
  // После «из»: «из 21 кандидата», «из 22 кандидатов».
  const CANDIDATE_OF_FORMS: PluralForms = ['кандидата', 'кандидатов', 'кандидатов'];
  const COMPARED_OF_FORMS: PluralForms = [
-@@ -48,10 +111,8 @@
+@@ -48,10 +119,8 @@
  const BULLET = '• ';
  const DASH = ' — ';
  
@@ -134,7 +142,7 @@
  
  /**
   * Подпись заявки, когда названия нет под рукой (старые вызовы и тесты): внутренний
-@@ -59,11 +120,6 @@
+@@ -59,11 +128,6 @@
   */
  export const DEFAULT_REQUEST_LABEL = 'заявка';
  
@@ -146,7 +154,7 @@
  /** Знак валюты для показа менеджеру: «₽» вместо RUB, остальные валюты - кодом. */
  function currencySign(currency: string): string {
    return CURRENCY_SIGNS[currency.trim().toUpperCase()] ?? currency;
-@@ -79,18 +135,19 @@
+@@ -79,18 +143,19 @@
  }
  
  /** Подпись НДС, когда признак неизвестен: не угадываем, а так и пишем. */
@@ -171,7 +179,7 @@
   */
  export function vatNote(vat: PriceVat | undefined): string {
    return vat === undefined ? VAT_UNKNOWN_NOTE : VAT_NOTES[vat];
-@@ -106,19 +163,31 @@
+@@ -106,19 +171,31 @@
      .join('');
  }
  
@@ -213,7 +221,7 @@
    // Неподтверждённая цена не с диска - только справка рядом с ценой диска.
    const note = price.unconfirmed === undefined ? '' : ` (${price.unconfirmed})`;
    // Близкий товар по оценке модели подписан так же, как у веба; прочее приблизительное - по словам.
-@@ -131,16 +200,16 @@
+@@ -131,16 +208,16 @@
    const terms = price.note === undefined ? '' : ` (${price.note})`;
    const text = `${value}${dateNotes(price)} (${vatNote(price.vat)})${terms}${note}${rough}`;
    const label = priceLabel(price);
@@ -234,7 +242,7 @@
   * (знак или код в xlsx). Цена на странице по определению из интернета: пометка всегда.
   */
  export function webPriceText(price: MarketPriceSample, currency: string): string {
-@@ -155,92 +224,6 @@
+@@ -155,92 +232,6 @@
    return label === undefined ? text : `${label}: ${text}`;
  }
  
@@ -327,7 +335,7 @@
  /**
   * Строка о числе сравнённых кандидатов; нет данных или счёт совпал - пусто.
   * Сравниваются только кандидаты базы (`shortlist-compare.ts`), а в шорт-лист после сравнения
-@@ -275,24 +258,13 @@
+@@ -275,24 +266,13 @@
  }
  
  /**
@@ -354,7 +362,7 @@
    const compared = comparedLine(
      proposal.compared,
      proposal.entries.length,
-@@ -300,12 +272,7 @@
+@@ -300,12 +280,7 @@
    );
    return [
      ...shortlistTitleLines(label),
@@ -368,7 +376,7 @@
    ];
  }
  
-@@ -345,25 +312,6 @@
+@@ -345,25 +320,6 @@
    return price.fromTelegram === true ? withTelegramNote(text) : text;
  }
  
@@ -394,7 +402,63 @@
  /** Значение с пометкой источника поля: «ИЗ ИНТЕРНЕТА», «из Telegram-канала» либо без пометки. */
  function marked(entry: Entry, field: WebField, text: string): string {
    return noted(originOf(entry, field), text);
-@@ -475,24 +423,119 @@
+@@ -392,8 +348,53 @@
+ }
+ 
+ /** Срок поставки; со страницы сайта - с пометкой «ИЗ ИНТЕРНЕТА», из канала - «из Telegram-канала». */
+-export function leadTimeText(entry: Entry): string {
+-  return entry.leadTime === undefined ? '' : marked(entry, 'leadTime', entry.leadTime);
++export function leadTimeText(entry: Entry, forModel = false): string {
++  if (entry.leadTime !== undefined) return marked(entry, 'leadTime', entry.leadTime);
++  // Своего срока нет: дословная цитата с сайта, с источником и датой просмотра.
++  return webDetailsOfKind(entry.webDetails, 'leadTime')
++    .slice(0, 1)
++    .map((detail) => webDetailText(detail, forModel))
++    .join('');
++}
++
++/** Цитата с сайта: «текст» (ИЗ ИНТЕРНЕТА: сайт, просмотрено дата). */
++function webDetailText(detail: WebDetail, forModel: boolean): string {
++  const host = cutValue(webDetailHost(detail.url), HOST_MAX_CHARS);
++  const source = `${WEB_SOURCE_MARK}: ${host}`;
++  return (
++    `«${foreignText(detail.quote, forModel)}» ` +
++    `(${source}, просмотрено ${checkedDate(detail.checkedAt)})`
++  );
++}
++
++/** Найденное на сайтах, кроме срока (у срока своё поле): по одной цитате. */
++export function foundOnSites(entry: Entry, forModel = false): string[] {
++  return FOUND_LABELS.flatMap(([kind, label]) =>
++    webDetailsOfKind(entry.webDetails, kind).map(
++      (detail) => `${label}: ${webDetailText(detail, forModel)}`,
++    ),
++  );
++}
++
++/** Почему проверка в интернете не закончена. */
++export const UNCHECKED_NOTES: Readonly<Record<UncheckedReason, string>> = {
++  time: 'не хватило времени',
++  limit: 'достигнут лимит запросов',
++};
++
++/**
++ * Одна строка на весь список: какие строки не успели проверить в интернете. Пометок у каждого
++ * поставщика нет (решение владельца 28.10). Пусто - проверено всё.
++ */
++export function uncheckedNotes(entries: readonly Entry[], offset = 0): string[] {
++  return UNCHECKED_REASONS.flatMap((reason) => {
++    const numbers = entries.flatMap((entry, index) =>
++      entry.unchecked === reason ? [`№${offset + index + 1}`] : [],
++    );
++    return numbers.length === 0
++      ? []
++      : [`Не успели проверить в интернете (${UNCHECKED_NOTES[reason]}): ${numbers.join(', ')}.`];
++  });
+ }
+ 
+ /**
+@@ -475,24 +476,119 @@
      : undefined;
  }
  
@@ -523,7 +587,7 @@
    return rest > 0 ? `${shown}; и ещё ${rest}` : shown;
  }
  
-@@ -511,6 +554,13 @@
+@@ -511,6 +607,20 @@
  
  /** Подпись строки-предупреждения в карточке. */
  const ALERT_LABEL = 'Внимание';
@@ -534,10 +598,17 @@
 +  ['contract', 'Контрактная продукция'],
 +  ['branding', 'Нанесение'],
 +] as const;
++/** Подпись поля с найденным на сайтах и подписи его частей. */
++export const FOUND_LABEL = 'Найдено в интернете';
++const FOUND_LABELS = [
++  ['stock', 'готовая продукция'],
++  ['contract', 'контрактная продукция'],
++  ['branding', 'нанесение'],
++] as const;
  /** Подпись ссылки на сайт. */
  const SITE_LABEL = 'Сайт';
  /** Подпись причины выбора поставщика. */
-@@ -583,7 +633,8 @@
+@@ -583,7 +693,8 @@
   * Сайт (если есть) и предупреждение о совпадении. Единый источник для текстового отката
   * и карточек: они не расходятся.
   */
@@ -547,7 +618,7 @@
    const fields: EntryField[] = [];
    const add = (label: string, value: string, extra: Partial<EntryField> = {}): void => {
      const empty = value.trim() === '';
-@@ -596,35 +647,83 @@
+@@ -596,35 +707,90 @@
        ...(empty ? { tone: 'secondary' as const } : {}),
      });
    };
@@ -565,7 +636,7 @@
 +  const secondary = (text: string): string => cutValue(text, view.valueChars);
 +  add('Стоимость', costText(entry, view), { tone: 'primary' });
 +  const required = (text: string): string => cutValue(text, view.requiredChars);
-+  add('Срок', required(leadTimeText(entry)));
++  add('Срок', required(leadTimeText(entry, forModel)));
 +  add(
 +    'Рейтинг',
 +    secondary(entry.rating === null || entry.rating === undefined ? '' : ratingText(entry)),
@@ -589,7 +660,7 @@
 +    });
 +    const rest = articles.length - view.articles;
 +    if (rest > 0) add('Ещё артикулов', `${rest}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}`);
-+  }
+   }
 +  for (const [kind, label] of OFFERING_LABELS) {
 +    if (!kinds.includes(kind)) continue;
 +    const own = (entry.offerings ?? []).filter((offering) => offering.kind === kind);
@@ -607,7 +678,14 @@
 +        ? noOfferingsText(entry, kind)
 +        : `${shown.join(' | ')}${rest > 0 ? `; и ещё ${rest}` : ''}`,
 +    );
-   }
++  }
++  const found = foundOnSites(entry, forModel);
++  if (found.length > 0) {
++    const shown = found.slice(0, view.found);
++    const rest = found.length - shown.length;
++    const more = rest > 0 ? [`ещё ${rest}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}`] : [];
++    add(FOUND_LABEL, [...shown, ...more].join('; '));
++  }
 +  // «Почему в списке» собирает код после обогащения (`reason`, пометки источника - у частей).
 +  // У прежних записей её нет или она сравнивала цену со средней: собирается по данным строки.
 +  // Фраза модели ранжирования не показывается: в ней могла быть и средняя цена, и оценка.
@@ -644,7 +722,7 @@
      field.label === '' ? `   ${field.value}` : `   ${field.label}: ${field.value}`,
    );
    return [header, ...body];
-@@ -640,9 +739,13 @@
+@@ -640,9 +806,13 @@
   * полей (цена - акцентом, предупреждения - красным, сайт - ссылкой). Строит код: контакты в
   * модель не уходят.
   */
@@ -660,7 +738,7 @@
      name: field.cardLabel,
      value: bbSafe(field.value),
      ...(field.tone === undefined ? {} : { tone: field.tone }),
-@@ -659,6 +762,55 @@
+@@ -659,6 +829,55 @@
    ];
  }
  

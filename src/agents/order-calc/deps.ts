@@ -1,3 +1,5 @@
+import type { ShortlistEntry } from '../../kit/domain/shortlist';
+import type { OfferingRequest } from '../../kit/domain/shortlist-profile';
 import type { SupplierCardsDeps } from '../suppliers/deps';
 import type { SupplierMailProposalsDeps } from '../suppliers/mail-proposal-store';
 import type { ShortlistCompareDeps } from './shortlist-compare';
@@ -233,6 +235,11 @@ export interface OrderCalcDeps extends HandoffCapable,
    */
   industrySites?: IndustrySitesSettings | undefined;
   /**
+   * Недостающие сведения показанных поставщиков с их сайтов и отраслевых сайтов
+   * (`SHORTLIST_WEB_DETAILS_ENABLED`, п.9 и п.4). Нет - сайты для этого не читаются.
+   */
+  webDetails?: ShortlistWebDetails | undefined;
+  /**
    * Запись найденных контактов в карточку без ответа сотрудника
    * (`SUPPLIER_CONTACTS_AUTOSAVE_ENABLED`). Нет - люди на страницах реестров не разбираются и
    * в карточку ничего не пишется.
@@ -280,6 +287,27 @@ export interface ContactAutosaveSession {
 export interface ContactAutosave {
   /** `null` - писать нельзя: ход начал не сотрудник, права нет или его не удалось проверить. */
   start(context: ToolContext): Promise<ContactAutosaveSession | null>;
+}
+
+/** Дополнение показанных строк шорт-листа; строки возвращаются в прежнем порядке. */
+export interface ShortlistWebDetails {
+  /** Отраслевые сайты списка: сайтом поставщика и кандидатом они не бывают. */
+  readonly industryDomains: readonly string[];
+  add(
+    context: ToolContext,
+    entries: readonly ShortlistEntry[],
+    wanted: OfferingRequest,
+  ): Promise<ShortlistEntry[]>;
+}
+
+/**
+ * Отраслевые сайты из списка: они служат источником сведений, но сайтом поставщика и
+ * кандидатом быть не могут. Все функции с этим списком выключены - список пуст.
+ */
+export function industryDomainsOf(
+  deps: Pick<OrderCalcDeps, 'industrySites' | 'webDetails'>,
+): readonly string[] {
+  return deps.industrySites?.domains ?? deps.webDetails?.industryDomains ?? [];
 }
 
 /** Отраслевые сайты: список Прагматики и пределы расхода (их соблюдает код). */

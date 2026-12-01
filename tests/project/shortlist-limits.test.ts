@@ -10,6 +10,11 @@ import {
   showSuppliers,
 } from '../../src/agents/order-calc/shortlist-message';
 import type { ShortlistProposal } from '../../src/kit/domain/shortlist';
+import {
+  WEB_DETAILS_PER_KIND,
+  WEB_DETAIL_KINDS,
+  WEB_DETAIL_MAX_CHARS,
+} from '../../src/kit/domain/shortlist-web-details';
 
 /**
  * Пределы Битрикс24 на настоящей нарезке канала (п.9, 01.12.2026): вложение до 40 блоков и
@@ -89,6 +94,20 @@ const proposalOf = (entries: Entry[]): ShortlistProposal => ({
   sources: [],
 });
 
+/** Тот же поставщик, но срока нет, а с сайтов найдено наибольшее число самых длинных цитат. */
+function heaviestFound(n: number): Entry {
+  const { leadTime: _leadTime, ...rest } = heaviest(n);
+  const webDetails = WEB_DETAIL_KINDS.flatMap((kind) =>
+    Array.from({ length: WEB_DETAILS_PER_KIND }, () => ({
+      kind,
+      quote: `СРОК${numberOf(n)}${big(WEB_DETAIL_MAX_CHARS - 6)}`,
+      url: `https://${'a'.repeat(60)}.${'b'.repeat(60)}.example/`,
+      checkedAt: '2026-12-01T09:00:00.000Z',
+    })),
+  );
+  return { ...rest, webDetails, unchecked: 'limit' };
+}
+
 /** Части поставщика, которые не сокращаются никогда. */
 const keptOf = (n: number): string[] =>
   ['Н', 'СРОК', 'КОНТАКТ', 'ПРИЧИНА'].map((mark) => `${mark}${numberOf(n)}`);
@@ -112,16 +131,30 @@ describe('пределы Битрикс24', () => {
     });
   });
 
-  test('текст: не больше десяти кусков, каждый поставщик целиком в одном куске', () => {
-    const { text } = buildChoiceMessage(proposalOf(entries), false, big(200));
-    const cards = text.slice(0, text.lastIndexOf('\n\n'));
-    const chunks = splitText(cards);
+  test('цитаты с сайтов: целиком или никак, у срока видны источник и дата', () => {
+    const { text } = showSuppliers([heaviestFound(1)], 0, true);
+    expect(text.length).toBeLessThanOrEqual(SUPPLIER_TEXT_MAX_CHARS);
+    for (const kept of keptOf(1)) expect(text).toContain(kept);
+    const quote = `«СРОК01${big(WEB_DETAIL_MAX_CHARS - 6)}» (ИЗ ИНТЕРНЕТА: ${'a'.repeat(59)}…`;
+    expect(text).toContain(`Срок: ${quote}, просмотрено 01.12.2026)`);
+    expect(text).toContain('Найдено в интернете: ещё 6 в файле Excel');
+  });
+
+  test.each([
+    ['из карточки', heaviest],
+    ['с сайтов', heaviestFound],
+  ])('текст, сведения %s: до десяти кусков, поставщик целиком в одном', (_name, make) => {
+    const list = Array.from({ length: SUPPLIERS }, (_, n) => make(n + 1));
+    const { text } = buildChoiceMessage(proposalOf(list), false, big(200));
+    const chunks = splitText(text);
     expect(chunks.length).toBeLessThanOrEqual(MAX_CHUNKS);
     expect(chunks.join('')).not.toContain('текст сокращён');
     chunks.forEach((chunk, index) => {
       expect(chunk.length).toBeLessThanOrEqual(MAX_CHUNK_CHARS);
-      // Первый кусок начинается с шапки, остальные - только с начала поставщика.
-      if (index > 0) expect(chunk).toMatch(TEXT_START);
+      // Первый кусок начинается с шапки, остальные - только с начала поставщика (или с
+      // закрывающих строк под списком).
+      const lastLines = index === chunks.length - 1 && !chunk.includes('. Поставщик: ');
+      if (index > 0 && !lastLines) expect(chunk).toMatch(TEXT_START);
     });
     for (let n = 1; n <= SUPPLIERS; n += 1) {
       const own = chunks.filter((chunk) => keptOf(n).every((kept) => chunk.includes(kept)));
@@ -129,8 +162,12 @@ describe('пределы Битрикс24', () => {
     }
   });
 
-  test('вложение: блоки и знаки в пределе, карточка целиком в одной группе', () => {
-    const { blocks } = showSuppliers(entries, 0, true);
+  test.each([
+    ['из карточки', heaviest],
+    ['с сайтов', heaviestFound],
+  ])('вложение, сведения %s: в пределе, карточка целиком в одной группе', (_name, make) => {
+    const list = Array.from({ length: SUPPLIERS }, (_, n) => make(n + 1));
+    const { blocks } = showSuppliers(list, 0, true);
     const groups = buildAttachGroups(blocks);
     for (const { attach } of groups) {
       expect(attach.BLOCKS.length).toBeLessThanOrEqual(MAX_ATTACH_BLOCKS_PER_MESSAGE);

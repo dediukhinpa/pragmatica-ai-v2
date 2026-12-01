@@ -1,6 +1,6 @@
 --- /dev/null
 +++ src/domain/shortlist-profile.ts
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,194 @@
 +import { z } from 'zod';
 +import { productQueryWithoutPackaging, significantProductTokens, wordStartShare } from './product-search';
 +import { OFFERING_KINDS, type OfferingKind, type SupplierOffering } from './supplier-card-extra';
@@ -102,6 +102,31 @@
 +  for (const [, index] of wanted.matchAll(TECHNOLOGY_MARK)) {
 +    const id = TECHNOLOGIES[Number(index)]?.[0];
 +    if (id !== undefined) found.add(id);
++  }
++  return found;
++}
++
++/** Место названия технологии в тексте. */
++export interface TechnologyMention {
++  id: string;
++  start: number;
++  end: number;
++}
++
++/**
++ * Где в тексте названы технологии. Общая технология внутри частной не считается («DTF» в
++ * «УФ DTF»). Исключённые («без вышивки») здесь тоже есть: нужна ли технология, решает
++ * `technologiesOf`.
++ */
++export function technologyMentions(text: string): TechnologyMention[] {
++  const found: TechnologyMention[] = [];
++  for (const [id, names] of TECHNOLOGIES) {
++    for (const match of text.matchAll(names)) {
++      const start = match.index;
++      const end = start + match[0].length;
++      const taken = found.some((other) => start < other.end && end > other.start);
++      if (!taken) found.push({ id, start, end });
++    }
 +  }
 +  return found;
 +}

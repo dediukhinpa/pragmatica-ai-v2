@@ -48,13 +48,9 @@ import {
   type PriceProposal,
 } from '../prices/price-proposals';
 import { rateSupplierCards, type CardRating } from './supplier-rating';
-import {
-  enrichWebCandidates,
-  markWebFields,
-  planWebQueries,
-  webProductName,
-  type WebFound,
-} from './web-enrichment';
+import { markWebFields, planWebQueries, webProductName, type WebFound } from './web-enrichment';
+import { enrichCandidatesWithinReserve } from './web-details';
+import { TIME_RESERVE_REASON } from './turn-reserve';
 import { refineWebHits } from './web-hits';
 import { filterRelevantPrices, type GradedPriceRow } from './price-relevance';
 import { runTelegramSource } from './telegram-source';
@@ -1120,19 +1116,19 @@ export const searchWeb = defineTool<SearchInput, SearchOutput, OrderCalcDeps>({
         const refined = await refineWebHits(deps, context, request, found);
         // Город, контакты, цена и срок со страницы лучших кандидатов (ТЗ, разд. 4); прочие
         // ссылки сайтов добавляются после, чтобы не занимать места обогащения.
-        const candidates = [
-          ...(await enrichWebCandidates(
-            deps,
-            context,
-            refined.primary,
-            request.items.map((item) => item.name),
-            request.items.flatMap((item) => {
-              const requirements = requirementsForModel(item.requirements);
-              return requirements === undefined ? [] : [{ name: item.name, requirements }];
-            }),
-          )),
-          ...refined.extras,
-        ].map(markWebFields);
+        const enriched = await enrichCandidatesWithinReserve(
+          deps,
+          context,
+          refined.primary,
+          request.items.map((item) => item.name),
+          request.items.flatMap((item) => {
+            const requirements = requirementsForModel(item.requirements);
+            return requirements === undefined ? [] : [{ name: item.name, requirements }];
+          }),
+        );
+        const candidates = [...enriched.candidates, ...refined.extras].map(markWebFields);
+        // Время вышло раньше, чем прочитаны все сайты: менеджер увидит это под списком.
+        if (enriched.pending.size > 0) return { candidates, reason: TIME_RESERVE_REASON };
         if (partialReason !== undefined) return { candidates, reason: partialReason };
         return candidates;
       },

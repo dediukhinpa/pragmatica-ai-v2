@@ -445,6 +445,17 @@ describe('обогащение карточек базы: отраслевые �
     expect(found?.city).toBe('Казань');
   });
 
+  test('список дополнения шорт-листа действует так же, когда сводка выключена', async () => {
+    const h = await harness();
+    h.deps.webDetails = {
+      industryDomains: ['luna-pack.example'],
+      add: async (_context, entries) => [...entries],
+    };
+    await build(h);
+    expect((await entryOf(h))?.webEnrichment?.match).toBe('inn');
+    expect((await entryOf(h))?.webEnrichment?.site).toBeUndefined();
+  });
+
   test('сайт из списка не берётся и из выдачи поиска', async () => {
     const h = await harness({
       card: { name: 'Луна-Пак' },

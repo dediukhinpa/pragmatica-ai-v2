@@ -9,7 +9,7 @@
  import type { ChatBlock, ChatMessage } from '@business-ai/core';
  import { defineTool } from '@business-ai/core';
  import { predecessorOf, recordWorkOwner } from '@business-ai/core';
-@@ -9,12 +9,13 @@
+@@ -9,12 +9,14 @@
  import { assertEmployeeChatTurn } from '@business-ai/core';
  import type { OrderCalcDeps } from './deps';
  import { assertOrderOwner } from './order-access';
@@ -20,12 +20,32 @@
  import { requestLabel } from './request-title';
 -import { entryCardBlocks, entryLines, missingReminderLine, shortlistHeaderLines, shortlistTitleLines, sourceLabel } from './shortlist-message';
 -import { sendShortlistXlsx } from './shortlist-xlsx';
-+import { missingReminderLine, shortlistHeaderLines, shortlistTitleLines, showSuppliers, sourceLabel } from './shortlist-message';
++import { missingReminderLine, shortlistHeaderLines, shortlistTitleLines, showSuppliers, sourceLabel, uncheckedNotes } from './shortlist-message';
++import { TIME_RESERVE_REASON } from './turn-reserve';
 +import { XLSX_NOT_SENT_NOTE, isXlsxPlanned, sendShortlistXlsx } from './shortlist-xlsx';
  import { markPhotoHintShown, photoHintLine } from './photo-hint';
  import { loadCompleteness, loadProposal } from './state';
  
-@@ -62,7 +63,7 @@
+@@ -47,6 +49,18 @@
+   return lines.filter((line, index) => lines.indexOf(line) === index);
+ }
+ 
++/** Строка под списком, если сайты части найденных поставщиков не успели прочитать. */
++export const WEB_TIME_RESERVE_NOTE =
++  'Не успели прочитать сайты части поставщиков из интернета: не хватило времени.';
++
++/** Поиск в интернете прошёл, но сайты части кандидатов прочитать не успели. */
++function partialWebNote(sources: readonly SourceStatus[]): string[] {
++  const partial = sources.some(
++    (item) => item.status === 'ok' && item.reason === TIME_RESERVE_REASON,
++  );
++  return partial ? [WEB_TIME_RESERVE_NOTE] : [];
++}
++
+ /** Призыв выбрать поставщиков: один раз внизу и текста, и карточек. */
+ const CHOICE_PROMPT =
+   '[B]Кому готовить запросы?[/B] Можно ответить своими словами, например: ' +
+@@ -62,7 +76,7 @@
  const CARDS_SEPARATOR = '──── карточки поставщиков ────';
  
  /**
@@ -34,7 +54,7 @@
   * сравнено), нумерованный список и один призыв ответить текстом (кнопок нет, решение владельца
   * 26.10.2026) либо вопрос, если выдача пуста. `text` - полный текстовый откат; при `attach`
   * к нему добавлены карточки поставщиков (`blocks`), а шапка идёт обычным текстом над ними
-@@ -79,10 +80,20 @@
+@@ -79,10 +93,20 @@
    return buildChoiceParts(proposal, attach, label, missing, photoHint).full;
  }
  
@@ -57,7 +77,7 @@
    /** Примечания, напоминание и вопрос выбора: отдельное обычное сообщение чата. */
    closing?: string | undefined;
    /** Всё одним текстом. */
-@@ -95,6 +106,7 @@
+@@ -95,6 +119,7 @@
    label: string | undefined,
    missing: readonly { label: string }[],
    photoHint?: string,
@@ -65,7 +85,7 @@
  ): ChoiceParts {
    const notes = unavailableNote(proposal.sources);
    if (proposal.entries.length === 0) {
-@@ -106,10 +118,17 @@
+@@ -106,29 +131,47 @@
          'Уточните запрос (другие названия или артикулы) или пришлите поставщиков для запроса.',
        ].join('\n'),
      };
@@ -85,7 +105,12 @@
    const reminder = missingReminderLine(missing);
    // Напоминание и вопрос - отдельным абзацем чата: внутри вложения портал рисует их как часть
    // таблицы последней карточки, и главный вопрос сотрудника терялся (этап 171).
-@@ -120,15 +139,24 @@
+   // Фраза о непрочитанных фото - отдельной строкой между напоминанием и вопросом (этап 189).
+   const closing = [
+     ...notes,
++    ...partialWebNote(proposal.sources),
++    ...uncheckedNotes(proposal.entries),
+     ...(reminder === undefined ? [] : [reminder]),
      ...(photoHint === undefined ? [] : [photoHint]),
      CHOICE_PROMPT,
    ].join('\n\n');
@@ -119,7 +144,7 @@
  }
  
  /**
-@@ -175,10 +203,16 @@
+@@ -175,10 +218,16 @@
        await requestLabel(deps, input.requestId),
        await missingOfRequest(deps, input.requestId),
        photoHint,
@@ -139,7 +164,7 @@
      // Свой ключ повторной отправки: повтор шага не задваивает вопрос.
      if (parts.closing !== undefined) {
        await deps.chat.reply(context.threadId, { text: parts.closing }, closingKey(input));
-@@ -189,7 +223,18 @@
+@@ -189,7 +238,18 @@
        }
      }
      // Файл Excel - дополнение к шорт-листу: его сбой ход не роняет (ловится и пишется в журнал).

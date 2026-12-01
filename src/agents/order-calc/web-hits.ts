@@ -12,7 +12,7 @@ import { type SupplierCandidate } from '../../kit/domain/shortlist';
 import type { WebHitDigest } from '../../kit/ports/web-candidate-model';
 import type { ToolContext } from '@business-ai/core';
 import { externalQueryProblem, requirementsForModel } from '@business-ai/core';
-import type { OrderCalcDeps } from './deps';
+import { industryDomainsOf, type OrderCalcDeps } from './deps';
 import { loadCompleteness } from './state';
 import { codeOf, withTimeout, type WebFound } from './web-enrichment';
 
@@ -243,7 +243,7 @@ export async function refineWebHits(
   found: readonly WebFound[],
 ): Promise<RefinedWebHits> {
   // Отраслевой сайт из списка - источник сведений о поставщиках, а не поставщик.
-  const industryDomains = deps.industrySites?.domains ?? [];
+  const industryDomains = industryDomainsOf(deps);
   // Зарубежные зоны режем, только если заявка не про импорт: иначе «из Китая» дал бы пустоту.
   const allowForeign = requestMentionsImport(await requestTexts(deps, request));
   const usable = found.filter(({ hit }) => {

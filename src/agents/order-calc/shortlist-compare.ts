@@ -70,6 +70,8 @@ async function compareWithTimeout(
   timeoutMs: number,
   outer: AbortSignal | undefined,
 ): Promise<unknown> {
+  // Событие отмены уже прошло, и слушатель ниже его не увидел бы: платить незачем.
+  outer?.throwIfAborted();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error(TIMEOUT_CODE)), timeoutMs);
   const onOuter = (): void => controller.abort(outer?.reason);

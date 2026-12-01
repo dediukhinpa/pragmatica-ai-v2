@@ -84,6 +84,10 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['WEB_INDUSTRY_SEARCHES_PER_SUPPLIER', 2],
   ['WEB_INDUSTRY_SEARCHES_PER_CALL', 10],
   ['WEB_INDUSTRY_PAGES_PER_SUPPLIER', 2],
+  // П.9 и п.4: читает сайты и может тратить платные поиски, по умолчанию выключено.
+  ['SHORTLIST_WEB_DETAILS_ENABLED', 'false'],
+  ['SHORTLIST_WEB_DETAILS_SUPPLIERS', 5],
+  ['SHORTLIST_WEB_DETAILS_SEARCHES', 5],
   // Этап 9p: включены по умолчанию (false - выключатель).
   ['PRICE_EDIT_FIRST_ENABLED', 'true'],
   ['DOCX_PAGES_ENABLED', 'true'],

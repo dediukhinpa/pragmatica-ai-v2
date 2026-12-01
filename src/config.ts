@@ -39,6 +39,12 @@ import {
   INDUSTRY_SEARCHES_PER_SUPPLIER_LIMIT,
 } from './supplier-industry-sites';
 import {
+  DETAILS_SEARCHES_LIMIT,
+  DETAILS_SEARCHES_PER_LIST,
+  DETAILS_SUPPLIERS_LIMIT,
+  DETAILS_SUPPLIERS_PER_LIST,
+} from './shortlist-web-details';
+import {
   SUPPLIER_MAIL_BACKFILL_WINDOW_DAYS,
   SUPPLIER_MAIL_MAX_CLASSIFY_PER_RUN,
 } from './agents/suppliers/mail-enrich';
@@ -331,8 +337,9 @@ export const pragmatikaConfigSchema = z.object({
    */
   SUPPLIER_DIGEST_ENABLED: emptyAsUnset(flag()),
   /**
-   * Отраслевые сайты как второй источник сводки (п.4): платные поиски по названию поставщика и
-   * по сайтам списка. Работает только вместе со сводкой; выключено - поисков нет.
+   * Отраслевые сайты как второй источник сводки и дополнения шорт-листа (п.4): платные поиски
+   * по названию поставщика и по сайтам списка. Работает только вместе со сводкой или с
+   * `SHORTLIST_WEB_DETAILS_ENABLED`; выключено - поисков нет.
    */
   WEB_INDUSTRY_SITES_ENABLED: emptyAsUnset(flag()),
   /** Сайты списка Прагматики (через запятую). Пусто - только сайты из выдачи. */
@@ -352,6 +359,19 @@ export const pragmatikaConfigSchema = z.object({
     positiveInt(INDUSTRY_PAGES_PER_SUPPLIER).pipe(
       z.number().max(INDUSTRY_PAGES_PER_SUPPLIER_LIMIT),
     ),
+  ),
+  /**
+   * Дополнение шорт-листа с сайтов (п.9 и п.4): чего нет в базе, ищется на сайте
+   * поставщика, а при `WEB_INDUSTRY_SITES_ENABLED` ещё и на других сайтах (платные поиски).
+   * Вызовов модели нет, в карточку ничего не пишется.
+   */
+  SHORTLIST_WEB_DETAILS_ENABLED: emptyAsUnset(flag()),
+  /** Сколько поставщиков проверяется и сколько платных поисков тратится за один показ. */
+  SHORTLIST_WEB_DETAILS_SUPPLIERS: emptyAsUnset(
+    positiveInt(DETAILS_SUPPLIERS_PER_LIST).pipe(z.number().max(DETAILS_SUPPLIERS_LIMIT)),
+  ),
+  SHORTLIST_WEB_DETAILS_SEARCHES: emptyAsUnset(
+    positiveInt(DETAILS_SEARCHES_PER_LIST).pipe(z.number().max(DETAILS_SEARCHES_LIMIT)),
   ),
   /**
    * Правка цены в файле сотрудника сразу, без вопроса о поставщике (этап 9p): файл уходит в тот

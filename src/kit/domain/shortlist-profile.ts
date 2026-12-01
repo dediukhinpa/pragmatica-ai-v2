@@ -107,6 +107,31 @@ export function technologiesOf(text: string): Set<string> {
   return found;
 }
 
+/** Место названия технологии в тексте. */
+export interface TechnologyMention {
+  id: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Где в тексте названы технологии. Общая технология внутри частной не считается («DTF» в
+ * «УФ DTF»). Исключённые («без вышивки») здесь тоже есть: нужна ли технология, решает
+ * `technologiesOf`.
+ */
+export function technologyMentions(text: string): TechnologyMention[] {
+  const found: TechnologyMention[] = [];
+  for (const [id, names] of TECHNOLOGIES) {
+    for (const match of text.matchAll(names)) {
+      const start = match.index;
+      const end = start + match[0].length;
+      const taken = found.some((other) => start < other.end && end > other.start);
+      if (!taken) found.push({ id, start, end });
+    }
+  }
+  return found;
+}
+
 /**
  * Предложение по нужной технологии: в его названии только технологии из заявки. Название с двумя
  * технологиями, из которых нужна одна, не подходит: неизвестно, к какой из них относится прайс.

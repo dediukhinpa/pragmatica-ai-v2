@@ -31,6 +31,13 @@ import { isChannelEntry } from '../../kit/domain/shortlist-compare';
 import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
 import { matchesLocation } from '../../kit/domain/shortlist-location';
 import { SHORTLIST_ARTICLES_IN_CHAT, plainForeignText } from '../../kit/domain/shortlist-articles';
+import {
+  UNCHECKED_REASONS,
+  webDetailHost,
+  webDetailsOfKind,
+  type UncheckedReason,
+  type WebDetail,
+} from '../../kit/domain/shortlist-web-details';
 import type { ShortlistOffering } from '../../kit/domain/shortlist-profile';
 import { SUPPLIER_KIND_LABELS, type SupplierKind } from '../../kit/domain/supplier-card-full';
 import { maskDigitSeries, redactTextRisks } from '@business-ai/core';
@@ -45,6 +52,10 @@ import type { ChatBlock, ChatBlockRow } from '@business-ai/core';
 const PRICES_SHOWN_PER_SUPPLIER = 3;
 /** Сколько предложений одного вида показывается при сокращении. */
 const OFFERINGS_SHORT = 1;
+/** Сколько цитат с сайтов показывается при сокращении. */
+const FOUND_SHORT = 1;
+/** Предел имени сайта у цитаты: обычные имена короче. */
+const HOST_MAX_CHARS = 60;
 
 /**
  * Предел текста одного поставщика. Портал режет текст кусками по 4000 знаков, ищет для разреза
@@ -60,6 +71,8 @@ interface EntryView {
   descriptions: boolean;
   prices: number;
   offerings: number;
+  /** Сколько цитат с сайтов. Цитата показывается целиком: обрезанная потеряла бы источник. */
+  found: number;
   /** Предел второстепенных значений (цены, рейтинг, город, предложения); нет - целиком. */
   valueChars?: number | undefined;
   /** Не показывать условия цены и справку о неподтверждённой цене. */
@@ -77,6 +90,15 @@ const FULL_VIEW: EntryView = {
   descriptions: true,
   prices: PRICES_SHOWN_PER_SUPPLIER,
   offerings: Number.POSITIVE_INFINITY,
+  found: Number.POSITIVE_INFINITY,
+};
+/** Короткий вид: первый артикул, одна цена и одно предложение вида, без описаний. */
+const SHORT_VIEW: EntryView = {
+  articles: 1,
+  descriptions: false,
+  prices: 1,
+  offerings: OFFERINGS_SHORT,
+  found: 0,
 };
 /**
  * Порядок сокращения при нехватке места: артикулы сверх первого, затем описания, затем длинные
@@ -88,17 +110,9 @@ const ENTRY_VIEWS: readonly EntryView[] = [
   { ...FULL_VIEW, articles: 2 },
   { ...FULL_VIEW, articles: 1 },
   { ...FULL_VIEW, articles: 1, descriptions: false },
-  { articles: 1, descriptions: false, prices: 1, offerings: OFFERINGS_SHORT, valueChars: 200 },
-  { articles: 1, descriptions: false, prices: 1, offerings: OFFERINGS_SHORT, valueChars: 60 },
-  {
-    articles: 1,
-    descriptions: false,
-    prices: 1,
-    offerings: OFFERINGS_SHORT,
-    valueChars: 30,
-    barePrices: true,
-    requiredChars: 450,
-  },
+  { ...SHORT_VIEW, found: FOUND_SHORT, valueChars: 200 },
+  { ...SHORT_VIEW, valueChars: 60 },
+  { ...SHORT_VIEW, valueChars: 30, barePrices: true, requiredChars: 450 },
 ];
 
 /** Как показывать строку. */
@@ -361,8 +375,53 @@ export function contactsText(entry: Entry): string {
 }
 
 /** Срок поставки; со страницы сайта - с пометкой «ИЗ ИНТЕРНЕТА», из канала - «из Telegram-канала». */
-export function leadTimeText(entry: Entry): string {
-  return entry.leadTime === undefined ? '' : marked(entry, 'leadTime', entry.leadTime);
+export function leadTimeText(entry: Entry, forModel = false): string {
+  if (entry.leadTime !== undefined) return marked(entry, 'leadTime', entry.leadTime);
+  // Своего срока нет: дословная цитата с сайта, с источником и датой просмотра.
+  return webDetailsOfKind(entry.webDetails, 'leadTime')
+    .slice(0, 1)
+    .map((detail) => webDetailText(detail, forModel))
+    .join('');
+}
+
+/** Цитата с сайта: «текст» (ИЗ ИНТЕРНЕТА: сайт, просмотрено дата). */
+function webDetailText(detail: WebDetail, forModel: boolean): string {
+  const host = cutValue(webDetailHost(detail.url), HOST_MAX_CHARS);
+  const source = `${WEB_SOURCE_MARK}: ${host}`;
+  return (
+    `«${foreignText(detail.quote, forModel)}» ` +
+    `(${source}, просмотрено ${checkedDate(detail.checkedAt)})`
+  );
+}
+
+/** Найденное на сайтах, кроме срока (у срока своё поле): по одной цитате. */
+export function foundOnSites(entry: Entry, forModel = false): string[] {
+  return FOUND_LABELS.flatMap(([kind, label]) =>
+    webDetailsOfKind(entry.webDetails, kind).map(
+      (detail) => `${label}: ${webDetailText(detail, forModel)}`,
+    ),
+  );
+}
+
+/** Почему проверка в интернете не закончена. */
+export const UNCHECKED_NOTES: Readonly<Record<UncheckedReason, string>> = {
+  time: 'не хватило времени',
+  limit: 'достигнут лимит запросов',
+};
+
+/**
+ * Одна строка на весь список: какие строки не успели проверить в интернете. Пометок у каждого
+ * поставщика нет (решение владельца 28.10). Пусто - проверено всё.
+ */
+export function uncheckedNotes(entries: readonly Entry[], offset = 0): string[] {
+  return UNCHECKED_REASONS.flatMap((reason) => {
+    const numbers = entries.flatMap((entry, index) =>
+      entry.unchecked === reason ? [`№${offset + index + 1}`] : [],
+    );
+    return numbers.length === 0
+      ? []
+      : [`Не успели проверить в интернете (${UNCHECKED_NOTES[reason]}): ${numbers.join(', ')}.`];
+  });
 }
 
 /**
@@ -582,6 +641,13 @@ export const OFFERING_LABELS = [
   ['contract', 'Контрактная продукция'],
   ['branding', 'Нанесение'],
 ] as const;
+/** Подпись поля с найденным на сайтах и подписи его частей. */
+export const FOUND_LABEL = 'Найдено в интернете';
+const FOUND_LABELS = [
+  ['stock', 'готовая продукция'],
+  ['contract', 'контрактная продукция'],
+  ['branding', 'нанесение'],
+] as const;
 /** Подпись ссылки на сайт. */
 const SITE_LABEL = 'Сайт';
 /** Подпись причины выбора поставщика. */
@@ -671,7 +737,7 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
   const secondary = (text: string): string => cutValue(text, view.valueChars);
   add('Стоимость', costText(entry, view), { tone: 'primary' });
   const required = (text: string): string => cutValue(text, view.requiredChars);
-  add('Срок', required(leadTimeText(entry)));
+  add('Срок', required(leadTimeText(entry, forModel)));
   add(
     'Рейтинг',
     secondary(entry.rating === null || entry.rating === undefined ? '' : ratingText(entry)),
@@ -713,6 +779,13 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
         ? noOfferingsText(entry, kind)
         : `${shown.join(' | ')}${rest > 0 ? `; и ещё ${rest}` : ''}`,
     );
+  }
+  const found = foundOnSites(entry, forModel);
+  if (found.length > 0) {
+    const shown = found.slice(0, view.found);
+    const rest = found.length - shown.length;
+    const more = rest > 0 ? [`ещё ${rest}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}`] : [];
+    add(FOUND_LABEL, [...shown, ...more].join('; '));
   }
   // «Почему в списке» собирает код после обогащения (`reason`, пометки источника - у частей).
   // У прежних записей её нет или она сравнивала цену со средней: собирается по данным строки.

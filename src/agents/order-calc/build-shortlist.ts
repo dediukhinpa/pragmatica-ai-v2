@@ -33,7 +33,8 @@ import {
 import { assertOrderOwner } from './order-access';
 import { orderShortlistPool, webShownCount } from './shortlist-compare';
 import { loadCompleteness, loadSourceResult, saveProposal } from './state';
-import { enrichShownSuppliers } from './supplier-enrich';
+import { enrichWithinReserve, withWebDetails } from './web-details';
+import { reserveSignal } from './turn-reserve';
 import { checkShownSites } from './site-check';
 import { offeringRequestOf, withSupplierProfiles } from './shortlist-profiles';
 import { withShortlistReasons } from '../../kit/domain/shortlist-reason';
@@ -289,7 +290,8 @@ export const buildShortlist = defineTool<
             deps,
             merged.pool,
             input.limit,
-            context.signal,
+            // Вышло время - порядок даёт правило кода: сборка важнее ответа модели.
+            reserveSignal(deps.clock, context),
             {
               positions: request?.items.map((item) => ({
                 name: item.name,
@@ -330,7 +332,7 @@ export const buildShortlist = defineTool<
     // поэтому группировка по локации повторяется после обогащения, а метка ставится по тем же
     // данным: иначе «Москва (из интернета)» стояла бы ниже поставщика другого города и без метки.
     // Названные сотрудником остаются первыми вне групп.
-    const enriched = await enrichShownSuppliers(deps, context, forShow);
+    const enriched = await enrichWithinReserve(deps, context, forShow);
     const namedCount = named?.entries.length ?? 0;
     const arranged = [
       ...enriched.slice(0, namedCount),
@@ -343,12 +345,11 @@ export const buildShortlist = defineTool<
     // Сайт показывается, только если ссылка открывается; «Почему в списке» считает код по
     // итоговым данным - после поиска, обогащения и проверки сайтов (замечания 26.11.2026).
     const fields = (await loadCompleteness(deps, input.requestId))?.values;
+    const wanted = offeringRequestOf(request, fields);
+    const checked = await checkShownSites(deps, context, located);
+    const profiled = await withSupplierProfiles(deps, checked, wanted);
     const shown = withShortlistReasons(
-      await withSupplierProfiles(
-        deps,
-        await checkShownSites(deps, context, located),
-        offeringRequestOf(request, fields),
-      ),
+      await withWebDetails(deps, context, profiled, wanted),
       request?.items.length,
     );
     // Не показано: всё активное за вычетом показанных (пул сравнения - только его часть).

@@ -4,6 +4,7 @@ import {
   OFFERING_SHOWN_MAX_CHARS,
   matchOfferings,
   technologiesOf,
+  technologyMentions,
 } from '../../../src/kit/domain/shortlist-profile';
 import { plainForeignText } from '../../../src/kit/domain/shortlist-articles';
 import type { SupplierOffering } from '../../../src/kit/domain/supplier-card-extra';
@@ -15,6 +16,26 @@ const branding = (name: string, extra: Partial<SupplierOffering> = {}): Supplier
   name,
   ...extra,
 });
+describe('места технологий в тексте', () => {
+  test('место указывает на само название, одно и то же место дважды не берётся', () => {
+    const text = 'Вышивка на футболках и тампопечать';
+    const found = technologyMentions(text);
+    expect(found.map(({ start, end }) => text.slice(start, end).toLowerCase()).sort()).toEqual(
+      expect.arrayContaining(['вышивка', 'тампопечать']),
+    );
+    expect(new Set(found.map(({ id }) => id))).toEqual(technologiesOf(text));
+    const sorted = [...found].sort((a, b) => a.start - b.start);
+    sorted.slice(1).forEach((next, index) => {
+      expect(next.start).toBeGreaterThanOrEqual(sorted[index]?.end ?? 0);
+    });
+  });
+
+  test('отрицание место не убирает: исключения проверяет тот, кто ищет цитату', () => {
+    expect(technologyMentions('без вышивки').map(({ id }) => id)).toEqual(['embroidery']);
+    expect(technologyMentions('Кружки белые')).toEqual([]);
+  });
+});
+
 const names = (offerings: SupplierOffering[], technology: string, products: string[] = []) =>
   matchOfferings(offerings, { products, technology }).map((offering) => offering.name);
 

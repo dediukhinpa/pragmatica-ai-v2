@@ -47,6 +47,7 @@ import {
   loadPageState,
 } from '../../src/shortlist-paging-state';
 import { sendShortlistCards } from '../../src/agents/order-calc/shortlist-cards-file';
+import { SEARCH_TIME_RESERVE_MS } from '../../src/agents/order-calc/turn-reserve';
 import { XLSX_NOT_SENT_NOTE } from '../../src/agents/order-calc/shortlist-xlsx';
 import {
   MAIL_OWNER,
@@ -406,6 +407,65 @@ describe('showMoreSuppliers: закрытый Telegram-канал (решени�
     const out = await more(deps, 2);
     expect('fromTelegram' in out).toBe(false);
     expect(sentText(deps, sentBefore)).toContain('Из базы знаний: 0, из интернета: 10.');
+  });
+});
+
+describe('showMoreSuppliers: дополнение с сайтов и время хода (01.12.2026, п.9)', () => {
+  test('дополняется только новая страница, непроверенные названы сквозными номерами', async () => {
+    deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    await firstPage(deps);
+    const page1 = await entriesOf(deps);
+    const asked: string[][] = [];
+    deps.webDetails = {
+      industryDomains: [],
+      add: async (_context, entries, wanted) => {
+        asked.push(idsOf(entries));
+        expect(wanted.products).toEqual(['Арматура']);
+        return entries.map((entry, index) =>
+          index === 1 ? { ...entry, unchecked: 'limit' as const } : entry,
+        );
+      },
+    };
+    const sentBefore = deps.chat.outbox.length;
+    await more(deps, 2);
+    const page2 = await newPage(deps, page1.length);
+    expect(asked).toHaveLength(1);
+    expect([...(asked[0] ?? [])].sort()).toEqual([...idsOf(page2)].sort());
+    const number = page1.length + 1 + page2.findIndex((row) => row.unchecked === 'limit');
+    expect(sentText(deps, sentBefore)).toContain(
+      `Не успели проверить в интернете (достигнут лимит запросов): №${number}.`,
+    );
+    expect((await entriesOf(deps)).slice(0, page1.length)).toEqual(page1);
+  });
+
+  test('сбой дополнения страницу не отменяет', async () => {
+    deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    await firstPage(deps);
+    deps.webDetails = {
+      industryDomains: [],
+      add: async () => {
+        throw new Error('сбой');
+      },
+    };
+    expect((await more(deps, 2)).shown).toBe(SHORTLIST_PAGE_SIZE);
+  });
+
+  test('времени мало: новых поисков нет, остаток базы показан, поиск не исчерпан', async () => {
+    deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    await firstPage(deps);
+    const searched = deps.web.searches.length;
+    const leftAt = async (leftMs: number, number: number) => {
+      const deadlineAtMs = deps.clock.now().getTime() + SEARCH_TIME_RESERVE_MS + leftMs;
+      const context = { ...turn(number), deadlineAtMs };
+      return showMoreSuppliers.execute({ requestId: REQUEST_ID, count: 10 }, deps, context);
+    };
+    const out = await leftAt(0, 2);
+    expect(out.fromBase).toBe(BASE_LEFTOVER);
+    expect(deps.web.searches).toHaveLength(searched);
+    expect((await loadPageState(deps.state, REQUEST_ID))?.webExhausted).toBe(false);
+    // Времени снова хватает: следующая страница продолжает поиск.
+    await leftAt(60_000, 3);
+    expect(deps.web.searches.length).toBeGreaterThan(searched);
   });
 });
 

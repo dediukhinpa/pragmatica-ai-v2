@@ -36,7 +36,9 @@ import {
   shortlistTitleLines,
   showSuppliers,
   sourceLabel,
+  uncheckedNotes,
 } from './shortlist-message';
+import { TIME_RESERVE_REASON } from './turn-reserve';
 import { XLSX_NOT_SENT_NOTE, isXlsxPlanned, sendShortlistXlsx } from './shortlist-xlsx';
 import { markPhotoHintShown, photoHintLine } from './photo-hint';
 import { loadCompleteness, loadProposal } from './state';
@@ -68,6 +70,18 @@ function unavailableNote(sources: readonly SourceStatus[]): string[] {
     });
   // Строка про квоту ровно одна на ответ, даже если источников с такой причиной несколько.
   return lines.filter((line, index) => lines.indexOf(line) === index);
+}
+
+/** Строка под списком, если сайты части найденных поставщиков не успели прочитать. */
+export const WEB_TIME_RESERVE_NOTE =
+  'Не успели прочитать сайты части поставщиков из интернета: не хватило времени.';
+
+/** Поиск в интернете прошёл, но сайты части кандидатов прочитать не успели. */
+function partialWebNote(sources: readonly SourceStatus[]): string[] {
+  const partial = sources.some(
+    (item) => item.status === 'ok' && item.reason === TIME_RESERVE_REASON,
+  );
+  return partial ? [WEB_TIME_RESERVE_NOTE] : [];
 }
 
 /** Призыв выбрать поставщиков: один раз внизу и текста, и карточек. */
@@ -157,6 +171,8 @@ function buildChoiceParts(
   // Фраза о непрочитанных фото - отдельной строкой между напоминанием и вопросом (этап 189).
   const closing = [
     ...notes,
+    ...partialWebNote(proposal.sources),
+    ...uncheckedNotes(proposal.entries),
     ...(reminder === undefined ? [] : [reminder]),
     ...(photoHint === undefined ? [] : [photoHint]),
     CHOICE_PROMPT,

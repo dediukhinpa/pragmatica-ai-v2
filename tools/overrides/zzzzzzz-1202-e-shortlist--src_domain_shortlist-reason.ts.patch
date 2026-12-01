@@ -1,6 +1,6 @@
 --- src/domain/shortlist-reason.ts
 +++ src/domain/shortlist-reason.ts
-@@ -1,14 +1,8 @@
+@@ -1,14 +1,9 @@
  import { pluralRu, type PluralForms } from '@business-ai/core';
 -import {
 -  formatPriceAmount,
@@ -10,13 +10,14 @@
 -} from './market-price';
 +import type { MarketPriceSample } from './market-price';
  import { SHORTLIST_CODE_REASON_MAX_CHARS, type ShortlistEntry } from './shortlist';
++import { webDetailsOfKind } from './shortlist-web-details';
  import { withWebNote } from './supplier-enrichment';
  import { withTelegramNote } from './telegram-source';
 -import { unitSuffix } from './units';
  
  /**
   * «Почему в списке» - строка, которую собирает КОД по данным строки шорт-листа после поиска и
-@@ -18,49 +12,23 @@
+@@ -18,49 +13,23 @@
   * контактами из интернета). Про контакты строка не пишет: пометки «нет контактов» в шорт-листе
   * нет по решению владельца 28.10, контакты видны в своём поле.
   *
@@ -71,7 +72,7 @@
  interface PricedSample {
    sample: MarketPriceSample;
    origin: PriceOrigin;
-@@ -72,26 +40,6 @@
+@@ -72,26 +41,6 @@
    origin: PriceOrigin;
  }
  
@@ -98,7 +99,7 @@
  /** Ключ позиции заявки у цены; без позиции все цены - одна позиция. */
  function positionKey(sample: MarketPriceSample): string {
    return sample.item?.trim().toLowerCase() ?? '';
-@@ -131,75 +79,6 @@
+@@ -131,75 +80,6 @@
    return similar.size === 0 ? head : `${head}, похожий${DASH}${by(similar.size)}`;
  }
  
@@ -174,7 +175,7 @@
  /**
   * Строка без цен: где поставщик найден. Совпадение по товару заявки без цены - карточка или
   * прайс базы по названию позиции, страница из поиска в интернете, пост в канале.
-@@ -214,6 +93,72 @@
+@@ -214,6 +94,77 @@
    return { text: 'найден поиском по товару заявки, цен на странице нет', origin: 'web' };
  }
  
@@ -215,6 +216,11 @@
 +  return parts;
 +}
 +
++/** Срок найден на сайте: в показе он стоит цитатой с источником и датой. */
++function foundLeadTime(entry: ShortlistEntry): boolean {
++  return webDetailsOfKind(entry.webDetails, 'leadTime').length > 0;
++}
++
 +/** Есть ли у строки рабочий сайт (не открывшийся при проверке не считается). */
 +function hasSite(entry: ShortlistEntry): boolean {
 +  if (entry.references.some((reference) => /^https?:\/\//u.test(reference))) return true;
@@ -228,7 +234,7 @@
 + */
 +function elementParts(entry: ShortlistEntry): string[] {
 +  const elements: ReadonlyArray<readonly [name: string, present: boolean]> = [
-+    ['срок', entry.leadTime !== undefined],
++    ['срок', entry.leadTime !== undefined || foundLeadTime(entry)],
 +    ['сайт', hasSite(entry)],
 +  ];
 +  const names = (present: boolean): string =>
@@ -247,7 +253,7 @@
  function noted(part: ReasonPart): string {
    if (part.origin === 'web') return withWebNote(part.text);
    return part.origin === 'telegram' ? withTelegramNote(part.text) : part.text;
-@@ -221,30 +166,18 @@
+@@ -221,30 +172,18 @@
  
  /**
   * Строка «Почему в списке» для одной строки шорт-листа. `singlePosition` - в заявке одна
@@ -288,7 +294,7 @@
    return parts.map(noted).join(PART_SEPARATOR).slice(0, SHORTLIST_CODE_REASON_MAX_CHARS);
  }
  
-@@ -264,12 +197,8 @@
+@@ -264,12 +203,8 @@
   */
  export function withShortlistReasons(
    entries: readonly ShortlistEntry[],

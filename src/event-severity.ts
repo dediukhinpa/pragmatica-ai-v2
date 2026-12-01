@@ -251,6 +251,10 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   shortlist_profiles_failed: 'warning',
   shortlist_cards_failed: 'warning',
   shortlist_cards_audit_failed: 'warning',
+  // Дополнение с сайтов и запас времени хода: список уходит и без них, с пометкой.
+  shortlist_web_details: 'info',
+  shortlist_web_details_failed: 'warning',
+  shortlist_time_reserve: 'warning',
   supplier_site_model_failed: 'warning',
   supplier_contacts_search_failed: 'warning',
   site_pages_pick_failed: 'warning',

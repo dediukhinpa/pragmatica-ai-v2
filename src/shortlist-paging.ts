@@ -13,7 +13,6 @@ import {
 } from '@business-ai/core';
 import type { ToolContext, WebSearchHit } from '@business-ai/core';
 import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './agents/order-calc/deps';
-import { enrichShownSuppliers } from './agents/order-calc/supplier-enrich';
 import { checkShownSites } from './agents/order-calc/site-check';
 import { withShortlistReasons } from './kit/domain/shortlist-reason';
 import { knowledgeSearch } from './agents/order-calc/search-sources';
@@ -23,7 +22,11 @@ import { assertOrderOwner } from './agents/order-calc/order-access';
 import { requestLabel } from './agents/order-calc/request-title';
 import { offerShortlistCards } from './agents/order-calc/shortlist-cards-file';
 import { orderShortlistPool } from './agents/order-calc/shortlist-compare';
-import { shortlistTitleLines, showSuppliers } from './agents/order-calc/shortlist-message';
+import {
+  shortlistTitleLines,
+  showSuppliers,
+  uncheckedNotes,
+} from './agents/order-calc/shortlist-message';
 import {
   offeringRequestOf,
   withSupplierProfiles,
@@ -39,9 +42,19 @@ import {
   loadSourceResult,
   saveProposal,
 } from './agents/order-calc/state';
+import {
+  SEARCH_TIME_RESERVE_MS,
+  SHORTLIST_TIME_RESERVE_MS,
+  reserveLeftMs,
+  reserveSignal,
+} from './agents/order-calc/turn-reserve';
+import {
+  enrichCandidatesWithinReserve,
+  enrichWithinReserve,
+  withWebDetails,
+} from './agents/order-calc/web-details';
 import { refineWebHits } from './agents/order-calc/web-hits';
 import {
-  enrichWebCandidates,
   markWebFields,
   planWebQueries,
   type WebFound,
@@ -585,7 +598,8 @@ function siteOfEntry(entry: ShortlistEntry): string | undefined {
 /**
  * Обогащение показанных веб-кандидатов (город, контакты, цена, срок со страницы сайта): только
  * тем, кто вошёл в страницу, - чтение страниц и модель платные. Строка пересобирается тем же
- * слиянием, что у первой выдачи; порядок, причина выбора и группа локации сохраняются.
+ * слиянием, что у первой выдачи; порядок, причина выбора и группа локации сохраняются. Чей
+ * сайт не успели прочитать до запаса времени, та строка помечена.
  */
 async function enrichWebEntries(
   work: Work,
@@ -602,7 +616,7 @@ async function enrichWebEntries(
     return [{ candidate, hit: { title: entry.name, url, snippet: '' } }];
   });
   const items = work.request.items;
-  const enriched = await enrichWebCandidates(
+  const { candidates, pending } = await enrichCandidatesWithinReserve(
     work.deps,
     work.context,
     found,
@@ -611,10 +625,11 @@ async function enrichWebEntries(
       const requirements = requirementsForModel(item.requirements);
       return requirements === undefined ? [] : [{ name: item.name, requirements }];
     }),
+    SHORTLIST_TIME_RESERVE_MS,
   );
   const rebuilt = new Map<string, ShortlistEntry>();
   targets.forEach((entry, index) => {
-    const main = enriched[index];
+    const main = candidates[index];
     if (main === undefined) return;
     const others = entry.references
       .filter((reference) => reference !== main.reference)
@@ -632,6 +647,7 @@ async function enrichWebEntries(
       ...entryRebuilt,
       supplierId: entry.supplierId,
       ...(entry.rankReason === undefined ? {} : { rankReason: entry.rankReason }),
+      ...(pending.has(siteOfEntry(entry) ?? '') ? { unchecked: 'time' as const } : {}),
     });
   });
   return entries.map((entry) => rebuilt.get(entry.supplierId) ?? entry);
@@ -667,7 +683,9 @@ async function buildPage(work: Work): Promise<PageBuild> {
     merged.entries.length < count &&
     canSearchWeb(state) &&
     steps < SHORTLIST_WEB_STEPS_PER_CALL &&
-    limited === undefined
+    limited === undefined &&
+    // Времени мало: найденное показывается сейчас, а поиск продолжит следующее «ещё».
+    reserveLeftMs(work.deps.clock, work.context, SEARCH_TIME_RESERVE_MS) > 0
   ) {
     steps += 1;
     limited = (await freshWebStep(work)).limited;
@@ -677,11 +695,12 @@ async function buildPage(work: Work): Promise<PageBuild> {
     state.webExhausted = true;
   }
   const request = work.request;
+  const signal = reserveSignal(work.deps.clock, work.context);
   const ordered =
     merged.pool === undefined
       ? []
       : (
-          await orderShortlistPool(work.deps, merged.pool, count, work.context.signal, {
+          await orderShortlistPool(work.deps, merged.pool, count, signal, {
             positions: request.items.map((item) => ({
               name: item.name,
               quantity: item.quantity,
@@ -697,15 +716,14 @@ async function buildPage(work: Work): Promise<PageBuild> {
     state.baseExhausted = true;
   }
   const withWeb = await enrichWebEntries(work, ordered);
-  const enriched = await withSupplierProfiles(
+  const wanted = offeringRequestOf(request, work.fields);
+  const checked = await checkShownSites(
     work.deps,
-    await checkShownSites(
-      work.deps,
-      work.context,
-      await enrichShownSuppliers(work.deps, work.context, withWeb),
-    ),
-    offeringRequestOf(request, work.fields),
+    work.context,
+    await enrichWithinReserve(work.deps, work.context, withWeb),
   );
+  const profiled = await withSupplierProfiles(work.deps, checked, wanted);
+  const enriched = await withWebDetails(work.deps, work.context, profiled, wanted);
   const arranged = regroupByLocation(enriched, work.locations).map((entry) => {
     const group = work.locations.length === 0 ? undefined : assignedLocation(entry, work.locations);
     return group === undefined ? entry : { ...entry, locationGroup: group };
@@ -774,6 +792,7 @@ async function pageMessage(
   const text = `${lead}\n\n${shown.text}`;
   const modelText = `${lead}\n\n${shown.modelText}`;
   const closingLines = [
+    ...uncheckedNotes(page, offset),
     ...(notes.webLimited ? [WEB_LIMITED_MESSAGE] : []),
     ...(notes.pagesLimit ? [NOTE_PAGES_LIMIT] : []),
     ...(notes.exhausted && !notes.pagesLimit ? [NOTE_EXHAUSTED] : []),

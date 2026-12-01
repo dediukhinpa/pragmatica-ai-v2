@@ -1,0 +1,20 @@
+--- src/application/agents/order-calc/web-hits.ts
++++ src/application/agents/order-calc/web-hits.ts
+@@ -5,7 +5,7 @@
+ import type { WebHitDigest } from '../../../ports/web-candidate-model';
+ import type { ToolContext } from '@business-ai/core';
+ import { externalQueryProblem, requirementsForModel } from '@business-ai/core';
+-import type { OrderCalcDeps } from './deps';
++import { industryDomainsOf, type OrderCalcDeps } from './deps';
+ import { loadCompleteness } from './state';
+ import { codeOf, withTimeout, type WebFound } from './web-enrichment';
+ 
+@@ -236,7 +236,7 @@
+   found: readonly WebFound[],
+ ): Promise<RefinedWebHits> {
+   // Отраслевой сайт из списка - источник сведений о поставщиках, а не поставщик.
+-  const industryDomains = deps.industrySites?.domains ?? [];
++  const industryDomains = industryDomainsOf(deps);
+   // Зарубежные зоны режем, только если заявка не про импорт: иначе «из Китая» дал бы пустоту.
+   const allowForeign = requestMentionsImport(await requestTexts(deps, request));
+   const usable = found.filter(({ hit }) => {

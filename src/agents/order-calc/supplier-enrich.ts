@@ -37,6 +37,7 @@ import {
 } from '@business-ai/core';
 import {
   EXTERNAL_SUPPLIER_PREFIX,
+  industryDomainsOf,
   type ContactAutosaveEvidence,
   type ContactAutosaveSession,
   type OrderCalcDeps,
@@ -166,11 +167,6 @@ function onlyMissing(found: SupplierEnrichment, card: SupplierCard): SupplierEnr
  * нет телефона и почты, и страницы по выбору модели из ссылок главной, 29.10).
  */
 const ENRICH_RULES_VERSION = 9;
-
-/** Отраслевые сайты из списка: сайтом поставщика быть не могут. Выключены - список пуст. */
-function industryDomainsOf(deps: OrderCalcDeps): readonly string[] {
-  return deps.industrySites?.domains ?? [];
-}
 
 /**
  * Ключ кэша зависит от того, что искали: правка названия или ИНН в карточке сбрасывает кэш.
@@ -633,6 +629,26 @@ async function autosaveContacts(
 }
 
 /**
+ * Ход обогащения: вызывающий код видит найденное, даже если не дождался конца (вышло время
+ * хода). `pending` - карточки, которые ещё не проверены; нет - до чтения карточек не дошли.
+ */
+export interface EnrichProgress {
+  found: Map<string, SupplierEnrichment>;
+  pending?: Set<string> | undefined;
+}
+
+/** Строки с найденным, в прежнем порядке. */
+export function applyEnrichments(
+  entries: readonly ShortlistEntry[],
+  found: ReadonlyMap<string, SupplierEnrichment>,
+): ShortlistEntry[] {
+  return entries.map((entry) => {
+    const enrichment = found.get(entry.supplierId);
+    return enrichment === undefined ? entry : { ...entry, webEnrichment: enrichment };
+  });
+}
+
+/**
  * Обогатить показанных поставщиков базы. Возвращает строки в прежнем порядке; сбой любого шага
  * строку не убирает. Найденное берётся из кэша на 30 дней, «не нашли» не кэшируется.
  */
@@ -640,6 +656,7 @@ export async function enrichShownSuppliers(
   deps: OrderCalcDeps,
   context: ToolContext,
   entries: readonly ShortlistEntry[],
+  progress: EnrichProgress = { found: new Map() },
 ): Promise<ShortlistEntry[]> {
   const settings = deps.supplierEnrich;
   // Без чтения страницы по адресу реестры не прочитать: обогащение выключено целиком.
@@ -670,15 +687,17 @@ export async function enrichShownSuppliers(
     contactsSearch: 0,
     contactsFound: 0,
   };
-  const found = new Map<string, SupplierEnrichment>();
+  const { found } = progress;
   const targets = baseIds
     .map((id) => cards.get(id))
     .filter((card): card is SupplierCard => card !== undefined && anyMissing(missingOf(card)));
   stats.candidates = targets.length;
+  const pending = new Set(targets.map((card) => card.id));
+  progress.pending = pending;
   const autosave = targets.length === 0 ? null : await startAutosave(deps, context);
   let stopped = false;
 
-  await mapPool(targets, settings.concurrency, async (card) => {
+  const checkCard = async (card: SupplierCard): Promise<void> => {
     const cached = await loadCached(deps, card);
     if (cached !== null) {
       stats.cached += 1;
@@ -718,14 +737,16 @@ export async function enrichShownSuppliers(
       }
       deps.log?.('supplier_enrich_failed', { code: codeOf(error) });
     }
+  };
+  await mapPool(targets, settings.concurrency, async (card) => {
+    await checkCard(card);
+    // Прерванная по времени карточка остаётся непроверенной: это не «ничего не нашли».
+    if (context.signal?.aborted !== true) pending.delete(card.id);
   });
 
   if (stats.tried > 0 || stats.cached > 0) {
     // Только числа: без названий поставщиков, адресов и найденных контактов.
     deps.log?.('supplier_enrich', { ...stats });
   }
-  return entries.map((entry) => {
-    const enrichment = found.get(entry.supplierId);
-    return enrichment === undefined ? entry : { ...entry, webEnrichment: enrichment };
-  });
+  return applyEnrichments(entries, found);
 }

@@ -9,7 +9,18 @@
  import type { KnowledgeScope } from '../../../ports/knowledge-search.owned';
  import { defineTool } from '@business-ai/core';
  import type { ToolContext } from '@business-ai/core';
-@@ -246,6 +248,55 @@
+@@ -16,7 +18,9 @@
+ import { saveSourceResult } from './state';
+ import { findUnconfirmedPrice, formatUnconfirmedPrice, listProposals, type PriceProposal } from '../prices/price-proposals';
+ import { rateSupplierCards, type CardRating } from './supplier-rating';
+-import { enrichWebCandidates, markWebFields, planWebQueries, webProductName, type WebFound } from './web-enrichment';
++import { markWebFields, planWebQueries, webProductName, type WebFound } from './web-enrichment';
++import { enrichCandidatesWithinReserve } from './web-details';
++import { TIME_RESERVE_REASON } from './turn-reserve';
+ import { refineWebHits } from './web-hits';
+ import { filterRelevantPrices, type GradedPriceRow } from './price-relevance';
+ import { runTelegramSource } from './telegram-source';
+@@ -246,6 +250,55 @@
    return parts.length === 0 ? undefined : parts.join(', ');
  }
  
@@ -65,7 +76,7 @@
  /**
   * Кандидат из карточки: адрес основного контакта (иначе первого с адресом), статус, а также
   * сведения для строки шорт-листа: место, контакты, срок, рейтинг (оценка модели по фактам
-@@ -258,7 +309,9 @@
+@@ -258,7 +311,9 @@
    prices: readonly MarketPriceSample[] = [],
    reference: string | undefined,
    now: Date,
@@ -75,7 +86,7 @@
    const email = supplierFromCard(card).email;
    const contacts = contactsLine(card);
    const specialization = specializationOf(card);
-@@ -278,6 +331,7 @@
+@@ -278,6 +333,7 @@
      ...(card.website === undefined ? {} : { website: card.website }),
      ...(specialization === undefined ? {} : { specialization }),
      ...(prices.length === 0 ? {} : { prices: [...prices] }),
@@ -83,7 +94,7 @@
      rating: rating.value,
      // Пометка нужна только оценке модели; по правилу её нет (так считались и прежние записи).
      ...(rating.source === 'model' ? { ratingSource: rating.source } : {}),
-@@ -427,7 +481,7 @@
+@@ -427,7 +483,7 @@
    return {
      items,
      share: new Map(items.map((item) => [item.supplierId, 1])),
@@ -92,7 +103,7 @@
      approximate: new Set(analogs.keys()),
      analogs,
      reasons,
-@@ -435,6 +489,33 @@
+@@ -435,6 +491,33 @@
  }
  
  /**
@@ -126,7 +137,7 @@
   * Запасной ослабленный поиск: значимые слова-товар без предлогов и упаковки, каждое по началу
   * слова, поставщик ранжируется по доле совпавших слов. Нет ни одного значимого слова - пусто
   * (не «всё подряд»).
-@@ -481,7 +562,7 @@
+@@ -481,7 +564,7 @@
    return {
      items: kept.map((entry) => entry.item),
      share: new Map([...share].filter(([id]) => suppliers.has(id))),
@@ -135,7 +146,7 @@
      approximate: new Set(kept.filter((entry) => entry.share < 1).map((entry) => entry.item)),
      analogs: new Map(),
      reasons: new Map(),
-@@ -506,6 +587,7 @@
+@@ -506,6 +589,7 @@
    card: SupplierCard;
    score: number;
    prices?: MarketPriceSample[] | undefined;
@@ -143,7 +154,7 @@
    reference?: string | undefined;
  }
  
-@@ -542,6 +624,7 @@
+@@ -542,6 +626,7 @@
        if (!prices.has(samplePriceKey(price))) prices.set(samplePriceKey(price), price);
      }
      winner.prices = prices.size === 0 ? undefined : [...prices.values()];
@@ -151,7 +162,7 @@
      winner.score = Math.max(winner.score, other.score);
      winner.reference ??= other.reference;
      if (other.card.status === 'inactive' && winner.card.status !== 'inactive') {
-@@ -704,8 +787,10 @@
+@@ -704,8 +789,10 @@
            shortQueriesForItem(request, query);
          // Поставщик -> позиция заявки -> доля совпавших слов (1 у строгого совпадения).
          const covered = new Map<string, Map<string, number>>();
@@ -163,7 +174,7 @@
          const cardsMatched = new Map<string, { card: SupplierCard; queries: Set<string> }>();
          const scope = knowledgeScopeOf(input);
          // Подсказок в выдаче максимум KNOWLEDGE_REFERENCE_LIMIT, поэтому гибридный поиск по
-@@ -772,6 +857,7 @@
+@@ -772,6 +859,7 @@
          const settled = perQuery.map((found, index) => ({
            ...found,
            ...settlePrices(found.priceSearch, relevant[index] ?? [], resultLimit),
@@ -171,7 +182,7 @@
          }));
          // Неподтверждённые предложения цен (не с диска) по поставщику: только справка.
          const proposalsOf = new Map<string, PriceProposal[]>();
-@@ -794,7 +880,13 @@
+@@ -794,7 +882,13 @@
              reasons,
              cards,
              documents,
@@ -185,7 +196,7 @@
            for (const [documentId, supplierId] of documents) {
              const entry = documentsOf.get(supplierId) ?? { queries: new Set(), documentId };
              entry.queries.add(query);
-@@ -807,21 +899,7 @@
+@@ -807,21 +901,7 @@
              const own = pricesOf.get(price.supplierId) ?? [];
              const ref = findUnconfirmedPrice(proposalsOf.get(price.supplierId) ?? [], price);
              own.push({
@@ -208,7 +219,7 @@
                ...(approximate.has(price) ? { approximate: true as const } : {}),
                // Пометка «похожий товар» - только у оценки модели `analog`, не у запасного поиска.
                ...(analogs.has(price) ? { similar: true as const } : {}),
-@@ -864,6 +942,7 @@
+@@ -864,6 +944,7 @@
              card,
              score: Math.max(priceScore, cardScore * CARD_MATCH_WEIGHT),
              prices: pricesOf.get(supplierId),
@@ -216,7 +227,7 @@
              reference: documentsOf.get(supplierId)?.documentId,
            });
            added.add(supplierId);
-@@ -910,6 +989,7 @@
+@@ -910,6 +991,7 @@
              draft.prices,
              draft.reference,
              deps.clock.now(),
@@ -224,3 +235,36 @@
            ),
          );
          return candidates;
+@@ -1004,19 +1086,19 @@
+         const refined = await refineWebHits(deps, context, request, found);
+         // Город, контакты, цена и срок со страницы лучших кандидатов (ТЗ, разд. 4); прочие
+         // ссылки сайтов добавляются после, чтобы не занимать места обогащения.
+-        const candidates = [
+-          ...(await enrichWebCandidates(
+-            deps,
+-            context,
+-            refined.primary,
+-            request.items.map((item) => item.name),
+-            request.items.flatMap((item) => {
+-              const requirements = requirementsForModel(item.requirements);
+-              return requirements === undefined ? [] : [{ name: item.name, requirements }];
+-            }),
+-          )),
+-          ...refined.extras,
+-        ].map(markWebFields);
++        const enriched = await enrichCandidatesWithinReserve(
++          deps,
++          context,
++          refined.primary,
++          request.items.map((item) => item.name),
++          request.items.flatMap((item) => {
++            const requirements = requirementsForModel(item.requirements);
++            return requirements === undefined ? [] : [{ name: item.name, requirements }];
++          }),
++        );
++        const candidates = [...enriched.candidates, ...refined.extras].map(markWebFields);
++        // Время вышло раньше, чем прочитаны все сайты: менеджер увидит это под списком.
++        if (enriched.pending.size > 0) return { candidates, reason: TIME_RESERVE_REASON };
+         if (partialReason !== undefined) return { candidates, reason: partialReason };
+         return candidates;
+       },

@@ -5,6 +5,7 @@ import type { WebPage, WebSearchHit } from '@business-ai/core';
 import type { IndustrySitesSettings } from '../../src/agents/order-calc/deps';
 import {
   fragmentsAbout,
+  mentionsCompany,
   parseIndustryDomains,
   readIndustryPages,
   type IndustryTarget,
@@ -125,6 +126,23 @@ describe('привязка текста к поставщику', () => {
   });
 });
 
+describe('название на странице и пустой домен', () => {
+  test('пустой домен привязкой не служит', () => {
+    const noKeys = { ...TARGET, inn: undefined, domain: '' };
+    expect(fragmentsAbout(ABOUT, noKeys)).toBe('');
+    expect(fragmentsAbout(`${ABOUT} Сайт: ${ELKA}`, noKeys)).toBe('');
+  });
+
+  test('название на сайте ищется целиком, похожие компании не подходят', () => {
+    expect(mentionsCompany('О нас: ООО «Ёлка-Опт», игрушки', TARGET.name)).toBe(true);
+    for (const text of ['Ёлка, игрушки', 'Ёлка-Опт Плюс', 'Мега-Ёлка-Опт', '']) {
+      expect([text, mentionsCompany(text, TARGET.name)]).toEqual([text, false]);
+    }
+    // Короткое название встречается в любом тексте.
+    expect(mentionsCompany('Бор производит доски', 'Бор')).toBe(false);
+  });
+});
+
 describe('поиск и чтение отраслевых сайтов', () => {
   const url = `https://${PORTAL}/elka`;
 
@@ -219,6 +237,35 @@ describe('поиск и чтение отраслевых сайтов', () => {
     expect(pages).toEqual([]);
     expect(world.searches).toHaveLength(1);
     expect(budget.searchesLeft).toBe(0);
+  });
+
+  test('свои настройки вызова работают и без настроек сводки', async () => {
+    const world = await worldWith([[hit(PORTAL, 'Обзор', '', '/elka')]], { [url]: ABOUT });
+    delete world.deps.industrySites;
+    const budget = { searchesLeft: 1 };
+    const options = { settings: settings() };
+    const pages = await readIndustryPages(
+      world.deps, employeeContext(), TARGET, budget, options,
+    );
+    expect(pages).toHaveLength(1);
+  });
+
+  test('о лимите поисков и чтений вызывающий узнаёт, остальное не запрашивается', async () => {
+    const hits = [hit(PORTAL, 'Обзор', '', '/elka'), hit(NEWS, 'Обзор')];
+    const run = async (limiter: 'webSearchLimiter' | 'webUrlReadLimiter') => {
+      const world = await worldWith([hits, hits], {}, { domains: [PORTAL, NEWS] });
+      const { clock } = world.deps;
+      world.deps[limiter] = new WebSearchLimiter({ clock, maxPerTurn: 1 });
+      let limited = 0;
+      const onLimited = (): void => {
+        limited += 1;
+      };
+      const budget = { searchesLeft: 5 };
+      await readIndustryPages(world.deps, employeeContext(), TARGET, budget, { onLimited });
+      return { limited, reads: world.reader.urlCalls.length };
+    };
+    expect((await run('webSearchLimiter')).limited).toBe(1);
+    expect(await run('webUrlReadLimiter')).toEqual({ limited: 1, reads: 1 });
   });
 
   test('страница, открывшаяся на другом сайте, не используется', async () => {

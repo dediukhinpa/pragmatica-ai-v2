@@ -1,4 +1,5 @@
 import {
+  WEB_FETCH_RATE_LIMITED,
   externalQueryProblem,
   hostOfUrl,
   isForeignHost,
@@ -63,7 +64,7 @@ export interface IndustryTarget {
   /** Название подтверждено страницей; по названию из домена отраслевые сайты не ищутся. */
   nameConfirmed: boolean;
   inn?: string | undefined;
-  /** Регистрируемый домен сайта поставщика. */
+  /** Регистрируемый домен сайта поставщика; пусто - сайта нет, привязка только по ИНН. */
   domain: string;
   /** Запрос сотрудника: уточняет выдачу. */
   query: string;
@@ -118,7 +119,7 @@ function coreName(name: string): string {
 }
 
 /** Название поставщика для сравнения: слова подряд через любой короткий разделитель. */
-function namePattern(name: string): RegExp | null {
+export function namePattern(name: string): RegExp | null {
   const words = coreName(name).match(/[\p{L}\p{N}]+/gu);
   if (words === null || words.join('').length < NAME_MIN_LETTERS) return null;
   const body = words.map(wordPattern).join('[^\\p{L}\\p{N}]{1,3}');
@@ -142,16 +143,29 @@ function namesSupplier(sentence: string, pattern: RegExp): boolean {
   return false;
 }
 
+/** На странице названа именно эта компания: так подтверждается название кандидата. */
+export function mentionsCompany(text: string, name: string): boolean {
+  const pattern = namePattern(name);
+  if (pattern === null) return false;
+  return text.split(SENTENCE_BREAK).some((sentence) => namesSupplier(sentence, pattern));
+}
+
 /** Места текста, где назван ИНН или домен сайта поставщика. */
 function anchorPositions(text: string, target: IndustryTarget): number[] {
   // В домене из `registrableDomain` только буквы, цифры, точки и дефисы.
   const domain = target.domain.replaceAll('.', '\\.');
   const patterns = [
     // Домен целиком: `my-elka.test` и `elka.test.example` доменом `elka.test` не считаются.
-    new RegExp(
-      `(?<![\\p{L}\\p{N}.-])(?:www\\.)?${domain}(?![\\p{L}\\p{N}-]|\\.[\\p{L}\\p{N}])`,
-      'giu',
-    ),
+    // Пустой домен совпал бы с любым местом страницы, поэтому он привязкой не служит.
+    ...(domain === ''
+      ? []
+      : [
+          new RegExp(
+            `(?<![\\p{L}\\p{N}.-])(?:www\\.)?${domain}` +
+              '(?![\\p{L}\\p{N}-]|\\.[\\p{L}\\p{N}])',
+            'giu',
+          ),
+        ]),
     ...(target.inn === undefined ? [] : [new RegExp(`(?<!\\d)${target.inn}(?!\\d)`, 'gu')]),
   ];
   return patterns.flatMap((pattern) => [...text.matchAll(pattern)].map((match) => match.index));
@@ -237,6 +251,14 @@ function urlsToRead(hits: readonly WebSearchHit[], settings: IndustrySitesSettin
   return [...byDomain.values()].slice(0, settings.pagesPerSupplier);
 }
 
+/** Чем настроены поиски и кому сообщить, что часть из них не состоялась. */
+export interface IndustryReadOptions {
+  /** Пределы и список сайтов; по умолчанию - настройки сводки (`deps.industrySites`). */
+  settings?: IndustrySitesSettings | undefined;
+  /** Поиск или чтение не состоялись из-за лимита: сведения проверены не до конца. */
+  onLimited?: (() => void) | undefined;
+}
+
 /** Платные поиски по поставщику в пределах остатка вызова. */
 async function searchHits(
   deps: OrderCalcDeps,
@@ -244,10 +266,14 @@ async function searchHits(
   target: IndustryTarget,
   queries: readonly IndustryQuery[],
   budget: IndustryBudget,
+  onLimited: () => void,
 ): Promise<WebSearchHit[]> {
   const found: WebSearchHit[] = [];
   for (const query of queries) {
-    if (budget.searchesLeft <= 0) break;
+    if (budget.searchesLeft <= 0) {
+      onLimited();
+      break;
+    }
     // Списывается до await: параллельные поставщики не превысят предел вызова.
     budget.searchesLeft -= 1;
     try {
@@ -259,7 +285,10 @@ async function searchHits(
     } catch (error) {
       if (context.signal?.aborted === true) throw error;
       // Лимит сотрудника исчерпан: остальным поставщикам вызова поиски тоже не достанутся.
-      if (isWebSearchLimited(error)) budget.searchesLeft = 0;
+      if (isWebSearchLimited(error)) {
+        budget.searchesLeft = 0;
+        onLimited();
+      }
       deps.log?.('industry_sites_search_failed', { code: codeOf(error) });
     }
   }
@@ -276,16 +305,22 @@ export async function readIndustryPages(
   context: ToolContext,
   target: IndustryTarget,
   budget: IndustryBudget,
+  options: IndustryReadOptions = {},
 ): Promise<Array<Pick<WebPage, 'url' | 'text'>>> {
-  const settings = deps.industrySites;
+  const settings = options.settings ?? deps.industrySites;
+  const onLimited = options.onLimited ?? (() => undefined);
   if (settings === undefined || deps.webPageReader?.readUrl === undefined) return [];
   const queries = queriesFor(target, settings);
-  const hits = await searchHits(deps, context, target, queries, budget);
+  const hits = await searchHits(deps, context, target, queries, budget, onLimited);
   const urls = urlsToRead(hits, settings);
   const result: Array<Pick<WebPage, 'url' | 'text'>> = [];
   for (const url of urls) {
     try {
       const outcome = await runAuditedWebUrlRead(deps, context, url);
+      if (outcome.failureCode === WEB_FETCH_RATE_LIMITED) {
+        onLimited();
+        break;
+      }
       const page = outcome.status === 'ok' ? outcome.pages[0] : undefined;
       // Переадресация на другой сайт: выбирали не его, текст не берём.
       if (page === undefined || registrableDomain(page.url) !== registrableDomain(url)) continue;

@@ -98,6 +98,9 @@ const OWNED_ROOT_FILES = [
   // Доработки 01.12.2026, этап «Поиск»: адреса с сайта, сводка, отраслевые сайты и запись
   // контактов без ответа сотрудника (по умолчанию выключена).
   'page-sentences.ts',
+  // П.9 и п.4 от 01.12: недостающие сведения шорт-листа с сайтов.
+  'page-quotes.ts',
+  'shortlist-web-details.ts',
   'registry-people.ts',
   'supplier-contact-autosave.ts',
   'supplier-digest.ts',

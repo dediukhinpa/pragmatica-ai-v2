@@ -73,6 +73,16 @@ describe('searchWeb: отраслевые сайты из списка', () => {
     expect(domains).not.toContain('bashkirpaseki.ru');
   });
 
+  test('список дополнения шорт-листа действует так же, когда сводка выключена', async () => {
+    deps.webDetails = {
+      industryDomains: [new URL(HITS[0]?.url ?? '').hostname],
+      add: async (_context, entries) => [...entries],
+    };
+    const names = (await webEntries()).map((entry) => entry.name);
+    expect(names).not.toContain('Башкирские пасеки');
+    expect(names).toContain('МедРоссии');
+  });
+
   test('пустой список ничего не меняет', async () => {
     deps.industrySites = { domains: [], ...LISTED };
     expect((await webEntries()).map((entry) => entry.name)).toContain('Башкирские пасеки');
