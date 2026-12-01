@@ -424,6 +424,21 @@ async function loadRead(
   return task;
 }
 
+/**
+ * Полный текст каждого файла чата отдельно: с ним код сверяет значения документа (п.11). Запись
+ * прочитанного (`document-source-text`) для этого не годится: там тексты всех файлов вместе.
+ */
+export async function chatFileTexts(
+  deps: PagedReaderHost,
+  threadId: string,
+  signal: AbortSignal | undefined,
+): Promise<{ name: string; text: string }[]> {
+  const refs = deps.botFiles?.recent(threadId) ?? [];
+  if (refs.length === 0 || deps.attachments === undefined) return [];
+  const read = await loadRead(deps, threadId, refs, signal);
+  return read.files.map(({ name, text }) => ({ name, text }));
+}
+
 /** Конец части: не дальше `limit` знаков, по возможности после перевода строки. */
 function partEnd(text: string, offset: number, limit: number): number {
   const hardEnd = Math.min(offset + limit, text.length);

@@ -24,6 +24,11 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Этап 9t: ход сотрудника закончился без текста даже после автоповтора платформы, вместо
   // пустого сообщения сотруднику ушло сообщение об ошибке. Ответа сотрудник не получил - serious.
   empty_reply_guarded: 'serious',
+  // П.11: файл или список «заполнено / осталось» не дошёл до сотрудника. Список потом
+  // дописывается к ответу (`fill_report_appended`), поэтому его сбой - warning, а файла - serious.
+  document_not_sent: 'serious',
+  fill_report_not_sent: 'warning',
+  fill_report_appended: 'info',
   answer_limit_reached: 'serious',
   // Суточный забор реестра Минпромторга: успех - счётчики (info); осечка хрупкого забора -
   // warning (индекс не обновился, повтор завтра по расписанию, оповещение владельцу).

@@ -41,6 +41,9 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['ORDER_CALC_COMPLETENESS_ENABLED', 'false'],
   ['ORDER_REMINDER_REPLY_ENABLED', 'false'],
   ['DOCUMENTS_COUNTERPARTY_AMEND_ENABLED', 'false'],
+  // П.11: спецификации и формы выключены; список «заполнено / осталось» - решение владельца.
+  ['DOCUMENTS_SPECS_FORMS_ENABLED', 'false'],
+  ['DOCUMENTS_FILL_REPORT_ENABLED', 'true'],
   ['OWN_REQUISITES_DB_ENABLED', 'false'],
   ['PRICES_MAILBOX_OWNER_USER_ID', undefined],
   ['PRICE_FILE_DATE_MODEL_FALLBACK', 'false'],

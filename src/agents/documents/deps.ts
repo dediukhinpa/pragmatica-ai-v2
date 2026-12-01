@@ -26,6 +26,7 @@ import type { DataScriptHost } from '@business-ai/core';
 import type { ChatAttachmentsHost } from '../order-calc/read-chat-attachments';
 import type { SupplierCardsDeps } from '../suppliers/deps';
 import type { WebSearchHost } from '@business-ai/core';
+import type { DocumentFormsClient } from '../../document-forms-client';
 
 /** Идентификатор агента «Подготовка документов (ИИ агент)». */
 export const DOCUMENTS_AGENT_ID = 'documents';
@@ -72,6 +73,16 @@ export interface DocumentsDeps extends
   quotes?: SupplierQuoteRepository | undefined;
   /** Статусы передачи документов на проверку. */
   state?: WorkflowStateStore | undefined;
+  /**
+   * Отправлять список «заполнено / осталось» после каждого документа (п.11,
+   * `DOCUMENTS_FILL_REPORT_ENABLED`). Нет или false - уходит только файл, как раньше.
+   */
+  fillReport?: boolean | undefined;
+  /**
+   * Ручки спецификаций и форм сервиса документов (п.11). Не заданы - отдельной спецификации и
+   * форм нет, а у присланного договора список пустых мест помечается неполным.
+   */
+  documentForms?: DocumentFormsClient | undefined;
   clock?: Clock | undefined;
   /**
    * Счётчик нумерации (этап 139). С этапа 152 агент номер не выдаёт: его называет сотрудник по

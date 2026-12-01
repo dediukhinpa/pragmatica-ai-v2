@@ -10,6 +10,14 @@ import { fillTemplate } from './fill-template';
 import { findTemplate } from './find-template';
 import { sendTemplateFile } from '../../documents-template-sender';
 import { PAGED_READER_PROMPT, readChatAttachmentsPaged } from '../../documents-paged-reader';
+import {
+  CHAT_FORM_PROMPT,
+  FILL_REPORT_PROMPT,
+  SPECIFICATION_FILE_PROMPT,
+  SPECIFICATION_PROMPT,
+} from '../../documents-forms-prompt';
+import { fillForm, showFormFields } from '../../form-tools';
+import { sendSpecification, sendSpecificationFromFile } from '../../specification-tools';
 import { getSelectedQuote } from './get-selected-quote';
 import { getSupplierRequisites } from './get-supplier-requisites';
 import {
@@ -105,6 +113,13 @@ export interface DocumentsAgentOptions {
    * реквизитов по указанию сотрудника и абзац промпта. Без опции агент прежний.
    */
   ownRequisitesUpdate?: boolean;
+  /**
+   * Отдельная спецификация и заполнение присланных форм (п.11). Спецификация - часть договора,
+   * поэтому нужен ещё вид `contract`; для файлов из чата нужно их чтение. Без опции агент прежний.
+   */
+  specsForms?: boolean;
+  /** Список «заполнено / осталось» отправляет код (п.11): модель его не повторяет. */
+  fillReport?: boolean;
 }
 
 /**
@@ -123,6 +138,8 @@ export function createDocumentsAgent(options: DocumentsAgentOptions): AgentDecla
     options.counterpartyAmend === true &&
     options.chatAttachments === true &&
     kinds.includes('contract');
+  const withForms = options.specsForms === true && options.chatAttachments === true;
+  const withSpecs = options.specsForms === true && kinds.includes('contract');
   return {
     id: DOCUMENTS_AGENT_ID,
     prompt:
@@ -133,6 +150,10 @@ export function createDocumentsAgent(options: DocumentsAgentOptions): AgentDecla
       (supplierCards === undefined ? '' : SUPPLIER_CARDS_PROMPT_WITHOUT_ENRICH) +
       (withContractEnrich ? CONTRACT_CARD_ENRICH_PROMPT : '') +
       (withAmend ? COUNTERPARTY_AMEND_PROMPT : '') +
+      (withSpecs ? SPECIFICATION_PROMPT : '') +
+      (withSpecs && withForms ? SPECIFICATION_FILE_PROMPT : '') +
+      (withForms ? CHAT_FORM_PROMPT : '') +
+      (options.fillReport === true ? FILL_REPORT_PROMPT : '') +
       (options.ownRequisitesUpdate === true ? OWN_REQUISITES_PROMPT : '') +
       (options.dataScript === true ? DATA_SCRIPT_PROMPT + ATTACHMENT_ONLY_SCRIPT_PROMPT : '') +
       // Договоры выпускаются только по шаблону: createFile не обход проверок шаблона.
@@ -175,6 +196,11 @@ export function createDocumentsAgent(options: DocumentsAgentOptions): AgentDecla
       ...(supplierCards === undefined ? [] : supplierCardsToolsWithoutEnrich()),
       ...(withContractEnrich ? [enrichSupplierCardFromContract] : []),
       ...(withAmend ? [amendCounterpartyContract] : []),
+      ...(withSpecs ? [sendSpecification] : []),
+      ...(withSpecs && withForms
+        ? [withRequestRef(sendSpecificationFromFile, DOCUMENT_REF_OPTIONS)]
+        : []),
+      ...(withForms ? [showFormFields, withRequestRef(fillForm, DOCUMENT_REF_OPTIONS)] : []),
       ...(options.ownRequisitesUpdate === true
         ? [proposeOwnRequisitesUpdate, confirmOwnRequisitesUpdate]
         : []),

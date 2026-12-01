@@ -21,6 +21,9 @@ import { applyOwnSignatory } from './own-signatory';
 import { readAllowedTemplate } from './template-access';
 import { classifySupplierDocument } from './supplier-checks';
 import { withIssueDate } from './issue-date';
+import { contractTemplateByPath } from './template-registry';
+import { deliverWithReport, reportInstruction } from '../../fill-report';
+import { templateFillReport, usedLabels } from '../../template-fill-report';
 
 interface SaveDocumentInput {
   templatePath: string;
@@ -35,6 +38,8 @@ interface SaveDocumentOutput {
   sentAt: string;
   /** Пропуски (в файле маркеры) и предупреждения сборки: перечислить сотруднику списком. */
   unfilled: string[];
+  /** Дошёл ли список «заполнено / осталось» и что об этом говорить (п.11). */
+  report?: string | undefined;
 }
 
 const inputSchema = z.object({ templatePath: z.string().min(1), document: dealDocumentSchema });
@@ -141,6 +146,7 @@ export const saveDocument = defineTool<SaveDocumentInput, SaveDocumentOutput, Do
     sentToThreadId: z.string(),
     sentAt: z.string(),
     unfilled: z.array(z.string()),
+    report: z.string().optional(),
   }),
   idempotencyKey: saveDocumentKey,
   // Файл уходит в тред диалога: повтор в том же треде не дублирует отправку, из другого -
@@ -177,7 +183,22 @@ export const saveDocument = defineTool<SaveDocumentInput, SaveDocumentOutput, Do
     const key = saveDocumentKey(input);
     // Файл уходит в тред, в котором идёт диалог: его даёт рантайм, а не настройка агента.
     // Ключ канала включает тред: иначе канал сам отбросил бы отправку в другой тред.
-    await deps.chat.sendFile(context.threadId, file, `${key}:${context.threadId}`);
+    const registered = contractTemplateByPath(template.path, deps.templatesPrefix ?? '');
+    const reported = await deliverWithReport({
+      chat: deps.chat,
+      enabled: deps.fillReport,
+      log: deps.log,
+      employeeThreadId: context.threadId,
+      fileThreadId: context.threadId,
+      file,
+      key: `${key}:${context.threadId}`,
+      report: templateFillReport({
+        fileName: file.name,
+        data: filled.data,
+        gaps: rendered.gaps,
+        labels: usedLabels(filled.data, file.unusedKeys, registered?.id),
+      }),
+    });
     const sentAt = (deps.clock?.now() ?? new Date()).toISOString();
     return {
       delivered: true,
@@ -185,6 +206,7 @@ export const saveDocument = defineTool<SaveDocumentInput, SaveDocumentOutput, Do
       sentToThreadId: context.threadId,
       sentAt,
       unfilled: [...rendered.gaps.map((gap) => gap.question), ...rendered.warnings],
+      ...(reported === 'off' ? {} : { report: reportInstruction(reported).trim() }),
     };
   },
 });

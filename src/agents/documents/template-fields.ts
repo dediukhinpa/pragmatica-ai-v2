@@ -601,7 +601,8 @@ export interface GapFilledData {
   warnings: ValidationIssue[];
 }
 
-const titleOf = (label: string): string => FIELD_TITLES[label] ?? label;
+/** Название метки для сотрудника; нет в списке - имя метки. */
+export const titleOf = (label: string): string => FIELD_TITLES[label] ?? label;
 
 /**
  * Пропуск для метки, о которой код не знал: шаблон потребовал её при рендере. Маркер называет
