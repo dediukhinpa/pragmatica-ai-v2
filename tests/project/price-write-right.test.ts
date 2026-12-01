@@ -340,6 +340,23 @@ describe('общий staging: плановый ход не записывает 
     expect(await basePrices()).toEqual([]);
   });
 
+  test('сбой сразу после добавления строк сотрудника: набор уже не плановый', async () => {
+    const { fileHash } = await stage(DISK_CTX);
+    const { staging } = deps;
+    const append = staging.append.bind(staging);
+    staging.append = async (...args) => {
+      await append(...args);
+      throw new Error('сбой после записи строк');
+    };
+    const columns = { name: 0, price: 1, sku: 0 };
+    expect(await stage(WRITER_CTX, { columns }).catch((e: unknown) => e)).toBeInstanceOf(Error);
+    staging.append = append;
+    expect((await staging.load(`${SUPPLIER_ID}:${fileHash}`))?.items).toHaveLength(2);
+    const error = await commit(fileHash, DISK_CTX).catch((e: unknown) => e);
+    expect(isDomainError(error) && error.code).toBe('conflict');
+    expect(await basePrices()).toEqual([]);
+  });
+
   test('большой файл планового хода: куски копятся, набор не сбрасывается', async () => {
     putFile(deps, FILE, priceCsv([['Болт', NEW_PRICE], ['Гайка', OLD_PRICE]]));
     expect(await stage(DISK_CTX, { toRow: 2 })).toMatchObject({ totalStaged: 1, nextRow: 2 });
