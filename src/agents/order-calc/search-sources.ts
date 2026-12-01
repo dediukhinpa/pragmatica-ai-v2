@@ -25,6 +25,8 @@ import {
 } from '../../kit/domain/product-search';
 import { type PriceItem, type PurchaseRequest } from '../../kit/domain/models';
 import { type MarketPriceSample } from '../../kit/domain/market-price';
+import { pickStockFields } from '../../kit/domain/price-stock';
+import { articleDescription, pickArticles } from '../../kit/domain/shortlist-articles';
 import type { KnowledgeScope } from '../../kit/ports/knowledge-search.owned';
 import { defineTool } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
@@ -282,6 +284,55 @@ function contactsLine(card: SupplierCard): string | undefined {
   return parts.length === 0 ? undefined : parts.join(', ');
 }
 
+/** Цена строки прайса в форме шорт-листа (общая для поиска и названных поставщиков). */
+export function priceSampleOf(item: string, price: PriceItem, now: Date): MarketPriceSample {
+  return {
+    item,
+    // Товар, как он назван в прайсе: показывается вместо позиции заявки
+    offer: price.productName,
+    amount: price.price,
+    currency: price.currency,
+    ...(price.priceTiers === undefined ? {} : { tiers: price.priceTiers }),
+    ...(price.priceTierBasis === undefined ? {} : { tierBasis: price.priceTierBasis }),
+    ...(price.priceVat === undefined ? {} : { vat: price.priceVat }),
+    ...(price.priceQualifier === undefined ? {} : { qualifier: price.priceQualifier }),
+    ...(price.priceMax === undefined ? {} : { max: price.priceMax }),
+    // Дата прайса из будущего (ошибка разбора) не показывается как «прайс от ...».
+    ...(priceDateNotInFuture(price.date, now) === undefined ? {} : { priceDate: price.date }),
+    ...(isStalePrice(price.date, now) ? { priceStale: true as const } : {}),
+  };
+}
+
+/**
+ * Артикул из строки прайса: цена, номер, остаток с его датой и краткое описание. Дата остатка -
+ * только своя: дата прайса её не заменяет (см. `price-stock`).
+ */
+export function articleSampleOf(
+  item: string,
+  price: PriceItem,
+  now: Date,
+  similar = false,
+): MarketPriceSample {
+  const { description: full, ...stock } = pickStockFields(price);
+  const sku = (price.sku ?? '').trim();
+  const description = articleDescription(full);
+  return {
+    ...priceSampleOf(item, price, now),
+    ...(sku === '' ? {} : { sku }),
+    ...stock,
+    ...(description === undefined ? {} : { description }),
+    ...(similar ? { approximate: true as const, similar: true as const } : {}),
+  };
+}
+
+/** Артикулы показываются только у готовой продукции: вид берётся из карточки, не угадывается. */
+export function stockArticlesOf(
+  card: SupplierCard,
+  articles: readonly MarketPriceSample[],
+): MarketPriceSample[] {
+  return card.supplierKinds?.includes('stock') === true ? pickArticles(articles) : [];
+}
+
 /**
  * Кандидат из карточки: адрес основного контакта (иначе первого с адресом), статус, а также
  * сведения для строки шорт-листа: место, контакты, срок, рейтинг (оценка модели по фактам
@@ -294,7 +345,9 @@ export function candidateOfCard(
   prices: readonly MarketPriceSample[] = [],
   reference: string | undefined,
   now: Date,
+  articles: readonly MarketPriceSample[] = [],
 ): SupplierCandidate {
+  const own = stockArticlesOf(card, articles);
   const email = supplierFromCard(card).email;
   const contacts = contactsLine(card);
   const specialization = specializationOf(card);
@@ -314,6 +367,7 @@ export function candidateOfCard(
     ...(card.website === undefined ? {} : { website: card.website }),
     ...(specialization === undefined ? {} : { specialization }),
     ...(prices.length === 0 ? {} : { prices: [...prices] }),
+    ...(own.length === 0 ? {} : { articles: own }),
     rating: rating.value,
     // Пометка нужна только оценке модели; по правилу её нет (так считались и прежние записи).
     ...(rating.source === 'model' ? { ratingSource: rating.source } : {}),
@@ -471,6 +525,33 @@ function settlePrices(
 }
 
 /**
+ * Строки прайса, которые можно показать артикулами позиции: только подходящие запросу. Строку,
+ * проверенную моделью, решает её оценка. Непроверенная `exact` значит лишь «проверять нечем»
+ * (нет проверяющего, сбой), поэтому в ней должны совпасть все значимые слова товара: иначе сбой
+ * модели показал бы артикулами любые строки выдачи. Непроверенный `analog` не берётся.
+ */
+function articleRowsOf(
+  query: string,
+  search: PriceSearch,
+  graded: readonly GradedPriceRow[],
+): GradedPriceRow[] {
+  if (search.ranked.length === 0) {
+    const { items, approximate } = search.fallback;
+    return items
+      .filter((row) => !approximate.has(row))
+      .map((row) => ({ row, grade: 'exact' as const }));
+  }
+  const parts = splitProductParts(productQueryWithoutPackaging(query))
+    .map((part) => significantProductTokens(part))
+    .filter((tokens) => tokens.length > 0);
+  const matches = (row: PriceItem): boolean =>
+    parts.some((tokens) => wordStartShare(tokens, row.productName, row.sku) === 1);
+  return latestPerLine(graded, ({ row }) => row).filter(
+    ({ row, grade, checked }) => checked === true || (grade === 'exact' && matches(row)),
+  );
+}
+
+/**
  * Запасной ослабленный поиск: значимые слова-товар без предлогов и упаковки, каждое по началу
  * слова, поставщик ранжируется по доле совпавших слов. Нет ни одного значимого слова - пусто
  * (не «всё подряд»).
@@ -542,6 +623,7 @@ interface CardDraft {
   card: SupplierCard;
   score: number;
   prices?: MarketPriceSample[] | undefined;
+  articles?: MarketPriceSample[] | undefined;
   reference?: string | undefined;
 }
 
@@ -578,6 +660,7 @@ function mergeDuplicateDrafts(drafts: readonly CardDraft[]): CardDraft[] {
       if (!prices.has(samplePriceKey(price))) prices.set(samplePriceKey(price), price);
     }
     winner.prices = prices.size === 0 ? undefined : [...prices.values()];
+    winner.articles = [...(winner.articles ?? []), ...(other.articles ?? [])];
     winner.score = Math.max(winner.score, other.score);
     winner.reference ??= other.reference;
     if (other.card.status === 'inactive' && winner.card.status !== 'inactive') {
@@ -742,6 +825,8 @@ export const knowledgeSearch = {
         const covered = new Map<string, Map<string, number>>();
         // Цены прайса по поставщикам и позициям заявки (для строки шорт-листа).
         const pricesOf = new Map<string, MarketPriceSample[]>();
+        // Артикулы прайса по поставщикам: в цены и их выбор не входят (п.9).
+        const articlesOf = new Map<string, MarketPriceSample[]>();
         const cardsMatched = new Map<string, { card: SupplierCard; queries: Set<string> }>();
         const scope = knowledgeScopeOf(input);
         // Подсказок в выдаче максимум KNOWLEDGE_REFERENCE_LIMIT, поэтому гибридный поиск по
@@ -808,6 +893,7 @@ export const knowledgeSearch = {
         const settled = perQuery.map((found, index) => ({
           ...found,
           ...settlePrices(found.priceSearch, relevant[index] ?? [], resultLimit),
+          articles: articleRowsOf(found.query, found.priceSearch, relevant[index] ?? []),
         }));
         // Неподтверждённые предложения цен (не с диска) по поставщику: только справка.
         const proposalsOf = new Map<string, PriceProposal[]>();
@@ -830,7 +916,13 @@ export const knowledgeSearch = {
             reasons,
             cards,
             documents,
+            articles,
           } = found;
+          for (const { row, grade } of articles) {
+            const list = articlesOf.get(row.supplierId) ?? [];
+            list.push(articleSampleOf(query, row, deps.clock.now(), grade === 'analog'));
+            articlesOf.set(row.supplierId, list);
+          }
           for (const [documentId, supplierId] of documents) {
             const entry = documentsOf.get(supplierId) ?? { queries: new Set(), documentId };
             entry.queries.add(query);
@@ -843,21 +935,7 @@ export const knowledgeSearch = {
             const own = pricesOf.get(price.supplierId) ?? [];
             const ref = findUnconfirmedPrice(proposalsOf.get(price.supplierId) ?? [], price);
             own.push({
-              item: query,
-              // Товар, как он назван в прайсе: показывается вместо позиции заявки
-              offer: price.productName,
-              amount: price.price,
-              currency: price.currency,
-              ...(price.priceTiers === undefined ? {} : { tiers: price.priceTiers }),
-              ...(price.priceTierBasis === undefined ? {} : { tierBasis: price.priceTierBasis }),
-              ...(price.priceVat === undefined ? {} : { vat: price.priceVat }),
-              ...(price.priceQualifier === undefined ? {} : { qualifier: price.priceQualifier }),
-              ...(price.priceMax === undefined ? {} : { max: price.priceMax }),
-              // Дата прайса из будущего (ошибка разбора) не показывается как «прайс от ...».
-              ...(priceDateNotInFuture(price.date, deps.clock.now()) === undefined
-                ? {}
-                : { priceDate: price.date }),
-              ...(isStalePrice(price.date, deps.clock.now()) ? { priceStale: true as const } : {}),
+              ...priceSampleOf(query, price, deps.clock.now()),
               ...(approximate.has(price) ? { approximate: true as const } : {}),
               // Пометка «похожий товар» - только у оценки модели `analog`, не у запасного поиска.
               ...(analogs.has(price) ? { similar: true as const } : {}),
@@ -900,6 +978,7 @@ export const knowledgeSearch = {
             card,
             score: Math.max(priceScore, cardScore * CARD_MATCH_WEIGHT),
             prices: pricesOf.get(supplierId),
+            articles: articlesOf.get(supplierId),
             reference: documentsOf.get(supplierId)?.documentId,
           });
           added.add(supplierId);
@@ -946,6 +1025,7 @@ export const knowledgeSearch = {
             draft.prices,
             draft.reference,
             deps.clock.now(),
+            draft.articles,
           ),
         );
         return candidates;

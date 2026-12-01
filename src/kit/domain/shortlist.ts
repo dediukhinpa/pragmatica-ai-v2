@@ -11,6 +11,7 @@ import {
   type ShortlistOrderMethod,
   type SourceRank,
 } from './shortlist-compare';
+import { pickArticles } from './shortlist-articles';
 import { locationIndexOf } from './shortlist-location';
 import { SUPPLIER_RATING_RATIONALE_MAX_LENGTH } from './supplier-rating-verdict';
 import { supplierEnrichmentSchema, type SupplierEnrichment } from './supplier-enrichment';
@@ -97,6 +98,11 @@ interface SupplierDetails {
   /** Лучшие цены поставщика из прайса базы знаний, по позициям заявки; из веба цен нет. */
   prices?: MarketPriceSample[] | undefined;
   /**
+   * Артикулы готовой продукции, подходящие заявке (п.9, 01.12.2026), уже отобранные
+   * `pickArticles`. В минимальную цену и порядок поставщиков не входят: для них есть `prices`.
+   */
+  articles?: MarketPriceSample[] | undefined;
+  /**
    * Цена веб-кандидата со страницы поставщика: число, валюта, единица. Нарочно НЕ в `prices`:
    * там только цены прайсов и канала, проверенные на соответствие товару.
    */
@@ -146,6 +152,7 @@ const supplierDetailsShape = {
   address: z.string().min(1).optional(),
   contacts: z.string().min(1).optional(),
   prices: z.array(marketPriceSampleSchema).optional(),
+  articles: z.array(marketPriceSampleSchema).optional(),
   webPrice: z
     .object({
       amount: z.number().positive(),
@@ -414,6 +421,7 @@ interface Group {
   address: string | undefined;
   contacts: string | undefined;
   prices: Map<string, MarketPriceSample>;
+  articles: MarketPriceSample[];
   webPrice: WebPrice | undefined;
   webPrices: MarketPriceSample[] | undefined;
   leadTime: string | undefined;
@@ -493,6 +501,7 @@ export function mergeCandidates(
         address: undefined,
         contacts: undefined,
         prices: new Map(),
+        articles: [],
         webPrice: undefined,
         webPrices: undefined,
         leadTime: undefined,
@@ -547,6 +556,7 @@ export function mergeCandidates(
     for (const price of candidate.prices ?? []) {
       addPrice(group.prices, source === 'telegram' ? { ...price, fromTelegram: true } : price);
     }
+    group.articles.push(...(candidate.articles ?? []));
     group.status = mergeStatus(group.status, candidate.status);
     if (candidate.reference !== undefined && !group.references.includes(candidate.reference)) {
       group.references.push(candidate.reference);
@@ -609,6 +619,7 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.address === undefined ? {} : { address: group.address }),
     ...(group.contacts === undefined ? {} : { contacts: group.contacts }),
     ...(group.prices.size === 0 ? {} : { prices: [...group.prices.values()] }),
+    ...(group.articles.length === 0 ? {} : { articles: pickArticles(group.articles) }),
     ...(group.webPrice === undefined ? {} : { webPrice: group.webPrice }),
     ...(group.webPrices === undefined ? {} : { webPrices: group.webPrices }),
     ...(group.leadTime === undefined ? {} : { leadTime: group.leadTime }),

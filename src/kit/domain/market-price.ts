@@ -9,6 +9,7 @@ import {
   type PriceTierBasis,
   type PriceVat,
 } from './models';
+import { priceStockShape, type PriceStockFields } from './price-stock';
 import { normalizeUnit, piecesInUnit, unitSuffix } from './units';
 
 /**
@@ -27,7 +28,12 @@ const THOUSANDS_SEPARATOR = ' ';
 const GRADE_REASON_MAX_CHARS = 200;
 
 /** Одна найденная цена: на какую позицию заявки, сколько, в какой валюте и за какую единицу. */
-export interface MarketPriceSample {
+export interface MarketPriceSample extends PriceStockFields {
+  /**
+   * Номер артикула из прайса. Его, как и остаток с описанием (`PriceStockFields`), несут только
+   * артикулы строки (`articles`); у цен в `prices` этих полей нет.
+   */
+  sku?: string | undefined;
   /** Позиция заявки, по которой найдена цена; без позиции цены считаются одной группой. */
   item?: string | undefined;
   amount: number;
@@ -110,6 +116,8 @@ export const marketPriceSampleSchema: z.ZodType<MarketPriceSample, z.ZodTypeDef,
     offer: z.string().min(1).optional(),
     note: z.string().min(1).optional(),
     fromTelegram: z.literal(true).optional(),
+    sku: z.string().min(1).optional(),
+    ...priceStockShape,
   });
 
 /** Ключ группы: позиция, валюта (без регистра) и единица (по словарю синонимов). */
