@@ -69,6 +69,11 @@ export const shortlistPageStateSchema = z.object({
   location: z.string().optional(),
   /** Результат повторного поиска по базе с большим пределом; нет - ещё не искали. */
   baseExtra: sourceResultSchema.optional(),
+  /**
+   * Результат дополнительного запроса к Telegram-каналу (п.14, 01.12.2026), в том числе
+   * неудачный: запрос делается один раз на состояние. Нет поля - канал ещё не спрашивали.
+   */
+  telegramExtra: sourceResultSchema.optional(),
   /** Найденные свежим поиском, но ещё не показанные кандидаты из интернета. */
   webCache: sourceResultSchema,
   createdAt: z.string(),

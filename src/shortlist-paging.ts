@@ -45,14 +45,17 @@ import {
 import {
   SEARCH_TIME_RESERVE_MS,
   SHORTLIST_TIME_RESERVE_MS,
+  TIME_RESERVE_REASON,
   reserveLeftMs,
   reserveSignal,
+  withinTurnReserve,
 } from './agents/order-calc/turn-reserve';
 import {
   enrichCandidatesWithinReserve,
   enrichWithinReserve,
   withWebDetails,
 } from './agents/order-calc/web-details';
+import { searchChannelMore } from './agents/order-calc/telegram-source';
 import { refineWebHits } from './agents/order-calc/web-hits';
 import {
   markWebFields,
@@ -110,11 +113,11 @@ import { SupplierIdentitySet, type SupplierIdentityInput } from './supplier-iden
  *
  * Правило каждой страницы: невыданные подходящие поставщики из базы в порядке ранжирования
  * (то же ранжирование, что у первой выдачи: `mergeCandidates` + `orderShortlistPool`), остаток
- * до `count` добирает закрытый Telegram-канал (уже найденные посты, повторно канал не
- * опрашивается), а после него интернет. Как только в какой-то выдаче база не заполнила
- * `count` мест, `baseExhausted` становится истиной навсегда для этого состояния: база больше
- * не запрашивается, страницы идут из остатка канала и интернета. Заполнила все места -
- * следующая страница снова начинается с остатка базы.
+ * до `count` добирает закрытый Telegram-канал (уже найденные посты и один дополнительный
+ * запрос к каналу на состояние), а после него интернет. Как только в какой-то выдаче база
+ * не заполнила `count` мест, `baseExhausted` становится истиной навсегда для этого
+ * состояния: база больше не запрашивается, страницы идут из остатка канала и интернета.
+ * Заполнила все места - следующая страница снова начинается с остатка базы.
  *
  * Первая выдача считается по сохранённому шорт-листу: «база» - строки с источником `knowledge`
  * (`isBaseEntry`; строка только из канала базой не считается). Поставщики, названные
@@ -124,7 +127,9 @@ import { SupplierIdentitySet, type SupplierIdentityInput } from './supplier-iden
  * Откуда берутся кандидаты страницы: (1) сохранённые результаты источников заявки
  * (`order-calc:source`): в первой выдаче показана лишь часть найденного; (2) повторный поиск по
  * базе с большим пределом БЕЗ записи в `order-calc:source` (первая выдача не затирается),
- * один раз на состояние, результат кэшируется; (3) свежий поиск в интернете другой
+ * один раз на состояние, результат кэшируется; (3) один запрос к каналу, если базы и уже
+ * найденных постов на страницу не хватает (п.14, 01.12.2026): он идёт раньше интернета, и
+ * его находки встают выше уже найденных веб-кандидатов; (4) свежий поиск в интернете другой
  * формулировкой (платформа отдаёт не больше десяти хитов на поиск), домены показанных и
  * карточек базы отсеиваются ДО классификации и чтения страниц; найденное, но не показанное,
  * кэшируется. Страницы сайтов читает обогащение только у тех, кто вошёл в показ.
@@ -179,10 +184,10 @@ export const SHORTLIST_PAGING_PROMPT =
   'варианты?», вызови showMoreSuppliers (requestId - заявка, по которой показан шорт-лист; ' +
   'count - сколько показать, по умолчанию 10; location - только если сотрудник называл ' +
   'город). Не собирай шорт-лист заново и не вызывай buildShortlist ради этого.\n' +
-  '- Порядок выбирает код: сначала невыданные подходящие поставщики из базы, остаток ' +
-  'добирает интернет; показанные раньше не повторяются, номера продолжаются (11, 12...). ' +
-  'Любое соотношение базы и интернета нормально, не объясняй его и не обещай больше, чем ' +
-  'нашёл код.\n' +
+  '- Порядок выбирает код: сначала невыданные подходящие поставщики из базы, затем из ' +
+  'Telegram-канала (если он подключён), остаток добирает интернет; показанные раньше не ' +
+  'повторяются, номера продолжаются (11, 12...). Любое соотношение источников нормально, ' +
+  'не объясняй его и не обещай больше, чем нашёл код.\n' +
   '- status=shown: страницу и вопрос «кому готовить запросы» уже отправил код, ход закончен: ' +
   'ничего не пересказывай и не добавляй. Выбор из любой страницы записывай ' +
   'recordManagerChoice по сквозному номеру или названию.\n' +
@@ -391,9 +396,15 @@ function isShown(work: Work, candidate: SupplierCandidate): boolean {
   return work.shown.has(candidateIdentity(candidate));
 }
 
-/** Все результаты пула без показанных: сохранённые, повторный поиск базы, кэш интернета. */
+/** Находки дополнительного запроса к каналу. Канал выключили посреди выдачи - их нет. */
+function channelExtra(work: Work): SourceResult[] {
+  const extra = work.state.telegramExtra;
+  return extra === undefined || work.deps.telegramChannel === undefined ? [] : [extra];
+}
+
+/** Все результаты пула без показанных: сохранённые, повторные запросы, кэш интернета. */
 function poolResults(work: Work): SourceResult[] {
-  const all = [...work.stored];
+  const all = [...work.stored, ...channelExtra(work)];
   if (work.state.baseExtra !== undefined) all.push(work.state.baseExtra);
   if (work.state.webCache.candidates.length > 0) all.push(work.state.webCache);
   return all.map((result) => ({
@@ -435,6 +446,38 @@ async function researchBase(work: Work): Promise<boolean> {
   return true;
 }
 
+/**
+ * Один дополнительный запрос к каналу (п.14, 01.12.2026). Неудача тоже записывается: иначе
+ * недоступный канал задерживал бы каждую страницу. На запрос не осталось времени - он не
+ * начинается и достаётся следующей странице.
+ */
+async function askChannelOnce(work: Work): Promise<void> {
+  const { deps, context, state } = work;
+  if (reserveLeftMs(deps.clock, context, SEARCH_TIME_RESERVE_MS) <= 0) return;
+  const known = new Set(
+    work.stored.flatMap((result) => result.candidates.map((found) => found.reference ?? '')),
+  );
+  const outcome = await withinTurnReserve(
+    deps.clock,
+    context,
+    (bounded) => searchChannelMore(deps, bounded, work.request, known),
+    SEARCH_TIME_RESERVE_MS,
+  );
+  // Отменённый ход ничего не записывает: это не ответ канала.
+  context.signal?.throwIfAborted();
+  const result = outcome.done ? outcome.value : null;
+  state.telegramExtra = result ?? {
+    source: 'telegram',
+    status: 'unavailable',
+    reason: TIME_RESERVE_REASON,
+    candidates: [],
+  };
+  deps.log?.('shortlist_paging_channel', {
+    ok: state.telegramExtra.status === 'ok',
+    found: state.telegramExtra.candidates.length,
+  });
+}
+
 /** Базовые веб-запросы по заявке: план модели с проверкой кода, иначе названия позиций. */
 async function planBaseQueries(work: Work): Promise<string[]> {
   const planned = await planWebQueries(work.deps, work.request, work.context.signal);
@@ -452,7 +495,7 @@ function rankScore(index: number, total: number): number {
 /** Все известные идентичности: показанные, найденные в базе и всё, что уже есть в пуле. */
 function knownIdentities(work: Work): SupplierIdentitySet {
   const known = SupplierIdentitySet.fromKeys(work.shown.toKeys());
-  const results = [...work.stored];
+  const results = [...work.stored, ...channelExtra(work)];
   if (work.state.baseExtra !== undefined) results.push(work.state.baseExtra);
   results.push(work.state.webCache);
   for (const result of results) {
@@ -677,6 +720,13 @@ async function buildPage(work: Work): Promise<PageBuild> {
     baseUnavailable = !(await researchBase(work));
     merged = mergePool(work, poolResults(work));
   }
+  // Веб-кандидаты в счёт не идут: у канала приоритет и над уже найденным в интернете.
+  const beforeWeb = merged.entries.filter((entry) => !isWebOnlyEntry(entry)).length;
+  const channelIsOn = work.deps.telegramChannel !== undefined;
+  if (channelIsOn && state.telegramExtra === undefined && beforeWeb < count) {
+    await askChannelOnce(work);
+    merged = mergePool(work, poolResults(work));
+  }
   let steps = 0;
   let limited: string | undefined;
   while (
@@ -842,8 +892,9 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
   description:
     'Показать следующих поставщиков по заявке requestId, когда сотрудник просит «ещё», ' +
     '«ещё 10», «покажи следующих» после шорт-листа. Код сам берёт сначала невыданных ' +
-    'подходящих из нашей базы, остаток добирает из интернета, показанных раньше не повторяет ' +
-    'и продолжает нумерацию; страницу и вопрос «кому готовить запросы» отправляет менеджеру ' +
+    'подходящих из нашей базы, затем из Telegram-канала (если он подключён), остаток ' +
+    'добирает из интернета, показанных раньше не повторяет и продолжает нумерацию; ' +
+    'страницу и вопрос «кому готовить запросы» отправляет менеджеру ' +
     'сам (status=shown - ход закончен). count не больше ' +
     `${SHORTLIST_PAGE_SIZE}; location - город, если сотрудник его называл. no_new: новых ` +
     'подходящих нет (скажи честно, ничего не выдумывай); pages_limit: предел выдачи; ' +

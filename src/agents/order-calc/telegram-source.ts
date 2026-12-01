@@ -12,6 +12,7 @@ import {
 } from '../../kit/domain/shortlist';
 import { webContactsLine } from '../../kit/domain/web-candidate';
 import { type PriceItem, type PurchaseRequest } from '../../kit/domain/models';
+import { productQueryWithoutPackaging } from '../../kit/domain/product-search';
 import type {
   TelegramChannelSource,
   TelegramPost,
@@ -132,6 +133,8 @@ const EXTRACT_TIMEOUT_MS = 30_000;
 /** Предел длины текста поста, который идёт на разбор (знаки): дальше обычно подписи. */
 const POST_TEXT_MAX_CHARS = 4_000;
 
+const NO_SAFE_QUERY_MESSAGE = 'Нет безопасного запроса для поиска по каналу.';
+
 /** Что нужно от запроса сотрудника: заявка и необязательный свой запрос. */
 export interface TelegramSearchInput {
   requestId: string;
@@ -144,11 +147,10 @@ function rankScore(index: number, total: number): number {
 }
 
 /**
- * Запросы к каналу: названия позиций заявки (или свой запрос сотрудника), только безопасные
- * для внешнего сервиса: с ПДн и токенами замены запрос в канал не уходит.
+ * Запросы без повторов, только безопасные для внешнего сервиса: с ПДн и токенами замены
+ * запрос в канал не уходит.
  */
-function telegramQueries(request: PurchaseRequest, input: TelegramSearchInput): string[] {
-  const wanted = input.query === undefined ? request.items.map((item) => item.name) : [input.query];
+function safeQueries(wanted: readonly string[]): string[] {
   const seen = new Set<string>();
   const safe: string[] = [];
   for (const raw of wanted) {
@@ -162,7 +164,30 @@ function telegramQueries(request: PurchaseRequest, input: TelegramSearchInput): 
     seen.add(key);
     safe.push(query);
   }
-  return safe.slice(0, TELEGRAM_QUERIES_MAX);
+  return safe;
+}
+
+/** Запросы к каналу: названия позиций заявки или свой запрос сотрудника. */
+function telegramQueries(request: PurchaseRequest, input: TelegramSearchInput): string[] {
+  const wanted = input.query === undefined ? request.items.map((item) => item.name) : [input.query];
+  return safeQueries(wanted).slice(0, TELEGRAM_QUERIES_MAX);
+}
+
+/**
+ * Запрос для «ещё 10»: формулировка позиции, которой канал ещё не спрашивали (короткий запрос
+ * из заявки или название без тары). Новой нет - прежнее название: предел постов у этого
+ * запроса больше, поэтому он достаёт и следующие посты.
+ */
+function moreQueryOf(request: PurchaseRequest): string | undefined {
+  const asked = telegramQueries(request, { requestId: request.id });
+  const known = new Set(asked.map((query) => query.toLowerCase()));
+  const others = safeQueries(
+    request.items.flatMap((item) => [
+      ...(item.searchQueries ?? []),
+      productQueryWithoutPackaging(item.name),
+    ]),
+  );
+  return others.find((query) => !known.has(query.toLowerCase())) ?? asked[0];
 }
 
 /** Посты по запросам без повторов, не больше `maxPosts`; сбой части запросов - в `partial`. */
@@ -374,6 +399,13 @@ async function verifyChannelPrices(
   });
 }
 
+/** Найденные посты: сколько запросов ушло и все ли удались. */
+interface CollectedPosts {
+  posts: readonly TelegramPost[];
+  queries: number;
+  partial: boolean;
+}
+
 /** Поиск по каналу: результат источника (кандидаты и, если выдача неполная, причина). */
 async function findInChannel(
   deps: OrderCalcDeps,
@@ -382,12 +414,21 @@ async function findInChannel(
   input: TelegramSearchInput,
   context: ToolContext,
 ): Promise<SourceResult> {
-  const signal = context.signal;
   const queries = telegramQueries(request, input);
-  if (queries.length === 0) {
-    throw new DomainError('validation_failed', 'Нет безопасного запроса для поиска по каналу.');
-  }
-  const { posts, partial: queriesPartial } = await collectPosts(channel, queries, signal);
+  if (queries.length === 0) throw new DomainError('validation_failed', NO_SAFE_QUERY_MESSAGE);
+  const found = await collectPosts(channel, queries, context.signal);
+  return candidatesOfPosts(deps, channel, request, context, { ...found, queries: queries.length });
+}
+
+/** Разобрать посты, проверить цены и собрать результат источника. */
+async function candidatesOfPosts(
+  deps: OrderCalcDeps,
+  channel: TelegramChannelDeps,
+  request: PurchaseRequest,
+  context: ToolContext,
+  { posts, queries, partial: queriesPartial }: CollectedPosts,
+): Promise<SourceResult> {
+  const signal = context.signal;
   const positions = request.items.map((item) => item.name);
   const outcomes = await mapPool(posts, EXTRACT_CONCURRENCY, (post, index) =>
     candidateOfPost(deps, channel, post, positions, { index, total: posts.length }, signal),
@@ -404,7 +445,7 @@ async function findInChannel(
   const dropped = outcomes.filter((outcome) => outcome.kind === 'dropped').length;
   // Только счётчики: тексты постов, названия и контакты в журнал не попадают.
   deps.log?.('telegram_source', {
-    queries: queries.length,
+    queries,
     posts: posts.length,
     candidates: candidates.length,
     dropped,
@@ -418,6 +459,76 @@ async function findInChannel(
     ...(reason === undefined ? {} : { reason }),
     candidates,
   };
+}
+
+/**
+ * Опрос канала в общем бюджете времени (ревью 216, п.6): запросы к каналу, разбор постов и
+ * проверка цен вместе. Не уложились - источник «недоступен» с причиной timeout, дольше его не
+ * ждут; сбой - тоже «недоступен». `null` - отменён сам ход.
+ */
+async function askWithinBudget(
+  deps: OrderCalcDeps,
+  channel: TelegramChannelDeps,
+  context: ToolContext,
+  ask: (bounded: ToolContext) => Promise<SourceResult>,
+): Promise<SourceResult | null> {
+  // Функция, а не значение: за время запроса ход могут отменить.
+  const isCancelled = (): boolean => context.signal?.aborted === true;
+  // Отмена до начала: таймер ниже ждёт только будущую, и посты ушли бы модели зря.
+  if (isCancelled()) return null;
+  let budget: AbortSignal | undefined;
+  try {
+    return await withTimeout(
+      (inner) => {
+        budget = inner;
+        return rejectOnAbort(ask({ ...context, signal: inner }), inner);
+      },
+      context.signal,
+      channel.budgetMs ?? TELEGRAM_SOURCE_BUDGET_MS,
+    );
+  } catch (error) {
+    if (isCancelled()) return null;
+    const reason = budget?.aborted === true ? TELEGRAM_SOURCE_BUDGET_REASON : failureReason(error);
+    deps.log?.('telegram_source_unavailable', { reason });
+    return { source: 'telegram', status: 'unavailable', reason, candidates: [] };
+  }
+}
+
+/**
+ * Один дополнительный запрос к каналу для «ещё 10» (п.14, 01.12.2026). Ничего не сохраняет:
+ * результат первой выдачи не затирается. Посты кандидатов, которые уже найдены (`known` -
+ * их ссылки), пропускаются, а новых модель разбирает не больше `maxPosts`: запрос с большим
+ * пределом не должен стоить дороже первой выдачи. Недавно разобранный пост лежит в кэше и
+ * вызова модели не требует, поэтому в предел не входит. Цены проверяются как в первой
+ * выдаче. Сбой и нехватка времени - «недоступен»; канал выключен или ход отменён - `null`.
+ */
+export async function searchChannelMore(
+  deps: OrderCalcDeps,
+  context: ToolContext,
+  request: PurchaseRequest,
+  known: ReadonlySet<string>,
+): Promise<SourceResult | null> {
+  const channel = deps.telegramChannel;
+  if (channel === undefined) return null;
+  return askWithinBudget(deps, channel, context, async (bounded) => {
+    const query = moreQueryOf(request);
+    if (query === undefined) throw new DomainError('validation_failed', NO_SAFE_QUERY_MESSAGE);
+    const limit = TELEGRAM_SEARCH_MAX_POSTS_LIMIT;
+    const found = await channel.source.search(query, limit, { signal: bounded.signal });
+    const positions = request.items.map((item) => item.name);
+    const seen = new Set(known);
+    let toModel = 0;
+    const posts = found.slice(0, limit).filter((post) => {
+      const reference = telegramReference(post.channel, post.messageId);
+      if (seen.has(reference)) return false;
+      seen.add(reference);
+      if (channel.cache?.get(post, positions) !== undefined) return true;
+      toModel += 1;
+      return toModel <= channel.maxPosts;
+    });
+    const collected = { posts, queries: 1, partial: false };
+    return candidatesOfPosts(deps, channel, request, bounded, collected);
+  });
 }
 
 /**
@@ -435,38 +546,14 @@ export async function runTelegramSource(
   const channel = deps.telegramChannel;
   if (channel === undefined) return;
   if (input.section !== undefined || input.supplierId !== undefined) return;
-  const signal = context.signal;
   try {
     const request = await deps.requests.get(input.requestId);
     // Нет заявки - ошибку выдаст основной поиск; результат канала не пишем.
     if (request === null) return;
-    let result: SourceResult;
-    let budget: AbortSignal | undefined;
-    try {
-      // Общий бюджет времени (ревью 216, п.6): запросы к каналу, разбор постов и проверка цен
-      // вместе. Не уложились - источник «недоступен» с причиной timeout, база не ждёт дольше.
-      result = await withTimeout(
-        (inner) => {
-          budget = inner;
-          return rejectOnAbort(
-            findInChannel(deps, channel, request, input, { ...context, signal: inner }),
-            inner,
-          );
-        },
-        signal,
-        channel.budgetMs ?? TELEGRAM_SOURCE_BUDGET_MS,
-      );
-    } catch (error) {
-      if (signal?.aborted === true) return;
-      result = {
-        source: 'telegram',
-        status: 'unavailable',
-        reason: budget?.aborted === true ? TELEGRAM_SOURCE_BUDGET_REASON : failureReason(error),
-        candidates: [],
-      };
-      deps.log?.('telegram_source_unavailable', { reason: result.reason ?? UNEXPECTED_REASON });
-    }
-    await saveSourceResult(deps, input.requestId, result);
+    const result = await askWithinBudget(deps, channel, context, (bounded) =>
+      findInChannel(deps, channel, request, input, bounded),
+    );
+    if (result !== null) await saveSourceResult(deps, input.requestId, result);
   } catch (error) {
     deps.log?.('telegram_source_failed', { code: codeOf(error) });
   }

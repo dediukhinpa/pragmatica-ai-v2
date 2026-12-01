@@ -24,11 +24,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4166,
+        "inputTokens": 4176,
         "outputTokens": 40
       },
       "latencyMs": 400,
-      "requestHash": "bde6ecf190142c239d009affadffe9c051446c835bd6afb573469be15b48ebdf"
+      "requestHash": "fda12111dd136d054364d3f8cd0cea8ae14166b68a63a1c4a6911323b431f439"
     },
     {
       "content": "",
@@ -43,11 +43,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4280,
+        "inputTokens": 4290,
         "outputTokens": 20
       },
       "latencyMs": 400,
-      "requestHash": "96b73efbec0bba27bea0284c3ddf77801f4e306bee1376155932e9956a45993a"
+      "requestHash": "b0797b7c7c2d1221bb667b18ea4880580663916118377f52fe3f758eb0fe6e5c"
     },
     {
       "content": "",
@@ -63,11 +63,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4689,
+        "inputTokens": 4699,
         "outputTokens": 27
       },
       "latencyMs": 400,
-      "requestHash": "bf55bef71ae5edd011a50a683d893a17301c53478ab962c85951d7da138565c8"
+      "requestHash": "9bd4ceb54b1b6fa29b6bc4eec3eb86e05f5f7dc2d3a059cdf5e753a4098e9a64"
     },
     {
       "content": "",
@@ -83,11 +83,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 5080,
+        "inputTokens": 5090,
         "outputTokens": 23
       },
       "latencyMs": 400,
-      "requestHash": "bf1e1216a8f57b6530e17472e60c43a8a363791505d079fa40acb55f761914fd"
+      "requestHash": "c377209edb42179af8c18931501ee1390e7793e622e7ba5a2b4d43792e8ef631"
     }
   ],
   "synthetic": true

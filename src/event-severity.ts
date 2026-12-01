@@ -38,6 +38,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   price_spots_unavailable: 'warning',
   shortlist_paging: 'info',
   shortlist_paging_base_research: 'info',
+  shortlist_paging_channel: 'info',
   shortlist_paging_web_step: 'info',
   shortlist_paging_base_unavailable: 'warning',
   shortlist_paging_card_lookup_failed: 'warning',

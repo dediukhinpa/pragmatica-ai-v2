@@ -23,7 +23,8 @@ import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { loadChoiceAsk } from '../../src/agents/order-calc/choice-confirmation';
 import { recordSelection } from '../../src/agents/order-calc/record-selection';
 import { searchKnowledgeSuppliers, searchWeb } from '../../src/agents/order-calc/search-sources';
-import { loadProposal } from '../../src/agents/order-calc/state';
+import { loadProposal, loadSourceResult } from '../../src/agents/order-calc/state';
+import { TELEGRAM_SEARCH_MAX_POSTS_LIMIT } from '../../src/agents/order-calc/telegram-source';
 import {
   isWebOnlyEntry,
   sourceRankOf,
@@ -379,8 +380,9 @@ describe('showMoreSuppliers: закрытый Telegram-канал (решени�
     expect(sentText(deps, sentBefore)).toContain(
       'Из базы знаний: 4, из Telegram-канала: 3, из интернета: 3.',
     );
-    // Страница берёт уже найденные посты: канал повторно не опрашивается.
-    expect(channel.queries).toHaveLength(asked);
+    // База и найденные посты страницу не заполнили: перед интернетом один запрос к каналу
+    // (п.14, 01.12.2026). Новых постов в нём нет, поэтому страница прежняя.
+    expect(channel.queries).toHaveLength(asked + 1);
     expectOrdered(await entriesOf(deps));
     expectNoRepeats(await entriesOf(deps));
   });
@@ -398,6 +400,102 @@ describe('showMoreSuppliers: закрытый Telegram-канал (решени�
     expect([out.fromBase, out.fromTelegram, out.fromWeb]).toEqual([0, 3, 7]);
     expectOrdered(await entriesOf(deps));
     expectNoRepeats(await entriesOf(deps));
+  });
+
+  /** Постов в канале больше, чем разобрано в первой выдаче: остаток найдёт «ещё». */
+  async function withDeepChannel(base: number, maxPosts: number, posts: number) {
+    deps = await setup({ base, web: HITS_PER_SEARCH });
+    const channel = addChannel(deps, posts);
+    if (deps.telegramChannel !== undefined) deps.telegramChannel.maxPosts = maxPosts;
+    await firstPage(deps);
+    return { channel, asked: channel.queries.length };
+  }
+
+  test('новое из канала идёт раньше уже найденного в интернете, без платных поисков', async () => {
+    const { channel, asked } = await withDeepChannel(BASE_LARGE, 3, 9);
+    const searched = deps.web.searches.length;
+    const out = await more(deps, 2);
+    // Три поста из первой выдачи и три новых: в доп. запросе тоже действует maxPosts.
+    expect([out.fromBase, out.fromTelegram ?? 0, out.fromWeb]).toEqual([BASE_LEFTOVER, 6, 0]);
+    expect(channel.queries).toHaveLength(asked + 1);
+    expect(channel.limits.at(-1)).toBe(TELEGRAM_SEARCH_MAX_POSTS_LIMIT);
+    expect(deps.web.searches).toHaveLength(searched);
+    expectOrdered(await entriesOf(deps));
+    expectNoRepeats(await entriesOf(deps));
+    // Результат первой выдачи не затёрт.
+    const stored = await loadSourceResult(deps, REQUEST_ID, 'telegram');
+    expect(stored?.candidates).toHaveLength(3);
+    // Второй раз за выдачу канал не спрашивают.
+    expect((await more(deps, 3)).fromWeb).toBe(SHORTLIST_PAGE_SIZE);
+    expect(channel.queries).toHaveLength(asked + 1);
+  });
+
+  test('запрос к каналу идёт раньше первого нового поиска в интернете', async () => {
+    const { channel } = await withDeepChannel(BASE_LARGE, 1, 2);
+    const order: string[] = [];
+    const search = channel.search.bind(channel);
+    channel.search = async (...args) => {
+      order.push('канал');
+      return search(...args);
+    };
+    const webSearch = deps.web.search.bind(deps.web);
+    deps.web.search = async (query, limit) => {
+      if (!query.startsWith('site:')) order.push('интернет');
+      return webSearch(query, limit);
+    };
+    await more(deps, 2);
+    await more(deps, 3);
+    expect(order.slice(0, 2)).toEqual(['канал', 'интернет']);
+    expect(order.filter((step) => step === 'канал')).toHaveLength(1);
+  });
+
+  test('база заполнила страницу: канал не спрашивают, пока он не понадобится', async () => {
+    const { channel, asked } = await withDeepChannel(2 * SHORTLIST_PAGE_SIZE, 3, 6);
+    deps.web.failure = new Error('интернет не нужен');
+    expect((await more(deps, 2)).fromBase).toBe(SHORTLIST_PAGE_SIZE);
+    expect(channel.queries).toHaveLength(asked);
+    expect((await loadPageState(deps.state, REQUEST_ID))?.telegramExtra).toBeUndefined();
+  });
+
+  test('канал недоступен: страница прежняя, следующая его уже не ждёт', async () => {
+    const { channel, asked } = await withDeepChannel(BASE_LARGE, 3, 9);
+    channel.failWith(new DomainError('external_failure', 'сбой'));
+    const out = await more(deps, 2);
+    expect([out.fromBase, out.fromTelegram, out.fromWeb]).toEqual([BASE_LEFTOVER, 3, 3]);
+    const extra = (await loadPageState(deps.state, REQUEST_ID))?.telegramExtra;
+    expect(extra).toMatchObject({ status: 'unavailable', candidates: [] });
+    channel.failWith(null);
+    await more(deps, 3);
+    expect(channel.queries).toHaveLength(asked + 1);
+  });
+
+  test('времени мало: запрос не начат и остаётся следующей странице', async () => {
+    const { channel, asked } = await withDeepChannel(BASE_LARGE, 3, 9);
+    const deadlineAtMs = deps.clock.now().getTime() + SEARCH_TIME_RESERVE_MS;
+    const input = { requestId: REQUEST_ID, count: SHORTLIST_PAGE_SIZE };
+    const short = { ...turn(2), deadlineAtMs };
+    expect((await showMoreSuppliers.execute(input, deps, short)).fromTelegram).toBe(3);
+    expect(channel.queries).toHaveLength(asked);
+    expect((await more(deps, 3)).fromTelegram).toBe(3);
+    expect(channel.queries).toHaveLength(asked + 1);
+  });
+
+  test('канал выключили посреди выдачи: его находки больше не показываются', async () => {
+    await withDeepChannel(BASE_LARGE, 3, 9);
+    const first = await more(deps, 2, BASE_LEFTOVER + 1);
+    expect([first.fromBase, first.fromTelegram]).toEqual([BASE_LEFTOVER, 1]);
+    delete deps.telegramChannel;
+    const out = await more(deps, 3);
+    expect('fromTelegram' in out).toBe(false);
+    expect(out.fromWeb).toBe(SHORTLIST_PAGE_SIZE);
+  });
+
+  test('подсказка модели называет канал между базой и интернетом', () => {
+    for (const text of [SHORTLIST_PAGING_PROMPT, showMoreSuppliers.description]) {
+      const places = ['баз', 'Telegram-канал', 'интернет'].map((word) => text.indexOf(word));
+      expect(places.every((place) => place >= 0)).toBe(true);
+      expect(places).toEqual([...places].sort((a, b) => a - b));
+    }
   });
 
   test('канал выключен: поля fromTelegram нет, строка сообщения прежняя', async () => {
