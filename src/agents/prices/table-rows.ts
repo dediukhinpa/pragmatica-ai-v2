@@ -6,6 +6,7 @@ import {
   type PriceTier,
   type PriceTierBasis,
 } from '../../kit/domain/models';
+import { readVat, type VatText } from '../../kit/domain/price-vat';
 import { parseNumberText } from '../../kit/domain/number-text';
 import { priceItemKey } from '../../kit/domain/price-diff';
 import {
@@ -32,6 +33,19 @@ import {
   currencyOfMark,
   normalizePriceCell,
 } from './currencies';
+import {
+  columnHeaders,
+  headHeaders,
+  isTitleRow,
+  mentionsVat,
+  neighbourVat,
+  resolveVat,
+  sameHeaderVat,
+  tableVatOf,
+  unclearVatWarnings,
+  vatNeighbours,
+  type TableVat,
+} from './table-vat';
 import { DEFAULT_PRICE_CURRENCY } from './deps';
 
 const PRICE_CURRENCY_FALLBACK = DEFAULT_PRICE_CURRENCY;
@@ -195,6 +209,8 @@ export interface TableRowParams {
   defaultCurrency: string;
   /** Дата цен (ISO), одна на весь импорт. */
   date: string;
+  /** Таблица в файле одна: общая фраза об НДС может стоять и под ценами. */
+  soleTable?: boolean | undefined;
 }
 
 /** Строка, которая не позиция прайса (группа, «по запросу», итог, шапка): только показать. */
@@ -226,8 +242,8 @@ export interface ParsedRows {
   /** Строк данных-позиций в диапазоне (без пропущенных). */
   sourceRowCount: number;
   /**
-   * Что не взято из столбцов остатка, его даты и описания. Запись цен эти предупреждения не
-   * блокируют: у строки просто «нет данных».
+   * Что не взято из столбцов остатка, его даты и описания и у скольких позиций НДС указан
+   * неоднозначно. Запись цен эти предупреждения не блокируют: у строки просто «нет данных».
    */
   stockWarnings: string[];
 }
@@ -578,6 +594,8 @@ interface PlannedItem {
   stockConflict: boolean;
   /** У схлопнутого дубля другое описание: описание не берётся. */
   descriptionConflict: boolean;
+  /** У схлопнутого дубля другой признак НДС рядом с ценой: признак не берётся. */
+  vatConflict: boolean;
 }
 
 /** План разбора строки таблицы (одинаков для счёта строк и для разбора позиций). */
@@ -735,6 +753,81 @@ function stockReadingOf(row: string[], columns: StockColumns): StockReading {
   };
 }
 
+/** Столбцы рядом с ценами, где может стоять признак НДС; в таблице нет слова «НДС» - пусто. */
+function vatColumnsOf(
+  table: readonly string[][],
+  headerRows: number,
+  columns: PriceColumns,
+): number[] {
+  if (!mentionsVat(table)) return [];
+  const priceColumns = priceColumnsOf(columns).map((entry) => entry.column);
+  const headers = headHeaders(table.slice(0, headerRows));
+  return vatNeighbours(table, priceColumns, (column) => headers[column] ?? '');
+}
+
+/** Откуда берётся признак НДС строк таблицы. */
+interface VatSource {
+  header: VatText;
+  neighbours: number[];
+  table: TableVat;
+}
+
+/**
+ * Признак по заголовкам ВЫБРАННЫХ столбцов цены: у столбцов «с НДС» и «без НДС» он свой. Строки
+ * над таблицей заголовком не считаются (их разбирает `tableVatOf`). Другой признак ниже по
+ * листу или вторая шапка без признака делают весь столбец неясным.
+ */
+function headerVatOf(
+  table: readonly string[][],
+  headerRows: number,
+  columns: PriceColumns,
+  plan: readonly PlannedRow[],
+): VatText {
+  const headers = headHeaders(table.slice(0, headerRows));
+  // Идущие подряд строки без цен: среди них бывает вторая шапка, в том числе из двух строк.
+  const blocks: string[][][] = [[]];
+  table.forEach((row, index) => {
+    if (index < headerRows) return;
+    if (plan[index]?.kind === 'data') blocks.push([]);
+    else blocks.at(-1)?.push(row);
+  });
+  const repeated = blocks.flatMap((block) => {
+    const found = columnHeaders(block);
+    return found === undefined ? [] : [found];
+  });
+  const below = table.slice(headerRows);
+  return sameHeaderVat(
+    priceColumnsOf(columns).map(({ column }) => {
+      // Строки с непригодной ценой («по запросу, с НДС») тоже спорят с заголовком столбца.
+      const mentions = below.flatMap((row) => {
+        const read = readVat(cellOf(row, column));
+        return read.kind === 'absent' || isTitleRow(row) ? [] : [read];
+      });
+      const all = [headers, ...repeated].map((names) => readVat(names[column] ?? ''));
+      return sameHeaderVat([...all, ...mentions]);
+    }),
+  );
+}
+
+function vatSourceOf(
+  table: readonly string[][],
+  params: TableRowParams,
+  plan: readonly PlannedRow[],
+): VatSource | undefined {
+  const { headerRows, columns } = params;
+  if (!mentionsVat(table)) return undefined;
+  const isData = (row: PlannedRow): boolean => row.kind === 'data';
+  return {
+    header: headerVatOf(table, headerRows, columns, plan),
+    neighbours: vatColumnsOf(table, headerRows, columns),
+    table: tableVatOf(table, {
+      first: plan.findIndex(isData),
+      last: plan.length - 1 - [...plan].reverse().findIndex(isData),
+      sole: params.soleTable === true,
+    }),
+  };
+}
+
 /**
  * План разбора всей таблицы. Здесь строится название позиции (группы, объединённые ячейки,
  * варианты), пропускаются повторные шапки и схлопываются полные дубли: счёт строк исходника
@@ -753,6 +846,7 @@ function planTable(
   const nameIsVariant = (columns.variantColumns ?? []).includes(columns.name);
   const firstSeen = new Map<string, number>();
   const stockColumns = stockColumnsOf(table, headerRows, columns);
+  const vatColumns = vatColumnsOf(table, headerRows, columns);
   let groupName = '';
   let lastName = '';
   for (let index = 0; index < table.length; index += 1) {
@@ -804,6 +898,7 @@ function planTable(
       sku: composeSku(cellOf(row, columns.sku), variants),
       stockConflict: false,
       descriptionConflict: false,
+      vatConflict: false,
     };
     if (item.name !== '' && item.price.kind === 'ok') {
       const key = duplicateKey(item, row, columns);
@@ -816,6 +911,8 @@ function planTable(
           const reading = stockReadingOf(row, stockColumns);
           if (!sameStock(before, reading)) kept.stockConflict = true;
           if (!sameDescription(before, reading)) kept.descriptionConflict = true;
+          const vats = [table[first] ?? [], row].map((r) => neighbourVat(r, vatColumns));
+          if (JSON.stringify(vats[0]) !== JSON.stringify(vats[1])) kept.vatConflict = true;
         }
         plan.push({
           kind: 'skip',
@@ -955,6 +1052,8 @@ export function parseTableRows(
   const plan = planOf(table, params.headerRows, params.columns);
   const stockColumns = stockColumnsOf(table, params.headerRows, params.columns);
   const stockReport = emptyStockReport();
+  const vatSource = vatSourceOf(table, params, plan);
+  let unclearVat = 0;
   // Дата цен - момент разбора: от него же считается «будущая» дата остатка.
   const today = stockToday(new Date(params.date));
   const last = Math.min(to, table.length);
@@ -992,6 +1091,16 @@ export function parseTableRows(
       if (planned.stockConflict || planned.descriptionConflict) stockReport.conflicts += 1;
       if (planned.stockConflict) reading.quantity = { kind: 'empty' };
       if (planned.descriptionConflict) reading.description = '';
+      let vat =
+        vatSource === undefined
+          ? undefined
+          : resolveVat(
+              vatSource.header,
+              neighbourVat(row, vatSource.neighbours),
+              vatSource.table,
+            );
+      if (planned.vatConflict) vat = 'unclear';
+      if (vat === 'unclear') unclearVat += 1;
       const item: PriceItem = {
         supplierId: params.supplierId,
         productName: name,
@@ -1005,6 +1114,7 @@ export function parseTableRows(
           : {}),
         ...(price.qualifier === undefined ? {} : { priceQualifier: price.qualifier }),
         ...(price.max === undefined ? {} : { priceMax: price.max }),
+        ...(vat === undefined || vat === 'unclear' ? {} : { priceVat: vat }),
         ...stockFieldsOf(reading, today, stockReport),
       };
       items.push(item);
@@ -1017,6 +1127,10 @@ export function parseTableRows(
     rejected,
     skipped,
     sourceRowCount,
-    stockWarnings: [...stockColumns.warnings, ...stockWarnings(stockReport)],
+    stockWarnings: [
+      ...stockColumns.warnings,
+      ...stockWarnings(stockReport),
+      ...unclearVatWarnings(unclearVat),
+    ],
   };
 }

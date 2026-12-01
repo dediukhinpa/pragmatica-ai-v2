@@ -100,14 +100,14 @@ export class PostgresImportStaging implements ImportStaging {
           `INSERT INTO import_staging_items
              (import_id, product_name, sku, price, currency, price_date, price_tiers,
               price_qualifier, price_max, price_tier_basis,
-              stock_quantity, stock_date, description)
+              stock_quantity, stock_date, description, price_vat)
            SELECT $1, e.value->>'productName', e.value->>'sku',
                   (e.value->>'price')::numeric, e.value->>'currency',
                   (e.value->>'date')::timestamptz, e.value->'priceTiers',
                   e.value->>'priceQualifier', (e.value->>'priceMax')::numeric,
                   COALESCE(e.value->>'priceTierBasis', 'quantity'),
                   (e.value->>'stockQuantity')::numeric, (e.value->>'stockDate')::date,
-                  e.value->>'description'
+                  e.value->>'description', e.value->>'priceVat'
            FROM jsonb_array_elements($2::text::jsonb) WITH ORDINALITY AS e(value, ord)
            ORDER BY e.ord`,
           [importId, JSON.stringify(chunk.items)],
@@ -134,7 +134,8 @@ export class PostgresImportStaging implements ImportStaging {
     const rows = await this.db.query(
       `SELECT product_name, sku, price, currency, price_date, price_tiers,
               price_qualifier, price_max, price_tier_basis, stock_quantity,
-              to_char(stock_date, 'YYYY-MM-DD') AS stock_date, description
+              to_char(stock_date, 'YYYY-MM-DD') AS stock_date, description,
+              price_vat
        FROM import_staging_items
        WHERE import_id = $1 ORDER BY id`,
       [importId],

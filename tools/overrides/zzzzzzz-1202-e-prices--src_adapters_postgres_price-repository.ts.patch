@@ -8,13 +8,15 @@
  import type { Embedder, IdempotencyKey } from '@business-ai/core';
  import type { PriceRepository, SaveImportOptions, SupplierProductSearchOptions } from '../../ports/repositories.owned';
  import { toVectorLiteral, type PgClient, type PgParam, type PgRow } from '@business-ai/adapters';
-@@ -32,11 +33,45 @@
+@@ -32,11 +33,44 @@
  const COMPARABLE_PRICE_SQL =
    `(price * CASE WHEN price_vat = 'excluded' THEN ${1 + COMPARISON_VAT_PERCENT / 100} ELSE 1 END)`;
  
 -const COLUMNS =
 -  'supplier_id, product_name, sku, price, currency, price_date, price_tiers, ' +
 -  'price_qualifier, price_max, price_tier_basis, source_file';
+-/** Колонки для запросов, где нужен признак НДС (порядок по цене для сравнения). */
+-const COLUMNS_WITH_VAT = `${COLUMNS}, price_vat`;
 +/** Дата остатка: столбец типа date, наружу отдаётся текстом (см. `selectList`). */
 +const STOCK_DATE_COLUMN = 'stock_date';
 +const ROW_COLUMNS: readonly string[] = [
@@ -32,13 +34,12 @@
 +  'stock_quantity',
 +  STOCK_DATE_COLUMN,
 +  'description',
++  // Во всех выборках: прайс читают, меняют и пишут целиком, и сверка базы перед записью
++  // считает отпечаток по тем же полям. Выборка без признака стирала бы его.
++  'price_vat',
 +];
- /** Колонки для запросов, где нужен признак НДС (порядок по цене для сравнения). */
--const COLUMNS_WITH_VAT = `${COLUMNS}, price_vat`;
-+const ROW_COLUMNS_WITH_VAT: readonly string[] = [...ROW_COLUMNS, 'price_vat'];
 +/** Столбцы как есть: только для CTE и подзапросов, строки которых читает внешняя выборка. */
 +const COLUMNS = ROW_COLUMNS.join(', ');
-+const COLUMNS_WITH_VAT = ROW_COLUMNS_WITH_VAT.join(', ');
 +
 +/**
 + * Список выборки, строки которой уходят в код. Дата остатка - текстом `YYYY-MM-DD`: значение
@@ -54,14 +55,23 @@
 +    .join(', ');
 +}
 +const SELECT_COLUMNS = selectList(ROW_COLUMNS);
-+const SELECT_COLUMNS_WITH_VAT = selectList(ROW_COLUMNS_WITH_VAT);
  
  /**
   * Минимальная длина токена (в символах Unicode), с которой `hay LIKE '%t%'` разумно отдавать
-@@ -160,6 +195,7 @@
+@@ -61,7 +95,7 @@
+   params.push(0);
+   return {
+     sql: `WITH matched AS (
+-  SELECT id, created_at, ${COLUMNS_WITH_VAT} FROM price_items
++  SELECT id, created_at, ${COLUMNS} FROM price_items
+   WHERE ${conditions.join(' AND ')}
+ )`,
+     params,
+@@ -160,6 +194,8 @@
      ...(item.priceQualifier === undefined ? {} : { priceQualifier: item.priceQualifier }),
      ...(item.priceMax === undefined ? {} : { priceMax: item.priceMax }),
      ...(item.sourceFile === undefined ? {} : { sourceFile: item.sourceFile }),
++    ...(item.priceVat === undefined ? {} : { priceVat: item.priceVat }),
 +    ...pickStockFields(item),
    };
  }
@@ -117,12 +127,13 @@
            [supplierId],
          );
          if (!options.isExpectedBase(parsePriceRows(current))) {
-@@ -453,13 +514,15 @@
+@@ -453,13 +514,16 @@
            `INSERT INTO price_items
               (supplier_id, product_name, sku, price, currency, price_date,
                import_key, import_hash, price_tiers, price_qualifier, price_max,
 -              price_tier_basis, source_file)
-+              price_tier_basis, source_file, stock_quantity, stock_date, description)
++              price_tier_basis, source_file, stock_quantity, stock_date, description,
++              price_vat)
             SELECT $1, e.value->>'productName', e.value->>'sku',
                    (e.value->>'price')::numeric, e.value->>'currency',
                    (e.value->>'date')::timestamptz, $2, $3, e.value->'priceTiers',
@@ -131,16 +142,18 @@
 -                  COALESCE($5::text, e.value->>'sourceFile')
 +                  COALESCE($5::text, e.value->>'sourceFile'),
 +                  (e.value->>'stockQuantity')::numeric, (e.value->>'stockDate')::date,
-+                  e.value->>'description'
++                  e.value->>'description', e.value->>'priceVat'
             FROM jsonb_array_elements($4::text::jsonb) WITH ORDINALITY AS e(value, ord)
             ORDER BY e.ord`,
            [
-@@ -564,7 +627,8 @@
+@@ -562,9 +626,9 @@
+     const version = await this.versionOf(supplierId);
+     const cached = this.snapshots.get(supplierId);
      if (cached !== undefined && cached.version === version) return copyItems(cached.items);
-     // Признак НДС нужен шорт-листу (цены поставщика, названного человеком).
+-    // Признак НДС нужен шорт-листу (цены поставщика, названного человеком).
      const rows = await this.db.query(
 -      `SELECT ${COLUMNS_WITH_VAT} FROM price_items WHERE supplier_id = $1 ORDER BY id`,
-+      `SELECT ${SELECT_COLUMNS_WITH_VAT} FROM price_items
++      `SELECT ${SELECT_COLUMNS} FROM price_items
 +       WHERE supplier_id = $1 ORDER BY id`,
        [supplierId],
      );
@@ -154,12 +167,28 @@
         LIMIT ${matched.limitParam}`,
        matched.params,
      );
+@@ -636,13 +700,13 @@
+       `${matched.sql},
+        latest AS (
+          SELECT DISTINCT ON (supplier_id, currency, lower(product_name), coalesce(sku, ''))
+-                id, ${COLUMNS_WITH_VAT}
++                id, ${COLUMNS}
+          FROM matched
+          ORDER BY supplier_id, currency, lower(product_name), coalesce(sku, ''),
+                   price_date DESC, created_at DESC, id DESC
+        ),
+        best AS (
+-         SELECT DISTINCT ON (supplier_id, currency) ${COLUMNS_WITH_VAT}
++         SELECT DISTINCT ON (supplier_id, currency) ${COLUMNS}
+          FROM latest ORDER BY supplier_id, currency, ${COMPARABLE_PRICE_SQL}, id
+        ),
+        ranked AS (
 @@ -650,7 +714,7 @@
                    PARTITION BY currency ORDER BY ${COMPARABLE_PRICE_SQL}, supplier_id) AS place
           FROM best
         )
 -       SELECT ${COLUMNS_WITH_VAT} FROM ranked ORDER BY place, currency, supplier_id
-+       SELECT ${SELECT_COLUMNS_WITH_VAT} FROM ranked ORDER BY place, currency, supplier_id
++       SELECT ${SELECT_COLUMNS} FROM ranked ORDER BY place, currency, supplier_id
         LIMIT ${matched.limitParam}`,
        matched.params,
      );
@@ -168,7 +197,7 @@
    UNION ALL SELECT id, ord, 1 AS part FROM siblings
  )
 -SELECT ${COLUMNS_WITH_VAT.split(', ').map((column) => `p.${column}`).join(', ')}, p.created_at
-+SELECT ${selectList(ROW_COLUMNS_WITH_VAT, 'p.')}, p.created_at
++SELECT ${selectList(ROW_COLUMNS, 'p.')}, p.created_at
  FROM result r JOIN price_items p ON p.id = r.id
  ORDER BY r.part, r.ord, p.id`;
      // Поиск по HNSW берёт `ef_search` кандидатов; значение действует только внутри транзакции.

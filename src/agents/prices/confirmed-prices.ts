@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { findPriceJumpsSteps, priceItemKey, type PriceChange } from '../../kit/domain/price-diff';
 import { priceItemSchema, type PriceItem } from '../../kit/domain/models';
 import { omitStockFields } from '../../kit/domain/price-stock';
+import { omitVat } from '../../kit/domain/price-vat';
 import { stateEntries } from '@business-ai/core';
 import { stableHash, toStoredJson } from '@business-ai/core';
 import { CONFIRMED_PRICE_NAMESPACE, type PricesDeps } from './deps';
@@ -89,10 +90,12 @@ export async function saveConfirmedPrices(
     const items = after.get(bucket) ?? [];
     const was = before.get(bucket) ?? [];
     if (sameItems(was, items)) continue;
-    // Здесь хранится история цен: остаток и описание ей не нужны, а описания (до 1000 знаков у
-    // строки) раздули бы записи и переписывали корзины при каждом новом остатке.
-    const stored = items.map(omitStockFields);
-    if (stableHash(was.map(omitStockFields)) === stableHash(stored)) continue;
+    // Здесь хранится история цен: остаток, описание и НДС ей не нужны (скачки считаются по
+    // числу), а описания (до 1000 знаков у строки) раздули бы записи. Сравниваются наборы без
+    // этих полей, поэтому новый остаток или признак НДС корзину не переписывает.
+    const plain = (item: PriceItem): PriceItem => omitVat(omitStockFields(item));
+    const stored = items.map(plain);
+    if (stableHash(was.map(plain)) === stableHash(stored)) continue;
     await deps.state.put(
       CONFIRMED_PRICE_NAMESPACE,
       `${supplierPrefix(supplierId)}${bucket}`,

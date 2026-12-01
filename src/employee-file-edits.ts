@@ -4,6 +4,7 @@ import type { WorkflowStateStore } from '@business-ai/core';
 import { priceItemKey } from './kit/domain/price-diff';
 import type { PriceItem } from './kit/domain/models';
 import { omitStockFields, pickStockFields } from './kit/domain/price-stock';
+import { omitVat } from './kit/domain/price-vat';
 import { priceFileStream } from './kit/domain/price-file-stream';
 
 /**
@@ -135,7 +136,8 @@ export function protectEmployeeEdits(
     kept += 1;
     // Сотрудник подтвердил цену, а не остаток: остаток, его дата и описание - из этого файла.
     // Нет их в файле - «нет данных»: прежний остаток этим файлом не подтверждён.
-    return { ...omitStockFields(row), ...pickStockFields(item) };
+    // НДС не переносится: в файле он относится к другой цене, а свой сотрудник не подтверждал.
+    return { ...omitVat(omitStockFields(row)), ...pickStockFields(item) };
   });
   return { items: result, kept };
 }

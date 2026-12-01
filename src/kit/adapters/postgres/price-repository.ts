@@ -73,12 +73,12 @@ const ROW_COLUMNS: readonly string[] = [
   'stock_quantity',
   STOCK_DATE_COLUMN,
   'description',
+  // Во всех выборках: прайс читают, меняют и пишут целиком, и сверка базы перед записью
+  // считает отпечаток по тем же полям. Выборка без признака стирала бы его.
+  'price_vat',
 ];
-/** Колонки для запросов, где нужен признак НДС (порядок по цене для сравнения). */
-const ROW_COLUMNS_WITH_VAT: readonly string[] = [...ROW_COLUMNS, 'price_vat'];
 /** Столбцы как есть: только для CTE и подзапросов, строки которых читает внешняя выборка. */
 const COLUMNS = ROW_COLUMNS.join(', ');
-const COLUMNS_WITH_VAT = ROW_COLUMNS_WITH_VAT.join(', ');
 
 /**
  * Список выборки, строки которой уходят в код. Дата остатка - текстом `YYYY-MM-DD`: значение
@@ -94,7 +94,6 @@ function selectList(columns: readonly string[], prefix = ''): string {
     .join(', ');
 }
 const SELECT_COLUMNS = selectList(ROW_COLUMNS);
-const SELECT_COLUMNS_WITH_VAT = selectList(ROW_COLUMNS_WITH_VAT);
 
 /**
  * Минимальная длина токена (в символах Unicode), с которой `hay LIKE '%t%'` разумно отдавать
@@ -119,7 +118,7 @@ function matchedCte(
   params.push(0);
   return {
     sql: `WITH matched AS (
-  SELECT id, created_at, ${COLUMNS_WITH_VAT} FROM price_items
+  SELECT id, created_at, ${COLUMNS} FROM price_items
   WHERE ${conditions.join(' AND ')}
 )`,
     params,
@@ -218,6 +217,7 @@ function toBatchRow(item: PriceItem): Record<string, unknown> {
     ...(item.priceQualifier === undefined ? {} : { priceQualifier: item.priceQualifier }),
     ...(item.priceMax === undefined ? {} : { priceMax: item.priceMax }),
     ...(item.sourceFile === undefined ? {} : { sourceFile: item.sourceFile }),
+    ...(item.priceVat === undefined ? {} : { priceVat: item.priceVat }),
     ...pickStockFields(item),
   };
 }
@@ -537,7 +537,8 @@ export class PostgresPriceRepository implements PriceRepository {
           `INSERT INTO price_items
              (supplier_id, product_name, sku, price, currency, price_date,
               import_key, import_hash, price_tiers, price_qualifier, price_max,
-              price_tier_basis, source_file, stock_quantity, stock_date, description)
+              price_tier_basis, source_file, stock_quantity, stock_date, description,
+              price_vat)
            SELECT $1, e.value->>'productName', e.value->>'sku',
                   (e.value->>'price')::numeric, e.value->>'currency',
                   (e.value->>'date')::timestamptz, $2, $3, e.value->'priceTiers',
@@ -545,7 +546,7 @@ export class PostgresPriceRepository implements PriceRepository {
                   COALESCE(e.value->>'priceTierBasis', 'quantity'),
                   COALESCE($5::text, e.value->>'sourceFile'),
                   (e.value->>'stockQuantity')::numeric, (e.value->>'stockDate')::date,
-                  e.value->>'description'
+                  e.value->>'description', e.value->>'priceVat'
            FROM jsonb_array_elements($4::text::jsonb) WITH ORDINALITY AS e(value, ord)
            ORDER BY e.ord`,
           [
@@ -648,9 +649,8 @@ export class PostgresPriceRepository implements PriceRepository {
     const version = await this.versionOf(supplierId);
     const cached = this.snapshots.get(supplierId);
     if (cached !== undefined && cached.version === version) return copyItems(cached.items);
-    // Признак НДС нужен шорт-листу (цены поставщика, названного человеком).
     const rows = await this.db.query(
-      `SELECT ${SELECT_COLUMNS_WITH_VAT} FROM price_items
+      `SELECT ${SELECT_COLUMNS} FROM price_items
        WHERE supplier_id = $1 ORDER BY id`,
       [supplierId],
     );
@@ -723,13 +723,13 @@ export class PostgresPriceRepository implements PriceRepository {
       `${matched.sql},
        latest AS (
          SELECT DISTINCT ON (supplier_id, currency, lower(product_name), coalesce(sku, ''))
-                id, ${COLUMNS_WITH_VAT}
+                id, ${COLUMNS}
          FROM matched
          ORDER BY supplier_id, currency, lower(product_name), coalesce(sku, ''),
                   price_date DESC, created_at DESC, id DESC
        ),
        best AS (
-         SELECT DISTINCT ON (supplier_id, currency) ${COLUMNS_WITH_VAT}
+         SELECT DISTINCT ON (supplier_id, currency) ${COLUMNS}
          FROM latest ORDER BY supplier_id, currency, ${COMPARABLE_PRICE_SQL}, id
        ),
        ranked AS (
@@ -737,7 +737,7 @@ export class PostgresPriceRepository implements PriceRepository {
                   PARTITION BY currency ORDER BY ${COMPARABLE_PRICE_SQL}, supplier_id) AS place
          FROM best
        )
-       SELECT ${SELECT_COLUMNS_WITH_VAT} FROM ranked ORDER BY place, currency, supplier_id
+       SELECT ${SELECT_COLUMNS} FROM ranked ORDER BY place, currency, supplier_id
        LIMIT ${matched.limitParam}`,
       matched.params,
     );
@@ -830,7 +830,7 @@ result AS (
   SELECT id, ord, 0 AS part FROM picked
   UNION ALL SELECT id, ord, 1 AS part FROM siblings
 )
-SELECT ${selectList(ROW_COLUMNS_WITH_VAT, 'p.')}, p.created_at
+SELECT ${selectList(ROW_COLUMNS, 'p.')}, p.created_at
 FROM result r JOIN price_items p ON p.id = r.id
 ORDER BY r.part, r.ord, p.id`;
     // Поиск по HNSW берёт `ef_search` кандидатов; значение действует только внутри транзакции.

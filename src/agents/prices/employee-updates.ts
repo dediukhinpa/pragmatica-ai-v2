@@ -103,13 +103,15 @@ export function priceListHash(items: readonly PriceItem[]): string {
 
 function latestPricesRows(items: readonly PriceItem[]): Array<[string, ...Array<string | number>]> {
   return [...latestPrices(items).values()]
-    // Признак цены входит в отпечаток, только если он есть: прежние отпечатки не меняются.
+    // Признак цены и НДС входят в отпечаток, только если они есть: прежние отпечатки строк
+    // без них не меняются.
     .map((item): [string, ...Array<string | number>] => [
       priceItemKey(item),
       item.price,
       item.currency,
       ...(item.priceQualifier === undefined ? [] : [item.priceQualifier, item.priceMax ?? 0]),
       ...stockMarks(item),
+      ...(item.priceVat === undefined ? [] : ['vat', item.priceVat]),
     ])
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
 }
@@ -210,9 +212,10 @@ function planUpdate(
       return question(index, 'same_price', `Цена «${old.productName}» уже ${old.price}.`, [old]);
     }
     // Признак («от», диапазон) и его верхняя граница относились к прежней цене - снимаются.
+    // НДС тоже: новую цену могли назвать с другим НДС, а из слов его код не берёт.
     // Остаток с его датой и описание от цены не зависят и остаются; дата остатка не обновляется,
     // хотя дата цены новая: иначе старый остаток выглядел бы свежим.
-    const { priceQualifier: _q, priceMax: _m, ...exact } = old;
+    const { priceQualifier: _q, priceMax: _m, priceVat: _v, ...exact } = old;
     return { item: { ...exact, price: update.price, date: now }, old };
   }
   const canAdd = update.addIfMissing && update.productName !== undefined;
