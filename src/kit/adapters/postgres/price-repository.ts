@@ -18,6 +18,7 @@ import {
   type PriceTier,
   type PriceVat,
 } from '../../domain/models';
+import { isStockDay, pickStockFields, type PriceStockFields } from '../../domain/price-stock';
 import type { Embedder, IdempotencyKey } from '@business-ai/core';
 import type {
   PriceRepository,
@@ -55,11 +56,45 @@ const COMPARISON_VAT_PERCENT = 22;
 const COMPARABLE_PRICE_SQL =
   `(price * CASE WHEN price_vat = 'excluded' THEN ${1 + COMPARISON_VAT_PERCENT / 100} ELSE 1 END)`;
 
-const COLUMNS =
-  'supplier_id, product_name, sku, price, currency, price_date, price_tiers, ' +
-  'price_qualifier, price_max, price_tier_basis, source_file';
+/** Дата остатка: столбец типа date, наружу отдаётся текстом (см. `selectList`). */
+const STOCK_DATE_COLUMN = 'stock_date';
+const ROW_COLUMNS: readonly string[] = [
+  'supplier_id',
+  'product_name',
+  'sku',
+  'price',
+  'currency',
+  'price_date',
+  'price_tiers',
+  'price_qualifier',
+  'price_max',
+  'price_tier_basis',
+  'source_file',
+  'stock_quantity',
+  STOCK_DATE_COLUMN,
+  'description',
+];
 /** Колонки для запросов, где нужен признак НДС (порядок по цене для сравнения). */
-const COLUMNS_WITH_VAT = `${COLUMNS}, price_vat`;
+const ROW_COLUMNS_WITH_VAT: readonly string[] = [...ROW_COLUMNS, 'price_vat'];
+/** Столбцы как есть: только для CTE и подзапросов, строки которых читает внешняя выборка. */
+const COLUMNS = ROW_COLUMNS.join(', ');
+const COLUMNS_WITH_VAT = ROW_COLUMNS_WITH_VAT.join(', ');
+
+/**
+ * Список выборки, строки которой уходят в код. Дата остатка - текстом `YYYY-MM-DD`: значение
+ * типа date драйвер превращает в момент времени, и по поясу процесса день мог бы сдвинуться.
+ */
+function selectList(columns: readonly string[], prefix = ''): string {
+  return columns
+    .map((column) =>
+      column === STOCK_DATE_COLUMN
+        ? `to_char(${prefix}${column}, 'YYYY-MM-DD') AS ${column}`
+        : `${prefix}${column}`,
+    )
+    .join(', ');
+}
+const SELECT_COLUMNS = selectList(ROW_COLUMNS);
+const SELECT_COLUMNS_WITH_VAT = selectList(ROW_COLUMNS_WITH_VAT);
 
 /**
  * Минимальная длина токена (в символах Unicode), с которой `hay LIKE '%t%'` разумно отдавать
@@ -183,6 +218,7 @@ function toBatchRow(item: PriceItem): Record<string, unknown> {
     ...(item.priceQualifier === undefined ? {} : { priceQualifier: item.priceQualifier }),
     ...(item.priceMax === undefined ? {} : { priceMax: item.priceMax }),
     ...(item.sourceFile === undefined ? {} : { sourceFile: item.sourceFile }),
+    ...pickStockFields(item),
   };
 }
 
@@ -236,6 +272,8 @@ function fastPriceItem(row: PgRow): PriceItem | undefined {
   if (basis !== undefined && basis !== 'quantity' && basis !== 'order_sum') return undefined;
   const vat = row['price_vat'];
   if (vat !== null && vat !== undefined && !isPriceVat(vat)) return undefined;
+  const stock = fastStock(row);
+  if (stock === 'bad') return undefined;
   return {
     supplierId,
     productName,
@@ -249,7 +287,30 @@ function fastPriceItem(row: PgRow): PriceItem | undefined {
     ...qualifierFields,
     ...(typeof sourceFile === 'string' && sourceFile !== '' ? { sourceFile } : {}),
     ...(vat === null || vat === undefined ? {} : { priceVat: vat }),
+    ...stock,
   };
+}
+
+/** Остаток, его дата и описание из строки; неожиданная форма - 'bad' (разбор прежним путём). */
+function fastStock(row: PgRow): PriceStockFields | 'bad' {
+  const quantity = row['stock_quantity'];
+  const day = row[STOCK_DATE_COLUMN];
+  const description = row['description'];
+  const result: PriceStockFields = {};
+  if (quantity !== null && quantity !== undefined) {
+    const value = Number(quantity);
+    if (!Number.isFinite(value)) return 'bad';
+    result.stockQuantity = value;
+  }
+  if (day !== null && day !== undefined) {
+    if (typeof day !== 'string' || !isStockDay(day)) return 'bad';
+    result.stockDate = day;
+  }
+  if (description !== null && description !== undefined) {
+    if (typeof description !== 'string') return 'bad';
+    result.description = description;
+  }
+  return result;
 }
 
 /** Значение столбца `price_vat` из известных (CHECK миграции 039). */
@@ -452,7 +513,7 @@ export class PostgresPriceRepository implements PriceRepository {
       // запись и должен выйти выше, а не получить «прайс изменился». Ошибка откатывает и ключ.
       if (options.isExpectedBase !== undefined) {
         const current = await tx.query(
-          `SELECT ${COLUMNS} FROM price_items WHERE supplier_id = $1 ORDER BY id`,
+          `SELECT ${SELECT_COLUMNS} FROM price_items WHERE supplier_id = $1 ORDER BY id`,
           [supplierId],
         );
         if (!options.isExpectedBase(parsePriceRows(current))) {
@@ -476,13 +537,15 @@ export class PostgresPriceRepository implements PriceRepository {
           `INSERT INTO price_items
              (supplier_id, product_name, sku, price, currency, price_date,
               import_key, import_hash, price_tiers, price_qualifier, price_max,
-              price_tier_basis, source_file)
+              price_tier_basis, source_file, stock_quantity, stock_date, description)
            SELECT $1, e.value->>'productName', e.value->>'sku',
                   (e.value->>'price')::numeric, e.value->>'currency',
                   (e.value->>'date')::timestamptz, $2, $3, e.value->'priceTiers',
                   e.value->>'priceQualifier', (e.value->>'priceMax')::numeric,
                   COALESCE(e.value->>'priceTierBasis', 'quantity'),
-                  COALESCE($5::text, e.value->>'sourceFile')
+                  COALESCE($5::text, e.value->>'sourceFile'),
+                  (e.value->>'stockQuantity')::numeric, (e.value->>'stockDate')::date,
+                  e.value->>'description'
            FROM jsonb_array_elements($4::text::jsonb) WITH ORDINALITY AS e(value, ord)
            ORDER BY e.ord`,
           [
@@ -587,7 +650,8 @@ export class PostgresPriceRepository implements PriceRepository {
     if (cached !== undefined && cached.version === version) return copyItems(cached.items);
     // Признак НДС нужен шорт-листу (цены поставщика, названного человеком).
     const rows = await this.db.query(
-      `SELECT ${COLUMNS_WITH_VAT} FROM price_items WHERE supplier_id = $1 ORDER BY id`,
+      `SELECT ${SELECT_COLUMNS_WITH_VAT} FROM price_items
+       WHERE supplier_id = $1 ORDER BY id`,
       [supplierId],
     );
     const items = parsePriceRows(rows);
@@ -637,7 +701,7 @@ export class PostgresPriceRepository implements PriceRepository {
     matched.params[matched.params.length - 1] = limit;
     const rows = await this.db.query(
       `${matched.sql}
-       SELECT ${COLUMNS} FROM matched ORDER BY ${COMPARABLE_PRICE_SQL}, id
+       SELECT ${SELECT_COLUMNS} FROM matched ORDER BY ${COMPARABLE_PRICE_SQL}, id
        LIMIT ${matched.limitParam}`,
       matched.params,
     );
@@ -673,7 +737,7 @@ export class PostgresPriceRepository implements PriceRepository {
                   PARTITION BY currency ORDER BY ${COMPARABLE_PRICE_SQL}, supplier_id) AS place
          FROM best
        )
-       SELECT ${COLUMNS_WITH_VAT} FROM ranked ORDER BY place, currency, supplier_id
+       SELECT ${SELECT_COLUMNS_WITH_VAT} FROM ranked ORDER BY place, currency, supplier_id
        LIMIT ${matched.limitParam}`,
       matched.params,
     );
@@ -766,7 +830,7 @@ result AS (
   SELECT id, ord, 0 AS part FROM picked
   UNION ALL SELECT id, ord, 1 AS part FROM siblings
 )
-SELECT ${COLUMNS_WITH_VAT.split(', ').map((column) => `p.${column}`).join(', ')}, p.created_at
+SELECT ${selectList(ROW_COLUMNS_WITH_VAT, 'p.')}, p.created_at
 FROM result r JOIN price_items p ON p.id = r.id
 ORDER BY r.part, r.ord, p.id`;
     // Поиск по HNSW берёт `ef_search` кандидатов; значение действует только внутри транзакции.
@@ -796,7 +860,7 @@ ORDER BY r.part, r.ord, p.id`;
     const wanted = normalizeSku(sku);
     if (wanted === '') return [];
     const rows = await this.db.query(
-      `SELECT ${COLUMNS} FROM price_items
+      `SELECT ${SELECT_COLUMNS} FROM price_items
        WHERE sku IS NOT NULL AND ${SKU_NORM_SQL} = $1::text
        ORDER BY id LIMIT $2::int`,
       [wanted, limit],
@@ -823,7 +887,7 @@ ORDER BY r.part, r.ord, p.id`;
     for (let from = 0; from < keys.length; from += SKU_BATCH_SIZE) {
       const chunk = keys.slice(from, from + SKU_BATCH_SIZE);
       const rows = await this.db.query(
-        `SELECT sku_key, ${COLUMNS} FROM (
+        `SELECT sku_key, ${SELECT_COLUMNS} FROM (
            SELECT ${SKU_NORM_SQL} AS sku_key, ${COLUMNS},
                   row_number() OVER (PARTITION BY ${SKU_NORM_SQL} ORDER BY id) AS place,
                   id

@@ -9,6 +9,7 @@ import {
 } from '../../kit/domain/price-diff';
 import { DomainError } from '@business-ai/core';
 import { PRICE_QUALIFIERS, priceItemSchema } from '../../kit/domain/models';
+import { omitStockFields } from '../../kit/domain/price-stock';
 import { shownPrice } from '../../kit/domain/market-price';
 import type { TableCell, TableSheet } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
@@ -194,7 +195,13 @@ export const previewPriceChanges = defineTool<PreviewInput, PreviewOutput, Price
       diffHash,
       jumpHash,
       meta,
-      diff,
+      // Файл изменений показывает цены: остаток и описание в состоянии не хранятся (их место -
+      // staging и база), иначе запись большого прайса растёт на мегабайты.
+      diff: {
+        ...diff,
+        added: diff.added.map(omitStockFields),
+        removed: diff.removed.map(omitStockFields),
+      },
     };
     await writeState(state, PREVIEW_NAMESPACE, importId, preview);
     return {

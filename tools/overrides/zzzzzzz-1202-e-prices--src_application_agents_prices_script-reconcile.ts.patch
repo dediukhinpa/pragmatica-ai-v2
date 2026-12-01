@@ -1,0 +1,166 @@
+--- src/application/agents/prices/script-reconcile.ts
++++ src/application/agents/prices/script-reconcile.ts
+@@ -1,7 +1,8 @@
+ import { priceItemKey } from '../../../domain/price-diff';
+ import { type PriceItem } from '../../../domain/models';
++import type { StockReport } from '../../../domain/price-stock';
+ import { type ValidationIssue } from '@business-ai/core';
+-import type { ParsedScriptItems, ScriptPriceItem } from './script-price-items';
++import { dropStockConflicts, type ParsedScriptItems, type ScriptPriceItem } from './script-price-items';
+ 
+ /**
+  * Сверка результата скрипта до записи в staging (этап 111, тема 3) и разница «было/стало» при
+@@ -96,7 +97,7 @@
+ }
+ 
+ /** Таблицы исходника: таблица -> строки -> ячейки. */
+-type SourceTables = readonly (readonly (readonly string[])[])[];
++export type SourceTables = readonly (readonly (readonly string[])[])[];
+ 
+ /** Доля строк с ценами в исходнике, использованных позициями; ниже - скрипт потерял цены.
+  * 0.8, а не 0.6: потеря трети прайса не должна проходить молча (решение владельца 28.10). */
+@@ -124,12 +125,12 @@
+ const FROM_CELL = /^от\s*\d/iu;
+ const TOTAL_CELL = /^(?:итого|всего|сумма|total)(?![\p{L}])/iu;
+ 
+-function numberKey(value: number): string {
++export function numberKey(value: number): string {
+   return value.toFixed(PRICE_ROUND_DIGITS);
+ }
+ 
+ /** Все числа ячейки (с учётом пробелов-разделителей тысяч и запятой). */
+-function numbersOf(cell: string): string[] {
++export function numbersOf(cell: string): string[] {
+   const out: string[] = [];
+   for (const match of cell.matchAll(NUMBER_TOKEN)) {
+     const raw = match[0];
+@@ -146,7 +147,7 @@
+   return out;
+ }
+ 
+-function wordsOf(text: string): string[] {
++export function wordsOf(text: string): string[] {
+   return text
+     .toLowerCase()
+     .replace(/ё/gu, 'е')
+@@ -169,18 +170,18 @@
+ }
+ 
+ /** Слова, по которым позицию ищем в исходнике: название и вариант. */
+-function itemWords(item: PriceItem): string[] {
++export function itemWords(item: PriceItem): string[] {
+   return [...new Set(wordsOf(item.productName))];
+ }
+ 
+ /** Слова из `words` не меньше доли `MIN_NAME_WORDS_FOUND` найдены в `has`. */
+-function mostlyFound(words: readonly string[], has: (word: string) => boolean): boolean {
++export function mostlyFound(words: readonly string[], has: (word: string) => boolean): boolean {
+   if (words.length === 0) return true;
+   return words.filter(has).length >= words.length * MIN_NAME_WORDS_FOUND;
+ }
+ 
+ /** Где в исходнике стоит число: слова строки, ближайшего блока заголовков и названия таблицы. */
+-interface NumberContext {
++export interface NumberContext {
+   row: ReadonlySet<string>;
+   block: ReadonlySet<string>;
+   title: ReadonlySet<string>;
+@@ -231,10 +232,33 @@
+   return LETTER.test(cell) && !TIER_LABEL.test(cell) && !PRICE_CELL.test(cell);
+ }
+ 
++/** Строка исходника с контекстом, в котором сверка ищет название позиции. */
++export interface SourceRow {
++  /** Номер таблицы: заголовки столбцов одной таблицы к другой не относятся. */
++  table: number;
++  cells: readonly string[];
++  /** Строка без ячеек-цен: шапка таблицы или заголовок блока. */
++  isHeader: boolean;
++  context: NumberContext;
++}
++
++/** Исходник, как его видит сверка цен: таблицы, названия листов, имя файла. */
++export interface ScriptSource {
++  tables: SourceTables;
++  names?: readonly string[] | undefined;
++  fileName?: string | undefined;
++}
++
++/** Обойти строки исходника с теми же контекстами, что у сверки цен. */
++export function forEachSourceRow(source: ScriptSource, visit: (row: SourceRow) => void): void {
++  buildSourceIndex(source.tables, source.names, source.fileName, visit);
++}
++
+ function buildSourceIndex(
+   tables: SourceTables,
+   names: readonly string[] | undefined,
+   fileName: string | undefined,
++  visit?: (row: SourceRow) => void,
+ ): SourceIndex {
+   const index: SourceIndex = { numbers: new Map(), words: new Set(), priceRows: [] };
+   const seenRows = new Set<string>();
+@@ -265,6 +289,7 @@
+       else if (cells.some(isOwnText)) owner = new Set(rowWords);
+       else owner?.forEach((w) => rowWords.add(w));
+       const context: NumberContext = { row: rowWords, block, title };
++      visit?.({ table: t, cells, isHeader, context });
+       for (const cell of cells) {
+         for (const key of numbersOf(cell)) {
+           index.numbers.set(key, [...(index.numbers.get(key) ?? []), context]);
+@@ -285,7 +310,7 @@
+ }
+ 
+ /** Числа позиции: цены (должны быть в исходнике) и пороги (только отмечают использованное). */
+-function itemPrices(item: PriceItem): number[] {
++export function itemPrices(item: PriceItem): number[] {
+   const tiers = item.priceTiers ?? [];
+   return [
+     item.price,
+@@ -377,11 +402,16 @@
+ /**
+  * Точные повторы позиций скрипта (то же название, вариант, артикул, цены, тиражи) схлопываются:
+  * лист «Упаковка» с повторами банок не должен валить сверку. Разные цены у одного названия
+- * остаются и ловятся как `duplicate_keys`.
++ * остаются и ловятся как `duplicate_keys`. Остаток и описание в ключ повтора не входят: то, чем
++ * повторы отличаются, снимается с оставшейся позиции (`stockReport.conflicts`).
+  */
+-export function collapseExactDuplicates(items: readonly ScriptPriceItem[]): ScriptPriceItem[] {
+-  const seen = new Set<string>();
+-  return items.filter((item) => {
++export function collapseExactDuplicates(
++  items: readonly ScriptPriceItem[],
++  stockReport?: StockReport,
++): ScriptPriceItem[] {
++  const seen = new Map<string, number>();
++  const result: ScriptPriceItem[] = [];
++  for (const item of items) {
+     const signature = JSON.stringify([
+       item.name.trim().toLowerCase(),
+       (item.variant ?? '').trim().toLowerCase(),
+@@ -393,10 +423,22 @@
+       item.price_qualifier ?? '',
+       item.price_max ?? '',
+     ]);
+-    if (seen.has(signature)) return false;
+-    seen.add(signature);
+-    return true;
+-  });
++    const index = seen.get(signature);
++    const kept = index === undefined ? undefined : result[index];
++    if (index === undefined || kept === undefined) {
++      seen.set(signature, result.length);
++      result.push(item);
++      continue;
++    }
++    const cleared = dropStockConflicts(kept, item);
++    const changed =
++      cleared.stock !== kept.stock ||
++      cleared.stock_date !== kept.stock_date ||
++      cleared.description !== kept.description;
++    if (changed && stockReport !== undefined) stockReport.conflicts += 1;
++    result[index] = cleared;
++  }
++  return result;
+ }
+ 
+ function listed(indexes: readonly number[]): string {

@@ -4,9 +4,15 @@ import { DomainError } from '@business-ai/core';
 import { defineTool, type ToolContext } from '@business-ai/core';
 import { failureName, recordWorkOwner, stableHash } from '@business-ai/core';
 import { workSubject } from '../shared/work-owner.owned';
+import {
+  countStockFields,
+  stockCountsSchema,
+  type StockCounts,
+} from '../../kit/domain/price-stock';
 import type { PricesDeps } from './deps';
 import {
   MAX_SKIPPED_LISTED,
+  hasStockColumns,
   openPriceTable,
   priceTableInputShape,
   rejectedSchema,
@@ -75,6 +81,8 @@ interface StageOutput {
    * целиком, нераспознанные строки. Фиксацию они не блокируют для предложения (не диск).
    */
   warnings?: string[] | undefined;
+  /** Сколько позиций куска с остатком, его датой и описанием; нет - столбцов не указали. */
+  stockCounts?: StockCounts | undefined;
   /** Файл разобран сохранённым скриптом поставщика (без столбцов): остальные вызовы не нужны. */
   viaSavedScript?: boolean | undefined;
   /** Сохранённый скрипт не подошёл (ошибка или не прошёл сверку): разбор обычным путём. */
@@ -122,6 +130,7 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
     skippedRows: z.array(skippedSchema),
     truncated: z.boolean(),
     warnings: z.array(z.string()).optional(),
+    stockCounts: stockCountsSchema.optional(),
     viaSavedScript: z.boolean().optional(),
     savedScriptFailed: z.boolean().optional(),
   }),
@@ -181,6 +190,7 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
           'подставлены).',
       );
     }
+    warnings.push(...rows.stockWarnings);
     // Ключ куска включает разбор: тот же диапазон с другими столбцами это другой кусок,
     // и его дубли поймает проверка при фиксации.
     const key = stableHash({
@@ -239,6 +249,7 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
       skippedRows: rows.skipped.slice(0, MAX_SKIPPED_LISTED),
       truncated: parsed.truncated,
       warnings,
+      ...(hasStockColumns(input.columns) ? { stockCounts: countStockFields(rows.items) } : {}),
       ...(auto.failed ? { savedScriptFailed: true } : {}),
     };
   },
@@ -301,7 +312,12 @@ async function autoScriptStep(
     outcome = { status: 'failed', code: 'unavailable' };
   }
   if (outcome.status === 'applied') {
-    return { output: { ...doneByScript(outcome.staged), staged: outcome.staged }, failed: false };
+    const output: StageOutput = {
+      ...doneByScript(outcome.staged),
+      staged: outcome.staged,
+      ...(outcome.warnings.length === 0 ? {} : { warnings: outcome.warnings }),
+    };
+    return { output, failed: false };
   }
   return { output: null, failed: outcome.status === 'failed' };
 }

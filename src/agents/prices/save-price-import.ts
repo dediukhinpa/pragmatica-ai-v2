@@ -232,6 +232,7 @@ export const savePriceImport = defineTool<SavePriceImportInput, PriceImportOutpu
           ]),
       ...tierWarnings(input.columns),
       ...table.sheetWarnings,
+      ...table.stockWarnings,
     ];
     const result = await writeImport(
       deps,

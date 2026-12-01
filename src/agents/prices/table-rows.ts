@@ -9,6 +9,22 @@ import {
 import { parseNumberText } from '../../kit/domain/number-text';
 import { priceItemKey } from '../../kit/domain/price-diff';
 import {
+  emptyStockReport,
+  hasOtherStockUnit,
+  isNotStockDateHeader,
+  isNotStockHeader,
+  parseStockCell,
+  parseStockDate,
+  sameDescription,
+  sameStock,
+  stockDateInHeader,
+  stockFieldsOf,
+  stockToday,
+  stockWarnings,
+  type StockDateCell,
+  type StockReading,
+} from '../../kit/domain/price-stock';
+import {
   PRICE_CELL_MAX_CHARS,
   PRICE_WITH_PREFIX,
   PRICE_WITH_SUFFIX,
@@ -73,6 +89,12 @@ export interface PriceColumns {
   group?: number | undefined;
   /** Название строки без названия берётся из ближайшей выше строки-заголовка группы. */
   groupHeaderRows?: boolean | undefined;
+  /** Столбец остатка. Число без единицы или в штуках, прочее - «нет данных». */
+  stock?: number | undefined;
+  /** Столбец даты остатка (не даты прайса и не даты поступления). */
+  stockDate?: number | undefined;
+  /** Столбец краткого описания товара. */
+  description?: number | undefined;
 }
 
 /** Столбец цены одного тиража. */
@@ -203,6 +225,11 @@ export interface ParsedRows {
   skipped: SkippedRow[];
   /** Строк данных-позиций в диапазоне (без пропущенных). */
   sourceRowCount: number;
+  /**
+   * Что не взято из столбцов остатка, его даты и описания. Запись цен эти предупреждения не
+   * блокируют: у строки просто «нет данных».
+   */
+  stockWarnings: string[];
 }
 
 /**
@@ -547,6 +574,10 @@ interface PlannedItem {
   /** Итоговое название: «<название> <вариант1> <вариант2>»; пусто, если названия нет нигде. */
   name: string;
   sku: string;
+  /** У схлопнутого дубля этой строки другой остаток или его дата: остаток не берётся. */
+  stockConflict: boolean;
+  /** У схлопнутого дубля другое описание: описание не берётся. */
+  descriptionConflict: boolean;
 }
 
 /** План разбора строки таблицы (одинаков для счёта строк и для разбора позиций). */
@@ -623,6 +654,87 @@ function duplicateKey(item: PlannedItem, row: string[], columns: PriceColumns): 
   ].join('\u0000');
 }
 
+/** Столбцы остатка, его даты и описания, которые можно читать, и причины отказа остальных. */
+interface StockColumns {
+  stock?: number | undefined;
+  stockDate?: number | undefined;
+  description?: number | undefined;
+  /** Дата из заголовка столбца остатка («Остаток на 25.11.2026»). */
+  headerDate: StockDateCell;
+  warnings: string[];
+}
+
+/** Заголовок столбца: тексты всех строк шапки. */
+function headerTextOf(
+  table: readonly string[][],
+  headerRows: number,
+  column: number | undefined,
+): string {
+  return table
+    .slice(0, headerRows)
+    .map((row) => cellOf(row, column))
+    .filter((text) => text !== '')
+    .join(' ');
+}
+
+/**
+ * Какие из указанных столбцов остатка, даты и описания читать. Номера указывает модель, поэтому
+ * код их проверяет: цена, прочитанная как остаток, или день цены как день остатка - выдуманные
+ * данные. Негодный столбец не отказ импорта: цены записываются, по этому полю «нет данных».
+ */
+function stockColumnsOf(
+  table: readonly string[][],
+  headerRows: number,
+  columns: PriceColumns,
+): StockColumns {
+  const result: StockColumns = { headerDate: { kind: 'empty' }, warnings: [] };
+  const used = new Set<number>([
+    columns.name,
+    ...priceColumnsOf(columns).map((entry) => entry.column),
+    ...(columns.priceTiers ?? []).map((tier) => tier.column),
+    ...(columns.variantColumns ?? []),
+    ...[columns.sku, columns.currency, columns.group].filter((column) => column !== undefined),
+  ]);
+  const take = (
+    column: number | undefined,
+    label: string,
+    isWrong: (header: string) => boolean,
+  ): number | undefined => {
+    if (column === undefined) return undefined;
+    const header = headerTextOf(table, headerRows, column);
+    if (used.has(column) || isWrong(header)) {
+      const reason = used.has(column) ? 'уже занят другим полем' : 'по заголовку содержит другое';
+      result.warnings.push(`${label}: столбец ${column} не взят (${reason}).`);
+      return undefined;
+    }
+    used.add(column);
+    return column;
+  };
+  result.stock = take(
+    columns.stock,
+    'Остаток',
+    (header) => hasOtherStockUnit(header) || isNotStockHeader(header),
+  );
+  result.stockDate = take(columns.stockDate, 'Дата остатка', isNotStockDateHeader);
+  result.description = take(columns.description, 'Описание', () => false);
+  const headerDay =
+    result.stock === undefined
+      ? undefined
+      : stockDateInHeader(headerTextOf(table, headerRows, result.stock));
+  if (headerDay !== undefined) result.headerDate = { kind: 'ok', day: headerDay };
+  return result;
+}
+
+/** Остаток, дата и описание строки; дата ячейки точнее даты из заголовка. */
+function stockReadingOf(row: string[], columns: StockColumns): StockReading {
+  const date = parseStockDate(cellOf(row, columns.stockDate));
+  return {
+    quantity: parseStockCell(cellOf(row, columns.stock)),
+    date: date.kind === 'empty' ? columns.headerDate : date,
+    description: cellOf(row, columns.description),
+  };
+}
+
 /**
  * План разбора всей таблицы. Здесь строится название позиции (группы, объединённые ячейки,
  * варианты), пропускаются повторные шапки и схлопываются полные дубли: счёт строк исходника
@@ -640,6 +752,7 @@ function planTable(
   const groupMode = columns.groupHeaderRows === true || columns.group !== undefined;
   const nameIsVariant = (columns.variantColumns ?? []).includes(columns.name);
   const firstSeen = new Map<string, number>();
+  const stockColumns = stockColumnsOf(table, headerRows, columns);
   let groupName = '';
   let lastName = '';
   for (let index = 0; index < table.length; index += 1) {
@@ -689,11 +802,21 @@ function planTable(
       tiers: rowClass.tiers,
       name: composeName(base, variants),
       sku: composeSku(cellOf(row, columns.sku), variants),
+      stockConflict: false,
+      descriptionConflict: false,
     };
     if (item.name !== '' && item.price.kind === 'ok') {
       const key = duplicateKey(item, row, columns);
       const first = firstSeen.get(key);
       if (first !== undefined) {
+        const kept = plan[first];
+        if (kept?.kind === 'data') {
+          // Отметка ставится в плане всей таблицы: дубль может попасть в другой кусок staging.
+          const before = stockReadingOf(table[first] ?? [], stockColumns);
+          const reading = stockReadingOf(row, stockColumns);
+          if (!sameStock(before, reading)) kept.stockConflict = true;
+          if (!sameDescription(before, reading)) kept.descriptionConflict = true;
+        }
         plan.push({
           kind: 'skip',
           reason: `полный дубль строки ${first} (те же название, варианты и цена), схлопнут`,
@@ -732,6 +855,10 @@ function planOf(
     columns.variantColumns ?? [],
     columns.group ?? null,
     columns.groupHeaderRows === true,
+    // От них зависят отметки о дублях с разным остатком или описанием.
+    columns.stock ?? null,
+    columns.stockDate ?? null,
+    columns.description ?? null,
   ]);
   let plans = tablePlans.get(table);
   const cached = plans?.get(key);
@@ -826,6 +953,10 @@ export function parseTableRows(
   let sourceRowCount = 0;
   const priceCols = priceColumnsOf(params.columns).map((item) => item.column);
   const plan = planOf(table, params.headerRows, params.columns);
+  const stockColumns = stockColumnsOf(table, params.headerRows, params.columns);
+  const stockReport = emptyStockReport();
+  // Дата цен - момент разбора: от него же считается «будущая» дата остатка.
+  const today = stockToday(new Date(params.date));
   const last = Math.min(to, table.length);
   for (let rowIndex = Math.max(from, params.headerRows); rowIndex < last; rowIndex += 1) {
     const row = table[rowIndex] ?? [];
@@ -857,6 +988,10 @@ export function parseTableRows(
       rejected.push({ row: rowIndex, reason: 'валюта в цене и в столбце различаются' });
     } else if (currency === null) rejected.push({ row: rowIndex, reason: 'валюта не распознана' });
     else {
+      const reading = stockReadingOf(row, stockColumns);
+      if (planned.stockConflict || planned.descriptionConflict) stockReport.conflicts += 1;
+      if (planned.stockConflict) reading.quantity = { kind: 'empty' };
+      if (planned.descriptionConflict) reading.description = '';
       const item: PriceItem = {
         supplierId: params.supplierId,
         productName: name,
@@ -870,10 +1005,18 @@ export function parseTableRows(
           : {}),
         ...(price.qualifier === undefined ? {} : { priceQualifier: price.qualifier }),
         ...(price.max === undefined ? {} : { priceMax: price.max }),
+        ...stockFieldsOf(reading, today, stockReport),
       };
       items.push(item);
       cells.push({ key: priceItemKey(item), row: rowIndex, cols: priceCols });
     }
   }
-  return { items, cells, rejected, skipped, sourceRowCount };
+  return {
+    items,
+    cells,
+    rejected,
+    skipped,
+    sourceRowCount,
+    stockWarnings: [...stockColumns.warnings, ...stockWarnings(stockReport)],
+  };
 }
