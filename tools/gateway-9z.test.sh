@@ -17,6 +17,8 @@ LIMIT=100
 SYNTH_WORDS="выдуманка,мнимослов"
 OLD_COMMIT="a4081b048608b6f23d9f7f19df555d94188ccfb9"
 NEW_COMMIT="f1374627e3e9099d8633e129f66681e4fb25e846"
+# Целевая библиотека пакета: скрипт берёт её из вендора пакета; world() кладёт эту версию.
+TARGET_TAG="v1.3.2"
 
 ok() { PASS=$((PASS + 1)); echo "PASS $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
@@ -214,7 +216,8 @@ if args[0] == "exec":
     if "__version__" in code:
         if not new:
             done(0, fault.get("old_version", "1.3.0"))
-        done(0, fault.get("late_version", "1.3.2") if live else "1.3.2")
+        target = state.get("new_version", "1.3.2")
+        done(0, fault.get("late_version", target) if live else target)
     done(9)
 if args[0] == "build":
     if fault.get("build_fail"):
@@ -228,7 +231,7 @@ if args[0] == "build":
     state["context_readable"] = all(m == 0o044 for m in modes) and bool(modes)
     done(0)
 if args[0] == "run":
-    done(0, fault.get("image_version", "1.3.2"))
+    done(0, fault.get("image_version", state.get("new_version", "1.3.2")))
 if args[0] == "tag":
     source, target = args[1], args[2]
     state["images"][target] = state["images"].get(source, source)
@@ -308,9 +311,9 @@ EOF
   echo 'address = "old"' >"$VENDOR/labops_pii/pii_patterns.py"
   vendor_version "$VENDOR" v1.3.0 "$OLD_COMMIT"
   echo 'license' >"$new_vendor/LICENSE"
-  echo '__version__ = "1.3.2"' >"$new_vendor/labops_pii/__init__.py"
+  echo "__version__ = \"${TARGET_TAG#v}\"" >"$new_vendor/labops_pii/__init__.py"
   echo 'address = "new"' >"$new_vendor/labops_pii/pii_patterns.py"
-  vendor_version "$new_vendor" v1.3.2 "$NEW_COMMIT"
+  vendor_version "$new_vendor" "$TARGET_TAG" "$NEW_COMMIT"
   cat >"$GW/docker-compose.override.yml" <<EOF
 # bai-patch-9w: создан update-guard.sh, удаляется откатом (--rollback).
 # Только окружение pii-guard для кода платформы 1.1.12. Не удалять при выкатках кода.
@@ -324,14 +327,15 @@ services:
 EOF
   chmod 600 "$GW/docker-compose.override.yml"
   cp "$SCRIPT" "$PKG/update-guard.sh"
-  echo 'gateway-9z: тест' >"$PKG/VERSION"
+  printf 'gateway-9z: тест, labops-pii v1.3.0 -> %s\nlibrary_commit=%s\n' "$TARGET_TAG" \
+    "$NEW_COMMIT" >"$PKG/VERSION"
   manifest
   printf 'MemAvailable:    2000000 kB\n' >"$T/meminfo"
-  python3 - "$T" "$GW" "$SYNTH_WORDS" <<'PY'
+  python3 - "$T" "$GW" "$SYNTH_WORDS" "${TARGET_TAG#v}" <<'PY'
 import json
 import sys
 
-root, gw, words = sys.argv[1:4]
+root, gw, words, new_version = sys.argv[1:5]
 env = {
     "PII_GUARD_NAMES_MODE": "log_only", "PII_GUARD_ADDRESS_MODE": "enforce",
     "PII_GUARD_SCAN_PROCESSES": "2", "SEARCH_ROUTE_ENABLED": "0", "VISION_ROUTE_ENABLED": "1",
@@ -353,7 +357,7 @@ guard = {"id": "c-guard-0", "image": "img-old", "service": "pii-guard",
 state = {
     "gw": gw, "root": root + "/root", "serial": 0, "last_ip": 2, "nginx_ip": "10.0.0.2",
     "reloads": 0, "compose_env": env, "memory": 654311424, "compose_memory": 654311424,
-    "faults": {},
+    "faults": {}, "new_version": new_version,
     "images": {"pragmatika-gateway-pii-guard": "img-old", "img-old": "img-old"},
     "containers": {"pii-guard": guard, "nginx": other("nginx"), "litellm": other("litellm"),
                    "db": other("db")},
@@ -499,8 +503,19 @@ assert "архив: только журнал и VERSION" "[[ \"$names\" == 'VER
 assert "preflight: ни слов, ни секретов в выводе и архиве" "secretless \"$archive\" /нет"
 
 echo "== отказы предусловий"
-world; printf 'tag: v1.3.2\ncommit: %s\n' "$NEW_COMMIT" >"$VENDOR/VERSION"
+# «Уже применено» - вендор шлюза ровно вендор пакета
+world; rm -rf "${VENDOR:?}"; cp -R "$PKG/platform/vendor/labops-pii" "$VENDOR"
 refusal "уже применено" 'уже применено: вендор labops-pii v1.3.2'
+# На шлюзе 9z другой версии (1.3.2), пакет несёт 1.3.3: сначала откат прежнего 9z
+TARGET_TAG="v1.3.3"
+world; rm -rf "${VENDOR:?}"; cp -R "$PKG/platform/vendor/labops-pii" "$VENDOR"
+echo '__version__ = "1.3.2"' >"$VENDOR/labops_pii/__init__.py"
+vendor_version "$VENDOR" v1.3.2 0000000000000000000000000000000000000002
+TARGET_TAG="v1.3.2"
+refusal "на шлюзе 9z другой версии" \
+  'вендор labops-pii v1.3.2: патч ставится только на v1.3.0 (в пакете v1.3.3)'
+world; printf 'tag: v1.3.2\ncommit: %s\n' "$NEW_COMMIT" >"$VENDOR/VERSION"
+refusal "тег пакета без его файлов" 'вендор labops-pii v1.3.2: патч ставится только на v1.3.0'
 world; echo '# правка' >>"$VENDOR/labops_pii/pii_patterns.py"
 refusal "хеш вендора" 'вендор не v1.3.0'
 world; echo 'x = 1' >"$VENDOR/labops_pii/extra.py"
@@ -508,7 +523,7 @@ refusal "лишний файл вендора" 'вендор не v1.3.0'
 world; sed -i "s/^commit: .*/commit: 0123456789abcdef0123456789abcdef01234567/" "$VENDOR/VERSION"
 refusal "чужой коммит вендора" 'вендор не v1.3.0'
 world; sed -i 's/^tag: .*/tag: v0.8.0/' "$VENDOR/VERSION"
-refusal "вендор 0.8.0 (9w не применён)" 'вендор не v1.3.0'
+refusal "вендор 0.8.0 (9w не применён)" 'вендор labops-pii v0.8.0: патч ставится только на v1.3.0'
 world; echo 'app = 2' >"$GW/pii-guard/agentplatform_guard/app.py"
 refusal "код guard не как после 9w" 'gateway/pii-guard отличается от кода платформы'
 world; echo 'x' >"$GW/pii-guard/agentplatform_guard/extra.py"
@@ -576,7 +591,25 @@ refusal "слово не работает у старого" 'находит nam
 world; echo 'x' >>"$PKG/platform/gateway/pii-guard/Dockerfile"
 refusal "повреждённый пакет" 'пакет повреждён'
 world; sed -i 's/^tag: .*/tag: v1.3.1/' "$PKG/platform/vendor/labops-pii/VERSION"; manifest
-refusal "в пакете не та библиотека" 'в пакете не labops-pii v1.3.2'
+refusal "версия пакета расходится с тегом" 'в пакете labops-pii 1.3.2, а тег v1.3.1'
+world; sed -i '/^commit: /d' "$PKG/platform/vendor/labops-pii/VERSION"; manifest
+refusal "в пакете нет коммита библиотеки" 'в пакете нет тега или коммита labops-pii'
+world; rm "$PKG/platform/vendor/labops-pii/VERSION"; manifest
+refusal "в пакете нет VERSION вендора" 'в пакете нет тега или коммита labops-pii'
+world; rm "$PKG/platform/vendor/labops-pii/labops_pii/__init__.py"; manifest
+refusal "в пакете нет версии библиотеки" 'в пакете labops-pii без версии, а тег v1.3.2'
+world; echo '# x' >>"$PKG/platform/vendor/labops-pii/labops_pii/pii_patterns.py"; manifest
+refusal "вендор пакета не по своему VERSION" 'вендор пакета не сходится со своим VERSION'
+world; sed -i "s/^library_commit=.*/library_commit=$OLD_COMMIT/" "$PKG/VERSION"; manifest
+refusal "VERSION пакета о другом коммите" 'VERSION пакета называет другой коммит labops-pii'
+TARGET_TAG="v1.2.9"
+world
+TARGET_TAG="v1.3.2"
+refusal "в пакете библиотека старше исходной" 'в пакете labops-pii 1.2.9, нужна новее 1.3.0'
+TARGET_TAG="v1.3.0"
+world
+TARGET_TAG="v1.3.2"
+refusal "в пакете та же 1.3.0" 'в пакете labops-pii 1.3.0, нужна новее 1.3.0'
 world; rm "$PKG/MANIFEST.sha256"
 refusal "не из пакета" 'не из распакованного пакета'
 if [[ "$(id -u)" != 0 ]]; then
@@ -692,6 +725,33 @@ run --rollback
 assert "откат второго запуска при правленом override: код 0 и предупреждение" \
   "[[ $CODE == 0 ]] && grep -q 'ВНИМАНИЕ: docker-compose.override.yml меняли' <<<\"\$OUTPUT\""
 
+echo "== следующий выпуск библиотеки (1.3.3) тем же скриптом"
+TARGET_TAG="v1.3.3"
+world
+TARGET_TAG="v1.3.2"
+run --soak-seconds 0
+assert "1.3.3: apply код 0 (получен $CODE)" "[[ $CODE == 0 ]]"
+[[ $CODE == 0 ]] || echo "$OUTPUT"
+assert "1.3.3: цель взята из пакета" \
+  "grep -qF 'цель: labops-pii 1.3.3 (v1.3.3, $NEW_COMMIT)' <<<\"\$OUTPUT\""
+assert "1.3.3: вендор шлюза ровно из пакета" \
+  "diff -r \"$VENDOR\" \"$PKG/platform/vendor/labops-pii\" >/dev/null"
+run_dir="$(ls -d "$T"/backups/pragmatika-gw-patch9z-*)"
+assert "1.3.3: цель записана в состояние" \
+  "grep -qx 'TARGET_TAG=v1.3.3' \"$run_dir/state\" &&
+   grep -qx 'TARGET_COMMIT=$NEW_COMMIT' \"$run_dir/state\""
+run --soak-seconds 0
+assert "1.3.3: повторный apply - «уже применено»" \
+  "[[ $CODE == 3 ]] && grep -qF 'уже применено: вендор labops-pii v1.3.3' <<<\"\$OUTPUT\""
+run --rollback
+assert "1.3.3: откат код 0 и называет снятую версию" \
+  "[[ $CODE == 0 ]] && grep -qF 'labops-pii 1.3.0 вместо v1.3.3' <<<\"\$OUTPUT\" &&
+   grep -qx 'tag: v1.3.0' \"$VENDOR/VERSION\""
+world; tweak "s['faults']['image_version'] = '1.3.3'"
+run --soak-seconds 0
+assert "образ собрался не с той версией, что в пакете: код 3" \
+  "[[ $CODE == 3 ]] && grep -qF 'в новом образе labops-pii 1.3.3, ждали 1.3.2' <<<\"\$OUTPUT\""
+
 echo "== варианты настроек"
 world; tweak "s['faults']['same_ip'] = True"
 run --soak-seconds 0
@@ -743,13 +803,18 @@ world
 before="$(snapshot)"
 environment setsid bash "$PKG/update-guard.sh" --soak-seconds 20 >"$T/hup.log" 2>&1 &
 job=$!
-for _ in $(seq 1 100); do
+# Под нагрузкой хоста до выдержки дольше: ждём до минуты, а не 10 с
+for _ in $(seq 1 600); do
   grep -q 'выдержка' "$T/hup.log" 2>/dev/null && break
   command sleep 0.1
 done
-group="$(ps -o pgid= -p "$(pgrep -f "$PKG/update-guard.sh" | head -n 1)" | tr -d ' ')"
-kill -HUP -- "-$group"
-for _ in $(seq 1 100); do
+pid="$(pgrep -f "$PKG/update-guard.sh" | head -n 1 || true)"
+assert "HUP: скрипт дошёл до выдержки и ещё работает" \
+  "[[ -n \"$pid\" ]] && grep -q 'выдержка' \"$T/hup.log\""
+[[ -n "$pid" ]] || tail -n 20 "$T/hup.log"
+group="$(ps -o pgid= -p "${pid:-0}" 2>/dev/null | tr -d ' ' || true)"
+[[ -z "$group" ]] || kill -HUP -- "-$group"
+for _ in $(seq 1 300); do
   grep -qE 'откат выполнен|ОТКАТ НЕ УДАЛСЯ' "$T/hup.log" && break
   command sleep 0.1
 done

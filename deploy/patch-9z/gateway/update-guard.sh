@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Патч шлюза 9z: pii-guard на labops-pii 1.3.0 -> 1.3.2 (детектор адресов больше не читает
-# «(реестр Минпромторга, ГИСП, ПП 719)» как «г. ИСП, ул. ПП, д. 719»). Ставится поверх патча 9w.
+# Патч шлюза 9z: pii-guard с labops-pii 1.3.0 на версию из пакета (platform/vendor/labops-pii/
+# VERSION; от 1.3.2 детектор адресов не читает «(реестр Минпромторга, ГИСП, ПП 719)» как
+# «г. ИСП, ул. ПП, д. 719»). Ставится поверх патча 9w.
 # КРАСНАЯ ЗОНА: запускает только владелец на самом шлюзе, из распакованного пакета gateway-9z.tgz.
 #
 # Использование:
@@ -53,12 +54,15 @@ readonly OVERRIDE_MARK="# bai-patch-9w"
 readonly -a COMPOSE_FILES=(-f "$COMPOSE_BASE" -f "$OVERRIDE")
 readonly FRONT_NETWORK="${PROJECT}_front"
 readonly GUARD_MODULE="agentplatform_guard"
+# Исходное состояние шлюза после 9w - константа. Целевая библиотека - та, что в пакете: её тег,
+# коммит и версию read_target берёт из вендора пакета, чтобы один и тот же скрипт ставил любой
+# следующий выпуск labops-pii без правки кода.
 readonly OLD_VENDOR_TAG="v1.3.0"
 readonly OLD_LIBRARY_COMMIT="a4081b048608b6f23d9f7f19df555d94188ccfb9"
 readonly OLD_LIBRARY_VERSION="1.3.0"
-readonly NEW_VENDOR_TAG="v1.3.2"
-readonly NEW_LIBRARY_COMMIT="f1374627e3e9099d8633e129f66681e4fb25e846"
-readonly NEW_LIBRARY_VERSION="1.3.2"
+NEW_VENDOR_TAG=""
+NEW_LIBRARY_COMMIT=""
+NEW_LIBRARY_VERSION=""
 readonly BASE_IMAGE="python:3.12.7-slim-bookworm"
 readonly ROLLBACK_SUFFIX="pre-9z"
 readonly CANDIDATE_SUFFIX="9z-candidate"
@@ -326,9 +330,31 @@ check_package() {
     refuse "запуск не из распакованного пакета: нет MANIFEST.sha256 или VERSION"
   (cd "$HERE" && sha256sum --quiet -c MANIFEST.sha256 >/dev/null 2>&1) ||
     refuse "пакет повреждён: суммы MANIFEST.sha256 не сходятся"
-  vendor_matches "$PKG_PLATFORM/$VENDOR_REL" "$NEW_VENDOR_TAG" "$NEW_LIBRARY_COMMIT" ||
-    refuse "в пакете не labops-pii $NEW_VENDOR_TAG ($NEW_LIBRARY_COMMIT)"
+  read_target
   log "пакет: цел; $(head -n 1 "$HERE/VERSION")"
+  log "цель: labops-pii $NEW_LIBRARY_VERSION ($NEW_VENDOR_TAG, $NEW_LIBRARY_COMMIT)"
+}
+
+# Целевая библиотека из вендора пакета: тег и коммит из его VERSION, версия из __init__.py.
+# Вендор должен сходиться со своим VERSION, версия - с тегом, и быть новее исходной 1.3.0.
+read_target() {
+  local dir="$PKG_PLATFORM/$VENDOR_REL" newest
+  # Нет файла - пустое значение и отказ ниже, а не молчаливый выход по set -e
+  NEW_VENDOR_TAG="$(vendor_field tag "$dir" || true)"
+  NEW_LIBRARY_COMMIT="$(vendor_field commit "$dir" || true)"
+  NEW_LIBRARY_VERSION="$( (sed -n 's/^__version__ = "\([^"]*\)"$/\1/p' \
+    "$dir/labops_pii/__init__.py" 2>/dev/null || true) | head -n 1)"
+  [[ "$NEW_VENDOR_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$NEW_LIBRARY_COMMIT" =~ ^[0-9a-f]{40}$ ]] ||
+    refuse "в пакете нет тега или коммита labops-pii в $VENDOR_REL/VERSION"
+  [[ "$NEW_LIBRARY_VERSION" == "${NEW_VENDOR_TAG#v}" ]] ||
+    refuse "в пакете labops-pii ${NEW_LIBRARY_VERSION:-без версии}, а тег $NEW_VENDOR_TAG"
+  vendor_matches "$dir" "$NEW_VENDOR_TAG" "$NEW_LIBRARY_COMMIT" ||
+    refuse "вендор пакета не сходится со своим VERSION (хеши или лишние файлы)"
+  grep -qx "library_commit=$NEW_LIBRARY_COMMIT" "$HERE/VERSION" ||
+    refuse "VERSION пакета называет другой коммит labops-pii"
+  newest="$(printf '%s\n%s\n' "$OLD_LIBRARY_VERSION" "$NEW_LIBRARY_VERSION" | sort -V | tail -n 1)"
+  [[ "$NEW_LIBRARY_VERSION" != "$OLD_LIBRARY_VERSION" && "$newest" == "$NEW_LIBRARY_VERSION" ]] ||
+    refuse "в пакете labops-pii $NEW_LIBRARY_VERSION, нужна новее $OLD_LIBRARY_VERSION"
 }
 
 check_tree() {
@@ -339,11 +365,18 @@ check_tree() {
   tag="$(vendor_field tag "$VENDOR_DIR")"
   log "вендор labops-pii: ${tag:-неизвестен} ($(vendor_field commit "$VENDOR_DIR"))"
   log ".git-commit: $(head -n 1 "$GW_DIR/.git-commit" 2>/dev/null || echo 'нет файла')"
-  if [[ "$tag" == "$NEW_VENDOR_TAG" ]]; then
+  # «Уже применено» - вендор шлюза ровно вендор пакета (тег, коммит, хеши файлов)
+  if vendor_matches "$VENDOR_DIR" "$NEW_VENDOR_TAG" "$NEW_LIBRARY_COMMIT"; then
     refuse "уже применено: вендор labops-pii $tag; откат: bash update-guard.sh --rollback"
   fi
-  vendor_matches "$VENDOR_DIR" "$OLD_VENDOR_TAG" "$OLD_LIBRARY_COMMIT" ||
-    refuse "вендор не $OLD_VENDOR_TAG: тег, коммит или хеши файлов не сходятся с VERSION"
+  if ! vendor_matches "$VENDOR_DIR" "$OLD_VENDOR_TAG" "$OLD_LIBRARY_COMMIT"; then
+    if [[ "$tag" == "$OLD_VENDOR_TAG" ]]; then
+      refuse "вендор не $OLD_VENDOR_TAG: тег, коммит или хеши файлов не сходятся с VERSION"
+    fi
+    refuse "вендор labops-pii ${tag:-неизвестен}: патч ставится только на $OLD_VENDOR_TAG" \
+      "(в пакете $NEW_VENDOR_TAG); если раньше применялся 9z другой версии, сначала его" \
+      "--rollback"
+  fi
   log "вендор сверен с VERSION: $OLD_VENDOR_TAG, хеши файлов сходятся"
   [[ -d "$GW_DIR/$SERVICE" && "$(dir_sums "$GW_DIR/$SERVICE")" == \
     "$(dir_sums "$PKG_PLATFORM/gateway/$SERVICE")" ]] ||
@@ -581,6 +614,8 @@ backup() {
   save_state ENV_SUM "$(file_sum "$GW_DIR/.env")"
   save_state OVERRIDE_SUM "$(file_sum "$GW_DIR/$OVERRIDE")"
   save_state WORDS_SUM "$WORDS_SUM"
+  save_state TARGET_TAG "$NEW_VENDOR_TAG"
+  save_state TARGET_COMMIT "$NEW_LIBRARY_COMMIT"
   # Окружение pii-guard до замены, кроме слов-исключений (их сверяет отпечаток WORDS_SUM)
   : >"$RUN_DIR/env-before"
   for key in "${COMPOSE_KEYS[@]}"; do
@@ -875,7 +910,7 @@ manual_rollback() {
     log "ВНИМАНИЕ: .env меняли после патча; откат .env не трогает"
   [[ "$(file_sum "$GW_DIR/$OVERRIDE")" == "$(state_of OVERRIDE_SUM)" ]] ||
     log "ВНИМАНИЕ: $OVERRIDE меняли после патча; откат его не трогает"
-  log "откат по $RUN_DIR"
+  log "откат по $RUN_DIR: labops-pii ${OLD_LIBRARY_VERSION} вместо $(state_of TARGET_TAG)"
   # Начатый откат не прерывается обрывом ssh или Ctrl+C
   trap '' INT TERM HUP
   other_containers >"$RUN_DIR/others-before"
@@ -928,7 +963,7 @@ main() {
   : >"$LOG_FILE"
   trap on_exit EXIT
   trap 'exit "$EXIT_ROLLED_BACK"' INT TERM HUP
-  log "патч шлюза 9z (labops-pii $OLD_LIBRARY_VERSION -> $NEW_LIBRARY_VERSION), режим: $MODE"
+  log "патч шлюза 9z (labops-pii $OLD_LIBRARY_VERSION -> версия из пакета), режим: $MODE"
   case "$MODE" in
     rollback)
       manual_rollback
