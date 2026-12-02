@@ -4,14 +4,15 @@
 # репозитория (compose и код боя, labops-pii 0.8.0), затем на нём применяется настоящий
 # update-guard.sh 9w (платформа v1.1.12, вендор 1.3.0, override 9w). litellm и db - заглушки,
 # nginx - настоящий с боевым шаблоном и самодельными сертификатами. Режимы как на бою:
-# ФИО log_only, адреса enforce. Пакет 9z собирается из тега платформы и прогоняется:
+# ФИО log_only, адреса enforce. Пакет 9z собирается из тега платформы SYNTH_9Z_TAG (по
+# умолчанию v1.3.1; целевая библиотека - её вендор) и прогоняется:
 # preflight -> apply -> пробы -> rollback -> apply -> rollback, автооткат, адреса в log_only,
 # отказы предусловий, смена адреса guard. Замеряется простой.
 #
 # Использование: bash tools/gateway-9z-synth.sh
 # Окружение: SYNTH_TMP (временный каталог), KEEP=1 (не убирать стенд),
 #            SYNTH_STEPS (шаги из «main auto log_only refusals address», по умолчанию все),
-#            OLD_REPO, OLD_REF, PLATFORM_REPO.
+#            SYNTH_9Z_TAG (тег платформы для пакета 9z), OLD_REPO, OLD_REF, PLATFORM_REPO.
 set -euo pipefail
 umask 022
 
@@ -24,6 +25,16 @@ readonly HOST_NAME="gw.test"
 readonly OLD_REPO="${OLD_REPO:-$HOME/pragmatika-purchasing}"
 readonly OLD_REF="${OLD_REF:-origin/prod}"
 readonly PLATFORM_REPO="${PLATFORM_REPO:-$HOME/agent-platform-template}"
+readonly TAG_9Z="${SYNTH_9Z_TAG:-v1.3.1}"
+# Целевая библиотека - из вендора тега, как её берут сборщик и update-guard.sh
+TARGET_TAG="$( (git -C "$PLATFORM_REPO" show "$TAG_9Z:vendor/labops-pii/VERSION" 2>/dev/null ||
+  true) | sed -n 's/^tag: //p' | head -n 1)"
+if [[ -z "$TARGET_TAG" ]]; then
+  echo "нет тега $TAG_9Z с вендором labops-pii в $PLATFORM_REPO" >&2
+  exit 1
+fi
+readonly TARGET_TAG
+readonly TARGET_VERSION="${TARGET_TAG#v}"
 readonly STUB_IMAGE="python:3.12.7-slim-bookworm"
 readonly SOAK_SECONDS=5
 readonly MIN_DISK_GB=3
@@ -236,11 +247,11 @@ PII_GUARD_ADDRESS_MODE=enforce
 EOF
   chmod 600 "$GW/.env"
   adapt_compose
-  log "пакеты 9w (v1.1.12) и 9z (v1.3.1) из тегов платформы"
+  log "пакеты 9w (v1.1.12) и 9z ($TAG_9Z, labops-pii $TARGET_TAG) из тегов платформы"
   bash "$HERE/build-gateway-9w-package.sh" --platform-repo "$PLATFORM_REPO" \
     --script "$HERE/../deploy/patch-9w/gateway/update-guard.sh" \
     --out "$STAND/pkg/gateway-9w.tgz" >"$STAND/logs/build-package-9w.log"
-  bash "$HERE/build-gateway-9z-package.sh" --platform-repo "$PLATFORM_REPO" \
+  bash "$HERE/build-gateway-9z-package.sh" --platform-repo "$PLATFORM_REPO" --tag "$TAG_9Z" \
     --script "$HERE/../deploy/patch-9z/gateway/update-guard.sh" \
     --out "$STAND/pkg/gateway-9z.tgz" >"$STAND/logs/build-package-9z.log"
   (umask 077 && tar -xzf "$STAND/pkg/gateway-9w.tgz" -C "$STAND/pkg" &&
@@ -345,7 +356,7 @@ set_env() {
 }
 
 # Трафик через nginx. address_status - ожидаемый ответ на адрес с ключом (422 в enforce),
-# registry_status - на фразу реестра (422 у 1.3.0 в enforce, 200 у 1.3.2).
+# registry_status - на фразу реестра (422 у 1.3.0 в enforce, 200 у целевой).
 check_traffic() {
   local label="$1" address_status="$2" registry_status="$3"
   assert "$label: через nginx /healthz 200" "[[ \$(through_nginx /healthz) == 200 ]]"
@@ -382,9 +393,9 @@ apply_and_check() {
   note "простой $label apply: $downtime с; $(grep -o 'замена заняла.*' "$log_file" || true);" \
     "$(grep -oE 'адрес pii-guard [^:]*' "$log_file" | head -n 1 || true);" \
     "весь запуск $elapsed с при выдержке $SOAK_SECONDS с"
-  assert "$label: библиотека 1.3.2" "[[ \$(library_version) == 1.3.2 ]]"
-  assert "$label: вендор на диске v1.3.2" \
-    "grep -qx 'tag: v1.3.2' \"$ROOT_DIR/vendor/labops-pii/VERSION\""
+  assert "$label: библиотека $TARGET_VERSION" "[[ \$(library_version) == $TARGET_VERSION ]]"
+  assert "$label: вендор на диске $TARGET_TAG" \
+    "grep -qx 'tag: $TARGET_TAG' \"$ROOT_DIR/vendor/labops-pii/VERSION\""
   assert "$label: метка pre-9z на прежнем образе" \
     "[[ \$(image_id $PREFIX-pii-guard:pre-9z) == $old_image ]]"
   assert "$label: режимы, флаги и маршруты прежние" "[[ \"\$(guard_env)\" == \"$env_before\" ]]"
