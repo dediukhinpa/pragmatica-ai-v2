@@ -9,7 +9,17 @@
  import { cardPlace, cardSearchCity } from '../../../domain/supplier-card-extra';
  import type { SupplierSiteChooser } from '../../../ports/web-candidate-model';
  import type { WebPage, WebSearchHit } from '@business-ai/core';
-@@ -84,6 +84,8 @@
+@@ -23,7 +23,8 @@
+  * извлечение фактов существующим обогащением). Найденное показывается в шорт-листе с
+  * пометкой «из интернета». Страницы реестров модели не отдаются, ФИО этот модуль не читает. В
+  * карточку без ответа сотрудника ничего не пишется, кроме контактов при включённом
+- * `contactAutosave`: ему передаются уже прочитанные страницы, проверки и запись - там.
++ * `contactAutosave`: ему передаются уже прочитанные страницы, проверки и запись - там. С ней же
++ * ищутся и заполненные карточки шорт-листа без директора или владельцев (ответ владельца 02.12).
+  */
+ 
+ /** Пространство кэша: ключ - поставщик, значение - результат с отметкой времени. */
+@@ -84,6 +85,8 @@
    /** Поиск `site:<домен> контакты`: сколько выполнено и сколько дало телефон или почту. */
    contactsSearch: number;
    contactsFound: number;
@@ -18,7 +28,7 @@
  }
  
  /** Каких сведений не хватает в карточке. */
-@@ -107,6 +109,22 @@
+@@ -107,6 +110,22 @@
    return missing.email || missing.phone || missing.city || missing.site;
  }
  
@@ -41,7 +51,7 @@
  /** Оставить в найденном только то, чего в карточке нет (имеющееся не подменяется). */
  function onlyMissing(found: SupplierEnrichment, card: SupplierCard): SupplierEnrichment | null {
    const missing = missingOf(card);
-@@ -656,15 +674,33 @@
+@@ -656,15 +675,33 @@
      modelFailed: 0,
      contactsSearch: 0,
      contactsFound: 0,
