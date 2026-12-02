@@ -14,6 +14,7 @@ import {
   saveSelection,
   type RequestSupplier,
 } from './state';
+import { cardFollowUps } from '../suppliers/card-follow-ups';
 import { cardCreateVerdict } from './supplier-card-offer';
 
 interface RecordSelectionInput {
@@ -29,6 +30,11 @@ interface RecordSelectionOutput {
   selected: number;
   /** Выбранные без контакта: им запрос не уйдёт, пока менеджер не даст контакт. */
   withoutContact: string[];
+  /**
+   * Карточки, заведённые сейчас в базу из шорт-листа (найдены вне базы), и что по ним уточнить
+   * у сотрудника: тип, вид, обязательные контакты (доработки 01.12, п.7 и 8).
+   */
+  cards?: Array<{ supplierId: string; name: string; followUps: string[] }> | undefined;
 }
 
 const inputSchema = z.object({
@@ -112,6 +118,21 @@ interface SelectedSuppliers {
 }
 
 /**
+ * Что уточнить по карточкам, заведённым выбором. Тип и вид записывает classifySupplier модуля
+ * карточек: без него (`supplierCards` не подключён) спрашивать незачем.
+ */
+async function createdCardFollowUps(
+  deps: OrderCalcDeps,
+  ids: readonly string[],
+): Promise<NonNullable<RecordSelectionOutput['cards']>> {
+  if (ids.length === 0 || deps.supplierCards === undefined) return [];
+  const cards = await deps.suppliers.getCards(ids);
+  return cards
+    .map((card) => ({ supplierId: card.id, name: card.name, followUps: cardFollowUps(card) }))
+    .filter((card) => card.followUps.length > 0);
+}
+
+/**
  * Зафиксировать выбор менеджера: после этого только эти поставщики допустимы как адресаты.
  * Найденные вне базы (веб) заводятся в базу поставщиков под присвоенным id, если у
  * подтвердившего выбор есть право на карточки; без права (и при сбое его проверки) их название
@@ -126,13 +147,20 @@ export const recordSelection = defineTool<
   description:
     'Зафиксировать выбор менеджера по заявке requestId. Набор берётся из его подтверждения в ' +
     'чате (записан recordManagerChoice), а не из аргументов: supplierIds не нужен. Пока ' +
-    'выбор менеджера не записан, фиксация блокируется.',
+    'выбор менеджера не записан, фиксация блокируется. cards - поставщики из интернета, ' +
+    'заведённые сейчас в базу: их followUps (тип, вид, контакты) спроси одним сообщением в ' +
+    'конце ответа.',
   sideEffect: true,
   inputSchema,
   outputSchema: z.object({
     requestId: z.string(),
     selected: z.number().int(),
     withoutContact: z.array(z.string()),
+    cards: z
+      .array(
+        z.object({ supplierId: z.string(), name: z.string(), followUps: z.array(z.string()) }),
+      )
+      .optional(),
   }),
   idempotencyKey: selectionKey,
   // Выбор до операции и подтверждённый набор: возврат A -> B -> A применяется, а повтор при
@@ -169,6 +197,7 @@ export const recordSelection = defineTool<
     // выбор, начатый кнопкой, фиксируется и в ходе без человека.
     const confirmedBy = confirmation.doneBy ?? confirmation.confirmedBy;
     let mayCreate: boolean | undefined;
+    const created: string[] = [];
     const { withoutContact, requestSuppliers }: SelectedSuppliers = {
       withoutContact: [],
       requestSuppliers: [],
@@ -183,6 +212,7 @@ export const recordSelection = defineTool<
       // В базу, как и раньше, заводится только поставщик текущего шорт-листа.
       if (mayCreate && listed.has(id)) {
         await deps.suppliers.upsert({ id, name: supplier.name, email: supplier.email });
+        created.push(id);
       } else {
         requestSuppliers.push({
           id,
@@ -208,6 +238,12 @@ export const recordSelection = defineTool<
     }
     // Вопрос закрывается после записи: ни текст, ни старые кнопки его больше не подтвердят.
     await closeChoiceAsk(deps.state, deps.clock, context.threadId, input.requestId);
-    return { requestId: input.requestId, selected: ids.length, withoutContact };
+    const cards = await createdCardFollowUps(deps, created);
+    return {
+      requestId: input.requestId,
+      selected: ids.length,
+      withoutContact,
+      ...(cards.length === 0 ? {} : { cards }),
+    };
   },
 });

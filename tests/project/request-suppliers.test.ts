@@ -20,6 +20,7 @@ import { quoteValidator, recordQuote } from '../../src/agents/order-calc/record-
 import { recordSelection } from '../../src/agents/order-calc/record-selection';
 import { readSupplierReplies } from '../../src/agents/order-calc/reply-reading';
 import { supplierOfRequest } from '../../src/agents/order-calc/request-suppliers';
+import { cardFollowUps } from '../../src/agents/suppliers/card-follow-ups';
 import { searchKnowledgeSuppliers, searchWeb } from '../../src/agents/order-calc/search-sources';
 import { sendQuoteSummary } from '../../src/agents/order-calc/send-quote-summary';
 import {
@@ -113,6 +114,25 @@ describe('кто выбрал веб-поставщика, тот и опред�
     expect(await deps.suppliers.get(webId)).toMatchObject({ name: WEB_NAME, email: WEB_EMAIL });
     expect(await baseSize()).toBe(before + 1);
     expect((await loadSelection(deps, REQUEST_ID))?.requestSuppliers).toBeUndefined();
+  });
+
+  test('заведённая карточка: что уточнить по ней; повторная фиксация не спрашивает', async () => {
+    // Модуль карточек подключён: тип и вид есть чем записать (classifySupplier).
+    deps.supplierCards = {} as never;
+    const out = await select();
+    const card = await deps.suppliers.getCard(webId);
+    if (card === null) throw new Error('карточка не заведена');
+    const followUps = cardFollowUps(card);
+    expect(out.cards).toEqual([{ supplierId: webId, name: WEB_NAME, followUps }]);
+    expect(out.cards?.[0]?.followUps.length).toBeGreaterThan(0);
+    // Карточка уже в базе: второй раз она не заводится, и вопросы не повторяются.
+    const again = await recordSelection.execute({ requestId: REQUEST_ID }, deps, CTX);
+    expect(again).not.toHaveProperty('cards');
+  });
+
+  test('без модуля карточек тип и вид записать нечем: списка уточнений нет', async () => {
+    expect(await select()).not.toHaveProperty('cards');
+    expect(await deps.suppliers.get(webId)).not.toBeNull();
   });
 
   const refusals: Array<[string, () => void]> = [

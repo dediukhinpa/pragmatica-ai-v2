@@ -13,6 +13,7 @@ import {
   runPriceDiskSync,
 } from '../../src/agents/prices/price-disk-sync';
 import { answerPriceFileSupplier } from '../../src/agents/prices/answer-price-file-supplier';
+import { cardFollowUps } from '../../src/agents/suppliers/card-follow-ups';
 import { extractPriceHeader, supplierFolderName } from '../../src/agents/prices/disk-sync-supplier';
 import { fileRefOf } from '../../src/agents/prices/file-ref';
 import { recordEmployeeContact } from '@business-ai/core';
@@ -195,6 +196,24 @@ describe('поставщик файла с диска определяет ко�
     expect(await deps.suppliers.getCard(out.supplierId)).not.toHaveProperty('isDraft');
     await runPriceDiskSync(deps, scheduler);
     expect((await queued())[0]).toContain(`supplierId=${out.supplierId}`);
+  });
+
+  test('новая карточка по ответу: followUps по ней, только с модулем карточек', async () => {
+    put('Прайс.csv');
+    put('Прайс-2.csv');
+    await runPriceDiskSync(deps, scheduler);
+    deps = { ...deps, access: new SwitchableAccess() };
+    const answer = (file: string, newSupplierName: string) =>
+      answerPriceFileSupplier.execute({ file, newSupplierName }, deps, HEAD_CTX);
+    // Без модуля карточек тип и вид записать нечем (нет classifySupplier): не спрашиваем.
+    expect(await answer('Прайс.csv', 'Лотос')).not.toHaveProperty('followUps');
+    deps = { ...deps, supplierCards: {} as never };
+    const out = await answer('Прайс-2.csv', 'Ромашка Плюс');
+    expect(out.created).toBe(true);
+    const card = await deps.suppliers.getCard(out.supplierId);
+    if (card === null) throw new Error('карточка не заведена');
+    expect(out.followUps).toEqual(cardFollowUps(card));
+    expect(out.followUps?.length).toBeGreaterThan(0);
   });
 
   test('ответ по файлу, о котором не спрашивали, отклоняется', async () => {

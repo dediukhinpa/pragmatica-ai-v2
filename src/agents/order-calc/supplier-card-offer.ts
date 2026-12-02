@@ -8,6 +8,7 @@ import {
   confirmCardVerdict,
   type ConfirmCardVerdict,
 } from '../suppliers/confirm-card-right';
+import { cardFollowUps } from '../suppliers/card-follow-ups';
 import { createAutoSupplierCard } from '../suppliers/draft-card';
 import { addConfirmedSuppliers, loadOpenChoiceAsks } from './choice-confirmation';
 import { SUPPLIER_CARD_OFFER_NAMESPACE, type OrderCalcDeps } from './deps';
@@ -172,9 +173,18 @@ interface DecisionOutput {
   requestId?: string | undefined;
   /** no_permission, unavailable: что сказать сотруднику. */
   message?: string | undefined;
-  /** Заведённые карточки: что взято из интернета (требует подтверждения). */
+  /**
+   * Заведённые карточки: что взято из интернета (требует подтверждения) и что уточнить у
+   * сотрудника по новой карточке (followUps: тип, вид, обязательные контакты).
+   */
   cards?:
-    | Array<{ supplierId: string; name: string; created: boolean; fromWeb: string[] }>
+    | Array<{
+        supplierId: string;
+        name: string;
+        created: boolean;
+        fromWeb: string[];
+        followUps?: string[] | undefined;
+      }>
     | undefined;
   /** unclear: повторить вопрос (один раз) и вопрос готовым текстом. */
   repeatQuestion?: boolean | undefined;
@@ -226,6 +236,10 @@ async function createCards(
       name: result.card.name,
       created: result.created,
       fromWeb,
+      // Тип и вид записывает classifySupplier модуля карточек: без него спрашивать незачем.
+      ...(result.created && deps.supplierCards !== undefined
+        ? { followUps: cardFollowUps(result.card) }
+        : {}),
     });
     deps.log?.('supplier_card_from_site', { created: result.created, fields: fromWeb.length });
   }
@@ -249,7 +263,8 @@ export const recordSupplierCardDecision = defineTool<DecisionInput, DecisionOutp
       'не нужно»); unclear - сомнение или ответ не про этот вопрос («а какой у него срок?»), ' +
       'не выдумывай согласие. created: карточка заведена (поля fromWeb взяты из интернета и ' +
       'требуют подтверждения - скажи об этом), choiceRecorded=true - вызови recordSelection и ' +
-      'prepareSupplierRequestText. already_created: повтор, карточки не дублируются, ' +
+      'prepareSupplierRequestText; followUps у карточки (тип, вид, контакты) спроси одним ' +
+      'сообщением в конце ответа. already_created: повтор, карточки не дублируются, ' +
       'действуй так же. declined: вернись к выбору из шорт-листа БЕЗ повторной отправки списка. ' +
       'unclear: ответь по существу и при repeatQuestion=true один раз коротко повтори question, ' +
       'иначе ничего не спрашивай. not_asked: вопроса о карточке в этом чате нет. ' +
@@ -270,6 +285,7 @@ export const recordSupplierCardDecision = defineTool<DecisionInput, DecisionOutp
             name: z.string(),
             created: z.boolean(),
             fromWeb: z.array(z.string()),
+            followUps: z.array(z.string()).optional(),
           }),
         )
         .optional(),

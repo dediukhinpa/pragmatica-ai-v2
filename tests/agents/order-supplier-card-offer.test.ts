@@ -13,6 +13,7 @@ import {
 } from '../../src/agents/order-calc/prepare-supplier-request-text';
 import { recordSelection } from '../../src/agents/order-calc/record-selection';
 import { recordSupplierCardDecision } from '../../src/agents/order-calc/supplier-card-offer';
+import { cardFollowUps } from '../../src/agents/suppliers/card-follow-ups';
 import { searchKnowledgeSuppliers, searchWeb } from '../../src/agents/order-calc/search-sources';
 import type { ToolContext } from '@business-ai/core';
 import { CTX } from './support';
@@ -208,6 +209,26 @@ describe('ответ сотрудника на вопрос о карточке'
     const ids = (await loadSelection(deps, REQUEST_ID))?.supplierIds ?? [];
     expect(ids).toContain(IN_BASE_ID);
     expect(ids).toHaveLength(2);
+  });
+
+  test('новая карточка: followUps по ней, если у агента есть модуль карточек', async () => {
+    // Модуль карточек подключён: тип и вид есть чем записать (classifySupplier).
+    deps.supplierCards = {} as never;
+    await choose([NEW_LINK]);
+    const out = await decide('create');
+    const [card] = await cardsByName(NEW_NAME);
+    if (card === undefined) throw new Error('карточка не заведена');
+    expect(out.cards?.[0]?.followUps).toEqual(cardFollowUps(card));
+    expect(out.cards?.[0]?.followUps?.length).toBeGreaterThan(0);
+    // Повтор ничего не заводит: и спрашивать заново не о чем.
+    expect((await decide('create')).cards?.[0]).not.toHaveProperty('followUps');
+  });
+
+  test('без модуля карточек тип и вид записать нечем: followUps нет', async () => {
+    await choose([NEW_LINK]);
+    const out = await decide('create');
+    expect(out.status).toBe('created');
+    expect(out.cards?.[0]).not.toHaveProperty('followUps');
   });
 
   test('повторный create не плодит дубль карточки', async () => {
