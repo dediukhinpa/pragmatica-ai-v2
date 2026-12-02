@@ -23,6 +23,7 @@ import {
   type EnrichmentSuppliers,
 } from './card-enrichment';
 import { findEnrichmentConflicts } from './card-enrichment-conflicts';
+import { supplierTypeUnknown } from './card-follow-ups';
 import type { SupplierCardFields } from './card-fields';
 
 /**
@@ -49,6 +50,9 @@ const FILLABLE_SCALARS = ['inn', 'kpp', 'ogrn', 'legalAddress', 'website'] as co
 export const CONTACTS_FIELD = 'contacts';
 const NAME_FIELD = 'name';
 
+/** Что уточнить у карточки, которую завёл проход CRM: тип поставщика и (или) его вид. */
+export type SupplierCrmClarify = 'type' | 'kind';
+
 /** Расхождение CRM с заполненным полем карточки: в карточку не записано. */
 export interface SupplierCrmDifference {
   field: string;
@@ -74,6 +78,8 @@ export interface CompanyApplied {
   fields: string[];
   differences: SupplierCrmDifference[];
   reason?: EnrichmentOutcome['reason'];
+  /** Что уточнить у прочитанной карточки (`crmCardClarify`); карточку не читали - поля нет. */
+  clarify?: SupplierCrmClarify[] | undefined;
 }
 
 /** Что нужно для разбора компании. */
@@ -161,6 +167,24 @@ function isOverLimit(card: SupplierCard): boolean {
   );
 }
 
+/**
+ * Что уточнить у карточки, которую завёл проход CRM (решение владельца 02.12): тип и вид код не
+ * угадывает, а спросить ночью некого, поэтому они идут пунктом в отчёт руководителю закупок,
+ * пока их не зададут. Считается по карточке в каждом проходе, а не только в ночь создания:
+ * иначе пункт, который не уместился в отчёт или не был доставлен, пропал бы навсегда. Карточки,
+ * заведённые не проходом, сюда не попадают: их тип и вид спрашивают там, где с карточкой работает
+ * сотрудник. Тип и вид проверяются так же, как в `cardFollowUps`.
+ */
+export function crmCardClarify(
+  card: Pick<SupplierCard, 'createdBy' | 'status' | 'statuses' | 'supplierKinds'>,
+): SupplierCrmClarify[] {
+  if (card.createdBy !== SUPPLIER_CRM_SYNC_AUTHOR) return [];
+  const clarify: SupplierCrmClarify[] = [];
+  if (supplierTypeUnknown(card)) clarify.push('type');
+  if (card.supplierKinds === undefined) clarify.push('kind');
+  return clarify;
+}
+
 function outcomeOf(outcome: EnrichmentOutcome): CompanyApplied {
   return {
     kind: outcome.kind,
@@ -216,8 +240,13 @@ export async function applyCrmCompany(
       const created = await run({ createIfMissing: true, existingCards: 'review' });
       if (created.reason === 'untrusted_source' && !last) continue;
       const result = outcomeOf(created);
+      if (created.kind !== 'created') return result;
       // Название, ИНН и сайт пишет само создание, поэтому в `addedFields` их нет.
-      return created.kind === 'created' ? { ...result, fields: Object.keys(prepared) } : result;
+      return {
+        ...result,
+        fields: Object.keys(prepared),
+        ...(created.card === undefined ? {} : { clarify: crmCardClarify(created.card) }),
+      };
     }
     const card = await deps.suppliers.getCard(found.supplierId);
     if (card === null) {
@@ -227,7 +256,8 @@ export async function applyCrmCompany(
     const differences = crmDifferences(card, prepared);
     const fill = emptyFieldsOnly(card, prepared);
     const fillKeys = Object.keys(fill);
-    const base = { supplierId: card.id, candidateIds: [], differences };
+    const clarify = crmCardClarify(card);
+    const base = { supplierId: card.id, candidateIds: [], differences, clarify };
     if (fillKeys.length === 0) return { ...base, kind: 'unchanged', fields: [] };
     if (isOverLimit(card)) return { ...base, kind: 'over_limit', fields: fillKeys };
     // Карточка названа явно: поля отобраны для неё, в другую они попасть не должны. Пустое
@@ -243,7 +273,12 @@ export async function applyCrmCompany(
       card.id,
     );
     // Расхождения - с той карточкой, что в базе после записи: заполненное за это время другим
-    // значением тоже идёт руководителю, а не теряется.
-    return { ...outcomeOf(written), differences: crmDifferences(written.card ?? card, prepared) };
+    // значением тоже идёт руководителю, а не теряется. Тип и вид - оттуда же.
+    const after = written.card ?? card;
+    return {
+      ...outcomeOf(written),
+      differences: crmDifferences(after, prepared),
+      clarify: crmCardClarify(after),
+    };
   }
 }

@@ -12,6 +12,7 @@ import {
   SUPPLIER_CRM_SYNC_AUTHOR,
   applyCrmCompany,
   type CompanyApplied,
+  type SupplierCrmClarify,
   type SupplierCrmDifference,
 } from './crm-sync-apply';
 import { fieldsOf, ownMailDomains } from './crm-sync-fields';
@@ -56,7 +57,7 @@ import { OwnCompanyFilter } from './own-company-filter';
  */
 
 export { SUPPLIER_CRM_LINK_NAMESPACE } from './crm-sync-links';
-export type { SupplierCrmDifference } from './crm-sync-apply';
+export type { SupplierCrmClarify, SupplierCrmDifference } from './crm-sync-apply';
 /**
  * Устаревшее пространство суточного счётчика (до этапа 243): новый код его не пишет, имя нужно
  * ретенции состояния, чтобы старые записи ушли по сроку.
@@ -166,6 +167,11 @@ export interface SupplierCrmItem {
   differences: SupplierCrmDifference[];
   /** Карточки, между которыми выбирает человек. */
   candidates: Array<{ supplierId: string; supplierName: string | null }>;
+  /**
+   * Что уточнить у карточки, которую завёл проход (тип, вид): пусто - нечего. Поля нет - карточку
+   * в этом проходе не читали, и о её типе и виде ничего не известно.
+   */
+  clarify?: SupplierCrmClarify[] | undefined;
 }
 
 /** Связанная компания, которой в разделе CRM больше нет: карточка остаётся. */
@@ -407,6 +413,8 @@ function record(
     fields: [...new Set([...(keepAction ? before.fields : []), ...(applied.fields ?? [])])],
     differences: applied.differences ?? [],
     candidates: (applied.candidateIds ?? []).map((id) => ({ supplierId: id, supplierName: null })),
+    // Повторный разбор читает карточку заново: тип и вид берутся из последнего чтения.
+    ...(applied.clarify === undefined ? {} : { clarify: applied.clarify }),
   });
 }
 

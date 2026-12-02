@@ -1,0 +1,41 @@
+--- src/application/agents/suppliers/crm-sync.ts
++++ src/application/agents/suppliers/crm-sync.ts
+@@ -3,7 +3,7 @@
+ import type { CrmSupplierCompany, CrmSuppliers, CrmSuppliersCursor, CrmSuppliersPage } from '../../../ports/crm-suppliers';
+ import { failureName, joinKey, type FailureLog } from '@business-ai/core';
+ import { DomainIndex, type EnrichmentFields, type EnrichmentSuppliers } from './card-enrichment';
+-import { SUPPLIER_CRM_SYNC_AUTHOR, applyCrmCompany, type CompanyApplied, type SupplierCrmDifference } from './crm-sync-apply';
++import { SUPPLIER_CRM_SYNC_AUTHOR, applyCrmCompany, type CompanyApplied, type SupplierCrmClarify, type SupplierCrmDifference } from './crm-sync-apply';
+ import { fieldsOf, ownMailDomains } from './crm-sync-fields';
+ import { PreviewCrmLinks, StateCrmLinks, type CrmLink, type CrmLinks } from './crm-sync-links';
+ import { PreviewSuppliers } from './crm-sync-preview';
+@@ -46,7 +46,7 @@
+  */
+ 
+ export { SUPPLIER_CRM_LINK_NAMESPACE } from './crm-sync-links';
+-export type { SupplierCrmDifference } from './crm-sync-apply';
++export type { SupplierCrmClarify, SupplierCrmDifference } from './crm-sync-apply';
+ /**
+  * Устаревшее пространство суточного счётчика (до этапа 243): новый код его не пишет, имя нужно
+  * ретенции состояния, чтобы старые записи ушли по сроку.
+@@ -156,6 +156,11 @@
+   differences: SupplierCrmDifference[];
+   /** Карточки, между которыми выбирает человек. */
+   candidates: Array<{ supplierId: string; supplierName: string | null }>;
++  /**
++   * Что уточнить у карточки, которую завёл проход (тип, вид): пусто - нечего. Поля нет - карточку
++   * в этом проходе не читали, и о её типе и виде ничего не известно.
++   */
++  clarify?: SupplierCrmClarify[] | undefined;
+ }
+ 
+ /** Связанная компания, которой в разделе CRM больше нет: карточка остаётся. */
+@@ -397,6 +402,8 @@
+     fields: [...new Set([...(keepAction ? before.fields : []), ...(applied.fields ?? [])])],
+     differences: applied.differences ?? [],
+     candidates: (applied.candidateIds ?? []).map((id) => ({ supplierId: id, supplierName: null })),
++    // Повторный разбор читает карточку заново: тип и вид берутся из последнего чтения.
++    ...(applied.clarify === undefined ? {} : { clarify: applied.clarify }),
+   });
+ }
+ 
