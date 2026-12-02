@@ -45,7 +45,6 @@ import {
 import {
   SEARCH_TIME_RESERVE_MS,
   SHORTLIST_TIME_RESERVE_MS,
-  TIME_RESERVE_REASON,
   reserveLeftMs,
   reserveSignal,
   withinTurnReserve,
@@ -449,7 +448,8 @@ async function researchBase(work: Work): Promise<boolean> {
 /**
  * Один дополнительный запрос к каналу (п.14, 01.12.2026). Неудача тоже записывается: иначе
  * недоступный канал задерживал бы каждую страницу. На запрос не осталось времени - он не
- * начинается и достаётся следующей странице.
+ * начинается и достаётся следующей странице. Время хода вышло посреди запроса - тоже: это не
+ * ответ канала, и запись «недоступен» закрыла бы его до конца выдачи.
  */
 async function askChannelOnce(work: Work): Promise<void> {
   const { deps, context, state } = work;
@@ -465,16 +465,16 @@ async function askChannelOnce(work: Work): Promise<void> {
   );
   // Отменённый ход ничего не записывает: это не ответ канала.
   context.signal?.throwIfAborted();
+  // `null` без отмены хода - запрос оборвал запас времени (его сигнал гасит и сам запрос).
   const result = outcome.done ? outcome.value : null;
-  state.telegramExtra = result ?? {
-    source: 'telegram',
-    status: 'unavailable',
-    reason: TIME_RESERVE_REASON,
-    candidates: [],
-  };
+  if (result === null) {
+    deps.log?.('shortlist_paging_channel', { ok: false, found: 0, deferred: true });
+    return;
+  }
+  state.telegramExtra = result;
   deps.log?.('shortlist_paging_channel', {
-    ok: state.telegramExtra.status === 'ok',
-    found: state.telegramExtra.candidates.length,
+    ok: result.status === 'ok',
+    found: result.candidates.length,
   });
 }
 

@@ -240,6 +240,26 @@ describe('подтверждение поставщика', () => {
   });
 });
 
+describe('роли на страницах реестра: читать ли следующую (перепроверка 02.12)', () => {
+  test('только роли, без имён; по тем же проверкам, что у записи', async () => {
+    const world = await worldWith();
+    const card = await cardOf(world);
+    const session = await createContactAutosave(world.cards).start(employeeContext());
+    const roles = (pages: Array<{ url: string; html: string }>) =>
+      session?.registryRoles?.(card, pages);
+    expect(roles([registryPage()])).toEqual(['director', 'owner']);
+    expect(roles([registryPage({ owners: [] })])).toEqual(['director']);
+    // Другое юрлицо (чужой ИНН) ролей не даёт.
+    expect(roles([registryPage({ inn: INN_BETA })])).toEqual([]);
+    // Разные директора на страницах: запись не возьмёт ни одного, значит, директор не найден.
+    const second = registryPage({ director: 'Другов Олег Олегович', owners: [] });
+    expect(roles([registryPage(), second])).toEqual(['owner']);
+    // Карточку не меняет и в журнал ничего не пишет.
+    expect((await cardOf(world)).contacts).toEqual([]);
+    expect(world.logged).toEqual([]);
+  });
+});
+
 describe('только пустое', () => {
   const person = (fullName: string, patch: Partial<SupplierContact> = {}): SupplierContact => ({
     fullName,

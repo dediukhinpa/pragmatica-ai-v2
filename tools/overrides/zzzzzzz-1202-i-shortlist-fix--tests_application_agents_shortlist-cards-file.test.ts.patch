@@ -1,0 +1,61 @@
+--- tests/application/agents/shortlist-cards-file.test.ts
++++ tests/application/agents/shortlist-cards-file.test.ts
+@@ -1,6 +1,6 @@
+ import { beforeEach, describe, expect, test } from 'bun:test';
+ import { MemoryAuditRepository, MemoryPairNoteStore } from '@business-ai/adapters';
+-import { createToolContext, isDomainError, joinKey, recordWorkOwner, writeState, type ToolContext } from '@business-ai/core';
++import { DomainError, createToolContext, isDomainError, joinKey, recordWorkOwner, writeState, type ToolContext } from '@business-ai/core';
+ import { askManagerToChoose } from '../../../src/application/agents/order-calc/ask-manager-to-choose';
+ import { buildShortlist } from '../../../src/application/agents/order-calc/build-shortlist';
+ import { searchKnowledgeSuppliers } from '../../../src/application/agents/order-calc/search-sources';
+@@ -9,6 +9,7 @@
+ import { workSubject } from '../../../src/application/agents/shared/work-owner.owned';
+ import type { SupplierCard } from '../../../src/domain/supplier-card';
+ import type { ShortlistProposal } from '../../../src/domain/shortlist';
++import { SHORTLIST_ARTICLES_IN_CHAT } from '../../../src/domain/shortlist-articles';
+ import { MANAGER_THREAD } from './support';
+ import { SwitchableAccess } from './suppliers-support';
+ import { MAIL_OWNER, REQUEST_ID, buildOrderDeps, type OrderTestDeps } from './order-support';
+@@ -475,6 +476,42 @@
+     expect(files()).toHaveLength(0);
+   });
+ 
++  test('не ушла и пометка «Excel не отправлен»: файл карточек всё равно ушёл', async () => {
++    // Портал отказал и файлу Excel, и пометке о нём. Шорт-лист уже показан: инструмент не
++    // падает, а файл карточек уходит, как при удачной пометке (находка 3 перепроверки 02.12).
++    const reply = deps.chat.reply.bind(deps.chat);
++    deps.chat.reply = async (threadId, message, key) => {
++      if (key.endsWith(':xlsx-failed')) throw new DomainError('external_failure', 'портал');
++      return reply(threadId, message, key);
++    };
++    const sendFile = deps.chat.sendFile.bind(deps.chat);
++    deps.chat.sendFile = async (threadId, file, key) => {
++      if (key.endsWith(':xlsx')) throw new DomainError('external_failure', 'портал');
++      return sendFile(threadId, file, key);
++    };
++    const input = { requestId: REQUEST_ID };
++    const context = turn('op-1');
++    await searchKnowledgeSuppliers.execute(input, deps, context);
++    const built = await buildShortlist.execute(input, deps, context);
++    const saved = await loadProposal(deps, REQUEST_ID);
++    if (saved === null) throw new Error('шорт-лист не сохранён');
++    // Артикулов больше, чем помещается в чат: сообщение сокращено и ссылается на файл Excel.
++    const articles = Array.from({ length: SHORTLIST_ARTICLES_IN_CHAT + 2 }, (_, n) => ({
++      item: 'Болт',
++      sku: `B-${n}`,
++      amount: 10 + n,
++      currency: 'RUB',
++    }));
++    const entries = saved.entries.map((row) => ({ ...row, kinds: ['stock' as const], articles }));
++    await saveProposal(deps, { ...saved, entries });
++    const ask = { ...input, version: built.version };
++    expect((await askManagerToChoose.execute(ask, deps, context)).asked).toBe(true);
++    expect(events).toContain('shortlist_xlsx_failed');
++    expect(events).toContain('shortlist_xlsx_note_failed');
++    expect(files()).toHaveLength(1);
++    expect(await results()).toEqual(['ok']);
++  });
++
+   test('сбой журнала после отправки виден в логе, ответ остаётся «отправлено»', async () => {
+     await show(turn('op-1'));
+     audit.append = () => Promise.reject(new Error('журнал недоступен'));
