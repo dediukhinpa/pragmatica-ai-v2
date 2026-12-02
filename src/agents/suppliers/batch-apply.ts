@@ -2,6 +2,7 @@ import { isDomainError } from '@business-ai/core';
 import { validateSupplierCard, type SupplierCard } from '../../kit/domain/supplier-card';
 import { sanitizeSupplierCard } from './card-sanitize';
 import { applyFieldsToCard, cardFromFields, newCardId, type CardBuildContext } from './card-fields';
+import { cardFollowUps } from './card-follow-ups';
 import type { SupplierBatchRequest, SupplierBatchRow } from './card-request';
 import type { SupplierCardsDeps } from './deps';
 import { applyFormChanges, duplicateKeysChanged } from './update-form-changes';
@@ -10,6 +11,17 @@ import { applyFormChanges, duplicateKeysChanged } from './update-form-changes';
 export interface BatchRowResult {
   row: number;
   code: string;
+}
+
+/**
+ * Что уточнить по записанной карточке пачки (доработки 01.12, п.7 и 8): номер строки файла (у
+ * анкеты - карточки в показе), id и название карточки и список `cardFollowUps`.
+ */
+export interface BatchCardFollowUps {
+  row: number;
+  supplierId: string;
+  name: string;
+  followUps: string[];
 }
 
 /** Итог записи пачки: ошибка одной строки не валит остальные. */
@@ -22,6 +34,8 @@ export interface BatchApplyResult {
   failed: BatchRowResult[];
   /** Что очищено или обрезано в записанных строках: «строка N: ...» (этап 177). */
   warnings: string[];
+  /** Записанные карточки, по которым осталось что уточнить; без уточнений не попадают. */
+  followUpCards: BatchCardFollowUps[];
 }
 
 /** Коды причин для отчёта. */
@@ -68,6 +82,17 @@ function candidateOf(card: SupplierCard): {
   };
 }
 
+/** Уточнения по записанной карточке строки: пустой список в итог не идёт. */
+function addFollowUps(
+  into: BatchCardFollowUps[],
+  row: SupplierBatchRow,
+  saved: SupplierCard,
+): void {
+  const followUps = cardFollowUps(saved);
+  if (followUps.length === 0) return;
+  into.push({ row: row.row, supplierId: saved.id, name: saved.name, followUps });
+}
+
 /** Предупреждения строки в общий список с номером строки (у анкеты - карточки в показе). */
 function addRowWarnings(
   into: string[],
@@ -99,7 +124,7 @@ async function createRow(
   deps: SupplierCardsDeps,
   row: SupplierBatchRow,
   context: CardBuildContext,
-  warnings: string[],
+  result: Pick<BatchApplyResult, 'warnings' | 'followUpCards'>,
 ): Promise<BatchRowResult | 'created'> {
   const id = newCardId(row.fields);
   // Этап 177: неверные значения очищаются, строка записывается с предупреждением.
@@ -114,16 +139,18 @@ async function createRow(
   if ((await deps.suppliers.getCard(id)) !== null) {
     return { row: row.row, code: BATCH_CODE_ALREADY_EXISTS };
   }
+  let saved: SupplierCard;
   try {
     // Создание не заменяет карточку, появившуюся между проверкой и записью.
-    await deps.suppliers.saveCard(card, { createOnly: true });
+    saved = await deps.suppliers.saveCard(card, { createOnly: true });
   } catch (error) {
     if (errorCode(error) === CONFLICT_ERROR_CODE) {
       return { row: row.row, code: BATCH_CODE_ALREADY_EXISTS };
     }
     throw error;
   }
-  addRowWarnings(warnings, row, sanitized.warnings);
+  addRowWarnings(result.warnings, row, sanitized.warnings);
+  addFollowUps(result.followUpCards, row, saved);
   return 'created';
 }
 
@@ -134,7 +161,7 @@ async function updateRow(
   context: CardBuildContext,
   shownAt: string | undefined,
   ownWrites: Map<string, string>,
-  warnings: string[],
+  result: Pick<BatchApplyResult, 'warnings' | 'followUpCards'>,
 ): Promise<BatchRowResult | 'updated'> {
   const existing =
     row.targetId === undefined ? null : await deps.suppliers.getCard(row.targetId);
@@ -178,7 +205,8 @@ async function updateRow(
     // Версия карточки после нашей записи: на повторе она не считается чужой правкой.
     if (saved.updatedAt !== undefined) ownWrites.set(row.targetId, saved.updatedAt);
   }
-  addRowWarnings(warnings, row, sanitized.warnings);
+  addRowWarnings(result.warnings, row, sanitized.warnings);
+  addFollowUps(result.followUpCards, row, saved);
   return 'updated';
 }
 
@@ -213,6 +241,7 @@ export async function applySupplierBatch(
     skipped: [],
     failed: [],
     warnings: [],
+    followUpCards: [],
   };
   const ownWrites = retry?.ownWritten ?? new Map<string, string>();
   const record = (row: number, error: unknown, into: Set<number> | undefined): void => {
@@ -239,7 +268,7 @@ export async function applySupplierBatch(
       continue;
     }
     try {
-      const outcome = await createRow(deps, row, context, result.warnings);
+      const outcome = await createRow(deps, row, context, result);
       if (outcome === 'created') result.created += 1;
       else if (outcome.code === BATCH_CODE_INVALID) result.failed.push(outcome);
       else result.skipped.push(outcome);
@@ -258,7 +287,7 @@ export async function applySupplierBatch(
       continue;
     }
     try {
-      const outcome = await updateRow(deps, row, context, shownAt, ownWrites, result.warnings);
+      const outcome = await updateRow(deps, row, context, shownAt, ownWrites, result);
       if (outcome === 'updated') result.updated += 1;
       else result.failed.push(outcome);
     } catch (error) {

@@ -18,7 +18,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 8398,
+        "inputTokens": 8464,
         "outputTokens": 27
       },
       "latencyMs": 650,
@@ -29,7 +29,7 @@
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 8498,
+        "inputTokens": 8564,
         "outputTokens": 10
       },
       "latencyMs": 650,

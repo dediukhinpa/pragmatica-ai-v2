@@ -1,0 +1,20 @@
+--- src/application/agents/suppliers/card-approval.ts
++++ src/application/agents/suppliers/card-approval.ts
+@@ -3,7 +3,7 @@
+ import { pairKeyOf } from './pair-notes';
+ import { sanitizeSupplierCard } from './card-sanitize';
+ import { checkApprovalPress, joinKey, readState, toStoredJson } from '@business-ai/core';
+-import { applySupplierBatch, isRetryableBatchCode, type BatchRetryRows, type BatchRowResult } from './batch-apply';
++import { applySupplierBatch, isRetryableBatchCode, type BatchCardFollowUps, type BatchRetryRows, type BatchRowResult } from './batch-apply';
+ import { applyFieldsToCard, innWouldChange, cardFromFields, newCardId, type CardBuildContext } from './card-fields';
+ import { cardFollowUps } from './card-follow-ups';
+ import { BATCH_REQUEST_SPEC, CARD_REQUEST_SPEC, batchRequestSchema, cardRequestSchema, type SupplierBatchRequest, type SupplierCardAction, type SupplierCardRequest, type SupplierRequestStatus } from './card-request';
+@@ -68,6 +68,8 @@
+       warnings?: string[];
+       /** Пачка из анкеты: номера в итоге - это номера карточек в показе, а не строки файла. */
+       form?: boolean;
++      /** Записанные карточки, по которым осталось что уточнить: тип, вид, контакты. */
++      followUpCards?: BatchCardFollowUps[];
+     }
+   | { kind: 'edit_requested' }
+   | { kind: 'cancelled' }
