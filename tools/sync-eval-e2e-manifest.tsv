@@ -32,7 +32,7 @@ e2e/tests/s111-script-employee.test.ts	f27741d7bbc23088803b38dd9c4ea8e00ab48a511
 e2e/tests/s111-script-forms.test.ts	a3ce382d05a5995402fa45f95a7d6daef8ced9193d9feba5269816c773602d25
 e2e/tests/v-order-other-form.test.ts	6c8a74f8f0dc6d94ede13d1c4107d86414f8855924039017603a21d2efacf202
 e2e/tests/v-price-initial-import.test.ts	e213dabaaeb9511226a22228f0f0960e6c5bd99f5bd71cddd3ea9316827e4586
-e2e/tests/v-shortlist-web-averages.test.ts	5051e8a4aa0e0df60f68c80d4c1c9b829c21aff4160e050c141b05fa15da0b80
+e2e/tests/v-shortlist-web-averages.test.ts	7d91bfd8c97c220f9291e6d667729722a7b10ec3362f4e0b9837cd0f6568cb94
 e2e/tests/w-order-no-mail.test.ts	2b4d2a7422420980c4dab721745b19c49e957a4d318aec47498392c31ef1bb39
 e2e/tests/x-shortlist-draft.test.ts	b893a7dac84ad59bccce7e4e2dc05d84ede9e24ca4ffb735b2733bcdc0cffcfc
 e2e/tests/y-documents-contracts-only.test.ts	894a32bc2cfff31068a420f0714f9c2ee8b702eb88c086ee874b333499f6fba2

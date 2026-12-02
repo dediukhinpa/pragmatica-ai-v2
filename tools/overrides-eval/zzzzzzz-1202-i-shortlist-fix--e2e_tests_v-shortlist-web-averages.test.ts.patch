@@ -1,0 +1,169 @@
+--- e2e/tests/v-shortlist-web-averages.test.ts
++++ e2e/tests/v-shortlist-web-averages.test.ts
+@@ -19,18 +19,20 @@
+ import type { PiiSet } from '@business-ai/testing/e2e';
+ 
+ /**
+- * Сценарий v2: шорт-лист с веб-кандидатами, обогащёнными по страницам, и две средние стоимости
+- * (этап 104, темы 3-4). Боевая сборка на заглушке портала Bitrix24, настоящие pseudonymizer и
+- * pii-guard; веб-поиск - страницы в памяти, модель - скрипт. Запросы строит и кандидатов
+- * обогащает отдельный вызов модели через шлюз псевдонимизации: заглушка различает его по
+- * системному промпту.
++ * Сценарий v2: шорт-лист с веб-кандидатами, обогащёнными по страницам (этап 104, темы 3-4).
++ * Боевая сборка на заглушке портала Bitrix24, настоящие pseudonymizer и pii-guard; веб-поиск -
++ * страницы в памяти, модель - скрипт. Запросы строит и кандидатов обогащает отдельный вызов
++ * модели через шлюз псевдонимизации: заглушка различает его по системному промпту.
++ *
++ * Средней цены в шорт-листе нет ни по базе, ни по интернету (решение владельца 01.12.2026,
++ * п.6): цены видны в строках поставщиков. Имена тестов прежние: их сверяет эталон
++ * tests/e2e/baseline-names.tsv, который меняется только решением владельца.
+  *
+  *  v2a - запросы составила модель по полям формы; кандидаты с городом, контактами, ценой и
+- *        сроком; две средние (по базе и по интернету) считаются по двум ценам, без порога в
+- *        три цены; ПДн страниц модели не уходят;
++ *        сроком; цены базы и сайтов - у поставщиков, средней нет; ПДн страниц модели не уходят;
+  *  v2b - модель запросов дала мусор: запасной путь, запрос - название позиции;
+- *  v2c - цен нет нигде: обе средние «нет данных», у кандидатов «нет данных»;
+- *  v2d - одна цена с сайта: среднее по одной цене, база без цен - «нет данных».
++ *  v2c - цен нет нигде: у кандидатов «нет данных», средней нет;
++ *  v2d - одна цена с сайта: она у своего поставщика, средней нет.
+  */
+ 
+ const USER = 1001;
+@@ -40,11 +42,13 @@
+ const ITEM = { name: 'Арматура А500С d12', quantity: 100, unit: 'м' };
+ const ASK_MARK = 'Нужна арматура';
+ 
+-/** Поставщики базы: по одной цене на позицию, средняя считается по двум ценам. */
++/** Поставщики базы: по одной цене на позицию. */
+ const BASE_SUPPLIERS: Array<[string, string, string, number]> = [
+   ['sup-e2e-v2-a', 'ООО МеталлТорг Гамма', 'sales@metalltorg-gamma.test', 62_500],
+   ['sup-e2e-v2-b', 'ООО Арматурный Двор Дельта', 'info@armdvor-delta.test', 63_100],
+ ];
++/** Цены базы в строках поставщиков и их прежняя средняя, которой в шорт-листе быть не должно. */
++const BASE_PRICES = ['62 500 ₽', '63 100 ₽'];
+ const BASE_AVERAGE = '62 800 ₽';
+ 
+ /** Страницы веб-поиска: три кандидата, у двух есть цена за тонну. */
+@@ -83,7 +87,12 @@
+     snippet: 'Арматура А500С d12: кто что посоветует? Обсуждаем марки и ГОСТы.',
+   },
+ ];
++/** Прежняя средняя по ценам сайтов (61 800 и 64 000 ₽/т): в шорт-листе её быть не должно. */
+ const WEB_AVERAGE = '62 900 ₽/т';
++/** Слова прежних строк средней цены. */
++const AVERAGE_WORDS = 'Средняя цена';
++/** Цена со страницы сайта: НДС страница не назвала, пометка источника обязательна. */
++const RICH_COST = 'Стоимость: 61 800 ₽/т (НДС: нет данных) (ИЗ ИНТЕРНЕТА)';
+ 
+ /** Сырые данные страниц, которые модель не должна видеть в исходном виде. */
+ const PII: PiiSet = {
+@@ -352,16 +361,18 @@
+   return lines.slice(at, next < 0 ? undefined : next);
+ }
+ 
+-/** Строка сообщения, содержащая `prefix` (перед заголовком средней стоит BB-код `[B]`). */
+-function lineWith(text: string, prefix: string): string | undefined {
+-  return text.split('\n').find((line) => line.includes(prefix));
+-}
+-
+ /** Тела запросов к вспомогательной модели (без инструментов): по метке в системном промпте. */
+ function helperBodies(mark: string): string[] {
+   return stub.bodies().filter((raw) => raw.includes(mark) && !raw.includes('"tools"'));
+ }
+ 
++/** Сколько строк шорт-листа в результате инструмента отмечены «есть цена». */
++function pricedEntries(result: unknown): number {
++  const entries = field(result, 'entries');
++  if (!Array.isArray(entries)) return 0;
++  return entries.filter((entry) => field(entry, 'hasPrice') === true).length;
++}
++
+ /** Последний результат инструмента в истории последнего хода агента. */
+ function lastAgentResult(name: string): unknown {
+   const raw = [...stub.bodies()].reverse().find((item) => item.includes('"tools"')) ?? '{}';
+@@ -428,37 +439,35 @@
+     // Обогащение: отдельный поиск по названию кандидата (платный, под общим лимитом).
+     expect(web.queries).toContain(ENRICH_SITE_QUERY);
+ 
+-    // Две средние стоят перед списком: по базе - по двум ценам (порога в три цены нет),
+-    // по интернету - по ценам обогащённых кандидатов, каждая подписана числом цен.
+-    const base = lineWith(shortlist, 'Средняя цена по нашей');
+-    const internet = lineWith(shortlist, 'Средняя цена по инт');
+-    expect(base).toContain(BASE_AVERAGE);
+-    expect(base).toContain('2 поставщика');
+-    expect(internet).toContain(WEB_AVERAGE);
+-    expect(internet).toContain('2 поставщика');
++    // Средней нет ни по базе, ни по интернету (п.6): цены видны у своих поставщиков.
++    expect(shortlist).not.toContain(AVERAGE_WORDS);
++    expect(shortlist).not.toContain(BASE_AVERAGE);
++    expect(shortlist).not.toContain(WEB_AVERAGE);
++    for (const price of BASE_PRICES) expect(shortlist).toContain(price);
+     expect(shortlist).not.toContain('Недостаточно цен');
+ 
+     // Кандидат с полной страницей: город, контакты юрлица (восстановленные), цена, срок.
+     const rich = blockOf(shortlist, NAME_RICH).join('\n');
+     expect(rich).toContain('Город: Казань');
+     expect(rich).toContain(`Контакты: тел. ${PHONE_RICH}, ${EMAIL_RICH}, https://${HOST_RICH}`);
+-    expect(rich).toContain('Стоимость: 61 800 ₽/т (НДС не указан) (ИЗ ИНТЕРНЕТА)');
++    expect(rich).toContain(RICH_COST);
+     expect(rich).toContain('Срок: 3-5 дней');
+     const two = blockOf(shortlist, NAME_TWO).join('\n');
+     expect(two).toContain('Город: Тверь');
+     expect(two).toContain(`Контакты: тел. ${PHONE_TWO}`);
+     expect(two).toContain('Срок: 7 дней');
+-    // Страница без сведений: везде «нет данных», цена в среднюю не входит.
++    // Страница без сведений: везде «нет данных».
+     const bare = blockOf(shortlist, NAME_BARE).join('\n');
+     expect(bare).toContain('Стоимость: нет данных');
+     expect(bare).toContain(`Сайт: https://${HOST_BARE}/topic`);
+ 
+-    // Модель агента видит только статусы и числа, а не цены и контакты.
++    // Модель агента видит только признаки и числа, а не цены и контакты; статуса средней нет.
+     const built = lastAgentResult('buildShortlist');
+-    expect(field(built, 'marketStatus')).toBe('ok');
+-    expect(field(built, 'pricesFound')).toBe(2);
+-    expect(field(built, 'webMarketStatus')).toBe('ok');
+-    expect(field(built, 'webPricesFound')).toBe(2);
++    expect(field(built, 'marketStatus')).toBeUndefined();
++    expect(field(built, 'webMarketStatus')).toBeUndefined();
++    expect(field(built, 'baseSuppliersWithPrice')).toBe(2);
++    // Цена есть у двух поставщиков базы и у двух кандидатов с сайтов.
++    expect(pricedEntries(built)).toBe(4);
+     expect(JSON.stringify(built)).not.toContain(PHONE_RICH);
+     // Телефоны и почта со страниц вспомогательной модели ушли токенами.
+     const enrichBodies = helperBodies(ENRICHER_MARK).join('\n');
+@@ -486,15 +495,13 @@
+     const web = new RecordingWebSearch(PAGES);
+     const world = await start(web);
+     const shortlist = await placeOrder(world);
+-    expect(shortlist).toContain('Средняя цена по нашей базе:[/B] нет данных');
+-    expect(shortlist).toContain('Средняя цена по интернету:[/B] нет данных');
++    expect(shortlist).not.toContain(AVERAGE_WORDS);
+     expect(shortlist).not.toContain('Недостаточно цен');
+     const block = blockOf(shortlist, NAME_RICH).join('\n');
+     expect(block).toContain('Стоимость: нет данных');
+     const built = lastAgentResult('buildShortlist');
+-    expect(field(built, 'marketStatus')).toBe('none');
+-    expect(field(built, 'webMarketStatus')).toBe('none');
+-    expect(field(built, 'webPricesFound')).toBe(0);
++    expect(field(built, 'baseSuppliersWithPrice')).toBe(0);
++    expect(pricedEntries(built)).toBe(0);
+     await expectClean(world);
+   });
+ });
+@@ -505,10 +512,10 @@
+     const web = new RecordingWebSearch(PAGES);
+     const world = await start(web);
+     const shortlist = await placeOrder(world);
+-    const internet = lineWith(shortlist, 'Средняя цена по инт');
+-    expect(internet).toContain('61 800 ₽/т (1 поставщик)');
+-    expect(shortlist).toContain('Средняя цена по нашей базе:[/B] нет данных');
+-    expect(field(lastAgentResult('buildShortlist'), 'webPricesFound')).toBe(1);
++    expect(shortlist).not.toContain(AVERAGE_WORDS);
++    expect(blockOf(shortlist, NAME_RICH).join('\n')).toContain(RICH_COST);
++    expect(blockOf(shortlist, NAME_TWO).join('\n')).toContain('Стоимость: нет данных');
++    expect(pricedEntries(lastAgentResult('buildShortlist'))).toBe(1);
+     await expectClean(world);
+   });
+ });
