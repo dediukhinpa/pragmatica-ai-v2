@@ -5,14 +5,17 @@ import {
   PlatformWebPageReader,
   PlatformWebSearch,
 } from '../../src/model-clients';
+import { VISION_ROUTE, WEB_PAGE_ROUTE, WEB_SEARCH_ROUTE } from '@business-ai/adapters';
 import type { AgentRunResult } from '@business-ai/core';
 import { buildDeclaration, callTool, scriptedRuntime } from '@business-ai/testing';
 import {
+  GUARDED_ROUTE_MAX_TOKENS,
   MIN_ANSWER_TOKENS,
   clearAnswerLimit,
   installAnswerLimits,
   isAnswerLimited,
   withAnswerFloor,
+  withRouteLimit,
 } from '../../src/assembly/answer-limits';
 import {
   ANSWER_LIMIT_EVENT,
@@ -35,9 +38,14 @@ beforeEach(() => {
 });
 afterAll(() => configureEmptyReplyGuard({ enabled: false }));
 
-/** Настоящий шлюз платформы с подменённой сетью. */
-function gatewayOf(stopReason: string, bodies: Array<Record<string, unknown>>) {
-  const fetchFn = (async (_url: unknown, init?: RequestInit) => {
+/** Подменённая сеть: запоминает адрес и тело, отвечает как модель. */
+function fakeFetch(
+  stopReason: string,
+  bodies: Array<Record<string, unknown>>,
+  urls: string[] = [],
+): typeof fetch {
+  return (async (url: unknown, init?: RequestInit) => {
+    urls.push(String(url));
     bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
     return Response.json({
       model: 'm',
@@ -46,13 +54,33 @@ function gatewayOf(stopReason: string, bodies: Array<Record<string, unknown>>) {
       usage: { input_tokens: 1, output_tokens: 1 },
     });
   }) as unknown as typeof fetch;
+}
+
+/** Настоящий шлюз платформы с подменённой сетью (по умолчанию основной маршрут). */
+function gatewayOf(
+  stopReason: string,
+  bodies: Array<Record<string, unknown>>,
+  urls: string[] = [],
+  messagesPath?: string,
+) {
   return new PlatformModelGateway({
     baseUrl: 'http://gateway.test',
     apiKey: 'test',
     defaultMaxTokens: AGENT_MAX_TOKENS,
-    fetchFn,
+    fetchFn: fakeFetch(stopReason, bodies, urls),
+    ...(messagesPath === undefined ? {} : { messagesPath }),
   });
 }
+
+/** Закрытый метод `request` клиента платформы: через него уходит собранное тело. */
+interface BodyRequester {
+  request(body: Record<string, unknown>): Promise<unknown>;
+}
+
+/** Предел, который guard шлюза пропускает на маршрутах с проверкой формы (labops-pii). */
+const GUARD_ROUTE_LIMIT = 8192;
+/** Прежний предел зрения в платформе. */
+const PLATFORM_VISION_MAX_TOKENS = 4096;
 
 const request = {
   model: 'm',
@@ -81,6 +109,61 @@ describe('нижняя граница предела ответа', () => {
       const proto = client.prototype as unknown as { request: { name: string } };
       expect(proto.request.name).toBe('limitedRequest');
     }
+  });
+});
+
+describe('маршруты шлюза с проверкой формы (фото, сайты, поиск)', () => {
+  test('предел маршрута не выше того, что пропускает guard', () => {
+    expect(GUARDED_ROUTE_MAX_TOKENS).toBeLessThanOrEqual(GUARD_ROUTE_LIMIT);
+    expect(GUARDED_ROUTE_MAX_TOKENS).toBeGreaterThan(PLATFORM_VISION_MAX_TOKENS);
+    expect(withRouteLimit({ max_tokens: PLATFORM_VISION_MAX_TOKENS })['max_tokens']).toBe(
+      GUARDED_ROUTE_MAX_TOKENS,
+    );
+    expect(withRouteLimit({ max_tokens: MIN_ANSWER_TOKENS })['max_tokens']).toBe(
+      GUARDED_ROUTE_MAX_TOKENS,
+    );
+    expect(withRouteLimit({ query: 'x' })).toEqual({ query: 'x' });
+  });
+
+  test('фото: запрос зрения уходит с пределом маршрута, а не с общей границей', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const urls: string[] = [];
+    const reader = new PlatformImageReader({
+      gatewayBaseUrl: 'http://gateway.test',
+      apiKey: 'test',
+      model: 'agent-main',
+      documentsBaseUrl: 'http://documents.test',
+      enabled: true,
+      fetchFn: fakeFetch('end_turn', bodies, urls),
+    });
+    await (reader as unknown as BodyRequester)
+      .request({ model: 'agent-main', max_tokens: PLATFORM_VISION_MAX_TOKENS, messages: [] })
+      .catch(() => undefined);
+    expect(urls).toEqual([`http://gateway.test${VISION_ROUTE}`]);
+    expect(bodies.map((body) => body['max_tokens'])).toEqual([GUARDED_ROUTE_MAX_TOKENS]);
+  });
+
+  test('сайты: шлюз модели маршрута страниц получает предел маршрута', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const urls: string[] = [];
+    const gateway = gatewayOf('end_turn', bodies, urls, WEB_PAGE_ROUTE);
+    await gateway.complete({ ...request, maxTokens: SMALL_LIMIT });
+    await gateway.complete(request);
+    expect(urls.every((url) => url.endsWith(WEB_PAGE_ROUTE))).toBe(true);
+    expect(bodies.map((body) => body['max_tokens'])).toEqual([
+      GUARDED_ROUTE_MAX_TOKENS,
+      GUARDED_ROUTE_MAX_TOKENS,
+    ]);
+  });
+
+  test('основной маршрут по-прежнему с общей границей', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    await gatewayOf('end_turn', bodies, [], '/v1/messages').complete({
+      ...request,
+      maxTokens: SMALL_LIMIT,
+    });
+    expect(bodies.map((body) => body['max_tokens'])).toEqual([MIN_ANSWER_TOKENS]);
+    expect(WEB_SEARCH_ROUTE).toBe('/search/v1/messages');
   });
 });
 
