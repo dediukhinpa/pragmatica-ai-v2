@@ -177,8 +177,8 @@ export const sendSpecification = defineTool<OwnInput, SpecificationOutput, Docum
     'templatePath - шаблон договора из findTemplate для нужного юрлица и типа продукции, ' +
     'document - из prepareSupplierDocument (kind=contract). Номер и дату договора бери со слов ' +
     'сотрудника; spec_number и spec_date передавай, только если он их назвал. Нет значения - ' +
-    'в файле будет маркер. Суммы, НДС и пропись считает код. Договор не собирается. Если status ' +
-    'не sent, перескажи message.',
+    'в файле будет маркер. Суммы, НДС и пропись считает код; ставка НДС - на spec_date, без неё ' +
+    'на месте НДС маркер. Договор не собирается. Если status не sent, перескажи message.',
   sideEffect: true,
   replay: 'confirm',
   inputSchema: ownInput,
@@ -217,7 +217,12 @@ export const sendSpecification = defineTool<OwnInput, SpecificationOutput, Docum
       parties: true,
     });
     const doc = withoutGuessedNumber(resolved.document, input.document);
-    const data = buildRenderData(doc, resolved.options);
+    // Ставка НДС - на дату спецификации со слов сотрудника, а не на дату договора: у договора
+    // 2025 года и спецификации 2026 года она 22 %. Нет даты - маркер, ставку договора не берём.
+    const data = buildRenderData(doc, {
+      ...resolved.options,
+      vatDate: doc.templateFields?.['spec_date'] ?? '',
+    });
     const filled = fillTemplateGaps(template.path, data, doc, deps.templatesPrefix);
     const issues = [
       ...(await documentWarnings(doc, deps, context.threadId, template.path)),
