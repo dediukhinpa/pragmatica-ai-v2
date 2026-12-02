@@ -177,7 +177,7 @@ export interface TablePlace {
 
 /** Что о ценах таблицы говорят отдельные строки. */
 export interface TableVat {
-  /** Утверждения, которым признак строки не должен противоречить. */
+  /** Утверждения, которым признак строки не должен противоречить (уточнять - может). */
   statements: readonly PriceVat[];
   /** Признак для строк без своего; нет - общей фразы нет или применить её нельзя. */
   general: PriceVat | undefined;
@@ -283,8 +283,15 @@ export function resolveVat(
     if (table.general === undefined) return table.statements.length > 0 ? 'unclear' : undefined;
     mark = table.general;
   }
-  const own = mark;
-  if (table.statements.some((statement) => mergeVat(own, statement) !== own)) return 'unclear';
+  // Строки-утверждения таблицы с признаком сводятся так же, как заголовок и ячейка: «без НДС» и
+  // «НДС не облагается» вместе - none (mergeVat), с обратным порядком итог тот же. Неясно -
+  // только при споре: «с НДС» против «без НДС» или «не облагается».
+  let own: PriceVat = mark;
+  for (const statement of table.statements) {
+    const merged = mergeVat(own, statement);
+    if (merged === undefined) return 'unclear';
+    own = merged;
+  }
   // Цена «без НДС» у поставщика на УСН может быть и окончательной: excluded её бы завысил.
   return own === 'excluded' && table.usnNote ? 'unclear' : own;
 }
