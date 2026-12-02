@@ -36,7 +36,8 @@ VER_FROM="1.1.12-pragmatika.3"
 VER_TO="1.1.13-pragmatika.1"
 # Digest app и documents боя - закреплены в патче (состояние после G9x).
 H_OLD_APP="464343dc9f5a9372b60058b0a470f1b922db3b960ec39af2965a818629b6f730"
-H_OLD_DOCS="57aceb902402321a7bd286c3934eb0364e2625d3ccf9453e6a5971211004db26"
+# documents - пересобранный с httpx (FROM_DOCS_DIGEST в patch.sh сменён без теста, тест был красным).
+H_OLD_DOCS="2c7032ee45c4e41573ff21483713fa5ae203847e8accaab2252562835e0d3527"
 hex() { printf "%064d" 0 | tr 0 "$1"; }
 H_NEW_APP="$(hex 2)"
 H_NEW_DOCS="$(hex a)"
