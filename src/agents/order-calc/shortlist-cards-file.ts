@@ -17,6 +17,7 @@ import type { TableCell, TableSheet } from '@business-ai/core';
 import type { ShortlistProposal } from '../../kit/domain/shortlist';
 import {
   CONTACT_ROLE_LABELS,
+  statusesLabel,
   type SupplierCard,
   type SupplierContact,
 } from '../../kit/domain/supplier-card';
@@ -26,6 +27,8 @@ import {
   PACKAGING_KIND_LABELS,
   PACKAGING_PRICING_LABELS,
   SUPPLIER_KIND_LABELS,
+  TRAINING_FORMAT_LABELS,
+  type MaterialKind,
 } from '../../kit/domain/supplier-card-full';
 import { VAT_MODE_LABELS } from '../../kit/domain/supplier-card-values';
 import { FILE_MAX_BYTES } from '../shared/create-file.owned';
@@ -193,6 +196,13 @@ function offeringLines(card: SupplierCard): TableCell {
   return joined(lines, LINE_SEPARATOR);
 }
 
+/** Ссылки на материалы одного вида (презентации или портфолио) в базе знаний. */
+function materialRefs(card: SupplierCard, kind: MaterialKind): TableCell {
+  return joined(
+    (card.materials ?? []).filter((item) => item.kind === kind).map((item) => item.ref),
+  );
+}
+
 /** Столбец файла: заголовок и значение по карточке. */
 interface CardFileField {
   title: string;
@@ -200,11 +210,13 @@ interface CardFileField {
 }
 
 /**
- * Белый список (решение владельца: без банковских реквизитов и внутренних оценок). Сюда намеренно
- * не входят: банк, БИК и счета; тип, рейтинг, сильные и слабые стороны, брак, рекламации, сводка,
- * заметки, преимущества, клиенты, оборот, численность; служебные поля (кто и когда менял,
- * источники, логотип, файлы); внутренние примечания к оплате и договору; директор-подписант.
- * Новое поле карточки в файл не попадёт, пока его не добавят сюда.
+ * Белый список: поля разделов 10.1-10.8 ТЗ и доработок (решения владельца 01.12, ответ 2: без
+ * банковских реквизитов и внутренних оценок; 02.12, ответ 3б: тип, сводка, логотип,
+ * руководитель, год основания, примечания к оплате и договору, материалы, сервис - добавить).
+ * Сюда намеренно не входят: банк, БИК и счета; раздел 10.9 «Оценка поставщика» (сильные и
+ * слабые стороны, брак, рекламации, преимущества, заказчики, оборот, ОКВЭД, численность),
+ * рейтинг и заметки; служебные поля (кто и когда менял, источники). Новое поле карточки в файл
+ * не попадёт, пока его не добавят сюда.
  */
 export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
   { title: 'Поставщик', read: (card) => card.name },
@@ -212,10 +224,14 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
     title: 'Вид',
     read: (card) => joined((card.supplierKinds ?? []).map((kind) => SUPPLIER_KIND_LABELS[kind])),
   },
+  { title: 'Тип', read: (card) => text(statusesLabel(card)) },
+  { title: 'Краткая сводка', read: (card) => text(card.analytics) },
   { title: 'ИНН', read: (card) => text(card.inn) },
   { title: 'КПП', read: (card) => text(card.kpp) },
   { title: 'ОГРН', read: (card) => text(card.ogrn) },
   { title: 'Юридический адрес', read: (card) => text(card.legalAddress) },
+  { title: 'Руководитель', read: (card) => text(card.directorName) },
+  { title: 'Год основания', read: (card) => card.foundedYear ?? null },
   {
     title: 'Юридические лица',
     read: (card) =>
@@ -226,6 +242,7 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
       ),
   },
   { title: 'Сайт', read: (card) => text(card.website) },
+  { title: 'Логотип', read: (card) => text(card.logoRef) },
   {
     title: 'Контакты',
     read: (card) => joined(card.contacts.map(contactLine), LINE_SEPARATOR),
@@ -241,8 +258,12 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
   { title: 'Технологии', read: (card) => joined(card.technologies ?? []) },
   { title: 'Виды персонализации', read: (card) => joined(card.personalizationTypes ?? []) },
   { title: 'Технические требования', read: (card) => text(card.technicalRequirements) },
+  { title: 'Презентации', read: (card) => materialRefs(card, 'presentation') },
+  { title: 'Портфолио', read: (card) => materialRefs(card, 'portfolio') },
+  { title: 'Портфолио заказов в Прагматике', read: (card) => text(card.pragmatikaPortfolio) },
   { title: 'Срок', read: (card) => text(card.terms.leadTime) },
   { title: 'Оплата', read: (card) => text(card.terms.payment) },
+  { title: 'Комментарии по оплате', read: (card) => text(card.paymentNotes) },
   { title: 'Доставка', read: (card) => text(card.terms.delivery) },
   { title: 'Бесплатная доставка', read: (card) => text(card.freeDelivery) },
   { title: 'Минимальная партия', read: (card) => text(card.terms.minBatch) },
@@ -274,6 +295,14 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
     read: (card) =>
       card.documentFlow === undefined ? null : DOCUMENT_FLOW_LABELS[card.documentFlow],
   },
+  { title: 'Договор и соглашения', read: (card) => text(card.contractNotes) },
+  { title: 'Маркетинговая поддержка', read: (card) => text(card.marketingSupport) },
+  {
+    title: 'Обучение менеджеров',
+    read: (card) =>
+      joined((card.trainingFormats ?? []).map((format) => TRAINING_FORMAT_LABELS[format])),
+  },
+  { title: 'Эксклюзивное партнёрство', read: (card) => text(card.exclusivity) },
   {
     title: 'Дизайн',
     read: (card) => joined([yesNo(card.hasOwnDesigners), card.designServices]),

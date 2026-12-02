@@ -49,10 +49,10 @@ const FULL_CARD = {
   bik: secret('bik'),
   settlementAccount: secret('settlementAccount'),
   correspondentAccount: secret('correspondentAccount'),
-  directorName: secret('directorName'),
+  directorName: open('directorName'),
   website: open('website'),
-  status: 'inactive',
-  statuses: ['inactive'],
+  status: 'active',
+  statuses: ['active', 'inactive'],
   contacts: [
     {
       fullName: open('fullName'),
@@ -92,26 +92,29 @@ const FULL_CARD = {
   strengths: secret('strengths'),
   weaknesses: secret('weaknesses'),
   defectRatePercent: 77.7,
-  logoRef: secret('logoRef'),
+  logoRef: open('logoRef'),
   supplierKinds: ['branding'],
-  analytics: secret('analytics'),
+  analytics: open('analytics'),
   foundedYear: 1977,
   agencyDiscountPercent: 12.5,
   minOrderAmount: open('minOrderAmount'),
   samplesAvailable: true,
   samplesQuantity: 3,
   samplesTerms: open('samplesTerms'),
-  paymentNotes: secret('paymentNotes'),
+  paymentNotes: open('paymentNotes'),
   vatMode: 'with_vat',
   vatRatePercent: 20,
   freeDelivery: open('freeDelivery'),
-  contractNotes: secret('contractNotes'),
+  contractNotes: open('contractNotes'),
   legalEntities: [{ name: open('entity'), inn: open('entityInn') }],
   technologies: [open('technology')],
   personalizationTypes: [open('personalization')],
-  materials: [{ kind: 'portfolio', ref: secret('materialRef'), title: secret('materialTitle') }],
+  materials: [
+    { kind: 'portfolio', ref: open('portfolioRef'), title: secret('materialTitle') },
+    { kind: 'presentation', ref: open('presentationRef') },
+  ],
   technicalRequirements: open('technicalRequirements'),
-  pragmatikaPortfolio: secret('pragmatikaPortfolio'),
+  pragmatikaPortfolio: open('pragmatikaPortfolio'),
   transportInfo: open('transportInfo'),
   locations: [
     {
@@ -138,8 +141,9 @@ const FULL_CARD = {
       source: secret('offeringSource'),
     },
   ],
-  marketingSupport: secret('marketingSupport'),
-  exclusivity: secret('exclusivity'),
+  marketingSupport: open('marketingSupport'),
+  trainingFormats: ['online', 'offline'],
+  exclusivity: open('exclusivity'),
   hasOwnDesigners: true,
   designServices: open('designServices'),
   hasQualityControl: true,
@@ -169,11 +173,9 @@ describe('белый список полей', () => {
 
   test('банка, оценок, заметок, служебных и неизвестных полей нет', () => {
     expect(shown).not.toContain('СЕКРЕТ');
-    for (const number of ['77.7', '1977', '777000', '888000', '999111']) {
+    for (const number of ['77.7', '777000', '888000', '999111']) {
       expect(shown).not.toContain(number);
     }
-    // Тип поставщика - внутренние сведения.
-    expect(shown).not.toMatch(/действующ/iu);
   });
 
   test('ФИО, найденные кодом, и роли контактов видны, источник - нет (ответ 02.12)', () => {
@@ -206,16 +208,43 @@ describe('белый список полей', () => {
     expect(shown).toContain('12.5');
   });
 
+  test('поля ТЗ из ответа 3б: тип, год, материалы по видам, обучение (ответ 02.12)', () => {
+    const cell = (title: string): unknown =>
+      sheet.rows[0]?.[SHORTLIST_CARD_FIELDS.findIndex((field) => field.title === title)];
+    expect(cell('Тип')).toBe('действующий, не действующий');
+    expect(cell('Год основания')).toBe(1977);
+    expect(cell('Презентации')).toBe(open('presentationRef'));
+    expect(cell('Портфолио')).toBe(open('portfolioRef'));
+    expect(cell('Обучение менеджеров')).toBe('онлайн; офлайн');
+    const bare = {
+      ...FULL_CARD,
+      statuses: undefined,
+      foundedYear: undefined,
+      materials: undefined,
+      trainingFormats: undefined,
+    } as unknown as SupplierCard;
+    const [row] = buildShortlistCardsSheet([bare]).rows;
+    const at = (title: string): unknown =>
+      row?.[SHORTLIST_CARD_FIELDS.findIndex((field) => field.title === title)];
+    // Без набора типов - единственный `status`; пустое - пустая ячейка, а не «0» или «;».
+    expect(at('Тип')).toBe('действующий');
+    for (const title of ['Год основания', 'Презентации', 'Портфолио', 'Обучение менеджеров']) {
+      expect(at(title)).toBeNull();
+    }
+  });
+
   test('состав столбцов закреплён: новый столбец меняет этот тест', () => {
     expect(SHORTLIST_CARD_FIELDS.map((field) => field.title)).toEqual([
-      'Поставщик', 'Вид', 'ИНН', 'КПП', 'ОГРН', 'Юридический адрес', 'Юридические лица', 'Сайт',
-      'Контакты', 'Город производства', 'Адрес', 'Офисы, склады, производства',
-      'Для транспортной компании', 'Товарные группы', 'Бренды', 'Регионы',
-      'Контрактная продукция и нанесение', 'Технологии', 'Виды персонализации',
-      'Технические требования', 'Срок', 'Оплата', 'Доставка', 'Бесплатная доставка',
-      'Минимальная партия', 'Минимальная сумма заказа', 'Скидки', 'Скидка для агентства, %',
-      'НДС', 'Образцы', 'Упаковка', 'Документооборот', 'Дизайн', 'Контроль качества',
-      'Дополнительные услуги',
+      'Поставщик', 'Вид', 'Тип', 'Краткая сводка', 'ИНН', 'КПП', 'ОГРН', 'Юридический адрес',
+      'Руководитель', 'Год основания', 'Юридические лица', 'Сайт', 'Логотип', 'Контакты',
+      'Город производства', 'Адрес', 'Офисы, склады, производства', 'Для транспортной компании',
+      'Товарные группы', 'Бренды', 'Регионы', 'Контрактная продукция и нанесение', 'Технологии',
+      'Виды персонализации', 'Технические требования', 'Презентации', 'Портфолио',
+      'Портфолио заказов в Прагматике', 'Срок', 'Оплата', 'Комментарии по оплате', 'Доставка',
+      'Бесплатная доставка', 'Минимальная партия', 'Минимальная сумма заказа', 'Скидки',
+      'Скидка для агентства, %', 'НДС', 'Образцы', 'Упаковка', 'Документооборот',
+      'Договор и соглашения', 'Маркетинговая поддержка', 'Обучение менеджеров',
+      'Эксклюзивное партнёрство', 'Дизайн', 'Контроль качества', 'Дополнительные услуги',
     ]);
   });
 
