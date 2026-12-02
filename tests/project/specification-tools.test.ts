@@ -32,15 +32,21 @@ const OLD = { name: 'Договор.docx', text: 'Договор № 55. Кру�
 const LINES = [{ name: 'Термос', quantity: 10, unitPrice: 500 }];
 const SAID = 'Спецификация № 3 от 05.12.2026 к договору № 103/11: термос 10 штук по 500 рублей';
 
-const contract = (fields: Record<string, string> = {}) =>
+const contract = (fields: Record<string, string> = {}, issuedAt = '2026-11-01') =>
   buildDocument({
     kind: 'contract',
     number: '103/11',
     seller: 'МеталлТорг',
     supplierId: SUPPLIER_ID,
-    issuedAt: '2026-11-01',
+    issuedAt,
     templateFields: fields,
   });
+/** Приложение со ставкой и суммой НДС: строка документа 10 шт. по 12 руб., итог 120. */
+const VAT_APPENDIX =
+  'Спецификация от {{spec_date}}: итого {{total_sum}}, НДС {{vat_rate}}%: {{vat_sum}}';
+const VAT_LABELS = ['spec_date', 'total_sum', 'vat_rate', 'vat_sum'];
+/** Договор прошлого года: по его дате ставка была бы 20 %. */
+const CONTRACT_2025 = '2025-11-01';
 
 async function ownWorld(): Promise<FormsWorld> {
   const world = await buildFormsWorld(THREAD);
@@ -78,8 +84,9 @@ describe('спецификация по нашему шаблону', () => {
     expect(text).toContain('№ [ЗАПОЛНИТЬ: номер спецификации] от [ЗАПОЛНИТЬ: дата спецификации]');
     expect(text).toContain('к договору 103/11');
     const [report] = world.chat.texts(THREAD);
-    expect(report).toContain('Осталось заполнить (2):');
-    expect(report).toContain('- номер спецификации\n- дата спецификации');
+    // Без даты спецификации нет и ставки НДС: сумма НДС тоже остаётся маркером.
+    expect(report).toContain('Осталось заполнить (3):');
+    expect(report).toContain('- номер спецификации\n- дата спецификации\n- сумма НДС');
     expect(report).toContain('- позиции (1)');
     // Пропуски остального договора к спецификации не относятся.
     expect(report).not.toContain('вариант оплаты');
@@ -91,6 +98,44 @@ describe('спецификация по нашему шаблону', () => {
     const [file] = world.chat.files(THREAD);
     expect(decode(file?.content ?? new Uint8Array())).toContain('№ 3 от «5» декабря 2026 года');
     expect(world.chat.texts(THREAD)[0]).toContain('Осталось заполнить: пустых мест код не нашёл');
+  });
+
+  /** Текст файла и список по приложению со ставкой НДС. */
+  async function vatSpecification(document: ReturnType<typeof contract>) {
+    const world = await ownWorld();
+    world.forms.appendix = { text: VAT_APPENDIX, placeholders: VAT_LABELS };
+    expect((await runOwn(world, document)).status).toBe('sent');
+    const [file] = world.chat.files(THREAD);
+    const [report = ''] = world.chat.texts(THREAD);
+    return { text: decode(file?.content ?? new Uint8Array()), report };
+  }
+
+  test('НДС по дате спецификации: договор 2025, спецификация 2026 - 22 %', async () => {
+    const { text, report } = await vatSpecification(
+      contract({ spec_date: '15.01.2026' }, CONTRACT_2025),
+    );
+    expect(text).toContain('НДС 22%: 21.64');
+    expect(text).not.toContain('20%');
+    expect(report).toContain('Осталось заполнить: пустых мест код не нашёл');
+  });
+
+  test.each([
+    ['31.12.2025', 'НДС 20%: 20'],
+    ['01.01.2026', 'НДС 22%: 21.64'],
+  ])('граница ставок: спецификация %s', async (specDate, expected) => {
+    const { text } = await vatSpecification(contract({ spec_date: specDate }, CONTRACT_2025));
+    expect(text).toContain(expected);
+  });
+
+  test('без даты спецификации на месте НДС пометка: не ставка договора и не прочерк', async () => {
+    // Дата словами код не разбирает: это тоже «нет даты», а не повод взять дату договора.
+    for (const fields of [{}, { spec_date: '15 января 2026' }]) {
+      const { text, report } = await vatSpecification(contract(fields, CONTRACT_2025));
+      expect(text).toContain('НДС [ЗАПОЛНИТЬ: ставка НДС]%: [ЗАПОЛНИТЬ: сумма НДС]');
+      expect(text).not.toContain('20%');
+      expect(text).not.toContain('—');
+      expect(report).toContain('- ставка НДС\n- сумма НДС');
+    }
   });
 
   test('повтор хода не шлёт файл и список дважды', async () => {

@@ -148,6 +148,14 @@ export interface RenderOptions {
    * сотрудника.
    */
   buyerContact?: Readonly<Record<string, string>> | undefined;
+  /**
+   * Дата, на которую считается ставка НДС, вместо даты документа. Нужна отдельной
+   * спецификации: ставка - на дату спецификации, а не договора (договор 2025 года,
+   * спецификация 2026 года - 22 %). Задана, но не дата (пусто, словами) - ставки нет: на месте
+   * ставки и суммы НДС маркеры пропуска, а не ставка договора и не прочерк. Без `| undefined`
+   * намеренно: явный `undefined` молча вернул бы ставку по дате договора.
+   */
+  vatDate?: string;
 }
 
 /** Значение входит в список допустимых. */
@@ -225,7 +233,12 @@ function contractFields(doc: DealDocument, options: RenderOptions): Record<strin
     employee;
   const innDigits = (doc.requisites?.['inn'] ?? '').replace(NON_DIGITS, '');
   const date = parseDocumentDate(doc.issuedAt);
-  const vatRate = date === undefined ? undefined : vatRateOn(isoDay(date));
+  const vatDay = options.vatDate === undefined ? date : parseDocumentDate(options.vatDate);
+  const vatRate = vatDay === undefined ? undefined : vatRateOn(isoDay(vatDay));
+  // Прочерк вместо суммы НДС - только у договора. Когда ставка по своей дате (спецификация),
+  // суммы нет вовсе: её место займёт маркер спутника пропущенной ставки (fillTemplateGaps).
+  const unknownVatSum: Record<string, RenderValue> =
+    options.vatDate === undefined ? { vat_sum: NOT_APPLICABLE_VALUE } : {};
   // Итог договора считает код по строкам: слово модели в `total` на сборку не влияет.
   const kopecksTotal = doc.lines.length > 0 ? sumLineCents(doc.lines) : toMinorUnits(doc.total);
   const total = fromMinorUnits(kopecksTotal);
@@ -243,11 +256,13 @@ function contractFields(doc: DealDocument, options: RenderOptions): Record<strin
           // что `items.sum`. Без ставки НДС по дате прочерк, а не 0: нулевой НДС был бы
           // ложным утверждением о сумме.
           total_sum: total,
-          vat_sum:
-            vatRate === undefined ? NOT_APPLICABLE_VALUE : vatIncludedInTotal(total, vatRate),
           ...(vatRate === undefined
-            ? {}
-            : { vat_rate: vatRate, vat_amount: vatIncludedInTotal(total, vatRate) }),
+            ? unknownVatSum
+            : {
+                vat_rate: vatRate,
+                vat_amount: vatIncludedInTotal(total, vatRate),
+                vat_sum: vatIncludedInTotal(total, vatRate),
+              }),
         }
       : {}),
     ...(options.contractNumber === undefined
@@ -281,8 +296,9 @@ function contractFields(doc: DealDocument, options: RenderOptions): Record<strin
  * `{{seller_kpp}}`, `{{seller_bik}}`, `{{seller_legalAddress}}` и т. д. (по именам полей Supplier).
  * Договор (kind=contract): `{{issuedAt}}` читаемой датой «21» октября 2026 года; итог по
  * строкам: `{{total_rubles}}`, `{{total_kopecks}}`, `{{total_rubles_words}}` (прописью, код);
- * `{{vat_rate}}` (число процентов по дате документа) и `{{vat_amount}}`; `{{total_sum}}` и
- * `{{vat_sum}}` - итог и НДС для пустых ячеек таблицы спецификации (без ставки НДС - «—»);
+ * `{{vat_rate}}` (число процентов по дате документа или `options.vatDate`) и `{{vat_amount}}`;
+ * `{{total_sum}}` и `{{vat_sum}}` - итог и НДС для пустых ячеек таблицы спецификации (без
+ * ставки НДС - «—», а при `options.vatDate` суммы нет: маркер ставит проверка пропусков);
  * `{{contract_number}}`
  * и `{{number}}` - номер системы (`options.contractNumber`); `{{current_year}}`;
  * `{{delivery_days}}`; оплата и доставка по вариантам (`payment_variant`, `delivery_variant`):
