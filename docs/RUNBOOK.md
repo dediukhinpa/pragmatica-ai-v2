@@ -569,6 +569,12 @@ find ...`, затем `docker cp pragmatika-app-1:<abs из find> .`. Разме
 `update-guard.sh` из пакета `gateway-9w.tgz`. Подробно - `OWNER-RUNBOOK.md` пакета G9w
 (исходники `deploy/patch-9w/`).
 
+**Шлюз 9z** (поверх 9w): pii-guard на labops-pii 1.3.2, где «(реестр Минпромторга, ГИСП,
+ПП 719)» больше не адрес; настоящие адреса находятся как раньше. Меняются только файлы
+`vendor/labops-pii` и образ `pii-guard`, код надстройки, override 9w, `.env` и режимы - нет.
+Пакет `gateway-9z.tgz` (`tools/build-gateway-9z-package.sh`), запуск и откат -
+`deploy/patch-9z/OWNER-RUNBOOK.md`. Откатывать раньше 9w.
+
 ## 5д. Закрытый Telegram-канал в шорт-листе
 
 **Правила (решения владельца от 01.12.2026).**
