@@ -1,0 +1,53 @@
+--- tests/application/agents/shortlist-cards-file.test.ts
++++ tests/application/agents/shortlist-cards-file.test.ts
+@@ -50,11 +50,13 @@
+       isPrimary: true,
+     },
+     {
+-      fullName: secret('autoName'),
++      fullName: open('autoName'),
+       phone: open('autoPhone'),
+       source: `Найдено автоматически: ${secret('autoSource')}`,
++      roles: ['owner'],
+       isPrimary: false,
+     },
++    { roles: ['pragmatika_manager'], email: open('managerEmail'), isPrimary: false },
+   ],
+   supplies: { categories: [open('cat')], brands: [open('brand')], regions: [open('region')] },
+   terms: {
+@@ -155,8 +157,33 @@
+     for (const number of ['77.7', '1977', '777000', '888000', '999111']) {
+       expect(shown).not.toContain(number);
+     }
+-    // Тип поставщика и роли контактов - внутренние сведения.
+-    expect(shown).not.toMatch(/действующ|директор/iu);
++    // Тип поставщика - внутренние сведения.
++    expect(shown).not.toMatch(/действующ/iu);
++  });
++
++  test('ФИО, найденные кодом, и роли контактов видны, источник - нет (ответ 02.12)', () => {
++    const [contacts] = (sheet.rows[0] ?? []).filter(
++      (cell) => typeof cell === 'string' && cell.includes(open('fullName')),
++    );
++    expect(String(contacts).split('\n')).toEqual([
++      `${open('fullName')} (генеральный директор), ${open('position')}, ${open('phone')}, ` +
++        `${open('email')}, ${open('messenger')}`,
++      `${open('autoName')} (владелец), ${open('autoPhone')}`,
++      `ответственный за работу с Прагматикой, ${open('managerEmail')}`,
++    ]);
++    expect(shown).not.toContain('Найдено автоматически');
++  });
++
++  test('ФИО без ролей и пустое ФИО: лишних скобок нет', () => {
++    const card = {
++      ...FULL_CARD,
++      contacts: [
++        { fullName: open('plain'), isPrimary: true },
++        { fullName: '  ', roles: ['owner', 'director'], phone: open('p2'), isPrimary: false },
++      ],
++    } as unknown as SupplierCard;
++    const row = JSON.stringify(buildShortlistCardsSheet([card]).rows);
++    expect(row).toContain(`"${open('plain')}\\nвладелец, генеральный директор, ${open('p2')}"`);
+   });
+ 
+   test('разрешённые поля на месте', () => {

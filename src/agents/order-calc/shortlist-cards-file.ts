@@ -16,7 +16,7 @@ import {
 import type { TableCell, TableSheet } from '@business-ai/core';
 import type { ShortlistProposal } from '../../kit/domain/shortlist';
 import {
-  contactNameForUse,
+  CONTACT_ROLE_LABELS,
   type SupplierCard,
   type SupplierContact,
 } from '../../kit/domain/supplier-card';
@@ -70,6 +70,8 @@ const CARDS_FILE_PREFIX = 'Карточки_';
 const CELL_MAX_CHARS = 32_000;
 const LIST_SEPARATOR = '; ';
 const LINE_SEPARATOR = '\n';
+/** Между ролями одного контакта: роли стоят в скобках после ФИО. */
+const ROLES_SEPARATOR = ', ';
 
 const NO_GRANT_TEXT =
   'Карточки можно отправить только по шорт-листу, который показан вам в этом чате. ' +
@@ -120,15 +122,26 @@ function yesNo(value: boolean | undefined): string | undefined {
   return value ? 'да' : 'нет';
 }
 
+/** Роли контакта словами: «генеральный директор, владелец»; ролей нет - undefined. */
+function rolesText(contact: SupplierContact): string | undefined {
+  const roles = (contact.roles ?? []).map((role) => CONTACT_ROLE_LABELS[role]);
+  return roles.length === 0 ? undefined : roles.join(ROLES_SEPARATOR);
+}
+
 /**
- * Контакт одной строкой. ФИО, которое код нашёл и записал сам (директор и владельцы из реестров),
- * в файл не идёт: правило то же, что для шорт-листа и документов (`contactNameForUse`). Источник
- * и роли тоже не выводятся: по ним видно, кого код нашёл сам.
+ * Контакт одной строкой: ФИО с ролями, должность, телефон, почта, мессенджер. Решение владельца
+ * 02.12 (ответ 3а): файл заменяет карточку (п.9), поэтому в нём есть и ФИО, которые код нашёл и
+ * записал сам (директор и владельцы из реестров), и их роли - без них такое ФИО ни о чём не
+ * говорит. В шорт-листе, документах и у модели эти ФИО по-прежнему скрыты
+ * (`contactNameForUse`). Источник контакта - служебное поле, в файл не идёт.
  */
 function contactLine(contact: SupplierContact): string | undefined {
+  const name = contact.fullName?.trim() === '' ? undefined : contact.fullName;
+  const roles = rolesText(contact);
+  const who = name === undefined || roles === undefined ? (name ?? roles) : `${name} (${roles})`;
   const line = joined(
     [
-      contactNameForUse(contact),
+      who,
       contact.position,
       contact.phone,
       contact.email,
