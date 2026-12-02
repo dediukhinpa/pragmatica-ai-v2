@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { MemoryAccessPolicy } from '@business-ai/adapters';
+import { MemoryAccessPolicy, MemoryPairNoteStore } from '@business-ai/adapters';
 import { isDomainError } from '@business-ai/core';
 import {
   SUPPLIER_MAIL_PROPOSAL_NAMESPACE,
@@ -9,6 +9,8 @@ import {
 import {
   recordMailSupplierProposalDecision,
 } from '../../src/agents/suppliers/mail-proposal-decision';
+import { cardFollowUps } from '../../src/agents/suppliers/card-follow-ups';
+import { type OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import { runSupplierMailProposals } from '../../src/agents/suppliers/mail-proposals';
 import { DAY_MS } from '../../src/kit/domain/time';
 import {
@@ -229,6 +231,48 @@ describe('«да»', () => {
     for (let n = 1; n <= 3; n += 1) world.mailboxes.deliver(EMPLOYEE_A, letter(`m${n}`, n));
     expect((await runSupplierMailProposals(world.deps, OPTIONS)).scanned).toBe(0);
     expect(world.sentTo(EMPLOYEE_A)).toEqual([]);
+  });
+});
+
+describe('что уточнить по заведённым карточкам', () => {
+  /** Хозяин с модулем карточек: у агента есть classifySupplier, чтобы записать ответ. */
+  const hostWithCards = (): OrderCalcDeps =>
+    ({
+      mailProposals: world.deps,
+      supplierCards: {
+        suppliers: world.suppliers,
+        chat: world.chat,
+        clock: world.clock,
+        state: world.state,
+        pairNotes: new MemoryPairNoteStore(),
+        audit: world.audit,
+        access: world.access,
+      },
+    }) as unknown as OrderCalcDeps;
+
+  test('у заведённых пунктов followUps по записанной карточке, у отклонённого - нет', async () => {
+    await proposeThree();
+    const out = await recordMailSupplierProposalDecision.execute(
+      { decision: 'create', items: [1, 3] },
+      hostWithCards(),
+      turnOf(EMPLOYEE_A),
+    );
+    expect(out.items?.map((item) => item.result)).toEqual(['created', 'declined', 'created']);
+    for (const number of [1, 3]) {
+      const name = supplierOf(number).name;
+      const [card] = await world.suppliers.searchCards({ query: name, limit: 1 });
+      if (card === undefined) throw new Error('карточка не заведена');
+      expect(out.items?.[number - 1]?.followUps).toEqual(cardFollowUps(card));
+      expect(out.items?.[number - 1]?.followUps?.length).toBeGreaterThan(0);
+    }
+    expect(out.items?.[1]).not.toHaveProperty('followUps');
+  });
+
+  test('без модуля карточек записать тип и вид нечем: followUps нет', async () => {
+    await proposeThree();
+    const out = await decide({ decision: 'create' });
+    expect(out.items?.map((item) => item.result)).toEqual(['created', 'created', 'created']);
+    expect(out.items?.some((item) => item.followUps !== undefined)).toBe(false);
   });
 });
 

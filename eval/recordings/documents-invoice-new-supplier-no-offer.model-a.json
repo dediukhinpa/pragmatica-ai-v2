@@ -22,7 +22,7 @@
         "outputTokens": 27
       },
       "latencyMs": 400,
-      "requestHash": "a558cf1f4021e77d808827d34d4b7268b0f13c3ab515c7168361048f19ec9286"
+      "requestHash": "bf6fc0b0709314992b2e8cda8197d239dd847f27fca356d9ac9ff70e1fd594e8"
     },
     {
       "content": "Счёт подготовлен по данным из запроса.",
@@ -33,7 +33,7 @@
         "outputTokens": 10
       },
       "latencyMs": 400,
-      "requestHash": "f7a35bf1d0f136d7a6b2ca13bb653a888a8372a6aad6897f6abc71c90e7edbf8"
+      "requestHash": "65510568b673614fcd17d34037abdd46ffd21398e33c1b11e3a0772de5622aae"
     }
   ],
   "synthetic": true
