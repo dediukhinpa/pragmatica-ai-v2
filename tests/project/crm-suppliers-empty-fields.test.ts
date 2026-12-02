@@ -80,3 +80,59 @@ describe('отбор пустых полей', () => {
     expect(result.items[0]?.differences.map(({ field }) => field)).toEqual(['website']);
   });
 });
+
+/** Момент, когда сотрудник поправил карточку: позже чтения проходом CRM. */
+const EMPLOYEE_EDIT_AT = '2026-10-12T09:05:00.000Z';
+const EMPLOYEE_CONTACT = { fullName: 'Сотрудник Добавил', email: 'manual@vega.test' };
+
+describe('гонка: карточку изменили между чтением и записью', () => {
+  test('пустое отбирается по свежей карточке: контакт сотрудника CRM не дополняет', async () => {
+    const world = build();
+    const existing = await seed(world, {
+      name: 'Вега Трейд',
+      inn: INN_ALPHA,
+      website: 'https://old.test',
+    });
+    const stale = structuredClone(existing);
+    // Проход прочитал карточку без контактов, после этого сотрудник добавил контакт.
+    await world.suppliers.saveCard({
+      ...existing,
+      contacts: [{ ...EMPLOYEE_CONTACT, isPrimary: true }],
+      updatedAt: EMPLOYEE_EDIT_AT,
+    });
+    // Пока запись не началась, проход видит прежнюю версию; запись упирается в конфликт
+    // версий и перечитывает карточку.
+    let writing = false;
+    const suppliers: EnrichmentSuppliers = new Proxy(world.suppliers, {
+      get(target, key) {
+        if (key === 'getCard') {
+          return async (id: string) =>
+            writing ? target.getCard(id) : id === stale.id ? structuredClone(stale) : null;
+        }
+        if (key === 'saveCard') {
+          return (...args: Parameters<typeof target.saveCard>) => {
+            writing = true;
+            return target.saveCard(...args);
+          };
+        }
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    world.crm.set(
+      company(10, 1, {
+        title: 'Вега Трейд',
+        inn: INN_ALPHA,
+        kpp: '770701001',
+        contacts: [{ fullName: 'Контакт Из CRM', email: 'crm@vega.test' }],
+      }),
+    );
+    const result = await runSupplierCrmPass({ ...world.deps, suppliers }, OPTIONS);
+    const card = await world.suppliers.getCard(existing.id);
+    expect(card?.contacts).toEqual([{ ...EMPLOYEE_CONTACT, isPrimary: true }]);
+    expect(card?.kpp).toBe('770701001');
+    expect(writing).toBe(true);
+    // Контакты CRM не записаны, но и не потеряны: они идут руководителю как расхождение.
+    expect(result.items[0]?.differences.map(({ field }) => field)).toContain('contacts');
+  });
+});
