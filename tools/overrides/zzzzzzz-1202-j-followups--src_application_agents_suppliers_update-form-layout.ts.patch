@@ -1,0 +1,22 @@
+--- src/application/agents/suppliers/update-form-layout.ts
++++ src/application/agents/suppliers/update-form-layout.ts
+@@ -1,7 +1,8 @@
+-import { CONTACT_ROLE_LABELS, DEFAULT_SUPPLIER_STATUS, type SupplierCard, type SupplierContact } from '../../../domain/supplier-card';
++import { CONTACT_ROLE_LABELS, type SupplierCard, type SupplierContact } from '../../../domain/supplier-card';
+ import { LOCATION_KIND_LABELS, LOCATION_TEXT_KEYS, OFFERING_KIND_LABELS, OFFERING_TEXT_KEYS, type SupplierLocation, type SupplierOffering } from '../../../domain/supplier-card-extra';
+ import { stableHash } from '@business-ai/core';
+ import { cardCellValue } from './card-cells';
++import { supplierTypeUnknown } from './card-follow-ups';
+ import { SUPPLIER_TEMPLATE_COLUMNS, type SupplierColumnKey, type SupplierTemplateColumn } from './supplier-template';
+ 
+ /**
+@@ -94,8 +95,7 @@
+  */
+ export function formCardText(card: SupplierCard, key: FormCardKey): string {
+   if (key === 'note') return '';
+-  const typeUnknown = card.statuses === undefined && card.status === DEFAULT_SUPPLIER_STATUS;
+-  if (key === 'status' && typeUnknown) return '';
++  if (key === 'status' && supplierTypeUnknown(card)) return '';
+   const value = cardCellValue(card, key);
+   return value === null ? '' : normalizeFormText(String(value));
+ }

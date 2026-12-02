@@ -1,6 +1,5 @@
 import {
   CONTACT_ROLE_LABELS,
-  DEFAULT_SUPPLIER_STATUS,
   type SupplierCard,
   type SupplierContact,
 } from '../../kit/domain/supplier-card';
@@ -14,6 +13,7 @@ import {
 } from '../../kit/domain/supplier-card-extra';
 import { stableHash } from '@business-ai/core';
 import { cardCellValue } from './card-cells';
+import { supplierTypeUnknown } from './card-follow-ups';
 import {
   SUPPLIER_TEMPLATE_COLUMNS,
   type SupplierColumnKey,
@@ -110,8 +110,7 @@ export const FORM_CARD_COLUMNS: readonly FormCardColumn[] = SUPPLIER_TEMPLATE_CO
  */
 export function formCardText(card: SupplierCard, key: FormCardKey): string {
   if (key === 'note') return '';
-  const typeUnknown = card.statuses === undefined && card.status === DEFAULT_SUPPLIER_STATUS;
-  if (key === 'status' && typeUnknown) return '';
+  if (key === 'status' && supplierTypeUnknown(card)) return '';
   const value = cardCellValue(card, key);
   return value === null ? '' : normalizeFormText(String(value));
 }
