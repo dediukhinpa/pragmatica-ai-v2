@@ -7,10 +7,23 @@ import { pragmatikaProject, type PragmatikaConfig } from '../../src';
 // Шаблоны адресов той же labops-pii, что стоит в guard шлюза (TS-копия канонических шаблонов).
 // Пакет платформы vendor наружу не экспортирует, поэтому путь до файла прямой.
 import { findAddresses } from '../../node_modules/@business-ai/core/vendor/labops-pii/src/detector';
+import { PRICES_AGENT_ID } from '../../src/agents/prices/deps';
+import { configureEmptyReplyGuard } from '../../src/assembly/empty-reply-guard';
+import { configureTurnRuntimeWrap } from '../../src/assembly/turn-runtime-wrap';
 import { CHECK_CONTRACTORS_IN_REGISTRY_TOOL } from '../../src/minpromtorg-tools';
 import { nullDb, pragmatikaEnv } from './support';
 
 afterAll(removeTempDirs);
+// Сборка с флагами боя включает обёртки рантайма глобально (на весь процесс bun test): без сброса
+// они меняют запросы следующих файлов, и replay-synthetic видит «дрейф» записей.
+afterAll(() => {
+  configureEmptyReplyGuard({ enabled: false });
+  configureTurnRuntimeWrap({
+    enabled: false,
+    stepTextEnabled: false,
+    pricesAgentId: PRICES_AGENT_ID,
+  });
+});
 
 /**
  * Служебные тексты, которые уходят модели в КАЖДОМ запросе агента: промпт, описания инструментов
