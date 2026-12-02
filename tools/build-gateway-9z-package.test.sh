@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Тест tools/build-gateway-9z-package.sh на временных git-репозиториях (Docker не нужен): состав
 # пакета из тега платформы (без тестов и лишнего), update-guard.sh из HEAD проекта, манифест,
-# VERSION, воспроизводимость архива и права, отказы (нет тега или базового тега, не та
-# библиотека в теге или в базе, код guard отличается от базового тега, чужие хеши и лишние
-# файлы вендора, COPY без источника, скрипт ждёт другие коммиты библиотеки, секреты и
+# VERSION, воспроизводимость архива и права, целевая библиотека из тега (1.3.2 и 1.3.3), отказы
+# (нет --tag, тега или базового тега, библиотека в теге не новее или расходится с тегом, в базе
+# не 1.3.0, код guard отличается от базового тега, чужие хеши и лишние файлы вендора, COPY без
+# источника, скрипт ждёт другую исходную библиотеку или зашивает целевую, секреты и
 # слова-исключения в пакете). Если рядом есть настоящий репозиторий платформы с тегами v1.1.12
-# и v1.3.1, проверяется и сборка из него.
+# и BUILDGW9Z_REAL_TAG (по умолчанию v1.3.1), проверяется и сборка из него.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,10 +18,10 @@ PASS=0
 FAIL=0
 LIMIT=100
 TAG="v1.3.1"
+REAL_TAG="${BUILDGW9Z_REAL_TAG:-v1.3.1}"
 BASE_TAG="v1.1.12"
 OLD_COMMIT="1111111111111111111111111111111111111111"
 NEW_COMMIT="2222222222222222222222222222222222222222"
-REAL_NEW_COMMIT="f1374627e3e9099d8633e129f66681e4fb25e846"
 
 ok() { PASS=$((PASS + 1)); echo "PASS $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
@@ -53,12 +54,14 @@ vendor_version() {
   } >"$VENDOR/VERSION"
 }
 
-# Скрипт проекта с константами, которые сверяет сборщик.
+# Скрипт проекта с константами исходной библиотеки, которые сверяет сборщик; второй аргумент -
+# зашитая целевая (так делать нельзя, сборщик откажет).
 guard_script() {
-  local old="${1:-$OLD_COMMIT}" new="${2:-$NEW_COMMIT}"
+  local old="${1:-$OLD_COMMIT}" new="${2:-}"
   printf '#!/usr/bin/env bash\nreadonly OLD_VENDOR_TAG="v1.3.0"\n'
-  printf 'readonly OLD_LIBRARY_COMMIT="%s"\nreadonly NEW_VENDOR_TAG="v1.3.2"\n' "$old"
-  printf 'readonly NEW_LIBRARY_COMMIT="%s"\necho из HEAD\n' "$new"
+  printf 'readonly OLD_LIBRARY_COMMIT="%s"\n' "$old"
+  [[ -z "$new" ]] || printf 'readonly NEW_LIBRARY_COMMIT="%s"\n' "$new"
+  printf 'NEW_VENDOR_TAG=""\necho из HEAD\n'
 }
 
 # Базовое состояние платформы (тег v1.1.12, labops-pii 1.3.0) в рабочей копии.
@@ -106,10 +109,12 @@ commit_base() {
   git_in "$PLATFORM" tag -f "$BASE_TAG" >/dev/null
 }
 
-# Новая библиотека 1.3.2: меняются только файлы вендора.
+# Новая библиотека (по умолчанию 1.3.2): меняются только файлы вендора. Второй аргумент -
+# версия в __init__.py, если она должна разойтись с тегом.
 to_new() {
-  local tag="${1:-v1.3.2}"
-  echo '__version__ = "1.3.2"' >"$VENDOR/labops_pii/__init__.py"
+  local tag="${1:-v1.3.2}" version="${2:-}"
+  [[ -n "$version" ]] || version="${tag#v}"
+  echo "__version__ = \"$version\"" >"$VENDOR/labops_pii/__init__.py"
   echo 'address = "new"' >"$VENDOR/labops_pii/pii_patterns.py"
   vendor_version "$tag" "$NEW_COMMIT"
 }
@@ -130,7 +135,7 @@ ready() {
 build() {
   CODE=0
   OUTPUT="$(bash "$PROJECT/tools/build-gateway-9z-package.sh" --platform-repo "$PLATFORM" \
-    --out "$OUT" "$@" 2>&1)" || CODE=$?
+    --tag "$TAG" --out "$OUT" "$@" 2>&1)" || CODE=$?
 }
 
 unpack() {
@@ -196,6 +201,7 @@ assert "VERSION: теги, коммиты платформы и библиоте
    grep -qx \"platform_commit=\$(git -C \"$PLATFORM\" rev-parse $TAG)\" \"$PKG/VERSION\" &&
    grep -qx 'base_tag=$BASE_TAG' \"$PKG/VERSION\" &&
    grep -qx \"base_commit=\$(git -C \"$PLATFORM\" rev-parse $BASE_TAG)\" \"$PKG/VERSION\" &&
+   grep -qx 'library_tag=v1.3.2' \"$PKG/VERSION\" &&
    grep -qx 'library_commit=$NEW_COMMIT' \"$PKG/VERSION\" &&
    grep -qx 'base_library_commit=$OLD_COMMIT' \"$PKG/VERSION\" &&
    grep -qx \"script_source=проект \$(git -C \"$PROJECT\" rev-parse HEAD)\" \"$PKG/VERSION\""
@@ -212,14 +218,33 @@ assert "--script берёт указанный файл и помечает эт
 build --tag "$TAG" --base-tag "$BASE_TAG"
 assert "явные --tag и --base-tag: код 0" "[[ $CODE == 0 ]]"
 
+echo "== следующий выпуск библиотеки тем же скриптом"
+fresh; commit_base; to_new v1.3.3
+echo 'name = "new"' >"$VENDOR/labops_pii/morph.py"; vendor_version v1.3.3 "$NEW_COMMIT"
+commit_new
+build
+assert "1.3.3: код 0 (получен $CODE)" "[[ $CODE == 0 ]]"
+unpack
+assert "1.3.3: VERSION называет цель из тега" \
+  "grep -qx 'gateway-9z: pii-guard платформы $TAG, labops-pii v1.3.0 -> v1.3.3' \"$PKG/VERSION\" &&
+   grep -qx 'library_tag=v1.3.3' \"$PKG/VERSION\""
+assert "1.3.3: новый файл библиотеки в пакете" \
+  "[[ -f \"$PKG/platform/vendor/labops-pii/labops_pii/morph.py\" ]]"
+
 echo "== отказы"
 ready
 refused "нет тега" 'нет тега v9.9.9' --tag v9.9.9
 refused "нет базового тега" 'нет тега v0.0.1' --base-tag v0.0.1
 fresh; vendor_version v1.2.0 "$OLD_COMMIT"; commit_base; to_new; commit_new
 refused "в базе не 1.3.0" "в базовом теге $BASE_TAG не labops-pii v1.3.0"
-fresh; commit_base; to_new v1.3.1; commit_new
-refused "в теге не 1.3.2" 'в теге не labops-pii v1.3.2'
+fresh; commit_base; to_new v1.2.9; commit_new
+refused "в теге библиотека старше исходной" 'labops-pii v1.2.9, нужна новее v1.3.0'
+fresh; commit_base; to_new v1.3.0; commit_new
+refused "в теге та же 1.3.0" 'labops-pii v1.3.0, нужна новее v1.3.0'
+fresh; commit_base; to_new v1.3.3 1.3.2; commit_new
+refused "версия расходится с тегом" "labops-pii 1.3.2, а её тег v1.3.3"
+fresh; commit_base; to_new; sed -i '/^tag: /d' "$VENDOR/VERSION"; commit_new
+refused "нет тега библиотеки в VERSION" 'нет тега или коммита библиотеки'
 fresh; commit_base; to_new; echo 'x' >>"$VENDOR/labops_pii/guard/proxy.py"; commit_new
 refused "хеш вендора" 'не совпадают с VERSION'
 fresh; commit_base; to_new; echo 'x' >"$VENDOR/labops_pii/extra.py"; commit_new
@@ -242,10 +267,10 @@ git_in "$PROJECT" commit -q -m drop
 refused "нет скрипта в HEAD" 'сначала коммит'
 ready; printf 'if\n' >"$TMP/broken.sh"
 refused "скрипт с ошибкой синтаксиса" 'не разбирается' --script "$TMP/broken.sh"
-guard_script "$OLD_COMMIT" 3333333333333333333333333333333333333333 >"$TMP/other-new.sh"
-refused "скрипт ждёт другую новую библиотеку" 'ждёт другую новую библиотеку' \
-  --script "$TMP/other-new.sh"
-guard_script 3333333333333333333333333333333333333333 "$NEW_COMMIT" >"$TMP/other-old.sh"
+guard_script "$OLD_COMMIT" "$NEW_COMMIT" >"$TMP/pinned-new.sh"
+refused "скрипт зашивает целевую библиотеку" 'зашивает целевую библиотеку' \
+  --script "$TMP/pinned-new.sh"
+guard_script 3333333333333333333333333333333333333333 >"$TMP/other-old.sh"
 refused "скрипт ждёт другую библиотеку на шлюзе" 'ждёт на шлюзе другую библиотеку' \
   --script "$TMP/other-old.sh"
 fresh; commit_base; echo 'LITELLM_MASTER_KEY=sk-real' >"$VENDOR/labops_pii/conf.py"; to_new
@@ -260,29 +285,35 @@ fresh; commit_base; echo 'x' >"$VENDOR/labops_pii/server.pem"; to_new; commit_ne
 refused "файл ключа" 'файл, похожий на секрет: platform/vendor/labops-pii/labops_pii/server.pem'
 build --unknown
 assert "неизвестный параметр: код 2" "[[ $CODE == 2 ]]"
+CODE=0
+OUTPUT="$(bash "$PROJECT/tools/build-gateway-9z-package.sh" --platform-repo "$PLATFORM" \
+  --out "$OUT" 2>&1)" || CODE=$?
+assert "без --tag: код 2 и подсказка" "[[ $CODE == 2 ]] && grep -qF 'нужен --tag' <<<\"\$OUTPUT\""
 build --base-tag
 assert "параметр без значения: код 2" "[[ $CODE == 2 ]]"
 
-if git -C "$REAL_PLATFORM" rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1 &&
+if git -C "$REAL_PLATFORM" rev-parse -q --verify "refs/tags/$REAL_TAG" >/dev/null 2>&1 &&
   git -C "$REAL_PLATFORM" rev-parse -q --verify "refs/tags/$BASE_TAG" >/dev/null 2>&1; then
   echo "== настоящий репозиторий платформы"
   rm -f "${OUT:?}"
   CODE=0
-  OUTPUT="$(bash "$SCRIPT" --platform-repo "$REAL_PLATFORM" --out "$OUT" \
+  OUTPUT="$(bash "$SCRIPT" --platform-repo "$REAL_PLATFORM" --tag "$REAL_TAG" --out "$OUT" \
     --script "$HERE/../deploy/patch-9z/gateway/update-guard.sh" 2>&1)" || CODE=$?
-  assert "сборка из $TAG: код 0 (получен $CODE)" "[[ $CODE == 0 ]]"
+  assert "сборка из $REAL_TAG: код 0 (получен $CODE)" "[[ $CODE == 0 ]]"
   [[ $CODE == 0 ]] || echo "$OUTPUT"
   unpack
   assert "настоящий пакет: манифест сходится" \
     "(cd \"$PKG\" && sha256sum --quiet -c MANIFEST.sha256)"
   assert "настоящий пакет: нет тестов, .env и кэшей" \
     "[[ -z \"\$(find \"$PKG\" -name tests -o -name '*.env*' -o -name __pycache__)\" ]]"
-  assert "настоящий пакет: надстройка, вход config-env и labops-pii 1.3.2" \
+  real_commit="$(git -C "$REAL_PLATFORM" show "$REAL_TAG:vendor/labops-pii/VERSION" |
+    sed -n 's/^commit: //p' | head -n 1)"
+  assert "настоящий пакет: надстройка, вход config-env и вендор тега $REAL_TAG" \
     "[[ -f \"$PKG/platform/gateway/pii-guard/agentplatform_guard/app.py\" &&
-        -f \"$PKG/platform/deploy/docker/config-env.sh\" ]] &&
-     grep -qx 'library_commit=$REAL_NEW_COMMIT' \"$PKG/VERSION\""
+        -f \"$PKG/platform/deploy/docker/config-env.sh\" && -n \"$real_commit\" ]] &&
+     grep -qx 'library_commit=$real_commit' \"$PKG/VERSION\""
 else
-  echo "ПРОПУСК: нет репозитория платформы с тегами $BASE_TAG и $TAG"
+  echo "ПРОПУСК: нет репозитория платформы с тегами $BASE_TAG и $REAL_TAG"
 fi
 
 echo "--- итог: проверок $((PASS + FAIL)), провалов $FAIL"

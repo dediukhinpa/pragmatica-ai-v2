@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Сборка пакета gateway-9z.tgz: обновление labops-pii 1.3.0 -> 1.3.2 в pii-guard шлюза поверх
-# патча 9w (deploy/patch-9z/gateway). Пакет самодостаточен: на шлюзе его распаковывают и
-# запускают `bash update-guard.sh` (красная зона, запускает владелец).
+# Сборка пакета gateway-9z.tgz: обновление labops-pii 1.3.0 до версии из тега платформы в
+# pii-guard шлюза поверх патча 9w (deploy/patch-9z/gateway). Пакет самодостаточен: на шлюзе
+# его распаковывают и запускают `bash update-guard.sh` (красная зона, запускает владелец).
 #
 # Использование:
-#   bash tools/build-gateway-9z-package.sh [--platform-repo КАТАЛОГ] [--tag ТЕГ] [--base-tag ТЕГ]
-#        [--out ФАЙЛ] [--script ФАЙЛ] [--help]
+#   bash tools/build-gateway-9z-package.sh --tag ТЕГ [--platform-repo КАТАЛОГ]
+#        [--base-tag ТЕГ] [--out ФАЙЛ] [--script ФАЙЛ] [--help]
 #   --platform-repo  репозиторий платформы (по умолчанию ~/agent-platform-template); читаются
 #                    только git-объекты тегов, рабочая копия не используется
-#   --tag            тег платформы с labops-pii 1.3.2 (по умолчанию v1.3.1)
+#   --tag            тег платформы, чей вендор labops-pii ставится на шлюз (обязателен: целевая
+#                    версия библиотеки берётся из vendor/labops-pii/VERSION этого тега)
 #   --base-tag       тег платформы, который стоит на шлюзе после 9w (по умолчанию v1.1.12)
 #   --out            архив пакета (по умолчанию ./gateway-9z.tgz)
 #   --script         взять update-guard.sh из этого файла, а не из HEAD проекта (стенды)
@@ -22,9 +23,10 @@
 #   VERSION, MANIFEST.sha256
 # Файлы платформы берутся из тега без правок. Проверяется: хеши вендора сходятся с его VERSION;
 # код guard и config-env.sh в теге те же, что в базовом (на шлюзе меняется только вендор);
-# в базовом теге labops-pii 1.3.0; тег и коммиты библиотеки совпадают с ожидаемыми в
-# update-guard.sh; источники всех COPY из Dockerfile есть в пакете; секретов, .env и значений
-# слов-исключений в пакете нет.
+# в базовом теге labops-pii 1.3.0 и она же ожидается в update-guard.sh; в теге библиотека новее,
+# её версия сходится с тегом; update-guard.sh не зашивает целевую версию (берёт её из пакета);
+# источники всех COPY из Dockerfile есть в пакете; секретов, .env и значений слов-исключений в
+# пакете нет.
 set -euo pipefail
 umask 022
 
@@ -34,7 +36,6 @@ ROOT="$(cd "$HERE/.." && pwd)"
 readonly ROOT
 readonly SCRIPT_REL="deploy/patch-9z/gateway/update-guard.sh"
 readonly PACKAGE_NAME="gateway-9z"
-readonly LIBRARY_TAG="v1.3.2"
 readonly BASE_LIBRARY_TAG="v1.3.0"
 readonly VENDOR_REL="vendor/labops-pii"
 readonly DOCKERFILE_REL="gateway/pii-guard/Dockerfile"
@@ -59,7 +60,7 @@ readonly SECRET_TEXT_RE='-----BEGIN [A-Z ]*PRIVATE KEY-----|'\
 'PII_ALLOWED_WORDS(=|:[[:space:]]*)["'"'"']?[[:alnum:]]'
 
 PLATFORM_REPO="$HOME/agent-platform-template"
-TAG="v1.3.1"
+TAG=""
 BASE_TAG="v1.1.12"
 OUT="$PWD/$PACKAGE_NAME.tgz"
 SCRIPT_FILE=""
@@ -97,6 +98,7 @@ while (($# > 0)); do
       ;;
   esac
 done
+[[ -n "$TAG" ]] || { echo "нужен --tag: тег платформы с новой labops-pii" >&2; exit 2; }
 
 tag_commit() {
   git -C "$PLATFORM_REPO" rev-parse --verify -q "refs/tags/$1^{commit}" ||
@@ -134,7 +136,17 @@ grep -qx "tag: $BASE_LIBRARY_TAG" "$work/base/$VENDOR_REL/VERSION" ||
 
 log "сверка вендора labops-pii с VERSION"
 vendor="$pkg/platform/$VENDOR_REL"
-grep -qx "tag: $LIBRARY_TAG" "$vendor/VERSION" || die "в теге не labops-pii $LIBRARY_TAG"
+library_tag="$(sed -n 's/^tag: //p' "$vendor/VERSION" | head -n 1)"
+library_commit="$(sed -n 's/^commit: //p' "$vendor/VERSION" | head -n 1)"
+library_version="$(sed -n 's/^__version__ = "\([^"]*\)"$/\1/p' \
+  "$vendor/labops_pii/__init__.py" 2>/dev/null | head -n 1)"
+[[ "$library_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$library_commit" =~ ^[0-9a-f]{40}$ ]] ||
+  die "в $VENDOR_REL/VERSION тега $TAG нет тега или коммита библиотеки"
+[[ "$library_version" == "${library_tag#v}" ]] ||
+  die "в теге $TAG labops-pii ${library_version:-без версии}, а её тег $library_tag"
+newest="$(printf '%s\n%s\n' "${BASE_LIBRARY_TAG#v}" "$library_version" | sort -V | tail -n 1)"
+[[ "$library_tag" != "$BASE_LIBRARY_TAG" && "$newest" == "$library_version" ]] ||
+  die "в теге $TAG labops-pii $library_tag, нужна новее $BASE_LIBRARY_TAG"
 # Строки списка файлов: «  <sha256>  <путь>»; проверяются только пути, входящие в пакет
 awk '$1 ~ /^[0-9a-f]{64}$/ && ($2 == "LICENSE" || $2 ~ /^labops_pii\//) { print $1 "  " $2 }' \
   "$vendor/VERSION" >"$work/vendor.sha256"
@@ -168,23 +180,25 @@ else
 fi
 bash -n "$pkg/update-guard.sh" || die "update-guard.sh не разбирается bash"
 chmod 755 "$pkg/update-guard.sh"
-library_commit="$(sed -n 's/^commit: //p' "$vendor/VERSION" | head -n 1)"
 base_library_commit="$(sed -n 's/^commit: //p' "$work/base/$VENDOR_REL/VERSION" | head -n 1)"
-# Скрипт сверяет вендор шлюза и пакета с зашитыми тегами и коммитами: расхождение со сборкой
-# дало бы отказ уже на шлюзе
-[[ "$(script_constant NEW_VENDOR_TAG "$pkg/update-guard.sh")" == "$LIBRARY_TAG" &&
-  "$(script_constant NEW_LIBRARY_COMMIT "$pkg/update-guard.sh")" == "$library_commit" ]] ||
-  die "update-guard.sh ждёт другую новую библиотеку (не $LIBRARY_TAG $library_commit)"
+[[ "$library_commit" != "$base_library_commit" ]] ||
+  die "в $TAG и $BASE_TAG один и тот же коммит labops-pii: обновлять нечего"
+# Исходную библиотеку шлюза скрипт держит константой: расхождение со сборкой дало бы отказ уже
+# на шлюзе. Целевую он берёт из пакета, зашитая версия разошлась бы со следующим выпуском.
+[[ -z "$(script_constant NEW_VENDOR_TAG "$pkg/update-guard.sh")" &&
+  -z "$(script_constant NEW_LIBRARY_COMMIT "$pkg/update-guard.sh")" ]] ||
+  die "update-guard.sh зашивает целевую библиотеку, а должен брать её из пакета"
 [[ "$(script_constant OLD_VENDOR_TAG "$pkg/update-guard.sh")" == "$BASE_LIBRARY_TAG" &&
   "$(script_constant OLD_LIBRARY_COMMIT "$pkg/update-guard.sh")" == "$base_library_commit" ]] ||
   die "update-guard.sh ждёт на шлюзе другую библиотеку (не $BASE_LIBRARY_TAG $base_library_commit)"
 
 {
-  echo "$PACKAGE_NAME: pii-guard платформы $TAG, labops-pii $BASE_LIBRARY_TAG -> $LIBRARY_TAG"
+  echo "$PACKAGE_NAME: pii-guard платформы $TAG, labops-pii $BASE_LIBRARY_TAG -> $library_tag"
   echo "platform_tag=$TAG"
   echo "platform_commit=$commit"
   echo "base_tag=$BASE_TAG"
   echo "base_commit=$base_commit"
+  echo "library_tag=$library_tag"
   echo "library_commit=$library_commit"
   echo "base_library_commit=$base_library_commit"
   echo "script_source=$script_source"
