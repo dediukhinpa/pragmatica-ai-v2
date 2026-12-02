@@ -53,8 +53,9 @@ readonly -a VENDOR_PATHS=(
 )
 # Секреты и слова-исключения: имена файлов и строки, которых в пакете быть не должно.
 readonly SECRET_NAMES_RE='(^|/)(\.env[^/]*|[^/]*\.(pem|key|p12)|id_(rsa|ed25519)[^/]*)$'
-readonly SECRET_TEXT_RE='-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[A-Za-z0-9]|'\
-'(LITELLM_MASTER_KEY|ANTHROPIC_API_KEY|FALLBACK_API_KEY|POSTGRES_PASSWORD)=[^$[:space:]]|'\
+# Значение после «=» - не пусто и не ${...}: так в коде задаются имена переменных, а не секреты.
+readonly SECRET_TEXT_RE='-----BEGIN [A-Z ]*PRIVATE KEY-----|'\
+'[A-Z][A-Z0-9_]*_(API_KEY|MASTER_KEY|PASSWORD|SECRET|TOKEN)=["'"'"']?[^$[:space:]"'"'"']|'\
 'PII_ALLOWED_WORDS(=|:[[:space:]]*)["'"'"']?[[:alnum:]]'
 
 PLATFORM_REPO="$HOME/agent-platform-template"

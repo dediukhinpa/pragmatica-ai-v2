@@ -95,6 +95,7 @@ EOF
   echo 'export {}' >"$VENDOR/ts/index.ts"
   printf '#!/bin/sh\n# (PII_ALLOWED_WORDS=) пусто\n' >"$PLATFORM/deploy/docker/config-env.sh"
   echo 'SECRET=1' >"$PLATFORM/deploy/docker/.env"
+  echo 'KEY_NAME="PII_ALLOWED_WORDS"; TOKEN_VAR=${BOT_TOKEN}' >"$VENDOR/labops_pii/names.py"
   vendor_version v1.3.0 "$OLD_COMMIT"
   git_in "$PLATFORM" init -q
 }
@@ -174,6 +175,7 @@ platform/vendor/labops-pii/LICENSE
 platform/vendor/labops-pii/VERSION
 platform/vendor/labops-pii/labops_pii/__init__.py
 platform/vendor/labops-pii/labops_pii/guard/proxy.py
+platform/vendor/labops-pii/labops_pii/names.py
 platform/vendor/labops-pii/labops_pii/pii_patterns.py
 update-guard.sh"
 actual="$(cd "$PKG" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)"
@@ -249,6 +251,8 @@ refused "скрипт ждёт другую библиотеку на шлюзе
 fresh; commit_base; echo 'LITELLM_MASTER_KEY=sk-real' >"$VENDOR/labops_pii/conf.py"; to_new
 commit_new
 refused "секрет в файле" 'строка, похожая на секрет или слова-исключения: platform/vendor'
+fresh; commit_base; echo 'BOT_TOKEN="123:abc"' >"$VENDOR/labops_pii/conf.py"; to_new; commit_new
+refused "токен в файле" 'похожая на секрет или слова-исключения: platform/vendor'
 fresh; commit_base; printf 'PII_ALLOWED_WORDS: "выдумка"\n' >"$VENDOR/labops_pii/words.py"
 to_new; commit_new
 refused "слова-исключения в файле" 'похожая на секрет или слова-исключения'
