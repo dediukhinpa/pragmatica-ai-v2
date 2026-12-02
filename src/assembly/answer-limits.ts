@@ -11,8 +11,10 @@ import {
  *
  * Рассуждения модели входят в `max_tokens`, поэтому малые пределы служебных вызовов (80-4096 у
  * классификаторов, сводки, чтения сайтов и фото) обрывали ответ до текста. Платформу менять
- * нельзя, поэтому нижняя граница ставится здесь, одна на все запросы к модели. Оплачиваются
- * только выданные токены, не сам предел. Предел хода агента задаёт `MODEL_MAX_TOKENS`.
+ * нельзя, поэтому нижняя граница ставится здесь, одна на все запросы к модели основного
+ * маршрута; на маршрутах шлюза с проверкой формы (фото, сайты, поиск) - их предел
+ * (`GUARDED_ROUTE_MAX_TOKENS`). Оплачиваются только выданные токены, не сам предел. Предел хода
+ * агента задаёт `MODEL_MAX_TOKENS`.
  *
  * Здесь же запоминается, что последний ответ агента в треде оборван пределом: по этой отметке
  * `empty-reply-guard.ts` говорит сотруднику настоящую причину.
@@ -20,6 +22,18 @@ import {
 
 /** Нижняя граница предела: столько успевает прийти и без потокового режима. */
 export const MIN_ANSWER_TOKENS = 16_000;
+
+/**
+ * Предел ответа на маршрутах шлюза с проверкой формы запроса (зрение `/vision`, страницы
+ * `/webpage`, поиск `/search`). Guard шлюза (labops-pii, `SEARCH_MAX_TOKENS_LIMIT` в
+ * `guard/litellm/search_route.py`) отклоняет там тело с `max_tokens` больше 8192: 403
+ * `*_route_form.params`. Граница 16 000 на этих маршрутах роняла каждое чтение картинки ботом
+ * (бой 30.11-02.12.2026), поэтому там предел ровно этот: и выше прежних 4096, и шлюз пропускает.
+ */
+export const GUARDED_ROUTE_MAX_TOKENS = 8192;
+
+/** Основной маршрут модели: на нём guard предел ответа не ограничивает. */
+const MAIN_MESSAGES_PATH = '/v1/messages';
 
 /** Метка на прототипе: обёртка уже стоит. */
 const INSTALLED = Symbol.for('pragmatika.answerLimits.installed');
@@ -51,6 +65,27 @@ export function withAnswerFloor(body: Record<string, unknown>): Record<string, u
   return { ...body, max_tokens: MIN_ANSWER_TOKENS };
 }
 
+/**
+ * Тело для маршрута с проверкой формы: предел ровно `GUARDED_ROUTE_MAX_TOKENS` (меньший
+ * поднимается, больший опускается - иначе guard отклонит запрос); тело без предела не меняется.
+ */
+export function withRouteLimit(body: Record<string, unknown>): Record<string, unknown> {
+  const current = body['max_tokens'];
+  if (typeof current !== 'number' || current === GUARDED_ROUTE_MAX_TOKENS) return body;
+  return { ...body, max_tokens: GUARDED_ROUTE_MAX_TOKENS };
+}
+
+/**
+ * Идёт ли шлюз модели основным маршрутом. Тот же класс шлюза платформа берёт и для маршрута
+ * страниц (`messagesPath` = `/webpage/v1/messages`, настройка `WEB_PAGE_MODEL_ROUTE`): ему нужна
+ * граница маршрута, а не общая. Поле `messagesPath` проверяет тест: при его переименовании в
+ * платформе тест маршрута страниц падает.
+ */
+function isMainRoute(gateway: unknown): boolean {
+  const path = (gateway as { messagesPath?: unknown }).messagesPath;
+  return path === undefined || path === MAIN_MESSAGES_PATH;
+}
+
 type AnyMethod = (this: unknown, ...args: unknown[]) => unknown;
 type Patchable = Record<string | symbol, unknown>;
 
@@ -63,22 +98,27 @@ function methodOf(proto: Patchable, name: string): AnyMethod {
   return method as AnyMethod;
 }
 
-/** Поставить границу клиентам, которые сами собирают тело и отдают его в `request`. */
+/**
+ * Поставить предел клиентам, которые сами собирают тело и отдают его в `request`. Все они идут
+ * маршрутами с проверкой формы: зрение - `/vision/v1/messages`, поиск и чтение сайтов -
+ * `/search/v1/messages`.
+ */
 function patchRequest(proto: Patchable): void {
   const request = methodOf(proto, 'request');
   proto['request'] = function limitedRequest(this: unknown, ...args: unknown[]): unknown {
     const [body, ...rest] = args;
-    return request.call(this, withAnswerFloor(body as Record<string, unknown>), ...rest);
+    return request.call(this, withRouteLimit(body as Record<string, unknown>), ...rest);
   };
 }
 
-/** Поставить границу и отметку обрыва основному шлюзу модели. */
+/** Поставить границу и отметку обрыва шлюзу модели (основной маршрут и маршрут страниц). */
 function patchGateway(proto: Patchable): void {
   const buildBody = methodOf(proto, 'buildBody');
   const complete = methodOf(proto, 'complete');
   const stream = methodOf(proto, 'stream');
   proto['buildBody'] = function limitedBody(this: unknown, ...args: unknown[]): unknown {
-    return withAnswerFloor(buildBody.apply(this, args) as Record<string, unknown>);
+    const body = buildBody.apply(this, args) as Record<string, unknown>;
+    return isMainRoute(this) ? withAnswerFloor(body) : withRouteLimit(body);
   };
   proto['complete'] = async function trackedComplete(
     this: unknown,
