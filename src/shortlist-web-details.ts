@@ -1,0 +1,408 @@
+import {
+  WEB_FETCH_RATE_LIMITED,
+  isMarketplaceHost,
+  mapPool,
+  registrableDomain,
+  runAuditedWebPageRead,
+} from '@business-ai/core';
+import type { ToolContext, WebPage } from '@business-ai/core';
+import {
+  EXTERNAL_SUPPLIER_PREFIX,
+  industryDomainsOf,
+  type IndustrySitesSettings,
+  type OrderCalcDeps,
+  type ShortlistWebDetails,
+} from './agents/order-calc/deps';
+import { siteUrlVariants } from './agents/order-calc/site-check';
+import { withinTurnReserve } from './agents/order-calc/turn-reserve';
+import { codeOf } from './agents/order-calc/web-enrichment';
+import { siteHostOf } from './agents/order-calc/web-page-facts';
+import type { ShortlistEntry } from './kit/domain/shortlist';
+import {
+  technologiesOf,
+  type OfferingRequest,
+  type ShortlistOffering,
+} from './kit/domain/shortlist-profile';
+import {
+  WEB_DETAILS_PER_KIND,
+  WEB_DETAIL_URL_MAX_CHARS,
+  type UncheckedReason,
+  type WebDetail,
+  type WebDetailKind,
+} from './kit/domain/shortlist-web-details';
+import { isPortalHost } from './kit/domain/supplier-registry';
+import {
+  findQuotes,
+  quotableLines,
+  type QuoteAspect,
+  type QuoteOptions,
+  type QuoteSubject,
+} from './page-quotes';
+import {
+  mentionsCompany,
+  namePattern,
+  readIndustryPages,
+  type IndustryBudget,
+} from './supplier-industry-sites';
+
+/**
+ * Недостающие сведения показанных поставщиков (список 01.12.2026, п.9 и п.4): сначала сайт
+ * самого поставщика, затем другие и отраслевые сайты с той же привязкой текста к поставщику,
+ * что у сводки (`supplier-industry-sites.ts`).
+ *
+ * - Ищется только то, чего в строке нет. Найденное - дословная цитата (`page-quotes.ts`) с
+ *   адресом и датой. В карточку она не пишется.
+ * - Вызовов модели нет. Чтения и поиски идут через общие обёртки, поэтому лимиты хода и
+ *   сотрудника и аудит действуют. Сверх них код ограничивает расход на шорт-лист и на ход.
+ * - Время вышло или лимит исчерпан - найденное остаётся, а строка помечена непроверенной.
+ */
+
+/** Пределы по умолчанию и потолки настроек `SHORTLIST_WEB_DETAILS_*`. */
+export const DETAILS_SUPPLIERS_PER_LIST = 5;
+export const DETAILS_SEARCHES_PER_LIST = 5;
+export const DETAILS_SUPPLIERS_LIMIT = 10;
+export const DETAILS_SEARCHES_LIMIT = 10;
+/**
+ * Пределы на весь ход: пересборки и «ещё 10» в одном ходе расход не умножают. Настройкой их не
+ * поднять.
+ */
+export const DETAILS_SUPPLIERS_PER_TURN = 10;
+export const DETAILS_SEARCHES_PER_TURN = 10;
+/** Сколько поставщиков проверяется одновременно. */
+const DETAILS_CONCURRENCY = 3;
+/** Сколько последних ходов помнят счётчики. */
+const TURNS_REMEMBERED = 500;
+
+/** Настройки дополнения шорт-листа. */
+export interface ShortlistDetailsSettings {
+  /** Сколько поставщиков проверяется за один показ. */
+  suppliersPerList: number;
+  /** Платных поисков за один показ. */
+  searchesPerList: number;
+  /** Другие и отраслевые сайты; нет - читается только сайт поставщика, без платных поисков. */
+  industry?: IndustrySitesSettings | undefined;
+}
+
+/** Чего не хватает в строке. */
+interface Need {
+  kind: WebDetailKind;
+  aspects: readonly QuoteAspect[];
+  subjects: readonly QuoteSubject[];
+}
+
+/** Поставщик, которому не хватает сведений. */
+interface Target {
+  entry: ShortlistEntry;
+  needs: readonly Need[];
+}
+
+/** Счётчик на ход. Списывается до работы: параллельные вызовы вместе предел не превысят. */
+class TurnAllowance {
+  private readonly used = new Map<string, number>();
+
+  constructor(private readonly max: number) {}
+
+  take(context: ToolContext, wanted: number): number {
+    const used = this.used.get(this.keyOf(context)) ?? 0;
+    const granted = Math.max(0, Math.min(wanted, this.max - used));
+    this.put(context, used + granted);
+    return granted;
+  }
+
+  giveBack(context: ToolContext, unused: number): void {
+    this.put(context, Math.max(0, (this.used.get(this.keyOf(context)) ?? 0) - unused));
+  }
+
+  private keyOf(context: ToolContext): string {
+    return JSON.stringify([context.threadId, context.turnNumber]);
+  }
+
+  private put(context: ToolContext, value: number): void {
+    const key = this.keyOf(context);
+    this.used.delete(key);
+    this.used.set(key, value);
+    const [oldest] = this.used.keys();
+    if (this.used.size > TURNS_REMEMBERED && oldest !== undefined) this.used.delete(oldest);
+  }
+}
+
+/** Каких сведений нет ни в одном предложении карточки этого вида. */
+function missingOfferingAspects(
+  offerings: readonly ShortlistOffering[],
+  kind: ShortlistOffering['kind'],
+): QuoteAspect[] {
+  const own = offerings.filter((offering) => offering.kind === kind);
+  const fields = [
+    ['price', 'prices'],
+    ['terms', 'terms'],
+    ['description', 'description'],
+  ] as const;
+  return fields.flatMap(([aspect, field]) =>
+    own.some((offering) => offering[field] !== undefined) ? [] : [aspect],
+  );
+}
+
+/** Каких сведений об артикулах нет: без артикулов - никаких, иначе остаток и описание. */
+function missingStockAspects(entry: ShortlistEntry): QuoteAspect[] {
+  const articles = entry.articles ?? [];
+  if (articles.length === 0) return ['price', 'quantity', 'description'];
+  return [
+    ...(articles.some((article) => article.stockQuantity === undefined)
+      ? (['quantity'] as const)
+      : []),
+    ...(articles.some((article) => article.description !== undefined)
+      ? []
+      : (['description'] as const)),
+  ];
+}
+
+/** Чего не хватает в строке по п.9. Вид не указан - ищется только срок: вид не угадывается. */
+function needsOf(entry: ShortlistEntry, wanted: OfferingRequest): Need[] {
+  const kinds = entry.kinds ?? [];
+  const products = wanted.products.map((name): QuoteSubject => ({ kind: 'product', name }));
+  const ids = technologiesOf(wanted.technology);
+  const technology: QuoteSubject[] =
+    ids.size > 0 && kinds.includes('branding') ? [{ kind: 'technology', ids }] : [];
+  const needs: Need[] = [
+    {
+      kind: 'leadTime',
+      aspects: entry.leadTime === undefined ? ['leadTime'] : [],
+      // Нанесение - отдельная услуга: её срок о сроке товара не говорит, и наоборот.
+      subjects: kinds.length === 1 && kinds[0] === 'branding' ? technology : products,
+    },
+    {
+      kind: 'stock',
+      aspects: kinds.includes('stock') ? missingStockAspects(entry) : [],
+      subjects: products,
+    },
+    {
+      kind: 'contract',
+      aspects: kinds.includes('contract')
+        ? missingOfferingAspects(entry.offerings ?? [], 'contract')
+        : [],
+      subjects: products,
+    },
+    {
+      kind: 'branding',
+      aspects: missingOfferingAspects(entry.offerings ?? [], 'branding'),
+      subjects: technology,
+    },
+  ];
+  return needs.filter((need) => need.aspects.length > 0 && need.subjects.length > 0);
+}
+
+/** Хост сайта, который годится как сайт поставщика; иначе пусто. */
+function supplierHost(deps: OrderCalcDeps, raw: string | undefined): string {
+  const host = siteHostOf(siteUrlVariants(raw ?? '')[0] ?? '');
+  if (host === '' || isMarketplaceHost(host) || isPortalHost(host)) return '';
+  const domain = registrableDomain(host);
+  return domain === '' || industryDomainsOf(deps).includes(domain) ? '' : host;
+}
+
+/**
+ * Хост собственного сайта поставщика: из карточки, иначе адрес веб-кандидата. Сайт, найденный
+ * обогащением, берётся только при совпадении ИНН: по одному названию это может быть чужой сайт.
+ */
+function ownHostOf(deps: OrderCalcDeps, entry: ShortlistEntry): string {
+  const reference = entry.references.find((item) => /^https?:\/\//iu.test(item));
+  if (entry.siteCheck?.status === 'broken') return supplierHost(deps, reference);
+  const found = entry.webEnrichment;
+  const raw = entry.website ?? reference ?? (found?.match === 'inn' ? found.site : undefined);
+  return supplierHost(deps, raw);
+}
+
+/** Цитаты о недостающем с одной страницы; найденное раньше не повторяется. */
+function detailsFrom(
+  page: Pick<WebPage, 'url' | 'text'>,
+  needs: readonly Need[],
+  known: readonly WebDetail[],
+  checkedAt: string,
+  options: Pick<QuoteOptions, 'joinLines' | 'company'>,
+): WebDetail[] {
+  if (page.url.length > WEB_DETAIL_URL_MAX_CHARS) return [];
+  const lines = quotableLines(page.text);
+  return needs.flatMap(({ kind, subjects, aspects }) => {
+    const own = known.filter((detail) => detail.kind === kind);
+    const quotes = findQuotes(lines, subjects, aspects, {
+      ...options,
+      limit: WEB_DETAILS_PER_KIND - own.length,
+    });
+    return quotes
+      .filter((quote) => !own.some((detail) => detail.quote === quote))
+      .map((quote): WebDetail => ({ kind, quote, url: page.url, checkedAt }));
+  });
+}
+
+/** ИНН карточек базы: по ним отраслевой сайт привязывается к поставщику. Сбой - ИНН нет. */
+async function innsOf(
+  deps: OrderCalcDeps,
+  targets: readonly Target[],
+): Promise<ReadonlyMap<string, string>> {
+  const ids = targets
+    .map(({ entry }) => entry.supplierId)
+    .filter((id) => !id.startsWith(EXTERNAL_SUPPLIER_PREFIX));
+  if (ids.length === 0) return new Map();
+  try {
+    const cards = await deps.suppliers.getCards(ids);
+    return new Map(cards.flatMap((card) => (card.inn === undefined ? [] : [[card.id, card.inn]])));
+  } catch (error) {
+    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    return new Map();
+  }
+}
+
+/** Общее для проверки всех поставщиков одного показа. */
+interface Run {
+  deps: OrderCalcDeps;
+  context: ToolContext;
+  wanted: OfferingRequest;
+  industry: IndustrySitesSettings | undefined;
+  budget: IndustryBudget;
+  inns: ReadonlyMap<string, string>;
+}
+
+/** Страницы собственного сайта. Сбой чтения - страниц нет; отказ по лимиту отмечается. */
+async function readOwnPages(run: Run, host: string, onLimited: () => void): Promise<WebPage[]> {
+  const { deps, context } = run;
+  try {
+    const outcome = await runAuditedWebPageRead(deps, context, host, {
+      catalog: { words: run.wanted.products },
+    });
+    if (outcome.failureCode === WEB_FETCH_RATE_LIMITED) onLimited();
+    const domain = registrableDomain(host);
+    // Сайт переехал на чужой домен: чей он теперь, неизвестно.
+    return outcome.pages.filter((page) => registrableDomain(page.url) === domain);
+  } catch (error) {
+    if (context.signal?.aborted === true) throw error;
+    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    return [];
+  }
+}
+
+/**
+ * Проверить одного поставщика. Найденное сразу уходит в `save`: если время выйдет на отраслевых
+ * сайтах, цитаты с сайта поставщика не пропадут. Возвращает, помешал ли лимит.
+ */
+async function checkSupplier(
+  run: Run,
+  { entry, needs }: Target,
+  save: (details: readonly WebDetail[]) => void,
+): Promise<boolean> {
+  const { deps, context, industry } = run;
+  const checkedAt = deps.clock.now().toISOString();
+  const company = namePattern(entry.name);
+  const found: WebDetail[] = [];
+  let limited = false;
+  const onLimited = (): void => {
+    limited = true;
+  };
+  const collect = (
+    pages: readonly Pick<WebPage, 'url' | 'text'>[],
+    wantedNeeds: readonly Need[],
+    joinLines: boolean,
+  ): void => {
+    for (const page of pages) {
+      found.push(...detailsFrom(page, wantedNeeds, found, checkedAt, { joinLines, company }));
+    }
+    save(found);
+  };
+  const host = ownHostOf(deps, entry);
+  const ownPages = host === '' ? [] : await readOwnPages(run, host, onLimited);
+  collect(ownPages, needs, true);
+  // Другие сайты - только за тем, чего на сайте поставщика нет.
+  const left = needs.filter((need) => !found.some((detail) => detail.kind === need.kind));
+  const inn = run.inns.get(entry.supplierId);
+  const domain = host === '' ? '' : registrableDomain(host);
+  if (industry === undefined || left.length === 0) return limited;
+  if (inn === undefined && domain === '') return limited;
+  const inBase = !entry.supplierId.startsWith(EXTERNAL_SUPPLIER_PREFIX);
+  const pages = await readIndustryPages(
+    deps,
+    context,
+    {
+      name: entry.name,
+      // Название кандидата из выдачи годится, только если оно есть на его же сайте.
+      nameConfirmed: inBase || ownPages.some((page) => mentionsCompany(page.text, entry.name)),
+      inn,
+      domain,
+      query: run.wanted.products[0] ?? '',
+    },
+    run.budget,
+    { settings: industry, onLimited },
+  );
+  collect(pages, left, false);
+  return limited;
+}
+
+/** Дополнение показанных строк шорт-листа; счётчики хода живут вместе с ним. */
+export function createShortlistWebDetails(
+  deps: OrderCalcDeps,
+  settings: ShortlistDetailsSettings,
+): ShortlistWebDetails {
+  const suppliersInTurn = new TurnAllowance(DETAILS_SUPPLIERS_PER_TURN);
+  const searchesInTurn = new TurnAllowance(DETAILS_SEARCHES_PER_TURN);
+  const { industry } = settings;
+
+  const add: ShortlistWebDetails['add'] = async (context, entries, wanted) => {
+    if (deps.webPageReader === undefined) return [...entries];
+    const targets = entries.flatMap((entry): Target[] => {
+      const needs = needsOf(entry, wanted);
+      return needs.length === 0 ? [] : [{ entry, needs }];
+    });
+    if (targets.length === 0) return [...entries];
+    const granted = suppliersInTurn.take(
+      context,
+      Math.min(targets.length, settings.suppliersPerList),
+    );
+    const queue = targets.slice(0, granted);
+    const searches =
+      industry === undefined || queue.length === 0
+        ? 0
+        : searchesInTurn.take(context, settings.searchesPerList);
+    const budget: IndustryBudget = { searchesLeft: searches };
+    const found = new Map<string, readonly WebDetail[]>();
+    // Пока строка не проверена до конца, она помечена; проверенная пометку теряет.
+    const unchecked = new Map<string, UncheckedReason>(
+      targets.map(({ entry }, index) => [entry.supplierId, index < granted ? 'time' : 'limit']),
+    );
+    let spent = 0;
+    try {
+      const inns = industry === undefined ? new Map<string, string>() : await innsOf(deps, queue);
+      await withinTurnReserve(deps.clock, context, (bounded) => {
+        const run: Run = { deps, context: bounded, wanted, industry, budget, inns };
+        return mapPool(queue, DETAILS_CONCURRENCY, async (target) => {
+          const id = target.entry.supplierId;
+          const limited = await checkSupplier(run, target, (details) => {
+            if (bounded.signal?.aborted !== true) found.set(id, [...details]);
+          });
+          if (bounded.signal?.aborted === true) return;
+          if (limited) unchecked.set(id, 'limit');
+          else unchecked.delete(id);
+        });
+      });
+    } finally {
+      spent = searches - budget.searchesLeft;
+      searchesInTurn.giveBack(context, budget.searchesLeft);
+      // Прерванная по времени проверка новых платных поисков уже не начнёт.
+      budget.searchesLeft = 0;
+    }
+    // Только числа: без названий, адресов и текстов.
+    deps.log?.('shortlist_web_details', {
+      targets: targets.length,
+      checked: queue.length,
+      searches: spent,
+      found: [...found.values()].reduce((sum, details) => sum + details.length, 0),
+      unchecked: unchecked.size,
+    });
+    return entries.map((entry) => {
+      const details = found.get(entry.supplierId) ?? [];
+      const reason = entry.unchecked ?? unchecked.get(entry.supplierId);
+      return {
+        ...entry,
+        ...(details.length === 0 ? {} : { webDetails: [...details] }),
+        ...(reason === undefined ? {} : { unchecked: reason }),
+      };
+    });
+  };
+  return { industryDomains: industry?.domains ?? [], add };
+}

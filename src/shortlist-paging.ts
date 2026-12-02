@@ -13,7 +13,6 @@ import {
 } from '@business-ai/core';
 import type { ToolContext, WebSearchHit } from '@business-ai/core';
 import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './agents/order-calc/deps';
-import { enrichShownSuppliers } from './agents/order-calc/supplier-enrich';
 import { checkShownSites } from './agents/order-calc/site-check';
 import { withShortlistReasons } from './kit/domain/shortlist-reason';
 import { knowledgeSearch } from './agents/order-calc/search-sources';
@@ -21,26 +20,54 @@ import { loadChoiceConfirmation, saveChoiceAsk } from './agents/order-calc/choic
 import { findCard } from './agents/order-calc/named-suppliers';
 import { assertOrderOwner } from './agents/order-calc/order-access';
 import { requestLabel } from './agents/order-calc/request-title';
+import { offerShortlistCards } from './agents/order-calc/shortlist-cards-file';
 import { orderShortlistPool } from './agents/order-calc/shortlist-compare';
 import {
-  entryCardBlocks,
-  entryLines,
   shortlistTitleLines,
+  showSuppliers,
+  uncheckedNotes,
 } from './agents/order-calc/shortlist-message';
+import {
+  offeringRequestOf,
+  withSupplierProfiles,
+} from './agents/order-calc/shortlist-profiles';
+import {
+  XLSX_NOT_SENT_NOTE,
+  isXlsxPlanned,
+  sendShortlistXlsx,
+} from './agents/order-calc/shortlist-xlsx';
 import {
   loadCompleteness,
   loadProposal,
   loadSourceResult,
   saveProposal,
 } from './agents/order-calc/state';
+import {
+  SEARCH_TIME_RESERVE_MS,
+  SHORTLIST_TIME_RESERVE_MS,
+  TIME_RESERVE_REASON,
+  reserveLeftMs,
+  reserveSignal,
+  withinTurnReserve,
+} from './agents/order-calc/turn-reserve';
+import {
+  enrichCandidatesWithinReserve,
+  enrichWithinReserve,
+  withWebDetails,
+} from './agents/order-calc/web-details';
+import { searchChannelMore } from './agents/order-calc/telegram-source';
 import { refineWebHits } from './agents/order-calc/web-hits';
 import {
-  enrichWebCandidates,
   markWebFields,
   planWebQueries,
   type WebFound,
 } from './agents/order-calc/web-enrichment';
-import { isWebOnlyEntry, regroupByLocation } from './kit/domain/shortlist-compare';
+import {
+  isBaseEntry,
+  isChannelEntry,
+  isWebOnlyEntry,
+  regroupByLocation,
+} from './kit/domain/shortlist-compare';
 import {
   LOCATION_INPUT_MAX_LENGTH,
   assignedLocation,
@@ -59,8 +86,9 @@ import {
   type SupplierSource,
 } from './kit/domain/shortlist';
 import type { PurchaseRequest } from './kit/domain/models';
+import { TELEGRAM_SOURCE_MARK } from './kit/domain/telegram-source';
 import type { SupplierCard } from './kit/domain/supplier-card';
-import type { ChatBlock, ChatMessage } from '@business-ai/core';
+import type { ChatMessage } from '@business-ai/core';
 import {
   SHORTLIST_BASE_RESEARCH_LIMIT,
   SHORTLIST_CACHE_MAX,
@@ -85,20 +113,23 @@ import { SupplierIdentitySet, type SupplierIdentityInput } from './supplier-iden
  *
  * Правило каждой страницы: невыданные подходящие поставщики из базы в порядке ранжирования
  * (то же ранжирование, что у первой выдачи: `mergeCandidates` + `orderShortlistPool`), остаток
- * до `count` добирает интернет. Как только в какой-то выдаче база не заполнила `count` мест,
- * `baseExhausted` становится истиной навсегда для этого состояния: база больше не
- * запрашивается, страницы идут из интернета. Заполнила все места - следующая страница снова
- * начинается с остатка базы.
+ * до `count` добирает закрытый Telegram-канал (уже найденные посты и один дополнительный
+ * запрос к каналу на состояние), а после него интернет. Как только в какой-то выдаче база
+ * не заполнила `count` мест, `baseExhausted` становится истиной навсегда для этого
+ * состояния: база больше не запрашивается, страницы идут из остатка канала и интернета.
+ * Заполнила все места - следующая страница снова начинается с остатка базы.
  *
  * Первая выдача считается по сохранённому шорт-листу: «база» - строки с источником `knowledge`
- * (и `telegram`: канал ранжируется на уровне базы, `isWebOnlyEntry`). Поставщики, названные
+ * (`isBaseEntry`; строка только из канала базой не считается). Поставщики, названные
  * сотрудником (`namedByManager`), идут вне лимита ранжирования и места базы не занимают: их
  * учёт сломал бы правило («10 из базы» превратилось бы в «9 из базы + 1 названный»).
  *
  * Откуда берутся кандидаты страницы: (1) сохранённые результаты источников заявки
  * (`order-calc:source`): в первой выдаче показана лишь часть найденного; (2) повторный поиск по
  * базе с большим пределом БЕЗ записи в `order-calc:source` (первая выдача не затирается),
- * один раз на состояние, результат кэшируется; (3) свежий поиск в интернете другой
+ * один раз на состояние, результат кэшируется; (3) один запрос к каналу, если базы и уже
+ * найденных постов на страницу не хватает (п.14, 01.12.2026): он идёт раньше интернета, и
+ * его находки встают выше уже найденных веб-кандидатов; (4) свежий поиск в интернете другой
  * формулировкой (платформа отдаёт не больше десяти хитов на поиск), домены показанных и
  * карточек базы отсеиваются ДО классификации и чтения страниц; найденное, но не показанное,
  * кэшируется. Страницы сайтов читает обогащение только у тех, кто вошёл в показ.
@@ -107,9 +138,9 @@ import { SupplierIdentitySet, type SupplierIdentityInput } from './supplier-iden
  * (страницы 1..N+1, новая версия), вопрос выбора (`saveChoiceAsk`) переоткрыт на новой версии,
  * поэтому `recordManagerChoice` принимает номера сквозной нумерации, а `recordSelection` и
  * `validateShortlistSelection` видят всех. Менеджеру показывается ТОЛЬКО новая страница, номера
- * продолжаются (11-20). Файл Excel не отправляется: он строится при `askManagerToChoose` и
- * покажет все строки, если вопрос задать заново. Прежнее подтверждение выбора относится к
- * прежней версии и не действует: `choiceNeedsRepeat` просит спросить выбор заново.
+ * продолжаются (11-20). После страницы уходит файл Excel со всеми показанными строками: на
+ * него ссылается сокращённая страница. Прежнее подтверждение выбора относится к прежней
+ * версии и не действует: `choiceNeedsRepeat` просит спросить выбор заново.
  */
 
 /** Сколько кандидатов базы проверяется за одно сопоставление веб-кандидата с карточками. */
@@ -153,10 +184,10 @@ export const SHORTLIST_PAGING_PROMPT =
   'варианты?», вызови showMoreSuppliers (requestId - заявка, по которой показан шорт-лист; ' +
   'count - сколько показать, по умолчанию 10; location - только если сотрудник называл ' +
   'город). Не собирай шорт-лист заново и не вызывай buildShortlist ради этого.\n' +
-  '- Порядок выбирает код: сначала невыданные подходящие поставщики из базы, остаток ' +
-  'добирает интернет; показанные раньше не повторяются, номера продолжаются (11, 12...). ' +
-  'Любое соотношение базы и интернета нормально, не объясняй его и не обещай больше, чем ' +
-  'нашёл код.\n' +
+  '- Порядок выбирает код: сначала невыданные подходящие поставщики из базы, затем из ' +
+  'Telegram-канала (если он подключён), остаток добирает интернет; показанные раньше не ' +
+  'повторяются, номера продолжаются (11, 12...). Любое соотношение источников нормально, ' +
+  'не объясняй его и не обещай больше, чем нашёл код.\n' +
   '- status=shown: страницу и вопрос «кому готовить запросы» уже отправил код, ход закончен: ' +
   'ничего не пересказывай и не добавляй. Выбор из любой страницы записывай ' +
   'recordManagerChoice по сквозному номеру или названию.\n' +
@@ -196,6 +227,8 @@ interface ShowMoreOutput {
   /** Сколько новых поставщиков показано на этой странице. */
   shown: number;
   fromBase: number;
+  /** Из закрытого Telegram-канала; нет поля - таких строк на странице нет. */
+  fromTelegram?: number | undefined;
   fromWeb: number;
   /** Всего показано менеджеру по заявке (все страницы). */
   totalShown: number;
@@ -221,6 +254,7 @@ const showMoreOutputSchema = z.object({
   page: z.number().int().nonnegative(),
   shown: z.number().int().nonnegative(),
   fromBase: z.number().int().nonnegative(),
+  fromTelegram: z.number().int().positive().optional(),
   fromWeb: z.number().int().nonnegative(),
   totalShown: z.number().int().nonnegative(),
   exhausted: z.boolean(),
@@ -294,9 +328,20 @@ function builtWithSmallerLimit(proposal: ShortlistProposal, ranked: number): boo
   return ranked < SHORTLIST_MAX_SIZE && proposal.truncated > 0;
 }
 
-/** Сколько строк занимает база (источник `knowledge` или канал, не «только веб»). */
+/** Сколько строк занимает база (источник `knowledge`); канал и интернет не в счёт. */
 function baseCountOf(entries: readonly ShortlistEntry[]): number {
-  return entries.filter((entry) => !isWebOnlyEntry(entry)).length;
+  return entries.filter(isBaseEntry).length;
+}
+
+/** Сколько строк каждого источника на странице: база, Telegram-канал, интернет. */
+function sourceCounts(page: readonly ShortlistEntry[]): {
+  fromBase: number;
+  fromTelegram: number;
+  fromWeb: number;
+} {
+  const fromBase = baseCountOf(page);
+  const fromTelegram = page.filter(isChannelEntry).length;
+  return { fromBase, fromTelegram, fromWeb: page.length - fromBase - fromTelegram };
 }
 
 /**
@@ -351,9 +396,15 @@ function isShown(work: Work, candidate: SupplierCandidate): boolean {
   return work.shown.has(candidateIdentity(candidate));
 }
 
-/** Все результаты пула без показанных: сохранённые, повторный поиск базы, кэш интернета. */
+/** Находки дополнительного запроса к каналу. Канал выключили посреди выдачи - их нет. */
+function channelExtra(work: Work): SourceResult[] {
+  const extra = work.state.telegramExtra;
+  return extra === undefined || work.deps.telegramChannel === undefined ? [] : [extra];
+}
+
+/** Все результаты пула без показанных: сохранённые, повторные запросы, кэш интернета. */
 function poolResults(work: Work): SourceResult[] {
-  const all = [...work.stored];
+  const all = [...work.stored, ...channelExtra(work)];
   if (work.state.baseExtra !== undefined) all.push(work.state.baseExtra);
   if (work.state.webCache.candidates.length > 0) all.push(work.state.webCache);
   return all.map((result) => ({
@@ -362,12 +413,11 @@ function poolResults(work: Work): SourceResult[] {
   }));
 }
 
-/** Слияние пула тем же правилом, что у первой выдачи (база первой, интернет добирает). */
+/** Слияние пула тем же правилом, что у первой выдачи: база, затем канал, затем интернет. */
 function mergePool(work: Work, results: readonly SourceResult[]): MergeOutcome {
   return mergeCandidates(results, {
     limit: work.count,
     locations: work.locations,
-    positionCount: work.request.items.length,
     externalId: (normalized) => `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`,
   });
 }
@@ -396,6 +446,38 @@ async function researchBase(work: Work): Promise<boolean> {
   return true;
 }
 
+/**
+ * Один дополнительный запрос к каналу (п.14, 01.12.2026). Неудача тоже записывается: иначе
+ * недоступный канал задерживал бы каждую страницу. На запрос не осталось времени - он не
+ * начинается и достаётся следующей странице.
+ */
+async function askChannelOnce(work: Work): Promise<void> {
+  const { deps, context, state } = work;
+  if (reserveLeftMs(deps.clock, context, SEARCH_TIME_RESERVE_MS) <= 0) return;
+  const known = new Set(
+    work.stored.flatMap((result) => result.candidates.map((found) => found.reference ?? '')),
+  );
+  const outcome = await withinTurnReserve(
+    deps.clock,
+    context,
+    (bounded) => searchChannelMore(deps, bounded, work.request, known),
+    SEARCH_TIME_RESERVE_MS,
+  );
+  // Отменённый ход ничего не записывает: это не ответ канала.
+  context.signal?.throwIfAborted();
+  const result = outcome.done ? outcome.value : null;
+  state.telegramExtra = result ?? {
+    source: 'telegram',
+    status: 'unavailable',
+    reason: TIME_RESERVE_REASON,
+    candidates: [],
+  };
+  deps.log?.('shortlist_paging_channel', {
+    ok: state.telegramExtra.status === 'ok',
+    found: state.telegramExtra.candidates.length,
+  });
+}
+
 /** Базовые веб-запросы по заявке: план модели с проверкой кода, иначе названия позиций. */
 async function planBaseQueries(work: Work): Promise<string[]> {
   const planned = await planWebQueries(work.deps, work.request, work.context.signal);
@@ -413,7 +495,7 @@ function rankScore(index: number, total: number): number {
 /** Все известные идентичности: показанные, найденные в базе и всё, что уже есть в пуле. */
 function knownIdentities(work: Work): SupplierIdentitySet {
   const known = SupplierIdentitySet.fromKeys(work.shown.toKeys());
-  const results = [...work.stored];
+  const results = [...work.stored, ...channelExtra(work)];
   if (work.state.baseExtra !== undefined) results.push(work.state.baseExtra);
   results.push(work.state.webCache);
   for (const result of results) {
@@ -559,7 +641,8 @@ function siteOfEntry(entry: ShortlistEntry): string | undefined {
 /**
  * Обогащение показанных веб-кандидатов (город, контакты, цена, срок со страницы сайта): только
  * тем, кто вошёл в страницу, - чтение страниц и модель платные. Строка пересобирается тем же
- * слиянием, что у первой выдачи; порядок, причина выбора и группа локации сохраняются.
+ * слиянием, что у первой выдачи; порядок, причина выбора и группа локации сохраняются. Чей
+ * сайт не успели прочитать до запаса времени, та строка помечена.
  */
 async function enrichWebEntries(
   work: Work,
@@ -576,7 +659,7 @@ async function enrichWebEntries(
     return [{ candidate, hit: { title: entry.name, url, snippet: '' } }];
   });
   const items = work.request.items;
-  const enriched = await enrichWebCandidates(
+  const { candidates, pending } = await enrichCandidatesWithinReserve(
     work.deps,
     work.context,
     found,
@@ -585,10 +668,11 @@ async function enrichWebEntries(
       const requirements = requirementsForModel(item.requirements);
       return requirements === undefined ? [] : [{ name: item.name, requirements }];
     }),
+    SHORTLIST_TIME_RESERVE_MS,
   );
   const rebuilt = new Map<string, ShortlistEntry>();
   targets.forEach((entry, index) => {
-    const main = enriched[index];
+    const main = candidates[index];
     if (main === undefined) return;
     const others = entry.references
       .filter((reference) => reference !== main.reference)
@@ -597,7 +681,6 @@ async function enrichWebEntries(
       [{ source: 'web', status: 'ok', candidates: [markWebFields(main), ...others] }],
       {
         limit: 1,
-        positionCount: items.length,
         externalId: (normalized) => `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`,
       },
     );
@@ -607,6 +690,7 @@ async function enrichWebEntries(
       ...entryRebuilt,
       supplierId: entry.supplierId,
       ...(entry.rankReason === undefined ? {} : { rankReason: entry.rankReason }),
+      ...(pending.has(siteOfEntry(entry) ?? '') ? { unchecked: 'time' as const } : {}),
     });
   });
   return entries.map((entry) => rebuilt.get(entry.supplierId) ?? entry);
@@ -636,13 +720,22 @@ async function buildPage(work: Work): Promise<PageBuild> {
     baseUnavailable = !(await researchBase(work));
     merged = mergePool(work, poolResults(work));
   }
+  // Веб-кандидаты в счёт не идут: у канала приоритет и над уже найденным в интернете.
+  const beforeWeb = merged.entries.filter((entry) => !isWebOnlyEntry(entry)).length;
+  const channelIsOn = work.deps.telegramChannel !== undefined;
+  if (channelIsOn && state.telegramExtra === undefined && beforeWeb < count) {
+    await askChannelOnce(work);
+    merged = mergePool(work, poolResults(work));
+  }
   let steps = 0;
   let limited: string | undefined;
   while (
     merged.entries.length < count &&
     canSearchWeb(state) &&
     steps < SHORTLIST_WEB_STEPS_PER_CALL &&
-    limited === undefined
+    limited === undefined &&
+    // Времени мало: найденное показывается сейчас, а поиск продолжит следующее «ещё».
+    reserveLeftMs(work.deps.clock, work.context, SEARCH_TIME_RESERVE_MS) > 0
   ) {
     steps += 1;
     limited = (await freshWebStep(work)).limited;
@@ -652,11 +745,12 @@ async function buildPage(work: Work): Promise<PageBuild> {
     state.webExhausted = true;
   }
   const request = work.request;
+  const signal = reserveSignal(work.deps.clock, work.context);
   const ordered =
     merged.pool === undefined
       ? []
       : (
-          await orderShortlistPool(work.deps, merged.pool, count, work.context.signal, {
+          await orderShortlistPool(work.deps, merged.pool, count, signal, {
             positions: request.items.map((item) => ({
               name: item.name,
               quantity: item.quantity,
@@ -672,11 +766,14 @@ async function buildPage(work: Work): Promise<PageBuild> {
     state.baseExhausted = true;
   }
   const withWeb = await enrichWebEntries(work, ordered);
-  const enriched = await checkShownSites(
+  const wanted = offeringRequestOf(request, work.fields);
+  const checked = await checkShownSites(
     work.deps,
     work.context,
-    await enrichShownSuppliers(work.deps, work.context, withWeb),
+    await enrichWithinReserve(work.deps, work.context, withWeb),
   );
+  const profiled = await withSupplierProfiles(work.deps, checked, wanted);
+  const enriched = await withWebDetails(work.deps, work.context, profiled, wanted);
   const arranged = regroupByLocation(enriched, work.locations).map((entry) => {
     const group = work.locations.length === 0 ? undefined : assignedLocation(entry, work.locations);
     return group === undefined ? entry : { ...entry, locationGroup: group };
@@ -700,10 +797,6 @@ function extendedProposal(
     entries,
     truncated: remaining,
     sources: proposal.sources,
-    market: proposal.market,
-    webMarket: proposal.webMarket,
-    telegramMarket: proposal.telegramMarket,
-    webPricesUnmatched: proposal.webPricesUnmatched,
     // `compared` и `orderMethod` описывают только первую выдачу: на расширенном списке строка
     // «сравнено N из M» вводила бы в заблуждение, поэтому поля не переносятся.
   };
@@ -717,6 +810,15 @@ interface PageNotes {
   webLimited: boolean;
 }
 
+/** Сообщения страницы и текст карточек для истории модели (чужие тексты замаскированы). */
+interface PageMessage {
+  cards: ChatMessage;
+  modelText: string;
+  closing: string;
+  /** Показано не всё: остальное - в файле Excel, если он будет. */
+  shortened: boolean;
+}
+
 /** Сообщение менеджеру: только новая страница с продолжением номеров и закрывающий абзац. */
 async function pageMessage(
   deps: OrderCalcDeps,
@@ -725,17 +827,22 @@ async function pageMessage(
   offset: number,
   pageNumber: number,
   notes: PageNotes,
-): Promise<{ cards: ChatMessage; closing: string }> {
+): Promise<PageMessage> {
   const label = await requestLabel(deps, proposal.requestId);
-  const fromBase = baseCountOf(page);
+  const { fromBase, fromTelegram, fromWeb } = sourceCounts(page);
+  const telegramPart = fromTelegram === 0 ? '' : ` ${TELEGRAM_SOURCE_MARK}: ${fromTelegram},`;
   const header = [
     ...shortlistTitleLines(label),
     `Следующие поставщики: №${offset + 1}–${offset + page.length} (страница ${pageNumber}).`,
-    `Из базы знаний: ${fromBase}, из интернета: ${page.length - fromBase}.`,
+    `Из базы знаний: ${fromBase},${telegramPart} из интернета: ${fromWeb}.`,
   ];
-  const lines = page.flatMap((entry, index) => entryLines(entry, offset + index));
-  const text = [...header, CARDS_SEPARATOR, ...lines].join('\n');
+  const shown = showSuppliers(page, offset, isXlsxPlanned(deps));
+  // Пустая строка после шапки и между поставщиками: по ней портал режет длинный текст.
+  const lead = [...header, CARDS_SEPARATOR].join('\n');
+  const text = `${lead}\n\n${shown.text}`;
+  const modelText = `${lead}\n\n${shown.modelText}`;
   const closingLines = [
+    ...uncheckedNotes(page, offset),
     ...(notes.webLimited ? [WEB_LIMITED_MESSAGE] : []),
     ...(notes.pagesLimit ? [NOTE_PAGES_LIMIT] : []),
     ...(notes.exhausted && !notes.pagesLimit ? [NOTE_EXHAUSTED] : []),
@@ -744,12 +851,9 @@ async function pageMessage(
     ...(notes.exhausted || notes.pagesLimit ? [] : [NOTE_MORE]),
   ];
   const closing = closingLines.join('\n\n');
-  if (deps.shortlistAttachEnabled === false) return { cards: { text }, closing };
-  const blocks: ChatBlock[] = page.flatMap((entry, index): ChatBlock[] => [
-    ...entryCardBlocks(entry, offset + index),
-    { kind: 'delimiter' },
-  ]);
-  return { cards: { text, blocks, blocksLead: header.join('\n') }, closing };
+  const rest = { modelText, closing, shortened: shown.shortened };
+  if (deps.shortlistAttachEnabled === false) return { cards: { text }, ...rest };
+  return { cards: { text, blocks: shown.blocks, blocksLead: header.join('\n') }, ...rest };
 }
 
 /** Ключи повторной отправки сообщений страницы: одна страница - одна пара сообщений. */
@@ -788,8 +892,9 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
   description:
     'Показать следующих поставщиков по заявке requestId, когда сотрудник просит «ещё», ' +
     '«ещё 10», «покажи следующих» после шорт-листа. Код сам берёт сначала невыданных ' +
-    'подходящих из нашей базы, остаток добирает из интернета, показанных раньше не повторяет ' +
-    'и продолжает нумерацию; страницу и вопрос «кому готовить запросы» отправляет менеджеру ' +
+    'подходящих из нашей базы, затем из Telegram-канала (если он подключён), остаток ' +
+    'добирает из интернета, показанных раньше не повторяет и продолжает нумерацию; ' +
+    'страницу и вопрос «кому готовить запросы» отправляет менеджеру ' +
     'сам (status=shown - ход закончен). count не больше ' +
     `${SHORTLIST_PAGE_SIZE}; location - город, если сотрудник его называл. no_new: новых ` +
     'подходящих нет (скажи честно, ничего не выдумывай); pages_limit: предел выдачи; ' +
@@ -854,18 +959,21 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       shownIds: new Set(state.shownIds),
     };
     const built = await buildPage(work);
-    // «Почему в списке» - по итоговым данным страницы и средним первой выдачи (как у неё).
-    const page = withShortlistReasons(built.page, proposal, request.items.length);
+    // «Почему в списке» - по итоговым данным страницы, тем же правилом, что у первой выдачи.
+    const page = withShortlistReasons(built.page, request.items.length);
     const bothExhausted = state.baseExhausted && state.webExhausted && !built.webLimited;
     const exhausted = page.length < input.count && bothExhausted;
     state.expiresAt = pageStateExpiry(now);
-    const fromBase = baseCountOf(page);
-    const counts = { page: state.page, totalShown, fromBase, fromWeb: page.length - fromBase };
+    const { fromBase, fromTelegram, fromWeb } = sourceCounts(page);
+    // Без строк канала поля нет: ответ модели и журнал при выключенном источнике прежние.
+    const telegramCount = fromTelegram === 0 ? {} : { fromTelegram };
+    const counts = { page: state.page, totalShown, fromBase, ...telegramCount, fromWeb };
     deps.log?.('shortlist_paging', {
       page: state.page + (page.length > 0 ? 1 : 0),
       shown: page.length,
       fromBase,
-      fromWeb: counts.fromWeb,
+      ...telegramCount,
+      fromWeb,
       searches: state.webSearchesDone,
       baseExhausted: state.baseExhausted,
       webExhausted: state.webExhausted,
@@ -901,6 +1009,7 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
     await saveProposal(deps, next);
     await saveChoiceAsk(deps.state, deps.clock, context.threadId, next);
     await savePageState(deps.state, nextState);
+    let shortened = false;
     try {
       const message = await pageMessage(
         deps,
@@ -911,7 +1020,8 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
         notes,
       );
       await deps.chat.reply(context.threadId, message.cards, cardsKey(next));
-      context.noteShown?.(message.cards.text);
+      context.noteShown?.(message.modelText);
+      shortened = message.shortened;
       await deps.chat.reply(context.threadId, { text: message.closing }, closingKey(next));
       context.noteShown?.(message.closing);
     } catch (error) {
@@ -922,13 +1032,28 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       else await deletePageState(deps.state, input.requestId);
       throw error;
     }
+    // Файл со всем списком, как у первой выдачи: на него ссылается сокращённая страница. Он
+    // дополнение, и его сбой показанную страницу не отменяет.
+    const file = await sendShortlistXlsx(deps, context.threadId, next, cardsKey(next));
+    if (isXlsxPlanned(deps) && shortened && file !== 'sent') {
+      await deps.chat
+        .reply(context.threadId, { text: XLSX_NOT_SENT_NOTE }, `${cardsKey(next)}:xlsx-failed`)
+        .catch((error: unknown) => {
+          deps.log?.('shortlist_xlsx_note_failed', {
+            code: error instanceof DomainError ? error.code : 'error',
+          });
+        });
+    }
+    // Карточки всех показанных страниц: право и файл - только после показа.
+    await offerShortlistCards(deps, context, next);
     return {
       status: 'shown',
       requestId: input.requestId,
       page: nextState.page,
       shown: page.length,
-      fromBase: counts.fromBase,
-      fromWeb: counts.fromWeb,
+      fromBase,
+      ...telegramCount,
+      fromWeb,
       totalShown: next.entries.length,
       exhausted: notes.exhausted,
       version: next.version,

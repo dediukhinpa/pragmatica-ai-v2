@@ -1,3 +1,4 @@
+import { MAX_CONTACTS } from '../../kit/domain/supplier-card';
 import type { CrmSupplierCompany } from '../../kit/ports/crm-suppliers';
 import type { ContactFields } from './card-fields';
 import { FREE_MAIL_DOMAINS, emailDomain, type EnrichmentFields } from './card-enrichment';
@@ -7,8 +8,6 @@ import { FREE_MAIL_DOMAINS, emailDomain, type EnrichmentFields } from './card-en
  * реквизитами. Вынесено из `crm-sync.ts`, чтобы файл задачи отвечал только за ход прохода.
  */
 
-/** Контактов карточки из одной компании CRM не больше. */
-const MAX_CONTACTS_PER_COMPANY = 10;
 /** Адрес электронной почты внутри строки реквизитов («Почта: zakupki@firma.ru»). */
 const EMAIL_IN_TEXT = /[^\s@<>()"';,]+@([^\s@<>()"';,]+\.[^\s@<>()"';,]+)/gu;
 /**
@@ -104,7 +103,8 @@ function contactsOf(
   });
   const firstPhoneUsed = company.emails.length > 0 ? 1 : 0;
   for (const phone of company.phones.slice(firstPhoneUsed)) contacts.push({ phone });
-  return contacts.slice(0, MAX_CONTACTS_PER_COMPANY);
+  // Предел карточки, а не свой: иначе после его изменения CRM теряла бы контакты.
+  return contacts.slice(0, MAX_CONTACTS);
 }
 
 /** Поля карточки из компании CRM (до проверки нашими реквизитами). */

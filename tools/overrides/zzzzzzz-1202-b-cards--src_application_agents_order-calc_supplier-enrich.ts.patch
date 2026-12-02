@@ -1,0 +1,59 @@
+--- src/application/agents/order-calc/supplier-enrich.ts
++++ src/application/agents/order-calc/supplier-enrich.ts
+@@ -6,6 +6,7 @@
+ import { supplierSearchName } from '../../../domain/price-draft-name';
+ import { type ShortlistEntry } from '../../../domain/shortlist';
+ import { type SupplierCard } from '../../../domain/supplier-card';
++import { cardPlace, cardSearchCity } from '../../../domain/supplier-card-extra';
+ import type { SupplierSiteChooser } from '../../../ports/web-candidate-model';
+ import type { WebSearchHit } from '@business-ai/core';
+ import type { ToolContext } from '@business-ai/core';
+@@ -96,7 +97,7 @@
+   return {
+     email: !card.contacts.some((contact) => contact.email !== undefined),
+     phone: !card.contacts.some((contact) => contact.phone !== undefined),
+-    city: card.productionCity === undefined,
++    city: cardPlace(card).city === undefined,
+     site: card.website === undefined,
+   };
+ }
+@@ -142,7 +143,7 @@
+     ENRICH_RULES_VERSION,
+     supplierSearchName(card.name),
+     card.inn ?? null,
+-    card.productionCity ?? null,
++    cardSearchCity(card) ?? null,
+   ]);
+ }
+ 
+@@ -193,9 +194,10 @@
+   if (name === '') return null;
+   const piiAllowed = deps.webSearchQueryPiiAllowed === true;
+   const parts = [name];
+-  if (card.productionCity !== undefined) parts.push(card.productionCity);
++  const city = cardSearchCity(card);
++  if (city !== undefined) parts.push(city);
+   if (piiAllowed && card.inn !== undefined) parts.push(card.inn);
+-  const siteQuery = [name, card.productionCity].filter((part) => part !== undefined).join(' ');
++  const siteQuery = [name, city].filter((part) => part !== undefined).join(' ');
+   parts.push(QUERY_REQUISITES_WORD);
+   const query = parts.join(' ');
+   // Без разрешения на ПДн в запросе действует полная проверка: ФИО и номера не уходят.
+@@ -385,7 +387,7 @@
+     chooser.chooseSite(
+       {
+         name: card.name,
+-        ...(card.productionCity === undefined ? {} : { city: card.productionCity }),
++        ...(cardSearchCity(card) === undefined ? {} : { city: cardSearchCity(card) }),
+         products: [...products],
+         hits: candidates.map((hit) => ({
+           title: hit.title.slice(0, HIT_TITLE_MAX_CHARS),
+@@ -452,7 +454,7 @@
+         chooser.checkName(
+           {
+             name: card.name,
+-            ...(card.productionCity === undefined ? {} : { city: card.productionCity }),
++            ...(cardSearchCity(card) === undefined ? {} : { city: cardSearchCity(card) }),
+             products,
+           },
+           { signal },

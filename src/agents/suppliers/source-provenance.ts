@@ -1,3 +1,4 @@
+import type { SupplierLocation } from '../../kit/domain/supplier-card-extra';
 import type { ContactFields, SupplierCardFields } from './card-fields';
 
 /**
@@ -140,6 +141,26 @@ function checkContact(
 }
 
 /**
+ * Место без выдуманных адреса и контакта. Город не сверяется: в тексте он обычно в другом
+ * падеже. Место, от которого не осталось ни города, ни адреса, отбрасывается.
+ */
+function checkLocation(
+  location: SupplierLocation,
+  index: number,
+  matcher: SourceMatcher,
+  rejected: RejectedValue[],
+): SupplierLocation | null {
+  const kept: SupplierLocation = { ...location };
+  for (const key of ['address', 'contact'] as const) {
+    const value = location[key];
+    if (value === undefined || matcher.text(value)) continue;
+    delete kept[key];
+    rejected.push({ field: `locations[${index}].${key}`, code: VALUE_NOT_IN_SOURCE });
+  }
+  return kept.city === undefined && kept.address === undefined ? null : kept;
+}
+
+/**
  * Оставить в полях только значения, найденные в источниках. Остальные поля не трогаются и
  * не блокируются; список отклонённых уходит модели, чтобы она исправила значение по файлу
  * или оставила поле пустым.
@@ -171,6 +192,14 @@ export function enforceSourceProvenance(
     });
     if (contacts.length > 0) kept.contacts = contacts;
     else delete kept.contacts;
+  }
+  if (fields.locations !== undefined) {
+    const locations = fields.locations.flatMap((location, index) => {
+      const checked = checkLocation(location, index, matcher, rejected);
+      return checked === null ? [] : [checked];
+    });
+    if (locations.length > 0) kept.locations = locations;
+    else delete kept.locations;
   }
   return { fields: kept, rejected };
 }

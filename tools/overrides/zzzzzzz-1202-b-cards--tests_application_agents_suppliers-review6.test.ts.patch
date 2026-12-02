@@ -1,0 +1,19 @@
+--- tests/application/agents/suppliers-review6.test.ts
++++ tests/application/agents/suppliers-review6.test.ts
+@@ -82,14 +82,14 @@
+   test('«Создать новую» для карточек без ИНН с одним названием даёт две карточки', async () => {
+     await prepareSupplierCard.execute({ name: 'Бета Снаб' }, world.host, ctxA());
+     const first = (await lastShown(world.chat, THREAD_A)).token;
+-    expect(await world.service.press(pressOf(first, USER_A, THREAD_A, 'save'))).toEqual({
++    expect(await world.service.press(pressOf(first, USER_A, THREAD_A, 'save'))).toMatchObject({
+       kind: 'saved',
+       mode: 'created',
+     });
+     await prepareSupplierCard.execute({ name: 'Бета Снаб' }, world.host, ctxA());
+     const second = (await lastShown(world.chat, THREAD_A)).token;
+     const outcome = await world.service.press(pressOf(second, USER_A, THREAD_A, 'create'));
+-    expect(outcome).toEqual({ kind: 'saved', mode: 'created' });
++    expect(outcome).toMatchObject({ kind: 'saved', mode: 'created' });
+     const cards = await world.suppliers.searchCards({ query: 'Бета Снаб', limit: 10 });
+     expect(cards).toHaveLength(2);
+     expect(new Set(cards.map((card) => card.id)).size).toBe(2);

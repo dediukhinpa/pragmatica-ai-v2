@@ -52,6 +52,15 @@ const EMPTY_RESULT: SupplierCrmSyncResult = {
   linkMismatch: 0,
   conflicts: 0,
   duplicates: 0,
+  items: [],
+  missing: [],
+  missingCheck: 'done',
+  filterSuspects: [],
+  unreadableRows: 0,
+  unread: 0,
+  overLimit: 0,
+  linked: 0,
+  newlyMissing: 0,
 };
 
 const ENV: BackgroundCommandEnv = {
@@ -163,7 +172,7 @@ describe('проход по CRM', () => {
       crmPass: {
         run: async (options) => {
           calls.push(options);
-          return EMPTY_RESULT;
+          return { status: 'done', result: { ...EMPTY_RESULT, dryRun: options.dryRun === true } };
         },
       },
     };

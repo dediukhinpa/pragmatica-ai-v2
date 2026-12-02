@@ -43,6 +43,12 @@
             "users": ["employee-id-2"]
           }
         },
+        "prices.write_base": {
+          "allow": {
+            "departments": ["12"],
+            "users": ["employee-id-1"]
+          }
+        },
         "mail.send_draft": {
           "allow": {
             "workgroups": ["9"]

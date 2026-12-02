@@ -22,11 +22,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6753,
+        "inputTokens": 7164,
         "outputTokens": 32
       },
       "latencyMs": 400,
-      "requestHash": "c63150cff5ba8b03463e2ed6040ac7907541026c9a0baceb45fef5313a926cda"
+      "requestHash": "b78ffb161b112e05519652835fddc1d1534021fd9760b74999753a0c07233896"
     },
     {
       "content": "",
@@ -47,11 +47,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6933,
+        "inputTokens": 7343,
         "outputTokens": 51
       },
       "latencyMs": 400,
-      "requestHash": "1dd4496322ea92d64d49cf1fbbf8d45ec2edab9a4234e2a4c3bf96262f3eea3d"
+      "requestHash": "6a8a482c9d49d58af8afdb5e53af3ff575719a45fee8eeaf508d4a954797495e"
     },
     {
       "content": "",
@@ -70,22 +70,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7020,
+        "inputTokens": 7430,
         "outputTokens": 35
       },
       "latencyMs": 400,
-      "requestHash": "d1ac00c8c908bc2b66fdb1112fc3939bd6120d68c11ad6947374218f8d880ce3"
+      "requestHash": "48c6fcee94f8baf80bd610e4af4f4bd01e29802057948e898b34b87b602d4ba8"
     },
     {
       "content": "Прайс обновлён, менеджеру отправлена сводка",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7084,
+        "inputTokens": 7495,
         "outputTokens": 12
       },
       "latencyMs": 400,
-      "requestHash": "e16451e37fe7c8873b0eacdf38aeb2526827eb42c66712bcb346f52e7e8917af"
+      "requestHash": "46616fece58d7430476c2cabf96f190ae4771381d220bc955e9093dadfd6ce4d"
     }
   ],
   "synthetic": true

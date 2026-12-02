@@ -16,6 +16,7 @@ import {
   SUPPLIER_CARD_REQUEST_NAMESPACE,
   SUPPLIER_PENDING_NAMESPACE,
 } from './deps';
+import { formCardChangesSchema } from './update-form-schema';
 
 /** Решение сотрудника по показу (раньше - нажатая кнопка, теперь - и ответ текстом). */
 export type SupplierCardAction = 'save' | 'create' | 'update' | 'edit' | 'cancel';
@@ -129,6 +130,10 @@ const batchRowSchema = z.object({
   fields: supplierCardFieldsSchema,
   /** Для строк-дублей базы: карточка, которую обновит «Записать и обновить дубли». */
   targetId: z.string().min(1).optional(),
+  /** Изменения из анкеты обновления: тогда `fields` пусты, а `row` - номер карточки в показе. */
+  form: formCardChangesSchema.optional(),
+  /** Для анкеты: похожие карточки, о которых сотрудник предупреждён при показе. */
+  duplicateIds: z.array(z.string()).optional(),
 });
 export type SupplierBatchRow = z.infer<typeof batchRowSchema>;
 
@@ -136,6 +141,8 @@ export type SupplierBatchRow = z.infer<typeof batchRowSchema>;
 export const batchRequestSchema = z.object({
   ...requestBase,
   kind: z.literal('batch'),
+  /** Пачка из анкеты обновления: новых строк нет, любое согласие записывает все изменения. */
+  form: z.boolean().optional(),
   rows: z.array(batchRowSchema),
   duplicates: z.array(batchRowSchema),
   /**

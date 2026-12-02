@@ -22,6 +22,7 @@ import {
   saveFollowup,
   type FollowupChange,
 } from './price-edit-followup';
+import { assertMayWritePrices } from './price-write-right';
 
 /**
  * Запись в базу цен, изменённых в файле сотрудника, по его явному «да» (этап 9q, решение
@@ -137,6 +138,8 @@ export const writeEditedPricesToDb = defineTool<WriteInput, WriteOutput, PricesD
     priceListHash(await deps.prices.listBySupplier(input.supplierId)),
   async execute(input, deps, context) {
     requireEmployee(context, EMPLOYEE_ONLY_TEXT);
+    // Право того, кто сейчас ответил «да», а не того, кому показали вопрос.
+    await assertMayWritePrices(deps, context);
     const threadId = await followupThreadOf(deps, context);
     if (deps.state === undefined || threadId === null) {
       throw new DomainError('conflict', NO_PENDING_MESSAGE);
@@ -211,7 +214,8 @@ export const writeEditedPricesToDb = defineTool<WriteInput, WriteOutput, PricesD
           );
           continue;
         }
-        const { priceQualifier: _q, priceMax: _m, ...exact } = previous;
+        // Признак НДС относился к прежней цене: у новой без подтверждения его нет.
+        const { priceQualifier: _q, priceMax: _m, priceVat: _v, ...exact } = previous;
         item = { ...exact, price: change.newPrice, date: nowIso };
       } else if (
         match.addIfMissing &&

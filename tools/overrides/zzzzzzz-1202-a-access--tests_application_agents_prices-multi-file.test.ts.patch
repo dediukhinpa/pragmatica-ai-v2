@@ -1,0 +1,11 @@
+--- tests/application/agents/prices-multi-file.test.ts
++++ tests/application/agents/prices-multi-file.test.ts
+@@ -2,7 +2,7 @@
+ import { IMPORT_META_NAMESPACE } from '../../../src/application/agents/prices/deps';
+ import { commitPriceImport, stagedImportValidator } from '../../../src/application/agents/prices/commit-price-import';
+ import { previewPriceChanges } from '../../../src/application/agents/prices/price-changes';
+-import { CTX, SUPPLIER_ID } from './support';
++import { PRICE_WRITER_CTX as CTX, SUPPLIER_ID } from './support';
+ import { buildFullPricesDeps, skuItem, stageDiskCsv, type FullPricesDeps } from './prices-support';
+ 
+ /** Тема D: у поставщика несколько прайс-файлов (значки, медали), версии заменяют друг друга. */

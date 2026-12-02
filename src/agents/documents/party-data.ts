@@ -1,7 +1,12 @@
-import { primaryContact, supplierFromCard } from '../../kit/domain/supplier-card';
+import {
+  contactNameForUse,
+  primaryContact,
+  supplierFromCard,
+} from '../../kit/domain/supplier-card';
 import { type ChecklistItem } from '../../kit/domain/supplier-document';
 import { type DealDocument } from '../../kit/domain/models';
 import type { TurnInitiator } from '@business-ai/core';
+import { supplierOfRequest } from '../order-calc/request-suppliers';
 import { findBuyerContact, type BuyerContactSource } from './buyer-contact';
 import type { DocumentsDeps } from './deps';
 import { isoDay, parseDocumentDate } from './render-data';
@@ -86,9 +91,12 @@ async function sellerContact(
 ): Promise<Record<string, string>> {
   if (doc.supplierId === undefined) return {};
   const card = await deps.suppliers.getCard(doc.supplierId);
-  const supplier = card === null ? await deps.suppliers.get(doc.supplierId) : supplierFromCard(card);
+  const supplier =
+    card === null
+      ? await supplierOfRequest(deps, doc.requestId, doc.supplierId)
+      : supplierFromCard(card);
   const main = card === null ? undefined : primaryContact(card.contacts);
-  const name = main?.fullName ?? supplier?.contactName;
+  const name = contactNameForUse(main) ?? supplier?.contactName;
   const email = main?.email ?? supplier?.email;
   const phone = main?.phone;
   const clean = (value: string | undefined): string | undefined => {

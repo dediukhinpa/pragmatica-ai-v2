@@ -3,6 +3,7 @@ import { SESSION_SUMMARY_PROMPT } from '../shared/legacy-prompts.owned';
 import { FILE_TOOL_PROMPT, createFileWarningsTool } from '@business-ai/core';
 import type { AgentDeclaration } from '@business-ai/core';
 import { askManagerToChoose, recordManagerChoice } from './ask-manager-to-choose';
+import { SHORTLIST_CARDS_PROMPT, sendShortlistCards } from './shortlist-cards-file';
 import { recordSupplierCardDecision } from './supplier-card-offer';
 import { buildShortlist } from './build-shortlist';
 import { COMPLETENESS_PROMPT, checkRequestCompleteness } from './check-request-completeness';
@@ -155,7 +156,7 @@ export function createOrderCalcAgent(options: OrderCalcAgentOptions): AgentDecla
       (completeness ? COMPLETENESS_PROMPT : '') +
       (mail && options.dailyDigest === true ? ORDER_CALC_DIGEST_PROMPT : '') +
       (reminderReply ? ORDER_CALC_REMINDER_REPLY_PROMPT : '') +
-      (supplierCards === undefined ? '' : SUPPLIER_CARDS_PROMPT) +
+      (supplierCards === undefined ? '' : SUPPLIER_CARDS_PROMPT + SHORTLIST_CARDS_PROMPT) +
       (options.supplierExport === true ? SUPPLIER_EXPORT_PROMPT : '') +
       (supplierCards?.businessCardPhoto === true && options.intake === true
         ? BUSINESS_CARD_PHOTO_PROMPT
@@ -213,7 +214,7 @@ export function createOrderCalcAgent(options: OrderCalcAgentOptions): AgentDecla
         : []),
       ...(completeness ? [checkRequestCompleteness] : []),
       ...(options.dataScript === true ? [runDataScript] : []),
-      ...(supplierCards === undefined ? [] : supplierCardsTools()),
+      ...(supplierCards === undefined ? [] : [...supplierCardsTools(), sendShortlistCards]),
       ...(options.supplierExport === true ? supplierExportTools() : []),
       ...(options.supplierMailProposals === true ? [recordMailSupplierProposalDecision] : []),
       ...(options.shortlistPaging === true ? [showMoreSuppliers] : []),

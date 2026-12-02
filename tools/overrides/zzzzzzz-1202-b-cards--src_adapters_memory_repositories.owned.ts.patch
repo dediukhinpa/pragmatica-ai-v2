@@ -1,0 +1,10 @@
+--- src/adapters/memory/repositories.owned.ts
++++ src/adapters/memory/repositories.owned.ts
+@@ -169,6 +169,7 @@
+     }
+     const parts: SupplierCardParts = {
+       status: card.status,
++      ...(card.statuses === undefined ? {} : { statuses: [...card.statuses] }),
+       contacts: card.contacts.map((contact) => ({ ...contact })),
+       supplies: card.supplies,
+       terms: card.terms,

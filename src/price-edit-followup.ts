@@ -3,6 +3,7 @@ import { chatThreadOf, defineTool, readState, writeState } from '@business-ai/co
 import type { ToolContext } from '@business-ai/core';
 import type { WorkflowStateStore } from '@business-ai/core';
 import type { PricesDeps } from './agents/prices/deps';
+import { PRICE_BASE_READ_ONLY_NOTE, priceWriteVerdict } from './price-write-right';
 
 /**
  * Ожидание ответа сотрудника после правки файла без поставщика (этап 9p). Агент сразу правит
@@ -164,6 +165,9 @@ export const getPendingPriceEdit = defineTool<Record<string, never>, PendingOutp
     }
     const value = await loadFollowup(deps.state, threadId, deps.clock.now());
     if (value === null) return { pending: false, message: NO_FOLLOWUP_MESSAGE };
+    if ((await priceWriteVerdict(deps, context)) === 'denied') {
+      return { pending: true, followup: value, message: PRICE_BASE_READ_ONLY_NOTE };
+    }
     return {
       pending: true,
       followup: value,

@@ -1,0 +1,77 @@
+--- src/application/agents/prices/stage-price-rows.ts
++++ src/application/agents/prices/stage-price-rows.ts
+@@ -4,8 +4,10 @@
+ import { defineTool, type ToolContext } from '@business-ai/core';
+ import { failureName, recordWorkOwner, stableHash } from '@business-ai/core';
+ import { workSubject } from '../shared/work-owner.owned';
++import { countStockFields, stockCountsSchema, type StockCounts } from '../../../domain/price-stock';
++import { countVat, vatCountsSchema, type VatCounts } from '../../../domain/price-vat';
+ import type { PricesDeps } from './deps';
+-import { MAX_SKIPPED_LISTED, openPriceTable, priceTableInputShape, rejectedSchema, skippedSchema, type PriceTableInput } from './normalize-price-table';
++import { MAX_SKIPPED_LISTED, hasStockColumns, openPriceTable, priceTableInputShape, rejectedSchema, skippedSchema, type PriceTableInput } from './normalize-price-table';
+ import { runSavedScript, type SavedScriptOutcome } from './script-import';
+ import {
+   isForeignStaging,
+@@ -55,6 +57,10 @@
+    * целиком, нераспознанные строки. Фиксацию они не блокируют для предложения (не диск).
+    */
+   warnings?: string[] | undefined;
++  /** Сколько позиций куска с остатком, его датой и описанием; нет - столбцов не указали. */
++  stockCounts?: StockCounts | undefined;
++  /** Сколько позиций куска с каждым признаком НДС; нет - признака нет ни у одной. */
++  vatCounts?: VatCounts | undefined;
+   /** Файл разобран сохранённым скриптом поставщика (без столбцов): остальные вызовы не нужны. */
+   viaSavedScript?: boolean | undefined;
+   /** Сохранённый скрипт не подошёл (ошибка или не прошёл сверку): разбор обычным путём. */
+@@ -102,6 +108,8 @@
+     skippedRows: z.array(skippedSchema),
+     truncated: z.boolean(),
+     warnings: z.array(z.string()).optional(),
++    stockCounts: stockCountsSchema.optional(),
++    vatCounts: vatCountsSchema.optional(),
+     viaSavedScript: z.boolean().optional(),
+     savedScriptFailed: z.boolean().optional(),
+   }),
+@@ -151,16 +159,19 @@
+         columns: input.columns,
+         defaultCurrency: currencyCode,
+         date: deps.clock.now().toISOString(),
++        soleTable: parsed.tables.length === 1,
+       },
+       fromRow,
+       toRow,
+     );
++    const vatCounts = countVat(rows.items);
+     if (rows.rejected.length > 0) {
+       warnings.push(
+         `Строк, которые не удалось разобрать: ${rows.rejected.length} (пропущены, значения не ` +
+           'подставлены).',
+       );
+     }
++    warnings.push(...rows.stockWarnings);
+     // Ключ куска включает разбор: тот же диапазон с другими столбцами это другой кусок,
+     // и его дубли поймает проверка при фиксации.
+     const key = stableHash({
+@@ -219,6 +230,8 @@
+       skippedRows: rows.skipped.slice(0, MAX_SKIPPED_LISTED),
+       truncated: parsed.truncated,
+       warnings,
++      ...(hasStockColumns(input.columns) ? { stockCounts: countStockFields(rows.items) } : {}),
++      ...(vatCounts === undefined ? {} : { vatCounts }),
+       ...(auto.failed ? { savedScriptFailed: true } : {}),
+     };
+   },
+@@ -281,7 +294,12 @@
+     outcome = { status: 'failed', code: 'unavailable' };
+   }
+   if (outcome.status === 'applied') {
+-    return { output: { ...doneByScript(outcome.staged), staged: outcome.staged }, failed: false };
++    const output: StageOutput = {
++      ...doneByScript(outcome.staged),
++      staged: outcome.staged,
++      ...(outcome.warnings.length === 0 ? {} : { warnings: outcome.warnings }),
++    };
++    return { output, failed: false };
+   }
+   return { output: null, failed: outcome.status === 'failed' };
+ }

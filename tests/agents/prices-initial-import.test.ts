@@ -33,6 +33,7 @@ const diskCtx = (path: string): ToolContext =>
     threadId: diskSyncThreadId(path),
     agentId: PRICES_AGENT_ID,
     operationId: `op-${path}`,
+    initiator: { kind: 'scheduler' },
   });
 
 let deps: FullPricesDeps;

@@ -1,6 +1,7 @@
 import type { AnyToolDefinition } from '@business-ai/core';
 import { createSupplierFromAttachment } from './attachment-create';
 import { confirmSupplierRequest } from './card-decision';
+import { classifySupplier } from './classify-supplier';
 import { exportSuppliers } from './export-suppliers';
 import { enrichSupplierCard } from './enrich-card-tool';
 import { lookupSupplierInBase } from './supplier-lookup';
@@ -12,6 +13,7 @@ import {
   prepareSupplierCard,
   prepareSupplierCardEdit,
 } from './supplier-tools';
+import { issueSupplierUpdateForm } from './update-form-tool';
 
 /**
  * Опция фабрик агента «Актуализация прайса (ИИ агент)» и агента «Поиск поставщика (ИИ агент)»:
@@ -43,8 +45,10 @@ export function supplierCardsTools(): AnyToolDefinition[] {
     createSupplierFromAttachment,
     enrichSupplierCard,
     prepareSupplierCardEdit,
+    classifySupplier,
     addSupplierNote,
     confirmSupplierRequest,
+    issueSupplierUpdateForm,
     rememberForMe,
     whatDoYouRemember,
     forgetMyNote,

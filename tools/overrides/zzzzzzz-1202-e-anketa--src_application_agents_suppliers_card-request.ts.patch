@@ -1,0 +1,30 @@
+--- src/application/agents/suppliers/card-request.ts
++++ src/application/agents/suppliers/card-request.ts
+@@ -5,6 +5,7 @@
+ import { approvalButtonId, parseApprovalButton, readState, writeState, type ApprovalButtonSpec, type ApprovalRequestSpec } from '@business-ai/core';
+ import { supplierCardFieldsSchema } from './card-fields';
+ import { SUPPLIER_BATCH_NAMESPACE, SUPPLIER_CARD_REQUEST_NAMESPACE, SUPPLIER_PENDING_NAMESPACE } from './deps';
++import { formCardChangesSchema } from './update-form-schema';
+ 
+ /** Решение сотрудника по показу (раньше - нажатая кнопка, теперь - и ответ текстом). */
+ export type SupplierCardAction = 'save' | 'create' | 'update' | 'edit' | 'cancel';
+@@ -118,6 +119,10 @@
+   fields: supplierCardFieldsSchema,
+   /** Для строк-дублей базы: карточка, которую обновит «Записать и обновить дубли». */
+   targetId: z.string().min(1).optional(),
++  /** Изменения из анкеты обновления: тогда `fields` пусты, а `row` - номер карточки в показе. */
++  form: formCardChangesSchema.optional(),
++  /** Для анкеты: похожие карточки, о которых сотрудник предупреждён при показе. */
++  duplicateIds: z.array(z.string()).optional(),
+ });
+ export type SupplierBatchRow = z.infer<typeof batchRowSchema>;
+ 
+@@ -125,6 +130,8 @@
+ export const batchRequestSchema = z.object({
+   ...requestBase,
+   kind: z.literal('batch'),
++  /** Пачка из анкеты обновления: новых строк нет, любое согласие записывает все изменения. */
++  form: z.boolean().optional(),
+   rows: z.array(batchRowSchema),
+   duplicates: z.array(batchRowSchema),
+   /**

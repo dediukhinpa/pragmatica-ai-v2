@@ -32,6 +32,9 @@ SPEC_RE = re.compile(
     r"""(?P<head>(?:from\s*|import\s*\(\s*|import\s+|require\(\s*|mock\.module\(\s*))"""
     r"""(?P<q>['"])(?P<spec>\.{1,2}(?:/[^'"\n]*)?)(?P=q)"""
 )
+# Проектные файлы, которые лежат в дереве L1 только ради тестов (PROJECT_EXTRA в
+# sync-agents.sh): в раскладку v2 и в манифест они не переносятся.
+PROJECT_FILES = {"docs/templates/supplier-template.xlsx"}
 RESOLVE_SUFFIXES = ("", ".ts", ".tsx", ".json", "/index.ts")
 # Предел длины строки проекта: однострочный импорт длиннее переносится по имени в строке.
 MAX_LINE = 100
@@ -56,11 +59,27 @@ PROJECT_SPECS = {
     ("src/application/agents/prices/declaration.ts", "../../price-spots-tool"),
     ("src/application/agents/prices/declaration.ts", "../../price-edit-db-write"),
     ("src/application/agents/prices/import-checks.ts", "../../employee-file-edits"),
+    ("src/application/agents/prices/import-checks.ts", "../../price-write-right"),
+    ("src/application/agents/prices/answer-price-file-supplier.ts", "../../price-write-right"),
+    ("src/application/agents/prices/commit-price-import.ts", "../../price-write-right"),
+    ("src/application/agents/prices/employee-threads.ts", "../../price-write-right"),
+    ("src/application/agents/prices/script-import.ts", "../../price-write-right"),
+    ("src/application/agents/prices/staging-source.ts", "../../price-write-right"),
     ("src/application/agents/prices/deps.ts", "../../docx-pages-client"),
     ("src/application/agents/prices/deps.ts", "../../price-spots-client"),
     ("src/application/agents/prices/read-price-file.ts", "../../price-table-places"),
     ("src/application/agents/documents/employee-messages.ts", "../../turn-captions"),
     ("src/application/agents/documents/own-signatory.ts", "../../signatory-nominative"),
+    ("src/application/agents/documents/amend-counterparty-contract.ts", "../../fill-report"),
+    ("src/application/agents/documents/amend-counterparty-contract.ts", "../../form-scan"),
+    ("src/application/agents/documents/declaration.ts", "../../documents-forms-prompt"),
+    ("src/application/agents/documents/declaration.ts", "../../form-tools"),
+    ("src/application/agents/documents/declaration.ts", "../../specification-tools"),
+    ("src/application/agents/documents/deps.ts", "../../document-forms-client"),
+    ("src/application/agents/documents/handoff-for-review.ts", "../../fill-report"),
+    ("src/application/agents/documents/handoff-for-review.ts", "../../template-fill-report"),
+    ("src/application/agents/documents/save-document.ts", "../../fill-report"),
+    ("src/application/agents/documents/save-document.ts", "../../template-fill-report"),
 }
 # Пути-литералы относительно файла теста: `join(import.meta.dir, '../x')` и
 # `new URL('../x', import.meta.url)`. Цель - файл или каталог в любом месте дерева.
@@ -147,6 +166,7 @@ def main() -> None:
     files = {p.relative_to(args.tree).as_posix() for p in args.tree.rglob("*") if p.is_file()}
     # Служебные отчёты sync_agents.py в проект не попадают.
     files -= {"GAPS.tsv", "UNRESOLVED.tsv", "BARE-DEPS.txt"}
+    files -= PROJECT_FILES
     if args.out.exists():
         shutil.rmtree(args.out)
     unresolved = 0

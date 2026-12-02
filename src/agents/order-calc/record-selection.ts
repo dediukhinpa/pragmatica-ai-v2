@@ -1,14 +1,20 @@
 import { z } from 'zod';
 import { DomainError, type ValidationIssue } from '@business-ai/core';
 import { validateShortlistSelection } from '../../kit/domain/shortlist';
-import { type Supplier } from '../../kit/domain/models';
 import { schemaValidator, type AgentValidator } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
 import { assertOrderOwner } from './order-access';
 import { closeChoiceAsk, loadChoiceConfirmation } from './choice-confirmation';
-import { predecessorOf } from '@business-ai/core';
-import { loadProposal, loadSelection, loadSent, saveSelection } from './state';
+import { predecessorOf, stableHash } from '@business-ai/core';
+import {
+  loadProposal,
+  loadSelection,
+  loadSent,
+  saveSelection,
+  type RequestSupplier,
+} from './state';
+import { cardCreateVerdict } from './supplier-card-offer';
 
 interface RecordSelectionInput {
   requestId: string;
@@ -99,9 +105,17 @@ export const selectionValidator: AgentValidator<OrderCalcDeps> = schemaValidator
   },
 });
 
+/** Выбранные, которых нет в общей базе, и все выбранные без адреса почты. */
+interface SelectedSuppliers {
+  withoutContact: string[];
+  requestSuppliers: RequestSupplier[];
+}
+
 /**
  * Зафиксировать выбор менеджера: после этого только эти поставщики допустимы как адресаты.
- * Найденные вне базы (веб) заводятся в базу поставщиков под присвоенным id.
+ * Найденные вне базы (веб) заводятся в базу поставщиков под присвоенным id, если у
+ * подтвердившего выбор есть право на карточки; без права (и при сбое его проверки) их название
+ * и адрес остаются только в записи выбора этой заявки, работа по ней от этого не меняется.
  */
 export const recordSelection = defineTool<
   RecordSelectionInput,
@@ -144,27 +158,52 @@ export const recordSelection = defineTool<
     // КП отклонялись бы (R4-AGT-1). Отозвать отправленное письмо нельзя.
     const sent = await loadSent(deps, input.requestId);
     const ids = [...new Set([...confirmation.supplierIds, ...(sent?.supplierIds ?? [])])];
-    const withoutContact: string[] = [];
-    for (const id of ids) {
-      let supplier: Supplier | null = await deps.suppliers.get(id);
-      if (supplier === null) {
-        const entry = proposal?.entries.find((candidate) => candidate.supplierId === id);
-        if (entry === undefined) continue;
-        supplier = { id, name: entry.name, email: entry.email };
-        await deps.suppliers.upsert(supplier);
-      }
-      if (supplier.email === undefined) withoutContact.push(id);
-    }
     const current = await loadSelection(deps, input.requestId);
-    const same =
+    const known = new Map((current?.requestSuppliers ?? []).map((item) => [item.id, item]));
+    for (const entry of proposal?.entries ?? []) {
+      const { supplierId, name, email } = entry;
+      known.set(supplierId, { id: supplierId, name, ...(email === undefined ? {} : { email }) });
+    }
+    const listed = new Set((proposal?.entries ?? []).map((entry) => entry.supplierId));
+    // Право того, кто подтвердил выбор: его записал обработчик чата. Инициатор хода не подходит:
+    // выбор, начатый кнопкой, фиксируется и в ходе без человека.
+    const confirmedBy = confirmation.doneBy ?? confirmation.confirmedBy;
+    let mayCreate: boolean | undefined;
+    const { withoutContact, requestSuppliers }: SelectedSuppliers = {
+      withoutContact: [],
+      requestSuppliers: [],
+    };
+    for (const id of ids) {
+      const stored = await deps.suppliers.get(id);
+      const supplier = stored ?? known.get(id);
+      if (supplier === undefined) continue;
+      if (supplier.email === undefined) withoutContact.push(id);
+      if (stored !== null) continue;
+      mayCreate ??= (await cardCreateVerdict(deps, confirmedBy, context.agentId)) === 'allowed';
+      // В базу, как и раньше, заводится только поставщик текущего шорт-листа.
+      if (mayCreate && listed.has(id)) {
+        await deps.suppliers.upsert({ id, name: supplier.name, email: supplier.email });
+      } else {
+        requestSuppliers.push({
+          id,
+          name: supplier.name,
+          ...(supplier.email === undefined ? {} : { email: supplier.email }),
+        });
+      }
+    }
+    const sameSet =
       current !== null &&
       [...current.supplierIds].sort().join(',') === [...ids].sort().join(',');
-    // Тот же набор поверх такого же не переписывается (дата выбора остаётся первой).
-    if (!same) {
+    const sameDetails =
+      stableHash(current?.requestSuppliers ?? []) === stableHash(requestSuppliers);
+    // Тот же набор поверх такого же не переписывается; сменились только сведения о поставщиках
+    // вне базы - запись обновляется, но дата выбора остаётся первой.
+    if (!sameSet || !sameDetails) {
       await saveSelection(deps, {
         requestId: input.requestId,
         supplierIds: ids,
-        createdAt: deps.clock.now().toISOString(),
+        createdAt: sameSet ? current.createdAt : deps.clock.now().toISOString(),
+        ...(requestSuppliers.length === 0 ? {} : { requestSuppliers }),
       });
     }
     // Вопрос закрывается после записи: ни текст, ни старые кнопки его больше не подтвердят.

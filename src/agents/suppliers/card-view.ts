@@ -12,12 +12,23 @@ import {
   type SupplierTurnoverYear,
 } from '../../kit/domain/supplier-card-full';
 import {
+  CONTACT_ROLE_LABELS,
   DUPLICATE_REASON_LABELS,
-  SUPPLIER_STATUS_LABELS,
+  statusesLabel,
   type DuplicateMatch,
   type SupplierCard,
   type SupplierContact,
 } from '../../kit/domain/supplier-card';
+import {
+  LOCATION_KIND_LABELS,
+  LOCATION_TEXT_FIELDS,
+  LOCATION_TEXT_KEYS,
+  OFFERING_KIND_LABELS,
+  OFFERING_TEXT_FIELDS,
+  OFFERING_TEXT_KEYS,
+  type SupplierLocation,
+  type SupplierOffering,
+} from '../../kit/domain/supplier-card-extra';
 import { REQUISITE_FIELDS, REQUISITE_LABELS } from '../../kit/domain/requisites';
 import { VAT_MODE_LABELS } from '../../kit/domain/supplier-card-values';
 import { SUPPLIER_REPORT_LIST_LIMIT } from './deps';
@@ -67,8 +78,40 @@ function describeContact(contact: SupplierContact, index: number): string {
     contact.phone,
     contact.messenger,
   ].filter((part): part is string => part !== undefined);
-  const main = contact.isPrimary ? ' (основной)' : '';
-  return `  ${index + 1}. ${parts.join(', ')}${main}`;
+  const marks = [
+    ...(contact.isPrimary ? ['основной'] : []),
+    ...(contact.roles ?? []).map((role) => CONTACT_ROLE_LABELS[role]),
+    ...(contact.source === undefined ? [] : [`источник: ${contact.source}`]),
+  ];
+  const suffix = marks.length === 0 ? '' : ` (${marks.join('; ')})`;
+  return `  ${index + 1}. ${parts.join(', ')}${suffix}`;
+}
+
+/** Место одной строкой: «склад: Казань, ул. Складская, 5; график: 9-18». */
+function describeLocation(item: SupplierLocation, forModel: boolean): string {
+  const place = [item.city, item.address].filter((part) => part !== undefined).join(', ');
+  const details = LOCATION_TEXT_KEYS.flatMap((key) => {
+    const value = item[key];
+    if (value === undefined || key === 'city' || key === 'address') return [];
+    // Контакт на месте - ФИО и телефон человека: модели достаточно знать, что он есть.
+    const shown = forModel && key === 'contact' ? 'есть' : value;
+    return [`${LOCATION_TEXT_FIELDS[key].label}: ${shown}`];
+  });
+  return [`${LOCATION_KIND_LABELS[item.kind]}: ${place}`, ...details].join('; ');
+}
+
+/** Предложение одной строкой: «нанесение: тампопечать; цены: от 10 руб.». */
+function describeOffering(item: SupplierOffering): string {
+  const details = OFFERING_TEXT_KEYS.flatMap((key) => {
+    const value = item[key];
+    return value === undefined ? [] : [`${OFFERING_TEXT_FIELDS[key].label}: ${value}`];
+  });
+  return [`${OFFERING_KIND_LABELS[item.kind]}: ${item.name}`, ...details].join('; ');
+}
+
+/** Список записей: каждая с новой строки, чтобы длинный перечень читался. */
+function recordsText(items: readonly string[]): string | undefined {
+  return items.length === 0 ? undefined : items.map((item) => `\n  - ${item}`).join('');
 }
 
 const YES = 'да';
@@ -145,6 +188,8 @@ export interface CardFieldEntry {
   keys: readonly (keyof SupplierCard)[];
   label: string;
   value: string | undefined;
+  /** Значение для модели, если оно отличается от показа сотруднику (скрыты контакты). */
+  modelValue?: string | undefined;
 }
 
 /**
@@ -188,10 +233,11 @@ function cardFieldEntries(card: SupplierCard): CardFieldEntry[] {
     entry('company', ['logoRef'], fullLabel('logoRef'), card.logoRef),
     entry(
       'company',
-      ['supplierKind'],
+      ['supplierKinds'],
       'Вид поставщика',
-      labelOf(SUPPLIER_KIND_LABELS, card.supplierKind),
+      card.supplierKinds?.map((kind) => SUPPLIER_KIND_LABELS[kind]).join(', '),
     ),
+    entry('company', ['analytics'], fullLabel('analytics'), card.analytics),
     entry('company', ['foundedYear'], 'Год основания', numberText(card.foundedYear)),
     // 10.3 Условия работы
     entry(
@@ -263,7 +309,20 @@ function cardFieldEntries(card: SupplierCard): CardFieldEntry[] {
       fullLabel('pragmatikaPortfolio'),
       card.pragmatikaPortfolio,
     ),
+    entry(
+      'products',
+      ['offerings'],
+      'Контрактная продукция и нанесение',
+      recordsText((card.offerings ?? []).map(describeOffering)),
+    ),
     // 10.7 Расположение
+    {
+      section: 'location',
+      keys: ['locations'],
+      label: 'Офисы, склады и производства',
+      value: recordsText((card.locations ?? []).map((item) => describeLocation(item, false))),
+      modelValue: recordsText((card.locations ?? []).map((item) => describeLocation(item, true))),
+    },
     entry('location', ['transportInfo'], fullLabel('transportInfo'), card.transportInfo),
     // 10.8 Сервис
     entry('service', ['marketingSupport'], fullLabel('marketingSupport'), card.marketingSupport),
@@ -358,7 +417,7 @@ export function describeSupplierCard(card: SupplierCard, header: string): string
   const lines: string[] = [header, `Название: ${card.name === '' ? NOT_SET : card.name}`];
   if (card.inn !== undefined) lines.push(`ИНН: ${card.inn}`);
   if (card.website !== undefined) lines.push(`Сайт: ${card.website}`);
-  lines.push(`Тип поставщика: ${SUPPLIER_STATUS_LABELS[card.status]}`);
+  lines.push(`Тип поставщика: ${statusesLabel(card)}`);
   if (card.contacts.length > 0) {
     lines.push('Контакты:', ...card.contacts.map(describeContact));
   }
@@ -446,9 +505,9 @@ const MODEL_CARD_TRUNCATED = '... (остальное не показано)';
 
 /** Поля карточки (кроме исключённых), которые видит модель, по разделам. */
 export function modelVisibleEntries(card: SupplierCard): CardFieldEntry[] {
-  return [...assessmentEntries(card), ...cardFieldEntries(card)].filter(
-    (item) => !item.keys.some((key) => MODEL_EXCLUDED.has(key)),
-  );
+  return [...assessmentEntries(card), ...cardFieldEntries(card)]
+    .filter((item) => !item.keys.some((key) => MODEL_EXCLUDED.has(key)))
+    .map((item) => (item.modelValue === undefined ? item : { ...item, value: item.modelValue }));
 }
 
 /**

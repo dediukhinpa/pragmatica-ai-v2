@@ -15,13 +15,14 @@ import { stagingImportId } from '../../src/agents/prices/staging-source';
 import { isDomainError } from '@business-ai/core';
 import { callTool, say, scriptedRuntime, type StepFn } from '../kit/adapters/mastra/support';
 import {
-  CTX,
+  PRICE_WRITER_CTX as CTX,
   MODEL_ALIAS,
   SUPPLIER_ID,
   buildPricesDeps,
   existingPrice,
   lastToolResult,
   putFile,
+  PRICE_WRITER_TURN,
 } from './support';
 
 const COLUMNS = { name: 0, price: 1 };
@@ -311,7 +312,7 @@ describe('агент «Актуализация прайса (ИИ агент)»
       }
       return say('Большой прайс загружен');
     });
-    const result = await runtime.run(spec, 't1', 'проверь прайсы');
+    const result = await runtime.run(spec, 't1', 'проверь прайсы', PRICE_WRITER_TURN);
     expect(result).toMatchObject({ status: 'completed', output: 'Большой прайс загружен' });
     const stored = await deps.prices.listBySupplier(SUPPLIER_ID);
     expect(stored).toHaveLength(BIG_ROWS);

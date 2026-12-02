@@ -41,6 +41,9 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['ORDER_CALC_COMPLETENESS_ENABLED', 'false'],
   ['ORDER_REMINDER_REPLY_ENABLED', 'false'],
   ['DOCUMENTS_COUNTERPARTY_AMEND_ENABLED', 'false'],
+  // П.11: спецификации и формы выключены; список «заполнено / осталось» - решение владельца.
+  ['DOCUMENTS_SPECS_FORMS_ENABLED', 'false'],
+  ['DOCUMENTS_FILL_REPORT_ENABLED', 'true'],
   ['OWN_REQUISITES_DB_ENABLED', 'false'],
   ['PRICES_MAILBOX_OWNER_USER_ID', undefined],
   ['PRICE_FILE_DATE_MODEL_FALLBACK', 'false'],
@@ -72,6 +75,19 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   // Этап 8z: по решению владельца включены по умолчанию (false - выключатель).
   ['SHORTLIST_PAGING_ENABLED', 'true'],
   ['SUPPLIER_DISCOVERY_ENABLED', 'true'],
+  // Доработки 01.12.2026, п.4 и 5: платные, по умолчанию выключены.
+  ['SUPPLIER_DIGEST_ENABLED', 'false'],
+  // Ответ 3: до согласования с юристом выключено.
+  ['SUPPLIER_CONTACTS_AUTOSAVE_ENABLED', 'false'],
+  ['WEB_INDUSTRY_SITES_ENABLED', 'false'],
+  ['WEB_INDUSTRY_SITES', undefined],
+  ['WEB_INDUSTRY_SEARCHES_PER_SUPPLIER', 2],
+  ['WEB_INDUSTRY_SEARCHES_PER_CALL', 10],
+  ['WEB_INDUSTRY_PAGES_PER_SUPPLIER', 2],
+  // П.9 и п.4: читает сайты и может тратить платные поиски, по умолчанию выключено.
+  ['SHORTLIST_WEB_DETAILS_ENABLED', 'false'],
+  ['SHORTLIST_WEB_DETAILS_SUPPLIERS', 5],
+  ['SHORTLIST_WEB_DETAILS_SEARCHES', 5],
   // Этап 9p: включены по умолчанию (false - выключатель).
   ['PRICE_EDIT_FIRST_ENABLED', 'true'],
   ['DOCX_PAGES_ENABLED', 'true'],
@@ -106,6 +122,10 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['SUPPLIER_MAIL_PROPOSALS_MAX_CLASSIFY_PER_RUN', 40],
   ['CRM_SUPPLIERS_COMPANY_TYPE', undefined],
   ['CRM_SUPPLIERS_CATEGORY_ID', undefined],
+  ['CRM_SUPPLIERS_NIGHTLY_ENABLED', 'false'],
+  ['CRM_SUPPLIERS_NIGHTLY_HOUR', 3],
+  ['CRM_SUPPLIERS_REPORT_THREAD_ID', undefined],
+  ['CRM_SUPPLIERS_MISSING_MAX_PERCENT', 10],
   ['ORDER_DIGEST_OPEN_MAX_DAYS', 14],
   ['BUSINESS_TIMEZONE', 'Europe/Moscow'],
 ];
@@ -135,11 +155,11 @@ const BASELINE_ACCESS_ACTIONS = [
   'suppliers.export',
 ];
 
-/** Допустимые отличия от эталона (этап 8y, строка в allowed-diff). */
-const EXTRA_ACCESS_ACTIONS = ['suppliers.manage_cards'];
+/** Допустимые отличия от эталона: менеджеры закупок (этап 8y) и запись цен в базу. */
+const EXTRA_ACCESS_ACTIONS = ['suppliers.manage_cards', 'prices.write_base'];
 
 describe('эталон прежней сборки', () => {
-  test('реестр действий доступа: прежние 11 плюс действие менеджеров закупок (этап 8y)', () => {
+  test('реестр действий доступа: прежние 11, менеджеры закупок и запись цен', () => {
     const known = [...knownAccessActions(pragmatikaProject.accessActions)].sort();
     expect(known).toEqual([...BASELINE_ACCESS_ACTIONS, ...EXTRA_ACCESS_ACTIONS].sort());
   });
@@ -153,6 +173,7 @@ describe('эталон прежней сборки', () => {
     expect(ruleRequiredActions).toEqual([
       'documents.update_own_requisites',
       'suppliers.manage_cards',
+      'prices.write_base',
     ]);
   });
 

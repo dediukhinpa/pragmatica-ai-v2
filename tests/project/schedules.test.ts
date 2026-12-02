@@ -67,15 +67,19 @@ describe('плановые задачи Прагматики', () => {
     expect(schedule.enabled?.(configOf({ SUPPLIER_MAIL_PROPOSALS_ENABLED: 'false' }))).toBe(false);
   });
 
-  test('снятая CRM-синхронизация: обработчик есть, повторной постановки нет', async () => {
+  test('обновление поставщиков из CRM тикает раз в час и ставится только по своему флагу', () => {
     const schedule = scheduleOf(SUPPLIER_CRM_SYNC_JOB);
-    expect(schedule.repeat).toBeUndefined();
-    await expect(schedule.handler(NO_OPTIONS)(NO_TASK, NOW)).resolves.toBeUndefined();
+    const repeat = schedule.repeat;
+    expect(repeat !== undefined && 'everyMs' in repeat ? repeat.everyMs : undefined).toBe(HOUR_MS);
+    expect(schedule.enabled?.(configOf({ CRM_SUPPLIERS_NIGHTLY_ENABLED: 'true' }))).toBe(true);
+    expect(schedule.enabled?.(configOf({ CRM_SUPPLIERS_NIGHTLY_ENABLED: 'false' }))).toBe(false);
+    expect(schedule.enabled?.(configOf({}))).toBe(false);
   });
 
   test('до сборки агентов обработчики ничего не делают и не падают', async () => {
     clearPragmatikaRuntime();
-    for (const name of [PRICE_DISK_SYNC_JOB, SUPPLIER_MAIL_PROPOSALS_JOB]) {
+    const names = [PRICE_DISK_SYNC_JOB, SUPPLIER_MAIL_PROPOSALS_JOB, SUPPLIER_CRM_SYNC_JOB];
+    for (const name of names) {
       await expect(scheduleOf(name).handler(NO_OPTIONS)(NO_TASK, NOW)).resolves.toBeUndefined();
     }
   });

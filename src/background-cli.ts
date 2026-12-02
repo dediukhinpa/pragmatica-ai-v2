@@ -6,7 +6,11 @@ import {
   registerEventSeverity,
 } from '@business-ai/adapters';
 import { setPiiAllowedWords } from '@business-ai/core';
-import { composeProduction, loadProductionConfig } from '@business-ai/core/compose';
+import {
+  composeProduction,
+  createBitrix24Integrations,
+  loadProductionConfig,
+} from '@business-ai/core/compose';
 import {
   EXIT_ERROR as BACKFILL_EXIT_ERROR,
   parseBackfillArgs,
@@ -30,20 +34,24 @@ import { pragmatikaRuntime } from './runtime';
  *
  * - `mail-info-backfill` - проход по общему ящику (`--report`, `--apply`, `--recheck`);
  * - `mail-trust-survey` - обследование доверия к отправителям почты (только чтение);
- * - `crm-suppliers-sync` - проход по компаниям CRM (нужен порт компаний CRM-поставщиков).
+ * - `crm-suppliers-sync` - проход по компаниям CRM: без `--apply` пробный, без единой записи.
  *
- * В прежней сборке это три отдельные точки входа без расписания и флага включения: службе они
- * не нужны и ею не запускаются. Платформенная точка запуска такие команды не знает, поэтому они
- * живут в проекте и собирают приложение на заглушках чата и CRM (письмо сотруднику написать
- * нечем, фоновые задачи службы не стартуют). Коды выхода: 0 - сделано, 1 - ошибка, 2 -
- * остановка до конца (повторить запуск).
+ * В прежней сборке это три отдельные точки входа без расписания и флага включения. Проход по CRM
+ * теперь умеет запускать и служба (ночью, по флагу): одновременные запуски с записью разводит
+ * блокировка. Платформенная точка запуска такие команды не знает, поэтому они живут в проекте
+ * и собирают приложение на заглушках чата и CRM (письмо сотруднику написать нечем, фоновые
+ * задачи службы не стартуют). Коды выхода: 0 - сделано, 1 - ошибка, 2 - остановка до конца
+ * (повторить запуск).
  */
+
+/** Команда прохода по CRM: только ей нужен портал. */
+const CRM_COMMAND = 'crm-suppliers-sync';
 
 /** Имена команд. */
 export const BACKGROUND_COMMAND_NAMES = [
   'mail-info-backfill',
   'mail-trust-survey',
-  'crm-suppliers-sync',
+  CRM_COMMAND,
 ] as const;
 
 /** Имя одной из команд. */
@@ -92,7 +100,7 @@ async function runCrmSync(
     print('портал CRM-поставщиков не собран');
     return CRM_EXIT_ERROR;
   }
-  return runCrmSyncCommand(args, { run: (options) => pass.run(options) }, print);
+  return runCrmSyncCommand(args, { runner: pass }, print);
 }
 
 /**
@@ -111,7 +119,7 @@ export async function runBackgroundCommand(
     print(USAGE);
     return EXIT_ERROR;
   }
-  if (name === 'crm-suppliers-sync') return runCrmSync(argv, commands, env, print);
+  if (name === CRM_COMMAND) return runCrmSync(argv, commands, env, print);
   if (name === 'mail-trust-survey') {
     const args = parseSurveyArgs(argv);
     if ('error' in args) {
@@ -159,7 +167,13 @@ async function main(argv: readonly string[]): Promise<number> {
     url: config.database.url,
     maxConnections: config.database.poolSize,
   });
-  const extra = project.ports?.({ config, portal: undefined, db });
+  // Портал нужен только проходу по CRM, и только на чтение: в чат команды не пишут. Ограничитель
+  // частоты здесь свой, не общий со службой, поэтому проход лучше запускать вне рабочих часов.
+  const portal =
+    name === CRM_COMMAND && config.bitrix24 !== undefined
+      ? createBitrix24Integrations(config.bitrix24)
+      : undefined;
+  const extra = project.ports?.({ config, portal, db });
   // Прогрева ящиков нет: второй процесс не заходит в IMAP под учётками работающей службы.
   const app = composeProduction(
     config,

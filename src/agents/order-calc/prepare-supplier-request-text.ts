@@ -39,6 +39,7 @@ import {
 import { workSubject } from '../shared/work-owner.owned';
 import { nonEmptyValues, sanitizeValues } from './check-request-completeness';
 import type { OrderCalcDeps } from './deps';
+import { supplierOfRequest } from './request-suppliers';
 import {
   checkSupplierRequest,
   recordSupplierRequestsPrepared,
@@ -206,7 +207,9 @@ async function loadSources(deps: OrderCalcDeps, requestId: string): Promise<Requ
   const cards = new Map<string, SupplierCard>();
   for (const card of await deps.suppliers.getCards(supplierIds)) cards.set(card.id, card);
   const suppliers = new Map<string, Supplier | null>();
-  for (const id of supplierIds) suppliers.set(id, await deps.suppliers.get(id));
+  for (const id of supplierIds) {
+    suppliers.set(id, await supplierOfRequest(deps, requestId, id));
+  }
   const web = new Map<string, SupplierEnrichment>();
   for (const entry of (await loadProposal(deps, requestId))?.entries ?? []) {
     if (entry.webEnrichment !== undefined && supplierIds.includes(entry.supplierId)) {

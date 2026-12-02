@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { writeState } from '@business-ai/core';
 import type { WorkflowStateStore } from '@business-ai/core';
+import { supplierLocationSchema } from './kit/domain/supplier-card-extra';
 import { HOUR_MS } from './kit/domain/time';
 
 /**
@@ -33,8 +34,11 @@ export const DISCOVERY_SEARCHES_MAX = 4;
 /** Сколько кандидатов хранится в состоянии: дальше список считается исчерпанным. */
 export const DISCOVERY_CANDIDATES_MAX = 60;
 
-/** Длиннее выжимка не хранится: название, два адреса и несколько контактов короче. */
-export const DISCOVERY_EVIDENCE_MAX_CHARS = 2000;
+/**
+ * Длиннее выжимка не хранится: название, ссылки, несколько контактов и до пяти мест с данными
+ * для перевозчиков короче. Обрезанное значение не прошло бы проверку происхождения при записи.
+ */
+export const DISCOVERY_EVIDENCE_MAX_CHARS = 5000;
 
 /** Кандидат из интернета: проверенные факты и ссылка на источник. */
 const candidateSchema = z.object({
@@ -57,6 +61,16 @@ const candidateSchema = z.object({
   city: z.string().optional(),
   /** Категория (слова запроса), подтверждённая текстом страницы; иначе пусто. */
   categories: z.array(z.string()),
+  /**
+   * Офисы, склады и производства со страницы. Поле необязательное: список, найденный до его
+   * появления, читается по-прежнему.
+   */
+  locations: z.array(supplierLocationSchema).optional(),
+  /**
+   * Сводка: проверенные цитаты страниц (без ПДн и контактов) со ссылками и датой. Полных
+   * текстов страниц здесь нет. Поле есть только при включённых сводках.
+   */
+  analytics: z.string().optional(),
   evidence: z.string(),
   /** Кандидат уже показан сотруднику списком. */
   shown: z.boolean(),

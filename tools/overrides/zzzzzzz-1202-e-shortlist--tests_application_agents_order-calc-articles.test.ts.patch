@@ -1,0 +1,161 @@
+--- /dev/null
++++ tests/application/agents/order-calc-articles.test.ts
+@@ -0,0 +1,158 @@
++import { describe, expect, test } from 'bun:test';
++import { MemoryPriceRelevanceChecker } from '../../../src/adapters/memory/price-relevance';
++import { buildShortlist } from '../../../src/application/agents/order-calc/build-shortlist';
++import { loadProposal, loadSourceResult } from '../../../src/application/agents/order-calc/state';
++import { searchKnowledgeSuppliers } from '../../../src/application/agents/order-calc/search-sources';
++import type { PriceItem, PurchaseRequest } from '../../../src/domain/models';
++import type { SupplierCard } from '../../../src/domain/supplier-card';
++import type { SupplierKind } from '../../../src/domain/supplier-card-full';
++import type { PriceRelevanceInput } from '../../../src/ports/price-relevance';
++import { CTX } from './support';
++import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps, type OrderTestDeps } from './order-support';
++
++/** Артикулы готовой продукции в шорт-листе (п.9, 01.12.2026): какие строки прайса берутся. */
++
++type Row = Partial<PriceItem> & { productName: string; price: number };
++
++const POSITION = 'Кружка керамическая';
++
++function card(id: string, kinds: SupplierKind[] | undefined): SupplierCard {
++  return {
++    id,
++    name: `Поставщик ${id}`,
++    status: 'active',
++    contacts: [{ fullName: 'Иван', email: `${id}@example.test`, isPrimary: true }],
++    supplies: { categories: [], brands: [], regions: [] },
++    terms: {},
++    notes: [],
++    ...(kinds === undefined ? {} : { supplierKinds: kinds }),
++  };
++}
++
++async function seed(
++  suppliers: Array<{ id: string; kinds?: SupplierKind[]; rows: Row[] }>,
++): Promise<OrderTestDeps> {
++  const request: PurchaseRequest = {
++    ...ORDER_REQUEST,
++    items: [{ name: POSITION, quantity: 10, unit: 'шт', searchQueries: ['кружка'] }],
++  };
++  const deps = await buildOrderDeps({ request });
++  for (const { id, kinds, rows } of suppliers) {
++    await deps.suppliers.saveCard(card(id, kinds));
++    await deps.prices.saveImport(
++      id,
++      rows.map((row) => ({ supplierId: id, currency: 'RUB', date: '2026-01-01', ...row })),
++      `seed-${id}`,
++    );
++  }
++  return deps;
++}
++
++const MUGS: Row[] = [
++  {
++    productName: 'Кружка керамическая белая',
++    sku: 'K-100',
++    price: 150,
++    priceVat: 'included',
++    stockQuantity: 0,
++    stockDate: '2025-12-20',
++    description: 'Объём 330 мл,\nматовая',
++  },
++  { productName: 'Кружка керамическая синяя', sku: 'K-200', price: 120 },
++  { productName: 'Кружка стеклянная', sku: 'G-1', price: 10 },
++];
++
++function checkerBy(grade: (name: string) => 'exact' | 'analog' | 'wrong') {
++  return new MemoryPriceRelevanceChecker((input: PriceRelevanceInput) => ({
++    results: input.items.map((item) => ({
++      item: item.item,
++      grades: item.names.map(({ key, name }) => ({ key, grade: grade(name), reason: 'тест' })),
++    })),
++  }));
++}
++
++async function candidateOf(deps: OrderTestDeps, id: string) {
++  await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
++  const result = await loadSourceResult(deps, REQUEST_ID, 'knowledge');
++  return result?.candidates.find((candidate) => candidate.supplierId === id);
++}
++
++describe('артикулы из прайса', () => {
++  test('несколько артикулов с остатком, датой и описанием; цена строки одна', async () => {
++    const deps = await seed([{ id: 'a', kinds: ['stock'], rows: MUGS }]);
++    deps.priceRelevance = checkerBy((name) => (name.includes('керам') ? 'exact' : 'wrong'));
++    const found = await candidateOf(deps, 'a');
++    expect(found?.articles?.map((sample) => sample.sku)).toEqual(['K-200', 'K-100']);
++    expect(found?.articles?.[1]).toMatchObject({
++      amount: 150,
++      vat: 'included',
++      stockQuantity: 0,
++      stockDate: '2025-12-20',
++      description: 'Объём 330 мл, матовая',
++    });
++    // Остаток не указан - его нет, и дата прайса датой остатка не становится.
++    expect(found?.articles?.[0]).not.toHaveProperty('stockQuantity');
++    expect(found?.articles?.[0]).not.toHaveProperty('stockDate');
++    expect(found?.prices?.map((price) => price.amount)).toEqual([120]);
++    expect(found?.prices?.[0]).not.toHaveProperty('sku');
++  });
++
++  test('модель не ответила: артикулом идёт только строка со всеми словами товара', async () => {
++    const deps = await seed([{ id: 'a', kinds: ['stock'], rows: MUGS }]);
++    deps.priceRelevance = new MemoryPriceRelevanceChecker(() => {
++      throw new Error('модель недоступна');
++    });
++    const found = await candidateOf(deps, 'a');
++    expect(found?.articles?.map((sample) => sample.sku)).toEqual(['K-200', 'K-100']);
++  });
++
++  test('похожий товар - только без точных и с пометкой, отвергнутый - никогда', async () => {
++    const deps = await seed([
++      { id: 'a', kinds: ['stock'], rows: MUGS },
++      {
++        id: 'b',
++        kinds: ['stock'],
++        rows: [{ productName: 'Кружка стеклянная', sku: 'G-2', price: 9 }],
++      },
++    ]);
++    deps.priceRelevance = checkerBy((name) => (name.includes('керам') ? 'exact' : 'analog'));
++    const exact = await candidateOf(deps, 'a');
++    expect(exact?.articles?.map((sample) => sample.sku)).toEqual(['K-200', 'K-100']);
++    const similar = await candidateOf(deps, 'b');
++    expect(similar?.articles).toMatchObject([{ sku: 'G-2', similar: true, approximate: true }]);
++  });
++
++  test('вид не «готовая продукция» или не указан - артикулов нет, цена остаётся', async () => {
++    const deps = await seed([
++      { id: 'a', kinds: ['contract', 'branding'], rows: MUGS },
++      { id: 'b', rows: MUGS },
++      { id: 'c', kinds: ['branding', 'stock'], rows: MUGS },
++    ]);
++    deps.priceRelevance = checkerBy((name) => (name.includes('керам') ? 'exact' : 'wrong'));
++    for (const id of ['a', 'b']) {
++      const found = await candidateOf(deps, id);
++      expect(found).not.toHaveProperty('articles');
++      expect(found?.prices).toHaveLength(1);
++    }
++    expect((await candidateOf(deps, 'c'))?.articles).toHaveLength(2);
++  });
++
++  test('названный поставщик: артикулы только со всеми словами позиции, с остатком', async () => {
++    const deps = await seed([{ id: 'a', kinds: ['stock'], rows: MUGS }]);
++    // Поиск отверг все строки: артикулы могут прийти только из прайса названной карточки.
++    deps.priceRelevance = checkerBy(() => 'wrong');
++    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
++    await buildShortlist.execute(
++      { requestId: REQUEST_ID, namedSuppliers: ['Поставщик a'] },
++      deps,
++      CTX,
++    );
++    const entry = (await loadProposal(deps, REQUEST_ID))?.entries.find(
++      (candidate) => candidate.supplierId === 'a',
++    );
++    expect(entry?.namedByManager).toBe(true);
++    expect(entry?.prices?.map((price) => price.amount)).toEqual([120]);
++    expect(entry?.articles?.map((sample) => sample.sku)).toEqual(['K-200', 'K-100']);
++    expect(entry?.articles?.[1]?.stockQuantity).toBe(0);
++  });
++});

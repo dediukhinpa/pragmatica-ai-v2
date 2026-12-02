@@ -1,0 +1,76 @@
+--- tests/domain/shortlist-telegram.test.ts
++++ tests/domain/shortlist-telegram.test.ts
+@@ -264,73 +264,6 @@
+   });
+ });
+ 
+-describe('средние: канал отдельно от базы (ревью 216, п.2)', () => {
+-  const baseOf = (id: string, amount: number): SupplierCandidate => ({
+-    name: `База ${id}`,
+-    supplierId: id,
+-    prices: [{ ...PRICE, amount }],
+-    score: 0.9,
+-  });
+-  const channelOf = (name: string, amount: number): SupplierCandidate => ({
+-    name,
+-    reference: `tg:suppliers/${name}`,
+-    prices: [{ ...PRICE, amount }],
+-    score: 0.8,
+-  });
+-
+-  test('цены канала в среднюю по базе не входят, у них своя средняя', () => {
+-    const merged = mergeCandidates(
+-      [source('knowledge', [baseOf('s1', 100)]), source('telegram', [channelOf('Канал А', 50)])],
+-      OPTIONS,
+-    );
+-    expect(merged.market?.status === 'ok' && merged.market.groups[0]).toMatchObject({
+-      n: 1,
+-      average: 100,
+-    });
+-    expect(merged.telegramMarket?.status === 'ok' && merged.telegramMarket.groups[0]).toMatchObject(
+-      { n: 1, average: 50 },
+-    );
+-  });
+-
+-  test('выбросы канала отсекаются из его средней', () => {
+-    const merged = mergeCandidates(
+-      [
+-        source('telegram', [
+-          channelOf('Канал А', 50),
+-          channelOf('Канал Б', 55),
+-          channelOf('Канал В', 5000),
+-        ]),
+-      ],
+-      OPTIONS,
+-    );
+-    const group = merged.telegramMarket?.status === 'ok' ? merged.telegramMarket.groups[0] : null;
+-    expect(group).toMatchObject({ n: 2, min: 50, max: 55 });
+-  });
+-
+-  test('без канала поля telegramMarket в итоге нет', () => {
+-    const merged = mergeCandidates([source('knowledge', [baseOf('s1', 100)])], OPTIONS);
+-    expect('telegramMarket' in merged).toBe(false);
+-  });
+-
+-  test('сохранённый шорт-лист читает и хранит telegramMarket', () => {
+-    const parsed = shortlistProposalSchema.parse({
+-      requestId: 'r1',
+-      version: 'v1',
+-      createdAt: '2026-11-08T00:00:00.000Z',
+-      managerThreadId: 'mgr',
+-      truncated: 0,
+-      sources: [],
+-      entries: [],
+-      telegramMarket: {
+-        status: 'ok',
+-        found: 1,
+-        groups: [{ currency: 'RUB', n: 1, average: 5, min: 5, max: 5 }],
+-      },
+-    });
+-    expect(parsed.telegramMarket?.status).toBe('ok');
+-  });
+-});
+-
+ describe('место канала в шорт-листе (решение владельца 01.12.2026)', () => {
+   const channelOf = (index: number, extra: Partial<SupplierCandidate> = {}): SupplierCandidate => ({
+     name: `Канал ${index}`,

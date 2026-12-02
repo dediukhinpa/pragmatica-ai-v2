@@ -1,0 +1,24 @@
+--- src/application/agents/suppliers/deps.ts
++++ src/application/agents/suppliers/deps.ts
+@@ -1,6 +1,7 @@
+ import { HOUR_MS } from '../../../domain/time';
+ import type { AccessPolicy, AuditRepository, ChatChannel, Clock, DocumentParser, PairNoteStore, TableExporter, WorkflowStateStore } from '@business-ai/core';
+ import type { PriceRepository, SupplierRepository } from '../../../ports/repositories.owned';
++import type { FormWorkbookBuilder } from './update-form-workbook';
+ 
+ /**
+  * Зависимости модуля карточек поставщиков. Модуль не отдельный агент: его инструменты
+@@ -26,6 +27,8 @@
+   parser?: DocumentParser | undefined;
+   /** Сборка файла-шаблона из строк. Без него шаблон отдаётся готовым файлом репозитория. */
+   tableExporter?: TableExporter | undefined;
++  /** Сборка анкеты обновления (xlsx с выделением пустых полей). Без неё анкета не отправляется. */
++  formWorkbook?: FormWorkbookBuilder | undefined;
+   /**
+    * Права сотрудников: запись в общую базу по ответу текстом требует того же права
+    * `suppliers.confirm_card`, что и кнопка. Нет политики - такая запись запрещена.
+@@ -81,3 +84,4 @@
+ export const SUPPLIER_AUDIT_EXPORT = 'suppliers.export';
+ export const SUPPLIER_AUDIT_ENRICH = 'suppliers.card_enrich';
+ export const SUPPLIER_AUDIT_CLASSIFY = 'suppliers.card_classify';
++export const SUPPLIER_AUDIT_UPDATE_FORM = 'suppliers.update_form';

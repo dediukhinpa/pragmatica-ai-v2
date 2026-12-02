@@ -1,4 +1,5 @@
 import {
+  CONTACT_ROLE_LABELS,
   DEFAULT_SUPPLIER_STATUS,
   MAX_ADDRESS_LENGTH,
   MAX_ASSESSMENT_LENGTH,
@@ -6,12 +7,14 @@ import {
   MAX_CONTACTS,
   MAX_CONTACT_NAME_LENGTH,
   MAX_CONTACT_POSITION_LENGTH,
+  MAX_CONTACT_SOURCE_LENGTH,
   MAX_MESSENGER_LENGTH,
   MAX_NOTE_LENGTH,
   MAX_SUPPLIER_NAME_LENGTH,
   MAX_SUPPLY_ITEMS,
   MAX_SUPPLY_ITEM_LENGTH,
   MAX_TERM_LENGTH,
+  SINGLE_CONTACT_ROLES,
   normalizeSupplierCard,
   validateSupplierCard,
   type SupplierCard,
@@ -19,6 +22,15 @@ import {
   type SupplierTerms,
 } from '../../kit/domain/supplier-card';
 import { SUPPLIER_FULL_TEXT_FIELDS } from '../../kit/domain/supplier-card-full';
+import {
+  LOCATION_TEXT_FIELDS,
+  LOCATION_TEXT_KEYS,
+  MAX_OFFERING_NAME_LENGTH,
+  MAX_SUPPLIER_LOCATIONS,
+  MAX_SUPPLIER_OFFERINGS,
+  OFFERING_TEXT_FIELDS,
+  OFFERING_TEXT_KEYS,
+} from '../../kit/domain/supplier-card-extra';
 
 /**
  * Этап 177: у сотрудника нет отказов по данным карточки, только предупреждения. Вместо
@@ -41,6 +53,7 @@ const PROTECTED_KEYS: ReadonlySet<string> = new Set([
   'id',
   'name',
   'status',
+  'statuses',
   'contacts',
   'supplies',
   'terms',
@@ -168,10 +181,11 @@ function fixContacts(card: SupplierCard, out: Warnings): void {
     out.add(`Контактов больше ${MAX_CONTACTS}: оставлены первые, остальные не записаны.`);
     card.contacts = card.contacts.slice(0, MAX_CONTACTS);
   }
-  const limits: Array<['fullName' | 'position' | 'messenger', number, string]> = [
+  const limits: Array<['fullName' | 'position' | 'messenger' | 'source', number, string]> = [
     ['fullName', MAX_CONTACT_NAME_LENGTH, 'ФИО'],
     ['position', MAX_CONTACT_POSITION_LENGTH, 'должность'],
     ['messenger', MAX_MESSENGER_LENGTH, 'мессенджер'],
+    ['source', MAX_CONTACT_SOURCE_LENGTH, 'источник'],
   ];
   card.contacts = card.contacts.map((source, index) => {
     const contact: SupplierContact = { ...source };
@@ -194,6 +208,63 @@ function fixContacts(card: SupplierCard, out: Warnings): void {
       out.add(`${label}: телефон записан неверно.${CLEARED_SUFFIX}`);
     }
     return contact;
+  });
+}
+
+/** Роль, которую занимают двое, остаётся у первого: кто из них прав, решает сотрудник. */
+function fixRoles(card: SupplierCard, out: Warnings): void {
+  for (const role of SINGLE_CONTACT_ROLES) {
+    const holders = card.contacts.filter((contact) => contact.roles?.includes(role) === true);
+    for (const extra of holders.slice(1)) {
+      extra.roles = extra.roles?.filter((item) => item !== role);
+      out.add(
+        `Роль «${CONTACT_ROLE_LABELS[role]}» может быть только у одного контакта: ` +
+          'оставлена у первого, проверьте.',
+      );
+    }
+  }
+}
+
+/** Адреса и предложения: лишние записи отбрасываются, длинные тексты обрезаются. */
+function cutRecords(card: SupplierCard, out: Warnings): void {
+  if (card.locations !== undefined) {
+    if (card.locations.length > MAX_SUPPLIER_LOCATIONS) {
+      out.add(`Адресов больше ${MAX_SUPPLIER_LOCATIONS}: оставлены первые, остальные нет.`);
+    }
+    card.locations = card.locations.slice(0, MAX_SUPPLIER_LOCATIONS).map((source, index) => {
+      const item = { ...source };
+      for (const key of LOCATION_TEXT_KEYS) {
+        const { limit, label } = LOCATION_TEXT_FIELDS[key];
+        const cut = cutString(item[key] ?? '', limit);
+        if (cut === null) continue;
+        item[key] = cut;
+        out.add(`Адрес ${index + 1}, ${label}: текст длиннее ${limit} знаков.${CUT_SUFFIX}`);
+      }
+      return item;
+    });
+  }
+  if (card.offerings === undefined) return;
+  if (card.offerings.length > MAX_SUPPLIER_OFFERINGS) {
+    out.add(`Предложений больше ${MAX_SUPPLIER_OFFERINGS}: оставлены первые, остальные нет.`);
+  }
+  card.offerings = card.offerings.slice(0, MAX_SUPPLIER_OFFERINGS).map((source, index) => {
+    const item = { ...source };
+    const name = cutString(item.name, MAX_OFFERING_NAME_LENGTH);
+    if (name !== null) {
+      item.name = name;
+      out.add(
+        `Предложение ${index + 1}, название: текст длиннее ${MAX_OFFERING_NAME_LENGTH} ` +
+          `знаков.${CUT_SUFFIX}`,
+      );
+    }
+    for (const key of OFFERING_TEXT_KEYS) {
+      const { limit, label } = OFFERING_TEXT_FIELDS[key];
+      const cut = cutString(item[key] ?? '', limit);
+      if (cut === null) continue;
+      item[key] = cut;
+      out.add(`Предложение ${index + 1}, ${label}: текст длиннее ${limit} знаков.${CUT_SUFFIX}`);
+    }
+    return item;
   });
 }
 
@@ -240,6 +311,8 @@ export function sanitizeSupplierCard(input: SupplierCard): SanitizedCard {
   cutTexts(card, out);
   cutLists(card, out);
   fixContacts(card, out);
+  fixRoles(card, out);
+  cutRecords(card, out);
   let current = normalizeSupplierCard(card);
   // Коды, для которых виновное поле не нашлось: пропускаем, чтобы не мешали остальным.
   const stuck = new Set<string>();
@@ -251,6 +324,7 @@ export function sanitizeSupplierCard(input: SupplierCard): SanitizedCard {
     const target = current as unknown as Record<string, unknown>;
     if (issue.code === 'status_invalid') {
       current.status = DEFAULT_SUPPLIER_STATUS;
+      delete current.statuses;
       out.add(`${issue.message} Подставлен тип по умолчанию: проверьте.`);
     } else if (issue.code === 'vat_conflict') {
       delete target['vatRatePercent'];

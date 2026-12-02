@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { computeMarketAverage, formatPrice } from '../../../src/kit/domain/market-price';
+import { formatPrice } from '../../../src/kit/domain/market-price';
 import {
   normalizeUnit,
   piecesInUnit,
@@ -60,7 +60,7 @@ describe('единицы с сайтов: показ отдельно от кл�
     expect(sameUnit('100 г', 'кг')).toBe(false);
   });
 
-  test('разбор страницы хранит читаемую единицу и пометку, группы средней — по ключу', () => {
+  test('разбор страницы хранит читаемую единицу и пометку', () => {
     const facts = parseWebPageFacts({
       prices: [
         { item: 'мёд', amount: 255, currency: 'RUB', unit: 'закг(минимальныйзаказ32кг)' },
@@ -73,8 +73,7 @@ describe('единицы с сайтов: показ отдельно от кл�
     expect(prices[0]).toMatchObject({ unit: 'кг', note: 'минимальный заказ 32 кг' });
     expect(prices[1]).toMatchObject({ unit: 'кг', note: 'розница' });
     expect(prices[2]).toMatchObject({ unit: 'банку 70 г' });
-    const average = computeMarketAverage(prices);
-    expect(average.status === 'ok' ? average.groups.map((g) => g.n) : []).toEqual([2, 2]);
+    expect(normalizeUnit(prices[2]?.unit ?? '')).toBe(normalizeUnit(prices[3]?.unit ?? ''));
   });
 });
 
@@ -92,19 +91,5 @@ describe('фасовка с тарой и цена упаковки (бой 29.1
     expect(piecesInUnit('шт')).toBeUndefined();
     expect(piecesInUnit('1 шт')).toBeUndefined();
     expect(piecesInUnit('250 г')).toBeUndefined();
-  });
-
-  test('средняя: упаковка 16 шт считается за штуку, банки 250 г - одной группой', () => {
-    const average = computeMarketAverage([
-      { item: 'мёд', amount: 2640, currency: 'RUB', unit: 'упаковка 16 шт' },
-      { item: 'мёд', amount: 335, currency: 'RUB', unit: 'шт' },
-      { item: 'мёд', amount: 607, currency: 'RUB', unit: '250 г' },
-      { item: 'мёд', amount: 375, currency: 'RUB', unit: 'банка 250 г' },
-    ]);
-    if (average.status !== 'ok') throw new Error('нет средней');
-    expect(average.groups.map((group) => [group.unit, group.n, group.average])).toEqual([
-      ['250 г', 2, 491],
-      ['шт', 2, 250],
-    ]);
   });
 });

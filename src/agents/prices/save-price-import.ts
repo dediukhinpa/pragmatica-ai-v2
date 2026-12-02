@@ -232,8 +232,15 @@ export const savePriceImport = defineTool<SavePriceImportInput, PriceImportOutpu
           ]),
       ...tierWarnings(input.columns),
       ...table.sheetWarnings,
+      ...table.stockWarnings,
     ];
-    const result = await writeImport(deps, candidate, priceImportKey(input), fileIssues);
+    const result = await writeImport(
+      deps,
+      context,
+      candidate,
+      priceImportKey(input),
+      fileIssues,
+    );
     await recordWritten(deps, context.threadId, result.status, candidate.items, {
       supplierId: input.supplierId,
       path: candidate.sourceFile,

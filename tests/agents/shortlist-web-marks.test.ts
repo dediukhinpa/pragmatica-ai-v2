@@ -1,10 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { buildShortlistSheets } from '../../src/agents/order-calc/shortlist-xlsx';
-import {
-  entryCardBlocks,
-  entryLines,
-  shortlistHeaderLines,
-} from '../../src/agents/order-calc/shortlist-message';
+import { entryCardBlocks, entryLines } from '../../src/agents/order-calc/shortlist-message';
 import { WEB_SOURCE_MARK } from '../../src/kit/domain/supplier-enrichment';
 import { type ShortlistProposal, type WebField } from '../../src/kit/domain/shortlist';
 import type { TableSheet } from '@business-ai/core';
@@ -184,7 +180,7 @@ describe('цена из интернета', () => {
     expect(xlsxValue(own, 'Стоимость')).not.toContain(WEB_SOURCE_MARK);
   });
 
-  test('xlsx «Средняя/мин» по веб-ценам: каждая строка с пометкой', () => {
+  test('xlsx «Минимальная цена» по веб-ценам: каждая строка с пометкой', () => {
     const web = entry({
       sources: ['web'],
       webPrices: [
@@ -193,48 +189,18 @@ describe('цена из интернета', () => {
         { item: 'Орех', amount: 500, currency: 'RUB', unit: 'кг' },
       ],
     });
-    const lines = xlsxValue(web, 'Средняя/мин').split('\n');
+    const lines = xlsxValue(web, 'Минимальная цена').split('\n');
     expect(lines).toHaveLength(2);
     for (const line of lines) expect(line.endsWith(MARK)).toBe(true);
   });
 
-  test('xlsx «Средняя/мин» по ценам базы - без пометки', () => {
+  test('xlsx «Минимальная цена» по ценам базы - без пометки', () => {
     const own = entry({
       prices: [{ item: 'Мёд', amount: 100, currency: 'RUB', unit: 'кг' }],
     });
-    expect(xlsxValue(own, 'Средняя/мин')).not.toContain(WEB_SOURCE_MARK);
+    expect(xlsxValue(own, 'Минимальная цена')).not.toContain(WEB_SOURCE_MARK);
   });
 
-  test('средняя по интернету в шапке и на листе заявки помечена, по базе - нет', () => {
-    const withWeb = proposal([entry({ sources: ['web'] })], {
-      market: {
-        status: 'ok',
-        found: 1,
-        groups: [{ currency: 'RUB', unit: 'кг', n: 1, average: 100, min: 100, max: 100 }],
-      },
-      webMarket: {
-        status: 'ok',
-        found: 2,
-        groups: [{ currency: 'RUB', unit: 'кг', n: 2, average: 110, min: 100, max: 120 }],
-      },
-    });
-    const head = shortlistHeaderLines(withWeb);
-    const baseLine = head.find((line) => line.includes('по нашей базе')) ?? '';
-    const webLine = head.find((line) => line.includes('по интернету')) ?? '';
-    expect(baseLine).not.toContain(WEB_SOURCE_MARK);
-    expect(webLine).toContain(MARK);
-    const [, info] = buildShortlistSheets(withWeb) as [TableSheet, TableSheet];
-    const dump = Object.fromEntries(info.rows.map((row) => [row[0], String(row[1])]));
-    expect(dump['Средняя по интернету']).toContain(MARK);
-    expect(dump['Средняя по базе']).not.toContain(WEB_SOURCE_MARK);
-  });
-
-  test('средняя по интернету «нет данных»: пометки нет', () => {
-    const none = proposal([entry()], { webMarket: { status: 'none' } });
-    const webLine = shortlistHeaderLines(none).find((line) => line.includes('по интернету')) ?? '';
-    expect(webLine).toContain('нет данных');
-    expect(webLine).not.toContain(WEB_SOURCE_MARK);
-  });
 });
 
 describe('обогащение карточки базы из интернета', () => {

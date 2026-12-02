@@ -60,6 +60,35 @@ async function webEntries(): Promise<
   return (await loadProposal(deps, REQUEST_ID))?.entries ?? [];
 }
 
+describe('searchWeb: отраслевые сайты из списка', () => {
+  const LISTED = { searchesPerSupplier: 1, searchesPerCall: 1, pagesPerSupplier: 1 };
+
+  test('сайт из списка (и его поддомен) кандидатом не становится, другие остаются', async () => {
+    deps.industrySites = { domains: ['bashkirpaseki.ru'], ...LISTED };
+    const names = (await webEntries()).map((entry) => entry.name);
+    expect(names).not.toContain('Башкирские пасеки');
+    expect(names).toContain('МедРоссии');
+    // Поддомен `shop.` того же сайта тоже отсеян и модели не показан.
+    const domains = classifier.seen.flatMap((call) => call.hits.map((hit) => hit.domain));
+    expect(domains).not.toContain('bashkirpaseki.ru');
+  });
+
+  test('список дополнения шорт-листа действует так же, когда сводка выключена', async () => {
+    deps.webDetails = {
+      industryDomains: [new URL(HITS[0]?.url ?? '').hostname],
+      add: async (_context, entries) => [...entries],
+    };
+    const names = (await webEntries()).map((entry) => entry.name);
+    expect(names).not.toContain('Башкирские пасеки');
+    expect(names).toContain('МедРоссии');
+  });
+
+  test('пустой список ничего не меняет', async () => {
+    deps.industrySites = { domains: [], ...LISTED };
+    expect((await webEntries()).map((entry) => entry.name)).toContain('Башкирские пасеки');
+  });
+});
+
 describe('searchWeb: хиты -> компании', () => {
   test('склейка по домену: один сайт - один кандидат, ссылки копятся', async () => {
     const entries = await webEntries();

@@ -1,0 +1,118 @@
+--- src/application/agents/prices/script-price-items.ts
++++ src/application/agents/prices/script-price-items.ts
+@@ -1,5 +1,6 @@
+ import { z } from 'zod';
+ import { MAX_PRICE_TIERS, PRICE_QUALIFIERS, PRICE_TIER_BASES, type PriceItem, type PriceTier } from '../../../domain/models';
++import { emptyStockReport, parseStockCell, parseStockDate, sameDescription, sameStock, stockFieldsOf, stockOfNumber, stockToday, type StockReading, type StockReport } from '../../../domain/price-stock';
+ import { DEFAULT_PRICE_CURRENCY } from './deps';
+ 
+ /**
+@@ -25,6 +26,12 @@
+   })
+   .strict();
+ 
++/**
++ * Значение остатка или его даты не того типа (список, true): читается как «не число», а не
++ * отказывает позиции. Из-за поля, которого раньше не было, цену терять нельзя.
++ */
++const UNREADABLE = '?';
++
+ /** Позиция прайса из скрипта. Лишние ключи - ошибка, как в песочнице. */
+ export const scriptPriceItemSchema = z
+   .object({
+@@ -38,6 +45,12 @@
+     price_qualifier: z.enum(PRICE_QUALIFIERS).optional(),
+     price_max: z.number().positive().optional(),
+     note: z.string().max(TEXT_MAX_CHARS).optional(),
++    /** Ячейка остатка как в файле: «12», «12 шт», «>100»; что из неё взять, решает код. */
++    stock: z.union([z.number(), z.string()]).nullish().catch(UNREADABLE),
++    /** Ячейка даты остатка как в файле. */
++    stock_date: z.string().nullish().catch(UNREADABLE),
++    /** Краткое описание товара как в файле; лишнее обрезает код. */
++    description: z.string().nullish().catch(null),
+   })
+   .strict();
+ export type ScriptPriceItem = z.infer<typeof scriptPriceItemSchema>;
+@@ -76,6 +89,17 @@
+   };
+ }
+ 
++/**
++ * Ключи, которыми скрипт может назвать НДС. Признак ставит только код по исходнику
++ * (`script-vat.ts`), поэтому названное скриптом отбрасывается и цене не мешает.
++ */
++const VAT_KEYS: ReadonlySet<string> = new Set(['vat', 'price_vat', 'priceVat']);
++
++function dropVatKeys(value: unknown): unknown {
++  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
++  return Object.fromEntries(Object.entries(value).filter(([key]) => !VAT_KEYS.has(key)));
++}
++
+ const TEXT_FIELDS = ['name', 'variant', 'sku', 'note'] as const;
+ 
+ /**
+@@ -105,7 +129,7 @@
+   const textTrimmed: number[] = [];
+   let tiersDropped = 0;
+   raw.forEach((original, position) => {
+-    const cut = trimExtraTiers(original);
++    const cut = trimExtraTiers(dropVatKeys(original));
+     tiersDropped += cut.dropped;
+     const { value, trimmed } = trimLongText(cut.value);
+     if (trimmed) textTrimmed.push(position + 1);
+@@ -139,6 +163,29 @@
+   return variant === '' || containsWhole(sku, variant) ? sku : `${sku} / ${variant}`;
+ }
+ 
++/** Остаток, его дата и описание позиции скрипта по тем же правилам, что у ячеек таблицы. */
++function stockReadingOf(item: ScriptPriceItem): StockReading {
++  const { stock } = item;
++  return {
++    quantity: typeof stock === 'number' ? stockOfNumber(stock) : parseStockCell(stock ?? ''),
++    date: parseStockDate(item.stock_date ?? ''),
++    description: item.description ?? '',
++  };
++}
++
++/**
++ * Позиция после схлопывания её точного повтора: то, чем повтор отличается, снимается (остатки
++ * двух складов не складываются и не выбираются).
++ */
++export function dropStockConflicts(
++  kept: ScriptPriceItem,
++  duplicate: ScriptPriceItem,
++): ScriptPriceItem {
++  const [first, second] = [stockReadingOf(kept), stockReadingOf(duplicate)];
++  const stock = sameStock(first, second) ? {} : { stock: null, stock_date: null };
++  return { ...kept, ...stock, ...(sameDescription(first, second) ? {} : { description: null }) };
++}
++
+ function toTier(tier: z.infer<typeof scriptTierSchema>): PriceTier {
+   return {
+     minQuantity: tier.min_quantity,
+@@ -155,6 +202,8 @@
+   date: string;
+   /** Валюта, если позиция её не назвала; нет - рубли. */
+   defaultCurrency?: string | undefined;
++  /** Счётчики остатков и описаний, которые не удалось взять (для предупреждений). */
++  stockReport?: StockReport | undefined;
+ }
+ 
+ /**
+@@ -167,6 +216,8 @@
+   context: ScriptItemsContext,
+ ): PriceItem[] {
+   const fallback = context.defaultCurrency ?? DEFAULT_PRICE_CURRENCY;
++  const report = context.stockReport ?? emptyStockReport();
++  const today = stockToday(new Date(context.date));
+   return items.map((item): PriceItem => {
+     const sku = skuWithVariant(item);
+     const tiers = item.tiers === undefined || item.tiers.length === 0 ? undefined : item.tiers;
+@@ -183,6 +234,7 @@
+         : {}),
+       ...(item.price_qualifier === undefined ? {} : { priceQualifier: item.price_qualifier }),
+       ...(item.price_max === undefined ? {} : { priceMax: item.price_max }),
++      ...stockFieldsOf(stockReadingOf(item), today, report),
+     };
+   });
+ }

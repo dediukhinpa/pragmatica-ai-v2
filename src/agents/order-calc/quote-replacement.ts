@@ -18,6 +18,7 @@ import {
 } from './deps';
 import { UNVERIFIED_SENDER_NOTE } from './reply-routing';
 import { loadReplies, type StoredReply } from './reply-store';
+import { supplierOfRequest } from './request-suppliers';
 import { loadProposal, orderRecipient } from './state';
 import { requestLabel } from './request-title';
 
@@ -158,7 +159,7 @@ export async function offerQuoteReplacements(
       offeredAt: deps.clock.now().toISOString(),
     };
     if (known === null) await writeState(deps.state, QUOTE_REPLACE_OFFER_NAMESPACE, token, offer);
-    const supplier = await deps.suppliers.get(quote.supplierId);
+    const supplier = await supplierOfRequest(deps, requestId, quote.supplierId);
     const number = replies.filter((reply) => reply.supplierId === quote.supplierId).indexOf(newer);
     // Текст письма в сообщение не входит (как в вопросе о разнесении): только факты о письме.
     const facts = [

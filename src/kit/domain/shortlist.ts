@@ -1,29 +1,29 @@
 import { z } from 'zod';
-import {
-  computeMarketAverage,
-  dropPriceOutliers,
-  marketAverageSchema,
-  marketPriceSampleSchema,
-  type MarketAverage,
-  type MarketPriceSample,
-} from './market-price';
+import { marketPriceSampleSchema, type MarketPriceSample } from './market-price';
 import {
   SHORTLIST_COMPARE_POOL,
   SHORTLIST_ORDER_METHODS,
   SHORTLIST_REASON_MAX_CHARS,
+  SOURCE_RANKS,
   orderShortlistByRule,
   shortlistTierOf,
+  sourceRankOf,
   type ShortlistOrderMethod,
+  type SourceRank,
 } from './shortlist-compare';
+import { pickArticles } from './shortlist-articles';
+import { shortlistOfferingSchema, type ShortlistOffering } from './shortlist-profile';
+import {
+  UNCHECKED_REASONS,
+  webDetailSchema,
+  type UncheckedReason,
+  type WebDetail,
+} from './shortlist-web-details';
+import { SUPPLIER_KINDS, type SupplierKind } from './supplier-card-full';
 import { locationIndexOf } from './shortlist-location';
 import { SUPPLIER_RATING_RATIONALE_MAX_LENGTH } from './supplier-rating-verdict';
 import { supplierEnrichmentSchema, type SupplierEnrichment } from './supplier-enrichment';
-import {
-  TELEGRAM_FIELDS,
-  TELEGRAM_MAX_SHORTLIST_PLACES,
-  TELEGRAM_SOURCE_MARK,
-  type TelegramField,
-} from './telegram-source';
+import { TELEGRAM_FIELDS, TELEGRAM_SOURCE_MARK, type TelegramField } from './telegram-source';
 import { PRICE_VAT_VALUES } from './models';
 import { normalizeUnit } from './units';
 import type { WebPrice } from './web-candidate';
@@ -31,7 +31,8 @@ import type { ValidationIssue } from '@business-ai/core';
 
 /**
  * Источники поиска поставщиков (параллельно, по ТЗ процесса 1). `telegram` - закрытый
- * Telegram-канал (этап 216): ранжируется на уровне базы знаний, источник включается флагом.
+ * Telegram-канал (этап 216): в шорт-листе идёт после базы знаний и перед интернетом (решение
+ * владельца 01.12.2026), источник включается флагом.
  */
 export const SUPPLIER_SOURCES = ['knowledge', 'web', 'telegram'] as const;
 export type SupplierSource = (typeof SUPPLIER_SOURCES)[number];
@@ -105,13 +106,18 @@ interface SupplierDetails {
   /** Лучшие цены поставщика из прайса базы знаний, по позициям заявки; из веба цен нет. */
   prices?: MarketPriceSample[] | undefined;
   /**
+   * Артикулы готовой продукции, подходящие заявке (п.9, 01.12.2026), уже отобранные
+   * `pickArticles`. В минимальную цену и порядок поставщиков не входят: для них есть `prices`.
+   */
+  articles?: MarketPriceSample[] | undefined;
+  /**
    * Цена веб-кандидата со страницы поставщика: число, валюта, единица. Нарочно НЕ в `prices`:
-   * там цены прайсов «по нашей базе», а «среднюю по интернету» считают по этому полю.
+   * там только цены прайсов и канала, проверенные на соответствие товару.
    */
   webPrice?: WebPrice | undefined;
   /**
    * Цены веб-кандидата со страницы по позициям заявки (с 28.10; `webPrice` - у прежних
-   * записей). Тоже НЕ в `prices`: средняя по интернету считается отдельно от базы.
+   * записей). Тоже НЕ в `prices`: происхождение цены видно по полю.
    */
   webPrices?: MarketPriceSample[] | undefined;
   /** Срок поставки текстом из условий карточки (у веб-кандидата - со страницы). */
@@ -154,6 +160,7 @@ const supplierDetailsShape = {
   address: z.string().min(1).optional(),
   contacts: z.string().min(1).optional(),
   prices: z.array(marketPriceSampleSchema).optional(),
+  articles: z.array(marketPriceSampleSchema).optional(),
   webPrice: z
     .object({
       amount: z.number().positive(),
@@ -243,11 +250,24 @@ export interface ShortlistEntry extends SupplierDetails {
   rankReason?: string | undefined;
   /**
    * «Почему в списке», собранное кодом после обогащения (`withShortlistReasons`): в показе
-   * вместо `rankReason` модели. Нет - запись сохранена раньше, показывается `rankReason`.
+   * вместо `rankReason` модели. Нет - запись сохранена раньше, показ соберёт её сам.
    */
   reason?: string | undefined;
   /** Проверка сайта перед показом (`checkShownSites`): открывается ли ссылка. */
   siteCheck?: SiteCheck | undefined;
+  /**
+   * Виды поставщика из карточки (п.9, 01.12.2026). Пусто - карточки нет или вид в ней не
+   * указан, в показе «вид не указан»; поля нет - карточку не прочитали (сбой, прежняя запись).
+   */
+  kinds?: SupplierKind[] | undefined;
+  /** Предложения карточки, подходящие запросу (`matchOfferings`). */
+  offerings?: ShortlistOffering[] | undefined;
+  /** Поставщик наносит, но технология в заявке не названа: подобрать прайс не к чему. */
+  technologyMissing?: true | undefined;
+  /** Недостающее с сайта поставщика и отраслевых сайтов: дословные цитаты (п.9, п.4). */
+  webDetails?: WebDetail[] | undefined;
+  /** Проверка в интернете не закончена: не хватило времени хода или лимита. */
+  unchecked?: UncheckedReason | undefined;
 }
 
 /** Предел длины строки «Почему в списке», собранной кодом. */
@@ -287,6 +307,11 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   rankReason: z.string().min(1).max(SHORTLIST_REASON_MAX_CHARS).optional(),
   reason: z.string().min(1).max(SHORTLIST_CODE_REASON_MAX_CHARS).optional(),
   siteCheck: siteCheckSchema.optional(),
+  kinds: z.array(z.enum(SUPPLIER_KINDS)).optional(),
+  offerings: z.array(shortlistOfferingSchema).optional(),
+  technologyMissing: z.literal(true).optional(),
+  webDetails: z.array(webDetailSchema).optional(),
+  unchecked: z.enum(UNCHECKED_REASONS).optional(),
   ...supplierDetailsShape,
 });
 
@@ -318,6 +343,27 @@ function dropLegacySources(raw: unknown): unknown {
   return cleaned;
 }
 
+/** Поля средней цены в прежних записях; по ним же узнаётся причина со сравнением с ней. */
+const LEGACY_AVERAGE_KEYS = ['market', 'webMarket', 'telegramMarket'] as const;
+
+/**
+ * Шорт-лист, собранный до отмены средней цены (п.6, 01.12.2026). Сами поля средней отбросит
+ * схема, а сохранённая «Почему в списке» сравнивала с ней цены («на 15% дешевле средней»),
+ * поэтому убирается и она: показ соберёт причину заново по данным строки.
+ */
+function dropLegacyAverage(raw: unknown): unknown {
+  if (!isRecord(raw) || !LEGACY_AVERAGE_KEYS.some((key) => key in raw)) return raw;
+  if (!Array.isArray(raw.entries)) return raw;
+  return {
+    ...raw,
+    entries: raw.entries.map((entry: unknown) => {
+      if (!isRecord(entry)) return entry;
+      const { reason: _reason, ...rest } = entry;
+      return rest;
+    }),
+  };
+}
+
 /** Состояние источника в шорт-листе: ok, недоступен или вообще не запрашивался. */
 export interface SourceStatus {
   source: SupplierSource;
@@ -343,26 +389,6 @@ export interface ShortlistProposal {
   truncated: number;
   sources: SourceStatus[];
   /**
-   * Средняя стоимость по рынку, посчитанная кодом при сборке. Нет в записях, сохранённых до
-   * появления поля: тогда в сообщении менеджеру «не рассчитывалась», а не «цен нет».
-   */
-  market?: MarketAverage | undefined;
-  /**
-   * Средняя по интернету: по ценам обогащённых веб-кандидатов (`webPrice`). Нет в записях,
-   * сохранённых до появления поля.
-   */
-  webMarket?: MarketAverage | undefined;
-  /**
-   * Средняя по цен закрытого Telegram-канала (этап 216): отдельно от базы и интернета, без
-   * выбросов по медиане. Нет поля - у канала цен не нашлось (или источник выключен).
-   */
-  telegramMarket?: MarketAverage | undefined;
-  /**
-   * Сколько цен со страниц веб-кандидатов не усреднено, потому что в заявке несколько позиций,
-   * а цена страницы не привязана к позиции. Нет поля - такого не было.
-   */
-  webPricesUnmatched?: number | undefined;
-  /**
    * Сколько кандидатов сравнивалось по критериям (срок, цена, рейтинг) и чем упорядочен
    * список: `model` - порядок дала модель, `rule` - правило кода. Нет в записях, сохранённых
    * до появления полей.
@@ -372,7 +398,7 @@ export interface ShortlistProposal {
 }
 export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef, unknown> =
   z.preprocess(
-    dropLegacySources,
+    (raw) => dropLegacyAverage(dropLegacySources(raw)),
     z.object({
       requestId: z.string().min(1),
       version: z.string().min(1),
@@ -381,10 +407,6 @@ export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef,
       entries: z.array(shortlistEntrySchema),
       truncated: z.number().int().nonnegative(),
       sources: z.array(sourceStatusSchema),
-      market: marketAverageSchema.optional(),
-      webMarket: marketAverageSchema.optional(),
-      telegramMarket: marketAverageSchema.optional(),
-      webPricesUnmatched: z.number().int().positive().optional(),
       compared: z.number().int().positive().optional(),
       orderMethod: z.enum(SHORTLIST_ORDER_METHODS).optional(),
     }),
@@ -405,11 +427,6 @@ export interface MergeOptions {
   limit: number;
   /** Идентификатор для кандидата не из базы: детерминированный по нормализованному названию. */
   externalId: (normalizedName: string) => string;
-  /**
-   * Сколько позиций в заявке. Нет значения - позиция одна. Цена веб-страницы к позиции не
-   * привязана, поэтому «средняя по интернету» считается только для заявки из одной позиции.
-   */
-  positionCount?: number | undefined;
   /** Сколько кандидатов сравнивать; по умолчанию `SHORTLIST_COMPARE_POOL`. */
   poolSize?: number | undefined;
   /** Названные сотрудником локации по порядку упоминания: их поставщики идут первыми. */
@@ -430,6 +447,7 @@ interface Group {
   address: string | undefined;
   contacts: string | undefined;
   prices: Map<string, MarketPriceSample>;
+  articles: MarketPriceSample[];
   webPrice: WebPrice | undefined;
   webPrices: MarketPriceSample[] | undefined;
   leadTime: string | undefined;
@@ -456,20 +474,6 @@ export interface MergeOutcome {
   pool?: ShortlistEntry[] | undefined;
   /** Сколько активных кандидатов не показано (из пула и сверх него). */
   truncated: number;
-  /**
-   * Средняя стоимость по ценам всех найденных поставщиков, кроме «не работаем». Нет поля -
-   * цен не нашлось вовсе (то же, что `{ status: 'none' }`).
-   */
-  market?: MarketAverage | undefined;
-  /**
-   * Средняя по интернету: цены `webPrice` веб-кандидатов, кроме «не работаем». Нет поля -
-   * веб-цен не нашлось. Валюты не смешиваются: у каждой валюты своя группа.
-   */
-  webMarket?: MarketAverage | undefined;
-  /** Средняя по ценам Telegram-канала (без выбросов); нет поля - у канала цен нет. */
-  telegramMarket?: MarketAverage | undefined;
-  /** Цен веб-кандидатов, не вошедших в среднюю из-за нескольких позиций заявки (нет - 0). */
-  webPricesUnmatched?: number | undefined;
   /** Сколько поставщиков исключено, потому что у карточки статус «не работаем» (нет - 0). */
   excludedInactive?: number | undefined;
 }
@@ -523,6 +527,7 @@ export function mergeCandidates(
         address: undefined,
         contacts: undefined,
         prices: new Map(),
+        articles: [],
         webPrice: undefined,
         webPrices: undefined,
         leadTime: undefined,
@@ -540,9 +545,7 @@ export function mergeCandidates(
     byName.set(normalized, group);
     group.sources.add(source);
     group.score = Math.max(group.score, candidate.score);
-    // Кандидат канала ранжируется как поставщик базы знаний (решение владельца, этап 216): его
-    // берёт в пул то же правило «сначала база», что и карточки с `supplierId`.
-    group.fromBase ||= candidate.supplierId !== undefined || source === 'telegram';
+    group.fromBase ||= candidate.supplierId !== undefined;
     // Происхождение полей: пометка «ИЗ ИНТЕРНЕТА» ставится только тем полям, значение которых
     // группа взяла именно у веб-кандидата (у базы поле уже есть - остаётся без пометки);
     // «из Telegram-канала» - по тому же правилу для кандидата канала.
@@ -579,6 +582,7 @@ export function mergeCandidates(
     for (const price of candidate.prices ?? []) {
       addPrice(group.prices, source === 'telegram' ? { ...price, fromTelegram: true } : price);
     }
+    group.articles.push(...(candidate.articles ?? []));
     group.status = mergeStatus(group.status, candidate.status);
     if (candidate.reference !== undefined && !group.references.includes(candidate.reference)) {
       group.references.push(candidate.reference);
@@ -586,8 +590,7 @@ export function mergeCandidates(
     }
   }
   const all = [...groups.values()];
-  const cappedOut = capTelegramPlaces(all);
-  const active = all.filter((group) => group.status !== 'inactive' && !cappedOut.has(group));
+  const active = all.filter((group) => group.status !== 'inactive');
   const entryOf = new Map(active.map((group) => [group.supplierId, toEntry(group)]));
   const tierOf = (group: Group): number => {
     const entry = entryOf.get(group.supplierId);
@@ -599,8 +602,11 @@ export function mergeCandidates(
   const locations = options.locations ?? [];
   const ranked = active.sort(
     (a, b) =>
-      // Топ собирается из базы, интернет только добирает места (этап 143): база в пул первой,
-      // внутри неё - названные локации, чтобы их поставщики не отсеялись при обрезке пула.
+      // Топ собирается из базы, канал добирает места после неё, интернет - после канала
+      // (решение владельца 01.12.2026): в том же порядке источники идут в пул, чтобы при его
+      // обрезке канал не вытеснил базу, а интернет - канал. Внутри источника первыми идут
+      // названные локации, чтобы их поставщики не отсеялись.
+      groupSourceRank(a) - groupSourceRank(b) ||
       Number(b.fromBase) - Number(a.fromBase) ||
       locationIndexOf(a, locations) - locationIndexOf(b, locations) ||
       tierOf(b) - tierOf(a) ||
@@ -612,30 +618,6 @@ export function mergeCandidates(
       Number(b.email !== undefined) - Number(a.email !== undefined) ||
       (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
   );
-  // Рынок - все найденные цены, а не только показанных строк; «не работаем» не ориентир.
-  // Цены канала в среднюю по базе не входят (у них своя средняя ниже): они не проходят отбор
-  // прайсов базы и искажали бы «среднюю по нашей базе».
-  const allPrices = active.flatMap((group) => [...group.prices.values()]);
-  const market = computeMarketAverage(allPrices.filter((price) => price.fromTelegram !== true));
-  // Канал: цены прошли проверку соответствия при разборе постов, но выбросы по медиане
-  // отсекаются и здесь (как у интернета): одна цена за другую фасовку не должна двигать среднюю.
-  const telegramMarket = computeMarketAverage(
-    dropPriceOutliers(allPrices.filter((price) => price.fromTelegram === true)),
-  );
-  // Интернет - отдельная средняя по ценам со страниц. Цены по позициям (`webPrices`, с 28.10)
-  // усредняются по позициям, как база. Прежняя одна цена без позиции (`webPrice`) при
-  // нескольких позициях заявки не усредняется: цены разных товаров смешались бы в одно число.
-  // Цены со страниц не проходят проверку соответствия товара, поэтому явные выбросы по медиане
-  // (8,63 ₽ за часы) отсекаются здесь, а не попадают в среднюю.
-  const singlePosition = (options.positionCount ?? 1) <= 1;
-  const itemPrices = active.flatMap((group) => group.webPrices ?? []);
-  const legacyPrices = active.flatMap((group) =>
-    group.webPrices === undefined && group.webPrice !== undefined ? [group.webPrice] : [],
-  );
-  const webMarket = computeMarketAverage(
-    dropPriceOutliers(singlePosition ? [...itemPrices, ...legacyPrices] : itemPrices),
-  );
-  const webPricesUnmatched = singlePosition ? 0 : legacyPrices.length;
   const poolLimit = options.poolSize ?? SHORTLIST_COMPARE_POOL;
   const pool = ranked
     .slice(0, poolLimit)
@@ -645,14 +627,8 @@ export function mergeCandidates(
   return {
     entries: kept,
     ...(pool.length === 0 ? {} : { pool }),
-    ...(market.status === 'none' ? {} : { market }),
-    ...(webMarket.status === 'none' ? {} : { webMarket }),
-    ...(telegramMarket.status === 'none' ? {} : { telegramMarket }),
-    ...(webPricesUnmatched === 0 ? {} : { webPricesUnmatched }),
-    truncated: ranked.length - kept.length + cappedOut.size,
-    ...(all.length - cappedOut.size > active.length
-      ? { excludedInactive: all.length - cappedOut.size - active.length }
-      : {}),
+    truncated: ranked.length - kept.length,
+    ...(all.length > active.length ? { excludedInactive: all.length - active.length } : {}),
   };
 }
 
@@ -669,6 +645,7 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.address === undefined ? {} : { address: group.address }),
     ...(group.contacts === undefined ? {} : { contacts: group.contacts }),
     ...(group.prices.size === 0 ? {} : { prices: [...group.prices.values()] }),
+    ...(group.articles.length === 0 ? {} : { articles: pickArticles(group.articles) }),
     ...(group.webPrice === undefined ? {} : { webPrice: group.webPrice }),
     ...(group.webPrices === undefined ? {} : { webPrices: group.webPrices }),
     ...(group.leadTime === undefined ? {} : { leadTime: group.leadTime }),
@@ -696,31 +673,12 @@ function telegramFieldsOfGroup(group: Group): TelegramField[] {
   );
 }
 
-/** Есть ли у группы цена, которую не отнести к приблизительной (проверенная). */
-function hasVerifiedPrice(group: Group): boolean {
-  return [...group.prices.values()].some((price) => price.approximate !== true);
-}
-
 /**
- * Группы канала без карточки в базе, не уместившиеся в `TELEGRAM_MAX_SHORTLIST_PLACES`: канал
- * ранжируется на уровне базы, но не вытесняет её целиком. Остаются лучшие: с проверенной ценой,
- * затем по оценке и названию. Поставщик, найденный и в базе, под предел не попадает.
+ * Ранг источника группы для набора пула: карточка или подсказка базы, затем Telegram-канал,
+ * затем интернет (тот же порядок, что у показа, см. `sourceRankOf`).
  */
-function capTelegramPlaces(groups: readonly Group[]): Set<Group> {
-  const channelOnly = groups
-    .filter(
-      (group) =>
-        group.status !== 'inactive' &&
-        group.sources.has('telegram') &&
-        !group.sources.has('knowledge'),
-    )
-    .sort(
-      (a, b) =>
-        Number(hasVerifiedPrice(b)) - Number(hasVerifiedPrice(a)) ||
-        b.score - a.score ||
-        (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
-    );
-  return new Set(channelOnly.slice(TELEGRAM_MAX_SHORTLIST_PLACES));
+function groupSourceRank(group: Group): SourceRank {
+  return group.fromBase ? SOURCE_RANKS.base : sourceRankOf({ sources: [...group.sources] });
 }
 
 /** Строковые поля группы, которые берутся у кандидата «первое непустое» и помечаются. */
@@ -851,7 +809,7 @@ function priceKey(price: MarketPriceSample): string {
  * Добавить цену поставщика; для одной позиции, валюты и единицы остаётся одна. Точная цена
  * важнее приблизительной, даже если та ниже: иначе чужой товар вытеснил бы нашу. Среди равных по
  * точности цена базы важнее цены канала даже при большей сумме (канал не подменяет базу и
- * её среднюю); затем самая низкая. Признак происхождения едет вместе с выигравшей ценой.
+ * её цены); затем самая низкая. Признак происхождения едет вместе с выигравшей ценой.
  */
 function addPrice(prices: Map<string, MarketPriceSample>, price: MarketPriceSample): void {
   const key = priceKey(price);

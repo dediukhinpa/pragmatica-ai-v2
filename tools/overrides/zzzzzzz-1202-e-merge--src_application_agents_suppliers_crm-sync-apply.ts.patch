@@ -1,0 +1,32 @@
+--- src/application/agents/suppliers/crm-sync-apply.ts
++++ src/application/agents/suppliers/crm-sync-apply.ts
+@@ -1,6 +1,7 @@
+ import { stableHash } from '@business-ai/core';
+ import type { Clock } from '@business-ai/core';
+ import { MAX_CONTACTS, MAX_SUPPLY_ITEMS, normalizeEmail, normalizePhone, type SupplierCard } from '../../../domain/supplier-card';
++import { MAX_SUPPLIER_LOCATIONS, MAX_SUPPLIER_OFFERINGS } from '../../../domain/supplier-card-extra';
+ import { normalizeSupplierName } from '../../../domain/shortlist';
+ import { enrichOrCreateSupplier, prepareFields, type DomainIndex, type EnrichmentFields, type EnrichmentOptions, type EnrichmentOutcome, type EnrichmentSource, type EnrichmentSuppliers } from './card-enrichment';
+ import { findEnrichmentConflicts } from './card-enrichment-conflicts';
+@@ -45,7 +46,8 @@
+ export interface CompanyApplied {
+   /**
+    * Как у общего обогащения, плюс `over_limit`: пустые поля есть, но запись обрезала бы
+-   * списки карточки (контактов или видов продукции больше предела), поэтому не пишем ничего.
++   * списки карточки (контакты, виды продукции, адреса или предложения больше предела),
++   * поэтому не пишем ничего.
+    */
+   kind: EnrichmentOutcome['kind'] | 'over_limit';
+   supplierId: string | null;
+@@ -134,7 +136,10 @@
+  */
+ function isOverLimit(card: SupplierCard): boolean {
+   return (
+-    card.contacts.length > MAX_CONTACTS || card.supplies.categories.length > MAX_SUPPLY_ITEMS
++    card.contacts.length > MAX_CONTACTS ||
++    card.supplies.categories.length > MAX_SUPPLY_ITEMS ||
++    (card.locations?.length ?? 0) > MAX_SUPPLIER_LOCATIONS ||
++    (card.offerings?.length ?? 0) > MAX_SUPPLIER_OFFERINGS
+   );
+ }
+ 

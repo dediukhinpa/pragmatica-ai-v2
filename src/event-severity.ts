@@ -24,6 +24,11 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Этап 9t: ход сотрудника закончился без текста даже после автоповтора платформы, вместо
   // пустого сообщения сотруднику ушло сообщение об ошибке. Ответа сотрудник не получил - serious.
   empty_reply_guarded: 'serious',
+  // П.11: файл или список «заполнено / осталось» не дошёл до сотрудника. Список потом
+  // дописывается к ответу (`fill_report_appended`), поэтому его сбой - warning, а файла - serious.
+  document_not_sent: 'serious',
+  fill_report_not_sent: 'warning',
+  fill_report_appended: 'info',
   answer_limit_reached: 'serious',
   // Суточный забор реестра Минпромторга: успех - счётчики (info); осечка хрупкого забора -
   // warning (индекс не обновился, повтор завтра по расписанию, оповещение владельцу).
@@ -33,6 +38,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   price_spots_unavailable: 'warning',
   shortlist_paging: 'info',
   shortlist_paging_base_research: 'info',
+  shortlist_paging_channel: 'info',
   shortlist_paging_web_step: 'info',
   shortlist_paging_base_unavailable: 'warning',
   shortlist_paging_card_lookup_failed: 'warning',
@@ -40,6 +46,17 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_discovery: 'info',
   supplier_discovery_prepare: 'info',
   supplier_site_contacts: 'info',
+  // П.4 и 5: сводка по кандидатам и отраслевые сайты. Сбой не мешает пополнению базы, сводки
+  // просто нет. Отброшенные адреса списка - ошибка в настройке, её должен увидеть владелец.
+  contact_autosave: 'info',
+  contact_autosave_failed: 'warning',
+  contact_autosave_audit_failed: 'warning',
+  supplier_digest: 'info',
+  supplier_digest_failed: 'warning',
+  industry_sites: 'info',
+  industry_sites_search_failed: 'warning',
+  industry_sites_read_failed: 'warning',
+  industry_sites_rejected: 'warning',
   supplier_discovery_base_scan_capped: 'warning',
   // Этап 230: наши реквизиты как данные. Нет записи юрлица - договор не собран (fail closed);
   // печатный блок шаблона расходится с записью - тоже отказ; запись изменена сотрудником
@@ -98,6 +115,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_rating_cache_read_failed: 'serious',
   supplier_rating_cache_write_failed: 'serious',
   supplier_rating_model_failed: 'serious',
+  supplier_update_form_audit_failed: 'serious',
   supplier_template_failed: 'serious',
   supplier_template_file_unavailable: 'serious',
   order_reply_held_overflow: 'warning',
@@ -141,6 +159,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_crm_sync: 'info',
   supplier_crm_sync_rejected: 'warning',
   supplier_crm_sync_audit_failed: 'warning',
+  // Список 01.12, п. 7-8: тип или вид уже записан в карточку, не записалась строка аудита.
+  supplier_classify_audit_failed: 'warning',
   supplier_crm_sync_access_denied: 'warning',
   // Ревью 221: расхождение связи компании с карточкой решает человек; фильтр признака
   // «поставщик» на портале, скорее всего, не сработал или не нашёл ни одной компании.
@@ -148,6 +168,18 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_crm_sync_filter_suspect: 'warning',
   crm_suppliers_sync_ignored: 'warning',
   bitrix24_crm_suppliers: 'info',
+  // П.12 от 01.12: ночной проход. Занятая блокировка - штатно (идёт ручной проход, тик
+  // повторится). Незаконченный проход, потеря блокировки, непрочитанные части карточек и
+  // подозрительная пропажа означают неполные сведения: на них смотрит владелец.
+  supplier_crm_sync_busy: 'info',
+  supplier_crm_sync_incomplete: 'warning',
+  supplier_crm_sync_lock_lost: 'warning',
+  supplier_crm_sync_unlock_failed: 'warning',
+  supplier_crm_sync_unread: 'warning',
+  supplier_crm_sync_missing_suspect: 'warning',
+  // Пункты отчёта не потеряны, но их никто не видит: ждут получателя или следующей отправки.
+  supplier_crm_report_no_recipient: 'warning',
+  supplier_crm_report_failed: 'warning',
   // Этап 222: обзор почты сотрудников и предложения завести карточки. Сбой оценки письма или
   // ящика одного сотрудника - пропуск без остановки прохода; закрытое после предела повторов
   // письмо и сбой записи ответа - потеря сведений, на неё смотрит человек. Итог прохода и ответ
@@ -216,6 +248,14 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   intake_attachments_failed: 'warning',
   shortlist_xlsx_unavailable: 'warning',
   shortlist_xlsx_failed: 'warning',
+  shortlist_xlsx_note_failed: 'warning',
+  shortlist_profiles_failed: 'warning',
+  shortlist_cards_failed: 'warning',
+  shortlist_cards_audit_failed: 'warning',
+  // Дополнение с сайтов и запас времени хода: список уходит и без них, с пометкой.
+  shortlist_web_details: 'info',
+  shortlist_web_details_failed: 'warning',
+  shortlist_time_reserve: 'warning',
   supplier_site_model_failed: 'warning',
   supplier_contacts_search_failed: 'warning',
   site_pages_pick_failed: 'warning',

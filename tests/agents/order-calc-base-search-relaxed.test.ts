@@ -146,7 +146,7 @@ describe('поиск по базе: ослабленный', () => {
     expect(hits.has('doc-free')).toBe(false);
     expect(hits.get('house')?.score).toBe(0.5);
   });
-  test('неполное совпадение: цена приблизительная, вне средней и яруса «с ценами»', async () => {
+  test('неполное совпадение: цена приблизительная, вне яруса «с ценами»', async () => {
     const deps = await seed('мёд липовый башкирский в банках');
     await deps.prices.saveImport(
       'peroni',
@@ -169,10 +169,8 @@ describe('поиск по базе: ослабленный', () => {
     expect(priceOf('honey')?.approximate).toBe(true);
     expect(priceOf('peroni')?.approximate).toBe(true);
     const out = await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
-    // Приблизительные цены не входят в среднюю и не считаются ценой поставщика базы.
+    // Приблизительные цены не считаются ценой поставщика базы.
     const proposal = await loadProposal(deps, REQUEST_ID);
-    const group = proposal?.market?.status === 'ok' ? proposal.market.groups[0] : undefined;
-    expect(group).toBeUndefined();
     expect(JSON.stringify(out)).toContain('"baseSuppliersWithPrice":0');
     const names = proposal?.entries.map((entry) => entry.supplierId) ?? [];
     expect(names.indexOf('honey')).toBeLessThan(names.indexOf('peroni'));

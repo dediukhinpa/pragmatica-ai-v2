@@ -18,6 +18,7 @@ import {
   UNASSIGNED_MAIL_NAMESPACE,
   type OrderCalcDeps,
 } from './deps';
+import { supplierOfRequest } from './request-suppliers';
 import {
   closeUnassignedIndex,
   ensureMailIndex,
@@ -134,6 +135,30 @@ export function buildSentIndex(sent: readonly SentRecord[]): SentIndex {
 
 const isSentIndex = (sent: readonly SentRecord[] | SentIndex): sent is SentIndex =>
   sent instanceof Map;
+
+/**
+ * Индекс отправок для письма с одного адреса. Поставщик, чей адрес нашёлся в общей базе
+ * (`registryIds`), привязывается к любой своей заявке, как раньше. Поставщик, чей адрес записан
+ * только в заявке (`pairs`), - лишь к этой заявке: id поставщика вне базы у разных заявок общий,
+ * а адреса в них могут отличаться.
+ */
+export function scopeSentIndex(
+  index: SentIndex,
+  registryIds: readonly string[],
+  pairs: readonly RouteCandidate[],
+): SentIndex {
+  const own = pairs.filter((pair) => !registryIds.includes(pair.supplierId));
+  if (own.length === 0) return index;
+  const scoped = new Map(index);
+  for (const supplierId of new Set(own.map((pair) => pair.supplierId))) {
+    const allowed = new Set(
+      own.filter((pair) => pair.supplierId === supplierId).map((pair) => pair.requestId),
+    );
+    const entries = index.get(supplierId) ?? [];
+    scoped.set(supplierId, entries.filter((entry) => allowed.has(entry.requestId)));
+  }
+  return scoped;
+}
 
 /**
  * Привязать письмо отправителя к заявке. Кандидаты - только заявки, по которым ЭТОМУ
@@ -357,8 +382,9 @@ export async function candidateNames(
 ): Promise<Map<string, string>> {
   const names = new Map<string, string>();
   for (const candidate of candidates) {
-    const supplier = await deps.suppliers.get(candidate.supplierId);
-    names.set(candidate.supplierId, supplier?.name ?? candidate.supplierId);
+    const { requestId, supplierId } = candidate;
+    const supplier = await supplierOfRequest(deps, requestId, supplierId);
+    names.set(supplierId, supplier?.name ?? supplierId);
   }
   return names;
 }

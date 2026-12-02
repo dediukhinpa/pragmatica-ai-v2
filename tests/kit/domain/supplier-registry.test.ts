@@ -4,6 +4,7 @@ import {
   matchRegistry,
   parseRegistryPage,
   registryKindOfUrl,
+  supplierSiteCandidates,
   supplierSiteFromHits,
 } from '../../../src/kit/domain/supplier-registry';
 import { supplierSearchName } from '../../../src/kit/domain/price-draft-name';
@@ -172,6 +173,23 @@ describe('сайт компании из выдачи поиска', () => {
     const ftp = [{ title: 'Медовый дом', url: 'ftp://medovdom.example' }];
     expect(supplierSiteFromHits('Медовый дом', ftp)).toBeNull();
     expect(supplierSiteFromHits('', hits)).toBeNull();
+  });
+});
+
+describe('отраслевые сайты из списка не бывают сайтом поставщика', () => {
+  const PORTAL = { title: 'Луна-Пак: обзор', url: 'https://news.otrasl.example/luna-pak' };
+  const OWN = { title: 'Луна-Пак', url: 'https://luna-pack.example/' };
+
+  test('сайт из списка отсеян вместе с поддоменом, сайт компании остаётся', () => {
+    const hits = [PORTAL, OWN];
+    expect(supplierSiteCandidates(hits, ['otrasl.example'])).toEqual([OWN]);
+    expect(supplierSiteFromHits('Луна-Пак', hits, ['otrasl.example'])).toBe(OWN.url);
+    expect(supplierSiteFromHits('Луна-Пак', [PORTAL], ['otrasl.example'])).toBeNull();
+  });
+
+  test('без списка отбор прежний', () => {
+    expect(supplierSiteCandidates([PORTAL, OWN])).toEqual([PORTAL, OWN]);
+    expect(supplierSiteFromHits('Луна-Пак', [PORTAL, OWN])).toBe(PORTAL.url);
   });
 });
 

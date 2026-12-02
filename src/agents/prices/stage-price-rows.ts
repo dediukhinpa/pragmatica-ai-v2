@@ -4,9 +4,16 @@ import { DomainError } from '@business-ai/core';
 import { defineTool, type ToolContext } from '@business-ai/core';
 import { failureName, recordWorkOwner, stableHash } from '@business-ai/core';
 import { workSubject } from '../shared/work-owner.owned';
+import {
+  countStockFields,
+  stockCountsSchema,
+  type StockCounts,
+} from '../../kit/domain/price-stock';
+import { countVat, vatCountsSchema, type VatCounts } from '../../kit/domain/price-vat';
 import type { PricesDeps } from './deps';
 import {
   MAX_SKIPPED_LISTED,
+  hasStockColumns,
   openPriceTable,
   priceTableInputShape,
   rejectedSchema,
@@ -14,7 +21,12 @@ import {
   type PriceTableInput,
 } from './normalize-price-table';
 import { runSavedScript, type SavedScriptOutcome } from './script-import';
-import { recordSource, stagingImportId } from './staging-source';
+import {
+  isForeignStaging,
+  recordSource,
+  releaseUnattended,
+  stagingImportId,
+} from './staging-source';
 import { appendSourceCells, discardSourceCells } from './source-cells';
 
 export { stagingImportId } from './staging-source';
@@ -70,6 +82,10 @@ interface StageOutput {
    * целиком, нераспознанные строки. Фиксацию они не блокируют для предложения (не диск).
    */
   warnings?: string[] | undefined;
+  /** Сколько позиций куска с остатком, его датой и описанием; нет - столбцов не указали. */
+  stockCounts?: StockCounts | undefined;
+  /** Сколько позиций куска с каждым признаком НДС; нет - признака нет ни у одной. */
+  vatCounts?: VatCounts | undefined;
   /** Файл разобран сохранённым скриптом поставщика (без столбцов): остальные вызовы не нужны. */
   viaSavedScript?: boolean | undefined;
   /** Сохранённый скрипт не подошёл (ошибка или не прошёл сверку): разбор обычным путём. */
@@ -117,13 +133,18 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
     skippedRows: z.array(skippedSchema),
     truncated: z.boolean(),
     warnings: z.array(z.string()).optional(),
+    stockCounts: stockCountsSchema.optional(),
+    vatCounts: vatCountsSchema.optional(),
     viaSavedScript: z.boolean().optional(),
     savedScriptFailed: z.boolean().optional(),
   }),
   async execute(input, deps, context) {
     const { source, parsed, table } = await openPriceTable(deps, input, context);
+    const importId = stagingImportId(input.supplierId, source.hash);
+    // Плановый ход чужой набор не продолжает, а собирает свой заново: см. `isForeignStaging`.
+    const reset = input.reset || (await isForeignStaging(deps, importId, context));
     // Сохранённый скрипт поставщика идёт первым и без модели; не подошёл - обычный разбор.
-    const auto = await autoScriptStep(deps, input, { source, parsed }, context);
+    const auto = await autoScriptStep(deps, { ...input, reset }, { source, parsed }, context);
     if (auto.output !== null) return auto.output;
     const fromRow = Math.max(input.fromRow ?? input.headerRows, input.headerRows);
     const toRow = Math.min(input.toRow ?? Infinity, fromRow + STAGE_CHUNK_ROWS, table.length);
@@ -151,8 +172,7 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
     if (parsed.truncated) {
       warnings.push('Файл прочитан не целиком (лимиты разбора): часть позиций не попала.');
     }
-    const importId = stagingImportId(input.supplierId, source.hash);
-    if (input.reset) {
+    if (reset) {
       await deps.staging.discard(importId);
       await discardSourceCells(deps, importId);
     }
@@ -164,16 +184,19 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
         columns: input.columns,
         defaultCurrency: currencyCode,
         date: deps.clock.now().toISOString(),
+        soleTable: parsed.tables.length === 1,
       },
       fromRow,
       toRow,
     );
+    const vatCounts = countVat(rows.items);
     if (rows.rejected.length > 0) {
       warnings.push(
         `Строк, которые не удалось разобрать: ${rows.rejected.length} (пропущены, значения не ` +
           'подставлены).',
       );
     }
+    warnings.push(...rows.stockWarnings);
     // Ключ куска включает разбор: тот же диапазон с другими столбцами это другой кусок,
     // и его дубли поймает проверка при фиксации.
     const key = stableHash({
@@ -185,6 +208,7 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
       defaultCurrency: currencyCode,
     });
     const tableDataRows = countDataRows(table, input.headerRows, input.columns);
+    await releaseUnattended(deps, importId, context);
     const totalStaged = await deps.staging.append(
       importId,
       { supplierId: input.supplierId, fileHash: source.hash },
@@ -199,7 +223,7 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
       },
       deps.clock.now(),
     );
-    await recordSource(deps, importId, source.path, source.meta);
+    await recordSource(deps, importId, source.path, source.meta, context);
     // Координаты цен нужны правке цен в исходном файле; их сбой не должен ронять разбор прайса:
     // без записи правка на месте просто недоступна (как для старых импортов).
     await appendSourceCells(
@@ -231,6 +255,8 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
       skippedRows: rows.skipped.slice(0, MAX_SKIPPED_LISTED),
       truncated: parsed.truncated,
       warnings,
+      ...(hasStockColumns(input.columns) ? { stockCounts: countStockFields(rows.items) } : {}),
+      ...(vatCounts === undefined ? {} : { vatCounts }),
       ...(auto.failed ? { savedScriptFailed: true } : {}),
     };
   },
@@ -293,7 +319,12 @@ async function autoScriptStep(
     outcome = { status: 'failed', code: 'unavailable' };
   }
   if (outcome.status === 'applied') {
-    return { output: { ...doneByScript(outcome.staged), staged: outcome.staged }, failed: false };
+    const output: StageOutput = {
+      ...doneByScript(outcome.staged),
+      staged: outcome.staged,
+      ...(outcome.warnings.length === 0 ? {} : { warnings: outcome.warnings }),
+    };
+    return { output, failed: false };
   }
   return { output: null, failed: outcome.status === 'failed' };
 }

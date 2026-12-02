@@ -1,0 +1,254 @@
+--- src/application/agents/order-calc/supplier-enrich.ts
++++ src/application/agents/order-calc/supplier-enrich.ts
+@@ -8,12 +8,12 @@
+ import { type SupplierCard } from '../../../domain/supplier-card';
+ import { cardPlace, cardSearchCity } from '../../../domain/supplier-card-extra';
+ import type { SupplierSiteChooser } from '../../../ports/web-candidate-model';
+-import type { WebSearchHit } from '@business-ai/core';
++import type { WebPage, WebSearchHit } from '@business-ai/core';
+ import type { ToolContext } from '@business-ai/core';
+ import { externalQueryProblem, isWebSearchLimited, mapPool, readState, runAuditedWebSearch, runAuditedWebUrlRead, stableHash, toStoredJson } from '@business-ai/core';
+-import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './deps';
++import { EXTERNAL_SUPPLIER_PREFIX, type ContactAutosaveEvidence, type ContactAutosaveSession, type OrderCalcDeps } from './deps';
+ import { codeOf, enrichmentQuery, withTimeout } from './web-enrichment';
+-import { readCandidatePageTexts } from './web-page-facts';
++import { labelledPageText, readCandidatePages } from './web-page-facts';
+ 
+ /**
+  * Обогащение карточек поставщиков базы через интернет (этап 121, тема 4). Для показанного в
+@@ -21,8 +21,9 @@
+  * сайта: поиск (Яндекс) по названию, затем страницы реестров юрлиц (checko, rusprofile,
+  * list-org), которые разбирает КОД по разметке, затем сайт поставщика (чтение страниц и
+  * извлечение фактов существующим обогащением). Найденное показывается в шорт-листе с
+- * пометкой «из интернета». В карточку без подтверждения сотрудника ничего не пишется; ФИО
+- * руководителя с реестра не читается вовсе, страницы реестров модели не отдаются.
++ * пометкой «из интернета». Страницы реестров модели не отдаются, ФИО этот модуль не читает. В
++ * карточку без ответа сотрудника ничего не пишется, кроме контактов при включённом
++ * `contactAutosave`: ему передаются уже прочитанные страницы, проверки и запись - там.
+  */
+ 
+ /** Пространство кэша: ключ - поставщик, значение - результат с отметкой времени. */
+@@ -137,13 +138,24 @@
+  */
+ const ENRICH_RULES_VERSION = 9;
+ 
+-/** Ключ кэша зависит от того, что искали: правка названия или ИНН в карточке сбрасывает кэш. */
+-function fingerprintOf(card: SupplierCard): string {
++/** Отраслевые сайты из списка: сайтом поставщика быть не могут. Выключены - список пуст. */
++function industryDomainsOf(deps: OrderCalcDeps): readonly string[] {
++  return deps.industrySites?.domains ?? [];
++}
++
++/**
++ * Ключ кэша зависит от того, что искали: правка названия или ИНН в карточке сбрасывает кэш.
++ * Список отраслевых сайтов входит в ключ, когда он есть: иначе сайт, найденный до появления
++ * списка, показывался бы как сайт поставщика весь срок кэша.
++ */
++function fingerprintOf(deps: OrderCalcDeps, card: SupplierCard): string {
++  const industry = industryDomainsOf(deps);
+   return stableHash([
+     ENRICH_RULES_VERSION,
+     supplierSearchName(card.name),
+     card.inn ?? null,
+     cardSearchCity(card) ?? null,
++    ...(industry.length === 0 ? [] : [[...industry].sort()]),
+   ]);
+ }
+ 
+@@ -158,7 +170,7 @@
+     // Повреждённый кэш - как будто его нет: платить за поиск лучше, чем ронять сборку.
+     return null;
+   }
+-  if (cached === null || cached.fingerprint !== fingerprintOf(card)) return null;
++  if (cached === null || cached.fingerprint !== fingerprintOf(deps, card)) return null;
+   const age = deps.clock.now().getTime() - Date.parse(cached.fetchedAt);
+   if (!Number.isFinite(age) || age < 0 || age >= SUPPLIER_ENRICH_CACHE_DAYS * MS_PER_DAY) {
+     return null;
+@@ -173,7 +185,7 @@
+ ): Promise<void> {
+   const value = {
+     fetchedAt: deps.clock.now().toISOString(),
+-    fingerprint: fingerprintOf(card),
++    fingerprint: fingerprintOf(deps, card),
+     result,
+   };
+   // `done`: запись не «живое состояние», её уберёт обычная ретенция; срок кэша проверяется
+@@ -205,6 +217,13 @@
+   return { query, siteQuery, piiAllowed };
+ }
+ 
++/** Убрать сайт, если это отраслевой сайт из списка: сайтом поставщика он не бывает. */
++function withoutIndustrySite(deps: OrderCalcDeps, found: SupplierEnrichment): SupplierEnrichment {
++  const { site, ...rest } = found;
++  if (site === undefined) return found;
++  return industryDomainsOf(deps).includes(registrableDomain(site)) ? rest : found;
++}
++
+ /** Поля, при наличии которых чтение следующих страниц реестра не нужно. */
+ const REGISTRY_FULL_FIELDS = ['city', 'phone', 'email', 'site'] as const;
+ 
+@@ -219,6 +238,7 @@
+   context: ToolContext,
+   card: SupplierCard,
+   urls: readonly string[],
++  evidence: ContactAutosaveEvidence | undefined,
+ ): Promise<SupplierEnrichment | null> {
+   let best: SupplierEnrichment | null = null;
+   for (const url of urls.slice(0, REGISTRY_READS_PER_SUPPLIER)) {
+@@ -230,7 +250,8 @@
+     if (data === null) continue;
+     const match = matchRegistry({ name: supplierSearchName(card.name), inn: card.inn }, data);
+     if (match === null) continue;
+-    const page = enrichmentFromRegistry(match, data);
++    evidence?.registryPages.push({ url: outcome.pages[0]?.url ?? url, html });
++    const page = withoutIndustrySite(deps, enrichmentFromRegistry(match, data));
+     if (best === null) {
+       best = page;
+     } else if (page.match === 'inn' && best.match !== 'inn') {
+@@ -251,11 +272,14 @@
+   context: ToolContext,
+   card: Pick<SupplierCard, 'name'>,
+   siteUrl: string,
++  onPages?: (pages: readonly WebPage[]) => void,
+ ): Promise<Partial<SupplierEnrichment>> {
+   const enricher = deps.webEnricher;
+   if (enricher === undefined) return {};
+-  const texts = await readCandidatePageTexts(deps, context, siteUrl);
+-  if (texts.length === 0) return {};
++  const pages = await readCandidatePages(deps, context, siteUrl);
++  if (pages.length === 0) return {};
++  onPages?.(pages);
++  const texts = pages.map(labelledPageText);
+   try {
+     const raw = await withTimeout(
+       (signal) => enricher.extract({ name: card.name, url: siteUrl, texts }, { signal }),
+@@ -367,8 +391,9 @@
+ ): Promise<SiteChoice> {
+   const name = supplierSearchName(card.name);
+   const withModel = deps.supplierSiteChooser !== undefined;
++  const excluded = industryDomainsOf(deps);
+   if (!withModel) {
+-    const first = supplierSiteFromHits(name, hits);
++    const first = supplierSiteFromHits(name, hits, excluded);
+     if (first !== null) return { url: first, by: 'rule', modelFailed: false };
+   }
+   const search = await runAuditedWebSearch(deps, context, query.siteQuery, {
+@@ -378,9 +403,10 @@
+   });
+   const all = [...hits, ...search.hits];
+   if (!withModel) {
+-    return { url: supplierSiteFromHits(name, search.hits), by: 'rule', modelFailed: false };
++    const url = supplierSiteFromHits(name, search.hits, excluded);
++    return { url, by: 'rule', modelFailed: false };
+   }
+-  const candidates = supplierSiteCandidates(all).slice(0, SITE_CHOICE_HITS_MAX);
++  const candidates = supplierSiteCandidates(all, excluded).slice(0, SITE_CHOICE_HITS_MAX);
+   if (candidates.length === 0) return { url: null, by: 'model_none', modelFailed: false };
+   const urls = candidates.map((hit) => hit.url);
+   const answer = await askChooser(deps, context, (chooser, signal) =>
+@@ -400,7 +426,7 @@
+   );
+   const chosen = answer === undefined ? undefined : parseSupplierSiteChoice(answer, urls);
+   if (chosen === undefined) {
+-    return { url: supplierSiteFromHits(name, all), by: 'rule', modelFailed: true };
++    return { url: supplierSiteFromHits(name, all, excluded), by: 'rule', modelFailed: true };
+   }
+   return { url: chosen, by: chosen === null ? 'model_none' : 'model', modelFailed: false };
+ }
+@@ -442,6 +468,7 @@
+   card: SupplierCard,
+   query: SupplierQueries,
+   stats: EnrichStats,
++  evidence: ContactAutosaveEvidence | undefined,
+ ): Promise<OneResult> {
+   // Без сайта и ИНН в карточке: сначала короткая проверка, что название - компания. «Вяленые
+   // фрукты и орехи» - категория из имени файла прайса, поиск по ней приводит на мусор (28.10).
+@@ -482,7 +509,7 @@
+   const registryUrls = search.hits
+     .filter((hit) => registryKindOfUrl(hit.url) !== null)
+     .map((hit) => hit.url);
+-  const registry = await findInRegistries(deps, context, card, registryUrls);
++  const registry = await findInRegistries(deps, context, card, registryUrls, evidence);
+   let found: SupplierEnrichment | null = registry;
+   // Сайт: найденный на реестре (после совпадения), указанный в карточке, иначе из выдачи.
+   let siteUrl = siteUrlOf(registry?.site ?? card.website);
+@@ -504,7 +531,9 @@
+   if (siteUrl !== null) {
+     const base: SupplierEnrichment = found ?? { match: 'site', site: siteUrl };
+     if (needsSiteRead(base, card)) {
+-      const facts = await enrichFromSite(deps, context, card, siteUrl);
++      const facts = await enrichFromSite(deps, context, card, siteUrl, (pages) =>
++        evidence?.sitePages.push(...pages.map(({ url, text }) => ({ url, text }))),
++      );
+       siteHit = Object.keys(facts).length > 0;
+       if (siteHit) {
+         found = {
+@@ -540,6 +569,41 @@
+ }
+ 
+ /**
++ * Начать запись контактов; `null` - её нет или она в этом ходе запрещена. Сбой проверки права
++ * равен отказу: обогащение идёт как обычно, в карточки ничего не пишется.
++ */
++async function startAutosave(
++  deps: OrderCalcDeps,
++  context: ToolContext,
++): Promise<ContactAutosaveSession | null> {
++  if (deps.contactAutosave === undefined) return null;
++  try {
++    return await deps.contactAutosave.start(context);
++  } catch (error) {
++    if (context.signal?.aborted === true) throw error;
++    deps.log?.('contact_autosave_failed', { code: codeOf(error) });
++    return null;
++  }
++}
++
++/** Записать контакты одного поставщика. Сбой записи не портит уже найденное обогащением. */
++async function autosaveContacts(
++  deps: OrderCalcDeps,
++  context: ToolContext,
++  session: ContactAutosaveSession | null,
++  evidence: ContactAutosaveEvidence | undefined,
++): Promise<void> {
++  if (session === null || evidence === undefined) return;
++  if (evidence.registryPages.length === 0 && evidence.sitePages.length === 0) return;
++  try {
++    await session.save(evidence);
++  } catch (error) {
++    if (context.signal?.aborted === true) throw error;
++    deps.log?.('contact_autosave_failed', { code: codeOf(error) });
++  }
++}
++
++/**
+  * Обогатить показанных поставщиков базы. Возвращает строки в прежнем порядке; сбой любого шага
+  * строку не убирает. Найденное берётся из кэша на 30 дней, «не нашли» не кэшируется.
+  */
+@@ -582,6 +646,7 @@
+     .map((id) => cards.get(id))
+     .filter((card): card is SupplierCard => card !== undefined && anyMissing(missingOf(card)));
+   stats.candidates = targets.length;
++  const autosave = targets.length === 0 ? null : await startAutosave(deps, context);
+   let stopped = false;
+ 
+   await mapPool(targets, settings.concurrency, async (card) => {
+@@ -597,7 +662,9 @@
+     if (query === null) return;
+     stats.tried += 1;
+     try {
+-      const one = await enrichOne(deps, context, card, query, stats);
++      const evidence: ContactAutosaveEvidence | undefined =
++        autosave === null ? undefined : { supplierId: card.id, registryPages: [], sitePages: [] };
++      const one = await enrichOne(deps, context, card, query, stats, evidence);
+       if (one.registryHit) stats.registryHit += 1;
+       if (one.siteHit) stats.siteHit += 1;
+       if (one.searchSite) stats.searchSite += 1;
+@@ -608,6 +675,7 @@
+       // Исключение - вердикт «не компания»: он не сбой, а ответ модели, повтор дал бы тот же
+       // вызов на каждой сборке; null в кэше читается как «найденного нет».
+       if (one.found !== null || one.notCompany) await saveCached(deps, card, one.found);
++      await autosaveContacts(deps, context, autosave, evidence);
+       const rest = one.found === null ? null : onlyMissing(one.found, card);
+       if (rest !== null) found.set(card.id, rest);
+     } catch (error) {

@@ -1,0 +1,11 @@
+--- tests/application/agents/prices-tools.test.ts
++++ tests/application/agents/prices-tools.test.ts
+@@ -10,7 +10,7 @@
+ import { type PricesDeps } from '../../../src/application/agents/prices/deps';
+ import { isDomainError } from '@business-ai/core';
+ import type { ParsedDocument } from '@business-ai/core';
+-import { CTX, MANAGER_THREAD, SUPPLIER_ID, buildPricesDeps, existingPrice, priceCsv, putFile } from './support';
++import { PRICE_WRITER_CTX as CTX, MANAGER_THREAD, SUPPLIER_ID, buildPricesDeps, existingPrice, priceCsv, putFile } from './support';
+ 
+ let deps: Awaited<ReturnType<typeof buildPricesDeps>>;
+ 

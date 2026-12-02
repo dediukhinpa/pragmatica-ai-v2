@@ -1,0 +1,20 @@
+--- tests/application/agents/suppliers-review-fixes.test.ts
++++ tests/application/agents/suppliers-review-fixes.test.ts
+@@ -107,7 +107,7 @@
+     const tokenB = (await lastShown(world.chat, THREAD_B)).token;
+ 
+     const first = await world.service.press(pressOf(tokenA, USER_A, THREAD_A, 'save'));
+-    expect(first).toEqual({ kind: 'saved', mode: 'updated' });
++    expect(first).toMatchObject({ kind: 'saved', mode: 'updated' });
+     const second = await world.service.press(pressOf(tokenB, USER_B, THREAD_B, 'save'));
+     expect(second).toEqual({ kind: 'card_changed' });
+     expect(supplierCardOutcomeText(second)).toContain('Подготовьте правку заново');
+@@ -155,7 +155,7 @@
+     await prepareSupplierCard.execute(args, world.host, ctxB());
+     const tokenB = (await lastShown(world.chat, THREAD_B)).token;
+ 
+-    expect(await world.service.press(pressOf(tokenA, USER_A, THREAD_A, 'save'))).toEqual({
++    expect(await world.service.press(pressOf(tokenA, USER_A, THREAD_A, 'save'))).toMatchObject({
+       kind: 'saved',
+       mode: 'created',
+     });

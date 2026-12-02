@@ -18,11 +18,27 @@ const OWNED_ROOT_FILES = [
   'chat-attachments-cli.ts',
   'lifecycle-disk-sync.ts',
   'documents-paged-reader.ts',
+  // П.11: отдельная спецификация, формы из чата и список «заполнено / осталось».
+  'chat-form-file.ts',
+  'document-form-texts.ts',
+  'document-forms-client.ts',
+  'documents-forms-prompt.ts',
+  'fill-report.ts',
+  'form-scan.ts',
+  'form-tools.ts',
+  'specification-tools.ts',
+  'template-fill-report.ts',
+  'value-sources.ts',
   'document-places.ts',
   'docx-pages-client.ts',
   'docx-pages-prompt.ts',
   'model-clients.ts',
   'crm-contractors.ts',
+  // П.12 от 01.12: ночное обновление поставщиков из CRM и его отчёт.
+  'crm-suppliers-findings.ts',
+  'crm-suppliers-nightly.ts',
+  'crm-suppliers-report.ts',
+  'crm-suppliers-run.ts',
   'ordinal-confirm-prompt.ts',
   'pdf-price-fallback-prompt.ts',
   'minpromtorg-client.ts',
@@ -42,6 +58,7 @@ const OWNED_ROOT_FILES = [
   'price-spots-tool.ts',
   'price-spots.ts',
   'price-table-places.ts',
+  'price-write-right.ts',
   'documents-template-sender.ts',
   'outgoing-guard.ts',
   'reply-language.ts',
@@ -78,6 +95,17 @@ const OWNED_ROOT_FILES = [
   'supplier-site-contacts.ts',
   'contact-values-prompt.ts',
   'supplier-discovery-state.ts',
+  // Доработки 01.12.2026, этап «Поиск»: адреса с сайта, сводка, отраслевые сайты и запись
+  // контактов без ответа сотрудника (по умолчанию выключена).
+  'page-sentences.ts',
+  // П.9 и п.4 от 01.12: недостающие сведения шорт-листа с сайтов.
+  'page-quotes.ts',
+  'shortlist-web-details.ts',
+  'registry-people.ts',
+  'supplier-contact-autosave.ts',
+  'supplier-digest.ts',
+  'supplier-industry-sites.ts',
+  'supplier-site-locations.ts',
   'supplier-identity.ts',
 ];
 

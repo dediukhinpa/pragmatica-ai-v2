@@ -1,6 +1,7 @@
 import type { ModelGateway, PlatformServices } from '@business-ai/core';
 import type { ProductionConfig } from '@business-ai/core/compose';
 import type { OrderCalcDeps } from '../agents/order-calc';
+import type { IndustrySitesSettings } from '../agents/order-calc/deps';
 import { TelegramPostCache } from '../agents/order-calc/telegram-source';
 import type { PricesDeps } from '../agents/prices';
 import type { SiteExportDeps } from '../agents/site-export';
@@ -15,12 +16,15 @@ import { ModelSupplierRater } from '../kit/adapters/litellm/supplier-model-rater
 import { ModelTelegramPostExtractor } from '../kit/adapters/litellm/telegram-post-extractor';
 import {
   ModelSitePagePicker,
+  ModelSupplierDigester,
   ModelSupplierSiteChooser,
   ModelWebCandidateEnricher,
   ModelWebHitClassifier,
   ModelWebQueryPlanner,
 } from '../kit/adapters/litellm/web-candidate-model';
 import type { PragmatikaPorts } from '../ports';
+import { createShortlistWebDetails } from '../shortlist-web-details';
+import { parseIndustryDomains } from '../supplier-industry-sites';
 
 /** Всё, что нужно подключению адаптеров на модели. */
 export interface ModelAdapterInput {
@@ -75,12 +79,57 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
     orderCalc.priceRelevance = new ModelPriceRelevanceChecker(models, orderCalcModel);
     orderCalc.priceRelevanceMaxNames = project.PRICE_RELEVANCE_MAX_NAMES;
   }
-  if (project.WEB_SEARCH_MODEL_ENABLED === 'true') attachWebModels(input, orderCalcModel);
+  const industry = industrySettingsOf(input);
+  if (project.WEB_SEARCH_MODEL_ENABLED === 'true') {
+    attachWebModels(input, orderCalcModel, industry);
+  }
+  // Дополнению шорт-листа модель не нужна: цитаты выбирает код.
+  if (project.SHORTLIST_WEB_DETAILS_ENABLED === 'true') {
+    orderCalc.webDetails = createShortlistWebDetails(orderCalc, {
+      suppliersPerList: project.SHORTLIST_WEB_DETAILS_SUPPLIERS,
+      searchesPerList: project.SHORTLIST_WEB_DETAILS_SEARCHES,
+      industry,
+    });
+  }
   if (project.TELEGRAM_CHANNEL_SOURCE_ENABLED === 'true') attachTelegram(input, orderCalcModel);
 }
 
+/**
+ * Отраслевые сайты и их пределы. Флаг выключен или функций, которым они нужны, нет -
+ * `undefined`: тогда ничего не тратится.
+ */
+function industrySettingsOf(input: ModelAdapterInput): IndustrySitesSettings | undefined {
+  const project = input.config.project;
+  const needed =
+    digestEnabled(project) || project.SHORTLIST_WEB_DETAILS_ENABLED === 'true';
+  if (project.WEB_INDUSTRY_SITES_ENABLED !== 'true' || !needed) return undefined;
+  const { domains, rejected } = parseIndustryDomains(project.WEB_INDUSTRY_SITES ?? []);
+  // Только числа: список задаёт владелец, но в журнал его не пишем.
+  if (rejected > 0) {
+    input.services.log('industry_sites_rejected', { rejected, kept: domains.length });
+  }
+  return {
+    domains,
+    searchesPerSupplier: project.WEB_INDUSTRY_SEARCHES_PER_SUPPLIER,
+    searchesPerCall: project.WEB_INDUSTRY_SEARCHES_PER_CALL,
+    pagesPerSupplier: project.WEB_INDUSTRY_PAGES_PER_SUPPLIER,
+  };
+}
+
+/** Сводка работает только вместе с моделью веб-поиска. */
+function digestEnabled(project: PragmatikaConfig): boolean {
+  return (
+    project.WEB_SEARCH_MODEL_ENABLED === 'true' &&
+    project.SUPPLIER_DIGEST_ENABLED === 'true'
+  );
+}
+
 /** Веб-поиск поставщиков с моделью: запросы, обогащение кандидатов, выбор сайтов. */
-function attachWebModels(input: ModelAdapterInput, orderCalcModel: string): void {
+function attachWebModels(
+  input: ModelAdapterInput,
+  orderCalcModel: string,
+  industry: IndustrySitesSettings | undefined,
+): void {
   const { models, services, orderCalc, config } = input;
   const project = config.project;
   orderCalc.webQueryPlanner = new ModelWebQueryPlanner(models, orderCalcModel);
@@ -111,6 +160,11 @@ function attachWebModels(input: ModelAdapterInput, orderCalcModel: string): void
   }
   if (project.WEB_HIT_CLASSIFY_ENABLED === 'true') {
     orderCalc.webClassifier = new ModelWebHitClassifier(models, orderCalcModel);
+  }
+  if (project.SUPPLIER_DIGEST_ENABLED === 'true') {
+    orderCalc.supplierDigester = new ModelSupplierDigester(pageModels, orderCalcModel);
+    // Пополнению базы отраслевые сайты нужны только для сводки: без неё они не читаются.
+    if (industry !== undefined) orderCalc.industrySites = industry;
   }
 }
 

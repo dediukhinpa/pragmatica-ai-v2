@@ -1,0 +1,10 @@
+--- tests/application/agents/prices-null-rows-history.test.ts
++++ tests/application/agents/prices-null-rows-history.test.ts
+@@ -30,6 +30,7 @@
+     threadId: diskSyncThreadId(path),
+     agentId: PRICES_AGENT_ID,
+     operationId: `op-${path}`,
++    initiator: { kind: 'scheduler' },
+   });
+ 
+ let deps: FullPricesDeps;

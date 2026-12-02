@@ -1,0 +1,11 @@
+--- tests/application/agents/prices-mass-removal.test.ts
++++ tests/application/agents/prices-mass-removal.test.ts
+@@ -3,7 +3,7 @@
+ import { previewPriceChanges } from '../../../src/application/agents/prices/price-changes';
+ import { findPriceJumps, nextConfirmedPrices } from '../../../src/domain/price-diff';
+ import { validatePriceImport } from '../../../src/domain/validators.owned';
+-import { CTX, SUPPLIER_ID } from './support';
++import { PRICE_WRITER_CTX as CTX, SUPPLIER_ID } from './support';
+ import { buildFullPricesDeps, skuItem, stageDiskCsv, type FullPricesDeps } from './prices-support';
+ 
+ const TOTAL = 100;

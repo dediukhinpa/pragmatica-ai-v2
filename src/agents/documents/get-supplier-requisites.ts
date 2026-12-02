@@ -5,6 +5,7 @@ import {
   supplierRequisitesRecord,
 } from '../../kit/domain/requisites';
 import { defineTool } from '@business-ai/core';
+import { supplierOfRequest } from '../order-calc/request-suppliers';
 import type { DocumentsDeps } from './deps';
 
 interface RequisitesOutput {
@@ -22,18 +23,22 @@ interface RequisitesOutput {
 
 /** Реквизиты поставщика из базы поставщиков, с проверкой полноты и контрольных сумм. */
 export const getSupplierRequisites = defineTool<
-  { supplierId: string },
+  { supplierId: string; requestId?: string | undefined },
   RequisitesOutput,
   DocumentsDeps
 >({
   name: 'getSupplierRequisites',
   description:
     'Реквизиты поставщика из базы по supplierId: ИНН, КПП, ОГРН, адрес, банк, БИК, счета, ' +
-    'подписант. Проверяет полноту и контрольные суммы. complete=false: сообщи сотруднику, ' +
+    'подписант. Документ по заявке - передай и requestId: поставщик, выбранный только в ней, ' +
+    'в общей базе не записан. Проверяет полноту и контрольные суммы. complete=false: сообщи сотруднику, ' +
     'каких реквизитов не хватает (в документе они будут отмечены маркерами); не придумывай ' +
     'их. Если вернулось ' +
     'warning (карточка не проверена), передай его сотруднику: реквизиты не проверены.',
-  inputSchema: z.object({ supplierId: z.string().min(1) }),
+  inputSchema: z.object({
+    supplierId: z.string().min(1),
+    requestId: z.string().min(1).optional(),
+  }),
   outputSchema: z.object({
     found: z.boolean(),
     name: z.string().optional(),
@@ -43,7 +48,7 @@ export const getSupplierRequisites = defineTool<
     complete: z.boolean(),
   }),
   async execute(input, deps) {
-    const supplier = await deps.suppliers.get(input.supplierId);
+    const supplier = await supplierOfRequest(deps, input.requestId, input.supplierId);
     if (supplier === null) {
       return { found: false, requisites: {}, missing: [], invalid: [], complete: false };
     }

@@ -34,17 +34,73 @@ describe('НДС в строке шорт-листа', () => {
     expect(text).toContain('54,40 ₽ (с НДС)');
   });
 
-  test('цена без НДС и поставщик без НДС подписаны «без НДС»', () => {
+  test('налог сверху и «не облагается» подписаны по-разному', () => {
     expect(priceLine({ amount: 54.4, currency: 'RUB', vat: 'excluded' })).toContain('(без НДС)');
-    expect(priceLine({ amount: 54.4, currency: 'RUB', vat: 'none' })).toContain('(без НДС)');
+    const none = priceLine({ amount: 54.4, currency: 'RUB', vat: 'none' });
+    expect(none).toContain('(НДС не облагается)');
+    expect(none).not.toContain('без НДС');
   });
 
-  test('признак неизвестен или не размечен: «НДС не указан»', () => {
+  test('признак неизвестен или не размечен: «НДС: нет данных»', () => {
     expect(priceLine({ amount: 54.4, currency: 'RUB', vat: 'unknown' })).toContain(
-      '(НДС не указан)',
+      '(НДС: нет данных)',
     );
-    expect(priceLine({ amount: 54.4, currency: 'RUB' })).toContain('(НДС не указан)');
-    expect(vatNote(undefined)).toBe('НДС не указан');
+    expect(priceLine({ amount: 54.4, currency: 'RUB' })).toContain('(НДС: нет данных)');
+    expect(vatNote(undefined)).toBe('НДС: нет данных');
+  });
+});
+
+describe('все значения НДС одинаковы в чате и Excel', () => {
+  const VALUES = [
+    ['included', 'с НДС'],
+    ['excluded', 'без НДС'],
+    ['none', 'НДС не облагается'],
+    ['unknown', 'НДС: нет данных'],
+    [undefined, 'НДС: нет данных'],
+  ] as const;
+  const cellOf = (entry: ShortlistEntry, name: string): string => {
+    const [main] = buildShortlistSheets(proposalOf(entry)) as [TableSheet, TableSheet];
+    return String(main.rows[0]?.[(main.columns as readonly string[]).indexOf(name)]);
+  };
+
+  for (const [vat, label] of VALUES) {
+    test(`${vat ?? 'поля нет'}: ${label}`, () => {
+      const price: MarketPriceSample = {
+        item: 'ручка',
+        sku: 'R-1',
+        amount: 10,
+        currency: 'RUB',
+        ...(vat === undefined ? {} : { vat }),
+      };
+      const entry: ShortlistEntry = {
+        ...entryWith(price),
+        kinds: ['stock'],
+        articles: [price],
+      };
+      const chat = entryLines(entry, 0);
+      const card = JSON.stringify(entryCardBlocks(entry, 0));
+      expect(chat.find((line) => line.includes('Стоимость:'))).toContain(`(${label})`);
+      expect(chat.find((line) => line.includes('Артикул 1:'))).toContain(`, ${label};`);
+      expect(card).toContain(`(${label})`);
+      for (const column of ['Стоимость', 'Минимальная цена', 'Артикулы']) {
+        expect(cellOf(entry, column)).toContain(label);
+      }
+    });
+  }
+
+  test('минимальная цена: «без НДС» и «не облагается» - разные группы', () => {
+    const prices: MarketPriceSample[] = [
+      { item: 'ручка', amount: 10, currency: 'RUB', vat: 'excluded' },
+      { item: 'ручка', amount: 12, currency: 'RUB', vat: 'none' },
+      { item: 'ручка', amount: 14, currency: 'RUB', vat: 'unknown' },
+      { item: 'ручка', amount: 16, currency: 'RUB' },
+    ];
+    const entry = { ...entryWith(prices[0] as MarketPriceSample), prices };
+    expect(cellOf(entry, 'Минимальная цена').split('\n')).toEqual([
+      'ручка: 10 RUB (без НДС)',
+      'ручка: 12 RUB (НДС не облагается)',
+      'ручка: 14 RUB (НДС: нет данных)',
+    ]);
   });
 });
 
@@ -84,8 +140,8 @@ describe('price_vat доходит из базы до цены шорт-лист
   });
 });
 
-/** Любая из трёх пометок НДС: у цены должна быть ровно одна. */
-const VAT_MARK = /с НДС|без НДС|НДС не указан/gu;
+/** Любая из четырёх пометок НДС: у цены должна быть ровно одна. */
+const VAT_MARK = /с НДС|без НДС|НДС не облагается|НДС: нет данных/gu;
 
 function proposalOf(entry: ShortlistEntry): ShortlistProposal {
   return {
@@ -180,10 +236,10 @@ describe('п.2: пометка НДС у каждой цены поставщи�
       webPrices,
     });
 
-    test('страница НДС не назвала: «НДС не указан»', () => {
+    test('страница НДС не назвала: «НДС: нет данных»', () => {
       const views = costViews(web([{ ...base, amount: 1305, unit: 'уп' }]));
       for (const value of [views.text, views.card, views.xlsx]) {
-        expect(value).toContain('НДС не указан');
+        expect(value).toContain('НДС: нет данных');
         expect(count(value)).toBe(1);
       }
     });
@@ -193,7 +249,7 @@ describe('п.2: пометка НДС у каждой цены поставщи�
       const excluded = costViews(web([{ ...base, amount: 1305, vat: 'excluded' }]));
       for (const value of [included.text, included.card, included.xlsx]) {
         expect(value).toContain('с НДС');
-        expect(value).not.toContain('НДС не указан');
+        expect(value).not.toContain('НДС: нет данных');
       }
       for (const value of [excluded.text, excluded.card, excluded.xlsx]) {
         expect(value).toContain('без НДС');

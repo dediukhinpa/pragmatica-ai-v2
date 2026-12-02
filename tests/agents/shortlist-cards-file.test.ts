@@ -1,0 +1,451 @@
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { MemoryAuditRepository, MemoryPairNoteStore } from '@business-ai/adapters';
+import {
+  createToolContext,
+  isDomainError,
+  joinKey,
+  recordWorkOwner,
+  writeState,
+  type ToolContext,
+} from '@business-ai/core';
+import { askManagerToChoose } from '../../src/agents/order-calc/ask-manager-to-choose';
+import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
+import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
+import {
+  SHORTLIST_CARDS_AUDIT_ACTION,
+  SHORTLIST_CARDS_NAMESPACE,
+  SHORTLIST_CARDS_TTL_MS,
+  SHORTLIST_CARD_FIELDS,
+  buildShortlistCardsSheet,
+  grantShortlistCards,
+  sendShortlistCards,
+} from '../../src/agents/order-calc/shortlist-cards-file';
+import { loadProposal, saveProposal } from '../../src/agents/order-calc/state';
+import { workSubject } from '../../src/agents/shared/work-owner.owned';
+import type { SupplierCard } from '../../src/kit/domain/supplier-card';
+import type { ShortlistProposal } from '../../src/kit/domain/shortlist';
+import { MANAGER_THREAD } from './support';
+import { SwitchableAccess } from './suppliers-support';
+import { MAIL_OWNER, REQUEST_ID, buildOrderDeps, type OrderTestDeps } from './order-support';
+
+/**
+ * Файл карточек шорт-листа (решение владельца 01.12.2026, ответ 2): белый список полей и право
+ * только на свой показанный список.
+ */
+
+const FILE_START = 'Карточки_';
+const open = (key: string): string => `ОТКРЫТО-${key}`;
+const secret = (key: string): string => `СЕКРЕТ-${key}`;
+
+/** Карточка, в которой заполнено всё; `futureScore` - поле, которого в модели ещё нет. */
+const FULL_CARD = {
+  id: secret('id'),
+  name: open('name'),
+  inn: open('inn'),
+  kpp: open('kpp'),
+  ogrn: open('ogrn'),
+  legalAddress: open('legalAddress'),
+  bankName: secret('bankName'),
+  bik: secret('bik'),
+  settlementAccount: secret('settlementAccount'),
+  correspondentAccount: secret('correspondentAccount'),
+  directorName: secret('directorName'),
+  website: open('website'),
+  status: 'inactive',
+  statuses: ['inactive'],
+  contacts: [
+    {
+      fullName: open('fullName'),
+      position: open('position'),
+      phone: open('phone'),
+      email: open('email'),
+      messenger: open('messenger'),
+      source: secret('contactSource'),
+      roles: ['director'],
+      isPrimary: true,
+    },
+    {
+      fullName: secret('autoName'),
+      phone: open('autoPhone'),
+      source: `Найдено автоматически: ${secret('autoSource')}`,
+      isPrimary: false,
+    },
+  ],
+  supplies: { categories: [open('cat')], brands: [open('brand')], regions: [open('region')] },
+  terms: {
+    payment: open('payment'),
+    delivery: open('delivery'),
+    minBatch: open('minBatch'),
+    leadTime: open('leadTime'),
+    discounts: open('discounts'),
+  },
+  notes: [{ text: secret('note'), authorId: secret('author'), createdAt: secret('noteAt') }],
+  createdBy: secret('createdBy'),
+  createdAt: secret('createdAt'),
+  updatedBy: secret('updatedBy'),
+  updatedAt: secret('updatedAt'),
+  source: secret('source'),
+  productionCity: open('productionCity'),
+  address: open('address'),
+  strengths: secret('strengths'),
+  weaknesses: secret('weaknesses'),
+  defectRatePercent: 77.7,
+  logoRef: secret('logoRef'),
+  supplierKinds: ['branding'],
+  analytics: secret('analytics'),
+  foundedYear: 1977,
+  agencyDiscountPercent: 12.5,
+  minOrderAmount: open('minOrderAmount'),
+  samplesAvailable: true,
+  samplesQuantity: 3,
+  samplesTerms: open('samplesTerms'),
+  paymentNotes: secret('paymentNotes'),
+  vatMode: 'with_vat',
+  vatRatePercent: 20,
+  freeDelivery: open('freeDelivery'),
+  contractNotes: secret('contractNotes'),
+  legalEntities: [{ name: open('entity'), inn: open('entityInn') }],
+  technologies: [open('technology')],
+  personalizationTypes: [open('personalization')],
+  materials: [{ kind: 'portfolio', ref: secret('materialRef'), title: secret('materialTitle') }],
+  technicalRequirements: open('technicalRequirements'),
+  pragmatikaPortfolio: secret('pragmatikaPortfolio'),
+  transportInfo: open('transportInfo'),
+  locations: [
+    {
+      kind: 'warehouse',
+      city: open('city'),
+      address: open('placeAddress'),
+      schedule: open('schedule'),
+      contact: open('placeContact'),
+      entry: open('entry'),
+      loading: open('loading'),
+      note: secret('placeNote'),
+    },
+  ],
+  offerings: [
+    {
+      kind: 'branding',
+      name: open('offering'),
+      description: open('description'),
+      terms: open('offerTerms'),
+      prices: open('prices'),
+      date: open('date'),
+      cases: secret('cases'),
+      salesPoints: secret('salesPoints'),
+      source: secret('offeringSource'),
+    },
+  ],
+  marketingSupport: secret('marketingSupport'),
+  exclusivity: secret('exclusivity'),
+  hasOwnDesigners: true,
+  designServices: open('designServices'),
+  hasQualityControl: true,
+  additionalServices: open('additionalServices'),
+  claimsHandling: secret('claimsHandling'),
+  competitiveAdvantages: secret('competitiveAdvantages'),
+  customers: secret('customers'),
+  turnoverRub: 777_000,
+  turnoverByYear: [{ year: 2025, rub: 888_000 }],
+  okved: secret('okved'),
+  employeeCount: 999_111,
+  rating: secret('rating'),
+  futureScore: secret('futureScore'),
+} as const;
+
+/** Все значения «ОТКРЫТО-…» карточки, в том числе вложенные. */
+function openValues(value: unknown): string[] {
+  if (typeof value === 'string') return value.startsWith('ОТКРЫТО-') ? [value] : [];
+  return typeof value === 'object' && value !== null
+    ? Object.values(value).flatMap(openValues)
+    : [];
+}
+
+describe('белый список полей', () => {
+  const sheet = buildShortlistCardsSheet([FULL_CARD as unknown as SupplierCard]);
+  const shown = JSON.stringify(sheet.rows);
+
+  test('банка, оценок, заметок, служебных и неизвестных полей нет', () => {
+    expect(shown).not.toContain('СЕКРЕТ');
+    for (const number of ['77.7', '1977', '777000', '888000', '999111']) {
+      expect(shown).not.toContain(number);
+    }
+    // Тип поставщика и роли контактов - внутренние сведения.
+    expect(shown).not.toMatch(/действующ|директор/iu);
+  });
+
+  test('разрешённые поля на месте', () => {
+    for (const value of openValues(FULL_CARD)) expect(shown).toContain(value);
+    expect(shown).toContain('12.5');
+  });
+
+  test('состав столбцов закреплён: новый столбец меняет этот тест', () => {
+    expect(SHORTLIST_CARD_FIELDS.map((field) => field.title)).toEqual([
+      'Поставщик', 'Вид', 'ИНН', 'КПП', 'ОГРН', 'Юридический адрес', 'Юридические лица', 'Сайт',
+      'Контакты', 'Город производства', 'Адрес', 'Офисы, склады, производства',
+      'Для транспортной компании', 'Товарные группы', 'Бренды', 'Регионы',
+      'Контрактная продукция и нанесение', 'Технологии', 'Виды персонализации',
+      'Технические требования', 'Срок', 'Оплата', 'Доставка', 'Бесплатная доставка',
+      'Минимальная партия', 'Минимальная сумма заказа', 'Скидки', 'Скидка для агентства, %',
+      'НДС', 'Образцы', 'Упаковка', 'Документооборот', 'Дизайн', 'Контроль качества',
+      'Дополнительные услуги',
+    ]);
+  });
+
+  test('ячейка не становится формулой, длинный текст обрезан', () => {
+    const risky = {
+      ...FULL_CARD,
+      name: '=HYPERLINK("x")',
+      address: 'я'.repeat(40_000),
+    } as unknown as SupplierCard;
+    const [row] = buildShortlistCardsSheet([risky]).rows;
+    expect(row?.[0]).toBe('\'=HYPERLINK("x")');
+    expect(JSON.stringify(row).length).toBeLessThan(36_000);
+  });
+});
+
+describe('право на файл', () => {
+  let deps: OrderTestDeps;
+  let audit: MemoryAuditRepository;
+  let events: string[];
+
+  const turn = (operationId: string, extra: Partial<ToolContext> = {}): ToolContext =>
+    createToolContext({
+      threadId: MANAGER_THREAD,
+      agentId: 'order-calc',
+      operationId,
+      initiator: { kind: 'user', userId: MAIL_OWNER },
+      ...extra,
+    });
+
+  beforeEach(async () => {
+    deps = await buildOrderDeps();
+    audit = new MemoryAuditRepository();
+    events = [];
+    const denied = new SwitchableAccess();
+    denied.mode = 'deny';
+    deps.log = (event) => void events.push(event);
+    deps.supplierCards = {
+      suppliers: deps.suppliers,
+      chat: deps.chat,
+      clock: deps.clock,
+      state: deps.state,
+      pairNotes: new MemoryPairNoteStore(),
+      audit,
+      // Права на карточки и выгрузку нет: для этого файла оно не нужно.
+      access: denied,
+    };
+    deps.access = denied;
+  });
+
+  /** Собрать и показать шорт-лист; возвращает его версию. */
+  async function show(context: ToolContext): Promise<string> {
+    const input = { requestId: REQUEST_ID };
+    await searchKnowledgeSuppliers.execute(input, deps, context);
+    const built = await buildShortlist.execute(input, deps, context);
+    await askManagerToChoose.execute({ ...input, version: built.version }, deps, context);
+    return built.version;
+  }
+
+  const files = (): string[] =>
+    deps.chat.outbox.flatMap((record) =>
+      'file' in record && record.file.name.startsWith(FILE_START)
+        ? [new TextDecoder().decode(record.file.content as Uint8Array)]
+        : [],
+    );
+  const resend = (context: ToolContext, requestId = REQUEST_ID) =>
+    sendShortlistCards.execute({ requestId }, deps, context);
+  const codeOf = (context: ToolContext, requestId?: string): Promise<string> =>
+    resend(context, requestId).then(
+      () => 'sent',
+      (error: unknown) => (isDomainError(error) ? error.code : 'unexpected'),
+    );
+  const results = async (): Promise<Array<string | undefined>> =>
+    (await audit.list())
+      .filter((entry) => entry.action === SHORTLIST_CARDS_AUDIT_ACTION)
+      .map((entry) => entry.result);
+
+  test('после показа файл уходит сам; без прав и только по поставщикам списка', async () => {
+    const version = await show(turn('op-1'));
+    expect(files()).toHaveLength(1);
+    expect(files()[0]).toContain('МеталлТорг');
+    expect(files()[0]).toContain('Болтик');
+    expect(files()[0]).not.toContain('БезКонтакта');
+    // Повтор того же хода второго файла не шлёт.
+    const again = { requestId: REQUEST_ID, version };
+    await askManagerToChoose.execute(again, deps, turn('op-1'));
+    expect(files()).toHaveLength(1);
+    const [entry] = await audit.list(`user:${MAIL_OWNER}`);
+    expect(entry?.result).toBe('ok');
+    expect(entry?.details).toContain('rows=2');
+    expect(entry?.details).toMatch(/suppliers=s\d,s\d$/u);
+    expect(JSON.stringify(await audit.list())).not.toMatch(/МеталлТорг|@|Болтик/u);
+  });
+
+  test('повторная просьба - новый файл, повтор хода - нет', async () => {
+    await show(turn('op-1'));
+    expect((await resend(turn('op-2'))).suppliers).toBe(2);
+    await resend(turn('op-2'));
+    expect(files()).toHaveLength(2);
+    await resend(turn('op-3'));
+    expect(files()).toHaveLength(3);
+  });
+
+  test('чужой сотрудник, другой тред, не сотрудник и другая заявка - отказ с записью', async () => {
+    await show(turn('op-1'));
+    const other = { initiator: { kind: 'user', userId: 'other-user' } } as const;
+    expect(await codeOf(turn('op-a', other))).toBe('access_denied');
+    expect(await codeOf(turn('op-b', { threadId: 'other-thread' }))).toBe('access_denied');
+    expect(await codeOf(turn('op-c', { initiator: { kind: 'unknown' } }))).toBe('access_denied');
+    expect(await codeOf(turn('op-d', { depth: 1 }))).toBe('access_denied');
+    expect(await codeOf(turn('op-e'), 'REQ-OTHER')).toBe('access_denied');
+    expect(files()).toHaveLength(1);
+    expect((await results()).filter((result) => result === 'access_denied')).toHaveLength(5);
+  });
+
+  test('срок вышел или не читается, список пересобран - отказ', async () => {
+    const version = await show(turn('op-1'));
+    const proposal = (await loadProposal(deps, REQUEST_ID)) as ShortlistProposal;
+    await saveProposal(deps, { ...proposal, version: `${version}-new` });
+    expect(await codeOf(turn('op-a'))).toBe('conflict');
+    await saveProposal(deps, proposal);
+    deps.clock.advance(SHORTLIST_CARDS_TTL_MS - 1);
+    expect(await codeOf(turn('op-b'))).toBe('sent');
+    deps.clock.advance(1);
+    expect(await codeOf(turn('op-c'))).toBe('access_denied');
+    expect(files()).toHaveLength(2);
+  });
+
+  test('срок права не читается как дата - отказ, а не бессрочное право', async () => {
+    const version = await show(turn('op-1'));
+    const proposal = (await loadProposal(deps, REQUEST_ID)) as ShortlistProposal;
+    const grant = {
+      requestId: REQUEST_ID,
+      version,
+      threadId: MANAGER_THREAD,
+      userId: MAIL_OWNER,
+      supplierIds: proposal.entries.map((entry) => entry.supplierId),
+      expiresAt: 'не дата',
+    };
+    const key = joinKey(MANAGER_THREAD, REQUEST_ID);
+    await writeState(deps.state, SHORTLIST_CARDS_NAMESPACE, key, grant, { done: true });
+    expect(await codeOf(turn('op-a'))).toBe('access_denied');
+    expect(files()).toHaveLength(1);
+  });
+
+  test('поставщик, которого не было при показе, в файл не попадает', async () => {
+    await show(turn('op-1'));
+    const proposal = (await loadProposal(deps, REQUEST_ID)) as ShortlistProposal;
+    const [first] = proposal.entries;
+    if (first === undefined) throw new Error('список пуст');
+    const added = { ...first, supplierId: 's3', name: 'БезКонтакта' };
+    await saveProposal(deps, { ...proposal, entries: [...proposal.entries, added] });
+    expect((await resend(turn('op-2'))).suppliers).toBe(2);
+    expect(files().at(-1)).not.toContain('БезКонтакта');
+  });
+
+  test('кандидат из интернета в файл не идёт, даже если нашлась карточка с его id', async () => {
+    await show(turn('op-1'));
+    const proposal = (await loadProposal(deps, REQUEST_ID)) as ShortlistProposal;
+    const [first] = proposal.entries;
+    if (first === undefined) throw new Error('список пуст');
+    const name = 'Кандидат из интернета';
+    await deps.suppliers.saveCard({
+      id: 'ext-1',
+      name,
+      status: 'new',
+      contacts: [],
+      supplies: { categories: [], brands: [], regions: [] },
+      terms: {},
+      notes: [],
+    });
+    const web = { ...first, supplierId: 'ext-1', name };
+    const next = { ...proposal, entries: [...proposal.entries, web] };
+    await saveProposal(deps, next);
+    expect(await grantShortlistCards(deps, turn('op-2'), next)).toBe(true);
+    expect((await resend(turn('op-3'))).suppliers).toBe(2);
+    expect(files().at(-1)).not.toContain(name);
+  });
+
+  test('сбой чтения состояния или карточек - отказ, файла нет', async () => {
+    await show(turn('op-1'));
+    const getCards = deps.suppliers.getCards.bind(deps.suppliers);
+    deps.suppliers.getCards = () => Promise.reject(new Error('база недоступна'));
+    expect(await codeOf(turn('op-a'))).toBe('unexpected');
+    deps.suppliers.getCards = getCards;
+    const get = deps.state.get.bind(deps.state);
+    deps.state.get = () => Promise.reject(new Error('состояние недоступно'));
+    expect(await codeOf(turn('op-b'))).toBe('unexpected');
+    deps.state.get = get;
+    expect(files()).toHaveLength(1);
+  });
+
+  test('список чужой заявки или заявка без владельца права не дают', async () => {
+    const stranger = turn('op-0', {
+      threadId: 'stranger-thread',
+      initiator: { kind: 'user', userId: 'stranger' },
+    });
+    await recordWorkOwner(deps.state, workSubject.order(REQUEST_ID), stranger);
+    const input = { requestId: REQUEST_ID };
+    await searchKnowledgeSuppliers.execute(input, deps, stranger);
+    const built = await buildShortlist.execute(input, deps, stranger);
+    const ask = { ...input, version: built.version };
+    expect((await askManagerToChoose.execute(ask, deps, turn('op-1'))).asked).toBe(true);
+    expect(files()).toHaveLength(0);
+    expect(events).toContain('shortlist_cards_failed');
+    expect(await codeOf(turn('op-2'))).toBe('access_denied');
+
+    const fresh = await buildOrderDeps();
+    const list = { ...((await loadProposal(deps, REQUEST_ID)) as ShortlistProposal) };
+    const granted = grantShortlistCards(fresh, turn('op-3'), list).then(
+      (value) => value,
+      (error: unknown) => (isDomainError(error) ? error.code : 'unexpected'),
+    );
+    expect(await granted).toBe('access_denied');
+  });
+
+  test('ход не сотрудника: список показан, права и файла нет', async () => {
+    await show(turn('op-1', { initiator: { kind: 'unknown' } }));
+    expect(files()).toHaveLength(0);
+    expect(await codeOf(turn('op-2'))).toBe('access_denied');
+  });
+
+  test('в списке только интернет-кандидаты: файла нет', async () => {
+    await show(turn('op-1'));
+    const proposal = (await loadProposal(deps, REQUEST_ID)) as ShortlistProposal;
+    const entries = proposal.entries.map((entry) => ({ ...entry, supplierId: 'ext-1' }));
+    await saveProposal(deps, { ...proposal, entries: entries.slice(0, 1) });
+    expect(await codeOf(turn('op-2'))).toBe('not_found');
+    expect(files()).toHaveLength(1);
+  });
+
+  test('выгрузка упала или модуль карточек выключен: список показан, файла нет', async () => {
+    const exporter = deps.tableExporter;
+    deps.tableExporter = {
+      export: () => Promise.reject(new Error('сервис недоступен')),
+    } as unknown as OrderTestDeps['tableExporter'];
+    await show(turn('op-1'));
+    expect(files()).toHaveLength(0);
+    expect(events).toContain('shortlist_cards_failed');
+    expect(await results()).toEqual(['unexpected']);
+    deps.tableExporter = exporter;
+    deps.supplierCards = undefined;
+    expect(await codeOf(turn('op-2'))).toBe('not_configured');
+    expect(files()).toHaveLength(0);
+  });
+
+  test('сбой журнала после отправки виден в логе, ответ остаётся «отправлено»', async () => {
+    await show(turn('op-1'));
+    audit.append = () => Promise.reject(new Error('журнал недоступен'));
+    expect(await codeOf(turn('op-2'))).toBe('sent');
+    expect(events).toContain('shortlist_cards_audit_failed');
+  });
+
+  test('ответ модели без данных карточек', async () => {
+    await show(turn('op-1'));
+    const out = JSON.stringify(await resend(turn('op-2')));
+    expect(out).not.toMatch(/МеталлТорг|Болтик|@/u);
+    expect(JSON.stringify(sendShortlistCards.inputSchema.parse({ requestId: 'r', ids: ['s3'] })))
+      .toBe('{"requestId":"r"}');
+  });
+});

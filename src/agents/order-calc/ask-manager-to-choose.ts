@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import { DomainError } from '@business-ai/core';
 import { findMissingFields } from '../../kit/domain/request-forms';
-import { type ShortlistProposal, type SourceStatus } from '../../kit/domain/shortlist';
+import {
+  SHORTLIST_MAX_SIZE,
+  type ShortlistProposal,
+  type SourceStatus,
+} from '../../kit/domain/shortlist';
 import type { ChatBlock, ChatMessage } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
 import { predecessorOf, recordWorkOwner } from '@business-ai/core';
@@ -9,6 +13,7 @@ import { workSubject } from '../shared/work-owner.owned';
 import { assertEmployeeChatTurn } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
 import { assertOrderOwner } from './order-access';
+import { offerShortlistCards } from './shortlist-cards-file';
 import {
   loadChoiceConfirmation,
   loadOpenChoiceAsks,
@@ -26,14 +31,15 @@ import {
 } from './supplier-card-offer';
 import { requestLabel } from './request-title';
 import {
-  entryCardBlocks,
-  entryLines,
   missingReminderLine,
   shortlistHeaderLines,
   shortlistTitleLines,
+  showSuppliers,
   sourceLabel,
+  uncheckedNotes,
 } from './shortlist-message';
-import { sendShortlistXlsx } from './shortlist-xlsx';
+import { TIME_RESERVE_REASON } from './turn-reserve';
+import { XLSX_NOT_SENT_NOTE, isXlsxPlanned, sendShortlistXlsx } from './shortlist-xlsx';
 import { markPhotoHintShown, photoHintLine } from './photo-hint';
 import { loadCompleteness, loadProposal } from './state';
 
@@ -66,6 +72,18 @@ function unavailableNote(sources: readonly SourceStatus[]): string[] {
   return lines.filter((line, index) => lines.indexOf(line) === index);
 }
 
+/** Строка под списком, если сайты части найденных поставщиков не успели прочитать. */
+export const WEB_TIME_RESERVE_NOTE =
+  'Не успели прочитать сайты части поставщиков из интернета: не хватило времени.';
+
+/** Поиск в интернете прошёл, но сайты части кандидатов прочитать не успели. */
+function partialWebNote(sources: readonly SourceStatus[]): string[] {
+  const partial = sources.some(
+    (item) => item.status === 'ok' && item.reason === TIME_RESERVE_REASON,
+  );
+  return partial ? [WEB_TIME_RESERVE_NOTE] : [];
+}
+
 /** Призыв выбрать поставщиков: один раз внизу и текста, и карточек. */
 const CHOICE_PROMPT =
   '[B]Кому готовить запросы?[/B] Можно ответить своими словами, например: ' +
@@ -81,7 +99,7 @@ const CHOICE_DECLINED_NOTE =
 const CARDS_SEPARATOR = '──── карточки поставщиков ────';
 
 /**
- * Сообщение менеджеру: шапка (заголовок, название заявки, две средние, сколько
+ * Сообщение менеджеру: шапка (заголовок, название заявки, сколько
  * сравнено), нумерованный список и один призыв ответить текстом (кнопок нет, решение владельца
  * 26.10.2026) либо вопрос, если выдача пуста. `text` - полный текстовый откат; при `attach`
  * к нему добавлены карточки поставщиков (`blocks`), а шапка идёт обычным текстом над ними
@@ -98,10 +116,20 @@ export function buildChoiceMessage(
   return buildChoiceParts(proposal, attach, label, missing, photoHint).full;
 }
 
+/** Заголовок продолжения списка, когда поставщиков больше, чем помещается в одно сообщение. */
+const LIST_CONTINUED = 'Продолжение списка поставщиков';
+
 /** Части итоговой выдачи: карточки, закрывающий абзац и полный текст (для откатов и тестов). */
 interface ChoiceParts {
-  /** Шапка и карточки; без напоминания и вопроса. */
-  cards: ChatMessage;
+  /**
+   * Шапка и карточки; без напоминания и вопроса. Названные сотрудником поставщики идут сверх
+   * десяти, поэтому сообщений бывает несколько: в каждом не больше десяти поставщиков.
+   */
+  cards: ChatMessage[];
+  /** Тексты карточек для истории модели: чужие тексты замаскированы. */
+  modelTexts: string[];
+  /** В сообщении показано не всё: остальное - в файле Excel, если он будет. */
+  shortened: boolean;
   /** Примечания, напоминание и вопрос выбора: отдельное обычное сообщение чата. */
   closing?: string | undefined;
   /** Всё одним текстом. */
@@ -114,6 +142,7 @@ function buildChoiceParts(
   label: string | undefined,
   missing: readonly { label: string }[],
   photoHint?: string,
+  moreInFile = false,
 ): ChoiceParts {
   const notes = unavailableNote(proposal.sources);
   if (proposal.entries.length === 0) {
@@ -125,29 +154,47 @@ function buildChoiceParts(
         'Уточните запрос (другие названия или артикулы) или пришлите поставщиков для запроса.',
       ].join('\n'),
     };
-    return { cards: empty, full: empty };
+    return { cards: [empty], modelTexts: [empty.text], shortened: false, full: empty };
   }
   const header = shortlistHeaderLines(proposal, label);
-  const lines = proposal.entries.flatMap(entryLines);
+  const groups: ShortlistProposal['entries'][] = [];
+  for (let from = 0; from < proposal.entries.length; from += SHORTLIST_MAX_SIZE) {
+    groups.push(proposal.entries.slice(from, from + SHORTLIST_MAX_SIZE));
+  }
+  const shown = groups.map((group, index) =>
+    showSuppliers(group, index * SHORTLIST_MAX_SIZE, moreInFile),
+  );
+  const shortened = shown.some((part) => part.shortened);
   const reminder = missingReminderLine(missing);
   // Напоминание и вопрос - отдельным абзацем чата: внутри вложения портал рисует их как часть
   // таблицы последней карточки, и главный вопрос сотрудника терялся (этап 171).
   // Фраза о непрочитанных фото - отдельной строкой между напоминанием и вопросом (этап 189).
   const closing = [
     ...notes,
+    ...partialWebNote(proposal.sources),
+    ...uncheckedNotes(proposal.entries),
     ...(reminder === undefined ? [] : [reminder]),
     ...(photoHint === undefined ? [] : [photoHint]),
     CHOICE_PROMPT,
   ].join('\n\n');
-  const cardsText = [...header, CARDS_SEPARATOR, ...lines].join('\n');
-  const full: ChatMessage = { text: `${cardsText}\n\n${closing}` };
-  if (!attach) return { cards: { text: cardsText }, closing, full };
-  const blocks: ChatBlock[] = proposal.entries.flatMap((entry, index): ChatBlock[] => [
-    ...entryCardBlocks(entry, index),
-    { kind: 'delimiter' },
-  ]);
-  const cards: ChatMessage = { text: cardsText, blocks, blocksLead: header.join('\n') };
-  return { cards, closing, full: { ...full, blocks, blocksLead: cards.blocksLead } };
+  // Пустая строка после шапки и между поставщиками: по ней портал режет длинный текст.
+  const lead = (index: number): string =>
+    index === 0 ? [...header, CARDS_SEPARATOR].join('\n') : LIST_CONTINUED;
+  const withLead = (text: string, index: number): string => `${lead(index)}\n\n${text}`;
+  const texts = shown.map((part, index) => withLead(part.text, index));
+  const modelTexts = shown.map((part, index) => withLead(part.modelText, index));
+  const full: ChatMessage = { text: [...texts, closing].join('\n\n') };
+  if (!attach) {
+    return { cards: texts.map((text) => ({ text })), modelTexts, shortened, closing, full };
+  }
+  const blocksLead = header.join('\n');
+  const cards = shown.map((part, index): ChatMessage => ({
+    text: texts[index] ?? part.text,
+    blocks: part.blocks,
+    blocksLead: index === 0 ? blocksLead : LIST_CONTINUED,
+  }));
+  const blocks: ChatBlock[] = shown.flatMap((part) => part.blocks);
+  return { cards, modelTexts, shortened, closing, full: { ...full, blocks, blocksLead } };
 }
 
 /**
@@ -194,10 +241,16 @@ export const askManagerToChoose = defineTool<AskInput, { asked: boolean }, Order
       await requestLabel(deps, input.requestId),
       await missingOfRequest(deps, input.requestId),
       photoHint,
+      isXlsxPlanned(deps),
     );
-    await deps.chat.reply(context.threadId, parts.cards, askKey(input));
-    // Что увидел сотрудник, то и пишется в историю хода (рантайм не делает шага модели).
-    context.noteShown?.(parts.cards.text);
+    for (const [index, message] of parts.cards.entries()) {
+      // У первого сообщения прежний ключ; у продолжений свой, чтобы повтор шага их не задвоил.
+      const key = index === 0 ? askKey(input) : `${askKey(input)}:${index + 1}`;
+      await deps.chat.reply(context.threadId, message, key);
+      // В историю хода идёт показанное сотруднику, но чужие тексты (описания, артикулы,
+      // предложения) замаскированы: история уходит в модель.
+      context.noteShown?.(parts.modelTexts[index] ?? '');
+    }
     // Свой ключ повторной отправки: повтор шага не задваивает вопрос.
     if (parts.closing !== undefined) {
       await deps.chat.reply(context.threadId, { text: parts.closing }, closingKey(input));
@@ -208,7 +261,18 @@ export const askManagerToChoose = defineTool<AskInput, { asked: boolean }, Order
       }
     }
     // Файл Excel - дополнение к шорт-листу: его сбой ход не роняет (ловится и пишется в журнал).
-    await sendShortlistXlsx(deps, context.threadId, proposal, askKey(input));
+    const file = await sendShortlistXlsx(deps, context.threadId, proposal, askKey(input));
+    if (isXlsxPlanned(deps) && parts.shortened && file !== 'sent') {
+      // Сообщение сослалось на файл, которого нет: сотрудник должен это знать.
+      await deps.chat.reply(
+        context.threadId,
+        { text: XLSX_NOT_SENT_NOTE },
+        `${askKey(input)}:xlsx-failed`,
+      );
+      context.noteShown?.(XLSX_NOT_SENT_NOTE);
+    }
+    // Карточки показанных поставщиков базы (ответ 2 владельца): право и файл - после показа.
+    await offerShortlistCards(deps, context, proposal);
     return { asked: true };
   },
 });

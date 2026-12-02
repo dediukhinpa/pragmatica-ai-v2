@@ -13,6 +13,7 @@ import { warningIssue, type ValidationIssue } from '@business-ai/core';
 import { schemaValidator, type AgentValidator } from '@business-ai/core';
 import { defineTool, type ToolContext } from '@business-ai/core';
 import { joinKey, requirePort, toStoredJson } from '@business-ai/core';
+import { supplierOfRequest } from '../order-calc/request-suppliers';
 import { assertDocumentBuildable, documentWarnings } from './checks';
 import { documentFingerprint } from './fingerprint';
 import { webFieldsStatus } from './web-confirmation';
@@ -24,8 +25,10 @@ import { DEAL_REF_FIELD, buildRenderData, outputFileName } from './render-data';
 import { assertTemplateOwnSideMatches } from './own-requisites';
 import { applyOwnSignatory } from './own-signatory';
 import { readAllowedTemplate } from './template-access';
-import { isNdaTemplatePath } from './template-registry';
+import { contractTemplateByPath, isNdaTemplatePath } from './template-registry';
 import { assessSupplierDocument, checkSupplierDocument } from './supplier-checks';
+import { deliverWithReport, reportInstruction } from '../../fill-report';
+import { templateFillReport, usedLabels } from '../../template-fill-report';
 
 interface HandoffInput {
   templatePath: string;
@@ -309,6 +312,12 @@ const HANDOFF_MODEL_INSTRUCTION =
   'статус «ожидает проверки», документ не подписан и не согласован. Чек-лист выше не ' +
   'пересылай дословно и не задавай вопрос по каждому маркеру.';
 
+/** То же, когда пропуски перечисляет код: модель их не повторяет. */
+const HANDOFF_WITH_REPORT_INSTRUCTION =
+  'Файл отправлен без подписи. В итоговом ответе скажи сам, одним сообщением: откуда взяты ' +
+  'данные, что проверить перед подписанием, статус «ожидает проверки», документ не подписан и ' +
+  'не согласован. Чек-лист выше не пересылай дословно и не задавай вопрос по каждому маркеру.';
+
 /**
  * Передать готовый документ с поставщиком сотруднику на проверку и подписание: файл, чек-лист
  * и статус «ожидает проверки». Подписанным или согласованным агент документ не помечает.
@@ -361,7 +370,10 @@ export const handoffForReview = defineTool<HandoffInput, HandoffOutput, Document
       ...(doc.supplierId === undefined ? [NOT_SUPPLIER_DOCUMENT_WARNING] : []),
     ]);
     const state = requirePort(deps.state, 'хранилище статусов документов');
-    const supplier = doc.supplierId === undefined ? null : await deps.suppliers.get(doc.supplierId);
+    const supplier =
+      doc.supplierId === undefined
+        ? null
+        : await supplierOfRequest(deps, doc.requestId, doc.supplierId);
     // Поставщика с таким id нет: не отказ, а предупреждение supplier_not_found уже в списке;
     // чек-лист строится без карточки (значения в документе - со слов сотрудника).
     // КП берём, только если документ ссылается на заявку и поставщик известен; нет КП -
@@ -418,9 +430,24 @@ export const handoffForReview = defineTool<HandoffInput, HandoffOutput, Document
     const threadId = deps.reviewerThreadId ?? context.threadId;
     // Ключи канала включают тред получателя: иначе канал отбросил бы отправку в другой.
     const channelKey = `${key}:${threadId}`;
-    // В чат уходит только файл: итог говорит одно сообщение модели (решение владельца 03.11,
-    // как в правке прайсов), иначе чек-лист дублировал бы её ответ по смыслу.
-    await deps.chat.sendFile(threadId, file, channelKey);
+    // Чек-лист со значениями в чат не уходит, итог говорит модель (решение владельца 03.11).
+    // Список «заполнено / осталось» считает и отправляет код (решение владельца 01.12, п.11).
+    const registered = contractTemplateByPath(template.path, deps.templatesPrefix ?? '');
+    const reported = await deliverWithReport({
+      chat: deps.chat,
+      enabled: deps.fillReport,
+      log: deps.log,
+      employeeThreadId: context.threadId,
+      fileThreadId: threadId,
+      file,
+      key: channelKey,
+      report: templateFillReport({
+        fileName: file.name,
+        data: filled.data,
+        gaps: rendered.gaps,
+        labels: usedLabels(filled.data, file.unusedKeys, registered?.id),
+      }),
+    });
     const text = buildHandoffText(
       resolved.document,
       checklist,
@@ -453,7 +480,11 @@ export const handoffForReview = defineTool<HandoffInput, HandoffOutput, Document
       checklist,
       sentToThreadId: threadId,
       sentAt,
-      message: `${maskRequisiteDigits(text)}\n\n${HANDOFF_MODEL_INSTRUCTION}`,
+      message: `${maskRequisiteDigits(text)}\n\n${
+        reported === 'off'
+          ? HANDOFF_MODEL_INSTRUCTION
+          : `${HANDOFF_WITH_REPORT_INSTRUCTION}${reportInstruction(reported)}`
+      }`,
     };
   },
 });

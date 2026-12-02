@@ -70,6 +70,8 @@ async function compareWithTimeout(
   timeoutMs: number,
   outer: AbortSignal | undefined,
 ): Promise<unknown> {
+  // Событие отмены уже прошло, и слушатель ниже его не увидел бы: платить незачем.
+  outer?.throwIfAborted();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error(TIMEOUT_CODE)), timeoutMs);
   const onOuter = (): void => controller.abort(outer?.reason);
@@ -112,7 +114,8 @@ export async function orderShortlistPool(
   const locations = request.locations ?? [];
   const byRule = compareByCriteria(pool);
   // Одна функция порядка на правило и на модель (этап 143): топ из базы с локациями вперёд,
-  // интернет добирает недостающие места. Модель упорядочивает только базу.
+  // недостающие места добирает Telegram-канал, после него интернет. Модель упорядочивает
+  // только базу.
   const plan = planShortlist(byRule, limit, locations);
   const selection = plan.baseSelection;
   const rule = (): OrderedShortlist => ({

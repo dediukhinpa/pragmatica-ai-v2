@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { MemoryAuditRepository, MemoryPairNoteStore } from '@business-ai/adapters';
 import { DomainError, createToolContext } from '@business-ai/core';
 import type { ToolContext, WebSearch, WebSearchHit } from '@business-ai/core';
 import {
@@ -6,6 +7,10 @@ import {
   MemoryPurchaseRequestRepository,
   MemorySupplierRepository,
 } from '../../src/kit/adapters/memory/repositories.owned';
+import {
+  MemoryTelegramChannelSource,
+  MemoryTelegramPostExtractor,
+} from '../../src/kit/adapters/memory/telegram-channel-source';
 import {
   MemoryWebCandidateEnricher,
   MemoryWebQueryPlanner,
@@ -18,8 +23,12 @@ import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { loadChoiceAsk } from '../../src/agents/order-calc/choice-confirmation';
 import { recordSelection } from '../../src/agents/order-calc/record-selection';
 import { searchKnowledgeSuppliers, searchWeb } from '../../src/agents/order-calc/search-sources';
-import { loadProposal } from '../../src/agents/order-calc/state';
-import { isWebOnlyEntry } from '../../src/kit/domain/shortlist-compare';
+import { loadProposal, loadSourceResult } from '../../src/agents/order-calc/state';
+import { TELEGRAM_SEARCH_MAX_POSTS_LIMIT } from '../../src/agents/order-calc/telegram-source';
+import {
+  isWebOnlyEntry,
+  sourceRankOf,
+} from '../../src/kit/domain/shortlist-compare';
 import {
   normalizeSupplierName,
   type ShortlistEntry,
@@ -38,6 +47,9 @@ import {
   SHORTLIST_WEB_STEPS_PER_CALL,
   loadPageState,
 } from '../../src/shortlist-paging-state';
+import { sendShortlistCards } from '../../src/agents/order-calc/shortlist-cards-file';
+import { SEARCH_TIME_RESERVE_MS } from '../../src/agents/order-calc/turn-reserve';
+import { XLSX_NOT_SENT_NOTE } from '../../src/agents/order-calc/shortlist-xlsx';
 import {
   MAIL_OWNER,
   ORDER_REQUEST,
@@ -319,6 +331,246 @@ describe('showMoreSuppliers: соотношение базы и интернет
     // Осталась одна из базы, две добирает интернет, и база исчерпана.
     expect([next.fromBase, next.fromWeb]).toEqual([1, 2]);
     expect((await loadPageState(deps.state, REQUEST_ID))?.baseExhausted).toBe(true);
+  });
+});
+
+/** Подключить канал: `count` постов, в каждом свой поставщик с ценой на «Арматуру». */
+function addChannel(target: PagingDeps, count: number): MemoryTelegramChannelSource {
+  const posts = Array.from({ length: count }, (_, index) => ({
+    channel: 'suppliers',
+    messageId: index + 1,
+    date: PRICE_DATE,
+    text: `Канальный поставщик ${pad(index + 1)}. Арматура 12 мм`,
+  }));
+  const source = new MemoryTelegramChannelSource(posts);
+  const extractor = new MemoryTelegramPostExtractor((post) => ({
+    name: post.text.split('.')[0],
+    prices: [{ item: 'Арматура', amount: 1, currency: 'RUB' }],
+  }));
+  target.telegramChannel = { source, extractor, maxPosts: count };
+  return source;
+}
+
+describe('showMoreSuppliers: закрытый Telegram-канал (решение владельца 01.12.2026)', () => {
+  const ranksOf = (entries: readonly ShortlistEntry[]): number[] => entries.map(sourceRankOf);
+  /** Порядок источников не убывает: база, канал, интернет, без перемешивания. */
+  const expectOrdered = (entries: readonly ShortlistEntry[]): void => {
+    const ranks = ranksOf(entries);
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+  };
+
+  test('первая выдача: 6 база, 3 канал, 1 интернет, хотя канал дешевле базы', async () => {
+    deps = await setup({ base: 6, web: HITS_PER_SEARCH });
+    addChannel(deps, 3);
+    await firstPage(deps);
+    expect(ranksOf(await entriesOf(deps))).toEqual([0, 0, 0, 0, 0, 0, 1, 1, 1, 2]);
+  });
+
+  test('база заполнила список: канал ждёт «ещё» и идёт после остатка базы', async () => {
+    deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    const channel = addChannel(deps, 3);
+    await firstPage(deps);
+    const page1 = await entriesOf(deps);
+    expect(ranksOf(page1).every((rank) => rank === 0)).toBe(true);
+    const asked = channel.queries.length;
+
+    const sentBefore = deps.chat.outbox.length;
+    const out = await more(deps, 2);
+    expect([out.fromBase, out.fromTelegram, out.fromWeb]).toEqual([BASE_LEFTOVER, 3, 3]);
+    expect(sentText(deps, sentBefore)).toContain(
+      'Из базы знаний: 4, из Telegram-канала: 3, из интернета: 3.',
+    );
+    // База и найденные посты страницу не заполнили: перед интернетом один запрос к каналу
+    // (п.14, 01.12.2026). Новых постов в нём нет, поэтому страница прежняя.
+    expect(channel.queries).toHaveLength(asked + 1);
+    expectOrdered(await entriesOf(deps));
+    expectNoRepeats(await entriesOf(deps));
+  });
+
+  test('канал добрал первую выдачу: база исчерпана, остаток канала раньше интернета', async () => {
+    deps = await setup({ base: 2, web: HITS_PER_SEARCH });
+    addChannel(deps, 11);
+    await firstPage(deps);
+    expect(ranksOf(await entriesOf(deps))).toEqual([0, 0, 1, 1, 1, 1, 1, 1, 1, 1]);
+
+    const out = await more(deps, 2);
+    // Строки канала не выдают себя за базу: повторного поиска по базе нет.
+    expect((await loadPageState(deps.state, REQUEST_ID))?.baseExhausted).toBe(true);
+    expect((await loadPageState(deps.state, REQUEST_ID))?.baseExtra).toBeUndefined();
+    expect([out.fromBase, out.fromTelegram, out.fromWeb]).toEqual([0, 3, 7]);
+    expectOrdered(await entriesOf(deps));
+    expectNoRepeats(await entriesOf(deps));
+  });
+
+  /** Постов в канале больше, чем разобрано в первой выдаче: остаток найдёт «ещё». */
+  async function withDeepChannel(base: number, maxPosts: number, posts: number) {
+    deps = await setup({ base, web: HITS_PER_SEARCH });
+    const channel = addChannel(deps, posts);
+    if (deps.telegramChannel !== undefined) deps.telegramChannel.maxPosts = maxPosts;
+    await firstPage(deps);
+    return { channel, asked: channel.queries.length };
+  }
+
+  test('новое из канала идёт раньше уже найденного в интернете, без платных поисков', async () => {
+    const { channel, asked } = await withDeepChannel(BASE_LARGE, 3, 9);
+    const searched = deps.web.searches.length;
+    const out = await more(deps, 2);
+    // Три поста из первой выдачи и три новых: в доп. запросе тоже действует maxPosts.
+    expect([out.fromBase, out.fromTelegram ?? 0, out.fromWeb]).toEqual([BASE_LEFTOVER, 6, 0]);
+    expect(channel.queries).toHaveLength(asked + 1);
+    expect(channel.limits.at(-1)).toBe(TELEGRAM_SEARCH_MAX_POSTS_LIMIT);
+    expect(deps.web.searches).toHaveLength(searched);
+    expectOrdered(await entriesOf(deps));
+    expectNoRepeats(await entriesOf(deps));
+    // Результат первой выдачи не затёрт.
+    const stored = await loadSourceResult(deps, REQUEST_ID, 'telegram');
+    expect(stored?.candidates).toHaveLength(3);
+    // Второй раз за выдачу канал не спрашивают.
+    expect((await more(deps, 3)).fromWeb).toBe(SHORTLIST_PAGE_SIZE);
+    expect(channel.queries).toHaveLength(asked + 1);
+  });
+
+  test('запрос к каналу идёт раньше первого нового поиска в интернете', async () => {
+    const { channel } = await withDeepChannel(BASE_LARGE, 1, 2);
+    const order: string[] = [];
+    const search = channel.search.bind(channel);
+    channel.search = async (...args) => {
+      order.push('канал');
+      return search(...args);
+    };
+    const webSearch = deps.web.search.bind(deps.web);
+    deps.web.search = async (query, limit) => {
+      if (!query.startsWith('site:')) order.push('интернет');
+      return webSearch(query, limit);
+    };
+    await more(deps, 2);
+    await more(deps, 3);
+    expect(order.slice(0, 2)).toEqual(['канал', 'интернет']);
+    expect(order.filter((step) => step === 'канал')).toHaveLength(1);
+  });
+
+  test('база заполнила страницу: канал не спрашивают, пока он не понадобится', async () => {
+    const { channel, asked } = await withDeepChannel(2 * SHORTLIST_PAGE_SIZE, 3, 6);
+    deps.web.failure = new Error('интернет не нужен');
+    expect((await more(deps, 2)).fromBase).toBe(SHORTLIST_PAGE_SIZE);
+    expect(channel.queries).toHaveLength(asked);
+    expect((await loadPageState(deps.state, REQUEST_ID))?.telegramExtra).toBeUndefined();
+  });
+
+  test('канал недоступен: страница прежняя, следующая его уже не ждёт', async () => {
+    const { channel, asked } = await withDeepChannel(BASE_LARGE, 3, 9);
+    channel.failWith(new DomainError('external_failure', 'сбой'));
+    const out = await more(deps, 2);
+    expect([out.fromBase, out.fromTelegram, out.fromWeb]).toEqual([BASE_LEFTOVER, 3, 3]);
+    const extra = (await loadPageState(deps.state, REQUEST_ID))?.telegramExtra;
+    expect(extra).toMatchObject({ status: 'unavailable', candidates: [] });
+    channel.failWith(null);
+    await more(deps, 3);
+    expect(channel.queries).toHaveLength(asked + 1);
+  });
+
+  test('времени мало: запрос не начат и остаётся следующей странице', async () => {
+    const { channel, asked } = await withDeepChannel(BASE_LARGE, 3, 9);
+    const deadlineAtMs = deps.clock.now().getTime() + SEARCH_TIME_RESERVE_MS;
+    const input = { requestId: REQUEST_ID, count: SHORTLIST_PAGE_SIZE };
+    const short = { ...turn(2), deadlineAtMs };
+    expect((await showMoreSuppliers.execute(input, deps, short)).fromTelegram).toBe(3);
+    expect(channel.queries).toHaveLength(asked);
+    expect((await more(deps, 3)).fromTelegram).toBe(3);
+    expect(channel.queries).toHaveLength(asked + 1);
+  });
+
+  test('канал выключили посреди выдачи: его находки больше не показываются', async () => {
+    await withDeepChannel(BASE_LARGE, 3, 9);
+    // Восьмому месту прежних постов не хватает: доп. запрос находит три, показан один.
+    const first = await more(deps, 2, BASE_LEFTOVER + 4);
+    expect([first.fromBase, first.fromTelegram]).toEqual([BASE_LEFTOVER, 4]);
+    const extra = (await loadPageState(deps.state, REQUEST_ID))?.telegramExtra;
+    expect(extra?.candidates).toHaveLength(3);
+    delete deps.telegramChannel;
+    const out = await more(deps, 3);
+    expect('fromTelegram' in out).toBe(false);
+    expect(out.fromWeb).toBe(SHORTLIST_PAGE_SIZE);
+  });
+
+  test('подсказка модели называет канал между базой и интернетом', () => {
+    for (const text of [SHORTLIST_PAGING_PROMPT, showMoreSuppliers.description]) {
+      const places = ['баз', 'Telegram-канал', 'интернет'].map((word) => text.indexOf(word));
+      expect(places.every((place) => place >= 0)).toBe(true);
+      expect(places).toEqual([...places].sort((a, b) => a - b));
+    }
+  });
+
+  test('канал выключен: поля fromTelegram нет, строка сообщения прежняя', async () => {
+    deps = await setup({ base: 7, web: HITS_PER_SEARCH });
+    await firstPage(deps);
+    const sentBefore = deps.chat.outbox.length;
+    const out = await more(deps, 2);
+    expect('fromTelegram' in out).toBe(false);
+    expect(sentText(deps, sentBefore)).toContain('Из базы знаний: 0, из интернета: 10.');
+    // Канал не спрашивали: запись «недоступен» помешала бы запросу, когда его включат.
+    const state = await loadPageState(deps.state, REQUEST_ID);
+    expect(state).not.toBeNull();
+    expect(state?.telegramExtra).toBeUndefined();
+  });
+});
+
+describe('showMoreSuppliers: дополнение с сайтов и время хода (01.12.2026, п.9)', () => {
+  test('дополняется только новая страница, непроверенные названы сквозными номерами', async () => {
+    deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    await firstPage(deps);
+    const page1 = await entriesOf(deps);
+    const asked: string[][] = [];
+    deps.webDetails = {
+      industryDomains: [],
+      add: async (_context, entries, wanted) => {
+        asked.push(idsOf(entries));
+        expect(wanted.products).toEqual(['Арматура']);
+        return entries.map((entry, index) =>
+          index === 1 ? { ...entry, unchecked: 'limit' as const } : entry,
+        );
+      },
+    };
+    const sentBefore = deps.chat.outbox.length;
+    await more(deps, 2);
+    const page2 = await newPage(deps, page1.length);
+    expect(asked).toHaveLength(1);
+    expect([...(asked[0] ?? [])].sort()).toEqual([...idsOf(page2)].sort());
+    const number = page1.length + 1 + page2.findIndex((row) => row.unchecked === 'limit');
+    expect(sentText(deps, sentBefore)).toContain(
+      `Не успели проверить в интернете (достигнут лимит запросов): №${number}.`,
+    );
+    expect((await entriesOf(deps)).slice(0, page1.length)).toEqual(page1);
+  });
+
+  test('сбой дополнения страницу не отменяет', async () => {
+    deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    await firstPage(deps);
+    deps.webDetails = {
+      industryDomains: [],
+      add: async () => {
+        throw new Error('сбой');
+      },
+    };
+    expect((await more(deps, 2)).shown).toBe(SHORTLIST_PAGE_SIZE);
+  });
+
+  test('времени мало: новых поисков нет, остаток базы показан, поиск не исчерпан', async () => {
+    deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    await firstPage(deps);
+    const searched = deps.web.searches.length;
+    const leftAt = async (leftMs: number, number: number) => {
+      const deadlineAtMs = deps.clock.now().getTime() + SEARCH_TIME_RESERVE_MS + leftMs;
+      const context = { ...turn(number), deadlineAtMs };
+      return showMoreSuppliers.execute({ requestId: REQUEST_ID, count: 10 }, deps, context);
+    };
+    const out = await leftAt(0, 2);
+    expect(out.fromBase).toBe(BASE_LEFTOVER);
+    expect(deps.web.searches).toHaveLength(searched);
+    expect((await loadPageState(deps.state, REQUEST_ID))?.webExhausted).toBe(false);
+    // Времени снова хватает: следующая страница продолжает поиск.
+    await leftAt(60_000, 3);
+    expect(deps.web.searches.length).toBeGreaterThan(searched);
   });
 });
 
@@ -672,6 +924,142 @@ describe('showMoreSuppliers: показ, выбор и обогащение', ()
     expect(out.page).toBe(2);
     expect(out.totalShown).toBe(SHORTLIST_PAGE_SIZE * 2);
     expectNoRepeats(await entriesOf(deps));
+  });
+});
+
+describe('showMoreSuppliers: файл Excel после страницы (п.9, 01.12.2026)', () => {
+  /** Пять подходящих артикулов: больше, чем помещается в чат, поэтому страница сокращена. */
+  const SKUS = ['A-1', 'A-2', 'A-3', 'A-4', 'A-5'];
+
+  async function withArticles(skus: readonly string[] = SKUS): Promise<PagingDeps> {
+    const world = await setup({ base: BASE_LARGE, web: 0 });
+    for (let index = 1; index <= BASE_LARGE; index += 1) {
+      const id = `base-${pad(index)}`;
+      const card = await world.suppliers.getCard(id);
+      if (card === null) throw new Error('нет карточки');
+      await world.suppliers.saveCard({ ...card, supplierKinds: ['stock'] });
+      await world.prices.saveImport(
+        id,
+        skus.map((sku) => ({
+          supplierId: id,
+          productName: `Арматура 12 мм ${sku}`,
+          sku,
+          price: BASE_PRICE_START + index,
+          currency: 'RUB',
+          date: PRICE_DATE,
+        })),
+        `seed-articles-${id}`,
+      );
+    }
+    return world;
+  }
+
+  test('файл уходит один раз и содержит строки всех страниц', async () => {
+    deps = await withArticles();
+    await firstPage(deps);
+    const before = deps.chat.outbox.filter((record) => 'file' in record).length;
+    const out = await more(deps, 2);
+    expect(out.status).toBe('shown');
+    const files = deps.chat.outbox.filter((record) => 'file' in record);
+    expect(files).toHaveLength(before + 1);
+    const last = files.at(-1);
+    if (last === undefined || !('file' in last)) throw new Error('файл не отправлен');
+    const content = new TextDecoder().decode(last.file.content as Uint8Array);
+    const all = await entriesOf(deps);
+    expect(all.length).toBeGreaterThan(SHORTLIST_PAGE_SIZE);
+    for (const entry of all) expect(content).toContain(entry.name);
+    expect(sentText(deps, 0)).toContain('в файле Excel');
+    expect(sentText(deps, 0)).not.toContain(XLSX_NOT_SENT_NOTE);
+  });
+
+  test('файл не ушёл: страница показана и сохранена, сотруднику сказано', async () => {
+    deps = await withArticles();
+    const { version } = await firstPage(deps);
+    const sent = deps.chat.outbox.length;
+    deps.tableExporter = {
+      export: () => Promise.reject(new Error('сервис недоступен')),
+    } as unknown as PagingDeps['tableExporter'];
+    const out = await more(deps, 2);
+    expect(out.status).toBe('shown');
+    expect((await loadProposal(deps, REQUEST_ID))?.version).not.toBe(version);
+    expect(sentText(deps, sent)).toContain(XLSX_NOT_SENT_NOTE);
+  });
+
+  test('в историю хода страница идёт с маской, сотруднику - номер целиком', async () => {
+    const longSku = '4600000000017';
+    deps = await withArticles([longSku]);
+    await firstPage(deps);
+    const sent = deps.chat.outbox.length;
+    const history: string[] = [];
+    await showMoreSuppliers.execute({ requestId: REQUEST_ID }, deps, {
+      ...turn(2),
+      noteShown: (text) => history.push(text),
+    });
+    expect(sentText(deps, sent)).toContain(`арт. ${longSku}`);
+    expect(history.join('\n')).toContain('арт. ***0017');
+    expect(history.join('\n')).not.toContain(`арт. ${longSku}`);
+  });
+
+  test('файлы выключены: страница на файл не ссылается', async () => {
+    deps = await withArticles();
+    deps.shortlistXlsxEnabled = false;
+    await firstPage(deps);
+    const sent = deps.chat.outbox.length;
+    expect((await more(deps, 2)).status).toBe('shown');
+    const text = sentText(deps, sent);
+    expect(text).toContain('Артикул 1:');
+    expect(text).not.toContain('Excel');
+  });
+});
+
+describe('showMoreSuppliers: карточки показанных страниц (ответ 2 владельца)', () => {
+  const cardFiles = (world: PagingDeps): string[] =>
+    world.chat.outbox.flatMap((record) =>
+      'file' in record && record.file.name.startsWith('Карточки_')
+        ? [new TextDecoder().decode(record.file.content as Uint8Array)]
+        : [],
+    );
+
+  async function withCards(): Promise<PagingDeps> {
+    const world = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    world.supplierCards = {
+      suppliers: world.suppliers,
+      chat: world.chat,
+      clock: world.clock,
+      state: world.state,
+      pairNotes: new MemoryPairNoteStore(),
+      audit: new MemoryAuditRepository(),
+    };
+    return world;
+  }
+
+  test('после страницы в файле карточки базы со всех страниц', async () => {
+    deps = await withCards();
+    await firstPage(deps);
+    expect(cardFiles(deps)).toHaveLength(1);
+    expect(cardFiles(deps)[0]).not.toContain('Базовый поставщик 14');
+    await more(deps, 2);
+    expect(cardFiles(deps)).toHaveLength(2);
+    for (let index = 1; index <= BASE_LARGE; index += 1) {
+      expect(cardFiles(deps)[1]).toContain(`Базовый поставщик ${pad(index)}`);
+    }
+    expect(cardFiles(deps)[1]).not.toContain('Веб Поставщик');
+    const sent = await sendShortlistCards.execute({ requestId: REQUEST_ID }, deps, turn(3));
+    expect(sent.suppliers).toBe(BASE_LARGE);
+  });
+
+  test('страница не дошла: файл только по прежнему списку', async () => {
+    deps = await withCards();
+    await firstPage(deps);
+    const reply = deps.chat.reply.bind(deps.chat);
+    deps.chat.reply = async (threadId, message, key) => {
+      if (key.startsWith('order-more:')) throw new Error('канал недоступен');
+      return reply(threadId, message, key);
+    };
+    await expect(more(deps, 2)).rejects.toThrow('канал недоступен');
+    expect(cardFiles(deps)).toHaveLength(1);
+    const sent = await sendShortlistCards.execute({ requestId: REQUEST_ID }, deps, turn(3));
+    expect(sent.suppliers).toBe(SHORTLIST_PAGE_SIZE);
   });
 });
 

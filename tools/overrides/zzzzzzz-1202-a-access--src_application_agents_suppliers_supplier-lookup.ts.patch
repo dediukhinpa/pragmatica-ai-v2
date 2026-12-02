@@ -1,0 +1,67 @@
+--- src/application/agents/suppliers/supplier-lookup.ts
++++ src/application/agents/suppliers/supplier-lookup.ts
+@@ -1,7 +1,8 @@
+ import { z } from 'zod';
+ import { CancelledError, DomainError } from '@business-ai/core';
+ import { normalizeInn, type SupplierCard } from '../../../domain/supplier-card';
+-import { defineTool, type ToolContext } from '@business-ai/core';
++import { defineTool, resolveDelegationInitiator, type ToolContext } from '@business-ai/core';
++import { confirmCardVerdict } from './confirm-card-right';
+ import { findCard } from '../order-calc/named-suppliers';
+ import type { SupplierCardsDeps, SupplierCardsHost } from './deps';
+ import { maskDigitSeries } from './card-view';
+@@ -40,7 +41,8 @@
+   candidates: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+   /**
+    * none: `asked` - задай вопрос `question` в конце ответа; `declined_before` - не спрашивай;
+-   * `not_offered` - предложение для этого вида документа не делается (этап 219), не спрашивай.
++   * `not_offered` - предложение для этого вида документа не делается (этап 219) или у
++   * сотрудника нет права на карточки, не спрашивай.
+    */
+   offer: z.enum(['asked', 'declined_before', 'not_offered']).optional(),
+   question: z.string().optional(),
+@@ -55,6 +57,24 @@
+   'Поставщика нет в базе. Предложение завести карточку делается только для договора, для ' +
+   'этого документа не спрашивай; работа продолжается.';
+ 
++/** Нет права на карточки: вопрос «Добавить в базу?» закончился бы отказом на ответе «да». */
++const NO_RIGHT_TEXT =
++  'Поставщика нет в базе. Завести карточку может руководитель отдела или менеджер закупок с ' +
++  'доступом, у сотрудника этого права нет: добавить не предлагай; работа продолжается.';
++
++/**
++ * Предлагать ли карточку этому сотруднику. Отказ политики - нет; сбой справочника вопроса не
++ * отменяет (право перепроверяется при ответе). Нет политики или ход без сотрудника - прежнее
++ * поведение: карточка без права всё равно не создаётся.
++ */
++async function mayBeOffered(deps: SupplierCardsDeps, context: ToolContext): Promise<boolean> {
++  const initiator = resolveDelegationInitiator(context.initiator);
++  const userId = initiator.kind === 'ok' ? initiator.userId : undefined;
++  if (deps.access === undefined || userId === undefined) return true;
++  const request = { userId, botId: context.agentId };
++  return (await confirmCardVerdict(deps.access, request)) !== 'denied';
++}
++
+ type Found = { kind: 'card'; card: SupplierCard } | { kind: 'several'; cards: SupplierCard[] };
+ 
+ /** Поиск по ИНН (точно), затем по названию; null - нигде не найдено. */
+@@ -129,6 +149,9 @@
+       return { status: 'none', message: 'В базе по этому ИНН никого нет; работа продолжается.' };
+     }
+     if (!offerAllowed) return { status: 'none', message: NOT_OFFERED_TEXT, offer: 'not_offered' };
++    if (!(await mayBeOffered(deps, context))) {
++      return { status: 'none', message: NO_RIGHT_TEXT, offer: 'not_offered' };
++    }
+     const offer = await registerLookupOffer(deps, context.threadId, wanted);
+     return {
+       status: 'none',
+@@ -160,7 +183,8 @@
+     'several - несколько подходящих (candidates), уточни у сотрудника или используй ' +
+     'совпадающую по ИНН; none - в базе нет: сначала выполни основную работу, а в конце того же ' +
+     'сообщения задай вопрос question дословно (если offer=asked) и закончи; offer=' +
+-    'declined_before - сотрудник уже отказал, не спрашивай; unavailable - предупреждение, ' +
++    'declined_before - сотрудник уже отказал, не спрашивай; offer=not_offered - предложения ' +
++    'нет (причина в message), не спрашивай; unavailable - предупреждение, ' +
+     'работа продолжается. Карточку по ответу «да» создаёт recordSupplierLookupDecision. ИНН и ' +
+     'телефоны в ответе маскированы. Ни один исход не повод останавливать задачу.',
+   inputSchema,

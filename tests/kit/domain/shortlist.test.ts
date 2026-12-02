@@ -67,7 +67,7 @@ describe('mergeCandidates', () => {
     expect(entries.map((entry) => entry.name)).toEqual(['МеталлТорг', 'Болтик', 'Сталь-Опт']);
   });
 
-  test('только приблизительные цены: ярус «по карточке», вне средней по базе', () => {
+  test('только приблизительные цены: ярус «по карточке»', () => {
     const base: SourceResult = {
       source: 'knowledge',
       status: 'ok',
@@ -88,8 +88,6 @@ describe('mergeCandidates', () => {
     };
     const result = mergeCandidates([base], OPTIONS);
     expect(result.entries.map((entry) => entry.name)).toEqual(['Точно', 'Грубо']);
-    const market = result.market;
-    expect(market?.status === 'ok' ? market.groups[0]?.average : null).toBe(70);
   });
 
   test('база с ценами > база по карточке > веб, даже при оценке веба 1,0', () => {
@@ -283,7 +281,7 @@ describe('shortlistProposalSchema: устаревшие источники', () 
   });
 });
 
-describe('mergeCandidates: сведения о поставщике и средняя стоимость', () => {
+describe('mergeCandidates: сведения о поставщике', () => {
   const price = (amount: number, item = 'Арматура', currency = 'RUB') => ({
     item,
     amount,
@@ -353,100 +351,24 @@ describe('mergeCandidates: сведения о поставщике и сред�
     expect(metall?.prices).toEqual([price(40)]);
   });
 
-  test('средняя считается по всем найденным, кроме «не работаем», и не зависит от limit', () => {
-    const outcome = mergeCandidates([base], { ...OPTIONS, limit: 1 });
-    expect(outcome.entries).toHaveLength(1);
-    expect(outcome.market).toMatchObject({ status: 'ok', found: 3 });
-    if (outcome.market?.status !== 'ok') throw new Error('ожидалось ok');
-    expect(outcome.market.groups[0]).toMatchObject({ n: 3, average: 56.67, min: 40, max: 70 });
-  });
-
-  test('две цены - среднее по двум; цен нет - поля market нет', () => {
-    const few: SourceResult = {
-      ...base,
-      candidates: base.candidates.slice(0, 2),
-    };
-    const market = mergeCandidates([few], OPTIONS).market;
-    expect(market).toMatchObject({ status: 'ok', found: 2 });
-    expect(mergeCandidates([knowledge, web], OPTIONS).market).toBeUndefined();
-  });
-
-  test('одна цена базы - тоже среднее (порога нет)', () => {
-    const one: SourceResult = { ...base, candidates: base.candidates.slice(0, 1) };
-    expect(mergeCandidates([one], OPTIONS).market).toMatchObject({ status: 'ok', found: 1 });
-  });
-
-  test('средняя по интернету считается по webPrice, валюты не смешиваются', () => {
+  test('средней цены в итоге слияния нет: ни по базе, ни по интернету, ни по каналу', () => {
     const webResult: SourceResult = {
       source: 'web',
       status: 'ok',
-      candidates: [
-        { name: 'Сайт А', score: 0.5, webPrice: { amount: 100, currency: 'RUB', unit: 'шт' } },
-        { name: 'Сайт Б', score: 0.5, webPrice: { amount: 200, currency: 'RUB', unit: 'шт' } },
-        { name: 'Сайт В', score: 0.5, webPrice: { amount: 3, currency: 'USD', unit: 'шт' } },
-        { name: 'Сайт Г', score: 0.5 },
-      ],
+      candidates: [{ name: 'Сайт А', score: 0.5, webPrices: [price(100), price(300)] }],
     };
-    const outcome = mergeCandidates([base, webResult], OPTIONS);
-    if (outcome.webMarket?.status !== 'ok') throw new Error('ожидалось ok');
-    expect(outcome.webMarket.found).toBe(3);
-    expect(outcome.webMarket.groups.map((g) => [g.currency, g.n, g.average])).toEqual([
-      ['RUB', 2, 150],
-      ['USD', 1, 3],
-    ]);
-    // Веб-цены в среднюю по базе не попадают.
-    expect(outcome.market).toMatchObject({ status: 'ok', found: 3 });
-  });
-
-  test('несколько позиций в заявке: цены сайтов без позиции не усредняются', () => {
-    const webResult: SourceResult = {
-      source: 'web',
+    const channel: SourceResult = {
+      source: 'telegram',
       status: 'ok',
-      candidates: [
-        { name: 'Сайт А', score: 0.5, webPrice: { amount: 100, currency: 'RUB', unit: 'шт' } },
-        { name: 'Сайт Б', score: 0.5, webPrice: { amount: 9000, currency: 'RUB', unit: 'шт' } },
-      ],
+      candidates: [{ name: 'Канал А', score: 0.5, prices: [price(10)] }],
     };
-    const several = mergeCandidates([base, webResult], { ...OPTIONS, positionCount: 3 });
-    expect(several.webMarket).toBeUndefined();
-    expect(several.webPricesUnmatched).toBe(2);
-    // Цена остаётся в строке поставщика: скрыта только смешанная средняя.
-    expect(several.entries.filter((entry) => entry.webPrice !== undefined)).toHaveLength(2);
-    // Одна позиция (или число не передано) - средняя считается как раньше.
-    for (const options of [{ ...OPTIONS, positionCount: 1 }, OPTIONS]) {
-      const single = mergeCandidates([base, webResult], options);
-      expect(single.webMarket).toMatchObject({ status: 'ok', found: 2 });
-      expect(single.webPricesUnmatched).toBeUndefined();
-    }
-  });
-
-  test('несколько позиций: цены сайтов по позициям усредняются по позициям, похожие - нет', () => {
-    const price = (item: string, amount: number, approximate?: true) => ({
-      item,
-      amount,
-      currency: 'RUB',
-      unit: 'шт',
-      ...(approximate === undefined ? {} : { approximate }),
-    });
-    const webResult: SourceResult = {
-      source: 'web',
-      status: 'ok',
-      candidates: [
-        { name: 'Сайт А', score: 0.5, webPrices: [price('мед', 100), price('орехи', 50)] },
-        { name: 'Сайт Б', score: 0.5, webPrices: [price('мед', 300), price('орехи', 9, true)] },
-      ],
-    };
-    const outcome = mergeCandidates([base, webResult], { ...OPTIONS, positionCount: 2 });
-    if (outcome.webMarket?.status !== 'ok') throw new Error('ожидалось ok');
-    expect(outcome.webMarket.groups.map((g) => [g.item, g.n, g.average])).toEqual([
-      ['мед', 2, 200],
-      ['орехи', 1, 50],
-    ]);
-    expect(outcome.webPricesUnmatched).toBeUndefined();
-  });
-
-  test('веб-цен нет - поля webMarket нет', () => {
-    expect(mergeCandidates([base], OPTIONS).webMarket).toBeUndefined();
+    const outcome = mergeCandidates([base, webResult, channel], OPTIONS);
+    expect(Object.keys(outcome).filter((key) => /market|webPricesUnmatched/iu.test(key))).toEqual(
+      [],
+    );
+    // Сами цены в строках остались: по ним считается минимальная и идёт сортировка.
+    expect(outcome.entries.find((e) => e.name === 'Сайт А')?.webPrices).toHaveLength(2);
+    expect(outcome.entries.find((e) => e.name === 'Канал А')?.prices).toHaveLength(1);
   });
 
   test('рейтинг null (нет оценки) сохраняется как null, а не 0', () => {
@@ -478,11 +400,36 @@ describe('shortlistProposalSchema: совместимость со старым�
     sources: [{ source: 'knowledge', status: 'ok' }],
   };
 
-  test('запись без новых полей читается, market не появляется', () => {
+  test('запись без новых полей читается', () => {
     const parsed = shortlistProposalSchema.parse(OLD);
-    expect(parsed.market).toBeUndefined();
     expect(parsed.entries[0]?.prices).toBeUndefined();
     expect(parsed.entries[0]?.rating).toBeUndefined();
+  });
+
+  test('запись со средней ценой читается: средняя и причина со сравнением отброшены', () => {
+    const average = {
+      status: 'ok',
+      found: 2,
+      groups: [{ currency: 'RUB', n: 2, average: 150, min: 100, max: 200 }],
+    };
+    const entry = {
+      ...OLD.entries[0],
+      prices: [{ amount: 100, currency: 'RUB' }],
+      reason: 'на 33% дешевле средней по базе (150 ₽)',
+    };
+    for (const averages of [
+      { market: average, webMarket: { status: 'none' }, webPricesUnmatched: 2 },
+      { market: { status: 'too_few', found: 2, minSamples: 3 } },
+      // Непонятное значение средней чтению записи не мешает: поле не используется.
+      { telegramMarket: 'мусор' },
+    ]) {
+      const parsed = shortlistProposalSchema.parse({ ...OLD, entries: [entry], ...averages });
+      expect(JSON.stringify(parsed)).not.toMatch(/market|средн|webPricesUnmatched/iu);
+      expect(parsed.entries[0]).toMatchObject({ supplierId: 's1', prices: [{ amount: 100 }] });
+    }
+    // В новой записи средней нет, и её причина остаётся.
+    const fresh = { ...OLD, entries: [{ ...OLD.entries[0], reason: 'тот же товар' }] };
+    expect(shortlistProposalSchema.parse(fresh).entries[0]?.reason).toBe('тот же товар');
   });
 
   test('новые поля читаются, рейтинг вне 1..5 отклоняется', () => {
@@ -490,12 +437,8 @@ describe('shortlistProposalSchema: совместимость со старым�
     const parsed = shortlistProposalSchema.parse({
       ...OLD,
       entries: [entry],
-      market: { status: 'too_few', found: 2, minSamples: 3 },
-      webMarket: { status: 'none' },
     });
     expect(parsed.entries[0]).toMatchObject({ city: 'Казань', rating: 3.5 });
-    expect(parsed.market).toEqual({ status: 'none' });
-    expect(parsed.webMarket).toEqual({ status: 'none' });
     const sourced = { ...OLD.entries[0], rating: 4, ratingSource: 'model', ratingRationale: 'ок' };
     expect(shortlistProposalSchema.parse({ ...OLD, entries: [sourced] }).entries[0]).toMatchObject({
       ratingSource: 'model',

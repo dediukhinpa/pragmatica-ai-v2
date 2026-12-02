@@ -1,0 +1,109 @@
+--- src/domain/shortlist.ts
++++ src/domain/shortlist.ts
+@@ -1,10 +1,10 @@
+ import { z } from 'zod';
+ import { computeMarketAverage, dropPriceOutliers, marketAverageSchema, marketPriceSampleSchema, type MarketAverage, type MarketPriceSample } from './market-price';
+-import { SHORTLIST_COMPARE_POOL, SHORTLIST_ORDER_METHODS, SHORTLIST_REASON_MAX_CHARS, orderShortlistByRule, shortlistTierOf, type ShortlistOrderMethod } from './shortlist-compare';
++import { SHORTLIST_COMPARE_POOL, SHORTLIST_ORDER_METHODS, SHORTLIST_REASON_MAX_CHARS, SOURCE_RANKS, orderShortlistByRule, shortlistTierOf, sourceRankOf, type ShortlistOrderMethod, type SourceRank } from './shortlist-compare';
+ import { locationIndexOf } from './shortlist-location';
+ import { SUPPLIER_RATING_RATIONALE_MAX_LENGTH } from './supplier-rating-verdict';
+ import { supplierEnrichmentSchema, type SupplierEnrichment } from './supplier-enrichment';
+-import { TELEGRAM_FIELDS, TELEGRAM_MAX_SHORTLIST_PLACES, TELEGRAM_SOURCE_MARK, type TelegramField } from './telegram-source';
++import { TELEGRAM_FIELDS, TELEGRAM_SOURCE_MARK, type TelegramField } from './telegram-source';
+ import { PRICE_VAT_VALUES } from './models';
+ import { normalizeUnit } from './units';
+ import type { WebPrice } from './web-candidate';
+@@ -12,7 +12,8 @@
+ 
+ /**
+  * Источники поиска поставщиков (параллельно, по ТЗ процесса 1). `telegram` - закрытый
+- * Telegram-канал (этап 216): ранжируется на уровне базы знаний, источник включается флагом.
++ * Telegram-канал (этап 216): в шорт-листе идёт после базы знаний и перед интернетом (решение
++ * владельца 01.12.2026), источник включается флагом.
+  */
+ export const SUPPLIER_SOURCES = ['knowledge', 'web', 'telegram'] as const;
+ export type SupplierSource = (typeof SUPPLIER_SOURCES)[number];
+@@ -521,9 +522,7 @@
+     byName.set(normalized, group);
+     group.sources.add(source);
+     group.score = Math.max(group.score, candidate.score);
+-    // Кандидат канала ранжируется как поставщик базы знаний (решение владельца, этап 216): его
+-    // берёт в пул то же правило «сначала база», что и карточки с `supplierId`.
+-    group.fromBase ||= candidate.supplierId !== undefined || source === 'telegram';
++    group.fromBase ||= candidate.supplierId !== undefined;
+     // Происхождение полей: пометка «ИЗ ИНТЕРНЕТА» ставится только тем полям, значение которых
+     // группа взяла именно у веб-кандидата (у базы поле уже есть - остаётся без пометки);
+     // «из Telegram-канала» - по тому же правилу для кандидата канала.
+@@ -567,8 +566,7 @@
+     }
+   }
+   const all = [...groups.values()];
+-  const cappedOut = capTelegramPlaces(all);
+-  const active = all.filter((group) => group.status !== 'inactive' && !cappedOut.has(group));
++  const active = all.filter((group) => group.status !== 'inactive');
+   const entryOf = new Map(active.map((group) => [group.supplierId, toEntry(group)]));
+   const tierOf = (group: Group): number => {
+     const entry = entryOf.get(group.supplierId);
+@@ -580,8 +578,11 @@
+   const locations = options.locations ?? [];
+   const ranked = active.sort(
+     (a, b) =>
+-      // Топ собирается из базы, интернет только добирает места (этап 143): база в пул первой,
+-      // внутри неё - названные локации, чтобы их поставщики не отсеялись при обрезке пула.
++      // Топ собирается из базы, канал добирает места после неё, интернет - после канала
++      // (решение владельца 01.12.2026): в том же порядке источники идут в пул, чтобы при его
++      // обрезке канал не вытеснил базу, а интернет - канал. Внутри источника первыми идут
++      // названные локации, чтобы их поставщики не отсеялись.
++      groupSourceRank(a) - groupSourceRank(b) ||
+       Number(b.fromBase) - Number(a.fromBase) ||
+       locationIndexOf(a, locations) - locationIndexOf(b, locations) ||
+       tierOf(b) - tierOf(a) ||
+@@ -630,10 +631,8 @@
+     ...(webMarket.status === 'none' ? {} : { webMarket }),
+     ...(telegramMarket.status === 'none' ? {} : { telegramMarket }),
+     ...(webPricesUnmatched === 0 ? {} : { webPricesUnmatched }),
+-    truncated: ranked.length - kept.length + cappedOut.size,
+-    ...(all.length - cappedOut.size > active.length
+-      ? { excludedInactive: all.length - cappedOut.size - active.length }
+-      : {}),
++    truncated: ranked.length - kept.length,
++    ...(all.length > active.length ? { excludedInactive: all.length - active.length } : {}),
+   };
+ }
+ 
+@@ -677,31 +676,12 @@
+   );
+ }
+ 
+-/** Есть ли у группы цена, которую не отнести к приблизительной (проверенная). */
+-function hasVerifiedPrice(group: Group): boolean {
+-  return [...group.prices.values()].some((price) => price.approximate !== true);
+-}
+-
+ /**
+- * Группы канала без карточки в базе, не уместившиеся в `TELEGRAM_MAX_SHORTLIST_PLACES`: канал
+- * ранжируется на уровне базы, но не вытесняет её целиком. Остаются лучшие: с проверенной ценой,
+- * затем по оценке и названию. Поставщик, найденный и в базе, под предел не попадает.
++ * Ранг источника группы для набора пула: карточка или подсказка базы, затем Telegram-канал,
++ * затем интернет (тот же порядок, что у показа, см. `sourceRankOf`).
+  */
+-function capTelegramPlaces(groups: readonly Group[]): Set<Group> {
+-  const channelOnly = groups
+-    .filter(
+-      (group) =>
+-        group.status !== 'inactive' &&
+-        group.sources.has('telegram') &&
+-        !group.sources.has('knowledge'),
+-    )
+-    .sort(
+-      (a, b) =>
+-        Number(hasVerifiedPrice(b)) - Number(hasVerifiedPrice(a)) ||
+-        b.score - a.score ||
+-        (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+-    );
+-  return new Set(channelOnly.slice(TELEGRAM_MAX_SHORTLIST_PLACES));
++function groupSourceRank(group: Group): SourceRank {
++  return group.fromBase ? SOURCE_RANKS.base : sourceRankOf({ sources: [...group.sources] });
+ }
+ 
+ /** Строковые поля группы, которые берутся у кандидата «первое непустое» и помечаются. */

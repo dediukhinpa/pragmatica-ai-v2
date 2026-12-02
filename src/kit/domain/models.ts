@@ -5,6 +5,7 @@ export const CURRENCY_CODE_LENGTH = 3;
 
 import { isoDateOrInstantSchema, isoDeadlineSchema, isoInstantSchema } from './iso-datetime';
 import { allowedVatRatesText } from './vat';
+import { priceStockShape, type PriceStockFields } from './price-stock';
 
 /**
  * Момент события (создание заявки, получение ответа): ISO 8601 с обязательным часовым поясом.
@@ -168,7 +169,7 @@ export const priceTierSchema: z.ZodType<PriceTier, z.ZodTypeDef, unknown> = z
 export const PRICE_VAT_VALUES = ['included', 'excluded', 'none', 'unknown'] as const;
 export type PriceVat = (typeof PRICE_VAT_VALUES)[number];
 
-export interface PriceItem {
+export interface PriceItem extends PriceStockFields {
   supplierId: string;
   productName: string;
   sku?: string | undefined;
@@ -196,8 +197,9 @@ export interface PriceItem {
    */
   sourceFile?: string | undefined;
   /**
-   * Признак НДС цены (`price_vat`). Только читается из базы для показа в шорт-листе; нет -
-   * не размечен. Поле опускается, пока значения нет: прежние позиции и их сравнение не меняются.
+   * Признак НДС этой цены (`price_vat`); нет - не размечен. Его ставит код и только по файлу
+   * прайса (см. `price-vat.ts`), правка цены его снимает. Поле опускается, пока значения нет:
+   * прежние позиции и их сравнение не меняются.
    */
   priceVat?: PriceVat | undefined;
   /**
@@ -220,6 +222,7 @@ export const priceItemSchema: z.ZodType<PriceItem, z.ZodTypeDef, unknown> = z
     priceMax: z.number().positive().optional(),
     sourceFile: z.string().min(1).optional(),
     priceVat: z.enum(PRICE_VAT_VALUES).optional(),
+    ...priceStockShape,
   })
   // Как CHECK миграции 034: основание суммы заказа без тиражей ничего не значит.
   .refine((item) => item.priceTierBasis !== 'order_sum' || item.priceTiers !== undefined, {

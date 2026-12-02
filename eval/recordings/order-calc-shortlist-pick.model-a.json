@@ -24,11 +24,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 3818,
+        "inputTokens": 3786,
         "outputTokens": 40
       },
       "latencyMs": 400,
-      "requestHash": "eceff8539394b890210c0e3c984a1650d89b1dbbe462dc8aa7e0c72c0ec0feae"
+      "requestHash": "6767cbbbf9079a46f981e9950dab83095f6b5d0125cb2c8a84422df60d68eca7"
     },
     {
       "content": "",
@@ -43,11 +43,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 3948,
+        "inputTokens": 3916,
         "outputTokens": 19
       },
       "latencyMs": 400,
-      "requestHash": "c13ce6836e4544ee006b987de8a972a9ad276d4e94570b41a8b996071c1dbd62"
+      "requestHash": "ea9a5bf99f5fe3314ef26d2d03c918a3ba4d57a2ad9e12c88b2bd98d8bb06fd3"
     },
     {
       "content": "",
@@ -57,17 +57,17 @@
           "name": "askManagerToChoose",
           "arguments": {
             "requestId": "req-1",
-            "version": "yyhwrvsqpgnvzmvr"
+            "version": "mygshmzqrkmgwvym"
           }
         }
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4193,
+        "inputTokens": 4139,
         "outputTokens": 27
       },
       "latencyMs": 400,
-      "requestHash": "637b28b7052955c3bc5da9edb3fab9ebfe9cc7d2377c00f0f35a1e9a93ef91aa"
+      "requestHash": "0e7be1a9b9e1534d9e49dc737f4ad88d7cf33806cfba0c577225430722f44290"
     },
     {
       "content": "",
@@ -87,11 +87,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4232,
+        "inputTokens": 4187,
         "outputTokens": 34
       },
       "latencyMs": 400,
-      "requestHash": "6eababd45775c160e82cb21807a1d246718ae55a0dadfde907f8ec51dfd67974"
+      "requestHash": "6c52818e697a1fcf0b1b19ca6e4028357c41fb86cc421cd63b673afe39d069c0"
     },
     {
       "content": "",
@@ -110,22 +110,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4306,
+        "inputTokens": 4262,
         "outputTokens": 26
       },
       "latencyMs": 400,
-      "requestHash": "592930c6b0104a74a3998ff66a57c060f19168633b87cada4e678336af3c9f0f"
+      "requestHash": "b762d592ab4e9281904e91a9840cbbd2444c374ab30fdd66dd0464e597202307"
     },
     {
       "content": "Выбор записан: шорт-лист подтверждён менеджером",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 4373,
+        "inputTokens": 4328,
         "outputTokens": 13
       },
       "latencyMs": 400,
-      "requestHash": "8e3e73da2721e8ca694e77c32833e2e3e23c3512a96bc8628b5ce88d4caff9ab"
+      "requestHash": "a3fd950b85ab7bba33fdfaa08f0a1340f24a1b641b785b83b5320749bdebace8"
     }
   ],
   "synthetic": true

@@ -1,0 +1,11 @@
+--- tests/domain/supplier-rating.test.ts
++++ tests/domain/supplier-rating.test.ts
+@@ -98,7 +98,7 @@
+     turnoverRub: 150_000_000,
+     okved: '32.99',
+     employeeCount: 120,
+-    supplierKind: 'production_only',
++    supplierKinds: ['contract'],
+     vatMode: 'with_vat',
+     vatRatePercent: 20,
+   };

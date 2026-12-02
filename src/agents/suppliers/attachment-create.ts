@@ -77,6 +77,10 @@ const outputSchema = z.object({
   rejected: z.array(z.object({ field: z.string(), code: z.literal(VALUE_NOT_IN_SOURCE) })),
   /** Что очищено, обрезано или не найдено в источнике: одним списком в итог (этап 177). */
   warnings: z.array(z.string()),
+  /** Id созданной карточки (только created). */
+  supplierId: z.string().optional(),
+  /** Что осталось уточнить по созданной карточке (только created). */
+  followUps: z.array(z.string()).optional(),
 });
 type Output = z.infer<typeof outputSchema>;
 
@@ -240,6 +244,8 @@ export const createSupplierFromAttachment = defineTool<Input, Output, SupplierCa
       return answer('created', CREATED_TEXT, {
         rejected,
         warnings: [...new Set([...warnings, ...(outcome.warnings ?? [])])],
+        supplierId: outcome.supplierId,
+        followUps: outcome.followUps,
       });
     }
     if (outcome.kind === 'duplicate_appeared') {

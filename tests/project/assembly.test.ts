@@ -114,6 +114,7 @@ const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
 /** Инструменты, которые добавляет включение карточек поставщиков. */
 const SUPPLIER_CARD_TOOLS = [
   'addSupplierNote',
+  'classifySupplier',
   'confirmSupplierRequest',
   'createSupplierFromAttachment',
   'enrichSupplierCard',
@@ -122,6 +123,7 @@ const SUPPLIER_CARD_TOOLS = [
   'prepareSupplierCard',
   'prepareSupplierCardEdit',
   'rememberForMe',
+  'issueSupplierUpdateForm',
   'whatDoYouRemember',
 ];
 
@@ -180,8 +182,10 @@ describe('сборка агентов Прагматики', () => {
       PRICES_SCAN_FLOW_ENABLED: 'false',
     });
     for (const id of AGENT_IDS) {
-      const expected = [...(BASELINE_MINIMAL_TOOLS[id] ?? []), ...SUPPLIER_CARD_TOOLS].sort();
-      expect(toolsOf(app, id)).toEqual(expected);
+      // Карточки своего шорт-листа (ответ 2 владельца, 01.12.2026) - только у поиска.
+      const own = id === 'order-calc' ? ['sendShortlistCards'] : [];
+      const base = BASELINE_MINIMAL_TOOLS[id] ?? [];
+      expect(toolsOf(app, id)).toEqual([...base, ...SUPPLIER_CARD_TOOLS, ...own].sort());
     }
   });
 

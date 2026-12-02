@@ -1,3 +1,5 @@
+import type { ShortlistEntry } from '../../kit/domain/shortlist';
+import type { OfferingRequest } from '../../kit/domain/shortlist-profile';
 import type { SupplierCardsDeps } from '../suppliers/deps';
 import type { SupplierMailProposalsDeps } from '../suppliers/mail-proposal-store';
 import type { ShortlistCompareDeps } from './shortlist-compare';
@@ -5,7 +7,7 @@ import type { SupplierEnrichSettings } from './supplier-enrich';
 import type { SupplierRatingDeps } from './supplier-rating';
 import type { TelegramChannelDeps } from './telegram-source';
 import type { AgentCallCapable, AgentCallDeps } from '@business-ai/core';
-import type { HandoffCapable, HandoffDeps } from '@business-ai/core';
+import type { HandoffCapable, HandoffDeps, ToolContext } from '@business-ai/core';
 import type { MailSenderTrustSettings } from '@business-ai/core';
 import type { ConversationHistoryHost } from '@business-ai/core';
 import type { CreateFileHost } from '@business-ai/core';
@@ -40,6 +42,7 @@ import type {
 import type { SupplierQuoteRepository } from '../../kit/ports/supplier-quote-repository';
 import type {
   SitePagePicker,
+  SupplierDigester,
   SupplierSiteChooser,
   WebCandidateEnricher,
   WebHitClassifier,
@@ -222,6 +225,27 @@ export interface OrderCalcDeps extends HandoffCapable,
    */
   webEnrichBudget?: WebEnrichBudget | undefined;
   /**
+   * Сводка о поставщике при пополнении базы (`SUPPLIER_DIGEST_ENABLED`): цитаты со страниц по
+   * разделам. Нет - сводки нет.
+   */
+  supplierDigester?: SupplierDigester | undefined;
+  /**
+   * Отраслевые сайты как второй источник сводки (`WEB_INDUSTRY_SITES_ENABLED`). Нет - читается
+   * только сайт самого поставщика, дополнительных платных поисков нет.
+   */
+  industrySites?: IndustrySitesSettings | undefined;
+  /**
+   * Недостающие сведения показанных поставщиков с их сайтов и отраслевых сайтов
+   * (`SHORTLIST_WEB_DETAILS_ENABLED`, п.9 и п.4). Нет - сайты для этого не читаются.
+   */
+  webDetails?: ShortlistWebDetails | undefined;
+  /**
+   * Запись найденных контактов в карточку без ответа сотрудника
+   * (`SUPPLIER_CONTACTS_AUTOSAVE_ENABLED`). Нет - люди на страницах реестров не разбираются и
+   * в карточку ничего не пишется.
+   */
+  contactAutosave?: ContactAutosave | undefined;
+  /**
    * Обогащение карточек поставщиков базы через интернет (этап 121): бюджет на сборку и сутки
    * (`WEB_ENRICH_SUPPLIERS_*`). Нет - обогащения нет. Нужен также читатель страниц с `readUrl`.
    */
@@ -244,6 +268,58 @@ export interface OrderCalcDeps extends HandoffCapable,
 /** Настройки ответа на напоминание. */
 interface ReminderReplySettings {
   timezone: string;
+}
+
+/** Страницы, прочитанные обогащением одного поставщика; что из них взять, решает запись. */
+export interface ContactAutosaveEvidence {
+  supplierId: string;
+  /** Страницы реестров, совпавшие с поставщиком (по ИНН или по названию). */
+  registryPages: Array<{ url: string; html: string }>;
+  /** Страницы сайта. Сайт поставщика это или нет, запись проверяет сама. */
+  sitePages: Array<{ url: string; text: string }>;
+}
+
+/** Запись контактов в одном ходе, право сотрудника уже проверено. */
+export interface ContactAutosaveSession {
+  save(evidence: ContactAutosaveEvidence): Promise<void>;
+}
+
+export interface ContactAutosave {
+  /** `null` - писать нельзя: ход начал не сотрудник, права нет или его не удалось проверить. */
+  start(context: ToolContext): Promise<ContactAutosaveSession | null>;
+}
+
+/** Дополнение показанных строк шорт-листа; строки возвращаются в прежнем порядке. */
+export interface ShortlistWebDetails {
+  /** Отраслевые сайты списка: сайтом поставщика и кандидатом они не бывают. */
+  readonly industryDomains: readonly string[];
+  add(
+    context: ToolContext,
+    entries: readonly ShortlistEntry[],
+    wanted: OfferingRequest,
+  ): Promise<ShortlistEntry[]>;
+}
+
+/**
+ * Отраслевые сайты из списка: они служат источником сведений, но сайтом поставщика и
+ * кандидатом быть не могут. Все функции с этим списком выключены - список пуст.
+ */
+export function industryDomainsOf(
+  deps: Pick<OrderCalcDeps, 'industrySites' | 'webDetails'>,
+): readonly string[] {
+  return deps.industrySites?.domains ?? deps.webDetails?.industryDomains ?? [];
+}
+
+/** Отраслевые сайты: список Прагматики и пределы расхода (их соблюдает код). */
+export interface IndustrySitesSettings {
+  /** Проверенные регистрируемые домены списка; пустой список - только выбор из выдачи. */
+  domains: readonly string[];
+  /** Платных поисков на одного поставщика. */
+  searchesPerSupplier: number;
+  /** Платных поисков на один вызов инструмента (на всех поставщиков вместе). */
+  searchesPerCall: number;
+  /** Страниц, читаемых на одного поставщика. */
+  pagesPerSupplier: number;
 }
 
 /** Бюджет обогащения веб-кандидатов на одну заявку. */

@@ -1,0 +1,11 @@
+--- tests/application/agents/prices-s181-tiers-hidden.test.ts
++++ tests/application/agents/prices-s181-tiers-hidden.test.ts
+@@ -7,7 +7,7 @@
+ import { runDataScript } from '../../../src/application/agents/prices/run-data-script';
+ import type { JsonValue, ParsedDocument, ScriptRunOutcome, ScriptRunRequest, ScriptSandbox } from '@business-ai/core';
+ import { buildFullPricesDeps, type FullPricesDeps } from './prices-support';
+-import { CTX, SUPPLIER_ID, putFile } from './support';
++import { PRICE_WRITER_CTX as CTX, SUPPLIER_ID, putFile } from './support';
+ 
+ /** Этап 181 (п.4): тиражи сверх лимита и скрытые листы - предупреждение, а не отказ/пропуск. */
+ 

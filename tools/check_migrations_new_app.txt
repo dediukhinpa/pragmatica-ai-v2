@@ -3,4 +3,5 @@
 # Поток app: тест целостности карты требует, чтобы каждый файл db/app был либо в карте, либо здесь.
 # Поток platform: миграции платформы после 020 (в карте прежнего репозитория их нет; платформа 1.1.x).
 app/026_knowledge_scope_compat
+app/027_supplier_types_places_offerings
 platform/021_jobs_daily_schedule

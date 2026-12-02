@@ -13,6 +13,7 @@ import { priceListHash } from './employee-updates';
 import { loadConfirmedPrices, saveConfirmedPrices } from './confirmed-prices';
 import { PRICE_DATE_FUTURE_TOLERANCE_MS, type PricesDeps } from './deps';
 import { loadEmployeeFileEdits, protectEmployeeEdits } from '../../employee-file-edits';
+import { assertMayWritePrices, type PriceWriteCaller } from '../../price-write-right';
 import { closeProposalsBefore, isProposalSource, savePriceProposal } from './price-proposals';
 import {
   loadImportMeta,
@@ -338,13 +339,16 @@ async function recordFreshness(
 
 /**
  * Записать проверенный набор в базу. Проверки повторяются здесь, прямо перед записью: запись
- * не зависит от того, запускались ли валидаторы декларации, и от аргументов модели. После
+ * не зависит от того, запускались ли валидаторы декларации, и от аргументов модели. Право
+ * вызывающего (`caller`) проверяется здесь же, на единственном пути импорта к базе, и только
+ * для записи: предложения (чат, письмо, слова сотрудника) доступны всем. После
  * записи обновляются подтверждённые цены. Возвращает число новых и изменивших цену позиций.
  * `checked` - вердикт, который вызывающий уже получил от `checkImport` по этому набору: тогда
  * прайс и его хэш (до 400 мс на 100 тыс. позиций) не читаются и не считаются второй раз.
  */
 export async function writeImport(
   deps: PricesDeps,
+  caller: PriceWriteCaller,
   candidate: ImportCandidate,
   key: string,
   extraIssues: readonly ValidationIssue[] = [],
@@ -393,6 +397,8 @@ export async function writeImport(
     const changed = await runPriceStepsYielding(countPriceUpdatesSteps(verdict.existing, items));
     return { status: 'proposed_not_written', changed, proposed, warnings };
   }
+  // Дальше - запись в общую базу: доступа к боту для неё мало.
+  await assertMayWritePrices(deps, caller);
   // Этап 9q: файл с диска, более старый по дате прайса, не затирает цены, которые сотрудник
   // записал в базу по правке файла; более свежий или без даты в имени заменяет как обычно.
   const guarded = protectEmployeeEdits(

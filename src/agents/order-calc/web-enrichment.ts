@@ -308,6 +308,26 @@ export interface WebFound {
   hit: WebSearchHit;
 }
 
+/** Найденное на страницах: адрес кандидата -> поля. */
+type WebFacts = Map<string, Partial<SupplierCandidate>>;
+
+/**
+ * Ход обогащения: вызывающий код видит найденное, даже если не дождался конца (вышло время
+ * хода). `pending` - адреса, которые ещё не проверены; нет - чтение не начиналось.
+ */
+export interface WebEnrichProgress {
+  facts: WebFacts;
+  pending?: Set<string> | undefined;
+}
+
+/** Кандидаты с найденными полями, в прежнем порядке. */
+export function applyWebFacts(
+  found: readonly WebFound[],
+  facts: Readonly<WebFacts>,
+): SupplierCandidate[] {
+  return found.map(({ candidate, hit }) => ({ ...candidate, ...facts.get(hit.url) }));
+}
+
 /**
  * Обогащение веб-кандидатов, попавших в показ: дополнительный поиск `site:<домен> контакты`
  * (общий лимитер и аудит; только если чтение страницы не дало город и контакты),
@@ -325,6 +345,7 @@ export async function enrichWebCandidates(
   found: readonly WebFound[],
   items: readonly string[] = [],
   itemRequirements: readonly WebItemRequirements[] = [],
+  progress: WebEnrichProgress = { facts: new Map() },
 ): Promise<SupplierCandidate[]> {
   const positions = webItemNames(items);
   // Требования только тех позиций, что остались после усечения списка названий.
@@ -349,7 +370,9 @@ export async function enrichWebCandidates(
     seenUrls.add(item.hit.url);
     targets.push(item);
   }
-  const enriched = new Map<string, Partial<SupplierCandidate>>();
+  const enriched = progress.facts;
+  const pending = new Set(targets.map(({ hit }) => hit.url));
+  progress.pending = pending;
   let limited = false;
   let queriesLeft = budget.maxQueries;
   await mapPool(targets, budget.concurrency, async ({ candidate, hit }) => {
@@ -438,6 +461,8 @@ export async function enrichWebCandidates(
     } catch (error) {
       log?.('web_enrich_model_failed', { code: codeOf(error) });
     }
+    // Прерванный по времени кандидат остаётся непроверенным: это не «на сайте ничего нет».
+    if (context.signal?.aborted !== true) pending.delete(hit.url);
   });
-  return found.map(({ candidate, hit }) => ({ ...candidate, ...enriched.get(hit.url) }));
+  return applyWebFacts(found, enriched);
 }

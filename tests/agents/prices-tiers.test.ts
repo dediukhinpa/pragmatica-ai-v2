@@ -5,7 +5,7 @@ import { parseTableRows } from '../../src/agents/prices/table-rows';
 import { priceImportValidator, savePriceImport } from '../../src/agents/prices/save-price-import';
 import { stagePriceRows } from '../../src/agents/prices/stage-price-rows';
 import { stagedImportValidator } from '../../src/agents/prices/commit-price-import';
-import { CTX, SUPPLIER_ID, putFile } from './support';
+import { PRICE_WRITER_CTX as CTX, SUPPLIER_ID, putFile } from './support';
 import { buildFullPricesDeps, type FullPricesDeps } from './prices-support';
 
 let deps: FullPricesDeps;

@@ -30,11 +30,12 @@ import { createSupplierCardService } from '../agents/suppliers/card-approval';
 import type { SupplierCardsDeps } from '../agents/suppliers/deps';
 import type { SupplierCardsAgentOptions } from '../agents/suppliers/tools';
 import type { SupplierMailProposalsDeps } from '../agents/suppliers/mail-proposal-store';
-import { buildBackgroundCommands } from '../background-wiring';
+import { buildBackgroundCommands, buildCrmRunner } from '../background-wiring';
 import { HttpSignatoryInflector } from '../adapters/http-signatory-inflector';
 import { dealRequestsOf } from '../adapters/deal-request-ports';
 import { contractorsOf } from '../adapters/contractor-ports';
 import { PlatformBackedCrm } from '../adapters/platform-crm';
+import { XlsxFormWorkbook } from '../adapters/xlsx-form-workbook';
 import { assertCrossChecks, type PragmatikaConfig } from '../config';
 import { restoreLegacyTools } from '../legacy-tools';
 import { HttpContractAmender } from '../kit/adapters/http/http-contract-amender';
@@ -45,7 +46,9 @@ import {
   type DocxLayoutClient,
 } from '../docx-pages-client';
 import { installAnswerLimits } from './answer-limits';
+import { HttpDocumentFormsClient } from '../document-forms-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
+import { configureFillReportGuard } from './fill-report-guard';
 import { withPriceCopyTools } from './price-copy-tools';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
@@ -68,6 +71,7 @@ import {
   DEFAULT_PRICE_STALE_EXCLUDE_PATTERN as DEFAULT_STALE_EXCLUDE,
 } from '../kit/domain/price-stale-scope';
 import { pragmatikaPortsOf } from '../ports';
+import { createContactAutosave } from '../supplier-contact-autosave';
 import {
   setPragmatikaRuntime,
   type MailProposalsRuntime,
@@ -118,7 +122,10 @@ export function managerThreadOf(ctx: Context): string {
  */
 export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   const { config, project, services, ports: external } = ctx;
-  assertCrossChecks(project, { employeeMailboxEnabled: config.agents.employeeMailboxEnabled });
+  assertCrossChecks(project, {
+    employeeMailboxEnabled: config.agents.employeeMailboxEnabled,
+    bitrix24Configured: config.bitrix24 !== undefined,
+  });
   // Пустой итог хода сотрудника не уходит «Готово.»: сообщение об ошибке и событие в журнал
   // (этап 9t). Обёртки рантайма ставятся здесь: до его создания сборка доходит именно через эту
   // функцию, а флаг читается при каждом вызове (false - прежнее поведение платформы).
@@ -133,6 +140,11 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     enabled: project.PRICE_FILE_ONCE_PER_TURN_ENABLED === 'true',
     stepTextEnabled: project.STEP_TEXT_SEPARATE_ENABLED === 'true',
     pricesAgentId: PRICES_AGENT_ID,
+    log: services.log,
+  });
+  // Список «заполнено / осталось» (п.11): в конце хода код проверяет, что он дошёл.
+  configureFillReportGuard({
+    enabled: project.DOCUMENTS_FILL_REPORT_ENABLED === 'true',
     log: services.log,
   });
   // Архив файлов, присланных сотрудниками ботам (этап 9s): перехват файловых событий канала.
@@ -284,6 +296,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     // Дополнение карточки из документа: общие значения читает тот же разбор.
     supplierCards.deps.parser = parser;
   }
+  const crmRunner = buildCrmRunner(ctx);
   setPragmatikaRuntime({
     clock,
     state,
@@ -307,11 +320,21 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
       userAgent: project.MINPROMTORG_USER_AGENT,
     },
     contractors: contractorsOf(ctx.ports.extra),
+    // Флаг выключен - записи нет, и задача из очереди не тронет ни портал, ни базу.
+    crmNightly:
+      project.CRM_SUPPLIERS_NIGHTLY_ENABLED === 'true' && crmRunner !== undefined
+        ? {
+            runner: crmRunner,
+            hour: project.CRM_SUPPLIERS_NIGHTLY_HOUR,
+            reportThreadId: project.CRM_SUPPLIERS_REPORT_THREAD_ID,
+          }
+        : undefined,
     // Разовые команды владельца (проход по ящику, обследование, CRM); модель - при вызове.
     background: buildBackgroundCommands(ctx, {
       mailConnected,
       classifier: () =>
         new ModelSupplierMailClassifier(modelsOf(ctx), ctx.modelOf(PRICES_AGENT_ID)),
+      crmPass: crmRunner,
     }),
   });
   return {
@@ -366,6 +389,18 @@ function buildDocumentsDeps(
     // Номер договора присваивает база: счётчик по (юрлицо, год).
     contractNumbering: own.contractNumbering,
     enabledKinds: project.DOCUMENTS_ENABLED_KINDS,
+    fillReport: project.DOCUMENTS_FILL_REPORT_ENABLED === 'true',
+    // Клиент нужен и списку: пустые места присланного договора ищет та же ручка форм.
+    ...(project.DOCUMENTS_SPECS_FORMS_ENABLED === 'true' ||
+    project.DOCUMENTS_FILL_REPORT_ENABLED === 'true'
+      ? {
+          documentForms: new HttpDocumentFormsClient({
+            baseUrl: config.documents.baseUrl,
+            timeoutMs: project.DOCUMENTS_CONTRACT_TIMEOUT_MS,
+            telemetry: services.telemetry,
+          }),
+        }
+      : {}),
     ...(amend
       ? {
           contractAmender: new HttpContractAmender({
@@ -586,12 +621,16 @@ function wireSupplierCards(
     prices: own.prices,
     parser: deps.prices.parser,
     tableExporter: services.tableExporter,
+    formWorkbook: new XlsxFormWorkbook(),
     log: services.log,
   };
   deps.prices.supplierCards = cardsDeps;
   deps.documents.supplierCards = cardsDeps;
   deps.siteExport.supplierCards = cardsDeps;
   deps.orderCalc.supplierCards = cardsDeps;
+  if (project.SUPPLIER_CONTACTS_AUTOSAVE_ENABLED === 'true') {
+    deps.orderCalc.contactAutosave = createContactAutosave(cardsDeps);
+  }
   // Правило про фото визитки в промпте - только когда фото читаются как текст (режим tokens).
   const cardsOption: { supplierCards?: SupplierCardsAgentOptions } = {
     supplierCards: config.vision.textGate.mode === 'tokens' ? { businessCardPhoto: true } : {},
@@ -758,6 +797,8 @@ function declarationsOf(
       chatAttachments: ports.attachments !== undefined,
       counterpartyAmend: project.DOCUMENTS_COUNTERPARTY_AMEND_ENABLED === 'true',
       ownRequisitesUpdate: project.OWN_REQUISITES_DB_ENABLED === 'true',
+      specsForms: project.DOCUMENTS_SPECS_FORMS_ENABLED === 'true',
+      fillReport: project.DOCUMENTS_FILL_REPORT_ENABLED === 'true',
       ...cardsOption,
     }),
     createOrderCalcAgent({

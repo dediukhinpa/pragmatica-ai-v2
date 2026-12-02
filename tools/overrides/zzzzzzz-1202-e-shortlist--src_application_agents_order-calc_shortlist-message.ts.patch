@@ -1,0 +1,796 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -1,14 +1,19 @@
+ import { SOURCE_LABELS, webPricesOf, type ShortlistProposal, type SupplierSource, type WebField, webFieldsOfEntry } from '../../../domain/shortlist';
+ import { ENRICH_NAME_MATCH_NOTE, WEB_SOURCE_MARK, enrichmentContactsLine, withWebNote } from '../../../domain/supplier-enrichment';
+ import { TELEGRAM_SOURCE_MARK, withTelegramNote, type TelegramField } from '../../../domain/telegram-source';
+-import { formatPrice, formatPriceAmount, formatPriceTiers, formatPriceWithQualifier, type MarketAverage, type MarketAverageGroup, type MarketPriceSample } from '../../../domain/market-price';
++import { formatPrice, formatPriceTiers, formatPriceWithQualifier, type MarketPriceSample } from '../../../domain/market-price';
+ import { formatSupplierRating } from '../../../domain/supplier-rating';
+ import { pluralRu, type PluralForms } from '@business-ai/core';
+ import { priceDateNotes } from '../../../domain/latest-price';
+ import { type PriceVat } from '../../../domain/models';
+-import { unitSuffix } from '../../../domain/units';
+ import { isChannelEntry } from '../../../domain/shortlist-compare';
++import { shortlistReasonText } from '../../../domain/shortlist-reason';
+ import { matchesLocation } from '../../../domain/shortlist-location';
++import { SHORTLIST_ARTICLES_IN_CHAT, plainForeignText } from '../../../domain/shortlist-articles';
++import { UNCHECKED_REASONS, webDetailHost, webDetailsOfKind, type UncheckedReason, type WebDetail } from '../../../domain/shortlist-web-details';
++import type { ShortlistOffering } from '../../../domain/shortlist-profile';
++import { SUPPLIER_KIND_LABELS, type SupplierKind } from '../../../domain/supplier-card-full';
++import { maskDigitSeries, redactTextRisks } from '@business-ai/core';
+ import type { ChatBlock, ChatBlockRow } from '@business-ai/core';
+ 
+ /**
+@@ -18,26 +23,92 @@
+ 
+ /** Сколько цен одного поставщика показывается в строке; остальные - счётчиком. */
+ const PRICES_SHOWN_PER_SUPPLIER = 3;
++/** Сколько предложений одного вида показывается при сокращении. */
++const OFFERINGS_SHORT = 1;
++/** Сколько цитат с сайтов показывается при сокращении. */
++const FOUND_SHORT = 1;
++/** Предел имени сайта у цитаты: обычные имена короче. */
++const HOST_MAX_CHARS = 60;
++
++/**
++ * Предел текста одного поставщика. Портал режет текст кусками по 4000 знаков, ищет для разреза
++ * пустую строку, но не ближе четверти куска к его началу. Поставщики разделены пустой строкой, и
++ * при таком пределе она всегда попадает в допустимое место: разрез не приходится на середину
++ * поставщика. А десять поставщиков занимают не больше десяти кусков (больше портал не шлёт).
++ */
++export const SUPPLIER_TEXT_MAX_CHARS = 2900;
++
++/** Сколько сведений одного поставщика показывать. */
++interface EntryView {
++  articles: number;
++  descriptions: boolean;
++  prices: number;
++  offerings: number;
++  /** Сколько цитат с сайтов. Цитата показывается целиком: обрезанная потеряла бы источник. */
++  found: number;
++  /** Предел второстепенных значений (цены, рейтинг, город, предложения); нет - целиком. */
++  valueChars?: number | undefined;
++  /** Не показывать условия цены и справку о неподтверждённой цене. */
++  barePrices?: true | undefined;
++  /**
++   * Страховочный предел обязательных значений (срок, контакты, причина). Он выше пределов
++   * карточки, поэтому обычные данные не режет; без него одно значение необычной длины
++   * разорвало бы сообщение посреди поставщика.
++   */
++  requiredChars?: number | undefined;
++}
++
++const FULL_VIEW: EntryView = {
++  articles: SHORTLIST_ARTICLES_IN_CHAT,
++  descriptions: true,
++  prices: PRICES_SHOWN_PER_SUPPLIER,
++  offerings: Number.POSITIVE_INFINITY,
++  found: Number.POSITIVE_INFINITY,
++};
++/** Короткий вид: первый артикул, одна цена и одно предложение вида, без описаний. */
++const SHORT_VIEW: EntryView = {
++  articles: 1,
++  descriptions: false,
++  prices: 1,
++  offerings: OFFERINGS_SHORT,
++  found: 0,
++};
++/**
++ * Порядок сокращения при нехватке места: артикулы сверх первого, затем описания, затем длинные
++ * второстепенные значения, в конце - условия цены. Название, номер, срок, контакты, причина и
++ * сайт остаются (предел последнего шага - только страховка, см. `requiredChars`).
++ */
++const ENTRY_VIEWS: readonly EntryView[] = [
++  FULL_VIEW,
++  { ...FULL_VIEW, articles: 2 },
++  { ...FULL_VIEW, articles: 1 },
++  { ...FULL_VIEW, articles: 1, descriptions: false },
++  { ...SHORT_VIEW, found: FOUND_SHORT, valueChars: 200 },
++  { ...SHORT_VIEW, valueChars: 60 },
++  { ...SHORT_VIEW, valueChars: 30, barePrices: true, requiredChars: 450 },
++];
++
++/** Как показывать строку. */
++interface ShowOptions {
++  view: EntryView;
++  /** Файл Excel будет отправлен: только тогда можно писать, что остальное в нём. */
++  moreInFile: boolean;
++  /** Текст для истории модели: чужие тексты маскируются. */
++  forModel: boolean;
++}
++const DEFAULT_SHOW: ShowOptions = { view: FULL_VIEW, moreInFile: false, forModel: false };
++
++const IN_FILE_NOTE = 'в файле Excel';
++/** Пометки сокращённой строки: про файл - только если он будет. */
++export const SHORTENED_IN_FILE_NOTE = `показано не всё, остальное ${IN_FILE_NOTE}`;
++export const SHORTENED_NOTE = 'показано не всё: сообщение ограничено по длине';
+ 
+-const BASE_LABEL = 'Средняя цена по нашей базе';
+-const WEB_LABEL = 'Средняя цена по интернету';
+-const TELEGRAM_LABEL = 'Средняя цена по Telegram-каналу';
+-/** Пометка среднего, когда у части позиций есть тиражи. */
+-const TIERS_NOTE = 'Для позиций с тиражами взята цена минимального тиража.';
+-/**
+- * Скидка от суммы заказа в расчёте заказа НЕ применяется (итог зависит от самой скидки и от
+- * состава заказа): цена только показывается и в среднее не входит.
+- */
+-const ORDER_SUM_NOTE = 'Скидки от суммы заказа в среднюю не входят.';
+-/** Пометка среднего, посчитанного только по нижним границам («от», диапазон). */
+-const LOWER_BOUND_NOTE = 'Оценка снизу: учтены только цены «от» и диапазоны.';
+ /** Пометка цены, найденной по части слов позиции: возможно, другой товар. */
+ const APPROXIMATE_NOTE = '(приблизительно, по части слов позиции)';
+-/** Нет ни одной цены (и любого другого сведения) - так и пишется, без «средней». */
++/** Нет ни одной цены (и любого другого сведения) - так и пишется. */
+ const NO_DATA = 'нет данных';
+ /** Знаки валют в сообщении о шорт-листе; прочие валюты - кодом. */
+ const CURRENCY_SIGNS: Readonly<Record<string, string>> = { RUB: '₽' };
+-const SUPPLIER_FORMS: PluralForms = ['поставщик', 'поставщика', 'поставщиков'];
+ // После «из»: «из 21 кандидата», «из 22 кандидатов».
+ const CANDIDATE_OF_FORMS: PluralForms = ['кандидата', 'кандидатов', 'кандидатов'];
+ const COMPARED_OF_FORMS: PluralForms = [
+@@ -48,10 +119,8 @@
+ const BULLET = '• ';
+ const DASH = ' — ';
+ 
+-/** Жирный BB-код портала (в таблице Excel жирного нет). */
+-type Bold = (text: string) => string;
+-const bbBold: Bold = (text) => `[B]${text}[/B]`;
+-const plainBold: Bold = (text) => text;
++/** Жирный BB-код портала. */
++const bbBold = (text: string): string => `[B]${text}[/B]`;
+ 
+ /**
+  * Подпись заявки, когда названия нет под рукой (старые вызовы и тесты): внутренний
+@@ -59,11 +128,6 @@
+  */
+ export const DEFAULT_REQUEST_LABEL = 'заявка';
+ 
+-/** Сумма с валютой и единицей для сообщения о шорт-листе: «1 431,90 ₽/кг». Только здесь. */
+-function moneyText(amount: number, currency: string, unit?: string | undefined): string {
+-  return `${formatPriceAmount(amount)} ${currencySign(currency)}${unitSuffix(unit)}`;
+-}
+-
+ /** Знак валюты для показа менеджеру: «₽» вместо RUB, остальные валюты - кодом. */
+ function currencySign(currency: string): string {
+   return CURRENCY_SIGNS[currency.trim().toUpperCase()] ?? currency;
+@@ -79,18 +143,19 @@
+ }
+ 
+ /** Подпись НДС, когда признак неизвестен: не угадываем, а так и пишем. */
+-export const VAT_UNKNOWN_NOTE = 'НДС не указан';
++export const VAT_UNKNOWN_NOTE = `НДС: ${NO_DATA}`;
+ const VAT_NOTES: Readonly<Record<PriceVat, string>> = {
+   included: 'с НДС',
++  // Налог добавится сверху.
+   excluded: 'без НДС',
+-  // Поставщик без НДС (УСН): для менеджера это тоже цена без НДС.
+-  none: 'без НДС',
++  // Не облагается: сверху ничего не добавится, поэтому подпись не та же, что у `excluded`.
++  none: 'НДС не облагается',
+   unknown: VAT_UNKNOWN_NOTE,
+ };
+ 
+ /**
+- * Пометка НДС у цены из базы: менеджер должен видеть, сопоставимы ли цены поставщиков. Нет
+- * признака (строка до разметки) - «НДС не указан», а не догадка.
++ * Пометка НДС у цены: единственное место подписи для чата и Excel. Менеджер должен видеть,
++ * сопоставимы ли цены поставщиков. Нет признака (строка до разметки) - «нет данных».
+  */
+ export function vatNote(vat: PriceVat | undefined): string {
+   return vat === undefined ? VAT_UNKNOWN_NOTE : VAT_NOTES[vat];
+@@ -106,19 +171,31 @@
+     .join('');
+ }
+ 
+-/** Цена с подписью товара (или позиции заявки), если она известна. */
+-function priceText(price: MarketPriceSample): string {
+-  // Тиражи: основная цена - минимального тиража, рядом все пороги.
+-  // Один тираж (из ячейки «от 100 шт 45 руб») показывается вместо цены: «от 100 шт — 45 ₽».
+-  const sign = currencySign(price.currency);
++/** Обрезать значение до предела с многоточием; без предела - как есть. */
++function cutValue(text: string, limit: number | undefined): string {
++  const chars = Array.from(text);
++  if (limit === undefined || chars.length <= limit) return text;
++  return `${chars.slice(0, limit - 1).join('').trimEnd()}…`;
++}
++
++/**
++ * Число цены с тиражами. Основная цена - минимального тиража, рядом все пороги. Один тираж (из
++ * ячейки «от 100 шт 45 руб») показывается вместо цены: «от 100 шт — 45 ₽».
++ */
++function priceValueText(price: MarketPriceSample, currency: string): string {
+   const [onlyTier, ...moreTiers] = price.tiers ?? [];
+   const tierText =
+-    price.tiers === undefined ? '' : formatPriceTiers(price.tiers, sign, price.tierBasis);
++    price.tiers === undefined ? '' : formatPriceTiers(price.tiers, currency, price.tierBasis);
+   const tiers = tierText === '' ? '' : ` (${tierText})`;
+-  const value =
+-    onlyTier !== undefined && moreTiers.length === 0
+-      ? tierText
+-      : `${formatPriceWithQualifier({ ...price, currency: sign })}${tiers}`;
++  return onlyTier !== undefined && moreTiers.length === 0
++    ? tierText
++    : `${formatPriceWithQualifier({ ...price, currency })}${tiers}`;
++}
++
++/** Цена с подписью товара (или позиции заявки), если она известна. */
++function priceText(full: MarketPriceSample, labelChars?: number, bare = false): string {
++  const price = bare ? { ...full, note: undefined, unconfirmed: undefined } : full;
++  const value = priceValueText(price, currencySign(price.currency));
+   // Неподтверждённая цена не с диска - только справка рядом с ценой диска.
+   const note = price.unconfirmed === undefined ? '' : ` (${price.unconfirmed})`;
+   // Близкий товар по оценке модели подписан так же, как у веба; прочее приблизительное - по словам.
+@@ -131,16 +208,16 @@
+   const terms = price.note === undefined ? '' : ` (${price.note})`;
+   const text = `${value}${dateNotes(price)} (${vatNote(price.vat)})${terms}${note}${rough}`;
+   const label = priceLabel(price);
+-  return label === undefined ? text : `${label}: ${text}`;
++  return label === undefined ? text : `${cutValue(label, labelChars)}: ${text}`;
+ }
+ 
+ /** Пометка цены, когда товар лишь похож на позицию заявки (сайт или оценка `analog`). */
+ export const SIMILAR_NOTE = 'похожий товар';
+ 
+ /**
+- * Цена со страницы сайта: «Крем-мёд с черникой, 500 г: 1 305 ₽/уп (НДС не указан) (ИЗ
+- * ИНТЕРНЕТА)»; без названия товара - позиция заявки. НДС - по данным страницы, а если страница
+- * его не назвала - «НДС не указан» (п.2 доработок 08.11). `currency` - как показывать валюту
++ * Цена со страницы сайта: «Крем-мёд с черникой, 500 г: 1 305 ₽/уп (НДС: нет данных)
++ * (ИЗ ИНТЕРНЕТА)»; без названия товара - позиция заявки. НДС - по данным страницы, а если страница
++ * его не назвала - «НДС: нет данных». `currency` - как показывать валюту
+  * (знак или код в xlsx). Цена на странице по определению из интернета: пометка всегда.
+  */
+ export function webPriceText(price: MarketPriceSample, currency: string): string {
+@@ -155,92 +232,6 @@
+   return label === undefined ? text : `${label}: ${text}`;
+ }
+ 
+-/** Группа средней: «396,66 ₽ (10 поставщиков, от 122,40 до 905 ₽)»; с позицией - «мёд — …». */
+-function groupText(group: MarketAverageGroup): string {
+-  const value = moneyText(group.average, group.currency, group.unit);
+-  const range =
+-    group.n > 1 && group.min !== group.max
+-      ? `, от ${formatPriceAmount(group.min)} до ` +
+-        moneyText(group.max, group.currency, group.unit)
+-      : '';
+-  const count = `${group.n} ${pluralRu(group.n, SUPPLIER_FORMS)}`;
+-  const head = group.item === undefined ? '' : `${group.item}${DASH}`;
+-  return `${head}${value} (${count}${range})`;
+-}
+-
+-/** Блок одной средней: заголовок и значения (одна группа - одной строкой, иначе списком). */
+-function averageBlock(
+-  label: string,
+-  average: MarketAverage | undefined,
+-  bold: Bold,
+-  missing: string,
+-  origin: 'web' | 'telegram' | undefined = undefined,
+-): string[] {
+-  if (average === undefined || average.status === 'none') {
+-    return [`${bold(`${label}:`)} ${average === undefined ? missing : NO_DATA}`];
+-  }
+-  // Средняя по интернету посчитана по ценам со страниц, по каналу - по ценам постов: каждое
+-  // значение с пометкой своего источника.
+-  const text = (group: MarketAverageGroup): string => {
+-    if (origin === 'web') return withWebNote(groupText(group));
+-    return origin === 'telegram' ? withTelegramNote(groupText(group)) : groupText(group);
+-  };
+-  const [only, ...more] = average.groups;
+-  if (only !== undefined && more.length === 0) return [`${bold(`${label}:`)} ${text(only)}`];
+-  return [bold(label), ...average.groups.map((group) => `${BULLET}${text(group)}`)];
+-}
+-
+-/** Что показать про средние: блоки по базе и интернету и короткая пометка под ними. */
+-export interface MarketView {
+-  base: string[];
+-  web: string[];
+-  /** Средняя по Telegram-каналу; пусто, пока у канала цен нет (источник выключен). */
+-  telegram: string[];
+-  /** Пометки (тиражи, скидки от суммы, оценка снизу) одной строкой; пусто - не применимо. */
+-  note: string;
+-}
+-
+-/**
+- * Две средние перед списком поставщиков: «по нашей базе» (последняя цена каждого поставщика
+- * из прайсов базы) и «по интернету» (цены со страниц веб-кандидатов). Считает код; порога
+- * числа цен нет, в каждой группе подписано, по скольким поставщикам она посчитана. Запись без
+- * поля `market` (сохранена до его появления) для базы - «не рассчитывалась». `plain` - без
+- * BB-кодов (таблица Excel).
+- */
+-export function marketView(
+-  market: MarketAverage | undefined,
+-  webMarket: MarketAverage | undefined,
+-  webPricesUnmatched = 0,
+-  hasTiers = false,
+-  hasOrderSumTiers = false,
+-  plain = false,
+-  telegramMarket: MarketAverage | undefined = undefined,
+-): MarketView {
+-  const bold = plain ? plainBold : bbBold;
+-  const base = averageBlock(BASE_LABEL, market, bold, 'не рассчитывалась');
+-  // Несколько позиций в заявке: цены сайтов не привязаны к позициям и не усредняются.
+-  const web =
+-    webPricesUnmatched > 0
+-      ? [`${bold(`${WEB_LABEL}:`)} ${NO_DATA} (несколько позиций, цены сайтов — в карточках)`]
+-      : averageBlock(WEB_LABEL, webMarket, bold, NO_DATA, 'web');
+-  // Блок канала есть, только когда у канала нашлись цены: без источника шапка прежняя.
+-  const telegram =
+-    telegramMarket === undefined || telegramMarket.status === 'none'
+-      ? []
+-      : averageBlock(TELEGRAM_LABEL, telegramMarket, bold, NO_DATA, 'telegram');
+-  const lowerBound = [market, webMarket, telegramMarket].some(
+-    (average) => average?.status === 'ok' && average.groups.some((group) => group.lowerBound),
+-  );
+-  const note = [
+-    hasTiers ? TIERS_NOTE : '',
+-    hasOrderSumTiers ? ORDER_SUM_NOTE : '',
+-    lowerBound ? LOWER_BOUND_NOTE : '',
+-  ]
+-    .filter((part) => part !== '')
+-    .join(' ');
+-  return { base, web, telegram, note };
+-}
+-
+ /**
+  * Строка о числе сравнённых кандидатов; нет данных или счёт совпал - пусто.
+  * Сравниваются только кандидаты базы (`shortlist-compare.ts`), а в шорт-лист после сравнения
+@@ -275,24 +266,13 @@
+ }
+ 
+ /**
+- * Шапка сообщения о шорт-листе: заголовок, номер заявки, две средние с пометками и строка о
+- * числе сравнённых кандидатов. Блоки разделены пустой строкой.
++ * Шапка сообщения о шорт-листе: заголовок, название заявки и строка о числе сравнённых
++ * кандидатов. Средней цены в ней нет (решение владельца 01.12.2026, п.6).
+  */
+ export function shortlistHeaderLines(
+   proposal: ShortlistProposal,
+   label: string = DEFAULT_REQUEST_LABEL,
+ ): string[] {
+-  const view = marketView(
+-    proposal.market,
+-    proposal.webMarket,
+-    proposal.webPricesUnmatched,
+-    proposal.entries.some((entry) => entry.prices?.some((price) => price.tiers !== undefined)),
+-    proposal.entries.some((entry) =>
+-      entry.prices?.some((price) => price.tierBasis === 'order_sum'),
+-    ),
+-    false,
+-    proposal.telegramMarket,
+-  );
+   const compared = comparedLine(
+     proposal.compared,
+     proposal.entries.length,
+@@ -300,12 +280,7 @@
+   );
+   return [
+     ...shortlistTitleLines(label),
+-    ...view.base,
+-    '',
+-    ...view.web,
+-    ...(view.telegram.length === 0 ? [] : ['', ...view.telegram]),
+-    ...(view.note === '' ? [] : [view.note]),
+-    ...(compared === undefined ? [] : ['', compared]),
++    ...(compared === undefined ? [] : [compared]),
+   ];
+ }
+ 
+@@ -345,25 +320,6 @@
+   return price.fromTelegram === true ? withTelegramNote(text) : text;
+ }
+ 
+-/** Есть ли в строке хоть что-то из интернета: поля, цены страниц, обогащение карточки. */
+-function hasWebData(entry: Entry): boolean {
+-  return (
+-    webFieldsOfEntry(entry).length > 0 ||
+-    webPricesOf(entry).length > 0 ||
+-    entry.webEnrichment !== undefined
+-  );
+-}
+-
+-/**
+- * Причина выбора от модели ранжирования: она писалась по фактам обоих источников, поэтому
+- * при любых данных из интернета в строке помечается целиком.
+- */
+-function rankReasonText(entry: Entry, reason: string): string {
+-  if (hasWebData(entry)) return withWebNote(reason);
+-  // Сведения из канала модель тоже видела: причина помечается целиком, как у интернета.
+-  return (entry.telegramFields ?? []).length > 0 ? withTelegramNote(reason) : reason;
+-}
+-
+ /** Значение с пометкой источника поля: «ИЗ ИНТЕРНЕТА», «из Telegram-канала» либо без пометки. */
+ function marked(entry: Entry, field: WebField, text: string): string {
+   return noted(originOf(entry, field), text);
+@@ -392,8 +348,53 @@
+ }
+ 
+ /** Срок поставки; со страницы сайта - с пометкой «ИЗ ИНТЕРНЕТА», из канала - «из Telegram-канала». */
+-export function leadTimeText(entry: Entry): string {
+-  return entry.leadTime === undefined ? '' : marked(entry, 'leadTime', entry.leadTime);
++export function leadTimeText(entry: Entry, forModel = false): string {
++  if (entry.leadTime !== undefined) return marked(entry, 'leadTime', entry.leadTime);
++  // Своего срока нет: дословная цитата с сайта, с источником и датой просмотра.
++  return webDetailsOfKind(entry.webDetails, 'leadTime')
++    .slice(0, 1)
++    .map((detail) => webDetailText(detail, forModel))
++    .join('');
++}
++
++/** Цитата с сайта: «текст» (ИЗ ИНТЕРНЕТА: сайт, просмотрено дата). */
++function webDetailText(detail: WebDetail, forModel: boolean): string {
++  const host = cutValue(webDetailHost(detail.url), HOST_MAX_CHARS);
++  const source = `${WEB_SOURCE_MARK}: ${host}`;
++  return (
++    `«${foreignText(detail.quote, forModel)}» ` +
++    `(${source}, просмотрено ${checkedDate(detail.checkedAt)})`
++  );
++}
++
++/** Найденное на сайтах, кроме срока (у срока своё поле): по одной цитате. */
++export function foundOnSites(entry: Entry, forModel = false): string[] {
++  return FOUND_LABELS.flatMap(([kind, label]) =>
++    webDetailsOfKind(entry.webDetails, kind).map(
++      (detail) => `${label}: ${webDetailText(detail, forModel)}`,
++    ),
++  );
++}
++
++/** Почему проверка в интернете не закончена. */
++export const UNCHECKED_NOTES: Readonly<Record<UncheckedReason, string>> = {
++  time: 'не хватило времени',
++  limit: 'достигнут лимит запросов',
++};
++
++/**
++ * Одна строка на весь список: какие строки не успели проверить в интернете. Пометок у каждого
++ * поставщика нет (решение владельца 28.10). Пусто - проверено всё.
++ */
++export function uncheckedNotes(entries: readonly Entry[], offset = 0): string[] {
++  return UNCHECKED_REASONS.flatMap((reason) => {
++    const numbers = entries.flatMap((entry, index) =>
++      entry.unchecked === reason ? [`№${offset + index + 1}`] : [],
++    );
++    return numbers.length === 0
++      ? []
++      : [`Не успели проверить в интернете (${UNCHECKED_NOTES[reason]}): ${numbers.join(', ')}.`];
++  });
+ }
+ 
+ /**
+@@ -475,24 +476,119 @@
+     : undefined;
+ }
+ 
+-function costText(entry: Entry): string {
++/** Остаток и его дата. Ноль - это ноль; дата цены датой остатка не становится. */
++function stockText(price: MarketPriceSample): string {
++  if (price.stockQuantity === undefined) return `остаток: ${NO_DATA}`;
++  const quantity = String(price.stockQuantity).replace('.', ',');
++  const date =
++    price.stockDate === undefined
++      ? `, дата остатка: ${NO_DATA}`
++      : ` на ${checkedDate(price.stockDate)}`;
++  return `остаток: ${quantity}${date}`;
++}
++
++/** Чужой текст для показа; в тексте для модели ещё скрыты длинные номера и контакты. */
++function foreignText(text: string, forModel: boolean): string {
++  const plain = plainForeignText(text);
++  return forModel ? maskDigitSeries(redactTextRisks(plain)) : plain;
++}
++
++/**
++ * Артикул готовой продукции (п.9): номер, товар, цена и НДС, остаток с датой, описание. Чего нет
++ * в прайсе - «нет данных». `currency` - знак (чат) или код валюты (Excel).
++ */
++export function articleText(
++  price: MarketPriceSample,
++  currency: string,
++  options: { description: boolean; forModel?: boolean; labelChars?: number | undefined },
++): string {
++  const forModel = options.forModel === true;
++  const sku =
++    price.sku === undefined
++      ? `артикул: ${NO_DATA}`
++      : `арт. ${forModel ? maskDigitSeries(bbSafe(price.sku)) : bbSafe(price.sku)}`;
++  const label = priceLabel(price);
++  const name =
++    label === undefined
++      ? ''
++      : `, ${cutValue(foreignText(label, forModel), options.labelChars)}`;
++  const similar = price.similar === true ? ` (${SIMILAR_NOTE})` : '';
++  const parts = [
++    `${sku}${name}: ${priceValueText(price, currency)}${dateNotes(price)}, ` +
++      `${vatNote(price.vat)}${similar}`,
++    stockText(price),
++  ];
++  if (options.description) {
++    const description = foreignText(price.description ?? '', forModel);
++    parts.push(`описание: ${description === '' ? NO_DATA : description}`);
++  }
++  return parts.join('; ');
++}
++
++/** Предложение карточки (контрактная продукция или нанесение): цены, описание, условия. */
++export function offeringText(
++  offering: ShortlistOffering,
++  options: { description: boolean; forModel?: boolean; valueChars?: number | undefined },
++): string {
++  const value = (text: string | undefined): string => {
++    const shown = foreignText(text ?? '', options.forModel === true);
++    return shown === '' ? NO_DATA : cutValue(shown, options.valueChars);
++  };
++  const date =
++    offering.date === undefined ? '' : ` (сведения на ${cutValue(value(offering.date), 40)})`;
++  return (
++    `${value(offering.name)}: ` +
++    [
++      `${offering.kind === 'branding' ? 'прайс' : 'ориентировочные цены'}: ` +
++        value(offering.prices),
++      ...(options.description ? [`описание: ${value(offering.description)}`] : []),
++      `условия: ${value(offering.terms)}`,
++    ].join('; ') +
++    date
++  );
++}
++
++/** Вид поставщика: из карточки, не указан или карточку не прочитали. Не угадывается. */
++export function kindsText(kinds: readonly SupplierKind[] | undefined): string {
++  if (kinds === undefined) return NO_DATA;
++  if (kinds.length === 0) return 'вид не указан';
++  return kinds.map((kind) => SUPPLIER_KIND_LABELS[kind]).join(', ');
++}
++
++/** Почему предложений этого вида нет: технологию не назвали или в карточке нет подходящего. */
++export function noOfferingsText(entry: Entry, kind: ShortlistOffering['kind']): string {
++  return kind === 'branding' && entry.technologyMissing === true
++    ? `${NO_DATA} (в заявке не названа технология)`
++    : `${NO_DATA} (по запросу в карточке нет)`;
++}
++
++function costText(entry: Entry, view: EntryView): string {
+   const prices = entry.prices ?? [];
+-  // Веб-кандидат: цены со страницы поставщика (в «среднюю по базе» они не входят).
++  const labelChars = view.valueChars;
++  // Веб-кандидат: цены со страницы поставщика.
+   const web = webPricesOf(entry);
+   if (prices.length === 0 && web.length > 0) {
+-    const shown = web
+-      .slice(0, PRICES_SHOWN_PER_SUPPLIER)
+-      .map((price) => webPriceText(price, currencySign(price.currency)));
+-    const rest = web.length - PRICES_SHOWN_PER_SUPPLIER;
++    const shown = web.slice(0, view.prices).map((price) => {
++      const offer = priceLabel(price);
++      const short = {
++        ...price,
++        ...(offer === undefined ? {} : { offer: cutValue(offer, labelChars) }),
++        ...(view.barePrices === true ? { note: undefined } : {}),
++      };
++      return webPriceText(short, currencySign(price.currency));
++    });
++    const rest = web.length - view.prices;
+     return rest > 0 ? `${shown.join('; ')}; и ещё ${rest}` : shown.join('; ');
+   }
+   if (prices.length === 0) return '';
+   // Цены из канала: пометка у каждой такой цены (у поставщика бывают цены базы и канала).
+   const shown = prices
+-    .slice(0, PRICES_SHOWN_PER_SUPPLIER)
+-    .map((price) => telegramPriceNoted(price, priceText(price)))
++    .slice(0, view.prices)
++    .map((price) =>
++      telegramPriceNoted(price, priceText(price, labelChars, view.barePrices === true)),
++    )
+     .join('; ');
+-  const rest = prices.length - PRICES_SHOWN_PER_SUPPLIER;
++  const rest = prices.length - view.prices;
+   return rest > 0 ? `${shown}; и ещё ${rest}` : shown;
+ }
+ 
+@@ -511,6 +607,20 @@
+ 
+ /** Подпись строки-предупреждения в карточке. */
+ const ALERT_LABEL = 'Внимание';
++/** Подпись пометки о сокращённой строке в карточке. */
++const SHORTENED_LABEL = 'Полнота';
++/** Виды с предложениями карточки и подписи их полей в порядке показа. */
++export const OFFERING_LABELS = [
++  ['contract', 'Контрактная продукция'],
++  ['branding', 'Нанесение'],
++] as const;
++/** Подпись поля с найденным на сайтах и подписи его частей. */
++export const FOUND_LABEL = 'Найдено в интернете';
++const FOUND_LABELS = [
++  ['stock', 'готовая продукция'],
++  ['contract', 'контрактная продукция'],
++  ['branding', 'нанесение'],
++] as const;
+ /** Подпись ссылки на сайт. */
+ const SITE_LABEL = 'Сайт';
+ /** Подпись причины выбора поставщика. */
+@@ -583,7 +693,8 @@
+  * Сайт (если есть) и предупреждение о совпадении. Единый источник для текстового отката
+  * и карточек: они не расходятся.
+  */
+-function entryFields(entry: Entry): EntryField[] {
++function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
++  const { view, moreInFile, forModel } = show;
+   const fields: EntryField[] = [];
+   const add = (label: string, value: string, extra: Partial<EntryField> = {}): void => {
+     const empty = value.trim() === '';
+@@ -596,35 +707,90 @@
+       ...(empty ? { tone: 'secondary' as const } : {}),
+     });
+   };
+-  add('Стоимость', costText(entry), { tone: 'primary' });
+-  add('Срок', leadTimeText(entry));
+-  add('Рейтинг', entry.rating === null || entry.rating === undefined ? '' : ratingText(entry));
+-  add('Город', placeText(entry) || webPlaceText(entry));
+-  add('Контакты', contactsText(entry) || webContactsText(entry));
+-  // «Почему в списке» собирает код после обогащения (`reason`, пометки источника - у частей).
+-  // Записи, сохранённые раньше, показывают фразу модели ранжирования, как прежде.
+-  if (entry.reason !== undefined) {
+-    add(REASON_LABEL, entry.reason);
+-  } else if (entry.rankReason !== undefined) {
+-    add(REASON_LABEL, rankReasonText(entry, entry.rankReason));
++  const secondary = (text: string): string => cutValue(text, view.valueChars);
++  add('Стоимость', costText(entry, view), { tone: 'primary' });
++  const required = (text: string): string => cutValue(text, view.requiredChars);
++  add('Срок', required(leadTimeText(entry, forModel)));
++  add(
++    'Рейтинг',
++    secondary(entry.rating === null || entry.rating === undefined ? '' : ratingText(entry)),
++  );
++  add('Город', secondary(placeText(entry) || webPlaceText(entry)));
++  add('Контакты', required(contactsText(entry) || webContactsText(entry)));
++  add('Вид', kindsText(entry.kinds));
++  const kinds = entry.kinds ?? [];
++  if (kinds.includes('stock')) {
++    const articles = entry.articles ?? [];
++    if (articles.length === 0) add('Артикулы', '');
++    articles.slice(0, view.articles).forEach((price, index) => {
++      add(
++        `Артикул ${index + 1}`,
++        articleText(price, currencySign(price.currency), {
++          description: view.descriptions,
++          forModel,
++          labelChars: view.valueChars,
++        }),
++      );
++    });
++    const rest = articles.length - view.articles;
++    if (rest > 0) add('Ещё артикулов', `${rest}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}`);
+   }
++  for (const [kind, label] of OFFERING_LABELS) {
++    if (!kinds.includes(kind)) continue;
++    const own = (entry.offerings ?? []).filter((offering) => offering.kind === kind);
++    const shown = own.slice(0, view.offerings).map((offering) =>
++      offeringText(offering, {
++        description: view.descriptions,
++        forModel,
++        valueChars: view.valueChars,
++      }),
++    );
++    const rest = own.length - shown.length;
++    add(
++      label,
++      own.length === 0
++        ? noOfferingsText(entry, kind)
++        : `${shown.join(' | ')}${rest > 0 ? `; и ещё ${rest}` : ''}`,
++    );
++  }
++  const found = foundOnSites(entry, forModel);
++  if (found.length > 0) {
++    const shown = found.slice(0, view.found);
++    const rest = found.length - shown.length;
++    const more = rest > 0 ? [`ещё ${rest}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}`] : [];
++    add(FOUND_LABEL, [...shown, ...more].join('; '));
++  }
++  // «Почему в списке» собирает код после обогащения (`reason`, пометки источника - у частей).
++  // У прежних записей её нет или она сравнивала цену со средней: собирается по данным строки.
++  // Фраза модели ранжирования не показывается: в ней могла быть и средняя цена, и оценка.
++  add(REASON_LABEL, required(entry.reason ?? shortlistReasonText(entry, false)));
+   const site = siteOf(entry);
+   if (site !== undefined) {
+     add(SITE_LABEL, site.text, site.url === undefined ? {} : { link: site.url });
+   }
+   const matchWarning = webMatchWarning(entry);
+   if (matchWarning !== undefined) add('', matchWarning, { tone: 'alert', cardLabel: ALERT_LABEL });
++  if (view !== FULL_VIEW) {
++    add('', moreInFile ? SHORTENED_IN_FILE_NOTE : SHORTENED_NOTE, {
++      tone: 'secondary',
++      cardLabel: SHORTENED_LABEL,
++    });
++  }
+   // Пометок «не проверено» и «нет контактов» в шорт-листе нет (решение владельца
+   // 28.10): письмо по шаблону составляется и без контакта, контакты часто находит обогащение.
+   return fields;
+ }
+ 
+ /** Строки одного поставщика (текстовый откат): заголовок и заполненные поля. */
+-export function entryLines(entry: Entry, index: number): string[] {
++export function entryLines(
++  entry: Entry,
++  index: number,
++  show: ShowOptions = DEFAULT_SHOW,
++): string[] {
+   const sources = entry.sources.map((source) => sourceLabel(source)).join(', ');
+   const notes = `${namedNote(entry)}${locationNote(entry)}`;
+   const header = `${index + 1}. Поставщик: ${entry.name} (${sources})${notes}`;
+-  const body = entryFields(entry).map((field) =>
++  const body = entryFields(entry, show).map((field) =>
+     field.label === '' ? `   ${field.value}` : `   ${field.label}: ${field.value}`,
+   );
+   return [header, ...body];
+@@ -640,9 +806,13 @@
+  * полей (цена - акцентом, предупреждения - красным, сайт - ссылкой). Строит код: контакты в
+  * модель не уходят.
+  */
+-export function entryCardBlocks(entry: Entry, index: number): ChatBlock[] {
++export function entryCardBlocks(
++  entry: Entry,
++  index: number,
++  show: ShowOptions = DEFAULT_SHOW,
++): ChatBlock[] {
+   const sources = entry.sources.map((source) => sourceLabel(source, true)).join(', ');
+-  const rows: ChatBlockRow[] = entryFields(entry).map((field) => ({
++  const rows: ChatBlockRow[] = entryFields(entry, show).map((field) => ({
+     name: field.cardLabel,
+     value: bbSafe(field.value),
+     ...(field.tone === undefined ? {} : { tone: field.tone }),
+@@ -659,6 +829,55 @@
+   ];
+ }
+ 
++/** Показ поставщиков одного сообщения. */
++export interface ShownSuppliers {
++  /** Текст: поставщики разделены пустой строкой, по ней портал режет длинное сообщение. */
++  text: string;
++  /** Тот же текст для истории модели: чужие тексты замаскированы. */
++  modelText: string;
++  blocks: ChatBlock[];
++  /** Показано не всё: строка сокращена или артикулов больше, чем показывается в чате. */
++  shortened: boolean;
++}
++
++/** Самый полный вид строки, который укладывается в предел текста поставщика. */
++function viewThatFits(entry: Entry, index: number, moreInFile: boolean): EntryView {
++  const fits = (view: EntryView): boolean =>
++    entryLines(entry, index, { view, moreInFile, forModel: false }).join('\n').length <=
++    SUPPLIER_TEXT_MAX_CHARS;
++  return ENTRY_VIEWS.find(fits) ?? ENTRY_VIEWS[ENTRY_VIEWS.length - 1] ?? FULL_VIEW;
++}
++
++/** Собрать показ поставщиков; `offset` - сколько строк показано раньше (номера сквозные). */
++export function showSuppliers(
++  entries: readonly Entry[],
++  offset: number,
++  moreInFile: boolean,
++): ShownSuppliers {
++  const items = entries.map((entry, position) => {
++    const index = offset + position;
++    return { entry, index, view: viewThatFits(entry, index, moreInFile) };
++  });
++  const textOf = (forModel: boolean): string =>
++    items
++      .map(({ entry, index, view }) =>
++        entryLines(entry, index, { view, moreInFile, forModel }).join('\n'),
++      )
++      .join('\n\n');
++  return {
++    text: textOf(false),
++    modelText: textOf(true),
++    blocks: items.flatMap(({ entry, index, view }): ChatBlock[] => [
++      ...entryCardBlocks(entry, index, { view, moreInFile, forModel: false }),
++      { kind: 'delimiter' },
++    ]),
++    shortened: items.some(
++      ({ entry, view }) =>
++        view !== FULL_VIEW || (entry.articles?.length ?? 0) > SHORTLIST_ARTICLES_IN_CHAT,
++    ),
++  };
++}
++
+ /** Сколько недостающих сведений заявки называется в строке под шорт-листом (не больше). */
+ const MAX_REMINDER_ITEMS = 3;
+ /** Начало и конец строки напоминания: текст фиксирован, меняется только перечень. */

@@ -1,0 +1,245 @@
+--- tests/application/agents/order-calc-shortlist-details.test.ts
++++ tests/application/agents/order-calc-shortlist-details.test.ts
+@@ -2,11 +2,13 @@
+ import { MemoryPriceRepository } from '../../../src/adapters/memory/repositories.owned';
+ import { askManagerToChoose, buildChoiceMessage } from '../../../src/application/agents/order-calc/ask-manager-to-choose';
+ import { buildShortlist } from '../../../src/application/agents/order-calc/build-shortlist';
+-import { findDigitSeries } from '@business-ai/core';
++import { findDigitSeries, writeState } from '@business-ai/core';
++import { PROPOSAL_NAMESPACE } from '../../../src/application/agents/order-calc/deps';
++import { ORDER_CALC_MAIL_PROMPT, ORDER_CALC_PROMPT } from '../../../src/application/agents/order-calc/prompt';
++import { buildShortlistSheets } from '../../../src/application/agents/order-calc/shortlist-xlsx';
+ import { loadProposal } from '../../../src/application/agents/order-calc/state';
+ import { searchKnowledgeSuppliers, searchWeb } from '../../../src/application/agents/order-calc/search-sources';
+ import type { ShortlistProposal } from '../../../src/domain/shortlist';
+-import { marketView } from '../../../src/application/agents/order-calc/shortlist-message';
+ import { CTX } from './support';
+ import { REQUEST_ID, buildOrderDeps, type OrderTestDeps } from './order-support';
+ 
+@@ -60,123 +62,51 @@
+ 
+ const lines = (text: string): string[] => text.split('\n');
+ 
+-describe('сообщение менеджеру: две средние', () => {
+-  test('две цены - среднее считается (порога нет), подписано число поставщиков', async () => {
+-    const { proposal } = await build();
+-    expect(proposal.market).toMatchObject({ status: 'ok', found: 2 });
+-    const text = buildChoiceMessage(proposal).text;
+-    expect(text).toContain('[B]Средняя цена по нашей базе:[/B] Арматура — 50 ₽ (2 поставщика)');
+-    expect(text).not.toContain('Недостаточно цен');
+-    expect(text).not.toContain('среднее арифметическое');
+-  });
+-
+-  test('цен достаточно - среднее считает код, подписан разброс', async () => {
++describe('сообщение менеджеру: средней цены нет (п.6, 01.12.2026)', () => {
++  test('ни в чате, ни в Excel, ни в «Почему в списке», ни в ответе модели', async () => {
+     await addPricedSupplier('s4', 'Третий', 40);
+-    await addPricedSupplier('s5', 'Четвёртый', 60);
+-    const { proposal } = await build();
+-    expect(proposal.market).toMatchObject({ status: 'ok', found: 4 });
+-    const text = buildChoiceMessage(proposal).text;
+-    expect(text).toContain(
+-      '[B]Средняя цена по нашей базе:[/B] Арматура — 50 ₽ (4 поставщика, от 40 до 60 ₽)',
+-    );
+-  });
+-
+-  test('по интернету нет цен - «нет данных», по базе при этом считается', async () => {
+     const { proposal } = await build();
+-    expect(proposal.webMarket).toEqual({ status: 'none' });
+-    const text = buildChoiceMessage(proposal).text;
+-    expect(text).toContain('[B]Средняя цена по интернету:[/B] нет данных');
+-  });
+-
+-  test('цен базы нет вовсе - «нет данных»', async () => {
+-    deps.prices = new MemoryPriceRepository();
+-    const { proposal } = await build();
+-    expect(proposal.market).toEqual({ status: 'none' });
+-    expect(buildChoiceMessage(proposal).text).toContain(
+-      '[B]Средняя цена по нашей базе:[/B] нет данных',
+-    );
+-  });
+-
+-  test('несколько позиций - заголовок и по строке на позицию, одна позиция - одной строкой', () => {
+-    const view = marketView(
+-      {
+-        status: 'ok',
+-        found: 18,
+-        groups: [
+-          { item: 'мёд', currency: 'RUB', n: 10, average: 396.66, min: 122.4, max: 905 },
+-          { item: 'орехи', currency: 'RUB', n: 8, average: 1431.9, min: 290.36, max: 6121.36 },
+-        ],
+-      },
+-      { status: 'none' },
+-    );
+-    expect(view.base).toEqual([
+-      '[B]Средняя цена по нашей базе[/B]',
+-      '• мёд — 396,66 ₽ (10 поставщиков, от 122,40 до 905 ₽)',
+-      '• орехи — 1 431,90 ₽ (8 поставщиков, от 290,36 до 6 121,36 ₽)',
+-    ]);
+-    expect(view.web).toEqual(['[B]Средняя цена по интернету:[/B] нет данных']);
+-  });
+-
+-  test('по интернету: одна цена - одна строка; разные валюты - отдельные строки списка', () => {
+-    const view = marketView(
+-      { status: 'none' },
+-      {
+-        status: 'ok',
+-        found: 3,
+-        groups: [
+-          { currency: 'RUB', unit: 'шт', n: 1, average: 120, min: 120, max: 120 },
+-          { currency: 'USD', unit: 'шт', n: 2, average: 3, min: 2, max: 4 },
+-        ],
+-      },
+-    );
+-    expect(view.web).toEqual([
+-      '[B]Средняя цена по интернету[/B]',
+-      '• 120 ₽/шт (1 поставщик) (ИЗ ИНТЕРНЕТА)',
+-      '• 3 USD/шт (2 поставщика, от 2 до 4 USD/шт) (ИЗ ИНТЕРНЕТА)',
+-    ]);
+-  });
+-
+-  test('без BB-кодов (таблица Excel): тот же текст без [B]', () => {
+-    const view = marketView({ status: 'none' }, { status: 'none' }, 0, false, false, true);
+-    expect(view.base).toEqual(['Средняя цена по нашей базе: нет данных']);
+-  });
+-
+-  test('по интернету при нескольких позициях: нет данных по позициям, а не смесь', () => {
+-    const view = marketView({ status: 'none' }, { status: 'none' }, 2);
+-    expect(view.web[0]).toContain('[B]Средняя цена по интернету:[/B] нет данных (несколько');
+-  });
+-
+-  test('пометка оценки снизу - короткой строкой под средними, только если применима', () => {
+-    const lower = marketView(
+-      {
+-        status: 'ok',
+-        found: 1,
+-        groups: [{ currency: 'RUB', n: 1, average: 10, min: 10, max: 10, lowerBound: true }],
+-      },
+-      { status: 'none' },
+-    );
+-    expect(lower.note).toBe('Оценка снизу: учтены только цены «от» и диапазоны.');
+-    expect(marketView({ status: 'none' }, { status: 'none' }).note).toBe('');
++    const message = buildChoiceMessage(proposal);
++    const out = await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
++    for (const value of [message, buildShortlistSheets(proposal), proposal, out]) {
++      expect(JSON.stringify(value)).not.toMatch(/средн|market|webPricesFound|pricesFound/iu);
++    }
++    for (const prompt of [ORDER_CALC_PROMPT, ORDER_CALC_MAIL_PROMPT, buildShortlist.description]) {
++      expect(prompt).not.toMatch(/средн(яя|ей|юю|ие|их|ее)|marketStatus|pricesFound/iu);
++    }
++    // Сами цены и минимальная в Excel остались.
++    expect(message.text).toContain('40 ₽');
++    const [sheet] = buildShortlistSheets(proposal);
++    expect(sheet?.columns).toContain('Минимальная цена');
+   });
+ 
+-  test('обе средние стоят перед списком поставщиков, шапка с названием заявки', async () => {
++  test('шапка: заголовок и название заявки, затем список', async () => {
+     const { proposal } = await build();
+     const all = lines(buildChoiceMessage(proposal).text);
+     expect(all[0]).toBe('[B]Шорт-лист поставщиков[/B]');
+     expect(all[1]).toBe('Заявка: [B]заявка[/B]');
+-    const base = all.findIndex((line) => line.startsWith('[B]Средняя цена по нашей базе'));
+-    const web = all.findIndex((line) => line.startsWith('[B]Средняя цена по интернету'));
+-    const first = all.findIndex((line) => line.includes('Поставщик:'));
+-    expect(base).toBeGreaterThanOrEqual(0);
+-    expect(web).toBeGreaterThan(base);
+-    expect(web).toBeLessThan(first);
++    expect(all.findIndex((line) => line.includes('Поставщик:'))).toBeGreaterThan(1);
+   });
+ 
+-  test('запись без поля market - «не рассчитывалась», а не «нет данных»', async () => {
++  test('прежняя запись со средней: показ без неё, причина собрана заново', async () => {
+     const { proposal } = await build();
+-    const { market: _ignored, ...old } = proposal;
+-    const text = buildChoiceMessage(old).text;
+-    expect(text).toContain('[B]Средняя цена по нашей базе:[/B] не рассчитывалась');
++    const average = { currency: 'RUB', n: 2, average: 150, min: 100, max: 200 };
++    const old = {
++      ...proposal,
++      market: { status: 'ok', found: 2, groups: [average] },
++      webMarket: { status: 'none' },
++      entries: proposal.entries.map((entry) => ({
++        ...entry,
++        reason: 'на 33% дешевле средней по базе (150 ₽)',
++        rankReason: 'цена ниже средней',
++      })),
++    };
++    await writeState(deps.state, PROPOSAL_NAMESPACE, REQUEST_ID, old);
++    const read = await loadProposal(deps, REQUEST_ID);
++    if (read === null) throw new Error('прежняя запись не прочиталась');
++    const shown = [buildChoiceMessage(read), buildShortlistSheets(read)];
++    expect(JSON.stringify(shown)).not.toMatch(/средн/iu);
++    expect(buildChoiceMessage(read).text).toContain('Почему в списке: тот же товар');
+   });
+ });
+ 
+@@ -220,10 +150,12 @@
+       '   Контакты: нет данных',
+     ]);
+     // Причину собирает код: цен нет - где найден, с пометкой источника.
+-    expect(web[at + 6]).toBe(
+-      '   Почему в списке: найден поиском по товару заявки, цен на странице нет (ИЗ ИНТЕРНЕТА)',
++    expect(web[at + 6]).toBe('   Вид: вид не указан');
++    expect(web[at + 7]).toBe(
++      '   Почему в списке: найден поиском по товару заявки, цен на странице нет ' +
++        '(ИЗ ИНТЕРНЕТА); есть сайт; нет данных: срок',
+     );
+-    expect(web[at + 7]).toMatch(/Сайт: https?:\/\//u);
++    expect(web[at + 8]).toMatch(/Сайт: https?:\/\//u);
+   });
+ 
+   test('список нумерован, без кнопок, подсказка ответа жирным', async () => {
+@@ -259,15 +191,13 @@
+     // `version` - шестнадцатеричный отпечаток: он меняется от состава строк, и в нём бывают
+     // десять цифр подряд случайно (после поля webFields так и вышло). Это не число из данных.
+     expect(findDigitSeries(JSON.stringify({ ...out, version: '' }))).toEqual([]);
+-    expect(out.marketStatus).toBe('ok');
+-    expect(out.pricesFound).toBe(3);
+     const metall = out.entries.find((entry) => entry.supplierId === 's1');
+     expect(metall).toMatchObject({ hasEmail: true, hasPrice: true, hasRating: true });
+     const web = out.entries.find((entry) => entry.supplierId.startsWith('ext-'));
+     expect(web).toMatchObject({ hasPrice: false, hasRating: false });
+   });
+ 
+-  test('дробное среднее не попадает в вывод для модели', async () => {
++  test('дробная цена не попадает в вывод для модели', async () => {
+     await addPricedSupplier('s4', 'Третий', 33.333333);
+     const input = { requestId: REQUEST_ID };
+     await searchKnowledgeSuppliers.execute(input, deps, CTX);
+@@ -282,7 +212,7 @@
+     { minQuantity: 100, price: 100 },
+   ];
+ 
+-  test('цены по тиражам видны в строке поставщика, средняя по минимальному тиражу подписана', async () => {
++  test('цены по тиражам видны в строке поставщика', async () => {
+     await deps.prices.saveImport(
+       's1',
+       [
+@@ -300,9 +230,6 @@
+     const { proposal } = await build();
+     const text = buildChoiceMessage(proposal).text;
+     expect(text).toContain('от 50 шт — 120 ₽, от 100 — 100 ₽');
+-    expect(text).toContain('Для позиций с тиражами взята цена минимального тиража.');
+-    // В среднее идёт цена минимального тиража (120), а не меньшая цена большого тиража.
+-    expect(text).toMatch(/Арматура — [^\n]*\(2 поставщика/);
+   });
+ 
+   test('без тиражей подписи про тиражи нет', async () => {
+@@ -340,7 +267,6 @@
+     expect(text).toContain('от заказа на 102 000 \u20BD \u2014 1 100 \u20BD');
+     expect(text).not.toContain('62000 шт');
+     expect(text).not.toContain('от 62 000 шт');
+-    expect(text).toContain('Скидки от суммы заказа в среднюю не входят.');
+   });
+ });
+ 
+@@ -361,7 +287,7 @@
+       key,
+     );
+ 
+-  test('«от» и диапазон видны в строке поставщика, но в среднюю не входят', async () => {
++  test('«от» и диапазон видны в строке поставщика', async () => {
+     await save('seed-from-s1', { priceQualifier: 'from' });
+     const { proposal } = await build();
+     const text = buildChoiceMessage(proposal).text;

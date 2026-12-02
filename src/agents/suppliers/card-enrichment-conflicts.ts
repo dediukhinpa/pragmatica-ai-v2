@@ -36,7 +36,8 @@ const SCALAR_KEYS = [
   'strengths',
   'weaknesses',
   'defectRatePercent',
-  ...SUPPLIER_FULL_KEYS,
+  // Адреса и предложения источник дополняет записями, а не заменяет: спорить здесь не о чем.
+  ...SUPPLIER_FULL_KEYS.filter((key) => key !== 'locations' && key !== 'offerings'),
 ] as const;
 
 const TERM_KEYS: ReadonlyArray<keyof SupplierTerms> = [

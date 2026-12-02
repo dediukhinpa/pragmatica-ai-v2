@@ -1,0 +1,10 @@
+--- src/application/agents/prices/save-price-import.ts
++++ src/application/agents/prices/save-price-import.ts
+@@ -221,6 +221,7 @@
+           ]),
+       ...tierWarnings(input.columns),
+       ...table.sheetWarnings,
++      ...table.stockWarnings,
+     ];
+     const result = await writeImport(
+       deps,

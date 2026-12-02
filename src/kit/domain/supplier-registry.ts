@@ -100,14 +100,14 @@ function decodeEntities(text: string): string {
 }
 
 /** Текст без тегов, сущности подставлены, пробелы схлопнуты. */
-function plainText(html: string): string {
+export function plainText(html: string): string {
   return decodeEntities(html.replace(/<[^>]*>/gu, ' '))
     .replace(/\s+/gu, ' ')
     .trim();
 }
 
 /** Страница без скриптов, стилей и комментариев (кроме JSON-LD, он берётся отдельно). */
-function stripNoise(html: string): string {
+export function stripNoise(html: string): string {
   return html
     .replace(/<!--[\s\S]*?-->/gu, ' ')
     .replace(/<script\b(?![^>]*ld\+json)[\s\S]*?<\/script>/giu, ' ')
@@ -402,7 +402,8 @@ const PORTAL_DOMAINS: ReadonlySet<string> = new Set([
   'bing.com', 'yahoo.com', 'dzen.ru', 'vk.com', 'ok.ru', 't.me', 'telegram.me',
 ]);
 
-function isPortalHost(host: string): boolean {
+/** Поисковик или портал: его страница не бывает сайтом компании. */
+export function isPortalHost(host: string): boolean {
   return PORTAL_DOMAINS.has(registrableDomain(host));
 }
 
@@ -424,9 +425,10 @@ function isHttpUrl(url: string): boolean {
 export function supplierSiteFromHits(
   name: string,
   hits: readonly { title: string; url: string }[],
+  excludedDomains: readonly string[] = [],
 ): string | null {
   const wanted = nameTokens(name);
-  for (const hit of supplierSiteCandidates(hits)) {
+  for (const hit of supplierSiteCandidates(hits, excludedDomains)) {
     if (nameWordsPresent(wanted, new Set(nameTokens(hit.title)))) return hit.url;
   }
   return null;
@@ -436,10 +438,12 @@ export function supplierSiteFromHits(
  * Результаты поиска, которые вообще могут быть сайтом компании: http(s), не реестры, не
  * маркетплейсы и справочники, не поисковики и порталы, не зарубежные зоны, без повторов
  * адреса. Один отсев и для правила по словам названия, и для выбора сайта моделью: модели
- * показываются только эти результаты, а ответ принимается только из них.
+ * показываются только эти результаты, а ответ принимается только из них. `excludedDomains` -
+ * отраслевые сайты из списка: на них пишут о поставщиках, но их сайтом они не являются.
  */
 export function supplierSiteCandidates<T extends { title: string; url: string }>(
   hits: readonly T[],
+  excludedDomains: readonly string[] = [],
 ): T[] {
   const seen = new Set<string>();
   const result: T[] = [];
@@ -447,6 +451,7 @@ export function supplierSiteCandidates<T extends { title: string; url: string }>
     const host = hostOfUrl(hit.url);
     if (host === '' || !isHttpUrl(hit.url) || registryKindOfUrl(hit.url) !== null) continue;
     if (isMarketplaceHost(host) || isForeignHost(host) || isPortalHost(host)) continue;
+    if (excludedDomains.includes(registrableDomain(host))) continue;
     if (seen.has(hit.url)) continue;
     seen.add(hit.url);
     result.push(hit);

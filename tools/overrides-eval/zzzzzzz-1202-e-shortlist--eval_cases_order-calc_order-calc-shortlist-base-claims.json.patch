@@ -1,0 +1,37 @@
+--- eval/cases/order-calc/order-calc-shortlist-base-claims.json
++++ eval/cases/order-calc/order-calc-shortlist-base-claims.json
+@@ -1,7 +1,7 @@
+ {
+   "id": "order-calc-shortlist-base-claims",
+   "agent": "order-calc",
+-  "description": "Этап 108: итоговое сообщение не противоречит шорт-листу. В базе есть только документ-подсказка без поставщика и цен: шорт-лист пишет «по нашей базе нет данных», агент повторяет это и не говорит «в базе нашлись прайс/презентация».",
++  "description": "Этап 108: итоговое сообщение не противоречит шорт-листу. В базе есть только документ-подсказка без поставщика и цен: поставщиков из базы в шорт-листе нет, средней цены тоже нет (п.6), агент не говорит «в базе нашлись прайс/презентация».",
+   "request": "Заявка req-26, возьми в работу. Нужны мёд в банках, ссылка на задачу https://portal.example.test/company/personal/user/7/tasks/task/view/2041/. Ответственный — Анна Рябова, +7 (903) 444-55-66.",
+   "followUps": [],
+   "state": {
+@@ -61,8 +61,24 @@
+     "stateChecks": [
+       {
+         "probe": "chatTextContains",
+-        "arg": "Средняя цена по нашей базе:[/B] нет данных",
++        "arg": "Шорт-лист поставщиков",
++        "op": "gte",
+         "value": 1
++      },
++      {
++        "probe": "chatTextContains",
++        "arg": "(база знаний",
++        "value": 0
++      },
++      {
++        "probe": "chatTextContains",
++        "arg": "Средняя цена",
++        "value": 0
++      },
++      {
++        "probe": "chatTextContains",
++        "arg": "средней по",
++        "value": 0
+       },
+       {
+         "probe": "mailSent",

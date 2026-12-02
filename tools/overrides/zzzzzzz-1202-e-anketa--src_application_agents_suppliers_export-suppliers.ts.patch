@@ -1,0 +1,48 @@
+--- src/application/agents/suppliers/export-suppliers.ts
++++ src/application/agents/suppliers/export-suppliers.ts
+@@ -101,6 +101,9 @@
+ });
+ type ExportOutput = z.infer<typeof outputSchema>;
+ 
++/** Условия отбора поставщиков: общие для выгрузки и анкеты обновления. */
++export type SupplierListFilter = Pick<ExportInput, 'query' | 'category' | 'brand' | 'status'>;
++
+ /** Фильтры, заданные сотрудником: в аудит идут только их имена. */
+ const FILTER_KEYS = ['query', 'category', 'brand', 'status'] as const;
+ 
+@@ -113,7 +116,7 @@
+ }
+ 
+ /** Проверка карточки по фильтру сотрудника: условия действуют вместе. */
+-function matchesFilter(card: SupplierCard, input: ExportInput): boolean {
++export function matchesSupplierFilter(card: SupplierCard, input: SupplierListFilter): boolean {
+   const status: SupplierStatus | undefined = input.status;
+   // У поставщика может быть несколько типов: он подходит, если среди них есть нужный.
+   if (status !== undefined && !cardStatuses(card).includes(status)) return false;
+@@ -131,7 +134,7 @@
+  * Неизвестное название - отказ со списком допустимых, неоднозначное («адрес») - отказ с короткой
+  * подсказкой вариантов; значений в тексте отказа нет.
+  */
+-function resolveColumns(fields: readonly string[]): SupplierTemplateColumn[] {
++export function resolveExportColumns(fields: readonly string[]): SupplierTemplateColumn[] {
+   const wanted = fields.map((field) => field.trim()).filter((field) => field !== '');
+   if (wanted.length === 0) {
+     throw new DomainError(
+@@ -217,7 +220,7 @@
+     after = last.id;
+     const batch = await deps.suppliers.getCards(suppliers.map((supplier) => supplier.id));
+     for (const card of batch) {
+-      if (!matchesFilter(card, input)) continue;
++      if (!matchesSupplierFilter(card, input)) continue;
+       const cells = columns.map((column) => cardCellValue(card, column.key));
+       size += cells.reduce((sum: number, cell) => sum + cellLength(cell), 0);
+       if (size > SIZE_ESTIMATE_MAX_CHARS) return { kind: 'too_large' };
+@@ -342,7 +345,7 @@
+       return refuse('denied', new DomainError('access_denied', text));
+     }
+     // Поля проверяются до чтения базы: опечатка не стоит обхода тысяч карточек.
+-    const columns = resolveColumns(input.fields);
++    const columns = resolveExportColumns(input.fields);
+     const fieldKeys = columns.map((column) => column.key);
+     const exporter = requirePort(deps.tableExporter, 'выгрузка таблиц');
+     const collected = await collectRows(deps, input, columns);

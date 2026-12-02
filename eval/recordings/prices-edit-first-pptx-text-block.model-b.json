@@ -15,11 +15,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 8411,
+        "inputTokens": 8899,
         "outputTokens": 15
       },
       "latencyMs": 650,
-      "requestHash": "627594649e30c396ad96ab69f0ff828fe985e7619fa862cf5b648045dd49f6d5"
+      "requestHash": "81d68d6e91f97c7ab3bb75e4653f4df0e6d1216768deea23b1490629627b3fe0"
     },
     {
       "content": "",
@@ -34,11 +34,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 8501,
+        "inputTokens": 8989,
         "outputTokens": 33
       },
       "latencyMs": 650,
-      "requestHash": "bc7bcc7365087d7915b355c79973902e96a9931f60ed07617e04ed88895b9775"
+      "requestHash": "3a4b2dd53118c69dab73ba4c88aa5e518c7fbfa68e132b33fb2e483325e11edf"
     },
     {
       "content": "",
@@ -54,11 +54,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 8679,
+        "inputTokens": 9166,
         "outputTokens": 36
       },
       "latencyMs": 650,
-      "requestHash": "2c1b602ca42bac74d9015bb9a88789f0d304a82cbfdd7358d1a8633febfd114b"
+      "requestHash": "98e181314268dac7070f19818f1f7987b1e581b8f5dcb9015b067593967fc7b1"
     },
     {
       "content": "",
@@ -81,22 +81,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 8870,
+        "inputTokens": 9358,
         "outputTokens": 51
       },
       "latencyMs": 650,
-      "requestHash": "760038d561eb4512dc9db5aeae7ed957caf0db49dc41eb72924d91e2af6bcd67"
+      "requestHash": "c5cb5e3b39788e953477de300e1e3fcf17df43c26306caf99ebfbab03b95cb62"
     },
     {
       "content": "Готово, файл отправил вам. Что изменено: слайд 4, текст «Акция: 680 ₽ на саморез»: было 680, стало 700. Как называется поставщик? Обновить цены этих позиций в базе?",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 9151,
+        "inputTokens": 9639,
         "outputTokens": 42
       },
       "latencyMs": 650,
-      "requestHash": "652779eb5c5f2215f53333aa50655f0370b876b1343dbd110153bcd7045c69f1"
+      "requestHash": "6605a741065ed134194b7a09d1686064be518166ce32efdb14a616e7ee20aa51"
     }
   ],
   "synthetic": true

@@ -32,6 +32,8 @@ function pageOf(
   fresh: readonly CrmSupplierCompany[],
   viewedUntil: CrmSuppliersCursor | null,
   hasMore: boolean,
+  coveredIds: string[],
+  unreadable: number,
 ): CrmSuppliersPage {
   return {
     companies: [
@@ -41,6 +43,8 @@ function pageOf(
     hasMore,
     viewedUntil,
     markerMismatch: 0,
+    coveredIds,
+    unreadable,
   };
 }
 
@@ -56,6 +60,8 @@ export class MemoryCrmSuppliers implements CrmSuppliers {
   calls = 0;
   /** Имитация сбоя портала. */
   failing = false;
+  /** Имитация строк, которые не удалось разобрать (в каждой порции). */
+  unreadable = 0;
 
   constructor(passes: readonly string[] = [DEFAULT_PASS]) {
     if (passes.length === 0) throw new Error('Нужен хотя бы один проход.');
@@ -121,6 +127,7 @@ export class MemoryCrmSuppliers implements CrmSuppliers {
       )
       .map((row) => row.company);
     const fresh: CrmSupplierCompany[] = [];
+    const coveredIds: string[] = [];
     let viewedUntil: CrmSuppliersCursor | null = null;
     let hasMore = false;
     for (const row of ordered.filter((item) => isFresh(item.company))) {
@@ -128,9 +135,10 @@ export class MemoryCrmSuppliers implements CrmSuppliers {
         hasMore = true;
         break;
       }
-      if (!row.covered) fresh.push(row.company);
+      if (row.covered) coveredIds.push(row.company.id);
+      else fresh.push(row.company);
       viewedUntil = { modifiedAt: row.company.modifiedAt, id: row.company.id };
     }
-    return pageOf(replay, fresh, viewedUntil, hasMore);
+    return pageOf(replay, fresh, viewedUntil, hasMore, coveredIds, this.unreadable);
   }
 }

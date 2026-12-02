@@ -1,0 +1,11 @@
+--- tests/application/agents/suppliers-cards.test.ts
++++ tests/application/agents/suppliers-cards.test.ts
+@@ -67,6 +67,8 @@
+       'classifySupplier',
+       'addSupplierNote',
+       'confirmSupplierRequest',
++      // Только файл сотруднику: карточки меняет загрузка анкеты и confirmSupplierRequest.
++      'issueSupplierUpdateForm',
+       'rememberForMe',
+       'whatDoYouRemember',
+       'forgetMyNote',

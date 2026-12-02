@@ -1,4 +1,4 @@
-import { DomainError } from '@business-ai/core';
+import { DomainError, safeCell } from '@business-ai/core';
 import {
   formatPrice,
   formatPriceTiers,
@@ -6,6 +6,8 @@ import {
   type MarketPriceSample,
 } from '../../kit/domain/market-price';
 import { formatSupplierRating } from '../../kit/domain/supplier-rating';
+import { SHORTLIST_ARTICLES_MAX } from '../../kit/domain/shortlist-articles';
+import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
 import { type ShortlistProposal, webPricesOf } from '../../kit/domain/shortlist';
 import { withWebNote } from '../../kit/domain/supplier-enrichment';
 import { normalizeUnit } from '../../kit/domain/units';
@@ -13,13 +15,23 @@ import type { TableCell, TableSheet } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
 import { SUMMARY_FILE_FORMAT } from './deps';
 import { requestLabel } from './request-title';
-import { DEFAULT_REQUEST_LABEL, SIMILAR_NOTE } from './shortlist-message';
+import {
+  DEFAULT_REQUEST_LABEL,
+  FOUND_LABEL,
+  OFFERING_LABELS,
+  SIMILAR_NOTE,
+  UNCHECKED_NOTES,
+  foundOnSites,
+  articleText,
+  kindsText,
+  noOfferingsText,
+  offeringText,
+} from './shortlist-message';
 import {
   contactsText,
   dateNotes,
   telegramPriceNoted,
   leadTimeText,
-  marketView,
   placeText,
   priceLabel,
   siteOf,
@@ -45,14 +57,13 @@ export const SHORTLIST_INFO_SHEET_NAME = 'Заявка';
 /** Префикс имени файла: «Шорт-лист_<номер заявки>.xlsx». */
 const FILE_NAME_PREFIX = 'Шорт-лист_';
 /** Символы, недопустимые в имени файла на портале и в файловых системах. */
-const FILE_NAME_FORBIDDEN = /[\\/:*?"<>|\s]+/gu;
+export const FILE_NAME_FORBIDDEN = /[\\/:*?"<>|\s]+/gu;
 /** Пометка цены, как в карточке чата. */
 const APPROXIMATE_NOTE = '(приблизительно, по части слов позиции)';
 const RATING_MODEL_LABEL = 'оценка модели';
 const RATING_RULE_LABEL = 'по правилу';
 /** Разделитель нескольких значений в одной ячейке: перенос строки. */
 const CELL_SEPARATOR = '\n';
-const SECOND_FRACTION_DIGITS = 2;
 /** Пустое сведение в таблице (решение владельца 28.10: все колонки ТЗ заполнены всегда). */
 const NO_DATA = 'нет данных';
 
@@ -62,7 +73,7 @@ export const SHORTLIST_COLUMNS = [
   'Поставщик',
   'Источник',
   'Стоимость',
-  'Средняя/мин',
+  'Минимальная цена',
   'Срок',
   'Рейтинг',
   'Обоснование рейтинга',
@@ -70,6 +81,12 @@ export const SHORTLIST_COLUMNS = [
   'Контакты',
   'Сайт',
   'Пометки',
+  // Порядок прежних столбцов задан владельцем: новые (п.9, 01.12.2026) стоят после них.
+  'Вид',
+  'Артикулы',
+  OFFERING_LABELS[0][1],
+  OFFERING_LABELS[1][1],
+  'Почему в списке',
 ] as const;
 
 /** Одна цена текстом: тиражи, «от»/диапазон, справка о неподтверждённой, «приблизительно». */
@@ -108,7 +125,7 @@ function pricesCell(entry: Entry): string {
   return prices.map((price) => telegramPriceNoted(price, priceCell(price))).join(CELL_SEPARATOR);
 }
 
-/** Выборка цен для среднего и минимума: цены с пометкой «приблизительно» в расчёт не берём. */
+/** Выборка цен для минимума: цены с пометкой «приблизительно» в расчёт не берём. */
 type StatSample = Pick<
   MarketPriceSample,
   'amount' | 'currency' | 'unit' | 'item' | 'vat' | 'fromTelegram'
@@ -120,17 +137,17 @@ function statsSamples(entry: Entry): StatSample[] {
   return samples.filter((price) => price.approximate !== true);
 }
 
-/** Считается ли «Средняя/мин» по ценам со страниц (цен базы нет): тогда она из интернета. */
+/** Считается ли минимум по ценам со страниц (цен базы нет): тогда он из интернета. */
 function statsFromWeb(entry: Entry): boolean {
   return (entry.prices ?? []).length === 0 && webPricesOf(entry).length > 0;
 }
 
 /**
- * «Средняя/мин» по группам одной позиции, валюты, единицы и признака НДС; одна цена - только
- * «мин». НДС в ключе группы: цена с НДС и без НДС несопоставимы, среднее между ними вводило бы
- * в заблуждение (ревью этапа 214); у строки группы стоит та же пометка НДС, что у цены.
+ * Минимальная цена по группам одной позиции, валюты, единицы и признака НДС. НДС в ключе
+ * группы: цена с НДС и без НДС несопоставимы (ревью этапа 214); у строки группы стоит та же
+ * пометка НДС, что у цены. Средней здесь нет (решение владельца 01.12.2026, п.6).
  */
-function averageCell(entry: Entry): string {
+function minPriceCell(entry: Entry): string {
   const groups = new Map<string, StatSample[]>();
   for (const sample of statsSamples(entry)) {
     const key = JSON.stringify([
@@ -138,7 +155,7 @@ function averageCell(entry: Entry): string {
       sample.currency,
       sample.unit === undefined ? '' : normalizeUnit(sample.unit),
       vatNote(sample.vat),
-      // Цены базы и канала в одну среднюю не смешиваются (у канала своя пометка).
+      // Цены базы и канала в одну группу не смешиваются (у канала своя пометка).
       sample.fromTelegram === true,
     ]);
     groups.set(key, [...(groups.get(key) ?? []), sample]);
@@ -149,17 +166,14 @@ function averageCell(entry: Entry): string {
     const [first] = group;
     if (first === undefined) continue;
     const amounts = group.map((sample) => sample.amount);
-    const min = Math.min(...amounts);
-    const mean = amounts.reduce((sum, amount) => sum + amount, 0) / amounts.length;
-    const fmt = (amount: number): string =>
-      formatPrice({ amount, currency: first.currency, unit: first.unit });
+    const min = formatPrice({
+      amount: Math.min(...amounts),
+      currency: first.currency,
+      unit: first.unit,
+    });
     const head = first.item === undefined ? '' : `${first.item}: `;
-    const body =
-      group.length === 1
-        ? `${head}мин ${fmt(min)}`
-        : `${head}ср. ${fmt(Number(mean.toFixed(SECOND_FRACTION_DIGITS)))}, мин ${fmt(min)}`;
-    const text = `${body} (${vatNote(first.vat)})`;
-    // Среднее и минимум по ценам страниц - тоже сведения из интернета; по ценам канала - из канала.
+    const text = `${head}${min} (${vatNote(first.vat)})`;
+    // Минимум по ценам страниц - тоже сведение из интернета, по ценам канала - из канала.
     if (fromWeb) lines.push(withWebNote(text));
     else lines.push(telegramPriceNoted(first, text));
   }
@@ -191,6 +205,43 @@ function orNoData(value: string): string {
   return value.trim() === '' ? NO_DATA : value;
 }
 
+/** Артикулы готовой продукции, по одному на строку ячейки; у других видов ячейка пустая. */
+function articlesCell(entry: Entry): string {
+  if (entry.kinds?.includes('stock') !== true) return '';
+  return orNoData(
+    (entry.articles ?? [])
+      .slice(0, SHORTLIST_ARTICLES_MAX)
+      .map((price) => articleText(price, price.currency, { description: true }))
+      .join(CELL_SEPARATOR),
+  );
+}
+
+/** Предложения вида, по одному на строку ячейки; у других видов ячейка пустая. */
+function offeringsCell(entry: Entry, kind: (typeof OFFERING_LABELS)[number][0]): string {
+  if (entry.kinds?.includes(kind) !== true) return '';
+  const own = (entry.offerings ?? []).filter((offering) => offering.kind === kind);
+  if (own.length === 0) return noOfferingsText(entry, kind);
+  return own.map((offering) => offeringText(offering, { description: true })).join(CELL_SEPARATOR);
+}
+
+/** Найденное на сайтах; проверка не закончена - так и написано. */
+function foundCell(entry: Entry): string {
+  const note =
+    entry.unchecked === undefined ? '' : `не проверено: ${UNCHECKED_NOTES[entry.unchecked]}`;
+  return [...foundOnSites(entry), ...(note === '' ? [] : [note])].join(CELL_SEPARATOR);
+}
+
+/** Телефон в начале ячейки («+7 843 …»): это не формула, апостроф ему не нужен. */
+const PHONE_START = /^\+\d[\d ()-]{9,}(?=$|[,;\s])/u;
+
+/**
+ * Ячейка, которая не станет формулой. Сервис выгрузки сам пишет строки текстом; это второй слой:
+ * названия, контакты, сроки и описания в таблице - чужие тексты.
+ */
+export function textCell(cell: TableCell): TableCell {
+  return typeof cell === 'string' && PHONE_START.test(cell) ? cell : safeCell(cell);
+}
+
 /** Строка таблицы одного поставщика; пустое сведение колонок ТЗ - «нет данных». */
 function entryRow(entry: Entry, index: number): TableCell[] {
   return [
@@ -198,7 +249,7 @@ function entryRow(entry: Entry, index: number): TableCell[] {
     entry.name,
     entry.sources.map((source) => sourceLabel(source)).join(', '),
     orNoData(pricesCell(entry)),
-    averageCell(entry),
+    minPriceCell(entry),
     orNoData(leadTimeText(entry)),
     orNoData(ratingCell(entry)),
     ratingWhyCell(entry),
@@ -206,7 +257,12 @@ function entryRow(entry: Entry, index: number): TableCell[] {
     orNoData(contactsText(entry) || webContactsText(entry)),
     siteOf(entry)?.text ?? '',
     notesCell(entry),
-  ];
+    kindsText(entry.kinds),
+    articlesCell(entry),
+    offeringsCell(entry, 'contract'),
+    offeringsCell(entry, 'branding'),
+    entry.reason ?? shortlistReasonText(entry, false),
+  ].map(textCell);
 }
 
 /** Дата заявки (дд.мм.гггг) из `createdAt`; нечитаемая дата - как есть. */
@@ -216,44 +272,34 @@ function dateText(createdAt: string): string {
 }
 
 /**
- * Листы файла: «Шорт-лист» (по строке на поставщика) и «Заявка» (номер, дата, средние по базе и
- * по интернету, сколько кандидатов сравнено). Чистая функция: время берётся из шорт-листа.
+ * Листы файла: «Шорт-лист» (по строке на поставщика) и «Заявка» (название, дата, сколько
+ * кандидатов сравнено). Чистая функция: время берётся из шорт-листа.
  */
 export function buildShortlistSheets(
   proposal: ShortlistProposal,
   label: string = DEFAULT_REQUEST_LABEL,
 ): TableSheet[] {
-  const hasTiers = proposal.entries.some((entry) =>
-    entry.prices?.some((price) => price.tiers !== undefined),
-  );
-  const view = marketView(
-    proposal.market,
-    proposal.webMarket,
-    proposal.webPricesUnmatched,
-    hasTiers,
-    false,
-    true,
-    proposal.telegramMarket,
-  );
-  const cell = (lines: readonly string[]): string => lines.join(CELL_SEPARATOR);
   const shown = proposal.entries.length;
   const info: TableCell[][] = [
-    ['Заявка', label],
+    ['Заявка', textCell(label)],
     ['Дата', dateText(proposal.createdAt)],
     ['Поставщиков в списке', shown],
     ...(proposal.compared !== undefined && proposal.compared !== shown
       ? [['Сравнено кандидатов', proposal.compared]]
       : []),
-    ['Средняя по базе', cell(view.base)],
-    ['Средняя по интернету', cell(view.web)],
-    ...(view.telegram.length === 0 ? [] : [['Средняя по Telegram-каналу', cell(view.telegram)]]),
-    ...(view.note === '' ? [] : [['Пометки', view.note]]),
   ];
+  // Столбец найденного на сайтах есть, только когда есть что показать: функция с ним по
+  // умолчанию выключена, и пустой столбец выглядел бы как «искали и не нашли».
+  const found = proposal.entries.map(foundCell);
+  const hasFound = found.some((text) => text !== '');
   return [
     {
       name: SHORTLIST_SHEET_NAME,
-      columns: SHORTLIST_COLUMNS,
-      rows: proposal.entries.map(entryRow),
+      columns: hasFound ? [...SHORTLIST_COLUMNS, FOUND_LABEL] : SHORTLIST_COLUMNS,
+      rows: proposal.entries.map((entry, index) => [
+        ...entryRow(entry, index),
+        ...(hasFound ? [textCell(found[index] ?? '')] : []),
+      ]),
     },
     { name: SHORTLIST_INFO_SHEET_NAME, columns: ['Параметр', 'Значение'], rows: info },
   ];
@@ -270,6 +316,17 @@ export type ShortlistXlsxOutcome = 'sent' | 'disabled' | 'empty' | 'unavailable'
 
 type XlsxDeps = Pick<OrderCalcDeps, 'tableExporter' | 'chat' | 'log' | 'shortlistXlsxEnabled'> &
   Partial<Pick<OrderCalcDeps, 'state' | 'requests'>>;
+
+/** Будет ли отправлен файл: только тогда сообщение может ссылаться на него. */
+export function isXlsxPlanned(
+  deps: Pick<OrderCalcDeps, 'tableExporter' | 'shortlistXlsxEnabled'>,
+): boolean {
+  return deps.shortlistXlsxEnabled !== false && deps.tableExporter !== undefined;
+}
+
+/** Файл обещан в сообщении, но не отправлен. */
+export const XLSX_NOT_SENT_NOTE =
+  'Файл Excel с полным списком отправить не удалось: в сообщении выше показано не всё.';
 
 /**
  * Отправить в тред менеджера файл Excel с шорт-листом. Не бросает: выгрузка недоступна или

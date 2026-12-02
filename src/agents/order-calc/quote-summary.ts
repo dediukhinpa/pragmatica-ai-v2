@@ -13,6 +13,7 @@ import { SUMMARY_MAX_FLAGS, type OrderCalcDeps } from './deps';
 import { CHANNEL_NAMES } from './order-progress';
 import { UNVERIFIED_SENDER_NOTE } from './reply-routing';
 import { loadReplies, type ReplyChannel } from './reply-store';
+import { supplierOfRequest } from './request-suppliers';
 import { loadSelection } from './state';
 import { DEFAULT_REQUEST_LABEL } from './shortlist-message';
 
@@ -67,7 +68,7 @@ export async function loadComparison(
   }
   const suppliers: ComparisonSupplier[] = [];
   for (const id of selection.supplierIds) {
-    suppliers.push({ id, name: (await deps.suppliers.get(id))?.name ?? id });
+    suppliers.push({ id, name: (await supplierOfRequest(deps, requestId, id))?.name ?? id });
   }
   const quotes = (await deps.quotes.listByRequest(requestId)).filter((quote) =>
     selection.supplierIds.includes(quote.supplierId),

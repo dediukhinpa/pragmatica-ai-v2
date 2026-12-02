@@ -196,6 +196,7 @@ export const SERVICE_TABLE: Readonly<Record<string, FileRule>> = z
     'platform:telemetry/otlp-telemetry.ts': { default: TELEMETRY, baseNames: ['base'] },
     'platform:bitrix24/client.ts': { default: BITRIX24 },
     'project:adapters/http-signatory-inflector.ts': { default: PSEUDONYMIZER },
+    'project:document-forms-client.ts': { default: DOCUMENTS },
     'project:docx-pages-client.ts': { default: DOCUMENTS },
     'project:minpromtorg-client.ts': { default: DOCUMENTS },
     'project:price-column-client.ts': { default: DOCUMENTS },

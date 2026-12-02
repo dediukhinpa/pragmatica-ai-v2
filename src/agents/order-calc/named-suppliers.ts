@@ -5,8 +5,7 @@ import {
   type ShortlistEntry,
   type SourceResult,
 } from '../../kit/domain/shortlist';
-import { isStalePrice, latestPerLine } from '../../kit/domain/latest-price';
-import { priceDateNotInFuture } from '../../kit/domain/lead-time';
+import { latestPerLine } from '../../kit/domain/latest-price';
 import {
   productQueryWithoutPackaging,
   significantProductTokens,
@@ -17,7 +16,7 @@ import { type PriceItem } from '../../kit/domain/models';
 import { type SupplierCard } from '../../kit/domain/supplier-card';
 import { stableHash } from '@business-ai/core';
 import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './deps';
-import { candidateOfCard } from './search-sources';
+import { articleSampleOf, candidateOfCard, priceSampleOf, stockArticlesOf } from './search-sources';
 import { rateSupplierCards } from './supplier-rating';
 
 /**
@@ -110,49 +109,41 @@ export async function findCard(
   return { kind: 'ambiguous', cards };
 }
 
-/** Цена строки прайса в форме шорт-листа (как у поиска по базе). */
-function sampleOf(item: string, price: PriceItem, now: Date): MarketPriceSample {
-  return {
-    item,
-    offer: price.productName,
-    amount: price.price,
-    currency: price.currency,
-    ...(price.priceTiers === undefined ? {} : { tiers: price.priceTiers }),
-    ...(price.priceTierBasis === undefined ? {} : { tierBasis: price.priceTierBasis }),
-    ...(price.priceVat === undefined ? {} : { vat: price.priceVat }),
-    ...(price.priceQualifier === undefined ? {} : { qualifier: price.priceQualifier }),
-    ...(price.priceMax === undefined ? {} : { max: price.priceMax }),
-    ...(priceDateNotInFuture(price.date, now) === undefined ? {} : { priceDate: price.date }),
-    ...(isStalePrice(price.date, now) ? { priceStale: true as const } : {}),
-  };
+/** Цены и артикулы одной карточки по позициям заявки. */
+interface CardPrices {
+  prices: MarketPriceSample[];
+  articles: MarketPriceSample[];
 }
 
 /**
  * Цены поставщика по позициям заявки из его прайса: строки, где совпали ВСЕ значимые слова
  * позиции по началу слова (без тары), лучшая - самая дешёвая в каждой валюте. Нужны, когда
- * поиск по базе поставщика не вернул: он берёт по позиции только самых дешёвых.
+ * поиск по базе поставщика не вернул: он берёт по позиции только самых дешёвых. Все такие
+ * строки идут ещё и артикулами.
  */
 async function pricesOfCard(
   deps: OrderCalcDeps,
   supplierId: string,
   positions: readonly string[],
-): Promise<MarketPriceSample[]> {
-  if (positions.length === 0) return [];
+): Promise<CardPrices> {
+  const samples: MarketPriceSample[] = [];
+  const articles: MarketPriceSample[] = [];
+  if (positions.length === 0) return { prices: samples, articles };
   // Этап 161: по каждой позиции прайса - строка самого свежего прайса, не минимум по истории.
   const rows = latestPerLine(await deps.prices.listBySupplier(supplierId), (row) => row);
-  const samples: MarketPriceSample[] = [];
   for (const position of positions) {
     const tokens = significantProductTokens(productQueryWithoutPackaging(position));
     if (tokens.length === 0) continue;
     const best = new Map<string, PriceItem>();
     for (const row of rows) {
       if (wordStartShare(tokens, row.productName, row.sku) < 1) continue;
+      articles.push(articleSampleOf(position, row, deps.clock.now()));
       const current = best.get(row.currency);
       if (current === undefined || row.price < current.price) best.set(row.currency, row);
     }
-    for (const row of best.values()) samples.push(sampleOf(position, row, deps.clock.now()));
+    for (const row of best.values()) samples.push(priceSampleOf(position, row, deps.clock.now()));
   }
-  return samples;
+  return { prices: samples, articles };
 }
 
 /**
@@ -198,7 +189,7 @@ async function entryOfCard(
   const extra: SourceResult[] = [];
   if (!inResults) {
     const rating = (await rateSupplierCards(deps, [card])).get(card.id) ?? { value: null };
-    const prices = await pricesOfCard(deps, card.id, positions);
+    const { prices, articles } = await pricesOfCard(deps, card.id, positions);
     extra.push({
       source: 'knowledge',
       status: 'ok',
@@ -209,6 +200,7 @@ async function entryOfCard(
           prices,
           undefined,
           deps.clock.now(),
+          articles,
         )].map((candidate) =>
           isInactive ? { ...candidate, status: 'active' as const } : candidate,
         ),
@@ -216,7 +208,6 @@ async function entryOfCard(
   }
   const merged = mergeCandidates([...extra, ...own], {
     limit: 1,
-    positionCount: positions.length,
     externalId: (normalized) => `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`,
   });
   const [entry] = merged.entries;
@@ -224,11 +215,16 @@ async function entryOfCard(
   // Найден, но без цены (через базу знаний или карточку, а не прайс): цены берутся из его
   // прайса. Иначе у «ТЕСТ Поставщик А» с прайсом 310 ₽ в шорт-листе было «нет данных» (29.10).
   const hasPrices = (entry.prices ?? []).length > 0;
-  const prices = inResults && !hasPrices ? await pricesOfCard(deps, card.id, positions) : [];
+  const found =
+    inResults && !hasPrices ? await pricesOfCard(deps, card.id, positions) : undefined;
+  const prices = found?.prices ?? [];
+  // Артикулы, найденные поиском, не подменяются: строки прайса их только дополняют.
+  const articles = stockArticlesOf(card, [...(entry.articles ?? []), ...(found?.articles ?? [])]);
   return {
     entry: {
       ...entry,
       ...(prices.length > 0 ? { prices } : {}),
+      ...(articles.length > 0 ? { articles } : {}),
       namedByManager: true,
       ...(isInactive ? { namedInactive: true as const } : {}),
     },

@@ -1,8 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  computeMarketAverage,
-  formatPriceWithQualifier,
-} from '../../../src/kit/domain/market-price';
+import { formatPriceWithQualifier } from '../../../src/kit/domain/market-price';
 import { countPriceForms, priceItemSchema, type PriceItem } from '../../../src/kit/domain/models';
 import { diffPrices } from '../../../src/kit/domain/price-diff';
 
@@ -45,32 +42,6 @@ describe('схема позиции', () => {
   test('тираж из одного элемента допустим', () => {
     const item = { ...base, priceTiers: [{ minQuantity: 100, price: 500 }] };
     expect(priceItemSchema.safeParse(item).success).toBe(true);
-  });
-});
-
-describe('средняя рыночная цена и признак', () => {
-  test('точные цены считаются без «от»', () => {
-    const avg = computeMarketAverage([
-      { amount: 100, currency: 'RUB' },
-      { amount: 200, currency: 'RUB' },
-      { amount: 10, currency: 'RUB', qualifier: 'from' },
-    ]);
-    expect(avg).toMatchObject({ status: 'ok', found: 2 });
-    if (avg.status === 'ok') {
-      expect(avg.groups[0]).toMatchObject({ n: 2, average: 150 });
-      expect(avg.groups[0]?.lowerBound).toBeUndefined();
-    }
-  });
-
-  test('только «от»/диапазон: цена не обнуляется, помечена как оценка снизу', () => {
-    const avg = computeMarketAverage([
-      { amount: 100, currency: 'RUB', qualifier: 'from' },
-      { amount: 300, currency: 'RUB', qualifier: 'range', max: 400 },
-    ]);
-    expect(avg.status).toBe('ok');
-    if (avg.status === 'ok') {
-      expect(avg.groups[0]).toMatchObject({ n: 2, average: 200, lowerBound: true });
-    }
   });
 });
 

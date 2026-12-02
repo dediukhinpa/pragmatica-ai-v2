@@ -28,13 +28,16 @@ const DIRECTOR_NAME = 'Кузнецова Анна Викторовна';
 const CONTACT_PHONE = '+79021234567';
 const CONTACT_EMAIL = 'petr.sidorov@supplier.example.ru';
 const ENTITY_INN = '7707083893';
+/** Контакт на складе: модели достаточно знать, что он есть. */
+const LOCATION_CONTACT = 'Орлов Глеб, +7 (902) 765-43-21';
 /** Конец длинного значения: по нему видно, что строка не обрезана посередине. */
 const HUGE_END = ' КОНЕЦ';
 
 /** Полная карточка: ВСЕ необязательные поля разд. 10 заполнены (тип требует каждое). */
 const FULL_PARTS: Required<SupplierFullParts> = {
   logoRef: LOGO_REF,
-  supplierKind: 'production_and_branding',
+  supplierKinds: ['contract', 'branding'],
+  analytics: 'своя фабрика, сайт поставщика, 01.12.2026',
   foundedYear: 2005,
   agencyDiscountPercent: 5,
   minOrderAmount: 'от 30 000 руб.',
@@ -59,6 +62,16 @@ const FULL_PARTS: Required<SupplierFullParts> = {
   technicalRequirements: 'макеты в векторе',
   pragmatikaPortfolio: 'делали кружки для клиента',
   transportInfo: 'въезд с 9 до 18, пропуск',
+  locations: [
+    {
+      kind: 'warehouse',
+      city: 'Казань',
+      address: 'ул. Складская, 5',
+      contact: LOCATION_CONTACT,
+      loading: 'рампа',
+    },
+  ],
+  offerings: [{ kind: 'branding', name: 'тампопечать', prices: 'от 10 руб.' }],
   marketingSupport: 'каталоги по запросу',
   trainingFormats: ['online', 'offline'],
   exclusivity: 'есть по региону',
@@ -184,6 +197,14 @@ describe('что видит модель: полнота полей карточ
       expect(describeCardForModel(FULL_CARD)).toContain(`${item.label}: `);
     });
   }
+
+  test('контакт на складе модели не виден, но видно, что он есть', () => {
+    const details = describeCardForModel(FULL_CARD);
+    expect(details).not.toContain('Орлов');
+    expect(details).not.toContain('765-43-21');
+    expect(details).toContain('контакт на месте: есть');
+    expect(details).toContain('ул. Складская, 5');
+  });
 
   test('логотип и файлы в выдаче отсутствуют', () => {
     const details = describeCardForModel(FULL_CARD);

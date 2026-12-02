@@ -4,6 +4,7 @@ import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { loadProposal } from '../../src/agents/order-calc/state';
 import { searchKnowledgeSuppliers, searchWeb } from '../../src/agents/order-calc/search-sources';
 import { entryLines } from '../../src/agents/order-calc/shortlist-message';
+import { orderShortlistPool } from '../../src/agents/order-calc/shortlist-compare';
 import type { ShortlistCompareFacts } from '../../src/kit/domain/shortlist-compare';
 import { CTX } from './support';
 import { REQUEST_ID, buildOrderDeps, type OrderTestDeps } from './order-support';
@@ -90,6 +91,19 @@ describe('buildShortlist: сравнение кандидатов', () => {
       shown: proposal.entries.length,
       webShown: proposal.entries.filter((item) => !item.sources.includes('knowledge')).length,
     });
+  });
+
+  test('запас времени уже начался: модель не вызывается, порядок даёт правило', async () => {
+    const comparer = new MemoryShortlistComparer((facts: ShortlistCompareFacts) => ({
+      order: facts.candidates.map((item) => item.id),
+    }));
+    deps.shortlistCompare = { comparer };
+    const pool = (await build()).entries;
+    expect(comparer.calls).toBe(1);
+    const outcome = await orderShortlistPool(deps, pool, 10, AbortSignal.abort());
+    expect(outcome.method).toBe('rule');
+    expect(outcome.entries).toHaveLength(pool.length);
+    expect(comparer.calls).toBe(1);
   });
 
   test('picks с причинами: причина в строке, модель видела позиции с количеством', async () => {
@@ -209,9 +223,10 @@ describe('причина выбора в строке шорт-листа', () =
     references: [],
   };
 
-  test('есть причина от модели - поле показано; нет (правило) - поля нет', () => {
-    const withReason = entryLines({ ...base, rankReason: 'точный товар, цена ниже' }, 0).join('\n');
-    expect(withReason).toContain('Почему в списке: точный товар, цена ниже');
-    expect(entryLines(base, 0).join('\n')).not.toContain('Почему в списке');
+  test('фраза модели не показывается: причину собирает код', () => {
+    const withReason = entryLines({ ...base, rankReason: 'точный товар, цена ниже' }, 0);
+    expect(withReason.join('\n')).not.toContain('цена ниже');
+    expect(withReason).toEqual(entryLines(base, 0));
+    expect(withReason.join('\n')).toContain('Почему в списке: найден в базе по товару заявки');
   });
 });

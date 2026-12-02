@@ -28,6 +28,14 @@ export const ACTION_CONFIRM_PUBLISH = 'site.confirm_publish';
  */
 export const ACTION_MANAGE_SUPPLIER_CARDS = 'suppliers.manage_cards';
 
+/**
+ * Запись цен в общую базу (`price_items`) по просьбе сотрудника: правка цены в файле с записью
+ * в базу, загрузка прайса с диска из чата, ответ «чей это прайс». Доступ к боту прайсов права не
+ * даёт: нужен явный `actions["prices.write_base"].allow` у бота `prices`, без него запись
+ * закрыта (fail closed). Плановая синхронизация диска идёт без человека и правом не управляется.
+ */
+export const ACTION_WRITE_PRICE_BASE = 'prices.write_base';
+
 export {
   ACTION_CONFIRM_SUPPLIER_CARD,
   ACTION_EXPORT_SUPPLIERS,
@@ -40,6 +48,7 @@ export const PROJECT_ACCESS_ACTIONS: readonly string[] = [
   ACTION_CONFIRM_SELECTION,
   ACTION_ROUTE_MAIL,
   ACTION_CONFIRM_JUMP,
+  ACTION_WRITE_PRICE_BASE,
   ACTION_CONFIRM_PUBLISH,
   ACTION_CONFIRM_SUPPLIER_CARD,
   ACTION_EXPORT_SUPPLIERS,
@@ -48,11 +57,15 @@ export const PROJECT_ACCESS_ACTIONS: readonly string[] = [
 
 /**
  * Ограничения действий. Запись карточек и выгрузка базы поставщиков - только руководителям
- * отделов (этап 234); правка наших реквизитов и запись карточек менеджерами закупок
- * (`suppliers.manage_cards`, этап 8y) требуют явного правила с `allow`, наследования допуска
- * бота здесь нет (fail closed).
+ * отделов (этап 234); правка наших реквизитов, запись карточек менеджерами закупок
+ * (`suppliers.manage_cards`, этап 8y) и запись цен в базу (`prices.write_base`) требуют явного
+ * правила с `allow`, наследования допуска бота здесь нет (fail closed).
  */
 export const PROJECT_ACCESS_RESTRICTIONS: AccessRestrictions = {
   headOnlyActions: [ACTION_CONFIRM_SUPPLIER_CARD, ACTION_EXPORT_SUPPLIERS],
-  ruleRequiredActions: [ACTION_UPDATE_OWN_REQUISITES, ACTION_MANAGE_SUPPLIER_CARDS],
+  ruleRequiredActions: [
+    ACTION_UPDATE_OWN_REQUISITES,
+    ACTION_MANAGE_SUPPLIER_CARDS,
+    ACTION_WRITE_PRICE_BASE,
+  ],
 };

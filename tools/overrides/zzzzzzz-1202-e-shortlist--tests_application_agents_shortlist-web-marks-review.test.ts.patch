@@ -1,0 +1,94 @@
+--- tests/application/agents/shortlist-web-marks-review.test.ts
++++ tests/application/agents/shortlist-web-marks-review.test.ts
+@@ -8,7 +8,7 @@
+ 
+ /**
+  * Доработки по ревью этапа 214: пометка «ИЗ ИНТЕРНЕТА» у «Почему в списке» и «локации»,
+- * старые записи шорт-листа, «Средняя/мин» с НДС, длина строк промпта.
++ * старые записи шорт-листа, минимальная цена с НДС, длина строк промпта.
+  */
+ 
+ type Entry = ShortlistProposal['entries'][number];
+@@ -58,29 +58,22 @@
+ 
+ const REASON = 'точный товар, цена ниже';
+ 
+-describe('п.1: «Почему в списке» - данные из интернета помечены', () => {
+-  const webSamples: Array<[string, Partial<Entry>]> = [
+-    ['поля веб-кандидата', { sources: ['web'], city: 'Пермь', webFields: ['city'] }],
+-    [
+-      'цены страниц',
+-      { sources: ['web'], webPrices: [{ item: 'Мёд', amount: 100, currency: 'RUB' }] },
+-    ],
+-    ['прежняя цена страницы', { webPrice: { amount: 100, currency: 'RUB' } }],
+-    ['обогащение карточки базы', { webEnrichment: { city: 'Пермь', match: 'inn' } }],
+-  ];
+-  for (const [title, extra] of webSamples) {
+-    test(`${title}: причина с пометкой в тексте и карточке`, () => {
++describe('п.1: «Почему в списке» - фраза модели ранжирования не показывается', () => {
++  for (const [title, extra] of [
++    ['база', { city: 'Казань' }],
++    ['интернет', { sources: ['web'], city: 'Пермь', webFields: ['city'] }],
++  ] as Array<[string, Partial<Entry>]>) {
++    test(`${title}: вместо неё причина, собранная кодом`, () => {
+       const target = entry({ ...extra, rankReason: REASON });
+-      expect(textValue(target, 'Почему в списке')).toBe(`${REASON} ${MARK}`);
+-      expect(cardValue(target, 'Почему в списке')).toBe(`${REASON} ${MARK}`);
++      for (const value of [
++        textValue(target, 'Почему в списке'),
++        cardValue(target, 'Почему в списке'),
++      ]) {
++        expect(value).not.toContain(REASON);
++        expect(value).toContain('по товару заявки');
++      }
+     });
+   }
+-
+-  test('поставщик только из базы: причина без пометки', () => {
+-    const target = entry({ city: 'Казань', rankReason: REASON });
+-    expect(textValue(target, 'Почему в списке')).toBe(REASON);
+-    expect(cardValue(target, 'Почему в списке')).toBe(REASON);
+-  });
+ });
+ 
+ describe('п.3: прежняя запись шорт-листа без webFields', () => {
+@@ -227,7 +220,7 @@
+   });
+ });
+ 
+-describe('п.2: xlsx «Средняя/мин» не смешивает цены с НДС и без', () => {
++describe('п.2: xlsx «Минимальная цена» не смешивает цены с НДС и без', () => {
+   const price = (amount: number, vat?: 'included' | 'excluded'): Entry['prices'] => [
+     { item: 'Мёд', amount, currency: 'RUB', unit: 'кг', ...(vat === undefined ? {} : { vat }) },
+   ];
+@@ -240,25 +233,23 @@
+         { item: 'Мёд', amount: 110, currency: 'RUB', unit: 'кг' },
+       ],
+     });
+-    const lines = xlsxValue(target, 'Средняя/мин').split('\n');
++    const lines = xlsxValue(target, 'Минимальная цена').split('\n');
+     expect(lines).toHaveLength(3);
+     expect(lines.some((line) => line.includes('с НДС') && !line.includes('без НДС'))).toBe(true);
+     expect(lines.some((line) => line.includes('без НДС'))).toBe(true);
+-    expect(lines.some((line) => line.includes('НДС не указан'))).toBe(true);
+-    expect(lines.every((line) => !line.includes('ср.'))).toBe(true);
++    expect(lines.some((line) => line.includes('НДС: нет данных'))).toBe(true);
+   });
+ 
+-  test('две цены одного признака НДС усредняются, пометка одна', () => {
++  test('две цены одного признака НДС: минимальная, пометка одна', () => {
+     const target = entry({
+       prices: [
+         { item: 'Мёд', amount: 100, currency: 'RUB', unit: 'кг', vat: 'included' },
+         { item: 'Мёд', amount: 120, currency: 'RUB', unit: 'кг', vat: 'included', note: 'опт' },
+       ],
+     });
+-    const lines = xlsxValue(target, 'Средняя/мин').split('\n');
++    const lines = xlsxValue(target, 'Минимальная цена').split('\n');
+     expect(lines).toHaveLength(1);
+-    expect(lines[0]).toContain('ср.');
+-    expect(lines[0]).toContain('(с НДС)');
++    expect(lines[0]).toBe('Мёд: 100 RUB/кг (с НДС)');
+   });
+ });
+ 

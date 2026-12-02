@@ -1,0 +1,7 @@
+--- src/application/agents/suppliers/deps.ts
++++ src/application/agents/suppliers/deps.ts
+@@ -80,3 +80,4 @@
+ export const SUPPLIER_AUDIT_EDIT = 'suppliers.card_edit';
+ export const SUPPLIER_AUDIT_EXPORT = 'suppliers.export';
+ export const SUPPLIER_AUDIT_ENRICH = 'suppliers.card_enrich';
++export const SUPPLIER_AUDIT_CLASSIFY = 'suppliers.card_classify';

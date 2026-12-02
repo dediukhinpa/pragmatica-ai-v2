@@ -6,9 +6,11 @@ import {
 } from '../../src/kit/adapters/memory/telegram-channel-source';
 import { ModelTelegramPostExtractor } from '../../src/kit/adapters/litellm/telegram-post-extractor';
 import {
+  TELEGRAM_SEARCH_MAX_POSTS_LIMIT,
   TELEGRAM_SEARCH_PARTIAL_REASON,
   TELEGRAM_SOURCE_BUDGET_REASON,
   TelegramPostCache,
+  searchChannelMore,
 } from '../../src/agents/order-calc/telegram-source';
 import { buildChoiceMessage } from '../../src/agents/order-calc/ask-manager-to-choose';
 import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
@@ -18,13 +20,14 @@ import { DomainError } from '@business-ai/core';
 import {
   TELEGRAM_QUERY_MAX_CHARS,
   TELEGRAM_SOURCE_MARK,
+  telegramReference,
 } from '../../src/kit/domain/telegram-source';
 import { type PurchaseRequest } from '../../src/kit/domain/models';
 import type { ModelGateway, ModelRequest } from '@business-ai/core';
 import type { PriceRelevanceInput } from '../../src/kit/ports/price-relevance';
 import type { TelegramPost } from '../../src/kit/ports/telegram-channel-source';
 import { CTX } from './support';
-import { REQUEST_ID, buildOrderDeps, type OrderTestDeps } from './order-support';
+import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps, type OrderTestDeps } from './order-support';
 
 /** Этап 216: закрытый Telegram-канал - отдельный источник шорт-листа (флаг выключен по умолчанию). */
 
@@ -510,6 +513,100 @@ describe('бюджет времени и кэш разбора постов (р�
     extractor.replace(answer);
     await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
     expect(extractor.seen.length).toBeGreaterThan(failed);
+  });
+});
+
+describe('дополнительный запрос для «ещё 10» (п.14, 01.12.2026)', () => {
+  const amounts = [50, 51, 52, 53, 54, 55];
+  const posts = pricedPosts(amounts);
+  const refOf = (post: TelegramPost | undefined): string =>
+    post === undefined ? '' : telegramReference(post.channel, post.messageId);
+  /** Канал с шестью постами; модель разбирает не больше двух новых. */
+  async function channel(): Promise<Setup> {
+    const ready = await enable(posts, 2);
+    ready.extractor.replace(priceAnswer(amounts));
+    return ready;
+  }
+
+  test('один запрос с наибольшим пределом, найденные посты пропущены, записи нет', async () => {
+    const { deps, source, extractor } = await channel();
+    // Известны первые два поста выдачи: без пропуска предел разбора ушёл бы на них.
+    const found = await source.search('Арматура', posts.length);
+    source.queries.length = 0;
+    source.limits.length = 0;
+    const known = new Set([refOf(found[0]), refOf(found[1])]);
+    const result = await searchChannelMore(deps, CTX, ORDER_REQUEST, known);
+    expect(source.queries).toEqual(['Арматура']);
+    expect(source.limits).toEqual([TELEGRAM_SEARCH_MAX_POSTS_LIMIT]);
+    expect(extractor.seen).toHaveLength(2);
+    expect(result?.status).toBe('ok');
+    const references = result?.candidates.map((candidate) => candidate.reference);
+    expect(references).toEqual([refOf(found[2]), refOf(found[3])]);
+    // Цены проходят ту же проверку: без неё они только приблизительные.
+    const prices = result?.candidates.flatMap((candidate) => candidate.prices ?? []) ?? [];
+    expect(prices).toHaveLength(2);
+    expect(prices.every((price) => price.approximate === true)).toBe(true);
+    expect(await loadSourceResult(deps, REQUEST_ID, 'telegram')).toBeNull();
+  });
+
+  test('разобранный недавно пост в предел не входит, новых - не больше maxPosts', async () => {
+    const { deps, extractor } = await channel();
+    deps.telegramChannel = { ...deps.telegramChannel!, cache: new TelegramPostCache() };
+    await searchChannelMore(deps, CTX, ORDER_REQUEST, new Set());
+    expect(extractor.seen).toHaveLength(2);
+    const again = await searchChannelMore(deps, CTX, ORDER_REQUEST, new Set());
+    expect(extractor.seen).toHaveLength(4);
+    expect(again?.candidates).toHaveLength(4);
+  });
+
+  test('запрос - новая формулировка; её нет или в ней ПДн - прежнее название', async () => {
+    const queryFor = async (item: Partial<(typeof ORDER_REQUEST.items)[number]>) => {
+      const { deps, source } = await channel();
+      const items = [{ name: 'Арматура', quantity: 1, unit: 'м', ...item }];
+      await searchChannelMore(deps, CTX, { ...ORDER_REQUEST, items }, new Set());
+      return source.queries;
+    };
+    expect(await queryFor({ searchQueries: ['арматура', 'прут стальной'] })).toEqual([
+      'прут стальной',
+    ]);
+    expect(await queryFor({ name: 'Мёд в стеклянных банках' })).toEqual(['мед']);
+    const personal = ['Иванов Иван Петрович +7 912 345-67-89'];
+    expect(await queryFor({ searchQueries: personal })).toEqual(['Арматура']);
+    expect(await queryFor({ name: personal[0] ?? '' })).toEqual([]);
+  });
+
+  test('нет запроса, сбой и бюджет - «недоступен»; выключенный канал - null', async () => {
+    const { deps, source, logs } = await channel();
+    const items = [{ name: '+7 912 345-67-89', quantity: 1, unit: 'м' }];
+    const unsafe = await searchChannelMore(deps, CTX, { ...ORDER_REQUEST, items }, new Set());
+    expect(unsafe).toMatchObject({ status: 'unavailable', candidates: [] });
+    source.failWith(new DomainError('external_failure', 'сбой'));
+    const failed = await searchChannelMore(deps, CTX, ORDER_REQUEST, new Set());
+    expect(failed).toMatchObject({ status: 'unavailable', reason: 'external_failure' });
+    expect(logs.at(-1)).toEqual([
+      'telegram_source_unavailable',
+      { reason: 'external_failure' },
+    ]);
+    source.search = async () => new Promise<never>(() => {});
+    deps.telegramChannel = { ...deps.telegramChannel!, budgetMs: 30 };
+    const late = await searchChannelMore(deps, CTX, ORDER_REQUEST, new Set());
+    expect(late).toMatchObject({ reason: TELEGRAM_SOURCE_BUDGET_REASON });
+    delete deps.telegramChannel;
+    expect(await searchChannelMore(deps, CTX, ORDER_REQUEST, new Set())).toBeNull();
+  });
+
+  test('отмена хода - null, а не «недоступен»', async () => {
+    const { deps, source, extractor } = await channel();
+    const before = { ...CTX, signal: AbortSignal.abort(new Error('отмена')) };
+    expect(await searchChannelMore(deps, before, ORDER_REQUEST, new Set())).toBeNull();
+    expect([source.queries, extractor.seen]).toEqual([[], []]);
+    const turn = new AbortController();
+    source.search = async () => {
+      turn.abort(new Error('отмена'));
+      return new Promise<never>(() => {});
+    };
+    const during = { ...CTX, signal: turn.signal };
+    expect(await searchChannelMore(deps, during, ORDER_REQUEST, new Set())).toBeNull();
   });
 });
 

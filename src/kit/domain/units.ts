@@ -134,7 +134,7 @@ export function normalizeUnit(unit: string): string {
     .filter((part) => part !== '')
     .map((part) => ALIAS_TO_UNIT.get(part) ?? part);
   // «банка 250 г» и «250 г» - одна фасовка: слово тары перед количеством с мерой не различает
-  // цены (бой 29.10: два сайта с банкой 250 г попали в разные группы средней).
+  // цены (бой 29.10: два сайта с банкой 250 г считались разными единицами).
   const [first, amount, measure, ...rest] = parts;
   if (
     first !== undefined &&

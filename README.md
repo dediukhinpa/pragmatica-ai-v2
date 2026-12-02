@@ -47,6 +47,7 @@ request):
 | File | What it restores |
 |---|---|
 | `src/legacy-tools.ts`, `src/legacy-tool-texts.ts` | tool descriptions/schemas and shared prompt blocks exactly as the agents showed them to the model |
-| `src/lifecycle-disk-sync.ts`, `src/background-*.ts` | closing of unreported disk-sync runs; owner commands `bun run src/background-cli.ts <mail-info-backfill\|mail-trust-survey\|crm-suppliers-sync>` |
+| `src/lifecycle-disk-sync.ts`, `src/background-*.ts` | closing of unreported disk-sync runs; owner commands `bun run src/background-cli.ts <mail-info-backfill\|mail-trust-survey\|crm-suppliers-sync>` (the CRM pass is a dry run unless `--apply` is given) |
+| `src/crm-suppliers-*.ts`, `src/adapters/bitrix24-crm-suppliers.ts` | opt-in nightly supplier sync from Bitrix24 CRM (`CRM_SUPPLIERS_NIGHTLY_ENABLED`, off by default) and its report |
 | `src/mail-sender-lookup.ts` | mail senders admitted by the supplier base |
 | `src/adapters/deal-*.ts` | purchase request parsed from a CRM deal (`BITRIX24_DEAL_FIELD_MAP`) |

@@ -10,17 +10,22 @@ import {
 } from '../../../src/kit/domain/shortlist';
 import {
   TELEGRAM_FIELDS,
-  TELEGRAM_MAX_SHORTLIST_PLACES,
   TELEGRAM_SOURCE_MARK,
   withTelegramNote,
 } from '../../../src/kit/domain/telegram-source';
 import { WEB_SOURCE_MARK } from '../../../src/kit/domain/supplier-enrichment';
-import { isWebOnlyEntry, shortlistTierOf } from '../../../src/kit/domain/shortlist-compare';
+import {
+  isBaseEntry,
+  isChannelEntry,
+  isWebOnlyEntry,
+  shortlistTierOf,
+} from '../../../src/kit/domain/shortlist-compare';
 import { marketPriceSampleSchema } from '../../../src/kit/domain/market-price';
 
 /**
- * Закрытый Telegram-канал как источник шорт-листа (этап 216): приоритет как у базы знаний,
- * своя пометка «из Telegram-канала», происхождение полей хранится по полю (`telegramFields`).
+ * Закрытый Telegram-канал как источник шорт-листа (этап 216): после базы знаний и перед
+ * интернетом (решение владельца 01.12.2026), своя пометка «из Telegram-канала»,
+ * происхождение полей хранится по полю (`telegramFields`).
  */
 
 const OPTIONS = { limit: 10, externalId: (name: string): string => `ext-${name}` };
@@ -61,7 +66,7 @@ describe('источник telegram: константы', () => {
   });
 });
 
-describe('ранжирование: канал = база знаний', () => {
+describe('ранжирование: база, затем канал, затем интернет', () => {
   const BASE: SupplierCandidate = {
     name: 'МеталлТорг',
     supplierId: 's1',
@@ -75,16 +80,16 @@ describe('ранжирование: канал = база знаний', () => {
     score: 1,
   };
 
-  test('Telegram-кандидат с точной ценой занимает место базы, а не добирает после неё', () => {
+  test('Telegram-кандидат добирает место после базы и раньше интернета', () => {
     const results = [
       source('knowledge', [BASE]),
       source('web', [WEB]),
       source('telegram', [TELEGRAM_CANDIDATE]),
     ];
     const names = mergeCandidates(results, { ...OPTIONS, limit: 2 }).entries.map((e) => e.name);
-    expect(names).toContain('МеталлТорг');
-    expect(names).toContain('Канальный металл');
-    expect(names).not.toContain('Интернет-поставщик');
+    expect(names).toEqual(['МеталлТорг', 'Канальный металл']);
+    const all = mergeCandidates(results, OPTIONS).entries.map((e) => e.name);
+    expect(all).toEqual(['МеталлТорг', 'Канальный металл', 'Интернет-поставщик']);
   });
 
   test('контроль: без Telegram то же место получает веб', () => {
@@ -93,14 +98,16 @@ describe('ранжирование: канал = база знаний', () => {
     expect(names).toContain('Интернет-поставщик');
   });
 
-  test('в пул сравнения модели Telegram-кандидат входит как база', () => {
+  test('в пул Telegram-кандидат входит раньше интернета, но базой не считается', () => {
     const merged = mergeCandidates(
       [source('telegram', [TELEGRAM_CANDIDATE]), source('web', [WEB])],
       OPTIONS,
     );
     const telegram = merged.pool?.find((entry) => entry.sources.includes('telegram'));
     expect(telegram).toBeDefined();
-    expect(telegram === undefined ? true : isWebOnlyEntry(telegram)).toBe(false);
+    expect(merged.pool?.[0]).toBe(telegram);
+    expect(telegram === undefined ? true : isBaseEntry(telegram)).toBe(false);
+    expect(telegram === undefined ? false : isChannelEntry(telegram)).toBe(true);
     expect(telegram === undefined ? 0 : shortlistTierOf(telegram)).toBe(4);
   });
 
@@ -109,6 +116,9 @@ describe('ранжирование: канал = база знаний', () => {
     expect(isWebOnlyEntry({ sources: ['telegram'] })).toBe(false);
     expect(isWebOnlyEntry({ sources: ['web', 'telegram'] })).toBe(false);
     expect(isWebOnlyEntry({ sources: ['knowledge'] })).toBe(false);
+    expect(isChannelEntry({ sources: ['web', 'telegram'] })).toBe(true);
+    expect(isChannelEntry({ sources: ['knowledge', 'telegram'] })).toBe(false);
+    expect(isBaseEntry({ sources: ['knowledge', 'web', 'telegram'] })).toBe(true);
   });
 
   test('тот же поставщик в базе и в канале - одна строка с двумя источниками', () => {
@@ -271,74 +281,7 @@ describe('происхождение у каждой цены (ревью 216, �
   });
 });
 
-describe('средние: канал отдельно от базы (ревью 216, п.2)', () => {
-  const baseOf = (id: string, amount: number): SupplierCandidate => ({
-    name: `База ${id}`,
-    supplierId: id,
-    prices: [{ ...PRICE, amount }],
-    score: 0.9,
-  });
-  const channelOf = (name: string, amount: number): SupplierCandidate => ({
-    name,
-    reference: `tg:suppliers/${name}`,
-    prices: [{ ...PRICE, amount }],
-    score: 0.8,
-  });
-
-  test('цены канала в среднюю по базе не входят, у них своя средняя', () => {
-    const merged = mergeCandidates(
-      [source('knowledge', [baseOf('s1', 100)]), source('telegram', [channelOf('Канал А', 50)])],
-      OPTIONS,
-    );
-    expect(merged.market?.status === 'ok' && merged.market.groups[0]).toMatchObject({
-      n: 1,
-      average: 100,
-    });
-    expect(merged.telegramMarket?.status === 'ok' && merged.telegramMarket.groups[0]).toMatchObject(
-      { n: 1, average: 50 },
-    );
-  });
-
-  test('выбросы канала отсекаются из его средней', () => {
-    const merged = mergeCandidates(
-      [
-        source('telegram', [
-          channelOf('Канал А', 50),
-          channelOf('Канал Б', 55),
-          channelOf('Канал В', 5000),
-        ]),
-      ],
-      OPTIONS,
-    );
-    const group = merged.telegramMarket?.status === 'ok' ? merged.telegramMarket.groups[0] : null;
-    expect(group).toMatchObject({ n: 2, min: 50, max: 55 });
-  });
-
-  test('без канала поля telegramMarket в итоге нет', () => {
-    const merged = mergeCandidates([source('knowledge', [baseOf('s1', 100)])], OPTIONS);
-    expect('telegramMarket' in merged).toBe(false);
-  });
-
-  test('сохранённый шорт-лист читает и хранит telegramMarket', () => {
-    const parsed = shortlistProposalSchema.parse({
-      requestId: 'r1',
-      version: 'v1',
-      createdAt: '2026-11-08T00:00:00.000Z',
-      managerThreadId: 'mgr',
-      truncated: 0,
-      sources: [],
-      entries: [],
-      telegramMarket: {
-        status: 'ok',
-        found: 1,
-        groups: [{ currency: 'RUB', n: 1, average: 5, min: 5, max: 5 }],
-      },
-    });
-    expect(parsed.telegramMarket?.status).toBe('ok');
-  });
-});
-
-describe('место канала в шорт-листе (ревью 216, п.2)', () => {
+describe('место канала в шорт-листе (решение владельца 01.12.2026)', () => {
   const channelOf = (index: number, extra: Partial<SupplierCandidate> = {}): SupplierCandidate => ({
     name: `Канал ${index}`,
     reference: `tg:suppliers/${index}`,
@@ -347,51 +290,108 @@ describe('место канала в шорт-листе (ревью 216, п.2)'
     ...extra,
   });
 
-  test('канал занимает не больше N мест; остальные уходят в truncated', () => {
-    const candidates = Array.from({ length: TELEGRAM_MAX_SHORTLIST_PLACES + 3 }, (_, i) =>
-      channelOf(i),
-    );
-    const merged = mergeCandidates([source('telegram', candidates)], OPTIONS);
-    expect(merged.entries).toHaveLength(TELEGRAM_MAX_SHORTLIST_PLACES);
-    expect(merged.truncated).toBe(3);
-  });
-
-  test('поставщик базы, найденный и в канале, под предел не попадает', () => {
-    const base: SupplierCandidate[] = Array.from({ length: 2 }, (_, i) => ({
-      name: `Канал ${i}`,
-      supplierId: `s${i}`,
-      score: 1,
-    }));
-    const candidates = Array.from({ length: TELEGRAM_MAX_SHORTLIST_PLACES + 2 }, (_, i) =>
-      channelOf(i),
-    );
-    const merged = mergeCandidates(
-      [source('knowledge', base), source('telegram', candidates)],
-      OPTIONS,
-    );
-    expect(merged.entries).toHaveLength(TELEGRAM_MAX_SHORTLIST_PLACES + 2);
-    expect(merged.entries.filter((e) => e.sources.includes('knowledge'))).toHaveLength(2);
-  });
-
-  test('при нехватке мест канал забирает не больше N мест, остальные за базой', () => {
-    const limit = 5;
-    const base: SupplierCandidate[] = Array.from({ length: 3 }, (_, i) => ({
+  const baseOf = (count: number, extra: Partial<SupplierCandidate> = {}): SupplierCandidate[] =>
+    Array.from({ length: count }, (_, i) => ({
       name: `База ${i}`,
       supplierId: `s${i}`,
-      prices: [PRICE],
-      score: 0.5,
+      score: 0.1,
+      ...extra,
     }));
-    const candidates = Array.from({ length: 6 }, (_, i) => channelOf(i, { score: 1 }));
+  const channels = (count: number): SupplierCandidate[] =>
+    Array.from({ length: count }, (_, i) => channelOf(i));
+  const webs = (count: number): SupplierCandidate[] =>
+    Array.from({ length: count }, (_, i) => ({
+      name: `Веб ${i}`,
+      reference: `https://web${i}.test`,
+      webPrices: [{ ...PRICE, amount: 1 }],
+      score: 1,
+    }));
+  /** Источники строк по порядку показа: «база», «канал», «веб». */
+  const shown = (results: SourceResult[], limit = 10): string[] =>
+    mergeCandidates(results, { ...OPTIONS, limit }).entries.map((entry) => {
+      if (entry.sources.includes('knowledge')) return 'база';
+      return entry.sources.includes('telegram') ? 'канал' : 'веб';
+    });
+  const repeat = (label: string, count: number): string[] =>
+    Array.from({ length: count }, () => label);
+
+  test('база набрала все места: канала и интернета в списке нет, даже если они дешевле', () => {
+    const base = baseOf(10, { prices: [{ ...PRICE, amount: 999 }] });
+    const results = [
+      source('web', webs(4)),
+      source('telegram', channels(4)),
+      source('knowledge', base),
+    ];
+    expect(shown(results)).toEqual(repeat('база', 10));
+  });
+
+  test('6 из базы, 3 из канала, остальное интернет: строго в этом порядке', () => {
+    // У базы цен нет, у канала и интернета точные и ниже: порядок источников всё равно прежний.
+    const results = [
+      source('web', webs(5)),
+      source('telegram', channels(3)),
+      source('knowledge', baseOf(6)),
+    ];
+    expect(shown(results)).toEqual([
+      ...repeat('база', 6),
+      ...repeat('канал', 3),
+      ...repeat('веб', 1),
+    ]);
+  });
+
+  test('предела мест у канала нет: 2 из базы и 9 из канала дают 2 + 8 без интернета', () => {
+    const results = [
+      source('knowledge', baseOf(2)),
+      source('web', webs(5)),
+      source('telegram', channels(9)),
+    ];
+    const merged = mergeCandidates(results, OPTIONS);
+    expect(shown(results)).toEqual([...repeat('база', 2), ...repeat('канал', 8)]);
+    expect(merged.truncated).toBe(6);
+  });
+
+  test('канал пуст: места после базы занимает интернет, как раньше', () => {
+    const results = [source('knowledge', baseOf(7)), source('web', webs(5))];
+    expect(shown(results)).toEqual([...repeat('база', 7), ...repeat('веб', 3)]);
+  });
+
+  test('обрезка пула: канал не вытесняет базу, интернет не вытесняет канал', () => {
     const merged = mergeCandidates(
-      [source('knowledge', base), source('telegram', candidates)],
-      { ...OPTIONS, limit },
+      [
+        source('web', webs(10)),
+        source('telegram', channels(10)),
+        source('knowledge', baseOf(3)),
+      ],
+      { ...OPTIONS, poolSize: 12 },
     );
-    const sourcesOf = merged.entries.map((e) => e.sources.join('+'));
-    expect(sourcesOf).toHaveLength(limit);
-    expect(sourcesOf.filter((s) => s === 'telegram')).toHaveLength(TELEGRAM_MAX_SHORTLIST_PLACES);
-    expect(sourcesOf.filter((s) => s === 'knowledge')).toHaveLength(
-      limit - TELEGRAM_MAX_SHORTLIST_PLACES,
+    const pool = merged.pool ?? [];
+    expect(pool).toHaveLength(12);
+    expect(pool.filter((entry) => entry.sources.includes('knowledge'))).toHaveLength(3);
+    expect(pool.filter((entry) => entry.sources.includes('telegram'))).toHaveLength(9);
+    expect(pool.filter((entry) => entry.sources.includes('web'))).toHaveLength(0);
+  });
+
+  test('подсказка базы без карточки - тоже база: в пуле и в списке она раньше канала', () => {
+    const hint: SupplierCandidate = { name: 'Подсказка', reference: 'doc-1', score: 0.1 };
+    const merged = mergeCandidates(
+      [source('telegram', channels(5)), source('knowledge', [hint])],
+      { ...OPTIONS, limit: 3, poolSize: 3 },
     );
+    expect(merged.entries[0]?.name).toBe('Подсказка');
+    expect(merged.entries.slice(1).every(isChannelEntry)).toBe(true);
+  });
+
+  test('поставщик базы, найденный и в канале, занимает место базы', () => {
+    const merged = mergeCandidates(
+      [
+        source('knowledge', [{ name: 'Канал 4', supplierId: 's4', score: 0 }]),
+        source('telegram', channels(5)),
+      ],
+      OPTIONS,
+    );
+    expect(merged.entries[0]?.supplierId).toBe('s4');
+    expect(merged.entries[0]?.sources).toEqual(['knowledge', 'telegram']);
+    expect(merged.entries.slice(1).every(isChannelEntry)).toBe(true);
   });
 
   test('цена без проверки (приблизительная) не даёт кандидату канала ярус базы', () => {

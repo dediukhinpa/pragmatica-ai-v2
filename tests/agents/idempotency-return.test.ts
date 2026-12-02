@@ -7,7 +7,7 @@ import { resolveOperationKey, type AnyToolDefinition } from '@business-ai/core';
 import { saveSelection, saveSent, loadSent } from '../../src/agents/order-calc/state';
 import { scheduleReminder } from '../../src/agents/order-calc/schedule-reminder';
 import { storeReply } from '../../src/agents/order-calc/reply-store';
-import { CREATED_AT, CTX, SUPPLIER_ID } from './support';
+import { CREATED_AT, PRICE_WRITER_CTX as CTX, SUPPLIER_ID } from './support';
 import { MAIL_OWNER, REQUEST_ID, buildOrderDeps, prepareRequestsText } from './order-support';
 import { buildFullPricesDeps, skuItem, stageDiskCsv, type FullPricesDeps } from './prices-support';
 

@@ -1,0 +1,44 @@
+--- src/application/agents/suppliers/card-approval.ts
++++ src/application/agents/suppliers/card-approval.ts
+@@ -5,6 +5,7 @@
+ import { checkApprovalPress, joinKey, readState, toStoredJson } from '@business-ai/core';
+ import { applySupplierBatch, isRetryableBatchCode, type BatchRetryRows, type BatchRowResult } from './batch-apply';
+ import { applyFieldsToCard, innWouldChange, cardFromFields, newCardId, type CardBuildContext } from './card-fields';
++import { cardFollowUps } from './card-follow-ups';
+ import { BATCH_REQUEST_SPEC, CARD_REQUEST_SPEC, batchRequestSchema, cardRequestSchema, type SupplierBatchRequest, type SupplierCardAction, type SupplierCardRequest, type SupplierRequestStatus } from './card-request';
+ import { SUPPLIER_AUDIT_BATCH, SUPPLIER_AUDIT_CANCEL, SUPPLIER_AUDIT_EDIT, SUPPLIER_AUDIT_NOTE, SUPPLIER_AUDIT_PAIR_NOTE, SUPPLIER_AUDIT_SAVE, SUPPLIER_BATCH_NAMESPACE, SUPPLIER_BATCH_TTL_MS, SUPPLIER_CARD_REQUEST_NAMESPACE, SUPPLIER_CARD_REQUEST_TTL_MS, type SupplierCardsDeps } from './deps';
+ 
+@@ -46,7 +47,14 @@
+ 
+ /** Итог нажатия: тексты ответа сотруднику строит `supplierCardOutcomeText`. */
+ export type SupplierCardOutcome =
+-  | { kind: 'saved'; mode: 'created' | 'updated'; warnings?: string[] }
++  | {
++      kind: 'saved';
++      mode: 'created' | 'updated';
++      supplierId: string;
++      /** Что осталось уточнить по записанной карточке: тип, вид, обязательные контакты. */
++      followUps: string[];
++      warnings?: string[];
++    }
+   | { kind: 'note_added' }
+   | { kind: 'pair_note_saved' }
+   | { kind: 'pair_note_full' }
+@@ -376,7 +384,7 @@
+       }
+       // Создание не заменяет чужую карточку, правка пишется только поверх прочитанной версии.
+       const expected = built.existing?.updatedAt;
+-      await this.deps.suppliers.saveCard(
++      const saved = await this.deps.suppliers.saveCard(
+         card,
+         built.isNew
+           ? { createOnly: true }
+@@ -389,6 +397,8 @@
+       return {
+         kind: 'saved',
+         mode: built.isNew ? 'created' : 'updated',
++        supplierId: saved.id,
++        followUps: cardFollowUps(saved),
+         ...(sanitized.warnings.length === 0 ? {} : { warnings: sanitized.warnings }),
+       };
+     } catch (error) {

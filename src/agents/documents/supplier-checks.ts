@@ -11,6 +11,7 @@ import { warningIssue, type ValidationIssue } from '@business-ai/core';
 import { validateSupplierRequisites } from '../../kit/domain/requisites';
 import { type DealDocument } from '../../kit/domain/models';
 import { requirePort } from '@business-ai/core';
+import { supplierOfRequest } from '../order-calc/request-suppliers';
 import { PARTY_LOOKUP_LIMIT, type DocumentsDeps } from './deps';
 import { readEmployeeText } from './employee-messages';
 import { withTemplateBuyer } from './template-buyer';
@@ -91,7 +92,7 @@ async function assessWithBuyer(
       ),
     ]);
   }
-  const supplier = await deps.suppliers.get(doc.supplierId);
+  const supplier = await supplierOfRequest(deps, doc.requestId, doc.supplierId);
   if (supplier === null) {
     // Поставщик не найден: сверять реквизиты не с чем, договор всё равно выдаётся.
     return withoutEmployee([

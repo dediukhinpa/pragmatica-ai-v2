@@ -1,0 +1,26 @@
+--- tests/application/agents/order-calc-price-grades.test.ts
++++ tests/application/agents/order-calc-price-grades.test.ts
+@@ -108,17 +108,16 @@
+     expect(candidates.some((x) => x.supplierId === 'd')).toBe(false);
+   });
+ 
+-  test('в среднюю по базе идут только exact', async () => {
++  test('точной ценой шорт-листа считаются только exact', async () => {
+     const deps = await seed('Ежедневник датированный 2027', ['ежедневник'], DIARY_ROWS);
+     deps.priceRelevance = checkerBy(diaryGrade);
+     await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+     await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
+-    const market = (await loadProposal(deps, REQUEST_ID))?.market;
+-    expect(market?.status).toBe('ok');
+-    if (market?.status !== 'ok') return;
+-    expect(market.found).toBe(2);
+-    expect(market.groups[0]?.min).toBe(520);
+-    expect(market.groups[0]?.max).toBe(610);
++    const entries = (await loadProposal(deps, REQUEST_ID))?.entries ?? [];
++    const exact = entries
++      .flatMap((entry) => entry.prices ?? [])
++      .filter((price) => price.approximate !== true);
++    expect(exact.map((price) => price.amount).sort((a, b) => a - b)).toEqual([520, 610]);
+   });
+ });
+ 

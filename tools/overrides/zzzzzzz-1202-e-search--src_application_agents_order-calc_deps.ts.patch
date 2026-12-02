@@ -1,0 +1,81 @@
+--- src/application/agents/order-calc/deps.ts
++++ src/application/agents/order-calc/deps.ts
+@@ -5,7 +5,7 @@
+ import type { SupplierRatingDeps } from './supplier-rating';
+ import type { TelegramChannelDeps } from './telegram-source';
+ import type { AgentCallCapable, AgentCallDeps } from '@business-ai/core';
+-import type { HandoffCapable, HandoffDeps } from '@business-ai/core';
++import type { HandoffCapable, HandoffDeps, ToolContext } from '@business-ai/core';
+ import type { MailSenderTrustSettings } from '@business-ai/core';
+ import type { ConversationHistoryHost } from '@business-ai/core';
+ import type { CreateFileHost } from '@business-ai/core';
+@@ -18,7 +18,7 @@
+ import type { PriceRelevanceChecker } from '../../../ports/price-relevance';
+ import type { PriceRepository, PurchaseRequestRepository, SupplierRepository } from '../../../ports/repositories.owned';
+ import type { SupplierQuoteRepository } from '../../../ports/supplier-quote-repository';
+-import type { SitePagePicker, SupplierSiteChooser, WebCandidateEnricher, WebHitClassifier, WebQueryPlanner } from '../../../ports/web-candidate-model';
++import type { SitePagePicker, SupplierDigester, SupplierSiteChooser, WebCandidateEnricher, WebHitClassifier, WebQueryPlanner } from '../../../ports/web-candidate-model';
+ 
+ /** Идентификатор агента «Поиск поставщика (ИИ агент)». */
+ export const ORDER_CALC_AGENT_ID = 'order-calc';
+@@ -196,6 +196,22 @@
+    */
+   webEnrichBudget?: WebEnrichBudget | undefined;
+   /**
++   * Сводка о поставщике при пополнении базы (`SUPPLIER_DIGEST_ENABLED`): цитаты со страниц по
++   * разделам. Нет - сводки нет.
++   */
++  supplierDigester?: SupplierDigester | undefined;
++  /**
++   * Отраслевые сайты как второй источник сводки (`WEB_INDUSTRY_SITES_ENABLED`). Нет - читается
++   * только сайт самого поставщика, дополнительных платных поисков нет.
++   */
++  industrySites?: IndustrySitesSettings | undefined;
++  /**
++   * Запись найденных контактов в карточку без ответа сотрудника
++   * (`SUPPLIER_CONTACTS_AUTOSAVE_ENABLED`). Нет - люди на страницах реестров не разбираются и
++   * в карточку ничего не пишется.
++   */
++  contactAutosave?: ContactAutosave | undefined;
++  /**
+    * Обогащение карточек поставщиков базы через интернет (этап 121): бюджет на сборку и сутки
+    * (`WEB_ENRICH_SUPPLIERS_*`). Нет - обогащения нет. Нужен также читатель страниц с `readUrl`.
+    */
+@@ -220,6 +236,37 @@
+   timezone: string;
+ }
+ 
++/** Страницы, прочитанные обогащением одного поставщика; что из них взять, решает запись. */
++export interface ContactAutosaveEvidence {
++  supplierId: string;
++  /** Страницы реестров, совпавшие с поставщиком (по ИНН или по названию). */
++  registryPages: Array<{ url: string; html: string }>;
++  /** Страницы сайта. Сайт поставщика это или нет, запись проверяет сама. */
++  sitePages: Array<{ url: string; text: string }>;
++}
++
++/** Запись контактов в одном ходе, право сотрудника уже проверено. */
++export interface ContactAutosaveSession {
++  save(evidence: ContactAutosaveEvidence): Promise<void>;
++}
++
++export interface ContactAutosave {
++  /** `null` - писать нельзя: ход начал не сотрудник, права нет или его не удалось проверить. */
++  start(context: ToolContext): Promise<ContactAutosaveSession | null>;
++}
++
++/** Отраслевые сайты: список Прагматики и пределы расхода (их соблюдает код). */
++export interface IndustrySitesSettings {
++  /** Проверенные регистрируемые домены списка; пустой список - только выбор из выдачи. */
++  domains: readonly string[];
++  /** Платных поисков на одного поставщика. */
++  searchesPerSupplier: number;
++  /** Платных поисков на один вызов инструмента (на всех поставщиков вместе). */
++  searchesPerCall: number;
++  /** Страниц, читаемых на одного поставщика. */
++  pagesPerSupplier: number;
++}
++
+ /** Бюджет обогащения веб-кандидатов на одну заявку. */
+ export interface WebEnrichBudget {
+   /** Скольких лучших кандидатов обогащать (по умолчанию - весь показ). */

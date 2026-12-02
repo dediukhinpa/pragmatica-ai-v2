@@ -1,0 +1,27 @@
+--- tests/domain/supplier-card.test.ts
++++ tests/domain/supplier-card.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, test } from 'bun:test';
+-import { cardFromParts, duplicateReasons, findDuplicateKeys, DUPLICATE_REASON_LABELS, MAX_ACTOR_ID_LENGTH, MAX_CONTACTS, MAX_CONTACT_POSITION_LENGTH, MAX_MESSENGER_LENGTH, MAX_NOTE_LENGTH, MAX_PHONE_LENGTH, MAX_SUPPLIER_ID_LENGTH, MAX_SUPPLIER_NAME_LENGTH, MAX_SUPPLY_ITEM_LENGTH, MAX_SUPPLY_ITEMS, MAX_WEBSITE_LENGTH, normalizeEmail, normalizeInn, normalizePhone, normalizeSupplierCard, parseSupplierNote, prepareCardForWrite, primaryContact, sortDuplicates, supplierCardIdFromHash, supplierCardIdSeed, SUPPLIER_STATUS_LABELS, SUPPLIER_STATUSES, supplierFromCard, validateSupplierCard, type SupplierCard, type SupplierCardSource } from '../../src/domain/supplier-card';
++import { AUTO_CONTACT_SOURCE_PREFIX, cardFromParts, contactNameForUse, duplicateReasons, findDuplicateKeys, DUPLICATE_REASON_LABELS, MAX_ACTOR_ID_LENGTH, MAX_CONTACTS, MAX_CONTACT_POSITION_LENGTH, MAX_MESSENGER_LENGTH, MAX_NOTE_LENGTH, MAX_PHONE_LENGTH, MAX_SUPPLIER_ID_LENGTH, MAX_SUPPLIER_NAME_LENGTH, MAX_SUPPLY_ITEM_LENGTH, MAX_SUPPLY_ITEMS, MAX_WEBSITE_LENGTH, normalizeEmail, normalizeInn, normalizePhone, normalizeSupplierCard, parseSupplierNote, prepareCardForWrite, primaryContact, sortDuplicates, supplierCardIdFromHash, supplierCardIdSeed, SUPPLIER_STATUS_LABELS, SUPPLIER_STATUSES, supplierFromCard, validateSupplierCard, type SupplierCard, type SupplierCardSource } from '../../src/domain/supplier-card';
+ import { FULL_CARD } from '../support/supplier-fixtures';
+ 
+ const codes = (card: SupplierCard): string[] =>
+@@ -141,6 +141,17 @@
+     expect('contacts' in supplier).toBe(false);
+   });
+ 
++  test('имя, записанное без сотрудника, в прежнюю запись, шорт-лист и документы не идёт', () => {
++    const contact = { fullName: 'Руководов Иван Петрович', phone: '+78435550101', isPrimary: true };
++    const auto = { ...contact, source: `${AUTO_CONTACT_SOURCE_PREFIX}https://checko.ru/x` };
++    expect(contactNameForUse(auto)).toBeUndefined();
++    expect('contactName' in supplierFromCard({ ...FULL_CARD, contacts: [auto] })).toBe(false);
++    // Источник, указанный сотрудником, имя не прячет.
++    const known = { ...contact, source: 'визитка' };
++    expect(contactNameForUse(known)).toBe(contact.fullName);
++    expect(contactNameForUse(undefined)).toBeUndefined();
++  });
++
+   test('primaryContact: помеченный, иначе первый', () => {
+     expect(primaryContact(FULL_CARD.contacts)?.fullName).toBe('Петров Пётр');
+     expect(primaryContact([{ fullName: 'А', isPrimary: false }])?.fullName).toBe('А');

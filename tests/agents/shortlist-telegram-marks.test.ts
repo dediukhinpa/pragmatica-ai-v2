@@ -3,7 +3,6 @@ import { buildShortlistSheets } from '../../src/agents/order-calc/shortlist-xlsx
 import {
   entryCardBlocks,
   entryLines,
-  shortlistHeaderLines,
   sourceLabel,
 } from '../../src/agents/order-calc/shortlist-message';
 import { TELEGRAM_SOURCE_MARK, type TelegramField } from '../../src/kit/domain/telegram-source';
@@ -131,7 +130,7 @@ describe('сведения канала помечены «из Telegram-кан�
       prices: prices.map((price) => ({ ...price, fromTelegram: true as const })),
       telegramFields: ['prices'],
     });
-    expect(textValue(tg, 'Стоимость')).toContain(`(НДС не указан) ${MARK}`);
+    expect(textValue(tg, 'Стоимость')).toContain(`(НДС: нет данных) ${MARK}`);
     expect(cardValue(tg, 'Стоимость')).toContain(MARK);
     expect(xlsxValue(tg, 'Стоимость')).toContain(MARK);
     const own = entry({ sources: ['knowledge'], prices });
@@ -162,19 +161,19 @@ describe('сведения канала помечены «из Telegram-кан�
     expect(first).not.toContain(TELEGRAM_SOURCE_MARK);
   });
 
-  test('«Средняя/мин» в xlsx: по ценам канала с пометкой, по ценам базы без', () => {
+  test('«Минимальная цена» в xlsx: по ценам канала с пометкой, по ценам базы без', () => {
     const channelOnly = entry({
       prices: [
         { item: 'Арматура', amount: 55, currency: 'RUB', unit: 'м', fromTelegram: true },
       ],
       telegramFields: ['prices'],
     });
-    expect(xlsxValue(channelOnly, 'Средняя/мин')).toContain(TELEGRAM_SOURCE_MARK);
+    expect(xlsxValue(channelOnly, 'Минимальная цена')).toContain(TELEGRAM_SOURCE_MARK);
     const base = entry({
       sources: ['knowledge'],
       prices: [{ item: 'Арматура', amount: 55, currency: 'RUB', unit: 'м' }],
     });
-    expect(xlsxValue(base, 'Средняя/мин')).not.toContain(TELEGRAM_SOURCE_MARK);
+    expect(xlsxValue(base, 'Минимальная цена')).not.toContain(TELEGRAM_SOURCE_MARK);
   });
 
   test('город и адрес разного происхождения: помечена только часть из канала', () => {
@@ -187,13 +186,6 @@ describe('сведения канала помечены «из Telegram-кан�
     expect(textValue(mixed, 'Город')).toBe(`Пермь ${MARK}; адрес: ул. Складская, 5`);
   });
 
-  test('причина выбора от модели: целиком с пометкой, если в строке есть сведения канала', () => {
-    const tg = entry({ city: 'Пермь', telegramFields: ['city'], rankReason: 'Цена ниже' });
-    expect(textValue(tg, 'Почему в списке')).toBe(`Цена ниже ${MARK}`);
-    const own = entry({ sources: ['knowledge'], rankReason: 'Цена ниже' });
-    expect(textValue(own, 'Почему в списке')).toBe('Цена ниже');
-  });
-
   test('локация, найденная по городу из канала: с пометкой канала', () => {
     const tg = entry({
       city: 'Пермь',
@@ -201,34 +193,5 @@ describe('сведения канала помечены «из Telegram-кан�
       locationGroup: 'Пермь',
     });
     expect(entryLines(tg, 0)[0]).toContain(`локация: Пермь ${MARK}`);
-  });
-});
-
-
-describe('средняя по каналу в шапке и в xlsx (ревью 216, п.2)', () => {
-  const telegramMarket = {
-    status: 'ok' as const,
-    found: 2,
-    groups: [
-      { item: 'Арматура', currency: 'RUB', unit: 'м', n: 2, average: 52.5, min: 50, max: 55 },
-    ],
-  };
-
-  test('блок есть, только когда у канала нашлись цены; значение с пометкой канала', () => {
-    const withMarket = { ...proposal([entry()]), telegramMarket };
-    const lines = shortlistHeaderLines(withMarket).join('\n');
-    expect(lines).toContain('Средняя цена по Telegram-каналу');
-    expect(lines).toContain(MARK);
-    expect(shortlistHeaderLines(proposal([entry()])).join('\n')).not.toContain('Telegram');
-  });
-
-  test('лист «Заявка» в xlsx: отдельная строка средней по каналу', () => {
-    const sheets = buildShortlistSheets({ ...proposal([entry()]), telegramMarket });
-    const info = sheets[1]?.rows.map((row) => String(row[0])) ?? [];
-    expect(info).toContain('Средняя по Telegram-каналу');
-    const without = buildShortlistSheets(proposal([entry()]));
-    expect(without[1]?.rows.map((row) => String(row[0]))).not.toContain(
-      'Средняя по Telegram-каналу',
-    );
   });
 });

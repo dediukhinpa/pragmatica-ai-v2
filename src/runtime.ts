@@ -3,6 +3,7 @@ import type { BackgroundCommands } from './background-wiring';
 import type { ChatAttachmentArchive } from './chat-attachments';
 import type { MinpromtorgClient } from './minpromtorg-client';
 import type { CrmContractorsReader } from './crm-contractors';
+import type { CrmSuppliersRunner } from './crm-suppliers-run';
 import type { OrderCalcDeps } from './agents/order-calc';
 import type { PricesDeps } from './agents/prices';
 import type { SupplierCardButtons } from './agents/suppliers/card-approval';
@@ -24,6 +25,14 @@ export interface MinpromtorgRuntime {
   url?: string | undefined;
   /** Переопределение браузерного User-Agent забора. */
   userAgent?: string | undefined;
+}
+
+/** Ночное обновление поставщиков из CRM: проход, час и получатель отчёта. */
+export interface CrmNightlyRuntime {
+  runner: CrmSuppliersRunner;
+  hour: number;
+  /** Нет - отчёт никому не уходит. */
+  reportThreadId?: string | undefined;
 }
 
 /** Карточки поставщиков: сервис нажатий, зависимости и загрузчик файла-шаблона. */
@@ -55,6 +64,8 @@ export interface PragmatikaRuntime {
   conversationHistory?: ConversationHistorySearch | undefined;
   supplierCards?: SupplierCardsRuntime | undefined;
   mailProposals?: MailProposalsRuntime | undefined;
+  /** Есть только при `CRM_SUPPLIERS_NIGHTLY_ENABLED=true`: без неё задача ничего не делает. */
+  crmNightly?: CrmNightlyRuntime | undefined;
   /** Зависимости разовых команд владельца (`src/background-cli.ts`); службе не нужны. */
   background?: BackgroundCommands | undefined;
   /** Архив файлов чатов (этап 9s): чистка по сроку и объёму ежедневной задачей. */

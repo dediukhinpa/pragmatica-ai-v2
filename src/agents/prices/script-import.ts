@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { DomainError } from '@business-ai/core';
 import { MAX_PRICE_TIERS, type PriceItem } from '../../kit/domain/models';
 import { priceItemKey } from '../../kit/domain/price-diff';
+import { countStockFields, emptyStockReport, stockWarnings } from '../../kit/domain/price-stock';
+import { countVat } from '../../kit/domain/price-vat';
 import type { JsonValue, ParsedDocument } from '@business-ai/core';
 import type { PriceScriptAuthor } from '../../kit/ports/supplier-price-scripts';
 import type { ToolContext } from '@business-ai/core';
@@ -12,11 +14,12 @@ import {
   SCRIPT_RESULT_SAMPLE_SIZE as PRICE_ITEMS_SAMPLE_SIZE,
   readScriptFile,
 } from '@business-ai/core';
+import { priceWriteVerdict } from '../../price-write-right';
 import { SCRIPT_UNCONFIRMED_NAMESPACE, type PricesDeps } from './deps';
 import { recordDiskSyncOutcome } from './disk-sync-outcome';
 import { issuesToWarnings } from './import-checks';
 import { assertSourceSupplier, type PriceSource } from './price-sources';
-import { recordSource, stagingImportId } from './staging-source';
+import { recordSource, releaseUnattended, stagingImportId } from './staging-source';
 import {
   TEXT_MAX_CHARS,
   parseScriptItems,
@@ -30,7 +33,10 @@ import {
   diffItems,
   reconcileScriptItems,
 } from './script-reconcile';
+import { confirmScriptStock, unconfirmedStockWarnings } from './script-stock';
+import { markScriptVat } from './script-vat';
 import { tableFormFingerprint } from './table-form';
+import { unclearVatWarnings } from './table-vat';
 
 /** События журнала скриптов: только коды и числа. */
 const SAVED_SCRIPT_EVENT = 'saved_script_run';
@@ -93,7 +99,13 @@ interface IssueSummary {
 /** Итог: сверка не пройдена (позиции не записаны) либо позиции в staging. */
 export type StageScriptResult =
   | { accepted: false; issues: IssueSummary[]; count: number }
-  | { accepted: true; staged: number; summary: Record<string, JsonValue> };
+  | {
+      accepted: true;
+      staged: number;
+      summary: Record<string, JsonValue>;
+      /** Предупреждения об остатке, описании и НДС: они не зависят от строгого режима. */
+      stockWarnings: string[];
+    };
 
 function sampleOf(items: readonly PriceItem[]): JsonValue[] {
   return items.slice(0, PRICE_ITEMS_SAMPLE_SIZE).map((item) => ({
@@ -104,6 +116,10 @@ function sampleOf(items: readonly PriceItem[]): JsonValue[] {
     tiers: item.priceTiers?.length ?? 0,
     tierBasis: item.priceTierBasis ?? 'quantity',
     priceQualifier: item.priceQualifier ?? null,
+    // Описания здесь нет намеренно: свободный текст поставщика модели не отдаётся.
+    stock: item.stockQuantity ?? null,
+    stockDate: item.stockDate ?? null,
+    ...(item.priceVat === undefined ? {} : { vat: item.priceVat }),
   }));
 }
 
@@ -218,8 +234,14 @@ export async function stageScriptItems(
   const { items: parsedItems, invalid, textTrimmed, tiersDropped } = parseScriptItems(params.raw);
   const parsedTrimmed = textTrimmed ?? [];
   // Точные повторы строк исходника (лист с повторяющимися товарами) схлопываются до сверки.
-  const valid = collapseExactDuplicates(parsedItems);
-  const items = toPriceItems(valid, { supplierId, date: deps.clock.now().toISOString() });
+  const stockReport = emptyStockReport();
+  const valid = collapseExactDuplicates(parsedItems, stockReport);
+  const scriptSource = { tables: parsed.tables, names: parsed.tableNames, fileName: source.name };
+  const { items: confirmed, unconfirmed } = confirmScriptStock(
+    toPriceItems(valid, { supplierId, date: deps.clock.now().toISOString(), stockReport }),
+    scriptSource,
+  );
+  const { items, unclear: unclearVat } = markScriptVat(confirmed, scriptSource);
   const allIssues = reconcileScriptItems({
     rawCount: params.raw.length,
     parsed: { items: valid, invalid, textTrimmed: [] },
@@ -248,6 +270,12 @@ export async function stageScriptItems(
         return true;
       })
     : items;
+  const stockNotes = [
+    ...stockWarnings(stockReport),
+    ...unconfirmedStockWarnings(unconfirmed),
+    ...unclearVatWarnings(unclearVat),
+  ];
+  const vatCounts = countVat(kept);
   const warnings = [
     ...issuesToWarnings(allIssues),
     ...((parsedTrimmed.length > 0)
@@ -258,9 +286,11 @@ export async function stageScriptItems(
       ? [`Тиражей больше ${MAX_PRICE_TIERS}: у позиций оставлены первые ${MAX_PRICE_TIERS}, ` +
         `отброшено тиражей: ${tiersDropped}.`]
       : []),
+    ...stockNotes,
   ];
   const importId = stagingImportId(supplierId, source.price.hash);
   const before = await deps.staging.load(importId);
+  await releaseUnattended(deps, importId, params.context);
   if (before !== null) await deps.staging.discard(importId);
   await deps.staging.append(
     importId,
@@ -276,12 +306,18 @@ export async function stageScriptItems(
     },
     deps.clock.now(),
   );
-  await recordSource(deps, importId, source.price.path, { ...source.price.meta, viaScript: true });
+  const meta = { ...source.price.meta, viaScript: true };
+  await recordSource(deps, importId, source.price.path, meta, params.context);
   const subject = workSubject.import(source.price.hash);
   await recordWorkOwner(deps.state, subject, params.context, deps.log);
   await recordDiskSyncOutcome(deps, params.context.threadId, { viaScript: true });
+  // Сохранённый скрипт потом разбирает прайсы поставщика с диска в плановом ходе, без человека:
+  // это отложенная запись цен. Скрипт сотрудника без права служит только его набору.
+  const mayRemember = (await priceWriteVerdict(deps, params.context)) === 'allowed';
   const version =
-    params.createdBy === null ? null : await rememberScript(deps, params, params.createdBy, importId);
+    params.createdBy === null || !mayRemember
+      ? null
+      : await rememberScript(deps, params, params.createdBy, importId);
   const withVariants = valid.filter((item: ScriptPriceItem) => (item.variant ?? '') !== '');
   deps.dataScriptLog?.(SCRIPT_STAGED_EVENT, {
     agent: params.context.agentId,
@@ -290,6 +326,7 @@ export async function stageScriptItems(
   return {
     accepted: true,
     staged: kept.length,
+    stockWarnings: stockNotes,
     summary: {
       accepted: true,
       supplierId,
@@ -300,6 +337,8 @@ export async function stageScriptItems(
       withVariants: withVariants.length,
       // Валюту скрипт не назвал: взята по умолчанию, сотруднику об этом надо сказать.
       currencyAssumed: valid.filter((item) => item.currency === undefined).length,
+      stockCounts: { ...countStockFields(kept) },
+      ...(vatCounts === undefined ? {} : { vatCounts: { ...vatCounts } }),
       truncated: parsed.truncated,
       scriptVersion: version,
       sample: sampleOf(kept),
@@ -317,7 +356,7 @@ export async function stageScriptItems(
 /** Итог попытки сохранённого скрипта. */
 export type SavedScriptOutcome =
   | { status: 'none' }
-  | { status: 'applied'; staged: number; version: number }
+  | { status: 'applied'; staged: number; version: number; warnings: string[] }
   | { status: 'failed'; code: string };
 
 /**
@@ -385,5 +424,7 @@ export async function runSavedScript(
     return { status: 'failed', code: staged.issues[0]?.code ?? 'reconcile_failed' };
   }
   note('ok');
-  return { status: 'applied', staged: staged.staged, version: saved.version };
+  // Замечания сверки в строгом режиме - отказ, поэтому здесь только остаток, описание и НДС.
+  const { staged: count, stockWarnings: warnings } = staged;
+  return { status: 'applied', staged: count, version: saved.version, warnings };
 }
