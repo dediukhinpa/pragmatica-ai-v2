@@ -1,0 +1,20 @@
+--- tests/application/agents/prices-initial-import.test.ts
++++ tests/application/agents/prices-initial-import.test.ts
+@@ -69,6 +69,9 @@
+     if (draft === undefined) throw new Error('черновик не заведён');
+     const draftCard = await deps.suppliers.getCard(draft.id);
+     expect(draftCard).not.toHaveProperty('isDraft');
++    // Тип и вид код по шапке файла не угадывает: их уточняет ответственный по сводке.
++    expect(draftCard?.statuses).toBeUndefined();
++    expect(draftCard?.supplierKinds).toBeUndefined();
+     const supplierId = draft.id;
+     const table = await normalizePriceTable.execute(
+       { path: written, supplierId: supplierId, columns: COLUMNS },
+@@ -103,6 +106,7 @@
+     expect(summary).toContain('скан без текста');
+     expect(summary).toContain('прайс скан.csv');
+     expect(summary).toContain('«Ромашка»');
++    expect(summary).toContain('У новых карточек (2) нужно уточнить тип и вид поставщика');
+ 
+     // Повторный тик сводку не дублирует.
+     await runPriceDiskSync(deps, scheduler, INITIAL);
