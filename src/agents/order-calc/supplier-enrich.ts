@@ -98,7 +98,19 @@ const cacheSchema = z.object({
   fingerprint: z.string().min(1),
   /** `null` - старые записи «не нашли» (теперь не пишутся; при чтении - как найденного нет). */
   result: supplierEnrichmentSchema.nullable(),
+  /**
+   * Страницы этого поиска отданы записи контактов, и она не упала. Нет поля - поиск шёл без
+   * записи (флаг выключен, у сотрудника нет права) или запись упала: ход с записью ищет заново.
+   */
+  contactsChecked: z.boolean().optional(),
 });
+
+/** Запись кэша, годная по сроку и отпечатку. */
+interface CachedEnrichment {
+  result: SupplierEnrichment | null;
+  fetchedAt: string;
+  contactsChecked: boolean;
+}
 
 /** Запись контактов для одного поставщика: сессия хода и страницы, которые ей отдать. */
 interface AutosaveRun {
@@ -127,6 +139,8 @@ interface EnrichStats {
   contactsFound: number;
   /** Заполненные карточки, которые искались только ради директора и владельцев. */
   people: number;
+  /** Найденное было в кэше без записи контактов: один поиск к реестрам только ради неё. */
+  recheck: number;
 }
 
 /** Каких сведений не хватает в карточке. */
@@ -235,7 +249,7 @@ function fingerprintOf(deps: OrderCalcDeps, card: SupplierCard): string {
 async function loadCached(
   deps: OrderCalcDeps,
   card: SupplierCard,
-): Promise<{ result: SupplierEnrichment | null } | null> {
+): Promise<CachedEnrichment | null> {
   let cached: z.infer<typeof cacheSchema> | null;
   try {
     cached = await readState(deps.state, SUPPLIER_ENRICH_NAMESPACE, card.id, cacheSchema);
@@ -248,18 +262,26 @@ async function loadCached(
   if (!Number.isFinite(age) || age < 0 || age >= SUPPLIER_ENRICH_CACHE_DAYS * MS_PER_DAY) {
     return null;
   }
-  return { result: cached.result };
+  return {
+    result: cached.result,
+    fetchedAt: cached.fetchedAt,
+    contactsChecked: cached.contactsChecked === true,
+  };
 }
 
+/** `fetchedAt` - когда найдено: отметка записи контактов срок кэша не продлевает. */
 async function saveCached(
   deps: OrderCalcDeps,
   card: SupplierCard,
   result: SupplierEnrichment | null,
+  contactsChecked: boolean,
+  fetchedAt: string = deps.clock.now().toISOString(),
 ): Promise<void> {
   const value = {
-    fetchedAt: deps.clock.now().toISOString(),
+    fetchedAt,
     fingerprint: fingerprintOf(deps, card),
     result,
+    ...(contactsChecked ? { contactsChecked: true } : {}),
   };
   // `done`: запись не «живое состояние», её уберёт обычная ретенция; срок кэша проверяется
   // по `fetchedAt`.
@@ -537,6 +559,50 @@ async function contactsFromSearch(
   }
 }
 
+/** Поиск к реестрам юрлиц по поставщику: вся выдача и адреса страниц реестров в ней. */
+async function searchRegistries(
+  deps: OrderCalcDeps,
+  context: ToolContext,
+  query: SupplierQueries,
+): Promise<{ hits: readonly WebSearchHit[]; registryUrls: string[] }> {
+  // Поиски обогащения не тратят лимит хода и сотрудника (решение владельца 28.10); остаются
+  // аудит и суточный предел самого Яндекса (YANDEX_SEARCH_DAILY_MAX).
+  const search = await runAuditedWebSearch(deps, context, query.query, {
+    limit: SEARCH_HITS_LIMIT,
+    charge: false,
+    ...(query.piiAllowed ? { piiAllowedInQuery: true } : {}),
+  });
+  const registryUrls = search.hits
+    .filter((hit) => registryKindOfUrl(hit.url) !== null)
+    .map((hit) => hit.url);
+  return { hits: search.hits, registryUrls };
+}
+
+/**
+ * Поиск только ради записи контактов (ответ владельца 02.12): найденное для показа уже в кэше,
+ * но записи оно не отдавалось, а страниц кэш не хранит. Один поиск к реестрам, как у полного
+ * обогащения, и чтение сайта из реестра или карточки по тому же правилу. Поиска сайта в выдаче и
+ * `site:<домен> контакты` нет: сайт из выдачи запись не принимает (его не подтверждают ни
+ * карточка, ни реестр), а фрагменты выдачи - не страницы. Извлечения фактов моделью тоже нет:
+ * показ берётся из кэша.
+ */
+async function recheckForAutosave(
+  deps: OrderCalcDeps,
+  context: ToolContext,
+  card: SupplierCard,
+  query: SupplierQueries,
+  run: AutosaveRun,
+): Promise<void> {
+  const { registryUrls } = await searchRegistries(deps, context, query);
+  const registry = await findInRegistries(deps, context, card, registryUrls, run);
+  const siteUrl = siteUrlOf(registry?.site ?? card.website);
+  if (siteUrl === null || !needsSiteRead(registry ?? { match: 'site', site: siteUrl }, card)) {
+    return;
+  }
+  const pages = await readCandidatePages(deps, context, siteUrl);
+  run.evidence.sitePages.push(...pages.map(({ url, text }) => ({ url, text })));
+}
+
 async function enrichOne(
   deps: OrderCalcDeps,
   context: ToolContext,
@@ -574,17 +640,8 @@ async function enrichOne(
       }
     }
   }
-  // Поиски обогащения не тратят лимит хода и сотрудника (решение владельца 28.10); остаются
-  // аудит и суточный предел самого Яндекса (YANDEX_SEARCH_DAILY_MAX).
-  const search = await runAuditedWebSearch(deps, context, query.query, {
-    limit: SEARCH_HITS_LIMIT,
-    charge: false,
-    ...(query.piiAllowed ? { piiAllowedInQuery: true } : {}),
-  });
-  const registryUrls = search.hits
-    .filter((hit) => registryKindOfUrl(hit.url) !== null)
-    .map((hit) => hit.url);
-  const registry = await findInRegistries(deps, context, card, registryUrls, run);
+  const search = await searchRegistries(deps, context, query);
+  const registry = await findInRegistries(deps, context, card, search.registryUrls, run);
   let found: SupplierEnrichment | null = registry;
   // Сайт: найденный на реестре (после совпадения), указанный в карточке, иначе из выдачи.
   let siteUrl = siteUrlOf(registry?.site ?? card.website);
@@ -661,20 +718,25 @@ async function startAutosave(
   }
 }
 
-/** Записать контакты одного поставщика. Сбой записи не портит уже найденное обогащением. */
+/**
+ * Записать контакты одного поставщика. Сбой записи не портит уже найденное обогащением.
+ * `true` - страницы отданы записи или отдавать было нечего: искать ради неё снова не нужно.
+ */
 async function autosaveContacts(
   deps: OrderCalcDeps,
   context: ToolContext,
   run: AutosaveRun | undefined,
-): Promise<void> {
-  if (run === undefined) return;
+): Promise<boolean> {
+  if (run === undefined) return false;
   const { evidence } = run;
-  if (evidence.registryPages.length === 0 && evidence.sitePages.length === 0) return;
+  if (evidence.registryPages.length === 0 && evidence.sitePages.length === 0) return true;
   try {
     await run.session.save(evidence);
+    return true;
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
     deps.log?.('contact_autosave_failed', { code: codeOf(error) });
+    return false;
   }
 }
 
@@ -700,7 +762,9 @@ export function applyEnrichments(
 
 /**
  * Обогатить показанных поставщиков базы. Возвращает строки в прежнем порядке; сбой любого шага
- * строку не убирает. Найденное берётся из кэша на 30 дней, «не нашли» не кэшируется.
+ * строку не убирает. Найденное берётся из кэша на 30 дней, «не нашли» не кэшируется. В ходе с
+ * записью контактов найденное, которое ей ещё не отдавалось, ищется один раз заново (один поиск к
+ * реестрам), показ при этом остаётся из кэша.
  */
 export async function enrichShownSuppliers(
   deps: OrderCalcDeps,
@@ -737,6 +801,7 @@ export async function enrichShownSuppliers(
     contactsSearch: 0,
     contactsFound: 0,
     people: 0,
+    recheck: 0,
   };
   const { found } = progress;
   const shown = baseIds
@@ -768,23 +833,39 @@ export async function enrichShownSuppliers(
   const checkCard = async (card: SupplierCard): Promise<void> => {
     const cached = await loadCached(deps, card);
     if (cached !== null) {
-      stats.cached += 1;
+      // Показ из кэша не зависит от повторного поиска ниже: его сбой найденное не убирает.
       const rest = cached.result === null ? null : onlyMissing(cached.result, card);
       if (rest !== null) found.set(card.id, rest);
-      return;
+      // Найденное в кэше записи контактов не отдавалось (поиск шёл без неё): без повторного
+      // поиска контакты, директор и владельцы ждали бы конца срока кэша (до 30 дней; ответ
+      // владельца 02.12). Ход без записи кэш держит, как раньше: пока флаг выключен, лишних
+      // поисков нет. «Не компания» (пустой результат) записи дать нечего.
+      if (autosave === null || cached.contactsChecked || cached.result === null) {
+        stats.cached += 1;
+        return;
+      }
     }
     if (stopped) return;
     const query = searchQueryOf(deps, card);
     if (query === null) return;
-    stats.tried += 1;
+    const run: AutosaveRun | undefined =
+      autosave === null
+        ? undefined
+        : {
+            session: autosave,
+            evidence: { supplierId: card.id, registryPages: [], sitePages: [] },
+          };
     try {
-      const run: AutosaveRun | undefined =
-        autosave === null
-          ? undefined
-          : {
-              session: autosave,
-              evidence: { supplierId: card.id, registryPages: [], sitePages: [] },
-            };
+      if (cached !== null && run !== undefined) {
+        stats.recheck += 1;
+        await recheckForAutosave(deps, context, card, query, run);
+        // Срок кэша прежний: найденное для показа не обновлялось.
+        if (await autosaveContacts(deps, context, run)) {
+          await saveCached(deps, card, cached.result, true, cached.fetchedAt);
+        }
+        return;
+      }
+      stats.tried += 1;
       const one = await enrichOne(deps, context, card, query, stats, run);
       if (one.registryHit) stats.registryHit += 1;
       if (one.siteHit) stats.siteHit += 1;
@@ -795,8 +876,11 @@ export async function enrichShownSuppliers(
       // до двух поисков на поставщика за сборку.
       // Исключение - вердикт «не компания»: он не сбой, а ответ модели, повтор дал бы тот же
       // вызов на каждой сборке; null в кэше читается как «найденного нет».
-      if (one.found !== null || one.notCompany) await saveCached(deps, card, one.found);
-      await autosaveContacts(deps, context, run);
+      // Кэш пишется после записи контактов: его признак говорит, что страницы ей уже отданы.
+      const checked = await autosaveContacts(deps, context, run);
+      if (one.found !== null || one.notCompany) {
+        await saveCached(deps, card, one.found, checked);
+      }
       const rest = one.found === null ? null : onlyMissing(one.found, card);
       if (rest !== null) found.set(card.id, rest);
     } catch (error) {
@@ -817,7 +901,7 @@ export async function enrichShownSuppliers(
     if (context.signal?.aborted !== true) pending.delete(card.id);
   });
 
-  if (stats.tried > 0 || stats.cached > 0) {
+  if (stats.tried > 0 || stats.cached > 0 || stats.recheck > 0) {
     // Только числа: без названий поставщиков, адресов и найденных контактов.
     deps.log?.('supplier_enrich', { ...stats });
   }

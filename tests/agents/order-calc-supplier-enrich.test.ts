@@ -729,6 +729,125 @@ describe('обогащение карточек базы: директор и в
   });
 });
 
+describe('обогащение карточек базы: кэш и запись контактов (перепроверка 02.12)', () => {
+  const DAY_MS = 24 * 3_600_000;
+
+  /** Порт записи контактов; `fail` - запись падает. Возвращает то, что ему передали. */
+  function autosaveInto(h: Harness, fail = false): ContactAutosaveEvidence[] {
+    const saved: ContactAutosaveEvidence[] = [];
+    const save = async (evidence: ContactAutosaveEvidence): Promise<void> => {
+      if (fail) throw new DomainError('conflict', 'карточку изменили');
+      saved.push(evidence);
+    };
+    h.deps.contactAutosave = { start: async () => ({ save }) };
+    return saved;
+  }
+
+  const lastStats = (h: Harness) =>
+    h.logged.filter((item) => item.event === 'supplier_enrich').at(-1)?.fields;
+
+  test('найдено без записи: ход с записью ищет один раз, показ из кэша, срок прежний', async () => {
+    const h = await harness();
+    await build(h);
+    expect(h.searches).toBe(1);
+    h.deps.clock.advance(20 * DAY_MS);
+    const saved = autosaveInto(h);
+    await build(h);
+    expect(h.searches).toBe(2);
+    expect(saved.map((item) => item.registryPages.map((page) => page.url))).toEqual([
+      [REGISTRY_URL],
+    ]);
+    expect((await entryOf(h))?.webEnrichment?.match).toBe('inn');
+    expect(lastStats(h)).toMatchObject({ tried: 0, cached: 0, recheck: 1 });
+    // Признак записан: следующие сборки снова берут кэш и записи ничего не передают.
+    await build(h);
+    expect(h.searches).toBe(2);
+    expect(saved).toHaveLength(1);
+    // Срок считается от первого поиска (день 0), а не от повторного (день 20).
+    h.deps.clock.advance(11 * DAY_MS);
+    await build(h);
+    expect(h.searches).toBe(3);
+    expect(lastStats(h)).toMatchObject({ tried: 1, recheck: 0 });
+  });
+
+  test('найдено в ходе с записью: следующий ход с записью берёт кэш без поиска', async () => {
+    const h = await harness();
+    const saved = autosaveInto(h);
+    await build(h);
+    await build(h);
+    expect(h.searches).toBe(1);
+    expect(saved).toHaveLength(1);
+    expect(lastStats(h)).toMatchObject({ cached: 1, recheck: 0 });
+  });
+
+  test('ход без записи или запись запрещена: кэш держит, лишних поисков нет', async () => {
+    for (const start of [undefined, async () => null]) {
+      const h = await harness();
+      await build(h);
+      if (start !== undefined) h.deps.contactAutosave = { start };
+      await build(h);
+      expect(h.searches).toBe(1);
+    }
+  });
+
+  test('запись упала: признак не ставится, следующий ход с записью ищет снова', async () => {
+    const h = await harness();
+    await build(h);
+    autosaveInto(h, true);
+    await build(h);
+    await build(h);
+    expect(h.searches).toBe(3);
+    const saved = autosaveInto(h);
+    await build(h);
+    await build(h);
+    expect(h.searches).toBe(4);
+    expect(saved).toHaveLength(1);
+  });
+
+  test('повторный поиск упал: показ остаётся из кэша, следующий ход ищет снова', async () => {
+    const h = await harness();
+    await build(h);
+    const saved = autosaveInto(h);
+    h.deps.web.failWith(new DomainError('external_failure', 'x'));
+    await build(h);
+    expect((await entryOf(h))?.webEnrichment?.match).toBe('inn');
+    expect(h.logged.some((item) => item.event === 'supplier_enrich_failed')).toBe(true);
+    h.deps.web.failWith(null);
+    await build(h);
+    expect(h.searches).toBe(3);
+    expect(saved).toHaveLength(1);
+  });
+
+  test('повторный поиск - только к реестрам: без поиска сайта и site:<домен>', async () => {
+    const siteHit: WebSearchHit = { title: 'Луна-Пак упаковка', url: `${SITE}/`, snippet: '' };
+    const h = await harness({
+      card: { name: 'Луна-Пак Коробки новинки' },
+      registry: {},
+      hits: [...HITS, siteHit],
+      pages: { 'luna-pack.example': [{ url: `${SITE}/`, text: 'Главная. тел. +7 843 555-77-88' }] },
+      enricher: new MemoryWebCandidateEnricher(() => ({ phone: '+7 843 555-77-88' })),
+    });
+    await build(h);
+    const full = h.searches;
+    // Полное обогащение этой карточки - больше одного поиска (реестры, сайт, контакты).
+    expect(full).toBeGreaterThan(1);
+    autosaveInto(h);
+    await build(h);
+    expect(h.searches).toBe(full + 1);
+    expect((await entryOf(h))?.webEnrichment?.site).toBe(SITE);
+  });
+
+  test('в кэше «не компания»: записи дать нечего, ни поиска, ни вопроса модели', async () => {
+    const chooser = new MemorySupplierSiteChooser({ checkName: () => ({ isCompany: false }) });
+    const h = await harness({ card: { name: 'Вяленые фрукты и орехи' }, chooser });
+    await build(h);
+    autosaveInto(h);
+    await build(h);
+    expect(h.searches).toBe(0);
+    expect(chooser.nameInputs).toHaveLength(1);
+  });
+});
+
 describe('текст запроса поставщику: почта из интернета', () => {
   test('вместо «адрес не найден» - найденная почта с пометкой', async () => {
     const h = await harness();
