@@ -20,22 +20,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 3879,
+        "inputTokens": 3881,
         "outputTokens": 26
       },
       "latencyMs": 650,
-      "requestHash": "30898e5286dd34970a805f0a56b312cbc18332a5e9641ca1cf132e6db64a62b1"
+      "requestHash": "d0b20e2057982e5aa96af8906438e4cd1c4276ae01b6b5836b9914fbcef7370e"
     },
     {
       "content": "Передача помощнику «Актуализация прайса (ИИ агент)» поставлена: итог придёт сообщением.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 3996,
+        "inputTokens": 3999,
         "outputTokens": 23
       },
       "latencyMs": 650,
-      "requestHash": "b957e9caaee1823b69adeca7577d68b17f576a87dbd4cd3180e659c5614286dd"
+      "requestHash": "831e8db8052341827ad0646bd8a4c4a09d9fc4250310e7b1df9a6a87d0cd95c4"
     }
   ],
   "synthetic": true

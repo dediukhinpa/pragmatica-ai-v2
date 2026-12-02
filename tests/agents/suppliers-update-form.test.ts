@@ -6,6 +6,7 @@ import {
 } from '../../src/agents/suppliers/card-approval';
 import { cardFromFields, type SupplierCardFields } from '../../src/agents/suppliers/card-fields';
 import { confirmSupplierRequest } from '../../src/agents/suppliers/card-decision';
+import { cardFollowUps } from '../../src/agents/suppliers/card-follow-ups';
 import {
   batchRequestSchema,
   pendingSupplierRequest,
@@ -659,6 +660,22 @@ describe('предохранители загрузки', () => {
     read.mockRestore();
     expect(lastText()).not.toContain('example.ru');
     expect(await pendingSupplierRequest(world.state, THREAD_A)).toBeNull();
+  });
+
+  test('после записи анкеты - что уточнить; заданные тип и вид не спрашиваются', async () => {
+    await load((await form()).set(FORM_CARDS_SHEET, 1, 'Сайт', 'new.example.ru'));
+    const out = await confirmSupplierRequest.execute(
+      { decision: 'save' },
+      world.host,
+      turnContext(USER_A, THREAD_A),
+    );
+    expect(out.status).toBe('batch_done');
+    const card = await stored();
+    // Номер - карточки в показе анкеты; осталось уточнить только обязательные контакты.
+    expect(out.cards).toEqual([
+      { row: 1, supplierId: 'sup-1', name: card.name, followUps: cardFollowUps(card) },
+    ]);
+    expect(out.cards?.[0]?.followUps).toHaveLength(1);
   });
 
   test('право отозвали после показа: подтверждение не записывает', async () => {

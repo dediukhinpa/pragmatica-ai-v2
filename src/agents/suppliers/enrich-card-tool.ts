@@ -9,6 +9,7 @@ import {
   type EnrichmentOutcome,
 } from './card-enrichment';
 import { CHAT_ENRICHABLE_REQUISITES } from './card-requisites-guard';
+import { cardFollowUps } from './card-follow-ups';
 import { confirmCardUnavailableError, confirmCardVerdict } from './confirm-card-right';
 import { MODEL_EXCLUDED_CARD_KEYS, maskDigitSeries } from './card-view';
 import type { SupplierCardFields } from './card-fields';
@@ -128,6 +129,11 @@ export const enrichCardOutputSchema = z.object({
   /** Реквизиты, не записанные без подтверждения сотрудника (только имена полей). */
   withheld: z.array(z.string()).optional(),
   warnings: z.array(z.string()),
+  /**
+   * Что осталось уточнить по дополненной карточке (только enriched): тип, вид, обязательные
+   * контакты. Дополнение - тоже обновление карточки (доработки 01.12, п.7 и 8).
+   */
+  followUps: z.array(z.string()).optional(),
 });
 type Output = z.infer<typeof enrichCardOutputSchema>;
 
@@ -382,7 +388,10 @@ export async function runEnrichSupplierCard(
     case 'enriched':
     case 'created':
       await auditWrite(deps, { actor: scope.userId, agent: context.agentId, sourceKey, outcome });
-      return enrichCardAnswer('enriched', ENRICHED_TEXT + tail, common);
+      return enrichCardAnswer('enriched', ENRICHED_TEXT + tail, {
+        ...common,
+        ...(outcome.card === undefined ? {} : { followUps: cardFollowUps(outcome.card) }),
+      });
     case 'unchanged':
       return enrichCardAnswer('unchanged', UNCHANGED_TEXT + tail, common);
     case 'ambiguous':

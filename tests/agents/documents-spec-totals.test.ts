@@ -48,3 +48,37 @@ describe('итог и НДС для таблицы спецификации', ()
     expect(fields['total_sum']).toBeUndefined();
   });
 });
+
+describe('ставка НДС на свою дату (отдельная спецификация)', () => {
+  const autumn2025 = contract({ issuedAt: '2025-11-01' });
+
+  test('по дате спецификации, а не договора: договор 2025, спецификация 2026 - 22 %', () => {
+    const { fields } = buildRenderData(autumn2025, { vatDate: '15.01.2026' });
+    expect(fields['vat_rate']).toBe(22);
+    expect(fields['vat_amount']).toBe(21_639.34);
+    expect(fields['vat_sum']).toBe(21_639.34);
+    // Дата договора в тексте остаётся датой договора.
+    expect(fields['issuedAt']).toBe('«1» ноября 2025 года');
+  });
+
+  test.each([
+    ['31.12.2025', 20, 20_000],
+    ['2026-01-01', 22, 21_639.34],
+  ])('граница ставок: спецификация %s - %d %%', (vatDate, rate, vat) => {
+    const { fields } = buildRenderData(autumn2025, { vatDate });
+    expect([fields['vat_rate'], fields['vat_sum']]).toEqual([rate, vat]);
+  });
+
+  test('даты нет или она словами: ни ставки договора, ни прочерка - место для маркера', () => {
+    for (const vatDate of ['', '15 января 2026']) {
+      const { fields } = buildRenderData(autumn2025, { vatDate });
+      expect([vatDate, fields['vat_rate'], fields['vat_amount'], fields['vat_sum']]).toEqual([
+        vatDate,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+      expect(fields['total_sum']).toBe(120_000);
+    }
+  });
+});

@@ -72,6 +72,8 @@ const BASE_LEFTOVER = 4;
 const BASE_LARGE = 14;
 /** Доля страницы, которую добирает интернет, когда из базы пришло четыре. */
 const WEB_AFTER_BASE_LEFTOVER = SHORTLIST_PAGE_SIZE - BASE_LEFTOVER;
+/** На сколько мс запрос к каналу не успевает к началу запаса времени хода. */
+const CHANNEL_LATE_MS = 20;
 
 /** Заглушка веб-поиска: ответ по тексту запроса, все обращения запоминаются. */
 class ScriptedWebSearch implements WebSearch {
@@ -478,6 +480,40 @@ describe('showMoreSuppliers: закрытый Telegram-канал (решени�
     expect(channel.queries).toHaveLength(asked);
     expect((await more(deps, 3)).fromTelegram).toBe(3);
     expect(channel.queries).toHaveLength(asked + 1);
+  });
+
+  test('время вышло посреди запроса: канал не помечен недоступным, спросит следующая', async () => {
+    const { channel, asked } = await withDeepChannel(BASE_LARGE, 3, 9);
+    const logged: Array<{ event: string; fields: unknown }> = [];
+    deps.log = (event, fields) => void logged.push({ event, fields });
+    // До начала запаса - миг: запрос к каналу начат, но ответить к сроку не успевает.
+    const deadlineAtMs = deps.clock.now().getTime() + SEARCH_TIME_RESERVE_MS + CHANNEL_LATE_MS;
+    const search = channel.search.bind(channel);
+    let attempts = 0;
+    channel.search = async (_query, _limit, options = {}) => {
+      attempts += 1;
+      // Часы хода тоже ушли вперёд: на поиск в интернете в этом ходе времени уже нет.
+      deps.clock.advance(2 * CHANNEL_LATE_MS);
+      const { signal } = options;
+      await new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+      return [];
+    };
+    const input = { requestId: REQUEST_ID, count: SHORTLIST_PAGE_SIZE };
+    const out = await showMoreSuppliers.execute(input, deps, { ...turn(2), deadlineAtMs });
+    expect(attempts).toBe(1);
+    expect(out.fromTelegram).toBe(3);
+    expect((await loadPageState(deps.state, REQUEST_ID))?.telegramExtra).toBeUndefined();
+    const channelEvents = logged.filter((item) => item.event === 'shortlist_paging_channel');
+    expect(channelEvents.map((item) => item.fields)).toEqual([
+      { ok: false, found: 0, deferred: true },
+    ]);
+    // Следующая страница, где времени хватает, спрашивает канал снова и находит новые посты.
+    channel.search = search;
+    expect((await more(deps, 3)).fromTelegram).toBe(3);
+    expect(channel.queries).toHaveLength(asked + 1);
+    expect((await loadPageState(deps.state, REQUEST_ID))?.telegramExtra?.status).toBe('ok');
   });
 
   test('канал выключили посреди выдачи: его находки больше не показываются', async () => {

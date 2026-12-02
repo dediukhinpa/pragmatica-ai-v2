@@ -1,6 +1,7 @@
 import { stableHash } from '@business-ai/core';
 import type {
   SupplierCrmAction,
+  SupplierCrmClarify,
   SupplierCrmDifference,
   SupplierCrmItem,
   SupplierCrmSyncResult,
@@ -10,11 +11,18 @@ import type {
  * Что из прохода по CRM требует внимания человека: пункты отчёта руководителю закупок и
  * читаемого файла ручной команды. Текст собирает код, модель не участвует. Контактов (ФИО,
  * телефонов, почты) в тексте нет: у контактов названо только поле, а случайно попавшие в
- * название, адрес или сайт почта и телефон закрываются.
+ * название, адрес или сайт почта и телефон закрываются. У новых карточек называется только то,
+ * что в них не указано (тип, вид), без значений карточки.
  */
 
 /** Разделы отчёта в порядке важности. */
-export const CRM_FINDING_SECTIONS = ['problem', 'review', 'difference', 'missing'] as const;
+export const CRM_FINDING_SECTIONS = [
+  'problem',
+  'review',
+  'difference',
+  'missing',
+  'clarify',
+] as const;
 export type CrmFindingSection = (typeof CRM_FINDING_SECTIONS)[number];
 
 /** Заголовки разделов: одни и те же в сообщении руководителю и в файле ручной команды. */
@@ -23,6 +31,7 @@ export const CRM_FINDING_TITLES: Readonly<Record<CrmFindingSection, string>> = {
   review: 'Нужно решить по компаниям:',
   difference: 'Данные в Битрикс24 и в карточке различаются, карточка не изменена:',
   missing: 'Компаний больше нет в разделе поставщиков Битрикс24, карточки сохранены:',
+  clarify: 'Новые карточки из Битрикс24, у них нужно уточнить тип и вид поставщика:',
 };
 
 /** Пункт отчёта. */
@@ -59,6 +68,18 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   details: 'поля компании',
   requisites: 'реквизиты',
 };
+
+/** Что не указано у новой карточки: только названия, значений карточки в отчёте нет. */
+const CLARIFY_LABELS: Readonly<Record<SupplierCrmClarify, string>> = {
+  type: 'тип',
+  kind: 'вид',
+};
+
+/** «не указан вид», «не указаны тип и вид». */
+function clarifyText(clarify: readonly SupplierCrmClarify[]): string {
+  const missing = clarify.map((part) => CLARIFY_LABELS[part]).join(' и ');
+  return clarify.length > 1 ? `не указаны ${missing}` : `не указан ${missing}`;
+}
 
 /** Название поля по-русски. */
 export function crmFieldLabel(field: string): string {
@@ -183,6 +204,7 @@ function problemsOf(result: SupplierCrmSyncResult): CrmFinding[] {
 export function crmFindingsOf(result: SupplierCrmSyncResult): CrmFinding[] {
   const reviews: CrmFinding[] = [];
   const differences: CrmFinding[] = [];
+  const clarifications: CrmFinding[] = [];
   for (const item of result.items) {
     const label = crmCompanyLabel(item.companyId, item.title);
     const review = reviewText(item);
@@ -206,6 +228,18 @@ export function crmFindingsOf(result: SupplierCrmSyncResult): CrmFinding[] {
         text: `${label}: ${crmDifferenceText(difference)}.`,
       });
     }
+    const clarify = item.clarify ?? [];
+    if (clarify.length > 0) {
+      // Пункт держится, пока тип и вид не заданы оба: проход считает их по карточке каждую ночь,
+      // и не уместившееся в отчёт или не доставленное придёт позже. Отпечаток - карточка, а не
+      // список недостающего: заданный тип при незаданном виде пункт заново не присылает.
+      clarifications.push({
+        section: 'clarify',
+        key: `clarify:${item.companyId}`,
+        fingerprint: item.supplierId ?? '',
+        text: `${label}: ${clarifyText(clarify)}.`,
+      });
+    }
   }
   const missing = result.missing.map(
     ({ companyId, supplierId, supplierName }): CrmFinding => ({
@@ -215,7 +249,7 @@ export function crmFindingsOf(result: SupplierCrmSyncResult): CrmFinding[] {
       text: `${crmCompanyLabel(companyId, supplierName)}.`,
     }),
   );
-  return [...problemsOf(result), ...reviews, ...differences, ...missing];
+  return [...problemsOf(result), ...reviews, ...differences, ...missing, ...clarifications];
 }
 
 /**
@@ -247,5 +281,11 @@ export function isCrmFindingResolved(
   if (section === 'missing') return checked || item !== undefined;
   // Компании в списке нет: вывод «её больше нет» делается только по проверенному списку.
   if (item === undefined) return checked;
+  if (section === 'clarify') {
+    // Снят, только когда карточку прочитали и у неё заданы и тип, и вид. Карточку не читали
+    // (сбой сопоставления или данных) - о её типе и виде ничего не известно, пункт остаётся.
+    if (item.clarify === undefined) return !NOT_COMPARED.has(item.action);
+    return item.clarify.length === 0;
+  }
   return section === 'difference' ? !NOT_COMPARED.has(item.action) : item.action !== 'unread';
 }

@@ -35,10 +35,12 @@ describe('НДС в строке шорт-листа', () => {
   });
 
   test('налог сверху и «не облагается» подписаны по-разному', () => {
-    expect(priceLine({ amount: 54.4, currency: 'RUB', vat: 'excluded' })).toContain('(без НДС)');
+    const excluded = priceLine({ amount: 54.4, currency: 'RUB', vat: 'excluded' });
+    expect(excluded).toContain('54,40 ₽ (без НДС)');
+    expect(excluded).not.toContain('не облагается');
+    // Решение владельца 02.12: «без НДС» с уточнением, что налога нет совсем.
     const none = priceLine({ amount: 54.4, currency: 'RUB', vat: 'none' });
-    expect(none).toContain('(НДС не облагается)');
-    expect(none).not.toContain('без НДС');
+    expect(none).toContain('54,40 ₽ (без НДС (НДС не облагается))');
   });
 
   test('признак неизвестен или не размечен: «НДС: нет данных»', () => {
@@ -54,7 +56,7 @@ describe('все значения НДС одинаковы в чате и Excel
   const VALUES = [
     ['included', 'с НДС'],
     ['excluded', 'без НДС'],
-    ['none', 'НДС не облагается'],
+    ['none', 'без НДС (НДС не облагается)'],
     ['unknown', 'НДС: нет данных'],
     [undefined, 'НДС: нет данных'],
   ] as const;
@@ -98,7 +100,7 @@ describe('все значения НДС одинаковы в чате и Excel
     const entry = { ...entryWith(prices[0] as MarketPriceSample), prices };
     expect(cellOf(entry, 'Минимальная цена').split('\n')).toEqual([
       'ручка: 10 RUB (без НДС)',
-      'ручка: 12 RUB (НДС не облагается)',
+      'ручка: 12 RUB (без НДС (НДС не облагается))',
       'ручка: 14 RUB (НДС: нет данных)',
     ]);
   });
@@ -141,7 +143,8 @@ describe('price_vat доходит из базы до цены шорт-лист
 });
 
 /** Любая из четырёх пометок НДС: у цены должна быть ровно одна. */
-const VAT_MARK = /с НДС|без НДС|НДС не облагается|НДС: нет данных/gu;
+// Полная подпись `none` стоит первой: иначе её «без НДС» посчиталось бы второй пометкой.
+const VAT_MARK = /без НДС \(НДС не облагается\)|с НДС|без НДС|НДС: нет данных/gu;
 
 function proposalOf(entry: ShortlistEntry): ShortlistProposal {
   return {

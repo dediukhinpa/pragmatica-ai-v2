@@ -1,5 +1,6 @@
 import {
   CONTACT_ROLE_LABELS,
+  DEFAULT_SUPPLIER_STATUS,
   missingContactRoles,
   type SupplierCard,
 } from '../../kit/domain/supplier-card';
@@ -20,11 +21,22 @@ const DEFINE_KIND =
   'контрактная продукция, услуги по нанесению; видов может быть несколько). Если данных не ' +
   'хватает, спросите у сотрудника.';
 
+/**
+ * Тип никто не называл. Набора `statuses` нет и у карточек до доработок 01.12, но у них тип
+ * мог быть задан прежним единственным `status`: «действующий» или «не действующий» кто-то
+ * выбрал, и его не переспрашиваем. Умолчание - `DEFAULT_SUPPLIER_STATUS` («потенциальный»,
+ * как и DEFAULT столбца `suppliers.status`): по нему названный тип от незаданного не отличить,
+ * поэтому такой тип уточняем.
+ */
+export function supplierTypeUnknown(card: Pick<SupplierCard, 'status' | 'statuses'>): boolean {
+  return card.statuses === undefined && card.status === DEFAULT_SUPPLIER_STATUS;
+}
+
 /** Список для модели: значений карточки в нём нет, только названия недостающего. */
 export function cardFollowUps(card: SupplierCard): string[] {
   const missing = missingContactRoles(card).map((role) => CONTACT_ROLE_LABELS[role]);
   return [
-    ...(card.statuses === undefined ? [ASK_TYPE] : []),
+    ...(supplierTypeUnknown(card) ? [ASK_TYPE] : []),
     ...(card.supplierKinds === undefined ? [DEFINE_KIND] : []),
     ...(missing.length === 0
       ? []

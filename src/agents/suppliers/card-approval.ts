@@ -6,6 +6,7 @@ import { checkApprovalPress, joinKey, readState, toStoredJson } from '@business-
 import {
   applySupplierBatch,
   isRetryableBatchCode,
+  type BatchCardFollowUps,
   type BatchRetryRows,
   type BatchRowResult,
 } from './batch-apply';
@@ -100,6 +101,8 @@ export type SupplierCardOutcome =
       warnings?: string[];
       /** Пачка из анкеты: номера в итоге - это номера карточек в показе, а не строки файла. */
       form?: boolean;
+      /** Записанные карточки, по которым осталось что уточнить: тип, вид, контакты. */
+      followUpCards?: BatchCardFollowUps[];
     }
   | { kind: 'edit_requested' }
   | { kind: 'cancelled' }

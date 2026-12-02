@@ -1,0 +1,73 @@
+--- tests/application/agents/suppliers-types-places.test.ts
++++ tests/application/agents/suppliers-types-places.test.ts
+@@ -1,20 +1,23 @@
+ import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
+-import { cardStatuses, missingContactRoles, normalizeSupplierCard, primaryStatus, validateSupplierCard, type SupplierCard } from '../../../src/domain/supplier-card';
++import { DEFAULT_SUPPLIER_STATUS, cardStatuses, missingContactRoles, normalizeSupplierCard, primaryStatus, validateSupplierCard, type SupplierCard, type SupplierStatus } from '../../../src/domain/supplier-card';
+ import { MAX_SUPPLIER_LOCATIONS, cardPlace, mergeLocations, normalizeLocations } from '../../../src/domain/supplier-card-extra';
+ import { findEnrichmentConflicts } from '../../../src/application/agents/suppliers/card-enrichment-conflicts';
+ import { applyFieldsToCard, cardFromFields, type SupplierCardFields } from '../../../src/application/agents/suppliers/card-fields';
+-import { cardFollowUps } from '../../../src/application/agents/suppliers/card-follow-ups';
++import { cardFollowUps, supplierTypeUnknown } from '../../../src/application/agents/suppliers/card-follow-ups';
+ import { sanitizeSupplierCard } from '../../../src/application/agents/suppliers/card-sanitize';
+ import { describeSupplierCard } from '../../../src/application/agents/suppliers/card-view';
+ import { classifySupplier } from '../../../src/application/agents/suppliers/classify-supplier';
+ import { mergeDraftIntoCard } from '../../../src/application/agents/suppliers/draft-merge';
+ import { enrichCardInputSchema } from '../../../src/application/agents/suppliers/enrich-card-tool';
+ import { enforceSourceProvenance } from '../../../src/application/agents/suppliers/source-provenance';
+-import { prepareSupplierCard } from '../../../src/application/agents/suppliers/supplier-tools';
++import { prepareSupplierCard, prepareSupplierCardEdit } from '../../../src/application/agents/suppliers/supplier-tools';
+ import { confirmSupplierRequest } from '../../../src/application/agents/suppliers/card-decision';
+ import { SwitchableAccess, THREAD_A, USER_A, buildSupplierWorld, turnContext, type SupplierWorld } from './suppliers-support';
+ 
+ const CONTEXT = { userId: 'u1', nowIso: '2026-12-01T10:00:00.000Z', source: 'chat' as const };
++/** Начала вопросов из `cardFollowUps`: тип и вид. */
++const ASK_TYPE_START = 'Тип не указан';
++const DEFINE_KIND_START = 'Вид не указан';
+ 
+ function cardOf(fields: SupplierCardFields, id = 'sup-1'): SupplierCard {
+   return cardFromFields({ name: 'Альфа', ...fields }, CONTEXT, id);
+@@ -274,6 +277,43 @@
+     expect(cardFollowUps(full)).toEqual([]);
+   });
+ 
++  /** Карточка до доработок 01.12: набора типов нет, тип - прежний единственный status. */
++  const legacyCard = (status: SupplierStatus): SupplierCard => {
++    const card: SupplierCard = { ...cardOf({}), status };
++    delete card.statuses;
++    return card;
++  };
++  const asksType = (followUps: readonly string[] | undefined): boolean =>
++    (followUps ?? []).some((text) => text.startsWith(ASK_TYPE_START));
++  const asksKind = (followUps: readonly string[] | undefined): boolean =>
++    (followUps ?? []).some((text) => text.startsWith(DEFINE_KIND_START));
++
++  test('тип не переспрашивается у старой карточки, где status задан не по умолчанию', () => {
++    // Умолчание - «потенциальный»: его же ставит DEFAULT столбца suppliers.status.
++    expect(DEFAULT_SUPPLIER_STATUS).toBe('new');
++    expect(asksType(cardFollowUps(legacyCard('active')))).toBe(false);
++    expect(asksType(cardFollowUps(legacyCard('inactive')))).toBe(false);
++    // Умолчание от названного «потенциальный» не отличить: тип уточняется.
++    expect(asksType(cardFollowUps(legacyCard('new')))).toBe(true);
++    // Набор задан - тип назван, даже если это один «потенциальный».
++    expect(supplierTypeUnknown(cardOf({ statuses: ['new'] }))).toBe(false);
++    // Вид у старых карточек не переносился: его определяют при первой правке.
++    expect(asksKind(cardFollowUps(legacyCard('active')))).toBe(true);
++  });
++
++  test('правка старой карточки с заданным типом: тип не спрашивается, вид - да', async () => {
++    await world.suppliers.saveCard(legacyCard('inactive'));
++    await prepareSupplierCardEdit.execute(
++      { supplierId: 'sup-1', changes: { website: 'https://alfa.example.ru' } },
++      world.host,
++      ctx(),
++    );
++    const out = await confirmSupplierRequest.execute({ decision: 'save' }, world.host, ctx('op-2'));
++    expect(out.status).toBe('saved');
++    expect(asksType(out.followUps)).toBe(false);
++    expect(asksKind(out.followUps)).toBe(true);
++  });
++
+   test('после «да, сохраняй» возвращаются id карточки и список уточнений', async () => {
+     await prepareSupplierCard.execute({ name: 'Бета', source: 'chat' }, world.host, ctx());
+     const out = await confirmSupplierRequest.execute({ decision: 'save' }, world.host, ctx());

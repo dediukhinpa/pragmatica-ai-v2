@@ -19,7 +19,7 @@
         "outputTokens": 15
       },
       "latencyMs": 400,
-      "requestHash": "38ab394561fcf0dd870385b2da70081f6821d8c99772d30d361ae5821b9b2042"
+      "requestHash": "fc40ce66be859c635a0627a3fce593e75d0a8e35e037efdafd55e284dd762c0d"
     },
     {
       "content": "",
@@ -39,7 +39,7 @@
         "outputTokens": 36
       },
       "latencyMs": 400,
-      "requestHash": "2a85fd7fbd023227412ef93e9077ca84c92f40a6d39b8a7b23d5d54f2547b740"
+      "requestHash": "a04ec70ea2deca3fde197dceda894bbcae96d68e3b80652a1d0ac50e6f9c461a"
     },
     {
       "content": "Слайд 4, числа вне таблиц: 680 ₽ (текст «Акция: 680 ₽ на саморез») и 1 200,50 руб. (текст «Набор 1 200,50 руб. при заказе от 10 шт»). Что-то из этого поменять?",
@@ -50,7 +50,7 @@
         "outputTokens": 41
       },
       "latencyMs": 400,
-      "requestHash": "c5cb5e3b39788e953477de300e1e3fcf17df43c26306caf99ebfbab03b95cb62"
+      "requestHash": "22a81688585896a4fb0cbcf7273ab4344a70585670d732330e6934cd4a014ad2"
     }
   ],
   "synthetic": true
