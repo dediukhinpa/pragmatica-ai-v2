@@ -1,0 +1,31 @@
+--- src/application/agents/order-calc/ask-manager-to-choose.ts
++++ src/application/agents/order-calc/ask-manager-to-choose.ts
+@@ -240,13 +240,21 @@
+     // Файл Excel - дополнение к шорт-листу: его сбой ход не роняет (ловится и пишется в журнал).
+     const file = await sendShortlistXlsx(deps, context.threadId, proposal, askKey(input));
+     if (isXlsxPlanned(deps) && parts.shortened && file !== 'sent') {
+-      // Сообщение сослалось на файл, которого нет: сотрудник должен это знать.
+-      await deps.chat.reply(
+-        context.threadId,
+-        { text: XLSX_NOT_SENT_NOTE },
+-        `${askKey(input)}:xlsx-failed`,
+-      );
+-      context.noteShown?.(XLSX_NOT_SENT_NOTE);
++      // Сообщение сослалось на файл, которого нет: сотрудник должен это знать. Пометка - такое же
++      // дополнение, как сам файл: шорт-лист уже показан, и сбой портала на ней не должен ронять
++      // инструмент и отменять файл карточек ниже (как у «ещё 10» в shortlist-paging).
++      try {
++        await deps.chat.reply(
++          context.threadId,
++          { text: XLSX_NOT_SENT_NOTE },
++          `${askKey(input)}:xlsx-failed`,
++        );
++        context.noteShown?.(XLSX_NOT_SENT_NOTE);
++      } catch (error) {
++        deps.log?.('shortlist_xlsx_note_failed', {
++          code: error instanceof DomainError ? error.code : 'error',
++        });
++      }
+     }
+     // Карточки показанных поставщиков базы (ответ 2 владельца): право и файл - после показа.
+     await offerShortlistCards(deps, context, proposal);
