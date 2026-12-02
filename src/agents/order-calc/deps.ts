@@ -1,5 +1,6 @@
 import type { ShortlistEntry } from '../../kit/domain/shortlist';
 import type { OfferingRequest } from '../../kit/domain/shortlist-profile';
+import type { ContactRole, SupplierCard } from '../../kit/domain/supplier-card';
 import type { SupplierCardsDeps } from '../suppliers/deps';
 import type { SupplierMailProposalsDeps } from '../suppliers/mail-proposal-store';
 import type { ShortlistCompareDeps } from './shortlist-compare';
@@ -282,6 +283,15 @@ export interface ContactAutosaveEvidence {
 /** Запись контактов в одном ходе, право сотрудника уже проверено. */
 export interface ContactAutosaveSession {
   save(evidence: ContactAutosaveEvidence): Promise<void>;
+  /**
+   * Роли, которые запись взяла бы с этих страниц реестров (только роли, без имён). По ним
+   * обогащение решает, читать ли следующую страницу реестра. Нет метода - роли неизвестны, и
+   * читаются все страницы в пределе.
+   */
+  registryRoles?(
+    card: SupplierCard,
+    pages: ContactAutosaveEvidence['registryPages'],
+  ): readonly ContactRole[];
 }
 
 export interface ContactAutosave {

@@ -100,6 +100,12 @@ const cacheSchema = z.object({
   result: supplierEnrichmentSchema.nullable(),
 });
 
+/** Запись контактов для одного поставщика: сессия хода и страницы, которые ей отдать. */
+interface AutosaveRun {
+  session: ContactAutosaveSession;
+  evidence: ContactAutosaveEvidence;
+}
+
 /** Итоговые счётчики сборки для журнала (без названий). */
 interface EnrichStats {
   candidates: number;
@@ -152,12 +158,31 @@ const REGISTRY_ROLES: readonly ContactRole[] = ['director', 'owner'];
 /** Длина ИНН предпринимателя: руководителя и владельцев у ИП в реестре нет. */
 const ENTREPRENEUR_INN_LENGTH = 12;
 
-/** В карточке нет директора или владельцев, и реестр юрлиц может их дать. */
-function lacksRegistryPeople(card: SupplierCard): boolean {
-  if (card.inn?.length === ENTREPRENEUR_INN_LENGTH) return false;
-  return REGISTRY_ROLES.some(
+/** Роли из реестров, которых нет в карточке; у предпринимателя их в реестре нет вовсе. */
+function missingRegistryRoles(card: SupplierCard): ContactRole[] {
+  if (card.inn?.length === ENTREPRENEUR_INN_LENGTH) return [];
+  return REGISTRY_ROLES.filter(
     (role) => !card.contacts.some((contact) => contactHasRole(contact, role)),
   );
+}
+
+/** В карточке нет директора или владельцев, и реестр юрлиц может их дать. */
+function lacksRegistryPeople(card: SupplierCard): boolean {
+  return missingRegistryRoles(card).length > 0;
+}
+
+/**
+ * Ждёт ли запись контактов со следующей страницы реестра директора или владельцев. Поля показа
+ * (город, телефон, почта, сайт) часто полны уже на первой странице, а люди бывают только на
+ * другой. Какие роли нашлись на прочитанных страницах, говорит сама запись: этот модуль ФИО не
+ * читает. Не умеет сказать - роли считаются не найденными, и читаются все страницы в пределе.
+ */
+function needsMorePeople(card: SupplierCard, run: AutosaveRun | undefined): boolean {
+  if (run === undefined) return false;
+  const wanted = missingRegistryRoles(card);
+  if (wanted.length === 0) return false;
+  const found = run.session.registryRoles?.(card, run.evidence.registryPages) ?? [];
+  return wanted.some((role) => !found.includes(role));
 }
 
 /** Оставить в найденном только то, чего в карточке нет (имеющееся не подменяется). */
@@ -286,7 +311,7 @@ async function findInRegistries(
   context: ToolContext,
   card: SupplierCard,
   urls: readonly string[],
-  evidence: ContactAutosaveEvidence | undefined,
+  run: AutosaveRun | undefined,
 ): Promise<SupplierEnrichment | null> {
   let best: SupplierEnrichment | null = null;
   for (const url of urls.slice(0, REGISTRY_READS_PER_SUPPLIER)) {
@@ -298,7 +323,7 @@ async function findInRegistries(
     if (data === null) continue;
     const match = matchRegistry({ name: supplierSearchName(card.name), inn: card.inn }, data);
     if (match === null) continue;
-    evidence?.registryPages.push({ url: outcome.pages[0]?.url ?? url, html });
+    run?.evidence.registryPages.push({ url: outcome.pages[0]?.url ?? url, html });
     const page = withoutIndustrySite(deps, enrichmentFromRegistry(match, data));
     if (best === null) {
       best = page;
@@ -307,9 +332,11 @@ async function findInRegistries(
     } else {
       best = mergeRegistryEnrichment(best, page) ?? best;
     }
-    // Всё нужное уже есть - следующая страница ничего не добавит
+    // Всё нужное для показа уже есть - следующая страница ничего не добавит, если только
+    // запись контактов не ждёт с неё директора или владельцев.
     const found = best;
-    if (REGISTRY_FULL_FIELDS.every((field) => found[field] !== undefined)) break;
+    const fieldsDone = REGISTRY_FULL_FIELDS.every((field) => found[field] !== undefined);
+    if (fieldsDone && !needsMorePeople(card, run)) break;
   }
   return best;
 }
@@ -516,7 +543,7 @@ async function enrichOne(
   card: SupplierCard,
   query: SupplierQueries,
   stats: EnrichStats,
-  evidence: ContactAutosaveEvidence | undefined,
+  run: AutosaveRun | undefined,
 ): Promise<OneResult> {
   // Без сайта и ИНН в карточке: сначала короткая проверка, что название - компания. «Вяленые
   // фрукты и орехи» - категория из имени файла прайса, поиск по ней приводит на мусор (28.10).
@@ -557,7 +584,7 @@ async function enrichOne(
   const registryUrls = search.hits
     .filter((hit) => registryKindOfUrl(hit.url) !== null)
     .map((hit) => hit.url);
-  const registry = await findInRegistries(deps, context, card, registryUrls, evidence);
+  const registry = await findInRegistries(deps, context, card, registryUrls, run);
   let found: SupplierEnrichment | null = registry;
   // Сайт: найденный на реестре (после совпадения), указанный в карточке, иначе из выдачи.
   let siteUrl = siteUrlOf(registry?.site ?? card.website);
@@ -580,7 +607,7 @@ async function enrichOne(
     const base: SupplierEnrichment = found ?? { match: 'site', site: siteUrl };
     if (needsSiteRead(base, card)) {
       const facts = await enrichFromSite(deps, context, card, siteUrl, (pages) =>
-        evidence?.sitePages.push(...pages.map(({ url, text }) => ({ url, text }))),
+        run?.evidence.sitePages.push(...pages.map(({ url, text }) => ({ url, text }))),
       );
       siteHit = Object.keys(facts).length > 0;
       if (siteHit) {
@@ -638,13 +665,13 @@ async function startAutosave(
 async function autosaveContacts(
   deps: OrderCalcDeps,
   context: ToolContext,
-  session: ContactAutosaveSession | null,
-  evidence: ContactAutosaveEvidence | undefined,
+  run: AutosaveRun | undefined,
 ): Promise<void> {
-  if (session === null || evidence === undefined) return;
+  if (run === undefined) return;
+  const { evidence } = run;
   if (evidence.registryPages.length === 0 && evidence.sitePages.length === 0) return;
   try {
-    await session.save(evidence);
+    await run.session.save(evidence);
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
     deps.log?.('contact_autosave_failed', { code: codeOf(error) });
@@ -751,9 +778,14 @@ export async function enrichShownSuppliers(
     if (query === null) return;
     stats.tried += 1;
     try {
-      const evidence: ContactAutosaveEvidence | undefined =
-        autosave === null ? undefined : { supplierId: card.id, registryPages: [], sitePages: [] };
-      const one = await enrichOne(deps, context, card, query, stats, evidence);
+      const run: AutosaveRun | undefined =
+        autosave === null
+          ? undefined
+          : {
+              session: autosave,
+              evidence: { supplierId: card.id, registryPages: [], sitePages: [] },
+            };
+      const one = await enrichOne(deps, context, card, query, stats, run);
       if (one.registryHit) stats.registryHit += 1;
       if (one.siteHit) stats.siteHit += 1;
       if (one.searchSite) stats.searchSite += 1;
@@ -764,7 +796,7 @@ export async function enrichShownSuppliers(
       // Исключение - вердикт «не компания»: он не сбой, а ответ модели, повтор дал бы тот же
       // вызов на каждой сборке; null в кэше читается как «найденного нет».
       if (one.found !== null || one.notCompany) await saveCached(deps, card, one.found);
-      await autosaveContacts(deps, context, autosave, evidence);
+      await autosaveContacts(deps, context, run);
       const rest = one.found === null ? null : onlyMissing(one.found, card);
       if (rest !== null) found.set(card.id, rest);
     } catch (error) {

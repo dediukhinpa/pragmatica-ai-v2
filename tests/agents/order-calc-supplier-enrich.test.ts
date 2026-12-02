@@ -16,8 +16,11 @@ import {
   enrichShownSuppliers,
   type EnrichProgress,
 } from '../../src/agents/order-calc/supplier-enrich';
-import type { SupplierContact } from '../../src/kit/domain/supplier-card';
-import { type OrderCalcDeps } from '../../src/agents/order-calc/deps';
+import type { ContactRole, SupplierContact } from '../../src/kit/domain/supplier-card';
+import {
+  type ContactAutosaveEvidence,
+  type OrderCalcDeps,
+} from '../../src/agents/order-calc/deps';
 import { entryLines } from '../../src/agents/order-calc/shortlist-message';
 import type { WebSearchHit } from '@business-ai/core';
 import { DomainError } from '@business-ai/core';
@@ -672,6 +675,57 @@ describe('обогащение карточек базы: директор и в
     expect(sol.length).toBeGreaterThan(0);
     expect(sol.every((call) => !call.luna && call.pending.join() === 'sol')).toBe(true);
     expect(calls.at(-1)).toEqual({ luna: true, pending: [] });
+  });
+
+  /** Две страницы реестра одной компании (один ИНН): поля показа полны уже на первой. */
+  const twoPages = { [REGISTRY_URL]: registryHtml(INN), [OTHER_REGISTRY_URL]: registryHtml(INN) };
+
+  /** Порт записи контактов, который называет найденные роли по числу страниц реестра. */
+  function withRoles(
+    h: Harness,
+    rolesOn: (pages: number) => ContactRole[],
+  ): ContactAutosaveEvidence[] {
+    const saved: ContactAutosaveEvidence[] = [];
+    const save = async (evidence: ContactAutosaveEvidence): Promise<void> =>
+      void saved.push(evidence);
+    const registryRoles = (_card: unknown, pages: readonly unknown[]): ContactRole[] =>
+      rolesOn(pages.length);
+    h.deps.contactAutosave = { start: async () => ({ save, registryRoles }) };
+    return saved;
+  }
+
+  test('запись ждёт людей: реестр читается, пока не найдены недостающие роли', async () => {
+    const both: ContactRole[] = ['director', 'owner'];
+    const cases: Array<[SupplierContact[], (pages: number) => ContactRole[], string[]]> = [
+      // На первой странице только директор: вторая читается ради владельцев.
+      [[], (pages) => (pages < 2 ? ['director'] : both), [REGISTRY_URL, OTHER_REGISTRY_URL]],
+      // Обе роли уже на первой: вторая страница не нужна.
+      [[], () => both, [REGISTRY_URL]],
+      // Директор есть в карточке, владельцы нашлись на первой: вторая не нужна.
+      [[director], () => ['owner'], [REGISTRY_URL]],
+      // Директор есть в карточке, а на первой странице только он: вторая нужна.
+      [[director], () => ['director'], [REGISTRY_URL, OTHER_REGISTRY_URL]],
+    ];
+    for (const [people, rolesOn, reads] of cases) {
+      const h = await harness({ registry: twoPages });
+      await saveFullCard(h, people);
+      const saved = withRoles(h, rolesOn);
+      await build(h);
+      expect(enrichReads(h)).toEqual(reads);
+      expect(saved.map((item) => item.registryPages.length)).toEqual([reads.length]);
+    }
+  });
+
+  test('запись не называет ролей - все страницы в пределе; записи нет - как раньше', async () => {
+    const unknown = await harness({ registry: twoPages });
+    await saveFullCard(unknown, []);
+    withAutosave(unknown);
+    await build(unknown);
+    expect(enrichReads(unknown)).toEqual([REGISTRY_URL, OTHER_REGISTRY_URL]);
+    // Без записи (флаг выключен) неполная карточка: выход после первой полной страницы.
+    const off = await harness({ registry: twoPages });
+    await build(off);
+    expect(enrichReads(off)).toEqual([REGISTRY_URL]);
   });
 });
 

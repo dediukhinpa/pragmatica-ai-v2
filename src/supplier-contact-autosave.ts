@@ -403,6 +403,13 @@ export function createContactAutosave(deps: SupplierCardsDeps): ContactAutosave 
           deps.log?.('contact_autosave', { ...counts });
           await auditSaved(deps, turn, evidence.supplierId, counts);
         },
+        registryRoles(card, pages) {
+          // Те же проверки, что у записи: страница чужого юрлица или тёзки ролей не даёт, а
+          // разные директора на страницах - это ещё не найденный директор.
+          const evidence = { supplierId: card.id, registryPages: pages, sitePages: [] };
+          const people = peopleFindings(confirmEvidence(card, evidence).registryPages);
+          return REGISTRY_ROLES.filter((role) => people[role].length > 0);
+        },
       };
     },
   };
