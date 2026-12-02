@@ -1,0 +1,92 @@
+--- src/application/agents/order-calc/supplier-enrich.ts
++++ src/application/agents/order-calc/supplier-enrich.ts
+@@ -5,7 +5,7 @@
+ import { extractWebPageFactsByCode, parseWebPageFacts } from '../../../domain/web-candidate';
+ import { supplierSearchName } from '../../../domain/price-draft-name';
+ import { type ShortlistEntry } from '../../../domain/shortlist';
+-import { type SupplierCard } from '../../../domain/supplier-card';
++import { contactHasRole, type ContactRole, type SupplierCard } from '../../../domain/supplier-card';
+ import { cardPlace, cardSearchCity } from '../../../domain/supplier-card-extra';
+ import type { SupplierSiteChooser } from '../../../ports/web-candidate-model';
+ import type { WebPage, WebSearchHit } from '@business-ai/core';
+@@ -23,7 +23,8 @@
+  * извлечение фактов существующим обогащением). Найденное показывается в шорт-листе с
+  * пометкой «из интернета». Страницы реестров модели не отдаются, ФИО этот модуль не читает. В
+  * карточку без ответа сотрудника ничего не пишется, кроме контактов при включённом
+- * `contactAutosave`: ему передаются уже прочитанные страницы, проверки и запись - там.
++ * `contactAutosave`: ему передаются уже прочитанные страницы, проверки и запись - там. С ней же
++ * ищутся и заполненные карточки шорт-листа без директора или владельцев (ответ владельца 02.12).
+  */
+ 
+ /** Пространство кэша: ключ - поставщик, значение - результат с отметкой времени. */
+@@ -84,6 +85,8 @@
+   /** Поиск `site:<домен> контакты`: сколько выполнено и сколько дало телефон или почту. */
+   contactsSearch: number;
+   contactsFound: number;
++  /** Заполненные карточки, которые искались только ради директора и владельцев. */
++  people: number;
+ }
+ 
+ /** Каких сведений не хватает в карточке. */
+@@ -107,6 +110,22 @@
+   return missing.email || missing.phone || missing.city || missing.site;
+ }
+ 
++/**
++ * Роли, которые запись контактов берёт со страниц реестров юрлиц: директор и владельцы.
++ * Ответственного за Прагматику в реестрах нет, его ищет не этот модуль.
++ */
++const REGISTRY_ROLES: readonly ContactRole[] = ['director', 'owner'];
++/** Длина ИНН предпринимателя: руководителя и владельцев у ИП в реестре нет. */
++const ENTREPRENEUR_INN_LENGTH = 12;
++
++/** В карточке нет директора или владельцев, и реестр юрлиц может их дать. */
++function lacksRegistryPeople(card: SupplierCard): boolean {
++  if (card.inn?.length === ENTREPRENEUR_INN_LENGTH) return false;
++  return REGISTRY_ROLES.some(
++    (role) => !card.contacts.some((contact) => contactHasRole(contact, role)),
++  );
++}
++
+ /** Оставить в найденном только то, чего в карточке нет (имеющееся не подменяется). */
+ function onlyMissing(found: SupplierEnrichment, card: SupplierCard): SupplierEnrichment | null {
+   const missing = missingOf(card);
+@@ -656,15 +675,33 @@
+     modelFailed: 0,
+     contactsSearch: 0,
+     contactsFound: 0,
++    people: 0,
+   };
+   const { found } = progress;
+-  const targets = baseIds
++  const shown = baseIds
+     .map((id) => cards.get(id))
+-    .filter((card): card is SupplierCard => card !== undefined && anyMissing(missingOf(card)));
+-  stats.candidates = targets.length;
+-  const pending = new Set(targets.map((card) => card.id));
++    .filter((card): card is SupplierCard => card !== undefined);
++  const incomplete = shown.filter((card) => anyMissing(missingOf(card)));
++  // Ответ владельца 02.12 (вопрос 2): у поставщика шорт-листа без директора или владельцев их
++  // ищем, даже если остальное в карточке есть. Только при включённой и разрешённой в этом ходе
++  // записи контактов (ниже): ФИО разбирает она, без неё поиск ничего бы не дал. Ищутся только
++  // показанные карточки, прохода по всей базе нет. Расход - как у прочего обогащения (решение
++  // 28.10): один поиск и до двух страниц реестров на поставщика, под суточным пределом Яндекса
++  // и в аудите.
++  const peopleOnly = shown.filter(
++    (card) => !anyMissing(missingOf(card)) && lacksRegistryPeople(card),
++  );
++  stats.candidates = incomplete.length;
++  // Непроверенными под списком помечаются только неполные: у остальных в шорт-листе
++  // показывать нечего, и пометка была бы неправдой.
++  const pending = new Set(incomplete.map((card) => card.id));
+   progress.pending = pending;
+-  const autosave = targets.length === 0 ? null : await startAutosave(deps, context);
++  const wanted = incomplete.length + peopleOnly.length;
++  const autosave = wanted === 0 ? null : await startAutosave(deps, context);
++  // Запись в этом ходе запрещена - людей искать незачем. Заполненные идут последними: запас
++  // времени хода общий, а почта, телефон, город и сайт видны сотруднику в самом списке.
++  const targets = autosave === null ? incomplete : [...incomplete, ...peopleOnly];
++  stats.people = targets.length - incomplete.length;
+   let stopped = false;
+ 
+   const checkCard = async (card: SupplierCard): Promise<void> => {
