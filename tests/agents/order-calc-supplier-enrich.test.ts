@@ -11,7 +11,12 @@ import {
   prepareSupplierRequestText,
 } from '../../src/agents/order-calc/prepare-supplier-request-text';
 import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
-import { SUPPLIER_ENRICH_NAMESPACE } from '../../src/agents/order-calc/supplier-enrich';
+import {
+  SUPPLIER_ENRICH_NAMESPACE,
+  enrichShownSuppliers,
+  type EnrichProgress,
+} from '../../src/agents/order-calc/supplier-enrich';
+import type { SupplierContact } from '../../src/kit/domain/supplier-card';
 import { type OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import { entryLines } from '../../src/agents/order-calc/shortlist-message';
 import type { WebSearchHit } from '@business-ai/core';
@@ -30,6 +35,8 @@ const REGISTRY_URL = 'https://checko.ru/company/luna-pak-1027700000001';
 const OTHER_REGISTRY_URL = 'https://www.rusprofile.ru/id/1000001';
 const SITE = 'https://luna-pack.example';
 const DIRECTOR = 'Руководов Иван Петрович';
+/** ИНН предпринимателя (12 цифр, контрольные суммы верные). */
+const ENTREPRENEUR_INN = '123456789047';
 
 /** Страница реестра в духе checko (JSON-LD); `inn` и сайт подставляются. */
 function registryHtml(inn: string, site = SITE): string {
@@ -541,6 +548,130 @@ describe('обогащение карточек базы: страницы дл�
       // Имя класса ошибки, без её текста: в тексте могут быть данные.
       expect(failed.map((item) => item.fields)).toEqual([{ code: 'DomainError' }]);
     }
+  });
+});
+
+describe('обогащение карточек базы: директор и владельцы для записи контактов (ответ 02.12)', () => {
+  /** Остальное в карточке есть: почта, телефон, город и сайт. */
+  async function saveFullCard(
+    h: Harness,
+    people: SupplierContact[],
+    inn: string = INN,
+  ): Promise<void> {
+    await h.deps.suppliers.saveCard({
+      id: 'luna',
+      name: 'ООО Луна-Пак',
+      status: 'new',
+      inn,
+      productionCity: 'Казань',
+      website: SITE,
+      contacts: [
+        { email: 'sales@luna-pack.example', phone: '+78435550101', isPrimary: true },
+        ...people,
+      ],
+      supplies: { categories: [], brands: [], regions: [] },
+      terms: {},
+      notes: [],
+    });
+  }
+
+  /** Порт записи контактов; возвращает то, что ему передали. */
+  function withAutosave(h: Harness): unknown[] {
+    const saved: unknown[] = [];
+    const save = async (evidence: unknown): Promise<void> => void saved.push(evidence);
+    h.deps.contactAutosave = { start: async () => ({ save }) };
+    return saved;
+  }
+
+  const director: SupplierContact = {
+    fullName: 'Директоров Дмитрий Дмитриевич',
+    roles: ['director'],
+    isPrimary: false,
+  };
+  const owner: SupplierContact = {
+    fullName: 'Владельцев Василий Васильевич',
+    roles: ['owner'],
+    isPrimary: false,
+  };
+
+  test('нет директора и владельцев: один поиск, страница реестра уходит записи', async () => {
+    const h = await harness();
+    await saveFullCard(h, []);
+    const saved = withAutosave(h);
+    await build(h);
+    expect(h.searches).toBe(1);
+    expect(saved).toEqual([
+      {
+        supplierId: 'luna',
+        registryPages: [{ url: REGISTRY_URL, html: registryHtml(INN) }],
+        sitePages: [],
+      },
+    ]);
+    expect((await entryOf(h))?.unchecked).toBeUndefined();
+    const event = h.logged.find((item) => item.event === 'supplier_enrich');
+    expect(event?.fields).toMatchObject({ candidates: 0, tried: 1, people: 1 });
+  });
+
+  test('запись контактов выключена или в этом ходе запрещена: поиска нет', async () => {
+    for (const start of [undefined, async () => null]) {
+      const h = await harness();
+      await saveFullCard(h, []);
+      if (start !== undefined) h.deps.contactAutosave = { start };
+      await build(h);
+      expect(h.searches).toBe(0);
+    }
+  });
+
+  test('ищется, пока нет хотя бы одной из ролей; у ИП не ищется', async () => {
+    const cases: Array<[SupplierContact[], string, number]> = [
+      [[director, owner], INN, 0],
+      [[director], INN, 1],
+      [[owner], INN, 1],
+      [[], ENTREPRENEUR_INN, 0],
+    ];
+    for (const [people, inn, searches] of cases) {
+      const h = await harness();
+      await saveFullCard(h, people, inn);
+      withAutosave(h);
+      await build(h);
+      expect(h.searches).toBe(searches);
+    }
+  });
+
+  test('неполные карточки ищутся первыми, непроверенными помечаются только они', async () => {
+    const h = await harness();
+    await saveFullCard(h, []);
+    // Второй поставщик дороже и стоит в списке ниже, но карточка у него неполная.
+    await h.deps.suppliers.saveCard({
+      id: 'sol',
+      name: 'ООО Солнце',
+      status: 'new',
+      contacts: [],
+      supplies: { categories: [], brands: [], regions: [] },
+      terms: {},
+      notes: [],
+    });
+    const price = { productName: 'Мёд липовый', price: 500, currency: 'RUB', date: '2026-01-01' };
+    await h.deps.prices.saveImport('sol', [{ supplierId: 'sol', ...price }], 'seed-sol');
+    // Список собран без записи контактов: заполненная карточка не искалась и не в кэше.
+    await build(h);
+    const entries = (await loadProposal(h.deps, REQUEST_ID))?.entries ?? [];
+    expect(entries.map((entry) => entry.supplierId)).toEqual(['luna', 'sol']);
+
+    withAutosave(h);
+    const progress: EnrichProgress = { found: new Map() };
+    const calls: Array<{ luna: boolean; pending: string[] }> = [];
+    const search = h.deps.web.search.bind(h.deps.web);
+    h.deps.web.search = async (query, limit, options) => {
+      calls.push({ luna: query.includes('Луна'), pending: [...(progress.pending ?? [])] });
+      return search(query, limit, options);
+    };
+    await enrichShownSuppliers(h.deps, CTX, entries, progress);
+    // У неполной карточки поисков может быть два: по названию, затем контакты на найденном сайте.
+    const sol = calls.slice(0, -1);
+    expect(sol.length).toBeGreaterThan(0);
+    expect(sol.every((call) => !call.luna && call.pending.join() === 'sol')).toBe(true);
+    expect(calls.at(-1)).toEqual({ luna: true, pending: [] });
   });
 });
 
