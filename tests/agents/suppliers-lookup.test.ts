@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { MemoryAccessPolicy } from '@business-ai/adapters';
 import { lookupSupplierInBase } from '../../src/agents/suppliers/supplier-lookup';
 import { recordSupplierLookupDecision } from '../../src/agents/suppliers/supplier-lookup-offer';
+import { cardFollowUps } from '../../src/agents/suppliers/card-follow-ups';
 import { supplierLookupTools } from '../../src/agents/suppliers/tools';
 import { ACTION_CONFIRM_SUPPLIER_CARD } from '../../src/kit/domain/access.owned';
 import { type SupplierCard } from '../../src/kit/domain/supplier-card';
@@ -163,6 +164,21 @@ describe('recordSupplierLookupDecision', () => {
     const out = await decide({ decision: 'create' });
     expect(out.status).toBe('already_exists');
     expect(await byName(NEW_NAME)).toHaveLength(1);
+    // Существующую карточку ответ не менял: уточнять по ней нечего.
+    expect(out).not.toHaveProperty('followUps');
+  });
+
+  test('новая карточка: followUps по ней (тип, вид, контакты), повтор без вопросов', async () => {
+    await lookup({ name: NEW_NAME });
+    const out = await decide({ decision: 'create' });
+    expect(out.status).toBe('created');
+    const [created] = await byName(NEW_NAME);
+    if (created === undefined) throw new Error('карточка не создана');
+    expect(out.followUps).toEqual(cardFollowUps(created));
+    expect(out.followUps).toHaveLength(3);
+    const again = await decide({ decision: 'create' });
+    expect(again.status).toBe('already_created');
+    expect(again).not.toHaveProperty('followUps');
   });
 
   test('decline: не создана, повторный lookup вопрос не задаёт', async () => {

@@ -18,6 +18,11 @@ import {
 import { supplierCardOutcomeText } from '../../src/agents/suppliers/card-approval';
 import { batchRequestSchema } from '../../src/agents/suppliers/card-request';
 import {
+  BATCH_FOLLOW_UP_CARDS,
+  confirmSupplierRequest,
+} from '../../src/agents/suppliers/card-decision';
+import { cardFollowUps } from '../../src/agents/suppliers/card-follow-ups';
+import {
   INN_ALPHA,
   INN_BETA,
   INN_BROKEN,
@@ -30,6 +35,7 @@ import {
   buildSupplierWorld,
   lastShown,
   pressOf,
+  turnContext,
   type SupplierWorld,
 } from './suppliers-support';
 
@@ -136,6 +142,49 @@ describe('пачка из файла: право руководителя отд
   test('руководитель: пачка показывается как раньше', async () => {
     world.deps.access = new SwitchableAccess();
     expect((await importTable(table())).kind).toBe('shown');
+  });
+});
+
+describe('пачка из файла: что уточнить по записанным карточкам', () => {
+  // Подтверждение словами проверяет право на карточки: у руководителя отдела оно есть.
+  beforeEach(() => {
+    world.deps.access = new SwitchableAccess();
+  });
+  const confirm = () =>
+    confirmSupplierRequest.execute({ decision: 'save' }, world.host, turnContext(USER_A, THREAD_A));
+  const askedType = (followUps: readonly string[]): boolean =>
+    followUps.some((text) => text.startsWith('Тип не указан'));
+
+  test('у каждой записанной карточки свой список; тип из файла не переспрашивается', async () => {
+    const digits = '7701234567';
+    await importTable([
+      HEADERS,
+      row({ name: 'Альфа', inn: INN_ALPHA, status: 'Действующий' }),
+      row({ name: `Склад ${digits}` }),
+    ]);
+    const out = await confirm();
+    expect(out.status).toBe('batch_done');
+    expect(out.cards?.map((card) => card.row)).toEqual([2, 3]);
+    for (const shown of out.cards ?? []) {
+      const card = await world.suppliers.getCard(shown.supplierId);
+      if (card === null) throw new Error('карточка не записана');
+      expect(shown.followUps).toEqual(cardFollowUps(card));
+    }
+    expect(askedType(out.cards?.[0]?.followUps ?? [])).toBe(false);
+    expect(askedType(out.cards?.[1]?.followUps ?? [])).toBe(true);
+    // Название идёт модели с той же маской длинных цифр, что и в других ответах.
+    expect(JSON.stringify(out.cards)).not.toContain(digits);
+    expect(out).not.toHaveProperty('moreCards');
+  });
+
+  test('карточек с уточнениями больше предела: список обрезан, остальные числом', async () => {
+    const extra = 2;
+    const names = Array.from({ length: BATCH_FOLLOW_UP_CARDS + extra }, (_, i) => `Завод ${i}`);
+    await importTable([HEADERS, ...names.map((name) => row({ name }))]);
+    const out = await confirm();
+    expect(out.status).toBe('batch_done');
+    expect(out.cards).toHaveLength(BATCH_FOLLOW_UP_CARDS);
+    expect(out.moreCards).toBe(extra);
   });
 });
 

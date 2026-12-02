@@ -1,0 +1,30 @@
+--- tests/application/agents/suppliers-enrich-card-tool.test.ts
++++ tests/application/agents/suppliers-enrich-card-tool.test.ts
+@@ -5,6 +5,7 @@
+ import { createOrderCalcAgent } from '../../../src/application/agents/order-calc/declaration';
+ import { createPricesAgent } from '../../../src/application/agents/prices/declaration';
+ import { createSiteExportAgent } from '../../../src/application/agents/site-export/declaration';
++import { cardFollowUps } from '../../../src/application/agents/suppliers/card-follow-ups';
+ import { enrichSupplierCard } from '../../../src/application/agents/suppliers/enrich-card-tool';
+ import { findDigitSeries } from '@business-ai/core';
+ import { supplierCardsTools } from '../../../src/application/agents/suppliers/tools';
+@@ -396,6 +397,19 @@
+     expect(saved.notes).toHaveLength(1);
+     expect(saved.contacts).toHaveLength(1);
+   });
++
++  test('обновление карточки: followUps по записанной, без записи - без них', async () => {
++    const existing = await seed({ name: 'Альфа', inn: INN_ALPHA });
++    const input = { supplierId: existing.id, ...SIMPLE };
++    const first = await enrichSupplierCard.execute(input, world.host, ctx());
++    expect(first.status).toBe('enriched');
++    // Тип, вид и обязательные контакты считает код по карточке после записи.
++    expect(first.followUps).toEqual(cardFollowUps(await stored(existing.id)));
++    expect(first.followUps).toHaveLength(3);
++    const second = await enrichSupplierCard.execute(input, world.host, ctx());
++    expect(second.status).toBe('unchanged');
++    expect(second).not.toHaveProperty('followUps');
++  });
+ });
+ 
+ describe('enrichSupplierCard: сопоставление', () => {

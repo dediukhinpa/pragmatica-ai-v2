@@ -381,14 +381,22 @@ function hasMarker(card: SupplierCard, marker: string): boolean {
 }
 
 /**
+ * Поля к записи, выбранные по карточке, прочитанной прямо перед записью: отбор «что можно
+ * писать» зависит от её содержимого (CRM пишет только пустое), а старое чтение могло устареть.
+ */
+export type EnrichmentFieldsFor = (current: SupplierCard) => SupplierCardFields;
+
+/**
  * Записать карточку; при конфликте версий перечитать и повторить с тем же результатом слияния.
+ * `fields` - поля или их отбор по свежей карточке: отбор повторяется на каждой попытке, иначе
+ * после конфликта записалось бы то, что было пустым только в прежней версии карточки.
  * `note` (необязательно) добавляется той же записью, если заметки с такой меткой ещё нет: поля
  * и заметка не расходятся при сбое между двумя записями.
  */
 export async function saveEnriched(
   suppliers: EnrichmentSuppliers,
   supplierId: string,
-  fields: SupplierCardFields,
+  fields: SupplierCardFields | EnrichmentFieldsFor,
   context: BuildContext,
   source?: SupplierCardSource,
   note?: EnrichmentNote,
@@ -396,7 +404,8 @@ export async function saveEnriched(
   for (let attempt = 0; ; attempt += 1) {
     const current = await suppliers.getCard(supplierId);
     if (current === null) throw new DomainError('not_found', 'Карточка исчезла во время загрузки.');
-    const { card, changed } = enrichCard(current, fields, context);
+    const wanted = typeof fields === 'function' ? fields(current) : fields;
+    const { card, changed } = enrichCard(current, wanted, context);
     if (!changed && source === undefined) return { changed: false, card: current };
     const withSource: SupplierCard = source === undefined ? card : { ...card, source };
     const next: SupplierCard =
@@ -525,9 +534,13 @@ export interface EnrichmentOptions {
   /**
    * Белый список записи (автообогащение без вопросов человеку): после отделения реквизитов
    * из полей источника остаётся только то, что вернёт функция. Применяется к найденной
-   * карточке; создание новых карточек не затрагивает.
+   * карточке; создание новых карточек не затрагивает. `current` - карточка, прочитанная перед
+   * самой записью (на повторе после конфликта версий - перечитанная): отбор по её содержимому
+   * не опирается на устаревшее чтение вызывающего.
    */
-  writableFilter?: ((fields: SupplierCardFields) => SupplierCardFields) | undefined;
+  writableFilter?:
+    | ((fields: SupplierCardFields, current: SupplierCard) => SupplierCardFields)
+    | undefined;
 }
 
 /** Зависимости операции. */
@@ -576,6 +589,12 @@ export interface EnrichmentOutcome {
   requisiteChanges: EnrichmentConflict[];
   /** Основание доверия к отправителю при `existingCards: 'by_trust'`. */
   trustBasis?: SenderTrustBasis | undefined;
+  /**
+   * Карточка после операции (`created`, `enriched`; у `unchanged` - прочитанная перед
+   * записью). По ней чатовые пути считают, что уточнить у сотрудника (`cardFollowUps`), а CRM -
+   * расхождения со свежими данными, а не с чтением до записи.
+   */
+  card?: SupplierCard | undefined;
 }
 
 export type { EnrichmentConflict };
@@ -985,9 +1004,11 @@ async function enrichOrCreateUnlocked(
     isLetter || options.provenRequisites !== undefined
       ? splitRequisites(current, guarded.fields, isLetter ? undefined : options.provenRequisites)
       : { safe: guarded.fields, changes: [] };
-  // Автообогащение: поверх защиты реквизитов оставляем только поля белого списка.
-  const writable =
-    options.writableFilter === undefined ? split.safe : options.writableFilter(split.safe);
+  // Автообогащение: поверх защиты реквизитов оставляем только поля белого списка. Отбор
+  // повторяется по карточке, которую перечитывает сама запись (см. `saveEnriched`).
+  const writableFor = (card: SupplierCard): SupplierCardFields =>
+    options.writableFilter === undefined ? split.safe : options.writableFilter(split.safe, card);
+  const writable = writableFor(current);
   const conflicts = [...findEnrichmentConflicts(current, writable), ...guarded.conflicts];
   const base = {
     supplierId: current.id,
@@ -1006,18 +1027,23 @@ async function enrichOrCreateUnlocked(
     await markRequisitesChanged(deps, current, split.changes, options, source);
   }
   if (!enrichCard(current, writable, context).changed) {
-    return { ...base, kind: 'unchanged', addedFields: [] };
+    return { ...base, kind: 'unchanged', addedFields: [], card: current };
   }
   const saved = await saveEnriched(
     deps.suppliers,
     current.id,
-    writable,
+    writableFor,
     context,
     undefined,
     buildNote(source, options, nowIso, 'Дополнено'),
   );
-  if (!saved.changed) return { ...base, kind: 'unchanged', addedFields: [] };
-  return { ...base, kind: 'enriched', addedFields: changedFields(current, saved.card) };
+  if (!saved.changed) return { ...base, kind: 'unchanged', addedFields: [], card: saved.card };
+  return {
+    ...base,
+    kind: 'enriched',
+    addedFields: changedFields(current, saved.card),
+    card: saved.card,
+  };
 }
 
 /** Итог «отправитель не подтверждён»: карточка найдена, но не меняется. */
@@ -1135,5 +1161,6 @@ async function createFromSource(
     conflicts: [],
     warnings,
     requisiteChanges: [],
+    card: saved.card,
   };
 }

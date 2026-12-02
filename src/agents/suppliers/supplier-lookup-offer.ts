@@ -10,6 +10,7 @@ import {
   type SupplierCardsHost,
 } from './deps';
 import { CONFIRM_CARD_UNAVAILABLE_TEXT, confirmCardVerdict } from './confirm-card-right';
+import { cardFollowUps } from './card-follow-ups';
 import { createAutoSupplierCard } from './draft-card';
 import { cardViewForModel, cardViewSchema } from './supplier-tools';
 
@@ -146,6 +147,8 @@ const outputSchema = z.object({
   /** Текст для сотрудника в одну строку: перескажи его своими словами. */
   message: z.string(),
   card: cardViewSchema.optional(),
+  /** Что уточнить по новой карточке (только created): тип, вид, обязательные контакты. */
+  followUps: z.array(z.string()).optional(),
   repeatQuestion: z.boolean().optional(),
   question: z.string().optional(),
 });
@@ -196,7 +199,8 @@ export const recordSupplierLookupDecision = defineTool<Input, Output, SupplierCa
     'ответу сотрудника в этом сообщении. Реквизиты (inn, phone, email, website, city) передавай ' +
     'ТОЛЬКО те, что назвал сотрудник или что есть в файле поставщика; ничего не выдумывай и ' +
     'не бери из головы. created: карточка заведена (скажи, что реквизиты взяты из запроса ' +
-    'и не сверялись с документами). already_created и already_exists: карточка уже есть, дубля нет. declined: ' +
+    'и не сверялись с документами), followUps спроси одним сообщением после итога. ' +
+    'already_created и already_exists: карточка уже есть, дубля нет. declined: ' +
     'продолжай работу, больше не спрашивай. no_permission: карточку добавить может сотрудник с ' +
     'правом, работа продолжается. unavailable: предупреждение, работа продолжается. unclear: ' +
     'при repeatQuestion=true один раз коротко повтори question, иначе не спрашивай. not_asked: ' +
@@ -300,6 +304,7 @@ async function decide(
         status: 'created',
         message: 'Карточка добавлена; реквизиты взяты из запроса и не сверялись с документами.',
         card: cardViewForModel(result.card),
+        followUps: cardFollowUps(result.card),
       }
     : {
         status: 'already_exists',

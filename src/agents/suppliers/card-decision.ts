@@ -8,6 +8,7 @@ import {
   supplierCardOutcomeText,
   type SupplierCardOutcome,
 } from './card-approval';
+import { maskDigitSeries } from './card-view';
 import { confirmCardUnavailableError, confirmCardVerdict } from './confirm-card-right';
 import { supplierCardFieldsSchema, type SupplierCardFields } from './card-fields';
 import { cardRequestSchema, pendingSupplierRequest, type SupplierCardAction } from './card-request';
@@ -26,6 +27,11 @@ import {
  */
 
 const MODULE_NAME = 'карточки поставщиков';
+/**
+ * Сколько карточек пачки или анкеты с уточнениями отдаём модели: вопрос сотруднику один и
+ * короткий, а в пачке бывают сотни строк. Остальные - числом (moreCards).
+ */
+export const BATCH_FOLLOW_UP_CARDS = 10;
 /** Решения, которые модель может передать (кроме прежнего «Изменить»: поправку пишут текстом). */
 const DECISIONS = ['save', 'create', 'update', 'cancel', 'unclear'] as const;
 /** unclear - ответ неясен: ничего не пишется, запрос остаётся ждать (этап 164). */
@@ -93,6 +99,23 @@ const outputSchema = z.object({
   supplierId: z.string().optional(),
   /** Что осталось уточнить по записанной карточке (только saved). */
   followUps: z.array(z.string()).optional(),
+  /**
+   * Пачка или анкета (только batch_done): записанные карточки, по которым осталось что
+   * уточнить, - первые `BATCH_FOLLOW_UP_CARDS`; номер строки (у анкеты - карточки), id,
+   * название и список.
+   */
+  cards: z
+    .array(
+      z.object({
+        row: z.number(),
+        supplierId: z.string(),
+        name: z.string(),
+        followUps: z.array(z.string()),
+      }),
+    )
+    .optional(),
+  /** Сколько ещё карточек пачки с уточнениями не вошло в cards. */
+  moreCards: z.number().optional(),
 });
 type Output = z.infer<typeof outputSchema>;
 
@@ -171,6 +194,18 @@ async function applyChanges(
   return true;
 }
 
+/** Уточнения по карточкам пачки для модели: первые из списка, название с маской цифр. */
+function batchFollowUps(outcome: SupplierCardOutcome): Pick<Output, 'cards' | 'moreCards'> {
+  if (outcome.kind !== 'batch_done') return {};
+  const all = outcome.followUpCards ?? [];
+  if (all.length === 0) return {};
+  const cards = all
+    .slice(0, BATCH_FOLLOW_UP_CARDS)
+    .map((card) => ({ ...card, name: maskDigitSeries(card.name) }));
+  const rest = all.length - cards.length;
+  return { cards, ...(rest > 0 ? { moreCards: rest } : {}) };
+}
+
 function result(outcome: SupplierCardOutcome): Output {
   return {
     status: outcome.kind,
@@ -178,6 +213,7 @@ function result(outcome: SupplierCardOutcome): Output {
     ...(outcome.kind === 'saved'
       ? { supplierId: outcome.supplierId, followUps: outcome.followUps }
       : {}),
+    ...batchFollowUps(outcome),
   };
 }
 

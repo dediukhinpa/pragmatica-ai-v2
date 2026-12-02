@@ -7,6 +7,7 @@ import {
   confirmCardUnavailableError,
   confirmCardVerdict,
 } from '../suppliers/confirm-card-right';
+import { cardFollowUps } from '../suppliers/card-follow-ups';
 import { createAutoSupplierCard } from '../suppliers/draft-card';
 import { assertMayWritePrices } from '../../price-write-right';
 import { PRICES_AGENT_ID, responsibleThread, type PricesDeps } from './deps';
@@ -39,6 +40,8 @@ const outputSchema = z.object({
   created: z.boolean(),
   /** Файл будет импортирован плановой синхронизацией в ближайшие минуты. */
   queued: z.boolean(),
+  /** Что уточнить по новой карточке (только created): тип, вид, обязательные контакты. */
+  followUps: z.array(z.string()).optional(),
 });
 type AnswerOutput = z.infer<typeof outputSchema>;
 
@@ -135,7 +138,8 @@ export const answerPriceFileSupplier = defineTool<AnswerInput, AnswerOutput, Pri
     'Карточка создаётся только для ' +
     'файла из вопроса. Импорт файла выполнит плановая синхронизация в течение 10 минут: сам ' +
     'файл не импортируй. Отказ из-за права записи цен передай сотруднику его словами: файл не ' +
-    'загружен, ответ на вопрос даёт отдел закупок.',
+    'загружен, ответ на вопрос даёт отдел закупок. followUps (только у новой карточки: тип, ' +
+    'вид, контакты) спроси одним сообщением после ответа.',
   sideEffect: true,
   inputSchema,
   outputSchema,
@@ -155,6 +159,7 @@ export const answerPriceFileSupplier = defineTool<AnswerInput, AnswerOutput, Pri
     await assertMayWritePrices(deps, context);
     let supplierId: string;
     let created = false;
+    let followUps: string[] | undefined;
     if (input.supplierId !== undefined) {
       if ((await deps.suppliers.getCard(input.supplierId)) === null) {
         throw new DomainError('not_found', 'Поставщик с таким supplierId не найден.');
@@ -173,11 +178,18 @@ export const answerPriceFileSupplier = defineTool<AnswerInput, AnswerOutput, Pri
       );
       supplierId = draft.card.id;
       created = draft.created;
+      // Тип и вид записывает classifySupplier модуля карточек: без него спрашивать незачем.
+      if (created && deps.supplierCards !== undefined) followUps = cardFollowUps(draft.card);
     }
     await writeSupplierAnswer(state, target.hash, {
       supplierId,
       answeredAt: deps.clock.now().toISOString(),
     });
-    return { supplierId, created, queued: true };
+    return {
+      supplierId,
+      created,
+      queued: true,
+      ...(followUps === undefined ? {} : { followUps }),
+    };
   },
 });

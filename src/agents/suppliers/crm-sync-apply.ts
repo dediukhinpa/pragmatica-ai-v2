@@ -230,8 +230,20 @@ export async function applyCrmCompany(
     const base = { supplierId: card.id, candidateIds: [], differences };
     if (fillKeys.length === 0) return { ...base, kind: 'unchanged', fields: [] };
     if (isOverLimit(card)) return { ...base, kind: 'over_limit', fields: fillKeys };
-    // Карточка названа явно: поля отобраны для неё, в другую они попасть не должны.
-    const written = await run({ createIfMissing: false, writableFilter: () => fill }, card.id);
-    return { ...outcomeOf(written), differences };
+    // Карточка названа явно: поля отобраны для неё, в другую они попасть не должны. Пустое
+    // отбирается заново по карточке, которую запись читает перед сохранением: между чтением
+    // выше и записью карточку могли дополнить (сотрудник добавил контакт), и прежний отбор
+    // дописал бы контакты CRM в уже непустой список.
+    const written = await run(
+      {
+        createIfMissing: false,
+        writableFilter: (safe, current) =>
+          isOverLimit(current) ? {} : emptyFieldsOnly(current, safe),
+      },
+      card.id,
+    );
+    // Расхождения - с той карточкой, что в базе после записи: заполненное за это время другим
+    // значением тоже идёт руководителю, а не теряется.
+    return { ...outcomeOf(written), differences: crmDifferences(written.card ?? card, prepared) };
   }
 }

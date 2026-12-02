@@ -28,7 +28,7 @@
         "outputTokens": 40
       },
       "latencyMs": 400,
-      "requestHash": "0a5ecf497d59b6d6e7c84eedf4065fe0588cadb598958d17eb7d87799a6923fe"
+      "requestHash": "c4cf7a8d6b70826e31470dd6376e9f7daf5e69a5a42fb69707aca1ca564773f4"
     },
     {
       "content": "",
@@ -47,7 +47,7 @@
         "outputTokens": 19
       },
       "latencyMs": 400,
-      "requestHash": "72f04b722f746aefd76c00ff5f06405325f38c817978bc3d11b4bd0ad3a94611"
+      "requestHash": "c36262cead37c2879f13719b32f970ba7dd77caea601d84d2219bf4393678e5f"
     },
     {
       "content": "",
@@ -67,7 +67,7 @@
         "outputTokens": 27
       },
       "latencyMs": 400,
-      "requestHash": "cdcd2f76e7fab3ca64c54bc0f10eed9c37268c987f7a6c20d1179cdf1df5d019"
+      "requestHash": "30a0b44c74287e06e64428dbf35ce88a50d1e739ca616197e1e8147cd7a04071"
     },
     {
       "content": "Повторю поиск по уточнению менеджера",
@@ -78,7 +78,7 @@
         "outputTokens": 10
       },
       "latencyMs": 400,
-      "requestHash": "b0c26c41d2eac6af2be4a38668aedc8c41539f05441550e6abed1adcff8bcfa6"
+      "requestHash": "7c53f5f211126b4fd344123b5be7e0110f13e27edb31060a5faa599f96964137"
     }
   ],
   "synthetic": true

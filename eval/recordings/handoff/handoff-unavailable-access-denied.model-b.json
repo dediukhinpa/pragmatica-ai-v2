@@ -24,7 +24,7 @@
         "outputTokens": 26
       },
       "latencyMs": 650,
-      "requestHash": "8b87895f37506c83ff4ee25be9acc02e40dc093afa2216bea9b5304c45fabad5"
+      "requestHash": "01d78b4da676112dfcfbc894d6291d418170e5fd652ccb72103ecfe5648581df"
     },
     {
       "content": "",
@@ -43,7 +43,7 @@
         "outputTokens": 22
       },
       "latencyMs": 650,
-      "requestHash": "f97adce68b11698b52f0a32aac603eac448fbe3ed6da1d501f8f36608e075523"
+      "requestHash": "e6704c5c309510d49e11f8af5907e987a0634818b3470c57bc1e887cbbb4d117"
     },
     {
       "content": "Запросил цены у поставщиков напрямую.",
@@ -54,7 +54,7 @@
         "outputTokens": 10
       },
       "latencyMs": 650,
-      "requestHash": "710d98a3fab53ce1c6d9cb551c2d69f730961211170749ab8accbddb7b814be0"
+      "requestHash": "b9f63e64e7118ab61f43b21b4c739bae237153d9bebd917a2dcb89cab8223427"
     }
   ],
   "synthetic": true
