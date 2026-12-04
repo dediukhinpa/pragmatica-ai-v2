@@ -38,6 +38,15 @@ PLATFORM_1_1_3_COMMENTED = (
     "MASK_URL",
     "MASK_TOKEN",
 )
+# Канал MAX (платформа 1.3.0+): Прагматике не нужен, в образце только закомментирован. Значения -
+# умолчания compose.base.yml (пустой токен = канала нет).
+MAX_CHANNEL_COMMENTED = {
+    "MAX_BOT_TOKEN": "",
+    "MAX_BOT_KEY": "max",
+    "MAX_ALLOWED_USER_IDS": "",
+    "MAX_API_BASE_URL": "",
+    "MAX_POLL_INTERVAL_MS": "5000",
+}
 # Устаревшие после 1.1.3 формулировки: mask больше не профиль и в боевой набор входит.
 STALE_MASK_PHRASES = (
     "профиль compose mask",
@@ -149,6 +158,14 @@ class EnvExampleTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertRegex(text, rf"(?m)^#{name}=")
                 self.assertNotIn(name, active)
+
+    def test_max_channel_off(self) -> None:
+        """Канал MAX выключен: ни одной активной MAX_*, закомментированы с умолчаниями compose."""
+        text = loader.ENV_EXAMPLE_FILE.read_text(encoding="utf-8")
+        self.assertEqual([], sorted(n for n in active_values() if n.startswith("MAX_")))
+        for name, value in MAX_CHANNEL_COMMENTED.items():
+            with self.subTest(name=name):
+                self.assertRegex(text, rf"(?m)^#{name}={re.escape(value)}$")
 
     def test_platform_1_1_3_defaults(self) -> None:
         """Закомментированные значения равны умолчаниям платформы 1.1.3."""
