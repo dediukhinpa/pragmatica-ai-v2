@@ -51,6 +51,12 @@ describe('tools/route-manifest.ts: реальное дерево', () => {
     expect(result.problems).toEqual([]);
   });
 
+  test('клиент канала MAX (платформа 1.3.0+) известен и вне манифеста: канал выключен', () => {
+    expect(SERVICE_TABLE['platform:max/client.ts']?.skip).toBeDefined();
+    expect(result.notes.some((n) => n.startsWith('файл вне манифеста: platform:max/'))).toBe(true);
+    expect(result.rows.some((r) => r.service === 'max')).toBe(false);
+  });
+
   test('находит все проектные /docx/* как POST documents (в том числе /docx/pages)', () => {
     for (const path of DOCX_ROUTES) {
       expect(has(result.rows, 'documents', 'POST', path)).toBe(true);
@@ -344,6 +350,37 @@ describe('tools/route-manifest.ts: проблемы разбора и коман
     expect(result.problems.some((p) => p.includes('не удалось определить путь'))).toBe(true);
     expect(result.problems.some((p) => p.includes('HTTP-метод'))).toBe(true);
     expect(result.rows).toEqual([]);
+  });
+
+  test('файл с причиной skip в манифест не входит: без проблем, с примечанием', () => {
+    const skipped = join(dir, 'skipped');
+    mkdirSync(join(skipped, 'platform'), { recursive: true });
+    mkdirSync(join(skipped, 'project'), { recursive: true });
+    // Метод и путь - параметры одного вызова (как в клиенте MAX): метод разбор не определяет.
+    writeFileSync(
+      join(skipped, 'platform', 'm.ts'),
+      [
+        'export class M {',
+        '  r(method: string, path: string) {',
+        '    return requestJson({ url: `${this.baseUrl}${path}`, method });',
+        '  }',
+        "  a() { return this.r('GET', '/updates'); }",
+        '}',
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
+    const roots = {
+      platformRoot: join(skipped, 'platform'),
+      projectRoot: join(skipped, 'project'),
+    };
+    const external = { service: 'm', kind: 'external', reason: 'снаружи' } as const;
+    const strict = collectManifest({ ...roots, table: { 'platform:m.ts': { default: external } } });
+    expect(strict.problems.some((p) => p.includes('HTTP-метод'))).toBe(true);
+    const result = collectManifest({ ...roots, table: { 'platform:m.ts': { skip: 'выключен' } } });
+    expect(result.problems).toEqual([]);
+    expect(result.rows).toEqual([]);
+    expect(result.notes).toContain('файл вне манифеста: platform:m.ts: выключен');
   });
 
   test('неверный вызов: код 2', () => {
