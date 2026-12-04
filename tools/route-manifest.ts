@@ -131,6 +131,12 @@ const fileRuleSchema = z.object({
   byBase: z.record(z.string(), serviceRuleSchema).optional(),
   /** Дополнительные имена базового адреса, допустимые только в этом файле (`base`). */
   baseNames: z.array(z.string()).optional(),
+  /**
+   * Файл известен, но в манифест не входит: причина обязательна. Для внешнего сервиса, который
+   * проект не включает, а разбор его адаптера не нужен (метод и путь там - параметры одного
+   * вызова, их пары разбор не сопоставляет). Решение принято явно, а не пропущено молча.
+   */
+  skip: z.string().min(1).optional(),
 });
 /** Правило файла: сервис по умолчанию и/или по имени базового адреса. */
 export type FileRule = z.infer<typeof fileRuleSchema>;
@@ -161,6 +167,8 @@ const BITRIX24: ServiceRule = {
   kind: 'external',
   reason: 'портал Bitrix24 заказчика: внешняя система, из стека не проверяется',
 };
+const MAX_SKIP_REASON =
+  'Bot API мессенджера MAX: внешний сервис, канал у проекта выключен, проба не нужна';
 const TELEMETRY: ServiceRule = {
   service: 'telemetry',
   kind: 'external',
@@ -195,6 +203,8 @@ export const SERVICE_TABLE: Readonly<Record<string, FileRule>> = z
     'platform:anthropic-web-search/anthropic-web-page-reader.ts': { default: GATEWAY },
     'platform:telemetry/otlp-telemetry.ts': { default: TELEMETRY, baseNames: ['base'] },
     'platform:bitrix24/client.ts': { default: BITRIX24 },
+    // Канал MAX (платформа 1.3.0+) Прагматике не нужен и выключен (нет MAX_BOT_TOKEN).
+    'platform:max/client.ts': { skip: MAX_SKIP_REASON },
     'project:adapters/http-signatory-inflector.ts': { default: PSEUDONYMIZER },
     'project:document-forms-client.ts': { default: DOCUMENTS },
     'project:docx-pages-client.ts': { default: DOCUMENTS },
@@ -766,7 +776,13 @@ export function collectManifest(options: CollectOptions): ManifestResult {
   const routesPerFile = new Map<string, number>();
   const externalNotes = new Set<string>();
 
+  const skippedNotes = new Set<string>();
   for (const file of files) {
+    const skip = table[file.key]?.skip;
+    if (skip !== undefined) {
+      skippedNotes.add(`${file.key}: ${skip}`);
+      continue;
+    }
     for (const site of findSites(file, table[file.key]?.baseNames ?? [])) {
       const where = `${file.display}:${lineOf(file.sf, site.node)}`;
       const rule = ruleFor(table[file.key], site.baseName);
@@ -810,12 +826,16 @@ export function collectManifest(options: CollectOptions): ManifestResult {
 
   // Файл из таблицы, который есть в корне, но маршрутов в нём не найдено: разбор мог сломаться.
   for (const file of files) {
-    if (table[file.key] !== undefined && (routesPerFile.get(file.key) ?? 0) === 0) {
+    const rule = table[file.key];
+    if (rule !== undefined && rule.skip === undefined && (routesPerFile.get(file.key) ?? 0) === 0) {
       problems.push(`${file.display}: файл есть в SERVICE_TABLE, но маршрутов в нём не найдено`);
     }
   }
   const rows = [...rowMap.values()].sort(compareRows);
-  const notes = [...externalNotes].sort().map((n) => `внешний сервис, не пробуется: ${n}`);
+  const notes = [
+    ...[...externalNotes].sort().map((n) => `внешний сервис, не пробуется: ${n}`),
+    ...[...skippedNotes].sort().map((n) => `файл вне манифеста: ${n}`),
+  ];
   return { rows, sources, problems, notes };
 }
 
