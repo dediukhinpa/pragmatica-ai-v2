@@ -90,7 +90,14 @@ function foundWithoutPrices(entry: ShortlistEntry): ReasonPart {
     return { text: 'добавлен по вашему указанию, цен по заявке нет', origin: 'base' };
   }
   if (entry.sources.includes('knowledge')) {
-    return { text: 'найден в базе по товару заявки, цен в прайсах нет', origin: 'base' };
+    // По товарной группе («персонализация» - «гравировка») слов позиции в карточке нет:
+    // строка называет группу и совпавшие слова словаря, чтобы было видно, почему он здесь.
+    return entry.cardGroup === undefined
+      ? { text: 'найден в базе по товару заявки, цен в прайсах нет', origin: 'base' }
+      : {
+          text: `найден в базе по товарной группе ${entry.cardGroup}, цен в прайсах нет`,
+          origin: 'base',
+        };
   }
   if (entry.sources.includes('telegram')) {
     return { text: 'найден в канале по товару заявки, цен нет', origin: 'telegram' };

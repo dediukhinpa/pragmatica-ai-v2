@@ -26,6 +26,7 @@ import {
 import { latestPerLine } from '../../domain/latest-price';
 import { pickFullParts } from '../../domain/supplier-card-full';
 import { prepareSupplierForWrite } from '../../domain/requisites';
+import { cardInCategoryGroup, categoryGroupOf } from '../../domain/category-groups';
 import {
   priceSourceRank,
   productMatchesTokens,
@@ -233,6 +234,10 @@ export class MemorySupplierRepository implements SupplierRepository {
     const brand = query.brand === undefined ? '' : foldText(query.brand.trim());
     const inn = query.inn === undefined ? undefined : normalizeInn(query.inn);
     const email = query.email === undefined ? '' : normalizeEmail(query.email);
+    // Товарная группа (только по флагу вызова): члены группы ищутся тем же списком шаблонов,
+    // что и в SQL-адаптере, в категориях, видах персонализации и технологиях карточки.
+    const group =
+      query.categoryGroups === true && category !== '' ? categoryGroupOf(category) : undefined;
     const cards = [...this.items.values()]
       .filter((record) => {
         const { supplier, parts } = record;
@@ -250,7 +255,13 @@ export class MemorySupplierRepository implements SupplierRepository {
             return false;
           }
         }
-        if (category !== '' && !listHas(parts.supplies.categories, category, byWord)) return false;
+        if (
+          category !== '' &&
+          !listHas(parts.supplies.categories, category, byWord) &&
+          (group === undefined || !cardInCategoryGroup(group, parts))
+        ) {
+          return false;
+        }
         if (brand !== '' && !listHas(parts.supplies.brands, brand, byWord)) return false;
         return true;
       })

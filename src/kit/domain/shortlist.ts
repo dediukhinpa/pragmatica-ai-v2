@@ -90,6 +90,9 @@ const CANDIDATE_RATING_MAX = 5;
 const MODEL_RATING_SOURCE = 'model';
 type RatingSource = typeof MODEL_RATING_SOURCE;
 
+/** Предел пометки «по товарной группе» у строки: группа и несколько слов словаря. */
+export const CARD_GROUP_MAX_CHARS = 200;
+
 /**
  * Сведения о поставщике для строки шорт-листа (ТЗ, разд. 4). Все поля необязательны: старые
  * сохранённые записи их не содержат, а веб-кандидат знает только название и адрес страницы.
@@ -126,6 +129,12 @@ interface SupplierDetails {
   website?: string | undefined;
   /** Категории и бренды из карточки одной строкой - специализация для ранжирования. */
   specialization?: string | undefined;
+  /**
+   * Карточка нашлась только по товарной группе позиции («персонализация» - «гравировка»):
+   * группа и совпавшие слова словаря, без значений карточки. Нужна строке «почему в списке»:
+   * в названии и категориях карточки слов позиции нет.
+   */
+  cardGroup?: string | undefined;
   /** Рейтинг 1..5 по карточке; `null` и отсутствие - «нет оценки» (не ноль). */
   rating?: number | null | undefined;
   /** `model` - оценка модели; нет пометки при наличии оценки - запасное правило. */
@@ -174,6 +183,7 @@ const supplierDetailsShape = {
   leadTime: z.string().min(1).optional(),
   website: z.string().min(1).optional(),
   specialization: z.string().min(1).optional(),
+  cardGroup: z.string().min(1).max(CARD_GROUP_MAX_CHARS).optional(),
   rating: z.number().min(CANDIDATE_RATING_MIN).max(CANDIDATE_RATING_MAX).nullable().optional(),
   ratingSource: z.literal(MODEL_RATING_SOURCE).optional(),
   ratingRationale: z.string().min(1).max(SUPPLIER_RATING_RATIONALE_MAX_LENGTH).optional(),
@@ -453,6 +463,7 @@ interface Group {
   leadTime: string | undefined;
   website: string | undefined;
   specialization: string | undefined;
+  cardGroup: string | undefined;
   rating: number | null | undefined;
   ratingSource: RatingSource | undefined;
   ratingRationale: string | undefined;
@@ -533,6 +544,7 @@ export function mergeCandidates(
         leadTime: undefined,
         website: undefined,
         specialization: undefined,
+        cardGroup: undefined,
         rating: undefined,
         ratingSource: undefined,
         ratingRationale: undefined,
@@ -568,6 +580,7 @@ export function mergeCandidates(
     if (source !== 'web') {
       group.website ??= candidate.website;
       group.specialization ??= candidate.specialization;
+      group.cardGroup ??= candidate.cardGroup;
     }
     // Рейтинг, источник и обоснование берутся вместе из одного кандидата. Условие прежнее
     // (`??=`): пока оценки нет (undefined или null), её занимает следующий кандидат, в том
@@ -651,6 +664,7 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.leadTime === undefined ? {} : { leadTime: group.leadTime }),
     ...(group.website === undefined ? {} : { website: group.website }),
     ...(group.specialization === undefined ? {} : { specialization: group.specialization }),
+    ...(group.cardGroup === undefined ? {} : { cardGroup: group.cardGroup }),
     ...(group.rating === undefined ? {} : { rating: group.rating }),
     ...(group.ratingSource === undefined ? {} : { ratingSource: group.ratingSource }),
     ...(group.ratingRationale === undefined ? {} : { ratingRationale: group.ratingRationale }),

@@ -24,6 +24,11 @@ import {
 } from '../../domain/supplier-card';
 import { DomainError } from '@business-ai/core';
 import { WORD_START_SEPARATORS, wordStartPattern } from '../../domain/product-search';
+import {
+  categoryGroupConditions,
+  categoryGroupOf,
+  type CategoryGroup,
+} from '../../domain/category-groups';
 import { prepareSupplierForWrite } from '../../domain/requisites';
 import { type Supplier } from '../../domain/models';
 import { type SupplierFullParts } from '../../domain/supplier-card-full';
@@ -271,6 +276,29 @@ async function assertCardVersion(
   if (Number.isNaN(expected) || Date.parse(stored.stored_at) !== expected) {
     throw new DomainError('conflict', 'Карточку изменили после чтения: обновите данные.');
   }
+}
+
+/**
+ * Значение массива `v` в виде для шаблонов `wordStartPattern` - то же преобразование, что
+ * `spacedCategoryValue` в коде: нижний регистр, «ё» = «е», разделители - пробел, по краям пробел.
+ */
+const GROUP_VALUE_SQL =
+  `(' ' || regexp_replace(replace(lower(v), 'ё', 'е'), '${WORD_START_SEPARATORS}', ' ', 'g')` +
+  ` || ' ')`;
+
+/**
+ * Условие «карточка относится к товарной группе»: в категориях, видах персонализации или
+ * технологиях есть значение, где найдены все шаблоны одного условия группы. Шаблоны - те же
+ * `categoryGroupConditions`, что проверяет адаптер в памяти, поэтому выборки не расходятся.
+ * Предфильтра LIKE нет: альтернативу основ подстрокой не выразить, а значений у карточки мало.
+ */
+function categoryGroupSql(group: CategoryGroup, bind: (value: PgParam) => number): string {
+  const alternatives = categoryGroupConditions(group).map((patterns) => {
+    const all = patterns.map((pattern) => `${GROUP_VALUE_SQL} ~ $${bind(pattern)}`);
+    return `(${all.join(' AND ')})`;
+  });
+  return `EXISTS (SELECT 1 FROM unnest(s.categories || s.personalization_types || s.technologies) v
+           WHERE ${alternatives.join(' OR ')})`;
 }
 
 /** Поставщики в PostgreSQL. */
@@ -527,9 +555,15 @@ export class PostgresSupplierRepository implements SupplierRepository {
     ] as const) {
       const needle = foldText(raw?.trim() ?? '');
       if (needle === '') continue;
+      const plain = `EXISTS (SELECT 1 FROM unnest(s.${column}) v
+           WHERE ${startsWord(`replace(lower(v), 'ё', 'е')`, needle)})`;
+      // Товарная группа (только по флагу вызова) добавляет найденных к прежнему условию.
+      const group =
+        column === 'categories' && query.categoryGroups === true
+          ? categoryGroupOf(needle)
+          : undefined;
       conditions.push(
-        `EXISTS (SELECT 1 FROM unnest(s.${column}) v
-           WHERE ${startsWord(`replace(lower(v), 'ё', 'е')`, needle)})`,
+        group === undefined ? plain : `(${plain} OR ${categoryGroupSql(group, bind)})`,
       );
     }
     const limit = Math.min(Math.max(0, Math.trunc(query.limit)), SEARCH_CARDS_MAX_LIMIT);
