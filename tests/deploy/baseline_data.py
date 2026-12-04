@@ -96,6 +96,8 @@ ACCESS_ACTIONS: tuple[str, ...] = (
     # Этап 8y: запись карточек менеджерами закупок; закрыто, пока в политике нет явного allow.
     "suppliers.manage_cards",
     "suppliers.export",
+    # Доработки 01.12, п.1: запись цен в общую базу; закрыто, пока у бота prices нет явного allow.
+    "prices.write_base",
 )
 
 # Имена переменных боевого .env (stage-0/prod, env_names.txt, 163 имени, без значений).
