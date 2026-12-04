@@ -946,6 +946,15 @@ services:
       # 100 МБ - и умолчание, и максимум: большой файл идёт через диск (том file-spool), память
       # ядра от его размера не растёт.
       BITRIX24_MAX_FILE_BYTES: ${BITRIX24_MAX_FILE_BYTES:-104857600}
+      # Канал чата MAX (один бот): включает токен (секрет). Пусто = канала нет. Вместе с ботами
+      # Bitrix24 - ошибка старта; с одним BITRIX24_WEBHOOK_URL сочетается. Белый список user_id
+      # через запятую: пусто = бот не отвечает никому, список без токена = ошибка старта.
+      MAX_BOT_TOKEN: ${MAX_BOT_TOKEN:-}
+      MAX_BOT_KEY: ${MAX_BOT_KEY:-max}
+      MAX_ALLOWED_USER_IDS: ${MAX_ALLOWED_USER_IDS:-}
+      # Адрес Bot API; пусто = адрес адаптера по умолчанию.
+      MAX_API_BASE_URL: ${MAX_API_BASE_URL:-}
+      MAX_POLL_INTERVAL_MS: ${MAX_POLL_INTERVAL_MS:-5000}
       B24_ATTACHMENT_MAX_BYTES: ${B24_ATTACHMENT_MAX_BYTES:-20971520}
       # Запись видеозвонка (порт чата звонка): предел размера, байт, и срок скачивания, мс.
       B24_CALL_RECORDING_MAX_BYTES: ${B24_CALL_RECORDING_MAX_BYTES:-104857600}
