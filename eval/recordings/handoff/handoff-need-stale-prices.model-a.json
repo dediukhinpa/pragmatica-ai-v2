@@ -24,7 +24,7 @@
         "outputTokens": 26
       },
       "latencyMs": 400,
-      "requestHash": "9696a41e78fd5d0b6bb945315b9d4beab15dde7f87de0543c01f5391946f0bfc"
+      "requestHash": "bb23b2aef05977be215374a9e44da3b7d2879a349cde67ede63e7831252e6e7e"
     },
     {
       "content": "Передача помощнику «Актуализация прайса (ИИ агент)» поставлена: итог придёт сообщением.",
@@ -35,7 +35,7 @@
         "outputTokens": 23
       },
       "latencyMs": 400,
-      "requestHash": "52d959d91954c0aba345f80bb371ccb2920100c5c00c4472d9ee09bfe6b8fb55"
+      "requestHash": "5b126a64f1f2388bfede19cc6c07c125257f640e71f118da3284901c0e64f1b2"
     }
   ],
   "synthetic": true

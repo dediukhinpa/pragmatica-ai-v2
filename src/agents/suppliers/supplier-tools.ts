@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { categoryGroupOf, categoryGroupSentence } from '../../kit/domain/category-groups';
 import { confirmCardVerdict } from './confirm-card-right';
 import { DomainError } from '@business-ai/core';
 import {
@@ -215,7 +216,7 @@ export const findSupplierCard = defineTool<
     category?: string | undefined;
     brand?: string | undefined;
   },
-  { count: number; cards: CardView[] },
+  { count: number; cards: CardView[]; searchedWords?: string | undefined },
   SupplierCardsHost
 >({
   name: 'findSupplierCard',
@@ -224,7 +225,9 @@ export const findSupplierCard = defineTool<
     'бренду (условия действуют вместе). В ответе ИНН и телефоны маскированы: покажите ' +
     'сотруднику только то, что вернул инструмент, и не пытайтесь восстановить номера. ' +
     'Поле details - условия, доставка, документы, продукция, сервис и оценка по разделам ТЗ ' +
-    '(без логотипа и файлов).',
+    '(без логотипа и файлов). Общая товарная группа в category («персонализация», «текстиль») ' +
+    'расширяется её видами, в том числе по видам персонализации и технологиям; тогда ' +
+    'searchedWords - по каким словам искала, перескажи их сотруднику.',
   inputSchema: z
     .object({
       id: z.string().min(1).optional(),
@@ -234,7 +237,12 @@ export const findSupplierCard = defineTool<
       category: z.string().trim().min(1).max(MAX_SUPPLY_ITEM_LENGTH).optional(),
       brand: z.string().trim().min(1).max(MAX_SUPPLY_ITEM_LENGTH).optional(),
     }),
-  outputSchema: z.object({ count: z.number().int(), cards: z.array(cardViewSchema) }),
+  outputSchema: z.object({
+    count: z.number().int(),
+    cards: z.array(cardViewSchema),
+    /** «Товарная группа «…» - искала: …»: слова словаря, значений базы в строке нет. */
+    searchedWords: z.string().optional(),
+  }),
   async execute(input, host) {
     const deps = requirePort(host.supplierCards, MODULE_NAME);
     // Сочетание полей проверяет код (схема остаётся плоской).
@@ -259,15 +267,19 @@ export const findSupplierCard = defineTool<
     const queryDigits = input.query === undefined ? '' : normalizeInn(input.query);
     const byInn = input.inn ?? (INN_QUERY.test(queryDigits) ? queryDigits : undefined);
     const byName = byInn !== undefined && input.inn === undefined ? undefined : input.query;
+    // Общая товарная группа («персонализация») расширяется: иначе подстрока находила единицы.
+    const group = input.category === undefined ? undefined : categoryGroupOf(input.category);
     const cards = await deps.suppliers.searchCards({
       ...(byName === undefined ? {} : { query: byName }),
       ...(byInn === undefined ? {} : { inn: byInn }),
       ...(input.email === undefined ? {} : { email: input.email }),
       ...(input.category === undefined ? {} : { category: input.category }),
       ...(input.brand === undefined ? {} : { brand: input.brand }),
+      ...(group === undefined ? {} : { categoryGroups: true }),
       limit: SUPPLIER_SEARCH_LIMIT,
     });
-    return { count: cards.length, cards: cards.map(cardViewForModel) };
+    const found = { count: cards.length, cards: cards.map(cardViewForModel) };
+    return group === undefined ? found : { ...found, searchedWords: categoryGroupSentence(group) };
   },
 });
 

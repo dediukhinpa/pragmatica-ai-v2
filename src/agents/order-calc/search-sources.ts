@@ -17,6 +17,14 @@ import {
 } from '../../kit/domain/supplier-card';
 import { cardPlace } from '../../kit/domain/supplier-card-extra';
 import {
+  cardInCategoryGroup,
+  categoryGroupOf,
+  categoryGroupSentence,
+  matchedCategoryGroupLabels,
+  shortWordList,
+  type CategoryGroup,
+} from '../../kit/domain/category-groups';
+import {
   productQueryWithoutPackaging,
   significantProductTokens,
   splitProductParts,
@@ -97,6 +105,11 @@ interface SearchOutput {
   /** Сколько найденных поставщиков исключено из шорт-листа: у карточки «не работаем». */
   excludedInactive?: number | undefined;
   references: Array<{ documentId: string; snippet: string }>;
+  /**
+   * Позиция - общая товарная группа: карточки искались и по её видам. «Товарная группа «…» -
+   * искала: …» - слова словаря, без значений базы.
+   */
+  searchedWords?: string | undefined;
 }
 
 const searchOutputSchema = z.object({
@@ -106,6 +119,7 @@ const searchOutputSchema = z.object({
   found: z.number().int().nonnegative(),
   excludedInactive: z.number().int().positive().optional(),
   references: z.array(z.object({ documentId: z.string(), snippet: z.string() })),
+  searchedWords: z.string().optional(),
 });
 
 interface SearchInput {
@@ -228,18 +242,48 @@ function cardMatchesProduct(card: SupplierCard, phrases: readonly string[]): boo
   });
 }
 
+/** Карточка, подошедшая позиции; `group` - подошла только по товарной группе позиции. */
+interface CardMatch {
+  card: SupplierCard;
+  group?: CategoryGroup | undefined;
+}
+
+/**
+ * Товарные группы фраз позиции (название и короткие запросы), по одной на группу. Фраза
+ * попадает в группу, только если она целиком из слов группы («нанесение логотипа»): отдельные
+ * слова позиции не расширяются, иначе «персонализация обуви» привела бы всех граверов базы.
+ */
+function phraseGroups(phrases: readonly string[]): Array<{ phrase: string; group: CategoryGroup }> {
+  const found = new Map<string, { phrase: string; group: CategoryGroup }>();
+  for (const phrase of phrases) {
+    const group = categoryGroupOf(phrase);
+    if (group !== undefined && !found.has(group.id)) found.set(group.id, { phrase, group });
+  }
+  return [...found.values()];
+}
+
+/** Сколько совпавших слов группы называть в строке «почему в списке». */
+const CARD_GROUP_SHOWN_WORDS = 3;
+
+/** ««персонализация»: гравировка, вышивка» - группа и совпавшие слова словаря карточки. */
+function cardGroupText(group: CategoryGroup, card: SupplierCard): string {
+  const words = shortWordList(matchedCategoryGroupLabels(group, card), CARD_GROUP_SHOWN_WORDS);
+  return words === '' ? `«${group.name}»` : `«${group.name}»: ${words}`;
+}
+
 /**
  * Карточки, подходящие запросу: по названию (весь запрос и его слова), категории и бренду
  * (слова запроса) и по коротким запросам модели. Найденное отсеивается `cardMatchesProduct`:
  * поиск по одному слову приносит карточки, у которых это слово - лишь признак. Региона в
- * условиях `searchCards` нет, поэтому по региону поиска нет.
+ * условиях `searchCards` нет, поэтому по региону поиска нет. Фраза целиком из слов товарной
+ * группы ищется ещё и по членам группы (`phraseGroups`); такие карточки помечены группой.
  */
 async function findCards(
   deps: OrderCalcDeps,
   query: string,
   shortQueries: readonly string[] = [],
   limit: number = SOURCE_RESULT_LIMIT,
-): Promise<Map<string, SupplierCard>> {
+): Promise<Map<string, CardMatch>> {
   const calls: Array<Promise<SupplierCard[]>> = [deps.suppliers.searchCards({ query, limit })];
   for (const token of cardTokens(query)) {
     calls.push(deps.suppliers.searchCards({ category: token, wordStart: true, limit }));
@@ -251,9 +295,19 @@ async function findCards(
     calls.push(deps.suppliers.searchCards({ category: short, limit }));
   }
   const phrases = [query, ...shortQueries];
-  const found = new Map<string, SupplierCard>();
+  const groups = phraseGroups(phrases);
+  for (const { phrase } of groups) {
+    calls.push(deps.suppliers.searchCards({ category: phrase, categoryGroups: true, limit }));
+  }
+  const found = new Map<string, CardMatch>();
   for (const card of (await Promise.all(calls)).flat()) {
-    if (cardMatchesProduct(card, phrases)) found.set(card.id, card);
+    if (cardMatchesProduct(card, phrases)) {
+      found.set(card.id, { card });
+      continue;
+    }
+    // Не подошла по товару - может подойти по товарной группе фразы (только такой фразы).
+    const group = groups.find((item) => cardInCategoryGroup(item.group, card))?.group;
+    if (group !== undefined && !found.has(card.id)) found.set(card.id, { card, group });
   }
   return found;
 }
@@ -342,6 +396,7 @@ export function candidateOfCard(
   reference: string | undefined,
   now: Date,
   articles: readonly MarketPriceSample[] = [],
+  cardGroup?: string | undefined,
 ): SupplierCandidate {
   const own = stockArticlesOf(card, articles);
   const email = supplierFromCard(card).email;
@@ -362,6 +417,7 @@ export function candidateOfCard(
     ...(leadTime === undefined ? {} : { leadTime }),
     ...(card.website === undefined ? {} : { website: card.website }),
     ...(specialization === undefined ? {} : { specialization }),
+    ...(cardGroup === undefined ? {} : { cardGroup }),
     ...(prices.length === 0 ? {} : { prices: [...prices] }),
     ...(own.length === 0 ? {} : { articles: own }),
     rating: rating.value,
@@ -621,6 +677,8 @@ interface CardDraft {
   prices?: MarketPriceSample[] | undefined;
   articles?: MarketPriceSample[] | undefined;
   reference?: string | undefined;
+  /** Найден только по товарной группе позиции (см. `cardGroupText`). */
+  cardGroup?: string | undefined;
 }
 
 /** Ключ цены для склейки одинаковых цен дублей карточки. */
@@ -659,6 +717,8 @@ function mergeDuplicateDrafts(drafts: readonly CardDraft[]): CardDraft[] {
     winner.articles = [...(winner.articles ?? []), ...(other.articles ?? [])];
     winner.score = Math.max(winner.score, other.score);
     winner.reference ??= other.reference;
+    // Пометка группы остаётся, только если и дубль нашёлся лишь по группе.
+    if (other.cardGroup === undefined) winner.cardGroup = undefined;
     if (other.card.status === 'inactive' && winner.card.status !== 'inactive') {
       winner.card = { ...winner.card, status: 'inactive' };
     }
@@ -807,6 +867,8 @@ export const knowledgeSearch = {
       options.capture === undefined
         ? runTelegramSource(deps, input, context)
         : Promise.resolve();
+    // Заполняет поиск ниже, когда позиция - общая товарная группа; иначе ответ прежний.
+    const groupNote: { searchedWords?: string | undefined } = {};
     const knowledge = searchSource(
       'knowledge',
       input,
@@ -823,7 +885,18 @@ export const knowledgeSearch = {
         const pricesOf = new Map<string, MarketPriceSample[]>();
         // Артикулы прайса по поставщикам: в цены и их выбор не входят (п.9).
         const articlesOf = new Map<string, MarketPriceSample[]>();
-        const cardsMatched = new Map<string, { card: SupplierCard; queries: Set<string> }>();
+        const cardsMatched = new Map<
+          string,
+          { card: SupplierCard; queries: Set<string>; group?: CategoryGroup | undefined }
+        >();
+        // Товарные группы позиций: по ним карточки искались шире (строка «искала: ...»).
+        const searchedGroups = phraseGroups(
+          queries.flatMap((query) => [query, ...shortQueriesOf(query)]),
+        );
+        groupNote.searchedWords =
+          searchedGroups.length === 0
+            ? undefined
+            : searchedGroups.map(({ group }) => categoryGroupSentence(group)).join(' ');
         const scope = knowledgeScopeOf(input);
         // Подсказок в выдаче максимум KNOWLEDGE_REFERENCE_LIMIT, поэтому гибридный поиск по
         // следующим позициям после них впустую. Пропуск разрешён, только когда все ПРЕДЫДУЩИЕ
@@ -861,7 +934,7 @@ export const knowledgeSearch = {
               deps.log?.('order_calc_card_search_failed', {
                 code: failureCode(error),
               });
-              return new Map<string, SupplierCard>();
+              return new Map<string, CardMatch>();
             });
             const documents = await supplierIdsOfHits(deps, hits).catch(
               (error: unknown) => {
@@ -943,11 +1016,14 @@ export const knowledgeSearch = {
           for (const hit of hintsOf[index] ?? []) {
             if (!hints.has(hit.documentId)) hints.set(hit.documentId, hit.snippet);
           }
-          for (const [cardId, card] of cards) {
+          for (const [cardId, { card, group }] of cards) {
             const entry = cardsMatched.get(cardId) ?? {
               card,
               queries: new Set<string>(),
+              group,
             };
+            // Подошла по товару хоть одной позиции - пометка группы не нужна.
+            if (group === undefined) entry.group = undefined;
             entry.queries.add(query);
             cardsMatched.set(cardId, entry);
           }
@@ -979,12 +1055,13 @@ export const knowledgeSearch = {
           });
           added.add(supplierId);
         }
-        for (const [supplierId, { card, queries: matched }] of cardsMatched) {
+        for (const [supplierId, { card, queries: matched, group }] of cardsMatched) {
           if (added.has(supplierId)) continue;
           rawDrafts.push({
             card,
             score: (matched.size / queries.length) * CARD_MATCH_WEIGHT,
             reference: documentsOf.get(supplierId)?.documentId,
+            ...(group === undefined ? {} : { cardGroup: cardGroupText(group, card) }),
           });
           added.add(supplierId);
         }
@@ -1022,6 +1099,7 @@ export const knowledgeSearch = {
             draft.reference,
             deps.clock.now(),
             draft.articles,
+            draft.cardGroup,
           ),
         );
         return candidates;
@@ -1035,7 +1113,9 @@ export const knowledgeSearch = {
       options.capture,
     );
     try {
-      return await knowledge;
+      const output = await knowledge;
+      const { searchedWords } = groupNote;
+      return searchedWords === undefined ? output : { ...output, searchedWords };
     } finally {
       await telegram;
     }
@@ -1054,7 +1134,9 @@ export const searchKnowledgeSuppliers = defineTool<
     'прайсам и по карточкам (название, категории, бренды). Результат сохраняется; ' +
     'возвращаются статус, число найденных (поставщики «не работаем» не считаются, их число ' +
     'в excludedInactive) и документы-подсказки. section=suppliers или supplierId ограничивают ' +
-    'подсказки разделом поставщиков / одним поставщиком.',
+    'подсказки разделом поставщиков / одним поставщиком. Позиция - общая товарная группа ' +
+    '(«персонализация», «сладости»): карточки ищутся и по её видам, searchedWords - по каким ' +
+    'словам искала; скажи это сотруднику.',
   inputSchema: knowledgeSearchInputSchema,
   outputSchema: searchOutputSchema,
   execute: (input, deps, context) => knowledgeSearch.run(input, deps, context),

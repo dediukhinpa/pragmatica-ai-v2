@@ -30,7 +30,13 @@ import {
   type SupplierCardsDeps,
   type SupplierCardsHost,
 } from './deps';
-import { matchesSupplierFilter, resolveExportColumns } from './export-suppliers';
+import {
+  matchesSupplierFilter,
+  resolveExportColumns,
+  supplierFilterGroup,
+  supplierFilterGroupAudit,
+  supplierFilterGroupNote,
+} from './export-suppliers';
 import {
   FORM_CARDS_SHEET,
   FORM_CARD_COLUMNS,
@@ -93,7 +99,13 @@ const inputSchema = z.object({
         'офисов, складов и производств, offerings - контрактная продукция и нанесение',
     ),
   query: z.string().optional().describe('Часть названия поставщика'),
-  category: z.string().optional().describe('Товарная группа поставщика'),
+  category: z
+    .string()
+    .optional()
+    .describe(
+      'Товарная группа поставщика. Общая группа («персонализация», «текстиль», «упаковка») ' +
+        'расширяется её видами («гравировка», «пледы», «коробки»)',
+    ),
   brand: z.string().optional().describe('Бренд поставщика'),
   status: z
     .enum(SUPPLIER_STATUSES)
@@ -393,6 +405,9 @@ const AFTER_SENT_TEXT =
   'Готовый файл прислать в этот же чат: система покажет изменения и спросит подтверждение. ' +
   'Значения из файла не пересказывай.';
 
+/** С товарной группой выборка шире слов сотрудника: он должен знать, по каким словам искали. */
+const SAY_GROUP_TEXT = 'Назови сотруднику товарную группу и слова, по которым искала.';
+
 /** Отправить сотруднику анкету обновления базы поставщиков. */
 export const issueSupplierUpdateForm = defineTool<FormInput, FormOutput, SupplierCardsHost>({
   name: SUPPLIER_UPDATE_FORM_TOOL,
@@ -400,8 +415,9 @@ export const issueSupplierUpdateForm = defineTool<FormInput, FormOutput, Supplie
     'Отправить сотруднику в чат анкету Excel, чтобы он дополнил или исправил карточки ' +
     'поставщиков: пустые поля выделены, заполненный файл он присылает обратно. Без fields и ' +
     'sections в анкете вся карточка. Выборку сужают query, category, brand, status, kind, ' +
-    'onlyIncomplete. Предела числа поставщиков нет: limit - только число, которое назвал ' +
-    'сотрудник. Значения в ответ не приходят. Нужно право на запись карточек.',
+    'onlyIncomplete; общая товарная группа в category расширяется её видами. Предела числа ' +
+    'поставщиков нет: limit - только число, которое назвал сотрудник. Значения в ответ не ' +
+    'приходят. Нужно право на запись карточек.',
   sideEffect: true,
   // Повтор отправил бы в чат ещё один файл с данными поставщиков, поэтому только по кнопке.
   replay: 'confirm',
@@ -426,9 +442,11 @@ export const issueSupplierUpdateForm = defineTool<FormInput, FormOutput, Supplie
     const workbook = requirePort(deps.formWorkbook, 'сборка файла Excel');
     const plan = planForm(input);
     const filters = FILTER_KEYS.filter((key) => input[key] !== undefined);
+    const group = supplierFilterGroup(input);
     const scope =
       `fields=${plan.columns.map((column) => column.key).join(',')} ` +
-      `sheets=${plan.sheets.join(',')} filters=${filters.join(',')}`;
+      `sheets=${plan.sheets.join(',')} filters=${filters.join(',')}` +
+      supplierFilterGroupAudit(group);
     const cards = await selectCards(deps, input, plan);
     if (cards === null) {
       await auditForm(deps, context, userId, 'base_too_long', scope);
@@ -436,7 +454,7 @@ export const issueSupplierUpdateForm = defineTool<FormInput, FormOutput, Supplie
     }
     if (cards.length === 0) {
       await auditForm(deps, context, userId, 'empty', scope);
-      throw new DomainError('not_found', EMPTY_TEXT);
+      throw new DomainError('not_found', `${EMPTY_TEXT}${supplierFilterGroupNote(group)}`);
     }
     // Все файлы собираются до отправки первого: при отказе сотрудник не получит половину.
     let files: ReturnType<typeof buildFiles>;
@@ -466,8 +484,9 @@ export const issueSupplierUpdateForm = defineTool<FormInput, FormOutput, Supplie
     return {
       status: 'sent',
       message:
-        `Анкета отправлена: поставщиков ${cards.length}, файлов ${files.length}. ` +
-        AFTER_SENT_TEXT,
+        `Анкета отправлена: поставщиков ${cards.length}, файлов ${files.length}.` +
+        `${supplierFilterGroupNote(group)} ` +
+        (group === undefined ? AFTER_SENT_TEXT : `${AFTER_SENT_TEXT} ${SAY_GROUP_TEXT}`),
       suppliers: cards.length,
       files: files.length,
     };

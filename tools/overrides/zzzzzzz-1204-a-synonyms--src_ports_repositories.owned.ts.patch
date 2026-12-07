@@ -1,0 +1,17 @@
+--- src/ports/repositories.owned.ts
++++ src/ports/repositories.owned.ts
+@@ -108,6 +108,14 @@
+    * любой подстрокой: короткое «мед» не должно ловить «Медаль» и «медный».
+    */
+   wordStart?: boolean | undefined;
++  /**
++   * `true` - если `category` - товарная группа из словаря (`categoryGroupOf`), карточка
++   * подходит и по любому члену группы в категориях, видах персонализации или технологиях
++   * (`categoryGroupConditions`). Прежнее условие по `category` остаётся. Флаг ставит только
++   * вызов, где запрос целиком - товарная группа: поиск по отдельным словам позиции не
++   * расширяется, иначе пул кандидатов раздулся бы.
++   */
++  categoryGroups?: boolean | undefined;
+   limit: number;
+ }
+ /** Условия записи импорта прайса (см. `PriceRepository.saveImport`). */

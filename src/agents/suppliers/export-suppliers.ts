@@ -15,6 +15,12 @@ import { assertEmployeeChatTurn } from '@business-ai/core';
 import { requirePort } from '@business-ai/core';
 import { stableHash } from '@business-ai/core';
 import { cardCellValue } from './card-cells';
+import {
+  cardInCategoryGroup,
+  categoryGroupOf,
+  categoryGroupSentence,
+  type CategoryGroup,
+} from '../../kit/domain/category-groups';
 import { SUPPLIER_AUDIT_EXPORT, type SupplierCardsDeps, type SupplierCardsHost } from './deps';
 import {
   resolveSupplierColumn,
@@ -77,6 +83,12 @@ const ACCESS_UNAVAILABLE_TEXT =
   'Не удалось проверить, что сотрудник руководитель отдела, поэтому файл не создан. ' +
   'Скажи сотруднику, что это временный сбой, и предложи повторить запрос чуть позже.';
 const EMPTY_TEXT = 'По этим условиям поставщиков в базе нет, файл не создан.';
+const SAY_SENT_TEXT =
+  'Скажи сотруднику коротко, что отправил файл и какие в нём поля; значения не пересказывай.';
+/** С товарной группой сотрудник должен узнать, по каким словам искали: выборка шире запроса. */
+const SAY_SENT_GROUP_TEXT =
+  'Скажи сотруднику коротко, что отправил файл, какие в нём поля и по каким словам искала; ' +
+  'значения не пересказывай.';
 const TOO_MANY_TEXT =
   `Подходящих поставщиков больше ${SUPPLIER_EXPORT_MAX_ROWS}: файл не создан. ` +
   'Предложи сотруднику сузить выборку (статус, товарная группа, бренд, часть названия).';
@@ -92,7 +104,13 @@ const inputSchema = z.object({
         '«условия оплаты»). Название поставщика добавляется само. Не добавляй поля от себя.',
     ),
   query: z.string().optional().describe('Часть названия поставщика'),
-  category: z.string().optional().describe('Товарная группа поставщика'),
+  category: z
+    .string()
+    .optional()
+    .describe(
+      'Товарная группа поставщика. Общая группа («персонализация», «текстиль», «упаковка») ' +
+        'расширяется её видами («гравировка», «пледы», «коробки»)',
+    ),
   brand: z.string().optional().describe('Бренд поставщика'),
   status: z
     .enum(SUPPLIER_STATUSES)
@@ -126,7 +144,30 @@ function includesFolded(haystack: readonly string[], needle: string): boolean {
   return haystack.some((item) => foldText(item).includes(needle));
 }
 
-/** Проверка карточки по фильтру сотрудника: условия действуют вместе. */
+/**
+ * Товарная группа фильтра сотрудника (`categoryGroupOf`): запрос целиком из слов одной группы.
+ * Нет - товарная группа ищется прежней подстрокой.
+ */
+export function supplierFilterGroup(input: SupplierListFilter): CategoryGroup | undefined {
+  const category = foldText(input.category ?? '');
+  return category === '' ? undefined : categoryGroupOf(category);
+}
+
+/** Что дописать в сводку для сотрудника: « Товарная группа «…» - искала: …»; без группы - ''. */
+export function supplierFilterGroupNote(group: CategoryGroup | undefined): string {
+  return group === undefined ? '' : ` ${categoryGroupSentence(group)}`;
+}
+
+/** Поле аудита: ключ группы из словаря (не значение фильтра); без группы - ничего. */
+export function supplierFilterGroupAudit(group: CategoryGroup | undefined): string {
+  return group === undefined ? '' : ` group=${group.id}`;
+}
+
+/**
+ * Проверка карточки по фильтру сотрудника: условия действуют вместе. Товарная группа - прежняя
+ * подстрока в категориях либо, если запрос - группа из словаря, любой её член по началу слова
+ * в категориях, видах персонализации и технологиях карточки.
+ */
 export function matchesSupplierFilter(card: SupplierCard, input: SupplierListFilter): boolean {
   const status: SupplierStatus | undefined = input.status;
   // У поставщика может быть несколько типов: он подходит, если среди них есть нужный.
@@ -134,7 +175,10 @@ export function matchesSupplierFilter(card: SupplierCard, input: SupplierListFil
   const query = foldText(input.query ?? '');
   if (query !== '' && !foldText(card.name).includes(query)) return false;
   const category = foldText(input.category ?? '');
-  if (category !== '' && !includesFolded(card.supplies.categories, category)) return false;
+  if (category !== '' && !includesFolded(card.supplies.categories, category)) {
+    const group = supplierFilterGroup(input);
+    if (group === undefined || !cardInCategoryGroup(group, card)) return false;
+  }
   const brand = foldText(input.brand ?? '');
   return brand === '' || includesFolded(card.supplies.brands, brand);
 }
@@ -246,7 +290,10 @@ async function collectRows(
 /** Результат записи аудита: успех или код отказа. */
 type AuditResult = 'ok' | 'denied' | 'not_employee_turn' | 'empty' | 'too_many_rows' | 'too_large';
 
-/** Запись аудита: действие, число строк, ключи полей и имена фильтров - без значений. */
+/**
+ * Запись аудита: действие, число строк, ключи полей и имена фильтров - без значений; у
+ * товарной группы - ключ группы из словаря.
+ */
 async function auditExport(
   deps: SupplierCardsDeps,
   fact: {
@@ -257,6 +304,8 @@ async function auditExport(
     rows: number;
     fields: readonly string[];
     filters: readonly string[];
+    /** Товарная группа запроса: в запись идёт только её ключ. */
+    group: CategoryGroup | undefined;
   },
 ): Promise<void> {
   const at = deps.clock.now().toISOString();
@@ -269,7 +318,8 @@ async function auditExport(
         agent: fact.agentId,
         action: SUPPLIER_AUDIT_EXPORT,
         details:
-          `rows=${fact.rows} fields=${fact.fields.join(',')} filters=${fact.filters.join(',')}`,
+          `rows=${fact.rows} fields=${fact.fields.join(',')} filters=${fact.filters.join(',')}` +
+          supplierFilterGroupAudit(fact.group),
         result: fact.result,
       },
       `${SUPPLIER_AUDIT_EXPORT}:${fact.operationId}:${fact.result}`,
@@ -308,7 +358,9 @@ export const exportSuppliers = defineTool<ExportInput, ExportOutput, SupplierCar
     'Выгрузить базу поставщиков файлом xlsx в чат сотруднику. fields - только поля, которые ' +
     'сотрудник назвал в запросе (название и ИНН добавляются сами); значения в ответ не ' +
     'приходят - читает и пишет в файл код. Можно сузить выборку: query (часть названия), ' +
-    'category, brand, status. Больше предела строк или размера файл не создаётся.',
+    'category, brand, status. Общая товарная группа в category («персонализация», ' +
+    '«текстиль») расширяется её видами; по каким словам искала, скажет ответ. Больше ' +
+    'предела строк или размера файл не создаётся.',
   sideEffect: true,
   // Другой тред или время - другой файл в чате, поэтому повтор после падения только по кнопке.
   replay: 'confirm',
@@ -325,7 +377,8 @@ export const exportSuppliers = defineTool<ExportInput, ExportOutput, SupplierCar
   async execute(input, host, context) {
     const deps = requirePort(host.supplierCards, MODULE_NAME);
     const filters = FILTER_KEYS.filter((key) => (input[key] ?? '') !== '');
-    const base = { actor: actorOf(context), agentId: context.agentId };
+    const group = supplierFilterGroup(input);
+    const base = { actor: actorOf(context), agentId: context.agentId, group };
     const operationId = context.operationId;
     /** Отказ: запись в аудит и ошибка инструмента (рантайм её не кэширует). */
     const refuse = async (
@@ -367,7 +420,8 @@ export const exportSuppliers = defineTool<ExportInput, ExportOutput, SupplierCar
       return refuse('too_large', new DomainError('invalid_input', TOO_LARGE_TEXT), fieldKeys);
     }
     if (collected.rows.length === 0) {
-      return refuse('empty', new DomainError('not_found', EMPTY_TEXT), fieldKeys);
+      const empty = `${EMPTY_TEXT}${supplierFilterGroupNote(group)}`;
+      return refuse('empty', new DomainError('not_found', empty), fieldKeys);
     }
     // Значения ячеек пишутся как есть, без safeCell: сервис выгрузки сам пишет строки текстом
     // (data_type "s"), поэтому «=...» не исполняется, а второй слой дал бы видимый апостроф.
@@ -402,8 +456,8 @@ export const exportSuppliers = defineTool<ExportInput, ExportOutput, SupplierCar
       status: 'sent',
       message:
         `Файл отправлен в чат: ${sheet.rows.length} поставщиков, ` +
-        `столбцов ${sheet.columns.length}. ` +
-        'Скажи сотруднику коротко, что отправил файл и какие в нём поля; значения не пересказывай.',
+        `столбцов ${sheet.columns.length}.${supplierFilterGroupNote(group)} ` +
+        (group === undefined ? SAY_SENT_TEXT : SAY_SENT_GROUP_TEXT),
       fileName: file.fileName,
       rows: sheet.rows.length,
       columns: sheet.columns,
