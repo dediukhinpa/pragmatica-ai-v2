@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CancelledError, DomainError, assertEmployeeChatTurn, defineTool } from '@business-ai/core';
-import type { BotFileRef, ImageAttachment } from '@business-ai/core';
+import type { AttachmentBundle, BotFileRef, ImageAttachment } from '@business-ai/core';
 import {
   attachmentsSignal,
   buildAttachmentContext,
@@ -10,6 +10,7 @@ import {
 import { notePhotosSeen } from './agents/order-calc/photo-hint';
 import type { ChatAttachmentsHost } from './agents/order-calc/read-chat-attachments';
 import { attachmentFields } from './agents/order-calc/read-intake-source';
+import { releaseAttachments } from './agents/shared/attachment-release';
 import { noteAttachmentText } from './agents/suppliers/document-source-text';
 import { annotateTextWithPages } from './docx-pages';
 import { supportsDocxLayout, type DocxLayoutClient } from './docx-pages-client';
@@ -349,8 +350,9 @@ async function buildRead(
     cacheable: false,
   };
   if (reader === undefined) return empty;
+  let bundle: AttachmentBundle | undefined;
   try {
-    const bundle = await reader.fetchAttachments({
+    bundle = await reader.fetchAttachments({
       botFiles: refs,
       signal: attachmentsSignal(signal),
     });
@@ -397,6 +399,10 @@ async function buildRead(
     deps.log?.('intake_attachments_failed', {});
     const note = 'не удалось прочитать вложения (сбой чтения файлов)';
     return { ...empty, notes: [note], failures: [note] };
+  } finally {
+    // Байты нужны до конца разбора, чтения сканов и раскладки docx по страницам; в кэш идёт
+    // только текст. Бюджет скачиваний возвращается при любом выходе, включая отмену.
+    releaseAttachments(bundle);
   }
 }
 

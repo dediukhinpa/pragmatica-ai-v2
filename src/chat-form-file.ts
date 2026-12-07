@@ -1,7 +1,8 @@
 import { base64Of, extensionOf, requirePort, sha256HexSync } from '@business-ai/core';
-import type { BitrixAttachment, ToolContext } from '@business-ai/core';
+import type { AttachmentBundle, BitrixAttachment, ToolContext } from '@business-ai/core';
 import type { DocumentsDeps } from './agents/documents/deps';
 import { attachmentsSignal } from './agents/order-calc/attachment-context';
+import { releaseAttachments } from './agents/shared/attachment-release';
 
 /**
  * Присланный файл, который нужно заполнить или взять за форму (п.11). Файлы берутся только из
@@ -46,6 +47,25 @@ export async function pickFormFile(
     botFiles: refs,
     signal: attachmentsSignal(context.signal),
   });
+  try {
+    return choose(bundle, wanted, extensions);
+  } finally {
+    // Выбранный файл уходит вызывающему, но бюджет возвращается здесь, при выходе. Бюджет
+    // ограничивает одновременные скачивания, а память байтов освобождает сборщик мусора:
+    // невыбранные файлы чата становятся мусором сразу, а выбранный (не больше предела
+    // B24_ATTACHMENT_MAX_BYTES) живёт до ответа сервиса форм. Держать резерв на время работы
+    // сервиса значило бы задерживать скачивания других сотрудников, а отдать `release()`
+    // вызывающим - вернуть забытый вызов в каждый из трёх инструментов.
+    releaseAttachments(bundle);
+  }
+}
+
+/** Выбор из скачанного: по имени либо единственный подходящий; копии одного файла - один. */
+function choose(
+  bundle: AttachmentBundle,
+  wanted: string | undefined,
+  extensions: readonly string[],
+): PickedFormFile {
   const byHash = new Map<string, BitrixAttachment[]>();
   for (const file of bundle.attachments) {
     const hash = hashOf(file);

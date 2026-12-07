@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CancelledError, DomainError } from '@business-ai/core';
-import type { BotFileRef } from '@business-ai/core';
+import type { AttachmentBundle, BotFileRef } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
 import {
   attachmentsSignal,
@@ -11,6 +11,7 @@ import {
 } from './attachment-context';
 import { DEFAULT_ATTACHMENT_CONTEXT_MAX_CHARS, type OrderCalcDeps } from './deps';
 import { notePhotosSeen } from './photo-hint';
+import { releaseAttachments } from '../shared/attachment-release';
 import {
   INTAKE_ATTACHMENT_NAME_MAX_CHARS,
   INTAKE_ATTACHMENTS_MAX_ITEMS,
@@ -139,8 +140,9 @@ export async function readAttachmentFields(
 ): Promise<AttachmentFields> {
   const reader = deps.attachments;
   if (reader === undefined) return {};
+  let bundle: AttachmentBundle | undefined;
   try {
-    const bundle = await reader.fetchAttachments({ ...request, signal: attachmentsSignal(signal) });
+    bundle = await reader.fetchAttachments({ ...request, signal: attachmentsSignal(signal) });
     const context = await buildAttachmentContext(bundle, deps.parser, {
       maxChars: deps.attachmentMaxChars ?? DEFAULT_ATTACHMENT_CONTEXT_MAX_CHARS,
       ...(deps.sniffAttachmentFormat === true ? { sniffContent: true } : {}),
@@ -160,6 +162,10 @@ export async function readAttachmentFields(
       attachmentTexts: [],
       attachmentNotes: ['не удалось прочитать вложения (сбой чтения файлов)'],
     };
+  } finally {
+    // Байты файлов нужны до конца разбора и чтения картинок, а не до возврата из скачивания:
+    // только тогда общий бюджет скачиваний можно отдать следующему чтению (и при отмене тоже).
+    releaseAttachments(bundle);
   }
 }
 

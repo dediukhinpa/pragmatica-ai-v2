@@ -1,8 +1,9 @@
 import { CancelledError } from '@business-ai/core';
-import type { BotFileRef } from '@business-ai/core';
+import type { AttachmentBundle, BotFileRef } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
 import { assertEmployeeChatTurn } from '@business-ai/core';
 import { attachmentsSignal, safeAttachmentName } from './attachment-context';
+import { releaseAttachments } from '../shared/attachment-release';
 import type { ChatAttachmentsHost } from './read-chat-attachments';
 
 /**
@@ -84,8 +85,9 @@ export async function readChatFileBytes(
   const [file] = matches;
   if (file === undefined) return { status: 'not_found', available: all };
   if (matches.length > 1) return { status: 'ambiguous', candidates: matches.map(labelOf) };
+  let bundle: AttachmentBundle | undefined;
   try {
-    const bundle = await deps.attachments.fetchAttachments({
+    bundle = await deps.attachments.fetchAttachments({
       botFiles: [file],
       signal: attachmentsSignal(context.signal),
     });
@@ -108,5 +110,13 @@ export async function readChatFileBytes(
       name: labelOf(file),
       message: `не удалось прочитать вложение ${labelOf(file)} (сбой чтения файлов)`,
     };
+  } finally {
+    // Байты уходят вызывающему, но бюджет возвращается здесь, при выходе. Бюджет ограничивает
+    // одновременные скачивания, а память байтов освобождает сборщик мусора, когда на них нет
+    // ссылок. Вызывающий (openChatTemplate) кладёт байты в хранилище книги на срок её жизни:
+    // держать резерв до конца работы с книгой значило бы занимать бюджет простаивающими
+    // книгами, а протащить `release()` через результат - вернуть забытый вызов в каждое место
+    // использования. Вне учёта остаётся один файл не больше предела B24_ATTACHMENT_MAX_BYTES.
+    releaseAttachments(bundle);
   }
 }

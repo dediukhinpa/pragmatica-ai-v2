@@ -1,0 +1,34 @@
+--- src/application/agents/order-calc/save-intake-request.ts
++++ src/application/agents/order-calc/save-intake-request.ts
+@@ -1,8 +1,10 @@
+ import { z } from 'zod';
+ import { CancelledError, DomainError, ExternalAccessDeniedError } from '@business-ai/core';
++import type { AttachmentBundle } from '@business-ai/core';
+ import { purchaseRequestSchema, type PurchaseRequest, type RequestItem } from '../../../domain/models';
+ import { defineTool } from '@business-ai/core';
+ import { predecessorOf, recordWorkOwner, stableHash } from '@business-ai/core';
++import { releaseAttachments } from '../shared/attachment-release';
+ import { workSubject } from '../shared/work-owner.owned';
+ import { setActiveRequest } from './active-request';
+ import { attachmentsSignal, buildAttachmentContext } from './attachment-context';
+@@ -201,8 +203,9 @@
+   signal?: AbortSignal,
+ ): Promise<string[]> {
+   if (deps.attachments === undefined) return [];
++  let bundle: AttachmentBundle | undefined;
+   try {
+-    const bundle = await deps.attachments.fetchAttachments({
++    bundle = await deps.attachments.fetchAttachments({
+       taskRef,
+       ...(dealRef === '' ? {} : { dealRef }),
+       signal: attachmentsSignal(signal),
+@@ -218,6 +221,9 @@
+   } catch (error) {
+     if (error instanceof CancelledError) throw error;
+     return [];
++  } finally {
++    // Бюджет скачиваний возвращается после разбора: дальше нужны только тексты, не байты.
++    releaseAttachments(bundle);
+   }
+ }
+ 
