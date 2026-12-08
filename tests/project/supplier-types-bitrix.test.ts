@@ -324,8 +324,9 @@ describe('команда: пробный прогон, запись, повто�
     expect(path).toBe(`${DEFAULT_OUT_DIR}/supplier-types-2026-12-08-dry-run.docx`);
     expect(text).toContain(`Файл Word: ${path}`);
     const name = 'supplier-types-2026-12-08-dry-run.docx';
-    expect(text).toContain(`docker cp pragmatika-app-1:${path} /tmp/${name}`);
-    expect(text).toContain('scp <хост>:/tmp/supplier-types-2026-12-08-dry-run.docx .');
+    expect(text).toContain(`(umask 077 && docker exec pragmatika-app-1 cat ${path} > ~/${name})`);
+    expect(text).toContain('scp <хост>:supplier-types-2026-12-08-dry-run.docx .');
+    expect(text).not.toContain('docker cp');
   });
 
   test('вывод: только числа и коды, без названий и ИНН', async () => {

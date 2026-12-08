@@ -1340,11 +1340,13 @@ docker exec pragmatika-app-1 bun run src/background-cli.ts supplier-types-bitrix
 
 **7. Файл Word.** Пробный и боевой прогоны пишут
 `/tmp/supplier-types-bitrix/supplier-types-<дата>-dry-run|apply.docx` внутри контейнера (права
-600). Команда печатает путь и готовые команды:
+600). Команда печатает путь и готовые команды. `/tmp` контейнера app - tmpfs, `docker cp` его не
+видит, поэтому файл читается через `cat` (umask 077 - права 600 и на хосте):
 
 ```bash
-docker cp pragmatika-app-1:/tmp/supplier-types-bitrix/supplier-types-<дата>-apply.docx /tmp/
-scp <хост>:/tmp/supplier-types-<дата>-apply.docx .
+(umask 077 && docker exec pragmatika-app-1 cat \
+  /tmp/supplier-types-bitrix/supplier-types-<дата>-apply.docx > ~/supplier-types-<дата>-apply.docx)
+scp <хост>:supplier-types-<дата>-apply.docx .
 ```
 
 Разделы файла: «Прочие» (название, ИНН, товарные группы, источник карточки); «Спорные»; «Тип

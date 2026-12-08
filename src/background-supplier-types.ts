@@ -249,8 +249,10 @@ export async function runSupplierTypesCommand(
   for (const line of formatTypesCounts(counts, args.apply)) print(line);
   print('');
   print(`Файл Word: ${path}`);
-  print(`Забрать с сервера: docker cp ${APP_CONTAINER}:${path} /tmp/${name}`);
-  print(`Забрать к себе: scp ${args.host}:/tmp/${name} .`);
+  // /tmp контейнера app - tmpfs (compose.project.yml): `docker cp` его не видит, файл читается
+  // через `cat`. umask 077 - чтобы и на хосте у файла с названиями и ИНН были права 600.
+  print(`Забрать с сервера: (umask 077 && docker exec ${APP_CONTAINER} cat ${path} > ~/${name})`);
+  print(`Забрать к себе: scp ${args.host}:${name} .`);
   if (incomplete || counts.failed > 0) return EXIT_INCOMPLETE;
   return EXIT_OK;
 }
