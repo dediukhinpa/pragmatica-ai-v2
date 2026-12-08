@@ -1,0 +1,314 @@
+--- src/application/agents/suppliers/crm-sync-apply.ts
++++ src/application/agents/suppliers/crm-sync-apply.ts
+@@ -1,12 +1,12 @@
+-import { stableHash } from '@business-ai/core';
++import { DomainError, stableHash } from '@business-ai/core';
+ import type { Clock } from '@business-ai/core';
+-import { MAX_CONTACTS, MAX_SUPPLY_ITEMS, normalizeEmail, normalizePhone, type SupplierCard } from '../../../domain/supplier-card';
++import { MAX_CONTACTS, MAX_SUPPLY_ITEMS, cardStatuses, normalizeEmail, normalizePhone, type SupplierCard, type SupplierStatus, type SupplierTerms } from '../../../domain/supplier-card';
+ import { MAX_SUPPLIER_LOCATIONS, MAX_SUPPLIER_OFFERINGS } from '../../../domain/supplier-card-extra';
+ import { normalizeSupplierName } from '../../../domain/shortlist';
+ import { enrichOrCreateSupplier, prepareFields, type DomainIndex, type EnrichmentFields, type EnrichmentOptions, type EnrichmentOutcome, type EnrichmentSource, type EnrichmentSuppliers } from './card-enrichment';
+ import { findEnrichmentConflicts } from './card-enrichment-conflicts';
+ import { supplierTypeUnknown } from './card-follow-ups';
+-import type { SupplierCardFields } from './card-fields';
++import { applyFieldsToCard, type SupplierCardFields } from './card-fields';
+ 
+ /**
+  * Запись одной компании CRM в карточку (решение владельца 01.12, 9а): пишутся только ПУСТЫЕ
+@@ -28,8 +28,64 @@
+ const MAX_ATTEMPTS = 2;
+ /** Поля с одним значением, которые CRM умеет заполнять (название есть у карточки всегда). */
+ const FILLABLE_SCALARS = ['inn', 'kpp', 'ogrn', 'legalAddress', 'website'] as const;
++/**
++ * Поля анкеты CRM (patch-137, решение владельца 08.12): пишутся только в пустое поле карточки.
++ * Тип существующей карточки отсюда не пишется (его ставит разовая разметка patch-136 и
++ * сотрудник), вид - только пустой. НДС, оборот, «что поставляет» и условия - ниже, отдельно.
++ */
++const PROFILE_KEYS = [
++  'directorName',
++  'productionCity',
++  'address',
++  'strengths',
++  'weaknesses',
++  'supplierKinds',
++  'technologies',
++  'personalizationTypes',
++  'paymentNotes',
++  'documentFlow',
++  'contractNotes',
++  'freeDelivery',
++  'agencyDiscountPercent',
++  'minOrderAmount',
++  'foundedYear',
++  'customers',
++  'competitiveAdvantages',
++  'samplesAvailable',
++  'samplesTerms',
++  'claimsHandling',
++  'packaging',
++  'hasOwnDesigners',
++  'designServices',
++  'marketingSupport',
++  'trainingFormats',
++  'additionalServices',
++  'hasQualityControl',
++  'okved',
++  'employeeCount',
++  'analytics',
++] as const satisfies ReadonlyArray<keyof SupplierCardFields & keyof SupplierCard>;
++/** Списки «что поставляет», которые заполняет анкета. */
++const SUPPLY_LISTS = ['categories', 'regions'] as const;
++const TERM_KEYS = ['payment', 'delivery', 'minBatch', 'leadTime', 'discounts'] as const;
++/**
++ * Расхождения ищутся только по реквизитам, сайту, названию и контактам (как до patch-137): поля
++ * анкеты - свободный текст, их расхождение с ручным значением было бы почти у каждой карточки и
++ * завалило бы отчёт руководителю закупок, а заменить ручное значение всё равно нельзя.
++ */
++const DIFFERENCE_FIELDS: ReadonlySet<string> = new Set<string>(FILLABLE_SCALARS);
+ /** Имя поля контактов в итогах. */
+ export const CONTACTS_FIELD = 'contacts';
++/** Имена в итогах: тип записан в пустое поле и тип записан вместо «прочего» (patch-137). */
++export const STATUSES_FIELD = 'statuses';
++export const STATUSES_FROM_OTHER_FIELD = 'statusesFromOther';
++/**
++ * Набор типов, который заменяется типом из CRM (решение владельца 08.12, вечер): «прочий» на бою
++ * поставила разовая разметка patch-136 карточкам, для которых тогда не нашлось компании Bitrix24.
++ * Пофилдового источника или журнала типа в базе нет (`updatedBy` один на карточку и меняется
++ * при любой правке), поэтому признак - сам набор: ровно «прочий».
++ */
++const REPLACEABLE_STATUSES: readonly SupplierStatus[] = ['other'];
+ const NAME_FIELD = 'name';
+ 
+ /** Что уточнить у карточки, которую завёл проход CRM: тип поставщика и (или) его вид. */
+@@ -108,6 +164,7 @@
+     });
+   }
+   for (const { field, current, proposed } of findEnrichmentConflicts(card, fields)) {
++    if (!DIFFERENCE_FIELDS.has(field)) continue;
+     differences.push({ field, current, proposed, fingerprint: stableHash([current, proposed]) });
+   }
+   if (card.contacts.length > 0) {
+@@ -121,16 +178,69 @@
+   return differences;
+ }
+ 
+-/** Поля компании, которых в карточке нет: только их разрешено записать. */
++/** Поле карточки пусто: значения нет, пустая строка или пустой список. */
++function isBlank(value: unknown): boolean {
++  return value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
++}
++
++/** Поля анкеты, у которых в карточке пусто (кроме НДС и оборота: они парные). */
++function emptyProfileFields(card: SupplierCard, fields: SupplierCardFields): SupplierCardFields {
++  const fill: SupplierCardFields = {};
++  for (const key of PROFILE_KEYS) {
++    const value: unknown = fields[key];
++    if (value !== undefined && isBlank(Reflect.get(card, key))) Reflect.set(fill, key, value);
++  }
++  for (const key of SUPPLY_LISTS) {
++    const value = fields[key];
++    if (value !== undefined && value.length > 0 && card.supplies[key].length === 0) {
++      fill[key] = value;
++    }
++  }
++  const terms: SupplierTerms = {};
++  for (const key of TERM_KEYS) {
++    const value = fields.terms?.[key];
++    if (value !== undefined && isBlank(card.terms[key])) terms[key] = value;
++  }
++  if (Object.keys(terms).length > 0) fill.terms = terms;
++  return fill;
++}
++
++/** НДС: режим - в пустой; ставка - в пустую и только у плательщика (с НДС). */
++function emptyVat(card: SupplierCard, fields: SupplierCardFields, fill: SupplierCardFields): void {
++  if (fields.vatMode !== undefined && card.vatMode === undefined) fill.vatMode = fields.vatMode;
++  const mode = card.vatMode ?? fill.vatMode;
++  const rate = fields.vatRatePercent;
++  if (rate !== undefined && card.vatRatePercent === undefined && mode === 'with_vat') {
++    fill.vatRatePercent = rate;
++  }
++}
++
++/** Оборот одной суммой и по годам - одно поле по смыслу: пишется, только если пусты оба. */
++function emptyTurnover(
++  card: SupplierCard,
++  fields: SupplierCardFields,
++  fill: SupplierCardFields,
++): void {
++  if (card.turnoverRub !== undefined || !isBlank(card.turnoverByYear)) return;
++  if (fields.turnoverRub !== undefined) fill.turnoverRub = fields.turnoverRub;
++  if (fields.turnoverByYear !== undefined) fill.turnoverByYear = fields.turnoverByYear;
++}
++
++/**
++ * Поля компании, которых в карточке нет: только их разрешено записать. Название не пишется
++ * никогда, контакты - только в пустой список, поля анкеты - только в пустые поля.
++ */
+ export function emptyFieldsOnly(
+   card: SupplierCard,
+   fields: SupplierCardFields,
+ ): SupplierCardFields {
+-  const fill: SupplierCardFields = {};
++  const fill: SupplierCardFields = emptyProfileFields(card, fields);
+   for (const key of FILLABLE_SCALARS) {
+     const value = fields[key];
+     if (value !== undefined && card[key] === undefined) fill[key] = value;
+   }
++  emptyVat(card, fields, fill);
++  emptyTurnover(card, fields, fill);
+   if (card.contacts.length === 0 && fields.contacts !== undefined) fill.contacts = fields.contacts;
+   return fill;
+ }
+@@ -167,6 +277,64 @@
+   return clarify;
+ }
+ 
++/** Как записать тип из CRM: `fill` - в пустой, `from_other` - вместо «прочего», null - никак. */
++export type CrmTypeChange = 'fill' | 'from_other';
++
++function sameStatuses(left: readonly SupplierStatus[], right: readonly SupplierStatus[]): boolean {
++  return left.length === right.length && left.every((status) => right.includes(status));
++}
++
++/**
++ * Записывать ли тип из CRM в карточку (решение владельца 08.12, вечер): тип не назван - пишется;
++ * ровно «прочий» - заменяется типом CRM; любой другой тип или набор (действующий, потенциальный,
++ * не действующий) - ручной или по полю Bitrix24, не трогается.
++ */
++export function crmTypeChange(
++  card: Pick<SupplierCard, 'status' | 'statuses'>,
++  statuses: readonly SupplierStatus[] | undefined,
++): CrmTypeChange | null {
++  if (statuses === undefined || statuses.length === 0) return null;
++  if (supplierTypeUnknown(card)) return 'fill';
++  const current = cardStatuses(card);
++  if (!sameStatuses(current, REPLACEABLE_STATUSES) || sameStatuses(current, statuses)) return null;
++  return 'from_other';
++}
++
++/**
++ * Записать тип из CRM отдельной записью: общее обогащение тип не переносит (его называет только
++ * сотрудник или файл), а здесь правило владельца. Карточка перечитывается перед записью, при
++ * конфликте версий - ещё раз: тип, который за это время назвал сотрудник, не затирается.
++ */
++async function writeCrmType(
++  deps: CompanyApplyDeps,
++  supplierId: string,
++  statuses: readonly SupplierStatus[] | undefined,
++): Promise<{ field: string | null; card: SupplierCard | null }> {
++  for (let attempt = 1; ; attempt += 1) {
++    const card = await deps.suppliers.getCard(supplierId);
++    if (card === null) return { field: null, card: null };
++    const change = crmTypeChange(card, statuses);
++    if (change === null || statuses === undefined) return { field: null, card };
++    const next = applyFieldsToCard(
++      card,
++      { statuses: [...statuses] },
++      {
++        userId: SUPPLIER_CRM_SYNC_AUTHOR,
++        nowIso: deps.clock.now().toISOString(),
++        source: card.source ?? 'chat',
++      },
++    );
++    const expected = card.updatedAt === undefined ? {} : { expectedUpdatedAt: card.updatedAt };
++    try {
++      const saved = await deps.suppliers.saveCard({ ...next, source: card.source }, expected);
++      return { field: change === 'fill' ? STATUSES_FIELD : STATUSES_FROM_OTHER_FIELD, card: saved };
++    } catch (error) {
++      const conflict = error instanceof DomainError && error.code === 'conflict';
++      if (!conflict || attempt >= MAX_ATTEMPTS) throw error;
++    }
++  }
++}
++
+ function outcomeOf(outcome: EnrichmentOutcome): CompanyApplied {
+   return {
+     kind: outcome.kind,
+@@ -222,12 +390,18 @@
+       const created = await run({ createIfMissing: true, existingCards: 'review' });
+       if (created.reason === 'untrusted_source' && !last) continue;
+       const result = outcomeOf(created);
+-      if (created.kind !== 'created') return result;
++      if (created.kind !== 'created' || created.supplierId === null) return result;
++      // Тип новой карточки - из CRM (решение владельца 08.12): создание его не переносит.
++      const typed = await writeCrmType(deps, created.supplierId, prepared.statuses);
++      const card = typed.card ?? created.card;
+       // Название, ИНН и сайт пишет само создание, поэтому в `addedFields` их нет.
+       return {
+         ...result,
+-        fields: Object.keys(prepared),
+-        ...(created.card === undefined ? {} : { clarify: crmCardClarify(created.card) }),
++        fields: [
++          ...Object.keys(prepared).filter((key) => key !== STATUSES_FIELD),
++          ...(typed.field === null ? [] : [typed.field]),
++        ],
++        ...(card === undefined ? {} : { clarify: crmCardClarify(card) }),
+       };
+     }
+     const card = await deps.suppliers.getCard(found.supplierId);
+@@ -240,25 +414,47 @@
+     const fillKeys = Object.keys(fill);
+     const clarify = crmCardClarify(card);
+     const base = { supplierId: card.id, candidateIds: [], differences, clarify };
+-    if (fillKeys.length === 0) return { ...base, kind: 'unchanged', fields: [] };
+-    if (isOverLimit(card)) return { ...base, kind: 'over_limit', fields: fillKeys };
+-    // Карточка названа явно: поля отобраны для неё, в другую они попасть не должны. Пустое
+-    // отбирается заново по карточке, которую запись читает перед сохранением: между чтением
+-    // выше и записью карточку могли дополнить (сотрудник добавил контакт), и прежний отбор
+-    // дописал бы контакты CRM в уже непустой список.
+-    const written = await run(
+-      {
+-        createIfMissing: false,
+-        writableFilter: (safe, current) =>
+-          isOverLimit(current) ? {} : emptyFieldsOnly(current, safe),
+-      },
+-      card.id,
+-    );
++    const overLimit = isOverLimit(card);
++    const typeChange = overLimit ? null : crmTypeChange(card, prepared.statuses);
++    if (fillKeys.length === 0 && typeChange === null) {
++      return { ...base, kind: 'unchanged', fields: [] };
++    }
++    if (overLimit) return { ...base, kind: 'over_limit', fields: fillKeys };
++    let outcome: CompanyApplied = { ...base, kind: 'unchanged', fields: [] };
++    let after = card;
++    if (fillKeys.length > 0) {
++      // Карточка названа явно: поля отобраны для неё, в другую они попасть не должны. Пустое
++      // отбирается заново по карточке, которую запись читает перед сохранением: между чтением
++      // выше и записью карточку могли дополнить (сотрудник добавил контакт), и прежний отбор
++      // дописал бы контакты CRM в уже непустой список.
++      const written = await run(
++        {
++          createIfMissing: false,
++          writableFilter: (safe, current) =>
++            isOverLimit(current) ? {} : emptyFieldsOnly(current, safe),
++        },
++        card.id,
++      );
++      outcome = outcomeOf(written);
++      after = written.card ?? card;
++    }
++    if (outcome.kind === 'enriched' || outcome.kind === 'unchanged') {
++      // Тип - отдельной записью и по свежей карточке (правило владельца 08.12, вечер).
++      const typed = await writeCrmType(deps, card.id, prepared.statuses);
++      after = typed.card ?? after;
++      if (typed.field !== null) {
++        outcome = {
++          ...outcome,
++          kind: 'enriched',
++          supplierId: card.id,
++          fields: [...outcome.fields, typed.field],
++        };
++      }
++    }
+     // Расхождения - с той карточкой, что в базе после записи: заполненное за это время другим
+     // значением тоже идёт руководителю, а не теряется. Тип и вид - оттуда же.
+-    const after = written.card ?? card;
+     return {
+-      ...outcomeOf(written),
++      ...outcome,
+       differences: crmDifferences(after, prepared),
+       clarify: crmCardClarify(after),
+     };

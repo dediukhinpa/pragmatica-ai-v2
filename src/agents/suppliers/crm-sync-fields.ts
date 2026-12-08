@@ -2,6 +2,12 @@ import { MAX_CONTACTS } from '../../kit/domain/supplier-card';
 import type { CrmSupplierCompany } from '../../kit/ports/crm-suppliers';
 import type { ContactFields } from './card-fields';
 import { FREE_MAIL_DOMAINS, emailDomain, type EnrichmentFields } from './card-enrichment';
+import {
+  crmCommentContacts,
+  crmContactRolesOf,
+  crmPhoneKey,
+  crmProfileFieldsOf,
+} from './crm-sync-profile';
 
 /**
  * Поля карточки из компании CRM (этап 221): сборка контактов и сайта до проверки нашими
@@ -86,14 +92,23 @@ function contactsOf(
   company: CrmSupplierCompany,
   ownDomains: ReadonlySet<string>,
 ): ContactFields[] {
+  // Роль директора - у одного контакта (проверка карточки): достаётся первому с этим уровнем ЛПР.
+  let directorTaken = false;
   const contacts: ContactFields[] = company.contacts
     .filter((contact) => !isOwnDomainAddress(contact.email, ownDomains))
-    .map((contact) => ({
-      ...(contact.fullName === undefined ? {} : { fullName: contact.fullName }),
-      ...(contact.position === undefined ? {} : { position: contact.position }),
-      ...(contact.email === undefined ? {} : { email: contact.email }),
-      ...(contact.phone === undefined ? {} : { phone: contact.phone }),
-    }));
+    .map((contact) => {
+      const roles = crmContactRolesOf(contact.role).filter(
+        (role) => role !== 'director' || !directorTaken,
+      );
+      directorTaken ||= roles.includes('director');
+      return {
+        ...(contact.fullName === undefined ? {} : { fullName: contact.fullName }),
+        ...(contact.position === undefined ? {} : { position: contact.position }),
+        ...(contact.email === undefined ? {} : { email: contact.email }),
+        ...(contact.phone === undefined ? {} : { phone: contact.phone }),
+        ...(roles.length === 0 ? {} : { roles }),
+      };
+    });
   // Первый телефон пары с первой почтой: пара считается по исходному списку, чтобы телефон не
   // достался чужой почте, если первая (наша) отброшена.
   company.emails.forEach((email, index) => {
@@ -107,14 +122,43 @@ function contactsOf(
   return contacts.slice(0, MAX_CONTACTS);
 }
 
-/** Поля карточки из компании CRM (до проверки нашими реквизитами). */
+/**
+ * Компания с почтой, телефонами и сайтами из комментария (patch-137): они идут после полей CRM,
+ * совпавшие с ними не повторяются.
+ */
+function withCommentContacts(company: CrmSupplierCompany): CrmSupplierCompany {
+  const found = crmCommentContacts(company.comments);
+  const emails = company.emails.map((email) => email.toLowerCase());
+  const phones = company.phones.map(crmPhoneKey);
+  return {
+    ...company,
+    emails: [
+      ...company.emails,
+      ...found.emails.filter((email) => !emails.includes(email.toLowerCase())),
+    ],
+    phones: [
+      ...company.phones,
+      ...found.phones.filter((phone) => !phones.includes(crmPhoneKey(phone))),
+    ],
+    websites: [...company.websites, ...found.websites],
+  };
+}
+
+/**
+ * Поля карточки из компании CRM (до проверки нашими реквизитами): реквизиты, сайт, контакты с
+ * ролями по уровню ЛПР, руководитель из реквизитов и поля анкеты (`crm-sync-profile.ts`).
+ */
 export function fieldsOf(
-  company: CrmSupplierCompany,
+  source: CrmSupplierCompany,
   ownDomains: ReadonlySet<string>,
 ): EnrichmentFields {
+  const company = withCommentContacts(source);
   const contacts = contactsOf(company, ownDomains);
   const website = company.websites.find((link) => !isSocialLink(link));
+  const director = company.director?.trim() ?? '';
   return {
+    ...crmProfileFieldsOf(company).fields,
+    ...(director === '' ? {} : { directorName: director }),
     ...(company.title === '' ? {} : { name: company.title }),
     ...(company.inn === undefined ? {} : { inn: company.inn }),
     ...(company.kpp === undefined ? {} : { kpp: company.kpp }),
