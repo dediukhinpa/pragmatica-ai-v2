@@ -61,6 +61,9 @@ const EMPTY_RESULT: SupplierCrmSyncResult = {
   overLimit: 0,
   linked: 0,
   newlyMissing: 0,
+  boundLegalEntity: 0,
+  boundMerged: 0,
+  disputed: 0,
 };
 
 const ENV: BackgroundCommandEnv = {

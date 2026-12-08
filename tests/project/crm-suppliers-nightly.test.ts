@@ -88,6 +88,9 @@ function resultOf(overrides: Partial<SupplierCrmSyncResult> = {}): SupplierCrmSy
     overLimit: 0,
     linked: 1,
     newlyMissing: 0,
+    boundLegalEntity: 0,
+    boundMerged: 0,
+    disputed: 0,
     ...overrides,
   };
 }

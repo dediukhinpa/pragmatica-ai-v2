@@ -39,6 +39,9 @@ const OWNED_ROOT_FILES = [
   'crm-suppliers-nightly.ts',
   'crm-suppliers-report.ts',
   'crm-suppliers-run.ts',
+  // patch-137: файл слитых при чистке 26.11 и Word по несопоставленным компаниям.
+  'crm-merged-map-read.ts',
+  'crm-suppliers-unmatched.ts',
   'ordinal-confirm-prompt.ts',
   'pdf-price-fallback-prompt.ts',
   'minpromtorg-client.ts',
