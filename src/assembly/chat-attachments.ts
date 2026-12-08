@@ -74,8 +74,8 @@ export function wireChatAttachments(ctx: Context): ChatAttachmentArchive {
       maxBytes: project.CHAT_ATTACHMENTS_MAX_BYTES,
       attachmentMaxBytes: config.bitrix24?.attachments?.maxBytes,
       attachmentMaxFiles: config.bitrix24?.attachments?.maxFiles,
-      // П.10 от 07.12: предел таблиц - как у канала; переменная из схемы проекта.
-      tableMaxBytes: project.BITRIX24_MAX_TABLE_FILE_BYTES,
+      // П.10 от 07.12: предел таблиц - как у канала (BITRIX24_MAX_TABLE_FILE_BYTES платформы).
+      tableMaxBytes: config.bitrix24?.maxTableFileBytes,
     }),
     clock: () => services.clock.now(),
     onEvent: sink,
