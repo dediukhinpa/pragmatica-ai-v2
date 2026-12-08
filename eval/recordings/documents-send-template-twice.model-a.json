@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "caseId": "documents-send-template-twice",
+  "model": "model-a",
+  "recordedAt": "2026-01-01T00:00:00.000Z",
+  "steps": [
+    {
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "t1-find",
+          "name": "findTemplate",
+          "arguments": {
+            "query": "Договор поставки МГ"
+          }
+        }
+      ],
+      "stopReason": "tool_use",
+      "usage": {
+        "inputTokens": 6162,
+        "outputTokens": 21
+      },
+      "latencyMs": 400,
+      "requestHash": "0e8909566315931bfd8edb21ff5a018daaea8849c5e2c358fc6e0b527ab51b72"
+    },
+    {
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "t1-send",
+          "name": "sendTemplateFile",
+          "arguments": {
+            "templatePath": "2026_МГ_Шаблон_Договора_на_поставку_контрактной_продукции.docx"
+          }
+        }
+      ],
+      "stopReason": "tool_use",
+      "usage": {
+        "inputTokens": 6341,
+        "outputTokens": 35
+      },
+      "latencyMs": 400,
+      "requestHash": "851ba63360aa34358a08e98e5f773190997f015ad701f15b263e1ca72f1dfe00"
+    },
+    {
+      "content": "Отправил пустой шаблон договора файлом.",
+      "toolCalls": [],
+      "stopReason": "end_turn",
+      "usage": {
+        "inputTokens": 6429,
+        "outputTokens": 11
+      },
+      "latencyMs": 400,
+      "requestHash": "09a96a31e221a936ed5289e19cb0dd7a6e9e6f4da48a2bae6892312945dac6f8"
+    },
+    {
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "t2-find",
+          "name": "findTemplate",
+          "arguments": {
+            "query": "Договор поставки МГ"
+          }
+        }
+      ],
+      "stopReason": "tool_use",
+      "usage": {
+        "inputTokens": 6199,
+        "outputTokens": 21
+      },
+      "latencyMs": 400,
+      "requestHash": "0e8909566315931bfd8edb21ff5a018daaea8849c5e2c358fc6e0b527ab51b72"
+    },
+    {
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "t2-send",
+          "name": "sendTemplateFile",
+          "arguments": {
+            "templatePath": "2026_МГ_Шаблон_Договора_на_поставку_контрактной_продукции.docx"
+          }
+        }
+      ],
+      "stopReason": "tool_use",
+      "usage": {
+        "inputTokens": 6378,
+        "outputTokens": 35
+      },
+      "latencyMs": 400,
+      "requestHash": "851ba63360aa34358a08e98e5f773190997f015ad701f15b263e1ca72f1dfe00"
+    },
+    {
+      "content": "Отправил пустой шаблон договора файлом.",
+      "toolCalls": [],
+      "stopReason": "end_turn",
+      "usage": {
+        "inputTokens": 6466,
+        "outputTokens": 11
+      },
+      "latencyMs": 400,
+      "requestHash": "09a96a31e221a936ed5289e19cb0dd7a6e9e6f4da48a2bae6892312945dac6f8"
+    }
+  ],
+  "synthetic": true
+}
