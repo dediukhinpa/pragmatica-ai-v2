@@ -11,6 +11,7 @@ import {
   type SupplierCard,
   type SupplierContact,
 } from '../../src/kit/domain/supplier-card';
+import { EGRUL_SOURCE_NAME, type EgrulLookup, type EgrulSource } from '../../src/egrul-client';
 import { createContactAutosave } from '../../src/supplier-contact-autosave';
 import {
   EMPLOYEE,
@@ -468,5 +469,103 @@ describe('что видит модель', () => {
     const out = await findSupplierCard.execute({ id: 'elka' }, world.deps, employeeContext());
     expect(out.cards[0]?.contacts[0]?.fullName).toBe(DIRECTOR);
     expect(JSON.stringify(out)).not.toContain('Владелина');
+  });
+});
+
+describe('директор из ЕГРЮЛ первым (patch-143, Z2)', () => {
+  const EGRUL_HEAD = 'Главов Пётр Ильич';
+
+  /** ЕГРЮЛ на вымышленных ответах: записывает ИНН запросов. */
+  function fakeEgrul(result: EgrulLookup): EgrulSource & { inns: string[] } {
+    const inns: string[] = [];
+    return {
+      inns,
+      async lookup(inn) {
+        inns.push(inn);
+        return result;
+      },
+    };
+  }
+
+  async function runWith(
+    world: Autosave,
+    egrul: EgrulSource,
+    evidence = evidenceOf(),
+  ): Promise<SupplierContact[]> {
+    const session = await createContactAutosave(world.cards, { egrul }).start(employeeContext());
+    await session?.save(evidence);
+    return (await cardOf(world)).contacts;
+  }
+
+  test('директор из ЕГРЮЛ важнее страницы, источник - реестр; владелец - со страницы', async () => {
+    const world = await worldWith();
+    const egrul = fakeEgrul({ status: 'found', directors: [EGRUL_HEAD] });
+    const contacts = await runWith(world, egrul);
+    const date = world.deps.clock.now().toISOString().slice(0, DATE.length);
+    expect(egrul.inns).toEqual([INN_ALPHA]);
+    expect(rolesOf(contacts.filter((item) => item.fullName !== undefined))).toEqual([
+      [EGRUL_HEAD, ['director']],
+      [OWNER, ['owner']],
+    ]);
+    const head = contacts.find((item) => item.fullName === EGRUL_HEAD);
+    expect(head?.source).toBe(`${AUTO_CONTACT_SOURCE_PREFIX}${EGRUL_SOURCE_NAME}, ${date}`);
+    expect(JSON.stringify(world.logged)).not.toContain(EGRUL_HEAD);
+  });
+
+  test('без страниц реестров директор всё равно берётся из ЕГРЮЛ', async () => {
+    const world = await worldWith();
+    const egrul = fakeEgrul({ status: 'found', directors: [EGRUL_HEAD] });
+    const contacts = await runWith(world, egrul, evidenceOf({ registryPages: [], sitePages: [] }));
+    expect(rolesOf(contacts)).toEqual([[EGRUL_HEAD, ['director']]]);
+  });
+
+  test('ЕГРЮЛ на паузе, отказал или без руководителя - директор со страницы', async () => {
+    const results: EgrulLookup[] = [
+      { status: 'paused' },
+      { status: 'blocked' },
+      { status: 'error' },
+      { status: 'found', directors: [], reject: 'not_director' },
+    ];
+    for (const result of results) {
+      const world = await worldWith();
+      const contacts = await runWith(world, fakeEgrul(result));
+      expect(namesOf(contacts)).toEqual([DIRECTOR, OWNER]);
+    }
+  });
+
+  test('директор уже есть или ИНН нет / предпринимателя - ЕГРЮЛ не спрашивается', async () => {
+    const known: SupplierContact = {
+      fullName: 'Иной Иван Иванович',
+      roles: ['director'],
+      isPrimary: true,
+    };
+    for (const card of [
+      { inn: INN_ALPHA, contacts: [known] },
+      { inn: undefined },
+      { inn: '770000000156' },
+    ]) {
+      const world = await worldWith(card);
+      const egrul = fakeEgrul({ status: 'found', directors: [EGRUL_HEAD] });
+      await runWith(world, egrul, evidenceOf({ registryPages: [] }));
+      expect(egrul.inns).toEqual([]);
+    }
+  });
+
+  test('ход не сотрудника - ни ЕГРЮЛ, ни записи', async () => {
+    const world = await worldWith();
+    const egrul = fakeEgrul({ status: 'found', directors: [EGRUL_HEAD] });
+    const session = await createContactAutosave(world.cards, { egrul }).start(schedulerContext());
+    expect(session).toBeNull();
+    expect(egrul.inns).toEqual([]);
+  });
+
+  test('занятую роль директора ЕГРЮЛ не меняет', async () => {
+    const world = await worldWith({
+      inn: INN_ALPHA,
+      contacts: [{ fullName: DIRECTOR, roles: ['director'], source: 'визитка', isPrimary: true }],
+    });
+    const egrul = fakeEgrul({ status: 'found', directors: [EGRUL_HEAD] });
+    const contacts = await runWith(world, egrul);
+    expect(namesOf(contacts)).not.toContain(EGRUL_HEAD);
   });
 });

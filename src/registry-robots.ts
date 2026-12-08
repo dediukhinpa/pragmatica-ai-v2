@@ -1,6 +1,6 @@
 import { WEB_PAGE_USER_AGENT } from '@business-ai/adapters';
 
-import type { RegistryHttp } from './registry-http';
+import { createRegistryHttp, type RegistryHttp } from './registry-http';
 
 /**
  * robots.txt реестров (patch-143, Z2; решение координатора 22): автоматический код не ходит
@@ -133,8 +133,9 @@ export class RegistryRobots implements RegistryRobotsPolicy {
     const running = this.pending.get(origin);
     if (running !== undefined) return running;
     const fetching = this.fetchRules(origin, signal).then((entry) => {
-      this.cache.set(origin, entry);
       this.pending.delete(origin);
+      // Отмена хода - не недоступность сайта: такой итог не запоминается.
+      if (signal?.aborted !== true) this.cache.set(origin, entry);
       return entry;
     });
     this.pending.set(origin, fetching);
@@ -163,4 +164,23 @@ export class RegistryRobots implements RegistryRobotsPolicy {
     }
     return { at, rules: null };
   }
+}
+
+/** Таймаут запроса robots.txt, мс: как у чтения страницы платформой. */
+export const ROBOTS_TIMEOUT_MS = 10_000;
+
+/** Хосты запасных реестров (страницы из выдачи поиска), чей robots.txt читается. */
+export const REGISTRY_ROBOTS_HOSTS: ReadonlySet<string> = new Set(
+  ['checko.ru', 'rusprofile.ru', 'list-org.com'].flatMap((host) => [host, `www.${host}`]),
+);
+
+/** Проверка robots.txt запасных реестров для обогащения (боевой клиент). */
+export function createRegistryRobots(): RegistryRobots {
+  return new RegistryRobots(
+    createRegistryHttp({
+      allowedHosts: REGISTRY_ROBOTS_HOSTS,
+      timeoutMs: ROBOTS_TIMEOUT_MS,
+      maxBytes: ROBOTS_MAX_BYTES,
+    }),
+  );
 }

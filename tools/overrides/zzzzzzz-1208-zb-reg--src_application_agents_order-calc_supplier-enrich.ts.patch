@@ -1,0 +1,86 @@
+--- src/application/agents/order-calc/supplier-enrich.ts
++++ src/application/agents/order-calc/supplier-enrich.ts
+@@ -11,7 +11,7 @@
+ import type { WebPage, WebSearchHit } from '@business-ai/core';
+ import type { ToolContext } from '@business-ai/core';
+ import { externalQueryProblem, isWebSearchLimited, mapPool, readState, runAuditedWebSearch, runAuditedWebUrlRead, stableHash, toStoredJson } from '@business-ai/core';
+-import { EXTERNAL_SUPPLIER_PREFIX, industryDomainsOf, type ContactAutosaveEvidence, type ContactAutosaveSession, type OrderCalcDeps } from './deps';
++import { EXTERNAL_SUPPLIER_PREFIX, REGISTRY_PERSON_ROLES, industryDomainsOf, type ContactAutosaveEvidence, type ContactAutosaveSession, type OrderCalcDeps } from './deps';
+ import { codeOf, enrichmentQuery, withTimeout } from './web-enrichment';
+ import { labelledPageText, readCandidatePages } from './web-page-facts';
+ 
+@@ -130,18 +130,13 @@
+   return missing.email || missing.phone || missing.city || missing.site;
+ }
+ 
+-/**
+- * Роли, которые запись контактов берёт со страниц реестров юрлиц: директор и владельцы.
+- * Ответственного за Прагматику в реестрах нет, его ищет не этот модуль.
+- */
+-const REGISTRY_ROLES: readonly ContactRole[] = ['director', 'owner'];
+ /** Длина ИНН предпринимателя: руководителя и владельцев у ИП в реестре нет. */
+ const ENTREPRENEUR_INN_LENGTH = 12;
+ 
+ /** Роли из реестров, которых нет в карточке; у предпринимателя их в реестре нет вовсе. */
+ function missingRegistryRoles(card: SupplierCard): ContactRole[] {
+   if (card.inn?.length === ENTREPRENEUR_INN_LENGTH) return [];
+-  return REGISTRY_ROLES.filter(
++  return REGISTRY_PERSON_ROLES.filter(
+     (role) => !card.contacts.some((contact) => contactHasRole(contact, role)),
+   );
+ }
+@@ -288,6 +283,32 @@
+ /** Поля, при наличии которых чтение следующих страниц реестра не нужно. */
+ const REGISTRY_FULL_FIELDS = ['city', 'phone', 'email', 'site'] as const;
+ 
++/** Предел адресов реестра, проверяемых по robots.txt за поставщика. */
++const ROBOTS_CHECKS_PER_SUPPLIER = REGISTRY_READS_PER_SUPPLIER * 2;
++
++/** Адреса реестров, которые robots.txt разрешает читать; нет проверки - все. */
++async function robotsAllowed(
++  deps: OrderCalcDeps,
++  context: ToolContext,
++  urls: readonly string[],
++): Promise<string[]> {
++  const robots = deps.registryRobots;
++  if (robots === undefined) return [...urls];
++  const allowed: string[] = [];
++  for (const url of urls.slice(0, ROBOTS_CHECKS_PER_SUPPLIER)) {
++    if (allowed.length >= REGISTRY_READS_PER_SUPPLIER) break;
++    let ok = false;
++    try {
++      ok = await robots.allows(url, context.signal);
++    } catch (error) {
++      if (context.signal?.aborted === true) throw error;
++    }
++    if (ok) allowed.push(url);
++    else deps.log?.('registry_robots_disallowed', {});
++  }
++  return allowed;
++}
++
+ /**
+  * Страницы реестра по результатам поиска: совпавшее с поставщиком или null. Читаются все
+  * выбранные страницы, а не до первого совпадения: страницы одной компании сливаются (первым
+@@ -302,7 +323,10 @@
+   run: AutosaveRun | undefined,
+ ): Promise<SupplierEnrichment | null> {
+   let best: SupplierEnrichment | null = null;
+-  for (const url of urls.slice(0, REGISTRY_READS_PER_SUPPLIER)) {
++  // Только страницы, разрешённые robots.txt реестра (patch-143, решение 22): запрещённые
++  // в предел чтений не входят, читается следующая разрешённая.
++  const allowed = await robotsAllowed(deps, context, urls);
++  for (const url of allowed.slice(0, REGISTRY_READS_PER_SUPPLIER)) {
+     // Без лимита хода (решение владельца 28.10): обогащается весь показ, расход - в аудите.
+     const outcome = await runAuditedWebUrlRead(deps, context, url, { charge: false });
+     const html = outcome.status === 'ok' ? outcome.pages[0]?.html : undefined;
+@@ -695,7 +719,8 @@
+ ): Promise<boolean> {
+   if (run === undefined) return false;
+   const { evidence } = run;
+-  if (evidence.registryPages.length === 0 && evidence.sitePages.length === 0) return true;
++  // Без страниц запись всё равно вызывается: основной источник директора - ЕГРЮЛ по ИНН
++  // карточки (patch-143), ему страницы не нужны. Нечего писать - запись ничего не меняет.
+   try {
+     await run.session.save(evidence);
+     return true;
