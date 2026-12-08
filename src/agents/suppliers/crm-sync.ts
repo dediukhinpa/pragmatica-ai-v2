@@ -18,6 +18,15 @@ import {
 import { fieldsOf, ownMailDomains } from './crm-sync-fields';
 import { PreviewCrmLinks, StateCrmLinks, type CrmLink, type CrmLinks } from './crm-sync-links';
 import { PreviewSuppliers } from './crm-sync-preview';
+import { crmProfileFieldsOf } from './crm-sync-profile';
+import {
+  LegalEntityIndex,
+  crmTargetLookup,
+  type CrmDisputeReason,
+  type CrmMergedEntry,
+  type CrmTargetLookup,
+  type CrmTargetVia,
+} from './crm-sync-targets';
 import { SUPPLIER_AUDIT_ENRICH } from './deps';
 import { OwnCompanyFilter } from './own-company-filter';
 
@@ -58,6 +67,7 @@ import { OwnCompanyFilter } from './own-company-filter';
 
 export { SUPPLIER_CRM_LINK_NAMESPACE } from './crm-sync-links';
 export type { SupplierCrmClarify, SupplierCrmDifference } from './crm-sync-apply';
+export type { CrmDisputeReason, CrmMergedEntry, CrmTargetVia } from './crm-sync-targets';
 /**
  * Устаревшее пространство суточного счётчика (до этапа 243): новый код его не пишет, имя нужно
  * ретенции состояния, чтобы старые записи ушли по сроку.
@@ -122,6 +132,13 @@ export interface SupplierCrmSyncOptions {
   signal?: AbortSignal | undefined;
   /** Допустимая доля пропавших за раз; не задано - `SUPPLIER_CRM_MISSING_MAX_PERCENT`. */
   missingMaxPercent?: number | undefined;
+  /**
+   * Файл соответствия карточек, слитых при чистке 26.11 (разовый перенос patch-137,
+   * `--merged-map`): несопоставленная компания ищется в нём по ИНН, затем по точному названию.
+   * Ночная задача его не передаёт: привязанные карточки к тому времени уже связаны с компанией
+   * и знают её юрлицо.
+   */
+  mergedMap?: readonly CrmMergedEntry[] | undefined;
 }
 
 /**
@@ -172,6 +189,14 @@ export interface SupplierCrmItem {
    * в этом проходе не читали, и о её типе и виде ничего не известно.
    */
   clarify?: SupplierCrmClarify[] | undefined;
+  /** ИНН компании в CRM (для отчёта с правами 600). */
+  inn?: string | undefined;
+  /** Карточка найдена по юрлицу карточки или файлу слитых (patch-137). */
+  via?: CrmTargetVia | undefined;
+  /** Почему компания в «спорных» (patch-137). */
+  dispute?: CrmDisputeReason | undefined;
+  /** Поля анкеты, значения которых не разобраны (в карточку не пошли); пусто - поля нет. */
+  unparsed?: string[] | undefined;
 }
 
 /** Связанная компания, которой в разделе CRM больше нет: карточка остаётся. */
@@ -244,6 +269,12 @@ export interface SupplierCrmSyncResult {
   linked: number;
   /** Сколько из них не нашлось в этот раз (при `suspicious` пропавшими они не признаны). */
   newlyMissing: number;
+  /** Компании, карточка которых найдена по юрлицу карточки (patch-137). */
+  boundLegalEntity: number;
+  /** Компании, привязанные к оставшейся карточке по файлу слитых (patch-137). */
+  boundMerged: number;
+  /** Компании в «спорных»: несколько карточек по юрлицу или файлу слитых, оставшейся нет. */
+  disputed: number;
 }
 
 function emptyResult(dryRun: boolean, passes: readonly string[]): SupplierCrmSyncResult {
@@ -275,6 +306,9 @@ function emptyResult(dryRun: boolean, passes: readonly string[]): SupplierCrmSyn
     duplicates: 0,
     linked: 0,
     newlyMissing: 0,
+    boundLegalEntity: 0,
+    boundMerged: 0,
+    disputed: 0,
   };
 }
 
@@ -293,6 +327,10 @@ interface RunContext {
   items: Map<string, SupplierCrmItem>;
   filter: OwnCompanyFilter;
   domains: DomainIndex;
+  /** Юрлица карточек: строятся при первом промахе сопоставления. */
+  legal: LegalEntityIndex;
+  /** Поиск карточки для компании, которую не нашло сопоставление. */
+  lookup: CrmTargetLookup;
   /** Корпоративные домены нашей почты: адреса на них не берутся. */
   ownDomains: ReadonlySet<string>;
   /** Проход, который читается сейчас, и его курсор (только в памяти, двигается вперёд). */
@@ -353,7 +391,12 @@ async function applyCompany(
   fields: EnrichmentFields,
   linked: string | null,
 ): Promise<CompanyApplied> {
-  const deps = { suppliers: ctx.suppliers, clock: ctx.deps.clock, domains: ctx.domains };
+  const deps = {
+    suppliers: ctx.suppliers,
+    clock: ctx.deps.clock,
+    domains: ctx.domains,
+    lookup: ctx.lookup,
+  };
   const applied = await applyCrmCompany(deps, company.id, fields, linked);
   if (linked !== null && applied.kind === 'not_found' && applied.reason === 'supplier_missing') {
     // Карточку удалили: связь устарела, компания сопоставляется как новая (без дубля по ИНН).
@@ -373,6 +416,12 @@ async function applyCompany(
 async function refreshDomains(ctx: RunContext, supplierId: string): Promise<void> {
   const summary = await ctx.suppliers.get(supplierId);
   if (summary !== null) ctx.domains.add(summary);
+}
+
+/** Обновить индекс юрлиц по карточке, которую дополнил проход (индекс не построен - пропуск). */
+async function refreshLegal(ctx: RunContext, supplierId: string): Promise<void> {
+  const card = await ctx.suppliers.getCard(supplierId);
+  if (card !== null) ctx.legal.add(card);
 }
 
 /** Действия, после которых в карточку что-то записано. */
@@ -415,7 +464,17 @@ function record(
     candidates: (applied.candidateIds ?? []).map((id) => ({ supplierId: id, supplierName: null })),
     // Повторный разбор читает карточку заново: тип и вид берутся из последнего чтения.
     ...(applied.clarify === undefined ? {} : { clarify: applied.clarify }),
+    ...(company.inn === undefined ? {} : { inn: company.inn }),
+    ...(applied.via === undefined ? {} : { via: applied.via }),
+    ...(applied.dispute === undefined ? {} : { dispute: applied.dispute }),
+    ...profileUnparsed(company),
   });
+}
+
+/** Поля анкеты, которые не разобраны (только имена: значения - в CRM). */
+function profileUnparsed(company: CrmSupplierCompany): { unparsed?: string[] } {
+  const { unparsed } = crmProfileFieldsOf(company);
+  return unparsed.length === 0 ? {} : { unparsed };
 }
 
 /** Подписать карточки названиями: по id человек карточку не узнает. */
@@ -484,8 +543,13 @@ async function processCompany(ctx: RunContext, company: CrmSupplierCompany): Pro
     return;
   }
   record(ctx, company, action, applied);
+  if (applied.dispute !== undefined) result.disputed += 1;
+  if (applied.via === 'legal_entity') result.boundLegalEntity += 1;
+  if (applied.via === 'merged') result.boundMerged += 1;
   if (applied.supplierId === null) return;
   if (WRITTEN.has(action)) {
+    // Юрлицо, дописанное в карточку, должно находиться следующей компанией того же прохода.
+    if (applied.via !== undefined) await refreshLegal(ctx, applied.supplierId);
     // Дополнение тоже могло дать карточке основной адрес почты - новый домен для сопоставления.
     await refreshDomains(ctx, applied.supplierId);
     await auditWrite(ctx, company, applied);
@@ -739,6 +803,7 @@ export async function runSupplierCrmPass(
   const now = deps.clock.now();
   const suppliers = dryRun ? new PreviewSuppliers(deps.suppliers, deps.clock) : deps.suppliers;
   const stored = new StateCrmLinks(deps.state);
+  const legal = new LegalEntityIndex(suppliers);
   const ctx: RunContext = {
     deps,
     options,
@@ -750,6 +815,8 @@ export async function runSupplierCrmPass(
     items: new Map(),
     filter: new OwnCompanyFilter(deps.ownCompanyNames, deps.ownCompanyRequisites),
     domains: new DomainIndex(suppliers),
+    legal,
+    lookup: crmTargetLookup({ suppliers, index: legal, merged: options.mergedMap }),
     ownDomains: ownMailDomains(deps.ownCompanyRequisites),
     pass: '',
     cursor: null,

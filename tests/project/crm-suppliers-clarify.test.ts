@@ -167,6 +167,9 @@ function resultOf(items: SupplierCrmItem[]): SupplierCrmSyncResult {
     overLimit: 0,
     linked: items.length,
     newlyMissing: 0,
+    boundLegalEntity: 0,
+    boundMerged: 0,
+    disputed: 0,
   };
 }
 

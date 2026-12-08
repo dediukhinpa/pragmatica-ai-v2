@@ -34,11 +34,15 @@ const OWNED_ROOT_FILES = [
   'docx-pages-prompt.ts',
   'model-clients.ts',
   'crm-contractors.ts',
+  'crm-merged-map.ts',
   // П.12 от 01.12: ночное обновление поставщиков из CRM и его отчёт.
   'crm-suppliers-findings.ts',
   'crm-suppliers-nightly.ts',
   'crm-suppliers-report.ts',
   'crm-suppliers-run.ts',
+  // patch-137: файл слитых при чистке 26.11 и Word по несопоставленным компаниям.
+  'crm-merged-map-read.ts',
+  'crm-suppliers-unmatched.ts',
   'ordinal-confirm-prompt.ts',
   'pdf-price-fallback-prompt.ts',
   'minpromtorg-client.ts',
