@@ -168,6 +168,9 @@ export class A {
   async literal() {
     return requestJson({ url: \`\${this.baseUrl}/lit\`, method: 'POST' });
   }
+  async fallback(upload?: { url: string }) {
+    return requestJson({ url: upload?.url ?? \`\${this.baseUrl}/fallback\`, method: 'POST' });
+  }
   async constants() {
     await requestJson({ url: this.baseUrl + SHARED_ROUTE, method: 'POST' });
     await requestJson({ url: \`\${this.baseUrl}\${LOCAL}\`, method: 'GET' });
@@ -252,6 +255,10 @@ export class A {
 
   test('поле this.x из конструктора с запасным значением', () => {
     expect(has(collect().rows, 'alpha', 'POST', '/default/path')).toBe(true);
+  });
+
+  test('адрес - запасное значение после ??: метод берётся из объекта запроса', () => {
+    expect(has(collect().rows, 'alpha', 'POST', '/fallback')).toBe(true);
   });
 
   test('значение после первого сегмента - параметр, маршрут получает вид template', () => {
