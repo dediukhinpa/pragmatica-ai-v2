@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Сборка патч-пакета 141 (шаблоны и спецификации снова уходят файлом, пустая спецификация,
-# анкета поставщиков; см. OWNER-RUNBOOK.md, раздел 1; меняется ОДИН образ - app, образ проекта
-# 1.3.3-pragmatika.7; из файлов дерева patch.sh заменяет только images.lock и пишет одну строку
-# .env - SESSION_SUMMARY_WAIT_MS=3000 (переменная уже есть в compose.base.yml и .env.example);
-# миграций и новых переменных нет): каталог, который переносят на боевой хост и запускают там
+# Сборка патч-пакета 141 (141+142+140+143 одним патчем; см. OWNER-RUNBOOK.md, раздел 1;
+# меняется ОДИН образ - app, образ проекта 1.3.3-pragmatika.7; из файлов дерева patch.sh
+# заменяет images.lock и compose.project.yml (только переменные app PROJECT_APP_*) и пишет
+# строки .env ENV_LINES; миграций нет): каталог, который переносят на боевой хост и запускают там
 # `bash patch.sh` (см. OWNER-RUNBOOK.md). Ставится ТОЛЬКО поверх боя после patch-139 (lock
 # 1.3.3-pragmatika.6, сумма ключей закреплена ниже). Платформа не меняется (1.3.3). Шлюз не
 # меняется. Красная зона: запускает владелец.
@@ -29,6 +28,7 @@
 #   reference/1.3.3-pragmatika.6/images.lock   lock боя после patch-139 (как дан в --prev-lock)
 #   reference/1.3.3-pragmatika.6/deploy/<REFERENCE_FILES>   эталоны файлов боя (ревизия боя)
 #   images.lock, cosign.pub               образы по digest и открытый ключ
+#   compose.project.yml                   новый compose.project.yml (HEAD:deploy)
 #   signatures.txt                        подтверждение подписей (если дан --signatures)
 #   MANIFEST.sha256                       контрольные суммы всех файлов пакета
 # Каталогов deploy/, migration/ и db/ в пакете нет. Образы в пакет не входят: их переносит
@@ -39,16 +39,17 @@
 # отличается ТОЛЬКО ключами BAI_VERSION и BAI_IMAGE_APP, и app сменился (documents, основы и
 # прочие образы - как в lock 139); подтверждение подписей (если дано) относится к ЭТОМУ lock,
 # этому ключу и покрывает все его образы. Эталоны из ревизии боя - с закреплёнными суммами. HEAD:
-# пакеты @business-ai/* в package.json - 1.3.3; все файлы REFERENCE_FILES (compose.yml,
-# compose.project.yml, compat.env, копия платформы с PLATFORM-VERSION 1.3.3) равны ревизии боя -
-# патч их не заменяет; в deploy/.env.example нет новых имён переменных (новых переменных app
-# патч не несёт; правка комментариев допустима); db/, services/ и deploy/platform/ после ревизии
-# боя не менялись (миграций нет, образ documents и платформа остаются от patch-139). Строка
-# .env патча: эталон compose.base.yml передаёт SESSION_SUMMARY_WAIT_MS app, имя есть в
-# .env.example HEAD, значение в HEAD:patch.sh - 3000, OWNER-RUNBOOK.md называет строку и откат.
+# пакеты @business-ai/* в package.json - 1.3.3; файлы REFERENCE_FILES (compose.yml, compat.env,
+# копия платформы с PLATFORM-VERSION 1.3.3) равны ревизии боя - патч их не заменяет;
+# compose.project.yml отличается от эталона боя только переменными app PROJECT_APP_* (та же
+# project_diff, что в patch.sh); новые имена в deploy/.env.example - только PROJECT_APP_NEW_VARS;
+# db/, services/ и deploy/platform/ после ревизии боя не менялись (миграций нет, образ documents
+# и платформа остаются от patch-139). Строки .env патча (ENV_LINES): переменную передаёт app
+# эталон compose.base.yml или новый compose.project.yml, имя есть в .env.example HEAD, списки
+# patch.sh равны спискам сборщика, OWNER-RUNBOOK.md называет строки, printenv и копию .env.
 #
-# OWNER-RUNBOOK.md без пометок «уточнить по итоговой ветке» (места под итоговый код: анкета M,
-# ключи и кэш K - заполнены); названные в нём файлы src/*.ts есть в HEAD, а подкоманды
+# OWNER-RUNBOOK.md без пометок «уточнить по итоговой ветке» (места под итоговый код
+# заполнены); названные в нём файлы src/*.ts есть в HEAD, а подкоманды
 # `background-cli.ts <подкоманда>` - строковые литералы в HEAD:src/background-cli.ts (как имена
 # BACKGROUND_COMMAND_NAMES): runbook не зовёт команду, которой нет в образе.
 #
@@ -106,10 +107,15 @@ PREV_LOCK_VERSION="1.3.3-pragmatika.6"
 PENDING_MARK="уточнить по итоговой ветке"
 # Точка входа разовых команд, подкоманды которой называет OWNER-RUNBOOK.md.
 CLI_FILE="src/background-cli.ts"
-# Строка .env, которую пишет patch.sh (решение владельца 08.12). ДОЛЖНЫ совпадать с
-# SUMMARY_WAIT_KEY и SUMMARY_WAIT_VALUE в patch.sh.
-SUMMARY_WAIT_KEY="SESSION_SUMMARY_WAIT_MS"
-SUMMARY_WAIT_VALUE="3000"
+# Строки .env, которые пишет patch.sh, и списки переменных app нового compose.project.yml
+# (решения владельца 08.12). ДОЛЖНЫ совпадать с одноимёнными списками patch.sh.
+ENV_LINES=(SESSION_SUMMARY_WAIT_MS=3000 PRICE_RELEVANCE_MAX_NAMES=40 WEB_FETCH_MAX_PER_TURN=30
+  WEB_SEARCH_MAX_PER_TURN=60 WEB_SEARCH_USER_MAX_PER_WINDOW=200
+  SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true SUPPLIER_AUTO_ENRICH_ENABLED=true)
+PROJECT_APP_NEW_VARS=(SUPPLIER_AUTO_ENRICH_ENABLED=false SUPPLIER_DIGEST_SCHEME=current)
+PROJECT_APP_NEW_DEFAULTS=(WEB_SEARCH_MAX_PER_TURN=60)
+PROJECT_APP_DROPPED_VARS=(SHORTLIST_WEB_DETAILS_SUPPLIERS SHORTLIST_WEB_DETAILS_SEARCHES)
+PROJECT_FILE="compose.project.yml"
 BASE_COMPOSE="platform/compose.base.yml"
 FORBIDDEN_RE='(^|/)(\.env|\.env\..*|secrets\.env|.*\.key|.*\.pem|.*\.bak.*)$'
 ALLOWED_RE='(^|/)\.env\.example$'
@@ -304,32 +310,58 @@ grep -qx "PLATFORM_PACKAGES_VERSION=$PLATFORM_VERSION" "$REF_DEPLOY/$PLATFORM_VE
   || fail "в эталоне $PLATFORM_VERSION_FILE не платформа $PLATFORM_VERSION"
 
 # Файлы compose и копия платформы в HEAD те же, что на бою: патч их не заменяет (новая
-# платформа, правка compose или новая переменная app - другой патч).
+# платформа или правка compose - другой патч). compose.project.yml патч заменяет: он отличается
+# от эталона только переменными app PROJECT_APP_* (та же проверка, что в patch.sh).
 for f in "${REFERENCE_FILES[@]}"; do
+  [[ "$f" != "$PROJECT_FILE" ]] || continue
   git -C "$ROOT" show "HEAD:deploy/$f" 2>/dev/null | cmp -s - "$REF_DEPLOY/$f" \
     || fail "HEAD:deploy/$f отличается от боя после patch-139: патч 141 его не заменяет" \
-      "(правка compose, платформы или новая переменная app - другой патч)"
+      "(правка compose или платформы - другой патч)"
 done
-# Новых имён переменных в описании окружения нет.
-new_names="$(LC_ALL=C comm -13 <(env_names "$BATTLE_REV") <(env_names HEAD) | tr '\n' ' ')"
-[[ -z "${new_names// /}" ]] \
-  || fail "в HEAD:$ENV_EXAMPLE новые переменные: ${new_names% } (патч 141 новых переменных app" \
-    "не несёт)"
+show HEAD "deploy/$PROJECT_FILE" "$OUT/$PROJECT_FILE"
+eval "$(sed -n '/^project_diff() {/,/^}/p' "$OUT/patch.sh")"
+declare -F project_diff >/dev/null || fail "в HEAD:$PATCH_DIR/patch.sh нет project_diff"
+bad="$(project_diff "$REF_DEPLOY/$PROJECT_FILE" "$OUT/$PROJECT_FILE")" \
+  || fail "HEAD:deploy/$PROJECT_FILE не сравнился с эталоном боя"
+[[ -z "$bad" ]] || fail "HEAD:deploy/$PROJECT_FILE отличается от боя не только переменными app" \
+  "патча: $bad"
+# Новые имена в описании окружения - только новые переменные app compose.project.yml.
+allowed=" ${PROJECT_APP_NEW_VARS[*]%%=*} "
+new_names=""
+while IFS= read -r name; do
+  [[ -z "$name" || "$allowed" == *" $name "* ]] || new_names+=" $name"
+done < <(LC_ALL=C comm -13 <(env_names "$BATTLE_REV") <(env_names HEAD))
+[[ -z "$new_names" ]] \
+  || fail "в HEAD:$ENV_EXAMPLE новые переменные:$new_names (патч 141 несёт только" \
+    "${allowed# })"
 
-# Строка .env патча доходит до app: эталон compose.base.yml передаёт переменную app, имя описано
-# в .env.example, patch.sh пишет то же значение, runbook называет строку, printenv и копию .env.
-grep -qE "^ +$SUMMARY_WAIT_KEY: \\\$\\{$SUMMARY_WAIT_KEY:-\\}\$" "$REF_DEPLOY/$BASE_COMPOSE" \
-  || fail "эталон $BASE_COMPOSE не передаёт $SUMMARY_WAIT_KEY app: строка .env не подействует"
-# Не через конвейер: grep -q закрыл бы его раньше, и pipefail счёл бы это сбоем.
-grep -qx "$SUMMARY_WAIT_KEY" <<<"$(env_names HEAD)" \
-  || fail "в HEAD:$ENV_EXAMPLE нет $SUMMARY_WAIT_KEY: переменная не описана"
-grep -qx "SUMMARY_WAIT_VALUE=\"$SUMMARY_WAIT_VALUE\"" "$OUT/patch.sh" \
-  && grep -qx "SUMMARY_WAIT_KEY=\"$SUMMARY_WAIT_KEY\"" "$OUT/patch.sh" \
-  || fail "HEAD:$PATCH_DIR/patch.sh пишет в .env не $SUMMARY_WAIT_KEY=$SUMMARY_WAIT_VALUE"
-for word in "$SUMMARY_WAIT_KEY=$SUMMARY_WAIT_VALUE" "printenv $SUMMARY_WAIT_KEY" \
-  env-before-patch141; do
+# Строки .env патча доходят до app: каждую переменную передаёт app эталон compose.base.yml или
+# новый compose.project.yml, имя описано в .env.example; списки patch.sh - те же, что здесь;
+# runbook называет строки, printenv и копию .env.
+for pair in "${ENV_LINES[@]}"; do
+  name="${pair%%=*}"
+  grep -qE "^ +$name: \\\$\\{$name:-[^}]*\\}\$" "$REF_DEPLOY/$BASE_COMPOSE" "$OUT/$PROJECT_FILE" \
+    || fail "ни $BASE_COMPOSE, ни новый $PROJECT_FILE не передают $name app: строка .env не" \
+      "подействует"
+  # Не через конвейер: grep -q закрыл бы его раньше, и pipefail счёл бы это сбоем.
+  grep -qx "$name" <<<"$(env_names HEAD)" \
+    || fail "в HEAD:$ENV_EXAMPLE нет $name: переменная не описана"
+  grep -qF -- "$pair" "$OUT/OWNER-RUNBOOK.md" \
+    || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$pair» (строка .env патча)"
+done
+SELF="$HERE/${BASH_SOURCE[0]##*/}"
+# array_block <ИМЯ> <файл>: строки объявления массива `ИМЯ=(...)` (одной строкой или несколькими).
+array_block() {
+  awk -v n="$1=(" 'index($0, n) == 1 { p = 1 } p { print } p && /\)$/ { exit }' "$2"
+}
+for list in ENV_LINES PROJECT_APP_NEW_VARS PROJECT_APP_NEW_DEFAULTS PROJECT_APP_DROPPED_VARS; do
+  [[ -n "$(array_block "$list" "$SELF")" \
+    && "$(array_block "$list" "$OUT/patch.sh")" == "$(array_block "$list" "$SELF")" ]] \
+    || fail "$list в HEAD:$PATCH_DIR/patch.sh не тот, что у сборщика"
+done
+for word in printenv env-before-patch141; do
   grep -qF -- "$word" "$OUT/OWNER-RUNBOOK.md" \
-    || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$word» (строка .env, проверка, откат)"
+    || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$word» (проверка, откат)"
 done
 
 # db/, services/ и deploy/platform/ после ревизии боя не менялись: миграций нет, documents и
@@ -398,5 +430,5 @@ if [[ -n "$TGZ" ]]; then
 fi
 log "готово: $OUT ($(find "$OUT" -type f | wc -l) файлов, ревизия проекта $REVISION, эталоны" \
   "боя из ${BATTLE_REV:0:12}, прежнее состояние: $PREV_LOCK_VERSION (patch-139), платформа" \
-  "$PLATFORM_VERSION, из файлов дерева только images.lock и строка $SUMMARY_WAIT_KEY в .env," \
-  "миграций и новых переменных нет"
+  "$PLATFORM_VERSION, из файлов дерева только images.lock, $PROJECT_FILE (переменные app) и" \
+  "строки .env, миграций нет"

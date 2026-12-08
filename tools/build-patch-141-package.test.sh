@@ -6,9 +6,10 @@
 # смениться; documents, основы и прочие - нет), --prev-lock ровно один раз и только lock
 # patch-139 (сумма закреплена; lock после patch-138, 134, 133 или G10a не принимается),
 # подтверждение подписей, закреплённые суммы эталонов, HEAD (package.json 1.3.3; compose.yml,
-# compose.project.yml, compat.env и копия платформы как на бою; новых имён в .env.example нет;
-# db/, services/ и deploy/platform/ без изменений), строка .env патча (SESSION_SUMMARY_WAIT_MS:
-# имя в .env.example, значение 3000 в patch.sh, строка, printenv и копия .env в runbook), запрет
+# compat.env и копия платформы как на бою; compose.project.yml - только переменные app патча, в
+# .env.example новые имена - только они; db/, services/ и deploy/platform/ без изменений), строки
+# .env патча (ENV_LINES: переменная передаётся app, имя в .env.example, списки patch.sh равны
+# спискам сборщика, строки, printenv и копия .env в runbook), запрет
 # секретов, согласованность с patch.sh, закреплённая ревизия боя (merge PR #27, дерево cdf8d20) в
 # настоящем репозитории, пометки «уточнить» в runbook, сборка из настоящего HEAD (или отказ, пока
 # пометки есть), и что собранный пакет проходит проверки состава и подписей в самом patch.sh.
@@ -45,7 +46,8 @@ assert() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 hex() { printf "%064d" 0 | tr 0 "$1"; }
 git_t() { git -C "$REPO" -c user.name=t -c user.email=t@example.test "$@"; }
 commit() { git_t add -A -f && git_t commit -q -m "$1"; }
-block_of() { sed -n "/^$1=(/,/)\$/p" "$2"; }
+# block_of <ИМЯ> <файл>: строки объявления массива `ИМЯ=(...)` (одной строкой или несколькими).
+block_of() { awk -v n="$1=(" 'index($0, n) == 1 { p = 1 } p { print } p && /\)$/ { exit }' "$2"; }
 str_of() { sed -n "s/^$1=\"\(.*\)\"\$/\1/p" "$2"; }
 keys_sum() { grep -E '^BAI_[A-Z0-9_]+=' "$1" | LC_ALL=C sort | sha256sum | cut -d' ' -f1; }
 
@@ -151,6 +153,8 @@ for f in $({ grep -oE 'src/[A-Za-z0-9_/.-]+\.ts' "$REPO/deploy/patch-141/OWNER-R
   [[ -e "$REPO/$f" ]] || { mkdir -p "$(dirname "$REPO/$f")"; echo "export {};" >"$REPO/$f"; }
 done
 cp "$HERE/transfer-images-141.sh" "$REPO/tools/"
+# compose.project.yml и .env.example prod - настоящие (рабочая копия): переменные app патча.
+cp "$ROOT/deploy/compose.project.yml" "$ROOT/deploy/.env.example" "$REPO/deploy/"
 commit prod
 
 # Lock: бой после patch-139 (настоящий), пакет 141 (порядок строк другой, с комментарием).
@@ -203,11 +207,15 @@ assert "список REFERENCE_FILES patch.sh равен сборщику" \
    && \"\$(block_of REFERENCE_FILES '$PATCH_SH')\" == \"\$(block_of REFERENCE_FILES '$SCRIPT')\" ]]"
 for pair in PATCH_LOCK_KEYS:ALLOWED_LOCK_DIFF REQUIRED_LOCK_KEYS:REQUIRED_LOCK_DIFF \
   LOCK_VERSION_TO:TARGET_LOCK_VERSION LOCK_VERSION_FROM:PREV_LOCK_VERSION \
-  PLATFORM_VERSION:PLATFORM_VERSION REFERENCE_LOCK:REFERENCE_LOCK \
-  SUMMARY_WAIT_KEY:SUMMARY_WAIT_KEY SUMMARY_WAIT_VALUE:SUMMARY_WAIT_VALUE; do
+  PLATFORM_VERSION:PLATFORM_VERSION REFERENCE_LOCK:REFERENCE_LOCK PROJECT_FILE:PROJECT_FILE; do
   assert "${pair%%:*} patch.sh равен ${pair#*:} сборщика" \
     "[[ -n \"\$(str_of ${pair%%:*} '$PATCH_SH')\" \
      && \"\$(str_of ${pair%%:*} '$PATCH_SH')\" == \"\$(str_of ${pair#*:} '$SCRIPT')\" ]]"
+done
+for list in ENV_LINES PROJECT_APP_NEW_VARS PROJECT_APP_NEW_DEFAULTS PROJECT_APP_DROPPED_VARS; do
+  assert "$list patch.sh равен сборщику" \
+    "[[ -n \"\$(block_of $list '$PATCH_SH')\" \
+     && \"\$(block_of $list '$PATCH_SH')\" == \"\$(block_of $list '$SCRIPT')\" ]]"
 done
 assert "каталоги, которых нет в пакете, у patch.sh и сборщика одни" \
   "[[ \"\$(sed -n 's/^NO_PKG_DIRS=//p' '$PATCH_SH')\" \
@@ -275,7 +283,7 @@ bash "$SCRIPT" --lock "$TMP/images.lock" --signatures "$TMP/signatures.txt" \
   --cosign-pub "$TMP/cosign.pub" --prev-lock "$TMP/prev.lock" --out "$TMP/pkg-real" \
   >"$TMP/out-real.log" 2>&1 || RC=$?
 if real_head_ready; then
-  for dir in db services deploy/compose.yml deploy/compose.project.yml deploy/platform; do
+  for dir in db services deploy/compose.yml deploy/platform; do
     assert "настоящий HEAD: $dir не менялся с ревизии боя" \
       "[[ -z \"\$(git -C '$ROOT' diff --name-only '$BATTLE_REV_REAL' HEAD -- '$dir')\" ]]"
   done
@@ -313,7 +321,8 @@ OUT="$TMP/pkg"
 run --out "$OUT" --tgz "$TMP/p.tgz"
 assert "сборка проходит" "[[ $RC -eq 0 ]]"
 PKG_LIST="$(cd "$OUT" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ')"
-PKG_WANT="MANIFEST.sha256 OWNER-RUNBOOK.md cosign.pub images.lock lib.sh patch.sh "
+PKG_WANT="MANIFEST.sha256 OWNER-RUNBOOK.md compose.project.yml cosign.pub images.lock lib.sh "
+PKG_WANT+="patch.sh "
 PKG_WANT+="reference/$VER_FROM/deploy/compat.env reference/$VER_FROM/deploy/compose.project.yml "
 PKG_WANT+="reference/$VER_FROM/deploy/compose.yml "
 PKG_WANT+="reference/$VER_FROM/deploy/platform/PLATFORM-VERSION "
@@ -352,7 +361,7 @@ assert "архив: режим 600, корень patch-package/" \
    && ! tar -tzf '$TMP/p.tgz' | grep -qv '^patch-package/'"
 assert "вывод сборки: прежнее состояние, только lock; без подмены сумм" \
   "grep -q 'прежнее состояние: $VER_FROM (patch-139), платформа 1.3.3' '$TMP/out.log' \
-   && grep -q 'из файлов дерева только images.lock и строка $WAIT_KEY в .env, миграций и новых' \
+   && grep -q 'из файлов дерева только images.lock, compose.project.yml (переменные app) и' \
      '$TMP/out.log' && ! grep -q 'BUILD141_KNOWN_LOCKS' '$TMP/out.log'"
 mkdir -p "$TMP/unpack"
 tar -C "$TMP/unpack" -xzf "$TMP/p.tgz"
@@ -489,12 +498,23 @@ head_case "package.json с платформой 1.3.2" "пакеты платф�
 head_case "в package.json нет пакетов платформы" "нет пакетов @business-ai/" \
   'echo "{}" >"$REPO/package.json"'
 for f in "${REFS[@]}"; do
+  [[ "$f" != compose.project.yml ]] || continue
   head_case "в HEAD изменён deploy/$f" "HEAD:deploy/$f отличается от боя" \
     "echo '# правка' >>\"\$REPO/deploy/$f\""
 done
 NEWVAR_SED='0,/^      PRICE_DISK_SYNC_AT: .*/s//&\n      DISK_NEW_FLAG: ${DISK_NEW_FLAG:-}/'
-head_case "новая переменная app в compose.project.yml" \
-  "HEAD:deploy/compose.project.yml отличается от боя" "sed -i \"\$NEWVAR_SED\" \"$PROJ\""
+head_case "лишняя переменная app в compose.project.yml" \
+  "отличается от боя не только переменными app патча: лишняя строка DISK_NEW_FLAG" \
+  "sed -i \"\$NEWVAR_SED\" \"$PROJ\""
+head_case "compose.project.yml: схема сводки не current" \
+  "умолчание не то у SUPPLIER_DIGEST_SCHEME" \
+  "sed -i 's/SUPPLIER_DIGEST_SCHEME:-current/SUPPLIER_DIGEST_SCHEME:-v2/' \"$PROJ\""
+head_case "compose.project.yml: старая переменная шорт-листа осталась" \
+  "не убрана ровно один раз SHORTLIST_WEB_DETAILS_SUPPLIERS" \
+  "git -C \"\$REPO\" show \"$BATTLE:deploy/compose.project.yml\" \
+     | grep SHORTLIST_WEB_DETAILS_SUPPLIERS >>\"$PROJ\""
+head_case "compose.project.yml: изменена прочая строка" "удалена или изменена строка" \
+  "sed -i 's/PRICE_DISK_SYNC_AT:-}/PRICE_DISK_SYNC_AT:-x}/' \"$PROJ\""
 head_case "новая переменная в .env.example" "новые переменные: DISK_SUPPLIER_ASK" \
   "printf '# Новый флаг\n#DISK_SUPPLIER_ASK=true\n' >>\"$ENVX\""
 head_case "новая заданная переменная в .env.example" "новые переменные: TELEGRAM_RETRY_MAX" \
@@ -509,11 +529,15 @@ head_case "миграция платформы в deploy/platform" "deploy/platf
   'mkdir -p "$REPO/deploy/platform/db" && echo "SELECT 1;" >"$REPO/deploy/platform/db/099.sql"'
 head_case "в .env.example нет $WAIT_KEY" "нет $WAIT_KEY: переменная не описана" \
   "sed -i '/^#\\?$WAIT_KEY=/d' \"$ENVX\""
-head_case "patch.sh пишет в .env другое значение" "пишет в .env не $WAIT_KEY=3000" \
-  "sed -i 's/^SUMMARY_WAIT_VALUE=.*/SUMMARY_WAIT_VALUE=\"5000\"/' \
+head_case "patch.sh пишет в .env другое значение" \
+  "ENV_LINES в HEAD:deploy/patch-141/patch.sh не тот" \
+  "sed -i 's/^ENV_LINES=(SESSION_SUMMARY_WAIT_MS=3000/ENV_LINES=(SESSION_SUMMARY_WAIT_MS=5000/' \
      \"\$REPO/deploy/patch-141/patch.sh\""
-head_case "в runbook нет проверки printenv" "нет «printenv $WAIT_KEY»" \
-  "sed -i 's/printenv $WAIT_KEY/printenv/g' \"\$REPO/deploy/patch-141/OWNER-RUNBOOK.md\""
+head_case "в runbook нет строки .env патча" "нет «SUPPLIER_AUTO_ENRICH_ENABLED=true»" \
+  "sed -i 's/SUPPLIER_AUTO_ENRICH_ENABLED=true/SUPPLIER_AUTO_ENRICH_ENABLED/g' \
+     \"\$REPO/deploy/patch-141/OWNER-RUNBOOK.md\""
+head_case "в runbook нет проверки printenv" "нет «printenv»" \
+  "sed -i 's/printenv/print-env/g' \"\$REPO/deploy/patch-141/OWNER-RUNBOOK.md\""
 head_case "в runbook нет копии .env для отката" "нет «env-before-patch141»" \
   "sed -i 's/env-before-patch141/env-before/g' \"\$REPO/deploy/patch-141/OWNER-RUNBOOK.md\""
 head_case "в runbook пометка с переносом строки" "остались пометки «уточнить по итоговой ветке»" \
