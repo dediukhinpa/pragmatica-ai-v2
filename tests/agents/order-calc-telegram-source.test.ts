@@ -158,7 +158,8 @@ describe('searchKnowledgeSuppliers: источник telegram', () => {
     const out = await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
     // Ответ агенту и источник «база знаний» от канала не зависят.
     expect(out.source).toBe('knowledge');
-    expect(source.queries).toEqual(['Арматура']);
+    // В канал уходит ключевое слово позиции (нормализованное), а не название целиком.
+    expect(source.queries).toEqual(['арматура']);
     const stored = await loadSourceResult(deps, REQUEST_ID, 'telegram');
     expect(stored?.status).toBe('ok');
     expect(stored?.candidates).toHaveLength(1);
@@ -536,7 +537,7 @@ describe('дополнительный запрос для «ещё 10» (п.14,
     source.limits.length = 0;
     const known = new Set([refOf(found[0]), refOf(found[1])]);
     const result = await searchChannelMore(deps, CTX, ORDER_REQUEST, known);
-    expect(source.queries).toEqual(['Арматура']);
+    expect(source.queries).toEqual(['арматура']);
     expect(source.limits).toEqual([TELEGRAM_SEARCH_MAX_POSTS_LIMIT]);
     expect(extractor.seen).toHaveLength(2);
     expect(result?.status).toBe('ok');
@@ -559,19 +560,18 @@ describe('дополнительный запрос для «ещё 10» (п.14,
     expect(again?.candidates).toHaveLength(4);
   });
 
-  test('запрос - новая формулировка; её нет или в ней ПДн - прежнее название', async () => {
+  test('запрос - новые ключевые слова; их нет или в них ПДн - главное слово', async () => {
     const queryFor = async (item: Partial<(typeof ORDER_REQUEST.items)[number]>) => {
       const { deps, source } = await channel();
       const items = [{ name: 'Арматура', quantity: 1, unit: 'м', ...item }];
       await searchChannelMore(deps, CTX, { ...ORDER_REQUEST, items }, new Set());
       return source.queries;
     };
-    expect(await queryFor({ searchQueries: ['арматура', 'прут стальной'] })).toEqual([
-      'прут стальной',
-    ]);
+    // «арматура» уже спрашивали; из «прут стальной» первым идёт главное слово.
+    expect(await queryFor({ searchQueries: ['арматура', 'прут стальной'] })).toEqual(['прут']);
     expect(await queryFor({ name: 'Мёд в стеклянных банках' })).toEqual(['мед']);
     const personal = ['Иванов Иван Петрович +7 912 345-67-89'];
-    expect(await queryFor({ searchQueries: personal })).toEqual(['Арматура']);
+    expect(await queryFor({ searchQueries: personal })).toEqual(['арматура']);
     expect(await queryFor({ name: personal[0] ?? '' })).toEqual([]);
   });
 
@@ -627,7 +627,7 @@ describe('запрос к каналу и название-ИП (ревью 216,
     for (const query of source.queries) {
       expect(query.length).toBeLessThanOrEqual(TELEGRAM_QUERY_MAX_CHARS);
     }
-    expect(source.queries).toContain('Сетка');
+    expect(source.queries).toContain('сетка');
   });
 
   test('«ИП Фамилия И.О.» - валидное название, ФИО модель не видела', async () => {
