@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import {
   DEFAULT_SUPPLIER_STATUS,
   SUPPLIER_STATUS_LABELS,
@@ -19,7 +19,10 @@ import {
   describeCardForModel,
   describeSupplierCard,
 } from '../../src/agents/suppliers/card-view';
-import { cardViewForModel } from '../../src/agents/suppliers/supplier-tools';
+import {
+  cardViewForModel,
+  prepareSupplierCardEdit,
+} from '../../src/agents/suppliers/supplier-tools';
 import {
   HIDDEN_SUPPLIER_COLUMN_KEYS,
   SUPPLIER_FILE_COLUMNS,
@@ -46,6 +49,17 @@ import {
   readFullColumns,
 } from '../../src/kit/adapters/postgres/supplier-card-full';
 import { MemorySupplierRepository } from '../../src/kit/adapters/memory/repositories.owned';
+import { classifySupplier } from '../../src/agents/suppliers/classify-supplier';
+import {
+  SwitchableAccess,
+  THREAD_A,
+  USER_A,
+  buildSupplierWorld,
+  pressOf,
+  lastShown,
+  turnContext,
+  type SupplierWorld,
+} from './suppliers-support';
 
 /**
  * Доработки карточки от 07.12.2026 (решения владельца 08.12): тип «прочий», система
@@ -361,6 +375,74 @@ describe('загрузка прежнего шаблона со скрытыми
     expect(SUPPLIER_FILE_COLUMNS.length).toBe(
       SUPPLIER_TEMPLATE_COLUMNS.length + HIDDEN_SUPPLIER_COLUMN_KEYS.length,
     );
+  });
+});
+
+describe('вид поставщика скрыт, но правится агентом (согласование п.1 и п.2, 08.12.2026)', () => {
+  let world: SupplierWorld;
+  const ctx = (operationId = 'op-1') => ({ ...turnContext(USER_A, THREAD_A), operationId });
+  const stored = async (): Promise<SupplierCard> => {
+    const card = await world.suppliers.getCard('sup-kind');
+    if (card === null) throw new Error('карточка не найдена');
+    return card;
+  };
+
+  beforeEach(async () => {
+    world = buildSupplierWorld();
+    // Право на карточки - как в тестах classifySupplier (suppliers-types-places).
+    world.deps.access = new SwitchableAccess();
+    await world.suppliers.saveCard(cardOf({ supplierKinds: ['stock'] }, 'sup-kind'));
+  });
+
+  test('classifySupplier пишет вид; в показе вида нет', async () => {
+    const out = await classifySupplier.execute(
+      { supplierId: 'sup-kind', kinds: ['contract', 'branding'], kindsBy: 'employee' },
+      world.host,
+      ctx(),
+    );
+    expect(out.status).toBe('saved');
+    const card = await stored();
+    expect(card.supplierKinds).toEqual(['contract', 'branding']);
+    expect(describeSupplierCard(card, 'Карточка:')).not.toContain('Вид поставщика');
+    // Вид, названный сотрудником, агент своим не заменяет (прежнее правило).
+    const kept = await classifySupplier.execute(
+      { supplierId: 'sup-kind', kinds: ['stock'], kindsBy: 'agent' },
+      world.host,
+      ctx('op-2'),
+    );
+    expect(kept.status).toBe('kept');
+    expect((await stored()).supplierKinds).toEqual(['contract', 'branding']);
+  });
+
+  test('правка карточки меняет вид после подтверждения', async () => {
+    world.clock.advance(60_000);
+    const result = await prepareSupplierCardEdit.execute(
+      { supplierId: 'sup-kind', changes: { supplierKinds: ['branding'] } },
+      world.host,
+      ctx(),
+    );
+    expect(result.status).toBe('shown');
+    expect((await stored()).supplierKinds).toEqual(['stock']);
+    const { token } = await lastShown(world.chat, THREAD_A);
+    const outcome = await world.service.press(pressOf(token, USER_A, THREAD_A, 'save'));
+    expect(outcome).toMatchObject({ kind: 'saved', mode: 'updated' });
+    expect((await stored()).supplierKinds).toEqual(['branding']);
+  });
+
+  test('загрузка шаблона без колонки вида вид не стирает; старая колонка читается', () => {
+    const card = cardOf({ supplierKinds: ['stock'] });
+    const now = matchSupplierHeaders(['Название', 'ИНН']) ?? new Map();
+    const plain = parseSupplierRow(['Альфа', '7707083893'], now);
+    const merged = normalizeSupplierCard(applyFieldsToCard(card, plain.fields, CONTEXT));
+    expect(merged.supplierKinds).toEqual(['stock']);
+    expect(SUPPLIER_TEMPLATE_COLUMNS.map((column) => column.header)).not.toContain(
+      'Вид поставщика',
+    );
+    const old = matchSupplierHeaders(['Название', 'ИНН', 'Вид поставщика']) ?? new Map();
+    const withKind = parseSupplierRow(['Альфа', '7707083893', 'контрактная продукция'], old);
+    expect(withKind.fields.supplierKinds).toEqual(['contract']);
+    const empty = parseSupplierRow(['Альфа', '7707083893', ''], old);
+    expect(empty.fields.supplierKinds).toBeUndefined();
   });
 });
 
