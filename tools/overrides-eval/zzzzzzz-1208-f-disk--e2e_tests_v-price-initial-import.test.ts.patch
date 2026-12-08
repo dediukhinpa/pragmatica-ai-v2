@@ -1,0 +1,93 @@
+--- e2e/tests/v-price-initial-import.test.ts
++++ e2e/tests/v-price-initial-import.test.ts
+@@ -2,10 +2,13 @@
+ import { mkdir, rm } from 'node:fs/promises';
+ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+ import { FixedClock, type PgClient } from '@business-ai/adapters';
++import { nextDailySlot } from '@business-ai/core';
+ import { PostgresPriceRepository } from '../../src/kit/adapters/postgres/price-repository';
+ import { PostgresSupplierRepository } from '../../src/kit/adapters/postgres/supplier-repository';
+ import { PRICES_AGENT_ID } from '../../src/agents/prices/deps';
+-import { PRICE_DISK_SYNC_INTERVAL_MS } from '../../src/agents/prices/price-disk-sync';
++import { PRICE_DISK_SYNC_FILE_SPACING_MS } from '../../src/agents/prices/price-disk-sync';
++import { PRICE_DISK_SYNC_TIME_ZONE } from '../../src/price-disk-schedule';
++import { PRICE_DISK_SYNC_AT } from '../../src/schedules';
+ import type { SupplierCard } from '../../src/kit/domain/supplier-card';
+ import {
+   BOT_PRICES,
+@@ -26,8 +29,9 @@
+  * Сценарий v3: первичный импорт прайсов с диска (этап 104, тема 4,
+  * `PRICE_DISK_INITIAL_IMPORT_ENABLED`). Боевая сборка на заглушке портала Bitrix24, настоящие
+  * Postgres, documents, pseudonymizer и pii-guard; модель - скрипт. Корень прайсов у сценария
+- * свой (общий содержит фикстуру других тестов). Тик синхронизации идёт по расписанию службы:
+- * часы `FixedClock` переводятся на интервал вперёд.
++ * свой (общий содержит фикстуру других тестов). Тик синхронизации идёт по расписанию службы
++ * (с 08.12 - в часы дня, 06:00 и 22:00 МСК): часы `FixedClock` переводятся к ближайшему срезу,
++ * затем на запас, за который наступают сроки запусков на файлы (они разнесены по очереди).
+  *
+  *  v3a - поставщик известен: цены записаны на его карточку; неизвестный: создана карточка
+  *        (сразу боевая) с реквизитами из шапки и цены записаны на него; файл из «Архива» не
+@@ -292,7 +296,20 @@
+   initial: boolean;
+ }
+ 
+-/** Мир с корнем прайсов сценария; часы - от реального «сейчас». */
++/** Запас часов после среза: сроки запусков на файлы сценария (до трёх) наступают. */
++const RUNS_SPAN_MS = 4 * PRICE_DISK_SYNC_FILE_SPACING_MS;
++
++/** Часы вперёд к ближайшему срезу проверки диска и на секунду дальше. */
++function toNextSyncSlot(clock: FixedClock): void {
++  const now = clock.now();
++  const slot = nextDailySlot(now, {
++    dailyAt: PRICE_DISK_SYNC_AT,
++    timeZone: PRICE_DISK_SYNC_TIME_ZONE,
++  });
++  clock.advance(slot.getTime() - now.getTime() + 1_000);
++}
++
++/** Мир с корнем прайсов сценария; часы - от реального «сейчас», первый срез - сразу. */
+ async function start(options: Options): Promise<{ world: BitrixWorld; clock: FixedClock }> {
+   const clock = new FixedClock(new Date());
+   const world = await startBitrixWorld({
+@@ -307,6 +324,12 @@
+   });
+   worlds.push(world);
+   world.portal.addUser({ id: RESPONSIBLE, ...RESPONSIBLE_NAME });
++  if (options.sync) {
++    // Первый проход - в ближайший срез расписания, а не при старте службы.
++    toNextSyncSlot(clock);
++    await waitFor('первый тик синхронизации', () => syncLogs(world).length >= 1);
++    clock.advance(RUNS_SPAN_MS);
++  }
+   return { world, clock };
+ }
+ 
+@@ -354,14 +377,16 @@
+ }
+ 
+ /**
+- * Тик синхронизации по расписанию: часы вперёд на интервал, ждём ещё одну запись журнала.
+- * Перед переводом часов ждёт, пока не останется файлов «в очереди» (иначе сводка не уйдёт).
++ * Тик синхронизации по расписанию: часы к следующему срезу, ждём ещё одну запись журнала, затем
++ * часы на запас для запусков на файлы. Перед переводом часов ждёт, пока не останется файлов
++ * «в очереди» (иначе сводка не уйдёт).
+  */
+ async function nextSyncTick(world: BitrixWorld, clock: FixedClock): Promise<void> {
+   await waitOutcomesRecorded(0);
+   const before = syncLogs(world).length;
+-  clock.advance(PRICE_DISK_SYNC_INTERVAL_MS + 1_000);
++  toNextSyncSlot(clock);
+   await waitFor('тик синхронизации цен', () => syncLogs(world).length > before);
++  clock.advance(RUNS_SPAN_MS);
+ }
+ 
+ function summaries(world: BitrixWorld): string[] {
+@@ -502,7 +527,7 @@
+ 
+   test('флаг импорта без синхронизации ничего не запускает', async () => {
+     const { world, clock } = await start({ sync: false, initial: true });
+-    clock.advance(PRICE_DISK_SYNC_INTERVAL_MS + 1_000);
++    toNextSyncSlot(clock);
+     await Bun.sleep(1_500);
+     expect(syncLogs(world)).toEqual([]);
+     expect(runPaths).toEqual([]);

@@ -11,7 +11,11 @@ import {
 import { buildInitialImportSummary, pendingOutcomes } from './initial-import-summary';
 import { requireState } from './price-state';
 import { fileRefOf } from './file-ref';
-import { resolveDiskFileSupplier, type DiskFileSupplier } from './disk-sync-supplier';
+import {
+  resolveDiskFileSupplier,
+  type DiskFileSupplier,
+  type SupplierJudgeBudget,
+} from './disk-sync-supplier';
 import { supplierAskThreads } from './disk-sync-ask-recipient';
 import { readSupplierAnswer, readSupplierAsk, writeSupplierAsk } from './disk-sync-pending';
 import { createAutoSupplierCard } from '../suppliers/draft-card';
@@ -25,15 +29,31 @@ import { selectImportablePriceFiles } from './stale-price-files';
  * теми же проверками записи; поставщика определяет КОД тика (этап 145, `disk-sync-supplier`):
  * нашёл - поручение с его id, надёжное название - код заводит новую карточку,
  * иначе вопрос сотруднику.
+ *
+ * Расписание (решение владельца 08.12, п.5): проход два раза в сутки в заданные часы (задача
+ * проекта «в часы дня»), за проход - все новые и изменённые прайсы, предела в 5 файлов нет.
+ * Чтобы длинный проход не мешал сотрудникам, запуски агента на файлы ставятся в очередь с
+ * интервалом `PRICE_DISK_SYNC_FILE_SPACING_MS` (общая «полоса» прохода и догрузки), а
+ * определение поставщиков за один запуск ограничено временем: остаток доделывает продолжение.
  */
 
-/** Как часто смотреть изменения на диске. */
-/** Минут между проверками диска. */
-const PRICE_DISK_SYNC_INTERVAL_MINUTES = 10;
 const MS_PER_MINUTE = 60_000;
-export const PRICE_DISK_SYNC_INTERVAL_MS = PRICE_DISK_SYNC_INTERVAL_MINUTES * MS_PER_MINUTE;
-/** Сколько файлов ставить в работу за один тик; остальные - в следующих тиках. */
-export const PRICE_DISK_SYNC_MAX_FILES = 5;
+/**
+ * Интервал между запусками агента на файлы диска. Столько же в среднем давал прежний предел
+ * (5 файлов за 10 минут), но без пачек: второй исполнитель очереди остаётся свободным для
+ * ответов сотрудникам и других задач.
+ */
+const FILE_SPACING_MINUTES = 2;
+export const PRICE_DISK_SYNC_FILE_SPACING_MS = FILE_SPACING_MINUTES * MS_PER_MINUTE;
+/**
+ * Сколько времени один запуск прохода тратит на определение поставщиков (чтение шапок, сверка
+ * имён). Меньше таймаута обработчика задачи (15 минут): остаток откладывается и доделывается
+ * продолжением прохода, а не обрывается таймаутом.
+ */
+const PASS_BUDGET_MINUTES = 10;
+export const PRICE_DISK_SYNC_PASS_BUDGET_MS = PASS_BUDGET_MINUTES * MS_PER_MINUTE;
+/** Предел вызовов модели сверки имён за проход, если настройка не задана. */
+export const PRICE_DISK_SUPPLIER_MODEL_DEFAULT_MAX_CALLS = 30;
 /** Тип задачи запуска агента (совпадает с `AGENT_RUN_JOB` службы). */
 export const PRICE_DISK_SYNC_RUN_TASK = 'agent.run';
 /** Известный список файлов диска (ключ `known`). */
@@ -43,6 +63,13 @@ const KNOWN_KEY = 'known';
 export const DISK_SYNC_THREAD_PREFIX = `${PRICES_AGENT_ID}-disk-sync-`;
 /** Отметка первичного импорта (ключ в том же пространстве): запущен ли он и дочитан ли диск. */
 const INITIAL_IMPORT_KEY = 'initial-import';
+/** Следующий свободный срок запуска агента на файл (полоса очереди прохода и догрузки). */
+const LANE_KEY = 'lane';
+/** Вызовы модели сверки имён в текущем проходе (проход - срез расписания и его продолжения). */
+const MODEL_CALLS_KEY = 'model-calls';
+
+const laneSchema = z.object({ nextAt: z.string() });
+const modelCallsSchema = z.object({ pass: z.string(), calls: z.number().int().nonnegative() });
 
 const knownSchema = z.object({
   entries: z.array(z.object({ path: z.string(), mtimeMs: z.number(), hash: z.string() })),
@@ -79,6 +106,15 @@ export interface PriceDiskSyncOptions {
    * владельца и не запускается сам.
    */
   initialImport?: boolean | undefined;
+  /** Время на определение поставщиков за запуск, мс (по умолчанию 10 минут). */
+  passBudgetMs?: number | undefined;
+  /** Отмена по таймауту обработчика: оставшиеся файлы откладываются, как при нехватке времени. */
+  signal?: AbortSignal | undefined;
+  /**
+   * Метка прохода (срез расписания): предел вызовов модели считается на весь проход вместе с
+   * продолжениями. Не задана - предел на этот запуск.
+   */
+  passId?: string | undefined;
 }
 
 /** Итог тика: только счётчики (без путей). */
@@ -92,6 +128,50 @@ export interface PriceDiskSyncResult {
   suppliersAsked?: number | undefined;
   /** Состояние первичного импорта; нет поля - режим выключен и не запускался. */
   initialImport?: 'running' | 'completed' | undefined;
+  /** Переименованные или перенесённые файлы с уже известным содержимым: пропущены. */
+  renamed?: number | undefined;
+  /** Вызовов модели сверки имён за этот запуск. */
+  supplierModelCalls?: number | undefined;
+}
+
+/**
+ * Занять сроки запуска для `count` файлов в общей полосе очереди: первый - не раньше `now` и не
+ * раньше конца прежней очереди, следующие - через `PRICE_DISK_SYNC_FILE_SPACING_MS`. Так файлы
+ * прохода и догрузки не идут пачкой и не занимают оба исполнителя очереди сразу.
+ */
+export async function reserveRunSlots(
+  state: WorkflowStateStore,
+  now: Date,
+  count: number,
+): Promise<Date[]> {
+  if (count <= 0) return [];
+  const lane = await readState(state, PRICE_DISK_SYNC_NAMESPACE, LANE_KEY, laneSchema);
+  const tail = lane === null ? Number.NaN : Date.parse(lane.nextAt);
+  const start = Number.isFinite(tail) ? Math.max(now.getTime(), tail) : now.getTime();
+  const slots = Array.from(
+    { length: count },
+    (_, index) => new Date(start + index * PRICE_DISK_SYNC_FILE_SPACING_MS),
+  );
+  const nextAt = new Date(start + count * PRICE_DISK_SYNC_FILE_SPACING_MS).toISOString();
+  await writeState(state, PRICE_DISK_SYNC_NAMESPACE, LANE_KEY, { nextAt });
+  return slots;
+}
+
+/** Счётчик вызовов модели на проход: продолжение того же прохода продолжает счёт. */
+async function judgeBudgetOf(
+  deps: PricesDeps,
+  passId: string | undefined,
+): Promise<SupplierJudgeBudget | undefined> {
+  if (deps.supplierNameJudge === undefined) return undefined;
+  const max = deps.supplierNameJudgeMaxCalls ?? PRICE_DISK_SUPPLIER_MODEL_DEFAULT_MAX_CALLS;
+  if (passId === undefined) return { max, calls: 0 };
+  const stored = await readState(
+    requireState(deps),
+    PRICE_DISK_SYNC_NAMESPACE,
+    MODEL_CALLS_KEY,
+    modelCallsSchema,
+  );
+  return { max, calls: stored?.pass === passId ? stored.calls : 0 };
 }
 
 /**
@@ -125,12 +205,14 @@ export function priceDiskSyncInput(
 }
 
 /**
- * Один тик синхронизации. Первый запуск (известного списка нет) только запоминает текущее
+ * Один запуск прохода. Первый запуск (известного списка нет) только запоминает текущее
  * состояние диска: старые файлы не импортируются все разом. Исключение - явно включённый
  * первичный импорт: тогда «известный» список начинается пустым, и все существующие прайсы
  * (кроме исключённых областью проверки: «Архив...», «НЕ БРАТЬ», файлы-блокировки) идут через
- * ту же очередь с прежним пределом за тик; не поместившиеся откладываются на следующие тики.
- * Задача на файл идемпотентна по хэшу содержимого: тот же файл не ставится повторно.
+ * ту же очередь; не успевшие за время запуска откладываются продолжению прохода (`deferred`).
+ * Задача на файл идемпотентна по хэшу содержимого: тот же файл не ставится повторно, а
+ * переименованный или перенесённый файл с известным содержимым не разбирается заново (клиент
+ * переименовывает прайсы к 14.12: иначе каждый ушёл бы на сверку имени и вопросы).
  */
 export async function runPriceDiskSync(
   deps: PricesDeps,
@@ -160,20 +242,38 @@ export async function runPriceDiskSync(
   }
   const changes = await deps.files.changesSince(stored.entries);
   const touched = changes.filter((change) => change.kind !== 'removed').map((c) => c.entry);
-  const prices = await selectImportablePriceFiles(deps, touched);
+  // То же содержимое уже было известно под другим путём: импорт и вопросы по нему уже были.
+  const knownHashes = new Set(stored.entries.map((entry) => entry.hash));
+  const fresh = touched.filter((entry) => !knownHashes.has(entry.hash));
+  const prices = await selectImportablePriceFiles(deps, fresh);
   const now = deps.clock.now();
   // Итоги по файлам ведутся только пока идёт первичный импорт (до дочитывания диска).
   const trackedRun = mark !== null && !mark.scanComplete ? mark.startedAt : null;
-  const tick = await resolveTickFiles(deps, prices);
+  const judge = await judgeBudgetOf(deps, options.passId);
+  const callsBefore = judge?.calls ?? 0;
+  const tick = await resolveTickFiles(deps, prices, {
+    budgetMs: options.passBudgetMs ?? PRICE_DISK_SYNC_PASS_BUDGET_MS,
+    signal: options.signal,
+    judge,
+  });
+  if (judge !== undefined && options.passId !== undefined) {
+    await writeState(state, PRICE_DISK_SYNC_NAMESPACE, MODEL_CALLS_KEY, {
+      pass: options.passId,
+      calls: judge.calls,
+    });
+  }
   const taken = tick.taken;
-  for (const { entry, supplierId, draft } of taken) {
+  const slots = await reserveRunSlots(state, now, taken.length);
+  for (const [index, { entry, supplierId, draft }] of taken.entries()) {
+    const runAt = slots[index] ?? now;
     if (trackedRun !== null) {
+      // Срок ожидания итога считается от планового запуска файла, а не от постановки.
       await queueDiskSyncOutcome(
         state,
         diskSyncThreadId(entry.path),
         trackedRun,
         entry.path,
-        now.toISOString(),
+        runAt.toISOString(),
       );
       if (draft !== undefined) {
         await recordDiskSyncOutcome(deps, diskSyncThreadId(entry.path), { draft });
@@ -187,11 +287,11 @@ export async function runPriceDiskSync(
     await scheduler.schedule(
       PRICE_DISK_SYNC_RUN_TASK,
       payload,
-      now,
+      runAt,
       `prices-disk-sync:${entry.hash}`,
     );
   }
-  // Отложенные прайсы остаются «неизвестными»: следующий тик увидит их снова.
+  // Отложенные прайсы остаются «неизвестными»: продолжение прохода увидит их снова.
   // Файлы в ожидании ответа сотрудника тоже остаются «неизвестными», но отложенными не
   // считаются: иначе первичный импорт не дочитывался бы, пока на вопросы не ответят.
   const deferred = new Set(tick.deferred);
@@ -212,6 +312,8 @@ export async function runPriceDiskSync(
     deferred: deferred.size,
     suppliersCreated: tick.created,
     suppliersAsked: tick.asked,
+    renamed: touched.length - fresh.length,
+    supplierModelCalls: (judge?.calls ?? 0) - callsBefore,
     ...(initialImport === undefined ? {} : { initialImport }),
   };
 }
@@ -227,7 +329,7 @@ interface TickFile {
 /** Что решил код по подходящим файлам тика. */
 interface TickFiles {
   taken: TickFile[];
-  /** Сверх предела за тик: следующие тики. */
+  /** Не успели за время запуска: продолжение прохода. */
   deferred: string[];
   /** Ждут ответа сотрудника: остаются «неизвестными», пока поставщика не назовут. */
   waiting: string[];
@@ -237,6 +339,32 @@ interface TickFiles {
 
 /** Происхождение новой карточки в заметке: файл заведён кодом синхронизации диска. */
 const DRAFT_ORIGIN = 'синхронизация диска';
+
+/** Параметры разбора файлов одного запуска. */
+interface TickLimits {
+  /** Время на определение поставщиков, мс. */
+  budgetMs: number;
+  signal?: AbortSignal | undefined;
+  /** Предел вызовов модели сверки имён; нет - модель не вызывается. */
+  judge?: SupplierJudgeBudget | undefined;
+}
+
+/** Основание новой карточки по имени файла: в заметке карточки. */
+const FILE_NAME_DRAFT_BASIS = 'агентом прайсов по имени файла прайса на диске';
+
+/**
+ * Вопрос о новой карточке по имени файла (решение владельца 08.12: черновик карточки и вопрос
+ * ответственному). Файл ждёт ответа: цены в непроверенную карточку сами не пишутся. Собирается
+ * кодом, свободного текста модели в нём нет.
+ */
+function draftQuestionText(path: string, name: string): string {
+  return (
+    `Прайс «${baseName(path)}» на диске: поставщика «${name}» в базе не нашлось, заведена ` +
+    `новая карточка «${name}». Напишите, чей это прайс: этого нового поставщика или ` +
+    'поставщика, который уже есть в базе (под другим названием). Цены загрузятся после ' +
+    'ответа, при ближайшей проверке диска.'
+  );
+}
 
 /** Текст вопроса сотруднику (собирается кодом, свободного текста модели в нём нет). */
 function supplierQuestionText(path: string, candidates: readonly string[]): string {
@@ -253,9 +381,15 @@ async function decideFile(
   suppliers: Supplier[],
   entry: FileEntry,
   result: TickFiles,
+  limits: TickLimits,
 ): Promise<void> {
   const state = requireState(deps);
-  const decision: DiskFileSupplier = await resolveDiskFileSupplier(deps, suppliers, entry);
+  const decision: DiskFileSupplier = await resolveDiskFileSupplier(
+    deps,
+    suppliers,
+    entry,
+    limits.judge,
+  );
   if (decision.kind === 'found') {
     result.taken.push({ entry, supplierId: decision.supplierId });
     return;
@@ -277,9 +411,26 @@ async function decideFile(
     });
     return;
   }
+  let text = supplierQuestionText(entry.path, decision.candidates);
+  if (decision.draft !== undefined) {
+    const card = await createAutoSupplierCard(
+      deps.suppliers,
+      { name: decision.draft.name, inn: decision.draft.inn },
+      {
+        userId: PRICES_AGENT_ID,
+        nowIso: deps.clock.now().toISOString(),
+        origin: DRAFT_ORIGIN,
+        basis: FILE_NAME_DRAFT_BASIS,
+      },
+    );
+    if (card.created) {
+      result.created += 1;
+      suppliers.push(card.card);
+    }
+    text = draftQuestionText(entry.path, card.card.name);
+  }
   // Адресат - сотрудник, положивший файл (этап 148): ему и отвечать за прайс.
   const threads = await supplierAskThreads(deps, entry.path);
-  const text = supplierQuestionText(entry.path, decision.candidates);
   for (const threadId of threads) {
     // Ключ общего адресата прежний (вопросы этапа 145 не дублируются); личный - с тредом.
     const key =
@@ -300,35 +451,43 @@ async function decideFile(
 }
 
 /**
- * Определить поставщика каждого подходящего файла до постановки поручения. Предел за тик
- * считается по файлам в работу и по новым вопросам сотруднику: ожидающие ответа место не занимают.
+ * Определить поставщика каждого подходящего файла до постановки поручения. Предела по числу
+ * файлов нет (решение владельца 08.12): за проход - все новые и изменённые. Ограничено только
+ * время запуска: что не успели (или отменено таймаутом), откладывается продолжению прохода.
+ * Хотя бы один файл разбирается всегда, поэтому продолжения не ходят по кругу.
  */
 async function resolveTickFiles(
   deps: PricesDeps,
   prices: readonly FileEntry[],
+  limits: TickLimits,
 ): Promise<TickFiles> {
   const state = requireState(deps);
   const result: TickFiles = { taken: [], deferred: [], waiting: [], created: 0, asked: 0 };
+  const startedAt = deps.clock.now().getTime();
+  let worked = 0;
   let suppliers: Supplier[] | null = null;
   for (const entry of prices) {
     const answer = await readSupplierAnswer(state, entry.hash);
-    // Вопрос уже задан: ждём ответа, файл не читаем заново и предел не расходуем.
+    // Вопрос уже задан: ждём ответа, файл не читаем заново и время не расходуем.
     if (answer === null && (await readSupplierAsk(state, entry.hash)) !== null) {
       result.waiting.push(entry.path);
-      continue;
-    }
-    // Предел считает и принятые файлы, и новые вопросы сотруднику: лишнее - в следующий тик.
-    if (result.taken.length + result.asked >= PRICE_DISK_SYNC_MAX_FILES) {
-      result.deferred.push(entry.path);
       continue;
     }
     if (answer !== null) {
       result.taken.push({ entry, supplierId: answer.supplierId });
       continue;
     }
+    const outOfTime =
+      limits.signal?.aborted === true ||
+      deps.clock.now().getTime() - startedAt >= limits.budgetMs;
+    if (worked > 0 && outOfTime) {
+      result.deferred.push(entry.path);
+      continue;
+    }
+    worked += 1;
     suppliers ??= await listAllSuppliers(deps.suppliers);
     try {
-      await decideFile(deps, suppliers, entry, result);
+      await decideFile(deps, suppliers, entry, result, limits);
     } catch (error) {
       // Сбой одного файла не должен останавливать остальные: файл остаётся «неизвестным» и
       // будет разобран в следующем тике. В журнал - только код ошибки.

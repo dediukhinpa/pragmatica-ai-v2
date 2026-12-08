@@ -1,0 +1,114 @@
+--- tests/application/agents/prices-disk-sync.test.ts
++++ tests/application/agents/prices-disk-sync.test.ts
+@@ -1,6 +1,10 @@
+ import { beforeEach, describe, expect, test } from 'bun:test';
+ import { MemoryFileSource, MemoryScheduler } from '@business-ai/adapters';
+-import { PRICE_DISK_SYNC_MAX_FILES, PRICE_DISK_SYNC_RUN_TASK, runPriceDiskSync } from '../../../src/application/agents/prices/price-disk-sync';
++import {
++  PRICE_DISK_SYNC_FILE_SPACING_MS,
++  PRICE_DISK_SYNC_RUN_TASK,
++  runPriceDiskSync,
++} from '../../../src/application/agents/prices/price-disk-sync';
+ import { fileRefOf } from '../../../src/application/agents/prices/file-ref';
+ import type { IdGenerator } from '@business-ai/core';
+ import { encode, buildFullPricesDeps, type FullPricesDeps } from './prices-support';
+@@ -45,15 +49,62 @@
+     expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ enqueued: 0 });
+   });
+ 
+-  test('сверх предела за тик файлы откладываются до следующего тика', async () => {
++  /** Прежний предел за тик (до 08.12): проход теперь берёт больше. */
++  const OLD_LIMIT = 5;
++
++  test('за проход ставятся все новые прайсы, запуски разнесены по полосе очереди', async () => {
+     await runPriceDiskSync(deps, scheduler);
+-    const total = PRICE_DISK_SYNC_MAX_FILES + 2;
++    const total = OLD_LIMIT + 2;
+     for (let i = 0; i < total; i += 1) put(`Альфа/прайс ${i}.csv`, `Наименование,Цена\nБолт,${i + 1}`);
+     expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({
+-      enqueued: PRICE_DISK_SYNC_MAX_FILES,
+-      deferred: 2,
++      enqueued: total,
++      deferred: 0,
+     });
+-    expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ enqueued: 2, deferred: 0 });
++    const tasks = (await scheduler.claimDue(new Date('2100-01-01T00:00:00Z')))
++      .filter((task) => task.name === PRICE_DISK_SYNC_RUN_TASK)
++      .map((task) => Date.parse(task.runAt))
++      .sort((a, b) => a - b);
++    expect(tasks).toHaveLength(total);
++    const first = tasks[0] ?? 0;
++    expect(first).toBe(deps.clock.now().getTime());
++    // Сроки идут с интервалом полосы: пачки нет, второй исполнитель очереди свободен.
++    tasks.forEach((at, index) => expect(at - first).toBe(index * PRICE_DISK_SYNC_FILE_SPACING_MS));
++    // Следующий проход продолжает полосу после прежних файлов, а не с «сейчас».
++    put('Бета/прайс новый.csv', 'Наименование,Цена\nГайка,7');
++    await runPriceDiskSync(deps, scheduler);
++    const [next] = (await scheduler.claimDue(new Date('2100-01-01T00:00:00Z'))).map((task) =>
++      Date.parse(task.runAt),
++    );
++    expect(next).toBe(first + total * PRICE_DISK_SYNC_FILE_SPACING_MS);
++  });
++
++  test('время запуска вышло: остаток откладывается продолжению, хотя бы один файл берётся', async () => {
++    await runPriceDiskSync(deps, scheduler);
++    for (let i = 0; i < 3; i += 1) put(`Альфа/прайс ${i}.csv`, `Наименование,Цена\nБолт,${i + 1}`);
++    const NO_TIME = { passBudgetMs: 0 } as const;
++    expect(await runPriceDiskSync(deps, scheduler, NO_TIME)).toMatchObject({ enqueued: 1, deferred: 2 });
++    expect(await runPriceDiskSync(deps, scheduler, NO_TIME)).toMatchObject({ enqueued: 1, deferred: 1 });
++    // Отмена по таймауту обработчика действует так же.
++    const aborted = AbortSignal.abort();
++    put('Альфа/прайс 9.csv', 'Наименование,Цена\nБолт,99');
++    expect(await runPriceDiskSync(deps, scheduler, { signal: aborted })).toMatchObject({
++      enqueued: 1,
++      deferred: 1,
++    });
++    expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ enqueued: 1, deferred: 0 });
++    expect(await queued()).toHaveLength(4);
++  });
++
++  test('переименованный или перенесённый прайс с тем же содержимым заново не ставится', async () => {
++    await runPriceDiskSync(deps, scheduler);
++    files.remove('Старый/прайс старый.csv');
++    put('Ромашка/Ромашка прайс 12.2026.csv', 'Наименование,Цена\nБолт,10');
++    const result = await runPriceDiskSync(deps, scheduler);
++    expect(result).toMatchObject({ enqueued: 0, renamed: 1, suppliersCreated: 0, suppliersAsked: 0 });
++    expect(await queued()).toEqual([]);
++    // Изменённое содержимое под новым именем - обычный новый прайс.
++    put('Ромашка/Ромашка прайс 12.2026.csv', 'Наименование,Цена\nБолт,11', MTIME + 1);
++    expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ enqueued: 1, renamed: 0 });
+   });
+ 
+   describe('первичный импорт', () => {
+@@ -84,22 +135,19 @@
+       expect(payloads).not.toContain(fileRefOf('Не брать/прайс 3.csv', FILE_REF_SECRET));
+     });
+ 
+-    test('идёт пачками по лимиту за тик, затем завершается и не повторяется', async () => {
+-      const total = PRICE_DISK_SYNC_MAX_FILES * 2;
++    test('всё за один проход; не успевшее за время запуска доделывает продолжение', async () => {
++      const total = OLD_LIMIT * 2;
+       for (let i = 0; i < total; i += 1) put(`Альфа/прайс ${i}.csv`, `Наименование,Цена\nБолт,${i}`);
+-      // Всего прайсов total + 1 (старый из beforeEach).
+-      expect(await runPriceDiskSync(deps, scheduler, INITIAL)).toMatchObject({
+-        enqueued: PRICE_DISK_SYNC_MAX_FILES,
+-        deferred: PRICE_DISK_SYNC_MAX_FILES + 1,
+-        initialImport: 'running',
+-      });
+-      expect(await runPriceDiskSync(deps, scheduler, INITIAL)).toMatchObject({
+-        enqueued: PRICE_DISK_SYNC_MAX_FILES,
+-        deferred: 1,
++      // Всего прайсов total + 1 (старый из beforeEach); времени хватает только на один файл.
++      const SHORT = { ...INITIAL, passBudgetMs: 0 } as const;
++      expect(await runPriceDiskSync(deps, scheduler, SHORT)).toMatchObject({
++        enqueued: 1,
++        deferred: total,
+         initialImport: 'running',
+       });
++      // Продолжение с обычным временем берёт весь остаток сразу (предела в 5 файлов нет).
+       expect(await runPriceDiskSync(deps, scheduler, INITIAL)).toMatchObject({
+-        enqueued: 1,
++        enqueued: total,
+         deferred: 0,
+         initialImport: 'completed',
+       });

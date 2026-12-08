@@ -1245,8 +1245,6 @@ export {
 } from '../../agents/prices/price-changes';
 export {
   DISK_SYNC_THREAD_PREFIX,
-  PRICE_DISK_SYNC_INTERVAL_MS,
-  PRICE_DISK_SYNC_MAX_FILES,
   PRICE_DISK_SYNC_NAMESPACE,
   PRICE_DISK_SYNC_RUN_TASK,
   PriceDiskSyncOptions,

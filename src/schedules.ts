@@ -8,7 +8,7 @@ import {
   type MonitoringDutySpec,
   type ProductionConfig,
 } from '@business-ai/core/compose';
-import type { ProjectSchedule } from '@business-ai/core';
+import type { ProjectSchedule, ScheduledTask } from '@business-ai/core';
 import { DAY_MS, HOUR_MS } from './kit/domain/time';
 import { DEFAULT_BUSINESS_TIMEZONE } from './kit/domain/monitoring';
 import { saveRegistryIndex } from './minpromtorg-registry';
@@ -16,7 +16,7 @@ import { ORDER_CALC_AGENT_ID, type OrderCalcDeps } from './agents/order-calc';
 import { runOrdersDigest } from './agents/order-calc/orders-digest';
 import { PRICES_AGENT_ID, type PricesDeps } from './agents/prices';
 import { runPriceRetryTick } from './agents/prices/disk-sync-retry';
-import { PRICE_DISK_SYNC_INTERVAL_MS, runPriceDiskSync } from './agents/prices/price-disk-sync';
+import { runPriceDiskSync } from './agents/prices/price-disk-sync';
 import { runPriceMailTriggers } from './agents/prices/price-mail-triggers';
 import { runStalePriceFilesCheck } from './agents/prices/stale-price-files';
 import { runSupplierMailProposals } from './agents/suppliers/mail-proposals';
@@ -24,9 +24,20 @@ import { auditChatAttachments, CHAT_ATTACHMENTS_PURGE_ACTION } from './assembly/
 import type { PragmatikaConfig } from './config';
 import { runCrmSuppliersNightly } from './crm-suppliers-nightly';
 import { pragmatikaRuntime } from './runtime';
+import { PRICE_DISK_SYNC_TIME_ZONE, priceDiskSyncAt } from './price-disk-schedule';
 
 /** Синхронизация цен с диска (диск - источник правды). */
 export const PRICE_DISK_SYNC_JOB = 'prices.disk-sync';
+/**
+ * Часы прохода по диску (решение владельца 08.12: 06:00 и 22:00 МСК, настройка
+ * `PRICE_DISK_SYNC_AT`). Читаются из окружения при загрузке: манифест статичен.
+ */
+export const PRICE_DISK_SYNC_AT: readonly string[] = priceDiskSyncAt(process.env);
+/**
+ * Пауза перед продолжением прохода, который не уложился во время запуска: между частями
+ * очередь успевает взять другие задачи (ответы сотрудникам, запуски агента на файлы).
+ */
+export const PRICE_DISK_SYNC_CONTINUE_DELAY_MS = 60_000;
 /**
  * Ночное обновление поставщиков из CRM (решение владельца 01.12 заменило «только вручную» от
  * 09.11). Ставится только по флагу, а обработчик есть всегда: задача в очереди переживает его
@@ -190,33 +201,96 @@ function chatAttachmentsPurgeHandler(options: DefaultJobsOptions): JobHandler {
   };
 }
 
-/** Синхронизация цен с диска: новые и изменённые прайсы ставятся агенту прайсов на импорт. */
+/** Метка прохода: из продолжения (payload), иначе плановый срез задачи «в часы дня». */
+export function priceDiskSyncPassId(
+  task: Pick<ScheduledTask, 'payload' | 'slotAt'>,
+  now: Date,
+): string {
+  try {
+    const parsed: unknown = JSON.parse(task.payload);
+    if (typeof parsed === 'object' && parsed !== null && 'pass' in parsed) {
+      const { pass } = parsed;
+      if (typeof pass === 'string' && pass !== '') return pass;
+    }
+  } catch {
+    // Пустой payload у плановой задачи: метка - срез расписания.
+  }
+  return task.slotAt ?? now.toISOString();
+}
+
+/** Идёт ли проход в этом процессе: второй (срез или продолжение) рядом не запускается. */
+let diskSyncRunning = false;
+
+/**
+ * Синхронизация цен с диска: новые и изменённые прайсы ставятся агенту прайсов на импорт. Проход
+ * два раза в сутки; проходы не накладываются (второй, пока идёт первый, пропускается: идущий и
+ * его продолжения доделают всё). Не уложился во время запуска - остаток доделывает разовая
+ * задача-продолжение того же прохода через минуту: таймаут обработчика (15 минут) не обрывает
+ * проход, а очередь между частями свободна для других задач.
+ */
 function priceDiskSyncHandler(options: DefaultJobsOptions): JobHandler {
-  return async () => {
+  return async (task, now, signal) => {
     const runtime = pragmatikaRuntime();
     if (runtime === undefined || !runtime.priceDiskSyncEnabled) return;
     const prices = pricesDepsOf(options, runtime.prices);
     if (prices.state === undefined) return;
-    // Запуски на файлы - обычные `agent.run`; итог файла закрывают хуки манифеста (G-8).
-    const { scheduler } = options.app;
-    const result = await runPriceDiskSync(prices, scheduler, {
-      initialImport: runtime.priceDiskInitialImportEnabled,
-    });
-    // Догрузка отложенных файлов (если владелец её запустил): своя очередь и свой лимит за тик.
-    const retry = await runPriceRetryTick(prices, scheduler);
-    options.log?.('price_disk_sync', {
-      ...(retry.enqueued + retry.skippedWritten + retry.remaining === 0 && !retry.summarySent
-        ? {}
-        : { retryEnqueued: retry.enqueued, retryRemaining: retry.remaining }),
-      status: result.status,
-      enqueued: result.enqueued,
-      deferred: result.deferred,
-      // Только числа: названия поставщиков и файлов в журнал не идут.
-      suppliersCreated: result.suppliersCreated ?? 0,
-      suppliersAsked: result.suppliersAsked ?? 0,
-      ...(result.initialImport === undefined ? {} : { initialImport: result.initialImport }),
-    });
+    if (diskSyncRunning) {
+      options.log?.('price_disk_pass_busy', {});
+      return;
+    }
+    diskSyncRunning = true;
+    try {
+      await runDiskSyncPass(options, prices, runtime.priceDiskInitialImportEnabled, {
+        pass: priceDiskSyncPassId(task, now),
+        now,
+        signal,
+      });
+    } finally {
+      diskSyncRunning = false;
+    }
   };
+}
+
+/** Один запуск прохода по диску, догрузка и, если не уложились, продолжение. */
+async function runDiskSyncPass(
+  options: DefaultJobsOptions,
+  prices: PricesDeps,
+  initialImport: boolean,
+  run: { pass: string; now: Date; signal: AbortSignal | undefined },
+): Promise<void> {
+  // Запуски на файлы - обычные `agent.run`; итог файла закрывают хуки манифеста (G-8).
+  const { scheduler } = options.app;
+  const result = await runPriceDiskSync(prices, scheduler, {
+    initialImport,
+    passId: run.pass,
+    signal: run.signal,
+  });
+  // Догрузка отложенных файлов (если владелец её запустил): все файлы попытки сразу.
+  const retry = await runPriceRetryTick(prices, scheduler);
+  const continued = result.deferred > 0;
+  if (continued) {
+    await scheduler.schedule(
+      PRICE_DISK_SYNC_JOB,
+      JSON.stringify({ pass: run.pass }),
+      new Date(run.now.getTime() + PRICE_DISK_SYNC_CONTINUE_DELAY_MS),
+      `${PRICE_DISK_SYNC_JOB}:continue:${run.pass}:${run.now.toISOString()}`,
+    );
+  }
+  options.log?.('price_disk_sync', {
+    ...(retry.enqueued + retry.skippedWritten + retry.remaining === 0 && !retry.summarySent
+      ? {}
+      : { retryEnqueued: retry.enqueued, retryRemaining: retry.remaining }),
+    status: result.status,
+    enqueued: result.enqueued,
+    deferred: result.deferred,
+    continued,
+    // Только числа: названия поставщиков и файлов в журнал не идут.
+    suppliersCreated: result.suppliersCreated ?? 0,
+    suppliersAsked: result.suppliersAsked ?? 0,
+    renamed: result.renamed ?? 0,
+    supplierModelCalls: result.supplierModelCalls ?? 0,
+    ...(result.initialImport === undefined ? {} : { initialImport: result.initialImport }),
+  });
 }
 
 /** Обзор почты: без собранной обязанности (флаг выключен) ничего не делает и не пишет в журнал. */
@@ -315,7 +389,8 @@ export const PROJECT_SCHEDULES: readonly ProjectSchedule[] = [
   {
     name: PRICE_DISK_SYNC_JOB,
     handler: priceDiskSyncHandler,
-    repeat: { everyMs: PRICE_DISK_SYNC_INTERVAL_MS },
+    // Два раза в сутки в часы по МСК (решение владельца 08.12), а не каждые 10 минут.
+    repeat: { dailyAt: PRICE_DISK_SYNC_AT, timeZone: PRICE_DISK_SYNC_TIME_ZONE },
     enabled: (config) => projectOf(config).PRICE_DISK_SYNC_ENABLED === 'true',
   },
   {

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { MemoryFileSource, MemoryScheduler } from '@business-ai/adapters';
 import { INITIAL_IMPORT_RESULT_TIMEOUT_MS } from '../../src/agents/prices/initial-import-summary';
 import {
-  PRICE_DISK_SYNC_MAX_FILES,
+  PRICE_DISK_SYNC_FILE_SPACING_MS,
   diskSyncThreadId,
   runPriceDiskSync,
 } from '../../src/agents/prices/price-disk-sync';
@@ -233,8 +233,9 @@ describe('догрузка: постановка в очередь', () => {
     expect(await statusOf(REVIEW[0]!)).toBe('written');
   });
 
-  test('пачками с прежним лимитом за тик', async () => {
-    const many = Array.from({ length: PRICE_DISK_SYNC_MAX_FILES + 2 }, (_, i) => `Много/файл ${i}.csv`);
+  test('все файлы попытки ставятся сразу (предела в 5 нет), сроки - в полосе очереди', async () => {
+    const total = 7;
+    const many = Array.from({ length: total }, (_, i) => `Много/файл ${i}.csv`);
     for (const path of many) (deps.files as MemoryFileSource).put(path, encode('x'), MTIME);
     for (let i = 0; i < 3; i += 1) await runPriceDiskSync(deps, scheduler, INITIAL);
     for (const path of many) {
@@ -245,8 +246,9 @@ describe('догрузка: постановка в очередь', () => {
     }
     const plan = await planPriceImportRetry(deps.state!, await onDisk(), deps.clock.now());
     await applyPriceImportRetry(deps.state!, plan, deps.clock.now());
-    expect((await runPriceRetryTick(deps, scheduler)).enqueued).toBe(PRICE_DISK_SYNC_MAX_FILES);
-    expect((await runPriceRetryTick(deps, scheduler)).enqueued).toBe(2);
+    const tick = await runPriceRetryTick(deps, scheduler);
+    expect(tick).toMatchObject({ enqueued: total, remaining: 0 });
+    expect((await runPriceRetryTick(deps, scheduler)).enqueued).toBe(0);
   });
 });
 
@@ -279,7 +281,8 @@ describe('догрузка: сводка', () => {
     const first = await planPriceImportRetry(deps.state!, await onDisk(), deps.clock.now());
     await applyPriceImportRetry(deps.state!, first, deps.clock.now());
     await runPriceRetryTick(deps, scheduler);
-    clockOf().advance(INITIAL_IMPORT_RESULT_TIMEOUT_MS + 1);
+    // Срок итога считается от планового запуска файла, а запуски разнесены по полосе очереди.
+    clockOf().advance(INITIAL_IMPORT_RESULT_TIMEOUT_MS + 10 * PRICE_DISK_SYNC_FILE_SPACING_MS);
     await runPriceRetryTick(deps, scheduler);
     expect(summaries()).toHaveLength(1);
     const next = await planPriceImportRetry(deps.state!, await onDisk(), deps.clock.now());
