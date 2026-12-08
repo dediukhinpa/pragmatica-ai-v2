@@ -167,6 +167,8 @@ export class FakeCrmPortal {
   readonly denyContactsFor = new Set<number>();
   /** У этих компаний в строке нет `fm` (мультиполя не отданы). */
   readonly hideDetailsFor = new Set<number>();
+  /** Компании, у которых портал отдаёт `fm: null` (ключ есть, значений нет). */
+  readonly nullDetailsFor = new Set<number>();
   /** Контакты, карточки которых портал не отдаёт. */
   readonly hideContacts = new Set<number>();
   /** Дополнительные строки ответа `crm.requisite.list` (например, неразбираемые). */
@@ -308,13 +310,15 @@ export class FakeCrmPortal {
       comments: company.comments ?? '',
       ...(this.hideDetailsFor.has(company.id)
         ? {}
-        : {
-            fm: [
-              ...fm('WEB', company.web ?? []),
-              ...fm('EMAIL', company.emails ?? []),
-              ...fm('PHONE', company.phones ?? []),
-            ],
-          }),
+        : this.nullDetailsFor.has(company.id)
+          ? { fm: null }
+          : {
+              fm: [
+                ...fm('WEB', company.web ?? []),
+                ...fm('EMAIL', company.emails ?? []),
+                ...fm('PHONE', company.phones ?? []),
+              ],
+            }),
       ...(this.denyContactsFor.has(company.id)
         ? {}
         : { contactIds: (company.contacts ?? []).map((contact) => contact.id) }),

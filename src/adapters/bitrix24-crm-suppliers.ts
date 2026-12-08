@@ -585,7 +585,10 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
       contacts: [],
       ...(comments === undefined ? {} : { comments }),
     };
-    if (!Array.isArray(fm)) markUnread(company, 'details');
+    // Непрочитана только компания без ключа `fm` в ответе. Пустой `fm` (на бою 14 из 202) - компания
+    // прочитана, у неё просто нет телефонов, почты и сайта (решение владельца 08.12): иначе они
+    // выпали бы из сверки и упёрлись бы в CRM_SUPPLIERS_MISSING_MAX_PERCENT.
+    if (!('fm' in item)) markUnread(company, 'details');
     return company;
   }
 
