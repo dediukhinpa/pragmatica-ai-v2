@@ -1,5 +1,6 @@
 import {
   DEFAULT_WEB_PAGE_FETCH_MAX_BYTES,
+  DEFAULT_WEB_PAGE_FETCH_TIMEOUT_MS,
   isForbiddenAddress,
   nodeTransport,
   type HostResolver,
@@ -8,6 +9,8 @@ import {
   type TransportRequest,
   type TransportResponse,
 } from '@business-ai/adapters';
+
+import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 
 import { idOf, loadResponses, type RecordedResponse, type StoredResponse } from './corpus';
 
@@ -31,6 +34,8 @@ const RECORDED_MEDIA_TYPES: ReadonlySet<string> = new Set([
 ]);
 /** Код сбоя транспорта при записи: превышен предел запросов на сайт. */
 export const BUDGET_EXCEEDED = 'site_request_budget_exceeded';
+/** Ошибка воспроизведения ответа, который на бою не уложился бы в таймаут. */
+export const SLOW_RESPONSE = 'slower_than_reader_timeout';
 /** Статус ответа на адрес, которого нет в наборе. */
 export const NOT_IN_CORPUS_STATUS = 404;
 /**
@@ -87,7 +92,51 @@ function headersOf(meta: RecordedResponse): Record<string, string> {
   const headers: Record<string, string> = {};
   if (meta.contentType !== '') headers['content-type'] = meta.contentType;
   if (meta.location !== undefined) headers['location'] = meta.location;
+  if (meta.contentEncoding !== undefined) headers['content-encoding'] = meta.contentEncoding;
   return headers;
+}
+
+/** Распаковщики Content-Encoding; identity и неизвестные - тело как есть. */
+const DECOMPRESSORS: ReadonlyMap<string, (body: Uint8Array) => Uint8Array> = new Map([
+  ['gzip', (body: Uint8Array) => new Uint8Array(gunzipSync(body))],
+  ['x-gzip', (body: Uint8Array) => new Uint8Array(gunzipSync(body))],
+  ['deflate', (body: Uint8Array) => new Uint8Array(inflateSync(body))],
+  ['br', (body: Uint8Array) => new Uint8Array(brotliDecompressSync(body))],
+]);
+
+/** Сжато ли тело ответа (Content-Encoding не identity). */
+export function isEncoded(contentEncoding: string | undefined): boolean {
+  return DECOMPRESSORS.has((contentEncoding ?? '').trim().toLowerCase());
+}
+
+/** Распаковать тело по Content-Encoding; сбой распаковки - null. */
+export function decompressBody(body: Uint8Array, contentEncoding: string): Uint8Array | null {
+  const decompress = DECOMPRESSORS.get(contentEncoding.trim().toLowerCase());
+  if (decompress === undefined) return body;
+  try {
+    return decompress(body);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Транспорт, распаковывающий сжатое тело (как сделал бы транспорт, учитывающий
+ * Content-Encoding). Нужен, чтобы получить настоящий текст страниц сайтов, которые сжимают
+ * ответ вопреки `accept-encoding: identity`: боевой транспорт видит на них мусор.
+ */
+export function decodingTransport(inner: HttpTransport): HttpTransport {
+  return async (request) => {
+    const response = await inner(request);
+    const encoding = response.headers['content-encoding'];
+    if (encoding === undefined || !isEncoded(encoding)) return response;
+    const raw = await readAll(response, Number.MAX_SAFE_INTEGER, request.signal);
+    response.close();
+    const headers = Object.fromEntries(
+      Object.entries(response.headers).filter(([name]) => name !== 'content-encoding'),
+    );
+    return bufferedResponse(response.status, headers, decompressBody(raw, encoding) ?? raw);
+  };
 }
 
 /** Дочитать тело до предела; сигнал обрывает ожидание. */
@@ -138,6 +187,11 @@ export interface RecordingOptions {
   maxBytes?: number;
   /** Часы (тесты). */
   now?: () => number;
+  /**
+   * Сайт набора по имени хоста: поддомены (каталог на shop.<сайт>) относятся к сайту записи,
+   * делят с ним интервал вежливости и предел запросов. По умолчанию - имя без `www.`.
+   */
+  siteOf?: (hostname: string) => string;
 }
 
 /** Счётчики записи по сайту. */
@@ -162,6 +216,7 @@ export class RecordingTransport {
   private readonly maxRequests: number;
   private readonly maxBytes: number;
   private readonly now: () => number;
+  private readonly siteOf: (hostname: string) => string;
 
   constructor(
     private readonly sinkFor: (siteKey: string) => ResponseSink,
@@ -172,12 +227,25 @@ export class RecordingTransport {
     this.maxRequests = options.maxRequestsPerSite ?? SITE_REQUESTS_MAX;
     this.maxBytes = options.maxBytes ?? DEFAULT_WEB_PAGE_FETCH_MAX_BYTES;
     this.now = options.now ?? Date.now;
+    this.siteOf = options.siteOf ?? siteKeyOf;
   }
 
   /** Транспорт для `DirectWebPageReader`. */
   readonly transport: HttpTransport = (request) => this.handle(request);
 
-  /** Записанный в этой записи ответ по адресу (для разбора типа страницы). */
+  /**
+   * Добавить ранее записанные ответы: дозапись сайта (новые адреса выдачи) не ходит в сеть за
+   * уже записанным и не пишет его второй раз.
+   */
+  preload(responses: ReadonlyMap<string, StoredResponse>, retryFailed = false): void {
+    for (const [url, stored] of responses) {
+      // Повтор сбоев (таймаут медленного сайта): такой адрес снова идёт в сеть.
+      if (retryFailed && stored.meta.error !== undefined) continue;
+      this.cache.set(url, stored);
+    }
+  }
+
+  /** Записанный ответ по адресу (для разбора типа страницы). */
   recorded(url: string): RecordedResponse | undefined {
     return this.cache.get(url)?.meta;
   }
@@ -198,7 +266,7 @@ export class RecordingTransport {
 
   private async handle(request: TransportRequest): Promise<TransportResponse> {
     const href = request.url.href;
-    const site = siteKeyOf(request.url.hostname);
+    const site = this.siteOf(request.url.hostname);
     const stats = this.statsOf(site);
     const known = this.cache.get(href);
     if (known !== undefined) {
@@ -211,7 +279,8 @@ export class RecordingTransport {
     }
     await this.politeWait(site, request.signal);
     stats.network += 1;
-    const at = new Date(this.now()).toISOString();
+    const startedAt = this.now();
+    const at = new Date(startedAt).toISOString();
     const id = idOf('r', href);
     let stored: StoredResponse;
     try {
@@ -219,6 +288,7 @@ export class RecordingTransport {
       try {
         const contentType = response.headers['content-type'] ?? '';
         const location = response.headers['location'];
+        const contentEncoding = response.headers['content-encoding'];
         const recordBody = RECORDED_MEDIA_TYPES.has(mediaTypeOf(contentType));
         const body = recordBody
           ? await readAll(response, this.maxBytes, request.signal)
@@ -229,10 +299,14 @@ export class RecordingTransport {
           status: response.status,
           contentType,
           ...(location === undefined ? {} : { location }),
+          ...(contentEncoding === undefined || contentEncoding === ''
+            ? {}
+            : { contentEncoding }),
           bytes: body.length,
           hasBody: body.length > 0,
           ...(recordBody ? {} : { bodySkipped: 'media_type' }),
           at,
+          elapsedMs: this.now() - startedAt,
         };
         stored = { meta, body };
       } finally {
@@ -250,6 +324,7 @@ export class RecordingTransport {
         hasBody: false,
         error: code,
         at,
+        elapsedMs: this.now() - startedAt,
       };
       this.cache.set(href, { meta, body: new Uint8Array() });
       this.sinkFor(site).addResponse(meta, null);
@@ -282,12 +357,23 @@ export interface ReplayMisses {
   urls: string[];
 }
 
-/** Набор ответов для воспроизведения: один или несколько сайтов. */
+/**
+ * Набор ответов для воспроизведения: один или несколько сайтов. `transport` отдаёт тела как
+ * записаны (как видит боевой транспорт), `decodedTransport` - распакованными.
+ */
 export class ReplayStore {
   readonly misses: ReplayMisses = { count: 0, urls: [] };
   /** Сколько ответов отдано из набора. */
   served = 0;
+  /** Ответов, которые на бою не уложились бы в таймаут читателя. */
+  timedOut = 0;
   private readonly responses = new Map<string, StoredResponse>();
+
+  /**
+   * `timeoutMs` - таймаут читателя на бою: ответ, записанный дольше (медленный сайт записан с
+   * увеличенным таймаутом), воспроизводится сбоем, как его увидел бы боевой читатель.
+   */
+  constructor(private readonly timeoutMs: number = DEFAULT_WEB_PAGE_FETCH_TIMEOUT_MS) {}
 
   /** Добавить ответы сайта из каталога набора. */
   addSiteDir(dir: string): void {
@@ -304,6 +390,7 @@ export class ReplayStore {
     this.misses.count = 0;
     this.misses.urls = [];
     this.served = 0;
+    this.timedOut = 0;
   }
 
   /** Транспорт: записанный ответ или 404 со счётчиком «нет в наборе». */
@@ -316,8 +403,15 @@ export class ReplayStore {
       return bufferedResponse(NOT_IN_CORPUS_STATUS, headers, new Uint8Array());
     }
     this.served += 1;
+    if ((stored.meta.elapsedMs ?? 0) > this.timeoutMs) {
+      this.timedOut += 1;
+      throw new Error(SLOW_RESPONSE);
+    }
     return replayed(stored);
   };
+
+  /** Тот же набор, но сжатые тела распакованы. */
+  readonly decodedTransport: HttpTransport = decodingTransport(this.transport);
 
   /** Резолвер: любое имя - публичный адрес-заглушка, в DNS не ходим. */
   readonly resolver: HostResolver = async () => [REPLAY_ADDRESS];

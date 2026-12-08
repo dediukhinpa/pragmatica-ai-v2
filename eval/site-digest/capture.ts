@@ -13,13 +13,22 @@ import {
   SITES_FILE,
   SiteCorpusWriter,
   idOf,
+  loadResponses,
   siteDir,
   type CorpusPage,
   type PageRole,
 } from './corpus';
 import { fullPageText, symbolCount, truncatedLikePlatform } from './full-text';
 import { parseSitesTsv, type SiteEntry } from './sites-tsv';
-import { RecordingTransport, mediaTypeOf, siteKeyOf, type RecordingStats } from './transports';
+import {
+  RecordingTransport,
+  decodingTransport,
+  decompressBody,
+  isEncoded,
+  mediaTypeOf,
+  siteKeyOf,
+  type RecordingStats,
+} from './transports';
 
 /*
  * Запись набора: для каждого сайта из sites.tsv через `DirectWebPageReader` платформы с
@@ -28,6 +37,7 @@ import { RecordingTransport, mediaTypeOf, siteKeyOf, type RecordingStats } from 
  * из TSV, сырые /robots.txt и /sitemap.xml. По каждой прочитанной странице - полный текст.
  *
  * Запуск: bun eval/site-digest/capture.ts --corpus <каталог> [--sites a.ru,b.ru] [--parallel N]
+ *   [--timeout-ms N --retry-failed] (медленный сайт: повторить сбои с большим таймаутом)
  */
 
 /** Сколько ссылок главной читается целиком. */
@@ -55,6 +65,10 @@ export interface SiteCaptureSummary {
     reads: number;
     siteLinks: number;
   };
+  /** То же чтение по распакованным телам (отличается на сайтах, сжимающих ответ). */
+  readSiteDecoded: { pages: string[]; siteLinks: number };
+  /** Страниц, текст которых боевой транспорт видит мусором (сжатое тело). */
+  garbledPages: number;
   linksTaken: number;
   linksSkippedBinary: number;
   pagesOk: number;
@@ -82,32 +96,45 @@ class PageBook {
   }
 }
 
-/** Прочитать страницу платформой и записать полный текст. */
+/**
+ * Два читателя платформы над одной записью: `raw` видит тела как боевой транспорт (сжатое тело
+ * сайта, игнорирующего identity, раскодируется как текст), `decoded` - распакованными.
+ */
+export interface CaptureReaders {
+  raw: DirectWebPageReader;
+  decoded: DirectWebPageReader;
+}
+
+/** Прочитать страницу платформой (как на бою и по распакованному телу), записать полный текст. */
 async function readOne(
-  reader: DirectWebPageReader,
+  readers: CaptureReaders,
   recorder: RecordingTransport,
   writer: SiteCorpusWriter,
   page: CorpusPage,
 ): Promise<void> {
   if (page.status !== 'pending') return;
-  const outcome = await reader.readUrl(page.requestedUrl);
-  const read = outcome.pages[0];
-  if (outcome.status !== 'ok' || read === undefined) {
-    page.status = outcome.failureCode ?? 'failed';
-    return;
-  }
-  const html = read.html ?? '';
-  const contentType = recorder.recorded(read.url)?.contentType ?? '';
-  const full = fullPageText(html, mediaTypeOf(contentType) === 'text/plain');
+  const raw = await readers.raw.readUrl(page.requestedUrl);
+  const decoded = await readers.decoded.readUrl(page.requestedUrl);
+  const rawPage = raw.status === 'ok' ? raw.pages[0] : undefined;
+  const read = decoded.status === 'ok' ? decoded.pages[0] : undefined;
+  page.status = rawPage === undefined ? (raw.failureCode ?? 'failed') : 'ok';
+  const decodedStatus = read === undefined ? (decoded.failureCode ?? 'failed') : 'ok';
+  if (decodedStatus !== page.status) page.decodedStatus = decodedStatus;
+  if (rawPage !== undefined) page.platformChars = symbolCount(rawPage.text);
+  if (read === undefined) return;
+  const recorded = recorder.recorded(read.url);
+  const plain = mediaTypeOf(recorded?.contentType ?? '') === 'text/plain';
+  const full = fullPageText(read.html ?? '', plain);
   const id = idOf('p', read.url);
   writer.writeText(id, full);
-  page.status = 'ok';
   page.id = id;
   page.url = read.url;
   if (read.title !== undefined) page.title = read.title;
-  page.platformChars = symbolCount(read.text);
   page.fullChars = symbolCount(full);
   page.parityOk = truncatedLikePlatform(full) === read.text;
+  const encoding = recorded?.contentEncoding;
+  if (encoding !== undefined && isEncoded(encoding)) page.contentEncoding = encoding;
+  if (rawPage !== undefined && rawPage.text !== read.text) page.garbled = true;
 }
 
 /** Адреса карт сайта из robots.txt того же сайта. */
@@ -127,36 +154,44 @@ function sitemapsFromRobots(text: string, host: string): string[] {
 /** Записать один сайт. */
 export async function captureSite(
   entry: SiteEntry,
-  reader: DirectWebPageReader,
+  readers: CaptureReaders,
   recorder: RecordingTransport,
   writer: SiteCorpusWriter,
   now: () => Date = () => new Date(),
 ): Promise<SiteCaptureSummary> {
   const book = new PageBook();
-  const site = await reader.readSite(entry.host, { findContacts: true });
-  const siteLinks = site.siteLinks ?? [];
-  site.pages.forEach((page, index) => book.note(page.url, index === 0 ? 'home' : 'contacts'));
+  // Вход текущей схемы - как на бою; ссылки главной - по распакованному телу (на сжатой главной
+  // боевой читатель ссылок не видит, а для эталона и новой схемы страницы нужны).
+  const site = await readers.raw.readSite(entry.host, { findContacts: true });
+  const decodedSite = await readers.decoded.readSite(entry.host, { findContacts: true });
+  const siteLinks = decodedSite.siteLinks ?? [];
+  for (const pages of [site.pages, decodedSite.pages]) {
+    pages.forEach((page, index) => book.note(page.url, index === 0 ? 'home' : 'contacts'));
+  }
   for (const query of entry.queries) {
     if (query.hitUrl !== undefined) book.note(query.hitUrl, 'hit', query.id);
   }
   const usable = siteLinks.filter((link) => !BINARY_LINK.test(new URL(link.url).pathname));
   const taken = usable.slice(0, LINKS_MAX);
   for (const link of taken) book.note(link.url, 'link');
-  for (const page of book.pages.values()) await readOne(reader, recorder, writer, page);
+  for (const page of book.pages.values()) await readOne(readers, recorder, writer, page);
 
   const home = site.pages[0]?.url ?? `https://${entry.host}/`;
   const robotsUrl = new URL(ROBOTS_PATH, home).href;
   const robotsPage = book.note(robotsUrl, 'robots');
-  await readOne(reader, recorder, writer, robotsPage);
+  await readOne(readers, recorder, writer, robotsPage);
   // robots.txt приходит text/plain: полный текст сохраняет переводы строк только как пробелы,
   // поэтому строки Sitemap ищем в записанном теле, а не в очищенном тексте.
-  const robotsBody = new TextDecoder().decode(recorder.recordedBody(robotsPage.url ?? robotsUrl));
+  const robotsRaw = recorder.recordedBody(robotsPage.url ?? robotsUrl);
+  const robotsEncoding = recorder.recorded(robotsPage.url ?? robotsUrl)?.contentEncoding ?? '';
+  const robotsBytes = decompressBody(robotsRaw, robotsEncoding) ?? robotsRaw;
+  const robotsBody = new TextDecoder().decode(robotsBytes);
   const listed = sitemapsFromRobots(robotsBody, entry.host);
   const sitemapUrls = [...new Set([new URL(SITEMAP_PATH, home).href, ...listed.slice(0, 1)])];
   const sitemaps: SiteCaptureSummary['sitemaps'] = [];
   for (const url of sitemapUrls) {
     const page = book.note(url, 'sitemap');
-    await readOne(reader, recorder, writer, page);
+    await readOne(readers, recorder, writer, page);
     const recorded = recorder.recorded(url);
     sitemaps.push({
       url,
@@ -178,8 +213,13 @@ export async function captureSite(
       pages: site.pages.map((page) => page.url),
       errorCodes: site.errorCodes,
       reads: site.usage.reads,
+      siteLinks: site.siteLinks?.length ?? 0,
+    },
+    readSiteDecoded: {
+      pages: decodedSite.pages.map((page) => page.url),
       siteLinks: siteLinks.length,
     },
+    garbledPages: pages.filter((page) => page.garbled === true).length,
     linksTaken: taken.length,
     linksSkippedBinary: siteLinks.length - usable.length,
     pagesOk: pages.filter((page) => page.status === 'ok').length,
@@ -211,47 +251,78 @@ export interface CaptureRunOptions {
   minIntervalMs?: number;
   /** Куда писать строку итога по сайту; по умолчанию никуда. */
   report?: (line: string) => void;
+  /**
+   * Таймаут чтения страницы при записи, мс. Медленный сайт можно записать с большим таймаутом:
+   * время ответа пишется в набор, и воспроизведение повторяет таймаут боя.
+   */
+  timeoutMs?: number;
+  /** Повторить адреса, записанные сбоем (таймаут, соединение). */
+  retryFailed?: boolean;
 }
 
 /**
- * Записать сайты из sites.tsv набора. Уже записанные (`capture.json` есть) пропускаются: повторная
- * запись не ходит на сайт второй раз; перезаписать - удалить каталог сайта вручную.
+ * Записать сайты из sites.tsv набора. Уже записанные ответы сайта берутся из набора: повторный
+ * запуск (например, после добавления адресов выдачи в TSV) ходит в сеть только за новыми
+ * адресами и пересобирает pages.json и capture.json. Перезаписать сайт целиком - удалить его
+ * каталог вручную.
  */
 export async function captureCorpus(options: CaptureRunOptions): Promise<SiteCaptureSummary[]> {
-  const entries = parseSitesTsv(readFileSync(join(options.corpus, SITES_FILE), 'utf8'))
-    .filter((entry) => options.sites === undefined || options.sites.includes(entry.host))
-    .filter((entry) => !existsSync(join(siteDir(options.corpus, entry.host), CAPTURE_FILE)));
+  const entries = parseSitesTsv(readFileSync(join(options.corpus, SITES_FILE), 'utf8')).filter(
+    (entry) => options.sites === undefined || options.sites.includes(entry.host),
+  );
   const writers = new Map<string, SiteCorpusWriter>();
-  const writerFor = (host: string): SiteCorpusWriter => {
-    const key = siteKeyOf(host);
-    let writer = writers.get(key);
+  // Поддомен сайта записи (shop.<сайт>, online.<сайт>) пишется в каталог самого сайта.
+  const siteOf = (hostname: string): string => {
+    const key = siteKeyOf(hostname);
+    const owner = entries.find((item) => {
+      const own = siteKeyOf(item.host);
+      return key === own || key.endsWith(`.${own}`);
+    });
+    return owner === undefined ? key : siteKeyOf(owner.host);
+  };
+  const writerFor = (site: string): SiteCorpusWriter => {
+    let writer = writers.get(site);
     if (writer === undefined) {
-      const entry = entries.find((item) => siteKeyOf(item.host) === key);
-      writer = new SiteCorpusWriter(siteDir(options.corpus, entry?.host ?? key));
-      writers.set(key, writer);
+      const entry = entries.find((item) => siteKeyOf(item.host) === site);
+      writer = new SiteCorpusWriter(siteDir(options.corpus, entry?.host ?? site));
+      writers.set(site, writer);
     }
     return writer;
   };
-  const recorder = new RecordingTransport((key) => writerFor(key), {
+  const recorder = new RecordingTransport((site) => writerFor(site), {
+    siteOf,
     ...(options.network === undefined ? {} : { network: options.network }),
     ...(options.minIntervalMs === undefined ? {} : { minIntervalMs: options.minIntervalMs }),
   });
+  for (const entry of entries) {
+    const dir = siteDir(options.corpus, entry.host);
+    if (existsSync(dir)) recorder.preload(loadResponses(dir), options.retryFailed === true);
+  }
   // Журнал читателя (без адресов) не нужен: сбои чтения видны в pages.json.
-  const reader = new DirectWebPageReader({
-    transport: recorder.transport,
-    log: () => undefined,
+  const readerOptions = {
+    log: (): void => undefined,
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     ...(options.resolver === undefined ? {} : { resolver: options.resolver }),
-  });
+  };
+  const readers: CaptureReaders = {
+    raw: new DirectWebPageReader({ ...readerOptions, transport: recorder.transport }),
+    decoded: new DirectWebPageReader({
+      ...readerOptions,
+      transport: decodingTransport(recorder.transport),
+    }),
+  };
   const queue = [...entries];
   const results: SiteCaptureSummary[] = [];
   const worker = async (): Promise<void> => {
     for (let entry = queue.shift(); entry !== undefined; entry = queue.shift()) {
-      const summary = await captureSite(entry, reader, recorder, writerFor(entry.host));
+      const writer = writerFor(siteKeyOf(entry.host));
+      const summary = await captureSite(entry, readers, recorder, writer);
       results.push(summary);
       // В итог - только числа и хост: тексты страниц не выводим.
       options.report?.(
         `${entry.host}: ok ${summary.pagesOk}, failed ${summary.pagesFailed}, ` +
-          `network ${summary.requests.network}, parity mismatches ${summary.parityMismatches}`,
+          `network ${summary.requests.network}, parity mismatches ${summary.parityMismatches}, ` +
+          `garbled ${summary.garbledPages}`,
       );
     }
   };
@@ -274,10 +345,13 @@ if (import.meta.main) {
   }
   const sites = argValue(args, '--sites')?.split(',').map((host) => host.trim());
   const parallel = argValue(args, '--parallel');
+  const timeoutMs = argValue(args, '--timeout-ms');
   await captureCorpus({
     corpus,
     ...(sites === undefined ? {} : { sites }),
     ...(parallel === undefined ? {} : { parallel: Number(parallel) }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs: Number(timeoutMs) }),
+    retryFailed: args.includes('--retry-failed'),
     report: (line) => process.stdout.write(`${line}\n`),
   });
 }

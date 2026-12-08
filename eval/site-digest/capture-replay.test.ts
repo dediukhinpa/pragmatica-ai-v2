@@ -2,17 +2,28 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import {
-  DirectWebPageReader,
-  type HttpTransport,
-  type TransportResponse,
-} from '@business-ai/adapters';
+import { DirectWebPageReader, type HttpTransport } from '@business-ai/adapters';
 
 import { captureCorpus } from './capture';
-import { CAPTURE_FILE, SITES_FILE, loadPages, loadText, siteDir } from './corpus';
+import {
+  CAPTURE_FILE,
+  RESPONSES_FILE,
+  SITES_FILE,
+  loadPages,
+  loadText,
+  siteDir,
+} from './corpus';
 import { PLATFORM_PAGE_TEXT_MAX_CHARS, fullPageText, truncatedLikePlatform } from './full-text';
 import { parseSitesTsv } from './sites-tsv';
+import {
+  GZIP_HOST,
+  HOST,
+  ORIGIN,
+  TAIL_MARK,
+  fakeNetwork,
+  html,
+  publicResolver,
+} from './synthetic-site';
 import {
   BUDGET_EXCEEDED,
   RecordingTransport,
@@ -20,74 +31,6 @@ import {
   replayAddressAllowed,
   type ResponseSink,
 } from './transports';
-
-/*
- * Синтетический мини-набор: выдуманный сайт в зоне .test, запись через настоящий читатель
- * платформы с подменённой сетью и воспроизведение записанного.
- */
-
-const HOST = 'suvenir-primer.test';
-const ORIGIN = `https://${HOST}`;
-/** Повтор фразы для длинной страницы: больше предела платформы. */
-const LONG_REPEAT = 400;
-const LONG_PHRASE = 'Кружка керамическая белая, нанесение логотипа деколью. ';
-const TAIL_MARK = 'Скидка 7% при заказе от 500 штук';
-
-function html(title: string, body: string): string {
-  return `<html><head><title>${title}</title></head><body>${body}</body></html>`;
-}
-
-const HOME = html(
-  'Сувениры Пример',
-  '<nav class="main-menu"><a href="/catalog/mugs">Кружки</a><a href="/promo">Акции</a></nav>' +
-    '<p>Склад сувенирной продукции, собственное нанесение.</p>' +
-    '<a href="/contacts">Контакты</a><a href="/old-promo">Старые акции</a>' +
-    '<a href="/price.pdf">Прайс</a><a href="https://other.test/x">Чужой</a>',
-);
-const PAGES: Record<string, { type: string; body: string; status?: number; location?: string }> =
-  {
-    '/': { type: 'text/html; charset=utf-8', body: HOME },
-    '/contacts': {
-      type: 'text/html',
-      body: html('Контакты', '<p>Телефон +7 900 000-00-00, г. Примерск</p>'),
-    },
-    '/catalog/mugs': {
-      type: 'text/html',
-      body: html('Кружки', `<p>${LONG_PHRASE.repeat(LONG_REPEAT)}</p><p>${TAIL_MARK}</p>`),
-    },
-    '/promo': { type: 'text/html', body: html('Акции', '<p>Акция: вторая кружка за 1 ₽</p>') },
-    '/old-promo': { type: 'text/html', body: '', status: 301, location: '/promo' },
-    '/price.pdf': { type: 'application/pdf', body: '%PDF' },
-    '/robots.txt': {
-      type: 'text/plain',
-      body: `User-agent: *\nSitemap: ${ORIGIN}/sitemap-main.xml\n`,
-    },
-    '/sitemap.xml': { type: 'application/xml', body: '<urlset><url><loc>/</loc></url></urlset>' },
-    '/sitemap-main.xml': { type: 'text/xml', body: '<urlset></urlset>' },
-  };
-
-/** Сеть-подделка: отвечает по таблице PAGES и считает запросы по адресам. */
-function fakeNetwork(hits: Map<string, number>): HttpTransport {
-  return async (request): Promise<TransportResponse> => {
-    hits.set(request.url.href, (hits.get(request.url.href) ?? 0) + 1);
-    const page = request.url.hostname === HOST ? PAGES[request.url.pathname] : undefined;
-    const headers: Record<string, string> = { 'content-type': page?.type ?? 'text/html' };
-    if (page?.location !== undefined) headers['location'] = page.location;
-    const body = new TextEncoder().encode(page?.body ?? '');
-    return {
-      status: page === undefined ? 404 : (page.status ?? 200),
-      headers,
-      body: (async function* chunks(): AsyncGenerator<Uint8Array> {
-        yield body;
-      })(),
-      close: () => undefined,
-    };
-  };
-}
-
-const publicResolver = async (): Promise<Array<{ address: string; family: 4 }>> => [
-  { address: '93.184.215.14', family: 4 },
-];
 
 const dirs: string[] = [];
 function tempCorpus(): string {
@@ -156,17 +99,71 @@ describe('запись набора', () => {
     expect(summary.linksSkippedBinary).toBe(1);
   });
 
-  test('повторная запись пропускает уже записанный сайт', async () => {
+  test('дозапись ходит в сеть только за новыми адресами и не дублирует ответы', async () => {
     const { dir } = await captured();
+    const site = siteDir(dir, HOST);
+    const before = readFileSync(join(site, RESPONSES_FILE), 'utf8').split('\n').length;
+    writeFileSync(
+      join(dir, SITES_FILE),
+      `${HOST}\tсклад\tкружки|${ORIGIN}/catalog/mugs\tновое|${ORIGIN}/catalog/new\n`,
+    );
     const hits = new Map<string, number>();
-    const again = await captureCorpus({
+    const [again] = await captureCorpus({
       corpus: dir,
       network: fakeNetwork(hits),
       resolver: publicResolver,
       minIntervalMs: 0,
     });
-    expect(again).toEqual([]);
-    expect(hits.size).toBe(0);
+    expect([...hits.keys()]).toEqual([`${ORIGIN}/catalog/new`]);
+    expect(again?.requests.network).toBe(1);
+    const after = readFileSync(join(site, RESPONSES_FILE), 'utf8').split('\n').length;
+    expect(after).toBe(before + 1);
+    const added = loadPages(site).find((page) => page.requestedUrl === `${ORIGIN}/catalog/new`);
+    expect(added).toMatchObject({ roles: ['hit'], queries: ['q2'], status: 'http_error' });
+  });
+});
+
+describe('сайт, сжимающий ответ вопреки identity', () => {
+  test('боевой читатель видит мусор, полный текст и ссылки - по распакованному телу', async () => {
+    const dir = tempCorpus();
+    writeFileSync(join(dir, SITES_FILE), `${GZIP_HOST}\tсклад\tкружки\n`);
+    await captureCorpus({
+      corpus: dir,
+      network: fakeNetwork(new Map()),
+      resolver: publicResolver,
+      minIntervalMs: 0,
+    });
+    const site = siteDir(dir, GZIP_HOST);
+    const summary = JSON.parse(readFileSync(join(site, CAPTURE_FILE), 'utf8')) as {
+      readSite: { siteLinks: number };
+      readSiteDecoded: { siteLinks: number };
+      garbledPages: number;
+      robots: { sitemaps: string[] };
+    };
+    expect(summary.readSite.siteLinks).toBe(0);
+    expect(summary.readSiteDecoded.siteLinks).toBeGreaterThan(0);
+    expect(summary.garbledPages).toBeGreaterThan(0);
+    expect(summary.robots.sitemaps).toEqual([`https://${GZIP_HOST}/sitemap-main.xml`]);
+    const home = loadPages(site).find((page) => page.roles.includes('home'));
+    expect(home).toMatchObject({ status: 'ok', garbled: true, contentEncoding: 'gzip' });
+    expect(loadText(site, home?.id ?? '')).toContain('Склад сувенирной продукции');
+
+    const store = new ReplayStore();
+    store.addSiteDir(site);
+    const asProduction = new DirectWebPageReader({
+      transport: store.transport,
+      resolver: store.resolver,
+      log: () => undefined,
+    });
+    const asDecoded = new DirectWebPageReader({
+      transport: store.decodedTransport,
+      resolver: store.resolver,
+      log: () => undefined,
+    });
+    const raw = await asProduction.readUrl(`https://${GZIP_HOST}/`);
+    const decoded = await asDecoded.readUrl(`https://${GZIP_HOST}/`);
+    expect(raw.pages[0]?.text.includes('Склад сувенирной')).toBe(false);
+    expect(decoded.pages[0]?.text).toContain('Склад сувенирной продукции');
   });
 });
 
@@ -228,6 +225,31 @@ describe('воспроизведение', () => {
       failed: 1,
       budgetExceeded: 0,
     });
+  });
+
+  test('ответ медленнее таймаута боя воспроизводится сбоем', async () => {
+    const slowMs = 500;
+    const timeoutMs = 100;
+    const store = new ReplayStore(timeoutMs);
+    const meta = {
+      id: 'r-slow',
+      url: `${ORIGIN}/slow`,
+      status: 200,
+      contentType: 'text/html',
+      bytes: 1,
+      hasBody: true,
+      at: new Date(0).toISOString(),
+      elapsedMs: slowMs,
+    };
+    store.add({ meta, body: new TextEncoder().encode('<p>медленно</p>') });
+    const reader = new DirectWebPageReader({
+      transport: store.transport,
+      resolver: store.resolver,
+      log: () => undefined,
+    });
+    const outcome = await reader.readUrl(`${ORIGIN}/slow`);
+    expect(outcome.status).toBe('failed');
+    expect(store.timedOut).toBe(1);
   });
 
   test('адрес-заглушка резолвера проходит защиту читателя', () => {
@@ -306,6 +328,23 @@ describe('полный текст и список сайтов', () => {
     expect(() => parseSitesTsv(`${HOST}\tкат\n`)).toThrow('sites.tsv:1');
     expect(() => parseSitesTsv(`не сайт\tкат\tq\n`)).toThrow('sites.tsv:1');
     expect(() => parseSitesTsv(`${HOST}\tкат\tq|ftp://x\n`)).toThrow('sites.tsv:1');
+  });
+
+  test('поддомен сайта пишется в каталог самого сайта', async () => {
+    const dir = tempCorpus();
+    writeFileSync(
+      join(dir, SITES_FILE),
+      `${HOST}\tсклад\tкружки|https://shop.${HOST}/catalog\n`,
+    );
+    await captureCorpus({
+      corpus: dir,
+      network: fakeNetwork(new Map()),
+      resolver: publicResolver,
+      minIntervalMs: 0,
+    });
+    expect(existsSync(siteDir(dir, `shop.${HOST}`))).toBe(false);
+    const responses = readFileSync(join(siteDir(dir, HOST), RESPONSES_FILE), 'utf8');
+    expect(responses).toContain(`https://shop.${HOST}/catalog`);
   });
 
   test('каталог набора не создаётся для сайтов, которых нет в списке', async () => {

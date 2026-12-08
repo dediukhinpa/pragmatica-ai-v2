@@ -41,6 +41,11 @@ export const recordedResponseSchema = z.object({
   contentType: z.string(),
   /** Заголовок Location у редиректа. */
   location: z.string().optional(),
+  /**
+   * Content-Encoding ответа. Читатель просит identity, но часть сайтов всё равно сжимает тело,
+   * а боевой транспорт его не распаковывает: тело записано как пришло (сжатым).
+   */
+  contentEncoding: z.string().optional(),
   /** Байт тела записано (после предела). */
   bytes: z.number().int(),
   /** Тело записано в bodies/<id>.gz. */
@@ -51,6 +56,8 @@ export const recordedResponseSchema = z.object({
   error: z.string().optional(),
   /** Время записи, ISO. */
   at: z.string(),
+  /** Сколько шёл ответ вместе с телом, мс: воспроизведение по нему повторяет таймаут боя. */
+  elapsedMs: z.number().optional(),
 });
 export type RecordedResponse = z.infer<typeof recordedResponseSchema>;
 
@@ -75,8 +82,17 @@ export const corpusPageSchema = z.object({
   /** Знаков в тексте платформы (с пределом 12 000) и в полном тексте. */
   platformChars: z.number().int().optional(),
   fullChars: z.number().int().optional(),
-  /** Обрезка полного текста по пределу совпала с текстом платформы. */
+  /** Обрезка полного текста по пределу совпала с текстом платформы (на распакованном теле). */
   parityOk: z.boolean().optional(),
+  /** Content-Encoding итогового ответа, если сайт сжал тело вопреки identity. */
+  contentEncoding: z.string().optional(),
+  /**
+   * Текст платформы на бою не совпадает с текстом распакованной страницы: сжатое тело
+   * раскодировано как текст (мусор). Полный текст в text/<id>.txt - по распакованному телу.
+   */
+  garbled: z.boolean().optional(),
+  /** Статус чтения платформой по распакованному телу, если он другой. */
+  decodedStatus: z.string().optional(),
 });
 export type CorpusPage = z.infer<typeof corpusPageSchema>;
 
