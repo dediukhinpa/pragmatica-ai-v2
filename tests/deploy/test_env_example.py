@@ -50,6 +50,7 @@ MAX_CHANNEL_COMMENTED = {
 # Новые переменные платформы 1.3.3 (таблицы до 500 МиБ, п.12 от 08.12): в образце только
 # закомментированы, и в описании каждой сказано, что она действует только с этим выпуском.
 PLATFORM_1_3_3_COMMENTED = (
+    "DOCUMENTS_MAX_TABLE_UPLOAD_BYTES",
     "BITRIX24_MAX_TABLE_FILE_BYTES",
     "B24_ATTACHMENT_MAX_TABLE_BYTES",
     "INTAKE_MAX_TOTAL_BYTES",
