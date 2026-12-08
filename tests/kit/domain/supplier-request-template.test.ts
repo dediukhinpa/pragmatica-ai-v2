@@ -165,7 +165,10 @@ describe('сверка с шаблоном сама ловит отступле�
       text: [INTRO, ANALOGS, THREAD, 'Пожалуйста, сохраните в теме ответа метку запроса: ' +
         '[RFQ-0123456789abcdef]'].join('\n'),
     },
-    { name: 'двоеточие после подписи', text: [INTRO, 'Продукция: Кружка', ANALOGS, THREAD].join('\n') },
+    {
+      name: 'двоеточие после подписи',
+      text: [INTRO, 'Продукция: Кружка', ANALOGS, THREAD].join('\n'),
+    },
     { name: 'пустая строка', text: [INTRO, '', ANALOGS, THREAD].join('\n') },
     { name: 'незаполненная заглушка', text: [INTRO, 'Продукция___', ANALOGS, THREAD].join('\n') },
     {

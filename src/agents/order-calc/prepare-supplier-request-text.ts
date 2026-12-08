@@ -496,7 +496,10 @@ export const prepareSupplierRequestText = defineTool<TextInput, TextOutput, Orde
       const rendered = renderSupplierRequest({ values: sources.templateValues, known });
       // Метки заявки нет ни в теме, ни в тексте (решение владельца 08.12): ответ привязывается
       // по заголовкам, адресу отправителя и содержанию письма (reply-routing).
-      const letter = { subject: supplierRequestSubject(sources.templateValues), body: rendered.text };
+      const letter = {
+        subject: supplierRequestSubject(sources.templateValues),
+        body: rendered.text,
+      };
       // Токены псевдонимизации в значениях: письмо с ними поставщику уходить не должно.
       const issues = await checkSupplierRequest(
         {

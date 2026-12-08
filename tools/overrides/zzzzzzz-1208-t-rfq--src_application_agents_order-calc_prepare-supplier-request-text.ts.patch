@@ -74,7 +74,7 @@
      'карточке поставщика, он убирает, а поля без значения в письмо не выводит. Письмо НЕ ' +
      'отправляется: его отправляет сотрудник сам. Не пересказывай и не переписывай текст, не ' +
      'сообщай «отправлено». Возвращает коды и числа: shownSupplierIds, withoutContact, ' +
-@@ -467,18 +456,16 @@
+@@ -467,18 +456,19 @@
        const known: ReadonlySet<SupplierRequestKnownId> =
          card === undefined ? new Set() : knownFieldsFromCard(card);
        const rendered = renderSupplierRequest({ values: sources.templateValues, known });
@@ -85,7 +85,10 @@
 -      );
 +      // Метки заявки нет ни в теме, ни в тексте (решение владельца 08.12): ответ привязывается
 +      // по заголовкам, адресу отправителя и содержанию письма (reply-routing).
-+      const letter = { subject: supplierRequestSubject(sources.templateValues), body: rendered.text };
++      const letter = {
++        subject: supplierRequestSubject(sources.templateValues),
++        body: rendered.text,
++      };
        // Токены псевдонимизации в значениях: письмо с ними поставщику уходить не должно.
        const issues = await checkSupplierRequest(
          {
@@ -98,7 +101,7 @@
          },
          deps,
        );
-@@ -490,8 +477,8 @@
+@@ -490,8 +480,8 @@
          text: supplierBlock({
            name: supplier?.name ?? card?.name ?? supplierId,
            address: addressLine(email, phoneOfCard(card), web),

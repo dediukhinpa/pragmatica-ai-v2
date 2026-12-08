@@ -133,7 +133,7 @@
  
  const NO_KNOWN: ReadonlySet<SupplierRequestKnownId> = new Set();
  
-@@ -65,64 +134,109 @@
+@@ -65,64 +134,112 @@
    };
  }
  
@@ -158,7 +158,10 @@
 +      text: [INTRO, ANALOGS, THREAD, 'Пожалуйста, сохраните в теме ответа метку запроса: ' +
 +        '[RFQ-0123456789abcdef]'].join('\n'),
 +    },
-+    { name: 'двоеточие после подписи', text: [INTRO, 'Продукция: Кружка', ANALOGS, THREAD].join('\n') },
++    {
++      name: 'двоеточие после подписи',
++      text: [INTRO, 'Продукция: Кружка', ANALOGS, THREAD].join('\n'),
++    },
 +    { name: 'пустая строка', text: [INTRO, '', ANALOGS, THREAD].join('\n') },
 +    { name: 'незаполненная заглушка', text: [INTRO, 'Продукция___', ANALOGS, THREAD].join('\n') },
 +    {
@@ -274,7 +277,7 @@
      expect(blank.map((item) => item.id)).toEqual([
        'desired_term',
        'launch_date',
-@@ -136,23 +250,34 @@
+@@ -136,23 +253,34 @@
      ]);
    });
  
@@ -318,7 +321,7 @@
    });
  
    test('значения подставляются без изменений, лишние пробелы и переносы сводятся к одному', () => {
-@@ -160,11 +285,11 @@
+@@ -160,11 +288,11 @@
        values: { product: 'Ручка\nметаллическая', quantity: '  500   шт ', budget: '120' },
        known: NO_KNOWN,
      });
@@ -334,7 +337,7 @@
      expect(blank.map((item) => item.id)).toContain('material');
    });
  
-@@ -178,43 +303,59 @@
+@@ -178,43 +306,59 @@
      const { text } = renderSupplierRequest({ values: { product: 'Ручка' }, known: NO_KNOWN });
      expect(text).not.toContain('Бюджет');
      expect(text).not.toContain('НДС');
@@ -418,7 +421,7 @@
      expect(omitted).toEqual([]);
    });
  
-@@ -230,8 +371,8 @@
+@@ -230,8 +374,8 @@
        values: { sample: 'да', personalization_tech: 'тампопечать' },
        known,
      });
@@ -429,7 +432,7 @@
      expect(filled.omitted).toEqual([]);
    });
  
-@@ -257,14 +398,8 @@
+@@ -257,14 +401,8 @@
      card: Partial<SupplierCard>;
      expected: SupplierRequestKnownId[];
    }> = [
@@ -446,7 +449,7 @@
      {
        name: 'виды персонификации',
        card: { personalizationTypes: ['тампопечать', 'гравировка'] },
-@@ -309,25 +444,16 @@
+@@ -309,25 +447,16 @@
        known: knownFieldsFromCard(supplierCard),
      });
      // Наш желаемый срок - сведения о заказе, он остаётся.
@@ -474,7 +477,7 @@
    });
  
    test('образцы поставщика не убирают «Нужен ли образец»: это наша потребность', () => {
-@@ -351,11 +477,11 @@
+@@ -351,11 +480,11 @@
      expect(known.size).toBe(0);
    });
  
@@ -488,7 +491,7 @@
      all.sort();
      const covered: string[] = [...fromRules, ...never];
      expect(covered.sort()).toEqual(all);
-@@ -441,10 +567,10 @@
+@@ -441,10 +570,10 @@
        application_method: 'шелкография',
      });
      const { text } = renderSupplierRequest({ values, known: new Set() });
@@ -503,7 +506,7 @@
    });
  
    test('«прочий» запрос: дополнительные сведения уходят в строку референсов', () => {
-@@ -454,7 +580,7 @@
+@@ -454,7 +583,7 @@
      });
      const { text } = renderSupplierRequest({ values, known: new Set() });
      expect(text).toContain(
@@ -512,7 +515,7 @@
          'Дополнительные сведения: как на фото в задаче',
      );
    });
-@@ -509,8 +635,8 @@
+@@ -509,8 +638,8 @@
    test('отложенное поле шаблона получает «уточним позже», а не пропуск', () => {
      const values = templateValuesFromForm('custom_product', { quantity: '30' }, ['budget']);
      const text = renderSupplierRequest({ values, known: new Set() }).text;

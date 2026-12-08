@@ -16,6 +16,7 @@ import { ModelPriceRelevanceChecker } from '../kit/adapters/litellm/price-releva
 import { ModelShortlistComparer } from '../kit/adapters/litellm/shortlist-model-comparer';
 import { ModelSiteTextEditor } from '../kit/adapters/litellm/site-text-model-editor';
 import { ModelSupplierRater } from '../kit/adapters/litellm/supplier-model-rater';
+import { ModelSupplierReplyMatcher } from '../kit/adapters/litellm/supplier-reply-model-matcher';
 import { ModelTelegramPostExtractor } from '../kit/adapters/litellm/telegram-post-extractor';
 import {
   ModelSitePagePicker,
@@ -69,6 +70,12 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
   if (project.PRICE_DISK_SUPPLIER_MODEL_ENABLED === 'true') {
     prices.supplierNameJudge = new ModelPriceFileSupplierJudge(models, pricesModel);
     prices.supplierNameJudgeMaxCalls = project.PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS;
+  }
+  // Привязка ответа поставщика по смыслу, когда заголовков нет, а заявок у отправителя несколько
+  // (метки в письме нет, решение владельца 08.12): только при реально подключённой почте. Флага
+  // нет: поведение решено владельцем; без порта такой ответ сразу уходит сотруднику.
+  if (input.mailConnected) {
+    orderCalc.replyMatcher = new ModelSupplierReplyMatcher(models, orderCalcModel);
   }
   // Оценка прайс-писем: только при реально подключённой почте.
   if (input.mailConnected && project.PRICE_MAIL_ASSESSOR_ENABLED === 'true') {
