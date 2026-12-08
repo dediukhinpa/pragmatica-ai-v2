@@ -452,6 +452,14 @@ commit "comment and code"
 run --out "$TMP/pkg-comment"
 assert "комментарий в .env.example и правка кода app: сборка проходит" "[[ $RC -eq 0 ]]"
 git_t reset -q --hard HEAD~1
+# Правка текста существующего комментария и значения прежней переменной - тоже не отказ.
+sed -i '0,/^# /s//# Уточнено: /; s/^PRICE_DISK_SUPPLIER_MODEL_ENABLED=.*/&  /' \
+  "$REPO/deploy/.env.example"
+commit "reworded comment"
+run --out "$TMP/pkg-reword"
+assert "переписан комментарий в .env.example, новых имён нет: сборка проходит" \
+  "[[ $RC -eq 0 ]] && [[ -n \"\$(git -C '$REPO' diff HEAD~1 -- deploy/.env.example)\" ]]"
+git_t reset -q --hard HEAD~1
 # Ревизия боя не та.
 PROD="$(git -C "$REPO" rev-parse HEAD)"
 battle_case() { # battle_case <описание> <фрагмент> <ревизия боя>
