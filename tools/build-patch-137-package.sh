@@ -71,10 +71,12 @@ ENV_EXAMPLE="deploy/.env.example"
 UNCHANGED_DIRS=(db services deploy/platform)
 # Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
-# Ревизия, файлы deploy которой лежат на бою после patch-136: HEAD сборки пакета 136 (08.12).
-# Патч 136 файлов дерева, кроме lock, не менял: они те же, что после patch-135 (2375698). Суммы
-# закреплены: другая сумма - не тот бой.
-BATTLE_FILES_REV="483e32cacf53bf05ed8139096799a865a9445632"
+# Ревизия, файлы deploy которой лежат на бою после patch-136: prod после слияния patch-136 (бой
+# 1.3.3-pragmatika.3, 08.12; дерево равно HEAD сборки пакета 136). В историю ветки патча она не
+# входит (слияние на стороне prod): в репозитории сборки её даёт `git fetch`. Патч 136 файлов
+# дерева, кроме lock, не менял: они те же, что после patch-135. Суммы закреплены: другая сумма -
+# не тот бой.
+BATTLE_FILES_REV="2a60cd917bde828510a10c4d07cb17c3d2a0419f"
 REFERENCE_SHA256=(
   "compose.yml=dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
   "compat.env=754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"

@@ -193,9 +193,12 @@ if [[ -f "$HOME/reports/pragmatika-p136/lock-136.lock" ]]; then
   assert "закреплённая сумма равна сумме настоящего lock-136.lock" \
     "[[ \"\$(keys_sum '$HOME/reports/pragmatika-p136/lock-136.lock')\" == '$KNOWN_PATCH' ]]"
 fi
-assert "закреплённая ревизия боя есть в истории ветки" \
+# Ревизия боя - prod после слияния patch-136: в историю ветки не входит, но есть в репозитории;
+# в ней patch-136 уже есть, patch-137 ещё нет.
+assert "закреплённая ревизия боя есть в репозитории: patch-136 в ней есть, patch-137 нет" \
   "[[ \"\$BATTLE_REV_REAL\" =~ ^[0-9a-f]{40}\$ ]] \
-   && git -C '$ROOT' merge-base --is-ancestor '$BATTLE_REV_REAL' HEAD"
+   && git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-136/patch.sh' \
+   && ! git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-137/patch.sh' 2>/dev/null"
 for f in "${REFS[@]}"; do
   assert "закреплённая сумма эталона $f равна файлу ревизии боя" \
     "grep -qxF \"  \\\"$f=\$(battle_file 'deploy/$f' | sha256sum | cut -d' ' -f1)\\\"\" '$SCRIPT'"
@@ -388,7 +391,7 @@ for key in BAI_IMAGE_APP BAI_IMAGE_APP_BASE BAI_IMAGE_DOCUMENTS; do
   lock_case images.lock "/^$key=/d" "в lock нет $key" "нет $key"
   lock_case images.lock "s|^$key=.*|$key=$REG/x:latest|" "$key по тегу" "нет $key"
 done
-lock_case images.lock "s|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.4|" "версия lock не та" \
+lock_case images.lock "s|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.5|" "версия lock не та" \
   "BAI_VERSION=$VER_TO"
 # Бой не после patch-136: lock patch-134, patch-133 или G10a в --prev-lock не принимается.
 for ver in "$VER_134" "$VER_133" "$VER_G10A"; do
