@@ -155,7 +155,7 @@ env_json() {
   fi
   while IFS= read -r pair; do
     name="${pair%%=*}"
-    [[ "$drift" != noproj || "$name" != BITRIX24_MAX_TABLE_FILE_BYTES ]] || continue
+    [[ "$drift" != "noproj-$name" ]] || continue
     out+="${out:+,}\"$name\":\"${pair#*=}\""
   done < <(compose_vars "$dir" "$svc")
   [[ "$svc" != app || "$drift" != appextra ]] || out+=',"UNKNOWN_EXTRA":"1"'
@@ -390,8 +390,9 @@ cp "$GOLDEN/images.lock" "$REF/images.lock"
 write_platform "$PKGG/deploy" 1.3.3 "$PKGG/deploy/platform/compose.base.yml"
 {
   cat "$GOLDEN/compose.project.yml"
-  echo "      # Предел таблиц канала (платформа 1.3.3)."
+  echo "      # Пределы таблиц канала и вложений (платформа 1.3.3)."
   compose_line BITRIX24_MAX_TABLE_FILE_BYTES=
+  compose_line B24_ATTACHMENT_MAX_TABLE_BYTES=
 } >"$PKGG/deploy/compose.project.yml"
 printf 'POSTGRES_USER=pragmatika\nPSEUDONYMIZER_KEY=%s\nPSEUDONYMIZER_API_TOKEN=%s\n' \
   "$SECRET_KEY" "$SECRET_TOKEN" >"$GOLDEN/.env"
@@ -692,8 +693,10 @@ assert "эталон lock в другом порядке и с коммента�
 PROJ="\$PKG/deploy/compose.project.yml"
 pkg_refuse projextra "в новом compose.project.yml лишняя переменная" "лишняя строка EXTRA_FLAG" \
   "printf '      EXTRA_FLAG: \${EXTRA_FLAG:-false}\\n' >>\"$PROJ\"; seal"
-pkg_refuse projmiss "в новом compose.project.yml нет переменной таблиц" \
-  "нет BITRIX24_MAX_TABLE_FILE_BYTES" "sed -i '/BITRIX24_MAX_TABLE_FILE_BYTES:/d' \"$PROJ\"; seal"
+for var in BITRIX24_MAX_TABLE_FILE_BYTES B24_ATTACHMENT_MAX_TABLE_BYTES; do
+  pkg_refuse "projmiss-$var" "в новом compose.project.yml нет $var" "нет $var" \
+    "sed -i '/ $var:/d' \"$PROJ\"; seal"
+done
 pkg_refuse projold "в новом compose.project.yml изменена прежняя строка" "удалены или изменены" \
   "sed -i 's|CHAT_ATTACHMENTS_MAX_BYTES:-3221225472|CHAT_ATTACHMENTS_MAX_BYTES:-1|' \"$PROJ\"; seal"
 pkg_refuse noplat "нет PLATFORM-VERSION" "platform/PLATFORM-VERSION" \
@@ -831,7 +834,8 @@ for pair in "livefail|снимка нет" "stagefail|не принял новы
   "base|основа-не-из-lock" "image-documents|образ-не-из-lock documents" \
   "image-app|образ-не-из-lock app" "appextra|services.app.environment.UNKNOWN_EXTRA" \
   "docsextra|services.documents.environment.DOCUMENTS_UNKNOWN" \
-  "noproj|нет-переменной app.BITRIX24_MAX_TABLE_FILE_BYTES" \
+  "noproj-BITRIX24_MAX_TABLE_FILE_BYTES|нет-переменной app.BITRIX24_MAX_TABLE_FILE_BYTES" \
+  "noproj-B24_ATTACHMENT_MAX_TABLE_BYTES|нет-переменной app.B24_ATTACHMENT_MAX_TABLE_BYTES" \
   "appsecret|services.app.environment.LITELLM_API_KEY"; do
   drift="${pair%%|*}"
   STUB_CFG="$drift" stand_refuse "cfg-$drift" "конфигурация compose: $drift" "${pair#*|}"
@@ -948,6 +952,7 @@ assert "успех: новый app получил умолчания (повед
   "grep -qx 'LARGE_FILE_MAX_CONCURRENT=3' '$STUB/env/p-app-1' \
    && grep -qx 'BITRIX24_LARGE_UPLOAD_MODE=off' '$STUB/env/p-app-1' \
    && grep -qx 'BITRIX24_MAX_TABLE_FILE_BYTES=' '$STUB/env/p-app-1' \
+   && grep -qx 'B24_ATTACHMENT_MAX_TABLE_BYTES=' '$STUB/env/p-app-1' \
    && grep -qx 'DOCUMENTS_MAX_TABLE_UPLOAD_BYTES=' '$STUB/env/p-documents-1'"
 assert "успех: в результатах имена новых переменных без значений" \
   "grep -qx \"app\"\$'\t'\"LARGE_FILE_BYTES\" '$GOOD_RUN/results/table-vars-new.tsv' \
@@ -1050,6 +1055,9 @@ assert "переменная таблиц не та: значения не пе�
   "! grep -qE 'LARGE_FILE_MAX_CONCURRENT=' '$TMP/out-tableenv'"
 STUB_ENV_DEL="documents:DOCUMENTS_MAX_TABLE_UPLOAD_BYTES" \
   fail_case tableenvdocs "у documents нет новой переменной" "DOCUMENTS_MAX_TABLE_UPLOAD_BYTES"
+STUB_ENV_DEL="app:B24_ATTACHMENT_MAX_TABLE_BYTES" \
+  fail_case tableenvapp "у app нет B24_ATTACHMENT_MAX_TABLE_BYTES" \
+  "переменные таблиц не те, что в примерке: B24_ATTACHMENT_MAX_TABLE_BYTES"
 STUB_PAGES_NEW="404 -" fail_case pagesnew "проба pages после замены" "проба /docx/pages"
 STUB_PARSE_NEW="200 - - -" fail_case parsenew "проба parse изменилась" "проба /parse"
 STUB_ENV_SET="documents:DOCUMENTS_EDIT_PDF=false" \

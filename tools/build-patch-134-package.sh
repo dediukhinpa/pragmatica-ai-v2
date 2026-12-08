@@ -29,7 +29,7 @@
 #   transfer-images-134.sh                перенос двух образов с Fornex на бой (HEAD:tools)
 #   tools/check-routes.sh, route-flags.tsv, routes.tsv   проверка маршрутов стека после замены
 #   deploy/platform/PLATFORM-VERSION, deploy/platform/compose.base.yml   копия платформы 1.3.3
-#   deploy/compose.project.yml            compose проекта с пределом таблиц канала у app (HEAD)
+#   deploy/compose.project.yml            compose проекта с пределами таблиц у app (HEAD)
 #   reference/1.3.2-pragmatika.1/images.lock   lock боя после patch-133 (как дан в --prev-lock)
 #   reference/1.3.2-pragmatika.1/deploy/compose.yml, compat.env, compose.project.yml,
 #     platform/compose.base.yml           эталоны боевых файлов после patch-133 (ревизия боя)

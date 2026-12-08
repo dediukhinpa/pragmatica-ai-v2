@@ -501,8 +501,9 @@ head_case "в compose.base.yml переменная таблиц дважды" "
   "sed -i '/^      LARGE_FILE_BYTES: /p' \"$BASE\"; $RESUM"
 head_case "лишняя переменная в compose.project.yml" "лишняя строка EXTRA_FLAG" \
   "printf '      EXTRA_FLAG: \${EXTRA_FLAG:-false}\\n' >>\"$PROJ\""
-head_case "нет переменной таблиц в compose.project.yml" "нет BITRIX24_MAX_TABLE_FILE_BYTES" \
-  "sed -i '/ BITRIX24_MAX_TABLE_FILE_BYTES:/d' \"$PROJ\""
+for var in BITRIX24_MAX_TABLE_FILE_BYTES B24_ATTACHMENT_MAX_TABLE_BYTES; do
+  head_case "нет $var в compose.project.yml" "нет $var" "sed -i '/ $var:/d' \"$PROJ\""
+done
 head_case "изменена прежняя строка compose.project.yml" "удалены или изменены" \
   "sed -i '0,/PRICE_RESPONSIBLE_THREAD_ID: /s//PRICE_RESPONSIBLE_THREAD: /' \"$PROJ\""
 head_case "patch.sh без PROJECT_APP_NEW_VARS" "нет PROJECT_APP_NEW_VARS" \
