@@ -305,6 +305,8 @@ export function wrappedLines(text: string, width: number, widthFactor = 1): numb
   // Запас ширины - поля ячейки, остальное занимает текст.
   const usable = (width - widthPadding) * charsPerWidth;
   const perLine = Math.max(1, Math.floor(usable / widthFactor));
+  // Быстрый путь: короткая строка без переносов (большинство ячеек больших выгрузок).
+  if (text.length <= perLine && !text.includes('\n')) return 1;
   let lines = 0;
   for (const paragraph of text.split('\n')) {
     let used = 0;
