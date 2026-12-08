@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { dealDocumentSchema, type DealDocument } from '../../kit/domain/models';
 import { warningIssue, type ValidationIssue } from '@business-ai/core';
 import { schemaValidator, type AgentValidator } from '@business-ai/core';
-import { defineTool } from '@business-ai/core';
+import { defineTool, turnPredecessor } from '@business-ai/core';
 import { joinKey } from '@business-ai/core';
 import {
   assertDocumentBuildable,
@@ -149,9 +149,11 @@ export const saveDocument = defineTool<SaveDocumentInput, SaveDocumentOutput, Do
     report: z.string().optional(),
   }),
   idempotencyKey: saveDocumentKey,
-  // Файл уходит в тред диалога: повтор в том же треде не дублирует отправку, из другого -
-  // отправляет файл туда (R4-AGT-6).
-  idempotencyPredecessor: async (_input, _deps, threadId) => threadId,
+  // Ключ «на ход»: файл уходит в тред диалога, повтор того же хода (ретрай, возобновление) не
+  // дублирует отправку, другой тред (R4-AGT-6) и новая реплика сотрудника отправляют файл снова.
+  // Без хода тот же документ уходил один раз, дальше кэш молча отвечал «выдан».
+  idempotencyPredecessor: async (_input, _deps, threadId, turnNumber) =>
+    turnPredecessor(threadId, turnNumber),
   async execute(input, deps, context) {
     // Поля, суммы и стороны проверили валидаторы декларации: их замечания - предупреждения.
     // Здесь останавливает только выключенный вид документа.
@@ -182,7 +184,8 @@ export const saveDocument = defineTool<SaveDocumentInput, SaveDocumentOutput, Do
     const file = rendered.file;
     const key = saveDocumentKey(input);
     // Файл уходит в тред, в котором идёт диалог: его даёт рантайм, а не настройка агента.
-    // Ключ канала включает тред: иначе канал сам отбросил бы отправку в другой тред.
+    // Ключ канала включает тред и реплику: иначе канал сам отбросил бы отправку в другой тред
+    // или в новой реплике.
     const registered = contractTemplateByPath(template.path, deps.templatesPrefix ?? '');
     const reported = await deliverWithReport({
       chat: deps.chat,
@@ -191,7 +194,7 @@ export const saveDocument = defineTool<SaveDocumentInput, SaveDocumentOutput, Do
       employeeThreadId: context.threadId,
       fileThreadId: context.threadId,
       file,
-      key: `${key}:${context.threadId}`,
+      key: `${key}:${turnPredecessor(context.threadId, context.turnNumber)}`,
       report: templateFillReport({
         fileName: file.name,
         data: filled.data,

@@ -1,15 +1,19 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { MemoryIdempotencyStore, executeTool } from '@business-ai/adapters';
 import type { AnyToolDefinition, JsonValue } from '@business-ai/core';
+import { amendCounterpartyContract } from '../../src/agents/documents/amend-counterparty-contract';
+import { saveDocument } from '../../src/agents/documents/save-document';
 import { fillForm } from '../../src/form-tools';
+import type { ContractAmender } from '../../src/kit/ports/contract-amender';
 import { sendSpecification, sendSpecificationFromFile } from '../../src/specification-tools';
 import { SUPPLIER_ID, buildDocument } from '../agents/support';
-import { buildFormsWorld, encode, type FormsWorld } from './document-forms-support';
+import { DOCX, buildFormsWorld, encode, type FormsWorld } from './document-forms-support';
 
 /**
- * patch-141: ключи отправки спецификации и заполненной формы «на ход». Раньше ключ операции был
- * без реплики, и тот же файл в новой реплике получал из кэша «отправлено» без файла. Проверка
- * идёт через рантайм (хранилище ключей операций + ключ канала), а не прямым вызовом execute.
+ * patch-141: ключи отправки документов агента documents «на ход» (спецификация, форма, документ
+ * клиенту, присланный договор). Раньше ключ операции был без реплики, и тот же файл в новой
+ * реплике получал из кэша «отправлено» без файла. Проверка идёт через рантайм (хранилище ключей
+ * операций + ключ канала), а не прямым вызовом execute.
  * Данные синтетические.
  */
 
@@ -161,6 +165,92 @@ describe('fillForm: ключ «на ход»', () => {
     expect(world.chat.files(THREAD)).toHaveLength(1);
     store = new MemoryIdempotencyStore();
     await runIn(world, fillForm, values, THREAD, 1);
+    expect(world.chat.files(THREAD)).toHaveLength(1);
+  });
+});
+
+describe('saveDocument: ключ «на ход»', () => {
+  const OFFER = 'Шаблон_КП.docx';
+  const input = () => ({ templatePath: OFFER, document: buildDocument() });
+
+  async function offerWorld(): Promise<FormsWorld> {
+    const world = await buildFormsWorld(THREAD);
+    world.deps.files.put(OFFER, encode('КП {{number}} на {{total}}'), 1);
+    return world;
+  }
+
+  test('две реплики подряд - два файла', async () => {
+    const world = await offerWorld();
+    expect(await runIn(world, saveDocument, input(), THREAD, 1)).toMatchObject({
+      delivered: true,
+    });
+    await runIn(world, saveDocument, input(), THREAD, SECOND_TURN);
+    expect(world.chat.files(THREAD)).toHaveLength(2);
+  });
+
+  test('повтор в том же ходе - один файл, и при потерянном результате тоже', async () => {
+    const world = await offerWorld();
+    await runIn(world, saveDocument, input(), THREAD, 1);
+    await runIn(world, saveDocument, input(), THREAD, 1);
+    expect(world.chat.files(THREAD)).toHaveLength(1);
+    store = new MemoryIdempotencyStore();
+    await runIn(world, saveDocument, input(), THREAD, 1);
+    expect(world.chat.files(THREAD)).toHaveLength(1);
+  });
+
+  test('другой тред - свой файл (R4-AGT-6)', async () => {
+    const world = await offerWorld();
+    await runIn(world, saveDocument, input(), THREAD, 1);
+    await runIn(world, saveDocument, input(), OTHER_THREAD, 1);
+    expect(world.chat.files(OTHER_THREAD)).toHaveLength(1);
+  });
+});
+
+describe('amendCounterpartyContract: ключ «на ход»', () => {
+  const UPLOAD = { name: 'Договор.docx', text: 'Договор поставщика' };
+  const input = { requisites: { name: 'ООО Ромашка', lines: ['ИНН 7701001238'] } };
+  /** Сервис правки договора: возвращает присланные байты как дополненный договор. */
+  const amender: ContractAmender = {
+    classify: async () => ({ verdict: 'supplier', reasons: [], convertedFrom: null }),
+    amend: async (request) => ({
+      fileName: request.fileName,
+      mimeType: DOCX,
+      bytes: request.bytes,
+      convertedFrom: null,
+      preambleFilled: false,
+      customerBlockFilled: true,
+      placeholdersFilled: 0,
+      linesAdded: 1,
+      unfilledPlaceholders: 0,
+      notes: [],
+    }),
+    readPartyBlock: async () => ({ name: '', lines: [] }),
+    replaceSignatory: async ({ bytes }) => ({ bytes, found: 0, replaced: 0, unchanged: true }),
+  };
+
+  async function amendWorld(): Promise<FormsWorld> {
+    const world = await buildFormsWorld(THREAD, [UPLOAD]);
+    world.deps.contractAmender = amender;
+    await world.say('ООО Ромашка ИНН 7701001238, впиши наши реквизиты');
+    return world;
+  }
+
+  test('две реплики подряд - два файла', async () => {
+    const world = await amendWorld();
+    expect(await runIn(world, amendCounterpartyContract, input, THREAD, 1)).toMatchObject({
+      status: 'sent',
+    });
+    await runIn(world, amendCounterpartyContract, input, THREAD, SECOND_TURN);
+    expect(world.chat.files(THREAD)).toHaveLength(2);
+  });
+
+  test('повтор в том же ходе - один файл, и при потерянном результате тоже', async () => {
+    const world = await amendWorld();
+    await runIn(world, amendCounterpartyContract, input, THREAD, 1);
+    await runIn(world, amendCounterpartyContract, input, THREAD, 1);
+    expect(world.chat.files(THREAD)).toHaveLength(1);
+    store = new MemoryIdempotencyStore();
+    await runIn(world, amendCounterpartyContract, input, THREAD, 1);
     expect(world.chat.files(THREAD)).toHaveLength(1);
   });
 });
