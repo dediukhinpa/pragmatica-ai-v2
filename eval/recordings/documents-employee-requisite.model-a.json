@@ -17,11 +17,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6224,
+        "inputTokens": 6330,
         "outputTokens": 17
       },
       "latencyMs": 400,
-      "requestHash": "02f2d5635c2df505f13314beb8aff367eccc35f09be0f218437e7d68744e665b"
+      "requestHash": "702742f382ac26acb0962779539a9659194f4ec53d443f1efee1361504dfcc90"
     },
     {
       "content": "",
@@ -73,22 +73,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6416,
+        "inputTokens": 6522,
         "outputTokens": 201
       },
       "latencyMs": 400,
-      "requestHash": "b43e8a5bf600c95cf441b6f98675399ecd4a4791e7ae8b344d9646332132a26c"
+      "requestHash": "3ea3d70566ee42f138e9a5dc54c99092567930dfc49a4946cdc226bc80f7102d"
     },
     {
       "content": "Договор передан на проверку; подписант вписан с ваших слов, сверьте его с документами",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7545,
+        "inputTokens": 7651,
         "outputTokens": 22
       },
       "latencyMs": 400,
-      "requestHash": "e94ed29b3e4b094fc43af8ccca9a37b25dc678593cb5f89c7617d0ce00020681"
+      "requestHash": "7d56b8f18a3c7f13a02a097d285a3aaab528fe6d3d193bc651433bc27c772ae8"
     }
   ],
   "synthetic": true
