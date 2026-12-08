@@ -8,7 +8,6 @@ import type { ShortlistEntry } from '../../src/kit/domain/shortlist';
 import type { OfferingRequest } from '../../src/kit/domain/shortlist-profile';
 import type { WebDetail } from '../../src/kit/domain/shortlist-web-details';
 import {
-  DETAILS_SEARCHES_PER_TURN,
   DETAILS_SUPPLIERS_PER_TURN,
   createShortlistWebDetails,
   type ShortlistDetailsSettings,
@@ -32,6 +31,12 @@ const PORTAL = 'otrasl.test';
 const WANTED: OfferingRequest = { products: ['Кружка керамическая'], technology: '' };
 const PRICE_LINE = 'Керамические кружки от 150 ₽ за штуку';
 const LEAD_LINE = 'Керамические кружки отгружаем за 2 дня';
+
+/** Показ шорт-листа и список длиннее показа (строки, названные сотрудником, идут сверх). */
+const LIST_SIZE = 10;
+const LONG_LIST = 13;
+/** Общие лимиты чтений и поисков, которые в тестах пределов дополнения не мешают. */
+const WIDE_LIMIT = 500;
 
 const INDUSTRY: IndustrySitesSettings = {
   domains: [],
@@ -75,11 +80,7 @@ async function worldWith(
   for (const [url, text] of Object.entries(options.urls ?? {})) urls[url] = { url, text };
   world.reader = new MemoryWebPageReader(sites, urls);
   world.deps.webPageReader = world.reader;
-  const details = createShortlistWebDetails(world.deps, {
-    suppliersPerList: options.suppliersPerList ?? 5,
-    searchesPerList: options.searchesPerList ?? 5,
-    industry: options.industry,
-  });
+  const details = createShortlistWebDetails(world.deps, { industry: options.industry });
   world.deps.webDetails = details;
   return { ...world, details };
 }
@@ -321,35 +322,48 @@ describe('пределы расхода', () => {
   const uncheckedOf = (list: readonly ShortlistEntry[]): string[] =>
     list.flatMap((row) => (row.unchecked === undefined ? [] : [`${row.supplierId}`]));
 
-  test('поставщиков за показ не больше предела; остальные помечены', async () => {
-    const world = await worldWith({ suppliersPerList: 2 });
-    const list = await world.details.add(employeeContext(), rows(4), WANTED);
-    expect(world.reader.calls.map((call) => call.host)).toEqual(['s0.test', 's1.test']);
-    expect(list.map((row) => row.supplierId)).toEqual(['s0', 's1', 's2', 's3']);
-    expect(list.map((row) => row.unchecked)).toEqual([undefined, undefined, 'limit', 'limit']);
-  });
-
-  test('поисков за показ не больше предела, кому не хватило - помечен', async () => {
-    const world = await worldWith({ searchesPerList: 2, industry: INDUSTRY });
-    const list = await world.details.add(employeeContext(), rows(4), WANTED);
-    expect(world.searches).toHaveLength(2);
-    expect(uncheckedOf(list)).toHaveLength(2);
-  });
-
-  test('на ход свои пределы: пересборки их не умножают, новый ход начинает заново', async () => {
-    const world = await worldWith({
-      suppliersPerList: 6, searchesPerList: 6, industry: INDUSTRY,
-    });
-    // Общие лимиты здесь не мешают: проверяются свои.
+  /** Общие лимиты чтений и поисков с запасом: проверяются пределы самого дополнения. */
+  const wideLimits = (world: World): void => {
     const clock = world.deps.clock;
-    world.deps.webFetchLimiter = new WebSearchLimiter({ clock, maxPerTurn: 50 });
-    world.deps.webSearchLimiter = new WebSearchLimiter({ clock, maxPerTurn: 50 });
+    world.deps.webFetchLimiter = new WebSearchLimiter({
+      clock, maxPerTurn: WIDE_LIMIT, userMaxPerWindow: WIDE_LIMIT,
+    });
+    world.deps.webSearchLimiter = new WebSearchLimiter({
+      clock, maxPerTurn: WIDE_LIMIT, userMaxPerWindow: WIDE_LIMIT,
+    });
+  };
+
+  test('за показ проверяются все строки, пометок нет (patch-142: «убрать лимит»)', async () => {
+    const world = await worldWith();
+    wideLimits(world);
+    const count = LONG_LIST;
+    const list = await world.details.add(employeeContext(), rows(count), WANTED);
+    expect(world.reader.calls).toHaveLength(count);
+    expect(list.map((row) => row.supplierId)).toEqual(rows(count).map((row) => row.supplierId));
+    expect(uncheckedOf(list)).toEqual([]);
+  });
+
+  test('платные поиски - каждому поставщику, никто не остался без них', async () => {
+    const world = await worldWith({ industry: INDUSTRY });
+    wideLimits(world);
+    const list = await world.details.add(employeeContext(), rows(LONG_LIST), WANTED);
+    expect(world.searches).toHaveLength(LONG_LIST * INDUSTRY.searchesPerSupplier);
+    expect(uncheckedOf(list)).toEqual([]);
+  });
+
+  test('защита от цикла на ход: пересборки дальше потолка не идут, новый ход заново', async () => {
+    const world = await worldWith({ industry: INDUSTRY });
+    wideLimits(world);
     const context = employeeContext();
-    for (let build = 0; build < 3; build += 1) {
-      await world.details.add(context, rows(6), WANTED);
+    const builds = DETAILS_SUPPLIERS_PER_TURN / LIST_SIZE + 1;
+    let last: ShortlistEntry[] = [];
+    for (let build = 0; build < builds; build += 1) {
+      last = await world.details.add(context, rows(LIST_SIZE), WANTED);
     }
     expect(world.reader.calls).toHaveLength(DETAILS_SUPPLIERS_PER_TURN);
-    expect(world.searches).toHaveLength(DETAILS_SEARCHES_PER_TURN);
+    expect(world.searches).toHaveLength(DETAILS_SUPPLIERS_PER_TURN * INDUSTRY.searchesPerSupplier);
+    // За потолком строки помечены прерванной проверкой, не теряются.
+    expect(last.map((row) => row.unchecked)).toEqual(rows(LIST_SIZE).map(() => 'limit'));
     const next: ToolContext = { ...context, turnNumber: context.turnNumber + 1 };
     await world.details.add(next, rows(1), WANTED);
     expect(world.reader.calls).toHaveLength(DETAILS_SUPPLIERS_PER_TURN + 1);
@@ -357,7 +371,6 @@ describe('пределы расхода', () => {
 
   test('неистраченные поиски возвращаются в предел хода', async () => {
     const world = await worldWith({
-      searchesPerList: 10,
       industry: INDUSTRY,
       sites: { 's0.test': PRICE_LINE },
     });

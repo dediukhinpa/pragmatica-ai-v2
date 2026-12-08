@@ -315,7 +315,10 @@ describe('documents: договор определяется записью о �
       );
     expect((await make('invoice', SUPPLIER_ID)).ready).toBe(true);
     expect(await preparedContractSuppliers(host.state, THREAD)).toEqual([]);
-    expect((await make('contract', 'нет-такого')).ready).toBe(false);
+    // Поставщика нет в базе: договор собирается с маркерами (patch-141), но дополнять нечего.
+    const unknown = await make('contract', 'нет-такого');
+    expect(unknown.ready).toBe(true);
+    expect(unknown.supplierInBase).toBe(false);
     expect(await preparedContractSuppliers(host.state, THREAD)).toEqual([]);
     expect((await make('contract', SUPPLIER_ID)).ready).toBe(true);
     expect(await preparedContractSuppliers(host.state, THREAD)).toEqual([SUPPLIER_ID]);

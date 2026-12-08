@@ -1,0 +1,20 @@
+--- src/application/agents/documents/declaration.ts
++++ src/application/agents/documents/declaration.ts
+@@ -13,6 +13,7 @@
+ import { CHAT_FORM_PROMPT, FILL_REPORT_PROMPT, SPECIFICATION_FILE_PROMPT, SPECIFICATION_PROMPT } from '../../documents-forms-prompt';
+ import { fillForm, showFormFields } from '../../form-tools';
+ import { sendSpecification, sendSpecificationFromFile } from '../../specification-tools';
++import { sendBlankSpecification } from '../../blank-specification';
+ import { getSelectedQuote } from './get-selected-quote';
+ import { getSupplierRequisites } from './get-supplier-requisites';
+ import { handoffForReview, handoffScopeValidator, handoffSupplierValidator } from './handoff-for-review';
+@@ -169,7 +170,8 @@
+       ...(supplierCards === undefined ? [] : supplierCardsToolsWithoutEnrich()),
+       ...(withContractEnrich ? [enrichSupplierCardFromContract] : []),
+       ...(withAmend ? [amendCounterpartyContract] : []),
+-      ...(withSpecs ? [sendSpecification] : []),
++      // «Шаблон спецификации»: пустое приложение № 1 отдельным файлом (patch-141).
++      ...(withSpecs ? [sendSpecification, sendBlankSpecification] : []),
+       ...(withSpecs && withForms
+         ? [withRequestRef(sendSpecificationFromFile, DOCUMENT_REF_OPTIONS)]
+         : []),

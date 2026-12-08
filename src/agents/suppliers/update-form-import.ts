@@ -26,6 +26,7 @@ import {
   FORM_CODE_HEADER,
   FORM_CONTROL_HEADER,
   FORM_ERASE_WORD,
+  FORM_EXAMPLE_MARK,
   FORM_ID_HEADER,
   FORM_RECORD_LAYOUTS,
   FORM_RECORD_SHEETS,
@@ -37,6 +38,7 @@ import {
   type FormRecordCells,
   type FormRecordSheet,
 } from './update-form-layout';
+import { isFormGuideTable } from './update-form-guide';
 import type { FormCardChanges } from './update-form-schema';
 import type { FormCell, FormSheet } from './update-form-workbook';
 
@@ -103,6 +105,8 @@ export function findUpdateForm(tables: readonly string[][][]): UpdateForm | null
   const form: UpdateForm = { cards: null, records: {}, warnings: [] };
   let found = false;
   for (const table of tables) {
+    // «Как заполнить» и справочник не читаются: примеры на них ничего не меняют (patch-141).
+    if (isFormGuideTable(table)) continue;
     for (let at = 0; at < Math.min(HEADER_SCAN_ROWS, table.length); at += 1) {
       const headers = (table[at] ?? []).map(normalizeHeader);
       const idIndex = headers.findIndex((header) => ID_HEADERS.includes(header));
@@ -162,6 +166,11 @@ function addTable(
   }
 }
 
+/** Строка-пример с листа «Как заполнить», скопированная на лист анкеты: не читается. */
+function isExampleRow(id: string): boolean {
+  return normalizeHeader(id) === normalizeHeader(FORM_EXAMPLE_MARK);
+}
+
 function cellText(table: FormTable, cells: readonly string[], key: string): string {
   const index = table.columns.get(key);
   return index === undefined ? '' : normalizeFormText(cells[index] ?? '');
@@ -199,6 +208,7 @@ function collectCards(table: FormTable, into: CollectedChanges): void {
   for (const { row, cells } of table.rows) {
     const place = `лист карточек, строка ${row}`;
     const id = cellText(table, cells, ID_KEY);
+    if (isExampleRow(id)) continue;
     const filled = FORM_CARD_COLUMNS.flatMap(({ key }) => {
       const text = cellText(table, cells, key);
       return text === '' ? [] : [{ key, text }];
@@ -246,6 +256,7 @@ function collectRecords(sheet: FormRecordSheet, table: FormTable, into: Collecte
   for (const { row, cells } of table.rows) {
     const place = `лист «${title}», строка ${row}`;
     const id = cellText(table, cells, ID_KEY);
+    if (isExampleRow(id)) continue;
     const code = cellText(table, cells, CODE_KEY);
     const removeText = cellText(table, cells, REMOVE_KEY);
     const values: FormRecordCells = {};

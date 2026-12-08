@@ -79,6 +79,7 @@ PROJECT_SPECS = {
     ("src/application/agents/documents/declaration.ts", "../../documents-forms-prompt"),
     ("src/application/agents/documents/declaration.ts", "../../form-tools"),
     ("src/application/agents/documents/declaration.ts", "../../specification-tools"),
+    ("src/application/agents/documents/declaration.ts", "../../blank-specification"),
     ("src/application/agents/documents/deps.ts", "../../document-forms-client"),
     ("src/application/agents/documents/handoff-for-review.ts", "../../fill-report"),
     ("src/application/agents/documents/handoff-for-review.ts", "../../template-fill-report"),

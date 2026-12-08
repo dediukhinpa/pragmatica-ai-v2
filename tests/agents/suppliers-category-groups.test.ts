@@ -4,6 +4,7 @@ import type { ExportedFile, TableExporter, TableFormat, TableSheet } from '@busi
 import { exportSuppliers } from '../../src/agents/suppliers/export-suppliers';
 import { findSupplierCard } from '../../src/agents/suppliers/supplier-tools';
 import { issueSupplierUpdateForm } from '../../src/agents/suppliers/update-form-tool';
+import { FORM_CARDS_SHEET } from '../../src/agents/suppliers/update-form-layout';
 import type {
   FormSheet,
   FormWorkbookBuilder,
@@ -45,7 +46,8 @@ class RecordingExporter implements TableExporter {
 class CountingWorkbook implements FormWorkbookBuilder {
   cards = 0;
   build(sheets: readonly FormSheet[]): Uint8Array {
-    this.cards += (sheets[0]?.rows.length ?? 1) - 1;
+    const cards = sheets.find((sheet) => sheet.name === FORM_CARDS_SHEET);
+    this.cards += (cards?.rows.length ?? 1) - 1;
     return new Uint8Array([1]);
   }
 }

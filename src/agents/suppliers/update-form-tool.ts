@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   CONTACT_ROLE_LABELS,
   SUPPLIER_STATUSES,
+  directorFieldContact,
   missingContactRoles,
   type SupplierCard,
 } from '../../kit/domain/supplier-card';
@@ -50,13 +51,22 @@ import {
   FORM_REMOVE_HEADER,
   FORM_SUPPLIER_HEADER,
   cardRecordCells,
+  contactCells,
   encodeFormControl,
   formCardText,
   recordCodes,
+  restoredFormColumn,
   type FormCardColumn,
   type FormRecordCells,
   type FormRecordSheet,
 } from './update-form-layout';
+import { resolveSupplierField } from './supplier-template';
+import {
+  FORM_GUIDE_SHEET,
+  FORM_REFERENCE_SHEET,
+  buildFormGuideSheet,
+  buildFormReferenceSheet,
+} from './update-form-guide';
 import type { FormCell, FormSheet, FormWorkbookBuilder } from './update-form-workbook';
 
 /**
@@ -82,7 +92,6 @@ const NAME_WIDTH = 36;
 const CARD_WIDTH = 26;
 const CODE_WIDTH = 20;
 const REMOVE_WIDTH = 18;
-const GUIDE_WIDTHS = [22, 36, 90] as const;
 /** На листе карточек закреплены id и название, на листах записей - id и поставщик. */
 const FROZEN_COLUMNS = 2;
 
@@ -132,7 +141,7 @@ type FormInput = z.infer<typeof inputSchema>;
 
 const outputSchema = z.object({
   status: z.literal('sent'),
-  /** Что сказать сотруднику; значений из базы здесь нет. */
+  /** Сообщение сотруднику, которое уже отправил код; значений из базы здесь нет. */
   message: z.string(),
   suppliers: z.number().int(),
   files: z.number().int(),
@@ -171,9 +180,20 @@ function planForm(input: FormInput): FormPlan {
   if (fields.length === 0 && sections.length === 0) {
     return { columns: FORM_CARD_COLUMNS, sheets: FORM_RECORD_SHEETS };
   }
+  // Колонки, которых нет в выгрузке, но есть в анкете (вид, бренды...), разбираются отдельно:
+  // общий разбор их не знает. Слово, которое знает выгрузка, остаётся за ней.
+  const restored = fields.flatMap((field) => {
+    if (resolveSupplierField(field).kind !== 'unknown') return [];
+    const column = restoredFormColumn(field);
+    return column === undefined ? [] : [{ field, key: column.key }];
+  });
+  const rest = fields.filter((field) => !restored.some((item) => item.field === field));
   // Названы только листы: на основном листе остаются название и ИНН, чтобы узнать поставщика.
-  const wanted = resolveExportColumns(fields.length === 0 ? [NAME_FIELD] : fields);
-  const keys = new Set<string>(wanted.map((column) => column.key));
+  const wanted = resolveExportColumns(rest.length === 0 ? [NAME_FIELD] : rest);
+  const keys = new Set<string>([
+    ...wanted.map((column) => column.key),
+    ...restored.map((item) => item.key),
+  ]);
   const contacts = FORM_CONTACT_COLUMN_KEYS.some((key) => keys.has(key));
   return {
     columns: FORM_CARD_COLUMNS.filter((column) => keys.has(column.key)),
@@ -189,7 +209,15 @@ function planForm(input: FormInput): FormPlan {
  */
 function blankRecords(card: SupplierCard, sheet: FormRecordSheet): FormRecordCells[] {
   if (sheet === 'contacts') {
-    return missingContactRoles(card).map((role) => ({ roles: CONTACT_ROLE_LABELS[role] }));
+    // Руководитель из реквизитов без контакта-директора - заготовкой с ФИО и источником
+    // (решения 7 и 17): сотрудник видит его там же, где директора, а нетронутая строка при
+    // загрузке контактом не становится (`applyContacts`).
+    const director = directorFieldContact(card);
+    return missingContactRoles(card).map((role) =>
+      role === 'director' && director !== undefined
+        ? contactCells(director)
+        : { roles: CONTACT_ROLE_LABELS[role] },
+    );
   }
   if (sheet === 'locations') return (card.locations ?? []).length === 0 ? [{}] : [];
   const offered = new Set((card.offerings ?? []).map((item) => item.kind));
@@ -302,40 +330,6 @@ function recordsSheet(cards: readonly SupplierCard[], sheet: FormRecordSheet): F
   };
 }
 
-const GUIDE_SHEET = 'Как заполнить';
-const GUIDE_RULES: readonly string[] = [
-  'Заполните выделенные цветом ячейки, при необходимости поправьте остальные.',
-  `Пустая ячейка ничего не меняет. Чтобы стереть значение, напишите «${FORM_ERASE_WORD}».`,
-  'Новое значение заменяет прежнее целиком, в том числе в ячейках со списками.',
-  'Колонки с пометкой «не менять» и заголовки не трогайте. Сортируйте только лист целиком.',
-  `Чтобы убрать контакт, адрес или предложение, напишите «${FORM_ERASE_WORD}» в колонке ` +
-    `«${FORM_REMOVE_HEADER}».`,
-  'Новый контакт, адрес или предложение: добавьте строку, скопируйте в неё id карточки, код ' +
-    'записи оставьте пустым.',
-  'Новых поставщиков эта анкета не добавляет, для них есть обычный шаблон.',
-  'Пришлите файл в тот же чат: агент покажет, что изменится, и спросит подтверждение.',
-];
-
-function guideSheet(plan: FormPlan): FormSheet {
-  const rows: Array<readonly string[]> = [
-    ...GUIDE_RULES.map((rule) => ['Общее', '', rule]),
-    ...plan.columns.map((item) => [FORM_CARDS_SHEET, item.header, item.hint]),
-    ...plan.sheets.flatMap((sheet) => {
-      const { title, columns } = FORM_RECORD_LAYOUTS[sheet];
-      return columns.map((item) => [title, item.header, item.hint]);
-    }),
-  ];
-  return {
-    name: GUIDE_SHEET,
-    frozenColumns: 0,
-    columns: GUIDE_WIDTHS.map((width) => ({ width })),
-    rows: [
-      ['Лист', 'Колонка', 'Что писать'].map(header),
-      ...rows.map((row) => row.map((text): FormCell => ({ text, style: 'text' }))),
-    ],
-  };
-}
-
 /**
  * Файлы анкеты. В одном файле не больше карточек, чем принимает загрузка, и не больше размера
  * вложения: иначе выданную анкету нельзя было бы загрузить обратно. Не поместилось - пополам.
@@ -346,10 +340,12 @@ function buildFiles(
   plan: FormPlan,
 ): Array<{ bytes: Uint8Array; suppliers: number }> {
   if (cards.length <= SUPPLIER_BATCH_MAX_ROWS) {
+    // «Как заполнить» - первым: Excel открывает файл на нём (patch-141); справочник - последним.
     const bytes = workbook.build([
+      buildFormGuideSheet(plan.columns, plan.sheets),
       cardsSheet(cards, plan),
       ...plan.sheets.map((sheet) => recordsSheet(cards, sheet)),
-      guideSheet(plan),
+      buildFormReferenceSheet(plan.columns, plan.sheets),
     ]);
     if (bytes.length <= FILE_MAX_BYTES) return [{ bytes, suppliers: cards.length }];
     if (cards.length === 1) throw new DomainError('invalid_input', TOO_LARGE_TEXT);
@@ -401,14 +397,49 @@ function turnKey(turn: OperationTurn | number | undefined): string {
   return `${initiator.kind === 'user' ? initiator.userId : initiator.kind}:${turnNumber}`;
 }
 
-const AFTER_SENT_TEXT =
-  'Скажи сотруднику коротко: заполнить выделенные цветом ячейки, пустая ячейка ничего не ' +
-  `меняет, слово «${FORM_ERASE_WORD}» стирает значение, колонки «не менять» не трогать. ` +
-  'Готовый файл прислать в этот же чат: система покажет изменения и спросит подтверждение. ' +
-  'Значения из файла не пересказывай.';
+const quoted = (title: string): string => `«${title}»`;
 
-/** С товарной группой выборка шире слов сотрудника: он должен знать, по каким словам искали. */
-const SAY_GROUP_TEXT = 'Назови сотруднику товарную группу и слова, по которым искала.';
+/**
+ * Сообщение сотруднику после отправки анкеты (patch-141, решение владельца 08.12.2026 по п.13):
+ * пишет его код, модель его только видит. Живой случай 08.12: 1093 поставщика ушли тремя файлами
+ * по 500, а модель написала «3 файла (карточки, контакты, адреса)». Здесь сказано, сколько файлов
+ * и почему, что первый лист в каждом - «Как заполнить» с примерами и какие листы дальше.
+ * `parts` - число поставщиков в каждом файле по порядку.
+ */
+export function formSentText(
+  parts: readonly number[],
+  sheets: readonly FormRecordSheet[],
+  groupNote = '',
+): string {
+  const total = parts.reduce((sum, count) => sum + count, 0);
+  const single = parts.length === 1;
+  const byLimit = parts.length === Math.ceil(total / SUPPLIER_BATCH_MAX_ROWS);
+  const why = byLimit
+    ? `Файлов несколько, потому что в одном файле не больше ${SUPPLIER_BATCH_MAX_ROWS} ` +
+      'поставщиков: столько загрузка принимает за раз.'
+    : `Файлов несколько: в одном файле не больше ${SUPPLIER_BATCH_MAX_ROWS} поставщиков ` +
+      '(столько загрузка принимает за раз) и не больше предела размера вложения чата.';
+  const head = single
+    ? `Анкета поставщиков отправлена: один файл, поставщиков ${total}.`
+    : `Анкета поставщиков отправлена: поставщиков ${total}, файлов ${parts.length} ` +
+      `(по файлам: ${parts.join(', ')}). ${why} Листы во всех файлах одинаковые, поставщики ` +
+      'разные: заполните и пришлите каждый файл.';
+  const titles = [FORM_CARDS_SHEET, ...sheets.map((sheet) => FORM_RECORD_LAYOUTS[sheet].title)];
+  const layout =
+    `${single ? 'В файле' : 'В каждом файле'} первый лист ${quoted(FORM_GUIDE_SHEET)} - шаги и ` +
+    `примеры правильно заполненных строк. Дальше отдельные листы: ` +
+    `${titles.map(quoted).join(', ')}; последний - ${quoted(FORM_REFERENCE_SHEET)}.`;
+  const how =
+    'Заполните ячейки, выделенные цветом: пустая ячейка ничего не меняет, слово ' +
+    `«${FORM_ERASE_WORD}» стирает значение, серые колонки «(не менять)» не трогайте. Готовый ` +
+    'файл пришлите в этот чат: бот покажет, что изменится, и спросит подтверждение.';
+  return [`${head}${groupNote}`, layout, how].join('\n\n');
+}
+
+/** Что видит модель: сообщение уже у сотрудника, своё к нему не добавлять. */
+const SENT_FOR_MODEL =
+  'Сообщение об анкете сотрудник уже получил от системы (текст ниже). Не пересказывай его и ' +
+  'не добавляй своё про файлы и листы.';
 
 /** Отправить сотруднику анкету обновления базы поставщиков. */
 export const issueSupplierUpdateForm = defineTool<FormInput, FormOutput, SupplierCardsHost>({
@@ -423,6 +454,9 @@ export const issueSupplierUpdateForm = defineTool<FormInput, FormOutput, Supplie
   sideEffect: true,
   // Повтор отправил бы в чат ещё один файл с данными поставщиков, поэтому только по кнопке.
   replay: 'confirm',
+  // Файлы и сообщение о них отправляет сам инструмент: после него модели сказать нечего.
+  endsTurn: true,
+  endsTurnWhen: (output) => output.status === 'sent',
   inputSchema,
   outputSchema,
   idempotencyKey: (input) => `supplier-update-form:${stableHash(input)}`,
@@ -483,12 +517,22 @@ export const issueSupplierUpdateForm = defineTool<FormInput, FormOutput, Supplie
       const details = `part=${part}/${files.length} rows=${file.suppliers} ${scope}`;
       await auditForm(deps, context, userId, 'ok', details, part);
     }
+    // Сообщение пишет код (patch-141): число файлов, причина деления и листы - не на усмотрение
+    // модели. Ход после него заканчивается без шага модели (endsTurn).
+    const text = formSentText(
+      files.map((file) => file.suppliers),
+      plan.sheets,
+      supplierFilterGroupNote(group),
+    );
+    await deps.chat.reply(
+      context.threadId,
+      { text },
+      joinKey(SUPPLIER_AUDIT_UPDATE_FORM, context.operationId, 'message'),
+    );
+    context.noteShown?.(text);
     return {
       status: 'sent',
-      message:
-        `Анкета отправлена: поставщиков ${cards.length}, файлов ${files.length}.` +
-        `${supplierFilterGroupNote(group)} ` +
-        (group === undefined ? AFTER_SENT_TEXT : `${AFTER_SENT_TEXT} ${SAY_GROUP_TEXT}`),
+      message: `${SENT_FOR_MODEL}\n\n${text}`,
       suppliers: cards.length,
       files: files.length,
     };

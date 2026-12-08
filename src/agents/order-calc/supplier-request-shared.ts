@@ -1,24 +1,7 @@
 import { validateOutreachRecipients } from '../../kit/domain/validators.owned';
 import { type ValidationIssue } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
-import { requestTag } from './reply-routing';
 import { loadSelection, loadSent, saveSent, sentAtFor } from './state';
-
-/** Просьба сохранить метку заявки в ответе (дописывается к тексту запроса кодом). */
-const REPLY_TAG_NOTE = 'Пожалуйста, сохраните в теме ответа метку запроса:';
-
-/**
- * Тема и текст запроса с меткой заявки. Метку добавляет код: по ней ответ поставщика
- * привязывается к заявке. Метка остаётся в письме, которое сотрудник отправляет сам.
- */
-export function withRequestTag(
-  requestId: string,
-  subject: string,
-  body: string,
-): { subject: string; body: string } {
-  const tag = requestTag(requestId);
-  return { subject: `${subject} ${tag}`, body: `${body}\n\n${REPLY_TAG_NOTE} ${tag}` };
-}
 
 /** Что проверяет {@link checkSupplierRequest}: заявка, адресаты (необязательно) и текст. */
 export interface SupplierRequestCheckInput {

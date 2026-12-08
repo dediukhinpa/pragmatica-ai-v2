@@ -1,0 +1,13 @@
+--- tests/application/agents/order-calc-supplier-enrich.test.ts
++++ tests/application/agents/order-calc-supplier-enrich.test.ts
+@@ -199,7 +199,9 @@
+     const entry = await entryOf(h);
+     expect(entry?.webEnrichment?.match).toBe('name');
+     const text = entry === undefined ? '' : entryLines(entry, 0).join('\n');
+-    expect(text).toContain('Казань (ИЗ ИНТЕРНЕТА)');
++    // «Города» в строке нет (п.9, patch-142): найденное видно по контактам с пометкой.
++    expect(text).toContain('sales@luna-pack.example (ИЗ ИНТЕРНЕТА)');
++    expect(entry?.webEnrichment?.city).toBe('Казань');
+     expect(text).toContain('+78435550101, sales@luna-pack.example (ИЗ ИНТЕРНЕТА)');
+     expect(text).toContain('совпадение по названию, проверьте');
+     expect(out.cardSaveSuggestions).toBeUndefined();

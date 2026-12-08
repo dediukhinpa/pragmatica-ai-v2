@@ -25,7 +25,6 @@ import {
 } from '../../src/agents/order-calc/state';
 import {
   recordSupplierRequestsPrepared,
-  withRequestTag,
 } from '../../src/agents/order-calc/supplier-request-shared';
 import { MemoryIdempotencyStore, MemoryMailboxDirectory } from '@business-ai/adapters';
 import { executeTool } from '@business-ai/adapters';
@@ -368,11 +367,9 @@ describe('D-4: письмо привязывается к отправленно
   });
 });
 
-describe('метка заявки и время отправки в учёте отправленного', () => {
-  test('код добавляет метку заявки в тему и текст; модель её не задаёт', () => {
-    const tagged = withRequestTag('req-1', 'Запрос цены', 'Просим цену на арматуру.');
-    expect(tagged.subject).toBe(`Запрос цены ${requestTag('req-1')}`);
-    expect(tagged.body).toContain(requestTag('req-1'));
+describe('метка старых писем и время отправки в учёте отправленного', () => {
+  test('метка старых писем различает заявки (новые письма её не несут, только чтение)', () => {
+    expect(requestTag('req-1')).toMatch(/^\[RFQ-[0-9a-f]{16}\]$/);
     expect(requestTag('req-1')).not.toBe(requestTag('req-2'));
   });
 

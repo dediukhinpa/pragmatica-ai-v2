@@ -18,6 +18,7 @@ import {
 } from '../../documents-forms-prompt';
 import { fillForm, showFormFields } from '../../form-tools';
 import { sendSpecification, sendSpecificationFromFile } from '../../specification-tools';
+import { sendBlankSpecification } from '../../blank-specification';
 import { getSelectedQuote } from './get-selected-quote';
 import { getSupplierRequisites } from './get-supplier-requisites';
 import {
@@ -196,7 +197,8 @@ export function createDocumentsAgent(options: DocumentsAgentOptions): AgentDecla
       ...(supplierCards === undefined ? [] : supplierCardsToolsWithoutEnrich()),
       ...(withContractEnrich ? [enrichSupplierCardFromContract] : []),
       ...(withAmend ? [amendCounterpartyContract] : []),
-      ...(withSpecs ? [sendSpecification] : []),
+      // «Шаблон спецификации»: пустое приложение № 1 отдельным файлом (patch-141).
+      ...(withSpecs ? [sendSpecification, sendBlankSpecification] : []),
       ...(withSpecs && withForms
         ? [withRequestRef(sendSpecificationFromFile, DOCUMENT_REF_OPTIONS)]
         : []),

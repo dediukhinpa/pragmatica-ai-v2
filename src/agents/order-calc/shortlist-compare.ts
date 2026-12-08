@@ -8,6 +8,7 @@ import {
   type CompareFactsPosition,
   type ShortlistOrderMethod,
 } from '../../kit/domain/shortlist-compare';
+import { ModelAnswerError, modelAnswerLogFields } from '../../kit/domain/model-answer';
 import { type ShortlistEntry } from '../../kit/domain/shortlist';
 import type { RequestSupplyKind } from '../../kit/domain/request-supply-kind';
 import type { ShortlistComparer } from '../../kit/ports/shortlist-comparer';
@@ -175,6 +176,17 @@ export async function orderShortlistPool(
     const entries = arrangeShortlist(plan, ranked, limit, locations);
     return { entries, compared: forModel.length, method: 'model' };
   } catch (error) {
+    if (error instanceof ModelAnswerError) {
+      // Ответ зациклен, оборван или не той формы и после повтора (patch-142): подкод - код
+      // отказа, рядом причина остановки, длина и путь ошибки схемы; текста ответа нет.
+      host.log?.('shortlist_compare_failed', {
+        ...modelAnswerLogFields(error),
+        code: INVALID_ANSWER_CODE,
+        reason: error.last.code,
+        total: forModel.length,
+      });
+      return rule();
+    }
     host.log?.('shortlist_compare_failed', {
       code: failureCode(error),
       reason: failureReason(error),

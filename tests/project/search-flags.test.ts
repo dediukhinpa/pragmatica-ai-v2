@@ -4,6 +4,7 @@ import type { OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import { attachModelAdapters, type ModelAdapterInput } from '../../src/assembly/model-adapters';
 import { pragmatikaConfigSchema } from '../../src/config';
 import { pragmatikaRuntime } from '../../src/runtime';
+import { SiteDigestSchemeV2 } from '../../src/supplier-digest-v2';
 import { buildPragmatika } from './support';
 
 afterAll(removeTempDirs);
@@ -66,6 +67,13 @@ describe('флаг записи контактов без ответа сотр�
     expect(autosaveWith({ ...on, SUPPLIER_CARDS_ENABLED: 'false' })).toBe(false);
     expect(autosaveWith({ ...cards, ...on })).toBe(true);
   });
+
+  test('включённый флаг: проверка robots.txt реестров в сборке есть (patch-143)', () => {
+    buildPragmatika({ SUPPLIER_CARDS_ENABLED: 'true', SUPPLIER_CONTACTS_AUTOSAVE_ENABLED: 'true' });
+    const orderCalc = pragmatikaRuntime()?.orderCalc;
+    expect(orderCalc?.contactAutosave).toBeDefined();
+    expect(orderCalc?.registryRobots).toBeDefined();
+  });
 });
 
 describe('флаги сводки и отраслевых сайтов', () => {
@@ -84,6 +92,25 @@ describe('флаги сводки и отраслевых сайтов', () => {
     const { orderCalc } = attach({ SUPPLIER_DIGEST_ENABLED: 'true', WEB_INDUSTRY_SITES: SITES });
     expect(orderCalc.supplierDigester).toBeDefined();
     expect(orderCalc.industrySites).toBeUndefined();
+  });
+
+  test('схема чтения сайтов для сводки: по умолчанию current - порта нет (путь прежний)', () => {
+    for (const env of [
+      {},
+      { SUPPLIER_DIGEST_ENABLED: 'true' },
+      { SUPPLIER_DIGEST_ENABLED: 'true', SUPPLIER_DIGEST_SCHEME: '' },
+      { SUPPLIER_DIGEST_ENABLED: 'true', SUPPLIER_DIGEST_SCHEME: 'current' },
+      // v2 без сводки не включается: читать страницы для неё незачем.
+      { SUPPLIER_DIGEST_SCHEME: 'v2' },
+    ]) {
+      expect(attach(env).orderCalc.supplierDigestScheme).toBeUndefined();
+    }
+    const { orderCalc } = attach({ SUPPLIER_DIGEST_ENABLED: 'true', SUPPLIER_DIGEST_SCHEME: 'v2' });
+    expect(orderCalc.supplierDigestScheme).toBeInstanceOf(SiteDigestSchemeV2);
+    const scheme = orderCalc.supplierDigestScheme;
+    expect(scheme instanceof SiteDigestSchemeV2 ? scheme.pagePicker : undefined).toBeDefined();
+    const bad = pragmatikaConfigSchema.safeParse({ ...REQUIRED_ENV, SUPPLIER_DIGEST_SCHEME: 'v3' });
+    expect(bad.success).toBe(false);
   });
 
   test('отраслевые сайты без сводки не включаются', () => {
@@ -155,14 +182,16 @@ describe('флаги сводки и отраслевых сайтов', () => {
       ['WEB_INDUSTRY_PAGES_PER_SUPPLIER', '4'],
       ['WEB_INDUSTRY_SEARCHES_PER_CALL', '0'],
       ['WEB_INDUSTRY_SEARCHES_PER_CALL', 'много'],
-      ['SHORTLIST_WEB_DETAILS_SUPPLIERS', '11'],
-      ['SHORTLIST_WEB_DETAILS_SEARCHES', '11'],
-      ['SHORTLIST_WEB_DETAILS_SUPPLIERS', '0'],
-      ['SHORTLIST_WEB_DETAILS_SEARCHES', 'много'],
     ] as const;
     for (const [name, value] of cases) {
       const result = pragmatikaConfigSchema.safeParse({ ...REQUIRED_ENV, [name]: value });
       expect([name, value, result.success]).toEqual([name, value, false]);
     }
+  });
+
+  test('пределов дополнения за показ нет: прежние переменные не читаются (patch-142)', () => {
+    const keys = Object.keys(pragmatikaConfigSchema.shape);
+    expect(keys).not.toContain('SHORTLIST_WEB_DETAILS_SUPPLIERS');
+    expect(keys).not.toContain('SHORTLIST_WEB_DETAILS_SEARCHES');
   });
 });

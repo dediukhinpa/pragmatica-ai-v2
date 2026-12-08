@@ -6,6 +6,7 @@ import {
   extensionOf,
   requirePort,
   stableHash,
+  turnPredecessor,
 } from '@business-ai/core';
 import type { ParsedDocument } from '@business-ai/core';
 import { isPriceFileTooLargeError, isUnsupportedPriceFormatError } from './kit/domain/errors.owned';
@@ -563,6 +564,12 @@ export const editPriceInFile = serializedPerTurn(defineTool<DirectInput, DirectO
   inputSchema,
   outputSchema,
   idempotencyKey: directKey,
+  // Ключ «на ход» (тред и реплика): повтор хода (ретрай, возобновление) не шлёт файл дважды,
+  // а та же просьба в новой реплике - новая отправка. Без хода ключ жил в общем хранилище весь
+  // срок хранения: тот же файл с той же просьбой (присланный заново, те же байты - тот же путь)
+  // молча получал из кэша «отправлено» без файла.
+  idempotencyPredecessor: async (_input, _deps, threadId, turnNumber) =>
+    turnPredecessor(threadId, turnNumber),
   async execute(input, deps, context) {
     const editor = requirePort(deps.priceFileEditor, 'правка цен в файле');
     const source = await openPriceSource(deps, input.path, context);
@@ -798,7 +805,7 @@ export const editPriceInFile = serializedPerTurn(defineTool<DirectInput, DirectO
                 content: EMPTY_BYTES,
                 disk: resultDisk,
               },
-          `${sendKey}:file`,
+          `${sendKey}:${turnPredecessor(context.threadId, context.turnNumber)}:file`,
         );
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'неизвестная причина';

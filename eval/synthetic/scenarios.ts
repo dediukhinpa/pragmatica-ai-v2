@@ -380,6 +380,30 @@ const documentsSendBlankTemplate = sequence([
   say('Отправил пустой шаблон договора файлом.'),
 ]);
 
+/** Ход «пришли шаблон»: найти шаблон и отправить его путь из результата findTemplate. */
+function blankTemplateTurn(prefix: string): StepOrBuilder[] {
+  return [
+    callTool(`${prefix}-find`, 'findTemplate', { query: 'Договор поставки МГ' }),
+    (request) => {
+      const result = lastToolResult(request);
+      const match = result['match'] as { template?: { path?: string } } | undefined;
+      const templates = result['templates'] as Array<{ path?: string }> | undefined;
+      const path = match?.template?.path ?? templates?.[0]?.path ?? '';
+      return callTool(`${prefix}-send`, 'sendTemplateFile', { templatePath: path });
+    },
+    say('Отправил пустой шаблон договора файлом.'),
+  ];
+}
+
+/**
+ * patch-141 (сценарий 3): «пришли шаблон договора» дважды - два файла. Раньше ключ операции был
+ * только путём шаблона, и вторая просьба получала из кэша «доставлено» без файла.
+ */
+const documentsSendTemplateTwice = sequence([
+  ...blankTemplateTurn('t1'),
+  ...blankTemplateTurn('t2'),
+]);
+
 /** Счёт с поставщиком не из базы: вопроса о карточке нет (предложение только для договора). */
 const documentsInvoiceNewSupplier = sequence([
   callTool('c1', 'lookupSupplierInBase', { name: NEW_SUPPLIER_NAME, documentKind: 'invoice' }),
@@ -997,6 +1021,7 @@ export const SCENARIOS: Readonly<Record<string, Readonly<Record<SyntheticModel, 
     'model-b': documentsOwnSignatoryAccusative,
   },
   'documents-send-blank-template': pair(documentsSendBlankTemplate),
+  'documents-send-template-twice': pair(documentsSendTemplateTwice),
   'order-calc-shortlist-pick': { 'model-a': orderShortlistA, 'model-b': orderShortlistB },
   'order-calc-prepare-text': { 'model-a': orderPrepareText, 'model-b': orderPrepareText },
   'order-calc-empty-search': { 'model-a': orderEmpty, 'model-b': orderEmpty },

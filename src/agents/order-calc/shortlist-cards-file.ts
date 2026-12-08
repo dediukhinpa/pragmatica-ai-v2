@@ -16,7 +16,10 @@ import {
 import type { TableCell, TableSheet } from '@business-ai/core';
 import type { ShortlistProposal } from '../../kit/domain/shortlist';
 import {
+  CONTACT_ROLES,
   CONTACT_ROLE_LABELS,
+  contactHasRole,
+  directorFieldContact,
   statusesLabel,
   type SupplierCard,
   type SupplierContact,
@@ -26,6 +29,7 @@ import {
   DOCUMENT_FLOW_LABELS,
   PACKAGING_KIND_LABELS,
   PACKAGING_PRICING_LABELS,
+  SUPPLIER_KIND_LABELS,
   TRAINING_FORMAT_LABELS,
   type MaterialKind,
 } from '../../kit/domain/supplier-card-full';
@@ -48,7 +52,10 @@ import { loadProposal } from './state';
  *   показанная версия всё ещё текущая. Нет записи или её не прочитать - отказ;
  * - модель передаёт только заявку. Поставщиков она не называет, значений карточек не видит.
  *
- * Поля файла заданы белым списком: новое поле карточки в файл само не попадёт.
+ * Поля файла заданы белым списком: новое поле карточки в файл само не попадёт. С patch-142 в
+ * файле два листа: «Карточки» (строка на поставщика, все поля карточки по белому списку) и
+ * «Контакты» (отдельный блок: строка на человека, по поставщикам, внутри - по ролям ТЗ п.2, с
+ * источником контакта). Оформление - общий слой xlsx проекта за портом `TableExporter`.
  */
 
 /** Название инструмента повторной отправки. */
@@ -67,6 +74,7 @@ const GRANT_TTL_HOURS = 24;
 export const SHORTLIST_CARDS_TTL_MS = GRANT_TTL_HOURS * MS_PER_HOUR;
 
 const CARDS_SHEET_NAME = 'Карточки';
+const CONTACTS_SHEET_NAME = 'Контакты';
 const CARDS_FILE_PREFIX = 'Карточки_';
 /** Предел текста ячейки Excel: длиннее файл не откроется. */
 const CELL_MAX_CHARS = 32_000;
@@ -124,34 +132,82 @@ function yesNo(value: boolean | undefined): string | undefined {
   return value ? 'да' : 'нет';
 }
 
-/** Роли контакта словами: «генеральный директор, владелец»; ролей нет - undefined. */
+/**
+ * Роли контакта словами по порядку ТЗ п.2: «генеральный директор, владелец». Роль, понятная по
+ * должности (карточки, заведённые до отметок ролей), тоже названа. Ролей нет - undefined.
+ */
 function rolesText(contact: SupplierContact): string | undefined {
-  const roles = (contact.roles ?? []).map((role) => CONTACT_ROLE_LABELS[role]);
-  return roles.length === 0 ? undefined : roles.join(ROLES_SEPARATOR);
+  const roles = CONTACT_ROLES.filter((role) => contactHasRole(contact, role));
+  return roles.length === 0
+    ? undefined
+    : roles.map((role) => CONTACT_ROLE_LABELS[role]).join(ROLES_SEPARATOR);
+}
+
+/** Подпись контакта без обязательной роли: такие идут в блоке после ролей ТЗ п.2. */
+export const OTHER_CONTACT_LABEL = 'другой контакт';
+/** ФИО обязательной роли, которой в карточке нет (видно, кого искать у поставщика). */
+export const MISSING_ROLE_TEXT = 'нет данных';
+
+/** Место контакта в блоке: по первой роли в порядке CONTACT_ROLES, без роли - в конце. */
+function roleRank(contact: SupplierContact): number {
+  const index = CONTACT_ROLES.findIndex((role) => contactHasRole(contact, role));
+  return index === -1 ? CONTACT_ROLES.length : index;
 }
 
 /**
- * Контакт одной строкой: ФИО с ролями, должность, телефон, почта, мессенджер. Решение владельца
+ * Контакты карточки блоком по ролям: генеральный директор, владельцы, ответственный за работу с
+ * Прагматикой, затем остальные; внутри роли - порядок карточки. Руководитель из реквизитов без
+ * контакта с этой ролью - контактом с ролью (решение 17: отдельной колонки «Руководитель» нет).
+ * Обязательная роль без контакта - строкой «нет данных» на своём месте. Решение владельца
  * 02.12 (ответ 3а): файл заменяет карточку (п.9), поэтому в нём есть и ФИО, которые код нашёл и
- * записал сам (директор и владельцы из реестров), и их роли - без них такое ФИО ни о чём не
- * говорит. В шорт-листе, документах и у модели эти ФИО по-прежнему скрыты
- * (`contactNameForUse`). Источник контакта - служебное поле, в файл не идёт.
+ * записал сам (директор и владельцы из реестров), - с источником. В шорт-листе, документах и у
+ * модели эти ФИО по-прежнему скрыты (`contactNameForUse`).
  */
-function contactLine(contact: SupplierContact): string | undefined {
-  const name = contact.fullName?.trim() === '' ? undefined : contact.fullName;
-  const roles = rolesText(contact);
-  const who = name === undefined || roles === undefined ? (name ?? roles) : `${name} (${roles})`;
-  const line = joined(
-    [
-      who,
-      contact.position,
-      contact.phone,
-      contact.email,
-    ],
-    ', ',
-  );
-  return typeof line === 'string' ? line : undefined;
+export function contactsByRole(card: SupplierCard): SupplierContact[] {
+  const director = directorFieldContact(card);
+  const contacts = director === undefined ? card.contacts : [director, ...card.contacts];
+  const missing = CONTACT_ROLES.filter(
+    (role) => !contacts.some((contact) => contactHasRole(contact, role)),
+  ).map((role): SupplierContact => ({ roles: [role], isPrimary: false }));
+  return [...contacts, ...missing]
+    .map((contact, index) => ({ contact, index }))
+    .sort((a, b) => roleRank(a.contact) - roleRank(b.contact) || a.index - b.index)
+    .map(({ contact }) => contact);
 }
+
+/** Столбец листа «Контакты»: заголовок, поле контакта (для сверки полей) и значение. */
+interface ContactFileField {
+  title: string;
+  path: string;
+  read: (contact: SupplierContact) => TableCell;
+}
+
+/** Столбцы блока контактов: всё, что есть у контакта в карточке (инструкция, раздел 2). */
+export const SHORTLIST_CONTACT_FIELDS: readonly ContactFileField[] = [
+  {
+    title: 'Роль',
+    path: 'contacts.roles',
+    read: (contact) => rolesText(contact) ?? OTHER_CONTACT_LABEL,
+  },
+  {
+    title: 'ФИО',
+    path: 'contacts.fullName',
+    read: (contact) =>
+      contact.fullName ?? contact.phone ?? contact.email ?? contact.messenger
+        ? text(contact.fullName)
+        : MISSING_ROLE_TEXT,
+  },
+  { title: 'Должность', path: 'contacts.position', read: (contact) => text(contact.position) },
+  { title: 'Телефон', path: 'contacts.phone', read: (contact) => text(contact.phone) },
+  { title: 'Email', path: 'contacts.email', read: (contact) => text(contact.email) },
+  { title: 'Мессенджер', path: 'contacts.messenger', read: (contact) => text(contact.messenger) },
+  {
+    title: 'Основной контакт',
+    path: 'contacts.isPrimary',
+    read: (contact) => (contact.isPrimary ? 'да' : null),
+  },
+  { title: 'Источник контакта', path: 'contacts.source', read: (contact) => text(contact.source) },
+];
 
 function vatText(card: SupplierCard): string | undefined {
   if (card.vatMode === undefined) return undefined;
@@ -172,6 +228,7 @@ function locationLines(card: SupplierCard): TableCell {
         place.contact,
         place.entry,
         place.loading,
+        place.note,
       ],
       ', ',
     ),
@@ -201,9 +258,10 @@ function materialRefs(card: SupplierCard, kind: MaterialKind): TableCell {
   );
 }
 
-/** Столбец файла: заголовок и значение по карточке. */
+/** Столбец файла: заголовок, поля карточки (пути правки, для сверки полей) и значение. */
 interface CardFileField {
   title: string;
+  paths: readonly string[];
   read: (card: SupplierCard) => TableCell;
 }
 
@@ -211,24 +269,30 @@ interface CardFileField {
  * Белый список: поля разделов 10.1-10.8 ТЗ и доработок (решения владельца 01.12, ответ 2: без
  * банковских реквизитов и внутренних оценок; 02.12, ответ 3б: тип, сводка, логотип,
  * руководитель, год основания, примечания к оплате и договору, материалы, сервис - добавить).
- * Сюда намеренно не входят: банк, БИК и счета; раздел 10.9 «Оценка поставщика» (сильные и
- * слабые стороны, брак, рекламации, преимущества, заказчики, оборот, ОКВЭД, численность),
- * рейтинг и заметки; служебные поля (кто и когда менял, источники). Новое поле карточки в файл
- * не попадёт, пока его не добавят сюда. С 08.12.2026 (решение владельца) убраны поля, которых
- * нет в инструкции: вид, краткая сводка, руководитель, город производства, бренды, регионы,
- * скидка для агентства, эксклюзивность и мессенджер контакта (см. EMPLOYEE_HIDDEN_CARD_KEYS);
- * добавлена система ценообразования.
+ * Сюда намеренно не входят поля из `SHORTLIST_CARD_FILE_EXCLUDED` (с причинами). Новое поле
+ * карточки в файл не попадёт, пока его не добавят сюда или туда: тест сверки полей общий для
+ * анкеты и файла. Поля, скрытые 08.12 (вид, сводка, бренды, регионы, город производства,
+ * скидка для агентства, эксклюзивность, мессенджер, руководитель), с patch-142 снова в файле
+ * (решение 7: «поля добавляй»); руководитель - контактом с ролью на листе «Контакты».
  */
 export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
-  { title: 'Поставщик', read: (card) => card.name },
-  { title: 'Тип', read: (card) => text(statusesLabel(card)) },
-  { title: 'ИНН', read: (card) => text(card.inn) },
-  { title: 'КПП', read: (card) => text(card.kpp) },
-  { title: 'ОГРН', read: (card) => text(card.ogrn) },
-  { title: 'Юридический адрес', read: (card) => text(card.legalAddress) },
-  { title: 'Год основания', read: (card) => card.foundedYear ?? null },
+  // Раздел 1. О компании.
+  { title: 'Поставщик', paths: ['name'], read: (card) => card.name },
+  { title: 'Тип', paths: ['statuses', 'status'], read: (card) => text(statusesLabel(card)) },
+  {
+    title: 'Вид поставщика',
+    paths: ['supplierKinds'],
+    read: (card) => joined((card.supplierKinds ?? []).map((kind) => SUPPLIER_KIND_LABELS[kind])),
+  },
+  { title: 'Краткая сводка', paths: ['analytics'], read: (card) => text(card.analytics) },
+  { title: 'ИНН', paths: ['inn'], read: (card) => text(card.inn) },
+  { title: 'КПП', paths: ['kpp'], read: (card) => text(card.kpp) },
+  { title: 'ОГРН', paths: ['ogrn'], read: (card) => text(card.ogrn) },
+  { title: 'Юридический адрес', paths: ['legalAddress'], read: (card) => text(card.legalAddress) },
+  { title: 'Год основания', paths: ['foundedYear'], read: (card) => card.foundedYear ?? null },
   {
     title: 'Юридические лица',
+    paths: ['legalEntities', 'legalEntities.name', 'legalEntities.inn'],
     read: (card) =>
       joined(
         (card.legalEntities ?? []).map((item) =>
@@ -236,35 +300,120 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
         ),
       ),
   },
-  { title: 'Сайт', read: (card) => text(card.website) },
-  { title: 'Логотип', read: (card) => text(card.logoRef) },
+  { title: 'Сайт', paths: ['website'], read: (card) => text(card.website) },
+  { title: 'Логотип', paths: ['logoRef'], read: (card) => text(card.logoRef) },
+  // Раздел 7. Расположение.
+  { title: 'Адрес', paths: ['address'], read: (card) => text(card.address) },
   {
-    title: 'Контакты',
-    read: (card) => joined(card.contacts.map(contactLine), LINE_SEPARATOR),
+    title: 'Город производства',
+    paths: ['productionCity'],
+    read: (card) => text(card.productionCity),
   },
-  { title: 'Адрес', read: (card) => text(card.address) },
-  { title: 'Офисы, склады, производства', read: locationLines },
-  { title: 'Для транспортной компании', read: (card) => text(card.transportInfo) },
-  { title: 'Товарные группы', read: (card) => joined(card.supplies.categories) },
-  { title: 'Контрактная продукция и нанесение', read: offeringLines },
-  { title: 'Технологии', read: (card) => joined(card.technologies ?? []) },
-  { title: 'Виды персонализации', read: (card) => joined(card.personalizationTypes ?? []) },
-  { title: 'Технические требования', read: (card) => text(card.technicalRequirements) },
-  { title: 'Презентации', read: (card) => materialRefs(card, 'presentation') },
-  { title: 'Портфолио', read: (card) => materialRefs(card, 'portfolio') },
-  { title: 'Портфолио заказов в Прагматике', read: (card) => text(card.pragmatikaPortfolio) },
-  { title: 'Система ценообразования', read: (card) => text(card.pricingSystem) },
-  { title: 'Срок', read: (card) => text(card.terms.leadTime) },
-  { title: 'Оплата', read: (card) => text(card.terms.payment) },
-  { title: 'Комментарии по оплате', read: (card) => text(card.paymentNotes) },
-  { title: 'Доставка', read: (card) => text(card.terms.delivery) },
-  { title: 'Бесплатная доставка', read: (card) => text(card.freeDelivery) },
-  { title: 'Минимальная партия', read: (card) => text(card.terms.minBatch) },
-  { title: 'Минимальная сумма заказа', read: (card) => text(card.minOrderAmount) },
-  { title: 'Скидки', read: (card) => text(card.terms.discounts) },
-  { title: 'НДС', read: (card) => text(vatText(card)) },
+  {
+    title: 'Офисы, склады, производства',
+    paths: [
+      'locations',
+      'locations.kind',
+      'locations.city',
+      'locations.address',
+      'locations.schedule',
+      'locations.contact',
+      'locations.entry',
+      'locations.loading',
+      'locations.note',
+    ],
+    read: locationLines,
+  },
+  {
+    title: 'Для транспортной компании',
+    paths: ['transportInfo'],
+    read: (card) => text(card.transportInfo),
+  },
+  // Раздел 6. О продукции.
+  {
+    title: 'Товарные группы',
+    paths: ['categories'],
+    read: (card) => joined(card.supplies.categories),
+  },
+  { title: 'Бренды', paths: ['brands'], read: (card) => joined(card.supplies.brands) },
+  { title: 'Регионы', paths: ['regions'], read: (card) => joined(card.supplies.regions) },
+  {
+    title: 'Контрактная продукция и нанесение',
+    paths: [
+      'offerings',
+      'offerings.kind',
+      'offerings.name',
+      'offerings.description',
+      'offerings.terms',
+      'offerings.prices',
+      'offerings.date',
+    ],
+    read: offeringLines,
+  },
+  { title: 'Технологии', paths: ['technologies'], read: (card) => joined(card.technologies ?? []) },
+  {
+    title: 'Виды персонализации',
+    paths: ['personalizationTypes'],
+    read: (card) => joined(card.personalizationTypes ?? []),
+  },
+  {
+    title: 'Технические требования',
+    paths: ['technicalRequirements'],
+    read: (card) => text(card.technicalRequirements),
+  },
+  {
+    title: 'Презентации',
+    paths: ['materials', 'materials.kind', 'materials.ref'],
+    read: (card) => materialRefs(card, 'presentation'),
+  },
+  {
+    title: 'Портфолио',
+    paths: ['materials', 'materials.kind', 'materials.ref'],
+    read: (card) => materialRefs(card, 'portfolio'),
+  },
+  {
+    title: 'Портфолио заказов в Прагматике',
+    paths: ['pragmatikaPortfolio'],
+    read: (card) => text(card.pragmatikaPortfolio),
+  },
+  // Раздел 3. Условия работы.
+  {
+    title: 'Система ценообразования',
+    paths: ['pricingSystem'],
+    read: (card) => text(card.pricingSystem),
+  },
+  { title: 'Срок', paths: ['terms', 'terms.leadTime'], read: (card) => text(card.terms.leadTime) },
+  { title: 'Оплата', paths: ['terms.payment'], read: (card) => text(card.terms.payment) },
+  {
+    title: 'Комментарии по оплате',
+    paths: ['paymentNotes'],
+    read: (card) => text(card.paymentNotes),
+  },
+  {
+    title: 'Минимальная партия',
+    paths: ['terms.minBatch'],
+    read: (card) => text(card.terms.minBatch),
+  },
+  {
+    title: 'Минимальная сумма заказа',
+    paths: ['minOrderAmount'],
+    read: (card) => text(card.minOrderAmount),
+  },
+  { title: 'Скидки', paths: ['terms.discounts'], read: (card) => text(card.terms.discounts) },
+  {
+    title: 'Скидка для агентства, %',
+    paths: ['agencyDiscountPercent'],
+    read: (card) => card.agencyDiscountPercent ?? null,
+  },
+  {
+    title: 'Эксклюзивное партнёрство',
+    paths: ['exclusivity'],
+    read: (card) => text(card.exclusivity),
+  },
+  { title: 'НДС', paths: ['vatMode', 'vatRatePercent'], read: (card) => text(vatText(card)) },
   {
     title: 'Образцы',
+    paths: ['samplesAvailable', 'samplesQuantity', 'samplesTerms'],
     read: (card) =>
       joined([
         yesNo(card.samplesAvailable),
@@ -272,8 +421,16 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
         card.samplesTerms,
       ]),
   },
+  // Раздел 4. Доставка.
+  { title: 'Доставка', paths: ['terms.delivery'], read: (card) => text(card.terms.delivery) },
+  {
+    title: 'Бесплатная доставка',
+    paths: ['freeDelivery'],
+    read: (card) => text(card.freeDelivery),
+  },
   {
     title: 'Упаковка',
+    paths: ['packaging', 'packagingPricing'],
     read: (card) =>
       joined([
         card.packaging === undefined ? undefined : PACKAGING_KIND_LABELS[card.packaging],
@@ -282,38 +439,135 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
           : PACKAGING_PRICING_LABELS[card.packagingPricing],
       ]),
   },
+  // Раздел 5. Документы и договор.
   {
     title: 'Документооборот',
+    paths: ['documentFlow'],
     read: (card) =>
       card.documentFlow === undefined ? null : DOCUMENT_FLOW_LABELS[card.documentFlow],
   },
-  { title: 'Договор и соглашения', read: (card) => text(card.contractNotes) },
-  { title: 'Маркетинговая поддержка', read: (card) => text(card.marketingSupport) },
+  {
+    title: 'Договор и соглашения',
+    paths: ['contractNotes'],
+    read: (card) => text(card.contractNotes),
+  },
+  // Раздел 8. Сервис.
+  {
+    title: 'Маркетинговая поддержка',
+    paths: ['marketingSupport'],
+    read: (card) => text(card.marketingSupport),
+  },
   {
     title: 'Обучение менеджеров',
+    paths: ['trainingFormats'],
     read: (card) =>
       joined((card.trainingFormats ?? []).map((format) => TRAINING_FORMAT_LABELS[format])),
   },
   {
     title: 'Дизайн',
+    paths: ['hasOwnDesigners', 'designServices'],
     read: (card) => joined([yesNo(card.hasOwnDesigners), card.designServices]),
   },
-  { title: 'Контроль качества', read: (card) => text(yesNo(card.hasQualityControl)) },
-  { title: 'Дополнительные услуги', read: (card) => text(card.additionalServices) },
+  {
+    title: 'Контроль качества',
+    paths: ['hasQualityControl'],
+    read: (card) => text(yesNo(card.hasQualityControl)),
+  },
+  {
+    title: 'Дополнительные услуги',
+    paths: ['additionalServices'],
+    read: (card) => text(card.additionalServices),
+  },
 ];
+
+/** Оценка поставщика (раздел 9 инструкции): внутренние сведения, решение владельца 01.12. */
+const INTERNAL_ASSESSMENT =
+  'раздел «Оценка поставщика» - внутренняя оценка, в файл не идёт (решение владельца 01.12, ' +
+  'ответ 2).';
+const EDIT_OPERATION = 'операция правки, не поле карточки.';
+
+/**
+ * Поля правки карточки, которых в файле нет, и почему. Остальные файл обязан показать: тест
+ * сверки полей (общий с анкетой) сверяет вход правки с белым списком, блоком контактов и этим
+ * списком - новое поле без столбца и без причины здесь - красный тест.
+ */
+export const SHORTLIST_CARD_FILE_EXCLUDED: Readonly<Record<string, string>> = {
+  bankName: 'банковские реквизиты в файл не идут (решение владельца 01.12, ответ 2).',
+  bik: 'банковские реквизиты в файл не идут (решение владельца 01.12, ответ 2).',
+  settlementAccount: 'банковские реквизиты в файл не идут (решение владельца 01.12, ответ 2).',
+  correspondentAccount:
+    'банковские реквизиты в файл не идут (решение владельца 01.12, ответ 2).',
+  strengths: INTERNAL_ASSESSMENT,
+  weaknesses: INTERNAL_ASSESSMENT,
+  defectRatePercent: INTERNAL_ASSESSMENT,
+  claimsHandling: INTERNAL_ASSESSMENT,
+  competitiveAdvantages: INTERNAL_ASSESSMENT,
+  customers: INTERNAL_ASSESSMENT,
+  turnoverRub: INTERNAL_ASSESSMENT,
+  turnoverByYear: INTERNAL_ASSESSMENT,
+  okved: INTERNAL_ASSESSMENT,
+  employeeCount: INTERNAL_ASSESSMENT,
+  'offerings.cases': 'кейсы и аргументы для продаж - внутренние сведения Прагматики.',
+  'offerings.salesPoints': 'кейсы и аргументы для продаж - внутренние сведения Прагматики.',
+  'offerings.source': 'служебное поле: откуда взято предложение.',
+  'materials.title': 'название файла; в файле - сами ссылки на материалы.',
+  note: 'заметки к карточке - внутренние (решение владельца 01.12, ответ 2).',
+  clear: EDIT_OPERATION,
+  removeContacts: EDIT_OPERATION,
+  removeLocations: EDIT_OPERATION,
+  removeOfferings: EDIT_OPERATION,
+  removeCategories: EDIT_OPERATION,
+  removeBrands: EDIT_OPERATION,
+  removeRegions: EDIT_OPERATION,
+};
+
+/**
+ * Поля карточки (пути правки), которые показывает файл: столбцы листа «Карточки», столбцы листа
+ * «Контакты» и руководитель из реквизитов (контактом с ролью).
+ */
+export function shortlistCardFilePaths(): Set<string> {
+  return new Set([
+    ...SHORTLIST_CARD_FIELDS.flatMap((field) => field.paths),
+    'contacts',
+    ...SHORTLIST_CONTACT_FIELDS.map((field) => field.path),
+    'directorName',
+  ]);
+}
 
 /** Ячейка: не формула и не длиннее предела Excel. */
 function fileCell(value: TableCell): TableCell {
   return textCell(typeof value === 'string' ? value.slice(0, CELL_MAX_CHARS) : value);
 }
 
-/** Лист файла: строка на поставщика, столбцы - только белый список. Чистая функция. */
+/** Лист «Карточки»: строка на поставщика, столбцы - только белый список. Чистая функция. */
 export function buildShortlistCardsSheet(cards: readonly SupplierCard[]): TableSheet {
   return {
     name: CARDS_SHEET_NAME,
     columns: SHORTLIST_CARD_FIELDS.map((field) => field.title),
     rows: cards.map((card) => SHORTLIST_CARD_FIELDS.map((field) => fileCell(field.read(card)))),
   };
+}
+
+/**
+ * Лист «Контакты»: строка на человека, поставщики в порядке листа «Карточки», внутри - по ролям
+ * (`contactsByRole`). Первый столбец - поставщик: по нему строки сводятся с листом карточек.
+ */
+export function buildShortlistContactsSheet(cards: readonly SupplierCard[]): TableSheet {
+  return {
+    name: CONTACTS_SHEET_NAME,
+    columns: ['Поставщик', ...SHORTLIST_CONTACT_FIELDS.map((field) => field.title)],
+    rows: cards.flatMap((card) =>
+      contactsByRole(card).map((contact) => [
+        fileCell(card.name),
+        ...SHORTLIST_CONTACT_FIELDS.map((field) => fileCell(field.read(contact))),
+      ]),
+    ),
+  };
+}
+
+/** Листы файла карточек: «Карточки» и «Контакты». */
+export function buildShortlistCardsSheets(cards: readonly SupplierCard[]): TableSheet[] {
+  return [buildShortlistCardsSheet(cards), buildShortlistContactsSheet(cards)];
 }
 
 // --- Право и выдача ---
@@ -444,7 +698,7 @@ async function sendCards(
     const label = await requestLabel(deps, requestId);
     const name = `${CARDS_FILE_PREFIX}${(label ?? '').replace(FILE_NAME_FORBIDDEN, '_')}`;
     const file = await exporter.export(
-      [buildShortlistCardsSheet(ordered)],
+      buildShortlistCardsSheets(ordered),
       SUMMARY_FILE_FORMAT,
       `${name}.${SUMMARY_FILE_FORMAT}`,
     );

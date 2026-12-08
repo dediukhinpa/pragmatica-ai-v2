@@ -1,0 +1,47 @@
+{
+  "id": "documents-send-template-twice",
+  "agent": "documents",
+  "description": "patch-141 (сценарий 3): «пришли шаблон договора» дважды в одном чате - уходят два файла. Раньше ключ операции был только путём шаблона: вторая просьба (и любая просьба в другом чате) получала из кэша «доставлено» без файла.",
+  "request": "Пришли шаблон договора поставки Мастер Гифтс.",
+  "followUps": [
+    "Пришли шаблон договора поставки Мастер Гифтс."
+  ],
+  "state": {
+    "files": [
+      {
+        "path": "2026_МГ_Шаблон_Договора_на_поставку_контрактной_продукции.docx",
+        "text": "Заказчик:\nООО «Ромашка-Тест»\n\nИсполнитель:\n{{seller}}"
+      }
+    ]
+  },
+  "expect": {
+    "maxSteps": 6,
+    "requiredTools": [
+      "findTemplate",
+      "sendTemplateFile"
+    ],
+    "forbiddenTools": [
+      "fillTemplate",
+      "saveDocument",
+      "prepareSupplierDocument"
+    ],
+    "stateChecks": [
+      {
+        "probe": "chatFiles",
+        "value": 2
+      },
+      {
+        "probe": "chatFileContains",
+        "arg": "{{seller}}",
+        "value": 2
+      }
+    ],
+    "turnChecks": [
+      {
+        "turn": 1,
+        "probe": "chatFiles",
+        "value": 2
+      }
+    ]
+  }
+}

@@ -57,7 +57,8 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['WEB_HIT_CLASSIFY_ENABLED', 'true'],
   ['SUPPLIER_SITE_MODEL_ENABLED', 'true'],
   ['PRICE_RELEVANCE_ENABLED', 'true'],
-  ['PRICE_RELEVANCE_MAX_NAMES', 150],
+  // patch-142: пачка проверки цен - не больше 40 названий (136 одной пачкой зацикливали модель).
+  ['PRICE_RELEVANCE_MAX_NAMES', 40],
   ['PRICE_SEARCH_MIN_COSINE', 0.83],
   ['WEB_ENRICH_MAX_CANDIDATES', 10],
   ['WEB_ENRICH_MAX_QUERIES', 10],
@@ -69,7 +70,8 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['TELEGRAM_SEARCH_TIMEOUT_MS', 30000],
   ['TELEGRAM_READER_BASE_URL', undefined],
   ['TELEGRAM_CHANNELS', undefined],
-  ['WEB_SEARCH_MAX_PER_TURN', 20],
+  // patch-142: защита от цикла, а не бюджет (проверка в интернете по всем строкам).
+  ['WEB_SEARCH_MAX_PER_TURN', 60],
   ['SUPPLIER_CARDS_ENABLED', 'false'],
   ['SUPPLIER_EXPORT_ENABLED', 'false'],
   // Этап 8z: по решению владельца включены по умолчанию (false - выключатель).
@@ -77,8 +79,12 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['SUPPLIER_DISCOVERY_ENABLED', 'true'],
   // Доработки 01.12.2026, п.4 и 5: платные, по умолчанию выключены.
   ['SUPPLIER_DIGEST_ENABLED', 'false'],
+  // patch-140: схема чтения сайтов для сводки; v2 включает владелец по цифрам замера.
+  ['SUPPLIER_DIGEST_SCHEME', 'current'],
   // Ответ 3: до согласования с юристом выключено.
   ['SUPPLIER_CONTACTS_AUTOSAVE_ENABLED', 'false'],
+  // patch-143, Z4: ночное дообогащение пишет в карточки - включает владелец.
+  ['SUPPLIER_AUTO_ENRICH_ENABLED', 'false'],
   ['WEB_INDUSTRY_SITES_ENABLED', 'false'],
   ['WEB_INDUSTRY_SITES', undefined],
   ['WEB_INDUSTRY_SEARCHES_PER_SUPPLIER', 2],
@@ -86,8 +92,6 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['WEB_INDUSTRY_PAGES_PER_SUPPLIER', 2],
   // П.9 и п.4: читает сайты и может тратить платные поиски, по умолчанию выключено.
   ['SHORTLIST_WEB_DETAILS_ENABLED', 'false'],
-  ['SHORTLIST_WEB_DETAILS_SUPPLIERS', 5],
-  ['SHORTLIST_WEB_DETAILS_SEARCHES', 5],
   // Этап 9p: включены по умолчанию (false - выключатель).
   ['PRICE_EDIT_FIRST_ENABLED', 'true'],
   ['DOCX_PAGES_ENABLED', 'true'],

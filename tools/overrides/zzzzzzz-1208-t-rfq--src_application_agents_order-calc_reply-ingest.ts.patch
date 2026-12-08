@@ -1,0 +1,228 @@
+--- src/application/agents/order-calc/reply-ingest.ts
++++ src/application/agents/order-calc/reply-ingest.ts
+@@ -5,7 +5,10 @@
+ import { buildSupplierEmailIndex, suppliersByAddress, type SupplierEmailIndex } from '../shared/supplier-email-index';
+ import { INBOX_CURSOR_NAMESPACE, INBOX_MAX_PAGES, INBOX_PAGE_SIZE, REPLY_WINDOW_DAYS, UNASSIGNED_FILES_NAMESPACE, UNASSIGNED_MAIL_NAMESPACE, type OrderCalcDeps } from './deps';
+ import { ensureMailIndex, heldMessageIdsFor, indexHeldMail, unindexHeldMail } from './mail-index';
+-import { UNVERIFIED_SENDER_NOTE, buildSentIndex, candidateNames, candidateSchema, holdForManager, loadAllSent, loadUnassignedBody, mailToken, routeMail, scopeSentIndex, type MailRoute, type RouteCandidate, type SentIndex } from './reply-routing';
++import { UNVERIFIED_SENDER_NOTE, buildSentIndex, candidateNames, candidateSchema, hasAnyRequestTag, holdForManager, loadAllSent, loadUnassignedBody, mailToken, routeMail, scopeSentIndex, type MailRoute, type RouteCandidate, type SentIndex } from './reply-routing';
++import { MATCH_MAX_REQUESTS, matchReplyByContent } from './reply-matching';
++import { FREE_MAIL_DOMAINS, emailDomain } from '../suppliers/mail-domains';
++import { SUPPLIER_REQUEST_SUBJECT_BASE } from '../../../domain/supplier-request-template';
+ import { listOpenSelections } from './open-selections';
+ import { loadRequestAddresses, requestPairsByAddress, type RequestAddressIndex } from './request-suppliers';
+ import { attachmentKey, mailAttachmentPartSchema, storeEmail, toMailParts, type MailParts } from './reply-store';
+@@ -187,6 +190,23 @@
+ /** Результат разбора одного письма. */
+ type PlaceOutcome = 'stored' | 'held' | 'skipped';
+ 
++/** Тема наших запросов в нижнем регистре: «Запрос КП…» сохраняется в «Re:» и «Fwd:». */
++const OUR_SUBJECT_MARK = SUPPLIER_REQUEST_SUBJECT_BASE.toLowerCase();
++
++/**
++ * Письмо с неопознанного адреса похоже на ответ на наш запрос: в теме «Запрос КП» (ответ или
++ * пересылка сохраняют тему), и это не рассылка. Только такие письма сверяются по смыслу:
++ * остальная почта ящика модели не отдаётся.
++ */
++function quotesOurSubject(message: InboxMessage): boolean {
++  return message.bulk !== true && message.subject.toLowerCase().includes(OUR_SUBJECT_MARK);
++}
++
++/** Сколько разных заявок среди кандидатов. */
++function requestCount(candidates: readonly RouteCandidate[]): number {
++  return new Set(candidates.map((candidate) => candidate.requestId)).size;
++}
++
+ /**
+  * Один проход чтения ящика. Порядок надёжности: письмо сохраняется, потом помечается
+  * обработанным, потом сдвигается курсор; сбой между шагами даёт повторное чтение, а не потерю.
+@@ -196,6 +216,8 @@
+   private routing: RoutingData | undefined;
+   private openSelections: Selection[] | undefined;
+   private requestAddresses: RequestAddressIndex | undefined;
++  /** Домен адреса -> поставщики базы с открытыми запросами; собирается один раз за проход. */
++  private supplierDomains: Map<string, Set<string>> | undefined;
+   private pending: string[] = [];
+   private pendingLoaded = false;
+ 
+@@ -232,6 +254,78 @@
+   }
+ 
+   /**
++   * Поставщики базы с открытыми запросами, у которых известен адрес на том же домене, что у
++   * отправителя (письмо от другого сотрудника поставщика, решение владельца 08.12). Домены
++   * бесплатных почтовых сервисов компанию не обозначают и не сопоставляются. Поставщики вне базы
++   * (адрес только в заявке) по домену не ищутся: их id общий у разных заявок.
++   */
++  private async suppliersByDomain(
++    from: string,
++    sentSupplierIds: readonly string[],
++  ): Promise<string[]> {
++    const domain = emailDomain(from);
++    if (domain === '' || FREE_MAIL_DOMAINS.has(domain)) return [];
++    if (this.supplierDomains === undefined) {
++      const index = new Map<string, Set<string>>();
++      const add = (address: string | undefined, supplierId: string): void => {
++        const key = emailDomain(address ?? '');
++        if (key === '' || FREE_MAIL_DOMAINS.has(key)) return;
++        const bucket = index.get(key) ?? new Set<string>();
++        bucket.add(supplierId);
++        index.set(key, bucket);
++      };
++      for (const card of await this.deps.suppliers.getCards(sentSupplierIds)) {
++        for (const contact of card.contacts) add(contact.email, card.id);
++      }
++      // Прежний адрес записи поставщика (не контакт карточки) тоже обозначает его домен.
++      for (const id of sentSupplierIds) add((await this.deps.suppliers.get(id))?.email, id);
++      this.supplierDomains = index;
++    }
++    const owners = this.supplierDomains.get(domain);
++    return sentSupplierIds.filter((id) => owners?.has(id) === true);
++  }
++
++  /**
++   * Письмо с адреса на домене самого ящика (коллега переслал запрос, копия себе): это не ответ
++   * поставщика, по смыслу его не сверяем. Источник без адреса - проверки нет.
++   */
++  private fromOwnDomain(from: string): boolean {
++    const address = (this.inbox as { address?: unknown }).address;
++    const own = typeof address === 'string' ? emailDomain(address) : '';
++    return own !== '' && emailDomain(from) === own;
++  }
++
++  /** Сохранить письмо ответом по заявке и учесть его в счётчике новых ответов. */
++  private async storeReply(parts: MailParts, candidate: RouteCandidate): Promise<void> {
++    const { requestId, supplierId } = candidate;
++    if (await storeEmail(this.deps.state, requestId, parts, supplierId)) {
++      this.added.set(requestId, (this.added.get(requestId) ?? 0) + 1);
++    }
++  }
++
++  /**
++   * Несколько заявок-кандидатов без заголовков ответа: сверка по смыслу (`reply-matching.ts`);
++   * уверенно - ответ этой заявки, иначе вопрос сотруднику, к какой заявке отнести
++   * (`holdForManager`, право `orders.route_mail`). Письмо с меткой старого письма по смыслу не
++   * сверяется: метка чужая или их несколько - решает человек. true - письмо сохранено ответом.
++   */
++  private async resolveByContent(
++    parts: MailParts,
++    candidates: RouteCandidate[],
++  ): Promise<boolean> {
++    const tagged = hasAnyRequestTag(`${parts.subject}\n${parts.body}`);
++    const match = tagged
++      ? ({ kind: 'uncertain', candidates } as const)
++      : await matchReplyByContent(this.deps, parts, candidates);
++    if (match.kind === 'assigned') {
++      await this.storeReply(parts, match.candidate);
++      return true;
++    }
++    await holdForManager(this.deps, parts, [...match.candidates]);
++    return false;
++  }
++
++  /**
+    * Выбор менеджера, по которому запрос ещё не записан ни у кого (R6-01-06): ответ на него
+    * может прийти раньше записи об отправке (`partial`/`in_doubt`). Читается индекс открытых
+    * выборов; за проход ящика список собирается один раз.
+@@ -438,10 +532,23 @@
+     // Адреса нет ни в базе, ни в заявке (контакт удалён или сменён): ответ на НАШЕ письмо по
+     // `inReplyTo` всё равно относится к поставщику, но отправитель не подтверждён.
+     let forceUnverified = false;
++    // Отправитель не опознан ни по адресу, ни по домену: кандидаты - все открытые запросы
++    // владельца ящика, привязка только по смыслу или решением сотрудника.
++    let senderUnknown = false;
+     if (addressIds.size === 0) {
+       supplierIds = suppliersRepliedTo(sent, message.inReplyTo);
+-      if (supplierIds.length === 0) return 'skipped';
+-      forceUnverified = true;
++      if (supplierIds.length > 0) {
++        forceUnverified = true;
++      } else {
++        // Тот же домен, другой адрес: другой сотрудник поставщика (доверие - только по DKIM).
++        supplierIds = await this.suppliersByDomain(message.from, sentSupplierIds);
++        if (supplierIds.length === 0) {
++          if (!quotesOurSubject(message) || this.fromOwnDomain(message.from)) return 'skipped';
++          supplierIds = sentSupplierIds;
++          senderUnknown = true;
++          forceUnverified = true;
++        }
++      }
+     }
+     // Содержимое не загружено: перечитываем по id (список отправителей адаптера не спрашивается).
+     let letter = message;
+@@ -453,9 +560,11 @@
+     const parts: MailParts = {
+       // Адрес в карточке поставщика (registryIds) или в записи выбора заявки - основание доверия
+       // при включённой модели (этап 233); цены из письма в базу не пишутся и так.
++      // Адрес по домену не «известный»: доверие тогда только по собственной проверке DKIM.
+       ...toMailParts(
+         letter,
+-        !forceUnverified && isMailSenderTrusted(letter, true, this.deps.senderTrust),
++        !forceUnverified &&
++          isMailSenderTrusted(letter, addressIds.size > 0, this.deps.senderTrust),
+       ),
+     };
+     const omitted = letter.contentOmitted;
+@@ -474,7 +583,8 @@
+           );
+     // Ждать записи об отправке может только поставщик из базы: открытые выборы общие для всех
+     // сотрудников, и поставщик вне базы привязал бы письмо к чужой заявке.
+-    const known = forceUnverified ? supplierIds : registryIds;
++    // Неопознанный отправитель записи об отправке не ждёт: он не привязан ни к одному запросу.
++    const known = senderUnknown ? [] : forceUnverified ? supplierIds : registryIds;
+     if (route.kind === 'none') {
+       // Запрос мог уйти, а запись об отправке ещё не появилась: письмо не теряется за курсором.
+       if (!(await this.awaitsSentRecord(known, letter.receivedAt))) return 'skipped';
+@@ -486,6 +596,13 @@
+       });
+       return 'held';
+     }
++    const requests = requestCount(candidatesOf(route));
++    if (senderUnknown && (omitted !== undefined || requests > MATCH_MAX_REQUESTS)) {
++      // Без содержимого или при слишком многих заявках сверить по смыслу нечего: письмо с
++      // неопознанного адреса пропускается, как и прежде (в журнал - только число).
++      this.deps.log?.('order_reply_unknown_sender_skipped', { requests });
++      return 'skipped';
++    }
+     if (omitted !== undefined) {
+       // Пустое тело - не «письмо пустое»: ответ не сохраняется, менеджер видит причину.
+       await this.hold(parts, {
+@@ -496,13 +613,13 @@
+       });
+       return 'held';
+     }
+-    if (route.kind === 'assigned') {
+-      const { requestId, supplierId } = route.candidate;
+-      if (await storeEmail(this.deps.state, requestId, parts, supplierId)) {
+-        this.added.set(requestId, (this.added.get(requestId) ?? 0) + 1);
+-      }
++    // Неопознанный отправитель привязывается сам только меткой старого письма; единственный
++    // кандидат без метки - ещё не ответ: его подтверждает сверка по смыслу или сотрудник.
++    const sure = !senderUnknown || hasAnyRequestTag(`${parts.subject}\n${parts.body}`);
++    if (route.kind === 'assigned' && sure) {
++      await this.storeReply(parts, route.candidate);
+     } else {
+-      await holdForManager(this.deps, parts, candidatesOf(route));
++      await this.resolveByContent(parts, candidatesOf(route));
+     }
+     return 'stored';
+   }
+@@ -588,15 +705,11 @@
+     }
+     const parts = await this.partsOf(mail);
+     if (route.kind === 'assigned') {
+-      const { requestId, supplierId } = route.candidate;
+-      if (await storeEmail(this.deps.state, requestId, parts, supplierId)) {
+-        this.added.set(requestId, (this.added.get(requestId) ?? 0) + 1);
+-      }
++      await this.storeReply(parts, route.candidate);
+       await this.close(mail, true);
+     } else {
+-      // Копии вложений теперь нужны записи на разнесение: не освобождаем.
+-      await holdForManager(this.deps, parts, candidates);
+-      await this.close(mail, false);
++      // На разнесении копии вложений ещё нужны записи вопроса: освобождаем только после привязки.
++      await this.close(mail, await this.resolveByContent(parts, candidates));
+     }
+     await this.inbox.markProcessed(mail.messageId);
+     return false;

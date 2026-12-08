@@ -48,14 +48,21 @@ describe('documents: поставщика нет в базе', () => {
     // Карточка без явного «да» не создана.
     expect(await world.suppliers.searchCards({ query: NEW_NAME, limit: 5 })).toHaveLength(0);
 
-    // Сборка по карточке невозможна, но это не отказ: подсказка собрать с маркерами (этап 176).
-    const deps = { suppliers: new MemorySupplierRepository() } as unknown as DocumentsDeps;
+    // Карточки нет, но документ собирается: название со слов сотрудника, реквизиты - маркеры
+    // (решение владельца 08.12: сначала файл, потом вопрос о карточке).
+    const deps = {
+      suppliers: new MemorySupplierRepository(),
+      ownCompanyNames: ['ООО Заказчик'],
+    } as unknown as DocumentsDeps;
     const prepared = await prepareSupplierDocument.execute(
-      { kind: 'contract', supplierId: 'нет' },
+      { kind: 'contract', supplierId: 'нет', supplierName: NEW_NAME },
       deps,
       ctx,
     );
-    expect(prepared.ready).toBe(false);
+    expect(prepared.ready).toBe(true);
+    expect(prepared.supplierInBase).toBe(false);
+    expect(prepared.document?.seller).toBe(NEW_NAME);
+    expect(prepared.document?.requisites).toEqual({});
     expect(prepared.questions.join(' ')).toContain('маркеры');
     const requisites = await getSupplierRequisites.execute({ supplierId: 'нет' }, deps, ctx);
     expect(requisites.found).toBe(false);

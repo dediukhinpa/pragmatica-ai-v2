@@ -39,12 +39,6 @@ import {
   INDUSTRY_SEARCHES_PER_SUPPLIER_LIMIT,
 } from './supplier-industry-sites';
 import {
-  DETAILS_SEARCHES_LIMIT,
-  DETAILS_SEARCHES_PER_LIST,
-  DETAILS_SUPPLIERS_LIMIT,
-  DETAILS_SUPPLIERS_PER_LIST,
-} from './shortlist-web-details';
-import {
   SUPPLIER_MAIL_BACKFILL_WINDOW_DAYS,
   SUPPLIER_MAIL_MAX_CLASSIFY_PER_RUN,
 } from './agents/suppliers/mail-enrich';
@@ -314,7 +308,7 @@ export const pragmatikaConfigSchema = z.object({
   TELEGRAM_READER_BASE_URL: emptyAsUnset(z.string().url().optional()),
   /** Каналы, которыми ограничен поиск (через запятую); не заданы - всеми. */
   TELEGRAM_CHANNELS: emptyAsUnset(splitList(',').optional()),
-  /** Поисков за один ход агента (общий лимитер). */
+  /** Поисков за один ход агента (общий лимитер; защита от цикла, patch-142 - 60). */
   WEB_SEARCH_MAX_PER_TURN: emptyAsUnset(positiveInt(WEB_SEARCH_PER_TURN_WITH_ENRICH)),
   /** Карточки поставщиков: инструменты, кнопки, загрузка файлом, личные заметки. */
   SUPPLIER_CARDS_ENABLED: flag(),
@@ -334,10 +328,22 @@ export const pragmatikaConfigSchema = z.object({
    */
   SUPPLIER_CONTACTS_AUTOSAVE_ENABLED: emptyAsUnset(flag()),
   /**
+   * Ночное дообогащение карточек поставщиков (patch-143, Z4): очередь новых карточек и проход
+   * по пустым полям с бюджетом ночи. Пишет в карточки без сотрудника - включает владелец, тем же
+   * согласием, что автосохранение контактов; людей пишет только при включённом автосохранении.
+   */
+  SUPPLIER_AUTO_ENRICH_ENABLED: emptyAsUnset(flag()),
+  /**
    * Сводка по каждому новому кандидату пополнения базы (доработки 01.12.2026, п.5): один вызов
    * модели на кандидата, не больше десяти за вызов инструмента. Платных поисков не добавляет.
    */
   SUPPLIER_DIGEST_ENABLED: emptyAsUnset(flag()),
+  /**
+   * Схема чтения сайта поставщика для сводки (patch-140): `current` - главная и контакты, как
+   * раньше; `v2` - карта сайта (ссылки главной, sitemap.xml, страница выдачи), выбор страниц
+   * под разделы, вырезка шаблонного текста и куски по разделам. Включает владелец по цифрам.
+   */
+  SUPPLIER_DIGEST_SCHEME: emptyAsUnset(z.enum(['current', 'v2']).default('current')),
   /**
    * Отраслевые сайты как второй источник сводки и дополнения шорт-листа (п.4): платные поиски
    * по названию поставщика и по сайтам списка. Работает только вместе со сводкой или с
@@ -367,14 +373,9 @@ export const pragmatikaConfigSchema = z.object({
    * поставщика, а при `WEB_INDUSTRY_SITES_ENABLED` ещё и на других сайтах (платные поиски).
    * Вызовов модели нет, в карточку ничего не пишется.
    */
+  // Пределов за показ (`SHORTLIST_WEB_DETAILS_SUPPLIERS`/`_SEARCHES`) больше нет (владелец
+  // 08.12, patch-142: «убрать лимит»): проверяются все строки, у кода только защита от цикла.
   SHORTLIST_WEB_DETAILS_ENABLED: emptyAsUnset(flag()),
-  /** Сколько поставщиков проверяется и сколько платных поисков тратится за один показ. */
-  SHORTLIST_WEB_DETAILS_SUPPLIERS: emptyAsUnset(
-    positiveInt(DETAILS_SUPPLIERS_PER_LIST).pipe(z.number().max(DETAILS_SUPPLIERS_LIMIT)),
-  ),
-  SHORTLIST_WEB_DETAILS_SEARCHES: emptyAsUnset(
-    positiveInt(DETAILS_SEARCHES_PER_LIST).pipe(z.number().max(DETAILS_SEARCHES_LIMIT)),
-  ),
   /**
    * Правка цены в файле сотрудника сразу, без вопроса о поставщике (этап 9p): файл уходит в тот
    * же чат, а в ответе - список изменений и вопрос «обновить цены в базе?»; в базу пишется только

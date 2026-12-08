@@ -1,0 +1,25 @@
+--- src/adapters/litellm/site-text-model-editor.ts
++++ src/adapters/litellm/site-text-model-editor.ts
+@@ -1,4 +1,5 @@
+ import { z } from 'zod';
++import { extractModelJson } from '../../domain/model-answer';
+ import type { ModelGateway } from '@business-ai/core';
+ import type { SiteTextEditOptions, SiteTextEditRequest, SiteTextEditResult, SiteTextEditor } from '../../ports/site-text-editor';
+ 
+@@ -38,14 +39,8 @@
+ 
+ /** JSON-объект из текста ответа (модель могла обернуть его в блок кода). */
+ function extractJson(text: string): unknown {
+-  const start = text.indexOf('{');
+-  const end = text.lastIndexOf('}');
+-  if (start === -1 || end <= start) return null;
+-  try {
+-    return JSON.parse(text.slice(start, end + 1));
+-  } catch {
+-    return null;
+-  }
++  // Терпимый разбор (patch-142): блок кода, текст вокруг, первый сбалансированный объект.
++  return extractModelJson(text);
+ }
+ 
+ /** Запрос: данные в JSON, чтобы текст не смешивался с инструкцией. */

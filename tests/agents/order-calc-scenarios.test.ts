@@ -239,7 +239,7 @@ describe('агент «Поиск поставщика (ИИ агент)»: сц
     const build = toolMessages(gateway.requests[2]).join('\n');
     expect(build).toContain('"source":"web","status":"unavailable","reason":"quota_exhausted"');
     const texts = deps.chat.outbox.map((item) => item.message?.text ?? '').join('\n');
-    const line = 'Поиск в интернете временно недоступен (исчерпан лимит), использую только базу.';
+    const line = 'Поиск в интернете временно недоступен, использую только базу.';
     expect(texts.split(line)).toHaveLength(2);
     expect(texts).not.toContain('Источник «ИЗ ИНТЕРНЕТА» недоступен');
     expect(deps.chat.outbox[0]?.message?.text).toContain('2. Поставщик:');

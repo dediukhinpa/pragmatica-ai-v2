@@ -164,21 +164,53 @@ function cut(text: string | undefined): string | undefined {
   return `${chars.slice(0, OFFERING_SHOWN_MAX_CHARS - 1).join('').trimEnd()}…`;
 }
 
-/** Предложения карточки, подходящие запросу, в порядке карточки; у каждого вида свой предел. */
+/**
+ * Основные технологии нанесения поставщика, когда в заявке технология не названа (п.9,
+ * patch-142: «не названа - основные технологии поставщика с ценами»): технологии с прайсом
+ * раньше технологий без него, внутри - в порядке карточки. Вместо «нет данных (технология не
+ * названа)» сотрудник видит, чем и почём поставщик наносит. Технологии, исключённые в заявке
+ * («кроме вышивки»), не показываются.
+ */
+function mainTechnologies(
+  offerings: readonly SupplierOffering[],
+  excluded: ReadonlySet<string>,
+): SupplierOffering[] {
+  const branding = offerings.filter(
+    (offering) =>
+      offering.kind === 'branding' &&
+      ![...technologiesOf(offering.name)].some((id) => excluded.has(id)),
+  );
+  const priced = (offering: SupplierOffering): boolean => cut(offering.prices) !== undefined;
+  return [...branding.filter(priced), ...branding.filter((offering) => !priced(offering))];
+}
+
+/**
+ * Предложения карточки, подходящие запросу, в порядке карточки; у каждого вида свой предел.
+ * Нанесение: названа технология - только она; не названа - основные технологии поставщика.
+ */
 export function matchOfferings(
   offerings: readonly SupplierOffering[],
   request: OfferingRequest,
 ): ShortlistOffering[] {
   const wanted = technologiesOf(request.technology);
+  // Названы, чтобы исключить («без вышивки»): среди основных технологий их нет.
+  const excluded = new Set(
+    technologyMentions(request.technology)
+      .map(({ id }) => id)
+      .filter((id) => !wanted.has(id)),
+  );
   const matched: ShortlistOffering[] = [];
   for (const kind of OFFERING_KINDS) {
-    const fit = offerings.filter(
-      (offering) =>
-        offering.kind === kind &&
-        (kind === 'branding'
-          ? matchesTechnology(offering, wanted)
-          : request.products.some((product) => matchesProduct(offering, product))),
-    );
+    const fit =
+      kind === 'branding' && wanted.size === 0
+        ? mainTechnologies(offerings, excluded)
+        : offerings.filter(
+            (offering) =>
+              offering.kind === kind &&
+              (kind === 'branding'
+                ? matchesTechnology(offering, wanted)
+                : request.products.some((product) => matchesProduct(offering, product))),
+          );
     for (const offering of fit.slice(0, OFFERINGS_PER_KIND_MAX)) {
       const description = cut(offering.description);
       const terms = cut(offering.terms);

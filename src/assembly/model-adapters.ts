@@ -16,6 +16,7 @@ import { ModelPriceRelevanceChecker } from '../kit/adapters/litellm/price-releva
 import { ModelShortlistComparer } from '../kit/adapters/litellm/shortlist-model-comparer';
 import { ModelSiteTextEditor } from '../kit/adapters/litellm/site-text-model-editor';
 import { ModelSupplierRater } from '../kit/adapters/litellm/supplier-model-rater';
+import { ModelSupplierReplyMatcher } from '../kit/adapters/litellm/supplier-reply-model-matcher';
 import { ModelTelegramPostExtractor } from '../kit/adapters/litellm/telegram-post-extractor';
 import {
   ModelSitePagePicker,
@@ -28,6 +29,7 @@ import {
 import type { PragmatikaPorts } from '../ports';
 import { createShortlistWebDetails } from '../shortlist-web-details';
 import { parseIndustryDomains } from '../supplier-industry-sites';
+import { digestSchemeFor } from './supplier-digest-scheme';
 
 /** Всё, что нужно подключению адаптеров на модели. */
 export interface ModelAdapterInput {
@@ -70,6 +72,12 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
     prices.supplierNameJudge = new ModelPriceFileSupplierJudge(models, pricesModel);
     prices.supplierNameJudgeMaxCalls = project.PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS;
   }
+  // Привязка ответа поставщика по смыслу, когда заголовков нет, а заявок у отправителя несколько
+  // (метки в письме нет, решение владельца 08.12): только при реально подключённой почте. Флага
+  // нет: поведение решено владельцем; без порта такой ответ сразу уходит сотруднику.
+  if (input.mailConnected) {
+    orderCalc.replyMatcher = new ModelSupplierReplyMatcher(models, orderCalcModel);
+  }
   // Оценка прайс-писем: только при реально подключённой почте.
   if (input.mailConnected && project.PRICE_MAIL_ASSESSOR_ENABLED === 'true') {
     prices.mailAssessor = new ModelPriceMailAssessor(models, pricesModel);
@@ -93,11 +101,7 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
   }
   // Дополнению шорт-листа модель не нужна: цитаты выбирает код.
   if (project.SHORTLIST_WEB_DETAILS_ENABLED === 'true') {
-    orderCalc.webDetails = createShortlistWebDetails(orderCalc, {
-      suppliersPerList: project.SHORTLIST_WEB_DETAILS_SUPPLIERS,
-      searchesPerList: project.SHORTLIST_WEB_DETAILS_SEARCHES,
-      industry,
-    });
+    orderCalc.webDetails = createShortlistWebDetails(orderCalc, { industry });
   }
   if (project.TELEGRAM_CHANNEL_SOURCE_ENABLED === 'true') attachTelegram(input, orderCalcModel);
 }
@@ -159,7 +163,14 @@ function attachWebModels(
     ? new ModelWebCandidateEnricher(pageModels, orderCalcModel, {
         ...strip,
         codeFallback: true,
-        onFallback: (code) => services.log('web_enrich_page_fallback', { code }),
+        // У негодного ответа модели - точный код отказа (`reason`), причина остановки, длина и
+        // путь ошибки схемы (patch-142); `code` прежний (`answer_cut`, `answer_unparsed`).
+        onFallback: (code, fields) =>
+          services.log('web_enrich_page_fallback', {
+            ...fields,
+            code,
+            ...(fields?.['code'] === undefined ? {} : { reason: fields['code'] }),
+          }),
       })
     : new ModelWebCandidateEnricher(models, orderCalcModel, strip);
   if (project.SUPPLIER_SITE_MODEL_ENABLED === 'true') {
@@ -171,6 +182,17 @@ function attachWebModels(
   }
   if (project.SUPPLIER_DIGEST_ENABLED === 'true') {
     orderCalc.supplierDigester = new ModelSupplierDigester(pageModels, orderCalcModel);
+    // Схема чтения сайтов для сводки (patch-140): при `current` порта нет, путь прежний.
+    const scheme = digestSchemeFor({
+      scheme: project.SUPPLIER_DIGEST_SCHEME,
+      platformReader: services.webPageReader,
+      pageFetch: config.webPageFetch,
+      models: pageModels,
+      model: orderCalcModel,
+      embeddings: config.embeddings,
+      log: (event, fields) => services.log(event, fields),
+    });
+    if (scheme !== undefined) orderCalc.supplierDigestScheme = scheme;
     // Пополнению базы отраслевые сайты нужны только для сводки: без неё они не читаются.
     if (industry !== undefined) orderCalc.industrySites = industry;
   }

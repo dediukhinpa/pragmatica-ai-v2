@@ -38,7 +38,7 @@ describe('предметная схема окружения', () => {
   test('пустая строка равна «не задано»: умолчание сохраняется', () => {
     const config = configWith({ BUSINESS_TIMEZONE: '', PRICE_RELEVANCE_MAX_NAMES: '' });
     expect(config.BUSINESS_TIMEZONE).toBe('Europe/Moscow');
-    expect(config.PRICE_RELEVANCE_MAX_NAMES).toBe(150);
+    expect(config.PRICE_RELEVANCE_MAX_NAMES).toBe(40);
   });
 
   test('часовой пояс проверяется, значение в текст ошибки не попадает', () => {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DomainError, defineTool, extensionOf } from '@business-ai/core';
+import { DomainError, defineTool, extensionOf, turnPredecessor } from '@business-ai/core';
 import type { ChatFile } from '@business-ai/core';
 import type { DocumentsDeps } from './agents/documents/deps';
 import { readAllowedTemplate } from './agents/documents/template-access';
@@ -27,6 +27,11 @@ interface SendTemplateOutput {
   sizeBytes: number;
 }
 
+/** Ключ отправки шаблона без треда и хода: их добавляют предшественник и ключ канала. */
+function templateSendKey(path: string): string {
+  return `send-template:${path}`;
+}
+
 /** Имя файла для чата: последний сегмент пути. */
 function fileNameOf(path: string): string {
   return path.split('/').pop() ?? path;
@@ -43,9 +48,11 @@ export const sendTemplateFile = defineTool<SendTemplateInput, SendTemplateOutput
     'Отправить сотруднику пустой шаблон файлом, когда он просит «выложи/пришли шаблон». Путь ' +
     'шаблона бери из findTemplate (match.template.path или templates[].path); шаблон не из ' +
     'разрешённого списка не отправляется. Это сам шаблон, не готовый документ: ничего не ' +
-    'заполняй и не собирай. После отправки скажи одной строкой, какой шаблон ушёл.',
+    'заполняй и не собирай. После отправки скажи одной строкой, какой шаблон ушёл. Шаблон ' +
+    'СПЕЦИФИКАЦИИ - не этим инструментом, а sendBlankSpecification (если он есть).',
   sideEffect: true,
-  // Повтор в том же треде не дублирует файл: ключ канала включает тред и путь шаблона.
+  // Повтор того же хода (ретрай, возобновление) не дублирует файл: ключ канала включает путь,
+  // тред и номер реплики. Новая реплика или другой тред - новый файл.
   replay: 'safe',
   inputSchema,
   outputSchema: z.object({
@@ -53,7 +60,11 @@ export const sendTemplateFile = defineTool<SendTemplateInput, SendTemplateOutput
     fileName: z.string(),
     sizeBytes: z.number().int(),
   }),
-  idempotencyKey: (input) => `send-template:${input.templatePath}`,
+  idempotencyKey: (input) => templateSendKey(input.templatePath),
+  // Ключ «на ход»: без треда и реплики ключ из одного пути жил в общем хранилище весь срок
+  // хранения, и шаблон уходил один раз за жизнь системы - дальше кэш молча отвечал «доставлено».
+  idempotencyPredecessor: async (_input, _deps, threadId, turnNumber) =>
+    turnPredecessor(threadId, turnNumber),
   async execute(input, deps, context) {
     const template = await readAllowedTemplate(deps, input.templatePath);
     if (template.content.length === 0) {
@@ -67,7 +78,7 @@ export const sendTemplateFile = defineTool<SendTemplateInput, SendTemplateOutput
     await deps.chat.sendFile(
       context.threadId,
       file,
-      `send-template:${template.path}:${context.threadId}`,
+      `${templateSendKey(template.path)}:${turnPredecessor(context.threadId, context.turnNumber)}`,
     );
     return { delivered: true, fileName: file.name, sizeBytes: file.content.length };
   },

@@ -1,0 +1,61 @@
+--- tests/application/agents/order-web-enrichment.test.ts
++++ tests/application/agents/order-web-enrichment.test.ts
+@@ -133,23 +133,26 @@
+     if (proposal === null) throw new Error('нет шорт-листа');
+     const lines = buildChoiceMessage(proposal).text.split('\n');
+     const at = lines.findIndex((line) => line.includes('Поставщик: Арматура-Центр'));
+-    expect(lines[at + 1]).toContain('1 250,50 ₽/м (НДС: нет данных) (ИЗ ИНТЕРНЕТА)');
+-    expect(lines[at + 2]).toContain('Срок: 3-5 дней (ИЗ ИНТЕРНЕТА)');
+-    expect(lines[at + 3]).toContain('Рейтинг: нет данных');
+-    expect(lines[at + 4]).toContain('Город: Казань (ИЗ ИНТЕРНЕТА)');
+-    expect(lines[at + 5]).toContain('+7 843 555-01-02');
+-    expect(lines[at + 5]).toContain('(ИЗ ИНТЕРНЕТА)');
++    // Строка по п.9 (patch-142): срок, контакты, вид, цена со страницы - артикулом; рейтинга и
++    // города нет.
++    expect(lines[at + 1]).toContain('Срок: 3-5 дней (ИЗ ИНТЕРНЕТА)');
++    expect(lines[at + 2]).toContain('+7 843 555-01-02');
++    expect(lines[at + 2]).toContain('(ИЗ ИНТЕРНЕТА)');
++    expect(lines[at + 3]).toContain('Вид: вид не указан');
++    expect(lines[at + 4]).toContain('Артикул 1: ');
++    expect(lines[at + 4]).toContain('1 250,50 ₽/м, НДС: нет данных;');
++    expect(lines[at + 4]).toMatch(/\(ИЗ ИНТЕРНЕТА\)$/u);
+     const empty = lines.findIndex((line) => line.includes('Поставщик: Пустой Поставщик'));
+-    // Кандидат без сведений: пять строк «нет данных» и ссылка.
+-    expect(lines.slice(empty + 1, empty + 6).every((line) => line.endsWith('нет данных'))).toBe(
++    // Кандидат без сведений: срок и контакты «нет данных» и ссылка.
++    expect(lines.slice(empty + 1, empty + 3).every((line) => line.endsWith('нет данных'))).toBe(
+       true,
+     );
+     // Затем причина, собранная кодом, и ссылка.
+-    expect(lines[empty + 6]).toContain('Вид: вид не указан');
+-    expect(lines[empty + 7]).toContain('Почему в списке: найден поиском по товару заявки');
+-    expect(lines[empty + 8]).toContain('Сайт: https://empty.test (ИЗ ИНТЕРНЕТА)');
+-    expect(lines[at + 7]).toContain('Почему в списке: тот же товар, что в заявке (ИЗ ИНТЕРНЕТА)');
+-    expect(lines[at + 8]).toContain('Сайт: https://armatura.test (ИЗ ИНТЕРНЕТА)');
++    expect(lines[empty + 3]).toContain('Вид: вид не указан');
++    expect(lines[empty + 4]).toContain('Почему в списке: найден поиском по товару заявки');
++    expect(lines[empty + 5]).toContain('Сайт: https://empty.test (ИЗ ИНТЕРНЕТА)');
++    expect(lines[at + 5]).toContain('Почему в списке: тот же товар, что в заявке (ИЗ ИНТЕРНЕТА)');
++    expect(lines[at + 6]).toContain('Сайт: https://armatura.test (ИЗ ИНТЕРНЕТА)');
+   });
+ 
+   /** Выдача из N разных сайтов; запросы `site:` записываются, на них те же сайты отвечают. */
+@@ -239,12 +242,15 @@
+     const proposal = await loadProposal(deps, REQUEST_ID);
+     if (proposal === null) throw new Error('нет шорт-листа');
+     const lines = buildChoiceMessage(proposal).text.split('\n');
++    // Цена со страницы - артикулом (п.9): первая строка «Артикул» после заголовка поставщика.
+     const priceOf = (name: string): string => {
+       const at = lines.findIndex((line) => line.includes(`Поставщик: ${name}`));
+-      return lines[at + 1] ?? '';
++      return lines.slice(at + 1).find((line) => line.includes('Артикул 1:')) ?? '';
+     };
+-    expect(priceOf('Арматура-Центр')).toContain('(без НДС) (ИЗ ИНТЕРНЕТА)');
+-    expect(priceOf('Молчун')).toContain('(НДС: нет данных) (ИЗ ИНТЕРНЕТА)');
++    expect(priceOf('Арматура-Центр')).toContain(', без НДС / ');
++    expect(priceOf('Арматура-Центр')).toMatch(/\(ИЗ ИНТЕРНЕТА\)$/u);
++    expect(priceOf('Молчун')).toContain(', НДС: нет данных;');
++    expect(priceOf('Молчун')).toMatch(/\(ИЗ ИНТЕРНЕТА\)$/u);
+   });
+ 
+   test('сбой модели кандидата не убирает', async () => {

@@ -79,8 +79,8 @@ describe('локация и город из интернета', () => {
     if (sample === undefined) throw new Error('нет совпавших');
     const text = entryLines({ ...sample, locationGroup: 'Москва' }, 3).join('\n');
     expect(text).toContain('локация: Москва');
-    // Цена в строке по-прежнему подписана НДС (этап 150).
-    expect(text).toContain('(с НДС)');
+    // Цена в строке по-прежнему подписана НДС (этап 150); после п.9 - в артикуле.
+    expect(text).toContain(', с НДС');
   });
 
   test('после обогащения источники не перемешиваются: база, канал, интернет',

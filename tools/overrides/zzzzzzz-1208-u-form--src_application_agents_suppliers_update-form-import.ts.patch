@@ -1,0 +1,49 @@
+--- src/application/agents/suppliers/update-form-import.ts
++++ src/application/agents/suppliers/update-form-import.ts
+@@ -5,7 +5,8 @@
+ import { SUPPLIER_BATCH_MAX_ROWS, SUPPLIER_BATCH_NAMESPACE, SUPPLIER_REPORT_LIST_LIMIT, type SupplierCardsDeps } from './deps';
+ import { normalizeHeader } from './supplier-template';
+ import { applyFormChanges, duplicateKeysChanged, isEraseWord, isYesWord, type FormChangeLine } from './update-form-changes';
+-import { FORM_CARD_COLUMNS, FORM_CODE_HEADER, FORM_CONTROL_HEADER, FORM_ERASE_WORD, FORM_ID_HEADER, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_REMOVE_HEADER, decodeFormControl, formHash, normalizeFormText, recordHash, type FormRecordCells, type FormRecordSheet } from './update-form-layout';
++import { FORM_CARD_COLUMNS, FORM_CODE_HEADER, FORM_CONTROL_HEADER, FORM_ERASE_WORD, FORM_EXAMPLE_MARK, FORM_ID_HEADER, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_REMOVE_HEADER, decodeFormControl, formHash, normalizeFormText, recordHash, type FormRecordCells, type FormRecordSheet } from './update-form-layout';
++import { isFormGuideTable } from './update-form-guide';
+ import type { FormCardChanges } from './update-form-schema';
+ import type { FormCell, FormSheet } from './update-form-workbook';
+ 
+@@ -72,6 +73,8 @@
+   const form: UpdateForm = { cards: null, records: {}, warnings: [] };
+   let found = false;
+   for (const table of tables) {
++    // «Как заполнить» и справочник не читаются: примеры на них ничего не меняют (patch-141).
++    if (isFormGuideTable(table)) continue;
+     for (let at = 0; at < Math.min(HEADER_SCAN_ROWS, table.length); at += 1) {
+       const headers = (table[at] ?? []).map(normalizeHeader);
+       const idIndex = headers.findIndex((header) => ID_HEADERS.includes(header));
+@@ -131,6 +134,11 @@
+   }
+ }
+ 
++/** Строка-пример с листа «Как заполнить», скопированная на лист анкеты: не читается. */
++function isExampleRow(id: string): boolean {
++  return normalizeHeader(id) === normalizeHeader(FORM_EXAMPLE_MARK);
++}
++
+ function cellText(table: FormTable, cells: readonly string[], key: string): string {
+   const index = table.columns.get(key);
+   return index === undefined ? '' : normalizeFormText(cells[index] ?? '');
+@@ -168,6 +176,7 @@
+   for (const { row, cells } of table.rows) {
+     const place = `лист карточек, строка ${row}`;
+     const id = cellText(table, cells, ID_KEY);
++    if (isExampleRow(id)) continue;
+     const filled = FORM_CARD_COLUMNS.flatMap(({ key }) => {
+       const text = cellText(table, cells, key);
+       return text === '' ? [] : [{ key, text }];
+@@ -215,6 +224,7 @@
+   for (const { row, cells } of table.rows) {
+     const place = `лист «${title}», строка ${row}`;
+     const id = cellText(table, cells, ID_KEY);
++    if (isExampleRow(id)) continue;
+     const code = cellText(table, cells, CODE_KEY);
+     const removeText = cellText(table, cells, REMOVE_KEY);
+     const values: FormRecordCells = {};

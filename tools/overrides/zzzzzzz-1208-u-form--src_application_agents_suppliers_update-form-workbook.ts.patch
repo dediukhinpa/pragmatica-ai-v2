@@ -1,0 +1,41 @@
+--- src/application/agents/suppliers/update-form-workbook.ts
++++ src/application/agents/suppliers/update-form-workbook.ts
+@@ -6,9 +6,20 @@
+ 
+ /**
+  * Оформление ячейки: `header` - заголовок, `text` - обычная, `empty` - пустое поле, которое
+- * просят заполнить (цвет), `service` - служебная, менять её нельзя (серая).
++ * просят заполнить (цвет), `service` - служебная, менять её нельзя (серая). Для листа «Как
++ * заполнить» (patch-141): `title` - крупный заголовок листа, `section` - заголовок шага или
++ * раздела, `note` - строка пояснения без рамки и переноса (длинная продолжается в соседние пустые
++ * ячейки), `example` - значение примера (свой цвет, курсив), его не заполняют.
+  */
+-export type FormCellStyle = 'header' | 'text' | 'empty' | 'service';
++export type FormCellStyle =
++  | 'header'
++  | 'text'
++  | 'empty'
++  | 'service'
++  | 'title'
++  | 'section'
++  | 'note'
++  | 'example';
+ 
+ /** Ячейка: всегда текст, чтобы Excel не превращал коды и ИНН в числа. */
+ export interface FormCell {
+@@ -16,10 +27,14 @@
+   style: FormCellStyle;
+ }
+ 
+-/** Колонка листа: ширина в знаках; `hidden` - служебная, сотруднику не показывается. */
++/**
++ * Колонка листа: ширина в знаках; `hidden` - служебная, сотруднику не показывается; `style` -
++ * оформление пустых ячеек колонки (по умолчанию `text`: новые строки сотрудника тоже текстовые).
++ */
+ export interface FormColumn {
+   width: number;
+   hidden?: boolean;
++  style?: FormCellStyle;
+ }
+ 
+ /** Лист: первая строка - заголовки, она закреплена вместе с `frozenColumns` первыми колонками. */

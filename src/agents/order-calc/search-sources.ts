@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { DomainError, isDomainError } from '@business-ai/core';
 import {
   SUPPLIER_SOURCES,
+  UNCHECKED_GOODS_POLICY,
   normalizeSupplierName,
   type SourceResult,
   type SupplierCandidate,
@@ -554,10 +555,12 @@ function emptyPriceFind(): PriceFind {
 /** Итог поиска: оценённые строки гибридного поиска либо запасной результат. */
 function settlePrices(
   search: PriceSearch,
-  graded: readonly GradedPriceRow[],
+  allGraded: readonly GradedPriceRow[],
   limit: number = SOURCE_RESULT_LIMIT,
 ): PriceFind {
   if (search.ranked.length === 0) return search.fallback;
+  // Строки, проверка которых не удалась (patch-142), ценами не становятся.
+  const graded = allGraded.filter((entry) => entry.unverified !== true);
   const best = bestPerSupplier(graded, limit);
   const items = best.map(({ row }) => row);
   const analogs = new Map(
@@ -598,8 +601,11 @@ function articleRowsOf(
     .filter((tokens) => tokens.length > 0);
   const matches = (row: PriceItem): boolean =>
     parts.some((tokens) => wordStartShare(tokens, row.productName, row.sku) === 1);
+  // Строка, проверка которой не удалась (patch-142), артикулом не бывает: подбор по словам
+  // вместо модели вернул бы визитки на «кружки» (живой ход 08.12).
   return latestPerLine(graded, ({ row }) => row).filter(
-    ({ row, grade, checked }) => checked === true || (grade === 'exact' && matches(row)),
+    ({ row, grade, checked, unverified }) =>
+      unverified !== true && (checked === true || (grade === 'exact' && matches(row))),
   );
 }
 
@@ -679,6 +685,8 @@ interface CardDraft {
   reference?: string | undefined;
   /** Найден только по товарной группе позиции (см. `cardGroupText`). */
   cardGroup?: string | undefined;
+  /** Строки прайса есть, но модель их не проверила (patch-142): без цен, с пометкой. */
+  goodsUnchecked?: true | undefined;
 }
 
 /** Ключ цены для склейки одинаковых цен дублей карточки. */
@@ -719,6 +727,10 @@ function mergeDuplicateDrafts(drafts: readonly CardDraft[]): CardDraft[] {
     winner.reference ??= other.reference;
     // Пометка группы остаётся, только если и дубль нашёлся лишь по группе.
     if (other.cardGroup === undefined) winner.cardGroup = undefined;
+    // Пометка «товары не проверены» - только если ни у одного дубля нет проверенных цен.
+    if (other.goodsUnchecked !== true || winner.prices !== undefined) {
+      winner.goodsUnchecked = undefined;
+    }
     if (other.card.status === 'inactive' && winner.card.status !== 'inactive') {
       winner.card = { ...winner.card, status: 'inactive' };
     }
@@ -992,6 +1004,20 @@ export const knowledgeSearch = {
             list.push(articleSampleOf(query, row, deps.clock.now(), grade === 'analog'));
             articlesOf.set(row.supplierId, list);
           }
+          // Строка прайса, ставшая ценой, - тоже артикул (п.9, patch-142): цена по части слов
+          // или без проверки моделью в артикулы не попадала, и у готовой продукции рядом с ценой
+          // стояло «Артикулы: нет данных». Пометки «приблизительно» и «похожий» сохраняются;
+          // повтор той же строки `pickArticles` схлопывает.
+          const articleRows = new Set(articles.map(({ row }) => row));
+          for (const price of prices) {
+            if (articleRows.has(price)) continue;
+            const list = articlesOf.get(price.supplierId) ?? [];
+            list.push({
+              ...articleSampleOf(query, price, deps.clock.now(), analogs.has(price)),
+              ...(approximate.has(price) ? { approximate: true as const } : {}),
+            });
+            articlesOf.set(price.supplierId, list);
+          }
           for (const [documentId, supplierId] of documents) {
             const entry = documentsOf.get(supplierId) ?? { queries: new Set(), documentId };
             entry.queries.add(query);
@@ -1031,11 +1057,27 @@ export const knowledgeSearch = {
         const documentSuppliers = [...documentsOf.keys()].filter(
           (id) => !covered.has(id) && !cardsMatched.has(id),
         );
+        // Поставщики, строки которых модель не проверила (аварийная страховка patch-142): без
+        // проверенных цен они идут отдельным черновиком с пометкой, ниже проверенных.
+        const unverifiedIds =
+          UNCHECKED_GOODS_POLICY === 'mark_below_checked'
+            ? new Set(
+                relevant.flat().flatMap(({ row, unverified }) =>
+                  unverified === true ? [row.supplierId] : [],
+                ),
+              )
+            : new Set<string>();
+        const uncheckedSuppliers = [...unverifiedIds].filter(
+          (id) => !covered.has(id) && !cardsMatched.has(id),
+        );
         const priceCards = new Map(
-          (await deps.suppliers.getCards([...covered.keys(), ...documentSuppliers])).map((card) => [
-            card.id,
-            card,
-          ]),
+          (
+            await deps.suppliers.getCards([
+              ...covered.keys(),
+              ...documentSuppliers,
+              ...uncheckedSuppliers,
+            ])
+          ).map((card) => [card.id, card]),
         );
         // Кандидаты из карточек без оценки: сначала поставщики с ценами прайса, затем
         // поставщики только с карточкой (слабее, чем покрытие позиций прайсом).
@@ -1062,6 +1104,9 @@ export const knowledgeSearch = {
             score: (matched.size / queries.length) * CARD_MATCH_WEIGHT,
             reference: documentsOf.get(supplierId)?.documentId,
             ...(group === undefined ? {} : { cardGroup: cardGroupText(group, card) }),
+            // Найден по карточке, а строки его прайса модель не проверила (patch-142, приёмка
+            // строк п.9): без пометки строка говорила бы «подходящих строк в прайсе нет».
+            ...(unverifiedIds.has(supplierId) ? { goodsUnchecked: true as const } : {}),
           });
           added.add(supplierId);
         }
@@ -1080,6 +1125,17 @@ export const knowledgeSearch = {
           });
           added.add(supplierId);
         }
+        for (const supplierId of uncheckedSuppliers) {
+          const card = priceCards.get(supplierId);
+          if (added.has(supplierId) || card === undefined) continue;
+          rawDrafts.push({
+            card,
+            score: 0,
+            reference: documentsOf.get(supplierId)?.documentId,
+            goodsUnchecked: true,
+          });
+          added.add(supplierId);
+        }
         const drafts = mergeDuplicateDrafts(rawDrafts);
         // Вызовы модели идут сначала самым релевантным (при равенстве - по id): так выбор
         // не зависит от порядка обхода и лимит достаётся тем, кто чаще попадёт в шорт-лист.
@@ -1090,8 +1146,8 @@ export const knowledgeSearch = {
           deps,
           byPriority.map((draft) => draft.card),
         );
-        const candidates: SupplierCandidate[] = drafts.map((draft) =>
-          candidateOfCard(
+        const candidates: SupplierCandidate[] = drafts.map((draft) => ({
+          ...candidateOfCard(
             draft.card,
             draft.score,
             ratings.get(draft.card.id) ?? { value: null },
@@ -1101,7 +1157,8 @@ export const knowledgeSearch = {
             draft.articles,
             draft.cardGroup,
           ),
-        );
+          ...(draft.goodsUnchecked === true ? { goodsUnchecked: true as const } : {}),
+        }));
         return candidates;
       },
       () => [...hints].slice(0, KNOWLEDGE_REFERENCE_LIMIT).map(([documentId, snippet]) => ({

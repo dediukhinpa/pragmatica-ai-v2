@@ -11,6 +11,7 @@ import type { SupplierCardsDeps } from './agents/suppliers/deps';
 import type { SupplierMailProposalsOptions } from './agents/suppliers/mail-proposals';
 import type { SupplierMailProposalsDeps } from './agents/suppliers/mail-proposal-store';
 import type { ExportedFile } from '@business-ai/core';
+import type { AutoEnrichDeps } from './supplier-auto-enrich';
 
 /** Обязанность «обзор почты»: запуск и блок состояния хода. */
 export interface MailProposalsRuntime {
@@ -74,6 +75,11 @@ export interface PragmatikaRuntime {
   minpromtorg?: MinpromtorgRuntime | undefined;
   /** Читатель контрагентов Bitrix24 для сверки с реестром; нет портала - не задан. */
   contractors?: CrmContractorsReader | undefined;
+  /**
+   * Ночное дообогащение поставщиков (patch-143, Z4). Есть только при
+   * `SUPPLIER_AUTO_ENRICH_ENABLED=true`: без него задача из очереди ничего не делает.
+   */
+  autoEnrich?: AutoEnrichDeps | undefined;
 }
 
 /** Один процесс - одно приложение: последняя сборка и есть действующая. */

@@ -11,6 +11,7 @@ import {
 } from '../../kit/domain/web-candidate';
 import { registrableDomain } from '@business-ai/core';
 import { type PurchaseRequest } from '../../kit/domain/models';
+import { ModelAnswerError, modelAnswerLogFields } from '../../kit/domain/model-answer';
 import type { WebSearchHit } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
 import {
@@ -55,11 +56,14 @@ export const WEB_ENRICH_MAX_QUERIES = SHORTLIST_MAX_SIZE;
 /** Сколько кандидатов обогащается одновременно по умолчанию (бережём лимитер и шлюз). */
 export const WEB_ENRICH_CONCURRENCY = 3;
 /**
- * Поисков за ход агента в боевой сборке: до 3 запросов плана + до `WEB_ENRICH_MAX_QUERIES`
- * `site:`-запросов + запас на ручной поиск. Обогащение карточек базы этот лимит не тратит
- * (без лимитов за ход с 28.10, решение владельца). Прежние 8 не хватали на весь показ.
+ * Поисков за ход агента в боевой сборке - защита от цикла, а не бюджет (владелец 08.12,
+ * patch-142: «убрать лимит», проверка в интернете по всем строкам шорт-листа). Один ход со
+ * сборкой шорт-листа: план и searchWeb до 3 + 8, `site:`-обогащение до `WEB_ENRICH_MAX_QUERIES`
+ * (10), дополнение строк с других сайтов до 10 x 2, шаг «ещё» до 6, пополнение базы до 4 -
+ * около 51; 60 - с запасом на повторный вызов. Обогащение карточек базы этот лимит не тратит
+ * (без лимитов за ход с 28.10, решение владельца). Прежние 20 обрывали проверку строк.
  */
-export const WEB_SEARCH_PER_TURN_WITH_ENRICH = 20;
+export const WEB_SEARCH_PER_TURN_WITH_ENRICH = 60;
 /** Бюджет по умолчанию, когда боевая сборка его не задала. */
 const DEFAULT_ENRICH_BUDGET: WebEnrichBudget = {
   maxCandidates: WEB_ENRICH_MAX_CANDIDATES,
@@ -201,9 +205,21 @@ export async function withTimeout<T>(
   }
 }
 
-/** Код ошибки для журнала (без текста: в нём могли быть данные заявки). */
+/**
+ * Код ошибки для журнала (без текста: в нём могли быть данные заявки). Негодный ответ модели
+ * после повтора - его код (`answer_repetitive`, `truncated`, `schema`...), а не имя класса.
+ */
 export function codeOf(error: unknown): string {
+  if (error instanceof ModelAnswerError) return error.last.code;
   return error instanceof Error ? error.name : 'unexpected';
+}
+
+/**
+ * Поля журнала по сбою вызова модели: код и, у негодного ответа, причина остановки, длина
+ * ответа, путь первой ошибки схемы и число попыток (patch-142). Текста ответа нет.
+ */
+export function failureFields(error: unknown): Record<string, string | number> {
+  return error instanceof ModelAnswerError ? modelAnswerLogFields(error) : { code: codeOf(error) };
 }
 
 /**

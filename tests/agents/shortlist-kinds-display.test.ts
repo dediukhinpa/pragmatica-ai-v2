@@ -85,13 +85,15 @@ describe('готовая продукция', () => {
         ],
       }),
     );
+    // Цена с НДС и без НДС (п.9): вторая - расчётная по ставке на дату прайса.
     expect(text).toContain(
-      'Артикул 1: арт. K-1, Кружка K-1: 150 ₽, с НДС; остаток: 0 на 20.11.2026; ' +
-        'описание: белая тут',
+      'Артикул 1: арт. K-1, Кружка K-1: 150 ₽, с НДС / 122,95 ₽ без НДС (расчёт по ставке ' +
+        '22 %); остаток: 0 на 20.11.2026; описание: белая тут',
     );
     // Даты остатка нет: дата прайса её не заменяет.
     expect(text).toContain(
-      'без НДС; остаток: 12,5, дата остатка: нет данных; описание: нет данных',
+      'без НДС / 183 ₽ с НДС (расчёт по ставке 22 %); остаток: 12,5, дата остатка: нет данных; ' +
+        'описание: нет данных',
     );
   });
 
@@ -100,7 +102,29 @@ describe('готовая продукция', () => {
     const text = textOf(entry({ kinds: ['stock'], articles: [noSku] }));
     expect(text).toContain('Артикул 1: артикул: нет данных');
     expect(text).toContain('НДС: нет данных; остаток: нет данных; описание: нет данных');
-    expect(textOf(entry({ kinds: ['stock'] }))).toContain('Артикулы: нет данных');
+    expect(textOf(entry({ kinds: ['stock'] }))).toContain(
+      'Артикулы: нет данных (подходящих строк в прайсе нет)',
+    );
+  });
+
+  test('артикулов не отобрано, а строки прайса есть - они и показаны (не «нет данных»)', () => {
+    const price = { item: 'Кружка', offer: 'Кружка белая', amount: 90, currency: 'RUB' };
+    const text = textOf(entry({ kinds: ['stock'], prices: [price] }));
+    expect(text).toContain('Артикул 1: артикул: нет данных, Кружка белая: 90 ₽');
+    expect(text).not.toContain('Артикулы: нет данных');
+    expect(cell(entry({ kinds: ['stock'], prices: [price] }), 'Артикулы')).toContain('90 RUB');
+  });
+
+  test('товары не проверены: пометка в заголовке и вместо артикулов, строк нет', () => {
+    // Признак ставит слияние только поставщику без проверенных цен (`goodsUnchecked`, A142).
+    const target = entry({ kinds: ['stock'], goodsUnchecked: true });
+    const text = textOf(target);
+    expect(text).toContain(' · товары не проверены');
+    expect(text).toContain('Артикулы: товары не проверены: строки прайса не показаны');
+    expect(text).toContain('Почему в списке: найден в прайсах базы, товары не проверены; нет');
+    expect(text).not.toContain('тот же товар');
+    expect(text).not.toContain('подходящих артикулов в прайсе не найдено');
+    expect(cell(target, 'Пометки')).toBe('товары не проверены');
   });
 
   test('чат до трёх, Excel до десяти; про файл пишет, только если он будет', () => {
@@ -133,17 +157,40 @@ describe('контрактная продукция, нанесение и ви�
     expect(cell(target, 'Нанесение')).toBe(print);
   });
 
-  test('подходящего нет и технология не названа - так и написано', () => {
+  test('подходящего нет; технология не названа, технологий в карточке нет - так и написано', () => {
     const text = textOf(entry({ kinds: ['contract', 'branding'], technologyMissing: true }));
     expect(text).toContain('Контрактная продукция: нет данных (по запросу в карточке нет)');
-    expect(text).toContain('Нанесение: нет данных (в заявке не названа технология)');
+    expect(text).toContain('Нанесение: нет данных (технологий нанесения в карточке нет)');
+    expect(text).not.toContain('технология не названа)');
   });
 
-  test('вид не указан - общие элементы; не прочитан - «нет данных»; чужих полей нет', () => {
+  test('технология не названа: основные технологии поставщика с ценами', () => {
+    const target = entry({
+      kinds: ['branding'],
+      technologyMissing: true,
+      offerings: [
+        { kind: 'branding', name: 'Тампопечать', prices: 'от 15 руб.' },
+        { kind: 'branding', name: 'Гравировка', prices: 'от 40 руб.' },
+      ],
+    });
+    expect(textOf(target)).toContain(
+      'Нанесение: технология в заявке не названа, основные технологии: Тампопечать: прайс: ' +
+        'от 15 руб.;',
+    );
+    expect(textOf(target)).toContain(' | Гравировка: прайс: от 40 руб.;');
+    expect(cell(target, 'Нанесение').split('\n')).toHaveLength(2);
+    expect(cell(target, 'Нанесение')).toContain('основные технологии');
+  });
+
+  test('вид не указан - общие элементы и строки прайса; не прочитан - «нет данных»', () => {
+    // Строки прайса - товары поставщика с ценами: без «Стоимости» они показываются артикулами
+    // при любом виде (patch-142); блоков контрактной продукции и нанесения нет.
     const none = textOf(entry({ kinds: [], articles: [article('K-1')] }));
     expect(none).toContain('Вид: вид не указан');
     expect(none).toContain('Почему в списке:');
-    expect(none).not.toMatch(/Артикул|Контрактная|Нанесение/u);
+    expect(none).toContain('Артикул 1: арт. K-1');
+    expect(none).not.toMatch(/Артикулы:|Контрактная|Нанесение/u);
+    expect(textOf(entry({ kinds: [] }))).not.toContain('Артикул');
     expect(textOf(entry())).toContain('Вид: нет данных');
   });
 });
@@ -251,7 +298,11 @@ describe('сборка', () => {
     expect(external?.kinds).toEqual([]);
     const [unnamed] = await withSupplierProfiles(deps, rows, { products: [], technology: '' });
     expect(unnamed?.technologyMissing).toBe(true);
-    expect(unnamed?.offerings).toBeUndefined();
+    // Технология не названа - основные технологии поставщика (п.9, patch-142).
+    expect(unnamed?.offerings?.map((offering) => offering.name)).toEqual([
+      'Вышивка',
+      'Шелкография',
+    ]);
   });
 
   test('сбой чтения карточек: шорт-лист есть, вид - «нет данных», событие записано', async () => {

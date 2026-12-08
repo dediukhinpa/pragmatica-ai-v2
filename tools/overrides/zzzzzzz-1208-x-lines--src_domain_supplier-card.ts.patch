@@ -1,0 +1,28 @@
+--- src/domain/supplier-card.ts
++++ src/domain/supplier-card.ts
+@@ -397,6 +397,25 @@
+   );
+ }
+ 
++/** Источник контакта-руководителя, взятого из поля «Руководитель» карточки (реквизиты). */
++export const DIRECTOR_FIELD_SOURCE = 'поле «Руководитель» карточки (реквизиты)';
++
++/**
++ * Руководитель из реквизитов карточки (Bitrix24, файл, чат) контактом с ролью «генеральный
++ * директор»: так его показывают анкета и файл карточек (решение 17 patch-141 - роль в одном
++ * месте, отдельной колонки «Руководитель» нет). Есть контакт с этой ролью или поле пусто -
++ * undefined: контакт главнее поля.
++ */
++export function directorFieldContact(
++  card: Pick<SupplierCard, 'contacts' | 'directorName'>,
++): SupplierContact | undefined {
++  const name = card.directorName?.trim() ?? '';
++  if (name === '' || card.contacts.some((contact) => contactHasRole(contact, 'director'))) {
++    return undefined;
++  }
++  return { fullName: name, roles: ['director'], source: DIRECTOR_FIELD_SOURCE, isPrimary: false };
++}
++
+ /** Начало `source` контакта, который код нашёл и записал сам, без ответа сотрудника. */
+ export const AUTO_CONTACT_SOURCE_PREFIX = 'Найдено автоматически: ';
+ 

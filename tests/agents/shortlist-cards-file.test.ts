@@ -18,6 +18,8 @@ import {
   SHORTLIST_CARDS_TTL_MS,
   SHORTLIST_CARD_FIELDS,
   buildShortlistCardsSheet,
+  buildShortlistCardsSheets,
+  buildShortlistContactsSheet,
   grantShortlistCards,
   sendShortlistCards,
 } from '../../src/agents/order-calc/shortlist-cards-file';
@@ -51,7 +53,7 @@ const FULL_CARD = {
   bik: secret('bik'),
   settlementAccount: secret('settlementAccount'),
   correspondentAccount: secret('correspondentAccount'),
-  // Скрыты из файла решением владельца 08.12.2026 (полей нет в инструкции).
+  // В карточке есть контакт-директор: поле реквизитов в файл не идёт (контакт главнее).
   directorName: secret('directorName'),
   website: open('website'),
   status: 'active',
@@ -62,21 +64,21 @@ const FULL_CARD = {
       position: open('position'),
       phone: open('phone'),
       email: open('email'),
-      messenger: secret('messenger'),
-      source: secret('contactSource'),
+      messenger: open('messenger'),
+      source: open('contactSource'),
       roles: ['director'],
       isPrimary: true,
     },
     {
       fullName: open('autoName'),
       phone: open('autoPhone'),
-      source: `Найдено автоматически: ${secret('autoSource')}`,
+      source: `Найдено автоматически: ${open('autoSource')}`,
       roles: ['owner'],
       isPrimary: false,
     },
     { roles: ['pragmatika_manager'], email: open('managerEmail'), isPrimary: false },
   ],
-  supplies: { categories: [open('cat')], brands: [secret('brand')], regions: [secret('region')] },
+  supplies: { categories: [open('cat')], brands: [open('brand')], regions: [open('region')] },
   terms: {
     payment: open('payment'),
     delivery: open('delivery'),
@@ -90,14 +92,14 @@ const FULL_CARD = {
   updatedBy: secret('updatedBy'),
   updatedAt: secret('updatedAt'),
   source: secret('source'),
-  productionCity: secret('productionCity'),
+  productionCity: open('productionCity'),
   address: open('address'),
   strengths: secret('strengths'),
   weaknesses: secret('weaknesses'),
   defectRatePercent: 77.7,
   logoRef: open('logoRef'),
   supplierKinds: ['branding'],
-  analytics: secret('analytics'),
+  analytics: open('analytics'),
   foundedYear: 1977,
   agencyDiscountPercent: 12.5,
   pricingSystem: open('pricingSystem'),
@@ -129,7 +131,7 @@ const FULL_CARD = {
       contact: open('placeContact'),
       entry: open('entry'),
       loading: open('loading'),
-      note: secret('placeNote'),
+      note: open('placeNote'),
     },
   ],
   offerings: [
@@ -147,7 +149,7 @@ const FULL_CARD = {
   ],
   marketingSupport: open('marketingSupport'),
   trainingFormats: ['online', 'offline'],
-  exclusivity: secret('exclusivity'),
+  exclusivity: open('exclusivity'),
   hasOwnDesigners: true,
   designServices: open('designServices'),
   hasQualityControl: true,
@@ -173,7 +175,8 @@ function openValues(value: unknown): string[] {
 
 describe('белый список полей', () => {
   const sheet = buildShortlistCardsSheet([FULL_CARD as unknown as SupplierCard]);
-  const shown = JSON.stringify(sheet.rows);
+  const contactsSheet = buildShortlistContactsSheet([FULL_CARD as unknown as SupplierCard]);
+  const shown = JSON.stringify([sheet.rows, contactsSheet.rows]);
 
   test('банка, оценок, заметок, служебных и неизвестных полей нет', () => {
     expect(shown).not.toContain('СЕКРЕТ');
@@ -182,35 +185,84 @@ describe('белый список полей', () => {
     }
   });
 
-  test('ФИО, найденные кодом, и роли контактов видны, источник - нет (ответ 02.12)', () => {
-    const [contacts] = (sheet.rows[0] ?? []).filter(
-      (cell) => typeof cell === 'string' && cell.includes(open('fullName')),
-    );
-    expect(String(contacts).split('\n')).toEqual([
-      `${open('fullName')} (генеральный директор), ${open('position')}, ${open('phone')}, ` +
-        `${open('email')}`,
-      `${open('autoName')} (владелец), ${open('autoPhone')}`,
-      `ответственный за работу с Прагматикой, ${open('managerEmail')}`,
+  test('контакты - отдельный лист по ролям ТЗ п.2, с мессенджером и источником (patch-142)', () => {
+    expect(contactsSheet.name).toBe('Контакты');
+    expect(contactsSheet.columns).toEqual([
+      'Поставщик', 'Роль', 'ФИО', 'Должность', 'Телефон', 'Email', 'Мессенджер',
+      'Основной контакт', 'Источник контакта',
     ]);
-    expect(shown).not.toContain('Найдено автоматически');
+    const name = open('name');
+    expect(contactsSheet.rows).toEqual([
+      [
+        name, 'генеральный директор', open('fullName'), open('position'), open('phone'),
+        open('email'), open('messenger'), 'да', open('contactSource'),
+      ],
+      [
+        name, 'владелец', open('autoName'), null, open('autoPhone'), null, null, null,
+        `Найдено автоматически: ${open('autoSource')}`,
+      ],
+      [
+        name, 'ответственный за работу с Прагматикой', null, null, null, open('managerEmail'),
+        null, null, null,
+      ],
+    ]);
+    // В листе карточек контактов нет: один факт - одно место.
+    expect(sheet.columns).not.toContain('Контакты');
   });
 
-  test('ФИО без ролей и пустое ФИО: лишних скобок нет', () => {
+  test('порядок по ролям, контакт без роли - в конце, нет роли - «нет данных»', () => {
     const card = {
       ...FULL_CARD,
+      directorName: undefined,
       contacts: [
-        { fullName: open('plain'), isPrimary: true },
+        { fullName: open('plain'), phone: open('p1'), isPrimary: true },
+        { fullName: open('manager'), roles: ['pragmatika_manager'], isPrimary: false },
         { fullName: '  ', roles: ['owner', 'director'], phone: open('p2'), isPrimary: false },
       ],
     } as unknown as SupplierCard;
-    const row = JSON.stringify(buildShortlistCardsSheet([card]).rows);
-    expect(row).toContain(`"${open('plain')}\\nвладелец, генеральный директор, ${open('p2')}"`);
+    const rows = buildShortlistContactsSheet([card]).rows.map((row) => row.slice(1, 3));
+    expect(rows).toEqual([
+      ['генеральный директор, владелец', null],
+      ['ответственный за работу с Прагматикой', open('manager')],
+      ['другой контакт', open('plain')],
+    ]);
+    const bare = { ...card, contacts: [] } as unknown as SupplierCard;
+    expect(buildShortlistContactsSheet([bare]).rows.map((row) => row.slice(1, 3))).toEqual([
+      ['генеральный директор', 'нет данных'],
+      ['владелец', 'нет данных'],
+      ['ответственный за работу с Прагматикой', 'нет данных'],
+    ]);
+  });
+
+  test('руководитель из реквизитов - контактом с ролью, без отдельной колонки (решение 17)', () => {
+    const card = {
+      ...FULL_CARD,
+      directorName: open('director'),
+      contacts: [{ fullName: open('manager'), roles: ['pragmatika_manager'], isPrimary: true }],
+    } as unknown as SupplierCard;
+    const [first] = buildShortlistContactsSheet([card]).rows;
+    expect(first?.slice(1, 3)).toEqual(['генеральный директор', open('director')]);
+    expect(first?.at(-1)).toBe('поле «Руководитель» карточки (реквизиты)');
+    expect(buildShortlistCardsSheet([card]).columns).not.toContain('Руководитель');
+    // Есть контакт-директор - поле реквизитов второй строкой не выводится.
+    const both = { ...FULL_CARD, directorName: open('director') } as unknown as SupplierCard;
+    expect(JSON.stringify(buildShortlistContactsSheet([both]).rows)).not.toContain(
+      open('director'),
+    );
+  });
+
+  test('файл - два листа: «Карточки» и «Контакты»', () => {
+    const names = buildShortlistCardsSheets([FULL_CARD as unknown as SupplierCard]).map(
+      (item) => item.name,
+    );
+    expect(names).toEqual(['Карточки', 'Контакты']);
   });
 
   test('разрешённые поля на месте', () => {
     for (const value of openValues(FULL_CARD)) expect(shown).toContain(value);
-    // Скидка для агентства скрыта (08.12.2026).
-    expect(shown).not.toContain('12.5');
+    // Скидка для агентства снова в файле (решение 7, patch-142), вид поставщика - словами.
+    expect(shown).toContain('12.5');
+    expect(shown).toContain('услуги по нанесению');
   });
 
   test('поля ТЗ из ответа 3б: тип, год, материалы по видам, обучение (ответ 02.12)', () => {
@@ -240,17 +292,17 @@ describe('белый список полей', () => {
 
   test('состав столбцов закреплён: новый столбец меняет этот тест', () => {
     expect(SHORTLIST_CARD_FIELDS.map((field) => field.title)).toEqual([
-      'Поставщик', 'Тип', 'ИНН', 'КПП', 'ОГРН', 'Юридический адрес',
-      'Год основания', 'Юридические лица', 'Сайт', 'Логотип', 'Контакты',
-      'Адрес', 'Офисы, склады, производства', 'Для транспортной компании',
-      'Товарные группы', 'Контрактная продукция и нанесение', 'Технологии',
-      'Виды персонализации', 'Технические требования', 'Презентации', 'Портфолио',
-      'Портфолио заказов в Прагматике', 'Система ценообразования', 'Срок', 'Оплата',
-      'Комментарии по оплате', 'Доставка',
-      'Бесплатная доставка', 'Минимальная партия', 'Минимальная сумма заказа', 'Скидки',
-      'НДС', 'Образцы', 'Упаковка', 'Документооборот',
-      'Договор и соглашения', 'Маркетинговая поддержка', 'Обучение менеджеров',
-      'Дизайн', 'Контроль качества', 'Дополнительные услуги',
+      'Поставщик', 'Тип', 'Вид поставщика', 'Краткая сводка', 'ИНН', 'КПП', 'ОГРН',
+      'Юридический адрес', 'Год основания', 'Юридические лица', 'Сайт', 'Логотип',
+      'Адрес', 'Город производства', 'Офисы, склады, производства',
+      'Для транспортной компании', 'Товарные группы', 'Бренды', 'Регионы',
+      'Контрактная продукция и нанесение', 'Технологии', 'Виды персонализации',
+      'Технические требования', 'Презентации', 'Портфолио', 'Портфолио заказов в Прагматике',
+      'Система ценообразования', 'Срок', 'Оплата', 'Комментарии по оплате',
+      'Минимальная партия', 'Минимальная сумма заказа', 'Скидки', 'Скидка для агентства, %',
+      'Эксклюзивное партнёрство', 'НДС', 'Образцы', 'Доставка', 'Бесплатная доставка',
+      'Упаковка', 'Документооборот', 'Договор и соглашения', 'Маркетинговая поддержка',
+      'Обучение менеджеров', 'Дизайн', 'Контроль качества', 'Дополнительные услуги',
     ]);
   });
 

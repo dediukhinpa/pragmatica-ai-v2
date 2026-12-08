@@ -10,7 +10,9 @@ import { USER_A, buildSupplierWorld } from './suppliers-support';
  */
 
 const NEW_NAME = 'Новый Поставщик Е';
-const QUESTION = `Поставщика «${NEW_NAME}» нет в базе. Добавить в базу?`;
+/** Вопрос агента документов: после выдачи файла, с обещанием пересборки (patch-141). */
+const QUESTION =
+  `Добавить «${NEW_NAME}» в базу? Пришлите реквизиты - впишу в карточку и пересоберу документ.`;
 const THREAD = `documents/${USER_A}`;
 
 const agent = createDocumentsAgent({ model: 'm' });
@@ -39,6 +41,8 @@ describe('documents: предложение карточки только для
     expect(out['status']).toBe('none');
     expect(out['offer']).toBe('asked');
     expect(out['question']).toBe(QUESTION);
+    // Сначала файл с маркерами, потом вопрос: документ от ответа не зависит.
+    expect(String(out['message'])).toContain('Сначала собери и выдай документ');
   });
 
   test('любой другой вид: статус none, вопроса и предложения нет', async () => {

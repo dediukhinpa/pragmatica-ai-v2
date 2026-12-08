@@ -8,7 +8,10 @@ import {
 import { VISION_ROUTE, WEB_PAGE_ROUTE, WEB_SEARCH_ROUTE } from '@business-ai/adapters';
 import type { AgentRunResult } from '@business-ai/core';
 import { buildDeclaration, callTool, scriptedRuntime } from '@business-ai/testing';
+import { PRICE_RELEVANCE_THREAD_ID } from '../../src/kit/adapters/litellm/price-relevance-model';
+import { SUPPLIER_DIGEST_THREAD_ID } from '../../src/kit/adapters/litellm/web-candidate-model';
 import {
+  CEILED_THREAD_IDS,
   GUARDED_ROUTE_MAX_TOKENS,
   MIN_ANSWER_TOKENS,
   clearAnswerLimit,
@@ -164,6 +167,41 @@ describe('маршруты шлюза с проверкой формы (фото
     });
     expect(bodies.map((body) => body['max_tokens'])).toEqual([MIN_ANSWER_TOKENS]);
     expect(WEB_SEARCH_ROUTE).toBe('/search/v1/messages');
+  });
+});
+
+describe('вызовы со схемой: свой потолок вывода (patch-142)', () => {
+  /** Потолок пачки проверки цен (около 6600 токенов на 40 названий). */
+  const BATCH_CEILING = 6_600;
+  /** Потолок больше предела маршрута страниц. */
+  const OVER_ROUTE = 12_000;
+
+  test('основной маршрут: предел из запроса, без общей границы 16000', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const gateway = gatewayOf('end_turn', bodies, [], '/v1/messages');
+    const relevance = { ...request, threadId: PRICE_RELEVANCE_THREAD_ID };
+    await gateway.complete({ ...relevance, maxTokens: BATCH_CEILING });
+    // Тред без своего потолка и тред со схемой без предела - прежняя граница.
+    await gateway.complete({ ...request, maxTokens: SMALL_LIMIT });
+    await gateway.complete(relevance);
+    expect(bodies.map((body) => body['max_tokens'])).toEqual([
+      BATCH_CEILING,
+      MIN_ANSWER_TOKENS,
+      AGENT_MAX_TOKENS,
+    ]);
+  });
+
+  test('маршрут страниц: предел из запроса, но не выше предела guard', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const gateway = gatewayOf('end_turn', bodies, [], WEB_PAGE_ROUTE);
+    const digest = { ...request, threadId: SUPPLIER_DIGEST_THREAD_ID };
+    await gateway.complete({ ...digest, maxTokens: SMALL_LIMIT });
+    await gateway.complete({ ...digest, maxTokens: OVER_ROUTE });
+    expect(bodies.map((body) => body['max_tokens'])).toEqual([
+      SMALL_LIMIT,
+      GUARDED_ROUTE_MAX_TOKENS,
+    ]);
+    expect(CEILED_THREAD_IDS.size).toBe(4);
   });
 });
 

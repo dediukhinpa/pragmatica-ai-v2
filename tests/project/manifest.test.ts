@@ -32,7 +32,7 @@ describe('манифест Прагматики', () => {
     expect(pragmatikaProject.chat.fileHandlers).toHaveLength(1);
   });
 
-  test('плановые задачи: мониторинг, диск, почта, архив, реестр, CRM-поставщики', () => {
+  test('плановые задачи: мониторинг, диск, почта, архив, реестр, CRM, дообогащение', () => {
     expect(pragmatikaProject.schedules.map((schedule) => schedule.name)).toEqual([
       'monitoring.tick',
       'prices.disk-sync',
@@ -40,6 +40,8 @@ describe('манифест Прагматики', () => {
       'chat-attachments.purge',
       'suppliers.minpromtorg-refresh',
       'suppliers.crm-sync',
+      // patch-143, Z4: ночное дообогащение поставщиков.
+      'suppliers.auto-enrich',
     ]);
   });
 
@@ -81,6 +83,7 @@ describe('манифест Прагматики', () => {
       PRICE_DISK_SYNC_ENABLED: 'false',
       SUPPLIER_MAIL_PROPOSALS_ENABLED: 'false',
       CRM_SUPPLIERS_NIGHTLY_ENABLED: 'false',
+      SUPPLIER_AUTO_ENRICH_ENABLED: 'false',
       DOCUMENTS_ENABLED_KINDS: undefined,
     } as never);
     expect(described).toBeDefined();

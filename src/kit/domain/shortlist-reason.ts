@@ -80,6 +80,9 @@ function coverageText(samples: readonly PricedSample[], singlePosition: boolean)
   return similar.size === 0 ? head : `${head}, похожий${DASH}${by(similar.size)}`;
 }
 
+/** Причина в строке поставщика, чьи товары модель не проверила (`goodsUnchecked`). */
+export const UNCHECKED_GOODS_TEXT = 'найден в прайсах базы, товары не проверены';
+
 /**
  * Строка без цен: где поставщик найден. Совпадение по товару заявки без цены - карточка или
  * прайс базы по названию позиции, страница из поиска в интернете, пост в канале. Названного
@@ -88,6 +91,11 @@ function coverageText(samples: readonly PricedSample[], singlePosition: boolean)
 function foundWithoutPrices(entry: ShortlistEntry): ReasonPart {
   if (entry.namedByManager === true) {
     return { text: 'добавлен по вашему указанию, цен по заявке нет', origin: 'base' };
+  }
+  if (entry.goodsUnchecked === true) {
+    // Проверка строк прайса моделью не удалась (patch-142): строк не показываем, говорим
+    // прямо; в строке шорт-листа та же пометка - в заголовке и вместо артикулов.
+    return { text: UNCHECKED_GOODS_TEXT, origin: 'base' };
   }
   if (entry.sources.includes('knowledge')) {
     // По товарной группе («персонализация» - «гравировка») слов позиции в карточке нет:
@@ -118,7 +126,8 @@ function kindParts(entry: ShortlistEntry): string[] {
   const offers = (kind: 'contract' | 'branding'): boolean =>
     entry.offerings?.some((offering) => offering.kind === kind) === true;
   const parts: string[] = [];
-  if (kinds.includes('stock')) {
+  // Товары не проверены: о строках прайса сказала первая часть, «не найдено» было бы неправдой.
+  if (kinds.includes('stock') && entry.goodsUnchecked !== true) {
     const articles = entry.articles ?? [];
     const exact = articles.filter(isExact).length;
     if (exact > 0) parts.push(`подходящих артикулов: ${exact}`);
@@ -133,10 +142,14 @@ function kindParts(entry: ShortlistEntry): string[] {
     );
   }
   if (kinds.includes('branding')) {
-    if (offers('branding')) parts.push('есть нужная технология нанесения');
-    else if (entry.technologyMissing === true) {
-      parts.push('технология нанесения в заявке не названа');
-    }
+    // Технология не названа - в строке основные технологии поставщика (п.9, patch-142).
+    if (entry.technologyMissing === true) {
+      parts.push(
+        offers('branding')
+          ? 'технология нанесения в заявке не названа, показаны основные технологии'
+          : 'технология нанесения в заявке не названа, технологий в карточке нет',
+      );
+    } else if (offers('branding')) parts.push('есть нужная технология нанесения');
     else parts.push('нужной технологии нанесения в карточке нет');
   }
   return parts;
