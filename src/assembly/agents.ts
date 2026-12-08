@@ -36,6 +36,7 @@ import { dealRequestsOf } from '../adapters/deal-request-ports';
 import { contractorsOf } from '../adapters/contractor-ports';
 import { PlatformBackedCrm } from '../adapters/platform-crm';
 import { XlsxFormWorkbook } from '../adapters/xlsx-form-workbook';
+import { projectTableExporter } from '../adapters/styled-table-exporter';
 import { assertCrossChecks, type PragmatikaConfig } from '../config';
 import { restoreLegacyTools } from '../legacy-tools';
 import { HttpContractAmender } from '../kit/adapters/http/http-contract-amender';
@@ -192,7 +193,12 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
       textFirstWarnings: ctx.config.vision.textFirst,
     },
   );
-  const shared = { tableExporter: services.tableExporter, intake: services.intake };
+  // Все xlsx агентов - в общем виде проекта (patch-142): шапка, перенос, ширины, форматы чисел и
+  // дат. Порт платформы оформления не знает; csv по-прежнему собирает платформа.
+  const shared = {
+    tableExporter: projectTableExporter(services.tableExporter),
+    intake: services.intake,
+  };
   const docxLayout = docxLayoutOf(ctx);
   const priceSpots = priceSpotsOf(ctx);
   const prices: PricesDeps = {
@@ -644,7 +650,7 @@ function wireSupplierCards(
     // Цены нужны инструментам карточек (перенос и сверка прайса).
     prices: own.prices,
     parser: deps.prices.parser,
-    tableExporter: services.tableExporter,
+    tableExporter: projectTableExporter(services.tableExporter),
     formWorkbook: new XlsxFormWorkbook(),
     log: services.log,
   };
@@ -665,7 +671,7 @@ function wireSupplierCards(
       buttons: createSupplierCardService(cardsDeps),
       loadTemplate: supplierTemplateLoader(
         project.SUPPLIER_TEMPLATE_PATH,
-        services.tableExporter,
+        projectTableExporter(services.tableExporter),
         services.log,
       ),
     },
