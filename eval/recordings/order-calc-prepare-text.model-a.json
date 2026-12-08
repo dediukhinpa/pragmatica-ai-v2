@@ -148,11 +148,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 5740,
+        "inputTokens": 5745,
         "outputTokens": 20
       },
       "latencyMs": 400,
-      "requestHash": "afc044446b0de9625931af094e9d7f411615133e71fbd8e0eebc38dae8440748"
+      "requestHash": "fd9afaecb6bdface524839cd52ab778137507b60e4a3d560f029a685cf8770b0"
     }
   ],
   "synthetic": true
