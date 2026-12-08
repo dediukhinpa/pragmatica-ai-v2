@@ -51,6 +51,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   contact_autosave: 'info',
   contact_autosave_failed: 'warning',
   contact_autosave_audit_failed: 'warning',
+  // patch-143: итог запроса к ЕГРЮЛ (только статус) и страница реестра, закрытая robots.txt.
+  contact_autosave_egrul: 'info',
+  registry_robots_disallowed: 'info',
   supplier_digest: 'info',
   supplier_digest_failed: 'warning',
   industry_sites: 'info',

@@ -21,6 +21,16 @@ describe('директор', () => {
     for (const html of pages) expect(directorsOf(html)).toEqual([DIRECTOR]);
   });
 
+  test('крупная компания: «Президент», «Председатель правления» и обе подписи сразу', () => {
+    const pages = [
+      `<div>Председатель правления</div><a href="/person/1">${DIRECTOR}</a>`,
+      `<div>Президент: ${DIRECTOR}</div>`,
+      `<dt>Президент, председатель правления</dt><dd>${DIRECTOR}</dd>`,
+    ];
+    for (const html of pages) expect(directorsOf(html)).toEqual([DIRECTOR]);
+    expect(directorsOf(`<p>Председатель совета директоров ${DIRECTOR}</p>`)).toEqual([]);
+  });
+
   test('бывший, ликвидатор, управляющий и временный директором не считаются', () => {
     const pages = [
       `<p>Бывший руководитель: ${DIRECTOR}</p>`,

@@ -1,9 +1,11 @@
 import { DomainError, isDomainError, isEmployeeChatTurn, joinKey } from '@business-ai/core';
 import { isMarketplaceHost, registrableDomain } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
-import type {
-  ContactAutosave,
-  ContactAutosaveEvidence,
+import {
+  REGISTRY_PERSON_ROLES,
+  type ContactAutosave,
+  type ContactAutosaveEvidence,
+  type RegistryPersonRole,
 } from './agents/order-calc/deps';
 import { siteHostOf } from './agents/order-calc/web-page-facts';
 import { confirmCardVerdict } from './agents/suppliers/confirm-card-right';
@@ -28,6 +30,7 @@ import {
   parseRegistryPage,
   registryKindOfUrl,
 } from './kit/domain/supplier-registry';
+import { EGRUL_SOURCE_NAME, type EgrulSource } from './egrul-client';
 import { SENTENCE_BREAK, isAboutPerson } from './page-sentences';
 import { parseRegistryPeople } from './registry-people';
 import { deriveDiscoveredFacts } from './supplier-discovery';
@@ -45,6 +48,11 @@ import { deriveDiscoveredFacts } from './supplier-discovery';
  * - пишется только пустое, занятую роль не меняет, ответственного за Прагматику не назначает;
  * - мобильные номера и личная почта не берутся: отличить рабочий номер от личного код не
  *   может.
+ *
+ * Директор (patch-143, Z2): сначала ЕГРЮЛ ФНС по ИНН карточки (ответ на этот ИНН и есть
+ * подтверждение), источник в карточке - название реестра. ЕГРЮЛ на паузе (капча), не ответил
+ * или руководителя не дал - директор со страниц запасных реестров, как раньше. Владельцы -
+ * только со страниц запасных реестров: в ответе ЕГРЮЛ учредителей нет.
  */
 
 /** Действие в журнале аудита: id карточки и числа, без имён и контактов. */
@@ -63,12 +71,12 @@ const FOREIGN_CONTACT = new RegExp(
     'транспортн|перевозчик|партн[её]р|клиент|отзыв',
   'iu',
 );
-/** Роли, которые берутся из реестров. Ответственного за Прагматику назначает сотрудник. */
-const REGISTRY_ROLES = ['director', 'owner'] as const;
-type RegistryRole = (typeof REGISTRY_ROLES)[number];
+/** Роли из реестров - общий список обогащения и записи. */
+const REGISTRY_ROLES = REGISTRY_PERSON_ROLES;
+type RegistryRole = RegistryPersonRole;
 
-/** Найденное значение и адрес страницы, где оно есть. */
-interface Found {
+/** Найденное значение и где оно есть: адрес страницы или название реестра (ЕГРЮЛ). */
+export interface Found {
   value: string;
   url: string;
 }
@@ -178,8 +186,11 @@ function siteFindings(
   return found;
 }
 
-/** Директор и владельцы со страниц реестров. */
-function peopleFindings(pages: ContactAutosaveEvidence['registryPages']): Findings['people'] {
+/** Директор и владельцы со страниц реестров; директор из ЕГРЮЛ, если он есть, - первым. */
+function peopleFindings(
+  pages: ContactAutosaveEvidence['registryPages'],
+  egrulDirector?: Found,
+): Findings['people'] {
   const parsed = pages.map((page) => ({
     url: sourceUrl(page.url),
     people: parseRegistryPeople(page.html),
@@ -191,8 +202,9 @@ function peopleFindings(pages: ContactAutosaveEvidence['registryPages']): Findin
   const sameDirector = new Set(directors.map((item) => foldName(item.value))).size === 1;
   // Владельцы - с одной страницы: объединение добавило бы вышедших по старым данным.
   const ownersPage = parsed.find(({ people }) => people.owners.length > 0);
+  const pageDirector = sameDirector ? directors.slice(0, 1) : [];
   return {
-    director: sameDirector ? directors.slice(0, 1) : [],
+    director: egrulDirector === undefined ? pageDirector : [egrulDirector],
     owner: (ownersPage?.people.owners ?? []).map((value) => ({
       value,
       url: ownersPage?.url ?? '',
@@ -273,6 +285,38 @@ function addSiteContacts(
   if (email !== undefined) push(email.url, { email: email.value });
 }
 
+/**
+ * Директор и владельцы из реестров для карточки по тем же правилам, что у автосохранения
+ * (разовое заполнение базы, Z3): только пустые роли, известному человеку - только роль.
+ */
+export function withRegistryPeople(
+  card: SupplierCard,
+  people: Findings['people'],
+  date: string,
+): { card: SupplierCard; counts: SavedCounts } | null {
+  return withFindings(card, { people }, date);
+}
+
+/**
+ * Директор из ЕГРЮЛ по ИНН свежей карточки: только если роли директора в карточке нет. Пауза,
+ * отказ или сбой ЕГРЮЛ - `undefined` (дальше - запасные реестры); итог в журнал без имён.
+ */
+async function egrulDirectorFor(
+  deps: SupplierCardsDeps,
+  egrul: EgrulSource | undefined,
+  card: SupplierCard,
+  signal: AbortSignal | undefined,
+): Promise<Found | undefined> {
+  const inn = card.inn ?? '';
+  if (egrul === undefined || inn.length !== LEGAL_INN_LENGTH) return undefined;
+  if (card.contacts.some((contact) => contactHasRole(contact, 'director'))) return undefined;
+  const result = await egrul.lookup(inn, signal);
+  deps.log?.('contact_autosave_egrul', { status: result.status });
+  if (result.status !== 'found' || result.directors.length !== 1) return undefined;
+  const [value] = result.directors;
+  return value === undefined ? undefined : { value, url: EGRUL_SOURCE_NAME };
+}
+
 /** Карточка с найденными контактами; нечего добавить - `null`. */
 function withFindings(
   card: SupplierCard,
@@ -307,17 +351,21 @@ interface SaveTurn {
 /** Записать найденное; если карточку успели изменить, один раз повторить от свежей. */
 async function saveFindings(
   deps: SupplierCardsDeps,
+  registries: ContactAutosaveRegistries,
   turn: SaveTurn,
   evidence: ContactAutosaveEvidence,
+  signal: AbortSignal | undefined,
 ): Promise<SavedCounts | null> {
   for (let attempt = 0; ; attempt += 1) {
     const current = await deps.suppliers.getCard(evidence.supplierId);
     if (current === null) return null;
     // Сайт или ИНН могли исправить, пока читались страницы: подтверждение считается заново.
     const confirmed = confirmEvidence(current, evidence);
+    // ЕГРЮЛ ищет по ИНН свежей карточки; повтор после конфликта берёт ответ из кэша клиента.
+    const head = await egrulDirectorFor(deps, registries.egrul, current, signal);
     const findings: Findings = {
       ...siteFindings(current, evidence.sitePages, confirmed.hosts),
-      people: peopleFindings(confirmed.registryPages),
+      people: peopleFindings(confirmed.registryPages, head),
     };
     const nowIso = deps.clock.now().toISOString();
     const next = withFindings(current, findings, nowIso.slice(0, ISO_DATE_CHARS));
@@ -385,11 +433,20 @@ async function allowedTurn(
   return verdict === 'allowed' ? { userId, agentId, operationId } : null;
 }
 
+/** Реестры, к которым запись обращается сама (не через страницы обогащения). */
+export interface ContactAutosaveRegistries {
+  /** ЕГРЮЛ ФНС - основной источник директора. Нет - только страницы запасных реестров. */
+  egrul?: EgrulSource | undefined;
+}
+
 /**
  * Автосохранение контактов. `deps` - те же зависимости, что у карточек: политика доступа
  * подключается к ним позже, поэтому читается в момент хода.
  */
-export function createContactAutosave(deps: SupplierCardsDeps): ContactAutosave {
+export function createContactAutosave(
+  deps: SupplierCardsDeps,
+  registries: ContactAutosaveRegistries = {},
+): ContactAutosave {
   return {
     async start(context) {
       const turn = await allowedTurn(deps, context);
@@ -397,7 +454,7 @@ export function createContactAutosave(deps: SupplierCardsDeps): ContactAutosave 
       return {
         async save(evidence) {
           context.signal?.throwIfAborted();
-          const counts = await saveFindings(deps, turn, evidence);
+          const counts = await saveFindings(deps, registries, turn, evidence, context.signal);
           if (counts === null) return;
           // Только числа: имена, контакты и адреса страниц остаются в карточке.
           deps.log?.('contact_autosave', { ...counts });

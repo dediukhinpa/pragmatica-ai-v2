@@ -66,6 +66,13 @@ describe('флаг записи контактов без ответа сотр�
     expect(autosaveWith({ ...on, SUPPLIER_CARDS_ENABLED: 'false' })).toBe(false);
     expect(autosaveWith({ ...cards, ...on })).toBe(true);
   });
+
+  test('включённый флаг: проверка robots.txt реестров в сборке есть (patch-143)', () => {
+    buildPragmatika({ SUPPLIER_CARDS_ENABLED: 'true', SUPPLIER_CONTACTS_AUTOSAVE_ENABLED: 'true' });
+    const orderCalc = pragmatikaRuntime()?.orderCalc;
+    expect(orderCalc?.contactAutosave).toBeDefined();
+    expect(orderCalc?.registryRobots).toBeDefined();
+  });
 });
 
 describe('флаги сводки и отраслевых сайтов', () => {

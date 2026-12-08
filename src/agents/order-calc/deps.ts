@@ -259,6 +259,11 @@ export interface OrderCalcDeps extends HandoffCapable,
    */
   contactAutosave?: ContactAutosave | undefined;
   /**
+   * robots.txt реестров юрлиц (patch-143, решение 22): страница реестра из выдачи читается,
+   * только если её путь разрешён. Нет - проверки нет (тесты и сборки без обогащения).
+   */
+  registryRobots?: RegistryRobotsCheck | undefined;
+  /**
    * Обогащение карточек поставщиков базы через интернет (этап 121): бюджет на сборку и сутки
    * (`WEB_ENRICH_SUPPLIERS_*`). Нет - обогащения нет. Нужен также читатель страниц с `readUrl`.
    */
@@ -282,6 +287,21 @@ export interface OrderCalcDeps extends HandoffCapable,
 interface ReminderReplySettings {
   timezone: string;
 }
+
+/** Проверка адреса реестра по его robots.txt; сбой проверки - `false`. */
+export interface RegistryRobotsCheck {
+  allows(url: string, signal?: AbortSignal): Promise<boolean>;
+}
+
+/**
+ * Роли, которые берутся из реестров юрлиц (ЕГРЮЛ и запасные): директор и владельцы. Один
+ * список для обогащения и записи контактов; ответственного за Прагматику назначает сотрудник.
+ */
+export const REGISTRY_PERSON_ROLES = [
+  'director',
+  'owner',
+] as const satisfies readonly ContactRole[];
+export type RegistryPersonRole = (typeof REGISTRY_PERSON_ROLES)[number];
 
 /** Страницы, прочитанные обогащением одного поставщика; что из них взять, решает запись. */
 export interface ContactAutosaveEvidence {

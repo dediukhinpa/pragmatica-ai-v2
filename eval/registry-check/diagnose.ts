@@ -52,7 +52,7 @@ export interface PeopleDiagnosis {
   rejected: Rejection[];
 }
 
-/* Правила - копия src/registry-people.ts (cdf8d20). Меняются только вместе с ним. */
+/* Правила - копия src/registry-people.ts (cdf8d20, подписи - Z2). Меняются только вместе с ним. */
 const OWNER_LINES_MAX = 20;
 const DIRECTOR_LINES_MAX = 2;
 const BLOCK_TAG = new RegExp(
@@ -64,8 +64,19 @@ const SCRIPT = /<script\b[\s\S]*?<\/script>/giu;
 const NAME_WORD = '(?:[А-ЯЁ][а-яё]+|[А-ЯЁ]{2,})(?:-(?:[А-ЯЁ][а-яё]+|[А-ЯЁ]{2,}))?';
 const PATRONYMIC = '(?:[А-ЯЁ][а-яё]*(?:вич|вна|ична|ьич)|[А-ЯЁ]+(?:ВИЧ|ВНА|ИЧНА|ЬИЧ))';
 const FULL_NAME = new RegExp(`^(${NAME_WORD} ${NAME_WORD} ${PATRONYMIC})(?![\\p{L}-])`, 'u');
-const DIRECTOR_LABEL =
-  /^(?:генеральный директор|директор|руководитель)(?![\p{L}])[\s:–—-]*/iu;
+// Подписи руководителя - как DIRECTOR_TITLES в src/registry-people.ts (patch-143 Z2).
+const DIRECTOR_TITLES = [
+  'генеральный директор',
+  'председатель правления',
+  'президент',
+  'директор',
+  'руководитель',
+];
+const TITLE = `(?:${DIRECTOR_TITLES.join('|')})`;
+const DIRECTOR_LABEL = new RegExp(
+  `^${TITLE}(?:\\s*[,–—-]\\s*${TITLE})*(?![\\p{L}])[\\s:–—-]*`,
+  'iu',
+);
 const OWNERS_LABEL = /^учредител[ьи](?![\p{L}])[\s:–—-]*/iu;
 const COUNT_ONLY = /^[\s()\d]*$/u;
 const NOT_CURRENT = new RegExp(

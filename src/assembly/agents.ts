@@ -73,6 +73,8 @@ import {
 } from '../kit/domain/price-stale-scope';
 import { pragmatikaPortsOf } from '../ports';
 import { createContactAutosave } from '../supplier-contact-autosave';
+import { EgrulClient } from '../egrul-client';
+import { createRegistryRobots } from '../registry-robots';
 import {
   setPragmatikaRuntime,
   type MailProposalsRuntime,
@@ -657,8 +659,13 @@ function wireSupplierCards(
   deps.siteExport.supplierCards = cardsDeps;
   deps.orderCalc.supplierCards = cardsDeps;
   if (project.SUPPLIER_CONTACTS_AUTOSAVE_ENABLED === 'true') {
-    deps.orderCalc.contactAutosave = createContactAutosave(cardsDeps);
+    // Директор - сначала из ЕГРЮЛ ФНС по ИНН (patch-143), затем со страниц запасных реестров.
+    deps.orderCalc.contactAutosave = createContactAutosave(cardsDeps, {
+      egrul: new EgrulClient(),
+    });
   }
+  // Страницы реестров из выдачи - только разрешённые их robots.txt (patch-143, решение 22).
+  deps.orderCalc.registryRobots = createRegistryRobots();
   // Правило про фото визитки в промпте - только когда фото читаются как текст (режим tokens).
   const cardsOption: { supplierCards?: SupplierCardsAgentOptions } = {
     supplierCards: config.vision.textGate.mode === 'tokens' ? { businessCardPhoto: true } : {},
