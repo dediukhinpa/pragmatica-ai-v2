@@ -2,6 +2,44 @@ import { readFile } from 'node:fs/promises';
 import { inflateRawSync } from 'node:zlib';
 import { DomainError } from '@business-ai/core';
 import type { ChatChannel, ChatFile } from '@business-ai/core';
+import {
+  ANY_TAG,
+  BLOCK_END_TAG,
+  CASE_CODES,
+  MAX_CHECKED_FILE_BYTES,
+  OutgoingFileCheckError,
+  PLAIN_TEXT_EXTENSION,
+  TOKEN_KINDS,
+  ZIP_FLAG_ENCRYPTED,
+  ZIP_METHOD_DEFLATE,
+  ZIP_METHOD_STORED,
+  ZIP_TEXT_PART,
+  decodeCp1251,
+  decodeEntities,
+  findEndOfCentralDirectory,
+  findUnresolvedTokens,
+  localDataOffset,
+  looksLikeZip,
+  readCentralEntries,
+  readEndOfCentralDirectory,
+  swapPairs,
+  type ZipEntry,
+} from './outgoing-guard-common';
+import {
+  DEFAULT_TABLE_CHECK_LIMITS,
+  findDiskTableTokens,
+  type TableCheckLimits,
+} from './outgoing-guard-stream';
+import { isTableFileName } from './table-files';
+
+export {
+  MAX_CHECKED_FILE_BYTES,
+  MAX_ZIP_ENTRIES,
+  OutgoingFileCheckError,
+  findUnresolvedTokens,
+  type FileCheckFailure,
+} from './outgoing-guard-common';
+export { MAX_CHECKED_TABLE_FILE_BYTES, type TableCheckLimits } from './outgoing-guard-stream';
 
 /**
  * Проверка исходящих файлов: агенты видят только обезличенный текст (персональные данные
@@ -9,68 +47,19 @@ import type { ChatChannel, ChatFile } from '@business-ai/core';
  * Если подстановка не сработала, служебный знак остаётся в файле. Любой файл, который уходит
  * сотруднику, проходит эту проверку; найден неподставленный знак - файл НЕ отправляется
  * (fail closed). Любой сбой самой проверки (битый архив, слишком большой файл) - тоже отказ.
+ *
+ * Таблица (xlsx, xls, csv) на диске проверяется потоком (`outgoing-guard-stream.ts`): до 500 МиБ
+ * без чтения файла целиком, те же знаки в тех же взглядах на текст. Прочие файлы и таблицы в
+ * памяти проверяются, как раньше: содержимое целиком, не больше `MAX_CHECKED_FILE_BYTES`.
  */
 
 /** Предел суммарного размера распакованных текстовых частей архива (защита от зип-бомбы). */
 export const MAX_UNPACKED_BYTES = 64 * 1024 * 1024;
-/** Предел числа записей в центральном каталоге архива. */
-export const MAX_ZIP_ENTRIES = 4096;
-/** Предел размера проверяемого файла целиком: больше - отказ, а не пропуск. */
-export const MAX_CHECKED_FILE_BYTES = 256 * 1024 * 1024;
 /** Размер порции при чтении файла с диска через собственный дескриптор шары. */
 const DISK_READ_CHUNK_BYTES = 1024 * 1024;
 /** До этого размера «сырой» файл дополнительно просматривается как UTF-16 (старые .doc/.xls). */
 const RAW_UTF16_MAX_BYTES = 16 * 1024 * 1024;
 
-// Структура zip (APPNOTE): сигнатуры и смещения полей.
-const EOCD_SIGNATURE = 0x06054b50;
-const EOCD_MIN_SIZE = 22;
-const EOCD_MAX_COMMENT = 0xffff;
-const EOCD_ENTRIES_OFFSET = 10;
-const EOCD_CD_OFFSET_OFFSET = 16;
-const CENTRAL_SIGNATURE = 0x02014b50;
-const CENTRAL_HEADER_SIZE = 46;
-const CENTRAL_FLAGS_OFFSET = 8;
-const CENTRAL_METHOD_OFFSET = 10;
-const CENTRAL_COMPRESSED_OFFSET = 20;
-const CENTRAL_UNCOMPRESSED_OFFSET = 24;
-const CENTRAL_NAME_LEN_OFFSET = 28;
-const CENTRAL_EXTRA_LEN_OFFSET = 30;
-const CENTRAL_COMMENT_LEN_OFFSET = 32;
-const CENTRAL_LOCAL_OFFSET_OFFSET = 42;
-const LOCAL_SIGNATURE = 0x04034b50;
-const LOCAL_HEADER_SIZE = 30;
-const LOCAL_NAME_LEN_OFFSET = 26;
-const LOCAL_EXTRA_LEN_OFFSET = 28;
-const ZIP_FLAG_ENCRYPTED = 0x0001;
-const ZIP_METHOD_STORED = 0;
-const ZIP_METHOD_DEFLATE = 8;
-const ZIP64_MARKER_16 = 0xffff;
-const ZIP64_MARKER_32 = 0xffffffff;
-
-/** Текстовые части архива: xml (тело, колонтитулы, комментарии, строки, свойства), связи и т.п. */
-const ZIP_TEXT_PART = /\.(xml|rels|vml|txt|csv|json)$/i;
-/** Расширения файлов, которые читаются как обычный текст. */
-const PLAIN_TEXT_EXTENSION = /\.(txt|csv|tsv|md|markdown|json)$/i;
-
-/**
- * Виды знаков, которые реально выдаёт псевдонимизатор (как в защите шлюза): любой другой текст в
- * квадратных скобках («[XL_2]» в артикуле) знаком не считается, иначе исправный файл не уходил бы.
- */
-const TOKEN_KINDS =
-  'PERSON|PHONE|EMAIL|INN|OGRNIP|OGRN|SNILS|PASSPORT|CONTACT|ORG|CARD|ACCOUNT|ADDRESS';
-/** Необязательная падежная пометка знака: `[PERSON_1|datv]`. */
-const CASE_CODES = 'nomn|gent|datv|accs|ablt|loct';
-
-/**
- * Служебный знак платформы `[PERSON_1]`. Регулярка
- * платформы (`/\[[A-Z][A-Z_]*_\d+\]/`) - частный случай этой. Наш легальный маркер
- * `[ЗАПОЛНИТЬ: номер договора]` не совпадает: в нём нет `_<число>]`.
- */
-const UNRESOLVED_TOKEN = new RegExp(
-  `\\[(?:${TOKEN_KINDS})_\\d{1,6}(?:\\|(?:${CASE_CODES}))?\\]`,
-  'gu',
-);
 /** Разбор знака на вид и номер. */
 const TOKEN_PARTS = new RegExp(`^\\[(${TOKEN_KINDS})_(\\d+)(?:\\|(?:${CASE_CODES}))?\\]$`, 'u');
 
@@ -84,40 +73,6 @@ const KIND_WORDS: Readonly<Record<string, string>> = {
 };
 /** Слово для вида, которого в таблице нет. */
 const UNKNOWN_KIND_WORD = 'данные';
-
-/** Теги, закрывающие абзац, ячейку, строку: на их месте ставится перевод строки. */
-const BLOCK_END_TAG = /<\/(?:w:p|a:p|w:tc|w:tr|si|row|c|text:p)>/g;
-const ANY_TAG = /<[^>]*>/g;
-const XML_ENTITY = /&(#x[0-9a-f]+|#\d+|lt|gt|amp|quot|apos);/gi;
-const NAMED_ENTITIES: Readonly<Record<string, string>> = {
-  lt: '<',
-  gt: '>',
-  amp: '&',
-  quot: '"',
-  apos: "'",
-};
-const HEX_RADIX = 16;
-const DECIMAL_RADIX = 10;
-
-/** Причина, по которой файл не удалось проверить (во внешнее сообщение не попадает). */
-export type FileCheckFailure =
-  | 'broken_archive'
-  | 'archive_too_large'
-  | 'archive_unsupported'
-  | 'file_too_large'
-  | 'unreadable';
-
-/** Файл не удалось проверить: он не отправляется (fail closed). */
-export class OutgoingFileCheckError extends DomainError {
-  readonly reason: FileCheckFailure;
-
-  constructor(reason: FileCheckFailure, options?: { cause?: unknown }) {
-    super('validation_failed', 'Не удалось проверить файл перед отправкой. Файл не отправлен.');
-    this.name = 'OutgoingFileCheckError';
-    this.reason = reason;
-    if (options?.cause !== undefined) this.cause = options.cause;
-  }
-}
 
 /** Вид служебного знака (`PHONE` из `[PHONE_3]`); пусто, если это не знак. */
 function tokenKind(token: string): string {
@@ -166,40 +121,10 @@ export class UnresolvedTokensInFileError extends DomainError {
   }
 }
 
-/**
- * Уникальные служебные знаки в тексте (в порядке появления). Ловит и знаки платформы
- * `[PERSON_1]`, и вариант с кириллицей `[ФИО_1]`; маркер `[ЗАПОЛНИТЬ: ...]` знаком не считается.
- */
-export function findUnresolvedTokens(text: string): string[] {
-  return [...new Set(text.match(UNRESOLVED_TOKEN) ?? [])];
-}
-
 /** Бросает UnresolvedTokensInFileError, если в тексте остался хотя бы один служебный знак. */
 export function assertNoUnresolvedTokens(text: string): void {
   const tokens = findUnresolvedTokens(text);
   if (tokens.length > 0) throw new UnresolvedTokensInFileError(tokens, 'text');
-}
-
-/** Код символа из числовой сущности; некорректный код даёт пустую строку. */
-function codePointToString(code: number): string {
-  try {
-    return String.fromCodePoint(code);
-  } catch {
-    return '';
-  }
-}
-
-/** Декодирует XML-сущности и записанные процентами скобки (`%5B`, `%5D` в ссылках). */
-function decodeEntities(text: string): string {
-  return text
-    .replace(XML_ENTITY, (_whole, body: string) => {
-      const lower = body.toLowerCase();
-      if (lower.startsWith('#x')) return codePointToString(parseInt(lower.slice(2), HEX_RADIX));
-      if (lower.startsWith('#')) return codePointToString(parseInt(lower.slice(1), DECIMAL_RADIX));
-      return NAMED_ENTITIES[lower] ?? '';
-    })
-    .replace(/%5B/gi, '[')
-    .replace(/%5D/gi, ']');
 }
 
 /**
@@ -212,56 +137,12 @@ function xmlViews(xml: string): string[] {
   return [decodeEntities(xml), decodeEntities(stripped)];
 }
 
-/** Запись центрального каталога zip, нужная для чтения текстовой части. */
-interface ZipEntry {
-  name: string;
-  flags: number;
-  method: number;
-  compressedSize: number;
-  uncompressedSize: number;
-  localOffset: number;
-}
-
-/** Ищет конец центрального каталога с конца файла; -1, если это не zip. */
-function findEndOfCentralDirectory(buf: Buffer): number {
-  const lowest = Math.max(0, buf.length - EOCD_MIN_SIZE - EOCD_MAX_COMMENT);
-  for (let pos = buf.length - EOCD_MIN_SIZE; pos >= lowest; pos--) {
-    if (buf.readUInt32LE(pos) === EOCD_SIGNATURE) return pos;
-  }
-  return -1;
-}
-
 /** Читает центральный каталог. Чтение за границей буфера бросает RangeError (= битый архив). */
 function readCentralDirectory(buf: Buffer): ZipEntry[] {
   const eocd = findEndOfCentralDirectory(buf);
   if (eocd < 0) throw new OutgoingFileCheckError('broken_archive');
-  const total = buf.readUInt16LE(eocd + EOCD_ENTRIES_OFFSET);
-  let pos = buf.readUInt32LE(eocd + EOCD_CD_OFFSET_OFFSET);
-  if (total === ZIP64_MARKER_16 || pos === ZIP64_MARKER_32) {
-    throw new OutgoingFileCheckError('archive_unsupported');
-  }
-  if (total > MAX_ZIP_ENTRIES) throw new OutgoingFileCheckError('archive_too_large');
-  const entries: ZipEntry[] = [];
-  for (let index = 0; index < total; index++) {
-    if (buf.readUInt32LE(pos) !== CENTRAL_SIGNATURE) {
-      throw new OutgoingFileCheckError('broken_archive');
-    }
-    const nameLength = buf.readUInt16LE(pos + CENTRAL_NAME_LEN_OFFSET);
-    const extraLength = buf.readUInt16LE(pos + CENTRAL_EXTRA_LEN_OFFSET);
-    const commentLength = buf.readUInt16LE(pos + CENTRAL_COMMENT_LEN_OFFSET);
-    const nameStart = pos + CENTRAL_HEADER_SIZE;
-    if (nameStart + nameLength > buf.length) throw new OutgoingFileCheckError('broken_archive');
-    entries.push({
-      name: buf.toString('utf8', nameStart, nameStart + nameLength),
-      flags: buf.readUInt16LE(pos + CENTRAL_FLAGS_OFFSET),
-      method: buf.readUInt16LE(pos + CENTRAL_METHOD_OFFSET),
-      compressedSize: buf.readUInt32LE(pos + CENTRAL_COMPRESSED_OFFSET),
-      uncompressedSize: buf.readUInt32LE(pos + CENTRAL_UNCOMPRESSED_OFFSET),
-      localOffset: buf.readUInt32LE(pos + CENTRAL_LOCAL_OFFSET_OFFSET),
-    });
-    pos = nameStart + nameLength + extraLength + commentLength;
-  }
-  return entries;
+  const { total, offset } = readEndOfCentralDirectory(buf, eocd);
+  return readCentralEntries(buf, offset, total);
 }
 
 /** Достаёт и распаковывает запись; `budget` - сколько байт ещё можно распаковать. */
@@ -270,15 +151,7 @@ function unpackEntry(buf: Buffer, entry: ZipEntry, budget: number): Buffer {
     throw new OutgoingFileCheckError('archive_unsupported');
   }
   if (entry.uncompressedSize > budget) throw new OutgoingFileCheckError('archive_too_large');
-  const local = entry.localOffset;
-  if (buf.readUInt32LE(local) !== LOCAL_SIGNATURE) {
-    throw new OutgoingFileCheckError('broken_archive');
-  }
-  const start =
-    local +
-    LOCAL_HEADER_SIZE +
-    buf.readUInt16LE(local + LOCAL_NAME_LEN_OFFSET) +
-    buf.readUInt16LE(local + LOCAL_EXTRA_LEN_OFFSET);
+  const start = localDataOffset(buf.subarray(entry.localOffset), entry.localOffset);
   const end = start + entry.compressedSize;
   if (end > buf.length) throw new OutgoingFileCheckError('broken_archive');
   const packed = buf.subarray(start, end);
@@ -327,43 +200,6 @@ function decodeAs(label: string, bytes: Uint8Array): string {
   }
 }
 
-/** Переставляет байты каждой пары (UTF-16BE -> UTF-16LE). */
-function swapPairs(bytes: Uint8Array): Uint8Array {
-  const out = new Uint8Array(bytes.length - (bytes.length % 2));
-  for (let index = 0; index + 1 < bytes.length; index += 2) {
-    out[index] = bytes[index + 1] ?? 0;
-    out[index + 1] = bytes[index] ?? 0;
-  }
-  return out;
-}
-
-// Кодировка windows-1251: среда выполнения её не поддерживает, кириллицу раскладываем сами.
-const CP1251_CYRILLIC_START = 0xc0;
-const CP1251_CAPITAL_A = 0x0410;
-const CP1251_YO_BYTE = 0xa8;
-const CP1251_YO_SMALL_BYTE = 0xb8;
-const CODE_YO = 0x0401;
-const CODE_YO_SMALL = 0x0451;
-const CP1251_CHUNK = 8192;
-
-/** Байты windows-1251 -> строка (кириллица, ASCII; прочие байты как latin1). */
-function decodeCp1251(bytes: Uint8Array): string {
-  let result = '';
-  for (let start = 0; start < bytes.length; start += CP1251_CHUNK) {
-    const codes: number[] = [];
-    for (const byte of bytes.subarray(start, start + CP1251_CHUNK)) {
-      if (byte >= CP1251_CYRILLIC_START) {
-        codes.push(CP1251_CAPITAL_A + byte - CP1251_CYRILLIC_START);
-      }
-      else if (byte === CP1251_YO_BYTE) codes.push(CODE_YO);
-      else if (byte === CP1251_YO_SMALL_BYTE) codes.push(CODE_YO_SMALL);
-      else codes.push(byte);
-    }
-    result += String.fromCharCode(...codes);
-  }
-  return result;
-}
-
 /** Взгляды на обычный текстовый файл: UTF-8 (с BOM или без), UTF-16 по BOM, windows-1251. */
 function plainTextViews(bytes: Uint8Array): string[] {
   const [first, second] = bytes;
@@ -381,11 +217,6 @@ function rawViews(bytes: Uint8Array): string[] {
     views.push(decodeAs('utf-16le', bytes.subarray(1)));
   }
   return views;
-}
-
-/** Начинается ли файл с локальной сигнатуры zip (`PK\x03\x04`). */
-function looksLikeZip(bytes: Uint8Array): boolean {
-  return bytes.length >= 4 && Buffer.from(bytes.subarray(0, 4)).readUInt32LE(0) === LOCAL_SIGNATURE;
 }
 
 /** Содержимое файла: из памяти или с диска (по собственному дескриптору шары либо по пути). */
@@ -443,6 +274,36 @@ export async function extractFileText(file: ChatFile): Promise<string | null> {
   }
 }
 
+/** Настройка проверки исходящих файлов. */
+export interface OutgoingGuardOptions {
+  /** Пределы потоковой проверки таблиц на диске (в тестах - маленькие); по умолчанию боевые. */
+  tableLimits?: Partial<TableCheckLimits> | undefined;
+}
+
+/**
+ * Служебные знаки, оставшиеся в файле (уникальные, в порядке появления). Таблица (xlsx, xls,
+ * csv) на диске проверяется потоком, без чтения целиком и с табличным потолком
+ * `MAX_CHECKED_TABLE_FILE_BYTES`; остальное - через `extractFileText`, как раньше.
+ *
+ * @throws OutgoingFileCheckError Файл не удалось проверить: это отказ, а не пропуск.
+ */
+export async function findFileTokens(
+  file: ChatFile,
+  options: OutgoingGuardOptions = {},
+): Promise<string[]> {
+  if (file.disk === undefined || !isTableFileName(file.name)) {
+    const text = await extractFileText(file);
+    return text === null ? [] : findUnresolvedTokens(text);
+  }
+  const limits = { ...DEFAULT_TABLE_CHECK_LIMITS, ...options.tableLimits };
+  try {
+    return await findDiskTableTokens(file.disk, file.name, limits);
+  } catch (error) {
+    if (error instanceof OutgoingFileCheckError) throw error;
+    throw new OutgoingFileCheckError('unreadable', { cause: error });
+  }
+}
+
 /** Что известно об отказе отправить файл (для журнала; самих знаков и текста файла нет). */
 export interface OutgoingRefusal {
   fileName: string;
@@ -474,16 +335,15 @@ function notifyRefused(
 async function assertFileClean(
   file: ChatFile,
   onRefused: ((info: OutgoingRefusal) => void) | undefined,
+  options: OutgoingGuardOptions,
 ): Promise<void> {
-  let text: string | null;
+  let tokens: string[];
   try {
-    text = await extractFileText(file);
+    tokens = await findFileTokens(file, options);
   } catch (error) {
     notifyRefused(onRefused, { fileName: file.name, kinds: [], reason: 'unchecked' });
     throw error;
   }
-  if (text === null) return;
-  const tokens = findUnresolvedTokens(text);
   if (tokens.length === 0) return;
   const error = new UnresolvedTokensInFileError(tokens);
   notifyRefused(onRefused, { fileName: file.name, kinds: [...error.kinds], reason: 'unresolved' });
@@ -499,17 +359,19 @@ async function assertFileClean(
  *
  * @param chat Исходный канал.
  * @param onRefused Необязательный обратный вызов для журнала при отказе.
+ * @param options Пределы проверки (по умолчанию боевые).
  */
 export function guardOutgoingFiles(
   chat: ChatChannel,
   onRefused?: (info: OutgoingRefusal) => void,
+  options: OutgoingGuardOptions = {},
 ): ChatChannel {
   return new Proxy(chat, {
     get(target, property): unknown {
       const value: unknown = Reflect.get(target, property, target);
       if (property === 'sendFile' && typeof value === 'function') {
         return async (threadId: string, file: ChatFile, key: string): Promise<void> => {
-          await assertFileClean(file, onRefused);
+          await assertFileClean(file, onRefused, options);
           await Reflect.apply(value, target, [threadId, file, key]);
         };
       }
