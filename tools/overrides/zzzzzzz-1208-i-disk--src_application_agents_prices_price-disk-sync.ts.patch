@@ -1,0 +1,73 @@
+--- src/application/agents/prices/price-disk-sync.ts
++++ src/application/agents/prices/price-disk-sync.ts
+@@ -345,28 +345,25 @@
+   judge?: SupplierJudgeBudget | undefined;
+ }
+ 
+-/** Основание новой карточки по имени файла: в заметке карточки. */
+-const FILE_NAME_DRAFT_BASIS = 'агентом прайсов по имени файла прайса на диске';
+-
+ /**
+- * Вопрос о новой карточке по имени файла (решение владельца 08.12: черновик карточки и вопрос
+- * ответственному). Файл ждёт ответа: цены в непроверенную карточку сами не пишутся. Собирается
+- * кодом, свободного текста модели в нём нет.
++ * Текст вопроса сотруднику (собирается кодом, свободного текста модели в нём нет). Название из
++ * имени файла, не найденное в базе, - отдельный вариант «новый поставщик»: карточка по нему
++ * заводится только ответом сотрудника, выбравшего этот вариант (решение владельца от 08.12
++ * (вечер) заменяет ответ по п.4 от 08.12 про черновик карточки).
+  */
+-function draftQuestionText(path: string, name: string): string {
+-  return (
+-    `Прайс «${baseName(path)}» на диске: поставщика «${name}» в базе не нашлось, заведена ` +
+-    `новая карточка «${name}». Напишите, чей это прайс: этого нового поставщика или ` +
+-    'поставщика, который уже есть в базе (под другим названием). Цены загрузятся после ' +
+-    'ответа, при ближайшей проверке диска.'
+-  );
+-}
+-
+-/** Текст вопроса сотруднику (собирается кодом, свободного текста модели в нём нет). */
+-function supplierQuestionText(path: string, candidates: readonly string[]): string {
++function supplierQuestionText(
++  path: string,
++  candidates: readonly string[],
++  proposedName?: string | undefined,
++): string {
+   const options = candidates.length === 0 ? '' : ` Возможно: ${candidates.join(', ')}.`;
++  const proposal =
++    proposedName === undefined
++      ? ''
++      : ` ${candidates.length === 0 ? 'Вариант' : 'Или'}: новый поставщик «${proposedName}» ` +
++        '(название из имени файла; карточку заведу, только если вы выберете этот вариант).';
+   return (
+-    `Прайс «${baseName(path)}» на диске: не удалось определить поставщика.${options} ` +
++    `Прайс «${baseName(path)}» на диске: не удалось определить поставщика.${options}${proposal} ` +
+     'Напишите, чей это прайс, или назовите нового поставщика.'
+   );
+ }
+@@ -407,24 +404,8 @@
+     });
+     return;
+   }
+-  let text = supplierQuestionText(entry.path, decision.candidates);
+-  if (decision.draft !== undefined) {
+-    const card = await createAutoSupplierCard(
+-      deps.suppliers,
+-      { name: decision.draft.name, inn: decision.draft.inn },
+-      {
+-        userId: PRICES_AGENT_ID,
+-        nowIso: deps.clock.now().toISOString(),
+-        origin: DRAFT_ORIGIN,
+-        basis: FILE_NAME_DRAFT_BASIS,
+-      },
+-    );
+-    if (card.created) {
+-      result.created += 1;
+-      suppliers.push(card.card);
+-    }
+-    text = draftQuestionText(entry.path, card.card.name);
+-  }
++  // Без ответа сотрудника карточка не заводится: название из имени файла - только вариант.
++  const text = supplierQuestionText(entry.path, decision.candidates, decision.proposedName);
+   // Адресат - сотрудник, положивший файл (этап 148): ему и отвечать за прайс.
+   const threads = await supplierAskThreads(deps, entry.path);
+   for (const threadId of threads) {
