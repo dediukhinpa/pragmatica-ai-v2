@@ -21,6 +21,10 @@ import {
 } from './shortlist-web-details';
 import { SUPPLIER_KINDS, type SupplierKind } from './supplier-card-full';
 import { locationIndexOf } from './shortlist-location';
+import {
+  requestSupplyKindDecisionSchema,
+  type RequestSupplyKindDecision,
+} from './request-supply-kind';
 import { SUPPLIER_RATING_RATIONALE_MAX_LENGTH } from './supplier-rating-verdict';
 import { supplierEnrichmentSchema, type SupplierEnrichment } from './supplier-enrichment';
 import { TELEGRAM_FIELDS, TELEGRAM_SOURCE_MARK, type TelegramField } from './telegram-source';
@@ -405,6 +409,11 @@ export interface ShortlistProposal {
    */
   compared?: number | undefined;
   orderMethod?: ShortlistOrderMethod | undefined;
+  /**
+   * Вид запроса, по которому построен список (решение владельца 08.12.2026): «ещё 10» строит
+   * следующие страницы по нему же, показ объясняет выбор. Нет у записей, сохранённых раньше.
+   */
+  supplyKind?: RequestSupplyKindDecision | undefined;
 }
 export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef, unknown> =
   z.preprocess(
@@ -419,6 +428,7 @@ export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef,
       sources: z.array(sourceStatusSchema),
       compared: z.number().int().positive().optional(),
       orderMethod: z.enum(SHORTLIST_ORDER_METHODS).optional(),
+      supplyKind: requestSupplyKindDecisionSchema.optional(),
     }),
   );
 

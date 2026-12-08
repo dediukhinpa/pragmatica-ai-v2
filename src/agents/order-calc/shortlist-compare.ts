@@ -9,6 +9,7 @@ import {
   type ShortlistOrderMethod,
 } from '../../kit/domain/shortlist-compare';
 import { type ShortlistEntry } from '../../kit/domain/shortlist';
+import type { RequestSupplyKind } from '../../kit/domain/request-supply-kind';
 import type { ShortlistComparer } from '../../kit/ports/shortlist-comparer';
 import type { OrderCalcDeps } from './deps';
 
@@ -95,6 +96,11 @@ export interface ShortlistRequestContext {
   requirements?: Readonly<Record<string, string>> | undefined;
   /** Названные сотрудником локации по порядку упоминания: их поставщики идут первыми. */
   locations?: readonly string[] | undefined;
+  /**
+   * Вид запроса (решение владельца 08.12.2026): отбор и показ группируются по виду поставщика
+   * (`kinds` строк пула). Нет - группировки по виду нет, кроме «без вида - в конце».
+   */
+  supplyKind?: RequestSupplyKind | undefined;
 }
 
 /**
@@ -116,7 +122,8 @@ export async function orderShortlistPool(
   // Одна функция порядка на правило и на модель (этап 143): топ из базы с локациями вперёд,
   // недостающие места добирает Telegram-канал, после него интернет. Модель упорядочивает
   // только базу.
-  const plan = planShortlist(byRule, limit, locations);
+  // Вид запроса решает код: модель упорядочивает только отобранное внутри групп видов.
+  const plan = planShortlist(byRule, limit, locations, undefined, request.supplyKind);
   const selection = plan.baseSelection;
   const rule = (): OrderedShortlist => ({
     entries: arrangeShortlist(plan, byRule, limit, locations),

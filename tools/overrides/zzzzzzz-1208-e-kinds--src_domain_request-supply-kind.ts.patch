@@ -1,0 +1,398 @@
+--- /dev/null
++++ src/domain/request-supply-kind.ts
+@@ -0,0 +1,395 @@
++import { z } from 'zod';
++import type { RequestKind } from './request-forms';
++import { technologiesOf } from './shortlist-profile';
++import type { SupplierKind } from './supplier-card-full';
++
++/**
++ * Вид запроса для шорт-листа (решение владельца 08.12.2026): поставщики какого вида нужны.
++ * Клиент запрос не размечает - вид определяет код по словам заявки и по форме 11.x:
++ * - готовый товар без особых требований - складская продукция;
++ * - «изготовить», «под заказ», «по ТЗ», своя форма или дизайн - контрактная;
++ * - «нанести», «гравировка», «кто может сделать <технология>» без товара - услуги нанесения;
++ * - товар + логотип (технология) - товар и нанесение вместе.
++ * Модель только подсказывает: её вид берётся, лишь когда правило не нашло ни одного признака
++ * (иначе решение кода не зависело бы от него самого). Здесь только чистые функции.
++ */
++
++/** Виды запроса: три вида поставщика и два сочетания «товар + нанесение». */
++export const REQUEST_SUPPLY_KINDS = [
++  'stock',
++  'contract',
++  'branding',
++  'stock_branding',
++  'contract_branding',
++] as const;
++export type RequestSupplyKind = (typeof REQUEST_SUPPLY_KINDS)[number];
++
++/** Названия видов запроса для сотрудника. */
++export const REQUEST_SUPPLY_KIND_LABELS: Readonly<Record<RequestSupplyKind, string>> = {
++  stock: 'готовая складская продукция',
++  contract: 'контрактная продукция',
++  branding: 'услуги по нанесению',
++  stock_branding: 'складская продукция с нанесением',
++  contract_branding: 'контрактная продукция с нанесением',
++};
++
++/**
++ * Кто решил: `rule` - слова заявки, `form` - форма 11.x (11.2 и 11.4 - изготовление, 11.3 -
++ * нанесение на готовый товар), `model` - подсказка модели при молчании правила, `default` -
++ * признаков нет: готовый товар без особых требований.
++ */
++export const REQUEST_SUPPLY_KIND_BASES = ['rule', 'form', 'model', 'default'] as const;
++export type RequestSupplyKindBasis = (typeof REQUEST_SUPPLY_KIND_BASES)[number];
++
++/** Сколько признаков хранится и показывается (остальные не нужны для объяснения). */
++export const REQUEST_SUPPLY_MARKERS_MAX = 4;
++/** Предел длины признака: это подпись из словаря, а не текст заявки. */
++const MARKER_MAX_CHARS = 40;
++
++/** Решение о виде запроса: вид, кто решил и признаки (подписи словаря, не текст заявки). */
++export interface RequestSupplyKindDecision {
++  kind: RequestSupplyKind;
++  basis: RequestSupplyKindBasis;
++  markers: string[];
++}
++export const requestSupplyKindDecisionSchema: z.ZodType<
++  RequestSupplyKindDecision,
++  z.ZodTypeDef,
++  unknown
++> = z.object({
++  kind: z.enum(REQUEST_SUPPLY_KINDS),
++  basis: z.enum(REQUEST_SUPPLY_KIND_BASES),
++  markers: z.array(z.string().min(1).max(MARKER_MAX_CHARS)).max(REQUEST_SUPPLY_MARKERS_MAX),
++});
++
++/** Что известно о заявке: товары позиций, прочий текст (требования, поля формы) и форма. */
++export interface RequestSupplyText {
++  /** Названия позиций и поля формы «что нужно» (продукция, наименование изделия). */
++  products: readonly string[];
++  /** Требования позиций и остальные значения формы. */
++  details: readonly string[];
++  /** Форма 11.x, если проверка полноты была. */
++  formKind?: RequestKind | undefined;
++}
++
++/** Признак: подпись для сотрудника и слова, по которым он узнаётся. */
++type Marker = readonly [label: string, pattern: RegExp];
++
++/**
++ * Признаки контрактной продукции. «Срок изготовления» и «дата изготовления» - не признак: это
++ * срок, а не просьба изготовить (их убирает `SERVICE_PHRASES`).
++ */
++const CONTRACT_MARKERS: readonly Marker[] = [
++  ['изготовить', /(?<!\p{L})изготов\p{L}*/giu],
++  ['под заказ', /(?<!\p{L})под\s+заказ(?!\p{L})/giu],
++  [
++    'по ТЗ',
++    /(?<!\p{L})по\s+(?:нашему\s+)?(?:тз|т\.\s?з\.|техзадани\p{L}*|техническ\p{L}*\s+задани\p{L}*)(?!\p{L})/giu,
++  ],
++  [
++    'своя форма или дизайн',
++    /(?<!\p{L})(?:сво|наш|индивидуальн|нестандартн|уникальн|собствен)\p{L}*\s+(?:форм|дизайн|эскиз|чертеж|чертёж|лекал)\p{L}*/giu,
++  ],
++  ['пошив', /(?<!\p{L})(?:пошив|отшив|пошить|сшить)\p{L}*/giu],
++  ['контрактная', /(?<!\p{L})контрактн\p{L}*/giu],
++];
++
++/** Признаки нанесения словами (технологии узнаёт `technologiesOf`). */
++const BRANDING_MARKERS: readonly Marker[] = [
++  ['нанесение', /(?<!\p{L})(?:нанес|нанос)\p{L}*/giu],
++  ['логотип', /(?<!\p{L})(?:логотип\p{L}*|лого)(?!\p{L})/giu],
++  ['персонализация', /(?<!\p{L})(?:персонал|персониф)\p{L}*/giu],
++  ['брендирование', /(?<!\p{L})брендир\p{L}*/giu],
++  ['символика', /(?<!\p{L})символик\p{L}*/giu],
++  ['печать на изделии', /(?<!\p{L})печат\p{L}*\s+(?:на|по)\s/giu],
++];
++
++/** Основы слов нанесения: в «без логотипа» и «нанесение не нужно» нанесение не нужно. */
++const BRANDING_STEMS =
++  String.raw`(?:логотип|лого|нанес|нанос|персонал|персониф|брендир|гравир|печат|вышив|символик)`;
++/** Подряд идущие слова нанесения: «нанесения логотипа», «персонализации и логотипа». */
++const BRANDING_CHAIN = String.raw`${BRANDING_STEMS}\p{L}*(?:\s+(?:(?:и|или)\s+)?${BRANDING_STEMS}\p{L}*)*`;
++const NEGATED_BEFORE = new RegExp(
++  String.raw`(?<!\p{L})(?:без|кроме)\s+(?:\p{L}+\s+)?${BRANDING_CHAIN}`,
++  'giu',
++);
++const NEGATED_AFTER = new RegExp(
++  String.raw`(?<!\p{L})${BRANDING_CHAIN}\s+не\s+(?:нужн|надо|требу)\p{L}*`,
++  'giu',
++);
++
++/** Сроки «изготовления» и «производства» - не просьба изготовить. */
++const SERVICE_PHRASES = /(?<!\p{L})(?:срок|дат)\p{L}*\s+(?:изготовлени|производств)\p{L}*/giu;
++
++/** Значение поля формы, которое означает «не нужно»: «нет», «не требуется», прочерк. */
++const NOTHING_VALUE = /^\s*(?:нет|не\s+нужн\p{L}*|не\s+требуется|без\s+нанесения|[-–—])\s*\.?\s*$/iu;
++
++/**
++ * Слова, которые не называют товар: просьба («кто может сделать»), нанесение и технологии,
++ * изготовление, количество, материалы («на стекле») и общие слова («продукция», «изделие»).
++ * Сравниваются по началу слова. Короткие основы, которые могли бы съесть товар («форм» -
++ * «формочки», «цен» - «ценники»), заданы целыми словами в `NOT_PRODUCT_WORDS`.
++ */
++const NOT_PRODUCT_STEMS: readonly string[] = [
++  // нанесение и технологии
++  'нанес', 'нанос', 'логотип', 'персонал', 'персониф', 'брендир', 'гравир', 'гравюр',
++  'пескостру', 'печат', 'тиснен', 'вышив', 'шелкограф', 'тампо', 'сублимац', 'декол', 'флок',
++  'термо', 'фольг', 'лазер', 'трафарет', 'офсет', 'цифров', 'полноцвет', 'принт',
++  'изображ', 'надпис', 'символик', 'клише', 'ультрафиолет',
++  // просьба и исполнитель
++  'кто', 'мож', 'сдела', 'дела', 'нуж', 'надо', 'треб', 'найт', 'ищ', 'подобр', 'поставщ',
++  'исполнит', 'подрядч', 'услуг', 'работ', 'расч', 'рассч', 'просч', 'стоимост', 'тираж',
++  'штук', 'экземпляр', 'единиц', 'парти',
++  // изготовление
++  'заказ', 'изготов', 'производ', 'пошив', 'отшив', 'сшить', 'пошить', 'контракт', 'техзадан',
++  'задани', 'дизайн', 'эскиз', 'чертеж', 'чертёж', 'лекал', 'индивидуальн', 'нестандартн',
++  'уникальн', 'собствен', 'макет', 'образ',
++  // общие слова и материалы
++  'продукц', 'издели', 'товар', 'сувенир', 'компан', 'фирмен', 'клиент', 'заказчик', 'стекл',
++  'фарфор', 'керамик', 'металл', 'дерев', 'кож', 'ткан', 'текстил', 'пластик', 'акрил',
++  'бумаг', 'картон', 'фанер', 'камн', 'камен',
++];
++const NOT_PRODUCT_WORDS: ReadonlySet<string> = new Set([
++  'на', 'по', 'с', 'со', 'в', 'во', 'и', 'или', 'для', 'от', 'до', 'из', 'без', 'а', 'но', 'же',
++  'ли', 'мы', 'нам', 'нас', 'вы', 'вас', 'у', 'к', 'о', 'об', 'при', 'под', 'над', 'за', 'это',
++  'как', 'что', 'где', 'еще', 'тоже', 'также', 'сразу', 'любой', 'любая', 'любые', 'лого', 'шт',
++  'тз', 'уф', 'uv', 'dtf', 'дтф', 'dtg', 'дтг', 'свой', 'своя', 'свое', 'свои', 'своей', 'своим',
++  'своему', 'наш', 'наша', 'наше', 'наши', 'нашей', 'нашим', 'нашему', 'форма', 'формы', 'форме',
++  'форму', 'формой', 'цена', 'цены', 'цену', 'ценой', 'срок', 'сроки', 'срока', 'сроков',
++  'цвет', 'цвета', 'цветов', 'цветом', 'цветная', 'цветной', 'цветную', 'цветные', 'цветных',
++]);
++/** Слово короче этого товаром не считается (предлоги, единицы). */
++const PRODUCT_WORD_MIN_LENGTH = 3;
++const WORD = /[\p{L}]+/gu;
++
++/** Текст в нижнем регистре, «ё» как «е»; отрицаемое нанесение и сроки изготовления убраны. */
++function cleanText(text: string): string {
++  return text
++    .toLowerCase()
++    .replaceAll('ё', 'е')
++    .replace(NEGATED_BEFORE, ' ')
++    .replace(NEGATED_AFTER, ' ')
++    .replace(SERVICE_PHRASES, ' ');
++}
++
++/** Подписи признаков, найденных в тексте, в порядке словаря и без повторов. */
++function markersIn(text: string, markers: readonly Marker[]): string[] {
++  return markers.filter(([, pattern]) => text.search(pattern) >= 0).map(([label]) => label);
++}
++
++/** Подписи технологий словаря `technologiesOf` (признак - подпись, а не слово из заявки). */
++const TECHNOLOGY_LABELS: Readonly<Record<string, string>> = {
++  'uv-dtf': 'УФ DTF',
++  dtf: 'DTF',
++  dtg: 'DTG',
++  uv: 'УФ-печать',
++  silk: 'шелкография',
++  pad: 'тампопечать',
++  sublimation: 'сублимация',
++  laser: 'лазерная гравировка',
++  engraving: 'гравировка',
++  embroidery: 'вышивка',
++  foil: 'тиснение фольгой',
++  blind: 'блинтовое тиснение',
++  embossing: 'тиснение',
++  thermo: 'термотрансфер',
++  decal: 'деколь',
++  flock: 'флок',
++  offset: 'офсет',
++  digital: 'цифровая печать',
++};
++
++/** Технологии нанесения, названные в тексте (кроме исключённых: «без вышивки»), - подписями. */
++function technologyLabels(text: string): string[] {
++  return [...technologiesOf(text)].map((id) => TECHNOLOGY_LABELS[id] ?? 'технология нанесения');
++}
++
++/** Есть ли в позиции товар: хоть одно слово, которое не просьба, не нанесение и не материал. */
++function namesProduct(text: string): boolean {
++  return (cleanText(text).match(WORD) ?? []).some(
++    (word) =>
++      Array.from(word).length >= PRODUCT_WORD_MIN_LENGTH &&
++      !NOT_PRODUCT_WORDS.has(word) &&
++      !NOT_PRODUCT_STEMS.some((stem) => word.startsWith(stem)),
++  );
++}
++
++/** Формы полиграфии (11.4): изделие печатается по макету - контрактная продукция. */
++const PRINT_FORMS: ReadonlySet<RequestKind> = new Set([
++  'print_leaflet',
++  'print_bag',
++  'print_multipage',
++  'print_wall_calendar',
++  'print_desk_calendar',
++]);
++/** Подписи формы как признаки. */
++const FORM_MARKERS: Readonly<Partial<Record<RequestKind, string>>> = {
++  apparel: 'форма 11.2 (отшив)',
++  personalization: 'форма 11.3 (нанесение)',
++  print_leaflet: 'форма 11.4 (полиграфия)',
++  print_bag: 'форма 11.4 (полиграфия)',
++  print_multipage: 'форма 11.4 (полиграфия)',
++  print_wall_calendar: 'форма 11.4 (полиграфия)',
++  print_desk_calendar: 'форма 11.4 (полиграфия)',
++};
++
++/** Решение с признаками в пределах `REQUEST_SUPPLY_MARKERS_MAX`, без повторов. */
++function decision(
++  kind: RequestSupplyKind,
++  basis: RequestSupplyKindBasis,
++  markers: readonly string[],
++): RequestSupplyKindDecision {
++  return { kind, basis, markers: [...new Set(markers)].slice(0, REQUEST_SUPPLY_MARKERS_MAX) };
++}
++
++/**
++ * Вид запроса по правилу кода. Порядок решения:
++ * 1. Полиграфия (11.4) - контрактная: тиснение и лак там часть изделия, а не нанесение.
++ * 2. Нанесение на готовый товар (11.3) без признаков изготовления - услуги нанесения.
++ * 3. Признаки изготовления или отшив (11.2) - контрактная, с нанесением - если оно названо.
++ * 4. Нанесение без товара - услуги нанесения; с товаром - складская с нанесением.
++ * 5. Признаков нет - складская (`default`): готовый товар без особых требований.
++ * `hint` - вид от модели: применяется только в случае 5 и отмечается `model`.
++ */
++export function decideRequestSupplyKind(
++  request: RequestSupplyText,
++  hint?: RequestSupplyKind | undefined,
++): RequestSupplyKindDecision {
++  const details = request.details.filter((value) => !NOTHING_VALUE.test(value));
++  const text = cleanText([...request.products, ...details].join('\n'));
++  const formMarker = request.formKind === undefined ? undefined : FORM_MARKERS[request.formKind];
++  const contract = markersIn(text, CONTRACT_MARKERS);
++  const branding = [...markersIn(text, BRANDING_MARKERS), ...technologyLabels(text)];
++  if (request.formKind !== undefined && PRINT_FORMS.has(request.formKind)) {
++    return decision('contract', 'form', [formMarker ?? '', ...contract].filter(Boolean));
++  }
++  if (request.formKind === 'personalization' && contract.length === 0) {
++    return decision('branding', 'form', [formMarker ?? '', ...branding].filter(Boolean));
++  }
++  if (contract.length > 0 || request.formKind === 'apparel') {
++    const basis = contract.length > 0 ? 'rule' : 'form';
++    const markers = [...(basis === 'form' ? [formMarker ?? ''] : []), ...contract, ...branding];
++    const kind = branding.length > 0 ? 'contract_branding' : 'contract';
++    return decision(kind, basis, markers.filter(Boolean));
++  }
++  if (branding.length > 0) {
++    const product = request.products.some(namesProduct);
++    return decision(product ? 'stock_branding' : 'branding', 'rule', branding);
++  }
++  if (hint !== undefined) return decision(hint, 'model', []);
++  return decision('stock', 'default', []);
++}
++
++/** Какие виды поставщика нужны: вид товара (если товар нужен) и нужно ли нанесение. */
++export interface WantedSupplierKinds {
++  product: Extract<SupplierKind, 'stock' | 'contract'> | undefined;
++  branding: boolean;
++}
++
++/** Виды поставщика, которые нужны запросу этого вида. */
++export function wantedSupplierKinds(kind: RequestSupplyKind): WantedSupplierKinds {
++  switch (kind) {
++    case 'stock':
++      return { product: 'stock', branding: false };
++    case 'contract':
++      return { product: 'contract', branding: false };
++    case 'branding':
++      return { product: undefined, branding: true };
++    case 'stock_branding':
++      return { product: 'stock', branding: true };
++    case 'contract_branding':
++      return { product: 'contract', branding: true };
++  }
++}
++
++/** Нужны ли сразу товар и нанесение («кружки с логотипом»). */
++export function isCombinedSupplyKind(kind: RequestSupplyKind | undefined): boolean {
++  if (kind === undefined) return false;
++  const wanted = wantedSupplierKinds(kind);
++  return wanted.product !== undefined && wanted.branding;
++}
++
++/**
++ * Группа поставщика по видам для запроса (меньше - выше в шорт-листе):
++ * - `match` - нужный вид; для «товар + нанесение» - делает и товар, и нанесение;
++ * - `product` и `branding` - только для «товар + нанесение»: только товар и только нанесение;
++ * - `other` - вид указан, но другой;
++ * - `unknown` - вид не указан (или карточки нет): всегда последним (решение 08.12).
++ * Без вида запроса любой указанный вид - `match`.
++ */
++export const SUPPLIER_KIND_GROUPS = ['match', 'product', 'branding', 'other', 'unknown'] as const;
++export type SupplierKindGroup = (typeof SUPPLIER_KIND_GROUPS)[number];
++
++/** Группа поставщика с видами `kinds` для запроса вида `wanted`. */
++export function supplierKindGroupOf(
++  kinds: readonly SupplierKind[] | undefined,
++  wanted: RequestSupplyKind | undefined,
++): SupplierKindGroup {
++  const own = kinds ?? [];
++  if (own.length === 0) return 'unknown';
++  if (wanted === undefined) return 'match';
++  const need = wantedSupplierKinds(wanted);
++  const makesProduct = need.product !== undefined && own.includes(need.product);
++  const brands = own.includes('branding');
++  if (need.product === undefined) return brands ? 'match' : 'other';
++  if (!need.branding) return makesProduct ? 'match' : 'other';
++  if (makesProduct && brands) return 'match';
++  if (makesProduct) return 'product';
++  return brands ? 'branding' : 'other';
++}
++
++/** Ранг группы для сортировки (меньше - выше). */
++export function supplierKindRank(group: SupplierKindGroup): number {
++  return SUPPLIER_KIND_GROUPS.indexOf(group);
++}
++
++/** Места «только товар» и «только нанесение» после поставщиков «и то и другое». */
++export interface KindSlots {
++  product: number;
++  branding: number;
++}
++
++/**
++ * Как делятся места шорт-листа для «товар + нанесение» (предложение 08.12, закреплено тестом):
++ * поставщики «и то и другое» занимают сколько есть (до `limit`); оставшиеся места - поровну
++ * между поставщиками товара и исполнителями нанесения, нечётное место - товару (без товара
++ * нечего наносить); если одной группе не хватает кандидатов, её места добирает другая.
++ * Пример для 10 мест: 2 «и то и другое» -> 4 товара + 4 нанесения; 3 -> 4 + 3; 0 «и то и
++ * другое», 2 товара и 9 нанесения -> 2 + 8.
++ */
++export function splitKindSlots(free: number, productCount: number, brandingCount: number): KindSlots {
++  const places = Math.max(0, free);
++  const half = Math.floor(places / 2);
++  const product = Math.min(productCount, places - Math.min(brandingCount, half));
++  const branding = Math.min(brandingCount, places - product);
++  return { product, branding };
++}
++
++/** Откуда вид запроса - словами для сотрудника. */
++function basisText(decision: RequestSupplyKindDecision): string {
++  switch (decision.basis) {
++    case 'rule':
++      return `по словам заявки: ${decision.markers.join(', ')}`;
++    case 'form':
++      return `по форме заявки: ${decision.markers.join(', ')}`;
++    case 'model':
++      return 'по разговору: в заявке нет слов об изготовлении и нанесении';
++    case 'default':
++      return 'в заявке нет слов об изготовлении и нанесении';
++  }
++}
++
++/**
++ * Строка шапки шорт-листа: вид запроса, откуда он и как по нему упорядочен список. Сотрудник
++ * видит, почему наверху именно эти поставщики, и может поправить заявку, если вид не тот.
++ */
++export function supplyKindLine(decision: RequestSupplyKindDecision): string {
++  const order = isCombinedSupplyKind(decision.kind)
++    ? 'сначала поставщики, которые делают и товар, и нанесение, затем отдельно поставщики ' +
++      'товара и исполнители нанесения'
++    : 'сначала поставщики этого вида';
++  return (
++    `Вид запроса: ${REQUEST_SUPPLY_KIND_LABELS[decision.kind]} (${basisText(decision)}); ` +
++    `${order}, поставщики без указанного вида — в конце.`
++  );
++}

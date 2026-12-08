@@ -1,0 +1,19 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -7,6 +7,7 @@
+ import { priceDateNotes } from '../../../domain/latest-price';
+ import { type PriceVat } from '../../../domain/models';
+ import { isChannelEntry } from '../../../domain/shortlist-compare';
++import { supplyKindLine } from '../../../domain/request-supply-kind';
+ import { shortlistReasonText } from '../../../domain/shortlist-reason';
+ import { matchesLocation } from '../../../domain/shortlist-location';
+ import { SHORTLIST_ARTICLES_IN_CHAT, plainForeignText } from '../../../domain/shortlist-articles';
+@@ -282,6 +283,8 @@
+   );
+   return [
+     ...shortlistTitleLines(label),
++    // Вид запроса (решение 08.12.2026): у записей, сохранённых раньше, его нет - строки нет.
++    ...(proposal.supplyKind === undefined ? [] : [supplyKindLine(proposal.supplyKind)]),
+     ...(compared === undefined ? [] : [compared]),
+   ];
+ }

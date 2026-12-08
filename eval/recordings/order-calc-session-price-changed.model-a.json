@@ -21,7 +21,7 @@
         "outputTokens": 22
       },
       "latencyMs": 400,
-      "requestHash": "d32efd8eb4a74c6d4052022eda105545c688298465c5fd253e866bacfa0baa02"
+      "requestHash": "95f8b02125d5d0cc712f60972ace5cf7f5ee667a71cbbc9856589afa0f685529"
     },
     {
       "content": "Перепроверил по базе: цена Болтик теперь 52 руб. за метр (с 25.10), в сводке была 48",
@@ -32,7 +32,7 @@
         "outputTokens": 22
       },
       "latencyMs": 400,
-      "requestHash": "bf655a8e6b4f201e5a2d8a1e238c1a13f06d1c061694106596920bb922c8742c"
+      "requestHash": "7c958822f591e847154d0af767471124f2141303b853769db729664b404c3cf1"
     }
   ],
   "synthetic": true

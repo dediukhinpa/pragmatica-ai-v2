@@ -2,6 +2,14 @@ import type { MarketPriceSample } from './market-price';
 import { REQUEST_ITEM_REQUIREMENTS_MAX_CHARS } from './models';
 import { webPricesOf, type ShortlistEntry } from './shortlist';
 import { groupByLocation, prioritizeByLocation } from './shortlist-location';
+import {
+  SUPPLIER_KIND_GROUPS,
+  isCombinedSupplyKind,
+  splitKindSlots,
+  supplierKindGroupOf,
+  type RequestSupplyKind,
+  type SupplierKindGroup,
+} from './request-supply-kind';
 import { normalizeUnit } from './units';
 
 /**
@@ -419,41 +427,90 @@ export interface ShortlistPlan {
   webRule: ShortlistEntry[];
   /** Кандидаты с подозрительной «ценой от»: берутся в последнюю очередь (по всему пулу). */
   demoted: ReadonlySet<string>;
+  /** Вид запроса (решение 08.12.2026): по нему группируются отбор и показ; нет - без вида. */
+  supplyKind?: RequestSupplyKind | undefined;
 }
 
-/** План: отбор из базы с учётом локаций, затем кандидаты канала и интернета для добора. */
+/** Строки группы видов `group` в прежнем порядке. */
+function inKindGroup(
+  entries: readonly ShortlistEntry[],
+  group: SupplierKindGroup,
+  wanted: RequestSupplyKind | undefined,
+): ShortlistEntry[] {
+  return entries.filter((entry) => supplierKindGroupOf(entry.kinds, wanted) === group);
+}
+
+/**
+ * Группы отбора по виду поставщика (решение владельца 08.12.2026): сначала нужный вид, затем
+ * другой вид, последними - без вида. Для «товар + нанесение»: сначала делающие и то и другое,
+ * затем поставщики товара и исполнители нанесения на места по `splitKindSlots` (лучшие по
+ * порядку `entries`), затем их остаток, другие виды и без вида. Порядок внутри групп прежний.
+ * Строки без видов (карточки не прочитаны) все в последней группе: порядок как раньше.
+ */
+export function groupByKind(
+  entries: readonly ShortlistEntry[],
+  wanted: RequestSupplyKind | undefined,
+  limit: number,
+): ShortlistEntry[][] {
+  const match = inKindGroup(entries, 'match', wanted);
+  const tail = [inKindGroup(entries, 'other', wanted), inKindGroup(entries, 'unknown', wanted)];
+  if (!isCombinedSupplyKind(wanted)) return [match, ...tail];
+  const product = inKindGroup(entries, 'product', wanted);
+  const branding = inKindGroup(entries, 'branding', wanted);
+  const slots = splitKindSlots(Math.max(0, limit) - match.length, product.length, branding.length);
+  return [
+    match,
+    // Помещается целиком в оставшиеся места: модель и ярусы не перераспределяют их между видами.
+    [...product.slice(0, slots.product), ...branding.slice(0, slots.branding)],
+    [...product.slice(slots.product), ...branding.slice(slots.branding)],
+    ...tail,
+  ];
+}
+
+/** План: отбор из базы с учётом видов и локаций, затем кандидаты канала и интернета. */
 export function planShortlist(
   byRule: readonly ShortlistEntry[],
   limit: number,
   locations: readonly string[] = [],
   poolSize: number = SHORTLIST_COMPARE_POOL,
+  supplyKind?: RequestSupplyKind | undefined,
 ): ShortlistPlan {
   const base = byRule.filter(isBaseEntry);
   // Медиана считается по всему пулу, а не по группе локации: в группе из пары записей её нет.
   const demoted = suspiciousFromPriceIds(byRule);
+  // Вид важнее города: поставщик нужного вида из другого города выше поставщика другого вида
+  // из названного; внутри группы вида - прежний приоритет локации.
+  const groups = groupByKind(base, supplyKind, limit).flatMap((group) =>
+    groupByLocation(group, locations),
+  );
   return {
-    baseSelection: selectByTiersGrouped(groupByLocation(base, locations), limit, poolSize, demoted),
+    baseSelection: selectByTiersGrouped(groups, limit, poolSize, demoted),
     channelRule: byRule.filter(isChannelEntry),
     webRule: byRule.filter(isWebOnlyEntry),
     demoted,
+    ...(supplyKind === undefined ? {} : { supplyKind }),
   };
 }
 
 /**
- * Порядок показа: источники строго по `SOURCE_RANKS`, внутри каждого - по локации, внутри
- * группы локации порядок прежний. Решение владельца 01.12.2026 отменяет порядок этапа 169
- * (локация поверх источников): интернет-поставщик из названного города стоит ниже канала и базы.
+ * Порядок показа: источники строго по `SOURCE_RANKS`, внутри каждого - по группе вида
+ * поставщика (нужный вид, для «товар + нанесение» - оба, затем товар, нанесение, другой вид,
+ * без вида), внутри группы вида - по локации, дальше порядок прежний. Решение владельца
+ * 01.12.2026 отменяет порядок этапа 169 (локация поверх источников): интернет-поставщик из
+ * названного города стоит ниже канала и базы. Вид есть только у карточек базы, поэтому
+ * поставщики без вида (в том числе канала и интернета) оказываются в конце (решение 08.12).
  */
 function arrangeBySource(
   entries: readonly ShortlistEntry[],
   locations: readonly string[],
+  supplyKind: RequestSupplyKind | undefined,
 ): ShortlistEntry[] {
-  return SOURCE_RANK_ORDER.flatMap((rank) =>
-    prioritizeByLocation(
-      entries.filter((entry) => sourceRankOf(entry) === rank),
-      locations,
-    ),
-  );
+  return SOURCE_RANK_ORDER.flatMap((rank) => {
+    const own = entries.filter((entry) => sourceRankOf(entry) === rank);
+    return SUPPLIER_KIND_GROUPS.flatMap((group) =>
+      prioritizeByLocation(inKindGroup(own, group, supplyKind), locations),
+    );
+  });
 }
 
 /**
@@ -484,7 +541,7 @@ export function arrangeShortlist(
     plan.demoted,
   );
   const web = applyTierSelection(webSelection, plan.webRule);
-  return arrangeBySource([...base, ...channel, ...web], locations).slice(0, size);
+  return arrangeBySource([...base, ...channel, ...web], locations, plan.supplyKind).slice(0, size);
 }
 
 /**
@@ -496,8 +553,9 @@ export function arrangeShortlist(
 export function regroupByLocation(
   entries: readonly ShortlistEntry[],
   locations: readonly string[],
+  supplyKind?: RequestSupplyKind | undefined,
 ): ShortlistEntry[] {
-  return arrangeBySource(entries, locations);
+  return arrangeBySource(entries, locations, supplyKind);
 }
 
 /** Порядок по правилу (без модели): тот же план и та же сборка, что с моделью. */
@@ -506,9 +564,10 @@ export function orderShortlistByRule(
   limit: number,
   locations: readonly string[] = [],
   poolSize: number = SHORTLIST_COMPARE_POOL,
+  supplyKind?: RequestSupplyKind | undefined,
 ): ShortlistEntry[] {
   const byRule = compareByCriteria(pool);
-  const plan = planShortlist(byRule, limit, locations, poolSize);
+  const plan = planShortlist(byRule, limit, locations, poolSize, supplyKind);
   return arrangeShortlist(plan, byRule, limit, locations);
 }
 

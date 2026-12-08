@@ -28,6 +28,7 @@ import { pluralRu, type PluralForms } from '@business-ai/core';
 import { priceDateNotes } from '../../kit/domain/latest-price';
 import { type PriceVat } from '../../kit/domain/models';
 import { isChannelEntry } from '../../kit/domain/shortlist-compare';
+import { supplyKindLine } from '../../kit/domain/request-supply-kind';
 import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
 import { matchesLocation } from '../../kit/domain/shortlist-location';
 import { SHORTLIST_ARTICLES_IN_CHAT, plainForeignText } from '../../kit/domain/shortlist-articles';
@@ -309,6 +310,8 @@ export function shortlistHeaderLines(
   );
   return [
     ...shortlistTitleLines(label),
+    // Вид запроса (решение 08.12.2026): у записей, сохранённых раньше, его нет - строки нет.
+    ...(proposal.supplyKind === undefined ? [] : [supplyKindLine(proposal.supplyKind)]),
     ...(compared === undefined ? [] : [compared]),
   ];
 }
