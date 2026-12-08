@@ -840,15 +840,18 @@ id строки, другой `supplier_id`): цены, контакты, зам
 PG="$(sudo docker ps -q --filter label=com.docker.compose.project=pragmatika \
   --filter label=com.docker.compose.service=postgres)"
 DUMP=/home/<пользователь>/backup-pre-dedup-1126/db.dump
-sudo sh -c "docker exec -i $PG pg_restore -a -t suppliers -t price_items \
+sudo sh -c "docker exec -i $PG pg_restore -a -f - -t suppliers -t price_items \
   -t supplier_contacts -t supplier_notes -t supplier_legal_entities <'$DUMP'" \
   | sudo docker exec -i pragmatika-app-1 bun run src/background-cli.ts crm-merged-map
 ```
 
+`-f -` обязателен: без `-d` и без `-f` этот `pg_restore` отказывает («one of -d/--dbname and
+-f/--file must be specified»; проверено на бою 08.12).
+
 Если `pg_restore` пишет «could not find block ID ... non-seekable», дамп читается не с
 начала. Тогда положить его в контейнер базы и сразу убрать:
 `sudo docker cp "$DUMP" "$PG":/tmp/pre-dedup.dump`, та же команда с
-`pg_restore ... /tmp/pre-dedup.dump` вместо `<'$DUMP'`, затем
+`pg_restore -a -f - ... /tmp/pre-dedup.dump` вместо `<'$DUMP'`, затем
 `sudo docker exec "$PG" rm /tmp/pre-dedup.dump`.
 
 Второй дамп до чистки (путь уточнить у владельца) - та же команда с другим `DUMP`. Файл
