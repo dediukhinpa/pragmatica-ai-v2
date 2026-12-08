@@ -34,6 +34,13 @@ import {
 } from './background-supplier-types';
 import type { BackgroundCommands } from './background-wiring';
 import { crmSupplierPortsOf } from './adapters/crm-supplier-ports';
+import {
+  MERGED_MAP_EXIT_ERROR,
+  PostgresMergedMapStore,
+  linesOf,
+  runMergedMapCommand,
+  type MergedMapDeps,
+} from './crm-merged-map';
 import { pragmatikaPortsOf } from './ports';
 import { pragmatikaRuntime } from './runtime';
 
@@ -44,7 +51,9 @@ import { pragmatikaRuntime } from './runtime';
  * - `mail-trust-survey` - обследование доверия к отправителям почты (только чтение);
  * - `crm-suppliers-sync` - проход по компаниям CRM: без `--apply` пробный, без единой записи;
  * - `supplier-types-bitrix` - разовая разметка типов поставщиков по Bitrix24 и список «прочих»
- *   в Word (`--inspect`, затем `--field`/`--map`, запись - только `--apply`).
+ *   в Word (`--inspect`, затем `--field`/`--map`, запись - только `--apply`);
+ * - `crm-merged-map` - файл соответствия карточек, слитых при чистке 26.11: вывод `pg_restore`
+ *   дампа до чистки на stdin, текущая база только читается (patch-137).
  *
  * В прежней сборке это три отдельные точки входа без расписания и флага включения. Проход по CRM
  * теперь умеет запускать и служба (ночью, по флагу): одновременные запуски с записью разводит
@@ -60,6 +69,11 @@ const CRM_COMMAND = 'crm-suppliers-sync';
 const TYPES_COMMAND = 'supplier-types-bitrix';
 /** Команды, для которых собирается портал Bitrix24. */
 const PORTAL_COMMANDS: readonly string[] = [CRM_COMMAND, TYPES_COMMAND];
+/**
+ * Файл соответствия слитых карточек (patch-137): нужна только база, приложение не собирается
+ * (команда не пишет ни в базу, ни в чат и не трогает почту).
+ */
+const MERGED_MAP_COMMAND = 'crm-merged-map';
 
 /** Имена команд. */
 export const BACKGROUND_COMMAND_NAMES = [
@@ -67,6 +81,7 @@ export const BACKGROUND_COMMAND_NAMES = [
   'mail-trust-survey',
   CRM_COMMAND,
   TYPES_COMMAND,
+  MERGED_MAP_COMMAND,
 ] as const;
 
 /** Имя одной из команд. */
@@ -143,6 +158,7 @@ async function runSupplierTypes(
 /** Зависимости команд, которые собираются не в `BackgroundCommands`. */
 export interface ExtraCommandDeps {
   supplierTypes?: SupplierTypesDeps | undefined;
+  mergedMap?: MergedMapDeps | undefined;
 }
 
 /**
@@ -164,6 +180,13 @@ export async function runBackgroundCommand(
   }
   if (name === CRM_COMMAND) return runCrmSync(argv, commands, env, print);
   if (name === TYPES_COMMAND) return runSupplierTypes(argv, env, extraDeps.supplierTypes, print);
+  if (name === MERGED_MAP_COMMAND) {
+    if (extraDeps.mergedMap === undefined) {
+      print('база карточек для файла соответствия не собрана');
+      return MERGED_MAP_EXIT_ERROR;
+    }
+    return runMergedMapCommand(argv, extraDeps.mergedMap, print);
+  }
   if (name === 'mail-trust-survey') {
     const args = parseSurveyArgs(argv);
     if ('error' in args) {
@@ -228,6 +251,18 @@ async function main(argv: readonly string[]): Promise<number> {
     url: config.database.url,
     maxConnections: config.database.poolSize,
   });
+  if (name === MERGED_MAP_COMMAND) {
+    try {
+      if (process.stdin.isTTY) {
+        print('crm-merged-map: на stdin нужен вывод pg_restore (см. RUNBOOK 5е)');
+        return EXIT_ERROR;
+      }
+      const store = new PostgresMergedMapStore(db);
+      return await runMergedMapCommand(rest, { lines: linesOf(Bun.stdin.stream()), store }, print);
+    } finally {
+      await db.close();
+    }
+  }
   // Портал нужен только командам по CRM, и только на чтение: в чат команды не пишут. Ограничитель
   // частоты здесь свой, не общий со службой, поэтому проход лучше запускать вне рабочих часов.
   const portal =

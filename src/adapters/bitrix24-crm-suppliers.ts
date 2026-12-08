@@ -1,9 +1,16 @@
 /**
- * Компании-поставщики Bitrix24 CRM. Тип компании читает `crm.company.list` с фильтром, категорию
- * (воронку) - `crm.item.list`, а остальные поля её компаний - `crm.company.list` по id. Затем
- * реквизиты (`crm.requisite.list`: ИНН, КПП, ОГРН) и контакты (`crm.company.contact.items.get`
- * пакетом, затем `crm.contact.list`). Адаптер только читает. Все запросы идут через общий клиент
- * портала (один ограничитель частоты на процесс) с фоновым приоритетом.
+ * Компании-поставщики Bitrix24 CRM. Компании обоих признаков читает `crm.item.list`
+ * (entityTypeId 4): воронка «Поставщики» - по `categoryId`, тип компании - по `typeId` в
+ * основном направлении. Строка `crm.item.list` несёт всё нужное: название, мультиполя `fm`,
+ * `contactIds`, комментарий и пользовательские поля анкеты (`ufCrm_*`, коды - в
+ * `bitrix24-crm-profile-fields.ts`, подписи вариантов списков - из `crm.company.fields`). Затем
+ * реквизиты (`crm.requisite.list`: ИНН, КПП, ОГРН, руководитель, полное название, ОКВЭД) и
+ * контакты (`crm.item.list` entityTypeId 3 по `contactIds`, уволенные не отдаются).
+ *
+ * Почему не `crm.company.list`: компании воронки «Поставщики» он отдаёт без пользовательских
+ * полей и мультиполей (бой, 08.12.2026: сверка видела 0 из 190). Адаптер только читает. Все
+ * запросы идут через общий клиент портала (один ограничитель частоты на процесс) с фоновым
+ * приоритетом.
  *
  * Чего портал не отдал, то не пустое: у такой компании названы непрочитанные части (`unread`),
  * неразобранные строки списка считаются (`unreadable`), а id компаний более раннего прохода
@@ -14,8 +21,10 @@ import type { Bitrix24PortalClient } from '@business-ai/adapters';
 import { DomainError } from '@business-ai/core';
 import { z } from 'zod';
 import { MAX_CONTACTS } from '../kit/domain/supplier-card';
-import { CRM_SUPPLIERS_CURSOR_MARGIN_MS } from '../kit/ports/crm-suppliers';
+import { CRM_PROFILE_FIELDS, CRM_SUPPLIERS_CURSOR_MARGIN_MS } from '../kit/ports/crm-suppliers';
 import type {
+  CrmProfileField,
+  CrmProfileValue,
   CrmSupplierCompany,
   CrmSupplierContact,
   CrmSupplierPart,
@@ -24,16 +33,31 @@ import type {
   CrmSuppliersPage,
   CrmSuppliersQuery,
 } from '../kit/ports/crm-suppliers';
+import { itemFieldKey, itemValue } from './bitrix24-company-types';
 import {
-  BACKGROUND_PRIORITY,
-  PORTAL_PAGE_SIZE,
-  callBatch,
-  listAllPages,
-} from './bitrix24-lists';
+  BITRIX24_CONTACT_FIRED_FIELD,
+  BITRIX24_CONTACT_NOTE_FIELD,
+  BITRIX24_CONTACT_ROLE_FIELD,
+  BITRIX24_PROFILE_FIELD_CODES,
+  BITRIX24_TECH_INN_FIELD,
+} from './bitrix24-crm-profile-fields';
+import {
+  CONTACT_ENTITY_TYPE_ID,
+  fmValues,
+  isYes,
+  listItemPages,
+  profileValueOf,
+  readFieldInfos,
+  type ItemFieldInfos,
+  type ValueStats,
+} from './bitrix24-item-fields';
+import { BACKGROUND_PRIORITY, PORTAL_PAGE_SIZE, listAllPages } from './bitrix24-lists';
 import { portalFailure } from './portal-errors';
 
-/** Тип сущности «компания» в реквизитах CRM. */
+/** Тип сущности «компания» в реквизитах и `crm.item.*`. */
 const COMPANY_ENTITY_TYPE_ID = 4;
+/** Основное направление компаний: там компании признака «тип компании». */
+const DEFAULT_COMPANY_CATEGORY = 0;
 /** Размер страницы списков Bitrix24 и порции id в фильтрах. */
 const CHUNK_SIZE = 50;
 /**
@@ -54,9 +78,6 @@ const MAX_MULTI_FIELD_VALUES = 5;
 /** Окончание ISO-времени с миллисекундами и Z: портал ждёт смещение в виде `+00:00`. */
 const ISO_UTC_TAIL = /\.\d{3}Z$/;
 const UTC_OFFSET = '+00:00';
-/** `start = -1`: страница без подсчёта всего (быстрее на больших списках). */
-const NO_TOTAL_START = -1;
-const pageSchema = z.array(z.unknown());
 
 /**
  * Признак «поставщик» на портале: тип компании (справочник `COMPANY_TYPE`, значение вроде
@@ -91,11 +112,7 @@ export interface Bitrix24CrmSuppliersOptions {
 
 const textSchema = z.string().nullish();
 const idSchema = z.union([z.string().regex(/^\d{1,15}$/), z.number().int().nonnegative()]);
-/** Мультиполе: список `{ VALUE }`; неожиданный вид (например `false`) читается как пустое. */
-const multiFieldSchema = z
-  .array(z.object({ VALUE: textSchema }).passthrough())
-  .nullish()
-  .catch(undefined);
+/** Строка списка компаний в виде, по которому идёт курсор и сверка признака. */
 const companyRowSchema = z
   .object({
     ID: idSchema,
@@ -103,10 +120,6 @@ const companyRowSchema = z
     COMPANY_TYPE: textSchema,
     CATEGORY_ID: z.union([z.string(), z.number()]).nullish(),
     DATE_MODIFY: textSchema,
-    ADDRESS_LEGAL: textSchema,
-    WEB: multiFieldSchema,
-    EMAIL: multiFieldSchema,
-    PHONE: multiFieldSchema,
   })
   .passthrough();
 /** Ответ `crm.item.list`: записи лежат в `result.items`, поля в camelCase. */
@@ -115,10 +128,13 @@ const itemRowSchema = z
   .object({
     id: idSchema,
     title: textSchema,
+    typeId: textSchema,
     categoryId: z.union([z.string(), z.number()]).nullish(),
     updatedTime: textSchema,
   })
   .passthrough();
+/** `contactIds` компании: нет поля или не список - контакты неизвестны. */
+const contactIdsSchema = z.array(idSchema);
 const requisiteRowSchema = z
   .object({
     ID: idSchema,
@@ -127,44 +143,62 @@ const requisiteRowSchema = z
     RQ_KPP: textSchema,
     RQ_OGRN: textSchema,
     RQ_OGRNIP: textSchema,
+    RQ_DIRECTOR: textSchema,
+    RQ_COMPANY_FULL_NAME: textSchema,
+    RQ_OKVED: textSchema,
   })
   .passthrough();
 /** Только владелец реквизита: остальное в строке не разобралось. */
 const requisiteOwnerSchema = z.object({ ENTITY_ID: idSchema }).passthrough();
-const contactLinkSchema = z
+const contactItemSchema = z
   .object({
-    CONTACT_ID: idSchema,
-    SORT: z.union([z.string(), z.number()]).nullish(),
-    IS_PRIMARY: textSchema,
-  })
-  .passthrough();
-const contactRowSchema = z
-  .object({
-    ID: idSchema,
-    NAME: textSchema,
-    LAST_NAME: textSchema,
-    SECOND_NAME: textSchema,
-    POST: textSchema,
-    PHONE: multiFieldSchema,
-    EMAIL: multiFieldSchema,
+    id: idSchema,
+    name: textSchema,
+    lastName: textSchema,
+    secondName: textSchema,
+    post: textSchema,
   })
   .passthrough();
 
-/** Поля компании, запрашиваемые явно: мультиполя без `select` портал не отдаёт. */
-const COMPANY_SELECT = [
-  'ID',
-  'TITLE',
-  'COMPANY_TYPE',
-  'CATEGORY_ID',
-  'DATE_MODIFY',
-  'ADDRESS_LEGAL',
-  'WEB',
-  'EMAIL',
-  'PHONE',
+/** Пользовательские поля анкеты и запасной ИНН - именами `crm.item.list`. */
+const PROFILE_KEYS = [
+  ...CRM_PROFILE_FIELDS.map((field) => itemFieldKey(BITRIX24_PROFILE_FIELD_CODES[field])),
+  itemFieldKey(BITRIX24_TECH_INN_FIELD),
 ];
-const ITEM_SELECT = ['id', 'title', 'categoryId', 'updatedTime'];
-const REQUISITE_SELECT = ['ID', 'ENTITY_ID', 'RQ_INN', 'RQ_KPP', 'RQ_OGRN', 'RQ_OGRNIP'];
-const CONTACT_SELECT = ['ID', 'NAME', 'LAST_NAME', 'SECOND_NAME', 'POST', 'PHONE', 'EMAIL'];
+/** Поля компании в `crm.item.list`: мультиполя (`fm`) и связи без `select` портал не отдаёт. */
+const ITEM_SELECT = [
+  'id',
+  'title',
+  'typeId',
+  'categoryId',
+  'updatedTime',
+  'fm',
+  'contactIds',
+  'comments',
+  ...PROFILE_KEYS,
+];
+const REQUISITE_SELECT = [
+  'ID',
+  'ENTITY_ID',
+  'RQ_INN',
+  'RQ_KPP',
+  'RQ_OGRN',
+  'RQ_OGRNIP',
+  'RQ_DIRECTOR',
+  'RQ_COMPANY_FULL_NAME',
+  'RQ_OKVED',
+];
+const CONTACT_SELECT = [
+  'id',
+  'name',
+  'lastName',
+  'secondName',
+  'post',
+  'fm',
+  itemFieldKey(BITRIX24_CONTACT_ROLE_FIELD),
+  itemFieldKey(BITRIX24_CONTACT_NOTE_FIELD),
+  itemFieldKey(BITRIX24_CONTACT_FIRED_FIELD),
+];
 
 /** Непустой текст без краёв либо undefined. */
 function clean(value: string | null | undefined): string | undefined {
@@ -172,15 +206,6 @@ function clean(value: string | null | undefined): string | undefined {
   return trimmed === '' ? undefined : trimmed;
 }
 
-/** Значения мультиполя: непустые, без повторов, не больше {@link MAX_MULTI_FIELD_VALUES}. */
-function multiValues(field: Array<{ VALUE?: string | null | undefined }> | null | undefined) {
-  const values: string[] = [];
-  for (const item of field ?? []) {
-    const value = clean(item.VALUE);
-    if (value !== undefined && !values.includes(value)) values.push(value);
-  }
-  return values.slice(0, MAX_MULTI_FIELD_VALUES);
-}
 
 /** Время изменения в ISO (UTC) либо null, если портал не отдал разбираемую дату. */
 function isoOf(value: string | null | undefined): string | null {
@@ -237,11 +262,17 @@ function matchesMarker(
     : false;
 }
 
-/** Реквизиты компании: первый реквизит с ИНН (порядок по id), ОГРН либо ОГРНИП. */
+/**
+ * Реквизиты компании: первый реквизит с ИНН (порядок по id), ОГРН либо ОГРНИП. Реквизита с
+ * ИНН нет - руководитель, полное название и ОКВЭД из первого реквизита.
+ */
 interface CompanyRequisites {
   inn?: string;
   kpp?: string;
   ogrn?: string;
+  director?: string;
+  fullLegalName?: string;
+  okved?: string;
 }
 
 /** Идентификатор прохода: вид и значение признака (курсор не переносится на другое значение). */
@@ -249,24 +280,51 @@ export function bitrix24SupplierPassId(marker: Bitrix24SupplierMarker): string {
   return marker.kind === 'category' ? `category-${marker.id}` : `companyType-${marker.value}`;
 }
 
-/**
- * Контакты компании по порядку: основной первым, затем по сортировке; не больше предела.
- * Портал отказал или связь не разобралась - null (контакты неизвестны).
- */
-function contactIdsOf(rows: readonly unknown[] | null): string[] | null {
-  const parsed = z.array(contactLinkSchema).safeParse(rows);
-  if (!parsed.success) return null;
-  const links = [...parsed.data].sort((left, right) => {
-    const primary = Number(right.IS_PRIMARY === 'Y') - Number(left.IS_PRIMARY === 'Y');
-    return primary !== 0 ? primary : Number(left.SORT ?? 0) - Number(right.SORT ?? 0);
-  });
-  return links.slice(0, CRM_SUPPLIER_MAX_CONTACTS).map((link) => String(link.CONTACT_ID));
-}
-
-/** Строка списка; `complete: false` - поля компании портал не отдал. */
+/** Строка списка: `raw` - для курсора и сверки признака, `item` - строка `crm.item.list`. */
 interface ListedRow {
   raw: unknown;
-  complete: boolean;
+  item: Record<string, unknown>;
+}
+
+/** Контакт портала: карточка для порта (null - пустая) либо признак «уволен». */
+type PortalContact = { fired: true } | { fired: false; card: CrmSupplierContact | null };
+
+/** Текст поля строки `crm.item.list` (строка или число) либо undefined. */
+function itemText(item: Record<string, unknown>, code: string): string | undefined {
+  const value = itemValue(item, code);
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return typeof value === 'string' ? clean(value) : undefined;
+}
+
+/**
+ * Id контактов компании по порядку портала; нет поля или не список - null (контакты
+ * неизвестны, а не пусты).
+ */
+function contactIdsOf(item: Record<string, unknown>): string[] | null {
+  const parsed = contactIdsSchema.safeParse(item['contactIds']);
+  return parsed.success ? [...new Set(parsed.data.map(String))] : null;
+}
+
+/** Анкета компании: смысловой ключ -> значение; пустое и непереводимое не отдаётся. */
+function profileOf(
+  item: Record<string, unknown>,
+  infos: ItemFieldInfos,
+  stats: ProfileStats,
+): Partial<Record<CrmProfileField, CrmProfileValue>> {
+  const profile: Partial<Record<CrmProfileField, CrmProfileValue>> = {};
+  for (const field of CRM_PROFILE_FIELDS) {
+    const code = BITRIX24_PROFILE_FIELD_CODES[field];
+    const raw = itemValue(item, code);
+    const info = infos.get(itemFieldKey(code));
+    // Значение есть, а описания поля портал не отдал: тип неизвестен (id варианта списка
+    // выглядит как число), поэтому значение не отдаётся, а считается.
+    if (info === undefined && raw !== null && raw !== undefined && raw !== '') {
+      stats.undescribed += 1;
+    }
+    const value = profileValueOf(raw, info, stats);
+    if (value !== undefined) profile[field] = value;
+  }
+  return profile;
 }
 
 /** Отметить у компании непрочитанную часть. */
@@ -290,17 +348,23 @@ interface ReadState {
   last: CrmSuppliersCursor | null;
 }
 
+/** Счётчики разбора анкеты для журнала: значения, которые не удалось перевести. */
+interface ProfileStats extends ValueStats {
+  /** Значение есть, описания поля нет. */
+  undescribed: number;
+}
+
 /**
  * Компании-поставщики на методах Bitrix24 CRM. Признаков может быть несколько (объединение):
  * проход `i` читает компании своего признака и пропускает те, что подходят под признак более
  * раннего прохода (их отдаёт тот проход). Так компания из двух множеств читается один раз без
  * общего состояния между проходами и между запусками, а курсоры проходов независимы. Курсор -
- * пара «время изменения, id»: список
- * читается в порядке `DATE_MODIFY, ID` от времени курсора минус запас
- * (`CRM_SUPPLIERS_CURSOR_MARGIN_MS`). Страницы запрашиваются по ключу (нижняя граница времени =
- * время последней прочитанной строки), а не по смещению от начала: правка компании посреди
- * чтения сдвигает порядок, и смещение пропустило бы строку. Смещение остаётся только внутри
- * группы строк с одинаковым временем (массовая правка), чтобы такая группа не зацикливала чтение.
+ * пара «время изменения, id»: список читается в порядке `updatedTime, id` от времени курсора
+ * минус запас (`CRM_SUPPLIERS_CURSOR_MARGIN_MS`). Страницы запрашиваются по ключу (нижняя
+ * граница времени = время последней прочитанной строки), а не по смещению от начала: правка
+ * компании посреди чтения сдвигает порядок, и смещение пропустило бы строку. Смещение остаётся
+ * только внутри группы строк с одинаковым временем (массовая правка), чтобы такая группа не
+ * зацикливала чтение.
  */
 export class Bitrix24CrmSuppliers implements CrmSuppliers {
   private readonly portal: Bitrix24PortalClient;
@@ -339,6 +403,8 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
     // Признаки более ранних проходов: такие компании отдаёт тот проход, здесь они пропускаются.
     const priorMarkers = this.markers.slice(0, passIndex);
     const found: CrmSupplierCompany[] = [];
+    // Строка `crm.item.list` отданной компании: из неё анкета, контакты и запасной ИНН.
+    const items = new Map<string, Record<string, unknown>>();
     const state: ReadState = {
       fresh: 0,
       mismatched: 0,
@@ -362,7 +428,7 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
       const rows = await this.readRows(own, base, tieOffset, query.signal);
       let tailTime: number | null = null;
       let tailCount = 0;
-      for (const { raw, complete } of rows) {
+      for (const { raw, item } of rows) {
         const parsed = companyRowSchema.safeParse(raw);
         const modifiedAt = parsed.success ? isoOf(parsed.data.DATE_MODIFY) : null;
         if (!parsed.success || modifiedAt === null) {
@@ -398,12 +464,12 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
           state.fresh += 1;
           state.viewed = key;
         }
-        const company = this.companyOf(parsed.data, key.id, modifiedAt);
-        if (!complete) markUnread(company, 'details');
+        const company = this.companyOf(parsed.data, item, key.id, modifiedAt);
         // Правленная посреди чтения компания встречается дважды: остаётся свежая версия в конце.
-        const earlier = found.findIndex((item) => item.id === key.id);
+        const earlier = found.findIndex((entry) => entry.id === key.id);
         if (earlier >= 0) found.splice(earlier, 1);
         found.push(replayed ? { ...company, replayed: true } : company);
+        items.set(key.id, item);
       }
       if (rows.length < PORTAL_PAGE_SIZE) break;
       if (tailTime === null) {
@@ -416,8 +482,9 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
       }
       if (page === MAX_COMPANY_PAGES - 1) hasMore = true;
     }
-    await this.attachRequisites(found, query.signal);
-    await this.attachContacts(found, query.signal);
+    const stats = await this.attachProfiles(found, items, query.signal);
+    await this.attachRequisites(found, items, query.signal);
+    const contacts = await this.attachContacts(found, items, query.signal);
     // Только счётчики: названия, реквизиты и контакты в журнал не идут.
     this.logger('bitrix24_crm_suppliers', {
       pass: this.passes[passIndex] ?? '',
@@ -427,6 +494,13 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
       covered: state.covered.size,
       unreadable: state.unreadable,
       unread: found.filter((company) => company.unread !== undefined).length,
+      profileValues: found.reduce(
+        (sum, company) => sum + Object.keys(company.profile ?? {}).length,
+        0,
+      ),
+      unknownOptions: stats.unknownOptions,
+      undescribed: stats.undescribed,
+      firedContacts: contacts.fired,
     });
     return {
       companies: found,
@@ -439,9 +513,10 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
   }
 
   /**
-   * Страница строк в виде строки `crm.company.list`. Тип компании читается `crm.company.list`
-   * с фильтром. Категория - `crm.item.list`: `crm.company.list` игнорирует фильтр `CATEGORY_ID`
-   * (на боевом портале отдавал все компании), а `crm.item.list` его применяет.
+   * Страница компаний `crm.item.list`, строки - в виде строки для курсора и сверки признака.
+   * Воронка - фильтр `categoryId`; тип компании - `typeId` в основном направлении (компании
+   * других направлений старые методы не отдают, а воронка поставщиков читается своим проходом).
+   * Признак и время изменения берутся из ответа: защита `markerMismatch` сверяет ответ портала.
    */
   private async readRows(
     marker: Bitrix24SupplierMarker,
@@ -449,16 +524,10 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
     tieOffset: number,
     signal: AbortSignal | undefined,
   ): Promise<ListedRow[]> {
-    if (marker.kind === 'companyType') {
-      const reply = await this.portal.client.callPage(
-        'crm.company.list',
-        this.companyParams(marker.value, base, tieOffset),
-        pageSchema,
-        { priority: BACKGROUND_PRIORITY, signal, retryUnknown: true },
-      );
-      return reply.result.map((raw) => ({ raw, complete: true }));
-    }
-    const filter: Record<string, unknown> = { categoryId: marker.id };
+    const filter: Record<string, unknown> =
+      marker.kind === 'category'
+        ? { categoryId: marker.id }
+        : { categoryId: DEFAULT_COMPANY_CATEGORY, typeId: marker.value };
     if (base !== null) {
       filter['>=updatedTime'] = new Date(base).toISOString().replace(ISO_UTC_TAIL, UTC_OFFSET);
     }
@@ -469,106 +538,92 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
         filter,
         order: { updatedTime: 'ASC', id: 'ASC' },
         select: ITEM_SELECT,
-        // Без `-1`: поведение «без подсчёта всего» у crm.item.list не проверено, а в категории
+        // Без `-1`: поведение «без подсчёта всего» у crm.item.list не проверено, а в списке
         // сотни записей, подсчёт дёшев.
         start: tieOffset,
       },
       itemPageSchema,
       { priority: BACKGROUND_PRIORITY, signal, retryUnknown: true },
     );
-    const items = reply.result.items;
-    // Строки без разбираемого id отдаются как есть: их посчитает проверка строки (unreadable).
-    const ids = items.flatMap((raw) => {
+    return reply.result.items.map((raw) => {
       const parsed = itemRowSchema.safeParse(raw);
-      return parsed.success ? [Number(parsed.data.id)] : [];
-    });
-    const details = await this.companyDetails(ids, signal);
-    return items.map((raw) => {
-      const parsed = itemRowSchema.safeParse(raw);
-      if (!parsed.success) return { raw, complete: true };
-      // Мультиполя и юридический адрес в crm.item.list иного вида, поэтому берутся из
-      // crm.company.list по id (тот же набор данных, что у прохода по типу); признак
-      // и время изменения - из crm.item.list, чтобы защита markerMismatch сверяла ответ портала.
-      const detail = details.get(String(parsed.data.id));
+      // Неразобранная строка уходит как есть: её посчитает проверка строки (unreadable).
+      if (!parsed.success) return { raw, item: {} };
       return {
         raw: {
-          ...(detail ?? {}),
           ID: parsed.data.id,
-          TITLE: parsed.data.title ?? detail?.TITLE,
+          TITLE: parsed.data.title,
+          COMPANY_TYPE: parsed.data.typeId,
           CATEGORY_ID: parsed.data.categoryId,
           DATE_MODIFY: parsed.data.updatedTime,
         },
-        complete: detail !== undefined,
+        item: parsed.data,
       };
     });
   }
 
-  /** Поля компаний по id одним запросом `crm.company.list` (страница не больше 50 id). */
-  private async companyDetails(
-    ids: readonly number[],
-    signal: AbortSignal | undefined,
-  ): Promise<Map<string, Record<string, unknown>>> {
-    const details = new Map<string, Record<string, unknown>>();
-    if (ids.length === 0) return details;
-    const rows = await listAllPages(
-      this.portal.client,
-      'crm.company.list',
-      { filter: { ID: ids }, order: { ID: 'ASC' }, select: COMPANY_SELECT },
-      {
-        maxPages: MAX_AUX_PAGES,
-        what: 'Поля поставщиков CRM Bitrix24',
-        signal,
-      },
-    );
-    for (const raw of rows) {
-      const parsed = companyRowSchema.safeParse(raw);
-      if (parsed.success) details.set(String(parsed.data.ID), parsed.data);
-    }
-    return details;
-  }
-
-  /** Параметры списка: тип компании, нижняя граница времени, порядок, поля, смещение. */
-  private companyParams(
-    companyType: string,
-    base: number | null,
-    tieOffset: number,
-  ): Record<string, unknown> {
-    const filter: Record<string, unknown> = { COMPANY_TYPE: companyType };
-    if (base !== null) {
-      filter['>=DATE_MODIFY'] = new Date(base).toISOString().replace(ISO_UTC_TAIL, UTC_OFFSET);
-    }
-    return {
-      filter,
-      order: { DATE_MODIFY: 'ASC', ID: 'ASC' },
-      select: COMPANY_SELECT,
-      start: tieOffset > 0 ? tieOffset : NO_TOTAL_START,
-    };
-  }
-
+  /**
+   * Компания порта из строки `crm.item.list`: название, сайты, почта и телефоны (`fm`),
+   * комментарий. Нет `fm` в строке - мультиполя не прочитаны (часть `details`): без почты и
+   * сайта сопоставление ошиблось бы и завело вторую карточку.
+   */
   private companyOf(
     row: z.infer<typeof companyRowSchema>,
+    item: Record<string, unknown>,
     id: string,
     modifiedAt: string,
   ): CrmSupplierCompany {
-    const legalAddress = clean(row.ADDRESS_LEGAL);
-    return {
+    const fm = item['fm'];
+    const comments = itemText(item, 'comments');
+    const company: CrmSupplierCompany = {
       id,
       title: clean(row.TITLE) ?? '',
       modifiedAt,
-      ...(legalAddress === undefined ? {} : { legalAddress }),
-      websites: multiValues(row.WEB),
-      emails: multiValues(row.EMAIL),
-      phones: multiValues(row.PHONE),
+      websites: fmValues(fm, 'WEB', MAX_MULTI_FIELD_VALUES),
+      emails: fmValues(fm, 'EMAIL', MAX_MULTI_FIELD_VALUES),
+      phones: fmValues(fm, 'PHONE', MAX_MULTI_FIELD_VALUES),
       contacts: [],
+      ...(comments === undefined ? {} : { comments }),
     };
+    // Непрочитана только компания без ключа `fm` в ответе. Пустой `fm` (на бою 14 из 202) -
+    // компания прочитана, у неё просто нет телефонов, почты и сайта (решение владельца 08.12):
+    // иначе они выпали бы из сверки и упёрлись бы в CRM_SUPPLIERS_MISSING_MAX_PERCENT.
+    if (!('fm' in item)) markUnread(company, 'details');
+    return company;
   }
 
-  /** Реквизиты (ИНН, КПП, ОГРН) порциями по {@link CHUNK_SIZE} компаний. */
+  /**
+   * Анкета компаний: подписи вариантов списков из описания полей (`crm.company.fields`, один
+   * запрос на чтение и только если есть компании).
+   */
+  private async attachProfiles(
+    companies: CrmSupplierCompany[],
+    items: ReadonlyMap<string, Record<string, unknown>>,
+    signal: AbortSignal | undefined,
+  ): Promise<ProfileStats> {
+    const stats: ProfileStats = { unknownOptions: 0, undescribed: 0 };
+    if (companies.length === 0) return stats;
+    const infos = await readFieldInfos(this.portal.client, 'crm.company.fields', signal);
+    for (const company of companies) {
+      company.profile = profileOf(items.get(company.id) ?? {}, infos, stats);
+    }
+    return stats;
+  }
+
+  /**
+   * Реквизиты (ИНН, КПП, ОГРН, руководитель, полное название, ОКВЭД) порциями по
+   * {@link CHUNK_SIZE} компаний. ИНН в реквизитах нет - запасной из «ТЕХН - ИНН»; ОКВЭД
+   * компании нет - из реквизита.
+   */
   private async attachRequisites(
     companies: CrmSupplierCompany[],
+    items: ReadonlyMap<string, Record<string, unknown>>,
     signal: AbortSignal | undefined,
   ): Promise<void> {
     const byCompany = new Map<string, CompanyRequisites>();
+    // Первый реквизит компании (порядок по id): из него руководитель, название и ОКВЭД, если
+    // реквизита с ИНН нет.
+    const firstOf = new Map<string, CompanyRequisites>();
     for (const chunk of chunksOf(companies)) {
       const rows = await listAllPages(
         this.portal.client,
@@ -600,83 +655,136 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
           continue;
         }
         const entityId = String(parsed.data.ENTITY_ID);
-        const inn = clean(parsed.data.RQ_INN);
+        const requisites = requisitesOf(parsed.data);
+        if (!firstOf.has(entityId)) firstOf.set(entityId, requisites);
         // Первый реквизит с ИНН: у компании их бывает несколько (разные юрлица).
-        if (inn === undefined || byCompany.has(entityId)) continue;
-        const kpp = clean(parsed.data.RQ_KPP);
-        const ogrn = clean(parsed.data.RQ_OGRN) ?? clean(parsed.data.RQ_OGRNIP);
-        byCompany.set(entityId, {
-          inn,
-          ...(kpp === undefined ? {} : { kpp }),
-          ...(ogrn === undefined ? {} : { ogrn }),
-        });
+        if (requisites.inn === undefined || byCompany.has(entityId)) continue;
+        byCompany.set(entityId, requisites);
       }
     }
     for (const company of companies) {
-      const requisites = byCompany.get(company.id);
-      if (requisites?.inn !== undefined) company.inn = requisites.inn;
-      if (requisites?.kpp !== undefined) company.kpp = requisites.kpp;
-      if (requisites?.ogrn !== undefined) company.ogrn = requisites.ogrn;
+      const requisites = byCompany.get(company.id) ?? firstOf.get(company.id) ?? {};
+      const item = items.get(company.id) ?? {};
+      // ИНН из реквизитов надёжнее: «ТЕХН - ИНН» правят руками. Реквизиты не прочитаны - и
+      // запасной не берётся: ИНН мог быть в непрочитанной строке.
+      const unreadRequisites = company.unread?.includes('requisites') === true;
+      const inn =
+        requisites.inn ??
+        (unreadRequisites ? undefined : itemText(item, BITRIX24_TECH_INN_FIELD));
+      if (inn !== undefined) company.inn = inn;
+      if (requisites.kpp !== undefined) company.kpp = requisites.kpp;
+      if (requisites.ogrn !== undefined) company.ogrn = requisites.ogrn;
+      if (requisites.director !== undefined) company.director = requisites.director;
+      if (requisites.fullLegalName !== undefined) {
+        company.fullLegalName = requisites.fullLegalName;
+      }
+      if (requisites.okved !== undefined && company.profile?.okved === undefined) {
+        company.profile = { ...company.profile, okved: requisites.okved };
+      }
     }
   }
 
   /**
-   * Контакты: связи компаний одним пакетом, затем карточки контактов списком по id. Отказ
-   * портала по одной компании (нет прав на запись), неразобранная связь или не отданная карточка
-   * контакта не валят порцию: контакты такой компании помечаются непрочитанными.
+   * Контакты: `contactIds` из строки компании, карточки - `crm.item.list` entityTypeId 3 по
+   * id порциями. Уволенные не отдаются (и не занимают предел). Нет связей в строке или портал
+   * не отдал карточку контакта - контакты компании помечаются непрочитанными.
    */
   private async attachContacts(
     companies: CrmSupplierCompany[],
+    items: ReadonlyMap<string, Record<string, unknown>>,
     signal: AbortSignal | undefined,
-  ): Promise<void> {
-    if (companies.length === 0) return;
-    const replies = await callBatch(
-      this.portal.client,
-      companies.map((company) => ({
-        method: 'crm.company.contact.items.get',
-        params: { id: Number(company.id) },
-      })),
-      { signal },
-    );
-    const linked = companies.map((_, index) => contactIdsOf(replies[index] ?? null));
+  ): Promise<{ fired: number }> {
+    const linked = companies.map((company) => contactIdsOf(items.get(company.id) ?? {}));
     const wanted = [...new Set(linked.flatMap((ids) => ids ?? []))];
-    // null - контакт прочитан, но пуст: это не то же самое, что не отдан.
-    const cards = new Map<string, CrmSupplierContact | null>();
-    for (const chunk of chunksOf(wanted)) {
-      const rows = await listAllPages(
-        this.portal.client,
-        'crm.contact.list',
-        { filter: { ID: chunk.map(Number) }, select: CONTACT_SELECT },
-        { maxPages: MAX_AUX_PAGES, what: 'Контакты поставщиков CRM Bitrix24', signal },
-      );
-      for (const raw of rows) {
-        const parsed = contactRowSchema.safeParse(raw);
-        if (parsed.success) cards.set(String(parsed.data.ID), this.contactOf(parsed.data));
+    const cards = new Map<string, PortalContact>();
+    if (wanted.length > 0) {
+      const infos = await readFieldInfos(this.portal.client, 'crm.contact.fields', signal);
+      for (const chunk of chunksOf(wanted)) {
+        const rows = await listItemPages(
+          this.portal.client,
+          {
+            entityTypeId: CONTACT_ENTITY_TYPE_ID,
+            filter: { '@id': chunk.map(Number) },
+            order: { id: 'ASC' },
+            select: CONTACT_SELECT,
+          },
+          { maxPages: MAX_AUX_PAGES, what: 'Контакты поставщиков CRM Bitrix24', signal },
+        );
+        for (const raw of rows) {
+          const parsed = contactItemSchema.safeParse(raw);
+          if (parsed.success) cards.set(String(parsed.data.id), contactOf(parsed.data, infos));
+        }
       }
     }
+    let fired = 0;
     companies.forEach((company, index) => {
       const ids = linked[index] ?? null;
       if (ids === null || ids.some((id) => !cards.has(id))) markUnread(company, 'contacts');
-      company.contacts = (ids ?? []).flatMap((id) => cards.get(id) ?? []);
+      const active: CrmSupplierContact[] = [];
+      for (const id of ids ?? []) {
+        const contact = cards.get(id);
+        if (contact?.fired === true) fired += 1;
+        else if (contact?.card != null) active.push(contact.card);
+      }
+      company.contacts = active.slice(0, CRM_SUPPLIER_MAX_CONTACTS);
     });
+    return { fired };
   }
+}
 
-  private contactOf(row: z.infer<typeof contactRowSchema>): CrmSupplierContact | null {
-    const fullName = clean(
-      [row.LAST_NAME, row.NAME, row.SECOND_NAME]
-        .map(clean)
-        .filter((part): part is string => part !== undefined)
-        .join(' '),
-    );
-    const position = clean(row.POST);
-    const email = multiValues(row.EMAIL)[0];
-    const phone = multiValues(row.PHONE)[0];
-    if (fullName === undefined && email === undefined && phone === undefined) return null;
-    return {
+/** Реквизиты строки `crm.requisite.list`: только непустые. */
+function requisitesOf(row: z.infer<typeof requisiteRowSchema>): CompanyRequisites {
+  const values: Array<[keyof CompanyRequisites, string | undefined]> = [
+    ['inn', clean(row.RQ_INN)],
+    ['kpp', clean(row.RQ_KPP)],
+    ['ogrn', clean(row.RQ_OGRN) ?? clean(row.RQ_OGRNIP)],
+    ['director', clean(row.RQ_DIRECTOR)],
+    ['fullLegalName', clean(row.RQ_COMPANY_FULL_NAME)],
+    ['okved', clean(row.RQ_OKVED)],
+  ];
+  const requisites: CompanyRequisites = {};
+  for (const [key, value] of values) if (value !== undefined) requisites[key] = value;
+  return requisites;
+}
+
+/**
+ * Контакт портала: ФИО, должность, первая почта и телефон (`fm`), уровень ЛПР (подпись варианта
+ * из `crm.contact.fields`), комментарий. «Уволен» - контакт не отдаётся. Без ФИО, почты и
+ * телефона карточка пустая (null).
+ */
+function contactOf(
+  row: z.infer<typeof contactItemSchema>,
+  infos: ItemFieldInfos,
+): PortalContact {
+  if (isYes(itemValue(row, BITRIX24_CONTACT_FIRED_FIELD))) return { fired: true };
+  const fullName = clean(
+    [row.lastName, row.name, row.secondName]
+      .map(clean)
+      .filter((part): part is string => part !== undefined)
+      .join(' '),
+  );
+  const position = clean(row.post);
+  const email = fmValues(row['fm'], 'EMAIL', 1)[0];
+  const phone = fmValues(row['fm'], 'PHONE', 1)[0];
+  if (fullName === undefined && email === undefined && phone === undefined) {
+    return { fired: false, card: null };
+  }
+  const roleValue = profileValueOf(
+    itemValue(row, BITRIX24_CONTACT_ROLE_FIELD),
+    infos.get(itemFieldKey(BITRIX24_CONTACT_ROLE_FIELD)),
+    { unknownOptions: 0 },
+  );
+  const role = Array.isArray(roleValue) ? roleValue[0] : roleValue;
+  const note = itemText(row, BITRIX24_CONTACT_NOTE_FIELD);
+  return {
+    fired: false,
+    card: {
       ...(fullName === undefined ? {} : { fullName }),
       ...(position === undefined ? {} : { position }),
       ...(email === undefined ? {} : { email }),
       ...(phone === undefined ? {} : { phone }),
-    };
-  }
+      ...(role === undefined ? {} : { role }),
+      ...(note === undefined ? {} : { note }),
+    },
+  };
 }

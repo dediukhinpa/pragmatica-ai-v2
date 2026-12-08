@@ -61,6 +61,9 @@ const EMPTY_RESULT: SupplierCrmSyncResult = {
   overLimit: 0,
   linked: 0,
   newlyMissing: 0,
+  boundLegalEntity: 0,
+  boundMerged: 0,
+  disputed: 0,
 };
 
 const ENV: BackgroundCommandEnv = {
@@ -80,8 +83,9 @@ async function run(
 }
 
 describe('диспетчер разовых команд', () => {
-  test('известны команды прежних точек входа и разметка типов поставщиков', () => {
+  test('известны команды прежних точек входа, разметка типов и файл слитых карточек', () => {
     expect([...BACKGROUND_COMMAND_NAMES].sort()).toEqual([
+      'crm-merged-map',
       'crm-suppliers-sync',
       'mail-info-backfill',
       'mail-trust-survey',

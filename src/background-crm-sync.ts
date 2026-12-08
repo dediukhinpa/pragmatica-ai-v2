@@ -1,5 +1,9 @@
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { buildDocxReport } from './adapters/docx-report';
+import type { CrmMergedEntry } from './agents/suppliers/crm-sync-targets';
+import { buildCrmUnmatchedReport } from './crm-suppliers-unmatched';
+import { CrmMergedMapError, readCrmMergedMap, type CrmMergedMap } from './crm-merged-map-read';
 import type {
   SupplierCrmItem,
   SupplierCrmMissingCheck,
@@ -36,10 +40,17 @@ export const EXIT_ERROR = 1;
 export const EXIT_INCOMPLETE = 2;
 const JSON_EXTENSION = '.json';
 const TEXT_EXTENSION = '.txt';
+const WORD_EXTENSION = '.docx';
 const INDENT = 2;
 /** Примеров в каждом разделе читаемого отчёта; полный список лежит рядом, в JSON. */
 export const CRM_REPORT_EXAMPLES = 20;
-const FLAGS_WITH_VALUE = ['--report', '--max-companies', '--page-size', '--pause-ms'];
+const FLAGS_WITH_VALUE = [
+  '--report',
+  '--max-companies',
+  '--page-size',
+  '--pause-ms',
+  '--merged-map',
+];
 
 /** Разобранная командная строка. */
 export interface CrmSyncArgs {
@@ -50,11 +61,14 @@ export interface CrmSyncArgs {
   maxCompanies: number | undefined;
   pageSize: number | undefined;
   pauseMs: number | undefined;
+  /** Файл соответствия слитых при чистке 26.11 (patch-137); не задан - без него. */
+  mergedMapPath: string | undefined;
 }
 
 const USAGE =
   'использование: crm-suppliers-sync --report <файл.json> [--dry-run | --apply] ' +
-  '[--max-companies N] [--page-size N] [--pause-ms N]; без --apply ничего не пишется';
+  '[--max-companies N] [--page-size N] [--pause-ms N] [--merged-map <файл.tsv>]; ' +
+  'без --apply ничего не пишется';
 
 function numberFlag(value: string, name: string, min: number): number | { error: string } {
   const number = Number(value);
@@ -72,6 +86,7 @@ export function parseCrmSyncArgs(argv: readonly string[]): CrmSyncArgs | { error
   let maxCompanies: number | undefined;
   let pageSize: number | undefined;
   let pauseMs: number | undefined;
+  let mergedMapPath: string | undefined;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index] ?? '';
     if (arg === '--dry-run' || arg === '--apply') {
@@ -91,6 +106,10 @@ export function parseCrmSyncArgs(argv: readonly string[]): CrmSyncArgs | { error
       report = value;
       continue;
     }
+    if (arg === '--merged-map') {
+      mergedMapPath = value;
+      continue;
+    }
     const parsed = numberFlag(value, arg, arg === '--pause-ms' ? 0 : 1);
     if (typeof parsed !== 'number') return parsed;
     if (arg === '--max-companies') maxCompanies = parsed;
@@ -100,7 +119,7 @@ export function parseCrmSyncArgs(argv: readonly string[]): CrmSyncArgs | { error
   // Противоречие не угадываем: вдруг имелся в виду именно пробный проход.
   if (apply && dryRunAsked) return { error: `--dry-run и --apply несовместимы. ${USAGE}` };
   if (report === undefined) return { error: `не указан --report. ${USAGE}` };
-  return { dryRun: !apply, reportPath: report, maxCompanies, pageSize, pauseMs };
+  return { dryRun: !apply, reportPath: report, maxCompanies, pageSize, pauseMs, mergedMapPath };
 }
 
 /** Путь читаемого вида рядом с JSON-файлом: `отчёт.json` -> `отчёт.txt`. */
@@ -108,6 +127,13 @@ export function crmSyncTextPath(reportPath: string): string {
   return reportPath.endsWith(JSON_EXTENSION)
     ? `${reportPath.slice(0, -JSON_EXTENSION.length)}${TEXT_EXTENSION}`
     : `${reportPath}${TEXT_EXTENSION}`;
+}
+
+/** Путь отчёта Word рядом с JSON-файлом: `отчёт.json` -> `отчёт.docx`. */
+export function crmSyncWordPath(reportPath: string): string {
+  return reportPath.endsWith(JSON_EXTENSION)
+    ? `${reportPath.slice(0, -JSON_EXTENSION.length)}${WORD_EXTENSION}`
+    : `${reportPath}${WORD_EXTENSION}`;
 }
 
 /** Сколько раз встретилось каждое поле, по убыванию. */
@@ -121,6 +147,18 @@ function filledFields(result: SupplierCrmSyncResult): Array<[string, number]> {
   return countFields(
     result.items.filter((item) => item.action === 'enriched').flatMap((item) => item.fields),
   );
+}
+
+/** Поля новых карточек (patch-137: карточка заводится сразу со всеми полями CRM). */
+function createdFields(result: SupplierCrmSyncResult): Array<[string, number]> {
+  return countFields(
+    result.items.filter((item) => item.action === 'created').flatMap((item) => item.fields),
+  );
+}
+
+/** Поля анкеты, значения которых не разобраны и в карточку не пошли. */
+function unparsedFields(result: SupplierCrmSyncResult): Array<[string, number]> {
+  return countFields(result.items.flatMap((item) => item.unparsed ?? []));
 }
 
 function differentFields(result: SupplierCrmSyncResult): Array<[string, number]> {
@@ -142,6 +180,8 @@ export function formatCrmSyncResult(result: SupplierCrmSyncResult): string[] {
     `  needsReview: ${String(needsReview.length)}`,
     `  filterSuspects: ${String(filterSuspects.length)}`,
     ...filledFields(result).map(([field, count]) => `  enriched.${field}: ${String(count)}`),
+    ...createdFields(result).map(([field, count]) => `  created.${field}: ${String(count)}`),
+    ...unparsedFields(result).map(([field, count]) => `  unparsed.${field}: ${String(count)}`),
     ...differentFields(result).map(([field, count]) => `  differences.${field}: ${String(count)}`),
   ];
 }
@@ -238,16 +278,54 @@ function writeAtomic(path: string, text: string): void {
   renameSync(temp, path);
 }
 
-/** Записать отчёт (JSON и читаемый вид) атомарно, с правами 600. */
+/** Записать отчёт Word атомарно, с правами 600 (названия и ИНН компаний). */
+function writeWordAtomic(path: string, bytes: Uint8Array): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const temp = `${path}.tmp-${process.pid}`;
+  writeFileSync(temp, bytes, { mode: REPORT_FILE_MODE });
+  chmodSync(temp, REPORT_FILE_MODE);
+  renameSync(temp, path);
+}
+
+/**
+ * Записать отчёт (JSON, читаемый вид и Word со списком несопоставленных компаний) атомарно, с
+ * правами 600.
+ */
 export function writeCrmSyncReport(path: string, result: SupplierCrmSyncResult): void {
   writeAtomic(path, `${JSON.stringify(result, null, INDENT)}\n`);
   writeAtomic(crmSyncTextPath(path), crmSyncReportText(result));
+  writeWordAtomic(crmSyncWordPath(path), buildDocxReport(buildCrmUnmatchedReport(result)));
 }
 
 /** Зависимости команды. */
 export interface CrmSyncCommandDeps {
   runner: Pick<CrmSuppliersRunner, 'run'>;
   write?: (path: string, result: SupplierCrmSyncResult) => void;
+  /** Чтение `--merged-map`; по умолчанию - с диска (права 600). */
+  readMergedMap?: ((path: string) => CrmMergedMap) | undefined;
+}
+
+/** Файл слитых: прочитан, не задан или ошибка (текст без содержимого файла). */
+function loadMergedMap(
+  args: CrmSyncArgs,
+  deps: CrmSyncCommandDeps,
+): { entries: CrmMergedEntry[] | undefined; lines: string[] } | { error: string } {
+  if (args.mergedMapPath === undefined) return { entries: undefined, lines: [] };
+  try {
+    const map = (deps.readMergedMap ?? readCrmMergedMap)(args.mergedMapPath);
+    return {
+      entries: map.entries,
+      lines: [
+        `  mergedMap.rows: ${String(map.entries.length)}`,
+        `  mergedMap.ambiguous: ${String(map.ambiguous)}`,
+        `  mergedMap.noRemaining: ${String(map.noRemaining)}`,
+      ],
+    };
+  } catch (error) {
+    if (error instanceof CrmMergedMapError) return { error: error.message };
+    const code = error instanceof Error && 'code' in error ? String(error.code) : '';
+    return { error: `--merged-map не прочитан${code === '' ? '' : ` (${code})`}` };
+  }
 }
 
 /** Выполнить проход, вывести итог, сохранить отчёт. Возвращает код выхода. */
@@ -256,8 +334,15 @@ export async function runCrmSyncCommand(
   deps: CrmSyncCommandDeps,
   print: (line: string) => void,
 ): Promise<number> {
+  // Файл слитых читается до прохода: кривая строка - отказ целиком, без частичной записи.
+  const merged = loadMergedMap(args, deps);
+  if ('error' in merged) {
+    print(`${merged.error}; ничего не сделано`);
+    return EXIT_INCOMPLETE;
+  }
   const outcome = await deps.runner.run({
     dryRun: args.dryRun,
+    ...(merged.entries === undefined ? {} : { mergedMap: merged.entries }),
     ...(args.maxCompanies === undefined ? {} : { maxCompanies: args.maxCompanies }),
     ...(args.pageSize === undefined ? {} : { pageSize: args.pageSize }),
     ...(args.pauseMs === undefined ? {} : { pauseMs: args.pauseMs }),
@@ -268,7 +353,7 @@ export async function runCrmSyncCommand(
   }
   const { result } = outcome;
   // Сначала счётчики: если файл записать не получится, итог прохода всё равно виден.
-  for (const line of formatCrmSyncResult(result)) print(line);
+  for (const line of [...formatCrmSyncResult(result), ...merged.lines]) print(line);
   (deps.write ?? writeCrmSyncReport)(args.reportPath, result);
   if (result.stoppedBy === 'none') return EXIT_OK;
   if (result.stoppedBy === 'access_denied') {
