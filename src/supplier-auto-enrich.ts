@@ -21,16 +21,13 @@ import {
 import type { NewSupplierCards } from './adapters/supplier-new-cards';
 import type { ContactAutosaveEvidence } from './agents/order-calc/deps';
 import type { EgrulSource } from './egrul-client';
-import type { PriceItem } from './kit/domain/models';
 import { supplierSearchName } from './kit/domain/price-draft-name';
 import {
-  AUTO_CONTACT_SOURCE_PREFIX,
   contactHasRole,
   normalizeSupplierCard,
   validateSupplierCard,
   type SupplierCard,
 } from './kit/domain/supplier-card';
-import { SUPPLIER_KIND_LABELS } from './kit/domain/supplier-card-full';
 import { registryKindOfUrl } from './kit/domain/supplier-registry';
 import type { PriceRepository, SupplierRepository } from './kit/ports/repositories.owned';
 import type { RegistryRobotsPolicy } from './registry-robots';
@@ -56,11 +53,14 @@ import {
   type SwitchableRequestBudget,
 } from './supplier-auto-enrich-store';
 import {
-  BACKFILL_RULE_LABELS,
-  supplierKindsFromFacts,
-  type PriceFileFacts,
+  confidentSupplierKinds,
+  priceFileFactsOf,
+  supplierKindNote,
   type SupplierKindVerdict,
 } from './supplier-kinds-backfill';
+
+// Разбор прайсов для эвристики вида живёт рядом с правилами; имя остаётся и здесь.
+export { priceFileFactsOf };
 
 /*
  * Ночное дообогащение карточек поставщиков (patch-143, Z4). Тик плановой задачи идёт каждые
@@ -361,51 +361,31 @@ async function sitePages(
   }
 }
 
-/** Файлы прайсов поставщика для эвристики вида: строки с артикулом и с артикулом и остатком. */
-export function priceFileFactsOf(items: readonly PriceItem[]): PriceFileFacts[] {
-  const files = new Map<string, PriceFileFacts>();
-  for (const item of items) {
-    const key = item.sourceFile ?? '';
-    const file = files.get(key) ?? {
-      sourceFile: item.sourceFile ?? null,
-      skuRows: 0,
-      skuStockRows: 0,
-    };
-    if ((item.sku ?? '').trim() !== '') {
-      file.skuRows += 1;
-      if (item.stockQuantity !== undefined) file.skuStockRows += 1;
-    }
-    files.set(key, file);
-  }
-  return [...files.values()];
-}
-
-/** Вид поставщика по эвристике 08.12 (правила не меняются): данные карточки и прайсы. */
+/**
+ * Вид поставщика по эвристике 08.12 (правила не меняются): данные карточки и прайсы. Пишется
+ * только вид уверенных правил - тот же отбор, что у шорт-листа (patch-143, Z6): вид только из
+ * слабых признаков (артикулы без остатков, «завод» в адресе сайта) - сомнение, не пишется.
+ */
 async function kindVerdictOf(
   deps: AutoEnrichDeps,
   card: SupplierCard,
 ): Promise<SupplierKindVerdict> {
   const items = deps.prices === undefined ? [] : await deps.prices.listBySupplier(card.id);
-  return supplierKindsFromFacts(
-    {
-      id: card.id,
-      kinds: card.supplierKinds ?? [],
-      categories: card.supplies.categories,
-      personalizationTypes: card.personalizationTypes ?? [],
-      website: card.website ?? null,
-      offeringKinds: (card.offerings ?? []).map((offering) => offering.kind),
-      priceFiles: priceFileFactsOf(items),
-    },
-    { skuOnlyStock: true },
-  );
+  const { kinds, rules } = confidentSupplierKinds({
+    id: card.id,
+    kinds: card.supplierKinds ?? [],
+    categories: card.supplies.categories,
+    personalizationTypes: card.personalizationTypes ?? [],
+    website: card.website ?? null,
+    offeringKinds: (card.offerings ?? []).map((offering) => offering.kind),
+    priceFiles: priceFileFactsOf(items),
+  });
+  return { kinds, rules };
 }
 
-/** Заметка-источник вида: какие правила сработали и когда. */
+/** Заметка-источник вида: какие правила сработали и когда (текст - общий с шорт-листом). */
 function kindNote(verdict: SupplierKindVerdict, date: string): string {
-  const kinds = verdict.kinds.map((kind) => SUPPLIER_KIND_LABELS[kind]).join(', ');
-  const rules = verdict.rules.map((rule) => BACKFILL_RULE_LABELS[rule]).join('; ');
-  const source = `${AUTO_CONTACT_SOURCE_PREFIX}правила по данным базы (${rules}), ${date}`;
-  return `Вид поставщика: ${kinds}. ${source}`;
+  return supplierKindNote(verdict.kinds, verdict.rules, '', date);
 }
 
 /** Что найдено по карточке до записи. */

@@ -144,6 +144,10 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // шорт-лист собирается без группировки по виду.
   shortlist_supply_kind: 'info',
   shortlist_pool_kinds_failed: 'warning',
+  // patch-143 Z6: вид карточек без вида при шорт-листе (числа), сбой определения и журнала.
+  shortlist_kind_detect: 'info',
+  shortlist_kind_detect_failed: 'warning',
+  shortlist_kind_audit_failed: 'warning',
   // Веб-поиск с моделью: сбой не ломает ход, есть запасной путь (запросы по названиям позиций,
   // кандидат без обогащения), поэтому warning, а не serious.
   web_enrich_model_failed: 'warning',

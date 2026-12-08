@@ -519,3 +519,15 @@ describe('ночное дообогащение: флаг', () => {
     expect(deps?.robots).toBeDefined();
   });
 });
+
+describe('ночной проход: вид только по уверенным признакам (patch-143, Z6)', () => {
+  test('сомнение («завод» в адресе сайта, групп нет): вид не пишется', async () => {
+    const world = worldOf();
+    const supplies = { categories: [], brands: [], regions: [] };
+    await world.repo.saveCard(cardOf('elka', { supplies, website: 'https://zavod-elka.test' }));
+    await runSupplierAutoEnrichTick(world.deps);
+    const card = await stored(world, 'elka');
+    expect(card.supplierKinds ?? []).toEqual([]);
+    expect(card.notes.some((note) => note.text.startsWith('Вид поставщика'))).toBe(false);
+  });
+});

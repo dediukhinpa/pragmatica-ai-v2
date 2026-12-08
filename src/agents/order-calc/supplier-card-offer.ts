@@ -16,6 +16,7 @@ import { assertOrderOwner } from './order-access';
 import { NAMED_SUPPLIER_MAX_LENGTH } from './named-suppliers';
 import { enrichFromSite } from './supplier-enrich';
 import { siteHostOf } from './web-page-facts';
+import { detectShortlistKinds } from '../../shortlist-supplier-kinds';
 
 /**
  * Поставщик назван сотрудником, но карточки в базе нет (этап 163, решение владельца 03.11).
@@ -225,6 +226,15 @@ async function createCards(
         ...(item.website === undefined ? {} : { origin: siteHostOf(item.website) }),
       },
     );
+    // Вид новой карточки - по тем же правилам, что у кандидатов шорт-листа (patch-143, Z6):
+    // уверенный сразу пишется в карточку, сомнение не пишется и остаётся вопросом сотруднику.
+    const kind = result.created
+      ? (await detectShortlistKinds(deps, [result.card])).get(result.card.id)
+      : undefined;
+    const card =
+      kind?.status === 'detected' && kind.written
+        ? { ...result.card, supplierKinds: kind.kinds }
+        : result.card;
     // Из интернета помечаем только то, что карточка действительно получила с сайта.
     const fromWeb = result.created
       ? (Object.keys(FIELD_LABELS) as Array<keyof typeof FIELD_LABELS>)
@@ -238,7 +248,7 @@ async function createCards(
       fromWeb,
       // Тип и вид записывает classifySupplier модуля карточек: без него спрашивать незачем.
       ...(result.created && deps.supplierCards !== undefined
-        ? { followUps: cardFollowUps(result.card) }
+        ? { followUps: cardFollowUps(card) }
         : {}),
     });
     deps.log?.('supplier_card_from_site', { created: result.created, fields: fromWeb.length });
