@@ -184,16 +184,17 @@ Preflight откажет (код 3, бой не тронут), если бой �
    TABLES=(-t suppliers -t price_items -t supplier_contacts -t supplier_notes
      -t supplier_legal_entities)
    DUMP=/home/<пользователь>/backup-pre-dedup-1126/db.dump
-   sudo sh -c "docker exec -i $PG pg_restore -a ${TABLES[*]} <'$DUMP'" \
+   sudo sh -c "docker exec -i $PG pg_restore -a -f - ${TABLES[*]} <'$DUMP'" \
      | sudo docker exec -i pragmatika-app-1 bun run src/background-cli.ts crm-merged-map
    ```
 
-   Если `pg_restore` пишет «could not find block ID ... non-seekable», дамп читается не с начала:
+   `-f -` обязателен: без `-d` и `-f` этот `pg_restore` отказывает (RUNBOOK 5е). Если
+   `pg_restore` пишет «could not find block ID ... non-seekable», дамп читается не с начала:
    положить его в контейнер базы, прочитать оттуда и сразу убрать:
 
    ```bash
    sudo docker cp "$DUMP" "$PG":/tmp/pre-dedup.dump
-   sudo sh -c "docker exec -i $PG pg_restore -a ${TABLES[*]} /tmp/pre-dedup.dump" \
+   sudo sh -c "docker exec -i $PG pg_restore -a -f - ${TABLES[*]} /tmp/pre-dedup.dump" \
      | sudo docker exec -i pragmatika-app-1 bun run src/background-cli.ts crm-merged-map
    sudo docker exec "$PG" rm /tmp/pre-dedup.dump
    ```

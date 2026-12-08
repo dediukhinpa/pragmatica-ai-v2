@@ -840,15 +840,18 @@ id строки, другой `supplier_id`): цены, контакты, зам
 PG="$(sudo docker ps -q --filter label=com.docker.compose.project=pragmatika \
   --filter label=com.docker.compose.service=postgres)"
 DUMP=/home/<пользователь>/backup-pre-dedup-1126/db.dump
-sudo sh -c "docker exec -i $PG pg_restore -a -t suppliers -t price_items \
+sudo sh -c "docker exec -i $PG pg_restore -a -f - -t suppliers -t price_items \
   -t supplier_contacts -t supplier_notes -t supplier_legal_entities <'$DUMP'" \
   | sudo docker exec -i pragmatika-app-1 bun run src/background-cli.ts crm-merged-map
 ```
 
+`-f -` обязателен: без `-d` и без `-f` этот `pg_restore` отказывает («one of -d/--dbname and
+-f/--file must be specified»; проверено на бою 08.12).
+
 Если `pg_restore` пишет «could not find block ID ... non-seekable», дамп читается не с
 начала. Тогда положить его в контейнер базы и сразу убрать:
 `sudo docker cp "$DUMP" "$PG":/tmp/pre-dedup.dump`, та же команда с
-`pg_restore ... /tmp/pre-dedup.dump` вместо `<'$DUMP'`, затем
+`pg_restore -a -f - ... /tmp/pre-dedup.dump` вместо `<'$DUMP'`, затем
 `sudo docker exec "$PG" rm /tmp/pre-dedup.dump`.
 
 Второй дамп до чистки (путь уточнить у владельца) - та же команда с другим `DUMP`. Файл
@@ -1707,6 +1710,42 @@ bash tools/build-patch-136-package.sh --out <каталог> --lock <images.lock
 ```bash
 bash tools/build-patch-137-package.sh --out <каталог> --lock <images.lock 1.3.3-pragmatika.4> \
   --prev-lock <lock patch-136> --signatures <вывод verify-signatures.sh> --tgz <архив>
+```
+
+## 5р. patch-138: файл слитых карточек с текстовыми id (`--merged-map`)
+
+Подробно, с командами - `deploy/patch-138/OWNER-RUNBOOK.md` (в пакете - `OWNER-RUNBOOK.md`).
+Меняется один образ - `app` (`1.3.3-pragmatika.5`, платформа та же 1.3.3): читатель
+`--merged-map` принимает id карточек как текст (на бою - `sup-` и 16 знаков), ИНН не по формату
+только считается (`mergedMap.badInns`). `documents` и прочие образы остаются от patch-137.
+Миграций и новых переменных нет, `.env` и compose патч не меняет. Порядок:
+
+1. **Бэкап.** Копия `.env` (OWNER-RUNBOOK, шаг 2). Патч сам копирует весь `deploy`.
+2. **patch-138.** Ставится только поверх боя после patch-137 (`images.lock`
+   `1.3.3-pragmatika.4`, сумма ключей `BAI_*` закреплена в патче); иначе отказ с кодом 3
+   «сначала patch-137». Сначала `--preflight-only --images-tar <архив>` (код 0), затем то же без
+   `--preflight-only`. Патч заменяет только `images.lock` и пересоздаёт `app`.
+3. **Проверка.** OWNER-RUNBOOK, шаг 4.
+4. **Файл слитых заново** (пересоздание `app` стёрло `/tmp/crm-suppliers-sync`):
+   `crm-merged-map` по двум дампам с `pg_restore -a -f -` (5е, «Слитые при чистке 26.11: файл
+   соответствия»).
+5. **Сверка 5е с `--merged-map`**: пробный прогон, `mergedMap.badInns`, «Стоп перед
+   `--apply`», решение владельца, копия базы, `--apply`. Если бой уже записал без файла, повтор
+   с файлом нужен только для `ambiguous`, повторный прогон остального не меняет.
+6. **Красная зона.** Шаги на бою и откат выполняет только владелец (или labops-ac с его
+   разрешения); разработчик только собирает пакет.
+
+**Откат.** `sudo bash patch.sh --rollback` из каталога пакета: `images.lock` из бэкапа, `app` на
+образе patch-137, проверка `/ready`, ботов и образов. Шагов с базой нет. Записи сверки
+откатываются отдельно (5е, «Откат») - до отката патча.
+
+**Сборка пакета** (разработчик; HEAD - на платформе 1.3.3, без правок `services/`, `db/`,
+`deploy/platform/`, `deploy/compose*` и без новых переменных относительно боя после patch-137;
+подкоманды `background-cli.ts` и файлы `src/*.ts` из OWNER-RUNBOOK есть в HEAD):
+
+```bash
+bash tools/build-patch-138-package.sh --out <каталог> --lock <images.lock 1.3.3-pragmatika.5> \
+  --prev-lock <lock patch-137> --signatures <вывод verify-signatures.sh> --tgz <архив>
 ```
 
 ## 6. Известные хвосты

@@ -18,7 +18,9 @@ import {
   readCrmMergedMap,
   type CrmMergedMap,
 } from '../../src/crm-merged-map-read';
+import { formatMergedMap } from '../../src/crm-merged-map';
 import { buildCrmUnmatchedReport } from '../../src/crm-suppliers-unmatched';
+import { newCardId } from '../../src/agents/suppliers/card-fields';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import type { CrmSupplierCompany } from '../../src/kit/ports/crm-suppliers';
 import { OPTIONS, allCards, build, company, seed } from '../agents/suppliers-crm-sync-support';
@@ -53,44 +55,57 @@ function lostCompany(extra: Partial<CrmSupplierCompany> = {}): CrmSupplierCompan
   });
 }
 
+/**
+ * id карточек в формате боя (`newCardId`: «sup-» и 16 знаков хэша), а не числа: на числовых id
+ * тесты не поймали отказ читателя на настоящем файле (patch-138).
+ */
+const cardId = (name: string): string => newCardId({ name, inn: undefined });
+const D1 = cardId('Удалённая 1');
+const D2 = cardId('Удалённая 2');
+const D3 = cardId('Удалённая 3');
+const D4 = cardId('Удалённая 4');
+const R1 = cardId('Оставшаяся 1');
+const R2 = cardId('Оставшаяся 2');
+
 function entry(remainingId: string | null, extra: Partial<CrmMergedEntry> = {}): CrmMergedEntry {
   const inns = [INN_GAMMA, INN_BETA];
-  return { deletedId: '501', inns, name: 'Бета Подарки', remainingId, ...extra };
+  return { deletedId: D1, inns, name: 'Бета Подарки', remainingId, ...extra };
 }
 
 describe('чтение файла слитых', () => {
   test('пять колонок, несколько ИНН через запятую, пометки', () => {
     const text =
-      `501\t${INN_GAMMA},${INN_BETA}\tБета Подарки\t42\t\n` +
-      '502\t\tБез ИНН\t43\t\n' +
-      `503\t${INN_ALPHA}\tДвойная\t\tambiguous\n` +
-      '504\t\tПропавшая\t\tno-remaining\n';
+      `${D1}\t${INN_GAMMA},${INN_BETA}\tБета Подарки\t${R1}\t\n` +
+      `${D2}\t\tБез ИНН\t${R2}\t\n` +
+      `${D3}\t${INN_ALPHA}\tДвойная\t\tambiguous\n` +
+      `${D4}\t\tПропавшая\t\tno-remaining\n`;
     const map = parseCrmMergedMap(text);
     expect(map.entries).toEqual([
-      { deletedId: '501', inns: [INN_GAMMA, INN_BETA], name: 'Бета Подарки', remainingId: '42' },
-      { deletedId: '502', inns: [], name: 'Без ИНН', remainingId: '43' },
+      { deletedId: D1, inns: [INN_GAMMA, INN_BETA], name: 'Бета Подарки', remainingId: R1 },
+      { deletedId: D2, inns: [], name: 'Без ИНН', remainingId: R2 },
       {
-        deletedId: '503',
+        deletedId: D3,
         inns: [INN_ALPHA],
         name: 'Двойная',
         remainingId: null,
         mark: 'ambiguous',
       },
-      { deletedId: '504', inns: [], name: 'Пропавшая', remainingId: null, mark: 'no-remaining' },
+      { deletedId: D4, inns: [], name: 'Пропавшая', remainingId: null, mark: 'no-remaining' },
     ]);
-    expect(map).toMatchObject({ ambiguous: 1, noRemaining: 1 });
+    expect(map).toMatchObject({ ambiguous: 1, noRemaining: 1, badInns: 0 });
     expect(parseCrmMergedMap('').entries).toEqual([]);
   });
 
   test.each([
-    ['четыре колонки', '501\t\tИмя\t42\n', 1],
-    ['нечисловой удалённый id', `501\t\tИмя\t42\t\nабв\t\tИмя\t42\t\n`, 2],
-    ['нечисловой оставшийся id', '501\t\tИмя\tx42\t\n', 1],
-    ['неизвестная пометка', '501\t\tИмя\t\tmaybe\n', 1],
-    ['пометка при оставшемся id', '501\t\tИмя\t42\tambiguous\n', 1],
-    ['ИНН с пробелом', `501\t${INN_ALPHA}, ${INN_BETA}\tИмя\t42\t\n`, 1],
-    ['пустая строка в середине', '501\t\tИмя\t42\t\n\n502\t\tИмя\t43\t\n', 2],
-    ['нет перевода строки в конце', '501\t\tИмя\t42\t', 1],
+    ['четыре колонки', `${D1}\t\tИмя\t${R1}\n`, 1],
+    ['удалённый id с пробелом', `${D1}\t\tИмя\t${R1}\t\nsup 12\t\tИмя\t${R1}\t\n`, 2],
+    ['оставшийся id с пробелом', `${D1}\t\tИмя\tsup 42\t\n`, 1],
+    ['без пометки и без оставшегося id', `${D1}\t\tИмя\t\t\n`, 1],
+    ['id длиннее 64 знаков', `${'a'.repeat(65)}\t\tИмя\t${R1}\t\n`, 1],
+    ['неизвестная пометка', `${D1}\t\tИмя\t\tmaybe\n`, 1],
+    ['пометка при оставшемся id', `${D1}\t\tИмя\t${R1}\tambiguous\n`, 1],
+    ['пустая строка в середине', `${D1}\t\tИмя\t${R1}\t\n\n${D2}\t\tИмя\t${R2}\t\n`, 2],
+    ['нет перевода строки в конце', `${D1}\t\tИмя\t${R1}\t`, 1],
   ])('кривая строка (%s) - отказ с номером строки, без содержимого', (_case, text, line) => {
     let caught: unknown;
     try {
@@ -101,6 +116,45 @@ describe('чтение файла слитых', () => {
     expect(caught).toBeInstanceOf(CrmMergedMapError);
     expect((caught as CrmMergedMapError).line).toBe(line);
     expect((caught as CrmMergedMapError).message).not.toContain('Имя');
+  });
+
+  test('числовые id (старые фикстуры) по-прежнему читаются', () => {
+    const map = parseCrmMergedMap('501\t\tИмя\t42\t\n');
+    expect(map.entries[0]).toMatchObject({ deletedId: '501', remainingId: '42' });
+  });
+
+  test('ИНН не по формату (грязные данные карточки) не валит строку: пропуск и счётчик', () => {
+    const text = `${D1}\t${INN_ALPHA}, ${INN_BETA},12-34,\tИмя\t${R1}\t\n`;
+    const map = parseCrmMergedMap(text);
+    expect(map.entries[0]?.inns).toEqual([INN_ALPHA, INN_BETA]);
+    expect(map.badInns).toBe(2);
+  });
+
+  test('файл, записанный crm-merged-map, читается без потерь (id боя, ИНН, пометки)', () => {
+    const text = formatMergedMap([
+      {
+        deletedId: D1,
+        inns: `${INN_GAMMA},${INN_BETA}`,
+        name: 'Бета\tПодарки',
+        remainingId: R1,
+        mark: '',
+      },
+      { deletedId: D2, inns: '', name: 'Без ИНН', remainingId: '', mark: 'ambiguous' },
+      { deletedId: D3, inns: INN_ALPHA, name: 'Тестовая', remainingId: '', mark: 'no-remaining' },
+    ]);
+    const map = parseCrmMergedMap(text);
+    expect(map.entries).toEqual([
+      { deletedId: D1, inns: [INN_GAMMA, INN_BETA], name: 'Бета Подарки', remainingId: R1 },
+      { deletedId: D2, inns: [], name: 'Без ИНН', remainingId: null, mark: 'ambiguous' },
+      {
+        deletedId: D3,
+        inns: [INN_ALPHA],
+        name: 'Тестовая',
+        remainingId: null,
+        mark: 'no-remaining',
+      },
+    ]);
+    expect(map).toMatchObject({ ambiguous: 1, noRemaining: 1, badInns: 0 });
   });
 
   test('файл с правами шире 600 не читается', () => {
@@ -271,6 +325,7 @@ describe('команда crm-suppliers-sync: --merged-map, числа и Word', 
       entries: [{ deletedId: '501', inns: [INN_BETA], name: 'Бета Подарки', remainingId: '0' }],
       ambiguous: 0,
       noRemaining: 0,
+      badInns: 0,
     }));
     expect(outcome.code).toBe(EXIT_OK);
     expect(outcome.printed).toContain('mergedMap.rows: 1');
