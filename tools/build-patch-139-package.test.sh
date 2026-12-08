@@ -137,7 +137,11 @@ cp "$PATCH_SH" "$REPO/deploy/patch-139/patch.sh"
 cp "$ROOT/deploy/patch-139/OWNER-RUNBOOK.md" "$REPO/deploy/patch-139/OWNER-RUNBOOK.md"
 # Пометки «уточнить» (до влития итогового кода) проверяет свой случай ниже; здесь их снимаем.
 sed -i 's/уточнить по итоговой ветке/см. RUNBOOK/g' "$REPO/deploy/patch-139/OWNER-RUNBOOK.md"
-write_cli crm-merged-map
+# Подкоманды точки входа в prod временного репозитория - все, что называет runbook.
+RB_CMDS="$({ grep -oE 'background-cli\.ts[[:space:]]+[a-z][a-z0-9-]*' \
+  "$REPO/deploy/patch-139/OWNER-RUNBOOK.md" || true; } | awk '{ print $2 }' | LC_ALL=C sort -u)"
+# shellcheck disable=SC2086
+write_cli crm-merged-map $RB_CMDS
 cp "$HERE/transfer-images-139.sh" "$REPO/tools/"
 commit prod
 
