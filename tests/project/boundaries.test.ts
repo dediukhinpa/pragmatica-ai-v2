@@ -66,6 +66,8 @@ const OWNED_ROOT_FILES = [
   'outgoing-guard-stream.ts',
   'table-files.ts',
   'file-timeouts.ts',
+  // Связка с п.5 платформы (08.12): вложения-таблицы файлом на диске.
+  'attachment-files.ts',
   'reply-language.ts',
   'legacy-tool-texts.ts',
   'legacy-tools.ts',

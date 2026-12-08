@@ -49,6 +49,8 @@ PROJECT_SPECS = {
     ("src/adapters/http/http-price-file-editor.ts", "../../../price-edit-refusal"),
     ("src/adapters/http/http-price-file-editor.ts", "../../../file-timeouts"),
     ("src/application/agents/order-calc/attachment-context.ts", "../../file-timeouts"),
+    ("src/application/agents/order-calc/attachment-context.ts", "../../attachment-files"),
+    ("src/application/agents/order-calc/chat-file-bytes.ts", "../../attachment-files"),
     ("src/application/agents/suppliers/confirm-card-right.ts", "../../access-actions"),
     ("src/application/agents/documents/declaration.ts", "../../documents-template-sender"),
     ("src/application/agents/documents/declaration.ts", "../../documents-paged-reader"),
