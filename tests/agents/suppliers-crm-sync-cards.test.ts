@@ -82,11 +82,14 @@ describe('запись из CRM в карточку с новыми полями
     const result = await run();
     const after = await cardOf(before.id);
     expect(result).toMatchObject({ enriched: 1 });
-    expect(result.items[0]?.fields).toEqual(['kpp']);
+    expect([...(result.items[0]?.fields ?? [])].sort()).toEqual(['contactsAppended', 'kpp']);
     expect(after.kpp).toBe('770701001');
-    expect(keep(after)).toEqual(keep(before));
-    // Контакты в карточке есть: новый человек из CRM - расхождение, а не запись.
-    expect(result.items[0]?.differences.map(({ field }) => field)).toContain('contacts');
+    // patch-139: новый человек из CRM дописан в конец, прежние контакты с ролями целы.
+    expect({ ...keep(after), contacts: after.contacts.slice(0, before.contacts.length) }).toEqual(
+      keep(before),
+    );
+    expect(after.contacts.at(-1)).toMatchObject({ email: 'new@vega.test', isPrimary: false });
+    expect(result.items[0]?.differences.map(({ field }) => field)).not.toContain('contacts');
   });
 
   test('пробный проход обещает ровно то, что делает настоящий', async () => {

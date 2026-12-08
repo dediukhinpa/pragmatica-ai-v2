@@ -173,6 +173,16 @@ export interface CompanyApplyDeps {
 export const SUPPLIER_CRM_CREATE_NEW = true;
 /** Имя в итогах: юрлицо компании дописано в карточку (patch-137). */
 export const LEGAL_ENTITIES_FIELD = 'legalEntities';
+/**
+ * Имена в итогах (patch-139): контакты CRM дописаны в непустой список карточки; часть контактов
+ * не дописана, потому что список дошёл до предела карточки.
+ */
+export const CONTACTS_APPENDED_FIELD = 'contactsAppended';
+export const CONTACTS_OVER_LIMIT_FIELD = 'contactsOverLimit';
+const WEBSITE_FIELD = 'website';
+
+/** Контакт на входе записи (как в полях карточки). */
+type IncomingContact = NonNullable<SupplierCardFields['contacts']>[number];
 
 /** Непустые значения поля контактов в сравнимом виде. */
 function contactKeys(
@@ -212,17 +222,50 @@ export function crmDifferences(
   }
   for (const { field, current, proposed } of findEnrichmentConflicts(card, fields)) {
     if (!DIFFERENCE_FIELDS.has(field)) continue;
+    // Тот же сайт с другой схемой, `www.`, путём или портом - не расхождение (patch-139).
+    if (field === WEBSITE_FIELD && siteHost(current) === siteHost(proposed)) continue;
     differences.push({ field, current, proposed, fingerprint: stableHash([current, proposed]) });
   }
-  if (card.contacts.length > 0) {
-    const known = contactKeys(card.contacts);
-    const absent = [...contactKeys(fields.contacts ?? [])].filter((key) => !known.has(key)).sort();
-    // Значений контактов в расхождении нет: итог уходит в файл отчёта и сообщение сотруднику.
-    if (absent.length > 0) {
-      differences.push({ field: CONTACTS_FIELD, fingerprint: stableHash(absent) });
-    }
-  }
+  // Контакты больше не расхождение (patch-139): новые люди из CRM дописываются в карточку
+  // (`contactsToAppend`), а совпавшие по почте, телефону или ФИО уже в ней есть.
   return differences;
+}
+
+/**
+ * Узел сайта для сравнения (patch-139, решение владельца 08.12): без схемы, `www.`, порта,
+ * пути, хвостового `/` и регистра. Не разбирается как адрес - текст без регистра.
+ */
+export function siteHost(link: string): string {
+  const text = link.trim();
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//iu.test(text) ? text : `https://${text}`);
+    return url.hostname.toLowerCase().replace(/^www\./u, '').replace(/\.$/u, '');
+  } catch {
+    return text.toLowerCase();
+  }
+}
+
+/**
+ * Контакты CRM, которых в карточке нет (patch-139, решение владельца 08.12): ни один ключ
+ * (почта, телефон, ФИО - `contactKeys`) не совпал с контактами карточки. Дописываются без
+ * удаления и замены и не больше предела карточки (`MAX_CONTACTS`): лишние не пишутся, а
+ * считаются в `skipped`. Повторный запуск ничего не дописывает - все ключи уже в карточке.
+ */
+export function contactsToAppend(
+  card: Pick<SupplierCard, 'contacts'>,
+  incoming: readonly IncomingContact[] | undefined,
+): { append: IncomingContact[]; skipped: number } {
+  const known = contactKeys(card.contacts);
+  const fresh: IncomingContact[] = [];
+  for (const contact of incoming ?? []) {
+    const keys = [...contactKeys([contact])];
+    if (keys.length === 0 || keys.some((key) => known.has(key))) continue;
+    // Один человек дважды в CRM дописывается один раз.
+    for (const key of keys) known.add(key);
+    fresh.push(contact);
+  }
+  const room = Math.max(0, MAX_CONTACTS - card.contacts.length);
+  return { append: fresh.slice(0, room), skipped: Math.max(0, fresh.length - room) };
 }
 
 /** Поле карточки пусто: значения нет, пустая строка или пустой список. */
@@ -275,7 +318,8 @@ function emptyTurnover(
 
 /**
  * Поля компании, которых в карточке нет: только их разрешено записать. Название не пишется
- * никогда, контакты - только в пустой список, поля анкеты - только в пустые поля.
+ * никогда, поля анкеты - только в пустые поля. Контакты: в пустой список - все, в непустой -
+ * только новые люди (`contactsToAppend`, patch-139).
  */
 export function emptyFieldsOnly(
   card: SupplierCard,
@@ -288,7 +332,12 @@ export function emptyFieldsOnly(
   }
   emptyVat(card, fields, fill);
   emptyTurnover(card, fields, fill);
-  if (card.contacts.length === 0 && fields.contacts !== undefined) fill.contacts = fields.contacts;
+  if (card.contacts.length === 0 && fields.contacts !== undefined) {
+    fill.contacts = fields.contacts;
+  } else {
+    const { append } = contactsToAppend(card, fields.contacts);
+    if (append.length > 0) fill.contacts = append;
+  }
   return fill;
 }
 
@@ -534,27 +583,43 @@ async function fillCard(
     !overLimit &&
     (crmTypeChange(card, plan.statuses) !== null ||
       (plan.entityOf !== undefined && legalEntityToAdd(card, plan.entityOf) !== null));
-  if (fillKeys.length === 0 && !direct) return { ...base, kind: 'unchanged', fields: [] };
+  // Новые люди из CRM, которым не хватило места в карточке, считаются (patch-139).
+  const overflow =
+    card.contacts.length > 0 && contactsToAppend(card, prepared.contacts).skipped > 0
+      ? [CONTACTS_OVER_LIMIT_FIELD]
+      : [];
+  if (fillKeys.length === 0 && !direct) return { ...base, kind: 'unchanged', fields: overflow };
   if (overLimit) return { ...base, kind: 'over_limit', fields: fillKeys };
   let outcome: CompanyApplied = { ...base, kind: 'unchanged', fields: [] };
   let after = card;
+  // Дописаны ли контакты в непустой список - по карточке, которую видит запись.
+  let appendsContacts = card.contacts.length > 0;
   if (fillKeys.length > 0) {
     // Карточка названа явно: поля отобраны для неё, в другую они попасть не должны. Пустое
     // отбирается заново по карточке, которую запись читает перед сохранением: между чтением
     // выше и записью карточку могли дополнить (сотрудник добавил контакт), и прежний отбор
-    // дописал бы контакты CRM в уже непустой список.
+    // записал бы все контакты CRM, в том числе человека, которого сотрудник уже добавил.
     const written = await plan.run(
       plan.fields,
       {
         createIfMissing: false,
-        writableFilter: (safe, current) =>
-          isOverLimit(current) ? {} : emptyFieldsOnly(current, safe),
+        writableFilter: (safe, current) => {
+          appendsContacts = current.contacts.length > 0;
+          return isOverLimit(current) ? {} : emptyFieldsOnly(current, safe);
+        },
       },
       card.id,
     );
     outcome = outcomeOf(written);
     after = written.card ?? card;
+    // В непустой список контакты дописываются: в итогах это отдельное число (patch-139).
+    if (appendsContacts) {
+      outcome.fields = outcome.fields.map((field) =>
+        field === CONTACTS_FIELD ? CONTACTS_APPENDED_FIELD : field,
+      );
+    }
   }
+  outcome.fields = [...outcome.fields, ...overflow];
   if (outcome.kind === 'enriched' || outcome.kind === 'unchanged') {
     // Тип и юрлицо - отдельной записью и по свежей карточке (решения владельца 08.12).
     const extra = await writeCrmDirect(deps, card.id, plan.statuses, plan.entityOf);
