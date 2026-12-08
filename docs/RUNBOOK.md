@@ -1845,6 +1845,55 @@ bash tools/build-patch-139-package.sh --out <каталог> --lock <images.lock
   --prev-lock <lock patch-138> --signatures <вывод verify-signatures.sh> --tgz <архив>
 ```
 
+## 5т. patch-142: воспроизведение ответов модели (проверка цен, сравнение, страницы)
+
+Разовый контейнер из образа `app` (текущего боя - «до», patch-142 - «после»), сеть контейнера
+`app`, его окружение, скрипт смонтирован только для чтения. База - только чтение (строки прайсов
+и карточки). Запускает связной; итог - числа в выводе, сырые ответы - на сервере.
+
+```bash
+set -euo pipefail
+APP="$(docker ps -q --filter label=com.docker.compose.project=<проект> \
+  --filter label=com.docker.compose.service=app)"
+IMG="$(docker inspect -f '{{.Image}}' "$APP")"
+SRC=<копия ветки feature/model-answers-142 на сервере>
+OUT="/srv/pragmatika-eval/model-answers-$(date -u +%Y%m%dT%H%M)"
+install -d -m 700 "$OUT"
+docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
+  -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
+  -v "$SRC/src/kit/domain/model-answer.ts:/app/project/src/kit/domain/model-answer.ts:ro" \
+  -v "$OUT:/out" --entrypoint bun "$IMG" \
+  eval/model-answers/measure.ts --out /out --runs 10 --reasoning default --max-cost-usd 1
+```
+
+- Ключи: `--reasoning default|on|off|off-reasoning|off-thinking` (поля, которые команда сама
+  добавляет в тело запроса к шлюзу: `reasoning.effort=none`, `thinking.type=disabled`; app их
+  не шлёт), `--runs` (по умолчанию 10), `--calls relevance,compare,rating,enrich,digest`,
+  `--batch N` (пачка проверки цен; без ключа - как в образе), `--sites 2` (сайтов для страниц),
+  `--keep-words кружк`, `--drop-words визитк,лент,бейдж`, `--max-cost-usd` (по умолчанию 1).
+- Доказать, что потолок дают рассуждения: два прогона на тех же входах - `--reasoning default`
+  и `--reasoning off` (`--runs 3`), сравнить `out`, `thinking`, `stop`; `status=400/403` при `off`
+  - шлюз не пропускает поле, тогда выключение - настройкой алиаса (отчёт patch-142).
+- Вывод: строка на каждый ответ шлюза (`ok`, `code`, `stop`, `in`/`out`, `thinking`,
+  `loopChars`, `dupLines`, `windowRepeat`, `zodPath`, `usd`), строка на прогон проверки цен
+  (`unverified` - строки, проверка которых не удалась, `skipped` - ключ пропущен моделью в
+  ответившей пачке, `kept`, `dropped`, `wrongIds` - хэши строк, без названий), итог `summary`
+  (доля успешных ответов по вызовам, `relevanceFailedRuns`). Текстов ответов в выводе нет.
+- Приёмка patch-142 (образ «после», `--runs 10`): `relevanceFailedRuns=0`, `relevanceWrongRuns=0`
+  (визитки и ленты отсеяны, кружки остались); «до» - тот же запуск на текущем образе, для
+  сравнения доли успешных пачек (`relevanceOkShare`).
+- Пишет: `$OUT/raw/*.json` (сырые тела ответов шлюза, 600), `$OUT/shapes.jsonl` (обезличенные
+  формы ответов для контрактных тестов: буквы - `x`, длинные числа - нули, ключи и оценки как
+  есть; 600), `$OUT/summary.json` (600). В боевую базу приложения - ничего.
+- Неизбежные записи вне `$OUT`: строки `LiteLLM_SpendLogs` шлюза на каждый вызов; вызовы
+  основного маршрута (проверка цен, сравнение, рейтинг; страницы и сводка - только при
+  `WEB_PAGE_MODEL_ROUTE=false`) идут через псевдонимизатор и добавляют его записи токенов в
+  тредах `price-relevance`, `shortlist-compare`, `supplier-rating`. Без них - `--calls
+  enrich,digest` при `WEB_PAGE_MODEL_ROUTE=true`. Чтение сайтов - читателем страниц платформы,
+  без записи аудита хода.
+- После разбора: `rm -rf "$OUT"` (сырые ответы содержат токены псевдонимизации и тексты страниц).
+
 ## 6. Известные хвосты
 
 - `pragmatika-cert-expiry.service` падает с `203/EXEC` с начала ноября: у

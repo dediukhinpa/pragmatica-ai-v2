@@ -11,6 +11,7 @@ import {
 } from '../../kit/domain/web-candidate';
 import { registrableDomain } from '@business-ai/core';
 import { type PurchaseRequest } from '../../kit/domain/models';
+import { ModelAnswerError, modelAnswerLogFields } from '../../kit/domain/model-answer';
 import type { WebSearchHit } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
 import {
@@ -201,9 +202,21 @@ export async function withTimeout<T>(
   }
 }
 
-/** Код ошибки для журнала (без текста: в нём могли быть данные заявки). */
+/**
+ * Код ошибки для журнала (без текста: в нём могли быть данные заявки). Негодный ответ модели
+ * после повтора - его код (`answer_repetitive`, `truncated`, `schema`...), а не имя класса.
+ */
 export function codeOf(error: unknown): string {
+  if (error instanceof ModelAnswerError) return error.last.code;
   return error instanceof Error ? error.name : 'unexpected';
+}
+
+/**
+ * Поля журнала по сбою вызова модели: код и, у негодного ответа, причина остановки, длина
+ * ответа, путь первой ошибки схемы и число попыток (patch-142). Текста ответа нет.
+ */
+export function failureFields(error: unknown): Record<string, string | number> {
+  return error instanceof ModelAnswerError ? modelAnswerLogFields(error) : { code: codeOf(error) };
 }
 
 /**

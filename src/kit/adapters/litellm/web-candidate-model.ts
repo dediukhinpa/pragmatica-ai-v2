@@ -5,7 +5,15 @@ import {
   totalWebPiiCounts,
   WEB_PII_KINDS,
 } from '@business-ai/core';
+import { z } from 'zod';
 import { extractWebPageFactsByCode, mergeCodeContacts } from '../../domain/web-candidate';
+import {
+  ModelAnswerError,
+  answerTokenCeiling,
+  extractModelJson,
+  modelAnswerLogFields,
+} from '../../domain/model-answer';
+import { completeWithSchema } from './model-schema-call';
 import { SUPPLIER_DIGEST_LABELS, SUPPLIER_DIGEST_SECTIONS } from '../../domain/supplier-digest';
 import type { WebPageSanitized, WebPagePiiStripMode, WebPiiCounts } from '@business-ai/core';
 import type { ModelGateway, ModelRequest, WebSiteLink } from '@business-ai/core';
@@ -45,23 +53,40 @@ const PLAN_ANSWER_MAX_TOKENS = 300;
 export const WEB_ENRICH_ANSWER_CUT = 'answer_cut';
 export const WEB_ENRICH_ANSWER_UNPARSED = 'answer_unparsed';
 /**
- * Ответ обогатителя - небольшой JSON из шести полей (замер 28.10 на 9 сайтах: 97-176 знаков,
- * 54-95 выходных токенов), но в выходные токены входит и скрытое рассуждение модели: у одного
- * сайта 547 токенов при ответе в 109 знаков. Прежние 400 съедались рассуждением, и в бою 34 из
- * 73 ответов обрывались до JSON - факты терялись молча. 2000 - около 4x от максимума замера;
- * платятся только выданные токены. Обрыв теперь виден в журнале (`answer_cut`).
+ * Оценка ответа обогатителя в токенах: JSON из шести полей (замер 28.10 на 9 сайтах: 54-95
+ * выходных токенов) плюс цена на каждую позицию. Потолок вывода - `answerTokenCeiling` от оценки
+ * (запас на скрытое рассуждение внутри): на маршруте страниц прежде стояли ровно 8192, и модель
+ * шлюза выписывала их целиком (бой 08.12, `answer_cut`, 29 с).
  */
-const ENRICH_ANSWER_MAX_TOKENS = 2000;
+const ENRICH_ANSWER_BASE_TOKENS = 150;
+const ENRICH_ANSWER_TOKENS_PER_ITEM = 120;
+
+/** Потолок вывода обогатителя для страницы с `items` позициями. */
+export function enrichAnswerTokens(items: number): number {
+  return answerTokenCeiling(
+    ENRICH_ANSWER_BASE_TOKENS + ENRICH_ANSWER_TOKENS_PER_ITEM * Math.max(1, items),
+  );
+}
 /**
  * Ответ проверки названия и выбора сайта - JSON из одного поля, но в выходные токены входит
  * скрытое рассуждение модели (см. замер выше): берём тот же запас, платятся только выданные.
  */
 const SITE_ANSWER_MAX_TOKENS = 2000;
 /**
- * Ответ сводки - до двенадцати цитат (около 3000 знаков) и скрытое рассуждение модели; платятся
- * только выданные токены.
+ * Оценка ответа сводки в токенах: до двенадцати цитат (до 200 знаков, около 120 токенов с полями).
+ * Потолок - `answerTokenCeiling` от оценки, около 7000 (меньше 8192 маршрута страниц, которые
+ * модель шлюза выписывала целиком: бой 08.12, `supplier_digest_failed`, 41 с).
  */
-const DIGEST_ANSWER_MAX_TOKENS = 4000;
+const DIGEST_ANSWER_BASE_TOKENS = 100;
+const DIGEST_ANSWER_TOKENS_PER_QUOTE = 120;
+const DIGEST_QUOTES_MAX = 12;
+export const DIGEST_ANSWER_MAX_TOKENS = answerTokenCeiling(
+  DIGEST_ANSWER_BASE_TOKENS + DIGEST_ANSWER_TOKENS_PER_QUOTE * DIGEST_QUOTES_MAX,
+);
+/** Ответ обогатителя - объект полей; поля проверяет `parseWebPageFacts`. */
+const enrichAnswerSchema = z.record(z.string(), z.unknown());
+/** Ответ сводки - список цитат; цитаты сверяет `acceptQuotes`. */
+const digestAnswerSchema = z.object({ items: z.array(z.unknown()) });
 /** Самый длинный запрос, который просим составить (знаки). */
 const PLAN_QUERY_MAX_CHARS = 100;
 /** Сколько запросов просим составить. */
@@ -204,16 +229,12 @@ export const DIGEST_SYSTEM_PROMPT = [
   'без пояснений.',
 ].join('\n');
 
-/** JSON-объект из текста ответа (модель могла обернуть его в блок кода). */
+/**
+ * JSON-объект из текста ответа: терпимый разбор (блок кода, текст вокруг, первый сбалансированный
+ * объект, кавычки из восстановления псевдонимизатора) - `extractModelJson`.
+ */
 export function extractJson(text: string): unknown {
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start === -1 || end <= start) return null;
-  try {
-    return JSON.parse(text.slice(start, end + 1));
-  } catch {
-    return null;
-  }
+  return extractModelJson(text);
 }
 
 /** Планировщик запросов: заявка и поля формы уходят модели через шлюз псевдонимизации. */
@@ -268,7 +289,7 @@ export function buildWebPageRequest(
   return {
     model,
     threadId,
-    maxTokens: ENRICH_ANSWER_MAX_TOKENS,
+    maxTokens: enrichAnswerTokens(page.items?.length ?? 0),
     messages: [
       { role: 'system', content: ENRICH_SYSTEM_PROMPT },
       { role: 'user', content: `Страница (JSON):\n<<<${JSON.stringify(body)}>>>` },
@@ -356,8 +377,23 @@ export interface WebCandidateEnricherOptions extends WebPagePiiStripOptions {
    * шлюза или ядра, таймаут) вместо ошибки вернуть разбор страницы кодом без модели.
    */
   codeFallback?: boolean;
-  /** Сообщить об откате (только код ошибки): событие `web_enrich_page_fallback`. */
-  onFallback?: (code: string) => void;
+  /**
+   * Сообщить об откате: код ошибки и, у негодного ответа модели, причина остановки, длина и путь
+   * ошибки схемы (без текста ответа) - событие `web_enrich_page_fallback`.
+   */
+  onFallback?: (code: string, fields?: Record<string, string | number>) => void;
+}
+
+/**
+ * Прежний код отката для негодного ответа: обрыв пределом и цикл - `answer_cut`, остальное -
+ * `answer_unparsed` (имена событий журнала и панелей не меняются, точный код - в поле `code`
+ * полей отказа).
+ */
+function answerFallbackCode(error: ModelAnswerError): string {
+  const code = error.last.code;
+  return code === 'truncated' || code === 'answer_repetitive'
+    ? WEB_ENRICH_ANSWER_CUT
+    : WEB_ENRICH_ANSWER_UNPARSED;
 }
 
 /** Обогатитель: тексты страницы уходят модели через шлюз; контакты юрлица - как обычно. */
@@ -378,25 +414,27 @@ export class ModelWebCandidateEnricher implements WebCandidateEnricher {
       return extractWebPageFactsByCode(page.texts, page.url);
     }
     try {
-      const response = await this.models.complete(
+      const parsed = await completeWithSchema(
+        this.models,
         buildWebPageRequest({ ...page, texts: modelTexts }, this.model),
+        enrichAnswerSchema,
         { signal: options.signal },
       );
-      const parsed = extractJson(response.content);
-      const cut = response.stopReason === 'max_tokens';
       // Пропущенные моделью city/phone/email добавляет код (29.10: почта на mail.ru и мобильный
       // номер модель выбрасывала как «личные», хотя на сайте они опубликованы как контакты).
-      if (parsed !== null && !cut) return mergeCodeContacts(parsed, page.texts, page.url);
-      // Ответ обрезан лимитом или не JSON: при включённом откате - разбор страницы кодом, как
-      // при отказе шлюза, иначе прежний итог; в журнале - причина (только код).
-      const code = cut ? WEB_ENRICH_ANSWER_CUT : WEB_ENRICH_ANSWER_UNPARSED;
-      if (this.options.codeFallback !== true) return parsed;
-      this.options.onFallback?.(code);
-      return extractWebPageFactsByCode(page.texts, page.url);
+      return mergeCodeContacts(parsed, page.texts, page.url);
     } catch (error) {
       // Отмена хода - не отказ шлюза: откат кодом после неё не нужен.
-      if (this.options.codeFallback !== true || options.signal.aborted) throw error;
-      if (error instanceof CancelledError) throw error;
+      if (options.signal.aborted || error instanceof CancelledError) throw error;
+      if (error instanceof ModelAnswerError) {
+        // Ответ зациклен, оборван или не той формы и после повтора: при включённом откате -
+        // разбор страницы кодом, иначе «нет сведений»; в журнале - коды и числа.
+        if (this.options.codeFallback !== true) return null;
+        const fields = modelAnswerLogFields(error);
+        this.options.onFallback?.(answerFallbackCode(error), fields);
+        return extractWebPageFactsByCode(page.texts, page.url);
+      }
+      if (this.options.codeFallback !== true) throw error;
       this.options.onFallback?.(error instanceof Error ? error.name : 'unexpected');
       return extractWebPageFactsByCode(page.texts, page.url);
     }
@@ -568,7 +606,10 @@ export class ModelSupplierDigester implements SupplierDigester {
       name: input.name,
       sources: input.sources.map(({ number, text }) => ({ number, text })),
     };
-    const response = await this.models.complete(
+    // Обрыв пределом и цикл не принимаются (сводки не будет, а не будет половины сводки);
+    // негодный после повтора ответ - `ModelAnswerError`, вызывающий код пишет его коды в журнал.
+    return completeWithSchema(
+      this.models,
       {
         model: this.model,
         threadId: SUPPLIER_DIGEST_THREAD_ID,
@@ -578,9 +619,8 @@ export class ModelSupplierDigester implements SupplierDigester {
           { role: 'user', content: `Компания и страницы (JSON):\n<<<${JSON.stringify(body)}>>>` },
         ],
       },
+      digestAnswerSchema,
       { signal: options.signal },
     );
-    // Обрыв лимитом токенов - ответ неполон: сводки не будет, а не будет половины сводки.
-    return response.stopReason === 'max_tokens' ? null : extractJson(response.content);
   }
 }
