@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  SUPPLIER_FILE_COLUMNS,
   SUPPLIER_TEMPLATE_COLUMNS,
   buildSupplierTemplateRows,
   matchSupplierHeaders,
@@ -85,7 +86,8 @@ describe('полная карточка: поля, правка, показ (р�
     expect(old).not.toContain('Юридические лица');
     const shown = describeSupplierCard({ ...FULL_CARD, ...FULL_SECTION_10 }, 'Карточка');
     expect(shown).toContain('Тип поставщика: действующий');
-    expect(shown).toContain('Вид поставщика: контрактная продукция, услуги по нанесению');
+    // Вид поставщика в показе скрыт (решение владельца 08.12.2026).
+    expect(shown).not.toContain('Вид поставщика');
     expect(shown).toContain('Документооборот: ЭДО');
     expect(shown).toContain('Юридические лица: ООО «МеталлТорг» (ИНН 7707083893); ИП Петров');
     expect(shown).toContain('Упаковка: подарочная, отдельный прайс');
@@ -192,11 +194,12 @@ describe('шаблон xlsx и импорт колонок раздела 10', (
 describe('загрузка файла с колонками раздела 10', () => {
   test('строка с полной карточкой записывается; неверное значение - в отчёт', async () => {
     const world = buildSupplierWorld();
+    // Файл прежнего шаблона: скрытые колонки (вид, сводка) по-прежнему разбираются.
     const row = (values: Record<string, string>): string[] =>
-      SUPPLIER_TEMPLATE_COLUMNS.map((column) => values[column.key] ?? '');
+      SUPPLIER_FILE_COLUMNS.map((column) => values[column.key] ?? '');
     world.parser.tables = [
       [
-        SUPPLIER_TEMPLATE_COLUMNS.map((column) => column.header),
+        SUPPLIER_FILE_COLUMNS.map((column) => column.header),
         row({
           name: 'Полная',
           inn: '7707083893',

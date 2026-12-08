@@ -73,13 +73,18 @@ const NAME_TOKEN = /[\p{L}\p{N}]+/gu;
  * Статус поставщика из карточки (значения совпадают с `SupplierStatus` карточки; тип свой,
  * чтобы не зависеть от модуля карточки, который сам использует нормализацию названий).
  */
-const CANDIDATE_STATUSES = ['active', 'new', 'inactive'] as const;
+const CANDIDATE_STATUSES = ['active', 'new', 'other', 'inactive'] as const;
 type CandidateStatus = (typeof CANDIDATE_STATUSES)[number];
 
-/** Вес статуса при ранжировании: действующий выше нового и поставщика без карточки. */
+/**
+ * Вес статуса при ранжировании: действующий выше нового и поставщика без карточки. «Прочий»
+ * (доработки 07.12.2026) показывается, но при прочих равных стоит после потенциальных и
+ * веб-кандидатов: по инструкции он для Прагматики, скорее всего, не «приемлемый».
+ */
 const STATUS_RANK: Readonly<Record<CandidateStatus, number>> = {
   active: 1,
   new: 0,
+  other: -1,
   inactive: 0,
 };
 

@@ -1,0 +1,19 @@
+--- src/application/agents/suppliers/card-cells.ts
++++ src/application/agents/suppliers/card-cells.ts
+@@ -1,5 +1,5 @@
+ import { DOCUMENT_FLOW_LABELS, PACKAGING_KIND_LABELS, PACKAGING_PRICING_LABELS, SUPPLIER_KIND_LABELS, TRAINING_FORMAT_LABELS, type MaterialKind } from '../../../domain/supplier-card-full';
+-import { SUPPLIER_STATUS_LABELS, cardStatuses, type SupplierCard } from '../../../domain/supplier-card';
++import { CONTACT_ROLE_LABELS, SUPPLIER_STATUS_LABELS, cardStatuses, type SupplierCard } from '../../../domain/supplier-card';
+ import { VAT_MODE_LABELS } from '../../../domain/supplier-card-values';
+ import type { TableCell } from '@business-ai/core';
+ import type { SupplierColumnKey } from './supplier-template';
+@@ -98,6 +98,9 @@
+   phone: (card) => text(primaryContact(card)?.phone),
+   email: (card) => text(primaryContact(card)?.email),
+   messenger: (card) => text(primaryContact(card)?.messenger),
++  contactRoles: (card) =>
++    list((primaryContact(card)?.roles ?? []).map((role) => CONTACT_ROLE_LABELS[role])),
++  pricingSystem: (card) => text(card.pricingSystem),
+   agencyDiscount: (card) => card.agencyDiscountPercent ?? null,
+   discounts: (card) => text(card.terms.discounts),
+   minOrderAmount: (card) => text(card.minOrderAmount),

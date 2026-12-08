@@ -15,6 +15,7 @@ import {
   exportSuppliers,
 } from '../../src/agents/suppliers/export-suppliers';
 import {
+  SUPPLIER_FILE_COLUMNS,
   SUPPLIER_TEMPLATE_COLUMNS,
   matchSupplierHeaders,
   resolveSupplierColumn,
@@ -191,8 +192,9 @@ describe('exportSuppliers: поля и синонимы', () => {
     });
     const card = await world.suppliers.getCard(`sup-${INN_GAMMA}`);
     if (card === null) throw new Error('карточка не записана');
+    // Все колонки, включая скрытые прежние: их значения тоже читаются обратно.
     const cells = new Map(
-      SUPPLIER_TEMPLATE_COLUMNS.map((column) => [column.key, cardCellValue(card, column.key)]),
+      SUPPLIER_FILE_COLUMNS.map((column) => [column.key, cardCellValue(card, column.key)]),
     );
     const parsed = parseExtraRowFields((key) => {
       const value = cells.get(key);
@@ -748,7 +750,8 @@ describe('exportSuppliers: группы полей и неоднозначные
     expect(new Set(columns).size).toBe(columns.length);
   });
 
-  test.each([['адрес'], ['Адреса'], ['счёт'], ['скидки'], ['условия']])(
+  // «Скидки» больше не неоднозначны: скидка для агентства скрыта (08.12.2026).
+  test.each([['адрес'], ['Адреса'], ['счёт'], ['условия']])(
     '«%s» неоднозначно: отказ с короткой подсказкой, файла нет',
     async (field) => {
       const failing = exportSuppliers.execute({ fields: [field] }, host, ctx());

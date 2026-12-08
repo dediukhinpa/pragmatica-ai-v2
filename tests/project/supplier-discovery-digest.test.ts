@@ -201,7 +201,9 @@ describe('сводка в карточке', () => {
     const requestId = out.results[0]?.requestId ?? '';
     const raw = await world.deps.state.get(SUPPLIER_CARD_REQUEST_NAMESPACE, requestId);
     expect(cardRequestSchema.parse(raw).fields?.analytics).toBe(analytics);
-    expect(shownCards(world.deps)[0]).toContain(OWN_QUOTE);
+    // Краткая сводка скрыта из показа карточки (решение владельца 08.12.2026): в карточку
+    // она пишется, сотруднику не показывается.
+    expect(shownCards(world.deps)[0]).not.toContain(OWN_QUOTE);
     expect(JSON.stringify(out)).not.toContain(OWN_QUOTE);
     const found = () => world.deps.suppliers.searchCards({ query: 'Ёлка', limit: 5 });
     expect(await found()).toEqual([]);

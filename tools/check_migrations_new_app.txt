@@ -4,4 +4,5 @@
 # Поток platform: миграции платформы после 020 (в карте прежнего репозитория их нет; платформа 1.1.x).
 app/026_knowledge_scope_compat
 app/027_supplier_types_places_offerings
+app/028_supplier_other_type_pricing
 platform/021_jobs_daily_schedule

@@ -26,7 +26,6 @@ import {
   DOCUMENT_FLOW_LABELS,
   PACKAGING_KIND_LABELS,
   PACKAGING_PRICING_LABELS,
-  SUPPLIER_KIND_LABELS,
   TRAINING_FORMAT_LABELS,
   type MaterialKind,
 } from '../../kit/domain/supplier-card-full';
@@ -148,7 +147,6 @@ function contactLine(contact: SupplierContact): string | undefined {
       contact.position,
       contact.phone,
       contact.email,
-      contact.messenger,
     ],
     ', ',
   );
@@ -216,21 +214,18 @@ interface CardFileField {
  * Сюда намеренно не входят: банк, БИК и счета; раздел 10.9 «Оценка поставщика» (сильные и
  * слабые стороны, брак, рекламации, преимущества, заказчики, оборот, ОКВЭД, численность),
  * рейтинг и заметки; служебные поля (кто и когда менял, источники). Новое поле карточки в файл
- * не попадёт, пока его не добавят сюда.
+ * не попадёт, пока его не добавят сюда. С 08.12.2026 (решение владельца) убраны поля, которых
+ * нет в инструкции: вид, краткая сводка, руководитель, город производства, бренды, регионы,
+ * скидка для агентства, эксклюзивность и мессенджер контакта (см. EMPLOYEE_HIDDEN_CARD_KEYS);
+ * добавлена система ценообразования.
  */
 export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
   { title: 'Поставщик', read: (card) => card.name },
-  {
-    title: 'Вид',
-    read: (card) => joined((card.supplierKinds ?? []).map((kind) => SUPPLIER_KIND_LABELS[kind])),
-  },
   { title: 'Тип', read: (card) => text(statusesLabel(card)) },
-  { title: 'Краткая сводка', read: (card) => text(card.analytics) },
   { title: 'ИНН', read: (card) => text(card.inn) },
   { title: 'КПП', read: (card) => text(card.kpp) },
   { title: 'ОГРН', read: (card) => text(card.ogrn) },
   { title: 'Юридический адрес', read: (card) => text(card.legalAddress) },
-  { title: 'Руководитель', read: (card) => text(card.directorName) },
   { title: 'Год основания', read: (card) => card.foundedYear ?? null },
   {
     title: 'Юридические лица',
@@ -247,13 +242,10 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
     title: 'Контакты',
     read: (card) => joined(card.contacts.map(contactLine), LINE_SEPARATOR),
   },
-  { title: 'Город производства', read: (card) => text(card.productionCity) },
   { title: 'Адрес', read: (card) => text(card.address) },
   { title: 'Офисы, склады, производства', read: locationLines },
   { title: 'Для транспортной компании', read: (card) => text(card.transportInfo) },
   { title: 'Товарные группы', read: (card) => joined(card.supplies.categories) },
-  { title: 'Бренды', read: (card) => joined(card.supplies.brands) },
-  { title: 'Регионы', read: (card) => joined(card.supplies.regions) },
   { title: 'Контрактная продукция и нанесение', read: offeringLines },
   { title: 'Технологии', read: (card) => joined(card.technologies ?? []) },
   { title: 'Виды персонализации', read: (card) => joined(card.personalizationTypes ?? []) },
@@ -261,6 +253,7 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
   { title: 'Презентации', read: (card) => materialRefs(card, 'presentation') },
   { title: 'Портфолио', read: (card) => materialRefs(card, 'portfolio') },
   { title: 'Портфолио заказов в Прагматике', read: (card) => text(card.pragmatikaPortfolio) },
+  { title: 'Система ценообразования', read: (card) => text(card.pricingSystem) },
   { title: 'Срок', read: (card) => text(card.terms.leadTime) },
   { title: 'Оплата', read: (card) => text(card.terms.payment) },
   { title: 'Комментарии по оплате', read: (card) => text(card.paymentNotes) },
@@ -269,7 +262,6 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
   { title: 'Минимальная партия', read: (card) => text(card.terms.minBatch) },
   { title: 'Минимальная сумма заказа', read: (card) => text(card.minOrderAmount) },
   { title: 'Скидки', read: (card) => text(card.terms.discounts) },
-  { title: 'Скидка для агентства, %', read: (card) => card.agencyDiscountPercent ?? null },
   { title: 'НДС', read: (card) => text(vatText(card)) },
   {
     title: 'Образцы',
@@ -302,7 +294,6 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
     read: (card) =>
       joined((card.trainingFormats ?? []).map((format) => TRAINING_FORMAT_LABELS[format])),
   },
-  { title: 'Эксклюзивное партнёрство', read: (card) => text(card.exclusivity) },
   {
     title: 'Дизайн',
     read: (card) => joined([yesNo(card.hasOwnDesigners), card.designServices]),
