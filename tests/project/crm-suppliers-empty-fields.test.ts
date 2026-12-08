@@ -18,7 +18,8 @@ const FROM_CRM = {
   ogrn: '1000000000021',
   legalAddress: 'г. Новый, ул. Новая, 2',
   website: 'https://new.test',
-  contacts: [{ email: 'new@new.test' }],
+  // Тот же человек, что в карточке (почта совпала): дописывать некого.
+  contacts: [{ fullName: 'Другое Имя', email: 'old@old.test' }],
 };
 
 async function fullCard(): Promise<SupplierCard> {
@@ -46,7 +47,7 @@ describe('отбор пустых полей', () => {
     },
   );
 
-  test('контакты - только при пустом списке; название не пишется никогда', async () => {
+  test('контакты: в пустой список - все из CRM; название не пишется никогда', async () => {
     const card = { ...(await fullCard()), contacts: [] };
     expect(emptyFieldsOnly(card, FROM_CRM)).toEqual({ contacts: FROM_CRM.contacts });
   });
@@ -86,7 +87,7 @@ const EMPLOYEE_EDIT_AT = '2026-10-12T09:05:00.000Z';
 const EMPLOYEE_CONTACT = { fullName: 'Сотрудник Добавил', email: 'manual@vega.test' };
 
 describe('гонка: карточку изменили между чтением и записью', () => {
-  test('пустое отбирается по свежей карточке: контакт сотрудника CRM не дополняет', async () => {
+  test('пустое отбирается по свежей карточке: контакт сотрудника первый, CRM - после', async () => {
     const world = build();
     const existing = await seed(world, {
       name: 'Вега Трейд',
@@ -129,10 +130,14 @@ describe('гонка: карточку изменили между чтение�
     );
     const result = await runSupplierCrmPass({ ...world.deps, suppliers }, OPTIONS);
     const card = await world.suppliers.getCard(existing.id);
-    expect(card?.contacts).toEqual([{ ...EMPLOYEE_CONTACT, isPrimary: true }]);
+    // patch-139: контакт сотрудника остаётся первым и основным, человек из CRM дописан после.
+    expect(card?.contacts).toEqual([
+      { ...EMPLOYEE_CONTACT, isPrimary: true },
+      { fullName: 'Контакт Из CRM', email: 'crm@vega.test', isPrimary: false },
+    ]);
     expect(card?.kpp).toBe('770701001');
     expect(writing).toBe(true);
-    // Контакты CRM не записаны, но и не потеряны: они идут руководителю как расхождение.
-    expect(result.items[0]?.differences.map(({ field }) => field)).toContain('contacts');
+    expect([...(result.items[0]?.fields ?? [])].sort()).toEqual(['contactsAppended', 'kpp']);
+    expect(result.items[0]?.differences.map(({ field }) => field)).not.toContain('contacts');
   });
 });

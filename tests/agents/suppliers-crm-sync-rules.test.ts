@@ -88,13 +88,18 @@ describe('в существующей карточке заполняется т
     const card = await cardOf(existing.id);
     expect(card.kpp).toBe('770701001');
     expect(card.website).toBe('https://vega-old.test');
-    expect(card.contacts).toEqual(existing.contacts);
-    expect(result).toMatchObject({ enriched: 1, conflicts: 2 });
+    // patch-139: прежний контакт остаётся первым и основным, новый человек дописан.
+    expect(card.contacts.slice(0, 1)).toEqual(existing.contacts);
+    expect(card.contacts.map((contact) => contact.email)).toEqual([
+      'old@vega.test',
+      'new@vega.test',
+    ]);
+    expect(result).toMatchObject({ enriched: 1, conflicts: 1 });
     const [item] = result.items;
-    expect(item).toMatchObject({ action: 'enriched', supplierId: existing.id, fields: ['kpp'] });
-    expect(item?.differences.map(({ field }) => field)).toEqual(['website', 'contacts']);
-    // У контактов названо только поле: итог идёт в файл и в сообщение сотруднику.
-    expect(item?.differences[1]).not.toHaveProperty('current');
+    expect(item).toMatchObject({ action: 'enriched', supplierId: existing.id });
+    expect([...(item?.fields ?? [])].sort()).toEqual(['contactsAppended', 'kpp']);
+    expect(item?.differences.map(({ field }) => field)).toEqual(['website']);
+    // Значений контактов в итоге нет: он идёт в файл и в сообщение сотруднику.
     expect(JSON.stringify(result)).not.toContain('new@vega.test');
     expect(JSON.stringify(result)).not.toContain('Новый Контакт');
   });
