@@ -15,7 +15,8 @@ RUNBOOK (шаг 5). Ставится **только поверх боя посл
 - В `/opt/pragmatika-v2/deploy` заменяются `images.lock`, `platform/PLATFORM-VERSION`,
   `platform/compose.base.yml` и `compose.project.yml`:
   - в `compose.base.yml` 1.3.3 у `app` и `documents` новые переменные таблиц до 500 МБ;
-  - в `compose.project.yml` у `app` переменная `BITRIX24_MAX_TABLE_FILE_BYTES`.
+  - в `compose.project.yml` у `app` переменные `BITRIX24_MAX_TABLE_FILE_BYTES` и
+    `B24_ATTACHMENT_MAX_TABLE_BYTES`.
 - Все новые переменные по умолчанию дают прежнее поведение: канал и вложения принимают таблицы
   до прежних пределов, отправка через Диск выключена (`off`), очередь не меняет работу файлов до
   100 МиБ.
