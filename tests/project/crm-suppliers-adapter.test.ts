@@ -69,7 +69,8 @@ describe('признак «тип компании»', () => {
     portal.add({ id: 1, minute: 1 }, { id: 2, minute: 2, type: 'CUSTOMER' });
     const page = await adapter().listSupplierCompanies({ after: null, limit: 10 });
     expect(ids(page)).toEqual(['1']);
-    expect(portal.companyFilters[0]).toEqual({ COMPANY_TYPE: 'SUPPLIER' });
+    // Тип компании - в основном направлении: воронку поставщиков читает свой проход.
+    expect(portal.itemFilters[0]).toEqual({ categoryId: 0, typeId: 'SUPPLIER' });
     expect(page.markerMismatch).toBe(0);
   });
 
@@ -99,8 +100,10 @@ describe('страницы и курсор', () => {
     const page = await adapter().listSupplierCompanies({ after: null, limit: BIG_LIMIT });
     expect(ids(page).map(Number)).toEqual(range(LONG_LIST).map(({ id }) => id));
     expect(page.hasMore).toBe(false);
-    expect(portal.count('crm.company.list')).toBe(PAGES_OF_LONG_LIST);
+    expect(portal.count('crm.item.list')).toBe(PAGES_OF_LONG_LIST);
     expect(portal.count('crm.requisite.list')).toBe(PAGES_OF_LONG_LIST);
+    // Описание полей - один раз на чтение, а не на страницу.
+    expect(portal.count('crm.company.fields')).toBe(1);
   });
 
   test('предел меньше списка: читается одна страница, дальше есть ещё', async () => {
@@ -108,7 +111,7 @@ describe('страницы и курсор', () => {
     const page = await adapter().listSupplierCompanies({ after: null, limit: 10 });
     expect(page.companies).toHaveLength(10);
     expect(page.hasMore).toBe(true);
-    expect(portal.count('crm.company.list')).toBe(1);
+    expect(portal.count('crm.item.list')).toBe(1);
   });
 
   test('равное время различается по id, запас перед курсором помечен повтором', async () => {
@@ -153,7 +156,7 @@ describe('страницы и курсор', () => {
   test('пустой портал: пустая порция, курсора нет', async () => {
     const page = await adapter().listSupplierCompanies({ after: null, limit: 10 });
     expect(page).toMatchObject({ companies: [], hasMore: false, viewedUntil: null });
-    expect(portal.count('batch')).toBe(0);
+    expect(portal.calls).toEqual(['crm.item.list']);
   });
 });
 
@@ -168,29 +171,28 @@ describe('признак «воронка» и объединение', () => {
     );
   }
 
-  test('воронка читается crm.item.list, остальные поля - по id', async () => {
+  test('воронка читается одним crm.item.list: поля компании в той же строке', async () => {
     portal.add(
       {
         id: 1,
         minute: 1,
         categoryId: CATEGORY_ID,
         emails: ['a@example.test'],
-        legalAddress: 'г. Образцов',
         requisites: [{ inn: '7701234567' }],
       },
       { id: 2, minute: 2, categoryId: OTHER_CATEGORY_ID },
     );
     const page = await adapter(CATEGORY).listSupplierCompanies({ after: null, limit: 10 });
     expect(ids(page)).toEqual(['1']);
-    expect(page.companies[0]).toMatchObject({
-      inn: '7701234567',
-      emails: ['a@example.test'],
-      legalAddress: 'г. Образцов',
-    });
+    expect(page.companies[0]).toMatchObject({ inn: '7701234567', emails: ['a@example.test'] });
     expect(page.companies[0]?.unread).toBeUndefined();
-    // Фильтр CATEGORY_ID у crm.company.list портал не применяет, полагаться на него нельзя.
     expect(portal.itemFilters[0]).toEqual({ categoryId: CATEGORY_ID });
-    expect(portal.companyFilters).toEqual([]);
+    // crm.company.list компании воронки отдаёт пустыми (бой 08.12): его нет в списке чтения.
+    expect(portal.calls).not.toContain('crm.company.list');
+    // Мультиполя, связи и поля анкеты без явного select портал не отдаёт.
+    expect(portal.itemSelects[0]).toEqual(
+      expect.arrayContaining(['fm', 'contactIds', 'comments', 'typeId', 'ufCrm_1773305827840']),
+    );
   });
 
   test('воронка: все страницы и продолжение с курсора', async () => {
@@ -227,13 +229,28 @@ describe('признак «воронка» и объединение', () => {
     expect(ids(byCategory)).toEqual(['2', '3']);
     expect(ids(byType)).toEqual(['1']);
     expect(byType.markerMismatch).toBe(0);
+    expect(byType.coveredIds).toEqual([]);
+    expect(byType.viewedUntil).toEqual({ modifiedAt: minuteOf(1), id: '1' });
+  });
+
+  test('тип: портал игнорирует фильтр - компания воронки названа покрытой', async () => {
+    portal.ignoreMarkerFilter = true;
+    seedMixed();
+    const byType = await adapter(CATEGORY, TYPE).listSupplierCompanies({
+      pass: TYPE_PASS,
+      after: null,
+      limit: 10,
+    });
+    expect(ids(byType)).toEqual(['1']);
     // Без этого списка компания 3 выглядела бы пропавшей из прохода типа.
     expect(byType.coveredIds).toEqual(['3']);
-    expect(byType.viewedUntil).toEqual({ modifiedAt: minuteOf(3), id: '3' });
+    expect(byType.markerMismatch).toBe(2);
+    expect(byType.viewedUntil).toEqual({ modifiedAt: minuteOf(4), id: '4' });
   });
 
   test('номер воронки числом, а не строкой: сверка и покрытие те же', async () => {
     portal.numericCategoryId = true;
+    portal.ignoreMarkerFilter = true;
     seedMixed();
     const byType = await adapter(CATEGORY, TYPE).listSupplierCompanies({
       pass: TYPE_PASS,
@@ -275,14 +292,13 @@ describe('поля компании', () => {
     expect(item?.kpp).toBeUndefined();
   });
 
-  test('контакты: основной первым, не больше предела, одним пакетом', async () => {
+  test('контакты: по порядку портала, не больше предела, одним запросом', async () => {
     const contacts = Array.from({ length: CRM_SUPPLIER_MAX_CONTACTS + 3 }, (_, index) => ({
       id: index + 1,
       lastName: `Фамилия${index}`,
       name: `Имя${index}`,
       post: `Должность${index}`,
       email: `c${index}@primer.test`,
-      primary: index === 2,
     }));
     portal.add({ id: 1, minute: 1, contacts }, { id: 2, minute: 2 });
     const [item] = (await adapter().listSupplierCompanies({ after: null, limit: 5 })).companies;
@@ -290,19 +306,21 @@ describe('поля компании', () => {
     // Меньший предел терял бы контакты навсегда: пустой список заполняется один раз.
     expect(CRM_SUPPLIER_MAX_CONTACTS).toBe(MAX_CONTACTS);
     expect(item?.contacts[0]).toEqual({
-      fullName: 'Фамилия2 Имя2',
-      position: 'Должность2',
-      email: 'c2@primer.test',
+      fullName: 'Фамилия0 Имя0',
+      position: 'Должность0',
+      email: 'c0@primer.test',
     });
-    expect(portal.count('batch')).toBe(1);
-    expect(portal.count('crm.contact.list')).toBe(1);
+    expect(portal.contactFilters).toEqual([
+      { '@id': contacts.map(({ id }) => id) },
+    ]);
+    expect(portal.count('crm.contact.fields')).toBe(1);
   });
 });
 
 describe('неполные ответы портала', () => {
   const contact = (id: number) => ({ id, lastName: `Контакт${id}`, email: `k${id}@x.test` });
 
-  test('отказ по контактам одной компании: она непрочитана, остальные целы', async () => {
+  test('связи с контактами одной компании не отданы: она непрочитана, остальные целы', async () => {
     portal.add(...range(3).map((item) => ({ ...item, contacts: [contact(item.id)] })));
     portal.denyContactsFor.add(2);
     const page = await adapter().listSupplierCompanies({ after: null, limit: 10 });
@@ -363,7 +381,7 @@ describe('отказы портала', () => {
     expect(await failureOf(adapter())).toBeInstanceOf(ExternalAccessDeniedError);
   });
 
-  test.each(['crm.company.list', 'crm.requisite.list', 'batch', 'crm.contact.list'])(
+  test.each(['crm.item.list', 'crm.requisite.list', 'crm.company.fields', 'crm.contact.fields'])(
     'сбой %s: повторяемая ошибка всей порции, а не часть данных',
     async (method) => {
       portal.add({ id: 1, contacts: [{ id: 1, lastName: 'Контакт' }] });

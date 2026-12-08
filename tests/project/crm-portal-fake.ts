@@ -1,22 +1,32 @@
 import { createBitrix24PortalClient, type Bitrix24PortalClient } from '@business-ai/adapters';
+import {
+  BITRIX24_CONTACT_FIRED_FIELD,
+  BITRIX24_CONTACT_NOTE_FIELD,
+  BITRIX24_CONTACT_ROLE_FIELD,
+  BITRIX24_PROFILE_FIELD_CODES,
+  BITRIX24_TECH_INN_FIELD,
+} from '../../src/adapters/bitrix24-crm-profile-fields';
 
 /**
  * Подделка CRM портала в процессе (сети нет). Повторяет то, на чём держится адаптер:
- * - списки отдают по 50 строк с `total` и `next`; `start = -1` - без них;
- * - мультиполя приходят только по явному `select`;
- * - `crm.company.list` НЕ применяет фильтр `CATEGORY_ID` (так ведёт себя боевой портал), его
- *   применяет только `crm.item.list`;
- * - отказ одной команды `batch` не мешает остальным.
+ * - компании и контакты отдаёт только `crm.item.list` (поля в camelCase, `ufCrm_*`, `fm`,
+ *   `contactIds`); старые `crm.company.list` / `crm.contact.list` компании воронки поставщиков
+ *   отдают пустыми (бой, 08.12.2026), поэтому их здесь нет вовсе;
+ * - списки отдают по 50 строк с `total` и `next`;
+ * - мультиполя и пользовательские поля приходят только по явному `select`;
+ * - списки пользовательских полей - id вариантов, подписи - в `crm.company.fields` /
+ *   `crm.contact.fields` (`items`).
  *
- * Метод не из списка чтения - отказ и запись в `forbidden`, в том числе внутри `batch`: так
- * тест замечает любую попытку что-то изменить на портале.
+ * Метод не из списка чтения - отказ и запись в `forbidden`: так тест замечает любую попытку
+ * что-то изменить на портале или вернуться к старым методам.
  */
 
 const WEBHOOK = 'https://portal.test/rest/1/secret/';
 const PAGE_SIZE = 50;
 const COMPANY_ENTITY_TYPE_ID = 4;
+const CONTACT_ENTITY_TYPE_ID = 3;
+const DEFAULT_CATEGORY = 0;
 const REQUISITE_ID_STEP = 100;
-const SORT_STEP = 10;
 const NO_TOTAL_START = -1;
 const RANDOM = 0.5;
 const HTTP_BAD_REQUEST = 400;
@@ -25,12 +35,23 @@ const HTTP_SERVER_ERROR = 500;
 
 /** Единственные методы, которые адаптеру можно вызывать: все только читают. */
 export const READ_METHODS: readonly string[] = [
-  'crm.company.list',
   'crm.item.list',
   'crm.requisite.list',
-  'crm.company.contact.items.get',
-  'crm.contact.list',
+  'crm.company.fields',
+  'crm.contact.fields',
 ];
+
+/** Имя пользовательского поля в `crm.item.list`: `UF_CRM_123` -> `ufCrm_123`. */
+export function ufKey(code: string): string {
+  return code.replace(/^UF_CRM_/u, 'ufCrm_');
+}
+
+/** Варианты «уровня ЛПР» контакта: id -> подпись. */
+export const FAKE_ROLE_OPTIONS = {
+  manager: { ID: '21', VALUE: 'менеджер' },
+  head: { ID: '22', VALUE: 'руководитель отдела' },
+  owner: { ID: '23', VALUE: 'директор, собственник' },
+} as const;
 
 /** Контакт компании. */
 export interface FakeContact {
@@ -41,7 +62,11 @@ export interface FakeContact {
   post?: string;
   email?: string;
   phone?: string;
-  primary?: boolean;
+  /** Id варианта «уровня ЛПР». */
+  role?: string;
+  note?: string;
+  /** «Уволен» как его отдаёт портал (`'Y'`, `true`, `1`). */
+  fired?: unknown;
 }
 
 /** Компания портала. */
@@ -54,11 +79,21 @@ export interface FakeCompany {
   minute?: number;
   /** Точное значение вместо минуты (например, неразбираемое). */
   modifiedAt?: string;
-  legalAddress?: string;
   web?: string[];
   emails?: string[];
   phones?: string[];
-  requisites?: Array<{ inn?: string; kpp?: string; ogrn?: string; ogrnip?: string }>;
+  comments?: string;
+  /** Пользовательские поля как в ответе портала: код `UF_CRM_*` -> значение (id вариантов). */
+  uf?: Record<string, unknown>;
+  requisites?: Array<{
+    inn?: string;
+    kpp?: string;
+    ogrn?: string;
+    ogrnip?: string;
+    director?: string;
+    fullName?: string;
+    okved?: string;
+  }>;
   contacts?: FakeContact[];
 }
 
@@ -70,8 +105,29 @@ export function minuteOf(minute: number): string {
   return new Date(Date.UTC(2026, 9, 1, 9, minute)).toISOString();
 }
 
-function multi(values: readonly (string | undefined)[]): Row[] {
-  return values.flatMap((VALUE) => (VALUE === undefined ? [] : [{ VALUE, VALUE_TYPE: 'WORK' }]));
+/** Мультиполе `fm` записи `crm.item.list`. */
+function fm(typeId: string, values: readonly (string | undefined)[]): Row[] {
+  return values.flatMap((value, index) =>
+    value === undefined ? [] : [{ id: index + 1, typeId, valueType: 'WORK', value }],
+  );
+}
+
+/** Описание полей компании по умолчанию: все поля анкеты - строки. */
+function defaultCompanyFields(): Record<string, Row> {
+  const codes = [...Object.values(BITRIX24_PROFILE_FIELD_CODES), BITRIX24_TECH_INN_FIELD];
+  return Object.fromEntries(codes.map((code) => [code, { type: 'string' }]));
+}
+
+/** Описание полей контакта: уровень ЛПР - список, «Уволен» - да/нет. */
+function defaultContactFields(): Record<string, Row> {
+  return {
+    [BITRIX24_CONTACT_ROLE_FIELD]: {
+      type: 'enumeration',
+      items: Object.values(FAKE_ROLE_OPTIONS),
+    },
+    [BITRIX24_CONTACT_NOTE_FIELD]: { type: 'string' },
+    [BITRIX24_CONTACT_FIRED_FIELD]: { type: 'boolean' },
+  };
 }
 
 function pageOf(rows: readonly unknown[], start: number): Reply & { result: unknown[] } {
@@ -91,20 +147,25 @@ export class FakeCrmPortal {
   readonly calls: string[] = [];
   /** Методы вне списка чтения. */
   readonly forbidden: string[] = [];
-  readonly companyFilters: Row[] = [];
-  readonly companyStarts: number[] = [];
   readonly itemFilters: Row[] = [];
+  /** `select` запросов списка компаний. */
+  readonly itemSelects: string[][] = [];
+  /** Фильтры запросов контактов. */
+  readonly contactFilters: Row[] = [];
+  /** Описание полей компании и контакта (код `UF_CRM_*` -> описание); тест правит. */
+  readonly companyFields: Record<string, Row> = defaultCompanyFields();
+  readonly contactFields: Record<string, Row> = defaultContactFields();
   /** Портал отдаёт компании без учёта признака «поставщик». */
   ignoreMarkerFilter = false;
-  /** `CATEGORY_ID` приходит числом. */
+  /** `categoryId` приходит числом (иначе строкой). */
   numericCategoryId = false;
   /** У вебхука нет права `crm`. */
   scopeMissing = false;
   /** Этот метод отвечает сбоем сервера (`*` - любой). */
   failing: string | undefined;
-  /** Отказ по контактам этих компаний. */
+  /** У этих компаний в строке нет `contactIds` (связи не отданы). */
   readonly denyContactsFor = new Set<number>();
-  /** Компании, полей которых `crm.company.list` по id не отдаёт. */
+  /** У этих компаний в строке нет `fm` (мультиполя не отданы). */
   readonly hideDetailsFor = new Set<number>();
   /** Контакты, карточки которых портал не отдаёт. */
   readonly hideContacts = new Set<number>();
@@ -164,8 +225,7 @@ export class FakeCrmPortal {
     for (const [key, command] of Object.entries(body.cmd as Record<string, string>)) {
       const [method = '', query = ''] = command.split('?');
       this.calls.push(method);
-      const params = Object.fromEntries(new URLSearchParams(query));
-      const reply = this.denyContactsFor.has(Number(params.id)) ? null : this.call(method, params);
+      const reply = this.call(method, Object.fromEntries(new URLSearchParams(query)));
       if (reply === null) errors[key] = { error: 'ACCESS_DENIED' };
       else result[key] = reply.result;
     }
@@ -176,16 +236,14 @@ export class FakeCrmPortal {
 
   private call(method: string, body: Row): Reply | null {
     switch (method) {
-      case 'crm.company.list':
-        return this.companyList(body);
       case 'crm.item.list':
         return this.itemList(body);
       case 'crm.requisite.list':
         return this.requisiteList(body);
-      case 'crm.company.contact.items.get':
-        return { result: this.contactLinks(Number(body.id)) };
-      case 'crm.contact.list':
-        return this.contactList(body);
+      case 'crm.company.fields':
+        return { result: this.companyFields };
+      case 'crm.contact.fields':
+        return { result: this.contactFields };
       default:
         this.forbidden.push(method);
         return null;
@@ -205,63 +263,89 @@ export class FakeCrmPortal {
       .sort((left, right) => timeOf(left) - timeOf(right) || left.id - right.id);
   }
 
-  private companyList(body: Row): Reply {
-    const filter = (body.filter ?? {}) as Row;
-    const start = Number(body.start ?? 0);
-    const select = (body.select ?? []) as string[];
-    const ids = Array.isArray(filter.ID) ? filter.ID.map(Number) : null;
-    if (ids === null) {
-      this.pages += 1;
-      this.onPage?.(this.pages);
-      this.companyFilters.push(filter);
-      this.companyStarts.push(start);
-    }
-    const rows = this.ordered(filter['>=DATE_MODIFY']).filter((company) => {
-      if (ids !== null) return ids.includes(company.id) && !this.hideDetailsFor.has(company.id);
-      const type = filter.COMPANY_TYPE;
-      return this.ignoreMarkerFilter || type === undefined || this.typeOf(company) === type;
-    });
-    const wire = rows.map((company) => ({
-      ID: String(company.id),
-      TITLE: company.title ?? `Поставщик ${company.id}`,
-      COMPANY_TYPE: this.typeOf(company),
-      DATE_MODIFY: this.modifiedAt(company),
-      ...(company.categoryId === undefined
-        ? {}
-        : {
-            CATEGORY_ID: this.numericCategoryId ? company.categoryId : String(company.categoryId),
-          }),
-      ...(company.legalAddress === undefined ? {} : { ADDRESS_LEGAL: company.legalAddress }),
-      ...(select.includes('WEB') ? { WEB: multi(company.web ?? []) } : {}),
-      ...(select.includes('EMAIL') ? { EMAIL: multi(company.emails ?? []) } : {}),
-      ...(select.includes('PHONE') ? { PHONE: multi(company.phones ?? []) } : {}),
-    }));
-    return pageOf(wire, start);
-  }
-
   private typeOf(company: FakeCompany): string {
     return company.type ?? 'SUPPLIER';
   }
 
   private itemList(body: Row): Reply {
     const filter = (body.filter ?? {}) as Row;
+    const select = (body.select ?? []) as string[];
+    const start = Number(body.start ?? 0);
+    if (Number(body.entityTypeId) === CONTACT_ENTITY_TYPE_ID) {
+      this.contactFilters.push(filter);
+      return this.contactItems(filter, select, start);
+    }
+    if (Number(body.entityTypeId) !== COMPANY_ENTITY_TYPE_ID) return { result: { items: [] } };
     this.itemFilters.push(filter);
+    this.itemSelects.push(select);
     this.pages += 1;
     this.onPage?.(this.pages);
-    const isCompany = Number(body.entityTypeId) === COMPANY_ENTITY_TYPE_ID;
     const items = this.ordered(filter['>=updatedTime'])
-      .filter(
-        (company) =>
-          isCompany &&
-          (this.ignoreMarkerFilter || company.categoryId === Number(filter.categoryId)),
-      )
-      .map((company) => ({
-        id: company.id,
-        title: company.title ?? `Поставщик ${company.id}`,
-        categoryId: company.categoryId ?? null,
-        updatedTime: this.modifiedAt(company),
-      }));
-    const { result, ...rest } = pageOf(items, Number(body.start ?? 0));
+      .filter((company) => this.ignoreMarkerFilter || this.matches(company, filter))
+      .map((company) => this.companyItem(company, select));
+    const { result, ...rest } = pageOf(items, start);
+    return { result: { items: result }, ...rest };
+  }
+
+  /** Фильтр `categoryId` и `typeId` (у компании без направления оно основное). */
+  private matches(company: FakeCompany, filter: Row): boolean {
+    const category = company.categoryId ?? DEFAULT_CATEGORY;
+    if ('categoryId' in filter && category !== Number(filter.categoryId)) return false;
+    return !('typeId' in filter) || this.typeOf(company) === filter.typeId;
+  }
+
+  /** Запись компании: только поля из `select` (мультиполя и связи без него не приходят). */
+  private companyItem(company: FakeCompany, select: readonly string[]): Row {
+    const category = company.categoryId ?? DEFAULT_CATEGORY;
+    const row: Row = {
+      id: company.id,
+      title: company.title ?? `Поставщик ${company.id}`,
+      typeId: this.typeOf(company),
+      categoryId: this.numericCategoryId ? category : String(category),
+      updatedTime: this.modifiedAt(company),
+    };
+    const extra: Row = {
+      comments: company.comments ?? '',
+      ...(this.hideDetailsFor.has(company.id)
+        ? {}
+        : {
+            fm: [
+              ...fm('WEB', company.web ?? []),
+              ...fm('EMAIL', company.emails ?? []),
+              ...fm('PHONE', company.phones ?? []),
+            ],
+          }),
+      ...(this.denyContactsFor.has(company.id)
+        ? {}
+        : { contactIds: (company.contacts ?? []).map((contact) => contact.id) }),
+    };
+    // Пустое пользовательское поле портал отдаёт `null` (а не пропускает).
+    for (const code of Object.keys(this.companyFields)) extra[ufKey(code)] = null;
+    for (const [code, value] of Object.entries(company.uf ?? {})) extra[ufKey(code)] = value;
+    for (const key of select) if (key in extra) row[key] = extra[key];
+    return row;
+  }
+
+  private contactItems(filter: Row, select: readonly string[], start: number): Reply {
+    const ids = ((filter['@id'] ?? []) as unknown[]).map(Number);
+    const all = [...this.companies.values()].flatMap((company) => company.contacts ?? []);
+    const rows = all
+      .filter((contact) => ids.includes(contact.id) && !this.hideContacts.has(contact.id))
+      .map((contact) => {
+        const full: Row = {
+          id: contact.id,
+          name: contact.name ?? '',
+          lastName: contact.lastName ?? '',
+          secondName: contact.secondName ?? null,
+          post: contact.post ?? '',
+          fm: [...fm('EMAIL', [contact.email]), ...fm('PHONE', [contact.phone])],
+          [ufKey(BITRIX24_CONTACT_ROLE_FIELD)]: contact.role ?? null,
+          [ufKey(BITRIX24_CONTACT_NOTE_FIELD)]: contact.note ?? null,
+          [ufKey(BITRIX24_CONTACT_FIRED_FIELD)]: contact.fired ?? 'N',
+        };
+        return Object.fromEntries(select.flatMap((key) => (key in full ? [[key, full[key]]] : [])));
+      });
+    const { result, ...rest } = pageOf(rows, start);
     return { result: { items: result }, ...rest };
   }
 
@@ -275,33 +359,11 @@ export class FakeCrmPortal {
         RQ_KPP: requisite.kpp ?? '',
         RQ_OGRN: requisite.ogrn ?? '',
         RQ_OGRNIP: requisite.ogrnip ?? '',
+        RQ_DIRECTOR: requisite.director ?? '',
+        RQ_COMPANY_FULL_NAME: requisite.fullName ?? '',
+        RQ_OKVED: requisite.okved ?? '',
       })),
     );
     return pageOf([...rows, ...this.extraRequisites], Number(body.start ?? 0));
-  }
-
-  private contactLinks(companyId: number): Row[] {
-    return (this.companies.get(companyId)?.contacts ?? []).map((contact, index) => ({
-      CONTACT_ID: String(contact.id),
-      SORT: String((index + 1) * SORT_STEP),
-      IS_PRIMARY: contact.primary === true ? 'Y' : 'N',
-    }));
-  }
-
-  private contactList(body: Row): Reply {
-    const ids = ((body.filter as Row).ID as unknown[]).map(Number);
-    const all = [...this.companies.values()].flatMap((company) => company.contacts ?? []);
-    const rows = all
-      .filter((contact) => ids.includes(contact.id) && !this.hideContacts.has(contact.id))
-      .map((contact) => ({
-        ID: String(contact.id),
-        NAME: contact.name ?? '',
-        LAST_NAME: contact.lastName ?? '',
-        SECOND_NAME: contact.secondName ?? '',
-        POST: contact.post ?? '',
-        EMAIL: multi([contact.email]),
-        PHONE: multi([contact.phone]),
-      }));
-    return pageOf(rows, Number(body.start ?? 0));
   }
 }
