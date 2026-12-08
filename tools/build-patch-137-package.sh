@@ -45,7 +45,9 @@
 # боя не менялись (миграций нет, образ documents и платформа остаются от patch-136).
 #
 # OWNER-RUNBOOK.md без пометок «уточнить по итоговой ветке» (ссылки на разделы RUNBOOK для
-# разовых шагов после патча заполнены).
+# разовых шагов после патча заполнены); названные в нём файлы src/*.ts есть в HEAD, а подкоманды
+# `background-cli.ts <подкоманда>` - строковые литералы в HEAD:src/background-cli.ts (как имена
+# BACKGROUND_COMMAND_NAMES): runbook не зовёт команду, которой нет в образе.
 #
 # Коды выхода: 0 - готово; 1 - ошибка сборки; 2 - неверный вызов.
 set -euo pipefail
@@ -100,6 +102,8 @@ TARGET_LOCK_VERSION="1.3.3-pragmatika.4"
 PREV_LOCK_VERSION="1.3.3-pragmatika.3"
 # Пометка незаполненной ссылки в OWNER-RUNBOOK.md: с ней пакет не собирается.
 PENDING_MARK="уточнить по итоговой ветке"
+# Точка входа разовых команд, подкоманды которой называет OWNER-RUNBOOK.md.
+CLI_FILE="src/background-cli.ts"
 FORBIDDEN_RE='(^|/)(\.env|\.env\..*|secrets\.env|.*\.key|.*\.pem|.*\.bak.*)$'
 ALLOWED_RE='(^|/)\.env\.example$'
 SECRET_CONTENT_RE='^(-----BEGIN [A-Z ]*PRIVATE KEY-----|AGE-SECRET-KEY-)'
@@ -255,6 +259,24 @@ show HEAD deploy/cutover/routes.tsv "$OUT/routes.tsv"
 ! grep -qF "$PENDING_MARK" "$OUT/OWNER-RUNBOOK.md" \
   || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md остались пометки «$PENDING_MARK»: ссылки на" \
     "разделы RUNBOOK для шагов после патча не заполнены"
+# Команды runbook есть в HEAD: файлы src/*.ts и подкоманды background-cli.ts.
+for f in $({ grep -oE 'src/[A-Za-z0-9_/.-]+\.ts' "$OUT/OWNER-RUNBOOK.md" || true; } \
+  | LC_ALL=C sort -u); do
+  git -C "$ROOT" cat-file -e "HEAD:$f" 2>/dev/null \
+    || fail "в OWNER-RUNBOOK.md назван $f, а в HEAD его нет"
+done
+runbook_cmds="$({ grep -oE 'background-cli\.ts[[:space:]]+[a-z][a-z0-9-]*' \
+  "$OUT/OWNER-RUNBOOK.md" || true; } | awk '{ print $2 }' | LC_ALL=C sort -u | tr '\n' ' ')"
+if [[ -n "${runbook_cmds// /}" ]]; then
+  cli_src="$(git -C "$ROOT" show "HEAD:$CLI_FILE" 2>/dev/null)" || fail "в HEAD нет $CLI_FILE"
+  missing=""
+  for cmd in $runbook_cmds; do
+    grep -qE "['\"\`]$cmd['\"\`]" <<<"$cli_src" || missing+=" $cmd"
+  done
+  [[ -z "$missing" ]] \
+    || fail "в OWNER-RUNBOOK.md названы подкоманды, которых нет в HEAD:$CLI_FILE:$missing" \
+      "(команда из другой ветки ещё не влита или переименована)"
+fi
 
 # Эталоны боя после patch-136: из ревизии боя, суммы закреплены.
 REF_DIR="$OUT/reference/$PREV_LOCK_VERSION"

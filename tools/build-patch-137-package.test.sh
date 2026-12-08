@@ -115,13 +115,27 @@ for f in app/027_supplier_types_places_offerings.sql app/028_supplier_other_type
 done
 echo "print('documents')" >"$REPO/services/documents-docx/main.py"
 echo "export const supplierFromDisk = 'auto';" >"$REPO/src/disk.ts"
+# Точка входа разовых команд: имена подкоманд - строковые литералы (как в настоящем файле).
+write_cli() { # write_cli <подкоманда...>
+  {
+    echo "const CRM_COMMAND = 'crm-suppliers-sync';"
+    echo "export const BACKGROUND_COMMAND_NAMES = ["
+    printf "  '%s',\n" mail-info-backfill "$@"
+    echo "  CRM_COMMAND,"
+    echo "] as const;"
+  } >"$REPO/src/background-cli.ts"
+}
+write_cli
+echo "export {};" >"$REPO/src/supplier-kinds-backfill-cli.ts"
 git -C "$REPO" init -q
 write_package_json 1.3.3
 commit battle
 BATTLE="$(git -C "$REPO" rev-parse HEAD)"
 echo "export const supplierFromDisk = 'ask';" >"$REPO/src/disk.ts"
 cp "$PATCH_SH" "$REPO/deploy/patch-137/patch.sh"
-echo "# инструкция владельца 137" >"$REPO/deploy/patch-137/OWNER-RUNBOOK.md"
+# Runbook - настоящий (рабочая копия): его команды должны найтись в prod временного репозитория.
+cp "$ROOT/deploy/patch-137/OWNER-RUNBOOK.md" "$REPO/deploy/patch-137/OWNER-RUNBOOK.md"
+write_cli crm-merged-map
 cp "$HERE/transfer-images-137.sh" "$REPO/tools/"
 commit prod
 
@@ -228,27 +242,43 @@ real_head_ready() {
     && git -C "$ROOT" cat-file -e "HEAD:deploy/patch-137/patch.sh" 2>/dev/null \
     && git -C "$ROOT" cat-file -e "HEAD:tools/transfer-images-137.sh" 2>/dev/null
 }
+# Подкоманды background-cli.ts из runbook настоящего HEAD, которых нет в его
+# src/background-cli.ts. До влития части B это crm-merged-map: тогда (и только тогда) падает
+# одна проверка «подкоманды есть», а сборка обязана отказать именно на них.
+REAL_RUNBOOK="$(git -C "$ROOT" show "HEAD:deploy/patch-137/OWNER-RUNBOOK.md" 2>/dev/null || true)"
+REAL_CLI="$(git -C "$ROOT" show "HEAD:src/background-cli.ts" 2>/dev/null || true)"
+REAL_MISSING=""
+for cmd in $({ grep -oE 'background-cli\.ts[[:space:]]+[a-z][a-z0-9-]*' <<<"$REAL_RUNBOOK" \
+  || true; } | awk '{ print $2 }' | LC_ALL=C sort -u); do
+  grep -qE "['\"\`]$cmd['\"\`]" <<<"$REAL_CLI" || REAL_MISSING+=" $cmd"
+done
 RC=0
 bash "$SCRIPT" --lock "$TMP/images.lock" --signatures "$TMP/signatures.txt" \
   --cosign-pub "$TMP/cosign.pub" --prev-lock "$TMP/prev.lock" --out "$TMP/pkg-real" \
   >"$TMP/out-real.log" 2>&1 || RC=$?
-if real_head_ready && real_head_pending; then
-  assert "настоящий HEAD: в OWNER-RUNBOOK пометки «уточнить» - сборка не проходит (код 1)" \
-    "[[ $RC -eq $EXIT_FAILED ]] && grep -q 'остались пометки' '$TMP/out-real.log' \
-     && [[ ! -e '$TMP/pkg-real/MANIFEST.sha256' ]]"
-elif real_head_ready; then
-  assert "настоящий HEAD $(git -C "$ROOT" rev-parse --short HEAD): пакет собирается" \
-    "[[ $RC -eq 0 ]] && (cd '$TMP/pkg-real' && sha256sum -c --quiet MANIFEST.sha256)"
+if real_head_ready; then
   for dir in db services deploy/compose.yml deploy/compose.project.yml deploy/platform; do
     assert "настоящий HEAD: $dir не менялся с ревизии боя" \
       "[[ -z \"\$(git -C '$ROOT' diff --name-only '$BATTLE_REV_REAL' HEAD -- '$dir')\" ]]"
   done
+  assert "настоящий HEAD: в OWNER-RUNBOOK нет пометок «уточнить»" "! real_head_pending"
+  assert "настоящий HEAD: подкоманды из OWNER-RUNBOOK есть в src/background-cli.ts" \
+    "[[ -z '$REAL_MISSING' ]]"
+  [[ -z "$REAL_MISSING" ]] || echo "  (нет:$REAL_MISSING - до влития части B так и задумано)"
+fi
+if real_head_ready && [[ -n "$REAL_MISSING" ]]; then
+  assert "настоящий HEAD: сборка отказывает именно на подкомандах runbook" \
+    "[[ $RC -eq $EXIT_FAILED ]] && grep -q 'названы подкоманды' '$TMP/out-real.log' \
+     && [[ ! -e '$TMP/pkg-real/MANIFEST.sha256' ]]"
+elif real_head_ready && ! real_head_pending; then
+  assert "настоящий HEAD $(git -C "$ROOT" rev-parse --short HEAD): пакет собирается" \
+    "[[ $RC -eq 0 ]] && (cd '$TMP/pkg-real' && sha256sum -c --quiet MANIFEST.sha256)"
   if [[ $RC -eq 0 ]]; then
     patch_preflight "$TMP/pkg-real" "$TMP/patch-real.log"
     assert "настоящий HEAD: patch.sh принимает состав пакета" \
       "[[ $RC -eq $EXIT_REFUSED ]] && grep -q 'проверка состав пакета: ok' '$TMP/patch-real.log'"
   fi
-else
+elif ! real_head_ready; then
   assert "настоящий HEAD без сценариев патча: сборка не проходит (код 1)" \
     "[[ $RC -eq $EXIT_FAILED && ! -e '$TMP/pkg-real/MANIFEST.sha256' ]]"
 fi
@@ -455,6 +485,19 @@ head_case "миграция платформы в deploy/platform" "deploy/platf
 head_case "в runbook незаполненная ссылка" "остались пометки «уточнить по итоговой ветке»" \
   'echo "Рецепт - RUNBOOK (раздел: уточнить по итоговой ветке)." \
      >>"$REPO/deploy/patch-137/OWNER-RUNBOOK.md"'
+head_case "в runbook подкоманда, которой нет в background-cli.ts" \
+  "названы подкоманды, которых нет в HEAD:src/background-cli.ts: crm-unknown-cmd" \
+  'echo "docker exec pragmatika-app-1 bun run src/background-cli.ts crm-unknown-cmd" \
+     >>"$REPO/deploy/patch-137/OWNER-RUNBOOK.md"'
+head_case "из background-cli.ts пропала подкоманда crm-merged-map" \
+  "нет в HEAD:src/background-cli.ts: crm-merged-map" 'write_cli'
+head_case "подкоманда только в комментарии background-cli.ts" \
+  "нет в HEAD:src/background-cli.ts: crm-merged-map" \
+  'write_cli; echo "// crm-merged-map - позже" >>"$REPO/src/background-cli.ts"'
+head_case "нет src/background-cli.ts" "в HEAD его нет" 'rm "$REPO/src/background-cli.ts"'
+head_case "нет src/supplier-kinds-backfill-cli.ts" \
+  "назван src/supplier-kinds-backfill-cli.ts, а в HEAD его нет" \
+  'rm "$REPO/src/supplier-kinds-backfill-cli.ts"'
 head_case "нет runbook" "deploy/patch-137/OWNER-RUNBOOK.md" \
   'rm "$REPO/deploy/patch-137/OWNER-RUNBOOK.md"'
 head_case "нет patch.sh" "deploy/patch-137/patch.sh" 'rm "$REPO/deploy/patch-137/patch.sh"'
