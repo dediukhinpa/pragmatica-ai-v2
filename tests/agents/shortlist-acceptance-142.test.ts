@@ -296,7 +296,7 @@ describe('приёмка строк шорт-листа п.9 (patch-142)', () =>
     return found;
   };
 
-  test('общее у всех строк: срок, контакты, сайт, «почему в списке»; нет стоимости, рейтинга и города', async () => {
+  test('у всех строк: срок, контакты, сайт, «почему»; нет стоимости, рейтинга, города', async () => {
     for (const item of CASES) {
       for (const lines of await rowsOf(item)) {
         const block = lines.join('\n');

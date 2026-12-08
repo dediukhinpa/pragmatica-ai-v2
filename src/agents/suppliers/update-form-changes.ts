@@ -1,5 +1,6 @@
 import {
   SINGLE_CONTACT_ROLES,
+  directorFieldContact,
   findDuplicateKeys,
   normalizeEmail,
   normalizePhone,
@@ -474,6 +475,17 @@ function hasContact(contacts: readonly SupplierContact[], added: SupplierContact
   });
 }
 
+/**
+ * Строка руководителя из реквизитов, выведенная заготовкой (`blankRecords`), которую сотрудник
+ * не менял: это показ поля карточки, а не новый контакт. Изменённая строка (телефон, почта,
+ * другое ФИО) записывается обычным контактом с ролью - так руководитель переходит в контакты.
+ */
+function untouchedDirectorRow(card: SupplierCard, item: SupplierContact): boolean {
+  const director = directorFieldContact(card);
+  if (director === undefined) return false;
+  return recordHash(contactCells(item)) === recordHash(contactCells(director));
+}
+
 function applyContacts(
   card: SupplierCard,
   changes: readonly FormRecordChange[],
@@ -494,7 +506,8 @@ function applyContacts(
     .map((cells) => fillRecord(layout, { isPrimary: false }, cells, setContactCell, warnings))
     // Осталась одна неверная почта или телефон: записывать нечего.
     .filter((item) => item.fullName ?? item.email ?? item.phone ?? item.messenger)
-    .filter((item) => !hasContact(contacts, item));
+    .filter((item) => !hasContact(contacts, item))
+    .filter((item) => !untouchedDirectorRow(card, item));
   const next = { ...card, contacts };
   return added.length === 0 ? next : applyFieldsToCard(next, { contacts: added }, context);
 }
