@@ -188,9 +188,9 @@ docker exec pragmatika-app-1 ls -l /tmp/crm-suppliers-sync/merged-map.tsv    # �
 
 Итог - `/tmp/crm-suppliers-sync/merged-map.tsv` в контейнере `app` (права 600). Из контейнера
 его не выносить; копия для владельца, если нужна, - как выше, через `cat`, не в репозиторий и не
-в общий чат. Нет `pg_restore` на хосте - тот же вызов внутри контейнера `postgres`, как в 5к,
-шаг 2: `sudo sh -c "docker exec -i $PG pg_restore -a ${TABLES[*]} < $D1"` и далее тем же
-конвейером.
+в общий чат. Нет `pg_restore` на хосте - тот же вызов внутри контейнера `postgres` (`$PG` -
+как в 5к, шаг 2): `sudo sh -c "docker exec -i $PG pg_restore -a ${TABLES[*]} < $D1"` и далее
+тем же конвейером.
 
 ## 9. Шаг 6: сверка 5е со слитыми карточками
 
