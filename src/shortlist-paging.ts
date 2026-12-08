@@ -29,8 +29,10 @@ import {
 } from './agents/order-calc/shortlist-message';
 import {
   offeringRequestOf,
+  withPoolKinds,
   withSupplierProfiles,
 } from './agents/order-calc/shortlist-profiles';
+import type { RequestSupplyKind } from './kit/domain/request-supply-kind';
 import {
   XLSX_NOT_SENT_NOTE,
   isXlsxPlanned,
@@ -278,6 +280,11 @@ interface Work {
   stored: SourceResult[];
   shown: SupplierIdentitySet;
   shownIds: Set<string>;
+  /**
+   * Вид запроса первой выдачи (решение 08.12.2026): следующие страницы строятся по нему же.
+   * Нет у шорт-листа, сохранённого раньше: тогда только «без вида - в конце».
+   */
+  supplyKind?: RequestSupplyKind | undefined;
 }
 
 /** Идентичность кандидата поиска: название, сайт карточки и страницы-ссылки. */
@@ -746,11 +753,13 @@ async function buildPage(work: Work): Promise<PageBuild> {
   }
   const request = work.request;
   const signal = reserveSignal(work.deps.clock, work.context);
+  // Виды поставщиков пула - до отбора, как у первой выдачи: места достаются нужному виду.
+  const pool = merged.pool === undefined ? undefined : await withPoolKinds(work.deps, merged.pool);
   const ordered =
-    merged.pool === undefined
+    pool === undefined
       ? []
       : (
-          await orderShortlistPool(work.deps, merged.pool, count, signal, {
+          await orderShortlistPool(work.deps, pool, count, signal, {
             positions: request.items.map((item) => ({
               name: item.name,
               quantity: item.quantity,
@@ -759,6 +768,7 @@ async function buildPage(work: Work): Promise<PageBuild> {
             })),
             requirements: work.fields,
             locations: work.locations,
+            supplyKind: work.supplyKind,
           })
         ).entries;
   // База не заполнила страницу - она исчерпана навсегда (сбой базы вывода не даёт).
@@ -774,7 +784,7 @@ async function buildPage(work: Work): Promise<PageBuild> {
   );
   const profiled = await withSupplierProfiles(work.deps, checked, wanted);
   const enriched = await withWebDetails(work.deps, work.context, profiled, wanted);
-  const arranged = regroupByLocation(enriched, work.locations).map((entry) => {
+  const arranged = regroupByLocation(enriched, work.locations, work.supplyKind).map((entry) => {
     const group = work.locations.length === 0 ? undefined : assignedLocation(entry, work.locations);
     return group === undefined ? entry : { ...entry, locationGroup: group };
   });
@@ -797,6 +807,7 @@ function extendedProposal(
     entries,
     truncated: remaining,
     sources: proposal.sources,
+    ...(proposal.supplyKind === undefined ? {} : { supplyKind: proposal.supplyKind }),
     // `compared` и `orderMethod` описывают только первую выдачу: на расширенном списке строка
     // «сравнено N из M» вводила бы в заблуждение, поэтому поля не переносятся.
   };
@@ -957,6 +968,7 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       stored: await loadStoredResults(deps, input.requestId),
       shown,
       shownIds: new Set(state.shownIds),
+      supplyKind: proposal.supplyKind?.kind,
     };
     const built = await buildPage(work);
     // «Почему в списке» - по итоговым данным страницы, тем же правилом, что у первой выдачи.

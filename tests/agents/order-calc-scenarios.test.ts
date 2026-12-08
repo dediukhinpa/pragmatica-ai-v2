@@ -22,6 +22,9 @@ const EMPLOYEE_TURN = {
 } as const;
 import { MAIL_OWNER, REQUEST_ID, buildOrderDeps, type OrderTestDeps } from './order-support';
 
+/** Начало письма-запроса по шаблону 07.12.2026: признак текста запроса в чате. */
+const LETTER_START = 'Добрый день! Прошу предоставить расчет';
+
 /** Два поиска одним шагом модели: источники запускаются независимо. */
 function searchesFor(requestId: string): Step {
   return {
@@ -177,7 +180,7 @@ describe('агент «Поиск поставщика (ИИ агент)»: сц
     expect(done).toMatchObject({ status: 'completed' });
     const shown = deps.chat.outbox.flatMap((record) => record.message ?? []);
     const texts = shown.map((message) => message.text);
-    expect(texts.filter((text) => text.includes('Добрый день.'))).toHaveLength(2);
+    expect(texts.filter((text) => text.includes(LETTER_START))).toHaveLength(2);
     expect(texts.join('\n')).toContain('sales@metall.test');
     expect(texts.join('\n')).toContain('info@boltik.test');
     // Кнопок отправки нет, письма с ящика сотрудника не ушли.
@@ -298,7 +301,7 @@ describe('агент «Поиск поставщика (ИИ агент)»: сц
     await first.runtime.run(first.spec, EMPLOYEE_THREAD, 'заявка', { ...EMPLOYEE_TURN });
     await first.runtime.run(first.spec, EMPLOYEE_THREAD, MANAGER_ANSWER, { ...EMPLOYEE_TURN });
     const requestTexts = (): number =>
-      deps.chat.outbox.filter((record) => record.message?.text.includes('Добрый день.') === true)
+      deps.chat.outbox.filter((record) => record.message?.text.includes(LETTER_START) === true)
         .length;
     expect(requestTexts()).toBe(2);
 
@@ -339,7 +342,7 @@ describe('агент «Поиск поставщика (ИИ агент)»: сц
     expect(all).toContain('"mailConnected":false');
     const chat = deps.chat.outbox.flatMap((record) => record.message?.text ?? []).join('\n');
     expect(chat).toContain('Почта не подключена');
-    expect(chat).toContain('Добрый день.');
+    expect(chat).toContain(LETTER_START);
     expect(deps.mailboxes.sentBy(MAIL_OWNER)).toHaveLength(0);
   });
 });
