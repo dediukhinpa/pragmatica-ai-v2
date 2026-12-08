@@ -99,7 +99,8 @@ volumes:
   # на диске, не в памяти контейнера. Не копируется в бэкап; остатки после сбоя убирает
   # обслуживание, предел занятого места - FILE_SPOOL_MAX_BYTES.
   file-spool:
-  # Временные файлы сервиса documents (TMPDIR=/spool): загрузки до DOCUMENTS_MAX_UPLOAD_BYTES,
+  # Временные файлы сервиса documents (TMPDIR=/spool): загрузки до DOCUMENTS_MAX_UPLOAD_BYTES
+  # (таблицы на /parse и /edit-cells - до DOCUMENTS_MAX_TABLE_UPLOAD_BYTES, до 500 МиБ),
   # копии архивов, результат правки. Данных между запросами нет; в бэкап не входит.
   documents-spool:
   # Общий том результатов правки файлов: сервис documents пишет файл ответа в подкаталог
@@ -367,6 +368,9 @@ services:
       # Предел размера файла только для фонового /parse по пути (индексатор): файл читается с
       # шары и в память/tmpfs не попадает, файлы шары до 1 ГиБ. Загрузка телом (чат) - выше.
       DOCUMENTS_BACKGROUND_MAX_UPLOAD_BYTES: ${DOCUMENTS_BACKGROUND_MAX_UPLOAD_BYTES:-1073741824}
+      # Предел загрузки таблицы (xlsx, xls, csv) только для /parse и /edit-cells; пусто = как
+      # DOCUMENTS_MAX_UPLOAD_BYTES, потолок 500 МиБ. Файл на томе /spool, mem_limit не меняет.
+      DOCUMENTS_MAX_TABLE_UPLOAD_BYTES: ${DOCUMENTS_MAX_TABLE_UPLOAD_BYTES:-}
       DOCUMENTS_STABLE_SECONDS: ${DOCUMENTS_STABLE_SECONDS:-180}
       # Бюджет времени одного /scan на хеширование, секунд (меньше таймаута клиента индексатора).
       DOCUMENTS_SCAN_BUDGET_SECONDS: ${DOCUMENTS_SCAN_BUDGET_SECONDS:-60}
@@ -946,6 +950,11 @@ services:
       # 100 МБ - и умолчание, и максимум: большой файл идёт через диск (том file-spool), память
       # ядра от его размера не растёт.
       BITRIX24_MAX_FILE_BYTES: ${BITRIX24_MAX_FILE_BYTES:-104857600}
+      BITRIX24_MAX_TABLE_FILE_BYTES: ${BITRIX24_MAX_TABLE_FILE_BYTES:-}
+      # Файл больше 100 МБ сотруднику: off - отказ (как раньше), link - ссылкой на Диск, в папку
+      # BITRIX24_LARGE_UPLOAD_FOLDER_ID (обязательна при link).
+      BITRIX24_LARGE_UPLOAD_MODE: ${BITRIX24_LARGE_UPLOAD_MODE:-off}
+      BITRIX24_LARGE_UPLOAD_FOLDER_ID: ${BITRIX24_LARGE_UPLOAD_FOLDER_ID:-}
       # Канал чата MAX (один бот): включает токен (секрет). Пусто = канала нет. Вместе с ботами
       # Bitrix24 - ошибка старта; с одним BITRIX24_WEBHOOK_URL сочетается. Белый список user_id
       # через запятую: пусто = бот не отвечает никому, список без токена = ошибка старта.
@@ -956,6 +965,8 @@ services:
       MAX_API_BASE_URL: ${MAX_API_BASE_URL:-}
       MAX_POLL_INTERVAL_MS: ${MAX_POLL_INTERVAL_MS:-5000}
       B24_ATTACHMENT_MAX_BYTES: ${B24_ATTACHMENT_MAX_BYTES:-20971520}
+      # Предел таблиц-вложений через спул (пусто - как B24_ATTACHMENT_MAX_BYTES), максимум 500 МиБ.
+      B24_ATTACHMENT_MAX_TABLE_BYTES: ${B24_ATTACHMENT_MAX_TABLE_BYTES:-}
       # Запись видеозвонка (порт чата звонка): предел размера, байт, и срок скачивания, мс.
       B24_CALL_RECORDING_MAX_BYTES: ${B24_CALL_RECORDING_MAX_BYTES:-104857600}
       B24_CALL_RECORDING_TIMEOUT_MS: ${B24_CALL_RECORDING_TIMEOUT_MS:-600000}
@@ -1162,6 +1173,13 @@ services:
       # Временные файлы больших потоков (том file-spool, не tmpfs) и предел занятого места.
       FILE_SPOOL_DIR: /var/lib/agentplatform/spool
       FILE_SPOOL_MAX_BYTES: ${FILE_SPOOL_MAX_BYTES:-2147483648}
+      # Хранилище приёма: порог большого файла, предел объёма (пусто - без предела) и срок
+      # хранения больших файлов.
+      LARGE_FILE_BYTES: ${LARGE_FILE_BYTES:-104857600}
+      # Очередь больших файлов: сколько таких ходов идут одновременно.
+      LARGE_FILE_MAX_CONCURRENT: ${LARGE_FILE_MAX_CONCURRENT:-3}
+      INTAKE_MAX_TOTAL_BYTES: ${INTAKE_MAX_TOTAL_BYTES:-}
+      INTAKE_LARGE_FILE_RETENTION_DAYS: ${INTAKE_LARGE_FILE_RETENTION_DAYS:-90}
       # Общий с сервисом документов том: результат правки файлом, а не base64 в ответе.
       DOCUMENTS_RESULT_DIR: /var/lib/agentplatform/exchange
       # Тред ответственного для отчётов запусков по расписанию.
