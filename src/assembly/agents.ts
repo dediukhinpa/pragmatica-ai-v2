@@ -36,6 +36,7 @@ import { dealRequestsOf } from '../adapters/deal-request-ports';
 import { contractorsOf } from '../adapters/contractor-ports';
 import { PlatformBackedCrm } from '../adapters/platform-crm';
 import { XlsxFormWorkbook } from '../adapters/xlsx-form-workbook';
+import { projectWebPageReader } from '../adapters/decoding-web-page-reader';
 import { assertCrossChecks, type PragmatikaConfig } from '../config';
 import { restoreLegacyTools } from '../legacy-tools';
 import { HttpContractAmender } from '../kit/adapters/http/http-contract-amender';
@@ -234,6 +235,9 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     // Читатель вложений «Документов» берёт раскладку из тех же зависимостей (`PagedReaderHost`).
     (documents as DocumentsDeps & { docxLayout?: DocxLayoutClient }).docxLayout = docxLayout;
   }
+  // Прямой читатель сайтов платформы - со своим транспортом, распаковывающим gzip/deflate/br
+  // (patch-142, п.4б): те же таймаут и предел байт, защита адреса платформенная.
+  const webPageReader = projectWebPageReader(services.webPageReader, config.webPageFetch);
   const orderCalc: OrderCalcDeps = {
     requests: own.requests,
     suppliers: own.suppliers,
@@ -243,7 +247,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     webSearchLimiter,
     webFetchLimiter: services.webFetchLimiter,
     webUrlReadLimiter: services.webUrlReadLimiter,
-    ...(services.webPageReader === undefined ? {} : { webPageReader: services.webPageReader }),
+    ...(webPageReader === undefined ? {} : { webPageReader }),
     scheduler: services.scheduler,
     chat,
     clock,

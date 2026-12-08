@@ -1,0 +1,182 @@
+import {
+  DirectWebPageReader,
+  nodeTransport,
+  type DirectWebPageReaderOptions,
+  type HttpTransport,
+  type TransportResponse,
+} from '@business-ai/adapters';
+import type { WebPageReader } from '@business-ai/core';
+
+import { Readable, pipeline, type Transform } from 'node:stream';
+import { createBrotliDecompress, createGunzip, createInflate, createInflateRaw } from 'node:zlib';
+
+/*
+ * Свой читатель сайтов проекта (patch-142, п.4б). Часть сайтов отдаёт тело в gzip/deflate/br,
+ * хотя платформенный `DirectWebPageReader` просит `accept-encoding: identity`, а её транспорт
+ * тело не распаковывает: в текст страницы шёл мусор. Платформу не меняем: читатель тот же
+ * (защита адреса, редиректы, кодировки, очистка - платформенные), меняется только транспорт -
+ * обёртка над `nodeTransport`, распаковывающая тело потоком по `content-encoding`.
+ */
+
+/**
+ * Предел распакованного тела, байт: защита от «бомбы» (килобайты сжатого -> гигабайты). Тело
+ * распаковывается потоком и на пределе обрывается, как у читателя на своём `maxBytes`: страница
+ * берётся по первым байтам. Читатель сверх того режет по своему `maxBytes` из конфигурации.
+ */
+export const DECODED_BODY_MAX_BYTES = 8 * 1024 * 1024;
+
+/** Код ошибки транспорта: сжатое тело не распаковалось (битое или обрезанное). */
+export const CONTENT_DECODING_FAILED = 'content_decoding_failed';
+
+/** Младшие 4 бита первого байта заголовка zlib: метод сжатия 8 (deflate). */
+const ZLIB_METHOD_MASK = 0x0f;
+const ZLIB_METHOD_DEFLATE = 8;
+/** Первые два байта заголовка zlib как число делятся на 31 (RFC 1950). */
+const ZLIB_HEADER_CHECK = 31;
+const BITS_PER_BYTE = 8;
+
+/** Распаковщик по первому куску сжатого тела. */
+type MakeDecoder = (first: Uint8Array) => Transform;
+
+/** Распаковщики по `content-encoding`; `identity` и неизвестные - тело как есть. */
+const DECODERS: ReadonlyMap<string, MakeDecoder> = new Map<string, MakeDecoder>([
+  ['gzip', () => createGunzip()],
+  ['x-gzip', () => createGunzip()],
+  // `deflate` по HTTP - формат zlib, но часть серверов шлёт «голый» deflate без заголовка.
+  ['deflate', (first) => (hasZlibHeader(first) ? createInflate() : createInflateRaw())],
+  ['br', () => createBrotliDecompress()],
+]);
+
+/** Есть ли у тела заголовок zlib (RFC 1950): иначе это «голый» deflate (RFC 1951). */
+function hasZlibHeader(first: Uint8Array): boolean {
+  const [cmf, flg] = first;
+  if (cmf === undefined || flg === undefined) return false;
+  const methodOk = (cmf & ZLIB_METHOD_MASK) === ZLIB_METHOD_DEFLATE;
+  return methodOk && ((cmf << BITS_PER_BYTE) | flg) % ZLIB_HEADER_CHECK === 0;
+}
+
+/** Распаковщик для заголовка; нет - тело не сжато (или сжатие неизвестно). */
+function decoderKindOf(contentEncoding: string | undefined): string | undefined {
+  const kind = (contentEncoding ?? '').trim().toLowerCase();
+  return DECODERS.has(kind) ? kind : undefined;
+}
+
+/** Ошибка распаковки с кодом; текст тела в неё не попадает. */
+function decodingError(): Error {
+  return new Error(CONTENT_DECODING_FAILED);
+}
+
+/** Распаковка одного ответа: тело потоком и обрыв всего сразу. */
+interface DecodedResponse {
+  body: AsyncIterable<Uint8Array>;
+  close(): void;
+}
+
+/**
+ * Распакованное тело потоком, не больше `maxBytes`. На пределе распаковка и соединение
+ * обрываются; сбой распаковки (битое тело) - ошибка `content_decoding_failed`, а не мусор.
+ * `close` читателя (дочитал до своего предела, таймаут) рвёт и распаковщик, и соединение.
+ */
+function decodeResponse(
+  response: TransportResponse,
+  kind: string,
+  maxBytes: number,
+): DecodedResponse {
+  const iterator = response.body[Symbol.asyncIterator]();
+  let decoder: Transform | undefined;
+  let source: Readable | undefined;
+  const close = (): void => {
+    decoder?.destroy();
+    source?.destroy();
+    response.close();
+  };
+  async function* body(): AsyncGenerator<Uint8Array> {
+    const head = await iterator.next();
+    if (head.done === true) return;
+    const makeDecoder = DECODERS.get(kind);
+    if (makeDecoder === undefined) throw decodingError();
+    const own = makeDecoder(head.value);
+    decoder = own;
+    source = Readable.from(
+      (async function* compressed(): AsyncGenerator<Uint8Array> {
+        yield head.value;
+        for (let step = await iterator.next(); step.done !== true; step = await iterator.next()) {
+          yield step.value;
+        }
+      })(),
+    );
+    // Ошибка источника или распаковщика рвёт оба потока и доходит до чтения ниже.
+    pipeline(source, own, () => undefined);
+    let total = 0;
+    try {
+      for await (const chunk of own as AsyncIterable<Uint8Array>) {
+        const room = maxBytes - total;
+        const part = chunk.length > room ? chunk.subarray(0, room) : chunk;
+        total += part.length;
+        if (part.length > 0) yield part;
+        if (total >= maxBytes) return;
+      }
+    } catch {
+      throw decodingError();
+    } finally {
+      close();
+    }
+  }
+  return { body: body(), close };
+}
+
+/**
+ * Транспорт, распаковывающий сжатое тело по `content-encoding` (gzip, x-gzip, deflate, br).
+ * Несжатый ответ и неизвестное сжатие проходят как есть. Распакованному ответу заголовок
+ * `content-encoding` снимается: тело дальше уже обычное.
+ */
+export function decodingTransport(
+  inner: HttpTransport,
+  maxDecodedBytes: number = DECODED_BODY_MAX_BYTES,
+): HttpTransport {
+  return async (request) => {
+    const response = await inner(request);
+    const kind = decoderKindOf(response.headers['content-encoding']);
+    if (kind === undefined) return response;
+    const headers = Object.fromEntries(
+      Object.entries(response.headers).filter(([name]) => name !== 'content-encoding'),
+    );
+    const decoded = decodeResponse(response, kind, maxDecodedBytes);
+    return { status: response.status, headers, body: decoded.body, close: decoded.close };
+  };
+}
+
+/** Настройка прямого чтения страниц из конфигурации платформы (`WEB_PAGE_FETCH_*`). */
+export interface PageFetchSettings {
+  timeoutMs: number;
+  maxBytes: number;
+}
+
+/** Сеть читателя: на бою - платформенные транспорт и резолвер, в тестах - подмена. */
+export type ReaderNetwork = Pick<DirectWebPageReaderOptions, 'transport' | 'resolver'>;
+
+/** Прямой читатель проекта: платформенный читатель с распаковывающим транспортом. */
+export function createDecodingWebPageReader(
+  settings: PageFetchSettings,
+  network: ReaderNetwork = {},
+): DirectWebPageReader {
+  return new DirectWebPageReader({
+    timeoutMs: settings.timeoutMs,
+    maxBytes: settings.maxBytes,
+    transport: decodingTransport(network.transport ?? nodeTransport),
+    ...(network.resolver === undefined ? {} : { resolver: network.resolver }),
+  });
+}
+
+/**
+ * Читатель для агентов проекта. Подменяется только прямой читатель, который платформа и так
+ * создала (Яндекс-поиск, `WEB_FETCH` и `WEB_PAGE_FETCH_*` заданы): те же таймаут и предел байт.
+ * Шлюзовой, внешний или отсутствующий читатель остаётся как есть.
+ */
+export function projectWebPageReader(
+  platform: WebPageReader | undefined,
+  settings: PageFetchSettings | undefined,
+): WebPageReader | undefined {
+  if (!(platform instanceof DirectWebPageReader) || settings === undefined) return platform;
+  return createDecodingWebPageReader(settings);
+}
