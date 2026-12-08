@@ -361,7 +361,8 @@ describe('сборка и места выгрузки', () => {
       const deps = app.agentDeps[id] as { supplierCards?: { tableExporter?: TableExporter } };
       expect(deps.supplierCards?.tableExporter).toBe(first);
     }
-    expect(projectTableExporter(first as TableExporter)).toBe(first);
+    // Повторная обёртка не создаёт второго экспортёра.
+    expect(projectTableExporter(first as TableExporter) === first).toBe(true);
   });
 
   test('опись: выгрузки xlsx в коде проекта идут только через порт из зависимостей', () => {
