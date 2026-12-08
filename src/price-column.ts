@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { chatThreadOf, defineTool, DomainError, extensionOf, stableHash } from '@business-ai/core';
+import {
+  chatThreadOf,
+  defineTool,
+  DomainError,
+  extensionOf,
+  stableHash,
+  turnPredecessor,
+} from '@business-ai/core';
 import type { PricesDeps } from './agents/prices/deps';
 import { openPriceSource } from './agents/prices/price-sources';
 import { COLUMN_STATUSES, type PriceColumnClient } from './price-column-client';
@@ -78,6 +85,12 @@ export function createAddPriceColumn(client: PriceColumnClient) {
     inputSchema,
     outputSchema,
     idempotencyKey: columnKey,
+    // Ключ «на ход» (тред и реплика): повтор хода (ретрай, возобновление) не шлёт файл дважды,
+    // а та же просьба в новой реплике - новая отправка. Без хода ключ жил в общем хранилище весь
+    // срок хранения: тот же файл с той же просьбой (присланный заново, те же байты - тот же путь)
+    // молча получал из кэша «отправлено» без файла.
+    idempotencyPredecessor: async (_input, _deps, threadId, turnNumber) =>
+      turnPredecessor(threadId, turnNumber),
     async execute(input, deps, context) {
       const source = await openPriceSource(deps, input.path, context);
       if (extensionOf(source.name) !== XLSX_EXTENSION) {
@@ -107,7 +120,7 @@ export function createAddPriceColumn(client: PriceColumnClient) {
         await deps.chat.sendFile(
           thread ?? context.threadId,
           { name: source.name, mimeType: XLSX_MIME, content: result.bytes },
-          `${columnKey(input)}:file`,
+          `${columnKey(input)}:${turnPredecessor(context.threadId, context.turnNumber)}:file`,
         );
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'неизвестная причина';

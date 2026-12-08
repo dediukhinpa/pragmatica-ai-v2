@@ -6,6 +6,7 @@ import {
   requirePort,
   sha256HexSync,
   toStoredJson,
+  turnPredecessor,
 } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
 import { applyOwnSignatory } from './agents/documents/own-signatory';
@@ -116,7 +117,8 @@ async function deliver(
     employeeThreadId: context.threadId,
     fileThreadId: threadId,
     file,
-    key: joinKey(key, threadId),
+    // Получатель и ход сотрудника: новая реплика - новый файл, повтор хода - тот же ключ.
+    key: joinKey(key, threadId, turnPredecessor(context.threadId, context.turnNumber)),
     report,
   });
   await deps.state?.put(
@@ -194,7 +196,12 @@ export const sendSpecification = defineTool<OwnInput, SpecificationOutput, Docum
       document.requestId ?? '',
       documentFingerprint(document),
     ),
-  idempotencyPredecessor: async (_input, deps, threadId) => deps.reviewerThreadId ?? threadId,
+  // Ключ «на ход» (тред и реплика сотрудника): повтор хода (ретрай, возобновление) не шлёт файл
+  // дважды, новая просьба - новая отправка. Без хода ключ жил в общем хранилище весь срок
+  // хранения: та же спецификация уходила один раз, дальше кэш молча отвечал «отправлено».
+  // Тред проверяющего (получатель) входит в ключ канала.
+  idempotencyPredecessor: async (_input, _deps, threadId, turnNumber) =>
+    turnPredecessor(threadId, turnNumber),
   async execute(input, deps, context) {
     assertEmployeeChatTurn(context);
     const off = disabled(deps);
@@ -421,8 +428,12 @@ export const sendSpecificationFromFile = defineTool<
   replay: 'confirm',
   inputSchema: fileInput,
   outputSchema,
-  idempotencyPredecessor: async (_input, deps, threadId) =>
-    (deps.botFiles?.recent(threadId) ?? []).map((file) => file.fileId).join(','),
+  // Новый присланный файл - новая операция (id файлов чата), и так же новая реплика сотрудника.
+  idempotencyPredecessor: async (_input, deps, threadId, turnNumber) =>
+    joinKey(
+      (deps.botFiles?.recent(threadId) ?? []).map((file) => file.fileId).join(','),
+      turnPredecessor(threadId, turnNumber),
+    ),
   async execute(input, deps, context) {
     assertEmployeeChatTurn(context);
     const off = disabled(deps);

@@ -16,7 +16,7 @@ import type {
 } from '../../kit/ports/price-file-editor';
 import type { TempDiskFile } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
-import { extensionOf, requirePort, stableHash } from '@business-ai/core';
+import { extensionOf, requirePort, stableHash, turnPredecessor } from '@business-ai/core';
 import { workSubject } from '../shared/work-owner.owned';
 import { offerDiskOwnership } from '../shared/disk-ownership';
 import { chatThreadOf } from '@business-ai/core';
@@ -526,6 +526,11 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
     message: z.string(),
   }),
   idempotencyKey: sendKey,
+  // Ключ «на ход» (тред и реплика): повтор хода (ретрай, возобновление) не шлёт файл дважды, а та
+  // же правка в новой реплике - новая отправка. Без хода тот же файл с той же правкой уходил один
+  // раз за срок хранения ключей, дальше кэш молча отвечал «отправлено» без файла.
+  idempotencyPredecessor: async (_input, _deps, threadId, turnNumber) =>
+    turnPredecessor(threadId, turnNumber),
   async execute(input, deps, context) {
     validateInput(input);
     const editor = requirePort(deps.priceFileEditor, 'правка цен в файле');
@@ -648,7 +653,7 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
                 content: EMPTY_BYTES,
                 disk: resultDisk,
               },
-          `${sendKey(input)}:file`,
+          `${sendKey(input)}:${turnPredecessor(context.threadId, context.turnNumber)}:file`,
         );
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'неизвестная причина';
