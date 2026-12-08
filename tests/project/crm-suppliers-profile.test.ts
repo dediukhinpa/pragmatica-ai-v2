@@ -274,7 +274,7 @@ test('нет fm в строке: мультиполя не прочитаны (�
   expect(company.unread).toEqual(['details']);
 });
 
-test('пустой fm (нет телефонов, почты, сайта): компания прочитана, а не «непрочитана»', async () => {
+test('пустой fm (нет телефонов, почты, сайта): компания прочитана', async () => {
   const company = await readOne();
   expect(company.websites).toEqual([]);
   expect(company.emails).toEqual([]);
