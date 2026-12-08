@@ -89,7 +89,7 @@ function foldKey(key: string): string {
 }
 
 /** Значение поля в строке ответа; поля в строке нет - `undefined` (не прочитано, не пусто). */
-function itemValue(row: Record<string, unknown>, code: string): unknown {
+export function itemValue(row: Record<string, unknown>, code: string): unknown {
   const key = itemFieldKey(code);
   if (key in row) return row[key];
   const folded = foldKey(key);
