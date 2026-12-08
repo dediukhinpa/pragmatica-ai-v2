@@ -46,6 +46,7 @@ const OWNED_ROOT_FILES = [
   'minpromtorg-tools.ts',
   'docx-pages.ts',
   'price-column.ts',
+  'price-disk-schedule.ts',
   'price-column-client.ts',
   'price-edit-db-write.ts',
   'price-edit-direct.ts',
@@ -114,6 +115,12 @@ const OWNED_ROOT_FILES = [
   'supplier-industry-sites.ts',
   'supplier-site-locations.ts',
   'supplier-identity.ts',
+  // П.2 от 07.12: разовое проставление вида поставщика по данным базы.
+  'supplier-kinds-backfill.ts',
+  'supplier-kinds-backfill-cli.ts',
+  // П.1 от 07.12: разовая разметка типов поставщиков по Bitrix24 и список «прочих» в Word.
+  'supplier-types-bitrix.ts',
+  'background-supplier-types.ts',
 ];
 
 /** Платформенные файлы, которых в проекте быть не должно: их держит пакет платформы. */

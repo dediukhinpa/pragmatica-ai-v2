@@ -1,0 +1,43 @@
+--- src/application/agents/suppliers/update-form-changes.ts
++++ src/application/agents/suppliers/update-form-changes.ts
+@@ -1,9 +1,9 @@
+-import { CONTACT_ROLES, CONTACT_ROLE_LABELS, SINGLE_CONTACT_ROLES, findDuplicateKeys, normalizeEmail, normalizePhone, type ContactRole, type SupplierCard, type SupplierContact } from '../../../domain/supplier-card';
++import { SINGLE_CONTACT_ROLES, findDuplicateKeys, normalizeEmail, normalizePhone, type ContactRole, type SupplierCard, type SupplierContact } from '../../../domain/supplier-card';
+ import { LOCATION_KIND_LABELS, LOCATION_TEXT_KEYS, OFFERING_KIND_LABELS, OFFERING_TEXT_KEYS, type SupplierLocation, type SupplierOffering } from '../../../domain/supplier-card-extra';
+ import { stableHash } from '@business-ai/core';
+ import { applyFieldsToCard, cardFromFields, hasAnyField, type CardBuildContext, type SupplierCardFields } from './card-fields';
+ import { sanitizeSupplierCard } from './card-sanitize';
+-import { parseSupplierCells } from './import-row';
++import { parseContactRoles, parseSupplierCells } from './import-row';
+ import { FORM_CARD_COLUMNS, FORM_ERASE_WORD, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_YES_WORD, cardRecordCells, contactCells, formCardText, formHash, locationCells, normalizeFormText, offeringCells, recordCodes, recordHash, type FormCardKey, type FormRecordCells, type FormRecordLayout } from './update-form-layout';
+ import type { FormCardChanges, FormCellChange, FormRecordChange } from './update-form-schema';
+ 
+@@ -186,26 +186,9 @@
+   return keys(before) !== keys(after);
+ }
+ 
+-const LIST_SPLIT = /[;,\n]+/;
+-/** Короткие названия ролей, которые сотрудники пишут вместо полных. */
+-const ROLE_ALIASES: Readonly<Record<string, ContactRole>> = {
+-  директор: 'director',
+-  собственник: 'owner',
+-  ответственный: 'pragmatika_manager',
+-};
+-
+-/** Роли из ячейки; null - хоть одна не распознана. Пустая ячейка - без ролей. */
++/** Роли из ячейки; null - хоть одна не распознана. Разбор общий с загрузкой шаблона. */
+ function parseRoles(text: string): ContactRole[] | null {
+-  const words = text.split(LIST_SPLIT).map(fold).filter((word) => word !== '');
+-  const roles: ContactRole[] = [];
+-  for (const word of words) {
+-    const role =
+-      CONTACT_ROLES.find((item) => item === word || fold(CONTACT_ROLE_LABELS[item]) === word) ??
+-      ROLE_ALIASES[word];
+-    if (role === undefined) return null;
+-    if (!roles.includes(role)) roles.push(role);
+-  }
+-  return roles;
++  return parseContactRoles(text);
+ }
+ 
+ /** Код перечисления по подписи или самому коду; null - не распознан. */

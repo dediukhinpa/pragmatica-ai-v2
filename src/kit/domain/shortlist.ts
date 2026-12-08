@@ -21,6 +21,10 @@ import {
 } from './shortlist-web-details';
 import { SUPPLIER_KINDS, type SupplierKind } from './supplier-card-full';
 import { locationIndexOf } from './shortlist-location';
+import {
+  requestSupplyKindDecisionSchema,
+  type RequestSupplyKindDecision,
+} from './request-supply-kind';
 import { SUPPLIER_RATING_RATIONALE_MAX_LENGTH } from './supplier-rating-verdict';
 import { supplierEnrichmentSchema, type SupplierEnrichment } from './supplier-enrichment';
 import { TELEGRAM_FIELDS, TELEGRAM_SOURCE_MARK, type TelegramField } from './telegram-source';
@@ -69,13 +73,18 @@ const NAME_TOKEN = /[\p{L}\p{N}]+/gu;
  * Статус поставщика из карточки (значения совпадают с `SupplierStatus` карточки; тип свой,
  * чтобы не зависеть от модуля карточки, который сам использует нормализацию названий).
  */
-const CANDIDATE_STATUSES = ['active', 'new', 'inactive'] as const;
+const CANDIDATE_STATUSES = ['active', 'new', 'other', 'inactive'] as const;
 type CandidateStatus = (typeof CANDIDATE_STATUSES)[number];
 
-/** Вес статуса при ранжировании: действующий выше нового и поставщика без карточки. */
+/**
+ * Вес статуса при ранжировании: действующий выше нового и поставщика без карточки. «Прочий»
+ * (доработки 07.12.2026) показывается, но при прочих равных стоит после потенциальных и
+ * веб-кандидатов: по инструкции он для Прагматики, скорее всего, не «приемлемый».
+ */
 const STATUS_RANK: Readonly<Record<CandidateStatus, number>> = {
   active: 1,
   new: 0,
+  other: -1,
   inactive: 0,
 };
 
@@ -405,6 +414,11 @@ export interface ShortlistProposal {
    */
   compared?: number | undefined;
   orderMethod?: ShortlistOrderMethod | undefined;
+  /**
+   * Вид запроса, по которому построен список (решение владельца 08.12.2026): «ещё 10» строит
+   * следующие страницы по нему же, показ объясняет выбор. Нет у записей, сохранённых раньше.
+   */
+  supplyKind?: RequestSupplyKindDecision | undefined;
 }
 export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef, unknown> =
   z.preprocess(
@@ -419,6 +433,7 @@ export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef,
       sources: z.array(sourceStatusSchema),
       compared: z.number().int().positive().optional(),
       orderMethod: z.enum(SHORTLIST_ORDER_METHODS).optional(),
+      supplyKind: requestSupplyKindDecisionSchema.optional(),
     }),
   );
 

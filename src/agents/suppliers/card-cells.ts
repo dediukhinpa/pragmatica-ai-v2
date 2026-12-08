@@ -7,6 +7,7 @@ import {
   type MaterialKind,
 } from '../../kit/domain/supplier-card-full';
 import {
+  CONTACT_ROLE_LABELS,
   SUPPLIER_STATUS_LABELS,
   cardStatuses,
   type SupplierCard,
@@ -109,6 +110,9 @@ const READERS: Readonly<Record<SupplierColumnKey, CellReader>> = {
   phone: (card) => text(primaryContact(card)?.phone),
   email: (card) => text(primaryContact(card)?.email),
   messenger: (card) => text(primaryContact(card)?.messenger),
+  contactRoles: (card) =>
+    list((primaryContact(card)?.roles ?? []).map((role) => CONTACT_ROLE_LABELS[role])),
+  pricingSystem: (card) => text(card.pricingSystem),
   agencyDiscount: (card) => card.agencyDiscountPercent ?? null,
   discounts: (card) => text(card.terms.discounts),
   minOrderAmount: (card) => text(card.minOrderAmount),

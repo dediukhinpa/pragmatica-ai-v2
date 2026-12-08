@@ -1,0 +1,26 @@
+--- src/application/agents/prices/deps.ts
++++ src/application/agents/prices/deps.ts
+@@ -2,6 +2,7 @@
+ import type { AccessPolicy, ChatChannel, Clock, DocumentParser, TurnScope, FileAuthorship, FileSource, IntakeStore, MailboxDirectory, StaffDirectory, TableExporter, WorkflowStateStore } from '@business-ai/core';
+ import type { ImportStaging } from '../../../ports/import-staging';
+ import type { PriceFileDateFallback } from '../../../ports/price-file-date-fallback';
++import type { PriceFileSupplierJudge } from '../../../ports/price-file-supplier-judge';
+ import type { PriceMailAssessor } from '../../../ports/price-mail-assessor';
+ import type { PriceTableIndex } from '../../../ports/price-table-index';
+ import type { PriceRepository, SupplierRepository } from '../../../ports/repositories.owned';
+@@ -115,6 +116,15 @@
+    */
+   priceDateFallback?: PriceFileDateFallback | undefined;
+   /**
++   * Сверка неточного названия поставщика из имени файла прайса моделью (п.4 доработок 07.12,
++   * `PRICE_DISK_SUPPLIER_MODEL_ENABLED`): проверка диска зовёт её, только когда точного и
++   * нормализованного совпадения нет, а код нашёл похожие карточки; ответ проверяет код. Не
++   * задана - имя сверяется только кодом, при неточном совпадении сотрудника спрашивают.
++   */
++  supplierNameJudge?: PriceFileSupplierJudge | undefined;
++  /** Предел вызовов сверки за проход проверки диска (`PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS`). */
++  supplierNameJudgeMaxCalls?: number | undefined;
++  /**
+    * Авторство Office-файлов (создатель, последний редактор) из свойств документа. Вместе с
+    * `staff` и составом (`staffDepartmentIds` / `staffExtraUserIds`) включает адресную раздачу
+    * недельной сводки по устаревшим прайсам: каждому сотруднику - по его файлам. Не задано что-то

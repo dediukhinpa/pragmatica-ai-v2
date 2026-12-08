@@ -1,6 +1,4 @@
 import {
-  CONTACT_ROLES,
-  CONTACT_ROLE_LABELS,
   SINGLE_CONTACT_ROLES,
   findDuplicateKeys,
   normalizeEmail,
@@ -26,7 +24,7 @@ import {
   type SupplierCardFields,
 } from './card-fields';
 import { sanitizeSupplierCard } from './card-sanitize';
-import { parseSupplierCells } from './import-row';
+import { parseContactRoles, parseSupplierCells } from './import-row';
 import {
   FORM_CARD_COLUMNS,
   FORM_ERASE_WORD,
@@ -227,26 +225,9 @@ export function duplicateKeysChanged(before: SupplierCard, after: SupplierCard):
   return keys(before) !== keys(after);
 }
 
-const LIST_SPLIT = /[;,\n]+/;
-/** Короткие названия ролей, которые сотрудники пишут вместо полных. */
-const ROLE_ALIASES: Readonly<Record<string, ContactRole>> = {
-  директор: 'director',
-  собственник: 'owner',
-  ответственный: 'pragmatika_manager',
-};
-
-/** Роли из ячейки; null - хоть одна не распознана. Пустая ячейка - без ролей. */
+/** Роли из ячейки; null - хоть одна не распознана. Разбор общий с загрузкой шаблона. */
 function parseRoles(text: string): ContactRole[] | null {
-  const words = text.split(LIST_SPLIT).map(fold).filter((word) => word !== '');
-  const roles: ContactRole[] = [];
-  for (const word of words) {
-    const role =
-      CONTACT_ROLES.find((item) => item === word || fold(CONTACT_ROLE_LABELS[item]) === word) ??
-      ROLE_ALIASES[word];
-    if (role === undefined) return null;
-    if (!roles.includes(role)) roles.push(role);
-  }
-  return roles;
+  return parseContactRoles(text);
 }
 
 /** Код перечисления по подписи или самому коду; null - не распознан. */

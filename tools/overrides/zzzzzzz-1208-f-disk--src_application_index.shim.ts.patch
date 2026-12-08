@@ -1,0 +1,11 @@
+--- src/application/index.shim.ts
++++ src/application/index.shim.ts
+@@ -104,7 +104,7 @@
+ export { MAX_NORMALIZED_ITEMS_LISTED, MAX_SKIPPED_LISTED, ParsedPriceTable, PriceTableInput, normalizePriceTable, openPriceTable, parsePriceTable, priceTableInputShape, rejectedSchema, skippedSchema } from './agents/prices/normalize-price-table';
+ export { PARSE_CACHE_MAX_CHARS, parseSource } from './agents/prices/parse-cache';
+ export { previewPriceChanges, priceChangeFileName, sendPriceChangeFile } from './agents/prices/price-changes';
+-export { DISK_SYNC_THREAD_PREFIX, PRICE_DISK_SYNC_INTERVAL_MS, PRICE_DISK_SYNC_MAX_FILES, PRICE_DISK_SYNC_NAMESPACE, PRICE_DISK_SYNC_RUN_TASK, PriceDiskSyncOptions, PriceDiskSyncResult, diskSyncThreadId, initialImportState, priceDiskSyncInput, runPriceDiskSync } from './agents/prices/price-disk-sync';
++export { DISK_SYNC_THREAD_PREFIX, PRICE_DISK_SYNC_NAMESPACE, PRICE_DISK_SYNC_RUN_TASK, PriceDiskSyncOptions, PriceDiskSyncResult, diskSyncThreadId, initialImportState, priceDiskSyncInput, runPriceDiskSync } from './agents/prices/price-disk-sync';
+ export { editPricesInSourceFile, roundEditedPrice } from './agents/prices/price-edit-source';
+ export { ESTIMATE_BASE_INPUT_TOKENS_PER_STEP, ESTIMATE_CHARS_PER_TOKEN, ESTIMATE_DEFAULT_RUB_PER_USD, ESTIMATE_MARGIN, ESTIMATE_OUTPUT_TOKENS_PER_STEP, ESTIMATE_STEPS_PER_FILE, ESTIMATE_TEXT_COPIES, EstimateFile, PriceImportEstimate, PriceImportEstimateInput, estimatePriceImport } from './agents/prices/price-import-estimate';
+ export { mailRecordId, markPriceMailHandled, readPriceMail } from './agents/prices/price-mail';

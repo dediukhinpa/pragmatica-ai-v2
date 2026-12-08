@@ -21,7 +21,7 @@ import {
 } from '../../kit/domain/supplier-card-values';
 import type { SupplierCardFields } from './card-fields';
 import type { SupplierColumnKey, SupplierTemplateColumn } from './supplier-template';
-import { SUPPLIER_TEMPLATE_COLUMNS } from './supplier-template';
+import { SUPPLIER_FILE_COLUMNS } from './supplier-template';
 
 /**
  * Разбор колонок шаблона, добавленных по разделу 10 ТЗ (все, кроме названия, ИНН, сайта,
@@ -50,6 +50,7 @@ const PLAIN_TEXT_KEYS = [
   'settlementAccount',
   'correspondentAccount',
   'directorName',
+  'pricingSystem',
   'minOrderAmount',
   'samplesTerms',
   'paymentNotes',
@@ -122,7 +123,7 @@ const ENTITY_ITEM_MAX_LENGTH = 300;
 const foldWord = (value: string): string => value.trim().toLowerCase().replaceAll('ё', 'е');
 
 function headerOf(key: SupplierColumnKey): string {
-  const found: SupplierTemplateColumn | undefined = SUPPLIER_TEMPLATE_COLUMNS.find(
+  const found: SupplierTemplateColumn | undefined = SUPPLIER_FILE_COLUMNS.find(
     (item) => item.key === key,
   );
   return found === undefined ? 'поле' : found.header.replace('*', '');
@@ -309,6 +310,6 @@ export function columnKeyOfField(field: string): SupplierColumnKey | undefined {
     presentations: 'presentations',
     materials: 'presentations',
   };
-  const direct = SUPPLIER_TEMPLATE_COLUMNS.find((column) => column.key === field);
+  const direct = SUPPLIER_FILE_COLUMNS.find((column) => column.key === field);
   return direct?.key ?? renamed[field];
 }

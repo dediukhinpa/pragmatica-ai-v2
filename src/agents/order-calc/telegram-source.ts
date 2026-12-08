@@ -12,7 +12,13 @@ import {
 } from '../../kit/domain/shortlist';
 import { webContactsLine } from '../../kit/domain/web-candidate';
 import { type PriceItem, type PurchaseRequest } from '../../kit/domain/models';
-import { productQueryWithoutPackaging } from '../../kit/domain/product-search';
+import {
+  TELEGRAM_QUERIES_PER_POSITION_MAX,
+  channelKeywords,
+  channelQueriesOf,
+  rankPostsByKeywords,
+  type ChannelKeywords,
+} from '../../kit/domain/telegram-query';
 import type {
   TelegramChannelSource,
   TelegramPost,
@@ -124,8 +130,11 @@ export const TELEGRAM_SOURCE_BUDGET_REASON = 'timeout';
 const QUERIES_PARTIAL_REASON = 'queries_failed';
 /** Код ошибки, если исключение не доменное. */
 const UNEXPECTED_REASON = 'unexpected';
-/** Запросов к каналу за сборку: по названиям позиций заявки, дальше первые. */
-const TELEGRAM_QUERIES_MAX = 5;
+/**
+ * Запросов к каналу за сборку на все позиции (у Telegram лимиты на поиск): ключевые слова
+ * позиций по кругу - сначала главные слова всех позиций, затем пары с прилагательным.
+ */
+const TELEGRAM_QUERIES_MAX = 6;
 /** Постов разбирается моделью одновременно (бережём шлюз и лимит запросов). */
 const EXTRACT_CONCURRENCY = 3;
 /** Предел ожидания разбора одного поста, мс. */
@@ -167,59 +176,101 @@ function safeQueries(wanted: readonly string[]): string[] {
   return safe;
 }
 
-/** Запросы к каналу: названия позиций заявки или свой запрос сотрудника. */
-function telegramQueries(request: PurchaseRequest, input: TelegramSearchInput): string[] {
-  const wanted = input.query === undefined ? request.items.map((item) => item.name) : [input.query];
-  return safeQueries(wanted).slice(0, TELEGRAM_QUERIES_MAX);
+/**
+ * Названия, по которым ищется канал: свой запрос сотрудника или позиции заявки. Название с ПДн
+ * пропускается целиком: ключевые слова из него не берутся.
+ */
+function sourceNames(request: PurchaseRequest, input: TelegramSearchInput): string[] {
+  return safeQueries(
+    input.query === undefined ? request.items.map((item) => item.name) : [input.query],
+  );
 }
 
 /**
- * Запрос для «ещё 10»: формулировка позиции, которой канал ещё не спрашивали (короткий запрос
- * из заявки или название без тары). Новой нет - прежнее название: предел постов у этого
- * запроса больше, поэтому он достаёт и следующие посты.
+ * Запросы по ключевым словам названий (`channelQueriesOf`, не больше трёх на название), по
+ * кругу: сначала первые запросы всех названий, затем вторые и третьи. Без повторов.
+ */
+function keywordQueries(names: readonly string[]): string[] {
+  const perName = names.map((name) => safeQueries(channelQueriesOf(name)));
+  const ordered: string[] = [];
+  for (let round = 0; round < TELEGRAM_QUERIES_PER_POSITION_MAX; round += 1) {
+    for (const queries of perName) {
+      const query = queries[round];
+      if (query !== undefined) ordered.push(query);
+    }
+  }
+  return safeQueries(ordered);
+}
+
+/**
+ * Запросы к каналу за сборку: ключевые слова позиций (или своего запроса), не больше
+ * `TELEGRAM_QUERIES_MAX`. Полное название в канал не уходит: поиск Telegram по нему почти
+ * ничего не находит (08.12).
+ */
+function telegramQueries(request: PurchaseRequest, input: TelegramSearchInput): string[] {
+  return keywordQueries(sourceNames(request, input)).slice(0, TELEGRAM_QUERIES_MAX);
+}
+
+/** Ключевые слова названий для порядка найденных постов. */
+function keywordsOf(request: PurchaseRequest, input: TelegramSearchInput): ChannelKeywords[] {
+  return sourceNames(request, input).flatMap((name) => channelKeywords(name) ?? []);
+}
+
+/**
+ * Запрос для «ещё 10»: запрос по ключевым словам, которого канал ещё не спрашивали (позиции
+ * сверх предела за сборку, затем короткие запросы заявки). Нового нет - первый прежний (главное
+ * слово): предел постов у этого запроса больше, поэтому он достаёт и следующие посты.
  */
 function moreQueryOf(request: PurchaseRequest): string | undefined {
-  const asked = telegramQueries(request, { requestId: request.id });
+  const input = { requestId: request.id };
+  const asked = telegramQueries(request, input);
   const known = new Set(asked.map((query) => query.toLowerCase()));
-  const others = safeQueries(
-    request.items.flatMap((item) => [
-      ...(item.searchQueries ?? []),
-      productQueryWithoutPackaging(item.name),
-    ]),
-  );
+  const synonyms = safeQueries(request.items.flatMap((item) => item.searchQueries ?? []));
+  const others = safeQueries([
+    ...keywordQueries(sourceNames(request, input)),
+    ...keywordQueries(synonyms),
+  ]);
   return others.find((query) => !known.has(query.toLowerCase())) ?? asked[0];
 }
 
-/** Посты по запросам без повторов, не больше `maxPosts`; сбой части запросов - в `partial`. */
+/** Найденные посты, сколько запросов ушло и все ли удались. */
+interface ChannelHits {
+  posts: TelegramPost[];
+  asked: number;
+  partial: boolean;
+}
+
+/**
+ * Посты по запросам без повторов (каждый запрос - до `maxPosts` постов; порядок и отбор делает
+ * вызывающий). Сбой запроса, в том числе отказ по лимиту Telegram (429), останавливает опрос:
+ * повторять запросы к каналу, который уже отказал, нельзя. Сбой первого запроса - источник
+ * недоступен; позже - работаем с найденным, а выдача помечается неполной.
+ */
 async function collectPosts(
   channel: TelegramChannelDeps,
   queries: readonly string[],
   signal: AbortSignal | undefined,
-): Promise<{ posts: TelegramPost[]; partial: boolean }> {
+): Promise<ChannelHits> {
   const posts: TelegramPost[] = [];
   const seen = new Set<string>();
-  let firstError: unknown;
-  let failedQueries = 0;
+  let asked = 0;
   for (const query of queries) {
-    if (posts.length >= channel.maxPosts) break;
+    asked += 1;
     try {
       const found = await channel.source.search(query, channel.maxPosts, { signal });
       for (const post of found) {
         const key = `${post.channel}/${post.messageId}`;
-        if (seen.has(key) || posts.length >= channel.maxPosts) continue;
+        if (seen.has(key)) continue;
         seen.add(key);
         posts.push(post);
       }
     } catch (error) {
       // Отмена хода - не сбой источника: дальше идти незачем.
-      if (signal?.aborted === true) throw error;
-      failedQueries += 1;
-      firstError ??= error;
+      if (signal?.aborted === true || asked === 1) throw error;
+      return { posts, asked, partial: true };
     }
   }
-  // Ни один запрос не выполнен - источник недоступен; иначе работаем с тем, что найдено.
-  if (failedQueries === queries.length && firstError !== undefined) throw firstError;
-  return { posts, partial: failedQueries > 0 };
+  return { posts, asked, partial: false };
 }
 
 /** Цены поста по позициям заявки; прежняя одна цена без позиции - только для одной позиции. */
@@ -416,8 +467,15 @@ async function findInChannel(
 ): Promise<SourceResult> {
   const queries = telegramQueries(request, input);
   if (queries.length === 0) throw new DomainError('validation_failed', NO_SAFE_QUERY_MESSAGE);
-  const found = await collectPosts(channel, queries, context.signal);
-  return candidatesOfPosts(deps, channel, request, context, { ...found, queries: queries.length });
+  const { posts, asked, partial } = await collectPosts(channel, queries, context.signal);
+  // Порядок задаёт код: посты с главным словом и остальными словами позиции (материал,
+  // нанесение) первыми. Модели уходят только лучшие `maxPosts`.
+  const ranked = rankPostsByKeywords(posts, keywordsOf(request, input)).slice(0, channel.maxPosts);
+  return candidatesOfPosts(deps, channel, request, context, {
+    posts: ranked,
+    queries: asked,
+    partial,
+  });
 }
 
 /** Разобрать посты, проверить цены и собрать результат источника. */
@@ -516,9 +574,10 @@ export async function searchChannelMore(
     const limit = TELEGRAM_SEARCH_MAX_POSTS_LIMIT;
     const found = await channel.source.search(query, limit, { signal: bounded.signal });
     const positions = request.items.map((item) => item.name);
+    const keywords = keywordsOf(request, { requestId: request.id });
     const seen = new Set(known);
     let toModel = 0;
-    const posts = found.slice(0, limit).filter((post) => {
+    const posts = rankPostsByKeywords(found.slice(0, limit), keywords).filter((post) => {
       const reference = telegramReference(post.channel, post.messageId);
       if (seen.has(reference)) return false;
       seen.add(reference);

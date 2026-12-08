@@ -80,11 +80,12 @@ async function run(
 }
 
 describe('диспетчер разовых команд', () => {
-  test('известны три команды прежних точек входа', () => {
+  test('известны команды прежних точек входа и разметка типов поставщиков', () => {
     expect([...BACKGROUND_COMMAND_NAMES].sort()).toEqual([
       'crm-suppliers-sync',
       'mail-info-backfill',
       'mail-trust-survey',
+      'supplier-types-bitrix',
     ]);
   });
 
@@ -146,6 +147,21 @@ describe('обследование доверия', () => {
     expect(built).toBe(0);
     await run(['mail-trust-survey'], commands);
     expect(built).toBe(1);
+  });
+});
+
+describe('разметка типов поставщиков по Bitrix24', () => {
+  test('ошибка аргументов, нет вебхука, нет портов - код ошибки до любых чтений', async () => {
+    const bad = await run(['supplier-types-bitrix', '--field', 'UF_CRM_X']);
+    expect(bad.code).toBe(EXIT_ERROR);
+    expect(bad.lines.join('\n')).toContain('--map');
+    const env = { bitrix24Configured: false, ownCompanyRequisitesConfigured: true };
+    const noPortal = await run(['supplier-types-bitrix', '--inspect'], NOTHING, env);
+    expect(noPortal.code).toBe(EXIT_ERROR);
+    expect(noPortal.lines).toEqual(['не заданы переменные: BITRIX24_WEBHOOK_URL']);
+    const noDeps = await run(['supplier-types-bitrix', '--inspect']);
+    expect(noDeps.code).toBe(EXIT_ERROR);
+    expect(noDeps.lines).toEqual(['портал CRM-поставщиков или база карточек не собраны']);
   });
 });
 

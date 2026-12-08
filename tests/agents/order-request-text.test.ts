@@ -140,17 +140,20 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
     expect(first).toContain(
       `Тема: Запрос на расчёт: Ручка металлическая ${requestTag(REQUEST_ID)}`,
     );
-    expect(first).toContain('Добрый день.\n\nПрошу рассчитать:\n');
+    expect(first).toContain(
+      'Добрый день! Прошу предоставить расчет цен и сроков по следующим параметрам:\n\n',
+    );
     expect(first).toContain('Продукция: Ручка металлическая');
-    expect(first).toContain('Тираж, шт: 500');
+    expect(first).toContain('Тираж, шт.: 500');
     // Поле без значения в письмо не входит, вместо него одна общая фраза.
     expect(letterOf(first)).not.toContain('Материал изделия');
     expect(first).not.toContain('_____');
     expect(letterOf(first)).toContain(SUPPLIER_REQUEST_REST_LINE);
-    expect(first).toContain(
-      'Интересует ваша цена за штуку и за весь тираж (уточните сразу с НДС / без НДС / УСН)',
-    );
-    expect(first).toContain('Сроки с учетом ориентиров по запуску заказа');
+    // Шаблон 07.12: просьбы об аналогах и о переписке в одном письме - в каждом письме.
+    expect(letterOf(first)).toContain('просим предложить релевантные аналоги');
+    expect(letterOf(first)).toContain('прошу вести всю переписку в рамках одного письма');
+    expect(first).not.toContain('Интересует ваша цена');
+    expect(first).not.toContain('Сроки с учетом ориентиров по запуску заказа');
     // Метка заявки и в теме, и в тексте.
     expect(first?.split(requestTag(REQUEST_ID))).toHaveLength(3);
     expect(second).toContain(`Кому: ${S2_EMAIL}`);
@@ -174,11 +177,11 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
       expect(parts).toHaveLength(3);
       const [head = '', letter = '', tail = ''] = parts;
       expect(head).toMatch(/Поставщик: [^\n]+\nКому: [^\n]+\nТема: [^\n]+\n\n$/);
-      expect(letter.startsWith('Добрый день.')).toBe(true);
+      expect(letter.startsWith('Добрый день! Прошу предоставить расчет')).toBe(true);
       expect(letter).toContain('[RFQ-');
       expect(letter).not.toContain('Поставщик:');
       expect(letter).not.toContain('Кому:');
-      expect(tail).not.toContain('Добрый день.');
+      expect(tail).not.toContain('Добрый день!');
     }
     // Пометки к письму - после ограды последнего письма.
     const last = texts[1] ?? '';
@@ -251,6 +254,7 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
   });
 
   test('известное по карточке (НДС) убирается у этого поставщика, у другого остаётся', async () => {
+    await saveOrderValues(h.deps, { product: 'Ручка металлическая', budget: '120' });
     await h.deps.suppliers.saveCard(
       cardOf('s1', S1_EMAIL, {
         terms: { leadTime: '10 рабочих дней' },
@@ -265,16 +269,16 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
     const [first, second] = shownTexts(h.deps);
     // Письмо - до пояснения сотруднику; пояснение называет убранное.
     const [letter, explanation] = (first ?? '').split('\n\nНе спрашиваю');
-    // Срок производства поставщика в карточке: вопрос о его сроках убран, наш желаемый срок нет.
-    expect(letter).not.toContain('Сроки с учетом ориентиров по запуску заказа');
-    expect(explanation).toContain('Сроки с учетом ориентиров по запуску заказа');
+    // Срок производства поставщика в карточке ничего не убирает: строки о сроках в шаблоне
+    // 07.12 нет; наш желаемый срок без значения просто не выводится.
+    expect(explanation).not.toContain('Сроки');
     expect(letter).not.toContain('Желаемый срок изготовления');
     expect(letter).not.toContain('_____');
-    expect(letter).not.toContain('уточните сразу');
-    expect(letter).toContain('Интересует ваша цена за штуку и за весь тираж');
+    expect(letter).not.toContain('УСН');
+    expect(letter).toContain('Желаемый Бюджет, руб.\\шт.: 120 С НДС 22%\n');
     expect(explanation).toContain('это уже есть в его карточке');
-    expect(explanation).toContain('Уточнение НДС / без НДС / УСН');
-    expect(second).toContain('(уточните сразу с НДС / без НДС / УСН)');
+    expect(explanation).toContain('Работает ли поставщик на УСН');
+    expect(second).toContain('120 С НДС 22% (если вы на УСН, просьба указать)');
     expect(second).not.toContain('уже есть в его карточке');
     expect(letterOf(second)).not.toContain('Желаемый срок изготовления');
     expect(second).not.toContain('_____');
@@ -288,7 +292,7 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
       contextOf(MAIL_OWNER),
     );
     expect(empty.blankFields).toContain('Продукция');
-    expect(empty.blankFields).toContain('Тираж, шт');
+    expect(empty.blankFields).toContain('Тираж, шт.');
     const shown = shownTexts(h.deps)[0] ?? '';
     // Ничего не указано: предупреждение первой строкой, письмо всё равно готово.
     expect(shown.split('\n')[0]).toBe(
@@ -616,7 +620,7 @@ describe('prepareSupplierRequestText: значения сотрудника и �
     });
     const first = shownTexts(h.deps)[0];
     expect(first).toContain('Продукция: Кружка');
-    expect(first).toContain('Тираж, шт: 300');
+    expect(first).toContain('Тираж, шт.: 300');
     // Пустое значение ничего не записывает.
     expect(letterOf(first)).not.toContain('Бюджет, руб');
     expect(first).not.toContain('_____');

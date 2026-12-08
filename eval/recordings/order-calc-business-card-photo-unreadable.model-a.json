@@ -15,22 +15,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7639,
+        "inputTokens": 7641,
         "outputTokens": 15
       },
       "latencyMs": 400,
-      "requestHash": "2197cf7c675130d3743a8bbf2990f3c8d3792232422df4b649bbfcaef99435c5"
+      "requestHash": "8147ad2d6c894fc6b905d29d89ca3526b53206214acefa143ae32d0444d7bd96"
     },
     {
       "content": "Фото визитки прочитать не удалось, карточку не завёл. Пришлите данные визитки текстом: название, ИНН, телефон и почту.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7759,
+        "inputTokens": 7761,
         "outputTokens": 30
       },
       "latencyMs": 400,
-      "requestHash": "0ac101bdcebf8f2ce3e5d12fbd723ee69949429e9ba683fa0c7676381a8b12ab"
+      "requestHash": "92098af62a90c626577d04643cfc508e1d47ddd76c1acbaa6b51982fcded7f75"
     }
   ],
   "synthetic": true

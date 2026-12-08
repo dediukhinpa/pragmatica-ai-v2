@@ -108,6 +108,11 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['SUPPLIER_TEMPLATE_PATH', '/app/templates/supplier-template.xlsx'],
   ['PRICE_DISK_SYNC_ENABLED', 'false'],
   ['PRICE_DISK_INITIAL_IMPORT_ENABLED', 'false'],
+  // П.5 и п.4 от 07.12: часы проверки диска по умолчанию (пусто), сверка имени файла моделью
+  // включена по умолчанию (false - выключатель), предел вызовов за проход.
+  ['PRICE_DISK_SYNC_AT', undefined],
+  ['PRICE_DISK_SUPPLIER_MODEL_ENABLED', 'true'],
+  ['PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS', 30],
   ['MINPROMTORG_REFRESH_ENABLED', 'false'],
   ['MINPROMTORG_REGISTRY_URL', undefined],
   ['MINPROMTORG_USER_AGENT', undefined],

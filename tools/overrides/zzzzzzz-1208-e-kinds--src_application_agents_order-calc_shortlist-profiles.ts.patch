@@ -1,0 +1,74 @@
+--- src/application/agents/order-calc/shortlist-profiles.ts
++++ src/application/agents/order-calc/shortlist-profiles.ts
+@@ -1,6 +1,9 @@
+ import { isDomainError } from '@business-ai/core';
+ import type { PurchaseRequest } from '../../../domain/models';
++import { TASK_LINK_FIELD_KEY, type RequestKind } from '../../../domain/request-forms';
++import type { RequestSupplyText } from '../../../domain/request-supply-kind';
+ import type { ShortlistEntry } from '../../../domain/shortlist';
++import type { SupplierKind } from '../../../domain/supplier-card-full';
+ import { matchOfferings, technologiesOf, type OfferingRequest } from '../../../domain/shortlist-profile';
+ import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './deps';
+ 
+@@ -70,3 +73,61 @@
+     return [...entries];
+   }
+ }
++
++/** Поля форм 11.x, в которых сотрудник называет сам товар («что нужно»). */
++const PRODUCT_FIELDS: ReadonlySet<string> = new Set(['product', 'item_name', 'name']);
++
++/**
++ * Текст заявки для определения вида запроса (решение 08.12.2026): товары - названия позиций и
++ * поля «что нужно» формы, остальное - требования позиций и прочие поля формы. Ссылка на задачу
++ * не берётся: это адрес портала, а не сведения о заказе.
++ */
++export function supplyTextOf(
++  request: Pick<PurchaseRequest, 'items'> | null,
++  form: { kind: RequestKind; values: Readonly<Record<string, string>> } | null,
++): RequestSupplyText {
++  const items = request?.items ?? [];
++  const fields = Object.entries(form?.values ?? {}).filter(
++    ([key, value]) => key !== TASK_LINK_FIELD_KEY && value.trim() !== '',
++  );
++  return {
++    products: [
++      ...items.map((item) => item.name),
++      ...fields.filter(([key]) => PRODUCT_FIELDS.has(key)).map(([, value]) => value),
++    ],
++    details: [
++      ...items.flatMap((item) => (item.requirements === undefined ? [] : [item.requirements])),
++      ...fields.filter(([key]) => !PRODUCT_FIELDS.has(key)).map(([, value]) => value),
++    ],
++    ...(form === null ? {} : { formKind: form.kind }),
++  };
++}
++
++/**
++ * Виды поставщика у строк пула до отбора (решение 08.12.2026: шорт-лист строится по видам).
++ * Карточки читаются одним вызовом. Кандидат без карточки получает пустой список (вид не
++ * угадывается) и идёт в конец. Сбой чтения отбор не роняет: строки остаются без поля, и порядок
++ * выходит прежний, без группировки по виду.
++ */
++export async function withPoolKinds(
++  deps: Pick<OrderCalcDeps, 'suppliers' | 'log'>,
++  pool: readonly ShortlistEntry[],
++): Promise<ShortlistEntry[]> {
++  const ids = pool
++    .map((entry) => entry.supplierId)
++    .filter((id) => !id.startsWith(EXTERNAL_SUPPLIER_PREFIX));
++  try {
++    const kinds = new Map<string, SupplierKind[]>(
++      (ids.length === 0 ? [] : await deps.suppliers.getCards(ids)).map((card) => [
++        card.id,
++        [...(card.supplierKinds ?? [])],
++      ]),
++    );
++    return pool.map((entry) => ({ ...entry, kinds: kinds.get(entry.supplierId) ?? [] }));
++  } catch (error) {
++    deps.log?.('shortlist_pool_kinds_failed', {
++      code: isDomainError(error) ? error.code : error instanceof Error ? error.name : 'unexpected',
++    });
++    return [...pool];
++  }
++}

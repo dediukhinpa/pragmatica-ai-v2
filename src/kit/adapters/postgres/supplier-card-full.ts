@@ -38,6 +38,8 @@ const FULL_COLUMNS: readonly FullColumn[] = [
   { key: 'supplierKinds', column: 'supplier_kinds', kind: 'list' },
   { key: 'analytics', column: 'analytics', kind: 'text' },
   { key: 'foundedYear', column: 'founded_year', kind: 'int' },
+  // Миграция 028 (доработки 07.12.2026).
+  { key: 'pricingSystem', column: 'pricing_system', kind: 'text' },
   { key: 'agencyDiscountPercent', column: 'agency_discount_percent', kind: 'num' },
   { key: 'minOrderAmount', column: 'min_order_amount', kind: 'text' },
   { key: 'samplesAvailable', column: 'samples_available', kind: 'bool' },
