@@ -263,7 +263,8 @@ for f in "${ROUTE_TOOLS[@]}"; do show HEAD "tools/$f" "$OUT/tools/$f"; done
 chmod +x "$OUT/patch.sh" "$OUT/verify-signatures.sh" "$OUT/transfer-images-141.sh" \
   "$OUT/tools/check-routes.sh"
 show HEAD deploy/cutover/routes.tsv "$OUT/routes.tsv"
-! grep -qF "$PENDING_MARK" "$OUT/OWNER-RUNBOOK.md" \
+# Перевод строки внутри пометки её не прячет: текст сравнивается одной строкой.
+! tr -s ' \n' '  ' <"$OUT/OWNER-RUNBOOK.md" | grep -qF "$PENDING_MARK" \
   || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md остались пометки «$PENDING_MARK»: места под" \
     "итоговый код (анкета M, ключи и кэш K) не заполнены"
 # Команды runbook есть в HEAD: файлы src/*.ts и подкоманды background-cli.ts.

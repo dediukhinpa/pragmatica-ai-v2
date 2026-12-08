@@ -252,7 +252,7 @@ fi
 # Сборка из настоящего HEAD: на 1.3.3, без правок compose, db/ и services/, без новых
 # переменных; нужны закоммиченные сценарии патча.
 real_head_pending() {
-  git -C "$ROOT" show "HEAD:deploy/patch-141/OWNER-RUNBOOK.md" 2>/dev/null \
+  git -C "$ROOT" show "HEAD:deploy/patch-141/OWNER-RUNBOOK.md" 2>/dev/null | tr -s ' \n' '  ' \
     | grep -qF 'уточнить по итоговой ветке'
 }
 real_head_ready() {
@@ -516,6 +516,8 @@ head_case "в runbook нет проверки printenv" "нет «printenv $WAIT
   "sed -i 's/printenv $WAIT_KEY/printenv/g' \"\$REPO/deploy/patch-141/OWNER-RUNBOOK.md\""
 head_case "в runbook нет копии .env для отката" "нет «env-before-patch141»" \
   "sed -i 's/env-before-patch141/env-before/g' \"\$REPO/deploy/patch-141/OWNER-RUNBOOK.md\""
+head_case "в runbook пометка с переносом строки" "остались пометки «уточнить по итоговой ветке»" \
+  'printf "Шаг (уточнить по\nитоговой ветке).\n" >>"$REPO/deploy/patch-141/OWNER-RUNBOOK.md"'
 head_case "в runbook незаполненная ссылка" "остались пометки «уточнить по итоговой ветке»" \
   'echo "Рецепт - RUNBOOK (раздел: уточнить по итоговой ветке)." \
      >>"$REPO/deploy/patch-141/OWNER-RUNBOOK.md"'
