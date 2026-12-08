@@ -3,7 +3,16 @@ import { crc32, inflateRawSync } from 'node:zlib';
 import type { Bitrix24PortalClient } from '@business-ai/adapters';
 import { cardFromFields, type SupplierCardFields } from '../../src/agents/suppliers/card-fields';
 import { SUPPLIER_CRM_SYNC_AUTHOR } from '../../src/agents/suppliers/crm-sync-apply';
-import { Bitrix24CompanyTypes, fieldValues } from '../../src/adapters/bitrix24-company-types';
+import {
+  Bitrix24CompanyTypes,
+  fieldValues,
+  itemFieldKey,
+} from '../../src/adapters/bitrix24-company-types';
+import {
+  buildCrmSupplierPorts,
+  crmSupplierPortsOf,
+  type CrmSupplierPortsEnv,
+} from '../../src/adapters/crm-supplier-ports';
 import { buildDocxReport } from '../../src/adapters/docx-report';
 import {
   DEFAULT_OUT_DIR,
@@ -54,6 +63,10 @@ const TYPE_FIELD: CompanyTypeField = {
   ],
 };
 const MAPPING = ['Действующий=active', 'не действующий=inactive', `${VALUE_OTHER}=прочий`];
+/** Поле «Тип поставщика» боевого портала (варианты 1204, 1206). */
+const PROD_FIELD = 'UF_CRM_1772193986127';
+/** Строк на странице в подделке `crm.item.list`: так ответ занимает две страницы. */
+const ITEM_PAGE = 2;
 const ZIP_END_SIZE = 22;
 const ZIP_END_SIGNATURE = 0x06054b50;
 const ZIP_CENTRAL_SIGNATURE = 0x02014b50;
@@ -581,12 +594,7 @@ describe('чтение полей портала', () => {
           { STATUS_ID: 'OTHER', NAME: 'Другое' },
         ];
       }
-      const filter = params['filter'] as { ID: string[] };
-      return filter.ID.map((id) => ({
-        ID: id,
-        [FIELD]: id === '1' ? VALUE_ACTIVE : '',
-        COMPANY_TYPE: 'SUPPLIER',
-      }));
+      throw new Error(`метод ${method} не ожидался`);
     };
     const client = {
       callMethod: async (method: string, params: Record<string, unknown>, schema: Parser) =>
@@ -615,16 +623,164 @@ describe('чтение полей портала', () => {
     expect(calls.map((call) => call.method)).toEqual(['crm.company.fields', 'crm.status.list']);
   });
 
-  test('значения: порции по 50 id, пустое - пустой список', async () => {
-    const { client, calls } = fakeClient();
-    const ids = Array.from({ length: 51 }, (_, index) => String(index + 1));
-    const reader = new Bitrix24CompanyTypes(client);
-    const values = await reader.readFieldValues(ids, [FIELD, 'BAD FIELD']);
-    expect(values.get('1')).toEqual({ [FIELD]: [VALUE_ACTIVE] });
-    expect(values.get('2')).toEqual({ [FIELD]: [] });
-    expect(values.size).toBe(51);
-    expect(calls).toHaveLength(2);
-    expect(calls[0]?.params['select']).toEqual(['ID', FIELD]);
+  test('имя поля в crm.item.list: ufCrm_<число>, camelCase, typeId', () => {
+    expect(itemFieldKey(PROD_FIELD)).toBe('ufCrm_1772193986127');
+    expect(itemFieldKey('UF_CRM_SUPPLIER_STATE')).toBe('ufCrmSupplierState');
+    expect(itemFieldKey('COMPANY_TYPE')).toBe('typeId');
+  });
+
+  /**
+   * Портал в формате `crm.item.list`: `{result: {items}, next, total}`, по 2 строки на
+   * страницу, фильтр по направлению и `@id`. Пользовательские поля - только под `ufCrm_*`
+   * (как на бою 08.12.2026: `crm.company.list` их не отдаёт).
+   */
+  function itemPortal(rows: Record<number, Array<Record<string, unknown>>>) {
+    const calls: Array<Record<string, unknown>> = [];
+    const fields = {
+      [PROD_FIELD]: {
+        type: 'enumeration',
+        formLabel: 'Тип поставщика',
+        items: [
+          { ID: '1204', VALUE: 'действующий' },
+          { ID: '1206', VALUE: 'потенциальный' },
+        ],
+      },
+    };
+    const client = {
+      callMethod: async (method: string, _params: unknown, schema: Parser) => {
+        if (method !== 'crm.company.fields') throw new Error(`метод ${method} не ожидался`);
+        return schema.parse(fields);
+      },
+      callPage: async (method: string, params: Record<string, unknown>, schema: Parser) => {
+        if (method !== 'crm.item.list') throw new Error(`метод ${method} не ожидался`);
+        calls.push(params);
+        const filter = params['filter'] as { categoryId: number; '@id': string[] };
+        const wanted = new Set(filter['@id']);
+        const inCategory = rows[filter.categoryId] ?? [];
+        const found = inCategory.filter((row) => wanted.has(String(row['id'])));
+        const from = Number(params['start'] ?? 0);
+        const next = from + ITEM_PAGE < found.length ? from + ITEM_PAGE : null;
+        const items = found.slice(from, from + ITEM_PAGE);
+        return { result: schema.parse({ items }), next, total: found.length };
+      },
+    };
+    return { client: client as unknown as Bitrix24PortalClient['client'], calls };
+  }
+
+  async function itemWorld(
+    extraCompany?: CrmSupplierCompany,
+    extraRows: Array<Record<string, unknown>> = [],
+  ) {
+    const crm = new MemoryCrmSuppliers();
+    crm.set(company('1', 'Альфа', INN.alpha));
+    crm.set(company('2', 'Бета', INN.beta));
+    crm.set(company('3', 'Гамма', INN.gamma));
+    crm.set(company('4', 'Дельта', INN.delta));
+    if (extraCompany !== undefined) crm.set(extraCompany);
+    const key = 'ufCrm_1772193986127';
+    const portal = itemPortal({
+      // Направление 8 «Поставщики»: три компании, ответ на две страницы.
+      8: [
+        { id: 1, title: 'Альфа', [key]: 1204 },
+        { id: 2, title: 'Бета', [key]: '1206' },
+        { id: 3, title: 'Гамма', [key]: null },
+        ...extraRows,
+      ],
+      // Основное направление: компания с типом «Поставщик».
+      0: [{ id: 4, title: 'Дельта', [key]: '1204' }],
+    });
+    const suppliers = new MemorySupplierRepository(() => NOW);
+    for (const [id, name, inn] of [
+      ['c-1', 'Альфа', INN.alpha],
+      ['c-2', 'Бета', INN.beta],
+      ['c-3', 'Гамма', INN.gamma],
+      ['c-4', 'Дельта', INN.delta],
+    ] as const) {
+      await suppliers.saveCard(card(id, { name, inn }));
+    }
+    const files = new Map<string, Uint8Array>();
+    const deps: SupplierTypesDeps = {
+      crm,
+      types: new Bitrix24CompanyTypes(portal.client, [8, 0]),
+      suppliers,
+      clock: { now: () => new Date(LATER) },
+      writeFile: (path, bytes) => files.set(path, bytes),
+    };
+    return { deps, suppliers, calls: portal.calls };
+  }
+
+  test('сборка портов: значения ищутся в воронке «Поставщики» и в основном направлении', () => {
+    const { client } = itemPortal({});
+    const extra = buildCrmSupplierPorts({
+      portal: { portal: { client } as unknown as Bitrix24PortalClient },
+      db: { query: async () => ({ rows: [] }) } as unknown as CrmSupplierPortsEnv['db'],
+      config: { project: { CRM_SUPPLIERS_CATEGORY_ID: 8 } },
+    });
+    const types = crmSupplierPortsOf(extra)?.types;
+    const categories = types instanceof Bitrix24CompanyTypes ? [...types.categories] : [];
+    expect(categories.sort()).toEqual([0, 8]);
+  });
+
+  const PROD_ARGS = [
+    '--field',
+    PROD_FIELD,
+    '--map',
+    'Действующий=active',
+    '--map',
+    'ПОТЕНЦИАЛЬНЫЙ=new',
+  ];
+
+  const itemList = 'crm.item.list: две страницы, вариант по ID, --map по подписи, оба направления';
+  test(itemList, async () => {
+    const { deps, suppliers, calls } = await itemWorld();
+    const { code, text } = await run(deps, [...PROD_ARGS, '--apply']);
+    expect(text).not.toContain('не вернул');
+    expect(code).toBe(EXIT_OK);
+    const byId = new Map(
+      (await suppliers.getCards(['c-1', 'c-2', 'c-3', 'c-4'])).map((item) => [item.id, item]),
+    );
+    expect(byId.get('c-1')?.statuses).toEqual(['active']);
+    expect(byId.get('c-2')?.statuses).toEqual(['new']);
+    expect(byId.get('c-3')?.statuses).toEqual(['other']);
+    expect(byId.get('c-4')?.statuses).toEqual(['active']);
+    // Направление 8: страницы с 0 и 2; основное направление - одна страница.
+    const pages = calls.map((call) => {
+      const filter = call['filter'] as { categoryId: number };
+      return [filter.categoryId, call['start'] ?? 0];
+    });
+    expect(pages).toEqual([
+      [8, 0],
+      [8, 2],
+      [0, 0],
+    ]);
+    expect(calls[0]?.['entityTypeId']).toBe(4);
+    expect(calls[0]?.['select']).toEqual(['id', 'ufCrm_1772193986127']);
+  });
+
+  test('компании нет ни в одном направлении: список неполный, запись отменяется', async () => {
+    const { deps, suppliers } = await itemWorld(company('5', 'Эпсилон', INN.epsilon));
+    const { code, text } = await run(deps, [...PROD_ARGS, '--apply']);
+    expect(code).toBe(EXIT_INCOMPLETE);
+    expect(text).toContain('Bitrix24 не вернул значения поля у 1 компаний');
+    expect((await suppliers.getCard('c-1'))?.statuses).toBeUndefined();
+  });
+
+  test('строка без поля (портал не отдал его): не «пусто», а неполный список', async () => {
+    const { deps, suppliers } = await itemWorld(company('6', 'Зета'), [{ id: 6, title: 'Зета' }]);
+    const { code, text } = await run(deps, [...PROD_ARGS, '--apply']);
+    expect(code).toBe(EXIT_INCOMPLETE);
+    expect(text).toContain('Bitrix24 не вернул значения поля у 1 компаний');
+    expect((await suppliers.getCard('c-3'))?.statuses).toBeUndefined();
+  });
+
+  test('осмотр по crm.item.list: числа по подписям вариантов', async () => {
+    const { deps } = await itemWorld();
+    const { code, text } = await run(deps, ['--inspect']);
+    expect(code).toBe(EXIT_OK);
+    expect(text).toContain(`${PROD_FIELD} «Тип поставщика» (enumeration)`);
+    expect(text).toContain('действующий [1204]: 2');
+    expect(text).toContain('потенциальный [1206]: 1');
+    expect(text).toContain('(пусто): 1');
   });
 
   test('значение поля: строки, числа и списки; null и false - пусто', () => {

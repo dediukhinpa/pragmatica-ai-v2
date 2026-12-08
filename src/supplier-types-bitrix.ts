@@ -87,14 +87,19 @@ export interface BitrixCompany {
 }
 
 /**
- * Id компаний, по которым портал не вернул значения полей. Не пусто - список неполный, как при
- * непрочитанной порции `crm.company.list`: запись отменяется.
+ * Id компаний, по которым портал не вернул значения полей (компании нет в ответе или, если задан
+ * `code`, в её строке нет этого поля). Не пусто - список неполный, как при непрочитанной порции
+ * `crm.company.list`: запись отменяется.
  */
 export function unreadValueIds(
   ids: readonly string[],
   values: ReadonlyMap<string, Record<string, string[]>>,
+  code?: string,
 ): string[] {
-  return ids.filter((id) => !values.has(id));
+  return ids.filter((id) => {
+    const record = values.get(id);
+    return record === undefined || (code !== undefined && !(code in record));
+  });
 }
 
 /** Компании CRM целиком: все проходы, все порции. */
@@ -548,6 +553,8 @@ export interface FieldInspection {
 
 /** Подпись пустого значения в осмотре. */
 export const EMPTY_VALUE_TEXT = '(пусто)';
+/** Поле есть в описании, но портал не вернул его в строке компании. */
+export const UNREAD_VALUE_TEXT = '(не прочитано)';
 /**
  * Значение свободного поля (без списка вариантов) печатается, только если оно общее хотя бы у
  * стольких компаний: «Действующий» у сотни компаний - разбивка, а редкое значение может быть
@@ -578,10 +585,12 @@ export function shownValueCounts(
     const listed = field.values.some((item) => item.id === value);
     const safe =
       value === EMPTY_VALUE_TEXT ||
+      value === UNREAD_VALUE_TEXT ||
       listed ||
       (count >= MIN_SHARED_VALUE_COMPANIES && value.length <= MAX_SHOWN_VALUE_LENGTH);
     if (safe) {
-      shown.push([value === EMPTY_VALUE_TEXT ? value : valueText(field, value), count]);
+      const service = value === EMPTY_VALUE_TEXT || value === UNREAD_VALUE_TEXT;
+      shown.push([service ? value : valueText(field, value), count]);
     } else {
       hiddenCompanies += count;
       hiddenValues += 1;
@@ -603,8 +612,10 @@ export function inspectFieldValues(
   return fields.map((field) => {
     const counts = new Map<string, number>();
     for (const id of companyIds) {
-      const raw = values.get(id)?.[field.code] ?? [];
-      for (const key of raw.length === 0 ? [EMPTY_VALUE_TEXT] : raw) {
+      const raw = values.get(id)?.[field.code];
+      const keys =
+        raw === undefined ? [UNREAD_VALUE_TEXT] : raw.length === 0 ? [EMPTY_VALUE_TEXT] : raw;
+      for (const key of keys) {
         counts.set(key, (counts.get(key) ?? 0) + 1);
       }
     }
