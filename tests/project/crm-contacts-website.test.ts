@@ -176,3 +176,9 @@ describe('расхождение по сайту - только при разн�
     expect(siteHost('vega.test:80/a')).toBe('vega.test');
   });
 });
+
+test('счётчики контактов в Word подписаны по-русски, а не именем поля', async () => {
+  const { crmFieldLabel } = await import('../../src/crm-suppliers-findings');
+  expect(crmFieldLabel('contactsAppended')).toBe('контакты дописаны');
+  expect(crmFieldLabel('contactsOverLimit')).toBe('контакты сверх предела');
+});

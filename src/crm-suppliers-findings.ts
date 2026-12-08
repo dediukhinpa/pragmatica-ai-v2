@@ -73,6 +73,9 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   legalAddress: 'юридический адрес',
   website: 'сайт',
   contacts: 'контакты',
+  // patch-139: в карточку дописаны люди из CRM; часть не вошла из-за предела числа контактов.
+  contactsAppended: 'контакты дописаны',
+  contactsOverLimit: 'контакты сверх предела',
   details: 'поля компании',
   requisites: 'реквизиты',
 };
