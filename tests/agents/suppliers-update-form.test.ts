@@ -62,7 +62,8 @@ class RecordingWorkbook implements FormWorkbookBuilder {
   /** Сколько карточек в одном файле считать слишком большим размером. */
   tooBigFrom = Number.POSITIVE_INFINITY;
   build(sheets: readonly FormSheet[]): Uint8Array {
-    const cards = (sheets[0]?.rows.length ?? 1) - 1;
+    const sheet = sheets.find((item) => item.name === FORM_CARDS_SHEET);
+    const cards = (sheet?.rows.length ?? 1) - 1;
     if (cards >= this.tooBigFrom) return new Uint8Array(TOO_BIG_BYTES);
     this.files.push([...sheets]);
     return new Uint8Array([this.files.length]);
@@ -187,7 +188,8 @@ describe('выдача анкеты', () => {
     expect(JSON.stringify(out)).not.toContain(PHONE);
     expect(JSON.stringify(out)).not.toContain('Альфа');
     expect(sentFiles()).toEqual(['Анкета поставщиков 2026-05-04.xlsx']);
-    const [cards, contacts, places, offers, guide] = workbook.files[0] ?? [];
+    // patch-141: «Как заполнить» - первый лист, справочник колонок - последний.
+    const [guide, cards, contacts, places, offers, reference] = workbook.files[0] ?? [];
     expect(cards?.columns.at(-1)?.hidden).toBe(true);
     expect(cards?.rows[1]?.[0]).toEqual({ text: 'sup-1', style: 'service' });
     const styles = new Map(
@@ -202,6 +204,7 @@ describe('выдача анкеты', () => {
     // Вид «нанесение» указан, предложений нет: одна заготовка.
     expect(offers?.rows.slice(1).map((row) => row[3]?.text)).toEqual(['нанесение']);
     expect(guide?.name).toBe('Как заполнить');
+    expect(reference?.name).toBe('Справочник колонок');
   });
 
   test('тип по умолчанию, который никто не называл, показан пустым', async () => {
@@ -212,7 +215,7 @@ describe('выдача анкеты', () => {
 
   test('названные поля и листы сужают анкету, телефон выводит лист контактов', async () => {
     await send({ fields: ['сайт', 'телефон'] });
-    const [cards, ...rest] = workbook.files[0] ?? [];
+    const [, cards, ...rest] = workbook.files[0] ?? [];
     expect(cards?.rows[0]?.map((cell) => cell.text)).toEqual([
       FORM_ID_HEADER,
       'Название',
@@ -220,12 +223,13 @@ describe('выдача анкеты', () => {
       'Сайт',
       FORM_CONTROL_HEADER,
     ]);
-    expect(rest.map((sheet) => sheet.name)).toEqual(['Контакты', 'Как заполнить']);
+    expect(rest.map((sheet) => sheet.name)).toEqual(['Контакты', 'Справочник колонок']);
     await send({ sections: ['locations'] });
     expect(workbook.files[1]?.map((sheet) => sheet.name)).toEqual([
+      'Как заполнить',
       FORM_CARDS_SHEET,
       'Адреса',
-      'Как заполнить',
+      'Справочник колонок',
     ]);
   });
 
@@ -246,7 +250,7 @@ describe('выдача анкеты', () => {
     expect(out).toMatchObject({ suppliers: SUPPLIER_BATCH_MAX_ROWS + 1, files: 2 });
     expect(sentFiles()[1]).toContain('часть 2 из 2');
     const ids = workbook.files.flatMap((file) =>
-      (file[0]?.rows.slice(1) ?? []).map((row) => row[0]?.text),
+      (file[1]?.rows.slice(1) ?? []).map((row) => row[0]?.text),
     );
     expect(new Set(ids).size).toBe(SUPPLIER_BATCH_MAX_ROWS + 1);
     const parts = (await world.audit.list()).map((item) => item.details.split(' ')[0]);
