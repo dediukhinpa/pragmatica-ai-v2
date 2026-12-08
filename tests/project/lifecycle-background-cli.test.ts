@@ -80,8 +80,9 @@ async function run(
 }
 
 describe('диспетчер разовых команд', () => {
-  test('известны команды прежних точек входа и разметка типов поставщиков', () => {
+  test('известны команды прежних точек входа, разметка типов и файл слитых карточек', () => {
     expect([...BACKGROUND_COMMAND_NAMES].sort()).toEqual([
+      'crm-merged-map',
       'crm-suppliers-sync',
       'mail-info-backfill',
       'mail-trust-survey',
