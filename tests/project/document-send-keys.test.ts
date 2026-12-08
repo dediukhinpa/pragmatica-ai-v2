@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { MemoryIdempotencyStore, executeTool } from '@business-ai/adapters';
 import type { AnyToolDefinition, JsonValue } from '@business-ai/core';
+import { fillForm } from '../../src/form-tools';
 import { sendSpecification, sendSpecificationFromFile } from '../../src/specification-tools';
 import { SUPPLIER_ID, buildDocument } from '../agents/support';
 import { buildFormsWorld, encode, type FormsWorld } from './document-forms-support';
 
 /**
- * patch-141: ключи отправки спецификации «на ход». Раньше ключ операции был без реплики, и та же
- * спецификация в новой реплике получала из кэша «отправлено» без файла. Проверка идёт через
- * рантайм (хранилище ключей операций + ключ канала), а не прямым вызовом execute.
+ * patch-141: ключи отправки спецификации и заполненной формы «на ход». Раньше ключ операции был
+ * без реплики, и тот же файл в новой реплике получал из кэша «отправлено» без файла. Проверка
+ * идёт через рантайм (хранилище ключей операций + ключ канала), а не прямым вызовом execute.
  * Данные синтетические.
  */
 
@@ -124,6 +125,42 @@ describe('sendSpecificationFromFile: ключ «на ход»', () => {
     // Результат операции потерян: повтор доходит до канала, и ключ канала держит один файл.
     store = new MemoryIdempotencyStore();
     await runIn(world, sendSpecificationFromFile, input, THREAD, 1);
+    expect(world.chat.files(THREAD)).toHaveLength(1);
+  });
+});
+
+describe('fillForm: ключ «на ход»', () => {
+  const FORM = { name: 'Анкета.docx', text: 'ИНН ____' };
+  const values = { values: [{ id: 'f1', label: 'ИНН', value: '7701001238' }] };
+
+  async function formWorld(): Promise<FormsWorld> {
+    const world = await buildFormsWorld(THREAD, [FORM]);
+    const blank = { kind: 'blank' as const, current: '', options: [] };
+    world.forms.form = {
+      convertedFrom: null,
+      fields: [{ id: 'f1', label: 'ИНН', ...blank }],
+      occupied: [],
+      unsupported: {},
+      truncated: false,
+    };
+    await world.say('ИНН 7701 001 238, заполни анкету');
+    return world;
+  }
+
+  test('две реплики подряд - два файла', async () => {
+    const world = await formWorld();
+    expect(await runIn(world, fillForm, values, THREAD, 1)).toMatchObject({ status: 'sent' });
+    await runIn(world, fillForm, values, THREAD, SECOND_TURN);
+    expect(world.chat.files(THREAD)).toHaveLength(2);
+  });
+
+  test('повтор в том же ходе - один файл, и при потерянном результате тоже', async () => {
+    const world = await formWorld();
+    await runIn(world, fillForm, values, THREAD, 1);
+    await runIn(world, fillForm, values, THREAD, 1);
+    expect(world.chat.files(THREAD)).toHaveLength(1);
+    store = new MemoryIdempotencyStore();
+    await runIn(world, fillForm, values, THREAD, 1);
     expect(world.chat.files(THREAD)).toHaveLength(1);
   });
 });
