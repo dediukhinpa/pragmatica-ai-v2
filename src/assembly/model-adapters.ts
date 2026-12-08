@@ -93,11 +93,7 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
   }
   // Дополнению шорт-листа модель не нужна: цитаты выбирает код.
   if (project.SHORTLIST_WEB_DETAILS_ENABLED === 'true') {
-    orderCalc.webDetails = createShortlistWebDetails(orderCalc, {
-      suppliersPerList: project.SHORTLIST_WEB_DETAILS_SUPPLIERS,
-      searchesPerList: project.SHORTLIST_WEB_DETAILS_SEARCHES,
-      industry,
-    });
+    orderCalc.webDetails = createShortlistWebDetails(orderCalc, { industry });
   }
   if (project.TELEGRAM_CHANNEL_SOURCE_ENABLED === 'true') attachTelegram(input, orderCalcModel);
 }

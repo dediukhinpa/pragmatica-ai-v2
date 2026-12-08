@@ -70,7 +70,8 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['TELEGRAM_SEARCH_TIMEOUT_MS', 30000],
   ['TELEGRAM_READER_BASE_URL', undefined],
   ['TELEGRAM_CHANNELS', undefined],
-  ['WEB_SEARCH_MAX_PER_TURN', 20],
+  // patch-142: защита от цикла, а не бюджет (проверка в интернете по всем строкам).
+  ['WEB_SEARCH_MAX_PER_TURN', 60],
   ['SUPPLIER_CARDS_ENABLED', 'false'],
   ['SUPPLIER_EXPORT_ENABLED', 'false'],
   // Этап 8z: по решению владельца включены по умолчанию (false - выключатель).
@@ -87,8 +88,6 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['WEB_INDUSTRY_PAGES_PER_SUPPLIER', 2],
   // П.9 и п.4: читает сайты и может тратить платные поиски, по умолчанию выключено.
   ['SHORTLIST_WEB_DETAILS_ENABLED', 'false'],
-  ['SHORTLIST_WEB_DETAILS_SUPPLIERS', 5],
-  ['SHORTLIST_WEB_DETAILS_SEARCHES', 5],
   // Этап 9p: включены по умолчанию (false - выключатель).
   ['PRICE_EDIT_FIRST_ENABLED', 'true'],
   ['DOCX_PAGES_ENABLED', 'true'],
