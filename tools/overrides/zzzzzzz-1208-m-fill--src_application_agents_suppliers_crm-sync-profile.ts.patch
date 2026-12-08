@@ -1,6 +1,6 @@
 --- /dev/null
 +++ src/application/agents/suppliers/crm-sync-profile.ts
-@@ -0,0 +1,498 @@
+@@ -0,0 +1,513 @@
 +import { categoryGroupOf } from '../../../domain/category-groups';
 +import {
 +  SUPPLIER_STATUSES,
@@ -65,7 +65,6 @@
 +const TEXT_JOIN = ', ';
 +const PARTS_JOIN = '; ';
 +const YES_TEXT = 'да';
-+const NO_TEXT = 'нет';
 +/** Да/нет как их отдаёт CRM ('Y'/'N') и как их пишут вручную. */
 +const YES_WORDS: ReadonlySet<string> = new Set(['y', 'yes', 'да', 'есть', 'true', '1']);
 +const NO_WORDS: ReadonlySet<string> = new Set(['n', 'no', 'нет', 'false', '0']);
@@ -327,10 +326,19 @@
 +  return formats.length === 0 ? undefined : formats;
 +}
 +
-+/** Да/нет словами, иначе текст как есть. */
-+function yesNoText(value: CrmProfileValue | undefined): string | undefined {
++/**
++ * «Да» - только «Y» (решение владельца 08.12): «нет» на портале не отличить от «не заполняли»,
++ * а ложное «нет» (нет дизайнеров, контроля качества, бесплатной доставки) хуже пустого поля.
++ * Поэтому «нет» не пишется никогда, даже в пустое поле, и «не разобранным» не считается.
++ */
++function yesOnly(value: CrmProfileValue | undefined): true | undefined {
++  return crmYesNoOf(value) === true ? true : undefined;
++}
++
++/** «да» словом, «нет» - ничего, иначе текст как есть. */
++function yesOrText(value: CrmProfileValue | undefined): string | undefined {
 +  const flag = crmYesNoOf(value);
-+  if (flag !== undefined) return flag ? YES_TEXT : NO_TEXT;
++  if (flag !== undefined) return flag ? YES_TEXT : undefined;
 +  return crmTextOf(value);
 +}
 +
@@ -377,25 +385,32 @@
 +  return Object.keys(terms).length === 0 ? undefined : terms;
 +}
 +
-+/** Образцы: да/нет - признак, текст и сигнальные образцы - условия. */
++/** Образцы: «да» - признак, текст и сигнальные образцы - условия; «нет» не пишется. */
 +function putSamples(out: FieldsBuilder, profile: CrmProfile): void {
-+  const available = crmYesNoOf(profile.samples);
-+  out.put('samplesAvailable', available);
-+  const signal = yesNoText(profile.signalSamples);
++  const flag = crmYesNoOf(profile.samples);
++  out.put('samplesAvailable', yesOnly(profile.samples));
++  const signal = yesOrText(profile.signalSamples);
 +  out.put(
 +    'samplesTerms',
 +    joined([
-+      available === undefined ? crmTextOf(profile.samples) : undefined,
++      flag === undefined ? crmTextOf(profile.samples) : undefined,
 +      signal === undefined ? undefined : `${SIGNAL_SAMPLES_PREFIX}${signal}`,
 +    ]),
 +  );
 +}
 +
-+/** Дизайнеры: да/нет - признак, иначе текст - услуги дизайна. */
++/** Дизайнеры: «да» - признак, иной текст - услуги дизайна; «нет» не пишется. */
 +function putDesigners(out: FieldsBuilder, profile: CrmProfile): void {
 +  const flag = crmYesNoOf(profile.designers);
-+  out.put('hasOwnDesigners', flag);
++  out.put('hasOwnDesigners', yesOnly(profile.designers));
 +  out.put('designServices', flag === undefined ? crmTextOf(profile.designers) : undefined);
++}
++
++/** Контроль качества: «да» - признак; «нет» не пишется; иное - «не разобрано». */
++function putQualityControl(out: FieldsBuilder, profile: CrmProfile): void {
++  const flag = crmYesNoOf(profile.qualityControl);
++  if (flag === undefined) out.parsed('qualityControl', undefined);
++  out.put('hasQualityControl', yesOnly(profile.qualityControl));
 +}
 +
 +/** Оборот: с годом - по годам, без года - одной суммой (как у прежних карточек). */
@@ -469,7 +484,7 @@
 +  putVat(out, profile);
 +  out.put('documentFlow', out.parsed('documentFlow', documentFlowOf(profile.documentFlow)));
 +  out.put('contractNotes', crmTextOf(profile.edoTerms));
-+  out.put('freeDelivery', yesNoText(profile.freeDelivery));
++  out.put('freeDelivery', yesOrText(profile.freeDelivery));
 +  putParsedTexts(out, profile);
 +  out.put('minOrderAmount', minOrderText(profile.minOrderAmount));
 +  out.put(
@@ -485,11 +500,11 @@
 +  putDesigners(out, profile);
 +  out.put(
 +    'marketingSupport',
-+    joined([yesNoText(profile.marketing), crmTextOf(profile.marketingExtra)]),
++    joined([yesOrText(profile.marketing), crmTextOf(profile.marketingExtra)]),
 +  );
 +  out.put('trainingFormats', out.parsed('training', trainingFormatsOf(profile.training)));
 +  out.put('additionalServices', crmTextOf(profile.additionalServices));
-+  out.put('hasQualityControl', out.parsed('qualityControl', crmYesNoOf(profile.qualityControl)));
++  putQualityControl(out, profile);
 +  putTurnover(out, profile);
 +  out.put(
 +    'employeeCount',
