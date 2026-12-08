@@ -108,6 +108,21 @@ describe('артикулы из прайса', () => {
     expect(found?.goodsUnchecked).toBe(true);
   });
 
+  test('часть строк не проверена: артикул и цена - только у проверенных строк', async () => {
+    const deps = await seed([{ id: 'a', kinds: ['stock'], rows: MUGS }]);
+    const graded = checkerBy((name) => (name.includes('керам') ? 'exact' : 'wrong'));
+    deps.priceRelevance = new MemoryPriceRelevanceChecker((input: PriceRelevanceInput) => {
+      // Пачка с синей кружкой не отвечает и после деления: её строка - `unverified`.
+      const names = input.items.flatMap((item) => item.names.map((entry) => entry.name));
+      if (names.some((name) => name.includes('синяя'))) throw new Error('timeout');
+      return graded.check(input, { signal: new AbortController().signal });
+    });
+    const found = await candidateOf(deps, 'a');
+    expect(found?.articles?.map((sample) => sample.sku)).toEqual(['K-100']);
+    expect(found?.prices?.map((sample) => sample.amount)).toEqual([150]);
+    expect(found?.goodsUnchecked).toBeUndefined();
+  });
+
   test('похожий товар - только без точных и с пометкой, отвергнутый - никогда', async () => {
     const deps = await seed([
       { id: 'a', kinds: ['stock'], rows: MUGS },
