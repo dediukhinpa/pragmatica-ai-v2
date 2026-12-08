@@ -105,6 +105,22 @@ function buildFiles(ctx: Context): ProjectFiles {
 }
 
 /** Бот агента для адресата подтверждений: единственный бот агента в `CHAT_BOTS`. */
+/**
+ * Предел одного вложения для срока чтения: больший из общего (`B24_ATTACHMENT_MAX_BYTES`) и
+ * предела таблиц (`B24_ATTACHMENT_MAX_TABLE_BYTES`, платформа 1.3.3), если он задан. Общего нет -
+ * читателя вложений нет, предела тоже.
+ *
+ * @param general Общий предел вложения у читателя, байт.
+ * @param table Предел таблиц через спул, байт.
+ */
+export function attachmentReadLimit(
+  general: number | undefined,
+  table: number | undefined,
+): number | undefined {
+  if (general === undefined) return undefined;
+  return table === undefined ? general : Math.max(general, table);
+}
+
 function botOf(ctx: Context, agentId: string): string | undefined {
   const bots = Object.entries(ctx.config.service.chatBots ?? {}).filter(([, id]) => id === agentId);
   const [only] = bots;
@@ -438,9 +454,12 @@ function wireOrderIntake(
   const { project, services, ports } = ctx;
   const maxChars = ctx.config.bitrix24?.attachments?.maxChars;
   // Предел одного вложения у читателя: по нему растёт срок чтения сверх 100 МиБ (п.11 от 08.12).
-  // Платформа 1.3.3 держит его не больше 100 МиБ, то есть срок прежний (60 с). Когда читатель
-  // научится таблицам до 500 МиБ (п.5 платформы), сюда добавляется их предел.
-  const maxFileBytes = ctx.config.bitrix24?.attachments?.maxBytes;
+  // Общий предел не больше 100 МиБ (срок прежний, 60 с); с платформой 1.3.3 таблица приходит до
+  // B24_ATTACHMENT_MAX_TABLE_BYTES (до 500 МиБ, файлом на диске), и срок считается по большему.
+  const maxFileBytes = attachmentReadLimit(
+    ctx.config.bitrix24?.attachments?.maxBytes,
+    project.B24_ATTACHMENT_MAX_TABLE_BYTES,
+  );
   const ids: string[] = [];
   const withFiles = (deps: DocumentsDeps | SiteExportDeps | OrderCalcDeps, id: string): void => {
     if (ports.attachments === undefined || services.botFiles === undefined) return;

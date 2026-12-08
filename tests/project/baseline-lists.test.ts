@@ -107,6 +107,8 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['CHAT_ATTACHMENTS_MAX_BYTES', 3221225472],
   // П.10 от 07.12: предел таблиц канала (вводит платформа 1.3.3); не задан - как общий предел.
   ['BITRIX24_MAX_TABLE_FILE_BYTES', undefined],
+  // Связка с п.5 платформы (08.12): предел таблиц-вложений; не задан - срок по общему пределу.
+  ['B24_ATTACHMENT_MAX_TABLE_BYTES', undefined],
   ['SUPPLIER_TEMPLATE_PATH', '/app/templates/supplier-template.xlsx'],
   ['PRICE_DISK_SYNC_ENABLED', 'false'],
   ['PRICE_DISK_INITIAL_IMPORT_ENABLED', 'false'],

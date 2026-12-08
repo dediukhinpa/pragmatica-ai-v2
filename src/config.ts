@@ -459,6 +459,15 @@ export const pragmatikaConfigSchema = z.object({
   BITRIX24_MAX_TABLE_FILE_BYTES: emptyAsUnset(
     z.coerce.number().int().positive().max(TABLE_FILE_BYTES_LIMIT).optional(),
   ),
+  /**
+   * Предел таблицы-вложения Bitrix24 (xlsx, xls, csv из задачи, сделки, чата), байт, до 500 МиБ.
+   * Только с платформой 1.3.3: её читатель вложений кладёт такую таблицу больше общего предела
+   * на диск. Проект читает переменную сам, чтобы срок чтения вложений рос по этому пределу
+   * (связка с п.5 платформы, 08.12). Не задана - срок по общему пределу, как раньше.
+   */
+  B24_ATTACHMENT_MAX_TABLE_BYTES: emptyAsUnset(
+    z.coerce.number().int().positive().max(TABLE_FILE_BYTES_LIMIT).optional(),
+  ),
   /** Файл xlsx-шаблона для кнопки «Шаблон». */
   SUPPLIER_TEMPLATE_PATH: emptyAsUnset(z.string().min(1).default(DEFAULT_SUPPLIER_TEMPLATE_PATH)),
   /** Синхронизация цен с диска (диск - источник правды). */

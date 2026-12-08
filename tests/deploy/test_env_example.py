@@ -51,6 +51,7 @@ MAX_CHANNEL_COMMENTED = {
 # закомментированы, и в описании каждой сказано, что она действует только с этим выпуском.
 PLATFORM_1_3_3_COMMENTED = (
     "BITRIX24_MAX_TABLE_FILE_BYTES",
+    "B24_ATTACHMENT_MAX_TABLE_BYTES",
     "INTAKE_MAX_TOTAL_BYTES",
     "INTAKE_LARGE_FILE_RETENTION_DAYS",
     "LARGE_FILE_BYTES",

@@ -13,9 +13,11 @@ import { DOCUMENTS_AGENT_ID } from '../../src/agents/documents/deps';
 import { ORDER_CALC_AGENT_ID } from '../../src/agents/order-calc';
 import { PRICES_AGENT_ID } from '../../src/agents/prices/deps';
 import { SITE_EXPORT_AGENT_ID } from '../../src/agents/site-export/deps';
+import { attachmentReadLimit } from '../../src/assembly/agents';
 import { configureEmptyReplyGuard } from '../../src/assembly/empty-reply-guard';
 import { configureFillReportGuard } from '../../src/assembly/fill-report-guard';
 import { configureTurnRuntimeWrap } from '../../src/assembly/turn-runtime-wrap';
+import { pragmatikaConfigSchema } from '../../src/config';
 import { resetTurnFileBufferForTests } from '../../src/turn-file-buffer';
 import { nullDb, pragmatikaEnv } from './support';
 
@@ -42,6 +44,8 @@ afterAll(() => {
 
 const MIB = 1024 * 1024;
 const ATTACHMENT_LIMIT = 5 * MIB;
+/** Предел таблиц-вложений (платформа 1.3.3): больше общего. */
+const TABLE_LIMIT = 300 * MIB;
 
 /** Чат через ботов Bitrix24 (выдумано): без портала читателя вложений нет. */
 const BITRIX24_BOTS_ENV: Record<string, string> = {
@@ -125,8 +129,36 @@ describe('предел вложения в зависимостях агенто
     for (const id of READERS) expect(limitOf(deps, id)).toBe(ATTACHMENT_LIMIT);
   });
 
+  test('с B24_ATTACHMENT_MAX_TABLE_BYTES (платформа 1.3.3) - больший предел, таблиц', () => {
+    const env = {
+      ...BITRIX24_BOTS_ENV,
+      B24_ATTACHMENT_MAX_BYTES: String(ATTACHMENT_LIMIT),
+      B24_ATTACHMENT_MAX_TABLE_BYTES: String(TABLE_LIMIT),
+    };
+    const deps = assemble(env, true);
+    for (const id of READERS) expect(limitOf(deps, id)).toBe(TABLE_LIMIT);
+  });
+
   test('без читателя вложений предела нет: файлы чата не читаются', () => {
     const deps = assemble(BITRIX24_BOTS_ENV, false);
     for (const id of READERS) expect(limitOf(deps, id)).toBeUndefined();
+  });
+});
+
+describe('предел для срока чтения: больший из общего и табличного', () => {
+  test('attachmentReadLimit', () => {
+    expect(attachmentReadLimit(undefined, 500 * MIB)).toBeUndefined();
+    expect(attachmentReadLimit(20 * MIB, undefined)).toBe(20 * MIB);
+    expect(attachmentReadLimit(20 * MIB, 500 * MIB)).toBe(500 * MIB);
+    expect(attachmentReadLimit(100 * MIB, 50 * MIB)).toBe(100 * MIB);
+  });
+
+  test('B24_ATTACHMENT_MAX_TABLE_BYTES в схеме проекта: до 500 МиБ, пусто - не задан', () => {
+    const field = pragmatikaConfigSchema.shape.B24_ATTACHMENT_MAX_TABLE_BYTES;
+    expect(field.parse(String(500 * MIB))).toBe(500 * MIB);
+    expect(field.parse('')).toBeUndefined();
+    expect(field.parse(undefined)).toBeUndefined();
+    expect(field.safeParse(String(500 * MIB + 1)).success).toBe(false);
+    expect(field.safeParse('0').success).toBe(false);
   });
 });
