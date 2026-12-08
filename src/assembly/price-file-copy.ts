@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { DomainError, defineTool, requirePort, validateTableSheets } from '@business-ai/core';
 import type { TableCell, TableSheet } from '@business-ai/core';
-import { chatThreadOf } from '@business-ai/core';
+import { chatThreadOf, turnPredecessor } from '@business-ai/core';
 import { stableHash } from '@business-ai/core';
 import type { PricesDeps } from '../agents/prices/deps';
 import { parseSource } from '../agents/prices/parse-cache';
@@ -192,6 +192,12 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
     message: z.string(),
   }),
   idempotencyKey: copyKey,
+  // Ключ «на ход» (тред и реплика): повтор хода (ретрай, возобновление) не шлёт файл дважды,
+  // а та же просьба в новой реплике - новая отправка. Без хода ключ жил в общем хранилище весь
+  // срок хранения: тот же файл с той же просьбой (присланный заново, те же байты - тот же путь)
+  // молча получал из кэша «отправлено» без файла.
+  idempotencyPredecessor: async (_input, _deps, threadId, turnNumber) =>
+    turnPredecessor(threadId, turnNumber),
   async execute(input, deps, context) {
     const factor = factorOf(input);
     const requested = input.multiplier !== undefined || input.percent !== undefined;
@@ -306,7 +312,7 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
       await deps.chat.sendFile(
         requesterThread ?? context.threadId,
         { name: file.fileName, mimeType: file.mimeType, content: file.bytes },
-        `${copyKey(input)}:file`,
+        `${copyKey(input)}:${turnPredecessor(context.threadId, context.turnNumber)}:file`,
       );
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'неизвестная причина';
