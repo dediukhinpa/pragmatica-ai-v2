@@ -92,6 +92,19 @@ P135_PAIRS=(PRICE_DISK_SYNC_AT= PRICE_DISK_SUPPLIER_MODEL_ENABLED=true
 WAIT_KEY="SESSION_SUMMARY_WAIT_MS"
 WAIT_NEW="3000"
 WAIT_OLD="60000"
+# Все строки .env патча (как ENV_LINES patch.sh) и значения тех же переменных у app до патча на
+# стенде: часть ключей есть в .env (заменяются на месте), часть нет (дописываются).
+ENV_PAIRS=("$WAIT_KEY=$WAIT_NEW" PRICE_RELEVANCE_MAX_NAMES=40 WEB_FETCH_MAX_PER_TURN=30
+  WEB_SEARCH_MAX_PER_TURN=60 WEB_SEARCH_USER_MAX_PER_WINDOW=200
+  SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true SUPPLIER_AUTO_ENRICH_ENABLED=true)
+APP_OLD_PAIRS=("$WAIT_KEY=$WAIT_OLD" PRICE_RELEVANCE_MAX_NAMES= WEB_FETCH_MAX_PER_TURN=10
+  WEB_SEARCH_MAX_PER_TURN=20 WEB_SEARCH_USER_MAX_PER_WINDOW=
+  SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=false SHORTLIST_WEB_DETAILS_SUPPLIERS=5
+  SHORTLIST_WEB_DETAILS_SEARCHES=5)
+# Переменные, которые патч проверяет у app (ENV_LINES и умолчание схемы сводки): по printenv на
+# каждую.
+N_PRINTENV=$((${#ENV_PAIRS[@]} + 1))
+PATCH_KEYS_RE="^($(printf '%s|' "${ENV_PAIRS[@]%%=*}")SUPPLIER_DIGEST_SCHEME)="
 
 ok() { PASS=$((PASS + 1)); echo "PASS $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
@@ -231,9 +244,9 @@ case "$1" in
           [[ "${STUB_RB_FAIL:-}" != "$svc" ]] || { echo "compose: ошибка up" >&2; exit 1; }
           set_image "$name" "$ref"
           cp "$STUB/env-golden/$name" "$STUB/env/$name"
-          # Прежний образ: окружение как до патча, но SESSION_SUMMARY_WAIT_MS - из .env дерева.
-          pair="$(compose_vars "$dir" "$svc" | grep '^SESSION_SUMMARY_WAIT_MS=' || true)"
-          [[ -z "$pair" ]] || set_env "$name" "$pair"
+          # Прежний образ: окружение как до патча, но переменные патча - из файлов дерева.
+          while IFS= read -r pair; do set_env "$name" "$pair"; done \
+            < <(compose_vars "$dir" "$svc" | grep -E "$PATCH_KEYS_RE" || true)
         fi
         echo running >"$STUB/status/$name"
         ((changed == 0)) || bump_started "$name" ;;
@@ -370,11 +383,26 @@ echo "MARK=compat" >"$GOLDEN/compat.env"
   compose_line PRICE_DISK_SYNC_ENABLED=false
   for pair in "${P135_PAIRS[@]}"; do compose_line "$pair"; done
   compose_line BITRIX24_MAX_TABLE_FILE_BYTES=
+  for pair in PRICE_RELEVANCE_MAX_NAMES= WEB_SEARCH_MAX_PER_TURN=20 \
+    SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=false SHORTLIST_WEB_DETAILS_SUPPLIERS=5 \
+    SHORTLIST_WEB_DETAILS_SEARCHES=5; do
+    compose_line "$pair"
+  done
 } >"$GOLDEN/compose.project.yml"
+# compose.project.yml пакета: две новые переменные app, новое умолчание поисков за ход, две
+# старые переменные шорт-листа убраны (как PROJECT_APP_* patch.sh).
+{
+  sed -e 's/WEB_SEARCH_MAX_PER_TURN:-20/WEB_SEARCH_MAX_PER_TURN:-60/' \
+    -e '/SHORTLIST_WEB_DETAILS_S/d' "$GOLDEN/compose.project.yml"
+  echo "      # ночное дообогащение (143) и схема сводки (140)"
+  compose_line SUPPLIER_AUTO_ENRICH_ENABLED=false
+  compose_line SUPPLIER_DIGEST_SCHEME=current
+} >"$PKGG/compose.project.yml"
 {
   echo '# compose.base.yml 1.3.3'
   for pair in MAX_BOT_TOKEN= MAX_BOT_KEY=max MAX_ALLOWED_USER_IDS= MAX_POLL_INTERVAL_MS=5000 \
-    LARGE_FILE_BYTES=104857600 DOCUMENTS_MAX_TABLE_UPLOAD_BYTES= "$WAIT_KEY="; do
+    LARGE_FILE_BYTES=104857600 DOCUMENTS_MAX_TABLE_UPLOAD_BYTES= "$WAIT_KEY=" \
+    WEB_FETCH_MAX_PER_TURN= WEB_SEARCH_USER_MAX_PER_WINDOW=; do
     compose_line "$pair"
   done
 } >"$GOLDEN/platform/compose.base.yml"
@@ -400,6 +428,10 @@ printf 'PII_ALLOWED_WORDS=%s\nMAX_BOT_TOKEN=\nLARGE_FILE_BYTES=209715200\n' \
   "$SECRET_WORDS" >>"$GOLDEN/.env"
 # Переменная patch-135, заданная владельцем: патч 141 её не трогает, у app она прежняя.
 printf 'PRICE_DISK_SYNC_AT=06:00,22:00\n' >>"$GOLDEN/.env"
+# Строки патча, которые на бою уже есть (заменяются на месте), и устаревшая строка шорт-листа
+# (остаётся в .env, compose её больше не передаёт).
+printf '%s\n' WEB_FETCH_MAX_PER_TURN=10 WEB_SEARCH_MAX_PER_TURN=20 \
+  SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=false SHORTLIST_WEB_DETAILS_SUPPLIERS=5 >>"$GOLDEN/.env"
 chmod 600 "$GOLDEN/.env"
 echo "MASK_TOKEN=$SECRET_MASK" >"$GOLDEN/secrets.mask.env"
 chmod 600 "$GOLDEN/secrets.mask.env"
@@ -483,7 +515,7 @@ reset_stand() { # бой «после patch-139», пакет как собра�
     "PRICE_RESPONSIBLE_THREAD_ID=$THREAD_VALUE" MAX_BOT_TOKEN= MAX_BOT_KEY=max \
     LARGE_FILE_BYTES=209715200 PRICE_DISK_SYNC_AT=06:00,22:00 \
     PRICE_DISK_SUPPLIER_MODEL_ENABLED=true PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS= \
-    "$WAIT_KEY=$WAIT_OLD" >>"$STUB/env/p-app-1"
+    "${APP_OLD_PAIRS[@]}" >>"$STUB/env/p-app-1"
   for svc in "${SERVICES[@]}"; do cp "$STUB/env/p-$svc-1" "$STUB/env-golden/p-$svc-1"; done
   : >"$STUB/missing"
   : >"$STUB/shellenv.log"
@@ -500,11 +532,44 @@ snap_of() { (cd "$1" && find . -type f | sort | xargs -d '\n' sha256sum \
 tree_snapshot() { snap_of "$LIVE_ROOT"; }
 golden_snapshot() { snap_of "$GOLDEN_ROOT"; }
 tree_without_patched() { (cd "$LIVE_ROOT" && find . -type f ! -path ./deploy/images.lock \
-  ! -path ./deploy/.env | sort | xargs -d '\n' sha256sum \
+  ! -path ./deploy/.env ! -path ./deploy/compose.project.yml | sort | xargs -d '\n' sha256sum \
   && find . -type f -printf '%m %p\n' | sort); }
-# env_expect <файл> <значение>: .env стенда, где строка ключа заменена значением (как у патча).
-env_expect() { sed "s/^$WAIT_KEY=.*/$WAIT_KEY=$2/" "$1"; }
-wait_of() { grep "^$WAIT_KEY=" "$STUB/env/p-app-1" | tail -1 | cut -d= -f2-; }
+# env_expect <файл> [значение WAIT_KEY]: .env стенда после патча (строки ENV_PAIRS: есть -
+# заменить на месте, нет - дописать в конец по порядку; своя реализация, не код патча).
+env_expect() {
+  local pair out
+  out="$(cat "$1"; echo x)"
+  out="${out%x}"
+  for pair in "${ENV_PAIRS[@]}"; do
+    [[ -z "${2:-}" || "${pair%%=*}" != "$WAIT_KEY" ]] || pair="$WAIT_KEY=$2"
+    if grep -q "^${pair%%=*}=" <<<"$out"; then
+      out="$(sed "s/^${pair%%=*}=.*/$pair/" <<<"$out"; echo x)"
+      out="${out%x}"
+      out="${out%$'\n'}"
+    else
+      [[ -z "$out" || "$out" == *$'\n' ]] || out+=$'\n'
+      out+="$pair"$'\n'
+    fi
+  done
+  printf '%s' "$out"
+}
+app_env_of() { grep "^$1=" "$STUB/env/p-app-1" | tail -1 | cut -d= -f2-; }
+wait_of() { app_env_of "$WAIT_KEY"; }
+# all_new_env: у app все переменные патча с новыми значениями и схема сводки current.
+all_new_env() {
+  local pair
+  for pair in "${ENV_PAIRS[@]}" SUPPLIER_DIGEST_SCHEME=current; do
+    [[ "$(app_env_of "${pair%%=*}")" == "${pair#*=}" ]] || return 1
+  done
+}
+# all_old_env: у app переменные патча как до патча (схемы сводки и дообогащения нет).
+all_old_env() {
+  local pair
+  for pair in "${APP_OLD_PAIRS[@]}"; do
+    [[ "$(app_env_of "${pair%%=*}")" == "${pair#*=}" ]] || return 1
+  done
+  ! grep -qE '^(SUPPLIER_DIGEST_SCHEME|SUPPLIER_AUTO_ENRICH_ENABLED)=' "$STUB/env/p-app-1"
+}
 
 # run <имя> [аргументы patch.sh]: изолированный $HOME (T_HOME - общий); код в RC.
 run() {
@@ -617,22 +682,26 @@ if [[ -f "$BUILDER" ]]; then
   assert "сумма lock 139 у патча и сборщика одна" \
     "grep -qxF '  \"$VER_FROM=$KNOWN\"' '$BUILDER'"
 fi
-assert "строка .env патча: $WAIT_KEY=$WAIT_NEW (решение владельца 08.12)" \
-  "grep -qx 'SUMMARY_WAIT_KEY=\"$WAIT_KEY\"' '$SRC/patch.sh' \
-   && grep -qx 'SUMMARY_WAIT_VALUE=\"$WAIT_NEW\"' '$SRC/patch.sh'"
+assert "строки .env патча - ровно ENV_PAIRS теста (решения владельца 08.12)" \
+  "[[ \"\$(sed -n '/^ENV_LINES=(/,/)\$/p' '$SRC/patch.sh' | tr -s ' \n()' ' ' \
+       | sed 's/^ENV_LINES= //; s/ \$//')\" == '${ENV_PAIRS[*]}' ]]"
+assert "SUPPLIER_DIGEST_SCHEME патч не пишет, у app ждёт current" \
+  "! sed -n '/^ENV_LINES=(/,/)\$/p' '$SRC/patch.sh' | grep -q SUPPLIER_DIGEST_SCHEME \
+   && grep -qx 'ENV_EXPECT_DEFAULT=(SUPPLIER_DIGEST_SCHEME=current)' '$SRC/patch.sh'"
 assert "проверка после старта - printenv через compose exec у app" \
-  "grep -qF 'dc_new exec -T \"\$APP_SERVICE\" printenv \"\$SUMMARY_WAIT_KEY\"' '$SRC/patch.sh'"
+  "grep -qF 'dc_new exec -T \"\$APP_SERVICE\" printenv \"\$name\"' '$SRC/patch.sh'"
 if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
   assert "OWNER-RUNBOOK: строка .env, printenv и откат строки" \
-    "grep -qF '$WAIT_KEY=$WAIT_NEW' '$SRC/OWNER-RUNBOOK.md' \
-     && grep -qF 'printenv $WAIT_KEY' '$SRC/OWNER-RUNBOOK.md' \
+    "(for p in ${ENV_PAIRS[*]}; do grep -qF \"\$p\" '$SRC/OWNER-RUNBOOK.md' || exit 1; done) \
+     && grep -qF 'printenv' '$SRC/OWNER-RUNBOOK.md' \
      && grep -qF 'env-before-patch141' '$SRC/OWNER-RUNBOOK.md'"
 fi
 reset_stand
 run help --help
 assert "--help: код 0 и ключи" "[[ $RC -eq 0 ]] && out_has help '--rollback' \
   && out_has help '--images-tar' && out_has help 'transfer-images-141.sh' \
-  && out_has help 'сначала' && out_has help 'Миграций нет' && out_has help '$WAIT_KEY=$WAIT_NEW'"
+  && out_has help 'сначала' && out_has help 'Миграций нет' && out_has help '$WAIT_KEY=$WAIT_NEW' \
+  && out_has help 'SUPPLIER_AUTO_ENRICH_ENABLED=true' && out_has help 'SUPPLIER_DIGEST_SCHEME'"
 assert "--help не печатает код" "! grep -q 'set -euo' '$TMP/out-help'"
 for args in "--bogus" "--soak-seconds abc" "--expected-bots x" "--preflight-only --rollback" \
   "--run-dir /tmp" "--rollback" "--access-policy x.json"; do
@@ -652,6 +721,22 @@ pkg_refuse sigfail "подписи result=FAIL" "result не OK" \
   'make_sigs "$PKG/signatures.txt" FAIL; seal'
 pkg_refuse sigstale "подписи от другого lock" "sha256 images.lock" \
   'echo "# x" >>"$PKG/images.lock"; seal'
+# compose.project.yml пакета: только переменные app PROJECT_APP_* (иначе отказ до изменений).
+pkg_refuse proj-extra "compose.project.yml пакета: лишняя переменная" "лишняя строка UNKNOWN_X" \
+  'compose_line UNKNOWN_X=1 >>"$PKG/compose.project.yml"; seal'
+pkg_refuse proj-scheme "compose.project.yml пакета: схема сводки не current" \
+  "умолчание не то у SUPPLIER_DIGEST_SCHEME" \
+  'sed -i "s/SUPPLIER_DIGEST_SCHEME:-current/SUPPLIER_DIGEST_SCHEME:-v2/" "$PKG/compose.project.yml"
+   seal'
+pkg_refuse proj-kept "compose.project.yml пакета: старая переменная шорт-листа не убрана" \
+  "не убрана ровно один раз SHORTLIST_WEB_DETAILS_SEARCHES" \
+  'compose_line SHORTLIST_WEB_DETAILS_SEARCHES=5 >>"$PKG/compose.project.yml"; seal'
+pkg_refuse proj-other "compose.project.yml пакета: изменена другая строка" \
+  "удалена или изменена строка PRICE_DISK_SYNC_ENABLED" \
+  'sed -i "s/PRICE_DISK_SYNC_ENABLED:-false/PRICE_DISK_SYNC_ENABLED:-true/" \
+     "$PKG/compose.project.yml"; seal'
+pkg_refuse proj-none "в пакете нет compose.project.yml" "нет compose.project.yml пакета" \
+  'rm "$PKG/compose.project.yml"; seal'
 TEST_COSIGN="$BIN/cosign-stub" STUB_COSIGN_RC=1 pkg_refuse cosignfail "cosign verify красный" \
   "cosign verify не прошёл" ':'
 reset_stand
@@ -825,7 +910,9 @@ for pair in "livefail|снимка нет" "stagefail|не принял новы
   "docsextra|services.documents.environment.DOCUMENTS_UNKNOWN" \
   "noproj-PRICE_DISK_SYNC_AT|services.app.environment.PRICE_DISK_SYNC_AT" \
   "appsecret|services.app.environment.LITELLM_API_KEY" \
-  "noproj-$WAIT_KEY|нет-переменной app.$WAIT_KEY" "summaryother|значение-не-то app.$WAIT_KEY"; do
+  "noproj-$WAIT_KEY|нет-переменной app.$WAIT_KEY" "summaryother|значение-не-то app.$WAIT_KEY" \
+  "noproj-SUPPLIER_DIGEST_SCHEME|нет-переменной app.SUPPLIER_DIGEST_SCHEME" \
+  "noproj-SUPPLIER_AUTO_ENRICH_ENABLED|нет-переменной app.SUPPLIER_AUTO_ENRICH_ENABLED"; do
   drift="${pair%%|*}"
   STUB_CFG="$drift" stand_refuse "cfg-$drift" "конфигурация compose: $drift" "${pair#*|}"
 done
@@ -862,8 +949,9 @@ assert "preflight: прежнее состояние - lock patch-139" \
   "out_has pre 'проверка прежнее состояние: ok'"
 assert "preflight: примерка - отличие только образом app" \
   "out_has pre 'проверка конфигурация compose: ok - отличается от боевой только образом app'"
-assert "preflight: состав пакета - lock и строка .env, миграций нет, платформа не меняется" \
-  "out_has pre 'из файлов дерева только images.lock и строка $WAIT_KEY в .env, миграций нет' \
+assert "preflight: состав пакета - lock, compose.project.yml и строки .env, миграций нет" \
+  "out_has pre 'из файлов дерева только images.lock, compose.project.yml (переменные app) и' \
+   && out_has pre 'миграций нет' \
    && out_has pre 'не меняется'"
 assert "preflight: переменные patch-135 запомнены" \
   "out_has pre 'проверка переменные до замены: ok - флаги прошлых патчей (и patch-135)'"
@@ -906,22 +994,28 @@ assert "успех: пересоздан только app" "[[ \"\$(ups good)\" 
 assert "успех: нет stop, down, rm, pull, exec (кроме printenv у app) и запусков раннера" \
   "! grep -qE '^(rm|pull|volume|network|exec)|compose .* (stop|down|rm|pull|run)( |\$)' \
    '$TMP/docker-good.log' \
-   && [[ \$(grep -c ' exec ' '$TMP/docker-good.log') -eq 1 ]] \
-   && grep -q 'compose .* exec -T app printenv $WAIT_KEY\$' '$TMP/docker-good.log'"
-assert "успех: images.lock = пакетный" "cmp -s '$PKG/images.lock' '$LIVE/images.lock'"
+   && [[ \$(grep -c ' exec ' '$TMP/docker-good.log') -eq $N_PRINTENV ]] \
+   && [[ \$(grep -c ' exec -T app printenv [A-Z_]*\$' '$TMP/docker-good.log') -eq $N_PRINTENV ]]"
+assert "успех: images.lock и compose.project.yml = пакетные (права прежние)" \
+  "cmp -s '$PKG/images.lock' '$LIVE/images.lock' \
+   && cmp -s '$PKG/compose.project.yml' '$LIVE/compose.project.yml' \
+   && [[ \$(stat -c %a '$LIVE/compose.project.yml') \
+      == \$(stat -c %a '$GOLDEN/compose.project.yml') ]]"
 assert "успех: прочие файлы deploy и дерево миграций прежние (с правами)" \
   "[[ \"\$(tree_without_patched)\" == \"\$W1\" && \$(stat -c %a '$LIVE/.env') == 600 ]]"
-assert "успех: в .env заменена только строка $WAIT_KEY (на месте), права 600" \
-  "env_expect '$GOLDEN/.env' $WAIT_NEW | cmp -s - '$LIVE/.env' \
-   && [[ \$(grep -c '^$WAIT_KEY=' '$LIVE/.env') -eq 1 ]]"
+assert "успех: в .env строки патча (есть - на месте, нет - в конце), прочие прежние, права 600" \
+  "env_expect '$GOLDEN/.env' | cmp -s - '$LIVE/.env' \
+   && [[ \$(grep -c '^$WAIT_KEY=' '$LIVE/.env') -eq 1 ]] \
+   && grep -qx 'SHORTLIST_WEB_DETAILS_SUPPLIERS=5' '$LIVE/.env'"
 assert "успех: копия .env до правки рядом с бэкапом (600), равна прежнему .env" \
   "cmp -s '$GOLDEN/.env' '$B/env-before-patch141' \
    && [[ \$(stat -c %a '$B/env-before-patch141') == 600 ]]"
-assert "успех: у нового app $WAIT_KEY=$WAIT_NEW (переменная оболочки не подменила)" \
-  "[[ \"\$(wait_of)\" == '$WAIT_NEW' ]] \
-   && grep -q \"^$WAIT_KEY у app\"\$'\t''ok.*printenv: $WAIT_NEW' '$GOOD_RUN/results/checks.tsv'"
-assert "успех: примерка - отличие образом app и строкой .env" \
-  "out_has good 'отличается от боевой только образом app и $WAIT_KEY=$WAIT_NEW у app'"
+assert "успех: у нового app все переменные патча, схема сводки current (оболочка не подменила)" \
+  "all_new_env && grep -q \"^переменные патча у app\"\$'\t''ok.*printenv: $WAIT_KEY=$WAIT_NEW' \
+     '$GOOD_RUN/results/checks.tsv'"
+assert "успех: примерка - отличие образом app и переменными app патча" \
+  "out_has good 'отличается от боевой только образом app и переменными app патча' \
+   && out_has good 'убраны SHORTLIST_WEB_DETAILS_SUPPLIERS SHORTLIST_WEB_DETAILS_SEARCHES'"
 assert "успех: бэкап deploy равен прежнему дереву, копии базы нет" \
   "[[ \"\$(cd '$B/deploy' && find . -type f | sort | xargs -d '\n' sha256sum)\" \
    == \"\$(cd '$GOLDEN' && find . -type f | sort | xargs -d '\n' sha256sum)\" ]] \
@@ -978,12 +1072,11 @@ assert "--rollback: только up app, без stop, exec и раннера" \
   "[[ \"\$(ups rb)\" == 'app' ]] \
    && ! grep -qE '^exec|compose .* (stop|down|run)( |\$)' '$TMP/docker-rb.log'"
 assert "--rollback: сообщение без шагов с базой" \
-  "out_has rb 'ОТКАТ ПАТЧА ВЫПОЛНЕН: images.lock и строка $WAIT_KEY .env из бэкапа' \
+  "out_has rb 'ОТКАТ ПАТЧА ВЫПОЛНЕН: images.lock, compose.project.yml и строки .env из бэкапа' \
    && ! out_has rb 'миграц'"
-assert "--rollback: .env из копии, у app снова $WAIT_KEY=$WAIT_OLD" \
-  "out_has rb 'проверка откат: .env: ok - возвращён из копии' \
-   && [[ \"\$(wait_of)\" == '$WAIT_OLD' ]] \
-   && out_has rb 'проверка откат: $WAIT_KEY у app: ok'"
+assert "--rollback: .env из копии, у app снова прежние переменные патча" \
+  "out_has rb 'проверка откат: .env: ok - возвращён из копии' && all_old_env \
+   && out_has rb 'проверка откат: переменные патча у app: ok'"
 T_HOME=good run rb2 --rollback
 assert "--rollback повторно: код 0, всё прежнее" \
   "[[ $RC -eq 0 ]] && all_old && [[ \"\$(tree_snapshot)\" == \"\$(golden_snapshot)\" ]] \
@@ -1006,23 +1099,29 @@ assert "ручной откат не удался (up app): код 4" "[[ $RC -e
 }
 
 group_env() {
-# 10. Строка SESSION_SUMMARY_WAIT_MS в .env: перекрытие после .env, варианты .env, откаты.
+# 10. Строки .env патча: перекрытие после .env, варианты .env, откаты.
 reset_stand
 echo "$WAIT_KEY=5000" >>"$LIVE/secrets.mask.env"
 T1="$(tree_snapshot)"
 run after-mask
 refuse_case after-mask "$WAIT_KEY в secrets.mask.env (после .env)"
-assert "$WAIT_KEY после .env: файл назван, что делать" \
-  "out_has after-mask 'задана в env-файлах после .env: secrets.mask.env'"
+assert "$WAIT_KEY после .env: ключ и файл названы, что делать" \
+  "out_has after-mask 'заданы в env-файлах после .env: $WAIT_KEY (secrets.mask.env)' \
+   && out_has after-mask 'уберите ключи оттуда'"
 stand_refuse after-secrets "$WAIT_KEY в secrets.env (после .env)" \
-  "задана в env-файлах после .env: secrets.env" "echo '$WAIT_KEY=' >\"\$LIVE/secrets.env\""
+  "заданы в env-файлах после .env: $WAIT_KEY (secrets.env)" \
+  "echo '$WAIT_KEY=' >\"\$LIVE/secrets.env\""
+stand_refuse after-secrets-enrich "SUPPLIER_AUTO_ENRICH_ENABLED в secrets.env (после .env)" \
+  "SUPPLIER_AUTO_ENRICH_ENABLED (secrets.env)" \
+  "echo 'SUPPLIER_AUTO_ENRICH_ENABLED=false' >\"\$LIVE/secrets.env\""
 # Preflight: примерка с правкой копии .env, копия не остаётся; бой не тронут.
 reset_stand
 T1="$(tree_snapshot)"
 run pre-env --preflight-only
 PRE_RUN="$(ls -d "$(run_dir pre-env)"/patch-141-2* | head -1)"
-assert "preflight: код 0, строка будет заменена, бой и .env не тронуты" \
-  "[[ $RC -eq 0 ]] && out_has pre-env 'строка в .env есть (set) - будет заменена' \
+assert "preflight: код 0, какие строки дописать и какие заменить, бой и .env не тронуты" \
+  "[[ $RC -eq 0 ]] && out_has pre-env 'дописать: PRICE_RELEVANCE_MAX_NAMES' \
+   && out_has pre-env 'заменить: $WAIT_KEY WEB_FETCH_MAX_PER_TURN' \
    && no_mutation pre-env && [[ \"\$(tree_snapshot)\" == \"\$T1\" ]]"
 assert "preflight: копии .env в каталоге запуска нет, секретов нет (кроме списка маскировки)" \
   "[[ -z \"\$(find '$PRE_RUN' -name .env)\" ]] \
@@ -1035,24 +1134,28 @@ cp "$LIVE/.env" "$TMP/env-noline"
 sed -i "s/^$WAIT_KEY=.*/$WAIT_KEY=/" "$STUB/env/p-app-1" "$STUB/env-golden/p-app-1"
 T_HOME=append run append
 assert "строки нет: код 0, дописана в конец (перевод строки добавлен), прочее побайтно прежнее" \
-  "[[ $RC -eq 0 ]] && out_has append 'строки в .env нет - будет дописана' \
-   && cmp -s <(cat '$TMP/env-noline'; printf '\n%s=%s\n' '$WAIT_KEY' '$WAIT_NEW') '$LIVE/.env' \
-   && [[ \"\$(wait_of)\" == '$WAIT_NEW' ]]"
+  "[[ $RC -eq 0 ]] && out_has append 'дописать: $WAIT_KEY PRICE_RELEVANCE_MAX_NAMES' \
+   && env_expect '$TMP/env-noline' | cmp -s - '$LIVE/.env' \
+   && [[ \"\$(head -c -1 '$TMP/env-noline' | wc -l)\" -lt \"\$(wc -l <'$LIVE/.env')\" ]] \
+   && [[ \"\$(wait_of)\" == '$WAIT_NEW' ]] && all_new_env"
 T_HOME=append run append-rb --rollback
 assert "строки не было: --rollback возвращает .env побайтно" \
   "[[ $RC -eq 0 ]] && cmp -s '$TMP/env-noline' '$LIVE/.env' && all_old"
-# Уже 3000 (владелец вписал заранее): .env не трогается, откат его не меняет.
+# Все строки уже как у патча (владелец вписал заранее): .env не трогается, откат его не меняет.
 reset_stand
-env_expect "$GOLDEN/.env" "$WAIT_NEW" >"$LIVE/.env"
+env_expect "$GOLDEN/.env" >"$LIVE/.env"
 cp "$LIVE/.env" "$TMP/env-ready"
-sed -i "s/^$WAIT_KEY=.*/$WAIT_KEY=$WAIT_NEW/" "$STUB/env/p-app-1" "$STUB/env-golden/p-app-1"
+for pair in "${ENV_PAIRS[@]}"; do
+  [[ "${pair%%=*}" == SUPPLIER_AUTO_ENRICH_ENABLED ]] && continue # прежний compose её не передаёт
+  sed -i "s/^${pair%%=*}=.*/$pair/" "$STUB/env/p-app-1" "$STUB/env-golden/p-app-1"
+done
 T_HOME=ready run ready
-assert "уже $WAIT_NEW: код 0, .env побайтно прежний, сказано, что не менялся" \
+assert "уже как у патча: код 0, .env побайтно прежний, сказано, что не менялся" \
   "[[ $RC -eq 0 ]] && cmp -s '$TMP/env-ready' '$LIVE/.env' \
-   && out_has ready 'в .env уже $WAIT_NEW - .env не изменится' \
-   && out_has ready 'уже $WAIT_KEY=$WAIT_NEW: .env не изменился'"
+   && out_has ready 'дописать: нет; заменить: нет; уже так: $WAIT_KEY' \
+   && out_has ready '.env не изменился' && all_new_env"
 T_HOME=ready run ready-rb --rollback
-assert "уже $WAIT_NEW: --rollback .env не меняет" \
+assert "уже как у патча: --rollback .env не меняет" \
   "[[ $RC -eq 0 ]] && cmp -s '$TMP/env-ready' '$LIVE/.env' && all_old \
    && out_has ready-rb 'проверка откат: .env: ok - как до патча'"
 # После патча владелец правил .env: откат возвращает только строку, прочие правки остаются.
@@ -1060,10 +1163,10 @@ reset_stand
 T_HOME=edited run edited
 echo "CRM_SUPPLIERS_NIGHTLY_ENABLED=true" >>"$LIVE/.env"
 T_HOME=edited run edited-rb --rollback
-assert "правки .env после патча: --rollback код 0, строка $WAIT_KEY прежняя, правка осталась" \
+assert "правки .env после патча: --rollback код 0, строки патча прежние, правка осталась" \
   "[[ $RC -eq 0 ]] && cmp -s <(cat '$GOLDEN/.env'; echo CRM_SUPPLIERS_NIGHTLY_ENABLED=true) \
-     '$LIVE/.env' && out_has edited-rb 'возвращена только строка $WAIT_KEY' \
-   && [[ \"\$(wait_of)\" == '$WAIT_OLD' ]] && all_old"
+     '$LIVE/.env' && out_has edited-rb 'возвращены только строки $WAIT_KEY' \
+   && all_old_env && all_old"
 # После патча строку убрали: откат её возвращает.
 reset_stand
 T_HOME=removed run removed
@@ -1071,7 +1174,7 @@ sed -i "/^$WAIT_KEY=/d" "$LIVE/.env"
 T_HOME=removed run removed-rb --rollback
 assert "строку убрали после патча: --rollback её возвращает (в конец), код 0" \
   "[[ $RC -eq 0 && \"\$(grep -c '^$WAIT_KEY=$WAIT_OLD\$' '$LIVE/.env')\" == 1 ]] \
-   && [[ \"\$(wait_of)\" == '$WAIT_OLD' ]]"
+   && [[ \"\$(wait_of)\" == '$WAIT_OLD' ]] && all_old_env"
 # Копии .env нет: ручной откат не удаётся (код 4), lock всё равно возвращён.
 reset_stand
 T_HOME=nocopy run nocopy
@@ -1133,13 +1236,13 @@ assert "токен MAX в новом app: значение не печатает
 STUB_ROUTES_RC=1 fail_case routes "маршруты стека" "маршрутов стека"
 STUB_RESTART_LOOP=app fail_case loop "app перезапускается в выдержку" "перезапускался"
 STUB_PRINTENV="$WAIT_OLD" fail_case waitold "printenv у нового app - прежнее значение" \
-  "printenv $WAIT_KEY у нового app"
-assert "printenv не тот: значение названо; после отката .env из копии, у app $WAIT_OLD" \
-  "grep -qF -- \"'$WAIT_OLD', ожидается $WAIT_NEW\" '$TMP/out-waitold' \
-   && out_has waitold 'проверка откат: .env: ok - возвращён из копии' \
-   && [[ \"\$(wait_of)\" == '$WAIT_OLD' ]]"
+  "printenv у нового app: $WAIT_KEY="
+assert "printenv не тот: значение названо; после отката .env из копии, у app прежнее" \
+  "grep -qF -- \"$WAIT_KEY='$WAIT_OLD' (ожидается $WAIT_NEW)\" '$TMP/out-waitold' \
+   && out_has waitold 'проверка откат: .env: ok - возвращён из копии' && all_old_env \
+   && out_has waitold 'проверка откат: переменные патча у app: ok'"
 STUB_PRINTENV_FAIL=1 fail_case waitexec "compose exec printenv не удался" \
-  "printenv $WAIT_KEY у нового app"
+  "printenv у нового app: $WAIT_KEY="
 STUB_DOCS_SICK_LATE=1 fail_case docslate "documents заболел после замены app" \
   "p-documents-1 не healthy"
 STUB_SIGNAL_AT=app STUB_SIGNAL=TERM fail_case sigterm "обрыв сигналом TERM" "автоматический откат"

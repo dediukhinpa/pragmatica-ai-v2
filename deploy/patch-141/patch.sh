@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
-# Патч 141: шаблоны и спецификации снова уходят файлом в каждой новой реплике, пустая
-# спецификация, анкета поставщиков (см. OWNER-RUNBOOK.md, раздел 1) - образ app
-# 1.3.3-pragmatika.7, поверх patch-139; ожидание сводки сессии SESSION_SUMMARY_WAIT_MS=3000 в
-# .env (решение владельца 08.12). КРАСНАЯ ЗОНА: запускает только владелец на боевом хосте.
+# Патч 141 (141+142+140+143 одним патчем, решение владельца 08.12; см. OWNER-RUNBOOK.md,
+# раздел 1) - образ app 1.3.3-pragmatika.7 поверх patch-139: шаблоны и спецификации уходят
+# файлом в каждой новой реплике, пустая спецификация, анкета поставщиков, документ без карточки,
+# письмо КП по шаблону; шорт-лист без лимита проверки; сводка сайта v2 за флагом; автосохранение
+# и ночное дообогащение карточек. КРАСНАЯ ЗОНА: запускает только владелец на боевом хосте.
 # Платформа не меняется (1.3.3). Меняется ОДИН образ: app; documents, pseudonymizer, mask и
-# прочие образы остаются от patch-139. Из файлов дерева меняются ТОЛЬКО images.lock (замена) и
-# одна строка .env (SESSION_SUMMARY_WAIT_MS=3000: заменить, если есть, иначе дописать); файлы
-# compose, прочие строки .env и секреты патч не меняет. Миграций нет, база не меняется.
-# Прежнее состояние боя - ТОЛЬКО после patch-139 (lock 1.3.3-pragmatika.6, сумма закреплена);
-# иначе отказ «сначала patch-139». Шлюз не меняется.
+# прочие образы остаются от patch-139. Из файлов дерева меняются ТОЛЬКО images.lock и
+# compose.project.yml (замена файлами пакета; в compose.project.yml - только переменные app из
+# PROJECT_APP_* ниже) и строки .env из ENV_LINES (каждая: заменить, если есть, иначе дописать):
+# SESSION_SUMMARY_WAIT_MS=3000, PRICE_RELEVANCE_MAX_NAMES=40, WEB_FETCH_MAX_PER_TURN=30,
+# WEB_SEARCH_MAX_PER_TURN=60, WEB_SEARCH_USER_MAX_PER_WINDOW=200,
+# SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true, SUPPLIER_AUTO_ENRICH_ENABLED=true.
+# SUPPLIER_DIGEST_SCHEME патч не задаёт (у app - current; v2 включает владелец по цифрам замера).
+# Прочие файлы compose, прочие строки .env и секреты патч не меняет. Миграций нет, база не
+# меняется. Прежнее состояние боя - ТОЛЬКО после patch-139 (lock 1.3.3-pragmatika.6, сумма
+# закреплена); иначе отказ «сначала patch-139». Шлюз не меняется.
 #
 # Использование:
 #   bash patch.sh [--preflight-only] [--signatures-verified ФАЙЛ] [--images-tar ФАЙЛ]
@@ -26,23 +32,26 @@
 #      BAI_* - ровно lock patch-139 (сумма KNOWN_LOCK_SUM_139), иначе отказ «сначала
 #      patch-139»; платформа боя 1.3.3; app и documents запущены на образах этого lock; канал
 #      MAX выключен; переменные прошлых патчей у app на месте (и PATCH135_APP_KEYS от
-#      patch-135); SESSION_SUMMARY_WAIT_MS не задана в env-файлах после .env (иначе правка .env
-#      не подействует); боевые файлы compose и копии платформы равны эталону
-#      (compose.project.yml - без учёта строк-комментариев); lock пакета меняет только версию и
-#      app; /ready 200 и боты; диск, память; новый и откатный образы на хосте; примерка:
-#      конфигурация compose после замены lock и правки .env (копия во временном каталоге)
-#      отличается от боевой только образом app и SESSION_SUMMARY_WAIT_MS=3000 у app. Значения
-#      секретов не печатаются. Любое нарушение - код 3.
+#      patch-135); ключи ENV_LINES не заданы в env-файлах после .env (иначе правка .env не
+#      подействует); боевые файлы compose и копии платформы равны эталону
+#      (compose.project.yml - без учёта строк-комментариев); compose.project.yml пакета
+#      отличается от эталона только переменными app PROJECT_APP_*; lock пакета меняет только
+#      версию и app; /ready 200 и боты; диск, память; новый и откатный образы на хосте;
+#      примерка: конфигурация compose после замены lock и compose.project.yml и правки .env
+#      (копия во временном каталоге) отличается от боевой только образом app и переменными app
+#      патча (ENV_LINES - ровно эти значения, SUPPLIER_DIGEST_SCHEME=current, две старые
+#      переменные шорт-листа убраны). Значения секретов не печатаются. Любое нарушение - код 3.
 #   1. Бэкап: весь каталог deploy (права сохраняются), список контейнеров и образов.
-#   2. Копия .env рядом с бэкапом (env-before-patch141), строка SESSION_SUMMARY_WAIT_MS=3000 в
-#      .env (повтор ничего не меняет), замена images.lock; `up -d --no-deps app` - одно
+#   2. Одна копия .env рядом с бэкапом (env-before-patch141), строки ENV_LINES в .env (повтор
+#      ничего не меняет), замена compose.project.yml и images.lock; `up -d --no-deps app` - одно
 #      пересоздание. Без down, без --remove-orphans, без --force-recreate.
-#   3. Проверки: образ = lock (по digest); `compose exec app printenv SESSION_SUMMARY_WAIT_MS` =
-#      3000; переменные прошлых патчей и псевдонимизатора у app прежние (по хэшам, значения не
-#      печатаются); канал MAX выключен; /ready и боты; documents здоров; маршруты стека
-#      (routes.tsv пакета); выдержка (по умолчанию 2 минуты).
-#   Любой сбой после начала изменений -> автооткат: images.lock и .env из бэкапа, `up -d
-#   --no-deps app` на прежнем образе, проверка /ready и SESSION_SUMMARY_WAIT_MS у app.
+#   3. Проверки: образ = lock (по digest); `compose exec app printenv <ИМЯ>` = значение для
+#      каждой строки ENV_LINES и SUPPLIER_DIGEST_SCHEME=current; переменные прошлых патчей и
+#      псевдонимизатора у app прежние (по хэшам, значения не печатаются); канал MAX выключен;
+#      /ready и боты; documents здоров; маршруты стека (routes.tsv пакета); выдержка (по
+#      умолчанию 2 минуты).
+#   Любой сбой после начала изменений -> автооткат: images.lock, compose.project.yml и .env из
+#   бэкапа, `up -d --no-deps app` на прежнем образе, проверка /ready и переменных патча у app.
 # Результат: ~/patch141-<время>.tgz (журнал и проверки; без секретов и данных) - вернуть
 # разработчику.
 #
@@ -64,6 +73,7 @@ if [[ -f "$HERE/lib.sh" ]]; then
   PKG_DEPLOY="$HERE/deploy"
   REFERENCE_ROOT="$HERE/reference"
   LOCK_SRC="$HERE/images.lock"
+  PROJECT_SRC="$HERE/compose.project.yml"
 else
   PKG="$(cd "$HERE/../.." && pwd)" # дерево проекта (стенды и тесты)
   LIB="$HERE/../cutover/lib.sh"
@@ -72,6 +82,7 @@ else
   PKG_DEPLOY="${PATCH141_PKG_DEPLOY:-$PKG/deploy}"
   REFERENCE_ROOT="${PATCH141_REFERENCE_ROOT:-$HERE/reference}"
   LOCK_SRC="${PATCH141_LOCK:-$PKG/deploy/images.lock}"
+  PROJECT_SRC="${PATCH141_PROJECT:-$PKG/deploy/compose.project.yml}"
 fi
 # Эталоны прежнего состояния (после patch-139) и его lock: reference/<версия>/.
 PKG_REFERENCE=""
@@ -104,28 +115,50 @@ declare -A OLD_STATE_NAME=([1.3.3-pragmatika.5]="бой после patch-138"
   [1.3.2-pragmatika.1]="бой после patch-133" [1.1.13-pragmatika.2]="бой после G9y"
   [1.1.13-pragmatika.3]="бой после G10a")
 # ---- Параметры выкатки (правятся ТОЛЬКО здесь) --------------------------------------------
-# Из файлов дерева патч заменяет только images.lock (из корня пакета) и правит одну строку .env.
-# Эталоны, которые он сверяет с боем; ДОЛЖНЫ совпадать с REFERENCE_FILES
-# tools/build-patch-141-package.sh.
+# Из файлов дерева патч заменяет только images.lock и compose.project.yml (из корня пакета) и
+# правит строки .env из ENV_LINES. Эталоны, которые он сверяет с боем; ДОЛЖНЫ совпадать с
+# REFERENCE_FILES tools/build-patch-141-package.sh.
 REFERENCE_FILES=(compose.yml compat.env compose.project.yml platform/compose.base.yml
   platform/PLATFORM-VERSION)
 # Переменные app, которые добавил patch-135 (compose.project.yml): у app они есть (пусть пустые:
 # умолчания кода), после замены - те же значения. Нет у app - бой не после patch-139.
 PATCH135_APP_KEYS=(PRICE_DISK_SYNC_AT PRICE_DISK_SUPPLIER_MODEL_ENABLED
   PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS)
-# Ожидание свежей сводки сессии первой репликой новой сессии, мс (решение владельца 08.12 через
-# labops-d7: 3 с вместо 60 с образца .env). Строка .env: заменить, если ключ есть, иначе
-# дописать; compose.base.yml платформы передаёт её app (`${SESSION_SUMMARY_WAIT_MS:-}`).
-SUMMARY_WAIT_KEY="SESSION_SUMMARY_WAIT_MS"
-SUMMARY_WAIT_VALUE="3000"
+# Строки .env патча (ИМЯ=значение; решения владельца 08.12, EXEC-141 «Для сборщика итогового
+# пакета»): каждая - заменить, если ключ есть, иначе дописать в конец; одна копия .env до правок.
+# Все имена compose передаёт app (compose.base.yml платформы или compose.project.yml пакета).
+#   SESSION_SUMMARY_WAIT_MS - ожидание свежей сводки сессии первой репликой, мс (141: 3 с);
+#   PRICE_RELEVANCE_MAX_NAMES - названий строк прайса за вызов модели (142 A);
+#   WEB_FETCH_MAX_PER_TURN, WEB_SEARCH_MAX_PER_TURN, WEB_SEARCH_USER_MAX_PER_WINDOW - чтения
+#     и поиски за ход и окно сотрудника (142 B: проверка всех строк шорт-листа);
+#   SUPPLIER_CONTACTS_AUTOSAVE_ENABLED, SUPPLIER_AUTO_ENRICH_ENABLED - автосохранение контактов
+#     и ночное дообогащение карточек (143).
+# ДОЛЖЕН совпадать с ENV_LINES tools/build-patch-141-package.sh.
+ENV_LINES=(SESSION_SUMMARY_WAIT_MS=3000 PRICE_RELEVANCE_MAX_NAMES=40 WEB_FETCH_MAX_PER_TURN=30
+  WEB_SEARCH_MAX_PER_TURN=60 WEB_SEARCH_USER_MAX_PER_WINDOW=200
+  SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true SUPPLIER_AUTO_ENRICH_ENABLED=true)
+# Переменные app, которые патч НЕ пишет в .env, но значение которых после замены обязано быть
+# таким (умолчание compose.project.yml): схему сводки сайта включает владелец по цифрам замера.
+ENV_EXPECT_DEFAULT=(SUPPLIER_DIGEST_SCHEME=current)
+# Новый compose.project.yml (из корня пакета) отличается от эталона боя ТОЛЬКО строками
+# `      ИМЯ: ${ИМЯ:-умолчание}` переменных app: добавлены PROJECT_APP_NEW_VARS (ИМЯ=умолчание),
+# сменили умолчание PROJECT_APP_NEW_DEFAULTS (ИМЯ=новое умолчание), убраны
+# PROJECT_APP_DROPPED_VARS (код их больше не читает, 142 B). Комментарии не в счёт. ДОЛЖНЫ
+# совпадать со списками tools/build-patch-141-package.sh.
+PROJECT_APP_NEW_VARS=(SUPPLIER_AUTO_ENRICH_ENABLED=false SUPPLIER_DIGEST_SCHEME=current)
+PROJECT_APP_NEW_DEFAULTS=(WEB_SEARCH_MAX_PER_TURN=60)
+PROJECT_APP_DROPPED_VARS=(SHORTLIST_WEB_DETAILS_SUPPLIERS SHORTLIST_WEB_DETAILS_SEARCHES)
 # Копия .env до правки - в каталоге бэкапа патча (рядом с копией deploy).
 ENV_COPY_NAME="env-before-patch141"
 # ---------------------------------------------------------------------------------------------
 REFERENCE_LOCK="images.lock"
+PROJECT_FILE="compose.project.yml"
 # Эталоны, которые сверяются без строк-комментариев и пустых строк (комментарий на бою не меняет
-# конфигурацию; сама конфигурация сверяется примеркой).
+# конфигурацию; сама конфигурация сверяется примеркой; compose.project.yml патч всё равно
+# заменяет файлом пакета).
 REFERENCE_LOOSE="compose.project.yml"
-# Каталоги, которых в пакете быть не должно: файлов дерева, кроме images.lock, и миграций нет.
+# Каталоги, которых в пакете быть не должно: файлы дерева (images.lock, compose.project.yml) -
+# в корне пакета, миграций нет.
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
 # Ключи lock, которые патч вправе менять, и те, что обязаны смениться (образ app собран из
 # исправленного кода; основа app - та же, что в patch-139: платформа не меняется).
@@ -245,7 +278,7 @@ cut_defaults
 unset_shell_overrides() {
   local name file names=" "
   for file in "${COMPOSE_VAR_FILES[@]}"; do
-    for file in "$CUTOVER_NEW_DIR/deploy/$file" "$PKG_DEPLOY/$file"; do
+    for file in "$CUTOVER_NEW_DIR/deploy/$file" "$PKG_DEPLOY/$file" "$PKG/$file"; do
       [[ -f "$file" ]] || continue
       # grep без находок под pipefail - не ошибка: подстановок в файле может не быть.
       names+="$({ grep -ohE '\$\{[A-Za-z_][A-Za-z0-9_]*' "$file" || true; } | cut -c3- \
@@ -276,8 +309,9 @@ LIVE_DEPLOY="$LIVE_NEW_DIR/deploy"
 declare -A SERVICE_NAME=() STARTED_NEW=()
 # 1 - mask запущен (его маршруты проверяются); 0 - нет контейнера или остановлен.
 MASK_RUNNING=0
-# SESSION_SUMMARY_WAIT_MS у app до патча (из предусловий; в state.env - для отката).
-SUMMARY_WAIT_BEFORE=""
+# Значения переменных патча у app до патча (ИМЯ=значение; из предусловий, в state.env - для
+# отката). Не секреты: числа и флаги.
+ENV_BEFORE=()
 
 die() { # die <код> <сообщение...>
   local code="$1"
@@ -474,45 +508,45 @@ platform_version() { # platform_version <файл>: значение верси�
 meaningful_lines() { grep -vE '^[[:space:]]*(#|$)' "$1" || true; }
 file_sum() { sha256sum <"$1" | cut -d' ' -f1; }
 
-# env_with_line <файл> <ИМЯ> <значение>: в stdout - содержимое env-файла, где каждая строка
+# env_names: имена ключей ENV_LINES через пробел.
+env_names() { local pair; for pair in "${ENV_LINES[@]}"; do printf '%s ' "${pair%%=*}"; done; }
+
+# env_with_lines <файл> <ИМЯ=значение>...: в stdout - содержимое env-файла, где каждая строка
 # ключа (`ИМЯ=`, с отступом или `export`) заменена на `ИМЯ=значение`; ключа нет - строка
-# дописана в конец (перевод строки перед ней добавляется, если его не было). Прочие строки -
-# побайтно прежние; повтор на результате ничего не меняет. Значения не печатаются.
-env_with_line() {
-  python3 -I - "$1" "$2" "$3" <<'PY'
+# дописана в конец (перевод строки перед ней добавляется, если его не было; порядок - как в
+# аргументах). Прочие строки - побайтно прежние; повтор на результате ничего не меняет.
+# Значения не печатаются.
+env_with_lines() {
+  python3 -I - "$@" <<'PY'
 import re
 import sys
 
-path, name, value = sys.argv[1:4]
+path, pairs = sys.argv[1], [pair.split("=", 1) for pair in sys.argv[2:]]
 data = open(path, "rb").read().decode("utf-8", "surrogateescape")
-key = re.compile(r"^[ \t]*(export[ \t]+)?" + re.escape(name) + r"[ \t]*=")
-want = name + "=" + value
-lines, found = [], False
 # Только «\n» - конец строки (splitlines резал бы и по другим знакам внутри значений).
-for line in (part for part in re.split(r"(?<=\n)", data) if part):
-    if key.match(line):
-        found = True
-        lines.append(want + ("\n" if line.endswith("\n") else ""))
-    else:
-        lines.append(line)
-if not found:
-    if lines and not lines[-1].endswith("\n"):
-        lines[-1] += "\n"
-    lines.append(want + "\n")
+lines = [part for part in re.split(r"(?<=\n)", data) if part]
+for name, value in pairs:
+    key = re.compile(r"^[ \t]*(export[ \t]+)?" + re.escape(name) + r"[ \t]*=")
+    want, found = name + "=" + value, False
+    for index, line in enumerate(lines):
+        if key.match(line):
+            found = True
+            lines[index] = want + ("\n" if line.endswith("\n") else "")
+    if not found:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.append(want + "\n")
 sys.stdout.buffer.write("".join(lines).encode("utf-8", "surrogateescape"))
 PY
 }
 
-# env_restore_line <файл> <копия> <ИМЯ>: в stdout - файл, где строки ключа заменены строками
-# ключа из копии (на месте первой; в файле ключа нет - дописаны в конец; в копии ключа нет -
-# строки убраны). Прочие строки файла (в том числе правки после патча) остаются.
-env_restore_line() {
-  python3 -I - "$1" "$2" "$3" <<'PY'
+# env_restore_lines <файл> <копия> <ИМЯ>...: в stdout - файл, где строки каждого ключа заменены
+# строками ключа из копии (на месте первой; в файле ключа нет - дописаны в конец; в копии ключа
+# нет - строки убраны). Прочие строки файла (в том числе правки после патча) остаются.
+env_restore_lines() {
+  python3 -I - "$@" <<'PY'
 import re
 import sys
-
-live_path, copy_path, name = sys.argv[1:4]
-key = re.compile(r"^[ \t]*(export[ \t]+)?" + re.escape(name) + r"[ \t]*=")
 
 
 def lines_of(path: str) -> list[str]:
@@ -521,21 +555,87 @@ def lines_of(path: str) -> list[str]:
     return [part for part in re.split(r"(?<=\n)", data) if part]
 
 
-before = [line if line.endswith("\n") else line + "\n" for line in lines_of(copy_path)
-          if key.match(line)]
-out, placed = [], False
-for line in lines_of(live_path):
-    if key.match(line):
-        if not placed:
-            out.extend(before)
-            placed = True
-        continue
-    out.append(line)
-if not placed and before:
-    if out and not out[-1].endswith("\n"):
-        out[-1] += "\n"
-    out.extend(before)
+out, copy = lines_of(sys.argv[1]), lines_of(sys.argv[2])
+for name in sys.argv[3:]:
+    key = re.compile(r"^[ \t]*(export[ \t]+)?" + re.escape(name) + r"[ \t]*=")
+    before = [line if line.endswith("\n") else line + "\n" for line in copy if key.match(line)]
+    rest, placed = [], False
+    for line in out:
+        if key.match(line):
+            if not placed:
+                rest.extend(before)
+                placed = True
+            continue
+        rest.append(line)
+    if not placed and before:
+        if rest and not rest[-1].endswith("\n"):
+            rest[-1] += "\n"
+        rest.extend(before)
+    out = rest
 sys.stdout.buffer.write("".join(out).encode("utf-8", "surrogateescape"))
+PY
+}
+
+# project_diff <эталон> <новый>: пусто, если новый compose.project.yml отличается от эталона
+# только строками `      ИМЯ: ${ИМЯ:-умолчание}` из PROJECT_APP_NEW_VARS (добавлены, умолчание
+# ровно из списка), PROJECT_APP_NEW_DEFAULTS (прежняя строка заменена строкой с новым
+# умолчанием) и PROJECT_APP_DROPPED_VARS (строка убрана); каждая - ровно один раз, все из
+# списков. Иначе - перечень нарушений (только имена). Комментарии и пустые строки не в счёт.
+project_diff() {
+  python3 -I - "$1" "$2" "${#PROJECT_APP_NEW_VARS[@]}" "${PROJECT_APP_NEW_VARS[@]}" \
+    "${#PROJECT_APP_NEW_DEFAULTS[@]}" "${PROJECT_APP_NEW_DEFAULTS[@]}" \
+    "${PROJECT_APP_DROPPED_VARS[@]}" <<'PY'
+import collections
+import re
+import sys
+
+
+def lines(path: str) -> collections.Counter:
+    """Значимые строки файла (без комментариев и пустых) с кратностью."""
+    found: collections.Counter = collections.Counter()
+    for raw in open(path, encoding="utf-8"):
+        line = raw.rstrip()
+        if line.strip() and not line.lstrip().startswith("#"):
+            found[line] += 1
+    return found
+
+
+def take(args: list[str]) -> tuple[dict[str, str], list[str]]:
+    """Список ИМЯ=значение с числом элементов впереди и остаток аргументов."""
+    count = int(args[0])
+    return dict(pair.split("=", 1) for pair in args[1:1 + count]), args[1 + count:]
+
+
+added, rest = take(sys.argv[3:])
+defaults, rest = take(rest)
+dropped = set(rest)
+old, new = lines(sys.argv[1]), lines(sys.argv[2])
+var_re = re.compile(r"^ {6}([A-Z][A-Z0-9_]*): \$\{\1:-([^}]*)\}$")
+problems: list[str] = []
+gone: collections.Counter = collections.Counter()
+came: collections.Counter = collections.Counter()
+for line, times in (old - new).items():
+    match = var_re.match(line)
+    if not match or match.group(1) not in dropped | set(defaults):
+        problems.append("удалена или изменена строка" + (" " + match.group(1) if match else ""))
+        continue
+    gone[match.group(1)] += times
+for line, times in (new - old).items():
+    match = var_re.match(line)
+    if not match or match.group(1) not in set(added) | set(defaults):
+        problems.append("лишняя строка" + (" " + match.group(1) if match else ""))
+        continue
+    if match.group(2) != added.get(match.group(1), defaults.get(match.group(1))):
+        problems.append("умолчание не то у " + match.group(1))
+        continue
+    came[match.group(1)] += times
+problems += ["не добавлена ровно один раз " + name for name in sorted(added)
+             if came[name] != 1 or gone[name]]
+problems += ["умолчание не сменено ровно один раз " + name for name in sorted(defaults)
+             if came[name] != 1 or gone[name] != 1]
+problems += ["не убрана ровно один раз " + name for name in sorted(dropped)
+             if gone[name] != 1 or came[name]]
+print("; ".join(problems))
 PY
 }
 
@@ -561,7 +661,7 @@ check_sources() {
   [[ -f "$LOCK_SRC" ]] || refuse "нет images.lock пакета ($LOCK_SRC)"
   cut_lock_format "$LOCK_SRC" || refuse "images.lock не в формате платформы (только digest)"
   cut_lock_has_mask "$LOCK_SRC" || refuse "в images.lock нет $LOCK_MASK_KEY"
-  local svc dir
+  local svc dir bad
   for svc in "${APPLY_ORDER[@]}"; do
     [[ -n "$(lock_ref "${SERVICE_LOCK_KEY[$svc]}")" ]] \
       || refuse "в images.lock пакета нет ${SERVICE_LOCK_KEY[$svc]}"
@@ -577,17 +677,21 @@ check_sources() {
     for dir in "${NO_PKG_DIRS[@]}"; do
       [[ ! -e "$HERE/$dir" ]] \
         || refuse "в патче есть каталог $dir: патч 141 меняет из файлов дерева только" \
-          "images.lock и строку .env и миграций не несёт"
+          "images.lock, compose.project.yml и строки .env и миграций не несёт"
     done
   fi
   check_reference_package
+  [[ -f "$PROJECT_SRC" ]] || refuse "нет $PROJECT_FILE пакета ($PROJECT_SRC)"
+  bad="$(project_diff "$REFERENCE_ROOT/$LOCK_VERSION_FROM/deploy/$PROJECT_FILE" "$PROJECT_SRC")" \
+    || refuse "$PROJECT_FILE пакета не сравнился с эталоном"
+  [[ -z "$bad" ]] || refuse "$PROJECT_FILE пакета отличается от эталона боя не только" \
+    "переменными app патча: $bad"
   [[ -f "$ROUTES_MANIFEST" && -f "$ROUTES_TOOLS_DIR/check-routes.sh" \
     && -f "$ROUTES_TOOLS_DIR/route-flags.tsv" ]] \
     || refuse "в пакете нет инструментов проверки (tools/, routes.tsv)"
   check "состав пакета" ok "lock ${LOCK_VERSION_TO}, платформа $PLATFORM_VERSION (не меняется)," \
-    "из файлов дерева только images.lock и строка $SUMMARY_WAIT_KEY в .env, миграций нет;" \
-    "прежнее состояние:" \
-    "$LOCK_VERSION_FROM (patch-139)"
+    "из файлов дерева только images.lock, $PROJECT_FILE (переменные app) и строки .env" \
+    "$(env_names)- миграций нет; прежнее состояние: $LOCK_VERSION_FROM (patch-139)"
 }
 
 # check_dir_files <каталог> <название> <разрешённые...>: в каталоге пакета нет других файлов.
@@ -704,29 +808,30 @@ check_max_off() {
   check "канал MAX" ok "${MAX_OFF_KEYS[*]} не заданы (пусто или нет ключа)"
 }
 
-# SESSION_SUMMARY_WAIT_MS: патч пишет её в .env, поэтому env-файлы, которые compose читает после
-# .env, задавать её не должны (их значение перекрыло бы .env). Что будет с .env - в журнал
-# (состояние ключа, без прежнего значения).
-check_summary_wait() {
-  phase "$SUMMARY_WAIT_KEY в .env"
-  local file bad="" state
-  for file in "$LIVE_DEPLOY/$SECRETS_FILE_NAME" "$LIVE_DEPLOY/$MASK_TOKEN_FILE_NAME" \
-    ${CUTOVER_EXTRA_ENV:+"$CUTOVER_EXTRA_ENV"}; do
-    [[ "$(env_key_state "$file" "$SUMMARY_WAIT_KEY")" == absent ]] || bad+=" ${file##*/}"
+# Строки ENV_LINES: патч пишет их в .env, поэтому env-файлы, которые compose читает после .env,
+# задавать эти ключи не должны (их значение перекрыло бы .env). Что будет с .env - в журнал
+# (состояние ключей, без прежних значений).
+check_env_lines() {
+  phase "строки .env патча"
+  local file pair name bad="" append="" replace="" same=""
+  for pair in "${ENV_LINES[@]}"; do
+    name="${pair%%=*}"
+    for file in "$LIVE_DEPLOY/$SECRETS_FILE_NAME" "$LIVE_DEPLOY/$MASK_TOKEN_FILE_NAME" \
+      ${CUTOVER_EXTRA_ENV:+"$CUTOVER_EXTRA_ENV"}; do
+      [[ "$(env_key_state "$file" "$name")" == absent ]] || bad+=" $name (${file##*/})"
+    done
+    if [[ "$(env_key_state "$LIVE_DEPLOY/$ENV_FILE_NAME" "$name")" == absent ]]; then
+      append+=" $name"
+    elif [[ "$(env_value "$LIVE_DEPLOY/$ENV_FILE_NAME" "$name")" == "${pair#*=}" ]]; then
+      same+=" $name"
+    else
+      replace+=" $name"
+    fi
   done
-  [[ -z "$bad" ]] || refuse "$SUMMARY_WAIT_KEY задана в env-файлах после .env:$bad - правка" \
-    ".env не подействует: уберите ключ оттуда (или впишите его в .env) и повторите"
-  state="$(env_key_state "$LIVE_DEPLOY/$ENV_FILE_NAME" "$SUMMARY_WAIT_KEY")"
-  if [[ "$state" == absent ]]; then
-    check "$SUMMARY_WAIT_KEY" ok "строки в .env нет - будет дописана" \
-      "$SUMMARY_WAIT_KEY=$SUMMARY_WAIT_VALUE"
-  elif [[ "$(env_value "$LIVE_DEPLOY/$ENV_FILE_NAME" "$SUMMARY_WAIT_KEY")" \
-    == "$SUMMARY_WAIT_VALUE" ]]; then
-    check "$SUMMARY_WAIT_KEY" ok "в .env уже $SUMMARY_WAIT_VALUE - .env не изменится"
-  else
-    check "$SUMMARY_WAIT_KEY" ok "строка в .env есть ($state) - будет заменена на" \
-      "$SUMMARY_WAIT_KEY=$SUMMARY_WAIT_VALUE"
-  fi
+  [[ -z "$bad" ]] || refuse "заданы в env-файлах после .env:$bad - правка .env не подействует:" \
+    "уберите ключи оттуда (или впишите их в .env) и повторите"
+  check "строки .env" ok "дописать:${append:- нет}; заменить:${replace:- нет};" \
+    "уже так:${same:- нет}"
 }
 
 check_not_applied() {
@@ -847,8 +952,11 @@ capture_environment() {
     pii_env_digest "${SERVICE_NAME[$svc]}" >"$WORK/pii-env-$svc.before" \
       || refuse "не прочитано окружение ${SERVICE_NAME[$svc]}"
   done
-  # Значение SESSION_SUMMARY_WAIT_MS у app до патча (число мс или пусто): с ним сверяется откат.
-  SUMMARY_WAIT_BEFORE="$(container_env_value "$name" "$SUMMARY_WAIT_KEY")"
+  # Значения переменных патча у app до патча (числа и флаги; пусто - нет): с ними сверяется откат.
+  ENV_BEFORE=()
+  for key in $(env_names) "${ENV_EXPECT_DEFAULT[@]%%=*}"; do
+    ENV_BEFORE+=("$key=$(container_env_value "$name" "$key")")
+  done
   check "переменные до замены" ok "флаги прошлых патчей (и patch-135) на месте; флаги и" \
     "переменные псевдонимизатора у app запомнены (в результатах только хэши)"
 }
@@ -867,7 +975,8 @@ check_changes() {
     [[ " $changed " == *" $key "* ]] || refuse "lock пакета не меняет $key"
   done
   printf '%s\n' $changed >"$RES/lock-changes.txt"
-  check "состав изменений" ok "lock: $changed; прочие файлы дерева не меняются"
+  check "состав изменений" ok "lock: $changed; ещё $PROJECT_FILE (переменные app) и строки .env;" \
+    "прочие файлы дерева не меняются"
 }
 
 # Боевые файлы compose и копии платформы равны эталону пакета (после patch-139).
@@ -888,7 +997,8 @@ check_reference() {
     || refuse "боевые файлы отличаются от эталона после patch-139:$bad (бой не в том" \
       "состоянии, что проверено: сначала разобраться с правками)"
   [[ -z "$loose" ]] || check "комментарии в боевых файлах" warn "$loose отличается от эталона" \
-    "только комментариями или пустыми строками (патч его не меняет)"
+    "только комментариями или пустыми строками (патч заменит его файлом пакета; боевой - в" \
+    "бэкапе)"
   check "боевые файлы compose" ok "${REFERENCE_FILES[*]} равны эталону (платформа не меняется)"
 }
 
@@ -978,7 +1088,8 @@ compose_json() { # compose_json <корень дерева>: `compose config` о
 # сборки app), N:<сервис>.<ПЕРЕМЕННАЯ> (переменная обязана появиться в новой конфигурации,
 # значение любое), O:<сервис>.<ПЕРЕМЕННАЯ> (переменная может появиться, значение любое) и
 # V:<сервис>.<ПЕРЕМЕННАЯ>=<значение> (переменная в новой конфигурации ровно с этим значением,
-# прежнее - любое). Прочих различий быть не должно. Печатает «ФЛАГ ...» и «РАЗЛИЧИЕ <путь>»
+# прежнее - любое), R:<сервис>.<ПЕРЕМЕННАЯ> (переменной в новой конфигурации нет, прежняя -
+# любая). Прочих различий быть не должно. Печатает «ФЛАГ ...» и «РАЗЛИЧИЕ <путь>»
 # (только названия ключей, значения не печатаются); код 2 - нет ожидаемой структуры.
 config_delta() {
   python3 -I -c '
@@ -1021,6 +1132,14 @@ try:
                 print("ФЛАГ переменная-не-та " + name)
             env_new.pop(variable, None)
             env_live.pop(variable, None)
+        elif scope == "R":
+            service, variable = name.split(".", 1)
+            env_new = new["services"][service].get("environment") or {}
+            env_live = live["services"][service].get("environment") or {}
+            if variable in env_new:
+                print("ФЛАГ переменная-осталась " + name)
+            env_new.pop(variable, None)
+            env_live.pop(variable, None)
         elif scope == "V":
             service, variable = name.split(".", 1)
             env_new = new["services"][service].get("environment") or {}
@@ -1045,12 +1164,12 @@ for where in paths(live, new, ""):
 ' "$@"
 }
 
-# Примерка: копия боевого deploy + lock пакета; .env - копия с той же правкой строки
-# SESSION_SUMMARY_WAIT_MS (рабочий каталог запуска 700, после примерки удаляется), прочие
+# Примерка: копия боевого deploy + lock и compose.project.yml пакета; .env - копия с теми же
+# правками строк ENV_LINES (рабочий каталог запуска 700, после примерки удаляется), прочие
 # секреты - ссылками на боевые файлы. Конфигурация compose (только чтение) - этим деревом.
 stage_tree() {
-  phase "примерка нового lock и строки .env (бой не меняется)"
-  local stage="$WORK/stage" secret live_cfg new_cfg delta rc=0 line bad="" svc
+  phase "примерка нового lock, compose.project.yml и строк .env (бой не меняется)"
+  local stage="$WORK/stage" secret live_cfg new_cfg delta rc=0 line bad="" svc pair
   local deploy="$stage/deploy" expect=()
   mkdir -p "$deploy"
   (cd "$LIVE_DEPLOY" && tar -c --exclude="./$ENV_FILE_NAME" --exclude="./$SECRETS_FILE_NAME" \
@@ -1059,22 +1178,27 @@ stage_tree() {
     [[ ! -e "$LIVE_DEPLOY/$secret" ]] || ln -sfn "$LIVE_DEPLOY/$secret" "$deploy/$secret"
   done
   cp "$LOCK_SRC" "$deploy/images.lock"
+  cp "$PROJECT_SRC" "$deploy/$PROJECT_FILE"
   for svc in "${APPLY_ORDER[@]}"; do
     expect+=("I:$svc=$(lock_ref "${SERVICE_LOCK_KEY[$svc]}")")
   done
   expect+=("B:$BUILD_ARG_APP_BASE=$(lock_ref "$LOCK_KEY_APP_BASE")")
-  expect+=("V:$APP_SERVICE.$SUMMARY_WAIT_KEY=$SUMMARY_WAIT_VALUE")
+  for pair in "${ENV_LINES[@]}" "${ENV_EXPECT_DEFAULT[@]}"; do
+    expect+=("V:$APP_SERVICE.$pair")
+  done
+  for line in "${PROJECT_APP_DROPPED_VARS[@]}"; do expect+=("R:$APP_SERVICE.$line"); done
   live_cfg="$(compose_json "$LIVE_NEW_DIR")"
   [[ -n "$live_cfg" ]] || refuse "docker compose config боевого дерева не собрался: снимка нет"
   # Копия .env живёт только на время чтения конфигурации примерки.
-  (umask 077 && env_with_line "$LIVE_DEPLOY/$ENV_FILE_NAME" "$SUMMARY_WAIT_KEY" \
-    "$SUMMARY_WAIT_VALUE" >"$deploy/$ENV_FILE_NAME") || rc=$?
+  (umask 077 && env_with_lines "$LIVE_DEPLOY/$ENV_FILE_NAME" "${ENV_LINES[@]}" \
+    >"$deploy/$ENV_FILE_NAME") || rc=$?
   new_cfg=""
   ((rc != 0)) || new_cfg="$(compose_json "$stage")"
   # Копия .env с секретами больше не нужна: конфигурация уже прочитана.
   rm -f -- "${deploy:?}/$ENV_FILE_NAME"
-  ((rc == 0)) || refuse "не удалось примерить строку $SUMMARY_WAIT_KEY в копии .env"
-  [[ -n "$new_cfg" ]] || refuse "docker compose config не принял новый lock и строку .env"
+  ((rc == 0)) || refuse "не удалось примерить строки .env в копии"
+  [[ -n "$new_cfg" ]] \
+    || refuse "docker compose config не принял новый lock, $PROJECT_FILE и строки .env"
   delta="$(config_delta <(printf '%s' "$live_cfg") <(printf '%s' "$new_cfg") \
     "$LIVE_NEW_DIR" "$stage" "${expect[@]}")" || rc=$?
   ((rc == 0)) \
@@ -1083,10 +1207,10 @@ stage_tree() {
     [[ -z "$line" ]] || bad+="; $line"
   done <<<"$delta"
   [[ -z "$bad" ]] || refuse "новая конфигурация compose не сходится со снимком боя (допустимо:" \
-    "только образ ${APPLY_ORDER[*]} из lock пакета и $SUMMARY_WAIT_KEY=$SUMMARY_WAIT_VALUE у" \
-    "app): ${bad#; }"
+    "только образ ${APPLY_ORDER[*]} из lock пакета и переменные app патча): ${bad#; }"
   check "конфигурация compose" ok "отличается от боевой только образом ${APPLY_ORDER[*]} и" \
-    "$SUMMARY_WAIT_KEY=$SUMMARY_WAIT_VALUE у app"
+    "переменными app патча (${ENV_LINES[*]} ${ENV_EXPECT_DEFAULT[*]}; убраны" \
+    "${PROJECT_APP_DROPPED_VARS[*]})"
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -1113,7 +1237,7 @@ make_backup() {
   state_set BACKUP_DIR "$BACKUP_DIR"
   state_set LIVE_DEPLOY "$LIVE_DEPLOY"
   state_set MASK_RUNNING "$MASK_RUNNING"
-  state_set SUMMARY_WAIT_BEFORE "$SUMMARY_WAIT_BEFORE"
+  state_set ENV_BEFORE "${ENV_BEFORE[*]}"
   local svc
   for svc in "${!SERVICE_NAME[@]}"; do state_set "NAME_$svc" "${SERVICE_NAME[$svc]}"; done
   # Ссылка latest указывает только на запуск, у которого есть бэкап.
@@ -1124,47 +1248,53 @@ make_backup() {
 # ---------------------------------------------------------------------------------------------
 # 2. Замена
 # ---------------------------------------------------------------------------------------------
-# apply_env: копия .env в каталог бэкапа, затем строка SESSION_SUMMARY_WAIT_MS=3000 (заменить или
-# дописать; уже так - файл не трогается). Сумма нового содержимого пишется в состояние ДО замены:
-# откат по ней узнаёт файл, который записал патч.
+# apply_env: одна копия .env в каталог бэкапа, затем строки ENV_LINES (каждая: заменить или
+# дописать; уже так - файл не трогается). Сумма нового содержимого пишется в состояние ДО
+# замены: откат по ней узнаёт файл, который записал патч.
 apply_env() {
-  phase "$SUMMARY_WAIT_KEY в .env"
-  local live="$LIVE_DEPLOY/$ENV_FILE_NAME" copy="$BACKUP_DIR/$ENV_COPY_NAME" tmp
+  phase "строки .env"
+  local live="$LIVE_DEPLOY/$ENV_FILE_NAME" copy="$BACKUP_DIR/$ENV_COPY_NAME" tmp pair bad=""
   tmp="$live.patch-new"
   cp -a "$live" "$copy" || die "$EXIT_FAILED" "не удалось скопировать .env в $copy"
   cmp -s "$live" "$copy" || die "$EXIT_FAILED" "копия .env не равна боевому файлу"
   state_set ENV_COPY "$copy"
   check "копия .env" ok "$copy (права как у боевого)"
-  env_with_line "$live" "$SUMMARY_WAIT_KEY" "$SUMMARY_WAIT_VALUE" >"$tmp" \
-    || die "$EXIT_FAILED" "не удалось подготовить .env со строкой $SUMMARY_WAIT_KEY"
+  env_with_lines "$live" "${ENV_LINES[@]}" >"$tmp" \
+    || die "$EXIT_FAILED" "не удалось подготовить .env со строками патча"
   if cmp -s "$tmp" "$live"; then
     rm -f -- "$tmp"
-    check "строка .env" ok "уже $SUMMARY_WAIT_KEY=$SUMMARY_WAIT_VALUE: .env не изменился"
+    check "строки .env" ok "уже ${ENV_LINES[*]}: .env не изменился"
     return 0
   fi
   state_set ENV_AFTER_SHA "$(file_sum "$tmp")"
   replace_file "$live" "$tmp"
   state_set ENV_CHANGED 1
-  [[ "$(env_value "$live" "$SUMMARY_WAIT_KEY")" == "$SUMMARY_WAIT_VALUE" ]] \
-    || die "$EXIT_FAILED" "после правки в .env нет $SUMMARY_WAIT_KEY=$SUMMARY_WAIT_VALUE"
-  check "строка .env" ok "$SUMMARY_WAIT_KEY=$SUMMARY_WAIT_VALUE (прочие строки .env прежние)"
+  for pair in "${ENV_LINES[@]}"; do
+    [[ "$(env_value "$live" "${pair%%=*}")" == "${pair#*=}" ]] || bad+=" ${pair%%=*}"
+  done
+  [[ -z "$bad" ]] || die "$EXIT_FAILED" "после правки в .env не те строки:$bad"
+  check "строки .env" ok "${ENV_LINES[*]} (прочие строки .env прежние)"
+}
+
+# replace_tree_file <имя> <источник>: файл дерева боя - содержимым источника, права и владелец -
+# прежние; после замены равен источнику.
+replace_tree_file() {
+  local live="$LIVE_DEPLOY/$1" tmp="$LIVE_DEPLOY/$1.patch-new"
+  cp "$2" "$tmp"
+  replace_file "$live" "$tmp"
+  cmp -s "$2" "$live" || die "$EXIT_FAILED" "после замены $1 боя не равен пакетному"
 }
 
 apply_files() {
-  local live="$LIVE_DEPLOY/images.lock" tmp
-  tmp="$live.patch-new"
   state_set PATCH_STARTED 1
   apply_env
-  phase "замена images.lock"
-  cp "$LOCK_SRC" "$tmp"
-  # Права и владелец остаются как у прежнего боевого файла.
-  chmod --reference="$live" "$tmp"
-  chown --reference="$live" "$tmp" 2>/dev/null || true
-  mv -f "$tmp" "$live"
+  phase "замена $PROJECT_FILE и images.lock"
+  replace_tree_file "$PROJECT_FILE" "$PROJECT_SRC"
+  state_set PROJECT_REPLACED 1
+  replace_tree_file images.lock "$LOCK_SRC"
   state_set FILE_REPLACED images.lock
-  cmp -s "$LOCK_SRC" "$live" || die "$EXIT_FAILED" "после замены images.lock боя не равен пакетному"
-  check "замена файлов" ok "заменён images.lock, в .env строка $SUMMARY_WAIT_KEY (прочие файлы" \
-    "дерева не меняются)"
+  check "замена файлов" ok "заменены $PROJECT_FILE и images.lock, в .env строки патча (прочие" \
+    "файлы дерева не меняются)"
 }
 
 verify_image() { # verify_image <сервис>: образ запущенного контейнера равен образу lock пакета
@@ -1245,16 +1375,20 @@ verify_app_env() {
     "MAX выключен (значения не печатаются)"
 }
 
-# SESSION_SUMMARY_WAIT_MS у нового app - в окружении процесса контейнера (`compose exec app
-# printenv`, как проверит владелец), а не только в файле: 3000, иначе сбой и откат.
-verify_summary_wait() {
-  local got
-  got="$(dc_new exec -T "$APP_SERVICE" printenv "$SUMMARY_WAIT_KEY" 2>>"$LOG_FILE")" || got=""
-  got="${got%$'\r'}"
-  [[ "$got" == "$SUMMARY_WAIT_VALUE" ]] \
-    || die "$EXIT_FAILED" "printenv $SUMMARY_WAIT_KEY у нового app: '${got:-нет}', ожидается" \
-      "$SUMMARY_WAIT_VALUE"
-  check "$SUMMARY_WAIT_KEY у app" ok "compose exec app printenv: $SUMMARY_WAIT_VALUE"
+# Переменные патча у нового app - в окружении процесса контейнера (`compose exec app printenv
+# <ИМЯ>`, как проверит владелец), а не только в файле: ENV_LINES и ENV_EXPECT_DEFAULT ровно с
+# этими значениями, иначе сбой и откат.
+verify_env_lines() {
+  local pair name got bad=""
+  for pair in "${ENV_LINES[@]}" "${ENV_EXPECT_DEFAULT[@]}"; do
+    name="${pair%%=*}"
+    got="$(dc_new exec -T "$APP_SERVICE" printenv "$name" 2>>"$LOG_FILE")" || got=""
+    got="${got%$'\r'}"
+    [[ "$got" == "${pair#*=}" ]] || bad+=" $name='${got:-нет}' (ожидается ${pair#*=})"
+  done
+  [[ -z "$bad" ]] || die "$EXIT_FAILED" "printenv у нового app:$bad"
+  check "переменные патча у app" ok "compose exec app printenv: ${ENV_LINES[*]}" \
+    "${ENV_EXPECT_DEFAULT[*]}"
 }
 
 # Пересозданные сервисы не перезапускались; documents (не пересоздавался) здоров.
@@ -1344,7 +1478,7 @@ apply_services() {
   recreate app
   phase "проверки после замены"
   verify_ready
-  verify_summary_wait
+  verify_env_lines
   verify_app_env
   verify_stable
   report_other_containers
@@ -1381,14 +1515,24 @@ load_run() {
     name="$(run_state "$run" "NAME_$svc")"
     [[ -z "$name" ]] || SERVICE_NAME[$svc]="$name"
   done
-  SUMMARY_WAIT_BEFORE="$(run_state "$run" SUMMARY_WAIT_BEFORE)"
+  read -r -a ENV_BEFORE <<<"$(run_state "$run" ENV_BEFORE)"
   [[ -n "$BACKUP_DIR" && -d "$BACKUP_DIR/deploy" && -n "$LIVE_DEPLOY" ]]
+}
+
+# env_lines_as_copy <файл> <копия>: ключи ENV_LINES в файле в том же состоянии и с теми же
+# значениями, что в копии.
+env_lines_as_copy() {
+  local name
+  for name in $(env_names); do
+    [[ "$(env_key_state "$1" "$name")" == "$(env_key_state "$2" "$name")" \
+      && "$(env_value "$1" "$name")" == "$(env_value "$2" "$name")" ]] || return 1
+  done
 }
 
 # rollback_env <каталог запуска>: .env как до патча. Патч его не правил (нет копии или файл равен
 # копии) - ничего не делать. Файл ровно тот, что записал патч (сумма из состояния), - вернуть
-# копию целиком. Иначе (.env правили после патча) - вернуть только строки SESSION_SUMMARY_WAIT_MS
-# из копии, прочие правки оставить. 1 - не удалось.
+# копию целиком. Иначе (.env правили после патча) - вернуть только строки ключей ENV_LINES из
+# копии, прочие правки оставить. 1 - не удалось.
 rollback_env() {
   local run="$1" live="$LIVE_DEPLOY/$ENV_FILE_NAME" copy after tmp
   copy="$(run_state "$run" ENV_COPY)"
@@ -1408,39 +1552,39 @@ rollback_env() {
     rb_check ".env" fail "не совпал с копией $copy"
     return 1
   fi
-  if env_restore_line "$live" "$copy" "$SUMMARY_WAIT_KEY" >"$tmp" && replace_file "$live" "$tmp" \
-    && [[ "$(env_key_state "$live" "$SUMMARY_WAIT_KEY")" \
-      == "$(env_key_state "$copy" "$SUMMARY_WAIT_KEY")" \
-      && "$(env_value "$live" "$SUMMARY_WAIT_KEY")" \
-      == "$(env_value "$copy" "$SUMMARY_WAIT_KEY")" ]]; then
-    rb_check ".env" ok "правился после патча: возвращена только строка $SUMMARY_WAIT_KEY из\
- копии, прочие правки оставлены"
+  # shellcheck disable=SC2046
+  if env_restore_lines "$live" "$copy" $(env_names) >"$tmp" && replace_file "$live" "$tmp" \
+    && env_lines_as_copy "$live" "$copy"; then
+    rb_check ".env" ok "правился после патча: возвращены только строки $(env_names)из копии," \
+      "прочие правки оставлены"
     return 0
   fi
   rm -f -- "$tmp"
-  rb_check ".env" fail "строку $SUMMARY_WAIT_KEY вернуть не удалось (копия $copy)"
+  rb_check ".env" fail "строки $(env_names)вернуть не удалось (копия $copy)"
   return 1
 }
 
-# rollback_patch <каталог запуска>: images.lock и .env из бэкапа, up -d --no-deps app на прежнем
-# образе, проверки. 0 - бой как до патча.
+# rollback_patch <каталог запуска>: images.lock, compose.project.yml и .env из бэкапа, up -d
+# --no-deps app на прежнем образе, проверки. 0 - бой как до патча.
 rollback_patch() {
-  local run="$1" rel=images.lock svc body bots name want got
+  local run="$1" rel svc body bots name want got pair bad
   phase "откат патча"
   if ! load_run "$run"; then
     log "нет бэкапа в $run/state.env: откат невозможен"
     return 1
   fi
   CUTOVER_NEW_DIR="$(dirname "$LIVE_DEPLOY")"
-  if ! cmp -s "$BACKUP_DIR/deploy/$rel" "$LIVE_DEPLOY/$rel"; then
-    cp -a "$BACKUP_DIR/deploy/$rel" "$LIVE_DEPLOY/$rel.rb-new" \
-      && mv -f "$LIVE_DEPLOY/$rel.rb-new" "$LIVE_DEPLOY/$rel"
-  fi
-  if ! cmp -s "$BACKUP_DIR/deploy/$rel" "$LIVE_DEPLOY/$rel"; then
-    rb_check "файлы дерева" fail "$rel не совпал с бэкапом"
-    return 1
-  fi
-  rb_check "файлы дерева" ok "$rel равен бэкапу"
+  for rel in images.lock "$PROJECT_FILE"; do
+    if ! cmp -s "$BACKUP_DIR/deploy/$rel" "$LIVE_DEPLOY/$rel"; then
+      cp -a "$BACKUP_DIR/deploy/$rel" "$LIVE_DEPLOY/$rel.rb-new" \
+        && mv -f "$LIVE_DEPLOY/$rel.rb-new" "$LIVE_DEPLOY/$rel"
+    fi
+    if ! cmp -s "$BACKUP_DIR/deploy/$rel" "$LIVE_DEPLOY/$rel"; then
+      rb_check "файлы дерева" fail "$rel не совпал с бэкапом"
+      return 1
+    fi
+  done
+  rb_check "файлы дерева" ok "images.lock и $PROJECT_FILE равны бэкапу"
   # .env не вернулся - сбой отката, но app всё равно поднимается на прежнем образе.
   rollback_env "$run" || true
   for svc in "${ROLLBACK_ORDER[@]}"; do
@@ -1477,15 +1621,18 @@ rollback_patch() {
       rb_check "образ $name" fail "сейчас $got, до патча $want"
     fi
   done <"$BACKUP_DIR/containers-before.tsv"
-  got="$(container_env_value "${SERVICE_NAME[app]}" "$SUMMARY_WAIT_KEY")"
-  if [[ "$got" == "$SUMMARY_WAIT_BEFORE" ]]; then
-    rb_check "$SUMMARY_WAIT_KEY у app" ok "как до патча"
+  bad=""
+  for pair in "${ENV_BEFORE[@]}"; do
+    got="$(container_env_value "${SERVICE_NAME[app]}" "${pair%%=*}")"
+    [[ "$got" == "${pair#*=}" ]] || bad+=" ${pair%%=*}='${got:-пусто}' (до патча '${pair#*=}')"
+  done
+  if [[ -z "$bad" ]]; then
+    rb_check "переменные патча у app" ok "как до патча"
   else
-    rb_check "$SUMMARY_WAIT_KEY у app" fail \
-      "сейчас '${got:-пусто}', до патча '${SUMMARY_WAIT_BEFORE:-пусто}'"
+    rb_check "переменные патча у app" fail "не как до патча:$bad"
   fi
   ((ROLLBACK_FAILED == 0)) || return 1
-  log "ОТКАТ ПАТЧА ВЫПОЛНЕН: images.lock и строка $SUMMARY_WAIT_KEY .env из бэкапа, app на" \
+  log "ОТКАТ ПАТЧА ВЫПОЛНЕН: images.lock, $PROJECT_FILE и строки .env из бэкапа, app на" \
     "прежнем образе, проверки прошли. База не менялась."
   state_set ROLLBACK_RESULT OK
 }
@@ -1525,7 +1672,7 @@ main() {
   check_not_applied
   check_prev_state
   check_max_off
-  check_summary_wait
+  check_env_lines
   capture_environment
   check_changes
   check_reference
@@ -1544,6 +1691,7 @@ main() {
   apply_services
   state_set RESULT OK
   log "Проверка - OWNER-RUNBOOK.md, шаг 4: сценарии на живом боте (шаблоны, спецификации," \
-    "анкета) и $SUMMARY_WAIT_KEY у app. Патч их не запускает."
+    "анкета, письмо КП, шорт-лист, сводка сайта, дообогащение), затем разовые шаги 5у, 5т, 5х" \
+    "(шаг 5). Патч их не запускает."
 }
 main
