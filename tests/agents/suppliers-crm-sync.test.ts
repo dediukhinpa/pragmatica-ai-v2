@@ -194,9 +194,9 @@ describe('связь компании с карточкой', () => {
     const cards = await allCards(world);
     expect(cards).toHaveLength(1);
     expect(cards[0]?.id).toBe(first?.id);
-    // Решение 01.12 (9а): список контактов не пуст - CRM его не дополняет, разница в отчёте.
-    expect(cards[0]?.contacts.some((c) => c.email === 'b@vega.test')).toBe(false);
-    expect(result.items[0]?.differences.map((item) => item.field)).toEqual(['name', 'contacts']);
+    // patch-139: нового человека из CRM дописывают и в непустой список, расхождения нет.
+    expect(cards[0]?.contacts.some((c) => c.email === 'b@vega.test')).toBe(true);
+    expect(result.items[0]?.differences.map((item) => item.field)).toEqual(['name']);
   });
 
   test('связь хранится по id компании и не входит в удаляемое по сроку состояние', async () => {

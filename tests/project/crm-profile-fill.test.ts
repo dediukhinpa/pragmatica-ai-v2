@@ -328,10 +328,22 @@ describe('запись: только пустые поля, повтор нич�
     // Ставка без НДС не пишется, оборот по годам при обороте одной суммой - тоже.
     expect(after?.vatRatePercent).toBeUndefined();
     expect(after?.turnoverByYear).toBeUndefined();
-    expect(after?.contacts.map((contact) => contact.email)).toEqual(['manual@vega.test']);
-    // Расхождения ручных полей анкеты не идут в отчёт (заменить их всё равно нельзя); контакты -
-    // как раньше: в CRM есть люди, которых нет в карточке.
-    expect(result.items[0]?.differences.map(({ field }) => field)).toEqual(['contacts']);
+    // patch-139: ручной контакт остаётся первым и основным, люди из CRM дописаны после него с
+    // ролями из ЛПР (директор - только у первого из CRM).
+    const shown = after?.contacts.map(({ email, roles, isPrimary }) => [email, roles, isPrimary]);
+    expect(shown).toEqual([
+      ['manual@vega.test', undefined, true],
+      ['anna@vega.test', undefined, false],
+      ['boris@vega.test', ['director', 'owner'], false],
+      ['vadim@vega.test', ['owner'], false],
+      ['galina@vega.test', undefined, false],
+      ['sklad@vega-sklad.test', undefined, false],
+    ]);
+    expect(result.items[0]?.fields).toContain('contactsAppended');
+    expect(result.items[0]?.fields).not.toContain('contacts');
+    // Расхождения ручных полей анкеты не идут в отчёт (заменить их всё равно нельзя), контактов
+    // в расхождениях больше нет (patch-139).
+    expect(result.items[0]?.differences).toEqual([]);
   });
 
   test('повторный запуск: карточка не меняется', async () => {
