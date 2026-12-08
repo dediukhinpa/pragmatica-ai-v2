@@ -155,14 +155,16 @@ describe('флаги сводки и отраслевых сайтов', () => {
       ['WEB_INDUSTRY_PAGES_PER_SUPPLIER', '4'],
       ['WEB_INDUSTRY_SEARCHES_PER_CALL', '0'],
       ['WEB_INDUSTRY_SEARCHES_PER_CALL', 'много'],
-      ['SHORTLIST_WEB_DETAILS_SUPPLIERS', '11'],
-      ['SHORTLIST_WEB_DETAILS_SEARCHES', '11'],
-      ['SHORTLIST_WEB_DETAILS_SUPPLIERS', '0'],
-      ['SHORTLIST_WEB_DETAILS_SEARCHES', 'много'],
     ] as const;
     for (const [name, value] of cases) {
       const result = pragmatikaConfigSchema.safeParse({ ...REQUIRED_ENV, [name]: value });
       expect([name, value, result.success]).toEqual([name, value, false]);
     }
+  });
+
+  test('пределов дополнения за показ нет: прежние переменные не читаются (patch-142)', () => {
+    const keys = Object.keys(pragmatikaConfigSchema.shape);
+    expect(keys).not.toContain('SHORTLIST_WEB_DETAILS_SUPPLIERS');
+    expect(keys).not.toContain('SHORTLIST_WEB_DETAILS_SEARCHES');
   });
 });

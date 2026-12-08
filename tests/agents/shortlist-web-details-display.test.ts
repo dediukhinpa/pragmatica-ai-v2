@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { buildChoiceMessage } from '../../src/agents/order-calc/ask-manager-to-choose';
+import {
+  WEB_SEARCH_QUOTA_NOTE,
+  buildChoiceMessage,
+} from '../../src/agents/order-calc/ask-manager-to-choose';
 import {
   FOUND_LABEL,
+  UNCHECKED_NOTES,
   entryLines,
   showSuppliers,
   uncheckedNotes,
@@ -119,9 +123,14 @@ describe('что не успели проверить', () => {
   test('одна строка на причину, номера сквозные; всё проверено - строк нет', () => {
     expect(uncheckedNotes(rows, 10)).toEqual([
       'Не успели проверить в интернете (не хватило времени): №11, №14.',
-      'Не успели проверить в интернете (достигнут лимит запросов): №13.',
+      'Не успели проверить в интернете (проверка прервана): №13.',
     ]);
     expect(uncheckedNotes([entry()])).toEqual([]);
+  });
+
+  test('слов о лимите запросов в чате нет (владелец 08.12, patch-142)', () => {
+    const texts = [...Object.values(UNCHECKED_NOTES), ...uncheckedNotes(rows), WEB_SEARCH_QUOTA_NOTE];
+    for (const text of texts) expect(text).not.toMatch(/лимит|ограничен/iu);
   });
 
   test('строка стоит под списком один раз, у поставщика в чате её нет, в Excel - есть', () => {
@@ -133,7 +142,7 @@ describe('что не успели проверить', () => {
     expect(sheet?.rows.map((row) => row.at(-1))).toEqual([
       'не проверено: не хватило времени',
       '',
-      'не проверено: достигнут лимит запросов',
+      'не проверено: проверка прервана',
       'не проверено: не хватило времени',
     ]);
   });

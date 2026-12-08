@@ -574,7 +574,7 @@ describe('showMoreSuppliers: дополнение с сайтов и время 
     expect([...(asked[0] ?? [])].sort()).toEqual([...idsOf(page2)].sort());
     const number = page1.length + 1 + page2.findIndex((row) => row.unchecked === 'limit');
     expect(sentText(deps, sentBefore)).toContain(
-      `Не успели проверить в интернете (достигнут лимит запросов): №${number}.`,
+      `Не успели проверить в интернете (проверка прервана): №${number}.`,
     );
     expect((await entriesOf(deps)).slice(0, page1.length)).toEqual(page1);
   });
@@ -716,6 +716,9 @@ describe('showMoreSuppliers: повторы, кэш и пределы', () => {
     expect(limited.status).toBe('no_new');
     expect(limited.exhausted).toBe(false);
     expect(limited.webLimited).toBe(true);
+    // Слов о лимите запросов в чате нет (владелец 08.12, patch-142).
+    expect(limited.message).not.toMatch(/лимит|ограничен/iu);
+    expect(sentText(deps, 0)).not.toMatch(/лимит|ограничен/iu);
     deps.web.failure = null;
     const next = await more(deps, 3);
     expect(next.status).toBe('shown');
