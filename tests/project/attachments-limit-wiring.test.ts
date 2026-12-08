@@ -11,10 +11,27 @@ import { loadProductionConfig, removeTempDirs } from '@business-ai/testing';
 import { pragmatikaProject, type PragmatikaConfig } from '../../src';
 import { DOCUMENTS_AGENT_ID } from '../../src/agents/documents/deps';
 import { ORDER_CALC_AGENT_ID } from '../../src/agents/order-calc';
+import { PRICES_AGENT_ID } from '../../src/agents/prices/deps';
 import { SITE_EXPORT_AGENT_ID } from '../../src/agents/site-export/deps';
+import { configureEmptyReplyGuard } from '../../src/assembly/empty-reply-guard';
+import { configureFillReportGuard } from '../../src/assembly/fill-report-guard';
+import { configureTurnRuntimeWrap } from '../../src/assembly/turn-runtime-wrap';
+import { resetTurnFileBufferForTests } from '../../src/turn-file-buffer';
 import { nullDb, pragmatikaEnv } from './support';
 
-afterAll(removeTempDirs);
+afterAll(() => {
+  removeTempDirs();
+  // Сборка включает обёртки хода и буфер файлов хода (9u) на весь процесс bun test: без сброса
+  // следующие файлы (правка прайса за ход, replay-synthetic) видят чужие настройки.
+  configureEmptyReplyGuard({ enabled: false });
+  configureFillReportGuard({ enabled: false });
+  configureTurnRuntimeWrap({
+    enabled: false,
+    stepTextEnabled: false,
+    pricesAgentId: PRICES_AGENT_ID,
+  });
+  resetTurnFileBufferForTests();
+});
 
 /**
  * Сборка передаёт агентам, читающим файлы чата, предел одного вложения у читателя
