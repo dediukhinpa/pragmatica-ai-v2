@@ -15,6 +15,7 @@ import {
   SiteDigestSchemeV2,
   chunkLines,
   contentLines,
+  digestPagesOf,
   selectChunks,
   templateLines,
   type DigestPagePickInput,
@@ -176,7 +177,37 @@ describe('своя очистка текста страницы', () => {
   });
 });
 
+describe('короткий блок - одна строка', () => {
+  test('карточка товара склеена целиком, длинный блок - по строкам', () => {
+    const card =
+      '<div class="card"><div>Кружка белая</div><div>Цена</div><div>161 р.</div>' +
+      '<div>Под заказ</div></div>';
+    const long = `<div><p>${ABOUT}</p><p>${TECH}</p><p>${DELIVERY}</p></div>`;
+    expect(htmlToLines(card + long).map((line) => line.text)).toEqual([
+      'Кружка белая Цена 161 р. Под заказ',
+      ABOUT,
+      TECH,
+      DELIVERY,
+    ]);
+  });
+});
+
 describe('вырезка шаблонного текста', () => {
+  test('короткая строка с числом и признаком скидки - один раз, и в списке ссылок', () => {
+    const banner = { text: 'Скидка 10% на первый заказ', link: true };
+    const one = [{ text: 'Каталог', link: true }, banner, { text: ABOUT, link: false }];
+    const two = [{ text: 'Каталог', link: true }, banner, { text: PRICE, link: false }];
+    const template = templateLines([one, two]);
+    const shown = new Set<string>();
+    expect(contentLines(one, template, shown)).toEqual([banner.text, ABOUT]);
+    expect(contentLines(two, template, shown)).toEqual([PRICE]);
+    const menu = ['Кружки', 'Ручки', 'Скидки до 75%', 'Футболки', 'Ещё'].map((text) => ({
+      text,
+      link: true,
+    }));
+    expect(contentLines(menu, new Set())).toEqual(['Скидки до 75%']);
+  });
+
   test('пункт меню на двух страницах вырезан везде, длинный подвал оставлен один раз', () => {
     const one = [
       { text: 'Каталог', link: true },
@@ -434,6 +465,50 @@ describe('схема v2 целиком', () => {
     expect(best([chunk('a', 'other', 1, 0.5, 0), chunk('b', 'hit', 1, 0.5, 1)])).toBe('b');
     // Всё равно, кроме близости: выше ближе к разделу.
     expect(best([chunk('a', 'other', 1, 0.2, 0), chunk('b', 'other', 1, 0.8, 1)])).toBe('b');
+  });
+
+  test('у каждого раздела доля бюджета, остаток - по счёту до бюджета', () => {
+    type Chunk = Parameters<typeof selectChunks>[0][number];
+    const chunkOf = (section: 'prices' | 'risks', words: number, index: number): Chunk => ({
+      page: 0,
+      role: 'other',
+      order: index,
+      text: `${section}${index}`.padEnd(600, '.'),
+      words: new Map([[section, words]]),
+    });
+    const prices = Array.from({ length: 20 }, (_, index) => chunkOf('prices', 10, index));
+    const risks = chunkOf('risks', 1, 20);
+    const budget = 6000;
+    const picked = selectChunks([...prices, risks], budget);
+    // Раздел с одним слабым куском не вытеснен сильным, остаток бюджета занят, а не пуст.
+    expect(picked).toContain(risks);
+    expect(picked).toHaveLength(Math.floor(budget / (risks.text.length + 1)));
+  });
+
+  test('страница длиннее предела источника - вторым источником, источников не больше 6', () => {
+    type Chunk = Parameters<typeof digestPagesOf>[1][number];
+    type Page = Parameters<typeof digestPagesOf>[0][number];
+    const pageOf = (index: number): Page => ({ url: `${ORIGIN}/p${index}/`, lines: [], links: [] });
+    const chunkOf = (page: number, order: number): Chunk => ({
+      page,
+      role: 'other',
+      order,
+      text: `p${page}c${order}`.padEnd(700, '.'),
+      words: new Map([['prices', 1]]),
+    });
+    const long = Array.from({ length: 9 }, (_, order) => chunkOf(0, order));
+    const sources = digestPagesOf([pageOf(0)], long);
+    expect(sources.map((source) => source.url)).toEqual([`${ORIGIN}/p0/`, `${ORIGIN}/p0/#part-2`]);
+    expect(sources.every((source) => source.text.length <= DIGEST_SOURCE_MAX_CHARS)).toBe(true);
+    expect(sources.flatMap((source) => source.text.split('\n')).sort()).toEqual(
+      long.map((chunk) => chunk.text).sort(),
+    );
+    const many = Array.from({ length: DIGEST_SOURCES_MAX + 1 }, (_, index) => index);
+    const spread = digestPagesOf(
+      many.map(pageOf),
+      many.map((index) => chunkOf(index, 0)),
+    );
+    expect(spread).toHaveLength(DIGEST_SOURCES_MAX);
   });
 
   test('выдача на главную - главная читается один раз', async () => {
