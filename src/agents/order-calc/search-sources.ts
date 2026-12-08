@@ -1059,16 +1059,17 @@ export const knowledgeSearch = {
         );
         // Поставщики, строки которых модель не проверила (аварийная страховка patch-142): без
         // проверенных цен они идут отдельным черновиком с пометкой, ниже проверенных.
-        const uncheckedSuppliers =
+        const unverifiedIds =
           UNCHECKED_GOODS_POLICY === 'mark_below_checked'
-            ? [
-                ...new Set(
-                  relevant.flat().flatMap(({ row, unverified }) =>
-                    unverified === true ? [row.supplierId] : [],
-                  ),
+            ? new Set(
+                relevant.flat().flatMap(({ row, unverified }) =>
+                  unverified === true ? [row.supplierId] : [],
                 ),
-              ].filter((id) => !covered.has(id) && !cardsMatched.has(id))
-            : [];
+              )
+            : new Set<string>();
+        const uncheckedSuppliers = [...unverifiedIds].filter(
+          (id) => !covered.has(id) && !cardsMatched.has(id),
+        );
         const priceCards = new Map(
           (
             await deps.suppliers.getCards([
@@ -1103,6 +1104,9 @@ export const knowledgeSearch = {
             score: (matched.size / queries.length) * CARD_MATCH_WEIGHT,
             reference: documentsOf.get(supplierId)?.documentId,
             ...(group === undefined ? {} : { cardGroup: cardGroupText(group, card) }),
+            // Найден по карточке, а строки его прайса модель не проверила (patch-142, приёмка
+            // строк п.9): без пометки строка говорила бы «подходящих строк в прайсе нет».
+            ...(unverifiedIds.has(supplierId) ? { goodsUnchecked: true as const } : {}),
           });
           added.add(supplierId);
         }
