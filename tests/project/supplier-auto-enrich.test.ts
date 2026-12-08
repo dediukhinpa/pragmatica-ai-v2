@@ -332,6 +332,38 @@ describe('ночное дообогащение: только пустые по�
     expect([world.egrulCalls, world.searches]).toEqual([[], []]);
   });
 
+  test('поля, заполненные сотрудником во время прохода, не перезаписываются', async () => {
+    const world = worldOf();
+    await world.repo.saveCard(cardOf('elka', { website: `https://${SITE_HOST}` }));
+    const { repo } = world;
+    let reads = 0;
+    world.deps.suppliers = {
+      listPage: (afterId, limit) => repo.listPage(afterId, limit),
+      getCards: (ids) => repo.getCards(ids),
+      saveCard: (card, options) => repo.saveCard(card, options),
+      async getCard(id) {
+        reads += 1;
+        const card = await repo.getCard(id);
+        if (reads === 1 && card !== null) {
+          // План прохода построен по старой карточке, а сотрудник уже заполнил поля.
+          await repo.saveCard({
+            ...card,
+            contacts: [{ phone: '+74950000002', email: 'office@elka-opt.test', isPrimary: true }],
+            locations: [{ kind: 'office', city: 'Москва' }],
+            supplierKinds: ['stock'],
+          });
+        }
+        return card;
+      },
+    };
+    await runSupplierAutoEnrichTick(world.deps);
+    const card = await stored(world, 'elka');
+    expect(card.supplierKinds).toEqual(['stock']);
+    expect(card.locations).toEqual([{ kind: 'office', city: 'Москва' }]);
+    expect(card.contacts.filter((item) => item.phone !== undefined)).toHaveLength(1);
+    expect(card.contacts.filter((item) => item.email !== undefined)).toHaveLength(1);
+  });
+
   test('люди без автосохранения контактов не пишутся и в ЕГРЮЛ не ходим', async () => {
     const world = worldOf({ people: false });
     await world.repo.saveCard(cardOf('elka'));
