@@ -146,6 +146,12 @@ export interface SupplierFullParts {
   /** Краткая сводка для выбора поставщика с источниками и датами. */
   analytics?: string | undefined;
   foundedYear?: number | undefined;
+  /**
+   * Система ценообразования у поставщика (10.3, доработки 07.12.2026): для разных товаров и
+   * услуг, для конечного заказчика, для рекламного агентства, условия для Прагматики. Один
+   * текст: сотрудник пишет его словами, разбивка по видам цен поставщиков разная.
+   */
+  pricingSystem?: string | undefined;
   /** Размер скидки от цены поставщика для рекламного агентства, % (0-100) (10.3). */
   agencyDiscountPercent?: number | undefined;
   minOrderAmount?: string | undefined;
@@ -203,6 +209,7 @@ export const SUPPLIER_FULL_KEYS = [
   'supplierKinds',
   'analytics',
   'foundedYear',
+  'pricingSystem',
   'agencyDiscountPercent',
   'minOrderAmount',
   'samplesAvailable',
@@ -246,6 +253,10 @@ export type SupplierFullKey = (typeof SUPPLIER_FULL_KEYS)[number];
 export const SUPPLIER_FULL_TEXT_FIELDS = {
   logoRef: { limit: MAX_REF_LENGTH, label: 'Логотип (ссылка на файл)' },
   analytics: { limit: MAX_ANALYTICS_LENGTH, label: 'Краткая сводка о поставщике' },
+  pricingSystem: {
+    limit: MAX_FULL_LONG_TEXT_LENGTH,
+    label: 'Система ценообразования у поставщика',
+  },
   minOrderAmount: { limit: MAX_FULL_TERM_LENGTH, label: 'Минимальная сумма заказа' },
   samplesTerms: { limit: MAX_FULL_TERM_LENGTH, label: 'Условия бесплатных образцов' },
   paymentNotes: { limit: MAX_FULL_TEXT_LENGTH, label: 'Комментарии по видам оплат' },
@@ -284,6 +295,9 @@ export const supplierFullFieldsShape = {
   // схемы сотруднику не нужен (этап 177).
   analytics: z.string().trim().min(1).optional(),
   foundedYear: z.number().int().min(MIN_FOUNDED_YEAR).max(MAX_FOUNDED_YEAR).optional(),
+  // Длинный текст сотрудника схема не отклоняет: лишнее режет `card-sanitize.ts` с
+  // предупреждением, как у сводки.
+  pricingSystem: z.string().trim().min(1).optional(),
   agencyDiscountPercent: z.number().min(MIN_PERCENT).max(MAX_PERCENT).optional(),
   minOrderAmount: shortText(MAX_FULL_TERM_LENGTH).optional(),
   samplesAvailable: z.boolean().optional(),

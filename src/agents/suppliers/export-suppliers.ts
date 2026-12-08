@@ -115,7 +115,9 @@ const inputSchema = z.object({
   status: z
     .enum(SUPPLIER_STATUSES)
     .optional()
-    .describe('active - действующий, new - потенциальный, inactive - не действующий'),
+    .describe(
+      'active - действующий, new - потенциальный, other - прочий, inactive - не действующий',
+    ),
 });
 type ExportInput = z.infer<typeof inputSchema>;
 

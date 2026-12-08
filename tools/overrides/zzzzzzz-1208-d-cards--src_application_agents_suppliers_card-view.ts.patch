@@ -1,0 +1,92 @@
+--- src/application/agents/suppliers/card-view.ts
++++ src/application/agents/suppliers/card-view.ts
+@@ -42,14 +42,35 @@
+   return digits.slice(-VISIBLE_TAIL);
+ }
+ 
++/**
++ * Поля карточки, которых нет в инструкции заказчика (решение владельца 08.12.2026): вид
++ * поставщика, краткая сводка, руководитель (подписант), скидка для агентства, эксклюзивное
++ * партнёрство, город производства; ещё бренды и регионы (`supplies`) и мессенджер контакта.
++ * Из того, что видит сотрудник (показ карточки, вид карточки для модели, который она
++ * пересказывает, файл карточек, шаблон и анкета), они скрыты. Данные в базе остаются: по
++ * брендам и регионам работает поиск, по виду - отбор шорт-листа, подписант идёт в договор,
++ * и все эти поля по-прежнему можно записать со слов сотрудника.
++ */
++export const EMPLOYEE_HIDDEN_CARD_KEYS = [
++  'supplierKinds',
++  'analytics',
++  'directorName',
++  'agencyDiscountPercent',
++  'exclusivity',
++  'productionCity',
++] as const satisfies ReadonlyArray<keyof SupplierCard>;
++const EMPLOYEE_HIDDEN: ReadonlySet<string> = new Set(EMPLOYEE_HIDDEN_CARD_KEYS);
++
++/** Поле показа не скрыто от сотрудника (ни один из его ключей не в скрытых). */
++function shownToEmployee(entry: CardFieldEntry): boolean {
++  return !entry.keys.some((key) => EMPLOYEE_HIDDEN.has(key));
++}
++
++/** Контакт одной строкой; мессенджер не показывается (его нет в инструкции). */
+ function describeContact(contact: SupplierContact, index: number): string {
+-  const parts = [
+-    contact.fullName,
+-    contact.position,
+-    contact.email,
+-    contact.phone,
+-    contact.messenger,
+-  ].filter((part): part is string => part !== undefined);
++  const parts = [contact.fullName, contact.position, contact.email, contact.phone].filter(
++    (part): part is string => part !== undefined,
++  );
+   const marks = [
+     ...(contact.isPrimary ? ['основной'] : []),
+     ...(contact.roles ?? []).map((role) => CONTACT_ROLE_LABELS[role]),
+@@ -212,6 +233,7 @@
+     entry('company', ['analytics'], fullLabel('analytics'), card.analytics),
+     entry('company', ['foundedYear'], 'Год основания', numberText(card.foundedYear)),
+     // 10.3 Условия работы
++    entry('terms', ['pricingSystem'], fullLabel('pricingSystem'), card.pricingSystem),
+     entry(
+       'terms',
+       ['agencyDiscountPercent'],
+@@ -393,13 +415,9 @@
+   if (card.contacts.length > 0) {
+     lines.push('Контакты:', ...card.contacts.map(describeContact));
+   }
+-  const lists: Array<[string, string[]]> = [
+-    ['Категории', card.supplies.categories],
+-    ['Бренды', card.supplies.brands],
+-    ['Регионы', card.supplies.regions],
+-  ];
+-  for (const [label, values] of lists) {
+-    if (values.length > 0) lines.push(`${label}: ${values.join(', ')}`);
++  // Бренды и регионы скрыты (EMPLOYEE_HIDDEN_CARD_KEYS): остаются только товарные группы.
++  if (card.supplies.categories.length > 0) {
++    lines.push(`Категории: ${card.supplies.categories.join(', ')}`);
+   }
+   const terms: Array<[string, string | undefined]> = [
+     ['Оплата', card.terms.payment],
+@@ -411,8 +429,8 @@
+   for (const [label, value] of terms) {
+     if (value !== undefined) lines.push(`${label}: ${value}`);
+   }
+-  lines.push(...entryLines(assessmentEntries(card)));
+-  lines.push(...entryLines(cardFieldEntries(card)));
++  lines.push(...entryLines(assessmentEntries(card).filter(shownToEmployee)));
++  lines.push(...entryLines(cardFieldEntries(card).filter(shownToEmployee)));
+   const lastNote = card.notes.at(-1);
+   if (lastNote !== undefined) lines.push(`Заметка: ${lastNote.text}`);
+   return lines.join('\n');
+@@ -477,8 +495,10 @@
+ 
+ /** Поля карточки (кроме исключённых), которые видит модель, по разделам. */
+ export function modelVisibleEntries(card: SupplierCard): CardFieldEntry[] {
++  // Скрытое от сотрудника модели тоже не отдаётся: она пересказывает карточку сотруднику.
+   return [...assessmentEntries(card), ...cardFieldEntries(card)]
+     .filter((item) => !item.keys.some((key) => MODEL_EXCLUDED.has(key)))
++    .filter(shownToEmployee)
+     .map((item) => (item.modelValue === undefined ? item : { ...item, value: item.modelValue }));
+ }
+ 

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  EMPLOYEE_HIDDEN_CARD_KEYS,
   MODEL_CARD_DETAILS_MAX_CHARS,
   MODEL_EXCLUDED_CARD_KEYS,
   describeCardForModel,
@@ -39,6 +40,7 @@ const FULL_PARTS: Required<SupplierFullParts> = {
   supplierKinds: ['contract', 'branding'],
   analytics: 'своя фабрика, сайт поставщика, 01.12.2026',
   foundedYear: 2005,
+  pricingSystem: 'агентству -10%',
   agencyDiscountPercent: 5,
   minOrderAmount: 'от 30 000 руб.',
   samplesAvailable: true,
@@ -145,10 +147,15 @@ describe('что видит модель: полнота полей карточ
       'weaknesses',
       'defectRatePercent',
     ];
-    const undecided = decidable.filter((key) => !shown.has(key) && !excluded.has(key));
+    // Скрытое от сотрудника (решение владельца 08.12.2026) модели тоже не отдаётся.
+    const hidden: ReadonlySet<string> = new Set(EMPLOYEE_HIDDEN_CARD_KEYS);
+    const undecided = decidable.filter(
+      (key) => !shown.has(key) && !excluded.has(key) && !hidden.has(key),
+    );
     expect(undecided).toEqual([]);
-    // Исключённое не показывается ни в каком виде.
+    // Исключённое и скрытое не показывается ни в каком виде.
     for (const key of excluded) expect(shown.has(key)).toBe(false);
+    for (const key of hidden) expect(shown.has(key)).toBe(false);
   });
 
   test('исключены логотип, файлы и реквизиты юрлица (кроме ИНН)', () => {
@@ -220,7 +227,8 @@ describe('что видит модель: полнота полей карточ
     expect(details).toContain('НДС: с НДС 22%');
     expect(details).toContain('Оборот: 150 000 000 руб.');
     expect(details).toContain('Оборот по годам: 2025 - 160 000 000 руб.; 2024 - 150 000 000 руб.');
-    expect(details).toContain('Скидка для агентства: 5%');
+    // Скидка для агентства скрыта (решение владельца 08.12.2026): модели не отдаётся.
+    expect(details).not.toContain('Скидка для агентства');
     expect(details).toContain('Процент брака: 1.5%');
     const noVat = describeCardForModel({
       ...FULL_CARD,
