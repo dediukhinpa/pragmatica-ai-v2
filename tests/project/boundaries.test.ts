@@ -114,6 +114,9 @@ const OWNED_ROOT_FILES = [
   'supplier-industry-sites.ts',
   'supplier-site-locations.ts',
   'supplier-identity.ts',
+  // П.1 от 07.12: разовая разметка типов поставщиков по Bitrix24 и список «прочих» в Word.
+  'supplier-types-bitrix.ts',
+  'background-supplier-types.ts',
 ];
 
 /** Платформенные файлы, которых в проекте быть не должно: их держит пакет платформы. */

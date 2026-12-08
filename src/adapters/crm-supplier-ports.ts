@@ -5,6 +5,8 @@
 
 import type { Bitrix24PortalClient, PgClient } from '@business-ai/adapters';
 import type { CrmSuppliers } from '../kit/ports/crm-suppliers';
+import type { CompanyTypeReader } from '../supplier-types-bitrix';
+import { Bitrix24CompanyTypes } from './bitrix24-company-types';
 import { Bitrix24CrmSuppliers, type Bitrix24SupplierMarker } from './bitrix24-crm-suppliers';
 import { PostgresRunLock, type RunLock } from './run-lock';
 
@@ -18,6 +20,8 @@ export class CrmSupplierPorts {
   constructor(
     readonly crm: CrmSuppliers,
     readonly lock: RunLock,
+    /** Поля и значения типов компаний: для разовой разметки типов поставщиков (08.12.2026). */
+    readonly types?: CompanyTypeReader,
   ) {}
 }
 
@@ -52,7 +56,10 @@ export function buildCrmSupplierPorts(env: CrmSupplierPortsEnv): Record<string, 
       console.log(JSON.stringify({ event, ...fields }));
     },
   });
-  return { [CRM_SUPPLIERS_PORTS_KEY]: new CrmSupplierPorts(crm, new PostgresRunLock(env.db)) };
+  const types = new Bitrix24CompanyTypes(env.portal.portal.client);
+  return {
+    [CRM_SUPPLIERS_PORTS_KEY]: new CrmSupplierPorts(crm, new PostgresRunLock(env.db), types),
+  };
 }
 
 /** Достать порты прохода из `ports.extra`; нет - `undefined`. */
