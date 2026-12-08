@@ -16,6 +16,7 @@ import {
   ZIP_TEXT_PART,
   decodeCp1251,
   decodeEntities,
+  fileTooLargeError,
   findEndOfCentralDirectory,
   findUnresolvedTokens,
   localDataOffset,
@@ -36,7 +37,10 @@ export {
   MAX_CHECKED_FILE_BYTES,
   MAX_ZIP_ENTRIES,
   OutgoingFileCheckError,
+  fileTooLargeText,
   findUnresolvedTokens,
+  type CheckLimit,
+  type CheckedFileKind,
   type FileCheckFailure,
 } from './outgoing-guard-common';
 export { MAX_CHECKED_TABLE_FILE_BYTES, type TableCheckLimits } from './outgoing-guard-stream';
@@ -221,14 +225,16 @@ function rawViews(bytes: Uint8Array): string[] {
 
 /** Содержимое файла: из памяти или с диска (по собственному дескриптору шары либо по пути). */
 async function readFileBytes(file: ChatFile): Promise<Uint8Array> {
+  // Здесь действует общий предел. Таблица с диска проверяется потоком (findFileTokens), сюда
+  // она попадает, только если лежит в памяти: тогда и для неё предел общий.
+  const tooLarge = (): OutgoingFileCheckError =>
+    fileTooLargeError(isTableFileName(file.name) ? 'table' : 'other', MAX_CHECKED_FILE_BYTES);
   const disk = file.disk;
   if (disk === undefined) {
-    if (file.content.length > MAX_CHECKED_FILE_BYTES) {
-      throw new OutgoingFileCheckError('file_too_large');
-    }
+    if (file.content.length > MAX_CHECKED_FILE_BYTES) throw tooLarge();
     return file.content;
   }
-  if (disk.size > MAX_CHECKED_FILE_BYTES) throw new OutgoingFileCheckError('file_too_large');
+  if (disk.size > MAX_CHECKED_FILE_BYTES) throw tooLarge();
   if (disk.open === undefined) return new Uint8Array(await readFile(disk.path));
   const handle = await disk.open();
   try {
@@ -239,7 +245,7 @@ async function readFileBytes(file: ChatFile): Promise<Uint8Array> {
       const read = await handle.read(chunk);
       if (read <= 0) break;
       total += read;
-      if (total > MAX_CHECKED_FILE_BYTES) throw new OutgoingFileCheckError('file_too_large');
+      if (total > MAX_CHECKED_FILE_BYTES) throw tooLarge();
       chunks.push(chunk.subarray(0, read));
     }
     return new Uint8Array(Buffer.concat(chunks));

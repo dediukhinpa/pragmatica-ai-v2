@@ -20,6 +20,7 @@ import {
   decodeCp1251,
   decodePercentBrackets,
   decodeXmlEntityRefs,
+  fileTooLargeError,
   findEndOfCentralDirectory,
   findUnresolvedTokens,
   localDataOffset,
@@ -197,7 +198,7 @@ export async function openShareReader(
       if (piece.length === 0) break;
       if (size === 0) head = piece;
       size += piece.length;
-      if (size > limits.maxFileBytes) throw new OutgoingFileCheckError('file_too_large');
+      if (size > limits.maxFileBytes) throw fileTooLargeError('table', limits.maxFileBytes);
       pieces.push(piece);
       kept += piece.length;
       while (pieces.length > 1 && kept - (pieces[0]?.length ?? 0) >= tailCapacity) {
@@ -620,7 +621,8 @@ async function zipTokens(
       : Buffer.from(await reader.read(offset, reader.size - offset));
   const entries = readCentralEntries(directory, 0, total);
   if (requireWorkbook && !entries.some((entry) => entry.name === XLSX_WORKBOOK_PART)) {
-    throw new OutgoingFileCheckError('file_too_large');
+    // Без книги это не таблица: для неё действует общий предел прочих файлов.
+    throw fileTooLargeError('other', limits.generalMaxFileBytes);
   }
   const textParts = entries
     .map((entry, order) => ({ entry, order }))
@@ -671,7 +673,7 @@ export async function scanTableTokens(
   name: string,
   limits: TableCheckLimits,
 ): Promise<string[]> {
-  if (reader.size > limits.maxFileBytes) throw new OutgoingFileCheckError('file_too_large');
+  if (reader.size > limits.maxFileBytes) throw fileTooLargeError('table', limits.maxFileBytes);
   if (reader.size === 0) return [];
   const head = await reader.read(0, OLE2_SIGNATURE.length);
   const kind = tableKindOf(name);
@@ -679,7 +681,7 @@ export async function scanTableTokens(
   // должно совпасть с расширением, переименованный PDF или архив получает прежний отказ.
   const large = reader.size > limits.generalMaxFileBytes;
   if (large && (kind === null || !contentMatches(kind, head))) {
-    throw new OutgoingFileCheckError('file_too_large');
+    throw fileTooLargeError('other', limits.generalMaxFileBytes);
   }
   if (looksLikeZip(head)) {
     try {
@@ -709,7 +711,7 @@ export async function findDiskTableTokens(
   name: string,
   limits: TableCheckLimits = DEFAULT_TABLE_CHECK_LIMITS,
 ): Promise<string[]> {
-  if (disk.size > limits.maxFileBytes) throw new OutgoingFileCheckError('file_too_large');
+  if (disk.size > limits.maxFileBytes) throw fileTooLargeError('table', limits.maxFileBytes);
   const reader = await openReader(disk, limits);
   try {
     return await scanTableTokens(reader, name, limits);

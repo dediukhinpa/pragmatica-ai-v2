@@ -137,16 +137,69 @@ export type FileCheckFailure =
   | 'file_too_large'
   | 'unreadable';
 
+/** Вид файла в отказе по размеру: таблица (xlsx, xls, csv) или любой другой файл. */
+export type CheckedFileKind = 'table' | 'other';
+
+/** Предел, в который упёрлась проверка: вид файла и сам предел, байт. */
+export interface CheckLimit {
+  kind: CheckedFileKind;
+  bytes: number;
+}
+
+/** Байт в МиБ (для текста отказа). */
+const BYTES_PER_MIB = 1024 * 1024;
+/** Общий текст отказа проверки (причина наружу не называется). */
+const CHECK_FAILED_TEXT = 'Не удалось проверить файл перед отправкой. Файл не отправлен.';
+
+/** Предел для человека: целые МиБ, дробные МиБ с одним знаком или байты (меньше МиБ). */
+function limitText(bytes: number): string {
+  if (bytes < BYTES_PER_MIB) return `${bytes} байт`;
+  const mib = bytes / BYTES_PER_MIB;
+  const shown = Number.isInteger(mib) ? String(mib) : mib.toFixed(1).replace('.', ',');
+  return `${shown} МиБ`;
+}
+
+/**
+ * Текст отказа проверки по размеру (п.12 от 08.12): называет предел, в который упёрся файл.
+ * У таблиц с диска он выше, чем у прочих файлов, поэтому без предела и вида сотрудник не
+ * поймёт, что прислать вместо (например, таблицу вместо PDF того же размера).
+ *
+ * @param limit Вид файла и предел проверки, байт.
+ */
+export function fileTooLargeText(limit: CheckLimit): string {
+  const size = limitText(limit.bytes);
+  if (limit.kind === 'table') {
+    return `Таблица больше предела проверки перед отправкой: ${size} для xlsx, xls, csv. ` +
+      'Файл не отправлен.';
+  }
+  return `Файл больше предела проверки перед отправкой: ${size} (больше бывают только ` +
+    'таблицы xlsx, xls, csv). Файл не отправлен.';
+}
+
 /** Файл не удалось проверить: он не отправляется (fail closed). */
 export class OutgoingFileCheckError extends DomainError {
   readonly reason: FileCheckFailure;
+  /** Предел, в который упёрся файл (только у отказа по размеру `file_too_large`). */
+  readonly limit: CheckLimit | undefined;
 
-  constructor(reason: FileCheckFailure, options?: { cause?: unknown }) {
-    super('validation_failed', 'Не удалось проверить файл перед отправкой. Файл не отправлен.');
+  constructor(reason: FileCheckFailure, options?: { cause?: unknown; limit?: CheckLimit }) {
+    const limit = reason === 'file_too_large' ? options?.limit : undefined;
+    super('validation_failed', limit === undefined ? CHECK_FAILED_TEXT : fileTooLargeText(limit));
     this.name = 'OutgoingFileCheckError';
     this.reason = reason;
+    this.limit = limit;
     if (options?.cause !== undefined) this.cause = options.cause;
   }
+}
+
+/**
+ * Отказ по размеру с пределом для текста.
+ *
+ * @param kind Вид файла, для которого действует предел.
+ * @param bytes Предел, байт.
+ */
+export function fileTooLargeError(kind: CheckedFileKind, bytes: number): OutgoingFileCheckError {
+  return new OutgoingFileCheckError('file_too_large', { limit: { kind, bytes } });
 }
 
 /** Код символа из числовой сущности; некорректный код даёт пустую строку. */
