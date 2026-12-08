@@ -1500,6 +1500,39 @@ bash tools/build-patch-135-package.sh --out <каталог> --lock <images.lock
   --prev-lock <lock patch-134> --signatures <вывод verify-signatures.sh> --tgz <архив>
 ```
 
+## 5о. patch-136: правки app по ревью patch-135 (Диск, Telegram, типы из Битрикс24)
+
+Подробно, с командами - `deploy/patch-136/OWNER-RUNBOOK.md` (в пакете - `OWNER-RUNBOOK.md`).
+Меняется один образ - `app` (`1.3.3-pragmatika.3`, платформа та же 1.3.3): по имени файла Диска
+карточка поставщика не заводится, только ответом сотрудника (5м); 429 Telegram останавливает
+опрос канала, другой сбой - нет; команда типов п.1 читает поля через `crm.item.list` (5л).
+`documents` и прочие образы остаются от patch-135. Миграций и новых переменных нет. Порядок:
+
+1. **Бэкап.** Копия `.env` (OWNER-RUNBOOK, шаг 2). Патч сам копирует весь `deploy`; базу не
+   трогает.
+2. **patch-136.** Ставится только поверх боя после patch-135 (`images.lock`
+   `1.3.3-pragmatika.2`, сумма ключей `BAI_*` закреплена в патче). Бой после patch-134, patch-133,
+   G9y, G10a и любой другой lock - отказ с кодом 3 «сначала patch-135». Сначала
+   `sudo bash patch.sh --preflight-only --images-tar <архив>` (код 0), затем то же без
+   `--preflight-only`. Патч заменяет только `images.lock` и пересоздаёт `app`; `.env`,
+   `compose.project.yml`, дерево миграций, базу, `documents`, `pseudonymizer`, `mask` и шлюз не
+   трогает.
+3. **Проверка.** OWNER-RUNBOOK, шаг 4 (Диск, Telegram, `--inspect` команды типов). Других
+   шагов владельца после патча нет.
+4. **Красная зона.** Шаги 1-3 и откат на бою выполняет только владелец (или labops-ac с его
+   разрешения); разработчик только собирает пакет.
+
+**Откат.** `sudo bash patch.sh --rollback` из каталога пакета: `images.lock` из бэкапа, `app` на
+образе patch-135, проверка `/ready`, ботов и образов. Шагов с базой нет.
+
+**Сборка пакета** (разработчик; HEAD - на платформе 1.3.3, без правок `services/`, `db/`,
+`deploy/platform/`, `deploy/compose*` и без новых переменных относительно боя после patch-135):
+
+```bash
+bash tools/build-patch-136-package.sh --out <каталог> --lock <images.lock 1.3.3-pragmatika.3> \
+  --prev-lock <lock patch-135> --signatures <вывод verify-signatures.sh> --tgz <архив>
+```
+
 ## 6. Известные хвосты
 
 - `pragmatika-cert-expiry.service` падает с `203/EXEC` с начала ноября: у
