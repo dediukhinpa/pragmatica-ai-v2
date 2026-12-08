@@ -19,7 +19,7 @@
         "outputTokens": 16
       },
       "latencyMs": 400,
-      "requestHash": "377be1bd002e3ca1610cb9b6e6a5a6644b765fcd1588d350526fa8fbaffcbeea"
+      "requestHash": "b1d42316693ed562f3b3be59b08b2aad4c037b7efc9c194ba5f56e87d3abc7e9"
     },
     {
       "content": "Прайсы с датой в названии старше 3 месяцев:\n- produkciya/Кружки/Прайс_Кружки_Сублимация_28.02.2026.xlsx (дата в названии 28.02.2026)",
@@ -30,7 +30,7 @@
         "outputTokens": 34
       },
       "latencyMs": 400,
-      "requestHash": "10c17c8af9ca0741cf7ad1a9d9db40fbc19fb85d096b0db111740172f02abd5b"
+      "requestHash": "ef43980f458ebd90c57573e917f7c4e1f13a6647716f9e23649dee7f57694c8f"
     }
   ],
   "synthetic": true

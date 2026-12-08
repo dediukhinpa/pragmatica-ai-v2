@@ -79,6 +79,22 @@ export interface BitrixCompany {
   statuses: SupplierStatus[];
   /** Значение поля, для которого сопоставления не задано (без самого значения). */
   unmapped: boolean;
+  /**
+   * Значение поля не прочитано: компании нет в ответе `crm.company.list` по id (удалили или
+   * скрыли между чтениями). Это не «типа нет»: карточка такой компании не получает «прочий».
+   */
+  unread?: boolean | undefined;
+}
+
+/**
+ * Id компаний, по которым портал не вернул значения полей. Не пусто - список неполный, как при
+ * непрочитанной порции `crm.company.list`: запись отменяется.
+ */
+export function unreadValueIds(
+  ids: readonly string[],
+  values: ReadonlyMap<string, Record<string, string[]>>,
+): string[] {
+  return ids.filter((id) => !values.has(id));
 }
 
 /** Компании CRM целиком: все проходы, все порции. */
@@ -183,12 +199,17 @@ export function statusesOfValues(
 }
 
 /** Почему карточка в разделе «спорные» (без значений). */
-export type DisputeReason = 'inn_types_differ' | 'name_types_differ' | 'name_inn_differs';
+export type DisputeReason =
+  | 'inn_types_differ'
+  | 'name_types_differ'
+  | 'name_inn_differs'
+  | 'value_unread';
 
 export const DISPUTE_REASON_TEXT: Readonly<Record<DisputeReason, string>> = {
   inn_types_differ: 'у компаний Bitrix24 с этим ИНН разные типы',
   name_types_differ: 'у компаний Bitrix24 с этим названием разные типы',
   name_inn_differs: 'название совпало с компанией Bitrix24, но ИНН разный',
+  value_unread: 'тип в Bitrix24 не прочитан: компанию удалили или скрыли во время прогона',
 };
 
 /** Решение по одной карточке. */
@@ -258,6 +279,10 @@ export function planSupplierTypes(
         : { kind: 'skip', card };
     }
     if (hits.length === 0) return { kind: 'other', card, reason: 'not_found' };
+    // Тип совпавшей компании неизвестен: «прочий» по пустому значению был бы ошибкой.
+    if (hits.some((company) => company.unread === true)) {
+      return { kind: 'disputed', card, reason: 'value_unread', companies: hits };
+    }
     if (innHits.length === 0) {
       // Совпало только название: компания с другим ИНН - другое юрлицо, решает человек.
       const otherInn = nameHits.some((company) => {

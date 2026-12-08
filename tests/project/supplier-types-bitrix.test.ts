@@ -87,6 +87,8 @@ function company(id: string, title: string, inn?: string): CrmSupplierCompany {
 /** Чтение полей портала в памяти: значения - по id компании. */
 class FakeTypes implements CompanyTypeReader {
   fieldCalls = 0;
+  /** Id, которых нет в ответе на чтение значений: компанию удалили между чтениями. */
+  readonly dropped = new Set<string>();
   constructor(private readonly values: ReadonlyMap<string, string[]>) {}
 
   async listTypeFields(): Promise<CompanyTypeField[]> {
@@ -102,7 +104,7 @@ class FakeTypes implements CompanyTypeReader {
 
   async readFieldValues(ids: readonly string[], fields: readonly string[]) {
     return new Map(
-      ids.map((id) => [
+      ids.filter((id) => !this.dropped.has(id)).map((id) => [
         id,
         Object.fromEntries(
           fields.map((code) => [code, code === FIELD ? (this.values.get(id) ?? []) : ['SUPPLIER']]),
@@ -417,6 +419,49 @@ describe('команда: пробный прогон, запись, повто�
     const { code } = await run(deps, [...RUN_ARGS, ...UNKNOWN_MAP, '--apply']);
     expect(code).toBe(EXIT_INCOMPLETE);
     expect((await suppliers.getCard('c-none'))?.statuses).toBeUndefined();
+  });
+
+  const dropped = 'компания пропала из ответа по id: запись отменяется с кодом 2, карточки целы';
+  test(dropped, async () => {
+    const { deps, suppliers, types } = await world();
+    types.dropped.add('1');
+    const ids = ['c-alpha', 'c-none', 'c-gamma'];
+    const before = await suppliers.getCards(ids);
+    const { code, text } = await run(deps, [...RUN_ARGS, ...UNKNOWN_MAP, '--apply']);
+    expect(code).toBe(EXIT_INCOMPLETE);
+    expect(text).toContain('Запись отменена: список CRM неполный');
+    expect(text).toContain('Bitrix24 не вернул значения поля у 1 компаний');
+    expect(await suppliers.getCards(ids)).toEqual(before);
+  });
+
+  const preview = 'пробный прогон: предупреждение, карточка такой компании - спорная, не «прочий»';
+  test(preview, async () => {
+    const { deps, types, files } = await world();
+    types.dropped.add('1');
+    const { code, text } = await run(deps, [...RUN_ARGS, ...UNKNOWN_MAP]);
+    expect(code).toBe(EXIT_INCOMPLETE);
+    expect(text).toContain('ВНИМАНИЕ: список компаний CRM прочитан не целиком');
+    expect(text).toContain('Bitrix24 не вернул значения поля у 1 компаний');
+    expect(text).toContain('otherNoType: 1');
+    expect(text).toContain('disputed: 3');
+    const bytes = files.get(`${DEFAULT_OUT_DIR}/supplier-types-2026-12-08-dry-run.docx`);
+    if (bytes === undefined) throw new Error('файла нет');
+    const doc = documentText(bytes);
+    expect(doc).toContain('1. Прочие (2)');
+    expect(doc).toContain(
+      'тип в Bitrix24 не прочитан: компанию удалили или скрыли во время прогона',
+    );
+    const others = doc.slice(doc.indexOf('1. Прочие'), doc.indexOf('2. Спорные'));
+    expect(others).not.toContain('Альфа Сувенир');
+  });
+
+  test('осмотр: пропавшая компания не считается «(пусто)», код 2', async () => {
+    const { deps, types } = await world();
+    types.dropped.add('3');
+    const { code, text } = await run(deps, ['--inspect']);
+    expect(code).toBe(EXIT_INCOMPLETE);
+    expect(text).toContain('Bitrix24 не вернул значения поля у 1 компаний');
+    expect(text).not.toContain('(пусто)');
   });
 
   test('неизвестное поле: отказ до чтения карточек', async () => {

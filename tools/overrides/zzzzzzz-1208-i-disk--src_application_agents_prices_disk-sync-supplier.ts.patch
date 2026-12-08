@@ -1,0 +1,112 @@
+--- src/application/agents/prices/disk-sync-supplier.ts
++++ src/application/agents/prices/disk-sync-supplier.ts
+@@ -24,8 +24,11 @@
+  * (в) имя файла (п.4 доработок 07.12: после переименования прайсов в нём указан поставщик).
+  * Имя - дополнительный признак: прежний путь по шапке и папке не меняется, имя решает только
+  * там, где они поставщика не дали. Точное или нормализованное совпадение имени - поставщик без
+- * модели; неточное - модель выбирает из кандидатов кода; не нашла - новая карточка по имени и
+- * вопрос сотруднику (решение владельца 08.12), файл ждёт ответа.
++ * модели; неточное - модель выбирает из кандидатов кода; не нашла - вопрос сотруднику с
++ * кандидатами кода и названием из имени файла отдельным вариантом «новый поставщик», файл ждёт
++ * ответа. Карточка по имени файла заводится только ответом сотрудника, выбравшего этот вариант:
++ * решение владельца от 08.12 (вечер) заменяет ответ по п.4 от 08.12 про черновик карточки
++ * (ревью patch-135, находка 1).
+  */
+ 
+ /** Результат определения поставщика файла. */
+@@ -37,10 +40,12 @@
+       candidates: string[];
+       candidateIds: string[];
+       /**
+-       * Поставщик из имени файла в базе не найден (решение владельца 08.12: черновик карточки и
+-       * вопрос ответственному): тик заводит карточку с этим названием и спрашивает, она ли это.
++       * Название из имени файла, которое не совпало с базой: в вопросе оно - отдельный вариант
++       * «новый поставщик». Карточку по нему код сам не заводит: её создаёт ответ сотрудника,
++       * выбравшего этот вариант (решение владельца от 08.12 (вечер) заменяет ответ по п.4 от
++       * 08.12 про черновик карточки).
+        */
+-      draft?: { name: string; inn?: string | undefined } | undefined;
++      proposedName?: string | undefined;
+     };
+ 
+ /** Предел вызовов модели сверки за проход: общий счётчик на все файлы прохода. */
+@@ -52,11 +57,13 @@
+ /** Сколько ждать ответа модели на сверку одного файла. */
+ const JUDGE_TIMEOUT_MS = 30_000;
+ 
+-/** Итог сверки имени файла: модель выбрала карточку, сказала «нет» или решения нет. */
++/**
++ * Итог сверки имени файла: модель выбрала карточку - или выбора нет (модель сказала «нет»,
++ * похожих нет, модели нет, предел, сбой, непригодный ответ): тогда вопрос с кандидатами кода.
++ */
+ type NameVerdict =
+   | { kind: 'match'; supplier: Supplier }
+-  | { kind: 'none' }
+-  | { kind: 'undecided'; candidates: Supplier[] };
++  | { kind: 'unresolved'; candidates: Supplier[] };
+ 
+ /** Корневая папка с поставщиками на диске: `produkciya/<Поставщик>/...`. */
+ const PRODUCT_ROOT_FOLDER = 'produkciya';
+@@ -185,9 +192,9 @@
+ 
+ /**
+  * Сверка неточного названия из имени файла: кандидатов отбирает код (`similarSuppliers`), модель
+- * только выбирает номер из них или отвечает 0, ответ проверяет код. Нет похожих - «нет» без
+- * модели. Модели нет (выключена), предел за проход исчерпан, сбой или непригодный ответ -
+- * решения нет: дальше прежний путь без модели. В журнал - только исход и число кандидатов.
++ * только выбирает номер из них или отвечает 0, ответ проверяет код. Нет похожих - выбора нет без
++ * модели. Модель ответила 0, модели нет (выключена), предел за проход исчерпан, сбой или
++ * непригодный ответ - выбора нет: вопрос сотруднику. В журнал - только исход и число кандидатов.
+  */
+ async function judgeFileName(
+   deps: PricesDeps,
+@@ -197,14 +204,14 @@
+   budget: SupplierJudgeBudget | undefined,
+ ): Promise<NameVerdict> {
+   const candidates = similarSuppliers(name, suppliers);
+-  if (candidates.length === 0) return { kind: 'none' };
+-  const undecided: NameVerdict = { kind: 'undecided', candidates };
++  const unresolved: NameVerdict = { kind: 'unresolved', candidates };
++  if (candidates.length === 0) return unresolved;
+   const judge = deps.supplierNameJudge;
+-  if (judge === undefined || budget === undefined) return undecided;
++  if (judge === undefined || budget === undefined) return unresolved;
+   const fields = { candidates: candidates.length };
+   if (budget.calls >= budget.max) {
+     deps.log?.('price_disk_supplier_model', { ...fields, outcome: 'limit' });
+-    return undecided;
++    return unresolved;
+   }
+   budget.calls += 1;
+   let answer: string;
+@@ -219,13 +226,12 @@
+       outcome: 'failed',
+       error: failureName(error),
+     });
+-    return undecided;
++    return unresolved;
+   }
+   const choice = parseSupplierChoice(answer, candidates.length);
+   deps.log?.('price_disk_supplier_model', { ...fields, outcome: choice.kind });
+-  if (choice.kind === 'none') return { kind: 'none' };
+   const picked = choice.kind === 'match' ? candidates[choice.index] : undefined;
+-  return picked === undefined ? undecided : { kind: 'match', supplier: picked };
++  return picked === undefined ? unresolved : { kind: 'match', supplier: picked };
+ }
+ 
+ /**
+@@ -291,11 +297,9 @@
+   if (verdict.kind === 'match') return { kind: 'found', supplierId: verdict.supplier.id };
+   // Папка и шапка надёжнее имени: карточка по ним, как раньше.
+   if (name !== undefined) return { kind: 'create', name, inn: header.inn };
+-  if (verdict.kind === 'none') {
+-    return { ...askOf([]), draft: { name: fileName, inn: header.inn } };
+-  }
+-  // Решения модели нет: прежний путь - вопрос сотруднику с вариантами кода.
+-  return askOf(verdict.candidates);
++  // Только имя файла: вопрос сотруднику с кандидатами кода и вариантом «новый поставщик».
++  // Карточку по одному имени файла код не заводит: в имени бывает товар («Ежедневники 2026»).
++  return { ...askOf(verdict.candidates), proposedName: fileName };
+ }
+ 
+ /** Вопрос сотруднику: до `SUPPLIER_ASK_MAX_CANDIDATES` вариантов. */
