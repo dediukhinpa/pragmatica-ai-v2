@@ -495,9 +495,10 @@ head_case "подкоманда только в комментарии backgroun
   "нет в HEAD:src/background-cli.ts: crm-merged-map" \
   'write_cli; echo "// crm-merged-map - позже" >>"$REPO/src/background-cli.ts"'
 head_case "нет src/background-cli.ts" "в HEAD его нет" 'rm "$REPO/src/background-cli.ts"'
-head_case "нет src/supplier-kinds-backfill-cli.ts" \
-  "назван src/supplier-kinds-backfill-cli.ts, а в HEAD его нет" \
-  'rm "$REPO/src/supplier-kinds-backfill-cli.ts"'
+head_case "в runbook назван src/*.ts, которого нет в HEAD" \
+  "назван src/missing-cli.ts, а в HEAD его нет" \
+  'echo "docker exec pragmatika-app-1 bun run src/missing-cli.ts" \
+     >>"$REPO/deploy/patch-138/OWNER-RUNBOOK.md"'
 head_case "нет runbook" "deploy/patch-138/OWNER-RUNBOOK.md" \
   'rm "$REPO/deploy/patch-138/OWNER-RUNBOOK.md"'
 head_case "нет patch.sh" "deploy/patch-138/patch.sh" 'rm "$REPO/deploy/patch-138/patch.sh"'
