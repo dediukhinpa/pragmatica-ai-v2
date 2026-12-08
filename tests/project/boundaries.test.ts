@@ -132,6 +132,8 @@ const OWNED_ROOT_FILES = [
   // П.2 от 07.12: разовое проставление вида поставщика по данным базы.
   'supplier-kinds-backfill.ts',
   'supplier-kinds-backfill-cli.ts',
+  // patch-143 Z6: вид карточек без вида при составлении шорт-листа.
+  'shortlist-supplier-kinds.ts',
   // П.1 от 07.12: разовая разметка типов поставщиков по Bitrix24 и список «прочих» в Word.
   'supplier-types-bitrix.ts',
   'background-supplier-types.ts',
