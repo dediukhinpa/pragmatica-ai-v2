@@ -571,7 +571,7 @@ if [[ -f "$HOME/reports/pragmatika-p136/lock-136.lock" ]]; then
   assert "закреплённая сумма равна сумме настоящего lock-136.lock" \
     "[[ \"\$(keys_sum '$HOME/reports/pragmatika-p136/lock-136.lock')\" == '$KNOWN' ]]"
 fi
-assert "переход 1.3.3-pragmatika.3 -> .3, платформа 1.3.3" \
+assert "переход 1.3.3-pragmatika.3 -> .4, платформа 1.3.3" \
   "grep -q '^LOCK_VERSION_FROM=\"$VER_FROM\"' '$SRC/patch.sh' \
    && grep -q '^LOCK_VERSION_TO=\"$VER_TO\"' '$SRC/patch.sh' \
    && grep -q '^PLATFORM_VERSION=\"1.3.3\"' '$SRC/patch.sh'"
@@ -629,7 +629,7 @@ pkg_refuse delkey "lock теряет ключ" "BAI_IMAGE_ALLOY" "pkg_lock_edit 
 pkg_refuse addkey "lock добавляет ключ" "BAI_IMAGE_NEWSVC" \
   "echo 'BAI_IMAGE_NEWSVC=r/n@sha256:$(hex e)' >>\"\$PKG/images.lock\"; pkg_lock_edit ''"
 pkg_refuse wrongver "версия пакета не $VER_TO" "$VER_TO" \
-  "pkg_lock_edit 's|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.4|'"
+  "pkg_lock_edit 's|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.5|'"
 pkg_refuse same-APP "lock не меняет app" "не меняет BAI_IMAGE_APP" \
   "pkg_lock_edit 's|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$OLD_APP|'"
 pkg_refuse tag-APP "app по тегу" "формате" \
