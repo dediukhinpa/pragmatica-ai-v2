@@ -161,12 +161,16 @@ describe('сценарии 4 и 5: заполненная спецификаци
   const filledFiles = (world: FormsWorld) =>
     world.chat.files(THREAD).filter((file) => file.name.startsWith('Спецификация_'));
 
-  test('4: заполненная спецификация уходит файлом', async () => {
+  test('4: заполненная уходит, её повтор в новой реплике уходит тоже', async () => {
     const { world, turn } = await dialog();
     await turn(FILLED_REQUEST);
     expect(filledFiles(world)).toHaveLength(1);
     const [file] = filledFiles(world);
     expect(decode(file?.content ?? new Uint8Array())).toContain('Термос');
+    // Повтор той же просьбы - новая реплика: по аудиту ключей patch-141 (п.2) ключ
+    // sendSpecification «на ход», и файл уходит снова, а не «отправлено» из кэша.
+    await turn(FILLED_REQUEST);
+    expect(filledFiles(world)).toHaveLength(2);
   });
 
   test('5: после заполненной - список «заполнено/осталось» отдельным сообщением', async () => {
