@@ -46,6 +46,7 @@ const OWNED_ROOT_FILES = [
   'minpromtorg-tools.ts',
   'docx-pages.ts',
   'price-column.ts',
+  'price-disk-schedule.ts',
   'price-column-client.ts',
   'price-edit-db-write.ts',
   'price-edit-direct.ts',
