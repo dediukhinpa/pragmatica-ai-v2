@@ -153,19 +153,21 @@ export const pinnedHttpsSend: PinnedSend = (request) =>
         callback(null, address.address, address.family);
       }
     };
-    const req = https.request(
-      {
-        protocol: 'https:',
-        hostname: url.hostname,
-        path: `${url.pathname}${url.search}`,
-        method: request.method,
-        headers: { ...request.headers },
-        lookup: pinnedLookup as never,
-        agent: false,
-        servername: url.hostname,
-        signal,
-      },
-      (response) => collect(response, request.maxBytes, resolve, reject),
+    const options: https.RequestOptions = {
+      protocol: 'https:',
+      hostname: url.hostname,
+      path: `${url.pathname}${url.search}`,
+      method: request.method,
+      headers: { ...request.headers },
+      // Заглушка lookup: имя не разрешается второй раз, адрес уже проверен.
+      lookup: pinnedLookup as https.RequestOptions['lookup'],
+      // Без общего пула: соединение привязано к одному проверенному адресу.
+      agent: false,
+      servername: url.hostname,
+      signal,
+    };
+    const req = https.request(options, (response) =>
+      collect(response, request.maxBytes, resolve, reject),
     );
     req.on('error', reject);
     if (request.body !== undefined) req.write(request.body);

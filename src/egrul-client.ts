@@ -173,6 +173,8 @@ export class EgrulClient implements EgrulSource {
   }
 
   private async lookupNow(inn: string, signal?: AbortSignal): Promise<EgrulLookup> {
+    // Ход закончился, пока запрос ждал очереди: в ЕГРЮЛ не ходим.
+    signal?.throwIfAborted();
     if (!LEGAL_INN.test(inn)) return { status: 'skipped' };
     const cached = this.cache.get(inn);
     if (cached !== undefined && this.now() - cached.at < EGRUL_CACHE_MS) return cached.result;
@@ -239,6 +241,7 @@ export class EgrulClient implements EgrulSource {
     this.nextStart = start + this.minIntervalMs;
     const wait = start - this.now();
     if (wait > 0) await this.sleep(wait);
+    request.signal?.throwIfAborted();
     let response: Awaited<ReturnType<RegistryHttp>>;
     try {
       response = await this.http(request);

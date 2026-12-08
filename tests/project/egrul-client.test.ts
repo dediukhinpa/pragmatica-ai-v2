@@ -291,3 +291,14 @@ describe('узкий HTTPS-клиент', () => {
     expect(request?.maxBytes).toBe(100);
   });
 });
+
+describe('отмена хода', () => {
+  test('ход отменён, пока запрос ждал очереди - в ЕГРЮЛ не ходим', async () => {
+    const site = fakeSite(okSearch, () => json({ rows: [] }));
+    const egrul = client(site);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(egrul.lookup(INN, controller.signal)).rejects.toThrow();
+    expect(site.calls.length).toBe(0);
+  });
+});
