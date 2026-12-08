@@ -1810,8 +1810,9 @@ bash tools/build-patch-138-package.sh --out <каталог> --lock <images.lock
    «сначала patch-138». Сначала `--preflight-only --images-tar <архив>` (код 0), затем то же без
    `--preflight-only`. Патч заменяет только `images.lock` и пересоздаёт `app`.
 3. **Проверка.** OWNER-RUNBOOK, шаг 4.
-4. **Сверка 5е**: пробный прогон (`enriched.contactsAppended`, нет `contacts`, `website` только
-   с разными хостами, `name` только в отчётах; список по сайту - из `report.docx` через `cat`),
+4. **Сверка 5е**: пробный прогон (`enriched.contactsAppended` и `contactsOverLimit` - числа
+   карточек, нет `contacts`, `website` только с разными хостами - на бою около 13, `name` только
+   в отчётах; список по сайту - из `report.docx` через `cat`),
    решение владельца, копия базы, `--apply` (шаг 5).
 5. **Отметить текущие расхождения показанными**: `crm-suppliers-mark-reported` - пробный
    прогон, затем `--apply` (шаг 6; 5е, «Перед включением ночного прохода: отметить текущие
