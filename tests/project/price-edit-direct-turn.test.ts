@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import type { DocumentParser, ParsedDocument, ToolContext } from '@business-ai/core';
 import { loadFollowup } from '../../src/price-edit-followup';
 import { editPriceInFile } from '../../src/price-edit-direct';
@@ -11,7 +12,12 @@ import {
   turnFileChat,
 } from '../../src/turn-file-buffer';
 import { MemoryPriceFileEditor } from '../../src/kit/adapters/memory/price-file-editor';
-import type { EditPricesRequest, EditedPriceFile } from '../../src/kit/ports/price-file-editor';
+import type {
+  EditPricesFileRequest,
+  EditPricesRequest,
+  EditedPriceDiskFile,
+  EditedPriceFile,
+} from '../../src/kit/ports/price-file-editor';
 import {
   EMPLOYEE_THREAD,
   buildFullPricesDeps,
@@ -96,6 +102,17 @@ class RecordingEditor extends MemoryPriceFileEditor {
       changed: request.edits.length,
       skipped: [],
     };
+  }
+}
+
+/** Редактор, который возвращает результат на диске и запоминает пути временных файлов. */
+class DiskRecordingEditor extends RecordingEditor {
+  paths: string[] = [];
+
+  override async editPricesFile(request: EditPricesFileRequest): Promise<EditedPriceDiskFile> {
+    const result = await super.editPricesFile(request);
+    this.paths.push(result.file.path);
+    return result;
   }
 }
 
@@ -277,6 +294,34 @@ describe('отправка одним файлом в конце хода (эт�
     await flushTurnFiles(store, 'ok');
     const files = memoryChat.outbox.flatMap((item) => (item.file === undefined ? [] : [item.file]));
     expect(files.map((file) => file.name)).toEqual([BASE_NAME]);
+  });
+
+  test('результат на диске: буфер держит файл до конца хода, удаляет после отправки', async () => {
+    // П.9 от 07.12: таблица до 500 МиБ не читается в память ради отправки в конце хода.
+    const diskEditor = new DiskRecordingEditor();
+    const memoryChat = deps.chat;
+    const sends: Array<{ viaDisk: boolean; existed: boolean }> = [];
+    const realSend = memoryChat.sendFile.bind(memoryChat);
+    memoryChat.sendFile = async (threadId, file, key) => {
+      const disk = file.disk;
+      const existed = disk !== undefined && existsSync(disk.path);
+      sends.push({ viaDisk: disk !== undefined, existed });
+      await realSend(threadId, file, key);
+    };
+    const buffered = { ...deps, chat: turnFileChat(memoryChat), priceFileEditor: diskEditor };
+    const store = createTurnFileStore();
+    await runInTurnFileStore(store, async () => {
+      await editPriceInFile.execute({ path, edits: [EDIT_2] }, buffered, ctx);
+      await editPriceInFile.execute({ path, edits: [EDIT_11] }, buffered, ctx);
+    });
+    const [replaced, last] = diskEditor.paths;
+    // Инструмент закончил: заменённый файл удалён сразу, последний ждёт конца хода на диске.
+    expect(sends).toEqual([]);
+    expect(existsSync(replaced ?? '')).toBe(false);
+    expect(existsSync(last ?? '')).toBe(true);
+    await flushTurnFiles(store, 'ok');
+    expect(sends).toEqual([{ viaDisk: true, existed: true }]);
+    expect(existsSync(last ?? '')).toBe(false);
   });
 
   test('повтор того же вызова: то же имя, правки хода не дублируются', async () => {

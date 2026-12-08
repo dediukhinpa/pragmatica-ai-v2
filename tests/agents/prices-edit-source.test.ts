@@ -15,6 +15,7 @@ import {
 import { priceItemKey } from '../../src/kit/domain/price-diff';
 import { stableHash } from '@business-ai/core';
 import { roundEditedPrice } from '../../src/agents/prices/price-edit-source';
+import { claimDiskOwnership } from '../../src/agents/shared/disk-ownership';
 import type { EditPricesRequest } from '../../src/kit/ports/price-file-editor';
 import { SUPPLIER_ID, putFile } from './support';
 import {
@@ -117,6 +118,33 @@ describe('editPricesInSourceFile: файл сотрудника идёт чер�
     // Временный результат убран после отправки
     expect(sent[0]?.existed).toBe(true);
     expect(existsSync(sent[0]?.path ?? '')).toBe(false);
+  });
+
+  test('получатель забрал владение: инструмент файл не убирает, убирает получатель', async () => {
+    // П.9 от 07.12: буфер хода держит большую таблицу на диске до отправки в конце хода.
+    const csv = new TextEncoder().encode(CSV);
+    const stored = await deps.intake.put(EMPLOYEE_THREAD, 'price.csv', csv);
+    const staged = await stagePriceRows.execute(
+      { path: stored.path, supplierId: SUPPLIER_ID, columns: COLUMNS, reset: true },
+      deps,
+      ctx,
+    );
+    let owned: { path: string; dispose: () => Promise<void> } | undefined;
+    deps.chat.sendFile = async (_thread, file) => {
+      owned = claimDiskOwnership(file.disk);
+    };
+    const out = await editPricesInSourceFile.execute(
+      { supplierId: SUPPLIER_ID, fileHash: staged.fileHash, mode: 'percent', percent: 10 },
+      deps,
+      ctx,
+    );
+    expect(out.status).toBe('sent');
+    expect(owned).toBeDefined();
+    const path = owned?.path ?? '';
+    // Инструмент закончил, файл цел: им владеет получатель.
+    expect(readFileSync(path, 'utf8')).toContain('Болт,110,B1');
+    await owned?.dispose();
+    expect(existsSync(path)).toBe(false);
   });
 
   test('сбой отправки: временный результат всё равно убран', async () => {

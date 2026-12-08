@@ -18,6 +18,7 @@ import type { TempDiskFile } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
 import { extensionOf, requirePort, stableHash } from '@business-ai/core';
 import { workSubject } from '../shared/work-owner.owned';
+import { offerDiskOwnership } from '../shared/disk-ownership';
 import { chatThreadOf } from '@business-ai/core';
 import { changeFileRecipient, CHANGES_FILE_FORMAT, type PricesDeps } from './deps';
 import { parseSource } from './parse-cache';
@@ -597,6 +598,10 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
       edited.convertedFrom === undefined
         ? fileName
         : sourceFileName(supplier?.name ?? input.supplierId, day, edited.fileName);
+    // Результат на диске уходит каналу с правом забрать владение: буфер хода (один файл правки
+    // за ход) держит большую таблицу на диске до отправки в конце хода и удаляет сам, тогда
+    // уборка ниже ничего не делает. Без буфера файл удаляется здесь после отправки, как раньше.
+    const resultDisk = edited.disk === undefined ? undefined : offerDiskOwnership(edited.disk);
     try {
       const skipped = [
         ...plan.skipped,
@@ -635,13 +640,13 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
         // дублировали друг друга по смыслу, решение владельца 03.11).
         await deps.chat.sendFile(
           threadId,
-          edited.disk === undefined
+          resultDisk === undefined
             ? { name: sendName, mimeType: edited.mimeType, content: edited.bytes }
             : {
                 name: sendName,
                 mimeType: edited.mimeType,
                 content: EMPTY_BYTES,
-                disk: edited.disk,
+                disk: resultDisk,
               },
           `${sendKey(input)}:file`,
         );
@@ -666,8 +671,8 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
           (edited.convertedFrom === undefined ? '' : ` ${CONVERTED_PPT_NOTE}`),
       };
     } finally {
-      // Результат на диске - временный файл: убираем при любом исходе.
-      await edited.disk?.dispose();
+      // Результат на диске - временный файл: убираем при любом исходе, если его не забрал буфер.
+      await resultDisk?.dispose();
     }
   },
 });

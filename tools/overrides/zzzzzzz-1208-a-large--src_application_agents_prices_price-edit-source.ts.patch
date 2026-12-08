@@ -1,0 +1,48 @@
+--- src/application/agents/prices/price-edit-source.ts
++++ src/application/agents/prices/price-edit-source.ts
+@@ -8,6 +8,7 @@
+ import { defineTool } from '@business-ai/core';
+ import { extensionOf, requirePort, stableHash } from '@business-ai/core';
+ import { workSubject } from '../shared/work-owner.owned';
++import { offerDiskOwnership } from '../shared/disk-ownership';
+ import { chatThreadOf } from '@business-ai/core';
+ import { changeFileRecipient, CHANGES_FILE_FORMAT, type PricesDeps } from './deps';
+ import { parseSource } from './parse-cache';
+@@ -587,6 +588,10 @@
+       edited.convertedFrom === undefined
+         ? fileName
+         : sourceFileName(supplier?.name ?? input.supplierId, day, edited.fileName);
++    // Результат на диске уходит каналу с правом забрать владение: буфер хода (один файл правки
++    // за ход) держит большую таблицу на диске до отправки в конце хода и удаляет сам, тогда
++    // уборка ниже ничего не делает. Без буфера файл удаляется здесь после отправки, как раньше.
++    const resultDisk = edited.disk === undefined ? undefined : offerDiskOwnership(edited.disk);
+     try {
+       const skipped = [
+         ...plan.skipped,
+@@ -625,13 +630,13 @@
+         // дублировали друг друга по смыслу, решение владельца 03.11).
+         await deps.chat.sendFile(
+           threadId,
+-          edited.disk === undefined
++          resultDisk === undefined
+             ? { name: sendName, mimeType: edited.mimeType, content: edited.bytes }
+             : {
+                 name: sendName,
+                 mimeType: edited.mimeType,
+                 content: EMPTY_BYTES,
+-                disk: edited.disk,
++                disk: resultDisk,
+               },
+           `${sendKey(input)}:file`,
+         );
+@@ -656,8 +661,8 @@
+           (edited.convertedFrom === undefined ? '' : ` ${CONVERTED_PPT_NOTE}`),
+       };
+     } finally {
+-      // Результат на диске - временный файл: убираем при любом исходе.
+-      await edited.disk?.dispose();
++      // Результат на диске - временный файл: убираем при любом исходе, если его не забрал буфер.
++      await resultDisk?.dispose();
+     }
+   },
+ });
