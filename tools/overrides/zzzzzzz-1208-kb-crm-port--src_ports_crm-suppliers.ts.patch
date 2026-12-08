@@ -1,0 +1,98 @@
+--- src/ports/crm-suppliers.ts
++++ src/ports/crm-suppliers.ts
+@@ -18,9 +18,74 @@
+   position?: string;
+   email?: string;
+   phone?: string;
++  /**
++   * Уровень ЛПР - подпись варианта как в CRM («менеджер», «руководитель отдела», «директор,
++   * собственник»); роль контакта карточки из неё выводит потребитель (patch-137).
++   */
++  role?: string;
++  /** «Комментарий о контакте» из CRM (patch-137). */
++  note?: string;
+ }
+ 
+ /**
++ * Поля анкеты поставщика в CRM (patch-137, решение владельца 08.12). Ключ - смысл поля, а не код
++ * портала: соответствие кодам (`ufCrm_*`) знает адаптер. Порядок - как в ТЗ.
++ */
++export const CRM_PROFILE_FIELDS = [
++  'supplierType',
++  'supplierKinds',
++  'region',
++  'productionCity',
++  'warehouseAddress',
++  'productGroups',
++  'materials',
++  'technologies',
++  'personalizationTypes',
++  'paymentTerms',
++  'paymentNotes',
++  'vat',
++  'documentFlow',
++  'edoTerms',
++  'minBatch',
++  'leadTime',
++  'deliveryTerms',
++  'freeDelivery',
++  'agencyDiscount',
++  'extraDiscounts',
++  'minOrderAmount',
++  'foundedYear',
++  'customers',
++  'strengths',
++  'weaknesses',
++  'competitiveAdvantages',
++  'samples',
++  'signalSamples',
++  'claims',
++  'packaging',
++  'designers',
++  'marketing',
++  'marketingExtra',
++  'training',
++  'additionalServices',
++  'qualityControl',
++  'okved',
++  'turnover',
++  'turnoverYear',
++  'employeeCount',
++  'priceSegment',
++] as const;
++
++/** Смысловой ключ поля анкеты поставщика в CRM. */
++export type CrmProfileField = (typeof CRM_PROFILE_FIELDS)[number];
++
++/**
++ * Значение поля анкеты как в CRM: текст; у списка - подписи выбранных вариантов (не их id),
++ * множественный выбор - массив подписей; деньги - строка портала («123456|RUB»); да/нет - 'Y'
++ * или 'N'. Разбор (число, год, ставка НДС, вид поставщика) делает потребитель.
++ */
++export type CrmProfileValue = string | string[];
++
++/**
+  * Компания-поставщик CRM. Значения как в CRM: проверку (контрольная сумма ИНН, формат сайта и
+  * телефона) делает потребитель, адаптер её не навязывает.
+  */
+@@ -40,6 +105,20 @@
+   phones: string[];
+   contacts: CrmSupplierContact[];
+   /**
++   * Поля анкеты поставщика (patch-137). Пустое поле адаптер не отдаёт (ключа нет); нет самого
++   * объекта - адаптер анкету не читает. Уволенных контактов в `contacts` нет.
++   */
++  profile?: Partial<Record<CrmProfileField, CrmProfileValue>>;
++  /**
++   * Комментарий компании как в CRM. Потребитель берёт из него ТОЛЬКО почту, телефон и сайт;
++   * свободный текст в карточку не переносится (patch-137).
++   */
++  comments?: string;
++  /** Руководитель из реквизитов (RQ_DIRECTOR). */
++  director?: string;
++  /** Полное юридическое название из реквизитов (RQ_COMPANY_FULL_NAME). */
++  fullLegalName?: string;
++  /**
+    * Компания из «запаса по времени» перед курсором: её время изменения не позже курсора, и
+    * читается она повторно на случай запоздавшей записи в CRM. Не занимает предел порции и не
+    * двигает курсор; для остальных компаний поля нет.
