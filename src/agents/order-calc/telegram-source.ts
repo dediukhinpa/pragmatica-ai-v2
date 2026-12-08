@@ -16,6 +16,7 @@ import {
   TELEGRAM_QUERIES_PER_POSITION_MAX,
   channelKeywords,
   channelQueriesOf,
+  isTelegramRateLimit,
   rankPostsByKeywords,
   type ChannelKeywords,
 } from '../../kit/domain/telegram-query';
@@ -135,6 +136,12 @@ const UNEXPECTED_REASON = 'unexpected';
  * позиций по кругу - сначала главные слова всех позиций, затем пары с прилагательным.
  */
 const TELEGRAM_QUERIES_MAX = 6;
+/**
+ * Опрос канала прекращается, когда постов набрано `maxPosts` × этот множитель: модели всё
+ * равно уходят только лучшие `maxPosts`, а лишний запрос приближает отказ Telegram по лимиту.
+ * Запас вдвое оставляет коду выбор при упорядочивании по словам позиции.
+ */
+const TELEGRAM_ENOUGH_POSTS_FACTOR = 2;
 /** Постов разбирается моделью одновременно (бережём шлюз и лимит запросов). */
 const EXTRACT_CONCURRENCY = 3;
 /** Предел ожидания разбора одного поста, мс. */
@@ -242,9 +249,13 @@ interface ChannelHits {
 
 /**
  * Посты по запросам без повторов (каждый запрос - до `maxPosts` постов; порядок и отбор делает
- * вызывающий). Сбой запроса, в том числе отказ по лимиту Telegram (429), останавливает опрос:
- * повторять запросы к каналу, который уже отказал, нельзя. Сбой первого запроса - источник
- * недоступен; позже - работаем с найденным, а выдача помечается неполной.
+ * вызывающий). Ревью patch-135 (находка 4):
+ * - отказ по лимиту Telegram (429) прекращает опрос: повторять запросы к каналу, который уже
+ *   отказал по лимиту, нельзя;
+ * - другой сбой запроса (таймаут, 5xx, сеть) не отключает источник: пробуем следующий запрос;
+ * - набрано `maxPosts` × `TELEGRAM_ENOUGH_POSTS_FACTOR` постов - остальные запросы не нужны.
+ * Источник недоступен (исключение наружу), только если не удался ни один запрос; если удалась
+ * часть - работаем с найденным, выдача помечается неполной.
  */
 async function collectPosts(
   channel: TelegramChannelDeps,
@@ -253,11 +264,16 @@ async function collectPosts(
 ): Promise<ChannelHits> {
   const posts: TelegramPost[] = [];
   const seen = new Set<string>();
+  const enough = channel.maxPosts * TELEGRAM_ENOUGH_POSTS_FACTOR;
   let asked = 0;
+  let succeeded = 0;
+  let failure: unknown;
   for (const query of queries) {
+    if (posts.length >= enough) break;
     asked += 1;
     try {
       const found = await channel.source.search(query, channel.maxPosts, { signal });
+      succeeded += 1;
       for (const post of found) {
         const key = `${post.channel}/${post.messageId}`;
         if (seen.has(key)) continue;
@@ -266,11 +282,13 @@ async function collectPosts(
       }
     } catch (error) {
       // Отмена хода - не сбой источника: дальше идти незачем.
-      if (signal?.aborted === true || asked === 1) throw error;
-      return { posts, asked, partial: true };
+      if (signal?.aborted === true) throw error;
+      failure = error;
+      if (isTelegramRateLimit(error)) break;
     }
   }
-  return { posts, asked, partial: false };
+  if (succeeded === 0 && failure !== undefined) throw failure;
+  return { posts, asked, partial: succeeded < asked };
 }
 
 /** Цены поста по позициям заявки; прежняя одна цена без позиции - только для одной позиции. */

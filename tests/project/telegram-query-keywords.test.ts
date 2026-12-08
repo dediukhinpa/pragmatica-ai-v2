@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { DomainError } from '@business-ai/core';
+import { ServiceError } from '@business-ai/adapters';
+import {
+  HttpTelegramChannelSource,
+} from '../../src/kit/adapters/http/http-telegram-channel-source';
 import { MemoryTelegramPostExtractor } from '../../src/kit/adapters/memory/telegram-channel-source';
 import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
 import { loadSourceResult } from '../../src/agents/order-calc/state';
@@ -7,6 +10,7 @@ import {
   TELEGRAM_QUERIES_PER_POSITION_MAX,
   channelKeywords,
   channelQueriesOf,
+  isTelegramRateLimit,
   rankPostsByKeywords,
 } from '../../src/kit/domain/telegram-query';
 import type { PurchaseRequest } from '../../src/kit/domain/models';
@@ -29,21 +33,42 @@ const STUB_MIN_PREFIX = 3;
 /** Сколько последних букв слова запроса заглушка отбрасывает (окончание). */
 const STUB_ENDING_LETTERS = 2;
 const REQUEST_ID = 'req-tg-keywords';
+/** Отказ Telegram по лимиту поиска (шлюз отвечает 429). */
+const STATUS_RATE_LIMIT = 429;
+/** Временный сбой шлюза, не лимит. */
+const STATUS_UNAVAILABLE = 503;
+
+/** Сбой сервиса чтения канала в том виде, в каком его отдаёт HTTP-клиент адаптера. */
+function serviceFailure(status: number): ServiceError {
+  return new ServiceError(`Сервис чтения канала временно недоступен (${status}).`, {
+    kind: 'status',
+    status,
+    retryable: true,
+  });
+}
 
 /**
  * Заглушка tg-reader с поведением поиска Telegram: пост найден, только если в нём есть каждое
- * слово запроса (по началу слова, без окончания); свежие первыми. Отказ (например, 429) можно
- * задать на N-й запрос.
+ * слово запроса (по началу слова, без окончания); свежие первыми. Отказ (429 или другой статус)
+ * можно задать на N-й запрос или начиная с него.
  */
 class TelegramLikeSource implements TelegramChannelSource {
   readonly queries: string[] = [];
   private failOn: number | null = null;
+  private failStatus = STATUS_RATE_LIMIT;
+  private readonly failures = new Map<number, number>();
 
   constructor(private readonly posts: readonly TelegramPost[]) {}
 
-  /** Отказать на запросе с этим номером (с 1) и на всех следующих. */
-  failFrom(index: number): void {
+  /** Отказывать со статусом `status` на запросе с этим номером (с 1) и на всех следующих. */
+  failFrom(index: number, status: number = STATUS_RATE_LIMIT): void {
     this.failOn = index;
+    this.failStatus = status;
+  }
+
+  /** Отказать со статусом `status` только на запросе с этим номером (с 1). */
+  failAt(index: number, status: number): void {
+    this.failures.set(index, status);
   }
 
   async search(
@@ -53,9 +78,11 @@ class TelegramLikeSource implements TelegramChannelSource {
   ): Promise<TelegramPost[]> {
     options.signal?.throwIfAborted();
     this.queries.push(query);
-    if (this.failOn !== null && this.queries.length >= this.failOn) {
-      throw new DomainError('external_failure', 'Сервис чтения канала: 429', { retryable: true });
-    }
+    const number = this.queries.length;
+    const status =
+      this.failures.get(number) ??
+      (this.failOn !== null && number >= this.failOn ? this.failStatus : undefined);
+    if (status !== undefined) throw serviceFailure(status);
     const words = normalize(query).split(/\s+/u).filter((word) => word !== '');
     if (words.length === 0) return [];
     return this.posts
@@ -323,5 +350,66 @@ describe('поиск по каналу на заглушке tg-reader (14 по�
     const stored = await loadSourceResult(deps, REQUEST_ID, 'telegram');
     expect(stored).toMatchObject({ status: 'ok', reason: 'queries_failed' });
     expect(stored?.candidates.map((candidate) => candidate.name)).toEqual(['Компания Альфа']);
+  });
+
+  test('сбой не по лимиту (503) на первом запросе: спрашиваем дальше', async () => {
+    const { deps, source } = await channelWith(
+      [post('Альфа', 3, 'Керамические кружки.')],
+      ['Кружка керамическая с логотипом 330 мл'],
+    );
+    source.failAt(1, STATUS_UNAVAILABLE);
+    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+    expect(source.queries).toEqual(['кружка', 'кружка керамическая']);
+    const stored = await loadSourceResult(deps, REQUEST_ID, 'telegram');
+    expect(stored).toMatchObject({ status: 'ok', reason: 'queries_failed' });
+    expect(stored?.candidates.map((candidate) => candidate.name)).toEqual(['Компания Альфа']);
+  });
+
+  test('все запросы упали не по лимиту: заданы все, канал недоступен', async () => {
+    const { deps, source } = await channelWith(
+      [post('Альфа', 3, 'Керамические кружки.')],
+      ['Кружка керамическая с логотипом 330 мл'],
+    );
+    source.failFrom(1, STATUS_UNAVAILABLE);
+    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+    expect(source.queries).toEqual(['кружка', 'кружка керамическая']);
+    const stored = await loadSourceResult(deps, REQUEST_ID, 'telegram');
+    expect(stored).toMatchObject({ status: 'unavailable', reason: 'external_failure' });
+  });
+
+  test('постов набрано вдвое больше maxPosts: остальные запросы не задаются', async () => {
+    const { deps, source } = await channelWith(
+      [
+        post('Альфа', 3, 'Керамические кружки.'),
+        post('Бета', 4, 'Фарфоровые вазы под нанесение.'),
+        post('Гамма', 5, 'Кружки керамические, деколь.'),
+      ],
+      ['Кружка керамическая', 'Ваза фарфоровая'],
+      1,
+    );
+    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+    // maxPosts = 1: по одному посту на запрос, после двух постов опрос прекращается.
+    expect(source.queries).toEqual(['кружка', 'ваза']);
+    const stored = await loadSourceResult(deps, REQUEST_ID, 'telegram');
+    expect(stored).toMatchObject({ status: 'ok' });
+    expect(stored?.reason).toBeUndefined();
+  });
+
+  test('isTelegramRateLimit: 429 адаптера - лимит; 503 и прочие сбои - нет', async () => {
+    const errorOf = (status: number): Promise<unknown> =>
+      new HttpTelegramChannelSource({
+        baseUrl: 'http://tg-reader.test',
+        fetchFn: async () => new Response('{}', { status }),
+      })
+        .search('кружка', 5)
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+    expect(isTelegramRateLimit(await errorOf(STATUS_RATE_LIMIT))).toBe(true);
+    expect(isTelegramRateLimit(await errorOf(STATUS_UNAVAILABLE))).toBe(false);
+    expect(isTelegramRateLimit({ kind: 'rate_limited' })).toBe(true);
+    expect(isTelegramRateLimit(new Error('сбой'))).toBe(false);
+    expect(isTelegramRateLimit(undefined)).toBe(false);
   });
 });
