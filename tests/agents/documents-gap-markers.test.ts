@@ -72,7 +72,7 @@ type Deps = DocumentsDeps & { chat: MemoryChatChannel; renderer: CapturingRender
 
 /** Шаблон со всеми метками шаблона из реестра: `{{метка}}` на каждую, плюс строка позиций. */
 function templateText(templateId: string): string {
-  const nda = templateId === 'mg_nda';
+  const nda = CONTRACT_TEMPLATES.find((item) => item.id === templateId)?.variant === 'nda';
   const labels = [
     ...templateLabels(templateId).filter((label) => !CONDITIONAL_BLOCK_LABELS.has(label)),
     ...(nda ? COMPUTED_NDA_LABELS : COMPUTED_CONTRACT_LABELS),
@@ -149,7 +149,7 @@ describe('пропуски в договоре и NDA превращаются �
       expect(countMarkers(text)).toBeGreaterThanOrEqual(check.missingLabels.length - 1);
       expect(out.unfilled.length).toBe(check.questions.length);
       // Позиция без характеристик и срока: маркеры в ячейках, а не пустота.
-      if (id !== 'mg_nda') {
+      if (CONTRACT_TEMPLATES.find((item) => item.id === id)?.variant !== 'nda') {
         expect(text).toContain(gapMarker('характеристики позиций'));
         expect(text).toContain(gapMarker('срок по позициям'));
       }

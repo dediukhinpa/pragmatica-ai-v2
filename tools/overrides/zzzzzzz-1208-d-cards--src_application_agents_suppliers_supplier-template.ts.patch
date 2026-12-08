@@ -1,0 +1,141 @@
+--- src/application/agents/suppliers/supplier-template.ts
++++ src/application/agents/suppliers/supplier-template.ts
+@@ -1,5 +1,4 @@
+ import { PACKAGING_KIND_LABELS, PACKAGING_KINDS, PACKAGING_PRICING_LABELS, PACKAGING_PRICINGS } from '../../../domain/supplier-card-full';
+-import { MAX_PERCENT, MIN_PERCENT } from '../../../domain/supplier-card-values';
+ import { allowedVatRatesText } from '../../../domain/vat';
+ import type { ExportedFile, TableExporter, TableSheet } from '@business-ai/core';
+ 
+@@ -38,7 +37,9 @@
+   'phone',
+   'email',
+   'messenger',
++  'contactRoles',
+   // 10.3 Условия работы
++  'pricingSystem',
+   'agencyDiscount',
+   'discounts',
+   'minOrderAmount',
+@@ -146,7 +147,28 @@
+   return { key, section, header, aliases, hint, required, example };
+ }
+ 
+-export const SUPPLIER_TEMPLATE_COLUMNS: readonly SupplierTemplateColumn[] = [
++/**
++ * Колонки прежних шаблонов, которых нет в инструкции заказчика (решение владельца 08.12.2026,
++ * см. EMPLOYEE_HIDDEN_CARD_KEYS в card-view.ts): вид, краткая сводка, руководитель, мессенджер,
++ * скидка для агентства, бренды, регионы, город производства, эксклюзивность. В шаблон, анкету и
++ * выгрузку по полям они не выводятся. Загрузка файла прежнего шаблона их по-прежнему узнаёт и
++ * разбирает: колонка не ломает распознавание, значение записывается как раньше (списки
++ * дополняются, пустая ячейка ничего не стирает), а данные в базе остаются.
++ */
++export const HIDDEN_SUPPLIER_COLUMN_KEYS: readonly SupplierColumnKey[] = [
++  'supplierKinds',
++  'analytics',
++  'directorName',
++  'messenger',
++  'agencyDiscount',
++  'brands',
++  'regions',
++  'productionCity',
++  'exclusivity',
++];
++
++/** Все колонки, которые узнаёт загрузка файла, включая скрытые колонки прежних шаблонов. */
++export const SUPPLIER_FILE_COLUMNS: readonly SupplierTemplateColumn[] = [
+   column('name', S101, 'Название*', SUPPLIER_TEMPLATE_EXAMPLE_NAME,
+     'Название поставщика с формой собственности (ООО «Ромашка»). Обязательно.',
+     ['название', 'название поставщика', 'название компании', 'наименование', 'поставщик', 'name'],
+@@ -158,7 +180,8 @@
+     'готовая складская продукция, контрактная продукция или услуги по нанесению. ' + HINT_LIST,
+     ['вид', 'вид поставщика', 'виды поставщика']),
+   column('status', S101, 'Тип поставщика', 'потенциальный',
+-    'действующий, потенциальный или не действующий. Пусто - потенциальный. ' + HINT_LIST +
++    'действующий, потенциальный, прочий или не действующий. Пусто - потенциальный. ' +
++      HINT_LIST +
+       ' Прежние «новый» и «не работаем» тоже понимаются.',
+     ['тип', 'тип поставщика', 'типы поставщика', 'статус', 'status']),
+   column('analytics', S101, 'Краткая сводка', 'делает ежедневники на заказ, своя фабрика',
+@@ -195,6 +218,15 @@
+     ['email', 'e mail', 'почта', 'электронная почта', 'адрес почты']),
+   column('messenger', S102, 'Мессенджер', '@romashka_sales', 'Ник или номер в мессенджере.',
+     ['мессенджер', 'telegram', 'whatsapp', 'мессенджеры']),
++  column('contactRoles', S102, 'Роль контакта', 'ответственный за работу с Прагматикой',
++    'Обязательные контакты по инструкции: генеральный директор, владелец (основных владельцев ' +
++      'может быть несколько), ответственный за работу с Прагматикой. Один человек может ' +
++      'занимать несколько ролей - через точку с запятой; другим контактам роль не нужна.',
++    ['роль контакта', 'роли контакта', 'роль', 'роли']),
++  column('pricingSystem', S103, 'Система ценообразования', 'для агентства -15% от розницы',
++    'Система ценообразования у поставщика: для разных товаров и услуг, для конечного ' +
++      'заказчика, для рекламного агентства, условия для Прагматики. Свободный текст.',
++    ['система ценообразования', 'система ценообразования у поставщика', 'ценообразование']),
+   column('agencyDiscount', S103, 'Скидка для агентства, %', '10',
+     'Размер скидки от цены поставщика для рекламного агентства: число от 0 до 100 ' +
+       '(например 5 или 5,5), знак % можно не писать.',
+@@ -320,6 +352,10 @@
+     ['заметка', 'заметки', 'примечание', 'комментарий', 'note']),
+ ];
+ 
++/** Колонки шаблона, анкеты и выгрузки: без скрытых (HIDDEN_SUPPLIER_COLUMN_KEYS). */
++export const SUPPLIER_TEMPLATE_COLUMNS: readonly SupplierTemplateColumn[] =
++  SUPPLIER_FILE_COLUMNS.filter((column) => !HIDDEN_SUPPLIER_COLUMN_KEYS.includes(column.key));
++
+ /**
+  * Правило ячеек колонки для файла шаблона: список значений, числовой формат или текстовый
+  * формат (Excel иначе превратит код «47.10» в число 47,1 и потеряет нуль).
+@@ -330,16 +366,14 @@
+   | { kind: 'number'; key: SupplierColumnKey; header: string; format: string; min: number;
+       max: number };
+ 
+-/** Числовой формат Excel для процентов (до сотых). */
+-const PERCENT_NUMBER_FORMAT = '0.##';
+-
+ function headerOfKey(key: SupplierColumnKey): string {
+   return SUPPLIER_TEMPLATE_COLUMNS.find((item) => item.key === key)?.header ?? key;
+ }
+ 
+ /**
+- * Правила ячеек листа «Поставщики»: выпадающие списки (упаковка и стоимость упаковки),
+- * числовой формат (скидка) и текстовый (ОКВЭД, оборот по годам). Колонка «НДС» принимает и
++ * Правила ячеек листа «Поставщики»: выпадающие списки (упаковка и стоимость упаковки) и
++ * текстовый формат (ОКВЭД, оборот по годам). Числовой формат скидки для агентства снят вместе
++ * с колонкой (08.12.2026); вид правила `number` оставлен для сборщика файла. Колонка «НДС» принимает и
+  * число, и «без НДС», поэтому числового ограничения не получает. Файл шаблона собирает
+  * `build_supplier_template.py`.
+  */
+@@ -358,14 +392,6 @@
+       values: PACKAGING_PRICINGS.map((code) => PACKAGING_PRICING_LABELS[code]),
+     },
+     { kind: 'text', key: 'okved', header: headerOfKey('okved') },
+-    {
+-      kind: 'number',
+-      key: 'agencyDiscount',
+-      header: headerOfKey('agencyDiscount'),
+-      format: PERCENT_NUMBER_FORMAT,
+-      min: MIN_PERCENT,
+-      max: MAX_PERCENT,
+-    },
+     // Текст «год: сумма»: числовая проверка Excel отклонила бы запись по годам.
+     { kind: 'text', key: 'turnover', header: headerOfKey('turnover') },
+   ];
+@@ -443,8 +469,9 @@
+     .trim();
+ }
+ 
++// Загрузка узнаёт и скрытые колонки прежних шаблонов (SUPPLIER_FILE_COLUMNS).
+ const HEADER_LOOKUP: ReadonlyMap<string, SupplierColumnKey> = new Map(
+-  SUPPLIER_TEMPLATE_COLUMNS.flatMap((column) =>
++  SUPPLIER_FILE_COLUMNS.flatMap((column) =>
+     [column.header, ...column.aliases].map(
+       (name) => [normalizeHeader(name), column.key] as [string, SupplierColumnKey],
+     ),
+@@ -533,6 +560,9 @@
+   const group = FIELD_GROUPS.get(normalized);
+   if (group !== undefined) return { kind: 'columns', columns: columnsByKeys(group) };
+   const options = AMBIGUOUS_FIELDS.get(normalized);
++  // Скрытая колонка из вариантов выпадает; остался один вариант - он и есть ответ.
++  const visible = options === undefined ? [] : columnsByKeys(options);
++  if (visible.length === 1) return { kind: 'columns', columns: visible };
+   if (options !== undefined) {
+     return {
+       kind: 'ambiguous',

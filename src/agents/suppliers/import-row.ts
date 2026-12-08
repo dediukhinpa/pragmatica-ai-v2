@@ -1,8 +1,11 @@
 import type { ZodIssue } from 'zod';
 import {
+  CONTACT_ROLES,
+  CONTACT_ROLE_LABELS,
   SUPPLIER_STATUS_LABELS,
   SUPPLIER_STATUSES,
   validateSupplierCard,
+  type ContactRole,
   type SupplierStatus,
 } from '../../kit/domain/supplier-card';
 import {
@@ -13,7 +16,7 @@ import {
 } from './card-fields';
 import { sanitizeSupplierCard } from './card-sanitize';
 import { columnKeyOfField, parseExtraRowFields, type CellGetter } from './import-row-fields';
-import { SUPPLIER_TEMPLATE_COLUMNS, type SupplierColumnKey } from './supplier-template';
+import { SUPPLIER_FILE_COLUMNS, type SupplierColumnKey } from './supplier-template';
 
 /**
  * Разбор ячеек одной строки шаблона в поля карточки. Вынесен из загрузки файлом: тем же
@@ -60,6 +63,38 @@ export function statusesOfCell(
   return codes.includes('unknown') ? 'unknown' : (codes as SupplierStatus[]);
 }
 
+const foldRole = (value: string): string => value.trim().toLowerCase().replaceAll('ё', 'е');
+
+/** Короткие названия ролей, которые сотрудники пишут вместо полных (как в инструкции). */
+const ROLE_ALIASES: Readonly<Record<string, ContactRole>> = {
+  директор: 'director',
+  'ген директор': 'director',
+  'ген. директор': 'director',
+  гендиректор: 'director',
+  собственник: 'owner',
+  учредитель: 'owner',
+  'основной владелец': 'owner',
+  'основные владельцы': 'owner',
+  ответственный: 'pragmatika_manager',
+};
+
+/**
+ * Роли контакта из ячейки (шаблон и анкета): код, подпись или короткое название, несколько -
+ * через «;», «,» или перевод строки. null - хоть одна не распознана; пусто - без ролей.
+ */
+export function parseContactRoles(text: string): ContactRole[] | null {
+  const words = text.split(LIST_SPLIT).map(foldRole).filter((word) => word !== '');
+  const roles: ContactRole[] = [];
+  for (const word of words) {
+    const role =
+      CONTACT_ROLES.find((item) => item === word || foldRole(CONTACT_ROLE_LABELS[item]) === word) ??
+      ROLE_ALIASES[word];
+    if (role === undefined) return null;
+    if (!roles.includes(role)) roles.push(role);
+  }
+  return roles;
+}
+
 function listOf(value: string | undefined): string[] | undefined {
   if (value === undefined) return undefined;
   const items = value
@@ -70,7 +105,8 @@ function listOf(value: string | undefined): string[] | undefined {
 }
 
 function headerOf(key: SupplierColumnKey | undefined): string {
-  const column = SUPPLIER_TEMPLATE_COLUMNS.find((item) => item.key === key);
+  // Скрытые колонки прежних шаблонов тоже называются своим заголовком.
+  const column = SUPPLIER_FILE_COLUMNS.find((item) => item.key === key);
   return column === undefined ? 'поле' : column.header.replace('*', '');
 }
 
@@ -110,7 +146,9 @@ export function parseSupplierCells(get: CellGetter): RowParse {
   const warnings: string[] = [];
   const statuses = statusesOfCell(get('status'));
   if (statuses === 'unknown') {
-    warnings.push('Статус: допустимы «действующий», «потенциальный», «не действующий».');
+    warnings.push(
+      'Статус: допустимы «действующий», «потенциальный», «прочий», «не действующий».',
+    );
   }
   const contact: ContactFields = {
     ...(get('contactName') === undefined ? {} : { fullName: get('contactName') }),
@@ -121,6 +159,17 @@ export function parseSupplierCells(get: CellGetter): RowParse {
     isPrimary: true,
   };
   const hasContact = Object.keys(contact).length > 1;
+  // Роль сама по себе контакта не создаёт: нужен человек (ФИО, почта или телефон).
+  const rolesCell = get('contactRoles');
+  const roles = rolesCell === undefined ? [] : parseContactRoles(rolesCell);
+  if (roles === null) {
+    warnings.push(
+      `Роль контакта: допустимы ${CONTACT_ROLES.map((role) => `«${CONTACT_ROLE_LABELS[role]}»`)
+        .join(', ')}.`,
+    );
+  } else if (hasContact && roles.length > 0) {
+    contact.roles = roles;
+  }
   const terms = {
     ...(get('payment') === undefined ? {} : { payment: get('payment') }),
     ...(get('delivery') === undefined ? {} : { delivery: get('delivery') }),

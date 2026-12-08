@@ -147,8 +147,8 @@ export const cardViewSchema = z.object({
   website: z.string().optional(),
   contacts: z.array(maskedContactSchema),
   categories: z.array(z.string()),
-  brands: z.array(z.string()),
-  regions: z.array(z.string()),
+  // Бренды и регионы в карточке не показываются (решение владельца 08.12.2026, см.
+  // EMPLOYEE_HIDDEN_CARD_KEYS): поиск по бренду работает, но значения модели не отдаются.
   terms: z.record(z.string()),
   recentNotes: z.array(z.string()),
   /** Поля разд. 10 ТЗ по разделам, пустые не печатаются; без логотипа и файлов. */
@@ -195,8 +195,6 @@ export function cardViewForModel(card: SupplierCard): CardView {
     ...(card.website === undefined ? {} : { website: maskDigitSeries(card.website) }),
     contacts: ordered.map(maskedContact),
     categories: card.supplies.categories.map(maskDigitSeries),
-    brands: card.supplies.brands.map(maskDigitSeries),
-    regions: card.supplies.regions.map(maskDigitSeries),
     terms,
     recentNotes: card.notes.slice(-NOTES_IN_RESULT).map((note) => maskDigitSeries(note.text)),
     ...(details === '' ? {} : { details }),

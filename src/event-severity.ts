@@ -124,6 +124,10 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_rating_model_limit: 'warning',
   shortlist_compare_failed: 'warning',
   shortlist_compare_partial: 'info',
+  // П.2 от 07.12: вид запроса (числа и вид, без текста заявки) и сбой чтения видов пула -
+  // шорт-лист собирается без группировки по виду.
+  shortlist_supply_kind: 'info',
+  shortlist_pool_kinds_failed: 'warning',
   // Веб-поиск с моделью: сбой не ломает ход, есть запасной путь (запросы по названиям позиций,
   // кандидат без обогащения), поэтому warning, а не serious.
   web_enrich_model_failed: 'warning',
@@ -180,6 +184,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Пункты отчёта не потеряны, но их никто не видит: ждут получателя или следующей отправки.
   supplier_crm_report_no_recipient: 'warning',
   supplier_crm_report_failed: 'warning',
+  // Разовая разметка типов по Bitrix24 (08.12.2026): карточка не записана, повтор запуска.
+  supplier_types_bitrix_write_failed: 'warning',
   // Этап 222: обзор почты сотрудников и предложения завести карточки. Сбой оценки письма или
   // ящика одного сотрудника - пропуск без остановки прохода; закрытое после предела повторов
   // письмо и сбой записи ответа - потеря сведений, на неё смотрит человек. Итог прохода и ответ
@@ -224,6 +230,10 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   sla_check_retired: 'info',
   bitrix24_user_contact: 'info',
   price_disk_sync: 'info',
+  // П.5 от 07.12: второй проход по диску, пока идёт первый, пропускается.
+  price_disk_pass_busy: 'info',
+  // П.4 от 07.12: сверка имени файла моделью; сбой и предел - вопрос сотруднику, не авария.
+  price_disk_supplier_model: 'info',
   // Тема 4 этапа 151: акционное вложение письма пропущено при индексации.
   price_mail_promo_skipped: 'info',
   price_disk_supplier_failed: 'warning',

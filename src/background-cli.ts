@@ -26,7 +26,15 @@ import {
   parseSurveyArgs,
   runSurveyCommand,
 } from './background-mail-survey';
+import {
+  EXIT_ERROR as TYPES_EXIT_ERROR,
+  parseSupplierTypesArgs,
+  runSupplierTypesCommand,
+  type SupplierTypesDeps,
+} from './background-supplier-types';
 import type { BackgroundCommands } from './background-wiring';
+import { crmSupplierPortsOf } from './adapters/crm-supplier-ports';
+import { pragmatikaPortsOf } from './ports';
 import { pragmatikaRuntime } from './runtime';
 
 /**
@@ -34,7 +42,9 @@ import { pragmatikaRuntime } from './runtime';
  *
  * - `mail-info-backfill` - проход по общему ящику (`--report`, `--apply`, `--recheck`);
  * - `mail-trust-survey` - обследование доверия к отправителям почты (только чтение);
- * - `crm-suppliers-sync` - проход по компаниям CRM: без `--apply` пробный, без единой записи.
+ * - `crm-suppliers-sync` - проход по компаниям CRM: без `--apply` пробный, без единой записи;
+ * - `supplier-types-bitrix` - разовая разметка типов поставщиков по Bitrix24 и список «прочих»
+ *   в Word (`--inspect`, затем `--field`/`--map`, запись - только `--apply`).
  *
  * В прежней сборке это три отдельные точки входа без расписания и флага включения. Проход по CRM
  * теперь умеет запускать и служба (ночью, по флагу): одновременные запуски с записью разводит
@@ -44,14 +54,19 @@ import { pragmatikaRuntime } from './runtime';
  * (повторить запуск).
  */
 
-/** Команда прохода по CRM: только ей нужен портал. */
+/** Команда прохода по CRM: ей нужен портал. */
 const CRM_COMMAND = 'crm-suppliers-sync';
+/** Разметка типов поставщиков по Bitrix24 (08.12.2026): ей тоже нужен портал. */
+const TYPES_COMMAND = 'supplier-types-bitrix';
+/** Команды, для которых собирается портал Bitrix24. */
+const PORTAL_COMMANDS: readonly string[] = [CRM_COMMAND, TYPES_COMMAND];
 
 /** Имена команд. */
 export const BACKGROUND_COMMAND_NAMES = [
   'mail-info-backfill',
   'mail-trust-survey',
   CRM_COMMAND,
+  TYPES_COMMAND,
 ] as const;
 
 /** Имя одной из команд. */
@@ -103,6 +118,33 @@ async function runCrmSync(
   return runCrmSyncCommand(args, { runner: pass }, print);
 }
 
+async function runSupplierTypes(
+  argv: readonly string[],
+  env: BackgroundCommandEnv,
+  deps: SupplierTypesDeps | undefined,
+  print: (line: string) => void,
+): Promise<number> {
+  const args = parseSupplierTypesArgs(argv);
+  if ('error' in args) {
+    print(args.error);
+    return TYPES_EXIT_ERROR;
+  }
+  if (!env.bitrix24Configured) {
+    print('не заданы переменные: BITRIX24_WEBHOOK_URL');
+    return TYPES_EXIT_ERROR;
+  }
+  if (deps === undefined) {
+    print('портал CRM-поставщиков или база карточек не собраны');
+    return TYPES_EXIT_ERROR;
+  }
+  return runSupplierTypesCommand(args, deps, print);
+}
+
+/** Зависимости команд, которые собираются не в `BackgroundCommands`. */
+export interface ExtraCommandDeps {
+  supplierTypes?: SupplierTypesDeps | undefined;
+}
+
 /**
  * Выполнить команду по имени. Зависимости команды берутся из `commands` только когда она
  * выбрана (обследование не открывает каталог ящиков, пока его не просили).
@@ -114,12 +156,14 @@ export async function runBackgroundCommand(
   commands: BackgroundCommands,
   env: BackgroundCommandEnv,
   print: (line: string) => void,
+  extraDeps: ExtraCommandDeps = {},
 ): Promise<number> {
   if (!isCommandName(name)) {
     print(USAGE);
     return EXIT_ERROR;
   }
   if (name === CRM_COMMAND) return runCrmSync(argv, commands, env, print);
+  if (name === TYPES_COMMAND) return runSupplierTypes(argv, env, extraDeps.supplierTypes, print);
   if (name === 'mail-trust-survey') {
     const args = parseSurveyArgs(argv);
     if ('error' in args) {
@@ -146,6 +190,23 @@ export async function runBackgroundCommand(
   );
 }
 
+/**
+ * Зависимости разметки типов: карточки и чтение CRM из портов проекта (сборка агентов в
+ * `assembly` их не отдаёт); портала нет - `undefined`.
+ */
+function supplierTypesDepsOf(
+  extra: Readonly<Record<string, unknown>> | undefined,
+): SupplierTypesDeps | undefined {
+  const crmPorts = crmSupplierPortsOf(extra);
+  if (crmPorts?.types === undefined) return undefined;
+  return {
+    crm: crmPorts.crm,
+    types: crmPorts.types,
+    suppliers: pragmatikaPortsOf(extra).suppliers,
+    clock: { now: () => new Date() },
+  };
+}
+
 /** Собрать приложение на заглушках чата и CRM, выполнить команду, закрыть приложение. */
 async function main(argv: readonly string[]): Promise<number> {
   const [name = '', ...rest] = argv;
@@ -167,10 +228,10 @@ async function main(argv: readonly string[]): Promise<number> {
     url: config.database.url,
     maxConnections: config.database.poolSize,
   });
-  // Портал нужен только проходу по CRM, и только на чтение: в чат команды не пишут. Ограничитель
+  // Портал нужен только командам по CRM, и только на чтение: в чат команды не пишут. Ограничитель
   // частоты здесь свой, не общий со службой, поэтому проход лучше запускать вне рабочих часов.
   const portal =
-    name === CRM_COMMAND && config.bitrix24 !== undefined
+    PORTAL_COMMANDS.includes(name) && config.bitrix24 !== undefined
       ? createBitrix24Integrations(config.bitrix24)
       : undefined;
   const extra = project.ports?.({ config, portal, db });
@@ -195,7 +256,8 @@ async function main(argv: readonly string[]): Promise<number> {
       bitrix24Configured: config.bitrix24 !== undefined,
       ownCompanyRequisitesConfigured: commands.mailBackfill.ownCompanyRequisites.length > 0,
     };
-    return await runBackgroundCommand(name, rest, commands, env, print);
+    const supplierTypes = name === TYPES_COMMAND ? supplierTypesDepsOf(extra) : undefined;
+    return await runBackgroundCommand(name, rest, commands, env, print, { supplierTypes });
   } finally {
     await app.close();
   }

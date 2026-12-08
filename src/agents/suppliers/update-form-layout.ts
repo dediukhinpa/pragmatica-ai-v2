@@ -74,6 +74,7 @@ export const FORM_CONTACT_COLUMN_KEYS = [
   'phone',
   'email',
   'messenger',
+  'contactRoles',
 ] as const satisfies readonly SupplierColumnKey[];
 type FormContactColumnKey = (typeof FORM_CONTACT_COLUMN_KEYS)[number];
 
@@ -164,13 +165,8 @@ export const FORM_RECORD_LAYOUTS: Readonly<Record<FormRecordSheet, FormRecordLay
       { key: 'position', header: 'Должность', hint: 'Должность контакта.', width: MIDDLE },
       { key: 'phone', header: 'Телефон', hint: 'Например +7 900 000-00-00.', width: NARROW },
       { key: 'email', header: 'Email', hint: 'Адрес электронной почты.', width: MIDDLE },
-      {
-        key: 'messenger',
-        header: 'Мессенджер',
-        hint: 'Ник или номер.',
-        width: NARROW,
-        optional: true,
-      },
+      // Мессенджера нет в инструкции (решение владельца 08.12.2026): колонка снята, значение
+      // контакта при правке анкетой не меняется (правится только колонка, которая есть).
       {
         key: 'isPrimary',
         header: 'Основной контакт',

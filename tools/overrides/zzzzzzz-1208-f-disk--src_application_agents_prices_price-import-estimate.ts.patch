@@ -1,0 +1,52 @@
+--- src/application/agents/prices/price-import-estimate.ts
++++ src/application/agents/prices/price-import-estimate.ts
+@@ -1,7 +1,7 @@
+ import { estimateCallCostUsd, type ModelPriceTable } from '@business-ai/core';
+ import { extensionOf } from '@business-ai/core';
+ import { MAX_MARKDOWN_CHARS } from './read-price-file';
+-import { PRICE_DISK_SYNC_INTERVAL_MS, PRICE_DISK_SYNC_MAX_FILES } from './price-disk-sync';
++import { PRICE_DISK_SYNC_FILE_SPACING_MS } from './price-disk-sync';
+ 
+ /**
+  * Смета первичного импорта прайсов (без вызовов модели): по длине текста файлов оценивает
+@@ -100,9 +100,12 @@
+   /** Стоимость в долларах; `undefined`, если у алиаса модели нет цены (не придумывается). */
+   costUsd: number | undefined;
+   costRub: number | undefined;
+-  /** Сколько тиков синхронизации понадобится при пределе файлов за тик. */
++  /**
++   * Сколько проходов синхронизации понадобится: с 08.12 предела файлов за проход нет, все файлы
++   * ставит один проход (долгий - вместе с продолжениями).
++   */
+   ticks: number;
+-  /** Сколько часов займёт импорт при периодичности тика. */
++  /** Сколько часов займёт очередь запусков агента: файлы идут с интервалом полосы очереди. */
+   hours: number;
+ }
+ 
+@@ -124,7 +127,7 @@
+  * Токены одного файла с кэшем промпта. Агент читает ВСЕ страницы большого файла (по курсору),
+  * каждая лишняя страница - лишний шаг. На каждом шаге префикс прошлых шагов читается из кэша,
+  * а новое (база на первом шаге, затем текст и ответы) записывается в кэш. Между файлами кэш
+- * не переиспользуется: тик раз в 10 минут длиннее времени жизни кэша.
++ * не учитывается (осторожная оценка): запуски файлов разнесены по времени очереди.
+  */
+ function fileTokens(file: EstimateFile): FileTokens {
+   const chars = textCharsOf(file);
+@@ -171,7 +174,7 @@
+           cacheRead: cacheReadTokens,
+           output: outputTokens,
+         });
+-  const ticks = Math.ceil(input.files.length / PRICE_DISK_SYNC_MAX_FILES);
++  const ticks = input.files.length === 0 ? 0 : 1;
+   return {
+     files: input.files.length,
+     totalBytes,
+@@ -186,6 +189,6 @@
+         ? undefined
+         : Number((costUsd * input.rubPerUsd).toFixed(RUB_DECIMALS)),
+     ticks,
+-    hours: (ticks * PRICE_DISK_SYNC_INTERVAL_MS) / MS_PER_HOUR,
++    hours: (input.files.length * PRICE_DISK_SYNC_FILE_SPACING_MS) / MS_PER_HOUR,
+   };
+ }

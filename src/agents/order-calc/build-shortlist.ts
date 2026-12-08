@@ -36,7 +36,19 @@ import { loadCompleteness, loadSourceResult, saveProposal } from './state';
 import { enrichWithinReserve, withWebDetails } from './web-details';
 import { reserveSignal } from './turn-reserve';
 import { checkShownSites } from './site-check';
-import { offeringRequestOf, withSupplierProfiles } from './shortlist-profiles';
+import {
+  offeringRequestOf,
+  supplyTextOf,
+  withPoolKinds,
+  withSupplierProfiles,
+} from './shortlist-profiles';
+import {
+  REQUEST_SUPPLY_KINDS,
+  REQUEST_SUPPLY_KIND_BASES,
+  decideRequestSupplyKind,
+  type RequestSupplyKind,
+  type RequestSupplyKindBasis,
+} from '../../kit/domain/request-supply-kind';
 import { withShortlistReasons } from '../../kit/domain/shortlist-reason';
 
 interface BuildShortlistInput {
@@ -46,10 +58,17 @@ interface BuildShortlistInput {
   namedSuppliers?: string[] | undefined;
   /** Город или регион, названный сотрудником (как он его написал); нет - без приоритета. */
   location?: string | undefined;
+  /**
+   * Подсказка модели о виде запроса (решение 08.12.2026). Вид решает код по словам заявки;
+   * подсказка берётся, только если правило не нашло ни одного признака.
+   */
+  supplyKindHint?: RequestSupplyKind | undefined;
 }
 interface BuildShortlistOutput {
   requestId: string;
   version: string;
+  /** Вид запроса, по которому построен список, и кто его решил (код, форма, подсказка). */
+  supplyKind: { kind: RequestSupplyKind; basis: RequestSupplyKindBasis };
   empty: boolean;
   entries: Array<{
     supplierId: string;
@@ -204,7 +223,12 @@ export const buildShortlist = defineTool<
     'добавлен по указанию сотрудника (в списке пометка), письма ему готовятся как всем. ' +
     'location - город или регион, если сотрудник его назвал (как написал, несколько через «и» ' +
     'или запятую, в порядке упоминания): поставщики этой локации идут в шорт-листе первыми; ' +
-    'передавай, но не уточняй локацию у сотрудника.',
+    'передавай, но не уточняй локацию у сотрудника. ' +
+    'Вид запроса (какие поставщики нужны) код определяет сам по словам заявки и форме: ' +
+    'stock - готовый товар, contract - изготовить под заказ/по ТЗ/своя форма, branding - ' +
+    'только нанесение, stock_branding/contract_branding - товар с логотипом; итог - в ответе ' +
+    'supplyKind. supplyKindHint передавай, только если в заявке нет этих слов, а из разговора ' +
+    'вид ясен: при найденных кодом признаках подсказка не берётся.',
   inputSchema: z.object({
     requestId: z.string().min(1),
     limit: z.number().int().positive().max(SHORTLIST_MAX_SIZE).default(SHORTLIST_MAX_SIZE),
@@ -214,10 +238,15 @@ export const buildShortlist = defineTool<
       .max(NAMED_SUPPLIERS_MAX)
       .optional(),
     location: z.string().trim().min(1).max(LOCATION_INPUT_MAX_LENGTH).optional(),
+    supplyKindHint: z.enum(REQUEST_SUPPLY_KINDS).optional(),
   }),
   outputSchema: z.object({
     requestId: z.string(),
     version: z.string(),
+    supplyKind: z.object({
+      kind: z.enum(REQUEST_SUPPLY_KINDS),
+      basis: z.enum(REQUEST_SUPPLY_KIND_BASES),
+    }),
     empty: z.boolean(),
     entries: z.array(
       z.object({
@@ -281,14 +310,28 @@ export const buildShortlist = defineTool<
       locations,
       externalId: (normalized) => `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`,
     });
+    // Вид запроса решает код (решение 08.12.2026); виды поставщиков пула читаются до отбора,
+    // чтобы места шорт-листа доставались нужному виду, а не только показ шёл по виду.
+    const completeness = await loadCompleteness(deps, input.requestId);
+    const supplyKind = decideRequestSupplyKind(
+      supplyTextOf(request, completeness),
+      input.supplyKindHint,
+    );
+    deps.log?.('shortlist_supply_kind', {
+      kind: supplyKind.kind,
+      basis: supplyKind.basis,
+      markers: supplyKind.markers.length,
+      hint: input.supplyKindHint ?? 'none',
+    });
+    const pool = merged.pool === undefined ? undefined : await withPoolKinds(deps, merged.pool);
     // Модель (с проверкой кодом) или правило упорядочивает пул: покрытие позиций ценами,
     // стоимость, контакты, город и срок, рейтинг; без пула (кандидатов нет) сравнивать нечего.
     const ordered =
-      merged.pool === undefined
+      pool === undefined
         ? undefined
         : await orderShortlistPool(
             deps,
-            merged.pool,
+            pool,
             input.limit,
             // Вышло время - порядок даёт правило кода: сборка важнее ответа модели.
             reserveSignal(deps.clock, context),
@@ -299,8 +342,9 @@ export const buildShortlist = defineTool<
                 unit: item.unit,
                 requirements: item.requirements,
               })),
-              requirements: (await loadCompleteness(deps, input.requestId))?.values,
+              requirements: completeness?.values,
               locations,
+              supplyKind: supplyKind.kind,
             },
           );
     // Названные сотрудником поставщики - первыми и вне лимита: выбрать можно только из
@@ -336,7 +380,7 @@ export const buildShortlist = defineTool<
     const namedCount = named?.entries.length ?? 0;
     const arranged = [
       ...enriched.slice(0, namedCount),
-      ...regroupByLocation(enriched.slice(namedCount), locations),
+      ...regroupByLocation(enriched.slice(namedCount), locations, supplyKind.kind),
     ];
     const located = arranged.map((entry) => {
       const group = locations.length === 0 ? undefined : assignedLocation(entry, locations);
@@ -402,11 +446,13 @@ export const buildShortlist = defineTool<
       ...(ordered === undefined
         ? {}
         : { compared: ordered.compared, orderMethod: ordered.method }),
+      supplyKind,
     };
     await saveProposal(deps, proposal);
     return {
       requestId: proposal.requestId,
       version: proposal.version,
+      supplyKind: { kind: supplyKind.kind, basis: supplyKind.basis },
       empty: proposal.entries.length === 0,
       entries: proposal.entries.map((entry) => ({
         supplierId: entry.supplierId,

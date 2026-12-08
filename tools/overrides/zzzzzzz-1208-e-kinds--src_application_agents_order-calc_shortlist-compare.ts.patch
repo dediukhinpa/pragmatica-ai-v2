@@ -1,0 +1,31 @@
+--- src/application/agents/order-calc/shortlist-compare.ts
++++ src/application/agents/order-calc/shortlist-compare.ts
+@@ -1,5 +1,6 @@
+ import { arrangeShortlist, buildCompareFacts, compareByCriteria, isWebOnlyEntry, parseModelOrder, planShortlist, type CompareFactsPosition, type ShortlistOrderMethod } from '../../../domain/shortlist-compare';
+ import { type ShortlistEntry } from '../../../domain/shortlist';
++import type { RequestSupplyKind } from '../../../domain/request-supply-kind';
+ import type { ShortlistComparer } from '../../../ports/shortlist-comparer';
+ import type { OrderCalcDeps } from './deps';
+ 
+@@ -86,6 +87,11 @@
+   requirements?: Readonly<Record<string, string>> | undefined;
+   /** Названные сотрудником локации по порядку упоминания: их поставщики идут первыми. */
+   locations?: readonly string[] | undefined;
++  /**
++   * Вид запроса (решение владельца 08.12.2026): отбор и показ группируются по виду поставщика
++   * (`kinds` строк пула). Нет - группировки по виду нет, кроме «без вида - в конце».
++   */
++  supplyKind?: RequestSupplyKind | undefined;
+ }
+ 
+ /**
+@@ -107,7 +113,8 @@
+   // Одна функция порядка на правило и на модель (этап 143): топ из базы с локациями вперёд,
+   // недостающие места добирает Telegram-канал, после него интернет. Модель упорядочивает
+   // только базу.
+-  const plan = planShortlist(byRule, limit, locations);
++  // Вид запроса решает код: модель упорядочивает только отобранное внутри групп видов.
++  const plan = planShortlist(byRule, limit, locations, undefined, request.supplyKind);
+   const selection = plan.baseSelection;
+   const rule = (): OrderedShortlist => ({
+     entries: arrangeShortlist(plan, byRule, limit, locations),

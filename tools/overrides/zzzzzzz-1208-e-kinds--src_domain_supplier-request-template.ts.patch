@@ -1,0 +1,211 @@
+--- src/domain/supplier-request-template.ts
++++ src/domain/supplier-request-template.ts
+@@ -2,32 +2,37 @@
+ import type { SupplierCard } from './supplier-card';
+ 
+ /**
+- * Шаблон письма-запроса поставщику (ТЗ заказчика, раздел 5). Шаблон - данные: подписи и
+- * формулировки взяты из ТЗ дословно. Агент письма не отправляет: код собирает текст, сотрудник
+- * отправляет его сам. Вопросы, ответы на которые уже есть в карточке поставщика, из текста
+- * убираются ("не задаём поставщику вопросы, ответы на которые мы и так знаем").
++ * Шаблон письма-запроса КП поставщику после шорт-листа. Текст строк - шаблон владельца от
++ * 07.12.2026 дословно (прежний из ТЗ, разд. 5, им заменён). Шаблон - данные. Агент письма не
++ * отправляет: код собирает текст, сотрудник отправляет его сам. Правила прежние: поле без
++ * значения не выводится (решение 02.11), вопрос, ответ на который уже есть в карточке
++ * поставщика, убирается ("не задаём поставщику вопросы, ответы на которые мы и так знаем").
+  */
+ 
+-/** Приветствие и вводная строка письма. */
+-const SUPPLIER_REQUEST_GREETING = 'Добрый день.';
+-const SUPPLIER_REQUEST_INTRO = 'Прошу рассчитать:';
++/** Приветствие и вводная одной строкой, как в шаблоне 07.12. */
++const SUPPLIER_REQUEST_INTRO =
++  'Добрый день! Прошу предоставить расчет цен и сроков по следующим параметрам:';
+ 
+ /**
+- * Общая фраза вместо перечня пропущенных полей. Отступление от ТЗ (разд. 5) по решению
+- * владельца 02.11: пустые места `_____` в письме поставщику выглядят как брак, поэтому поля без
+- * значения не выводятся, а письмо честно говорит, что остальное будет уточнено позже.
++ * Общая фраза вместо перечня пропущенных полей. Отступление от шаблона по решению владельца
++ * 02.11 (подтверждено 08.12): пустые места `_____` в письме поставщику выглядят как брак, поэтому
++ * поля без значения не выводятся, а письмо честно говорит, что остальное будет уточнено позже.
+  */
+ export const SUPPLIER_REQUEST_REST_LINE =
+   'Остальные характеристики и условия уточню дополнительно, если потребуется.';
+ 
+-/** Поля шаблона в порядке ТЗ: идентификатор (латиница) и подпись дословно. */
++/**
++ * Поля шаблона в порядке шаблона 07.12: идентификатор (латиница) и подпись дословно. В
++ * «Габарит изделия» тройной пробел шаблона (место под цифры бланка) сведён к одному: в письме
++ * со значением он выглядел бы опечаткой.
++ */
+ export const SUPPLIER_REQUEST_FIELDS = [
+   { id: 'product', label: 'Продукция' },
+   { id: 'desired_term', label: 'Желаемый срок изготовления' },
+   { id: 'launch_date', label: 'Дата запуска в работу' },
+-  { id: 'budget', label: 'Бюджет, руб\\шт' },
+-  { id: 'quantity', label: 'Тираж, шт' },
+-  { id: 'dimensions', label: 'Габарит изделия, см х см х см' },
++  { id: 'budget', label: 'Желаемый Бюджет, руб.\\шт.' },
++  { id: 'quantity', label: 'Тираж, шт.' },
++  { id: 'dimensions', label: 'Габарит изделия, ШхВхГ см х см х см' },
+   { id: 'color', label: 'Цвет изделия (возможные варианты)' },
+   { id: 'material', label: 'Материал изделия' },
+   { id: 'personalization_tech', label: 'Технология персонификации' },
+@@ -44,20 +49,30 @@
+ export type SupplierRequestFieldId = (typeof SUPPLIER_REQUEST_FIELDS)[number]['id'];
+ 
+ /**
+- * Идентификаторы, которые могут быть известны по карточке поставщика: поля шаблона и два
+- * вопроса, не являющихся полями (уточнение НДС в строке о цене и строка о сроках).
++ * Идентификаторы, которые могут быть известны по карточке поставщика: поля шаблона и вопрос о
++ * налогообложении в строке бюджета. Отдельной строки о сроках поставщика в шаблоне 07.12 нет
++ * (сроки спрашивает вводная), поэтому и убирать по карточке нечего.
++ */
++export type SupplierRequestKnownId = SupplierRequestFieldId | 'vat';
++
++/**
++ * Хвост строки бюджета (шаблон 07.12 дословно): наш бюджет с НДС 22% и вопрос про УСН. Вопрос
++ * убирается, если налогообложение поставщика уже есть в карточке; «С НДС 22%» остаётся - это
++ * сведения о нашем бюджете. Без бюджета строка не выводится целиком (правило 02.11).
+  */
+-export type SupplierRequestKnownId = SupplierRequestFieldId | 'vat' | 'terms';
++const SUPPLIER_REQUEST_BUDGET_VAT = 'С НДС 22%';
++const SUPPLIER_REQUEST_VAT_QUESTION = '(если вы на УСН, просьба указать)';
++
++/** Просьбы в конце письма (шаблон 07.12 дословно): аналоги и переписка в одном письме. */
++export const SUPPLIER_REQUEST_ANALOGS_LINE =
++  'В случае если ваше предложение превышает указанный бюджет или сроки, просим предложить ' +
++  'релевантные аналоги, максимально близкие к заданным параметрам.';
++export const SUPPLIER_REQUEST_THREAD_LINE =
++  'Для повышения оперативности прошу вести всю переписку в рамках одного письма, не удаляя ' +
++  'исходное сообщение, а ответ размещать сверху. Заранее благодарю!';
+ 
+-/** Строка о цене и её уточнение про налогообложение (ТЗ дословно). */
+-const SUPPLIER_REQUEST_PRICE_LINE = 'Интересует ваша цена за штуку и за весь тираж';
+-const SUPPLIER_REQUEST_VAT_CLARIFICATION = '(уточните сразу с НДС / без НДС / УСН)';
+-/** Строка о сроках (ТЗ дословно). */
+-const SUPPLIER_REQUEST_TERMS_LINE = 'Сроки с учетом ориентиров по запуску заказа';
+-
+-/** Подписи для сообщений сотруднику о том, что убрано из-за карточки. */
+-const SUPPLIER_REQUEST_VAT_LABEL = 'Уточнение НДС / без НДС / УСН';
+-const SUPPLIER_REQUEST_TERMS_LABEL = 'Сроки с учетом ориентиров по запуску заказа';
++/** Подпись для сообщения сотруднику о том, что убрано из-за карточки. */
++const SUPPLIER_REQUEST_VAT_LABEL = 'Работает ли поставщик на УСН';
+ 
+ /** Значения полей шаблона: идентификатор -> непустая строка. */
+ export type SupplierRequestValues = Readonly<Partial<Record<SupplierRequestFieldId, string>>>;
+@@ -70,7 +85,7 @@
+ 
+ /** Результат сборки текста запроса. */
+ export interface RenderedSupplierRequest {
+-  /** Готовый текст письма по шаблону ТЗ (без метки заявки: её добавляет вызывающий). */
++  /** Готовый текст письма по шаблону (без метки заявки: её добавляет вызывающий). */
+   text: string;
+   /** Что убрано из текста, потому что это уже известно по карточке поставщика. */
+   omitted: SupplierRequestFieldRef[];
+@@ -85,46 +100,54 @@
+   return (value ?? '').replace(WHITESPACE, ' ').trim();
+ }
+ 
++/** Строка поля со значением; у бюджета - хвост про НДС (вопрос про УСН - если он не известен). */
++function fieldLine(
++  field: (typeof SUPPLIER_REQUEST_FIELDS)[number],
++  value: string,
++  vatKnown: boolean,
++): string {
++  if (field.id !== 'budget') return `${field.label}: ${value}`;
++  const tail = vatKnown
++    ? SUPPLIER_REQUEST_BUDGET_VAT
++    : `${SUPPLIER_REQUEST_BUDGET_VAT} ${SUPPLIER_REQUEST_VAT_QUESTION}`;
++  return `${field.label}: ${value} ${tail}`;
++}
++
+ /**
+- * Собрать текст запроса по шаблону ТЗ. Поле без значения в текст не выводится ни при каком
+- * `known`: если оно известно по карточке - оно в `omitted`, иначе в `blank` (и тогда в конце
+- * письма появляется общая фраза `SUPPLIER_REQUEST_REST_LINE`). Поле со значением остаётся
+- * в тексте всегда: это сведения о нашем заказе, а не вопрос поставщику. Известное
+- * уточнение НДС и строка о сроках убираются. Значения не выдумываются и не меняются (кроме
+- * сведения к одной строке).
++ * Собрать текст запроса по шаблону 07.12. Поле без значения в текст не выводится ни при каком
++ * `known`: если оно известно по карточке - оно в `omitted`, иначе в `blank` (и тогда после
++ * полей появляется общая фраза `SUPPLIER_REQUEST_REST_LINE`). Поле со значением остаётся в
++ * тексте всегда: это сведения о нашем заказе, а не вопрос поставщику. Известное по карточке
++ * налогообложение убирает вопрос про УСН из строки бюджета. Просьбы об аналогах и о переписке
++ * в одном письме идут всегда. Значения не выдумываются и не меняются (кроме сведения к одной
++ * строке).
+  */
+ export function renderSupplierRequest(input: {
+   values: SupplierRequestValues;
+   known: ReadonlySet<SupplierRequestKnownId>;
+ }): RenderedSupplierRequest {
+-  const lines: string[] = [SUPPLIER_REQUEST_GREETING, '', SUPPLIER_REQUEST_INTRO, ''];
+-  const FIELDS_START_LENGTH = lines.length;
++  const fieldLines: string[] = [];
+   const omitted: SupplierRequestFieldRef[] = [];
+   const blank: SupplierRequestFieldRef[] = [];
++  const vatKnown = input.known.has('vat');
+   for (const field of SUPPLIER_REQUEST_FIELDS) {
+     const value = singleLine(input.values[field.id]);
+     if (value !== '') {
+-      lines.push(`${field.label}: ${value}`);
++      fieldLines.push(fieldLine(field, value, vatKnown));
++      if (field.id === 'budget' && vatKnown) {
++        omitted.push({ id: 'vat', label: SUPPLIER_REQUEST_VAT_LABEL });
++      }
+     } else if (input.known.has(field.id)) {
+       omitted.push({ id: field.id, label: field.label });
+     } else {
+       blank.push({ id: field.id, label: field.label });
+     }
+   }
+-  // Ни одной строки поля: пустая строка после вводной уже есть, второй подряд не нужно.
+-  if (lines.length > FIELDS_START_LENGTH) lines.push('');
+-  if (input.known.has('vat')) {
+-    lines.push(SUPPLIER_REQUEST_PRICE_LINE);
+-    omitted.push({ id: 'vat', label: SUPPLIER_REQUEST_VAT_LABEL });
+-  } else {
+-    lines.push(`${SUPPLIER_REQUEST_PRICE_LINE} ${SUPPLIER_REQUEST_VAT_CLARIFICATION}`);
+-  }
+-  if (input.known.has('terms')) {
+-    omitted.push({ id: 'terms', label: SUPPLIER_REQUEST_TERMS_LABEL });
+-  } else {
+-    lines.push('', SUPPLIER_REQUEST_TERMS_LINE);
+-  }
+-  if (blank.length > 0) lines.push('', SUPPLIER_REQUEST_REST_LINE);
++  // Блоки письма разделены пустой строкой; пустой блок (нет полей, нет пропусков) не выводится.
++  const lines: string[] = [SUPPLIER_REQUEST_INTRO, ''];
++  if (fieldLines.length > 0) lines.push(...fieldLines, '');
++  if (blank.length > 0) lines.push(SUPPLIER_REQUEST_REST_LINE, '');
++  lines.push(SUPPLIER_REQUEST_ANALOGS_LINE, '', SUPPLIER_REQUEST_THREAD_LINE);
+   return { text: lines.join('\n'), omitted, blank };
+ }
+ 
+@@ -270,11 +293,11 @@
+ /**
+  * Явная таблица «вопрос шаблона -> поле карточки». Только структурные поля, текст заметок и
+  * условий на поиск слов не разбирается. Пустое поле вопрос не убирает.
+- * - Уточнение НДС в строке о цене закрыто, если задан режим НДС или ставка (разд. 10.3).
++ * - Вопрос про УСН в строке бюджета закрыт, если задан режим НДС или ставка (разд. 10.3).
+  * - Пустая «Технология персонификации» закрыта, если у поставщика перечислены виды
+  *   персонификации (10.6).
+- * - Строка «Сроки с учетом ориентиров по запуску заказа» - вопрос о сроках поставщика;
+- *   закрыта, если в условиях карточки указан срок (`terms.leadTime`).
++ * Прежнее правило о строке «Сроки с учетом ориентиров по запуску заказа» снято вместе со
++ * строкой: в шаблоне 07.12 её нет.
+  */
+ export const KNOWN_FROM_CARD_RULES: readonly KnownFromCardRule[] = [
+   {
+@@ -287,11 +310,6 @@
+     cardFields: ['personalizationTypes'],
+     isFilled: (card) => (card.personalizationTypes ?? []).some(hasText),
+   },
+-  {
+-    id: 'terms',
+-    cardFields: ['terms.leadTime'],
+-    isFilled: (card) => hasText(card.terms.leadTime),
+-  },
+ ];
+ 
+ /**

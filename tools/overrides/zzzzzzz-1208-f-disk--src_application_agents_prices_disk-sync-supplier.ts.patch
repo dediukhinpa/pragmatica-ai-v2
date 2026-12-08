@@ -1,0 +1,188 @@
+--- src/application/agents/prices/disk-sync-supplier.ts
++++ src/application/agents/prices/disk-sync-supplier.ts
+@@ -2,11 +2,17 @@
+ import { supplierSearchName } from '../../../domain/price-draft-name';
+ import { type Supplier } from '../../../domain/models';
+ import type { FileEntry } from '@business-ai/core';
+-import { baseName } from '@business-ai/core';
++import { baseName, failureName } from '@business-ai/core';
+ import { buildSupplierNameIndex, nameTokens } from '../shared/supplier-name-index';
+ import type { PricesDeps } from './deps';
+ import { readPricePage } from './read-price-file';
+ import { diskPriceSource, type PriceSource } from './price-sources';
++import {
++  exactNameMatches,
++  parseSupplierChoice,
++  priceFileSupplierName,
++  similarSuppliers,
++} from './disk-sync-file-name';
+ 
+ /**
+  * Определение поставщика файла с диска КОДОМ тика, до постановки поручения агенту (этап 145).
+@@ -14,16 +20,43 @@
+  * надёжному названию (папка поставщика или шапка файла), а там, где без догадки не обойтись,
+  * прайс не импортируется и сотрудника спрашивают.
+  *
+- * Признаки по порядку: (а) папка поставщика на диске; (б) имя файла - только вспомогательный
+- * признак, одно оно НЕ надёжно; (в) название и ИНН в шапке файла. Сопоставление с базой: по
+- * ИНН, затем по ядру названия (`supplier-name-index`: регистр, кавычки, `ё`, ООО/ИП/АО).
++ * Признаки по порядку: (а) ИНН в шапке файла; (б) папка поставщика на диске и название в шапке;
++ * (в) имя файла (п.4 доработок 07.12: после переименования прайсов в нём указан поставщик).
++ * Имя - дополнительный признак: прежний путь по шапке и папке не меняется, имя решает только
++ * там, где они поставщика не дали. Точное или нормализованное совпадение имени - поставщик без
++ * модели; неточное - модель выбирает из кандидатов кода; не нашла - новая карточка по имени и
++ * вопрос сотруднику (решение владельца 08.12), файл ждёт ответа.
+  */
+ 
+ /** Результат определения поставщика файла. */
+ export type DiskFileSupplier =
+   | { kind: 'found'; supplierId: string }
+   | { kind: 'create'; name: string; inn?: string | undefined }
+-  | { kind: 'ask'; candidates: string[]; candidateIds: string[] };
++  | {
++      kind: 'ask';
++      candidates: string[];
++      candidateIds: string[];
++      /**
++       * Поставщик из имени файла в базе не найден (решение владельца 08.12: черновик карточки и
++       * вопрос ответственному): тик заводит карточку с этим названием и спрашивает, она ли это.
++       */
++      draft?: { name: string; inn?: string | undefined } | undefined;
++    };
++
++/** Предел вызовов модели сверки за проход: общий счётчик на все файлы прохода. */
++export interface SupplierJudgeBudget {
++  readonly max: number;
++  calls: number;
++}
++
++/** Сколько ждать ответа модели на сверку одного файла. */
++const JUDGE_TIMEOUT_MS = 30_000;
++
++/** Итог сверки имени файла: модель выбрала карточку, сказала «нет» или решения нет. */
++type NameVerdict =
++  | { kind: 'match'; supplier: Supplier }
++  | { kind: 'none' }
++  | { kind: 'undecided'; candidates: Supplier[] };
+ 
+ /** Корневая папка с поставщиками на диске: `produkciya/<Поставщик>/...`. */
+ const PRODUCT_ROOT_FOLDER = 'produkciya';
+@@ -151,13 +184,60 @@
+ }
+ 
+ /**
++ * Сверка неточного названия из имени файла: кандидатов отбирает код (`similarSuppliers`), модель
++ * только выбирает номер из них или отвечает 0, ответ проверяет код. Нет похожих - «нет» без
++ * модели. Модели нет (выключена), предел за проход исчерпан, сбой или непригодный ответ -
++ * решения нет: дальше прежний путь без модели. В журнал - только исход и число кандидатов.
++ */
++async function judgeFileName(
++  deps: PricesDeps,
++  name: string,
++  path: string,
++  suppliers: readonly Supplier[],
++  budget: SupplierJudgeBudget | undefined,
++): Promise<NameVerdict> {
++  const candidates = similarSuppliers(name, suppliers);
++  if (candidates.length === 0) return { kind: 'none' };
++  const undecided: NameVerdict = { kind: 'undecided', candidates };
++  const judge = deps.supplierNameJudge;
++  if (judge === undefined || budget === undefined) return undecided;
++  const fields = { candidates: candidates.length };
++  if (budget.calls >= budget.max) {
++    deps.log?.('price_disk_supplier_model', { ...fields, outcome: 'limit' });
++    return undecided;
++  }
++  budget.calls += 1;
++  let answer: string;
++  try {
++    answer = await judge.choose(
++      { fileName: baseName(path), name, candidates: candidates.map((item) => item.name) },
++      { signal: AbortSignal.timeout(JUDGE_TIMEOUT_MS) },
++    );
++  } catch (error) {
++    deps.log?.('price_disk_supplier_model', {
++      ...fields,
++      outcome: 'failed',
++      error: failureName(error),
++    });
++    return undecided;
++  }
++  const choice = parseSupplierChoice(answer, candidates.length);
++  deps.log?.('price_disk_supplier_model', { ...fields, outcome: choice.kind });
++  if (choice.kind === 'none') return { kind: 'none' };
++  const picked = choice.kind === 'match' ? candidates[choice.index] : undefined;
++  return picked === undefined ? undecided : { kind: 'match', supplier: picked };
++}
++
++/**
+  * Определить поставщика файла. `suppliers` - все поставщики базы (список ведёт вызывающий и
+  * дополняет созданными в тике). Не создаёт ничего сам: решение `create` исполняет тик.
++ * `judge` - предел вызовов модели за проход; не задан - модель не вызывается.
+  */
+ export async function resolveDiskFileSupplier(
+   deps: PricesDeps,
+   suppliers: readonly Supplier[],
+   entry: FileEntry,
++  judge?: SupplierJudgeBudget | undefined,
+ ): Promise<DiskFileSupplier> {
+   const header = await readDiskFileHeader(deps, entry);
+   const folder = supplierFolderName(entry.path, deps.staleScan?.prefixes ?? []);
+@@ -170,7 +250,7 @@
+     if (byInn.length === 1 && only !== undefined) return { kind: 'found', supplierId: only.id };
+     if (byInn.length > 1) return askOf(byInn);
+   }
+-  // 2. Ядро названия: папка и шапка (надёжные), потом имя файла (только подсказка).
++  // 2. Ядро названия: папка и шапка (надёжные), потом имя файла.
+   const index = buildSupplierNameIndex(suppliers);
+   const reliable = [folder, headerName].filter(
+     (name): name is string => name !== null && name !== undefined,
+@@ -182,18 +262,44 @@
+     const hits = exact.length > 0 ? exact : index.find(name);
+     for (const item of hits) matched.set(item.id, item);
+   }
++  const fileName = priceFileSupplierName(entry.path);
++  const byFileName = fileName === null ? [] : exactNameMatches(fileName, suppliers);
+   if (matched.size === 1) {
+     const [only] = [...matched.values()];
+     if (only !== undefined) return { kind: 'found', supplierId: only.id };
+   }
+-  if (matched.size > 1) return askOf([...matched.values()]);
++  if (matched.size > 1) {
++    // Имя файла - дополнительный признак: точное совпадение среди спорных решает выбор.
++    const picked = byFileName.filter((item) => matched.has(item.id));
++    const [only] = picked;
++    if (picked.length === 1 && only !== undefined) return { kind: 'found', supplierId: only.id };
++    return askOf([...matched.values()]);
++  }
+   const name = reliable[0];
++  // 3. Имя файла: точное или нормализованное совпадение - без модели.
++  const [onlyByFileName] = byFileName;
++  if (byFileName.length === 1 && onlyByFileName !== undefined) {
++    return { kind: 'found', supplierId: onlyByFileName.id };
++  }
++  if (byFileName.length > 1) return askOf(byFileName);
++  if (fileName === null) {
++    if (name !== undefined) return { kind: 'create', name, inn: header.inn };
++    return askOf(index.find(baseName(entry.path)));
++  }
++  // 4. Имя файла: неточное совпадение - сверка моделью среди кандидатов кода.
++  const verdict = await judgeFileName(deps, fileName, entry.path, suppliers, judge);
++  if (verdict.kind === 'match') return { kind: 'found', supplierId: verdict.supplier.id };
++  // Папка и шапка надёжнее имени: карточка по ним, как раньше.
+   if (name !== undefined) return { kind: 'create', name, inn: header.inn };
+-  // 3. Только имя файла: ненадёжно даже при совпадении, спрашиваем (с вариантами).
+-  return askOf(index.find(baseName(entry.path)));
++  if (verdict.kind === 'none') {
++    return { ...askOf([]), draft: { name: fileName, inn: header.inn } };
++  }
++  // Решения модели нет: прежний путь - вопрос сотруднику с вариантами кода.
++  return askOf(verdict.candidates);
+ }
+ 
+-function askOf(candidates: readonly Supplier[]): DiskFileSupplier {
++/** Вопрос сотруднику: до `SUPPLIER_ASK_MAX_CANDIDATES` вариантов. */
++function askOf(candidates: readonly Supplier[]): Extract<DiskFileSupplier, { kind: 'ask' }> {
+   const top = candidates.slice(0, SUPPLIER_ASK_MAX_CANDIDATES);
+   return {
+     kind: 'ask',

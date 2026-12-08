@@ -59,7 +59,8 @@ describe('поля расположения и оценки в карточке 
       { ...FULL_CARD, productionCity: 'Казань', defectRatePercent: 0 },
       'Карточка',
     );
-    expect(shown).toContain('Город производства: Казань');
+    // Город производства в показе скрыт (решение владельца 08.12.2026).
+    expect(shown).not.toContain('Город производства');
     expect(shown).toContain('Процент брака: 0%');
   });
 });

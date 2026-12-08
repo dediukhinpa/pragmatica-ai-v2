@@ -75,8 +75,9 @@ export function draftsShownCount(chat: MemoryChatChannel): number {
     ),
   ).length;
 }
-/** Приветствие и вводная строка письма-запроса по шаблону ТЗ (разд. 5): признак текста запроса. */
-const REQUEST_TEXT_MARKER = 'Добрый день.\n\nПрошу рассчитать:';
+/** Приветствие и вводная строка письма-запроса по шаблону 07.12.2026: признак текста запроса. */
+const REQUEST_TEXT_MARKER =
+  'Добрый день! Прошу предоставить расчет цен и сроков по следующим параметрам:';
 /** Сколько текстов запроса поставщикам показано в чате (по одному сообщению на поставщика). */
 export function requestTextsShownCount(chat: MemoryChatChannel): number {
   return chat.outbox.filter((entry) => entry.message?.text.includes(REQUEST_TEXT_MARKER) === true)

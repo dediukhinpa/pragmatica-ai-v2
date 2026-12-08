@@ -8,6 +8,9 @@ import type { SiteExportDeps } from '../agents/site-export';
 import type { PragmatikaConfig } from '../config';
 import { HttpTelegramChannelSource } from '../kit/adapters/http/http-telegram-channel-source';
 import { ModelPriceFileDateFallback } from '../kit/adapters/litellm/price-file-date-model-fallback';
+import {
+  ModelPriceFileSupplierJudge,
+} from '../kit/adapters/litellm/price-file-supplier-model-judge';
 import { ModelPriceMailAssessor } from '../kit/adapters/litellm/price-mail-model-assessor';
 import { ModelPriceRelevanceChecker } from '../kit/adapters/litellm/price-relevance-model';
 import { ModelShortlistComparer } from '../kit/adapters/litellm/shortlist-model-comparer';
@@ -61,6 +64,11 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
   // Запасной разбор даты из названия прайса.
   if (project.PRICE_FILE_DATE_MODEL_FALLBACK === 'true') {
     prices.priceDateFallback = new ModelPriceFileDateFallback(models, pricesModel);
+  }
+  // Сверка неточного названия поставщика из имени файла прайса (проверка диска, п.4 от 07.12).
+  if (project.PRICE_DISK_SUPPLIER_MODEL_ENABLED === 'true') {
+    prices.supplierNameJudge = new ModelPriceFileSupplierJudge(models, pricesModel);
+    prices.supplierNameJudgeMaxCalls = project.PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS;
   }
   // Оценка прайс-писем: только при реально подключённой почте.
   if (input.mailConnected && project.PRICE_MAIL_ASSESSOR_ENABLED === 'true') {

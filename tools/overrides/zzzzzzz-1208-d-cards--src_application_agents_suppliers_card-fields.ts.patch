@@ -1,0 +1,12 @@
+--- src/application/agents/suppliers/card-fields.ts
++++ src/application/agents/suppliers/card-fields.ts
+@@ -130,7 +130,8 @@
+     .optional()
+     .describe(
+       'Все типы поставщика целиком (список заменяет прежний): active - действующий, ' +
+-        'new - потенциальный, inactive - не действующий. Только со слов сотрудника или из файла',
++        'new - потенциальный, other - прочий, inactive - не действующий. Только со слов ' +
++        'сотрудника или из файла',
+     ),
+   /** Контакты: новые добавляются, совпавшие по адресу (или ФИО) дополняются. */
+   contacts: z.array(contactFieldsSchema).optional(),

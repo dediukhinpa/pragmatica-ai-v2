@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  SUPPLIER_FILE_COLUMNS,
   SUPPLIER_TEMPLATE_COLUMNS,
   matchSupplierHeaders,
   supplierTemplateCellRules,
@@ -143,12 +144,14 @@ describe('импорт: НДС, скидка, оборот, ОКВЭД, упак
 });
 
 describe('шаблон xlsx: числовые колонки и списки', () => {
-  test('68 колонок, прежние заголовки распознаются как псевдонимы новых', () => {
-    expect(SUPPLIER_TEMPLATE_COLUMNS).toHaveLength(68);
+  test('61 колонка (70 с прежними скрытыми), прежние заголовки распознаются', () => {
+    // 08.12.2026: +2 (роль контакта, система ценообразования), 9 колонок скрыты из шаблона.
+    expect(SUPPLIER_TEMPLATE_COLUMNS).toHaveLength(61);
+    expect(SUPPLIER_FILE_COLUMNS).toHaveLength(70);
     const old = ['Название*', 'ИНН', 'Скидка для агентства', 'НДС', 'Оборот за 2-3 года'];
     expect(matchSupplierHeaders(old)?.size).toBe(old.length);
     const now = SUPPLIER_TEMPLATE_COLUMNS.map((column) => column.header);
-    expect(matchSupplierHeaders(now)?.size).toBe(68);
+    expect(matchSupplierHeaders(now)?.size).toBe(61);
   });
 
   test('правила ячеек: упаковка - список из трёх значений, скидка - число, оборот - текст', () => {
@@ -158,11 +161,8 @@ describe('шаблон xlsx: числовые колонки и списки', (
       kind: 'list',
       values: ['нет', 'транспортная', 'подарочная'],
     });
-    expect(rules.find((rule) => rule.key === 'agencyDiscount')).toMatchObject({
-      kind: 'number',
-      min: 0,
-      max: 100,
-    });
+    // Скидка для агентства скрыта из шаблона (08.12.2026): правила для неё нет.
+    expect(rules.find((rule) => rule.key === 'agencyDiscount')).toBeUndefined();
     // Оборот - текст «год: сумма», числовая проверка Excel отклонила бы запись по годам.
     expect(rules.find((rule) => rule.key === 'turnover')?.kind).toBe('text');
     // Заголовки правил есть в шаблоне: иначе сборка файла молча пропустила бы правило.
@@ -182,11 +182,12 @@ describe('шаблон xlsx: числовые колонки и списки', (
 describe('загрузка файла: числовые поля попадают в карточку', () => {
   test('значения разбираются, неверные строки - в отчёт с номером строки', async () => {
     const world = buildSupplierWorld();
+    // Файл прежнего шаблона: со скрытыми колонками (скидка для агентства) - они разбираются.
     const row = (values: Record<string, string>): string[] =>
-      SUPPLIER_TEMPLATE_COLUMNS.map((column) => values[column.key] ?? '');
+      SUPPLIER_FILE_COLUMNS.map((column) => values[column.key] ?? '');
     world.parser.tables = [
       [
-        SUPPLIER_TEMPLATE_COLUMNS.map((column) => column.header),
+        SUPPLIER_FILE_COLUMNS.map((column) => column.header),
         row({
           name: 'Числовая',
           inn: '7707083893',
@@ -256,7 +257,8 @@ describe('поля карточки и показ', () => {
     const card = { ...FULL_CARD, ...FULL_SECTION_10, turnoverRub: 1_500_000_000.5 };
     const shown = describeSupplierCard(card, 'Карточка');
     expect(shown).toContain('НДС: с НДС 20%');
-    expect(shown).toContain('Скидка для агентства: 10%');
+    // Скидка для агентства в показе скрыта (08.12.2026), в карточке остаётся.
+    expect(shown).not.toContain('Скидка для агентства');
     expect(shown).toContain('Оборот: 1 500 000 000,50 руб.');
     const noVat = describeSupplierCard({ ...card, vatMode: 'no_vat' }, 'Карточка');
     expect(noVat).toContain('НДС: без НДС');

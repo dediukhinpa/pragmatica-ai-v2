@@ -19,7 +19,7 @@
         "outputTokens": 15
       },
       "latencyMs": 650,
-      "requestHash": "a680f437500c66bb48f5cac7ea40b42e656d1ec242f423e96823b8c7b509544d"
+      "requestHash": "bd1756152049640a83d06a0a7fbc69a939d632a6cbfd725c89f1c8501f8c7697"
     },
     {
       "content": "",
@@ -45,7 +45,7 @@
         "outputTokens": 46
       },
       "latencyMs": 650,
-      "requestHash": "7aebf2f9886523dfbb8e572410cb5c74cb23023418ff404da2ad3eb06173683a"
+      "requestHash": "a904a29581a23a47acc981b97ea329ae2afa69d444f53941ba20bcb5c17fc566"
     },
     {
       "content": "Готово, файл отправил вам. Что изменено: слайд 4, строка «Саморез»: было 680, стало 720. Слайды 2 и 7 не тронуты. Как называется поставщик? Обновить цены этих позиций в базе?",
@@ -56,7 +56,7 @@
         "outputTokens": 44
       },
       "latencyMs": 650,
-      "requestHash": "d1c023dc0fa034c5fca562e7b7227ad61f748bbf8c63afbdf294e2b857158aba"
+      "requestHash": "7c915c12656c1743d9509efba85de14943780d63cf5b9839b62a3182ffcfdca8"
     }
   ],
   "synthetic": true

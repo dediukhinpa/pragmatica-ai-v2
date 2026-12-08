@@ -51,7 +51,8 @@ const FULL_CARD = {
   bik: secret('bik'),
   settlementAccount: secret('settlementAccount'),
   correspondentAccount: secret('correspondentAccount'),
-  directorName: open('directorName'),
+  // Скрыты из файла решением владельца 08.12.2026 (полей нет в инструкции).
+  directorName: secret('directorName'),
   website: open('website'),
   status: 'active',
   statuses: ['active', 'inactive'],
@@ -61,7 +62,7 @@ const FULL_CARD = {
       position: open('position'),
       phone: open('phone'),
       email: open('email'),
-      messenger: open('messenger'),
+      messenger: secret('messenger'),
       source: secret('contactSource'),
       roles: ['director'],
       isPrimary: true,
@@ -75,7 +76,7 @@ const FULL_CARD = {
     },
     { roles: ['pragmatika_manager'], email: open('managerEmail'), isPrimary: false },
   ],
-  supplies: { categories: [open('cat')], brands: [open('brand')], regions: [open('region')] },
+  supplies: { categories: [open('cat')], brands: [secret('brand')], regions: [secret('region')] },
   terms: {
     payment: open('payment'),
     delivery: open('delivery'),
@@ -89,16 +90,17 @@ const FULL_CARD = {
   updatedBy: secret('updatedBy'),
   updatedAt: secret('updatedAt'),
   source: secret('source'),
-  productionCity: open('productionCity'),
+  productionCity: secret('productionCity'),
   address: open('address'),
   strengths: secret('strengths'),
   weaknesses: secret('weaknesses'),
   defectRatePercent: 77.7,
   logoRef: open('logoRef'),
   supplierKinds: ['branding'],
-  analytics: open('analytics'),
+  analytics: secret('analytics'),
   foundedYear: 1977,
   agencyDiscountPercent: 12.5,
+  pricingSystem: open('pricingSystem'),
   minOrderAmount: open('minOrderAmount'),
   samplesAvailable: true,
   samplesQuantity: 3,
@@ -145,7 +147,7 @@ const FULL_CARD = {
   ],
   marketingSupport: open('marketingSupport'),
   trainingFormats: ['online', 'offline'],
-  exclusivity: open('exclusivity'),
+  exclusivity: secret('exclusivity'),
   hasOwnDesigners: true,
   designServices: open('designServices'),
   hasQualityControl: true,
@@ -186,7 +188,7 @@ describe('белый список полей', () => {
     );
     expect(String(contacts).split('\n')).toEqual([
       `${open('fullName')} (генеральный директор), ${open('position')}, ${open('phone')}, ` +
-        `${open('email')}, ${open('messenger')}`,
+        `${open('email')}`,
       `${open('autoName')} (владелец), ${open('autoPhone')}`,
       `ответственный за работу с Прагматикой, ${open('managerEmail')}`,
     ]);
@@ -207,7 +209,8 @@ describe('белый список полей', () => {
 
   test('разрешённые поля на месте', () => {
     for (const value of openValues(FULL_CARD)) expect(shown).toContain(value);
-    expect(shown).toContain('12.5');
+    // Скидка для агентства скрыта (08.12.2026).
+    expect(shown).not.toContain('12.5');
   });
 
   test('поля ТЗ из ответа 3б: тип, год, материалы по видам, обучение (ответ 02.12)', () => {
@@ -237,16 +240,17 @@ describe('белый список полей', () => {
 
   test('состав столбцов закреплён: новый столбец меняет этот тест', () => {
     expect(SHORTLIST_CARD_FIELDS.map((field) => field.title)).toEqual([
-      'Поставщик', 'Вид', 'Тип', 'Краткая сводка', 'ИНН', 'КПП', 'ОГРН', 'Юридический адрес',
-      'Руководитель', 'Год основания', 'Юридические лица', 'Сайт', 'Логотип', 'Контакты',
-      'Город производства', 'Адрес', 'Офисы, склады, производства', 'Для транспортной компании',
-      'Товарные группы', 'Бренды', 'Регионы', 'Контрактная продукция и нанесение', 'Технологии',
+      'Поставщик', 'Тип', 'ИНН', 'КПП', 'ОГРН', 'Юридический адрес',
+      'Год основания', 'Юридические лица', 'Сайт', 'Логотип', 'Контакты',
+      'Адрес', 'Офисы, склады, производства', 'Для транспортной компании',
+      'Товарные группы', 'Контрактная продукция и нанесение', 'Технологии',
       'Виды персонализации', 'Технические требования', 'Презентации', 'Портфолио',
-      'Портфолио заказов в Прагматике', 'Срок', 'Оплата', 'Комментарии по оплате', 'Доставка',
+      'Портфолио заказов в Прагматике', 'Система ценообразования', 'Срок', 'Оплата',
+      'Комментарии по оплате', 'Доставка',
       'Бесплатная доставка', 'Минимальная партия', 'Минимальная сумма заказа', 'Скидки',
-      'Скидка для агентства, %', 'НДС', 'Образцы', 'Упаковка', 'Документооборот',
+      'НДС', 'Образцы', 'Упаковка', 'Документооборот',
       'Договор и соглашения', 'Маркетинговая поддержка', 'Обучение менеджеров',
-      'Эксклюзивное партнёрство', 'Дизайн', 'Контроль качества', 'Дополнительные услуги',
+      'Дизайн', 'Контроль качества', 'Дополнительные услуги',
     ]);
   });
 

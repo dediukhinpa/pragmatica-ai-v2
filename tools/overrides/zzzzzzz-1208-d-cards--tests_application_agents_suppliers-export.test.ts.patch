@@ -1,0 +1,32 @@
+--- tests/application/agents/suppliers-export.test.ts
++++ tests/application/agents/suppliers-export.test.ts
+@@ -2,7 +2,7 @@
+ import { FixedClock, MemoryAccessPolicy, MemoryDepartmentHeads, MemoryDirectoryService, MemoryIdempotencyStore, MemoryTableExporter, RulesAccessPolicy } from '@business-ai/adapters';
+ import { executeTool } from '@business-ai/adapters';
+ import { EXPORT_SUPPLIERS_TOOL, SUPPLIER_EXPORT_MAX_ROWS, exportSuppliers } from '../../../src/application/agents/suppliers/export-suppliers';
+-import { SUPPLIER_TEMPLATE_COLUMNS, matchSupplierHeaders, resolveSupplierColumn } from '../../../src/application/agents/suppliers/supplier-template';
++import { SUPPLIER_FILE_COLUMNS, SUPPLIER_TEMPLATE_COLUMNS, matchSupplierHeaders, resolveSupplierColumn } from '../../../src/application/agents/suppliers/supplier-template';
+ import { cardCellValue } from '../../../src/application/agents/suppliers/card-cells';
+ import { createOrderCalcAgent } from '../../../src/application/agents/order-calc/declaration';
+ import { findSupplierTable } from '../../../src/application/agents/suppliers/import-suppliers-file';
+@@ -160,8 +160,9 @@
+     });
+     const card = await world.suppliers.getCard(`sup-${INN_GAMMA}`);
+     if (card === null) throw new Error('карточка не записана');
++    // Все колонки, включая скрытые прежние: их значения тоже читаются обратно.
+     const cells = new Map(
+-      SUPPLIER_TEMPLATE_COLUMNS.map((column) => [column.key, cardCellValue(card, column.key)]),
++      SUPPLIER_FILE_COLUMNS.map((column) => [column.key, cardCellValue(card, column.key)]),
+     );
+     const parsed = parseExtraRowFields((key) => {
+       const value = cells.get(key);
+@@ -717,7 +718,8 @@
+     expect(new Set(columns).size).toBe(columns.length);
+   });
+ 
+-  test.each([['адрес'], ['Адреса'], ['счёт'], ['скидки'], ['условия']])(
++  // «Скидки» больше не неоднозначны: скидка для агентства скрыта (08.12.2026).
++  test.each([['адрес'], ['Адреса'], ['счёт'], ['условия']])(
+     '«%s» неоднозначно: отказ с короткой подсказкой, файла нет',
+     async (field) => {
+       const failing = exportSuppliers.execute({ fields: [field] }, host, ctx());
