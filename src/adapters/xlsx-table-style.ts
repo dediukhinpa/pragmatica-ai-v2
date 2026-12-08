@@ -28,7 +28,8 @@ const COLOR_SERVICE_FONT = 'FF808080';
 const COLOR_EXAMPLE = 'FFE2EFDA';
 const FONT_SIZE_TITLE = 16;
 const FONT_SIZE_SECTION = 12;
-/** Встроенные форматы Excel: `#,##0` и `#,##0.00`. */
+/** Встроенные форматы Excel: `0` (год без разделителя разрядов), `#,##0` и `#,##0.00`. */
+const FORMAT_PLAIN_INTEGER = 1;
 const FORMAT_INTEGER = 3;
 const FORMAT_MONEY = 4;
 /** Свои форматы: дробное без лишних нулей, дата и дата со временем. */
@@ -72,6 +73,7 @@ export const TABLE_STYLES = {
   money: framedNumber(FORMAT_MONEY),
   date: framedNumber(FORMAT_DATE),
   dateTime: framedNumber(FORMAT_DATE_TIME),
+  year: framedNumber(FORMAT_PLAIN_INTEGER),
 } as const satisfies XlsxPalette<string>;
 
 /** Имя стиля палитры проекта. */
@@ -150,8 +152,10 @@ const TEXT_HEADER = new RegExp(
   `(?:^|[^\\p{L}])(?:${TEXT_HEADER_WORDS.join('|')})(?=$|[^\\p{L}])`,
   'iu',
 );
-/** Колонки с деньгами. */
-const MONEY_HEADER = /цен[аыуе]|стоимост|сумм[аыу]|руб|₽|ндс|бюджет|оплат/iu;
+/** Колонки с деньгами; «Было» и «Стало» - цены журнала изменений прайса. */
+const MONEY_HEADER = /цен[аыуе]|стоимост|сумм[аыу]|руб|₽|ндс|бюджет|оплат|^было$|^стало$/iu;
+/** Колонки с годом: число без разделителя разрядов («2001», не «2 001»). */
+const YEAR_HEADER = /(?:^|[^\p{L}])(?:год|year)(?=$|[^\p{L}])/iu;
 
 /** Сутки в мс и начало счёта дат Excel (30.12.1899, с учётом ошибки 1900 года). */
 const MS_PER_DAY = 86_400_000;
@@ -192,7 +196,7 @@ export function excelDate(text: string): { serial: number; withTime: boolean } |
  * Вид колонки после вывода: `mixed` - значения разного рода (лист «Параметр / Значение»): числа
  * остаются числами, строки - текстом.
  */
-export type ResolvedColumnKind = ColumnKind | 'mixed';
+export type ResolvedColumnKind = ColumnKind | 'mixed' | 'year';
 
 /**
  * Вид колонки: подсказка; иначе числа под названием с деньгами - деньги (раньше правила текста:
@@ -207,6 +211,7 @@ export function resolveColumnKind(
   const filled = values.filter((value) => value !== null && value !== '');
   const numbers = filled.length > 0 && filled.every((value) => typeof value === 'number');
   if (numbers && MONEY_HEADER.test(header)) return 'money';
+  if (numbers && YEAR_HEADER.test(header)) return 'year';
   if (TEXT_HEADER.test(header)) return 'text';
   if (numbers) return 'number';
   if (filled.length > 0 && filled.every((v) => typeof v === 'string' && excelDate(v) !== null)) {
@@ -234,6 +239,7 @@ function styledCell(cell: TableCell, kind: ResolvedColumnKind): XlsxCell<TableSt
       return { value: String(cell), style: 'text' };
     }
     if (kind === 'money') return { value: cell, style: 'money' };
+    if (kind === 'year') return { value: cell, style: 'year' };
     return { value: cell, style: Number.isInteger(cell) ? 'integer' : 'decimal' };
   }
   if (kind === 'date') {
@@ -246,6 +252,7 @@ function styledCell(cell: TableCell, kind: ResolvedColumnKind): XlsxCell<TableSt
 /** Стиль пустых ячеек колонки: новые значения сотрудника получают вид колонки. */
 function bodyStyle(kind: ResolvedColumnKind): TableStyleName {
   if (kind === 'money') return 'money';
+  if (kind === 'year') return 'year';
   if (kind === 'number') return 'integer';
   if (kind === 'date') return 'date';
   return 'text';
@@ -258,6 +265,7 @@ function shownChars(cell: XlsxCell<TableStyleName>): number {
   if (cell.style === 'dateTime') return DATE_TIME_CHARS;
   const digits = String(Math.trunc(Math.abs(cell.value))).length;
   const groups = Math.floor((digits - 1) / NUMBER_GROUP_SIZE);
+  if (cell.style === 'year') return digits;
   const fraction = cell.style === 'integer' ? 0 : MONEY_FRACTION_CHARS;
   return digits + groups + fraction + (cell.value < 0 ? 1 : 0);
 }
@@ -317,18 +325,41 @@ export function wrappedLines(text: string, width: number, widthFactor = 1): numb
   return Math.max(1, lines);
 }
 
-/** Высота строки по переносу (пт); строка в одну линию - без своей высоты. */
+/** Высота строки по переносу (пт); строка в одну линию - без своей высоты. Жирный текст шире. */
 export function wrappedRowHeight(
-  cells: readonly { text: string; width: number }[],
-  widthFactor = 1,
+  cells: readonly { text: string; width: number; bold?: boolean }[],
 ): number | undefined {
   const lines = Math.max(
     1,
-    ...cells.map(({ text, width }) => wrappedLines(text, width, widthFactor)),
+    ...cells.map(({ text, width, bold }) =>
+      wrappedLines(text, width, bold === true ? TABLE_LAYOUT.boldWidthFactor : 1),
+    ),
   );
   if (lines <= 1) return undefined;
   const { lineHeight, rowPadding, rowMaxHeight } = TABLE_LAYOUT;
   return Math.min(rowMaxHeight, lines * lineHeight + rowPadding);
+}
+
+/**
+ * Высоты строк листа ядра по переносу: текст в ячейках с рамкой (у них перенос) по ширинам
+ * колонок; скрытые колонки и пояснения без рамки высоту не задают. Общая для таблиц, анкеты и
+ * файла карточек: лист с готовыми ширинами и стилями -> тот же лист с высотами.
+ */
+export function fitRowHeights<S extends string>(
+  sheet: XlsxSheet<S>,
+  palette: XlsxPalette<S>,
+): XlsxSheet<S> {
+  const rows = sheet.rows.map((row): XlsxRow<S> => {
+    const cells = row.cells.flatMap((cell, index) => {
+      const format = palette[cell.style];
+      const column = sheet.columns[index];
+      if (typeof cell.value !== 'string' || !format.framed) return [];
+      if (column === undefined || column.hidden === true) return [];
+      return [{ text: cell.value, width: column.width, bold: format.font?.bold === true }];
+    });
+    return { ...row, height: wrappedRowHeight(cells) };
+  });
+  return { ...sheet, rows };
 }
 
 /** Раскладка одного листа таблицы: шапка, виды колонок, ширины, высоты. */
@@ -351,26 +382,15 @@ export function layoutTableSheet(sheet: TableSheet, name: string): XlsxSheet<Tab
       kinds[index],
     ),
   );
-  const textsWithWidth = (cells: readonly XlsxCell<TableStyleName>[]) =>
-    cells.flatMap((cell, index) =>
-      typeof cell.value === 'string' ? [{ text: cell.value, width: widths[index] ?? 0 }] : [],
-    );
   const header: XlsxRow<TableStyleName> = {
     cells: sheet.columns.map((title) => ({ value: title, style: 'header' })),
-    height: wrappedRowHeight(
-      sheet.columns.map((title, index) => ({ text: title, width: widths[index] ?? 0 })),
-      TABLE_LAYOUT.boldWidthFactor,
-    ),
   };
-  const rows: XlsxRow<TableStyleName>[] = body.map((cells) => ({
-    cells,
-    height: wrappedRowHeight(textsWithWidth(cells)),
-  }));
   const columns: XlsxColumn<TableStyleName>[] = widths.map((width, index) => ({
     width,
     style: bodyStyle(kinds[index] ?? 'mixed'),
   }));
-  return { name, columns, rows: [header, ...rows], frozenRows: 1, frozenColumns: 0 };
+  const rows = [header, ...body.map((cells): XlsxRow<TableStyleName> => ({ cells }))];
+  return fitRowHeights({ name, columns, rows, frozenRows: 1, frozenColumns: 0 }, TABLE_STYLES);
 }
 
 /** Книга xlsx из листов таблицы в общем виде проекта. */

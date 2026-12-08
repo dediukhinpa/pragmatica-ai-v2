@@ -14,6 +14,8 @@ import {
   resolveColumnKind,
   wrappedLines,
   wrappedRowHeight,
+  fitRowHeights,
+  TABLE_STYLES,
   type StyledTableSheet,
 } from '../../src/adapters/xlsx-table-style';
 import {
@@ -113,6 +115,13 @@ describe('общий вид xlsx проекта', () => {
     expect(formatCode(parts, cells.get('G3')?.style ?? 0)).toBe('dd.mm.yyyy');
   });
 
+  test('год - числом без разделителя разрядов («2001», не «2 001»)', async () => {
+    const parts = await build([{ name: 'Лист', columns: ['Год основания'], rows: [[2001]] }]);
+    const cell = cellsOf(parts).get('A2');
+    expect(cell?.number).toBe(2001);
+    expect(formatCode(parts, cell?.style ?? 0)).toBe('builtin:1');
+  });
+
   test('лист «Параметр / Значение»: числа - числами, строки-числа и даты - текстом', async () => {
     const info: TableSheet = {
       name: 'Заявка',
@@ -164,6 +173,9 @@ describe('общий вид xlsx проекта', () => {
     expect(resolveColumnKind('Сумма по счёту', [100])).toBe('money');
     expect(resolveColumnKind('Код Групп: цена', [100])).toBe('money');
     expect(resolveColumnKind('№', [1, 2, null, ''])).toBe('number');
+    expect(resolveColumnKind('Год основания', [2001])).toBe('year');
+    expect(resolveColumnKind('Было', [10])).toBe('money');
+    expect(resolveColumnKind('Годовой оборот', [5])).toBe('number');
     expect(resolveColumnKind('Срок', ['08.12.2026', '2026-12-09 10:30'])).toBe('date');
     expect(resolveColumnKind('Срок', ['08.12.2026', 'нет данных'])).toBe('mixed');
     expect(resolveColumnKind('Пусто', [null, ''])).toBe('mixed');
@@ -192,6 +204,32 @@ describe('общий вид xlsx проекта', () => {
     expect(wrappedRowHeight([{ text: 'x\n'.repeat(1000), width }])).toBe(
       TABLE_LAYOUT.rowMaxHeight,
     );
+  });
+
+  test('высоты листа ядра: только текст с рамкой в видимых колонках, жирный шире', () => {
+    const long = 'слово '.repeat(40);
+    const sheet = fitRowHeights(
+      {
+        name: 'Анкета',
+        columns: [{ width: 20, style: 'text' }, { width: 20, hidden: true, style: 'text' }],
+        rows: [
+          { cells: [{ value: long, style: 'note' }] },
+          { cells: [{ value: 'a', style: 'text' }, { value: long, style: 'text' }] },
+          { cells: [{ value: long, style: 'text' }] },
+          { cells: [{ value: 'я'.repeat(15), style: 'header' }] },
+          { cells: [{ value: 'я'.repeat(15), style: 'text' }] },
+        ],
+        frozenRows: 1,
+        frozenColumns: 0,
+      },
+      TABLE_STYLES,
+    );
+    const heights = sheet.rows.map((row) => row.height);
+    expect(heights[0]).toBeUndefined();
+    expect(heights[1]).toBeUndefined();
+    expect(heights[2]).toBeGreaterThan(TABLE_LAYOUT.lineHeight * 2);
+    expect(heights[3]).toBe(TABLE_LAYOUT.lineHeight * 2 + TABLE_LAYOUT.rowPadding);
+    expect(heights[4]).toBeUndefined();
   });
 
   test('имена листов как у платформы: без запрещённых знаков, до 31, без повторов', async () => {

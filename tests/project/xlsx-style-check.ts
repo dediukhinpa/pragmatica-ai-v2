@@ -14,9 +14,9 @@ const END_SIGNATURE = 0x06054b50;
 const END_SIZE = 22;
 const CENTRAL_FIXED = 46;
 const LOCAL_FIXED = 30;
-/** Встроенные форматы Excel: текст, `#,##0`, `#,##0.00`. */
+/** Встроенные форматы Excel: текст; `0`, `#,##0`, `#,##0.00`. */
 const TEXT_FORMAT = 49;
-const NUMBER_BUILTINS: ReadonlySet<number> = new Set([3, 4]);
+const NUMBER_BUILTINS: ReadonlySet<number> = new Set([1, 3, 4]);
 /** Свои форматы чисел и дат, которые считаются «своим форматом». */
 const NUMBER_CODE = /^#,##0(\.[0#]+)?$/;
 const DATE_CODE = /^dd\.mm\.yyyy( hh:mm)?$/;
