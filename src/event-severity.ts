@@ -124,6 +124,10 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_rating_model_limit: 'warning',
   shortlist_compare_failed: 'warning',
   shortlist_compare_partial: 'info',
+  // П.2 от 07.12: вид запроса (числа и вид, без текста заявки) и сбой чтения видов пула -
+  // шорт-лист собирается без группировки по виду.
+  shortlist_supply_kind: 'info',
+  shortlist_pool_kinds_failed: 'warning',
   // Веб-поиск с моделью: сбой не ломает ход, есть запасной путь (запросы по названиям позиций,
   // кандидат без обогащения), поэтому warning, а не serious.
   web_enrich_model_failed: 'warning',

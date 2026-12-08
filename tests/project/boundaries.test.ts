@@ -114,6 +114,9 @@ const OWNED_ROOT_FILES = [
   'supplier-industry-sites.ts',
   'supplier-site-locations.ts',
   'supplier-identity.ts',
+  // П.2 от 07.12: разовое проставление вида поставщика по данным базы.
+  'supplier-kinds-backfill.ts',
+  'supplier-kinds-backfill-cli.ts',
 ];
 
 /** Платформенные файлы, которых в проекте быть не должно: их держит пакет платформы. */
