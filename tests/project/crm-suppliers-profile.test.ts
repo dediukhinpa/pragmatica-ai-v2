@@ -274,6 +274,21 @@ test('нет fm в строке: мультиполя не прочитаны (�
   expect(company.unread).toEqual(['details']);
 });
 
+test('пустой fm (нет телефонов, почты, сайта): компания прочитана, а не «непрочитана»', async () => {
+  const company = await readOne();
+  expect(company.websites).toEqual([]);
+  expect(company.emails).toEqual([]);
+  expect(company.phones).toEqual([]);
+  expect(company.unread).toBeUndefined();
+});
+
+test('fm: null - ключ в ответе есть: компания прочитана без мультиполей', async () => {
+  portal.nullDetailsFor.add(1);
+  const company = await readOne();
+  expect(company.emails).toEqual([]);
+  expect(company.unread).toBeUndefined();
+});
+
 test('в журнале анкеты только счётчики: ни значений, ни комментария, ни контактов', async () => {
   await readOne({
     comments: 'тайный комментарий',
