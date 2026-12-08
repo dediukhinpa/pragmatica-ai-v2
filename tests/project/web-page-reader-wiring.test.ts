@@ -1,5 +1,10 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { DirectWebPageReader, MemoryChatChannel, MemoryCrm } from '@business-ai/adapters';
+import {
+  DirectWebPageReader,
+  MemoryChatChannel,
+  MemoryCrm,
+  MemoryWebPageReader,
+} from '@business-ai/adapters';
 import type { ProjectAgents, WebPageReader } from '@business-ai/core';
 import { composeProduction, type ProductionConfig } from '@business-ai/core/compose';
 import { loadProductionConfig, removeTempDirs } from '@business-ai/testing';
@@ -27,8 +32,8 @@ afterAll(() => {
 
 /**
  * Сборка подставляет агенту заявок свой читатель сайтов (patch-142, п.4б) вместо прямого
- * платформенного - с теми же `WEB_PAGE_FETCH_*`. Шлюзовой читатель не трогается. Ключи
- * выдуманы, сети нет.
+ * платформенного - с теми же `WEB_PAGE_FETCH_*`. Другой читатель (внешний, шлюзовой) не
+ * трогается. Ключи выдуманы, сети нет.
  */
 
 const TIMEOUT_MS = 4321;
@@ -56,7 +61,7 @@ interface Assembled {
   own: WebPageReader | undefined;
 }
 
-function assemble(env: Record<string, string>): Assembled {
+function assemble(env: Record<string, string>, external?: WebPageReader): Assembled {
   let captured: ProjectAgents | undefined;
   let platform: WebPageReader | undefined;
   const project = {
@@ -77,6 +82,7 @@ function assemble(env: Record<string, string>): Assembled {
     {
       chat: new MemoryChatChannel(),
       crm: new MemoryCrm(new Map()),
+      ...(external === undefined ? {} : { webPageReader: external }),
       ...(extra ? { extra } : {}),
     },
     project,
@@ -107,15 +113,11 @@ describe('свой читатель сайтов в сборке', () => {
     expect(settingsOf(own)).toEqual({ timeoutMs: TIMEOUT_MS, maxBytes: MAX_BYTES });
   });
 
-  test('шлюзовой читатель (anthropic) остаётся платформенным', () => {
-    const { platform, own } = assemble({
-      WEB_SEARCH_ENABLED: 'true',
-      WEB_SEARCH_PROVIDER: 'anthropic',
-      WEB_FETCH_ENABLED: 'true',
-    });
-    expect(platform).toBeDefined();
-    expect(platform).not.toBeInstanceOf(DirectWebPageReader);
-    expect(own).toBe(platform);
+  test('внешний (не прямой) читатель сборки остаётся как есть', () => {
+    const external = new MemoryWebPageReader({}, {});
+    const { platform, own } = assemble(YANDEX_ENV, external);
+    expect(platform).toBe(external);
+    expect(own).toBe(external);
   });
 
   test('чтение сайтов выключено - читателя нет', () => {
