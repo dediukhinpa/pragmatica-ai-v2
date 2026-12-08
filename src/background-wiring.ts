@@ -3,7 +3,7 @@ import {
   ImapSmtpMailboxDirectory,
   MemoryMailStateStore,
 } from '@business-ai/adapters';
-import type { ProjectContext } from '@business-ai/core';
+import type { ProjectContext, WorkflowStateStore } from '@business-ai/core';
 import { LookupSenderAllowlist } from '@business-ai/core/compose';
 import { crmSupplierPortsOf } from './adapters/crm-supplier-ports';
 import { findSuppliersByAddress } from './agents/shared/supplier-email-index';
@@ -42,6 +42,8 @@ export interface BackgroundCommands {
   mailSurvey: () => MailTrustSurveyDeps | undefined;
   /** Проход по CRM; нет - портал Битрикс24 в этой сборке не подключён. */
   crmPass?: CrmSuppliersRunner | undefined;
+  /** Состояние, где ночной отчёт помнит показанные пункты (отметка расхождений, patch-139). */
+  crmState?: WorkflowStateStore | undefined;
 }
 
 /** Что сборке агентов известно лучше, чем контексту. */
@@ -150,5 +152,6 @@ export function buildBackgroundCommands(
       };
     },
     crmPass: input.crmPass,
+    crmState: services.state,
   };
 }

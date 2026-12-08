@@ -142,6 +142,49 @@ async function forgetResolved(
   }
 }
 
+/** Итог отметки расхождений показанными. */
+export interface CrmMarkOutcome {
+  /** Отмечено бы (пробно) или отмечено (`--apply`), по полям расхождения. */
+  byField: Map<string, number>;
+  marked: number;
+  /** Уже отмечены с тем же отпечатком: не трогаются. */
+  already: number;
+}
+
+/** Поле расхождения из ключа пункта `difference:<компания>:<поле>`. */
+function differenceField(key: string): string {
+  return key.split(':').slice(2).join(':');
+}
+
+/**
+ * Отметить текущие расхождения прохода показанными, ничего не отправляя (patch-139): те же
+ * ключ и отпечаток, что пишет `sendCrmReport`, поэтому ночной отчёт их не пришлёт, пока они
+ * не изменятся. Только раздел «difference»: проблемы, «решить по компаниям», «нет в CRM» и
+ * вопросы о типе и виде остаются. Без `apply` ничего не пишет, только считает. Уже отмеченное
+ * с тем же отпечатком не перезаписывается: повтор ничего не меняет.
+ */
+export async function markCrmDifferencesReported(
+  deps: Pick<CrmReportDeps, 'state' | 'clock'>,
+  result: SupplierCrmSyncResult,
+  apply: boolean,
+): Promise<CrmMarkOutcome> {
+  const differences = crmFindingsOf(result).filter(({ section }) => section === 'difference');
+  const reported = await readReported(deps.state);
+  const fresh = differences.filter(({ key, fingerprint }) => reported.get(key) !== fingerprint);
+  const byField = new Map<string, number>();
+  for (const { key } of fresh) {
+    const field = differenceField(key);
+    byField.set(field, (byField.get(field) ?? 0) + 1);
+  }
+  if (apply) {
+    const at = deps.clock.now().toISOString();
+    for (const { key, fingerprint } of fresh) {
+      await writeState(deps.state, CRM_REPORTED_NAMESPACE, key, { fingerprint, at });
+    }
+  }
+  return { byField, marked: fresh.length, already: differences.length - fresh.length };
+}
+
 /**
  * Отправить руководителю закупок новые и изменившиеся пункты прохода. Пробный проход не
  * сообщается никогда: его пункты пометились бы как сообщённые.

@@ -18,7 +18,9 @@ import {
 } from './background-mail-backfill';
 import {
   EXIT_ERROR as CRM_EXIT_ERROR,
+  parseCrmMarkArgs,
   parseCrmSyncArgs,
+  runCrmMarkCommand,
   runCrmSyncCommand,
 } from './background-crm-sync';
 import {
@@ -53,7 +55,9 @@ import { pragmatikaRuntime } from './runtime';
  * - `supplier-types-bitrix` - разовая разметка типов поставщиков по Bitrix24 и список «прочих»
  *   в Word (`--inspect`, затем `--field`/`--map`, запись - только `--apply`);
  * - `crm-merged-map` - файл соответствия карточек, слитых при чистке 26.11: вывод `pg_restore`
- *   дампа до чистки на stdin, текущая база только читается (patch-137).
+ *   дампа до чистки на stdin, текущая база только читается (patch-137);
+ * - `crm-suppliers-mark-reported` - отметить текущие расхождения с CRM показанными перед
+ *   включением ночного прохода: пробный проход, без `--apply` только числа (patch-139).
  *
  * В прежней сборке это три отдельные точки входа без расписания и флага включения. Проход по CRM
  * теперь умеет запускать и служба (ночью, по флагу): одновременные запуски с записью разводит
@@ -68,7 +72,9 @@ const CRM_COMMAND = 'crm-suppliers-sync';
 /** Разметка типов поставщиков по Bitrix24 (08.12.2026): ей тоже нужен портал. */
 const TYPES_COMMAND = 'supplier-types-bitrix';
 /** Команды, для которых собирается портал Bitrix24. */
-const PORTAL_COMMANDS: readonly string[] = [CRM_COMMAND, TYPES_COMMAND];
+/** Отметка текущих расхождений показанными (patch-139): тот же проход, что у `CRM_COMMAND`. */
+const MARK_COMMAND = 'crm-suppliers-mark-reported';
+const PORTAL_COMMANDS: readonly string[] = [CRM_COMMAND, TYPES_COMMAND, MARK_COMMAND];
 /**
  * Файл соответствия слитых карточек (patch-137): нужна только база, приложение не собирается
  * (команда не пишет ни в базу, ни в чат и не трогает почту).
@@ -82,6 +88,7 @@ export const BACKGROUND_COMMAND_NAMES = [
   CRM_COMMAND,
   TYPES_COMMAND,
   MERGED_MAP_COMMAND,
+  MARK_COMMAND,
 ] as const;
 
 /** Имя одной из команд. */
@@ -106,6 +113,39 @@ function isCommandName(name: string): name is BackgroundCommandName {
   return (BACKGROUND_COMMAND_NAMES as readonly string[]).includes(name);
 }
 
+/** Чего не хватает проходу по CRM; пусто - можно запускать. */
+function crmPassMissing(env: BackgroundCommandEnv): string[] {
+  const missing: string[] = [];
+  if (!env.bitrix24Configured) missing.push('BITRIX24_WEBHOOK_URL');
+  if (!env.ownCompanyRequisitesConfigured) missing.push('OWN_COMPANY_REQUISITES');
+  return missing;
+}
+
+/** Отметка расхождений показанными: проход пробный, пишется только память ночного отчёта. */
+async function runCrmMark(
+  argv: readonly string[],
+  commands: BackgroundCommands,
+  env: BackgroundCommandEnv,
+  print: (line: string) => void,
+): Promise<number> {
+  const args = parseCrmMarkArgs(argv);
+  if ('error' in args) {
+    print(args.error);
+    return CRM_EXIT_ERROR;
+  }
+  const missing = crmPassMissing(env);
+  if (missing.length > 0) {
+    print(`не заданы переменные: ${missing.join(', ')}`);
+    return CRM_EXIT_ERROR;
+  }
+  const { crmPass: runner, crmState: state } = commands;
+  if (runner === undefined || state === undefined) {
+    print('портал CRM-поставщиков не собран');
+    return CRM_EXIT_ERROR;
+  }
+  return runCrmMarkCommand(args, { runner, state, clock: { now: () => new Date() } }, print);
+}
+
 async function runCrmSync(
   argv: readonly string[],
   commands: BackgroundCommands,
@@ -117,9 +157,7 @@ async function runCrmSync(
     print(args.error);
     return CRM_EXIT_ERROR;
   }
-  const missing: string[] = [];
-  if (!env.bitrix24Configured) missing.push('BITRIX24_WEBHOOK_URL');
-  if (!env.ownCompanyRequisitesConfigured) missing.push('OWN_COMPANY_REQUISITES');
+  const missing = crmPassMissing(env);
   if (missing.length > 0) {
     // Без портала читать нечего, без реквизитов нашу фирму из CRM нечем отсеять.
     print(`не заданы переменные: ${missing.join(', ')}`);
@@ -179,6 +217,7 @@ export async function runBackgroundCommand(
     return EXIT_ERROR;
   }
   if (name === CRM_COMMAND) return runCrmSync(argv, commands, env, print);
+  if (name === MARK_COMMAND) return runCrmMark(argv, commands, env, print);
   if (name === TYPES_COMMAND) return runSupplierTypes(argv, env, extraDeps.supplierTypes, print);
   if (name === MERGED_MAP_COMMAND) {
     if (extraDeps.mergedMap === undefined) {
