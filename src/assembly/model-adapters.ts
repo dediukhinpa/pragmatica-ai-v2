@@ -29,6 +29,7 @@ import {
 import type { PragmatikaPorts } from '../ports';
 import { createShortlistWebDetails } from '../shortlist-web-details';
 import { parseIndustryDomains } from '../supplier-industry-sites';
+import { digestSchemeFor } from './supplier-digest-scheme';
 
 /** Всё, что нужно подключению адаптеров на модели. */
 export interface ModelAdapterInput {
@@ -181,6 +182,17 @@ function attachWebModels(
   }
   if (project.SUPPLIER_DIGEST_ENABLED === 'true') {
     orderCalc.supplierDigester = new ModelSupplierDigester(pageModels, orderCalcModel);
+    // Схема чтения сайтов для сводки (patch-140): при `current` порта нет, путь прежний.
+    const scheme = digestSchemeFor({
+      scheme: project.SUPPLIER_DIGEST_SCHEME,
+      platformReader: services.webPageReader,
+      pageFetch: config.webPageFetch,
+      models: pageModels,
+      model: orderCalcModel,
+      embeddings: config.embeddings,
+      log: (event, fields) => services.log(event, fields),
+    });
+    if (scheme !== undefined) orderCalc.supplierDigestScheme = scheme;
     // Пополнению базы отраслевые сайты нужны только для сводки: без неё они не читаются.
     if (industry !== undefined) orderCalc.industrySites = industry;
   }

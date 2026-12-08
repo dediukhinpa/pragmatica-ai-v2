@@ -39,8 +39,25 @@ export function flatText(text: string): string {
   return text.replace(/\s+/gu, ' ').trim();
 }
 
-/** Что нельзя в фрагменте: как в `acceptQuotes` (ссылки, почта) плюс телефоны. */
-const FORBIDDEN_IN_FRAGMENT = /\[[^\]]*\]|https?:\/\/|www\.|@|(?:\+7|8)[\s(-]{0,3}\d{3}/iu;
+/** Разделителей подряд внутри телефона: пробел, скобка, дефис, точка. */
+const PHONE_SEPARATORS_MAX = 3;
+const SEP = `[\\s().-]{0,${PHONE_SEPARATORS_MAX}}`;
+/**
+ * Телефон - 10 цифр номера (код и номер группами 3-3-2-2) с необязательным `+7`/`8` впереди,
+ * то есть 10-11 цифр с разделителями. Прежний шаблон («8» и три цифры) ловил суммы вроде
+ * «18 000» и «8 500» в ценах.
+ */
+const PHONE = new RegExp(
+  `(?<!\\d)(?:(?:\\+7|8)${SEP})?\\d{3}${SEP}\\d{3}${SEP}\\d{2}${SEP}\\d{2}(?!\\d)`,
+  'u',
+);
+/** Что нельзя в фрагменте: как в `acceptQuotes` (ссылки, почта, пометки очистки). */
+const FORBIDDEN_IN_FRAGMENT = /\[[^\]]*\]|https?:\/\/|www\.|@/iu;
+
+/** Есть ли в фрагменте эталона ссылка, почта, пометка очистки или телефон. */
+export function fragmentForbidden(quote: string): boolean {
+  return FORBIDDEN_IN_FRAGMENT.test(quote) || PHONE.test(quote);
+}
 
 /** Прочитать эталон сайта; файла нет - null. Ошибка формата - исключение. */
 export function loadEtalon(siteDirPath: string): Etalon | null {
@@ -72,7 +89,7 @@ export function checkEtalon(siteDirPath: string, etalon: Etalon): string[] {
       if (quote.length < DIGEST_QUOTE_MIN_CHARS || quote.length > DIGEST_QUOTE_MAX_CHARS) {
         problems.push(`${where}: длина ${quote.length} вне 10-240`);
       }
-      if (FORBIDDEN_IN_FRAGMENT.test(quote)) problems.push(`${where}: ссылка, почта или телефон`);
+      if (fragmentForbidden(quote)) problems.push(`${where}: ссылка, почта или телефон`);
       const text = texts.get(fragment.url);
       if (text === undefined) problems.push(`${where}: страницы нет в наборе`);
       else if (!text.includes(quote)) problems.push(`${where}: фрагмента нет в тексте страницы`);

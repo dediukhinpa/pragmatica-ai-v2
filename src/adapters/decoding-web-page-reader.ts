@@ -180,3 +180,49 @@ export function projectWebPageReader(
   if (!(platform instanceof DirectWebPageReader) || settings === undefined) return platform;
   return createDecodingWebPageReader(settings);
 }
+
+/** Типы xml, которые читатель карты сайта отдаёт текстом. */
+const XML_MEDIA_TYPES: ReadonlySet<string> = new Set(['application/xml', 'text/xml']);
+
+/**
+ * Транспорт, выдающий ответ xml за `text/plain` (кодировка из заголовка сохраняется): читатель
+ * платформы берёт только html и текст, а sitemap.xml нужна схеме сводки v2 (patch-140). Защита
+ * адреса, редиректы, таймаут и предел байт остаются у читателя.
+ */
+export function xmlAsTextTransport(inner: HttpTransport): HttpTransport {
+  return async (request) => {
+    const response = await inner(request);
+    const contentType = response.headers['content-type'] ?? '';
+    const [media = '', ...params] = contentType.split(';');
+    if (!XML_MEDIA_TYPES.has(media.trim().toLowerCase())) return response;
+    const headers = {
+      ...response.headers,
+      'content-type': ['text/plain', ...params].join(';'),
+    };
+    return { ...response, headers };
+  };
+}
+
+/**
+ * Читатель карты сайта (sitemap.xml) для схемы сводки v2: тот же прямой читатель с
+ * распаковкой, но xml отдаётся текстом (`page.html` - тело как есть). Отдельный экземпляр:
+ * основной читатель xml по-прежнему не берёт, его поведение не меняется.
+ */
+export function createSitemapReader(
+  settings: PageFetchSettings,
+  network: ReaderNetwork = {},
+): DirectWebPageReader {
+  return createDecodingWebPageReader(settings, {
+    transport: xmlAsTextTransport(network.transport ?? nodeTransport),
+    ...(network.resolver === undefined ? {} : { resolver: network.resolver }),
+  });
+}
+
+/** Читатель карты сайта, если основной - прямой читатель проекта (иначе карты нет). */
+export function projectSitemapReader(
+  platform: WebPageReader | undefined,
+  settings: PageFetchSettings | undefined,
+): WebPageReader | undefined {
+  if (!(platform instanceof DirectWebPageReader) || settings === undefined) return undefined;
+  return createSitemapReader(settings);
+}

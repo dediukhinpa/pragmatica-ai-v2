@@ -9,8 +9,15 @@ import { ModelSupplierDigester } from '../../src/kit/adapters/litellm/web-candid
 import { PlatformModelGateway } from '../../src/model-clients';
 import { captureCorpus } from './capture';
 import { ETALON_FILE, SITES_FILE, siteDir } from './corpus';
-import { checkEtalon, loadEtalon } from './etalon';
-import { measure, quoteMatches, renderMarkdown, type AnswerRecord } from './measure';
+import { checkEtalon, fragmentForbidden, loadEtalon } from './etalon';
+import {
+  measure,
+  quoteMatches,
+  renderMarkdown,
+  unconfirmedInInput,
+  withBodyExtra,
+  type AnswerRecord,
+} from './measure';
 import { UsageMeter, costOf, type ModelTariff } from './model-run';
 import { readPathDeps } from './schemes';
 import {
@@ -222,6 +229,54 @@ describe('режим модели на подделке шлюза', () => {
   });
 });
 
+describe('замер схемы v2 без модели', () => {
+  test('страница выдачи читается, раздел со страницы выдачи - во входе; числа хода', async () => {
+    const current = await measure({ corpus, scheme: 'current', sites: [HOST], limit: 1 });
+    const report = await measure({ corpus, scheme: 'v2', sites: [HOST], limit: 1 });
+    const [pair] = report.pairs;
+    expect(current.pairs[0]?.sourceUrls).not.toContain(`${ORIGIN}/catalog/mugs`);
+    expect(pair?.sourceUrls).toContain(`${ORIGIN}/catalog/mugs`);
+    expect(current.pairs[0]?.coverage?.discounts).not.toBe('input');
+    expect(pair?.coverage?.discounts).toBe('input');
+    expect(pair?.schemeStats).toMatchObject({ scheme: 'v2', picker: 'words', embed: 'off' });
+    expect(pair?.reads ?? 0).toBeGreaterThan(current.pairs[0]?.reads ?? 0);
+    expect(renderMarkdown(report)).toContain('# Замер схемы v2');
+  });
+
+  test('цитаты прошлого прогона вне эталона: сколько из них во входе', () => {
+    const etalon = loadEtalon(siteDir(corpus, HOST));
+    expect(etalon).not.toBeNull();
+    if (etalon === null) return;
+    const answer: AnswerRecord = {
+      key: 'k',
+      raw: {
+        items: [
+          { section: 'activity', source: 1, quote: HOME_LEAD },
+          { section: 'pros', source: 1, quote: 'Каталог Акции Доставка' },
+          { section: 'pros', source: 1, quote: 'Чего нет нигде во входе' },
+        ],
+      },
+      inputTokens: 0,
+      outputTokens: 0,
+      ms: 0,
+    };
+    const sources = [{ number: 1, url: `${ORIGIN}/`, text: 'Каталог  Акции\nДоставка' }];
+    expect(unconfirmedInInput(answer, etalon, sources)).toEqual({ total: 2, inInput: 1 });
+  });
+
+  test('режим рассуждения добавляется только в тело запросов модели', async () => {
+    const seen: string[] = [];
+    const inner: FetchFn = async (_input, init) => {
+      seen.push(String(init.body));
+      return new Response('{}');
+    };
+    const fetchFn = withBodyExtra({ reasoning: { effort: 'none' } }, inner);
+    await fetchFn('http://gateway.test/v1/messages', { method: 'POST', body: '{"model":"m"}' });
+    await fetchFn('http://embed.test/embed', { method: 'POST', body: '{"texts":[]}' });
+    expect(seen).toEqual(['{"model":"m","reasoning":{"effort":"none"}}', '{"texts":[]}']);
+  });
+});
+
 describe('эталон и сверка цитат', () => {
   test('эталон синтетического сайта проходит проверку, кривой фрагмент - нет', () => {
     const dir = siteDir(corpus, HOST);
@@ -237,6 +292,22 @@ describe('эталон и сверка цитат', () => {
       'pros: раздел и в absent, и с фрагментами',
       'pros[0]: фрагмента нет в тексте страницы',
     ]);
+  });
+
+  test('суммы в ценах - не телефон; телефон 10-11 цифр с разделителями пойман', () => {
+    const prices = ['Тираж от 18 000 штук', 'Цена 8 500 руб.', 'от 8 000 до 18 500 руб', '2024'];
+    for (const text of prices) expect(fragmentForbidden(text)).toBe(false);
+    const phones = [
+      'Звоните +7 (900) 000-00-00',
+      'тел. 8 900 000 00 00',
+      'бесплатно 8-800-000-00-00',
+      '89000000000',
+      '(900) 000-00-00',
+    ];
+    for (const text of phones) expect(fragmentForbidden(text)).toBe(true);
+    // Ссылки и почта по-прежнему запрещены.
+    expect(fragmentForbidden('пишите sales@example.test')).toBe(true);
+    expect(fragmentForbidden('см. www.example.test')).toBe(true);
   });
 
   test('цитата верна при совпадении или пересечении с фрагментом', () => {

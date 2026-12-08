@@ -7,14 +7,17 @@ import type {
   WebPageReader,
 } from '@business-ai/core';
 
+import type { Embedder } from '@business-ai/core';
+
 import type { OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import { readCandidatePages } from '../../src/agents/order-calc/web-page-facts';
+import { SiteDigestSchemeV2, type DigestPagePicker } from '../../src/supplier-digest-v2';
 import type { SiteEntry, SiteQuery } from './sites-tsv';
 
 /*
  * Схемы чтения сайта для замера. Схема получает читатель (на записанном наборе) и пару
- * «сайт x запрос», возвращает страницы, которые пойдут в сводку. Этап C добавит сюда
- * `new` - остальной замер (сводка, покрытие, модель) от схемы не зависит.
+ * «сайт x запрос», возвращает страницы, которые пойдут в сводку: `current` и `v2` (patch-140,
+ * этап C). Остальной замер (сводка, покрытие, модель) от схемы не зависит.
  */
 
 /** Вход схемы. */
@@ -23,6 +26,12 @@ export interface SchemeInput {
   site: SiteEntry;
   query: SiteQuery;
   log: (event: string, fields?: Record<string, string | number | boolean>) => void;
+  /** Читатель sitemap.xml на том же наборе (схема v2). */
+  sitemapReader?: WebPageReader | undefined;
+  /** Выбор страниц моделью (схема v2 с `--model`); нет - по словам. */
+  picker?: DigestPagePicker | undefined;
+  /** Эмбеддинги (`--embeddings-url`); нет - куски по словам. */
+  embedder?: Embedder | undefined;
 }
 
 /** Схема чтения: страницы для сводки. */
@@ -89,8 +98,28 @@ export const currentScheme: ReadScheme = async ({ reader, site, query, log }) =>
   return readCandidatePages(deps, context, hitUrlOf(site, query));
 };
 
+/**
+ * Схема v2 (patch-140, `SUPPLIER_DIGEST_SCHEME=v2`): тот же класс, что на бою, на читателях
+ * набора; кэш свой на каждую пару (пары не делят прочитанное, как разные ходы на бою).
+ */
+export const v2Scheme: ReadScheme = async (input) => {
+  const { reader, site, query, log } = input;
+  const scheme = new SiteDigestSchemeV2({
+    sitemapReader: input.sitemapReader,
+    picker: input.picker,
+    embedder: input.embedder,
+    log: (event, fields) => log(event, fields),
+  });
+  const deps = readPathDeps(reader, log);
+  const context = measureContext(`measure-v2-${site.host}-${query.id}`);
+  return scheme.readPages(deps, context, { hitUrl: hitUrlOf(site, query), query: query.text });
+};
+
 /** Схемы замера по имени (`--scheme`). */
-export const SCHEMES: Readonly<Record<string, ReadScheme>> = { current: currentScheme };
+export const SCHEMES: Readonly<Record<string, ReadScheme>> = {
+  current: currentScheme,
+  v2: v2Scheme,
+};
 
 /** Счёт чтений поверх читателя: как считает платформа (`usage.reads`). */
 export class CountingReader implements WebPageReader {

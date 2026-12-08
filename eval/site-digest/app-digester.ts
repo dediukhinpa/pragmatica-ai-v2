@@ -10,6 +10,7 @@ import { composeProduction, loadProductionConfig } from '@business-ai/core/compo
 
 import type { SupplierDigester } from '../../src/kit/ports/web-candidate-model';
 import { pragmatikaRuntime } from '../../src/runtime';
+import { SiteDigestSchemeV2, type DigestPagePicker } from '../../src/supplier-digest-v2';
 import type { UsageMeter } from './model-run';
 
 /*
@@ -27,6 +28,8 @@ const STUB_CHAT_RECORDS = 10;
 /** Модель сводки для замера и закрытие собранного приложения. */
 export interface DigestModel {
   digester: SupplierDigester;
+  /** Выбор страниц моделью схемы v2 (`SUPPLIER_DIGEST_SCHEME=v2` в окружении); нет - слова. */
+  picker?: DigestPagePicker | undefined;
   close(): Promise<void>;
 }
 
@@ -55,12 +58,15 @@ export async function appDigestModel(meter: UsageMeter): Promise<DigestModel> {
     project,
     { mailWarmUp: false, db, fetchFn: meter.fetch },
   );
-  const digester = pragmatikaRuntime()?.orderCalc.supplierDigester;
+  const orderCalc = pragmatikaRuntime()?.orderCalc;
+  const digester = orderCalc?.supplierDigester;
+  const scheme = orderCalc?.supplierDigestScheme;
+  const picker = scheme instanceof SiteDigestSchemeV2 ? scheme.pagePicker : undefined;
   if (digester === undefined) {
     await app.close();
     throw new Error(
       'Сводка выключена в окружении (SUPPLIER_DIGEST_ENABLED, WEB_SEARCH_MODEL_ENABLED)',
     );
   }
-  return { digester, close: () => app.close() };
+  return { digester, picker, close: () => app.close() };
 }
