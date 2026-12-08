@@ -15,6 +15,7 @@ import {
   SiteDigestSchemeV2,
   chunkLines,
   contentLines,
+  selectChunks,
   templateLines,
   type DigestPagePickInput,
 } from '../../src/supplier-digest-v2';
@@ -406,6 +407,42 @@ describe('схема v2 целиком', () => {
     });
     expect(joined(fallback)).toContain(PRICE);
     expect(broken.events.map(([event]) => event)).toContain('supplier_digest_embed_failed');
+  });
+
+  test('порядок кусков раздела: слова, затем своя страница, затем близость', () => {
+    type Chunk = Parameters<typeof selectChunks>[0][number];
+    const chunk = (
+      text: string,
+      role: Chunk['role'],
+      words: number,
+      similarity: number,
+      page: number,
+    ): Chunk => ({
+      page,
+      role,
+      order: 0,
+      text,
+      words: new Map([['prices', words]]),
+      similarity: new Map([['prices', similarity]]),
+    });
+    // Бюджет на один кусок: в сводку идёт лучший по разделу.
+    const best = (chunks: Chunk[]): string | undefined =>
+      selectChunks(chunks, 'x'.length + 1)[0]?.text;
+    // Близость меньше единицы: больше слов раздела - выше, как бы ни была велика близость.
+    expect(best([chunk('a', 'other', 1, 0.99, 0), chunk('b', 'other', 2, 0.01, 1)])).toBe('b');
+    // Равные слова: выше кусок страницы выдачи (цены запроса - там).
+    expect(best([chunk('a', 'other', 1, 0.5, 0), chunk('b', 'hit', 1, 0.5, 1)])).toBe('b');
+    // Всё равно, кроме близости: выше ближе к разделу.
+    expect(best([chunk('a', 'other', 1, 0.2, 0), chunk('b', 'other', 1, 0.8, 1)])).toBe('b');
+  });
+
+  test('выдача на главную - главная читается один раз', async () => {
+    const run = setup();
+    await run.scheme.readPages({ webPageReader: run.reader }, context(), {
+      hitUrl: `${ORIGIN}/`,
+      query: QUERY,
+    });
+    expect(run.reader.calls.filter((url) => url === `${ORIGIN}/`)).toHaveLength(1);
   });
 
   test('негодный адрес выдачи и чужой сайт после редиректа - пусто, без исключений', async () => {

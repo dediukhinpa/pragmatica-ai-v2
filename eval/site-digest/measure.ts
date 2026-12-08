@@ -12,7 +12,8 @@ import {
 import type { Embedder, WebPage } from '@business-ai/core';
 
 import { xmlAsTextTransport } from '../../src/adapters/decoding-web-page-reader';
-import type { DigestPagePicker } from '../../src/supplier-digest-v2';
+import { DIGEST_PAGES_SYSTEM_PROMPT } from '../../src/adapters/digest-page-picker-model';
+import type { DigestPagePickInput, DigestPagePicker } from '../../src/supplier-digest-v2';
 import { REASONING_BODIES } from '../model-answers/measure';
 
 import { codeOf, withTimeout } from '../../src/agents/order-calc/web-enrichment';
@@ -45,6 +46,7 @@ import { ReplayStore } from './transports';
  *     [--sites a.ru,b.ru] [--limit N] [--transport raw|decoded]
  *     [--model --max-cost-usd 2 --tariffs <файл> --reasoning default|on|off]
  *     [--answers <answers.jsonl>] [--check-quotes <answers.jsonl>] [--embeddings-url <адрес>]
+ *     [--picker words|oracle]
  *
  * Без `--model` (по умолчанию, бесплатно): настоящий путь discovery (схема -> `digestSources`)
  * по каждой паре сайт x запрос; страниц, чтений, знаков и токенов во входе модели, покрытие
@@ -133,6 +135,8 @@ export interface PairResult {
   unconfirmedQuotes?: { total: number; inInput: number };
   /** Числа хода схемы v2 (карта, выбор, второй проход), без адресов. */
   schemeStats?: Record<string, string | number | boolean>;
+  /** Вход модели выбора страниц схемы v2, токенов (оценка): столько стоил бы её вызов. */
+  pickerInputTokens?: number;
   model?: ModelPairResult;
 }
 
@@ -158,6 +162,11 @@ export interface MeasureOptions {
   checkQuotes?: ReadonlyMap<string, AnswerRecord>;
   /** Выбор страниц моделью для схемы v2. */
   picker?: DigestPagePicker;
+  /**
+   * Без модели (схема v2): `words` - выбор по словам (запасной путь боя), `oracle` - потолок
+   * выбора: из предложенных модели ссылок берутся страницы с эталонными фрагментами.
+   */
+  pickerMode?: 'words' | 'oracle';
   /** Эмбеддинги для схемы v2. */
   embedder?: Embedder;
   now?: () => Date;
@@ -291,6 +300,49 @@ function judgeQuotes(
   return { correct, review: quotes.length - correct };
 }
 
+/** Сбой «выбора моделью» в замере без модели: схема идёт запасным путём (слова). */
+class DryRunPicker extends Error {
+  override readonly name = 'DryRunPicker';
+}
+
+/** Вход модели выбора страниц, токенов (оценка): как его собирает `ModelDigestPagePicker`. */
+function pickerTokens(input: DigestPagePickInput): number {
+  const body = {
+    query: input.query,
+    sections: input.sections.map(({ label }) => label),
+    min: input.min,
+    max: input.max,
+    links: input.links,
+  };
+  return (
+    estimator.count(DIGEST_PAGES_SYSTEM_PROMPT) +
+    estimator.count(`Запрос и ссылки (JSON):\n<<<${JSON.stringify(body)}>>>`) +
+    2 * estimator.messageOverheadTokens
+  );
+}
+
+/**
+ * Выбор страниц в замере без модели. Считает вход, который ушёл бы модели; `words` - затем
+ * отказ (схема выбирает словами, как при сбое модели на бою), `oracle` - страницы с эталонными
+ * фрагментами из предложенного списка (потолок того, что может дать модель).
+ */
+function measuringPicker(
+  mode: 'words' | 'oracle',
+  etalon: Etalon | null,
+  tokens: number[],
+): DigestPagePicker {
+  const wanted = new Set(
+    Object.values(etalon?.sections ?? {}).flatMap((items) => items.map((item) => item.url)),
+  );
+  return {
+    async pickPages(input) {
+      tokens.push(pickerTokens(input));
+      if (mode === 'words') throw new DryRunPicker();
+      return input.links.filter((link) => wanted.has(link.url)).map((link) => link.n);
+    },
+  };
+}
+
 /**
  * Цитаты прошлого ответа модели, не совпавшие с эталоном своего раздела, и сколько из них
  * дословно стоит во входе модели этой схемы.
@@ -405,12 +457,13 @@ async function measurePair(
     }),
   );
   let schemeStats: Record<string, string | number | boolean> | undefined;
+  const offerTokens: number[] = [];
   const pages = await scheme({
     reader,
     site,
     query,
     sitemapReader,
-    picker: options.picker,
+    picker: options.picker ?? measuringPicker(options.pickerMode ?? 'words', etalon, offerTokens),
     embedder: options.embedder,
     log: (event, fields) => {
       if (event === 'supplier_digest_pages' && fields !== undefined) schemeStats = fields;
@@ -444,6 +497,7 @@ async function measurePair(
     inputChars: DIGEST_SYSTEM_PROMPT.length + user.length,
     inputTokens,
     ...(schemeStats === undefined ? {} : { schemeStats }),
+    ...(offerTokens.length === 0 ? {} : { pickerInputTokens: offerTokens[0] }),
   };
   const previous = options.checkQuotes?.get(pairKey(site.host, query.id));
   if (previous !== undefined && etalon !== null) {
@@ -504,6 +558,8 @@ async function measurePair(
 /** Итог замера. */
 export interface MeasureReport {
   scheme: string;
+  /** Приставка к имени файлов отчёта (режим выбора страниц, эмбеддинги). */
+  label?: string;
   transport: 'raw' | 'decoded';
   pairs: PairResult[];
   /** Прогон с моделью остановлен пределом стоимости. */
@@ -532,8 +588,13 @@ export async function measure(options: MeasureOptions): Promise<MeasureReport> {
       pairs.push(await measurePair(options, scheme, store, site, query, etalon, full, spent));
     }
   }
+  const label = [
+    options.pickerMode === 'oracle' ? '-oracle' : '',
+    options.embedder === undefined ? '' : '-embed',
+  ].join('');
   return {
     scheme: options.scheme,
+    ...(label === '' ? {} : { label }),
     transport: options.transport ?? 'raw',
     pairs,
     stoppedByCost: spent.stopped,
@@ -616,6 +677,9 @@ export function renderMarkdown(report: MeasureReport): string {
     `- знаков входа в среднем: ${total.avgChars}; токенов (оценка) в среднем: ${total.avgTokens}`,
     `- обращений к адресам вне набора: ${total.notInCorpus}`,
     `- чтений в среднем: ${total.avgReads}`,
+    ...(report.pairs.some((pair) => pair.pickerInputTokens !== undefined)
+      ? [`- вход модели выбора страниц, токенов (оценка) в среднем: ${total.avgPickerTokens}`]
+      : []),
     ...(withEtalon
       ? [
           `- можно заполнить разделов (из 6) в среднем: ${total.avgFillable}`,
@@ -677,6 +741,11 @@ export function summaryOf(report: MeasureReport): Record<string, string | number
     avgChars: average(pairs.map((pair) => pair.inputChars)),
     avgTokens: average(pairs.map((pair) => pair.inputTokens)),
     notInCorpus: pairs.reduce((sum, pair) => sum + pair.notInCorpus, 0),
+    avgPickerTokens: average(
+      pairs.flatMap((pair) =>
+        pair.pickerInputTokens === undefined ? [] : [pair.pickerInputTokens],
+      ),
+    ),
     avgFillable: average(
       pairs.flatMap((pair) => (pair.fillable === undefined ? [] : [pair.fillable])),
     ),
@@ -702,7 +771,7 @@ export function loadAnswers(path: string): Map<string, AnswerRecord> {
 /** Записать итог замера в каталог: markdown, json и готовые сводки. */
 export function writeReport(out: string, report: MeasureReport): void {
   mkdirSync(out, { recursive: true });
-  const base = `measure-${report.scheme}-${report.transport}`;
+  const base = `measure-${report.scheme}-${report.transport}${report.label ?? ''}`;
   writeFileSync(join(out, `${base}.md`), renderMarkdown(report));
   writeFileSync(
     join(out, `${base}.json`),
@@ -762,6 +831,7 @@ async function main(args: readonly string[]): Promise<number> {
     ...(limitText === undefined ? {} : { limit: Number(limitText) }),
     ...(answersPath === undefined ? {} : { answers: loadAnswers(answersPath) }),
     ...(checkPath === undefined ? {} : { checkQuotes: loadAnswers(checkPath) }),
+    ...(argValue(args, '--picker') === 'oracle' ? { pickerMode: 'oracle' as const } : {}),
     ...(embeddingsUrl === undefined
       ? {}
       : { embedder: new HttpEmbedder({ baseUrl: embeddingsUrl }) }),
@@ -795,6 +865,10 @@ async function main(args: readonly string[]): Promise<number> {
     const report = await measure({
       ...base,
       ...(model.picker === undefined ? {} : { picker: model.picker }),
+      // Эмбеддинги - как у приложения (`EMBEDDINGS_*`), если `--embeddings-url` не задан.
+      ...(base.embedder !== undefined || model.embedder === undefined
+        ? {}
+        : { embedder: model.embedder }),
       model: {
         digester: model.digester,
         meter,

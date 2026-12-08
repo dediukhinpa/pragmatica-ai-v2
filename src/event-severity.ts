@@ -53,6 +53,13 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   contact_autosave_audit_failed: 'warning',
   supplier_digest: 'info',
   supplier_digest_failed: 'warning',
+  // patch-140, схема v2 чтения сайта для сводки: числа хода и сбои её шагов. Сбой шага не
+  // мешает сводке - схема идёт запасным путём (слова, прежние страницы).
+  supplier_digest_pages: 'info',
+  supplier_digest_pages_failed: 'warning',
+  supplier_digest_pick_failed: 'warning',
+  supplier_digest_embed_failed: 'warning',
+  supplier_digest_page_failed: 'info',
   industry_sites: 'info',
   industry_sites_search_failed: 'warning',
   industry_sites_read_failed: 'warning',

@@ -4,6 +4,8 @@ import type { WebPage } from '@business-ai/core';
 
 import type { SupplierDigestPagesInput } from '../../src/kit/ports/supplier-digest-scheme';
 import type { SupplierDigestInput } from '../../src/kit/ports/web-candidate-model';
+import { readCandidatePages } from '../../src/agents/order-calc/web-page-facts';
+import { digestSources } from '../../src/supplier-digest';
 import { findSuppliersForBase } from '../../src/supplier-discovery';
 import {
   INN_ALPHA,
@@ -26,6 +28,7 @@ const ELKA = 'elka-opt.test';
 const HIT_PATH = '/catalog/igrushki/';
 const PAGE = companyPage({ legal: 'ООО «Ёлка-Опт»', inn: INN_ALPHA });
 const V2_TEXT = 'Шары стеклянные от 120 руб. за штуку, тираж от 50 штук.';
+const CONTACTS_TEXT = 'Контакты: склад и офис продаж, доставка по России транспортными компаниями.';
 
 interface World extends DiscoveryWorld {
   inputs: SupplierDigestInput[];
@@ -36,7 +39,10 @@ interface World extends DiscoveryWorld {
 async function worldWith(scheme?: (input: SupplierDigestPagesInput) => Promise<WebPage[]>) {
   const hits = [[hit(ELKA, 'Ёлка-Опт', QUERY, HIT_PATH)]];
   const base = await buildDiscoveryWorld({ hitsBySearch: hits });
-  base.reader = new MemoryWebPageReader(sitePages({ [ELKA]: PAGE }));
+  // Главная и контакты: прежний путь даёт сводке две страницы, порядок важен.
+  const [home] = sitePages({ [ELKA]: PAGE })[ELKA] ?? [];
+  const contacts = { url: `https://${ELKA}/contacts/`, text: CONTACTS_TEXT };
+  base.reader = new MemoryWebPageReader({ [ELKA]: home === undefined ? [] : [home, contacts] });
   base.deps.webPageReader = base.reader;
   const world: World = { ...base, inputs: [], schemeCalls: [], logged: [] };
   world.deps.supplierDigester = {
@@ -61,14 +67,23 @@ const find = (world: DiscoveryWorld) =>
   findSuppliersForBase.execute({ query: QUERY }, world.deps, employeeContext());
 
 describe('схема чтения сайта для сводки', () => {
-  test('без порта схемы - прежние страницы (главная), лишних чтений нет', async () => {
+  test('без порта схемы - вход сводки байт в байт как у прежнего пути', async () => {
     const world = await worldWith();
     await find(world);
     expect(world.inputs).toHaveLength(1);
-    const sources = world.inputs[0]?.sources ?? [];
-    expect(sources).toHaveLength(1);
-    expect(sources[0]?.text).toContain('Ёлочные игрушки оптом от производителя');
+    // Прежний путь (cdf8d20): страницы кандидата из `readCandidatePages` -> `digestSources`.
+    const reference = await worldWith();
+    const pages = await readCandidatePages(
+      reference.deps,
+      employeeContext('op-reference'),
+      `https://${ELKA}${HIT_PATH}`,
+    );
+    const expected = digestSources(pages).map(({ number, text }) => ({ number, text }));
+    expect(expected).toHaveLength(2);
+    expect(JSON.stringify(world.inputs[0]?.sources)).toBe(JSON.stringify(expected));
+    expect(world.inputs[0]?.sources[0]?.text).toContain('Ёлочные игрушки оптом от производителя');
     expect(world.reader.urlCalls).toEqual([]);
+    expect(world.logged.map(([event]) => event)).not.toContain('supplier_digest_pages');
   });
 
   test('схема v2: страницы схемы идут в сводку, ей переданы адрес выдачи и запрос', async () => {

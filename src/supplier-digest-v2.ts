@@ -47,8 +47,8 @@ import {
  *    сбой модели или её нет - выбор по словам адреса и подписи;
  * 3. строки, повторяющиеся на 2+ страницах сайта (меню, подвал, баннеры), вырезаются ДО
  *    обрезки;
- * 4. страницы режутся на куски, для каждого раздела берутся ближайшие куски (эмбеддинги, если
- *    сервис есть, иначе слова) в пределах бюджета знаков;
+ * 4. страницы режутся на куски, для каждого раздела берутся лучшие куски по словам раздела
+ *    (эмбеддинги, если сервис есть, упорядочивают равные) в пределах бюджета знаков;
  * 5. разделы без кусков - ещё до трёх страниц по карте, один раз;
  * 6. карта и тексты страниц кэшируются по сайту в памяти процесса.
  * Тексты после схемы идут в ту же `digestSources`: ПДн чистятся там же, цитаты сверяются с тем же
@@ -267,9 +267,28 @@ export interface SiteDigestSchemeOptions {
   log?: ((event: string, fields: Record<string, string | number | boolean>) => void) | undefined;
 }
 
+/** Роль страницы сайта в схеме. */
+type PageRole = 'hit' | 'home' | 'other';
+
+/**
+ * Разделы, для которых кусок своей страницы ценнее равного по словам куска чужой: о себе
+ * компания пишет на главной, цены и акции запроса - на странице выдачи.
+ */
+const ROLE_SECTIONS: Readonly<Record<PageRole, ReadonlySet<SupplierDigestSection>>> = {
+  home: new Set(['activity', 'pros']),
+  hit: new Set(['prices', 'discounts', 'production']),
+  other: new Set(),
+};
+/** Прибавка к оценке куска своей страницы раздела (одно слово раздела). */
+const ROLE_BONUS = 1;
+/** Вес близости по эмбеддингам: меньше одного слова раздела, порядок слов она не меняет. */
+const SIMILARITY_WEIGHT = 0.5;
+
 /** Кусок страницы. */
 interface Chunk {
   page: number;
+  /** Чья страница: выдачи, главная или другая (для разделов, которые обычно там). */
+  role: PageRole;
   order: number;
   text: string;
   words: Map<SupplierDigestSection, number>;
@@ -424,11 +443,18 @@ function cosine(a: readonly number[], b: readonly number[]): number {
   return left === 0 || right === 0 ? 0 : dot / Math.sqrt(left * right);
 }
 
-/** Чем кусок хорош для раздела: близость (если есть эмбеддинги), иначе слова. */
+/**
+ * Чем кусок хорош для раздела: число слов раздела (и прибавка своей страницы), а близость по
+ * эмбеддингам (косинус, вклад меньше одного слова) различает куски с равным числом слов. Замер
+ * patch-140: чистая близость давала 68% разделов во входе против 81% у слов - эмбеддинги
+ * служат только уточнением.
+ */
 function chunkScore(chunk: Chunk, section: SupplierDigestSection): number {
   const words = chunk.words.get(section) ?? 0;
   if (words === 0) return 0;
-  return chunk.similarity?.get(section) ?? words;
+  const bonus = ROLE_SECTIONS[chunk.role].has(section) ? ROLE_BONUS : 0;
+  const similarity = Math.max(0, chunk.similarity?.get(section) ?? 0);
+  return words + bonus + SIMILARITY_WEIGHT * similarity;
 }
 
 /**
@@ -536,9 +562,9 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
     return this.options.picker;
   }
 
-  /** Та же схема с другим читателем sitemap.xml и своим кэшем (замер на наборе). */
-  withSitemapReader(reader: WebPageReader | undefined): SiteDigestSchemeV2 {
-    return new SiteDigestSchemeV2({ ...this.options, sitemapReader: reader, cache: undefined });
+  /** Эмбеддинги схемы (замер с моделью берёт их из собранного приложения). */
+  get pageEmbedder(): Embedder | undefined {
+    return this.options.embedder;
   }
 
   async readPages(
@@ -557,10 +583,14 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
     const site = this.cache.entry(hit.hostname);
     const home = new URL('/', hit).href;
     const stems = queryStems(input.query);
-    const [homePage, hitPage] = await Promise.all([
-      this.readPage(host, context, site, home),
-      this.readPage(host, context, site, hit.href),
-    ]);
+    // Выдача на главную - одно чтение, а не два.
+    const [homePage, hitPage] =
+      hit.href === home
+        ? await this.readPage(host, context, site, home).then((page) => [page, page] as const)
+        : await Promise.all([
+            this.readPage(host, context, site, home),
+            this.readPage(host, context, site, hit.href),
+          ]);
     const map = await this.siteMap(host, context, site, homePage, hit);
     const read = new Set<string>([home, hit.href]);
     for (const page of [homePage, hitPage]) if (page !== null) read.add(page.url);
@@ -582,7 +612,9 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
       (page, index, all): page is ReadSitePage =>
         page !== null && all.findIndex((other) => other?.url === page.url) === index,
     );
-    let chunks = this.chunksOf(pages, stems);
+    const roleOf = (page: ReadSitePage): PageRole =>
+      page === hitPage ? 'hit' : page === homePage ? 'home' : 'other';
+    let chunks = this.chunksOf(pages, stems, roleOf);
     const missing = missingSections(chunks);
     let secondPass = 0;
     if (missing.length > 0) {
@@ -601,7 +633,7 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
       secondPass = more.length;
       if (extra.length > 0) {
         pages.push(...extra);
-        chunks = this.chunksOf(pages, stems);
+        chunks = this.chunksOf(pages, stems, roleOf);
       }
     }
     const embedded = await this.embed(chunks, input.query);
@@ -624,12 +656,17 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
   }
 
   /** Куски страниц без шаблона сайта, с оценками по словам. */
-  private chunksOf(pages: readonly ReadSitePage[], stems: readonly string[]): Chunk[] {
+  private chunksOf(
+    pages: readonly ReadSitePage[],
+    stems: readonly string[],
+    roleOf: (page: ReadSitePage) => PageRole,
+  ): Chunk[] {
     const template = templateLines(pages.map((page) => page.lines));
     const shown = new Set<string>();
     return pages.flatMap((page, pageIndex) =>
       chunkLines(contentLines(page.lines, template, shown)).map((text, order) => ({
         page: pageIndex,
+        role: roleOf(page),
         order,
         text,
         words: chunkWords(text, stems),

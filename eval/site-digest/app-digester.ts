@@ -5,7 +5,7 @@ import {
   createPgClient,
   registerEventSeverity,
 } from '@business-ai/adapters';
-import { setPiiAllowedWords } from '@business-ai/core';
+import { setPiiAllowedWords, type Embedder } from '@business-ai/core';
 import { composeProduction, loadProductionConfig } from '@business-ai/core/compose';
 
 import type { SupplierDigester } from '../../src/kit/ports/web-candidate-model';
@@ -30,6 +30,8 @@ export interface DigestModel {
   digester: SupplierDigester;
   /** Выбор страниц моделью схемы v2 (`SUPPLIER_DIGEST_SCHEME=v2` в окружении); нет - слова. */
   picker?: DigestPagePicker | undefined;
+  /** Эмбеддинги схемы v2 из окружения приложения (`EMBEDDINGS_*`). */
+  embedder?: Embedder | undefined;
   close(): Promise<void>;
 }
 
@@ -62,11 +64,12 @@ export async function appDigestModel(meter: UsageMeter): Promise<DigestModel> {
   const digester = orderCalc?.supplierDigester;
   const scheme = orderCalc?.supplierDigestScheme;
   const picker = scheme instanceof SiteDigestSchemeV2 ? scheme.pagePicker : undefined;
+  const embedder = scheme instanceof SiteDigestSchemeV2 ? scheme.pageEmbedder : undefined;
   if (digester === undefined) {
     await app.close();
     throw new Error(
       'Сводка выключена в окружении (SUPPLIER_DIGEST_ENABLED, WEB_SEARCH_MODEL_ENABLED)',
     );
   }
-  return { digester, picker, close: () => app.close() };
+  return { digester, picker, embedder, close: () => app.close() };
 }
