@@ -25,7 +25,7 @@ export function companyPage(inn: string): string {
 /** Страница с бывшим директором, ликвидатором и учредителем с инициалами. */
 export function formerPage(inn: string): string {
   return `<html><body><div>ИНН <span id="copy-inn">${inn}</span></div>
-<div>Генеральный директор</div><div>Бывшев Был Былович</div><div>до 01.01.2020</div>
+<div>Генеральный директор</div><div>Старов Стар Старович</div><div>до 01.01.2020</div>
 <div>Руководитель</div><div>Ликвидатор Вымыслов Вымысл Вымыслович</div>
 <div>Учредитель</div><div>Выдумкин В. В.</div>
 </body></html>`;
@@ -68,7 +68,7 @@ export const PRIVATE_STRINGS = [
   'Примеров',
   'Ромашка',
   'Вымысел',
-  'Бывшев',
+  'Старов',
   INN_A,
   INN_B,
 ];
