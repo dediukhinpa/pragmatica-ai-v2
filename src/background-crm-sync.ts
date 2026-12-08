@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { buildDocxReport } from './adapters/docx-report';
+import { CONTACTS_OVER_LIMIT_FIELD } from './agents/suppliers/crm-sync-apply';
 import type { CrmMergedEntry } from './agents/suppliers/crm-sync-targets';
 import { buildCrmUnmatchedReport } from './crm-suppliers-unmatched';
 import { CrmMergedMapError, readCrmMergedMap, type CrmMergedMap } from './crm-merged-map-read';
@@ -17,6 +18,7 @@ import {
   crmFieldLabel,
   crmFindingsOf,
 } from './crm-suppliers-findings';
+import { markCrmDifferencesReported, type CrmReportDeps } from './crm-suppliers-report';
 import type { CrmSuppliersRunner } from './crm-suppliers-run';
 
 /**
@@ -145,8 +147,19 @@ function countFields(fields: readonly string[]): Array<[string, number]> {
 
 function filledFields(result: SupplierCrmSyncResult): Array<[string, number]> {
   return countFields(
-    result.items.filter((item) => item.action === 'enriched').flatMap((item) => item.fields),
+    result.items
+      .filter((item) => item.action === 'enriched')
+      .flatMap((item) => item.fields)
+      .filter((field) => field !== CONTACTS_OVER_LIMIT_FIELD),
   );
+}
+
+/**
+ * Карточки, в которые не дописаны новые люди из CRM: список дошёл до предела (patch-139).
+ * Считаются при любом действии: место кончилось и у карточки, где больше писать нечего.
+ */
+function contactsOverLimit(result: SupplierCrmSyncResult): number {
+  return result.items.filter((item) => item.fields.includes(CONTACTS_OVER_LIMIT_FIELD)).length;
 }
 
 /** Поля новых карточек (patch-137: карточка заводится сразу со всеми полями CRM). */
@@ -179,6 +192,7 @@ export function formatCrmSyncResult(result: SupplierCrmSyncResult): string[] {
     `  missing: ${String(missing.length)}`,
     `  needsReview: ${String(needsReview.length)}`,
     `  filterSuspects: ${String(filterSuspects.length)}`,
+    `  contactsOverLimit: ${String(contactsOverLimit(result))}`,
     ...filledFields(result).map(([field, count]) => `  enriched.${field}: ${String(count)}`),
     ...createdFields(result).map(([field, count]) => `  created.${field}: ${String(count)}`),
     ...unparsedFields(result).map(([field, count]) => `  unparsed.${field}: ${String(count)}`),
@@ -365,5 +379,57 @@ export async function runCrmSyncCommand(
     'Остановка раньше конца списка: повторный запуск безопасен (дублей не будет), ' +
       'он читает список с начала.',
   );
+  return EXIT_INCOMPLETE;
+}
+
+/** Аргументы отметки расхождений: только `--apply` (без него - пробно, одни числа). */
+export function parseCrmMarkArgs(argv: readonly string[]): { apply: boolean } | { error: string } {
+  const unknown = argv.filter((arg) => arg !== '--apply');
+  if (unknown.length > 0) return { error: `неизвестные аргументы: ${unknown.join(' ')}` };
+  return { apply: argv.includes('--apply') };
+}
+
+/** Зависимости отметки: проход (всегда пробный) и состояние ночного отчёта. */
+export interface CrmMarkCommandDeps extends Pick<CrmReportDeps, 'state' | 'clock'> {
+  runner: Pick<CrmSuppliersRunner, 'run'>;
+}
+
+/**
+ * Отметить текущие расхождения показанными (patch-139): пробный проход сверки (карточки не
+ * пишутся), затем ключи и отпечатки расхождений - в память ночного отчёта, без отправки в чат.
+ * Запускается один раз перед включением ночного прохода, чтобы первая сводка руководителю не
+ * пришла на сотни пунктов. В выводе только числа и имена полей.
+ */
+export async function runCrmMarkCommand(
+  args: { apply: boolean },
+  deps: CrmMarkCommandDeps,
+  print: (line: string) => void,
+): Promise<number> {
+  const outcome = await deps.runner.run({ dryRun: true });
+  if (outcome.status !== 'done') {
+    print('Уже идёт другой проход (ночной или ручной): ничего не сделано, повторите позже.');
+    return EXIT_INCOMPLETE;
+  }
+  const { result } = outcome;
+  if (result.stoppedBy === 'access_denied') {
+    print('Нет прав вебхука на CRM (нужно право crm): ничего не отмечено');
+    return EXIT_ERROR;
+  }
+  const mark = await markCrmDifferencesReported(deps, result, args.apply);
+  print(
+    args.apply
+      ? 'Расхождения отмечены показанными; в чат ничего не отправлено.'
+      : 'ПРОБНО: ничего не записано. Запись - с --apply.',
+  );
+  print(`  scanned: ${String(result.scanned)}`);
+  print(`  ${args.apply ? 'marked' : 'wouldMark'}: ${String(mark.marked)}`);
+  for (const [field, count] of [...mark.byField].sort(([left], [right]) =>
+    left.localeCompare(right),
+  )) {
+    print(`  ${args.apply ? 'marked' : 'wouldMark'}.${field}: ${String(count)}`);
+  }
+  print(`  alreadyMarked: ${String(mark.already)}`);
+  if (result.stoppedBy === 'none') return EXIT_OK;
+  print('Список прочитан не целиком: отмечено только прочитанное, повторите запуск.');
   return EXIT_INCOMPLETE;
 }

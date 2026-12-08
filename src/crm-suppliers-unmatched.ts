@@ -1,4 +1,5 @@
 import type { DocxReport } from './adapters/docx-report';
+import { crmDifferenceText, crmFieldLabel } from './crm-suppliers-findings';
 import type {
   CrmDisputeReason,
   SupplierCrmAction,
@@ -8,8 +9,9 @@ import type {
 
 /**
  * Word по компаниям Bitrix24, которые не сопоставились с карточкой напрямую (patch-137, решение
- * владельца 08.12): что заведено, куда привязано и что спорно. Названия и ИНН - только в этом
- * файле (права 600, пишет `writeCrmSyncReport`); контактов в нём нет.
+ * владельца 08.12): что заведено, куда привязано и что спорно. С patch-139 в нём же все
+ * расхождения с карточками, включая название: руководителю их больше не шлют. Названия и ИНН -
+ * только в этом файле (права 600, пишет `writeCrmSyncReport`); контактов в нём нет.
  */
 
 const LIST_JOIN = '; ';
@@ -46,12 +48,26 @@ function candidatesOf(item: SupplierCrmItem): string {
     .join(LIST_JOIN);
 }
 
-/** Отчёт Word: новые карточки, привязанные по файлу слитых и по юрлицу, спорные. */
+/** Все расхождения прохода: компания, поле, текст (почта и телефоны в тексте скрыты). */
+function differenceRows(result: SupplierCrmSyncResult): string[][] {
+  const rows = result.items.flatMap((item) =>
+    item.differences.map((difference) => [
+      item.title,
+      item.companyId,
+      crmFieldLabel(difference.field),
+      crmDifferenceText(difference),
+    ]),
+  );
+  return rows.map((row, index) => [String(index + 1), ...row]);
+}
+
+/** Отчёт Word: новые карточки, привязанные по файлу слитых и по юрлицу, спорные, расхождения. */
 export function buildCrmUnmatchedReport(result: SupplierCrmSyncResult): DocxReport {
   const created = result.items.filter((item) => item.action === 'created');
   const merged = result.items.filter((item) => item.via === 'merged');
   const legal = result.items.filter((item) => item.via === 'legal_entity');
   const disputed = result.items.filter((item) => result.needsReview.includes(item.companyId));
+  const differences = differenceRows(result);
   const bound = (items: readonly SupplierCrmItem[]): string[][] =>
     items.map((item, index) => [...companyCells(item, index), item.supplierName ?? '']);
   return {
@@ -87,6 +103,14 @@ export function buildCrmUnmatchedReport(result: SupplierCrmSyncResult): DocxRepo
             reasonOf(item),
             candidatesOf(item),
           ]),
+        },
+      },
+      {
+        heading: `5. Расхождения с карточками, карточки не изменены (${differences.length})`,
+        note: 'Все поля, включая название: название руководителю закупок не отправляется.',
+        table: {
+          columns: ['№', 'Компания Bitrix24', 'id в Bitrix24', 'Поле', 'Расхождение'],
+          rows: differences,
         },
       },
     ],

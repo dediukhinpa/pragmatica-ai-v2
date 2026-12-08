@@ -1,0 +1,568 @@
+#!/usr/bin/env bash
+# Тест tools/build-patch-139-package.sh: состав пакета 139 (каталогов deploy/, migration/ и db/
+# нет; эталон боя после patch-138 в reference/1.3.3-pragmatika.5/ - lock как дан в --prev-lock,
+# пять файлов боя из ревизии боя), копии из HEAD, манифест, права и архив; проверки lock (версия
+# 1.3.3-pragmatika.6, образы по digest), сравнение с lock patch-138 (меняется только app и обязан
+# смениться; documents, основы и прочие - нет), --prev-lock ровно один раз и только lock
+# patch-138 (сумма закреплена; lock после patch-135, 134, 133 или G10a не принимается),
+# подтверждение подписей, закреплённые суммы эталонов, HEAD (package.json 1.3.3; compose.yml,
+# compose.project.yml, compat.env и копия платформы как на бою; новых имён в .env.example нет;
+# db/, services/ и deploy/platform/ без изменений), запрет секретов, согласованность с patch.sh,
+# закреплённая ревизия боя в настоящем репозитории, пометки «уточнить» в runbook, сборка из
+# настоящего HEAD (или отказ, пока пометки есть), и что собранный
+# пакет проходит проверки состава и подписей в самом patch.sh. Репозиторий проекта - временный:
+# бой - файлы закреплённой ревизии (после patch-138), prod - те же файлы, сценарии патча и правка
+# кода app. Lock боя - настоящий lock пакета 138 (его сумма закреплена), новый digest app выдуман.
+# Docker не нужен.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/.." && pwd)"
+SCRIPT="${BUILD139_SCRIPT:-$HERE/build-patch-139-package.sh}"
+PATCH_SH="${BUILD139_PATCH_SH:-$ROOT/deploy/patch-139/patch.sh}"
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP:?}"' EXIT
+PASS=0
+FAIL=0
+LIMIT=100
+EXIT_FAILED=1
+EXIT_USAGE=2
+EXIT_REFUSED=3
+VER_FROM="1.3.3-pragmatika.5"
+VER_TO="1.3.3-pragmatika.6"
+VER_134="1.3.3-pragmatika.1"
+VER_133="1.3.2-pragmatika.1"
+VER_G10A="1.1.13-pragmatika.3"
+REFS=(compose.yml compat.env compose.project.yml platform/compose.base.yml
+  platform/PLATFORM-VERSION)
+
+ok() { PASS=$((PASS + 1)); echo "PASS $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
+assert() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+hex() { printf "%064d" 0 | tr 0 "$1"; }
+git_t() { git -C "$REPO" -c user.name=t -c user.email=t@example.test "$@"; }
+commit() { git_t add -A -f && git_t commit -q -m "$1"; }
+block_of() { sed -n "/^$1=(/,/)\$/p" "$2"; }
+str_of() { sed -n "s/^$1=\"\(.*\)\"\$/\1/p" "$2"; }
+keys_sum() { grep -E '^BAI_[A-Z0-9_]+=' "$1" | LC_ALL=C sort | sha256sum | cut -d' ' -f1; }
+
+# Lock боя после patch-138: images.lock пакета 138 (сборка 08.12).
+REG="cr.yandex/crp47obpdt7rmbio2e8h"
+LOCK138=(
+  "ALLOY alloy 427c2579a5e8dc8b9b63a5b22a1f60954c055561907b5dbfe527147da3fc5062"
+  "APP pragmatika-app 721357addfaf86b85580ab2bc1201324b4620967d6f3c0c1b4e91ef84962a485"
+  "APP_BASE bai-app-base 647107a2547fa8ac2db8125b54c598a0c117abc39a739aac5fbae191ff9c121f"
+  "DOCKER_PROXY docker-socket-proxy 2f92c6e85a1199b3403c99d7439695898a1\
+62c69689b11130450ffadb352f0a0"
+  "DOCUMENTS pragmatika-documents d42879348c245f7851d07b07bc57ce366eeb2a06e81cf98f64506b22ce0a2f3d"
+  "DOCUMENTS_BASE bai-documents eeeeeb8f224a10154ebb9b6cfdeb069ed91a0779bbc5e6517ecd0159763082ee"
+  "EMBEDDINGS bai-embeddings 5907867783a11617d5f3d5bce7a6859c1db6e4bd811f2dcb8469acfd8061bba0"
+  "INDEXER bai-indexer bd2e40ee8d9b155da3030a3e28d6b17056f583a17cb3d441adced2970290191f"
+  "MASK bai-mask b80b797b1aea9616897dde0293e6a70f1684f068c1820f04fa9126471f9fb7dc"
+  "NGINX nginx 62223d644fa234c3a1cc785ee14242ec47a77364226f1c811d2f669f96dc2ac8"
+  "POSTGRES pgvector eac621400b7b7ff52493883e41e930e3d104695fea5b68cc0c42370cf7880067"
+  "PSEUDONYMIZER bai-pseudonymizer 7895df949231973456948005460f3793b127da2659781a07182172bf06a3436c"
+  "SANDBOX bai-sandbox 06099b690eba32a1238a6a244abcf0836de44cf356fa674887008db2c26b2b52"
+  "SPEECH bai-speech 7e535f3eb4c9ed2cb975d2ee7263c63d032ae78d24943540abfb35e47b2b9c0c"
+)
+NEW_APP="$REG/pragmatika-app@sha256:$(hex a)"
+# write_lock <файл> <версия> [КЛЮЧ=ссылка...]: lock 138 с другой версией и заменами образов.
+write_lock() {
+  local file="$1" ver="$2" row key repo digest pair line
+  shift 2
+  {
+    echo "# images.lock проекта"
+    echo "BAI_VERSION=$ver"
+    for row in "${LOCK138[@]}"; do
+      read -r key repo digest <<<"$row"
+      line="BAI_IMAGE_$key=$REG/$repo@sha256:$digest"
+      for pair in "$@"; do
+        [[ "${pair%%=*}" != "BAI_IMAGE_$key" ]] || line="$pair"
+      done
+      echo "$line"
+    done
+  } >"$file"
+}
+
+# Ревизия боя сборщика: в настоящем репозитории эталоны берутся отсюда.
+BATTLE_REV_REAL="$(str_of BATTLE_FILES_REV "$SCRIPT")"
+battle_file() { git -C "$ROOT" show "$BATTLE_REV_REAL:$1"; }
+write_package_json() { # write_package_json <версия>
+  printf '{\n  "name": "pragmatika",\n  "dependencies": {\n    "@business-ai/core": "%s",\n' "$1" \
+    >"$REPO/package.json"
+  printf '    "@business-ai/adapters": "%s",\n    "zod": "3.0.0"\n  },\n' "$1" \
+    >>"$REPO/package.json"
+  printf '  "devDependencies": {\n    "@business-ai/testing": "%s"\n  }\n}\n' "$1" \
+    >>"$REPO/package.json"
+}
+
+# Временный репозиторий проекта. Первый коммит - бой после patch-138 (файлы deploy, .env.example,
+# routes.tsv, db/ из ревизии боя, выдуманные services/ и src/), второй - prod (правка кода app,
+# сценарии патча); сборщик обязан взять эталоны из первого, остальное - из второго.
+REPO="$TMP/repo"
+mkdir -p "$REPO/deploy/cutover" "$REPO/deploy/patch-139" "$REPO/deploy/platform" "$REPO/tools" \
+  "$REPO/db/app/rollback" "$REPO/services/documents-docx" "$REPO/src"
+for f in "${REFS[@]}" cutover/routes.tsv .env.example; do
+  battle_file "deploy/$f" >"$REPO/deploy/$f"
+done
+for f in lib.sh verify-signatures.sh; do
+  cp "$ROOT/deploy/cutover/$f" "$REPO/deploy/cutover/$f"
+done
+cp "$HERE/check-routes.sh" "$HERE/route-flags.tsv" "$REPO/tools/"
+for f in app/027_supplier_types_places_offerings.sql app/028_supplier_other_type_pricing.sql \
+  app/rollback/028_down.sql allowed-schema-diff.txt; do
+  battle_file "db/$f" >"$REPO/db/$f"
+done
+echo "print('documents')" >"$REPO/services/documents-docx/main.py"
+echo "export const supplierFromDisk = 'auto';" >"$REPO/src/disk.ts"
+# Точка входа разовых команд: имена подкоманд - строковые литералы (как в настоящем файле).
+write_cli() { # write_cli <подкоманда...>
+  {
+    echo "const CRM_COMMAND = 'crm-suppliers-sync';"
+    echo "export const BACKGROUND_COMMAND_NAMES = ["
+    printf "  '%s',\n" mail-info-backfill "$@"
+    echo "  CRM_COMMAND,"
+    echo "] as const;"
+  } >"$REPO/src/background-cli.ts"
+}
+write_cli
+echo "export {};" >"$REPO/src/supplier-kinds-backfill-cli.ts"
+git -C "$REPO" init -q
+write_package_json 1.3.3
+commit battle
+BATTLE="$(git -C "$REPO" rev-parse HEAD)"
+echo "export const supplierFromDisk = 'ask';" >"$REPO/src/disk.ts"
+cp "$PATCH_SH" "$REPO/deploy/patch-139/patch.sh"
+# Runbook - настоящий (рабочая копия): его команды должны найтись в prod временного репозитория.
+cp "$ROOT/deploy/patch-139/OWNER-RUNBOOK.md" "$REPO/deploy/patch-139/OWNER-RUNBOOK.md"
+# Пометки «уточнить» (до влития итогового кода) проверяет свой случай ниже; здесь их снимаем.
+sed -i 's/уточнить по итоговой ветке/см. RUNBOOK/g' "$REPO/deploy/patch-139/OWNER-RUNBOOK.md"
+# Подкоманды точки входа в prod временного репозитория - все, что называет runbook.
+RB_CMDS="$({ grep -oE 'background-cli\.ts[[:space:]]+[a-z][a-z0-9-]*' \
+  "$REPO/deploy/patch-139/OWNER-RUNBOOK.md" || true; } | awk '{ print $2 }' | LC_ALL=C sort -u)"
+# shellcheck disable=SC2086
+write_cli crm-merged-map $RB_CMDS
+cp "$HERE/transfer-images-139.sh" "$REPO/tools/"
+commit prod
+
+# Lock: бой после patch-138 (настоящий), пакет 139 (порядок строк другой, с комментарием).
+write_lock "$TMP/prev.good" "$VER_FROM"
+write_lock "$TMP/images.tmp" "$VER_TO" "BAI_IMAGE_APP=$NEW_APP"
+{ echo "# lock пакета 139"; tac "$TMP/images.tmp"; } >"$TMP/images.good"
+echo "public-key" >"$TMP/cosign.pub"
+make_sigs() { # make_sigs <файл> <result>
+  local key ref
+  printf '# verify-signatures v1\nlock_sha256=%s\npubkey_sha256=%s\ncosign=v3\n' \
+    "$(sha256sum "$TMP/images.lock" | cut -d' ' -f1)" \
+    "$(sha256sum "$TMP/cosign.pub" | cut -d' ' -f1)" >"$1"
+  while IFS='=' read -r key ref; do
+    [[ "$key" == BAI_IMAGE_* ]] && printf 'image\t%s\t%s\tOK\n' "$key" "$ref" >>"$1"
+  done <"$TMP/images.lock"
+  printf 'result=%s\n' "$2" >>"$1"
+}
+restore_locks() {
+  cp "$TMP/images.good" "$TMP/images.lock"
+  cp "$TMP/prev.good" "$TMP/prev.lock"
+  make_sigs "$TMP/signatures.txt" OK
+}
+restore_locks
+
+# build <аргументы...>: сборка во временном репозитории; код - в RC.
+build() {
+  RC=0
+  BAI_PROJECT_DIR="$REPO" bash "$SCRIPT" "$@" >"$TMP/out.log" 2>&1 || RC=$?
+}
+run() { build --lock "$TMP/images.lock" --signatures "$TMP/signatures.txt" \
+  --cosign-pub "$TMP/cosign.pub" --prev-lock "$TMP/prev.lock" --battle-rev "$BATTLE" "$@"; }
+# patch_preflight <каталог пакета> <журнал>: patch.sh пакета без боевого дерева; код - в RC.
+mkdir -p "$TMP/home" "$TMP/bin"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$TMP/bin/docker"
+chmod +x "$TMP/bin/docker"
+patch_preflight() {
+  RC=0
+  env HOME="$TMP/home" PATH="$TMP/bin:$PATH" CUTOVER_NEW_DIR="$TMP/nolive" \
+    CUTOVER_ENV_FILE="$TMP/none.env" CUTOVER_SECRETS_DIR="$TMP/nosecrets" \
+    CUTOVER_COSIGN=/nonexistent bash "$1/patch.sh" --preflight-only >"$2" 2>&1 || RC=$?
+}
+
+# 0. Стиль и согласованность с patch.sh.
+assert "bash -n" "bash -n '$SCRIPT'"
+assert "строки сборщика и теста не длиннее $LIMIT" \
+  "LC_ALL=C.UTF-8 awk -v n=$LIMIT 'length(\$0) > n { bad = 1 } END { exit bad }' \
+   '$SCRIPT' '$HERE/build-patch-139-package.test.sh'"
+assert "список REFERENCE_FILES patch.sh равен сборщику" \
+  "[[ -n \"\$(block_of REFERENCE_FILES '$PATCH_SH')\" \
+   && \"\$(block_of REFERENCE_FILES '$PATCH_SH')\" == \"\$(block_of REFERENCE_FILES '$SCRIPT')\" ]]"
+for pair in PATCH_LOCK_KEYS:ALLOWED_LOCK_DIFF REQUIRED_LOCK_KEYS:REQUIRED_LOCK_DIFF \
+  LOCK_VERSION_TO:TARGET_LOCK_VERSION LOCK_VERSION_FROM:PREV_LOCK_VERSION \
+  PLATFORM_VERSION:PLATFORM_VERSION REFERENCE_LOCK:REFERENCE_LOCK; do
+  assert "${pair%%:*} patch.sh равен ${pair#*:} сборщика" \
+    "[[ -n \"\$(str_of ${pair%%:*} '$PATCH_SH')\" \
+     && \"\$(str_of ${pair%%:*} '$PATCH_SH')\" == \"\$(str_of ${pair#*:} '$SCRIPT')\" ]]"
+done
+assert "каталоги, которых нет в пакете, у patch.sh и сборщика одни" \
+  "[[ \"\$(sed -n 's/^NO_PKG_DIRS=//p' '$PATCH_SH')\" \
+     == \"\$(sed -n 's/^NO_PKG_DIRS=//p' '$SCRIPT')\" ]]"
+KNOWN_PATCH="$(str_of KNOWN_LOCK_SUM_138 "$PATCH_SH")"
+assert "известный lock закреплён одной версией $VER_FROM, сумма как в patch.sh" \
+  "[[ \"\$(grep -cE '^  \"[0-9.]+-pragmatika\.[0-9]+=[0-9a-f]{64}\"\$' '$SCRIPT')\" -eq 1 ]] \
+   && grep -qxF '  \"$VER_FROM=$KNOWN_PATCH\"' '$SCRIPT'"
+assert "закреплённая сумма - lock пакета 138 (lock теста)" \
+  "[[ \"\$(keys_sum '$TMP/prev.good')\" == '$KNOWN_PATCH' ]]"
+if [[ -f "$HOME/reports/pragmatika-p138/lock-138.lock" ]]; then
+  assert "закреплённая сумма равна сумме настоящего lock-138.lock" \
+    "[[ \"\$(keys_sum '$HOME/reports/pragmatika-p138/lock-138.lock')\" == '$KNOWN_PATCH' ]]"
+fi
+# Ревизия боя - prod после слияния patch-138: в историю ветки не входит, но есть в репозитории;
+# в ней patch-138 уже есть, patch-139 ещё нет.
+assert "закреплённая ревизия боя есть в репозитории: patch-138 в ней есть, patch-139 нет" \
+  "[[ \"\$BATTLE_REV_REAL\" =~ ^[0-9a-f]{40}\$ ]] \
+   && git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-138/patch.sh' \
+   && ! git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-139/patch.sh' 2>/dev/null"
+for f in "${REFS[@]}"; do
+  assert "закреплённая сумма эталона $f равна файлу ревизии боя" \
+    "grep -qxF \"  \\\"$f=\$(battle_file 'deploy/$f' | sha256sum | cut -d' ' -f1)\\\"\" '$SCRIPT'"
+done
+# Собранный пакет 138 (если есть): его эталоны боя - те же файлы, его lock - известный lock.
+P138_TGZ="$HOME/reports/pragmatika-p138/patch-package.tgz"
+if [[ -f "$P138_TGZ" ]]; then
+  mkdir -p "$TMP/p138"
+  tar -C "$TMP/p138" -xzf "$P138_TGZ"
+  P138="$TMP/p138/patch-package"
+  for f in "${REFS[@]}"; do
+    assert "эталон $f ревизии боя равен эталону собранного пакета 138" \
+      "battle_file 'deploy/$f' | cmp -s - '$P138/reference/1.3.3-pragmatika.4/deploy/$f'"
+  done
+  assert "lock собранного пакета 138 - известный lock (сумма ключей)" \
+    "[[ \"\$(keys_sum '$P138/images.lock')\" == '$KNOWN_PATCH' ]]"
+fi
+
+# Сборка из настоящего HEAD: на 1.3.3, без правок compose, db/ и services/, без новых
+# переменных; нужны закоммиченные сценарии патча.
+real_head_pending() {
+  git -C "$ROOT" show "HEAD:deploy/patch-139/OWNER-RUNBOOK.md" 2>/dev/null \
+    | grep -qF 'уточнить по итоговой ветке'
+}
+real_head_ready() {
+  git -C "$ROOT" cat-file -e "HEAD:deploy/patch-139/OWNER-RUNBOOK.md" 2>/dev/null \
+    && git -C "$ROOT" cat-file -e "HEAD:deploy/patch-139/patch.sh" 2>/dev/null \
+    && git -C "$ROOT" cat-file -e "HEAD:tools/transfer-images-139.sh" 2>/dev/null
+}
+# Подкоманды background-cli.ts из runbook настоящего HEAD, которых нет в его
+# src/background-cli.ts. До влития части B это crm-merged-map: тогда (и только тогда) падает
+# одна проверка «подкоманды есть», а сборка обязана отказать именно на них.
+REAL_RUNBOOK="$(git -C "$ROOT" show "HEAD:deploy/patch-139/OWNER-RUNBOOK.md" 2>/dev/null || true)"
+REAL_CLI="$(git -C "$ROOT" show "HEAD:src/background-cli.ts" 2>/dev/null || true)"
+REAL_MISSING=""
+for cmd in $({ grep -oE 'background-cli\.ts[[:space:]]+[a-z][a-z0-9-]*' <<<"$REAL_RUNBOOK" \
+  || true; } | awk '{ print $2 }' | LC_ALL=C sort -u); do
+  grep -qE "['\"\`]$cmd['\"\`]" <<<"$REAL_CLI" || REAL_MISSING+=" $cmd"
+done
+RC=0
+bash "$SCRIPT" --lock "$TMP/images.lock" --signatures "$TMP/signatures.txt" \
+  --cosign-pub "$TMP/cosign.pub" --prev-lock "$TMP/prev.lock" --out "$TMP/pkg-real" \
+  >"$TMP/out-real.log" 2>&1 || RC=$?
+if real_head_ready; then
+  for dir in db services deploy/compose.yml deploy/compose.project.yml deploy/platform; do
+    assert "настоящий HEAD: $dir не менялся с ревизии боя" \
+      "[[ -z \"\$(git -C '$ROOT' diff --name-only '$BATTLE_REV_REAL' HEAD -- '$dir')\" ]]"
+  done
+  assert "настоящий HEAD: в OWNER-RUNBOOK нет пометок «уточнить»" "! real_head_pending"
+  assert "настоящий HEAD: подкоманды из OWNER-RUNBOOK есть в src/background-cli.ts" \
+    "[[ -z '$REAL_MISSING' ]]"
+  [[ -z "$REAL_MISSING" ]] || echo "  (нет:$REAL_MISSING - до влития части B так и задумано)"
+fi
+if real_head_ready && real_head_pending; then
+  # Пометки «уточнить» в runbook настоящего HEAD (до влития кода): проверка «нет пометок» выше
+  # падает (так и задумано), сборка обязана отказать именно на них.
+  echo "  (в OWNER-RUNBOOK пометки «уточнить» - до влития итогового кода так и задумано)"
+  assert "настоящий HEAD: сборка отказывает именно на пометках «уточнить»" \
+    "[[ $RC -eq $EXIT_FAILED ]] && grep -q 'остались пометки' '$TMP/out-real.log' \
+     && [[ ! -e '$TMP/pkg-real/MANIFEST.sha256' ]]"
+elif real_head_ready && [[ -n "$REAL_MISSING" ]]; then
+  assert "настоящий HEAD: сборка отказывает именно на подкомандах runbook" \
+    "[[ $RC -eq $EXIT_FAILED ]] && grep -q 'названы подкоманды' '$TMP/out-real.log' \
+     && [[ ! -e '$TMP/pkg-real/MANIFEST.sha256' ]]"
+elif real_head_ready && ! real_head_pending; then
+  assert "настоящий HEAD $(git -C "$ROOT" rev-parse --short HEAD): пакет собирается" \
+    "[[ $RC -eq 0 ]] && (cd '$TMP/pkg-real' && sha256sum -c --quiet MANIFEST.sha256)"
+  if [[ $RC -eq 0 ]]; then
+    patch_preflight "$TMP/pkg-real" "$TMP/patch-real.log"
+    assert "настоящий HEAD: patch.sh принимает состав пакета" \
+      "[[ $RC -eq $EXIT_REFUSED ]] && grep -q 'проверка состав пакета: ok' '$TMP/patch-real.log'"
+  fi
+elif ! real_head_ready; then
+  assert "настоящий HEAD без сценариев патча: сборка не проходит (код 1)" \
+    "[[ $RC -eq $EXIT_FAILED && ! -e '$TMP/pkg-real/MANIFEST.sha256' ]]"
+fi
+
+# 1. Сборка.
+OUT="$TMP/pkg"
+run --out "$OUT" --tgz "$TMP/p.tgz"
+assert "сборка проходит" "[[ $RC -eq 0 ]]"
+PKG_LIST="$(cd "$OUT" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ')"
+PKG_WANT="MANIFEST.sha256 OWNER-RUNBOOK.md cosign.pub images.lock lib.sh patch.sh "
+PKG_WANT+="reference/$VER_FROM/deploy/compat.env reference/$VER_FROM/deploy/compose.project.yml "
+PKG_WANT+="reference/$VER_FROM/deploy/compose.yml "
+PKG_WANT+="reference/$VER_FROM/deploy/platform/PLATFORM-VERSION "
+PKG_WANT+="reference/$VER_FROM/deploy/platform/compose.base.yml reference/$VER_FROM/images.lock "
+PKG_WANT+="routes.tsv signatures.txt tools/check-routes.sh tools/route-flags.tsv "
+PKG_WANT+="transfer-images-139.sh verify-signatures.sh "
+assert "состав пакета - ровно ожидаемые файлы (нет deploy, migration, db, package.json)" \
+  "[[ '$PKG_LIST' == '$PKG_WANT' ]]"
+for pair in "patch.sh|deploy/patch-139/patch.sh" \
+  "OWNER-RUNBOOK.md|deploy/patch-139/OWNER-RUNBOOK.md" "lib.sh|deploy/cutover/lib.sh" \
+  "verify-signatures.sh|deploy/cutover/verify-signatures.sh" \
+  "transfer-images-139.sh|tools/transfer-images-139.sh" \
+  "tools/check-routes.sh|tools/check-routes.sh" "tools/route-flags.tsv|tools/route-flags.tsv" \
+  "routes.tsv|deploy/cutover/routes.tsv"; do
+  assert "${pair%%|*} - копия из HEAD" \
+    "git -C '$REPO' show HEAD:${pair#*|} | cmp -s - '$OUT/${pair%%|*}'"
+done
+for f in "${REFS[@]}"; do
+  assert "reference/$VER_FROM/deploy/$f - из ревизии боя" \
+    "git -C '$REPO' show $BATTLE:deploy/$f | cmp -s - '$OUT/reference/$VER_FROM/deploy/$f'"
+done
+assert "lock боя, lock пакета и подписи - как переданы" \
+  "cmp -s '$TMP/prev.lock' '$OUT/reference/$VER_FROM/images.lock' \
+   && cmp -s '$TMP/images.lock' '$OUT/images.lock' \
+   && cmp -s '$TMP/signatures.txt' '$OUT/signatures.txt'"
+assert "манифест сходится и покрывает все файлы" \
+  "(cd '$OUT' && sha256sum -c --quiet MANIFEST.sha256) \
+   && [[ \$(wc -l <'$OUT/MANIFEST.sha256') -eq \$((\$(find '$OUT' -type f | wc -l) - 1)) ]]"
+assert "скрипты 755, прочие файлы 644, каталоги 755" \
+  "[[ \$(stat -c %a '$OUT/patch.sh') == 755 && \$(stat -c %a '$OUT/tools/check-routes.sh') == 755 \
+   && \$(stat -c %a '$OUT/transfer-images-139.sh') == 755 \
+   && \$(stat -c %a '$OUT/images.lock') == 644 && \$(stat -c %a '$OUT/MANIFEST.sha256') == 644 \
+   && \$(stat -c %a '$OUT/reference/$VER_FROM/deploy/platform') == 755 ]]"
+assert "архив: режим 600, корень patch-package/" \
+  "[[ \$(stat -c %a '$TMP/p.tgz') == 600 ]] \
+   && ! tar -tzf '$TMP/p.tgz' | grep -qv '^patch-package/'"
+assert "вывод сборки: прежнее состояние, только lock; без подмены сумм" \
+  "grep -q 'прежнее состояние: $VER_FROM (patch-138), платформа 1.3.3' '$TMP/out.log' \
+   && grep -q 'из файлов дерева только images.lock, миграций и новых переменных нет' \
+     '$TMP/out.log' && ! grep -q 'BUILD139_KNOWN_LOCKS' '$TMP/out.log'"
+mkdir -p "$TMP/unpack"
+tar -C "$TMP/unpack" -xzf "$TMP/p.tgz"
+assert "распакованный архив проходит манифест" \
+  "(cd '$TMP/unpack/patch-package' && sha256sum -c --quiet MANIFEST.sha256)"
+# Собранный пакет проходит проверку состава и подписей в самом patch.sh: отказ только дальше
+# (боевого дерева нет).
+patch_preflight "$TMP/unpack/patch-package" "$TMP/patch.log"
+assert "patch.sh принимает состав и подписи пакета, отказ только на боевом дереве" \
+  "[[ $RC -eq $EXIT_REFUSED ]] && grep -q 'проверка целостность пакета: ok' '$TMP/patch.log' \
+   && grep -q 'проверка состав пакета: ok' '$TMP/patch.log' \
+   && grep -q 'проверка подписи образов: ok' '$TMP/patch.log' \
+   && grep -q 'это не дерево v2' '$TMP/patch.log'"
+
+# 2. lock боя в другом порядке и с комментарием; без подписей; подмена известной суммы.
+{ echo "# снят с боя"; tac "$TMP/prev.good"; } >"$TMP/prev-live.lock"
+build --lock "$TMP/images.lock" --cosign-pub "$TMP/cosign.pub" \
+  --prev-lock "$TMP/prev-live.lock" --battle-rev "$BATTLE" --out "$TMP/pkg-live"
+assert "--prev-lock снят с боя (другой порядок строк, комментарий): код 0" \
+  "[[ $RC -eq 0 ]] && cmp -s '$TMP/prev-live.lock' '$TMP/pkg-live/reference/$VER_FROM/images.lock'"
+assert "без --signatures: подписей нет, предупреждение" \
+  "[[ ! -e '$TMP/pkg-live/signatures.txt' ]] && grep -q 'нужен cosign' '$TMP/out.log'"
+write_lock "$TMP/prev-fake.lock" "$VER_FROM" "BAI_IMAGE_SPEECH=$REG/bai-speech@sha256:$(hex f)"
+write_lock "$TMP/images-fake.lock" "$VER_TO" "BAI_IMAGE_APP=$NEW_APP" \
+  "BAI_IMAGE_SPEECH=$REG/bai-speech@sha256:$(hex f)"
+build --lock "$TMP/images-fake.lock" --cosign-pub "$TMP/cosign.pub" \
+  --prev-lock "$TMP/prev-fake.lock" --battle-rev "$BATTLE" --out "$TMP/pkg-fake"
+assert "без подмены - закреплённая сумма: чужой lock той же версии не принят" \
+  "[[ $RC -eq $EXIT_FAILED ]] && grep -q 'не совпадает с известным lock' '$TMP/out.log'"
+RC=0
+BUILD139_KNOWN_LOCKS="$VER_FROM=$(keys_sum "$TMP/prev-fake.lock")" BAI_PROJECT_DIR="$REPO" \
+  bash "$SCRIPT" --lock "$TMP/images-fake.lock" --cosign-pub "$TMP/cosign.pub" \
+  --prev-lock "$TMP/prev-fake.lock" --battle-rev "$BATTLE" --out "$TMP/pkg-fake2" \
+  >"$TMP/out.log" 2>&1 || RC=$?
+assert "подмена суммы (BUILD139_KNOWN_LOCKS): код 0 и предупреждение" \
+  "[[ $RC -eq 0 ]] && grep -q 'BUILD139_KNOWN_LOCKS' '$TMP/out.log'"
+patch_preflight "$TMP/pkg-fake2" "$TMP/patch-fake.log"
+assert "пакет с подменой суммы patch.sh не принимает: эталон не lock patch-138" \
+  "[[ $RC -eq $EXIT_REFUSED ]] && grep -q 'не lock patch-138' '$TMP/patch-fake.log'"
+echo "# правка без коммита" >>"$REPO/deploy/patch-139/OWNER-RUNBOOK.md"
+run --out "$TMP/pkg-dirty"
+assert "незакоммиченная правка не попадает в пакет, есть предупреждение" \
+  "[[ $RC -eq 0 ]] && ! grep -q 'без коммита' '$TMP/pkg-dirty/OWNER-RUNBOOK.md' \
+   && grep -q 'незакоммиченные' '$TMP/out.log'"
+git_t checkout -q -- deploy/patch-139/OWNER-RUNBOOK.md
+
+# 3. Вызов.
+RC=0
+bash "$SCRIPT" --help >"$TMP/help.log" 2>&1 || RC=$?
+assert "--help: код 0, ключи" \
+  "[[ $RC -eq 0 ]] && grep -q -- '--prev-lock' '$TMP/help.log' \
+   && grep -q -- '--battle-rev' '$TMP/help.log' \
+   && grep -q -- '--signatures' '$TMP/help.log' && grep -q -- '--tgz' '$TMP/help.log'"
+usage_case() { # usage_case <описание> <аргументы...>
+  local what="$1"
+  shift
+  build "$@"
+  assert "вызов: $what - код 2" "[[ $RC -eq $EXIT_USAGE ]]"
+}
+COMMON=(--lock "$TMP/images.lock" --cosign-pub "$TMP/cosign.pub")
+usage_case "неизвестный ключ" --bogus
+usage_case "--platform-lock (у патча 139 его нет)" --out "$TMP/u0" "${COMMON[@]}" \
+  --prev-lock "$TMP/prev.lock" --platform-lock "$TMP/prev.lock"
+usage_case "без --lock" --out "$TMP/u1" --prev-lock "$TMP/prev.lock"
+usage_case "без --prev-lock" --out "$TMP/u2" "${COMMON[@]}"
+usage_case "два --prev-lock" --out "$TMP/u3" "${COMMON[@]}" --prev-lock "$TMP/prev.lock" \
+  --prev-lock "$TMP/prev-live.lock"
+usage_case "нет файла подписей" --out "$TMP/u5" "${COMMON[@]}" --prev-lock "$TMP/prev.lock" \
+  --signatures "$TMP/none"
+usage_case "нет файла --prev-lock" --out "$TMP/u6" "${COMMON[@]}" --prev-lock "$TMP/none"
+usage_case "каталог не пуст" --out "$OUT" "${COMMON[@]}" --prev-lock "$TMP/prev.lock"
+assert "вызов с ошибкой: каталоги не созданы" \
+  "[[ ! -e '$TMP/u0' && ! -e '$TMP/u2' && ! -e '$TMP/u3' && ! -e '$TMP/u6' ]]"
+
+# 4. Отказы сборки: код 1, манифеста нет.
+CASE=0
+fail_build() { # fail_build <описание> <фрагмент сообщения>
+  CASE=$((CASE + 1))
+  run --out "$TMP/f$CASE"
+  assert "$1: код 1" "[[ $RC -eq $EXIT_FAILED ]]"
+  assert "$1: причина названа" "grep -qF -- '$2' '$TMP/out.log'"
+  assert "$1: манифеста нет" "[[ ! -e '$TMP/f$CASE/MANIFEST.sha256' ]]"
+}
+lock_case() { # lock_case <файл> <sed> <описание> <фрагмент>
+  restore_locks
+  sed -i "$2" "$TMP/$1"
+  make_sigs "$TMP/signatures.txt" OK
+  fail_build "$3" "$4"
+}
+for key in BAI_IMAGE_APP BAI_IMAGE_APP_BASE BAI_IMAGE_DOCUMENTS; do
+  lock_case images.lock "/^$key=/d" "в lock нет $key" "нет $key"
+  lock_case images.lock "s|^$key=.*|$key=$REG/x:latest|" "$key по тегу" "нет $key"
+done
+lock_case images.lock "s|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.7|" "версия lock не та" \
+  "BAI_VERSION=$VER_TO"
+# Бой не после patch-138: lock patch-134, patch-133 или G10a в --prev-lock не принимается.
+for ver in "$VER_134" "$VER_133" "$VER_G10A"; do
+  lock_case prev.lock "s|^BAI_VERSION=.*|BAI_VERSION=$ver|" "--prev-lock версии $ver" \
+    "сначала patch-138"
+done
+lock_case prev.lock "s|^BAI_IMAGE_ALLOY=\([^@]*\)@.*|BAI_IMAGE_ALLOY=\1@sha256:$(hex f)|" \
+  "lock боя не известный" "не совпадает с известным lock"
+for key in ALLOY DOCUMENTS DOCUMENTS_BASE APP_BASE PSEUDONYMIZER MASK; do
+  lock_case images.lock "s|^BAI_IMAGE_$key=\([^@]*\)@.*|BAI_IMAGE_$key=\1@sha256:$(hex f)|" \
+    "lock меняет $key" "по BAI_IMAGE_$key"
+done
+lock_case images.lock "/^BAI_IMAGE_ALLOY=/d" "lock теряет ключ" "по BAI_IMAGE_ALLOY"
+lock_case images.lock "\$a BAI_IMAGE_NEWSVC=$REG/n@sha256:$(hex e)" "lock добавляет ключ" \
+  "по BAI_IMAGE_NEWSVC"
+old_app="$(grep "^BAI_IMAGE_APP=" "$TMP/prev.good")"
+lock_case images.lock "s|^BAI_IMAGE_APP=.*|$old_app|" "lock не меняет app" \
+  "не меняет BAI_IMAGE_APP относительно lock patch-138"
+restore_locks
+make_sigs "$TMP/signatures.txt" FAIL
+fail_build "подписи result=FAIL" "подтверждение подписей"
+restore_locks
+sed -i '/BAI_IMAGE_MASK/d' "$TMP/signatures.txt"
+fail_build "подписи без mask" "подтверждение подписей"
+restore_locks
+echo "# другой" >>"$TMP/images.lock"
+fail_build "подписи от другого lock" "подтверждение подписей"
+restore_locks
+
+# Дефекты HEAD.
+head_case() { # head_case <описание> <фрагмент> <команда правки в $REPO>
+  eval "$3"
+  commit "$1"
+  fail_build "$1" "$2"
+  git_t reset -q --hard HEAD~1
+}
+PROJ="\$REPO/deploy/compose.project.yml"
+ENVX="\$REPO/deploy/.env.example"
+head_case "package.json с платформой 1.3.2" "пакеты платформы не 1.3.3" 'write_package_json 1.3.2'
+head_case "в package.json нет пакетов платформы" "нет пакетов @business-ai/" \
+  'echo "{}" >"$REPO/package.json"'
+for f in "${REFS[@]}"; do
+  head_case "в HEAD изменён deploy/$f" "HEAD:deploy/$f отличается от боя" \
+    "echo '# правка' >>\"\$REPO/deploy/$f\""
+done
+NEWVAR_SED='0,/^      PRICE_DISK_SYNC_AT: .*/s//&\n      DISK_NEW_FLAG: ${DISK_NEW_FLAG:-}/'
+head_case "новая переменная app в compose.project.yml" \
+  "HEAD:deploy/compose.project.yml отличается от боя" "sed -i \"\$NEWVAR_SED\" \"$PROJ\""
+head_case "новая переменная в .env.example" "новые переменные: DISK_SUPPLIER_ASK" \
+  "printf '# Новый флаг\n#DISK_SUPPLIER_ASK=true\n' >>\"$ENVX\""
+head_case "новая заданная переменная в .env.example" "новые переменные: TELEGRAM_RETRY_MAX" \
+  "printf 'TELEGRAM_RETRY_MAX=3\n' >>\"$ENVX\""
+head_case "новая миграция" "db/ изменился после ревизии боя" \
+  'echo "SELECT 1;" >"$REPO/db/app/029_more.sql"'
+head_case "изменена прежняя миграция" "db/ изменился после ревизии боя" \
+  'echo "-- x" >>"$REPO/db/app/028_supplier_other_type_pricing.sql"'
+head_case "изменён services/ (код documents)" "services/ изменился" \
+  'echo "# x" >>"$REPO/services/documents-docx/main.py"'
+head_case "миграция платформы в deploy/platform" "deploy/platform/ изменился" \
+  'mkdir -p "$REPO/deploy/platform/db" && echo "SELECT 1;" >"$REPO/deploy/platform/db/099.sql"'
+head_case "в runbook незаполненная ссылка" "остались пометки «уточнить по итоговой ветке»" \
+  'echo "Рецепт - RUNBOOK (раздел: уточнить по итоговой ветке)." \
+     >>"$REPO/deploy/patch-139/OWNER-RUNBOOK.md"'
+head_case "в runbook подкоманда, которой нет в background-cli.ts" \
+  "названы подкоманды, которых нет в HEAD:src/background-cli.ts: crm-unknown-cmd" \
+  'echo "docker exec pragmatika-app-1 bun run src/background-cli.ts crm-unknown-cmd" \
+     >>"$REPO/deploy/patch-139/OWNER-RUNBOOK.md"'
+# Runbook зовёт crm-merged-map (дописывается в случае), а в background-cli.ts её нет.
+RB_MERGED='echo "docker exec pragmatika-app-1 bun run src/background-cli.ts crm-merged-map" \
+  >>"$REPO/deploy/patch-139/OWNER-RUNBOOK.md"'
+head_case "из background-cli.ts пропала подкоманда crm-merged-map" \
+  "нет в HEAD:src/background-cli.ts: crm-merged-map" "$RB_MERGED; write_cli"
+head_case "подкоманда только в комментарии background-cli.ts" \
+  "нет в HEAD:src/background-cli.ts: crm-merged-map" \
+  "$RB_MERGED; write_cli; echo '// crm-merged-map - позже' >>\"\$REPO/src/background-cli.ts\""
+head_case "нет src/background-cli.ts" "в HEAD его нет" 'rm "$REPO/src/background-cli.ts"'
+head_case "в runbook назван src/*.ts, которого нет в HEAD" \
+  "назван src/missing-cli.ts, а в HEAD его нет" \
+  'echo "docker exec pragmatika-app-1 bun run src/missing-cli.ts" \
+     >>"$REPO/deploy/patch-139/OWNER-RUNBOOK.md"'
+head_case "нет runbook" "deploy/patch-139/OWNER-RUNBOOK.md" \
+  'rm "$REPO/deploy/patch-139/OWNER-RUNBOOK.md"'
+head_case "нет patch.sh" "deploy/patch-139/patch.sh" 'rm "$REPO/deploy/patch-139/patch.sh"'
+head_case "нет сценария переноса" "tools/transfer-images-139.sh" \
+  'rm "$REPO/tools/transfer-images-139.sh"'
+head_case "закрытый ключ в runbook" "закрытое ключевое" \
+  'echo "-----BEGIN PRIVATE KEY-----" >>"$REPO/deploy/patch-139/OWNER-RUNBOOK.md"'
+# Правка только комментария в .env.example и кода app - не повод для отказа.
+printf '# уточнён комментарий\n' >>"$REPO/deploy/.env.example"
+echo "export const telegramRetries = 3;" >"$REPO/src/telegram.ts"
+commit "comment and code"
+run --out "$TMP/pkg-comment"
+assert "комментарий в .env.example и правка кода app: сборка проходит" "[[ $RC -eq 0 ]]"
+git_t reset -q --hard HEAD~1
+# Правка текста существующего комментария и значения прежней переменной - тоже не отказ.
+sed -i '0,/^# /s//# Уточнено: /; s/^PRICE_DISK_SUPPLIER_MODEL_ENABLED=.*/&  /' \
+  "$REPO/deploy/.env.example"
+commit "reworded comment"
+run --out "$TMP/pkg-reword"
+assert "переписан комментарий в .env.example, новых имён нет: сборка проходит" \
+  "[[ $RC -eq 0 ]] && [[ -n \"\$(git -C '$REPO' diff HEAD~1 -- deploy/.env.example)\" ]]"
+git_t reset -q --hard HEAD~1
+# Ревизия боя не та.
+PROD="$(git -C "$REPO" rev-parse HEAD)"
+battle_case() { # battle_case <описание> <фрагмент> <ревизия боя>
+  CASE=$((CASE + 1))
+  build "${COMMON[@]}" --prev-lock "$TMP/prev.lock" --battle-rev "$3" --out "$TMP/f$CASE"
+  assert "$1: код 1" "[[ $RC -eq $EXIT_FAILED ]]"
+  assert "$1: причина названа" "grep -qF -- '$2' '$TMP/out.log'"
+  assert "$1: манифеста нет" "[[ ! -e '$TMP/f$CASE/MANIFEST.sha256' ]]"
+}
+git -C "$REPO" show "$BATTLE:deploy/compose.project.yml" >"$TMP/proj"
+git -C "$ROOT" show d9a9037:deploy/compose.project.yml >"$REPO/deploy/compose.project.yml"
+commit "old battle"
+OLD_BATTLE="$(git -C "$REPO" rev-parse HEAD)"
+git_t reset -q --hard HEAD~1
+battle_case "ревизия боя до patch-138" "compose.project.yml из ${OLD_BATTLE:0:12} не тот" \
+  "$OLD_BATTLE"
+battle_case "ревизии боя нет" "нет ревизии боя" "$(hex f | cut -c1-40)"
+battle_case "в ревизии боя нет файлов compose" "нет deploy/compose.yml" \
+  "$(git_t commit-tree -m empty "$(git -C "$REPO" mktree </dev/null)")"
+RC=0
+BAI_PROJECT_DIR="$REPO" bash "$SCRIPT" "${COMMON[@]}" --prev-lock "$TMP/prev.lock" \
+  --out "$TMP/pkg-default" >"$TMP/out.log" 2>&1 || RC=$?
+assert "без --battle-rev - закреплённая ревизия (во временном репозитории её нет)" \
+  "[[ $RC -eq $EXIT_FAILED ]] && grep -qF '$BATTLE_REV_REAL' '$TMP/out.log'"
+[[ -n "$PROD" ]]
+
+echo "----"
+echo "PASS=$PASS FAIL=$FAIL"
+((FAIL == 0))

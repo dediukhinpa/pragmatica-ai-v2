@@ -34,6 +34,14 @@ export const CRM_FINDING_TITLES: Readonly<Record<CrmFindingSection, string>> = {
   clarify: 'Новые карточки из Битрикс24, у них нужно уточнить тип и вид поставщика:',
 };
 
+/**
+ * Поля расхождений, о которых не сообщают ни руководителю, ни в читаемом отчёте (patch-139,
+ * поручение владельца 08.12): название в Битрикс24 и в карточке почти всегда «одно содержит
+ * другое» или «бренд против юрлица». Такие расхождения остаются только в `report.json` и Word
+ * ручной команды. Ключ - поле расхождения (`NAME_FIELD` прохода).
+ */
+export const CRM_UNREPORTED_DIFFERENCE_FIELDS: ReadonlySet<string> = new Set(['name']);
+
 /** Пункт отчёта. */
 export interface CrmFinding {
   section: CrmFindingSection;
@@ -65,6 +73,9 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   legalAddress: 'юридический адрес',
   website: 'сайт',
   contacts: 'контакты',
+  // patch-139: в карточку дописаны люди из CRM; часть не вошла из-за предела числа контактов.
+  contactsAppended: 'контакты дописаны',
+  contactsOverLimit: 'контакты сверх предела',
   details: 'поля компании',
   requisites: 'реквизиты',
 };
@@ -221,6 +232,7 @@ export function crmFindingsOf(result: SupplierCrmSyncResult): CrmFinding[] {
       });
     }
     for (const difference of item.differences) {
+      if (CRM_UNREPORTED_DIFFERENCE_FIELDS.has(difference.field)) continue;
       differences.push({
         section: 'difference',
         key: `difference:${item.companyId}:${difference.field}`,

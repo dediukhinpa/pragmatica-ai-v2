@@ -353,7 +353,14 @@ describe('команда crm-suppliers-sync: --merged-map, числа и Word', 
     });
     const report = buildCrmUnmatchedReport(result);
     const rows = report.sections.map((section) => section.table.rows.map((row) => row[1]));
-    expect(rows).toEqual([['Новая Компания'], ['Бета Подарки'], [], ['Спорная']]);
+    // Раздел 5 (patch-139) - расхождения: у привязанной по файлу слитых название другое.
+    expect(rows).toEqual([
+      ['Новая Компания'],
+      ['Бета Подарки'],
+      [],
+      ['Спорная'],
+      ['Бета Подарки'],
+    ]);
     const path = join(tempDir(), 'crm', 'report.json');
     writeCrmSyncReport(path, result);
     expect(crmSyncWordPath(path)).toBe(path.replace('.json', '.docx'));
