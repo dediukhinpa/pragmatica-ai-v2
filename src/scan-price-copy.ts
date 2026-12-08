@@ -224,7 +224,8 @@ function carriedOf(work: TurnWork): CarriedEdit[] {
 }
 
 /** Лист xlsx: позиции после правки, строка «Итого» и пометки. */
-function sheetOf(rows: readonly ScanChangeRow[], newTotal: number | null): TableSheet {
+/** Лист копии скана; экспортирован для проверки оформления xlsx проекта (patch-142). */
+export function scanCopySheet(rows: readonly ScanChangeRow[], newTotal: number | null): TableSheet {
   const body: TableCell[][] = rows.map((row) => [
     row.index,
     row.name,
@@ -362,7 +363,7 @@ export const createScanPriceCopy = defineTool<ScanCopyInput, ScanCopyOutput, Pri
           'Файл не отправлен: спросите сотрудника, какую менять или менять все (applyToAll).',
       );
     }
-    const sheet = sheetOf(outcome.rows, outcome.newTotal);
+    const sheet = scanCopySheet(outcome.rows, outcome.newTotal);
     try {
       validateTableSheets([sheet], COPY_FORMAT);
     } catch (error) {
