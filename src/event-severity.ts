@@ -253,6 +253,13 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   order_mail_index_backfilled: 'info',
   order_reply_legacy_sent_skipped: 'info',
   order_reply_mailbox_not_connected: 'info',
+  // patch-141 N: привязка ответа поставщика без метки - сбой и неразборчивый ответ модели
+  // (письмо уходит сотруднику на выбор заявки), пропуск и итог сверки по смыслу.
+  order_reply_match_failed: 'warning',
+  order_reply_match_unparsed: 'warning',
+  order_reply_match_skipped: 'info',
+  order_reply_content_match: 'info',
+  order_reply_unknown_sender_skipped: 'info',
   order_request_text_prepared: 'info',
   order_selection_index_backfilled: 'info',
   price_file_authorship: 'info',
