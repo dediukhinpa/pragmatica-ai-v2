@@ -437,12 +437,17 @@ function wireOrderIntake(
 ): string[] {
   const { project, services, ports } = ctx;
   const maxChars = ctx.config.bitrix24?.attachments?.maxChars;
+  // Предел одного вложения у читателя: по нему растёт срок чтения сверх 100 МиБ (п.11 от 08.12).
+  // Платформа 1.3.3 держит его не больше 100 МиБ, то есть срок прежний (60 с). Когда читатель
+  // научится таблицам до 500 МиБ (п.5 платформы), сюда добавляется их предел.
+  const maxFileBytes = ctx.config.bitrix24?.attachments?.maxBytes;
   const ids: string[] = [];
   const withFiles = (deps: DocumentsDeps | SiteExportDeps | OrderCalcDeps, id: string): void => {
     if (ports.attachments === undefined || services.botFiles === undefined) return;
     deps.attachments = ports.attachments;
     deps.botFiles = services.botFiles;
     if (maxChars !== undefined) deps.attachmentMaxChars = maxChars;
+    if (maxFileBytes !== undefined) deps.attachmentMaxFileBytes = maxFileBytes;
     deps.imageReader = services.imageReader;
     // Сотрудники шлют файлы без расширения или с чужим: «Документы» и сайт берут формат по
     // содержимому (у заявки так не было).

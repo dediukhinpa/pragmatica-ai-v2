@@ -1,0 +1,40 @@
+--- src/adapters/http/http-price-file-editor.ts
++++ src/adapters/http/http-price-file-editor.ts
+@@ -2,6 +2,7 @@
+ import { DomainError } from '@business-ai/core';
+ import { PriceFileTooLargeError, UnsupportedPriceFormatError, type PriceFileTooLargeReason } from '../../domain/errors.owned';
+ import { PriceEditRefusedError, type PriceEditRefusal } from '../../../price-edit-refusal';
++import { fileTimeoutMs } from '../../../file-timeouts';
+ import { base64Of } from '@business-ai/core';
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+@@ -178,6 +179,10 @@
+ /** Параметры HTTP-адаптера правки цен. */
+ export interface HttpPriceFileEditorOptions {
+   baseUrl: string;
++  /**
++   * Срок правки файла до 100 МиБ, мс (`DOCUMENTS_RENDER_TIMEOUT_MS`). Для файла больше он растёт
++   * с объёмом до потолка (`fileTimeoutMs`, п.11 от 08.12): таблица в 500 МиБ правится дольше.
++   */
+   timeoutMs?: number;
+   fetchFn?: FetchFn;
+   /** Телеметрия: спан http.client и traceparent; не задана или выключена - как раньше. */
+@@ -334,7 +339,7 @@
+         service: SERVICE,
+         url,
+         method: 'POST',
+-        timeoutMs: this.timeoutMs,
++        timeoutMs: fileTimeoutMs(this.timeoutMs, request.bytes.byteLength),
+         mapError: mapEditError(fileName),
+         // Ожидание очереди documents срок хода не тратит (этап 239g).
+         holdTurnClock: true,
+@@ -398,7 +403,8 @@
+         service: SERVICE,
+         url,
+         method: 'POST',
+-        timeoutMs: this.timeoutMs,
++        // Таблица до 500 МиБ правится дольше: срок растёт с размером сверх 100 МиБ (п.11).
++        timeoutMs: fileTimeoutMs(this.timeoutMs, request.file.size),
+         mapError: mapEditError(fileName),
+         // Правка большого прайса с диска - самая тяжёлая очередь documents; срок хода не тратит.
+         holdTurnClock: true,

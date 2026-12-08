@@ -45,7 +45,7 @@ export async function pickFormFile(
   if (refs.length === 0) return { kind: 'none', message: NO_FILE_MESSAGE };
   const bundle = await reader.fetchAttachments({
     botFiles: refs,
-    signal: attachmentsSignal(context.signal),
+    signal: attachmentsSignal(context.signal, deps.attachmentMaxFileBytes),
   });
   try {
     return choose(bundle, wanted, extensions);

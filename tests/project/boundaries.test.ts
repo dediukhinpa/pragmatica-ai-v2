@@ -65,6 +65,7 @@ const OWNED_ROOT_FILES = [
   'outgoing-guard-common.ts',
   'outgoing-guard-stream.ts',
   'table-files.ts',
+  'file-timeouts.ts',
   'reply-language.ts',
   'legacy-tool-texts.ts',
   'legacy-tools.ts',

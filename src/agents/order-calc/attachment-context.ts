@@ -8,6 +8,7 @@ import type {
   ImageReadItem,
   ImageReader,
 } from '@business-ai/core';
+import { fileTimeoutMs } from '../../file-timeouts';
 
 /**
  * Сборка контекста расчёта из вложений заявки: скачанные файлы -> текст -> разделы «Из
@@ -19,7 +20,11 @@ import type {
 
 /** Сколько символов текста одного файла отдаём модели, если общий лимит больше. */
 export const ATTACHMENT_FILE_MAX_CHARS = 8_000;
-/** Общий дедлайн на чтение всех вложений заявки, мс: зависшее скачивание не держит ход. */
+/**
+ * Общий дедлайн на чтение всех вложений заявки, мс: зависшее скачивание не держит ход. Это срок
+ * для файлов до 100 МиБ; для большего предела файла он растёт с объёмом
+ * (см. {@link attachmentsReadTimeoutMs}).
+ */
 export const ATTACHMENTS_READ_TIMEOUT_MS = 60_000;
 /** Предел длины имени файла в пометках. */
 const NAME_MAX_CHARS = 120;
@@ -252,11 +257,28 @@ export function sniffAttachment(file: BitrixAttachment): SniffedAttachment {
 }
 
 /**
- * Сигнал чтения вложений: отмена хода (если есть) плюс общий дедлайн
- * {@link ATTACHMENTS_READ_TIMEOUT_MS}.
+ * Срок чтения вложений по пределу файла (п.11 от 08.12, таблицы до 500 МиБ):
+ * {@link ATTACHMENTS_READ_TIMEOUT_MS} плюс время на объём сверх 100 МиБ, с потолком
+ * (`fileTimeoutMs`). Размер файла до скачивания неизвестен: в ссылке на файл чата его нет,
+ * файлы задачи и сделки находятся по ходу чтения. Поэтому срок считается по самому большому
+ * файлу, который читатель вложений вообще скачает (его предел). Предел до 100 МиБ (на бою
+ * `B24_ATTACHMENT_MAX_BYTES` 20 МиБ) даёт ровно прежние 60 с.
+ *
+ * @param maxFileBytes Предел размера одного вложения у читателя, байт; нет - прежний срок.
  */
-export function attachmentsSignal(turnSignal?: AbortSignal): AbortSignal {
-  const deadline = AbortSignal.timeout(ATTACHMENTS_READ_TIMEOUT_MS);
+export function attachmentsReadTimeoutMs(maxFileBytes = 0): number {
+  return fileTimeoutMs(ATTACHMENTS_READ_TIMEOUT_MS, maxFileBytes);
+}
+
+/**
+ * Сигнал чтения вложений: отмена хода (если есть) плюс общий дедлайн
+ * {@link attachmentsReadTimeoutMs}.
+ *
+ * @param turnSignal Отмена хода.
+ * @param maxFileBytes Предел размера одного вложения у читателя, байт; нет - прежние 60 с.
+ */
+export function attachmentsSignal(turnSignal?: AbortSignal, maxFileBytes = 0): AbortSignal {
+  const deadline = AbortSignal.timeout(attachmentsReadTimeoutMs(maxFileBytes));
   return turnSignal === undefined ? deadline : AbortSignal.any([turnSignal, deadline]);
 }
 

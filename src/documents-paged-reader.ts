@@ -354,7 +354,7 @@ async function buildRead(
   try {
     bundle = await reader.fetchAttachments({
       botFiles: refs,
-      signal: attachmentsSignal(signal),
+      signal: attachmentsSignal(signal, deps.attachmentMaxFileBytes),
     });
     const context = await buildAttachmentContext(bundle, deps.parser, {
       maxChars: PAGED_TOTAL_MAX_CHARS,

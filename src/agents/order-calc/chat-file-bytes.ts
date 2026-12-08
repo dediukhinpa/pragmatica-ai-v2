@@ -33,7 +33,10 @@ export type ChatFileBytes =
   | { status: 'failed'; name: string; message: string };
 
 /** Что нужно от зависимостей: те же поля, что у readChatAttachments. */
-export type ChatFileBytesHost = Pick<ChatAttachmentsHost, 'attachments' | 'botFiles'>;
+export type ChatFileBytesHost = Pick<
+  ChatAttachmentsHost,
+  'attachments' | 'botFiles' | 'attachmentMaxFileBytes'
+>;
 
 /** Имя файла для показа и сравнения: без управляющих символов, запасное - по id. */
 function labelOf(file: BotFileRef): string {
@@ -89,7 +92,7 @@ export async function readChatFileBytes(
   try {
     bundle = await deps.attachments.fetchAttachments({
       botFiles: [file],
-      signal: attachmentsSignal(context.signal),
+      signal: attachmentsSignal(context.signal, deps.attachmentMaxFileBytes),
     });
     const downloaded = bundle.attachments[0];
     if (downloaded !== undefined) {

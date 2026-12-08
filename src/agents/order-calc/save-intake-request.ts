@@ -231,7 +231,7 @@ async function attachmentTextsOf(
     bundle = await deps.attachments.fetchAttachments({
       taskRef,
       ...(dealRef === '' ? {} : { dealRef }),
-      signal: attachmentsSignal(signal),
+      signal: attachmentsSignal(signal, deps.attachmentMaxFileBytes),
     });
     const context = await buildAttachmentContext(bundle, deps.parser, {
       maxChars: deps.attachmentMaxChars ?? DEFAULT_ATTACHMENT_CONTEXT_MAX_CHARS,

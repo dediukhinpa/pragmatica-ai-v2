@@ -123,7 +123,7 @@ export interface AttachmentFields {
 /** Что нужно чтению вложений от зависимостей агента (общее для заявки и «Документов»). */
 export type AttachmentReadDeps = Pick<
   OrderCalcDeps,
-  'attachments' | 'attachmentMaxChars' | 'imageReader' | 'parser' | 'log'
+  'attachments' | 'attachmentMaxChars' | 'attachmentMaxFileBytes' | 'imageReader' | 'parser' | 'log'
 > & {
   /** Определять формат вложений по содержимому (агент «Документы»); иначе по расширению. */
   sniffAttachmentFormat?: boolean | undefined;
@@ -142,7 +142,10 @@ export async function readAttachmentFields(
   if (reader === undefined) return {};
   let bundle: AttachmentBundle | undefined;
   try {
-    bundle = await reader.fetchAttachments({ ...request, signal: attachmentsSignal(signal) });
+    bundle = await reader.fetchAttachments({
+      ...request,
+      signal: attachmentsSignal(signal, deps.attachmentMaxFileBytes),
+    });
     const context = await buildAttachmentContext(bundle, deps.parser, {
       maxChars: deps.attachmentMaxChars ?? DEFAULT_ATTACHMENT_CONTEXT_MAX_CHARS,
       ...(deps.sniffAttachmentFormat === true ? { sniffContent: true } : {}),

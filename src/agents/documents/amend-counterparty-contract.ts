@@ -414,7 +414,7 @@ export const amendCounterpartyContract = defineTool<AmendInput, AmendOutput, Doc
         ? { attachments: [], errors: [] }
         : await reader.fetchAttachments({
             botFiles: refs,
-            signal: attachmentsSignal(context.signal),
+            signal: attachmentsSignal(context.signal, deps.attachmentMaxFileBytes),
           });
     try {
       const picked = pickFile(bundle.attachments, input.fileName);
