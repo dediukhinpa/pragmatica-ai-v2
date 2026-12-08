@@ -9,6 +9,7 @@ import {
   CHAT_ATTACHMENTS_MIN_RETENTION_DAYS,
 } from './chat-attachments';
 import { CRM_SUPPLIERS_NIGHTLY_HOUR } from './crm-suppliers-nightly';
+import { TABLE_FILE_BYTES_LIMIT } from './table-files';
 import { DEFAULT_PRICE_MIN_COSINE } from './kit/adapters/postgres/price-repository';
 import {
   PRICE_STALE_PREFIX_SEPARATOR,
@@ -449,6 +450,14 @@ export const pragmatikaConfigSchema = z.object({
   /** Предел объёма архива файлов чатов, байт: сверх него удаляются самые старые файлы. */
   CHAT_ATTACHMENTS_MAX_BYTES: emptyAsUnset(
     z.coerce.number().int().positive().default(CHAT_ATTACHMENTS_DEFAULT_MAX_BYTES),
+  ),
+  /**
+   * Предел размера таблицы (xlsx, xls, csv) канала Bitrix24, байт, до 500 МиБ. Переменную вводит
+   * платформа 1.3.3 (канал); проект читает её сам, чтобы архив файлов чатов хранил таблицы
+   * того же размера (п.10 от 07.12). Не задана - предел таблиц равен общему, как раньше.
+   */
+  BITRIX24_MAX_TABLE_FILE_BYTES: emptyAsUnset(
+    z.coerce.number().int().positive().max(TABLE_FILE_BYTES_LIMIT).optional(),
   ),
   /** Файл xlsx-шаблона для кнопки «Шаблон». */
   SUPPLIER_TEMPLATE_PATH: emptyAsUnset(z.string().min(1).default(DEFAULT_SUPPLIER_TEMPLATE_PATH)),

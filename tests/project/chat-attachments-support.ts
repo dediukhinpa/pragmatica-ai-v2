@@ -36,11 +36,14 @@ export interface Harness {
 
 /** Настройки по умолчанию для тестов: небольшие пределы, чтобы быстро упираться в них. */
 export function testConfig(overrides: Partial<ChatAttachmentsConfig> = {}): ChatAttachmentsConfig {
+  // Предел таблиц по умолчанию равен общему, как без BITRIX24_MAX_TABLE_FILE_BYTES.
+  const maxFileBytes = overrides.maxFileBytes ?? TEST_MAX_FILE_BYTES;
   return {
     enabled: true,
     retentionDays: 30,
     maxBytes: TEST_MAX_BYTES,
-    maxFileBytes: TEST_MAX_FILE_BYTES,
+    maxFileBytes,
+    maxTableFileBytes: maxFileBytes,
     maxFilesPerThreadDay: TEST_MAX_FILES_PER_DAY,
     ...overrides,
   };

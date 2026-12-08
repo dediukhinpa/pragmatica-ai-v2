@@ -1,4 +1,5 @@
 import { DEFAULT_ATTACHMENT_MAX_BYTES, DEFAULT_ATTACHMENT_MAX_FILES } from '@business-ai/adapters';
+import { TABLE_FILE_BYTES_LIMIT } from '../table-files';
 import type { ChatAttachmentsConfig } from './types';
 
 const BYTES_PER_MIB = 1024 * 1024;
@@ -35,6 +36,19 @@ function parsePositive(raw: string | undefined): number | null {
 }
 
 /**
+ * Предел таблицы (п.10 от 07.12): таблицы до 500 МиБ, которые принял канал, тоже хранятся, а не
+ * только пишутся в журнал (решение владельца 08.12). Предел берётся из той же переменной, что у
+ * канала (`BITRIX24_MAX_TABLE_FILE_BYTES`, её вводит платформа 1.3.3), с потолком 500 МиБ; не
+ * задан - равен общему пределу файла архива, как до п.10.
+ *
+ * @param tableBytes Значение переменной; `undefined` - не задана.
+ * @param maxFileBytes Общий предел файла архива.
+ */
+function tableLimitOf(tableBytes: number | undefined, maxFileBytes: number): number {
+  return tableBytes === undefined ? maxFileBytes : Math.min(tableBytes, TABLE_FILE_BYTES_LIMIT);
+}
+
+/**
  * Разобрать настройки архива файлов чатов из переменных окружения.
  * Чистая функция: `process.env` здесь не читается, мусорные значения дают умолчания.
  */
@@ -50,11 +64,14 @@ export function parseChatAttachmentsConfig(
   const fileBytes = parsePositive(env['B24_ATTACHMENT_MAX_BYTES']);
   const files = parsePositive(env['B24_ATTACHMENT_MAX_FILES']);
   const perRequest = files ?? DEFAULT_ATTACHMENT_MAX_FILES;
+  const maxFileBytes = Math.min(fileBytes ?? DEFAULT_ATTACHMENT_MAX_BYTES, MAX_FILE_BYTES_LIMIT);
+  const tableBytes = parsePositive(env['BITRIX24_MAX_TABLE_FILE_BYTES']) ?? undefined;
   return {
     enabled: !OFF_VALUES.includes(enabledRaw),
     retentionDays,
     maxBytes: parsePositive(env['CHAT_ATTACHMENTS_MAX_BYTES']) ?? DEFAULT_MAX_BYTES,
-    maxFileBytes: Math.min(fileBytes ?? DEFAULT_ATTACHMENT_MAX_BYTES, MAX_FILE_BYTES_LIMIT),
+    maxFileBytes,
+    maxTableFileBytes: tableLimitOf(tableBytes, maxFileBytes),
     maxFilesPerThreadDay: Math.min(perRequest * FILES_PER_DAY_FACTOR, MAX_FILES_PER_DAY_LIMIT),
   };
 }
@@ -68,19 +85,23 @@ export interface ChatAttachmentsValues {
   attachmentMaxBytes?: number | undefined;
   /** `B24_ATTACHMENT_MAX_FILES`; не задан - умолчание платформы. */
   attachmentMaxFiles?: number | undefined;
+  /** `BITRIX24_MAX_TABLE_FILE_BYTES`; не задан - предел таблиц равен общему. */
+  tableMaxBytes?: number | undefined;
 }
 
 /** Настройки архива из проверенных значений; пределы файла и числа файлов - как у вложений. */
 export function chatAttachmentsConfigOf(values: ChatAttachmentsValues): ChatAttachmentsConfig {
   const perRequest = values.attachmentMaxFiles ?? DEFAULT_ATTACHMENT_MAX_FILES;
+  const maxFileBytes = Math.min(
+    values.attachmentMaxBytes ?? DEFAULT_ATTACHMENT_MAX_BYTES,
+    MAX_FILE_BYTES_LIMIT,
+  );
   return {
     enabled: values.enabled,
     retentionDays: values.retentionDays,
     maxBytes: values.maxBytes,
-    maxFileBytes: Math.min(
-      values.attachmentMaxBytes ?? DEFAULT_ATTACHMENT_MAX_BYTES,
-      MAX_FILE_BYTES_LIMIT,
-    ),
+    maxFileBytes,
+    maxTableFileBytes: tableLimitOf(values.tableMaxBytes, maxFileBytes),
     maxFilesPerThreadDay: Math.min(perRequest * FILES_PER_DAY_FACTOR, MAX_FILES_PER_DAY_LIMIT),
   };
 }
