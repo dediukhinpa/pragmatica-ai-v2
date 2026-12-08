@@ -1,0 +1,11 @@
+--- src/application/agents/order-calc/shortlist-xlsx.ts
++++ src/application/agents/order-calc/shortlist-xlsx.ts
+@@ -116,7 +116,7 @@
+     orNoData(contactsText(entry) || webContactsText(entry)),
+     siteOf(entry)?.text ?? '',
+     notesCell(entry),
+-    kindsText(entry.kinds),
++    kindsText(entry.kinds, entry.kindUndetermined),
+     articlesCell(entry),
+     offeringsCell(entry, 'contract'),
+     offeringsCell(entry, 'branding'),

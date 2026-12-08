@@ -57,6 +57,8 @@ PROJECT_SPECS = {
     ("src/application/agents/order-calc/declaration.ts", "../../shortlist-paging"),
     ("src/application/agents/order-calc/declaration.ts", "../../supplier-discovery"),
     ("src/application/agents/order-calc/declaration.ts", "../../supplier-site-contacts"),
+    ("src/application/agents/order-calc/shortlist-profiles.ts", "../../shortlist-supplier-kinds"),
+    ("src/application/agents/order-calc/supplier-card-offer.ts", "../../shortlist-supplier-kinds"),
     ("src/application/agents/prices/declaration.ts", "../../price-edit-direct"),
     ("src/application/agents/prices/declaration.ts", "../../price-edit-followup"),
     ("src/application/agents/prices/declaration.ts", "../../price-edit-prompt"),

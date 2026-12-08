@@ -552,13 +552,54 @@ function emptyPriceFind(): PriceFind {
   };
 }
 
+/**
+ * Строки позиции, которые уходят на проверку моделью: гибридного поиска, а если он пуст - запасного
+ * поиска по началу слов. Запасной поиск без проверки не возвращается (п.3 A142): по слову
+ * «гравировка» в заявку на кружки попадала «Гравировка визитки».
+ */
+function rowsToCheck(search: PriceSearch): PriceItem[] {
+  return search.ranked.length > 0 ? search.ranked : search.fallback.items;
+}
+
+/**
+ * Запасной результат после проверки моделью: остаются строки, которые модель не отвергла и
+ * проверка которых не сорвалась; сорвалась - строк нет, поставщик идёт с пометкой «товары не
+ * проверены» (`unverified`). Без проверяющего оценки - `exact` без `checked`, итог прежний.
+ * Близкий товар по оценке модели помечается приблизительной ценой, как у гибридного поиска.
+ */
+function checkedFallback(fallback: PriceFind, graded: readonly GradedPriceRow[]): PriceFind {
+  const kept = new Map(
+    graded.filter((entry) => entry.unverified !== true).map((entry) => [entry.row, entry]),
+  );
+  const items = fallback.items.filter((row) => kept.has(row));
+  const analogs = new Map<PriceItem, string | undefined>();
+  const reasons = new Map<PriceItem, string>();
+  for (const row of items) {
+    const entry = kept.get(row);
+    if (entry?.grade === 'analog') analogs.set(row, entry.reason);
+    if (entry?.reason !== undefined) reasons.set(row, entry.reason);
+  }
+  return {
+    items,
+    share: new Map(
+      [...fallback.share].filter(([id]) => items.some((row) => row.supplierId === id)),
+    ),
+    approximate: new Set([
+      ...items.filter((row) => fallback.approximate.has(row)),
+      ...analogs.keys(),
+    ]),
+    analogs,
+    reasons,
+  };
+}
+
 /** Итог поиска: оценённые строки гибридного поиска либо запасной результат. */
 function settlePrices(
   search: PriceSearch,
   allGraded: readonly GradedPriceRow[],
   limit: number = SOURCE_RESULT_LIMIT,
 ): PriceFind {
-  if (search.ranked.length === 0) return search.fallback;
+  if (search.ranked.length === 0) return checkedFallback(search.fallback, allGraded);
   // Строки, проверка которых не удалась (patch-142), ценами не становятся.
   const graded = allGraded.filter((entry) => entry.unverified !== true);
   const best = bestPerSupplier(graded, limit);
@@ -591,7 +632,7 @@ function articleRowsOf(
   graded: readonly GradedPriceRow[],
 ): GradedPriceRow[] {
   if (search.ranked.length === 0) {
-    const { items, approximate } = search.fallback;
+    const { items, approximate } = checkedFallback(search.fallback, graded);
     return items
       .filter((row) => !approximate.has(row))
       .map((row) => ({ row, grade: 'exact' as const }));
@@ -967,7 +1008,7 @@ export const knowledgeSearch = {
             return {
               position: found.query,
               ...(requirements === undefined ? {} : { requirements }),
-              rows: found.priceSearch.ranked,
+              rows: rowsToCheck(found.priceSearch),
             };
           }),
         );

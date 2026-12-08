@@ -1,6 +1,12 @@
 import type { PgClient, PgRow } from '@business-ai/adapters';
+import type { PriceItem } from './kit/domain/models';
 import { technologiesOf } from './kit/domain/shortlist-profile';
-import { SUPPLIER_KINDS, type SupplierKind } from './kit/domain/supplier-card-full';
+import { AUTO_CONTACT_SOURCE_PREFIX } from './kit/domain/supplier-card';
+import {
+  SUPPLIER_KINDS,
+  SUPPLIER_KIND_LABELS,
+  type SupplierKind,
+} from './kit/domain/supplier-card-full';
 
 /**
  * Разовое проставление вида поставщика по данным базы (решение владельца 08.12.2026, п.2):
@@ -163,6 +169,87 @@ export function supplierKindsFromFacts(
     kinds: SUPPLIER_KINDS.filter((kind) => kinds.has(kind)),
     rules: BACKFILL_RULES.filter((rule) => rules.has(rule)),
   };
+}
+
+/**
+ * Правила, которых одних мало, чтобы писать вид без человека (patch-143, Z6: «только при
+ * уверенном признаке, сомнение - не писать»). Артикулы без остатков бывают и у прайса услуг или
+ * базовой контрактной продукции (разовый проход потому и выключает их `--no-sku-only`), а
+ * «завод» и «фабрика» в адресе сайта носят и продавцы готового товара («фабрика подарков»).
+ * Остальные правила опираются на то, что внёс человек (папки прайсов, поля карточки, товарные
+ * группы), на остатки по артикулам или на технологию нанесения в самом адресе сайта.
+ */
+export const WEAK_BACKFILL_RULES: ReadonlySet<BackfillRule> = new Set<BackfillRule>([
+  'prices_sku_only',
+  'website_contract',
+]);
+
+/** Вид по уверенным признакам и вид в сомнении. */
+export interface ConfidentKindVerdict {
+  /** Виды уверенных правил: только их можно писать в карточку. */
+  kinds: SupplierKind[];
+  /** Сработавшие уверенные правила (для заметки-источника). */
+  rules: BackfillRule[];
+  /** Виды, которые дали только слабые правила: сомнение, не пишутся. */
+  doubtful: SupplierKind[];
+}
+
+/**
+ * Виды по тем же правилам эвристики 08.12, разделённые на уверенные и сомнительные. Вид,
+ * который подтверждает хотя бы одно уверенное правило, уверенный; вид только из слабых правил -
+ * сомнение. Артикулы без остатков считаются (как у разового прохода по умолчанию), но слабыми.
+ */
+export function confidentSupplierKinds(facts: SupplierKindFacts): ConfidentKindVerdict {
+  const verdict = supplierKindsFromFacts(facts, { skuOnlyStock: true });
+  const rules = verdict.rules.filter((rule) => !WEAK_BACKFILL_RULES.has(rule));
+  const sure = new Set<SupplierKind>();
+  for (const rule of rules) {
+    if (rule === 'offerings') {
+      for (const kind of facts.offeringKinds.filter(isSupplierKind)) sure.add(kind);
+    } else {
+      sure.add(RULE_KIND[rule]);
+    }
+  }
+  return {
+    kinds: SUPPLIER_KINDS.filter((kind) => sure.has(kind)),
+    rules,
+    doubtful: verdict.kinds.filter((kind) => !sure.has(kind)),
+  };
+}
+
+/** Файлы прайсов поставщика для эвристики вида: строки с артикулом и с артикулом и остатком. */
+export function priceFileFactsOf(items: readonly PriceItem[]): PriceFileFacts[] {
+  const files = new Map<string, PriceFileFacts>();
+  for (const item of items) {
+    const key = item.sourceFile ?? '';
+    const file = files.get(key) ?? {
+      sourceFile: item.sourceFile ?? null,
+      skuRows: 0,
+      skuStockRows: 0,
+    };
+    if ((item.sku ?? '').trim() !== '') {
+      file.skuRows += 1;
+      if (item.stockQuantity !== undefined) file.skuStockRows += 1;
+    }
+    files.set(key, file);
+  }
+  return [...files.values()];
+}
+
+/**
+ * Заметка-источник записанного вида: виды, сработавшие правила, кто определил (`origin` с
+ * запятой и пробелом на конце; пусто - ночной проход) и дата.
+ */
+export function supplierKindNote(
+  kinds: readonly SupplierKind[],
+  rules: readonly BackfillRule[],
+  origin: string,
+  date: string,
+): string {
+  const kindsText = kinds.map((kind) => SUPPLIER_KIND_LABELS[kind]).join(', ');
+  const rulesText = rules.map((rule) => BACKFILL_RULE_LABELS[rule]).join('; ');
+  const source = `${AUTO_CONTACT_SOURCE_PREFIX}${origin}правила по данным базы (${rulesText})`;
+  return `Вид поставщика: ${kindsText}. ${source}, ${date}`;
 }
 
 /** Итог прохода: только числа. */

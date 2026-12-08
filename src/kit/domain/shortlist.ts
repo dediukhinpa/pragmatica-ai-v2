@@ -299,6 +299,12 @@ export interface ShortlistEntry extends SupplierDetails {
    * указан, в показе «вид не указан»; поля нет - карточку не прочитали (сбой, прежняя запись).
    */
   kinds?: SupplierKind[] | undefined;
+  /**
+   * Агент определял вид карточки без вида при составлении шорт-листа и не определил: сомнение
+   * или признаков нет (patch-143, Z6). В карточку ничего не записано; строка показывает «вид не
+   * определён». Нет поля - вид в карточке есть, найден или не определялся.
+   */
+  kindUndetermined?: true | undefined;
   /** Предложения карточки, подходящие запросу (`matchOfferings`). */
   offerings?: ShortlistOffering[] | undefined;
   /** Поставщик наносит, но технология в заявке не названа: подобрать прайс не к чему. */
@@ -347,6 +353,7 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   reason: z.string().min(1).max(SHORTLIST_CODE_REASON_MAX_CHARS).optional(),
   siteCheck: siteCheckSchema.optional(),
   kinds: z.array(z.enum(SUPPLIER_KINDS)).optional(),
+  kindUndetermined: z.literal(true).optional(),
   offerings: z.array(shortlistOfferingSchema).optional(),
   technologyMissing: z.literal(true).optional(),
   webDetails: z.array(webDetailSchema).optional(),

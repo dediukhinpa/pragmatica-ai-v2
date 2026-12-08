@@ -1,0 +1,34 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -575,10 +575,19 @@
+   );
+ }
+ 
+-/** Вид поставщика: из карточки, не указан или карточку не прочитали. Не угадывается. */
+-export function kindsText(kinds: readonly SupplierKind[] | undefined): string {
++/** Агент определял вид при шорт-листе и не определил (patch-143, Z6): сомнение, нет признаков. */
++export const KIND_UNDETERMINED_TEXT = 'вид не определён';
++
++/**
++ * Вид поставщика: из карточки, не указан, не определён агентом (`undetermined` - пометка строки
++ * `kindUndetermined`) или карточку не прочитали. Не угадывается.
++ */
++export function kindsText(
++  kinds: readonly SupplierKind[] | undefined,
++  undetermined?: boolean | undefined,
++): string {
+   if (kinds === undefined) return NO_DATA;
+-  if (kinds.length === 0) return 'вид не указан';
++  if (kinds.length === 0) return undetermined === true ? KIND_UNDETERMINED_TEXT : 'вид не указан';
+   return kinds.map((kind) => SUPPLIER_KIND_LABELS[kind]).join(', ');
+ }
+ 
+@@ -785,7 +794,7 @@
+   const required = (text: string): string => cutValue(text, view.requiredChars);
+   add('Срок', required(leadTimeText(entry, forModel)));
+   add('Контакты', required(contactsText(entry) || webContactsText(entry)));
+-  add('Вид', kindsText(entry.kinds));
++  add('Вид', kindsText(entry.kinds, entry.kindUndetermined));
+   const kinds = entry.kinds ?? [];
+   // Артикулы - у готовой продукции, а строки прайса - у любого поставщика: это его товары с
+   // ценами, и без «Стоимости» они иначе пропали бы из строки.
