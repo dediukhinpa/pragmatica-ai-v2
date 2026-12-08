@@ -178,7 +178,8 @@ export const sendSpecification = defineTool<OwnInput, SpecificationOutput, Docum
     'document - из prepareSupplierDocument (kind=contract). Номер и дату договора бери со слов ' +
     'сотрудника; spec_number и spec_date передавай, только если он их назвал. Нет значения - ' +
     'в файле будет маркер. Суммы, НДС и пропись считает код; ставка НДС - на spec_date, без неё ' +
-    'на месте НДС маркер. Договор не собирается. Если status не sent, перескажи message.',
+    'на месте НДС маркер. Договор не собирается. Если status не sent, перескажи message. ' +
+    'Пустой бланк без сделки («шаблон спецификации») - sendBlankSpecification.',
   sideEffect: true,
   replay: 'confirm',
   inputSchema: ownInput,
