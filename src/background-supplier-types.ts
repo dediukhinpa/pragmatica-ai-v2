@@ -15,6 +15,7 @@ import {
   readAllCrmCompanies,
   shownValueCounts,
   statusesOfValues,
+  unreadValueIds,
   type BitrixCompany,
   type CompanyTypeReader,
   type TypesRunCounts,
@@ -136,15 +137,29 @@ async function runInspect(deps: SupplierTypesDeps, print: (line: string) => void
     ids,
     fields.map((field) => field.code),
   );
+  const unread = new Set(unreadValueIds(ids, values));
   print(`Компаний-поставщиков в CRM: ${companies.length}`);
-  if (incomplete) print('ВНИМАНИЕ: список компаний прочитан не целиком, числа неточны');
+  if (incomplete || unread.size > 0) {
+    print('ВНИМАНИЕ: список компаний прочитан не целиком, числа неточны');
+  }
+  if (unread.size > 0) print(unreadWarning(unread.size));
   print(`Полей-кандидатов: ${fields.length}`);
-  for (const { field, counts } of inspectFieldValues(fields, values, ids)) {
+  // Непрочитанные не считаются «(пусто)»: их значение неизвестно.
+  const read = ids.filter((id) => !unread.has(id));
+  for (const { field, counts } of inspectFieldValues(fields, values, read)) {
     print('');
     print(`${field.code} «${field.label}» (${field.type})`);
     for (const [value, count] of counts) print(`  ${value}: ${count}`);
   }
-  return incomplete ? EXIT_INCOMPLETE : EXIT_OK;
+  return incomplete || unread.size > 0 ? EXIT_INCOMPLETE : EXIT_OK;
+}
+
+/** Предупреждение о компаниях без значений полей: только число. */
+function unreadWarning(count: number): string {
+  return (
+    `ВНИМАНИЕ: Bitrix24 не вернул значения поля у ${count} компаний ` +
+    '(удалены или скрыты во время прогона), их карточки - в разделе «Спорные»'
+  );
 }
 
 /** Числа итога для вывода: без названий и ИНН. */
@@ -180,8 +195,18 @@ export async function runSupplierTypesCommand(
     crm.companies.map((company) => company.id),
     [field.code],
   );
+  // Компания пропала из ответа по id - список неполный, как при непрочитанной порции CRM.
+  const unread = new Set(
+    unreadValueIds(
+      crm.companies.map((company) => company.id),
+      values,
+      field.code,
+    ),
+  );
+  const incomplete = crm.incomplete || unread.size > 0;
   const unmapped = new Map<string, number>();
   const companies: BitrixCompany[] = crm.companies.map((company) => {
+    if (unread.has(company.id)) return { ...company, statuses: [], unmapped: false, unread: true };
     const raw = values.get(company.id)?.[field.code] ?? [];
     const mapped = statusesOfValues(raw, field, args.mapping);
     for (const value of raw) {
@@ -191,16 +216,17 @@ export async function runSupplierTypesCommand(
     }
     return { ...company, statuses: mapped.statuses, unmapped: mapped.unmapped };
   });
-  if (crm.incomplete) print('ВНИМАНИЕ: список компаний CRM прочитан не целиком');
+  if (incomplete) print('ВНИМАНИЕ: список компаний CRM прочитан не целиком');
+  if (unread.size > 0) print(unreadWarning(unread.size));
   if (unmapped.size > 0) {
     // Значение поля без сопоставления: молча считать его «нет типа» - значит пометить «прочий»
     // тех, кому владелец, возможно, просто забыл указать тип.
     print('Значения поля без --map (компаний):');
     for (const [label, count] of shownValueCounts(field, unmapped)) print(`  ${label}: ${count}`);
   }
-  if (args.apply && (crm.incomplete || unmapped.size > 0)) {
+  if (args.apply && (incomplete || unmapped.size > 0)) {
     print('Запись отменена: список CRM неполный или есть значения без --map. Ничего не записано.');
-    return crm.incomplete ? EXIT_INCOMPLETE : EXIT_ERROR;
+    return incomplete ? EXIT_INCOMPLETE : EXIT_ERROR;
   }
   const before = await readAllCards(deps.suppliers);
   const plan = planSupplierTypes(before, companies);
@@ -225,6 +251,6 @@ export async function runSupplierTypesCommand(
   print(`Файл Word: ${path}`);
   print(`Забрать с сервера: docker cp ${APP_CONTAINER}:${path} /tmp/${name}`);
   print(`Забрать к себе: scp ${args.host}:/tmp/${name} .`);
-  if (crm.incomplete || counts.failed > 0) return EXIT_INCOMPLETE;
+  if (incomplete || counts.failed > 0) return EXIT_INCOMPLETE;
   return EXIT_OK;
 }

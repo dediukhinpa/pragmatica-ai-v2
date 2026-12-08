@@ -124,24 +124,59 @@ describe('поставщик файла с диска определяет ко�
     expect(await allSuppliers()).toHaveLength(1);
   });
 
-  test('поставщик из имени файла не найден: черновик по имени и вопрос, импорта нет', async () => {
-    put('Ромашка прайс.csv');
-    const result = await runPriceDiskSync(deps, scheduler);
-    expect(result).toMatchObject({ enqueued: 0, suppliersCreated: 1, suppliersAsked: 1 });
+  // Решение владельца от 08.12 (вечер) заменяет ответ по п.4 от 08.12 про черновик карточки:
+  // по имени файла карточка сама не заводится (ревью patch-135, находка 1).
+  test('имени файла нет в базе: вопрос с вариантом, без ответа карточки нет', async () => {
+    put('Ежедневники 2026.csv');
+    const before = (await allSuppliers()).length;
+    for (let pass = 0; pass < 3; pass += 1) {
+      expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({
+        enqueued: 0,
+        suppliersCreated: 0,
+      });
+    }
+    // Без ответа сотрудника в базе ничего не появилось, файл ждёт.
+    expect(await allSuppliers()).toHaveLength(before);
     expect(await queued()).toEqual([]);
     const [text] = questions();
-    expect(text).toContain('«Ромашка прайс.csv»');
-    expect(text).toContain('заведена новая карточка «Ромашка»');
-    const draft = (await allSuppliers()).find((item) => item.name === 'Ромашка');
-    expect(draft).toBeDefined();
-    // Ответ «это новая карточка» - обычный ответ с её id: импорт на неё следующим проходом.
+    expect(questions()).toHaveLength(1);
+    expect(text).toContain('«Ежедневники 2026.csv»');
+    expect(text).toContain('новый поставщик «Ежедневники»');
+    expect(text).toContain('только если вы выберете этот вариант');
+    expect(text).not.toContain('заведена');
+  });
+
+  test('выбран вариант «новый поставщик»: карточка - ответом, затем импорт в неё', async () => {
+    put('Ромашка прайс.csv');
+    await runPriceDiskSync(deps, scheduler);
+    expect((await allSuppliers()).map((item) => item.name)).not.toContain('Ромашка');
+    deps = { ...deps, access: new SwitchableAccess() };
+    const out = await answerPriceFileSupplier.execute(
+      { file: 'Ромашка прайс.csv', newSupplierName: 'Ромашка' },
+      deps,
+      HEAD_CTX,
+    );
+    expect(out.created).toBe(true);
+    expect((await allSuppliers()).filter((item) => item.name === 'Ромашка')).toHaveLength(1);
+    expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ enqueued: 1 });
+    expect((await queued())[0]).toContain(`supplierId=${out.supplierId}`);
+  });
+
+  test('назван существующий поставщик: импорт в него, лишней карточки нет', async () => {
+    put('Ромашка прайс.csv');
+    await runPriceDiskSync(deps, scheduler);
+    const before = (await allSuppliers()).length;
     await answerPriceFileSupplier.execute(
-      { file: 'Ромашка прайс.csv', supplierId: draft?.id ?? '' },
+      { file: 'Ромашка прайс.csv', supplierId: SUPPLIER_ID },
       deps,
       PRICE_WRITER_CTX,
     );
-    expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ enqueued: 1 });
-    expect((await queued())[0]).toContain(`supplierId=${draft?.id}`);
+    expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({
+      enqueued: 1,
+      suppliersCreated: 0,
+    });
+    expect((await queued())[0]).toContain(`supplierId=${SUPPLIER_ID}`);
+    expect(await allSuppliers()).toHaveLength(before);
   });
 
   test('повторный тик: вопрос не дублируется, карточек нет, файл ждёт', async () => {

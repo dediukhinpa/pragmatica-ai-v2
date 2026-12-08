@@ -6,7 +6,7 @@
 import type { Bitrix24PortalClient, PgClient } from '@business-ai/adapters';
 import type { CrmSuppliers } from '../kit/ports/crm-suppliers';
 import type { CompanyTypeReader } from '../supplier-types-bitrix';
-import { Bitrix24CompanyTypes } from './bitrix24-company-types';
+import { Bitrix24CompanyTypes, DEFAULT_COMPANY_CATEGORY } from './bitrix24-company-types';
 import { Bitrix24CrmSuppliers, type Bitrix24SupplierMarker } from './bitrix24-crm-suppliers';
 import { PostgresRunLock, type RunLock } from './run-lock';
 
@@ -56,7 +56,12 @@ export function buildCrmSupplierPorts(env: CrmSupplierPortsEnv): Record<string, 
       console.log(JSON.stringify({ event, ...fields }));
     },
   });
-  const types = new Bitrix24CompanyTypes(env.portal.portal.client);
+  // Значения полей - по направлениям признаков «поставщик» и основному (тип компании).
+  const categories = new Set<number>([DEFAULT_COMPANY_CATEGORY]);
+  for (const marker of supplierMarkersOf(env.config.project)) {
+    if (marker.kind === 'category') categories.add(marker.id);
+  }
+  const types = new Bitrix24CompanyTypes(env.portal.portal.client, [...categories]);
   return {
     [CRM_SUPPLIERS_PORTS_KEY]: new CrmSupplierPorts(crm, new PostgresRunLock(env.db), types),
   };

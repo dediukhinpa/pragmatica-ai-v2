@@ -14,6 +14,21 @@ import { SERVICE_WORDS, wordStartMatches } from './product-search';
 
 /** Запросов к каналу на одну позицию не больше этого: у Telegram лимиты на поиск. */
 export const TELEGRAM_QUERIES_PER_POSITION_MAX = 3;
+/** HTTP-статус «слишком много запросов»: Telegram (через шлюз) отказал по лимиту поиска. */
+const STATUS_TOO_MANY_REQUESTS = 429;
+
+/**
+ * Отказ канала по лимиту Telegram: ошибка сервиса со статусом 429 (так её отдаёт общий
+ * HTTP-клиент адаптера) или с видом `rate_limited`. После такого отказа канал в этой сборке
+ * больше не спрашивают: повторы только продлевают блокировку. Прочие сбои (таймаут, 5xx, сеть)
+ * лимитом не считаются.
+ */
+export function isTelegramRateLimit(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const status = 'status' in error ? error.status : undefined;
+  const kind = 'kind' in error ? error.kind : undefined;
+  return status === STATUS_TOO_MANY_REQUESTS || kind === 'rate_limited';
+}
 
 /** Ключевые слова позиции для канала. */
 export interface ChannelKeywords {
