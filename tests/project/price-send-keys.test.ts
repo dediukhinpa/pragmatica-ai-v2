@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { MemoryIdempotencyStore, executeTool } from '@business-ai/adapters';
 import type { AnyToolDefinition, DocumentParser, JsonValue } from '@business-ai/core';
+import { editPricesInSourceFile } from '../../src/agents/prices/price-edit-source';
+import { stagePriceRows } from '../../src/agents/prices/stage-price-rows';
 import { createPriceFileCopy } from '../../src/assembly/price-file-copy';
 import { MemoryPriceFileEditor } from '../../src/kit/adapters/memory/price-file-editor';
 import type { EditPricesRequest, EditedPriceFile } from '../../src/kit/ports/price-file-editor';
 import { createAddPriceColumn } from '../../src/price-column';
 import { editPriceInFile } from '../../src/price-edit-direct';
+import { SUPPLIER_ID } from '../agents/support';
 import {
+  COLUMNS,
   EMPLOYEE_THREAD,
   buildFullPricesDeps,
   employeeContext,
@@ -150,6 +154,35 @@ describe('createPriceFileCopy: ключ «на ход»', () => {
     await runIn(createPriceFileCopy, input, 1);
     expect(sentFiles()).toHaveLength(1);
     await runIn(createPriceFileCopy, input, SECOND_TURN);
+    expect(sentFiles()).toHaveLength(2);
+  });
+});
+
+describe('editPricesInSourceFile: ключ «на ход»', () => {
+  const CSV = 'Наименование,Цена,Артикул\nБолт,100,B1\nШайба,10.50,S1';
+  const PERCENT = 10;
+  const inputOf = async () => {
+    const csv = new TextEncoder().encode(CSV);
+    const stored = await deps.intake.put(EMPLOYEE_THREAD, 'price.csv', csv);
+    const staged = await stagePriceRows.execute(
+      { path: stored.path, supplierId: SUPPLIER_ID, columns: COLUMNS, reset: true },
+      deps,
+      employeeContext(USER, EMPLOYEE_THREAD),
+    );
+    return {
+      supplierId: SUPPLIER_ID,
+      fileHash: staged.fileHash,
+      mode: 'percent',
+      percent: PERCENT,
+    };
+  };
+
+  test('две реплики подряд - два файла, повтор хода - без дубля', async () => {
+    const input = await inputOf();
+    expect(await runIn(editPricesInSourceFile, input, 1)).toMatchObject({ status: 'sent' });
+    await runIn(editPricesInSourceFile, input, 1);
+    expect(sentFiles()).toHaveLength(1);
+    await runIn(editPricesInSourceFile, input, SECOND_TURN);
     expect(sentFiles()).toHaveLength(2);
   });
 });
