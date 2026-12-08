@@ -139,6 +139,17 @@ describe('привязка по файлу слитых', () => {
     expect(await allCards(world)).toHaveLength(1);
   });
 
+  test('несколько ИНН в строке: совпал второй, название в файле другое', async () => {
+    const world = build();
+    const kept = await remainingCard(world);
+    world.crm.set(lostCompany());
+    const result = await runSupplierCrmPass(world.deps, {
+      ...OPTIONS,
+      mergedMap: [entry(kept.id, { name: 'Прежнее Название Дубля' })],
+    });
+    expect(result).toMatchObject({ boundMerged: 1, created: 0 });
+  });
+
   test('ночью без файла: по связи и юрлицу, расхождения ИНН нет', async () => {
     const world = build();
     const kept = await remainingCard(world);
