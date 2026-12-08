@@ -36,8 +36,24 @@ const PATRONYMIC = '(?:[А-ЯЁ][а-яё]*(?:вич|вна|ична|ьич)|[А-
 /** Фамилия, имя и отчество в начале строки. */
 const FULL_NAME = new RegExp(`^(${NAME_WORD} ${NAME_WORD} ${PATRONYMIC})(?![\\p{L}-])`, 'u');
 
-const DIRECTOR_LABEL =
-  /^(?:генеральный директор|директор|руководитель)(?![\p{L}])[\s:–—-]*/iu;
+/**
+ * Подписи руководителя юрлица: один список для страниц реестров и ЕГРЮЛ (patch-143). Крупные
+ * компании подписывают руководителя «Президент» или «Председатель правления» (сверка Z1).
+ * Длинные подписи - раньше коротких: «генеральный директор» должна совпасть целиком.
+ */
+export const DIRECTOR_TITLES = [
+  'генеральный директор',
+  'председатель правления',
+  'президент',
+  'директор',
+  'руководитель',
+] as const;
+const TITLE = `(?:${DIRECTOR_TITLES.join('|')})`;
+/** Несколько подписей одного человека: «Президент, председатель правления». */
+const TITLES = `${TITLE}(?:\\s*[,–—-]\\s*${TITLE})*(?![\\p{L}])`;
+const DIRECTOR_LABEL = new RegExp(`^${TITLES}[\\s:–—-]*`, 'iu');
+/** Подпись целиком из должностей руководителя (поле руководителя в ответе ЕГРЮЛ). */
+const DIRECTOR_TITLES_ONLY = new RegExp(`^${TITLES}$`, 'iu');
 const OWNERS_LABEL = /^учредител[ьи](?![\p{L}])[\s:–—-]*/iu;
 /** После подписи «Учредители» может стоять только их число: «(2)». */
 const COUNT_ONLY = /^[\s()\d]*$/u;
@@ -66,6 +82,19 @@ function registryLines(html: string): string[] {
 /** Полное ФИО в начале строки, если строка не о прошлом. */
 function personIn(line: string): string | undefined {
   return NOT_CURRENT.test(line) ? undefined : FULL_NAME.exec(line)?.[1];
+}
+
+/**
+ * Руководитель из пары «подпись: ФИО» (ЕГРЮЛ): подпись - только должности руководителя из
+ * {@link DIRECTOR_TITLES}, после неё - ровно одно полное ФИО. Иначе (управляющая компания,
+ * ликвидатор, несколько лиц, неполное имя) - `undefined`.
+ */
+export function directorOfLabelled(label: string, name: string): string | undefined {
+  const title = label.trim();
+  const person = name.trim();
+  if (!DIRECTOR_TITLES_ONLY.test(title) || NOT_CURRENT.test(title)) return undefined;
+  const found = personIn(person);
+  return found === person ? found : undefined;
 }
 
 /** Имя сразу после подписи руководителя; между ними допустима только должность директора. */
