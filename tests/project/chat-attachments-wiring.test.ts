@@ -44,7 +44,7 @@ interface WiringOptions {
   chatBots?: Record<string, string>;
   /** `B24_ATTACHMENT_MAX_BYTES` платформы (общий предел файла архива). */
   attachmentMaxBytes?: number;
-  /** `BITRIX24_MAX_TABLE_FILE_BYTES` из схемы проекта. */
+  /** `BITRIX24_MAX_TABLE_FILE_BYTES` платформы (`bitrix24.maxTableFileBytes`). */
   tableMaxBytes?: number;
 }
 
@@ -59,13 +59,15 @@ function makeContext(options: WiringOptions = {}) {
     config: {
       intake: { root },
       service: { chatBots: options.chatBots ?? { 'bot-docs': 'documents' } },
-      bitrix24: { attachments: { maxBytes: options.attachmentMaxBytes } },
+      bitrix24: {
+        attachments: { maxBytes: options.attachmentMaxBytes },
+        maxTableFileBytes: options.tableMaxBytes,
+      },
     },
     project: {
       CHAT_ATTACHMENTS_STORE_ENABLED: options.enabled === false ? 'false' : 'true',
       CHAT_ATTACHMENTS_RETENTION_DAYS: RETENTION_DAYS,
       CHAT_ATTACHMENTS_MAX_BYTES: options.maxBytes ?? MAX_BYTES,
-      BITRIX24_MAX_TABLE_FILE_BYTES: options.tableMaxBytes,
     },
     services: {
       chat: channel,
