@@ -35,6 +35,7 @@ import type {
 import type { Crm } from '../../kit/ports/crm.owned';
 import type { KnowledgeSearch } from '../../kit/ports/knowledge-search.owned';
 import type { PriceRelevanceChecker } from '../../kit/ports/price-relevance';
+import type { SupplierReplyMatcher } from '../../kit/ports/supplier-reply-matcher';
 import type {
   PriceRepository,
   PurchaseRequestRepository,
@@ -225,6 +226,12 @@ export interface OrderCalcDeps extends HandoffCapable,
   priceRelevance?: PriceRelevanceChecker | undefined;
   /** Сколько названий строк уходит модели за один вызов проверки (`PRICE_RELEVANCE_MAX_NAMES`). */
   priceRelevanceMaxNames?: number | undefined;
+  /**
+   * Сопоставление ответа поставщика с отправленными запросами по смыслу (метки заявки в письме
+   * нет, решение владельца 08.12). Нужен, только когда заголовки ответа и адрес отправителя не
+   * дали одной заявки. Нет порта - такой ответ сразу уходит сотруднику на разнесение.
+   */
+  replyMatcher?: SupplierReplyMatcher | undefined;
   /**
    * Бюджет обогащения веб-кандидатов (каждый запрос - платный поиск). Нет - значения по
    * умолчанию из `web-enrichment.ts`. В боевой сборке - `WEB_ENRICH_*`.

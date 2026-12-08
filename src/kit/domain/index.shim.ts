@@ -833,13 +833,14 @@ export {
   RenderedSupplierRequest,
   SUPPLIER_REQUEST_DEFERRED,
   SUPPLIER_REQUEST_FIELDS,
-  SUPPLIER_REQUEST_REST_LINE,
+  SUPPLIER_REQUEST_SUBJECT_BASE,
   SupplierRequestFieldId,
   SupplierRequestFieldRef,
   SupplierRequestKnownId,
   SupplierRequestValues,
   knownFieldsFromCard,
   renderSupplierRequest,
+  supplierRequestSubject,
   templateValuesFromForm,
 } from './supplier-request-template';
 export {

@@ -1,0 +1,11 @@
+--- src/domain/index.shim.ts
++++ src/domain/index.shim.ts
+@@ -49,7 +49,7 @@
+ export { RATING_FACT_TEXT_MAX_LENGTH, SUPPLIER_RATING_FACTS_VERSION, SupplierRatingFacts, buildSupplierRatingFacts, canonicalFactsJson } from './supplier-rating-facts';
+ export { SUPPLIER_RATING_RATIONALE_MAX_LENGTH, SupplierRatingVerdict, normalizeRationale, parseSupplierRatingVerdict } from './supplier-rating-verdict';
+ export { CardEditChanges, LEAD_NAME_WORDS, REGISTRY_KINDS, RegistryData, RegistryKind, cardChangesFromEnrichment, enrichmentFromRegistry, matchRegistry, mergeRegistryEnrichment, nameWordsPresent, parseRegistryPage, parseSupplierNameVerdict, parseSupplierSiteChoice, registryKindOfUrl, supplierSiteCandidates, supplierSiteFromHits } from './supplier-registry';
+-export { FORM_TO_TEMPLATE, KNOWN_FROM_CARD_RULES, KnownFromCardRule, NEVER_KNOWN_FROM_CARD, RenderedSupplierRequest, SUPPLIER_REQUEST_DEFERRED, SUPPLIER_REQUEST_FIELDS, SUPPLIER_REQUEST_REST_LINE, SupplierRequestFieldId, SupplierRequestFieldRef, SupplierRequestKnownId, SupplierRequestValues, knownFieldsFromCard, renderSupplierRequest, templateValuesFromForm } from './supplier-request-template';
++export { FORM_TO_TEMPLATE, KNOWN_FROM_CARD_RULES, KnownFromCardRule, NEVER_KNOWN_FROM_CARD, RenderedSupplierRequest, SUPPLIER_REQUEST_DEFERRED, SUPPLIER_REQUEST_FIELDS, SUPPLIER_REQUEST_SUBJECT_BASE, SupplierRequestFieldId, SupplierRequestFieldRef, SupplierRequestKnownId, SupplierRequestValues, knownFieldsFromCard, renderSupplierRequest, supplierRequestSubject, templateValuesFromForm } from './supplier-request-template';
+ export { TELEGRAM_FIELDS, TELEGRAM_NAME_MAX_CHARS, TELEGRAM_QUERY_MAX_CHARS, TELEGRAM_REFERENCE_PREFIX, TELEGRAM_SOURCE_MARK, TelegramField, TelegramPostFacts, parseTelegramPostFacts, telegramReference, withTelegramNote } from './telegram-source';
+ export { DAY_MS, HOUR_MS, SUPPLIER_REPLY_WAIT_HOURS, hoursToMs } from './time';
+ export { normalizeUnit, piecesInUnit, sameUnit, splitUnitText, unitSuffix } from './units';
