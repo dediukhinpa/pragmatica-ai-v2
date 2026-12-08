@@ -135,6 +135,8 @@ echo "export const supplierFromDisk = 'ask';" >"$REPO/src/disk.ts"
 cp "$PATCH_SH" "$REPO/deploy/patch-139/patch.sh"
 # Runbook - настоящий (рабочая копия): его команды должны найтись в prod временного репозитория.
 cp "$ROOT/deploy/patch-139/OWNER-RUNBOOK.md" "$REPO/deploy/patch-139/OWNER-RUNBOOK.md"
+# Пометки «уточнить» (до влития итогового кода) проверяет свой случай ниже; здесь их снимаем.
+sed -i 's/уточнить по итоговой ветке/см. RUNBOOK/g' "$REPO/deploy/patch-139/OWNER-RUNBOOK.md"
 write_cli crm-merged-map
 cp "$HERE/transfer-images-139.sh" "$REPO/tools/"
 commit prod
