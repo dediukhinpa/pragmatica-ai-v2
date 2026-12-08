@@ -91,8 +91,14 @@ const PAGES: WebSearchHit[] = [
 const WEB_AVERAGE = '62 900 ₽/т';
 /** Слова прежних строк средней цены. */
 const AVERAGE_WORDS = 'Средняя цена';
-/** Цена со страницы сайта: НДС страница не назвала, пометка источника обязательна. */
-const RICH_COST = 'Стоимость: 61 800 ₽/т (НДС: нет данных) (ИЗ ИНТЕРНЕТА)';
+/**
+ * Цена со страницы сайта: с п.9 (patch-142) - строкой артикула, без «Стоимости»; пометка
+ * источника обязательна.
+ */
+const RICH_COST = '61 800 ₽/т';
+const WEB_MARK = '(ИЗ ИНТЕРНЕТА)';
+/** Строки, убранные из шорт-листа по п.9 (patch-142). */
+const REMOVED_ROWS = ['Стоимость:', 'Рейтинг:', 'Город:'];
 
 /** Сырые данные страниц, которые модель не должна видеть в исходном виде. */
 const PII: PiiSet = {
@@ -448,17 +454,17 @@ describe('v2a: запросы строит модель, кандидаты об
 
     // Кандидат с полной страницей: город, контакты юрлица (восстановленные), цена, срок.
     const rich = blockOf(shortlist, NAME_RICH).join('\n');
-    expect(rich).toContain('Город: Казань');
+    for (const row of REMOVED_ROWS) expect(shortlist).not.toContain(row);
     expect(rich).toContain(`Контакты: тел. ${PHONE_RICH}, ${EMAIL_RICH}, https://${HOST_RICH}`);
     expect(rich).toContain(RICH_COST);
+    expect(rich).toContain(WEB_MARK);
     expect(rich).toContain('Срок: 3-5 дней');
     const two = blockOf(shortlist, NAME_TWO).join('\n');
-    expect(two).toContain('Город: Тверь');
     expect(two).toContain(`Контакты: тел. ${PHONE_TWO}`);
     expect(two).toContain('Срок: 7 дней');
     // Страница без сведений: везде «нет данных».
     const bare = blockOf(shortlist, NAME_BARE).join('\n');
-    expect(bare).toContain('Стоимость: нет данных');
+    expect(bare).not.toContain(RICH_COST);
     expect(bare).toContain(`Сайт: https://${HOST_BARE}/topic`);
 
     // Модель агента видит только признаки и числа, а не цены и контакты; статуса средней нет.
@@ -498,7 +504,8 @@ describe('v2c: цен нет нигде', () => {
     expect(shortlist).not.toContain(AVERAGE_WORDS);
     expect(shortlist).not.toContain('Недостаточно цен');
     const block = blockOf(shortlist, NAME_RICH).join('\n');
-    expect(block).toContain('Стоимость: нет данных');
+    expect(block).not.toContain(RICH_COST);
+    expect(block).not.toContain('Стоимость');
     const built = lastAgentResult('buildShortlist');
     expect(field(built, 'baseSuppliersWithPrice')).toBe(0);
     expect(pricedEntries(built)).toBe(0);
@@ -514,7 +521,7 @@ describe('v2d: одна цена с сайта', () => {
     const shortlist = await placeOrder(world);
     expect(shortlist).not.toContain(AVERAGE_WORDS);
     expect(blockOf(shortlist, NAME_RICH).join('\n')).toContain(RICH_COST);
-    expect(blockOf(shortlist, NAME_TWO).join('\n')).toContain('Стоимость: нет данных');
+    expect(blockOf(shortlist, NAME_TWO).join('\n')).not.toContain('Стоимость');
     expect(pricedEntries(lastAgentResult('buildShortlist'))).toBe(1);
     await expectClean(world);
   });
