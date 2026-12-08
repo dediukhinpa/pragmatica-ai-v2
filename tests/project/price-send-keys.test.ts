@@ -8,6 +8,7 @@ import { MemoryPriceFileEditor } from '../../src/kit/adapters/memory/price-file-
 import type { EditPricesRequest, EditedPriceFile } from '../../src/kit/ports/price-file-editor';
 import { createAddPriceColumn } from '../../src/price-column';
 import { editPriceInFile } from '../../src/price-edit-direct';
+import { createScanPriceCopy } from '../../src/scan-price-copy';
 import { SUPPLIER_ID } from '../agents/support';
 import {
   COLUMNS,
@@ -16,6 +17,7 @@ import {
   employeeContext,
   type FullPricesDeps,
 } from '../agents/prices-support';
+import { MUG_INVOICE, PNG_HEAD, recognizedScan, scanParserOf } from './scan-fixtures';
 
 /**
  * patch-141: файлы правки цены уходят «на ход». Раньше ключ операции был только из входа (путь,
@@ -183,6 +185,21 @@ describe('editPricesInSourceFile: ключ «на ход»', () => {
     await runIn(editPricesInSourceFile, input, 1);
     expect(sentFiles()).toHaveLength(1);
     await runIn(editPricesInSourceFile, input, SECOND_TURN);
+    expect(sentFiles()).toHaveLength(2);
+  });
+});
+
+describe('createScanPriceCopy: ключ «на ход»', () => {
+  const NEW_PRICE = 239;
+
+  test('две реплики подряд - два файла, повтор хода - без дубля', async () => {
+    deps.parser = scanParserOf(recognizedScan(MUG_INVOICE));
+    const { path } = await deps.intake.put(EMPLOYEE_THREAD, 'счёт.png', PNG_HEAD);
+    const input = { path, edits: [{ match: 'кружек', newPrice: NEW_PRICE }] };
+    expect(await runIn(createScanPriceCopy, input, 1)).toMatchObject({ status: 'sent' });
+    await runIn(createScanPriceCopy, input, 1);
+    expect(sentFiles()).toHaveLength(1);
+    await runIn(createScanPriceCopy, input, SECOND_TURN);
     expect(sentFiles()).toHaveLength(2);
   });
 });
