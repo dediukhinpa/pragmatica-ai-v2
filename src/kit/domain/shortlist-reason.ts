@@ -80,6 +80,9 @@ function coverageText(samples: readonly PricedSample[], singlePosition: boolean)
   return similar.size === 0 ? head : `${head}, похожий${DASH}${by(similar.size)}`;
 }
 
+/** Причина в строке поставщика, чьи товары модель не проверила (`goodsUnchecked`). */
+export const UNCHECKED_GOODS_TEXT = 'найден в прайсах базы, товары не проверены';
+
 /**
  * Строка без цен: где поставщик найден. Совпадение по товару заявки без цены - карточка или
  * прайс базы по названию позиции, страница из поиска в интернете, пост в канале. Названного
@@ -88,6 +91,11 @@ function coverageText(samples: readonly PricedSample[], singlePosition: boolean)
 function foundWithoutPrices(entry: ShortlistEntry): ReasonPart {
   if (entry.namedByManager === true) {
     return { text: 'добавлен по вашему указанию, цен по заявке нет', origin: 'base' };
+  }
+  if (entry.goodsUnchecked === true) {
+    // Проверка строк прайса моделью не удалась (patch-142): строк не показываем, говорим
+    // прямо. Вид строки поменяет п.9 (исполнитель C); признак - `goodsUnchecked`.
+    return { text: UNCHECKED_GOODS_TEXT, origin: 'base' };
   }
   if (entry.sources.includes('knowledge')) {
     // По товарной группе («персонализация» - «гравировка») слов позиции в карточке нет:

@@ -1,12 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  DIGEST_ANSWER_MAX_TOKENS,
   DIGEST_SYSTEM_PROMPT,
   ModelSupplierDigester,
 } from '../../../src/kit/adapters/litellm/web-candidate-model';
+import { ModelAnswerError } from '../../../src/kit/domain/model-answer';
 import { SUPPLIER_DIGEST_SECTIONS } from '../../../src/kit/domain/supplier-digest';
 import type { ModelGateway, ModelRequest, ModelStopReason } from '@business-ai/core';
 
 const TIMEOUT_MS = 5_000;
+/** Пробелов в зацикленном ответе (больше порога цикла). */
+const LOOP_SPACES = 1000;
+/** Предел маршрута страниц шлюза, который модель выписывала целиком. */
+const PAGE_ROUTE_LIMIT = 8192;
 const signal = (): { signal: AbortSignal } => ({ signal: AbortSignal.timeout(TIMEOUT_MS) });
 
 /** Шлюз-заглушка: запоминает запросы и отдаёт заданный ответ. */
@@ -40,12 +46,30 @@ describe('ModelSupplierDigester', () => {
     expect(body).not.toContain('secret.test');
   });
 
-  test('обрыв лимитом токенов или не JSON: null, неполной сводки не бывает', async () => {
+  test('обрыв, цикл или не JSON: повтор, затем ModelAnswerError', async () => {
     const input = { query: 'игрушки', name: 'Ёлка-Опт', sources: [] };
-    const cut = new ModelSupplierDigester(gatewayOf('{"items":[]}', 'max_tokens').gateway, 'a');
-    expect(await cut.digest(input, signal())).toBeNull();
+    const cutGateway = gatewayOf('{"items":[]}', 'max_tokens');
+    const cut = new ModelSupplierDigester(cutGateway.gateway, 'a');
+    const error = await cut.digest(input, signal()).catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(ModelAnswerError);
+    if (error instanceof ModelAnswerError) expect(error.last.code).toBe('truncated');
+    expect(cutGateway.seen).toHaveLength(2);
     const text = new ModelSupplierDigester(gatewayOf('не знаю').gateway, 'a');
-    expect(await text.digest(input, signal())).toBeNull();
+    await expect(text.digest(input, signal())).rejects.toBeInstanceOf(ModelAnswerError);
+    const loop = new ModelSupplierDigester(gatewayOf(' '.repeat(LOOP_SPACES)).gateway, 'a');
+    const looped = await loop.digest(input, signal()).catch((reason: unknown) => reason);
+    if (looped instanceof ModelAnswerError) expect(looped.last.code).toBe('answer_repetitive');
+    else throw new Error('ожидался отказ');
+  });
+
+  test('потолок вывода сводки - свой, ниже 8192 маршрута страниц', async () => {
+    const { gateway, seen } = gatewayOf('{"items":[]}');
+    const digester = new ModelSupplierDigester(gateway, 'a');
+    expect(await digester.digest({ query: 'q', name: 'n', sources: [] }, signal())).toEqual({
+      items: [],
+    });
+    expect(seen[0]?.maxTokens).toBe(DIGEST_ANSWER_MAX_TOKENS);
+    expect(DIGEST_ANSWER_MAX_TOKENS).toBeLessThan(PAGE_ROUTE_LIMIT);
   });
 
   test('инструкция знает все разделы, которые принимает код', () => {

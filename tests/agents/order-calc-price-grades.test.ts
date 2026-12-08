@@ -3,6 +3,7 @@ import { MemoryPriceRelevanceChecker } from '../../src/kit/adapters/memory/price
 import {
   PRICE_RELEVANCE_MAX_CALLS,
   PRICE_RELEVANCE_MAX_NAMES,
+  PRICE_RELEVANCE_SPLIT_DEPTH,
   PRICE_RELEVANCE_TIMEOUT_MS,
 } from '../../src/agents/order-calc/price-relevance';
 import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
@@ -14,6 +15,9 @@ import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import type { PriceRelevanceInput } from '../../src/kit/ports/price-relevance';
 import { CTX } from './support';
 import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps, type OrderTestDeps } from './order-support';
+
+/** Предел пачки из окружения на бою до patch-142. */
+const LIVE_MAX_NAMES = 150;
 
 /** Этап 135, тема 2: оценки exact | analog | wrong по случаям разбора 29.10. Синтетика. */
 
@@ -185,9 +189,12 @@ describe('пряники: колбаса не проходит, свои не о
 });
 
 describe('охват проверки: все поставщики, не более трёх названий от каждого', () => {
+  const ROWS_PER_SUPPLIER = 6;
   const rows: Row[] = [];
   for (let s = 1; s <= 8; s += 1) {
-    for (let n = 1; n <= 6; n += 1) rows.push([`sup${s}`, `Кружка модель ${s}-${n}`, 100 + n]);
+    for (let n = 1; n <= ROWS_PER_SUPPLIER; n += 1) {
+      rows.push([`sup${s}`, `Кружка модель ${s}-${n}`, 100 + n]);
+    }
   }
 
   test('каждому поставщику - до трёх названий; по размеру выдачи несколько вызовов', async () => {
@@ -205,7 +212,7 @@ describe('охват проверки: все поставщики, не бол�
     }
   });
 
-  test('сбой одного вызова из нескольких: повтор, затем его строки не проходят', async () => {
+  test('сбой одного вызова из нескольких: пачка делится, не ответившие - без цен', async () => {
     const deps = await seed('Кружка', ['кружка'], rows);
     deps.priceRelevanceMaxNames = 10;
     const broken = new Map<string, number>();
@@ -220,30 +227,38 @@ describe('охват проверки: все поставщики, не бол�
     });
     deps.priceRelevance = checker;
     const candidates = await candidatesOf(deps);
-    expect(candidates).toEqual([]);
-    // Каждый сбившийся вызов повторён ровно один раз.
-    expect(broken.size).toBeGreaterThan(0);
-    for (const count of broken.values()) expect(count).toBe(2);
+    // patch-142: строки сбившейся части не идут «тем же товаром»; поставщик - с пометкой.
+    // В сбившуюся четвертинку пачки попадают и соседние названия: их поставщики - тоже.
+    expect(candidates.map((c) => c.supplierId)).toContain('sup1');
+    for (const candidate of candidates) {
+      expect([candidate.goodsUnchecked, candidate.prices ?? []]).toEqual([true, []]);
+    }
+    // Ответившие половины отвергли всё: их поставщиков в списке нет.
+    expect(candidates.length).toBeLessThan(rows.length / ROWS_PER_SUPPLIER);
+    // Повтор негодного ответа - в слое вызовов (адаптер); здесь сбившаяся пачка делится:
+    // пачка и её половины до глубины деления - разные вызовы, каждый по разу.
+    expect(broken.size).toBeGreaterThanOrEqual(PRICE_RELEVANCE_SPLIT_DEPTH + 1);
+    for (const count of broken.values()) expect(count).toBe(1);
   });
 });
 
 describe('этап 136, тема 3: большие пачки проверки цен', () => {
-  test('по умолчанию в вызов уходит до 150 названий, вызовов не больше восьми', () => {
-    expect(PRICE_RELEVANCE_MAX_NAMES).toBe(150);
-    expect(PRICE_RELEVANCE_MAX_CALLS).toBe(8);
+  test('patch-142: в вызов уходит не больше 40 названий, пачек не больше десяти', () => {
+    expect(PRICE_RELEVANCE_MAX_NAMES).toBe(40);
+    expect(PRICE_RELEVANCE_MAX_CALLS).toBe(10);
   });
 
-  test('сто названий (выдача поиска) уходят одним вызовом, а не тремя по 40', async () => {
+  test('сто названий - пачками по 40, предел 150 из окружения пачку не поднимает', async () => {
     const rows: Row[] = [];
     for (let s = 1; s <= 34; s += 1) {
       for (let n = 1; n <= 3; n += 1) rows.push([`sup${s}`, `Кружка модель ${s}-${n}`, 100 + n]);
     }
     const deps = await seed('Кружка', ['кружка'], rows);
+    deps.priceRelevanceMaxNames = LIVE_MAX_NAMES;
     const checker = checkerBy(() => 'exact');
     deps.priceRelevance = checker;
     await candidatesOf(deps);
-    expect(checker.seen.length).toBe(1);
-    expect(checker.seen[0]?.items[0]?.names.length).toBe(100);
+    expect(checker.seen.map((call) => call.items[0]?.names.length)).toEqual([40, 40, 20]);
   });
 
   test('wrong без reason принимается: строка отбрасывается, остальные идут', async () => {

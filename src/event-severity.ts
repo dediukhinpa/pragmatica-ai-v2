@@ -140,11 +140,14 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Этап 121: гибридный поиск по прайсам. Сбой эмбеддингов - поиск по словам, импорт цел.
   price_embeddings_failed: 'warning',
   price_search_embed_failed: 'warning',
-  // Проверка строк прайсов моделью: сбой или недостоверный ответ ничего не убирает.
+  // Проверка строк прайсов моделью: сбой пачки - деление пополам; не ответившие строки идут
+  // непроверенными, не как «тот же товар» (patch-142).
   price_relevance_failed: 'warning',
   // info
   price_embeddings_filled: 'info',
   price_relevance_check: 'info',
+  // Итог пачек проверки цен (patch-142): ответившие, деления, непроверенные строки - числа.
+  price_relevance_batches: 'info',
   // Этап 121: обогащение карточек поставщиков через интернет; сбой не убирает поставщика из списка.
   supplier_enrich: 'info',
   supplier_enrich_failed: 'warning',

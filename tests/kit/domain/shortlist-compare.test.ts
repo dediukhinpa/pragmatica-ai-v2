@@ -608,3 +608,31 @@ describe('подозрительная «цена от» за услугу (эт
     expect(suspiciousFromPriceIds([close, ...exactOnes(5)]).size).toBe(0);
   });
 });
+
+describe('поставщики с непроверенными товарами (patch-142)', () => {
+  const unchecked = (id: string) => entry(id, { goodsUnchecked: true, score: 1 });
+  const arranged = (pool: ShortlistEntry[], limit: number): string[] => {
+    const ranked = compareByCriteria(pool);
+    return ids(arrangeShortlist(planShortlist(ranked, limit), ranked, limit));
+  };
+
+  test('идут после интернета и не вытесняют его (живой ход 08.12: webShown 0)', () => {
+    const pool = [
+      unchecked('u1'),
+      unchecked('u2'),
+      baseExact('b1'),
+      webExact('w1'),
+      webNoPrice('w2'),
+      unchecked('u3'),
+    ];
+    expect(arranged(pool, 4)).toEqual(['b1', 'w1', 'w2', 'u1']);
+    expect(arranged(pool, 3)).toEqual(['b1', 'w1', 'w2']);
+  });
+
+  test('при свободных местах показываются в конце, база без цен - выше них', () => {
+    const pool = [unchecked('u1'), entry('b0'), baseExact('b1')];
+    const shown = arranged(pool, 10);
+    expect(shown.slice(0, 2).sort()).toEqual(['b0', 'b1']);
+    expect(shown.at(-1)).toBe('u1');
+  });
+});

@@ -190,8 +190,13 @@ interface RunOptions {
 /** Итог проверки цен в одном прогоне: id строк, без названий. */
 interface RelevanceRun {
   run: number;
-  /** Строк вернулось без проверки моделью (сбой отсева). */
+  /**
+   * Строк, проверка которых не удалась (сбой отсева): в образе patch-142 - признак
+   * `unverified`, в прежнем - все строки без `checked`, когда модель не ответила ни разу.
+   */
   unverified: number;
+  /** Строк, ключ которых модель пропустила в ответившей пачке (не сбой отсева). */
+  skipped: number;
   keepTotal: number;
   kept: number;
   dropTotal: number;
@@ -226,9 +231,15 @@ async function relevanceRun(
     { position: options.position, rows },
   ]);
   const sent = new Set(namesToCheck(rows).map((name) => name.toLowerCase()));
+  const unchecked = graded.filter((row) => row.checked !== true);
+  const anyChecked = unchecked.length < graded.length;
+  const failed = anyChecked
+    ? unchecked.filter((row) => row.unverified === true).length
+    : unchecked.length;
   const result: RelevanceRun = {
     run,
-    unverified: graded.filter((row) => row.checked !== true).length,
+    unverified: failed,
+    skipped: unchecked.length - failed,
     keepTotal: 0,
     kept: 0,
     dropTotal: 0,
@@ -302,7 +313,7 @@ async function runAll(
       const outcome = await relevanceRun(deps, rows, options, run);
       relevance.push(outcome);
       process.stdout.write(
-        `run=${run} relevance unverified=${outcome.unverified} ` +
+        `run=${run} relevance unverified=${outcome.unverified} skipped=${outcome.skipped} ` +
           `kept=${outcome.kept}/${outcome.keepTotal} ` +
           `dropped=${outcome.dropped}/${outcome.dropTotal} ` +
           `wrongIds=${outcome.wrongIds.join(',') || '-'}\n`,

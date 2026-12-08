@@ -1,4 +1,10 @@
 import type { ModelRequest, ModelResponse, ModelStreamEvent } from '@business-ai/core';
+import { PRICE_RELEVANCE_THREAD_ID } from '../kit/adapters/litellm/price-relevance-model';
+import { SHORTLIST_COMPARE_THREAD_ID } from '../kit/adapters/litellm/shortlist-model-comparer';
+import {
+  SUPPLIER_DIGEST_THREAD_ID,
+  WEB_CANDIDATE_ENRICH_THREAD_ID,
+} from '../kit/adapters/litellm/web-candidate-model';
 import {
   PlatformImageReader,
   PlatformModelGateway,
@@ -31,6 +37,39 @@ export const MIN_ANSWER_TOKENS = 16_000;
  * (бой 30.11-02.12.2026), поэтому там предел ровно этот: и выше прежних 4096, и шлюз пропускает.
  */
 export const GUARDED_ROUTE_MAX_TOKENS = 8192;
+
+/**
+ * Треды вызовов со схемой, у которых свой жёсткий потолок вывода по размеру ответа (patch-142):
+ * граница 16 000 и ровно 8192 маршрута страниц к ним не применяются - модель шлюза (с 07.12)
+ * не останавливается сама и выписывала эти пределы целиком (бой 08.12: проверка цен и сравнение
+ * - 16000 токенов, страница и сводка - 8192). Их предел - из запроса, на маршруте страниц не
+ * выше `GUARDED_ROUTE_MAX_TOKENS`.
+ */
+export const CEILED_THREAD_IDS: ReadonlySet<string> = new Set([
+  PRICE_RELEVANCE_THREAD_ID,
+  SHORTLIST_COMPARE_THREAD_ID,
+  WEB_CANDIDATE_ENRICH_THREAD_ID,
+  SUPPLIER_DIGEST_THREAD_ID,
+]);
+
+/**
+ * Тело запроса вызова со схемой: предел из запроса как есть, на маршруте страниц - не выше
+ * предела guard. Тело без предела не меняется.
+ */
+export function withOwnCeiling(
+  body: Record<string, unknown>,
+  mainRoute: boolean,
+): Record<string, unknown> {
+  const current = body['max_tokens'];
+  if (typeof current !== 'number' || mainRoute || current <= GUARDED_ROUTE_MAX_TOKENS) return body;
+  return { ...body, max_tokens: GUARDED_ROUTE_MAX_TOKENS };
+}
+
+/** Свой ли потолок у запроса: тред вызова со схемой и явный `maxTokens`. */
+function hasOwnCeiling(request: unknown): boolean {
+  const { threadId, maxTokens } = (request ?? {}) as Partial<ModelRequest>;
+  return typeof threadId === 'string' && CEILED_THREAD_IDS.has(threadId) && maxTokens !== undefined;
+}
 
 /** Основной маршрут модели: на нём guard предел ответа не ограничивает. */
 const MAIN_MESSAGES_PATH = '/v1/messages';
@@ -118,7 +157,9 @@ function patchGateway(proto: Patchable): void {
   const stream = methodOf(proto, 'stream');
   proto['buildBody'] = function limitedBody(this: unknown, ...args: unknown[]): unknown {
     const body = buildBody.apply(this, args) as Record<string, unknown>;
-    return isMainRoute(this) ? withAnswerFloor(body) : withRouteLimit(body);
+    const main = isMainRoute(this);
+    if (hasOwnCeiling(args[0])) return withOwnCeiling(body, main);
+    return main ? withAnswerFloor(body) : withRouteLimit(body);
   };
   proto['complete'] = async function trackedComplete(
     this: unknown,

@@ -66,7 +66,7 @@
 +  });
 +
 +  test('ключи сверх входа по счётчику до потолка - цикл; законченный список - не цикл', () => {
-+    const counting = honestList(400).slice(0, -3);
++    const counting = honestList(400).slice(0, -4);
 +    expect(answerLoop(counting, 'max_tokens')).not.toBeNull();
 +    // Честный ответ на 40 строк, закончившийся сам, не считается циклом.
 +    expect(answerLoop(honestList(40), 'end_turn')).toBeNull();

@@ -159,7 +159,14 @@ function attachWebModels(
     ? new ModelWebCandidateEnricher(pageModels, orderCalcModel, {
         ...strip,
         codeFallback: true,
-        onFallback: (code) => services.log('web_enrich_page_fallback', { code }),
+        // У негодного ответа модели - точный код отказа (`reason`), причина остановки, длина и
+        // путь ошибки схемы (patch-142); `code` прежний (`answer_cut`, `answer_unparsed`).
+        onFallback: (code, fields) =>
+          services.log('web_enrich_page_fallback', {
+            ...fields,
+            code,
+            ...(fields?.['code'] === undefined ? {} : { reason: fields['code'] }),
+          }),
       })
     : new ModelWebCandidateEnricher(models, orderCalcModel, strip);
   if (project.SUPPLIER_SITE_MODEL_ENABLED === 'true') {
