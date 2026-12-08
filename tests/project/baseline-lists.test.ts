@@ -79,6 +79,8 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['SUPPLIER_DISCOVERY_ENABLED', 'true'],
   // Доработки 01.12.2026, п.4 и 5: платные, по умолчанию выключены.
   ['SUPPLIER_DIGEST_ENABLED', 'false'],
+  // patch-140: схема чтения сайтов для сводки; v2 включает владелец по цифрам замера.
+  ['SUPPLIER_DIGEST_SCHEME', 'current'],
   // Ответ 3: до согласования с юристом выключено.
   ['SUPPLIER_CONTACTS_AUTOSAVE_ENABLED', 'false'],
   // patch-143, Z4: ночное дообогащение пишет в карточки - включает владелец.
