@@ -319,6 +319,7 @@ function loadMergedMap(
         `  mergedMap.rows: ${String(map.entries.length)}`,
         `  mergedMap.ambiguous: ${String(map.ambiguous)}`,
         `  mergedMap.noRemaining: ${String(map.noRemaining)}`,
+        `  mergedMap.badInns: ${String(map.badInns)}`,
       ],
     };
   } catch (error) {

@@ -21,7 +21,9 @@ const COLUMN_SEPARATOR = '\t';
 const LINE_END = '\n';
 const COLUMNS = 5;
 const INN_SEPARATOR = ',';
-const NUMERIC_ID = /^\d+$/u;
+// id карточки на бою - текстовый токен (`newCardId`, 20 знаков), не число: patch-138. Токен без
+// TAB, пробелов и перевода строки; предел длины - защита от испорченного файла.
+const CARD_ID = /^[A-Za-z0-9_-]{1,64}$/u;
 const INN_PATTERN = /^\d{10}(?:\d{2})?$/u;
 const MARKS: ReadonlySet<string> = new Set<CrmMergedMark>(['ambiguous', 'no-remaining']);
 
@@ -41,6 +43,14 @@ export interface CrmMergedMap {
   entries: CrmMergedEntry[];
   ambiguous: number;
   noRemaining: number;
+  /** ИНН из файла не в формате 10/12 цифр: в сопоставлении не участвуют (patch-138). */
+  badInns: number;
+}
+
+/** Строка файла и число отброшенных из неё ИНН. */
+interface ParsedLine {
+  entry: CrmMergedEntry;
+  badInns: number;
 }
 
 function isMark(value: string): value is CrmMergedMark {
@@ -48,31 +58,32 @@ function isMark(value: string): value is CrmMergedMark {
 }
 
 /** Разобрать одну строку; не по формату - `CrmMergedMapError`. */
-function parseLine(line: string, number: number): CrmMergedEntry {
+function parseLine(line: string, number: number): ParsedLine {
   const cells = line.split(COLUMN_SEPARATOR);
   if (cells.length !== COLUMNS) {
     throw new CrmMergedMapError(number, `ожидается ${String(COLUMNS)} колонок через TAB`);
   }
   const [deletedId = '', innText = '', name = '', remaining = '', mark = ''] = cells;
-  if (!NUMERIC_ID.test(deletedId)) throw new CrmMergedMapError(number, 'удалённый id не число');
-  const inns = innText === '' ? [] : innText.split(INN_SEPARATOR);
-  if (inns.some((inn) => !INN_PATTERN.test(inn))) {
-    throw new CrmMergedMapError(number, 'ИНН - 10 или 12 цифр через запятую без пробелов');
-  }
+  if (!CARD_ID.test(deletedId)) throw new CrmMergedMapError(number, 'удалённый id не по формату');
+  // ИНН в файл пишутся из базы как есть: ИНН не по формату - не ошибка файла, а грязные данные
+  // карточки. Он не участвует в сопоставлении (останется название), строка не отвергается.
+  const tokens = innText === '' ? [] : innText.split(INN_SEPARATOR).map((inn) => inn.trim());
+  const inns = tokens.filter((inn) => INN_PATTERN.test(inn));
   if (mark !== '' && !isMark(mark)) throw new CrmMergedMapError(number, 'неизвестная пометка');
-  if (mark === '' && !NUMERIC_ID.test(remaining)) {
-    throw new CrmMergedMapError(number, 'без пометки оставшийся id должен быть числом');
+  if (mark === '' && !CARD_ID.test(remaining)) {
+    throw new CrmMergedMapError(number, 'без пометки нужен id оставшейся карточки');
   }
   if (mark !== '' && remaining !== '') {
     throw new CrmMergedMapError(number, 'при пометке оставшийся id должен быть пустым');
   }
-  return {
+  const entry: CrmMergedEntry = {
     deletedId,
     inns,
     name,
     remainingId: mark === '' ? remaining : null,
     ...(isMark(mark) ? { mark } : {}),
   };
+  return { entry, badInns: tokens.length - inns.length };
 }
 
 /** Разобрать текст файла; не по формату - `CrmMergedMapError` с номером строки. */
@@ -81,11 +92,13 @@ export function parseCrmMergedMap(text: string): CrmMergedMap {
     throw new CrmMergedMapError(text.split(LINE_END).length, 'строка не кончается переводом');
   }
   const lines = text === '' ? [] : text.slice(0, -LINE_END.length).split(LINE_END);
-  const entries = lines.map((line, index) => parseLine(line, index + 1));
+  const parsed = lines.map((line, index) => parseLine(line, index + 1));
+  const entries = parsed.map((line) => line.entry);
   return {
     entries,
     ambiguous: entries.filter((entry) => entry.mark === 'ambiguous').length,
     noRemaining: entries.filter((entry) => entry.mark === 'no-remaining').length,
+    badInns: parsed.reduce((sum, line) => sum + line.badInns, 0),
   };
 }
 
