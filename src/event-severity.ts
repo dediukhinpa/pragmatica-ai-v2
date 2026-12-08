@@ -230,6 +230,10 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   sla_check_retired: 'info',
   bitrix24_user_contact: 'info',
   price_disk_sync: 'info',
+  // П.5 от 07.12: второй проход по диску, пока идёт первый, пропускается.
+  price_disk_pass_busy: 'info',
+  // П.4 от 07.12: сверка имени файла моделью; сбой и предел - вопрос сотруднику, не авария.
+  price_disk_supplier_model: 'info',
   // Тема 4 этапа 151: акционное вложение письма пропущено при индексации.
   price_mail_promo_skipped: 'info',
   price_disk_supplier_failed: 'warning',

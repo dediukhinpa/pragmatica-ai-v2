@@ -353,8 +353,9 @@ describe('findTemplate: точный путь и одноимённые файл
     const bare = await buildDocumentsDeps();
     putFile(bare, `Договоры/${NDA}`, 'x');
     putFile(bare, `Архив/${NDA}`, 'x');
+    // NDA есть у обоих юрлиц (п.6 от 07.12): юрлицо называется явно.
     const out = await findTemplate.execute(
-      { query: 'NDA' },
+      { query: 'NDA МГ' },
       { ...bare, templatesPrefix: 'Договоры/' },
       CTX,
     );
@@ -362,7 +363,7 @@ describe('findTemplate: точный путь и одноимённые файл
     expect(out.match.template?.path).toBe(`Договоры/${NDA}`);
     const wrong = await buildDocumentsDeps();
     putFile(wrong, `Архив/${NDA}`, 'x');
-    const missing = await findTemplate.execute({ query: 'NDA' }, wrong, CTX);
+    const missing = await findTemplate.execute({ query: 'NDA МГ' }, wrong, CTX);
     expect(missing.match.status).toBe('file_missing');
   });
 
@@ -370,7 +371,7 @@ describe('findTemplate: точный путь и одноимённые файл
     const bare = await buildDocumentsDeps();
     putFile(bare, NDA, 'x');
     putFile(bare, `Архив/${NDA}`, 'x');
-    const out = await findTemplate.execute({ query: 'NDA' }, bare, CTX);
+    const out = await findTemplate.execute({ query: 'NDA МГ' }, bare, CTX);
     expect(out.match.status).toBe('ambiguous');
     expect(out.match.candidates.map((item) => item.path).sort()).toEqual(
       [`Архив/${NDA}`, NDA].sort(),
@@ -378,7 +379,11 @@ describe('findTemplate: точный путь и одноимённые файл
   });
 
   test('выбор по словам просит подтверждения, по названию файла - нет', async () => {
-    const byWords = await findTemplate.execute({ query: 'соглашение о неразглашении' }, deps, CTX);
+    const byWords = await findTemplate.execute(
+      { query: 'соглашение о неразглашении МГ' },
+      deps,
+      CTX,
+    );
     expect(byWords.match).toMatchObject({ status: 'unique', needsConfirmation: true });
     const byFile = await findTemplate.execute({ query: NDA }, deps, CTX);
     expect(byFile.match).toMatchObject({ status: 'unique', needsConfirmation: false });

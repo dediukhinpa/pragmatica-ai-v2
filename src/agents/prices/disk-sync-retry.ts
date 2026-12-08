@@ -15,19 +15,20 @@ import {
   pendingOutcomes,
 } from './initial-import-summary';
 import {
-  PRICE_DISK_SYNC_MAX_FILES,
   PRICE_DISK_SYNC_RUN_TASK,
   diskSyncThreadId,
   initialImportState,
   priceDiskSyncInput,
+  reserveRunSlots,
 } from './price-disk-sync';
 import { requireState } from './price-state';
 
 /**
  * Догрузка отложенных файлов первичного импорта (этап 106). Явное действие владельца
  * (`deploy/scripts/price-import-retry.sh --apply`), не автоматика. Скрипт только пишет очередь
- * догрузки (`plan` -> `applyPriceImportRetry`); в очередь агента файлы ставит тик синхронизации
- * пачками с прежним пределом `PRICE_DISK_SYNC_MAX_FILES`. Инвариант владельца: файл со статусом
+ * догрузки (`plan` -> `applyPriceImportRetry`); в очередь агента файлы ставит ближайший проход
+ * синхронизации, все сразу, со сроками в общей полосе очереди (`reserveRunSlots`, предела в 5
+ * файлов с 08.12 нет). Инвариант владельца: файл со статусом
  * `written` не ставится повторно ни при каком выборе причины - это проверяется и в плане, и при
  * записи очереди, и при постановке задачи (итог перечитывается непосредственно перед ней).
  */
@@ -43,7 +44,7 @@ const retrySchema = z.object({
   run: z.string(),
   attempt: z.number().int().positive(),
   createdAt: z.string(),
-  /** Файлы, ещё не поставленные в очередь агента (пачками по тикам). */
+  /** Файлы, ещё не поставленные в очередь агента (ставит ближайший проход). */
   pending: z.array(z.object({ threadId: z.string(), path: z.string() })),
   /** Все файлы попытки (треды): по ним ждётся итог перед сводкой. */
   threadIds: z.array(z.string()),
@@ -252,7 +253,7 @@ export interface RetryTickResult {
 }
 
 /**
- * Тик догрузки: ставит в очередь агента не больше `PRICE_DISK_SYNC_MAX_FILES` файлов попытки.
+ * Тик догрузки: ставит в очередь агента все файлы попытки, сроки - в общей полосе очереди.
  * Ключ задачи - файл и номер попытки. Когда очередь пуста и по всем файлам есть итог (или вышел
  * срок ожидания), ответственному уходит одна сводка с разделением «первый проход / догрузка».
  */
@@ -265,11 +266,14 @@ export async function runPriceRetryTick(
   const mark = await readState(state, PRICE_RETRY_NAMESPACE, CURRENT_KEY, retrySchema);
   if (mark === null || mark.summarySent === true) return idle;
   const now = deps.clock.now();
-  const batch = mark.pending.slice(0, PRICE_DISK_SYNC_MAX_FILES);
+  const batch = mark.pending;
+  // Сроки занимаются на всю пачку: у пропущенных файлов остаются пустые места, это безвредно.
+  const slots = await reserveRunSlots(state, now, batch.length);
   let enqueued = 0;
   let skippedWritten = 0;
   const dropped = new Set<string>();
-  for (const item of batch) {
+  for (const [index, item] of batch.entries()) {
+    const runAt = slots[index] ?? now;
     const current = await readDiskSyncOutcome(state, item.threadId);
     // Инвариант владельца: записанный файл повторно не ставится, что бы ни лежало в очереди.
     if (current === null || current.run !== mark.run || current.status === 'written') {
@@ -282,7 +286,7 @@ export async function runPriceRetryTick(
       ...kept,
       status: 'queued',
       attempt: mark.attempt,
-      at: now.toISOString(),
+      at: runAt.toISOString(),
     });
     await scheduler.schedule(
       PRICE_DISK_SYNC_RUN_TASK,
@@ -291,7 +295,7 @@ export async function runPriceRetryTick(
         threadId: item.threadId,
         input: priceRetryInput(item.path, mark.attempt, deps.fileRefSecret),
       }),
-      now,
+      runAt,
       `${RETRY_TASK_KEY_PREFIX}:${item.threadId}:${mark.attempt}`,
     );
     enqueued += 1;

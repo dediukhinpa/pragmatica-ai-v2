@@ -15,6 +15,7 @@ import type {
 } from '@business-ai/core';
 import type { ImportStaging } from '../../kit/ports/import-staging';
 import type { PriceFileDateFallback } from '../../kit/ports/price-file-date-fallback';
+import type { PriceFileSupplierJudge } from '../../kit/ports/price-file-supplier-judge';
 import type { PriceMailAssessor } from '../../kit/ports/price-mail-assessor';
 import type { PriceTableIndex } from '../../kit/ports/price-table-index';
 import type { PriceRepository, SupplierRepository } from '../../kit/ports/repositories.owned';
@@ -127,6 +128,15 @@ export interface PricesDeps extends
    * проверяется кодом. Не задан - такие файлы остаются в списке «дата не найдена».
    */
   priceDateFallback?: PriceFileDateFallback | undefined;
+  /**
+   * Сверка неточного названия поставщика из имени файла прайса моделью (п.4 доработок 07.12,
+   * `PRICE_DISK_SUPPLIER_MODEL_ENABLED`): проверка диска зовёт её, только когда точного и
+   * нормализованного совпадения нет, а код нашёл похожие карточки; ответ проверяет код. Не
+   * задана - имя сверяется только кодом, при неточном совпадении сотрудника спрашивают.
+   */
+  supplierNameJudge?: PriceFileSupplierJudge | undefined;
+  /** Предел вызовов сверки за проход проверки диска (`PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS`). */
+  supplierNameJudgeMaxCalls?: number | undefined;
   /**
    * Авторство Office-файлов (создатель, последний редактор) из свойств документа. Вместе с
    * `staff` и составом (`staffDepartmentIds` / `staffExtraUserIds`) включает адресную раздачу

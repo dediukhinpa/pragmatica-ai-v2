@@ -126,6 +126,14 @@ function stemOf(word: string): string {
   return CYRILLIC_RE.test(word) && TRAILING_VOWEL_RE.test(word) ? word.slice(0, -1) : word;
 }
 
+/**
+ * Общее слово торговых названий («торг», «опт», «групп»): само по себе поставщика не отличает.
+ * Нужно сверке имени файла прайса (п.4 доработок 07.12): по такому слову кандидатов не берём.
+ */
+export function isGenericNameWord(word: string): boolean {
+  return GENERIC_NAME_WORDS.has(word);
+}
+
 /** Пригодно ли название для поиска по тексту (достаточно длинное и не общее). */
 function isSearchable(words: readonly string[]): boolean {
   if (words.join('').length < SUPPLIER_NAME_MIN_CHARS) return false;

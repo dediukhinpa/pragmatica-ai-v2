@@ -58,6 +58,8 @@ import {
   DEFAULT_TELEGRAM_SEARCH_TIMEOUT_MS,
 } from './kit/adapters/http/http-telegram-channel-source';
 import { DEFAULT_SUPPLIER_ATTACHMENT_MAX_PER_RUN } from './agents/prices/price-mail-triggers';
+import { PRICE_DISK_SUPPLIER_MODEL_DEFAULT_MAX_CALLS } from './agents/prices/price-disk-sync';
+import { parsePriceDiskSyncAt } from './price-disk-schedule';
 
 /**
  * Алиасы моделей агентов проекта: id агента -> переменная окружения (алиасы LiteLLM).
@@ -460,6 +462,28 @@ export const pragmatikaConfigSchema = z.object({
   PRICE_DISK_SYNC_ENABLED: flag(),
   /** Первичный импорт существующих прайсов с диска (только вместе с синхронизацией). */
   PRICE_DISK_INITIAL_IMPORT_ENABLED: flag(),
+  /**
+   * Часы проверки диска по МСК (`HH:MM` через запятую), решение владельца 08.12: два раза в
+   * сутки. Пусто - 06:00 и 22:00. Ошибка формата останавливает запуск (значение не печатается).
+   */
+  PRICE_DISK_SYNC_AT: emptyAsUnset(
+    z
+      .string()
+      .optional()
+      .refine((value) => parsePriceDiskSyncAt(value) !== null, {
+        message: 'нужны времена HH:MM через запятую без повторов, например 06:00,22:00',
+      }),
+  ),
+  /**
+   * Сверка неточного названия поставщика из имени файла прайса моделью агента прайсов (п.4 от
+   * 07.12). Включена по умолчанию (согласие владельца 08.12): модель зовётся только при
+   * неточном совпадении. `false` - только код: при неточном совпадении спрашивают сотрудника.
+   */
+  PRICE_DISK_SUPPLIER_MODEL_ENABLED: flagOn(),
+  /** Предел вызовов модели сверки за проход проверки диска. */
+  PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS: emptyAsUnset(
+    positiveInt(PRICE_DISK_SUPPLIER_MODEL_DEFAULT_MAX_CALLS),
+  ),
   /** Суточный забор реестра Минпромторга (основной путь обновления; по умолчанию выключен). */
   MINPROMTORG_REFRESH_ENABLED: flag(),
   /** Переопределение прямого URL реестра (по умолчанию — зашитый в сервис документов). */

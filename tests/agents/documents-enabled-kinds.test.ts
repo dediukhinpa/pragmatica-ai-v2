@@ -110,7 +110,7 @@ describe('DOCUMENTS_ENABLED_KINDS: по умолчанию всё как ран�
 
 describe('DOCUMENTS_ENABLED_KINDS=contract', () => {
   test('findTemplate: договор и NDA находятся, счёт и закрывающие отклонены', async () => {
-    const nda = await findTemplate.execute({ query: 'NDA', kind: 'contract' }, deps, CTX);
+    const nda = await findTemplate.execute({ query: 'NDA МГ', kind: 'contract' }, deps, CTX);
     expect(nda.match).toMatchObject({ status: 'unique', template: { path: NDA } });
     expect(nda.disabledReason).toBeUndefined();
     for (const kind of ['invoice', 'closing', 'commercial_offer'] as const) {

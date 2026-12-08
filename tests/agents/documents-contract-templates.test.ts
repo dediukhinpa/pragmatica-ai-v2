@@ -17,7 +17,7 @@ import { CTX, buildDocument, buildDocumentsDeps, putFile } from './support';
 
 let deps: Awaited<ReturnType<typeof buildDocumentsDeps>>;
 
-/** Все пять файлов шаблонов на диске. */
+/** Все шесть файлов шаблонов на диске. */
 beforeEach(async () => {
   deps = await buildDocumentsDeps();
   for (const template of CONTRACT_TEMPLATES) putFile(deps, template.fileName, 'tpl');
@@ -38,10 +38,14 @@ describe('выбор шаблона договора по фразе сотру�
     ['Нужен договор МГ, контрактная продукция', 'mg_contract'],
     ['договор с Прагматикой на поставку готовой продукции', 'pr_ready'],
     ['ПР контрактный договор', 'pr_contract'],
-    ['соглашение о неразглашении', 'mg_nda'],
-    ['NDA', 'mg_nda'],
+    ['соглашение о неразглашении МГ', 'mg_nda'],
+    ['NDA от Мастер Гифтс', 'mg_nda'],
     ['МГ Соглашение NDA.docx', 'mg_nda'],
     ['конфиденциальность Мастер Гифтс', 'mg_nda'],
+    // NDA «Прагматики» (п.6 от 07.12): от Прагматики - её шаблон, от МГ - прежний.
+    ['NDA от Прагматики', 'pr_nda'],
+    ['соглашение о неразглашении ПР', 'pr_nda'],
+    ['Шаблон_ПР_Соглашение_NDA.docx', 'pr_nda'],
     ['договор Мастер Гифтс на контрактную продукцию', 'mg_contract'],
     ['Шаблон_ПР_Договора_на_поставку_готовой_продукции.docx', 'pr_ready'],
   ])('однозначно: «%s»', (phrase, id) => {
@@ -62,9 +66,6 @@ describe('выбор шаблона договора по фразе сотру�
     expect(matchContractTemplate('подготовь что-нибудь').status).toBe('not_found');
     expect(matchContractTemplate('').status).toBe('not_found');
     expect(matchContractTemplate('счёт на оплату').status).toBe('not_found');
-    // NDA есть только у «Мастер Гифтс».
-    expect(matchContractTemplate('NDA Прагматика').status).toBe('not_found');
-    expect(matchContractTemplate('соглашение о неразглашении ПР').status).toBe('not_found');
   });
 
   test('ё, регистр и разделители не мешают; «пр» внутри слова не юрлицо', () => {
@@ -104,7 +105,30 @@ describe('выбор шаблона договора по фразе сотру�
     expect(candidateIds('МГ, готов подписать')).toEqual(['mg_contract', 'mg_nda', 'mg_ready']);
     expect(matchContractTemplate('дополнительное соглашение').status).toBe('not_found');
     expect(idOf('договор МГ на готовой продукции')).toBe('mg_ready');
-    expect(idOf('соглашение о неразглашении')).toBe('mg_nda');
+    expect(idOf('соглашение о неразглашении')).toBeUndefined();
+  });
+
+  test('NDA без юрлица: оба соглашения кандидатами, агент уточняет', () => {
+    expect(candidateIds('NDA')).toEqual(['mg_nda', 'pr_nda']);
+    expect(candidateIds('соглашение о неразглашении')).toEqual(['mg_nda', 'pr_nda']);
+    // Договоры ПР без вида NDA не включают.
+    expect(candidateIds('договор с Прагматикой')).toEqual(['pr_contract', 'pr_ready']);
+  });
+
+  test('промпт знает NDA обоих юрлиц: шесть шаблонов, без «шаблона NDA Прагматики нет»', () => {
+    expect(DOCUMENTS_PROMPT).toContain('Всего шесть шаблонов');
+    expect(DOCUMENTS_PROMPT).toContain('NDA для каждого юрлица');
+    expect(DOCUMENTS_PROMPT).not.toContain('для NDA «Прагматики» шаблона нет');
+    expect(DOCUMENTS_PROMPT).not.toContain('пять шаблонов');
+  });
+
+  test('NDA ПР в реестре: юрлицо, вид и имя файла для перечня разрешённых', () => {
+    const nda = CONTRACT_TEMPLATES.find((item) => item.id === 'pr_nda');
+    expect(nda).toMatchObject({ entity: 'pr', variant: 'nda' });
+    expect(contractTemplateFileNames()).toContain('Шаблон_ПР_Соглашение_NDA.docx');
+    expect(contractTemplateByPath('Договоры/Шаблон_ПР_Соглашение_NDA.docx', 'Договоры/')?.id).toBe(
+      'pr_nda',
+    );
   });
 
   test('выбор по словам просит подтверждения, по названию файла - нет', () => {
@@ -119,7 +143,7 @@ describe('findTemplate: match', () => {
   const run = (query: string) => findTemplate.execute({ query }, deps, CTX);
 
   test('однозначный выбор отдаёт путь файла', async () => {
-    const out = await run('соглашение о неразглашении');
+    const out = await run('соглашение о неразглашении МГ');
     expect(out.match.status).toBe('unique');
     expect(out.match.template?.path).toBe('МГ Соглашение NDA.docx');
   });
@@ -128,6 +152,19 @@ describe('findTemplate: match', () => {
     const out = await run('договор Мастер Гифтс');
     expect(out.match.status).toBe('ambiguous');
     expect(out.match.candidates.map((item) => item.path !== undefined)).toEqual([true, true]);
+  });
+
+  test('NDA от Прагматики: путь шаблона ПР, от МГ - прежний', async () => {
+    const pr = await run('нужно NDA от Прагматики');
+    expect(pr.match).toMatchObject({
+      status: 'unique',
+      template: { id: 'pr_nda', path: 'Шаблон_ПР_Соглашение_NDA.docx' },
+    });
+    const mg = await run('нужно NDA от МГ');
+    expect(mg.match).toMatchObject({
+      status: 'unique',
+      template: { id: 'mg_nda', path: 'МГ Соглашение NDA.docx' },
+    });
   });
 
   test('не найден: статус not_found, пустой список', async () => {
@@ -141,13 +178,13 @@ describe('findTemplate: match', () => {
 
   test('шаблон известен, файла на шаре нет: file_missing', async () => {
     const bare = await buildDocumentsDeps();
-    const out = await findTemplate.execute({ query: 'NDA' }, bare, CTX);
+    const out = await findTemplate.execute({ query: 'NDA МГ' }, bare, CTX);
     expect(out.match.status).toBe('file_missing');
   });
 
   test('файл вне перечня разрешённых не считается найденным', async () => {
     const strict = { ...deps, templateAllowlist: ['другое.docx'] };
-    const out = await findTemplate.execute({ query: 'NDA' }, strict, CTX);
+    const out = await findTemplate.execute({ query: 'NDA МГ' }, strict, CTX);
     expect(out.match.status).toBe('file_missing');
   });
 });

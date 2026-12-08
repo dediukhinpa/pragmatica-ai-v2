@@ -16,7 +16,10 @@ export interface ContractTemplate {
   variant: TemplateVariant;
 }
 
-/** Реестр пяти шаблонов (юрлицо × вид, плюс NDA «Мастер Гифтс»). */
+/**
+ * Реестр шести шаблонов: юрлицо × вид (готовая, контрактная продукция, NDA). NDA «Прагматики»
+ * (доработки 07.12, п.6) - копия NDA «Мастер Гифтс» со стороной «Заказчик» Прагматики.
+ */
 export const CONTRACT_TEMPLATES: readonly ContractTemplate[] = [
   {
     id: 'mg_ready',
@@ -52,6 +55,13 @@ export const CONTRACT_TEMPLATES: readonly ContractTemplate[] = [
     title: 'Договор «Прагматика» на поставку контрактной продукции',
     entity: 'pr',
     variant: 'contract',
+  },
+  {
+    id: 'pr_nda',
+    fileName: 'Шаблон_ПР_Соглашение_NDA.docx',
+    title: 'Соглашение о неразглашении (NDA) «Прагматика»',
+    entity: 'pr',
+    variant: 'nda',
   },
 ];
 
