@@ -1,0 +1,11 @@
+--- src/application/agents/documents/amend-counterparty-contract.ts
++++ src/application/agents/documents/amend-counterparty-contract.ts
+@@ -402,7 +402,7 @@
+         ? { attachments: [], errors: [] }
+         : await reader.fetchAttachments({
+             botFiles: refs,
+-            signal: attachmentsSignal(context.signal),
++            signal: attachmentsSignal(context.signal, deps.attachmentMaxFileBytes),
+           });
+     try {
+       const picked = pickFile(bundle.attachments, input.fileName);

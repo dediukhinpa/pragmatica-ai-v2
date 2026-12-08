@@ -13,6 +13,7 @@ import { defineTool } from '@business-ai/core';
 import { joinKey, requirePort, toStoredJson } from '@business-ai/core';
 import { assertEmployeeChatTurn } from '@business-ai/core';
 import { attachmentsSignal } from '../order-calc/attachment-context';
+import { releaseAttachments } from '../shared/attachment-release';
 import { readAttachmentText } from '../suppliers/document-source-text';
 import {
   KIND_ANSWERS,
@@ -413,220 +414,228 @@ export const amendCounterpartyContract = defineTool<AmendInput, AmendOutput, Doc
         ? { attachments: [], errors: [] }
         : await reader.fetchAttachments({
             botFiles: refs,
-            signal: attachmentsSignal(context.signal),
+            signal: attachmentsSignal(context.signal, deps.attachmentMaxFileBytes),
           });
-    const picked = pickFile(bundle.attachments, input.fileName);
-    if (picked.kind === 'none') {
-      return {
-        status: 'no_file',
-        message: 'В чате нет присланного договора. Попросите сотрудника прислать файл docx.',
-      };
-    }
-    if (picked.kind === 'unsupported') {
-      return {
-        status: 'unsupported_format',
-        message:
-          `Присланные файлы (${picked.names.join(', ')}) не docx, не .doc и не RTF: такой ` +
-          'формат не правится. Попросите сотрудника прислать договор в формате docx.',
-      };
-    }
-    if (picked.kind === 'ambiguous') {
-      return {
-        status: 'ambiguous_file',
-        message:
-          `В чате несколько договоров (${picked.names.join(', ')}). Спросите сотрудника, какой ` +
-          'дополнить, и повторите с fileName.',
-      };
-    }
-    const entityAlias = input.entity ?? 'pr';
-    const own: OwnRequisites | undefined = input.numberOnly
-      ? undefined
-      : (input.requisites ?? (await resolveOwnRequisites(deps, entityAlias, context.signal)));
-    if (own === undefined && !input.numberOnly) {
-      // Этап 230: источник - запись БД; нет записи - отказ, текст шаблона не подставляется.
-      if (deps.ownRequisites !== undefined) {
-        deps.log?.('own_requisites_not_filled', { entity: OWN_ENTITY_CODE_BY_ALIAS[entityAlias] });
-        return {
-          status: 'own_requisites_missing',
-          message: `${ownRequisitesNotFilledMessage(entityAlias)} Файл не изменён.`,
-        };
-      }
-      return {
-        status: 'own_requisites_missing',
-        message:
-          'Не удалось получить наши реквизиты (нет шаблона договора юрлица). Файл не изменён. ' +
-          'Скажите сотруднику, что реквизиты нужно вписать вручную.',
-      };
-    }
     try {
-      // Признак «договор поставщика» решает код (решение владельца 08.11.2026): модель только
-      // передаёт ответ сотрудника на вопрос кода.
-      const identity = await ownIdentity(deps);
-      const kind = await amender.classify({
-        fileName: picked.file.name,
-        bytes: picked.file.bytes,
-        templates: await readOwnTemplates(deps, context.signal),
-        ownInns: identity.inns,
-        ownNames: identity.names,
-        signal: context.signal,
-      });
-      if (kind.verdict === 'our_side_executor') {
-        return { status: 'our_side_is_executor', message: EXECUTOR_SIDE_MESSAGE };
-      }
-      if (kind.verdict === 'own_template') {
-        const why = kind.reasons.includes('own_marker')
-          ? OWN_TEMPLATE_WHY.own_marker
-          : OWN_TEMPLATE_WHY.template_match;
+      const picked = pickFile(bundle.attachments, input.fileName);
+      if (picked.kind === 'none') {
         return {
-          status: 'own_template',
-          verdict: kind.verdict,
-          message: OWN_TEMPLATE_MESSAGE.replace('{why}', why),
+          status: 'no_file',
+          message: 'В чате нет присланного договора. Попросите сотрудника прислать файл docx.',
         };
       }
-      if (kind.verdict === 'unclear') {
-        const fileHash = contractFileHash(picked.file.bytes);
-        const resolved = await resolveKindAnswer(
-          deps,
-          context.threadId,
-          fileHash,
-          context.turnNumber,
-          input.kindAnswer,
-        );
-        if (resolved.status !== 'accepted') {
-          await recordKindQuestion(deps, context.threadId, fileHash, context.turnNumber);
-          const question = KIND_QUESTION_MESSAGE.replace('{why}', unclearReasonText(kind));
+      if (picked.kind === 'unsupported') {
+        return {
+          status: 'unsupported_format',
+          message:
+            `Присланные файлы (${picked.names.join(', ')}) не docx, не .doc и не RTF: такой ` +
+            'формат не правится. Попросите сотрудника прислать договор в формате docx.',
+        };
+      }
+      if (picked.kind === 'ambiguous') {
+        return {
+          status: 'ambiguous_file',
+          message:
+            `В чате несколько договоров (${picked.names.join(', ')}). Спросите сотрудника, какой ` +
+            'дополнить, и повторите с fileName.',
+        };
+      }
+      const entityAlias = input.entity ?? 'pr';
+      const own: OwnRequisites | undefined = input.numberOnly
+        ? undefined
+        : (input.requisites ?? (await resolveOwnRequisites(deps, entityAlias, context.signal)));
+      if (own === undefined && !input.numberOnly) {
+        // Этап 230: источник - запись БД; нет записи - отказ, текст шаблона не подставляется.
+        if (deps.ownRequisites !== undefined) {
+          deps.log?.('own_requisites_not_filled', {
+            entity: OWN_ENTITY_CODE_BY_ALIAS[entityAlias],
+          });
           return {
-            status: 'kind_question',
-            verdict: kind.verdict,
-            message:
-              resolved.status === 'unreadable' ? `${UNREADABLE_REPLY_NOTE}${question}` : question,
+            status: 'own_requisites_missing',
+            message: `${ownRequisitesNotFilledMessage(entityAlias)} Файл не изменён.`,
           };
         }
-        if (resolved.answer === 'own_template') {
-          return { status: 'own_template', message: OWN_TEMPLATE_ANSWER_MESSAGE };
-        }
+        return {
+          status: 'own_requisites_missing',
+          message:
+            'Не удалось получить наши реквизиты (нет шаблона договора юрлица). Файл не изменён. ' +
+            'Скажите сотруднику, что реквизиты нужно вписать вручную.',
+        };
       }
-      const amended = await amender.amend({
-        fileName: picked.file.name,
-        bytes: picked.file.bytes,
-        own,
-        party: input.party,
-        numberEdit: input.numberEdit,
-        signal: context.signal,
-      });
-      // Правка номера не пропадает бесследно: запись в журнал (номер договора - не ПДн).
-      if (input.numberEdit !== undefined) {
-        deps.log?.('contract_number_edited', {
-          mode: input.numberEdit.mode,
-          status: amended.numberStatus ?? 'unchanged',
-          before: amended.numberBefore ?? '',
-          after: amended.numberAfter ?? '',
+      try {
+        // Признак «договор поставщика» решает код (решение владельца 08.11.2026): модель только
+        // передаёт ответ сотрудника на вопрос кода.
+        const identity = await ownIdentity(deps);
+        const kind = await amender.classify({
+          fileName: picked.file.name,
+          bytes: picked.file.bytes,
+          templates: await readOwnTemplates(deps, context.signal),
+          ownInns: identity.inns,
+          ownNames: identity.names,
+          signal: context.signal,
         });
-      }
-      const file: ChatFile = {
-        name: amended.fileName,
-        mimeType: amended.mimeType,
-        content: amended.bytes,
-      };
-      const threadId = deps.reviewerThreadId ?? context.threadId;
-      // Тот же файл с теми же параметрами уходит один раз; ключ канала включает тред получателя.
-      const key = joinKey(
-        'contract-amend',
-        sha256HexSync(base64Of(picked.file.bytes)),
-        input.entity ?? 'file',
-        threadId,
-        input.party,
-        input.numberEdit === undefined
-          ? 'no-number'
-          : `${input.numberEdit.mode}:${input.numberEdit.text}`,
-        input.requisites === undefined ? 'own' : sha256HexSync(JSON.stringify(input.requisites)),
-      );
-      const added: string[] = [];
-      const filled = amended.partyBlockFilled ?? amended.customerBlockFilled;
-      if (filled) {
-        added.push(
-          input.party === 'executor'
-            ? 'реквизиты вписаны в пустые места блока исполнителя (поставщика)'
-            : 'реквизиты вписаны в сторону заказчика',
+        if (kind.verdict === 'our_side_executor') {
+          return { status: 'our_side_is_executor', message: EXECUTOR_SIDE_MESSAGE };
+        }
+        if (kind.verdict === 'own_template') {
+          const why = kind.reasons.includes('own_marker')
+            ? OWN_TEMPLATE_WHY.own_marker
+            : OWN_TEMPLATE_WHY.template_match;
+          return {
+            status: 'own_template',
+            verdict: kind.verdict,
+            message: OWN_TEMPLATE_MESSAGE.replace('{why}', why),
+          };
+        }
+        if (kind.verdict === 'unclear') {
+          const fileHash = contractFileHash(picked.file.bytes);
+          const resolved = await resolveKindAnswer(
+            deps,
+            context.threadId,
+            fileHash,
+            context.turnNumber,
+            input.kindAnswer,
+          );
+          if (resolved.status !== 'accepted') {
+            await recordKindQuestion(deps, context.threadId, fileHash, context.turnNumber);
+            const question = KIND_QUESTION_MESSAGE.replace('{why}', unclearReasonText(kind));
+            return {
+              status: 'kind_question',
+              verdict: kind.verdict,
+              message:
+                resolved.status === 'unreadable' ? `${UNREADABLE_REPLY_NOTE}${question}` : question,
+            };
+          }
+          if (resolved.answer === 'own_template') {
+            return { status: 'own_template', message: OWN_TEMPLATE_ANSWER_MESSAGE };
+          }
+        }
+        const amended = await amender.amend({
+          fileName: picked.file.name,
+          bytes: picked.file.bytes,
+          own,
+          party: input.party,
+          numberEdit: input.numberEdit,
+          signal: context.signal,
+        });
+        // Правка номера не пропадает бесследно: запись в журнал (номер договора - не ПДн).
+        if (input.numberEdit !== undefined) {
+          deps.log?.('contract_number_edited', {
+            mode: input.numberEdit.mode,
+            status: amended.numberStatus ?? 'unchanged',
+            before: amended.numberBefore ?? '',
+            after: amended.numberAfter ?? '',
+          });
+        }
+        const file: ChatFile = {
+          name: amended.fileName,
+          mimeType: amended.mimeType,
+          content: amended.bytes,
+        };
+        const threadId = deps.reviewerThreadId ?? context.threadId;
+        // Тот же файл с теми же параметрами уходит один раз; ключ канала включает тред получателя.
+        const key = joinKey(
+          'contract-amend',
+          sha256HexSync(base64Of(picked.file.bytes)),
+          input.entity ?? 'file',
+          threadId,
+          input.party,
+          input.numberEdit === undefined
+            ? 'no-number'
+            : `${input.numberEdit.mode}:${input.numberEdit.text}`,
+          input.requisites === undefined ? 'own' : sha256HexSync(JSON.stringify(input.requisites)),
         );
+        const added: string[] = [];
+        const filled = amended.partyBlockFilled ?? amended.customerBlockFilled;
+        if (filled) {
+          added.push(
+            input.party === 'executor'
+              ? 'реквизиты вписаны в пустые места блока исполнителя (поставщика)'
+              : 'реквизиты вписаны в сторону заказчика',
+          );
+        }
+        // В «заполнено» - только сделанное: «номер не найден, не изменён» туда не попадает.
+        const done = [...added];
+        const number = numberSummary(amended);
+        const numberChanged =
+          amended.numberStatus === 'appended' || amended.numberStatus === 'replaced';
+        if (number !== undefined) added.push(number);
+        if (number !== undefined && numberChanged) done.push(number);
+        const missing = (amended.notFound ?? []).map((code) => NOT_FOUND_TEXTS[code] ?? code);
+        // Пустые места ищем в готовом файле: правка знает только о своей стороне договора (п.11).
+        const places =
+          deps.fillReport === true
+            ? await findEmptyPlaces(deps.documentForms, amended, context.signal)
+            : { labels: [], incomplete: undefined };
+        const reported = await deliverWithReport({
+          chat: requirePort(deps.chat, 'канал чата'),
+          enabled: deps.fillReport,
+          log: deps.log,
+          employeeThreadId: context.threadId,
+          fileThreadId: threadId,
+          file,
+          key,
+          report: {
+            fileName: amended.fileName,
+            filled: done,
+            remaining: places.labels,
+            incomplete: places.incomplete,
+            notes: [
+              ...(number !== undefined && !numberChanged ? [number] : []),
+              ...missing.map((text) => `не найдено в документе: ${text}`),
+              ...(amended.unfilledPlaceholders > 0
+                ? [`пустых мест в блоке стороны: ${amended.unfilledPlaceholders}`]
+                : []),
+            ],
+          },
+        });
+        const sentAt = (deps.clock?.now() ?? new Date()).toISOString();
+        await deps.state?.put(
+          REVIEW_NAMESPACE,
+          joinKey('amend', amended.fileName, sha256HexSync(key)),
+          toStoredJson({
+            status: AWAITING_REVIEW,
+            kind: 'contract',
+            mode: 'amend',
+            fileName: amended.fileName,
+            handedAt: sentAt,
+          }),
+          { done: true },
+        );
+        const notFoundText =
+          missing.length === 0 ? '' : ` Не найдено в документе: ${missing.join(', ')}.`;
+        const notesText = amended.notes.length === 0 ? '' : ` ${amended.notes.join(' ')}`;
+        const keptNumber =
+          input.numberEdit === undefined
+            ? ' Номер договора не менялся: это номер поставщика, правки не просили.'
+            : '';
+        return {
+          status: 'sent',
+          fileName: amended.fileName,
+          customerBlockFilled: amended.customerBlockFilled,
+          ...(amended.convertedFrom === null ? {} : { convertedFrom: amended.convertedFrom }),
+          ...(amended.numberStatus === undefined ? {} : { numberStatus: amended.numberStatus }),
+          ...(amended.notFound === undefined ? {} : { notFound: amended.notFound }),
+          message: SENT_MESSAGE.replace(
+            '{added}',
+            added.length === 0 ? 'ничего не изменено' : added.join('; '),
+          ).replace(
+            '{notes}',
+            `${notFoundText}${notesText}${keptNumber}${
+              amended.convertedFrom === null
+                ? ''
+                : CONVERTED_NOTE.replace('{format}', FORMAT_NAMES[amended.convertedFrom])
+            }`,
+          ) + reportInstruction(reported),
+        };
+      } catch (error) {
+        if (!(error instanceof ContractAmendRefusedError)) throw error;
+        return { status: 'refused', reason: error.reason, message: REFUSAL_MESSAGES[error.reason] };
       }
-      // В «заполнено» - только сделанное: «номер не найден, не изменён» туда не попадает.
-      const done = [...added];
-      const number = numberSummary(amended);
-      const numberChanged =
-        amended.numberStatus === 'appended' || amended.numberStatus === 'replaced';
-      if (number !== undefined) added.push(number);
-      if (number !== undefined && numberChanged) done.push(number);
-      const missing = (amended.notFound ?? []).map((code) => NOT_FOUND_TEXTS[code] ?? code);
-      // Пустые места ищем в готовом файле: правка знает только о своей стороне договора (п.11).
-      const places =
-        deps.fillReport === true
-          ? await findEmptyPlaces(deps.documentForms, amended, context.signal)
-          : { labels: [], incomplete: undefined };
-      const reported = await deliverWithReport({
-        chat: requirePort(deps.chat, 'канал чата'),
-        enabled: deps.fillReport,
-        log: deps.log,
-        employeeThreadId: context.threadId,
-        fileThreadId: threadId,
-        file,
-        key,
-        report: {
-          fileName: amended.fileName,
-          filled: done,
-          remaining: places.labels,
-          incomplete: places.incomplete,
-          notes: [
-            ...(number !== undefined && !numberChanged ? [number] : []),
-            ...missing.map((text) => `не найдено в документе: ${text}`),
-            ...(amended.unfilledPlaceholders > 0
-              ? [`пустых мест в блоке стороны: ${amended.unfilledPlaceholders}`]
-              : []),
-          ],
-        },
-      });
-      const sentAt = (deps.clock?.now() ?? new Date()).toISOString();
-      await deps.state?.put(
-        REVIEW_NAMESPACE,
-        joinKey('amend', amended.fileName, sha256HexSync(key)),
-        toStoredJson({
-          status: AWAITING_REVIEW,
-          kind: 'contract',
-          mode: 'amend',
-          fileName: amended.fileName,
-          handedAt: sentAt,
-        }),
-        { done: true },
-      );
-      const notFoundText =
-        missing.length === 0 ? '' : ` Не найдено в документе: ${missing.join(', ')}.`;
-      const notesText = amended.notes.length === 0 ? '' : ` ${amended.notes.join(' ')}`;
-      const keptNumber =
-        input.numberEdit === undefined
-          ? ' Номер договора не менялся: это номер поставщика, правки не просили.'
-          : '';
-      return {
-        status: 'sent',
-        fileName: amended.fileName,
-        customerBlockFilled: amended.customerBlockFilled,
-        ...(amended.convertedFrom === null ? {} : { convertedFrom: amended.convertedFrom }),
-        ...(amended.numberStatus === undefined ? {} : { numberStatus: amended.numberStatus }),
-        ...(amended.notFound === undefined ? {} : { notFound: amended.notFound }),
-        message: SENT_MESSAGE.replace(
-          '{added}',
-          added.length === 0 ? 'ничего не изменено' : added.join('; '),
-        ).replace(
-          '{notes}',
-          `${notFoundText}${notesText}${keptNumber}${
-            amended.convertedFrom === null
-              ? ''
-              : CONVERTED_NOTE.replace('{format}', FORMAT_NAMES[amended.convertedFrom])
-          }`,
-        ) + reportInstruction(reported),
-      };
-    } catch (error) {
-      if (!(error instanceof ContractAmendRefusedError)) throw error;
-      return { status: 'refused', reason: error.reason, message: REFUSAL_MESSAGES[error.reason] };
+    } finally {
+      // Байты договора нужны до конца: вид договора, правка и ключ отправки считаются по
+      // ним. Бюджет скачиваний возвращается при любом выходе, включая отказы и ошибки.
+      releaseAttachments(bundle);
     }
   },
 });

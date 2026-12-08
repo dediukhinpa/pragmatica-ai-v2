@@ -29,6 +29,7 @@ import {
   type EditedFile,
 } from './agents/prices/price-edit-source';
 import { openPriceSource } from './agents/prices/price-sources';
+import { offerDiskOwnership } from './agents/shared/disk-ownership';
 import {
   FOLLOWUP_CELL_MAX_CHARS,
   FOLLOWUP_CHANGES_MAX,
@@ -739,6 +740,10 @@ export const editPriceInFile = serializedPerTurn(defineTool<DirectInput, DirectO
       if (!isUnsupportedPriceFormatError(error)) throw error;
       return { ...none, status: 'unsupported_format' as const, message: UNSUPPORTED_MESSAGE };
     }
+    // П.9 от 07.12: результат на диске уходит каналу с правом забрать владение - буфер хода
+    // держит таблицу до 500 МиБ на диске до отправки в конце хода и удаляет её сам (тогда
+    // уборка ниже ничего не делает). Без буфера файл удаляется здесь после отправки, как раньше.
+    const resultDisk = edited.disk === undefined ? undefined : offerDiskOwnership(edited.disk);
     try {
       const skipped = edited.skipped.map((item) => skippedOf(item, keyAt, spotAt));
       const summary = {
@@ -785,13 +790,13 @@ export const editPriceInFile = serializedPerTurn(defineTool<DirectInput, DirectO
       try {
         await deps.chat.sendFile(
           threadId,
-          edited.disk === undefined
+          resultDisk === undefined
             ? { name: sendName, mimeType: edited.mimeType, content: edited.bytes }
             : {
                 name: sendName,
                 mimeType: edited.mimeType,
                 content: EMPTY_BYTES,
-                disk: edited.disk,
+                disk: resultDisk,
               },
           `${sendKey}:file`,
         );
@@ -880,7 +885,8 @@ export const editPriceInFile = serializedPerTurn(defineTool<DirectInput, DirectO
         message,
       };
     } finally {
-      await edited.disk?.dispose();
+      // Временный результат убирается при любом исходе, если его не забрал буфер хода.
+      await resultDisk?.dispose();
     }
   },
 }));

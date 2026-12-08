@@ -6,6 +6,7 @@ import {
   type PriceFileTooLargeReason,
 } from '../../domain/errors.owned';
 import { PriceEditRefusedError, type PriceEditRefusal } from '../../../price-edit-refusal';
+import { fileTimeoutMs } from '../../../file-timeouts';
 import { base64Of } from '@business-ai/core';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -195,6 +196,10 @@ function mapEditError(
 /** Параметры HTTP-адаптера правки цен. */
 export interface HttpPriceFileEditorOptions {
   baseUrl: string;
+  /**
+   * Срок правки файла до 100 МиБ, мс (`DOCUMENTS_RENDER_TIMEOUT_MS`). Для файла больше он растёт
+   * с объёмом до потолка (`fileTimeoutMs`, п.11 от 08.12): таблица в 500 МиБ правится дольше.
+   */
   timeoutMs?: number;
   fetchFn?: FetchFn;
   /** Телеметрия: спан http.client и traceparent; не задана или выключена - как раньше. */
@@ -351,7 +356,7 @@ export class HttpPriceFileEditor implements PriceFileEditor {
         service: SERVICE,
         url,
         method: 'POST',
-        timeoutMs: this.timeoutMs,
+        timeoutMs: fileTimeoutMs(this.timeoutMs, request.bytes.byteLength),
         mapError: mapEditError(fileName),
         // Ожидание очереди documents срок хода не тратит (этап 239g).
         holdTurnClock: true,
@@ -415,7 +420,8 @@ export class HttpPriceFileEditor implements PriceFileEditor {
         service: SERVICE,
         url,
         method: 'POST',
-        timeoutMs: this.timeoutMs,
+        // Таблица до 500 МиБ правится дольше: срок растёт с размером сверх 100 МиБ (п.11).
+        timeoutMs: fileTimeoutMs(this.timeoutMs, request.file.size),
         mapError: mapEditError(fileName),
         // Правка большого прайса с диска - самая тяжёлая очередь documents; срок хода не тратит.
         holdTurnClock: true,

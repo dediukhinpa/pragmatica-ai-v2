@@ -271,9 +271,8 @@ describe('пропуски', () => {
     const outcome = await h.archive.save(memoryInput('данные'));
     expect(outcome).toEqual({ kind: 'skipped', reason: 'disabled' });
     expect(existsSync(h.archiveRoot)).toBe(false);
-    expect(h.events).toEqual([
-      { event: 'chat_attachment_skipped', fields: { reason: 'disabled' } },
-    ]);
+    const fields = { reason: 'disabled', size: 12, limit: 100_000, bot: 'bot-7' };
+    expect(h.events).toEqual([{ event: 'chat_attachment_skipped', fields }]);
   });
 
   test('пустой файл (из памяти и с диска): skipped empty', async () => {
@@ -330,12 +329,12 @@ describe('пропуски', () => {
     expect(listArchivedFiles(h.archiveRoot)).toHaveLength(1);
   });
 
-  test('события skipped несут только причину', async () => {
+  test('события skipped: причина, размер, предел и бот, имени файла нет', async () => {
     const h = makeHarness({ maxFileBytes: 1 });
     await h.archive.save(memoryInput('too big', {}, 'секрет.pdf'));
-    expect(h.events).toEqual([
-      { event: 'chat_attachment_skipped', fields: { reason: 'too_large' } },
-    ]);
+    const fields = { reason: 'too_large', size: 7, limit: 1, bot: 'bot-7' };
+    expect(h.events).toEqual([{ event: 'chat_attachment_skipped', fields }]);
+    expect(JSON.stringify(h.events)).not.toContain('секрет');
   });
 });
 

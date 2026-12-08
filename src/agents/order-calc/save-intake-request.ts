@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CancelledError, DomainError, ExternalAccessDeniedError } from '@business-ai/core';
+import type { AttachmentBundle } from '@business-ai/core';
 import {
   purchaseRequestSchema,
   type PurchaseRequest,
@@ -7,6 +8,7 @@ import {
 } from '../../kit/domain/models';
 import { defineTool } from '@business-ai/core';
 import { predecessorOf, recordWorkOwner, stableHash } from '@business-ai/core';
+import { releaseAttachments } from '../shared/attachment-release';
 import { workSubject } from '../shared/work-owner.owned';
 import { setActiveRequest } from './active-request';
 import { attachmentsSignal, buildAttachmentContext } from './attachment-context';
@@ -224,11 +226,12 @@ async function attachmentTextsOf(
   signal?: AbortSignal,
 ): Promise<string[]> {
   if (deps.attachments === undefined) return [];
+  let bundle: AttachmentBundle | undefined;
   try {
-    const bundle = await deps.attachments.fetchAttachments({
+    bundle = await deps.attachments.fetchAttachments({
       taskRef,
       ...(dealRef === '' ? {} : { dealRef }),
-      signal: attachmentsSignal(signal),
+      signal: attachmentsSignal(signal, deps.attachmentMaxFileBytes),
     });
     const context = await buildAttachmentContext(bundle, deps.parser, {
       maxChars: deps.attachmentMaxChars ?? DEFAULT_ATTACHMENT_CONTEXT_MAX_CHARS,
@@ -241,6 +244,9 @@ async function attachmentTextsOf(
   } catch (error) {
     if (error instanceof CancelledError) throw error;
     return [];
+  } finally {
+    // Бюджет скачиваний возвращается после разбора: дальше нужны только тексты, не байты.
+    releaseAttachments(bundle);
   }
 }
 

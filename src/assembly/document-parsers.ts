@@ -2,6 +2,7 @@ import { HttpDocumentParser, VisionTableDocumentParser } from '@business-ai/adap
 import { isArchiveName } from '@business-ai/core';
 import { withScanTableParser } from '../scan-price-parser';
 import type {
+  DiskFile,
   DocumentParser,
   ImageReader,
   ParseOptions,
@@ -64,6 +65,15 @@ export class ScanTextDocumentParser implements DocumentParser {
     if (read.images.length === 0) return read.document;
     // Картинки внутри обычного документа читает табличный разборщик, как раньше.
     return this.fallback.parse(name, content, options);
+  }
+
+  /**
+   * Разбор файла с диска по пути, без чтения в память: таблица больше общего предела вложения
+   * приходит из чтения вложений файлом спула (платформа 1.3.3). Это таблица, а не скан, поэтому
+   * она идёт прямо базовым разборщиком.
+   */
+  async parseFile(name: string, file: DiskFile, options?: ParseOptions): Promise<ParsedDocument> {
+    return this.base.parseFile(name, file, options);
   }
 
   /** Страницы скана картинками; повторного запроса к сервису разбора нет после `parse`. */

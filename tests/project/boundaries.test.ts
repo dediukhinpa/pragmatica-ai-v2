@@ -61,6 +61,13 @@ const OWNED_ROOT_FILES = [
   'price-write-right.ts',
   'documents-template-sender.ts',
   'outgoing-guard.ts',
+  // П.8 от 07.12: таблицы до 500 МиБ - общие части проверки, потоковая проверка, вид таблицы.
+  'outgoing-guard-common.ts',
+  'outgoing-guard-stream.ts',
+  'table-files.ts',
+  'file-timeouts.ts',
+  // Связка с п.5 платформы (08.12): вложения-таблицы файлом на диске.
+  'attachment-files.ts',
   'reply-language.ts',
   'legacy-tool-texts.ts',
   'legacy-tools.ts',

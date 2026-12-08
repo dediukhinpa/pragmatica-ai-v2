@@ -127,6 +127,11 @@ export interface OrderCalcDeps extends HandoffCapable,
    */
   attachmentMaxChars?: number | undefined;
   /**
+   * Предел размера одного вложения у читателя `attachments`, байт (`B24_ATTACHMENT_MAX_BYTES`).
+   * По нему растёт срок чтения вложений сверх 100 МиБ (п.11 от 08.12); нет - прежние 60 с.
+   */
+  attachmentMaxFileBytes?: number | undefined;
+  /**
    * Распознавание изображений-вложений и сканов PDF. Нет порта - изображения помечаются
    * «распознавание изображений не настроено».
    */

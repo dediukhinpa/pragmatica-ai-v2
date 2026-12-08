@@ -39,6 +39,7 @@ import {
   loadIndex,
   readIndexLines,
 } from './index-file';
+import { isTableFileName } from '../table-files';
 import { evictToTarget, measureStore, purgeStore, type Layout } from './maintenance';
 import { RecentKeys } from './recent-keys';
 import { safeAttachmentName } from './safe-name';
@@ -61,6 +62,15 @@ const LOCATE_PATH = new RegExp(
     `${HASH_SEPARATOR}[^/\\\\\\u0000]+$`,
 );
 const KEY_SEPARATOR = '|';
+
+/** Что событие пропуска пишет кроме причины: размер, предел файла этого вида, бот. */
+interface SkipFacts {
+  /** Заявленный размер; после хэша - настоящий. */
+  size: number;
+  limit: number;
+  /** Id бота; пусто, если не известен. */
+  bot: string;
+}
 
 /** Счётчик файлов треда за один UTC-день. */
 interface DayCounts {
@@ -107,13 +117,18 @@ export class ChatAttachmentArchive {
    * `error.name`), намеренный пропуск - `skipped` с причиной.
    */
   async save(input: ChatAttachmentInput): Promise<SaveOutcome> {
+    const facts: SkipFacts = {
+      size: input.file.disk?.size ?? input.file.content.byteLength,
+      limit: this.fileLimitOf(input.file.name),
+      bot: input.botId ?? '',
+    };
     try {
-      const outcome = await this.saveChecked(input);
-      this.report(outcome);
+      const outcome = await this.saveChecked(input, facts);
+      this.report(outcome, facts);
       return outcome;
     } catch (error) {
       const outcome: SaveOutcome = { kind: 'failed', code: errorCode(error) };
-      this.report(outcome);
+      this.report(outcome, facts);
       return outcome;
     }
   }
@@ -220,18 +235,27 @@ export class ChatAttachmentArchive {
 
   // --- сохранение ---
 
-  private async saveChecked(input: ChatAttachmentInput): Promise<SaveOutcome> {
+  /**
+   * Предел файла по виду: у таблицы (xlsx, xls, csv) свой, как у канала (п.10 от 07.12), у
+   * остальных - общий.
+   */
+  private fileLimitOf(name: string): number {
+    return isTableFileName(name) ? this.config.maxTableFileBytes : this.config.maxFileBytes;
+  }
+
+  /** Проверки и запись; `facts.size` уточняется настоящим размером после хэша. */
+  private async saveChecked(input: ChatAttachmentInput, facts: SkipFacts): Promise<SaveOutcome> {
     if (!this.config.enabled) return skipped('disabled');
-    const declared = input.file.disk?.size ?? input.file.content.byteLength;
-    if (declared <= 0) return skipped('empty');
-    if (declared > this.config.maxFileBytes) return skipped('too_large');
+    if (facts.size <= 0) return skipped('empty');
+    if (facts.size > facts.limit) return skipped('too_large');
     // Хэш считается вне очереди: файл на диске читается потоком и не держит остальные записи.
     const digest =
       input.file.disk === undefined
         ? hashBytes(input.file.content)
         : await hashDiskFile(input.file.disk.path);
+    facts.size = digest.size;
     if (digest.size <= 0) return skipped('empty');
-    if (digest.size > this.config.maxFileBytes) return skipped('too_large');
+    if (digest.size > facts.limit) return skipped('too_large');
     return this.exclusive(() => this.admit(input, digest));
   }
 
@@ -394,9 +418,14 @@ export class ChatAttachmentArchive {
     return run;
   }
 
-  private report(outcome: SaveOutcome): void {
+  /**
+   * Событие итога. Пропуск пишет размер, предел файла его вида и бота (п.10 от 07.12): по
+   * журналу видно, какой предел сработал; имени файла в событии по-прежнему нет.
+   */
+  private report(outcome: SaveOutcome, facts: SkipFacts): void {
     if (outcome.kind === 'skipped') {
-      this.emit('chat_attachment_skipped', { reason: outcome.reason });
+      const { size, limit, bot } = facts;
+      this.emit('chat_attachment_skipped', { reason: outcome.reason, size, limit, bot });
     } else if (outcome.kind === 'failed') {
       this.emit('chat_attachment_failed', { code: outcome.code });
     } else {

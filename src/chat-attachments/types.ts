@@ -8,6 +8,11 @@ export interface ChatAttachmentsConfig {
   maxBytes: number;
   /** Предел размера одного файла, байт. */
   maxFileBytes: number;
+  /**
+   * Предел размера таблицы (xlsx, xls, csv), байт: как у канала (`BITRIX24_MAX_TABLE_FILE_BYTES`,
+   * до 500 МиБ). Переменная не задана - равен `maxFileBytes`, поведение прежнее.
+   */
+  maxTableFileBytes: number;
   /** Предел числа файлов одного треда за UTC-сутки. */
   maxFilesPerThreadDay: number;
 }

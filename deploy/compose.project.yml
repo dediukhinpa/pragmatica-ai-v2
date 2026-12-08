@@ -354,6 +354,12 @@ services:
       CHAT_ATTACHMENTS_STORE_ENABLED: ${CHAT_ATTACHMENTS_STORE_ENABLED:-true}
       CHAT_ATTACHMENTS_RETENTION_DAYS: ${CHAT_ATTACHMENTS_RETENTION_DAYS:-30}
       CHAT_ATTACHMENTS_MAX_BYTES: ${CHAT_ATTACHMENTS_MAX_BYTES:-3221225472}
+      # Предел таблиц канала (платформа 1.3.3); архив файлов чатов хранит таблицы до него же.
+      # Пусто - не задан: предел таблиц равен общему, как раньше.
+      BITRIX24_MAX_TABLE_FILE_BYTES: ${BITRIX24_MAX_TABLE_FILE_BYTES:-}
+      # Предел таблиц-вложений Bitrix24 (только с платформой 1.3.3): срок чтения вложений
+      # растёт по нему. Пусто - не задан, срок по общему пределу.
+      B24_ATTACHMENT_MAX_TABLE_BYTES: ${B24_ATTACHMENT_MAX_TABLE_BYTES:-}
       AGENT_HANDOFF_ORDER_CALC_TO_PRICES: ${AGENT_HANDOFF_ORDER_CALC_TO_PRICES:-false}
       AGENT_CALL_ENABLED: ${AGENT_CALL_ENABLED:-false}
       PRICES_FILES_ROOT: /srv/documents/${PRICES_SUBDIR:-}

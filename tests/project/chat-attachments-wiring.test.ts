@@ -42,6 +42,10 @@ interface WiringOptions {
   root?: string;
   maxBytes?: number;
   chatBots?: Record<string, string>;
+  /** `B24_ATTACHMENT_MAX_BYTES` платформы (общий предел файла архива). */
+  attachmentMaxBytes?: number;
+  /** `BITRIX24_MAX_TABLE_FILE_BYTES` из схемы проекта. */
+  tableMaxBytes?: number;
 }
 
 /** Контекст сборки с тем, что читает `wireChatAttachments`; остальное проекту не нужно. */
@@ -55,11 +59,13 @@ function makeContext(options: WiringOptions = {}) {
     config: {
       intake: { root },
       service: { chatBots: options.chatBots ?? { 'bot-docs': 'documents' } },
+      bitrix24: { attachments: { maxBytes: options.attachmentMaxBytes } },
     },
     project: {
       CHAT_ATTACHMENTS_STORE_ENABLED: options.enabled === false ? 'false' : 'true',
       CHAT_ATTACHMENTS_RETENTION_DAYS: RETENTION_DAYS,
       CHAT_ATTACHMENTS_MAX_BYTES: options.maxBytes ?? MAX_BYTES,
+      BITRIX24_MAX_TABLE_FILE_BYTES: options.tableMaxBytes,
     },
     services: {
       chat: channel,
@@ -146,6 +152,26 @@ describe('перехват файлов канала (этап 9s)', () => {
     } as Partial<ChatEvent>);
     await channel.emit(event);
     expect(recordsOf(root)[0]?.size).toBe(5000);
+  });
+
+  test('предел таблиц из BITRIX24_MAX_TABLE_FILE_BYTES: таблица хранится, pdf - нет', async () => {
+    // П.10 от 07.12: в тесте пределы в байтах, на бою 20 МиБ общий и 500 МиБ таблиц.
+    const limits = { attachmentMaxBytes: 10, tableMaxBytes: 100 };
+    const { ctx, channel, root, logs } = makeContext(limits);
+    wireChatAttachments(ctx);
+    await channel.emit(fileEvent('Прайс.xlsx', 'x'.repeat(50)));
+    await channel.emit(fileEvent('Счёт.pdf', 'y'.repeat(50)));
+    expect(recordsOf(root).map((record) => record.name)).toEqual(['Прайс.xlsx']);
+    const skipped = logs.filter((item) => item.event === 'chat_attachment_skipped');
+    const fields = { reason: 'too_large', size: 50, limit: 10, bot: 'bot-docs' };
+    expect(skipped).toEqual([{ event: 'chat_attachment_skipped', fields }]);
+  });
+
+  test('без BITRIX24_MAX_TABLE_FILE_BYTES таблица держит общий предел, как раньше', async () => {
+    const { ctx, channel, root } = makeContext({ attachmentMaxBytes: 10 });
+    wireChatAttachments(ctx);
+    await channel.emit(fileEvent('Прайс.xlsx', 'x'.repeat(50)));
+    expect(recordsOf(root)).toEqual([]);
   });
 
   test('флаг выключен: обработчик не ставится, файлы не сохраняются', async () => {

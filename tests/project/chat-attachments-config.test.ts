@@ -12,6 +12,7 @@ describe('разбор настроек хранения файлов чата',
       retentionDays: 30,
       maxBytes: 3 * GIB,
       maxFileBytes: 20 * MIB,
+      maxTableFileBytes: 20 * MIB,
       maxFilesPerThreadDay: 100,
     });
   });

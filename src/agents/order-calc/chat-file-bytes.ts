@@ -1,8 +1,10 @@
 import { CancelledError } from '@business-ai/core';
-import type { BotFileRef } from '@business-ai/core';
+import type { AttachmentBundle, BotFileRef } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
 import { assertEmployeeChatTurn } from '@business-ai/core';
+import { attachmentInMemory, attachmentTooLargeText } from '../../attachment-files';
 import { attachmentsSignal, safeAttachmentName } from './attachment-context';
+import { releaseAttachments } from '../shared/attachment-release';
 import type { ChatAttachmentsHost } from './read-chat-attachments';
 
 /**
@@ -32,7 +34,10 @@ export type ChatFileBytes =
   | { status: 'failed'; name: string; message: string };
 
 /** Что нужно от зависимостей: те же поля, что у readChatAttachments. */
-export type ChatFileBytesHost = Pick<ChatAttachmentsHost, 'attachments' | 'botFiles'>;
+export type ChatFileBytesHost = Pick<
+  ChatAttachmentsHost,
+  'attachments' | 'botFiles' | 'attachmentMaxFileBytes'
+>;
 
 /** Имя файла для показа и сравнения: без управляющих символов, запасное - по id. */
 function labelOf(file: BotFileRef): string {
@@ -84,12 +89,22 @@ export async function readChatFileBytes(
   const [file] = matches;
   if (file === undefined) return { status: 'not_found', available: all };
   if (matches.length > 1) return { status: 'ambiguous', candidates: matches.map(labelOf) };
+  let bundle: AttachmentBundle | undefined;
   try {
-    const bundle = await deps.attachments.fetchAttachments({
+    bundle = await deps.attachments.fetchAttachments({
       botFiles: [file],
-      signal: attachmentsSignal(context.signal),
+      signal: attachmentsSignal(context.signal, deps.attachmentMaxFileBytes),
     });
-    const downloaded = bundle.attachments[0];
+    const first = bundle.attachments[0];
+    // Таблица больше общего предела приходит файлом на диске (платформа 1.3.3), а вызывающему
+    // нужны байты: читаем его, пока жив файл спула (до `release()` ниже), и только если он не
+    // больше прежнего потолка вложения в памяти. Больше - отказ с пределом.
+    const loaded = first === undefined ? undefined : await attachmentInMemory(first);
+    if (loaded !== undefined && !loaded.ok) {
+      const name = labelOf(file);
+      return { status: 'failed', name, message: attachmentTooLargeText(name, loaded.limitBytes) };
+    }
+    const downloaded = loaded?.attachment;
     if (downloaded !== undefined) {
       return {
         status: 'ok',
@@ -108,5 +123,13 @@ export async function readChatFileBytes(
       name: labelOf(file),
       message: `не удалось прочитать вложение ${labelOf(file)} (сбой чтения файлов)`,
     };
+  } finally {
+    // Байты уходят вызывающему, но бюджет возвращается здесь, при выходе. Бюджет ограничивает
+    // одновременные скачивания, а память байтов освобождает сборщик мусора, когда на них нет
+    // ссылок. Вызывающий (openChatTemplate) кладёт байты в хранилище книги на срок её жизни:
+    // держать резерв до конца работы с книгой значило бы занимать бюджет простаивающими
+    // книгами, а протащить `release()` через результат - вернуть забытый вызов в каждое место
+    // использования. Вне учёта остаётся один файл не больше предела B24_ATTACHMENT_MAX_BYTES.
+    releaseAttachments(bundle);
   }
 }

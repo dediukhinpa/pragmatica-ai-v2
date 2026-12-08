@@ -47,6 +47,20 @@ MAX_CHANNEL_COMMENTED = {
     "MAX_API_BASE_URL": "",
     "MAX_POLL_INTERVAL_MS": "5000",
 }
+# Новые переменные платформы 1.3.3 (таблицы до 500 МиБ, п.12 от 08.12): в образце только
+# закомментированы, и в описании каждой сказано, что она действует только с этим выпуском.
+PLATFORM_1_3_3_COMMENTED = (
+    "DOCUMENTS_MAX_TABLE_UPLOAD_BYTES",
+    "BITRIX24_MAX_TABLE_FILE_BYTES",
+    "B24_ATTACHMENT_MAX_TABLE_BYTES",
+    "INTAKE_MAX_TOTAL_BYTES",
+    "INTAKE_LARGE_FILE_RETENTION_DAYS",
+    "LARGE_FILE_BYTES",
+    "LARGE_FILE_MAX_CONCURRENT",
+    "BITRIX24_LARGE_UPLOAD_MODE",
+    "BITRIX24_LARGE_UPLOAD_FOLDER_ID",
+)
+ONLY_WITH_1_3_3 = "только с платформой 1.3.3"
 # Устаревшие после 1.1.3 формулировки: mask больше не профиль и в боевой набор входит.
 STALE_MASK_PHRASES = (
     "профиль compose mask",
@@ -58,6 +72,17 @@ STALE_MASK_PHRASES = (
 IMAGE_VAR_PREFIX = "BAI_IMAGE_"
 # Переменные, которые compose сам подставляет из окружения оболочки или обёртки.
 SHELL_VARS = frozenset({"HOME", "PWD", "USER", "COMPOSE_PROJECT_NAME"})
+
+
+def description_above(lines: list[str], name: str) -> str:
+    """Описание закомментированной переменной: подряд идущие строки `# ...` над `#NAME=`."""
+    index = next(number for number, line in enumerate(lines) if line.startswith(f"#{name}="))
+    comment: list[str] = []
+    for line in reversed(lines[:index]):
+        if not line.startswith("# "):
+            break
+        comment.insert(0, line[2:])
+    return " ".join(comment)
 
 
 def active_values() -> dict[str, str]:
@@ -158,6 +183,15 @@ class EnvExampleTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertRegex(text, rf"(?m)^#{name}=")
                 self.assertNotIn(name, active)
+
+    def test_platform_1_3_3_vars_commented(self) -> None:
+        """Переменные 1.3.3 закомментированы, в описании - «только с платформой 1.3.3»."""
+        lines = loader.ENV_EXAMPLE_FILE.read_text(encoding="utf-8").splitlines()
+        active = active_values()
+        for name in PLATFORM_1_3_3_COMMENTED:
+            with self.subTest(name=name):
+                self.assertNotIn(name, active)
+                self.assertIn(ONLY_WITH_1_3_3, description_above(lines, name))
 
     def test_max_channel_off(self) -> None:
         """Канал MAX выключен: ни одной активной MAX_*, закомментированы с умолчаниями compose."""

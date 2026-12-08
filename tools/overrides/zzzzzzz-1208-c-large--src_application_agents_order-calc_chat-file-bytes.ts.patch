@@ -1,0 +1,28 @@
+--- src/application/agents/order-calc/chat-file-bytes.ts
++++ src/application/agents/order-calc/chat-file-bytes.ts
+@@ -2,6 +2,7 @@
+ import type { AttachmentBundle, BotFileRef } from '@business-ai/core';
+ import type { ToolContext } from '@business-ai/core';
+ import { assertEmployeeChatTurn } from '@business-ai/core';
++import { attachmentInMemory, attachmentTooLargeText } from '../../attachment-files';
+ import { attachmentsSignal, safeAttachmentName } from './attachment-context';
+ import { releaseAttachments } from '../shared/attachment-release';
+ import type { ChatAttachmentsHost } from './read-chat-attachments';
+@@ -94,7 +95,16 @@
+       botFiles: [file],
+       signal: attachmentsSignal(context.signal, deps.attachmentMaxFileBytes),
+     });
+-    const downloaded = bundle.attachments[0];
++    const first = bundle.attachments[0];
++    // Таблица больше общего предела приходит файлом на диске (платформа 1.3.3), а вызывающему
++    // нужны байты: читаем его, пока жив файл спула (до `release()` ниже), и только если он не
++    // больше прежнего потолка вложения в памяти. Больше - отказ с пределом.
++    const loaded = first === undefined ? undefined : await attachmentInMemory(first);
++    if (loaded !== undefined && !loaded.ok) {
++      const name = labelOf(file);
++      return { status: 'failed', name, message: attachmentTooLargeText(name, loaded.limitBytes) };
++    }
++    const downloaded = loaded?.attachment;
+     if (downloaded !== undefined) {
+       return {
+         status: 'ok',

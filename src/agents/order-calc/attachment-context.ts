@@ -8,6 +8,14 @@ import type {
   ImageReadItem,
   ImageReader,
 } from '@business-ai/core';
+import {
+  attachmentDiskFile,
+  attachmentInMemory,
+  attachmentSha256,
+  attachmentTooLargeWhy,
+  readTextHead,
+} from '../../attachment-files';
+import { fileTimeoutMs } from '../../file-timeouts';
 
 /**
  * Сборка контекста расчёта из вложений заявки: скачанные файлы -> текст -> разделы «Из
@@ -19,7 +27,11 @@ import type {
 
 /** Сколько символов текста одного файла отдаём модели, если общий лимит больше. */
 export const ATTACHMENT_FILE_MAX_CHARS = 8_000;
-/** Общий дедлайн на чтение всех вложений заявки, мс: зависшее скачивание не держит ход. */
+/**
+ * Общий дедлайн на чтение всех вложений заявки, мс: зависшее скачивание не держит ход. Это срок
+ * для файлов до 100 МиБ; для большего предела файла он растёт с объёмом
+ * (см. {@link attachmentsReadTimeoutMs}).
+ */
 export const ATTACHMENTS_READ_TIMEOUT_MS = 60_000;
 /** Предел длины имени файла в пометках. */
 const NAME_MAX_CHARS = 120;
@@ -252,11 +264,28 @@ export function sniffAttachment(file: BitrixAttachment): SniffedAttachment {
 }
 
 /**
- * Сигнал чтения вложений: отмена хода (если есть) плюс общий дедлайн
- * {@link ATTACHMENTS_READ_TIMEOUT_MS}.
+ * Срок чтения вложений по пределу файла (п.11 от 08.12, таблицы до 500 МиБ):
+ * {@link ATTACHMENTS_READ_TIMEOUT_MS} плюс время на объём сверх 100 МиБ, с потолком
+ * (`fileTimeoutMs`). Размер файла до скачивания неизвестен: в ссылке на файл чата его нет,
+ * файлы задачи и сделки находятся по ходу чтения. Поэтому срок считается по самому большому
+ * файлу, который читатель вложений вообще скачает (его предел). Предел до 100 МиБ (на бою
+ * `B24_ATTACHMENT_MAX_BYTES` 20 МиБ) даёт ровно прежние 60 с.
+ *
+ * @param maxFileBytes Предел размера одного вложения у читателя, байт; нет - прежний срок.
  */
-export function attachmentsSignal(turnSignal?: AbortSignal): AbortSignal {
-  const deadline = AbortSignal.timeout(ATTACHMENTS_READ_TIMEOUT_MS);
+export function attachmentsReadTimeoutMs(maxFileBytes = 0): number {
+  return fileTimeoutMs(ATTACHMENTS_READ_TIMEOUT_MS, maxFileBytes);
+}
+
+/**
+ * Сигнал чтения вложений: отмена хода (если есть) плюс общий дедлайн
+ * {@link attachmentsReadTimeoutMs}.
+ *
+ * @param turnSignal Отмена хода.
+ * @param maxFileBytes Предел размера одного вложения у читателя, байт; нет - прежние 60 с.
+ */
+export function attachmentsSignal(turnSignal?: AbortSignal, maxFileBytes = 0): AbortSignal {
+  const deadline = AbortSignal.timeout(attachmentsReadTimeoutMs(maxFileBytes));
   return turnSignal === undefined ? deadline : AbortSignal.any([turnSignal, deadline]);
 }
 
@@ -359,10 +388,13 @@ async function extractText(
   file: BitrixAttachment,
   kind: AttachmentKind,
   parser: DocumentParser | undefined,
+  maxChars: number,
 ): Promise<
   | { ok: true; text: string; parserTruncated: boolean; needsOcr: boolean }
   | { ok: false; why: string }
 > {
+  const disk = attachmentDiskFile(file);
+  if (disk !== undefined) return extractDiskText(file, disk, kind, parser, maxChars);
   if (kind === 'text') {
     return {
       ok: true,
@@ -387,13 +419,54 @@ async function extractText(
   }
 }
 
+/**
+ * Текст вложения-таблицы на диске (платформа 1.3.3: таблица больше общего предела вложения
+ * приходит файлом спула, `bytes` пустые). csv читается только началом (текст всё равно режется
+ * по лимиту символов), xlsx и xls разбираются по пути (`parseFile`), без чтения в память.
+ * Разборщик без `parseFile` получает байты, только если файл не больше прежнего потолка в
+ * памяти; больше - пометка с пределом.
+ */
+async function extractDiskText(
+  file: BitrixAttachment,
+  disk: NonNullable<ReturnType<typeof attachmentDiskFile>>,
+  kind: AttachmentKind,
+  parser: DocumentParser | undefined,
+  maxChars: number,
+): Promise<
+  | { ok: true; text: string; parserTruncated: boolean; needsOcr: boolean }
+  | { ok: false; why: string }
+> {
+  try {
+    if (kind === 'text') {
+      const head = await readTextHead(disk, maxChars);
+      return {
+        ok: true,
+        text: decodePlainText(head.bytes),
+        parserTruncated: head.truncated,
+        needsOcr: false,
+      };
+    }
+    if (parser === undefined) return { ok: false, why: 'разбор документов не подключён' };
+    if (parser.parseFile !== undefined) {
+      const parsed = await parser.parseFile(file.name, disk);
+      return {
+        ok: true,
+        text: parsed.text,
+        parserTruncated: parsed.truncated,
+        needsOcr: parsed.needsOcr,
+      };
+    }
+    const loaded = await attachmentInMemory(file);
+    if (!loaded.ok) return { ok: false, why: attachmentTooLargeWhy(loaded.limitBytes) };
+    return await extractText(loaded.attachment, kind, parser, maxChars);
+  } catch (error) {
+    if (error instanceof CancelledError) throw error;
+    return { ok: false, why: PARSE_FAILED_WHY };
+  }
+}
+
 /** Источники, чьим файлам доверяем как данным заявки (как в saveIntakeRequest). */
 const TRUSTED_SOURCES: ReadonlySet<BitrixAttachment['source']> = new Set(['task', 'deal']);
-
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', bytes as BufferSource);
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
 
 /**
  * Один и тот же файл из разных мест (задача и её чат, сделка, личный чат) читаем один раз:
@@ -406,7 +479,8 @@ async function dedupeAttachments(
 ): Promise<{ unique: BitrixAttachment[]; notes: string[] }> {
   const groups = new Map<string, BitrixAttachment[]>();
   for (const file of attachments) {
-    const hash = await sha256Hex(file.bytes);
+    // Файл на диске (таблица до 500 МиБ) хэшируется потоком, в память не читается.
+    const hash = await attachmentSha256(file);
     const group = groups.get(hash);
     if (group === undefined) groups.set(hash, [file]);
     else group.push(file);
@@ -452,7 +526,9 @@ export async function buildAttachmentContext(
     let file = original;
     let kind = classifyAttachment(file.name, file.mime);
     let parseFile = file;
-    if (options.sniffContent === true) {
+    // Файл на диске платформа уже сверила по содержимому с расширением таблицы: формат - по
+    // имени, читать начало для распознавания не нужно.
+    if (options.sniffContent === true && attachmentDiskFile(original) === undefined) {
       // Формат по содержимому: разбор идёт под именем с верным расширением, а в пометках и
       // разделах остаётся исходное имя файла.
       const sniffed = sniffAttachment(original);
@@ -472,7 +548,7 @@ export async function buildAttachmentContext(
       notes.push(unreadNote(file.name, 'формат не поддерживается'));
       continue;
     }
-    const result = await extractText(parseFile, kind, parser);
+    const result = await extractText(parseFile, kind, parser, fileMax);
     if (!result.ok) {
       notes.push(
         unreadNote(
@@ -486,7 +562,8 @@ export async function buildAttachmentContext(
     }
     if (result.needsOcr) {
       // Скан без текстового слоя: текста нет, файл уходит в распознавание изображений.
-      const pages = await scannedPages(parseFile, parser);
+      const pages =
+        attachmentDiskFile(parseFile) === undefined ? await scannedPages(parseFile, parser) : [];
       if (pages.length === 0) notes.push(unreadNote(file.name, SCANNED_NOT_SUPPORTED_WHY));
       images.push(...pages);
       continue;

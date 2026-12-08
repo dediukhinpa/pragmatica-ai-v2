@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import type { ChatChannel, ChatFile, ChatMessage, IdempotencyKey } from '@business-ai/core';
+import type { TempDiskFile } from '@business-ai/core';
+import { claimDiskOwnership } from './agents/shared/disk-ownership';
 
 /**
  * Один файл правки за ход сотрудника (этап 9u, живой баг: агент прайсов за один ход прислал
@@ -12,6 +14,11 @@ import type { ChatChannel, ChatFile, ChatMessage, IdempotencyKey } from '@busine
  * рантайма (`assembly/turn-runtime-wrap.ts`) вызывает `flushTurnFiles`: каждый накопленный файл
  * уходит ОДИН раз. Вне хода сотрудника (плановый запуск, вложенный ход без внешнего контекста)
  * и при выключенном буфере файл уходит сразу, как раньше.
+ *
+ * Файл на диске (результат правки большой таблицы, до 500 МиБ) в память не читается: если
+ * отправитель предложил владение (`offerDiskOwnership`), буфер забирает файл, держит его на
+ * диске до конца хода и удаляет сам после отправки (п.9 от 07.12). Файл на диске без
+ * предложения по-прежнему читается в память: его отправитель удалит сразу после `sendFile`.
  *
  * Здесь же кэш последнего отправленного файла треда (для повторной отправки «той же копии»).
  * В журнал идут только коды и числа: имён файлов и текстов ошибок там нет.
@@ -48,6 +55,10 @@ export const TURN_FILE_DEFER_SKIPPED_EVENT = 'turn_file_defer_skipped';
 export const TURN_FILE_SEND_FAILED_EVENT = 'turn_file_send_failed';
 export const TURN_FILE_NOTE_FAILED_EVENT = 'turn_file_note_failed';
 export const TURN_FILE_FLUSHED_EVENT = 'turn_file_flushed';
+export const TURN_FILE_DISK_RELEASE_FAILED_EVENT = 'turn_file_disk_release_failed';
+
+/** Пустое содержимое файла, который лежит на диске. */
+const NO_CONTENT = new Uint8Array();
 
 /** Что увидит сотрудник, если файл не удалось отправить (имя файла в кавычках-ёлочках). */
 export function fileSendFailedText(fileName: string): string {
@@ -174,7 +185,13 @@ interface PendingFile {
   threadId: string;
   name: string;
   mimeType: string;
+  /** Содержимое в памяти; у файла на диске пустое. */
   content: Uint8Array;
+  /**
+   * Файл на диске, которым владеет буфер (забран у отправителя): удаляется после отправки или
+   * замены одноимённым файлом. `undefined` - файл в памяти или уже удалён.
+   */
+  disk: TempDiskFile | undefined;
   key: IdempotencyKey;
 }
 
@@ -270,6 +287,31 @@ async function sendNow(
   }
 }
 
+/**
+ * Удалить файл на диске, которым владеет буфер (один раз: ссылка снимается до удаления).
+ * Сбой удаления только в журнал: файл уже отправлен или заменён, ход не должен падать.
+ */
+async function releaseDisk(file: PendingFile): Promise<void> {
+  const disk = file.disk;
+  if (disk === undefined) return;
+  file.disk = undefined;
+  try {
+    await disk.dispose();
+  } catch {
+    emit(TURN_FILE_DISK_RELEASE_FAILED_EVENT);
+  }
+}
+
+/** Положить файл в хранилище; вернуть прежний одноимённый файл треда (его заменили). */
+function putPending(store: TurnFileStore, mapKey: string, file: PendingFile): PendingFile | null {
+  const replaced = store.pending.get(mapKey) ?? null;
+  const replacedBytes = replaced?.content.byteLength ?? 0;
+  store.pendingBytes = store.pendingBytes - replacedBytes + file.content.byteLength;
+  // Map.set по существующему ключу сохраняет позицию: порядок = первая регистрация имени.
+  store.pending.set(mapKey, file);
+  return replaced;
+}
+
 /** Отложить файл в хранилище хода. Вернуть `false`, если откладывать нельзя (лимит, чтение). */
 async function deferFile(
   store: TurnFileStore,
@@ -279,6 +321,17 @@ async function deferFile(
   key: IdempotencyKey,
 ): Promise<boolean> {
   const mapKey = `${threadId}\u0000${file.name}`;
+  // Предложенный файл на диске забираем синхронно (между проверкой закрытия хранилища и
+  // записью в него нет ожидания): память не тратится, предел отложенного не действует.
+  const owned = store.closed ? undefined : claimDiskOwnership(file.disk);
+  if (owned !== undefined) {
+    const { name, mimeType } = file;
+    const pending = { inner, threadId, name, mimeType, content: NO_CONTENT, disk: owned, key };
+    const replaced = putPending(store, mapKey, pending);
+    // Заменённый файл больше не уйдёт: если он на диске, удаляем его сейчас.
+    if (replaced !== null) await releaseDisk(replaced);
+    return true;
+  }
   const previous = store.pending.get(mapKey);
   const baseBytes = store.pendingBytes - (previous?.content.byteLength ?? 0);
   if (baseBytes + sizeOfFile(file) > config.pendingMaxBytes) {
@@ -298,18 +351,10 @@ async function deferFile(
   }
   // Хранилище могло закрыться, пока читали диск: тогда файл уходит сразу.
   if (store.closed) return false;
-  const replaced = store.pending.get(mapKey);
-  const replacedBytes = replaced?.content.byteLength ?? 0;
-  store.pendingBytes = store.pendingBytes - replacedBytes + content.byteLength;
-  // Map.set по существующему ключу сохраняет позицию: порядок = первая регистрация имени.
-  store.pending.set(mapKey, {
-    inner,
-    threadId,
-    name: file.name,
-    mimeType: file.mimeType,
-    content,
-    key,
-  });
+  const { name, mimeType } = file;
+  const pending = { inner, threadId, name, mimeType, content, disk: undefined, key };
+  const replaced = putPending(store, mapKey, pending);
+  if (replaced !== null) await releaseDisk(replaced);
   return true;
 }
 
@@ -353,28 +398,48 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Отправить отложенный файл с повторами; `true` - дошёл. */
-async function sendPending(file: PendingFile): Promise<boolean> {
-  for (let attempt = 1; attempt <= FLUSH_MAX_ATTEMPTS; attempt += 1) {
-    try {
-      await file.inner.sendFile(
-        file.threadId,
-        { name: file.name, mimeType: file.mimeType, content: file.content },
-        file.key,
-      );
-      rememberSentFile(file.threadId, {
-        name: file.name,
-        mimeType: file.mimeType,
-        content: file.content,
-      });
-      return true;
-    } catch {
-      if (attempt < FLUSH_MAX_ATTEMPTS) await sleep(config.retryDelayMs);
-    }
+/** Запомнить отправленный отложенный файл; файл на диске - только небольшой (читается). */
+async function rememberPending(file: PendingFile): Promise<void> {
+  const { name, mimeType } = file;
+  if (file.disk === undefined) {
+    rememberSentFile(file.threadId, { name, mimeType, content: file.content });
+    return;
   }
-  const bytes = file.content.byteLength;
-  emit(TURN_FILE_SEND_FAILED_EVENT, { attempts: FLUSH_MAX_ATTEMPTS, bytes });
-  return false;
+  if (file.disk.size > LAST_FILE_MAX_BYTES) return;
+  try {
+    const content = await readDiskFile(file.disk);
+    rememberSentFile(file.threadId, { name, mimeType, content });
+  } catch {
+    // Кэш вторичен: сбой чтения диска не отменяет уже отправленный файл.
+  }
+}
+
+/**
+ * Отправить отложенный файл с повторами; `true` - дошёл. Файл на диске уходит с диска (канал
+ * читает его сам) и удаляется после отправки при любом исходе.
+ */
+async function sendPending(file: PendingFile): Promise<boolean> {
+  const { name, mimeType } = file;
+  try {
+    for (let attempt = 1; attempt <= FLUSH_MAX_ATTEMPTS; attempt += 1) {
+      try {
+        const outgoing: ChatFile =
+          file.disk === undefined
+            ? { name, mimeType, content: file.content }
+            : { name, mimeType, content: NO_CONTENT, disk: file.disk };
+        await file.inner.sendFile(file.threadId, outgoing, file.key);
+        await rememberPending(file);
+        return true;
+      } catch {
+        if (attempt < FLUSH_MAX_ATTEMPTS) await sleep(config.retryDelayMs);
+      }
+    }
+    const bytes = file.disk?.size ?? file.content.byteLength;
+    emit(TURN_FILE_SEND_FAILED_EVENT, { attempts: FLUSH_MAX_ATTEMPTS, bytes });
+    return false;
+  } finally {
+    await releaseDisk(file);
+  }
 }
 
 /** Текстовая пометка сотруднику; сбой пометки только в журнал. */
@@ -416,30 +481,40 @@ export async function flushTurnFiles(
     store.pendingBytes = 0;
     store.closed = true;
     if (files.length === 0) return;
-    const threads = new Map<string, { inner: ChatChannel; keys: string[] }>();
-    let sent = 0;
-    for (const file of files) {
-      const thread = threads.get(file.threadId) ?? { inner: file.inner, keys: [] };
-      thread.keys.push(file.key);
-      threads.set(file.threadId, thread);
-      if (await sendPending(file)) {
-        sent += 1;
-      } else {
-        const key = noteKey('failed-file', file.threadId, [file.key]);
-        await sendNote(file.inner, file.threadId, fileSendFailedText(file.name), key);
-      }
+    try {
+      await sendAll(files, outcome);
+    } finally {
+      // Файлы на диске, до которых отправка не дошла (сбой посреди конца хода), не остаются.
+      for (const file of files) await releaseDisk(file);
     }
-    if (outcome === 'failed') {
-      for (const [threadId, thread] of threads) {
-        const key = noteKey('failed-turn', threadId, thread.keys);
-        await sendNote(thread.inner, threadId, TURN_FAILED_NOTE_TEXT, key);
-      }
-    }
-    const failedTurn = outcome === 'failed' ? 1 : 0;
-    emit(TURN_FILE_FLUSHED_EVENT, { files: files.length, sent, failedTurn });
   } catch {
     // Конец хода не должен падать из-за отправки файла.
   }
+}
+
+/** Отправить файлы хода по порядку и при ошибке хода - пометку на каждый тред. */
+async function sendAll(files: readonly PendingFile[], outcome: 'ok' | 'failed'): Promise<void> {
+  const threads = new Map<string, { inner: ChatChannel; keys: string[] }>();
+  let sent = 0;
+  for (const file of files) {
+    const thread = threads.get(file.threadId) ?? { inner: file.inner, keys: [] };
+    thread.keys.push(file.key);
+    threads.set(file.threadId, thread);
+    if (await sendPending(file)) {
+      sent += 1;
+    } else {
+      const key = noteKey('failed-file', file.threadId, [file.key]);
+      await sendNote(file.inner, file.threadId, fileSendFailedText(file.name), key);
+    }
+  }
+  if (outcome === 'failed') {
+    for (const [threadId, thread] of threads) {
+      const key = noteKey('failed-turn', threadId, thread.keys);
+      await sendNote(thread.inner, threadId, TURN_FAILED_NOTE_TEXT, key);
+    }
+  }
+  const failedTurn = outcome === 'failed' ? 1 : 0;
+  emit(TURN_FILE_FLUSHED_EVENT, { files: files.length, sent, failedTurn });
 }
 
 /** Сбросить кэш и настройки (только для тестов). */
