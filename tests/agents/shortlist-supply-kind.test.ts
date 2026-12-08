@@ -72,7 +72,7 @@ describe('сборка шорт-листа по виду запроса', () => 
     });
     await askManagerToChoose.execute({ ...input, version: built.version }, deps, CTX);
     expect(JSON.stringify(deps.chat.outbox)).toContain(
-      'Вид запроса: складская продукция с нанесением (по словам заявки: логотип)',
+      'Подбор по виду поставщика: складская продукция с нанесением (по словам заявки: логотип)',
     );
   });
 

@@ -380,8 +380,11 @@ function basisText(decision: RequestSupplyKindDecision): string {
 }
 
 /**
- * Строка шапки шорт-листа: вид запроса, откуда он и как по нему упорядочен список. Сотрудник
- * видит, почему наверху именно эти поставщики, и может поправить заявку, если вид не тот.
+ * Строка шапки шорт-листа: какой вид поставщика нужен по запросу, откуда это известно и как по
+ * нему упорядочен список. Сотрудник видит, почему наверху именно эти поставщики, и может
+ * поправить заявку, если вид не тот. Слов «вид запроса» в строке нет: так агент называет вид
+ * формы при проверке полноты, и сотрудник принял бы шапку за вопрос о форме (eval-кейс
+ * order-calc-other-form-complete).
  */
 export function supplyKindLine(decision: RequestSupplyKindDecision): string {
   const order = isCombinedSupplyKind(decision.kind)
@@ -389,7 +392,7 @@ export function supplyKindLine(decision: RequestSupplyKindDecision): string {
       'товара и исполнители нанесения'
     : 'сначала поставщики этого вида';
   return (
-    `Вид запроса: ${REQUEST_SUPPLY_KIND_LABELS[decision.kind]} (${basisText(decision)}); ` +
-    `${order}, поставщики без указанного вида — в конце.`
+    `Подбор по виду поставщика: ${REQUEST_SUPPLY_KIND_LABELS[decision.kind]} ` +
+    `(${basisText(decision)}); ${order}, поставщики без указанного вида — в конце.`
   );
 }

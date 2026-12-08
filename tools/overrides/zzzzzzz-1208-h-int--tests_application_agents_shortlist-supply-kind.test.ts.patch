@@ -1,0 +1,11 @@
+--- tests/application/agents/shortlist-supply-kind.test.ts
++++ tests/application/agents/shortlist-supply-kind.test.ts
+@@ -72,7 +72,7 @@
+     });
+     await askManagerToChoose.execute({ ...input, version: built.version }, deps, CTX);
+     expect(JSON.stringify(deps.chat.outbox)).toContain(
+-      'Вид запроса: складская продукция с нанесением (по словам заявки: логотип)',
++      'Подбор по виду поставщика: складская продукция с нанесением (по словам заявки: логотип)',
+     );
+   });
+ 
