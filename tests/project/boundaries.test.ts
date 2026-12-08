@@ -27,6 +27,8 @@ const OWNED_ROOT_FILES = [
   'form-scan.ts',
   'form-tools.ts',
   'specification-tools.ts',
+  // patch-141: пустая спецификация («шаблон спецификации») отдельным файлом.
+  'blank-specification.ts',
   'template-fill-report.ts',
   'value-sources.ts',
   'document-places.ts',

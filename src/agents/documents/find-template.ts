@@ -145,7 +145,8 @@ export const findTemplate = defineTool<FindTemplateInput, FindTemplateOutput, Do
     'шаблон выбран (match.template.path; при match.needsConfirmation=true назови ' +
     'его сотруднику и продолжай в том же ходе), ambiguous - выбери вероятный из ' +
     'match.candidates, назови его и предложи остальные в конце ответа, not_found или ' +
-    'file_missing - шаблона нет, скажи об этом.',
+    'file_missing - шаблона нет, скажи об этом. Шаблон СПЕЦИФИКАЦИИ - не шаблон договора: его ' +
+    'отправляет sendBlankSpecification (если он есть), findTemplate для него не нужен.',
   inputSchema: z.object({ query: z.string().min(1), kind: z.enum(DOCUMENT_KINDS).optional() }),
   outputSchema: z.object({
     templates: z.array(templateSchema),
