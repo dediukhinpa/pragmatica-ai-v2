@@ -479,3 +479,47 @@ describe('тип из Bitrix24 (решение владельца 08.12, веч�
     expect(await world.suppliers.getCard(card.id)).toEqual(first);
   });
 });
+
+describe('да/нет: «N» не пишется никогда (решение владельца 08.12)', () => {
+  const allNo = {
+    samples: 'N',
+    signalSamples: 'N',
+    designers: 'N',
+    marketing: 'N',
+    freeDelivery: 'N',
+    qualityControl: 'N',
+  } as const;
+
+  test('из «N» полей нет, и «не разобранным» оно не считается', () => {
+    const parsed = crmProfileFieldsOf({ profile: allNo });
+    expect(parsed.fields).toEqual({});
+    expect(parsed.unparsed).toEqual([]);
+  });
+
+  test('«Y» пишется как «да»', () => {
+    const parsed = crmProfileFieldsOf({
+      profile: { designers: 'Y', qualityControl: 'Y', freeDelivery: 'Y', samples: 'Y' },
+    });
+    expect(parsed.fields).toEqual({
+      hasOwnDesigners: true,
+      hasQualityControl: true,
+      freeDelivery: 'да',
+      samplesAvailable: true,
+    });
+  });
+
+  test('«N» при пустом поле карточки ничего не записывает', async () => {
+    const world = build();
+    const card = await seed(world, { name: 'Вега Трейд', inn: INN_ALPHA, statuses: ['new'] });
+    world.crm.set(company(1, 1, { title: 'Вега Трейд', inn: INN_ALPHA, profile: allNo }));
+    const result = await runSupplierCrmPass(world.deps, OPTIONS);
+    expect(result).toMatchObject({ enriched: 0, unchanged: 1 });
+    const after = await world.suppliers.getCard(card.id);
+    expect(after).toEqual(card);
+    expect(after?.hasOwnDesigners).toBeUndefined();
+    expect(after?.hasQualityControl).toBeUndefined();
+    expect(after?.samplesAvailable).toBeUndefined();
+    expect(after?.freeDelivery).toBeUndefined();
+    expect(after?.marketingSupport).toBeUndefined();
+  });
+});

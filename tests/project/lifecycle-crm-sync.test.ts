@@ -73,6 +73,9 @@ const RESULT: SupplierCrmSyncResult = {
   overLimit: 0,
   linked: 0,
   newlyMissing: 0,
+  boundLegalEntity: 0,
+  boundMerged: 0,
+  disputed: 0,
 };
 
 describe('parseCrmSyncArgs', () => {
@@ -83,6 +86,7 @@ describe('parseCrmSyncArgs', () => {
       maxCompanies: undefined,
       pageSize: undefined,
       pauseMs: undefined,
+      mergedMapPath: undefined,
     });
   });
 
