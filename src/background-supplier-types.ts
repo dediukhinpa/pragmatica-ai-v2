@@ -200,6 +200,7 @@ export async function runSupplierTypesCommand(
     unreadValueIds(
       crm.companies.map((company) => company.id),
       values,
+      field.code,
     ),
   );
   const incomplete = crm.incomplete || unread.size > 0;

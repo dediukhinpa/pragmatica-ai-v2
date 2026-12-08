@@ -17,7 +17,13 @@ import {
   type SupplierJudgeBudget,
 } from './disk-sync-supplier';
 import { supplierAskThreads } from './disk-sync-ask-recipient';
-import { readSupplierAnswer, readSupplierAsk, writeSupplierAsk } from './disk-sync-pending';
+import {
+  readSupplierAnswer,
+  readSupplierAsk,
+  writeSupplierAnswer,
+  writeSupplierAsk,
+} from './disk-sync-pending';
+import { exactNameMatches, priceFileSupplierName } from './disk-sync-file-name';
 import { createAutoSupplierCard } from '../suppliers/draft-card';
 import type { Supplier } from '../../kit/domain/models';
 import { selectImportablePriceFiles } from './stale-price-files';
@@ -432,6 +438,28 @@ async function decideFile(
 }
 
 /**
+ * Ожидающий ответа файл переименован: одна карточка с точным или нормализованным совпадением
+ * названия из нового имени - она и есть поставщик. Решение записывается как ответ: вопрос снят
+ * (в ожидающих его больше нет), следующие проходы берут файл как отвеченный. Иначе - `null`,
+ * файл ждёт ответа дальше.
+ */
+async function resolveRenamedByName(
+  deps: PricesDeps,
+  entry: FileEntry,
+  suppliers: readonly Supplier[],
+): Promise<string | null> {
+  const name = priceFileSupplierName(entry.path);
+  if (name === null) return null;
+  const [only, ...rest] = exactNameMatches(name, suppliers);
+  if (only === undefined || rest.length > 0) return null;
+  await writeSupplierAnswer(requireState(deps), entry.hash, {
+    supplierId: only.id,
+    answeredAt: deps.clock.now().toISOString(),
+  });
+  return only.id;
+}
+
+/**
  * Определить поставщика каждого подходящего файла до постановки поручения. Предела по числу
  * файлов нет (решение владельца 08.12): за проход - все новые и изменённые. Ограничено только
  * время запуска: что не успели (или отменено таймаутом), откладывается продолжению прохода.
@@ -449,8 +477,19 @@ async function resolveTickFiles(
   let suppliers: Supplier[] | null = null;
   for (const entry of prices) {
     const answer = await readSupplierAnswer(state, entry.hash);
+    const ask = answer === null ? await readSupplierAsk(state, entry.hash) : null;
     // Вопрос уже задан: ждём ответа, файл не читаем заново и время не расходуем.
-    if (answer === null && (await readSupplierAsk(state, entry.hash)) !== null) {
+    if (ask !== null) {
+      if (ask.path !== entry.path) {
+        // Файл переименовали, пока ждали ответа (ревью patch-135, находка 5): точное совпадение
+        // по новому имени решает без сотрудника. Модель здесь не зовётся.
+        suppliers ??= await listAllSuppliers(deps.suppliers);
+        const supplierId = await resolveRenamedByName(deps, entry, suppliers);
+        if (supplierId !== null) {
+          result.taken.push({ entry, supplierId });
+          continue;
+        }
+      }
       result.waiting.push(entry.path);
       continue;
     }

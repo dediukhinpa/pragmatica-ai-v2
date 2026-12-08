@@ -21,6 +21,7 @@ import {
   type FullPricesDeps,
 } from './prices-support';
 import { SUPPLIER_ID } from './support';
+import { listPendingSupplierFiles } from '../../src/agents/prices/disk-sync-pending';
 
 /**
  * П.4 доработок 07.12: поставщик в имени файла прайса. Точное и нормализованное совпадение -
@@ -322,5 +323,50 @@ describe('поставщик из имени файла в проходе по �
     expect(questions()[0]).toContain('Ромашка');
     expect(questions()[0]).toContain('Лотос');
     expect(calls).toEqual([]);
+  });
+});
+
+describe('переименование файла, который ждёт ответа (ревью patch-135, находка 5)', () => {
+  const CONTENT = 'Наименование,Цена\nБолт,77';
+  const putAs = (path: string): void => {
+    (deps.files as MemoryFileSource).put(path, encode(CONTENT), MTIME);
+  };
+  const rename = (from: string, to: string): void => {
+    (deps.files as MemoryFileSource).remove(from);
+    putAs(to);
+  };
+
+  test('новое имя точно называет поставщика: импорт в него, вопрос снят, без модели', async () => {
+    judgeAnswers('1');
+    putAs('Прайс 1.csv');
+    expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ suppliersAsked: 1 });
+    rename('Прайс 1.csv', 'МеталлТорг прайс 12.2026.csv');
+    const result = await runPriceDiskSync(deps, scheduler);
+    expect(result).toMatchObject({ enqueued: 1, suppliersAsked: 0, suppliersCreated: 0 });
+    expect((await queued())[0]).toContain(`supplierId=${SUPPLIER_ID}`);
+    expect(await listPendingSupplierFiles(deps.state!)).toEqual([]);
+    expect(questions()).toHaveLength(1);
+    expect(calls).toEqual([]);
+  });
+
+  test('новое имя без точного совпадения: ждёт дальше, без модели и нового вопроса', async () => {
+    judgeAnswers('1');
+    putAs('Прайс 1.csv');
+    await runPriceDiskSync(deps, scheduler);
+    rename('Прайс 1.csv', 'Северный прайс.csv');
+    const result = await runPriceDiskSync(deps, scheduler);
+    expect(result).toMatchObject({ enqueued: 0, suppliersAsked: 0, suppliersCreated: 0 });
+    expect(await queued()).toEqual([]);
+    expect(await listPendingSupplierFiles(deps.state!)).toHaveLength(1);
+    expect(questions()).toHaveLength(1);
+    expect(calls).toEqual([]);
+  });
+
+  test('имя не менялось: ждёт ответа как раньше, повторной сверки нет', async () => {
+    putAs('Прайс 1.csv');
+    await runPriceDiskSync(deps, scheduler);
+    await deps.suppliers.upsert({ id: 's-p', name: 'Прайс' });
+    expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ enqueued: 0 });
+    expect(await listPendingSupplierFiles(deps.state!)).toHaveLength(1);
   });
 });
