@@ -1911,3 +1911,81 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   режим 755 в git v2 ставить не на что (см. пункт выше про `203/EXEC`).
 - Проверка «каждый маршрут, который вызывает app, не отвечает 404» (главный урок G6/G7) теперь
   часть preflight `cutover.sh`, `rehearse.sh` и патча G8 (раздел 2.1).
+
+## 5у. patch-143 Z3: директор из ЕГРЮЛ по всей базе (разовая команда)
+
+Что делает: поставщики с ИНН юрлица (10 цифр) без роли директора -> ЕГРЮЛ ФНС по ИНН
+(egrul.nalog.ru: поиск POST + результат JSON, не чаще 1 запроса в 3 с, примерно 6 с на
+поставщика) -> те же правила, что у автосохранения: только пустая роль, только полное ФИО,
+без управляющих, ликвидаторов и врио; источник контакта - «Найдено автоматически: ЕГРЮЛ ФНС,
+<дата>». Владельцев проход не пишет (в ответе ЕГРЮЛ их нет; их добавляет автосохранение при
+шорт-листах со страниц запасных реестров). Капча или отказ ЕГРЮЛ не обходятся: проход
+останавливается (код 3), курсор остаётся на последнем пройденном поставщике.
+
+Запуск - связной после «да» владельца и резервной копии, после выкатки образа `app` с patch-143
+(команда в образе: `src/registry-fill-cli.ts`). Разовый контейнер из образа работающего `app`,
+его окружение, сети базы и выхода наружу. На экране - только числа; ФИО - только в базе и в
+`--people-file` (права 600) в каталоге на сервере.
+
+```bash
+set -euo pipefail
+APP="$(docker ps -q --filter label=com.docker.compose.project=pragmatika \
+  --filter label=com.docker.compose.service=app)"
+IMG="$(docker inspect -f '{{.Image}}' "$APP")"
+WORK=/srv/pragmatika-eval/registry-fill-143
+install -d -m 700 "$WORK"
+run_fill() {
+  docker run --rm --network pragmatika_backend --network pragmatika_egress --memory 512m \
+    --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    --env-file <deploy>/.env --env-file <deploy>/secrets.env \
+    -v "$WORK:/work" --entrypoint bun "$IMG" src/registry-fill-cli.ts "$@"
+}
+# 1. Пробный проход на 20 поставщиках, затем на всей базе (ничего не пишет; числа - владельцу).
+run_fill --limit 20 --cursor-file /work/dry-20.cursor --people-file /work/dry-people.jsonl
+run_fill --cursor-file /work/dry.cursor --people-file /work/dry-people.jsonl
+```
+
+2. **Резервная копия** - как в разделе видов поставщиков (дамп `pg_dump -Fc` с проверкой
+   `pg_restore --list`) плюс копия контактов для точечного отката:
+
+   ```bash
+   PG="$(sudo docker ps -q --filter label=com.docker.compose.project=pragmatika \
+     --filter label=com.docker.compose.service=postgres)"
+   sudo docker exec "$PG" psql -U pragmatika pragmatika -c \
+     "CREATE TABLE supplier_contacts_before_fill_143 AS SELECT * FROM supplier_contacts"
+   ```
+
+3. **Запись** (тот же `run_fill`, свой курсор). Обрыв, капча (код 3) или предел запросов -
+   повторить ту же команду позже: курсор продолжит с места.
+
+   ```bash
+   run_fill --apply --max-requests 2400 --cursor-file /work/apply.cursor \
+     --people-file /work/apply-people.jsonl
+   ```
+
+4. **Проверка.** Повторный пробный проход с новым курсором: «Записал бы: 0», «Директор уже
+   есть» вырос на число записанных.
+
+Ключи: `--limit N`, `--offset N` (после курсора), `--max-requests N` (запросов к ЕГРЮЛ за
+запуск, по умолчанию 2400), `--cursor-file` (JSON с последним id и режимом; курсор пробного
+прохода для записи не годится), `--people-file` (JSON-строки id, роль, ФИО - только на сервере).
+Коды выхода: 0 - список или предел пройден, 1 - ошибка, 3 - ЕГРЮЛ на паузе, отказал или закрыт
+robots.txt.
+
+**Откат** (пока менеджеры не правили контакты): вернуть контакты поставщиков, которым проход
+добавил директора, из копии шага 2.
+
+```bash
+sudo docker exec "$PG" psql -U pragmatika pragmatika -v ON_ERROR_STOP=1 -c "BEGIN;
+CREATE TEMP TABLE fill_ids AS SELECT DISTINCT supplier_id FROM supplier_contacts
+  WHERE source LIKE '%ЕГРЮЛ ФНС, %';
+DELETE FROM supplier_contacts WHERE supplier_id IN (SELECT supplier_id FROM fill_ids);
+INSERT INTO supplier_contacts SELECT * FROM supplier_contacts_before_fill_143
+  WHERE supplier_id IN (SELECT supplier_id FROM fill_ids);
+COMMIT;"
+```
+
+Автосохранение (`SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true`, строку кладёт сборщик в
+`deploy/patch-141/patch.sh`): при шорт-листе директор берётся сначала из ЕГРЮЛ, затем со
+страниц запасных реестров; страницы реестров из выдачи читаются, только если их путь разрешён
+robots.txt (кэш правил - сутки; robots недоступен - страница не читается).
