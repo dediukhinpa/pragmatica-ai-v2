@@ -1,0 +1,66 @@
+import {
+  MemoryChatChannel,
+  MemoryCrm,
+  applyIdentifierSettings,
+  createPgClient,
+  registerEventSeverity,
+} from '@business-ai/adapters';
+import { setPiiAllowedWords } from '@business-ai/core';
+import { composeProduction, loadProductionConfig } from '@business-ai/core/compose';
+
+import type { SupplierDigester } from '../../src/kit/ports/web-candidate-model';
+import { pragmatikaRuntime } from '../../src/runtime';
+import type { UsageMeter } from './model-run';
+
+/*
+ * Модель сводки - та же, что у приложения на бою: конфигурация из окружения app той же
+ * загрузкой, сборка приложения как у разовых команд (`src/background-cli.ts`: заглушки чата и
+ * CRM, без прогрева ящиков), порт `orderCalc.supplierDigester` из собранных зависимостей. Значит,
+ * маршрут шлюза (`webPageModels` при отдельном маршруте страниц, иначе `models`), алиас
+ * `modelOf('order-calc')` и псевдонимизация - боевые. Подменяется только fetch: через счётчик
+ * расхода (числа токенов, без текстов).
+ */
+
+/** Записей в заглушке чата: сводка в чат не пишет. */
+const STUB_CHAT_RECORDS = 10;
+
+/** Модель сводки для замера и закрытие собранного приложения. */
+export interface DigestModel {
+  digester: SupplierDigester;
+  close(): Promise<void>;
+}
+
+/** Собрать приложение по окружению процесса и взять боевую модель сводки. */
+export async function appDigestModel(meter: UsageMeter): Promise<DigestModel> {
+  // Манифест подключается здесь: без `--model` замер не тянет сборку приложения.
+  const { pragmatikaProject: project } = await import('../../src/project');
+  const config = loadProductionConfig(process.env, project);
+  applyIdentifierSettings(process.env);
+  registerEventSeverity(project.eventSeverity, {
+    allowOverride: project.eventSeverityOverrides,
+  });
+  setPiiAllowedWords([...project.piiAllowedWords, ...config.agents.piiAllowedWords]);
+  const db = createPgClient({
+    url: config.database.url,
+    maxConnections: config.database.poolSize,
+  });
+  const extra = project.ports?.({ config, portal: undefined, db });
+  const app = composeProduction(
+    config,
+    {
+      chat: new MemoryChatChannel({ maxRecords: STUB_CHAT_RECORDS }),
+      crm: new MemoryCrm(new Map()),
+      ...(extra === undefined ? {} : { extra }),
+    },
+    project,
+    { mailWarmUp: false, db, fetchFn: meter.fetch },
+  );
+  const digester = pragmatikaRuntime()?.orderCalc.supplierDigester;
+  if (digester === undefined) {
+    await app.close();
+    throw new Error(
+      'Сводка выключена в окружении (SUPPLIER_DIGEST_ENABLED, WEB_SEARCH_MODEL_ENABLED)',
+    );
+  }
+  return { digester, close: () => app.close() };
+}
