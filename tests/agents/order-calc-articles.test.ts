@@ -123,6 +123,16 @@ describe('артикулы из прайса', () => {
     expect(found?.goodsUnchecked).toBeUndefined();
   });
 
+  test('строка прайса, ставшая ценой, - и артикул, не «Артикулы: нет данных»', async () => {
+    const deps = await seed([{ id: 'a', kinds: ['stock'], rows: MUGS }]);
+    // Проверять нечем: цена - самая дешёвая строка выдачи, хотя слова позиции совпали не все.
+    deps.priceRelevance = undefined;
+    const found = await candidateOf(deps, 'a');
+    expect(found?.prices?.map((price) => price.amount)).toEqual([10]);
+    expect(found?.articles?.map((sample) => sample.sku)).toContain('G-1');
+    expect(found?.articles?.find((sample) => sample.sku === 'G-1')).toMatchObject({ amount: 10 });
+  });
+
   test('похожий товар - только без точных и с пометкой, отвергнутый - никогда', async () => {
     const deps = await seed([
       { id: 'a', kinds: ['stock'], rows: MUGS },

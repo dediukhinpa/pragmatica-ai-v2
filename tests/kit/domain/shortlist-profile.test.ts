@@ -60,13 +60,32 @@ describe('технология нанесения', () => {
     for (const name of ['УФ DTF', 'DTF', 'УФ-печать', 'Лазерная гравировка', 'Тиснение']) {
       expect(names(all, name)).toEqual([name]);
     }
-    expect(names(all, 'печать логотипа')).toEqual([]);
-    expect(names(all, '')).toEqual([]);
+    // Технология не названа (п.9, patch-142): основные технологии поставщика, не «нет данных».
+    const main = all.slice(0, OFFERINGS_PER_KIND_MAX).map((offering) => offering.name);
+    expect(names(all, 'печать логотипа')).toEqual(main);
+    expect(names(all, '')).toEqual(main);
+  });
+
+  test('технология не названа: сначала технологии с ценами, затем без, не больше предела', () => {
+    const offerings = [
+      branding('Вышивка'),
+      branding('Тампопечать', { prices: 'от 15 ₽ за цвет' }),
+      branding('Гравировка'),
+      branding('Шелкография', { prices: 'от 20 ₽' }),
+      branding('Сублимация'),
+    ];
+    expect(names(offerings, 'с логотипом')).toEqual(['Тампопечать', 'Шелкография', 'Вышивка']);
+    const [first] = matchOfferings(offerings, { products: [], technology: '' });
+    expect(first?.prices).toBe('от 15 ₽ за цвет');
   });
 
   test('исключённая технология нужной не считается', () => {
     expect([...technologiesOf('шелкография, без вышивки')]).toEqual(['silk']);
+    // Исключённая технология не показывается и среди основных технологий поставщика.
     expect(names([branding('Вышивка')], 'кроме вышивки')).toEqual([]);
+    expect(names([branding('Вышивка'), branding('Тампопечать')], 'кроме вышивки')).toEqual([
+      'Тампопечать',
+    ]);
     for (const text of [
       'не вышивка, а шелкография',
       'шелкография, без цветной вышивки',

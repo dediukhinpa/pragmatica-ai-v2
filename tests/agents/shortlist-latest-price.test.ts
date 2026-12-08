@@ -123,7 +123,7 @@ describe('шорт-лист берёт свежую цену позиции', ()
       ],
     };
     const text = entryLines(entry, 0).join('\n');
-    expect(text).toContain('81,37 ₽ (прайс от 03.10.2026) (с НДС)');
+    expect(text).toContain('81,37 ₽ (прайс от 03.10.2026), с НДС');
     expect(text).not.toContain('старше года');
   });
 

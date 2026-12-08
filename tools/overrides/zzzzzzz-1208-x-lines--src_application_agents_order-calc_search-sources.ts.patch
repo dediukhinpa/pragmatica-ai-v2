@@ -1,0 +1,23 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -966,6 +966,20 @@
+             list.push(articleSampleOf(query, row, deps.clock.now(), grade === 'analog'));
+             articlesOf.set(row.supplierId, list);
+           }
++          // Строка прайса, ставшая ценой, - тоже артикул (п.9, patch-142): цена по части слов
++          // или без проверки моделью в артикулы не попадала, и у готовой продукции рядом с ценой
++          // стояло «Артикулы: нет данных». Пометки «приблизительно» и «похожий» сохраняются;
++          // повтор той же строки `pickArticles` схлопывает.
++          const articleRows = new Set(articles.map(({ row }) => row));
++          for (const price of prices) {
++            if (articleRows.has(price)) continue;
++            const list = articlesOf.get(price.supplierId) ?? [];
++            list.push({
++              ...articleSampleOf(query, price, deps.clock.now(), analogs.has(price)),
++              ...(approximate.has(price) ? { approximate: true as const } : {}),
++            });
++            articlesOf.set(price.supplierId, list);
++          }
+           for (const [documentId, supplierId] of documents) {
+             const entry = documentsOf.get(supplierId) ?? { queries: new Set(), documentId };
+             entry.queries.add(query);

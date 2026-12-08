@@ -1,16 +1,7 @@
 import { DomainError, safeCell } from '@business-ai/core';
-import {
-  formatPrice,
-  formatPriceTiers,
-  formatPriceWithQualifier,
-  type MarketPriceSample,
-} from '../../kit/domain/market-price';
-import { formatSupplierRating } from '../../kit/domain/supplier-rating';
 import { SHORTLIST_ARTICLES_MAX } from '../../kit/domain/shortlist-articles';
 import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
-import { type ShortlistProposal, webPricesOf } from '../../kit/domain/shortlist';
-import { withWebNote } from '../../kit/domain/supplier-enrichment';
-import { normalizeUnit } from '../../kit/domain/units';
+import { type ShortlistProposal } from '../../kit/domain/shortlist';
 import type { TableCell, TableSheet } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
 import { SUMMARY_FILE_FORMAT } from './deps';
@@ -18,35 +9,32 @@ import { requestLabel } from './request-title';
 import {
   DEFAULT_REQUEST_LABEL,
   FOUND_LABEL,
+  GOODS_UNCHECKED_NOTE,
   OFFERING_LABELS,
-  SIMILAR_NOTE,
   UNCHECKED_NOTES,
   foundOnSites,
-  articleText,
   kindsText,
-  noOfferingsText,
+  noArticlesText,
   offeringText,
+  offeringsValue,
+  shownArticleText,
+  shownArticles,
 } from './shortlist-message';
 import {
   contactsText,
-  dateNotes,
-  telegramPriceNoted,
   leadTimeText,
-  placeText,
-  priceLabel,
   siteOf,
   sourceLabel,
-  vatNote,
   webContactsText,
   webMatchWarning,
-  webPlaceText,
-  webPriceText,
 } from './shortlist-message';
 
 /**
- * Файл Excel с полной таблицей шорт-листа (этап 113): карточки в чате показывают до трёх цен
- * и без сравнения, а менеджеру нужны все цены, тиражи и обоснование рейтинга в одном месте.
- * Таблицу строит код; контакты поставщиков уходят только менеджеру в чат и в модель не идут.
+ * Файл Excel с полной таблицей шорт-листа (этап 113; решение владельца 08.12 - файл остаётся):
+ * карточки в чате показывают до трёх артикулов, а здесь все артикулы и предложения. Столбцы -
+ * те же элементы ТЗ п.9, что и строка в чате: «Стоимость», «Минимальная цена», «Рейтинг» и
+ * «Город» убраны (patch-142). Таблицу строит код; контакты поставщиков уходят только менеджеру
+ * в чат и в модель не идут. Оформление - общий слой xlsx проекта (экспортёр за портом).
  */
 
 type Entry = ShortlistProposal['entries'][number];
@@ -58,10 +46,6 @@ export const SHORTLIST_INFO_SHEET_NAME = 'Заявка';
 const FILE_NAME_PREFIX = 'Шорт-лист_';
 /** Символы, недопустимые в имени файла на портале и в файловых системах. */
 export const FILE_NAME_FORBIDDEN = /[\\/:*?"<>|\s]+/gu;
-/** Пометка цены, как в карточке чата. */
-const APPROXIMATE_NOTE = '(приблизительно, по части слов позиции)';
-const RATING_MODEL_LABEL = 'оценка модели';
-const RATING_RULE_LABEL = 'по правилу';
 /** Разделитель нескольких значений в одной ячейке: перенос строки. */
 const CELL_SEPARATOR = '\n';
 /** Пустое сведение в таблице (решение владельца 28.10: все колонки ТЗ заполнены всегда). */
@@ -72,12 +56,7 @@ export const SHORTLIST_COLUMNS = [
   '№',
   'Поставщик',
   'Источник',
-  'Стоимость',
-  'Минимальная цена',
   'Срок',
-  'Рейтинг',
-  'Обоснование рейтинга',
-  'Город/адрес',
   'Контакты',
   'Сайт',
   'Пометки',
@@ -89,139 +68,44 @@ export const SHORTLIST_COLUMNS = [
   'Почему в списке',
 ] as const;
 
-/** Одна цена текстом: тиражи, «от»/диапазон, справка о неподтверждённой, «приблизительно». */
-function priceCell(price: MarketPriceSample): string {
-  const [onlyTier, ...moreTiers] = price.tiers ?? [];
-  const tiers =
-    price.tiers === undefined
-      ? ''
-      : ` (${formatPriceTiers(price.tiers, price.currency, price.tierBasis)})`;
-  const value =
-    onlyTier !== undefined && moreTiers.length === 0 && price.tiers !== undefined
-      ? formatPriceTiers(price.tiers, price.currency, price.tierBasis)
-      : `${formatPriceWithQualifier(price)}${tiers}`;
-  const note = price.unconfirmed === undefined ? '' : ` (${price.unconfirmed})`;
-  // Близкий товар по оценке модели подписан так же, как у веба; прочее приблизительное - по словам.
-  const rough =
-    price.similar === true
-      ? ` (${SIMILAR_NOTE})`
-      : price.approximate === true
-        ? ` ${APPROXIMATE_NOTE}`
-        : '';
-  const terms = price.note === undefined ? '' : ` (${price.note})`;
-  const text = `${value}${dateNotes(price)} (${vatNote(price.vat)})${terms}${note}${rough}`;
-  const label = priceLabel(price);
-  return label === undefined ? text : `${label}: ${text}`;
-}
-
-/** Все цены поставщика; цена со страницы веб-кандидата - только если цен из базы нет. */
-function pricesCell(entry: Entry): string {
-  const prices = entry.prices ?? [];
-  const web = webPricesOf(entry);
-  if (prices.length === 0 && web.length > 0) {
-    return web.map((price) => webPriceText(price, price.currency)).join(CELL_SEPARATOR);
-  }
-  // Цены из канала: пометка у каждой такой цены, как у цен со страниц сайтов.
-  return prices.map((price) => telegramPriceNoted(price, priceCell(price))).join(CELL_SEPARATOR);
-}
-
-/** Выборка цен для минимума: цены с пометкой «приблизительно» в расчёт не берём. */
-type StatSample = Pick<
-  MarketPriceSample,
-  'amount' | 'currency' | 'unit' | 'item' | 'vat' | 'fromTelegram'
->;
-
-function statsSamples(entry: Entry): StatSample[] {
-  const prices = entry.prices ?? [];
-  const samples = prices.length === 0 ? webPricesOf(entry) : prices;
-  return samples.filter((price) => price.approximate !== true);
-}
-
-/** Считается ли минимум по ценам со страниц (цен базы нет): тогда он из интернета. */
-function statsFromWeb(entry: Entry): boolean {
-  return (entry.prices ?? []).length === 0 && webPricesOf(entry).length > 0;
-}
-
 /**
- * Минимальная цена по группам одной позиции, валюты, единицы и признака НДС. НДС в ключе
- * группы: цена с НДС и без НДС несопоставимы (ревью этапа 214); у строки группы стоит та же
- * пометка НДС, что у цены. Средней здесь нет (решение владельца 01.12.2026, п.6).
- */
-function minPriceCell(entry: Entry): string {
-  const groups = new Map<string, StatSample[]>();
-  for (const sample of statsSamples(entry)) {
-    const key = JSON.stringify([
-      sample.item ?? '',
-      sample.currency,
-      sample.unit === undefined ? '' : normalizeUnit(sample.unit),
-      vatNote(sample.vat),
-      // Цены базы и канала в одну группу не смешиваются (у канала своя пометка).
-      sample.fromTelegram === true,
-    ]);
-    groups.set(key, [...(groups.get(key) ?? []), sample]);
-  }
-  const lines: string[] = [];
-  const fromWeb = statsFromWeb(entry);
-  for (const group of groups.values()) {
-    const [first] = group;
-    if (first === undefined) continue;
-    const amounts = group.map((sample) => sample.amount);
-    const min = formatPrice({
-      amount: Math.min(...amounts),
-      currency: first.currency,
-      unit: first.unit,
-    });
-    const head = first.item === undefined ? '' : `${first.item}: `;
-    const text = `${head}${min} (${vatNote(first.vat)})`;
-    // Минимум по ценам страниц - тоже сведение из интернета, по ценам канала - из канала.
-    if (fromWeb) lines.push(withWebNote(text));
-    else lines.push(telegramPriceNoted(first, text));
-  }
-  return lines.join(CELL_SEPARATOR);
-}
-
-function ratingCell(entry: Entry): string {
-  return entry.rating === null || entry.rating === undefined
-    ? ''
-    : formatSupplierRating(entry.rating);
-}
-
-/** Обоснование: источник оценки (модель или правило) и текст, если он есть. */
-function ratingWhyCell(entry: Entry): string {
-  if (entry.rating === null || entry.rating === undefined) return '';
-  const mark = entry.ratingSource === 'model' ? RATING_MODEL_LABEL : RATING_RULE_LABEL;
-  return entry.ratingRationale === undefined ? mark : `${mark}: ${entry.ratingRationale}`;
-}
-
-/**
- * Пометки строки: только предупреждение о совпадении данных из интернета. Пометок «не проверено,
- * не проверено» и «нет контактов» в шорт-листе нет (решение владельца 28.10), как и в сообщении.
+ * Пометки строки: «товары не проверены» (patch-142) и предупреждение о совпадении данных из
+ * интернета. Пометок «не проверено» и «нет контактов» в шорт-листе нет (решение владельца
+ * 28.10), как и в сообщении.
  */
 function notesCell(entry: Entry): string {
-  return webMatchWarning(entry) ?? '';
+  const warning = webMatchWarning(entry);
+  return [
+    ...(entry.goodsUnchecked === true ? [GOODS_UNCHECKED_NOTE] : []),
+    ...(warning === undefined ? [] : [warning]),
+  ].join(CELL_SEPARATOR);
 }
 
 function orNoData(value: string): string {
   return value.trim() === '' ? NO_DATA : value;
 }
 
-/** Артикулы готовой продукции, по одному на строку ячейки; у других видов ячейка пустая. */
+/**
+ * Артикулы (строки прайса или цены со страницы), по одному на строку ячейки - те же, что в чате
+ * (`shownArticles`). Строк нет: у готовой продукции - «нет данных», товары не проверены - так и
+ * сказано, у других видов ячейка пустая.
+ */
 function articlesCell(entry: Entry): string {
-  if (entry.kinds?.includes('stock') !== true) return '';
-  return orNoData(
-    (entry.articles ?? [])
-      .slice(0, SHORTLIST_ARTICLES_MAX)
-      .map((price) => articleText(price, price.currency, { description: true }))
-      .join(CELL_SEPARATOR),
-  );
+  const articles = shownArticles(entry);
+  if (articles.length === 0) return noArticlesText(entry) ?? '';
+  return articles
+    .slice(0, SHORTLIST_ARTICLES_MAX)
+    .map((article) => shownArticleText(article, article.price.currency, { description: true }))
+    .join(CELL_SEPARATOR);
 }
 
 /** Предложения вида, по одному на строку ячейки; у других видов ячейка пустая. */
 function offeringsCell(entry: Entry, kind: (typeof OFFERING_LABELS)[number][0]): string {
   if (entry.kinds?.includes(kind) !== true) return '';
   const own = (entry.offerings ?? []).filter((offering) => offering.kind === kind);
-  if (own.length === 0) return noOfferingsText(entry, kind);
-  return own.map((offering) => offeringText(offering, { description: true })).join(CELL_SEPARATOR);
+  const shown = own.map((offering) => offeringText(offering, { description: true }));
+  // Нанесение без названной технологии - с пометкой «основные технологии», как в чате.
+  return offeringsValue(entry, kind, shown, '', CELL_SEPARATOR);
 }
 
 /** Найденное на сайтах; проверка не закончена - так и написано. */
@@ -248,12 +132,7 @@ function entryRow(entry: Entry, index: number): TableCell[] {
     index + 1,
     entry.name,
     entry.sources.map((source) => sourceLabel(source)).join(', '),
-    orNoData(pricesCell(entry)),
-    minPriceCell(entry),
     orNoData(leadTimeText(entry)),
-    orNoData(ratingCell(entry)),
-    ratingWhyCell(entry),
-    orNoData(placeText(entry) || webPlaceText(entry)),
     orNoData(contactsText(entry) || webContactsText(entry)),
     siteOf(entry)?.text ?? '',
     notesCell(entry),

@@ -113,15 +113,15 @@ describe('шорт-лист карточками', () => {
     expect(message.text).toContain('Можно ответить своими словами');
   });
 
-  test('карточка: жирное имя с источником, цена primary, до 3 цен и «и ещё N»', () => {
+  test('карточка: жирное имя с источником, до 3 цен артикулами и «Ещё артикулов: N»', () => {
     const blocks = message.blocks ?? [];
     expect(blocks[0]).toEqual({ kind: 'message', text: '[B]1. Поставщик 1[/B] · из базы' });
     const second = blocks.filter((block) => block.kind === 'grid')[1];
     const rows = second?.kind === 'grid' ? second.rows : [];
-    const row = rows.find((r) => r.name === 'Стоимость');
-    expect(row?.tone).toBe('primary');
-    expect(row?.value.split('; ')).toHaveLength(CARD_PRICES_SHOWN + 1);
-    expect(row?.value).toContain('и ещё 2');
+    // «Стоимости» нет (п.9, patch-142): цены прайса - артикулами.
+    expect(rows.find((r) => r.name === 'Стоимость')).toBeUndefined();
+    expect(rows.filter((r) => r.name.startsWith('Артикул '))).toHaveLength(CARD_PRICES_SHOWN);
+    expect(rows.find((r) => r.name === 'Ещё артикулов')?.value).toBe('2');
   });
 
   test('шапка: заголовок, название заявки (не id), сколько сравнено; призыв один раз внизу', () => {
@@ -135,7 +135,8 @@ describe('шорт-лист карточками', () => {
     expect(lead.at(-1)).toBe('Из 20 сравнённых кандидатов в шорт-листе — 10.');
     for (const text of [message.text, message.blocksLead ?? '']) {
       expect(text).not.toContain('до вашего ответа');
-      expect(text).not.toContain('Ещё');
+      // «Ещё артикулов» - часть строки поставщика, не приглашение «ещё 10».
+      expect(text).not.toMatch(/Ещё(?! артикулов)/u);
       expect(text).not.toContain('не показаны');
     }
     expect(message.blocksLead).not.toContain('Можно ответить своими словами');
@@ -143,14 +144,17 @@ describe('шорт-лист карточками', () => {
     expect(message.text).toContain('[B]Кому готовить запросы?[/B]');
   });
 
-  test('у каждого поставщика пять строк ТЗ всегда: пустое - «нет данных»', () => {
+  test('у каждого поставщика общие строки п.9 всегда: пустое - «нет данных»', () => {
     const grids = (message.blocks ?? []).flatMap((block) => (block.kind === 'grid' ? [block] : []));
     for (const grid of grids) {
       const names = grid.rows.map((row) => row.name);
-      expect(names.slice(0, 5)).toEqual(['Стоимость', 'Срок', 'Рейтинг', 'Город', 'Контакты']);
+      expect(names.slice(0, 3)).toEqual(['Срок', 'Контакты', 'Вид']);
+      expect(names).toContain('Почему в списке');
+      expect(names).not.toContain('Рейтинг');
+      expect(names).not.toContain('Город');
     }
     const nine = grids[8]?.rows ?? [];
-    expect(nine.slice(0, 5).map((row) => row.value)).toEqual(Array(5).fill('нет данных'));
+    expect(nine.slice(0, 3).map((row) => row.value)).toEqual(Array(3).fill('нет данных'));
   });
 
   test('строка «сколько сравнено»: склонение, пусто при равенстве и без данных', () => {

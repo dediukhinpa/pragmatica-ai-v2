@@ -302,10 +302,11 @@ describe('шорт-лист с каналом', () => {
     const lines = buildChoiceMessage(proposal).text.split('\n');
     const at = lines.findIndex((line) => line.includes('Поставщик: Канальный металл'));
     expect(lines[at]).toContain(`(${TELEGRAM_SOURCE_MARK})`);
-    expect(lines.slice(at, at + 7).join('\n')).toContain(
-      `Город: Пермь (${TELEGRAM_SOURCE_MARK})`,
-    );
-    expect(lines.slice(at, at + 7).join('\n')).not.toContain('ИЗ ИНТЕРНЕТА');
+    // «Города» в строке нет (п.9, patch-142); цена канала - артикулом с пометкой канала.
+    const block = lines.slice(at, at + 7).join('\n');
+    expect(block).not.toContain('Город:');
+    expect(block).toMatch(new RegExp(`Артикул 1: .*\\(${TELEGRAM_SOURCE_MARK}\\)`, 'u'));
+    expect(block).not.toContain('ИЗ ИНТЕРНЕТА');
   });
 
   test('цена канала ранжируется как цена базы: кандидат канала выше веб-кандидатов', async () => {
