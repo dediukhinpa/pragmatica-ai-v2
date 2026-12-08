@@ -136,7 +136,7 @@ function entryRow(entry: Entry, index: number): TableCell[] {
     orNoData(contactsText(entry) || webContactsText(entry)),
     siteOf(entry)?.text ?? '',
     notesCell(entry),
-    kindsText(entry.kinds),
+    kindsText(entry.kinds, entry.kindUndetermined),
     articlesCell(entry),
     offeringsCell(entry, 'contract'),
     offeringsCell(entry, 'branding'),
