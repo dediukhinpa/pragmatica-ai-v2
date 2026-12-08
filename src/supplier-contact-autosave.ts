@@ -30,6 +30,7 @@ import {
   parseRegistryPage,
   registryKindOfUrl,
 } from './kit/domain/supplier-registry';
+import { MAX_LOCATION_TEXT_LENGTH, type SupplierLocation } from './kit/domain/supplier-card-extra';
 import { EGRUL_SOURCE_NAME, type EgrulSource } from './egrul-client';
 import { SENTENCE_BREAK, isAboutPerson } from './page-sentences';
 import { parseRegistryPeople } from './registry-people';
@@ -88,7 +89,7 @@ interface Findings {
 }
 
 /** Сколько чего записано: для аудита и журнала. */
-interface SavedCounts {
+export interface SavedCounts {
   phones: number;
   emails: number;
   directors: number;
@@ -315,6 +316,73 @@ async function egrulDirectorFor(
   if (result.status !== 'found' || result.directors.length !== 1) return undefined;
   const [value] = result.directors;
   return value === undefined ? undefined : { value, url: EGRUL_SOURCE_NAME };
+}
+
+/**
+ * Хосты сайта поставщика, которым можно верить (ночное дообогащение, Z4): сайт карточки и сайт
+ * со страницы реестра с тем же ИНН. Только страницы этих хостов дают рабочие контакты и места.
+ */
+export function confirmedSiteHosts(
+  card: SupplierCard,
+  registryPages: ContactAutosaveEvidence['registryPages'],
+): string[] {
+  return [...confirmEvidence(card, { supplierId: card.id, registryPages, sitePages: [] }).hosts];
+}
+
+/**
+ * Карточка с найденным по правилам автосохранения (ночное дообогащение, Z4): рабочие телефон и
+ * почта с подтверждённого сайта, директор (из ЕГРЮЛ, если он дан, иначе со страниц реестров) и
+ * владельцы со страниц реестров. `people: false` - людей не пишет вовсе (автосохранение
+ * контактов выключено). Только пустое; нечего добавить - `null`.
+ */
+export function withAutoEvidence(
+  card: SupplierCard,
+  evidence: ContactAutosaveEvidence,
+  options: { egrulDirector?: string | undefined; people: boolean; date: string },
+): { card: SupplierCard; counts: SavedCounts } | null {
+  const confirmed = confirmEvidence(card, evidence);
+  const head =
+    options.egrulDirector === undefined
+      ? undefined
+      : { value: options.egrulDirector, url: EGRUL_SOURCE_NAME };
+  const people = options.people
+    ? peopleFindings(confirmed.registryPages, head)
+    : { director: [], owner: [] };
+  return withFindings(
+    card,
+    { ...siteFindings(card, evidence.sitePages, confirmed.hosts), people },
+    options.date,
+  );
+}
+
+/**
+ * Места (офис, склад, производство) с подтверждённого сайта для карточки без мест (Z4): тот же
+ * разбор, что у инструмента контактов с сайта (`deriveDiscoveredFacts`: только подписанные
+ * места, без людей). Места берутся с одной страницы; источник - в примечании места. Места в
+ * карточке есть - пусто.
+ */
+export function siteLocationsFor(
+  card: SupplierCard,
+  evidence: ContactAutosaveEvidence,
+  date: string,
+): SupplierLocation[] {
+  if ((card.locations ?? []).length > 0) return [];
+  const { hosts } = confirmEvidence(card, evidence);
+  for (const page of evidence.sitePages) {
+    const host = siteHost(page.url);
+    if (host === '' || !hosts.has(host)) continue;
+    const found = deriveDiscoveredFacts({
+      texts: [page.text],
+      candidateName: card.name,
+      domain: registrableDomain(host),
+      query: '',
+    }).locations;
+    const note = `${AUTO_CONTACT_SOURCE_PREFIX}${sourceUrl(page.url)}, ${date}`;
+    // Обрезанная ссылка источника вела бы не туда: такое место не пишется.
+    if (found.length === 0 || note.length > MAX_LOCATION_TEXT_LENGTH) continue;
+    return found.map((location) => ({ ...location, note }));
+  }
+  return [];
 }
 
 /** Карточка с найденными контактами; нечего добавить - `null`. */

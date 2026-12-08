@@ -54,6 +54,12 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // patch-143: итог запроса к ЕГРЮЛ (только статус) и страница реестра, закрытая robots.txt.
   contact_autosave_egrul: 'info',
   registry_robots_disallowed: 'info',
+  // patch-143, Z4: итог тика ночного дообогащения (только числа) и тик, пропущенный из-за
+  // идущего; сбой источника или старая ошибка карточки - warning (карточка ждёт повтора).
+  supplier_auto_enrich: 'info',
+  supplier_auto_enrich_busy: 'info',
+  supplier_auto_enrich_failed: 'warning',
+  supplier_auto_enrich_audit_failed: 'warning',
   supplier_digest: 'info',
   supplier_digest_failed: 'warning',
   industry_sites: 'info',

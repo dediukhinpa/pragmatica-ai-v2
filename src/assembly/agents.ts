@@ -34,6 +34,7 @@ import { buildBackgroundCommands, buildCrmRunner } from '../background-wiring';
 import { HttpSignatoryInflector } from '../adapters/http-signatory-inflector';
 import { dealRequestsOf } from '../adapters/deal-request-ports';
 import { contractorsOf } from '../adapters/contractor-ports';
+import { newSupplierCardsOf } from '../adapters/supplier-new-cards';
 import { PlatformBackedCrm } from '../adapters/platform-crm';
 import { XlsxFormWorkbook } from '../adapters/xlsx-form-workbook';
 import { projectWebPageReader } from '../adapters/decoding-web-page-reader';
@@ -76,6 +77,11 @@ import { pragmatikaPortsOf } from '../ports';
 import { createContactAutosave } from '../supplier-contact-autosave';
 import { EgrulClient } from '../egrul-client';
 import { createRegistryRobots } from '../registry-robots';
+import type { AutoEnrichDeps } from '../supplier-auto-enrich';
+import {
+  AUTO_ENRICH_NIGHT_LIMITS,
+  SwitchableRequestBudget,
+} from '../supplier-auto-enrich-store';
 import {
   setPragmatikaRuntime,
   type MailProposalsRuntime,
@@ -348,6 +354,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
       userAgent: project.MINPROMTORG_USER_AGENT,
     },
     contractors: contractorsOf(ctx.ports.extra),
+    // Флаг выключен - зависимостей нет, и задача из очереди ни базу, ни интернет не тронет.
+    autoEnrich: autoEnrichOf(ctx, orderCalc),
     // Флаг выключен - записи нет, и задача из очереди не тронет ни портал, ни базу.
     crmNightly:
       project.CRM_SUPPLIERS_NIGHTLY_ENABLED === 'true' && crmRunner !== undefined
@@ -379,6 +387,50 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
 
 /** Порты проекта, нужные частям сборки. */
 type OwnPorts = ReturnType<typeof pragmatikaPortsOf>;
+
+/**
+ * Ночное дообогащение поставщиков (patch-143, Z4); флаг выключен или нет порта новых карточек -
+ * `undefined`. Поиск, чтение страниц и аудит - те же, что у агента «Поиск поставщика», но
+ * лимитер чтений сайтов свой: ночной проход не занимает лимиты сотрудников и ограничен бюджетом
+ * ночи. ЕГРЮЛ - свой клиент с пределом запросов ночи, только если людей писать можно.
+ */
+function autoEnrichOf(ctx: Context, orderCalc: OrderCalcDeps): AutoEnrichDeps | undefined {
+  const { project, services } = ctx;
+  const newCards = newSupplierCardsOf(ctx.ports.extra);
+  if (project.SUPPLIER_AUTO_ENRICH_ENABLED !== 'true' || newCards === undefined) return undefined;
+  const own = pragmatikaPortsOf(ctx.ports.extra);
+  const people = project.SUPPLIER_CONTACTS_AUTOSAVE_ENABLED === 'true';
+  const egrulBudget = new SwitchableRequestBudget();
+  const reads = AUTO_ENRICH_NIGHT_LIMITS.reads;
+  const limiter = new WebSearchLimiter({
+    clock: services.clock,
+    maxPerTurn: reads,
+    userMaxPerWindow: reads,
+  });
+  return {
+    suppliers: own.suppliers,
+    prices: own.prices,
+    newCards,
+    state: services.state,
+    clock: services.clock,
+    timezone: project.BUSINESS_TIMEZONE,
+    web: {
+      web: orderCalc.web,
+      webSearchQueryPiiAllowed: orderCalc.webSearchQueryPiiAllowed,
+      webSearchAudit: services.audit,
+      webSearchLog: services.log,
+      webPageReader: orderCalc.webPageReader,
+      webFetchLimiter: limiter,
+      webUrlReadLimiter: limiter,
+    },
+    ...(people ? { egrul: new EgrulClient({ budget: egrulBudget }), egrulBudget } : {}),
+    // Страницы реестров - только разрешённые robots.txt (решение 22); кэш общий с шорт-листом.
+    robots: orderCalc.registryRobots ?? createRegistryRobots(),
+    people,
+    audit: services.audit,
+    log: services.log,
+  };
+}
 
 /** Зависимости агента «Подготовка документов». */
 function buildDocumentsDeps(

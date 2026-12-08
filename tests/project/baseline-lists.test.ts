@@ -81,6 +81,8 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['SUPPLIER_DIGEST_ENABLED', 'false'],
   // Ответ 3: до согласования с юристом выключено.
   ['SUPPLIER_CONTACTS_AUTOSAVE_ENABLED', 'false'],
+  // patch-143, Z4: ночное дообогащение пишет в карточки - включает владелец.
+  ['SUPPLIER_AUTO_ENRICH_ENABLED', 'false'],
   ['WEB_INDUSTRY_SITES_ENABLED', 'false'],
   ['WEB_INDUSTRY_SITES', undefined],
   ['WEB_INDUSTRY_SEARCHES_PER_SUPPLIER', 2],

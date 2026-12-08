@@ -1993,3 +1993,71 @@ COMMIT;"
 `deploy/patch-141/patch.sh`): при шорт-листе директор берётся сначала из ЕГРЮЛ, затем со
 страниц запасных реестров; страницы реестров из выдачи читаются, только если их путь разрешён
 robots.txt (кэш правил - сутки; robots недоступен - страница не читается).
+
+## 5ф. patch-143 Z4: ночное дообогащение новых поставщиков
+
+Что делает: плановая задача `suppliers.auto-enrich` тикает каждые 30 минут; работает только с
+01:00 до 06:00 по `BUSINESS_TIMEZONE`, тик - до 12 минут. Порядок тика:
+
+1. **Очередь.** Карточки, созданные за последние 7 дней любым путём (CRM-сверка, диск,
+   пополнение базы, сотрудник - по `suppliers.created_at`), встают в очередь (состояние
+   платформы, пространство `suppliers:auto-enrich-queue`, ключ - id карточки: дублей нет;
+   уже обогащавшаяся карточка не встаёт). Очередь обогащается первой.
+2. **База.** Затем остальные карточки с пустыми полями по курсору
+   (`suppliers:auto-enrich-cursor`); следующая ночь продолжает с места остановки.
+
+Источники по карточке (пишется только пустое, источник - «Найдено автоматически: <источник>,
+<дата>»): ЕГРЮЛ ФНС по ИНН - директор; запасные реестры (адрес страницы - из выдачи поиска
+Яндекса, читаются только страницы, разрешённые их robots.txt; пути `/search` закрыты и не
+используются) - владельцы и директор, если ЕГРЮЛ его не дал; сайт поставщика (из карточки или
+со страницы реестра с тем же ИНН) - рабочие телефон и почта, места (склад, офис, производство,
+источник - в примечании места); вид поставщика - правила 08.12 (`supplier-kinds-backfill`) по
+прайсам, товарным группам и адресу сайта, источник - заметка карточки. Моделей задача не
+вызывает. Людей (директор, владельцы) пишет только при `SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true`;
+без него ЕГРЮЛ не запрашивается. Капча или отказ ЕГРЮЛ не обходятся (пауза клиента 6 ч,
+директор - со страниц реестров). Кто изменил карточку: `system:supplier-auto-enrich`; аудит -
+`suppliers.auto_enrich` (id и числа).
+
+Бюджет ночи (константы `AUTO_ENRICH_NIGHT_LIMITS`, расход - `suppliers:auto-enrich-night`):
+100 поисков Яндекса (~0,49 руб. за запрос - не больше ~49 руб. за ночь, ~1 500 руб. в месяц;
+входят в общий `YANDEX_SEARCH_DAILY_MAX`), 400 чтений страниц, 240 запросов к ЕГРЮЛ. Карточка
+начинается, только если остатка хватает на её наибольший расход; иначе тик останавливается, и
+остаток ждёт следующей ночи. После законченной попытки (нашлось или нет) карточка ждёт повтора
+не меньше 7 дней (`suppliers:auto-enrich-attempt`).
+
+**Включение** (владелец, после резервной копии из раздела 5у, шаг 2, и копии карточек):
+
+```bash
+set -euo pipefail
+PG="$(sudo docker ps -q --filter label=com.docker.compose.project=pragmatika \
+  --filter label=com.docker.compose.service=postgres)"
+sudo docker exec "$PG" psql -U pragmatika pragmatika -v ON_ERROR_STOP=1 -c "
+CREATE TABLE suppliers_before_enrich_143 AS
+  SELECT id, supplier_kinds, locations, updated_at, updated_by FROM suppliers;
+CREATE TABLE supplier_contacts_before_enrich_143 AS SELECT * FROM supplier_contacts;"
+```
+
+Затем `SUPPLIER_AUTO_ENRICH_ENABLED=true` в `.env` и пересоздать `app`. Проверка утром - в
+журнале `app` события `supplier_auto_enrich` (только числа: `enqueued`, `processed`, `filled`,
+`directors`, `owners`, `phones`, `emails`, `locations`, `kinds`, `searches`, `reads`, `egrul`,
+`queueLeft`, `stopped`); `supplier_auto_enrich_failed` (warning) - сбой источника или старая
+ошибка карточки (код без данных).
+
+**Выключение:** `SUPPLIER_AUTO_ENRICH_ENABLED=false` и пересоздать `app`; задача из очереди
+ничего не делает. **Откат данных** (пока менеджеры не правили эти карточки):
+
+```bash
+sudo docker exec "$PG" psql -U pragmatika pragmatika -v ON_ERROR_STOP=1 -c "BEGIN;
+CREATE TEMP TABLE enrich_ids AS SELECT id FROM suppliers
+  WHERE updated_by = 'system:supplier-auto-enrich';
+UPDATE suppliers s SET supplier_kinds = b.supplier_kinds, locations = b.locations
+  FROM suppliers_before_enrich_143 b WHERE s.id = b.id AND s.id IN (SELECT id FROM enrich_ids);
+DELETE FROM supplier_contacts WHERE supplier_id IN (SELECT id FROM enrich_ids);
+INSERT INTO supplier_contacts SELECT * FROM supplier_contacts_before_enrich_143
+  WHERE supplier_id IN (SELECT id FROM enrich_ids);
+COMMIT;"
+```
+
+Заметки о виде («Вид поставщика: ... Найдено автоматически: ...») остаются: заметки карточки
+только добавляются. Миграции нет: очередь, отметки попыток, расход ночи и курсор - в
+состоянии платформы.
