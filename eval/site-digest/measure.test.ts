@@ -200,11 +200,13 @@ describe('режим модели на подделке шлюза', () => {
     );
   });
 
-  test('обрыв по пределу ответа - answer_unparsed с причиной max_tokens', async () => {
+  test('обрыв по пределу ответа - truncated с причиной max_tokens', async () => {
     const { model } = modelOptions('{"items": [', 'max_tokens');
     const report = await measure({ corpus, scheme: 'current', sites: [HOST], limit: 1, model });
+    // С общим слоем вызовов со схемой (patch-142 A) обрыв по пределу - код truncated;
+    // в образе .6 тот же случай даёт answer_unparsed.
     expect(report.pairs[0]?.model).toMatchObject({
-      failure: 'answer_unparsed',
+      failure: 'truncated',
       stopReason: 'max_tokens',
       quotes: 0,
     });
