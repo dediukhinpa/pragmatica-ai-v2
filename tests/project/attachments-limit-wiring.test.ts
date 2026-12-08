@@ -153,12 +153,10 @@ describe('предел для срока чтения: больший из об�
     expect(attachmentReadLimit(100 * MIB, 50 * MIB)).toBe(100 * MIB);
   });
 
-  test('B24_ATTACHMENT_MAX_TABLE_BYTES в схеме проекта: до 500 МиБ, пусто - не задан', () => {
-    const field = pragmatikaConfigSchema.shape.B24_ATTACHMENT_MAX_TABLE_BYTES;
-    expect(field.parse(String(500 * MIB))).toBe(500 * MIB);
-    expect(field.parse('')).toBeUndefined();
-    expect(field.parse(undefined)).toBeUndefined();
-    expect(field.safeParse(String(500 * MIB + 1)).success).toBe(false);
-    expect(field.safeParse('0').success).toBe(false);
+  test('B24_ATTACHMENT_MAX_TABLE_BYTES объявляет платформа, не схема проекта', () => {
+    // Повтор переменной платформы в схеме проекта роняет сборку на 1.3.3.
+    expect(Object.keys(pragmatikaConfigSchema.shape)).not.toContain(
+      'B24_ATTACHMENT_MAX_TABLE_BYTES',
+    );
   });
 });

@@ -458,7 +458,7 @@ function wireOrderIntake(
   // B24_ATTACHMENT_MAX_TABLE_BYTES (до 500 МиБ, файлом на диске), и срок считается по большему.
   const maxFileBytes = attachmentReadLimit(
     ctx.config.bitrix24?.attachments?.maxBytes,
-    project.B24_ATTACHMENT_MAX_TABLE_BYTES,
+    ctx.config.bitrix24?.attachments?.maxTableBytes,
   );
   const ids: string[] = [];
   const withFiles = (deps: DocumentsDeps | SiteExportDeps | OrderCalcDeps, id: string): void => {

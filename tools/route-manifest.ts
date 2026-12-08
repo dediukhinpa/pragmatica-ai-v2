@@ -301,7 +301,10 @@ function outerOf(node: ts.Node): ts.Node {
     (ts.isParenthesizedExpression(current.parent) ||
       ts.isAsExpression(current.parent) ||
       ts.isNonNullExpression(current.parent) ||
-      ts.isSatisfiesExpression(current.parent))
+      ts.isSatisfiesExpression(current.parent) ||
+      // `url: upload?.url ?? \`${this.baseUrl}/${method}\``: адрес вебхука - запасное значение,
+      // метод запроса тот же (клиент Bitrix24 платформы 1.3.3, загрузка на Диск по uploadUrl).
+      (ts.isBinaryExpression(current.parent) && isFallback(current.parent.operatorToken.kind)))
   ) {
     current = current.parent;
   }
