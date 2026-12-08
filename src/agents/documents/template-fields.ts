@@ -152,6 +152,19 @@ const CONTRACT_COMMON_LABELS: readonly string[] = [
   'seller_email',
 ];
 
+/** Метки соглашения о неразглашении (одинаковы у NDA обоих юрлиц). */
+const NDA_LABELS: readonly string[] = [
+  'issuedAt',
+  'seller',
+  'seller_representative',
+  'seller_position',
+  'seller_authority_basis',
+  'contract_number',
+  'contract_date',
+  'nda_penalty_amount',
+  'nda_penalty_words',
+];
+
 /**
  * Метки каждого шаблона (из templates/FIELDS.md этапа 78). Различия: срок (изготовления или
  * поставки) и гарантия в договоре.
@@ -161,17 +174,9 @@ const TEMPLATE_LABELS: Readonly<Record<string, readonly string[]>> = {
   mg_contract: [...CONTRACT_COMMON_LABELS, 'production_days'],
   pr_ready: CONTRACT_COMMON_LABELS,
   pr_contract: [...CONTRACT_COMMON_LABELS, 'production_days'],
-  mg_nda: [
-    'issuedAt',
-    'seller',
-    'seller_representative',
-    'seller_position',
-    'seller_authority_basis',
-    'contract_number',
-    'contract_date',
-    'nda_penalty_amount',
-    'nda_penalty_words',
-  ],
+  mg_nda: NDA_LABELS,
+  // NDA «Прагматики» - копия NDA МГ с другой стороной «Заказчик»: метки те же (п.6 от 07.12).
+  pr_nda: NDA_LABELS,
 };
 
 /** Метки шаблона из реестра (пусто для неизвестного шаблона). */
