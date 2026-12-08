@@ -3,8 +3,18 @@ import { join } from 'node:path';
 
 import { z } from 'zod';
 
-import { DirectWebPageReader, HeuristicTokenEstimator } from '@business-ai/adapters';
-import type { WebPage } from '@business-ai/core';
+import {
+  DirectWebPageReader,
+  HeuristicTokenEstimator,
+  HttpEmbedder,
+  type FetchFn,
+} from '@business-ai/adapters';
+import type { Embedder, WebPage } from '@business-ai/core';
+
+import { xmlAsTextTransport } from '../../src/adapters/decoding-web-page-reader';
+import { DIGEST_PAGES_SYSTEM_PROMPT } from '../../src/adapters/digest-page-picker-model';
+import type { DigestPagePickInput, DigestPagePicker } from '../../src/supplier-digest-v2';
+import { REASONING_BODIES } from '../model-answers/measure';
 
 import { codeOf, withTimeout } from '../../src/agents/order-calc/web-enrichment';
 import { DIGEST_SYSTEM_PROMPT } from '../../src/kit/adapters/litellm/web-candidate-model';
@@ -32,15 +42,21 @@ import { ReplayStore } from './transports';
 /*
  * Замер схемы сводки о поставщике на записанном наборе (patch-140, T3).
  *
- *   bun eval/site-digest/measure.ts --corpus <набор> --out <каталог> [--scheme current]
+ *   bun eval/site-digest/measure.ts --corpus <набор> --out <каталог> [--scheme current|v2]
  *     [--sites a.ru,b.ru] [--limit N] [--transport raw|decoded]
- *     [--model --max-cost-usd 2 --tariffs <файл>] [--answers <answers.jsonl>]
+ *     [--model --max-cost-usd 2 --tariffs <файл> --reasoning default|on|off]
+ *     [--answers <answers.jsonl>] [--check-quotes <answers.jsonl>] [--embeddings-url <адрес>]
+ *     [--picker words|oracle]
  *
  * Без `--model` (по умолчанию, бесплатно): настоящий путь discovery (схема -> `digestSources`)
  * по каждой паре сайт x запрос; страниц, чтений, знаков и токенов во входе модели, покрытие
  * эталона. `--model`: боевая модель сводки из окружения app (app-digester.ts), затем
  * `acceptQuotes`; ответы модели пишутся в answers.jsonl, `--answers` разбирает их повторно без
  * вызовов. В вывод - только числа, адреса страниц и готовые сводки, без текстов страниц.
+ * Схема v2 без `--model` выбирает страницы по словам (модели выбора нет), с `--model` - моделью
+ * выбора страниц из того же приложения (`SUPPLIER_DIGEST_SCHEME=v2` в окружении).
+ * `--check-quotes`: цитаты прошлого прогона с моделью, не совпавшие с эталоном (на бою это
+ * почти всегда пункты меню), - сколько из них осталось во входе модели этой схемы.
  */
 
 /** Предел стоимости прогона с моделью по умолчанию, USD. */
@@ -115,6 +131,12 @@ export interface PairResult {
   fillable?: number;
   /** Важные для запроса разделы: сколько из них покрыто входом. */
   perQuery?: { covered: number; total: number };
+  /** Цитаты прошлого прогона, не совпавшие с эталоном: всего и сколько их во входе модели. */
+  unconfirmedQuotes?: { total: number; inInput: number };
+  /** Числа хода схемы v2 (карта, выбор, второй проход), без адресов. */
+  schemeStats?: Record<string, string | number | boolean>;
+  /** Вход модели выбора страниц схемы v2, токенов (оценка): столько стоил бы её вызов. */
+  pickerInputTokens?: number;
   model?: ModelPairResult;
 }
 
@@ -136,6 +158,17 @@ export interface MeasureOptions {
   };
   /** Сохранённые ответы модели: разбор без вызовов. */
   answers?: ReadonlyMap<string, AnswerRecord>;
+  /** Ответы прошлого прогона: неподтверждённые эталоном цитаты ищутся во входе этой схемы. */
+  checkQuotes?: ReadonlyMap<string, AnswerRecord>;
+  /** Выбор страниц моделью для схемы v2. */
+  picker?: DigestPagePicker;
+  /**
+   * Без модели (схема v2): `words` - выбор по словам (запасной путь боя), `oracle` - потолок
+   * выбора: из предложенных модели ссылок берутся страницы с эталонными фрагментами.
+   */
+  pickerMode?: 'words' | 'oracle';
+  /** Эмбеддинги для схемы v2. */
+  embedder?: Embedder;
   now?: () => Date;
 }
 
@@ -267,6 +300,77 @@ function judgeQuotes(
   return { correct, review: quotes.length - correct };
 }
 
+/** Сбой «выбора моделью» в замере без модели: схема идёт запасным путём (слова). */
+class DryRunPicker extends Error {
+  override readonly name = 'DryRunPicker';
+}
+
+/** Вход модели выбора страниц, токенов (оценка): как его собирает `ModelDigestPagePicker`. */
+function pickerTokens(input: DigestPagePickInput): number {
+  const body = {
+    query: input.query,
+    sections: input.sections.map(({ label }) => label),
+    min: input.min,
+    max: input.max,
+    links: input.links,
+  };
+  return (
+    estimator.count(DIGEST_PAGES_SYSTEM_PROMPT) +
+    estimator.count(`Запрос и ссылки (JSON):\n<<<${JSON.stringify(body)}>>>`) +
+    2 * estimator.messageOverheadTokens
+  );
+}
+
+/**
+ * Выбор страниц в замере без модели. Считает вход, который ушёл бы модели; `words` - затем
+ * отказ (схема выбирает словами, как при сбое модели на бою), `oracle` - страницы с эталонными
+ * фрагментами из предложенного списка (потолок того, что может дать модель).
+ */
+function measuringPicker(
+  mode: 'words' | 'oracle',
+  etalon: Etalon | null,
+  tokens: number[],
+): DigestPagePicker {
+  const wanted = new Set(
+    Object.values(etalon?.sections ?? {}).flatMap((items) => items.map((item) => item.url)),
+  );
+  return {
+    async pickPages(input) {
+      tokens.push(pickerTokens(input));
+      if (mode === 'words') throw new DryRunPicker();
+      return input.links.filter((link) => wanted.has(link.url)).map((link) => link.n);
+    },
+  };
+}
+
+/**
+ * Цитаты прошлого ответа модели, не совпавшие с эталоном своего раздела, и сколько из них
+ * дословно стоит во входе модели этой схемы.
+ */
+export function unconfirmedInInput(
+  answer: AnswerRecord,
+  etalon: Etalon,
+  sources: readonly DigestSource[],
+): { total: number; inInput: number } {
+  const parsed = answerSchema.safeParse(answer.raw);
+  if (!parsed.success) return { total: 0, inInput: 0 };
+  const inputs = sources.map((source) => flatText(source.text).toLowerCase());
+  let total = 0;
+  let inInput = 0;
+  for (const item of parsed.data.items) {
+    const fields = answerItemSchema.safeParse(item);
+    if (!fields.success) continue;
+    const { section, quote } = fields.data;
+    if (typeof quote !== 'string' || typeof section !== 'string') continue;
+    const fragments = etalon.sections[section as SupplierDigestSection] ?? [];
+    if (fragments.some((fragment) => quoteMatches(quote, fragment.quote))) continue;
+    total += 1;
+    const flat = flatText(quote).toLowerCase();
+    if (inputs.some((input) => input.includes(flat))) inInput += 1;
+  }
+  return { total, inInput };
+}
+
 /** Вызов модели по паре (или разбор сохранённого ответа). */
 async function runModel(
   options: MeasureOptions,
@@ -345,7 +449,26 @@ async function measurePair(
   const reader = new CountingReader(
     new DirectWebPageReader({ transport, resolver: store.resolver, log: () => undefined }),
   );
-  const pages = await scheme({ reader, site, query, log: () => undefined });
+  const sitemapReader = new CountingReader(
+    new DirectWebPageReader({
+      transport: xmlAsTextTransport(transport),
+      resolver: store.resolver,
+      log: () => undefined,
+    }),
+  );
+  let schemeStats: Record<string, string | number | boolean> | undefined;
+  const offerTokens: number[] = [];
+  const pages = await scheme({
+    reader,
+    site,
+    query,
+    sitemapReader,
+    picker: options.picker ?? measuringPicker(options.pickerMode ?? 'words', etalon, offerTokens),
+    embedder: options.embedder,
+    log: (event, fields) => {
+      if (event === 'supplier_digest_pages' && fields !== undefined) schemeStats = fields;
+    },
+  });
   // Как в `addDigests`: страниц сайта не больше предела источников (отраслевых в замере нет).
   const sources = digestSources(pages.slice(0, DIGEST_SOURCES_MAX));
   const name = deriveDiscoveredFacts({
@@ -366,14 +489,20 @@ async function measurePair(
     query: query.text,
     hitUrl: hitUrlOf(site, query),
     pages: pages.length,
-    reads: reader.reads,
+    reads: reader.reads + sitemapReader.reads,
     notInCorpus: store.misses.count,
     sources: sources.length,
     sourceUrls: sources.map((source) => source.url),
     garbledSources: sources.filter((source) => looksGarbled(source.text)).length,
     inputChars: DIGEST_SYSTEM_PROMPT.length + user.length,
     inputTokens,
+    ...(schemeStats === undefined ? {} : { schemeStats }),
+    ...(offerTokens.length === 0 ? {} : { pickerInputTokens: offerTokens[0] }),
   };
+  const previous = options.checkQuotes?.get(pairKey(site.host, query.id));
+  if (previous !== undefined && etalon !== null) {
+    result.unconfirmedQuotes = unconfirmedInInput(previous, etalon, sources);
+  }
   if (etalon !== null) {
     const coverage = coverageOf(etalon, sources, pages, full);
     result.coverage = coverage;
@@ -429,6 +558,8 @@ async function measurePair(
 /** Итог замера. */
 export interface MeasureReport {
   scheme: string;
+  /** Приставка к имени файлов отчёта (режим выбора страниц, эмбеддинги). */
+  label?: string;
   transport: 'raw' | 'decoded';
   pairs: PairResult[];
   /** Прогон с моделью остановлен пределом стоимости. */
@@ -457,8 +588,13 @@ export async function measure(options: MeasureOptions): Promise<MeasureReport> {
       pairs.push(await measurePair(options, scheme, store, site, query, etalon, full, spent));
     }
   }
+  const label = [
+    options.pickerMode === 'oracle' ? '-oracle' : '',
+    options.embedder === undefined ? '' : '-embed',
+  ].join('');
   return {
     scheme: options.scheme,
+    ...(label === '' ? {} : { label }),
     transport: options.transport ?? 'raw',
     pairs,
     stoppedByCost: spent.stopped,
@@ -540,11 +676,24 @@ export function renderMarkdown(report: MeasureReport): string {
     `- пар с мусором во входе (сжатое тело): ${total.garbledPairs}`,
     `- знаков входа в среднем: ${total.avgChars}; токенов (оценка) в среднем: ${total.avgTokens}`,
     `- обращений к адресам вне набора: ${total.notInCorpus}`,
+    `- чтений в среднем: ${total.avgReads}`,
+    ...(report.pairs.some((pair) => pair.pickerInputTokens !== undefined)
+      ? [`- вход модели выбора страниц, токенов (оценка) в среднем: ${total.avgPickerTokens}`]
+      : []),
     ...(withEtalon
       ? [
           `- можно заполнить разделов (из 6) в среднем: ${total.avgFillable}`,
+          `- разделов, которые есть на сайте: ${total.present}; во входе: ${total.covered} ` +
+            `(${total.coveredShare}); прочитано, но не дошло: ${total.cut}; ` +
+            `не прочитано: ${total.notRead}`,
           '- покрытие: + во входе, c прочитано но не дошло, - не прочитано, 0 нет на сайте, ' +
             '? нет эталона',
+        ]
+      : []),
+    ...(report.pairs.some((pair) => pair.unconfirmedQuotes !== undefined)
+      ? [
+          `- неподтверждённых эталоном цитат прошлого прогона: ${total.unconfirmed}; ` +
+            `из них во входе этой схемы: ${total.unconfirmedInInput}`,
         ]
       : []),
     ...(withModel
@@ -569,7 +718,21 @@ function average(values: readonly number[]): string {
 export function summaryOf(report: MeasureReport): Record<string, string | number> {
   const pairs = report.pairs;
   const models = pairs.flatMap((pair) => (pair.model === undefined ? [] : [pair.model]));
+  const marks = pairs.flatMap((pair) => Object.values(pair.coverage ?? {}));
+  const count = (mark: SectionCoverage): number => marks.filter((item) => item === mark).length;
+  const present = count('input') + count('cut') + count('not_read');
   return {
+    present,
+    covered: count('input'),
+    coveredShare: present === 0 ? '0' : (count('input') / present).toFixed(SHARE_DIGITS),
+    cut: count('cut'),
+    notRead: count('not_read'),
+    avgReads: average(pairs.map((pair) => pair.reads)),
+    unconfirmed: pairs.reduce((sum, pair) => sum + (pair.unconfirmedQuotes?.total ?? 0), 0),
+    unconfirmedInInput: pairs.reduce(
+      (sum, pair) => sum + (pair.unconfirmedQuotes?.inInput ?? 0),
+      0,
+    ),
     pairs: pairs.length,
     noSources: pairs.filter((pair) => pair.sources === 0).length,
     avgPages: average(pairs.map((pair) => pair.pages)),
@@ -578,6 +741,11 @@ export function summaryOf(report: MeasureReport): Record<string, string | number
     avgChars: average(pairs.map((pair) => pair.inputChars)),
     avgTokens: average(pairs.map((pair) => pair.inputTokens)),
     notInCorpus: pairs.reduce((sum, pair) => sum + pair.notInCorpus, 0),
+    avgPickerTokens: average(
+      pairs.flatMap((pair) =>
+        pair.pickerInputTokens === undefined ? [] : [pair.pickerInputTokens],
+      ),
+    ),
     avgFillable: average(
       pairs.flatMap((pair) => (pair.fillable === undefined ? [] : [pair.fillable])),
     ),
@@ -603,7 +771,7 @@ export function loadAnswers(path: string): Map<string, AnswerRecord> {
 /** Записать итог замера в каталог: markdown, json и готовые сводки. */
 export function writeReport(out: string, report: MeasureReport): void {
   mkdirSync(out, { recursive: true });
-  const base = `measure-${report.scheme}-${report.transport}`;
+  const base = `measure-${report.scheme}-${report.transport}${report.label ?? ''}`;
   writeFileSync(join(out, `${base}.md`), renderMarkdown(report));
   writeFileSync(
     join(out, `${base}.json`),
@@ -615,6 +783,26 @@ export function writeReport(out: string, report: MeasureReport): void {
       : [`## ${pair.host} ${pair.queryId}\n\n${pair.model.digest}\n`],
   );
   if (digests.length > 0) writeFileSync(join(out, `${base}-digests.md`), digests.join('\n'));
+}
+
+/** Путь запросов модели у шлюза: к ним добавляются поля режима рассуждения. */
+const MODEL_PATH = /\/v1\/messages$/u;
+
+/**
+ * fetch с полями режима рассуждения в теле запросов модели (как `--reasoning` в
+ * eval/model-answers): приложение их не шлёт, режим задаёт команда замера.
+ */
+export function withBodyExtra(
+  extra: Record<string, unknown>,
+  inner: FetchFn = (input, init) => fetch(input, init),
+): FetchFn {
+  return async (input, init) => {
+    if (Object.keys(extra).length === 0 || typeof init.body !== 'string') return inner(input, init);
+    if (!MODEL_PATH.test(new URL(input).pathname)) return inner(input, init);
+    const body: unknown = JSON.parse(init.body);
+    if (typeof body !== 'object' || body === null) return inner(input, init);
+    return inner(input, { ...init, body: JSON.stringify({ ...body, ...extra }) });
+  };
 }
 
 function argValue(args: readonly string[], name: string): string | undefined {
@@ -633,6 +821,8 @@ async function main(args: readonly string[]): Promise<number> {
   const sites = argValue(args, '--sites')?.split(',').map((host) => host.trim());
   const limitText = argValue(args, '--limit');
   const answersPath = argValue(args, '--answers');
+  const checkPath = argValue(args, '--check-quotes');
+  const embeddingsUrl = argValue(args, '--embeddings-url');
   const base: MeasureOptions = {
     corpus,
     scheme: argValue(args, '--scheme') ?? 'current',
@@ -640,6 +830,11 @@ async function main(args: readonly string[]): Promise<number> {
     ...(sites === undefined ? {} : { sites }),
     ...(limitText === undefined ? {} : { limit: Number(limitText) }),
     ...(answersPath === undefined ? {} : { answers: loadAnswers(answersPath) }),
+    ...(checkPath === undefined ? {} : { checkQuotes: loadAnswers(checkPath) }),
+    ...(argValue(args, '--picker') === 'oracle' ? { pickerMode: 'oracle' as const } : {}),
+    ...(embeddingsUrl === undefined
+      ? {}
+      : { embedder: new HttpEmbedder({ baseUrl: embeddingsUrl }) }),
   };
   if (!args.includes('--model')) {
     const report = await measure(base);
@@ -655,7 +850,13 @@ async function main(args: readonly string[]): Promise<number> {
   }
   const tariffPath = argValue(args, '--tariffs') ?? join(import.meta.dir, 'tariffs.json');
   const tariff = loadTariff(tariffPath, argValue(args, '--tariff-model'));
-  const meter = new UsageMeter();
+  const reasoning = argValue(args, '--reasoning') ?? 'default';
+  const preset = REASONING_BODIES[reasoning];
+  if (preset === undefined) {
+    process.stderr.write('--reasoning: default|on|off|off-reasoning|off-thinking\n');
+    return 2;
+  }
+  const meter = new UsageMeter(withBodyExtra(preset));
   const { appDigestModel } = await import('./app-digester');
   const model = await appDigestModel(meter);
   mkdirSync(out, { recursive: true });
@@ -663,6 +864,11 @@ async function main(args: readonly string[]): Promise<number> {
   try {
     const report = await measure({
       ...base,
+      ...(model.picker === undefined ? {} : { picker: model.picker }),
+      // Эмбеддинги - как у приложения (`EMBEDDINGS_*`), если `--embeddings-url` не задан.
+      ...(base.embedder !== undefined || model.embedder === undefined
+        ? {}
+        : { embedder: model.embedder }),
       model: {
         digester: model.digester,
         meter,

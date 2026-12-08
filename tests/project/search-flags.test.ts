@@ -4,6 +4,7 @@ import type { OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import { attachModelAdapters, type ModelAdapterInput } from '../../src/assembly/model-adapters';
 import { pragmatikaConfigSchema } from '../../src/config';
 import { pragmatikaRuntime } from '../../src/runtime';
+import { SiteDigestSchemeV2 } from '../../src/supplier-digest-v2';
 import { buildPragmatika } from './support';
 
 afterAll(removeTempDirs);
@@ -91,6 +92,25 @@ describe('флаги сводки и отраслевых сайтов', () => {
     const { orderCalc } = attach({ SUPPLIER_DIGEST_ENABLED: 'true', WEB_INDUSTRY_SITES: SITES });
     expect(orderCalc.supplierDigester).toBeDefined();
     expect(orderCalc.industrySites).toBeUndefined();
+  });
+
+  test('схема чтения сайтов для сводки: по умолчанию current - порта нет (путь прежний)', () => {
+    for (const env of [
+      {},
+      { SUPPLIER_DIGEST_ENABLED: 'true' },
+      { SUPPLIER_DIGEST_ENABLED: 'true', SUPPLIER_DIGEST_SCHEME: '' },
+      { SUPPLIER_DIGEST_ENABLED: 'true', SUPPLIER_DIGEST_SCHEME: 'current' },
+      // v2 без сводки не включается: читать страницы для неё незачем.
+      { SUPPLIER_DIGEST_SCHEME: 'v2' },
+    ]) {
+      expect(attach(env).orderCalc.supplierDigestScheme).toBeUndefined();
+    }
+    const { orderCalc } = attach({ SUPPLIER_DIGEST_ENABLED: 'true', SUPPLIER_DIGEST_SCHEME: 'v2' });
+    expect(orderCalc.supplierDigestScheme).toBeInstanceOf(SiteDigestSchemeV2);
+    const scheme = orderCalc.supplierDigestScheme;
+    expect(scheme instanceof SiteDigestSchemeV2 ? scheme.pagePicker : undefined).toBeDefined();
+    const bad = pragmatikaConfigSchema.safeParse({ ...REQUIRED_ENV, SUPPLIER_DIGEST_SCHEME: 'v3' });
+    expect(bad.success).toBe(false);
   });
 
   test('отраслевые сайты без сводки не включаются', () => {

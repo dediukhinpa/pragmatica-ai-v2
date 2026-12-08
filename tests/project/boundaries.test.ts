@@ -126,6 +126,10 @@ const OWNED_ROOT_FILES = [
   'supplier-auto-enrich.ts',
   'supplier-auto-enrich-store.ts',
   'supplier-digest.ts',
+  // patch-140: схема v2 чтения сайта для сводки (за флагом SUPPLIER_DIGEST_SCHEME).
+  'supplier-digest-v2.ts',
+  'supplier-site-map.ts',
+  'site-page-text.ts',
   'supplier-industry-sites.ts',
   'supplier-site-locations.ts',
   'supplier-identity.ts',
