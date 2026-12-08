@@ -3,31 +3,19 @@ import type {
   FormSheet,
   FormWorkbookBuilder,
 } from '../agents/suppliers/update-form-workbook';
-import { buildXlsxWorkbook, type XlsxPalette, type XlsxSheet } from './xlsx-core';
-import { TABLE_STYLES } from './xlsx-table-style';
+import { buildXlsxWorkbook, type XlsxSheet } from './xlsx-core';
+import { TABLE_STYLES, fitRowHeights } from './xlsx-table-style';
 
 /**
- * Сборка xlsx для анкеты обновления поставщиков: цвет ячеек, скрытые колонки, закреплённая
- * шапка, крупный заголовок и пояснения листа «Как заполнить» (patch-141). Объединения ячеек и
- * выпадающих списков нет. Все значения пишутся текстом (`inlineStr`): формула из чужих данных не
- * исполнится, а Excel не превратит ИНН и коды в числа. С patch-142 книгу собирает общее ядро
- * (`xlsx-core.ts`), стили - из палитры проекта (`TABLE_STYLES`); вид анкеты прежний.
+ * Сборка xlsx для анкеты обновления поставщиков и файла «Изменения по анкете»: цвет ячеек,
+ * скрытые колонки, закреплённая шапка, крупный заголовок и пояснения листа «Как заполнить»
+ * (patch-141). Объединения ячеек и выпадающих списков нет. Все значения пишутся текстом
+ * (`inlineStr`): формула из чужих данных не исполнится, а Excel не превратит ИНН и коды в
+ * числа. С patch-142 анкета на общем слое оформления (`xlsx-table-style.ts`): палитра проекта
+ * целиком (`TABLE_STYLES`; первые восемь стилей - прежние стили анкеты, номера `cellXfs` 1-8 те
+ * же) и высота строк по переносу (`fitRowHeights`), чтобы длинные значения и подсказки
+ * читались без ручной правки.
  */
-
-/**
- * Палитра анкеты: стили проекта с её именами, в прежнем порядке (номера `cellXfs` 1-8 те же,
- * числовых стилей в анкете нет - всё текстом).
- */
-const FORM_STYLES: XlsxPalette<FormCellStyle> = {
-  header: TABLE_STYLES.header,
-  text: TABLE_STYLES.text,
-  empty: TABLE_STYLES.empty,
-  service: TABLE_STYLES.service,
-  title: TABLE_STYLES.title,
-  section: TABLE_STYLES.section,
-  note: TABLE_STYLES.note,
-  example: TABLE_STYLES.example,
-};
 
 /** Лист анкеты в виде ядра: шапка закреплена, у колонки без стиля - текстовый. */
 function coreSheet(sheet: FormSheet): XlsxSheet<FormCellStyle> {
@@ -50,6 +38,9 @@ function coreSheet(sheet: FormSheet): XlsxSheet<FormCellStyle> {
 /** Сборщик книги анкеты. */
 export class XlsxFormWorkbook implements FormWorkbookBuilder {
   build(sheets: readonly FormSheet[]): Uint8Array {
-    return buildXlsxWorkbook(FORM_STYLES, sheets.map(coreSheet));
+    return buildXlsxWorkbook(
+      TABLE_STYLES,
+      sheets.map((sheet) => fitRowHeights(coreSheet(sheet), TABLE_STYLES)),
+    );
   }
 }

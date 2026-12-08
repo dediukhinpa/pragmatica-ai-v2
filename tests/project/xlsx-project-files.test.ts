@@ -18,7 +18,7 @@ import { XlsxFormWorkbook } from '../../src/adapters/xlsx-form-workbook';
 import { createPriceFileCopy } from '../../src/assembly/price-file-copy';
 import { scanCopySheet } from '../../src/scan-price-copy';
 import { buildShortlistSheets } from '../../src/agents/order-calc/shortlist-xlsx';
-import { buildShortlistCardsSheet } from '../../src/agents/order-calc/shortlist-cards-file';
+import { buildShortlistCardsSheets } from '../../src/agents/order-calc/shortlist-cards-file';
 import { buildQuoteSheets } from '../../src/agents/order-calc/quote-summary';
 import { previewPriceChanges, sendPriceChangeFile } from '../../src/agents/prices/price-changes';
 import {
@@ -155,7 +155,7 @@ const BUILT_SHEETS: ReadonlyArray<[string, () => TableSheet[]]> = [
         ],
       }),
   ],
-  ['карточки шорт-листа', () => [buildShortlistCardsSheet([CARD, { ...CARD, id: 'card-2' }])]],
+  ['карточки шорт-листа', () => buildShortlistCardsSheets([CARD, { ...CARD, id: 'card-2' }])],
   [
     'сводка КП',
     () => {
@@ -223,6 +223,26 @@ describe('каждый xlsx проекта - в общем виде', () => {
   ) => {
     const bytes = await styledBytes(sheets());
     expect(checkXlsxStyle(bytes)).toEqual([]);
+  });
+
+  test('файл карточек (patch-142): два листа, контакты по ролям, ИНН текстом', async () => {
+    const bytes = await styledBytes(buildShortlistCardsSheets([CARD]));
+    const sheets = xlsxSheets(readXlsxParts(bytes));
+    expect(sheets).toHaveLength(2);
+    const contacts = parseSheetRows(sheets[1]?.xml ?? '').map(({ cells }) =>
+      cells.map((cell) => cell.text ?? String(cell.number ?? '')),
+    );
+    // Шапка, затем директор из карточки и строки «нет данных» по остальным ролям ТЗ п.2.
+    expect(contacts.map((row) => row[1])).toEqual([
+      'Роль',
+      'генеральный директор',
+      'владелец',
+      'ответственный за работу с Прагматикой',
+    ]);
+    const all = texts(bytes);
+    expect(all).toContain('0012345678');
+    expect(all).toContain('услуги по нанесению');
+    expect(all).toContain(LONG.trim());
   });
 
   test('выгрузка базы: ИНН и телефон текстом, нули в начале на месте', async () => {

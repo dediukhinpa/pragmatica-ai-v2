@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { crc32, inflateRawSync } from 'node:zlib';
+import { TABLE_STYLES } from '../../src/adapters/xlsx-table-style';
 import { XlsxFormWorkbook } from '../../src/adapters/xlsx-form-workbook';
 import type { FormSheet } from '../../src/agents/suppliers/update-form-workbook';
 
@@ -131,7 +132,23 @@ describe('сборка xlsx анкеты', () => {
     }
     expect(formats[7]).toContain('wrapText="1"');
     expect(styles).toContain('FFE2EFDA');
-    expect(styles).toContain('<cellXfs count="9">');
+    // С patch-142 палитра - общая палитра проекта: стили анкеты 1-8 прежние, дальше числа и даты.
+    expect(styles).toContain(`<cellXfs count="${Object.keys(TABLE_STYLES).length + 1}">`);
+  });
+
+  test('высота строки по переносу (общий слой patch-142): длинный текст виден без правки', () => {
+    const long = 'Описание продукции поставщика, '.repeat(12);
+    const xml =
+      build([
+        sheet([
+          [{ text: 'Шапка', style: 'header' }],
+          [{ text: long, style: 'text' }],
+          [{ text: 'коротко', style: 'text' }],
+        ]),
+      ]).get('xl/worksheets/sheet1.xml') ?? '';
+    const rows = [...xml.matchAll(/<row [^>]*>/gu)].map((match) => match[0]);
+    expect(rows[1]).toContain('customHeight="1"');
+    expect(rows[2]).not.toContain('customHeight');
   });
 
   test('колонок больше 26, слишком длинный текст обрезан до предела Excel', () => {

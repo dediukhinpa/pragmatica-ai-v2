@@ -1,0 +1,102 @@
+--- tests/application/agents/shortlist-telegram-marks.test.ts
++++ tests/application/agents/shortlist-telegram-marks.test.ts
+@@ -64,8 +64,8 @@
+   shown: string;
+ }
+ 
++// «Город» из строки шорт-листа убран (п.9, patch-142); город из канала виден в метке локации.
+ const FIELD_CASES: FieldCase[] = [
+-  { field: 'city', data: { city: 'Пермь' }, label: 'Город', column: 'Город/адрес', shown: 'Пермь' },
+   {
+     field: 'contacts',
+     data: { contacts: 'тел. +70000000004' },
+@@ -83,6 +83,20 @@
+   { field: 'leadTime', data: { leadTime: '3 дня' }, label: 'Срок', column: 'Срок', shown: '3 дня' },
+ ];
+ 
++/** Все артикулы строки (цены после п.9): чат, карточка, ячейка xlsx «Артикулы». */
++function articleViews(target: Entry): string[] {
++  const chat = entryLines(target, 0)
++    .filter((line) => /^ {3}Артикул \d+: /u.test(line))
++    .join('\n');
++  const grid = entryCardBlocks(target, 0).find((block) => block.kind === 'grid');
++  const rows = grid?.kind === 'grid' ? grid.rows : [];
++  const card = rows
++    .filter((row) => row.name.startsWith('Артикул '))
++    .map((row) => row.value)
++    .join('\n');
++  return [chat, card, xlsxValue(target, 'Артикулы')];
++}
++
+ describe('подпись источника', () => {
+   test('канал - своя константа, не «ИЗ ИНТЕРНЕТА»; база и веб прежние', () => {
+     expect(sourceLabel('telegram')).toBe(TELEGRAM_SOURCE_MARK);
+@@ -126,12 +140,16 @@
+       prices: prices.map((price) => ({ ...price, fromTelegram: true as const })),
+       telegramFields: ['prices'],
+     });
+-    expect(textValue(tg, 'Стоимость')).toContain(`(НДС: нет данных) ${MARK}`);
+-    expect(cardValue(tg, 'Стоимость')).toContain(MARK);
+-    expect(xlsxValue(tg, 'Стоимость')).toContain(MARK);
++    const [chat = '', card = '', xlsx = ''] = articleViews(tg);
++    expect(chat).toContain('НДС: нет данных');
++    expect(chat.endsWith(MARK)).toBe(true);
++    expect(card).toContain(MARK);
++    expect(xlsx).toContain(MARK);
+     const own = entry({ sources: ['knowledge'], prices });
+-    expect(textValue(own, 'Стоимость')).not.toContain(TELEGRAM_SOURCE_MARK);
+-    expect(xlsxValue(own, 'Стоимость')).not.toContain(TELEGRAM_SOURCE_MARK);
++    for (const value of articleViews(own)) {
++      expect(value).toContain('Арматура');
++      expect(value).not.toContain(TELEGRAM_SOURCE_MARK);
++    }
+   });
+ 
+   test('у поставщика цены базы и канала вперемешку: пометка только у цены из канала', () => {
+@@ -143,43 +161,13 @@
+       ],
+       telegramFields: ['prices'],
+     });
+-    for (const text of [
+-      textValue(mixed, 'Стоимость'),
+-      cardValue(mixed, 'Стоимость'),
+-      xlsxValue(mixed, 'Стоимость'),
+-    ]) {
++    for (const text of articleViews(mixed)) {
+       expect(text.split(TELEGRAM_SOURCE_MARK)).toHaveLength(2);
+       expect(text.indexOf('Сетка')).toBeLessThan(text.indexOf(TELEGRAM_SOURCE_MARK));
+       expect(text.indexOf(TELEGRAM_SOURCE_MARK)).toBeGreaterThan(text.indexOf('70'));
++      // Цена базы стоит раньше и без пометки.
++      expect(text.split('Сетка')[0] ?? '').not.toContain(TELEGRAM_SOURCE_MARK);
+     }
+-    // Цена базы стоит раньше и без пометки.
+-    const first = xlsxValue(mixed, 'Стоимость').split('Сетка')[0] ?? '';
+-    expect(first).not.toContain(TELEGRAM_SOURCE_MARK);
+-  });
+-
+-  test('«Минимальная цена» в xlsx: по ценам канала с пометкой, по ценам базы без', () => {
+-    const channelOnly = entry({
+-      prices: [
+-        { item: 'Арматура', amount: 55, currency: 'RUB', unit: 'м', fromTelegram: true },
+-      ],
+-      telegramFields: ['prices'],
+-    });
+-    expect(xlsxValue(channelOnly, 'Минимальная цена')).toContain(TELEGRAM_SOURCE_MARK);
+-    const base = entry({
+-      sources: ['knowledge'],
+-      prices: [{ item: 'Арматура', amount: 55, currency: 'RUB', unit: 'м' }],
+-    });
+-    expect(xlsxValue(base, 'Минимальная цена')).not.toContain(TELEGRAM_SOURCE_MARK);
+-  });
+-
+-  test('город и адрес разного происхождения: помечена только часть из канала', () => {
+-    const mixed = entry({
+-      sources: ['knowledge', 'telegram'],
+-      city: 'Пермь',
+-      address: 'ул. Складская, 5',
+-      telegramFields: ['city'],
+-    });
+-    expect(textValue(mixed, 'Город')).toBe(`Пермь ${MARK}; адрес: ул. Складская, 5`);
+   });
+ 
+   test('локация, найденная по городу из канала: с пометкой канала', () => {

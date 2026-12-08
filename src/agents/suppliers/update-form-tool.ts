@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   CONTACT_ROLE_LABELS,
   SUPPLIER_STATUSES,
+  directorFieldContact,
   missingContactRoles,
   type SupplierCard,
 } from '../../kit/domain/supplier-card';
@@ -50,6 +51,7 @@ import {
   FORM_REMOVE_HEADER,
   FORM_SUPPLIER_HEADER,
   cardRecordCells,
+  contactCells,
   encodeFormControl,
   formCardText,
   recordCodes,
@@ -207,7 +209,15 @@ function planForm(input: FormInput): FormPlan {
  */
 function blankRecords(card: SupplierCard, sheet: FormRecordSheet): FormRecordCells[] {
   if (sheet === 'contacts') {
-    return missingContactRoles(card).map((role) => ({ roles: CONTACT_ROLE_LABELS[role] }));
+    // Руководитель из реквизитов без контакта-директора - заготовкой с ФИО и источником
+    // (решения 7 и 17): сотрудник видит его там же, где директора, а нетронутая строка при
+    // загрузке контактом не становится (`applyContacts`).
+    const director = directorFieldContact(card);
+    return missingContactRoles(card).map((role) =>
+      role === 'director' && director !== undefined
+        ? contactCells(director)
+        : { roles: CONTACT_ROLE_LABELS[role] },
+    );
   }
   if (sheet === 'locations') return (card.locations ?? []).length === 0 ? [{}] : [];
   const offered = new Set((card.offerings ?? []).map((item) => item.kind));

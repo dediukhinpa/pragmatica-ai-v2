@@ -1,0 +1,35 @@
+--- src/application/agents/suppliers/update-form-tool.ts
++++ src/application/agents/suppliers/update-form-tool.ts
+@@ -1,5 +1,5 @@
+ import { z } from 'zod';
+-import { CONTACT_ROLE_LABELS, SUPPLIER_STATUSES, missingContactRoles, type SupplierCard } from '../../../domain/supplier-card';
++import { CONTACT_ROLE_LABELS, SUPPLIER_STATUSES, directorFieldContact, missingContactRoles, type SupplierCard } from '../../../domain/supplier-card';
+ import { SUPPLIER_KINDS } from '../../../domain/supplier-card-full';
+ import { OFFERING_KINDS, OFFERING_KIND_LABELS } from '../../../domain/supplier-card-extra';
+ import { DomainError, assertEmployeeChatTurn, defineTool, isDomainError, joinKey, requirePort, stableHash, type ToolContext } from '@business-ai/core';
+@@ -8,7 +8,7 @@
+ import { CONFIRM_CARD_DENIED_TEXT, confirmCardUnavailableError, confirmCardVerdict } from './confirm-card-right';
+ import { SUPPLIER_AUDIT_UPDATE_FORM, SUPPLIER_BATCH_MAX_ROWS, type SupplierCardsDeps, type SupplierCardsHost } from './deps';
+ import { matchesSupplierFilter, resolveExportColumns, supplierFilterGroup, supplierFilterGroupAudit, supplierFilterGroupNote } from './export-suppliers';
+-import { FORM_CARDS_SHEET, FORM_CARD_COLUMNS, FORM_CODE_HEADER, FORM_CONTACT_COLUMN_KEYS, FORM_CONTROL_HEADER, FORM_ERASE_WORD, FORM_ID_HEADER, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_REMOVE_HEADER, FORM_SUPPLIER_HEADER, cardRecordCells, encodeFormControl, formCardText, recordCodes, restoredFormColumn, type FormCardColumn, type FormRecordCells, type FormRecordSheet } from './update-form-layout';
++import { FORM_CARDS_SHEET, FORM_CARD_COLUMNS, FORM_CODE_HEADER, FORM_CONTACT_COLUMN_KEYS, FORM_CONTROL_HEADER, FORM_ERASE_WORD, FORM_ID_HEADER, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_REMOVE_HEADER, FORM_SUPPLIER_HEADER, cardRecordCells, contactCells, encodeFormControl, formCardText, recordCodes, restoredFormColumn, type FormCardColumn, type FormRecordCells, type FormRecordSheet } from './update-form-layout';
+ import { resolveSupplierField } from './supplier-template';
+ import {
+   FORM_GUIDE_SHEET,
+@@ -158,7 +158,15 @@
+  */
+ function blankRecords(card: SupplierCard, sheet: FormRecordSheet): FormRecordCells[] {
+   if (sheet === 'contacts') {
+-    return missingContactRoles(card).map((role) => ({ roles: CONTACT_ROLE_LABELS[role] }));
++    // Руководитель из реквизитов без контакта-директора - заготовкой с ФИО и источником
++    // (решения 7 и 17): сотрудник видит его там же, где директора, а нетронутая строка при
++    // загрузке контактом не становится (`applyContacts`).
++    const director = directorFieldContact(card);
++    return missingContactRoles(card).map((role) =>
++      role === 'director' && director !== undefined
++        ? contactCells(director)
++        : { roles: CONTACT_ROLE_LABELS[role] },
++    );
+   }
+   if (sheet === 'locations') return (card.locations ?? []).length === 0 ? [{}] : [];
+   const offered = new Set((card.offerings ?? []).map((item) => item.kind));

@@ -1,0 +1,59 @@
+--- tests/application/agents/suppliers-cards-1208.test.ts
++++ tests/application/agents/suppliers-cards-1208.test.ts
+@@ -41,7 +41,7 @@
+   FORM_RECORD_LAYOUTS,
+   FORM_RESTORED_COLUMN_KEYS,
+ } from '../../../src/application/agents/suppliers/update-form-layout';
+-import { buildShortlistCardsSheet } from '../../../src/application/agents/order-calc/shortlist-cards-file';
++import { buildShortlistCardsSheet, buildShortlistCardsSheets } from '../../../src/application/agents/order-calc/shortlist-cards-file';
+ import { cardFollowUps } from '../../../src/application/agents/suppliers/card-follow-ups';
+ import {
+   FULL_SELECT_COLUMNS,
+@@ -256,13 +256,19 @@
+     expect(view.details ?? '').not.toContain('Вид поставщика');
+   });
+ 
+-  test('файл карточек шорт-листа', () => {
+-    const sheet = buildShortlistCardsSheet([fullCard()]);
+-    const json = JSON.stringify(sheet);
+-    for (const value of hiddenTexts) expect(json).not.toContain(value);
+-    for (const title of ['Вид', 'Краткая сводка', 'Руководитель', 'Бренды', 'Регионы']) {
+-      expect(sheet.columns).not.toContain(title);
++  test('файл карточек шорт-листа: скрытые 08.12 поля снова в файле (решение 7, patch-142)', () => {
++    const sheets = buildShortlistCardsSheets([fullCard()]);
++    const json = JSON.stringify(sheets);
++    // Руководитель из реквизитов не выводится: в карточке есть контакт-директор (решение 17).
++    for (const value of hiddenTexts.filter((item) => item !== HIDDEN_VALUES.director)) {
++      expect(json).toContain(value);
++    }
++    expect(json).not.toContain(HIDDEN_VALUES.director);
++    const [cards] = sheets;
++    for (const title of ['Вид поставщика', 'Краткая сводка', 'Бренды', 'Регионы']) {
++      expect(cards?.columns).toContain(title);
+     }
++    expect(cards?.columns).not.toContain('Руководитель');
+   });
+ 
+   test('шаблон и выгрузка по полям: скрытых колонок нет; анкета - по решению 08.12 п.13', () => {
+@@ -271,16 +277,17 @@
+     const rows = buildSupplierTemplateRows();
+     expect(rows[0]?.columns).not.toContain('Бренды');
+     expect(rows[0]?.columns).not.toContain('Мессенджер');
+-    // В анкете из скрытых только возвращённые патчем 141 (вид, бренды, регионы, город
+-    // производства, скидка для агентства, эксклюзивность); сводки и руководителя нет.
++    // В анкете из скрытых - возвращённые патчами 141 и 142 (вид, бренды, регионы, город
++    // производства, скидка для агентства, эксклюзивность, сводка); руководитель - контактом с
++    // ролью (решение 17), мессенджер - колонкой листа «Контакты».
+     const hiddenInForm = FORM_CARD_COLUMNS.filter((column) =>
+       HIDDEN_SUPPLIER_COLUMN_KEYS.includes(column.key),
+     ).map((column) => column.key);
+     expect(hiddenInForm.sort()).toEqual([...FORM_RESTORED_COLUMN_KEYS].sort());
+-    expect(hiddenInForm).not.toContain('analytics');
++    expect(hiddenInForm).toContain('analytics');
+     expect(hiddenInForm).not.toContain('directorName');
+     const contactKeys = FORM_RECORD_LAYOUTS.contacts.columns.map((column) => column.key);
+-    expect(contactKeys).not.toContain('messenger');
++    expect(contactKeys).toContain('messenger');
+     expect(contactKeys).toContain('roles');
+     expect(resolveSupplierField('бренды')).toEqual({ kind: 'unknown' });
+     // «Скидка» больше не неоднозначна: скидка для агентства скрыта.

@@ -1,0 +1,121 @@
+--- tests/application/agents/shortlist-web-marks.test.ts
++++ tests/application/agents/shortlist-web-marks.test.ts
+@@ -70,15 +70,8 @@
+   shown: string;
+ }
+ 
++// «Город» из строки шорт-листа убран (п.9, patch-142): город и адрес - только в карточке.
+ const FIELD_CASES: FieldCase[] = [
+-  { field: 'city', data: { city: 'Пермь' }, label: 'Город', column: 'Город/адрес', shown: 'Пермь' },
+-  {
+-    field: 'address',
+-    data: { address: 'ул. Заводская, 1' },
+-    label: 'Город',
+-    column: 'Город/адрес',
+-    shown: 'ул. Заводская, 1',
+-  },
+   {
+     field: 'contacts',
+     data: { contacts: 'тел. +70000000004' },
+@@ -129,15 +122,13 @@
+     });
+   }
+ 
+-  test('город базы и адрес из интернета: помечена только та часть, что из интернета', () => {
+-    const mixed = entry({ city: 'Казань', address: 'ул. Заводская, 1', webFields: ['address'] });
+-    expect(textValue(mixed, 'Город')).toBe(`Казань; адрес: ул. Заводская, 1 ${MARK}`);
+-    expect(xlsxValue(mixed, 'Город/адрес')).toBe(`Казань; адрес: ул. Заводская, 1 ${MARK}`);
+-  });
+-
+-  test('город и адрес оба из интернета: одна пометка на всё', () => {
++  test('город и адрес (свои и из интернета) в строке не показываются: «Город» убран', () => {
+     const both = entry({ city: 'Пермь', address: 'ул. Заводская, 1', webFields: ['city', 'address'] });
+-    expect(textValue(both, 'Город')).toBe(`Пермь (ул. Заводская, 1) ${MARK}`);
++    expect(entryLines(both, 0).join('\n')).not.toContain('Пермь');
++    expect(entryLines(both, 0).join('\n')).not.toContain('Город');
++    expect(JSON.stringify(entryCardBlocks(both, 0))).not.toContain('Пермь');
++    const [main] = buildShortlistSheets(proposal([both])) as [TableSheet, TableSheet];
++    expect(main.columns).not.toContain('Город/адрес');
+   });
+ 
+   test('ссылка сайта из интернета остаётся кликабельной без пометки в самой ссылке', () => {
+@@ -155,13 +146,15 @@
+ describe('цена из интернета', () => {
+   const webPrices = [{ item: 'Мёд', amount: 1305, currency: 'RUB', unit: 'уп', offer: 'Крем-мёд' }];
+ 
++  // Цена со страницы после п.9 - артикул (в Excel - столбец «Артикулы»), с той же пометкой.
+   test('чат, карточка, xlsx: пометка вместо прежней «по данным сайта»', () => {
+     const web = entry({ sources: ['web'], webPrices });
+     for (const value of [
+-      textValue(web, 'Стоимость'),
+-      cardValue(web, 'Стоимость'),
+-      xlsxValue(web, 'Стоимость'),
++      textValue(web, 'Артикул 1'),
++      cardValue(web, 'Артикул 1'),
++      xlsxValue(web, 'Артикулы'),
+     ]) {
++      expect(value).toContain('Крем-мёд');
+       expect(value).toContain(MARK);
+       expect(value).not.toContain('по данным сайта');
+     }
+@@ -169,36 +162,24 @@
+ 
+   test('прежняя запись с одной ценой (webPrice) помечена так же', () => {
+     const web = entry({ sources: ['web'], webPrice: { amount: 61800, currency: 'RUB', unit: 'т' } });
+-    expect(textValue(web, 'Стоимость')).toContain(MARK);
+-    expect(xlsxValue(web, 'Стоимость')).toContain(MARK);
++    expect(textValue(web, 'Артикул 1')).toContain(MARK);
++    expect(xlsxValue(web, 'Артикулы')).toContain(MARK);
+   });
+ 
+   test('цена из прайса базы без пометки', () => {
+     const own = entry({ prices: [{ item: 'Мёд', amount: 100, currency: 'RUB', unit: 'кг' }] });
+-    expect(textValue(own, 'Стоимость')).not.toContain(WEB_SOURCE_MARK);
+-    expect(cardValue(own, 'Стоимость')).not.toContain(WEB_SOURCE_MARK);
+-    expect(xlsxValue(own, 'Стоимость')).not.toContain(WEB_SOURCE_MARK);
++    expect(textValue(own, 'Артикул 1')).toContain('100 ₽/кг');
++    expect(textValue(own, 'Артикул 1')).not.toContain(WEB_SOURCE_MARK);
++    expect(cardValue(own, 'Артикул 1')).not.toContain(WEB_SOURCE_MARK);
++    expect(xlsxValue(own, 'Артикулы')).not.toContain(WEB_SOURCE_MARK);
+   });
+ 
+-  test('xlsx «Минимальная цена» по веб-ценам: каждая строка с пометкой', () => {
+-    const web = entry({
+-      sources: ['web'],
+-      webPrices: [
+-        { item: 'Мёд', amount: 100, currency: 'RUB', unit: 'кг' },
+-        { item: 'Мёд', amount: 120, currency: 'RUB', unit: 'кг' },
+-        { item: 'Орех', amount: 500, currency: 'RUB', unit: 'кг' },
+-      ],
+-    });
+-    const lines = xlsxValue(web, 'Минимальная цена').split('\n');
+-    expect(lines).toHaveLength(2);
+-    for (const line of lines) expect(line.endsWith(MARK)).toBe(true);
+-  });
+-
+-  test('xlsx «Минимальная цена» по ценам базы - без пометки', () => {
+-    const own = entry({
+-      prices: [{ item: 'Мёд', amount: 100, currency: 'RUB', unit: 'кг' }],
+-    });
+-    expect(xlsxValue(own, 'Минимальная цена')).not.toContain(WEB_SOURCE_MARK);
++  test('«Стоимости» и «Минимальной цены» в шорт-листе нет (п.9, patch-142)', () => {
++    const web = entry({ sources: ['web'], webPrices });
++    expect(textValue(web, 'Стоимость')).toBe('');
++    const [main] = buildShortlistSheets(proposal([web])) as [TableSheet, TableSheet];
++    expect(main.columns).not.toContain('Стоимость');
++    expect(main.columns).not.toContain('Минимальная цена');
+   });
+ 
+ });
+@@ -214,10 +195,7 @@
+     },
+   });
+ 
+-  test('город, контакты и сайт - с той же константой, в чате, карточках и xlsx', () => {
+-    expect(textValue(enriched, 'Город')).toBe(`Казань ${MARK}`);
+-    expect(cardValue(enriched, 'Город')).toBe(`Казань ${MARK}`);
+-    expect(xlsxValue(enriched, 'Город/адрес')).toBe(`Казань ${MARK}`);
++  test('контакты и сайт - с той же константой, в чате, карточках и xlsx', () => {
+     expect(textValue(enriched, 'Контакты')).toBe(`+78435550101, sales@luna.example ${MARK}`);
+     expect(xlsxValue(enriched, 'Контакты')).toBe(`+78435550101, sales@luna.example ${MARK}`);
+     expect(textValue(enriched, 'Сайт')).toBe(`https://luna.example ${MARK}`);

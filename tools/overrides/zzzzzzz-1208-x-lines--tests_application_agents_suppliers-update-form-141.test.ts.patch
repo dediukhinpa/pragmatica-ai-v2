@@ -1,0 +1,21 @@
+--- tests/application/agents/suppliers-update-form-141.test.ts
++++ tests/application/agents/suppliers-update-form-141.test.ts
+@@ -155,6 +155,9 @@
+       'materials.ref',
+       'pricingSystem',
+       'contacts.roles',
++      // patch-142 (решение 7): сводка и мессенджер снова в анкете.
++      'analytics',
++      'contacts.messenger',
+     ]) {
+       expect(covered.has(path)).toBe(true);
+     }
+@@ -169,7 +172,7 @@
+     ]) {
+       expect(headers).toContain(header);
+     }
+-    expect(FORM_RESTORED_COLUMN_KEYS).toHaveLength(6);
++    expect(FORM_RESTORED_COLUMN_KEYS).toHaveLength(7);
+   });
+ 
+   test('пример каждой колонки принимается проверкой и попадает в карточку', () => {

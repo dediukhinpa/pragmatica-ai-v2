@@ -60,6 +60,7 @@ const CONTACT_EXAMPLES: readonly FormRecordCells[] = [
     position: 'менеджер по работе с агентствами',
     phone: '+7 900 000-00-03',
     email: 'sales@romashka.example.ru',
+    messenger: 'Telegram @romashka_sales',
     isPrimary: FORM_YES_WORD,
   },
 ];

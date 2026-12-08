@@ -1,0 +1,14 @@
+--- eval/cases/order-calc/order-calc-shortlist-two-averages.json
++++ eval/cases/order-calc/order-calc-shortlist-two-averages.json
+@@ -109,9 +109,8 @@
+       },
+       {
+         "probe": "chatTextContains",
+-        "arg": "Казань",
+-        "op": "gte",
+-        "value": 1
++        "arg": "Город:",
++        "value": 0
+       },
+       {
+         "probe": "chatTextContains",

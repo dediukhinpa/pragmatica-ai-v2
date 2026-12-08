@@ -1,0 +1,79 @@
+--- tests/application/agents/order-calc-shortlist-details.test.ts
++++ tests/application/agents/order-calc-shortlist-details.test.ts
+@@ -74,10 +74,11 @@
+     for (const prompt of [ORDER_CALC_PROMPT, ORDER_CALC_MAIL_PROMPT, buildShortlist.description]) {
+       expect(prompt).not.toMatch(/средн(яя|ей|юю|ие|их|ее)|marketStatus|pricesFound/iu);
+     }
+-    // Сами цены и минимальная в Excel остались.
++    // Сами цены остались - в артикулах; «Минимальной цены» в Excel нет (п.9, patch-142).
+     expect(message.text).toContain('40 ₽');
+     const [sheet] = buildShortlistSheets(proposal);
+-    expect(sheet?.columns).toContain('Минимальная цена');
++    expect(sheet?.columns).toContain('Артикулы');
++    expect(sheet?.columns).not.toContain('Минимальная цена');
+   });
+ 
+   test('шапка: заголовок и название заявки, затем список', async () => {
+@@ -115,26 +116,26 @@
+     const { proposal } = await build();
+     const all = lines(buildChoiceMessage(proposal).text);
+     const start = all.findIndex((line) => line.includes('Поставщик: Болтик'));
+-    const labels = all.slice(start + 1, start + 6).map((line) => line.trim().split(':')[0]);
+-    expect(labels).toEqual(['Стоимость', 'Срок', 'Рейтинг', 'Город', 'Контакты']);
++    const labels = all.slice(start + 1, start + 5).map((line) => line.trim().split(':')[0]);
++    // Элементы п.9: срок и контакты всегда, вид, строки прайса - артикулами.
++    expect(labels).toEqual(['Срок', 'Контакты', 'Вид', 'Артикул 1']);
++    expect(all[start + 1]).toContain('Срок: нет данных');
++    expect(all[start + 2]).toContain('info@boltik.test');
+     // Подпись цены - товар из прайса поставщика, а не позиция заявки
+-    expect(all[start + 1]).toContain('Арматура 12 мм: 50 ₽');
+-    expect(all[start + 2]).toContain('Срок: нет данных');
+-    expect(all[start + 3]).toContain('Рейтинг: нет данных');
+-    expect(all[start + 4]).toContain('Город: нет данных');
+-    expect(all[start + 5]).toContain('info@boltik.test');
++    expect(all[start + 4]).toContain('Арматура 12 мм: 50 ₽');
+     expect(buildChoiceMessage(proposal).text).not.toContain('не указано');
+   });
+ 
+-  test('данные карточки: город, контакты, срок, рейтинг считается кодом', async () => {
++  test('данные карточки: контакты и срок; рейтинга и города в строке нет', async () => {
+     await rateFirstSupplier();
+     const { proposal } = await build();
+     const text = buildChoiceMessage(proposal).text;
+-    expect(text).toContain(`Город: ${CITY} (ул. Складская, 5)`);
+     expect(text).toContain(`Контакты: Петров Пётр, ${PHONE}, sales@metall.test`);
+     expect(text).toContain('Срок: 3-5 дней');
+-    // Действующий (4) + брак 2% (0) + полнота: контакт, место, срок (+0,5).
+-    expect(text).toContain('Рейтинг: 4,5 из 5 (по правилу)');
++    // Рейтинг считается кодом и ставит порядок, но в строке его нет (п.9, patch-142).
++    expect(proposal.entries.find((entry) => entry.city === CITY)?.rating).toBe(4.5);
++    expect(text).not.toContain('Рейтинг');
++    expect(text).not.toContain(`Город: ${CITY}`);
+   });
+ 
+   test('веб-кандидат без сведений: пять строк «нет данных» и ссылка на сайт', async () => {
+@@ -142,20 +143,17 @@
+     const web = lines(buildChoiceMessage(proposal).text);
+     const at = web.findIndex((line) => line.includes('Поставщик: Арматура-Центр'));
+     expect(web[at]).toContain('(ИЗ ИНТЕРНЕТА)');
+-    expect(web.slice(at + 1, at + 6)).toEqual([
+-      '   Стоимость: нет данных',
++    expect(web.slice(at + 1, at + 3)).toEqual([
+       '   Срок: нет данных',
+-      '   Рейтинг: нет данных',
+-      '   Город: нет данных',
+       '   Контакты: нет данных',
+     ]);
+     // Причину собирает код: цен нет - где найден, с пометкой источника.
+-    expect(web[at + 6]).toBe('   Вид: вид не указан');
+-    expect(web[at + 7]).toBe(
++    expect(web[at + 3]).toBe('   Вид: вид не указан');
++    expect(web[at + 4]).toBe(
+       '   Почему в списке: найден поиском по товару заявки, цен на странице нет ' +
+         '(ИЗ ИНТЕРНЕТА); есть сайт; нет данных: срок',
+     );
+-    expect(web[at + 8]).toMatch(/Сайт: https?:\/\//u);
++    expect(web[at + 5]).toMatch(/Сайт: https?:\/\//u);
+   });
+ 
+   test('список нумерован, без кнопок, подсказка ответа жирным', async () => {

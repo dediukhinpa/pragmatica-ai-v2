@@ -21,7 +21,7 @@
         "outputTokens": 22
       },
       "latencyMs": 400,
-      "requestHash": "41b28068957760f3b21ad63f912bab6e733d635a4a0835fe582fb29ad17dd85b"
+      "requestHash": "2c4dbc1054d159d13b2b6826ca3ca31be69afa6332bbe3ffb25745f92241dfa4"
     },
     {
       "content": "Нашёл новых кандидатов, список показан выше. Назовите номера, кого завести в базу.",
@@ -32,7 +32,7 @@
         "outputTokens": 21
       },
       "latencyMs": 400,
-      "requestHash": "12229c4603a59c938bc0134d973bba1efa57d2fdd8fb09f63eb444b5780e7285"
+      "requestHash": "9f8566cccc9b46e6ff1e4d29eba4fc2eaf208b1581edfb4f4a0415eda4280fe5"
     },
     {
       "content": "",
@@ -54,7 +54,7 @@
         "outputTokens": 23
       },
       "latencyMs": 400,
-      "requestHash": "d2d71f3e9ace8224eee016eb58fa01f9cec438d94f710eeb5e746b95fd4b6020"
+      "requestHash": "cbb25254b6d03a71ff1413dca6d1f7de2c440a898d49f6dd632fa53476482936"
     },
     {
       "content": "Показал карточки 1 и 3: запишу в базу только после вашего ответа.",
@@ -65,7 +65,7 @@
         "outputTokens": 17
       },
       "latencyMs": 400,
-      "requestHash": "2d03b3d7d861aefabd8d872a38561b6ade420f8ef9382dccc7eef84532f0a0bb"
+      "requestHash": "981f34cc53e5a1a76eb84fc03c5e2b1d8fcc4f97a4f0e358ff65d40067b27ae9"
     }
   ],
   "synthetic": true

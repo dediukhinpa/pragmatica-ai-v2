@@ -109,9 +109,8 @@
       },
       {
         "probe": "chatTextContains",
-        "arg": "Казань",
-        "op": "gte",
-        "value": 1
+        "arg": "Город:",
+        "value": 0
       },
       {
         "probe": "chatTextContains",
