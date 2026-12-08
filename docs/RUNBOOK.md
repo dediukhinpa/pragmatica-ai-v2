@@ -1712,6 +1712,42 @@ bash tools/build-patch-137-package.sh --out <каталог> --lock <images.lock
   --prev-lock <lock patch-136> --signatures <вывод verify-signatures.sh> --tgz <архив>
 ```
 
+## 5р. patch-138: файл слитых карточек с текстовыми id (`--merged-map`)
+
+Подробно, с командами - `deploy/patch-138/OWNER-RUNBOOK.md` (в пакете - `OWNER-RUNBOOK.md`).
+Меняется один образ - `app` (`1.3.3-pragmatika.5`, платформа та же 1.3.3): читатель
+`--merged-map` принимает id карточек как текст (на бою - `sup-` и 16 знаков), ИНН не по формату
+только считается (`mergedMap.badInns`). `documents` и прочие образы остаются от patch-137.
+Миграций и новых переменных нет, `.env` и compose патч не меняет. Порядок:
+
+1. **Бэкап.** Копия `.env` (OWNER-RUNBOOK, шаг 2). Патч сам копирует весь `deploy`.
+2. **patch-138.** Ставится только поверх боя после patch-137 (`images.lock`
+   `1.3.3-pragmatika.4`, сумма ключей `BAI_*` закреплена в патче); иначе отказ с кодом 3
+   «сначала patch-137». Сначала `--preflight-only --images-tar <архив>` (код 0), затем то же без
+   `--preflight-only`. Патч заменяет только `images.lock` и пересоздаёт `app`.
+3. **Проверка.** OWNER-RUNBOOK, шаг 4.
+4. **Файл слитых заново** (пересоздание `app` стёрло `/tmp/crm-suppliers-sync`):
+   `crm-merged-map` по двум дампам с `pg_restore -a -f -` (5е, «Слитые при чистке 26.11: файл
+   соответствия»).
+5. **Сверка 5е с `--merged-map`**: пробный прогон, `mergedMap.badInns`, «Стоп перед
+   `--apply`», решение владельца, копия базы, `--apply`. Если бой уже записал без файла, повтор
+   с файлом нужен только для `ambiguous`, повторный прогон остального не меняет.
+6. **Красная зона.** Шаги на бою и откат выполняет только владелец (или labops-ac с его
+   разрешения); разработчик только собирает пакет.
+
+**Откат.** `sudo bash patch.sh --rollback` из каталога пакета: `images.lock` из бэкапа, `app` на
+образе patch-137, проверка `/ready`, ботов и образов. Шагов с базой нет. Записи сверки
+откатываются отдельно (5е, «Откат») - до отката патча.
+
+**Сборка пакета** (разработчик; HEAD - на платформе 1.3.3, без правок `services/`, `db/`,
+`deploy/platform/`, `deploy/compose*` и без новых переменных относительно боя после patch-137;
+подкоманды `background-cli.ts` и файлы `src/*.ts` из OWNER-RUNBOOK есть в HEAD):
+
+```bash
+bash tools/build-patch-138-package.sh --out <каталог> --lock <images.lock 1.3.3-pragmatika.5> \
+  --prev-lock <lock patch-137> --signatures <вывод verify-signatures.sh> --tgz <архив>
+```
+
 ## 6. Известные хвосты
 
 - `pragmatika-cert-expiry.service` падает с `203/EXEC` с начала ноября: у
