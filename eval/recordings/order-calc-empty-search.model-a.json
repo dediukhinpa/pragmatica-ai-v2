@@ -24,11 +24,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 3783,
+        "inputTokens": 3782,
         "outputTokens": 40
       },
       "latencyMs": 400,
-      "requestHash": "cb03a265df3e6614782811dff1a9f6e1e56f7f9d1d48997df8feb58cbb09e67c"
+      "requestHash": "e4db22e965305142f372736c4d828d31d6534e9cdef4d8bec2595e8703f44d27"
     },
     {
       "content": "",
@@ -43,11 +43,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 3897,
+        "inputTokens": 3895,
         "outputTokens": 19
       },
       "latencyMs": 400,
-      "requestHash": "57a47a4c3d480b27ca4158ca1182aefbc2d9163e7c72fbfde1a19b9c8a190439"
+      "requestHash": "f2076b671cf507331c97d6b6af633c46bb726fad30f22996108f362ce37a8999"
     },
     {
       "content": "",
@@ -63,22 +63,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4006,
+        "inputTokens": 4004,
         "outputTokens": 27
       },
       "latencyMs": 400,
-      "requestHash": "29db40afa7653b23690ffc2b10fe4d7115a72bf497b72eb4daf78a2a3e051490"
+      "requestHash": "17c6affd4bc1a39c91a06afd2926a175435b9a1cf0a0d4f583112e4a70f41833"
     },
     {
       "content": "Повторю поиск по уточнению менеджера",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 3848,
+        "inputTokens": 3846,
         "outputTokens": 10
       },
       "latencyMs": 400,
-      "requestHash": "e632574fab8d2d1032455fad1bd8a28c0da6727a4f28d6fe23f456116236f7b2"
+      "requestHash": "f16bc69e4b9c7735c94fbb4bd8908b58d735f9cfbaea645cf0f912008e909c1a"
     }
   ],
   "synthetic": true

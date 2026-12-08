@@ -18,6 +18,7 @@ import {
 import {
   knownFieldsFromCard,
   renderSupplierRequest,
+  supplierRequestSubject,
   templateValuesFromForm,
   type SupplierRequestFieldRef,
   type SupplierRequestKnownId,
@@ -40,11 +41,7 @@ import { workSubject } from '../shared/work-owner.owned';
 import { nonEmptyValues, sanitizeValues } from './check-request-completeness';
 import type { OrderCalcDeps } from './deps';
 import { supplierOfRequest } from './request-suppliers';
-import {
-  checkSupplierRequest,
-  recordSupplierRequestsPrepared,
-  withRequestTag,
-} from './supplier-request-shared';
+import { checkSupplierRequest, recordSupplierRequestsPrepared } from './supplier-request-shared';
 import {
   loadCompleteness,
   loadProposal,
@@ -56,10 +53,6 @@ import {
   sentAtFor,
 } from './state';
 
-/** Тема письма без названия продукции (название добавляется, если оно известно). */
-const SUBJECT_BASE = 'Запрос на расчёт';
-/** Сколько символов названия продукции кладём в тему письма. */
-const SUBJECT_PRODUCT_MAX_CHARS = 80;
 /** Префикс ключа сообщения чата с письмом(ами) и пометками. */
 const BLOCK_KEY_PREFIX = 'order-request-text';
 /** Разделитель письма и пометок к нему в одном сообщении. */
@@ -237,12 +230,6 @@ async function supplierIdsToPrepare(
   return fresh.length > 0 ? fresh : [...selectedIds];
 }
 
-/** Тема письма: «Запрос на расчёт» и название продукции, если оно известно. */
-function subjectOf(product: string | undefined): string {
-  const name = (product ?? '').replace(/\s+/g, ' ').trim().slice(0, SUBJECT_PRODUCT_MAX_CHARS);
-  return name === '' ? SUBJECT_BASE : `${SUBJECT_BASE}: ${name}`;
-}
-
 /** Подписи полей через запятую для сообщения сотруднику. */
 function labelsOf(items: readonly SupplierRequestFieldRef[]): string {
   return items.map((item) => item.label).join('; ');
@@ -337,7 +324,7 @@ function supplierBlock(input: {
   return lines.join('\n');
 }
 
-/** Итоговая заметка: письмо не отправлено, как отправить и что с меткой, без почты и контактов. */
+/** Итоговая заметка: письмо не отправлено и как его отправить, без почты и контактов. */
 function closingNote(input: {
   withoutContact: readonly string[];
   /** Поставщики, адрес которых найден в интернете, а не взят из карточки. */
@@ -346,7 +333,6 @@ function closingNote(input: {
 }): string {
   const lines = [
     'Письма я не отправляю: скопируйте текст и отправьте поставщику сами со своей почты.',
-    'Метку вида [RFQ-…] в теме не удаляйте: по ней ответ поставщика привяжется к заявке.',
   ];
   if (input.withoutContact.length > 0) {
     lines.push(
@@ -404,7 +390,7 @@ function sourcesFingerprint(sources: RequestSources): string {
  * Подготовить текст запроса выбранным поставщикам. Письмо НЕ отправляется и кнопок отправки
  * нет: код сам берёт выбор менеджера, характеристики заказа и карточки поставщиков, собирает
  * текст по шаблону ТЗ (разд. 5) без вопросов, ответы на которые уже есть в карточке, добавляет
- * метку заявки и публикует сообщение сотруднику в чате. Письмо отправляет сам сотрудник.
+ * тему и публикует сообщение сотруднику в чате (меток заявки нет). Письмо отправляет сотрудник.
  * Затем код записывает учёт подготовленных запросов (`state: 'prepared'`).
  */
 export const prepareSupplierRequestText = defineTool<TextInput, TextOutput, OrderCalcDeps>({
@@ -412,8 +398,8 @@ export const prepareSupplierRequestText = defineTool<TextInput, TextOutput, Orde
   description:
     'Подготовить текст запроса выбранным менеджером поставщикам по заявке requestId (после ' +
     'recordSelection). Передай только requestId: выбор, характеристики заказа и карточки ' +
-    'поставщиков код берёт сам. Код сам покажет сотруднику в чате текст по шаблону с темой и ' +
-    'меткой заявки (по одному блоку на поставщика); вопросы, ответы на которые есть в ' +
+    'поставщиков код берёт сам. Код сам покажет сотруднику в чате текст строго по шаблону с ' +
+    'темой (по одному блоку на поставщика); вопросы, ответы на которые есть в ' +
     'карточке поставщика, он убирает, а поля без значения в письмо не выводит. Письмо НЕ ' +
     'отправляется: его отправляет сотрудник сам. Не пересказывай и не переписывай текст, не ' +
     'сообщай «отправлено». Возвращает коды и числа: shownSupplierIds, withoutContact, ' +
@@ -508,18 +494,16 @@ export const prepareSupplierRequestText = defineTool<TextInput, TextOutput, Orde
       const known: ReadonlySet<SupplierRequestKnownId> =
         card === undefined ? new Set() : knownFieldsFromCard(card);
       const rendered = renderSupplierRequest({ values: sources.templateValues, known });
-      const tagged = withRequestTag(
-        input.requestId,
-        subjectOf(sources.templateValues.product),
-        rendered.text,
-      );
+      // Метки заявки нет ни в теме, ни в тексте (решение владельца 08.12): ответ привязывается
+      // по заголовкам, адресу отправителя и содержанию письма (reply-routing).
+      const letter = { subject: supplierRequestSubject(sources.templateValues), body: rendered.text };
       // Токены псевдонимизации в значениях: письмо с ними поставщику уходить не должно.
       const issues = await checkSupplierRequest(
         {
           requestId: input.requestId,
           recipientSupplierIds: [supplierId],
-          subject: tagged.subject,
-          body: tagged.body,
+          subject: letter.subject,
+          body: letter.body,
         },
         deps,
       );
@@ -531,8 +515,8 @@ export const prepareSupplierRequestText = defineTool<TextInput, TextOutput, Orde
         text: supplierBlock({
           name: supplier?.name ?? card?.name ?? supplierId,
           address: addressLine(email, phoneOfCard(card), web),
-          subject: tagged.subject,
-          body: tagged.body,
+          subject: letter.subject,
+          body: letter.body,
           omitted: rendered.omitted,
           blank: rendered.blank,
         }),
