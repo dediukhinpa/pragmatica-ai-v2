@@ -7,9 +7,10 @@ import { zipTextParts as zip } from './zip-parts';
 
 /**
  * Сборка xlsx для анкеты обновления поставщиков: цвет ячеек, скрытые колонки, закреплённая
- * шапка. Все значения пишутся текстом (`inlineStr`): формула из чужих данных не исполнится, а
- * Excel не превратит ИНН и коды в числа. Отдельная зависимость ради одного файла не нужна:
- * xlsx - это zip с несколькими XML.
+ * шапка, крупный заголовок и пояснения листа «Как заполнить» (patch-141). Объединения ячеек и
+ * выпадающих списков нет. Все значения пишутся текстом (`inlineStr`): формула из чужих данных не
+ * исполнится, а Excel не превратит ИНН и коды в числа. Отдельная зависимость ради одного файла
+ * не нужна: xlsx - это zip с несколькими XML.
  */
 
 /** Предел Excel на длину текста в ячейке: с более длинным файл не откроется. */
@@ -32,6 +33,10 @@ const STYLE_INDEX: Readonly<Record<FormCellStyle, number>> = {
   text: 2,
   empty: 3,
   service: 4,
+  title: 5,
+  section: 6,
+  note: 7,
+  example: 8,
 };
 
 /** Встроенный формат «Текстовый» (`@`). */
@@ -40,6 +45,17 @@ const COLOR_HEADER = 'FFD9E1F2';
 const COLOR_EMPTY = 'FFFFF2CC';
 const COLOR_SERVICE = 'FFF2F2F2';
 const COLOR_SERVICE_FONT = 'FF808080';
+/** Заливка примеров на листе «Как заполнить»: отличается от ячеек, которые заполняют. */
+const COLOR_EXAMPLE = 'FFE2EFDA';
+/** Размеры шрифта: обычный, заголовок листа, заголовок шага. */
+const FONT_SIZE = 11;
+const FONT_SIZE_TITLE = 16;
+const FONT_SIZE_SECTION = 12;
+
+/** Номера шрифтов в `fonts` (порядок в `stylesXml`). */
+const FONT = { plain: 0, bold: 1, service: 2, title: 3, section: 4, example: 5 } as const;
+/** Номера заливок в `fills`: первые две Excel считает своими. */
+const FILL = { none: 0, header: 2, empty: 3, service: 4, example: 5 } as const;
 
 function escapeXml(raw: string): string {
   return raw
@@ -66,33 +82,56 @@ function solidFill(color: string): string {
   );
 }
 
-function cellFormat(font: number, fill: number): string {
+/**
+ * Формат ячейки. `framed` - тонкая рамка и перенос по ширине колонки (ячейки таблиц); без него -
+ * строка пояснения: без рамки и переноса, длинный текст продолжается в соседние пустые ячейки.
+ */
+function cellFormat(font: number, fill: number, framed = true): string {
   return (
-    `<xf numFmtId="${TEXT_FORMAT_ID}" fontId="${font}" fillId="${fill}" borderId="1" xfId="0" ` +
+    `<xf numFmtId="${TEXT_FORMAT_ID}" fontId="${font}" fillId="${fill}" ` +
+    `borderId="${framed ? 1 : 0}" xfId="0" ` +
     'applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">' +
-    '<alignment vertical="top" wrapText="1"/></xf>'
+    `<alignment vertical="top"${framed ? ' wrapText="1"' : ''}/></xf>`
   );
 }
 
 function stylesXml(): string {
-  const font = (inner: string): string =>
-    `<font>${inner}<sz val="11"/><name val="Calibri"/></font>`;
+  const font = (inner: string, size = FONT_SIZE): string =>
+    `<font>${inner}<sz val="${size}"/><name val="Calibri"/></font>`;
   const side = (name: string): string =>
     `<${name} style="thin"><color rgb="FFBFBFBF"/></${name}>`;
-  // Первые две заливки Excel считает своими, поэтому цвета начинаются с третьей.
+  // Порядок шрифтов и заливок - как в FONT и FILL; стили ячеек - как в STYLE_INDEX.
+  const fonts = [
+    font(''),
+    font('<b/>'),
+    font(`<color rgb="${COLOR_SERVICE_FONT}"/>`),
+    font('<b/>', FONT_SIZE_TITLE),
+    font('<b/>', FONT_SIZE_SECTION),
+    font('<i/>'),
+  ];
+  const formats = [
+    cellFormat(FONT.bold, FILL.header),
+    cellFormat(FONT.plain, FILL.none),
+    cellFormat(FONT.plain, FILL.empty),
+    cellFormat(FONT.service, FILL.service),
+    cellFormat(FONT.title, FILL.none, false),
+    cellFormat(FONT.section, FILL.none, false),
+    cellFormat(FONT.plain, FILL.none, false),
+    cellFormat(FONT.example, FILL.example),
+  ];
+  const fills = [COLOR_HEADER, COLOR_EMPTY, COLOR_SERVICE, COLOR_EXAMPLE].map(solidFill);
   return (
     `${XML_HEAD}<styleSheet xmlns="${NS_MAIN}">` +
-    `<fonts count="3">${font('')}${font('<b/>')}` +
-    `<font><sz val="11"/><color rgb="${COLOR_SERVICE_FONT}"/><name val="Calibri"/></font></fonts>` +
-    '<fills count="5"><fill><patternFill patternType="none"/></fill>' +
-    '<fill><patternFill patternType="gray125"/></fill>' +
-    `${solidFill(COLOR_HEADER)}${solidFill(COLOR_EMPTY)}${solidFill(COLOR_SERVICE)}</fills>` +
+    `<fonts count="${fonts.length}">${fonts.join('')}</fonts>` +
+    `<fills count="${fills.length + 2}"><fill><patternFill patternType="none"/></fill>` +
+    `<fill><patternFill patternType="gray125"/></fill>${fills.join('')}</fills>` +
     '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>' +
     `<border>${['left', 'right', 'top', 'bottom'].map(side).join('')}<diagonal/></border>` +
     '</borders>' +
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-    '<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
-    `${cellFormat(1, 2)}${cellFormat(0, 0)}${cellFormat(0, 3)}${cellFormat(2, 4)}</cellXfs>` +
+    `<cellXfs count="${formats.length + 1}">` +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+    `${formats.join('')}</cellXfs>` +
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
     '</styleSheet>'
   );
@@ -110,9 +149,9 @@ function sheetXml(sheet: FormSheet): string {
   // Стиль у колонки: новые строки сотрудника тоже текстовые, нули в начале ИНН не пропадут.
   const columns = sheet.columns
     .map(
-      ({ width, hidden }, index) =>
+      ({ width, hidden, style }, index) =>
         `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1" ` +
-        `style="${STYLE_INDEX.text}"${hidden === true ? ' hidden="1"' : ''}/>`,
+        `style="${STYLE_INDEX[style ?? 'text']}"${hidden === true ? ' hidden="1"' : ''}/>`,
     )
     .join('');
   const rows = sheet.rows

@@ -39,6 +39,7 @@ import {
 import {
   FORM_CARD_COLUMNS,
   FORM_RECORD_LAYOUTS,
+  FORM_RESTORED_COLUMN_KEYS,
 } from '../../src/agents/suppliers/update-form-layout';
 import { buildShortlistCardsSheet } from '../../src/agents/order-calc/shortlist-cards-file';
 import { cardFollowUps } from '../../src/agents/suppliers/card-follow-ups';
@@ -264,15 +265,20 @@ describe('скрытые поля: сотрудник их не видит, да
     }
   });
 
-  test('шаблон, анкета и выгрузка по полям: скрытых колонок нет', () => {
+  test('шаблон и выгрузка по полям: скрытых колонок нет; анкета - по решению 08.12 п.13', () => {
     const shown = new Set(SUPPLIER_TEMPLATE_COLUMNS.map((column) => column.key));
     for (const key of HIDDEN_SUPPLIER_COLUMN_KEYS) expect(shown.has(key)).toBe(false);
     const rows = buildSupplierTemplateRows();
     expect(rows[0]?.columns).not.toContain('Бренды');
     expect(rows[0]?.columns).not.toContain('Мессенджер');
-    for (const column of FORM_CARD_COLUMNS) {
-      expect(HIDDEN_SUPPLIER_COLUMN_KEYS.includes(column.key)).toBe(false);
-    }
+    // В анкете из скрытых только возвращённые патчем 141 (вид, бренды, регионы, город
+    // производства, скидка для агентства, эксклюзивность); сводки и руководителя нет.
+    const hiddenInForm = FORM_CARD_COLUMNS.filter((column) =>
+      HIDDEN_SUPPLIER_COLUMN_KEYS.includes(column.key),
+    ).map((column) => column.key);
+    expect(hiddenInForm.sort()).toEqual([...FORM_RESTORED_COLUMN_KEYS].sort());
+    expect(hiddenInForm).not.toContain('analytics');
+    expect(hiddenInForm).not.toContain('directorName');
     const contactKeys = FORM_RECORD_LAYOUTS.contacts.columns.map((column) => column.key);
     expect(contactKeys).not.toContain('messenger');
     expect(contactKeys).toContain('roles');

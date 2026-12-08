@@ -96,6 +96,44 @@ describe('сборка xlsx анкеты', () => {
     expect(parts.get('xl/styles.xml')).toContain('FFFFF2CC');
   });
 
+  test('лист «Как заполнить»: крупный заголовок, пояснения без рамки, примеры своим цветом', () => {
+    const rows: FormSheet['rows'] = [
+      [{ text: 'Заголовок', style: 'title' }],
+      [{ text: 'Шаг 1', style: 'section' }],
+      [
+        { text: '', style: 'note' },
+        { text: 'длинное пояснение', style: 'note' },
+      ],
+      [{ text: 'пример', style: 'example' }],
+    ];
+    const columns = [{ width: 30, style: 'note' as const }, { width: 40 }];
+    const parts = build([sheet(rows, { columns })]);
+    const xml = parts.get('xl/worksheets/sheet1.xml') ?? '';
+    expect([...xml.matchAll(/ s="(\d)"/g)].map((match) => match[1])).toEqual([
+      '5',
+      '6',
+      '7',
+      '7',
+      '8',
+    ]);
+    // Пустые ячейки первой колонки - без рамки, второй - как раньше (текстовые с рамкой).
+    expect(xml).toContain('<col min="1" max="1" width="30" customWidth="1" style="7"/>');
+    expect(xml).toContain('<col min="2" max="2" width="40" customWidth="1" style="2"/>');
+    const styles = parts.get('xl/styles.xml') ?? '';
+    const formats = [...styles.matchAll(/<xf numFmtId="49"[^>]*>.*?<\/xf>/g)].map((m) => m[0]);
+    expect(formats).toHaveLength(8);
+    // Заголовок листа - жирный 16, пояснение и заголовок шага - без рамки и переноса.
+    expect(styles).toContain('<font><b/><sz val="16"/>');
+    expect(styles).toContain('<font><i/><sz val="11"/>');
+    for (const index of [4, 5, 6]) {
+      expect(formats[index]).toContain('borderId="0"');
+      expect(formats[index]).not.toContain('wrapText');
+    }
+    expect(formats[7]).toContain('wrapText="1"');
+    expect(styles).toContain('FFE2EFDA');
+    expect(styles).toContain('<cellXfs count="9">');
+  });
+
   test('колонок больше 26, слишком длинный текст обрезан до предела Excel', () => {
     const cells = Array.from({ length: 53 }, () => ({ text: 'x', style: 'text' as const }));
     cells[0] = { text: 'я'.repeat(CELL_MAX_CHARS + 1), style: 'text' };
