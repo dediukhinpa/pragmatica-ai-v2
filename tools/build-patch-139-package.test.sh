@@ -498,11 +498,14 @@ head_case "в runbook подкоманда, которой нет в background-
   "названы подкоманды, которых нет в HEAD:src/background-cli.ts: crm-unknown-cmd" \
   'echo "docker exec pragmatika-app-1 bun run src/background-cli.ts crm-unknown-cmd" \
      >>"$REPO/deploy/patch-139/OWNER-RUNBOOK.md"'
+# Runbook зовёт crm-merged-map (дописывается в случае), а в background-cli.ts её нет.
+RB_MERGED='echo "docker exec pragmatika-app-1 bun run src/background-cli.ts crm-merged-map" \
+  >>"$REPO/deploy/patch-139/OWNER-RUNBOOK.md"'
 head_case "из background-cli.ts пропала подкоманда crm-merged-map" \
-  "нет в HEAD:src/background-cli.ts: crm-merged-map" 'write_cli'
+  "нет в HEAD:src/background-cli.ts: crm-merged-map" "$RB_MERGED; write_cli"
 head_case "подкоманда только в комментарии background-cli.ts" \
   "нет в HEAD:src/background-cli.ts: crm-merged-map" \
-  'write_cli; echo "// crm-merged-map - позже" >>"$REPO/src/background-cli.ts"'
+  "$RB_MERGED; write_cli; echo '// crm-merged-map - позже' >>\"\$REPO/src/background-cli.ts\""
 head_case "нет src/background-cli.ts" "в HEAD его нет" 'rm "$REPO/src/background-cli.ts"'
 head_case "в runbook назван src/*.ts, которого нет в HEAD" \
   "назван src/missing-cli.ts, а в HEAD его нет" \
