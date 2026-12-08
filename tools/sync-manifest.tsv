@@ -283,6 +283,7 @@ src/kit/adapters/http/http-contract-amender.ts	26b19412ab7debbf78773eea5d3dd935e
 src/kit/adapters/http/http-price-file-editor.ts	39fe8677c63dd3c7e7e687b7c7a9b57432d681ff674c75ee2b4b7e09d2c2caa4
 src/kit/adapters/http/http-telegram-channel-source.ts	40a22a9f977d19542dd89d542d0d7823019a1e8e14a96f999147221efdfbb63d
 src/kit/adapters/index.shim.ts	2682c9a3342a4b4fa4eac5f060cc2621538cb24ea7735caf7e88f9ef2f744067
+src/kit/adapters/litellm/model-schema-call.ts	7a3a4ec1021363f0dcf732792645d392a430685631bbfc4264282791b44b1a1c
 src/kit/adapters/litellm/price-file-date-model-fallback.ts	9f0703e4357fa74eb1b06f7c443bbb3fdecd87c98f60adbedee232953847b7f0
 src/kit/adapters/litellm/price-file-supplier-model-judge.ts	023e5038740f8b675912803e47c0766b9bcb0e97ed7b6493d921be1085c1291c
 src/kit/adapters/litellm/price-mail-model-assessor.ts	029ae25fe605a7773eb567d5fba6eb7a08da22fd8dadd17a2ce81301e1573375
@@ -348,6 +349,7 @@ src/kit/domain/item-data.ts	6e3e04d000e3166e2a0362916ff8dbbb24402c6d3a49199ba11c
 src/kit/domain/latest-price.ts	8b8d1668472bef82ebf8e2a287278a889e0b9c03b9786d3b56b7735f8bb74008
 src/kit/domain/lead-time.ts	95f74c0e7f1314965f54799589a6bfc0f5c817bcd6feaa5a0b2c9aba4d672ebd
 src/kit/domain/market-price.ts	47c4f369233f7104cbabe9bb36ede558867a01f97287914c17249e30ac5ebb3e
+src/kit/domain/model-answer.ts	a7f3baef312e512067a9ef4272e323bc996091657947b72f3664845ce7dbbfc7
 src/kit/domain/models.ts	6afd29c68da92e401473683968acee9afc50a4f9ad93e759483751dc8dadc0cc
 src/kit/domain/money.ts	e59f5a6c6db4236ee99a6e01e340e14cdaaef996a96d6b20aa0d0b96b1920e5d
 src/kit/domain/monitoring.ts	c277dc5032a3f29a7acb2fea973455038d200ccf11758f198208b3e4a7db2f60
@@ -750,6 +752,7 @@ tests/kit/domain/item-data.test.ts	d78d99c28110a17109d9bb0eb6562b8ea41ddf8b915b8
 tests/kit/domain/latest-price.test.ts	a58078459b3ff7816fe13c93387a1d2021314df0bc51ef1168fbca9e9da87312
 tests/kit/domain/lead-time.test.ts	9bbfd599a2a6ac86350e482a446ceff719e2f74684e004fe935acee3ffbdf985
 tests/kit/domain/market-price.test.ts	9b6bc391a44b7bcf173ad377cb3031969a42ae145ddee875be28f459a19e8edb
+tests/kit/domain/model-answer.test.ts	7ce8ddef497502343d76e36f50f229c3a65e9766ffb45bc62af5bcef9d72cd41
 tests/kit/domain/money.test.ts	6990394323c49ae95939cb6b1c0fc9d7c0d211eb743a977315be6530faba4bc6
 tests/kit/domain/number-text.test.ts	3a1f5d930cbac0c11bade311f4205b62aa3bbb32a72d9bda7399ccef5f1ad03b
 tests/kit/domain/price-diff.test.ts	5ddef7734dfff9a5dfb7e81cc69013910182775f7919c591e077771e95b76b50
