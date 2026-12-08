@@ -35,6 +35,17 @@ const BLOCK_TAG_NAME = new RegExp(
     'tbody|thead)\\b',
   'iu',
 );
+/**
+ * Блок с видимым текстом не длиннее - одна строка: карточка товара («название, Цена, 161 р., Под
+ * заказ»), цифра с подписью («3 недели» + «срок производства»), строка сетки цен. Иначе строки
+ * карточки рвутся, короткие из них («Цена», «Под заказ») уходят как шаблон, а цитата - целиком.
+ */
+export const ROW_MAX_CHARS = 160;
+/** Сколько кусков разметки внутри такого блока просматривается: защита от разбора вширь. */
+const ROW_MAX_PARTS = 400;
+const VOID_BLOCK_TAG = /^<(?:br|hr)\b/iu;
+const TAG_NAME = /^<\/?([a-zA-Z][a-zA-Z0-9:-]*)/u;
+const NOT_VISIBLE = /[\s\uE000\uE001]/gu;
 /** Остатки разметки в тексте (битые теги, атрибуты): в текст для модели не идут. */
 const MARKUP_LEFTOVER = new RegExp(
   `[a-zA-Z][\\w:-]{0,40}=(?:"[^"\\n]{0,${TAG_MAX_CHARS}}"|'[^'\\n]{0,${TAG_MAX_CHARS}}')` +
@@ -201,6 +212,55 @@ function stripMenus(html: string): string {
   return out + html.slice(cursor);
 }
 
+/** Открытый блочный тег при разборе: имя, место в выводе и видимых знаков до него. */
+interface OpenBlock {
+  name: string;
+  start: number;
+  chars: number;
+}
+
+/**
+ * Теги в текст: блочный тег - граница строки, прочие - пробел. Короткий блок (не длиннее
+ * `ROW_MAX_CHARS` видимых знаков) после закрытия собирается в одну строку.
+ */
+function tagsToLines(visible: string): string {
+  const parts: string[] = [];
+  const stack: OpenBlock[] = [];
+  let chars = 0;
+  let cursor = 0;
+  for (const match of visible.matchAll(ANY_TAG)) {
+    const tag = match[0];
+    const between = visible.slice(cursor, match.index);
+    parts.push(between);
+    chars += between.replace(NOT_VISIBLE, '').length;
+    cursor = (match.index ?? 0) + tag.length;
+    if (!BLOCK_TAG_NAME.test(tag)) {
+      parts.push(' ');
+      continue;
+    }
+    parts.push('\n');
+    if (VOID_BLOCK_TAG.test(tag) || tag.endsWith('/>')) continue;
+    const name = (TAG_NAME.exec(tag)?.[1] ?? '').toLowerCase();
+    if (!tag.startsWith('</')) {
+      stack.push({ name, start: parts.length - 1, chars });
+      continue;
+    }
+    // Незакрытые вложенные (li, p без пары) закрываются вместе с внешним блоком.
+    let at = stack.length - 1;
+    while (at >= 0 && stack[at]?.name !== name) at -= 1;
+    const open = stack[at];
+    if (open === undefined) continue;
+    stack.length = at;
+    const end = parts.length - 1;
+    if (chars - open.chars > ROW_MAX_CHARS || end - open.start > ROW_MAX_PARTS) continue;
+    for (let index = open.start + 1; index < end; index += 1) {
+      if (parts[index] === '\n') parts[index] = ' ';
+    }
+  }
+  parts.push(visible.slice(cursor));
+  return parts.join('');
+}
+
 /** Строка текста: без управляющих знаков, остатков разметки и лишних пробелов. */
 export function cleanLine(line: string): string {
   return line
@@ -211,7 +271,8 @@ export function cleanLine(line: string): string {
 }
 
 /**
- * Видимый текст страницы строками: блочный тег - граница строки, прочие теги - пробел.
+ * Видимый текст страницы строками: блочный тег - граница строки, прочие теги - пробел; короткий
+ * блок (карточка, плашка, строка сетки цен) - одна строка.
  * Меню по разметке вырезается, как у платформы; остальное шаблонное (меню без разметки,
  * подвал, баннеры) вырезает сравнение страниц сайта (`supplier-digest-v2.ts`). У строки -
  * признак, что весь её текст - подписи ссылок: меню, собранное в одну строку, длинное, но
@@ -224,7 +285,7 @@ export function htmlToLines(html: string): PageLine[] {
     .replace(/\s+/gu, ' ')
     .replace(ANCHOR_OPEN_TAG, ` ${LINK_OPEN_MARK}`)
     .replace(ANCHOR_CLOSE_TAG, `${LINK_CLOSE_MARK} `);
-  const text = visible.replace(ANY_TAG, (tag) => (BLOCK_TAG_NAME.test(tag) ? '\n' : ' '));
+  const text = tagsToLines(visible);
   const raw = decodeEntities(text)
     .replace(CONTROL_CHARS, (char) => (char === '\n' ? '\n' : ' '))
     .split('\n');

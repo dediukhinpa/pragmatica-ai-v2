@@ -73,8 +73,12 @@ const SITEMAP_PATH = '/sitemap.xml';
 const READ_CONCURRENCY = 3;
 /** Кусок страницы, знаков: абзац-два, на нём модель находит цитату. */
 export const CHUNK_MAX_CHARS = 700;
-/** Кусков на раздел во входе модели. */
-export const SECTION_CHUNKS_MAX = 3;
+/**
+ * Гарантированная доля бюджета входа: делится поровну между разделами, у которых есть куски;
+ * остаток бюджета - лучшим кускам по счёту. Без доли разделы с длинными кусками (сетка цен)
+ * вытесняли остальные; без остатка по счёту вход заполнялся на половину бюджета.
+ */
+export const SECTION_SHARE = 0.5;
 /** Бюджет текста страниц во входе модели, знаков (все источники вместе). */
 export const DIGEST_V2_INPUT_MAX_CHARS = 12_000;
 /** Сколько кусков уходит в сервис эмбеддингов за один ход сводки. */
@@ -102,6 +106,12 @@ export const SITE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 /** Сайтов в кэше не больше: старые вытесняются. */
 export const SITE_CACHE_HOSTS_MAX = 200;
 
+/**
+ * Признаки цены, скидки и условий заказа в короткой строке с числом («Скидка 10% на первый
+ * заказ», «Цена:450», «Доставка от 5000»): такая строка из баннера или плашки не пункт меню.
+ */
+const VALUE_SIGNS =
+  /руб|₽|(?<![\p{L}])р\.|цен[аыу]|стоимост|прайс|расход|скидк|акци|распрод|%|доставк|тираж|миним/iu;
 /** Цена в рублях: число перед «руб», «₽», «р.». */
 const PRICE_IN_TEXT = /\d[\d\s]{0,12}(?:[.,]\d{1,2})?\s?(?:руб|₽|р\.)/iu;
 /**
@@ -279,8 +289,12 @@ const ROLE_SECTIONS: Readonly<Record<PageRole, ReadonlySet<SupplierDigestSection
   hit: new Set(['prices', 'discounts', 'production']),
   other: new Set(),
 };
-/** Прибавка к оценке куска своей страницы раздела (одно слово раздела). */
-const ROLE_BONUS = 1;
+/**
+ * Прибавка к оценке куска своей страницы раздела. Замер на 20 сайтах: при прибавке в одно
+ * слово каталог с десятками «продукция» и «печать» вытеснял описание компании с главной
+ * (printsalon - потеря против current), при пяти - потерь против current нет.
+ */
+const ROLE_BONUS = 5;
 /** Вес близости по эмбеддингам: меньше одного слова раздела, порядок слов она не меняет. */
 const SIMILARITY_WEIGHT = 0.5;
 
@@ -316,10 +330,19 @@ export function templateLines(pages: readonly (readonly PageLine[])[]): Set<stri
 
 const wordCount = (line: string): number => line.split(' ').filter((word) => word !== '').length;
 
-/** Повторяющаяся строка, которую стоит оставить один раз: длинный текст (не ссылки) или цена. */
+/** Короткая строка с числом и признаком цены, скидки или условий (в том числе ссылка). */
+export function valueLine(text: string): boolean {
+  return /\d/u.test(text) && VALUE_SIGNS.test(text);
+}
+
+/**
+ * Повторяющаяся строка, которую стоит оставить один раз: длинный текст (не ссылки), цена или
+ * строка с числом и признаком цены или скидки.
+ */
 function keepOnce(line: PageLine): boolean {
   return (
     PRICE_IN_TEXT.test(line.text) ||
+    valueLine(line.text) ||
     (!line.link && wordCount(line.text) >= TEMPLATE_KEEP_WORDS_MIN)
   );
 }
@@ -350,14 +373,17 @@ export function contentLines(
   });
   const out: string[] = [];
   let run: PageLine[] = [];
-  // Из длинного списка остаются цены и строка перед ценой (название товара в карточке).
+  // Из длинного списка остаются цены, строки с числом и признаком цены или скидки и строка перед
+  // ценой (название товара в карточке).
   const priced = (line: PageLine | undefined): boolean =>
     line !== undefined && PRICE_IN_TEXT.test(line.text);
   const flush = (): void => {
     const keep =
       run.length < LIST_LINES_MIN
         ? run
-        : run.filter((line, index) => priced(line) || priced(run[index + 1]));
+        : run.filter(
+            (line, index) => priced(line) || valueLine(line.text) || priced(run[index + 1]),
+          );
     out.push(...keep.map((line) => line.text));
     run = [];
   };
@@ -458,36 +484,59 @@ function chunkScore(chunk: Chunk, section: SupplierDigestSection): number {
 }
 
 /**
- * Лучшие куски по разделам в пределах бюджета: по кругу - лучший кусок каждого раздела, затем
- * второй и т.д. Кусок без признаков раздела (слов) в раздел не идёт даже при эмбеддингах:
- * близость по смыслу без единого слова раздела давала меню и шапку.
+ * Лучшие куски по разделам в пределах бюджета. Сначала гарантированная доля (`SECTION_SHARE`
+ * бюджета поровну между разделами с кусками): по кругу лучший кусок каждого раздела, пока доля
+ * раздела не исчерпана (первый кусок раздела - всегда, если влезает в бюджет). Затем остаток
+ * бюджета - кускам по счёту (лучший счёт куска по любому разделу). Кусок без признаков раздела
+ * (слов) в раздел не идёт даже при эмбеддингах: близость по смыслу без единого слова раздела
+ * давала меню и шапку.
  */
 export function selectChunks(chunks: readonly Chunk[], budget: number): Chunk[] {
   const ranked = new Map<SupplierDigestSection, Chunk[]>();
   for (const section of SUPPLIER_DIGEST_SECTIONS) {
-    ranked.set(
-      section,
-      chunks
-        .filter((chunk) => chunkScore(chunk, section) > 0)
-        .sort(
-          (a, b) =>
-            chunkScore(b, section) - chunkScore(a, section) ||
-            a.page - b.page ||
-            a.order - b.order,
-        ),
-    );
+    const own = chunks
+      .filter((chunk) => chunkScore(chunk, section) > 0)
+      .sort(
+        (a, b) =>
+          chunkScore(b, section) - chunkScore(a, section) ||
+          a.page - b.page ||
+          a.order - b.order,
+      );
+    if (own.length > 0) ranked.set(section, own);
   }
   const picked: Chunk[] = [];
+  const taken = new Set<Chunk>();
   let used = 0;
-  for (let round = 0; round < SECTION_CHUNKS_MAX; round += 1) {
-    for (const section of SUPPLIER_DIGEST_SECTIONS) {
-      const candidates = (ranked.get(section) ?? []).filter((chunk) => !picked.includes(chunk));
-      const next = candidates.find((chunk) => used + chunk.text.length + 1 <= budget);
-      if (next === undefined) continue;
-      picked.push(next);
-      used += next.text.length + 1;
+  const fits = (chunk: Chunk): boolean => used + chunk.text.length + 1 <= budget;
+  const take = (chunk: Chunk): void => {
+    picked.push(chunk);
+    taken.add(chunk);
+    used += chunk.text.length + 1;
+  };
+  const quota = ranked.size === 0 ? 0 : Math.floor((budget * SECTION_SHARE) / ranked.size);
+  const spent = new Map<SupplierDigestSection, number>();
+  for (let progress = true; progress; ) {
+    progress = false;
+    for (const [section, own] of ranked) {
+      const already = spent.get(section) ?? 0;
+      const next = own.find(
+        (chunk) =>
+          !taken.has(chunk) &&
+          fits(chunk) &&
+          (already === 0 || already + chunk.text.length + 1 <= quota),
+      );
+      if (next === undefined || already >= quota) continue;
+      take(next);
+      spent.set(section, already + next.text.length + 1);
+      progress = true;
     }
   }
+  const best = (chunk: Chunk): number =>
+    Math.max(...SUPPLIER_DIGEST_SECTIONS.map((section) => chunkScore(chunk, section)));
+  const rest = [...new Set([...ranked.values()].flat())]
+    .filter((chunk) => !taken.has(chunk))
+    .sort((a, b) => best(b) - best(a) || a.page - b.page || a.order - b.order);
+  for (const chunk of rest) if (fits(chunk)) take(chunk);
   return picked;
 }
 
@@ -498,10 +547,16 @@ export function missingSections(chunks: readonly Chunk[]): SupplierDigestSection
   );
 }
 
+/** Якорь части страницы-источника: вторая и дальше часть длинной страницы. */
+export const SOURCE_PART_ANCHOR = '#part-';
+
 /**
- * Страницы для сводки из выбранных кусков: на страницу - её куски в порядке страницы, не
- * длиннее предела источника; страниц не больше предела источников. Первой идёт страница с
- * самым ценным куском (порядок выбора).
+ * Страницы для сводки из выбранных кусков. Предел знаков - на источник, а не на страницу:
+ * куски страницы сверх предела источника идут вторым источником той же страницы (адрес с
+ * якорем `#part-2`: `digestSources` пропускает повтор адреса). Части
+ * заполняются кусками по ценности (порядок выбора), внутри части - порядок страницы. Сначала
+ * первые части страниц (страница с самым ценным куском - первой), затем продолжения; всего не
+ * больше предела источников.
  */
 export function digestPagesOf(
   pages: readonly ReadSitePage[],
@@ -509,21 +564,34 @@ export function digestPagesOf(
 ): WebPage[] {
   const order: number[] = [];
   for (const chunk of picked) if (!order.includes(chunk.page)) order.push(chunk.page);
-  return order.slice(0, DIGEST_SOURCES_MAX).flatMap((index) => {
+  const first: WebPage[] = [];
+  const more: WebPage[] = [];
+  for (const index of order) {
     const page = pages[index];
-    if (page === undefined) return [];
-    const own = picked
-      .filter((chunk) => chunk.page === index)
-      .sort((a, b) => a.order - b.order);
-    const parts: string[] = [];
-    let size = 0;
-    for (const chunk of own) {
-      if (size + chunk.text.length + 1 > DIGEST_SOURCE_MAX_CHARS) continue;
-      parts.push(chunk.text);
-      size += chunk.text.length + 1;
+    if (page === undefined) continue;
+    const parts: Chunk[][] = [];
+    const sizes: number[] = [];
+    for (const chunk of picked.filter((item) => item.page === index)) {
+      const size = chunk.text.length + 1;
+      const at = sizes.findIndex((used) => used + size <= DIGEST_SOURCE_MAX_CHARS);
+      if (at >= 0) {
+        parts[at]?.push(chunk);
+        sizes[at] = (sizes[at] ?? 0) + size;
+      } else {
+        parts.push([chunk]);
+        sizes.push(size);
+      }
     }
-    return parts.length === 0 ? [] : [{ url: page.url, text: parts.join('\n') }];
-  });
+    parts.forEach((part, number) => {
+      const text = [...part]
+        .sort((a, b) => a.order - b.order)
+        .map((chunk) => chunk.text)
+        .join('\n');
+      const url = number === 0 ? page.url : `${page.url}${SOURCE_PART_ANCHOR}${number + 1}`;
+      (number === 0 ? first : more).push({ url, text });
+    });
+  }
+  return [...first, ...more].slice(0, DIGEST_SOURCES_MAX);
 }
 
 /** Ссылки страницы как страницы карты того же сайта. */
