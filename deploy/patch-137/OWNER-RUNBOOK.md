@@ -169,28 +169,52 @@ Preflight откажет (код 3, бой не тронут), если бой �
 По той же причине файл соответствия пропадает при пересоздании `app`: шаги 5 и 6 делать подряд,
 без перезапуска `app` между ними. Если `app` пересоздавался - повторить шаг 5.
 
-## 8. Шаг 5: соответствие слитых карточек (на сервере)
+## 8. Шаг 5: файл соответствия слитых карточек (на сервере)
 
-Рецепт, список таблиц и два дампа - RUNBOOK 5е, подраздел «Слитые при чистке 26.11: файл
-соответствия». Команда - для каждого из двух дампов (на экране только числа):
+Порядок, проверка чисел и коды выхода - RUNBOOK 5е, подраздел «Слитые при чистке 26.11: файл
+соответствия». Выполняет владелец на сервере; дамп с сервера не выносится, на экране только
+числа.
 
-```bash
-# Таблицы - из подраздела 5е «Слитые при чистке 26.11: файл соответствия», по -t на таблицу.
-TABLES=(-t <таблица> -t <таблица>)
-D1=<дамп 1>
-D2=<дамп 2>
-sudo pg_restore -a "${TABLES[@]}" "$D1" \
-  | docker exec -i pragmatika-app-1 bun run src/background-cli.ts crm-merged-map
-sudo pg_restore -a "${TABLES[@]}" "$D2" \
-  | docker exec -i pragmatika-app-1 bun run src/background-cli.ts crm-merged-map
-docker exec pragmatika-app-1 ls -l /tmp/crm-suppliers-sync/merged-map.tsv    # права 600
-```
+1. **Первый дамп** - `~/backup-pre-dedup-1126/db.dump`; сначала сверить его `.sha256`
+   (`sha256sum -c`). Затем:
+
+   ```bash
+   PG="$(sudo docker ps -q --filter label=com.docker.compose.project=pragmatika \
+     --filter label=com.docker.compose.service=postgres)"
+   TABLES=(-t suppliers -t price_items -t supplier_contacts -t supplier_notes
+     -t supplier_legal_entities)
+   DUMP=/home/<пользователь>/backup-pre-dedup-1126/db.dump
+   sudo sh -c "docker exec -i $PG pg_restore -a ${TABLES[*]} <'$DUMP'" \
+     | sudo docker exec -i pragmatika-app-1 bun run src/background-cli.ts crm-merged-map
+   ```
+
+   Если `pg_restore` пишет «could not find block ID ... non-seekable», дамп читается не с начала:
+   положить его в контейнер базы, прочитать оттуда и сразу убрать:
+
+   ```bash
+   sudo docker cp "$DUMP" "$PG":/tmp/pre-dedup.dump
+   sudo sh -c "docker exec -i $PG pg_restore -a ${TABLES[*]} /tmp/pre-dedup.dump" \
+     | sudo docker exec -i pragmatika-app-1 bun run src/background-cli.ts crm-merged-map
+   sudo docker exec "$PG" rm /tmp/pre-dedup.dump
+   ```
+
+2. **Второй дамп** до чистки (путь - у владельца) - та же команда с другим `DUMP`. Файл
+   дописывается без дублей: одна строка на удалённую карточку.
+3. **Проверка чисел** (без названий):
+
+   ```bash
+   sudo docker exec pragmatika-app-1 sh -c \
+     'stat -c %a /tmp/crm-suppliers-sync/merged-map.tsv; \
+      wc -l </tmp/crm-suppliers-sync/merged-map.tsv; \
+      cut -f5 /tmp/crm-suppliers-sync/merged-map.tsv | sort | uniq -c'
+   ```
+
+   Ожидается `600`, строк не меньше «удалены» первого дампа (для чистки 26.11 - не меньше 63),
+   «найдена» - до 57 (тестовые дают `no-remaining`). «Найдена» 0 при `price_items=0` - файл
+   бесполезен: дальше не идти, сообщить разработке.
 
 Итог - `/tmp/crm-suppliers-sync/merged-map.tsv` в контейнере `app` (права 600). Из контейнера
-его не выносить; копия для владельца, если нужна, - как выше, через `cat`, не в репозиторий и не
-в общий чат. Нет `pg_restore` на хосте - тот же вызов внутри контейнера `postgres` (`$PG` -
-как в 5к, шаг 2): `sudo sh -c "docker exec -i $PG pg_restore -a ${TABLES[*]} < $D1"` и далее
-тем же конвейером.
+его не выносить.
 
 ## 9. Шаг 6: сверка 5е со слитыми карточками
 
@@ -204,7 +228,7 @@ docker exec pragmatika-app-1 ls -l /tmp/crm-suppliers-sync/merged-map.tsv    # �
    docker exec pragmatika-app-1 bun run src/background-cli.ts crm-suppliers-sync \
      --report /tmp/crm-suppliers-sync/report.json --merged-map "$M"
    T="$(date -u +%Y%m%dT%H%M%SZ)"
-   for f in report.txt report.json; do
+   for f in report.json report.txt report.docx; do
      (umask 077 && docker exec pragmatika-app-1 cat "/tmp/crm-suppliers-sync/$f" \
        > ~/"crm-sync-dry-$T-$f")
    done
@@ -213,10 +237,16 @@ docker exec pragmatika-app-1 ls -l /tmp/crm-suppliers-sync/merged-map.tsv    # �
    Отчёты (права 600) - владельцу, не в репозиторий и не в общий чат. Код 2 - прочитано не
    целиком или идёт другой проход: повторить. Каталог `/tmp/crm-suppliers-sync` до `--apply` не
    удалять: в нём файл соответствия.
-2. **Решение владельца** по отчёту пробного прогона.
+
+   **Стоп перед `--apply`** (RUNBOOK 5е): в выводе `created` должно быть около 12, а
+   `boundMerged` + `disputed` - около 18. Если `created` заметно больше 12, `--apply` не
+   запускать: слитой компании нет в файле, и по ней появится дубль. Сначала разобрать лишние
+   новые карточки по `report.docx` (раздел «новые»).
+2. **Решение владельца** по отчёту пробного прогона и стоп-условию.
 3. **Резервная копия базы** с проверкой `pg_restore --list` (как в 5к, шаг 2, без
    `CREATE TABLE`; имя файла `pragmatika-db-before-merged-$T.dump`). Без копии дальше не идти.
-4. **Пробный прогон ещё раз - непосредственно перед `--apply`**, той же командой.
+4. **Пробный прогон ещё раз - непосредственно перед `--apply`**, той же командой, и снова
+   стоп-условие.
 5. **`--apply`** (RUNBOOK 5е, «Проход с записью»):
 
    ```bash
@@ -229,8 +259,9 @@ docker exec pragmatika-app-1 ls -l /tmp/crm-suppliers-sync/merged-map.tsv    # �
 
 ## 10. Шаг 7: виды поставщиков - только пустые (RUNBOOK 5к)
 
-`supplier-kinds-backfill` ставит вид только карточкам, у которых он пуст; вид, указанный
-вручную, не трогает. Красная зона: labops-ac после «да» владельца.
+Только после `--apply` шага 6 (RUNBOOK 5е): перенос ставит вид из анкеты Битрикс24, а
+`supplier-kinds-backfill` - только карточкам, у которых он остался пуст; вид, указанный вручную,
+не трогает. Красная зона: labops-ac после «да» владельца.
 
 1. **Пробный прогон** (ничего не пишет, на экране только числа - владельцу):
 
