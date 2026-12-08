@@ -64,14 +64,11 @@ describe('настройка предела таблиц', () => {
     expect(set).toMatchObject({ maxFileBytes: 20 * MIB, maxTableFileBytes: 500 * MIB });
   });
 
-  test('схема проекта: число до 500 МиБ, пусто - не задана, больше - ошибка', () => {
-    const field = pragmatikaConfigSchema.shape.BITRIX24_MAX_TABLE_FILE_BYTES;
-    const parse = (value: string | undefined) => field.safeParse(value);
-    expect(parse('524288000')).toEqual({ success: true, data: 524_288_000 });
-    expect(parse('')).toEqual({ success: true, data: undefined });
-    expect(parse(undefined)).toEqual({ success: true, data: undefined });
-    expect(parse(String(TABLE_FILE_BYTES_LIMIT + 1)).success).toBe(false);
-    expect(parse('-5').success).toBe(false);
+  test('BITRIX24_MAX_TABLE_FILE_BYTES объявляет платформа, не схема проекта', () => {
+    // Повтор переменной платформы в схеме проекта роняет сборку на 1.3.3.
+    expect(Object.keys(pragmatikaConfigSchema.shape)).not.toContain(
+      'BITRIX24_MAX_TABLE_FILE_BYTES',
+    );
   });
 });
 
