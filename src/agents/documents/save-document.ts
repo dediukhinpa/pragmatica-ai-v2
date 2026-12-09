@@ -187,20 +187,23 @@ export const saveDocument = defineTool<SaveDocumentInput, SaveDocumentOutput, Do
     // Ключ канала включает тред и реплику: иначе канал сам отбросил бы отправку в другой тред
     // или в новой реплике.
     const registered = contractTemplateByPath(template.path, deps.templatesPrefix ?? '');
+    // patch-147: в режиме reply список не уходит отдельно - он в report для ответа модели.
+    const report = templateFillReport({
+      fileName: file.name,
+      data: filled.data,
+      gaps: rendered.gaps,
+      labels: usedLabels(filled.data, file.unusedKeys, registered?.id),
+    });
     const reported = await deliverWithReport({
       chat: deps.chat,
       enabled: deps.fillReport,
+      mode: deps.fillReportMode,
       log: deps.log,
       employeeThreadId: context.threadId,
       fileThreadId: context.threadId,
       file,
       key: `${key}:${turnPredecessor(context.threadId, context.turnNumber)}`,
-      report: templateFillReport({
-        fileName: file.name,
-        data: filled.data,
-        gaps: rendered.gaps,
-        labels: usedLabels(filled.data, file.unusedKeys, registered?.id),
-      }),
+      report,
     });
     const sentAt = (deps.clock?.now() ?? new Date()).toISOString();
     return {
@@ -209,7 +212,7 @@ export const saveDocument = defineTool<SaveDocumentInput, SaveDocumentOutput, Do
       sentToThreadId: context.threadId,
       sentAt,
       unfilled: [...rendered.gaps.map((gap) => gap.question), ...rendered.warnings],
-      ...(reported === 'off' ? {} : { report: reportInstruction(reported).trim() }),
+      ...(reported === 'off' ? {} : { report: reportInstruction(reported, report).trim() }),
     };
   },
 });

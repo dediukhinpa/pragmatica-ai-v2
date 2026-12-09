@@ -141,7 +141,8 @@ const assembleSupplierDocument = defineTool<PrepareInput, PrepareOutput, Documen
   description:
     'Собрать документ с поставщиком (договор, закрывающие) из базы и КП: реквизиты поставщика, ' +
     'позиции, цены, количества, итог, условия оплаты и срок поставки подставляет код. ' +
-    'Параметры: kind, requestId, supplierId, issuedAt (нет - сегодня), templatePath (для ' +
+    'Параметры: kind, requestId, supplierId, issuedAt (только названная сотрудником дата; ' +
+    'нет - у NDA маркер, у остальных сегодня), templatePath (для ' +
     'договора), number (номер документа, который назвал сотрудник: принимается как есть, для ' +
     'любого вида, в том числе составной «103/11-26 / 17/10»; не назвал - в файле маркер ' +
     '«[ЗАПОЛНИТЬ: номер договора]», систему о номере не спрашивай), при необходимости ' +
@@ -179,8 +180,12 @@ const assembleSupplierDocument = defineTool<PrepareInput, PrepareOutput, Documen
       id: input.supplierId,
       name: input.supplierName ?? input.supplierId,
     };
-    // Дату сотрудник мог не назвать: тогда это сегодня по часам зависимостей.
-    const issuedAt = input.issuedAt ?? todayIso(deps);
+    // Дату сотрудник мог не назвать: тогда это сегодня по часам зависимостей. Кроме NDA
+    // (patch-147, жалоба 09.12: «дата договора» попала в «заполнено», хотя её никто не называл):
+    // дату соглашения код не придумывает - пусто, в файле маркер «[ЗАПОЛНИТЬ: дата договора]».
+    const nda =
+      input.kind === 'contract' && isNdaTemplatePath(input.templatePath, deps.templatesPrefix);
+    const issuedAt = input.issuedAt ?? (nda ? '' : todayIso(deps));
     const questions =
       found === null
         ? [unknownSupplierNote(supplier.name)]

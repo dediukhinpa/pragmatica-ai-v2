@@ -13,9 +13,11 @@ import { PAGED_READER_PROMPT, readChatAttachmentsPaged } from '../../documents-p
 import {
   CHAT_FORM_PROMPT,
   FILL_REPORT_PROMPT,
+  FILL_REPORT_REPLY_PROMPT,
   SPECIFICATION_FILE_PROMPT,
   SPECIFICATION_PROMPT,
 } from '../../documents-forms-prompt';
+import type { FillReportMode } from '../../fill-report';
 import { fillForm, showFormFields } from '../../form-tools';
 import { sendSpecification, sendSpecificationFromFile } from '../../specification-tools';
 import { sendBlankSpecification } from '../../blank-specification';
@@ -121,6 +123,8 @@ export interface DocumentsAgentOptions {
   specsForms?: boolean;
   /** Список «заполнено / осталось» отправляет код (п.11): модель его не повторяет. */
   fillReport?: boolean;
+  /** reply (patch-147): список перечисляет модель в ответе, код сверяет; иначе - как раньше. */
+  fillReportMode?: FillReportMode;
 }
 
 /**
@@ -154,7 +158,11 @@ export function createDocumentsAgent(options: DocumentsAgentOptions): AgentDecla
       (withSpecs ? SPECIFICATION_PROMPT : '') +
       (withSpecs && withForms ? SPECIFICATION_FILE_PROMPT : '') +
       (withForms ? CHAT_FORM_PROMPT : '') +
-      (options.fillReport === true ? FILL_REPORT_PROMPT : '') +
+      (options.fillReport === true
+        ? options.fillReportMode === 'reply'
+          ? FILL_REPORT_REPLY_PROMPT
+          : FILL_REPORT_PROMPT
+        : '') +
       (options.ownRequisitesUpdate === true ? OWN_REQUISITES_PROMPT : '') +
       (options.dataScript === true ? DATA_SCRIPT_PROMPT + ATTACHMENT_ONLY_SCRIPT_PROMPT : '') +
       // Договоры выпускаются только по шаблону: createFile не обход проверок шаблона.

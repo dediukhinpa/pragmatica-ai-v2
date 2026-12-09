@@ -27,6 +27,7 @@ import type { ChatAttachmentsHost } from '../order-calc/read-chat-attachments';
 import type { SupplierCardsDeps } from '../suppliers/deps';
 import type { WebSearchHost } from '@business-ai/core';
 import type { DocumentFormsClient } from '../../document-forms-client';
+import type { FillReportMode } from '../../fill-report';
 
 /** Идентификатор агента «Подготовка документов (ИИ агент)». */
 export const DOCUMENTS_AGENT_ID = 'documents';
@@ -78,6 +79,11 @@ export interface DocumentsDeps extends
    * `DOCUMENTS_FILL_REPORT_ENABLED`). Нет или false - уходит только файл, как раньше.
    */
   fillReport?: boolean | undefined;
+  /**
+   * Как список доходит до сотрудника (`DOCUMENTS_FILL_REPORT_MODE`, patch-147): `separate` или
+   * нет - отдельным сообщением кода, как раньше; `reply` - в ответе модели одним сообщением.
+   */
+  fillReportMode?: FillReportMode | undefined;
   /**
    * Ручки спецификаций и форм сервиса документов (п.11). Не заданы - отдельной спецификации и
    * форм нет, а у присланного договора список пустых мест помечается неполным.

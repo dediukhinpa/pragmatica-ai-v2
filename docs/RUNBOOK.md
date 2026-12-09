@@ -997,6 +997,7 @@ MAX, канал выключен) и `compose.project.yml` (16 переменн�
 |------------|----------------------|------------|
 | `PRICE_RESPONSIBLE_THREAD_ID` | `prices/<id руководителя отдела закупок>` вместо `prices/<id прежнего ответственного>` | п.10: вопросы о ценах идут руководителю отдела закупок. Права прежнего ответственного не меняются |
 | `DOCUMENTS_FILL_REPORT_ENABLED` | по умолчанию `true` | список «заполнено / осталось» после каждого документа; `false` возвращает прежнее |
+| `DOCUMENTS_FILL_REPORT_MODE` | схема `separate`, пакет `reply` | patch-147: `reply` - список в ответе агента одним сообщением (код сверяет и дописывает упущенное), `separate` - прежнее отдельное сообщение кода |
 | `DOCUMENTS_SPECS_FORMS_ENABLED` | при выкатке `true` (решение владельца 02.12), в коде по умолчанию `false` | п.11: спецификации и формы; только после шага 2, условия ниже |
 | `CRM_SUPPLIERS_NIGHTLY_ENABLED` | по умолчанию `false` | ночное обновление из CRM; порядок включения - раздел 5е |
 | `SUPPLIER_DIGEST_ENABLED` | при выкатке `true` (решение владельца 02.12), в коде по умолчанию `false` | п.5: сводка по кандидатам при пополнении базы, платные вызовы модели |
@@ -2172,10 +2173,15 @@ measure() {
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
     -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
     -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro" \
+    -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
+    -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro" \
+    -v "$SRC/src/agents/documents/deps.ts:/app/project/src/agents/documents/deps.ts:ro" \
+    -v "$SRC/src/agents/documents/handoff-for-review.ts:/app/project/src/agents/documents/handoff-for-review.ts:ro" \
     -v "$SRC/src/agents/documents/prepare-supplier-document.ts:/app/project/src/agents/documents/prepare-supplier-document.ts:ro" \
     -v "$SRC/src/agents/documents/prompt.ts:/app/project/src/agents/documents/prompt.ts:ro" \
     -v "$SRC/src/agents/documents/registry-check.ts:/app/project/src/agents/documents/registry-check.ts:ro" \
+    -v "$SRC/src/agents/documents/save-document.ts:/app/project/src/agents/documents/save-document.ts:ro" \
     -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro" \
     -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
@@ -2188,6 +2194,7 @@ measure() {
     -v "$SRC/src/agents/suppliers/update-form-tool.ts:/app/project/src/agents/suppliers/update-form-tool.ts:ro" \
     -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
     -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro" \
+    -v "$SRC/src/assembly/fill-report-guard.ts:/app/project/src/assembly/fill-report-guard.ts:ro" \
     -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
     -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro" \
     -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro" \
@@ -2198,17 +2205,21 @@ measure() {
     -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro" \
     -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
+    -v "$SRC/src/fill-report.ts:/app/project/src/fill-report.ts:ro" \
+    -v "$SRC/src/form-tools.ts:/app/project/src/form-tools.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
     -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro" \
     -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro" \
     -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro" \
     -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
+    -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
@@ -2394,10 +2405,15 @@ measure() {
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
     -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
     -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro" \
+    -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
+    -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro" \
+    -v "$SRC/src/agents/documents/deps.ts:/app/project/src/agents/documents/deps.ts:ro" \
+    -v "$SRC/src/agents/documents/handoff-for-review.ts:/app/project/src/agents/documents/handoff-for-review.ts:ro" \
     -v "$SRC/src/agents/documents/prepare-supplier-document.ts:/app/project/src/agents/documents/prepare-supplier-document.ts:ro" \
     -v "$SRC/src/agents/documents/prompt.ts:/app/project/src/agents/documents/prompt.ts:ro" \
     -v "$SRC/src/agents/documents/registry-check.ts:/app/project/src/agents/documents/registry-check.ts:ro" \
+    -v "$SRC/src/agents/documents/save-document.ts:/app/project/src/agents/documents/save-document.ts:ro" \
     -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro" \
     -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
@@ -2410,6 +2426,7 @@ measure() {
     -v "$SRC/src/agents/suppliers/update-form-tool.ts:/app/project/src/agents/suppliers/update-form-tool.ts:ro" \
     -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
     -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro" \
+    -v "$SRC/src/assembly/fill-report-guard.ts:/app/project/src/assembly/fill-report-guard.ts:ro" \
     -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
     -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro" \
     -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro" \
@@ -2420,17 +2437,21 @@ measure() {
     -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro" \
     -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
+    -v "$SRC/src/fill-report.ts:/app/project/src/fill-report.ts:ro" \
+    -v "$SRC/src/form-tools.ts:/app/project/src/form-tools.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
     -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro" \
     -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro" \
     -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro" \
     -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
+    -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
@@ -2577,10 +2598,15 @@ EVAL=(
 MOUNTS=(
   -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro"
   -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro"
+  -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro"
   -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro"
+  -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro"
+  -v "$SRC/src/agents/documents/deps.ts:/app/project/src/agents/documents/deps.ts:ro"
+  -v "$SRC/src/agents/documents/handoff-for-review.ts:/app/project/src/agents/documents/handoff-for-review.ts:ro"
   -v "$SRC/src/agents/documents/prepare-supplier-document.ts:/app/project/src/agents/documents/prepare-supplier-document.ts:ro"
   -v "$SRC/src/agents/documents/prompt.ts:/app/project/src/agents/documents/prompt.ts:ro"
   -v "$SRC/src/agents/documents/registry-check.ts:/app/project/src/agents/documents/registry-check.ts:ro"
+  -v "$SRC/src/agents/documents/save-document.ts:/app/project/src/agents/documents/save-document.ts:ro"
   -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro"
   -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro"
   -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro"
@@ -2593,6 +2619,7 @@ MOUNTS=(
   -v "$SRC/src/agents/suppliers/update-form-tool.ts:/app/project/src/agents/suppliers/update-form-tool.ts:ro"
   -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro"
   -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro"
+  -v "$SRC/src/assembly/fill-report-guard.ts:/app/project/src/assembly/fill-report-guard.ts:ro"
   -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro"
   -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro"
   -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro"
@@ -2603,17 +2630,21 @@ MOUNTS=(
   -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro"
   -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro"
   -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro"
+  -v "$SRC/src/fill-report.ts:/app/project/src/fill-report.ts:ro"
+  -v "$SRC/src/form-tools.ts:/app/project/src/form-tools.ts:ro"
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro"
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro"
   -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro"
   -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro"
   -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro"
   -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro"
+  -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro"
   -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro"
   -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro"
   -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro"
   -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro"
   -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro"
+  -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro"
   -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro"
 )
 measure before-9 "${EVAL[@]}"
@@ -2646,6 +2677,22 @@ measure after-147 "${EVAL[@]}" "${MOUNTS[@]}" -e SUPPLIER_DIGEST_AGENTIC=true
 - Переменных и миграций нет: нужен прежний `CONTRACT_REGISTRY_PATH` (на бою
   `files:<каталог реестров>`). Реестр не найден или не читается - документ всё равно собирается,
   `registryCheck.status=unavailable` с точной причиной. Откат - прежний образ.
+- Часть 2 - список «заполнено / осталось» одним сообщением (жалоба 09.12: отдельное сообщение кода
+  без форматирования дублировало ответ). `DOCUMENTS_FILL_REPORT_MODE=reply` (в compose и
+  `.env.example` пакета; умолчание схемы - `separate`, прежнее поведение байт в байт): код
+  отдельного сообщения сотруднику не шлёт, список (заполнено / осталось) уходит модели в выходе
+  инструмента, модель перечисляет его в ответе; в конце хода обёртка (`fill-report-guard`) сверяет,
+  что каждое место из «осталось» названо (без регистра, «ё», кавычек и разметки), и дописывает
+  упущенное к тому же ответу: «Ещё не заполнено: …» (событие `fill_report_reply_completed`, info).
+  Проверяющий в другом треде получает список отдельным сообщением, как раньше; файл не ушёл -
+  поправка, как раньше. Ход без ответа (ошибка, конец по инструменту) сверку не теряет: она уйдёт
+  в следующий ответ треда.
+- Там же: у NDA дата соглашения, которую сотрудник не назвал, - маркер «[ЗАПОЛНИТЬ: дата
+  договора]», а не сегодняшняя дата (раньше её ставил prepareSupplierDocument, и «дата договора»
+  попадала в «заполнено»); у договора на поставку - по-прежнему сегодня (по дате считаются ставка
+  НДС и рабочие дни). «Размер штрафа» NDA - один пункт списка: пропись и тысячи считает код.
+- Включение: строка `DOCUMENTS_FILL_REPORT_MODE=reply` (уже в compose пакета), пересоздать только
+  `app`. Миграций нет. Откат - `DOCUMENTS_FILL_REPORT_MODE=separate` и тот же перезапуск.
 
 ## 6. Известные хвосты
 

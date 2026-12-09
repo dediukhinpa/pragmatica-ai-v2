@@ -189,6 +189,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // Список «заполнено / осталось» (п.11): в конце хода код проверяет, что он дошёл.
   configureFillReportGuard({
     enabled: project.DOCUMENTS_FILL_REPORT_ENABLED === 'true',
+    mode: project.DOCUMENTS_FILL_REPORT_MODE,
     log: services.log,
   });
   // Архив файлов, присланных сотрудниками ботам (этап 9s): перехват файловых событий канала.
@@ -487,6 +488,7 @@ function buildDocumentsDeps(
     contractNumbering: own.contractNumbering,
     enabledKinds: project.DOCUMENTS_ENABLED_KINDS,
     fillReport: project.DOCUMENTS_FILL_REPORT_ENABLED === 'true',
+    fillReportMode: project.DOCUMENTS_FILL_REPORT_MODE,
     // Клиент нужен и списку: пустые места присланного договора ищет та же ручка форм.
     ...(project.DOCUMENTS_SPECS_FORMS_ENABLED === 'true' ||
     project.DOCUMENTS_FILL_REPORT_ENABLED === 'true'
@@ -923,6 +925,7 @@ function declarationsOf(
       ownRequisitesUpdate: project.OWN_REQUISITES_DB_ENABLED === 'true',
       specsForms: project.DOCUMENTS_SPECS_FORMS_ENABLED === 'true',
       fillReport: project.DOCUMENTS_FILL_REPORT_ENABLED === 'true',
+      fillReportMode: project.DOCUMENTS_FILL_REPORT_MODE,
       ...cardsOption,
     }),
     createOrderCalcAgent({

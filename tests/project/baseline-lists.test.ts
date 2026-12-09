@@ -44,6 +44,8 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   // П.11: спецификации и формы выключены; список «заполнено / осталось» - решение владельца.
   ['DOCUMENTS_SPECS_FORMS_ENABLED', 'false'],
   ['DOCUMENTS_FILL_REPORT_ENABLED', 'true'],
+  // patch-147: режим списка - прежний отдельным сообщением; пакет Прагматики ставит reply.
+  ['DOCUMENTS_FILL_REPORT_MODE', 'separate'],
   ['OWN_REQUISITES_DB_ENABLED', 'false'],
   ['PRICES_MAILBOX_OWNER_USER_ID', undefined],
   ['PRICE_FILE_DATE_MODEL_FALLBACK', 'false'],
