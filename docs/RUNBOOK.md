@@ -2182,6 +2182,7 @@ measure() {
     -v "$SRC/src/agents/suppliers/update-form-guide.ts:/app/project/src/agents/suppliers/update-form-guide.ts:ro" \
     -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
     -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
+    -v "$SRC/src/assembly/direct-route-threads.ts:/app/project/src/assembly/direct-route-threads.ts:ro" \
     -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
@@ -2400,6 +2401,7 @@ measure() {
     -v "$SRC/src/agents/suppliers/update-form-guide.ts:/app/project/src/agents/suppliers/update-form-guide.ts:ro" \
     -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
     -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
+    -v "$SRC/src/assembly/direct-route-threads.ts:/app/project/src/assembly/direct-route-threads.ts:ro" \
     -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \

@@ -181,11 +181,17 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   contract_offer_kind_failed: 'warning',
   contract_offer_kind_echo_mismatch: 'warning',
   contract_offer_kind_route_unavailable: 'warning',
+  // Прямой маршрут тредов (patch-145, MODEL_DIRECT_ROUTE_THREADS): тред в списке, а маршрута
+  // страниц нет - основной шлюз; эхо ключа не совпало - переспрос, затем прежний путь треда.
+  model_direct_route_unavailable: 'warning',
+  model_direct_route_echo_mismatch: 'warning',
   // info
   price_embeddings_filled: 'info',
   price_relevance_check: 'info',
   // Итог подбора контрактных предложений за ход: решено словами / моделью / откатом (patch-145).
   contract_offer_kind_match: 'info',
+  // Вызов треда прямым маршрутом (patch-145): тред, маршрут и числа сверки эха.
+  model_direct_route: 'info',
   // Итог пачек проверки цен (patch-142): ответившие, деления, непроверенные строки - числа.
   price_relevance_batches: 'info',
   // Этап 121: обогащение карточек поставщиков через интернет; сбой не убирает поставщика из списка.
