@@ -181,12 +181,15 @@ export function articleLinksFrom(
   return found;
 }
 
-/** Артикулы строки с найденными ссылками; ссылку из прайса проверка не меняет. */
+/**
+ * Артикулы строки с найденными ссылками. Ссылку из прайса проверка не меняет: `articleLinksFrom`
+ * ищет только для артикулов без неё.
+ */
 function withArticleLinks(entry: ShortlistEntry, links: ArticleLinks | undefined): ShortlistEntry {
   if (links === undefined || links.size === 0 || entry.articles === undefined) return entry;
   const articles = entry.articles.map((article, index) => {
     const link = links.get(index);
-    return link === undefined || article.link !== undefined ? article : { ...article, link };
+    return link === undefined ? article : { ...article, link };
   });
   return { ...entry, articles };
 }
