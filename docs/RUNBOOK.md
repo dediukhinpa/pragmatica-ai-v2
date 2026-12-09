@@ -2173,18 +2173,27 @@ measure() {
     -v "$SRC/src/agents/order-calc/contract-offer-kind.ts:/app/project/src/agents/order-calc/contract-offer-kind.ts:ro" \
     -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
+    -v "$SRC/src/agents/order-calc/reply-matching.ts:/app/project/src/agents/order-calc/reply-matching.ts:ro" \
     -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
     -v "$SRC/src/agents/suppliers/supplier-template.ts:/app/project/src/agents/suppliers/supplier-template.ts:ro" \
     -v "$SRC/src/agents/suppliers/update-form-guide.ts:/app/project/src/agents/suppliers/update-form-guide.ts:ro" \
+    -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
     -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
     -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/call-thread.ts:/app/project/src/kit/adapters/litellm/call-thread.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-file-date-model-fallback.ts:/app/project/src/kit/adapters/litellm/price-file-date-model-fallback.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:/app/project/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-mail-model-assessor.ts:/app/project/src/kit/adapters/litellm/price-mail-model-assessor.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:/app/project/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/supplier-model-rater.ts:/app/project/src/kit/adapters/litellm/supplier-model-rater.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:/app/project/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:ro" \
     -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro" \
     -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
@@ -2280,7 +2289,11 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
   -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
   -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/call-thread.ts:/app/project/src/kit/adapters/litellm/call-thread.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/price-file-date-model-fallback.ts:/app/project/src/kit/adapters/litellm/price-file-date-model-fallback.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:/app/project/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/supplier-model-rater.ts:/app/project/src/kit/adapters/litellm/supplier-model-rater.ts:ro" \
   -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
   -v "$out:/out" --entrypoint bun "$IMG" \
@@ -2373,18 +2386,27 @@ measure() {
     -v "$SRC/src/agents/order-calc/contract-offer-kind.ts:/app/project/src/agents/order-calc/contract-offer-kind.ts:ro" \
     -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
+    -v "$SRC/src/agents/order-calc/reply-matching.ts:/app/project/src/agents/order-calc/reply-matching.ts:ro" \
     -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
     -v "$SRC/src/agents/suppliers/supplier-template.ts:/app/project/src/agents/suppliers/supplier-template.ts:ro" \
     -v "$SRC/src/agents/suppliers/update-form-guide.ts:/app/project/src/agents/suppliers/update-form-guide.ts:ro" \
+    -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
     -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
     -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/call-thread.ts:/app/project/src/kit/adapters/litellm/call-thread.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-file-date-model-fallback.ts:/app/project/src/kit/adapters/litellm/price-file-date-model-fallback.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:/app/project/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-mail-model-assessor.ts:/app/project/src/kit/adapters/litellm/price-mail-model-assessor.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:/app/project/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/supplier-model-rater.ts:/app/project/src/kit/adapters/litellm/supplier-model-rater.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:/app/project/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:ro" \
     -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro" \
     -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
@@ -2419,6 +2441,29 @@ measure request --runs 3 --request "кружка с логотипом" --max-co
   `shareFallback` около 0. По итогу - строка `CONTRACT_OFFER_KIND_MATCH=true` в `.env` пакета .9.
 - Пишет только в `$out` (`summary.json`, `*.tsv`, всё 600) и неизбежные записи шлюза
   (`LiteLLM_SpendLogs`). В боевую базу - ничего. После разбора: `rm -rf` каталогов `$out`.
+
+## 5э. patch-145: свой тред псевдонимизатора на вызов (`PSEUDONYMIZER_THREAD_PER_CALL`)
+- Зачем: сервис псевдонимизации помнит леммы «ФИО» треда; товарное слово, однажды принятое за
+  ФИО, маскировалось дальше во всех вызовах постоянного треда. С `true` у тредов
+  `supplier-rating`, `price-file-suppliers`, `price-file-dates`, `supplier-mail-classification`,
+  `price-mail-assessment`, `supplier-reply-match` каждый вызов модели идёт тредом
+  `<прежний id>:<uuid>`: запрос, восстановление ответа и повтор пачки сверки ответа - одним id.
+  Остальные треды (главный диалог, сводка, веб-поиск) не меняются.
+- Включение: строка `PSEUDONYMIZER_THREAD_PER_CALL=true` в `.env`, пересоздать только `app`
+  (`docker compose ... up -d --no-deps app`). Миграций нет. Откат - `false` (или удалить строку)
+  и тот же перезапуск: прежние постоянные треды и их таблицы замен в сервисе на месте.
+- Ключи шифрования сервиса (схема v3) выводятся по части id до первого `:` - у тредов вызова те
+  же, что у постоянного треда; потолки вывода и температура по имени треда сверяются по ней же.
+- Хранилище сервиса (`pseudonymizer-data`, SQLite): тред без найденных ПДн не хранится; тред с
+  находками - строка замены около 1 КБ на находку (id треда, токен, слепой индекс, ключ и
+  значение Fernet, два индекса) и метка активности, удаляется через
+  `PSEUDONYMIZER_RETENTION_DAYS` (90) суток без обращений. Оценка по коду: до ~460 вызовов в
+  сутки (рейтинг - до 10 на шорт-лист, сверка прайсов - до 30 за проверку диска дважды в сутки,
+  почта - раз в 3 суток до 50 + 40 писем), до ~1 750 находок в сутки - до ~1,8 МБ в сутки, предел
+  при сроке 90 суток - около 160 МБ (обычно в разы меньше). Постоянные треды, напротив, не
+  удаляются никогда (к ним обращаются каждый день). Проверка после включения (раз в неделю):
+  `docker compose ... exec pseudonymizer du -h /data/pseudonymizer.sqlite3`; рост больше
+  ~15 МБ в неделю - сообщить владельцу (выключить переменную или сократить срок хранения).
 
 ## 6. Известные хвосты
 
