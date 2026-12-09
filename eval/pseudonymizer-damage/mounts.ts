@@ -19,7 +19,11 @@ export const PSEUDO_MEASURE_ENTRY = 'eval/pseudonymizer-damage/measure.ts';
 export const PSEUDO_MEASURE_FILES: readonly string[] = [
   'src/agents/order-calc/deps.ts',
   'src/agents/order-calc/price-relevance.ts',
+  'src/kit/adapters/litellm/call-thread.ts',
+  'src/kit/adapters/litellm/price-file-date-model-fallback.ts',
+  'src/kit/adapters/litellm/price-file-supplier-model-judge.ts',
   'src/kit/adapters/litellm/price-relevance-model.ts',
+  'src/kit/adapters/litellm/supplier-model-rater.ts',
   'src/kit/domain/market-price.ts',
   'src/kit/domain/shortlist-profile.ts',
 ];

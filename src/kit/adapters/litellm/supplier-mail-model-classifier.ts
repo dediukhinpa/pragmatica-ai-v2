@@ -10,8 +10,12 @@ import {
   type SupplierMailClassifyOptions,
 } from '../../ports/supplier-mail-classifier';
 import { type ModelGateway } from '@business-ai/core';
+import { persistentThreadIds, type CallThreadIds } from './call-thread';
 
-/** Общий тред запросов классификации: токены псевдонимизации стабильны в его рамках. */
+/**
+ * Общий тред запросов классификации: токены псевдонимизации стабильны в его рамках.
+ * При `PSEUDONYMIZER_THREAD_PER_CALL` - префикс тредов вызовов (`<id>:<uuid>`, patch-145).
+ */
 export const SUPPLIER_MAIL_CLASSIFY_THREAD_ID = 'supplier-mail-classification';
 /** Ответ - короткий JSON: вид, признак, название и несколько категорий. */
 const CLASSIFY_ANSWER_MAX_TOKENS = 300;
@@ -82,6 +86,8 @@ export class ModelSupplierMailClassifier implements SupplierMailClassifier {
     private readonly models: ModelGateway,
     /** Алиас модели агента «Прайсы» (`PRICES_MODEL`). */
     private readonly model: string,
+    /** Id треда псевдонимизации на вызов (patch-145); по умолчанию постоянный, как прежде. */
+    private readonly threadIds: CallThreadIds = persistentThreadIds,
   ) {}
 
   async classify(
@@ -92,7 +98,7 @@ export class ModelSupplierMailClassifier implements SupplierMailClassifier {
     const response = await this.models.complete(
       {
         model: this.model,
-        threadId: SUPPLIER_MAIL_CLASSIFY_THREAD_ID,
+        threadId: this.threadIds(SUPPLIER_MAIL_CLASSIFY_THREAD_ID),
         maxTokens: CLASSIFY_ANSWER_MAX_TOKENS,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },

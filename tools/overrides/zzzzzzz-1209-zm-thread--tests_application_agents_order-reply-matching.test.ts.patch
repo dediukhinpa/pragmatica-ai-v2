@@ -1,0 +1,24 @@
+--- tests/application/agents/order-reply-matching.test.ts
++++ tests/application/agents/order-reply-matching.test.ts
+@@ -296,6 +296,21 @@
+     expect(matcher.calls.map((call) => call.options.retry)).toEqual([false, true]);
+   });
+ 
++  test('повтор пачки передаёт ключ вызова первой попытки (тот же тред псевдонимизации)', async () => {
++    const matcher = new FakeMatcher([
++      { content: 'мусор', truncated: false, callKey: 'supplier-reply-match:k1' },
++      said('{"request": "q1", "confidence": 0.9}'),
++    ]);
++    deps.replyMatcher = matcher;
++    await open('req-1', CUP);
++    await open('req-2', PEN);
++    deps.mailboxes.deliver(MAIL_OWNER, mail('r1'));
++    expect(await replyIds('req-1')).toEqual(['in:r1']);
++    const [first, second] = matcher.calls;
++    expect(first?.options.callKey).toBeUndefined();
++    expect(second?.options.callKey).toBe('supplier-reply-match:k1');
++  });
++
+   test('два негодных ответа - больше не повторяем, вопрос сотруднику', async () => {
+     const matcher = new FakeMatcher([said('мусор'), said('{"request": q1}')]);
+     deps.replyMatcher = matcher;

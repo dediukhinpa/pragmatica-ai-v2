@@ -7,6 +7,7 @@ import type { PricesDeps } from '../agents/prices';
 import type { SiteExportDeps } from '../agents/site-export';
 import type { PragmatikaConfig } from '../config';
 import { HttpTelegramChannelSource } from '../kit/adapters/http/http-telegram-channel-source';
+import { callThreadIdsOf } from '../kit/adapters/litellm/call-thread';
 import { ModelPriceFileDateFallback } from '../kit/adapters/litellm/price-file-date-model-fallback';
 import {
   ModelPriceFileSupplierJudge,
@@ -68,33 +69,36 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
   const project = input.config.project;
   const pricesModel = modelOf('prices');
   const orderCalcModel = modelOf('order-calc');
+  // Свой тред псевдонимизатора на вызов (patch-145) у рейтинга, прайсов и почтовых тредов;
+  // без переменной - прежние постоянные треды байт в байт.
+  const threadIds = callThreadIdsOf(project.PSEUDONYMIZER_THREAD_PER_CALL === 'true');
   // Сжатие и орфография описаний сайта.
   if (project.SITE_TEXT_EDITOR_ENABLED === 'true') {
     siteExport.textEditor = new ModelSiteTextEditor(models, modelOf('site-export'));
   }
   // Запасной разбор даты из названия прайса.
   if (project.PRICE_FILE_DATE_MODEL_FALLBACK === 'true') {
-    prices.priceDateFallback = new ModelPriceFileDateFallback(models, pricesModel);
+    prices.priceDateFallback = new ModelPriceFileDateFallback(models, pricesModel, threadIds);
   }
   // Сверка неточного названия поставщика из имени файла прайса (проверка диска, п.4 от 07.12).
   if (project.PRICE_DISK_SUPPLIER_MODEL_ENABLED === 'true') {
-    prices.supplierNameJudge = new ModelPriceFileSupplierJudge(models, pricesModel);
+    prices.supplierNameJudge = new ModelPriceFileSupplierJudge(models, pricesModel, threadIds);
     prices.supplierNameJudgeMaxCalls = project.PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS;
   }
   // Привязка ответа поставщика по смыслу, когда заголовков нет, а заявок у отправителя несколько
   // (метки в письме нет, решение владельца 08.12): только при реально подключённой почте. Флага
   // нет: поведение решено владельцем; без порта такой ответ сразу уходит сотруднику.
   if (input.mailConnected) {
-    orderCalc.replyMatcher = new ModelSupplierReplyMatcher(models, orderCalcModel);
+    orderCalc.replyMatcher = new ModelSupplierReplyMatcher(models, orderCalcModel, threadIds);
   }
   // Оценка прайс-писем: только при реально подключённой почте.
   if (input.mailConnected && project.PRICE_MAIL_ASSESSOR_ENABLED === 'true') {
-    prices.mailAssessor = new ModelPriceMailAssessor(models, pricesModel);
+    prices.mailAssessor = new ModelPriceMailAssessor(models, pricesModel, threadIds);
   }
   // Рейтинг и сравнение кандидатов шорт-листа.
   if (project.SUPPLIER_RATING_MODEL_ENABLED === 'true') {
     orderCalc.supplierRating = {
-      rater: new ModelSupplierRater(models, orderCalcModel),
+      rater: new ModelSupplierRater(models, orderCalcModel, threadIds),
       cache: input.ports.ratingCache,
     };
     orderCalc.shortlistCompare = { comparer: new ModelShortlistComparer(models, orderCalcModel) };
