@@ -8,7 +8,7 @@
 # прочие образы остаются от patch-139. Из файлов дерева меняются ТОЛЬКО images.lock и
 # compose.project.yml (замена файлами пакета; в compose.project.yml - только переменные app из
 # PROJECT_APP_* ниже) и строки .env из ENV_LINES (каждая: заменить, если есть, иначе дописать):
-# SESSION_SUMMARY_WAIT_MS=3000, PRICE_RELEVANCE_MAX_NAMES=40, WEB_FETCH_MAX_PER_TURN=30,
+# SESSION_SUMMARY_WAIT_MS=3000, PRICE_RELEVANCE_MAX_NAMES=40, WEB_FETCH_MAX_PER_TURN=60,
 # WEB_SEARCH_MAX_PER_TURN=60, WEB_SEARCH_USER_MAX_PER_WINDOW=200,
 # SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true, SUPPLIER_AUTO_ENRICH_ENABLED=true.
 # SUPPLIER_DIGEST_SCHEME патч не задаёт (у app - current; v2 включает владелец по цифрам замера).
@@ -134,7 +134,7 @@ PATCH135_APP_KEYS=(PRICE_DISK_SYNC_AT PRICE_DISK_SUPPLIER_MODEL_ENABLED
 #   SUPPLIER_CONTACTS_AUTOSAVE_ENABLED, SUPPLIER_AUTO_ENRICH_ENABLED - автосохранение контактов
 #     и ночное дообогащение карточек (143).
 # ДОЛЖЕН совпадать с ENV_LINES tools/build-patch-141-package.sh.
-ENV_LINES=(SESSION_SUMMARY_WAIT_MS=3000 PRICE_RELEVANCE_MAX_NAMES=40 WEB_FETCH_MAX_PER_TURN=30
+ENV_LINES=(SESSION_SUMMARY_WAIT_MS=3000 PRICE_RELEVANCE_MAX_NAMES=40 WEB_FETCH_MAX_PER_TURN=60
   WEB_SEARCH_MAX_PER_TURN=60 WEB_SEARCH_USER_MAX_PER_WINDOW=200
   SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true SUPPLIER_AUTO_ENRICH_ENABLED=true)
 # Переменные app, которые патч НЕ пишет в .env, но значение которых после замены обязано быть

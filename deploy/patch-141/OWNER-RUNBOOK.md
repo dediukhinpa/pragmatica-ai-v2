@@ -115,7 +115,7 @@ omnigifts - 15 разделов из 18; вход сводки - 5,9 тыс. т�
 |---|---|---|
 | `SESSION_SUMMARY_WAIT_MS=3000` | первая реплика сессии ждёт свежую сводку 3 с (141) | `60000` |
 | `PRICE_RELEVANCE_MAX_NAMES=40` | названий строк прайса за вызов модели (142) | `40` |
-| `WEB_FETCH_MAX_PER_TURN=30` | чтений сайтов за ход (142: проверка всех строк) | `10` |
+| `WEB_FETCH_MAX_PER_TURN=60` | чтений сайтов за ход (142: проверка всех строк) | `10` (на бою уже 60, патч сохраняет) |
 | `WEB_SEARCH_MAX_PER_TURN=60` | поисков за ход (142) | `20` |
 | `WEB_SEARCH_USER_MAX_PER_WINDOW=200` | поисков сотрудника за окно (142) | `60` |
 | `SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true` | автосохранение контактов (143) | `false` |
@@ -291,7 +291,7 @@ done
 ```
 
 Ожидается: `SESSION_SUMMARY_WAIT_MS=3000`, `PRICE_RELEVANCE_MAX_NAMES=40`,
-`WEB_FETCH_MAX_PER_TURN=30`, `WEB_SEARCH_MAX_PER_TURN=60`, `WEB_SEARCH_USER_MAX_PER_WINDOW=200`,
+`WEB_FETCH_MAX_PER_TURN=60`, `WEB_SEARCH_MAX_PER_TURN=60`, `WEB_SEARCH_USER_MAX_PER_WINDOW=200`,
 `SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true`, `SUPPLIER_AUTO_ENRICH_ENABLED=true`,
 `SUPPLIER_DIGEST_SCHEME=current`.
 
