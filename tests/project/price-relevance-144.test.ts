@@ -4,6 +4,7 @@ import type { OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import {
   PRICE_RECHECK_REASON,
   PRICE_RELEVANCE_MAX_NAMES,
+  echoMatches,
   filterRelevantPrices,
   type GradedPriceRow,
   type PriceRowsOfItem,
@@ -114,11 +115,15 @@ describe('промпт проверки строк: сомнение - оста�
     const models = new MemoryModelGateway(() => ANSWER);
     await new ModelPriceRelevanceChecker(models, 'alias').check(INPUT, signal());
     const prompt = String(models.requests[0]?.messages[0]?.content);
-    expect(prompt).toContain('Порядок полей: key, kind, grade, reason');
+    expect(prompt).toContain('Порядок полей: key, n, kind, grade, reason');
     expect(prompt).toContain('{"results":[{"item":0,"kind":"бутылка","grades":[');
-    expect(prompt).toContain('{"key":"p1","kind":"бутылка","grade":"exact","reason":"с крышкой"}');
-    expect(prompt).toContain('{"key":"p2","kind":"ручка","grade":"wrong"}');
+    const first = '{"key":"p1","n":"Бутылка стеклянная с","kind":"бутылка","grade":"exact",';
+    expect(prompt).toContain(`${first}"reason":"с крышкой"}`);
+    expect(prompt).toContain('{"key":"p2","n":"Ручка шариковая с","kind":"ручка","grade":"wrong"}');
     expect(prompt).not.toMatch(/"grade":"[a-z]+","kind"/);
+    // Повтор начала названия - сразу после ключа: оценка привязывается к своему названию.
+    expect(prompt).toContain('Сразу после key пиши n - первые три');
+    expect(prompt).toContain('слова названия ЭТОГО ключа как есть');
   });
 
   test('ответ с видом товара читается: kind не мешает оценке', async () => {
@@ -150,8 +155,8 @@ describe('промпт проверки строк: сомнение - оста�
       ],
     });
     const [one, two] = [names(1), names(2)];
-    // На название: оценка с причиной и вид товара (36 токенов) с запасом x2.
-    expect(priceRelevanceAnswerTokens(two) - priceRelevanceAnswerTokens(one)).toBe(72);
+    // На название: оценка с причиной, вид товара и повтор названия (48 токенов) с запасом x2.
+    expect(priceRelevanceAnswerTokens(two) - priceRelevanceAnswerTokens(one)).toBe(96);
   });
 
   test('правило числовых признаков patch-142: другое значение - wrong, нет - analog', async () => {
@@ -457,5 +462,120 @@ describe('повтор по отсеянным строкам (в)', () => {
       attach({ PRICE_RELEVANCE_RECHECK_DROPPED: 'true', PRICE_RELEVANCE_ENABLED: 'false' })
         .priceRelevanceRecheckDropped,
     ).toBeUndefined();
+  });
+});
+
+/** Первые три слова названия - как их повторяет модель. */
+const echoOf = (name: string): string => name.split(' ').slice(0, 3).join(' ');
+/** Оценка вымышленного названия: брелок - другой вид, остальное - стаканы. */
+const gradeOfName = (name: string): string => (name === KEYRING ? 'wrong' : 'exact');
+
+/**
+ * Ответ с повтором названия; `shift` - модель ставит каждому ключу название и оценку соседнего
+ * (по кругу), как в сырых ответах боя 09.12.
+ */
+function echoAnswer(shift: number): (input: PriceRelevanceInput) => unknown {
+  return (input) => ({
+    results: input.items.map((item) => ({
+      item: item.item,
+      grades: item.names.map(({ key }, index) => {
+        const other = item.names[(index + shift) % item.names.length]?.name ?? '';
+        return { key, n: echoOf(other), kind: 'стакан', grade: gradeOfName(other) };
+      }),
+    })),
+  });
+}
+
+/** Проверяющий: ответы по очереди вызовов, последний повторяется. */
+function scripted(answers: Array<(input: PriceRelevanceInput) => unknown>): {
+  checker: PriceRelevanceChecker;
+  inputs: PriceRelevanceInput[];
+} {
+  const inputs: PriceRelevanceInput[] = [];
+  const checker: PriceRelevanceChecker = {
+    check: async (input) => {
+      inputs.push(input);
+      const answer = answers[Math.min(inputs.length, answers.length) - 1];
+      return answer === undefined ? {} : answer(input);
+    },
+  };
+  return { checker, inputs };
+}
+
+describe('сверка ключа с названием (patch-144, третий круг)', () => {
+  test('повтор сверяется без регистра, «ё», кавычек и знаков; чужое и короткое - нет', () => {
+    expect(echoMatches('Стакан стеклянный с', 'Стакан стеклянный с крышкой')).toBe(true);
+    expect(echoMatches('ЁЛКА «Зимняя» 0.6', 'Елка "зимняя" 0,6 л')).toBe(true);
+    expect(echoMatches('Брелок «Стакан»', KEYRING)).toBe(true);
+    expect(echoMatches('Термостакан двойные стенки', GLASS_LID)).toBe(false);
+    expect(echoMatches('Стакан', 'Стакан стеклянный с крышкой')).toBe(false);
+    expect(echoMatches('', PLAIN)).toBe(false);
+    expect(echoMatches('Стакан керамический белый', PLAIN)).toBe(false);
+  });
+
+  test('оценки сдвинуты на ключ - строки переспрошены и не остаются с чужой оценкой', async () => {
+    const { checker, inputs } = scripted([echoAnswer(1), echoAnswer(0)]);
+    const { graded, events } = await run(checker, undefined);
+    // Без сверки брелок получил бы «exact» соседа, а термостакан - «wrong» брелока.
+    expect(namesOf(graded)).toEqual([PLAIN, GLASS_LID, GLASS_THERMO]);
+    expect(graded.every((row) => row.checked === true && row.grade === 'exact')).toBe(true);
+    expect(inputs).toHaveLength(2);
+    const again = inputs[1]?.items[0]?.names ?? [];
+    expect(again.map(({ key }) => key)).toEqual(['p1', 'p2', 'p3', 'p4']);
+    expect(batchesOf(events)).toMatchObject({
+      echoMismatch: 4,
+      echoRetryCalls: 1,
+      echoMismatchLeft: 0,
+    });
+    const warned = events.find(([event]) => event === 'price_relevance_echo_mismatch');
+    expect(warned?.[1]).toMatchObject({ mismatched: 4 });
+  });
+
+  test('верное эхо - поведение прежнее: итог как без повтора, переспросов нет', async () => {
+    const withEcho = scripted([echoAnswer(0)]);
+    const plainAnswer = answerBy(gradeOfName);
+    const without = scripted([plainAnswer]);
+    const [echoed, plain] = await Promise.all([
+      run(withEcho.checker, undefined),
+      run(without.checker, undefined),
+    ]);
+    expect(withEcho.inputs).toHaveLength(1);
+    expect(namesOf(echoed.graded)).toEqual(namesOf(plain.graded));
+    expect(echoed.graded.map((row) => row.grade)).toEqual(plain.graded.map((row) => row.grade));
+    expect(batchesOf(echoed.events)).toMatchObject({ echoMismatch: 0, echoRetryCalls: 0 });
+    expect(echoed.events.some(([event]) => event === 'price_relevance_echo_mismatch')).toBe(false);
+  });
+
+  test('расхождение и после переспроса - ключ пропущен: непроверенный analog', async () => {
+    const { checker, inputs } = scripted([echoAnswer(1), echoAnswer(1)]);
+    const { graded, events } = await run(checker, undefined);
+    expect(inputs).toHaveLength(2);
+    expect(namesOf(graded)).toEqual(NAMES);
+    for (const row of graded) {
+      expect(row.grade).toBe('analog');
+      expect(row.checked).toBeUndefined();
+      expect(row.unverified).toBeUndefined();
+    }
+    expect(batchesOf(events)).toMatchObject({ echoMismatch: 4, echoMismatchLeft: 4 });
+  });
+
+  test('сбой переспроса - ключи пропущены, остальные оценки целы', async () => {
+    const half = (input: PriceRelevanceInput): unknown => ({
+      results: input.items.map((item) => ({
+        item: item.item,
+        grades: item.names.map(({ key, name }) => ({
+          key,
+          n: name === KEYRING ? echoOf(PLAIN) : echoOf(name),
+          grade: name === KEYRING ? 'exact' : gradeOfName(name),
+        })),
+      })),
+    });
+    const { checker } = scripted([half, () => ({ broken: true })]);
+    const { graded } = await run(checker, undefined);
+    expect(namesOf(graded)).toEqual(NAMES);
+    const keyring = graded.find((row) => row.row.productName === KEYRING);
+    expect(keyring).toMatchObject({ grade: 'analog' });
+    expect(keyring?.checked).toBeUndefined();
+    expect(graded.filter((row) => row.checked === true)).toHaveLength(3);
   });
 });

@@ -2158,12 +2158,13 @@ measure() {
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
+    -v "$SRC/src/kit/domain/price-relevance-answer.ts:/app/project/src/kit/domain/price-relevance-answer.ts:ro" \
     -v "$SRC/src/kit/ports/price-relevance.ts:/app/project/src/kit/ports/price-relevance.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
 measure prompt --runs 10 --expect /expect.tsv --max-cost-usd 1
-measure temp0 --runs 10 --expect /expect.tsv --max-cost-usd 1 --temperature 0
+measure temp0 --runs 10 --expect /expect.tsv --max-cost-usd 1 --temperature 0 --save-requests
 measure recheck --runs 10 --expect /expect.tsv --max-cost-usd 1 --temperature 0 --recheck
 ```
 
@@ -2175,7 +2176,15 @@ measure recheck --runs 10 --expect /expect.tsv --max-cost-usd 1 --temperature 0 
   проверки строк тем же путём, что `PRICE_RELEVANCE_TEMPERATURE` (`temperatureBodies` в итоге -
   сколько тел её несли); `--recheck` - повтор по отсеянным тем же кодом app, что
   `PRICE_RELEVANCE_RECHECK_DROPPED`. Прежние `--keep-words` (по умолчанию `кружк,кружек`: форма
-  «кружек» не содержит «кружк») и `--drop-words` работают как раньше.
+  «кружек» не содержит «кружк») и `--drop-words` работают как раньше. `--save-requests` - тела
+  запросов к шлюзу (после псевдонимизатора, как их видит модель) в `$out/requests/` (600): по ним
+  сверяется вход пачки - ключи, порядок, названия.
+- Сверка ключа с названием (patch-144, без переменной): модель повторяет в каждой оценке первые
+  три слова названия (`n`); не совпал - оценка не принята, такие ключи один раз уходят малой
+  пачкой, снова не совпал - ключ идёт непроверенным (`skipped`). Журнал: событие
+  `price_relevance_echo_mismatch` (warning) и поля `echoMismatch`, `echoRetryCalls`,
+  `echoMismatchLeft` в `price_relevance_batches`; в замере - строка `run=N echo ...` и итог
+  `relevanceEchoMismatch`, `relevanceEchoMismatchRuns`, `relevanceEchoLeft`.
 - Вывод (только числа и хэши): на прогон - `run=N expect matched falseDrops falseKeeps
   unexpected expectIds` (хэши названий с ошибкой), при `--recheck` - `run=N recheck
   recheckCalls recheckSent recheckRestored recheckFailed`; итог `summary` -
