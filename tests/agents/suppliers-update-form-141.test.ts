@@ -28,7 +28,7 @@ import {
   FORM_ID_HEADER,
   FORM_RECORD_LAYOUTS,
   FORM_RECORD_SHEETS,
-  FORM_RESTORED_COLUMN_KEYS,
+  FORM_RETIRED_CARD_KEYS,
   formCardExample,
   formCardText,
   normalizeFormText,
@@ -141,8 +141,9 @@ describe('поля анкеты: полнота (п.13, patch-141)', () => {
     }
   });
 
-  test('поля, которых не было после 26.11, теперь в анкете', () => {
+  test('поля, которых не было после 26.11, теперь в анкете; скрытые 08.12 - снова нет', () => {
     const covered = formPaths();
+    // patch-147: решение 7 patch-141 отменено владельцем 09.12 - скрытые 08.12 поля не в анкете.
     for (const path of [
       'supplierKinds',
       'brands',
@@ -150,14 +151,18 @@ describe('поля анкеты: полнота (п.13, patch-141)', () => {
       'productionCity',
       'agencyDiscountPercent',
       'exclusivity',
+      'analytics',
+      'contacts.messenger',
+      'contacts.isPrimary',
+    ]) {
+      expect(covered.has(path)).toBe(false);
+    }
+    for (const path of [
       'materials',
       'materials.kind',
       'materials.ref',
       'pricingSystem',
       'contacts.roles',
-      // patch-142 (решение 7): сводка и мессенджер снова в анкете.
-      'analytics',
-      'contacts.messenger',
     ]) {
       expect(covered.has(path)).toBe(true);
     }
@@ -170,9 +175,9 @@ describe('поля анкеты: полнота (п.13, patch-141)', () => {
       'Город производства',
       'Эксклюзивное партнёрство',
     ]) {
-      expect(headers).toContain(header);
+      expect(headers).not.toContain(header);
     }
-    expect(FORM_RESTORED_COLUMN_KEYS).toHaveLength(7);
+    expect(FORM_RETIRED_CARD_KEYS).toHaveLength(7);
   });
 
   test('пример каждой колонки принимается проверкой и попадает в карточку', () => {
@@ -234,36 +239,32 @@ beforeEach(async () => {
   });
 });
 
-describe('выдача анкеты с возвращёнными полями', () => {
-  test('вся карточка: новые колонки заполнены значениями карточки', async () => {
+describe('выдача анкеты: поля, скрытые 08.12, снова скрыты (patch-147)', () => {
+  test('вся карточка: колонок вида, брендов, регионов и прочих скрытых нет', async () => {
     await issueSupplierUpdateForm.execute({}, world.host, turnContext(USER_A, THREAD_A));
-    const cards = sheetOf(workbook.files[0], FORM_CARDS_SHEET);
-    const headers = headersOf(cards);
-    const value = (header: string): string => cards.rows[1]?.[headers.indexOf(header)]?.text ?? '';
-    expect(value('Вид поставщика')).toBe('готовая складская продукция; услуги по нанесению');
-    expect(value('Бренды')).toBe('Альфа-Бренд');
-    expect(value('Регионы')).toBe('Казань');
-    expect(value('Город производства')).toBe('Казань');
-    expect(value('Скидка для агентства, %')).toBe('7');
-    expect(value('Эксклюзивное партнёрство')).toBe('по ручкам');
+    const headers = headersOf(sheetOf(workbook.files[0], FORM_CARDS_SHEET));
+    for (const header of [
+      'Вид поставщика',
+      'Бренды',
+      'Регионы',
+      'Город производства',
+      'Скидка для агентства, %',
+      'Эксклюзивное партнёрство',
+      'Краткая сводка',
+    ]) {
+      expect(headers).not.toContain(header);
+    }
+    expect(headers).toContain('Сайт');
   });
 
-  test('сотрудник назвал возвращённые поля словами: они в анкете', async () => {
-    await issueSupplierUpdateForm.execute(
-      { fields: ['бренды', 'вид поставщика', 'сайт'] },
+  test('сотрудник назвал скрытое поле: анкета не выдаётся, поле названо неизвестным', async () => {
+    const run = issueSupplierUpdateForm.execute(
+      { fields: ['бренды', 'сайт'] },
       world.host,
       turnContext(USER_A, THREAD_A),
     );
-    const cards = sheetOf(workbook.files[0], FORM_CARDS_SHEET);
-    expect(headersOf(cards)).toEqual([
-      FORM_ID_HEADER,
-      'Название',
-      'Вид поставщика',
-      'ИНН',
-      'Сайт',
-      'Бренды',
-      FORM_CONTROL_HEADER,
-    ]);
+    await expect(run).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(workbook.files).toHaveLength(0);
   });
 });
 
@@ -490,10 +491,10 @@ describe('сквозной путь: выгрузка - заполнение - �
     await issue({ query: 'бета' });
     const tables = tablesOf(workbook.files[0] ?? []);
     const cards = tableOf(tables, FORM_CARDS_SHEET);
-    const restored = FORM_CARD_COLUMNS.filter((column) =>
-      FORM_RESTORED_COLUMN_KEYS.some((key) => key === column.key),
-    );
-    for (const column of restored) put(cards, 1, column.header, formCardExample(column.key));
+    // patch-147: колонок, скрытых 08.12, в анкете снова нет (решение 7 patch-141 отменено).
+    for (const header of ['Вид поставщика', 'Бренды', 'Регионы', 'Краткая сводка']) {
+      expect(cards[0]).not.toContain(header);
+    }
     // Заготовки недостающих ролей заполнены по примерам листа «Как заполнить».
     const contacts = tableOf(tables, 'Контакты');
     const layout = FORM_RECORD_LAYOUTS.contacts.columns;
@@ -508,11 +509,6 @@ describe('сквозной путь: выгрузка - заполнение - �
     expect((await upload(tables)).kind).toBe('form_shown');
     // Показ «было - станет» до записи, карточка не изменилась.
     const preview = lastText();
-    for (const column of restored) {
-      expect(preview).toContain(
-        `${column.header}: было пусто, станет «${formCardExample(column.key)}»`,
-      );
-    }
     expect(preview.match(/Контакт: новая запись/g)).toHaveLength(3);
     expect(await stored('sup-2')).toEqual(before);
     const { token } = await lastShown(world.chat, THREAD_A, world.state);
@@ -521,17 +517,8 @@ describe('сквозной путь: выгрузка - заполнение - �
     );
     expect(outcome).toMatchObject({ kind: 'batch_done', updated: 1, failed: [] });
     const after = await stored('sup-2');
-    expect(after).toMatchObject({
-      supplierKinds: ['contract', 'branding'],
-      supplies: {
-        categories: [],
-        brands: ['Ромашка Про', 'Василёк'],
-        regions: ['Москва', 'Санкт-Петербург'],
-      },
-      productionCity: 'Казань',
-      agencyDiscountPercent: 10,
-      exclusivity: 'по направлению «ручки»',
-    });
+    expect(after.supplies).toEqual({ categories: [], brands: [], regions: [] });
+    expect(after.supplierKinds ?? []).toEqual([]);
     expect(after.contacts).toEqual([
       expect.objectContaining({
         fullName: 'Иванов Иван Иванович',
@@ -549,12 +536,9 @@ describe('сквозной путь: выгрузка - заполнение - �
       expect.objectContaining({
         fullName: 'Сидорова Анна Сергеевна',
         roles: ['pragmatika_manager'],
+        // Колонки «Основной контакт» нет (patch-147): основным система делает ответственного.
         isPrimary: true,
       }),
     ]);
-    // Анкета, выданная снова, показывает записанное: ячейки совпадают с заполненными.
-    for (const column of restored) {
-      expect(formCardText(after, column.key)).toBe(formCardExample(column.key));
-    }
   });
 });

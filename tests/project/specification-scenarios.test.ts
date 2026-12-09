@@ -4,6 +4,7 @@ import type { ModelRequest } from '@business-ai/core';
 import { callTool, say, scriptedRuntime, type Step } from '@business-ai/testing';
 import { createDocumentsAgent } from '../../src/agents/documents/declaration';
 import { SEND_BLANK_SPECIFICATION_TOOL } from '../../src/blank-specification';
+import { UNFILLED_FIELD_MARKER } from '../../src/unfilled-field-marker';
 import { SUPPLIER_ID, buildDocument } from '../agents/support';
 import { buildFormsWorld, decode, encode, type FormsWorld } from './document-forms-support';
 
@@ -24,6 +25,13 @@ const APPENDIX = [
   'Спецификация № {{spec_number}} от {{spec_date}} к договору {{contract_number}}',
   '{{items.name}} {{items.quantity}} {{items.sum}}',
   'Итого {{total_sum}}, НДС {{vat_sum}}',
+].join('\n');
+const M = UNFILLED_FIELD_MARKER;
+/** Приложение пустым бланком: каждое поле - маркер, синтаксиса меток нет. */
+const BLANK_APPENDIX = [
+  `Спецификация № ${M} от ${M} к договору ${M}`,
+  `${M} ${M} ${M}`,
+  `Итого ${M}, НДС ${M}`,
 ].join('\n');
 const LABELS = [
   'spec_number',
@@ -137,8 +145,9 @@ describe('сценарии 1 и 2: шаблон спецификации', () =>
     await turn(OWNER_ANSWER);
     const files = blankFiles(world);
     expect(files.map((file) => file.name)).toEqual([`${BLANK_PREFIX}${PR_CONTRACT}`]);
-    // Только приложение № 1 без данных сделки: метки шаблона, текста договора нет.
-    expect(decode(files[0]?.content ?? new Uint8Array())).toBe(APPENDIX);
+    // Только приложение № 1 без данных сделки: поля - «[ЗАПОЛНИТЬ]» (patch-147), текста
+    // договора нет.
+    expect(decode(files[0]?.content ?? new Uint8Array())).toBe(BLANK_APPENDIX);
     expect(world.forms.extracted).toEqual([CONTRACT_BODY]);
     // Шаблон договора целиком не уходил.
     expect(world.chat.files(THREAD).map((file) => file.name)).not.toContain(PR_CONTRACT);

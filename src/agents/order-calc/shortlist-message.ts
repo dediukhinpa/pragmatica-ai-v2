@@ -34,9 +34,11 @@ import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
 import { matchesLocation } from '../../kit/domain/shortlist-location';
 import { SHORTLIST_ARTICLES_IN_CHAT, plainForeignText } from '../../kit/domain/shortlist-articles';
 import {
+  SITE_BLOCKS,
   UNCHECKED_REASONS,
   webDetailHost,
   webDetailsOfKind,
+  type SiteBlock,
   type UncheckedReason,
   type WebDetail,
 } from '../../kit/domain/shortlist-web-details';
@@ -394,6 +396,25 @@ export const UNCHECKED_NOTES: Readonly<Record<UncheckedReason, string>> = {
   time: 'не хватило времени',
   limit: 'проверка прервана',
 };
+
+/**
+ * Сайт закрыт заглушкой (patch-147): сведений с него нет, обход защиты не делается - сотрудник
+ * смотрит сайт сам.
+ */
+export const SITE_BLOCKED_NOTES: Readonly<Record<SiteBlock, string>> = {
+  robots: 'Сайт не отдал страницы (защита от роботов), посмотрите его сами',
+  shell: 'Сайт не отдал текст страниц (на всех адресах одна заглушка), посмотрите его сами',
+};
+
+/** Одна строка на весь список по каждому виду заглушки: номера строк. Пусто - таких нет. */
+export function siteBlockedNotes(entries: readonly Entry[], offset = 0): string[] {
+  return SITE_BLOCKS.flatMap((block) => {
+    const numbers = entries.flatMap((entry, index) =>
+      entry.siteBlocked === block ? [`№${offset + index + 1}`] : [],
+    );
+    return numbers.length === 0 ? [] : [`${SITE_BLOCKED_NOTES[block]}: ${numbers.join(', ')}.`];
+  });
+}
 
 /**
  * Одна строка на весь список: какие строки не успели проверить в интернете. Пометок у каждого

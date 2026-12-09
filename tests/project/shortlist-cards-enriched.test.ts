@@ -143,13 +143,13 @@ describe('файл карточек после шорт-листа - по све
     deps = await world();
   });
 
-  test('кандидат без вида: после шорт-листа вид в базе и в файле карточек', async () => {
+  test('кандидат без вида: после шорт-листа вид в базе, в файле карточек его нет', async () => {
     await show(deps);
     expect((await deps.suppliers.getCard('luna'))?.supplierKinds).toEqual(['stock']);
+    // Колонки вида в файле нет: решение 7 patch-141 отменено владельцем 09.12 (patch-147).
     const sheet = sheetOf(deps, 'Карточки');
-    const column = sheet.columns.indexOf('Вид поставщика');
-    expect(column).toBeGreaterThanOrEqual(0);
-    expect(sheet.rows[0]?.[column]).toBe(STOCK_LABEL);
+    expect(sheet.columns).not.toContain('Вид поставщика');
+    expect(sheet.rows.flat()).not.toContain(STOCK_LABEL);
   });
 
   test('директор, записанный автосохранением в ходе шорт-листа, - в листе «Контакты»', async () => {

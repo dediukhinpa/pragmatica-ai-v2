@@ -18,7 +18,11 @@ import { createOrderCalcAgent } from '../agents/order-calc/declaration';
 import type { OrderCalcDeps } from '../agents/order-calc';
 import { createDocumentsAgent } from '../agents/documents/declaration';
 import { guardOutgoingFiles } from '../outgoing-guard';
-import { REPLY_LANGUAGE_PROMPT_RULE, guardReplyLanguage } from '../reply-language';
+import {
+  REPLY_FINAL_ONLY_PROMPT_RULE,
+  REPLY_LANGUAGE_PROMPT_RULE,
+  guardReplyLanguage,
+} from '../reply-language';
 import { DOCUMENTS_AGENT_ID, type DocumentsDeps } from '../agents/documents/deps';
 import { ownRequisitesFromRepository } from '../agents/documents/own-requisites';
 import { PRICES_AGENT_ID, type PricesDeps } from '../agents/prices/deps';
@@ -49,6 +53,7 @@ import {
   type DocxLayoutClient,
 } from '../docx-pages-client';
 import { installAnswerLimits } from './answer-limits';
+import { applyChatDraftStreaming } from './chat-draft-streaming';
 import { HttpDocumentFormsClient } from '../document-forms-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { configureFillReportGuard } from './fill-report-guard';
@@ -92,6 +97,7 @@ import { wireChatAttachments } from './chat-attachments';
 import { buildDocumentParsers } from './document-parsers';
 import { attachModelAdapters } from './model-adapters';
 import { supplierTemplateLoader } from './supplier-template-loader';
+import { blankWorkbookReads } from '../template-blank';
 
 /** Контекст сборки Прагматики (типизирован предметными переменными проекта). */
 type Context = ProjectContext<PragmatikaConfig>;
@@ -157,6 +163,11 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // (этап 9t). Обёртки рантайма ставятся здесь: до его создания сборка доходит именно через эту
   // функцию, а флаг читается при каждом вызове (false - прежнее поведение платформы).
   installAnswerLimits();
+  // Ответ без потокового черновика (patch-147): `services.chat` - тот же объект, что канал насоса
+  // чата; снимаем у него `updateMessage` до обёрток каналов инструментов ниже. Выключает только
+  // явное `false`: без значения черновик как прежде.
+  const draftStreaming = project.CHAT_DRAFT_STREAMING !== 'false';
+  applyChatDraftStreaming(services.chat, draftStreaming, services.log);
   configureEmptyReplyGuard({
     enabled: project.EMPTY_REPLY_GUARD_ENABLED === 'true',
     log: services.log,
@@ -166,12 +177,19 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   configureTurnRuntimeWrap({
     enabled: project.PRICE_FILE_ONCE_PER_TURN_ENABLED === 'true',
     stepTextEnabled: project.STEP_TEXT_SEPARATE_ENABLED === 'true',
+    // Без черновика насос зовёт `run`: текст шагов прайсов отделяется и там (patch-147).
+    stepTextOnRun: !draftStreaming,
+    // patch-147: рассуждения модели на латинице вырезаются из итога у всех агентов.
+    foreignGuard: project.REPLY_REASONING_GUARD_ENABLED === 'true',
+    // patch-147: текст шагов отделяется у всех агентов и на всех путях (run, resume тоже).
+    allAgents: project.STEP_TEXT_ALL_AGENTS_ENABLED === 'true',
     pricesAgentId: PRICES_AGENT_ID,
     log: services.log,
   });
   // Список «заполнено / осталось» (п.11): в конце хода код проверяет, что он дошёл.
   configureFillReportGuard({
     enabled: project.DOCUMENTS_FILL_REPORT_ENABLED === 'true',
+    mode: project.DOCUMENTS_FILL_REPORT_MODE,
     log: services.log,
   });
   // Архив файлов, присланных сотрудниками ботам (этап 9s): перехват файловых событий канала.
@@ -470,6 +488,7 @@ function buildDocumentsDeps(
     contractNumbering: own.contractNumbering,
     enabledKinds: project.DOCUMENTS_ENABLED_KINDS,
     fillReport: project.DOCUMENTS_FILL_REPORT_ENABLED === 'true',
+    fillReportMode: project.DOCUMENTS_FILL_REPORT_MODE,
     // Клиент нужен и списку: пустые места присланного договора ищет та же ручка форм.
     ...(project.DOCUMENTS_SPECS_FORMS_ENABLED === 'true' ||
     project.DOCUMENTS_FILL_REPORT_ENABLED === 'true'
@@ -608,7 +627,9 @@ function wireSiteExport(ctx: Context, siteExport: SiteExportDeps, files: Project
       timeoutMs: config.documents.parseTimeoutMs,
       telemetry: services.telemetry,
     });
-  siteExport.templateFiles = files.templates;
+  // patch-147: шаблон сайта с диска читается бланком - метки `{{...}}` (если они там есть)
+  // становятся «[ЗАПОЛНИТЬ]» до рабочей копии; без меток байты те же.
+  siteExport.templateFiles = blankWorkbookReads(files.templates);
   if (project.SITE_TEMPLATE_PATH !== undefined) {
     siteExport.siteTemplatePath = project.SITE_TEMPLATE_PATH;
   }
@@ -904,6 +925,7 @@ function declarationsOf(
       ownRequisitesUpdate: project.OWN_REQUISITES_DB_ENABLED === 'true',
       specsForms: project.DOCUMENTS_SPECS_FORMS_ENABLED === 'true',
       fillReport: project.DOCUMENTS_FILL_REPORT_ENABLED === 'true',
+      fillReportMode: project.DOCUMENTS_FILL_REPORT_MODE,
       ...cardsOption,
     }),
     createOrderCalcAgent({
@@ -957,6 +979,7 @@ function declarationsOf(
   });
   // Этап 9v: предупреждения о картинках по слайдам; false (VISION_TEXT_FIRST) - прежний промпт.
   const imageWarnings = config.vision.textFirst;
+  const finalOnly = project.REPLY_REASONING_GUARD_ENABLED === 'true';
   return restored.map((declaration) => withMinpromtorgTools({
     // Этап 9t: xlsx-копия прайса собирается кодом, скрипт получает совет при большом выводе
     ...withPriceCopyTools(withScanFlowTools(declaration, { enabled: scanFlow }), {
@@ -974,7 +997,9 @@ function declarationsOf(
       `${declaration.id === ORDER_CALC_AGENT_ID ? ORDINAL_CONFIRM_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID ? PDF_PRICE_FALLBACK_PROMPT : ''}` +
       CONTACT_VALUES_PROMPT +
-      `\n${REPLY_LANGUAGE_PROMPT_RULE}\n`,
+      `\n${REPLY_LANGUAGE_PROMPT_RULE}\n` +
+      // patch-147: рассуждения и план - не в ответ (без флага промпт прежний байт в байт).
+      (finalOnly ? `${REPLY_FINAL_ONLY_PROMPT_RULE}\n` : ''),
   }));
 }
 

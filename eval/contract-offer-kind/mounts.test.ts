@@ -31,7 +31,7 @@ const DOCKERFILE = join(ROOT, 'deploy', 'docker', 'project-app.Dockerfile');
 
 const section = (): string => runbookSection(RUNBOOK, SECTION_START);
 
-describe('тома замера подбора по виду на образе .8 (patch-145)', () => {
+describe('тома замера подбора по виду на образе .9 (patch-145, тома от .9 - patch-147)', () => {
   test('команда RUNBOOK 5ш монтирует ровно каталог инструмента и список файлов, :ro', () => {
     const mounted = sourceVolumes(section());
     expect(mounted.map(([source]) => source).sort()).toEqual(

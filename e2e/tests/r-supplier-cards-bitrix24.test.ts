@@ -65,7 +65,9 @@ const HINT_SAVE = example(TEXT_SAVE);
 const HINT_CANCEL = example('отмена');
 const HINT_UPDATE = example('обнови существующую');
 const HINT_CREATE = example('создай новую');
-const BTN_TEMPLATE = 'Шаблон для поставщиков';
+/** patch-147: в приветствии вместо «Шаблона» - анкета Excel (единственный табличный путь). */
+const BTN_FORM = 'Анкета Excel по поставщикам';
+const OLD_BTN_TEMPLATE = 'Шаблон для поставщиков';
 const TEMPLATE_FILE_NAME = 'Шаблон поставщиков.xlsx';
 const BATCH_NAMESPACE = 'suppliers:card-batch';
 const CURSOR_NAMESPACE = 'bitrix24-cursor.v1';
@@ -520,7 +522,7 @@ describe('r-d2: пачка поставщиков файлом с портала
 // -------------------------------------------------------------------------------------------
 
 describe('r-d3: шаблон и недоступный файл', () => {
-  test('приветствие без кнопок: «Шаблон» подсказан жирным, текстом идёт агенту', async () => {
+  test('приветствие без кнопок: «Анкета» подсказана жирным, текстом идёт агенту', async () => {
     const world = await start(rulesAll);
     const employee = world.employee(USER_A);
     await employee.say(BOT_PRICES, 'Здравствуйте');
@@ -528,12 +530,13 @@ describe('r-d3: шаблон и недоступный файл', () => {
     // Кнопок «Помощь» и «Шаблон» в Bitrix24 больше нет (решение владельца 26.10.2026): действия
     // перечислены в приветствии жирным.
     const greeting = await employee.waitText(BOT_PRICES, 'Могу сразу:');
-    expect(greeting).toContain(bold(BTN_TEMPLATE));
+    expect(greeting).toContain(bold(BTN_FORM));
+    expect(greeting).not.toContain(OLD_BTN_TEMPLATE);
     expect(Object.keys(employee.lastButtons(BOT_PRICES))).toEqual([]);
     // Действие, написанное текстом, - обычная реплика: её разбирает агент, файл код не шлёт.
     const modelBefore = stub.requests.length;
-    await employee.say(BOT_PRICES, BTN_TEMPLATE);
-    await waitFor('ход агента на текст «Шаблон»', () => stub.requests.length > modelBefore);
+    await employee.say(BOT_PRICES, BTN_FORM);
+    await waitFor('ход агента на текст «Анкета»', () => stub.requests.length > modelBefore);
     await world.idle(QUIET_MS);
     expect(world.portal.uploads.filter((item) => item.name === TEMPLATE_FILE_NAME)).toHaveLength(0);
     await expectClean(world);

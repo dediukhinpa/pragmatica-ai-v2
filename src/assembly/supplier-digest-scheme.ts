@@ -22,6 +22,8 @@ export type SupplierDigestSchemeName = 'current' | 'v2';
 /** Что нужно схеме из сборки. */
 export interface DigestSchemeAssembly {
   scheme: SupplierDigestSchemeName;
+  /** Агентное чтение (`SUPPLIER_DIGEST_AGENTIC`, patch-147): шаги выбора той же моделью. */
+  agentic?: boolean | undefined;
   /** Читатель сайтов платформы (как его создала платформа, до подмены проекта). */
   platformReader: WebPageReader | undefined;
   pageFetch: PageFetchSettings | undefined;
@@ -36,9 +38,12 @@ export interface DigestSchemeAssembly {
 /** Схема сводки по флагу; `current` - нет порта (прежний путь). */
 export function digestSchemeFor(input: DigestSchemeAssembly): SupplierDigestScheme | undefined {
   if (input.scheme !== 'v2') return undefined;
+  // Выбор страниц и шаги агентного чтения - один адаптер: тот же шлюз, алиас и маршрут.
+  const picker = new ModelDigestPagePicker(input.models, input.model);
   return new SiteDigestSchemeV2({
     sitemapReader: projectSitemapReader(input.platformReader, input.pageFetch),
-    picker: new ModelDigestPagePicker(input.models, input.model),
+    picker,
+    next: input.agentic === true ? picker : undefined,
     embedder:
       input.embeddings === undefined || input.embeddings.baseUrl === ''
         ? undefined

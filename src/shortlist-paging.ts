@@ -25,6 +25,7 @@ import { orderShortlistPool } from './agents/order-calc/shortlist-compare';
 import {
   shortlistTitleLines,
   showSuppliers,
+  siteBlockedNotes,
   uncheckedNotes,
 } from './agents/order-calc/shortlist-message';
 import {
@@ -854,6 +855,8 @@ async function pageMessage(
   const modelText = `${lead}\n\n${shown.modelText}`;
   const closingLines = [
     ...uncheckedNotes(page, offset),
+    // patch-147: сайт строки отдал заглушку защиты от роботов - сотрудник смотрит сам.
+    ...siteBlockedNotes(page, offset),
     ...(notes.webLimited ? [WEB_LIMITED_MESSAGE] : []),
     ...(notes.pagesLimit ? [NOTE_PAGES_LIMIT] : []),
     ...(notes.exhausted && !notes.pagesLimit ? [NOTE_EXHAUSTED] : []),

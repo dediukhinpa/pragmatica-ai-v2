@@ -22,10 +22,13 @@ import {
   type FormChangeLine,
 } from './update-form-changes';
 import {
+  FORM_YES_WORD,
+  FORM_RETIRED_CONTACT_HEADERS,
+  FORM_RETIRED_CARD_HEADERS,
+  FORM_REMOVE_HEADER_LEGACY,
   FORM_CARD_COLUMNS,
   FORM_CODE_HEADER,
   FORM_CONTROL_HEADER,
-  FORM_ERASE_WORD,
   FORM_EXAMPLE_MARK,
   FORM_ID_HEADER,
   FORM_RECORD_LAYOUTS,
@@ -148,9 +151,14 @@ function addTable(
     const found = columnsOf(headers, [
       ...wanted,
       [CODE_KEY, FORM_CODE_HEADER],
+      // Анкеты .9: колонка удаления называлась «Удалить запись» (patch-147).
+      [REMOVE_KEY, FORM_REMOVE_HEADER_LEGACY],
       [REMOVE_KEY, FORM_REMOVE_HEADER],
     ]);
     form.records[sheet] = { columns: found.set(ID_KEY, idIndex), rows };
+    if (sheet === 'contacts') {
+      retiredColumns(form, headers, `лист «${title}»`, FORM_RETIRED_CONTACT_HEADERS);
+    }
     return;
   }
   const columns = columnsOf(headers, [
@@ -163,7 +171,28 @@ function addTable(
     form.warnings.push('лист с карточками в файле не один, прочитан только первый.');
   } else {
     form.cards = { columns: columns.set(ID_KEY, idIndex), rows };
+    retiredColumns(form, headers, 'лист карточек', FORM_RETIRED_CARD_HEADERS);
   }
+}
+
+/**
+ * Колонки анкеты .9, которых больше нет (patch-147: решение 7 patch-141 отменено): их значения
+ * не читаются и не пишутся, сотрудник узнаёт об этом одной строкой на лист.
+ */
+function retiredColumns(
+  form: UpdateForm,
+  headers: readonly string[],
+  place: string,
+  retired: readonly string[],
+): void {
+  const found = retired.filter((header) => headers.includes(normalizeHeader(header)));
+  if (found.length === 0) return;
+  const names = found.map((header) => `«${header}»`).join(', ');
+  form.warnings.push(
+    found.length === 1
+      ? `${place}: колонка ${names} больше не используется, значения из неё не записаны.`
+      : `${place}: колонки ${names} больше не используются, значения из них не записаны.`,
+  );
 }
 
 /** Строка-пример с листа «Как заполнить», скопированная на лист анкеты: не читается. */
@@ -216,8 +245,8 @@ function collectCards(table: FormTable, into: CollectedChanges): void {
     if (id === '') {
       if (filled.length === 0) continue;
       into.warnings.push(
-        `${place}: нет id карточки, строка пропущена. Новых поставщиков добавляйте ` +
-          'обычным шаблоном.',
+        `${place}: нет id карточки, строка пропущена. Анкета только обновляет карточки, ` +
+          'нового поставщика добавьте в чате.',
       );
       continue;
     }
@@ -280,7 +309,7 @@ function collectRecords(sheet: FormRecordSheet, table: FormTable, into: Collecte
     const remove = isEraseWord(removeText) || isYesWord(removeText);
     if (removeText !== '' && !remove) {
       into.warnings.push(
-        `${place}: чтобы убрать запись, напишите «${FORM_ERASE_WORD}». Запись не удаляется.`,
+        `${place}: чтобы убрать строку, впишите «${FORM_YES_WORD}». Запись не удаляется.`,
       );
     }
     if (code === '') {

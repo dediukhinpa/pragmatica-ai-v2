@@ -9,6 +9,11 @@ import type { ChatChannel, ChatFile } from '@business-ai/core';
  *
  * В списке только названия мест, значений документа нет. Решение 03.11 «в чат уходит только
  * файл» этим заменено для списка; чек-лист со значениями в чат по-прежнему не уходит.
+ *
+ * Режим `reply` (patch-147, жалоба владельца 09.12: отдельное сообщение кода без форматирования
+ * дублировало ответ модели): код список НЕ отправляет, а отдаёт модели в выходе инструмента;
+ * модель перечисляет его в своём ответе, а обёртка в конце хода сверяет, что каждое место из
+ * «осталось» названо, и дописывает упущенное к тому же ответу. `separate` - прежнее поведение.
  */
 
 /** Событие журнала: список не дошёл отдельным сообщением. */
@@ -36,10 +41,23 @@ export interface FillReport {
   incomplete?: string | undefined;
   /** Что проверить в готовом файле. */
   notes?: readonly string[] | undefined;
+  /**
+   * Что поставила система, а не сотрудник, - отдельными строками, не в «заполнено» (patch-147,
+   * решение связного 09.12: сегодняшняя дата договора поставки). Сотрудник получает их как есть
+   * в обоих режимах; в `reply` их сверяет обёртка конца хода.
+   */
+  systemLines?: readonly string[] | undefined;
 }
 
-/** Дошёл ли список: `off` - список выключен. */
-export type ReportStatus = 'sent' | 'not_sent' | 'off';
+/** Как список доходит до сотрудника: отдельным сообщением кода или в ответе агента. */
+export const FILL_REPORT_MODES = ['separate', 'reply'] as const;
+export type FillReportMode = (typeof FILL_REPORT_MODES)[number];
+
+/**
+ * Дошёл ли список: `off` - список выключен; `reply` - список отдан модели для её ответа
+ * (режим `reply`), отдельного сообщения нет.
+ */
+export type ReportStatus = 'sent' | 'not_sent' | 'off' | 'reply';
 
 /** Скрыть длинные номера: подпись поля или строка формы может содержать реквизит. */
 export function maskLongNumbers(text: string): string {
@@ -67,6 +85,7 @@ export function fillReportText(report: FillReport): string {
   const filled = cleanItems(report.filled);
   const remaining = cleanItems(report.remaining);
   const notes = [...new Set(cleanItems(report.notes ?? []))].map((note) => `- ${note}`);
+  const systemLines = [...new Set(cleanItems(report.systemLines ?? []))];
   const empty =
     report.incomplete === undefined ? 'пустых мест код не нашёл.' : 'найденных пустых мест нет.';
   return [
@@ -74,6 +93,7 @@ export function fillReportText(report: FillReport): string {
     ...(filled.length === 0
       ? ['Заполнено: ничего.']
       : [`Заполнено (${filled.length}):`, ...placeLines(filled)]),
+    ...systemLines,
     ...(remaining.length === 0
       ? [`Осталось заполнить: ${empty}`]
       : [`Осталось заполнить (${remaining.length}):`, ...placeLines(remaining)]),
@@ -85,9 +105,41 @@ export function fillReportText(report: FillReport): string {
   ].join('\n');
 }
 
+/** Пункты списка для ответа модели: «а; б; в» или «ничего». */
+function inlineItems(items: readonly string[]): string {
+  const clean = [...new Set(cleanItems(items))];
+  return clean.length === 0 ? 'ничего' : clean.join('; ');
+}
+
+/**
+ * Список для ответа модели (режим `reply`): те же места, что в отдельном сообщении, но
+ * перечисляет их модель одним списком; формулировки мест задаёт код.
+ */
+export function replyListInstruction(report: FillReport): string {
+  const incomplete =
+    report.incomplete === undefined
+      ? ''
+      : ` Список «осталось» может быть неполным: ${maskLongNumbers(report.incomplete)}.`;
+  const notes = [...new Set(cleanItems(report.notes ?? []))];
+  const systemLines = [...new Set(cleanItems(report.systemLines ?? []))]
+    .map((line) => ` Отдельной строкой, не в «заполнено», передай сотруднику дословно: «${line}»`)
+    .join('');
+  return (
+    ' Список «заполнено / осталось» отдельным сообщением НЕ отправлен: перечисли его сам в ' +
+    'итоговом ответе, одним списком, в обычном форматировании, без повторов (одно место - один ' +
+    `пункт). Файл «${maskLongNumbers(report.fileName)}». Заполнено: ` +
+    `${inlineItems(report.filled)}. Осталось заполнить: ${inlineItems(report.remaining)}.` +
+    systemLines +
+    incomplete +
+    (notes.length === 0 ? '' : ` Проверить: ${notes.join('; ')}.`) +
+    ' Каждое место из «осталось» назови: код сверит ответ и допишет пропущенное.'
+  );
+}
+
 /** Указание модели после отправки: что она вправе сказать о списке. */
-export function reportInstruction(status: ReportStatus): string {
+export function reportInstruction(status: ReportStatus, report?: FillReport): string {
   if (status === 'off') return '';
+  if (status === 'reply') return report === undefined ? '' : replyListInstruction(report);
   return status === 'sent'
     ? ' Список «заполнено / осталось» код уже отправил сотруднику отдельным сообщением: не ' +
         'повторяй его и не меняй, скажи остальное.'
@@ -127,6 +179,8 @@ export interface DocumentDelivery {
   chat: ChatChannel;
   /** `deps.fillReport`: нет или false - уходит только файл, как раньше. */
   enabled: boolean | undefined;
+  /** `deps.fillReportMode`: нет - `separate`, список отдельным сообщением, как раньше. */
+  mode?: FillReportMode | undefined;
   log?: ReportLog | undefined;
   /** Тред диалога: сюда всегда приходит список. */
   employeeThreadId: string;
@@ -181,14 +235,21 @@ export async function deliverWithReport(delivery: DocumentDelivery): Promise<Rep
   forget(employeeThreadId, fileNote);
   const body = fillReportText(delivery.report);
   const delayMs = delivery.retryDelayMs ?? REPORT_RETRY_DELAY_MS;
-  let status: ReportStatus = 'sent';
-  for (const threadId of new Set([employeeThreadId, fileThreadId])) {
+  const reply = delivery.mode === 'reply';
+  // reply: в тред сотрудника список идёт ответом модели, код только запомнит, что сверить.
+  // Проверяющий в другом треде ответа модели не видит: ему список уходит, как раньше.
+  if (reply) rememberReplyCheck(employeeThreadId, key, delivery.report);
+  let status: ReportStatus = reply ? 'reply' : 'sent';
+  const recipients = new Set([employeeThreadId, fileThreadId]);
+  if (reply) recipients.delete(employeeThreadId);
+  for (const threadId of recipients) {
     const replyKey = `${key}:fill-report:${threadId}`;
     if (await replyWithRetry(chat, threadId, body, replyKey, delayMs)) {
       forget(employeeThreadId, replyKey);
       continue;
     }
-    status = 'not_sent';
+    // В reply сотрудник получит список ответом модели: статус про его тред не меняется.
+    if (!reply) status = 'not_sent';
     delivery.log?.(FILL_REPORT_FAILED_EVENT, { attempts: REPORT_ATTEMPTS });
     const lead =
       threadId === employeeThreadId
@@ -223,4 +284,70 @@ export async function settleUndelivered(threadId: string): Promise<string[]> {
 /** Тексты добавлены к ответу: больше их не повторяем. */
 export function forgetUndelivered(threadId: string): void {
   undelivered.delete(threadId);
+}
+
+/** Что должен содержать ответ модели по одному документу (режим reply). */
+interface ReplyCheck {
+  /** Места «осталось»: каждое названо. */
+  places: string[];
+  /** Строки системы (`FillReport.systemLines`): каждая передана дословно. */
+  lines: string[];
+}
+
+/** Тред сотрудника -> ключ документа -> что должен содержать ответ. */
+const replyChecks = new Map<string, Map<string, ReplyCheck>>();
+
+/** Запомнить, что сверить в ответе модели (режим reply). */
+function rememberReplyCheck(threadId: string, key: string, report: FillReport): void {
+  const checks = replyChecks.get(threadId) ?? new Map<string, ReplyCheck>();
+  checks.set(key, {
+    places: cleanItems(report.remaining),
+    lines: cleanItems(report.systemLines ?? []),
+  });
+  replyChecks.set(threadId, checks);
+  if (replyChecks.size <= MAX_THREADS) return;
+  const oldest = replyChecks.keys().next();
+  if (oldest.done !== true) replyChecks.delete(oldest.value);
+}
+
+/** Места «осталось» по всем документам хода в треде, без повторов. */
+export function pendingReplyItems(threadId: string): string[] {
+  const checks = [...(replyChecks.get(threadId)?.values() ?? [])];
+  return [...new Set(checks.flatMap((check) => check.places))];
+}
+
+/** Строки системы по всем документам хода в треде, без повторов. */
+export function pendingReplyLines(threadId: string): string[] {
+  const checks = [...(replyChecks.get(threadId)?.values() ?? [])];
+  return [...new Set(checks.flatMap((check) => check.lines))];
+}
+
+/** Ответ сверен: записи треда больше не нужны. */
+export function forgetReplyItems(threadId: string): void {
+  replyChecks.delete(threadId);
+}
+
+/** Сравнение мест с ответом: без регистра, «ё» = «е», без кавычек, знаков и разметки. */
+export function normalizeReplyText(text: string): string {
+  return text
+    .normalize('NFC')
+    .toLowerCase()
+    .replaceAll('ё', 'е')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/** Места, которых нет в ответе (нормализованно). */
+export function missingInReply(output: string, items: readonly string[]): string[] {
+  const text = ` ${normalizeReplyText(output)} `;
+  return items.filter((item) => {
+    const place = normalizeReplyText(item);
+    return place !== '' && !text.includes(` ${place} `);
+  });
+}
+
+/** Дописка к ответу модели: упущенные места коротким блоком, упущенные строки системы как есть. */
+export function replyAddendum(missing: readonly string[], lines: readonly string[] = []): string {
+  return [...(missing.length === 0 ? [] : [`Ещё не заполнено: ${missing.join('; ')}.`]), ...lines]
+    .join('\n');
 }

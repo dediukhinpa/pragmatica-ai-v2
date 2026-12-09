@@ -23,6 +23,24 @@ const VARIANT_BRANCHES: Readonly<Record<string, readonly string[]>> = {
   payment_variant: ['prepayment_percent', 'final_payment_percent'],
   delivery_variant: ['delivery_address'],
 };
+/**
+ * Метки, которые код выводит из основной (patch-147): «размер штрафа прописью» и число тысяч
+ * считаются из суммы штрафа - для сотрудника это одно поле, а не два пункта списка.
+ */
+const DERIVED_FROM: Readonly<Record<string, string>> = {
+  nda_penalty_words: 'nda_penalty_amount',
+  nda_penalty_thousands_words: 'nda_penalty_amount',
+};
+/**
+ * Дата договора поставки, которую поставила система, а не сотрудник (patch-147, решение связного
+ * 09.12): от неё считаются НДС и сроки, поэтому она остаётся, но не прячется в «заполнено» -
+ * сотрудник получает отдельную строку как есть.
+ */
+export const SYSTEM_CONTRACT_DATE_LINE =
+  'Дата договора — сегодняшняя, поставлена системой для расчёта НДС и сроков; если договор ' +
+  'датируется другим днём, назовите дату.';
+/** Метка даты договора в шаблоне. */
+const CONTRACT_DATE_LABEL = 'issuedAt';
 /** Прочерк здесь бывает, только когда ставка НДС неизвестна: место не заполнено. */
 const DASH_IS_EMPTY: ReadonlySet<string> = new Set(['vat_sum']);
 const ITEMS_PREFIX = `${LINES_LIST_NAME}.`;
@@ -38,6 +56,8 @@ export interface TemplateReportInput {
   /** Метки, которые есть в файле. */
   labels: readonly string[];
   notes?: readonly string[] | undefined;
+  /** Дату договора поставила система (сотрудник её не называл): строка вместо пункта списка. */
+  systemDate?: boolean | undefined;
 }
 
 /**
@@ -72,13 +92,20 @@ function hasValue(value: RenderValue | undefined): boolean {
 /** Собрать список по данным, из которых собран файл. */
 export function templateFillReport(input: TemplateReportInput): FillReport {
   const { data, gaps } = input;
+  const gapLabels = new Set(gaps.map((gap) => gap.label));
+  // Выводимая метка идёт вместе с основной: есть основная (в файле или в пропусках) - отдельного
+  // пункта у выводимой нет.
+  const derived = (label: string): boolean => {
+    const main = DERIVED_FROM[label];
+    return main !== undefined && (input.labels.includes(main) || gapLabels.has(main));
+  };
   // `<вариант>__gap` - служебный ключ с текстом маркера: сам вариант уже есть в пропусках.
   const labels = new Set(
     input.labels.filter(
-      (label) => !label.startsWith(ITEMS_PREFIX) && !label.endsWith(VARIANT_GAP_SUFFIX),
+      (label) =>
+        !label.startsWith(ITEMS_PREFIX) && !label.endsWith(VARIANT_GAP_SUFFIX) && !derived(label),
     ),
   );
-  const gapLabels = new Set(gaps.map((gap) => gap.label));
   const hidden = new Set(
     Object.entries(VARIANT_BRANCHES)
       .filter(([variant]) => gapLabels.has(variant))
@@ -93,10 +120,15 @@ export function templateFillReport(input: TemplateReportInput): FillReport {
     (label) => isOpen(label) && (gapLabels.has(label) || !hidden.has(label)),
   );
   // У непоименованной метки названия нет: сотруднику она ничего не скажет, в «заполнено» её нет.
-  const filled = [...labels].filter(
+  const placed = [...labels].filter(
     (label) => !isOpen(label) && hasValue(data.fields[label]) && titleOf(label) !== label,
   );
-  const rest = gaps.filter((gap) => !labels.has(gap.label)).map((gap) => gap.title);
+  // Дата системы стоит в файле, но сотрудник её не называл: не пункт «заполнено», а строка.
+  const systemDate = input.systemDate === true && placed.includes(CONTRACT_DATE_LABEL);
+  const filled = systemDate ? placed.filter((label) => label !== CONTRACT_DATE_LABEL) : placed;
+  const rest = gaps
+    .filter((gap) => !labels.has(gap.label) && !derived(gap.label))
+    .map((gap) => gap.title);
   return {
     fileName: input.fileName,
     // Метки с одним названием (номер договора в двух местах) - одно данное, а не два места.
@@ -108,5 +140,6 @@ export function templateFillReport(input: TemplateReportInput): FillReport {
     ],
     remaining: [...new Set([...open.map(titleOf), ...rest])],
     notes: input.notes,
+    ...(systemDate ? { systemLines: [SYSTEM_CONTRACT_DATE_LINE] } : {}),
   };
 }

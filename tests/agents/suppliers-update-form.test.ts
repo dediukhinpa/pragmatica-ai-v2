@@ -620,7 +620,6 @@ describe('записи: контакты, адреса, предложения',
     // С пустым кодом это новая запись, прежняя не меняется.
     copy[sheets.column('Контакты', FORM_CODE_HEADER)] = '';
     copy[sheets.column('Контакты', 'Роли контакта')] = '';
-    copy[sheets.column('Контакты', 'Основной контакт')] = '';
     await load(sheets);
     await press();
     expect((await stored()).contacts.map((item) => item.fullName)).toEqual([

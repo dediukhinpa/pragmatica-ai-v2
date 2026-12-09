@@ -1,10 +1,12 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import { FixedClock } from '@business-ai/adapters';
 import { removeTempDirs } from '@business-ai/testing';
 import type { OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import { attachModelAdapters, type ModelAdapterInput } from '../../src/assembly/model-adapters';
 import { pragmatikaConfigSchema } from '../../src/config';
 import { pragmatikaRuntime } from '../../src/runtime';
 import { SiteDigestSchemeV2 } from '../../src/supplier-digest-v2';
+import { employeeContext } from './supplier-discovery-support';
 import { buildPragmatika } from './support';
 
 afterAll(removeTempDirs);
@@ -50,6 +52,42 @@ function attach(env: Record<string, string> = {}): Attached {
   };
   attachModelAdapters(input as unknown as ModelAdapterInput);
   return { orderCalc, logged };
+}
+
+/**
+ * Адреса, с которых схема сводки v2 начала чтение сайта строки шорт-листа при дополнении одной
+ * строки (`readPages` подменён: сети нет). Пусто - сайт строки читала не схема.
+ */
+async function schemeHits(env: Record<string, string>): Promise<string[]> {
+  const { orderCalc } = attach(env);
+  const hits: string[] = [];
+  const scheme = orderCalc.supplierDigestScheme;
+  if (scheme !== undefined) {
+    scheme.readPages = async (_host, _context, input) => {
+      hits.push(input.hitUrl);
+      return [];
+    };
+  }
+  orderCalc.clock = new FixedClock();
+  // Прежнее чтение платформы идёт в этот читатель и сразу получает сбой.
+  orderCalc.webPageReader = {
+    readSite: async () => Promise.reject(new Error('не схема')),
+    readUrl: async () => Promise.reject(new Error('не схема')),
+  };
+  const entry = {
+    supplierId: 'web:primer',
+    name: 'Пример',
+    sources: ['web' as const],
+    score: 1,
+    references: [],
+    kinds: ['stock' as const],
+    website: 'primer.test',
+  };
+  await orderCalc.webDetails?.add(employeeContext(), [entry], {
+    products: ['Кружка'],
+    technology: '',
+  });
+  return hits;
 }
 
 describe('флаг записи контактов без ответа сотрудника', () => {
@@ -111,6 +149,42 @@ describe('флаги сводки и отраслевых сайтов', () => {
     expect(scheme instanceof SiteDigestSchemeV2 ? scheme.pagePicker : undefined).toBeDefined();
     const bad = pragmatikaConfigSchema.safeParse({ ...REQUIRED_ENV, SUPPLIER_DIGEST_SCHEME: 'v3' });
     expect(bad.success).toBe(false);
+  });
+
+  test('сайт строки шорт-листа схемой v2: свой флаг, без схемы - прежнее чтение', async () => {
+    const details = { SHORTLIST_WEB_DETAILS_ENABLED: 'true' };
+    const v2 = { SUPPLIER_DIGEST_ENABLED: 'true', SUPPLIER_DIGEST_SCHEME: 'v2' };
+    const missing = (env: Record<string, string>): boolean =>
+      attach(env).logged.some(({ event }) => event === 'shortlist_site_scheme_missing');
+    // По умолчанию выключен: события нет, дополнение шорт-листа - прежнее (схемой не читает).
+    expect(missing({ ...details, ...v2 })).toBe(false);
+    expect(await schemeHits({ ...details, ...v2 })).toEqual([]);
+    // Включён, а схемы v2 нет (current или без сводки) - предупреждение, чтение прежнее.
+    expect(missing({ ...details, SUPPLIER_DIGEST_SHORTLIST: 'true' })).toBe(true);
+    expect(missing({ ...details, ...v2, SUPPLIER_DIGEST_SHORTLIST: 'true' })).toBe(false);
+    // Включён со схемой v2: сайт строки читает тот же экземпляр схемы, что у сводки.
+    const on = { ...details, ...v2, SUPPLIER_DIGEST_SHORTLIST: 'true' };
+    expect(await schemeHits(on)).toEqual(['https://primer.test/']);
+    const bad = { ...REQUIRED_ENV, SUPPLIER_DIGEST_SHORTLIST: 'да' };
+    expect(pragmatikaConfigSchema.safeParse(bad).success).toBe(false);
+  });
+
+  test('агентное чтение: свой флаг, по умолчанию выключено, только со схемой v2', () => {
+    const v2 = { SUPPLIER_DIGEST_ENABLED: 'true', SUPPLIER_DIGEST_SCHEME: 'v2' };
+    const nextOf = (env: Record<string, string>): unknown => {
+      const scheme = attach(env).orderCalc.supplierDigestScheme;
+      return scheme instanceof SiteDigestSchemeV2 ? scheme.pageNext : undefined;
+    };
+    expect(nextOf(v2)).toBeUndefined();
+    expect(nextOf({ ...v2, SUPPLIER_DIGEST_AGENTIC: 'false' })).toBeUndefined();
+    expect(nextOf({ ...v2, SUPPLIER_DIGEST_AGENTIC: 'true' })).toBeDefined();
+    // Шаг агентного чтения - тот же адаптер, что выбор страниц (тот же шлюз и алиас).
+    const { orderCalc } = attach({ ...v2, SUPPLIER_DIGEST_AGENTIC: 'true' });
+    const scheme = orderCalc.supplierDigestScheme;
+    if (!(scheme instanceof SiteDigestSchemeV2)) throw new Error('нет схемы v2');
+    expect<unknown>(scheme.pageNext).toBe(scheme.pagePicker);
+    const alone = attach({ SUPPLIER_DIGEST_AGENTIC: 'true' });
+    expect(alone.orderCalc.supplierDigestScheme).toBeUndefined();
   });
 
   test('отраслевые сайты без сводки не включаются', () => {

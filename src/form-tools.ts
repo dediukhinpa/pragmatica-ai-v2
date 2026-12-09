@@ -251,9 +251,21 @@ export const fillForm = defineTool<FillInput, z.infer<typeof fillOutput>, Docume
             'Скажи об этом сотруднику и спроси недостающее, не придумывай значения.',
         };
       }
+      const report = {
+        fileName: file.fileName,
+        filled: result.filled,
+        remaining: result.remaining,
+        incomplete: scanLimits(result),
+        notes: [
+          ...skipLines(rejected).map((line) => `не записано ${line}`),
+          ...convertedNote(result.convertedFrom),
+        ],
+      };
+      // patch-147: в режиме reply список не уходит отдельно - он в message для ответа модели.
       const reported = await deliverWithReport({
         chat: deps.chat,
         enabled: deps.fillReport,
+        mode: deps.fillReportMode,
         log: deps.log,
         employeeThreadId: context.threadId,
         fileThreadId: context.threadId,
@@ -264,22 +276,15 @@ export const fillForm = defineTool<FillInput, z.infer<typeof fillOutput>, Docume
           sha256HexSync(JSON.stringify(input.values)),
           turnPredecessor(context.threadId, context.turnNumber),
         ),
-        report: {
-          fileName: file.fileName,
-          filled: result.filled,
-          remaining: result.remaining,
-          incomplete: scanLimits(result),
-          notes: [
-            ...skipLines(rejected).map((line) => `не записано ${line}`),
-            ...convertedNote(result.convertedFrom),
-          ],
-        },
+        report,
       });
       return {
         status: 'sent',
         fileName: file.fileName,
         skipped: rejected,
-        message: `Копия формы отправлена, исходный файл не менялся.${reportInstruction(reported)}`,
+        message:
+          'Копия формы отправлена, исходный файл не менялся.' +
+          reportInstruction(reported, report),
       };
     } catch (error) {
       if (!(error instanceof DocumentFormRefusedError)) throw error;
