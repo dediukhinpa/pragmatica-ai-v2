@@ -12,7 +12,10 @@ import {
   ModelPriceFileSupplierJudge,
 } from '../kit/adapters/litellm/price-file-supplier-model-judge';
 import { ModelPriceMailAssessor } from '../kit/adapters/litellm/price-mail-model-assessor';
-import { ModelPriceRelevanceChecker } from '../kit/adapters/litellm/price-relevance-model';
+import {
+  ModelPriceRelevanceChecker,
+  PRICE_RELEVANCE_THREAD_ID,
+} from '../kit/adapters/litellm/price-relevance-model';
 import { ModelShortlistComparer } from '../kit/adapters/litellm/shortlist-model-comparer';
 import { ModelSiteTextEditor } from '../kit/adapters/litellm/site-text-model-editor';
 import { ModelSupplierRater } from '../kit/adapters/litellm/supplier-model-rater';
@@ -28,6 +31,7 @@ import {
 } from '../kit/adapters/litellm/web-candidate-model';
 import type { PragmatikaPorts } from '../ports';
 import { createShortlistWebDetails } from '../shortlist-web-details';
+import { setThreadTemperature } from './answer-limits';
 import { parseIndustryDomains } from '../supplier-industry-sites';
 import { digestSchemeFor } from './supplier-digest-scheme';
 
@@ -94,7 +98,16 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
   if (project.PRICE_RELEVANCE_ENABLED === 'true') {
     orderCalc.priceRelevance = new ModelPriceRelevanceChecker(models, orderCalcModel);
     orderCalc.priceRelevanceMaxNames = project.PRICE_RELEVANCE_MAX_NAMES;
+    // Повтор по отсеянным строкам (patch-144): без переменной - прежнее поведение.
+    if (project.PRICE_RELEVANCE_RECHECK_DROPPED === 'true') {
+      orderCalc.priceRelevanceRecheckDropped = true;
+    }
   }
+  // Температура только треда проверки строк (patch-144): не задана - тело запроса прежнее.
+  setThreadTemperature(
+    PRICE_RELEVANCE_THREAD_ID,
+    project.PRICE_RELEVANCE_ENABLED === 'true' ? project.PRICE_RELEVANCE_TEMPERATURE : undefined,
+  );
   const industry = industrySettingsOf(input);
   if (project.WEB_SEARCH_MODEL_ENABLED === 'true') {
     attachWebModels(input, orderCalcModel, industry);

@@ -1,0 +1,193 @@
+--- src/application/agents/order-calc/price-relevance.ts
++++ src/application/agents/order-calc/price-relevance.ts
+@@ -1,7 +1,7 @@
+ import { z } from 'zod';
+ import type { PriceItem } from '../../../domain/models';
+ import { priceRelevanceAnswerSchema } from '../../../domain/price-relevance-answer';
+-import { PRICE_GRADES, type PriceRelevanceItem, type PriceRelevanceName } from '../../../ports/price-relevance';
++import { PRICE_GRADES, PRICE_RECHECK_GRADES, type PriceRelevanceItem, type PriceRelevanceName } from '../../../ports/price-relevance';
+ import type { ToolContext } from '@business-ai/core';
+ import { externalQueryProblem, mapPool } from '@business-ai/core';
+ import type { OrderCalcDeps } from './deps';
+@@ -23,6 +23,11 @@
+  * `PRICE_RELEVANCE_SPLIT_DEPTH` раз), и половины идут заново. Только если и они не ответили,
+  * строки пачки возвращаются с признаком `unverified` (аварийная страховка): они не считаются
+  * «тем же товаром», как прежде, а поставщик идёт без строк с пометкой (см. `search-sources`).
++ *
++ * Повторная проверка отсеянных (patch-144, `PRICE_RELEVANCE_RECHECK_DROPPED`, по умолчанию
++ * выключена): на бою 09.12 одна и та же кружка с крышкой или термокружка то оставалась, то
++ * отсеивалась. Строки `wrong` идут модели ещё раз коротким вопросом «тот же товар или вариация /
++ * явно другой товар»; строка возвращается как `analog`, если повтор её отсев не подтвердил.
+  */
+ 
+ /**
+@@ -55,6 +60,11 @@
+ export const PRICE_RELEVANCE_MAX_CALLS = 10;
+ /** Сколько пачек идёт одновременно. */
+ const PRICE_RELEVANCE_CONCURRENCY = 4;
++/**
++ * Причина у строки, которую вернула повторная проверка: у повтора своих причин нет (ответ
++ * короче), а ранжированию нужно знать, откуда оценка.
++ */
++export const PRICE_RECHECK_REASON = 'вариация того же товара (повторная проверка)';
+ /** Самая длинная причина, которую мы храним (знаки): она нужна ранжированию, а не показу. */
+ export const PRICE_RELEVANCE_REASON_MAX_CHARS = 120;
+ const KEY_PREFIX = 'p';
+@@ -94,6 +104,7 @@
+ const answerSchema = priceRelevanceAnswerSchema;
+ 
+ const gradeSchema = z.enum(PRICE_GRADES);
++const recheckGradeSchema = z.enum(PRICE_RECHECK_GRADES);
+ const WHITESPACE_RUN = /\s+/g;
+ 
+ /** Ключ названия для сопоставления вердикта со строками: без регистра и лишних пробелов. */
+@@ -299,6 +310,11 @@
+   await mapPool(allowed, PRICE_RELEVANCE_CONCURRENCY, (call) =>
+     gradeCall(deps, context, call, 0, answers, stats),
+   );
++  // Повтор по отсеянным - только за переменной: без неё ни вызовов, ни новых полей журнала.
++  const recheck =
++    deps.priceRelevanceRecheckDropped === true && checker.recheck !== undefined
++      ? await recheckDropped(deps, context, plans, answers, maxNames)
++      : undefined;
+   let unverifiedRows = 0;
+   const result = groups.map((group, index) => {
+     if (!planned.has(index)) return unchanged(group);
+@@ -336,10 +352,137 @@
+     splits: stats.splits,
+     failed: stats.failed,
+     unverifiedRows,
++    ...(recheck === undefined ? {} : recheckFields(recheck)),
+   });
+   return result;
+ }
+ 
++/** Счётчики повторной проверки отсеянных для журнала хода: только числа. */
++interface RecheckStats {
++  /** Отсеянных названий, ушедших на повтор. */
++  sent: number;
++  /** Вызовов модели повтора (пачки по тем же пределам, что у первой проверки). */
++  calls: number;
++  /** Названий, которые повтор вернул (`analog`). */
++  restored: number;
++  /** Названий, отсев которых повтор подтвердил. */
++  confirmed: number;
++  /** Пачек повтора со сбоем: их строки остаются отсеянными (первая оценка). */
++  failed: number;
++}
++
++/** Поля журнала `price_relevance_batches` о повторе (есть только при включённом повторе). */
++function recheckFields(stats: RecheckStats): Record<string, number> {
++  return {
++    recheckSent: stats.sent,
++    recheckCalls: stats.calls,
++    recheckRestored: stats.restored,
++    recheckConfirmed: stats.confirmed,
++    recheckFailed: stats.failed,
++  };
++}
++
++/**
++ * Повторить проверку по строкам `wrong`: те же части позиций, только отсеянные названия с их
++ * прежними ключами, упакованные по тем же пределам (одна пачка на 136 названий зацикливала
++ * модель, 08.12). Ответ `same` возвращает строку (`analog` с причиной повтора); `other`,
++ * пропущенный ключ и сбой пачки оставляют первую оценку - отсев.
++ */
++async function recheckDropped(
++  deps: OrderCalcDeps,
++  context: ToolContext,
++  plans: readonly Piece[],
++  answers: Answers,
++  maxNames: number,
++): Promise<RecheckStats> {
++  const stats: RecheckStats = { sent: 0, calls: 0, restored: 0, confirmed: 0, failed: 0 };
++  const dropped: Piece[] = [];
++  for (const plan of plans) {
++    const own = answers.verdicts.get(plan.groupIndex);
++    const entries = plan.entries.filter((entry) => own?.get(entry.nameKey)?.grade === 'wrong');
++    if (entries.length > 0) dropped.push({ ...plan, entries });
++  }
++  const calls = packCalls(dropped, maxNames);
++  await mapPool(calls, PRICE_RELEVANCE_CONCURRENCY, async (call) => {
++    stats.calls += 1;
++    stats.sent += namesIn(call);
++    const same = await askRecheck(deps, context, call);
++    if (same === undefined) {
++      stats.failed += 1;
++      return;
++    }
++    for (const [pieceIndex, piece] of call.entries()) {
++      const own = answers.verdicts.get(piece.groupIndex);
++      const keys = same.get(pieceIndex);
++      for (const entry of piece.entries) {
++        if (own !== undefined && keys?.has(entry.key) === true) {
++          own.set(entry.nameKey, { grade: 'analog', reason: PRICE_RECHECK_REASON });
++          stats.restored += 1;
++        } else {
++          stats.confirmed += 1;
++        }
++      }
++    }
++  });
++  return stats;
++}
++
++/**
++ * Один вызов повтора: ключи с ответом `same` по частям пачки. Сбой (негодный ответ после
++ * повтора слоя, ответ без позиций, сбой шлюза, таймаут, отмена) - `undefined` и событие
++ * `price_relevance_recheck_failed` (только коды и числа): строки остаются отсеянными.
++ */
++async function askRecheck(
++  deps: OrderCalcDeps,
++  context: ToolContext,
++  call: readonly Piece[],
++): Promise<Map<number, Set<string>> | undefined> {
++  const checker = deps.priceRelevance;
++  const sent = namesIn(call);
++  if (checker?.recheck === undefined) return undefined;
++  const recheck = checker.recheck.bind(checker);
++  const input: PriceRelevanceItem[] = call.map((piece, item) => ({
++    item,
++    position: piece.position,
++    ...(piece.requirements === undefined ? {} : { requirements: piece.requirements }),
++    names: piece.entries.map(({ key, name }) => ({ key, name })),
++  }));
++  try {
++    const raw = await withTimeout(
++      (signal) => recheck({ items: input }, { signal }),
++      context.signal,
++      PRICE_RELEVANCE_TIMEOUT_MS,
++    );
++    const parsed = answerSchema.safeParse(raw);
++    if (!parsed.success) {
++      deps.log?.('price_relevance_recheck_failed', { code: 'bad_answer', sent });
++      return undefined;
++    }
++    const same = new Map<number, Set<string>>();
++    for (const entry of parsed.data.results) {
++      const piece = call[entry.item];
++      if (piece === undefined || same.has(entry.item)) continue;
++      const known = new Set(piece.entries.map((name) => name.key));
++      const keys = new Set<string>();
++      for (const item of entry.grades) {
++        const key = item.key.trim().toLowerCase();
++        const grade = recheckGradeSchema.safeParse(item.grade.trim().toLowerCase());
++        if (known.has(key) && grade.success && grade.data === 'same') keys.add(key);
++      }
++      same.set(entry.item, keys);
++    }
++    if (same.size === 0) {
++      deps.log?.('price_relevance_recheck_failed', { code: 'no_items', sent });
++      return undefined;
++    }
++    return same;
++  } catch (error) {
++    const code = context.signal?.aborted === true ? { code: 'cancelled' } : failureFields(error);
++    deps.log?.('price_relevance_recheck_failed', { ...code, sent });
++    return undefined;
++  }
++}
++
+ /** Усечь причину модели: она идёт в ранжирование и журнал состояния, а не в показ. */
+ function shortReason(reason: string | undefined): string | undefined {
+   const text = (reason ?? '').replace(WHITESPACE_RUN, ' ').trim();
