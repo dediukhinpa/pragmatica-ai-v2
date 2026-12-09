@@ -307,6 +307,14 @@ export const pragmatikaConfigSchema = z.object({
    * подбор прежний байт в байт.
    */
   CONTRACT_OFFER_KIND_MATCH: emptyAsUnset(z.enum(['true', 'false']).default('false')),
+  /**
+   * Свой тред псевдонимизатора на каждый вызов модели (patch-145) у тредов `supplier-rating`,
+   * `price-file-suppliers`, `price-file-dates`, `supplier-mail-classification`,
+   * `price-mail-assessment`, `supplier-reply-match`: id `<прежний id>:<uuid>`, запрос, его
+   * восстановление и повтор того же вызова - одним id. Товарное слово, ложно принятое за ФИО,
+   * не копится в таблице замен постоянного треда. По умолчанию выключен: id прежние байт в байт.
+   */
+  PSEUDONYMIZER_THREAD_PER_CALL: emptyAsUnset(z.enum(['true', 'false']).default('false')),
   /** Порог косинусной близости векторной ветки поиска по прайсам (0..1). */
   PRICE_SEARCH_MIN_COSINE: emptyAsUnset(
     z.coerce.number().min(0).max(1).default(DEFAULT_PRICE_MIN_COSINE),
