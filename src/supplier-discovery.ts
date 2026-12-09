@@ -101,6 +101,27 @@ export const DISCOVERY_READS_PER_CALL = 10;
 const DISCOVERY_READ_MARGIN = 3;
 /** Сколько сайтов читается одновременно (бережём лимитер чтений и шлюз). */
 const DISCOVERY_READ_CONCURRENCY = 3;
+/**
+ * Схема сводки v2 (`SUPPLIER_DIGEST_SCHEME=v2`): сколько сводок строится одновременно - все
+ * кандидаты вызова (их не больше `DISCOVERY_READS_PER_CALL`). Сводка v2 - около 12 бесплатных
+ * чтений сайта (по 3 одновременно, кругами) и два вызова модели: ~25 с на кандидата без
+ * таймаутов страниц и до ~60 с при 20% таймаутов. По 3, как у прежней схемы, 10 кандидатов шли
+ * четырьмя кругами: 108 с на вызов без таймаутов и до 199 с при 20% (синтетика patch-145,
+ * `eval/site-digest/discovery-timing.ts`; прежняя схема - 68 и 77 с). По 5 с потолком 60 с
+ * сводку получали 5 из 10 при 20% таймаутов, все сразу - 9,5 из 10. Сайты у кандидатов разные,
+ * чтения лимитов не тратят; одновременных вызовов модели сводки - до 10.
+ */
+export const DIGEST_V2_CONCURRENCY = DISCOVERY_READS_PER_CALL;
+/**
+ * Схема v2: потолок времени всех сводок одного вызова, мс. Один круг ~25 с без таймаутов в него
+ * укладывается, а хвост из страниц в таймауте 10 с (запасные страницы и второй проход идут после
+ * первого прохода) вызов больше не держит: кандидат, не успевший к потолку, остаётся без сводки
+ * (событие `supplier_digest_time_out`, в списке - «Сводки нет»). Синтетика при 20% таймаутов:
+ * вызов 75-81 с против 62-77 с у прежней схемы; 45 с срезали бы сводку у 3 из 10.
+ */
+export const DIGEST_V2_CALL_BUDGET_MS = 60_000;
+/** Причина отмены сводок схемы v2 по потолку времени вызова. */
+const DIGEST_TIME_OUT = 'supplier_digest_time_out';
 /** Сколько результатов просим у поиска за один запрос. */
 const DISCOVERY_HITS_PER_SEARCH = 10;
 /** Знаков текста одной страницы, которые разбирает код (дальше - хвост сайта). */
@@ -401,6 +422,8 @@ interface Round {
   limited: boolean;
   /** Остаток платных поисков по отраслевым сайтам на этот вызов. */
   industry: IndustryBudget;
+  /** Схема v2: до какого момента (мс, часы `deps.clock`) строятся сводки вызова. */
+  digestsUntil?: number;
 }
 
 /** Известен ли поставщик базе: по множеству и точечной проверкой дублей (ИНН, почта, название). */
@@ -434,8 +457,12 @@ interface AddedCandidate {
  * Страницы сайта для сводки. Без схемы v2 (`SUPPLIER_DIGEST_SCHEME=current`) - те же, что
  * прочитаны для кандидата. Схема v2 читает свои; ничего не вышло - прежние страницы.
  */
-async function digestPages(round: Round, candidate: AddedCandidate): Promise<readonly WebPage[]> {
-  const { deps, context, state } = round;
+async function digestPages(
+  round: Round,
+  context: ToolContext,
+  candidate: AddedCandidate,
+): Promise<readonly WebPage[]> {
+  const { deps, state } = round;
   const scheme = deps.supplierDigestScheme;
   if (scheme === undefined) return candidate.pages;
   try {
@@ -457,22 +484,91 @@ async function digestPages(round: Round, candidate: AddedCandidate): Promise<rea
  * их текст нужен только сводке, платить за него зря не за что.
  */
 async function addDigests(round: Round, added: readonly AddedCandidate[]): Promise<void> {
-  const { deps, context, state } = round;
+  const { deps, context } = round;
   if (deps.supplierDigester === undefined) return;
+  if (deps.supplierDigestScheme !== undefined) {
+    await addDigestsWithinBudget(round, added);
+    return;
+  }
+  // Прежняя схема - как до patch-145: без потолка времени, по три кандидата.
   await mapPool(added, DISCOVERY_READ_CONCURRENCY, async (candidate) => {
-    const { name, nameConfirmed, inn, domain } = candidate.item;
-    const target = { name, nameConfirmed, inn, domain, query: state.query };
-    const industry = await readIndustryPages(deps, context, target, round.industry);
-    const pages = await digestPages(round, candidate);
-    // Отраслевым страницам место оставлено заранее: страниц сайта бывает больше предела.
-    const own = pages.slice(0, Math.max(0, DIGEST_SOURCES_MAX - industry.length));
-    const analytics = await buildSupplierDigest(deps, context, {
-      name,
-      query: state.query,
-      pages: [...own, ...industry],
-    });
+    const analytics = await digestOf(round, context, candidate);
     if (analytics !== undefined) candidate.item.analytics = analytics;
   });
+}
+
+/** Сводка одного кандидата: страницы сайта (по схеме) и отраслевых сайтов, затем модель. */
+async function digestOf(
+  round: Round,
+  context: ToolContext,
+  candidate: AddedCandidate,
+): Promise<string | undefined> {
+  const { deps, state } = round;
+  const { name, nameConfirmed, inn, domain } = candidate.item;
+  const target = { name, nameConfirmed, inn, domain, query: state.query };
+  const industry = await readIndustryPages(deps, context, target, round.industry);
+  const pages = await digestPages(round, context, candidate);
+  // Отраслевым страницам место оставлено заранее: страниц сайта бывает больше предела.
+  const own = pages.slice(0, Math.max(0, DIGEST_SOURCES_MAX - industry.length));
+  return buildSupplierDigest(deps, context, {
+    name,
+    query: state.query,
+    pages: [...own, ...industry],
+  });
+}
+
+/**
+ * Сводки схемы v2: по `DIGEST_V2_CONCURRENCY` одновременно и не дольше `DIGEST_V2_CALL_BUDGET_MS`
+ * на весь вызов (потолок общий для всех поисков вызова). К потолку незавершённые чтения и вызовы
+ * модели отменяются сигналом, их результат не ждётся. Сводка, готовая после потолка, не
+ * записывается: список показывается без неё. Отмена самого хода пробрасывается, как раньше.
+ */
+async function addDigestsWithinBudget(
+  round: Round,
+  added: readonly AddedCandidate[],
+): Promise<void> {
+  const { deps, context } = round;
+  if (added.length === 0) return;
+  const now = deps.clock.now().getTime();
+  round.digestsUntil ??= now + DIGEST_V2_CALL_BUDGET_MS;
+  const left = round.digestsUntil - now;
+  if (left <= 0) {
+    logDigestTimeOut(deps, added.length, added.length);
+    return;
+  }
+  const timer = new AbortController();
+  const timeout = setTimeout(() => timer.abort(new Error(DIGEST_TIME_OUT)), left);
+  const stopped = new Promise<'stopped'>((resolve) => {
+    timer.signal.addEventListener('abort', () => resolve('stopped'), { once: true });
+  });
+  const signal =
+    context.signal === undefined ? timer.signal : AbortSignal.any([context.signal, timer.signal]);
+  const bounded: ToolContext = { ...context, signal };
+  let done = 0;
+  try {
+    const work = mapPool(added, DIGEST_V2_CONCURRENCY, async (candidate) => {
+      const analytics = await digestOf(round, bounded, candidate);
+      // Чтение, не услышавшее отмену, могло досчитать сводку после потолка: её не берём.
+      if (signal.aborted) return;
+      done += 1;
+      if (analytics !== undefined) candidate.item.analytics = analytics;
+    }).then(() => 'done' as const);
+    // После потолка результата никто не ждёт: его ошибка не должна стать необработанной.
+    work.catch(() => undefined);
+    if ((await Promise.race([work, stopped])) === 'stopped') context.signal?.throwIfAborted();
+  } catch (error) {
+    if (context.signal?.aborted === true || !timer.signal.aborted) throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (timer.signal.aborted && done < added.length) {
+    logDigestTimeOut(deps, added.length, added.length - done);
+  }
+}
+
+/** Событие потолка сводок v2: только числа, без названий и адресов. */
+function logDigestTimeOut(deps: OrderCalcDeps, candidates: number, late: number): void {
+  deps.log?.('supplier_digest_time_out', { candidates, late, budgetMs: DIGEST_V2_CALL_BUDGET_MS });
 }
 
 /** Один платный поиск и разбор выдачи в новых кандидатов состояния. */
