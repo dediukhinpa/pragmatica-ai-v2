@@ -2,7 +2,7 @@
 # Сборка патч-пакета 144 (ложные отсевы проверки строк прайса; см. OWNER-RUNBOOK.md, раздел 1;
 # меняется ОДИН образ - app, образ проекта 1.3.3-pragmatika.8; из файлов дерева patch.sh
 # заменяет images.lock и compose.project.yml (только если списки PROJECT_APP_* не пусты; сейчас -
-# две новые переменные проверки строк прайса) и пишет строки .env ENV_LINES
+# три новые переменные проверки строк прайса) и пишет строки .env ENV_LINES
 # (PRICE_RELEVANCE_TEMPERATURE=0); миграций нет): каталог, который переносят на боевой хост и
 # запускают там `bash patch.sh` (см. OWNER-RUNBOOK.md). Ставится ТОЛЬКО поверх боя после
 # patch-141 (lock 1.3.3-pragmatika.7, сумма ключей закреплена ниже). Платформа не меняется
@@ -112,9 +112,11 @@ CLI_FILE="src/background-cli.ts"
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
 # ДОЛЖНЫ совпадать с одноимёнными списками patch.sh. Новые переменные проверки строк прайса в
 # compose.project.yml по умолчанию выключены; строкой .env по замеру связного 09.12 задаётся
-# только температура 0 (повтор отсеянных хуже - не включается).
+# только температура 0 (повтор отсеянных хуже - не включается; прямой маршрут - до «да»
+# владельца).
 ENV_LINES=(PRICE_RELEVANCE_TEMPERATURE=0)
-PROJECT_APP_NEW_VARS=(PRICE_RELEVANCE_RECHECK_DROPPED=false PRICE_RELEVANCE_TEMPERATURE=)
+PROJECT_APP_NEW_VARS=(PRICE_RELEVANCE_RECHECK_DROPPED=false PRICE_RELEVANCE_TEMPERATURE=
+  PRICE_RELEVANCE_DIRECT_ROUTE=false)
 PROJECT_APP_NEW_DEFAULTS=()
 PROJECT_APP_DROPPED_VARS=()
 PROJECT_FILE="compose.project.yml"

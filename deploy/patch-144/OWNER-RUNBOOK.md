@@ -6,7 +6,7 @@
 Порядок:
 
 1. Бэкап (шаг 2): `.env` и файлы compose.
-2. Патч 144 (шаг 3): новый `app`, новый `compose.project.yml` (две новые переменные) и строка
+2. Патч 144 (шаг 3): новый `app`, новый `compose.project.yml` (три новые переменные) и строка
    `.env` `PRICE_RELEVANCE_TEMPERATURE=0` - одним пересозданием `app`.
 3. Проверка (шаг 4): переменные у `app` (`printenv`), запрос на живом боте, замер 5ц - 10
    прогонов проверки строк с `--expect`, приёмка `relevanceExpectFailedRuns=0`.
@@ -38,15 +38,27 @@
   явно другой товар»; строка остаётся (`analog`), если повтор не подтвердил отсев; сбой повтора -
   отсев как был и событие `price_relevance_recheck_failed` (warning);
 - (г) замер `eval/model-answers/measure.ts`: `--expect` (эталон keep/drop связного),
-  `--temperature`, `--recheck` (`docs/RUNBOOK.md`, 5ц).
+  `--temperature`, `--recheck`, `--direct-route` (`docs/RUNBOOK.md`, 5ц);
+- (д) вид товара: модель сначала называет вид товара позиции и строки и сверяет их по смыслу
+  (синонимы и составные названия того же изделия - тот же вид, не только для кружек);
+- (е) сверка ответа с ключом: в каждой оценке модель повторяет начало названия строки (поле `n`
+  схемы ответа, `src/kit/domain/price-relevance-answer.ts`); не совпало - оценка не принята,
+  ключ переспрашивается малой пачкой, снова чужой - строка идёт непроверенной; событие
+  `price_relevance_echo_mismatch` (warning);
+- (ж) прямой маршрут проверки строк за `PRICE_RELEVANCE_DIRECT_ROUTE` (по умолчанию `false`,
+  патч его не включает - раздел 3): тред `price-relevance` идёт маршрутом страниц сайтов без
+  псевдонимизатора, вход очищается от ПДн по `WEB_PAGE_PII_STRIP`; нет маршрута страниц - основной
+  шлюз и событие `price_relevance_direct_route_unavailable` (warning).
 
-Меняется `compose.project.yml`: в окружение `app` добавлены две строки (`patch.sh` сверяет, что
+Меняется `compose.project.yml`: в окружение `app` добавлены три строки (`patch.sh` сверяет, что
 других отличий от боевого файла нет):
-`PRICE_RELEVANCE_RECHECK_DROPPED: ${PRICE_RELEVANCE_RECHECK_DROPPED:-false}` и
-`PRICE_RELEVANCE_TEMPERATURE: ${PRICE_RELEVANCE_TEMPERATURE:-}`. Умолчания - выключено; патч
-пишет в `.env` одну строку `PRICE_RELEVANCE_TEMPERATURE=0` (раздел 3), повтор отсеянных не
-включает: у нового `app` `PRICE_RELEVANCE_TEMPERATURE=0` и `PRICE_RELEVANCE_RECHECK_DROPPED=false`
-(патч проверяет это `printenv`, иначе автооткат).
+`PRICE_RELEVANCE_RECHECK_DROPPED: ${PRICE_RELEVANCE_RECHECK_DROPPED:-false}`,
+`PRICE_RELEVANCE_TEMPERATURE: ${PRICE_RELEVANCE_TEMPERATURE:-}` и
+`PRICE_RELEVANCE_DIRECT_ROUTE: ${PRICE_RELEVANCE_DIRECT_ROUTE:-false}`. Умолчания - выключено;
+патч пишет в `.env` одну строку `PRICE_RELEVANCE_TEMPERATURE=0` (раздел 3), повтор отсеянных и
+прямой маршрут не включает: у нового `app` `PRICE_RELEVANCE_TEMPERATURE=0`,
+`PRICE_RELEVANCE_RECHECK_DROPPED=false` и `PRICE_RELEVANCE_DIRECT_ROUTE=false` (патч проверяет
+это `printenv`, иначе автооткат).
 
 Не меняется:
 
@@ -75,10 +87,31 @@
 
 Строка задана в `ENV_LINES` патча (`deploy/patch-144/patch.sh` и
 `tools/build-patch-144-package.sh`, списки обязаны совпадать); в `ENV_EXPECT_DEFAULT` (ожидаемые
-умолчания) - только `PRICE_RELEVANCE_RECHECK_DROPPED=false`. Патч копирует `.env`
+умолчания) - `PRICE_RELEVANCE_RECHECK_DROPPED=false` и `PRICE_RELEVANCE_DIRECT_ROUTE=false`.
+Патч копирует `.env`
 (`env-before-patch144`), вписывает строку, проверяет `printenv` у нового `app` и при сбое
 возвращает `.env`. Выключить температуру позже без нового патча: убрать строку из `.env` и
 пересоздать `app` (раздел 9, «только переменные проверки строк»).
+
+### 3.1. Кандидат: `PRICE_RELEVANCE_DIRECT_ROUTE=true` (решение владельца)
+
+Патч эту строку НЕ включает, пока нет «да» владельца. Зачем: псевдонимизатор заменяет первое
+слово с заглавной буквы и слова в кавычках на `[PERSON]` - в названиях строк прайса это часто
+вид товара, и модель его не видит (замер 09.12). С флагом проверка строк идёт маршрутом страниц
+сайтов без псевдонимизатора. Что это значит для данных:
+
+- в модель уходят позиция, требования (`requirements`) из задачи сотрудника и названия строк
+  прайсов - без псевдонимизатора;
+- при `WEB_PAGE_PII_STRIP=enforce` почта, телефоны, ФИО и адреса в этом тексте маскируются
+  локально (в ядре) до отправки; при `log_only` или `off` текст уходит открытым;
+- флаг требует `WEB_PAGE_MODEL_ROUTE=true`; иначе проверка идёт основным шлюзом (с
+  псевдонимизатором, как без флага) и в журнал пишется предупреждение
+  `price_relevance_direct_route_unavailable`.
+
+Перед «да» сверить на сервере `WEB_PAGE_PII_STRIP=enforce` и `WEB_PAGE_MODEL_ROUTE=true` в `.env`.
+Если владелец скажет «да»: строка `PRICE_RELEVANCE_DIRECT_ROUTE=true` переносится в `ENV_LINES`
+(patch.sh и сборщик) и убирается из `ENV_EXPECT_DEFAULT` - так же, как температура; пакет
+пересобирается. Включить позже без нового патча: строка в `.env` и пересоздание `app` (раздел 9).
 
 ## 4. Шаг 0 на Fornex: пакет и образ
 
@@ -168,17 +201,19 @@ sudo bash patch.sh --images-tar "$I"; echo "код $?"
   файлом пакета, боевой останется в бэкапе);
 - `переменные до замены` - флаги прошлых патчей, переменные patch-135 и patch-141 у `app` есть
   (значения не печатаются);
-- `конфигурация compose` - отличается от боевой только образом `app` и двумя новыми
-  переменными app (`PRICE_RELEVANCE_TEMPERATURE=0`, `PRICE_RELEVANCE_RECHECK_DROPPED=false`).
+- `конфигурация compose` - отличается от боевой только образом `app` и тремя новыми
+  переменными app (`PRICE_RELEVANCE_TEMPERATURE=0`, `PRICE_RELEVANCE_RECHECK_DROPPED=false`,
+  `PRICE_RELEVANCE_DIRECT_ROUTE=false`).
   Примерка идёт на копии дерева и копии `.env`, копия сразу удаляется, бой не меняется;
 - `канал MAX` - выключен; `ресурсы` - места хватает на бэкап.
 
 Preflight откажет (код 3, бой не тронут), если бой не после patch-141 (lock, платформа, образы
 `app` и `documents`, переменные patch-135 и patch-141 у `app`) - в сообщении «сначала
 patch-141»; патч уже применён; боевые файлы compose правлены по существу; `compose.project.yml`
-пакета отличается от эталона не только двумя переменными патча; `PRICE_RELEVANCE_TEMPERATURE`
+пакета отличается от эталона не только тремя переменными патча; `PRICE_RELEVANCE_TEMPERATURE`
 задан в `secrets.env` или `secrets.mask.env` (их compose читает после `.env` - убрать ключ
-оттуда); `PRICE_RELEVANCE_RECHECK_DROPPED` уже задан в `.env` не `false`; нет подписей,
+оттуда); `PRICE_RELEVANCE_RECHECK_DROPPED` или `PRICE_RELEVANCE_DIRECT_ROUTE` уже задан в
+`.env` не `false`; нет подписей,
 нового или прежнего образа `app`; бой нездоров; мало диска или памяти; в пакете есть каталоги
 `deploy`, `migration` или `db`.
 
@@ -186,11 +221,11 @@ patch-141»; патч уже применён; боевые файлы compose �
 строка `.env` `PRICE_RELEVANCE_TEMPERATURE=0` -> замена `compose.project.yml` и `images.lock` ->
 новый `app` (одно пересоздание). Проверки: образ равен lock; `docker compose ... exec app
 printenv <ИМЯ>`: `PRICE_RELEVANCE_TEMPERATURE=0`, `PRICE_RELEVANCE_RECHECK_DROPPED=false`,
-переменные patch-141 - значения прежние; переменные ПДн, флаги прошлых патчей и переменные
-patch-135 и patch-141 прежние (по хэшам); канал MAX выключен; `/ready` и боты; `documents`
-здоров; маршруты стека; выдержка 2 минуты. Любой сбой - автооткат (`images.lock`,
-`compose.project.yml` и `.env` из бэкапа, `app` на прежнем образе, проверка переменных у `app` -
-как до патча).
+`PRICE_RELEVANCE_DIRECT_ROUTE=false`, переменные patch-141 - значения прежние; переменные ПДн,
+флаги прошлых патчей и переменные patch-135 и patch-141 прежние (по хэшам); канал MAX
+выключен; `/ready` и боты; `documents` здоров; маршруты стека; выдержка 2 минуты. Любой сбой -
+автооткат (`images.lock`, `compose.project.yml` и `.env` из бэкапа, `app` на прежнем образе,
+проверка переменных у `app` - как до патча).
 
 | Код | Значение |
 |---|---|
@@ -221,7 +256,7 @@ patch-135 и patch-141 прежние (по хэшам); канал MAX выкл
 for v in SESSION_SUMMARY_WAIT_MS PRICE_RELEVANCE_MAX_NAMES WEB_FETCH_MAX_PER_TURN \
   WEB_SEARCH_MAX_PER_TURN WEB_SEARCH_USER_MAX_PER_WINDOW SUPPLIER_CONTACTS_AUTOSAVE_ENABLED \
   SUPPLIER_AUTO_ENRICH_ENABLED SUPPLIER_DIGEST_SCHEME PRICE_RELEVANCE_RECHECK_DROPPED \
-  PRICE_RELEVANCE_TEMPERATURE; do
+  PRICE_RELEVANCE_TEMPERATURE PRICE_RELEVANCE_DIRECT_ROUTE; do
   printf '%s=%s\n' "$v" "$(sudo docker exec pragmatika-app-1 printenv "$v")"
 done
 ```
@@ -231,7 +266,9 @@ done
 `WEB_SEARCH_USER_MAX_PER_WINDOW=200`, `SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true`,
 `SUPPLIER_AUTO_ENRICH_ENABLED=true`, `SUPPLIER_DIGEST_SCHEME` - `current` или `v2`, как было);
 `PRICE_RELEVANCE_TEMPERATURE=0` (строка `.env` патча, раздел 3),
-`PRICE_RELEVANCE_RECHECK_DROPPED=false` (повтор отсеянных не включён).
+`PRICE_RELEVANCE_RECHECK_DROPPED=false` (повтор отсеянных не включён),
+`PRICE_RELEVANCE_DIRECT_ROUTE=false` (прямой маршрут ждёт «да» владельца, раздел 3.1; если
+владелец его включил и пакет пересобран - `true`).
 
 ### 8.2. Живой бот (выполняет связной)
 
@@ -270,6 +307,11 @@ sudo docker run --rm --network "container:$APP" --memory 512m -e HOME=/tmp \
 окружения контейнера (`--env-file .env`, тот же путь, что у `app`); повтор отсеянных не
 включён.
 
+Если прямой маршрут включён (после «да» владельца, раздел 3.1): тот же запуск с именем `direct`
+(в `OUT` - `relevance-144-direct-after-...`) без `--direct-route` и без `--temperature` - оба
+значения уже в `.env` `app`. В итоге `relevanceRoute=webpage`; `main` - маршрута страниц нет
+(событие `price_relevance_direct_route_unavailable`), проверить `WEB_PAGE_MODEL_ROUTE`.
+
 Приёмка: `relevanceExpectFailedRuns=0` (ни в одном из 10 прогонов нет ложного отсева keep-строки
 и ложного оставления drop-строки). Иначе - числа и `$OUT/expect-errors.tsv` (названия с
 частотами ошибок, 600) разработчику; откат - по решению владельца (раздел 9). После разбора:
@@ -283,7 +325,7 @@ sudo docker run --rm --network "container:$APP" --memory 512m -e HOME=/tmp \
 ssh -t pragmatika-ru 'cd ~/patch-144 && sudo bash patch.sh --rollback'
 ```
 
-Возвращает из бэкапа `images.lock` и `compose.project.yml` (побайтно, с прежними правами; две
+Возвращает из бэкапа `images.lock` и `compose.project.yml` (побайтно, с прежними правами; три
 новые переменные у прежнего `app` пропадают) и строку `.env` патча: если `.env` после патча не
 правили - копия `env-before-patch144` целиком; если правили - только строка
 `PRICE_RELEVANCE_TEMPERATURE`, прочие правки остаются.
@@ -304,14 +346,18 @@ sudo docker inspect -f '{{.Config.Image}}' pragmatika-app-1   # образ app �
 ```
 
 Только переменные проверки строк (новый `app` остаётся): поправить или убрать строку
-`PRICE_RELEVANCE_RECHECK_DROPPED` / `PRICE_RELEVANCE_TEMPERATURE` в `.env` (или вернуть копию
+`PRICE_RELEVANCE_TEMPERATURE` / `PRICE_RELEVANCE_RECHECK_DROPPED` /
+`PRICE_RELEVANCE_DIRECT_ROUTE` в `.env` (или вернуть копию
 `env-before-patch144` из каталога бэкапа патча, если `.env` после патча не правили) и
 пересоздать `app`:
 
 ```bash
 cd /opt/pragmatika-v2/deploy
 sudo HOTFIX_DOCX=0 bash hotfix/dc-v2.sh up -d --no-deps app
-sudo docker exec pragmatika-app-1 printenv PRICE_RELEVANCE_RECHECK_DROPPED
+for v in PRICE_RELEVANCE_TEMPERATURE PRICE_RELEVANCE_RECHECK_DROPPED \
+  PRICE_RELEVANCE_DIRECT_ROUTE; do
+  printf '%s=%s\n' "$v" "$(sudo docker exec pragmatika-app-1 printenv "$v")"
+done
 ```
 
 Если код 4: не запускать повторно вслепую. Прислать архив результата. Файлы до патча - в
@@ -326,4 +372,6 @@ sudo docker exec pragmatika-app-1 printenv PRICE_RELEVANCE_RECHECK_DROPPED
 - Правка `.env` проверена на синтетических `.env` (ключа нет, есть, уже как надо, правки после
   патча); боевой `.env` патч видит только на preflight. Ответ шлюза на температуру 0 проверен
   только замером 5ц 09.12 на .7.
+- Прямой маршрут (`PRICE_RELEVANCE_DIRECT_ROUTE`) патч не включает; на настоящем маршруте
+  страниц шлюза он проверен только замером `direct` (5ц) - если владелец разрешил.
 - Поведение модели на боевых строках - только замер 5ц и живой бот (шаг 4).
