@@ -1,29 +1,29 @@
 #!/usr/bin/env bash
-# Сборка патч-пакета 146 (пакет .12: псевдонимизатор перестаёт портить товарные слова - словарный
+# Сборка патч-пакета 146 (пакет .11: псевдонимизатор перестаёт портить товарные слова - словарный
 # отсев находок NER и гигиена лемм треда за флагами сервиса; см. OWNER-RUNBOOK.md, раздел 1):
-# платформа по копии 1.3.3 -> 1.3.4 (вендоренная labops-pii 1.3.4), образы 1.3.3-pragmatika.12.
+# платформа по копии 1.3.3 -> 1.3.4 (вендоренная labops-pii 1.3.4), образы 1.3.3-pragmatika.11.
 # Состав образов - IMAGE_SET (решение владельца: service - меняется только pseudonymizer; образ
 # app остаётся из lock боя). Из файлов дерева patch.sh заменяет images.lock (lock боя с ключами
 # патча), platform/PLATFORM-VERSION, platform/compose.base.yml и compose.project.yml (боевой со
 # строками флагов - строит на хосте, в пакете его нет); флаги выкатываются выключенными, строк
-# .env нет; миграций нет. Ставится только поверх боя после patch-147b (.11; очерёдность: .10 -
-# patch-147, .11 - patch-147b, .12 - этот пакет): вариант и его суммы закреплены ниже
-# (KNOWN_PREV_LOCKS). Каталог переносят на боевой хост и запускают там `bash patch.sh` (см.
-# OWNER-RUNBOOK.md). Шлюз не меняется. Красная зона: запускает владелец.
+# .env нет; миграций нет. Ставится только поверх боя после patch-147 (.10; очерёдность: .10 -
+# patch-147, .11 - этот пакет): вариант и его суммы закреплены ниже (KNOWN_PREV_LOCKS). Каталог
+# переносят на боевой хост и запускают там `bash patch.sh` (см. OWNER-RUNBOOK.md). Шлюз не
+# меняется. Красная зона: запускает владелец.
 #
 # Пакет не собирается, пока: в HEAD:deploy/patch-146/patch.sh есть пометки TODO(146) или в
 # OWNER-RUNBOOK.md - «уточнить по итоговой ветке»; у варианта прежнего состояния не внесены сумма
-# lock, ревизия боя или суммы эталонов (.11 - после сборки пакета 147b); копия платформы HEAD - не
+# lock, ревизия боя или суммы эталонов (.10 - после сборки пакета 147); копия платформы HEAD - не
 # выпуск 1.3.4.
 #
 # Использование:
 #   bash tools/build-patch-146-package.sh --out КАТАЛОГ --lock ФАЙЛ --prev-lock ФАЙЛ...
 #        [--signatures ФАЙЛ] [--cosign-pub ФАЙЛ] [--tgz ФАЙЛ] [--help]
-#   --lock           images.lock пакета (BAI_VERSION=1.3.3-pragmatika.12, образы по digest)
-#   --prev-lock      lock боя варианта прежнего состояния (BAI_VERSION 1.3.3-pragmatika.11 -
-#                    images.lock пакета 147b). По разу на каждый вариант KNOWN_PREV_LOCKS; сумма
-#                    ключей BAI_* (без учёта порядка и комментариев) обязана совпасть с
-#                    закреплённой
+#   --lock           images.lock пакета (BAI_VERSION=1.3.3-pragmatika.11, образы по digest)
+#   --prev-lock      lock боя варианта прежнего состояния (BAI_VERSION 1.3.3-pragmatika.10 -
+#                    images.lock пакета 147, lock-147). По разу на каждый вариант
+#                    KNOWN_PREV_LOCKS; сумма ключей BAI_* (без учёта порядка и комментариев)
+#                    обязана совпасть с закреплённой
 #   --signatures     вывод verify-signatures.sh по этому lock (без него на хосте нужен cosign)
 #   --tgz            упаковать пакет в архив (режим 600, корень patch-package/)
 #
@@ -41,7 +41,7 @@
 # Каталогов deploy/, migration/ и db/ и файла compose.project.yml в пакете нет. Образы в пакет не
 # входят: их переносит transfer-images-146.sh. Секретов, .env и ключей в пакет не кладётся.
 #
-# Проверки сборки: lock - BAI_VERSION=1.3.3-pragmatika.12, образы патча по digest; от lock
+# Проверки сборки: lock - BAI_VERSION=1.3.3-pragmatika.11, образы патча по digest; от lock
 # основы (первый вариант) отличается ТОЛЬКО ключами ALLOWED_LOCK_DIFF, и все REQUIRED_LOCK_DIFF
 # сменились; подписи (если даны) относятся к ЭТОМУ lock. Эталоны каждого варианта - из его
 # ревизии боя, суммы закреплены. HEAD: пакеты @business-ai/* в package.json - 1.3.4, как копия
@@ -51,7 +51,7 @@
 # 1.3.3 той же конфигурацией); compose.yml и compat.env равны эталону; патч вписывает флаги в
 # compose.project.yml каждого варианта (project_with_flags и project_diff из patch.sh), а
 # compose.project.yml HEAD - ровно такой результат для одного из вариантов (ветка 146 содержит
-# compose.project.yml боя .11); флаги передаёт только он (compose.base.yml HEAD их не
+# compose.project.yml боя .10); флаги передаёт только он (compose.base.yml HEAD их не
 # называет); новые имена в .env.example - только флаги, и каждый описан; db/ и services/ не
 # менялись. Списки и значения patch.sh (PATCH_FLAGS, FLAGS_IN_PROJECT, IMAGE_SET, варианты,
 # версии) равны спискам сборщика, IMAGE_SET transfer-images-146.sh - тоже. OWNER-RUNBOOK.md
@@ -89,34 +89,35 @@ PLATFORM_VERSION_FILE="platform/PLATFORM-VERSION"
 PLATFORM_VERSION="1.3.3"
 PLATFORM_VERSION_TO="1.3.4"
 PLATFORM_PACKAGES_SCOPE="@business-ai/"
-# Номер выкатки .12 - после .10 и .11 (patch-147, 147b). Префикс 1.3.3 - как у lock боя (решение
+# Номер выкатки .11 - после .10 (patch-147). Префикс 1.3.3 - как у lock боя (решение
 # координатора), хотя копия платформы HEAD уже 1.3.4: с PLATFORM-VERSION его ничто не сверяет.
-TARGET_LOCK_VERSION="1.3.3-pragmatika.12"
+TARGET_LOCK_VERSION="1.3.3-pragmatika.11"
 # Варианты прежнего состояния: «версия=сумма» - sha256 строк BAI_* lock боя (LC_ALL=C sort, по
 # строке на ключ). Первый - основа lock пакета. ДОЛЖЕН совпадать с KNOWN_PREV_LOCKS в patch.sh.
-# Только .11 (бой после patch-147b); .9 и .10 не принимаются - захочет владелец 146 раньше, пакет
-# пересобирается под то состояние. TODO(146): сумма lock .11 - images.lock пакета 147b.
+# Только .10 (бой после patch-147); .9 не принимается - захочет владелец 146 раньше 147, пакет
+# пересобирается под то состояние. TODO(146): сумма lock .10 - images.lock пакета 147 (lock-147).
 KNOWN_PREV_LOCKS=(
-  "1.3.3-pragmatika.11=нет"
+  "1.3.3-pragmatika.10=нет"
 )
-# Ревизия, файлы deploy которой лежат на бою варианта. TODO(146): .11 - итоговый коммит пакета
-# 147b (бой .9 - cee779f, HEAD ветки feature/patch-145 и основа ветки patch-146).
+# Ревизия, файлы deploy которой лежат на бою варианта. TODO(146): .10 - коммит ветки
+# feature/patch-147 после слияния заморозки (бой .9 - cee779f, HEAD ветки feature/patch-145 и
+# основа ветки patch-146). Ревизия .10 вливается в feature/patch-146: compose.project.yml HEAD -
+# боевой .10 с флагами, а db/, services/ и .env.example сверяются с ней.
 BATTLE_REVS=(
-  "1.3.3-pragmatika.11=нет"
+  "1.3.3-pragmatika.10=нет"
 )
-# Суммы эталонов «версия:файл=sha256»: другая сумма - не тот бой. patch-147 и 147b меняют образ
-# app и compose.project.yml (переменные app): прочие файлы .11 - как у боя .9 (cee779f; у 147 -
-# проверено по feature/integration-147). TODO(146): compose.project.yml .11 - по итоговому
-# коммиту пакета 147b; прочие - сверить с ним же.
+# Суммы эталонов «версия:файл=sha256»: другая сумма - не тот бой. patch-147 меняет образ app и
+# compose.project.yml (переменные app): прочие файлы .10 - как у боя .9 (cee779f). TODO(146):
+# compose.project.yml .10 - по ревизии боя .10 (BATTLE_REVS); прочие сверяются с ней же.
 REFERENCE_SHA256=(
-  "1.3.3-pragmatika.11:compose.yml=\
+  "1.3.3-pragmatika.10:compose.yml=\
 dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
-  "1.3.3-pragmatika.11:compat.env=\
+  "1.3.3-pragmatika.10:compat.env=\
 754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"
-  "1.3.3-pragmatika.11:compose.project.yml=нет"
-  "1.3.3-pragmatika.11:platform/compose.base.yml=\
+  "1.3.3-pragmatika.10:compose.project.yml=нет"
+  "1.3.3-pragmatika.10:platform/compose.base.yml=\
 ed95d9691bc30d286b5eba0d47d1645361d26c1a13f8aa1b7f722b82cb9dbf40"
-  "1.3.3-pragmatika.11:platform/PLATFORM-VERSION=\
+  "1.3.3-pragmatika.10:platform/PLATFORM-VERSION=\
 7ab7f68e52b992a9e193168ed3519558b398d0765261a92e05ae663f895c63cc"
 )
 # Состав образов: ДОЛЖЕН совпадать с IMAGE_SET patch.sh и transfer-images-146.sh. Решение
@@ -139,7 +140,7 @@ case "$IMAGE_SET" in
 esac
 # Пакеты @business-ai/* в package.json HEAD - версии копии платформы (так требует
 # tests/deploy/test_platform_pin.py) при любом составе. В 1.3.4 у них сменились только номера
-# версий (labops-pii живёт в образе pseudonymizer), поэтому образ app .11 (patch-147b),
+# версий (labops-pii живёт в образе pseudonymizer), поэтому образ app .10 (patch-147),
 # собранный на 1.3.3, - тот же код; следующая сборка app пойдёт уже на 1.3.4.
 APP_PACKAGES_VERSION="$PLATFORM_VERSION_TO"
 # Образы патча в lock пакета - по digest.
@@ -292,7 +293,7 @@ for pair in "${KNOWN_PREV_LOCKS[@]}"; do
   done
   [[ -z "$missing" ]] \
     || fail "вариант прежнего состояния $ver не внесён:${missing%;} (KNOWN_PREV_LOCKS," \
-      "BATTLE_REVS, REFERENCE_SHA256; .11 - после сборки пакета 147b)"
+      "BATTLE_REVS, REFERENCE_SHA256; .10 - после сборки пакета 147)"
 done
 BASE_VERSION="${VARIANTS[0]}"
 
@@ -302,7 +303,7 @@ for f in "${PREV_LOCKS[@]}"; do
   ver="$(sed -n 's/^BAI_VERSION=//p' "$f" | head -1)"
   [[ " ${VARIANTS[*]} " == *" ${ver:-?} "* ]] \
     || fail "BAI_VERSION в $f '${ver:-?}': допустимы только ${VARIANTS[*]} (бой после" \
-      "patch-147b); бой до него - сначала patch-145, patch-147 и patch-147b"
+      "patch-147); бой до него - сначала patch-145 и patch-147"
   [[ -z "${PREV_LOCK_OF[$ver]:-}" ]] || fail "--prev-lock варианта $ver дан дважды"
   [[ "$(lock_keys_sum "$f")" == "$(value_of "$ver" "${KNOWN_PREV_LOCKS[@]}")" ]] \
     || fail "$f не совпадает с известным lock боя $ver (сумма ключей BAI_*)"
@@ -392,7 +393,7 @@ show HEAD deploy/cutover/routes.tsv "$OUT/routes.tsv"
   || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md остались пометки «$PENDING_MARK»: решения" \
     "по итоговому коду не внесены"
 ! grep -qF "$TODO_MARK" "$OUT/patch.sh" \
-  || fail "в HEAD:$PATCH_DIR/patch.sh остались заглушки «$TODO_MARK» (сумма lock .11 и др.)"
+  || fail "в HEAD:$PATCH_DIR/patch.sh остались заглушки «$TODO_MARK» (сумма lock .10 и др.)"
 # Команды runbook есть в HEAD: файлы src/*.ts и подкоманды background-cli.ts.
 for f in $({ grep -oE 'src/[A-Za-z0-9_/.-]+\.ts' "$OUT/OWNER-RUNBOOK.md" || true; } \
   | LC_ALL=C sort -u); do
