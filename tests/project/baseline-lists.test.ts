@@ -59,6 +59,9 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['PRICE_RELEVANCE_ENABLED', 'true'],
   // patch-142: пачка проверки цен - не больше 40 названий (136 одной пачкой зацикливали модель).
   ['PRICE_RELEVANCE_MAX_NAMES', 40],
+  // patch-144: повтор по отсеянным строкам и температура проверки - выключены.
+  ['PRICE_RELEVANCE_RECHECK_DROPPED', 'false'],
+  ['PRICE_RELEVANCE_TEMPERATURE', undefined],
   ['PRICE_SEARCH_MIN_COSINE', 0.83],
   ['WEB_ENRICH_MAX_CANDIDATES', 10],
   ['WEB_ENRICH_MAX_QUERIES', 10],

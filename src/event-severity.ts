@@ -163,6 +163,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Проверка строк прайсов моделью: сбой пачки - деление пополам; не ответившие строки идут
   // непроверенными, не как «тот же товар» (patch-142).
   price_relevance_failed: 'warning',
+  // Сбой повторной проверки отсеянных строк (patch-144): строки остаются отсеянными (первая
+  // оценка), ход идёт дальше.
+  price_relevance_recheck_failed: 'warning',
   // info
   price_embeddings_filled: 'info',
   price_relevance_check: 'info',

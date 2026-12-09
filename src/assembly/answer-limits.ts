@@ -71,6 +71,30 @@ function hasOwnCeiling(request: unknown): boolean {
   return typeof threadId === 'string' && CEILED_THREAD_IDS.has(threadId) && maxTokens !== undefined;
 }
 
+/**
+ * Температура запросов по тредам (patch-144, `PRICE_RELEVANCE_TEMPERATURE`): тред -> значение.
+ * `ModelRequest` платформы температуры не знает, а алиас шлюза общий у всех ботов, поэтому поле
+ * ставится здесь, в той же обёртке тела, что и потолок вывода, и только своему треду: маршрут,
+ * псевдонимизация, адрес и ключ - прежние. Нет записи - тело прежнее байт в байт.
+ */
+const threadTemperatures = new Map<string, number>();
+
+/** Задать (или снять при `undefined`) температуру запросов треда. */
+export function setThreadTemperature(threadId: string, value: number | undefined): void {
+  if (value === undefined) threadTemperatures.delete(threadId);
+  else threadTemperatures.set(threadId, value);
+}
+
+/** Тело запроса с температурой треда; у треда без настройки - то же тело. */
+export function withThreadTemperature(
+  body: Record<string, unknown>,
+  request: unknown,
+): Record<string, unknown> {
+  const { threadId } = (request ?? {}) as Partial<ModelRequest>;
+  const value = typeof threadId === 'string' ? threadTemperatures.get(threadId) : undefined;
+  return value === undefined ? body : { ...body, temperature: value };
+}
+
 /** Основной маршрут модели: на нём guard предел ответа не ограничивает. */
 const MAIN_MESSAGES_PATH = '/v1/messages';
 
@@ -158,7 +182,7 @@ function patchGateway(proto: Patchable): void {
   proto['buildBody'] = function limitedBody(this: unknown, ...args: unknown[]): unknown {
     const body = buildBody.apply(this, args) as Record<string, unknown>;
     const main = isMainRoute(this);
-    if (hasOwnCeiling(args[0])) return withOwnCeiling(body, main);
+    if (hasOwnCeiling(args[0])) return withThreadTemperature(withOwnCeiling(body, main), args[0]);
     return main ? withAnswerFloor(body) : withRouteLimit(body);
   };
   proto['complete'] = async function trackedComplete(

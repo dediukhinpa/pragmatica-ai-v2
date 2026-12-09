@@ -1,0 +1,374 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { MemoryModelGateway } from '@business-ai/adapters';
+import type { OrderCalcDeps } from '../../src/agents/order-calc/deps';
+import {
+  PRICE_RECHECK_REASON,
+  PRICE_RELEVANCE_MAX_NAMES,
+  filterRelevantPrices,
+  type GradedPriceRow,
+  type PriceRowsOfItem,
+} from '../../src/agents/order-calc/price-relevance';
+import {
+  installAnswerLimits,
+  setThreadTemperature,
+  withThreadTemperature,
+} from '../../src/assembly/answer-limits';
+import { attachModelAdapters, type ModelAdapterInput } from '../../src/assembly/model-adapters';
+import { pragmatikaConfigSchema } from '../../src/config';
+import {
+  ModelPriceRelevanceChecker,
+  PRICE_RELEVANCE_THREAD_ID,
+  priceRecheckAnswerTokens,
+  priceRelevanceAnswerTokens,
+} from '../../src/kit/adapters/litellm/price-relevance-model';
+import {
+  SHORTLIST_COMPARE_THREAD_ID,
+} from '../../src/kit/adapters/litellm/shortlist-model-comparer';
+import type { PriceItem } from '../../src/kit/domain/models';
+import type {
+  PriceRelevanceChecker,
+  PriceRelevanceInput,
+} from '../../src/kit/ports/price-relevance';
+import { PlatformModelGateway } from '../../src/model-clients';
+import { CTX } from '../agents/support';
+import { buildOrderDeps } from '../agents/order-support';
+
+/**
+ * patch-144: проверка строк прайсов без ложных отсевов - правило «сомнение - оставить» в
+ * промпте, температура только треда проверки, повтор по отсеянным строкам за переменной.
+ * Названия вымышленные; модель и сеть - двойники.
+ */
+
+const REQUIRED_ENV = {
+  PRICES_FILES_ROOT: '/files/prices',
+  TEMPLATES_FILES_ROOT: '/files/templates',
+  OWN_COMPANY_NAMES: 'Тестовая компания',
+};
+const signal = (): { signal: AbortSignal } => ({ signal: new AbortController().signal });
+const INPUT: PriceRelevanceInput = {
+  items: [
+    {
+      item: 0,
+      position: 'Стаканы с логотипом',
+      names: [
+        { key: 'p1', name: 'Стакан стеклянный с крышкой' },
+        { key: 'p2', name: 'Брелок «Стакан»' },
+      ],
+    },
+  ],
+};
+const ANSWER = JSON.stringify({
+  results: [{ item: 0, grades: [{ key: 'p1', grade: 'analog', reason: 'вариант' }] }],
+});
+
+describe('промпт проверки строк: сомнение - оставить (а)', () => {
+  test('есть правила вариаций и явно другого товара, нет «между analog и wrong»', async () => {
+    const models = new MemoryModelGateway(() => ANSWER);
+    await new ModelPriceRelevanceChecker(models, 'alias').check(INPUT, signal());
+    const prompt = String(models.requests[0]?.messages[0]?.content);
+    expect(prompt).toContain('"wrong": только ЯВНО другой товар');
+    expect(prompt).toContain('Вариация того же товара - НЕ "wrong"');
+    expect(prompt).toContain('крышка, термо- или двойные стенки');
+    expect(prompt).toContain('набор из нескольких штук того же');
+    expect(prompt).toContain('Сомнение - оставить');
+    expect(prompt).toContain('- "analog", а не "wrong"');
+    // Количество в наборе - признак, только если названо в позиции; тираж заявки - нет.
+    expect(prompt).toContain('только если оно названо в позиции');
+    expect(prompt).toContain('«300 шт») - не признак товара');
+    expect(prompt).not.toMatch(/между "analog" и\s+"wrong" - "wrong"/);
+    expect(prompt).not.toContain('сувениры и аксессуары к товару - "wrong"');
+    expect(prompt).not.toContain('материал, цвет, количество в наборе');
+  });
+
+  test('правило числовых признаков patch-142: другое значение - wrong, нет - analog', async () => {
+    const models = new MemoryModelGateway(() => ANSWER);
+    await new ModelPriceRelevanceChecker(models, 'alias').check(INPUT, signal());
+    const prompt = String(models.requests[0]?.messages[0]?.content);
+    expect(prompt).toContain('год («2027»), объём или ёмкость');
+    expect(prompt).toContain('ДРУГОЕ значение - "wrong"');
+    expect(prompt).toContain('значения нет вовсе - "analog"');
+    expect(prompt).toContain('причину НЕ пиши');
+  });
+
+  test('повтор: свой короткий вопрос, тот же тред, потолок меньше первой проверки', async () => {
+    const models = new MemoryModelGateway(
+      () => '{"results":[{"item":0,"grades":[{"key":"p1","grade":"same"}]}]}',
+    );
+    const checker = new ModelPriceRelevanceChecker(models, 'alias');
+    const raw = await checker.recheck(INPUT, signal());
+    expect(raw).toEqual({ results: [{ item: 0, grades: [{ key: 'p1', grade: 'same' }] }] });
+    const request = models.requests[0];
+    expect(request?.threadId).toBe(PRICE_RELEVANCE_THREAD_ID);
+    expect(request?.maxTokens).toBe(priceRecheckAnswerTokens(INPUT));
+    expect(priceRecheckAnswerTokens(INPUT)).toBeLessThan(priceRelevanceAnswerTokens(INPUT));
+    const prompt = String(request?.messages[0]?.content);
+    expect(prompt).toContain('"same": тот же товар или его вариация');
+    expect(prompt).toContain('"other": ЯВНО другой товар');
+    expect(prompt).toContain('Сомневаешься - "same"');
+    expect(request?.messages[1]?.content).toContain(JSON.stringify(INPUT));
+  });
+});
+
+/** Подменённая сеть: тела запросов строкой, ответ модели. */
+function recordingFetch(bodies: string[]): typeof fetch {
+  return (async (_url: unknown, init?: RequestInit) => {
+    bodies.push(String(init?.body));
+    return Response.json({
+      model: 'm',
+      content: [{ type: 'text', text: ANSWER }],
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+  }) as unknown as typeof fetch;
+}
+
+/** Запрос шлюзу платформы в тред с потолком (как у вызовов со схемой). */
+async function bodyOf(threadId: string): Promise<string> {
+  const bodies: string[] = [];
+  const gateway = new PlatformModelGateway({
+    baseUrl: 'http://gateway.test',
+    apiKey: 'test-key',
+    fetchFn: recordingFetch(bodies),
+  });
+  await gateway.complete({
+    model: 'alias',
+    threadId,
+    maxTokens: 500,
+    messages: [{ role: 'user', content: 'q' }],
+  });
+  return bodies[0] ?? '';
+}
+
+describe('температура только проверки строк (б)', () => {
+  afterEach(() => setThreadTemperature(PRICE_RELEVANCE_THREAD_ID, undefined));
+
+  test('не задана - тело запроса прежнее байт в байт, поля нет', async () => {
+    installAnswerLimits();
+    const before = await bodyOf(PRICE_RELEVANCE_THREAD_ID);
+    expect(before).not.toContain('temperature');
+    setThreadTemperature(PRICE_RELEVANCE_THREAD_ID, 0);
+    setThreadTemperature(PRICE_RELEVANCE_THREAD_ID, undefined);
+    expect(await bodyOf(PRICE_RELEVANCE_THREAD_ID)).toBe(before);
+  });
+
+  test('задана - в теле проверки строк, у других вызовов со схемой её нет', async () => {
+    installAnswerLimits();
+    setThreadTemperature(PRICE_RELEVANCE_THREAD_ID, 0);
+    const body = JSON.parse(await bodyOf(PRICE_RELEVANCE_THREAD_ID)) as Record<string, unknown>;
+    expect(body['temperature']).toBe(0);
+    expect(body['max_tokens']).toBe(500);
+    expect(await bodyOf(SHORTLIST_COMPARE_THREAD_ID)).not.toContain('temperature');
+  });
+
+  test('переменная окружения: 0..1, пусто - не задана; сборка ставит её только треду', () => {
+    const parse = (value: string): unknown =>
+      pragmatikaConfigSchema.parse({ ...REQUIRED_ENV, PRICE_RELEVANCE_TEMPERATURE: value })
+        .PRICE_RELEVANCE_TEMPERATURE;
+    expect(parse('')).toBeUndefined();
+    expect(parse('0')).toBe(0);
+    const bad = { ...REQUIRED_ENV, PRICE_RELEVANCE_TEMPERATURE: '1.5' };
+    expect(pragmatikaConfigSchema.safeParse(bad).success).toBe(false);
+    const thread = { threadId: PRICE_RELEVANCE_THREAD_ID };
+    attach({ PRICE_RELEVANCE_TEMPERATURE: '0' });
+    expect(withThreadTemperature({}, thread)).toEqual({ temperature: 0 });
+    attach({ PRICE_RELEVANCE_TEMPERATURE: '' });
+    expect(withThreadTemperature({}, thread)).toEqual({});
+    attach({ PRICE_RELEVANCE_TEMPERATURE: '0', PRICE_RELEVANCE_ENABLED: 'false' });
+    expect(withThreadTemperature({}, thread)).toEqual({});
+  });
+});
+
+/** Подключить адаптеры на модели по окружению (как сборка). */
+function attach(env: Record<string, string>): Partial<OrderCalcDeps> {
+  const orderCalc: Partial<OrderCalcDeps> = {};
+  const input = {
+    models: {},
+    config: {
+      project: pragmatikaConfigSchema.parse({ ...REQUIRED_ENV, ...env }),
+      agents: { webPageModelRoute: false },
+    },
+    services: { log: () => undefined, webPagePiiStrip: {} },
+    ports: {},
+    modelOf: (agentId: string) => `alias-${agentId}`,
+    mailConnected: false,
+    yandexReady: false,
+    prices: {},
+    orderCalc,
+    siteExport: {},
+  };
+  attachModelAdapters(input as unknown as ModelAdapterInput);
+  return orderCalc;
+}
+
+/** Вымышленные строки: вариации стаканов и явно другой товар. */
+const GLASS_LID = 'Стакан стеклянный с крышкой';
+const GLASS_THERMO = 'Термостакан двойные стенки';
+const PLAIN = 'Стакан керамический';
+const KEYRING = 'Брелок «Стакан»';
+const NAMES = [PLAIN, GLASS_LID, GLASS_THERMO, KEYRING];
+
+function rowOf(index: number, productName: string): PriceItem {
+  return { supplierId: `s${index}`, productName, price: 100, currency: 'RUB', date: '2026-01-01' };
+}
+
+function group(names: readonly string[] = NAMES): PriceRowsOfItem {
+  return { position: 'Стаканы с логотипом', rows: names.map((name, index) => rowOf(index, name)) };
+}
+
+/** Оценка по названию; `undefined` - ключ пропущен. */
+type GradeOf = (name: string) => string | undefined;
+
+/** Ответ по названию для каждого ключа входа. */
+function answerBy(gradeOf: GradeOf): (input: PriceRelevanceInput) => unknown {
+  return (input) => ({
+    results: input.items.map((item) => ({
+      item: item.item,
+      grades: item.names.flatMap(({ key, name }) => {
+        const grade = gradeOf(name);
+        return grade === undefined ? [] : [{ key, grade, reason: 'причина' }];
+      }),
+    })),
+  });
+}
+
+/** Первая проверка отсеивает вариации (ложный отсев) и брелок. */
+const FIRST = answerBy((name) => (name === PLAIN ? 'exact' : 'wrong'));
+/** Повтор: вариации - тот же товар, брелок - другой. */
+const RECHECK = answerBy((name) => (name === KEYRING ? 'other' : 'same'));
+
+/** Проверяющий-двойник с повтором; входы обоих вызовов запоминаются. */
+class FakeChecker implements PriceRelevanceChecker {
+  readonly checks: PriceRelevanceInput[] = [];
+  readonly rechecks: PriceRelevanceInput[] = [];
+
+  constructor(
+    private readonly first: (input: PriceRelevanceInput) => unknown,
+    private readonly again: (input: PriceRelevanceInput) => unknown,
+  ) {}
+
+  async check(input: PriceRelevanceInput): Promise<unknown> {
+    this.checks.push(input);
+    return this.first(input);
+  }
+
+  async recheck(input: PriceRelevanceInput): Promise<unknown> {
+    this.rechecks.push(input);
+    return this.again(input);
+  }
+}
+
+interface Outcome {
+  graded: GradedPriceRow[];
+  events: Array<[string, Record<string, unknown>]>;
+}
+
+async function run(
+  checker: PriceRelevanceChecker,
+  recheckOn: boolean | undefined,
+  rows: PriceRowsOfItem = group(),
+): Promise<Outcome> {
+  const deps = await buildOrderDeps({ request: null });
+  const events: Outcome['events'] = [];
+  deps.log = (event, fields) => void events.push([event, fields ?? {}]);
+  deps.priceRelevance = checker;
+  if (recheckOn !== undefined) deps.priceRelevanceRecheckDropped = recheckOn;
+  const [graded = []] = await filterRelevantPrices(deps, CTX, [rows]);
+  return { graded, events };
+}
+
+const namesOf = (graded: readonly GradedPriceRow[]): string[] =>
+  graded.map((row) => row.row.productName);
+const batchesOf = (events: Outcome['events']): Record<string, unknown> =>
+  events.find(([event]) => event === 'price_relevance_batches')?.[1] ?? {};
+
+describe('повтор по отсеянным строкам (в)', () => {
+  test('вариации возвращаются как analog, брелок отсеян; повтор - только по wrong', async () => {
+    const checker = new FakeChecker(FIRST, RECHECK);
+    const { graded, events } = await run(checker, true);
+    expect(namesOf(graded)).toEqual([PLAIN, GLASS_LID, GLASS_THERMO]);
+    const restored = graded.filter((row) => row.row.productName !== PLAIN);
+    for (const row of restored) {
+      expect(row).toMatchObject({ grade: 'analog', reason: PRICE_RECHECK_REASON, checked: true });
+    }
+    expect(checker.rechecks).toHaveLength(1);
+    const sent = checker.rechecks[0]?.items[0]?.names ?? [];
+    expect(sent.map(({ name }) => name)).toEqual([GLASS_LID, GLASS_THERMO, KEYRING]);
+    // Ключи прежние: ответ повтора сопоставляется с той же строкой.
+    expect(sent.map(({ key }) => key)).toEqual(['p2', 'p3', 'p4']);
+    expect(batchesOf(events)).toMatchObject({
+      recheckSent: 3,
+      recheckCalls: 1,
+      recheckRestored: 2,
+      recheckConfirmed: 1,
+      recheckFailed: 0,
+    });
+  });
+
+  test('переменная выключена - повтора нет, итог и журнал прежние байт в байт', async () => {
+    const off = new FakeChecker(FIRST, RECHECK);
+    const plain: PriceRelevanceChecker = { check: async (input) => FIRST(input) };
+    const [withOff, unset, without] = await Promise.all([
+      run(off, false),
+      run(new FakeChecker(FIRST, RECHECK), undefined),
+      run(plain, true),
+    ]);
+    expect(off.rechecks).toHaveLength(0);
+    expect(namesOf(withOff.graded)).toEqual([PLAIN]);
+    expect(JSON.stringify(withOff)).toBe(JSON.stringify(without));
+    expect(JSON.stringify(unset)).toBe(JSON.stringify(without));
+    expect(Object.keys(batchesOf(withOff.events)).some((key) => key.startsWith('recheck'))).toBe(
+      false,
+    );
+  });
+
+  test('сбой повтора - остаётся первая оценка (отсев) и событие в журнал', async () => {
+    const checker = new FakeChecker(FIRST, () => {
+      throw new Error('timeout');
+    });
+    const { graded, events } = await run(checker, true);
+    expect(namesOf(graded)).toEqual([PLAIN]);
+    const failed = events.find(([event]) => event === 'price_relevance_recheck_failed');
+    expect(failed?.[1]).toMatchObject({ sent: 3 });
+    expect(batchesOf(events)).toMatchObject({ recheckCalls: 1, recheckFailed: 1 });
+  });
+
+  test('негодный ответ повтора и пропущенный ключ - отсев не отменяется', async () => {
+    const bad = await run(new FakeChecker(FIRST, () => ({ verdicts: [] })), true);
+    expect(namesOf(bad.graded)).toEqual([PLAIN]);
+    const code = bad.events.find(([event]) => event === 'price_relevance_recheck_failed');
+    expect(code?.[1]).toMatchObject({ code: 'bad_answer' });
+    const onlyLid = answerBy((name) => (name === GLASS_LID ? 'same' : undefined));
+    const partial = await run(new FakeChecker(FIRST, onlyLid), true);
+    expect(namesOf(partial.graded)).toEqual([PLAIN, GLASS_LID]);
+    expect(batchesOf(partial.events)).toMatchObject({ recheckRestored: 1, recheckConfirmed: 2 });
+  });
+
+  test('нечего повторять - вызова нет; много отсеянных - пачки не больше предела', async () => {
+    const allExact = new FakeChecker(answerBy(() => 'exact'), RECHECK);
+    const quiet = await run(allExact, true);
+    expect(allExact.rechecks).toHaveLength(0);
+    expect(batchesOf(quiet.events)).toMatchObject({ recheckCalls: 0, recheckSent: 0 });
+    const many = Array.from({ length: PRICE_RELEVANCE_MAX_NAMES + 10 }, (_, i) => `Стакан ${i}`);
+    const checker = new FakeChecker(answerBy(() => 'wrong'), answerBy(() => 'same'));
+    const { graded } = await run(checker, true, group(many));
+    expect(graded).toHaveLength(many.length);
+    expect(checker.rechecks).toHaveLength(2);
+    for (const input of checker.rechecks) {
+      const names = input.items.reduce((sum, item) => sum + item.names.length, 0);
+      expect(names).toBeLessThanOrEqual(PRICE_RELEVANCE_MAX_NAMES);
+    }
+  });
+
+  test('сборка: повтор включается только переменной', () => {
+    expect(attach({}).priceRelevanceRecheckDropped).toBeUndefined();
+    expect(attach({ PRICE_RELEVANCE_RECHECK_DROPPED: 'false' }).priceRelevanceRecheckDropped)
+      .toBeUndefined();
+    expect(attach({ PRICE_RELEVANCE_RECHECK_DROPPED: 'true' }).priceRelevanceRecheckDropped).toBe(
+      true,
+    );
+    expect(
+      attach({ PRICE_RELEVANCE_RECHECK_DROPPED: 'true', PRICE_RELEVANCE_ENABLED: 'false' })
+        .priceRelevanceRecheckDropped,
+    ).toBeUndefined();
+  });
+});

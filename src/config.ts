@@ -282,6 +282,16 @@ export const pragmatikaConfigSchema = z.object({
   PRICE_RELEVANCE_ENABLED: flagOn(),
   /** Сколько разных названий строк прайсов уходит на проверку по одной позиции. */
   PRICE_RELEVANCE_MAX_NAMES: emptyAsUnset(positiveInt(PRICE_RELEVANCE_MAX_NAMES)),
+  /**
+   * Повторная проверка отсеянных строк прайсов (patch-144): строки `wrong` уходят модели ещё раз
+   * коротким вопросом, строка остаётся, если повтор не подтвердил отсев. По умолчанию выключена.
+   */
+  PRICE_RELEVANCE_RECHECK_DROPPED: emptyAsUnset(z.enum(['true', 'false']).default('false')),
+  /**
+   * Температура запросов проверки строк прайсов (patch-144, 0..1). Не задана - поле в тело
+   * запроса не добавляется, тело прежнее байт в байт; остальные вызовы модели её не получают.
+   */
+  PRICE_RELEVANCE_TEMPERATURE: emptyAsUnset(z.coerce.number().min(0).max(1).optional()),
   /** Порог косинусной близости векторной ветки поиска по прайсам (0..1). */
   PRICE_SEARCH_MIN_COSINE: emptyAsUnset(
     z.coerce.number().min(0).max(1).default(DEFAULT_PRICE_MIN_COSINE),

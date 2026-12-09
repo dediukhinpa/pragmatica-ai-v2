@@ -39,6 +39,13 @@ export interface PriceRelevanceOptions {
   signal: AbortSignal;
 }
 
+/**
+ * Ответы повторной проверки отсеянных строк (patch-144): `same` - тот же товар или его вариация
+ * (строка возвращается как `analog`), `other` - явно другой товар (отсев подтверждён).
+ */
+export const PRICE_RECHECK_GRADES = ['same', 'other'] as const;
+export type PriceRecheckGrade = (typeof PRICE_RECHECK_GRADES)[number];
+
 /** Одним вызовом оценивает названия по каждой позиции из входа. */
 export interface PriceRelevanceChecker {
   /**
@@ -47,4 +54,10 @@ export interface PriceRelevanceChecker {
    * пропущенные ключи - не проверены.
    */
   check(input: PriceRelevanceInput, options: PriceRelevanceOptions): Promise<unknown>;
+  /**
+   * Повторная проверка отсеянных (`wrong`) названий коротким вопросом «тот же товар или
+   * вариация / явно другой товар» (patch-144, `PRICE_RELEVANCE_RECHECK_DROPPED`). Сырой объект
+   * той же формы, что у `check`, оценки - `PRICE_RECHECK_GRADES`. Нет метода - повтора нет.
+   */
+  recheck?(input: PriceRelevanceInput, options: PriceRelevanceOptions): Promise<unknown>;
 }
