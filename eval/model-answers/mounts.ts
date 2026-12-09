@@ -33,6 +33,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/agents/suppliers/supplier-template.ts',
   'src/agents/suppliers/update-form-guide.ts',
   'src/assembly/answer-limits.ts',
+  'src/assembly/direct-route-threads.ts',
   'src/assembly/model-adapters.ts',
   'src/config.ts',
   'src/event-severity.ts',
