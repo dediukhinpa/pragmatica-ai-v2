@@ -102,7 +102,10 @@ describe('тома замера проверки строк на образе .7
     const text = section();
     expect(text).toContain(`${RELEVANCE_MEASURE_ENTRY} --out /out --calls relevance "$@"`);
     const runs = text.split('\n').filter((line) => RUN_LINE.test(line));
-    expect(runs).toHaveLength(3);
+    expect(runs).toHaveLength(4);
+    // Прямой маршрут (без псевдонимизатора) - отдельный запуск с пометкой о согласии владельца.
+    expect(runs.some((line) => line.includes('--direct-route --save-requests'))).toBe(true);
+    expect(text).toContain('Только после «да» владельца');
     for (const line of runs) {
       expect(line).toContain('--runs 10');
       expect(line).toContain('--expect /expect.tsv');

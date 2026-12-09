@@ -234,6 +234,11 @@ export interface OrderCalcDeps extends HandoffCapable,
    */
   priceRelevanceRecheckDropped?: boolean | undefined;
   /**
+   * Маршрут проверки строк (patch-144, `PRICE_RELEVANCE_DIRECT_ROUTE`): `main` - шлюз с
+   * псевдонимизатором, `direct` - маршрут страниц сайтов без него. Только для журнала пачек.
+   */
+  priceRelevanceRoute?: 'main' | 'direct' | undefined;
+  /**
    * Сопоставление ответа поставщика с отправленными запросами по смыслу (метки заявки в письме
    * нет, решение владельца 08.12). Нужен, только когда заголовки ответа и адрес отправителя не
    * дали одной заявки. Нет порта - такой ответ сразу уходит сотруднику на разнесение.
