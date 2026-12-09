@@ -165,6 +165,8 @@ async function askBatch(
 ): Promise<BatchOutcome> {
   const keys = new Set(input.candidates.map((candidate) => candidate.key));
   let maxTokens = matchMaxTokens(input.candidates.length);
+  // Ключ первой попытки: повтор идёт тем же тредом псевдонимизации (patch-145).
+  let callKey: string | undefined;
   for (const retry of [false, true]) {
     let answer: MatchAnswer | null = null;
     let truncated = false;
@@ -173,8 +175,10 @@ async function askBatch(
         signal: AbortSignal.timeout(MATCH_TIMEOUT_MS),
         maxTokens,
         retry,
+        ...(callKey === undefined ? {} : { callKey }),
       });
       truncated = response.truncated;
+      callKey = response.callKey;
       answer = parseMatchAnswer(response.content);
     } catch (error) {
       // Сбой вызова не повторяем: сотрудник решит сам. В журнал - только имя ошибки.

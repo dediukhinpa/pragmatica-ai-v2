@@ -31,7 +31,11 @@ describe('ModelSupplierReplyMatcher', () => {
     const gateway = new MemoryModelGateway(() => '{"request":"q1","confidence":0.9}');
     const matcher = new ModelSupplierReplyMatcher(gateway, MODEL);
     const answer = await matcher.match(INPUT, options());
-    expect(answer).toEqual({ content: '{"request":"q1","confidence":0.9}', truncated: false });
+    expect(answer).toEqual({
+      content: '{"request":"q1","confidence":0.9}',
+      truncated: false,
+      callKey: SUPPLIER_REPLY_MATCH_THREAD_ID,
+    });
     const request = gateway.requests[0] as ModelRequest;
     expect(request.model).toBe(MODEL);
     expect(request.threadId).toBe(SUPPLIER_REPLY_MATCH_THREAD_ID);

@@ -8,8 +8,12 @@ import {
 import { canonicalFactsJson, type SupplierRatingFacts } from '../../domain/supplier-rating-facts';
 import type { ModelGateway } from '@business-ai/core';
 import type { SupplierRateOptions, SupplierRater } from '../../ports/supplier-rater';
+import { persistentThreadIds, type CallThreadIds } from './call-thread';
 
-/** Общий тред запросов оценки: токены псевдонимизации стабильны в его рамках. */
+/**
+ * Общий тред запросов оценки: токены псевдонимизации стабильны в его рамках.
+ * При `PSEUDONYMIZER_THREAD_PER_CALL` - префикс тредов вызовов (`<id>:<uuid>`, patch-145).
+ */
 export const SUPPLIER_RATING_THREAD_ID = 'supplier-rating';
 /** Ответ - короткий JSON: оценка и обоснование до 200 символов (с запасом на кириллицу). */
 const RATING_ANSWER_MAX_TOKENS = 300;
@@ -66,6 +70,8 @@ export class ModelSupplierRater implements SupplierRater {
     private readonly models: ModelGateway,
     /** Алиас модели агента «Поиск поставщика» (`ORDER_CALC_MODEL`). */
     private readonly model: string,
+    /** Id треда псевдонимизации на вызов (patch-145); по умолчанию постоянный, как прежде. */
+    private readonly threadIds: CallThreadIds = persistentThreadIds,
   ) {}
 
   async rate(
@@ -76,7 +82,7 @@ export class ModelSupplierRater implements SupplierRater {
     const response = await this.models.complete(
       {
         model: this.model,
-        threadId: SUPPLIER_RATING_THREAD_ID,
+        threadId: this.threadIds(SUPPLIER_RATING_THREAD_ID),
         maxTokens: RATING_ANSWER_MAX_TOKENS,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },

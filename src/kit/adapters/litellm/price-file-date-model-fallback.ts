@@ -7,8 +7,12 @@ import type {
   PriceFileDateFallbackInput,
   PriceFileDateFallbackOptions,
 } from '../../ports/price-file-date-fallback';
+import { persistentThreadIds, type CallThreadIds } from './call-thread';
 
-/** Общий тред запросов запасного разбора: токены псевдонимизации стабильны в его рамках. */
+/**
+ * Общий тред запросов запасного разбора: токены псевдонимизации стабильны в его рамках.
+ * При `PSEUDONYMIZER_THREAD_PER_CALL` - префикс тредов вызовов (`<id>:<uuid>`, patch-145).
+ */
 export const PRICE_FILE_DATE_THREAD_ID = 'price-file-dates';
 /** Ответ - короткий JSON из трёх полей. */
 const DATE_ANSWER_MAX_TOKENS = 100;
@@ -53,6 +57,8 @@ export class ModelPriceFileDateFallback implements PriceFileDateFallback {
     private readonly models: ModelGateway,
     /** Алиас модели агента «Актуализация прайса (ИИ агент)» (`PRICES_MODEL`). */
     private readonly model: string,
+    /** Id треда псевдонимизации на вызов (patch-145); по умолчанию постоянный, как прежде. */
+    private readonly threadIds: CallThreadIds = persistentThreadIds,
   ) {}
 
   async resolve(
@@ -63,7 +69,7 @@ export class ModelPriceFileDateFallback implements PriceFileDateFallback {
     const response = await this.models.complete(
       {
         model: this.model,
-        threadId: PRICE_FILE_DATE_THREAD_ID,
+        threadId: this.threadIds(PRICE_FILE_DATE_THREAD_ID),
         maxTokens: DATE_ANSWER_MAX_TOKENS,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
