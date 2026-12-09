@@ -289,7 +289,7 @@ src/kit/adapters/litellm/model-schema-call.ts	7a3a4ec1021363f0dcf732792645d392a4
 src/kit/adapters/litellm/price-file-date-model-fallback.ts	c835e6f2ea72f7795fe122a30b6cbb50d8c833df4e15aa48427fb4d294f787d6
 src/kit/adapters/litellm/price-file-supplier-model-judge.ts	023e5038740f8b675912803e47c0766b9bcb0e97ed7b6493d921be1085c1291c
 src/kit/adapters/litellm/price-mail-model-assessor.ts	4b7a5fe85e08f797da4e1fcde3a7eb34b400885a2d1cb53d17d3c322b14c2fbb
-src/kit/adapters/litellm/price-relevance-model.ts	fae921a31a83a647861f2d40f37b92e9f15c47123dcc51cd29f13b61bc84d3b9
+src/kit/adapters/litellm/price-relevance-model.ts	1afab2eaa05d47695e0f7e2bc16034ac074804eaf0f985ac078f16c4bfd9a871
 src/kit/adapters/litellm/shortlist-model-comparer.ts	e291eb20e4cea77a75af89ea028f170739de1d6073d246ab33c1846483c1f67d
 src/kit/adapters/litellm/site-text-model-editor.ts	2c9959da7399d44d88639b5111b69a2b9c023aeef0276fa7de5256c976925fdb
 src/kit/adapters/litellm/supplier-mail-model-classifier.ts	2c6840be3bd70c67fef2633c5b4121d78c596a16a11adc21830078965513752b
