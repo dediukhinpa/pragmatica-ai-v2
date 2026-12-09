@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { z } from 'zod';
@@ -8,10 +8,21 @@ import type { ToolContext } from '@business-ai/core';
 
 import type { OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import { filterRelevantPrices } from '../../src/agents/order-calc/price-relevance';
+import { setThreadTemperature } from '../../src/assembly/answer-limits';
+import { PRICE_RELEVANCE_THREAD_ID } from '../../src/kit/adapters/litellm/price-relevance-model';
 import type { PriceItem } from '../../src/kit/domain/models';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import { buildSupplierRatingFacts } from '../../src/kit/domain/supplier-rating-facts';
 import { digestSources } from '../../src/supplier-digest';
+import {
+  compareWithExpect,
+  expectErrorRates,
+  expectErrorsTsv,
+  expectNameHash,
+  parseExpect,
+  type ExpectRun,
+  type ExpectTable,
+} from './expect';
 import {
   anonymizeAnswer,
   compareFacts,
@@ -34,12 +45,18 @@ import {
  *   bun eval/model-answers/measure.ts --out <каталог> [--runs 10] [--reasoning default|on|off]
  *     [--calls relevance,compare,rating,enrich,digest] [--batch 40] [--sites 2]
  *     [--position "кружки с логотипом"] [--quantity 300] [--max-cost-usd 1]
- *     [--keep-words кружк] [--drop-words визитк,лент,бейдж] [--body-extra '<json>']
+ *     [--keep-words кружк,кружек] [--drop-words визитк,лент,бейдж] [--body-extra '<json>']
+ *     [--expect <tsv>] [--temperature 0] [--recheck]
  *
  * Вывод - только коды, причина остановки, токены, длины, признаки цикла и рассуждения, путь
  * ошибки схемы и id строк (хэш, без названий). Сырые тела ответов шлюза - `<out>/raw/` (600),
  * обезличенные формы ответов для контрактных тестов - `<out>/shapes.jsonl` (буквы заменены, id
  * строк и ключи сохранены), итог - `<out>/summary.json` (600).
+ *
+ * patch-144: `--expect` - явный эталон `keep|drop<TAB>название` (ложные отсевы и оставления по
+ * прогонам, частоты по строкам эталона - в `<out>/expect-errors.tsv`, 600); `--temperature` -
+ * температура запросов проверки строк тем же путём, что `PRICE_RELEVANCE_TEMPERATURE` в app;
+ * `--recheck` - повтор по отсеянным строкам тем же кодом, что `PRICE_RELEVANCE_RECHECK_DROPPED`.
  */
 
 /** Запрос владельца дословно (тред order, 08.12 19:07). */
@@ -50,7 +67,8 @@ const DEFAULT_QUANTITY = 300;
 export const DEFAULT_MAX_COST_USD = 1;
 const DEFAULT_RUNS = 10;
 const DEFAULT_SITES = 2;
-const DEFAULT_KEEP_WORDS = ['кружк'];
+/** «кружек» (набор кружек) не содержит «кружк»: родительный множественного - отдельное слово. */
+const DEFAULT_KEEP_WORDS = ['кружк', 'кружек'];
 const DEFAULT_DROP_WORDS = ['визитк', 'лент', 'бейдж'];
 /** Худший вызов для проверки предела: вход 20 тыс. и вывод 16 тыс. токенов. */
 const WORST_CALL_USD = (20_000 * 0.05 + 16_000 * 0.48) / 1_000_000;
@@ -63,6 +81,13 @@ const DIR_MODE = 0o700;
 const MODEL_PATH = /\/v1\/messages$/;
 const PROXY_COST_HEADER = 'x-litellm-response-cost';
 const ALL_CALLS: readonly CallName[] = ['relevance', 'compare', 'rating', 'enrich', 'digest'];
+/** Пределы температуры запроса (как у `PRICE_RELEVANCE_TEMPERATURE`). */
+const TEMPERATURE_MIN = 0;
+const TEMPERATURE_MAX = 1;
+const EXPECT_ERRORS_FILE = 'expect-errors.tsv';
+/** Событие итога пачек проверки цен: из него берутся числа повтора по отсеянным. */
+const BATCHES_EVENT = 'price_relevance_batches';
+const RECHECK_FIELDS = ['recheckCalls', 'recheckSent', 'recheckRestored', 'recheckFailed'];
 
 /**
  * Режимы рассуждения: поля, которые команда добавляет в тело запроса к шлюзу (приложение их не
@@ -89,6 +114,8 @@ export class AnswerRecorder {
   /** Какой вызов идёт сейчас (шаги в скрипте последовательные). */
   current: CallName = 'relevance';
   run = 0;
+  /** Запросов к модели с полем `temperature` в теле (проверка, что температура дошла). */
+  temperatureBodies = 0;
   private seq = 0;
 
   constructor(
@@ -110,6 +137,9 @@ export class AnswerRecorder {
     if (typeof init.body === 'string') {
       const body = z.record(z.string(), z.unknown()).parse(JSON.parse(init.body));
       maxTokens = typeof body['max_tokens'] === 'number' ? body['max_tokens'] : null;
+      if (body['temperature'] !== undefined || this.bodyExtra['temperature'] !== undefined) {
+        this.temperatureBodies += 1;
+      }
       if (Object.keys(this.bodyExtra).length > 0) {
         request = { ...init, body: JSON.stringify({ ...body, ...this.bodyExtra }) };
       }
@@ -185,6 +215,18 @@ interface RunOptions {
   maxCostUsd: number;
   keepWords: readonly string[];
   dropWords: readonly string[];
+  /** Явный эталон (`--expect`); нет - только сверка по словам. */
+  expect: ExpectTable | undefined;
+}
+
+/** Сверка прогона с эталоном для итога: числа и хэши, без названий. */
+interface ExpectCounts {
+  falseDrops: number;
+  falseKeeps: number;
+  unexpected: number;
+  matched: number;
+  /** Хэши названий с ошибкой (как `wrongIds`). */
+  errorIds: string[];
 }
 
 /** Итог проверки цен в одном прогоне: id строк, без названий. */
@@ -203,6 +245,10 @@ interface RelevanceRun {
   dropped: number;
   /** id строк, оценённых не так, как ждали (кружка отсеяна или визитка оставлена). */
   wrongIds: string[];
+  /** Числа повтора по отсеянным из журнала пачек (только при `--recheck`). */
+  recheck?: Record<string, number> | undefined;
+  /** Сверка с эталоном (только при `--expect`). */
+  expect?: ExpectCounts | undefined;
 }
 
 /** Контекст инструмента для вызова проверки цен вне хода. */
@@ -225,11 +271,28 @@ async function relevanceRun(
   rows: readonly PriceItem[],
   options: RunOptions,
   run: number,
+  /** Сверки с эталоном по прогонам (с названиями: только для файла частот). */
+  expectRuns: ExpectRun[],
 ): Promise<RelevanceRun> {
   const signal = new AbortController().signal;
-  const [graded = []] = await filterRelevantPrices(deps, evalContext(signal), [
-    { position: options.position, rows },
-  ]);
+  // Числа повтора по отсеянным - из того же журнала пачек, что у app (только числа).
+  let recheck: Record<string, number> | undefined;
+  const log = deps.log;
+  const [graded = []] = await filterRelevantPrices(
+    {
+      ...deps,
+      log: (event, fields) => {
+        if (event === BATCHES_EVENT && fields?.['recheckCalls'] !== undefined) {
+          recheck = Object.fromEntries(
+            RECHECK_FIELDS.map((name) => [name, Number(fields[name] ?? 0)]),
+          );
+        }
+        log?.(event, fields);
+      },
+    },
+    evalContext(signal),
+    [{ position: options.position, rows }],
+  );
   const sent = new Set(namesToCheck(rows).map((name) => name.toLowerCase()));
   const unchecked = graded.filter((row) => row.checked !== true);
   const anyChecked = unchecked.length < graded.length;
@@ -245,10 +308,15 @@ async function relevanceRun(
     dropTotal: 0,
     dropped: 0,
     wrongIds: [],
+    ...(recheck === undefined ? {} : { recheck }),
   };
-  const keptIds = new Set(
-    graded.filter((row) => row.checked === true).map((row) => priceRowId(row.row)),
-  );
+  const keptRows = graded.filter((row) => row.checked === true).map((row) => row.row);
+  const keptIds = new Set(keptRows.map((row) => priceRowId(row)));
+  if (options.expect !== undefined) {
+    const compared = expectOfRun(options.expect, rows, keptRows);
+    expectRuns.push(compared);
+    result.expect = expectCounts(compared);
+  }
   for (const row of rows) {
     const name = row.productName.replace(/\s+/g, ' ').trim().toLowerCase();
     if (!sent.has(name)) continue;
@@ -267,11 +335,36 @@ async function relevanceRun(
   return result;
 }
 
+/** Сверка прогона с явным эталоном: ушедшие на проверку названия и оставленные проверкой. */
+export function expectOfRun(
+  table: ExpectTable,
+  rows: readonly PriceItem[],
+  kept: readonly PriceItem[],
+): ExpectRun {
+  return compareWithExpect(
+    table,
+    namesToCheck(rows),
+    kept.map((row) => row.productName),
+  );
+}
+
+/** Числа и хэши сверки для вывода и итога. */
+export function expectCounts(run: ExpectRun): ExpectCounts {
+  return {
+    falseDrops: run.falseDrops.length,
+    falseKeeps: run.falseKeeps.length,
+    unexpected: run.unexpected,
+    matched: run.matched,
+    errorIds: [...run.falseDrops, ...run.falseKeeps].map(expectNameHash),
+  };
+}
+
 /** Прогоны вызовов. */
 async function runAll(
   deps: OrderCalcDeps,
   recorder: AnswerRecorder,
   options: RunOptions,
+  expectRuns: ExpectRun[],
 ): Promise<RelevanceRun[]> {
   const signal = new AbortController().signal;
   const budgetLeft = (): boolean =>
@@ -310,7 +403,7 @@ async function runAll(
   for (let run = 1; run <= options.runs; run += 1) {
     recorder.run = run;
     await step('relevance', async () => {
-      const outcome = await relevanceRun(deps, rows, options, run);
+      const outcome = await relevanceRun(deps, rows, options, run, expectRuns);
       relevance.push(outcome);
       process.stdout.write(
         `run=${run} relevance unverified=${outcome.unverified} skipped=${outcome.skipped} ` +
@@ -318,6 +411,18 @@ async function runAll(
           `dropped=${outcome.dropped}/${outcome.dropTotal} ` +
           `wrongIds=${outcome.wrongIds.join(',') || '-'}\n`,
       );
+      if (outcome.recheck !== undefined) {
+        const fields = Object.entries(outcome.recheck).map(([name, value]) => `${name}=${value}`);
+        process.stdout.write(`run=${run} recheck ${fields.join(' ')}\n`);
+      }
+      if (outcome.expect !== undefined) {
+        const { falseDrops, falseKeeps, unexpected, matched, errorIds } = outcome.expect;
+        process.stdout.write(
+          `run=${run} expect matched=${matched} falseDrops=${falseDrops} ` +
+            `falseKeeps=${falseKeeps} unexpected=${unexpected} ` +
+            `expectIds=${errorIds.join(',') || '-'}\n`,
+        );
+      }
     });
     const comparer = deps.shortlistCompare?.comparer;
     if (comparer !== undefined) {
@@ -395,7 +500,33 @@ export function summaryOf(
   out['relevanceRuns'] = relevance.length;
   out['relevanceFailedRuns'] = relevance.filter((run) => run.unverified > 0).length;
   out['relevanceWrongRuns'] = relevance.filter((run) => run.wrongIds.length > 0).length;
+  const compared = relevance.flatMap((run) => (run.expect === undefined ? [] : [run.expect]));
+  if (compared.length > 0) {
+    out['relevanceExpectFailedRuns'] = compared.filter(
+      (run) => run.falseDrops > 0 || run.falseKeeps > 0,
+    ).length;
+    out['relevanceFalseDrops'] = compared.reduce((sum, run) => sum + run.falseDrops, 0);
+    out['relevanceFalseKeeps'] = compared.reduce((sum, run) => sum + run.falseKeeps, 0);
+    out['relevanceUnexpected'] = Math.max(...compared.map((run) => run.unexpected));
+  }
+  const rechecked = relevance.flatMap((run) => (run.recheck === undefined ? [] : [run.recheck]));
+  if (rechecked.length > 0) {
+    const total = (name: string): number =>
+      rechecked.reduce((sum, run) => sum + (run[name] ?? 0), 0);
+    out['relevanceRecheckCalls'] = total('recheckCalls');
+    out['relevanceRecheckRestored'] = total('recheckRestored');
+    out['relevanceRecheckFailed'] = total('recheckFailed');
+  }
   return out;
+}
+
+/** Температура запроса из ключа: число в пределах 0..1. */
+export function temperatureOf(text: string | undefined): number | undefined {
+  if (text === undefined) return undefined;
+  const value = Number(text);
+  if (text.trim() === '' || !Number.isFinite(value)) throw new Error('bad_temperature');
+  if (value < TEMPERATURE_MIN || value > TEMPERATURE_MAX) throw new Error('bad_temperature');
+  return value;
 }
 
 function argValue(args: readonly string[], name: string): string | undefined {
@@ -432,6 +563,7 @@ async function main(args: readonly string[]): Promise<number> {
   const extra =
     extraText === undefined ? {} : z.record(z.string(), z.unknown()).parse(JSON.parse(extraText));
   const batchText = argValue(args, '--batch');
+  const expectPath = argValue(args, '--expect');
   const options: RunOptions = {
     out,
     position: argValue(args, '--position') ?? DEFAULT_POSITION,
@@ -443,23 +575,38 @@ async function main(args: readonly string[]): Promise<number> {
     maxCostUsd: positiveNumber(argValue(args, '--max-cost-usd'), DEFAULT_MAX_COST_USD),
     keepWords: wordsOf(argValue(args, '--keep-words'), DEFAULT_KEEP_WORDS),
     dropWords: wordsOf(argValue(args, '--drop-words'), DEFAULT_DROP_WORDS),
+    expect: expectPath === undefined ? undefined : parseExpect(readFileSync(expectPath, 'utf8')),
   };
+  const temperature = temperatureOf(argValue(args, '--temperature'));
+  const recheck = args.includes('--recheck');
   mkdirSync(join(out, 'raw'), { recursive: true, mode: DIR_MODE });
   chmodSync(out, DIR_MODE);
   chmodSync(join(out, 'raw'), DIR_MODE);
   const recorder = new AnswerRecorder(out, { ...preset, ...extra });
   const { composeApp } = await import('./app');
   const app = await composeApp(recorder.fetch);
+  // Тот же путь, что у app: сборка уже поставила значения из окружения, ключи их заменяют.
+  if (temperature !== undefined) setThreadTemperature(PRICE_RELEVANCE_THREAD_ID, temperature);
+  if (recheck) app.deps.priceRelevanceRecheckDropped = true;
   let relevance: RelevanceRun[] = [];
+  const expectRuns: ExpectRun[] = [];
   try {
-    relevance = await runAll(app.deps, recorder, options);
+    relevance = await runAll(app.deps, recorder, options, expectRuns);
   } finally {
     await app.close();
   }
+  if (options.expect !== undefined) {
+    const rates = expectErrorRates(options.expect, expectRuns);
+    writePrivate(join(out, EXPECT_ERRORS_FILE), expectErrorsTsv(rates));
+  }
   const summary = summaryOf(recorder.answers, relevance);
+  summary['temperatureBodies'] = recorder.temperatureBodies;
   const report = {
     request: OWNER_REQUEST,
     reasoning,
+    temperature: temperature ?? null,
+    recheck,
+    expect: options.expect === undefined ? null : options.expect.size,
     bodyExtraKeys: Object.keys({ ...preset, ...extra }),
     spentUsd: Number(recorder.spentUsd.toFixed(USD_DIGITS)),
     summary,

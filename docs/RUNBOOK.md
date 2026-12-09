@@ -2108,6 +2108,89 @@ docker run --rm --network "container:$APP" --memory 768m --user "$(id -u):$(id -
   верными цитатами, неподтверждённых цитат-меню во входе меньше, чем «до».
 - После разбора: `rm -rf "$OUT"`.
 
+## 5ц. patch-144: замер проверки строк
+
+Проверка строк прайсов (`PRICE_RELEVANCE_ENABLED`) с правилом «сомнение - оставить»: `wrong` -
+только явно другой товар или другое значение числового признака (год, объём, ёмкость, размер,
+вес; правило patch-142), вариации того же товара (материал, крышка, термо, двойные стенки,
+трубочка, ложка или блюдце в комплекте, набор тех же штук) - `exact` или `analog`. Две
+переменные app, обе по умолчанию выключены, миграций нет, включение и откат - смена переменной и
+перезапуск `app`:
+- `PRICE_RELEVANCE_TEMPERATURE` (0..1; пусто - поле в запрос не добавляется, тело прежнее байт
+  в байт) - температура только запросов треда `price-relevance` (проверка и повтор), той же
+  обёрткой тела, что потолок вывода (`src/assembly/answer-limits.ts`); маршрут, псевдонимизатор,
+  адрес и ключ прежние. Задавать после замера ниже: при рассуждениях на алиасе шлюз может
+  отвечать 400 на температуру, отличную от 1.
+- `PRICE_RELEVANCE_RECHECK_DROPPED=true` - строки `wrong` уходят модели ещё раз коротким вопросом
+  «тот же товар или вариация / явно другой товар» (пачки по 40, ответ без причин); строка
+  остаётся `analog`, если повтор не подтвердил отсев; сбой повтора - отсев как был и событие
+  `price_relevance_recheck_failed` (warning). Числа повтора - в `price_relevance_batches`
+  (`recheckSent`, `recheckCalls`, `recheckRestored`, `recheckConfirmed`, `recheckFailed`; без
+  переменной этих полей нет).
+
+Замер «до выкатки .8» - на образе .7 (текущий бой) с новым кодом поверх образа `:ro`: каталог
+инструмента и все файлы приложения, изменённые после образа (список - `eval/model-answers/
+mounts.ts`, полноту по графу импортов сверяет `mounts.test.ts`). Сеть и окружение контейнера
+`app`, база - только чтение. Запускает связной, только по разрешению владельца на траты. Три
+запуска на тех же входах (запрос «кружки с логотипом 300 шт», `--calls relevance`): новый
+промпт; плюс `--temperature 0`; плюс `--recheck`.
+
+```bash
+set -euo pipefail
+APP="$(docker ps -q --filter label=com.docker.compose.project=<проект> \
+  --filter label=com.docker.compose.service=app)"
+IMG="$(docker inspect -f '{{.Image}}' "$APP")"
+SRC=<копия ветки fix/price-relevance-144 на сервере>
+EXPECT=<эталон связного expect.tsv на сервере, права 600>
+test -f "$EXPECT"
+measure() {
+  local name="$1"; shift
+  local out="/srv/pragmatika-eval/relevance-144-$name-$(date -u +%Y%m%dT%H%M)"
+  install -d -m 700 "$out"
+  echo "замер $name -> $out"
+  docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
+    -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
+    -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
+    -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
+    -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
+    -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
+    -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
+    -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
+    -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
+    -v "$SRC/src/kit/ports/price-relevance.ts:/app/project/src/kit/ports/price-relevance.ts:ro" \
+    -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
+    eval/model-answers/measure.ts --out /out --calls relevance "$@"
+}
+measure prompt --runs 10 --expect /expect.tsv --max-cost-usd 1
+measure temp0 --runs 10 --expect /expect.tsv --max-cost-usd 1 --temperature 0
+measure recheck --runs 10 --expect /expect.tsv --max-cost-usd 1 --temperature 0 --recheck
+```
+
+- Если во втором запуске ответы `status=400` (шлюз не принимает температуру при рассуждениях
+  алиаса), третий - без `--temperature 0`: `measure recheck --runs 10 --expect /expect.tsv
+  --max-cost-usd 1 --recheck`.
+- Ключи (patch-144): `--expect <tsv>` - эталон `keep|drop<TAB>название`, сравнение по
+  нормализованному названию (пробелы, регистр, «ё»); `--temperature 0` - температура запросов
+  проверки строк тем же путём, что `PRICE_RELEVANCE_TEMPERATURE` (`temperatureBodies` в итоге -
+  сколько тел её несли); `--recheck` - повтор по отсеянным тем же кодом app, что
+  `PRICE_RELEVANCE_RECHECK_DROPPED`. Прежние `--keep-words` (по умолчанию `кружк,кружек`: форма
+  «кружек» не содержит «кружк») и `--drop-words` работают как раньше.
+- Вывод (только числа и хэши): на прогон - `run=N expect matched falseDrops falseKeeps
+  unexpected expectIds` (хэши названий с ошибкой), при `--recheck` - `run=N recheck
+  recheckCalls recheckSent recheckRestored recheckFailed`; итог `summary` -
+  `relevanceExpectFailedRuns` (прогоны с ложными отсевами или оставлениями), `relevanceFalseDrops`,
+  `relevanceFalseKeeps`, `relevanceUnexpected` (названий нет в эталоне, наибольшее за прогон),
+  `relevanceRecheckCalls`, `relevanceRecheckRestored`, `relevanceRecheckFailed`,
+  `temperatureBodies`. Названия с частотой ошибки за прогоны - только в
+  `$out/expect-errors.tsv` (600: `expected errors seen name`).
+- Приёмка (решает владелец): ложных отсевов кружек (`relevanceFalseDrops`) заметно меньше, чем
+  в замере 09.12 (kept 23-37 из 44), `relevanceFalseKeeps` - не больше прежнего; доля успешных
+  ответов (`relevanceOkShare`) - 1. По итогу - какие из двух переменных включать в `.env` app.
+- Пишет только в `$out` (`raw/`, `shapes.jsonl`, `summary.json`, `expect-errors.tsv`, всё 600) и
+  неизбежные записи шлюза (`LiteLLM_SpendLogs`) и псевдонимизатора (тред `price-relevance`). В
+  боевую базу - ничего. После разбора: `rm -rf` каталогов `$out`.
+
 ## 6. Известные хвосты
 
 - `pragmatika-cert-expiry.service` падает с `203/EXEC` с начала ноября: у
