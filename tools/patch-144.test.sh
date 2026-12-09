@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # Тест deploy/patch-144/patch.sh (патч 144: ложные отсевы проверки строк прайса; поверх
-# patch-141; меняется образ app и images.lock; списки строк .env и переменных compose.project.yml
-# пусты - решение по замеру связного; миграций нет) без настоящего Docker: вместо docker -
-# заглушка с памятью о контейнерах, их образах, окружении, состоянии и времени старта. Бой
-# «после patch-141» - настоящий lock пакета 141 (его сумма закреплена в патче); новый digest app
-# выдуман. Проверяются: отказы по пакету и предусловиям (бой не тронут, код 3; бой после
-# patch-139, 138, ..., G10a и любой чужой lock - «сначала patch-141»; в пакете каталоги deploy,
-# migration или db, лишний compose.project.yml; у app нет переменных patch-135 или patch-141; уже
-# применён и др.), --preflight-only, --images-tar, успешный ход (заменён только lock; .env
-# побайтно прежний, копия рядом с бэкапом; printenv у нового app - переменные patch-141
-# прежние; к базе и раннеру миграций обращений нет), проверки после замены, mask не запущен,
+# patch-141; меняются образ app, images.lock и compose.project.yml - две новые выключенные
+# переменные app; список строк .env пуст - решение по замеру связного; миграций нет) без
+# настоящего Docker: вместо docker - заглушка с памятью о контейнерах, их образах, окружении,
+# состоянии и времени старта. Бой «после patch-141» - настоящий lock пакета 141 (его сумма
+# закреплена в патче); новый digest app выдуман. Проверяются: отказы по пакету и предусловиям
+# (бой не тронут, код 3; бой после patch-139, 138, ..., G10a и любой чужой lock - «сначала
+# patch-141»; в пакете каталоги deploy,
+# migration или db, compose.project.yml пакета не только с переменными патча; у app нет
+# переменных patch-135 или patch-141; уже применён и др.), --preflight-only, --images-tar, успешный
+# ход (заменены lock и compose.project.yml; .env побайтно прежний, копия рядом с бэкапом; printenv
+# у нового app - новые переменные выключены, переменные patch-141 прежние; к базе и раннеру
+# миграций обращений нет), проверки после замены, mask не запущен,
 # сбои на каждом шаге с автооткатом (код 1, дерево вместе с .env побайтно прежнее),
 # невозможный откат (код 4), ручной --rollback, отсутствие секретов в журнале и архиве. Группа
-# filled - копия patch.sh с заполненными списками (новая переменная строкой .env и в
-# compose.project.yml пакета): правка .env, замена compose.project.yml, printenv, откаты.
+# filled - копия patch.sh со строкой .env (повтор отсеянных включён): правка .env, printenv,
+# откаты; группа noproj - копия с пустыми списками PROJECT_APP_* (compose.project.yml не
+# меняется).
 # Репетиции на настоящем Docker для патча 144 нет. PATCH144_SRC подменяет каталог со скриптом;
 # PATCH144_TEST_KEEP=1 оставляет рабочий каталог.
 set -euo pipefail
@@ -99,11 +102,14 @@ APP141_PAIRS=("$WAIT_KEY=3000" PRICE_RELEVANCE_MAX_NAMES=40 WEB_FETCH_MAX_PER_TU
   SUPPLIER_DIGEST_SCHEME=current)
 # Строки .env патча 144 (ENV_LINES patch.sh): список пуст. Группа filled задаёт свой.
 ENV_PAIRS=()
-# Новая переменная проверки строк прайса для группы filled (в compose.project.yml пакета -
-# умолчание false, строкой .env - true).
+# Новые переменные app compose.project.yml пакета (PROJECT_APP_NEW_VARS) и ожидаемые у нового app
+# значения переменных, которые патч не пишет (ENV_EXPECT_DEFAULT): обе выключены.
+NEW_PAIRS=(PRICE_RELEVANCE_RECHECK_DROPPED=false PRICE_RELEVANCE_TEMPERATURE=)
+EXPECT_PAIRS=("${NEW_PAIRS[@]}")
+# Переменная, которую группа filled задаёт строкой .env.
 FILL_KEY="PRICE_RELEVANCE_RECHECK_DROPPED"
-# printenv у нового app: строки патча и переменные patch-141 - по вызову на каждую.
-n_printenv() { echo $((${#ENV_PAIRS[@]} + ${#APP141_PAIRS[@]})); }
+# printenv у нового app: строки патча, ожидаемые умолчания и переменные patch-141 - по вызову.
+n_printenv() { echo $((${#ENV_PAIRS[@]} + ${#EXPECT_PAIRS[@]} + ${#APP141_PAIRS[@]})); }
 P141_NAMES="${APP141_PAIRS[*]%%=*}"
 PATCH_KEYS_RE="^($(printf '%s|' "${APP141_PAIRS[@]%%=*}")$FILL_KEY)="
 
@@ -390,7 +396,12 @@ echo "MARK=compat" >"$GOLDEN/compat.env"
     compose_line "$pair"
   done
 } >"$GOLDEN/compose.project.yml"
-# compose.project.yml в пакете 144 нет (списки PROJECT_APP_* пусты): файл боя не меняется.
+# compose.project.yml пакета: две новые переменные app проверки строк прайса (PROJECT_APP_*).
+{
+  cat "$GOLDEN/compose.project.yml"
+  echo "      # проверка строк прайса (144)"
+  for pair in "${NEW_PAIRS[@]}"; do compose_line "$pair"; done
+} >"$PKGG/compose.project.yml"
 {
   echo '# compose.base.yml 1.3.3'
   for pair in MAX_BOT_TOKEN= MAX_BOT_KEY=max MAX_ALLOWED_USER_IDS= MAX_POLL_INTERVAL_MS=5000 \
@@ -549,17 +560,17 @@ app_env_of() { grep "^$1=" "$STUB/env/p-app-1" | tail -1 | cut -d= -f2-; }
 # all_new_env: у app переменные patch-141 прежние, строки патча (если есть) - новые значения.
 all_new_env() {
   local pair
-  for pair in "${APP141_PAIRS[@]}" "${ENV_PAIRS[@]}"; do
+  for pair in "${APP141_PAIRS[@]}" "${ENV_PAIRS[@]}" "${EXPECT_PAIRS[@]}"; do
     [[ "$(app_env_of "${pair%%=*}")" == "${pair#*=}" ]] || return 1
   done
 }
-# all_old_env: у app переменные patch-141 прежние, новой переменной группы filled нет.
+# all_old_env: у app переменные patch-141 прежние, новых переменных проверки строк нет.
 all_old_env() {
   local pair
   for pair in "${APP141_PAIRS[@]}"; do
     [[ "$(app_env_of "${pair%%=*}")" == "${pair#*=}" ]] || return 1
   done
-  ! grep -qE "^$FILL_KEY=" "$STUB/env/p-app-1"
+  ! grep -qE "^(${NEW_PAIRS[0]%%=*}|${NEW_PAIRS[1]%%=*})=" "$STUB/env/p-app-1"
 }
 
 # run <имя> [аргументы patch.sh]: изолированный $HOME (T_HOME - общий); код в RC.
@@ -673,11 +684,17 @@ if [[ -f "$BUILDER" ]]; then
   assert "сумма lock 141 у патча и сборщика одна" \
     "grep -qxF '  \"$VER_FROM=$KNOWN\"' '$BUILDER'"
 fi
-assert "списки патча пусты: ENV_LINES, ENV_EXPECT_DEFAULT, PROJECT_APP_* (замер связного)" \
-  "grep -qx 'ENV_LINES=()' '$SRC/patch.sh' && grep -qx 'ENV_EXPECT_DEFAULT=()' '$SRC/patch.sh' \
-   && grep -qx 'PROJECT_APP_NEW_VARS=()' '$SRC/patch.sh' \
+assert "списки патча: строк .env нет, две новые переменные compose выключены (замер связного)" \
+  "grep -qx 'ENV_LINES=()' '$SRC/patch.sh' \
+   && grep -qxF 'ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})' '$SRC/patch.sh' \
+   && grep -qxF 'PROJECT_APP_NEW_VARS=(${NEW_PAIRS[*]})' '$SRC/patch.sh' \
    && grep -qx 'PROJECT_APP_NEW_DEFAULTS=()' '$SRC/patch.sh' \
    && grep -qx 'PROJECT_APP_DROPPED_VARS=()' '$SRC/patch.sh'"
+if [[ -f "$ROOT/deploy/compose.project.yml" ]]; then
+  assert "новые переменные патча - в compose.project.yml дерева с теми же умолчаниями" \
+    "(for p in ${NEW_PAIRS[*]}; do grep -qxF \"\$(compose_line \"\$p\")\" \
+       '$ROOT/deploy/compose.project.yml' || exit 1; done)"
+fi
 assert "переменные patch-141 теста = PATCH141_APP_KEYS патча" \
   "[[ \"\$(sed -n '/^PATCH141_APP_KEYS=(/,/)\$/p' '$SRC/patch.sh' \
      | sed 's/^PATCH141_APP_KEYS=(//; s/)\$//' | tr -s ' \n' '  ' | sed 's/^ //; s/ \$//')\" \
@@ -716,9 +733,21 @@ pkg_refuse sigfail "подписи result=FAIL" "result не OK" \
   'make_sigs "$PKG/signatures.txt" FAIL; seal'
 pkg_refuse sigstale "подписи от другого lock" "sha256 images.lock" \
   'echo "# x" >>"$PKG/images.lock"; seal'
-# Списки PROJECT_APP_* пусты: compose.project.yml в пакете быть не должно.
-pkg_refuse proj-present "в пакете compose.project.yml при пустых списках" \
-  "списки PROJECT_APP_* патча пусты" 'cp "$GOLDEN/compose.project.yml" "$PKG/"; seal'
+# compose.project.yml пакета: только переменные app PROJECT_APP_* (иначе отказ до изменений).
+pkg_refuse proj-extra "compose.project.yml пакета: лишняя переменная" "лишняя строка UNKNOWN_X" \
+  'compose_line UNKNOWN_X=1 >>"$PKG/compose.project.yml"; seal'
+pkg_refuse proj-default "compose.project.yml пакета: повтор отсеянных включён по умолчанию" \
+  "умолчание не то у $FILL_KEY" \
+  "sed -i 's/$FILL_KEY:-false/$FILL_KEY:-true/' \"\$PKG/compose.project.yml\"; seal"
+pkg_refuse proj-missing "compose.project.yml пакета: нет переменной температуры" \
+  "не добавлена ровно один раз PRICE_RELEVANCE_TEMPERATURE" \
+  "sed -i '/PRICE_RELEVANCE_TEMPERATURE/d' \"\$PKG/compose.project.yml\"; seal"
+pkg_refuse proj-other "compose.project.yml пакета: изменена другая строка" \
+  "удалена или изменена строка PRICE_DISK_SYNC_ENABLED" \
+  'sed -i "s/PRICE_DISK_SYNC_ENABLED:-false/PRICE_DISK_SYNC_ENABLED:-true/" \
+     "$PKG/compose.project.yml"; seal'
+pkg_refuse proj-none "в пакете нет compose.project.yml" "нет compose.project.yml пакета" \
+  'rm "$PKG/compose.project.yml"; seal'
 TEST_COSIGN="$BIN/cosign-stub" STUB_COSIGN_RC=1 pkg_refuse cosignfail "cosign verify красный" \
   "cosign verify не прошёл" ':'
 reset_stand
@@ -905,7 +934,9 @@ for pair in "livefail|снимка нет" "stagefail|не принял новы
   "noproj-$WAIT_KEY|services.app.environment.$WAIT_KEY" \
   "summaryother|services.app.environment.$WAIT_KEY" \
   "noproj-SUPPLIER_DIGEST_SCHEME|services.app.environment.SUPPLIER_DIGEST_SCHEME" \
-  "noproj-SUPPLIER_AUTO_ENRICH_ENABLED|services.app.environment.SUPPLIER_AUTO_ENRICH_ENABLED"; do
+  "noproj-SUPPLIER_AUTO_ENRICH_ENABLED|services.app.environment.SUPPLIER_AUTO_ENRICH_ENABLED" \
+  "noproj-$FILL_KEY|нет-переменной app.$FILL_KEY" \
+  "noproj-PRICE_RELEVANCE_TEMPERATURE|нет-переменной app.PRICE_RELEVANCE_TEMPERATURE"; do
   drift="${pair%%|*}"
   STUB_CFG="$drift" stand_refuse "cfg-$drift" "конфигурация compose: $drift" "${pair#*|}"
 done
@@ -942,8 +973,8 @@ assert "preflight: прежнее состояние - lock patch-141" \
   "out_has pre 'проверка прежнее состояние: ok'"
 assert "preflight: примерка - отличие только образом app" \
   "out_has pre 'проверка конфигурация compose: ok - отличается от боевой только образом app'"
-assert "preflight: состав пакета - только lock, compose.project.yml и .env не меняются" \
-  "out_has pre 'из файлов дерева только images.lock (compose.project.yml не меняется) и' \
+assert "preflight: состав пакета - lock и compose.project.yml, .env не меняется" \
+  "out_has pre 'из файлов дерева только images.lock (compose.project.yml заменяется: переменные' \
    && out_has pre 'строки .env: нет - миграций нет' \
    && out_has pre 'уже так: нет (список строк патча пуст)'"
 assert "preflight: переменные patch-135 и patch-141 запомнены" \
@@ -990,10 +1021,11 @@ assert "успех: нет stop, down, rm, pull, exec (кроме printenv у ap
    && [[ \$(grep -c ' exec ' '$TMP/docker-good.log') -eq $(n_printenv) ]] \
    && [[ \$(grep -c ' exec -T app printenv [A-Z_]*\$' '$TMP/docker-good.log') \
       -eq $(n_printenv) ]]"
-assert "успех: images.lock = пакетный, compose.project.yml прежний (не заменялся)" \
+assert "успех: images.lock и compose.project.yml = пакетные (права прежние)" \
   "cmp -s '$PKG/images.lock' '$LIVE/images.lock' \
-   && cmp -s '$GOLDEN/compose.project.yml' '$LIVE/compose.project.yml' \
-   && ! grep -q 'compose.project.yml.patch-new' '$TMP/out-good'"
+   && cmp -s '$PKG/compose.project.yml' '$LIVE/compose.project.yml' \
+   && [[ \$(stat -c %a '$LIVE/compose.project.yml') \
+      == \$(stat -c %a '$GOLDEN/compose.project.yml') ]]"
 assert "успех: прочие файлы deploy и дерево миграций прежние (с правами)" \
   "[[ \"\$(tree_without_patched)\" == \"\$W1\" && \$(stat -c %a '$LIVE/.env') == 600 ]]"
 assert "успех: .env побайтно прежний (список строк пуст), сказано, что не менялся" \
@@ -1001,13 +1033,14 @@ assert "успех: .env побайтно прежний (список стро�
 assert "успех: копия .env до правки рядом с бэкапом (600), равна прежнему .env" \
   "cmp -s '$GOLDEN/.env' '$B/env-before-patch144' \
    && [[ \$(stat -c %a '$B/env-before-patch144') == 600 ]]"
-assert "успех: у нового app переменные patch-141 прежние (оболочка не подменила), printenv" \
-  "all_new_env && grep -q \"^переменные патча у app\"\$'\t''ok.*printenv: строк патча нет' \
+assert "успех: у нового app новые переменные выключены, patch-141 прежние, printenv" \
+  "all_new_env && grep -q \"^переменные патча у app\"\$'\t''ok.*printenv: строк патча нет \
+${EXPECT_PAIRS[*]}' \
      '$GOOD_RUN/results/checks.tsv' \
    && grep -q 'переменные patch-141 прежние ($P141_NAMES)' '$GOOD_RUN/results/checks.tsv'"
-assert "успех: примерка - отличие только образом app" \
-  "out_has good 'отличается от боевой только образом app и переменными app патча (нет ; убраны:' \
-   && out_has good 'убраны: нет)'"
+assert "успех: примерка - отличие образом app и новыми переменными (выключены)" \
+  "out_has good 'отличается от боевой только образом app и переменными app патча (нет \
+${EXPECT_PAIRS[*]}; убраны:' && out_has good 'убраны: нет)'"
 assert "успех: бэкап deploy равен прежнему дереву, копии базы нет" \
   "[[ \"\$(cd '$B/deploy' && find . -type f | sort | xargs -d '\n' sha256sum)\" \
    == \"\$(cd '$GOLDEN' && find . -type f | sort | xargs -d '\n' sha256sum)\" ]] \
@@ -1138,24 +1171,19 @@ assert "нет копии .env: --rollback код 4, lock и app прежние"
 }
 
 group_filled() {
-# 11. Списки заполнены (так будет, если по замеру связного патч задаст новую переменную): копия
-# patch.sh с ENV_LINES=(FILL_KEY=true) и PROJECT_APP_NEW_VARS=(FILL_KEY=false), в пакете
-# compose.project.yml с этой переменной. Правка .env, замена compose.project.yml, printenv,
+# 11. Строка .env задана (так будет, если по замеру связного патч включит повтор отсеянных):
+# копия patch.sh с ENV_LINES=(FILL_KEY=true) и ENV_EXPECT_DEFAULT без неё. Правка .env, printenv,
 # автооткат и ручной откат.
 local src="$PKGG"
 PKGG="$TMP/pkg-filled"
 cp -a "$src" "$PKGG"
 ENV_PAIRS=("$FILL_KEY=true")
+EXPECT_PAIRS=(PRICE_RELEVANCE_TEMPERATURE=)
 sed -i -e "s/^ENV_LINES=()\$/ENV_LINES=($FILL_KEY=true)/" \
-  -e "s/^PROJECT_APP_NEW_VARS=()\$/PROJECT_APP_NEW_VARS=($FILL_KEY=false)/" "$PKGG/patch.sh"
-{
-  cat "$GOLDEN/compose.project.yml"
-  echo "      # повторная проверка отсеянных строк прайса (144)"
-  compose_line "$FILL_KEY=false"
-} >"$PKGG/compose.project.yml"
+  -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})/" "$PKGG/patch.sh"
 assert "filled: списки в копии patch.sh заполнены" \
   "grep -qx 'ENV_LINES=($FILL_KEY=true)' '$PKGG/patch.sh' \
-   && grep -qx 'PROJECT_APP_NEW_VARS=($FILL_KEY=false)' '$PKGG/patch.sh'"
+   && grep -qxF 'ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})' '$PKGG/patch.sh'"
 reset_stand
 T1="$(tree_snapshot)"
 run fpre --preflight-only
@@ -1188,13 +1216,10 @@ assert "filled: --rollback код 0, дерево как до патча, у app
   "[[ $RC -eq 0 ]] && [[ \"\$(tree_snapshot)\" == \"\$(golden_snapshot)\" ]] && all_old \
    && all_old_env && out_has fgood-rb 'проверка откат: .env: ok - возвращён из копии' \
    && out_has fgood-rb 'проверка откат: переменные патча и patch-141 у app: ok'"
-pkg_refuse fproj-extra "filled: compose.project.yml пакета с лишней переменной" \
-  "лишняя строка UNKNOWN_X" 'compose_line UNKNOWN_X=1 >>"$PKG/compose.project.yml"; seal'
-pkg_refuse fproj-default "filled: умолчание новой переменной не то" \
-  "умолчание не то у $FILL_KEY" \
-  "sed -i 's/$FILL_KEY:-false/$FILL_KEY:-true/' \"\$PKG/compose.project.yml\"; seal"
-pkg_refuse fproj-none "filled: нет compose.project.yml в пакете" \
-  "нет compose.project.yml пакета" 'rm "$PKG/compose.project.yml"; seal'
+pkg_refuse fexpect "filled: строка .env и ожидаемое умолчание об одной переменной" \
+  "ENV_LINES и ENV_EXPECT_DEFAULT патча называют одну переменную: $FILL_KEY" \
+  "sed -i 's/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=(${NEW_PAIRS[*]})/' \"\$PKG/patch.sh\"
+   seal"
 pkg_refuse fkept "filled: строка .env меняет переменную patch-141" \
   "меняет переменные прошлых патчей: $WAIT_KEY" \
   "sed -i 's/^ENV_LINES=(.*/ENV_LINES=($FILL_KEY=true $WAIT_KEY=1000)/' \"\$PKG/patch.sh\"; seal"
@@ -1227,6 +1252,38 @@ assert "filled: строка уже как у патча - код 0, .env поб
 T_HOME=fready run fready-rb --rollback
 assert "filled: строка уже была - --rollback .env не меняет, у app нет $FILL_KEY" \
   "[[ $RC -eq 0 ]] && cmp -s '$TMP/env-ready' '$LIVE/.env' && all_old && all_old_env"
+}
+
+group_noproj() {
+# 12. Списки PROJECT_APP_* и ENV_EXPECT_DEFAULT пусты (копия patch.sh): compose.project.yml не
+# меняется и в пакете его быть не должно.
+local src="$PKGG"
+PKGG="$TMP/pkg-noproj"
+cp -a "$src" "$PKGG"
+rm "$PKGG/compose.project.yml"
+EXPECT_PAIRS=()
+sed -i -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=()/" \
+  -e "s/^PROJECT_APP_NEW_VARS=(.*/PROJECT_APP_NEW_VARS=()/" "$PKGG/patch.sh"
+assert "noproj: списки в копии patch.sh пусты" \
+  "grep -qx 'ENV_EXPECT_DEFAULT=()' '$PKGG/patch.sh' \
+   && grep -qx 'PROJECT_APP_NEW_VARS=()' '$PKGG/patch.sh'"
+reset_stand
+T1="$(tree_snapshot)"
+run npre --preflight-only
+assert "noproj preflight: код 0, compose.project.yml не меняется, бой не тронут" \
+  "[[ $RC -eq 0 ]] && out_has npre 'из файлов дерева только images.lock (compose.project.yml не' \
+   && no_mutation npre && [[ \"\$(tree_snapshot)\" == \"\$T1\" ]]"
+reset_stand
+run ngood
+assert "noproj: код 0, compose.project.yml и .env прежние, lock пакетный" \
+  "[[ $RC -eq 0 ]] && all_new && cmp -s '$GOLDEN/compose.project.yml' '$LIVE/compose.project.yml' \
+   && cmp -s '$GOLDEN/.env' '$LIVE/.env' && cmp -s '$PKG/images.lock' '$LIVE/images.lock' \
+   && all_new_env && all_old_env"
+T_HOME=ngood run ngood-rb --rollback
+assert "noproj: --rollback код 0, дерево как до патча" \
+  "[[ $RC -eq 0 ]] && [[ \"\$(tree_snapshot)\" == \"\$(golden_snapshot)\" ]] && all_old"
+pkg_refuse nproj-present "noproj: в пакете compose.project.yml при пустых списках" \
+  "списки PROJECT_APP_* патча пусты" 'cp "$GOLDEN/compose.project.yml" "$PKG/"; seal'
 }
 
 group_mask() {
@@ -1287,6 +1344,10 @@ assert "printenv не тот: значения не печатаются; пос
    && out_has waitold 'проверка откат: переменные патча и patch-141 у app: ok'"
 STUB_PRINTENV_FAIL=1 fail_case waitexec "compose exec printenv не удался" \
   "изменились переменные patch-141: $WAIT_KEY"
+STUB_ENV_SET="app:$FILL_KEY=true" fail_case newset "повтор отсеянных у нового app включён" \
+  "printenv у нового app: $FILL_KEY="
+assert "повтор включён: значение названо, после отката у app его нет" \
+  "grep -qF -- \"$FILL_KEY='true' (ожидается false)\" '$TMP/out-newset' && all_old_env"
 STUB_ENV_SET="app:SUPPLIER_DIGEST_SCHEME=v2" \
   fail_case p141set "переменная patch-141 у нового app изменилась" "SUPPLIER_DIGEST_SCHEME"
 STUB_ENV_DEL="app:WEB_FETCH_MAX_PER_TURN" \
@@ -1316,7 +1377,7 @@ assert "откат не удался: lock боя всё равно как до 
 
 # Группы независимы: у каждой свой каталог (дерево, пакет, память заглушки, вывод), поэтому
 # они идут параллельно. Группа, не дошедшая до конца, считается провалом.
-GROUPS_ALL=(style package battle vars pre success env filled mask fail)
+GROUPS_ALL=(style package battle vars pre success env filled noproj mask fail)
 # PATCH144_TEST_GROUPS="battle pre" - только эти группы (для отладки).
 read -ra GROUPS_ALL <<<"${PATCH144_TEST_GROUPS:-${GROUPS_ALL[*]}}"
 JOBS="${PATCH144_TEST_JOBS:-$(nproc)}"
