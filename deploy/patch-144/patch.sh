@@ -6,12 +6,13 @@
 # compose.project.yml (замена файлом пакета: только переменные app PROJECT_APP_* ниже -
 # PRICE_RELEVANCE_RECHECK_DROPPED, PRICE_RELEVANCE_TEMPERATURE и PRICE_RELEVANCE_DIRECT_ROUTE, по
 # умолчанию выключены); строки .env - только из ENV_LINES (каждая: заменить, если есть, иначе
-# дописать): по замеру связного 09.12 - PRICE_RELEVANCE_TEMPERATURE=0; повтор отсеянных и прямой
-# маршрут не включаются (OWNER-RUNBOOK.md раздел 3). Переменные patch-141 (PATCH141_APP_KEYS)
-# патч не задаёт и не меняет: у нового app те же значения (сверка по хэшам и `compose exec app
-# printenv`). Прочие файлы compose, прочие строки .env и секреты патч не меняет. Миграций нет,
-# база не меняется. Прежнее состояние боя - ТОЛЬКО после patch-141 (lock 1.3.3-pragmatika.7,
-# сумма закреплена); иначе отказ «сначала patch-141». Шлюз не меняется.
+# дописать): PRICE_RELEVANCE_TEMPERATURE=0 и PRICE_RELEVANCE_DIRECT_ROUTE=true (замеры связного
+# и решение владельца 09.12); повтор отсеянных не включается (OWNER-RUNBOOK.md раздел 3).
+# Переменные patch-141 (PATCH141_APP_KEYS) патч не задаёт и не меняет: у нового app те же
+# значения (сверка по хэшам и `compose exec app printenv`). Прочие файлы compose, прочие строки
+# .env и секреты патч не меняет. Миграций нет, база не меняется. Прежнее состояние боя - ТОЛЬКО
+# после patch-141 (lock 1.3.3-pragmatika.7, сумма закреплена); иначе отказ «сначала patch-141».
+# Шлюз не меняется.
 #
 # Использование:
 #   bash patch.sh [--preflight-only] [--signatures-verified ФАЙЛ] [--images-tar ФАЙЛ]
@@ -135,15 +136,16 @@ PATCH141_APP_KEYS=(SESSION_SUMMARY_WAIT_MS PRICE_RELEVANCE_MAX_NAMES WEB_FETCH_M
 # одна копия .env до правок (делается и при пустом списке). Имена обязан передавать app compose
 # (compose.base.yml платформы или compose.project.yml). По замеру связного 09.12 (RUNBOOK 5ц,
 # OWNER-RUNBOOK.md раздел 3): температура 0 запросов проверки строк прайса - 0 ложных отсевов,
-# ответов 400 нет; повтор отсеянных хуже - не задаётся. ДОЛЖЕН совпадать с ENV_LINES
-# tools/build-patch-144-package.sh.
-ENV_LINES=(PRICE_RELEVANCE_TEMPERATURE=0)
+# ответов 400 нет; повтор отсеянных хуже - не задаётся. Прямой маршрут (без псевдонимизатора,
+# с очисткой ПДн по WEB_PAGE_PII_STRIP) - «да» владельца 09.12 (OWNER-RUNBOOK.md раздел 3.1):
+# замер direct, 10 прогонов с температурой 0 - маршрут webpage, ложных отсевов и оставлений 0,
+# echoMismatch 0, все ответы 200. Умолчание compose остаётся false: включает только строка .env,
+# откат по копии .env выключает. ДОЛЖЕН совпадать с ENV_LINES tools/build-patch-144-package.sh.
+ENV_LINES=(PRICE_RELEVANCE_TEMPERATURE=0 PRICE_RELEVANCE_DIRECT_ROUTE=true)
 # Переменные app, которые патч НЕ пишет в .env, но значение которых после замены обязано быть
-# таким (умолчание compose.project.yml пакета): повтор отсеянных строк и прямой маршрут
-# проверки строк (без псевдонимизатора; до «да» владельца, OWNER-RUNBOOK.md раздел 3) выключены.
-# Переменной из ENV_LINES здесь быть не должно (иначе отказ): включённую владельцем переменную
-# перенести отсюда в ENV_LINES.
-ENV_EXPECT_DEFAULT=(PRICE_RELEVANCE_RECHECK_DROPPED=false PRICE_RELEVANCE_DIRECT_ROUTE=false)
+# таким (умолчание compose.project.yml пакета): повтор отсеянных строк выключен. Переменной из
+# ENV_LINES здесь быть не должно (иначе отказ).
+ENV_EXPECT_DEFAULT=(PRICE_RELEVANCE_RECHECK_DROPPED=false)
 # compose.project.yml пакета (из корня пакета) отличается от эталона боя ТОЛЬКО строками
 # `      ИМЯ: ${ИМЯ:-умолчание}` переменных app: добавлены PROJECT_APP_NEW_VARS (ИМЯ=умолчание),
 # сменили умолчание PROJECT_APP_NEW_DEFAULTS (ИМЯ=новое умолчание), убраны

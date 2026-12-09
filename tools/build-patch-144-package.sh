@@ -3,10 +3,10 @@
 # меняется ОДИН образ - app, образ проекта 1.3.3-pragmatika.8; из файлов дерева patch.sh
 # заменяет images.lock и compose.project.yml (только если списки PROJECT_APP_* не пусты; сейчас -
 # три новые переменные проверки строк прайса) и пишет строки .env ENV_LINES
-# (PRICE_RELEVANCE_TEMPERATURE=0); миграций нет): каталог, который переносят на боевой хост и
-# запускают там `bash patch.sh` (см. OWNER-RUNBOOK.md). Ставится ТОЛЬКО поверх боя после
-# patch-141 (lock 1.3.3-pragmatika.7, сумма ключей закреплена ниже). Платформа не меняется
-# (1.3.3). Шлюз не меняется. Красная зона: запускает владелец.
+# (PRICE_RELEVANCE_TEMPERATURE=0, PRICE_RELEVANCE_DIRECT_ROUTE=true); миграций нет): каталог,
+# который переносят на боевой хост и запускают там `bash patch.sh` (см. OWNER-RUNBOOK.md).
+# Ставится ТОЛЬКО поверх боя после patch-141 (lock 1.3.3-pragmatika.7, сумма ключей закреплена
+# ниже). Платформа не меняется (1.3.3). Шлюз не меняется. Красная зона: запускает владелец.
 #
 # Использование:
 #   bash tools/build-patch-144-package.sh --out КАТАЛОГ --lock ФАЙЛ --prev-lock ФАЙЛ
@@ -111,10 +111,10 @@ PENDING_MARK="уточнить по итоговой ветке"
 CLI_FILE="src/background-cli.ts"
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
 # ДОЛЖНЫ совпадать с одноимёнными списками patch.sh. Новые переменные проверки строк прайса в
-# compose.project.yml по умолчанию выключены; строкой .env по замеру связного 09.12 задаётся
-# только температура 0 (повтор отсеянных хуже - не включается; прямой маршрут - до «да»
-# владельца).
-ENV_LINES=(PRICE_RELEVANCE_TEMPERATURE=0)
+# compose.project.yml по умолчанию выключены; строками .env задаются температура 0 (замер
+# связного 09.12) и прямой маршрут («да» владельца 09.12, замер direct); повтор отсеянных хуже -
+# не включается.
+ENV_LINES=(PRICE_RELEVANCE_TEMPERATURE=0 PRICE_RELEVANCE_DIRECT_ROUTE=true)
 PROJECT_APP_NEW_VARS=(PRICE_RELEVANCE_RECHECK_DROPPED=false PRICE_RELEVANCE_TEMPERATURE=
   PRICE_RELEVANCE_DIRECT_ROUTE=false)
 PROJECT_APP_NEW_DEFAULTS=()
