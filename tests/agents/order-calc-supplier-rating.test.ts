@@ -333,21 +333,29 @@ describe('рейтинг в шорт-листе', () => {
     );
   });
 
+  /**
+   * Рейтинг из строки шорт-листа убран (п.9, patch-142): он считается и ставит порядок, поэтому
+   * проверяется по сохранённой строке поставщика, а текст - на то, что рейтинга в нём нет.
+   */
   async function build(): Promise<string> {
     const input = { requestId: REQUEST_ID };
     await searchKnowledgeSuppliers.execute(input, deps, CTX);
     await buildShortlist.execute(input, deps, CTX);
     const proposal = await loadProposal(deps, REQUEST_ID);
     if (proposal === null) throw new Error('шорт-лист не сохранён');
-    return buildChoiceMessage(proposal).text;
+    const text = buildChoiceMessage(proposal).text;
+    expect(text).not.toContain('Рейтинг');
+    const own = proposal.entries.find((entry) => entry.supplierId === 's1');
+    const why = own?.ratingRationale === undefined ? '' : `: ${own.ratingRationale}`;
+    const source = own?.ratingSource === 'model' ? 'оценка модели' : 'по правилу';
+    return own?.rating === undefined || own.rating === null
+      ? 'нет данных'
+      : `${String(own.rating).replace('.', ',')} из 5 (${source})${why}`;
   }
 
-  test('оценка модели с обоснованием и пометкой; без сигналов рейтинг - «нет данных»', async () => {
+  test('оценка модели с обоснованием и пометкой; в строке шорт-листа рейтинга нет', async () => {
     const text = await build();
-    expect(text).toContain(`Рейтинг: 5 из 5 (оценка модели): ${GOOD_VERDICT.rationale}`);
-    // Этап 118: строка рейтинга есть у всех, без оценки - «нет данных».
-    expect(text).not.toContain('нет оценки');
-    expect(text).toContain('Рейтинг: нет данных');
+    expect(text).toBe(`5 из 5 (оценка модели): ${GOOD_VERDICT.rationale}`);
     // Поставщик без карточки/сигналов модели не стоил ни одного вызова.
     expect(rater.calls).toBe(1);
   });
@@ -367,14 +375,14 @@ describe('рейтинг в шорт-листе', () => {
       cache: new MemorySupplierRatingCache(),
     };
     const text = await build();
-    expect(text).toContain('Рейтинг: 4,5 из 5 (по правилу)');
+    expect(text).toBe('4,5 из 5 (по правилу)');
     expect(text).not.toContain('оценка модели');
   });
 
   test('без оценщика в зависимостях - только правило', async () => {
     deps.supplierRating = undefined;
     const text = await build();
-    expect(text).toContain('Рейтинг: 4,5 из 5 (по правилу)');
+    expect(text).toBe('4,5 из 5 (по правилу)');
   });
 
   test('результат инструмента для модели обоснование не содержит', async () => {

@@ -1,0 +1,11 @@
+--- tests/application/agents/shortlist-latest-price.test.ts
++++ tests/application/agents/shortlist-latest-price.test.ts
+@@ -123,7 +123,7 @@
+       ],
+     };
+     const text = entryLines(entry, 0).join('\n');
+-    expect(text).toContain('81,37 ₽ (прайс от 03.10.2026) (с НДС)');
++    expect(text).toContain('81,37 ₽ (прайс от 03.10.2026), с НДС');
+     expect(text).not.toContain('старше года');
+   });
+ 

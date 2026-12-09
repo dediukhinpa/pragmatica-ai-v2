@@ -147,6 +147,12 @@ interface SupplierDetails {
    * в названии и категориях карточки слов позиции нет.
    */
   cardGroup?: string | undefined;
+  /**
+   * Строки прайса поставщика нашлись, но проверка соответствия моделью не удалась (аварийная
+   * страховка patch-142): строк и цен у него нет, в списке он идёт ниже проверенных, в том числе
+   * интернет-кандидатов, с пометкой «товары не проверены». Решение - `UNCHECKED_GOODS_POLICY`.
+   */
+  goodsUnchecked?: true | undefined;
   /** Рейтинг 1..5 по карточке; `null` и отсутствие - «нет оценки» (не ноль). */
   rating?: number | null | undefined;
   /** `model` - оценка модели; нет пометки при наличии оценки - запасное правило. */
@@ -196,6 +202,7 @@ const supplierDetailsShape = {
   website: z.string().min(1).optional(),
   specialization: z.string().min(1).optional(),
   cardGroup: z.string().min(1).max(CARD_GROUP_MAX_CHARS).optional(),
+  goodsUnchecked: z.literal(true).optional(),
   rating: z.number().min(CANDIDATE_RATING_MIN).max(CANDIDATE_RATING_MAX).nullable().optional(),
   ratingSource: z.literal(MODEL_RATING_SOURCE).optional(),
   ratingRationale: z.string().min(1).max(SUPPLIER_RATING_RATIONALE_MAX_LENGTH).optional(),
@@ -204,6 +211,16 @@ const supplierDetailsShape = {
   webFields: z.array(z.enum(WEB_FIELDS)).min(1).optional(),
   telegramFields: z.array(z.enum(TELEGRAM_FIELDS)).min(1).optional(),
 };
+
+/**
+ * Что делать с поставщиком, строки прайса которого модель не смогла проверить (patch-142, п.3;
+ * предложение координатора 08.12, ждёт подтверждения владельца - меняется одной правкой здесь):
+ * - `mark_below_checked` - поставщик идёт без строк с пометкой «товары не проверены», ниже всех
+ *   проверенных (база, канал, интернет);
+ * - `drop` - поставщика в списке нет.
+ * Строки в обоих случаях не показываются (как «тот же товар» - никогда).
+ */
+export const UNCHECKED_GOODS_POLICY: 'mark_below_checked' | 'drop' = 'mark_below_checked';
 
 /** Поставщик-кандидат, найденный одним источником. */
 export interface SupplierCandidate extends SupplierDetails {
@@ -282,6 +299,12 @@ export interface ShortlistEntry extends SupplierDetails {
    * указан, в показе «вид не указан»; поля нет - карточку не прочитали (сбой, прежняя запись).
    */
   kinds?: SupplierKind[] | undefined;
+  /**
+   * Агент определял вид карточки без вида при составлении шорт-листа и не определил: сомнение
+   * или признаков нет (patch-143, Z6). В карточку ничего не записано; строка показывает «вид не
+   * определён». Нет поля - вид в карточке есть, найден или не определялся.
+   */
+  kindUndetermined?: true | undefined;
   /** Предложения карточки, подходящие запросу (`matchOfferings`). */
   offerings?: ShortlistOffering[] | undefined;
   /** Поставщик наносит, но технология в заявке не названа: подобрать прайс не к чему. */
@@ -330,6 +353,7 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   reason: z.string().min(1).max(SHORTLIST_CODE_REASON_MAX_CHARS).optional(),
   siteCheck: siteCheckSchema.optional(),
   kinds: z.array(z.enum(SUPPLIER_KINDS)).optional(),
+  kindUndetermined: z.literal(true).optional(),
   offerings: z.array(shortlistOfferingSchema).optional(),
   technologyMissing: z.literal(true).optional(),
   webDetails: z.array(webDetailSchema).optional(),
@@ -482,6 +506,7 @@ interface Group {
   website: string | undefined;
   specialization: string | undefined;
   cardGroup: string | undefined;
+  goodsUnchecked: boolean;
   rating: number | null | undefined;
   ratingSource: RatingSource | undefined;
   ratingRationale: string | undefined;
@@ -563,6 +588,7 @@ export function mergeCandidates(
         website: undefined,
         specialization: undefined,
         cardGroup: undefined,
+        goodsUnchecked: false,
         rating: undefined,
         ratingSource: undefined,
         ratingRationale: undefined,
@@ -599,6 +625,7 @@ export function mergeCandidates(
       group.website ??= candidate.website;
       group.specialization ??= candidate.specialization;
       group.cardGroup ??= candidate.cardGroup;
+      group.goodsUnchecked ||= candidate.goodsUnchecked === true;
     }
     // Рейтинг, источник и обоснование берутся вместе из одного кандидата. Условие прежнее
     // (`??=`): пока оценки нет (undefined или null), её занимает следующий кандидат, в том
@@ -683,6 +710,8 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.website === undefined ? {} : { website: group.website }),
     ...(group.specialization === undefined ? {} : { specialization: group.specialization }),
     ...(group.cardGroup === undefined ? {} : { cardGroup: group.cardGroup }),
+    // Пометка - только у строки без единой цены: цена из другого источника её снимает.
+    ...(group.goodsUnchecked && !groupHasPrice(group) ? { goodsUnchecked: true as const } : {}),
     ...(group.rating === undefined ? {} : { rating: group.rating }),
     ...(group.ratingSource === undefined ? {} : { ratingSource: group.ratingSource }),
     ...(group.ratingRationale === undefined ? {} : { ratingRationale: group.ratingRationale }),
@@ -694,6 +723,13 @@ function toEntry(group: Group): ShortlistEntry {
       ? {}
       : { telegramFields: telegramFieldsOfGroup(group) }),
   };
+}
+
+/** Есть ли у группы хоть одна цена (прайс, страница сайта). */
+function groupHasPrice(group: Group): boolean {
+  return (
+    group.prices.size > 0 || group.webPrice !== undefined || (group.webPrices?.length ?? 0) > 0
+  );
 }
 
 /** Поля группы из канала в порядке перечня; «цены» - если хоть одна цена группы из канала. */

@@ -17,22 +17,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6167,
+        "inputTokens": 6294,
         "outputTokens": 18
       },
       "latencyMs": 400,
-      "requestHash": "e8ac8ae63a187101f82af43f80cdb7f7284f9d81783a8bf3a61875791320d83e"
+      "requestHash": "fe8a630fb69ab26d04fbb13f582750169e7d7d9920f0c92bf93dd77f89e8841d"
     },
     {
       "content": "Шаблона «акт сверки» нет. Какой шаблон взять или положить его на диск?",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 6238,
+        "inputTokens": 6365,
         "outputTokens": 18
       },
       "latencyMs": 400,
-      "requestHash": "571fb1ccd27a90aeddb1b771d70e96f1beb2e4071a9dbf48176fa996c01bc642"
+      "requestHash": "56e5858827114d1d5856b22e7db2d36c2c6e92b4efe5c36a30cc927eb25e8611"
     }
   ],
   "synthetic": true

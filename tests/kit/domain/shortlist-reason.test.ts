@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { MarketPriceSample } from '../../../src/kit/domain/market-price';
 import type { ShortlistEntry } from '../../../src/kit/domain/shortlist';
 import {
+  UNCHECKED_GOODS_TEXT,
   shortlistReasonText,
   withShortlistReasons,
 } from '../../../src/kit/domain/shortlist-reason';
@@ -147,5 +148,13 @@ describe('«Почему в списке»: критерий считает ко
     expect(rows[1]?.reason).toBe(
       'найден в базе по товару заявки, цен в прайсах нет; нет данных: срок, сайт',
     );
+  });
+});
+
+describe('поставщик с непроверенными товарами (patch-142)', () => {
+  test('строка говорит «товары не проверены» и не говорит «тот же товар»', () => {
+    const text = shortlistReasonText(entry({ goodsUnchecked: true }), true);
+    expect(text).toContain(UNCHECKED_GOODS_TEXT);
+    expect(text).not.toContain('тот же товар');
   });
 });

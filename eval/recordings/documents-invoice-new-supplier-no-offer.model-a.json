@@ -18,22 +18,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 8454,
+        "inputTokens": 8581,
         "outputTokens": 27
       },
       "latencyMs": 400,
-      "requestHash": "64dff8a26152c7e20f494ccfd8ebd3345756ffc08fee893f5dfaa65b27682140"
+      "requestHash": "8410ffaa58f915a56476a179371e060de8896eea9719afc5d95a30e61582fe47"
     },
     {
       "content": "Счёт подготовлен по данным из запроса.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 8554,
+        "inputTokens": 8681,
         "outputTokens": 10
       },
       "latencyMs": 400,
-      "requestHash": "c9db3b024d14aa2f64d46d8d291c8c830a1f76f27af263b3fa7a7bc9f7d99497"
+      "requestHash": "47467a68277431a0afc0caeefbbc7ea4096bdbd6131a63b4a2fc6cfaecfe60fe"
     }
   ],
   "synthetic": true

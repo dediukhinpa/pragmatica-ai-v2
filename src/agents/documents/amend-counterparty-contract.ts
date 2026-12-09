@@ -10,7 +10,7 @@ import { base64Of } from '@business-ai/core';
 import type { BitrixAttachment, ChatFile } from '@business-ai/core';
 import { sha256HexSync } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
-import { joinKey, requirePort, toStoredJson } from '@business-ai/core';
+import { joinKey, requirePort, toStoredJson, turnPredecessor } from '@business-ai/core';
 import { assertEmployeeChatTurn } from '@business-ai/core';
 import { attachmentsSignal } from '../order-calc/attachment-context';
 import { releaseAttachments } from '../shared/attachment-release';
@@ -364,9 +364,14 @@ export const amendCounterpartyContract = defineTool<AmendInput, AmendOutput, Doc
     'readChatAttachmentsPaged перед этим вызывать не нужно.',
   inputSchema,
   outputSchema,
-  // Другой присланный файл (повторная отправка исправленного договора) - новая операция.
-  idempotencyPredecessor: async (_input, deps, threadId) =>
-    (deps.botFiles?.recent(threadId) ?? []).map((file) => file.fileId).join(','),
+  // Другой присланный файл (повторная отправка исправленного договора) - новая операция, и так
+  // же новая реплика сотрудника: без хода тот же договор с теми же параметрами уходил один раз,
+  // дальше кэш молча отвечал «отправлено». Повтор того же хода файл не дублирует.
+  idempotencyPredecessor: async (_input, deps, threadId, turnNumber) =>
+    joinKey(
+      (deps.botFiles?.recent(threadId) ?? []).map((file) => file.fileId).join(','),
+      turnPredecessor(threadId, turnNumber),
+    ),
   async execute(input, deps, context): Promise<AmendOutput> {
     assertEmployeeChatTurn(context);
     const amender = requirePort(deps.contractAmender, 'дополнение договора исполнителя');
@@ -533,7 +538,8 @@ export const amendCounterpartyContract = defineTool<AmendInput, AmendOutput, Doc
           content: amended.bytes,
         };
         const threadId = deps.reviewerThreadId ?? context.threadId;
-        // Тот же файл с теми же параметрами уходит один раз; ключ канала включает тред получателя.
+        // Тот же файл с теми же параметрами уходит один раз за ход; ключ канала включает тред
+        // получателя и реплику сотрудника (запись «ожидает проверки» - по ключу без реплики).
         const key = joinKey(
           'contract-amend',
           sha256HexSync(base64Of(picked.file.bytes)),
@@ -574,7 +580,7 @@ export const amendCounterpartyContract = defineTool<AmendInput, AmendOutput, Doc
           employeeThreadId: context.threadId,
           fileThreadId: threadId,
           file,
-          key,
+          key: joinKey(key, turnPredecessor(context.threadId, context.turnNumber)),
           report: {
             fileName: amended.fileName,
             filled: done,

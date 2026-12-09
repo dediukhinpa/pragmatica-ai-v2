@@ -51,8 +51,24 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   contact_autosave: 'info',
   contact_autosave_failed: 'warning',
   contact_autosave_audit_failed: 'warning',
+  // patch-143: итог запроса к ЕГРЮЛ (только статус) и страница реестра, закрытая robots.txt.
+  contact_autosave_egrul: 'info',
+  registry_robots_disallowed: 'info',
+  // patch-143, Z4: итог тика ночного дообогащения (только числа) и тик, пропущенный из-за
+  // идущего; сбой источника или старая ошибка карточки - warning (карточка ждёт повтора).
+  supplier_auto_enrich: 'info',
+  supplier_auto_enrich_busy: 'info',
+  supplier_auto_enrich_failed: 'warning',
+  supplier_auto_enrich_audit_failed: 'warning',
   supplier_digest: 'info',
   supplier_digest_failed: 'warning',
+  // patch-140, схема v2 чтения сайта для сводки: числа хода и сбои её шагов. Сбой шага не
+  // мешает сводке - схема идёт запасным путём (слова, прежние страницы).
+  supplier_digest_pages: 'info',
+  supplier_digest_pages_failed: 'warning',
+  supplier_digest_pick_failed: 'warning',
+  supplier_digest_embed_failed: 'warning',
+  supplier_digest_page_failed: 'info',
   industry_sites: 'info',
   industry_sites_search_failed: 'warning',
   industry_sites_read_failed: 'warning',
@@ -128,6 +144,10 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // шорт-лист собирается без группировки по виду.
   shortlist_supply_kind: 'info',
   shortlist_pool_kinds_failed: 'warning',
+  // patch-143 Z6: вид карточек без вида при шорт-листе (числа), сбой определения и журнала.
+  shortlist_kind_detect: 'info',
+  shortlist_kind_detect_failed: 'warning',
+  shortlist_kind_audit_failed: 'warning',
   // Веб-поиск с моделью: сбой не ломает ход, есть запасной путь (запросы по названиям позиций,
   // кандидат без обогащения), поэтому warning, а не serious.
   web_enrich_model_failed: 'warning',
@@ -140,11 +160,14 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Этап 121: гибридный поиск по прайсам. Сбой эмбеддингов - поиск по словам, импорт цел.
   price_embeddings_failed: 'warning',
   price_search_embed_failed: 'warning',
-  // Проверка строк прайсов моделью: сбой или недостоверный ответ ничего не убирает.
+  // Проверка строк прайсов моделью: сбой пачки - деление пополам; не ответившие строки идут
+  // непроверенными, не как «тот же товар» (patch-142).
   price_relevance_failed: 'warning',
   // info
   price_embeddings_filled: 'info',
   price_relevance_check: 'info',
+  // Итог пачек проверки цен (patch-142): ответившие, деления, непроверенные строки - числа.
+  price_relevance_batches: 'info',
   // Этап 121: обогащение карточек поставщиков через интернет; сбой не убирает поставщика из списка.
   supplier_enrich: 'info',
   supplier_enrich_failed: 'warning',
@@ -247,6 +270,13 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   order_mail_index_backfilled: 'info',
   order_reply_legacy_sent_skipped: 'info',
   order_reply_mailbox_not_connected: 'info',
+  // patch-141 N: привязка ответа поставщика без метки - сбой и неразборчивый ответ модели
+  // (письмо уходит сотруднику на выбор заявки), пропуск и итог сверки по смыслу.
+  order_reply_match_failed: 'warning',
+  order_reply_match_unparsed: 'warning',
+  order_reply_match_skipped: 'info',
+  order_reply_content_match: 'info',
+  order_reply_unknown_sender_skipped: 'info',
   order_request_text_prepared: 'info',
   order_selection_index_backfilled: 'info',
   price_file_authorship: 'info',

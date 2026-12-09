@@ -1,0 +1,27 @@
+--- src/application/agents/site-export/send-template-file.ts
++++ src/application/agents/site-export/send-template-file.ts
+@@ -1,7 +1,7 @@
+ import { z } from 'zod';
+ import { localDateKey } from '@business-ai/core';
+ import { DEFAULT_BUSINESS_TIMEZONE } from '../../../domain/monitoring';
+-import { defineTool } from '@business-ai/core';
++import { defineTool, turnPredecessor } from '@business-ai/core';
+ import { assertEmployeeChatTurn } from '@business-ai/core';
+ import type { SiteExportDeps } from './deps';
+ import { readTurnSends, recordSend } from './send-ledger';
+@@ -122,9 +122,12 @@
+         ...sizeNotice,
+       };
+     }
+-    // Ключ с номером версии и вызовом: каждая выдача уходит отдельным файлом, повтор того же
+-    // вызова после сбоя канала не задвоит файл.
+-    const key = `site-template-file:${loaded.id}:${loaded.record.revision}:${context.operationId}`;
++    // Ключ с номером версии, тредом и репликой сотрудника: каждая версия уходит отдельным файлом,
++    // новая реплика выдаёт ту же версию снова, а повтор хода (ретрай, возобновление) не задвоит
++    // файл. Идентификатор вызова в ключ не входит: рантайм не обязан его давать (без него это
++    // «имя + аргументы», одинаковые в каждой реплике), и тогда канал молча отбрасывал повтор.
++    const turn = turnPredecessor(context.threadId, context.turnNumber);
++    const key = `site-template-file:${loaded.id}:${loaded.record.revision}:${turn}`;
+     try {
+       // Подпись кода не добавляем: отчёт о заполнении пишет модель, и два сообщения о том же
+       // файле дублировали бы друг друга (автор отчёта один - модель). Подпись есть, только если

@@ -72,10 +72,10 @@ describe('buildShortlistSheets', () => {
 
   test('столбцы по ТЗ, строка на поставщика, ширина строк равна числу столбцов', () => {
     expect(main.columns).toEqual([...SHORTLIST_COLUMNS]);
-    // Порядок колонок задан владельцем.
+    // Порядок колонок задан владельцем; «Стоимость», «Минимальная цена», «Рейтинг» с
+    // обоснованием и «Город/адрес» убраны (п.9, patch-142).
     expect([...SHORTLIST_COLUMNS]).toEqual([
-      '№', 'Поставщик', 'Источник', 'Стоимость', 'Минимальная цена', 'Срок', 'Рейтинг',
-      'Обоснование рейтинга', 'Город/адрес', 'Контакты', 'Сайт', 'Пометки',
+      '№', 'Поставщик', 'Источник', 'Срок', 'Контакты', 'Сайт', 'Пометки',
       // П.9 (01.12.2026): новые столбцы - после прежних.
       'Вид', 'Артикулы', 'Контрактная продукция', 'Нанесение', 'Почему в списке',
     ]);
@@ -84,49 +84,44 @@ describe('buildShortlistSheets', () => {
     expect(column(main, '№')).toEqual([1, 2, 3, 4]);
   });
 
-  test('полная строка: все цены, минимальная, рейтинг, сайт', () => {
+  test('полная строка: все цены - артикулами, сайт; рейтинга и города нет', () => {
     const [row] = main.rows;
     const at = (name: string): unknown => row?.[(main.columns as readonly string[]).indexOf(name)];
-    expect(at('Город/адрес')).toBe('Казань (ул. Складская, 5)');
-    expect(String(at('Стоимость')).split('\n')).toHaveLength(4);
-    expect(String(at('Стоимость'))).toContain('приблизительно');
-    expect(String(at('Стоимость'))).toContain('Болт');
-    expect(String(at('Минимальная цена'))).toContain('Арматура: ');
-    expect(String(at('Минимальная цена'))).not.toContain('ср.');
-    // Приблизительная цена в минимальную не входит.
-    expect(String(at('Минимальная цена'))).not.toContain('Шайба');
-    expect(at('Обоснование рейтинга')).toBe('оценка модели: давно работаем');
+    // Без отобранных артикулов строки прайса показываются артикулами (п.9).
+    expect(String(at('Артикулы')).split('\n')).toHaveLength(4);
+    expect(String(at('Артикулы'))).toContain('приблизительно');
+    expect(String(at('Артикулы'))).toContain('Болт');
+    expect(JSON.stringify(main)).not.toContain('давно работаем');
+    expect(JSON.stringify(main)).not.toContain('Казань');
     expect(at('Сайт')).toBe('https://one.test/price');
   });
 
-  test('минимальная цена - наименьшая в группе, а не средняя (п.6)', () => {
-    const prices = [300, 100, 500].map((amount) => ({
-      amount, currency: 'RUB', item: 'Кружка',
-    }));
-    const [sheet] = buildShortlistSheets(proposal([entry(1, { prices })]));
-    if (sheet === undefined) throw new Error('нет листа');
-    const shown = String(column(sheet, 'Минимальная цена')[0]);
-    expect(shown).toMatch(/^Кружка: 100(?!\d)/u);
-    expect(shown).not.toContain('300');
-    expect(shown.split('\n')).toHaveLength(1);
-  });
-
   test('веб-цена с пометкой «ИЗ ИНТЕРНЕТА»; черновик и «нет контактов» не помечаются', () => {
-    expect(String(column(main, 'Стоимость')[1])).toContain('(ИЗ ИНТЕРНЕТА)');
-    expect(String(column(main, 'Минимальная цена')[1])).toContain('(ИЗ ИНТЕРНЕТА)');
+    expect(String(column(main, 'Артикулы')[1])).toContain('(ИЗ ИНТЕРНЕТА)');
     expect(column(main, 'Пометки')[2]).toBe('');
     expect(JSON.stringify(sheets)).not.toContain('нет контактов');
     expect(JSON.stringify(sheets)).not.toContain('не проверено, создана автоматически');
     expect(column(main, 'Пометки')[0]).toBe('');
   });
 
+  test('товары не проверены: пометка и вместо артикулов - прямо, без «нет данных»', () => {
+    const [sheet] = buildShortlistSheets(
+      proposal([entry(1, { goodsUnchecked: true, kinds: ['stock'] })]),
+    );
+    if (sheet === undefined) throw new Error('нет листа');
+    expect(String(column(sheet, 'Пометки')[0])).toBe('товары не проверены');
+    expect(String(column(sheet, 'Артикулы')[0])).toBe(
+      'товары не проверены: строки прайса не показаны',
+    );
+  });
+
   test('колонки ТЗ без сведений - «нет данных», остальное пусто', () => {
     const empty = main.rows[3] ?? [];
     const at = (name: string): unknown => empty[(main.columns as readonly string[]).indexOf(name)];
-    for (const name of ['Стоимость', 'Срок', 'Рейтинг', 'Город/адрес', 'Контакты']) {
+    for (const name of ['Срок', 'Контакты']) {
       expect(at(name)).toBe('нет данных');
     }
-    for (const name of ['Минимальная цена', 'Обоснование рейтинга', 'Сайт', 'Пометки']) {
+    for (const name of ['Сайт', 'Пометки', 'Артикулы']) {
       expect(at(name)).toBe('');
     }
     expect(JSON.stringify(sheets)).not.toContain('не указано');

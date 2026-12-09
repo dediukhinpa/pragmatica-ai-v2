@@ -19,7 +19,7 @@
         "outputTokens": 15
       },
       "latencyMs": 650,
-      "requestHash": "ca4366ffdaa87aab6595925378c8564906ff12f6522088be872a50bae6fc37e2"
+      "requestHash": "3e08cae3f93b892f7eed89b50eb7c21d0bf5cab1d7ccbc3251aa4033218c6da3"
     },
     {
       "content": "",
@@ -38,7 +38,7 @@
         "outputTokens": 33
       },
       "latencyMs": 650,
-      "requestHash": "f742c16bd8b058e5af84e0ae61412ad7658c46b5563cd404f408fad086d83866"
+      "requestHash": "8e712a1da5328d68d1d17e0fd00a63604612fac32626182cb3c3638762007721"
     },
     {
       "content": "",
@@ -58,7 +58,7 @@
         "outputTokens": 36
       },
       "latencyMs": 650,
-      "requestHash": "779ac56413e346c99c33f9c1b87b2f4119d887c7e063ad4326881176826080b9"
+      "requestHash": "32d4e1d4ec711b0eb95828d8ad80e976fef085023d081721310348c27c247b94"
     },
     {
       "content": "",
@@ -85,7 +85,7 @@
         "outputTokens": 51
       },
       "latencyMs": 650,
-      "requestHash": "1be5207f229e8462fbdacbf804f1a97d0d74f938ff8b46a158722a3d7066cfef"
+      "requestHash": "a40a0ae831e87e18100f4d0042b992bbb5a0dd6b58bd3ce45760cf9e42abb399"
     },
     {
       "content": "Готово, файл отправил вам. Что изменено: страница 1, текст «Итого за единицу: 1 250,00 USD»: было 1250, стало 1300. Как называется поставщик? Обновить цены этих позиций в базе?",
@@ -96,7 +96,7 @@
         "outputTokens": 45
       },
       "latencyMs": 650,
-      "requestHash": "dc25766f83688ea7ed290e71c42b714b2495b75f8ae20d94eb16edf49dc1f4f2"
+      "requestHash": "2ac539a27d41e59abad718f1caf5a270a9e3dae798d005f3d91eaea7bbbb5b1e"
     }
   ],
   "synthetic": true

@@ -34,8 +34,11 @@ import { buildBackgroundCommands, buildCrmRunner } from '../background-wiring';
 import { HttpSignatoryInflector } from '../adapters/http-signatory-inflector';
 import { dealRequestsOf } from '../adapters/deal-request-ports';
 import { contractorsOf } from '../adapters/contractor-ports';
+import { newSupplierCardsOf } from '../adapters/supplier-new-cards';
 import { PlatformBackedCrm } from '../adapters/platform-crm';
 import { XlsxFormWorkbook } from '../adapters/xlsx-form-workbook';
+import { projectWebPageReader } from '../adapters/decoding-web-page-reader';
+import { projectTableExporter } from '../adapters/styled-table-exporter';
 import { assertCrossChecks, type PragmatikaConfig } from '../config';
 import { restoreLegacyTools } from '../legacy-tools';
 import { HttpContractAmender } from '../kit/adapters/http/http-contract-amender';
@@ -72,6 +75,13 @@ import {
 } from '../kit/domain/price-stale-scope';
 import { pragmatikaPortsOf } from '../ports';
 import { createContactAutosave } from '../supplier-contact-autosave';
+import { EgrulClient } from '../egrul-client';
+import { createRegistryRobots } from '../registry-robots';
+import type { AutoEnrichDeps } from '../supplier-auto-enrich';
+import {
+  AUTO_ENRICH_NIGHT_LIMITS,
+  SwitchableRequestBudget,
+} from '../supplier-auto-enrich-store';
 import {
   setPragmatikaRuntime,
   type MailProposalsRuntime,
@@ -192,7 +202,12 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
       textFirstWarnings: ctx.config.vision.textFirst,
     },
   );
-  const shared = { tableExporter: services.tableExporter, intake: services.intake };
+  // Все xlsx агентов - в общем виде проекта (patch-142): шапка, перенос, ширины, форматы чисел и
+  // дат. Порт платформы оформления не знает; csv по-прежнему собирает платформа.
+  const shared = {
+    tableExporter: projectTableExporter(services.tableExporter),
+    intake: services.intake,
+  };
   const docxLayout = docxLayoutOf(ctx);
   const priceSpots = priceSpotsOf(ctx);
   const prices: PricesDeps = {
@@ -234,6 +249,9 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     // Читатель вложений «Документов» берёт раскладку из тех же зависимостей (`PagedReaderHost`).
     (documents as DocumentsDeps & { docxLayout?: DocxLayoutClient }).docxLayout = docxLayout;
   }
+  // Прямой читатель сайтов платформы - со своим транспортом, распаковывающим gzip/deflate/br
+  // (patch-142, п.4б): те же таймаут и предел байт, защита адреса платформенная.
+  const webPageReader = projectWebPageReader(services.webPageReader, config.webPageFetch);
   const orderCalc: OrderCalcDeps = {
     requests: own.requests,
     suppliers: own.suppliers,
@@ -243,7 +261,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     webSearchLimiter,
     webFetchLimiter: services.webFetchLimiter,
     webUrlReadLimiter: services.webUrlReadLimiter,
-    ...(services.webPageReader === undefined ? {} : { webPageReader: services.webPageReader }),
+    ...(webPageReader === undefined ? {} : { webPageReader }),
     scheduler: services.scheduler,
     chat,
     clock,
@@ -336,6 +354,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
       userAgent: project.MINPROMTORG_USER_AGENT,
     },
     contractors: contractorsOf(ctx.ports.extra),
+    // Флаг выключен - зависимостей нет, и задача из очереди ни базу, ни интернет не тронет.
+    autoEnrich: autoEnrichOf(ctx, orderCalc),
     // Флаг выключен - записи нет, и задача из очереди не тронет ни портал, ни базу.
     crmNightly:
       project.CRM_SUPPLIERS_NIGHTLY_ENABLED === 'true' && crmRunner !== undefined
@@ -367,6 +387,50 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
 
 /** Порты проекта, нужные частям сборки. */
 type OwnPorts = ReturnType<typeof pragmatikaPortsOf>;
+
+/**
+ * Ночное дообогащение поставщиков (patch-143, Z4); флаг выключен или нет порта новых карточек -
+ * `undefined`. Поиск, чтение страниц и аудит - те же, что у агента «Поиск поставщика», но
+ * лимитер чтений сайтов свой: ночной проход не занимает лимиты сотрудников и ограничен бюджетом
+ * ночи. ЕГРЮЛ - свой клиент с пределом запросов ночи, только если людей писать можно.
+ */
+function autoEnrichOf(ctx: Context, orderCalc: OrderCalcDeps): AutoEnrichDeps | undefined {
+  const { project, services } = ctx;
+  const newCards = newSupplierCardsOf(ctx.ports.extra);
+  if (project.SUPPLIER_AUTO_ENRICH_ENABLED !== 'true' || newCards === undefined) return undefined;
+  const own = pragmatikaPortsOf(ctx.ports.extra);
+  const people = project.SUPPLIER_CONTACTS_AUTOSAVE_ENABLED === 'true';
+  const egrulBudget = new SwitchableRequestBudget();
+  const reads = AUTO_ENRICH_NIGHT_LIMITS.reads;
+  const limiter = new WebSearchLimiter({
+    clock: services.clock,
+    maxPerTurn: reads,
+    userMaxPerWindow: reads,
+  });
+  return {
+    suppliers: own.suppliers,
+    prices: own.prices,
+    newCards,
+    state: services.state,
+    clock: services.clock,
+    timezone: project.BUSINESS_TIMEZONE,
+    web: {
+      web: orderCalc.web,
+      webSearchQueryPiiAllowed: orderCalc.webSearchQueryPiiAllowed,
+      webSearchAudit: services.audit,
+      webSearchLog: services.log,
+      webPageReader: orderCalc.webPageReader,
+      webFetchLimiter: limiter,
+      webUrlReadLimiter: limiter,
+    },
+    ...(people ? { egrul: new EgrulClient({ budget: egrulBudget }), egrulBudget } : {}),
+    // Страницы реестров - только разрешённые robots.txt (решение 22); кэш общий с шорт-листом.
+    robots: orderCalc.registryRobots ?? createRegistryRobots(),
+    people,
+    audit: services.audit,
+    log: services.log,
+  };
+}
 
 /** Зависимости агента «Подготовка документов». */
 function buildDocumentsDeps(
@@ -644,7 +708,7 @@ function wireSupplierCards(
     // Цены нужны инструментам карточек (перенос и сверка прайса).
     prices: own.prices,
     parser: deps.prices.parser,
-    tableExporter: services.tableExporter,
+    tableExporter: projectTableExporter(services.tableExporter),
     formWorkbook: new XlsxFormWorkbook(),
     log: services.log,
   };
@@ -653,8 +717,13 @@ function wireSupplierCards(
   deps.siteExport.supplierCards = cardsDeps;
   deps.orderCalc.supplierCards = cardsDeps;
   if (project.SUPPLIER_CONTACTS_AUTOSAVE_ENABLED === 'true') {
-    deps.orderCalc.contactAutosave = createContactAutosave(cardsDeps);
+    // Директор - сначала из ЕГРЮЛ ФНС по ИНН (patch-143), затем со страниц запасных реестров.
+    deps.orderCalc.contactAutosave = createContactAutosave(cardsDeps, {
+      egrul: new EgrulClient(),
+    });
   }
+  // Страницы реестров из выдачи - только разрешённые их robots.txt (patch-143, решение 22).
+  deps.orderCalc.registryRobots = createRegistryRobots();
   // Правило про фото визитки в промпте - только когда фото читаются как текст (режим tokens).
   const cardsOption: { supplierCards?: SupplierCardsAgentOptions } = {
     supplierCards: config.vision.textGate.mode === 'tokens' ? { businessCardPhoto: true } : {},
@@ -665,7 +734,7 @@ function wireSupplierCards(
       buttons: createSupplierCardService(cardsDeps),
       loadTemplate: supplierTemplateLoader(
         project.SUPPLIER_TEMPLATE_PATH,
-        services.tableExporter,
+        projectTableExporter(services.tableExporter),
         services.log,
       ),
     },

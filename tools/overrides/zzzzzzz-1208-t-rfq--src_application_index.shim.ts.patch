@@ -1,0 +1,11 @@
+--- src/application/index.shim.ts
++++ src/application/index.shim.ts
+@@ -80,7 +80,7 @@
+ export { CARD_CREATE_DENIED_NOTE, CardOfferItem, cardCreateVerdict, cardOfferQuestion, lookupNameOfPick, offerItemOfPick, recordSupplierCardDecision, registerCardOffer, siteOriginOf } from './agents/order-calc/supplier-card-offer';
+ export { REGISTRY_READS_PER_SUPPLIER, SUPPLIER_ENRICH_NAMESPACE, SupplierEnrichSettings, enrichFromSite, enrichShownSuppliers } from './agents/order-calc/supplier-enrich';
+ export { CardRating, SUPPLIER_RATING_MAX_MODEL_CALLS, SupplierRatingDeps, SupplierRatingHost, hashSupplierRatingFacts, rateSupplierCards } from './agents/order-calc/supplier-rating';
+-export { SupplierRequestCheckInput, SupplierRequestsPreparedRecord, checkSupplierRequest, recordSupplierRequestsPrepared, withRequestTag } from './agents/order-calc/supplier-request-shared';
++export { SupplierRequestCheckInput, SupplierRequestsPreparedRecord, checkSupplierRequest, recordSupplierRequestsPrepared } from './agents/order-calc/supplier-request-shared';
+ export { TELEGRAM_SEARCH_MAX_POSTS_DEFAULT, TELEGRAM_SEARCH_MAX_POSTS_LIMIT, TELEGRAM_SEARCH_PARTIAL_REASON, TELEGRAM_SOURCE_BUDGET_REASON, TelegramChannelDeps, TelegramPostCache, TelegramPostCacheOptions, TelegramSearchInput, runTelegramSource } from './agents/order-calc/telegram-source';
+ export { WEB_ENRICH_CONCURRENCY, WEB_ENRICH_MAX_CANDIDATES, WEB_ENRICH_MAX_QUERIES, WEB_PLAN_MAX_QUERIES, WEB_SEARCH_PER_TURN_WITH_ENRICH, WebFound, WebItemRequirements, codeOf, enrichWebCandidates, enrichmentQuery, markWebFields, planWebQueries, validateWebQueries, webItemNames, webPricesFields, webProductName, withTimeout } from './agents/order-calc/web-enrichment';
+ export { RefinedWebHits, WEB_CLASSIFY_MAX_DOMAINS, WEB_CLASSIFY_MAX_DROP_SHARE, WEB_HIT_TYPES, parseWebHitVerdicts, refineWebHits } from './agents/order-calc/web-hits';

@@ -1017,6 +1017,14 @@ MAX, канал выключен) и `compose.project.yml` (16 переменн�
 выдача попадает в журнал. Выгрузка больше 500 карточек приходит несколькими файлами по 500,
 каждый из них можно загрузить обратно.
 
+С patch-141 (п.13) в анкете все поля карточки, которые сотрудник может править, кроме исключённых
+с причиной (`FORM_EXCLUDED_FIELDS` в `update-form-layout.ts`: сводка, руководитель и
+мессенджер скрыты по п.1; дубли других колонок и операции правки). Первый лист - «Как заполнить»:
+шаги 1-2-3 и примеры правильно заполненных строк с пометкой «пример, не заполнять»; последний -
+«Справочник колонок». При загрузке эти листы и строки с пометкой не читаются. Сообщение
+сотруднику после отправки (сколько файлов и почему, какие листы) пишет код, модель его не
+пересказывает: ход заканчивается на инструменте.
+
 **Спецификации и формы (п.11)** включаются этой выкаткой (решение владельца 02.12):
 `DOCUMENTS_SPECS_FORMS_ENABLED=true` в `.env` до патча (шаг 5); новый `app` его прочтёт на шаге 4
 патча, после нового `documents` (шаг 2). До запуска патча проверить:
@@ -1157,15 +1165,19 @@ MAX, канал выключен) и `compose.project.yml` (16 переменн�
 - Ищется только недостающее, сначала на сайте поставщика. Показываются дословные цитаты с
   адресом сайта и датой. В карточку ничего не пишется, вызовов модели нет. Правила строгие,
   поэтому находок может быть мало.
-- За один показ проверяются до `SHORTLIST_WEB_DETAILS_SUPPLIERS` поставщиков (5, потолок 10).
-  Если не хватает данных у большего числа, под списком указаны номера непроверенных. Без
-  отраслевых сайтов платных поисков это не добавляет.
-- С `WEB_INDUSTRY_SITES_ENABLED=true` за показ ещё до `SHORTLIST_WEB_DETAILS_SEARCHES`
-  платных поисков (5, потолок 10). Страниц - до `WEB_INDUSTRY_PAGES_PER_SUPPLIER` на
-  поставщика, по умолчанию до 10 за показ.
-- За ход - не больше 10 поставщиков и 10 таких поисков. Счётчик хранится в памяти `app` и
-  после перезапуска начинается заново. Общие лимиты хода и сотрудника действуют сверх
-  этого. Кэша нет, повторная сборка тратит поиски снова.
+- За показ проверяются все строки (patch-142, решение владельца 08.12 «убрать лимит»).
+  `SHORTLIST_WEB_DETAILS_SUPPLIERS` и `SHORTLIST_WEB_DETAILS_SEARCHES` больше не читаются.
+  Без отраслевых сайтов платных поисков это не добавляет, только чтения сайтов.
+- С `WEB_INDUSTRY_SITES_ENABLED=true` у каждого поставщика до
+  `WEB_INDUSTRY_SEARCHES_PER_SUPPLIER` платных поисков (2) и до
+  `WEB_INDUSTRY_PAGES_PER_SUPPLIER` страниц (2): на показ из 10 строк - до 20 поисков.
+- Защита от цикла на ход - не больше 30 поставщиков (три полных показа) и поисков по 2-5 на
+  каждого. Счётчик хранится в памяти `app` и после перезапуска начинается заново. Общие
+  лимиты хода (`WEB_SEARCH_MAX_PER_TURN`, 60) и сотрудника действуют сверх этого. Чтений
+  сайтов за ход - `WEB_FETCH_MAX_PER_TURN` (платформа, 10 по умолчанию; для боя - 60). Страниц
+  по адресу за ход - 12 (платформа, не настраивается). Кэша нет, повторная сборка тратит
+  поиски снова. Строки, до которых проверка не дошла, под списком: «Не успели проверить в
+  интернете (проверка прервана)» - слов о лимите запросов в чате нет.
 - События: `shortlist_web_details` (числа за показ), `shortlist_web_details_failed`.
 
 **«Ещё 10» и Telegram-канал (п.14).** Канал отложен владельцем, его флаг не включать. Пока
@@ -1455,7 +1467,9 @@ sudo docker exec "$PG" psql -U pragmatika pragmatika -c "UPDATE suppliers s \
   шорт-листа, из шаблона Excel и анкеты: мессенджер, бренды, регионы, город производства,
   эксклюзивность, скидка для агентства, сводка, вид поставщика, руководитель. Данные в базе
   остаются, поиск по брендам и регионам работает. Прежний шаблон с этими колонками
-  загружается как раньше.
+  загружается как раньше. С patch-141 (п.13) в анкету вернулись вид поставщика, бренды,
+  регионы, город производства, скидка для агентства и эксклюзивность (раздел о флагах, абзац
+  об анкете); в шаблоне и показе карточки они по-прежнему скрыты.
 - Новых переменных `.env` нет.
 
 **1. Резервная копия базы** - как в `deploy/patch-133/OWNER-RUNBOOK.md`, шаг 1 (`pg_dump -Fc`,
@@ -1834,6 +1848,265 @@ bash tools/build-patch-138-package.sh --out <каталог> --lock <images.lock
 bash tools/build-patch-139-package.sh --out <каталог> --lock <images.lock 1.3.3-pragmatika.6> \
   --prev-lock <lock patch-138> --signatures <вывод verify-signatures.sh> --tgz <архив>
 ```
+
+## 5т. patch-142: воспроизведение ответов модели (проверка цен, сравнение, страницы)
+
+Разовый контейнер из образа `app` (текущего боя - «до», patch-142 - «после»), сеть контейнера
+`app`, его окружение, скрипт смонтирован только для чтения. База - только чтение (строки прайсов
+и карточки). Запускает связной; итог - числа в выводе, сырые ответы - на сервере.
+
+```bash
+set -euo pipefail
+APP="$(docker ps -q --filter label=com.docker.compose.project=<проект> \
+  --filter label=com.docker.compose.service=app)"
+IMG="$(docker inspect -f '{{.Image}}' "$APP")"
+SRC=<копия ветки feature/model-answers-142 на сервере>
+OUT="/srv/pragmatika-eval/model-answers-$(date -u +%Y%m%dT%H%M)"
+install -d -m 700 "$OUT"
+docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
+  -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
+  -v "$SRC/src/kit/domain/model-answer.ts:/app/project/src/kit/domain/model-answer.ts:ro" \
+  -v "$OUT:/out" --entrypoint bun "$IMG" \
+  eval/model-answers/measure.ts --out /out --runs 10 --reasoning default --max-cost-usd 1
+```
+
+- Ключи: `--reasoning default|on|off|off-reasoning|off-thinking` (поля, которые команда сама
+  добавляет в тело запроса к шлюзу: `reasoning.effort=none`, `thinking.type=disabled`; app их
+  не шлёт), `--runs` (по умолчанию 10), `--calls relevance,compare,rating,enrich,digest`,
+  `--batch N` (пачка проверки цен; без ключа - как в образе), `--sites 2` (сайтов для страниц),
+  `--keep-words кружк`, `--drop-words визитк,лент,бейдж`, `--max-cost-usd` (по умолчанию 1).
+- Доказать, что потолок дают рассуждения: два прогона на тех же входах - `--reasoning default`
+  и `--reasoning off` (`--runs 3`), сравнить `out`, `thinking`, `stop`; `status=400/403` при `off`
+  - шлюз не пропускает поле, тогда выключение - настройкой алиаса (отчёт patch-142).
+- Вывод: строка на каждый ответ шлюза (`ok`, `code`, `stop`, `in`/`out`, `thinking`,
+  `loopChars`, `dupLines`, `windowRepeat`, `zodPath`, `usd`), строка на прогон проверки цен
+  (`unverified` - строки, проверка которых не удалась, `skipped` - ключ пропущен моделью в
+  ответившей пачке, `kept`, `dropped`, `wrongIds` - хэши строк, без названий), итог `summary`
+  (доля успешных ответов по вызовам, `relevanceFailedRuns`). Текстов ответов в выводе нет.
+- Приёмка patch-142 (образ «после», `--runs 10`): `relevanceFailedRuns=0`, `relevanceWrongRuns=0`
+  (визитки и ленты отсеяны, кружки остались); «до» - тот же запуск на текущем образе, для
+  сравнения доли успешных пачек (`relevanceOkShare`).
+- Пишет: `$OUT/raw/*.json` (сырые тела ответов шлюза, 600), `$OUT/shapes.jsonl` (обезличенные
+  формы ответов для контрактных тестов: буквы - `x`, длинные числа - нули, ключи и оценки как
+  есть; 600), `$OUT/summary.json` (600). В боевую базу приложения - ничего.
+- Неизбежные записи вне `$OUT`: строки `LiteLLM_SpendLogs` шлюза на каждый вызов; вызовы
+  основного маршрута (проверка цен, сравнение, рейтинг; страницы и сводка - только при
+  `WEB_PAGE_MODEL_ROUTE=false`) идут через псевдонимизатор и добавляют его записи токенов в
+  тредах `price-relevance`, `shortlist-compare`, `supplier-rating`. Без них - `--calls
+  enrich,digest` при `WEB_PAGE_MODEL_ROUTE=true`. Чтение сайтов - читателем страниц платформы,
+  без записи аудита хода.
+- После разбора: `rm -rf "$OUT"` (сырые ответы содержат токены псевдонимизации и тексты страниц).
+
+## 5у. patch-143 Z3: директор из ЕГРЮЛ по всей базе (разовая команда)
+
+Что делает: поставщики с ИНН юрлица (10 цифр) без роли директора -> ЕГРЮЛ ФНС по ИНН
+(egrul.nalog.ru: поиск POST + результат JSON, не чаще 1 запроса в 3 с, примерно 6 с на
+поставщика) -> те же правила, что у автосохранения: только пустая роль, только полное ФИО,
+без управляющих, ликвидаторов и врио; источник контакта - «Найдено автоматически: ЕГРЮЛ ФНС,
+<дата>». Владельцев проход не пишет (в ответе ЕГРЮЛ их нет; их добавляет автосохранение при
+шорт-листах со страниц запасных реестров). Капча или отказ ЕГРЮЛ не обходятся: проход
+останавливается (код 3), курсор остаётся на последнем пройденном поставщике.
+
+Запуск - связной после «да» владельца и резервной копии, после выкатки образа `app` с patch-143
+(команда в образе: `src/registry-fill-cli.ts`). Разовый контейнер из образа работающего `app`,
+его окружение, сети базы и выхода наружу. На экране - только числа; ФИО - только в базе и в
+`--people-file` (права 600) в каталоге на сервере.
+
+```bash
+set -euo pipefail
+APP="$(docker ps -q --filter label=com.docker.compose.project=pragmatika \
+  --filter label=com.docker.compose.service=app)"
+IMG="$(docker inspect -f '{{.Image}}' "$APP")"
+WORK=/srv/pragmatika-eval/registry-fill-143
+install -d -m 700 "$WORK"
+run_fill() {
+  docker run --rm --network pragmatika_backend --network pragmatika_egress --memory 512m \
+    --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    --env-file <deploy>/.env --env-file <deploy>/secrets.env \
+    -v "$WORK:/work" --entrypoint bun "$IMG" src/registry-fill-cli.ts "$@"
+}
+# 1. Пробный проход на 20 поставщиках, затем на всей базе (ничего не пишет; числа - владельцу).
+run_fill --limit 20 --cursor-file /work/dry-20.cursor --people-file /work/dry-people.jsonl
+run_fill --cursor-file /work/dry.cursor --people-file /work/dry-people.jsonl
+```
+
+2. **Резервная копия** - как в разделе видов поставщиков (дамп `pg_dump -Fc` с проверкой
+   `pg_restore --list`) плюс копия контактов для точечного отката:
+
+   ```bash
+   PG="$(sudo docker ps -q --filter label=com.docker.compose.project=pragmatika \
+     --filter label=com.docker.compose.service=postgres)"
+   sudo docker exec "$PG" psql -U pragmatika pragmatika -c \
+     "CREATE TABLE supplier_contacts_before_fill_143 AS SELECT * FROM supplier_contacts"
+   ```
+
+3. **Запись** (тот же `run_fill`, свой курсор). Обрыв, капча (код 3) или предел запросов -
+   повторить ту же команду позже: курсор продолжит с места.
+
+   ```bash
+   run_fill --apply --max-requests 2400 --cursor-file /work/apply.cursor \
+     --people-file /work/apply-people.jsonl
+   ```
+
+4. **Проверка.** Повторный пробный проход с новым курсором: «Записал бы: 0», «Директор уже
+   есть» вырос на число записанных.
+
+Ключи: `--limit N`, `--offset N` (после курсора), `--max-requests N` (запросов к ЕГРЮЛ за
+запуск, по умолчанию 2400), `--cursor-file` (JSON с последним id и режимом; курсор пробного
+прохода для записи не годится), `--people-file` (JSON-строки id, роль, ФИО - только на сервере).
+Коды выхода: 0 - список или предел пройден, 1 - ошибка, 3 - ЕГРЮЛ на паузе, отказал или закрыт
+robots.txt.
+
+**Откат** (пока менеджеры не правили контакты): вернуть контакты поставщиков, которым проход
+добавил директора, из копии шага 2.
+
+```bash
+sudo docker exec "$PG" psql -U pragmatika pragmatika -v ON_ERROR_STOP=1 -c "BEGIN;
+CREATE TEMP TABLE fill_ids AS SELECT DISTINCT supplier_id FROM supplier_contacts
+  WHERE source LIKE '%ЕГРЮЛ ФНС, %';
+DELETE FROM supplier_contacts WHERE supplier_id IN (SELECT supplier_id FROM fill_ids);
+INSERT INTO supplier_contacts SELECT * FROM supplier_contacts_before_fill_143
+  WHERE supplier_id IN (SELECT supplier_id FROM fill_ids);
+COMMIT;"
+```
+
+Автосохранение (`SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true`, строку кладёт сборщик в
+`deploy/patch-141/patch.sh`): при шорт-листе директор берётся сначала из ЕГРЮЛ, затем со
+страниц запасных реестров; страницы реестров из выдачи читаются, только если их путь разрешён
+robots.txt (кэш правил - сутки; robots недоступен - страница не читается).
+
+## 5ф. patch-143 Z4: ночное дообогащение новых поставщиков
+
+Что делает: плановая задача `suppliers.auto-enrich` тикает каждые 30 минут; работает только с
+01:00 до 06:00 по `BUSINESS_TIMEZONE`, тик - до 12 минут. Порядок тика:
+
+1. **Очередь.** Карточки, созданные за последние 7 дней любым путём (CRM-сверка, диск,
+   пополнение базы, сотрудник - по `suppliers.created_at`), встают в очередь (состояние
+   платформы, пространство `suppliers:auto-enrich-queue`, ключ - id карточки: дублей нет;
+   уже обогащавшаяся карточка не встаёт). Очередь обогащается первой.
+2. **База.** Затем остальные карточки с пустыми полями по курсору
+   (`suppliers:auto-enrich-cursor`); следующая ночь продолжает с места остановки.
+
+Источники по карточке (пишется только пустое, источник - «Найдено автоматически: <источник>,
+<дата>»): ЕГРЮЛ ФНС по ИНН - директор; запасные реестры (адрес страницы - из выдачи поиска
+Яндекса, читаются только страницы, разрешённые их robots.txt; пути `/search` закрыты и не
+используются) - владельцы и директор, если ЕГРЮЛ его не дал; сайт поставщика (из карточки или
+со страницы реестра с тем же ИНН) - рабочие телефон и почта, места (склад, офис, производство,
+источник - в примечании места); вид поставщика - правила 08.12 (`supplier-kinds-backfill`) по
+прайсам, товарным группам и адресу сайта, источник - заметка карточки. Моделей задача не
+вызывает. Людей (директор, владельцы) пишет только при `SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true`;
+без него ЕГРЮЛ не запрашивается. Капча или отказ ЕГРЮЛ не обходятся (пауза клиента 6 ч,
+директор - со страниц реестров). Кто изменил карточку: `system:supplier-auto-enrich`; аудит -
+`suppliers.auto_enrich` (id и числа).
+
+Бюджет ночи (константы `AUTO_ENRICH_NIGHT_LIMITS`, расход - `suppliers:auto-enrich-night`):
+100 поисков Яндекса (~0,49 руб. за запрос - не больше ~49 руб. за ночь, ~1 500 руб. в месяц;
+входят в общий `YANDEX_SEARCH_DAILY_MAX`), 400 чтений страниц, 240 запросов к ЕГРЮЛ. Карточка
+начинается, только если остатка хватает на её наибольший расход; иначе тик останавливается, и
+остаток ждёт следующей ночи. После законченной попытки (нашлось или нет) карточка ждёт повтора
+не меньше 7 дней (`suppliers:auto-enrich-attempt`).
+
+**Включение** (владелец, после резервной копии из раздела 5у, шаг 2, и копии карточек):
+
+```bash
+set -euo pipefail
+PG="$(sudo docker ps -q --filter label=com.docker.compose.project=pragmatika \
+  --filter label=com.docker.compose.service=postgres)"
+sudo docker exec "$PG" psql -U pragmatika pragmatika -v ON_ERROR_STOP=1 -c "
+CREATE TABLE suppliers_before_enrich_143 AS
+  SELECT id, supplier_kinds, locations, updated_at, updated_by FROM suppliers;
+CREATE TABLE supplier_contacts_before_enrich_143 AS SELECT * FROM supplier_contacts;"
+```
+
+Затем `SUPPLIER_AUTO_ENRICH_ENABLED=true` в `.env` и пересоздать `app`. Проверка утром - в
+журнале `app` события `supplier_auto_enrich` (только числа: `enqueued`, `processed`, `filled`,
+`directors`, `owners`, `phones`, `emails`, `locations`, `kinds`, `searches`, `reads`, `egrul`,
+`queueLeft`, `stopped`); `supplier_auto_enrich_failed` (warning) - сбой источника или старая
+ошибка карточки (код без данных).
+
+**Выключение:** `SUPPLIER_AUTO_ENRICH_ENABLED=false` и пересоздать `app`; задача из очереди
+ничего не делает. **Откат данных** (пока менеджеры не правили эти карточки):
+
+```bash
+sudo docker exec "$PG" psql -U pragmatika pragmatika -v ON_ERROR_STOP=1 -c "BEGIN;
+CREATE TEMP TABLE enrich_ids AS SELECT id FROM suppliers
+  WHERE updated_by = 'system:supplier-auto-enrich';
+UPDATE suppliers s SET supplier_kinds = b.supplier_kinds, locations = b.locations
+  FROM suppliers_before_enrich_143 b WHERE s.id = b.id AND s.id IN (SELECT id FROM enrich_ids);
+DELETE FROM supplier_contacts WHERE supplier_id IN (SELECT id FROM enrich_ids);
+INSERT INTO supplier_contacts SELECT * FROM supplier_contacts_before_enrich_143
+  WHERE supplier_id IN (SELECT id FROM enrich_ids);
+COMMIT;"
+```
+
+Заметки о виде («Вид поставщика: ... Найдено автоматически: ...») остаются: заметки карточки
+только добавляются. Миграции нет: очередь, отметки попыток, расход ночи и курсор - в
+состоянии платформы.
+
+## 5х. patch-140: схема v2 чтения сайтов для сводки (флаг `SUPPLIER_DIGEST_SCHEME`)
+
+Флаг в `.env` app: `SUPPLIER_DIGEST_SCHEME=current` (по умолчанию: главная и контакты, путь
+прежний байт в байт) или `v2` (карта сайта: ссылки главной, sitemap.xml, страница из выдачи;
+4-6 страниц под разделы - выбирает модель сводки по адресам и подписям ссылок, при сбое - по
+словам; короткий блок разметки (карточка товара, плашка) - одна строка; меню и подвал
+вырезаются по повторам на страницах сайта, короткие строки с числом и признаком цены или скидки
+остаются один раз; куски по разделам - по словам разделов, эмбеддинги `EMBEDDINGS_*` (если адрес
+задан) упорядочивают равные, при сбое - только слова; бюджет входа 12 000 знаков: половина
+поровну между разделами, остаток - лучшим кускам; страница длиннее 5000 знаков источника идёт
+вторым источником с адресом `...#part-2`; второй проход - до 3 страниц для пустых разделов;
+кэш сайта в памяти app на 6 часов). Работает только при `SUPPLIER_DIGEST_ENABLED=true`. Без
+модели на наборе (20 сайтов, 43 пары): разделов сайта во входе сводки 50% -> 87%, потерь
+против current 0, чтений на пару 2 -> ~12.
+Миграций нет. Включение и откат - смена переменной и перезапуск `app`; данных схема не пишет.
+Журнал (только числа и коды): `supplier_digest_pages` (map, sitemap, picker, picked,
+secondPass, pages, chunks, embed, sources, chars), `supplier_digest_pick_failed`,
+`supplier_digest_embed_failed`, `supplier_digest_page_failed`, `supplier_digest_pages_failed`.
+
+Замер с моделью на записанном наборе (связной, только по разрешению владельца на траты).
+Образ app с этим патчем, сеть контейнера `app`, его окружение; набор и инструмент - только
+чтение; сайты не читаются (всё из набора). Цифры «до» - `answers-current-raw.jsonl` прогона R.
+
+```bash
+set -euo pipefail
+APP="$(docker ps -q --filter label=com.docker.compose.project=<проект> \
+  --filter label=com.docker.compose.service=app)"
+IMG="$(docker inspect -f '{{.Image}}' "$APP")"
+SRC=<копия ветки патча на сервере>
+CORPUS=<набор site-corpus на сервере, права 700>
+BEFORE=<answers-current-raw.jsonl прогона «до» (R)>
+OUT="/srv/pragmatika-eval/site-digest-v2-$(date -u +%Y%m%dT%H%M)"
+SITES=eklektika.ru,fancy-group.ru,gifts.ru,happygifts.ru,ikongifts.ru,illan-gifts.ru,\
+magicmug.ru,omnigifts.ru,printsalon.ru,toomanygifts.ru
+install -d -m 700 "$OUT"
+docker run --rm --network "container:$APP" --memory 768m --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
+  -e SUPPLIER_DIGEST_ENABLED=true -e SUPPLIER_DIGEST_SCHEME=v2 \
+  -v "$SRC/eval/site-digest:/app/project/eval/site-digest:ro" \
+  -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
+  -v "$CORPUS:/corpus:ro" -v "$BEFORE:/before.jsonl:ro" -v "$OUT:/out" --entrypoint bun "$IMG" \
+  eval/site-digest/measure.ts --corpus /corpus --out /out --scheme v2 --transport decoded \
+  --sites "$SITES" --model --max-cost-usd 2 --reasoning default \
+  --check-quotes /before.jsonl
+```
+
+- Ключи: `--scheme current|v2`, `--transport raw|decoded` (decoded - распакованные тела, как
+  на бою после patch-142), `--reasoning default|on|off|off-reasoning|off-thinking` (как в
+  `eval/model-answers`: поля в теле запроса к шлюзу, app их не шлёт), `--max-cost-usd`
+  (по умолчанию 2; худший случай пары считается до вызова), `--tariffs`, `--check-quotes`
+  (ответы прошлого прогона: сколько неподтверждённых эталоном цитат осталось во входе),
+  `--embeddings-url` (иначе - `EMBEDDINGS_*` приложения), `--picker oracle` (без модели:
+  потолок выбора страниц по эталону).
+- Без `--model` (бесплатно) - то же без вызовов модели: выбор страниц по словам. Без
+  `--sites` - все 20 сайтов набора (ответы «до» в `--check-quotes` есть только для 1-10).
+- Оценка расхода (23 пары): сводка ~5,9 тыс. токенов входа на пару (было ~3,6), выбор
+  страниц ~3,9-4,2 тыс. входа и короткий ответ; выход и рассуждения - как у сводки «до» (~3,9 тыс.
+  выхода на пару). По тарифу `tariffs.json` - около 0,1 USD на прогон; предел 2 USD с запасом.
+- Пишет: `$OUT/answers-v2-decoded.jsonl` (разделы и цитаты, 600), `$OUT/measure-v2-decoded.*`
+  (числа, адреса и готовые сводки). В боевую базу - ничего; записи `LiteLLM_SpendLogs` шлюза.
+- Приёмка (решает владелец): покрытие входа v2 заметно выше 44%, omnigifts > 0 разделов с
+  верными цитатами, неподтверждённых цитат-меню во входе меньше, чем «до».
+- После разбора: `rm -rf "$OUT"`.
 
 ## 6. Известные хвосты
 

@@ -33,6 +33,11 @@ const inputSchema = z.object({
   /** Заявка с выбранным КП; для NDA не нужна. */
   requestId: z.string().min(1).optional(),
   supplierId: z.string().min(1),
+  /**
+   * Название контрагента со слов сотрудника: нужно, когда поставщика нет в базе (patch-141).
+   * Документ всё равно собирается с этим названием, реквизиты - маркеры.
+   */
+  supplierName: z.string().trim().min(1).optional(),
   /** Номер документа, кроме договора на поставку: номер договора присваивает система. */
   number: z.string().min(1).optional(),
   /** Шаблон договора (путь из findTemplate): по нему система выдаёт номер юрлица. */
@@ -55,11 +60,14 @@ const DEFAULT_CURRENCY = 'RUB';
 
 interface PrepareOutput {
   /**
-   * Документ собран из имеющегося (true почти всегда). false - только если собирать не из чего:
-   * вид документа выключен или поставщика нет в базе.
+   * Документ собран из имеющегося (true почти всегда). false - только если вид документа
+   * выключен. Поставщика нет в базе - документ собирается с маркерами (решение владельца
+   * 08.12): сначала файл, потом вопрос о карточке.
    */
   ready: boolean;
   document?: DealDocument | undefined;
+  /** false - поставщика нет в базе: документ собран по названию со слов сотрудника. */
+  supplierInBase?: boolean | undefined;
   /** Вопросы и предупреждения: чего не хватило; в документе это места с маркерами. */
   questions: string[];
 }
@@ -129,14 +137,17 @@ const assembleSupplierDocument = defineTool<PrepareInput, PrepareOutput, Documen
     'цены или условий - документ всё равно собирается из имеющегося, а questions содержит ' +
     'чего не хватило: это пропуски (в файле маркеры), а не вопросы; сотруднику их не задавай, ' +
     'перечисли в итоге, ничего не выдумывай. Спрашивать можно только юрлицо, вид договора и ' +
-    'контрагента. ready=false ' +
-    'только если поставщика нет в базе или вид документа выключен. Готовый document передай ' +
+    'контрагента (только если его не назвали вовсе). ready=false только если вид документа ' +
+    'выключен. Поставщика нет в базе - документ всё равно собирается: supplierId - как назвал ' +
+    'сотрудник, supplierName - название контрагента с его слов, реквизиты - маркеры; файл ' +
+    'выдай как обычно, вопрос о карточке - после выдачи. Готовый document передай ' +
     'в validateDocument и handoffForReview. NDA (templatePath шаблона NDA, kind=contract): КП ' +
     'и requestId не нужны, документ собирается из карточки поставщика.',
   inputSchema,
   outputSchema: z.object({
     ready: z.boolean(),
     document: dealDocumentSchema.optional(),
+    supplierInBase: z.boolean().optional(),
     questions: z.array(z.string()),
   }),
   async execute(input, deps) {
@@ -144,168 +155,201 @@ const assembleSupplierDocument = defineTool<PrepareInput, PrepareOutput, Documen
     const disabled = disabledKindMessage(deps, input.kind);
     if (disabled !== undefined) return { ready: false, questions: [disabled] };
     // Выбранный сотрудником без права на карточки поставщик записан только в заявке.
-    const supplier = await supplierOfRequest(deps, input.requestId, input.supplierId);
-    if (supplier === null) {
-      return {
-        ready: false,
-        // Собирать не из чего (реквизитов и КП нет): это техническая причина, а не запрет.
-        // Дальше можно собрать документ вручную из слов сотрудника (предупреждение
-        // supplier_not_found придёт от проверок), значения выдумывать нельзя.
-        questions: [
-          `Поставщик ${input.supplierId} не найден в базе: собрать документ из карточки и КП ` +
-            'нельзя. Соберите его из данных сотрудника, реквизиты без источника - маркеры.',
-        ],
-      };
-    }
+    const found = await supplierOfRequest(deps, input.requestId, input.supplierId);
+    // Поставщика нет в базе (живой баг 08.12: NDA с новым поставщиком не ушло, агент сначала
+    // спросил о карточке). Решение владельца: документ уходит в любом случае - с названием со
+    // слов сотрудника и маркерами «[ЗАПОЛНИТЬ: …]» на месте реквизитов; вопрос о карточке
+    // задаётся после выдачи, а «да» с реквизитами ведёт к пересборке. Реквизиты не выдумываются.
+    const supplier: Supplier = found ?? {
+      id: input.supplierId,
+      name: input.supplierName ?? input.supplierId,
+    };
     // Дату сотрудник мог не назвать: тогда это сегодня по часам зависимостей.
     const issuedAt = input.issuedAt ?? todayIso(deps);
-    const questions = validateSupplierRequisites(supplier).map((issue) => issue.message);
-    // NDA не привязано к КП: позиций, цен и сумм в нём нет, собирается из карточки поставщика.
-    if (input.kind === 'contract' && isNdaTemplatePath(input.templatePath, deps.templatesPrefix)) {
-      return prepareNda(input, supplier, questions, deps, issuedAt);
-    }
-    const requestId = input.requestId;
-    let quote: SupplierQuote | null = null;
-    if (requestId === undefined) {
-      questions.push(
-        'Заявка с выбранным КП поставщика не указана: документ собран без позиций, цен и ' +
-          'условий из КП, на их месте маркеры.',
-      );
-    } else {
-      quote = await requirePort(deps.quotes, 'хранилище КП').get(requestId, input.supplierId);
-      if (quote === null) {
-        questions.push(
-          // Сотруднику показываем название заявки, а не внутренний id (этап 152).
-          `КП поставщика по заявке «${await requestName(deps, requestId)}» не найдено. ` +
-            'Документ собран без позиций, цен и условий из КП, на их месте маркеры.',
-        );
-      }
-    }
+    const questions =
+      found === null
+        ? [unknownSupplierNote(supplier.name)]
+        : validateSupplierRequisites(supplier).map((issue) => issue.message);
+    const output = await assembleFor(input, supplier, questions, deps, issuedAt);
+    // Название назвал сотрудник, а не карточка: источник поля - его слова.
+    return found === null ? fromEmployeeWords(output) : output;
+  },
+});
 
-    const lines: DocumentLine[] = [];
-    if (quote !== null) {
-      for (const gap of quote.gaps) {
-        if (BLOCKING_GAPS.has(gap.code)) questions.push(`В КП ${describeQuoteGap(gap)}.`);
-      }
-      if (quote.lines.some((line) => line.isReplacement === true)) {
-        questions.push(
-          'Поставщик предложил замену позиции: решение за менеджером, в документ не включена.',
-        );
-      }
-      const now = deps.clock?.now();
-      if (
-        now !== undefined &&
-        quote.validUntil !== undefined &&
-        (parseIsoDeadline(quote.validUntil) ?? Date.parse(quote.validUntil)) < now.getTime()
-      ) {
-        questions.push(`КП действовало до ${quote.validUntil}: подтвердите условия у поставщика.`);
-      }
-      for (const line of quote.lines) {
-        if (line.isReplacement === true) continue;
-        if (line.unitPrice === undefined) {
-          questions.push(`Позиция «${line.productName}» не вошла в документ: в КП нет цены.`);
-          continue;
-        }
-        // Количество берётся только из КП; нет его - спросим сотрудника, а не выдумаем.
-        const quantity = line.quantity;
-        if (quantity === undefined) {
-          questions.push(
-            `Позиция «${line.productName}» не вошла в документ: в КП нет количества.`,
-          );
-        } else {
-          lines.push({
-            name: line.productName,
-            quantity,
-            unitPrice: line.unitPrice,
-            // Единица и срок строки из КП переносятся как есть: их сверяет код (сверка с КП).
-            ...(line.unit === undefined ? {} : { unit: line.unit }),
-            ...(line.deliveryDays === undefined ? {} : { deliveryDays: line.deliveryDays }),
-            // Характеристики и срок из КП; нет их - спросит checkTemplateFields.
-            ...(line.notes === undefined || line.notes.trim() === ''
-              ? {}
-              : { characteristics: line.notes.trim() }),
-            ...(line.deliveryDays === undefined ? {} : { term: `${line.deliveryDays} дн.` }),
-          });
-        }
-      }
-    }
-    const buyer = input.buyer ?? deps.ownCompanyNames[0];
-    if (buyer === undefined) questions.push('Не задано наше юрлицо (buyer).');
-    const currency = quote?.currency ?? DEFAULT_CURRENCY;
-    // Валюта не из КП - не молчаливая подстановка: сотрудник получает предупреждение.
-    if (quote?.currency === undefined) {
-      questions.push(`Валюта не взята из КП: указана ${DEFAULT_CURRENCY}, проверьте.`);
-    }
-    // Номер договора присваивает система по шаблону; остальным документам его называет сотрудник.
-    let number = input.number ?? '';
-    if (input.kind === 'contract' && input.templatePath !== undefined) {
-      // Номер выдаётся и черновику с пропусками (решение владельца); повтор той же операции
-      // номер не тратит: ключ выдачи не зависит от полноты данных.
-      const draft: DealDocument = {
-        id: '',
-        kind: input.kind,
-        number,
-        buyer: buyer ?? '',
-        seller: supplier.name,
-        lines: [],
-        total: 0,
-        currency,
-        issuedAt,
-        supplierId: input.supplierId,
-        ...(requestId === undefined ? {} : { requestId }),
-      };
-      number = (await resolveRenderContext(draft, deps, input.templatePath, 'issue')).document
-        .number;
-    } else if (number === '') {
+/** Сборка по карточке (или по названию со слов сотрудника, если карточки нет). */
+async function assembleFor(
+  input: PrepareInput,
+  supplier: Supplier,
+  questions: string[],
+  deps: DocumentsDeps,
+  issuedAt: string,
+): Promise<PrepareOutput> {
+  // NDA не привязано к КП: позиций, цен и сумм в нём нет, собирается из карточки поставщика.
+  if (input.kind === 'contract' && isNdaTemplatePath(input.templatePath, deps.templatesPrefix)) {
+    return prepareNda(input, supplier, questions, deps, issuedAt);
+  }
+  const requestId = input.requestId;
+  let quote: SupplierQuote | null = null;
+  if (requestId === undefined) {
+    questions.push(
+      'Заявка с выбранным КП поставщика не указана: документ собран без позиций, цен и ' +
+        'условий из КП, на их месте маркеры.',
+    );
+  } else {
+    quote = await requirePort(deps.quotes, 'хранилище КП').get(requestId, input.supplierId);
+    if (quote === null) {
       questions.push(
-        input.kind === 'contract'
-          ? 'Какой шаблон договора брать (юрлицо и вид продукции)?'
-          : 'Какой номер у документа?',
+        // Сотруднику показываем название заявки, а не внутренний id (этап 152).
+        `КП поставщика по заявке «${await requestName(deps, requestId)}» не найдено. ` +
+          'Документ собран без позиций, цен и условий из КП, на их месте маркеры.',
       );
     }
+  }
 
-    const document: DealDocument = {
-      id:
-        'doc-' +
-        stableHash([input.supplierId, input.kind, number, issuedAt, requestId ?? '']),
+  const lines: DocumentLine[] = [];
+  if (quote !== null) {
+    for (const gap of quote.gaps) {
+      if (BLOCKING_GAPS.has(gap.code)) questions.push(`В КП ${describeQuoteGap(gap)}.`);
+    }
+    if (quote.lines.some((line) => line.isReplacement === true)) {
+      questions.push(
+        'Поставщик предложил замену позиции: решение за менеджером, в документ не включена.',
+      );
+    }
+    const now = deps.clock?.now();
+    if (
+      now !== undefined &&
+      quote.validUntil !== undefined &&
+      (parseIsoDeadline(quote.validUntil) ?? Date.parse(quote.validUntil)) < now.getTime()
+    ) {
+      questions.push(`КП действовало до ${quote.validUntil}: подтвердите условия у поставщика.`);
+    }
+    for (const line of quote.lines) {
+      if (line.isReplacement === true) continue;
+      if (line.unitPrice === undefined) {
+        questions.push(`Позиция «${line.productName}» не вошла в документ: в КП нет цены.`);
+        continue;
+      }
+      // Количество берётся только из КП; нет его - спросим сотрудника, а не выдумаем.
+      const quantity = line.quantity;
+      if (quantity === undefined) {
+        questions.push(
+          `Позиция «${line.productName}» не вошла в документ: в КП нет количества.`,
+        );
+      } else {
+        lines.push({
+          name: line.productName,
+          quantity,
+          unitPrice: line.unitPrice,
+          // Единица и срок строки из КП переносятся как есть: их сверяет код (сверка с КП).
+          ...(line.unit === undefined ? {} : { unit: line.unit }),
+          ...(line.deliveryDays === undefined ? {} : { deliveryDays: line.deliveryDays }),
+          // Характеристики и срок из КП; нет их - спросит checkTemplateFields.
+          ...(line.notes === undefined || line.notes.trim() === ''
+            ? {}
+            : { characteristics: line.notes.trim() }),
+          ...(line.deliveryDays === undefined ? {} : { term: `${line.deliveryDays} дн.` }),
+        });
+      }
+    }
+  }
+  const buyer = input.buyer ?? deps.ownCompanyNames[0];
+  if (buyer === undefined) questions.push('Не задано наше юрлицо (buyer).');
+  const currency = quote?.currency ?? DEFAULT_CURRENCY;
+  // Валюта не из КП - не молчаливая подстановка: сотрудник получает предупреждение.
+  if (quote?.currency === undefined) {
+    questions.push(`Валюта не взята из КП: указана ${DEFAULT_CURRENCY}, проверьте.`);
+  }
+  // Номер договора присваивает система по шаблону; остальным документам его называет сотрудник.
+  let number = input.number ?? '';
+  if (input.kind === 'contract' && input.templatePath !== undefined) {
+    // Номер выдаётся и черновику с пропусками (решение владельца); повтор той же операции
+    // номер не тратит: ключ выдачи не зависит от полноты данных.
+    const draft: DealDocument = {
+      id: '',
       kind: input.kind,
       number,
       buyer: buyer ?? '',
       seller: supplier.name,
-      lines,
-      total:
-        quote === null
-          ? 0
-          : quoteTotal(quote, (name) => lines.find((l) => l.name === name)?.quantity),
+      lines: [],
+      total: 0,
       currency,
       issuedAt,
-      dueDate: input.dueDate,
       supplierId: input.supplierId,
       ...(requestId === undefined ? {} : { requestId }),
-      paymentTerms: quote?.paymentTerms,
-      deliveryDays: quote?.deliveryDays,
-      requisites: supplierRequisitesRecord(supplier),
-      ...(input.templateFields === undefined ? {} : { templateFields: input.templateFields }),
-      // Всё собрано кодом из карточки поставщика и КП; номер и даты назвал сотрудник.
-      fieldSources: {
-        buyer: input.buyer === undefined ? 'knowledge' : 'employee',
-        seller: 'knowledge',
-        requisites: 'knowledge',
-        ...(quote === null
-          ? {}
-          : {
-              lines: 'knowledge' as const,
-              total: 'knowledge' as const,
-              paymentTerms: 'knowledge' as const,
-              deliveryDays: 'knowledge' as const,
-            }),
-        ...(input.dueDate === undefined ? {} : { dueDate: 'employee' as const }),
-        ...(input.templateFields === undefined ? {} : { templateFields: 'employee' as const }),
-      },
     };
-    return { ready: true, document, questions };
-  },
-});
+    number = (await resolveRenderContext(draft, deps, input.templatePath, 'issue')).document
+      .number;
+  } else if (number === '') {
+    questions.push(
+      input.kind === 'contract'
+        ? 'Какой шаблон договора брать (юрлицо и вид продукции)?'
+        : 'Какой номер у документа?',
+    );
+  }
+
+  const document: DealDocument = {
+    id:
+      'doc-' +
+      stableHash([input.supplierId, input.kind, number, issuedAt, requestId ?? '']),
+    kind: input.kind,
+    number,
+    buyer: buyer ?? '',
+    seller: supplier.name,
+    lines,
+    total:
+      quote === null
+        ? 0
+        : quoteTotal(quote, (name) => lines.find((l) => l.name === name)?.quantity),
+    currency,
+    issuedAt,
+    dueDate: input.dueDate,
+    supplierId: input.supplierId,
+    ...(requestId === undefined ? {} : { requestId }),
+    paymentTerms: quote?.paymentTerms,
+    deliveryDays: quote?.deliveryDays,
+    requisites: supplierRequisitesRecord(supplier),
+    ...(input.templateFields === undefined ? {} : { templateFields: input.templateFields }),
+    // Всё собрано кодом из карточки поставщика и КП; номер и даты назвал сотрудник.
+    fieldSources: {
+      buyer: input.buyer === undefined ? 'knowledge' : 'employee',
+      seller: 'knowledge',
+      requisites: 'knowledge',
+      ...(quote === null
+        ? {}
+        : {
+            lines: 'knowledge' as const,
+            total: 'knowledge' as const,
+            paymentTerms: 'knowledge' as const,
+            deliveryDays: 'knowledge' as const,
+          }),
+      ...(input.dueDate === undefined ? {} : { dueDate: 'employee' as const }),
+      ...(input.templateFields === undefined ? {} : { templateFields: 'employee' as const }),
+    },
+  };
+  return { ready: true, document, questions };
+}
+
+/** Пометка для итога: поставщика нет в базе, реквизиты - маркеры, вопрос о карточке потом. */
+function unknownSupplierNote(name: string): string {
+  return (
+    `Поставщика «${name}» нет в базе: документ собран с названием со слов сотрудника, ` +
+    'реквизиты - маркеры «[ЗАПОЛНИТЬ: …]». Выдай файл как обычно; вопрос о карточке - после ' +
+    'выдачи.'
+  );
+}
+
+/** Документ без карточки: название контрагента - со слов сотрудника, реквизитов нет. */
+function fromEmployeeWords(output: PrepareOutput): PrepareOutput {
+  const { document } = output;
+  if (document === undefined) return { ...output, supplierInBase: false };
+  const { requisites: _none, ...sources } = document.fieldSources ?? {};
+  return {
+    ...output,
+    supplierInBase: false,
+    document: { ...document, fieldSources: { ...sources, seller: 'employee' } },
+  };
+}
 
 /**
  * Сборка документа с поставщиком; для договора код запоминает в треде, по какому поставщику он
@@ -318,7 +362,8 @@ export const prepareSupplierDocument: ToolDefinition<unknown, PrepareOutput, Doc
     // Вход уже проверен схемой внутри сборки; здесь только читаем вид и поставщика.
     const output = await assembleSupplierDocument.execute(rawInput, deps, context);
     const input = inputSchema.parse(rawInput);
-    if (output.ready && input.kind === 'contract') {
+    // Карточки нет - дополнять нечего (там действует предложение завести её).
+    if (output.ready && output.supplierInBase !== false && input.kind === 'contract') {
       await notePreparedContract(deps.state, context.threadId, input.supplierId);
     }
     return output;

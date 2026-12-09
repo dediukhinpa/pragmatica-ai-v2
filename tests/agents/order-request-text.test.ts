@@ -18,12 +18,14 @@ import {
   recordSupplierRequestsPrepared,
 } from '../../src/agents/order-calc/supplier-request-shared';
 import { remindManager } from '../../src/agents/order-calc/remind-manager';
-import { requestTag } from '../../src/agents/order-calc/reply-routing';
 import { runOrdersDigest } from '../../src/agents/order-calc/orders-digest';
 import { scheduleReminder, reminderValidator } from '../../src/agents/order-calc/schedule-reminder';
 import { type OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import { DomainError } from '@business-ai/core';
-import { SUPPLIER_REQUEST_REST_LINE } from '../../src/kit/domain/supplier-request-template';
+import {
+  renderSupplierRequest,
+  supplierRequestSubject,
+} from '../../src/kit/domain/supplier-request-template';
 import { hoursToMs } from '../../src/kit/domain/time';
 import { type SupplierCard } from '../../src/kit/domain/supplier-card';
 import { MAIL_OWNER, REQUEST_ID, buildOrderDeps, type OrderTestDeps } from './order-support';
@@ -88,6 +90,16 @@ function letterOf(block: string | undefined): string {
   return (block ?? '').split('\n\nНе спрашиваю')[0]?.split('\n\nВ письме нет')[0] ?? '';
 }
 
+/** Тело письма из ограды блока (то, что сотрудник копирует и отправляет поставщику). */
+function fencedBody(block: string | undefined): string {
+  return (block ?? '').split('```\n')[1]?.replace(/\n$/, '') ?? '';
+}
+
+/** Тема письма из строки «Тема:» блока. */
+function subjectLine(block: string | undefined): string {
+  return /^Тема: (.*)$/m.exec(block ?? '')?.[1] ?? '';
+}
+
 /** Характеристики заказа по форме 11.1, как их сохраняет проверка полноты. */
 async function saveOrderValues(
   deps: OrderCalcDeps,
@@ -122,7 +134,7 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
     h = await harness();
   });
 
-  test('по блоку на поставщика: кому, тема с меткой, текст по шаблону ТЗ', async () => {
+  test('по блоку на поставщика: кому, естественная тема, текст строго по шаблону', async () => {
     await saveOrderValues(h.deps, { product: 'Ручка металлическая', quantity: '500' });
     const out = await prepareSupplierRequestText.execute(
       { requestId: REQUEST_ID },
@@ -137,30 +149,30 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
     const [first, second] = texts;
     expect(first).toContain('Поставщик: МеталлТорг');
     expect(first).toContain(`Кому: ${S1_EMAIL}`);
+    expect(first).toContain('Тема: Запрос КП: Ручка металлическая, 500 шт');
     expect(first).toContain(
-      `Тема: Запрос на расчёт: Ручка металлическая ${requestTag(REQUEST_ID)}`,
+      'Добрый день! Прошу предоставить расчет цен и сроков по следующим параметрам:\n' +
+        'Продукция Ручка металлическая\nТираж, шт. 500\n',
     );
-    expect(first).toContain(
-      'Добрый день! Прошу предоставить расчет цен и сроков по следующим параметрам:\n\n',
-    );
-    expect(first).toContain('Продукция: Ручка металлическая');
-    expect(first).toContain('Тираж, шт.: 500');
-    // Поле без значения в письмо не входит, вместо него одна общая фраза.
+    // Поле без значения в письмо не входит; общей фразы о пропущенном нет (решение 08.12).
     expect(letterOf(first)).not.toContain('Материал изделия');
     expect(first).not.toContain('_____');
-    expect(letterOf(first)).toContain(SUPPLIER_REQUEST_REST_LINE);
+    expect(first).not.toContain('уточню дополнительно');
     // Шаблон 07.12: просьбы об аналогах и о переписке в одном письме - в каждом письме.
     expect(letterOf(first)).toContain('просим предложить релевантные аналоги');
     expect(letterOf(first)).toContain('прошу вести всю переписку в рамках одного письма');
     expect(first).not.toContain('Интересует ваша цена');
     expect(first).not.toContain('Сроки с учетом ориентиров по запуску заказа');
-    // Метка заявки и в теме, и в тексте.
-    expect(first?.split(requestTag(REQUEST_ID))).toHaveLength(3);
+    // Метки заявки нет нигде: ни в теме, ни в тексте, ни в пометках сотруднику.
+    for (const text of texts) {
+      expect(text).not.toContain('[RFQ-');
+      expect(text).not.toContain('RFQ');
+      expect(text).not.toContain('Метку');
+    }
     expect(second).toContain(`Кому: ${S2_EMAIL}`);
-    // Итог: письмо не отправлено, метку в теме сохранить; пометки один раз, не в первом письме.
+    // Итог: письмо не отправлено; пометки один раз, не в первом письме.
     expect(first).not.toContain('Письма я не отправляю');
     expect(texts[1]).toContain('Письма я не отправляю');
-    expect(texts[1]).toContain('Метку');
   });
 
   test('этап 175: тело письма в ограде, заголовки и пометки вне неё', async () => {
@@ -178,7 +190,7 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
       const [head = '', letter = '', tail = ''] = parts;
       expect(head).toMatch(/Поставщик: [^\n]+\nКому: [^\n]+\nТема: [^\n]+\n\n$/);
       expect(letter.startsWith('Добрый день! Прошу предоставить расчет')).toBe(true);
-      expect(letter).toContain('[RFQ-');
+      expect(letter).not.toContain('[RFQ-');
       expect(letter).not.toContain('Поставщик:');
       expect(letter).not.toContain('Кому:');
       expect(tail).not.toContain('Добрый день!');
@@ -216,7 +228,7 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
     expect(texts).toHaveLength(1);
     const text = texts[0] ?? '';
     expect(text).toContain('Поставщик: МеталлТорг');
-    for (const note of ['В письме нет', 'Письма я не отправляю', 'Метку вида [RFQ-']) {
+    for (const note of ['В письме нет', 'Письма я не отправляю']) {
       expect(text.split(note)).toHaveLength(2);
     }
     // Письмо идёт раньше пометок.
@@ -253,12 +265,13 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
     expect(JSON.stringify(h.deps.chat.outbox)).not.toContain('edraft');
   });
 
-  test('известное по карточке (НДС) убирается у этого поставщика, у другого остаётся', async () => {
+  test('НДС в карточке хвост строки бюджета не обрезает (08.12); технология - убирается', async () => {
     await saveOrderValues(h.deps, { product: 'Ручка металлическая', budget: '120' });
     await h.deps.suppliers.saveCard(
       cardOf('s1', S1_EMAIL, {
         terms: { leadTime: '10 рабочих дней' },
         vatMode: 'no_vat',
+        personalizationTypes: ['тампопечать'],
       }),
     );
     const out = await prepareSupplierRequestText.execute(
@@ -274,15 +287,41 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
     expect(explanation).not.toContain('Сроки');
     expect(letter).not.toContain('Желаемый срок изготовления');
     expect(letter).not.toContain('_____');
-    expect(letter).not.toContain('УСН');
-    expect(letter).toContain('Желаемый Бюджет, руб.\\шт.: 120 С НДС 22%\n');
+    // Строка бюджета - строка шаблона целиком, у обоих поставщиков.
+    const budgetLine = 'Желаемый Бюджет, руб.\\шт. 120 С НДС 22% (если вы на УСН, просьба указать)\n';
+    expect(letter).toContain(budgetLine);
+    expect(second).toContain(budgetLine);
     expect(explanation).toContain('это уже есть в его карточке');
-    expect(explanation).toContain('Работает ли поставщик на УСН');
-    expect(second).toContain('120 С НДС 22% (если вы на УСН, просьба указать)');
+    expect(explanation).toContain('Технология персонификации');
+    expect(explanation).not.toContain('УСН');
     expect(second).not.toContain('уже есть в его карточке');
     expect(letterOf(second)).not.toContain('Желаемый срок изготовления');
-    expect(second).not.toContain('_____');
     expect(out.blankFields).toContain('Желаемый срок изготовления');
+  });
+
+  test('письмо в ограде = текст шаблона, тема естественная, «[RFQ-» нет нигде', async () => {
+    const values = { product: 'Кружка', quantity: '300', budget: '150', sample: 'да' };
+    await saveOrderValues(h.deps, values);
+    await prepareSupplierRequestText.execute(
+      { requestId: REQUEST_ID },
+      h.deps,
+      contextOf(MAIL_OWNER),
+    );
+    const texts = shownTexts(h.deps);
+    expect(texts).toHaveLength(2);
+    const expected = renderSupplierRequest({
+      values: { product: 'Кружка', quantity: '300', budget: '150', sample: 'да' },
+      known: new Set(),
+    }).text;
+    for (const text of texts) {
+      // Ровно текст шаблона: ни строки сверху, ни метки, ни общей фразы снизу.
+      expect(fencedBody(text)).toBe(expected);
+      expect(subjectLine(text)).toBe(supplierRequestSubject({ product: 'Кружка', quantity: '300' }));
+      expect(subjectLine(text)).toBe('Запрос КП: Кружка, 300 шт');
+      expect(text).not.toContain('[RFQ-');
+    }
+    // В учёт и журнал метка тоже не попадает.
+    expect(JSON.stringify(await loadSent(h.deps, REQUEST_ID))).not.toContain('RFQ');
   });
 
   test('значения из пространства полноты; без них - пустые места и список', async () => {
@@ -323,12 +362,12 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
     // Не хватает только даты запуска и дополнительных характеристик (в форме 11.1 их нет).
     expect(full.blankFields).toEqual(['Дата запуска в работу', expect.stringContaining('Дополни')]);
     const filled = shownTexts(second.deps)[0] ?? '';
-    expect(filled).toContain('Желаемый срок изготовления: 01.12.2026');
+    expect(filled).toContain('Желаемый срок изготовления 01.12.2026');
     // Предупреждения о пустом письме нет: продукция и тираж указаны.
     expect(filled).not.toContain('Продукция не указана');
   });
 
-  test('письмо с пропусками без подчёркиваний; при полном заполнении общей фразы нет', async () => {
+  test('письмо с пропусками без подчёркиваний и без общей фразы о пропущенном', async () => {
     await saveOrderValues(h.deps, { product: 'Кружка', quantity: '300' });
     await prepareSupplierRequestText.execute(
       { requestId: REQUEST_ID },
@@ -337,9 +376,8 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
     );
     const partial = shownTexts(h.deps)[0] ?? '';
     expect(partial).not.toContain('_____');
-    expect(letterOf(partial)).toContain(SUPPLIER_REQUEST_REST_LINE);
+    expect(letterOf(partial)).not.toContain('уточню дополнительно');
     expect(partial).not.toContain('Продукция не указана');
-    // Общая фраза у полного шаблона отсутствует: это проверяет тест шаблона (core/tests/domain).
   });
 
   test('учёт: prepared, время подготовки, владелец ящика - сотрудник', async () => {
@@ -417,7 +455,8 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
     const withValues = await predecessor();
     expect(withValues).not.toBe(base);
     await h.deps.suppliers.saveCard(
-      cardOf('s1', S1_EMAIL, { vatMode: 'with_vat', vatRatePercent: 22 }),
+      // Карточка меняет письмо через известное (виды персонификации), НДС больше нет (08.12).
+      cardOf('s1', S1_EMAIL, { personalizationTypes: ['гравировка'] }),
     );
     const withCard = await predecessor();
     expect(withCard).not.toBe(withValues);
@@ -619,8 +658,8 @@ describe('prepareSupplierRequestText: значения сотрудника и �
       values: { product: 'Кружка', quantity: '300', budget: '  ' },
     });
     const first = shownTexts(h.deps)[0];
-    expect(first).toContain('Продукция: Кружка');
-    expect(first).toContain('Тираж, шт.: 300');
+    expect(first).toContain('Продукция Кружка');
+    expect(first).toContain('Тираж, шт. 300');
     // Пустое значение ничего не записывает.
     expect(letterOf(first)).not.toContain('Бюджет, руб');
     expect(first).not.toContain('_____');
@@ -684,7 +723,7 @@ describe('prepareSupplierRequestText: значения сотрудника и �
     const before = h.deps.chat.outbox.length;
     await run({ requestId: REQUEST_ID, values: { product: 'Чашка' } });
     expect(h.deps.chat.outbox.length).toBeGreaterThan(before);
-    expect(shownTexts(h.deps).join('\n')).toContain('Продукция: Чашка');
+    expect(shownTexts(h.deps).join('\n')).toContain('Продукция Чашка');
   });
 
   test('reshow: текст показывается снова, учёт и время подготовки не меняются', async () => {
@@ -776,7 +815,8 @@ describe('prepared-запись работает у напоминаний, св
     h.mailboxes.deliver(MAIL_OWNER, {
       id: 'r1',
       from: S1_EMAIL,
-      subject: `Re: Запрос на расчёт ${requestTag(REQUEST_ID)}`,
+      // Ответ без метки и без заголовков: один открытый запрос поставщику - привязка по адресу.
+      subject: 'Re: Запрос КП',
       body: 'Цена 50 руб.',
       receivedAt: new Date(h.deps.clock.now().getTime() + hoursToMs(1)).toISOString(),
       attachments: [],
@@ -914,7 +954,8 @@ describe('агент «Поиск поставщика» письма не от�
       expect(prompt).not.toContain('prepareSupplierRequestDraft');
       expect(prompt).not.toContain('«Отправить»');
       expect(prompt).toMatch(/отправляет\s+сотрудник/);
-      expect(prompt).toContain('метк');
+      expect(prompt).toContain('меток заявки в письме нет');
+      expect(prompt).not.toMatch(/не\s+удаля[а-я]*\s+метку/);
     }
     expect(ORDER_CALC_PROMPT).toContain('почта не подключена');
     expect(ORDER_CALC_MAIL_PROMPT).toContain('scheduleReminder');

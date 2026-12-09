@@ -16,7 +16,7 @@ import {
 } from '@business-ai/core';
 import type { ToolContext, WebPage } from '@business-ai/core';
 import type { OrderCalcDeps } from './agents/order-calc/deps';
-import type { WebFound } from './agents/order-calc/web-enrichment';
+import { codeOf, type WebFound } from './agents/order-calc/web-enrichment';
 import { refineWebHits } from './agents/order-calc/web-hits';
 import { labelledPageText, readCandidatePages } from './agents/order-calc/web-page-facts';
 import { maskDigitSeries } from './agents/suppliers/card-view';
@@ -426,6 +426,29 @@ async function readPages(round: Round, found: WebFound): Promise<WebPage[]> {
 interface AddedCandidate {
   item: DiscoveredCandidate;
   pages: readonly WebPage[];
+  /** Адрес из выдачи: с него схема сводки v2 строит карту сайта. */
+  hitUrl: string;
+}
+
+/**
+ * Страницы сайта для сводки. Без схемы v2 (`SUPPLIER_DIGEST_SCHEME=current`) - те же, что
+ * прочитаны для кандидата. Схема v2 читает свои; ничего не вышло - прежние страницы.
+ */
+async function digestPages(round: Round, candidate: AddedCandidate): Promise<readonly WebPage[]> {
+  const { deps, context, state } = round;
+  const scheme = deps.supplierDigestScheme;
+  if (scheme === undefined) return candidate.pages;
+  try {
+    const pages = await scheme.readPages(deps, context, {
+      hitUrl: candidate.hitUrl,
+      query: state.query,
+    });
+    return pages.length > 0 ? pages : candidate.pages;
+  } catch (error) {
+    if (context.signal?.aborted === true) throw error;
+    deps.log?.('supplier_digest_pages_failed', { code: codeOf(error) });
+    return candidate.pages;
+  }
 }
 
 /**
@@ -436,10 +459,11 @@ interface AddedCandidate {
 async function addDigests(round: Round, added: readonly AddedCandidate[]): Promise<void> {
   const { deps, context, state } = round;
   if (deps.supplierDigester === undefined) return;
-  await mapPool(added, DISCOVERY_READ_CONCURRENCY, async ({ item, pages }) => {
-    const { name, nameConfirmed, inn, domain } = item;
+  await mapPool(added, DISCOVERY_READ_CONCURRENCY, async (candidate) => {
+    const { name, nameConfirmed, inn, domain } = candidate.item;
     const target = { name, nameConfirmed, inn, domain, query: state.query };
     const industry = await readIndustryPages(deps, context, target, round.industry);
+    const pages = await digestPages(round, candidate);
     // Отраслевым страницам место оставлено заранее: страниц сайта бывает больше предела.
     const own = pages.slice(0, Math.max(0, DIGEST_SOURCES_MAX - industry.length));
     const analytics = await buildSupplierDigest(deps, context, {
@@ -447,7 +471,7 @@ async function addDigests(round: Round, added: readonly AddedCandidate[]): Promi
       query: state.query,
       pages: [...own, ...industry],
     });
-    if (analytics !== undefined) item.analytics = analytics;
+    if (analytics !== undefined) candidate.item.analytics = analytics;
   });
 }
 
@@ -501,7 +525,7 @@ async function searchRound(round: Round): Promise<void> {
   for (const [index, item] of toRead.entries()) {
     const own = pages[index] ?? [];
     const candidate = await addCandidate(round, item, own);
-    if (candidate !== null) added.push({ item: candidate, pages: own });
+    if (candidate !== null) added.push({ item: candidate, pages: own, hitUrl: item.hit.url });
   }
   await addDigests(round, added);
 }

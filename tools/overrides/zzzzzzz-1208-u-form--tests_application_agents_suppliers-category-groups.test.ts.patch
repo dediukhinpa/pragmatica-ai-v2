@@ -1,0 +1,20 @@
+--- tests/application/agents/suppliers-category-groups.test.ts
++++ tests/application/agents/suppliers-category-groups.test.ts
+@@ -4,6 +4,7 @@
+ import { exportSuppliers } from '../../../src/application/agents/suppliers/export-suppliers';
+ import { findSupplierCard } from '../../../src/application/agents/suppliers/supplier-tools';
+ import { issueSupplierUpdateForm } from '../../../src/application/agents/suppliers/update-form-tool';
++import { FORM_CARDS_SHEET } from '../../../src/application/agents/suppliers/update-form-layout';
+ import type { FormSheet, FormWorkbookBuilder } from '../../../src/application/agents/suppliers/update-form-workbook';
+ import { ACTION_EXPORT_SUPPLIERS } from '../../../src/domain/access.owned';
+ import type { SupplierCard } from '../../../src/domain/supplier-card';
+@@ -35,7 +36,8 @@
+ class CountingWorkbook implements FormWorkbookBuilder {
+   cards = 0;
+   build(sheets: readonly FormSheet[]): Uint8Array {
+-    this.cards += (sheets[0]?.rows.length ?? 1) - 1;
++    const cards = sheets.find((sheet) => sheet.name === FORM_CARDS_SHEET);
++    this.cards += (cards?.rows.length ?? 1) - 1;
+     return new Uint8Array([1]);
+   }
+ }

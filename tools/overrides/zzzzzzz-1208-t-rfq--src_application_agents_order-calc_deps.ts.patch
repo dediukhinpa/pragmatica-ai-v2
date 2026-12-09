@@ -1,0 +1,23 @@
+--- src/application/agents/order-calc/deps.ts
++++ src/application/agents/order-calc/deps.ts
+@@ -19,6 +19,7 @@
+ import type { Crm } from '../../../ports/crm.owned';
+ import type { KnowledgeSearch } from '../../../ports/knowledge-search.owned';
+ import type { PriceRelevanceChecker } from '../../../ports/price-relevance';
++import type { SupplierReplyMatcher } from '../../../ports/supplier-reply-matcher';
+ import type { PriceRepository, PurchaseRequestRepository, SupplierRepository } from '../../../ports/repositories.owned';
+ import type { SupplierQuoteRepository } from '../../../ports/supplier-quote-repository';
+ import type { SitePagePicker, SupplierDigester, SupplierSiteChooser, WebCandidateEnricher, WebHitClassifier, WebQueryPlanner } from '../../../ports/web-candidate-model';
+@@ -199,6 +200,12 @@
+   /** Сколько названий строк уходит модели за один вызов проверки (`PRICE_RELEVANCE_MAX_NAMES`). */
+   priceRelevanceMaxNames?: number | undefined;
+   /**
++   * Сопоставление ответа поставщика с отправленными запросами по смыслу (метки заявки в письме
++   * нет, решение владельца 08.12). Нужен, только когда заголовки ответа и адрес отправителя не
++   * дали одной заявки. Нет порта - такой ответ сразу уходит сотруднику на разнесение.
++   */
++  replyMatcher?: SupplierReplyMatcher | undefined;
++  /**
+    * Бюджет обогащения веб-кандидатов (каждый запрос - платный поиск). Нет - значения по
+    * умолчанию из `web-enrichment.ts`. В боевой сборке - `WEB_ENRICH_*`.
+    */

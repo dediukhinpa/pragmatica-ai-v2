@@ -26,7 +26,7 @@
         "outputTokens": 38
       },
       "latencyMs": 400,
-      "requestHash": "29a8b069e99444a0f658240391584a775102376cd3f3a66ba8a00e3de39a64c7"
+      "requestHash": "11089bc1fd304917467a2df4e62c0037fd74fae336eaca4b8f066a7ef00c01b4"
     },
     {
       "content": "",
@@ -51,7 +51,7 @@
         "outputTokens": 57
       },
       "latencyMs": 400,
-      "requestHash": "5da76ae0aabe0d27cd2ba3e575f7969db0a3eae93ebc076bd44bc6f3bc431c37"
+      "requestHash": "63561db5a2d53af7ef339d213da055bceda295d986787e2990d3ab82b576dd40"
     },
     {
       "content": "Прайс МеталлТорг обновлён: Болт теперь 45. Цену Самореза 700 оставил: её записал сотрудник позже даты файла (10.11.2026), а в файле старая цена 680.",
@@ -62,7 +62,7 @@
         "outputTokens": 38
       },
       "latencyMs": 400,
-      "requestHash": "a473704002457a7655dd9ea10e1289ad4303543608ea6d9881d13088d729c183"
+      "requestHash": "0fe297bed4326db92f93e075baa07df657bbf9c24035c0b7941ca5664d673aed"
     }
   ],
   "synthetic": true

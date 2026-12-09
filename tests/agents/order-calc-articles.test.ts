@@ -97,13 +97,40 @@ describe('артикулы из прайса', () => {
     expect(found?.prices?.[0]).not.toHaveProperty('sku');
   });
 
-  test('модель не ответила: артикулом идёт только строка со всеми словами товара', async () => {
+  test('модель не ответила: артикулов и цен нет, подбора по словам нет (patch-142)', async () => {
     const deps = await seed([{ id: 'a', kinds: ['stock'], rows: MUGS }]);
     deps.priceRelevance = new MemoryPriceRelevanceChecker(() => {
       throw new Error('модель недоступна');
     });
     const found = await candidateOf(deps, 'a');
-    expect(found?.articles?.map((sample) => sample.sku)).toEqual(['K-200', 'K-100']);
+    expect(found?.articles ?? []).toEqual([]);
+    expect(found?.prices ?? []).toEqual([]);
+    expect(found?.goodsUnchecked).toBe(true);
+  });
+
+  test('часть строк не проверена: артикул и цена - только у проверенных строк', async () => {
+    const deps = await seed([{ id: 'a', kinds: ['stock'], rows: MUGS }]);
+    const graded = checkerBy((name) => (name.includes('керам') ? 'exact' : 'wrong'));
+    deps.priceRelevance = new MemoryPriceRelevanceChecker((input: PriceRelevanceInput) => {
+      // Пачка с синей кружкой не отвечает и после деления: её строка - `unverified`.
+      const names = input.items.flatMap((item) => item.names.map((entry) => entry.name));
+      if (names.some((name) => name.includes('синяя'))) throw new Error('timeout');
+      return graded.check(input, { signal: new AbortController().signal });
+    });
+    const found = await candidateOf(deps, 'a');
+    expect(found?.articles?.map((sample) => sample.sku)).toEqual(['K-100']);
+    expect(found?.prices?.map((sample) => sample.amount)).toEqual([150]);
+    expect(found?.goodsUnchecked).toBeUndefined();
+  });
+
+  test('строка прайса, ставшая ценой, - и артикул, не «Артикулы: нет данных»', async () => {
+    const deps = await seed([{ id: 'a', kinds: ['stock'], rows: MUGS }]);
+    // Проверять нечем: цена - самая дешёвая строка выдачи, хотя слова позиции совпали не все.
+    deps.priceRelevance = undefined;
+    const found = await candidateOf(deps, 'a');
+    expect(found?.prices?.map((price) => price.amount)).toEqual([10]);
+    expect(found?.articles?.map((sample) => sample.sku)).toContain('G-1');
+    expect(found?.articles?.find((sample) => sample.sku === 'G-1')).toMatchObject({ amount: 10 });
   });
 
   test('похожий товар - только без точных и с пометкой, отвергнутый - никогда', async () => {

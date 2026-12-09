@@ -1,4 +1,7 @@
 import type { ModelGateway } from '@business-ai/core';
+import { answerTokenCeiling } from '../../domain/model-answer';
+import { priceRelevanceAnswerSchema } from '../../domain/price-relevance-answer';
+import { completeWithSchema } from './model-schema-call';
 import type {
   PriceRelevanceChecker,
   PriceRelevanceInput,
@@ -8,10 +11,24 @@ import type {
 /** Тред запросов: токены псевдонимизации стабильны в его рамках. */
 export const PRICE_RELEVANCE_THREAD_ID = 'price-relevance';
 /**
- * Ответ - JSON с оценкой на каждый ключ, причина только у exact и analog: до 150 названий на
- * вызов с запасом на причины. Лимит задаётся на уровне вызова, конфиг моделей не затронут.
+ * Оценка ответа в токенах (patch-142): оценка с причиной до десяти слов - около 30 токенов на
+ * название, обёртка позиции - 20, весь ответ - 50. Потолок вывода считается от размера пачки
+ * (`answerTokenCeiling`): 40 названий - около 6600 токенов вместо прежних общих 16000, на
+ * которых модель шлюза зацикливалась по 70 с (бой 08.12).
  */
-const ANSWER_MAX_TOKENS = 16000;
+const ANSWER_BASE_TOKENS = 50;
+const ANSWER_TOKENS_PER_ITEM = 20;
+const ANSWER_TOKENS_PER_NAME = 30;
+
+/** Потолок вывода для пачки: от числа позиций и названий в ней. */
+export function priceRelevanceAnswerTokens(input: PriceRelevanceInput): number {
+  const names = input.items.reduce((sum, item) => sum + item.names.length, 0);
+  return answerTokenCeiling(
+    ANSWER_BASE_TOKENS +
+      ANSWER_TOKENS_PER_ITEM * input.items.length +
+      ANSWER_TOKENS_PER_NAME * names,
+  );
+}
 
 const SYSTEM_PROMPT = [
   'Ты помогаешь закупщику. На входе позиции заявки и, для каждой, названия строк из прайсов',
@@ -60,19 +77,12 @@ const SYSTEM_PROMPT = [
   'по одному объекту на позицию, без пояснений вне JSON.',
 ].join('\n');
 
-/** JSON-объект из текста ответа (модель могла обернуть его в блок кода). */
-function extractJson(text: string): unknown {
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start === -1 || end <= start) return null;
-  try {
-    return JSON.parse(text.slice(start, end + 1));
-  } catch {
-    return null;
-  }
-}
-
-/** Проверка строк прайсов моделью: позиции и названия идут через шлюз псевдонимизации. */
+/**
+ * Проверка строк прайсов моделью: позиции и названия идут через шлюз псевдонимизации. Ответ
+ * проходит слой вызовов со схемой: потолок вывода по размеру пачки, цикл и обрыв не
+ * принимаются, негодный ответ повторяется один раз с текстом ошибки, после повтора -
+ * `ModelAnswerError` (вызывающий код делит пачку пополам).
+ */
 export class ModelPriceRelevanceChecker implements PriceRelevanceChecker {
   constructor(
     private readonly models: ModelGateway,
@@ -82,18 +92,19 @@ export class ModelPriceRelevanceChecker implements PriceRelevanceChecker {
 
   async check(input: PriceRelevanceInput, options: PriceRelevanceOptions): Promise<unknown> {
     options.signal.throwIfAborted();
-    const response = await this.models.complete(
+    return completeWithSchema(
+      this.models,
       {
         model: this.model,
         threadId: PRICE_RELEVANCE_THREAD_ID,
-        maxTokens: ANSWER_MAX_TOKENS,
+        maxTokens: priceRelevanceAnswerTokens(input),
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
           { role: 'user', content: `Позиции и названия (JSON):\n<<<${JSON.stringify(input)}>>>` },
         ],
       },
+      priceRelevanceAnswerSchema,
       { signal: options.signal },
     );
-    return extractJson(response.content);
   }
 }

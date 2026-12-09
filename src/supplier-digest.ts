@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { sanitizeWebPageText } from '@business-ai/core';
 import type { ToolContext, WebPage } from '@business-ai/core';
 import type { OrderCalcDeps } from './agents/order-calc/deps';
-import { codeOf, withTimeout } from './agents/order-calc/web-enrichment';
+import { failureFields, withTimeout } from './agents/order-calc/web-enrichment';
 import { MAX_ANALYTICS_LENGTH } from './kit/domain/supplier-card-full';
 import {
   SUPPLIER_DIGEST_LABELS,
@@ -241,7 +241,9 @@ export async function buildSupplierDigest(
   } catch (error) {
     // Отмена хода - не сбой модели: её нельзя глотать.
     if (context.signal?.aborted === true) throw error;
-    deps.log?.('supplier_digest_failed', { code: codeOf(error) });
+    // Негодный ответ модели (цикл, обрыв, не та форма после повтора) - код, причина остановки,
+    // длина и путь ошибки схемы; прочие сбои - имя ошибки.
+    deps.log?.('supplier_digest_failed', failureFields(error));
     return undefined;
   }
   if (!answerSchema.safeParse(raw).success) {

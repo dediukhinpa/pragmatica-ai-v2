@@ -19,7 +19,14 @@ import { buildPragmatika } from './support';
 
 afterAll(removeTempDirs);
 
-const NEW_TOOLS = ['sendSpecification', 'sendSpecificationFromFile', 'showFormFields', 'fillForm'];
+const NEW_TOOLS = [
+  'sendSpecification',
+  // Пустая спецификация (patch-141): «шаблон спецификации» без договора.
+  'sendBlankSpecification',
+  'sendSpecificationFromFile',
+  'showFormFields',
+  'fillForm',
+];
 type Options = Parameters<typeof createDocumentsAgent>[0];
 
 const build = (options: Partial<Options>) => createDocumentsAgent({ model: 'm', ...options });
@@ -55,7 +62,7 @@ describe('набор инструментов', () => {
   });
 
   test('без чтения файлов чата остаётся только наш шаблон', () => {
-    expect(added({ specsForms: true })).toEqual(['sendSpecification']);
+    expect(added({ specsForms: true })).toEqual(['sendSpecification', 'sendBlankSpecification']);
     expect(build({ specsForms: true }).prompt).not.toContain('sendSpecificationFromFile');
   });
 
@@ -80,6 +87,7 @@ describe('сборка проекта', () => {
       app.registry.get(id).tools.map((tool) => tool.name);
     expect(names(off, 'documents').filter((name) => NEW_TOOLS.includes(name))).toEqual([]);
     expect(names(on, 'documents')).toContain('sendSpecification');
+    expect(names(on, 'documents')).toContain('sendBlankSpecification');
     for (const id of ['prices', 'order-calc', 'site-export']) {
       expect(names(on, id)).toEqual(names(off, id));
     }

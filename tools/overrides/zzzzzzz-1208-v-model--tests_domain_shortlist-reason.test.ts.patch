@@ -1,0 +1,22 @@
+--- tests/domain/shortlist-reason.test.ts
++++ tests/domain/shortlist-reason.test.ts
+@@ -2,6 +2,7 @@
+ import type { MarketPriceSample } from '../../src/domain/market-price';
+ import type { ShortlistEntry } from '../../src/domain/shortlist';
+ import {
++  UNCHECKED_GOODS_TEXT,
+   shortlistReasonText,
+   withShortlistReasons,
+ } from '../../src/domain/shortlist-reason';
+@@ -149,3 +150,11 @@
+     );
+   });
+ });
++
++describe('поставщик с непроверенными товарами (patch-142)', () => {
++  test('строка говорит «товары не проверены» и не говорит «тот же товар»', () => {
++    const text = shortlistReasonText(entry({ goodsUnchecked: true }), true);
++    expect(text).toContain(UNCHECKED_GOODS_TEXT);
++    expect(text).not.toContain('тот же товар');
++  });
++});

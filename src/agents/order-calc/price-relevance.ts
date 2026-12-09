@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { PriceItem } from '../../kit/domain/models';
+import { priceRelevanceAnswerSchema } from '../../kit/domain/price-relevance-answer';
 import {
   PRICE_GRADES,
   type PriceRelevanceItem,
@@ -8,7 +9,7 @@ import {
 import type { ToolContext } from '@business-ai/core';
 import { externalQueryProblem, mapPool } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
-import { codeOf, withTimeout } from './web-enrichment';
+import { failureFields, withTimeout } from './web-enrichment';
 
 /**
  * Проверка строк прайсов моделью (этапы 121 и 135). Поиск по прайсам находит строки по словам и
@@ -18,14 +19,26 @@ import { codeOf, withTimeout } from './web-enrichment';
  * `exact` (тот же товар), `analog` (близкий, но не он) или `wrong`. `wrong` цены не даёт, `analog`
  * идёт в шорт-лист с пометкой «похожий товар». Модель видит только позицию
  * (название и требования к ней) и названия товаров (без поставщиков, цен, артикулов), ходит
- * через шлюз псевдонимизации; сбой, таймаут или недостоверный ответ ничего не убирают.
+ * через шлюз псевдонимизации.
+ *
+ * Устойчивость к модели (patch-142, решение владельца 08.12: отсев должен проходить всегда):
+ * пачки не больше `PRICE_RELEVANCE_MAX_NAMES` (40) названий, потолок вывода по размеру пачки,
+ * негодный ответ повторяется для той же пачки, повторный сбой делит пачку пополам (до
+ * `PRICE_RELEVANCE_SPLIT_DEPTH` раз), и половины идут заново. Только если и они не ответили,
+ * строки пачки возвращаются с признаком `unverified` (аварийная страховка): они не считаются
+ * «тем же товаром», как прежде, а поставщик идёт без строк с пометкой (см. `search-sources`).
  */
 
 /**
- * Сколько названий уходит модели за один вызов (`PRICE_RELEVANCE_MAX_NAMES`). Позиция с
+ * Сколько названий уходит модели за один вызов (`PRICE_RELEVANCE_MAX_NAMES`) - и потолок для
+ * настройки: больше не бывает, даже если окружение задаёт больше. 136 названий одной пачкой на
+ * бою 08.12 дважды кончились выводом в 16000 токенов (70 с) и откатом всей проверки; 40 названий
+ * - ответ около 1300 токенов, сбой задевает треть строк, а не все, и делится дальше. Позиция с
  * большим числом названий делится на части, части позиций упаковываются в вызовы.
  */
-export const PRICE_RELEVANCE_MAX_NAMES = 150;
+export const PRICE_RELEVANCE_MAX_NAMES = 40;
+/** Сколько раз пачку, не ответившую и после повтора, можно делить пополам (40 -> 20 -> 10). */
+export const PRICE_RELEVANCE_SPLIT_DEPTH = 2;
 /**
  * Предел ожидания одного вызова проверки, мс. Пачка до 150 названий отвечает дольше, чем
  * план запросов или извлечение цены, поэтому предел задан отдельной константой; сейчас он равен
@@ -39,10 +52,13 @@ export const PRICE_RELEVANCE_TIMEOUT_MS = 120_000;
 export const PRICE_RELEVANCE_NAMES_PER_SUPPLIER = 3;
 /** Сколько частей позиций упаковывается в один вызов. */
 export const PRICE_RELEVANCE_MAX_ITEMS = 12;
-/** Сколько вызовов модели допускается на сборку; остальные позиции остаются без проверки. */
-export const PRICE_RELEVANCE_MAX_CALLS = 8;
-/** Сколько вызовов идёт одновременно. */
-const PRICE_RELEVANCE_CONCURRENCY = 3;
+/**
+ * Сколько пачек (без учёта повторов и деления) допускается на сборку: 10 x 40 = 400 названий;
+ * позиции сверх этого остаются без проверки (`unverified`).
+ */
+export const PRICE_RELEVANCE_MAX_CALLS = 10;
+/** Сколько пачек идёт одновременно. */
+const PRICE_RELEVANCE_CONCURRENCY = 4;
 /** Самая длинная причина, которую мы храним (знаки): она нужна ранжированию, а не показу. */
 export const PRICE_RELEVANCE_REASON_MAX_CHARS = 120;
 const KEY_PREFIX = 'p';
@@ -66,29 +82,20 @@ export interface GradedPriceRow {
   reason?: string | undefined;
   /**
    * Модель действительно оценила название этой строки. Нет признака - строка не проверялась
-   * (проверяющего нет, сбой, позиция пропущена) и `exact` означает лишь «проверять нечем».
+   * (проверяющего нет, позиция пропущена) и `exact` означает лишь «проверять нечем».
    */
   checked?: true | undefined;
+  /**
+   * Проверка была нужна, но не удалась: пачка не ответила и после повтора и деления (или не
+   * вошла в предел пачек). Такая строка - не «тот же товар» и не цена: показывать её нельзя,
+   * поставщик идёт без строк с пометкой «товары не проверены» (patch-142, п.3). Оценка у неё
+   * `analog`, чтобы даже забытая проверка признака не сделала её точной ценой.
+   */
+  unverified?: true | undefined;
 }
 
-/**
- * Ответ модели. Оценка читается строкой и проверяется отдельно: одна неизвестная оценка не
- * должна ронять ответ по остальным ключам.
- */
-const answerSchema = z.object({
-  results: z.array(
-    z.object({
-      item: z.coerce.number().int().nonnegative(),
-      grades: z.array(
-        z.object({
-          key: z.string(),
-          grade: z.string(),
-          reason: z.string().optional(),
-        }),
-      ),
-    }),
-  ),
-});
+/** Ответ модели (общая схема со слоем вызовов: оценка читается строкой). */
+const answerSchema = priceRelevanceAnswerSchema;
 
 const gradeSchema = z.enum(PRICE_GRADES);
 const WHITESPACE_RUN = /\s+/g;
@@ -164,26 +171,116 @@ function packCalls(plans: readonly Piece[], maxNames: number): Piece[][] {
   return calls;
 }
 
+/** Ответы модели: позиция -> название -> решение и названия, по которым ответ пришёл. */
+interface Answers {
+  verdicts: Map<number, Map<string, Verdict>>;
+  /** Названия (ключ названия), по которым пачка ответила, по позициям. */
+  answered: Map<number, Set<string>>;
+}
+
+/** Счётчики пачек для журнала: только числа. */
+interface BatchStats {
+  /** Вызовов модели (пачки, повторы при сбое транспорта и половины). */
+  calls: number;
+  /** Пачек, ответивших с первого раза или после повтора слоя. */
+  answered: number;
+  /** Сколько раз пачку делили пополам. */
+  splits: number;
+  /** Пачек, не ответивших и после деления (их строки - `unverified`). */
+  failed: number;
+}
+
+/** Число названий в пачке. */
+function namesIn(call: readonly Piece[]): number {
+  return call.reduce((sum, piece) => sum + piece.entries.length, 0);
+}
+
+/** Разделить пачку пополам по названиям; часть позиции может попасть в обе половины. */
+export function splitCall(call: readonly Piece[]): [Piece[], Piece[]] {
+  const half = Math.ceil(namesIn(call) / 2);
+  const first: Piece[] = [];
+  const second: Piece[] = [];
+  let taken = 0;
+  for (const piece of call) {
+    const room = Math.max(0, half - taken);
+    const head = piece.entries.slice(0, room);
+    const tail = piece.entries.slice(room);
+    if (head.length > 0) first.push({ ...piece, entries: head });
+    if (tail.length > 0) second.push({ ...piece, entries: tail });
+    taken += head.length;
+  }
+  return [first, second];
+}
+
+/** Записать ответ пачки: по каждой её части - названия и решения. */
+function record(answers: Answers, call: readonly Piece[], byPiece: PieceVerdicts): void {
+  for (const [pieceIndex, piece] of call.entries()) {
+    const byKey = byPiece.get(pieceIndex);
+    if (byKey === undefined) continue;
+    const names = answers.answered.get(piece.groupIndex) ?? new Set<string>();
+    const own = answers.verdicts.get(piece.groupIndex) ?? new Map<string, Verdict>();
+    for (const entry of piece.entries) {
+      names.add(entry.nameKey);
+      const verdict = byKey.get(entry.key);
+      if (verdict !== undefined) own.set(entry.nameKey, verdict);
+    }
+    answers.answered.set(piece.groupIndex, names);
+    answers.verdicts.set(piece.groupIndex, own);
+  }
+}
+
+/**
+ * Проверить одну пачку: вызов (негодный ответ той же пачки слой вызовов уже повторил один раз,
+ * сбой сети и 5xx повторяет шлюз платформы); не ответила и так - деление пополам, половины идут
+ * заново (параллельно) с теми же правилами, пока не исчерпана глубина деления.
+ */
+async function gradeCall(
+  deps: OrderCalcDeps,
+  context: ToolContext,
+  call: readonly Piece[],
+  depth: number,
+  answers: Answers,
+  stats: BatchStats,
+): Promise<void> {
+  stats.calls += 1;
+  const outcome = await askModel(deps, context, call, depth);
+  if (outcome.kind === 'ok') {
+    stats.answered += 1;
+    record(answers, call, outcome.byPiece);
+    return;
+  }
+  if (depth >= PRICE_RELEVANCE_SPLIT_DEPTH || namesIn(call) < 2 || context.signal?.aborted) {
+    stats.failed += 1;
+    return;
+  }
+  stats.splits += 1;
+  await Promise.all(
+    splitCall(call).map((half) => gradeCall(deps, context, half, depth + 1, answers, stats)),
+  );
+}
+
 /**
  * Оценить строки позиций. Возвращает по списку на каждую входную позицию в том же порядке:
- * строки `wrong` убраны, у остальных - оценка. Нет проверяющего, нечего проверять, сбой или
- * недостоверный ответ - позиция возвращается без изменений, все строки `exact` (проверять
- * нечем, как и до этапа 135). В позиции, на которую модель ответила, строки с названием вне
- * отправленных отбрасываются (хвост выдачи сверх лимита названий на поставщика и названия
- * вызова, который сбился и после повтора), а название, по
- * которому модель ключ пропустила, считается непроверенным и идёт как `analog`:
- * молча в «подходящие» непроверенное не превращается.
+ * строки `wrong` убраны, у остальных - оценка. Нет проверяющего или нечего проверять - позиция
+ * возвращается без изменений, все строки `exact` без `checked` (проверять нечем, как и до этапа
+ * 135). Названия, отправленные модели, решает её ответ; название, по которому модель ключ
+ * пропустила, идёт как непроверенный `analog`. Строки, проверка которых была нужна, но не
+ * удалась (пачка не ответила и после повтора и деления, позиция сверх предела пачек), идут с
+ * признаком `unverified` - не как «тот же товар» (patch-142). Хвост выдачи сверх лимита
+ * названий на поставщика у ответившей позиции отбрасывается, как прежде.
  */
 export async function filterRelevantPrices(
   deps: OrderCalcDeps,
   context: ToolContext,
   groups: readonly PriceRowsOfItem[],
 ): Promise<GradedPriceRow[][]> {
-  const unchanged = (): GradedPriceRow[][] =>
-    groups.map((group) => group.rows.map((row) => ({ row, grade: 'exact' as const })));
+  const unchanged = (group: PriceRowsOfItem): GradedPriceRow[] =>
+    group.rows.map((row) => ({ row, grade: 'exact' as const }));
   const checker = deps.priceRelevance;
-  if (checker === undefined) return unchanged();
-  const maxNames = Math.max(1, deps.priceRelevanceMaxNames ?? PRICE_RELEVANCE_MAX_NAMES);
+  if (checker === undefined) return groups.map(unchanged);
+  // Окружение может уменьшить пачку, но не увеличить: 136 названий одной пачкой - сбой 08.12.
+  const configured = deps.priceRelevanceMaxNames ?? PRICE_RELEVANCE_MAX_NAMES;
+  const maxNames = Math.max(1, Math.min(PRICE_RELEVANCE_MAX_NAMES, configured));
   const plans: Piece[] = [];
   for (const [groupIndex, group] of groups.entries()) {
     if (group.rows.length === 0 || externalQueryProblem(group.position) !== null) continue;
@@ -197,55 +294,54 @@ export async function filterRelevantPrices(
       });
     }
   }
-  const calls = packCalls(plans, maxNames).slice(0, PRICE_RELEVANCE_MAX_CALLS);
-  if (calls.length === 0) return unchanged();
-  const answers = await mapPool(calls, PRICE_RELEVANCE_CONCURRENCY, async (call) => {
-    // Один повтор: сбой одного из нескольких вызовов по позиции иначе выкидывает его названия.
-    const first = await askModel(deps, context, call);
-    return first ?? (await askModel(deps, context, call));
-  });
-  // Позиция -> название -> решение. Позиция без записи в `answered` не проверялась вовсе.
-  const verdicts = new Map<number, Map<string, Verdict>>();
-  const answered = new Set<number>();
-  const asked = new Map<number, Set<string>>();
-  for (const [callIndex, call] of calls.entries()) {
-    const answer = answers[callIndex];
-    for (const [pieceIndex, piece] of call.entries()) {
-      const byKey = answer?.get(pieceIndex);
-      // Названия вызова, который не ответил, в «отправленные» не идут: если по позиции ответили
-      // другие вызовы, такие строки отбрасываются как непроверенные, а не проходят как `analog`
-      // (флешки 30.10: семь вызовов отвергли всё, восьмой сбился - и его 40 строк мусора
-      // прошли в шорт-лист с ценой).
-      if (byKey === undefined) continue;
-      const names = asked.get(piece.groupIndex) ?? new Set<string>();
-      for (const entry of piece.entries) names.add(entry.nameKey);
-      asked.set(piece.groupIndex, names);
-      answered.add(piece.groupIndex);
-      const own = verdicts.get(piece.groupIndex) ?? new Map<string, Verdict>();
-      for (const entry of piece.entries) {
-        const verdict = byKey.get(entry.key);
-        if (verdict !== undefined) own.set(entry.nameKey, verdict);
-      }
-      verdicts.set(piece.groupIndex, own);
-    }
-  }
-  return groups.map((group, index) => {
-    if (!answered.has(index)) return group.rows.map((row) => ({ row, grade: 'exact' as const }));
-    const own = verdicts.get(index) ?? new Map<string, Verdict>();
-    const sent = asked.get(index) ?? new Set<string>();
+  const planned = new Set(plans.map((plan) => plan.groupIndex));
+  const calls = packCalls(plans, maxNames);
+  const allowed = calls.slice(0, PRICE_RELEVANCE_MAX_CALLS);
+  if (allowed.length === 0) return groups.map(unchanged);
+  const answers: Answers = { verdicts: new Map(), answered: new Map() };
+  const stats: BatchStats = { calls: 0, answered: 0, splits: 0, failed: 0 };
+  await mapPool(allowed, PRICE_RELEVANCE_CONCURRENCY, (call) =>
+    gradeCall(deps, context, call, 0, answers, stats),
+  );
+  let unverifiedRows = 0;
+  const result = groups.map((group, index) => {
+    if (!planned.has(index)) return unchanged(group);
+    const own = answers.verdicts.get(index) ?? new Map<string, Verdict>();
+    const sent = answers.answered.get(index) ?? new Set<string>();
+    const anyAnswer = sent.size > 0;
+    const planNames = new Set(
+      namesToCheck(group.rows, PRICE_RELEVANCE_NAMES_PER_SUPPLIER).map((entry) => entry.nameKey),
+    );
     const graded: GradedPriceRow[] = [];
     for (const row of group.rows) {
       const key = nameKey(row.productName);
-      if (!sent.has(key)) continue;
-      const verdict = own.get(key);
-      // Ключ пропущен в ответившем вызове - непроверенное, точной ценой не считается.
-      if (verdict === undefined) graded.push({ row, grade: 'analog' });
-      else if (verdict.grade !== 'wrong') {
-        graded.push({ row, grade: verdict.grade, reason: verdict.reason, checked: true });
+      if (sent.has(key)) {
+        const verdict = own.get(key);
+        // Ключ пропущен в ответившей пачке - непроверенное, точной ценой не считается.
+        if (verdict === undefined) graded.push({ row, grade: 'analog' });
+        else if (verdict.grade !== 'wrong') {
+          graded.push({ row, grade: verdict.grade, reason: verdict.reason, checked: true });
+        }
+        continue;
       }
+      // Хвост сверх лимита названий у позиции, на которую модель ответила, - как прежде.
+      if (anyAnswer && !planNames.has(key)) continue;
+      // Проверка была нужна и не удалась: не «тот же товар» (аварийная страховка, п.3).
+      unverifiedRows += 1;
+      graded.push({ row, grade: 'analog', unverified: true });
     }
     return graded;
   });
+  deps.log?.('price_relevance_batches', {
+    batches: allowed.length,
+    skipped: calls.length - allowed.length,
+    calls: stats.calls,
+    answered: stats.answered,
+    splits: stats.splits,
+    failed: stats.failed,
+    unverifiedRows,
+  });
+  return result;
 }
 
 /** Усечь причину модели: она идёт в ранжирование и журнал состояния, а не в показ. */
@@ -255,18 +351,27 @@ function shortReason(reason: string | undefined): string | undefined {
   return Array.from(text).slice(0, PRICE_RELEVANCE_REASON_MAX_CHARS).join('');
 }
 
+/** Решения по частям пачки: индекс части -> ключ -> решение. */
+type PieceVerdicts = Map<number, Map<string, Verdict>>;
+
 /**
- * Один вызов модели и разбор ответа: индекс части в вызове -> ключ -> решение. Неизвестные
- * ключи и оценки отбрасываются, пропущенные ключи в карту не попадают. `null` - сбой, таймаут
- * или недостоверный ответ (вызывающий код ничего не убирает).
+ * Итог вызова: ответ либо сбой (негодный ответ после повтора слоя, ответ без позиций, сбой
+ * шлюза, таймаут) - пачку делят пополам.
+ */
+type AskOutcome = { kind: 'ok'; byPiece: PieceVerdicts } | { kind: 'failed' };
+
+/**
+ * Один вызов модели и разбор ответа. Неизвестные ключи и оценки отбрасываются, пропущенные
+ * ключи в карту не попадают. В журнал - только коды и числа.
  */
 async function askModel(
   deps: OrderCalcDeps,
   context: ToolContext,
   call: readonly Piece[],
-): Promise<Map<number, Map<string, Verdict>> | null> {
+  depth: number,
+): Promise<AskOutcome> {
   const checker = deps.priceRelevance;
-  if (checker === undefined) return null;
+  if (checker === undefined) return { kind: 'failed' };
   const input: PriceRelevanceItem[] = call.map((piece, item) => ({
     item,
     position: piece.position,
@@ -274,7 +379,7 @@ async function askModel(
     ...(piece.requirements === undefined ? {} : { requirements: piece.requirements }),
     names: piece.entries.map(({ key, name }) => ({ key, name })),
   }));
-  const sent = call.reduce((sum, piece) => sum + piece.entries.length, 0);
+  const sent = namesIn(call);
   try {
     const raw = await withTimeout(
       (signal) => checker.check({ items: input }, { signal }),
@@ -283,10 +388,10 @@ async function askModel(
     );
     const parsed = answerSchema.safeParse(raw);
     if (!parsed.success) {
-      deps.log?.('price_relevance_failed', { code: 'bad_answer', sent });
-      return null;
+      deps.log?.('price_relevance_failed', { code: 'bad_answer', sent, depth });
+      return { kind: 'failed' };
     }
-    const result = new Map<number, Map<string, Verdict>>();
+    const result: PieceVerdicts = new Map();
     const counts = { exact: 0, analog: 0, wrong: 0 };
     for (const entry of parsed.data.results) {
       const piece = call[entry.item];
@@ -304,17 +409,27 @@ async function askModel(
     }
     deps.log?.('price_relevance_check', {
       sent,
+      depth,
       answeredNames: counts.exact + counts.analog + counts.wrong,
       exact: counts.exact,
       analog: counts.analog,
       // Прежнее поле журнала: сколько названий отсеяно.
       rejected: counts.wrong,
     });
-    // Откат остаётся только на сбой и на ответ без позиций: большая доля `wrong` - честный
-    // ответ (поиск по словам приносит ложечки для мёда), а не повод вернуть весь мусор.
-    return result.size === 0 ? null : result;
+    // Ответ без позиций - негодный: большая доля `wrong` - честный ответ (поиск по словам
+    // приносит ложечки для мёда), а не повод его отвергать.
+    if (result.size === 0) {
+      deps.log?.('price_relevance_failed', { code: 'no_items', sent, depth });
+      return { kind: 'failed' };
+    }
+    return { kind: 'ok', byPiece: result };
   } catch (error) {
-    deps.log?.('price_relevance_failed', { code: codeOf(error), sent });
-    return null;
+    // Отмена хода - не сбой модели: дальше не делим и не повторяем.
+    if (context.signal?.aborted === true) {
+      deps.log?.('price_relevance_failed', { code: 'cancelled', sent, depth });
+      return { kind: 'failed' };
+    }
+    deps.log?.('price_relevance_failed', { ...failureFields(error), sent, depth });
+    return { kind: 'failed' };
   }
 }

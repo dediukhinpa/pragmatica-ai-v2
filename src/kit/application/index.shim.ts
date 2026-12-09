@@ -1067,7 +1067,6 @@ export {
   SupplierRequestsPreparedRecord,
   checkSupplierRequest,
   recordSupplierRequestsPrepared,
-  withRequestTag,
 } from '../../agents/order-calc/supplier-request-shared';
 export {
   TELEGRAM_SEARCH_MAX_POSTS_DEFAULT,

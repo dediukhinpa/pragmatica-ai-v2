@@ -23,6 +23,7 @@ import { runSupplierMailProposals } from './agents/suppliers/mail-proposals';
 import { auditChatAttachments, CHAT_ATTACHMENTS_PURGE_ACTION } from './assembly/chat-attachments';
 import type { PragmatikaConfig } from './config';
 import { runCrmSuppliersNightly } from './crm-suppliers-nightly';
+import { runSupplierAutoEnrichTick } from './supplier-auto-enrich';
 import { pragmatikaRuntime } from './runtime';
 import { PRICE_DISK_SYNC_TIME_ZONE, priceDiskSyncAt } from './price-disk-schedule';
 
@@ -58,6 +59,14 @@ export const MINPROMTORG_REFRESH_JOB = 'suppliers.minpromtorg-refresh';
 export const MINPROMTORG_REFRESH_AT = ['04:00'] as const;
 /** Как часто тикает обзор почты: проход раз в несколько суток, тик только проверяет слот. */
 export const SUPPLIER_MAIL_PROPOSALS_TICK_INTERVAL_MS = HOUR_MS;
+
+/**
+ * Ночное дообогащение карточек поставщиков (patch-143, Z4). Тикает каждые полчаса; работа - только
+ * в ночные часы, остальные тики ничего не читают.
+ */
+export const SUPPLIER_AUTO_ENRICH_JOB = 'suppliers.auto-enrich';
+/** Как часто тикает задача: тик работает до 12 минут, между тиками очередь свободна. */
+export const SUPPLIER_AUTO_ENRICH_TICK_INTERVAL_MS = HOUR_MS / 2;
 
 /** Предметные переменные из общей конфигурации (в `ProductionConfig` они не типизированы). */
 function projectOf(config: ProductionConfig): Partial<PragmatikaConfig> {
@@ -376,6 +385,25 @@ function supplierCrmSyncHandler(options: DefaultJobsOptions): JobHandler {
 }
 
 /**
+ * Ночное дообогащение поставщиков. Флаг выключен - ничего не делает и базу не читает. В журнал
+ * идут только числа; вне ночных часов тик молчит.
+ */
+function supplierAutoEnrichHandler(options: DefaultJobsOptions): JobHandler {
+  return async (_task, _now, signal) => {
+    const deps = pragmatikaRuntime()?.autoEnrich;
+    if (deps === undefined) return;
+    const result = await runSupplierAutoEnrichTick(deps, signal);
+    if (result.status === 'not_due') return;
+    if (result.status === 'busy') {
+      options.log?.('supplier_auto_enrich_busy', {});
+      return;
+    }
+    const { status: _status, stopped, ...counters } = result;
+    options.log?.('supplier_auto_enrich', { ...counters, stopped: stopped ?? 'done' });
+  };
+}
+
+/**
  * Плановые задачи Прагматики. Обработчики регистрируются всегда (задача в очереди переживает
  * выключение флага), повторяющаяся постановка - только при включённом флаге (`enabled`).
  */
@@ -416,5 +444,11 @@ export const PROJECT_SCHEDULES: readonly ProjectSchedule[] = [
     handler: supplierCrmSyncHandler,
     repeat: { everyMs: SUPPLIER_CRM_SYNC_TICK_INTERVAL_MS },
     enabled: (config) => projectOf(config).CRM_SUPPLIERS_NIGHTLY_ENABLED === 'true',
+  },
+  {
+    name: SUPPLIER_AUTO_ENRICH_JOB,
+    handler: supplierAutoEnrichHandler,
+    repeat: { everyMs: SUPPLIER_AUTO_ENRICH_TICK_INTERVAL_MS },
+    enabled: (config) => projectOf(config).SUPPLIER_AUTO_ENRICH_ENABLED === 'true',
   },
 ];

@@ -17,7 +17,7 @@ import { siteUrlVariants } from './agents/order-calc/site-check';
 import { withinTurnReserve } from './agents/order-calc/turn-reserve';
 import { codeOf } from './agents/order-calc/web-enrichment';
 import { siteHostOf } from './agents/order-calc/web-page-facts';
-import type { ShortlistEntry } from './kit/domain/shortlist';
+import { SHORTLIST_MAX_SIZE, type ShortlistEntry } from './kit/domain/shortlist';
 import {
   technologiesOf,
   type OfferingRequest,
@@ -53,32 +53,32 @@ import {
  * - Ищется только то, чего в строке нет. Найденное - дословная цитата (`page-quotes.ts`) с
  *   адресом и датой. В карточку она не пишется.
  * - Вызовов модели нет. Чтения и поиски идут через общие обёртки, поэтому лимиты хода и
- *   сотрудника и аудит действуют. Сверх них код ограничивает расход на шорт-лист и на ход.
- * - Время вышло или лимит исчерпан - найденное остаётся, а строка помечена непроверенной.
+ *   сотрудника и аудит действуют. Сверх них у кода только защита от цикла на ход.
+ * - Время вышло или проверка прервана - найденное остаётся, а строка помечена непроверенной.
  */
 
-/** Пределы по умолчанию и потолки настроек `SHORTLIST_WEB_DETAILS_*`. */
-export const DETAILS_SUPPLIERS_PER_LIST = 5;
-export const DETAILS_SEARCHES_PER_LIST = 5;
-export const DETAILS_SUPPLIERS_LIMIT = 10;
-export const DETAILS_SEARCHES_LIMIT = 10;
+/** Полных показов шорт-листа, которые проверяются за один ход. */
+const DETAILS_LISTS_PER_TURN = 3;
 /**
- * Пределы на весь ход: пересборки и «ещё 10» в одном ходе расход не умножают. Настройкой их не
- * поднять.
+ * Защита от цикла на весь ход, а не бюджет (владелец 08.12, patch-142: «убрать лимит»): за показ
+ * проверяются все строки, а пересборки в одном ходе дальше трёх полных показов не идут.
+ * Настройкой не меняется. Прежние 5 за показ (`SHORTLIST_WEB_DETAILS_SUPPLIERS`) и 10 за ход
+ * оставляли строки непроверенными с пометкой о лимите.
  */
-export const DETAILS_SUPPLIERS_PER_TURN = 10;
-export const DETAILS_SEARCHES_PER_TURN = 10;
-/** Сколько поставщиков проверяется одновременно. */
-const DETAILS_CONCURRENCY = 3;
+export const DETAILS_SUPPLIERS_PER_TURN = DETAILS_LISTS_PER_TURN * SHORTLIST_MAX_SIZE;
+/**
+ * Сколько поставщиков проверяется одновременно. Прежние 3 при пяти строках давали два круга
+ * чтений; 5 при десяти строках - те же два круга, поэтому полный показ укладывается в то же время.
+ */
+const DETAILS_CONCURRENCY = 5;
 /** Сколько последних ходов помнят счётчики. */
 const TURNS_REMEMBERED = 500;
 
-/** Настройки дополнения шорт-листа. */
+/**
+ * Настройки дополнения шорт-листа. Пределов за показ нет (patch-142): проверяются все строки,
+ * платных поисков у каждого поставщика - не больше `searchesPerSupplier` отраслевых сайтов.
+ */
 export interface ShortlistDetailsSettings {
-  /** Сколько поставщиков проверяется за один показ. */
-  suppliersPerList: number;
-  /** Платных поисков за один показ. */
-  searchesPerList: number;
   /** Другие и отраслевые сайты; нет - читается только сайт поставщика, без платных поисков. */
   industry?: IndustrySitesSettings | undefined;
 }
@@ -339,9 +339,11 @@ export function createShortlistWebDetails(
   deps: OrderCalcDeps,
   settings: ShortlistDetailsSettings,
 ): ShortlistWebDetails {
-  const suppliersInTurn = new TurnAllowance(DETAILS_SUPPLIERS_PER_TURN);
-  const searchesInTurn = new TurnAllowance(DETAILS_SEARCHES_PER_TURN);
   const { industry } = settings;
+  const searchesPerSupplier = industry?.searchesPerSupplier ?? 0;
+  const suppliersInTurn = new TurnAllowance(DETAILS_SUPPLIERS_PER_TURN);
+  // Поисков на ход - столько, сколько нужно потолку поставщиков: свой предел их не урезает.
+  const searchesInTurn = new TurnAllowance(DETAILS_SUPPLIERS_PER_TURN * searchesPerSupplier);
 
   const add: ShortlistWebDetails['add'] = async (context, entries, wanted) => {
     if (deps.webPageReader === undefined) return [...entries];
@@ -350,15 +352,13 @@ export function createShortlistWebDetails(
       return needs.length === 0 ? [] : [{ entry, needs }];
     });
     if (targets.length === 0) return [...entries];
-    const granted = suppliersInTurn.take(
-      context,
-      Math.min(targets.length, settings.suppliersPerList),
-    );
+    // Все строки показа; урезать может только защита от цикла на ход.
+    const granted = suppliersInTurn.take(context, targets.length);
     const queue = targets.slice(0, granted);
     const searches =
       industry === undefined || queue.length === 0
         ? 0
-        : searchesInTurn.take(context, settings.searchesPerList);
+        : searchesInTurn.take(context, queue.length * searchesPerSupplier);
     const budget: IndustryBudget = { searchesLeft: searches };
     const found = new Map<string, readonly WebDetail[]>();
     // Пока строка не проверена до конца, она помечена; проверенная пометку теряет.

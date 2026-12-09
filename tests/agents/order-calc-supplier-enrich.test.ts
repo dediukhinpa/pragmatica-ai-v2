@@ -211,7 +211,9 @@ describe('обогащение карточек базы: правила сов�
     const entry = await entryOf(h);
     expect(entry?.webEnrichment?.match).toBe('name');
     const text = entry === undefined ? '' : entryLines(entry, 0).join('\n');
-    expect(text).toContain('Казань (ИЗ ИНТЕРНЕТА)');
+    // «Города» в строке нет (п.9, patch-142): найденное видно по контактам с пометкой.
+    expect(text).toContain('sales@luna-pack.example (ИЗ ИНТЕРНЕТА)');
+    expect(entry?.webEnrichment?.city).toBe('Казань');
     expect(text).toContain('+78435550101, sales@luna-pack.example (ИЗ ИНТЕРНЕТА)');
     expect(text).toContain('совпадение по названию, проверьте');
     expect(out.cardSaveSuggestions).toBeUndefined();
@@ -778,6 +780,33 @@ describe('обогащение карточек базы: кэш и запись
     expect(h.searches).toBe(1);
     expect(saved).toHaveLength(1);
     expect(lastStats(h)).toMatchObject({ cached: 1, recheck: 0 });
+  });
+
+  test('robots.txt закрывает страницу реестра: она не читается, запись всё равно идёт', async () => {
+    const h = await harness();
+    const checked: string[] = [];
+    h.deps.registryRobots = {
+      allows: async (url) => {
+        checked.push(url);
+        return false;
+      },
+    };
+    const saved = autosaveInto(h);
+    await build(h);
+    expect(checked).toContain(REGISTRY_URL);
+    expect(enrichReads(h)).toEqual([]);
+    // Директора запись берёт из ЕГРЮЛ по ИНН карточки: страницы ей для этого не нужны.
+    expect(saved.map((item) => item.registryPages)).toEqual([[]]);
+    expect(h.logged.some((item) => item.event === 'registry_robots_disallowed')).toBe(true);
+  });
+
+  test('robots.txt разрешает одну страницу из двух: читается только она', async () => {
+    const h = await harness();
+    h.deps.registryRobots = { allows: async (url) => url === REGISTRY_URL };
+    const saved = autosaveInto(h);
+    await build(h);
+    expect(enrichReads(h)).toEqual([REGISTRY_URL]);
+    expect(saved.map((item) => item.registryPages.length)).toEqual([1]);
   });
 
   test('ход без записи или запись запрещена: кэш держит, лишних поисков нет', async () => {

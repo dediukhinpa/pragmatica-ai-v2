@@ -1,0 +1,10 @@
+{
+  "note": "Тариф модели за алиасами шлюза для замера сводки (--model); сверить перед запуском.",
+  "source": "OpenRouter, deepseek/deepseek-v4.1-flash, открытый прайс",
+  "checkedAt": "2026-12-08",
+  "currency": "USD",
+  "default": "deepseek/deepseek-v4.1-flash",
+  "models": {
+    "deepseek/deepseek-v4.1-flash": { "inputPerMillion": 0.05, "outputPerMillion": 0.48 }
+  }
+}

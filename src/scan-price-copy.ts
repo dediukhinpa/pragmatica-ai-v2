@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { DomainError, defineTool, requirePort, validateTableSheets } from '@business-ai/core';
 import type { TableCell, TableSheet } from '@business-ai/core';
-import { chatThreadOf, extensionOf, stableHash } from '@business-ai/core';
+import { chatThreadOf, extensionOf, stableHash, turnPredecessor } from '@business-ai/core';
 import { SCAN_EXTENSIONS, type PricesDeps } from './agents/prices/deps';
 import { parseSource } from './agents/prices/parse-cache';
 import { openPriceSource } from './agents/prices/price-sources';
@@ -224,7 +224,8 @@ function carriedOf(work: TurnWork): CarriedEdit[] {
 }
 
 /** Лист xlsx: позиции после правки, строка «Итого» и пометки. */
-function sheetOf(rows: readonly ScanChangeRow[], newTotal: number | null): TableSheet {
+/** Лист копии скана; экспортирован для проверки оформления xlsx проекта (patch-142). */
+export function scanCopySheet(rows: readonly ScanChangeRow[], newTotal: number | null): TableSheet {
   const body: TableCell[][] = rows.map((row) => [
     row.index,
     row.name,
@@ -311,6 +312,12 @@ export const createScanPriceCopy = defineTool<ScanCopyInput, ScanCopyOutput, Pri
     message: z.string(),
   }),
   idempotencyKey: copyKey,
+  // Ключ «на ход» (тред и реплика): повтор хода (ретрай, возобновление) не шлёт файл дважды,
+  // а та же просьба в новой реплике - новая отправка. Без хода ключ жил в общем хранилище весь
+  // срок хранения: тот же файл с той же просьбой (присланный заново, те же байты - тот же путь)
+  // молча получал из кэша «отправлено» без файла.
+  idempotencyPredecessor: async (_input, _deps, threadId, turnNumber) =>
+    turnPredecessor(threadId, turnNumber),
   async execute(input, deps, context) {
     const exporter = requirePort(deps.tableExporter, 'выгрузка таблиц');
     const source = await openPriceSource(deps, input.path, context);
@@ -356,7 +363,7 @@ export const createScanPriceCopy = defineTool<ScanCopyInput, ScanCopyOutput, Pri
           'Файл не отправлен: спросите сотрудника, какую менять или менять все (applyToAll).',
       );
     }
-    const sheet = sheetOf(outcome.rows, outcome.newTotal);
+    const sheet = scanCopySheet(outcome.rows, outcome.newTotal);
     try {
       validateTableSheets([sheet], COPY_FORMAT);
     } catch (error) {
@@ -371,7 +378,7 @@ export const createScanPriceCopy = defineTool<ScanCopyInput, ScanCopyOutput, Pri
       await deps.chat.sendFile(
         requesterThread ?? context.threadId,
         { name: file.fileName, mimeType: file.mimeType, content: file.bytes },
-        `${copyKey(input)}:file`,
+        `${copyKey(input)}:${turnPredecessor(context.threadId, context.turnNumber)}:file`,
       );
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'неизвестная причина';

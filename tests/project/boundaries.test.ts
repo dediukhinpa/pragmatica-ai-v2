@@ -27,6 +27,8 @@ const OWNED_ROOT_FILES = [
   'form-scan.ts',
   'form-tools.ts',
   'specification-tools.ts',
+  // patch-141: пустая спецификация («шаблон спецификации») отдельным файлом.
+  'blank-specification.ts',
   'template-fill-report.ts',
   'value-sources.ts',
   'document-places.ts',
@@ -49,6 +51,7 @@ const OWNED_ROOT_FILES = [
   'minpromtorg-registry.ts',
   'minpromtorg-tools.ts',
   'docx-pages.ts',
+  'egrul-client.ts',
   'price-column.ts',
   'price-disk-schedule.ts',
   'price-column-client.ts',
@@ -113,15 +116,28 @@ const OWNED_ROOT_FILES = [
   // П.9 и п.4 от 01.12: недостающие сведения шорт-листа с сайтов.
   'page-quotes.ts',
   'shortlist-web-details.ts',
+  'registry-fill-cli.ts',
+  'registry-fill.ts',
+  'registry-http.ts',
   'registry-people.ts',
+  'registry-robots.ts',
   'supplier-contact-autosave.ts',
+  // patch-143, Z4: ночное дообогащение поставщиков (очередь, бюджет ночи, проход).
+  'supplier-auto-enrich.ts',
+  'supplier-auto-enrich-store.ts',
   'supplier-digest.ts',
+  // patch-140: схема v2 чтения сайта для сводки (за флагом SUPPLIER_DIGEST_SCHEME).
+  'supplier-digest-v2.ts',
+  'supplier-site-map.ts',
+  'site-page-text.ts',
   'supplier-industry-sites.ts',
   'supplier-site-locations.ts',
   'supplier-identity.ts',
   // П.2 от 07.12: разовое проставление вида поставщика по данным базы.
   'supplier-kinds-backfill.ts',
   'supplier-kinds-backfill-cli.ts',
+  // patch-143 Z6: вид карточек без вида при составлении шорт-листа.
+  'shortlist-supplier-kinds.ts',
   // П.1 от 07.12: разовая разметка типов поставщиков по Bitrix24 и список «прочих» в Word.
   'supplier-types-bitrix.ts',
   'background-supplier-types.ts',

@@ -9,11 +9,11 @@
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 3908,
+        "inputTokens": 3907,
         "outputTokens": 24
       },
       "latencyMs": 400,
-      "requestHash": "0ece25ea8f80a69cc1bf046dac3145bdb3dd09f78c9eb26de395fa0e7ca50237"
+      "requestHash": "3e82b0f973a7e9477f63a8a0454722acb2c99199241c9aefca97b15b909a83b3"
     }
   ],
   "synthetic": true

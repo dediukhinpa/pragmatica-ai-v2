@@ -20,22 +20,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 3901,
+        "inputTokens": 3899,
         "outputTokens": 26
       },
       "latencyMs": 400,
-      "requestHash": "e861e16ad7d2f5faeb812054e7d197883bd7a366c106d7e3ee584ebdbf917fae"
+      "requestHash": "1d5edd7930648496985b5c6915209f3e2e368743ea1bae8756fb11170c39da12"
     },
     {
       "content": "Передать агенту «Актуализация прайса (ИИ агент)» не удалось: у вас нет доступа к этому помощнику.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 4033,
+        "inputTokens": 4032,
         "outputTokens": 25
       },
       "latencyMs": 400,
-      "requestHash": "c612d7b7e048c6aa7ef8d3cdce69d9fd9b569ca9531e7eb37ba5c79b0417c126"
+      "requestHash": "a5299a8b240bdeee24345a9e402ace8d2226bfc1102a46bc9671e044308fda14"
     }
   ],
   "synthetic": true

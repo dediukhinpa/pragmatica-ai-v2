@@ -25,6 +25,7 @@ import { LEGACY_PROJECT_PROMPTS } from './legacy-tool-texts';
 import { buildDealRequestPorts } from './adapters/deal-request-ports';
 import { buildContractorPorts } from './adapters/contractor-ports';
 import { buildCrmSupplierPorts } from './adapters/crm-supplier-ports';
+import { buildNewSupplierCardsPorts } from './adapters/supplier-new-cards';
 import { diskSyncJobHooks, pricesWaitThreadOf } from './lifecycle-disk-sync';
 import { senderAllowlistOf } from './mail-sender-lookup';
 import { PRAGMATIKA_PORTS_KEY, buildPragmatikaPorts } from './ports';
@@ -76,6 +77,8 @@ export const pragmatikaProject = defineProject({
     ...buildDealRequestPorts(env),
     ...buildContractorPorts(env),
     ...buildCrmSupplierPorts(env),
+    // Новые карточки для очереди ночного дообогащения (patch-143, Z4): только SELECT.
+    ...buildNewSupplierCardsPorts(env),
   }),
   migrationsDir: 'db/app',
   eval: pragmatikaEval,
@@ -88,6 +91,7 @@ export const pragmatikaProject = defineProject({
     priceDiskSync: project.PRICE_DISK_SYNC_ENABLED,
     supplierMailProposals: project.SUPPLIER_MAIL_PROPOSALS_ENABLED,
     crmSuppliersNightly: project.CRM_SUPPLIERS_NIGHTLY_ENABLED,
+    supplierAutoEnrich: project.SUPPLIER_AUTO_ENRICH_ENABLED,
     documentKinds: (project.DOCUMENTS_ENABLED_KINDS ?? []).join(',') || 'all',
   }),
   // Допуск отправителей почты по базе поставщиков, как до манифеста (без него - только

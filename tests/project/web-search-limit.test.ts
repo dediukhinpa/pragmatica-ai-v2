@@ -6,8 +6,13 @@ import { buildPragmatika } from './support';
 
 afterAll(removeTempDirs);
 
-/** Прежнее значение по умолчанию: поисков за ход при включённом обогащении (SRC). */
-const DEFAULT_PER_TURN = 20;
+/**
+ * Поисков за ход по умолчанию - защита от цикла (patch-142: проверка в интернете по всем строкам
+ * шорт-листа; прежние 20 её обрывали).
+ */
+const DEFAULT_PER_TURN = 60;
+/** Окно сотрудника шире хода: иначе первым отказал бы его лимит, а не лимит хода. */
+const WIDE_USER_WINDOW = '1000';
 /** Малый предел для проверки: наглядно меньше умолчания. */
 const SMALL_PER_TURN = 3;
 
@@ -36,8 +41,10 @@ function acquiredInTurn(env: Record<string, string>, turnNumber: number): number
 }
 
 describe('предел веб-поиска за ход (WEB_SEARCH_MAX_PER_TURN)', () => {
-  test('умолчание как в прежнем ядре: 20 поисков за ход', () => {
-    expect(acquiredInTurn({}, 1)).toBe(DEFAULT_PER_TURN);
+  test('умолчание - 60 поисков за ход', () => {
+    expect(acquiredInTurn({ WEB_SEARCH_USER_MAX_PER_WINDOW: WIDE_USER_WINDOW }, 1)).toBe(
+      DEFAULT_PER_TURN,
+    );
   });
 
   test('значение из окружения доходит до лимитера агентов', () => {

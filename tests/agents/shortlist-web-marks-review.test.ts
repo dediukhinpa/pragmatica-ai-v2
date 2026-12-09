@@ -91,8 +91,8 @@ describe('п.3: прежняя запись шорт-листа без webFields
   });
 
   test('чат, карточка и xlsx показывают пометку по выведенным полям', () => {
+    // «Город» из строки убран (п.9, patch-142): остальные поля - с выведенной пометкой.
     for (const [label, column, shown] of [
-      ['Город', 'Город/адрес', 'Пермь'],
       ['Контакты', 'Контакты', 'тел. +70000000004'],
       ['Срок', 'Срок', '5 дней'],
       ['Сайт', 'Сайт', 'https://romashka.test/price'],
@@ -104,8 +104,8 @@ describe('п.3: прежняя запись шорт-листа без webFields
   });
 
   test('прежняя запись базы (источник knowledge) остаётся без пометки', () => {
-    const own = entry({ city: 'Казань', references: ['https://romashka.test/price'] });
-    expect(textValue(own, 'Город')).toBe('Казань');
+    const own = entry({ leadTime: '3 дня', references: ['https://romashka.test/price'] });
+    expect(textValue(own, 'Срок')).toBe('3 дня');
     expect(textValue(own, 'Сайт')).toBe('https://romashka.test/price');
   });
 
@@ -113,11 +113,11 @@ describe('п.3: прежняя запись шорт-листа без webFields
   test('явные webFields важнее вывода по источнику', () => {
     const explicit = entry({
       sources: ['web'],
-      city: 'Казань',
+      contacts: 'тел. +70000000005',
       leadTime: '5 дней',
       webFields: ['leadTime'],
     });
-    expect(textValue(explicit, 'Город')).toBe('Казань');
+    expect(textValue(explicit, 'Контакты')).toBe('тел. +70000000005');
     expect(textValue(explicit, 'Срок')).toBe(`5 дней ${MARK}`);
   });
 
@@ -125,11 +125,18 @@ describe('п.3: прежняя запись шорт-листа без webFields
     const parsed = shortlistProposalSchema.parse({
       ...proposal([]),
       entries: [
-        { supplierId: 'a', name: 'А', sources: ['web'], score: 1, references: [], city: 'Омск' },
+        {
+          supplierId: 'a',
+          name: 'А',
+          sources: ['web'],
+          score: 1,
+          references: [],
+          leadTime: '7 дней',
+        },
       ],
     });
     const [first] = parsed.entries;
-    expect(first === undefined ? '' : textValue(first, 'Город')).toBe(`Омск ${MARK}`);
+    expect(first === undefined ? '' : textValue(first, 'Срок')).toBe(`7 дней ${MARK}`);
   });
 });
 
@@ -225,36 +232,21 @@ describe('п.6: website и specialization не получают пометки �
   });
 });
 
-describe('п.2: xlsx «Минимальная цена» не смешивает цены с НДС и без', () => {
-  const price = (amount: number, vat?: 'included' | 'excluded'): Entry['prices'] => [
-    { item: 'Мёд', amount, currency: 'RUB', unit: 'кг', ...(vat === undefined ? {} : { vat }) },
-  ];
-
-  test('цены с НДС и без НДС - отдельные строки с пометкой НДС', () => {
+describe('п.2 после п.9: цены с НДС и без НДС - в артикулах, «Минимальной цены» нет', () => {
+  test('каждая цена - своим артикулом со своей пометкой НДС', () => {
     const target = entry({
       prices: [
-        ...(price(120, 'included') ?? []),
+        { item: 'Мёд', amount: 120, currency: 'RUB', unit: 'кг', vat: 'included' },
         { item: 'Мёд', amount: 100, currency: 'RUB', unit: 'кг', vat: 'excluded' },
         { item: 'Мёд', amount: 110, currency: 'RUB', unit: 'кг' },
       ],
     });
-    const lines = xlsxValue(target, 'Минимальная цена').split('\n');
+    const lines = xlsxValue(target, 'Артикулы').split('\n');
     expect(lines).toHaveLength(3);
-    expect(lines.some((line) => line.includes('с НДС') && !line.includes('без НДС'))).toBe(true);
-    expect(lines.some((line) => line.includes('без НДС'))).toBe(true);
-    expect(lines.some((line) => line.includes('НДС: нет данных'))).toBe(true);
-  });
-
-  test('две цены одного признака НДС: минимальная, пометка одна', () => {
-    const target = entry({
-      prices: [
-        { item: 'Мёд', amount: 100, currency: 'RUB', unit: 'кг', vat: 'included' },
-        { item: 'Мёд', amount: 120, currency: 'RUB', unit: 'кг', vat: 'included', note: 'опт' },
-      ],
-    });
-    const lines = xlsxValue(target, 'Минимальная цена').split('\n');
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toBe('Мёд: 100 RUB/кг (с НДС)');
+    expect(lines[0]).toContain('120 RUB/кг, с НДС / ');
+    expect(lines[1]).toContain('100 RUB/кг, без НДС / ');
+    expect(lines[2]).toContain('110 RUB/кг, НДС: нет данных;');
+    expect(xlsxValue(target, 'Минимальная цена')).toBe('');
   });
 });
 

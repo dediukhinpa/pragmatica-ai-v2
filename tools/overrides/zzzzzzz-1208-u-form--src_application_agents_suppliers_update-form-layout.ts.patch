@@ -1,0 +1,130 @@
+--- src/application/agents/suppliers/update-form-layout.ts
++++ src/application/agents/suppliers/update-form-layout.ts
+@@ -3,7 +3,7 @@
+ import { stableHash } from '@business-ai/core';
+ import { cardCellValue } from './card-cells';
+ import { supplierTypeUnknown } from './card-follow-ups';
+-import { SUPPLIER_TEMPLATE_COLUMNS, type SupplierColumnKey, type SupplierTemplateColumn } from './supplier-template';
++import { HIDDEN_SUPPLIER_COLUMN_KEYS, SUPPLIER_FILE_COLUMNS, normalizeHeader, type SupplierColumnKey, type SupplierTemplateColumn } from './supplier-template';
+ 
+ /**
+  * Раскладка анкеты обновления: листы, колонки, тексты ячеек и отпечатки исходных значений.
+@@ -22,6 +22,11 @@
+ /** Название поставщика на листах записей: подсказка сотруднику, при загрузке не читается. */
+ export const FORM_SUPPLIER_HEADER = 'Поставщик';
+ export const FORM_CARDS_SHEET = 'Карточки';
++/**
++ * Пометка строк-примеров листа «Как заполнить» (patch-141). Строка с ней в колонке id при загрузке
++ * пропускается молча: так пример, скопированный на лист с карточками, ничего не меняет.
++ */
++export const FORM_EXAMPLE_MARK = 'пример, не заполнять';
+ 
+ const ITEM_SEPARATOR = '; ';
+ /** Числовая ячейка Excel с хвостом `.0`: то же правило, что у загрузки шаблона. */
+@@ -81,15 +86,104 @@
+   hint: string;
+ }
+ 
++/**
++ * Колонки, скрытые из шаблона новых поставщиков (HIDDEN_SUPPLIER_COLUMN_KEYS), которые анкета всё
++ * равно выводит (решение владельца 08.12.2026 по п.13, patch-141): анкета правит всю карточку,
++ * а без этих колонок вид поставщика, бренды, регионы, город производства, скидку для агентства
++ * и эксклюзивность нельзя было поправить файлом. Разбор, проверка и показ «было - станет» у них
++ * те же, что у остальных колонок.
++ */
++export const FORM_RESTORED_COLUMN_KEYS = [
++  'supplierKinds',
++  'agencyDiscount',
++  'brands',
++  'regions',
++  'productionCity',
++  'exclusivity',
++] as const satisfies readonly FormCardKey[];
++
++function isFormColumn(key: SupplierColumnKey): boolean {
++  const restored: readonly SupplierColumnKey[] = FORM_RESTORED_COLUMN_KEYS;
++  return !HIDDEN_SUPPLIER_COLUMN_KEYS.includes(key) || restored.includes(key);
++}
++
+ /** Все колонки основного листа в порядке шаблона. */
+-export const FORM_CARD_COLUMNS: readonly FormCardColumn[] = SUPPLIER_TEMPLATE_COLUMNS.flatMap(
++export const FORM_CARD_COLUMNS: readonly FormCardColumn[] = SUPPLIER_FILE_COLUMNS.flatMap(
+   (column) =>
+-    isCardKey(column.key)
++    isCardKey(column.key) && isFormColumn(column.key)
+       ? [{ key: column.key, header: formCardHeader(column), hint: column.hint }]
+       : [],
+ );
+ 
+ /**
++ * Колонка, которая есть только в анкете (FORM_RESTORED_COLUMN_KEYS), по слову сотрудника: ключ,
++ * заголовок или синоним. Общий разбор полей выгрузки таких колонок не знает: они скрыты из неё.
++ */
++export function restoredFormColumn(raw: string): FormCardColumn | undefined {
++  const wanted = normalizeHeader(raw);
++  const column = SUPPLIER_FILE_COLUMNS.find(
++    (item) =>
++      FORM_RESTORED_COLUMN_KEYS.some((key) => key === item.key) &&
++      (item.key === raw.trim() ||
++        [item.header, ...item.aliases].some((name) => normalizeHeader(name) === wanted)),
++  );
++  return FORM_CARD_COLUMNS.find((item) => item.key === column?.key);
++}
++
++/**
++ * Примеры значений для листа «Как заполнить» там, где пример шаблона пуст или не годится
++ * (название шаблона просит удалить строку, бренды - настоящие марки). Реквизиты вымышленные, но
++ * с верными контрольными суммами: пример должен проходить ту же проверку, что значение сотрудника.
++ */
++const FORM_EXAMPLE_OVERRIDES: Partial<Record<FormCardKey, string>> = {
++  name: 'ООО «Ромашка»',
++  brands: 'Ромашка Про; Василёк',
++  status: 'действующий',
++  kpp: '123401001',
++  ogrn: '1021234567892',
++  legalAddress: 'г. Казань, ул. Примерная, д. 1',
++  bankName: 'АО «Банк Пример»',
++  bik: '044500001',
++  settlementAccount: '40702810000000000005',
++  correspondentAccount: '30101810000000000004',
++};
++
++/** Пример правильно заполненной ячейки основного листа. */
++export function formCardExample(key: FormCardKey): string {
++  const column = SUPPLIER_FILE_COLUMNS.find((item) => item.key === key);
++  return FORM_EXAMPLE_OVERRIDES[key] ?? column?.example ?? '';
++}
++
++/**
++ * Поля правки карточки (вход `supplierCardFieldsSchema`, вложенные - через точку), у которых в
++ * анкете нет своей колонки, и почему. Остальные поля анкета обязана править: тест полноты
++ * сверяет вход правки с колонками анкеты и этим списком, новое поле без колонки и без причины
++ * здесь - красный тест.
++ */
++export const FORM_EXCLUDED_FIELDS: Readonly<Record<string, string>> = {
++  status: 'тот же тип, что statuses: колонка «Тип поставщика» записывает набор типов.',
++  turnoverRub: 'та же колонка «Оборот по годам, руб.»: одна сумма без года.',
++  analytics:
++    'краткую сводку скрыли от сотрудника (решение владельца 08.12.2026, п.1); в задании п.13 ' +
++    'её нет, сводку составляет агент по материалам.',
++  directorName:
++    'руководитель скрыт (решение владельца 08.12.2026, п.1): по инструкции директор - контакт ' +
++    'с ролью «генеральный директор» на листе «Контакты».',
++  'contacts.messenger':
++    'мессенджера нет в инструкции, он скрыт (решение владельца 08.12.2026, п.1); прежнее ' +
++    'значение при правке контакта анкетой сохраняется.',
++  'materials.title':
++    'название файла: анкета правит ссылки, названия прежних ссылок сохраняются.',
++  clear: 'операция правки: в анкете значение стирает слово «удалить» в ячейке.',
++  removeContacts: 'операция правки: в анкете - «удалить» в колонке «Удалить запись».',
++  removeLocations: 'операция правки: в анкете - «удалить» в колонке «Удалить запись».',
++  removeOfferings: 'операция правки: в анкете - «удалить» в колонке «Удалить запись».',
++  removeCategories: 'операция правки: в анкете список в ячейке заменяется целиком.',
++  removeBrands: 'операция правки: в анкете список в ячейке заменяется целиком.',
++  removeRegions: 'операция правки: в анкете список в ячейке заменяется целиком.',
++};
++
++/**
+  * Текст ячейки основного листа. Тип, который никто не называл, показывается пустым: в карточке
+  * стоит значение по умолчанию, и заполненная ячейка скрыла бы, что тип нужно уточнить. Заметки
+  * только добавляются, поэтому прежние в анкету не выводятся.

@@ -5,6 +5,7 @@ import {
   joinKey,
   requirePort,
   sha256HexSync,
+  turnPredecessor,
 } from '@business-ai/core';
 import type { DocumentsDeps } from './agents/documents/deps';
 import { pickFormFile } from './chat-form-file';
@@ -211,8 +212,14 @@ export const fillForm = defineTool<FillInput, z.infer<typeof fillOutput>, Docume
   replay: 'confirm',
   inputSchema: fillInput,
   outputSchema: fillOutput,
-  idempotencyPredecessor: async (_input, deps, threadId) =>
-    (deps.botFiles?.recent(threadId) ?? []).map((file) => file.fileId).join(','),
+  // Новый присланный файл - новая операция (id файлов чата), и так же новая реплика сотрудника:
+  // без хода та же форма с теми же значениями уходила один раз, дальше кэш молча отвечал
+  // «отправлено». Повтор того же хода (ретрай, возобновление) файл не дублирует.
+  idempotencyPredecessor: async (_input, deps, threadId, turnNumber) =>
+    joinKey(
+      (deps.botFiles?.recent(threadId) ?? []).map((file) => file.fileId).join(','),
+      turnPredecessor(threadId, turnNumber),
+    ),
   async execute(input, deps, context) {
     assertEmployeeChatTurn(context);
     const forms = requirePort(deps.documentForms, 'спецификации и формы');
@@ -255,7 +262,7 @@ export const fillForm = defineTool<FillInput, z.infer<typeof fillOutput>, Docume
           'fill-form',
           picked.hash,
           sha256HexSync(JSON.stringify(input.values)),
-          context.threadId,
+          turnPredecessor(context.threadId, context.turnNumber),
         ),
         report: {
           fileName: file.fileName,

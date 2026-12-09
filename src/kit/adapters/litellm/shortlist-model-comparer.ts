@@ -1,17 +1,39 @@
+import { z } from 'zod';
 import type { RawCompareAnswer, ShortlistCompareFacts } from '../../domain/shortlist-compare';
+import { answerTokenCeiling } from '../../domain/model-answer';
 import type { ModelGateway } from '@business-ai/core';
+import { completeWithSchema } from './model-schema-call';
 import type { ShortlistCompareOptions, ShortlistComparer } from '../../ports/shortlist-comparer';
 
 /** Общий тред запросов сравнения: токены псевдонимизации стабильны в его рамках. */
 export const SHORTLIST_COMPARE_THREAD_ID = 'shortlist-compare';
 /**
- * Лимит токенов ответа: основа (ограда, ключ, запас на лишние слова) плюс на каждого кандидата
- * (код вида "c12", запятая и кавычки - до десятка токенов). Прежние 400 на 20 кандидатов
- * обрывали ответ у моделей, что пишут пояснения. Лимит задаётся на уровне вызова, конфиг моделей
- * не затронут.
+ * Оценка ответа в токенах: основа плюс на каждого кандидата (код и причина до 15 слов - около 40
+ * токенов). Потолок вывода - `answerTokenCeiling` от неё (13 кандидатов - около 5300 токенов):
+ * прежде общий предел 16000 модель шлюза выписывала целиком (бой 08.12, 64 с).
  */
-const COMPARE_ANSWER_BASE_TOKENS = 600;
-const COMPARE_ANSWER_TOKENS_PER_CANDIDATE = 60;
+const COMPARE_ANSWER_BASE_TOKENS = 100;
+const COMPARE_ANSWER_TOKENS_PER_CANDIDATE = 40;
+
+/** Элемент выбора: код (`c3`, номер) или `{id, reason}`; лишние поля не мешают. */
+const pickSchema = z.union([
+  z.string(),
+  z.number(),
+  z.object({ id: z.union([z.string(), z.number()]), reason: z.string().optional() }),
+]);
+/** Форма ответа: `{picks:[...]}`, прежний `{order:[...]}` или голый массив. */
+const compareAnswerSchema = z.union([
+  z.object({ picks: z.array(pickSchema) }),
+  z.object({ order: z.array(pickSchema) }),
+  z.array(pickSchema),
+]);
+
+/** Потолок вывода для сравнения `candidates` кандидатов. */
+export function compareAnswerTokens(candidates: number): number {
+  return answerTokenCeiling(
+    COMPARE_ANSWER_BASE_TOKENS + COMPARE_ANSWER_TOKENS_PER_CANDIDATE * candidates,
+  );
+}
 
 /**
  * Системная инструкция. Состав по ярусам цен определяет код (решение владельца, этап 135),
@@ -56,7 +78,9 @@ const SYSTEM_PROMPT = [
 /**
  * Сравнение кандидатов моделью через переданный шлюз (сборка передаёт `PseudonymizingModelGateway`)
  * с алиасом агента «Поиск поставщика». Факты уходят только в запрос; в ответ, ошибки и журналы они
- * не попадают.
+ * не попадают. Ответ проходит слой вызовов со схемой (потолок по числу кандидатов, цикл и обрыв не
+ * принимаются, один повтор); принятый ответ отдаётся разбору порядка как JSON-текст, негодный
+ * после повтора - `ModelAnswerError` (вызывающий код берёт порядок по правилу).
  */
 export class ModelShortlistComparer implements ShortlistComparer {
   constructor(
@@ -70,13 +94,12 @@ export class ModelShortlistComparer implements ShortlistComparer {
     options: ShortlistCompareOptions,
   ): Promise<RawCompareAnswer> {
     options.signal.throwIfAborted();
-    const response = await this.models.complete(
+    const answer = await completeWithSchema(
+      this.models,
       {
         model: this.model,
         threadId: SHORTLIST_COMPARE_THREAD_ID,
-        maxTokens:
-          COMPARE_ANSWER_BASE_TOKENS +
-          COMPARE_ANSWER_TOKENS_PER_CANDIDATE * facts.candidates.length,
+        maxTokens: compareAnswerTokens(facts.candidates.length),
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
           {
@@ -87,8 +110,9 @@ export class ModelShortlistComparer implements ShortlistComparer {
           },
         ],
       },
+      compareAnswerSchema,
       { signal: options.signal },
     );
-    return { text: response.content, truncated: response.stopReason === 'max_tokens' };
+    return { text: JSON.stringify(answer), truncated: false };
   }
 }

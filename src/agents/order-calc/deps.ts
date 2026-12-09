@@ -35,6 +35,7 @@ import type {
 import type { Crm } from '../../kit/ports/crm.owned';
 import type { KnowledgeSearch } from '../../kit/ports/knowledge-search.owned';
 import type { PriceRelevanceChecker } from '../../kit/ports/price-relevance';
+import type { SupplierReplyMatcher } from '../../kit/ports/supplier-reply-matcher';
 import type {
   PriceRepository,
   PurchaseRequestRepository,
@@ -49,6 +50,7 @@ import type {
   WebHitClassifier,
   WebQueryPlanner,
 } from '../../kit/ports/web-candidate-model';
+import type { SupplierDigestScheme } from '../../kit/ports/supplier-digest-scheme';
 
 /** Идентификатор агента «Поиск поставщика (ИИ агент)». */
 export const ORDER_CALC_AGENT_ID = 'order-calc';
@@ -226,6 +228,12 @@ export interface OrderCalcDeps extends HandoffCapable,
   /** Сколько названий строк уходит модели за один вызов проверки (`PRICE_RELEVANCE_MAX_NAMES`). */
   priceRelevanceMaxNames?: number | undefined;
   /**
+   * Сопоставление ответа поставщика с отправленными запросами по смыслу (метки заявки в письме
+   * нет, решение владельца 08.12). Нужен, только когда заголовки ответа и адрес отправителя не
+   * дали одной заявки. Нет порта - такой ответ сразу уходит сотруднику на разнесение.
+   */
+  replyMatcher?: SupplierReplyMatcher | undefined;
+  /**
    * Бюджет обогащения веб-кандидатов (каждый запрос - платный поиск). Нет - значения по
    * умолчанию из `web-enrichment.ts`. В боевой сборке - `WEB_ENRICH_*`.
    */
@@ -241,6 +249,11 @@ export interface OrderCalcDeps extends HandoffCapable,
    */
   industrySites?: IndustrySitesSettings | undefined;
   /**
+   * Новая схема чтения сайта для сводки (`SUPPLIER_DIGEST_SCHEME=v2`, patch-140): карта сайта,
+   * выбор страниц, вырезка шаблонного текста, куски по разделам. Нет - текущая схема.
+   */
+  supplierDigestScheme?: SupplierDigestScheme | undefined;
+  /**
    * Недостающие сведения показанных поставщиков с их сайтов и отраслевых сайтов
    * (`SHORTLIST_WEB_DETAILS_ENABLED`, п.9 и п.4). Нет - сайты для этого не читаются.
    */
@@ -251,6 +264,11 @@ export interface OrderCalcDeps extends HandoffCapable,
    * в карточку ничего не пишется.
    */
   contactAutosave?: ContactAutosave | undefined;
+  /**
+   * robots.txt реестров юрлиц (patch-143, решение 22): страница реестра из выдачи читается,
+   * только если её путь разрешён. Нет - проверки нет (тесты и сборки без обогащения).
+   */
+  registryRobots?: RegistryRobotsCheck | undefined;
   /**
    * Обогащение карточек поставщиков базы через интернет (этап 121): бюджет на сборку и сутки
    * (`WEB_ENRICH_SUPPLIERS_*`). Нет - обогащения нет. Нужен также читатель страниц с `readUrl`.
@@ -275,6 +293,21 @@ export interface OrderCalcDeps extends HandoffCapable,
 interface ReminderReplySettings {
   timezone: string;
 }
+
+/** Проверка адреса реестра по его robots.txt; сбой проверки - `false`. */
+export interface RegistryRobotsCheck {
+  allows(url: string, signal?: AbortSignal): Promise<boolean>;
+}
+
+/**
+ * Роли, которые берутся из реестров юрлиц (ЕГРЮЛ и запасные): директор и владельцы. Один
+ * список для обогащения и записи контактов; ответственного за Прагматику назначает сотрудник.
+ */
+export const REGISTRY_PERSON_ROLES = [
+  'director',
+  'owner',
+] as const satisfies readonly ContactRole[];
+export type RegistryPersonRole = (typeof REGISTRY_PERSON_ROLES)[number];
 
 /** Страницы, прочитанные обогащением одного поставщика; что из них взять, решает запись. */
 export interface ContactAutosaveEvidence {

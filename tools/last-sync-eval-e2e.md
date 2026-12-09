@@ -2,8 +2,8 @@
 
 - Коммит старого репозитория: `5ea7f2d308beb476fb8b6fe05e095587c9ee4f40`
 - Пакеты платформы: `1.3.3`
-- Патчей проекта применено: 65
-- Сгенерировано файлов: 244
+- Патчей проекта применено: 69
+- Сгенерировано файлов: 247
 
 | Каталог | Файлов |
 |---|---|
@@ -11,10 +11,10 @@
 | `e2e/lib` | 11 |
 | `e2e/load` | 1 |
 | `e2e/tests` | 23 |
-| `eval/cases` | 60 |
+| `eval/cases` | 61 |
 | `eval/constants.ts` | 1 |
 | `eval/environments` | 8 |
-| `eval/recordings` | 120 |
+| `eval/recordings` | 122 |
 | `eval/reports` | 3 |
 | `eval/scripts` | 2 |
 | `eval/state.ts` | 1 |

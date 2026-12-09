@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { crc32, inflateRawSync } from 'node:zlib';
+import { TABLE_STYLES } from '../../src/adapters/xlsx-table-style';
 import { XlsxFormWorkbook } from '../../src/adapters/xlsx-form-workbook';
 import type { FormSheet } from '../../src/agents/suppliers/update-form-workbook';
 
@@ -94,6 +95,60 @@ describe('сборка xlsx анкеты', () => {
     expect(xml).toContain('<col min="2" max="2" width="8" customWidth="1" style="2" hidden="1"/>');
     expect(xml).toContain('xSplit="2" ySplit="1" topLeftCell="C2"');
     expect(parts.get('xl/styles.xml')).toContain('FFFFF2CC');
+  });
+
+  test('лист «Как заполнить»: крупный заголовок, пояснения без рамки, примеры своим цветом', () => {
+    const rows: FormSheet['rows'] = [
+      [{ text: 'Заголовок', style: 'title' }],
+      [{ text: 'Шаг 1', style: 'section' }],
+      [
+        { text: '', style: 'note' },
+        { text: 'длинное пояснение', style: 'note' },
+      ],
+      [{ text: 'пример', style: 'example' }],
+    ];
+    const columns = [{ width: 30, style: 'note' as const }, { width: 40 }];
+    const parts = build([sheet(rows, { columns })]);
+    const xml = parts.get('xl/worksheets/sheet1.xml') ?? '';
+    expect([...xml.matchAll(/ s="(\d)"/g)].map((match) => match[1])).toEqual([
+      '5',
+      '6',
+      '7',
+      '7',
+      '8',
+    ]);
+    // Пустые ячейки первой колонки - без рамки, второй - как раньше (текстовые с рамкой).
+    expect(xml).toContain('<col min="1" max="1" width="30" customWidth="1" style="7"/>');
+    expect(xml).toContain('<col min="2" max="2" width="40" customWidth="1" style="2"/>');
+    const styles = parts.get('xl/styles.xml') ?? '';
+    const formats = [...styles.matchAll(/<xf numFmtId="49"[^>]*>.*?<\/xf>/g)].map((m) => m[0]);
+    expect(formats).toHaveLength(8);
+    // Заголовок листа - жирный 16, пояснение и заголовок шага - без рамки и переноса.
+    expect(styles).toContain('<font><b/><sz val="16"/>');
+    expect(styles).toContain('<font><i/><sz val="11"/>');
+    for (const index of [4, 5, 6]) {
+      expect(formats[index]).toContain('borderId="0"');
+      expect(formats[index]).not.toContain('wrapText');
+    }
+    expect(formats[7]).toContain('wrapText="1"');
+    expect(styles).toContain('FFE2EFDA');
+    // С patch-142 палитра - общая палитра проекта: стили анкеты 1-8 прежние, дальше числа и даты.
+    expect(styles).toContain(`<cellXfs count="${Object.keys(TABLE_STYLES).length + 1}">`);
+  });
+
+  test('высота строки по переносу (общий слой patch-142): длинный текст виден без правки', () => {
+    const long = 'Описание продукции поставщика, '.repeat(12);
+    const xml =
+      build([
+        sheet([
+          [{ text: 'Шапка', style: 'header' }],
+          [{ text: long, style: 'text' }],
+          [{ text: 'коротко', style: 'text' }],
+        ]),
+      ]).get('xl/worksheets/sheet1.xml') ?? '';
+    const rows = [...xml.matchAll(/<row [^>]*>/gu)].map((match) => match[0]);
+    expect(rows[1]).toContain('customHeight="1"');
+    expect(rows[2]).not.toContain('customHeight');
   });
 
   test('колонок больше 26, слишком длинный текст обрезан до предела Excel', () => {
