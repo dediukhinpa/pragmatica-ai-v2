@@ -13,7 +13,11 @@ import type { Embedder, WebPage } from '@business-ai/core';
 
 import { xmlAsTextTransport } from '../../src/adapters/decoding-web-page-reader';
 import { DIGEST_PAGES_SYSTEM_PROMPT } from '../../src/adapters/digest-page-picker-model';
-import type { DigestPagePickInput, DigestPagePicker } from '../../src/supplier-digest-v2';
+import type {
+  DigestNextPicker,
+  DigestPagePickInput,
+  DigestPagePicker,
+} from '../../src/supplier-digest-v2';
 import { REASONING_BODIES } from '../model-answers/measure';
 
 import { codeOf, withTimeout } from '../../src/agents/order-calc/web-enrichment';
@@ -162,6 +166,8 @@ export interface MeasureOptions {
   checkQuotes?: ReadonlyMap<string, AnswerRecord>;
   /** Выбор страниц моделью для схемы v2. */
   picker?: DigestPagePicker;
+  /** Агентное чтение схемы v2 (модель приложения, patch-147). */
+  next?: DigestNextPicker;
   /**
    * Без модели (схема v2): `words` - выбор по словам (запасной путь боя), `oracle` - потолок
    * выбора: из предложенных модели ссылок берутся страницы с эталонными фрагментами.
@@ -464,6 +470,7 @@ async function measurePair(
     query,
     sitemapReader,
     picker: options.picker ?? measuringPicker(options.pickerMode ?? 'words', etalon, offerTokens),
+    next: options.next,
     embedder: options.embedder,
     log: (event, fields) => {
       if (event === 'supplier_digest_pages' && fields !== undefined) schemeStats = fields;
@@ -865,6 +872,7 @@ async function main(args: readonly string[]): Promise<number> {
     const report = await measure({
       ...base,
       ...(model.picker === undefined ? {} : { picker: model.picker }),
+      ...(model.next === undefined ? {} : { next: model.next }),
       // Эмбеддинги - как у приложения (`EMBEDDINGS_*`), если `--embeddings-url` не задан.
       ...(base.embedder !== undefined || model.embedder === undefined
         ? {}

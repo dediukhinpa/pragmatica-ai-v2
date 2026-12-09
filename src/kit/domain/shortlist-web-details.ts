@@ -34,6 +34,14 @@ export const webDetailSchema: z.ZodType<WebDetail, z.ZodTypeDef, unknown> = z.ob
   checkedAt: z.string().min(1),
 });
 
+/**
+ * Чем сайт закрыт от чтения (patch-147): `robots` - заглушка защиты от роботов (короткая
+ * страница, в заголовке IP или время), `shell` - одна короткая оболочка на всех адресах сайта.
+ * Обход защиты не делается: сотрудник смотрит сайт сам.
+ */
+export const SITE_BLOCKS = ['robots', 'shell'] as const;
+export type SiteBlock = (typeof SITE_BLOCKS)[number];
+
 /** Почему сведения не проверены до конца: не хватило времени хода или лимита запросов. */
 export const UNCHECKED_REASONS = ['time', 'limit'] as const;
 export type UncheckedReason = (typeof UNCHECKED_REASONS)[number];

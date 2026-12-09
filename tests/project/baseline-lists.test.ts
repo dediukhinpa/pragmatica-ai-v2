@@ -92,6 +92,10 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['SUPPLIER_DIGEST_ENABLED', 'false'],
   // patch-140: схема чтения сайтов для сводки; v2 включает владелец по цифрам замера.
   ['SUPPLIER_DIGEST_SCHEME', 'current'],
+  // patch-147: сайт строки шорт-листа схемой v2 - выключено (включает владелец).
+  ['SUPPLIER_DIGEST_SHORTLIST', 'false'],
+  // patch-147: агентное чтение схемы v2 - выключено (включает владелец по цифрам замера).
+  ['SUPPLIER_DIGEST_AGENTIC', 'false'],
   // Ответ 3: до согласования с юристом выключено.
   ['SUPPLIER_CONTACTS_AUTOSAVE_ENABLED', 'false'],
   // patch-143, Z4: ночное дообогащение пишет в карточки - включает владелец.

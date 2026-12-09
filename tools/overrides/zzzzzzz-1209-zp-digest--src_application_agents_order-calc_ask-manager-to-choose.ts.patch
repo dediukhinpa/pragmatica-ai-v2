@@ -1,0 +1,19 @@
+--- src/application/agents/order-calc/ask-manager-to-choose.ts
++++ src/application/agents/order-calc/ask-manager-to-choose.ts
+@@ -14,7 +14,7 @@
+ import { findCard } from './named-suppliers';
+ import { CARD_CREATE_DENIED_NOTE, cardCreateVerdict, lookupNameOfPick, registerCardOffer } from './supplier-card-offer';
+ import { requestLabel } from './request-title';
+-import { missingReminderLine, shortlistHeaderLines, shortlistTitleLines, showSuppliers, sourceLabel, uncheckedNotes } from './shortlist-message';
++import { missingReminderLine, shortlistHeaderLines, shortlistTitleLines, showSuppliers, siteBlockedNotes, sourceLabel, uncheckedNotes } from './shortlist-message';
+ import { TIME_RESERVE_REASON } from './turn-reserve';
+ import { XLSX_NOT_SENT_NOTE, isXlsxPlanned, sendShortlistXlsx } from './shortlist-xlsx';
+ import { markPhotoHintShown, photoHintLine } from './photo-hint';
+@@ -153,6 +153,7 @@
+     ...notes,
+     ...partialWebNote(proposal.sources),
+     ...uncheckedNotes(proposal.entries),
++    ...siteBlockedNotes(proposal.entries),
+     ...(reminder === undefined ? [] : [reminder]),
+     ...(photoHint === undefined ? [] : [photoHint]),
+     CHOICE_PROMPT,

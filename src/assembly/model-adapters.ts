@@ -155,7 +155,13 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
   }
   // Дополнению шорт-листа модель не нужна: цитаты выбирает код.
   if (project.SHORTLIST_WEB_DETAILS_ENABLED === 'true') {
-    orderCalc.webDetails = createShortlistWebDetails(orderCalc, { industry });
+    // patch-147: сайт строки - схемой v2 сводки (тот же экземпляр и кэш сайта), если она собрана.
+    const siteScheme =
+      project.SUPPLIER_DIGEST_SHORTLIST === 'true' ? orderCalc.supplierDigestScheme : undefined;
+    if (project.SUPPLIER_DIGEST_SHORTLIST === 'true' && siteScheme === undefined) {
+      services.log('shortlist_site_scheme_missing', {});
+    }
+    orderCalc.webDetails = createShortlistWebDetails(orderCalc, { industry, siteScheme });
   }
   if (project.TELEGRAM_CHANNEL_SOURCE_ENABLED === 'true') attachTelegram(input, orderCalcModel);
 }
@@ -312,6 +318,7 @@ function attachWebModels(
     // Схема чтения сайтов для сводки (patch-140): при `current` порта нет, путь прежний.
     const scheme = digestSchemeFor({
       scheme: project.SUPPLIER_DIGEST_SCHEME,
+      agentic: project.SUPPLIER_DIGEST_AGENTIC === 'true',
       platformReader: services.webPageReader,
       pageFetch: config.webPageFetch,
       models: pageModels,

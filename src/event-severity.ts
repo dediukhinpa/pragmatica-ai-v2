@@ -67,11 +67,15 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_digest_pages: 'info',
   supplier_digest_pages_failed: 'warning',
   supplier_digest_pick_failed: 'warning',
+  // patch-147: сбой шага агентного чтения - прежний второй проход по словам.
+  supplier_digest_next_failed: 'warning',
   supplier_digest_embed_failed: 'warning',
   supplier_digest_page_failed: 'info',
   // patch-145: сводки схемы v2 не успели к потолку времени вызова (только числа); список
-  // показан, у части кандидатов «Сводки нет».
+  // показан, у части кандидатов «Сводки нет». С patch-147 - по кандидату (этап и хэш хоста).
   supplier_digest_time_out: 'warning',
+  // patch-147: чтение страницы оборвано потолком сводки - не сбой сайта (`web_fetch_error`).
+  supplier_digest_read_cancelled: 'info',
   industry_sites: 'info',
   industry_sites_search_failed: 'warning',
   industry_sites_read_failed: 'warning',
@@ -323,6 +327,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Дополнение с сайтов и запас времени хода: список уходит и без них, с пометкой.
   shortlist_web_details: 'info',
   shortlist_web_details_failed: 'warning',
+  // patch-147: SUPPLIER_DIGEST_SHORTLIST включён, а схема v2 не собрана - прежнее чтение.
+  shortlist_site_scheme_missing: 'warning',
   shortlist_time_reserve: 'warning',
   supplier_site_model_failed: 'warning',
   supplier_contacts_search_failed: 'warning',

@@ -2146,10 +2146,10 @@ docker run --rm --network "container:$APP" --memory 768m --user "$(id -u):$(id -
 
 Замер «до выкатки .8» - на образе .7 (текущий бой) с новым кодом поверх образа `:ro`: каталог
 инструмента и все файлы приложения, изменённые после образа (список - `eval/model-answers/
-mounts.ts`, полноту по графу импортов сверяет `mounts.test.ts`). После выкатки .8 (patch-145)
-образ - .8 (`RELEVANCE_IMAGE_COMMIT` = b660158), тома ниже - файлы, изменённые после него в
-интеграции patch-145 (`SRC` - копия ветки `feature/integration-145`). Сеть и окружение контейнера
-`app`, база - только чтение. Запускает связной, только по разрешению владельца на траты. Три
+mounts.ts`, полноту по графу импортов сверяет `mounts.test.ts`). После выкатки .9 (patch-147)
+образ - .9 (`RELEVANCE_IMAGE_COMMIT` = 25b3f51), тома ниже - файлы, изменённые после него
+(`SRC` - копия ветки с этими файлами: `feature/digest-agentic-147` или интеграция .10). Сеть и
+окружение контейнера `app`, база - только чтение. Запускает связной, только по разрешению владельца на траты. Три
 запуска на тех же входах (запрос «кружки с логотипом 300 шт», `--calls relevance`): новый
 промпт; плюс `--temperature 0`; плюс `--recheck`.
 
@@ -2158,7 +2158,7 @@ set -euo pipefail
 APP="$(docker ps -q --filter label=com.docker.compose.project=<проект> \
   --filter label=com.docker.compose.service=app)"
 IMG="$(docker inspect -f '{{.Image}}' "$APP")"
-SRC=<копия ветки feature/integration-145 на сервере>
+SRC=<копия ветки с patch-147 на сервере (feature/digest-agentic-147 или интеграция .10)>
 EXPECT=<эталон связного expect.tsv на сервере, права 600>
 test -f "$EXPECT"
 measure() {
@@ -2169,38 +2169,19 @@ measure() {
   docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
-    -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
-    -v "$SRC/src/agents/order-calc/contract-offer-kind.ts:/app/project/src/agents/order-calc/contract-offer-kind.ts:ro" \
-    -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
-    -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
-    -v "$SRC/src/agents/order-calc/reply-matching.ts:/app/project/src/agents/order-calc/reply-matching.ts:ro" \
-    -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
-    -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
+    -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
+    -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
-    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
-    -v "$SRC/src/agents/suppliers/supplier-template.ts:/app/project/src/agents/suppliers/supplier-template.ts:ro" \
-    -v "$SRC/src/agents/suppliers/update-form-guide.ts:/app/project/src/agents/suppliers/update-form-guide.ts:ro" \
-    -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
-    -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
-    -v "$SRC/src/assembly/direct-route-threads.ts:/app/project/src/assembly/direct-route-threads.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
     -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
+    -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/call-thread.ts:/app/project/src/kit/adapters/litellm/call-thread.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-file-date-model-fallback.ts:/app/project/src/kit/adapters/litellm/price-file-date-model-fallback.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:/app/project/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-mail-model-assessor.ts:/app/project/src/kit/adapters/litellm/price-mail-model-assessor.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:/app/project/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/supplier-model-rater.ts:/app/project/src/kit/adapters/litellm/supplier-model-rater.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:/app/project/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:ro" \
-    -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro" \
-    -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
-    -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
-    -v "$SRC/src/kit/ports/contract-offer-kind.ts:/app/project/src/kit/ports/contract-offer-kind.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
     -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
@@ -2267,11 +2248,11 @@ measure direct --runs 10 --expect /expect.tsv --max-cost-usd 1 --temperature 0 -
 Треды без входа в базе (письма, выдача поиска, тексты сайта, Telegram) - строкой `noInput`.
 
 Сервис псевдонимизации - один процесс (`PSEUDONYMIZER_MAX_CONCURRENCY=2`): запускать вечером или
-в выходной, не в часы работы сотрудников. Запускает связной в разовом контейнере из образа .8
+в выходной, не в часы работы сотрудников. Запускает связной в разовом контейнере из образа .9
 (текущий бой) с каталогом инструмента `:ro` поверх образа; файлы app берутся из образа, кроме
-изменённых после него в интеграции patch-145 - они монтируются `:ro` (список -
+изменённых после него (patch-147) - они монтируются `:ro` (список -
 `eval/pseudonymizer-damage/mounts.ts`, полноту сверяет `mounts.test.ts` по графу импортов и
-`git diff` от b660158).
+`git diff` от 25b3f51).
 Сеть и окружение контейнера `app` (`DATABASE_URL`, `PSEUDONYMIZER_URL`,
 `PSEUDONYMIZER_API_TOKEN`, `PII_ALLOWED_WORDS`; значения не печатаются).
 
@@ -2280,7 +2261,7 @@ set -euo pipefail
 APP="$(docker ps -q --filter label=com.docker.compose.project=<проект> \
   --filter label=com.docker.compose.service=app)"
 IMG="$(docker inspect -f '{{.Image}}' "$APP")"
-SRC=<копия ветки feature/integration-145 на сервере>
+SRC=<копия ветки с patch-147 на сервере (feature/digest-agentic-147 или интеграция .10)>
 RUN="$(date -u +%Y%m%dt%H%M)"
 out="/srv/pragmatika-eval/pseudo-145-$RUN"
 install -d -m 700 "$out"
@@ -2288,15 +2269,8 @@ echo "замер порчи псевдонимизатором -> $out"
 docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
   -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
   -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
-  -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
-  -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
-  -v "$SRC/src/kit/adapters/litellm/call-thread.ts:/app/project/src/kit/adapters/litellm/call-thread.ts:ro" \
-  -v "$SRC/src/kit/adapters/litellm/price-file-date-model-fallback.ts:/app/project/src/kit/adapters/litellm/price-file-date-model-fallback.ts:ro" \
-  -v "$SRC/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:/app/project/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:ro" \
-  -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
-  -v "$SRC/src/kit/adapters/litellm/supplier-model-rater.ts:/app/project/src/kit/adapters/litellm/supplier-model-rater.ts:ro" \
-  -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
-  -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
+  -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
+  -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
   -v "$out:/out" --entrypoint bun "$IMG" \
   eval/pseudonymizer-damage/measure.ts --out /out --run "$RUN" --limit 30 --max-texts 500
 ```
@@ -2362,7 +2336,7 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   ответа модели), `byModel`, `byFallback`, `modelMatched`, `wordsConfirmed`, `wordsRejected`,
   `overLimit`, `calls`, `failedCalls`, `echoMismatch`, `echoRetryCalls`.
 
-Замер до включения - на образе .8 (текущий бой) с новым кодом поверх образа `:ro`: каталоги
+Замер до включения - на образе .9 (текущий бой) с новым кодом поверх образа `:ro`: каталоги
 замеров (`eval` в образ не копируется; сборка app и учёт ответов - общие с замером 5ц) и все
 файлы приложения, изменённые после образа (список - `eval/contract-offer-kind/mounts.ts`,
 полноту по графу импортов сверяет `mounts.test.ts`). Сеть и окружение контейнера
@@ -2376,7 +2350,7 @@ set -euo pipefail
 APP="$(docker ps -q --filter label=com.docker.compose.project=<проект> \
   --filter label=com.docker.compose.service=app)"
 IMG="$(docker inspect -f '{{.Image}}' "$APP")"
-SRC=<копия ветки feature/integration-145 на сервере>
+SRC=<копия ветки с patch-147 на сервере (feature/digest-agentic-147 или интеграция .10)>
 EXPECT=<эталон связного kind-expect.tsv на сервере, права 600>
 test -f "$EXPECT"
 measure() {
@@ -2388,38 +2362,19 @@ measure() {
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/contract-offer-kind:/app/project/eval/contract-offer-kind:ro" \
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
-    -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
-    -v "$SRC/src/agents/order-calc/contract-offer-kind.ts:/app/project/src/agents/order-calc/contract-offer-kind.ts:ro" \
-    -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
-    -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
-    -v "$SRC/src/agents/order-calc/reply-matching.ts:/app/project/src/agents/order-calc/reply-matching.ts:ro" \
-    -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
-    -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
+    -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
+    -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
-    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
-    -v "$SRC/src/agents/suppliers/supplier-template.ts:/app/project/src/agents/suppliers/supplier-template.ts:ro" \
-    -v "$SRC/src/agents/suppliers/update-form-guide.ts:/app/project/src/agents/suppliers/update-form-guide.ts:ro" \
-    -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
-    -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
-    -v "$SRC/src/assembly/direct-route-threads.ts:/app/project/src/assembly/direct-route-threads.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
     -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
+    -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/call-thread.ts:/app/project/src/kit/adapters/litellm/call-thread.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-file-date-model-fallback.ts:/app/project/src/kit/adapters/litellm/price-file-date-model-fallback.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:/app/project/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-mail-model-assessor.ts:/app/project/src/kit/adapters/litellm/price-mail-model-assessor.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:/app/project/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/supplier-model-rater.ts:/app/project/src/kit/adapters/litellm/supplier-model-rater.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:/app/project/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:ro" \
-    -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro" \
-    -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
-    -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
-    -v "$SRC/src/kit/ports/contract-offer-kind.ts:/app/project/src/kit/ports/contract-offer-kind.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
     -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
@@ -2473,6 +2428,122 @@ measure request --runs 3 --request "кружка с логотипом" --max-co
   удаляются никогда (к ним обращаются каждый день). Проверка после включения (раз в неделю):
   `docker compose ... exec pseudonymizer du -h /data/pseudonymizer.sqlite3`; рост больше
   ~15 МБ в неделю - сообщить владельцу (выключить переменную или сократить срок хранения).
+
+## 5щ. patch-147: сводка сайтов v2 - потолок на кандидата, заглушки сайтов, агентное чтение
+
+Бой 09.12 (.9, запрос «кружки керамические с логотипом 300 шт»): кандидаты второго поиска
+стартовали за ~3 с до общего потолка сводок 60 с и остались без сводки (`supplier_digest_time_out`,
+у сайта из запроса - map 1, pages 0); у первого кандидата сайт с защитой от роботов на все 11
+адресов отдал одну заглушку (title - IP и время, ~71 знак), вырезка повторов молча выбросила её.
+Миграций нет. Включение и откат - смена переменной и перезапуск только `app`
+(`docker compose ... up -d --no-deps app`); данных патч не пишет, кроме прежних полей.
+
+Без переменных (при `SUPPLIER_DIGEST_SCHEME=v2`; `current` - прежний путь байт в байт):
+- у каждого кандидата свой потолок 45 с (`DIGEST_V2_CANDIDATE_BUDGET_MS`), все добавленные (до 10)
+  читаются параллельно, кандидаты второго поиска стартуют сразу со своими 45 с; чтения сайта
+  кончаются за 20 с до потолка (`DIGEST_V2_DIGEST_RESERVE_MS`) - сводка строится из
+  прочитанного; общий потолок вызова 90 с от первой сводки (`DIGEST_V2_CALL_BUDGET_MS`).
+  Срока на ответ инструмента у платформы 1.3.3 нет (только ход `CHAT_TURN_TIMEOUT_MS` и запрос к
+  модели `MODEL_TIMEOUT_MS`);
+- заглушка сайта: короткая страница (< 300 знаков) с title из IP, времени или даты либо один и
+  тот же короткий текст на 2+ адресах. После 2 заглушек чтения на сайт не тратятся; в сводку -
+  первой строкой «Сайт не отдал страницы (защита от роботов): посмотрите его сами.» (или «...
+  на всех адресах одна заглушка...» для оболочки на скриптах). Обхода защиты нет. Закрытый сайт
+  помнится в кэше 30 мин (открытый - 6 ч);
+- в шорт-листе (`SHORTLIST_WEB_DETAILS_ENABLED=true`) заглушка на страницах сайта строки -
+  пометка строки, строка в чате «Сайт не отдал страницы (защита от роботов), посмотрите его
+  сами: №N.» и в xlsx (колонка найденного на сайтах).
+
+Переменные (обе по умолчанию `false`):
+- `SUPPLIER_DIGEST_AGENTIC=true` - агентное чтение v2: после первых страниц модель (тред
+  `supplier-digest-next`, тот же шлюз и маршрут, что выбор страниц `supplier-digest-pages`)
+  получает запрос, пустые разделы сводки и до 60 ссылок прочитанных страниц того же сайта (адрес
+  и подпись, очищенная от ПДн; тексты страниц не уходят) и выбирает до 3 страниц, до 2 шагов;
+  код читает ссылку, только если номер есть в списке и эхо адреса совпало. Сбой модели -
+  прежний второй проход по словам. Оценка: до 2 вызовов на кандидата (~3 тыс. токенов входа на
+  60 ссылок, ответ ~70 токенов, потолок вывода с рассуждениями 4320), до 20 на ход сводок и до
+  20 на показ шорт-листа (с `SUPPLIER_DIGEST_SHORTLIST`); по тарифу `tariffs.json` (вход 0,05,
+  выход 0,48 USD за 1 млн) - ~0,0002 USD на вызов (худший случай с полным потолком - ~0,0022),
+  ~0,004 USD на ход сводок (худший ~0,045);
+- `SUPPLIER_DIGEST_SHORTLIST=true` - сайт строки шорт-листа читается схемой v2 (тот же экземпляр
+  и кэш, что у сводки; нужны `SUPPLIER_DIGEST_ENABLED=true` и `SUPPLIER_DIGEST_SCHEME=v2`, иначе
+  событие `shortlist_site_scheme_missing` и прежнее чтение): карта сайта, выбор страниц,
+  агентное чтение (если включено), заглушки, предел чтений 30 с на поставщика
+  (`SHORTLIST_SITE_READ_BUDGET_MS`). Лимит чтений хода не тратится (как у сводки).
+
+Журнал (только числа, коды и хэши): `supplier_digest_time_out` (`stage` - этап, который не
+успел: start, industry, pages, map, pick, read, next, second_pass, embed, digest; `limit` -
+candidate или call; `budgetMs`; `hostHash`); `supplier_digest_read_cancelled` (info: чтение
+оборвано потолком или концом чтений - не сбой сайта, вместо `web_fetch_error`);
+`supplier_digest_pages` + `hostHash`, `lines`, `linesKept` (строки до и после вырезки шаблона),
+`stubs`, `blocked`, `readsStopped`, `nextSteps`, `nextRead`, `nextEchoMismatch`, `nextFailed`;
+`supplier_digest_next_failed`; `shortlist_web_details` + `blocked`. Хэш хоста - первые 12
+знаков sha256 имени без `www.`: `printf %s s-gifts.ru | sha256sum | cut -c1-12`.
+
+Приёмка 147 (связной, после выкатки .10 с `SUPPLIER_DIGEST_AGENTIC=true` и
+`SUPPLIER_DIGEST_SHORTLIST=true`):
+1. В чате сотрудника - «кружки керамические с логотипом 300 шт». Ждём: у кандидатов второго
+   поиска есть сводки (нет `supplier_digest_time_out` с `limit: call`); у s-gifts.ru
+   (`hostHash` из команды выше) `supplier_digest_pages` с `blocked: false`, `chunks > 0`, в
+   сводке - цены, нанесение, тиражи, офисы или склады с адресами страниц; в шорт-листе у строки
+   сайта - цитаты с адресами. Если `blocked: true` - сайт закрыт защитой, в сводке и шорт-листе
+   строка «посмотрите сами»: это не сбой.
+2. Замер 5х против .9 (только по разрешению владельца на траты, предел 2 USD на запуск): тот
+   же набор и команда раздела 5х, «до» - образ .9 без монтирования, «после» - образ .9 с томами
+   ниже (список - `eval/site-digest/mounts.ts`, полноту по графу импортов сверяет
+   `mounts.test.ts`), с `-e SUPPLIER_DIGEST_AGENTIC=true`. Сайты не читаются (всё из набора).
+
+```bash
+set -euo pipefail
+APP="$(docker ps -q --filter label=com.docker.compose.project=<проект> \
+  --filter label=com.docker.compose.service=app)"
+IMG="$(docker inspect -f '{{.Image}}' "$APP")"
+SRC=<копия ветки feature/digest-agentic-147 на сервере>
+CORPUS=<набор site-corpus на сервере, права 700>
+SITES=eklektika.ru,fancy-group.ru,gifts.ru,happygifts.ru,ikongifts.ru,illan-gifts.ru,\
+magicmug.ru,omnigifts.ru,printsalon.ru,toomanygifts.ru
+measure() {
+  local name="$1"; shift
+  local out="/srv/pragmatika-eval/site-digest-147-$name-$(date -u +%Y%m%dT%H%M)"
+  install -d -m 700 "$out"
+  echo "замер $name -> $out"
+  docker run --rm --network "container:$APP" --memory 768m --user "$(id -u):$(id -g)" \
+    -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
+    -e SUPPLIER_DIGEST_ENABLED=true -e SUPPLIER_DIGEST_SCHEME=v2 "$@" \
+    -v "$CORPUS:/corpus:ro" -v "$out:/out" --entrypoint bun "$IMG" \
+    eval/site-digest/measure.ts --corpus /corpus --out /out --scheme v2 --transport decoded \
+    --sites "$SITES" --model --max-cost-usd 2 --reasoning default
+}
+EVAL=(
+  -v "$SRC/eval/site-digest:/app/project/eval/site-digest:ro"
+  -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro"
+)
+MOUNTS=(
+  -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro"
+  -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro"
+  -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro"
+  -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro"
+  -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro"
+  -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro"
+  -v "$SRC/src/config.ts:/app/project/src/config.ts:ro"
+  -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro"
+  -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro"
+  -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro"
+  -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro"
+  -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro"
+  -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro"
+  -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro"
+)
+measure before-9 "${EVAL[@]}"
+measure after-147 "${EVAL[@]}" "${MOUNTS[@]}" -e SUPPLIER_DIGEST_AGENTIC=true
+```
+
+- Сравнить `measure-v2-decoded.*` двух каталогов: покрытие разделов во входе сводки, число
+  чтений и вызовов выбора на пару, цитаты. Приёмку решает владелец.
+- Время (бесплатно, синтетика, без сети и модели): `bun eval/site-digest/discovery-timing.ts
+  --seeds 20 --agentic` - сводки, время вызова, `time_out`, `web_fetch_error`,
+  `read_cancelled` для current, v2 и v2 с агентным чтением.
+- После разбора: `rm -rf /srv/pragmatika-eval/site-digest-147-*`.
 
 ## 6. Известные хвосты
 

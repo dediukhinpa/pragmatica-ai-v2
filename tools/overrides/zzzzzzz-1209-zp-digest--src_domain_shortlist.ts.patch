@@ -1,0 +1,31 @@
+--- src/domain/shortlist.ts
++++ src/domain/shortlist.ts
+@@ -3,7 +3,7 @@
+ import { SHORTLIST_COMPARE_POOL, SHORTLIST_ORDER_METHODS, SHORTLIST_REASON_MAX_CHARS, SOURCE_RANKS, orderShortlistByRule, shortlistTierOf, sourceRankOf, type ShortlistOrderMethod, type SourceRank } from './shortlist-compare';
+ import { pickArticles } from './shortlist-articles';
+ import { shortlistOfferingSchema, type ShortlistOffering } from './shortlist-profile';
+-import { UNCHECKED_REASONS, webDetailSchema, type UncheckedReason, type WebDetail } from './shortlist-web-details';
++import { SITE_BLOCKS, UNCHECKED_REASONS, webDetailSchema, type SiteBlock, type UncheckedReason, type WebDetail } from './shortlist-web-details';
+ import { SUPPLIER_KINDS, type SupplierKind } from './supplier-card-full';
+ import { locationIndexOf } from './shortlist-location';
+ import {
+@@ -298,6 +298,11 @@
+   webDetails?: WebDetail[] | undefined;
+   /** Проверка в интернете не закончена: не хватило времени хода или лимита. */
+   unchecked?: UncheckedReason | undefined;
++  /**
++   * Сайт поставщика отдал заглушку вместо страниц (patch-147): сведений с него нет, сотрудник
++   * смотрит сам. Прежняя версия поле молча отбрасывает (схема не строгая) - откат безопасен.
++   */
++  siteBlocked?: SiteBlock | undefined;
+ }
+ 
+ /** Предел длины строки «Почему в списке», собранной кодом. */
+@@ -343,6 +348,7 @@
+   technologyMissing: z.literal(true).optional(),
+   webDetails: z.array(webDetailSchema).optional(),
+   unchecked: z.enum(UNCHECKED_REASONS).optional(),
++  siteBlocked: z.enum(SITE_BLOCKS).optional(),
+   ...supplierDetailsShape,
+ });
+ 

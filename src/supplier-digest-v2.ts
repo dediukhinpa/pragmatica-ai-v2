@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import {
   mapPool,
   runAuditedWebUrlRead,
@@ -18,6 +20,7 @@ import {
 import type {
   SupplierDigestPagesInput,
   SupplierDigestScheme,
+  SupplierDigestSiteBlock,
 } from './kit/ports/supplier-digest-scheme';
 import {
   htmlAnchors,
@@ -62,6 +65,20 @@ export const DIGEST_PICK_MAX = 6;
 export const DIGEST_SECOND_PASS_PAGES = 3;
 /** Сколько страниц карты предлагается модели на выбор. */
 export const DIGEST_OFFER_MAX = 120;
+/**
+ * Агентное чтение (`SUPPLIER_DIGEST_AGENTIC`, patch-147): шагов «модель смотрит ссылки
+ * прочитанных страниц и выбирает следующие». Владелец: «чаще дёргать модель, чтобы она могла
+ * решать»; два шага - меню -> раздел каталога -> карточка товара с ценой и тиражом.
+ */
+export const DIGEST_NEXT_STEPS_MAX = 2;
+/** Страниц, которые модель выбирает за шаг агентного чтения: один круг чтений сайта (по 3). */
+export const DIGEST_NEXT_PICK_MAX = 3;
+/**
+ * Ссылок прочитанных страниц, которые видит модель за шаг: сначала подходящие по словам
+ * пустых разделов и запроса, затем остальные по порядку на странице. 60 ссылок с длинными
+ * адресами каталога - ~3 тыс. токенов входа вместе с инструкцией (оценка эвристикой платформы).
+ */
+export const DIGEST_NEXT_OFFER_MAX = 60;
 /** Подпись ссылки для модели не длиннее (длинные подписи - тексты карточек). */
 const OFFER_TITLE_MAX_CHARS = 80;
 /** Предел адресов карты из sitemap.xml и число вложенных карт индекса. */
@@ -101,8 +118,39 @@ const LIST_LINE_WORDS_MAX = 3;
 const QUERY_WORD_WEIGHT = 2;
 /** Бонус куска с ценой в рублях для раздела цен. */
 const PRICE_BONUS = 2;
+/**
+ * Заглушка защиты от роботов (patch-147, бой 09.12): сайт на любой адрес отдаёт одну и ту же
+ * страницу (~70 знаков текста, в заголовке IP и время), а вырезка шаблона по повторам молча
+ * выбрасывала её со всех 11 страниц. Текст короче стольких знаков - кандидат в заглушку:
+ * настоящая страница сайта с меню, подвалом и содержанием длиннее (главные набора - тысячи).
+ */
+export const STUB_TEXT_MAX_CHARS = 300;
+/** После стольких заглушек сайт считается закрытым: остальные чтения на него не тратятся. */
+export const STUB_PAGES_TO_BLOCK = 2;
+/**
+ * Заголовок заглушки: IP-адрес, время или дата вместо названия страницы. Проверяется только у
+ * короткой страницы: в заголовке настоящей дата бывает («Акция до 31.12»), но текст длинный.
+ */
+const STUB_TITLE = new RegExp(
+  [
+    '(?<!\\d)\\d{1,3}(?:\\.\\d{1,3}){3}(?!\\d)',
+    '(?<!\\d)\\d{1,2}:\\d{2}(?::\\d{2})?(?!\\d)',
+    '\\d{4}-\\d{2}-\\d{2}',
+    '(?<!\\d)\\d{1,2}\\.\\d{1,2}\\.\\d{2,4}(?!\\d)',
+  ].join('|'),
+  'u',
+);
+/** Заголовок страницы из разметки (читатель его отдаёт не всегда). */
+const HTML_TITLE = /<title[^>]*>([^<]*)<\/title>/iu;
+/** Знаков хэша хоста в журнале: как у хэшей названий и строк в замерах (`eval/model-answers`). */
+export const DIGEST_HOST_HASH_CHARS = 12;
 /** Срок кэша сайта: за полдня сайт поставщика заметно не меняется, а ход повторяется. */
 export const SITE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+/**
+ * Срок кэша сайта, закрытого заглушкой (patch-147): защита могла сработать на частые чтения и
+ * через полчаса отпустить; повторять чтения в каждом ходе тоже не нужно.
+ */
+export const BLOCKED_SITE_CACHE_TTL_MS = 30 * 60 * 1000;
 /** Сайтов в кэше не больше: старые вытесняются. */
 export const SITE_CACHE_HOSTS_MAX = 200;
 
@@ -201,6 +249,101 @@ interface ReadSitePage {
   url: string;
   lines: PageLine[];
   links: SiteMapEntry[];
+  /** Короткий текст страницы (без цифр) - кандидат в заглушку; у обычной страницы нет. */
+  stubKey?: string | undefined;
+  /** Заголовок короткой страницы - IP или дата и время (`STUB_TITLE`). */
+  stubTitle?: boolean | undefined;
+}
+
+/** Признаки заглушки у страницы: короткий текст (ключ без цифр) и заголовок. */
+export function stubSigns(
+  lines: readonly PageLine[],
+  title: string | undefined,
+): Pick<ReadSitePage, 'stubKey' | 'stubTitle'> {
+  const text = lines.map((line) => line.text).join('\n');
+  if (text.length >= STUB_TEXT_MAX_CHARS) return {};
+  return {
+    // Время и счётчики в теле заглушки меняются от запроса к запросу: цифры не различаются.
+    stubKey: normalizeWords(text).replace(/\d+/gu, '#'),
+    stubTitle: title !== undefined && STUB_TITLE.test(title),
+  };
+}
+
+/**
+ * Заглушки сайта: короткие страницы с заголовком-IP/временем и короткие страницы, чей текст
+ * (без цифр) повторён на другом адресе сайта. Адрес - конечный (после перенаправления): один
+ * адрес - одна страница, сколько бы ссылок на него ни вело.
+ */
+export function stubUrls(
+  pages: Iterable<Pick<ReadSitePage, 'url' | 'stubKey' | 'stubTitle'> | null>,
+): Set<string> {
+  const byKey = new Map<string, Set<string>>();
+  const short: Pick<ReadSitePage, 'url' | 'stubKey' | 'stubTitle'>[] = [];
+  for (const page of pages) {
+    if (page?.stubKey === undefined) continue;
+    short.push(page);
+    byKey.set(page.stubKey, (byKey.get(page.stubKey) ?? new Set()).add(page.url));
+  }
+  const stubs = new Set<string>();
+  for (const page of short) {
+    const same = byKey.get(page.stubKey ?? '')?.size ?? 0;
+    if (page.stubTitle === true || same >= REPEAT_ACROSS_PAGES_MIN) stubs.add(page.url);
+  }
+  return stubs;
+}
+
+/**
+ * Закрыт ли сайт заглушкой: `STUB_PAGES_TO_BLOCK` заглушек и больше. Чем: заголовок-IP/время -
+ * защита от роботов (закрывает сайт, даже если до неё успела прочитаться настоящая страница:
+ * дальше защита отдаёт только себя), иначе - одна оболочка на всех адресах (сайт на скриптах);
+ * оболочка не закрывает сайт, если на нём прочитана хоть одна другая страница (длинная или со
+ * своим текстом): две одинаковые короткие страницы маленького сайта - ещё не весь сайт.
+ */
+export function siteBlock(
+  pages: Iterable<Pick<ReadSitePage, 'url' | 'stubKey' | 'stubTitle'> | null>,
+): SupplierDigestSiteBlock | undefined {
+  const all = [...pages];
+  const stubs = stubUrls(all);
+  if (stubs.size < STUB_PAGES_TO_BLOCK) return undefined;
+  const titled = all.some((page) => page !== null && stubs.has(page.url) && page.stubTitle);
+  if (titled) return 'robots';
+  const real = all.some((page) => page !== null && !stubs.has(page.url));
+  return real ? undefined : 'shell';
+}
+
+/** Событие чтения, оборванного концом чтений или потолком времени (patch-147): не сбой сайта. */
+export const DIGEST_READ_CANCELLED = 'supplier_digest_read_cancelled';
+
+/**
+ * Хост чтений, у которого сбой чтения после `signal` (конец чтений, потолок) пишется событием
+ * `DIGEST_READ_CANCELLED`, а не `web_fetch_error`: на бою 09.12 четыре кандидата с отменой по
+ * потолку выглядели как упавшие сайты. Без журнала хост прежний.
+ */
+export function cancelAwareHost<T extends WebPageReadHost>(host: T, signal: AbortSignal): T {
+  const log = host.webSearchLog;
+  if (log === undefined) return host;
+  return {
+    ...host,
+    webSearchLog: (event, fields) => {
+      if (event === 'web_fetch_error' && signal.aborted) log(DIGEST_READ_CANCELLED, fields);
+      else log(event, fields);
+    },
+  };
+}
+
+/**
+ * Закрыт ли сайт заглушкой по уже прочитанным страницам читателя платформы (главная, контакты,
+ * каталог): те же признаки, что у схемы v2. Для чтений мимо схемы (шорт-лист, patch-147).
+ */
+export function siteBlockOfPages(
+  pages: readonly Pick<WebPage, 'url' | 'text' | 'title' | 'html'>[],
+): SupplierDigestSiteBlock | undefined {
+  return siteBlock(
+    pages.map((page) => ({
+      url: page.url,
+      ...stubSigns(plainToLines(page.text), page.title ?? page.html?.match(HTML_TITLE)?.[1]),
+    })),
+  );
 }
 
 /** Запись кэша сайта. */
@@ -226,7 +369,11 @@ export class SiteDigestCache {
     const key = host.replace(/^www\./u, '');
     const now = this.now();
     const known = this.entries.get(key);
-    if (known !== undefined && now - known.at < this.ttlMs) return known;
+    const ttl =
+      known !== undefined && siteBlock(known.pages.values()) !== undefined
+        ? Math.min(this.ttlMs, BLOCKED_SITE_CACHE_TTL_MS)
+        : this.ttlMs;
+    if (known !== undefined && now - known.at < ttl) return known;
     this.entries.delete(key);
     while (this.entries.size >= this.maxHosts) {
       const oldest = this.entries.keys().next().value;
@@ -265,17 +412,178 @@ export interface DigestPagePicker {
   pickPages(input: DigestPagePickInput, options: { signal: AbortSignal }): Promise<number[]>;
 }
 
+/**
+ * Вход шага агентного чтения (patch-147): запрос, пустые разделы сводки и ссылки уже
+ * прочитанных страниц того же сайта - номер, адрес и очищенная подпись. Текстов страниц нет.
+ */
+export interface DigestNextPickInput {
+  query: string;
+  missing: readonly { id: SupplierDigestSection; label: string }[];
+  max: number;
+  links: readonly DigestPageOffer[];
+}
+
+/** Выбор модели на шаге: номер ссылки и эхо её адреса (сверяется с номером кодом). */
+export interface DigestNextPick {
+  n: number;
+  url: string;
+}
+
+/** Модель агентного чтения: какие ссылки читать дальше; пусто - читать нечего. */
+export interface DigestNextPicker {
+  pickNext(input: DigestNextPickInput, options: { signal: AbortSignal }): Promise<DigestNextPick[]>;
+}
+
+/**
+ * Эхо адреса совпало с адресом предложенной ссылки: тот же сайт, путь (без конечной косой) и
+ * запрос. Модель ошиблась номером (на бою 144 оценки уходили соседу) - ссылка не читается.
+ */
+export function echoUrlMatches(echo: string, url: string): boolean {
+  // Пустое эхо разрешилось бы в сам адрес ссылки - это не эхо.
+  if (echo.trim() === '') return false;
+  let said: URL;
+  let own: URL;
+  try {
+    own = new URL(url);
+    said = new URL(echo.trim(), own);
+  } catch {
+    return false;
+  }
+  const path = (value: URL): string => `${value.pathname.replace(/\/+$/u, '')}${value.search}`;
+  return sameSite(said.hostname, own.hostname) && path(said) === path(own);
+}
+
 /** Параметры схемы. */
 export interface SiteDigestSchemeOptions {
   /** Читатель sitemap.xml (xml отдаётся текстом); нет - карта без sitemap.xml. */
   sitemapReader?: WebPageReader | undefined;
   /** Выбор страниц моделью; нет - по словам. */
   picker?: DigestPagePicker | undefined;
+  /**
+   * Агентное чтение (`SUPPLIER_DIGEST_AGENTIC`, patch-147): модель по ссылкам прочитанных
+   * страниц выбирает следующие, пока есть пустые разделы и время чтений. Нет (по умолчанию) -
+   * прежний второй проход по словам.
+   */
+  next?: DigestNextPicker | undefined;
   /** Сервис эмбеддингов проекта; нет - куски по словам. */
   embedder?: Embedder | undefined;
   cache?: SiteDigestCache | undefined;
   log?: ((event: string, fields: Record<string, string | number | boolean>) => void) | undefined;
 }
+
+/**
+ * Чтения одного вызова схемы (patch-147): контекст для чтений и выбора (сигнал хода вместе с
+ * концом чтений `readSignal`) и сигнал самого хода. Отмена хода пробрасывается; конец чтений -
+ * нет: оборванная им страница просто не прочитана (и не кэшируется), выбор - по словам.
+ */
+interface ReadScope {
+  context: ToolContext;
+  outer: AbortSignal | undefined;
+  stopped: () => boolean;
+}
+
+/** Область чтений вызова: без `readSignal` - ход как есть. */
+function readScopeOf(context: ToolContext, readSignal: AbortSignal | undefined): ReadScope {
+  if (readSignal === undefined) return { context, outer: context.signal, stopped: () => false };
+  const signal =
+    context.signal === undefined ? readSignal : AbortSignal.any([context.signal, readSignal]);
+  return {
+    context: { ...context, signal },
+    outer: context.signal,
+    stopped: () => readSignal.aborted,
+  };
+}
+
+/** Числа события `supplier_digest_pages` (без адресов и текстов). */
+interface PagesStats {
+  /** Хэш хоста (`digestHostHash`): события одного сайта сводятся без адреса. */
+  hostHash: string;
+  map: number;
+  sitemap: number;
+  /** Кто выбрал страницы; `none` - до выбора не дошло (сайт закрыт заглушкой). */
+  picker: 'model' | 'words' | 'none';
+  picked: number;
+  secondPass: number;
+  pages: number;
+  /** Строк страниц без заглушек до вырезки шаблона и после неё (patch-147). */
+  lines: number;
+  linesKept: number;
+  chunks: number;
+  embed: 'on' | 'off' | 'failed';
+  /** Агентное чтение: шагов с ответом модели, прочитано страниц, ответов мимо эха, сбоев. */
+  nextSteps: number;
+  nextRead: number;
+  nextEchoMismatch: number;
+  nextFailed: number;
+}
+
+/** Что нужно шагам агентного чтения из вызова схемы. */
+interface NextSteps {
+  host: WebPageReadHost;
+  scope: ReadScope;
+  site: SiteCacheEntry;
+  stems: readonly string[];
+  roleOf: (page: ReadSitePage) => PageRole;
+  stats: PagesStats;
+}
+
+/**
+ * Ссылки прочитанных страниц для шага агентного чтения: того же сайта (`linksOf`), ещё не
+ * читанные, страницы, а не файлы, с подписью, прошедшей очистку ПДн. Сначала подходящие по словам
+ * пустых разделов и запроса (`rankPagesByWords`), затем остальные по порядку страниц.
+ */
+export function nextOffers(
+  pages: readonly Pick<ReadSitePage, 'links'>[],
+  tried: (url: string) => boolean,
+  missing: readonly SupplierDigestSection[],
+  stems: readonly string[],
+): DigestPageOffer[] {
+  const entries = new Map<string, SiteMapEntry>();
+  for (const page of pages) {
+    for (const link of page.links) {
+      if (!entries.has(link.url) && !tried(link.url) && isContentUrl(link.url)) {
+        entries.set(link.url, link);
+      }
+    }
+  }
+  const all = [...entries.values()];
+  const ranked = rankPagesByWords(all, {
+    count: DIGEST_NEXT_OFFER_MAX,
+    sections: missing,
+    stems,
+    exclude: new Set(),
+  });
+  const ordered = [
+    ...ranked.flatMap((url) => all.filter((entry) => entry.url === url)),
+    ...all.filter((entry) => !ranked.includes(entry.url)),
+  ];
+  const offers: DigestPageOffer[] = [];
+  for (const entry of ordered) {
+    if (offers.length >= DIGEST_NEXT_OFFER_MAX) break;
+    const title = offerTitle(entry.title);
+    if (title === null || title.trim() === '') continue;
+    offers.push({ n: offers.length + 1, url: entry.url, title });
+  }
+  return offers;
+}
+
+/** Числа до первого шага. */
+const EMPTY_STATS: Omit<PagesStats, 'hostHash'> = {
+  map: 0,
+  sitemap: 0,
+  picker: 'none',
+  picked: 0,
+  secondPass: 0,
+  pages: 0,
+  lines: 0,
+  linesKept: 0,
+  chunks: 0,
+  embed: 'off',
+  nextSteps: 0,
+  nextRead: 0,
+  nextEchoMismatch: 0,
+  nextFailed: 0,
+};
 
 /** Роль страницы сайта в схеме. */
 type PageRole = 'hit' | 'home' | 'other';
@@ -617,6 +925,17 @@ function offerTitle(title: string): string | null {
   }
 }
 
+/**
+ * Хэш хоста для журнала (patch-147): по нему события одного сайта сводятся вместе, а адреса и
+ * названия в журнал не попадают. `www.` не различается, как в кэше сайта.
+ */
+export function digestHostHash(host: string): string {
+  return createHash('sha256')
+    .update(host.toLowerCase().replace(/^www\./u, ''))
+    .digest('hex')
+    .slice(0, DIGEST_HOST_HASH_CHARS);
+}
+
 /** Схема v2 (см. описание модуля). */
 export class SiteDigestSchemeV2 implements SupplierDigestScheme {
   private readonly cache: SiteDigestCache;
@@ -628,6 +947,11 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
   /** Выбор страниц моделью (замер с моделью берёт его из собранного приложения). */
   get pagePicker(): DigestPagePicker | undefined {
     return this.options.picker;
+  }
+
+  /** Модель агентного чтения (замер с моделью берёт её из собранного приложения). */
+  get pageNext(): DigestNextPicker | undefined {
+    return this.options.next;
   }
 
   /** Эмбеддинги схемы (замер с моделью берёт их из собранного приложения). */
@@ -651,19 +975,31 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
     const site = this.cache.entry(hit.hostname);
     const home = new URL('/', hit).href;
     const stems = queryStems(input.query);
+    const scope = readScopeOf(context, input.readSignal);
+    const stats: PagesStats = { ...EMPTY_STATS, hostHash: digestHostHash(hit.hostname) };
+    input.onStage?.('map');
     // Выдача на главную - одно чтение, а не два.
     const [homePage, hitPage] =
       hit.href === home
-        ? await this.readPage(host, context, site, home).then((page) => [page, page] as const)
+        ? await this.readPage(host, scope, site, home).then((page) => [page, page] as const)
         : await Promise.all([
-            this.readPage(host, context, site, home),
-            this.readPage(host, context, site, hit.href),
+            this.readPage(host, scope, site, home),
+            this.readPage(host, scope, site, hit.href),
           ]);
-    const map = await this.siteMap(host, context, site, homePage, hit);
+    // Главная и выдача - одна заглушка: карта, выбор и чтения не нужны (patch-147).
+    if (siteBlock(site.pages.values()) !== undefined) {
+      return this.finish(input, scope, site, stats, []);
+    }
+    const map = await this.siteMap(host, scope, site, homePage, hit);
+    stats.map = map.length;
+    stats.sitemap = site.sitemapUrls ?? 0;
     const read = new Set<string>([home, hit.href]);
     for (const page of [homePage, hitPage]) if (page !== null) read.add(page.url);
-    const pickedUrls = await this.pick(context, input.query, map, stems, read);
-    const firstPass = await this.readAll(host, context, site, pickedUrls.urls);
+    input.onStage?.('pick');
+    const pickedUrls = await this.pick(scope, input.query, map, stems, read);
+    stats.picker = pickedUrls.by;
+    input.onStage?.('read');
+    const firstPass = await this.readAll(host, scope, site, pickedUrls.urls);
     // Битые ссылки (страница не прочиталась) заменяются следующими по словам, один раз.
     const failed = firstPass.filter((page) => page === null).length;
     if (failed > 0) {
@@ -673,19 +1009,28 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
         stems,
         exclude: new Set([...read, ...pickedUrls.urls]),
       }).slice(0, Math.min(failed, DIGEST_PICK_BACKUPS_MAX));
-      firstPass.push(...(await this.readAll(host, context, site, backups)));
+      firstPass.push(...(await this.readAll(host, scope, site, backups)));
       pickedUrls.urls.push(...backups);
     }
+    stats.picked = pickedUrls.urls.length;
     const pages = [hitPage, homePage, ...firstPass].filter(
       (page, index, all): page is ReadSitePage =>
         page !== null && all.findIndex((other) => other?.url === page.url) === index,
     );
     const roleOf = (page: ReadSitePage): PageRole =>
       page === hitPage ? 'hit' : page === homePage ? 'home' : 'other';
-    let chunks = this.chunksOf(pages, stems, roleOf);
+    let chunks = this.chunksOf(site, pages, stems, roleOf, stats);
+    const blocked = (): boolean => siteBlock(site.pages.values()) !== undefined;
+    // Агентное чтение (patch-147, за флагом): ответила модель - второй проход по словам не нужен.
+    const next = this.options.next;
+    let agentic = false;
+    if (next !== undefined) {
+      const steps = { host, scope, site, stems, roleOf, stats };
+      ({ chunks, answered: agentic } = await this.readNext(next, steps, input, pages, chunks));
+    }
     const missing = missingSections(chunks);
-    let secondPass = 0;
-    if (missing.length > 0) {
+    if (!agentic && missing.length > 0 && !scope.stopped() && !blocked()) {
+      input.onStage?.('second_pass');
       for (const url of pickedUrls.urls) read.add(url);
       for (const page of pages) read.add(page.url);
       const more = rankPagesByWords(map, {
@@ -694,52 +1039,174 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
         stems,
         exclude: read,
       });
-      const extra = (await this.readAll(host, context, site, more)).filter(
+      const extra = (await this.readAll(host, scope, site, more)).filter(
         (page): page is ReadSitePage =>
           page !== null && !pages.some((known) => known.url === page.url),
       );
-      secondPass = more.length;
+      stats.secondPass = more.length;
       if (extra.length > 0) {
         pages.push(...extra);
-        chunks = this.chunksOf(pages, stems, roleOf);
+        chunks = this.chunksOf(site, pages, stems, roleOf, stats);
       }
     }
-    const embedded = await this.embed(chunks, input.query);
+    input.onStage?.('embed');
+    stats.embed = await this.embed(chunks, input.query);
     const picked = selectChunks(chunks, DIGEST_V2_INPUT_MAX_CHARS);
-    const result = digestPagesOf(pages, picked);
+    return this.finish(input, scope, site, stats, digestPagesOf(pages, picked));
+  }
+
+  /**
+   * Агентное чтение: до `DIGEST_NEXT_STEPS_MAX` шагов, пока есть пустые разделы, время чтений
+   * и ссылки. Модель видит запрос, пустые разделы и ссылки прочитанных страниц (адрес и
+   * очищенная подпись), выбирает до `DIGEST_NEXT_PICK_MAX`; код сверяет эхо адреса с номером и
+   * читает. `answered` - модель ответила хотя бы раз (иначе - второй проход по словам).
+   */
+  private async readNext(
+    next: DigestNextPicker,
+    steps: NextSteps,
+    input: SupplierDigestPagesInput,
+    pages: ReadSitePage[],
+    first: Chunk[],
+  ): Promise<{ chunks: Chunk[]; answered: boolean }> {
+    const { host, scope, site, stems, roleOf, stats } = steps;
+    let chunks = first;
+    let answered = false;
+    for (let step = 0; step < DIGEST_NEXT_STEPS_MAX; step += 1) {
+      const missing = missingSections(chunks);
+      if (missing.length === 0 || scope.stopped()) break;
+      if (siteBlock(site.pages.values()) !== undefined) break;
+      // Уже взятые в этот вызов и несчитываемые (сбой в кэше) не предлагаются; страница из кэша
+      // прошлого хода предлагается: её чтение бесплатно.
+      const tried = (url: string): boolean =>
+        site.pages.get(url) === null || pages.some((page) => page.url === url);
+      const offers = nextOffers(pages, tried, missing, stems);
+      if (offers.length === 0) break;
+      input.onStage?.('next');
+      const urls = await this.pickNext(next, scope, input.query, missing, offers, stats);
+      if (urls === null) break;
+      answered = true;
+      stats.nextSteps += 1;
+      if (urls.length === 0) break;
+      const extra = (await this.readAll(host, scope, site, urls)).filter(
+        (page): page is ReadSitePage =>
+          page !== null && !pages.some((known) => known.url === page.url),
+      );
+      stats.nextRead += extra.length;
+      if (extra.length === 0) continue;
+      pages.push(...extra);
+      chunks = this.chunksOf(site, pages, stems, roleOf, stats);
+    }
+    return { chunks, answered };
+  }
+
+  /** Шаг агентного чтения: адреса выбранных ссылок; сбой модели - null (журнал - код). */
+  private async pickNext(
+    next: DigestNextPicker,
+    scope: ReadScope,
+    query: string,
+    missing: readonly SupplierDigestSection[],
+    offers: readonly DigestPageOffer[],
+    stats: PagesStats,
+  ): Promise<string[] | null> {
+    let answer: DigestNextPick[];
+    try {
+      answer = await withTimeout(
+        (signal) =>
+          next.pickNext(
+            {
+              query,
+              missing: missing.map((id) => ({ id, label: SUPPLIER_DIGEST_LABELS[id] })),
+              max: DIGEST_NEXT_PICK_MAX,
+              links: offers,
+            },
+            { signal },
+          ),
+        scope.context.signal,
+      );
+    } catch (error) {
+      if (scope.outer?.aborted === true) throw error;
+      // Конец чтений оборвал шаг - не сбой модели.
+      if (!scope.stopped()) {
+        stats.nextFailed += 1;
+        this.options.log?.('supplier_digest_next_failed', { code: codeOf(error) });
+      }
+      return null;
+    }
+    const urls: string[] = [];
+    for (const item of answer) {
+      // Только номер из списка и с эхом своего адреса: выдуманный или чужой адрес не читается.
+      const offer = offers.find((candidate) => candidate.n === item.n);
+      if (offer === undefined || !echoUrlMatches(item.url, offer.url)) {
+        stats.nextEchoMismatch += 1;
+        continue;
+      }
+      if (!urls.includes(offer.url)) urls.push(offer.url);
+    }
+    return urls.slice(0, DIGEST_NEXT_PICK_MAX);
+  }
+
+  /**
+   * Итог чтения: событие с числами и хэшем хоста; сайт закрыт заглушкой - схема сообщает это
+   * вызывающему (в сводке и шорт-листе - строка для сотрудника).
+   */
+  private finish(
+    input: SupplierDigestPagesInput,
+    scope: ReadScope,
+    site: SiteCacheEntry,
+    stats: PagesStats,
+    result: WebPage[],
+  ): WebPage[] {
+    const block = siteBlock(site.pages.values());
+    if (block !== undefined) input.onBlocked?.(block);
     this.options.log?.('supplier_digest_pages', {
       scheme: 'v2',
-      map: map.length,
-      sitemap: site.sitemapUrls ?? 0,
-      picker: pickedUrls.by,
-      picked: pickedUrls.urls.length,
-      secondPass,
-      pages: pages.length,
-      chunks: chunks.length,
-      embed: embedded,
+      ...stats,
+      // Чтения оборваны концом чтений: куски - из того, что успело прочитаться (patch-147).
+      readsStopped: scope.stopped(),
+      stubs: stubUrls(site.pages.values()).size,
+      blocked: block !== undefined,
       sources: result.length,
       chars: result.reduce((sum, page) => sum + page.text.length, 0),
     });
     return result;
   }
 
-  /** Куски страниц без шаблона сайта, с оценками по словам. */
+  /**
+   * Куски страниц без шаблона сайта, с оценками по словам. Заглушки закрытого сайта в куски не
+   * идут. В `stats` - страницы, строки до и после вырезки шаблона и куски (patch-147: на бою
+   * 11 страниц дали 0 кусков, а по событию не было видно, где всё пропало).
+   */
   private chunksOf(
+    site: SiteCacheEntry,
     pages: readonly ReadSitePage[],
     stems: readonly string[],
     roleOf: (page: ReadSitePage) => PageRole,
+    stats: PagesStats,
   ): Chunk[] {
-    const template = templateLines(pages.map((page) => page.lines));
+    // Заглушки выбрасываются, только когда сайт закрыт: две одинаковые короткие страницы
+    // открытого сайта (выдача и раздел каталога) - настоящий текст.
+    const closed = siteBlock(site.pages.values()) !== undefined;
+    const stubs = closed ? stubUrls(site.pages.values()) : new Set<string>();
+    const own = pages.filter((page) => !stubs.has(page.url));
+    const template = templateLines(own.map((page) => page.lines));
     const shown = new Set<string>();
-    return pages.flatMap((page, pageIndex) =>
-      chunkLines(contentLines(page.lines, template, shown)).map((text, order) => ({
-        page: pageIndex,
+    stats.pages = own.length;
+    stats.lines = own.reduce((sum, page) => sum + page.lines.length, 0);
+    stats.linesKept = 0;
+    const chunks = own.flatMap((page) => {
+      const kept = contentLines(page.lines, template, shown);
+      stats.linesKept += kept.length;
+      const index = pages.indexOf(page);
+      return chunkLines(kept).map((text, order) => ({
+        page: index,
         role: roleOf(page),
         order,
         text,
         words: chunkWords(text, stems),
-      })),
-    );
+      }));
+    });
+    stats.chunks = chunks.length;
+    return chunks;
   }
 
   /** Близость кусков к разделам по эмбеддингам; сбой сервиса - остаются слова. */
@@ -772,7 +1239,7 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
 
   /** Страницы под разделы: модель по карте, при сбое или без неё - слова. */
   private async pick(
-    context: ToolContext,
+    scope: ReadScope,
     query: string,
     map: readonly SiteMapEntry[],
     stems: readonly string[],
@@ -787,7 +1254,7 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
     const picker = this.options.picker;
     if (picker === undefined) return { urls: byWords, by: 'words' };
     const offers = this.offers(map, byWords, read);
-    if (offers.length === 0) return { urls: byWords, by: 'words' };
+    if (offers.length === 0 || scope.stopped()) return { urls: byWords, by: 'words' };
     let numbers: number[];
     try {
       numbers = await withTimeout(
@@ -805,11 +1272,14 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
             },
             { signal },
           ),
-        context.signal,
+        scope.context.signal,
       );
     } catch (error) {
-      if (context.signal?.aborted === true) throw error;
-      this.options.log?.('supplier_digest_pick_failed', { code: codeOf(error) });
+      if (scope.outer?.aborted === true) throw error;
+      // Конец чтений оборвал выбор - это не сбой модели (patch-147).
+      if (!scope.stopped()) {
+        this.options.log?.('supplier_digest_pick_failed', { code: codeOf(error) });
+      }
       return { urls: byWords, by: 'words' };
     }
     // Только номера из предложенного списка: выдуманный адрес не читается.
@@ -854,13 +1324,14 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
   /** Карта сайта: ссылки главной, sitemap.xml и страница выдачи (из кэша, если есть). */
   private async siteMap(
     host: WebPageReadHost,
-    context: ToolContext,
+    scope: ReadScope,
     site: SiteCacheEntry,
     homePage: ReadSitePage | null,
     hit: URL,
   ): Promise<SiteMapEntry[]> {
-    if (site.map === undefined) {
-      const sitemap = await this.sitemapUrls(host, context, hit);
+    // Карта, собранная после конца чтений без sitemap.xml, не кэшируется: в следующий раз - полная.
+    if (site.map === undefined && !scope.stopped()) {
+      const sitemap = await this.sitemapUrls(host, scope, hit);
       site.sitemapUrls = sitemap.length;
       const entries = [
         ...(homePage?.links ?? []),
@@ -870,7 +1341,7 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
       for (const entry of entries) if (!byUrl.has(entry.url)) byUrl.set(entry.url, entry);
       site.map = [...byUrl.values()];
     }
-    const map = site.map;
+    const map = site.map ?? homePage?.links ?? [];
     return map.some((entry) => entry.url === hit.href)
       ? map
       : [{ url: hit.href, title: '', from: 'hit' }, ...map];
@@ -879,7 +1350,7 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
   /** Адреса sitemap.xml (и до двух вложенных карт индекса) того же сайта. */
   private async sitemapUrls(
     host: WebPageReadHost,
-    context: ToolContext,
+    scope: ReadScope,
     hit: URL,
   ): Promise<string[]> {
     const reader = this.options.sitemapReader;
@@ -887,11 +1358,13 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
     const sitemapHost: WebPageReadHost = { ...host, webPageReader: reader };
     const readXml = async (url: string): Promise<string | null> => {
       try {
-        const outcome = await runAuditedWebUrlRead(sitemapHost, context, url, { charge: false });
+        const outcome = await runAuditedWebUrlRead(sitemapHost, scope.context, url, {
+          charge: false,
+        });
         const page = outcome.status === 'ok' ? outcome.pages[0] : undefined;
         return page === undefined ? null : (page.html ?? page.text);
       } catch (error) {
-        if (context.signal?.aborted === true) throw error;
+        if (scope.outer?.aborted === true) throw error;
         return null;
       }
     };
@@ -915,36 +1388,45 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
 
   private async readAll(
     host: WebPageReadHost,
-    context: ToolContext,
+    scope: ReadScope,
     site: SiteCacheEntry,
     urls: readonly string[],
   ): Promise<(ReadSitePage | null)[]> {
-    return mapPool(urls, READ_CONCURRENCY, (url) => this.readPage(host, context, site, url));
+    return mapPool(urls, READ_CONCURRENCY, (url) => this.readPage(host, scope, site, url));
   }
 
-  /** Прочитать страницу (или взять из кэша); сбой - null, отмена хода пробрасывается. */
+  /**
+   * Прочитать страницу (или взять из кэша); сбой - null, отмена хода пробрасывается. После
+   * конца чтений - null без чтения; оборванная им страница не кэшируется (patch-147).
+   */
   private async readPage(
     host: WebPageReadHost,
-    context: ToolContext,
+    scope: ReadScope,
     site: SiteCacheEntry,
     url: string,
   ): Promise<ReadSitePage | null> {
     if (site.pages.has(url)) return site.pages.get(url) ?? null;
+    // Сайт отдаёт заглушку на любой адрес: чтения на него больше не тратятся (patch-147).
+    if (scope.stopped() || siteBlock(site.pages.values()) !== undefined) return null;
     let result: ReadSitePage | null = null;
     try {
       // Лимит чтений не тратится, как у дочитывания страниц (решение владельца 28.10); аудит есть
-      const outcome = await runAuditedWebUrlRead(host, context, url, { charge: false });
+      const outcome = await runAuditedWebUrlRead(host, scope.context, url, { charge: false });
       const page = outcome.status === 'ok' ? outcome.pages[0] : undefined;
       if (page !== undefined) {
         const base = new URL(page.url);
-        result =
-          page.html === undefined
-            ? { url: page.url, lines: plainToLines(page.text), links: [] }
-            : { url: page.url, lines: htmlToLines(page.html), links: linksOf(page.html, base) };
+        const lines = page.html === undefined ? plainToLines(page.text) : htmlToLines(page.html);
+        result = {
+          url: page.url,
+          lines,
+          links: page.html === undefined ? [] : linksOf(page.html, base),
+          ...stubSigns(lines, page.title ?? page.html?.match(HTML_TITLE)?.[1]),
+        };
         if (!sameSite(base.hostname, new URL(url).hostname)) result = null;
       }
     } catch (error) {
-      if (context.signal?.aborted === true) throw error;
+      if (scope.outer?.aborted === true) throw error;
+      if (scope.stopped()) return null;
       this.options.log?.('supplier_digest_page_failed', { code: codeOf(error) });
     }
     site.pages.set(url, result);
