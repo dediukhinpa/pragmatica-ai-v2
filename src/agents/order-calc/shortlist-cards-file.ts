@@ -34,6 +34,13 @@ import {
   type MaterialKind,
 } from '../../kit/domain/supplier-card-full';
 import { VAT_MODE_LABELS } from '../../kit/domain/supplier-card-values';
+import { cardCellValue } from '../suppliers/card-cells';
+import {
+  EVALUATION_BLOCK_TITLE,
+  EVALUATION_COLUMN_KEYS,
+  evaluationColumnHeader,
+  type EvaluationColumnKey,
+} from '../suppliers/supplier-template';
 import { FILE_MAX_BYTES } from '../shared/create-file.owned';
 import { workSubject } from '../shared/work-owner.owned';
 import { EXTERNAL_SUPPLIER_PREFIX, SUMMARY_FILE_FORMAT, type OrderCalcDeps } from './deps';
@@ -55,7 +62,9 @@ import { loadProposal } from './state';
  * Поля файла заданы белым списком: новое поле карточки в файл само не попадёт. С patch-142 в
  * файле два листа: «Карточки» (строка на поставщика, все поля карточки по белому списку) и
  * «Контакты» (отдельный блок: строка на человека, по поставщикам, внутри - по ролям ТЗ п.2, с
- * источником контакта). Оформление - общий слой xlsx проекта за портом `TableExporter`.
+ * источником контакта). С patch-145 в конце листа «Карточки» - отдельный блок колонок «Оценка
+ * поставщика» (раздел 9 инструкции). Оформление - общий слой xlsx проекта за портом
+ * `TableExporter`.
  */
 
 /** Название инструмента повторной отправки. */
@@ -267,8 +276,9 @@ interface CardFileField {
 
 /**
  * Белый список: поля разделов 10.1-10.8 ТЗ и доработок (решения владельца 01.12, ответ 2: без
- * банковских реквизитов и внутренних оценок; 02.12, ответ 3б: тип, сводка, логотип,
- * руководитель, год основания, примечания к оплате и договору, материалы, сервис - добавить).
+ * банковских реквизитов; 02.12, ответ 3б: тип, сводка, логотип, руководитель, год основания,
+ * примечания к оплате и договору, материалы, сервис - добавить). Раздел 10.9 - отдельным блоком
+ * после этого списка (`SHORTLIST_EVALUATION_FIELDS`, решение владельца 09.12.2026).
  * Сюда намеренно не входят поля из `SHORTLIST_CARD_FILE_EXCLUDED` (с причинами). Новое поле
  * карточки в файл не попадёт, пока его не добавят сюда или туда: тест сверки полей общий для
  * анкеты и файла. Поля, скрытые 08.12 (вид, сводка, бренды, регионы, город производства,
@@ -480,10 +490,54 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
   },
 ];
 
-/** Оценка поставщика (раздел 9 инструкции): внутренние сведения, решение владельца 01.12. */
-const INTERNAL_ASSESSMENT =
-  'раздел «Оценка поставщика» - внутренняя оценка, в файл не идёт (решение владельца 01.12, ' +
-  'ответ 2).';
+// --- Блок «Оценка поставщика» (раздел 9 инструкции) ---
+
+/**
+ * Поля карточки за колонкой блока (пути правки, для сверки полей). Оборот - одна колонка: по
+ * годам, если они есть, иначе прежняя сумма без года.
+ */
+const EVALUATION_PATHS: Readonly<Record<EvaluationColumnKey, readonly string[]>> = {
+  strengths: ['strengths'],
+  weaknesses: ['weaknesses'],
+  defectRatePercent: ['defectRatePercent'],
+  claimsHandling: ['claimsHandling'],
+  competitiveAdvantages: ['competitiveAdvantages'],
+  customers: ['customers'],
+  turnover: ['turnoverByYear', 'turnoverByYear.year', 'turnoverByYear.rub', 'turnoverRub'],
+  okved: ['okved'],
+  employeeCount: ['employeeCount'],
+};
+
+/**
+ * Заголовок колонки блока: название блока и колонка анкеты («Оценка поставщика: заказчики»).
+ * Шапка листа одна, поэтому блок виден по началу заголовка, а не по строке над ней.
+ */
+function evaluationTitle(key: EvaluationColumnKey): string {
+  const header = evaluationColumnHeader(key);
+  return `${EVALUATION_BLOCK_TITLE}: ${header.charAt(0).toLowerCase()}${header.slice(1)}`;
+}
+
+/**
+ * Блок «Оценка поставщика» (patch-145): решение владельца 09.12.2026 отменило решение 01.12
+ * «раздел 9 в файл не идёт». Отдельные колонки после всех колонок `SHORTLIST_CARD_FIELDS`, в
+ * порядке анкеты и с теми же значениями (`cardCellValue`): оборот по годам, иначе прежняя сумма;
+ * процент брака и работа с рекламациями - две соседние колонки. Колонки есть всегда, нет данных -
+ * пустая ячейка: оборот, ОКВЭД и численность код сам не ищет (бесплатного источника нет).
+ */
+export const SHORTLIST_EVALUATION_FIELDS: readonly CardFileField[] = EVALUATION_COLUMN_KEYS.map(
+  (key) => ({
+    title: evaluationTitle(key),
+    paths: EVALUATION_PATHS[key],
+    read: (card: SupplierCard) => cardCellValue(card, key),
+  }),
+);
+
+/** Столбцы листа «Карточки»: белый список, затем блок «Оценка поставщика». */
+const CARDS_SHEET_FIELDS: readonly CardFileField[] = [
+  ...SHORTLIST_CARD_FIELDS,
+  ...SHORTLIST_EVALUATION_FIELDS,
+];
+
 const EDIT_OPERATION = 'операция правки, не поле карточки.';
 
 /**
@@ -497,16 +551,6 @@ export const SHORTLIST_CARD_FILE_EXCLUDED: Readonly<Record<string, string>> = {
   settlementAccount: 'банковские реквизиты в файл не идут (решение владельца 01.12, ответ 2).',
   correspondentAccount:
     'банковские реквизиты в файл не идут (решение владельца 01.12, ответ 2).',
-  strengths: INTERNAL_ASSESSMENT,
-  weaknesses: INTERNAL_ASSESSMENT,
-  defectRatePercent: INTERNAL_ASSESSMENT,
-  claimsHandling: INTERNAL_ASSESSMENT,
-  competitiveAdvantages: INTERNAL_ASSESSMENT,
-  customers: INTERNAL_ASSESSMENT,
-  turnoverRub: INTERNAL_ASSESSMENT,
-  turnoverByYear: INTERNAL_ASSESSMENT,
-  okved: INTERNAL_ASSESSMENT,
-  employeeCount: INTERNAL_ASSESSMENT,
   'offerings.cases': 'кейсы и аргументы для продаж - внутренние сведения Прагматики.',
   'offerings.salesPoints': 'кейсы и аргументы для продаж - внутренние сведения Прагматики.',
   'offerings.source': 'служебное поле: откуда взято предложение.',
@@ -522,12 +566,12 @@ export const SHORTLIST_CARD_FILE_EXCLUDED: Readonly<Record<string, string>> = {
 };
 
 /**
- * Поля карточки (пути правки), которые показывает файл: столбцы листа «Карточки», столбцы листа
- * «Контакты» и руководитель из реквизитов (контактом с ролью).
+ * Поля карточки (пути правки), которые показывает файл: столбцы листа «Карточки» (с блоком
+ * «Оценка поставщика»), столбцы листа «Контакты» и руководитель из реквизитов (контактом с ролью).
  */
 export function shortlistCardFilePaths(): Set<string> {
   return new Set([
-    ...SHORTLIST_CARD_FIELDS.flatMap((field) => field.paths),
+    ...CARDS_SHEET_FIELDS.flatMap((field) => field.paths),
     'contacts',
     ...SHORTLIST_CONTACT_FIELDS.map((field) => field.path),
     'directorName',
@@ -539,12 +583,15 @@ function fileCell(value: TableCell): TableCell {
   return textCell(typeof value === 'string' ? value.slice(0, CELL_MAX_CHARS) : value);
 }
 
-/** Лист «Карточки»: строка на поставщика, столбцы - только белый список. Чистая функция. */
+/**
+ * Лист «Карточки»: строка на поставщика, столбцы - только белый список и в конце блок «Оценка
+ * поставщика». Чистая функция.
+ */
 export function buildShortlistCardsSheet(cards: readonly SupplierCard[]): TableSheet {
   return {
     name: CARDS_SHEET_NAME,
-    columns: SHORTLIST_CARD_FIELDS.map((field) => field.title),
-    rows: cards.map((card) => SHORTLIST_CARD_FIELDS.map((field) => fileCell(field.read(card)))),
+    columns: CARDS_SHEET_FIELDS.map((field) => field.title),
+    rows: cards.map((card) => CARDS_SHEET_FIELDS.map((field) => fileCell(field.read(card)))),
   };
 }
 

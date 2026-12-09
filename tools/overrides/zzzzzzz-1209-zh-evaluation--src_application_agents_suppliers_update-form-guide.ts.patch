@@ -1,0 +1,140 @@
+--- src/application/agents/suppliers/update-form-guide.ts
++++ src/application/agents/suppliers/update-form-guide.ts
+@@ -1,6 +1,6 @@
+ import { CONTACT_ROLE_LABELS } from '../../../domain/supplier-card';
+ import { LOCATION_KIND_LABELS, OFFERING_KIND_LABELS } from '../../../domain/supplier-card-extra';
+-import { normalizeHeader } from './supplier-template';
++import { EVALUATION_BLOCK_TITLE, isEvaluationColumn, normalizeHeader } from './supplier-template';
+ import {
+   FORM_CARDS_SHEET,
+   FORM_ERASE_WORD,
+@@ -187,12 +187,19 @@
+   ];
+ }
+ 
+-/** Раздел «Листы файла»: только листы, которые есть в этом файле. */
+-function sheetRows(withCards: boolean, sheets: readonly FormRecordSheet[]): FormCell[][] {
++/** Раздел «Листы файла»: только листы и блоки, которые есть в этом файле. */
++function sheetRows(
++  columns: readonly FormCardColumn[],
++  sheets: readonly FormRecordSheet[],
++): FormCell[][] {
++  const withEvaluation = splitEvaluation(columns).evaluation.length > 0;
+   return [
+     [cell('Листы файла', 'section')],
+     noteRow(FORM_GUIDE_SHEET, 'этот лист: шаги и примеры. При загрузке не читается.'),
+-    ...(withCards ? [noteRow(FORM_CARDS_SHEET, FORM_SHEET_PURPOSES.cards)] : []),
++    ...(columns.length > 0 ? [noteRow(FORM_CARDS_SHEET, FORM_SHEET_PURPOSES.cards)] : []),
++    ...(withEvaluation
++      ? [noteRow('', `в конце листа - блок «${EVALUATION_BLOCK_TITLE}» (раздел 9 инструкции).`)]
++      : []),
+     ...sheets.map((sheet) =>
+       noteRow(FORM_RECORD_LAYOUTS[sheet].title, FORM_SHEET_PURPOSES[sheet]),
+     ),
+@@ -216,11 +223,27 @@
+   ];
+ }
+ 
+-/** Пример листа «Карточки» по колонкам: строка листа слишком широка, чтобы показать её целиком. */
+-function cardExampleRows(columns: readonly FormCardColumn[]): FormCell[][] {
++/** Заголовок блока «Оценка поставщика» листа «Карточки» в справочнике колонок. */
++export const FORM_EVALUATION_SECTION = `Лист «${FORM_CARDS_SHEET}», блок «${EVALUATION_BLOCK_TITLE}»`;
++/** Пояснение к блоку «Оценка поставщика» (patch-145): что в нём и что делать без данных. */
++const EVALUATION_NOTE =
++  'Раздел 9 инструкции: колонки блока стоят на листе подряд, после остальных полей карточки. ' +
++  'Оборот, ОКВЭД и численность - если знаете; нет данных - оставьте ячейку пустой.';
++
++/** Колонки листа «Карточки» без блока «Оценка поставщика» и колонки блока. */
++function splitEvaluation(columns: readonly FormCardColumn[]): {
++  main: FormCardColumn[];
++  evaluation: FormCardColumn[];
++} {
++  return {
++    main: columns.filter((column) => !isEvaluationColumn(column.key)),
++    evaluation: columns.filter((column) => isEvaluationColumn(column.key)),
++  };
++}
++
++/** Таблица примера «колонка - значение» для колонок листа «Карточки». */
++function columnExampleRows(columns: readonly FormCardColumn[]): FormCell[][] {
+   return [
+-    [],
+-    [cell(`Лист «${FORM_CARDS_SHEET}»: пример строки по колонкам (не заполнять)`, 'section')],
+     [cell('Колонка', 'header'), cell(FORM_EXAMPLE_HEADER, 'header')],
+     ...columns.map((column) => [
+       cell(column.header, 'text'),
+@@ -230,6 +253,28 @@
+ }
+ 
+ /**
++ * Пример листа «Карточки» по колонкам: строка листа слишком широка, чтобы показать её целиком.
++ * Блок «Оценка поставщика» (раздел 9 инструкции, patch-145) - отдельным примером после остальных
++ * колонок, как и на самом листе.
++ */
++function cardExampleRows(columns: readonly FormCardColumn[]): FormCell[][] {
++  const { main, evaluation } = splitEvaluation(columns);
++  return [
++    [],
++    [cell(`Лист «${FORM_CARDS_SHEET}»: пример строки по колонкам (не заполнять)`, 'section')],
++    ...columnExampleRows(main),
++    ...(evaluation.length === 0
++      ? []
++      : [
++          [],
++          [cell(`${FORM_EVALUATION_SECTION}: пример (не заполнять)`, 'section')],
++          noteRow('', EVALUATION_NOTE),
++          ...columnExampleRows(evaluation),
++        ]),
++  ];
++}
++
++/**
+  * Первый лист анкеты «Как заполнить». Примеры листов записей идут раньше примера карточки: они
+  * короткие, а пример карточки - по строке на каждую колонку.
+  */
+@@ -262,7 +307,7 @@
+       [],
+       ...stepRows(),
+       [],
+-      ...sheetRows(withCards, sheets),
++      ...sheetRows(columns, sheets),
+       [],
+       [cell('Примеры правильно заполненных строк', 'section')],
+       noteRow(
+@@ -283,11 +328,12 @@
+ ): FormSheet {
+   const block = (title: string, items: ReadonlyArray<readonly [string, string]>): FormCell[][] => [
+     [],
+-    [cell(`Лист «${title}»`, 'section')],
++    [cell(title, 'section')],
+     [cell('Колонка', 'header'), cell('Что писать', 'header')],
+     ...items.map(([header, hint]) => [cell(header, 'text'), cell(hint, 'text')]),
+   ];
+   const removeHint = `«${FORM_ERASE_WORD}» - убрать запись из карточки целиком.`;
++  const { main, evaluation } = splitEvaluation(columns);
+   return {
+     name: FORM_REFERENCE_SHEET,
+     frozenColumns: 0,
+@@ -305,12 +351,19 @@
+       ...(columns.length === 0
+         ? []
+         : block(
+-            FORM_CARDS_SHEET,
+-            columns.map((column) => [column.header, column.hint] as const),
++            `Лист «${FORM_CARDS_SHEET}»`,
++            main.map((column) => [column.header, column.hint] as const),
++          )),
++      // Блок «Оценка поставщика» (patch-145) - своим разделом справочника, как и на листе.
++      ...(evaluation.length === 0
++        ? []
++        : block(
++            FORM_EVALUATION_SECTION,
++            evaluation.map((column) => [column.header, column.hint] as const),
+           )),
+       ...sheets.flatMap((sheet) => {
+         const layout = FORM_RECORD_LAYOUTS[sheet];
+-        return block(layout.title, [
++        return block(`Лист «${layout.title}»`, [
+           ...layout.columns.map((column) => [column.header, column.hint] as const),
+           [FORM_REMOVE_HEADER, removeHint] as const,
+         ]);

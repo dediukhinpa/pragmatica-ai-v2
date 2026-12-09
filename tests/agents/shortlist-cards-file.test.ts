@@ -94,8 +94,9 @@ const FULL_CARD = {
   source: secret('source'),
   productionCity: open('productionCity'),
   address: open('address'),
-  strengths: secret('strengths'),
-  weaknesses: secret('weaknesses'),
+  // Оценка поставщика (раздел 9) с patch-145 в файле - отдельным блоком колонок.
+  strengths: open('strengths'),
+  weaknesses: open('weaknesses'),
   defectRatePercent: 77.7,
   logoRef: open('logoRef'),
   supplierKinds: ['branding'],
@@ -154,12 +155,13 @@ const FULL_CARD = {
   designServices: open('designServices'),
   hasQualityControl: true,
   additionalServices: open('additionalServices'),
-  claimsHandling: secret('claimsHandling'),
-  competitiveAdvantages: secret('competitiveAdvantages'),
-  customers: secret('customers'),
+  claimsHandling: open('claimsHandling'),
+  competitiveAdvantages: open('competitiveAdvantages'),
+  customers: open('customers'),
+  // Есть обороты по годам - прежняя сумма без года не выводится.
   turnoverRub: 777_000,
   turnoverByYear: [{ year: 2025, rub: 888_000 }],
-  okved: secret('okved'),
+  okved: open('okved'),
   employeeCount: 999_111,
   rating: secret('rating'),
   futureScore: secret('futureScore'),
@@ -178,11 +180,11 @@ describe('белый список полей', () => {
   const contactsSheet = buildShortlistContactsSheet([FULL_CARD as unknown as SupplierCard]);
   const shown = JSON.stringify([sheet.rows, contactsSheet.rows]);
 
-  test('банка, оценок, заметок, служебных и неизвестных полей нет', () => {
+  test('банка, заметок, служебных и неизвестных полей нет', () => {
     expect(shown).not.toContain('СЕКРЕТ');
-    for (const number of ['77.7', '777000', '888000', '999111']) {
-      expect(shown).not.toContain(number);
-    }
+    // Оборот по годам есть - прежняя сумма без года в файл не идёт.
+    expect(shown).not.toContain('777000');
+    for (const number of ['77.7', '2025: 888000', '999111']) expect(shown).toContain(number);
   });
 
   test('контакты - отдельный лист по ролям ТЗ п.2, с мессенджером и источником (patch-142)', () => {
@@ -303,6 +305,14 @@ describe('белый список полей', () => {
       'Эксклюзивное партнёрство', 'НДС', 'Образцы', 'Доставка', 'Бесплатная доставка',
       'Упаковка', 'Документооборот', 'Договор и соглашения', 'Маркетинговая поддержка',
       'Обучение менеджеров', 'Дизайн', 'Контроль качества', 'Дополнительные услуги',
+    ]);
+    // Лист: белый список, затем отдельный блок «Оценка поставщика» (patch-145).
+    expect(sheet.columns.slice(SHORTLIST_CARD_FIELDS.length)).toEqual([
+      'Оценка поставщика: сильные стороны', 'Оценка поставщика: слабые стороны',
+      'Оценка поставщика: процент брака', 'Оценка поставщика: работа с рекламациями',
+      'Оценка поставщика: конкурентные преимущества', 'Оценка поставщика: заказчики',
+      'Оценка поставщика: оборот по годам, руб.', 'Оценка поставщика: основной ОКВЭД',
+      'Оценка поставщика: численность сотрудников',
     ]);
   });
 
