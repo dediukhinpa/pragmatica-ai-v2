@@ -1,14 +1,16 @@
 --- src/application/agents/suppliers/update-form-tool.ts
 +++ src/application/agents/suppliers/update-form-tool.ts
-@@ -7,7 +7,7 @@
+@@ -7,8 +7,8 @@
  import { FILE_MAX_BYTES } from '../shared/create-file.owned';
  import { CONFIRM_CARD_DENIED_TEXT, confirmCardUnavailableError, confirmCardVerdict } from './confirm-card-right';
  import { SUPPLIER_AUDIT_UPDATE_FORM, SUPPLIER_BATCH_MAX_ROWS, type SupplierCardsDeps, type SupplierCardsHost } from './deps';
 -import { matchesSupplierFilter, resolveExportColumns, supplierFilterGroup, supplierFilterGroupAudit, supplierFilterGroupNote } from './export-suppliers';
+-import { FORM_CARDS_SHEET, FORM_CARD_COLUMNS, FORM_CODE_HEADER, FORM_CONTACT_COLUMN_KEYS, FORM_CONTROL_HEADER, FORM_ERASE_WORD, FORM_ID_HEADER, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_REMOVE_HEADER, FORM_SUPPLIER_HEADER, cardRecordCells, contactCells, encodeFormControl, formCardText, recordCodes, restoredFormColumn, type FormCardColumn, type FormRecordCells, type FormRecordSheet } from './update-form-layout';
 +import { priceSupplierMatches, resolveExportColumns, shouldRelaxCategory, supplierCategoryWords, supplierEmptyNote, supplierFilterGroup, supplierFilterGroupAudit, supplierFilterGroupNote, supplierMatchSource, supplierSelectionAudit, supplierSelectionNote, type CategoryMatchMode, type CategorySelection, type PriceMatches } from './export-suppliers';
- import { FORM_CARDS_SHEET, FORM_CARD_COLUMNS, FORM_CODE_HEADER, FORM_CONTACT_COLUMN_KEYS, FORM_CONTROL_HEADER, FORM_ERASE_WORD, FORM_ID_HEADER, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_REMOVE_HEADER, FORM_SUPPLIER_HEADER, cardRecordCells, contactCells, encodeFormControl, formCardText, recordCodes, restoredFormColumn, type FormCardColumn, type FormRecordCells, type FormRecordSheet } from './update-form-layout';
++import { FORM_CARDS_SHEET, FORM_CARD_COLUMNS, FORM_CODE_HEADER, FORM_CONTACT_COLUMN_KEYS, FORM_CONTROL_HEADER, FORM_ERASE_WORD, FORM_ID_HEADER, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_REMOVE_HEADER, FORM_SUPPLIER_HEADER, cardRecordCells, contactCells, encodeFormControl, formCardText, recordCodes, type FormCardColumn, type FormRecordCells, type FormRecordSheet } from './update-form-layout';
  import { resolveSupplierField } from './supplier-template';
  import {
+   FORM_GUIDE_SHEET,
 @@ -48,7 +48,10 @@
    fields: z
      .array(z.string())
@@ -21,7 +23,7 @@
    sections: z
      .array(z.enum(FORM_RECORD_SHEETS))
      .optional()
-@@ -122,12 +125,33 @@
+@@ -122,27 +125,37 @@
  
  const NAME_FIELD = 'name';
  
@@ -56,9 +58,26 @@
 +    );
 +    return { columns: FORM_CARD_COLUMNS, sheets };
    }
-   // Колонки, которых нет в выгрузке, но есть в анкете (вид, бренды...), разбираются отдельно:
-   // общий разбор их не знает. Слово, которое знает выгрузка, остаётся за ней.
-@@ -183,32 +207,76 @@
+-  // Колонки, которых нет в выгрузке, но есть в анкете (вид, бренды...), разбираются отдельно:
+-  // общий разбор их не знает. Слово, которое знает выгрузка, остаётся за ней.
+-  const restored = fields.flatMap((field) => {
+-    if (resolveSupplierField(field).kind !== 'unknown') return [];
+-    const column = restoredFormColumn(field);
+-    return column === undefined ? [] : [{ field, key: column.key }];
+-  });
+-  const rest = fields.filter((field) => !restored.some((item) => item.field === field));
+   // Названы только листы: на основном листе остаются название и ИНН, чтобы узнать поставщика.
+-  const wanted = resolveExportColumns(rest.length === 0 ? [NAME_FIELD] : rest);
+-  const keys = new Set<string>([
+-    ...wanted.map((column) => column.key),
+-    ...restored.map((item) => item.key),
+-  ]);
++  const wanted = resolveExportColumns(fields.length === 0 ? [NAME_FIELD] : fields);
++  const keys = new Set<string>(wanted.map((column) => column.key));
+   const contacts = FORM_CONTACT_COLUMN_KEYS.some((key) => keys.has(key));
+   return {
+     columns: FORM_CARD_COLUMNS.filter((column) => keys.has(column.key)),
+@@ -183,32 +196,76 @@
    return emptyCell || plan.sheets.some((sheet) => blankRecords(card, sheet).length > 0);
  }
  
@@ -143,7 +162,7 @@
  const header = (text: string): FormCell => ({ text, style: 'header' });
  const service = (text: string): FormCell => ({ text, style: 'service' });
  /** Ячейка для заполнения: пустая выделяется, если её просят заполнить. */
-@@ -428,18 +496,23 @@
+@@ -428,18 +485,23 @@
      const plan = planForm(input);
      const filters = FILTER_KEYS.filter((key) => input[key] !== undefined);
      const group = supplierFilterGroup(input);
@@ -170,7 +189,7 @@
      }
      // Все файлы собираются до отправки первого: при отказе сотрудник не получит половину.
      let files: ReturnType<typeof buildFiles>;
-@@ -471,7 +544,7 @@
+@@ -471,7 +533,7 @@
      const text = formSentText(
        files.map((file) => file.suppliers),
        plan.sheets,

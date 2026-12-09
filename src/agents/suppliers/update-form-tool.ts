@@ -64,7 +64,6 @@ import {
   encodeFormControl,
   formCardText,
   recordCodes,
-  restoredFormColumn,
   type FormCardColumn,
   type FormRecordCells,
   type FormRecordSheet,
@@ -213,20 +212,9 @@ function planForm(input: FormInput): FormPlan {
     );
     return { columns: FORM_CARD_COLUMNS, sheets };
   }
-  // Колонки, которых нет в выгрузке, но есть в анкете (вид, бренды...), разбираются отдельно:
-  // общий разбор их не знает. Слово, которое знает выгрузка, остаётся за ней.
-  const restored = fields.flatMap((field) => {
-    if (resolveSupplierField(field).kind !== 'unknown') return [];
-    const column = restoredFormColumn(field);
-    return column === undefined ? [] : [{ field, key: column.key }];
-  });
-  const rest = fields.filter((field) => !restored.some((item) => item.field === field));
   // Названы только листы: на основном листе остаются название и ИНН, чтобы узнать поставщика.
-  const wanted = resolveExportColumns(rest.length === 0 ? [NAME_FIELD] : rest);
-  const keys = new Set<string>([
-    ...wanted.map((column) => column.key),
-    ...restored.map((item) => item.key),
-  ]);
+  const wanted = resolveExportColumns(fields.length === 0 ? [NAME_FIELD] : fields);
+  const keys = new Set<string>(wanted.map((column) => column.key));
   const contacts = FORM_CONTACT_COLUMN_KEYS.some((key) => keys.has(key));
   return {
     columns: FORM_CARD_COLUMNS.filter((column) => keys.has(column.key)),

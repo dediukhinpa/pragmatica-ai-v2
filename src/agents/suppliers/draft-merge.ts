@@ -1,5 +1,6 @@
 import { SUPPLIER_FULL_KEYS } from '../../kit/domain/supplier-card-full';
 import {
+  defaultPrimaryIndex,
   SINGLE_CONTACT_ROLES,
   normalizeEmail,
   type SupplierCard,
@@ -125,12 +126,16 @@ export function mergeDraftIntoCard(
         !SINGLE_CONTACT_ROLES.includes(role) ||
         !merged.contacts.some((item) => item.roles?.includes(role) === true),
     );
-    // Основной контакт настоящей карточки остаётся; без контактов основным станет первый.
-    merged.contacts.push({
-      ...contact,
-      ...(roles === undefined ? {} : { roles }),
-      isPrimary: merged.contacts.length === 0,
-    });
+    // Основной контакт настоящей карточки остаётся; если его нет, ниже выберет общее правило.
+    merged.contacts.push({ ...contact, ...(roles === undefined ? {} : { roles }), isPrimary: false });
+  }
+  if (!merged.contacts.some((item) => item.isPrimary)) {
+    // patch-147: ответственный за работу с Прагматикой, иначе первый (`defaultPrimaryIndex`).
+    const primary = defaultPrimaryIndex(merged.contacts);
+    merged.contacts = merged.contacts.map((item, index) => ({
+      ...item,
+      isPrimary: index === primary,
+    }));
   }
   const knownNotes = new Set(
     target.notes.map((note) => `${note.authorId}|${note.createdAt}|${note.text}`),
