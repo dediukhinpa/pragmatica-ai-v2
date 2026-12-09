@@ -26,6 +26,8 @@ export const PSEUDO_MEASURE_FILES: readonly string[] = [
   'src/kit/adapters/litellm/supplier-model-rater.ts',
   'src/kit/domain/market-price.ts',
   'src/kit/domain/shortlist-profile.ts',
+  'src/kit/domain/shortlist-web-details.ts',
+  'src/kit/domain/shortlist.ts',
 ];
 
 /** Корень проекта в образе app. */

@@ -2176,7 +2176,15 @@ measure() {
     -v "$SRC/src/agents/documents/prompt.ts:/app/project/src/agents/documents/prompt.ts:ro" \
     -v "$SRC/src/agents/documents/registry-check.ts:/app/project/src/agents/documents/registry-check.ts:ro" \
     -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro" \
+    -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
+    -v "$SRC/src/agents/suppliers/export-suppliers.ts:/app/project/src/agents/suppliers/export-suppliers.ts:ro" \
+    -v "$SRC/src/agents/suppliers/prompt.ts:/app/project/src/agents/suppliers/prompt.ts:ro" \
+    -v "$SRC/src/agents/suppliers/update-form-guide.ts:/app/project/src/agents/suppliers/update-form-guide.ts:ro" \
+    -v "$SRC/src/agents/suppliers/update-form-import.ts:/app/project/src/agents/suppliers/update-form-import.ts:ro" \
+    -v "$SRC/src/agents/suppliers/update-form-tool.ts:/app/project/src/agents/suppliers/update-form-tool.ts:ro" \
     -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
     -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro" \
     -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro" \
@@ -2187,6 +2195,12 @@ measure() {
     -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro" \
     -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
+    -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro" \
+    -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
+    -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
@@ -2287,6 +2301,8 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/kit/adapters/litellm/supplier-model-rater.ts:/app/project/src/kit/adapters/litellm/supplier-model-rater.ts:ro" \
   -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
+  -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
+  -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
   -v "$out:/out" --entrypoint bun "$IMG" \
   eval/pseudonymizer-damage/measure.ts --out /out --run "$RUN" --limit 30 --max-texts 500
 ```
@@ -2387,7 +2403,15 @@ measure() {
     -v "$SRC/src/agents/documents/prompt.ts:/app/project/src/agents/documents/prompt.ts:ro" \
     -v "$SRC/src/agents/documents/registry-check.ts:/app/project/src/agents/documents/registry-check.ts:ro" \
     -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro" \
+    -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
+    -v "$SRC/src/agents/suppliers/export-suppliers.ts:/app/project/src/agents/suppliers/export-suppliers.ts:ro" \
+    -v "$SRC/src/agents/suppliers/prompt.ts:/app/project/src/agents/suppliers/prompt.ts:ro" \
+    -v "$SRC/src/agents/suppliers/update-form-guide.ts:/app/project/src/agents/suppliers/update-form-guide.ts:ro" \
+    -v "$SRC/src/agents/suppliers/update-form-import.ts:/app/project/src/agents/suppliers/update-form-import.ts:ro" \
+    -v "$SRC/src/agents/suppliers/update-form-tool.ts:/app/project/src/agents/suppliers/update-form-tool.ts:ro" \
     -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
     -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro" \
     -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro" \
@@ -2398,6 +2422,12 @@ measure() {
     -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro" \
     -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
+    -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro" \
+    -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
+    -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
