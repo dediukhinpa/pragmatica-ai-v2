@@ -1,4 +1,5 @@
 import type { ModelRequest, ModelResponse, ModelStreamEvent } from '@business-ai/core';
+import { CONTRACT_OFFER_KIND_THREAD_ID } from '../kit/adapters/litellm/contract-offer-kind-model';
 import { PRICE_RELEVANCE_THREAD_ID } from '../kit/adapters/litellm/price-relevance-model';
 import { SHORTLIST_COMPARE_THREAD_ID } from '../kit/adapters/litellm/shortlist-model-comparer';
 import {
@@ -43,10 +44,12 @@ export const GUARDED_ROUTE_MAX_TOKENS = 8192;
  * граница 16 000 и ровно 8192 маршрута страниц к ним не применяются - модель шлюза (с 07.12)
  * не останавливается сама и выписывала эти пределы целиком (бой 08.12: проверка цен и сравнение
  * - 16000 токенов, страница и сводка - 8192). Их предел - из запроса, на маршруте страниц не
- * выше `GUARDED_ROUTE_MAX_TOKENS`.
+ * выше `GUARDED_ROUTE_MAX_TOKENS`. Подбор контрактных предложений по виду (patch-145) - тот же
+ * слой со схемой.
  */
 export const CEILED_THREAD_IDS: ReadonlySet<string> = new Set([
   PRICE_RELEVANCE_THREAD_ID,
+  CONTRACT_OFFER_KIND_THREAD_ID,
   SHORTLIST_COMPARE_THREAD_ID,
   WEB_CANDIDATE_ENRICH_THREAD_ID,
   SUPPLIER_DIGEST_THREAD_ID,

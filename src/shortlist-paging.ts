@@ -782,7 +782,7 @@ async function buildPage(work: Work): Promise<PageBuild> {
     work.context,
     await enrichWithinReserve(work.deps, work.context, withWeb),
   );
-  const profiled = await withSupplierProfiles(work.deps, checked, wanted);
+  const profiled = await withSupplierProfiles(work.deps, checked, wanted, work.context.signal);
   const enriched = await withWebDetails(work.deps, work.context, profiled, wanted);
   const arranged = regroupByLocation(enriched, work.locations, work.supplyKind).map((entry) => {
     const group = work.locations.length === 0 ? undefined : assignedLocation(entry, work.locations);
