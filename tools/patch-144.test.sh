@@ -697,8 +697,8 @@ assert "списки патча: строка .env - температура 0, �
    && grep -qx 'PROJECT_APP_NEW_DEFAULTS=()' '$SRC/patch.sh' \
    && grep -qx 'PROJECT_APP_DROPPED_VARS=()' '$SRC/patch.sh'"
 assert "OWNER-RUNBOOK называет строку .env патча и ожидаемые значения" \
-  "grep -qF '${ENV_PAIRS[*]}' '$SRC/OWNER-RUNBOOK.md' \
-   && grep -qF '${EXPECT_PAIRS[*]}' '$SRC/OWNER-RUNBOOK.md'"
+  "(for p in ${ENV_PAIRS[*]} ${EXPECT_PAIRS[*]}; do grep -qF -- \"\$p\" '$SRC/OWNER-RUNBOOK.md' \
+     || exit 1; done)"
 if [[ -f "$ROOT/deploy/compose.project.yml" ]]; then
   assert "новые переменные патча - в compose.project.yml дерева с теми же умолчаниями" \
     "(for p in ${NEW_PAIRS[*]}; do grep -qxF \"\$(compose_line \"\$p\")\" \
