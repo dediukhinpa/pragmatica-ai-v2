@@ -24,6 +24,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/config.ts',
   'src/event-severity.ts',
   'src/kit/adapters/litellm/price-relevance-model.ts',
+  'src/kit/domain/price-relevance-answer.ts',
   'src/kit/ports/price-relevance.ts',
 ];
 

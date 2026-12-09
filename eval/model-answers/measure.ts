@@ -46,7 +46,7 @@ import {
  *     [--calls relevance,compare,rating,enrich,digest] [--batch 40] [--sites 2]
  *     [--position "кружки с логотипом"] [--quantity 300] [--max-cost-usd 1]
  *     [--keep-words кружк,кружек] [--drop-words визитк,лент,бейдж] [--body-extra '<json>']
- *     [--expect <tsv>] [--temperature 0] [--recheck]
+ *     [--expect <tsv>] [--temperature 0] [--recheck] [--save-requests]
  *
  * Вывод - только коды, причина остановки, токены, длины, признаки цикла и рассуждения, путь
  * ошибки схемы и id строк (хэш, без названий). Сырые тела ответов шлюза - `<out>/raw/` (600),
@@ -88,6 +88,9 @@ const EXPECT_ERRORS_FILE = 'expect-errors.tsv';
 /** Событие итога пачек проверки цен: из него берутся числа повтора по отсеянным. */
 const BATCHES_EVENT = 'price_relevance_batches';
 const RECHECK_FIELDS = ['recheckCalls', 'recheckSent', 'recheckRestored', 'recheckFailed'];
+/** Поля сверки ключа с названием в журнале пачек (patch-144). */
+const ECHO_FIELDS = ['echoMismatch', 'echoRetryCalls', 'echoMismatchLeft'];
+const REQUESTS_DIR = 'requests';
 
 /**
  * Режимы рассуждения: поля, которые команда добавляет в тело запроса к шлюзу (приложение их не
@@ -116,7 +119,13 @@ export class AnswerRecorder {
   run = 0;
   /** Запросов к модели с полем `temperature` в теле (проверка, что температура дошла). */
   temperatureBodies = 0;
+  /**
+   * Сохранять тела запросов к шлюзу в `<out>/requests/` (600, `--save-requests`): вход пачки
+   * после псевдонимизатора, как его видит модель, - сверить ключи, порядок и названия.
+   */
+  saveRequests = false;
   private seq = 0;
+  private requestSeq = 0;
 
   constructor(
     private readonly out: string,
@@ -143,6 +152,12 @@ export class AnswerRecorder {
       if (Object.keys(this.bodyExtra).length > 0) {
         request = { ...init, body: JSON.stringify({ ...body, ...this.bodyExtra }) };
       }
+    }
+    if (this.saveRequests && typeof request.body === 'string') {
+      // Номер берётся до ожидания ответа: пачки идут параллельно.
+      this.requestSeq += 1;
+      const number = String(this.requestSeq).padStart(4, '0');
+      writePrivate(join(this.out, REQUESTS_DIR, `${number}-${this.current}.json`), request.body);
     }
     const started = Date.now();
     const response = await this.inner(input, request);
@@ -247,6 +262,8 @@ interface RelevanceRun {
   wrongIds: string[];
   /** Числа повтора по отсеянным из журнала пачек (только при `--recheck`). */
   recheck?: Record<string, number> | undefined;
+  /** Сверка ключа с названием из журнала пачек (`echoMismatch` и др.), если поля есть. */
+  echo?: Record<string, number> | undefined;
   /** Сверка с эталоном (только при `--expect`). */
   expect?: ExpectCounts | undefined;
 }
@@ -277,6 +294,7 @@ async function relevanceRun(
   const signal = new AbortController().signal;
   // Числа повтора по отсеянным - из того же журнала пачек, что у app (только числа).
   let recheck: Record<string, number> | undefined;
+  let echo: Record<string, number> | undefined;
   const log = deps.log;
   const [graded = []] = await filterRelevantPrices(
     {
@@ -286,6 +304,9 @@ async function relevanceRun(
           recheck = Object.fromEntries(
             RECHECK_FIELDS.map((name) => [name, Number(fields[name] ?? 0)]),
           );
+        }
+        if (event === BATCHES_EVENT && fields?.['echoMismatch'] !== undefined) {
+          echo = Object.fromEntries(ECHO_FIELDS.map((name) => [name, Number(fields[name] ?? 0)]));
         }
         log?.(event, fields);
       },
@@ -309,6 +330,7 @@ async function relevanceRun(
     dropped: 0,
     wrongIds: [],
     ...(recheck === undefined ? {} : { recheck }),
+    ...(echo === undefined ? {} : { echo }),
   };
   const keptRows = graded.filter((row) => row.checked === true).map((row) => row.row);
   const keptIds = new Set(keptRows.map((row) => priceRowId(row)));
@@ -411,6 +433,10 @@ async function runAll(
           `dropped=${outcome.dropped}/${outcome.dropTotal} ` +
           `wrongIds=${outcome.wrongIds.join(',') || '-'}\n`,
       );
+      if (outcome.echo !== undefined) {
+        const fields = Object.entries(outcome.echo).map(([name, value]) => `${name}=${value}`);
+        process.stdout.write(`run=${run} echo ${fields.join(' ')}\n`);
+      }
       if (outcome.recheck !== undefined) {
         const fields = Object.entries(outcome.recheck).map(([name, value]) => `${name}=${value}`);
         process.stdout.write(`run=${run} recheck ${fields.join(' ')}\n`);
@@ -509,6 +535,15 @@ export function summaryOf(
     out['relevanceFalseKeeps'] = compared.reduce((sum, run) => sum + run.falseKeeps, 0);
     out['relevanceUnexpected'] = Math.max(...compared.map((run) => run.unexpected));
   }
+  const echoed = relevance.flatMap((run) => (run.echo === undefined ? [] : [run.echo]));
+  if (echoed.length > 0) {
+    const echoTotal = (name: string): number =>
+      echoed.reduce((sum, run) => sum + (run[name] ?? 0), 0);
+    out['relevanceEchoMismatch'] = echoTotal('echoMismatch');
+    const mismatchRuns = echoed.filter((run) => (run['echoMismatch'] ?? 0) > 0);
+    out['relevanceEchoMismatchRuns'] = mismatchRuns.length;
+    out['relevanceEchoLeft'] = echoTotal('echoMismatchLeft');
+  }
   const rechecked = relevance.flatMap((run) => (run.recheck === undefined ? [] : [run.recheck]));
   if (rechecked.length > 0) {
     const total = (name: string): number =>
@@ -588,6 +623,11 @@ async function main(args: readonly string[]): Promise<number> {
   // Тот же путь, что у app: сборка уже поставила значения из окружения, ключи их заменяют.
   if (temperature !== undefined) setThreadTemperature(PRICE_RELEVANCE_THREAD_ID, temperature);
   if (recheck) app.deps.priceRelevanceRecheckDropped = true;
+  if (args.includes('--save-requests')) {
+    mkdirSync(join(out, REQUESTS_DIR), { recursive: true, mode: DIR_MODE });
+    chmodSync(join(out, REQUESTS_DIR), DIR_MODE);
+    recorder.saveRequests = true;
+  }
   let relevance: RelevanceRun[] = [];
   const expectRuns: ExpectRun[] = [];
   try {

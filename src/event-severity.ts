@@ -166,6 +166,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Сбой повторной проверки отсеянных строк (patch-144): строки остаются отсеянными (первая
   // оценка), ход идёт дальше.
   price_relevance_recheck_failed: 'warning',
+  // Повтор начала названия в ответе не совпал с названием ключа (patch-144): оценка не принята,
+  // ключ переспрашивается малой пачкой, снова чужой - идёт непроверенным.
+  price_relevance_echo_mismatch: 'warning',
   // info
   price_embeddings_filled: 'info',
   price_relevance_check: 'info',

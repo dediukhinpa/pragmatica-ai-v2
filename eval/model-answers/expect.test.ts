@@ -134,6 +134,30 @@ describe('подсчёт ошибок по эталону', () => {
     expect(Object.keys(plain).some((key) => key.includes('Recheck'))).toBe(false);
   });
 
+  test('итог: расхождения ключа и названия по прогонам', () => {
+    const base = {
+      unverified: 0,
+      skipped: 0,
+      keepTotal: 0,
+      kept: 0,
+      dropTotal: 0,
+      dropped: 0,
+      wrongIds: [],
+    };
+    const summary = summaryOf(
+      [],
+      [
+        { ...base, run: 1, echo: { echoMismatch: 0, echoRetryCalls: 0, echoMismatchLeft: 0 } },
+        { ...base, run: 2, echo: { echoMismatch: 5, echoRetryCalls: 1, echoMismatchLeft: 2 } },
+      ],
+    );
+    expect(summary).toMatchObject({
+      relevanceEchoMismatch: 5,
+      relevanceEchoMismatchRuns: 1,
+      relevanceEchoLeft: 2,
+    });
+  });
+
   test('температура из ключа: 0..1, иначе ошибка', () => {
     expect(temperatureOf(undefined)).toBeUndefined();
     expect(temperatureOf('0')).toBe(0);
