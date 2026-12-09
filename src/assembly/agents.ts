@@ -18,7 +18,11 @@ import { createOrderCalcAgent } from '../agents/order-calc/declaration';
 import type { OrderCalcDeps } from '../agents/order-calc';
 import { createDocumentsAgent } from '../agents/documents/declaration';
 import { guardOutgoingFiles } from '../outgoing-guard';
-import { REPLY_LANGUAGE_PROMPT_RULE, guardReplyLanguage } from '../reply-language';
+import {
+  REPLY_FINAL_ONLY_PROMPT_RULE,
+  REPLY_LANGUAGE_PROMPT_RULE,
+  guardReplyLanguage,
+} from '../reply-language';
 import { DOCUMENTS_AGENT_ID, type DocumentsDeps } from '../agents/documents/deps';
 import { ownRequisitesFromRepository } from '../agents/documents/own-requisites';
 import { PRICES_AGENT_ID, type PricesDeps } from '../agents/prices/deps';
@@ -175,6 +179,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     stepTextEnabled: project.STEP_TEXT_SEPARATE_ENABLED === 'true',
     // Без черновика насос зовёт `run`: текст шагов прайсов отделяется и там (patch-147).
     stepTextOnRun: !draftStreaming,
+    // patch-147: рассуждения модели на латинице вырезаются из итога у всех агентов.
+    foreignGuard: project.REPLY_REASONING_GUARD_ENABLED === 'true',
     pricesAgentId: PRICES_AGENT_ID,
     log: services.log,
   });
@@ -968,6 +974,7 @@ function declarationsOf(
   });
   // Этап 9v: предупреждения о картинках по слайдам; false (VISION_TEXT_FIRST) - прежний промпт.
   const imageWarnings = config.vision.textFirst;
+  const finalOnly = project.REPLY_REASONING_GUARD_ENABLED === 'true';
   return restored.map((declaration) => withMinpromtorgTools({
     // Этап 9t: xlsx-копия прайса собирается кодом, скрипт получает совет при большом выводе
     ...withPriceCopyTools(withScanFlowTools(declaration, { enabled: scanFlow }), {
@@ -985,7 +992,9 @@ function declarationsOf(
       `${declaration.id === ORDER_CALC_AGENT_ID ? ORDINAL_CONFIRM_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID ? PDF_PRICE_FALLBACK_PROMPT : ''}` +
       CONTACT_VALUES_PROMPT +
-      `\n${REPLY_LANGUAGE_PROMPT_RULE}\n`,
+      `\n${REPLY_LANGUAGE_PROMPT_RULE}\n` +
+      // patch-147: рассуждения и план - не в ответ (без флага промпт прежний байт в байт).
+      (finalOnly ? `${REPLY_FINAL_ONLY_PROMPT_RULE}\n` : ''),
   }));
 }
 

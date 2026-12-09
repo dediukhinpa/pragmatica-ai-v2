@@ -2180,6 +2180,7 @@ measure() {
     -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro" \
     -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
+    -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
@@ -2381,6 +2382,7 @@ measure() {
     -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro" \
     -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
+    -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \

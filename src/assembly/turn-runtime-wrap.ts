@@ -7,6 +7,7 @@ import type {
   AgentRunSpec,
   AgentRuntime,
 } from '@business-ai/core';
+import { dropForeignParagraphs } from '../reply-language';
 import {
   configureTurnFileBuffer,
   createTurnFileStore,
@@ -54,6 +55,12 @@ export interface TurnRuntimeWrapOptions {
    * отделяется так же; иначе `run` склеил бы промежуточный текст с итогом. Нет - `run` прежний.
    */
   stepTextOnRun?: boolean | undefined;
+  /**
+   * `REPLY_REASONING_GUARD_ENABLED` (patch-147): из итога хода сотрудника у всех агентов и на
+   * всех путях (`stream`, `run`, `resume`, `streamResume`) вырезаются абзацы рассуждений модели
+   * на латинице (`dropForeignParagraphs`). Нет - итог прежний.
+   */
+  foreignGuard?: boolean | undefined;
   /** Журнал службы; нет - события не пишутся. */
   log?: WrapLog | undefined;
 }
@@ -70,6 +77,7 @@ const current: TurnRuntimeWrapOptions = {
   stepTextEnabled: false,
   pricesAgentId: '',
   stepTextOnRun: false,
+  foreignGuard: false,
   log: undefined,
 };
 
@@ -93,6 +101,17 @@ async function resultOfStream(events: AsyncIterable<AgentEvent>): Promise<AgentR
   throw new DomainError('external_failure', 'Ответ агента оборвался без итога.', {
     retryable: true,
   });
+}
+
+/**
+ * Итог хода сотрудника без абзацев рассуждений на латинице (patch-147). Ход, закрытый
+ * инструментом, и приостановка не трогаются: их текст сотруднику показывает код.
+ */
+function withoutForeignReasoning(result: AgentRunResult, input: string): AgentRunResult {
+  if (current.foreignGuard !== true) return result;
+  if (result.status !== 'completed' || result.turnEndedByTool === true) return result;
+  const output = dropForeignParagraphs(result.output, input, current.log);
+  return output === result.output ? result : { ...result, output };
 }
 
 /** Записать событие; сбой журнала не ломает ход. */
@@ -162,6 +181,8 @@ interface StreamTurn {
   open: () => AsyncIterable<AgentEvent>;
   /** Агент известен (`stream`) и это агент прайсов: можно отделять текст шагов. */
   separateSteps: boolean;
+  /** Вход хода (реплика сотрудника): просьба о тексте на другом языке снимает страховку. */
+  input: string;
 }
 
 /** Поток хода сотрудника: контекст файлов на каждом шаге, flush перед `done`. */
@@ -186,9 +207,10 @@ async function* turnStream(turn: StreamTurn): AsyncGenerator<AgentEvent> {
       }
       const event = step.value;
       if (event.type === 'done') {
-        const result = turn.separateSteps
-          ? withLastSegmentOnly(event.result, tracker)
-          : event.result;
+        const result = withoutForeignReasoning(
+          turn.separateSteps ? withLastSegmentOnly(event.result, tracker) : event.result,
+          turn.input,
+        );
         flushed = true;
         if (store !== undefined) await flushTurnFiles(store, 'ok');
         finished = true;
@@ -240,6 +262,15 @@ function install(): void {
     await flushTurnFiles(store, 'ok');
     return result;
   };
+  /** `run`/`resume` хода сотрудника: файлы хода и страховка итога от рассуждений (patch-147). */
+  const guardedRun = async (
+    options: AgentRunOptions | undefined,
+    input: string,
+    work: () => Promise<AgentRunResult>,
+  ): Promise<AgentRunResult> => {
+    const result = await runTurn(options, work);
+    return isEmployeeTurn(options) ? withoutForeignReasoning(result, input) : result;
+  };
 
   proto.run = function turnRun(
     this: AgentRuntime,
@@ -254,10 +285,11 @@ function install(): void {
         turnStream({
           open: () => stream.call(this, spec, threadId, input, options),
           separateSteps: true,
+          input,
         }),
       );
     }
-    return runTurn(options, () => run.call(this, spec, threadId, input, options));
+    return guardedRun(options, input, () => run.call(this, spec, threadId, input, options));
   };
   proto.resume = function turnResume(
     this: AgentRuntime,
@@ -265,7 +297,7 @@ function install(): void {
     input: string,
     options?: AgentRunOptions,
   ): Promise<AgentRunResult> {
-    return runTurn(options, () => resume.call(this, threadId, input, options));
+    return guardedRun(options, input, () => resume.call(this, threadId, input, options));
   };
   proto.stream = function turnStreamMethod(
     this: AgentRuntime,
@@ -276,12 +308,13 @@ function install(): void {
   ): AsyncIterable<AgentEvent> {
     const employee = isEmployeeTurn(options);
     const separateSteps = separatesSteps(spec, options);
-    if (!employee || (!current.enabled && !separateSteps)) {
+    if (!employee || (!current.enabled && !separateSteps && current.foreignGuard !== true)) {
       return stream.call(this, spec, threadId, input, options);
     }
     return turnStream({
       open: () => stream.call(this, spec, threadId, input, options),
       separateSteps,
+      input,
     });
   };
   proto.streamResume = function turnStreamResume(
@@ -290,13 +323,14 @@ function install(): void {
     input: string,
     options?: AgentRunOptions,
   ): AsyncIterable<AgentEvent> {
-    // Агента при возобновлении не знаем: текст шагов не отделяем, только файлы.
-    if (!current.enabled || !isEmployeeTurn(options)) {
+    // Агента при возобновлении не знаем: текст шагов не отделяем, только файлы и страховка.
+    if ((!current.enabled && current.foreignGuard !== true) || !isEmployeeTurn(options)) {
       return streamResume.call(this, threadId, input, options);
     }
     return turnStream({
       open: () => streamResume.call(this, threadId, input, options),
       separateSteps: false,
+      input,
     });
   };
   proto[INSTALLED] = true;
@@ -311,7 +345,8 @@ export function configureTurnRuntimeWrap(options: TurnRuntimeWrapOptions): void 
   current.stepTextEnabled = options.stepTextEnabled;
   current.pricesAgentId = options.pricesAgentId;
   current.stepTextOnRun = options.stepTextOnRun === true;
+  current.foreignGuard = options.foreignGuard === true;
   current.log = options.log;
   configureTurnFileBuffer({ enabled: options.enabled, log: options.log });
-  if (options.enabled || options.stepTextEnabled) install();
+  if (options.enabled || options.stepTextEnabled || current.foreignGuard) install();
 }

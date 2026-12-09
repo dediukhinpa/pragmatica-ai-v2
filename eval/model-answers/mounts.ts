@@ -32,6 +32,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/documents-forms-prompt.ts',
   'src/documents-template-sender.ts',
   'src/event-severity.ts',
+  'src/reply-language.ts',
   'src/template-blank-tags.ts',
   'src/template-blank.ts',
   'src/unfilled-field-marker.ts',
