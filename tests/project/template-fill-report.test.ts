@@ -48,6 +48,29 @@ describe('список по нашему шаблону', () => {
     expect(result.remaining).toEqual([titleOf('delivery_variant')]);
   });
 
+  test('штраф NDA - один пункт: пропись и тысячи считает код (patch-147)', () => {
+    const labels = ['nda_penalty_amount', 'nda_penalty_words', 'nda_penalty_thousands_words'];
+    const marker = gapMarker(titleOf('nda_penalty_amount'));
+    const fields = Object.fromEntries(labels.map((label) => [label, marker]));
+    const open = report(
+      fields,
+      labels,
+      ['nda_penalty_amount', 'nda_penalty_words'],
+    );
+    expect(open.remaining).toEqual([titleOf('nda_penalty_amount')]);
+    expect(open.filled).toEqual([]);
+    const named = report(
+      {
+        nda_penalty_amount: 100000,
+        nda_penalty_words: 'сто тысяч рублей',
+        nda_penalty_thousands_words: 'сто',
+      },
+      labels,
+    );
+    expect(named.filled).toEqual([titleOf('nda_penalty_amount')]);
+    expect(named.remaining).toEqual([]);
+  });
+
   test('номер договора в двух метках - одно данное', () => {
     const result = report({ number: '7', contract_number: '7' }, ['number', 'contract_number']);
     expect(result.filled).toEqual([...new Set([titleOf('number'), titleOf('contract_number')])]);

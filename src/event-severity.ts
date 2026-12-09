@@ -29,6 +29,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   document_not_sent: 'serious',
   fill_report_not_sent: 'warning',
   fill_report_appended: 'info',
+  // patch-147, режим reply: модель упустила места «осталось», код дописал их к её ответу.
+  fill_report_reply_completed: 'info',
   answer_limit_reached: 'serious',
   // Суточный забор реестра Минпромторга: успех - счётчики (info); осечка хрупкого забора -
   // warning (индекс не обновился, повтор завтра по расписанию, оповещение владельцу).

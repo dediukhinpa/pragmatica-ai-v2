@@ -253,6 +253,13 @@ export const pragmatikaConfigSchema = z.object({
   DOCUMENTS_SPECS_FORMS_ENABLED: flag(),
   /** Список «заполнено / осталось» после каждого документа: решение владельца, включён. */
   DOCUMENTS_FILL_REPORT_ENABLED: flagOn(),
+  /**
+   * Как список доходит до сотрудника (patch-147): `separate` - отдельным сообщением кода
+   * (прежнее поведение, по умолчанию), `reply` - модель перечисляет его в своём ответе, код
+   * сверяет ответ и дописывает упущенное к тому же ответу. Значения - `FILL_REPORT_MODES`
+   * (src/fill-report.ts); здесь списком, чтобы конфиг не тянул модуль отправки в графы замеров.
+   */
+  DOCUMENTS_FILL_REPORT_MODE: emptyAsUnset(z.enum(['separate', 'reply']).default('separate')),
   /** Наши реквизиты из БД (таблица own_legal_entities). */
   OWN_REQUISITES_DB_ENABLED: flag(),
   /** Чей ящик читает плановый разбор прайс-почты (запуск не от сотрудника). */

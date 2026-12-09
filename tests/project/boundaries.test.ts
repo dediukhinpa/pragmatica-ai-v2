@@ -138,6 +138,8 @@ const OWNED_ROOT_FILES = [
   'supplier-kinds-backfill-cli.ts',
   // patch-143 Z6: вид карточек без вида при составлении шорт-листа.
   'shortlist-supplier-kinds.ts',
+  // patch-147: общий маркер незаполненного поля (тот же файл, что в ветке пустых шаблонов).
+  'unfilled-field-marker.ts',
   // П.1 от 07.12: разовая разметка типов поставщиков по Bitrix24 и список «прочих» в Word.
   'supplier-types-bitrix.ts',
   'background-supplier-types.ts',

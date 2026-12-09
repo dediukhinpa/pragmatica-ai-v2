@@ -17,11 +17,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6330,
+        "inputTokens": 6415,
         "outputTokens": 17
       },
       "latencyMs": 650,
-      "requestHash": "7078cf1f1842f4628390d74455ac6dd11b93d69b1713e18b1d3edf53e0aaa761"
+      "requestHash": "524e0e15d19de553a29e0304f5b3f95cf24ad315e96eb6af81a46bb7e34d4bf6"
     },
     {
       "content": "",
@@ -60,22 +60,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6522,
+        "inputTokens": 6607,
         "outputTokens": 110
       },
       "latencyMs": 650,
-      "requestHash": "1f0dd22553000b6f853efd5ada20ca5507ae9127c90a29ec6952fde3314f3ac1"
+      "requestHash": "356a3b29bc6d14f68ff2e5b7d09783067da667e61e03f1073ab70f7fd1fdae97"
     },
     {
       "content": "Документ выпущен с предупреждениями: нужен поставщик из базы и сверка с КП.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 6757,
+        "inputTokens": 6842,
         "outputTokens": 20
       },
       "latencyMs": 650,
-      "requestHash": "b2782682080171c94d2273a70d9d333b8ce395105db9769ede9477b3a8e1fd96"
+      "requestHash": "60c065c2a71b7e3a4ba9287b5b8e01f1df8f509d83071abd86ea3695132a4a13"
     }
   ],
   "synthetic": true

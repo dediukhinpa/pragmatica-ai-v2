@@ -17,11 +17,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6305,
+        "inputTokens": 6390,
         "outputTokens": 18
       },
       "latencyMs": 400,
-      "requestHash": "3ea78ee6baae0b738336e475107affecfea32c9c8bea368652a15fbddf673c38"
+      "requestHash": "bc87e68ab051caaf45031f1dc816a39bdd030c73e22f52cb81285883df2d380a"
     },
     {
       "content": "",
@@ -59,22 +59,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6421,
+        "inputTokens": 6506,
         "outputTokens": 108
       },
       "latencyMs": 400,
-      "requestHash": "a6e99bd715ba0238b3c5dd6339e2865b3bd9cf5dc2ce1b602b07315f5a106f09"
+      "requestHash": "b712eb4434940e5e97620f0cb91f22404d487ef7486d77c9604753f5534b91c1"
     },
     {
       "content": "КП выпущено: данные из базы знаний",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 6600,
+        "inputTokens": 6685,
         "outputTokens": 9
       },
       "latencyMs": 400,
-      "requestHash": "2fb3ee82491ac6debbce8108b1c7056fed7dc29ddcac59f2f2c05f3a64fc29ff"
+      "requestHash": "84c1ef3f2b06ab128f581265962b084b0316b6f876e0c5a6732285c00ef83909"
     }
   ],
   "synthetic": true

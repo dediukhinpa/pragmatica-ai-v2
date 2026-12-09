@@ -9,10 +9,10 @@
 
 /**
  * Коммит боевого образа. До выкатки .8 - e5fff82 (образ .7); после неё (решение 9 patch-144:
- * «после выкатки .8 сменить») - b660158 (из него собран образ .8; дерево `src` и `eval` то же,
- * что у 237d6e8), а список ниже - файлы, изменённые после .8 (интеграция patch-145).
+ * «после выкатки .8 сменить») - b660158 (образ .8); с patch-147 - 25b3f51 (образ .9, текущий
+ * бой), а список ниже - файлы графа замера, изменённые после .9 (реестр договоров patch-147).
  */
-export const RELEVANCE_IMAGE_COMMIT = 'b660158';
+export const RELEVANCE_IMAGE_COMMIT = '25b3f51';
 
 /** Каталог инструмента замера: монтируется целиком. */
 export const RELEVANCE_MEASURE_DIR = 'eval/model-answers';
@@ -22,39 +22,25 @@ export const RELEVANCE_MEASURE_ENTRY = 'eval/model-answers/measure.ts';
 
 /** Файлы приложения, изменённые после образа и нужные замеру (пути от корня проекта). */
 export const RELEVANCE_MEASURE_FILES: readonly string[] = [
-  'src/agents/order-calc/build-shortlist.ts',
-  'src/agents/order-calc/contract-offer-kind.ts',
-  'src/agents/order-calc/deps.ts',
-  'src/agents/order-calc/price-relevance.ts',
-  'src/agents/order-calc/reply-matching.ts',
-  'src/agents/order-calc/search-sources.ts',
-  'src/agents/order-calc/shortlist-cards-file.ts',
-  'src/agents/order-calc/shortlist-message.ts',
-  'src/agents/order-calc/shortlist-profiles.ts',
-  'src/agents/suppliers/supplier-template.ts',
-  'src/agents/suppliers/update-form-guide.ts',
+  'src/agents/documents/amend-counterparty-contract.ts',
+  'src/agents/documents/contract-registry.ts',
+  'src/agents/documents/declaration.ts',
+  'src/agents/documents/deps.ts',
+  'src/agents/documents/handoff-for-review.ts',
+  'src/agents/documents/prepare-supplier-document.ts',
+  'src/agents/documents/prompt.ts',
+  'src/agents/documents/registry-check.ts',
+  'src/agents/documents/save-document.ts',
+  'src/agents/documents/template-fields.ts',
   'src/assembly/agents.ts',
-  'src/assembly/answer-limits.ts',
-  'src/assembly/direct-route-threads.ts',
-  'src/assembly/model-adapters.ts',
+  'src/assembly/fill-report-guard.ts',
   'src/config.ts',
+  'src/documents-forms-prompt.ts',
   'src/event-severity.ts',
-  'src/kit/adapters/litellm/call-thread.ts',
-  'src/kit/adapters/litellm/contract-offer-kind-model.ts',
-  'src/kit/adapters/litellm/price-file-date-model-fallback.ts',
-  'src/kit/adapters/litellm/price-file-supplier-model-judge.ts',
-  'src/kit/adapters/litellm/price-mail-model-assessor.ts',
-  'src/kit/adapters/litellm/price-relevance-model.ts',
-  'src/kit/adapters/litellm/supplier-mail-model-classifier.ts',
-  'src/kit/adapters/litellm/supplier-model-rater.ts',
-  'src/kit/adapters/litellm/supplier-reply-model-matcher.ts',
-  'src/kit/domain/article-link.ts',
-  'src/kit/domain/market-price.ts',
-  'src/kit/domain/shortlist-profile.ts',
-  'src/kit/ports/contract-offer-kind.ts',
-  'src/shortlist-paging.ts',
-  'src/shortlist-web-details.ts',
-  'src/supplier-discovery.ts',
+  'src/fill-report.ts',
+  'src/form-tools.ts',
+  'src/specification-tools.ts',
+  'src/template-fill-report.ts',
 ];
 
 /** Корень проекта в образе app. */

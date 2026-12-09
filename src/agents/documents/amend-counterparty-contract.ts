@@ -573,27 +573,30 @@ export const amendCounterpartyContract = defineTool<AmendInput, AmendOutput, Doc
           deps.fillReport === true
             ? await findEmptyPlaces(deps.documentForms, amended, context.signal)
             : { labels: [], incomplete: undefined };
+        // patch-147: в режиме reply список не уходит отдельно - он в message для ответа модели.
+        const report = {
+          fileName: amended.fileName,
+          filled: done,
+          remaining: places.labels,
+          incomplete: places.incomplete,
+          notes: [
+            ...(number !== undefined && !numberChanged ? [number] : []),
+            ...missing.map((text) => `не найдено в документе: ${text}`),
+            ...(amended.unfilledPlaceholders > 0
+              ? [`пустых мест в блоке стороны: ${amended.unfilledPlaceholders}`]
+              : []),
+          ],
+        };
         const reported = await deliverWithReport({
           chat: requirePort(deps.chat, 'канал чата'),
           enabled: deps.fillReport,
+          mode: deps.fillReportMode,
           log: deps.log,
           employeeThreadId: context.threadId,
           fileThreadId: threadId,
           file,
           key: joinKey(key, turnPredecessor(context.threadId, context.turnNumber)),
-          report: {
-            fileName: amended.fileName,
-            filled: done,
-            remaining: places.labels,
-            incomplete: places.incomplete,
-            notes: [
-              ...(number !== undefined && !numberChanged ? [number] : []),
-              ...missing.map((text) => `не найдено в документе: ${text}`),
-              ...(amended.unfilledPlaceholders > 0
-                ? [`пустых мест в блоке стороны: ${amended.unfilledPlaceholders}`]
-                : []),
-            ],
-          },
+          report,
         });
         const sentAt = (deps.clock?.now() ?? new Date()).toISOString();
         await deps.state?.put(
@@ -632,7 +635,7 @@ export const amendCounterpartyContract = defineTool<AmendInput, AmendOutput, Doc
                 ? ''
                 : CONVERTED_NOTE.replace('{format}', FORMAT_NAMES[amended.convertedFrom])
             }`,
-          ) + reportInstruction(reported),
+          ) + reportInstruction(reported, report),
         };
       } catch (error) {
         if (!(error instanceof ContractAmendRefusedError)) throw error;

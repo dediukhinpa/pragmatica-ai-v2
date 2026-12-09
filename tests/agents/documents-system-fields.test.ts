@@ -144,12 +144,13 @@ describe('номер и дата договора называет сотруд�
     expect(names).toContain('searchContractRegistry');
   });
 
-  test('промпт не обещает номер от системы и требует напомнить про реестр', () => {
+  test('промпт не обещает номер от системы, реестр проверяет код (patch-147)', () => {
     const prompt = createDocumentsAgent({ model: 'm' }).prompt;
     expect(prompt).not.toContain('Номер договора присваивает система');
     expect(prompt).not.toContain('issueContractNumber');
     expect(prompt).toContain('[ЗАПОЛНИТЬ: номер договора]');
-    expect(prompt).toContain('напомни сотруднику посмотреть номер в реестре договоров');
+    expect(prompt).not.toContain('напомни сотруднику посмотреть номер в реестре договоров');
+    expect(prompt).toContain('перескажи\nregistryCheck.summary как есть');
   });
 
   test('с templatesPrefix: разные заявки - разные номера, повтор - тот же', async () => {

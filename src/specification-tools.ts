@@ -36,7 +36,7 @@ import { convertedNote, ownTemplateRefusalText, refusalText } from './document-f
 import { DocumentFormRefusedError } from './document-forms-client';
 import type { RefilledSpecification, SpecificationLine } from './document-forms-client';
 import { deliverWithReport, maskLongNumbers, reportInstruction } from './fill-report';
-import type { FillReport, ReportStatus } from './fill-report';
+import type { FillReport } from './fill-report';
 import { findEmptyPlaces } from './form-scan';
 import {
   amountInWords,
@@ -101,18 +101,22 @@ const NO_TEMPLATE_MESSAGE =
   'и юрлицо и возьми шаблон из findTemplate. Если у сотрудника своя форма, попроси прислать ' +
   'договор с ней и используй sendSpecificationFromFile.';
 
-/** Отправить готовую спецификацию со списком и отметить, что она ждёт проверки. */
+/**
+ * Отправить готовую спецификацию со списком и отметить, что она ждёт проверки. Возвращает
+ * указание модели о списке (patch-147: в режиме reply в нём сам список для её ответа).
+ */
 async function deliver(
   deps: DocumentsDeps,
   context: ToolContext,
   key: string,
   file: { name: string; mimeType: string; content: Uint8Array },
   report: FillReport,
-): Promise<ReportStatus> {
+): Promise<string> {
   const threadId = deps.reviewerThreadId ?? context.threadId;
   const status = await deliverWithReport({
     chat: deps.chat,
     enabled: deps.fillReport,
+    mode: deps.fillReportMode,
     log: deps.log,
     employeeThreadId: context.threadId,
     fileThreadId: threadId,
@@ -133,7 +137,7 @@ async function deliver(
     }),
     { done: true },
   );
-  return status;
+  return reportInstruction(status, report);
 }
 
 /** Спецификации нет, если договоры выключены: это их часть. */
@@ -271,7 +275,7 @@ export const sendSpecification = defineTool<OwnInput, SpecificationOutput, Docum
         status: 'sent',
         fileName: file.name,
         warnings: [...new Set(issues.map((issue) => maskLongNumbers(issue.message)))],
-        message: `${SENT_MESSAGE}${reportInstruction(reported)}`,
+        message: `${SENT_MESSAGE}${reported}`,
       };
     } catch (error) {
       if (!(error instanceof DocumentFormRefusedError)) throw error;
@@ -527,7 +531,7 @@ export const sendSpecificationFromFile = defineTool<
         fileName: name,
         message:
           `${SENT_MESSAGE} Стороны, реквизиты и условия взяты из присланного файла: попроси ` +
-          `их сверить.${reportInstruction(reported)}`,
+          `их сверить.${reported}`,
       };
     } catch (error) {
       if (!(error instanceof DocumentFormRefusedError)) throw error;
