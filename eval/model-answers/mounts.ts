@@ -44,6 +44,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/kit/ports/contract-offer-kind.ts',
   'src/shortlist-paging.ts',
   'src/shortlist-web-details.ts',
+  'src/supplier-discovery.ts',
 ];
 
 /** Корень проекта в образе app. */

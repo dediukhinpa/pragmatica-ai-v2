@@ -69,6 +69,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_digest_pick_failed: 'warning',
   supplier_digest_embed_failed: 'warning',
   supplier_digest_page_failed: 'info',
+  // patch-145: сводки схемы v2 не успели к потолку времени вызова (только числа); список
+  // показан, у части кандидатов «Сводки нет».
+  supplier_digest_time_out: 'warning',
   industry_sites: 'info',
   industry_sites_search_failed: 'warning',
   industry_sites_read_failed: 'warning',
