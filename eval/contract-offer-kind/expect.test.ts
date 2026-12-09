@@ -10,7 +10,14 @@ import {
   parseKindExpect,
   runErrorIds,
 } from './expect';
-import { KindRecorder, expectPairs, kindSummary, requestTsv, type KindRun } from './measure';
+import {
+  KindRecorder,
+  expectPairs,
+  kindSummary,
+  requestTsv,
+  statsLine,
+  type KindRun,
+} from './measure';
 
 /*
  * Эталон и итог замера подбора по виду (patch-145) на синтетике: разбор файла, ошибки по
@@ -30,6 +37,8 @@ const stats = (extra: Partial<OfferKindStats> = {}): OfferKindStats => ({
   byModel: 0,
   byFallback: 0,
   modelMatched: 0,
+  wordsConfirmed: 0,
+  wordsRejected: 0,
   overLimit: 0,
   calls: 0,
   failedCalls: 0,
@@ -98,6 +107,18 @@ describe('итог замера (patch-145)', () => {
       route: '-',
       answers: 0,
     });
+  });
+
+  test('подтверждение пар слов моделью - в строке прогона и в сумме итога', () => {
+    const one = stats({ byModel: 5, wordsConfirmed: 3, wordsRejected: 2 });
+    const line = statsLine(one);
+    expect(line).toContain('wordsConfirmed=3 wordsRejected=2');
+    expect(line.startsWith('byWords=0 byModel=5 ')).toBe(true);
+    const summary = kindSummary([], [
+      { run: 1, stats: one },
+      { run: 2, stats: stats({ byModel: 5, wordsConfirmed: 4, wordsRejected: 1 }) },
+    ]);
+    expect(summary).toMatchObject({ wordsConfirmed: 7, wordsRejected: 3, shareModel: 1 });
   });
 
   test('файл режима запроса: кем решено и в скольких прогонах подобрано', () => {

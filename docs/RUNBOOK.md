@@ -2324,24 +2324,29 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
 значимые слова товара есть в предложении (или все слова предложения - в товаре): «Кружки
 керамические» не подходили к «кружка с логотипом». С переменной app `CONTRACT_OFFER_KIND_MATCH=true`
 (по умолчанию `false`, миграций нет, включение и откат - смена переменной и перезапуск `app`):
-- полное совпадение слов по прежнему правилу - подходит без модели (`byWords`);
-- остальные пары «товар - предложение» показанных карточек вида «контрактная» (не больше 80 на
-  ход, сверх - прежнее правило, `overLimit`) решает модель: называет вид товара и вид
+- все пары «товар - предложение» показанных карточек вида «контрактная» (не больше 80 на ход,
+  сверх - прежнее правило слов, `overLimit`) решает модель: называет вид товара и вид
   предложения и отвечает `same|other`; ответ принимается, только если повтор начала названия
   (`n`) совпал с названием ключа, расхождение - один малый переспрос (`echoMismatch`,
   `echoRetryCalls`, событие `contract_offer_kind_echo_mismatch`, warning);
+- пары, подошедшие по прежнему правилу слов, тоже уходят модели - на подтверждение, в той же
+  пачке и в общем пределе 80: `other` снимает пару (`wordsRejected`), `same` подтверждает
+  (`wordsConfirmed`). Замер 5ш на бою 09.12 (образ .8, эталон, 5 прогонов): из 14
+  `falseMatches` 10 давали слова без модели («блокнот А5» - «Обложки для блокнотов», «кружки» -
+  «Брелоки в форме кружки»), 4 - ошибка модели на занятии («Кружки по рисованию для детей»);
+  промпт называет такие случаи явно: изображение или форма товара, принадлежность или
+  аксессуар, услуга или занятие - `other` (примеры в промпте вымышленные, названий эталона в
+  нём нет - сверяет тест);
 - маршрут - только прямой (шлюз страниц сайтов, нужен `WEB_PAGE_MODEL_ROUTE=true`), вход
   очищается от ПДн всегда в режиме `enforce`, тред `contract-offer-kind`, температура 0, свой
   потолок вывода; без маршрута страниц - только прежнее правило и событие
   `contract_offer_kind_route_unavailable` (warning) при старте app;
-- сбой модели, негодный или пустой ответ, пропущенный ключ - прежнее правило слов и событие
-  `contract_offer_kind_failed` (warning, `code`, `sent`);
-- итог хода - событие `contract_offer_kind_match` (info): `byWords`, `byModel`, `byFallback`,
-  `modelMatched`, `overLimit`, `calls`, `failedCalls`, `echoMismatch`, `echoRetryCalls`.
-
-Известное ограничение (задание владельца - слова первыми): пары, которые прежнее правило слов
-подбирает ошибочно (однословный товар внутри названия аксессуара: «Обложки для блокнотов» для
-«блокнот А5»), модель не видит - в замере это `falseMatches` при `byWords`.
+- сбой модели, негодный или пустой ответ, пропущенный ключ, чужой повтор после переспроса -
+  прежнее правило слов: подошедшая по словам пара остаётся (`byWords`), не подошедшая - нет
+  (`byFallback`); событие `contract_offer_kind_failed` (warning, `code`, `sent`);
+- итог хода - событие `contract_offer_kind_match` (info): `byWords` (оставлены словами без
+  ответа модели), `byModel`, `byFallback`, `modelMatched`, `wordsConfirmed`, `wordsRejected`,
+  `overLimit`, `calls`, `failedCalls`, `echoMismatch`, `echoRetryCalls`.
 
 Замер до включения - на образе .8 (текущий бой) с новым кодом поверх образа `:ro`: каталоги
 замеров (`eval` в образ не копируется; сборка app и учёт ответов - общие с замером 5ц) и все
@@ -2405,8 +2410,9 @@ measure request --runs 3 --request "кружка с логотипом" --max-co
   начинается, если худшая его стоимость выводит за предел); `--max-candidates` (по умолчанию
   200 - больше, чем 80 за ход в app: база целиком больше шорт-листа).
 - Вывод (только числа и хэши пар): по ответу шлюза - `run seq route status ok code stop maxTokens
-  out ms usd`; по прогону - `byWords byModel byFallback modelMatched overLimit calls failedCalls
-  echoMismatch echoRetryCalls`, при `--expect` ещё `falseMatches falseNomatches errorIds`; итог
+  out ms usd`; по прогону - `byWords byModel byFallback modelMatched wordsConfirmed
+  wordsRejected overLimit calls failedCalls echoMismatch echoRetryCalls`, при `--expect` ещё
+  `falseMatches falseNomatches errorIds`; итог
   `summary` - `shareWords`, `shareModel`, `shareFallback`, суммы тех же чисел, `falseMatches`,
   `falseNomatches`, `expectFailedRuns`, `route` (`webpage` - прямой), `answers`, `okShare`,
   `maxOut`, `non200`, `temperatureBodies`, `spentUsd`.
@@ -2414,9 +2420,10 @@ measure request --runs 3 --request "кружка с логотипом" --max-co
   offer`) и `$out/request-offers.tsv` (`source matchedRuns runs name`: кем решено - `words`,
   `model`, `fallback`). Проверка запроса связного: строки «кружки керамические» в
   `request-offers.tsv` - `model` и `matchedRuns` = `runs`.
-- Приёмка (решает владелец): `falseNomatches` по эталону - заметно меньше, чем у прежнего правила
-  (`byWords` без модели), `falseMatches` - не больше прежнего, `okShare` 1, `route=webpage`,
-  `shareFallback` около 0. По итогу - строка `CONTRACT_OFFER_KIND_MATCH=true` в `.env` пакета .9.
+- Приёмка (решение владельца 09.12): по эталону `falseMatches=0` и `falseNomatches=0` во всех
+  прогонах, `okShare` 1, `route=webpage`, `shareFallback` и `shareWords` около 0 (пары слов
+  решены моделью). Строка `CONTRACT_OFFER_KIND_MATCH=true` - в `.env` пакета .9 (решение
+  владельца); откат - `false` и перезапуск `app`.
 - Пишет только в `$out` (`summary.json`, `*.tsv`, всё 600) и неизбежные записи шлюза
   (`LiteLLM_SpendLogs`). В боевую базу - ничего. После разбора: `rm -rf` каталогов `$out`.
 
