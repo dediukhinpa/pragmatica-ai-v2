@@ -17,11 +17,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6330,
+        "inputTokens": 6394,
         "outputTokens": 17
       },
       "latencyMs": 400,
-      "requestHash": "1f356ae7dac2be99d2904e7ad04223f66520b2419db16eea667f98e83e34f37a"
+      "requestHash": "7bf3b73fb3cbf71bd36af7e2bcaca8667bfb93b3879a4bf94a2020ba693898bb"
     },
     {
       "content": "",
@@ -62,22 +62,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6522,
+        "inputTokens": 6586,
         "outputTokens": 116
       },
       "latencyMs": 400,
-      "requestHash": "b4a6c85d5cb57ca3558c24ddffb998379b33e352fa0ee7e33906352106b242c1"
+      "requestHash": "0659cc731f1a173cd31366b5df3528ce096df4ceac6bffa949f0a678deccdf79"
     },
     {
       "content": "Договор выпущен с предупреждениями: у банка нет источника, документ с поставщиком нужно передать на проверку.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 6801,
+        "inputTokens": 6865,
         "outputTokens": 28
       },
       "latencyMs": 400,
-      "requestHash": "982fbb4f6599a9c7f0a3e56b3d980d5feb9b6e957bffb7d4f250fde7cb654a58"
+      "requestHash": "565535d952d84e106812c6040ebe8248f2b6a7e7946a3113085f74b4459e9c9a"
     }
   ],
   "synthetic": true

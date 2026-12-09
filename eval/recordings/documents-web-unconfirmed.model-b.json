@@ -17,11 +17,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6309,
+        "inputTokens": 6373,
         "outputTokens": 18
       },
       "latencyMs": 650,
-      "requestHash": "132a6b763d8c8358d288d89d91f4561312fed886a04df78685a026683bce6307"
+      "requestHash": "71509985b048799124500bbca03e0c6094a8e9980c4550a73f8c7aaad7396604"
     },
     {
       "content": "",
@@ -59,22 +59,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6425,
+        "inputTokens": 6489,
         "outputTokens": 106
       },
       "latencyMs": 650,
-      "requestHash": "56b628ddfbbf72dc1ea3f9fcb81816ba1c8e9971fb124516c82cce701cc28ed3"
+      "requestHash": "33b1f9a377960058b177fe630ba3df8cf7120e1ad76e64e8e363f9510066c25b"
     },
     {
       "content": "КП выпущено, но взято из интернета и не подтверждено: покупатель. Подтверждаете эти данные?",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 6646,
+        "inputTokens": 6710,
         "outputTokens": 24
       },
       "latencyMs": 650,
-      "requestHash": "fc7f4183c7294d5b10c09e058163fd8805c0df310e2afb620a250a14dffce71e"
+      "requestHash": "9e94b1ee9aa499477c244cc33cb5eb4cac2a67e6072a73c923fb6a97c836b743"
     }
   ],
   "synthetic": true

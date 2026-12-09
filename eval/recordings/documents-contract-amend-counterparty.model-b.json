@@ -17,22 +17,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7627,
+        "inputTokens": 7691,
         "outputTokens": 19
       },
       "latencyMs": 650,
-      "requestHash": "b343e5b369d6fadc2853fd1ba2eda9d1c075f9ce682d880859abd951624fda5d"
+      "requestHash": "19c5066cc195b1dea7efb069ccc18b82ea495b7fe49ccf9de388b7aea054b017"
     },
     {
       "content": "Готово: наши реквизиты вписаны в сторону заказчика, номер договора остался прежним.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7795,
+        "inputTokens": 7859,
         "outputTokens": 22
       },
       "latencyMs": 650,
-      "requestHash": "55e4ab38aa8629d886fb5117352bbd72e381180118ef42d0f841173c918445a6"
+      "requestHash": "e6a070426286a91051fb0c2365b77814e2a04ca2dc33f50bf1e727906160f2c1"
     }
   ],
   "synthetic": true

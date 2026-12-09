@@ -44,22 +44,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6345,
+        "inputTokens": 6409,
         "outputTokens": 133
       },
       "latencyMs": 650,
-      "requestHash": "4bbc8f2cd5191bbe5668a208afbaebe185d62f4c5f1f03576d20d7b19b2d718c"
+      "requestHash": "174a0e5929e4e77410165b940f1498a7af7e45d9d801847ac2730bb290a6cc2c"
     },
     {
       "content": "Договор собран, подписант нашей стороны заменён в этом договоре.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 6901,
+        "inputTokens": 6965,
         "outputTokens": 17
       },
       "latencyMs": 650,
-      "requestHash": "cae3c1f6de8122fe2b560741ad29ab9fc6314e88c5f44fa841c56afbd9f28c3b"
+      "requestHash": "9be0044847685eb5545a0a9c3abd51471e2d5166ce6955321a1d3479499c8051"
     }
   ],
   "synthetic": true
