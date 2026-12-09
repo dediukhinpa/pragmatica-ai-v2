@@ -30,6 +30,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/kit/adapters/litellm/price-relevance-model.ts',
   'src/kit/domain/shortlist-profile.ts',
   'src/kit/ports/contract-offer-kind.ts',
+  'src/shortlist-paging.ts',
 ];
 
 /** Корень проекта в образе app. */

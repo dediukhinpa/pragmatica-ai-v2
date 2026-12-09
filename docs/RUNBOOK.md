@@ -2165,6 +2165,7 @@ measure() {
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
     -v "$SRC/src/kit/ports/contract-offer-kind.ts:/app/project/src/kit/ports/contract-offer-kind.ts:ro" \
+    -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2279,6 +2280,7 @@ measure() {
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
     -v "$SRC/src/kit/ports/contract-offer-kind.ts:/app/project/src/kit/ports/contract-offer-kind.ts:ro" \
+    -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
 }
