@@ -20,7 +20,7 @@ import { assertTemplateOwnSideMatches } from './own-requisites';
 import { applyOwnSignatory } from './own-signatory';
 import { readAllowedTemplate } from './template-access';
 import { classifySupplierDocument } from './supplier-checks';
-import { withIssueDate } from './issue-date';
+import { isSystemContractDate, withIssueDate } from './issue-date';
 import { contractTemplateByPath } from './template-registry';
 import { deliverWithReport, reportInstruction } from '../../fill-report';
 import { templateFillReport, usedLabels } from '../../template-fill-report';
@@ -193,6 +193,8 @@ export const saveDocument = defineTool<SaveDocumentInput, SaveDocumentOutput, Do
       data: filled.data,
       gaps: rendered.gaps,
       labels: usedLabels(filled.data, file.unusedKeys, registered?.id),
+      // Сегодняшнюю дату договора поставила система: отдельная строка, не «заполнено».
+      systemDate: isSystemContractDate(resolved.document, deps, template.path),
     });
     const reported = await deliverWithReport({
       chat: deps.chat,

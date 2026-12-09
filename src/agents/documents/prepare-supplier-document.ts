@@ -49,7 +49,7 @@ const inputSchema = z.object({
   number: z.string().min(1).optional(),
   /** Шаблон договора (путь из findTemplate): по нему система выдаёт номер юрлица. */
   templatePath: z.string().min(1).optional(),
-  /** Дата документа; не названа - сегодня. */
+  /** Дата документа со слов сотрудника; не названа - у NDA маркер, у остальных сегодня. */
   issuedAt: z.string().min(1).optional(),
   dueDate: z.string().min(1).optional(),
   /** Наше юрлицо; без него берётся первое из настроенных. */
@@ -124,6 +124,7 @@ function prepareNda(
       seller: 'knowledge',
       requisites: 'knowledge',
       total: 'knowledge',
+      ...issuedAtSource(input, issuedAt),
       ...(input.dueDate === undefined ? {} : { dueDate: 'employee' as const }),
       ...(input.templateFields === undefined ? {} : { templateFields: 'employee' as const }),
     },
@@ -379,11 +380,25 @@ async function assembleFor(
             paymentTerms: 'knowledge' as const,
             deliveryDays: 'knowledge' as const,
           }),
+      ...issuedAtSource(input, issuedAt),
       ...(input.dueDate === undefined ? {} : { dueDate: 'employee' as const }),
       ...(input.templateFields === undefined ? {} : { templateFields: 'employee' as const }),
     },
   };
   return { ready: true, document, questions };
+}
+
+/**
+ * Источник даты документа (patch-147, решение связного 09.12): названная сотрудником - employee,
+ * сегодняшняя от системы - knowledge (как у прочих значений по умолчанию), пустая - без отметки.
+ * По ней отчёт о заполнении отличает дату сотрудника от даты системы.
+ */
+function issuedAtSource(
+  input: PrepareInput,
+  issuedAt: string,
+): { issuedAt?: 'employee' | 'knowledge' } {
+  if (input.issuedAt !== undefined) return { issuedAt: 'employee' };
+  return issuedAt === '' ? {} : { issuedAt: 'knowledge' };
 }
 
 /** Пометка для итога: поставщика нет в базе, реквизиты - маркеры, вопрос о карточке потом. */

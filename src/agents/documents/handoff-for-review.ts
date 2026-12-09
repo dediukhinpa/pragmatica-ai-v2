@@ -26,6 +26,7 @@ import { assertTemplateOwnSideMatches } from './own-requisites';
 import { applyOwnSignatory } from './own-signatory';
 import { readAllowedTemplate } from './template-access';
 import { contractTemplateByPath, isNdaTemplatePath } from './template-registry';
+import { isSystemContractDate } from './issue-date';
 import { assessSupplierDocument, checkSupplierDocument } from './supplier-checks';
 import { deliverWithReport, reportInstruction } from '../../fill-report';
 import { templateFillReport, usedLabels } from '../../template-fill-report';
@@ -439,6 +440,8 @@ export const handoffForReview = defineTool<HandoffInput, HandoffOutput, Document
       data: filled.data,
       gaps: rendered.gaps,
       labels: usedLabels(filled.data, file.unusedKeys, registered?.id),
+      // Сегодняшнюю дату договора поставила система: отдельная строка, не «заполнено».
+      systemDate: isSystemContractDate(resolved.document, deps, template.path),
     });
     const reported = await deliverWithReport({
       chat: deps.chat,

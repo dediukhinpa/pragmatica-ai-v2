@@ -2176,6 +2176,7 @@ measure() {
     -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro" \
     -v "$SRC/src/agents/documents/deps.ts:/app/project/src/agents/documents/deps.ts:ro" \
     -v "$SRC/src/agents/documents/handoff-for-review.ts:/app/project/src/agents/documents/handoff-for-review.ts:ro" \
+    -v "$SRC/src/agents/documents/issue-date.ts:/app/project/src/agents/documents/issue-date.ts:ro" \
     -v "$SRC/src/agents/documents/prepare-supplier-document.ts:/app/project/src/agents/documents/prepare-supplier-document.ts:ro" \
     -v "$SRC/src/agents/documents/prompt.ts:/app/project/src/agents/documents/prompt.ts:ro" \
     -v "$SRC/src/agents/documents/registry-check.ts:/app/project/src/agents/documents/registry-check.ts:ro" \
@@ -2383,6 +2384,7 @@ measure() {
     -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro" \
     -v "$SRC/src/agents/documents/deps.ts:/app/project/src/agents/documents/deps.ts:ro" \
     -v "$SRC/src/agents/documents/handoff-for-review.ts:/app/project/src/agents/documents/handoff-for-review.ts:ro" \
+    -v "$SRC/src/agents/documents/issue-date.ts:/app/project/src/agents/documents/issue-date.ts:ro" \
     -v "$SRC/src/agents/documents/prepare-supplier-document.ts:/app/project/src/agents/documents/prepare-supplier-document.ts:ro" \
     -v "$SRC/src/agents/documents/prompt.ts:/app/project/src/agents/documents/prompt.ts:ro" \
     -v "$SRC/src/agents/documents/registry-check.ts:/app/project/src/agents/documents/registry-check.ts:ro" \
@@ -2483,6 +2485,14 @@ measure request --runs 3 --request "кружка с логотипом" --max-co
   договора]», а не сегодняшняя дата (раньше её ставил prepareSupplierDocument, и «дата договора»
   попадала в «заполнено»); у договора на поставку - по-прежнему сегодня (по дате считаются ставка
   НДС и рабочие дни). «Размер штрафа» NDA - один пункт списка: пропись и тысячи считает код.
+- Дата договора поставки (решение связного 09.12): сегодняшняя дата остаётся, но не прячется в
+  «заполнено». Если её поставила система (сотрудник дату не назвал: `fieldSources.issuedAt` не
+  `employee`, дата - сегодняшняя), в списке обоих режимов отдельная строка «Дата договора —
+  сегодняшняя, поставлена системой для расчёта НДС и сроков; если договор датируется другим днём,
+  назовите дату.» (`SYSTEM_CONTRACT_DATE_LINE`). Названная сотрудником дата (prepareSupplierDocument
+  отмечает её `employee`) - обычный пункт «заполнено», строки нет. В `reply` строку передаёт
+  модель дословно; пропустила - `fill-report-guard` дописывает её к тому же ответу. Промпт: дату
+  договора поставки ставит система, модель её не очищает и не подставляет свою. NDA не затронуто.
 - Включение: строка `DOCUMENTS_FILL_REPORT_MODE=reply` (уже в compose пакета), пересоздать только
   `app`. Миграций нет. Откат - `DOCUMENTS_FILL_REPORT_MODE=separate` и тот же перезапуск.
 

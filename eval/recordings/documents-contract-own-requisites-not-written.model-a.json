@@ -18,7 +18,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 8684,
+        "inputTokens": 8857,
         "outputTokens": 26
       },
       "latencyMs": 400,
@@ -40,7 +40,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 8800,
+        "inputTokens": 8973,
         "outputTokens": 38
       },
       "latencyMs": 400,
@@ -63,18 +63,18 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 9414,
+        "inputTokens": 9593,
         "outputTokens": 48
       },
       "latencyMs": 400,
-      "requestHash": "970de88e57001fb15e540c490722ecadafef4a5d3c883dfa6e9bc065b57c1b45"
+      "requestHash": "a4bc3b3c366b8f37f70377ac9be37a4e2dbe48dab774db8a12eba182a5900780"
     },
     {
       "content": "Договор подготовлен, карточка поставщика дополнена: сайт.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 9731,
+        "inputTokens": 9910,
         "outputTokens": 15
       },
       "latencyMs": 400,

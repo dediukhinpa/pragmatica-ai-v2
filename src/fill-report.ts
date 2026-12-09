@@ -41,6 +41,12 @@ export interface FillReport {
   incomplete?: string | undefined;
   /** Что проверить в готовом файле. */
   notes?: readonly string[] | undefined;
+  /**
+   * Что поставила система, а не сотрудник, - отдельными строками, не в «заполнено» (patch-147,
+   * решение связного 09.12: сегодняшняя дата договора поставки). Сотрудник получает их как есть
+   * в обоих режимах; в `reply` их сверяет обёртка конца хода.
+   */
+  systemLines?: readonly string[] | undefined;
 }
 
 /** Как список доходит до сотрудника: отдельным сообщением кода или в ответе агента. */
@@ -79,6 +85,7 @@ export function fillReportText(report: FillReport): string {
   const filled = cleanItems(report.filled);
   const remaining = cleanItems(report.remaining);
   const notes = [...new Set(cleanItems(report.notes ?? []))].map((note) => `- ${note}`);
+  const systemLines = [...new Set(cleanItems(report.systemLines ?? []))];
   const empty =
     report.incomplete === undefined ? 'пустых мест код не нашёл.' : 'найденных пустых мест нет.';
   return [
@@ -86,6 +93,7 @@ export function fillReportText(report: FillReport): string {
     ...(filled.length === 0
       ? ['Заполнено: ничего.']
       : [`Заполнено (${filled.length}):`, ...placeLines(filled)]),
+    ...systemLines,
     ...(remaining.length === 0
       ? [`Осталось заполнить: ${empty}`]
       : [`Осталось заполнить (${remaining.length}):`, ...placeLines(remaining)]),
@@ -113,11 +121,15 @@ export function replyListInstruction(report: FillReport): string {
       ? ''
       : ` Список «осталось» может быть неполным: ${maskLongNumbers(report.incomplete)}.`;
   const notes = [...new Set(cleanItems(report.notes ?? []))];
+  const systemLines = [...new Set(cleanItems(report.systemLines ?? []))]
+    .map((line) => ` Отдельной строкой, не в «заполнено», передай сотруднику дословно: «${line}»`)
+    .join('');
   return (
     ' Список «заполнено / осталось» отдельным сообщением НЕ отправлен: перечисли его сам в ' +
     'итоговом ответе, одним списком, в обычном форматировании, без повторов (одно место - один ' +
     `пункт). Файл «${maskLongNumbers(report.fileName)}». Заполнено: ` +
     `${inlineItems(report.filled)}. Осталось заполнить: ${inlineItems(report.remaining)}.` +
+    systemLines +
     incomplete +
     (notes.length === 0 ? '' : ` Проверить: ${notes.join('; ')}.`) +
     ' Каждое место из «осталось» назови: код сверит ответ и допишет пропущенное.'
@@ -226,7 +238,7 @@ export async function deliverWithReport(delivery: DocumentDelivery): Promise<Rep
   const reply = delivery.mode === 'reply';
   // reply: в тред сотрудника список идёт ответом модели, код только запомнит, что сверить.
   // Проверяющий в другом треде ответа модели не видит: ему список уходит, как раньше.
-  if (reply) rememberReplyCheck(employeeThreadId, key, delivery.report.remaining);
+  if (reply) rememberReplyCheck(employeeThreadId, key, delivery.report);
   let status: ReportStatus = reply ? 'reply' : 'sent';
   const recipients = new Set([employeeThreadId, fileThreadId]);
   if (reply) recipients.delete(employeeThreadId);
@@ -274,13 +286,24 @@ export function forgetUndelivered(threadId: string): void {
   undelivered.delete(threadId);
 }
 
-/** Тред сотрудника -> ключ документа -> места «осталось», которые должен назвать ответ. */
-const replyChecks = new Map<string, Map<string, string[]>>();
+/** Что должен содержать ответ модели по одному документу (режим reply). */
+interface ReplyCheck {
+  /** Места «осталось»: каждое названо. */
+  places: string[];
+  /** Строки системы (`FillReport.systemLines`): каждая передана дословно. */
+  lines: string[];
+}
+
+/** Тред сотрудника -> ключ документа -> что должен содержать ответ. */
+const replyChecks = new Map<string, Map<string, ReplyCheck>>();
 
 /** Запомнить, что сверить в ответе модели (режим reply). */
-function rememberReplyCheck(threadId: string, key: string, remaining: readonly string[]): void {
-  const checks = replyChecks.get(threadId) ?? new Map<string, string[]>();
-  checks.set(key, cleanItems(remaining));
+function rememberReplyCheck(threadId: string, key: string, report: FillReport): void {
+  const checks = replyChecks.get(threadId) ?? new Map<string, ReplyCheck>();
+  checks.set(key, {
+    places: cleanItems(report.remaining),
+    lines: cleanItems(report.systemLines ?? []),
+  });
   replyChecks.set(threadId, checks);
   if (replyChecks.size <= MAX_THREADS) return;
   const oldest = replyChecks.keys().next();
@@ -289,7 +312,14 @@ function rememberReplyCheck(threadId: string, key: string, remaining: readonly s
 
 /** Места «осталось» по всем документам хода в треде, без повторов. */
 export function pendingReplyItems(threadId: string): string[] {
-  return [...new Set([...(replyChecks.get(threadId)?.values() ?? [])].flat())];
+  const checks = [...(replyChecks.get(threadId)?.values() ?? [])];
+  return [...new Set(checks.flatMap((check) => check.places))];
+}
+
+/** Строки системы по всем документам хода в треде, без повторов. */
+export function pendingReplyLines(threadId: string): string[] {
+  const checks = [...(replyChecks.get(threadId)?.values() ?? [])];
+  return [...new Set(checks.flatMap((check) => check.lines))];
 }
 
 /** Ответ сверен: записи треда больше не нужны. */
@@ -316,7 +346,8 @@ export function missingInReply(output: string, items: readonly string[]): string
   });
 }
 
-/** Дописка к ответу модели: упущенные места коротким блоком. */
-export function replyAddendum(missing: readonly string[]): string {
-  return `Ещё не заполнено: ${missing.join('; ')}.`;
+/** Дописка к ответу модели: упущенные места коротким блоком, упущенные строки системы как есть. */
+export function replyAddendum(missing: readonly string[], lines: readonly string[] = []): string {
+  return [...(missing.length === 0 ? [] : [`Ещё не заполнено: ${missing.join('; ')}.`]), ...lines]
+    .join('\n');
 }
