@@ -6,8 +6,8 @@
 Порядок:
 
 1. Бэкап (шаг 2): `.env` и файлы compose.
-2. Патч 144 (шаг 3): новый `app` и новый `compose.project.yml` (две выключенные переменные) -
-   одним пересозданием `app`.
+2. Патч 144 (шаг 3): новый `app`, новый `compose.project.yml` (две новые переменные) и строка
+   `.env` `PRICE_RELEVANCE_TEMPERATURE=0` - одним пересозданием `app`.
 3. Проверка (шаг 4): переменные у `app` (`printenv`), запрос на живом боте, замер 5ц - 10
    прогонов проверки строк с `--expect`, приёмка `relevanceExpectFailedRuns=0`.
 
@@ -43,9 +43,10 @@
 Меняется `compose.project.yml`: в окружение `app` добавлены две строки (`patch.sh` сверяет, что
 других отличий от боевого файла нет):
 `PRICE_RELEVANCE_RECHECK_DROPPED: ${PRICE_RELEVANCE_RECHECK_DROPPED:-false}` и
-`PRICE_RELEVANCE_TEMPERATURE: ${PRICE_RELEVANCE_TEMPERATURE:-}`. Без строк в `.env` обе
-выключены: у нового `app` `PRICE_RELEVANCE_RECHECK_DROPPED=false`, температуры нет (патч
-проверяет это `printenv`).
+`PRICE_RELEVANCE_TEMPERATURE: ${PRICE_RELEVANCE_TEMPERATURE:-}`. Умолчания - выключено; патч
+пишет в `.env` одну строку `PRICE_RELEVANCE_TEMPERATURE=0` (раздел 3), повтор отсеянных не
+включает: у нового `app` `PRICE_RELEVANCE_TEMPERATURE=0` и `PRICE_RELEVANCE_RECHECK_DROPPED=false`
+(патч проверяет это `printenv`, иначе автооткат).
 
 Не меняется:
 
@@ -62,23 +63,22 @@
 Не замерялся: репетиции на стенде не было. Ориентир: ответы ботов недоступны 30-60 с на замену
 `app`; весь запуск с проверками и выдержкой 2 мин - несколько минут.
 
-## 3. Строки `.env` патча (решение по замеру до выкатки)
+## 3. Строка `.env` патча (решение по замеру 09.12)
 
-Сейчас список строк `.env` патча пуст: образ .8 работает с новым промптом (а), без температуры
-и без повтора. Задавать ли переменные - по замеру связного 5ц на образе .7 с новым кодом
-(`docs/RUNBOOK.md`, 5ц: новый промпт; плюс `--temperature 0`; плюс `--recheck`). Кандидаты:
+Патч пишет в `.env` одну строку: `PRICE_RELEVANCE_TEMPERATURE=0` (есть ключ - заменит на месте,
+нет - допишет в конец). Решение - по замеру связного 5ц на бою 09.12 (образ .7 с новым кодом,
+`docs/RUNBOOK.md`, 5ц, варианты на тех же входах):
 
-- `PRICE_RELEVANCE_RECHECK_DROPPED=true` - если повтор заметно снижает ложные отсевы;
-- `PRICE_RELEVANCE_TEMPERATURE=0` - если температура 0 стабилизирует ответы и шлюз не отвечает
-  400 (при рассуждениях на алиасе шлюз может не принять температуру, отличную от 1).
+- новый промпт с `--temperature 0` - 0 ложных отсевов, ответов 400 нет: строка включена;
+- плюс `--recheck` (повтор отсеянных) - хуже: `PRICE_RELEVANCE_RECHECK_DROPPED` не задаётся,
+  у `app` остаётся умолчание `false` (патч это проверяет).
 
-Куда вписать: разработчик добавляет выбранные строки в `ENV_LINES` (`deploy/patch-144/patch.sh`
-и `tools/build-patch-144-package.sh`, списки обязаны совпадать) и убирает ту же переменную из
-`ENV_EXPECT_DEFAULT` патча (там - ожидаемые умолчания, иначе отказ), затем пересобирает пакет.
-Патч сам скопирует `.env` (`env-before-patch144`), впишет строки (есть - заменит, нет - допишет),
-проверит их `printenv` у нового `app` и при сбое вернёт `.env`. Пока список пуст, `.env` патч не
-меняет (копию всё равно делает). Включить позже без нового патча: строка в `.env` и
-пересоздание `app` (раздел 9, «только строки .env»).
+Строка задана в `ENV_LINES` патча (`deploy/patch-144/patch.sh` и
+`tools/build-patch-144-package.sh`, списки обязаны совпадать); в `ENV_EXPECT_DEFAULT` (ожидаемые
+умолчания) - только `PRICE_RELEVANCE_RECHECK_DROPPED=false`. Патч копирует `.env`
+(`env-before-patch144`), вписывает строку, проверяет `printenv` у нового `app` и при сбое
+возвращает `.env`. Выключить температуру позже без нового патча: убрать строку из `.env` и
+пересоздать `app` (раздел 9, «только переменные проверки строк»).
 
 ## 4. Шаг 0 на Fornex: пакет и образ
 
@@ -161,32 +161,36 @@ sudo bash patch.sh --images-tar "$I"; echo "код $?"
   только `images.lock`, `compose.project.yml` (переменные app `PROJECT_APP_*`) и строки `.env`
   (нет), миграций нет;
 - `прежнее состояние` - `images.lock` боя по всем ключам `BAI_*` - lock patch-141;
-- `строки .env` - `дописать: нет; заменить: нет; уже так: нет (список строк патча пуст)`;
+- `строки .env` - `дописать: PRICE_RELEVANCE_TEMPERATURE` (или `заменить`/`уже так`, если
+  ключ в `.env` уже есть);
 - `боевые файлы compose` - равны эталону после patch-141 (предупреждение `комментарии в боевых
   файлах` допустимо: `compose.project.yml` отличается только комментариями - патч заменит его
   файлом пакета, боевой останется в бэкапе);
 - `переменные до замены` - флаги прошлых патчей, переменные patch-135 и patch-141 у `app` есть
   (значения не печатаются);
 - `конфигурация compose` - отличается от боевой только образом `app` и двумя новыми
-  переменными app (`PRICE_RELEVANCE_RECHECK_DROPPED=false`, `PRICE_RELEVANCE_TEMPERATURE=`
-  пусто). Примерка идёт на копии дерева, бой не меняется;
+  переменными app (`PRICE_RELEVANCE_TEMPERATURE=0`, `PRICE_RELEVANCE_RECHECK_DROPPED=false`).
+  Примерка идёт на копии дерева и копии `.env`, копия сразу удаляется, бой не меняется;
 - `канал MAX` - выключен; `ресурсы` - места хватает на бэкап.
 
 Preflight откажет (код 3, бой не тронут), если бой не после patch-141 (lock, платформа, образы
 `app` и `documents`, переменные patch-135 и patch-141 у `app`) - в сообщении «сначала
 patch-141»; патч уже применён; боевые файлы compose правлены по существу; `compose.project.yml`
-пакета отличается от эталона не только двумя переменными патча; новые переменные уже заданы в
-`.env` боя (примерка покажет не те значения); нет подписей, нового или прежнего образа `app`;
-бой нездоров; мало диска или памяти; в пакете есть каталоги `deploy`, `migration` или `db`.
+пакета отличается от эталона не только двумя переменными патча; `PRICE_RELEVANCE_TEMPERATURE`
+задан в `secrets.env` или `secrets.mask.env` (их compose читает после `.env` - убрать ключ
+оттуда); `PRICE_RELEVANCE_RECHECK_DROPPED` уже задан в `.env` не `false`; нет подписей,
+нового или прежнего образа `app`; бой нездоров; мало диска или памяти; в пакете есть каталоги
+`deploy`, `migration` или `db`.
 
 Применение: бэкап `deploy` и списка контейнеров -> одна копия `.env` (`env-before-patch144`) ->
-строки `.env` (сейчас нет) -> замена `compose.project.yml` и `images.lock` -> новый `app` (одно
-пересоздание). Проверки: образ равен lock; `docker compose ... exec app printenv <ИМЯ>`:
-`PRICE_RELEVANCE_RECHECK_DROPPED=false`, `PRICE_RELEVANCE_TEMPERATURE` пусто, переменные
-patch-141 - значения прежние; переменные ПДн, флаги прошлых патчей и переменные patch-135 и
-patch-141 прежние (по хэшам); канал MAX выключен; `/ready` и боты; `documents` здоров;
-маршруты стека; выдержка 2 минуты. Любой сбой - автооткат (`images.lock`, `compose.project.yml`
-и `.env` из бэкапа, `app` на прежнем образе, проверка переменных у `app` - как до патча).
+строка `.env` `PRICE_RELEVANCE_TEMPERATURE=0` -> замена `compose.project.yml` и `images.lock` ->
+новый `app` (одно пересоздание). Проверки: образ равен lock; `docker compose ... exec app
+printenv <ИМЯ>`: `PRICE_RELEVANCE_TEMPERATURE=0`, `PRICE_RELEVANCE_RECHECK_DROPPED=false`,
+переменные patch-141 - значения прежние; переменные ПДн, флаги прошлых патчей и переменные
+patch-135 и patch-141 прежние (по хэшам); канал MAX выключен; `/ready` и боты; `documents`
+здоров; маршруты стека; выдержка 2 минуты. Любой сбой - автооткат (`images.lock`,
+`compose.project.yml` и `.env` из бэкапа, `app` на прежнем образе, проверка переменных у `app` -
+как до патча).
 
 | Код | Значение |
 |---|---|
@@ -226,8 +230,8 @@ done
 `PRICE_RELEVANCE_MAX_NAMES=40`, `WEB_FETCH_MAX_PER_TURN=60`, `WEB_SEARCH_MAX_PER_TURN=60`,
 `WEB_SEARCH_USER_MAX_PER_WINDOW=200`, `SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true`,
 `SUPPLIER_AUTO_ENRICH_ENABLED=true`, `SUPPLIER_DIGEST_SCHEME` - `current` или `v2`, как было);
-`PRICE_RELEVANCE_RECHECK_DROPPED=false`, `PRICE_RELEVANCE_TEMPERATURE=` (пусто): строк `.env`
-патч не задаёт (раздел 3).
+`PRICE_RELEVANCE_TEMPERATURE=0` (строка `.env` патча, раздел 3),
+`PRICE_RELEVANCE_RECHECK_DROPPED=false` (повтор отсеянных не включён).
 
 ### 8.2. Живой бот (выполняет связной)
 
@@ -262,9 +266,9 @@ sudo docker run --rm --network "container:$APP" --memory 512m -e HOME=/tmp \
   --expect /expect.tsv --max-cost-usd 1
 ```
 
-Ключи - как у выбранного варианта раздела 3: `--temperature 0`, если в `.env` вписан
-`PRICE_RELEVANCE_TEMPERATURE=0`; `--recheck`, если `PRICE_RELEVANCE_RECHECK_DROPPED=true`
-(замер берёт их из ключей, а не из `.env`). Без строк `.env` - без этих ключей.
+Без `--temperature` и без `--recheck`: температура 0 уже в `.env` `app`, и замер берёт её из
+окружения контейнера (`--env-file .env`, тот же путь, что у `app`); повтор отсеянных не
+включён.
 
 Приёмка: `relevanceExpectFailedRuns=0` (ни в одном из 10 прогонов нет ложного отсева keep-строки
 и ложного оставления drop-строки). Иначе - числа и `$OUT/expect-errors.tsv` (названия с
@@ -280,8 +284,9 @@ ssh -t pragmatika-ru 'cd ~/patch-144 && sudo bash patch.sh --rollback'
 ```
 
 Возвращает из бэкапа `images.lock` и `compose.project.yml` (побайтно, с прежними правами; две
-новые переменные у прежнего `app` пропадают) и строки `.env` патча (сейчас их нет: `.env` патч
-не менял, правки после патча остаются).
+новые переменные у прежнего `app` пропадают) и строку `.env` патча: если `.env` после патча не
+правили - копия `env-before-patch144` целиком; если правили - только строка
+`PRICE_RELEVANCE_TEMPERATURE`, прочие правки остаются.
 Поднимает `app` на прежнем образе (patch-141), проверяет `/ready`, боты, образы и переменные
 patch-141 у `app`. Шагов с базой нет. Повторный `--rollback` безопасен. Откат откажет (код 3),
 если после патча 144 на бой поставили другой патч: тогда сначала откатить тот.
@@ -293,6 +298,7 @@ B="$(sudo ls -d /root/backups/before-144-* | tail -1)"
 cd /opt/pragmatika-v2/deploy
 sudo cp -a "$B/images.lock" images.lock
 sudo cp -a "$B/compose.project.yml" compose.project.yml
+sudo cp -a "$B/.env" .env
 sudo HOTFIX_DOCX=0 bash hotfix/dc-v2.sh up -d --no-deps app
 sudo docker inspect -f '{{.Config.Image}}' pragmatika-app-1   # образ app из lock .7
 ```
@@ -317,7 +323,7 @@ sudo docker exec pragmatika-app-1 printenv PRICE_RELEVANCE_RECHECK_DROPPED
 - Репетиции на стенде нет. Патч проверен только на заглушке docker
   (`tools/patch-144.test.sh`), сборщике пакета (`tools/build-patch-144-package.test.sh`) и
   переносе образа (`tools/transfer-images-144.test.sh`), не на настоящем Docker и не на бою.
-- Механизм строк `.env` (копия, правка, `printenv`, откат) проверен на заглушке с заполненным
-  списком (группа `filled` теста: `PRICE_RELEVANCE_RECHECK_DROPPED=true`); в этом пакете список
-  пуст.
+- Правка `.env` проверена на синтетических `.env` (ключа нет, есть, уже как надо, правки после
+  патча); боевой `.env` патч видит только на preflight. Ответ шлюза на температуру 0 проверен
+  только замером 5ц 09.12 на .7.
 - Поведение модели на боевых строках - только замер 5ц и живой бот (шаг 4).
