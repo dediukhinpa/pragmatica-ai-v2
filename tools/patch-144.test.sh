@@ -103,10 +103,12 @@ APP141_PAIRS=("$WAIT_KEY=3000" PRICE_RELEVANCE_MAX_NAMES=40 WEB_FETCH_MAX_PER_TU
 # Строки .env патча 144 (ENV_LINES patch.sh): по замеру связного 09.12 - температура 0.
 TEMP_KEY="PRICE_RELEVANCE_TEMPERATURE"
 ENV_PAIRS=("$TEMP_KEY=0")
-# Новые переменные app compose.project.yml пакета (PROJECT_APP_NEW_VARS, обе выключены) и
-# ожидаемые у нового app значения переменных, которые патч не пишет (ENV_EXPECT_DEFAULT).
-NEW_PAIRS=(PRICE_RELEVANCE_RECHECK_DROPPED=false "$TEMP_KEY=")
-EXPECT_PAIRS=(PRICE_RELEVANCE_RECHECK_DROPPED=false)
+# Новые переменные app compose.project.yml пакета (PROJECT_APP_NEW_VARS, все выключены) и
+# ожидаемые у нового app значения переменных, которые патч не пишет (ENV_EXPECT_DEFAULT): повтор
+# отсеянных и прямой маршрут (до «да» владельца).
+DIRECT_KEY="PRICE_RELEVANCE_DIRECT_ROUTE"
+NEW_PAIRS=(PRICE_RELEVANCE_RECHECK_DROPPED=false "$TEMP_KEY=" "$DIRECT_KEY=false")
+EXPECT_PAIRS=(PRICE_RELEVANCE_RECHECK_DROPPED=false "$DIRECT_KEY=false")
 # Повтор отсеянных: патч его не включает; группа filled задаёт его строкой .env (другой вариант).
 FILL_KEY="PRICE_RELEVANCE_RECHECK_DROPPED"
 # printenv у нового app: строки патча, ожидаемые умолчания и переменные patch-141 - по вызову.
@@ -571,7 +573,9 @@ all_old_env() {
   for pair in "${APP141_PAIRS[@]}"; do
     [[ "$(app_env_of "${pair%%=*}")" == "${pair#*=}" ]] || return 1
   done
-  ! grep -qE "^(${NEW_PAIRS[0]%%=*}|${NEW_PAIRS[1]%%=*})=" "$STUB/env/p-app-1"
+  for pair in "${NEW_PAIRS[@]}"; do
+    ! grep -q "^${pair%%=*}=" "$STUB/env/p-app-1" || return 1
+  done
 }
 
 # run <имя> [аргументы patch.sh]: изолированный $HOME (T_HOME - общий); код в RC.
@@ -688,7 +692,8 @@ fi
 assert "списки патча: строка .env - температура 0, повтор выключен (замер связного 09.12)" \
   "grep -qxF 'ENV_LINES=(${ENV_PAIRS[*]})' '$SRC/patch.sh' \
    && grep -qxF 'ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})' '$SRC/patch.sh' \
-   && grep -qxF 'PROJECT_APP_NEW_VARS=(${NEW_PAIRS[*]})' '$SRC/patch.sh' \
+   && [[ \"\$(sed -n '/^PROJECT_APP_NEW_VARS=(/,/)\$/p' '$SRC/patch.sh' | tr -s ' \n' '  ' \
+      | sed 's/ \$//')\" == 'PROJECT_APP_NEW_VARS=(${NEW_PAIRS[*]})' ]] \
    && grep -qx 'PROJECT_APP_NEW_DEFAULTS=()' '$SRC/patch.sh' \
    && grep -qx 'PROJECT_APP_DROPPED_VARS=()' '$SRC/patch.sh'"
 assert "OWNER-RUNBOOK называет строку .env патча и ожидаемые значения" \
@@ -940,7 +945,8 @@ for pair in "livefail|снимка нет" "stagefail|не принял новы
   "noproj-SUPPLIER_DIGEST_SCHEME|services.app.environment.SUPPLIER_DIGEST_SCHEME" \
   "noproj-SUPPLIER_AUTO_ENRICH_ENABLED|services.app.environment.SUPPLIER_AUTO_ENRICH_ENABLED" \
   "noproj-$FILL_KEY|нет-переменной app.$FILL_KEY" \
-  "noproj-PRICE_RELEVANCE_TEMPERATURE|нет-переменной app.PRICE_RELEVANCE_TEMPERATURE"; do
+  "noproj-PRICE_RELEVANCE_TEMPERATURE|нет-переменной app.PRICE_RELEVANCE_TEMPERATURE" \
+  "noproj-$DIRECT_KEY|нет-переменной app.$DIRECT_KEY"; do
   drift="${pair%%|*}"
   STUB_CFG="$drift" stand_refuse "cfg-$drift" "конфигурация compose: $drift" "${pair#*|}"
 done
@@ -1207,6 +1213,8 @@ stand_refuse tsecrets "температура в secrets.env (после .env)" 
   "echo '$TEMP_KEY=1' >\"\$LIVE/secrets.env\""
 stand_refuse trecheck "повтор отсеянных уже включён в .env боя" \
   "значение-не-то app.$FILL_KEY" "echo '$FILL_KEY=true' >>\"\$LIVE/.env\""
+stand_refuse tdirect "прямой маршрут уже включён в .env боя (без «да» в пакете)" \
+  "значение-не-то app.$DIRECT_KEY" "echo '$DIRECT_KEY=true' >>\"\$LIVE/.env\""
 pkg_refuse texpect "температура и в строках .env, и в ожидаемых умолчаниях" \
   "ENV_LINES и ENV_EXPECT_DEFAULT патча называют одну переменную: $TEMP_KEY" \
   "sed -i 's/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=(${NEW_PAIRS[*]})/' \"\$PKG/patch.sh\"
@@ -1221,7 +1229,7 @@ local src="$PKGG"
 PKGG="$TMP/pkg-filled"
 cp -a "$src" "$PKGG"
 ENV_PAIRS=("$FILL_KEY=true")
-EXPECT_PAIRS=(PRICE_RELEVANCE_TEMPERATURE=)
+EXPECT_PAIRS=(PRICE_RELEVANCE_TEMPERATURE= "$DIRECT_KEY=false")
 sed -i -e "s/^ENV_LINES=(.*/ENV_LINES=($FILL_KEY=true)/" \
   -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})/" "$PKGG/patch.sh"
 assert "filled: списки в копии patch.sh заполнены" \
@@ -1307,7 +1315,7 @@ rm "$PKGG/compose.project.yml"
 EXPECT_PAIRS=()
 ENV_PAIRS=()
 sed -i -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=()/" -e "s/^ENV_LINES=(.*/ENV_LINES=()/" \
-  -e "s/^PROJECT_APP_NEW_VARS=(.*/PROJECT_APP_NEW_VARS=()/" "$PKGG/patch.sh"
+  -e "/^PROJECT_APP_NEW_VARS=(/,/)\$/c PROJECT_APP_NEW_VARS=()" "$PKGG/patch.sh"
 assert "noproj: списки в копии patch.sh пусты" \
   "grep -qx 'ENV_EXPECT_DEFAULT=()' '$PKGG/patch.sh' && grep -qx 'ENV_LINES=()' '$PKGG/patch.sh' \
    && grep -qx 'PROJECT_APP_NEW_VARS=()' '$PKGG/patch.sh'"
@@ -1403,6 +1411,11 @@ STUB_ENV_DEL="app:$TEMP_KEY" fail_case tempdel "температуры у нов
   "printenv у нового app: $TEMP_KEY="
 assert "температуры нет: так и сказано" \
   "grep -qF -- \"$TEMP_KEY='нет' (ожидается 0)\" '$TMP/out-tempdel'"
+STUB_ENV_SET="app:$DIRECT_KEY=true" fail_case directset "прямой маршрут у нового app включён" \
+  "printenv у нового app: $DIRECT_KEY="
+assert "прямой маршрут включён: значение названо, .env из копии, у app его нет" \
+  "grep -qF -- \"$DIRECT_KEY='true' (ожидается false)\" '$TMP/out-directset' \
+   && out_has directset 'проверка откат: .env: ok - возвращён из копии' && all_old_env"
 STUB_ENV_SET="app:SUPPLIER_DIGEST_SCHEME=v2" \
   fail_case p141set "переменная patch-141 у нового app изменилась" "SUPPLIER_DIGEST_SCHEME"
 STUB_ENV_DEL="app:WEB_FETCH_MAX_PER_TURN" \

@@ -44,6 +44,8 @@ FILL_KEY="PRICE_RELEVANCE_RECHECK_DROPPED"
 # Строка .env пакета (ENV_LINES сборщика и patch.sh): по замеру связного 09.12 - температура 0.
 TEMP_KEY="PRICE_RELEVANCE_TEMPERATURE"
 TEMP_LINE="$TEMP_KEY=0"
+# Прямой маршрут проверки строк: в compose.project.yml пакета, выключен (до «да» владельца).
+DIRECT_KEY="PRICE_RELEVANCE_DIRECT_ROUTE"
 
 ok() { PASS=$((PASS + 1)); echo "PASS $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
@@ -519,6 +521,10 @@ head_case "compose.project.yml: нет переменной температур
   "sed -i '/PRICE_RELEVANCE_TEMPERATURE/d' \"$PROJ\""
 head_case "compose.project.yml: повтор отсеянных включён по умолчанию" \
   "умолчание не то у $FILL_KEY" "sed -i 's/$FILL_KEY:-false/$FILL_KEY:-true/' \"$PROJ\""
+head_case "compose.project.yml: нет переменной прямого маршрута" \
+  "не добавлена ровно один раз $DIRECT_KEY" "sed -i '/$DIRECT_KEY/d' \"$PROJ\""
+head_case "compose.project.yml: прямой маршрут включён по умолчанию" \
+  "умолчание не то у $DIRECT_KEY" "sed -i 's/$DIRECT_KEY:-false/$DIRECT_KEY:-true/' \"$PROJ\""
 head_case "compose.project.yml: схема сводки не current" "SUPPLIER_DIGEST_SCHEME" \
   "sed -i 's/SUPPLIER_DIGEST_SCHEME:-current/SUPPLIER_DIGEST_SCHEME:-v2/' \"$PROJ\""
 head_case "compose.project.yml: изменена прочая строка" "удалена или изменена строка" \
