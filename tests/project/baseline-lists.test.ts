@@ -64,6 +64,8 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['PRICE_RELEVANCE_TEMPERATURE', undefined],
   // patch-144: прямой маршрут проверки строк (без псевдонимизатора) - выключен.
   ['PRICE_RELEVANCE_DIRECT_ROUTE', 'false'],
+  // patch-145: подбор контрактных предложений по виду товара - выключен.
+  ['CONTRACT_OFFER_KIND_MATCH', 'false'],
   ['PRICE_SEARCH_MIN_COSINE', 0.83],
   ['WEB_ENRICH_MAX_CANDIDATES', 10],
   ['WEB_ENRICH_MAX_QUERIES', 10],

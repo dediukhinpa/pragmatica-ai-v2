@@ -8,6 +8,8 @@ import {
   technologiesOf,
   type OfferingRequest,
 } from '../../kit/domain/shortlist-profile';
+import type { SupplierCard } from '../../kit/domain/supplier-card';
+import { offerKindFit, type OfferKindPair } from './contract-offer-kind';
 import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './deps';
 import { detectShortlistKinds, shortlistRowKinds } from '../../shortlist-supplier-kinds';
 
@@ -21,6 +23,9 @@ import { detectShortlistKinds, shortlistRowKinds } from '../../shortlist-supplie
  * Нет прайсов или часов - вид не определяется, всё как раньше.
  */
 type KindDetectDeps = Partial<Pick<OrderCalcDeps, 'prices' | 'clock' | 'supplierCards'>>;
+
+/** Модель подбора контрактных предложений по виду (patch-145); нет - только правило слов. */
+type OfferKindDeps = Partial<Pick<OrderCalcDeps, 'contractOfferKind'>>;
 
 /** Поля формы заявки, в которых названа технология нанесения (по видам заявок). */
 const TECHNOLOGY_FIELDS = ['personalization_tech', 'application_method', 'tech_colors'] as const;
@@ -50,9 +55,11 @@ export function offeringRequestOf(
  * найденное в пуле (вид или пометка «вид не определён») остаётся у строки.
  */
 export async function withSupplierProfiles(
-  deps: Pick<OrderCalcDeps, 'suppliers' | 'log'> & KindDetectDeps,
+  deps: Pick<OrderCalcDeps, 'suppliers' | 'log'> & KindDetectDeps & OfferKindDeps,
   entries: readonly ShortlistEntry[],
   wanted: OfferingRequest,
+  /** Отмена хода: подбор по виду (patch-145) ответа модели после неё не ждёт. */
+  signal?: AbortSignal,
 ): Promise<ShortlistEntry[]> {
   const ids = entries
     .map((entry) => entry.supplierId)
@@ -68,15 +75,25 @@ export async function withSupplierProfiles(
       list.filter((card) => outsidePool.has(card.id)),
     );
     const technologyKnown = technologiesOf(wanted.technology).size > 0;
-    return entries.map((entry) => {
+    const rows = entries.map((entry) => {
+      const card = cards.get(entry.supplierId);
+      return card === undefined
+        ? { kinds: [] }
+        : shortlistRowKinds(card, found.get(card.id), entry);
+    });
+    // Подбор контрактных предложений по виду (patch-145): без модели - только правило слов.
+    const kindFit =
+      deps.contractOfferKind === undefined
+        ? undefined
+        : await offerKindFit(deps, contractPairs(entries, rows, cards, wanted), signal);
+    return entries.map((entry, index) => {
       const card = cards.get(entry.supplierId);
       const { kindUndetermined: _previous, ...rest } = entry;
-      const row =
-        card === undefined ? { kinds: [] } : shortlistRowKinds(card, found.get(card.id), entry);
+      const row = rows[index] ?? { kinds: [] };
       const kinds = row.kinds;
       // Предложение показывается, только если карточка относит поставщика к этому виду.
-      const offerings = matchOfferings(card?.offerings ?? [], wanted).filter((offering) =>
-        kinds.includes(offering.kind),
+      const offerings = matchOfferings(card?.offerings ?? [], wanted, kindFit).filter(
+        (offering) => kinds.includes(offering.kind),
       );
       return {
         ...rest,
@@ -93,6 +110,29 @@ export async function withSupplierProfiles(
     });
     return [...entries];
   }
+}
+
+/**
+ * Пары на подбор по виду (patch-145): контрактные предложения показанных карточек, которые
+ * относят поставщика к контрактной продукции (иначе предложение всё равно не показывается), на
+ * каждый товар заявки.
+ */
+function contractPairs(
+  entries: readonly ShortlistEntry[],
+  rows: ReadonlyArray<{ kinds: readonly string[] }>,
+  cards: ReadonlyMap<string, SupplierCard>,
+  wanted: OfferingRequest,
+): OfferKindPair[] {
+  const pairs: OfferKindPair[] = [];
+  for (const [index, entry] of entries.entries()) {
+    const card = cards.get(entry.supplierId);
+    if (card === undefined || rows[index]?.kinds.includes('contract') !== true) continue;
+    for (const offering of card.offerings ?? []) {
+      if (offering.kind !== 'contract') continue;
+      for (const product of wanted.products) pairs.push({ product, offering });
+    }
+  }
+  return pairs;
 }
 
 /** Поля форм 11.x, в которых сотрудник называет сам товар («что нужно»). */

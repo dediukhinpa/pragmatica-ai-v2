@@ -172,9 +172,17 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Прямой маршрут проверки строк запрошен, а маршрута страниц нет (patch-144): проверка идёт
   // основным шлюзом.
   price_relevance_direct_route_unavailable: 'warning',
+  // Подбор контрактных предложений по виду (patch-145): сбой пачки - её пары решает прежнее
+  // правило слов; чужой повтор начала названия - переспрос, затем правило слов; подбор включён,
+  // а маршрута страниц нет - только правило слов.
+  contract_offer_kind_failed: 'warning',
+  contract_offer_kind_echo_mismatch: 'warning',
+  contract_offer_kind_route_unavailable: 'warning',
   // info
   price_embeddings_filled: 'info',
   price_relevance_check: 'info',
+  // Итог подбора контрактных предложений за ход: решено словами / моделью / откатом (patch-145).
+  contract_offer_kind_match: 'info',
   // Итог пачек проверки цен (patch-142): ответившие, деления, непроверенные строки - числа.
   price_relevance_batches: 'info',
   // Этап 121: обогащение карточек поставщиков через интернет; сбой не убирает поставщика из списка.
