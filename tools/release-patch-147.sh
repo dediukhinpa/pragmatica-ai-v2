@@ -151,6 +151,7 @@ import collections
 import pathlib
 import re
 import sys
+import textwrap
 
 ROOT = pathlib.Path(sys.argv[1])
 FILES = [ROOT / "deploy/patch-147/patch.sh", ROOT / "tools/build-patch-147-package.sh"]
@@ -269,8 +270,15 @@ if changed:
     extra += "\nНовые умолчания: " + ", ".join(f"`{p}`" for p in changed) + "."
 if dropped:
     extra += "\nУбраны переменные: " + ", ".join(f"`{n}`" for n in dropped) + "."
-block = (f"{BEGIN}\n```text\n{show}\n```\n\nНовые строки `compose.project.yml` "
-         f"(`PROJECT_APP_NEW_VARS`, умолчания): {vars_text}.{extra}\n{END}")
+# Абзацы - по ширине WIDTH (слова и `код` не разрываются).
+prose = textwrap.fill(f"Новые строки `compose.project.yml` (`PROJECT_APP_NEW_VARS`, умолчания): "
+                      f"{vars_text}.", width=WIDTH, break_long_words=False,
+                      break_on_hyphens=False)
+for para in extra.split("\n"):
+    if para:
+        prose += "\n" + textwrap.fill(para, width=WIDTH, break_long_words=False,
+                                      break_on_hyphens=False)
+block = f"{BEGIN}\n```text\n{show}\n```\n\n{prose}\n{END}"
 head, rest = text.split(BEGIN, 1)
 RUNBOOK.write_text(head + block + rest.split(END, 1)[1], encoding="utf-8")
 print("ENV_LINES:", " ".join(env_pairs) or "нет")
