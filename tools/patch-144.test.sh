@@ -100,15 +100,16 @@ APP141_PAIRS=("$WAIT_KEY=3000" PRICE_RELEVANCE_MAX_NAMES=40 WEB_FETCH_MAX_PER_TU
   WEB_SEARCH_MAX_PER_TURN=60 WEB_SEARCH_USER_MAX_PER_WINDOW=200
   SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true SUPPLIER_AUTO_ENRICH_ENABLED=true
   SUPPLIER_DIGEST_SCHEME=current)
-# Строки .env патча 144 (ENV_LINES patch.sh): по замеру связного 09.12 - температура 0.
+# Строки .env патча 144 (ENV_LINES patch.sh): температура 0 (замер связного 09.12) и прямой
+# маршрут проверки строк («да» владельца 09.12).
 TEMP_KEY="PRICE_RELEVANCE_TEMPERATURE"
-ENV_PAIRS=("$TEMP_KEY=0")
-# Новые переменные app compose.project.yml пакета (PROJECT_APP_NEW_VARS, все выключены) и
-# ожидаемые у нового app значения переменных, которые патч не пишет (ENV_EXPECT_DEFAULT): повтор
-# отсеянных и прямой маршрут (до «да» владельца).
 DIRECT_KEY="PRICE_RELEVANCE_DIRECT_ROUTE"
+ENV_PAIRS=("$TEMP_KEY=0" "$DIRECT_KEY=true")
+# Новые переменные app compose.project.yml пакета (PROJECT_APP_NEW_VARS, умолчания выключены) и
+# ожидаемые у нового app значения переменных, которые патч не пишет (ENV_EXPECT_DEFAULT): повтор
+# отсеянных выключен.
 NEW_PAIRS=(PRICE_RELEVANCE_RECHECK_DROPPED=false "$TEMP_KEY=" "$DIRECT_KEY=false")
-EXPECT_PAIRS=(PRICE_RELEVANCE_RECHECK_DROPPED=false "$DIRECT_KEY=false")
+EXPECT_PAIRS=(PRICE_RELEVANCE_RECHECK_DROPPED=false)
 # Повтор отсеянных: патч его не включает; группа filled задаёт его строкой .env (другой вариант).
 FILL_KEY="PRICE_RELEVANCE_RECHECK_DROPPED"
 # printenv у нового app: строки патча, ожидаемые умолчания и переменные patch-141 - по вызову.
@@ -986,7 +987,7 @@ assert "preflight: примерка - отличие только образом
 assert "preflight: состав пакета - lock, compose.project.yml и строка .env температуры" \
   "out_has pre 'из файлов дерева только images.lock (compose.project.yml заменяется: переменные' \
    && out_has pre 'строки .env: ${ENV_PAIRS[*]} - миграций нет' \
-   && out_has pre 'дописать: $TEMP_KEY; заменить: нет; уже так: нет' \
+   && out_has pre 'дописать: $TEMP_KEY $DIRECT_KEY; заменить: нет; уже так: нет' \
    && ! out_has pre 'список строк патча пуст'"
 assert "preflight: переменные patch-135 и patch-141 запомнены" \
   "out_has pre 'переменные до замены: ok - флаги прошлых патчей (и patch-135, patch-141)'"
@@ -1041,13 +1042,14 @@ assert "успех: прочие файлы deploy и дерево миграц�
   "[[ \"\$(tree_without_patched)\" == \"\$W1\" && \$(stat -c %a '$LIVE/.env') == 600 ]]"
 assert "успех: строка температуры дописана в конец .env, прочее побайтно прежнее (600)" \
   "env_expect '$GOLDEN/.env' | cmp -s - '$LIVE/.env' \
-   && [[ \"\$(tail -1 '$LIVE/.env')\" == '${ENV_PAIRS[*]}' ]] \
+   && [[ \"\$(tail -2 '$LIVE/.env' | tr '\n' ' ')\" == '${ENV_PAIRS[*]} ' ]] \
    && out_has good '${ENV_PAIRS[*]} (прочие строки .env прежние)'"
 assert "успех: копия .env до правки рядом с бэкапом (600), равна прежнему .env" \
   "cmp -s '$GOLDEN/.env' '$B/env-before-patch144' \
    && [[ \$(stat -c %a '$B/env-before-patch144') == 600 ]]"
 assert "успех: у нового app температура 0, повтор выключен, patch-141 прежние, printenv" \
   "all_new_env && [[ \"\$(app_env_of $TEMP_KEY)\" == 0 ]] \
+   && [[ \"\$(app_env_of $DIRECT_KEY)\" == true ]] \
    && grep -q \"^переменные патча у app\"\$'\t''ok.*printenv: ${ENV_PAIRS[*]} \
 ${EXPECT_PAIRS[*]}' \
      '$GOOD_RUN/results/checks.tsv' \
@@ -1147,7 +1149,8 @@ T1="$(tree_snapshot)"
 run pre-env --preflight-only
 PRE_RUN="$(ls -d "$(run_dir pre-env)"/patch-144-2* | head -1)"
 assert "preflight: код 0, строка дописывается, бой и .env не тронуты" \
-  "[[ $RC -eq 0 ]] && out_has pre-env 'дописать: $TEMP_KEY; заменить: нет; уже так: нет' \
+  "[[ $RC -eq 0 ]] \
+   && out_has pre-env 'дописать: $TEMP_KEY $DIRECT_KEY; заменить: нет; уже так: нет' \
    && no_mutation pre-env && [[ \"\$(tree_snapshot)\" == \"\$T1\" ]]"
 assert "preflight: копии .env в каталоге запуска нет, секретов нет (кроме списка маскировки)" \
   "[[ -z \"\$(find '$PRE_RUN' -name .env)\" ]] \
@@ -1190,7 +1193,7 @@ cp "$LIVE/.env" "$TMP/env-temp07"
 T_HOME=treplace run treplace
 assert "температура 0.7 в .env: код 0, заменена на месте, прочее побайтно прежнее" \
   "[[ $RC -eq 0 ]] && grep -qx '$TEMP_KEY=0.7' '$TMP/env-temp07' \
-   && out_has treplace 'дописать: нет; заменить: $TEMP_KEY' \
+   && out_has treplace 'дописать: $DIRECT_KEY; заменить: $TEMP_KEY' \
    && env_expect '$TMP/env-temp07' | cmp -s - '$LIVE/.env' \
    && [[ \$(grep -c '^$TEMP_KEY=' '$LIVE/.env') -eq 1 ]] \
    && [[ \"\$(app_env_of $TEMP_KEY)\" == 0 ]] && all_new_env"
@@ -1199,22 +1202,39 @@ assert "температура 0.7 в .env: --rollback код 0, .env прежн
   "[[ $RC -eq 0 ]] && cmp -s '$TMP/env-temp07' '$LIVE/.env' && all_old"
 # Строка уже как у патча (владелец вписал заранее): .env не трогается, откат его не меняет.
 reset_stand
-echo "${ENV_PAIRS[*]}" >>"$LIVE/.env"
+printf '%s\n' "${ENV_PAIRS[@]}" >>"$LIVE/.env"
 cp "$LIVE/.env" "$TMP/env-tready"
 T_HOME=tready run tready
-assert "температура 0 уже в .env: код 0, .env побайтно прежний, у app 0" \
+assert "строки патча уже в .env: код 0, .env побайтно прежний, у app температура 0 и маршрут" \
   "[[ $RC -eq 0 ]] && cmp -s '$TMP/env-tready' '$LIVE/.env' \
-   && out_has tready 'уже так: $TEMP_KEY' && out_has tready '.env не изменился' && all_new_env"
+   && out_has tready 'уже так: $TEMP_KEY $DIRECT_KEY' && out_has tready '.env не изменился' \
+   && all_new_env"
 T_HOME=tready run tready-rb --rollback
-assert "температура 0 уже в .env: --rollback .env не меняет" \
+assert "строки патча уже в .env: --rollback .env не меняет" \
   "[[ $RC -eq 0 ]] && cmp -s '$TMP/env-tready' '$LIVE/.env' && all_old"
 stand_refuse tsecrets "температура в secrets.env (после .env)" \
   "заданы в env-файлах после .env: $TEMP_KEY (secrets.env)" \
   "echo '$TEMP_KEY=1' >\"\$LIVE/secrets.env\""
 stand_refuse trecheck "повтор отсеянных уже включён в .env боя" \
   "значение-не-то app.$FILL_KEY" "echo '$FILL_KEY=true' >>\"\$LIVE/.env\""
-stand_refuse tdirect "прямой маршрут уже включён в .env боя (без «да» в пакете)" \
-  "значение-не-то app.$DIRECT_KEY" "echo '$DIRECT_KEY=true' >>\"\$LIVE/.env\""
+# Прямой маршрут в .env боя выключен явно: обычная строка патча - заменена на месте, откат
+# возвращает false (умолчание compose тоже false - без строки .env маршрут выключен).
+reset_stand
+sed -i "0,/^$WAIT_KEY=/s//$DIRECT_KEY=false\n&/" "$LIVE/.env"
+cp "$LIVE/.env" "$TMP/env-dfalse"
+T_HOME=dfalse run dfalse
+assert "прямой маршрут false в .env: код 0, заменён на true на месте, у app true" \
+  "[[ $RC -eq 0 ]] && grep -qx '$DIRECT_KEY=false' '$TMP/env-dfalse' \
+   && out_has dfalse 'дописать: $TEMP_KEY; заменить: $DIRECT_KEY' \
+   && env_expect '$TMP/env-dfalse' | cmp -s - '$LIVE/.env' \
+   && [[ \$(grep -c '^$DIRECT_KEY=' '$LIVE/.env') -eq 1 ]] \
+   && [[ \"\$(app_env_of $DIRECT_KEY)\" == true ]] && all_new_env"
+T_HOME=dfalse run dfalse-rb --rollback
+assert "прямой маршрут false в .env: --rollback код 0, .env прежний (false), у app его нет" \
+  "[[ $RC -eq 0 ]] && cmp -s '$TMP/env-dfalse' '$LIVE/.env' && all_old && all_old_env"
+stand_refuse dsecrets "прямой маршрут в secrets.env (после .env)" \
+  "заданы в env-файлах после .env: $DIRECT_KEY (secrets.env)" \
+  "echo '$DIRECT_KEY=true' >\"\$LIVE/secrets.env\""
 pkg_refuse texpect "температура и в строках .env, и в ожидаемых умолчаниях" \
   "ENV_LINES и ENV_EXPECT_DEFAULT патча называют одну переменную: $TEMP_KEY" \
   "sed -i 's/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=(${NEW_PAIRS[*]})/' \"\$PKG/patch.sh\"
@@ -1411,11 +1431,11 @@ STUB_ENV_DEL="app:$TEMP_KEY" fail_case tempdel "температуры у нов
   "printenv у нового app: $TEMP_KEY="
 assert "температуры нет: так и сказано" \
   "grep -qF -- \"$TEMP_KEY='нет' (ожидается 0)\" '$TMP/out-tempdel'"
-STUB_ENV_SET="app:$DIRECT_KEY=true" fail_case directset "прямой маршрут у нового app включён" \
+STUB_ENV_SET="app:$DIRECT_KEY=false" fail_case directoff "прямой маршрут у нового app выключен" \
   "printenv у нового app: $DIRECT_KEY="
-assert "прямой маршрут включён: значение названо, .env из копии, у app его нет" \
-  "grep -qF -- \"$DIRECT_KEY='true' (ожидается false)\" '$TMP/out-directset' \
-   && out_has directset 'проверка откат: .env: ok - возвращён из копии' && all_old_env"
+assert "прямой маршрут выключен: значение названо, .env из копии, у app его нет" \
+  "grep -qF -- \"$DIRECT_KEY='false' (ожидается true)\" '$TMP/out-directoff' \
+   && out_has directoff 'проверка откат: .env: ok - возвращён из копии' && all_old_env"
 STUB_ENV_SET="app:SUPPLIER_DIGEST_SCHEME=v2" \
   fail_case p141set "переменная patch-141 у нового app изменилась" "SUPPLIER_DIGEST_SCHEME"
 STUB_ENV_DEL="app:WEB_FETCH_MAX_PER_TURN" \

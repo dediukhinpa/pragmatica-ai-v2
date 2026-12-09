@@ -44,8 +44,10 @@ FILL_KEY="PRICE_RELEVANCE_RECHECK_DROPPED"
 # Строка .env пакета (ENV_LINES сборщика и patch.sh): по замеру связного 09.12 - температура 0.
 TEMP_KEY="PRICE_RELEVANCE_TEMPERATURE"
 TEMP_LINE="$TEMP_KEY=0"
-# Прямой маршрут проверки строк: в compose.project.yml пакета, выключен (до «да» владельца).
+# Прямой маршрут проверки строк: умолчание compose.project.yml - false, строка .env пакета -
+# true («да» владельца 09.12).
 DIRECT_KEY="PRICE_RELEVANCE_DIRECT_ROUTE"
+DIRECT_LINE="$DIRECT_KEY=true"
 
 ok() { PASS=$((PASS + 1)); echo "PASS $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
@@ -372,7 +374,7 @@ assert "архив: режим 600, корень patch-package/" \
 assert "вывод сборки: прежнее состояние, lock, compose.project.yml и строка .env" \
   "grep -q 'прежнее состояние: $VER_FROM (patch-141), платформа 1.3.3' '$TMP/out.log' \
    && grep -q 'из файлов дерева только images.lock (compose.project.yml заменяется: 1) и' \
-     '$TMP/out.log' && grep -q 'строки .env: $TEMP_LINE, миграций нет' '$TMP/out.log' \
+     '$TMP/out.log' && grep -q 'строки .env: $TEMP_LINE $DIRECT_LINE, миграций нет' '$TMP/out.log' \
    && ! grep -q 'BUILD144_KNOWN_LOCKS' '$TMP/out.log'"
 mkdir -p "$TMP/unpack"
 tar -C "$TMP/unpack" -xzf "$TMP/p.tgz"
@@ -552,6 +554,10 @@ head_case "в .env.example нет переменной температуры" \
   "нет $TEMP_KEY: переменная не описана" "sed -i '/^#\\?$TEMP_KEY=/d' \"$ENVX\""
 head_case "в runbook нет строки .env температуры" "нет «$TEMP_LINE»" \
   "sed -i 's/$TEMP_LINE/$TEMP_KEY/g' \"\$REPO/deploy/patch-144/OWNER-RUNBOOK.md\""
+head_case "в runbook нет строки .env прямого маршрута" "нет «$DIRECT_LINE»" \
+  "sed -i 's/$DIRECT_LINE/$DIRECT_KEY/g' \"\$REPO/deploy/patch-144/OWNER-RUNBOOK.md\""
+head_case "в .env.example нет переменной прямого маршрута" \
+  "нет $DIRECT_KEY: переменная не описана" "sed -i '/^#\\?$DIRECT_KEY=/d' \"$ENVX\""
 head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика" \
   "PROJECT_APP_NEW_VARS в HEAD:deploy/patch-144/patch.sh не тот" \
   "sed -i 's/^PROJECT_APP_NEW_VARS=($FILL_KEY=false/PROJECT_APP_NEW_VARS=($FILL_KEY=true/' \
