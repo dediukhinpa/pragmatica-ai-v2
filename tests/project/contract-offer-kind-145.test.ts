@@ -40,10 +40,11 @@ import { PlatformModelGateway } from '../../src/model-clients';
 import { parseKindExpect, type ExpectPair } from '../../eval/contract-offer-kind/expect';
 
 /**
- * patch-145: подбор контрактных предложений карточек по виду товара. Полное совпадение слов -
- * без модели; остальное решает модель (повтор начала названия сверяет код); сбой - прежнее
- * правило слов и событие. За переменной `CONTRACT_OFFER_KIND_MATCH`, только прямой маршрут.
- * Названия вымышленные (эталон `eval/contract-offer-kind/synthetic.tsv`); модель - двойник.
+ * patch-145: подбор контрактных предложений карточек по виду товара. Все пары решает модель
+ * (повтор начала названия сверяет код), подошедшие по словам - тоже: `other` их снимает; без
+ * ответа модели - прежнее правило слов и событие. За переменной `CONTRACT_OFFER_KIND_MATCH`,
+ * только прямой маршрут. Названия вымышленные (эталон `eval/contract-offer-kind/synthetic.tsv`);
+ * модель - двойник.
  */
 
 const ROOT = join(import.meta.dir, '..', '..');
@@ -139,8 +140,8 @@ describe('синтетический эталон (patch-145)', () => {
     const match = SYNTHETIC.filter((pair) => pair.outcome === 'match');
     expect(nomatch.length).toBeGreaterThanOrEqual(MIN_PAIRS / 2);
     expect(match.length).toBeGreaterThanOrEqual(MIN_PAIRS / 2);
-    // Слова решают первыми и без модели (задание владельца): их прежние ложные совпадения -
-    // однословный товар внутри названия аксессуара - остаются, модель их не видит.
+    // Ложные совпадения прежнего правила слов - однословный товар внутри названия аксессуара
+    // или предмета в форме товара: их снимает подтверждение моделью (замер 5ш на бою).
     const wordsWrong = nomatch.filter((pair) =>
       matchesProductWords(offer(pair.offer), pair.product),
     );
@@ -151,7 +152,7 @@ describe('синтетический эталон (patch-145)', () => {
     expect(matchesProductWords(offer('Кружки керамические'), 'кружка с логотипом')).toBe(false);
   });
 
-  test('модель по эталону: все пары решены верно, слова - без вызова модели', async () => {
+  test('модель по эталону: все пары решены верно, пары слов подтверждает модель', async () => {
     const model = byEtalon();
     const { deps, events } = depsWith(model);
     const outcome = await decideOfferKinds(deps, SYNTHETIC.map(pairOf));
@@ -160,27 +161,30 @@ describe('синтетический эталон (patch-145)', () => {
     );
     for (const pair of SYNTHETIC) {
       const verdict = outcome.verdictOf(offer(pair.offer), pair.product);
-      const words = byWords.includes(pair);
       expect({ pair, verdict }).toEqual({
         pair,
-        verdict: words
-          ? { matched: true, source: 'words' }
-          : { matched: pair.outcome === 'match', source: 'model' },
+        verdict: { matched: pair.outcome === 'match', source: 'model' },
       });
     }
-    expect(byWords.length).toBeGreaterThan(0);
-    for (const pair of byWords) expect(model.names).not.toContain(pair.offer);
-    expect(outcome.stats).toMatchObject({
-      byWords: byWords.length,
-      byModel: SYNTHETIC.length - byWords.length,
+    expect(byWords.length).toBeGreaterThan(WORDS_FALSE_MATCHES.length);
+    // Пары слов идут в те же пачки, что и остальные: вызовов не больше, чем по товарам.
+    expect(model.names.sort()).toEqual(SYNTHETIC.map((pair) => pair.offer).sort());
+    const counts = {
+      byWords: 0,
+      byModel: SYNTHETIC.length,
       byFallback: 0,
+      wordsConfirmed: byWords.length - WORDS_FALSE_MATCHES.length,
+      wordsRejected: WORDS_FALSE_MATCHES.length,
+    };
+    expect(outcome.stats).toMatchObject({
+      ...counts,
       // Товаров в эталоне больше 12 (`PRICE_RELEVANCE_MAX_ITEMS`) - две пачки.
       calls: 2,
       failedCalls: 0,
       echoMismatch: 0,
     });
     const summary = events.find((item) => item.event === CONTRACT_OFFER_KIND_EVENT);
-    expect(summary?.fields).toMatchObject({ byWords: byWords.length, byFallback: 0 });
+    expect(summary?.fields).toMatchObject(counts);
     // В журнале только числа: ни товаров, ни названий.
     for (const value of Object.values(summary?.fields ?? {})) expect(typeof value).toBe('number');
   });
@@ -195,6 +199,30 @@ describe('синтетический эталон (patch-145)', () => {
       source: 'model',
     });
   });
+
+  test('пара слов и ответ other - не подходит; same - подтверждена', async () => {
+    const pairs = [
+      { product: 'кружки', offering: offer('Брелоки в форме кружки') },
+      { product: 'кружка с логотипом', offering: offer('Кружка') },
+    ];
+    for (const { product, offering } of pairs) {
+      expect(matchesProductWords(offering, product)).toBe(true);
+    }
+    const { deps, events } = depsWith(byEtalon());
+    const outcome = await decideOfferKinds(deps, pairs);
+    expect(outcome.verdictOf(offer('Брелоки в форме кружки'), 'кружки')).toEqual({
+      matched: false,
+      source: 'model',
+    });
+    expect(outcome.verdictOf(offer('Кружка'), 'кружка с логотипом')).toEqual({
+      matched: true,
+      source: 'model',
+    });
+    const counts = { byWords: 0, byModel: 2, wordsConfirmed: 1, wordsRejected: 1 };
+    expect(outcome.stats).toMatchObject(counts);
+    const summary = events.find((item) => item.event === CONTRACT_OFFER_KIND_EVENT);
+    expect(summary?.fields).toMatchObject(counts);
+  });
 });
 
 describe('откат на правило слов (patch-145)', () => {
@@ -203,19 +231,34 @@ describe('откат на правило слов (patch-145)', () => {
     { product: 'кружка с логотипом', offering: offer('Кружка') },
   ];
 
-  test('сбой модели - прежнее правило слов и событие, слова по-прежнему подходят', async () => {
+  /** Итог без ответа модели: пара слов остаётся, не подошедшая по словам - нет. */
+  const expectWordsKept = (outcome: Awaited<ReturnType<typeof decideOfferKinds>>): void => {
+    expect(outcome.verdictOf(offer('Кружки керамические'), 'кружка с логотипом')).toEqual({
+      matched: false,
+      source: 'fallback',
+    });
+    expect(outcome.verdictOf(offer('Кружка'), 'кружка с логотипом')).toEqual({
+      matched: true,
+      source: 'words',
+    });
+    expect(outcome.stats).toMatchObject({
+      byWords: 1,
+      byModel: 0,
+      byFallback: 1,
+      wordsConfirmed: 0,
+      wordsRejected: 0,
+    });
+  };
+
+  test('сбой модели - прежнее правило слов и событие: пара слов остаётся', async () => {
     const broken: ContractOfferKindChecker = {
       check: () => Promise.reject(new Error('gateway_down')),
     };
     const { deps, events } = depsWith(broken);
     const outcome = await decideOfferKinds(deps, PAIRS);
-    expect(outcome.verdictOf(offer('Кружки керамические'), 'кружка с логотипом')).toEqual({
-      matched: false,
-      source: 'fallback',
-    });
-    expect(outcome.verdictOf(offer('Кружка'), 'кружка с логотипом')?.source).toBe('words');
+    expectWordsKept(outcome);
     expect(events.map((item) => item.event)).toContain('contract_offer_kind_failed');
-    expect(outcome.stats).toMatchObject({ byWords: 1, byModel: 0, byFallback: 1, failedCalls: 1 });
+    expect(outcome.stats).toMatchObject({ failedCalls: 1 });
   });
 
   test('негодный и пустой ответ - сбой с кодом, откат', async () => {
@@ -225,19 +268,18 @@ describe('откат на правило слов (patch-145)', () => {
     ] as const) {
       const { deps, events } = depsWith({ check: () => Promise.resolve(answer) });
       const outcome = await decideOfferKinds(deps, PAIRS);
-      expect(outcome.stats.byFallback).toBe(1);
+      expectWordsKept(outcome);
       const failed = events.find((item) => item.event === 'contract_offer_kind_failed');
-      expect(failed?.fields).toMatchObject({ code, sent: 1 });
+      // Пара слов уходит в ту же пачку: два названия в одном вызове.
+      expect(failed?.fields).toMatchObject({ code, sent: 2 });
     }
   });
 
   test('пропущенный ключ и неизвестный ответ - откат, а не совпадение', async () => {
-    const { deps } = depsWith(new FakeKindModel(() => 'maybe'));
-    const outcome = await decideOfferKinds(deps, PAIRS);
-    expect(outcome.verdictOf(offer('Кружки керамические'), 'кружка с логотипом')?.matched).toBe(
-      false,
-    );
-    expect(outcome.stats.byFallback).toBe(1);
+    for (const grade of [() => 'maybe', () => undefined]) {
+      const { deps } = depsWith(new FakeKindModel(grade));
+      expectWordsKept(await decideOfferKinds(deps, PAIRS));
+    }
   });
 
   test('нет модели - вызовов нет, журнал молчит, решают слова', async () => {
@@ -282,6 +324,26 @@ describe('сверка повтора начала названия (patch-145)'
       expect(outcome.verdictOf(offer(NAMES[0] ?? ''), 'кружка с логотипом')?.matched).toBe(false);
     }
   });
+
+  test('пара слов: other с чужим повтором не снимает её, после переспроса - снимает', async () => {
+    const words = [{ product: 'кружка с логотипом', offering: offer('Кружка') }];
+    const stuck = new FakeKindModel(() => 'other', () => 'Ложки чайные');
+    const kept = await decideOfferKinds(depsWith(stuck).deps, words);
+    expect(stuck.inputs).toHaveLength(2);
+    expect(kept.verdictOf(offer('Кружка'), 'кружка с логотипом')).toEqual({
+      matched: true,
+      source: 'words',
+    });
+    const late = new FakeKindModel(() => 'other', (name, call) =>
+      call === 1 ? 'Ложки чайные' : echoOf(name),
+    );
+    const dropped = await decideOfferKinds(depsWith(late).deps, words);
+    expect(dropped.verdictOf(offer('Кружка'), 'кружка с логотипом')).toEqual({
+      matched: false,
+      source: 'model',
+    });
+    expect(dropped.stats).toMatchObject({ wordsRejected: 1, echoRetryCalls: 1 });
+  });
 });
 
 describe('пределы пачки и хода (patch-145)', () => {
@@ -299,6 +361,32 @@ describe('пределы пачки и хода (patch-145)', () => {
       expect(input.items.reduce((sum, item) => sum + item.names.length, 0)).toBeLessThanOrEqual(40);
     }
     expect(outcome.stats).toMatchObject({ overLimit: extra, byFallback: extra });
+  });
+
+  test('пары слов входят в общий предел; сверх него - решают слова', async () => {
+    const pairs = [
+      { product: 'кружка с логотипом', offering: offer('Кружка') },
+      { product: 'кружки', offering: offer('Брелоки в форме кружки') },
+      { product: 'кружка с логотипом', offering: offer('Кружки керамические') },
+    ];
+    const model = new FakeKindModel(() => 'other');
+    const outcome = await decideOfferKinds(depsWith(model).deps, pairs, { maxCandidates: 1 });
+    expect(model.names).toEqual(['Кружка']);
+    expect(outcome.verdictOf(offer('Кружка'), 'кружка с логотипом')).toEqual({
+      matched: false,
+      source: 'model',
+    });
+    expect(outcome.verdictOf(offer('Брелоки в форме кружки'), 'кружки')).toEqual({
+      matched: true,
+      source: 'words',
+    });
+    expect(outcome.stats).toMatchObject({
+      overLimit: 2,
+      byWords: 1,
+      byFallback: 1,
+      byModel: 1,
+      wordsRejected: 1,
+    });
   });
 
   test('одно название у разных поставщиков уходит модели один раз', async () => {
@@ -363,8 +451,18 @@ describe('шорт-лист: предложения по виду (patch-145)', 
     const { rows, events } = await profiles(model);
     const names = rows.map((row) => (row.offerings ?? []).map((one) => one.name));
     expect(names).toEqual([['Кружки керамические'], ['Кружка'], []]);
-    expect(model.names.sort()).toEqual(['Кружки керамические', 'Подставки под кружки']);
+    // Пара слов («Кружка») тоже уходит модели - на подтверждение.
+    expect(model.names.sort()).toEqual(['Кружка', 'Кружки керамические', 'Подставки под кружки']);
     expect(events.map((item) => item.event)).toContain(CONTRACT_OFFER_KIND_EVENT);
+  });
+
+  test('модель сняла пару слов - предложения нет в шорт-листе', async () => {
+    const model = new FakeKindModel((_product, name) => (name === 'Кружка' ? 'other' : 'same'));
+    const { rows, events } = await profiles(model);
+    const names = rows.map((row) => (row.offerings ?? []).map((one) => one.name));
+    expect(names).toEqual([['Кружки керамические', 'Подставки под кружки'], [], []]);
+    const summary = events.find((item) => item.event === CONTRACT_OFFER_KIND_EVENT);
+    expect(summary?.fields).toMatchObject({ wordsConfirmed: 0, wordsRejected: 1 });
   });
 
   test('сбой модели - шорт-лист цел, предложения как по прежнему правилу', async () => {
@@ -377,10 +475,10 @@ describe('шорт-лист: предложения по виду (patch-145)', 
     expect(events.map((item) => item.event)).not.toContain('shortlist_profiles_failed');
   });
 
-  test('совпадение по виду дополняет слова, нанесение не затрагивает', () => {
+  test('подбор по виду решает вместо слов, без него - слова; нанесение не затрагивает', () => {
     const offerings = [offer('Кружки керамические'), offer('Кружка')];
-    const none = matchOfferings(offerings, WANTED, () => false).map((one) => one.name);
-    expect(none).toEqual(matchOfferings(offerings, WANTED).map((one) => one.name));
+    expect(matchOfferings(offerings, WANTED).map((one) => one.name)).toEqual(['Кружка']);
+    expect(matchOfferings(offerings, WANTED, () => false)).toEqual([]);
     const all = matchOfferings(offerings, WANTED, () => true).map((one) => one.name);
     expect(all).toEqual(['Кружки керамические', 'Кружка']);
     const branding: SupplierOffering = { kind: 'branding', name: 'Тампопечать' };
@@ -548,9 +646,13 @@ describe('промпт подбора по виду (patch-145)', () => {
     expect(system).toContain('«изготовление», «пошив» в названии вид не меняют');
   });
 
-  test('другой вид: аксессуар, тара, предмет-изображение, другое значение, категория', async () => {
+  test('другой вид: аксессуар, тара, изображение, услуга, другое значение, категория', async () => {
     const { system } = await prompt();
-    expect(system).toContain('аксессуар, деталь или часть товара');
+    expect(system).toContain('принадлежность или аксессуар к товару, его деталь или часть');
+    expect(system).toContain('изображение или форма товара');
+    expect(system).toContain('услуга или занятие вместо');
+    expect(system).toContain('изготовление самого товара - тот же');
+    expect(system).toContain('Совпало слово - это ещё не тот же вид');
     expect(system).toContain('тара или упаковка для товара');
     expect(system).toContain('предмет в форме');
     expect(system).toContain('то же слово в другом');
@@ -562,6 +664,10 @@ describe('промпт подбора по виду (patch-145)', () => {
     expect(system).toContain('Сразу после key пиши n - первые три');
     expect(system).toContain('Порядок полей: key, n, kind, grade.');
     expect(system).not.toMatch(/кружк/i);
+    // Названия из эталона в промпт не попадают ни одно дословно: замер остаётся честным.
+    const lower = system.toLowerCase();
+    const leaked = SYNTHETIC.filter((pair) => lower.includes(pair.offer.toLowerCase()));
+    expect(leaked).toEqual([]);
     const request = models.requests[0];
     expect(request?.threadId).toBe(CONTRACT_OFFER_KIND_THREAD_ID);
     expect(request?.maxTokens).toBe(contractOfferKindAnswerTokens(INPUT));

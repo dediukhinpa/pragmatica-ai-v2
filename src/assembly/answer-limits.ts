@@ -1,4 +1,5 @@
 import type { ModelRequest, ModelResponse, ModelStreamEvent } from '@business-ai/core';
+import { baseThreadIdOf } from '../kit/adapters/litellm/call-thread';
 import { CONTRACT_OFFER_KIND_THREAD_ID } from '../kit/adapters/litellm/contract-offer-kind-model';
 import { PRICE_RELEVANCE_THREAD_ID } from '../kit/adapters/litellm/price-relevance-model';
 import { SHORTLIST_COMPARE_THREAD_ID } from '../kit/adapters/litellm/shortlist-model-comparer';
@@ -68,10 +69,17 @@ export function withOwnCeiling(
   return { ...body, max_tokens: GUARDED_ROUTE_MAX_TOKENS };
 }
 
-/** Свой ли потолок у запроса: тред вызова со схемой и явный `maxTokens`. */
+/**
+ * Свой ли потолок у запроса: тред вызова со схемой и явный `maxTokens`. Тред вызова
+ * `<id>:<uuid>` (`PSEUDONYMIZER_THREAD_PER_CALL`, patch-145) сверяется по постоянному id.
+ */
 function hasOwnCeiling(request: unknown): boolean {
   const { threadId, maxTokens } = (request ?? {}) as Partial<ModelRequest>;
-  return typeof threadId === 'string' && CEILED_THREAD_IDS.has(threadId) && maxTokens !== undefined;
+  return (
+    typeof threadId === 'string' &&
+    CEILED_THREAD_IDS.has(baseThreadIdOf(threadId)) &&
+    maxTokens !== undefined
+  );
 }
 
 /**
@@ -88,13 +96,17 @@ export function setThreadTemperature(threadId: string, value: number | undefined
   else threadTemperatures.set(threadId, value);
 }
 
-/** Тело запроса с температурой треда; у треда без настройки - то же тело. */
+/**
+ * Тело запроса с температурой треда; у треда без настройки - то же тело. Тред вызова
+ * `<id>:<uuid>` (patch-145) получает температуру своего постоянного id.
+ */
 export function withThreadTemperature(
   body: Record<string, unknown>,
   request: unknown,
 ): Record<string, unknown> {
   const { threadId } = (request ?? {}) as Partial<ModelRequest>;
-  const value = typeof threadId === 'string' ? threadTemperatures.get(threadId) : undefined;
+  const value =
+    typeof threadId === 'string' ? threadTemperatures.get(baseThreadIdOf(threadId)) : undefined;
   return value === undefined ? body : { ...body, temperature: value };
 }
 
@@ -186,7 +198,9 @@ function patchGateway(proto: Patchable): void {
     const body = buildBody.apply(this, args) as Record<string, unknown>;
     const main = isMainRoute(this);
     if (hasOwnCeiling(args[0])) return withThreadTemperature(withOwnCeiling(body, main), args[0]);
-    return main ? withAnswerFloor(body) : withRouteLimit(body);
+    // Температура треда и без своего потолка (patch-145, прямой маршрут плана запросов,
+    // классификации выдачи и правки текстов сайта); у треда без настройки тело прежнее.
+    return withThreadTemperature(main ? withAnswerFloor(body) : withRouteLimit(body), args[0]);
   };
   proto['complete'] = async function trackedComplete(
     this: unknown,

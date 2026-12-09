@@ -10,8 +10,12 @@ import {
   type PriceMailAssessor,
 } from '../../ports/price-mail-assessor';
 import { type ModelGateway } from '@business-ai/core';
+import { persistentThreadIds, type CallThreadIds } from './call-thread';
 
-/** Общий тред запросов оценки писем: токены псевдонимизации стабильны в его рамках. */
+/**
+ * Общий тред запросов оценки писем: токены псевдонимизации стабильны в его рамках.
+ * При `PSEUDONYMIZER_THREAD_PER_CALL` - префикс тредов вызовов (`<id>:<uuid>`, patch-145).
+ */
 export const PRICE_MAIL_ASSESS_THREAD_ID = 'price-mail-assessment';
 /** Ответ - короткий JSON из двух полей. */
 const ASSESS_ANSWER_MAX_TOKENS = 80;
@@ -89,6 +93,8 @@ export class ModelPriceMailAssessor implements PriceMailAssessor {
     private readonly models: ModelGateway,
     /** Алиас модели агента «Прайсы» (`PRICES_MODEL`). */
     private readonly model: string,
+    /** Id треда псевдонимизации на вызов (patch-145); по умолчанию постоянный, как прежде. */
+    private readonly threadIds: CallThreadIds = persistentThreadIds,
   ) {}
 
   async assess(
@@ -99,7 +105,7 @@ export class ModelPriceMailAssessor implements PriceMailAssessor {
     const response = await this.models.complete(
       {
         model: this.model,
-        threadId: PRICE_MAIL_ASSESS_THREAD_ID,
+        threadId: this.threadIds(PRICE_MAIL_ASSESS_THREAD_ID),
         maxTokens: ASSESS_ANSWER_MAX_TOKENS,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },

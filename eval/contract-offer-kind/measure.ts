@@ -64,6 +64,8 @@ const STAT_FIELDS: ReadonlyArray<keyof OfferKindStats> = [
   'byModel',
   'byFallback',
   'modelMatched',
+  'wordsConfirmed',
+  'wordsRejected',
   'overLimit',
   'calls',
   'failedCalls',
@@ -143,8 +145,8 @@ export interface KindRun {
   errorIds?: string[] | undefined;
 }
 
-/** Строка числа подбора для stdout. */
-function statsLine(stats: OfferKindStats): string {
+/** Строка чисел подбора прогона для stdout (те же поля, что в журнале app). */
+export function statsLine(stats: OfferKindStats): string {
   return STAT_FIELDS.map((name) => `${name}=${stats[name]}`).join(' ');
 }
 

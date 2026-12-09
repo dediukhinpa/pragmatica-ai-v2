@@ -66,6 +66,10 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['PRICE_RELEVANCE_DIRECT_ROUTE', 'false'],
   // patch-145: подбор контрактных предложений по виду товара - выключен.
   ['CONTRACT_OFFER_KIND_MATCH', 'false'],
+  // patch-145: свой тред псевдонимизатора на вызов - выключен.
+  ['PSEUDONYMIZER_THREAD_PER_CALL', 'false'],
+  // patch-145: прямой маршрут тредов - пусто (все треды через псевдонимизатор, как прежде).
+  ['MODEL_DIRECT_ROUTE_THREADS', undefined],
   ['PRICE_SEARCH_MIN_COSINE', 0.83],
   ['WEB_ENRICH_MAX_CANDIDATES', 10],
   ['WEB_ENRICH_MAX_QUERIES', 10],

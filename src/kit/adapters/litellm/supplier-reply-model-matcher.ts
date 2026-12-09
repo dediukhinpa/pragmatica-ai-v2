@@ -5,8 +5,12 @@ import type {
   SupplierReplyMatchInput,
   SupplierReplyMatchOptions,
 } from '../../ports/supplier-reply-matcher';
+import { isCallThreadOf, persistentThreadIds, type CallThreadIds } from './call-thread';
 
-/** Общий тред запросов сверки: токены псевдонимизации стабильны в его рамках. */
+/**
+ * Общий тред запросов сверки: токены псевдонимизации стабильны в его рамках.
+ * При `PSEUDONYMIZER_THREAD_PER_CALL` - префикс тредов вызовов (`<id>:<uuid>`, patch-145).
+ */
 export const SUPPLIER_REPLY_MATCH_THREAD_ID = 'supplier-reply-match';
 
 /** Системная инструкция: письма - данные, ответ - один JSON-объект. */
@@ -52,7 +56,20 @@ export class ModelSupplierReplyMatcher implements SupplierReplyMatcher {
     private readonly models: ModelGateway,
     /** Алиас модели агента «Поиск поставщика». */
     private readonly model: string,
+    /** Id треда псевдонимизации на вызов (patch-145); по умолчанию постоянный, как прежде. */
+    private readonly threadIds: CallThreadIds = persistentThreadIds,
   ) {}
+
+  /**
+   * Тред попытки: повтор пачки - тред первой попытки (ключ из её ответа), иначе новый. Чужой
+   * ключ (не тред сверки) не принимается: тредом вызова становится только свой id.
+   */
+  private threadOf(callKey: string | undefined): string {
+    if (callKey !== undefined && isCallThreadOf(callKey, SUPPLIER_REPLY_MATCH_THREAD_ID)) {
+      return callKey;
+    }
+    return this.threadIds(SUPPLIER_REPLY_MATCH_THREAD_ID);
+  }
 
   async match(
     input: SupplierReplyMatchInput,
@@ -60,10 +77,11 @@ export class ModelSupplierReplyMatcher implements SupplierReplyMatcher {
   ): Promise<SupplierReplyMatchAnswer> {
     options.signal.throwIfAborted();
     const user = options.retry ? `${userText(input)}\n\n${RETRY_NOTE}` : userText(input);
+    const threadId = this.threadOf(options.callKey);
     const response = await this.models.complete(
       {
         model: this.model,
-        threadId: SUPPLIER_REPLY_MATCH_THREAD_ID,
+        threadId,
         maxTokens: options.maxTokens,
         messages: [
           { role: 'system', content: SUPPLIER_REPLY_MATCH_SYSTEM_PROMPT },
@@ -72,6 +90,10 @@ export class ModelSupplierReplyMatcher implements SupplierReplyMatcher {
       },
       { signal: options.signal },
     );
-    return { content: response.content, truncated: response.stopReason === 'max_tokens' };
+    return {
+      content: response.content,
+      truncated: response.stopReason === 'max_tokens',
+      callKey: threadId,
+    };
   }
 }

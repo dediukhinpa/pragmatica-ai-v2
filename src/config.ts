@@ -25,6 +25,7 @@ import {
   WEB_SEARCH_PER_TURN_WITH_ENRICH,
 } from './agents/order-calc/web-enrichment';
 import { PRICE_RELEVANCE_MAX_NAMES } from './agents/order-calc/price-relevance';
+import { DIRECT_ROUTE_THREADS, isDirectRouteThread } from './assembly/direct-route-threads';
 import {
   TELEGRAM_SEARCH_MAX_POSTS_DEFAULT,
   TELEGRAM_SEARCH_MAX_POSTS_LIMIT,
@@ -307,6 +308,27 @@ export const pragmatikaConfigSchema = z.object({
    * подбор прежний байт в байт.
    */
   CONTRACT_OFFER_KIND_MATCH: emptyAsUnset(z.enum(['true', 'false']).default('false')),
+  /**
+   * Свой тред псевдонимизатора на каждый вызов модели (patch-145) у тредов `supplier-rating`,
+   * `price-file-suppliers`, `price-file-dates`, `supplier-mail-classification`,
+   * `price-mail-assessment`, `supplier-reply-match`: id `<прежний id>:<uuid>`, запрос, его
+   * восстановление и повтор того же вызова - одним id. Товарное слово, ложно принятое за ФИО,
+   * не копится в таблице замен постоянного треда. По умолчанию выключен: id прежние байт в байт.
+   */
+  PSEUDONYMIZER_THREAD_PER_CALL: emptyAsUnset(z.enum(['true', 'false']).default('false')),
+  /**
+   * Треды на прямом маршруте (patch-145), через запятую: `shortlist-compare`, `web-query-plan`,
+   * `web-hit-classify`, `site-text-edit`. Тред из списка идёт маршрутом страниц сайтов
+   * (`WEB_PAGE_MODEL_ROUTE`) без псевдонимизатора, с очисткой от ПДн `enforce` и температурой 0.
+   * Не задано - все треды как прежде; неизвестное имя - отказ при старте.
+   */
+  MODEL_DIRECT_ROUTE_THREADS: emptyAsUnset(
+    splitList(',')
+      .refine((names) => names.every(isDirectRouteThread), {
+        message: `MODEL_DIRECT_ROUTE_THREADS: допустимы только ${DIRECT_ROUTE_THREADS.join(', ')}`,
+      })
+      .optional(),
+  ),
   /** Порог косинусной близости векторной ветки поиска по прайсам (0..1). */
   PRICE_SEARCH_MIN_COSINE: emptyAsUnset(
     z.coerce.number().min(0).max(1).default(DEFAULT_PRICE_MIN_COSINE),
