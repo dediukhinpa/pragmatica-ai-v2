@@ -13,6 +13,11 @@ import {
 } from '../kit/adapters/litellm/price-file-supplier-model-judge';
 import { ModelPriceMailAssessor } from '../kit/adapters/litellm/price-mail-model-assessor';
 import {
+  CONTRACT_OFFER_KIND_TEMPERATURE,
+  CONTRACT_OFFER_KIND_THREAD_ID,
+  ModelContractOfferKindChecker,
+} from '../kit/adapters/litellm/contract-offer-kind-model';
+import {
   ModelPriceRelevanceChecker,
   PRICE_RELEVANCE_THREAD_ID,
 } from '../kit/adapters/litellm/price-relevance-model';
@@ -108,6 +113,14 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
     PRICE_RELEVANCE_THREAD_ID,
     project.PRICE_RELEVANCE_ENABLED === 'true' ? project.PRICE_RELEVANCE_TEMPERATURE : undefined,
   );
+  // Подбор контрактных предложений по виду (patch-145): без переменной - только правило слов,
+  // запросов треда нет и температура ему не ставится.
+  const offerKind = project.CONTRACT_OFFER_KIND_MATCH === 'true';
+  if (offerKind) attachContractOfferKind(input, orderCalcModel);
+  setThreadTemperature(
+    CONTRACT_OFFER_KIND_THREAD_ID,
+    offerKind ? CONTRACT_OFFER_KIND_TEMPERATURE : undefined,
+  );
   const industry = industrySettingsOf(input);
   if (project.WEB_SEARCH_MODEL_ENABLED === 'true') {
     attachWebModels(input, orderCalcModel, industry);
@@ -142,6 +155,25 @@ function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: s
   }
   orderCalc.priceRelevance = new ModelPriceRelevanceChecker(models, orderCalcModel);
   orderCalc.priceRelevanceRoute = 'main';
+}
+
+/**
+ * Подбор контрактных предложений по виду (patch-145) - только прямым маршрутом страниц сайтов
+ * (`WEB_PAGE_MODEL_ROUTE`), как проверка строк прайсов на прямом маршруте: псевдонимизатор
+ * менял в названиях вид товара на токены (бой 09.12). Вход очищается от ПДн всегда в режиме
+ * `enforce` (`sanitizeWebPageText`), отчёт - тем же путём, что у страниц. Маршрута нет -
+ * модель не подключается: только прежнее правило слов и предупреждение (не отказ).
+ */
+function attachContractOfferKind(input: ModelAdapterInput, orderCalcModel: string): void {
+  const { services, orderCalc, config } = input;
+  const pageModels = config.agents.webPageModelRoute ? services.webPageModels : undefined;
+  if (pageModels === undefined) {
+    services.log('contract_offer_kind_route_unavailable', { rule: 'words' });
+    return;
+  }
+  orderCalc.contractOfferKind = new ModelContractOfferKindChecker(pageModels, orderCalcModel, {
+    strip: { mode: 'enforce', onReport: services.webPagePiiStrip.onReport },
+  });
 }
 
 /**

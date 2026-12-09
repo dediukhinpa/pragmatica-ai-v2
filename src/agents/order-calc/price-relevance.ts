@@ -116,18 +116,21 @@ const ECHO_MIN_WORDS = 2;
 const recheckGradeSchema = z.enum(PRICE_RECHECK_GRADES);
 const WHITESPACE_RUN = /\s+/g;
 
-/** Ключ названия для сопоставления вердикта со строками: без регистра и лишних пробелов. */
-function nameKey(name: string): string {
+/**
+ * Ключ названия для сопоставления вердикта со строками: без регистра и лишних пробелов. Общий
+ * с подбором контрактных предложений по виду (patch-145).
+ */
+export function nameKey(name: string): string {
   return name.replace(WHITESPACE_RUN, ' ').trim().toLowerCase();
 }
 
 /** Название, отправляемое на проверку, и его ключ для модели. */
-interface NameEntry extends PriceRelevanceName {
+export interface NameEntry extends PriceRelevanceName {
   nameKey: string;
 }
 
 /** Часть позиции, ушедшая в один вызов. */
-interface Piece {
+export interface Piece {
   /** Индекс группы во входе `filterRelevantPrices`. */
   groupIndex: number;
   position: string;
@@ -165,8 +168,11 @@ function namesToCheck(rows: readonly PriceItem[], perSupplier: number): NameEntr
   return entries;
 }
 
-/** Упаковать части позиций в вызовы: не больше `maxNames` названий и `MAX_ITEMS` частей. */
-function packCalls(plans: readonly Piece[], maxNames: number): Piece[][] {
+/**
+ * Упаковать части позиций в вызовы: не больше `maxNames` названий и `MAX_ITEMS` частей. Общая с
+ * подбором контрактных предложений по виду (patch-145).
+ */
+export function packCalls(plans: readonly Piece[], maxNames: number): Piece[][] {
   const calls: Piece[][] = [];
   let current: Piece[] = [];
   let used = 0;
@@ -236,7 +242,7 @@ interface BatchStats {
 }
 
 /** Число названий в пачке. */
-function namesIn(call: readonly Piece[]): number {
+export function namesIn(call: readonly Piece[]): number {
   return call.reduce((sum, piece) => sum + piece.entries.length, 0);
 }
 

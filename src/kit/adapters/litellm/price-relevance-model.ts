@@ -270,21 +270,59 @@ export class ModelPriceRelevanceChecker implements PriceRelevanceChecker {
     input: PriceRelevanceInput,
     options: PriceRelevanceOptions,
   ): Promise<unknown> {
-    options.signal.throwIfAborted();
-    const sent = stripRelevanceInput(input, this.options.strip);
-    return completeWithSchema(
+    return askWithRelevanceSchema(
       this.models,
       {
         model: this.model,
         threadId: PRICE_RELEVANCE_THREAD_ID,
+        system,
         maxTokens,
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: `Позиции и названия (JSON):\n<<<${JSON.stringify(sent)}>>>` },
-        ],
+        label: 'Позиции и названия',
       },
-      priceRelevanceAnswerSchema,
-      { signal: options.signal },
+      input,
+      options,
+      this.options.strip,
     );
   }
+}
+
+/** Запрос со схемой ответа проверки строк: модель, тред, правила, потолок и подпись входа. */
+export interface RelevanceSchemaRequest {
+  model: string;
+  threadId: string;
+  system: string;
+  maxTokens: number;
+  /** Подпись входа в сообщении пользователя (`<подпись> (JSON):`). */
+  label: string;
+}
+
+/**
+ * Вызов со схемой ответа проверки строк (`priceRelevanceAnswerSchema`): вход очищается от ПДн по
+ * режиму (`stripRelevanceInput`), ответ проходит слой вызовов со схемой. Общий для проверки
+ * строк прайсов и подбора контрактных предложений по виду (patch-145): тот же вход, та же форма
+ * ответа, свои тред, правила и потолок.
+ */
+export async function askWithRelevanceSchema(
+  models: ModelGateway,
+  request: RelevanceSchemaRequest,
+  input: PriceRelevanceInput,
+  options: PriceRelevanceOptions,
+  strip: PriceRelevancePiiStrip | undefined,
+): Promise<unknown> {
+  options.signal.throwIfAborted();
+  const sent = stripRelevanceInput(input, strip);
+  return completeWithSchema(
+    models,
+    {
+      model: request.model,
+      threadId: request.threadId,
+      maxTokens: request.maxTokens,
+      messages: [
+        { role: 'system', content: request.system },
+        { role: 'user', content: `${request.label} (JSON):\n<<<${JSON.stringify(sent)}>>>` },
+      ],
+    },
+    priceRelevanceAnswerSchema,
+    { signal: options.signal },
+  );
 }

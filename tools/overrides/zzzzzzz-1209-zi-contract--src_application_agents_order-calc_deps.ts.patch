@@ -1,0 +1,23 @@
+--- src/application/agents/order-calc/deps.ts
++++ src/application/agents/order-calc/deps.ts
+@@ -19,6 +19,7 @@
+ import type { Crm } from '../../../ports/crm.owned';
+ import type { KnowledgeSearch } from '../../../ports/knowledge-search.owned';
+ import type { PriceRelevanceChecker } from '../../../ports/price-relevance';
++import type { ContractOfferKindChecker } from '../../../ports/contract-offer-kind';
+ import type { SupplierReplyMatcher } from '../../../ports/supplier-reply-matcher';
+ import type { PriceRepository, PurchaseRequestRepository, SupplierRepository } from '../../../ports/repositories.owned';
+ import type { SupplierQuoteRepository } from '../../../ports/supplier-quote-repository';
+@@ -212,6 +213,12 @@
+    */
+   priceRelevanceRoute?: 'main' | 'direct' | undefined;
+   /**
++   * Подбор контрактных предложений карточек по виду товара (patch-145,
++   * `CONTRACT_OFFER_KIND_MATCH`, только прямой маршрут): предложение, не подошедшее по прежнему
++   * правилу слов, решает модель. Не задано - только правило слов, поведение прежнее.
++   */
++  contractOfferKind?: ContractOfferKindChecker | undefined;
++  /**
+    * Сопоставление ответа поставщика с отправленными запросами по смыслу (метки заявки в письме
+    * нет, решение владельца 08.12). Нужен, только когда заголовки ответа и адрес отправителя не
+    * дали одной заявки. Нет порта - такой ответ сразу уходит сотруднику на разнесение.

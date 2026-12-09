@@ -299,6 +299,14 @@ export const pragmatikaConfigSchema = z.object({
    * По умолчанию выключен: путь прежний.
    */
   PRICE_RELEVANCE_DIRECT_ROUTE: emptyAsUnset(z.enum(['true', 'false']).default('false')),
+  /**
+   * Подбор контрактных предложений карточек по виду товара (patch-145): предложение, не
+   * подошедшее по прежнему правилу слов, решает модель («кружки керамические» для «кружка с
+   * логотипом»). Только прямой маршрут страниц сайтов (`WEB_PAGE_MODEL_ROUTE`) с очисткой от ПДн
+   * `enforce`; без маршрута - прежнее правило слов и предупреждение. По умолчанию выключен:
+   * подбор прежний байт в байт.
+   */
+  CONTRACT_OFFER_KIND_MATCH: emptyAsUnset(z.enum(['true', 'false']).default('false')),
   /** Порог косинусной близости векторной ветки поиска по прайсам (0..1). */
   PRICE_SEARCH_MIN_COSINE: emptyAsUnset(
     z.coerce.number().min(0).max(1).default(DEFAULT_PRICE_MIN_COSINE),
