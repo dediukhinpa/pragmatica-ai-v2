@@ -1,6 +1,14 @@
 --- src/application/agents/documents/handoff-for-review.ts
 +++ src/application/agents/documents/handoff-for-review.ts
-@@ -426,21 +426,24 @@
+@@ -20,6 +20,7 @@
+ import { applyOwnSignatory } from './own-signatory';
+ import { readAllowedTemplate } from './template-access';
+ import { contractTemplateByPath, isNdaTemplatePath } from './template-registry';
++import { isSystemContractDate } from './issue-date';
+ import { assessSupplierDocument, checkSupplierDocument } from './supplier-checks';
+ import { deliverWithReport, reportInstruction } from '../../fill-report';
+ import { templateFillReport, usedLabels } from '../../template-fill-report';
+@@ -426,21 +427,26 @@
      const channelKey = `${key}:${threadId}`;
      // Чек-лист со значениями в чат не уходит, итог говорит модель (решение владельца 03.11).
      // Список «заполнено / осталось» считает и отправляет код (решение владельца 01.12, п.11).
@@ -11,6 +19,8 @@
 +      data: filled.data,
 +      gaps: rendered.gaps,
 +      labels: usedLabels(filled.data, file.unusedKeys, registered?.id),
++      // Сегодняшнюю дату договора поставила система: отдельная строка, не «заполнено».
++      systemDate: isSystemContractDate(resolved.document, deps, template.path),
 +    });
      const reported = await deliverWithReport({
        chat: deps.chat,
@@ -31,7 +41,7 @@
      });
      const text = buildHandoffText(
        resolved.document,
-@@ -477,7 +480,7 @@
+@@ -477,7 +483,7 @@
        message: `${maskRequisiteDigits(text)}\n\n${
          reported === 'off'
            ? HANDOFF_MODEL_INSTRUCTION

@@ -11,6 +11,7 @@ import {
   forgetUndelivered,
   missingInReply,
   pendingReplyItems,
+  pendingReplyLines,
   replyAddendum,
   settleUndelivered,
   type FillReportMode,
@@ -31,12 +32,13 @@ import {
  * код сверяет: каждое место из «осталось» названо в ответе (нормализованно); упущенные
  * дописываются к ТОМУ ЖЕ ответу блоком «Ещё не заполнено: …», отдельного сообщения нет. Путь тот
  * же, что у поправки о недоставленном: итог хода (`run`/`resume` и `done` потока) меняется до
- * того, как канал отправит ответ.
+ * того, как канал отправит ответ. Так же сверяются строки системы (сегодняшняя дата договора
+ * поставки, решение связного 09.12): нет строки в ответе - код дописывает её как есть.
  */
 
 /** Событие журнала: недоставленное добавлено к ответу. */
 export const FILL_REPORT_APPENDED_EVENT = 'fill_report_appended';
-/** Событие журнала: в ответе модели упущены места «осталось», код их дописал. */
+/** Событие журнала: в ответе модели упущены места «осталось» или строки системы, код дописал. */
 export const FILL_REPORT_REPLY_COMPLETED_EVENT = 'fill_report_reply_completed';
 
 /** Методы рантайма, которые оборачиваются. */
@@ -78,16 +80,19 @@ export async function withUndelivered(
   if (!current.enabled || !isEmployeeTurn(options)) return result;
   const texts = [...new Set(await settleUndelivered(threadId))];
   // separate: сверять нечего, путь прежний байт в байт.
-  const expected = current.mode === 'reply' ? pendingReplyItems(threadId) : [];
-  if (texts.length === 0 && expected.length === 0) return result;
+  const reply = current.mode === 'reply';
+  const expected = reply ? pendingReplyItems(threadId) : [];
+  const lines = reply ? pendingReplyLines(threadId) : [];
+  if (texts.length === 0 && expected.length === 0 && lines.length === 0) return result;
   if (result.status !== 'completed' || result.turnEndedByTool === true) return result;
   forgetUndelivered(threadId);
   forgetReplyItems(threadId);
   let output = result.output;
   const missing = missingInReply(output, expected);
-  if (missing.length > 0) {
-    logSafely(FILL_REPORT_REPLY_COMPLETED_EVENT, missing.length);
-    const addendum = replyAddendum(missing);
+  const missingLines = missingInReply(output, lines);
+  if (missing.length > 0 || missingLines.length > 0) {
+    logSafely(FILL_REPORT_REPLY_COMPLETED_EVENT, missing.length + missingLines.length);
+    const addendum = replyAddendum(missing, missingLines);
     output = output.trim() === '' ? addendum : `${output}\n\n${addendum}`;
   }
   if (texts.length > 0) {

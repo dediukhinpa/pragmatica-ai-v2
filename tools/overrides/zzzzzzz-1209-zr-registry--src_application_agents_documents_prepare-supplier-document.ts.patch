@@ -18,6 +18,15 @@
  import type { DocumentsDeps } from './deps';
  
  /** Название заявки для сообщения сотруднику; без хранилищ - нейтральная подпись, не id. */
+@@ -35,7 +42,7 @@
+   number: z.string().min(1).optional(),
+   /** Шаблон договора (путь из findTemplate): по нему система выдаёт номер юрлица. */
+   templatePath: z.string().min(1).optional(),
+-  /** Дата документа; не названа - сегодня. */
++  /** Дата документа со слов сотрудника; не названа - у NDA маркер, у остальных сегодня. */
+   issuedAt: z.string().min(1).optional(),
+   dueDate: z.string().min(1).optional(),
+   /** Наше юрлицо; без него берётся первое из настроенных. */
 @@ -63,6 +70,11 @@
    supplierInBase?: boolean | undefined;
    /** Вопросы и предупреждения: чего не хватило; в документе это места с маркерами. */
@@ -30,7 +39,15 @@
  }
  
  /** Коды пометок КП, о которых предупреждаем (цена, условия оплаты, срок поставки). */
-@@ -122,7 +134,8 @@
+@@ -105,6 +117,7 @@
+       seller: 'knowledge',
+       requisites: 'knowledge',
+       total: 'knowledge',
++      ...issuedAtSource(input, issuedAt),
+       ...(input.dueDate === undefined ? {} : { dueDate: 'employee' as const }),
+       ...(input.templateFields === undefined ? {} : { templateFields: 'employee' as const }),
+     },
+@@ -122,7 +135,8 @@
    description:
      'Собрать документ с поставщиком (договор, закрывающие) из базы и КП: реквизиты поставщика, ' +
      'позиции, цены, количества, итог, условия оплаты и срок поставки подставляет код. ' +
@@ -40,7 +57,7 @@
      'договора), number (номер документа, который назвал сотрудник: принимается как есть, для ' +
      'любого вида, в том числе составной «103/11-26 / 17/10»; не назвал - в файле маркер ' +
      '«[ЗАПОЛНИТЬ: номер договора]», систему о номере не спрашивай), при необходимости ' +
-@@ -135,13 +148,16 @@
+@@ -135,13 +149,16 @@
      'сотрудник, supplierName - название контрагента с его слов, реквизиты - маркеры; файл ' +
      'выдай как обычно, вопрос о карточке - после выдачи. Готовый document передай ' +
      'в validateDocument и handoffForReview. NDA (templatePath шаблона NDA, kind=contract): КП ' +
@@ -58,7 +75,7 @@
    }),
    async execute(input, deps) {
      // Выключенный вид отклоняется кодом (`DOCUMENTS_ENABLED_KINDS`), схема от флага не зависит.
-@@ -157,18 +173,58 @@
+@@ -157,18 +174,58 @@
        id: input.supplierId,
        name: input.supplierName ?? input.supplierId,
      };
@@ -121,3 +138,31 @@
  /** Сборка по карточке (или по названию со слов сотрудника, если карточки нет). */
  async function assembleFor(
    input: PrepareInput,
+@@ -316,6 +373,7 @@
+             paymentTerms: 'knowledge' as const,
+             deliveryDays: 'knowledge' as const,
+           }),
++      ...issuedAtSource(input, issuedAt),
+       ...(input.dueDate === undefined ? {} : { dueDate: 'employee' as const }),
+       ...(input.templateFields === undefined ? {} : { templateFields: 'employee' as const }),
+     },
+@@ -323,6 +381,19 @@
+   return { ready: true, document, questions };
+ }
+ 
++/**
++ * Источник даты документа (patch-147, решение связного 09.12): названная сотрудником - employee,
++ * сегодняшняя от системы - knowledge (как у прочих значений по умолчанию), пустая - без отметки.
++ * По ней отчёт о заполнении отличает дату сотрудника от даты системы.
++ */
++function issuedAtSource(
++  input: PrepareInput,
++  issuedAt: string,
++): { issuedAt?: 'employee' | 'knowledge' } {
++  if (input.issuedAt !== undefined) return { issuedAt: 'employee' };
++  return issuedAt === '' ? {} : { issuedAt: 'knowledge' };
++}
++
+ /** Пометка для итога: поставщика нет в базе, реквизиты - маркеры, вопрос о карточке потом. */
+ function unknownSupplierNote(name: string): string {
+   return (

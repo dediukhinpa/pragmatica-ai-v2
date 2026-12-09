@@ -28,6 +28,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/agents/documents/declaration.ts',
   'src/agents/documents/deps.ts',
   'src/agents/documents/handoff-for-review.ts',
+  'src/agents/documents/issue-date.ts',
   'src/agents/documents/prepare-supplier-document.ts',
   'src/agents/documents/prompt.ts',
   'src/agents/documents/registry-check.ts',

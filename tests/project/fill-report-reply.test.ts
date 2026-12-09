@@ -12,10 +12,12 @@ import {
   forgetReplyItems,
   forgetUndelivered,
   missingInReply,
+  replyAddendum,
   reportInstruction,
   type DocumentDelivery,
 } from '../../src/fill-report';
 import { FILL_REPORT_PROMPT, FILL_REPORT_REPLY_PROMPT } from '../../src/documents-forms-prompt';
+import { SYSTEM_CONTRACT_DATE_LINE } from '../../src/template-fill-report';
 import { createDocumentsAgent } from '../../src/agents/documents/declaration';
 import { FlakyChat, encode } from './document-forms-support';
 
@@ -31,6 +33,8 @@ const REPORT = {
   filled: ['наименование поставщика', 'ИНН поставщика'],
   remaining: ['номер основного договора', 'размер штрафа', 'дата договора'],
 };
+/** Тот же список с датой договора от системы (patch-147, решение связного 09.12). */
+const DATED_REPORT = { ...REPORT, systemLines: [SYSTEM_CONTRACT_DATE_LINE] };
 const FULL_ANSWER =
   'Готово. Заполнено: наименование поставщика, ИНН поставщика.\n' +
   'Осталось заполнить:\n- **Номер основного договора**\n- Размер штрафа\n- Дата договора';
@@ -127,6 +131,40 @@ describe('reply: код не шлёт список отдельным сообщ
     expect(later.output).toContain('Ещё не заполнено: номер основного договора');
   });
 
+  test('строка о дате системы: в указании модели, упущенная - дописывается как есть', async () => {
+    const report = DATED_REPORT;
+    await deliverWithReport(delivery({ report }));
+    expect(chat.texts(THREAD)).toEqual([]);
+    expect(reportInstruction('reply', report)).toContain(
+      `дословно: «${SYSTEM_CONTRACT_DATE_LINE}»`,
+    );
+    const result = await withUndelivered(done(FULL_ANSWER), THREAD, undefined);
+    expect(result.output).toBe(`${FULL_ANSWER}\n\n${SYSTEM_CONTRACT_DATE_LINE}`);
+    expect(events).toEqual([FILL_REPORT_REPLY_COMPLETED_EVENT]);
+  });
+
+  test('строку передала модель (другой регистр, кавычки, ё): ответ не меняется', async () => {
+    await deliverWithReport(delivery({ report: DATED_REPORT }));
+    const answer =
+      `${FULL_ANSWER}\n_дата договора - СЕГОДНЯШНЯЯ, поставлена системой для расчета НДС и ` +
+      'сроков; если договор датируется другим днем, назовите «дату»_';
+    const result = done(answer);
+    expect(await withUndelivered(result, THREAD, undefined)).toBe(result);
+    expect(events).toEqual([]);
+  });
+
+  test('упущены и места, и строка: блок «Ещё не заполнено», затем строка', async () => {
+    await deliverWithReport(delivery({ report: DATED_REPORT }));
+    const answer = 'Готово. Осталось: номер основного договора, дата договора.';
+    const result = await withUndelivered(done(answer), THREAD, undefined);
+    expect(result.output).toBe(
+      `${answer}\n\n${replyAddendum(['размер штрафа'], [SYSTEM_CONTRACT_DATE_LINE])}`,
+    );
+    expect(result.output).toContain(
+      `Ещё не заполнено: размер штрафа.\n${SYSTEM_CONTRACT_DATE_LINE}`,
+    );
+  });
+
   test('сравнение без регистра, «ё», кавычек и разметки; часть слова не считается', () => {
     expect(missingInReply('**Размер ШТРАФА** — нет', ['размер штрафа'])).toEqual([]);
     expect(missingInReply('счёт поставщика', ['счет поставщика'])).toEqual([]);
@@ -148,6 +186,16 @@ describe('reply: код не шлёт список отдельным сообщ
 });
 
 describe('separate по умолчанию: прежнее поведение', () => {
+  test('separate: строка о дате системы - в сообщении кода, отдельной строкой', async () => {
+    configureFillReportGuard({ enabled: true, log });
+    const report = DATED_REPORT;
+    expect(await deliverWithReport(delivery({ mode: undefined, report }))).toBe('sent');
+    const [text] = chat.texts(THREAD);
+    expect(text?.split('\n')).toContain(SYSTEM_CONTRACT_DATE_LINE);
+    const result = done('Готово.');
+    expect(await withUndelivered(result, THREAD, undefined)).toBe(result);
+  });
+
   test('режим не задан - список отдельным сообщением, ответ не сверяется', async () => {
     configureFillReportGuard({ enabled: true, log });
     expect(await deliverWithReport(delivery({ mode: undefined }))).toBe('sent');
