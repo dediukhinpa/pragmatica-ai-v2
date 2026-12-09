@@ -52,8 +52,8 @@
 # эталон compose.base.yml или compose.project.yml HEAD, имя есть в .env.example HEAD, списки
 # patch.sh равны спискам сборщика. OWNER-RUNBOOK.md называет строки, printenv, копию .env,
 # живые проверки (блок «Оценка поставщика», события shortlist_web_details,
-# supplier_digest_time_out, contract_offer_kind_match, model_direct_route_unavailable) и
-# замеры 5ч (не запускать), 5ш.
+# supplier_digest_time_out, contract_offer_kind_match, model_direct_route_unavailable,
+# model_direct_route_echo_mismatch), рост тома псевдонимизатора (5э) и замеры 5ч (не запускать), 5ш.
 #
 # OWNER-RUNBOOK.md без пометок «уточнить по итоговой ветке» (места под итоговый код
 # заполнены); названные в нём файлы src/*.ts есть в HEAD, а подкоманды
@@ -387,8 +387,9 @@ for list in ENV_LINES ENV_LINES_PAST_ALLOWED PROJECT_APP_NEW_VARS PROJECT_APP_NE
     && "$(array_block "$list" "$OUT/patch.sh")" == "$(array_block "$list" "$SELF")" ]] \
     || fail "$list в HEAD:$PATCH_DIR/patch.sh не тот, что у сборщика"
 done
-for word in printenv env-before-patch145 "Оценка поставщика" shortlist_web_details 5ч 5ш \
-  contract_offer_kind_match supplier_digest_time_out model_direct_route_unavailable; do
+for word in printenv env-before-patch145 "Оценка поставщика" shortlist_web_details 5ч 5ш 5э \
+  contract_offer_kind_match supplier_digest_time_out model_direct_route_unavailable \
+  model_direct_route_echo_mismatch; do
   grep -qF -- "$word" "$OUT/OWNER-RUNBOOK.md" \
     || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$word» (проверки, замеры, откат)"
 done

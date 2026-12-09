@@ -12,7 +12,8 @@
    свой тред псевдонимизатора на вызов. `printenv` у нового `app` проверяет все четыре.
 3. Проверка (шаг 4): переменные у `app` (`printenv`), шорт-лист на живом боте (блок «Оценка
    поставщика», ссылки на карточки), события журнала: `supplier_digest_time_out`,
-   `contract_offer_kind_match`, `model_direct_route_unavailable`, треды псевдонимизатора.
+   `contract_offer_kind_match`, `model_direct_route` и `model_direct_route_unavailable`; затем раз
+   в неделю - размер тома псевдонимизатора (раздел 8.4).
 
 Ставится **только поверх боя после patch-144** (`images.lock` `1.3.3-pragmatika.8`, сумма ключей
 `BAI_*` закреплена в патче, платформа 1.3.3). На боях после patch-141 и раньше патч откажет с
@@ -38,21 +39,32 @@
   строке: одно чтение, без платных поисков. Событие `shortlist_web_details` считает найденные
   ссылки (`links`);
 - (в) п.5, подбор контрактных предложений карточек по виду товара (`CONTRACT_OFFER_KIND_MATCH`,
-  новая переменная `app`, умолчание `false`, строкой `.env` - `true`): предложение, не подошедшее
-  по словам («кружки керамические» для «кружка с логотипом»), решает модель - тот же ли вид
-  товара; только прямой маршрут страниц сайтов (нужен `WEB_PAGE_MODEL_ROUTE=true`), вход
-  очищается от ПДн, температура 0. События: `contract_offer_kind_match` (итог хода),
-  `contract_offer_kind_failed` и `contract_offer_kind_route_unavailable` (warning);
+  новая переменная `app`, умолчание `false`, строкой `.env` - `true`): модель решает, тот же ли
+  вид товара у пары «товар заявки - предложение карточки»: не подошедшую по словам
+  («кружки керамические» для «кружка с логотипом») может принять, подошедшую по словам -
+  подтвердить или снять (принадлежности, формы, уроки). Пары без ответа модели (сбой, предел) -
+  по прежнему правилу слов. Только прямой маршрут страниц сайтов (нужен
+  `WEB_PAGE_MODEL_ROUTE=true`), вход очищается от ПДн, температура 0. События:
+  `contract_offer_kind_match` (итог хода, только числа), `contract_offer_kind_failed` и
+  `contract_offer_kind_route_unavailable` (warning);
 - (г) схема сводки сайтов `v2` (`SUPPLIER_DIGEST_SCHEME`, ключ patch-141: `current` -> `v2`
   строкой `.env` по явному разрешению, раздел 3) с потолком времени сводок
   (`src/supplier-discovery.ts`): сводки всех кандидатов вызова строятся сразу, вызову - не больше
   60 с; кандидат, не успевший к потолку, остаётся без сводки (в списке - «Сводки нет»), событие
   `supplier_digest_time_out` (warning);
-- (д) прямой путь (шлюз страниц сайтов и очистка ПДн `enforce`) для тредов
-  `shortlist-compare`, `web-query-plan`, `web-hit-classify`, `site-text-edit`
-  (`MODEL_DIRECT_ROUTE_THREADS`, новая переменная `app`, умолчание пусто - прежний путь);
-- (е) свой тред псевдонимизатора на каждый вызов у `supplier-rating`, `price-file-*` и почтовых
-  тредов (`PSEUDONYMIZER_THREAD_PER_CALL`, новая переменная `app`, умолчание `false`);
+- (д) прямой путь (шлюз страниц сайтов и очистка ПДн `enforce`, температура 0, сверка эха
+  ключей) для тредов `shortlist-compare`, `web-query-plan`, `web-hit-classify`, `site-text-edit`
+  (`MODEL_DIRECT_ROUTE_THREADS`, новая переменная `app`, умолчание пусто - прежний путь через
+  псевдонимизатор). Нужен маршрут страниц (`WEB_PAGE_MODEL_ROUTE=true`); без него тред идёт
+  прежним путём, при старте `app` - `model_direct_route_unavailable` (warning, по каждому
+  треду). На каждый вызов - событие `model_direct_route` (поля `thread`, `route` и числа эха),
+  расхождение эха - `model_direct_route_echo_mismatch` (warning);
+- (е) свой тред псевдонимизатора на каждый вызов (`PSEUDONYMIZER_THREAD_PER_CALL`, новая
+  переменная `app`, умолчание `false`) у тредов `supplier-rating`, `price-file-suppliers`,
+  `price-file-dates`, `supplier-mail-classification`, `price-mail-assessment`,
+  `supplier-reply-match`: товарное слово, однажды принятое сервисом за ФИО, не маскируется
+  дальше во всех вызовах постоянного треда. Id треда журнал `app` не пишет (сервис - только хэш);
+  на бою видно `printenv` и рост тома сервиса (`docs/RUNBOOK.md`, 5э; раздел 8.4);
 - (ж) инструменты замеров: порча названий псевдонимизатором (`eval/pseudonymizer-damage`,
   `docs/RUNBOOK.md`, 5ч - не запускать, раздел 8.3), подбор по виду товара
   (`eval/contract-offer-kind`, 5ш) и синтетический прогон времени сводок
@@ -294,7 +306,7 @@ MODEL_DIRECT_ROUTE_THREADS=shortlist-compare,web-query-plan,web-hit-classify,sit
   маркетплейс и не реестр, без меток `utm_*`;
 - в анкете поставщиков (шаблон для заполнения) - тот же блок «Оценка поставщика».
 
-Журнал `app` после запросов (точные имена событий и полей сверяются с итоговым кодом):
+Журнал `app` после запросов (имена событий и полей - по коду .9):
 
 ```bash
 L() { sudo docker logs --since 1h pragmatika-app-1 2>&1; }
@@ -302,11 +314,14 @@ L() { sudo docker logs --since 1h pragmatika-app-1 2>&1; }
 L | grep '"event":"shortlist_web_details"' | grep -o '"links":[0-9]*' | sort | uniq -c
 # v2: сводки, не успевшие к потолку 60 с
 L | grep -c '"event":"supplier_digest_time_out"'
-# п.5: итог подбора по виду товара
-L | grep '"event":"contract_offer_kind_match"' \
-  | grep -oE '"(byModel|wordsConfirmed|wordsRejected)":[0-9]+' | sort | uniq -c
-# прямой путь: маршрут недоступен
-L | grep -c '"event":"model_direct_route_unavailable"'
+# п.5: итог подбора по виду товара - строка на ход, в событии только числа
+L | grep '"event":"contract_offer_kind_match"'
+# прямой путь: вызовы по тредам и маршруту (ожидается route=direct у четырёх тредов)
+L | grep '"event":"model_direct_route"' \
+  | sed -E 's/.*"thread":"([^"]*)".*"route":"([^"]*)".*/\1 route=\2/' | sort | uniq -c
+# прямой путь: маршрута нет (с момента старта app) и расхождения эха
+sudo docker logs pragmatika-app-1 2>&1 | grep -c '"event":"model_direct_route_unavailable"'
+L | grep -c '"event":"model_direct_route_echo_mismatch"'
 ```
 
 - ссылки: ни у одного поставщика нет - не сбой (у прайса и сайта может не быть страниц
@@ -315,13 +330,21 @@ L | grep -c '"event":"model_direct_route_unavailable"'
   остались без сводки). Единичные - норма (медленные сайты); в большинстве вызовов или `late`
   близко к `candidates` - сообщить разработчику;
 - п.5: событие `contract_offer_kind_match` есть, `byModel` больше 0 хотя бы в одном; записать
-  `wordsConfirmed` и `wordsRejected`. `contract_offer_kind_route_unavailable` - 0 (иначе нет
-  маршрута страниц: `WEB_PAGE_MODEL_ROUTE` не `true`, работает прежнее правило слов); отдельные
-  `contract_offer_kind_failed` (warning) - не сбой, частые - сообщить разработчику;
-- прямой путь: `model_direct_route_unavailable` - 0; в журнале хода у тредов
-  `shortlist-compare`, `web-query-plan`, `web-hit-classify`, `site-text-edit` - прямой маршрут;
-- свои треды псевдонимизатора: вызовы `supplier-rating`, `price-file-*` и почтовых тредов идут
-  с id треда вида `<тред>:<уникальная часть>` (не один общий тред на имя).
+  все числа. Поля: `byWords` - пары, оставленные по словам без ответа модели; `byModel` - решённые
+  моделью, из них `modelMatched` подошли; `byFallback` - не подошедшие по словам и без ответа
+  модели; `wordsConfirmed` и `wordsRejected` - подошедшие по словам, которые модель подтвердила и
+  сняла; `overLimit` - пары сверх предела на ход; `calls` и `failedCalls` - вызовы модели и сбои;
+  `echoMismatch` - чужой повтор ключа в ответе. `contract_offer_kind_route_unavailable` - 0 (иначе
+  нет маршрута страниц: `WEB_PAGE_MODEL_ROUTE` не `true`, работает прежнее правило слов);
+  отдельные `contract_offer_kind_failed` (warning) - не сбой, частые - сообщить разработчику;
+- прямой путь: события `model_direct_route` с `route=direct` по всем четырём тредам
+  (`shortlist-compare`, `web-query-plan`, `web-hit-classify`, `site-text-edit`; тред, не
+  вызванный за час, - повторить запрос), `model_direct_route_unavailable` - 0 с момента старта
+  `app` (иначе нет маршрута страниц, треды идут прежним путём). Отдельные
+  `model_direct_route_echo_mismatch` (warning) - не сбой, частые - сообщить разработчику;
+- свой тред псевдонимизатора: в журнале его не видно (id треда `app` не пишет, сервис хранит
+  только хэш); проверка - `PSEUDONYMIZER_THREAD_PER_CALL=true` в разделе 8.1 и рост тома
+  сервиса (раздел 8.4).
 
 ### 8.3. Замеры 5ч и 5ш (к выкатке не относятся)
 
@@ -331,6 +354,20 @@ L | grep -c '"event":"model_direct_route_unavailable"'
 
 Замер 5ш (подбор по виду товара, `eval/contract-offer-kind`, `docs/RUNBOOK.md`, раздел 5ш) - по
 желанию связного и с разрешения владельца на траты, после выкатки; в базу ничего не пишет.
+
+### 8.4. Рост хранилища псевдонимизатора (`docs/RUNBOOK.md`, 5э)
+
+Со своим тредом на вызов сервис хранит тред на каждый вызов с найденными ПДн (около 1 КБ на
+находку, удаляется через `PSEUDONYMIZER_RETENTION_DAYS` = 90 суток без обращений). Оценка по
+коду - до ~1,8 МБ в сутки, предел около 160 МБ. Размер тома - сразу после выкатки (точка
+отсчёта) и затем раз в неделю:
+
+```bash
+sudo du -sh "$(sudo docker volume inspect -f '{{.Mountpoint}}' pragmatika_pseudonymizer-data)"
+```
+
+Рост больше ~15 МБ в неделю - сообщить владельцу: выключить `PSEUDONYMIZER_THREAD_PER_CALL`
+(строка `false` в `.env` и пересоздание `app`, раздел 3) или сократить срок хранения.
 
 ## 9. Откат к .8
 
@@ -372,5 +409,6 @@ sudo docker inspect -f '{{.Config.Image}}' pragmatika-app-1   # образ app �
 - Смена ключа прошлого патча строкой `.env` (`ENV_LINES_PAST_ALLOWED`,
   `SUPPLIER_DIGEST_SCHEME=v2`) и запись списка тредов через запятые проверены только на
   заглушке.
-- Ссылки на карточки, блок «Оценка поставщика», подбор по виду товара, сводки `v2`, прямой путь
-  и свои треды псевдонимизатора на боевых данных - только живой бот (шаг 4).
+- Ссылки на карточки, блок «Оценка поставщика», подбор по виду товара, сводки `v2` и прямой
+  путь на боевых данных - только живой бот (шаг 4). Свой тред псевдонимизатора на бою виден
+  только по `printenv` и росту тома сервиса (раздел 8.4).

@@ -579,8 +579,8 @@ head_case "у patch.sh другое явное разрешение, чем у �
 head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика" \
   "PROJECT_APP_NEW_VARS в HEAD:deploy/patch-145/patch.sh не тот" \
   "set_list \"\$REPO/deploy/patch-145/patch.sh\" PROJECT_APP_NEW_VARS \"$KIND_KEY=false\""
-for word in "Оценка поставщика" shortlist_web_details 5ч 5ш contract_offer_kind_match \
-  supplier_digest_time_out model_direct_route_unavailable; do
+for word in "Оценка поставщика" shortlist_web_details 5ч 5ш 5э contract_offer_kind_match \
+  supplier_digest_time_out model_direct_route_unavailable model_direct_route_echo_mismatch; do
   head_case "в runbook нет «$word»" "нет «$word»" \
     "sed -i 's/$word/xx/g' \"\$REPO/deploy/patch-145/OWNER-RUNBOOK.md\""
 done

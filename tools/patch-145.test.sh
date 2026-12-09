@@ -770,8 +770,9 @@ assert "проверка после старта - printenv через compose e
 if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
   assert "OWNER-RUNBOOK: копия .env, printenv, живые проверки, 5ч не запускать" \
     "(for w in printenv env-before-patch145 'Оценка поставщика' shortlist_web_details \
-       supplier_digest_time_out contract_offer_kind_match wordsConfirmed wordsRejected \
-       model_direct_route_unavailable '<тред>:<уникальная часть>' '5ч' 'не запускать'; do
+       supplier_digest_time_out contract_offer_kind_match byWords byFallback wordsConfirmed \
+       wordsRejected model_direct_route_unavailable model_direct_route_echo_mismatch \
+       'route=direct' '5э' '5ч' 'не запускать'; do
        grep -qF -- \"\$w\" '$SRC/OWNER-RUNBOOK.md' || exit 1; done)"
 fi
 reset_stand
