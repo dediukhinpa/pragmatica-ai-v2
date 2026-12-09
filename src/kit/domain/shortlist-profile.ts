@@ -186,17 +186,17 @@ function mainTechnologies(
 }
 
 /**
- * Совпадение контрактного предложения с товаром по виду (patch-145, `CONTRACT_OFFER_KIND_MATCH`):
- * «кружки керамические» для «кружка с логотипом». Решает модель вне этого модуля; здесь - только
- * готовый ответ по паре.
+ * Подбор контрактного предложения к товару по виду (patch-145, `CONTRACT_OFFER_KIND_MATCH`):
+ * «кружки керамические» для «кружка с логотипом» - да, «обложки для блокнотов» для «блокнот» -
+ * нет. Решает модель вне этого модуля (и пары, подошедшие по словам); здесь - готовый ответ.
  */
 export type OfferingKindFit = (offering: SupplierOffering, product: string) => boolean;
 
 /**
  * Предложения карточки, подходящие запросу, в порядке карточки; у каждого вида свой предел.
  * Нанесение: названа технология - только она; не названа - основные технологии поставщика.
- * Контрактная продукция: прежнее правило слов либо совпадение по виду (`kindFit`); нет
- * `kindFit` - только слова, как до patch-145.
+ * Контрактная продукция: есть `kindFit` - решает он (в нём и подтверждение пар слов); нет -
+ * прежнее правило слов, как до patch-145.
  */
 export function matchOfferings(
   offerings: readonly SupplierOffering[],
@@ -220,10 +220,10 @@ export function matchOfferings(
               offering.kind === kind &&
               (kind === 'branding'
                 ? matchesTechnology(offering, wanted)
-                : request.products.some(
-                    (product) =>
-                      matchesProductWords(offering, product) ||
-                      kindFit?.(offering, product) === true,
+                : request.products.some((product) =>
+                    kindFit === undefined
+                      ? matchesProductWords(offering, product)
+                      : kindFit(offering, product),
                   )),
           );
     for (const offering of fit.slice(0, OFFERINGS_PER_KIND_MAX)) {
