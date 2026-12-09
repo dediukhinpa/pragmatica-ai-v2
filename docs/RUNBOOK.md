@@ -2243,9 +2243,10 @@ measure direct --runs 10 --expect /expect.tsv --max-cost-usd 1 --temperature 0 -
 подбирает ошибочно (однословный товар внутри названия аксессуара: «Обложки для блокнотов» для
 «блокнот А5»), модель не видит - в замере это `falseMatches` при `byWords`.
 
-Замер до включения - на образе .8 (текущий бой) с новым кодом поверх образа `:ro`: каталог
-инструмента и все файлы приложения, изменённые после образа (список - `eval/contract-offer-kind/
-mounts.ts`, полноту по графу импортов сверяет `mounts.test.ts`). Сеть и окружение контейнера
+Замер до включения - на образе .8 (текущий бой) с новым кодом поверх образа `:ro`: каталоги
+замеров (`eval` в образ не копируется; сборка app и учёт ответов - общие с замером 5ц) и все
+файлы приложения, изменённые после образа (список - `eval/contract-offer-kind/mounts.ts`,
+полноту по графу импортов сверяет `mounts.test.ts`). Сеть и окружение контейнера
 `app` (нужен `WEB_PAGE_MODEL_ROUTE=true`, иначе замер выходит с кодом 3), база - только чтение
 (`listPage`, `getCards`). Запускает связной, только по разрешению владельца на траты. Два
 запуска: эталон связного (`match|nomatch<TAB>товар<TAB>предложение`, права 600) и запрос по базе
@@ -2267,6 +2268,7 @@ measure() {
   docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/contract-offer-kind:/app/project/eval/contract-offer-kind:ro" \
+    -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
     -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
     -v "$SRC/src/agents/order-calc/contract-offer-kind.ts:/app/project/src/agents/order-calc/contract-offer-kind.ts:ro" \
     -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \

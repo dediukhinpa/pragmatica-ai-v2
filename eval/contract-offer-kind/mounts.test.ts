@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import {
@@ -9,18 +9,17 @@ import {
   sourceVolumes,
 } from '../model-answers/mount-graph';
 import {
+  KIND_EVAL_DIRS,
   KIND_IMAGE_COMMIT,
   KIND_IMAGE_ROOT,
-  KIND_MEASURE_DIR,
   KIND_MEASURE_ENTRY,
   KIND_MEASURE_FILES,
 } from './mounts';
 
 /*
  * Тома замера подбора по виду (patch-145): команда в RUNBOOK 5ч монтирует ровно список
- * `mounts.ts`, а список - все файлы графа импортов замера, изменённые после образа .8 (код
- * приложения и общих частей замеров), кроме каталога самого инструмента (он монтируется
- * целиком).
+ * `mounts.ts`: каталоги замеров (в образе `eval` нет) и все файлы `src` графа импортов замера,
+ * изменённые после образа .8.
  */
 
 const ROOT = resolve(import.meta.dir, '..', '..');
@@ -28,6 +27,7 @@ const RUNBOOK = join(ROOT, 'docs', 'RUNBOOK.md');
 const SECTION_START = '## 5ч.';
 /** Запуск замера в команде раздела: `measure <имя> --ключи`. */
 const RUN_LINE = /^measure \S+ --/;
+const DOCKERFILE = join(ROOT, 'deploy', 'docker', 'project-app.Dockerfile');
 
 const section = (): string => runbookSection(RUNBOOK, SECTION_START);
 
@@ -35,7 +35,7 @@ describe('тома замера подбора по виду на образе .
   test('команда RUNBOOK 5ч монтирует ровно каталог инструмента и список файлов, :ro', () => {
     const mounted = sourceVolumes(section());
     expect(mounted.map(([source]) => source).sort()).toEqual(
-      [KIND_MEASURE_DIR, ...KIND_MEASURE_FILES].sort(),
+      [...KIND_EVAL_DIRS, ...KIND_MEASURE_FILES].sort(),
     );
     for (const [source, target] of mounted) expect(target).toBe(`${KIND_IMAGE_ROOT}/${source}`);
   });
@@ -59,11 +59,27 @@ describe('тома замера подбора по виду на образе .
     expect(closure.has('src/agents/order-calc/contract-offer-kind.ts')).toBe(true);
     expect(closure.has('src/assembly/model-adapters.ts')).toBe(true);
     expect(closure.has('src/kit/adapters/litellm/model-schema-call.ts')).toBe(true);
-    const changed = changedSince(ROOT, KIND_IMAGE_COMMIT, ['src', 'eval']);
-    const needed = [...closure].filter(
-      (file) => changed.has(file) && !file.startsWith(`${KIND_MEASURE_DIR}/`),
-    );
+    const changed = changedSince(ROOT, KIND_IMAGE_COMMIT, ['src']);
+    const needed = [...closure].filter((file) => file.startsWith('src/') && changed.has(file));
     expect([...KIND_MEASURE_FILES].sort()).toEqual(needed.sort());
+  });
+
+  test('в образе только src: каждый файл замеров из графа - в смонтированном каталоге', () => {
+    const copied = readFileSync(DOCKERFILE, 'utf8')
+      .split('\n')
+      .filter((line) => line.startsWith('COPY '));
+    expect(copied.some((line) => line.includes(' src '))).toBe(true);
+    expect(copied.some((line) => line.includes('eval'))).toBe(false);
+    const evalFiles = [...runtimeClosure(ROOT, KIND_MEASURE_ENTRY)].filter((file) =>
+      file.startsWith('eval/'),
+    );
+    expect(evalFiles).toContain('eval/model-answers/app.ts');
+    for (const file of evalFiles) {
+      expect({ file, mounted: KIND_EVAL_DIRS.some((dir) => file.startsWith(`${dir}/`)) }).toEqual({
+        file,
+        mounted: true,
+      });
+    }
   });
 
   test('каждый монтируемый файл существует', () => {
