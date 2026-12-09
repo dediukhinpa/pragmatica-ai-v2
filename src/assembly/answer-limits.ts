@@ -186,7 +186,9 @@ function patchGateway(proto: Patchable): void {
     const body = buildBody.apply(this, args) as Record<string, unknown>;
     const main = isMainRoute(this);
     if (hasOwnCeiling(args[0])) return withThreadTemperature(withOwnCeiling(body, main), args[0]);
-    return main ? withAnswerFloor(body) : withRouteLimit(body);
+    // Температура треда и без своего потолка (patch-145, прямой маршрут плана запросов,
+    // классификации выдачи и правки текстов сайта); у треда без настройки тело прежнее.
+    return withThreadTemperature(main ? withAnswerFloor(body) : withRouteLimit(body), args[0]);
   };
   proto['complete'] = async function trackedComplete(
     this: unknown,
