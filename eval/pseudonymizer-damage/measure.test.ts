@@ -146,6 +146,28 @@ describe('замер порчи псевдонимизатором на синт
     expect(dialog.pseudonymizer.product.fields).toBe(5 + SCENARIOS.flatMap((s) => s.items).length);
   });
 
+  test('прямой маршрут: системный промпт уходит без очистки, очищается только вход', async () => {
+    const service = new FakePseudonymizerService();
+    // Очистка-заглушка закрывает любое слово с заглавной: видно, к чему она применялась.
+    const greedy: MeasureDeps = {
+      ...deps(service),
+      sanitize: (text) => ({
+        text: text.replaceAll(/[А-ЯЁ][а-яё]+/g, '[ФИО]'),
+        counts: { phone: 0, email: 0, fio: 0, address: 0 },
+      }),
+    };
+    const report = await measureThreads(
+      MEASURED_THREADS,
+      DATA,
+      DICTIONARY,
+      args({ threads: ['price-relevance'] }),
+      greedy,
+    );
+    const relevance = thread(report, 'price-relevance');
+    expect(relevance.strip.instructions).toEqual({ texts: 1, replacements: 0 });
+    expect(relevance.strip.product.damagedFields).toBeGreaterThan(0);
+  });
+
   test('контакты: нужные замены и утечки считаются числом в обоих вариантах', async () => {
     const { report } = await run();
     const dialog = thread(report, 'order-dialog');
@@ -188,7 +210,9 @@ describe('замер порчи псевдонимизатором на синт
       args({ limit: 200, threads: ['order-dialog'] }),
       deps(service),
     );
-    expect(Math.max(...service.batches)).toBeLessThanOrEqual(BATCH_SIZE);
+    // Предел задания - 100 текстов на пачку, независимо от константы.
+    expect(BATCH_SIZE).toBe(100);
+    expect(Math.max(...service.batches)).toBeLessThanOrEqual(100);
     expect(service.batches.length).toBeGreaterThan(1);
     expect(service.maxInFlight).toBe(1);
     expect(report.serviceThreads).toEqual([serviceThreadId('r1', 'order-dialog')]);
