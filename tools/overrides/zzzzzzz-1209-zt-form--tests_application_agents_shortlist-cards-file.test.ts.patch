@@ -1,0 +1,113 @@
+--- tests/application/agents/shortlist-cards-file.test.ts
++++ tests/application/agents/shortlist-cards-file.test.ts
+@@ -46,7 +46,7 @@
+       position: open('position'),
+       phone: open('phone'),
+       email: open('email'),
+-      messenger: open('messenger'),
++      messenger: secret('messenger'),
+       source: open('contactSource'),
+       roles: ['director'],
+       isPrimary: true,
+@@ -60,7 +60,7 @@
+     },
+     { roles: ['pragmatika_manager'], email: open('managerEmail'), isPrimary: false },
+   ],
+-  supplies: { categories: [open('cat')], brands: [open('brand')], regions: [open('region')] },
++  supplies: { categories: [open('cat')], brands: [secret('brand')], regions: [secret('region')] },
+   terms: {
+     payment: open('payment'),
+     delivery: open('delivery'),
+@@ -74,7 +74,7 @@
+   updatedBy: secret('updatedBy'),
+   updatedAt: secret('updatedAt'),
+   source: secret('source'),
+-  productionCity: open('productionCity'),
++  productionCity: secret('productionCity'),
+   address: open('address'),
+   // Оценка поставщика (раздел 9) с patch-145 в файле - отдельным блоком колонок.
+   strengths: open('strengths'),
+@@ -82,7 +82,7 @@
+   defectRatePercent: 77.7,
+   logoRef: open('logoRef'),
+   supplierKinds: ['branding'],
+-  analytics: open('analytics'),
++  analytics: secret('analytics'),
+   foundedYear: 1977,
+   agencyDiscountPercent: 12.5,
+   pricingSystem: open('pricingSystem'),
+@@ -132,7 +132,7 @@
+   ],
+   marketingSupport: open('marketingSupport'),
+   trainingFormats: ['online', 'offline'],
+-  exclusivity: open('exclusivity'),
++  exclusivity: secret('exclusivity'),
+   hasOwnDesigners: true,
+   designServices: open('designServices'),
+   hasQualityControl: true,
+@@ -169,25 +169,25 @@
+     for (const number of ['77.7', '2025: 888000', '999111']) expect(shown).toContain(number);
+   });
+ 
+-  test('контакты - отдельный лист по ролям ТЗ п.2, с мессенджером и источником (patch-142)', () => {
++  test('контакты - отдельный лист по ролям ТЗ п.2, с источником, без мессенджера (patch-147)', () => {
+     expect(contactsSheet.name).toBe('Контакты');
++    // Мессенджера и «Основного контакта» нет: решение 7 patch-141 отменено владельцем 09.12.
+     expect(contactsSheet.columns).toEqual([
+-      'Поставщик', 'Роль', 'ФИО', 'Должность', 'Телефон', 'Email', 'Мессенджер',
+-      'Основной контакт', 'Источник контакта',
++      'Поставщик', 'Роль', 'ФИО', 'Должность', 'Телефон', 'Email', 'Источник контакта',
+     ]);
+     const name = open('name');
+     expect(contactsSheet.rows).toEqual([
+       [
+         name, 'генеральный директор', open('fullName'), open('position'), open('phone'),
+-        open('email'), open('messenger'), 'да', open('contactSource'),
++        open('email'), open('contactSource'),
+       ],
+       [
+-        name, 'владелец', open('autoName'), null, open('autoPhone'), null, null, null,
++        name, 'владелец', open('autoName'), null, open('autoPhone'), null,
+         `Найдено автоматически: ${open('autoSource')}`,
+       ],
+       [
+         name, 'ответственный за работу с Прагматикой', null, null, null, open('managerEmail'),
+-        null, null, null,
++        null,
+       ],
+     ]);
+     // В листе карточек контактов нет: один факт - одно место.
+@@ -244,9 +244,9 @@
+ 
+   test('разрешённые поля на месте', () => {
+     for (const value of openValues(FULL_CARD)) expect(shown).toContain(value);
+-    // Скидка для агентства снова в файле (решение 7, patch-142), вид поставщика - словами.
+-    expect(shown).toContain('12.5');
+-    expect(shown).toContain('услуги по нанесению');
++    // Скидки для агентства и вида поставщика в файле нет (patch-147: решение 7 отменено).
++    expect(shown).not.toContain('12.5');
++    expect(sheet.columns).not.toContain('Вид поставщика');
+   });
+ 
+   test('поля ТЗ из ответа 3б: тип, год, материалы по видам, обучение (ответ 02.12)', () => {
+@@ -276,15 +276,15 @@
+ 
+   test('состав столбцов закреплён: новый столбец меняет этот тест', () => {
+     expect(SHORTLIST_CARD_FIELDS.map((field) => field.title)).toEqual([
+-      'Поставщик', 'Тип', 'Вид поставщика', 'Краткая сводка', 'ИНН', 'КПП', 'ОГРН',
++      'Поставщик', 'Тип', 'ИНН', 'КПП', 'ОГРН',
+       'Юридический адрес', 'Год основания', 'Юридические лица', 'Сайт', 'Логотип',
+-      'Адрес', 'Город производства', 'Офисы, склады, производства',
+-      'Для транспортной компании', 'Товарные группы', 'Бренды', 'Регионы',
++      'Адрес', 'Офисы, склады, производства',
++      'Для транспортной компании', 'Товарные группы',
+       'Контрактная продукция и нанесение', 'Технологии', 'Виды персонализации',
+       'Технические требования', 'Презентации', 'Портфолио', 'Портфолио заказов в Прагматике',
+       'Система ценообразования', 'Срок', 'Оплата', 'Комментарии по оплате',
+-      'Минимальная партия', 'Минимальная сумма заказа', 'Скидки', 'Скидка для агентства, %',
+-      'Эксклюзивное партнёрство', 'НДС', 'Образцы', 'Доставка', 'Бесплатная доставка',
++      'Минимальная партия', 'Минимальная сумма заказа', 'Скидки',
++      'НДС', 'Образцы', 'Доставка', 'Бесплатная доставка',
+       'Упаковка', 'Документооборот', 'Договор и соглашения', 'Маркетинговая поддержка',
+       'Обучение менеджеров', 'Дизайн', 'Контроль качества', 'Дополнительные услуги',
+     ]);

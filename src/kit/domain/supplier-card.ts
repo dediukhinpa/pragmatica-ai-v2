@@ -309,14 +309,13 @@ function isEmptyContact(contact: SupplierContact): boolean {
  * Привести карточку к каноническому виду перед проверкой и записью: строки обрезаны, пустые
  * отброшены, ИНН - цифры, email - нижний регистр, телефон - единый вид, списки без повторов
  * (без учёта регистра), пустые контакты убраны. Основной контакт ровно один: если не помечен
- * ни один - первый, если помечено несколько - первый из помеченных. Не проверяет значения.
+ * ни один - `defaultPrimaryIndex`, если помечено несколько - первый из помеченных. Не проверяет
+ * значения.
  */
 export function normalizeSupplierCard(card: SupplierCard): SupplierCard {
   const contacts = card.contacts.map(cleanContact).filter((contact) => !isEmptyContact(contact));
-  const primaryIndex = Math.max(
-    0,
-    contacts.findIndex((contact) => contact.isPrimary),
-  );
+  const marked = contacts.findIndex((contact) => contact.isPrimary);
+  const primaryIndex = marked >= 0 ? marked : defaultPrimaryIndex(contacts);
   const inn = cleanText(card.inn);
   const normalized: SupplierCard = {
     ...card,
@@ -391,6 +390,18 @@ const ROLE_POSITIONS: Readonly<Partial<Record<ContactRole, RegExp>>> = {
 };
 
 /** Занимает ли контакт роль: отметкой или по должности. */
+/**
+ * Кого сделать основным контактом, если не помечен ни один (patch-147, решение владельца 09.12:
+ * колонки «Основной контакт» в анкете и файле нет): контакт с ролью «ответственный за работу с
+ * Прагматикой», иначе первый. Помеченного основного правило не трогает.
+ */
+export function defaultPrimaryIndex(contacts: readonly SupplierContact[]): number {
+  return Math.max(
+    0,
+    contacts.findIndex((contact) => contactHasRole(contact, 'pragmatika_manager')),
+  );
+}
+
 export function contactHasRole(contact: SupplierContact, role: ContactRole): boolean {
   if (contact.roles?.includes(role) === true) return true;
   const pattern = ROLE_POSITIONS[role];

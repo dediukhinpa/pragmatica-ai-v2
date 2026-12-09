@@ -29,7 +29,6 @@ import {
   DOCUMENT_FLOW_LABELS,
   PACKAGING_KIND_LABELS,
   PACKAGING_PRICING_LABELS,
-  SUPPLIER_KIND_LABELS,
   TRAINING_FORMAT_LABELS,
   type MaterialKind,
 } from '../../kit/domain/supplier-card-full';
@@ -209,12 +208,6 @@ export const SHORTLIST_CONTACT_FIELDS: readonly ContactFileField[] = [
   { title: 'Должность', path: 'contacts.position', read: (contact) => text(contact.position) },
   { title: 'Телефон', path: 'contacts.phone', read: (contact) => text(contact.phone) },
   { title: 'Email', path: 'contacts.email', read: (contact) => text(contact.email) },
-  { title: 'Мессенджер', path: 'contacts.messenger', read: (contact) => text(contact.messenger) },
-  {
-    title: 'Основной контакт',
-    path: 'contacts.isPrimary',
-    read: (contact) => (contact.isPrimary ? 'да' : null),
-  },
   { title: 'Источник контакта', path: 'contacts.source', read: (contact) => text(contact.source) },
 ];
 
@@ -282,19 +275,14 @@ interface CardFileField {
  * Сюда намеренно не входят поля из `SHORTLIST_CARD_FILE_EXCLUDED` (с причинами). Новое поле
  * карточки в файл не попадёт, пока его не добавят сюда или туда: тест сверки полей общий для
  * анкеты и файла. Поля, скрытые 08.12 (вид, сводка, бренды, регионы, город производства,
- * скидка для агентства, эксклюзивность, мессенджер, руководитель), с patch-142 снова в файле
- * (решение 7: «поля добавляй»); руководитель - контактом с ролью на листе «Контакты».
+ * скидка для агентства, эксклюзивность, мессенджер), в файле не показываются: решение 7
+ * patch-141 отменено владельцем 09.12 (patch-147). Основного контакта в файле тоже нет.
+ * Руководитель - контактом с ролью на листе «Контакты» (решение 17), отдельной колонки нет.
  */
 export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
   // Раздел 1. О компании.
   { title: 'Поставщик', paths: ['name'], read: (card) => card.name },
   { title: 'Тип', paths: ['statuses', 'status'], read: (card) => text(statusesLabel(card)) },
-  {
-    title: 'Вид поставщика',
-    paths: ['supplierKinds'],
-    read: (card) => joined((card.supplierKinds ?? []).map((kind) => SUPPLIER_KIND_LABELS[kind])),
-  },
-  { title: 'Краткая сводка', paths: ['analytics'], read: (card) => text(card.analytics) },
   { title: 'ИНН', paths: ['inn'], read: (card) => text(card.inn) },
   { title: 'КПП', paths: ['kpp'], read: (card) => text(card.kpp) },
   { title: 'ОГРН', paths: ['ogrn'], read: (card) => text(card.ogrn) },
@@ -314,11 +302,6 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
   { title: 'Логотип', paths: ['logoRef'], read: (card) => text(card.logoRef) },
   // Раздел 7. Расположение.
   { title: 'Адрес', paths: ['address'], read: (card) => text(card.address) },
-  {
-    title: 'Город производства',
-    paths: ['productionCity'],
-    read: (card) => text(card.productionCity),
-  },
   {
     title: 'Офисы, склады, производства',
     paths: [
@@ -345,8 +328,6 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
     paths: ['categories'],
     read: (card) => joined(card.supplies.categories),
   },
-  { title: 'Бренды', paths: ['brands'], read: (card) => joined(card.supplies.brands) },
-  { title: 'Регионы', paths: ['regions'], read: (card) => joined(card.supplies.regions) },
   {
     title: 'Контрактная продукция и нанесение',
     paths: [
@@ -410,16 +391,6 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
     read: (card) => text(card.minOrderAmount),
   },
   { title: 'Скидки', paths: ['terms.discounts'], read: (card) => text(card.terms.discounts) },
-  {
-    title: 'Скидка для агентства, %',
-    paths: ['agencyDiscountPercent'],
-    read: (card) => card.agencyDiscountPercent ?? null,
-  },
-  {
-    title: 'Эксклюзивное партнёрство',
-    paths: ['exclusivity'],
-    read: (card) => text(card.exclusivity),
-  },
   { title: 'НДС', paths: ['vatMode', 'vatRatePercent'], read: (card) => text(vatText(card)) },
   {
     title: 'Образцы',
@@ -545,7 +516,21 @@ const EDIT_OPERATION = 'операция правки, не поле карто�
  * сверки полей (общий с анкетой) сверяет вход правки с белым списком, блоком контактов и этим
  * списком - новое поле без столбца и без причины здесь - красный тест.
  */
+/** Почему в файле нет полей, скрытых 08.12. */
+const HIDDEN_0812_REASON =
+  'скрыто 08.12: решение 7 patch-141 отменено владельцем 09.12 (patch-147); данные в базе ' +
+  'остаются, поиск по брендам и регионам - как прежде.';
+
 export const SHORTLIST_CARD_FILE_EXCLUDED: Readonly<Record<string, string>> = {
+  supplierKinds: HIDDEN_0812_REASON,
+  analytics: HIDDEN_0812_REASON,
+  brands: HIDDEN_0812_REASON,
+  regions: HIDDEN_0812_REASON,
+  productionCity: HIDDEN_0812_REASON,
+  agencyDiscountPercent: HIDDEN_0812_REASON,
+  exclusivity: HIDDEN_0812_REASON,
+  'contacts.messenger': HIDDEN_0812_REASON,
+  'contacts.isPrimary': 'основного контакта в файле нет (patch-147): его ставит система.',
   bankName: 'банковские реквизиты в файл не идут (решение владельца 01.12, ответ 2).',
   bik: 'банковские реквизиты в файл не идут (решение владельца 01.12, ответ 2).',
   settlementAccount: 'банковские реквизиты в файл не идут (решение владельца 01.12, ответ 2).',

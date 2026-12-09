@@ -60,8 +60,6 @@ const CONTACT_EXAMPLES: readonly FormRecordCells[] = [
     position: 'менеджер по работе с агентствами',
     phone: '+7 900 000-00-03',
     email: 'sales@romashka.example.ru',
-    messenger: 'Telegram @romashka_sales',
-    isPrimary: FORM_YES_WORD,
   },
 ];
 
@@ -157,10 +155,12 @@ function stepRows(): FormCell[][] {
     [],
     [cell('Шаг 2. Пустая ячейка, «удалить», колонки «не менять»', 'section')],
     noteRow('пусто', 'Пустая ячейка - без изменений: прежнее значение в базе остаётся.'),
+    noteRow(FORM_ERASE_WORD, `Слово «${FORM_ERASE_WORD}» в ячейке стирает значение.`),
     noteRow(
-      FORM_ERASE_WORD,
-      `Слово «${FORM_ERASE_WORD}» в ячейке стирает значение, а в колонке «${FORM_REMOVE_HEADER}» ` +
-        'убирает контакт, адрес или предложение целиком.',
+      FORM_YES_WORD,
+      `«${FORM_YES_WORD}» в колонке «${FORM_REMOVE_HEADER}» на листах «Контакты», «Адреса» и ` +
+        '«Продукция и услуги» убирает эту строку - контакт, адрес или предложение - из ' +
+        'карточки целиком.',
     ),
     noteRow(
       cell('не менять', 'service'),
@@ -332,7 +332,7 @@ export function buildFormReferenceSheet(
     [cell('Колонка', 'header'), cell('Что писать', 'header')],
     ...items.map(([header, hint]) => [cell(header, 'text'), cell(hint, 'text')]),
   ];
-  const removeHint = `«${FORM_ERASE_WORD}» - убрать запись из карточки целиком.`;
+  const removeHint = `«${FORM_YES_WORD}» - убрать строку из карточки целиком.`;
   const { main, evaluation } = splitEvaluation(columns);
   return {
     name: FORM_REFERENCE_SHEET,

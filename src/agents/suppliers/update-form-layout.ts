@@ -29,13 +29,19 @@ import {
 
 /** Слово, которым сотрудник стирает значение: пустая ячейка ничего не меняет. */
 export const FORM_ERASE_WORD = 'удалить';
-/** Ответ «да» в колонках «Удалить запись» и «Основной». */
+/** Ответ «да» в колонке «Удалить строку». */
 export const FORM_YES_WORD = 'да';
 
 export const FORM_ID_HEADER = 'ID карточки (не менять)';
 export const FORM_CONTROL_HEADER = 'Контроль (не менять)';
 export const FORM_CODE_HEADER = 'Код записи (не менять)';
-export const FORM_REMOVE_HEADER = 'Удалить запись';
+/**
+ * Колонка удаления на листах записей (patch-147, решение владельца 09.12: название подсказывает,
+ * что писать). Прежнее название из анкет .9 при загрузке по-прежнему принимается.
+ */
+export const FORM_REMOVE_HEADER = 'Удалить строку (впишите «да»)';
+/** Название колонки удаления в анкетах, выданных до patch-147. */
+export const FORM_REMOVE_HEADER_LEGACY = 'Удалить запись';
 /** Название поставщика на листах записей: подсказка сотруднику, при загрузке не читается. */
 export const FORM_SUPPLIER_HEADER = 'Поставщик';
 export const FORM_CARDS_SHEET = 'Карточки';
@@ -104,15 +110,13 @@ export interface FormCardColumn {
 }
 
 /**
- * Колонки, скрытые из шаблона новых поставщиков (HIDDEN_SUPPLIER_COLUMN_KEYS), которые анкета всё
- * равно выводит (решение владельца 08.12.2026 по п.13, patch-141): анкета правит всю карточку,
- * а без этих колонок вид поставщика, бренды, регионы, город производства, скидку для агентства
- * и эксклюзивность нельзя было поправить файлом. С patch-142 сюда же краткая сводка (решение 7:
- * скрытые 08.12 поля показываются в анкете и файле карточек). Мессенджер - колонка листа
- * «Контакты», руководитель - контакт с ролью (решение 17), отдельной колонки у них нет. Разбор,
- * проверка и показ «было - станет» у них те же, что у остальных колонок.
+ * Колонки основного листа анкеты .9 (patch-141/142, решение 7), которых в анкете больше нет:
+ * решение 7 отменено владельцем 09.12 (patch-147), поля, скрытые 08.12, снова скрыты, как в
+ * шаблоне (HIDDEN_SUPPLIER_COLUMN_KEYS). Данные в базе остаются. По этому списку загрузка старой
+ * анкеты называет лишние колонки и не пишет их значения. Мессенджер и основной контакт были
+ * колонками листа «Контакты» (`FORM_RETIRED_RECORD_HEADERS`).
  */
-export const FORM_RESTORED_COLUMN_KEYS = [
+export const FORM_RETIRED_CARD_KEYS = [
   'supplierKinds',
   'agencyDiscount',
   'brands',
@@ -120,11 +124,10 @@ export const FORM_RESTORED_COLUMN_KEYS = [
   'productionCity',
   'exclusivity',
   'analytics',
-] as const satisfies readonly FormCardKey[];
+] as const satisfies readonly SupplierColumnKey[];
 
 function isFormColumn(key: SupplierColumnKey): boolean {
-  const restored: readonly SupplierColumnKey[] = FORM_RESTORED_COLUMN_KEYS;
-  return !HIDDEN_SUPPLIER_COLUMN_KEYS.includes(key) || restored.includes(key);
+  return !HIDDEN_SUPPLIER_COLUMN_KEYS.includes(key);
 }
 
 /** Все колонки основного листа в порядке шаблона. */
@@ -135,20 +138,13 @@ export const FORM_CARD_COLUMNS: readonly FormCardColumn[] = SUPPLIER_FILE_COLUMN
       : [],
 );
 
-/**
- * Колонка, которая есть только в анкете (FORM_RESTORED_COLUMN_KEYS), по слову сотрудника: ключ,
- * заголовок или синоним. Общий разбор полей выгрузки таких колонок не знает: они скрыты из неё.
- */
-export function restoredFormColumn(raw: string): FormCardColumn | undefined {
-  const wanted = normalizeHeader(raw);
-  const column = SUPPLIER_FILE_COLUMNS.find(
-    (item) =>
-      FORM_RESTORED_COLUMN_KEYS.some((key) => key === item.key) &&
-      (item.key === raw.trim() ||
-        [item.header, ...item.aliases].some((name) => normalizeHeader(name) === wanted)),
-  );
-  return FORM_CARD_COLUMNS.find((item) => item.key === column?.key);
-}
+/** Заголовки этих колонок в анкете .9 - так их писал `formCardHeader`. */
+export const FORM_RETIRED_CARD_HEADERS: readonly string[] = SUPPLIER_FILE_COLUMNS.filter(
+  (column) => FORM_RETIRED_CARD_KEYS.some((key) => key === column.key),
+).map(formCardHeader);
+
+/** Колонки листа «Контакты» анкеты .9, которых больше нет: значения из них не пишутся. */
+export const FORM_RETIRED_CONTACT_HEADERS: readonly string[] = ['Мессенджер', 'Основной контакт'];
 
 /**
  * Примеры значений для листа «Как заполнить» там, где пример шаблона пуст или не годится
@@ -180,7 +176,23 @@ export function formCardExample(key: FormCardKey): string {
  * сверяет вход правки с колонками анкеты и этим списком, новое поле без колонки и без причины
  * здесь - красный тест.
  */
+/** Почему в анкете нет полей, скрытых 08.12. */
+const HIDDEN_0812_REASON =
+  'скрыто 08.12: решение 7 patch-141 отменено владельцем 09.12 (patch-147); данные в базе ' +
+  'остаются, поиск по брендам и регионам - как прежде.';
+
 export const FORM_EXCLUDED_FIELDS: Readonly<Record<string, string>> = {
+  supplierKinds: HIDDEN_0812_REASON,
+  analytics: HIDDEN_0812_REASON,
+  brands: HIDDEN_0812_REASON,
+  regions: HIDDEN_0812_REASON,
+  productionCity: HIDDEN_0812_REASON,
+  agencyDiscountPercent: HIDDEN_0812_REASON,
+  exclusivity: HIDDEN_0812_REASON,
+  'contacts.messenger': HIDDEN_0812_REASON,
+  'contacts.isPrimary':
+    'основного ставит система (patch-147): ответственный за работу с Прагматикой, иначе ' +
+    'первый; помеченного не меняет.',
   status: 'тот же тип, что statuses: колонка «Тип поставщика» записывает набор типов.',
   turnoverRub: 'та же колонка «Оборот по годам, руб.»: одна сумма без года.',
   directorName:
@@ -190,12 +202,12 @@ export const FORM_EXCLUDED_FIELDS: Readonly<Record<string, string>> = {
   'materials.title':
     'название файла: анкета правит ссылки, названия прежних ссылок сохраняются.',
   clear: 'операция правки: в анкете значение стирает слово «удалить» в ячейке.',
-  removeContacts: 'операция правки: в анкете - «удалить» в колонке «Удалить запись».',
-  removeLocations: 'операция правки: в анкете - «удалить» в колонке «Удалить запись».',
-  removeOfferings: 'операция правки: в анкете - «удалить» в колонке «Удалить запись».',
+  removeContacts: 'операция правки: в анкете - «да» в колонке «Удалить строку».',
+  removeLocations: 'операция правки: в анкете - «да» в колонке «Удалить строку».',
+  removeOfferings: 'операция правки: в анкете - «да» в колонке «Удалить строку».',
   removeCategories: 'операция правки: в анкете список в ячейке заменяется целиком.',
-  removeBrands: 'операция правки: в анкете список в ячейке заменяется целиком.',
-  removeRegions: 'операция правки: в анкете список в ячейке заменяется целиком.',
+  removeBrands: 'операция правки; бренды в анкете не показываются (patch-147).',
+  removeRegions: 'операция правки; регионы в анкете не показываются (patch-147).',
 };
 
 /**
@@ -259,21 +271,8 @@ export const FORM_RECORD_LAYOUTS: Readonly<Record<FormRecordSheet, FormRecordLay
       { key: 'position', header: 'Должность', hint: 'Должность контакта.', width: MIDDLE },
       { key: 'phone', header: 'Телефон', hint: 'Например +7 900 000-00-00.', width: NARROW },
       { key: 'email', header: 'Email', hint: 'Адрес электронной почты.', width: MIDDLE },
-      // Мессенджер снова в анкете (решение 7 patch-141: скрытые 08.12 поля - показывать).
-      {
-        key: 'messenger',
-        header: 'Мессенджер',
-        hint: 'Telegram, WhatsApp и т.п.: ник или номер.',
-        width: MIDDLE,
-        optional: true,
-      },
-      {
-        key: 'isPrimary',
-        header: 'Основной контакт',
-        hint: '«да» у одного контакта.',
-        width: NARROW,
-        optional: true,
-      },
+      // Мессенджера и «Основного контакта» на листе нет (patch-147: решение 7 patch-141
+      // отменено владельцем 09.12). Основного ставит система (`normalizeSupplierCard`).
       {
         key: 'source',
         header: 'Источник контакта',
@@ -365,6 +364,11 @@ function compact(cells: FormRecordCells): FormRecordCells {
   return result;
 }
 
+/**
+ * Ячейки контакта для кода записи и сравнения. Мессенджер и отметка основного здесь остаются,
+ * хотя колонок на листе нет (patch-147): код записи - отпечаток всех ячеек, и анкеты .9 с этими
+ * колонками сохраняют свои коды. На лист попадают только колонки раскладки.
+ */
 export function contactCells(contact: SupplierContact): FormRecordCells {
   return compact({
     roles: (contact.roles ?? []).map((role) => CONTACT_ROLE_LABELS[role]).join(ITEM_SEPARATOR),
