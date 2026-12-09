@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Сборка патч-пакета 144 (ложные отсевы проверки строк прайса; см. OWNER-RUNBOOK.md, раздел 1;
 # меняется ОДИН образ - app, образ проекта 1.3.3-pragmatika.8; из файлов дерева patch.sh
-# заменяет images.lock, compose.project.yml - только если списки PROJECT_APP_* не пусты (сейчас
-# пусты: файл не меняется и в пакет не кладётся), и пишет строки .env ENV_LINES (сейчас список
+# заменяет images.lock и compose.project.yml (только если списки PROJECT_APP_* не пусты; сейчас -
+# две новые переменные проверки строк прайса) и пишет строки .env ENV_LINES (сейчас список
 # пуст); миграций нет): каталог, который переносят на боевой хост и запускают там `bash
 # patch.sh` (см. OWNER-RUNBOOK.md). Ставится ТОЛЬКО поверх боя после patch-141 (lock
 # 1.3.3-pragmatika.7, сумма ключей закреплена ниже). Платформа не меняется (1.3.3). Шлюз не
@@ -110,10 +110,11 @@ PENDING_MARK="уточнить по итоговой ветке"
 # Точка входа разовых команд, подкоманды которой называет OWNER-RUNBOOK.md.
 CLI_FILE="src/background-cli.ts"
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
-# ДОЛЖНЫ совпадать с одноимёнными списками patch.sh. Пусты: новые переменные проверки строк
-# прайса по умолчанию выключены, задавать ли их - по замеру связного до выкатки.
+# ДОЛЖНЫ совпадать с одноимёнными списками patch.sh. Новые переменные проверки строк прайса в
+# compose.project.yml по умолчанию выключены; строки .env (задавать ли их) - по замеру связного
+# до выкатки, пока список пуст.
 ENV_LINES=()
-PROJECT_APP_NEW_VARS=()
+PROJECT_APP_NEW_VARS=(PRICE_RELEVANCE_RECHECK_DROPPED=false PRICE_RELEVANCE_TEMPERATURE=)
 PROJECT_APP_NEW_DEFAULTS=()
 PROJECT_APP_DROPPED_VARS=()
 PROJECT_FILE="compose.project.yml"

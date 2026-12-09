@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Тест tools/build-patch-144-package.sh: состав пакета 144 (каталогов deploy/, migration/ и db/
-# нет; compose.project.yml нет - списки PROJECT_APP_* пусты; эталон боя после patch-141 в
+# нет; compose.project.yml из HEAD - две новые переменные app; эталон боя после patch-141 в
 # reference/1.3.3-pragmatika.7/ - lock как дан в --prev-lock, пять файлов боя из ревизии боя),
 # копии из HEAD, манифест, права и архив; проверки lock (версия 1.3.3-pragmatika.8, образы по
 # digest), сравнение с lock patch-141 (меняется только app и обязан смениться), --prev-lock ровно
@@ -12,8 +12,8 @@
 # (printenv, копия .env, замер 5ц с --expect и приёмкой), запрет секретов, закреплённая ревизия
 # боя (merge PR #28, дерево e5fff82) в настоящем репозитории и собранный пакет 141, пометки
 # «уточнить» в runbook, сборка из настоящего HEAD (или отказ, пока пометки есть), и что собранный
-# пакет проходит проверки состава и подписей в самом patch.sh. Вариант с заполненными списками
-# (новая переменная в compose.project.yml и строкой .env) - копия сборщика и patch.sh.
+# пакет проходит проверки состава и подписей в самом patch.sh. Вариант со строкой .env (повтор
+# отсеянных включён) - копия сборщика и patch.sh.
 # Репозиторий проекта - временный: бой - файлы закреплённой ревизии (после patch-141), prod - те
 # же файлы, сценарии патча и правка кода app. Lock боя - настоящий lock пакета 141 (его сумма
 # закреплена), новый digest app выдуман. Docker не нужен.
@@ -326,7 +326,7 @@ OUT="$TMP/pkg"
 run --out "$OUT" --tgz "$TMP/p.tgz"
 assert "сборка проходит" "[[ $RC -eq 0 ]]"
 PKG_LIST="$(cd "$OUT" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ')"
-PKG_WANT="MANIFEST.sha256 OWNER-RUNBOOK.md cosign.pub images.lock lib.sh "
+PKG_WANT="MANIFEST.sha256 OWNER-RUNBOOK.md compose.project.yml cosign.pub images.lock lib.sh "
 PKG_WANT+="patch.sh "
 PKG_WANT+="reference/$VER_FROM/deploy/compat.env reference/$VER_FROM/deploy/compose.project.yml "
 PKG_WANT+="reference/$VER_FROM/deploy/compose.yml "
@@ -334,9 +334,9 @@ PKG_WANT+="reference/$VER_FROM/deploy/platform/PLATFORM-VERSION "
 PKG_WANT+="reference/$VER_FROM/deploy/platform/compose.base.yml reference/$VER_FROM/images.lock "
 PKG_WANT+="routes.tsv signatures.txt tools/check-routes.sh tools/route-flags.tsv "
 PKG_WANT+="transfer-images-144.sh verify-signatures.sh "
-assert "состав пакета - ровно ожидаемые файлы (нет deploy, migration, db, compose.project.yml)" \
+assert "состав пакета - ровно ожидаемые файлы (нет deploy, migration, db, package.json)" \
   "[[ '$PKG_LIST' == '$PKG_WANT' ]]"
-for pair in "patch.sh|deploy/patch-144/patch.sh" \
+for pair in "patch.sh|deploy/patch-144/patch.sh" "compose.project.yml|deploy/compose.project.yml" \
   "OWNER-RUNBOOK.md|deploy/patch-144/OWNER-RUNBOOK.md" "lib.sh|deploy/cutover/lib.sh" \
   "verify-signatures.sh|deploy/cutover/verify-signatures.sh" \
   "transfer-images-144.sh|tools/transfer-images-144.sh" \
@@ -366,7 +366,7 @@ assert "архив: режим 600, корень patch-package/" \
    && ! tar -tzf '$TMP/p.tgz' | grep -qv '^patch-package/'"
 assert "вывод сборки: прежнее состояние, только lock; без подмены сумм" \
   "grep -q 'прежнее состояние: $VER_FROM (patch-141), платформа 1.3.3' '$TMP/out.log' \
-   && grep -q 'из файлов дерева только images.lock (compose.project.yml заменяется: 0) и' \
+   && grep -q 'из файлов дерева только images.lock (compose.project.yml заменяется: 1) и' \
      '$TMP/out.log' && grep -q 'строки .env: нет, миграций нет' '$TMP/out.log' \
    && ! grep -q 'BUILD144_KNOWN_LOCKS' '$TMP/out.log'"
 mkdir -p "$TMP/unpack"
@@ -511,9 +511,11 @@ done
 NEWVAR_SED='0,/^      PRICE_DISK_SYNC_AT: .*/s//&\n      DISK_NEW_FLAG: ${DISK_NEW_FLAG:-}/'
 head_case "лишняя переменная app в compose.project.yml" "лишняя строка DISK_NEW_FLAG" \
   "sed -i \"\$NEWVAR_SED\" \"$PROJ\""
-head_case "новая переменная проверки строк в compose.project.yml, списки пусты" \
-  "лишняя строка $FILL_KEY" \
-  "printf '      %s: \${%s:-false}\\n' $FILL_KEY $FILL_KEY >>\"$PROJ\""
+head_case "compose.project.yml: нет переменной температуры" \
+  "не добавлена ровно один раз PRICE_RELEVANCE_TEMPERATURE" \
+  "sed -i '/PRICE_RELEVANCE_TEMPERATURE/d' \"$PROJ\""
+head_case "compose.project.yml: повтор отсеянных включён по умолчанию" \
+  "умолчание не то у $FILL_KEY" "sed -i 's/$FILL_KEY:-false/$FILL_KEY:-true/' \"$PROJ\""
 head_case "compose.project.yml: схема сводки не current" "SUPPLIER_DIGEST_SCHEME" \
   "sed -i 's/SUPPLIER_DIGEST_SCHEME:-current/SUPPLIER_DIGEST_SCHEME:-v2/' \"$PROJ\""
 head_case "compose.project.yml: изменена прочая строка" "удалена или изменена строка" \
@@ -534,9 +536,9 @@ head_case "patch.sh пишет строку .env, а у сборщика спи�
   "ENV_LINES в HEAD:deploy/patch-144/patch.sh не тот" \
   "sed -i 's/^ENV_LINES=()\$/ENV_LINES=(PRICE_RELEVANCE_MAX_NAMES=50)/' \
      \"\$REPO/deploy/patch-144/patch.sh\""
-head_case "patch.sh заменяет compose.project.yml, а у сборщика списки пусты" \
+head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика" \
   "PROJECT_APP_NEW_VARS в HEAD:deploy/patch-144/patch.sh не тот" \
-  "sed -i 's/^PROJECT_APP_NEW_VARS=()\$/PROJECT_APP_NEW_VARS=($FILL_KEY=false)/' \
+  "sed -i 's/^PROJECT_APP_NEW_VARS=($FILL_KEY=false/PROJECT_APP_NEW_VARS=($FILL_KEY=true/' \
      \"\$REPO/deploy/patch-144/patch.sh\""
 for word in 5ц --expect relevanceExpectFailedRuns=0; do
   head_case "в runbook нет «$word»" "нет «$word»" \
@@ -618,25 +620,23 @@ assert "без --battle-rev - закреплённая ревизия (во вр
   "[[ $RC -eq $EXIT_FAILED ]] && grep -qF '$BATTLE_REV_REAL' '$TMP/out.log'"
 [[ -n "$PROD" ]]
 
-# 5. Списки заполнены (так будет, если по замеру связного патч задаст новую переменную): копии
-# сборщика и patch.sh с ENV_LINES=(FILL_KEY=true) и PROJECT_APP_NEW_VARS=(FILL_KEY=false), в HEAD
-# compose.project.yml и .env.example с этой переменной, runbook называет строку.
+# 5. Строка .env задана (так будет, если по замеру связного патч включит повтор отсеянных):
+# копии сборщика и patch.sh с ENV_LINES=(FILL_KEY=true) (у patch.sh - и ENV_EXPECT_DEFAULT без
+# неё), runbook называет строку.
 FILL_SED=(-e "s/^ENV_LINES=()\$/ENV_LINES=($FILL_KEY=true)/"
-  -e "s/^PROJECT_APP_NEW_VARS=()\$/PROJECT_APP_NEW_VARS=($FILL_KEY=false)/")
+  -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=(PRICE_RELEVANCE_TEMPERATURE=)/")
 sed "${FILL_SED[@]}" "$SCRIPT" >"$TMP/build-filled.sh"
 SCRIPT_REAL="$SCRIPT"
 SCRIPT="$TMP/build-filled.sh"
 sed -i "${FILL_SED[@]}" "$REPO/deploy/patch-144/patch.sh"
-printf '      %s: ${%s:-false}\n' "$FILL_KEY" "$FILL_KEY" >>"$REPO/deploy/compose.project.yml"
-printf '# Повторная проверка отсеянных строк прайса\n#%s=false\n' "$FILL_KEY" \
-  >>"$REPO/deploy/.env.example"
 echo "Строка .env патча: $FILL_KEY=true." >>"$REPO/deploy/patch-144/OWNER-RUNBOOK.md"
 commit "filled lists"
 run --out "$TMP/pkg-filled"
 assert "заполненные списки: сборка проходит, compose.project.yml в пакете - из HEAD" \
   "[[ $RC -eq 0 ]] && git -C '$REPO' show HEAD:deploy/compose.project.yml \
      | cmp -s - '$TMP/pkg-filled/compose.project.yml' \
-   && grep -q 'compose.project.yml заменяется: 1) и строки .env: $FILL_KEY=true' '$TMP/out.log'"
+   && grep -q 'compose.project.yml заменяется: 1) и строки .env: $FILL_KEY=true' '$TMP/out.log' \
+   && grep -qx 'ENV_LINES=($FILL_KEY=true)' '$TMP/pkg-filled/patch.sh'"
 if [[ $RC -eq 0 ]]; then
   patch_preflight "$TMP/pkg-filled" "$TMP/patch-filled.log"
   assert "заполненные списки: patch.sh принимает состав пакета" \
