@@ -62,6 +62,8 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   // patch-144: повтор по отсеянным строкам и температура проверки - выключены.
   ['PRICE_RELEVANCE_RECHECK_DROPPED', 'false'],
   ['PRICE_RELEVANCE_TEMPERATURE', undefined],
+  // patch-144: прямой маршрут проверки строк (без псевдонимизатора) - выключен.
+  ['PRICE_RELEVANCE_DIRECT_ROUTE', 'false'],
   ['PRICE_SEARCH_MIN_COSINE', 0.83],
   ['WEB_ENRICH_MAX_CANDIDATES', 10],
   ['WEB_ENRICH_MAX_QUERIES', 10],

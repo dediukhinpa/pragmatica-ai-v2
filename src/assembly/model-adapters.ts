@@ -96,7 +96,7 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
   }
   // Проверка строк прайсов моделью.
   if (project.PRICE_RELEVANCE_ENABLED === 'true') {
-    orderCalc.priceRelevance = new ModelPriceRelevanceChecker(models, orderCalcModel);
+    attachPriceRelevanceChecker(input, orderCalcModel);
     orderCalc.priceRelevanceMaxNames = project.PRICE_RELEVANCE_MAX_NAMES;
     // Повтор по отсеянным строкам (patch-144): без переменной - прежнее поведение.
     if (project.PRICE_RELEVANCE_RECHECK_DROPPED === 'true') {
@@ -117,6 +117,31 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
     orderCalc.webDetails = createShortlistWebDetails(orderCalc, { industry });
   }
   if (project.TELEGRAM_CHANNEL_SOURCE_ENABLED === 'true') attachTelegram(input, orderCalcModel);
+}
+
+/**
+ * Проверяющий строк прайсов и его маршрут. Без `PRICE_RELEVANCE_DIRECT_ROUTE` - основной шлюз с
+ * псевдонимизатором, как прежде. С ним - маршрут страниц сайтов (тот же шлюз, что у извлечения
+ * со страниц при `WEB_PAGE_MODEL_ROUTE`): псевдонимизатор менял в названиях вид товара на
+ * токены `[PERSON_...]` (бой 09.12), поэтому вход идёт без него, но с очисткой от ПДн, как
+ * страницы. Маршрута страниц нет - основной шлюз и предупреждение в журнал.
+ */
+function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: string): void {
+  const { models, services, orderCalc, config } = input;
+  const wanted = config.project.PRICE_RELEVANCE_DIRECT_ROUTE === 'true';
+  const pageModels = config.agents.webPageModelRoute ? services.webPageModels : undefined;
+  if (wanted && pageModels === undefined) {
+    services.log('price_relevance_direct_route_unavailable', { route: 'main' });
+  }
+  if (wanted && pageModels !== undefined) {
+    orderCalc.priceRelevance = new ModelPriceRelevanceChecker(pageModels, orderCalcModel, {
+      strip: services.webPagePiiStrip,
+    });
+    orderCalc.priceRelevanceRoute = 'direct';
+    return;
+  }
+  orderCalc.priceRelevance = new ModelPriceRelevanceChecker(models, orderCalcModel);
+  orderCalc.priceRelevanceRoute = 'main';
 }
 
 /**

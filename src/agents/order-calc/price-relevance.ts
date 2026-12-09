@@ -406,6 +406,7 @@ export async function filterRelevantPrices(
     echoMismatch: echo.mismatched,
     echoRetryCalls: echo.calls,
     echoMismatchLeft: echo.left,
+    ...(deps.priceRelevanceRoute === undefined ? {} : { route: deps.priceRelevanceRoute }),
     ...(recheck === undefined ? {} : recheckFields(recheck)),
   });
   return result;

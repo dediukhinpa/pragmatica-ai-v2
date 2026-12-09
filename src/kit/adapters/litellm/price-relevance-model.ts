@@ -1,4 +1,15 @@
-import type { ModelGateway } from '@business-ai/core';
+import {
+  emptyWebPiiCounts,
+  sanitizeWebPageText,
+  totalWebPiiCounts,
+  WEB_PII_KINDS,
+} from '@business-ai/core';
+import type {
+  ModelGateway,
+  WebPagePiiStripMode,
+  WebPageSanitized,
+  WebPiiCounts,
+} from '@business-ai/core';
 import { answerTokenCeiling } from '../../domain/model-answer';
 import { priceRelevanceAnswerSchema } from '../../domain/price-relevance-answer';
 import { completeWithSchema } from './model-schema-call';
@@ -10,6 +21,76 @@ import type {
 
 /** Тред запросов: токены псевдонимизации стабильны в его рамках. */
 export const PRICE_RELEVANCE_THREAD_ID = 'price-relevance';
+
+/** Отчёт об очистке входа: только режим и числа, без значений ПДн. */
+export interface PriceRelevancePiiReport {
+  mode: Exclude<WebPagePiiStripMode, 'off'>;
+  counts: WebPiiCounts;
+  /** Сколько текстов не удалось очистить. */
+  failed: number;
+  /** Сколько пачек не ушло модели (в `enforce` при сбое очистки). */
+  dropped: number;
+}
+
+/**
+ * Очистка входа от ПДн на прямом маршруте (patch-144, `PRICE_RELEVANCE_DIRECT_ROUTE`): тот же
+ * разбор и режим, что у текста страниц сайтов (`WEB_PAGE_PII_STRIP`): почта, телефоны, ФИО и
+ * адреса. На основном маршруте её нет: там вход маскирует псевдонимизатор.
+ */
+export interface PriceRelevancePiiStrip {
+  mode: WebPagePiiStripMode;
+  /** Функция очистки; подменяется в тестах. По умолчанию `sanitizeWebPageText`. */
+  sanitize?: ((text: string) => WebPageSanitized) | undefined;
+  onReport?: ((report: PriceRelevancePiiReport) => void) | undefined;
+}
+
+/** Настройки проверки строк моделью. */
+export interface PriceRelevanceModelOptions {
+  /** Очистка входа (только прямой маршрут); нет - вход уходит как есть. */
+  strip?: PriceRelevancePiiStrip | undefined;
+}
+
+/**
+ * Очистить позиции, требования и названия по режиму: `off` - как есть, `log_only` - считать и
+ * сообщать, `enforce` - заменять. Сбой очистки в `enforce` - исключение: пачка модели не уходит
+ * (вызывающий код делит её, строки без ответа идут непроверенными).
+ */
+export function stripRelevanceInput(
+  input: PriceRelevanceInput,
+  strip: PriceRelevancePiiStrip | undefined,
+): PriceRelevanceInput {
+  const mode = strip?.mode ?? 'off';
+  if (strip === undefined || mode === 'off') return input;
+  const sanitize = strip.sanitize ?? sanitizeWebPageText;
+  const counts = emptyWebPiiCounts();
+  let failed = 0;
+  const clean = (text: string): string => {
+    try {
+      const result = sanitize(text);
+      for (const kind of WEB_PII_KINDS) counts[kind] += result.counts[kind];
+      return mode === 'enforce' ? result.text : text;
+    } catch {
+      failed += 1;
+      return text;
+    }
+  };
+  const items = input.items.map((item) => ({
+    item: item.item,
+    position: clean(item.position),
+    ...(item.requirements === undefined ? {} : { requirements: clean(item.requirements) }),
+    names: item.names.map(({ key, name }) => ({ key, name: clean(name) })),
+  }));
+  const dropped = mode === 'enforce' && failed > 0 ? 1 : 0;
+  if (totalWebPiiCounts(counts) > 0 || failed > 0) {
+    try {
+      strip.onReport?.({ mode, counts, failed, dropped });
+    } catch {
+      // Сбой журнала не должен влиять на проверку.
+    }
+  }
+  if (dropped > 0) throw new Error('price_relevance_pii_strip_failed');
+  return { items };
+}
 /**
  * Оценка ответа в токенах (patch-142): оценка с причиной до десяти слов - около 30 токенов на
  * название, обёртка позиции - 20, весь ответ - 50. Потолок вывода считается от размера пачки
@@ -171,6 +252,7 @@ export class ModelPriceRelevanceChecker implements PriceRelevanceChecker {
     private readonly models: ModelGateway,
     /** Алиас модели агента «Поиск поставщика» (`ORDER_CALC_MODEL`). */
     private readonly model: string,
+    private readonly options: PriceRelevanceModelOptions = {},
   ) {}
 
   async check(input: PriceRelevanceInput, options: PriceRelevanceOptions): Promise<unknown> {
@@ -189,6 +271,7 @@ export class ModelPriceRelevanceChecker implements PriceRelevanceChecker {
     options: PriceRelevanceOptions,
   ): Promise<unknown> {
     options.signal.throwIfAborted();
+    const sent = stripRelevanceInput(input, this.options.strip);
     return completeWithSchema(
       this.models,
       {
@@ -197,7 +280,7 @@ export class ModelPriceRelevanceChecker implements PriceRelevanceChecker {
         maxTokens,
         messages: [
           { role: 'system', content: system },
-          { role: 'user', content: `Позиции и названия (JSON):\n<<<${JSON.stringify(input)}>>>` },
+          { role: 'user', content: `Позиции и названия (JSON):\n<<<${JSON.stringify(sent)}>>>` },
         ],
       },
       priceRelevanceAnswerSchema,

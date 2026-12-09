@@ -46,7 +46,7 @@ import {
  *     [--calls relevance,compare,rating,enrich,digest] [--batch 40] [--sites 2]
  *     [--position "кружки с логотипом"] [--quantity 300] [--max-cost-usd 1]
  *     [--keep-words кружк,кружек] [--drop-words визитк,лент,бейдж] [--body-extra '<json>']
- *     [--expect <tsv>] [--temperature 0] [--recheck] [--save-requests]
+ *     [--expect <tsv>] [--temperature 0] [--recheck] [--save-requests] [--direct-route]
  *
  * Вывод - только коды, причина остановки, токены, длины, признаки цикла и рассуждения, путь
  * ошибки схемы и id строк (хэш, без названий). Сырые тела ответов шлюза - `<out>/raw/` (600),
@@ -523,6 +523,11 @@ export function summaryOf(
     out[`${call}Thinking`] = own.filter((answer) => answer.thinkingBlocks > 0).length;
     out[`${call}Loops`] = own.filter((answer) => answer.code === 'answer_repetitive').length;
   }
+  const routes = [
+    ...new Set(answers.filter((one) => one.call === 'relevance').map((one) => one.route)),
+  ];
+  // Каким маршрутом шлюза шла проверка строк: `main` - с псевдонимизатором, `webpage` - прямой.
+  if (routes.length > 0) out['relevanceRoute'] = routes.sort().join(',');
   out['relevanceRuns'] = relevance.length;
   out['relevanceFailedRuns'] = relevance.filter((run) => run.unverified > 0).length;
   out['relevanceWrongRuns'] = relevance.filter((run) => run.wrongIds.length > 0).length;
@@ -618,6 +623,9 @@ async function main(args: readonly string[]): Promise<number> {
   chmodSync(out, DIR_MODE);
   chmodSync(join(out, 'raw'), DIR_MODE);
   const recorder = new AnswerRecorder(out, { ...preset, ...extra });
+  // Прямой маршрут проверки строк - тем же кодом сборки app, что переменная окружения.
+  const direct = args.includes('--direct-route');
+  if (direct) process.env['PRICE_RELEVANCE_DIRECT_ROUTE'] = 'true';
   const { composeApp } = await import('./app');
   const app = await composeApp(recorder.fetch);
   // Тот же путь, что у app: сборка уже поставила значения из окружения, ключи их заменяют.
@@ -646,6 +654,7 @@ async function main(args: readonly string[]): Promise<number> {
     reasoning,
     temperature: temperature ?? null,
     recheck,
+    directRoute: direct,
     expect: options.expect === undefined ? null : options.expect.size,
     bodyExtraKeys: Object.keys({ ...preset, ...extra }),
     spentUsd: Number(recorder.spentUsd.toFixed(USD_DIGITS)),

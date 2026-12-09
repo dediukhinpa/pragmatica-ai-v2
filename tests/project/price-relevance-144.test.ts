@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { MemoryModelGateway } from '@business-ai/adapters';
+import { MemoryModelGateway, WEB_PAGE_ROUTE } from '@business-ai/adapters';
 import type { OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import {
   PRICE_RECHECK_REASON,
@@ -20,6 +20,7 @@ import {
   ModelPriceRelevanceChecker,
   PRICE_RELEVANCE_THREAD_ID,
   priceRecheckAnswerTokens,
+  stripRelevanceInput,
   priceRelevanceAnswerTokens,
 } from '../../src/kit/adapters/litellm/price-relevance-model';
 import {
@@ -577,5 +578,159 @@ describe('сверка ключа с названием (patch-144, третий
     expect(keyring).toMatchObject({ grade: 'analog' });
     expect(keyring?.checked).toBeUndefined();
     expect(graded.filter((row) => row.checked === true)).toHaveLength(3);
+  });
+});
+
+/** Сборка с двойниками основного шлюза и шлюза страниц сайтов. */
+function attachRoutes(env: Record<string, string>, pageRoute: boolean): {
+  orderCalc: Partial<OrderCalcDeps>;
+  main: MemoryModelGateway;
+  page: MemoryModelGateway;
+  logged: string[];
+} {
+  const main = new MemoryModelGateway(() => ANSWER);
+  const page = new MemoryModelGateway(() => ANSWER);
+  const logged: string[] = [];
+  const orderCalc: Partial<OrderCalcDeps> = {};
+  const input = {
+    models: main,
+    config: {
+      project: pragmatikaConfigSchema.parse({ ...REQUIRED_ENV, ...env }),
+      agents: { webPageModelRoute: pageRoute },
+    },
+    services: {
+      log: (event: string) => logged.push(event),
+      webPagePiiStrip: { mode: 'enforce', onReport: () => undefined },
+      webPageModels: page,
+    },
+    ports: {},
+    modelOf: (agentId: string) => `alias-${agentId}`,
+    mailConnected: false,
+    yandexReady: false,
+    prices: {},
+    orderCalc,
+    siteExport: {},
+  };
+  attachModelAdapters(input as unknown as ModelAdapterInput);
+  return { orderCalc, main, page, logged };
+}
+
+const DIRECT = { PRICE_RELEVANCE_DIRECT_ROUTE: 'true' };
+/** Название с телефоном и почтой (вымышленные). */
+const WITH_CONTACTS = 'Стакан, тел. +7 912 345-67-89, zakaz@example.test';
+
+describe('прямой маршрут проверки строк (patch-144, четвёртый круг)', () => {
+  afterEach(() => setThreadTemperature(PRICE_RELEVANCE_THREAD_ID, undefined));
+
+  test('флаг выключен - основной шлюз с псевдонимизатором, вход как есть', async () => {
+    const { orderCalc, main, page } = attachRoutes({}, true);
+    await orderCalc.priceRelevance?.check(INPUT, signal());
+    expect(main.requests).toHaveLength(1);
+    expect(page.requests).toHaveLength(0);
+    expect(orderCalc.priceRelevanceRoute).toBe('main');
+    expect(main.requests[0]?.messages[1]?.content).toContain(JSON.stringify(INPUT));
+  });
+
+  test('флаг включён - маршрут страниц, без основного шлюза', async () => {
+    const { orderCalc, main, page, logged } = attachRoutes(DIRECT, true);
+    await orderCalc.priceRelevance?.check(INPUT, signal());
+    expect(page.requests).toHaveLength(1);
+    expect(main.requests).toHaveLength(0);
+    expect(page.requests[0]?.threadId).toBe(PRICE_RELEVANCE_THREAD_ID);
+    expect(orderCalc.priceRelevanceRoute).toBe('direct');
+    expect(logged).not.toContain('price_relevance_direct_route_unavailable');
+  });
+
+  test('флаг включён, маршрута страниц нет - основной шлюз и предупреждение', async () => {
+    const { orderCalc, main, page, logged } = attachRoutes(DIRECT, false);
+    await orderCalc.priceRelevance?.check(INPUT, signal());
+    expect(main.requests).toHaveLength(1);
+    expect(page.requests).toHaveLength(0);
+    expect(orderCalc.priceRelevanceRoute).toBe('main');
+    expect(logged).toContain('price_relevance_direct_route_unavailable');
+  });
+
+  test('маскировка на прямом маршруте: телефон и почта не уходят в модель', async () => {
+    const { orderCalc, page } = attachRoutes(DIRECT, true);
+    const input: PriceRelevanceInput = {
+      items: [{ item: 0, position: 'Стаканы', names: [{ key: 'p1', name: WITH_CONTACTS }] }],
+    };
+    await orderCalc.priceRelevance?.check(input, signal());
+    const sent = String(page.requests[0]?.messages[1]?.content);
+    expect(sent).not.toContain('345-67-89');
+    expect(sent).not.toContain('zakaz@example.test');
+    expect(sent).toContain('"key":"p1"');
+  });
+
+  test('очистка: off - как есть, log_only - отчёт без замены, сбой enforce - отказ', () => {
+    const input: PriceRelevanceInput = {
+      items: [{ item: 0, position: 'Стаканы', names: [{ key: 'p1', name: WITH_CONTACTS }] }],
+    };
+    expect(stripRelevanceInput(input, { mode: 'off' })).toBe(input);
+    expect(stripRelevanceInput(input, undefined)).toBe(input);
+    const reports: unknown[] = [];
+    const logged = stripRelevanceInput(input, {
+      mode: 'log_only',
+      onReport: (report) => reports.push(report),
+    });
+    expect(logged.items[0]?.names[0]?.name).toBe(WITH_CONTACTS);
+    expect(reports).toHaveLength(1);
+    const broken = (): never => {
+      throw new Error('detector');
+    };
+    expect(() => stripRelevanceInput(input, { mode: 'enforce', sanitize: broken })).toThrow(
+      'price_relevance_pii_strip_failed',
+    );
+  });
+
+  test('температура и свой потолок работают и на маршруте страниц', async () => {
+    installAnswerLimits();
+    setThreadTemperature(PRICE_RELEVANCE_THREAD_ID, 0);
+    const bodies: string[] = [];
+    const urls: string[] = [];
+    const fetchFn = (async (url: unknown, init?: RequestInit) => {
+      urls.push(String(url));
+      return recordingFetch(bodies)(String(url), init);
+    }) as unknown as typeof fetch;
+    const gateway = new PlatformModelGateway({
+      baseUrl: 'http://gateway.test',
+      apiKey: 'test-key',
+      messagesPath: WEB_PAGE_ROUTE,
+      fetchFn,
+    });
+    const ask = (maxTokens: number): Promise<unknown> =>
+      gateway.complete({
+        model: 'alias',
+        threadId: PRICE_RELEVANCE_THREAD_ID,
+        maxTokens,
+        messages: [{ role: 'user', content: 'q' }],
+      });
+    await ask(500);
+    await ask(9000);
+    const [small, large] = bodies.map((body) => JSON.parse(body) as Record<string, unknown>);
+    expect(urls[0]).toEndWith(WEB_PAGE_ROUTE);
+    expect(small).toMatchObject({ max_tokens: 500, temperature: 0 });
+    // Маршрут страниц с проверкой формы: потолок не выше его предела.
+    expect(large).toMatchObject({ max_tokens: 8192, temperature: 0 });
+  });
+
+  test('журнал пачек: маршрут проверки', async () => {
+    const deps = await buildOrderDeps({ request: null });
+    const events: Array<[string, Record<string, unknown>]> = [];
+    deps.log = (event, fields) => void events.push([event, fields ?? {}]);
+    deps.priceRelevance = { check: async (input) => FIRST(input) };
+    deps.priceRelevanceRoute = 'direct';
+    await filterRelevantPrices(deps, CTX, [group()]);
+    expect(batchesOf(events)).toMatchObject({ route: 'direct' });
+  });
+
+  test('переменная окружения прямого маршрута: пусто - false, только true|false', () => {
+    const parse = (value: string): unknown =>
+      pragmatikaConfigSchema.parse({ ...REQUIRED_ENV, PRICE_RELEVANCE_DIRECT_ROUTE: value })
+        .PRICE_RELEVANCE_DIRECT_ROUTE;
+    expect(parse('')).toBe('false');
+    expect(parse('true')).toBe('true');
+    const bad = { ...REQUIRED_ENV, PRICE_RELEVANCE_DIRECT_ROUTE: 'yes' };
+    expect(pragmatikaConfigSchema.safeParse(bad).success).toBe(false);
   });
 });

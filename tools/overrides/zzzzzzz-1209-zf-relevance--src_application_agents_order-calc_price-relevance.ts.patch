@@ -133,13 +133,14 @@
    let unverifiedRows = 0;
    const result = groups.map((group, index) => {
      if (!planned.has(index)) return unchanged(group);
-@@ -336,10 +398,188 @@
+@@ -336,10 +398,189 @@
      splits: stats.splits,
      failed: stats.failed,
      unverifiedRows,
 +    echoMismatch: echo.mismatched,
 +    echoRetryCalls: echo.calls,
 +    echoMismatchLeft: echo.left,
++    ...(deps.priceRelevanceRoute === undefined ? {} : { route: deps.priceRelevanceRoute }),
 +    ...(recheck === undefined ? {} : recheckFields(recheck)),
    });
    return result;
@@ -322,7 +323,7 @@
  /** Усечь причину модели: она идёт в ранжирование и журнал состояния, а не в показ. */
  function shortReason(reason: string | undefined): string | undefined {
    const text = (reason ?? '').replace(WHITESPACE_RUN, ' ').trim();
-@@ -354,7 +594,14 @@
+@@ -354,7 +595,14 @@
   * Итог вызова: ответ либо сбой (негодный ответ после повтора слоя, ответ без позиций, сбой
   * шлюза, таймаут) - пачку делят пополам.
   */
@@ -338,7 +339,7 @@
  
  /**
   * Один вызов модели и разбор ответа. Неизвестные ключи и оценки отбрасываются, пропущенные
-@@ -388,20 +635,33 @@
+@@ -388,20 +636,33 @@
        return { kind: 'failed' };
      }
      const result: PieceVerdicts = new Map();
@@ -374,7 +375,7 @@
      }
      deps.log?.('price_relevance_check', {
        sent,
-@@ -412,13 +672,16 @@
+@@ -412,13 +673,16 @@
        // Прежнее поле журнала: сколько названий отсеяно.
        rejected: counts.wrong,
      });

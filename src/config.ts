@@ -292,6 +292,13 @@ export const pragmatikaConfigSchema = z.object({
    * запроса не добавляется, тело прежнее байт в байт; остальные вызовы модели её не получают.
    */
   PRICE_RELEVANCE_TEMPERATURE: emptyAsUnset(z.coerce.number().min(0).max(1).optional()),
+  /**
+   * Прямой маршрут проверки строк прайсов (patch-144): тред `price-relevance` идёт маршрутом
+   * страниц сайтов (`WEB_PAGE_MODEL_ROUTE`) без псевдонимизатора, вход очищается от ПДн, как
+   * страницы (`WEB_PAGE_PII_STRIP`). Псевдонимизатор заменял в названиях вид товара токенами.
+   * По умолчанию выключен: путь прежний.
+   */
+  PRICE_RELEVANCE_DIRECT_ROUTE: emptyAsUnset(z.enum(['true', 'false']).default('false')),
   /** Порог косинусной близости векторной ветки поиска по прайсам (0..1). */
   PRICE_SEARCH_MIN_COSINE: emptyAsUnset(
     z.coerce.number().min(0).max(1).default(DEFAULT_PRICE_MIN_COSINE),

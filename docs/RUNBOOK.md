@@ -2166,7 +2166,19 @@ measure() {
 measure prompt --runs 10 --expect /expect.tsv --max-cost-usd 1
 measure temp0 --runs 10 --expect /expect.tsv --max-cost-usd 1 --temperature 0 --save-requests
 measure recheck --runs 10 --expect /expect.tsv --max-cost-usd 1 --temperature 0 --recheck
+# Только после «да» владельца: позиция и названия уходят в модель БЕЗ псевдонимизатора.
+measure direct --runs 10 --expect /expect.tsv --max-cost-usd 1 --temperature 0 --direct-route --save-requests
 ```
+
+- Запуск `direct` (patch-144, `PRICE_RELEVANCE_DIRECT_ROUTE`) отправляет позицию, требования и
+  названия строк прайсов в модель маршрутом страниц сайтов без псевдонимизатора (он заменял вид
+  товара в названиях на `[PERSON_...]`), с очисткой от ПДн по `WEB_PAGE_PII_STRIP` (почта,
+  телефоны, ФИО и адреса - только в режиме `enforce`). Нужен `WEB_PAGE_MODEL_ROUTE=true` в
+  окружении app, иначе проверка идёт основным шлюзом (событие
+  `price_relevance_direct_route_unavailable`). Запускать только после «да» владельца. В итоге -
+  `relevanceRoute` (`webpage` - прямой, `main` - с псевдонимизатором); в журнале пачек - поле
+  `route`. Если маршрут страниц отвечает 403 `*_route_form.params` на поле `temperature`, тот
+  же запуск без `--temperature 0`.
 
 - Если во втором запуске ответы `status=400` (шлюз не принимает температуру при рассуждениях
   алиаса), третий - без `--temperature 0`: `measure recheck --runs 10 --expect /expect.tsv
