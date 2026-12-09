@@ -114,6 +114,13 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   site_template_send_failed: 'serious',
   // Этап 167: повторная выдача той же версии в том же ходе пропущена.
   site_template_send_skipped: 'info',
+  // patch-147: в пустом шаблоне после замены меток остались `{{`/`}}` - файл не ушёл, сотрудник
+  // шаблона не получил (serious, как не дошедший документ). Рендер сборки не дотянулся до поля,
+  // пустой шаблон собрал код по тем же правилам - файл ушёл (warning).
+  template_blank_tags_left: 'serious',
+  template_blank_render_fallback: 'warning',
+  // patch-147: CHAT_DRAFT_STREAMING=false - ответ без черновика одним сообщением (при старте).
+  chat_draft_streaming_off: 'info',
   web_hit_classify_implausible: 'warning',
   intake_task_read_denied: 'warning',
   intake_deal_read_denied: 'warning',

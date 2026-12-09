@@ -1,4 +1,5 @@
 import { MastraAgentRuntime } from '@business-ai/adapters';
+import { DomainError } from '@business-ai/core';
 import type {
   AgentEvent,
   AgentRunOptions,
@@ -47,6 +48,12 @@ export interface TurnRuntimeWrapOptions {
   stepTextEnabled: boolean;
   /** Идентификатор агента прайсов (`PRICES_AGENT_ID`). */
   pricesAgentId: string;
+  /**
+   * `CHAT_DRAFT_STREAMING=false` (patch-147): у канала нет черновика, и насос зовёт `run`, а не
+   * `stream`. Тогда ход агента прайсов идёт тем же потоком, что с черновиком, и текст шагов
+   * отделяется так же; иначе `run` склеил бы промежуточный текст с итогом. Нет - `run` прежний.
+   */
+  stepTextOnRun?: boolean | undefined;
   /** Журнал службы; нет - события не пишутся. */
   log?: WrapLog | undefined;
 }
@@ -62,6 +69,7 @@ const current: TurnRuntimeWrapOptions = {
   enabled: false,
   stepTextEnabled: false,
   pricesAgentId: '',
+  stepTextOnRun: false,
   log: undefined,
 };
 
@@ -72,6 +80,19 @@ function isEmployeeTurn(options: AgentRunOptions | undefined): boolean {
   if (context.mode === 'call') return false;
   if ((context.depth ?? 0) > 0) return false;
   return context.initiator?.kind !== 'scheduler';
+}
+
+/** Ход сотрудника у агента прайсов при включённом отделении текста шагов. */
+function separatesSteps(spec: AgentRunSpec, options: AgentRunOptions | undefined): boolean {
+  return isEmployeeTurn(options) && current.stepTextEnabled && spec.id === current.pricesAgentId;
+}
+
+/** Ход дочитанного потока: итог события `done`; поток без итога - сбой, как у насоса. */
+async function resultOfStream(events: AsyncIterable<AgentEvent>): Promise<AgentRunResult> {
+  for await (const event of events) if (event.type === 'done') return event.result;
+  throw new DomainError('external_failure', 'Ответ агента оборвался без итога.', {
+    retryable: true,
+  });
 }
 
 /** Записать событие; сбой журнала не ломает ход. */
@@ -227,6 +248,15 @@ function install(): void {
     input: string,
     options?: AgentRunOptions,
   ): Promise<AgentRunResult> {
+    if (current.stepTextOnRun === true && separatesSteps(spec, options)) {
+      // Без черновика (patch-147): тот же поток с файлами хода и отделением текста шагов.
+      return resultOfStream(
+        turnStream({
+          open: () => stream.call(this, spec, threadId, input, options),
+          separateSteps: true,
+        }),
+      );
+    }
     return runTurn(options, () => run.call(this, spec, threadId, input, options));
   };
   proto.resume = function turnResume(
@@ -245,8 +275,7 @@ function install(): void {
     options?: AgentRunOptions,
   ): AsyncIterable<AgentEvent> {
     const employee = isEmployeeTurn(options);
-    const separateSteps =
-      employee && current.stepTextEnabled && spec.id === current.pricesAgentId;
+    const separateSteps = separatesSteps(spec, options);
     if (!employee || (!current.enabled && !separateSteps)) {
       return stream.call(this, spec, threadId, input, options);
     }
@@ -281,6 +310,7 @@ export function configureTurnRuntimeWrap(options: TurnRuntimeWrapOptions): void 
   current.enabled = options.enabled;
   current.stepTextEnabled = options.stepTextEnabled;
   current.pricesAgentId = options.pricesAgentId;
+  current.stepTextOnRun = options.stepTextOnRun === true;
   current.log = options.log;
   configureTurnFileBuffer({ enabled: options.enabled, log: options.log });
   if (options.enabled || options.stepTextEnabled) install();

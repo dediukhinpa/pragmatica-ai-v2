@@ -6,7 +6,6 @@ import {
   requirePort,
   turnPredecessor,
 } from '@business-ai/core';
-import type { ChatFile } from '@business-ai/core';
 import type { DocumentsDeps } from './agents/documents/deps';
 import { readRecentEmployeeMessages } from './agents/documents/employee-messages';
 import { disabledKindMessage } from './agents/documents/enabled-kinds';
@@ -19,18 +18,22 @@ import {
   CONTRACT_TEMPLATES,
   contractTemplateByPath,
   entityNamedIn,
+  matchContractTemplate,
   templateBaseName,
   type ContractTemplate,
 } from './agents/documents/template-registry';
 import { ownTemplateRefusalText } from './document-form-texts';
 import { DocumentFormRefusedError } from './document-forms-client';
+import { SEND_TEMPLATE_TOOL } from './documents-template-sender';
+import { buildBlankFile } from './template-blank';
 
 /**
  * Пустая спецификация (patch-141): «выдай шаблон спецификации» - отдельный файл с приложением
  * № 1 нашего шаблона договора, без самого договора и без данных сделки. Раньше такой просьбе
  * подходил только sendTemplateFile, и сотрудник получал (или не получал) шаблон договора целиком.
  * Приложение вырезает та же ручка сервиса документов, что у sendSpecification; «пусто» значит,
- * что код ничего не подставляет: в файле остаются метки шаблона, как в шаблоне договора.
+ * что данных сделки нет. patch-147: меток `{{...}}` в файле нет - приложение прогоняется тем же
+ * рендером, что сборка документа, на месте полей «[ЗАПОЛНИТЬ]» (`buildBlankFile`).
  */
 
 /** Имя инструмента. */
@@ -60,7 +63,14 @@ const inputSchema = z.object({
 });
 type BlankInput = z.infer<typeof inputSchema>;
 
-const STATUSES = ['sent', 'ask', 'kind_disabled', 'file_missing', 'refused'] as const;
+const STATUSES = [
+  'sent',
+  'ask',
+  'kind_disabled',
+  'file_missing',
+  'refused',
+  'not_specification',
+] as const;
 
 const outputSchema = z.object({
   status: z.enum(STATUSES),
@@ -129,6 +139,33 @@ function confirmed<T extends string>(
   return named.length === 1 ? only : undefined;
 }
 
+/** Основа слова «спецификация»: просьба про спецификацию NDA не отменяет. */
+const SPECIFICATION_STEM = 'спецификац';
+
+/**
+ * Последняя реплика сотрудника просит NDA, а не спецификацию (patch-147: «пришли пустой шаблон
+ * NDA» ушло в этот инструмент). У NDA приложения № 1 нет: такой просьбе нужен sendTemplateFile.
+ * Выбор NDA - тот же разбор фразы, что у findTemplate.
+ */
+function asksForNda(said: readonly string[]): boolean {
+  const last = said[said.length - 1] ?? '';
+  if (wordsOf(last).some((word) => word.startsWith(SPECIFICATION_STEM))) return false;
+  const match = matchContractTemplate(last);
+  if (match.status === 'unique') return match.template.variant === 'nda';
+  return (
+    match.status === 'ambiguous' && match.candidates.every((item) => item.variant === 'nda')
+  );
+}
+
+/** Ответ модели на просьбу NDA: файл не отправлен, нужен другой инструмент. */
+const NOT_SPECIFICATION: BlankOutput = {
+  status: 'not_specification',
+  message:
+    'Сотрудник просит NDA, а не спецификацию: у NDA приложения № 1 нет, файл не отправлен. ' +
+    `Вызови findTemplate (query - фраза сотрудника) и ${SEND_TEMPLATE_TOOL} с путём шаблона ` +
+    'NDA: уйдёт пустой шаблон NDA с «[ЗАПОЛНИТЬ]» на месте полей.',
+};
+
 /** Путь файла шаблона на диске: точный путь из разрешённого перечня, иначе undefined. */
 async function diskPathOf(
   deps: DocumentsDeps,
@@ -167,12 +204,13 @@ export const sendBlankSpecification = defineTool<BlankInput, BlankOutput, Docume
   description:
     'Отправить ПУСТУЮ спецификацию файлом: приложение № 1 нашего шаблона договора поставки, ' +
     'без договора и без данных сделки. Вызывай на «шаблон спецификации», «пустую/чистую ' +
-    'спецификацию», «бланк спецификации». Шаблон договора целиком - sendTemplateFile, ' +
+    'спецификацию», «бланк спецификации». Шаблон договора целиком и шаблон NDA (у NDA ' +
+    'спецификации нет) - sendTemplateFile, ' +
     'заполненная спецификация по сделке - sendSpecification. findTemplate не нужен. entity: pr ' +
     '(Прагматика) или mg (Мастер Гифтс), variant: ready (готовая продукция) или contract ' +
     '(контрактная) - передавай только названное сотрудником, не угадывай. status=ask - задай ' +
-    'сотруднику question и жди ответа; sent - скажи одной строкой, что ушло; иначе перескажи ' +
-    'message.',
+    'сотруднику question и жди ответа; sent - скажи одной строкой, что ушло; ' +
+    'not_specification - сделай, что сказано в message; иначе перескажи message.',
   sideEffect: true,
   // Пустой шаблон без данных: повтор хода с другими аргументами необратимого дубля не даёт.
   replay: 'safe',
@@ -193,6 +231,7 @@ export const sendBlankSpecification = defineTool<BlankInput, BlankOutput, Docume
       context.threadId,
       RECENT_EMPLOYEE_MESSAGES,
     );
+    if (asksForNda(said)) return NOT_SPECIFICATION;
     const entity = confirmed(input.entity, ENTITIES, said, entityNamedIn);
     const variant = confirmed(input.variant, VARIANTS, said, variantNamedIn);
     if (entity === undefined && variant === undefined) return askOutput('both');
@@ -219,11 +258,17 @@ export const sendBlankSpecification = defineTool<BlankInput, BlankOutput, Docume
         number: OWN_APPENDIX_NUMBER,
         signal: context.signal,
       });
-      const file: ChatFile = {
-        name: `${FILE_PREFIX}${templateBaseName(source.path)}`,
-        mimeType: appendix.mimeType,
-        content: appendix.bytes,
-      };
+      // Тот же рендер, что у сборки документа: поля - «[ЗАПОЛНИТЬ]», проверка перед отправкой.
+      const file = await buildBlankFile(
+        deps.renderer,
+        {
+          path: source.path,
+          content: appendix.bytes,
+          fileName: `${FILE_PREFIX}${templateBaseName(source.path)}`,
+        },
+        'specification',
+        deps.log,
+      );
       // Ключ канала: путь шаблона, тред и номер реплики - как ключ операции, но и для канала.
       await deps.chat.sendFile(
         context.threadId,
@@ -235,8 +280,8 @@ export const sendBlankSpecification = defineTool<BlankInput, BlankOutput, Docume
         fileName: file.name,
         message:
           `Пустая спецификация к шаблону «${template.title}» отправлена файлом: только ` +
-          'приложение № 1, без договора и без данных сделки. Метки {{...}} в файле - места ' +
-          'для заполнения, как в шаблоне договора.',
+          'приложение № 1, без договора и без данных сделки. «[ЗАПОЛНИТЬ]» в файле - места ' +
+          'для заполнения.',
       };
     } catch (error) {
       if (!(error instanceof DocumentFormRefusedError)) throw error;

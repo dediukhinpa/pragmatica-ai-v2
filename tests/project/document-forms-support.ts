@@ -58,7 +58,11 @@ export class FakeForms implements DocumentFormsClient {
   fills: FormValue[][] = [];
   extracted: string[] = [];
   error: Error | undefined;
-  appendix = { text: '', placeholders: [] as string[] };
+  /** Приложение: текст или настоящие байты docx (`bytes` главнее `text`). */
+  appendix: { text: string; placeholders: string[]; bytes?: Uint8Array } = {
+    text: '',
+    placeholders: [],
+  };
   form: FormFields = {
     convertedFrom: null,
     fields: [],
@@ -76,8 +80,9 @@ export class FakeForms implements DocumentFormsClient {
   async extractAppendix(request: { bytes: Uint8Array }) {
     this.check();
     this.extracted.push(decode(request.bytes));
-    const { text, placeholders } = this.appendix;
-    return { fileName: 'Приложение.docx', mimeType: DOCX, bytes: encode(text), placeholders };
+    const { text, placeholders, bytes } = this.appendix;
+    const content = bytes ?? encode(text);
+    return { fileName: 'Приложение.docx', mimeType: DOCX, bytes: content, placeholders };
   }
 
   async refillSpecification(request: RefillRequest): Promise<RefilledSpecification> {
