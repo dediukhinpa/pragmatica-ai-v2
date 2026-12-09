@@ -100,13 +100,14 @@ APP141_PAIRS=("$WAIT_KEY=3000" PRICE_RELEVANCE_MAX_NAMES=40 WEB_FETCH_MAX_PER_TU
   WEB_SEARCH_MAX_PER_TURN=60 WEB_SEARCH_USER_MAX_PER_WINDOW=200
   SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true SUPPLIER_AUTO_ENRICH_ENABLED=true
   SUPPLIER_DIGEST_SCHEME=current)
-# Строки .env патча 144 (ENV_LINES patch.sh): список пуст. Группа filled задаёт свой.
-ENV_PAIRS=()
-# Новые переменные app compose.project.yml пакета (PROJECT_APP_NEW_VARS) и ожидаемые у нового app
-# значения переменных, которые патч не пишет (ENV_EXPECT_DEFAULT): обе выключены.
-NEW_PAIRS=(PRICE_RELEVANCE_RECHECK_DROPPED=false PRICE_RELEVANCE_TEMPERATURE=)
-EXPECT_PAIRS=("${NEW_PAIRS[@]}")
-# Переменная, которую группа filled задаёт строкой .env.
+# Строки .env патча 144 (ENV_LINES patch.sh): по замеру связного 09.12 - температура 0.
+TEMP_KEY="PRICE_RELEVANCE_TEMPERATURE"
+ENV_PAIRS=("$TEMP_KEY=0")
+# Новые переменные app compose.project.yml пакета (PROJECT_APP_NEW_VARS, обе выключены) и
+# ожидаемые у нового app значения переменных, которые патч не пишет (ENV_EXPECT_DEFAULT).
+NEW_PAIRS=(PRICE_RELEVANCE_RECHECK_DROPPED=false "$TEMP_KEY=")
+EXPECT_PAIRS=(PRICE_RELEVANCE_RECHECK_DROPPED=false)
+# Повтор отсеянных: патч его не включает; группа filled задаёт его строкой .env (другой вариант).
 FILL_KEY="PRICE_RELEVANCE_RECHECK_DROPPED"
 # printenv у нового app: строки патча, ожидаемые умолчания и переменные patch-141 - по вызову.
 n_printenv() { echo $((${#ENV_PAIRS[@]} + ${#EXPECT_PAIRS[@]} + ${#APP141_PAIRS[@]})); }
@@ -684,12 +685,15 @@ if [[ -f "$BUILDER" ]]; then
   assert "сумма lock 141 у патча и сборщика одна" \
     "grep -qxF '  \"$VER_FROM=$KNOWN\"' '$BUILDER'"
 fi
-assert "списки патча: строк .env нет, две новые переменные compose выключены (замер связного)" \
-  "grep -qx 'ENV_LINES=()' '$SRC/patch.sh' \
+assert "списки патча: строка .env - температура 0, повтор выключен (замер связного 09.12)" \
+  "grep -qxF 'ENV_LINES=(${ENV_PAIRS[*]})' '$SRC/patch.sh' \
    && grep -qxF 'ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})' '$SRC/patch.sh' \
    && grep -qxF 'PROJECT_APP_NEW_VARS=(${NEW_PAIRS[*]})' '$SRC/patch.sh' \
    && grep -qx 'PROJECT_APP_NEW_DEFAULTS=()' '$SRC/patch.sh' \
    && grep -qx 'PROJECT_APP_DROPPED_VARS=()' '$SRC/patch.sh'"
+assert "OWNER-RUNBOOK называет строку .env патча и ожидаемые значения" \
+  "grep -qF '${ENV_PAIRS[*]}' '$SRC/OWNER-RUNBOOK.md' \
+   && grep -qF '${EXPECT_PAIRS[*]}' '$SRC/OWNER-RUNBOOK.md'"
 if [[ -f "$ROOT/deploy/compose.project.yml" ]]; then
   assert "новые переменные патча - в compose.project.yml дерева с теми же умолчаниями" \
     "(for p in ${NEW_PAIRS[*]}; do grep -qxF \"\$(compose_line \"\$p\")\" \
@@ -973,10 +977,11 @@ assert "preflight: прежнее состояние - lock patch-141" \
   "out_has pre 'проверка прежнее состояние: ok'"
 assert "preflight: примерка - отличие только образом app" \
   "out_has pre 'проверка конфигурация compose: ok - отличается от боевой только образом app'"
-assert "preflight: состав пакета - lock и compose.project.yml, .env не меняется" \
+assert "preflight: состав пакета - lock, compose.project.yml и строка .env температуры" \
   "out_has pre 'из файлов дерева только images.lock (compose.project.yml заменяется: переменные' \
-   && out_has pre 'строки .env: нет - миграций нет' \
-   && out_has pre 'уже так: нет (список строк патча пуст)'"
+   && out_has pre 'строки .env: ${ENV_PAIRS[*]} - миграций нет' \
+   && out_has pre 'дописать: $TEMP_KEY; заменить: нет; уже так: нет' \
+   && ! out_has pre 'список строк патча пуст'"
 assert "preflight: переменные patch-135 и patch-141 запомнены" \
   "out_has pre 'переменные до замены: ok - флаги прошлых патчей (и patch-135, patch-141)'"
 reset_stand
@@ -1028,19 +1033,22 @@ assert "успех: images.lock и compose.project.yml = пакетные (пр�
       == \$(stat -c %a '$GOLDEN/compose.project.yml') ]]"
 assert "успех: прочие файлы deploy и дерево миграций прежние (с правами)" \
   "[[ \"\$(tree_without_patched)\" == \"\$W1\" && \$(stat -c %a '$LIVE/.env') == 600 ]]"
-assert "успех: .env побайтно прежний (список строк пуст), сказано, что не менялся" \
-  "cmp -s '$GOLDEN/.env' '$LIVE/.env' && out_has good 'список пуст: .env не изменился'"
+assert "успех: строка температуры дописана в конец .env, прочее побайтно прежнее (600)" \
+  "env_expect '$GOLDEN/.env' | cmp -s - '$LIVE/.env' \
+   && [[ \"\$(tail -1 '$LIVE/.env')\" == '${ENV_PAIRS[*]}' ]] \
+   && out_has good '${ENV_PAIRS[*]} (прочие строки .env прежние)'"
 assert "успех: копия .env до правки рядом с бэкапом (600), равна прежнему .env" \
   "cmp -s '$GOLDEN/.env' '$B/env-before-patch144' \
    && [[ \$(stat -c %a '$B/env-before-patch144') == 600 ]]"
-assert "успех: у нового app новые переменные выключены, patch-141 прежние, printenv" \
-  "all_new_env && grep -q \"^переменные патча у app\"\$'\t''ok.*printenv: строк патча нет \
+assert "успех: у нового app температура 0, повтор выключен, patch-141 прежние, printenv" \
+  "all_new_env && [[ \"\$(app_env_of $TEMP_KEY)\" == 0 ]] \
+   && grep -q \"^переменные патча у app\"\$'\t''ok.*printenv: ${ENV_PAIRS[*]} \
 ${EXPECT_PAIRS[*]}' \
      '$GOOD_RUN/results/checks.tsv' \
    && grep -q 'переменные patch-141 прежние ($P141_NAMES)' '$GOOD_RUN/results/checks.tsv'"
-assert "успех: примерка - отличие образом app и новыми переменными (выключены)" \
-  "out_has good 'отличается от боевой только образом app и переменными app патча (нет \
-${EXPECT_PAIRS[*]}; убраны:' && out_has good 'убраны: нет)'"
+assert "успех: примерка - отличие образом app и переменными патча (температура 0)" \
+  "out_has good 'отличается от боевой только образом app и переменными app патча \
+(${ENV_PAIRS[*]} ${EXPECT_PAIRS[*]}; убраны:' && out_has good 'убраны: нет)'"
 assert "успех: бэкап deploy равен прежнему дереву, копии базы нет" \
   "[[ \"\$(cd '$B/deploy' && find . -type f | sort | xargs -d '\n' sha256sum)\" \
    == \"\$(cd '$GOLDEN' && find . -type f | sort | xargs -d '\n' sha256sum)\" ]] \
@@ -1101,8 +1109,8 @@ assert "--rollback: только up app, без stop, exec и раннера" \
 assert "--rollback: сообщение без шагов с базой" \
   "out_has rb 'ОТКАТ ПАТЧА ВЫПОЛНЕН: images.lock, compose.project.yml и строки .env из бэкапа' \
    && ! out_has rb 'миграц'"
-assert "--rollback: .env не менялся, у app переменные patch-141 прежние" \
-  "out_has rb 'проверка откат: .env: ok - как до патча' && all_old_env \
+assert "--rollback: .env возвращён из копии, у app переменные patch-141 прежние" \
+  "out_has rb 'проверка откат: .env: ok - возвращён из копии' && all_old_env \
    && out_has rb 'проверка откат: переменные патча и patch-141 у app: ok'"
 T_HOME=good run rb2 --rollback
 assert "--rollback повторно: код 0, всё прежнее" \
@@ -1126,14 +1134,14 @@ assert "ручной откат не удался (up app): код 4" "[[ $RC -e
 }
 
 group_env() {
-# 10. Список строк .env пуст: примерка, копия .env всё равно есть, правки владельца после патча
-# остаются, переменные patch-141 не трогаются (и схема сводки v2, если владелец её включил).
+# 10. Строка .env температуры: примерка, ключ уже есть (заменить, уже так), ключ в secrets.env,
+# правки владельца после патча остаются, переменные patch-141 не трогаются (и схема v2).
 reset_stand
 T1="$(tree_snapshot)"
 run pre-env --preflight-only
 PRE_RUN="$(ls -d "$(run_dir pre-env)"/patch-144-2* | head -1)"
-assert "preflight: код 0, строк .env нет, бой и .env не тронуты" \
-  "[[ $RC -eq 0 ]] && out_has pre-env 'дописать: нет; заменить: нет; уже так: нет' \
+assert "preflight: код 0, строка дописывается, бой и .env не тронуты" \
+  "[[ $RC -eq 0 ]] && out_has pre-env 'дописать: $TEMP_KEY; заменить: нет; уже так: нет' \
    && no_mutation pre-env && [[ \"\$(tree_snapshot)\" == \"\$T1\" ]]"
 assert "preflight: копии .env в каталоге запуска нет, секретов нет (кроме списка маскировки)" \
   "[[ -z \"\$(find '$PRE_RUN' -name .env)\" ]] \
@@ -1145,8 +1153,8 @@ cp "$LIVE/.env" "$TMP/env-v2"
 sed -i 's/^SUPPLIER_DIGEST_SCHEME=.*/SUPPLIER_DIGEST_SCHEME=v2/' "$STUB/env/p-app-1" \
   "$STUB/env-golden/p-app-1"
 T_HOME=v2 run v2
-assert "схема сводки v2 на бою: код 0, .env прежний, у нового app v2" \
-  "[[ $RC -eq 0 ]] && cmp -s '$TMP/env-v2' '$LIVE/.env' && all_new \
+assert "схема сводки v2 на бою: код 0, в .env только строка патча, у нового app v2" \
+  "[[ $RC -eq 0 ]] && env_expect '$TMP/env-v2' | cmp -s - '$LIVE/.env' && all_new \
    && [[ \"\$(app_env_of SUPPLIER_DIGEST_SCHEME)\" == v2 ]]"
 T_HOME=v2 run v2-rb --rollback
 assert "схема сводки v2: --rollback код 0, у прежнего app v2" \
@@ -1157,9 +1165,10 @@ reset_stand
 T_HOME=edited run edited
 echo "CRM_SUPPLIERS_NIGHTLY_ENABLED=true" >>"$LIVE/.env"
 T_HOME=edited run edited-rb --rollback
-assert "правка .env после патча: --rollback код 0, правка осталась, прочее прежнее" \
+assert "правка .env после патча: --rollback код 0, убрана только строка патча" \
   "[[ $RC -eq 0 ]] && cmp -s <(cat '$GOLDEN/.env'; echo CRM_SUPPLIERS_NIGHTLY_ENABLED=true) \
-     '$LIVE/.env' && all_old_env && all_old"
+     '$LIVE/.env' && out_has edited-rb 'возвращены только строки $TEMP_KEY' \
+   && all_old_env && all_old"
 # Копии .env нет: ручной откат не удаётся (код 4), lock всё равно возвращён.
 reset_stand
 T_HOME=nocopy run nocopy
@@ -1168,18 +1177,52 @@ T_HOME=nocopy run nocopy-rb --rollback
 assert "нет копии .env: --rollback код 4, lock и app прежние" \
   "[[ $RC -eq $EXIT_STUCK ]] && out_has nocopy-rb 'нет копии' \
    && cmp -s '$GOLDEN/images.lock' '$LIVE/images.lock' && all_old"
+# Ключ температуры уже в .env с другим значением: заменён на месте, откат возвращает прежний.
+reset_stand
+sed -i "0,/^$WAIT_KEY=/s//$TEMP_KEY=0.7\n&/" "$LIVE/.env"
+cp "$LIVE/.env" "$TMP/env-temp07"
+T_HOME=treplace run treplace
+assert "температура 0.7 в .env: код 0, заменена на месте, прочее побайтно прежнее" \
+  "[[ $RC -eq 0 ]] && grep -qx '$TEMP_KEY=0.7' '$TMP/env-temp07' \
+   && out_has treplace 'дописать: нет; заменить: $TEMP_KEY' \
+   && env_expect '$TMP/env-temp07' | cmp -s - '$LIVE/.env' \
+   && [[ \$(grep -c '^$TEMP_KEY=' '$LIVE/.env') -eq 1 ]] \
+   && [[ \"\$(app_env_of $TEMP_KEY)\" == 0 ]] && all_new_env"
+T_HOME=treplace run treplace-rb --rollback
+assert "температура 0.7 в .env: --rollback код 0, .env прежний (0.7)" \
+  "[[ $RC -eq 0 ]] && cmp -s '$TMP/env-temp07' '$LIVE/.env' && all_old"
+# Строка уже как у патча (владелец вписал заранее): .env не трогается, откат его не меняет.
+reset_stand
+echo "${ENV_PAIRS[*]}" >>"$LIVE/.env"
+cp "$LIVE/.env" "$TMP/env-tready"
+T_HOME=tready run tready
+assert "температура 0 уже в .env: код 0, .env побайтно прежний, у app 0" \
+  "[[ $RC -eq 0 ]] && cmp -s '$TMP/env-tready' '$LIVE/.env' \
+   && out_has tready 'уже так: $TEMP_KEY' && out_has tready '.env не изменился' && all_new_env"
+T_HOME=tready run tready-rb --rollback
+assert "температура 0 уже в .env: --rollback .env не меняет" \
+  "[[ $RC -eq 0 ]] && cmp -s '$TMP/env-tready' '$LIVE/.env' && all_old"
+stand_refuse tsecrets "температура в secrets.env (после .env)" \
+  "заданы в env-файлах после .env: $TEMP_KEY (secrets.env)" \
+  "echo '$TEMP_KEY=1' >\"\$LIVE/secrets.env\""
+stand_refuse trecheck "повтор отсеянных уже включён в .env боя" \
+  "значение-не-то app.$FILL_KEY" "echo '$FILL_KEY=true' >>\"\$LIVE/.env\""
+pkg_refuse texpect "температура и в строках .env, и в ожидаемых умолчаниях" \
+  "ENV_LINES и ENV_EXPECT_DEFAULT патча называют одну переменную: $TEMP_KEY" \
+  "sed -i 's/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=(${NEW_PAIRS[*]})/' \"\$PKG/patch.sh\"
+   seal"
 }
 
 group_filled() {
-# 11. Строка .env задана (так будет, если по замеру связного патч включит повтор отсеянных):
-# копия patch.sh с ENV_LINES=(FILL_KEY=true) и ENV_EXPECT_DEFAULT без неё. Правка .env, printenv,
-# автооткат и ручной откат.
+# 11. Другая строка .env (вариант замера, который не выбран: повтор отсеянных вместо
+# температуры): копия patch.sh с ENV_LINES=(FILL_KEY=true) и ENV_EXPECT_DEFAULT с температурой
+# по умолчанию. Механизм не привязан к одной переменной: правка .env, printenv, откаты.
 local src="$PKGG"
 PKGG="$TMP/pkg-filled"
 cp -a "$src" "$PKGG"
 ENV_PAIRS=("$FILL_KEY=true")
 EXPECT_PAIRS=(PRICE_RELEVANCE_TEMPERATURE=)
-sed -i -e "s/^ENV_LINES=()\$/ENV_LINES=($FILL_KEY=true)/" \
+sed -i -e "s/^ENV_LINES=(.*/ENV_LINES=($FILL_KEY=true)/" \
   -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})/" "$PKGG/patch.sh"
 assert "filled: списки в копии patch.sh заполнены" \
   "grep -qx 'ENV_LINES=($FILL_KEY=true)' '$PKGG/patch.sh' \
@@ -1255,30 +1298,33 @@ assert "filled: строка уже была - --rollback .env не меняет
 }
 
 group_noproj() {
-# 12. Списки PROJECT_APP_* и ENV_EXPECT_DEFAULT пусты (копия patch.sh): compose.project.yml не
-# меняется и в пакете его быть не должно.
+# 12. Списки PROJECT_APP_*, ENV_EXPECT_DEFAULT и ENV_LINES пусты (копия patch.sh):
+# compose.project.yml и .env не меняются, compose.project.yml в пакете быть не должно.
 local src="$PKGG"
 PKGG="$TMP/pkg-noproj"
 cp -a "$src" "$PKGG"
 rm "$PKGG/compose.project.yml"
 EXPECT_PAIRS=()
-sed -i -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=()/" \
+ENV_PAIRS=()
+sed -i -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=()/" -e "s/^ENV_LINES=(.*/ENV_LINES=()/" \
   -e "s/^PROJECT_APP_NEW_VARS=(.*/PROJECT_APP_NEW_VARS=()/" "$PKGG/patch.sh"
 assert "noproj: списки в копии patch.sh пусты" \
-  "grep -qx 'ENV_EXPECT_DEFAULT=()' '$PKGG/patch.sh' \
+  "grep -qx 'ENV_EXPECT_DEFAULT=()' '$PKGG/patch.sh' && grep -qx 'ENV_LINES=()' '$PKGG/patch.sh' \
    && grep -qx 'PROJECT_APP_NEW_VARS=()' '$PKGG/patch.sh'"
 reset_stand
 T1="$(tree_snapshot)"
 run npre --preflight-only
 assert "noproj preflight: код 0, compose.project.yml не меняется, бой не тронут" \
   "[[ $RC -eq 0 ]] && out_has npre 'из файлов дерева только images.lock (compose.project.yml не' \
-   && no_mutation npre && [[ \"\$(tree_snapshot)\" == \"\$T1\" ]]"
+   && out_has npre 'строки .env: нет - миграций нет' \
+   && out_has npre 'уже так: нет (список строк патча пуст)' && no_mutation npre \
+   && [[ \"\$(tree_snapshot)\" == \"\$T1\" ]]"
 reset_stand
 run ngood
 assert "noproj: код 0, compose.project.yml и .env прежние, lock пакетный" \
   "[[ $RC -eq 0 ]] && all_new && cmp -s '$GOLDEN/compose.project.yml' '$LIVE/compose.project.yml' \
    && cmp -s '$GOLDEN/.env' '$LIVE/.env' && cmp -s '$PKG/images.lock' '$LIVE/images.lock' \
-   && all_new_env && all_old_env"
+   && out_has ngood 'список пуст: .env не изменился' && all_new_env && all_old_env"
 T_HOME=ngood run ngood-rb --rollback
 assert "noproj: --rollback код 0, дерево как до патча" \
   "[[ $RC -eq 0 ]] && [[ \"\$(tree_snapshot)\" == \"\$(golden_snapshot)\" ]] && all_old"
@@ -1340,7 +1386,7 @@ STUB_PRINTENV="60000" fail_case waitold "printenv у нового app - не т�
   "изменились переменные patch-141: $WAIT_KEY"
 assert "printenv не тот: значения не печатаются; после отката .env прежний, patch-141 у app" \
   "! out_has waitold \"$WAIT_KEY='60000'\" \
-   && out_has waitold 'проверка откат: .env: ok - как до патча' && all_old_env \
+   && out_has waitold 'проверка откат: .env: ok - возвращён из копии' && all_old_env \
    && out_has waitold 'проверка откат: переменные патча и patch-141 у app: ok'"
 STUB_PRINTENV_FAIL=1 fail_case waitexec "compose exec printenv не удался" \
   "изменились переменные patch-141: $WAIT_KEY"
@@ -1348,6 +1394,15 @@ STUB_ENV_SET="app:$FILL_KEY=true" fail_case newset "повтор отсеянн�
   "printenv у нового app: $FILL_KEY="
 assert "повтор включён: значение названо, после отката у app его нет" \
   "grep -qF -- \"$FILL_KEY='true' (ожидается false)\" '$TMP/out-newset' && all_old_env"
+STUB_ENV_SET="app:$TEMP_KEY=1" fail_case tempset "температура у нового app не 0" \
+  "printenv у нового app: $TEMP_KEY="
+assert "температура не 0: значение названо, .env из копии, у app её нет" \
+  "grep -qF -- \"$TEMP_KEY='1' (ожидается 0)\" '$TMP/out-tempset' \
+   && out_has tempset 'проверка откат: .env: ok - возвращён из копии' && all_old_env"
+STUB_ENV_DEL="app:$TEMP_KEY" fail_case tempdel "температуры у нового app нет" \
+  "printenv у нового app: $TEMP_KEY="
+assert "температуры нет: так и сказано" \
+  "grep -qF -- \"$TEMP_KEY='нет' (ожидается 0)\" '$TMP/out-tempdel'"
 STUB_ENV_SET="app:SUPPLIER_DIGEST_SCHEME=v2" \
   fail_case p141set "переменная patch-141 у нового app изменилась" "SUPPLIER_DIGEST_SCHEME"
 STUB_ENV_DEL="app:WEB_FETCH_MAX_PER_TURN" \
