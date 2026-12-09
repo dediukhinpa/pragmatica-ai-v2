@@ -13,6 +13,11 @@ export const priceRelevanceAnswerSchema = z.object({
       grades: z.array(
         z.object({
           key: z.string(),
+          /**
+           * Начало названия строки (первые три слова как есть, patch-144): код сверяет его с
+           * названием ключа, чтобы оценка соседнего ключа не досталась этому названию.
+           */
+          n: z.string().optional(),
           grade: z.string(),
           reason: z.string().optional(),
         }),

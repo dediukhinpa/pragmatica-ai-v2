@@ -1,0 +1,395 @@
+--- src/application/agents/order-calc/price-relevance.ts
++++ src/application/agents/order-calc/price-relevance.ts
+@@ -1,7 +1,7 @@
+ import { z } from 'zod';
+ import type { PriceItem } from '../../../domain/models';
+ import { priceRelevanceAnswerSchema } from '../../../domain/price-relevance-answer';
+-import { PRICE_GRADES, type PriceRelevanceItem, type PriceRelevanceName } from '../../../ports/price-relevance';
++import { PRICE_GRADES, PRICE_RECHECK_GRADES, type PriceRelevanceItem, type PriceRelevanceName } from '../../../ports/price-relevance';
+ import type { ToolContext } from '@business-ai/core';
+ import { externalQueryProblem, mapPool } from '@business-ai/core';
+ import type { OrderCalcDeps } from './deps';
+@@ -23,6 +23,11 @@
+  * `PRICE_RELEVANCE_SPLIT_DEPTH` раз), и половины идут заново. Только если и они не ответили,
+  * строки пачки возвращаются с признаком `unverified` (аварийная страховка): они не считаются
+  * «тем же товаром», как прежде, а поставщик идёт без строк с пометкой (см. `search-sources`).
++ *
++ * Повторная проверка отсеянных (patch-144, `PRICE_RELEVANCE_RECHECK_DROPPED`, по умолчанию
++ * выключена): на бою 09.12 одна и та же кружка с крышкой или термокружка то оставалась, то
++ * отсеивалась. Строки `wrong` идут модели ещё раз коротким вопросом «тот же товар или вариация /
++ * явно другой товар»; строка возвращается как `analog`, если повтор её отсев не подтвердил.
+  */
+ 
+ /**
+@@ -55,6 +60,11 @@
+ export const PRICE_RELEVANCE_MAX_CALLS = 10;
+ /** Сколько пачек идёт одновременно. */
+ const PRICE_RELEVANCE_CONCURRENCY = 4;
++/**
++ * Причина у строки, которую вернула повторная проверка: у повтора своих причин нет (ответ
++ * короче), а ранжированию нужно знать, откуда оценка.
++ */
++export const PRICE_RECHECK_REASON = 'вариация того же товара (повторная проверка)';
+ /** Самая длинная причина, которую мы храним (знаки): она нужна ранжированию, а не показу. */
+ export const PRICE_RELEVANCE_REASON_MAX_CHARS = 120;
+ const KEY_PREFIX = 'p';
+@@ -94,6 +104,11 @@
+ const answerSchema = priceRelevanceAnswerSchema;
+ 
+ const gradeSchema = z.enum(PRICE_GRADES);
++/** Разделители слов при сверке повтора названия: всё, кроме букв и цифр (кавычки, знаки). */
++const ECHO_SEPARATORS = /[^\p{L}\p{N}]+/gu;
++/** Повтор короче стольких слов (если в названии их не меньше) не подтверждает ключ. */
++const ECHO_MIN_WORDS = 2;
++const recheckGradeSchema = z.enum(PRICE_RECHECK_GRADES);
+ const WHITESPACE_RUN = /\s+/g;
+ 
+ /** Ключ названия для сопоставления вердикта со строками: без регистра и лишних пробелов. */
+@@ -172,6 +187,35 @@
+   verdicts: Map<number, Map<string, Verdict>>;
+   /** Названия (ключ названия), по которым пачка ответила, по позициям. */
+   answered: Map<number, Set<string>>;
++  /**
++   * Названия, у которых повтор начала названия (`n`) не совпал с названием ключа (patch-144):
++   * оценка, вероятно, относится к соседнему ключу, поэтому не принята.
++   */
++  mismatched: Map<number, Set<string>>;
++}
++
++/** Слова для сверки повтора: без регистра, «ё» как «е», кавычки и знаки - разделители. */
++function echoWords(text: string): string[] {
++  return text
++    .toLowerCase()
++    .replaceAll('ё', 'е')
++    .replace(ECHO_SEPARATORS, ' ')
++    .split(' ')
++    .filter((word) => word !== '');
++}
++
++/**
++ * Совпадает ли повтор начала названия из ответа модели с названием ключа (patch-144: на бою
++ * 09.12 оценки уходили соседнему ключу - чужой вид получал «кружку»). Повтор - начало названия
++ * по словам; модель может взять чуть больше или меньше трёх слов из-за дефисов и кавычек, поэтому
++ * сверяется префикс, не короче двух слов (или всего названия, если оно короче).
++ */
++export function echoMatches(echo: string, name: string): boolean {
++  const said = echoWords(echo);
++  const own = echoWords(name);
++  if (said.length === 0 || said.length > own.length) return false;
++  if (said.length < Math.min(ECHO_MIN_WORDS, own.length)) return false;
++  return said.every((word, index) => own[index] === word);
+ }
+ 
+ /** Счётчики пачек для журнала: только числа. */
+@@ -208,9 +252,20 @@
+   return [first, second];
+ }
+ 
+-/** Записать ответ пачки: по каждой её части - названия и решения. */
+-function record(answers: Answers, call: readonly Piece[], byPiece: PieceVerdicts): void {
++/** Записать ответ пачки: по каждой её части - названия, решения и ключи с чужим повтором. */
++function record(
++  answers: Answers,
++  call: readonly Piece[],
++  byPiece: PieceVerdicts,
++  mismatched: ReadonlyMap<number, ReadonlySet<string>> = new Map(),
++): void {
+   for (const [pieceIndex, piece] of call.entries()) {
++    const wrongEcho = mismatched.get(pieceIndex);
++    if (wrongEcho !== undefined && wrongEcho.size > 0) {
++      const own = answers.mismatched.get(piece.groupIndex) ?? new Set<string>();
++      for (const entry of piece.entries) if (wrongEcho.has(entry.key)) own.add(entry.nameKey);
++      answers.mismatched.set(piece.groupIndex, own);
++    }
+     const byKey = byPiece.get(pieceIndex);
+     if (byKey === undefined) continue;
+     const names = answers.answered.get(piece.groupIndex) ?? new Set<string>();
+@@ -242,7 +297,7 @@
+   const outcome = await askModel(deps, context, call, depth);
+   if (outcome.kind === 'ok') {
+     stats.answered += 1;
+-    record(answers, call, outcome.byPiece);
++    record(answers, call, outcome.byPiece, outcome.mismatched);
+     return;
+   }
+   if (depth >= PRICE_RELEVANCE_SPLIT_DEPTH || namesIn(call) < 2 || context.signal?.aborted) {
+@@ -294,11 +349,18 @@
+   const calls = packCalls(plans, maxNames);
+   const allowed = calls.slice(0, PRICE_RELEVANCE_MAX_CALLS);
+   if (allowed.length === 0) return groups.map(unchanged);
+-  const answers: Answers = { verdicts: new Map(), answered: new Map() };
++  const answers: Answers = { verdicts: new Map(), answered: new Map(), mismatched: new Map() };
+   const stats: BatchStats = { calls: 0, answered: 0, splits: 0, failed: 0 };
+   await mapPool(allowed, PRICE_RELEVANCE_CONCURRENCY, (call) =>
+     gradeCall(deps, context, call, 0, answers, stats),
+   );
++  // Оценки с чужим повтором названия - один раз малой пачкой; снова чужой - ключ пропущен.
++  const echo = await retryEchoMismatches(deps, context, plans, answers, maxNames);
++  // Повтор по отсеянным - только за переменной: без неё ни вызовов, ни новых полей журнала.
++  const recheck =
++    deps.priceRelevanceRecheckDropped === true && checker.recheck !== undefined
++      ? await recheckDropped(deps, context, plans, answers, maxNames)
++      : undefined;
+   let unverifiedRows = 0;
+   const result = groups.map((group, index) => {
+     if (!planned.has(index)) return unchanged(group);
+@@ -336,10 +398,189 @@
+     splits: stats.splits,
+     failed: stats.failed,
+     unverifiedRows,
++    echoMismatch: echo.mismatched,
++    echoRetryCalls: echo.calls,
++    echoMismatchLeft: echo.left,
++    ...(deps.priceRelevanceRoute === undefined ? {} : { route: deps.priceRelevanceRoute }),
++    ...(recheck === undefined ? {} : recheckFields(recheck)),
+   });
+   return result;
+ }
+ 
++/** Счётчики сверки повтора названия: только числа. */
++interface EchoStats {
++  /** Ключей с чужим повтором после первого прохода. */
++  mismatched: number;
++  /** Вызовов повторной пачки по ним. */
++  calls: number;
++  /** Ключей, у которых и после повтора чужой повтор (идут пропущенными, `analog`). */
++  left: number;
++}
++
++/**
++ * Переспросить ключи с чужим повтором названия (patch-144): те же части позиций, только эти
++ * названия, по тем же пределам пачки, тем же слоем со схемой (потолок - по размеру малой пачки).
++ * Ответ с верным повтором записывается; снова чужой повтор или сбой - ключ остаётся без оценки
++ * (непроверенный `analog`, как пропущенный ключ). Повтор один.
++ */
++async function retryEchoMismatches(
++  deps: OrderCalcDeps,
++  context: ToolContext,
++  plans: readonly Piece[],
++  answers: Answers,
++  maxNames: number,
++): Promise<EchoStats> {
++  const pieces: Piece[] = [];
++  for (const plan of plans) {
++    const wrongEcho = answers.mismatched.get(plan.groupIndex);
++    const own = answers.verdicts.get(plan.groupIndex);
++    const entries = plan.entries.filter(
++      (entry) => wrongEcho?.has(entry.nameKey) === true && own?.has(entry.nameKey) !== true,
++    );
++    if (entries.length > 0) pieces.push({ ...plan, entries });
++  }
++  const stats: EchoStats = { mismatched: namesIn(pieces), calls: 0, left: 0 };
++  if (pieces.length === 0) return stats;
++  answers.mismatched.clear();
++  const calls = packCalls(pieces, maxNames);
++  await mapPool(calls, PRICE_RELEVANCE_CONCURRENCY, async (call) => {
++    stats.calls += 1;
++    const outcome = await askModel(deps, context, call, 0);
++    if (outcome.kind === 'ok') record(answers, call, outcome.byPiece, outcome.mismatched);
++  });
++  for (const piece of pieces) {
++    const own = answers.verdicts.get(piece.groupIndex);
++    stats.left += piece.entries.filter((entry) => own?.has(entry.nameKey) !== true).length;
++  }
++  return stats;
++}
++
++/** Счётчики повторной проверки отсеянных для журнала хода: только числа. */
++interface RecheckStats {
++  /** Отсеянных названий, ушедших на повтор. */
++  sent: number;
++  /** Вызовов модели повтора (пачки по тем же пределам, что у первой проверки). */
++  calls: number;
++  /** Названий, которые повтор вернул (`analog`). */
++  restored: number;
++  /** Названий, отсев которых повтор подтвердил. */
++  confirmed: number;
++  /** Пачек повтора со сбоем: их строки остаются отсеянными (первая оценка). */
++  failed: number;
++}
++
++/** Поля журнала `price_relevance_batches` о повторе (есть только при включённом повторе). */
++function recheckFields(stats: RecheckStats): Record<string, number> {
++  return {
++    recheckSent: stats.sent,
++    recheckCalls: stats.calls,
++    recheckRestored: stats.restored,
++    recheckConfirmed: stats.confirmed,
++    recheckFailed: stats.failed,
++  };
++}
++
++/**
++ * Повторить проверку по строкам `wrong`: те же части позиций, только отсеянные названия с их
++ * прежними ключами, упакованные по тем же пределам (одна пачка на 136 названий зацикливала
++ * модель, 08.12). Ответ `same` возвращает строку (`analog` с причиной повтора); `other`,
++ * пропущенный ключ и сбой пачки оставляют первую оценку - отсев.
++ */
++async function recheckDropped(
++  deps: OrderCalcDeps,
++  context: ToolContext,
++  plans: readonly Piece[],
++  answers: Answers,
++  maxNames: number,
++): Promise<RecheckStats> {
++  const stats: RecheckStats = { sent: 0, calls: 0, restored: 0, confirmed: 0, failed: 0 };
++  const dropped: Piece[] = [];
++  for (const plan of plans) {
++    const own = answers.verdicts.get(plan.groupIndex);
++    const entries = plan.entries.filter((entry) => own?.get(entry.nameKey)?.grade === 'wrong');
++    if (entries.length > 0) dropped.push({ ...plan, entries });
++  }
++  const calls = packCalls(dropped, maxNames);
++  await mapPool(calls, PRICE_RELEVANCE_CONCURRENCY, async (call) => {
++    stats.calls += 1;
++    stats.sent += namesIn(call);
++    const same = await askRecheck(deps, context, call);
++    if (same === undefined) {
++      stats.failed += 1;
++      return;
++    }
++    for (const [pieceIndex, piece] of call.entries()) {
++      const own = answers.verdicts.get(piece.groupIndex);
++      const keys = same.get(pieceIndex);
++      for (const entry of piece.entries) {
++        if (own !== undefined && keys?.has(entry.key) === true) {
++          own.set(entry.nameKey, { grade: 'analog', reason: PRICE_RECHECK_REASON });
++          stats.restored += 1;
++        } else {
++          stats.confirmed += 1;
++        }
++      }
++    }
++  });
++  return stats;
++}
++
++/**
++ * Один вызов повтора: ключи с ответом `same` по частям пачки. Сбой (негодный ответ после
++ * повтора слоя, ответ без позиций, сбой шлюза, таймаут, отмена) - `undefined` и событие
++ * `price_relevance_recheck_failed` (только коды и числа): строки остаются отсеянными.
++ */
++async function askRecheck(
++  deps: OrderCalcDeps,
++  context: ToolContext,
++  call: readonly Piece[],
++): Promise<Map<number, Set<string>> | undefined> {
++  const checker = deps.priceRelevance;
++  const sent = namesIn(call);
++  if (checker?.recheck === undefined) return undefined;
++  const recheck = checker.recheck.bind(checker);
++  const input: PriceRelevanceItem[] = call.map((piece, item) => ({
++    item,
++    position: piece.position,
++    ...(piece.requirements === undefined ? {} : { requirements: piece.requirements }),
++    names: piece.entries.map(({ key, name }) => ({ key, name })),
++  }));
++  try {
++    const raw = await withTimeout(
++      (signal) => recheck({ items: input }, { signal }),
++      context.signal,
++      PRICE_RELEVANCE_TIMEOUT_MS,
++    );
++    const parsed = answerSchema.safeParse(raw);
++    if (!parsed.success) {
++      deps.log?.('price_relevance_recheck_failed', { code: 'bad_answer', sent });
++      return undefined;
++    }
++    const same = new Map<number, Set<string>>();
++    for (const entry of parsed.data.results) {
++      const piece = call[entry.item];
++      if (piece === undefined || same.has(entry.item)) continue;
++      const known = new Set(piece.entries.map((name) => name.key));
++      const keys = new Set<string>();
++      for (const item of entry.grades) {
++        const key = item.key.trim().toLowerCase();
++        const grade = recheckGradeSchema.safeParse(item.grade.trim().toLowerCase());
++        if (known.has(key) && grade.success && grade.data === 'same') keys.add(key);
++      }
++      same.set(entry.item, keys);
++    }
++    if (same.size === 0) {
++      deps.log?.('price_relevance_recheck_failed', { code: 'no_items', sent });
++      return undefined;
++    }
++    return same;
++  } catch (error) {
++    const code = context.signal?.aborted === true ? { code: 'cancelled' } : failureFields(error);
++    deps.log?.('price_relevance_recheck_failed', { ...code, sent });
++    return undefined;
++  }
++}
++
+ /** Усечь причину модели: она идёт в ранжирование и журнал состояния, а не в показ. */
+ function shortReason(reason: string | undefined): string | undefined {
+   const text = (reason ?? '').replace(WHITESPACE_RUN, ' ').trim();
+@@ -354,7 +595,14 @@
+  * Итог вызова: ответ либо сбой (негодный ответ после повтора слоя, ответ без позиций, сбой
+  * шлюза, таймаут) - пачку делят пополам.
+  */
+-type AskOutcome = { kind: 'ok'; byPiece: PieceVerdicts } | { kind: 'failed' };
++type AskOutcome =
++  | {
++      kind: 'ok';
++      byPiece: PieceVerdicts;
++      /** Ключи с чужим повтором названия по частям пачки (оценка не принята). */
++      mismatched: Map<number, Set<string>>;
++    }
++  | { kind: 'failed' };
+ 
+ /**
+  * Один вызов модели и разбор ответа. Неизвестные ключи и оценки отбрасываются, пропущенные
+@@ -388,20 +636,33 @@
+       return { kind: 'failed' };
+     }
+     const result: PieceVerdicts = new Map();
++    const mismatched = new Map<number, Set<string>>();
+     const counts = { exact: 0, analog: 0, wrong: 0 };
++    let echoMismatch = 0;
+     for (const entry of parsed.data.results) {
+       const piece = call[entry.item];
+       if (piece === undefined || result.has(entry.item)) continue;
+-      const known = new Set(piece.entries.map((name) => name.key));
++      const known = new Map(piece.entries.map((name) => [name.key, name.name]));
+       const byKey = new Map<string, Verdict>();
++      const wrongEcho = new Set<string>();
+       for (const item of entry.grades) {
+         const key = item.key.trim().toLowerCase();
++        const name = known.get(key);
+         const grade = gradeSchema.safeParse(item.grade.trim().toLowerCase());
+-        if (!known.has(key) || byKey.has(key) || !grade.success) continue;
++        if (name === undefined || byKey.has(key) || !grade.success) continue;
++        // Повтор начала названия есть и не совпал - оценка, вероятно, соседнего ключа: не берём.
++        // Повтора нет вовсе - как прежде (старые ответы и двойники без поля `n`).
++        if (item.n !== undefined && !echoMatches(item.n, name)) {
++          wrongEcho.add(key);
++          continue;
++        }
+         byKey.set(key, { grade: grade.data, reason: shortReason(item.reason) });
+         counts[grade.data] += 1;
+       }
++      for (const key of byKey.keys()) wrongEcho.delete(key);
++      echoMismatch += wrongEcho.size;
+       result.set(entry.item, byKey);
++      mismatched.set(entry.item, wrongEcho);
+     }
+     deps.log?.('price_relevance_check', {
+       sent,
+@@ -412,13 +673,16 @@
+       // Прежнее поле журнала: сколько названий отсеяно.
+       rejected: counts.wrong,
+     });
++    if (echoMismatch > 0) {
++      deps.log?.('price_relevance_echo_mismatch', { sent, depth, mismatched: echoMismatch });
++    }
+     // Ответ без позиций - негодный: большая доля `wrong` - честный ответ (поиск по словам
+     // приносит ложечки для мёда), а не повод его отвергать.
+     if (result.size === 0) {
+       deps.log?.('price_relevance_failed', { code: 'no_items', sent, depth });
+       return { kind: 'failed' };
+     }
+-    return { kind: 'ok', byPiece: result };
++    return { kind: 'ok', byPiece: result, mismatched };
+   } catch (error) {
+     // Отмена хода - не сбой модели: дальше не делим и не повторяем.
+     if (context.signal?.aborted === true) {

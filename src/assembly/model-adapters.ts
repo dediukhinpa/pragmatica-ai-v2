@@ -12,7 +12,10 @@ import {
   ModelPriceFileSupplierJudge,
 } from '../kit/adapters/litellm/price-file-supplier-model-judge';
 import { ModelPriceMailAssessor } from '../kit/adapters/litellm/price-mail-model-assessor';
-import { ModelPriceRelevanceChecker } from '../kit/adapters/litellm/price-relevance-model';
+import {
+  ModelPriceRelevanceChecker,
+  PRICE_RELEVANCE_THREAD_ID,
+} from '../kit/adapters/litellm/price-relevance-model';
 import { ModelShortlistComparer } from '../kit/adapters/litellm/shortlist-model-comparer';
 import { ModelSiteTextEditor } from '../kit/adapters/litellm/site-text-model-editor';
 import { ModelSupplierRater } from '../kit/adapters/litellm/supplier-model-rater';
@@ -28,6 +31,7 @@ import {
 } from '../kit/adapters/litellm/web-candidate-model';
 import type { PragmatikaPorts } from '../ports';
 import { createShortlistWebDetails } from '../shortlist-web-details';
+import { setThreadTemperature } from './answer-limits';
 import { parseIndustryDomains } from '../supplier-industry-sites';
 import { digestSchemeFor } from './supplier-digest-scheme';
 
@@ -92,9 +96,18 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
   }
   // Проверка строк прайсов моделью.
   if (project.PRICE_RELEVANCE_ENABLED === 'true') {
-    orderCalc.priceRelevance = new ModelPriceRelevanceChecker(models, orderCalcModel);
+    attachPriceRelevanceChecker(input, orderCalcModel);
     orderCalc.priceRelevanceMaxNames = project.PRICE_RELEVANCE_MAX_NAMES;
+    // Повтор по отсеянным строкам (patch-144): без переменной - прежнее поведение.
+    if (project.PRICE_RELEVANCE_RECHECK_DROPPED === 'true') {
+      orderCalc.priceRelevanceRecheckDropped = true;
+    }
   }
+  // Температура только треда проверки строк (patch-144): не задана - тело запроса прежнее.
+  setThreadTemperature(
+    PRICE_RELEVANCE_THREAD_ID,
+    project.PRICE_RELEVANCE_ENABLED === 'true' ? project.PRICE_RELEVANCE_TEMPERATURE : undefined,
+  );
   const industry = industrySettingsOf(input);
   if (project.WEB_SEARCH_MODEL_ENABLED === 'true') {
     attachWebModels(input, orderCalcModel, industry);
@@ -104,6 +117,31 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
     orderCalc.webDetails = createShortlistWebDetails(orderCalc, { industry });
   }
   if (project.TELEGRAM_CHANNEL_SOURCE_ENABLED === 'true') attachTelegram(input, orderCalcModel);
+}
+
+/**
+ * Проверяющий строк прайсов и его маршрут. Без `PRICE_RELEVANCE_DIRECT_ROUTE` - основной шлюз с
+ * псевдонимизатором, как прежде. С ним - маршрут страниц сайтов (тот же шлюз, что у извлечения
+ * со страниц при `WEB_PAGE_MODEL_ROUTE`): псевдонимизатор менял в названиях вид товара на
+ * токены `[PERSON_...]` (бой 09.12), поэтому вход идёт без него, но с очисткой от ПДн, как
+ * страницы. Маршрута страниц нет - основной шлюз и предупреждение в журнал.
+ */
+function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: string): void {
+  const { models, services, orderCalc, config } = input;
+  const wanted = config.project.PRICE_RELEVANCE_DIRECT_ROUTE === 'true';
+  const pageModels = config.agents.webPageModelRoute ? services.webPageModels : undefined;
+  if (wanted && pageModels === undefined) {
+    services.log('price_relevance_direct_route_unavailable', { route: 'main' });
+  }
+  if (wanted && pageModels !== undefined) {
+    orderCalc.priceRelevance = new ModelPriceRelevanceChecker(pageModels, orderCalcModel, {
+      strip: services.webPagePiiStrip,
+    });
+    orderCalc.priceRelevanceRoute = 'direct';
+    return;
+  }
+  orderCalc.priceRelevance = new ModelPriceRelevanceChecker(models, orderCalcModel);
+  orderCalc.priceRelevanceRoute = 'main';
 }
 
 /**
