@@ -1,0 +1,51 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -11,6 +11,7 @@
+ import { type MarketPriceSample } from '../../../domain/market-price';
+ import { pickStockFields } from '../../../domain/price-stock';
+ import { articleDescription, pickArticles } from '../../../domain/shortlist-articles';
++import { articleLinkOnSite, linkInPriceRow } from '../../../domain/article-link';
+ import type { KnowledgeScope } from '../../../ports/knowledge-search.owned';
+ import { defineTool } from '@business-ai/core';
+ import type { ToolContext } from '@business-ai/core';
+@@ -329,21 +330,38 @@
+   const { description: full, ...stock } = pickStockFields(price);
+   const sku = (price.sku ?? '').trim();
+   const description = articleDescription(full);
++  // Адрес из строки прайса (patch-145 п.7) - по полному описанию, до обрезки: домен сайта
++  // поставщика сверяет `stockArticlesOf`, когда известна карточка.
++  const link = linkInPriceRow([full, price.productName, price.sku]);
+   return {
+     ...priceSampleOf(item, price, now),
+     ...(sku === '' ? {} : { sku }),
++    ...(link === undefined ? {} : { link }),
+     ...stock,
+     ...(description === undefined ? {} : { description }),
+     ...(similar ? { approximate: true as const, similar: true as const } : {}),
+   };
+ }
+ 
+-/** Артикулы показываются только у готовой продукции: вид берётся из карточки, не угадывается. */
++/** Ссылка артикула остаётся, только если она на домене сайта из карточки (patch-145 п.7). */
++function withSiteLink(article: MarketPriceSample, website: string | undefined): MarketPriceSample {
++  if (article.link === undefined) return article;
++  const link = articleLinkOnSite(article.link, website);
++  if (link !== undefined) return { ...article, link };
++  const { link: _foreign, ...rest } = article;
++  return rest;
++}
++
++/**
++ * Артикулы показываются только у готовой продукции: вид берётся из карточки, не угадывается.
++ * Ссылка из строки прайса на чужом домене снимается: сайт поставщика - только из карточки.
++ */
+ export function stockArticlesOf(
+   card: SupplierCard,
+   articles: readonly MarketPriceSample[],
+ ): MarketPriceSample[] {
+-  return card.supplierKinds?.includes('stock') === true ? pickArticles(articles) : [];
++  if (card.supplierKinds?.includes('stock') !== true) return [];
++  return pickArticles(articles).map((article) => withSiteLink(article, card.website));
+ }
+ 
+ /**
