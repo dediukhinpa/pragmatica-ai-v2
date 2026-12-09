@@ -1,0 +1,43 @@
+--- src/application/agents/suppliers/supplier-template.ts
++++ src/application/agents/suppliers/supplier-template.ts
+@@ -356,6 +356,40 @@
+ export const SUPPLIER_TEMPLATE_COLUMNS: readonly SupplierTemplateColumn[] =
+   SUPPLIER_FILE_COLUMNS.filter((column) => !HIDDEN_SUPPLIER_COLUMN_KEYS.includes(column.key));
+ 
++/** Название блока колонок раздела 9 инструкции (10.9 ТЗ) в анкете и в файле карточек. */
++export const EVALUATION_BLOCK_TITLE = 'Оценка поставщика';
++
++/**
++ * Блок «Оценка поставщика» (patch-145, решение владельца 09.12.2026): колонки раздела 10.9 в
++ * порядке инструкции - сильные и слабые стороны, брак и рекламации, конкурентные преимущества,
++ * заказчики, оборот, основной ОКВЭД, численность. «Брак и рекламации» - две соседние колонки:
++ * процент брака - число с проверкой 0-100, работа с рекламациями - текст, и анкета пишет их в
++ * разные поля карточки. Один список на анкету и файл карточек: блок в них одинаковый. Банка и
++ * заметок в блоке нет.
++ */
++export const EVALUATION_COLUMN_KEYS = [
++  'strengths',
++  'weaknesses',
++  'defectRatePercent',
++  'claimsHandling',
++  'competitiveAdvantages',
++  'customers',
++  'turnover',
++  'okved',
++  'employeeCount',
++] as const satisfies readonly SupplierColumnKey[];
++export type EvaluationColumnKey = (typeof EVALUATION_COLUMN_KEYS)[number];
++
++/** Колонка входит в блок «Оценка поставщика». */
++export function isEvaluationColumn(key: SupplierColumnKey): key is EvaluationColumnKey {
++  return EVALUATION_COLUMN_KEYS.some((item) => item === key);
++}
++
++/** Заголовок колонки блока «Оценка поставщика» - тот же, что в шаблоне и анкете. */
++export function evaluationColumnHeader(key: EvaluationColumnKey): string {
++  return SUPPLIER_FILE_COLUMNS.find((column) => column.key === key)?.header ?? key;
++}
++
+ /**
+  * Правило ячеек колонки для файла шаблона: список значений, числовой формат или текстовый
+  * формат (Excel иначе превратит код «47.10» в число 47,1 и потеряет нуль).

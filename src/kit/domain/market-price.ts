@@ -24,6 +24,12 @@ const PRICE_DECIMALS = 2;
 const THOUSANDS_GROUP = 3;
 const THOUSANDS_SEPARATOR = ' ';
 
+/**
+ * Предел ссылки на карточку артикула, знаки: как у адреса источника цитаты с сайта
+ * (`WEB_DETAIL_URL_MAX_CHARS`). Длиннее - не ссылка на карточку, а адрес с хвостом меток.
+ */
+export const ARTICLE_LINK_MAX_CHARS = 300;
+
 /** Предел длины причины оценки, знаки (с запасом над усечением в проверке цен). */
 const GRADE_REASON_MAX_CHARS = 200;
 
@@ -34,6 +40,12 @@ export interface MarketPriceSample extends PriceStockFields {
    * артикулы строки (`articles`); у цен в `prices` этих полей нет.
    */
   sku?: string | undefined;
+  /**
+   * Ссылка на карточку артикула на сайте поставщика (поле инструкции, patch-145 п.7): адрес из
+   * строки прайса, иначе страница, найденная проверкой сайта; только на домене сайта из карточки
+   * (`article-link.ts`). Есть только у артикулов строки (`articles`); нет - ссылки нет.
+   */
+  link?: string | undefined;
   /** Позиция заявки, по которой найдена цена; без позиции цены считаются одной группой. */
   item?: string | undefined;
   amount: number;
@@ -117,6 +129,7 @@ export const marketPriceSampleSchema: z.ZodType<MarketPriceSample, z.ZodTypeDef,
     note: z.string().min(1).optional(),
     fromTelegram: z.literal(true).optional(),
     sku: z.string().min(1).optional(),
+    link: z.string().min(1).max(ARTICLE_LINK_MAX_CHARS).optional(),
     ...priceStockShape,
   });
 
