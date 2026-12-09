@@ -54,6 +54,7 @@ import {
   type DiscoveryState,
 } from './supplier-discovery-state';
 import { parseSiteLocations } from './supplier-site-locations';
+import { NOT_BASE_REQUEST, discoveryRouteRefusal } from './supplier-discovery-intent';
 
 /**
  * Пополнение базы поставщиков (этап 8z, раздел B): отдельный сценарий БЕЗ шорт-листа и без
@@ -793,23 +794,48 @@ async function stateFor(
   return newDiscoveryState({ query: input.query, region: input.region, now });
 }
 
+/**
+ * Ответ с отказом `not_base_request` (patch-147): статусы обычного ответа и отказ маршрута. Схема
+ * расширяется здесь, чтобы не менять общий формат ответа, на который опирается `runFind`.
+ */
+const findRoutedOutputSchema = findOutputSchema.extend({
+  status: z.enum([...FIND_STATUSES, NOT_BASE_REQUEST]),
+});
+type FindRoutedOutput = z.infer<typeof findRoutedOutputSchema>;
+
 /** Поиск поставщиков в интернете для пополнения базы (без шорт-листа и заявки). */
-export const findSuppliersForBase = defineTool<FindInput, FindOutput, OrderCalcDeps>({
+export const findSuppliersForBase = defineTool<FindInput, FindRoutedOutput, OrderCalcDeps>({
   name: 'findSuppliersForBase',
   description:
-    'Найти в интернете поставщиков НЕ под заявку, а для пополнения общей базы («найди ' +
-    'поставщиков ёлочных игрушек для базы», «расширь базу по ...»). query - только название ' +
-    'товара или категории (1-5 слов), region - регион, если назван. Запрос с ФИО, телефоном, ' +
-    'почтой или ИНН отклоняется. Уже известные базе (ИНН, сайт, название) отсеиваются. Список ' +
-    'с номерами и ссылками на источники показывает сама система; вам возвращаются номера, ' +
-    'названия и статусы. Повторный вызов с тем же query даёт следующих без повторов. Шорт-' +
-    'лист и расчёт заказа в этом режиме не нужны.',
+    'Найти в интернете поставщиков НЕ под заявку, а для пополнения общей базы. Только если ' +
+    'сотрудник в этой реплике прямо просит о базе («найди поставщиков ёлочных игрушек для ' +
+    'базы», «пополни/расширь базу по ...», «добавь в базу ...») или просит «покажи ещё» по ' +
+    'уже показанному списку базы. «Найди/подбери поставщиков <товар>», «кто делает <товар>» ' +
+    'без слов о базе - это заявка (saveIntakeRequest, поиск, buildShortlist), а не этот ' +
+    'инструмент: без просьбы о базе код ответит not_base_request и ничего не найдёт. query - ' +
+    'только название товара или категории (1-5 слов), region - регион, если назван. Запрос с ' +
+    'ФИО, телефоном, почтой или ИНН отклоняется. Уже известные базе (ИНН, сайт, название) ' +
+    'отсеиваются. Список с номерами и ссылками на источники показывает сама система; вам ' +
+    'возвращаются номера, названия и статусы. Повторный вызов с тем же query даёт следующих ' +
+    'без повторов. Шорт-лист и расчёт заказа в этом режиме не нужны.',
   inputSchema: findInputSchema,
-  outputSchema: findOutputSchema,
+  outputSchema: findRoutedOutputSchema,
   async execute(input, deps, context) {
     requireEmployee(context);
     const threadId = await chatThreadOf(deps.state, context);
     if (threadId === null) throw new DomainError('access_denied', NO_CHAT_TEXT);
+    // Режим пополнения базы решает код по реплике этого хода, а не модель (patch-147): без
+    // просьбы о базе - отказ до поиска, показа и записи состояния списка.
+    const refusal = await discoveryRouteRefusal({
+      store: deps.state,
+      threadId,
+      turn: context.turnNumber,
+      query: input.query,
+      region: input.region,
+      now: deps.clock.now(),
+      log: deps.log,
+    });
+    if (refusal !== null) return refusal;
     // Проверка запроса и региона ДО любых обращений: ПДн во внешний поиск не уходят.
     assertExternalQuery(input.query);
     if (input.region !== undefined) assertExternalQuery(input.region);
@@ -1084,11 +1110,17 @@ export const supplierDiscoveryTools = [findSuppliersForBase, prepareDiscoveredSu
 export const SUPPLIER_DISCOVERY_PROMPT = `
 
 Пополнение базы поставщиков (отдельный режим: заявки и шорт-листа здесь нет).
-- Просьбы «найди поставщиков ёлочных игрушек для базы», «расширь базу по ...», «пополни
-  базу ...»: вызовите findSuppliersForBase. В query - только название товара или категории
-  (1-5 слов, без слов команды), регион - в region. Не вызывайте в этом режиме
-  buildShortlist, askManagerToChoose, searchWeb, searchKnowledgeSuppliers, расчёт заказа и
-  запрос к поставщику: это не заказ, а пополнение базы.
+- Режим только по ЯВНОЙ просьбе о базе в реплике сотрудника: «найди поставщиков ёлочных
+  игрушек для базы», «расширь базу по ...», «пополни базу ...», «добавь в базу ...». Тогда
+  вызовите findSuppliersForBase. В query - только название товара или категории (1-5 слов,
+  без слов команды), регион - в region. Не вызывайте в этом режиме buildShortlist,
+  askManagerToChoose, searchWeb, searchKnowledgeSuppliers, расчёт заказа и запрос к
+  поставщику: это не заказ, а пополнение базы.
+- Без слов о базе это заявка, а не этот режим: «найди поставщиков по кружкам с логотипом
+  300 шт», «подбери поставщика ручек», «кто делает термокружки» - приём заявки и шорт-лист
+  (saveIntakeRequest source=text, searchKnowledgeSuppliers и searchWeb, buildShortlist).
+  Сомневаетесь - это заявка; про базу не переспрашивайте. Ответ not_base_request значит то
+  же: findSuppliersForBase больше не вызывайте, сразу ведите заявку до шорт-листа.
 - Запрос с ФИО, телефоном, почтой или ИНН система отклонит: не вставляйте такие данные в
   query, а сотруднику скажите, что искать можно только по названию товара или категории.
 - Список кандидатов (номер, название, сайт, город, ссылка на источник) показывает сама

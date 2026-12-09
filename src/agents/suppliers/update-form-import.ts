@@ -216,8 +216,8 @@ function collectCards(table: FormTable, into: CollectedChanges): void {
     if (id === '') {
       if (filled.length === 0) continue;
       into.warnings.push(
-        `${place}: нет id карточки, строка пропущена. Новых поставщиков добавляйте ` +
-          'обычным шаблоном.',
+        `${place}: нет id карточки, строка пропущена. Анкета только обновляет карточки, ` +
+          'нового поставщика добавьте в чате.',
       );
       continue;
     }

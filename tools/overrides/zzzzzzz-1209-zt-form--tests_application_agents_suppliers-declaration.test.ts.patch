@@ -1,0 +1,45 @@
+--- tests/application/agents/suppliers-declaration.test.ts
++++ tests/application/agents/suppliers-declaration.test.ts
+@@ -74,11 +74,10 @@
+       expect(withCards.validators).toEqual(base.validators);
+       const added = withCards.greeting?.buttons.slice(greeting.buttons.length) ?? [];
+       const help: GreetingButtonAction = 'supplier-help';
+-      const template: GreetingButtonAction = 'supplier-template';
+       expect(added.map((button) => [button.id, button.action])).toEqual([
+         ['add-supplier', undefined],
+         ['supplier-help', help],
+-        ['supplier-template', template],
++        ['supplier-form', undefined],
+       ]);
+       const kept = withCards.greeting?.buttons.slice(0, greeting.buttons.length);
+       expect(kept).toEqual(greeting.buttons);
+@@ -162,13 +161,15 @@
+ });
+ 
+ describe('справка', () => {
+-  test('SUPPLIER_HELP_TEXT: три способа и обязательное поле, без длинных цифр', () => {
++  test('SUPPLIER_HELP_TEXT: два способа, анкета и обязательное поле, без длинных цифр', () => {
+     expect(SUPPLIER_HELP_TEXT).toContain('Текстом');
+-    expect(SUPPLIER_HELP_TEXT).toContain('Файлом');
+     expect(SUPPLIER_HELP_TEXT).toContain('Письмом');
+     expect(SUPPLIER_HELP_TEXT).toContain('Обязательно только название');
+-    // Лимит пачки в справке совпадает с кодом, личный слой и заметка упомянуты.
+-    expect(SUPPLIER_HELP_TEXT).toContain(`до ${SUPPLIER_BATCH_MAX_ROWS} строк`);
++    // patch-147: табличный путь один - анкета Excel; файла-шаблона и предела пачки в справке нет.
++    expect(SUPPLIER_HELP_TEXT).toContain('анкету Excel');
++    expect(SUPPLIER_HELP_TEXT).not.toContain('Файлом');
++    expect(SUPPLIER_HELP_TEXT).not.toContain(`до ${SUPPLIER_BATCH_MAX_ROWS} строк`);
++    // Личный слой и заметка упомянуты.
+     expect(SUPPLIER_HELP_TEXT).toContain('запомни');
+     expect(SUPPLIER_HELP_TEXT).toContain('заметку к поставщику');
+     expect(findDigitSeries(SUPPLIER_HELP_TEXT)).toEqual([]);
+@@ -245,7 +246,8 @@
+       const ids = (d: AgentDeclaration): string[] => (d.greeting?.buttons ?? []).map((b) => b.id);
+       expect(ids(off)).not.toContain('add-supplier');
+       expect(ids(on)).toContain('add-supplier');
+-      expect(ids(on)).toContain('supplier-template');
++      expect(ids(on)).toContain('supplier-form');
++      expect(ids(on)).not.toContain('supplier-template');
+     });
+   }
+ });

@@ -109,6 +109,8 @@ const OWNED_ROOT_FILES = [
   'supplier-discovery.ts',
   'supplier-site-contacts.ts',
   'contact-values-prompt.ts',
+  // patch-147: маршрут «пополнение базы или заявка» (признаки реплики хода).
+  'supplier-discovery-intent.ts',
   'supplier-discovery-state.ts',
   // Доработки 01.12.2026, этап «Поиск»: адреса с сайта, сводка, отраслевые сайты и запись
   // контактов без ответа сотрудника (по умолчанию выключена).
