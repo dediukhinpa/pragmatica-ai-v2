@@ -108,7 +108,10 @@ const inputSchema = z.object({
   fields: z
     .array(z.string())
     .optional()
-    .describe('Поля, которые назвал сотрудник (название и ИНН добавятся сами). Не назвал - нет'),
+    .describe(
+      'Только если сотрудник сам перечислил поля; иначе не передавай (название и ИНН в анкете ' +
+        'всегда)',
+    ),
   sections: z
     .array(z.enum(FORM_RECORD_SHEETS))
     .optional()
@@ -182,12 +185,33 @@ interface FormPlan {
 
 const NAME_FIELD = 'name';
 
-/** Колонки и листы: без названных полей и листов - вся карточка. */
+/** Опознающие поля: в анкете есть всегда и сами по себе выбором полей не считаются. */
+const FORM_IDENTITY_KEYS: readonly string[] = ['name', 'inn'];
+
+/** Поле сотрудника - только опознающее (название, ИНН): выбора полей оно не сужает. */
+export function isFormIdentityField(field: string): boolean {
+  const resolved = resolveSupplierField(field);
+  return (
+    resolved.kind === 'columns' &&
+    resolved.columns.every((column) => FORM_IDENTITY_KEYS.includes(column.key))
+  );
+}
+
+/**
+ * Колонки и листы: без названных полей и листов - вся карточка. Одни опознающие поля в fields
+ * (patch-147, Дополнение 3: модель передавала name и inn, хотя сотрудник полей не называл, и
+ * основной лист сужался до них) - тоже «поля не названы»: основной лист целиком, листы - названные
+ * или все.
+ */
 function planForm(input: FormInput): FormPlan {
   const fields = (input.fields ?? []).filter((field) => field.trim() !== '');
   const sections = input.sections ?? [];
-  if (fields.length === 0 && sections.length === 0) {
-    return { columns: FORM_CARD_COLUMNS, sheets: FORM_RECORD_SHEETS };
+  const named = fields.filter((field) => !isFormIdentityField(field));
+  if (named.length === 0 && (fields.length > 0 || sections.length === 0)) {
+    const sheets = FORM_RECORD_SHEETS.filter(
+      (sheet) => sections.length === 0 || sections.includes(sheet),
+    );
+    return { columns: FORM_CARD_COLUMNS, sheets };
   }
   // Колонки, которых нет в выгрузке, но есть в анкете (вид, бренды...), разбираются отдельно:
   // общий разбор их не знает. Слово, которое знает выгрузка, остаётся за ней.
