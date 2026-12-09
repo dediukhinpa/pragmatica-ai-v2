@@ -196,10 +196,9 @@ ENV_EXPECT_DEFAULT=(SUPPLIER_DIGEST_ENABLED=true SUPPLIER_DIGEST_SCHEME=v2
 # не меняется и в пакете его быть не должно. Списки по разнице compose.project.yml боя .9 и кода
 # заморозки переписывает tools/release-patch-147.sh; ДОЛЖНЫ совпадать со списками
 # tools/build-patch-147-package.sh.
-# TODO(147): до слияния заморозки - умолчания кода по сводке интеграции (строку снимает релиз).
-PROJECT_APP_NEW_VARS=(CHAT_DRAFT_STREAMING=false DOCUMENTS_FILL_REPORT_MODE=separate
-  SUPPLIER_DIGEST_AGENTIC=false SUPPLIER_DIGEST_SHORTLIST=false
-  REPLY_REASONING_GUARD_ENABLED=true STEP_TEXT_ALL_AGENTS_ENABLED=false)
+PROJECT_APP_NEW_VARS=(DOCUMENTS_FILL_REPORT_MODE=separate SUPPLIER_DIGEST_SHORTLIST=false
+  SUPPLIER_DIGEST_AGENTIC=false CHAT_DRAFT_STREAMING=true STEP_TEXT_ALL_AGENTS_ENABLED=true
+  REPLY_REASONING_GUARD_ENABLED=true)
 PROJECT_APP_NEW_DEFAULTS=()
 PROJECT_APP_DROPPED_VARS=()
 # Копия .env до правки - в каталоге бэкапа патча (рядом с копией deploy).

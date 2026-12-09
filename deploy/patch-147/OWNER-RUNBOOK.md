@@ -73,10 +73,10 @@ STEP_TEXT_ALL_AGENTS_ENABLED=true
 CHAT_DRAFT_STREAMING=false
 ```
 
-Новые строки `compose.project.yml` (`PROJECT_APP_NEW_VARS`, умолчания):
-`CHAT_DRAFT_STREAMING` (`false`), `DOCUMENTS_FILL_REPORT_MODE` (`separate`),
-`SUPPLIER_DIGEST_AGENTIC` (`false`), `SUPPLIER_DIGEST_SHORTLIST` (`false`),
-`REPLY_REASONING_GUARD_ENABLED` (`true`), `STEP_TEXT_ALL_AGENTS_ENABLED` (`false`).
+Новые строки `compose.project.yml` (`PROJECT_APP_NEW_VARS`, умолчания): `DOCUMENTS_FILL_REPORT_MODE`
+(`separate`), `SUPPLIER_DIGEST_SHORTLIST` (`false`), `SUPPLIER_DIGEST_AGENTIC` (`false`),
+`CHAT_DRAFT_STREAMING` (`true`), `STEP_TEXT_ALL_AGENTS_ENABLED` (`true`),
+`REPLY_REASONING_GUARD_ENABLED` (`true`).
 <!-- ENV_LINES: конец -->
 
 Опоры строк (`ENV_EXPECT_DEFAULT`): у `app` до патча ровно `SUPPLIER_DIGEST_ENABLED=true`,
