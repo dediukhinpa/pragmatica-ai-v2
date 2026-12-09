@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Сборка патч-пакета 147, пакет .10a (маршрут «найди поставщиков» -> шорт-лист, шаблоны с
-# черновиком, сводка сайтов в пределе времени, реестр ч.1; см. OWNER-RUNBOOK.md, раздел 1;
-# меняется ОДИН образ - app, образ проекта 1.3.3-pragmatika.10; из файлов дерева patch.sh
-# заменяет images.lock и compose.project.yml (новые переменные app PROJECT_APP_NEW_VARS) и пишет
-# строки .env ENV_LINES (решения владельца); миграций нет): каталог, который переносят на боевой
-# хост и запускают там `bash patch.sh` (см. OWNER-RUNBOOK.md). Ставится ТОЛЬКО поверх боя после
-# patch-145 (lock 1.3.3-pragmatika.9, сумма ключей закреплена ниже). Платформа не меняется
-# (1.3.3). Шлюз не меняется. Красная зона: запускает владелец. Пока в HEAD:patch.sh есть
-# пометки TODO(147) (до заморозки freeze/patch-147a), пакет не собирается.
+# Сборка патч-пакета 147, пакет .10 (шорт-лист, шаблоны, сводка сайтов (б), реестр ч.1 и ч.2,
+# ответ без английских абзацев, текст шагов отдельно, черновик одним сообщением; см.
+# OWNER-RUNBOOK.md, раздел 1; меняется ОДИН образ - app, образ проекта 1.3.3-pragmatika.10; из
+# файлов дерева patch.sh заменяет images.lock и compose.project.yml (новые переменные app
+# PROJECT_APP_NEW_VARS) и пишет строки .env ENV_LINES (решения владельца); миграций нет):
+# каталог, который переносят на боевой хост и запускают там `bash patch.sh` (см.
+# OWNER-RUNBOOK.md). Ставится ТОЛЬКО поверх боя после patch-145 (lock 1.3.3-pragmatika.9, сумма
+# ключей закреплена ниже). Платформа не меняется (1.3.3). Шлюз не меняется. Красная зона:
+# запускает владелец. Пока в HEAD:patch.sh есть пометки TODO(147) (до заморозки
+# freeze/patch-147), пакет не собирается. Обычно зовётся из tools/release-patch-147.sh (слияние
+# кода по хэшу, строки .env, сборка, тесты пакета).
 #
 # Использование:
 #   bash tools/build-patch-147-package.sh --out КАТАЛОГ --lock ФАЙЛ --prev-lock ФАЙЛ
@@ -115,12 +117,29 @@ TODO_MARK="TODO(147)"
 # Точка входа разовых команд, подкоманды которой называет OWNER-RUNBOOK.md.
 CLI_FILE="src/background-cli.ts"
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
-# ДОЛЖНЫ совпадать с одноимёнными списками patch.sh. Пакет .10a: черновик не выключается -
-# строка true держит поведение .9 при умолчании false в compose.project.yml интеграции; флаги
-# сводки (б) и отчёт о заполнении - в .10b. TODO(147): сверить по заморозке freeze/patch-147a.
-ENV_LINES=(CHAT_DRAFT_STREAMING=true)
+# ДОЛЖНЫ совпадать с одноимёнными списками patch.sh (сравниваются построчно, с комментариями).
+# ENV_LINES и PROJECT_APP_* в обоих файлах переписывает tools/release-patch-147.sh: строки - по
+# входу сборки, переменные - по разнице compose.project.yml боя .9 и кода сборки.
+ENV_LINES=(
+  # Реестр ч.2: отчёт о заполнении - в ответе или отдельно.
+  DOCUMENTS_FILL_REPORT_MODE=reply
+  # Сводка (б): агентное чтение (около 0,004 USD на ход сводок).
+  SUPPLIER_DIGEST_AGENTIC=true
+  # Сводка (б): сайт строки шорт-листа схемой v2.
+  SUPPLIER_DIGEST_SHORTLIST=true
+  # Страховка от английских абзацев в ответе (этап A; умолчание кода true, строка - для отката).
+  REPLY_REASONING_GUARD_ENABLED=true
+  # Текст шагов отделяется от ответа у всех агентов (этап B; опора - STEP_TEXT_SEPARATE_ENABLED).
+  STEP_TEXT_ALL_AGENTS_ENABLED=true
+  # Черновик ответа: false - одним сообщением (на .9 - потоковая печать).
+  CHAT_DRAFT_STREAMING=false
+)
 ENV_LINES_PAST_ALLOWED=()
-PROJECT_APP_NEW_VARS=(CHAT_DRAFT_STREAMING=false)
+ENV_EXPECT_DEFAULT=(SUPPLIER_DIGEST_ENABLED=true SUPPLIER_DIGEST_SCHEME=v2
+  SHORTLIST_WEB_DETAILS_ENABLED=true STEP_TEXT_SEPARATE_ENABLED=true)
+PROJECT_APP_NEW_VARS=(CHAT_DRAFT_STREAMING=false DOCUMENTS_FILL_REPORT_MODE=separate
+  SUPPLIER_DIGEST_AGENTIC=false SUPPLIER_DIGEST_SHORTLIST=false
+  REPLY_REASONING_GUARD_ENABLED=true STEP_TEXT_ALL_AGENTS_ENABLED=false)
 PROJECT_APP_NEW_DEFAULTS=()
 PROJECT_APP_DROPPED_VARS=()
 PROJECT_FILE="compose.project.yml"
@@ -381,14 +400,15 @@ SELF="$HERE/${BASH_SOURCE[0]##*/}"
 array_block() {
   awk -v n="$1=(" 'index($0, n) == 1 { p = 1 } p { print } p && /\)$/ { exit }' "$2"
 }
-for list in ENV_LINES ENV_LINES_PAST_ALLOWED PROJECT_APP_NEW_VARS PROJECT_APP_NEW_DEFAULTS \
-  PROJECT_APP_DROPPED_VARS; do
+for list in ENV_LINES ENV_LINES_PAST_ALLOWED ENV_EXPECT_DEFAULT PROJECT_APP_NEW_VARS \
+  PROJECT_APP_NEW_DEFAULTS PROJECT_APP_DROPPED_VARS; do
   [[ -n "$(array_block "$list" "$SELF")" \
     && "$(array_block "$list" "$OUT/patch.sh")" == "$(array_block "$list" "$SELF")" ]] \
     || fail "$list в HEAD:$PATCH_DIR/patch.sh не тот, что у сборщика"
 done
 for word in printenv env-before-patch147 "--rollback" CHAT_DRAFT_STREAMING=true \
-  PSEUDONYMIZER_THREAD_PER_CALL CONTRACT_OFFER_KIND_MATCH MODEL_DIRECT_ROUTE_THREADS; do
+  "${ENV_EXPECT_DEFAULT[@]}" PSEUDONYMIZER_THREAD_PER_CALL CONTRACT_OFFER_KIND_MATCH \
+  MODEL_DIRECT_ROUTE_THREADS; do
   grep -qF -- "$word" "$OUT/OWNER-RUNBOOK.md" \
     || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$word» (проверки, замеры, откат)"
 done

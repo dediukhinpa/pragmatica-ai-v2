@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
-# Патч 147, пакет .10a (маршрут «найди поставщиков» -> шорт-лист, шаблоны с черновиком, сводка
-# сайтов: предел времени и заглушки антибота, реестр ч.1; см. OWNER-RUNBOOK.md, раздел 1) - образ
-# app 1.3.3-pragmatika.10 поверх patch-145. КРАСНАЯ ЗОНА: запускает только владелец на боевом хосте.
+# Патч 147, пакет .10 (маршрут «найди поставщиков» -> шорт-лист, шаблоны, сводка сайтов (б),
+# реестр ч.1 и ч.2, ответ без английских абзацев и текст шагов отдельно; черновик одним
+# сообщением; состав - по коду заморозки, см. OWNER-RUNBOOK.md, раздел 1) - образ app
+# 1.3.3-pragmatika.10 поверх patch-145. КРАСНАЯ ЗОНА: запускает только владелец на боевом хосте.
 # Платформа не меняется (1.3.3). Меняется ОДИН образ: app; documents, pseudonymizer, mask и
 # прочие образы остаются от patch-145. Из файлов дерева меняются images.lock и
 # compose.project.yml (замена файлом пакета: новые переменные app - списки PROJECT_APP_* ниже) и
 # строки .env - только из ENV_LINES (каждая: заменить, если есть, иначе дописать; решения
-# владельца - OWNER-RUNBOOK.md раздел 3). Переменные прошлых патчей (PATCH141_APP_KEYS,
-# PATCH144_APP_KEYS, PATCH145_APP_KEYS - строки .env .9) патч не задаёт и не меняет: у нового
-# app те же значения (сверка по хэшам и `compose exec app printenv`); исключение - ключ из
-# ENV_LINES_PAST_ALLOWED, если он вписан в ENV_LINES (в .10a список пуст). Прочие файлы
-# compose, прочие строки .env и секреты патч не меняет. Миграций нет, база не меняется.
-# Прежнее состояние боя - ТОЛЬКО после patch-145 (lock 1.3.3-pragmatika.9, сумма закреплена);
-# иначе отказ «сначала patch-145». Шлюз не меняется. Следом - patch-147b (.11, только app) и
-# patch-146 (.12, только pseudonymizer); откат - в обратном порядке.
+# владельца - OWNER-RUNBOOK.md раздел 3); опоры строк (ENV_EXPECT_DEFAULT, ключи .9) до патча
+# обязаны быть ровно такими - иначе отказ до изменений. Переменные прошлых патчей
+# (PATCH141_APP_KEYS, PATCH144_APP_KEYS, PATCH145_APP_KEYS - строки .env .9) патч не задаёт и не
+# меняет: у нового app те же значения (сверка по хэшам и `compose exec app printenv`);
+# исключение - ключ из ENV_LINES_PAST_ALLOWED, если он вписан в ENV_LINES (в .10 список пуст).
+# Прочие файлы compose, прочие строки .env и секреты патч не меняет. Миграций нет, база не
+# меняется. Прежнее состояние боя - ТОЛЬКО после patch-145 (lock 1.3.3-pragmatika.9, сумма
+# закреплена); иначе отказ «сначала patch-145». Шлюз не меняется. Следом - patch-146 (.11,
+# только pseudonymizer); откат - в обратном порядке (сначала .11).
 #
 # Использование:
 #   bash patch.sh [--preflight-only] [--signatures-verified ФАЙЛ] [--images-tar ФАЙЛ]
@@ -156,31 +158,48 @@ PAST_APP_KEYS=("${PATCH141_APP_KEYS[@]}" "${PATCH144_APP_KEYS[@]}" "${PATCH145_A
 # Явное разрешение: ключи прошлых патчей, которые ENV_LINES вправе сменить (ИМЯ=значение у app
 # до патча). Ключ из этого списка в ENV_LINES: до патча у app ровно это значение (иначе отказ),
 # после - значение строки ENV_LINES (printenv); сверка «прежнее значение» для него не идёт;
-# откат возвращает строку из копии .env. В .10a прошлые ключи не меняются - список пуст.
+# откат возвращает строку из копии .env. В .10 прошлые ключи не меняются - список пуст.
 ENV_LINES_PAST_ALLOWED=()
 # Строки .env патча (ИМЯ=значение): каждая - заменить, если ключ есть, иначе дописать в конец;
 # одна копия .env до правок (делается и при пустом списке). Имена обязан передавать app compose
 # (compose.base.yml платформы или compose.project.yml). Значение - целиком до конца строки.
-# Пакет .10a (решение связного): черновик ответа в чате НЕ выключается - без исправления для
-# всех агентов выключение склеило бы английский текст шагов с ответом; флаги сводки (б) и режим
-# отчёта о заполнении - в .10b (patch-147b). compose.project.yml интеграции 147 передаёт
-# CHAT_DRAFT_STREAMING с умолчанием false (у кода - true): без строки .env app получил бы false,
-# поэтому строка true держит поведение .9; .10b заменит её на false. Других новых флагов в
-# src/config.ts интеграции нет. TODO(147): сверить с config.ts и compose.project.yml заморозки
-# freeze/patch-147a (умолчание :-true в compose - строка не нужна). ДОЛЖЕН совпадать с ENV_LINES
-# tools/build-patch-147-package.sh.
-ENV_LINES=(CHAT_DRAFT_STREAMING=true)
-# Переменные app, которые патч НЕ пишет в .env, но значение которых после замены обязано быть
-# таким (умолчание compose). Переменной из ENV_LINES здесь быть не должно (иначе отказ).
-ENV_EXPECT_DEFAULT=()
+# Пакет .10 (решение владельца: один пакет вместо .10a и .10b). Список (с комментариями)
+# переписывает tools/release-patch-147.sh по строкам, данным на входе сборки; ДОЛЖЕН совпадать с
+# ENV_LINES tools/build-patch-147-package.sh. Комментарий внутри списка не кончается скобкой,
+# закрывающая скобка - отдельной строкой.
+ENV_LINES=(
+  # Реестр ч.2: отчёт о заполнении - в ответе или отдельно.
+  DOCUMENTS_FILL_REPORT_MODE=reply
+  # Сводка (б): агентное чтение (около 0,004 USD на ход сводок).
+  SUPPLIER_DIGEST_AGENTIC=true
+  # Сводка (б): сайт строки шорт-листа схемой v2.
+  SUPPLIER_DIGEST_SHORTLIST=true
+  # Страховка от английских абзацев в ответе (этап A; умолчание кода true, строка - для отката).
+  REPLY_REASONING_GUARD_ENABLED=true
+  # Текст шагов отделяется от ответа у всех агентов (этап B; опора - STEP_TEXT_SEPARATE_ENABLED).
+  STEP_TEXT_ALL_AGENTS_ENABLED=true
+  # Черновик ответа: false - одним сообщением (на .9 - потоковая печать).
+  CHAT_DRAFT_STREAMING=false
+)
+# Переменные app, которые патч НЕ пишет в .env, но значение которых обязано быть таким: до
+# патча у запущенного app ровно оно (иначе отказ с причиной: на них опираются строки ENV_LINES),
+# после замены - то же (примерка и printenv). Переменной из ENV_LINES здесь быть не должно
+# (иначе отказ). Флаги сводки (б) действуют только при включённой сводке схемы v2 и дополнении
+# шорт-листа с сайтов, отделение шагов у всех агентов - только при отделении текста шагов
+# (ключи .9).
+ENV_EXPECT_DEFAULT=(SUPPLIER_DIGEST_ENABLED=true SUPPLIER_DIGEST_SCHEME=v2
+  SHORTLIST_WEB_DETAILS_ENABLED=true STEP_TEXT_SEPARATE_ENABLED=true)
 # compose.project.yml пакета (из корня пакета) отличается от эталона боя ТОЛЬКО строками
 # `      ИМЯ: ${ИМЯ:-умолчание}` переменных app: добавлены PROJECT_APP_NEW_VARS (ИМЯ=умолчание),
 # сменили умолчание PROJECT_APP_NEW_DEFAULTS (ИМЯ=новое умолчание), убраны
 # PROJECT_APP_DROPPED_VARS. Комментарии не в счёт. Все три списка пусты - compose.project.yml
-# не меняется и в пакете его быть не должно. Патч 147 (.10a) добавляет переключатель черновика
-# с умолчанием как в compose.project.yml интеграции (TODO(147): по заморозке). ДОЛЖНЫ совпадать
-# со списками tools/build-patch-147-package.sh.
-PROJECT_APP_NEW_VARS=(CHAT_DRAFT_STREAMING=false)
+# не меняется и в пакете его быть не должно. Списки по разнице compose.project.yml боя .9 и кода
+# заморозки переписывает tools/release-patch-147.sh; ДОЛЖНЫ совпадать со списками
+# tools/build-patch-147-package.sh.
+# TODO(147): до слияния заморозки - умолчания кода по сводке интеграции (строку снимает релиз).
+PROJECT_APP_NEW_VARS=(CHAT_DRAFT_STREAMING=false DOCUMENTS_FILL_REPORT_MODE=separate
+  SUPPLIER_DIGEST_AGENTIC=false SUPPLIER_DIGEST_SHORTLIST=false
+  REPLY_REASONING_GUARD_ENABLED=true STEP_TEXT_ALL_AGENTS_ENABLED=false)
 PROJECT_APP_NEW_DEFAULTS=()
 PROJECT_APP_DROPPED_VARS=()
 # Копия .env до правки - в каталоге бэкапа патча (рядом с копией deploy).
@@ -1032,7 +1051,7 @@ check_mask_state() {
 # идут только имена и хэши.
 capture_environment() {
   phase "переменные до замены"
-  local key missing="" name svc got from past_from=""
+  local key missing="" name svc got from past_from="" pair need=""
   name="${SERVICE_NAME[app]}"
   : >"$WORK/app-values-before.tsv"
   for key in "${KEEP_APP_KEYS[@]}"; do
@@ -1075,6 +1094,22 @@ capture_environment() {
     fi
   done
   [[ -z "$missing" ]] || refuse "в окружении $name нет:$missing: $STATE_HINT"
+  # Опоры строк патча (ENV_EXPECT_DEFAULT): у запущенного app ровно эти значения. Иначе флаги
+  # патча не подействуют (сводка (б) без включённой сводки v2 и дополнения шорт-листа) - отказ
+  # до изменений. Значения - флаги, не секреты. Новые переменные compose.project.yml и смены их
+  # умолчаний (PROJECT_APP_NEW_VARS, PROJECT_APP_NEW_DEFAULTS) до патча не сверяются: их значение
+  # даёт новый compose.project.yml, сверка - после замены.
+  for pair in "${ENV_EXPECT_DEFAULT[@]}"; do
+    key="${pair%%=*}"
+    [[ " ${PROJECT_APP_NEW_VARS[*]%%=*} ${PROJECT_APP_NEW_DEFAULTS[*]%%=*} " != *" $key "* ]] \
+      || continue
+    got="$(container_env_value "$name" "$key")"
+    container_env_has "$name" "$key" || got="нет"
+    [[ "$got" == "${pair#*=}" ]] || need+=" $key='${got}' (нужно ${pair#*=})"
+  done
+  [[ -z "$need" ]] || refuse "у $name до патча не те опорные переменные:$need - на них" \
+    "опираются строки .env патча ($(env_names | sed 's/ $//')); без них флаги не подействуют." \
+    "Бой не в состоянии .9 (OWNER-RUNBOOK.md, раздел 3): патч не выкатывается"
   while IFS=$'\t' read -r key got; do
     printf '%s\t%s\n' "$key" "$(value_hash "$got")"
   done <"$WORK/app-values-before.tsv" >"$RES/flags-before.sha256.tsv"
@@ -1835,9 +1870,8 @@ main() {
   apply_files
   apply_services
   state_set RESULT OK
-  # TODO(147): события и поля живой проверки - по заморозке freeze/patch-147a.
   log "Проверка - OWNER-RUNBOOK.md, шаг 4: на живом боте «найди поставщиков» -> шорт-лист," \
-    "шаблон с пропусками [ЗАПОЛНИТЬ], сводка сайтов в пределе времени, черновик как раньше." \
-    "Патч их не запускает."
+    "сводка по строке шорт-листа с сайтом, отчёт о заполнении реестра в ответе, ответ одним" \
+    "сообщением без английских абзацев. Патч их не запускает."
 }
 main
