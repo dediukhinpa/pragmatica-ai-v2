@@ -279,7 +279,7 @@ show HEAD deploy/cutover/routes.tsv "$OUT/routes.tsv"
 # Перевод строки внутри пометки её не прячет: текст сравнивается одной строкой.
 ! tr -s ' \n' '  ' <"$OUT/OWNER-RUNBOOK.md" | grep -qF "$PENDING_MARK" \
   || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md остались пометки «$PENDING_MARK»: решения" \
-    "(п.5 за флагом, строки .env, срок сводки v2, треды замера 5ч) не внесены"
+    "(строки .env: подбор по виду и схема сводки v2; треды замера 5ч) не внесены"
 # Команды runbook есть в HEAD: файлы src/*.ts и подкоманды background-cli.ts.
 for f in $({ grep -oE 'src/[A-Za-z0-9_/.-]+\.ts' "$OUT/OWNER-RUNBOOK.md" || true; } \
   | LC_ALL=C sort -u); do

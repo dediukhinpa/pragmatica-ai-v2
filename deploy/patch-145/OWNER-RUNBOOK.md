@@ -44,10 +44,15 @@
   `contract_offer_kind_match` (итог хода), `contract_offer_kind_failed` и
   `contract_offer_kind_route_unavailable` (warning). Включение - строкой `.env` по замеру
   связного (`docs/RUNBOOK.md`, 5ш; раздел 3);
-- (г) возможна правка времени сводки сайтов v2 - уточнить по итоговой ветке;
+- (г) потолок времени сводок сайтов схемы v2 (`src/supplier-discovery.ts`): сводки всех
+  кандидатов вызова строятся сразу, вызову - не больше 60 с; кандидат, не успевший к потолку,
+  остаётся без сводки (в списке - «Сводки нет»), событие `supplier_digest_time_out` (warning).
+  Работает только при `SUPPLIER_DIGEST_SCHEME=v2` (на бою `current` - поведение как на .8), новых
+  переменных нет (раздел 3);
 - (д) инструменты замеров: порча названий псевдонимизатором (`eval/pseudonymizer-damage`,
-  `docs/RUNBOOK.md`, 5ч) и подбор по виду товара (`eval/contract-offer-kind`, 5ш) - разовые
-  шаги связного, к выкатке не относятся (раздел 8.3).
+  `docs/RUNBOOK.md`, 5ч), подбор по виду товара (`eval/contract-offer-kind`, 5ш) и
+  синтетический прогон времени сводок (`eval/site-digest/discovery-timing.ts`) - разовые шаги
+  разработчика и связного, к выкатке не относятся (раздел 8.3).
 
 `compose.project.yml` заменяется файлом пакета: одна новая строка
 `CONTRACT_OFFER_KIND_MATCH: ${CONTRACT_OFFER_KIND_MATCH:-false}` (список `PROJECT_APP_NEW_VARS`
@@ -88,6 +93,24 @@
 `SUPPLIER_DIGEST_SCHEME=current`). Если строку впишут: до патча у `app` должно быть ровно
 `current` (иначе отказ, код 3), после - `printenv` `v2` (иначе автооткат); откат возвращает
 строку из копии `.env` - снова `current`. Прочие переменные прошлых патчей сверяются как раньше.
+
+Для решения о `v2` (синтетика `eval/site-digest/discovery-timing.ts`, код .9): при 20%
+таймаутов страниц вызов поиска поставщиков со сводками `v2` шёл 171-199 с, с потолком 60 с
+(раздел 1 (г)) - 75-81 с, сводок 9,5 из 10. Одновременных вызовов модели сводки - до 10 (все
+кандидаты вызова сразу). Живая проверка после включения `v2`: запрос, который ищет новых
+поставщиков, и число событий `supplier_digest_time_out` (у каждого - `candidates` и `late`,
+сколько кандидатов остались без сводки):
+
+```bash
+sudo docker logs --since 1h pragmatika-app-1 2>&1 | grep -c '"event":"supplier_digest_time_out"'
+sudo docker logs --since 1h pragmatika-app-1 2>&1 | grep '"event":"supplier_digest_time_out"' \
+  | grep -o '"late":[0-9]*' | sort | uniq -c
+```
+
+Единичные события - норма (медленные сайты); если они в большинстве вызовов или `late` близко к
+`candidates` - сообщить разработчику (откат `v2` - строкой `SUPPLIER_DIGEST_SCHEME=current` в
+`.env` и пересозданием `app`: `sudo HOTFIX_DOCX=0 bash hotfix/dc-v2.sh up -d --no-deps app` в
+`/opt/pragmatika-v2/deploy`, либо `--rollback` патча).
 
 Куда вписать: разработчик добавляет выбранные строки в `ENV_LINES` (`deploy/patch-145/patch.sh`
 и `tools/build-patch-145-package.sh`, списки обязаны совпадать) и убирает ту же переменную из
