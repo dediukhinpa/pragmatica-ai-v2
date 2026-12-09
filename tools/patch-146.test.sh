@@ -1,27 +1,31 @@
 #!/usr/bin/env bash
-# Тест deploy/patch-146/patch.sh (пакет .12: копия платформы 1.3.3 -> 1.3.4, состав образов
-# service - меняется только pseudonymizer, app и documents остаются на образах lock боя; флаги
-# сервиса PSEUDONYMIZER_NER_DICTIONARY_FILTER и PSEUDONYMIZER_THREAD_LEMMA_HYGIENE выключены -
-# строки в окружении pseudonymizer compose.project.yml, который патч строит на хосте из боевого;
-# printenv в его контейнере; .env и переменные прошлых патчей у app прежние; прежнее состояние -
-# ТОЛЬКО бой после patch-147b (.11; очерёдность .10 patch-147 -> .11 patch-147b -> .12); lock
+# Тест deploy/patch-146/patch.sh (пакет 1.3.3-pragmatika.11: копия платформы 1.3.3 -> 1.3.4,
+# состав образов service - меняется только pseudonymizer, app и documents остаются на образах
+# lock боя; флаги сервиса PSEUDONYMIZER_NER_DICTIONARY_FILTER и PSEUDONYMIZER_THREAD_LEMMA_HYGIENE
+# выключены - строки в окружении pseudonymizer compose.project.yml, который патч строит на хосте
+# из боевого; printenv в его контейнере; .env и переменные прошлых патчей у app прежние; прежнее
+# состояние - ТОЛЬКО бой после patch-147 (.10; очерёдность .10 patch-147 -> .11 этот патч); lock
 # после патча собирается из lock боя) без настоящего Docker: вместо docker - заглушка с памятью
-# о контейнерах, их образах, окружении, состоянии и времени старта. Бой стенда - .11: lock 145
-# (настоящий lock пакета 145) с выдуманным образом app 147b, compose.project.yml и .env с
-# переменными app 147 и 147b; сумма lock .11 вписывается в копию patch.sh пакета (в патче она -
-# заглушка до сборки пакета 147b). Проверяются: отказы по пакету (в нём compose.project.yml,
-# эталон незакреплённого варианта или .9, сумма .11 - заглушка, версия lock не .12, копия
+# о контейнерах, их образах, окружении, состоянии и времени старта. Учебный бой .10: lock 145
+# (настоящий lock пакета 145) с выдуманным образом app 147; compose.project.yml боя .9 (как в
+# cee779f) со строками PROJECT_APP_NEW_VARS patch-147 после строки MODEL_DIRECT_ROUTE_THREADS;
+# в .env - строки ENV_LINES patch-147 (списки - из PATCH147_SH, по умолчанию
+# ~/wt-prag-p147/deploy/patch-147/patch.sh; нет файла - встроенные). Сумма lock учебного боя
+# вписывается в копию patch.sh пакета; в patch.sh до закрепления - заглушка «нет» с TODO(146):
+# тест проверяет, что заглушка ровно такая, а после закрепления - что пометок нет и сумма равна
+# настоящему lock .10 (PATCH146_LOCK10=<файл>, если задан). Проверяются: отказы по пакету (в нём
+# compose.project.yml, эталон незакреплённого варианта или .9, сумма .10 - заглушка, копия
 # платформы не та, флаг у сервиса, который не пересоздаётся, и др.) и предусловиям (код 3, бой
-# не тронут; бой .9, .10 и раньше - «сначала patch-145, patch-147 и patch-147b»), смешанные
-# состояния (lock .11, а файлы или образ app .9 или .10, и наоборот), --preflight-only,
-# --images-tar, успешный ход (lock собран из боевого - образ app .11 прежний, порядок строк боя
-# сохранён, копия платформы заменена, флаги вписаны в окружение
-# pseudonymizer, .env побайтно прежний), обязательная группа pii (без исключения флагов
-# PSEUDONYMIZER_* из сверки переменных ПДн патч падает с кодом 1, с исключением - проходит;
-# прочие переменные ПДн сверяются), сбои с автооткатом (код 1, дерево и образы прежние),
-# невозможный откат (код 4), ручной --rollback (и после включения флага строкой .env),
-# отсутствие секретов в журнале и архиве. Репетиции на настоящем Docker для патча 146 нет.
-# PATCH146_SRC подменяет каталог со скриптом; PATCH146_TEST_KEEP=1 оставляет рабочий каталог.
+# не тронут; бой .9 и раньше - «сначала patch-145 и patch-147»), смешанные состояния (lock .10, а
+# файлы или образ app .9, и наоборот), --preflight-only, --images-tar, успешный ход (lock собран
+# из боевого - образ app .10 прежний, копия платформы заменена, флаги вписаны в окружение
+# pseudonymizer, .env побайтно прежний, переменные app 147 прежние), обязательная группа pii
+# (без исключения флагов PSEUDONYMIZER_* из сверки переменных ПДн патч падает с кодом 1, с
+# исключением - проходит; прочие переменные ПДн сверяются), сбои с автооткатом (код 1, дерево
+# и образы прежние), невозможный откат (код 4), ручной --rollback (и после включения флага
+# строкой .env), отсутствие секретов в журнале и архиве. Репетиции на настоящем Docker для патча
+# 146 нет. PATCH146_SRC подменяет каталог со скриптом; PATCH146_TEST_KEEP=1 оставляет рабочий
+# каталог; PATCH147_SH - каркас patch-147 со списками; PATCH146_LOCK10 - настоящий lock .10.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,10 +41,10 @@ EXIT_FAILED=1
 EXIT_USAGE=2
 EXIT_REFUSED=3
 EXIT_STUCK=4
-# Прежнее состояние - бой после patch-147b; версия после патча - .12 (префикс 1.3.3, как у боя).
-VER_FROM="1.3.3-pragmatika.11"
-VER_TO="1.3.3-pragmatika.12"
-VER_147="1.3.3-pragmatika.10"
+# Прежнее состояние - бой после patch-147 (.10); версия после патча - .11 (префикс 1.3.3, как у
+# боя).
+VER_FROM="1.3.3-pragmatika.10"
+VER_TO="1.3.3-pragmatika.11"
 VER_145="1.3.3-pragmatika.9"
 VER_144="1.3.3-pragmatika.8"
 VER_141="1.3.3-pragmatika.7"
@@ -54,7 +58,7 @@ VER_133="1.3.2-pragmatika.1"
 VER_G10A="1.1.13-pragmatika.3"
 hex() { printf "%064d" 0 | tr 0 "$1"; }
 # Lock боя после patch-145 (.9): images.lock пакета 145, сумма строк BAI_* - SUM_145. Основа
-# выдуманных lock .10 и .11 (в них другой образ app).
+# учебного lock .10 (в нём другой образ app).
 SUM_145="85c55ffa38a88e544e17f0d86fc2129a7ad056bf3b892d8c176c26d655985d3a"
 REG="cr.yandex/crp47obpdt7rmbio2e8h"
 LOCK145=(
@@ -82,12 +86,11 @@ ref145() { # ref145 <ключ без BAI_IMAGE_>: ссылка образа lock
   done
   return 1
 }
-# Образ app по выкаткам: .9 - из lock 145, .10 и .11 - выдуманные (patch-147, patch-147b). Бой
-# стенда - .11: этот app патч не трогает.
+# Образ app: .9 - из lock 145, .10 - выдуманный (patch-147). Бой стенда - .10: этот app патч не
+# трогает.
 APP_9="$(ref145 APP)"
-APP_10="$REG/pragmatika-app@sha256:$(hex a)"
-APP_11="$REG/pragmatika-app@sha256:$(hex 8)"
-OLD_APP="$APP_11"
+APP_10="$REG/pragmatika-app@sha256:$(hex 8)"
+OLD_APP="$APP_10"
 OLD_DOCS="$(ref145 DOCUMENTS)"
 OLD_PSEUDO="$(ref145 PSEUDONYMIZER)"
 OLD_MASK="$(ref145 MASK)"
@@ -141,6 +144,50 @@ PERCALL_KEY="PSEUDONYMIZER_THREAD_PER_CALL"
 THREADS_VAL="shortlist-compare,web-query-plan,web-hit-classify,site-text-edit"
 APP145_PAIRS=("$KIND_KEY=true" "$THREADS_KEY=$THREADS_VAL" "$PERCALL_KEY=true")
 PAST_PAIRS=("${APP141_PAIRS[@]}" "${APP144_PAIRS[@]}" "${APP145_PAIRS[@]}")
+# Переменные app от patch-147 (бой .10): строки .env (ENV_LINES) и строки compose.project.yml
+# (PROJECT_APP_NEW_VARS, ИМЯ=умолчание). Списки - из каркаса patch-147 (могут поменяться по
+# заморозке); нет файла или списка - встроенные (по каркасу на 09.12.2026). Патч 146 их поимённо
+# не знает: app не пересоздаётся, lock и compose.project.yml строятся из боевых.
+PATCH147_SH="${PATCH147_SH:-$HOME/wt-prag-p147/deploy/patch-147/patch.sh}"
+# list_items <ИМЯ> <файл>: элементы массива `ИМЯ=(...)` по строке; комментарии внутри - мимо.
+list_items() {
+  awk -v n="$1=(" 'index($0, n) == 1 { p = 1; sub(/^[^(]*[(]/, "") } p { print }
+    p && /[)]$/ { exit }' "$2" | sed -E 's/[[:space:]]*#.*$//; s/[)]$//' | tr -s ' \t' '\n\n' \
+    | grep -E '^[A-Z][A-Z0-9_]*=' || true
+}
+P147_ENV_LINES=(DOCUMENTS_FILL_REPORT_MODE=reply SUPPLIER_DIGEST_AGENTIC=true
+  SUPPLIER_DIGEST_SHORTLIST=true REPLY_REASONING_GUARD_ENABLED=true
+  STEP_TEXT_ALL_AGENTS_ENABLED=true CHAT_DRAFT_STREAMING=false)
+P147_NEW_VARS=(CHAT_DRAFT_STREAMING=false DOCUMENTS_FILL_REPORT_MODE=separate
+  SUPPLIER_DIGEST_AGENTIC=false SUPPLIER_DIGEST_SHORTLIST=false
+  REPLY_REASONING_GUARD_ENABLED=true STEP_TEXT_ALL_AGENTS_ENABLED=false)
+P147_SOURCE="встроенные"
+if [[ -f "$PATCH147_SH" ]]; then
+  mapfile -t found_env < <(list_items ENV_LINES "$PATCH147_SH")
+  mapfile -t found_vars < <(list_items PROJECT_APP_NEW_VARS "$PATCH147_SH")
+  if ((${#found_env[@]} && ${#found_vars[@]})); then
+    P147_ENV_LINES=("${found_env[@]}")
+    P147_NEW_VARS=("${found_vars[@]}")
+    P147_SOURCE="$PATCH147_SH"
+  fi
+fi
+echo "списки patch-147: $P147_SOURCE (ENV_LINES ${#P147_ENV_LINES[@]}," \
+  "PROJECT_APP_NEW_VARS ${#P147_NEW_VARS[@]})"
+# Окружение app боя .10 от patch-147: строка .env или умолчание compose.project.yml.
+P147_APP_PAIRS=()
+for pair in "${P147_NEW_VARS[@]}"; do
+  value="${pair#*=}"
+  for line in "${P147_ENV_LINES[@]}"; do
+    [[ "${line%%=*}" != "${pair%%=*}" ]] || value="${line#*=}"
+  done
+  P147_APP_PAIRS+=("${pair%%=*}=$value")
+done
+for line in "${P147_ENV_LINES[@]}"; do
+  [[ " ${P147_NEW_VARS[*]%%=*} " == *" ${line%%=*} "* ]] || P147_APP_PAIRS+=("$line")
+done
+# Отказ «бой не тот»: что сделать и как названа причина (у всех групп одно).
+FIRST="сначала patch-145 и patch-147"
+NOTPREV="не lock patch-147"
 # Флаги .11 (PATCH_FLAGS патча): только сервиса, on/off, выключено. Строки вписываются в
 # окружение pseudonymizer compose.project.yml; патч их проверяет как ожидаемые умолчания
 # (ENV_EXPECT_DEFAULT) printenv в контейнере pseudonymizer; строк .env нет.
@@ -436,7 +483,7 @@ chmod +x "$BIN/docker"
 printf '#!/usr/bin/env bash\nexit "${STUB_COSIGN_RC:-0}"\n' >"$BIN/cosign-stub"
 chmod +x "$BIN/cosign-stub"
 
-# --- Боевое дерево (после patch-145), пакет и заглушки инструментов ---------------------------
+# --- Боевое дерево (после patch-147), пакет и заглушки инструментов ---------------------------
 LIVE_ROOT="$TMP/opt/pragmatika-v2"
 LIVE="$LIVE_ROOT/deploy"
 GOLDEN_ROOT="$TMP/golden"
@@ -470,11 +517,21 @@ write_platform() {
 }
 # compose_line <ИМЯ=умолчание>: строка переменной, как в compose.
 compose_line() { printf '      %s: ${%s:-%s}\n' "${1%%=*}" "${1%%=*}" "${1#*=}"; }
+# project10 <compose.project.yml .9>: в stdout - он же со строками PROJECT_APP_NEW_VARS patch-147
+# сразу после строки MODEL_DIRECT_ROUTE_THREADS (своя реализация, не код patch-147).
+project10() {
+  awk -v vars="$(for pair in "${P147_NEW_VARS[@]}"; do compose_line "$pair"; done)" \
+    '{ print } /^      MODEL_DIRECT_ROUTE_THREADS: / { print vars }' "$1"
+}
+# Файлы боя .9 (до patch-147): для отказов и смешанных состояний.
+PROJECT9="$TMP/project9.yml"
+ENV9="$TMP/env9"
 REF="$PKGG/reference/$VER_FROM"
 mkdir -p "$GOLDEN/platform" "$GOLDEN/hotfix" "$PKGG/tools" "$REF/deploy/platform" \
   "$GOLDEN_ROOT/db/app/rollback"
-write_lock "$GOLDEN/images.lock" "$VER_FROM"
-write_lock "$PKGG/images.lock" "$VER_TO" "${NEW_LOCK_PAIRS[@]}"
+# Учебный бой .10: lock 145 с образом app 147; lock пакета - он же с ключами патча.
+write_lock "$GOLDEN/images.lock" "$VER_FROM" "BAI_IMAGE_APP=$APP_10"
+write_lock "$PKGG/images.lock" "$VER_TO" "BAI_IMAGE_APP=$APP_10" "${NEW_LOCK_PAIRS[@]}"
 echo "services: {}" >"$GOLDEN/compose.yml"
 echo "MARK=compat" >"$GOLDEN/compat.env"
 {
@@ -496,7 +553,11 @@ echo "MARK=compat" >"$GOLDEN/compat.env"
   echo "  pseudonymizer:"
   echo "    environment:"
   echo "      PSEUDONYMIZER_CONTACTS_FILE: /etc/pragmatika/contacts.txt"
-} >"$GOLDEN/compose.project.yml"
+} >"$PROJECT9"
+# compose.project.yml боя .10 - .9 со строками patch-147.
+project10 "$PROJECT9" >"$GOLDEN/compose.project.yml"
+grep -qxF "$(compose_line "${P147_NEW_VARS[0]}")" "$GOLDEN/compose.project.yml" \
+  || { echo "строки patch-147 не вписаны: нет MODEL_DIRECT_ROUTE_THREADS"; exit 1; }
 # compose.project.yml после патча (своя реализация, не код патча): строки флагов сразу после
 # `    environment:` сервиса pseudonymizer, по порядку.
 project_expect() {
@@ -548,6 +609,12 @@ printf '%s\n' PRICE_RELEVANCE_MAX_NAMES=40 WEB_FETCH_MAX_PER_TURN=60 WEB_SEARCH_
 # Строки .env от patch-144 и patch-145 (в конце файла; схема сводки v2 - строка .9).
 printf '%s\n' "$TEMP_KEY=0" "$DIRECT_KEY=true" "$DIGEST_KEY=v2" "${APP145_PAIRS[@]}" \
   >>"$GOLDEN/.env"
+# .env боя .9 - до patch-147; строки ENV_LINES patch-147 (ключей в .9 нет) - в конце.
+cp "$GOLDEN/.env" "$ENV9"
+for pair in "${P147_ENV_LINES[@]}"; do
+  ! grep -q "^${pair%%=*}=" "$ENV9" || { echo "ключ patch-147 уже в .env .9: ${pair%%=*}"; exit 1; }
+done
+printf '%s\n' "${P147_ENV_LINES[@]}" >>"$GOLDEN/.env"
 chmod 600 "$GOLDEN/.env"
 echo "MASK_TOKEN=$SECRET_MASK" >"$GOLDEN/secrets.mask.env"
 chmod 600 "$GOLDEN/secrets.mask.env"
@@ -555,31 +622,12 @@ echo "#!/bin/true" >"$GOLDEN/hotfix/dc-v2.sh"
 date -u +%FT%TZ >"$GOLDEN/.cutover-deployed"
 cp "$ROOT/deploy/cutover/lib.sh" "$PKGG/lib.sh"
 cp "$SRC/patch.sh" "$PKGG/patch.sh"
-# Вариант .10 (бой после patch-147): lock .10 - lock 145 с новым app (выдуманный digest); его
-# сумма вписывается в копию patch.sh пакета (в патче - заглушка до сборки пакета 147). Эталоны
-# .10 - как у .9, кроме compose.project.yml: новые переменные app 147 перед окружением
-# pseudonymizer. Строки .env .10 - решения владельца (CHAT_DRAFT_STREAMING и др.).
-R10="reference/$VER_147"
-APP147_DEFAULTS=(CHAT_DRAFT_STREAMING=false DOCUMENTS_FILL_REPORT_MODE=separate
-  SUPPLIER_DIGEST_SHORTLIST=false SUPPLIER_DIGEST_AGENTIC=false)
-APP147_PAIRS=(CHAT_DRAFT_STREAMING=false DOCUMENTS_FILL_REPORT_MODE=reply
-  SUPPLIER_DIGEST_AGENTIC=true SUPPLIER_DIGEST_SHORTLIST=true)
-# project10 <compose.project.yml .9>: в stdout - он же с переменными 147 (своя реализация).
-project10() {
-  awk -v vars="$(for pair in "${APP147_DEFAULTS[@]}"; do compose_line "$pair"; done)" \
-    '/^  pseudonymizer:$/ { print "      # черновик, отчёт о заполнении, сводка v2 (147)"; \
-      print vars } { print }' "$1"
-}
-mkdir -p "$PKGG/$R10/deploy/platform"
-write_lock "$PKGG/$R10/images.lock" "$VER_147" "BAI_IMAGE_APP=$APP147"
-SUM_10="$(keys_sum "$PKGG/$R10/images.lock")"
-for f in compose.yml compat.env platform/compose.base.yml platform/PLATFORM-VERSION; do
-  cp "$GOLDEN/$f" "$PKGG/$R10/deploy/$f"
-done
-project10 "$GOLDEN/compose.project.yml" >"$PKGG/$R10/deploy/compose.project.yml"
-sed -i "s|^  \"$VER_147=нет\"\$|  \"$VER_147=$SUM_10\"|" "$PKGG/patch.sh"
-grep -qxF "  \"$VER_147=$SUM_10\"" "$PKGG/patch.sh" \
-  || { echo "нет заглушки .10 в patch.sh"; exit 1; }
+# Сумма lock учебного боя .10 - в копию patch.sh пакета (в patch.sh - заглушка «нет» до
+# закрепления или настоящая сумма после него).
+SUM_10="$(keys_sum "$GOLDEN/images.lock")"
+sed -i "s|^  \"$VER_FROM=[^\"]*\"\$|  \"$VER_FROM=$SUM_10\"|" "$PKGG/patch.sh"
+grep -qxF "  \"$VER_FROM=$SUM_10\"" "$PKGG/patch.sh" \
+  || { echo "нет варианта $VER_FROM в patch.sh"; exit 1; }
 cp "$ROOT/tools/route-flags.tsv" "$PKGG/tools/route-flags.tsv"
 printf 'documents\tPOST\t/docx/pages\troute\n' >"$PKGG/routes.tsv"
 cat >"$PKGG/tools/check-routes.sh" <<'ROUTES'
@@ -623,16 +671,23 @@ make_old() {
     "$STUB/containers"
 }
 
-# make_147: бой после patch-147 (.10) поверх стенда .9 - lock .10, compose.project.yml с
-# переменными 147, строки .env .10, app на образе .10 с ними в окружении.
-make_147() {
+# make_145: бой после patch-145 (.9) вместо стенда .10 - lock .9 (lock 145), compose.project.yml
+# и .env .9 (без строк patch-147), app на образе .9 без переменных patch-147 в окружении.
+make_145() {
   local pair
-  write_lock "$LIVE/images.lock" "$VER_147" "BAI_IMAGE_APP=$APP147"
-  project10 "$GOLDEN/compose.project.yml" >"$LIVE/compose.project.yml"
-  printf '%s\n' "${APP147_PAIRS[@]}" >>"$LIVE/.env"
-  sed -i "s|^p-app-1\t.*|p-app-1\t$APP147|" "$STUB/containers"
-  for pair in "${APP147_PAIRS[@]}"; do
-    printf '%s\n' "$pair" | tee -a "$STUB/env/p-app-1" >>"$STUB/env-golden/p-app-1"
+  write_lock "$LIVE/images.lock" "$VER_145"
+  cat "$PROJECT9" >"$LIVE/compose.project.yml"
+  cat "$ENV9" >"$LIVE/.env"
+  sed -i "s|^p-app-1\t.*|p-app-1\t$APP_9|" "$STUB/containers"
+  for pair in "${P147_APP_PAIRS[@]}"; do
+    sed -i "/^${pair%%=*}=/d" "$STUB/env/p-app-1" "$STUB/env-golden/p-app-1"
+  done
+}
+# p147_kept: у app переменные patch-147 прежние (строки .env и умолчания compose).
+p147_kept() {
+  local pair
+  for pair in "${P147_APP_PAIRS[@]}"; do
+    [[ "$(app_env_of "${pair%%=*}")" == "${pair#*=}" ]] || return 1
   done
 }
 # flag_in_live <ИМЯ=значение>: строка флага в окружении pseudonymizer боевого compose.project.yml.
@@ -643,7 +698,7 @@ flag_in_live() {
 }
 
 SERVICES=(postgres pseudonymizer mask documents app alloy)
-reset_stand() { # бой «после patch-145», пакет как собран
+reset_stand() { # бой «после patch-147» (.10), пакет как собран
   STUB="$TMP/stub"
   rm -rf "${STUB:?}" "${LIVE_ROOT:?}"
   mkdir -p "$STUB/env" "$STUB/env-golden" "$STUB/started" "$STUB/status" "$(dirname "$LIVE_ROOT")"
@@ -675,7 +730,7 @@ reset_stand() { # бой «после patch-145», пакет как собра�
     "PRICE_RESPONSIBLE_THREAD_ID=$THREAD_VALUE" MAX_BOT_TOKEN= MAX_BOT_KEY=max \
     LARGE_FILE_BYTES=209715200 PRICE_DISK_SYNC_AT=06:00,22:00 \
     PRICE_DISK_SUPPLIER_MODEL_ENABLED=true PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS= \
-    "${PAST_PAIRS[@]}" >>"$STUB/env/p-app-1"
+    "${PAST_PAIRS[@]}" "${P147_APP_PAIRS[@]}" >>"$STUB/env/p-app-1"
   for svc in "${SERVICES[@]}"; do cp "$STUB/env/p-$svc-1" "$STUB/env-golden/p-$svc-1"; done
   : >"$STUB/missing"
   : >"$STUB/shellenv.log"
@@ -825,20 +880,40 @@ assert "к базе и раннеру миграций патч не обращ�
    | grep -qE 'pg_dump|psql|pg_restore|MIGRATE_SERVICE|schema_migrations|docker exec'"
 assert "digest образов в патче не закреплены (только суммы lock прежних состояний)" \
   "! grep -qE 'sha256:[0-9a-f]{64}' '$SRC/patch.sh'"
-KNOWN="$(sed -n "s/^  \"$VER_FROM=\([0-9a-f]\{64\}\)\"\$/\1/p" "$SRC/patch.sh")"
-assert "закреплённая сумма .9 - lock пакета 145 (выдуманные digest не подходят)" \
-  "[[ -n '$KNOWN' && \"\$(keys_sum '$GOLDEN/images.lock')\" == '$KNOWN' ]]"
+write_lock "$TMP/lock145" "$VER_145"
+assert "lock 145 теста - lock пакета 145 (сумма ключей BAI_* $SUM_145)" \
+  "[[ \"\$(keys_sum '$TMP/lock145')\" == '$SUM_145' ]]"
 if [[ -f "$HOME/reports/pragmatika-p139/lock-145.lock" ]]; then
-  assert "закреплённая сумма .9 равна сумме настоящего lock-145.lock" \
-    "[[ \"\$(keys_sum '$HOME/reports/pragmatika-p139/lock-145.lock')\" == '$KNOWN' ]]"
+  assert "lock 145 теста равен настоящему lock-145.lock" \
+    "[[ \"\$(keys_sum '$HOME/reports/pragmatika-p139/lock-145.lock')\" == '$SUM_145' ]]"
 fi
-assert "прежние состояния: .9 (основа lock пакета) и .10" \
+assert "учебный lock .10 - lock 145 с другим app (версия и BAI_IMAGE_APP)" \
+  "[[ \"\$(diff '$TMP/lock145' '$GOLDEN/images.lock' | grep -cE '^[<>] BAI_')\" -eq 4 ]] \
+   && grep -qx 'BAI_IMAGE_APP=$APP_10' '$GOLDEN/images.lock'"
+assert "прежнее состояние - только .10 (основа lock пакета); .9 не принимается" \
   "[[ \"\$(list_of KNOWN_PREV_LOCKS '$SRC/patch.sh' | grep -oE '1\.3\.3-pragmatika\.[0-9]+' \
-     | tr '\n' ' ')\" == '$VER_FROM $VER_147 ' ]] \
+     | tr '\n' ' ')\" == '$VER_FROM ' ]] \
    && grep -qx 'LOCK_BASE_VERSION=\"\${KNOWN_PREV_LOCKS\[0\]%%=\*}\"' '$SRC/patch.sh'"
-# Сумма .10 - заглушка до сборки пакета 147: сборщик такой патч не пропустит (TODO(146)).
-if grep -q "^  \"$VER_147=нет\"\$" "$SRC/patch.sh"; then
-  assert "заглушка суммы .10 помечена TODO(146)" "grep -q 'TODO(146).*\.10' '$SRC/patch.sh'"
+KNOWN="$(sed -n "s/^  \"$VER_FROM=\([0-9a-f]\{64\}\)\"\$/\1/p" "$SRC/patch.sh")"
+STUB_LIST="KNOWN_PREV_LOCKS=( \"$VER_FROM=нет\" )"
+if [[ -z "$KNOWN" ]]; then
+  # До закрепления: заглушка ровно такая и помечена (сборщик такой патч не пропустит).
+  assert "до закрепления: сумма lock .10 в patch.sh - заглушка «нет», помечена TODO(146)" \
+    "[[ \"\$(list_of KNOWN_PREV_LOCKS '$SRC/patch.sh')\" == \"\$STUB_LIST\" ]] \
+     && grep -q 'TODO(146).*\.10' '$SRC/patch.sh'"
+  echo "SKIP сверка суммы .10 с настоящим lock .10: сумма ещё не закреплена"
+else
+  assert "после закрепления: пометок TODO(146) в patch.sh нет" \
+    "! grep -q 'TODO(146)' '$SRC/patch.sh'"
+  assert "после закрепления: сумма .10 - не lock 145 и не учебного боя" \
+    "[[ '$KNOWN' != '$SUM_145' && '$KNOWN' != \"\$(keys_sum '$GOLDEN/images.lock')\" ]]"
+  if [[ -n "${PATCH146_LOCK10:-}" ]]; then
+    assert "после закрепления: сумма .10 - настоящий lock .10 ($PATCH146_LOCK10)" \
+      "[[ -f '$PATCH146_LOCK10' && \"\$(keys_sum '$PATCH146_LOCK10')\" == '$KNOWN' ]] \
+       && grep -qx 'BAI_VERSION=$VER_FROM' '$PATCH146_LOCK10'"
+  else
+    echo "SKIP сверка суммы .10 с настоящим lock .10: PATCH146_LOCK10 не задан"
+  fi
 fi
 assert "переход -> $VER_TO, платформа 1.3.3 -> 1.3.4" \
   "grep -q '^LOCK_VERSION_TO=\"$VER_TO\"' '$SRC/patch.sh' \
@@ -891,9 +966,10 @@ fi
 assert "проверка после старта - printenv через compose exec у сервиса переменной" \
   "grep -qF 'dc_new exec -T \"\$svc\" printenv \"\$name\"' '$SRC/patch.sh'"
 if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
-  assert "OWNER-RUNBOOK: копия .env, printenv, включение, откат, порядок с .10" \
+  assert "OWNER-RUNBOOK: копия .env, printenv, включение, откат, порядок .11 -> .10 -> .9" \
     "(for w in printenv env-before-patch146 'Включение флагов' '--rollback' \
-       pragmatika-pseudonymizer-1 'с выключенными флагами' patch-147; do
+       pragmatika-pseudonymizer-1 'с выключенными флагами' patch-147 '.11 -> .10 -> .9' \
+       '$VER_FROM' '$VER_TO'; do
        grep -qF -- \"\$w\" '$SRC/OWNER-RUNBOOK.md' || exit 1; done)"
 fi
 reset_stand
@@ -937,7 +1013,7 @@ pkg_refuse delkey "lock теряет ключ" "BAI_IMAGE_ALLOY" "pkg_lock_edit 
 pkg_refuse addkey "lock добавляет ключ" "BAI_IMAGE_NEWSVC" \
   "echo 'BAI_IMAGE_NEWSVC=r/n@sha256:$(hex e)' >>\"\$PKG/images.lock\"; pkg_lock_edit ''"
 pkg_refuse wrongver "версия пакета не $VER_TO" "$VER_TO" \
-  "pkg_lock_edit 's|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.10|'"
+  "pkg_lock_edit 's|^BAI_VERSION=.*|BAI_VERSION=1.3.4-pragmatika.11|'"
 pkg_refuse same-PSEUDO "lock не меняет pseudonymizer" "не меняет BAI_IMAGE_PSEUDONYMIZER" \
   "pkg_lock_edit 's|^BAI_IMAGE_PSEUDONYMIZER=.*|BAI_IMAGE_PSEUDONYMIZER=$OLD_PSEUDO|'"
 pkg_refuse tag-PSEUDO "pseudonymizer по тегу" "формате" \
@@ -969,14 +1045,18 @@ R="reference/$VER_FROM"
 pkg_refuse refsecond "в пакете эталон незакреплённого варианта (patch-134)" \
   "эталон reference/$VER_134: такой вариант не закреплён" \
   "cp -a \"\$PKG/$R\" \"\$PKG/reference/$VER_134\"; seal"
-pkg_refuse ref10pending "эталон .10 при заглушке суммы в patch.sh" \
-  "эталон reference/$VER_147: такой вариант не закреплён (допустимы: $VER_FROM)" \
-  "sed -i 's|^  \"$VER_147=[0-9a-f]*\"\$|  \"$VER_147=нет\"|' \"\$PKG/patch.sh\"; seal"
+pkg_refuse ref9 "в пакете эталон .9 (вариант не закреплён)" \
+  "эталон reference/$VER_145: такой вариант не закреплён (допустимы: $VER_FROM)" \
+  "cp -a \"\$PKG/$R\" \"\$PKG/reference/$VER_145\"; seal"
+# Сумма .10 в patch.sh пакета - заглушка (как до закрепления): эталон .10 не принимается.
+pkg_refuse refpending "сумма lock .10 в patch.sh - заглушка «нет»" \
+  "эталон reference/$VER_FROM: такой вариант не закреплён (допустимы: нет)" \
+  "sed -i 's|^  \"$VER_FROM=[0-9a-f]*\"\$|  \"$VER_FROM=нет\"|' \"\$PKG/patch.sh\"; seal"
 pkg_refuse refroot "файл в корне reference/" "эталон reference/images.lock" \
   "echo x >\"\$PKG/reference/images.lock\"; seal"
 pkg_refuse norefs "нет эталона прежнего состояния" "нет эталона прежнего состояния" \
   "rm -rf \"\$PKG/reference\"; seal"
-pkg_refuse refbase "нет эталона основы lock (.9)" "нет эталона reference/$VER_FROM" \
+pkg_refuse refbase "нет эталона основы lock (.10)" "нет эталона reference/$VER_FROM" \
   "rm -rf \"\$PKG/$R\"; seal"
 pkg_refuse refextra "лишний файл в эталоне" "$R/deploy/extra.yml" \
   "echo x >\"\$PKG/$R/deploy/extra.yml\"; seal"
@@ -989,12 +1069,12 @@ pkg_refuse refplat132 "эталон платформы 1.3.2" "не платфо
 pkg_refuse noreflock "нет эталона lock" "нет $R/images.lock" "rm \"\$PKG/$R/images.lock\"; seal"
 pkg_refuse reflockfmt "эталон lock не в формате платформы" "не в формате платформы" \
   "echo 'BAI_IMAGE_X=r/x:latest' >>\"\$PKG/$R/images.lock\"; seal"
-pkg_refuse reflockother "эталон lock .9 не тот, что закреплён" "не тот, что закреплён" \
+pkg_refuse reflockother "эталон lock .10 не тот, что закреплён" "не тот, что закреплён" \
   "sed -i 's|^BAI_IMAGE_SPEECH=\([^@]*\)@.*|BAI_IMAGE_SPEECH=\1@sha256:$(hex f)|' \
      \"\$PKG/$R/images.lock\"; seal"
-pkg_refuse reflock10 "эталон lock .10 не тот, что закреплён" \
-  "reference/$VER_147/images.lock не тот, что закреплён" \
-  "sed -i 's|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$OLD_APP|' \"\$PKG/$R10/images.lock\"; seal"
+pkg_refuse reflock9app "эталон lock .10 с app .9 (lock 145)" \
+  "reference/$VER_FROM/images.lock не тот, что закреплён" \
+  "sed -i 's|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$APP_9|' \"\$PKG/$R/images.lock\"; seal"
 reset_stand
 { echo "# снят с боя"; tac "$PKG/$R/images.lock"; } >"$PKG/$R/images.lock.n"
 mv "$PKG/$R/images.lock.n" "$PKG/$R/images.lock"
@@ -1006,10 +1086,8 @@ pkg_refuse notools "нет инструментов проверки маршр�
 }
 
 group_battle() {
-# 2. Бой не после patch-145 или patch-147, или нездоров.
-FIRST="сначала patch-145 (и, если ставится, patch-147)"
-NOTPREV="не lock patch-145 или patch-147"
-for ver in "$VER_144" "$VER_141" "$VER_139" "$VER_138" "$VER_137" "$VER_136" "$VER_135" \
+# 2. Бой не после patch-147, или нездоров.
+for ver in "$VER_145" "$VER_144" "$VER_141" "$VER_139" "$VER_138" "$VER_137" "$VER_136" "$VER_135" \
   "$VER_134"; do
   n="$(sed -n "s/^  \[$ver\]=\"бой после \(patch-[0-9]*\)\"\$/\1/p; \
     s/^declare -A OLD_STATE_NAME=(\[$ver\]=\"бой после \(patch-[0-9]*\)\"\$/\1/p" \
@@ -1022,13 +1100,17 @@ stand_refuse p133 "бой после patch-133 ($VER_133)" "$NOTPREV" "make_old 
 assert "бой после patch-133: названы версия и patch-133" \
   "out_has p133 'BAI_VERSION $VER_133 - бой после patch-133' && out_has p133 '$FIRST'"
 stand_refuse g10a "бой после G10a" "$NOTPREV" "make_old $VER_G10A"
+stand_refuse b9 "бой после patch-145 целиком (lock, файлы, .env и app .9)" "$NOTPREV" make_145
+assert "бой после patch-145: названы версия, patch-145 и что делать" \
+  "out_has b9 'BAI_VERSION $VER_145 - бой после patch-145' && out_has b9 '$FIRST'"
 assert "бой после G10a: названы версия и G10a" \
   "out_has g10a 'BAI_VERSION $VER_G10A - бой после G10a' && out_has g10a '$FIRST'"
 stand_refuse foreign "чужой lock той же версии $VER_FROM" "$NOTPREV" \
   "sed -i 's|^BAI_IMAGE_SPEECH=\([^@]*\)@.*|BAI_IMAGE_SPEECH=\1@sha256:$(hex f)|' \
      \"\$LIVE/images.lock\""
-assert "чужой lock той же версии: сказано, что сначала patch-145" "out_has foreign '$FIRST'"
-stand_refuse foreignapp "lock 145 с другим app" "$NOTPREV" \
+assert "чужой lock той же версии: сказано, что сначала patch-145 и patch-147" \
+  "out_has foreign '$FIRST'"
+stand_refuse foreignapp "lock .10 с другим app" "$NOTPREV" \
   "sed -i 's|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$REG/pragmatika-app@sha256:$(hex d)|' \
      \"\$LIVE/images.lock\""
 stand_refuse lockextra "в lock боя лишний образ" "$NOTPREV" \
@@ -1039,7 +1121,7 @@ reset_stand
 { echo "# lock боя"; tac "$LIVE/images.lock"; } >"$LIVE/images.lock.n"
 mv "$LIVE/images.lock.n" "$LIVE/images.lock"
 run reorder --preflight-only
-assert "lock боя с комментарием и в другом порядке: preflight код 0, вариант .9" \
+assert "lock боя с комментарием и в другом порядке: preflight код 0, вариант .10" \
   "[[ $RC -eq 0 ]] && out_has reorder 'вариант $VER_FROM'"
 stand_refuse liveplat "платформа боя 1.3.2" "$FIRST" \
   "write_platform \"\$LIVE\" 1.3.2 \"\$GOLDEN/platform/compose.base.yml\""
@@ -1061,60 +1143,43 @@ stand_refuse maxtoken "токен MAX в .env" "канал MAX включён, �
 assert "токен MAX: значение не печатается" "! out_has maxtoken '$MAX_TOKEN_VALUE'"
 }
 
-group_b10() {
-# 3. Бой после patch-147 (.10): lock собирается из боевого - образ app .10 остаётся; файлы
-# сверяются с эталоном .10; смешанные состояния - отказ.
-reset_stand
-make_147
-T10="$(tree_snapshot)"
-run b10pre --preflight-only
-assert ".10 preflight: код 0, вариант .10, бой не тронут" \
-  "[[ $RC -eq 0 ]] && out_has b10pre 'вариант $VER_147' && no_mutation b10pre \
-   && [[ \"\$(tree_snapshot)\" == \"\$T10\" ]]"
-reset_stand
-make_147
-T10="$(tree_snapshot)"
-cp "$LIVE/compose.project.yml" "$TMP/proj10"
-cp "$LIVE/.env" "$TMP/env10"
-T_HOME=b10 run b10
-write_lock "$TMP/lock10-after" "$VER_TO" "BAI_IMAGE_APP=$APP147" \
-  "BAI_IMAGE_PSEUDONYMIZER=$NEW_PSEUDO"
-assert ".10: код 0, пересоздан только pseudonymizer" \
-  "[[ $RC -eq 0 && \"\$(ups b10)\" == pseudonymizer ]]"
-assert ".10: образ app .10 остался, pseudonymizer новый, documents и mask прежние" \
-  "image_is app '$APP147' && image_is pseudonymizer '$NEW_PSEUDO' \
-   && image_is documents '$OLD_DOCS' && image_is mask '$OLD_MASK'"
-assert ".10: lock собран из боевого (app .10, pseudonymizer пакета, версия $VER_TO)" \
-  "cmp -s '$TMP/lock10-after' '$LIVE/images.lock'"
-assert ".10: compose.project.yml - боевой .10 со строками флагов, .env прежний" \
-  "project_expect '$TMP/proj10' | cmp -s - '$LIVE/compose.project.yml' \
-   && cmp -s '$TMP/env10' '$LIVE/.env'"
-assert ".10: у app строки .10 прежние, флаги у pseudonymizer выключены" \
-  "all_new_env && [[ \"\$(app_env_of CHAT_DRAFT_STREAMING)\" == false ]] \
-   && [[ \"\$(app_env_of DOCUMENTS_FILL_REPORT_MODE)\" == reply ]]"
-T_HOME=b10 run b10-rb --rollback
-assert ".10 --rollback: код 0, дерево как до патча (.10), pseudonymizer прежний, app .10" \
-  "[[ $RC -eq 0 && \"\$(tree_snapshot)\" == \"\$T10\" ]] \
-   && image_is pseudonymizer '$OLD_PSEUDO' && image_is app '$APP147'"
-# Смешанные состояния: lock одного варианта, файлы другого.
+group_mix() {
+# 3. Смешанные состояния .9/.10 (отказ, бой не тронут) и lock боя в своём порядке.
 stand_refuse mix-lock10-proj9 "lock .10, compose.project.yml .9" \
-  "боевые файлы отличаются от эталона $VER_147: compose.project.yml" \
-  "make_147; cp \"\$GOLDEN/compose.project.yml\" \"\$LIVE/compose.project.yml\""
-stand_refuse mix-lock9-proj10 "lock .9, compose.project.yml .10" \
   "боевые файлы отличаются от эталона $VER_FROM: compose.project.yml" \
-  "project10 \"\$GOLDEN/compose.project.yml\" >\"\$LIVE/compose.project.yml\""
+  "cat \"\$PROJECT9\" >\"\$LIVE/compose.project.yml\""
+stand_refuse mix-lock9-proj10 "бой .9, а compose.project.yml .10" "$NOTPREV" \
+  "make_145; cat \"\$GOLDEN/compose.project.yml\" >\"\$LIVE/compose.project.yml\""
+stand_refuse mix-lock9 "lock .9, прочее .10" "$NOTPREV" \
+  "write_lock \"\$LIVE/images.lock\" '$VER_145'"
 stand_refuse mix-app9 "lock .10, а app на образе .9" "не на образе lock" \
-  "make_147; sed -i 's|^p-app-1\t.*|p-app-1\t$OLD_APP|' \"\$STUB/containers\""
-stand_refuse mix-app10 "lock .9, а app на образе .10" "не на образе lock" \
-  "sed -i 's|^p-app-1\t.*|p-app-1\t$APP147|' \"\$STUB/containers\""
-# Пакет без эталона .10 (собран до пакета 147) на бою .10 - отказ, бой не тронут.
-pkg_refuse b10-noref "бой .10, эталона .10 в пакете нет" \
-  "бой - $VER_147, а эталона reference/$VER_147 в пакете нет" \
-  "make_147; rm -rf \"\$PKG/$R10\"; seal"
-# Сумма .10 в patch.sh - заглушка (пакет 147 не собран): бой .10 не принимается.
-pkg_refuse b10-pending "сумма .10 - заглушка" "не lock patch-145 или patch-147" \
-  "make_147; rm -rf \"\$PKG/$R10\"
-   sed -i 's|^  \"$VER_147=[0-9a-f]*\"\$|  \"$VER_147=нет\"|' \"\$PKG/patch.sh\"; seal"
+  "sed -i 's|^p-app-1\t.*|p-app-1\t$APP_9|' \"\$STUB/containers\""
+stand_refuse mix-app10 "бой .9, а app на образе .10" "$NOTPREV" \
+  "make_145; sed -i 's|^p-app-1\t.*|p-app-1\t$APP_10|' \"\$STUB/containers\""
+# Пакет с настоящим patch.sh: учебный бой .10 он не принимает ни с заглушкой (вариант не
+# закреплён), ни после закрепления (сумма - настоящего lock .10).
+if grep -q "^  \"$VER_FROM=нет\"\$" "$SRC/patch.sh"; then
+  REAL_WHY="эталон reference/$VER_FROM: такой вариант не закреплён (допустимы: нет)"
+else
+  REAL_WHY="reference/$VER_FROM/images.lock не тот, что закреплён"
+fi
+pkg_refuse real-patch "пакет с настоящим patch.sh на учебном бою .10" "$REAL_WHY" \
+  "cp \"\$SRC/patch.sh\" \"\$PKG/patch.sh\"; seal"
+# lock боя в своём порядке и с комментарием: lock после патча - боевой построчно (app .10), в
+# нём заменены только ключи патча.
+reset_stand
+{ echo "# lock боя"; tac "$GOLDEN/images.lock"; } >"$LIVE/images.lock"
+sed -e "s|^BAI_VERSION=.*|BAI_VERSION=$VER_TO|" \
+  -e "s|^BAI_IMAGE_PSEUDONYMIZER=.*|BAI_IMAGE_PSEUDONYMIZER=$NEW_PSEUDO|" "$LIVE/images.lock" \
+  >"$TMP/lock-order-after"
+cp "$LIVE/images.lock" "$TMP/lock-order-before"
+T_HOME=order run order
+assert "lock боя в своём порядке: код 0, после патча - боевой с ключами патча, app .10" \
+  "[[ $RC -eq 0 ]] && cmp -s '$TMP/lock-order-after' '$LIVE/images.lock' \
+   && image_is app '$APP_10' && image_is pseudonymizer '$NEW_PSEUDO'"
+T_HOME=order run order-rb --rollback
+assert "lock боя в своём порядке: --rollback возвращает его побайтно" \
+  "[[ $RC -eq 0 ]] && cmp -s '$TMP/lock-order-before' '$LIVE/images.lock' && all_old"
 }
 
 group_vars() {
@@ -1206,7 +1271,7 @@ assert "preflight: нет бэкапа и ссылки latest" \
   "[[ ! -e '$TMP/home-pre/backups' && ! -e '$(run_dir pre)/patch-146-latest' ]]"
 assert "preflight: итог в состоянии" \
   "grep -q '^RESULT=PREFLIGHT_OK' '$(run_dir pre)'/patch-146-2*/state.env"
-assert "preflight: прежнее состояние - вариант .9" \
+assert "preflight: прежнее состояние - вариант .10" \
   "out_has pre 'проверка прежнее состояние: ok - images.lock боя по всем ключам BAI_* - вариант \
 $VER_FROM'"
 assert "preflight: примерка - отличие только образом pseudonymizer и флагами" \
@@ -1239,7 +1304,7 @@ assert "--images-tar без нужного образа: код 3, назван 
 }
 
 group_success() {
-# 6. Успешный ход (бой .9).
+# 6. Успешный ход (бой .10).
 reset_stand
 W1="$(tree_without_patched)"
 export BAI_IMAGE_APP=shell PRICE_DISK_SYNC_AT=01:00 POSTGRES_USER=shell \
@@ -1259,7 +1324,7 @@ assert "успех: нет stop, down, rm, pull и запусков раннер
    && [[ \$(grep -c ' exec ' '$TMP/docker-good.log') -eq $(n_printenv) ]] \
    && [[ \$(grep -c ' exec -T pseudonymizer printenv PSEUDONYMIZER_[A-Z_]*\$' \
       '$TMP/docker-good.log') -eq ${#EXPECT_PAIRS[@]} ]]"
-assert "успех: images.lock = пакетный (бой .9), копия платформы = пакетная" \
+assert "успех: images.lock = пакетный (lock .10 с ключами патча), копия платформы = пакетная" \
   "cmp -s '$PKG/images.lock' '$LIVE/images.lock' \
    && cmp -s '$PKG/platform/compose.base.yml' '$LIVE/platform/compose.base.yml' \
    && cmp -s '$PKG/platform/PLATFORM-VERSION' '$LIVE/platform/PLATFORM-VERSION'"
@@ -1278,6 +1343,9 @@ assert "успех: флаги выключены у pseudonymizer, у app ст�
    && [[ \"\$(svc_env_of pseudonymizer $HYG_KEY)\" == off ]] \
    && [[ \"\$(app_env_of $KIND_KEY)\" == true && \"\$(app_env_of $DIGEST_KEY)\" == v2 ]] \
    && grep -q \"^переменные патча у сервисов\"\$'\t'\"ok\" '$GOOD_RUN/results/checks.tsv'"
+assert "успех: у app переменные patch-147 прежние, app на образе .10 не пересоздан" \
+  "p147_kept && image_is app '$APP_10' \
+   && cmp -s '$STUB/started/p-app-1' <(echo 2026-12-07T18:00:00Z)"
 assert "успех: переменные ПДн pseudonymizer прежние, хотя флаги PSEUDONYMIZER_* появились" \
   "grep -q \"^переменные ПДн pseudonymizer\"\$'\t'\"ok\" '$GOOD_RUN/results/checks.tsv'"
 assert "успех: бэкап deploy равен прежнему дереву, копии базы нет" \
@@ -1351,7 +1419,7 @@ assert "флаг включён строкой .env после патча: --rol
 reset_stand
 T_HOME=foreign run foreign-apply
 assert "подготовка: патч применён" "[[ $RC -eq 0 ]] && all_new"
-sed -i "s|^BAI_VERSION=.*|BAI_VERSION=1.3.4-pragmatika.12|" "$LIVE/images.lock"
+sed -i "s|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.12|" "$LIVE/images.lock"
 T1="$(tree_snapshot)"
 T_HOME=foreign run foreign-rb --rollback
 refuse_case foreign-rb "--rollback после другого патча"
@@ -1484,7 +1552,7 @@ assert "откат не удался: lock боя всё равно как до 
 
 # Группы независимы: у каждой свой каталог (дерево, пакет, память заглушки, вывод), поэтому
 # они идут параллельно. Группа, не дошедшая до конца, считается провалом.
-GROUPS_ALL=(style package battle b10 vars pre success pii mask fail)
+GROUPS_ALL=(style package battle mix vars pre success pii mask fail)
 # PATCH146_TEST_GROUPS="battle pre" - только эти группы (для отладки).
 read -ra GROUPS_ALL <<<"${PATCH146_TEST_GROUPS:-${GROUPS_ALL[*]}}"
 JOBS="${PATCH146_TEST_JOBS:-$(nproc)}"
