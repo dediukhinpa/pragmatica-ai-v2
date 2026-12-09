@@ -66,7 +66,7 @@ describe('промпт проверки строк: сомнение - оста�
     const models = new MemoryModelGateway(() => ANSWER);
     await new ModelPriceRelevanceChecker(models, 'alias').check(INPUT, signal());
     const prompt = String(models.requests[0]?.messages[0]?.content);
-    expect(prompt).toContain('"wrong": только ЯВНО другой товар');
+    expect(prompt).toContain('"wrong": другой вид товара, тот же вид другого назначения');
     expect(prompt).toContain('Вариация того же товара - НЕ "wrong"');
     expect(prompt).toContain('крышка, термо- или двойные стенки');
     expect(prompt).toContain('набор из нескольких штук того же');
@@ -78,6 +78,67 @@ describe('промпт проверки строк: сомнение - оста�
     expect(prompt).not.toMatch(/между "analog" и\s+"wrong" - "wrong"/);
     expect(prompt).not.toContain('сувениры и аксессуары к товару - "wrong"');
     expect(prompt).not.toContain('материал, цвет, количество в наборе');
+  });
+
+  test('вид обязан совпасть, логотип не сближает, утварь и изображение - wrong', async () => {
+    const models = new MemoryModelGateway(() => ANSWER);
+    await new ModelPriceRelevanceChecker(models, 'alias').check(INPUT, signal());
+    const prompt = String(models.requests[0]?.messages[0]?.content);
+    expect(prompt).toContain('Вид строки ОБЯЗАН совпасть с видом позиции');
+    expect(prompt).toContain('Другой вид - "wrong", даже если остальные слова');
+    expect(prompt).toContain('совпадение с позицией строку НЕ');
+    expect(prompt).toContain('«с логотипом», «под нанесение», «для нанесения», «сувенир»');
+    expect(prompt).toContain('только изображение, форма или надпись');
+    expect(prompt).toContain('другого назначения - "wrong": мерная, со сливным');
+    expect(prompt).toContain('носиком, сито');
+    // Сомнение - только внутри того же вида; вариации по-прежнему не отсеиваются.
+    expect(prompt).toContain('Сомнение - оставить, но только внутри того же вида');
+    expect(prompt).toContain('Вид другой - "wrong" без сомнений');
+    expect(prompt).toContain('Вариация того же товара - НЕ "wrong"');
+  });
+
+  test('вид товара называется до оценки: в образце ответа kind стоит перед grade', async () => {
+    const models = new MemoryModelGateway(() => ANSWER);
+    await new ModelPriceRelevanceChecker(models, 'alias').check(INPUT, signal());
+    const prompt = String(models.requests[0]?.messages[0]?.content);
+    expect(prompt).toContain('Порядок полей: key, kind, grade, reason');
+    expect(prompt).toContain('{"results":[{"item":0,"kind":"бутылка","grades":[');
+    expect(prompt).toContain('{"key":"p1","kind":"бутылка","grade":"exact","reason":"с крышкой"}');
+    expect(prompt).toContain('{"key":"p2","kind":"ручка","grade":"wrong"}');
+    expect(prompt).not.toMatch(/"grade":"[a-z]+","kind"/);
+  });
+
+  test('ответ с видом товара читается: kind не мешает оценке', async () => {
+    const withKind = (input: PriceRelevanceInput): unknown => ({
+      results: input.items.map((item) => ({
+        item: item.item,
+        kind: 'стакан',
+        grades: item.names.map(({ key, name }) => ({
+          key,
+          kind: name === KEYRING ? 'брелок' : 'стакан',
+          grade: name === KEYRING ? 'wrong' : 'exact',
+          ...(name === KEYRING ? {} : { reason: 'стакан: вариант' }),
+        })),
+      })),
+    });
+    const { graded } = await run({ check: async (input) => withKind(input) }, undefined);
+    expect(namesOf(graded)).toEqual([PLAIN, GLASS_LID, GLASS_THERMO]);
+    expect(graded.every((row) => row.checked === true && row.grade === 'exact')).toBe(true);
+  });
+
+  test('потолок вывода учитывает вид товара у позиции и названий', () => {
+    const names = (count: number): PriceRelevanceInput => ({
+      items: [
+        {
+          item: 0,
+          position: 'Стаканы',
+          names: Array.from({ length: count }, (_, i) => ({ key: `p${i + 1}`, name: 'Стакан' })),
+        },
+      ],
+    });
+    const [one, two] = [names(1), names(2)];
+    // На название: оценка с причиной и вид товара (36 токенов) с запасом x2.
+    expect(priceRelevanceAnswerTokens(two) - priceRelevanceAnswerTokens(one)).toBe(72);
   });
 
   test('правило числовых признаков patch-142: другое значение - wrong, нет - analog', async () => {
