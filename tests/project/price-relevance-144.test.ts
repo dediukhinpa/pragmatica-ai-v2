@@ -359,6 +359,19 @@ describe('повтор по отсеянным строкам (в)', () => {
     }
   });
 
+  test('переменная окружения повтора: пусто - false, только true|false', () => {
+    const parse = (value: string): unknown =>
+      pragmatikaConfigSchema.parse({ ...REQUIRED_ENV, PRICE_RELEVANCE_RECHECK_DROPPED: value })
+        .PRICE_RELEVANCE_RECHECK_DROPPED;
+    // Пустое значение (переменная в .env не задана) - выключено.
+    expect(parse('')).toBe('false');
+    expect(parse('true')).toBe('true');
+    const parsed = pragmatikaConfigSchema.parse(REQUIRED_ENV);
+    expect(parsed.PRICE_RELEVANCE_RECHECK_DROPPED).toBe('false');
+    const bad = { ...REQUIRED_ENV, PRICE_RELEVANCE_RECHECK_DROPPED: 'yes' };
+    expect(pragmatikaConfigSchema.safeParse(bad).success).toBe(false);
+  });
+
   test('сборка: повтор включается только переменной', () => {
     expect(attach({}).priceRelevanceRecheckDropped).toBeUndefined();
     expect(attach({ PRICE_RELEVANCE_RECHECK_DROPPED: 'false' }).priceRelevanceRecheckDropped)
