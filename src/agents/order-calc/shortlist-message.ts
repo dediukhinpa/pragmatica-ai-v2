@@ -536,9 +536,23 @@ export function vatCounterpartText(price: MarketPriceSample, currency: string): 
   return `${formatPriceWithQualifier(scaled)} ${other} (расчёт по ставке ${rate} %)`;
 }
 
+/** Подпись ссылки на карточку артикула на сайте поставщика (поле инструкции, patch-145 п.7). */
+export const ARTICLE_LINK_LABEL = 'карточка на сайте';
+
+/**
+ * Ссылка на карточку артикула. Сотрудник видит адрес целиком; в историю модели идёт только сайт
+ * с замаскированными сериями цифр: в пути бывают номера и метки, а модели адрес не нужен - ссылку
+ * сотруднику показывает код. Нет ссылки - части нет вовсе (без «нет данных» и без догадок).
+ */
+function articleLinkText(link: string, forModel: boolean): string {
+  if (!forModel) return link;
+  return maskDigitSeries(cutValue(webDetailHost(link), HOST_MAX_CHARS));
+}
+
 /**
  * Артикул готовой продукции (п.9): номер, товар, цена с НДС и без НДС, остаток с датой,
- * описание. Чего нет в прайсе - «нет данных». `currency` - знак (чат) или код валюты (Excel).
+ * описание и ссылка на карточку артикула на сайте поставщика, если она есть. Чего нет в прайсе -
+ * «нет данных». `currency` - знак (чат) или код валюты (Excel).
  */
 export function articleText(
   price: MarketPriceSample,
@@ -575,6 +589,9 @@ export function articleText(
   if (options.description) {
     const description = foreignText(price.description ?? '', forModel);
     parts.push(`описание: ${description === '' ? NO_DATA : description}`);
+  }
+  if (price.link !== undefined) {
+    parts.push(`${ARTICLE_LINK_LABEL}: ${articleLinkText(price.link, forModel)}`);
   }
   return parts.join('; ');
 }
@@ -831,6 +848,8 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
     add(ARTICLES_LABEL, noArticles, entry.goodsUnchecked === true ? { tone: 'alert' } : {});
   }
   articles.slice(0, view.articles).forEach((article, index) => {
+    // Ссылка на карточку артикула делает строку артикула кликабельной (patch-145 п.7).
+    const link = article.price.link;
     add(
       `Артикул ${index + 1}`,
       shownArticleText(article, currencySign(article.price.currency), {
@@ -838,6 +857,7 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
         forModel,
         labelChars: view.valueChars,
       }),
+      link === undefined ? {} : { link },
     );
   });
   const restArticles = articles.length - view.articles;

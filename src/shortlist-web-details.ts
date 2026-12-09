@@ -17,6 +17,8 @@ import { siteUrlVariants } from './agents/order-calc/site-check';
 import { withinTurnReserve } from './agents/order-calc/turn-reserve';
 import { codeOf } from './agents/order-calc/web-enrichment';
 import { siteHostOf } from './agents/order-calc/web-page-facts';
+import { articleLinkOnSite, articleSiteDomain } from './kit/domain/article-link';
+import type { MarketPriceSample } from './kit/domain/market-price';
 import { SHORTLIST_MAX_SIZE, type ShortlistEntry } from './kit/domain/shortlist';
 import {
   technologiesOf,
@@ -55,6 +57,8 @@ import {
  * - Вызовов модели нет. Чтения и поиски идут через общие обёртки, поэтому лимиты хода и
  *   сотрудника и аудит действуют. Сверх них у кода только защита от цикла на ход.
  * - Время вышло или проверка прервана - найденное остаётся, а строка помечена непроверенной.
+ * - Ссылка на карточку артикула (patch-145 п.7) ищется только на страницах сайта из карточки и
+ *   только у артикулов без ссылки из прайса: прайс - первый источник, проверка его не заменяет.
  */
 
 /** Полных показов шорт-листа, которые проверяются за один ход. */
@@ -94,6 +98,97 @@ interface Need {
 interface Target {
   entry: ShortlistEntry;
   needs: readonly Need[];
+  /** Ищутся ссылки на карточки артикулов на сайте из карточки (patch-145 п.7). */
+  links: boolean;
+}
+
+/** Найденные ссылки: по номеру артикула в строке; нет номера - ссылка не найдена. */
+type ArticleLinks = ReadonlyMap<number, string>;
+
+/** Номер артикула короче - это слово или размер, а не номер товара: на странице не ищется. */
+const SKU_MIN_CHARS = 3;
+const HAS_DIGIT = /\p{N}/u;
+
+/**
+ * Номер артикула как отдельное слово (без учёта регистра): «KR-101» не находится внутри
+ * «KR-1010». Номер без цифры («CLASSIC») - обычное слово текста, им страница не опознаётся.
+ */
+function skuPattern(sku: string | undefined): RegExp | undefined {
+  const text = (sku ?? '').trim();
+  if (Array.from(text).length < SKU_MIN_CHARS || !HAS_DIGIT.test(text)) return undefined;
+  const escaped = text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'iu');
+}
+
+/** Путь и запрос адреса в читаемом виде: номер в адресе бывает в процентной записи. */
+function decodedPath(url: URL): string {
+  const raw = `${url.pathname}${url.search}`;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * Нужна ли строке ссылка с сайта: готовая продукция, у сайта из карточки годный домен и есть
+ * артикул с номером и без ссылки. Ссылка из прайса - первый источник, её проверка не заменяет.
+ */
+function linksWanted(entry: ShortlistEntry): boolean {
+  if (entry.kinds?.includes('stock') !== true) return false;
+  if (articleSiteDomain(entry.website) === '') return false;
+  return (entry.articles ?? []).some(
+    (article) => article.link === undefined && skuPattern(article.sku) !== undefined,
+  );
+}
+
+/**
+ * Ссылки на карточки артикулов среди прочитанных страниц сайта поставщика (второй источник,
+ * patch-145 п.7). Страница - карточка артикула, если она на домене сайта из карточки, это не
+ * главная, а номер артикула стоит в её адресе либо в тексте, и в тексте нет номеров других
+ * артикулов строки (страница с несколькими номерами - список каталога, а не карточка). Номер в
+ * адресе важнее текста; из равных берётся первая прочитанная страница. Названию товара без номера
+ * не верим: одинаковые названия у разных товаров обычны.
+ */
+export function articleLinksFrom(
+  pages: readonly Pick<WebPage, 'url' | 'text'>[],
+  articles: readonly MarketPriceSample[],
+  website: string | undefined,
+): Map<number, string> {
+  const cards = pages.flatMap((page) => {
+    const link = articleLinkOnSite(page.url, website);
+    if (link === undefined) return [];
+    const url = new URL(link);
+    if (url.pathname === '/' && url.search === '') return [];
+    return [{ link, path: decodedPath(url), text: page.text }];
+  });
+  const patterns = articles.map((article) => skuPattern(article.sku));
+  const skuOf = (index: number): string => (articles[index]?.sku ?? '').trim().toLowerCase();
+  const found = new Map<number, string>();
+  articles.forEach((article, index) => {
+    const pattern = patterns[index];
+    if (article.link !== undefined || pattern === undefined) return;
+    const others = patterns.filter(
+      (other, at): other is RegExp => other !== undefined && skuOf(at) !== skuOf(index),
+    );
+    const inPath = cards.find((card) => pattern.test(card.path));
+    const inText = cards.find(
+      (card) => pattern.test(card.text) && !others.some((other) => other.test(card.text)),
+    );
+    const link = (inPath ?? inText)?.link;
+    if (link !== undefined) found.set(index, link);
+  });
+  return found;
+}
+
+/** Артикулы строки с найденными ссылками; ссылку из прайса проверка не меняет. */
+function withArticleLinks(entry: ShortlistEntry, links: ArticleLinks | undefined): ShortlistEntry {
+  if (links === undefined || links.size === 0 || entry.articles === undefined) return entry;
+  const articles = entry.articles.map((article, index) => {
+    const link = links.get(index);
+    return link === undefined || article.link !== undefined ? article : { ...article, link };
+  });
+  return { ...entry, articles };
 }
 
 /** Счётчик на ход. Списывается до работы: параллельные вызовы вместе предел не превысят. */
@@ -280,13 +375,14 @@ async function readOwnPages(run: Run, host: string, onLimited: () => void): Prom
 }
 
 /**
- * Проверить одного поставщика. Найденное сразу уходит в `save`: если время выйдет на отраслевых
- * сайтах, цитаты с сайта поставщика не пропадут. Возвращает, помешал ли лимит.
+ * Проверить одного поставщика. Найденное сразу уходит в `save` и `saveLinks`: если время выйдет
+ * на отраслевых сайтах, найденное на сайте поставщика не пропадёт. Возвращает, помешал ли лимит.
  */
 async function checkSupplier(
   run: Run,
-  { entry, needs }: Target,
+  { entry, needs, links }: Target,
   save: (details: readonly WebDetail[]) => void,
+  saveLinks: (found: ArticleLinks) => void,
 ): Promise<boolean> {
   const { deps, context, industry } = run;
   const checkedAt = deps.clock.now().toISOString();
@@ -309,6 +405,8 @@ async function checkSupplier(
   const host = ownHostOf(deps, entry);
   const ownPages = host === '' ? [] : await readOwnPages(run, host, onLimited);
   collect(ownPages, needs, true);
+  // Ссылки на карточки артикулов - только с сайта поставщика: на других сайтах их быть не может.
+  if (links) saveLinks(articleLinksFrom(ownPages, entry.articles ?? [], entry.website));
   // Другие сайты - только за тем, чего на сайте поставщика нет.
   const left = needs.filter((need) => !found.some((detail) => detail.kind === need.kind));
   const inn = run.inns.get(entry.supplierId);
@@ -349,7 +447,8 @@ export function createShortlistWebDetails(
     if (deps.webPageReader === undefined) return [...entries];
     const targets = entries.flatMap((entry): Target[] => {
       const needs = needsOf(entry, wanted);
-      return needs.length === 0 ? [] : [{ entry, needs }];
+      const links = linksWanted(entry);
+      return needs.length === 0 && !links ? [] : [{ entry, needs, links }];
     });
     if (targets.length === 0) return [...entries];
     // Все строки показа; урезать может только защита от цикла на ход.
@@ -361,6 +460,7 @@ export function createShortlistWebDetails(
         : searchesInTurn.take(context, queue.length * searchesPerSupplier);
     const budget: IndustryBudget = { searchesLeft: searches };
     const found = new Map<string, readonly WebDetail[]>();
+    const linksFound = new Map<string, ArticleLinks>();
     // Пока строка не проверена до конца, она помечена; проверенная пометку теряет.
     const unchecked = new Map<string, UncheckedReason>(
       targets.map(({ entry }, index) => [entry.supplierId, index < granted ? 'time' : 'limit']),
@@ -372,9 +472,16 @@ export function createShortlistWebDetails(
         const run: Run = { deps, context: bounded, wanted, industry, budget, inns };
         return mapPool(queue, DETAILS_CONCURRENCY, async (target) => {
           const id = target.entry.supplierId;
-          const limited = await checkSupplier(run, target, (details) => {
-            if (bounded.signal?.aborted !== true) found.set(id, [...details]);
-          });
+          const limited = await checkSupplier(
+            run,
+            target,
+            (details) => {
+              if (bounded.signal?.aborted !== true) found.set(id, [...details]);
+            },
+            (links) => {
+              if (bounded.signal?.aborted !== true && links.size > 0) linksFound.set(id, links);
+            },
+          );
           if (bounded.signal?.aborted === true) return;
           if (limited) unchecked.set(id, 'limit');
           else unchecked.delete(id);
@@ -392,13 +499,14 @@ export function createShortlistWebDetails(
       checked: queue.length,
       searches: spent,
       found: [...found.values()].reduce((sum, details) => sum + details.length, 0),
+      links: [...linksFound.values()].reduce((sum, links) => sum + links.size, 0),
       unchecked: unchecked.size,
     });
     return entries.map((entry) => {
       const details = found.get(entry.supplierId) ?? [];
       const reason = entry.unchecked ?? unchecked.get(entry.supplierId);
       return {
-        ...entry,
+        ...withArticleLinks(entry, linksFound.get(entry.supplierId)),
         ...(details.length === 0 ? {} : { webDetails: [...details] }),
         ...(reason === undefined ? {} : { unchecked: reason }),
       };
