@@ -10,6 +10,7 @@ import {
   DEFAULT_MAX_TEXTS,
   detailsTsv,
   measureThreads,
+  NO_DB_ROWS,
   parseArgs,
   serviceThreadId,
   summaryOf,
@@ -233,6 +234,23 @@ describe('замер порчи псевдонимизатором на синт
     expect(report.threads).toHaveLength(1);
     expect(report.threads[0]).toMatchObject({ noInput: 'mail_not_in_db', texts: 0, route: 'none' });
     expect(Object.keys(NO_INPUT_THREADS)).toContain('telegram-post-extract');
+  });
+
+  test('нет строк в базе - «нет входа» у треда, а не нулевая порча', async () => {
+    const service = new FakePseudonymizerService();
+    const empty: SourceData = { ...DATA, cards: [], priceFiles: [], priceNames: [] };
+    const threads = ['price-relevance', 'shortlist-compare', 'supplier-rating', 'price-file-dates'];
+    const report = await measureThreads(
+      MEASURED_THREADS,
+      empty,
+      DICTIONARY,
+      args({ threads }),
+      deps(service),
+    );
+    expect(report.threads.map((item) => item.noInput)).toEqual(threads.map(() => NO_DB_ROWS));
+    expect(report.threads.map((item) => item.calls)).toEqual([0, 0, 0, 0]);
+    expect(service.batches).toEqual([]);
+    expect(report.serviceThreads).toEqual([]);
   });
 
   test('леммы треда: слово, принятое за ФИО, портится и дальше в том же треде', async () => {

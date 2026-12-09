@@ -164,6 +164,15 @@ function rotating<T>(values: readonly T[], call: number, size: number): T[] {
   return out;
 }
 
+/**
+ * Итог треда по выполненным вызовам: без названий строк прайсов вызовов нет («нет входа»).
+ * Позиции идут сначала из базы, поэтому первые `db` вызовов - с позициями из базы.
+ */
+function callsOf(texts: MeasuredText[], done: number, db: number): ThreadInput {
+  const fromDb = Math.min(done, db);
+  return { texts, calls: done, fromDb, fromScenarios: done - fromDb };
+}
+
 const signal = (): AbortSignal => new AbortController().signal;
 
 /** Проверка строк прайсов (основной маршрут, как до `PRICE_RELEVANCE_DIRECT_ROUTE`). */
@@ -175,6 +184,7 @@ const priceRelevance: ThreadSpec = {
     const checker = new ModelPriceRelevanceChecker(gateway, CAPTURE_MODEL);
     const { items, db } = positionsFor(data, limit);
     const texts: MeasuredText[] = [];
+    let done = 0;
     for (const [call, position] of items.entries()) {
       const names = rotating(data.priceNames, call, PRICE_RELEVANCE_MAX_NAMES);
       if (names.length === 0) break;
@@ -191,8 +201,9 @@ const priceRelevance: ThreadSpec = {
       const requests = await captured(gateway, () => checker.check(input, { signal: signal() }));
       const fields = [...positionFields(position), ...names.flatMap((name) => productField(name))];
       texts.push(...textsOf(requests, fields));
+      done += 1;
     }
-    return { texts, calls: items.length, fromDb: db, fromScenarios: items.length - db };
+    return callsOf(texts, done, db);
   },
 };
 
@@ -205,6 +216,7 @@ const shortlistCompare: ThreadSpec = {
     const comparer = new ModelShortlistComparer(gateway, CAPTURE_MODEL);
     const { items, db } = positionsFor(data, limit);
     const texts: MeasuredText[] = [];
+    let done = 0;
     for (const [call, position] of items.entries()) {
       const offers = rotating(data.priceNames, call, COMPARE_CANDIDATES * COMPARE_PRICES);
       if (offers.length === 0) break;
@@ -212,8 +224,9 @@ const shortlistCompare: ThreadSpec = {
       const requests = await captured(gateway, () => comparer.compare(facts, { signal: signal() }));
       const fields = [...positionFields(position), ...offers.flatMap((name) => productField(name))];
       texts.push(...textsOf(requests, fields));
+      done += 1;
     }
-    return { texts, calls: items.length, fromDb: db, fromScenarios: items.length - db };
+    return callsOf(texts, done, db);
   },
 };
 

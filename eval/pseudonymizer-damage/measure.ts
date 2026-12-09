@@ -63,8 +63,10 @@ const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;
 /** Срок запроса к сервису, мс (как у клиента app по умолчанию). */
 const DEFAULT_TIMEOUT_MS = 300_000;
+/** Код «нет входа» у треда, для которого в базе не нашлось строк. */
+export const NO_DB_ROWS = 'no_rows_in_db';
 /** Код ошибки самого замера (`no_env_X`, `bad_limit`): его можно печатать. */
-const ERROR_CODE = /^[a-z_]+[A-Z_]*$/;
+const ERROR_CODE = /^[a-z_]+[A-Za-z_-]*$/;
 
 /** Ключи командной строки. */
 export interface MeasureArgs {
@@ -255,6 +257,8 @@ export async function measureThreads(
     report.threads.push({
       thread: spec.id,
       route: spec.route,
+      // Строк в базе нет и сценариев у треда нет - «нет входа», а не нулевая порча.
+      ...(input.calls === 0 ? { noInput: NO_DB_ROWS } : {}),
       calls: input.calls,
       fromDb: input.fromDb,
       fromScenarios: input.fromScenarios,
@@ -319,10 +323,11 @@ async function main(): Promise<void> {
   mkdirSync(args.out, { recursive: true, mode: DIR_MODE });
   // Белый список слов детектора - как в app (проектный список пуст, дополняет переменная).
   setPiiAllowedWords((process.env['PII_ALLOWED_WORDS'] ?? '').split(','));
+  const timeout = Number(process.env['PSEUDONYMIZER_TIMEOUT_MS']);
   const client = new HttpPseudonymizer({
     baseUrl: env('PSEUDONYMIZER_URL'),
     apiToken: process.env['PSEUDONYMIZER_API_TOKEN'],
-    timeoutMs: Number(process.env['PSEUDONYMIZER_TIMEOUT_MS'] ?? DEFAULT_TIMEOUT_MS),
+    timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : DEFAULT_TIMEOUT_MS,
     // Один запрос в полёте: сервис один процесс, замер не должен теснить app.
     maxInFlight: 1,
   });
