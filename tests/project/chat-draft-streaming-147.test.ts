@@ -98,11 +98,13 @@ describe('переменная CHAT_DRAFT_STREAMING', () => {
     expect(pragmatikaConfigSchema.safeParse(bad).success).toBe(false);
   });
 
-  test('пакет Прагматики: compose и пример окружения - false', () => {
+  // Как у всех флагов: compose и пример окружения повторяют умолчание кода, а `false` у
+  // Прагматики ставит строка .env пакета (вместе с отделением текста шагов у всех агентов).
+  test('compose и пример окружения - умолчание кода true', () => {
     const compose = readFileSync(join(ROOT, 'deploy', 'compose.project.yml'), 'utf8');
-    expect(compose).toContain(`${VARIABLE}: \${${VARIABLE}:-false}`);
+    expect(compose).toContain(`${VARIABLE}: \${${VARIABLE}:-true}`);
     const example = readFileSync(join(ROOT, 'deploy', '.env.example'), 'utf8');
-    expect(example).toContain(`\n${VARIABLE}=false\n`);
+    expect(example).toContain(`\n${VARIABLE}=true\n`);
   });
 
   test('событие выключения - в таблице классов (info)', () => {
