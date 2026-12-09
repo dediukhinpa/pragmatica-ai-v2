@@ -1085,6 +1085,17 @@ stand_refuse miss-app "нет нового образа app" "нет образ�
 assert "нет образа app: подсказка о переносе" "out_has miss-app 'transfer-images-147.sh'"
 stand_refuse rbmiss-app "нет откатного образа app" "откат был бы невозможен" \
   "echo '$OLD_APP' >\"\$STUB/missing\""
+# Нет переменной в примерке: у опоры (ENV_EXPECT_DEFAULT) и новой переменной патча - «нет
+# переменной», у прочих - отличие по ней.
+noproj_cases=()
+for key in PRICE_DISK_SYNC_AT "$WAIT_KEY" "$DIGEST_KEY" SUPPLIER_AUTO_ENRICH_ENABLED \
+  "$RECHECK_KEY" "$TEMP_KEY" "$DIRECT_KEY" "$KIND_KEY" "$THREADS_KEY" "${NEW_PAIRS[@]%%=*}"; do
+  if [[ " ${EXPECT_PAIRS[*]%%=*} ${NEW_PAIRS[*]%%=*} " == *" $key "* ]]; then
+    noproj_cases+=("noproj-$key|нет-переменной app.$key")
+  else
+    noproj_cases+=("noproj-$key|services.app.environment.$key")
+  fi
+done
 for pair in "livefail|снимка нет" "stagefail|не принял новый lock" \
   "badjson|нет одного из сервисов" "nosvc|services.documents" \
   "noenv|со снимком боя" "other|со снимком боя" "appmem|services.app.mem_limit" \
@@ -1092,19 +1103,8 @@ for pair in "livefail|снимка нет" "stagefail|не принял новы
   "image-documents|services.documents.image" \
   "appextra|services.app.environment.UNKNOWN_EXTRA" \
   "docsextra|services.documents.environment.DOCUMENTS_UNKNOWN" \
-  "noproj-PRICE_DISK_SYNC_AT|services.app.environment.PRICE_DISK_SYNC_AT" \
   "appsecret|services.app.environment.LITELLM_API_KEY" \
-  "noproj-$WAIT_KEY|services.app.environment.$WAIT_KEY" \
-  "summaryother|services.app.environment.$WAIT_KEY" \
-  "noproj-$DIGEST_KEY|services.app.environment.$DIGEST_KEY" \
-  "noproj-SUPPLIER_AUTO_ENRICH_ENABLED|services.app.environment.SUPPLIER_AUTO_ENRICH_ENABLED" \
-  "noproj-$RECHECK_KEY|services.app.environment.$RECHECK_KEY" \
-  "noproj-$TEMP_KEY|services.app.environment.$TEMP_KEY" \
-  "noproj-$DIRECT_KEY|services.app.environment.$DIRECT_KEY" \
-  "noproj-$KIND_KEY|services.app.environment.$KIND_KEY" \
-  "noproj-$THREADS_KEY|services.app.environment.$THREADS_KEY" \
-  $(for pair in "${NEW_PAIRS[@]}"; do
-      printf 'noproj-%s|нет-переменной app.%s ' "${pair%%=*}" "${pair%%=*}"; done); do
+  "summaryother|services.app.environment.$WAIT_KEY" "${noproj_cases[@]}"; do
   drift="${pair%%|*}"
   STUB_CFG="$drift" stand_refuse "cfg-$drift" "конфигурация compose: $drift" "${pair#*|}"
 done
@@ -1367,8 +1367,15 @@ done
 pkg_refuse dnoallow "схема сводки в строках .env без разрешения" \
   "меняет переменные прошлых патчей: $DIGEST_KEY" \
   "set_list \"\$PKG/patch.sh\" ENV_LINES $DIGEST_KEY=current; seal"
+# Схема сводки - опора строк патча: в этом случае её нет в ENV_EXPECT_DEFAULT (иначе отказ раньше:
+# одна переменная в строках и опорах).
+EXPECT_NO_DIGEST=()
+for pair in "${EXPECT_PAIRS[@]}"; do
+  [[ "${pair%%=*}" == "$DIGEST_KEY" ]] || EXPECT_NO_DIGEST+=("$pair")
+done
 pkg_refuse dfrom "разрешение с другим прежним значением" "$DIGEST_KEY у app не v1" \
   "set_list \"\$PKG/patch.sh\" ENV_LINES $DIGEST_KEY=current
+   set_list \"\$PKG/patch.sh\" ENV_EXPECT_DEFAULT ${EXPECT_NO_DIGEST[*]}
    set_list \"\$PKG/patch.sh\" ENV_LINES_PAST_ALLOWED $DIGEST_KEY=v1; seal"
 # Строки patch-144 в .env владелец поправил до патча (прямой маршрут выключен): патч их не
 # трогает, у нового app то же значение.
