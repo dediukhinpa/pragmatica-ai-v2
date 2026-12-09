@@ -143,9 +143,10 @@ function matchesTechnology(offering: SupplierOffering, wanted: ReadonlySet<strin
 
 /**
  * Контрактная продукция по товару: все значимые слова товара есть в названии и описании
- * предложения либо все слова типа продукции («Кружки») есть в товаре заявки.
+ * предложения либо все слова типа продукции («Кружки») есть в товаре заявки. Прежнее правило:
+ * без подбора по виду (patch-145) оно единственное, с подбором - решает без модели.
  */
-function matchesProduct(offering: SupplierOffering, product: string): boolean {
+export function matchesProductWords(offering: SupplierOffering, product: string): boolean {
   const wanted = significantProductTokens(productQueryWithoutPackaging(product));
   const own = significantProductTokens(offering.name);
   const text = `${offering.name} ${offering.description ?? ''}`;
@@ -185,12 +186,22 @@ function mainTechnologies(
 }
 
 /**
+ * Подбор контрактного предложения к товару по виду (patch-145, `CONTRACT_OFFER_KIND_MATCH`):
+ * «кружки керамические» для «кружка с логотипом» - да, «обложки для блокнотов» для «блокнот» -
+ * нет. Решает модель вне этого модуля (и пары, подошедшие по словам); здесь - готовый ответ.
+ */
+export type OfferingKindFit = (offering: SupplierOffering, product: string) => boolean;
+
+/**
  * Предложения карточки, подходящие запросу, в порядке карточки; у каждого вида свой предел.
  * Нанесение: названа технология - только она; не названа - основные технологии поставщика.
+ * Контрактная продукция: есть `kindFit` - решает он (в нём и подтверждение пар слов); нет -
+ * прежнее правило слов, как до patch-145.
  */
 export function matchOfferings(
   offerings: readonly SupplierOffering[],
   request: OfferingRequest,
+  kindFit?: OfferingKindFit,
 ): ShortlistOffering[] {
   const wanted = technologiesOf(request.technology);
   // Названы, чтобы исключить («без вышивки»): среди основных технологий их нет.
@@ -209,7 +220,11 @@ export function matchOfferings(
               offering.kind === kind &&
               (kind === 'branding'
                 ? matchesTechnology(offering, wanted)
-                : request.products.some((product) => matchesProduct(offering, product))),
+                : request.products.some((product) =>
+                    kindFit === undefined
+                      ? matchesProductWords(offering, product)
+                      : kindFit(offering, product),
+                  )),
           );
     for (const offering of fit.slice(0, OFFERINGS_PER_KIND_MAX)) {
       const description = cut(offering.description);

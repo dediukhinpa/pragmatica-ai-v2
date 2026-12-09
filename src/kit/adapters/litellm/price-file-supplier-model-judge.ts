@@ -4,8 +4,12 @@ import type {
   PriceFileSupplierJudgeInput,
   PriceFileSupplierJudgeOptions,
 } from '../../ports/price-file-supplier-judge';
+import { persistentThreadIds, type CallThreadIds } from './call-thread';
 
-/** Общий тред запросов сверки: токены псевдонимизации стабильны в его рамках. */
+/**
+ * Общий тред запросов сверки: токены псевдонимизации стабильны в его рамках.
+ * При `PSEUDONYMIZER_THREAD_PER_CALL` - префикс тредов вызовов (`<id>:<uuid>`, patch-145).
+ */
 export const PRICE_FILE_SUPPLIER_THREAD_ID = 'price-file-suppliers';
 /** Ответ - одно число. */
 const CHOICE_ANSWER_MAX_TOKENS = 10;
@@ -45,6 +49,8 @@ export class ModelPriceFileSupplierJudge implements PriceFileSupplierJudge {
     private readonly models: ModelGateway,
     /** Алиас модели агента «Актуализация прайса (ИИ агент)». */
     private readonly model: string,
+    /** Id треда псевдонимизации на вызов (patch-145); по умолчанию постоянный, как прежде. */
+    private readonly threadIds: CallThreadIds = persistentThreadIds,
   ) {}
 
   async choose(
@@ -55,7 +61,7 @@ export class ModelPriceFileSupplierJudge implements PriceFileSupplierJudge {
     const response = await this.models.complete(
       {
         model: this.model,
-        threadId: PRICE_FILE_SUPPLIER_THREAD_ID,
+        threadId: this.threadIds(PRICE_FILE_SUPPLIER_THREAD_ID),
         maxTokens: CHOICE_ANSWER_MAX_TOKENS,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },

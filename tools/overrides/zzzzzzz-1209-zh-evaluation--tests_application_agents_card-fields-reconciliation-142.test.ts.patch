@@ -1,0 +1,55 @@
+--- tests/application/agents/card-fields-reconciliation-142.test.ts
++++ tests/application/agents/card-fields-reconciliation-142.test.ts
+@@ -100,6 +100,19 @@
+   );
+ }
+ 
++/** Поля раздела 9 «Оценка поставщика» (patch-145: показывать в анкете и в файле карточек). */
++const EVALUATION_PATHS = [
++  'strengths',
++  'weaknesses',
++  'defectRatePercent',
++  'claimsHandling',
++  'competitiveAdvantages',
++  'customers',
++  'turnoverByYear',
++  'okved',
++  'employeeCount',
++] as const;
++
+ /** Поля, скрытые от сотрудника 08.12 (решение 7 patch-141: показывать в анкете и файле). */
+ const HIDDEN_0812 = [
+   'supplierKinds',
+@@ -150,14 +163,30 @@
+   });
+ 
+   test('исключения анкеты и файла расходятся только там, где есть причина', () => {
+-    // Банк и оценка поставщика правятся анкетой, но в файл (для любого сотрудника) не идут.
++    // Банк правится анкетой, но в файл (для любого сотрудника) не идёт; оценка поставщика с
++    // patch-145 - и в анкете, и в файле.
+     const onlyFile = Object.keys(SHORTLIST_CARD_FILE_EXCLUDED).filter(
+       (path) => form.has(path),
+     );
+     expect(onlyFile).toContain('bankName');
+-    expect(onlyFile).toContain('strengths');
++    expect(onlyFile).not.toContain('strengths');
+     expect(onlyFile).not.toContain('analytics');
+   });
++
++  test('оценка (раздел 9) - в анкете и в файле, банка и заметок в файле нет (patch-145)', () => {
++    for (const path of EVALUATION_PATHS) {
++      expect(form.has(path)).toBe(true);
++      expect(file.has(path)).toBe(true);
++      expect(SHORTLIST_CARD_FILE_EXCLUDED[path]).toBeUndefined();
++    }
++    // Прежняя сумма оборота без года: в файле - в той же колонке, в анкете - та же колонка.
++    expect(file.has('turnoverRub')).toBe(true);
++    expect(FORM_EXCLUDED_FIELDS['turnoverRub']).toContain('та же колонка');
++    for (const path of ['bankName', 'bik', 'settlementAccount', 'correspondentAccount', 'note']) {
++      expect(file.has(path)).toBe(false);
++      expect(SHORTLIST_CARD_FILE_EXCLUDED[path]?.length ?? 0).toBeGreaterThan(0);
++    }
++  });
+ });
+ 
+ describe('руководитель из реквизитов в анкете - строкой контакта с ролью (решение 17)', () => {

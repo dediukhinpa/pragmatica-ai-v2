@@ -69,6 +69,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_digest_pick_failed: 'warning',
   supplier_digest_embed_failed: 'warning',
   supplier_digest_page_failed: 'info',
+  // patch-145: сводки схемы v2 не успели к потолку времени вызова (только числа); список
+  // показан, у части кандидатов «Сводки нет».
+  supplier_digest_time_out: 'warning',
   industry_sites: 'info',
   industry_sites_search_failed: 'warning',
   industry_sites_read_failed: 'warning',
@@ -172,9 +175,23 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Прямой маршрут проверки строк запрошен, а маршрута страниц нет (patch-144): проверка идёт
   // основным шлюзом.
   price_relevance_direct_route_unavailable: 'warning',
+  // Подбор контрактных предложений по виду (patch-145): сбой пачки - её пары решает прежнее
+  // правило слов; чужой повтор начала названия - переспрос, затем правило слов; подбор включён,
+  // а маршрута страниц нет - только правило слов.
+  contract_offer_kind_failed: 'warning',
+  contract_offer_kind_echo_mismatch: 'warning',
+  contract_offer_kind_route_unavailable: 'warning',
+  // Прямой маршрут тредов (patch-145, MODEL_DIRECT_ROUTE_THREADS): тред в списке, а маршрута
+  // страниц нет - основной шлюз; эхо ключа не совпало - переспрос, затем прежний путь треда.
+  model_direct_route_unavailable: 'warning',
+  model_direct_route_echo_mismatch: 'warning',
   // info
   price_embeddings_filled: 'info',
   price_relevance_check: 'info',
+  // Итог подбора контрактных предложений за ход: решено словами / моделью / откатом (patch-145).
+  contract_offer_kind_match: 'info',
+  // Вызов треда прямым маршрутом (patch-145): тред, маршрут и числа сверки эха.
+  model_direct_route: 'info',
   // Итог пачек проверки цен (patch-142): ответившие, деления, непроверенные строки - числа.
   price_relevance_batches: 'info',
   // Этап 121: обогащение карточек поставщиков через интернет; сбой не убирает поставщика из списка.

@@ -35,6 +35,7 @@ import type {
 import type { Crm } from '../../kit/ports/crm.owned';
 import type { KnowledgeSearch } from '../../kit/ports/knowledge-search.owned';
 import type { PriceRelevanceChecker } from '../../kit/ports/price-relevance';
+import type { ContractOfferKindChecker } from '../../kit/ports/contract-offer-kind';
 import type { SupplierReplyMatcher } from '../../kit/ports/supplier-reply-matcher';
 import type {
   PriceRepository,
@@ -238,6 +239,12 @@ export interface OrderCalcDeps extends HandoffCapable,
    * псевдонимизатором, `direct` - маршрут страниц сайтов без него. Только для журнала пачек.
    */
   priceRelevanceRoute?: 'main' | 'direct' | undefined;
+  /**
+   * Подбор контрактных предложений карточек по виду товара (patch-145,
+   * `CONTRACT_OFFER_KIND_MATCH`, только прямой маршрут): предложение, не подошедшее по прежнему
+   * правилу слов, решает модель. Не задано - только правило слов, поведение прежнее.
+   */
+  contractOfferKind?: ContractOfferKindChecker | undefined;
   /**
    * Сопоставление ответа поставщика с отправленными запросами по смыслу (метки заявки в письме
    * нет, решение владельца 08.12). Нужен, только когда заголовки ответа и адрес отправителя не

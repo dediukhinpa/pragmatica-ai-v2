@@ -7,16 +7,25 @@ import type { PricesDeps } from '../agents/prices';
 import type { SiteExportDeps } from '../agents/site-export';
 import type { PragmatikaConfig } from '../config';
 import { HttpTelegramChannelSource } from '../kit/adapters/http/http-telegram-channel-source';
+import { callThreadIdsOf } from '../kit/adapters/litellm/call-thread';
 import { ModelPriceFileDateFallback } from '../kit/adapters/litellm/price-file-date-model-fallback';
 import {
   ModelPriceFileSupplierJudge,
 } from '../kit/adapters/litellm/price-file-supplier-model-judge';
 import { ModelPriceMailAssessor } from '../kit/adapters/litellm/price-mail-model-assessor';
 import {
+  CONTRACT_OFFER_KIND_TEMPERATURE,
+  CONTRACT_OFFER_KIND_THREAD_ID,
+  ModelContractOfferKindChecker,
+} from '../kit/adapters/litellm/contract-offer-kind-model';
+import {
   ModelPriceRelevanceChecker,
   PRICE_RELEVANCE_THREAD_ID,
 } from '../kit/adapters/litellm/price-relevance-model';
-import { ModelShortlistComparer } from '../kit/adapters/litellm/shortlist-model-comparer';
+import {
+  ModelShortlistComparer,
+  SHORTLIST_COMPARE_THREAD_ID,
+} from '../kit/adapters/litellm/shortlist-model-comparer';
 import { ModelSiteTextEditor } from '../kit/adapters/litellm/site-text-model-editor';
 import { ModelSupplierRater } from '../kit/adapters/litellm/supplier-model-rater';
 import { ModelSupplierReplyMatcher } from '../kit/adapters/litellm/supplier-reply-model-matcher';
@@ -28,10 +37,19 @@ import {
   ModelWebCandidateEnricher,
   ModelWebHitClassifier,
   ModelWebQueryPlanner,
+  WEB_HIT_CLASSIFY_THREAD_ID,
+  WEB_QUERY_PLAN_THREAD_ID,
 } from '../kit/adapters/litellm/web-candidate-model';
 import type { PragmatikaPorts } from '../ports';
 import { createShortlistWebDetails } from '../shortlist-web-details';
 import { setThreadTemperature } from './answer-limits';
+import {
+  DIRECT_ROUTE_TEMPERATURE,
+  DIRECT_ROUTE_THREADS,
+  DirectRouteGateway,
+  SITE_TEXT_EDIT_THREAD_ID,
+  type DirectRouteThread,
+} from './direct-route-threads';
 import { parseIndustryDomains } from '../supplier-industry-sites';
 import { digestSchemeFor } from './supplier-digest-scheme';
 
@@ -55,44 +73,59 @@ export interface ModelAdapterInput {
 
 /**
  * Подключить адаптеры, которые ходят в модель вне агентского цикла. Все идут через переданный
- * шлюз с псевдонимизацией и алиас агента-владельца; отдельных алиасов нет. Условия те же, что
- * были в сборке до манифеста: флаг выключен - порта нет, поведение прежнее.
+ * шлюз с псевдонимизацией и алиас агента-владельца; отдельных алиасов нет. Исключения - прямые
+ * маршруты (проверка строк прайсов, подбор по виду, треды `MODEL_DIRECT_ROUTE_THREADS`): шлюз
+ * страниц сайтов с локальной очисткой от ПДн. Условия те же, что были в сборке до манифеста:
+ * флаг выключен - порта нет, поведение прежнее.
  */
 export function attachModelAdapters(input: ModelAdapterInput): void {
   const { models, services, modelOf, prices, orderCalc, siteExport } = input;
   const project = input.config.project;
   const pricesModel = modelOf('prices');
   const orderCalcModel = modelOf('order-calc');
+  // Свой тред псевдонимизатора на вызов (patch-145) у рейтинга, прайсов и почтовых тредов;
+  // без переменной - прежние постоянные треды байт в байт.
+  const threadIds = callThreadIdsOf(project.PSEUDONYMIZER_THREAD_PER_CALL === 'true');
+  // Температуры тредов прямого маршрута ставит `threadModels`; таблица общая на процесс.
+  for (const thread of DIRECT_ROUTE_THREADS) setThreadTemperature(thread, undefined);
   // Сжатие и орфография описаний сайта.
   if (project.SITE_TEXT_EDITOR_ENABLED === 'true') {
-    siteExport.textEditor = new ModelSiteTextEditor(models, modelOf('site-export'));
+    siteExport.textEditor = new ModelSiteTextEditor(
+      threadModels(input, SITE_TEXT_EDIT_THREAD_ID),
+      modelOf('site-export'),
+    );
   }
   // Запасной разбор даты из названия прайса.
   if (project.PRICE_FILE_DATE_MODEL_FALLBACK === 'true') {
-    prices.priceDateFallback = new ModelPriceFileDateFallback(models, pricesModel);
+    prices.priceDateFallback = new ModelPriceFileDateFallback(models, pricesModel, threadIds);
   }
   // Сверка неточного названия поставщика из имени файла прайса (проверка диска, п.4 от 07.12).
   if (project.PRICE_DISK_SUPPLIER_MODEL_ENABLED === 'true') {
-    prices.supplierNameJudge = new ModelPriceFileSupplierJudge(models, pricesModel);
+    prices.supplierNameJudge = new ModelPriceFileSupplierJudge(models, pricesModel, threadIds);
     prices.supplierNameJudgeMaxCalls = project.PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS;
   }
   // Привязка ответа поставщика по смыслу, когда заголовков нет, а заявок у отправителя несколько
   // (метки в письме нет, решение владельца 08.12): только при реально подключённой почте. Флага
   // нет: поведение решено владельцем; без порта такой ответ сразу уходит сотруднику.
   if (input.mailConnected) {
-    orderCalc.replyMatcher = new ModelSupplierReplyMatcher(models, orderCalcModel);
+    orderCalc.replyMatcher = new ModelSupplierReplyMatcher(models, orderCalcModel, threadIds);
   }
   // Оценка прайс-писем: только при реально подключённой почте.
   if (input.mailConnected && project.PRICE_MAIL_ASSESSOR_ENABLED === 'true') {
-    prices.mailAssessor = new ModelPriceMailAssessor(models, pricesModel);
+    prices.mailAssessor = new ModelPriceMailAssessor(models, pricesModel, threadIds);
   }
   // Рейтинг и сравнение кандидатов шорт-листа.
   if (project.SUPPLIER_RATING_MODEL_ENABLED === 'true') {
     orderCalc.supplierRating = {
-      rater: new ModelSupplierRater(models, orderCalcModel),
+      rater: new ModelSupplierRater(models, orderCalcModel, threadIds),
       cache: input.ports.ratingCache,
     };
-    orderCalc.shortlistCompare = { comparer: new ModelShortlistComparer(models, orderCalcModel) };
+    orderCalc.shortlistCompare = {
+      comparer: new ModelShortlistComparer(
+        threadModels(input, SHORTLIST_COMPARE_THREAD_ID),
+        orderCalcModel,
+      ),
+    };
   }
   // Проверка строк прайсов моделью.
   if (project.PRICE_RELEVANCE_ENABLED === 'true') {
@@ -107,6 +140,14 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
   setThreadTemperature(
     PRICE_RELEVANCE_THREAD_ID,
     project.PRICE_RELEVANCE_ENABLED === 'true' ? project.PRICE_RELEVANCE_TEMPERATURE : undefined,
+  );
+  // Подбор контрактных предложений по виду (patch-145): без переменной - только правило слов,
+  // запросов треда нет и температура ему не ставится.
+  const offerKind = project.CONTRACT_OFFER_KIND_MATCH === 'true';
+  if (offerKind) attachContractOfferKind(input, orderCalcModel);
+  setThreadTemperature(
+    CONTRACT_OFFER_KIND_THREAD_ID,
+    offerKind ? CONTRACT_OFFER_KIND_TEMPERATURE : undefined,
   );
   const industry = industrySettingsOf(input);
   if (project.WEB_SEARCH_MODEL_ENABLED === 'true') {
@@ -142,6 +183,48 @@ function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: s
   }
   orderCalc.priceRelevance = new ModelPriceRelevanceChecker(models, orderCalcModel);
   orderCalc.priceRelevanceRoute = 'main';
+}
+
+/**
+ * Шлюз треда по `MODEL_DIRECT_ROUTE_THREADS` (patch-145). Треда нет в списке - основной шлюз с
+ * псевдонимизатором, как прежде (тот же объект: тело запроса не меняется). Есть - маршрут
+ * страниц сайтов в обёртке прямого маршрута: очистка от ПДн всегда `enforce`, эхо там, где ответ
+ * по ключам, температура 0; маршрут треда - в журнал каждого вызова (`model_direct_route`).
+ * Маршрута страниц нет - основной шлюз и предупреждение (не отказ).
+ */
+function threadModels(input: ModelAdapterInput, thread: DirectRouteThread): ModelGateway {
+  const { models, services, config } = input;
+  if (!(config.project.MODEL_DIRECT_ROUTE_THREADS ?? []).includes(thread)) return models;
+  const pageModels = config.agents.webPageModelRoute ? services.webPageModels : undefined;
+  if (pageModels === undefined) {
+    services.log('model_direct_route_unavailable', { thread, route: 'main' });
+    return models;
+  }
+  setThreadTemperature(thread, DIRECT_ROUTE_TEMPERATURE);
+  return new DirectRouteGateway(pageModels, {
+    thread,
+    strip: { mode: 'enforce', onReport: services.webPagePiiStrip.onReport },
+    log: (event, fields) => services.log(event, fields),
+  });
+}
+
+/**
+ * Подбор контрактных предложений по виду (patch-145) - только прямым маршрутом страниц сайтов
+ * (`WEB_PAGE_MODEL_ROUTE`), как проверка строк прайсов на прямом маршруте: псевдонимизатор
+ * менял в названиях вид товара на токены (бой 09.12). Вход очищается от ПДн всегда в режиме
+ * `enforce` (`sanitizeWebPageText`), отчёт - тем же путём, что у страниц. Маршрута нет -
+ * модель не подключается: только прежнее правило слов и предупреждение (не отказ).
+ */
+function attachContractOfferKind(input: ModelAdapterInput, orderCalcModel: string): void {
+  const { services, orderCalc, config } = input;
+  const pageModels = config.agents.webPageModelRoute ? services.webPageModels : undefined;
+  if (pageModels === undefined) {
+    services.log('contract_offer_kind_route_unavailable', { rule: 'words' });
+    return;
+  }
+  orderCalc.contractOfferKind = new ModelContractOfferKindChecker(pageModels, orderCalcModel, {
+    strip: { mode: 'enforce', onReport: services.webPagePiiStrip.onReport },
+  });
 }
 
 /**
@@ -182,7 +265,10 @@ function attachWebModels(
 ): void {
   const { models, services, orderCalc, config } = input;
   const project = config.project;
-  orderCalc.webQueryPlanner = new ModelWebQueryPlanner(models, orderCalcModel);
+  orderCalc.webQueryPlanner = new ModelWebQueryPlanner(
+    threadModels(input, WEB_QUERY_PLAN_THREAD_ID),
+    orderCalcModel,
+  );
   orderCalc.webEnrichBudget = {
     maxCandidates: project.WEB_ENRICH_MAX_CANDIDATES,
     maxQueries: project.WEB_ENRICH_MAX_QUERIES,
@@ -216,7 +302,10 @@ function attachWebModels(
     orderCalc.sitePagePicker = new ModelSitePagePicker(pageModels, orderCalcModel, strip);
   }
   if (project.WEB_HIT_CLASSIFY_ENABLED === 'true') {
-    orderCalc.webClassifier = new ModelWebHitClassifier(models, orderCalcModel);
+    orderCalc.webClassifier = new ModelWebHitClassifier(
+      threadModels(input, WEB_HIT_CLASSIFY_THREAD_ID),
+      orderCalcModel,
+    );
   }
   if (project.SUPPLIER_DIGEST_ENABLED === 'true') {
     orderCalc.supplierDigester = new ModelSupplierDigester(pageModels, orderCalcModel);

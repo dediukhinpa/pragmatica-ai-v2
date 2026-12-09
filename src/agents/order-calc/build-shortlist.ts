@@ -391,7 +391,7 @@ export const buildShortlist = defineTool<
     const fields = (await loadCompleteness(deps, input.requestId))?.values;
     const wanted = offeringRequestOf(request, fields);
     const checked = await checkShownSites(deps, context, located);
-    const profiled = await withSupplierProfiles(deps, checked, wanted);
+    const profiled = await withSupplierProfiles(deps, checked, wanted, context.signal);
     const shown = withShortlistReasons(
       await withWebDetails(deps, context, profiled, wanted),
       request?.items.length,

@@ -128,6 +128,12 @@ const CARD = {
   personalizationTypes: ['нанесение логотипа'],
   locations: [],
   analytics: LONG,
+  // Блок «Оценка поставщика» (patch-145): текст, число, оборот по годам, код ОКВЭД с нулём.
+  strengths: 'крупные тиражи',
+  defectRatePercent: 1.5,
+  turnoverByYear: [{ year: 2025, rub: 150_000_000 }],
+  okved: '01.10',
+  employeeCount: 120,
 } as unknown as SupplierCard;
 
 /** Файл карточек, шорт-лист, КП, шаблон, выгрузка базы и копия скана - построители листов. */
@@ -243,6 +249,10 @@ describe('каждый xlsx проекта - в общем виде', () => {
     expect(all).toContain('0012345678');
     expect(all).toContain('услуги по нанесению');
     expect(all).toContain(LONG.trim());
+    // Блок «Оценка поставщика» (patch-145): ОКВЭД текстом с нулём, оборот по годам.
+    expect(all).toContain('Оценка поставщика: основной ОКВЭД');
+    expect(all).toContain('01.10');
+    expect(all).toContain('2025: 150000000');
   });
 
   test('выгрузка базы: ИНН и телефон текстом, нули в начале на месте', async () => {

@@ -11,6 +11,9 @@ import { buildDeclaration, callTool, scriptedRuntime } from '@business-ai/testin
 import { PRICE_RELEVANCE_THREAD_ID } from '../../src/kit/adapters/litellm/price-relevance-model';
 import { SUPPLIER_DIGEST_THREAD_ID } from '../../src/kit/adapters/litellm/web-candidate-model';
 import {
+  CONTRACT_OFFER_KIND_THREAD_ID,
+} from '../../src/kit/adapters/litellm/contract-offer-kind-model';
+import {
   CEILED_THREAD_IDS,
   GUARDED_ROUTE_MAX_TOKENS,
   MIN_ANSWER_TOKENS,
@@ -201,7 +204,9 @@ describe('вызовы со схемой: свой потолок вывода (
       SMALL_LIMIT,
       GUARDED_ROUTE_MAX_TOKENS,
     ]);
-    expect(CEILED_THREAD_IDS.size).toBe(4);
+    // Проверка строк, сравнение, обогащение, сводка и подбор контрактных предложений (patch-145).
+    expect(CEILED_THREAD_IDS.size).toBe(5);
+    expect(CEILED_THREAD_IDS.has(CONTRACT_OFFER_KIND_THREAD_ID)).toBe(true);
   });
 });
 

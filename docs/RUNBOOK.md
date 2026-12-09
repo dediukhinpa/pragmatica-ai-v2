@@ -1126,6 +1126,15 @@ MAX, канал выключен) и `compose.project.yml` (16 переменн�
   чате, до 10 в Excel), контрактная продукция или нанесение нужной технологией. Чего нет -
   «нет данных». Подбор строгий: если слова в карточке и заявке разные, подходящее может не
   найтись.
+- Ссылка на карточку артикула на сайте поставщика (patch-145 п.7, без флага и без миграции):
+  в строке артикула в чате и в Excel шорт-листа - «карточка на сайте: <адрес>». Адрес берётся
+  из строки прайса (описание, название, артикул), иначе - страница сайта поставщика, на
+  которой нашёлся номер артикула при проверке сайта; иначе ссылки нет. Годится только домен
+  сайта из карточки и его поддомены (не маркетплейс и не реестр); метки `utm_*`, `yclid`,
+  `gclid` и подобные снимаются. В истории модели - только имя сайта. Событие
+  `shortlist_web_details` считает найденные на сайтах ссылки (`links`). У поставщика готовой
+  продукции с номерами артикулов без ссылки сайт теперь читается и при полной строке (одно
+  чтение сайта, платных поисков нет).
 - НДС у цены: «с НДС», «без НДС» (налог добавится сверху), «без НДС (НДС не облагается)»
   (налога нет, решение владельца 02.12) или «НДС: нет данных». В сравнении цен +22 % только у
   «без НДС». Прайс с «без НДС» и строкой «НДС не облагается» читается как «не облагается».
@@ -1139,9 +1148,16 @@ MAX, канал выключен) и `compose.project.yml` (16 переменн�
 выгрузка таблиц. Файл приходит после списка и после «ещё 10» тому, кто ведёт заявку, только
 с карточками из базы и только по показанному ему в этом чате списку. Право действует
 24 часа, после пересборки нужен новый показ. У заявки без владельца файла нет. В файле нет
-банковских реквизитов и раздела 10.9 ТЗ «Оценка поставщика», столбцы заданы списком
-`SHORTLIST_CARD_FIELDS` (48). Остальные поля разделов 10.1-10.8 и доработок в нём есть (ответы
-владельца 02.12): тип, краткая сводка, руководитель, год основания, логотип, презентации и
+банковских реквизитов и заметок, столбцы заданы списком `SHORTLIST_CARD_FIELDS`. С patch-145
+(решение владельца 09.12) в конце листа «Карточки» - отдельный блок колонок «Оценка поставщика»
+(`SHORTLIST_EVALUATION_FIELDS`, раздел 10.9): сильные и слабые стороны, процент брака и работа
+с рекламациями (две соседние колонки), конкурентные преимущества, заказчики, оборот (по годам,
+иначе прежняя сумма), основной ОКВЭД, численность. Колонки есть всегда, нет данных - пустая
+ячейка; оборот, ОКВЭД и численность код сам не ищет. Тот же блок - в анкете поставщиков (лист
+«Карточки», «Как заполнить», «Справочник колонок»), загрузка анкеты пишет его в карточку.
+Миграции нет: столбцы уже в `suppliers` (009, 010, 011, 014). Остальные поля разделов
+10.1-10.8 и доработок в файле есть (ответы владельца 02.12): тип, краткая сводка,
+руководитель, год основания, логотип, презентации и
 портфолио (ссылками), комментарии по оплате, договор и соглашения, скидки, КПП, ОГРН, сервис.
 В контактах видны роли и ФИО, в том числе найденные автоматически. Источник контакта не
 выводится. В шорт-листе, документах и у модели такие ФИО по-прежнему скрыты.
@@ -2130,7 +2146,9 @@ docker run --rm --network "container:$APP" --memory 768m --user "$(id -u):$(id -
 
 Замер «до выкатки .8» - на образе .7 (текущий бой) с новым кодом поверх образа `:ro`: каталог
 инструмента и все файлы приложения, изменённые после образа (список - `eval/model-answers/
-mounts.ts`, полноту по графу импортов сверяет `mounts.test.ts`). Сеть и окружение контейнера
+mounts.ts`, полноту по графу импортов сверяет `mounts.test.ts`). После выкатки .8 (patch-145)
+образ - .8 (`RELEVANCE_IMAGE_COMMIT` = b660158), тома ниже - файлы, изменённые после него в
+интеграции patch-145 (`SRC` - копия ветки `feature/integration-145`). Сеть и окружение контейнера
 `app`, база - только чтение. Запускает связной, только по разрешению владельца на траты. Три
 запуска на тех же входах (запрос «кружки с логотипом 300 шт», `--calls relevance`): новый
 промпт; плюс `--temperature 0`; плюс `--recheck`.
@@ -2140,7 +2158,7 @@ set -euo pipefail
 APP="$(docker ps -q --filter label=com.docker.compose.project=<проект> \
   --filter label=com.docker.compose.service=app)"
 IMG="$(docker inspect -f '{{.Image}}' "$APP")"
-SRC=<копия ветки fix/price-relevance-144 на сервере>
+SRC=<копия ветки feature/integration-145 на сервере>
 EXPECT=<эталон связного expect.tsv на сервере, права 600>
 test -f "$EXPECT"
 measure() {
@@ -2151,15 +2169,39 @@ measure() {
   docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
+    -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
+    -v "$SRC/src/agents/order-calc/contract-offer-kind.ts:/app/project/src/agents/order-calc/contract-offer-kind.ts:ro" \
     -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
+    -v "$SRC/src/agents/order-calc/reply-matching.ts:/app/project/src/agents/order-calc/reply-matching.ts:ro" \
+    -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
+    -v "$SRC/src/agents/suppliers/supplier-template.ts:/app/project/src/agents/suppliers/supplier-template.ts:ro" \
+    -v "$SRC/src/agents/suppliers/update-form-guide.ts:/app/project/src/agents/suppliers/update-form-guide.ts:ro" \
+    -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
     -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
+    -v "$SRC/src/assembly/direct-route-threads.ts:/app/project/src/assembly/direct-route-threads.ts:ro" \
     -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/call-thread.ts:/app/project/src/kit/adapters/litellm/call-thread.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-file-date-model-fallback.ts:/app/project/src/kit/adapters/litellm/price-file-date-model-fallback.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:/app/project/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-mail-model-assessor.ts:/app/project/src/kit/adapters/litellm/price-mail-model-assessor.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
-    -v "$SRC/src/kit/domain/price-relevance-answer.ts:/app/project/src/kit/domain/price-relevance-answer.ts:ro" \
-    -v "$SRC/src/kit/ports/price-relevance.ts:/app/project/src/kit/ports/price-relevance.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:/app/project/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/supplier-model-rater.ts:/app/project/src/kit/adapters/litellm/supplier-model-rater.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:/app/project/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:ro" \
+    -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro" \
+    -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
+    -v "$SRC/src/kit/ports/contract-offer-kind.ts:/app/project/src/kit/ports/contract-offer-kind.ts:ro" \
+    -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
+    -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2211,6 +2253,226 @@ measure direct --runs 10 --expect /expect.tsv --max-cost-usd 1 --temperature 0 -
 - Пишет только в `$out` (`raw/`, `shapes.jsonl`, `summary.json`, `expect-errors.tsv`, всё 600) и
   неизбежные записи шлюза (`LiteLLM_SpendLogs`) и псевдонимизатора (тред `price-relevance`). В
   боевую базу - ничего. После разбора: `rm -rf` каталогов `$out`.
+
+## 5ч. patch-145: замер порчи текстов псевдонимизатором
+
+Разовый замер (без изменений app, переменных и миграций): насколько сервис псевдонимизации
+(labops-pii 1.3.3) портит товарные слова в тредах app, которые идут основным шлюзом. По каждому
+треду тексты запросов строят сами адаптеры app (те же системные промпты и та же сборка входа,
+модель не вызывается - траты 0), вход - база боя (только SELECT, `--limit` на тред, по умолчанию
+30) и вымышленные сценарии заявок для тредов, где вход - реплика сотрудника. Тексты идут в сервис
+клиентом платформы (`/pseudonymize_batch`, пачки до 100, строго по очереди, один запрос в полёте,
+всего не больше `--max-texts`, по умолчанию 500) и, для сравнения, через локальную очистку
+`sanitizeWebPageText` в режиме `enforce` (прямой маршрут, как проверка строк в patch-144).
+Треды без входа в базе (письма, выдача поиска, тексты сайта, Telegram) - строкой `noInput`.
+
+Сервис псевдонимизации - один процесс (`PSEUDONYMIZER_MAX_CONCURRENCY=2`): запускать вечером или
+в выходной, не в часы работы сотрудников. Запускает связной в разовом контейнере из образа .8
+(текущий бой) с каталогом инструмента `:ro` поверх образа; файлы app берутся из образа, кроме
+изменённых после него в интеграции patch-145 - они монтируются `:ro` (список -
+`eval/pseudonymizer-damage/mounts.ts`, полноту сверяет `mounts.test.ts` по графу импортов и
+`git diff` от b660158).
+Сеть и окружение контейнера `app` (`DATABASE_URL`, `PSEUDONYMIZER_URL`,
+`PSEUDONYMIZER_API_TOKEN`, `PII_ALLOWED_WORDS`; значения не печатаются).
+
+```bash
+set -euo pipefail
+APP="$(docker ps -q --filter label=com.docker.compose.project=<проект> \
+  --filter label=com.docker.compose.service=app)"
+IMG="$(docker inspect -f '{{.Image}}' "$APP")"
+SRC=<копия ветки feature/integration-145 на сервере>
+RUN="$(date -u +%Y%m%dt%H%M)"
+out="/srv/pragmatika-eval/pseudo-145-$RUN"
+install -d -m 700 "$out"
+echo "замер порчи псевдонимизатором -> $out"
+docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
+  -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
+  -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
+  -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/call-thread.ts:/app/project/src/kit/adapters/litellm/call-thread.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/price-file-date-model-fallback.ts:/app/project/src/kit/adapters/litellm/price-file-date-model-fallback.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:/app/project/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/supplier-model-rater.ts:/app/project/src/kit/adapters/litellm/supplier-model-rater.ts:ro" \
+  -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
+  -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
+  -v "$out:/out" --entrypoint bun "$IMG" \
+  eval/pseudonymizer-damage/measure.ts --out /out --run "$RUN" --limit 30 --max-texts 500
+```
+
+- Вывод: stdout и `$out/summary.json` (600) - только числа и хэши, по треду: `route`
+  (`main` - основной шлюз с псевдонимизатором, `direct` - прямой маршрут patch-144), `calls`,
+  `fromDb`, `fromScenarios`, `texts`, `skipped` (не вошли в `--max-texts`), `inputsHash`, и для
+  обоих вариантов (`pseudonymizer`, `strip`): `replacements` и `byType`; товарные поля -
+  `product.fields`, `damagedFields`, `damagedShare` (доля полей хотя бы с одной заменой), `per100`
+  (замен на 100 полей); названия организаций - `org` (замена названий: намеренно ли - решает
+  владелец); люди и контакты - `contact.masked` (закрыты целиком), `leaked` (что-то осталось
+  открытым), `open` (без замен); свободный текст - `free.replacements`, `dictionaryHits` (заменено
+  слово из словаря товаров - кандидат порчи); системные промпты - `instructions`.
+- `$out/details.tsv` (600): слова под метками с частотами - только товарные слова и названия
+  организаций (слова, похожие на ФИО, и названия ИП - только числом `hiddenWords`); ФИО,
+  телефонов и почты там нет. Словарь товаров строится из 5 000 последних названий строк прайсов
+  в памяти процесса и никуда не пишется.
+- В боевую базу - ничего. В хранилище сервиса псевдонимизации остаются таблицы замен тредов
+  `eval-pd145-<RUN>-<тред>` (список - `$out/service-threads.txt`): зашифрованные исходные
+  фрагменты, которые сервис принял за ПДн (настоящие ФИО и почта карточек из выборки и ложные
+  находки - слова товаров), и метки активности тредов. Сервис хранит их в SQLite
+  (`PSEUDONYMIZER_STORE=sqlite`, том `pseudonymizer-data`) и удаляет тред целиком через
+  `PSEUDONYMIZER_RETENTION_DAYS=90` суток без обращений (проверка срока идёт при запросах
+  `/pseudonymize`). Удалить раньше можно только маршрутом `DELETE /threads/<id>`, а он
+  выключен (`PSEUDONYMIZER_ENABLE_DELETE_THREADS=off`): включить его на время и удалить треды из
+  списка - решение владельца (перезапуск сервиса псевдонимизации). Иначе таблицы замера
+  дождутся срока. Логи сервиса содержат только хэш треда и числа находок.
+- Замер свежими тредами занижает порчу живых тредов app: у тредов с постоянным id
+  (`shortlist-compare`, `supplier-rating`, `price-file-*`, `web-query-plan`) сервис помнит леммы
+  всех слов, когда-либо принятых за ФИО (`_detect_known_names`), и маскирует их во всех
+  следующих текстах с заглавной; срок хранения таких тредов не наступает, пока они в работе.
+  Вторая линия защиты (`/check`, перемаскирование сообщения целиком, событие
+  `pii_context_remask`) в замере не повторяется - её частоту видно по журналу app.
+- После разбора: `rm -rf "$out"`.
+
+## 5ш. patch-145: подбор контрактных предложений по виду товара
+
+Контрактное предложение карточки («тип продукции») подходило товару заявки, только если ВСЕ
+значимые слова товара есть в предложении (или все слова предложения - в товаре): «Кружки
+керамические» не подходили к «кружка с логотипом». С переменной app `CONTRACT_OFFER_KIND_MATCH=true`
+(по умолчанию `false`, миграций нет, включение и откат - смена переменной и перезапуск `app`):
+- все пары «товар - предложение» показанных карточек вида «контрактная» (не больше 80 на ход,
+  сверх - прежнее правило слов, `overLimit`) решает модель: называет вид товара и вид
+  предложения и отвечает `same|other`; ответ принимается, только если повтор начала названия
+  (`n`) совпал с названием ключа, расхождение - один малый переспрос (`echoMismatch`,
+  `echoRetryCalls`, событие `contract_offer_kind_echo_mismatch`, warning);
+- пары, подошедшие по прежнему правилу слов, тоже уходят модели - на подтверждение, в той же
+  пачке и в общем пределе 80: `other` снимает пару (`wordsRejected`), `same` подтверждает
+  (`wordsConfirmed`). Замер 5ш на бою 09.12 (образ .8, эталон, 5 прогонов): из 14
+  `falseMatches` 10 давали слова без модели («блокнот А5» - «Обложки для блокнотов», «кружки» -
+  «Брелоки в форме кружки»), 4 - ошибка модели на занятии («Кружки по рисованию для детей»);
+  промпт называет такие случаи явно: изображение или форма товара, принадлежность или
+  аксессуар, услуга или занятие - `other` (примеры в промпте вымышленные, названий эталона в
+  нём нет - сверяет тест);
+- маршрут - только прямой (шлюз страниц сайтов, нужен `WEB_PAGE_MODEL_ROUTE=true`), вход
+  очищается от ПДн всегда в режиме `enforce`, тред `contract-offer-kind`, температура 0, свой
+  потолок вывода; без маршрута страниц - только прежнее правило и событие
+  `contract_offer_kind_route_unavailable` (warning) при старте app;
+- сбой модели, негодный или пустой ответ, пропущенный ключ, чужой повтор после переспроса -
+  прежнее правило слов: подошедшая по словам пара остаётся (`byWords`), не подошедшая - нет
+  (`byFallback`); событие `contract_offer_kind_failed` (warning, `code`, `sent`);
+- итог хода - событие `contract_offer_kind_match` (info): `byWords` (оставлены словами без
+  ответа модели), `byModel`, `byFallback`, `modelMatched`, `wordsConfirmed`, `wordsRejected`,
+  `overLimit`, `calls`, `failedCalls`, `echoMismatch`, `echoRetryCalls`.
+
+Замер до включения - на образе .8 (текущий бой) с новым кодом поверх образа `:ro`: каталоги
+замеров (`eval` в образ не копируется; сборка app и учёт ответов - общие с замером 5ц) и все
+файлы приложения, изменённые после образа (список - `eval/contract-offer-kind/mounts.ts`,
+полноту по графу импортов сверяет `mounts.test.ts`). Сеть и окружение контейнера
+`app` (нужен `WEB_PAGE_MODEL_ROUTE=true`, иначе замер выходит с кодом 3), база - только чтение
+(`listPage`, `getCards`). Запускает связной, только по разрешению владельца на траты. Два
+запуска: эталон связного (`match|nomatch<TAB>товар<TAB>предложение`, права 600) и запрос по базе
+боя.
+
+```bash
+set -euo pipefail
+APP="$(docker ps -q --filter label=com.docker.compose.project=<проект> \
+  --filter label=com.docker.compose.service=app)"
+IMG="$(docker inspect -f '{{.Image}}' "$APP")"
+SRC=<копия ветки feature/integration-145 на сервере>
+EXPECT=<эталон связного kind-expect.tsv на сервере, права 600>
+test -f "$EXPECT"
+measure() {
+  local name="$1"; shift
+  local out="/srv/pragmatika-eval/contract-kind-145-$name-$(date -u +%Y%m%dT%H%M)"
+  install -d -m 700 "$out"
+  echo "замер $name -> $out"
+  docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
+    -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
+    -v "$SRC/eval/contract-offer-kind:/app/project/eval/contract-offer-kind:ro" \
+    -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
+    -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
+    -v "$SRC/src/agents/order-calc/contract-offer-kind.ts:/app/project/src/agents/order-calc/contract-offer-kind.ts:ro" \
+    -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
+    -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
+    -v "$SRC/src/agents/order-calc/reply-matching.ts:/app/project/src/agents/order-calc/reply-matching.ts:ro" \
+    -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
+    -v "$SRC/src/agents/suppliers/supplier-template.ts:/app/project/src/agents/suppliers/supplier-template.ts:ro" \
+    -v "$SRC/src/agents/suppliers/update-form-guide.ts:/app/project/src/agents/suppliers/update-form-guide.ts:ro" \
+    -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
+    -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
+    -v "$SRC/src/assembly/direct-route-threads.ts:/app/project/src/assembly/direct-route-threads.ts:ro" \
+    -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
+    -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
+    -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/call-thread.ts:/app/project/src/kit/adapters/litellm/call-thread.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-file-date-model-fallback.ts:/app/project/src/kit/adapters/litellm/price-file-date-model-fallback.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:/app/project/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-mail-model-assessor.ts:/app/project/src/kit/adapters/litellm/price-mail-model-assessor.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:/app/project/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/supplier-model-rater.ts:/app/project/src/kit/adapters/litellm/supplier-model-rater.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:/app/project/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:ro" \
+    -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro" \
+    -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
+    -v "$SRC/src/kit/ports/contract-offer-kind.ts:/app/project/src/kit/ports/contract-offer-kind.ts:ro" \
+    -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
+    -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
+    -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
+    eval/contract-offer-kind/measure.ts --out /out "$@"
+}
+measure expect --runs 5 --expect /expect.tsv --max-cost-usd 1
+measure request --runs 3 --request "кружка с логотипом" --max-cost-usd 1
+```
+
+- Ключи: `--expect <tsv>` - эталон пар, сравнение по нормализованным товару и названию
+  (пробелы, регистр, «ё»); `--request "<товар>"` - контрактные предложения всех карточек базы
+  против товара; `--runs` (по умолчанию 3); `--max-cost-usd` (по умолчанию 1: прогон не
+  начинается, если худшая его стоимость выводит за предел); `--max-candidates` (по умолчанию
+  200 - больше, чем 80 за ход в app: база целиком больше шорт-листа).
+- Вывод (только числа и хэши пар): по ответу шлюза - `run seq route status ok code stop maxTokens
+  out ms usd`; по прогону - `byWords byModel byFallback modelMatched wordsConfirmed
+  wordsRejected overLimit calls failedCalls echoMismatch echoRetryCalls`, при `--expect` ещё
+  `falseMatches falseNomatches errorIds`; итог
+  `summary` - `shareWords`, `shareModel`, `shareFallback`, суммы тех же чисел, `falseMatches`,
+  `falseNomatches`, `expectFailedRuns`, `route` (`webpage` - прямой), `answers`, `okShare`,
+  `maxOut`, `non200`, `temperatureBodies`, `spentUsd`.
+- Названия - только в файлах (600): `$out/expect-errors.tsv` (`expected errors runs product
+  offer`) и `$out/request-offers.tsv` (`source matchedRuns runs name`: кем решено - `words`,
+  `model`, `fallback`). Проверка запроса связного: строки «кружки керамические» в
+  `request-offers.tsv` - `model` и `matchedRuns` = `runs`.
+- Приёмка (решение владельца 09.12): по эталону `falseMatches=0` и `falseNomatches=0` во всех
+  прогонах, `okShare` 1, `route=webpage`, `shareFallback` и `shareWords` около 0 (пары слов
+  решены моделью). Строка `CONTRACT_OFFER_KIND_MATCH=true` - в `.env` пакета .9 (решение
+  владельца); откат - `false` и перезапуск `app`.
+- Пишет только в `$out` (`summary.json`, `*.tsv`, всё 600) и неизбежные записи шлюза
+  (`LiteLLM_SpendLogs`). В боевую базу - ничего. После разбора: `rm -rf` каталогов `$out`.
+
+## 5э. patch-145: свой тред псевдонимизатора на вызов (`PSEUDONYMIZER_THREAD_PER_CALL`)
+- Зачем: сервис псевдонимизации помнит леммы «ФИО» треда; товарное слово, однажды принятое за
+  ФИО, маскировалось дальше во всех вызовах постоянного треда. С `true` у тредов
+  `supplier-rating`, `price-file-suppliers`, `price-file-dates`, `supplier-mail-classification`,
+  `price-mail-assessment`, `supplier-reply-match` каждый вызов модели идёт тредом
+  `<прежний id>:<uuid>`: запрос, восстановление ответа и повтор пачки сверки ответа - одним id.
+  Остальные треды (главный диалог, сводка, веб-поиск) не меняются.
+- Включение: строка `PSEUDONYMIZER_THREAD_PER_CALL=true` в `.env`, пересоздать только `app`
+  (`docker compose ... up -d --no-deps app`). Миграций нет. Откат - `false` (или удалить строку)
+  и тот же перезапуск: прежние постоянные треды и их таблицы замен в сервисе на месте.
+- Ключи шифрования сервиса (схема v3) выводятся по части id до первого `:` - у тредов вызова те
+  же, что у постоянного треда; потолки вывода и температура по имени треда сверяются по ней же.
+- Хранилище сервиса (`pseudonymizer-data`, SQLite): тред без найденных ПДн не хранится; тред с
+  находками - строка замены около 1 КБ на находку (id треда, токен, слепой индекс, ключ и
+  значение Fernet, два индекса) и метка активности, удаляется через
+  `PSEUDONYMIZER_RETENTION_DAYS` (90) суток без обращений. Оценка по коду: до ~460 вызовов в
+  сутки (рейтинг - до 10 на шорт-лист, сверка прайсов - до 30 за проверку диска дважды в сутки,
+  почта - раз в 3 суток до 50 + 40 писем), до ~1 750 находок в сутки - до ~1,8 МБ в сутки, предел
+  при сроке 90 суток - около 160 МБ (обычно в разы меньше). Постоянные треды, напротив, не
+  удаляются никогда (к ним обращаются каждый день). Проверка после включения (раз в неделю):
+  `docker compose ... exec pseudonymizer du -h /data/pseudonymizer.sqlite3`; рост больше
+  ~15 МБ в неделю - сообщить владельцу (выключить переменную или сократить срок хранения).
 
 ## 6. Известные хвосты
 

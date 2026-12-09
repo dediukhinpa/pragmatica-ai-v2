@@ -36,6 +36,7 @@ import { type PriceItem, type PurchaseRequest } from '../../kit/domain/models';
 import { type MarketPriceSample } from '../../kit/domain/market-price';
 import { pickStockFields } from '../../kit/domain/price-stock';
 import { articleDescription, pickArticles } from '../../kit/domain/shortlist-articles';
+import { articleLinkOnSite, linkInPriceRow } from '../../kit/domain/article-link';
 import type { KnowledgeScope } from '../../kit/ports/knowledge-search.owned';
 import { defineTool } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
@@ -367,21 +368,38 @@ export function articleSampleOf(
   const { description: full, ...stock } = pickStockFields(price);
   const sku = (price.sku ?? '').trim();
   const description = articleDescription(full);
+  // Адрес из строки прайса (patch-145 п.7) - по полному описанию, до обрезки: домен сайта
+  // поставщика сверяет `stockArticlesOf`, когда известна карточка.
+  const link = linkInPriceRow([full, price.productName, price.sku]);
   return {
     ...priceSampleOf(item, price, now),
     ...(sku === '' ? {} : { sku }),
+    ...(link === undefined ? {} : { link }),
     ...stock,
     ...(description === undefined ? {} : { description }),
     ...(similar ? { approximate: true as const, similar: true as const } : {}),
   };
 }
 
-/** Артикулы показываются только у готовой продукции: вид берётся из карточки, не угадывается. */
+/** Ссылка артикула остаётся, только если она на домене сайта из карточки (patch-145 п.7). */
+function withSiteLink(article: MarketPriceSample, website: string | undefined): MarketPriceSample {
+  if (article.link === undefined) return article;
+  const link = articleLinkOnSite(article.link, website);
+  if (link !== undefined) return { ...article, link };
+  const { link: _foreign, ...rest } = article;
+  return rest;
+}
+
+/**
+ * Артикулы показываются только у готовой продукции: вид берётся из карточки, не угадывается.
+ * Ссылка из строки прайса на чужом домене снимается: сайт поставщика - только из карточки.
+ */
 export function stockArticlesOf(
   card: SupplierCard,
   articles: readonly MarketPriceSample[],
 ): MarketPriceSample[] {
-  return card.supplierKinds?.includes('stock') === true ? pickArticles(articles) : [];
+  if (card.supplierKinds?.includes('stock') !== true) return [];
+  return pickArticles(articles).map((article) => withSiteLink(article, card.website));
 }
 
 /**

@@ -1,0 +1,154 @@
+--- src/application/agents/order-calc/contract-offer-kind.ts
++++ src/application/agents/order-calc/contract-offer-kind.ts
+@@ -20,14 +20,17 @@
+ /**
+  * Подбор контрактных предложений карточек по виду товара (patch-145, `CONTRACT_OFFER_KIND_MATCH`).
+  * Прежнее правило слов (`matchesProductWords`) требует все значимые слова товара в предложении,
+- * поэтому «Кружки керамические» не подходили к «кружка с логотипом». Теперь:
+- * - пара «товар - предложение», подошедшая по словам, подходит без модели (дешевле и стабильнее);
+- * - остальные пары (не больше `CONTRACT_OFFER_KIND_MAX_CANDIDATES` на ход) решает модель:
+- *   называет вид товара и вид предложения и отвечает `same|other`; ответ принимается, только
+- *   если повтор начала названия (`n`) совпал с названием ключа; расхождение - один малый
+- *   переспрос (как сверка ключа в проверке строк patch-144);
+- * - сбой модели, пустой ответ, пропущенный ключ, чужой повтор после переспроса и пары сверх
+- *   предела решает прежнее правило слов (то есть «не подходит») - событие в журнал, не отказ.
++ * поэтому «Кружки керамические» не подходили к «кружка с логотипом». Теперь все пары (не больше
++ * `CONTRACT_OFFER_KIND_MAX_CANDIDATES` на ход) решает модель: называет вид товара и вид
++ * предложения и отвечает `same|other`; ответ принимается, только если повтор начала названия
++ * (`n`) совпал с названием ключа; расхождение - один малый переспрос (как сверка ключа в
++ * проверке строк patch-144).
++ * - Пара, подошедшая по словам, тоже идёт модели на подтверждение, в той же пачке (замер 5ш на
++ *   бою 09.12: слова подбирали «обложки для блокнотов» к «блокнот А5» и брелоки в форме товара
++ *   к самому товару): `other` её снимает, `same` подтверждает.
++ * - Без ответа модели (сбой, пустой ответ, пропущенный ключ, чужой повтор после переспроса,
++ *   пара сверх предела) пару решает прежнее правило слов: подошедшая по словам остаётся, не
++ *   подошедшая - нет; сбой - событие в журнал, не отказ.
+  * Пачки, ключи `p1`, `p2`..., потолок, ожидание и сверка повтора - общие с проверкой строк.
+  */
+ 
+@@ -63,15 +66,22 @@
+ 
+ /** Числа подбора за ход (журнал `contract_offer_kind_match`, замер). */
+ export interface OfferKindStats {
+-  /** Пар (товар - название), подошедших по словам без модели. */
++  /**
++   * Пар (товар - название), подошедших по словам и оставленных словами без ответа модели (сбой,
++   * пропуск, чужой повтор, предел). Подтверждённые и снятые моделью - в `byModel`.
++   */
+   byWords: number;
+-  /** Пар, решённых моделью (`same` или `other`). */
++  /** Пар, решённых моделью (`same` или `other`), и подошедших по словам, и нет. */
+   byModel: number;
+-  /** Пар, решённых откатом на правило слов (сбой, пропуск, чужой повтор, предел). */
++  /** Пар, не подошедших по словам и оставшихся без ответа модели (не подходят). */
+   byFallback: number;
+   /** Из решённых моделью - подошедших (`same`). */
+   modelMatched: number;
+-  /** Пар сверх предела на ход (входят в `byFallback`). */
++  /** Пар, подошедших по словам, которые модель подтвердила (`same`). */
++  wordsConfirmed: number;
++  /** Пар, подошедших по словам, которые модель сняла (`other`). */
++  wordsRejected: number;
++  /** Пар сверх предела на ход (входят в `byWords` или `byFallback`). */
+   overLimit: number;
+   /** Вызовов модели (пачки и переспрос). */
+   calls: number;
+@@ -108,9 +118,9 @@
+   | { kind: 'failed' };
+ 
+ /**
+- * Решить пары: по словам - сразу, остальные - моделью (`deps.contractOfferKind`), сбой - откат
+- * на правило слов. Нет модели - все пары, не подошедшие по словам, идут откатом. Итог - в
+- * журнал одним событием (только числа), если была хоть одна пара.
++ * Решить пары моделью (`deps.contractOfferKind`), подошедшие по словам - тоже (подтверждение);
++ * без ответа модели - прежнее правило слов. Нет модели - только правило слов, вызовов и журнала
++ * нет. Итог - в журнал одним событием (только числа), если была хоть одна пара.
+  */
+ export async function decideOfferKinds(
+   deps: Pick<OrderCalcDeps, 'log' | 'contractOfferKind'>,
+@@ -123,6 +133,8 @@
+     byModel: 0,
+     byFallback: 0,
+     modelMatched: 0,
++    wordsConfirmed: 0,
++    wordsRejected: 0,
+     overLimit: 0,
+     calls: 0,
+     failedCalls: 0,
+@@ -135,10 +147,8 @@
+   let toModel = 0;
+   for (const { product, offering } of pairs) {
+     const key = pairKey(product, offering.name);
+-    if (matchesProductWords(offering, product)) {
+-      byWords.add(key);
+-      continue;
+-    }
++    // Одно название под товар - один вопрос; подошло по словам хоть раз - пара слов.
++    if (matchesProductWords(offering, product)) byWords.add(key);
+     if (candidates.has(key)) continue;
+     candidates.add(key);
+     if (deps.contractOfferKind === undefined) continue;
+@@ -184,15 +194,18 @@
+   }
+   for (const key of candidates) {
+     const same = verdicts.get(key);
++    const words = byWords.has(key);
+     if (same === undefined) {
+-      stats.byFallback += 1;
+-    } else {
+-      stats.byModel += 1;
+-      if (same) stats.modelMatched += 1;
++      if (words) stats.byWords += 1;
++      else stats.byFallback += 1;
++      continue;
+     }
++    stats.byModel += 1;
++    if (same) stats.modelMatched += 1;
++    if (words && same) stats.wordsConfirmed += 1;
++    if (words && !same) stats.wordsRejected += 1;
+   }
+-  stats.byWords = byWords.size;
+-  if (deps.contractOfferKind !== undefined && byWords.size + candidates.size > 0) {
++  if (deps.contractOfferKind !== undefined && candidates.size > 0) {
+     if (stats.echoMismatch > 0) {
+       deps.log?.('contract_offer_kind_echo_mismatch', {
+         mismatched: stats.echoMismatch,
+@@ -205,20 +218,21 @@
+     stats,
+     verdictOf(offering, product) {
+       const key = pairKey(product, offering.name);
+-      if (matchesProductWords(offering, product)) return { matched: true, source: 'words' };
+       if (!candidates.has(key)) return undefined;
+       const same = verdicts.get(key);
+-      // Откат: прежнее правило слов, а по нему пара не подошла.
+-      return same === undefined
+-        ? { matched: false, source: 'fallback' }
+-        : { matched: same, source: 'model' };
++      if (same !== undefined) return { matched: same, source: 'model' };
++      // Без ответа модели - прежнее правило слов для этого предложения.
++      return matchesProductWords(offering, product)
++        ? { matched: true, source: 'words' }
++        : { matched: false, source: 'fallback' };
+     },
+   };
+ }
+ 
+ /**
+- * Совпадение по виду для `matchOfferings`: пары решены заранее одним проходом на ход. Пар нет
+- * или модели нет - `undefined`: подбор только по словам, как до patch-145.
++ * Подбор по виду для `matchOfferings`: пары решены заранее одним проходом на ход; пары не было
++ * во входе (карточка не того вида) - прежнее правило слов. Пар нет или модели нет -
++ * `undefined`: подбор только по словам, как до patch-145.
+  */
+ export async function offerKindFit(
+   deps: Pick<OrderCalcDeps, 'log' | 'contractOfferKind'>,
+@@ -227,7 +241,8 @@
+ ): Promise<OfferingKindFit | undefined> {
+   if (deps.contractOfferKind === undefined || pairs.length === 0) return undefined;
+   const outcome = await decideOfferKinds(deps, pairs, { signal });
+-  return (offering, product) => outcome.verdictOf(offering, product)?.matched === true;
++  return (offering, product) =>
++    outcome.verdictOf(offering, product)?.matched ?? matchesProductWords(offering, product);
+ }
+ 
+ /**

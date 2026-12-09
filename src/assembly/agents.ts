@@ -70,6 +70,7 @@ import { DOCX_PAGES_PROMPT } from '../docx-pages-prompt';
 import {
   ModelSupplierMailClassifier,
 } from '../kit/adapters/litellm/supplier-mail-model-classifier';
+import { callThreadIdsOf } from '../kit/adapters/litellm/call-thread';
 import {
   DEFAULT_PRICE_STALE_EXCLUDE_PATTERN as DEFAULT_STALE_EXCLUDE,
 } from '../kit/domain/price-stale-scope';
@@ -368,8 +369,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     // Разовые команды владельца (проход по ящику, обследование, CRM); модель - при вызове.
     background: buildBackgroundCommands(ctx, {
       mailConnected,
-      classifier: () =>
-        new ModelSupplierMailClassifier(modelsOf(ctx), ctx.modelOf(PRICES_AGENT_ID)),
+      classifier: () => mailClassifierOf(ctx),
       crmPass: crmRunner,
     }),
   });
@@ -680,6 +680,18 @@ function modelsOf(ctx: Context): Context['services']['models'] {
   return ctx.services.models;
 }
 
+/**
+ * Классификатор писем поставщиков (тред `supplier-mail-classification`): при
+ * `PSEUDONYMIZER_THREAD_PER_CALL` - свой тред псевдонимизатора на вызов (patch-145).
+ */
+export function mailClassifierOf(ctx: Context): ModelSupplierMailClassifier {
+  return new ModelSupplierMailClassifier(
+    modelsOf(ctx),
+    ctx.modelOf(PRICES_AGENT_ID),
+    callThreadIdsOf(ctx.project.PSEUDONYMIZER_THREAD_PER_CALL === 'true'),
+  );
+}
+
 /** Карточки поставщиков: общий набор зависимостей модуля, сервис нажатий и шаблон-файл. */
 function wireSupplierCards(
   ctx: Context,
@@ -760,7 +772,7 @@ function wireMailProposals(
     suppliers: own.suppliers,
     state: services.state,
     clock: services.clock,
-    classifier: new ModelSupplierMailClassifier(modelsOf(ctx), ctx.modelOf(PRICES_AGENT_ID)),
+    classifier: mailClassifierOf(ctx),
     mailboxes,
     chat: guardedChat(services.chat, services.log),
     addresseeAgentId: ORDER_CALC_AGENT_ID,
