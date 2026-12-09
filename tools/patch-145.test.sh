@@ -1,24 +1,25 @@
 #!/usr/bin/env bash
-# Тест deploy/patch-145/patch.sh (патч 145: оценка поставщика и ссылка на карточку артикула;
-# поверх patch-144; меняются образ app и images.lock; списки строк .env и PROJECT_APP_* пусты -
-# кандидаты по решениям координатора и владельца; миграций нет) без настоящего Docker: вместо
-# docker - заглушка с памятью о контейнерах, их образах, окружении, состоянии и времени старта.
-# Бой «после patch-144» - настоящий lock пакета 144 (его сумма закреплена в патче), его
-# compose.project.yml (три переменные проверки строк прайса) и строки .env (температура 0,
-# прямой маршрут); новый digest app выдуман. Проверяются: отказы по пакету и предусловиям (бой
-# не тронут, код 3; бой после patch-141, 139, ..., G10a и любой чужой lock - «сначала
-# patch-144»; в пакете каталоги deploy, migration или db, compose.project.yml при пустых списках;
-# у app нет переменных patch-135, patch-141 или patch-144; уже применён и др.), --preflight-only,
-# --images-tar, успешный ход (заменён lock; compose.project.yml и .env побайтно прежние, копия
-# .env рядом с бэкапом; printenv у нового app - схема сводки current, переменные patch-141 и
-# patch-144 прежние; к базе и раннеру миграций обращений нет), проверки после замены, mask не
-# запущен, сбои на каждом шаге с автооткатом (код 1, дерево вместе с .env побайтно прежнее),
-# невозможный откат (код 4), ручной --rollback, отсутствие секретов в журнале и архиве. Группа
-# digest - копия patch.sh со строкой .env SUPPLIER_DIGEST_SCHEME=v2 (ключ patch-141 по явному
-# разрешению ENV_LINES_PAST_ALLOWED): current -> v2, отказы, откат; группа proj - копия с новой
-# переменной compose.project.yml (CONTRACT_OFFER_KIND_MATCH=false, как будет с п.5).
-# Репетиции на настоящем Docker для патча 145 нет. PATCH145_SRC подменяет каталог со скриптом;
-# PATCH145_TEST_KEEP=1 оставляет рабочий каталог.
+# Тест deploy/patch-145/patch.sh (патч 145: оценка поставщика, ссылка на карточку артикула и
+# подбор контрактных предложений по виду товара за флагом; поверх patch-144; меняются образ app,
+# images.lock и compose.project.yml - новая переменная app CONTRACT_OFFER_KIND_MATCH, по
+# умолчанию false; строк .env нет - кандидаты по решениям координатора и владельца; миграций
+# нет) без настоящего Docker: вместо docker - заглушка с памятью о контейнерах, их образах,
+# окружении, состоянии и времени старта. Бой «после patch-144» - настоящий lock пакета 144 (его
+# сумма закреплена в патче), его compose.project.yml (три переменные проверки строк прайса) и
+# строки .env (температура 0, прямой маршрут); новый digest app выдуман. Проверяются: отказы по
+# пакету и предусловиям (бой не тронут, код 3; бой после patch-141, 139, ..., G10a и любой чужой
+# lock - «сначала patch-144»; в пакете каталоги deploy, migration или db; compose.project.yml
+# пакета не только с новой строкой; у app нет переменных patch-135, patch-141 или patch-144; уже
+# применён и др.), --preflight-only, --images-tar, успешный ход (заменены lock и
+# compose.project.yml; .env побайтно прежний, копия .env рядом с бэкапом; printenv у нового app -
+# схема сводки current, подбор по виду false, переменные patch-141 и patch-144 прежние; к базе и
+# раннеру миграций обращений нет), проверки после замены, mask не запущен, сбои на каждом шаге с
+# автооткатом (код 1, дерево вместе с .env побайтно прежнее), невозможный откат (код 4), ручной
+# --rollback, отсутствие секретов в журнале и архиве. Группа digest - копия patch.sh со строкой
+# .env SUPPLIER_DIGEST_SCHEME=v2 (ключ patch-141 по явному разрешению ENV_LINES_PAST_ALLOWED):
+# current -> v2, отказы, откат; группа noproj - копия с пустыми списками PROJECT_APP_* (без
+# compose.project.yml в пакете). Репетиции на настоящем Docker для патча 145 нет.
+# PATCH145_SRC подменяет каталог со скриптом; PATCH145_TEST_KEEP=1 оставляет рабочий каталог.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -111,12 +112,12 @@ APP144_PAIRS=("$TEMP_KEY=0" "$DIRECT_KEY=true" "$RECHECK_KEY=false")
 PAST_PAIRS=("${APP141_PAIRS[@]}" "${APP144_PAIRS[@]}")
 # Строки .env патча 145 (ENV_LINES patch.sh): список пуст. Группа digest задаёт свой.
 ENV_PAIRS=()
-# Новые переменные app compose.project.yml пакета (PROJECT_APP_NEW_VARS): нет (группа proj -
-# CONTRACT_OFFER_KIND_MATCH=false); ожидаемые у нового app значения (ENV_EXPECT_DEFAULT): схема
-# сводки сайтов прежняя.
+# Новая переменная app compose.project.yml пакета (PROJECT_APP_NEW_VARS): подбор контрактных
+# предложений по виду товара, выключен; ожидаемые у нового app значения (ENV_EXPECT_DEFAULT):
+# схема сводки сайтов прежняя, подбор выключен (до замера связного).
 KIND_KEY="CONTRACT_OFFER_KIND_MATCH"
-NEW_PAIRS=()
-EXPECT_PAIRS=("$DIGEST_KEY=current")
+NEW_PAIRS=("$KIND_KEY=false")
+EXPECT_PAIRS=("$DIGEST_KEY=current" "$KIND_KEY=false")
 # past_kept: пары прошлых патчей, ключей которых нет в ENV_PAIRS (их патч не меняет).
 past_kept() {
   local pair
@@ -416,13 +417,12 @@ echo "MARK=compat" >"$GOLDEN/compat.env"
   echo "      # проверка строк прайса (patch-144)"
   for pair in "$RECHECK_KEY=false" "$TEMP_KEY=" "$DIRECT_KEY=false"; do compose_line "$pair"; done
 } >"$GOLDEN/compose.project.yml"
-# compose.project.yml пакета группы proj: новая переменная app (как будет с п.5, PROJECT_APP_*).
-PROJ_PKG_FILE="$TMP/compose.project.proj.yml"
+# compose.project.yml пакета: новая переменная app п.5 (PROJECT_APP_NEW_VARS).
 {
   cat "$GOLDEN/compose.project.yml"
   echo "      # подбор контрактных предложений по виду товара (145)"
-  compose_line "$KIND_KEY=false"
-} >"$PROJ_PKG_FILE"
+  for pair in "${NEW_PAIRS[@]}"; do compose_line "$pair"; done
+} >"$PKGG/compose.project.yml"
 {
   echo '# compose.base.yml 1.3.3'
   for pair in MAX_BOT_TOKEN= MAX_BOT_KEY=max MAX_ALLOWED_USER_IDS= MAX_POLL_INTERVAL_MS=5000 \
@@ -710,10 +710,10 @@ if [[ -f "$BUILDER" ]]; then
   assert "сумма lock 144 у патча и сборщика одна" \
     "grep -qxF '  \"$VER_FROM=$KNOWN\"' '$BUILDER'"
 fi
-assert "списки патча: строк .env нет, схема сводки ожидается current, compose не меняется" \
+assert "списки патча: строк .env нет, ожидаются схема current и подбор false, п.5 в compose" \
   "grep -qx 'ENV_LINES=()' '$SRC/patch.sh' \
    && grep -qxF 'ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})' '$SRC/patch.sh' \
-   && grep -qx 'PROJECT_APP_NEW_VARS=()' '$SRC/patch.sh' \
+   && grep -qxF 'PROJECT_APP_NEW_VARS=(${NEW_PAIRS[*]})' '$SRC/patch.sh' \
    && grep -qx 'PROJECT_APP_NEW_DEFAULTS=()' '$SRC/patch.sh' \
    && grep -qx 'PROJECT_APP_DROPPED_VARS=()' '$SRC/patch.sh'"
 assert "явное разрешение: только схема сводки, было current" \
@@ -721,6 +721,11 @@ assert "явное разрешение: только схема сводки, �
 assert "OWNER-RUNBOOK называет ожидаемые значения и кандидатов" \
   "(for p in ${EXPECT_PAIRS[*]} $DIGEST_KEY=v2 $KIND_KEY=true ${APP144_PAIRS[*]}; do
      grep -qF -- \"\$p\" '$SRC/OWNER-RUNBOOK.md' || exit 1; done)"
+if [[ -f "$ROOT/deploy/compose.project.yml" ]]; then
+  assert "новая переменная патча - в compose.project.yml дерева с тем же умолчанием" \
+    "(for p in ${NEW_PAIRS[*]}; do grep -qxF \"\$(compose_line \"\$p\")\" \
+       '$ROOT/deploy/compose.project.yml' || exit 1; done)"
+fi
 assert "переменные patch-141 теста = PATCH141_APP_KEYS патча" \
   "[[ \"\$(sed -n '/^PATCH141_APP_KEYS=(/,/)\$/p' '$SRC/patch.sh' \
      | sed 's/^PATCH141_APP_KEYS=(//; s/)\$//' | tr -s ' \n' '  ' | sed 's/^ //; s/ \$//')\" \
@@ -764,10 +769,23 @@ pkg_refuse sigfail "подписи result=FAIL" "result не OK" \
   'make_sigs "$PKG/signatures.txt" FAIL; seal'
 pkg_refuse sigstale "подписи от другого lock" "sha256 images.lock" \
   'echo "# x" >>"$PKG/images.lock"; seal'
-# Списки PROJECT_APP_* пусты: compose.project.yml в пакете быть не должно (замену проверяет
-# группа proj).
-pkg_refuse proj-present "в пакете compose.project.yml при пустых списках" \
-  "списки PROJECT_APP_* патча пусты" 'cp "$GOLDEN/compose.project.yml" "$PKG/"; seal'
+# compose.project.yml пакета: только переменные app PROJECT_APP_* (иначе отказ до изменений).
+pkg_refuse proj-extra "compose.project.yml пакета: лишняя переменная" "лишняя строка UNKNOWN_X" \
+  'compose_line UNKNOWN_X=1 >>"$PKG/compose.project.yml"; seal'
+pkg_refuse proj-default "compose.project.yml пакета: подбор по виду включён по умолчанию" \
+  "умолчание не то у $KIND_KEY" \
+  "sed -i 's/$KIND_KEY:-false/$KIND_KEY:-true/' \"\$PKG/compose.project.yml\"; seal"
+pkg_refuse proj-missing "compose.project.yml пакета: нет новой переменной" \
+  "не добавлена ровно один раз $KIND_KEY" \
+  "sed -i '/$KIND_KEY/d' \"\$PKG/compose.project.yml\"; seal"
+pkg_refuse proj-twice "compose.project.yml пакета: новая переменная дважды" \
+  "не добавлена ровно один раз $KIND_KEY" \
+  "compose_line $KIND_KEY=false >>\"\$PKG/compose.project.yml\"; seal"
+pkg_refuse proj-other "compose.project.yml пакета: изменена другая строка" \
+  "удалена или изменена строка $DIRECT_KEY" \
+  "sed -i 's/$DIRECT_KEY:-false/$DIRECT_KEY:-true/' \"\$PKG/compose.project.yml\"; seal"
+pkg_refuse proj-none "в пакете нет compose.project.yml" "нет compose.project.yml пакета" \
+  'rm "$PKG/compose.project.yml"; seal'
 TEST_COSIGN="$BIN/cosign-stub" STUB_COSIGN_RC=1 pkg_refuse cosignfail "cosign verify красный" \
   "cosign verify не прошёл" ':'
 reset_stand
@@ -960,7 +978,8 @@ for pair in "livefail|снимка нет" "stagefail|не принял новы
   "noproj-SUPPLIER_AUTO_ENRICH_ENABLED|services.app.environment.SUPPLIER_AUTO_ENRICH_ENABLED" \
   "noproj-$RECHECK_KEY|services.app.environment.$RECHECK_KEY" \
   "noproj-$TEMP_KEY|services.app.environment.$TEMP_KEY" \
-  "noproj-$DIRECT_KEY|services.app.environment.$DIRECT_KEY"; do
+  "noproj-$DIRECT_KEY|services.app.environment.$DIRECT_KEY" \
+  "noproj-$KIND_KEY|нет-переменной app.$KIND_KEY"; do
   drift="${pair%%|*}"
   STUB_CFG="$drift" stand_refuse "cfg-$drift" "конфигурация compose: $drift" "${pair#*|}"
 done
@@ -997,8 +1016,8 @@ assert "preflight: прежнее состояние - lock patch-144" \
   "out_has pre 'проверка прежнее состояние: ok'"
 assert "preflight: примерка - отличие только образом app" \
   "out_has pre 'проверка конфигурация compose: ok - отличается от боевой только образом app'"
-assert "preflight: состав пакета - только lock, compose.project.yml и .env не меняются" \
-  "out_has pre 'из файлов дерева только images.lock (compose.project.yml не меняется)' \
+assert "preflight: состав пакета - lock и compose.project.yml, .env не меняется" \
+  "out_has pre 'из файлов дерева только images.lock (compose.project.yml заменяется: переменные' \
    && out_has pre 'строки .env: нет - миграций нет' \
    && out_has pre 'дописать: нет; заменить: нет; уже так: нет (список строк патча пуст)'"
 assert "preflight: переменные patch-135, patch-141 и patch-144 запомнены" \
@@ -1046,9 +1065,9 @@ assert "успех: нет stop, down, rm, pull, exec (кроме printenv у ap
    && [[ \$(grep -c ' exec ' '$TMP/docker-good.log') -eq $(n_printenv) ]] \
    && [[ \$(grep -c ' exec -T app printenv [A-Z_]*\$' '$TMP/docker-good.log') \
       -eq $(n_printenv) ]]"
-assert "успех: images.lock пакетный, compose.project.yml прежний (права прежние)" \
+assert "успех: images.lock и compose.project.yml = пакетные (права прежние)" \
   "cmp -s '$PKG/images.lock' '$LIVE/images.lock' \
-   && cmp -s '$GOLDEN/compose.project.yml' '$LIVE/compose.project.yml' \
+   && cmp -s '$PKG/compose.project.yml' '$LIVE/compose.project.yml' \
    && [[ \$(stat -c %a '$LIVE/compose.project.yml') \
       == \$(stat -c %a '$GOLDEN/compose.project.yml') ]]"
 assert "успех: прочие файлы deploy и дерево миграций прежние (с правами)" \
@@ -1058,15 +1077,16 @@ assert "успех: .env побайтно прежний (список стро�
 assert "успех: копия .env до правки рядом с бэкапом (600), равна прежнему .env" \
   "cmp -s '$GOLDEN/.env' '$B/env-before-patch145' \
    && [[ \$(stat -c %a '$B/env-before-patch145') == 600 ]]"
-assert "успех: у нового app схема сводки current, переменные 141 и 144 прежние, printenv" \
+assert "успех: у нового app схема current, подбор false, 141 и 144 прежние, printenv" \
   "all_new_env && [[ \"\$(app_env_of $TEMP_KEY)\" == 0 ]] \
+   && [[ \"\$(app_env_of $KIND_KEY)\" == false ]] \
    && [[ \"\$(app_env_of $DIRECT_KEY)\" == true ]] \
    && grep -q \"^переменные патча у app\"\$'\t''ok.*printenv: строк патча нет \
 ${EXPECT_PAIRS[*]}' \
      '$GOOD_RUN/results/checks.tsv' \
    && grep -q 'переменные прошлых патчей прежние ($P141_NAMES $P144_NAMES)' \
      '$GOOD_RUN/results/checks.tsv'"
-assert "успех: примерка - отличие только образом app, схема сводки current" \
+assert "успех: примерка - отличие образом app и новой переменной (подбор false)" \
   "out_has good 'отличается от боевой только образом app и переменными app патча (нет \
 ${EXPECT_PAIRS[*]}; убраны:' && out_has good 'убраны: нет)'"
 assert "успех: бэкап deploy равен прежнему дереву, копии базы нет" \
@@ -1217,12 +1237,12 @@ local src="$PKGG"
 PKGG="$TMP/pkg-digest"
 cp -a "$src" "$PKGG"
 ENV_PAIRS=("$DIGEST_KEY=v2")
-EXPECT_PAIRS=()
+EXPECT_PAIRS=("$KIND_KEY=false")
 sed -i -e "s/^ENV_LINES=(.*/ENV_LINES=($DIGEST_KEY=v2)/" \
-  -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=()/" "$PKGG/patch.sh"
+  -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})/" "$PKGG/patch.sh"
 assert "digest: списки в копии patch.sh" \
   "grep -qx 'ENV_LINES=($DIGEST_KEY=v2)' '$PKGG/patch.sh' \
-   && grep -qx 'ENV_EXPECT_DEFAULT=()' '$PKGG/patch.sh'"
+   && grep -qxF 'ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})' '$PKGG/patch.sh'"
 reset_stand
 T1="$(tree_snapshot)"
 run dpre --preflight-only
@@ -1280,56 +1300,38 @@ assert "digest: правки .env после патча - откат убира�
      '$LIVE/.env' && out_has dedited-rb 'возвращены только строки $DIGEST_KEY' && all_old_env"
 }
 
-group_proj() {
-# 12. compose.project.yml заменяется (так будет с п.5: CONTRACT_OFFER_KIND_MATCH=false): копия
-# patch.sh с PROJECT_APP_NEW_VARS и ожидаемым умолчанием, compose.project.yml пакета - только с
-# этой строкой (иначе отказ).
+group_noproj() {
+# 12. Списки PROJECT_APP_* пусты (если п.5 снимут с пакета): копия patch.sh без новой
+# переменной, compose.project.yml в пакете нет и на бою он не меняется; есть - отказ.
 local src="$PKGG"
-PKGG="$TMP/pkg-proj"
+PKGG="$TMP/pkg-noproj"
 cp -a "$src" "$PKGG"
-cp "$PROJ_PKG_FILE" "$PKGG/compose.project.yml"
-NEW_PAIRS=("$KIND_KEY=false")
-EXPECT_PAIRS=("$DIGEST_KEY=current" "$KIND_KEY=false")
+rm "$PKGG/compose.project.yml"
+NEW_PAIRS=()
+EXPECT_PAIRS=("$DIGEST_KEY=current")
 sed -i -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})/" \
-  -e "s/^PROJECT_APP_NEW_VARS=(.*/PROJECT_APP_NEW_VARS=(${NEW_PAIRS[*]})/" "$PKGG/patch.sh"
-assert "proj: списки в копии patch.sh" \
+  -e "s/^PROJECT_APP_NEW_VARS=(.*/PROJECT_APP_NEW_VARS=()/" "$PKGG/patch.sh"
+assert "noproj: списки в копии patch.sh" \
   "grep -qxF 'ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})' '$PKGG/patch.sh' \
-   && grep -qxF 'PROJECT_APP_NEW_VARS=(${NEW_PAIRS[*]})' '$PKGG/patch.sh'"
+   && grep -qx 'PROJECT_APP_NEW_VARS=()' '$PKGG/patch.sh'"
 reset_stand
 T1="$(tree_snapshot)"
-run ppre --preflight-only
-assert "proj preflight: код 0, compose.project.yml заменяется, бой не тронут" \
-  "[[ $RC -eq 0 ]] && out_has ppre 'compose.project.yml заменяется: переменные app PROJECT_APP_*' \
-   && no_mutation ppre && [[ \"\$(tree_snapshot)\" == \"\$T1\" ]]"
+run npre --preflight-only
+assert "noproj preflight: код 0, compose.project.yml не меняется, бой не тронут" \
+  "[[ $RC -eq 0 ]] && out_has npre 'из файлов дерева только images.lock (compose.project.yml не' \
+   && no_mutation npre && [[ \"\$(tree_snapshot)\" == \"\$T1\" ]]"
 reset_stand
-run pgood
-assert "proj: код 0, compose.project.yml пакетный (права прежние), .env прежний, у app false" \
-  "[[ $RC -eq 0 ]] && all_new && cmp -s '$PKG/compose.project.yml' '$LIVE/compose.project.yml' \
-   && [[ \$(stat -c %a '$LIVE/compose.project.yml') \
-      == \$(stat -c %a '$GOLDEN/compose.project.yml') ]] \
+run ngood
+assert "noproj: код 0, compose.project.yml и .env прежние, у app нет $KIND_KEY" \
+  "[[ $RC -eq 0 ]] && all_new && cmp -s '$GOLDEN/compose.project.yml' '$LIVE/compose.project.yml' \
    && cmp -s '$GOLDEN/.env' '$LIVE/.env' && all_new_env \
-   && [[ \"\$(app_env_of $KIND_KEY)\" == false ]]"
-T_HOME=pgood run pgood-rb --rollback
-assert "proj: --rollback код 0, дерево как до патча, у app нет $KIND_KEY" \
+   && ! grep -q '^$KIND_KEY=' '$STUB/env/p-app-1'"
+T_HOME=ngood run ngood-rb --rollback
+assert "noproj: --rollback код 0, дерево как до патча" \
   "[[ $RC -eq 0 ]] && [[ \"\$(tree_snapshot)\" == \"\$(golden_snapshot)\" ]] && all_old \
    && all_old_env"
-pkg_refuse proj-extra "compose.project.yml пакета: лишняя переменная" "лишняя строка UNKNOWN_X" \
-  'compose_line UNKNOWN_X=1 >>"$PKG/compose.project.yml"; seal'
-pkg_refuse proj-default "compose.project.yml пакета: подбор по виду включён по умолчанию" \
-  "умолчание не то у $KIND_KEY" \
-  "sed -i 's/$KIND_KEY:-false/$KIND_KEY:-true/' \"\$PKG/compose.project.yml\"; seal"
-pkg_refuse proj-missing "compose.project.yml пакета: нет новой переменной" \
-  "не добавлена ровно один раз $KIND_KEY" \
-  "sed -i '/$KIND_KEY/d' \"\$PKG/compose.project.yml\"; seal"
-pkg_refuse proj-other "compose.project.yml пакета: изменена другая строка" \
-  "удалена или изменена строка $DIRECT_KEY" \
-  "sed -i 's/$DIRECT_KEY:-false/$DIRECT_KEY:-true/' \"\$PKG/compose.project.yml\"; seal"
-pkg_refuse proj-none "в пакете нет compose.project.yml" "нет compose.project.yml пакета" \
-  'rm "$PKG/compose.project.yml"; seal'
-STUB_ENV_SET="app:$KIND_KEY=true" fail_case pkindset "подбор по виду у нового app включён" \
-  "printenv у нового app: $KIND_KEY="
-assert "подбор по виду включён: значение названо, после отката у app его нет" \
-  "grep -qF -- \"$KIND_KEY='true' (ожидается false)\" '$TMP/out-pkindset' && all_old_env"
+pkg_refuse nproj-present "noproj: в пакете compose.project.yml при пустых списках" \
+  "списки PROJECT_APP_* патча пусты" 'cp "$GOLDEN/compose.project.yml" "$PKG/"; seal'
 }
 
 group_mask() {
@@ -1403,6 +1405,12 @@ STUB_ENV_SET="app:SUPPLIER_DIGEST_SCHEME=v2" \
   fail_case p141set "переменная patch-141 у нового app изменилась" "SUPPLIER_DIGEST_SCHEME"
 STUB_ENV_DEL="app:WEB_FETCH_MAX_PER_TURN" \
   fail_case p141del "переменная patch-141 у нового app пропала" "WEB_FETCH_MAX_PER_TURN"
+STUB_ENV_SET="app:$KIND_KEY=true" fail_case pkindset "подбор по виду у нового app включён" \
+  "printenv у нового app: $KIND_KEY="
+assert "подбор по виду включён: значение названо, после отката у app его нет" \
+  "grep -qF -- \"$KIND_KEY='true' (ожидается false)\" '$TMP/out-pkindset' && all_old_env"
+STUB_ENV_DEL="app:$KIND_KEY" fail_case pkinddel "подбора по виду у нового app нет" \
+  "printenv у нового app: $KIND_KEY="
 STUB_DOCS_SICK_LATE=1 fail_case docslate "documents заболел после замены app" \
   "p-documents-1 не healthy"
 STUB_SIGNAL_AT=app STUB_SIGNAL=TERM fail_case sigterm "обрыв сигналом TERM" "автоматический откат"
@@ -1428,7 +1436,7 @@ assert "откат не удался: lock боя всё равно как до 
 
 # Группы независимы: у каждой свой каталог (дерево, пакет, память заглушки, вывод), поэтому
 # они идут параллельно. Группа, не дошедшая до конца, считается провалом.
-GROUPS_ALL=(style package battle vars pre success env digest proj mask fail)
+GROUPS_ALL=(style package battle vars pre success env digest noproj mask fail)
 # PATCH145_TEST_GROUPS="battle pre" - только эти группы (для отладки).
 read -ra GROUPS_ALL <<<"${PATCH145_TEST_GROUPS:-${GROUPS_ALL[*]}}"
 JOBS="${PATCH145_TEST_JOBS:-$(nproc)}"

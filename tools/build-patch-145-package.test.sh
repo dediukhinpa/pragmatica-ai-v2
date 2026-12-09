@@ -1,24 +1,21 @@
 #!/usr/bin/env bash
 # Тест tools/build-patch-145-package.sh: состав пакета 145 (каталогов deploy/, migration/ и db/
-# нет; списки PROJECT_APP_* пусты - compose.project.yml в пакет не кладётся; эталон боя после
-# patch-144 в reference/1.3.3-pragmatika.8/ - lock как дан в --prev-lock, пять файлов боя из
-# ревизии боя), копии из HEAD, манифест, права и архив; проверки lock (версия
+# нет; compose.project.yml из HEAD - новая переменная app п.5 CONTRACT_OFFER_KIND_MATCH=false;
+# эталон боя после patch-144 в reference/1.3.3-pragmatika.8/ - lock как дан в --prev-lock, пять
+# файлов боя из ревизии боя), копии из HEAD, манифест, права и архив; проверки lock (версия
 # 1.3.3-pragmatika.9, образы по digest), сравнение с lock patch-144 (меняется только app и обязан
 # смениться), --prev-lock ровно один раз и только lock patch-144 (сумма закреплена; lock после
 # patch-141, 139, 134, 133 или G10a не принимается), подтверждение подписей, закреплённые суммы
 # эталонов, HEAD (package.json 1.3.3; compose.yml, compat.env и копия платформы как на бою;
-# compose.project.yml - как на бою; в .env.example новых имён нет; db/, services/ и
-# deploy/platform/ без изменений), списки строк .env, явных разрешений и переменных
-# compose.project.yml равны спискам patch.sh, runbook (printenv, копия .env, «Оценка
-# поставщика», shortlist_web_details, замер 5ч), запрет секретов, закреплённая ревизия боя
-# (пакет 144) в настоящем репозитории и собранный пакет 144, пометки «уточнить» в runbook, сборка
-# из настоящего HEAD (или отказ, пока пометки есть), и что собранный пакет проходит проверки
-# состава и подписей в самом patch.sh. Варианты - копии сборщика и patch.sh: строка .env
-# SUPPLIER_DIGEST_SCHEME=v2 (по явному разрешению) и новая переменная compose.project.yml
-# CONTRACT_OFFER_KIND_MATCH=false (так будет с п.5).
-# Репозиторий проекта - временный: бой - файлы закреплённой ревизии (после patch-144), prod - те
-# же файлы, сценарии патча и правка кода app. Lock боя - настоящий lock пакета 144 (его сумма
-# закреплена), новый digest app выдуман. Docker не нужен.
+# compose.project.yml - как на бою, кроме переменной п.5; в .env.example новых имён, кроме неё,
+# нет, и она описана; db/, services/ и deploy/platform/ без изменений), списки строк .env, явных
+# разрешений и переменных compose.project.yml равны спискам patch.sh, runbook (printenv, копия
+# .env, «Оценка поставщика», shortlist_web_details, contract_offer_kind_match, замеры 5ч и 5ш),
+# запрет секретов, закреплённая ревизия боя (пакет 144) в настоящем репозитории и собранный пакет
+# 144, пометки «уточнить» в runbook, сборка из настоящего HEAD (или отказ, пока пометки есть), и
+# что собранный пакет проходит проверки состава и подписей в самом patch.sh. Варианты - копии
+# сборщика и patch.sh: строка .env SUPPLIER_DIGEST_SCHEME=v2 (по явному разрешению) и пустые
+# списки PROJECT_APP_* (если п.5 снимут с пакета).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -334,7 +331,7 @@ OUT="$TMP/pkg"
 run --out "$OUT" --tgz "$TMP/p.tgz"
 assert "сборка проходит" "[[ $RC -eq 0 ]]"
 PKG_LIST="$(cd "$OUT" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ')"
-PKG_WANT="MANIFEST.sha256 OWNER-RUNBOOK.md cosign.pub images.lock lib.sh "
+PKG_WANT="MANIFEST.sha256 OWNER-RUNBOOK.md compose.project.yml cosign.pub images.lock lib.sh "
 PKG_WANT+="patch.sh "
 PKG_WANT+="reference/$VER_FROM/deploy/compat.env reference/$VER_FROM/deploy/compose.project.yml "
 PKG_WANT+="reference/$VER_FROM/deploy/compose.yml "
@@ -342,9 +339,9 @@ PKG_WANT+="reference/$VER_FROM/deploy/platform/PLATFORM-VERSION "
 PKG_WANT+="reference/$VER_FROM/deploy/platform/compose.base.yml reference/$VER_FROM/images.lock "
 PKG_WANT+="routes.tsv signatures.txt tools/check-routes.sh tools/route-flags.tsv "
 PKG_WANT+="transfer-images-145.sh verify-signatures.sh "
-assert "состав пакета - ровно ожидаемые файлы (нет compose.project.yml, deploy, db и др.)" \
+assert "состав пакета - ровно ожидаемые файлы (нет deploy, migration, db, package.json)" \
   "[[ '$PKG_LIST' == '$PKG_WANT' ]]"
-for pair in "patch.sh|deploy/patch-145/patch.sh" \
+for pair in "patch.sh|deploy/patch-145/patch.sh" "compose.project.yml|deploy/compose.project.yml" \
   "OWNER-RUNBOOK.md|deploy/patch-145/OWNER-RUNBOOK.md" "lib.sh|deploy/cutover/lib.sh" \
   "verify-signatures.sh|deploy/cutover/verify-signatures.sh" \
   "transfer-images-145.sh|tools/transfer-images-145.sh" \
@@ -372,9 +369,9 @@ assert "скрипты 755, прочие файлы 644, каталоги 755" \
 assert "архив: режим 600, корень patch-package/" \
   "[[ \$(stat -c %a '$TMP/p.tgz') == 600 ]] \
    && ! tar -tzf '$TMP/p.tgz' | grep -qv '^patch-package/'"
-assert "вывод сборки: прежнее состояние, только lock, строк .env нет" \
+assert "вывод сборки: прежнее состояние, lock и compose.project.yml, строк .env нет" \
   "grep -q 'прежнее состояние: $VER_FROM (patch-144), платформа 1.3.3' '$TMP/out.log' \
-   && grep -q 'из файлов дерева только images.lock (compose.project.yml заменяется: 0) и' \
+   && grep -q 'из файлов дерева только images.lock (compose.project.yml заменяется: 1) и' \
      '$TMP/out.log' && grep -q 'строки .env: нет, миграций нет' '$TMP/out.log' \
    && ! grep -q 'BUILD145_KNOWN_LOCKS' '$TMP/out.log'"
 mkdir -p "$TMP/unpack"
@@ -519,9 +516,10 @@ done
 NEWVAR_SED='0,/^      PRICE_DISK_SYNC_AT: .*/s//&\n      DISK_NEW_FLAG: ${DISK_NEW_FLAG:-}/'
 head_case "лишняя переменная app в compose.project.yml" "лишняя строка DISK_NEW_FLAG" \
   "sed -i \"\$NEWVAR_SED\" \"$PROJ\""
-NEWKIND_SED="0,/^      PRICE_DISK_SYNC_AT: .*/s//&\n      $KIND_KEY: \${$KIND_KEY:-false}/"
-head_case "compose.project.yml: п.5 влит, а списки PROJECT_APP_* пусты" \
-  "лишняя строка $KIND_KEY" "sed -i \"\$NEWKIND_SED\" \"$PROJ\""
+head_case "compose.project.yml: подбор по виду включён по умолчанию" \
+  "умолчание не то у $KIND_KEY" "sed -i 's/$KIND_KEY:-false/$KIND_KEY:-true/' \"$PROJ\""
+head_case "compose.project.yml: нет переменной п.5" "не добавлена ровно один раз $KIND_KEY" \
+  "sed -i '/$KIND_KEY/d' \"$PROJ\""
 head_case "compose.project.yml: прямой маршрут включён по умолчанию" \
   "удалена или изменена строка $DIRECT_KEY" \
   "sed -i 's/$DIRECT_KEY:-false/$DIRECT_KEY:-true/' \"$PROJ\""
@@ -531,8 +529,8 @@ head_case "новая переменная в .env.example" "новые пере
   "printf '# Новый флаг\n#DISK_SUPPLIER_ASK=true\n' >>\"$ENVX\""
 head_case "новая заданная переменная в .env.example" "новые переменные: TELEGRAM_RETRY_MAX" \
   "printf 'TELEGRAM_RETRY_MAX=3\n' >>\"$ENVX\""
-head_case "п.5 описан в .env.example, а списки PROJECT_APP_* пусты" "новые переменные: $KIND_KEY" \
-  "printf '# Подбор по виду товара\n#$KIND_KEY=true\n' >>\"$ENVX\""
+head_case "в .env.example нет переменной п.5" "нет $KIND_KEY: новая переменная app не описана" \
+  "sed -i '/^#\\?$KIND_KEY=/d' \"$ENVX\""
 head_case "новая миграция" "db/ изменился после ревизии боя" \
   'echo "SELECT 1;" >"$REPO/db/app/029_more.sql"'
 head_case "изменена прежняя миграция" "db/ изменился после ревизии боя" \
@@ -550,9 +548,9 @@ head_case "у patch.sh другое явное разрешение, чем у �
      \"\$REPO/deploy/patch-145/patch.sh\""
 head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика" \
   "PROJECT_APP_NEW_VARS в HEAD:deploy/patch-145/patch.sh не тот" \
-  "sed -i 's/^PROJECT_APP_NEW_VARS=(.*/PROJECT_APP_NEW_VARS=($KIND_KEY=false)/' \
+  "sed -i 's/^PROJECT_APP_NEW_VARS=(.*/PROJECT_APP_NEW_VARS=()/' \
      \"\$REPO/deploy/patch-145/patch.sh\""
-for word in "Оценка поставщика" shortlist_web_details 5ч; do
+for word in "Оценка поставщика" shortlist_web_details 5ч 5ш contract_offer_kind_match; do
   head_case "в runbook нет «$word»" "нет «$word»" \
     "sed -i 's/$word/xx/g' \"\$REPO/deploy/patch-145/OWNER-RUNBOOK.md\""
 done
@@ -633,19 +631,19 @@ assert "без --battle-rev - закреплённая ревизия (во вр
 [[ -n "$PROD" ]]
 
 # 5. Строка .env по «да» владельца: SUPPLIER_DIGEST_SCHEME=v2 (ключ patch-141, явное
-# разрешение) - копии сборщика и patch.sh с ENV_LINES=(SUPPLIER_DIGEST_SCHEME=v2) (у patch.sh -
-# пустые ENV_EXPECT_DEFAULT); runbook уже называет строку (кандидат раздела 3).
+# разрешение) - копии сборщика и patch.sh с ENV_LINES=(SUPPLIER_DIGEST_SCHEME=v2) (у patch.sh в
+# ENV_EXPECT_DEFAULT остаётся подбор по виду); runbook уже называет строку (кандидат раздела 3).
 SCRIPT_REAL="$SCRIPT"
 DIGEST_SED=(-e "s/^ENV_LINES=(.*/ENV_LINES=($DIGEST_LINE)/"
-  -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=()/")
+  -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=($KIND_KEY=false)/")
 sed "${DIGEST_SED[@]}" "$SCRIPT_REAL" >"$TMP/build-digest.sh"
 SCRIPT="$TMP/build-digest.sh"
 sed -i "${DIGEST_SED[@]}" "$REPO/deploy/patch-145/patch.sh"
 commit "digest line"
 run --out "$TMP/pkg-digest"
-assert "строка схемы сводки: сборка проходит, compose.project.yml в пакет не кладётся" \
-  "[[ $RC -eq 0 && ! -e '$TMP/pkg-digest/compose.project.yml' ]] \
-   && grep -q 'compose.project.yml заменяется: 0) и строки .env: $DIGEST_LINE' '$TMP/out.log' \
+assert "строка схемы сводки: сборка проходит, строка названа" \
+  "[[ $RC -eq 0 && -e '$TMP/pkg-digest/compose.project.yml' ]] \
+   && grep -q 'compose.project.yml заменяется: 1) и строки .env: $DIGEST_LINE' '$TMP/out.log' \
    && grep -qx 'ENV_LINES=($DIGEST_LINE)' '$TMP/pkg-digest/patch.sh'"
 if [[ $RC -eq 0 ]]; then
   patch_preflight "$TMP/pkg-digest" "$TMP/patch-digest.log"
@@ -658,32 +656,32 @@ head_case "строка схемы сводки: в .env.example нет пере
   "нет $DIGEST_KEY: переменная не описана" "sed -i '/^#\\?$DIGEST_KEY=/d' \"$ENVX\""
 git_t reset -q --hard HEAD~1
 
-# 6. п.5 (так будет): CONTRACT_OFFER_KIND_MATCH=false в compose.project.yml и .env.example HEAD,
-# копии сборщика и patch.sh с PROJECT_APP_NEW_VARS - compose.project.yml в пакете из HEAD.
-KIND_SED=(-e "s/^PROJECT_APP_NEW_VARS=(.*/PROJECT_APP_NEW_VARS=($KIND_KEY=false)/")
-sed "${KIND_SED[@]}" "$SCRIPT_REAL" >"$TMP/build-kind.sh"
-SCRIPT="$TMP/build-kind.sh"
-sed -i "${KIND_SED[@]}" "$REPO/deploy/patch-145/patch.sh"
-KIND_LINE="      $KIND_KEY: \${$KIND_KEY:-false}"
-sed -i "0,/^      PRICE_DISK_SYNC_AT: .*/s//&\n$KIND_LINE/" "$REPO/deploy/compose.project.yml"
-printf '# Подбор контрактных предложений по виду товара\n#%s=true\n' "$KIND_KEY" \
-  >>"$REPO/deploy/.env.example"
-commit "kind match"
-run --out "$TMP/pkg-kind"
-assert "п.5: сборка проходит, compose.project.yml в пакете - из HEAD" \
-  "[[ $RC -eq 0 ]] && git -C '$REPO' show HEAD:deploy/compose.project.yml \
-     | cmp -s - '$TMP/pkg-kind/compose.project.yml' \
-   && grep -q 'compose.project.yml заменяется: 1) и строки .env: нет' '$TMP/out.log'"
+# 6. Списки PROJECT_APP_* пусты (если п.5 снимут с пакета): копии сборщика и patch.sh без новой
+# переменной, compose.project.yml и .env.example HEAD - как на бою; compose.project.yml в пакет
+# не кладётся.
+EMPTY_SED=(-e "s/^PROJECT_APP_NEW_VARS=(.*/PROJECT_APP_NEW_VARS=()/"
+  -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=($DIGEST_KEY=current)/")
+sed "${EMPTY_SED[@]}" "$SCRIPT_REAL" >"$TMP/build-empty.sh"
+SCRIPT="$TMP/build-empty.sh"
+sed -i "${EMPTY_SED[@]}" "$REPO/deploy/patch-145/patch.sh"
+git -C "$REPO" show "$BATTLE:deploy/compose.project.yml" >"$REPO/deploy/compose.project.yml"
+git -C "$REPO" show "$BATTLE:deploy/.env.example" >"$REPO/deploy/.env.example"
+commit "empty project lists"
+run --out "$TMP/pkg-empty"
+assert "пустые списки: сборка проходит, compose.project.yml в пакет не кладётся" \
+  "[[ $RC -eq 0 && ! -e '$TMP/pkg-empty/compose.project.yml' ]] \
+   && grep -q 'compose.project.yml заменяется: 0) и строки .env: нет' '$TMP/out.log'"
 if [[ $RC -eq 0 ]]; then
-  patch_preflight "$TMP/pkg-kind" "$TMP/patch-kind.log"
-  assert "п.5: patch.sh принимает состав пакета" \
-    "[[ $RC -eq $EXIT_REFUSED ]] && grep -q 'проверка состав пакета: ok' '$TMP/patch-kind.log' \
-     && grep -q 'compose.project.yml заменяется' '$TMP/patch-kind.log'"
+  patch_preflight "$TMP/pkg-empty" "$TMP/patch-empty.log"
+  assert "пустые списки: patch.sh принимает состав пакета" \
+    "[[ $RC -eq $EXIT_REFUSED ]] && grep -q 'проверка состав пакета: ok' '$TMP/patch-empty.log' \
+     && grep -q 'compose.project.yml не меняется' '$TMP/patch-empty.log'"
 fi
-head_case "п.5: включён по умолчанию" "умолчание не то у $KIND_KEY" \
-  "sed -i 's/$KIND_KEY:-false/$KIND_KEY:-true/' \"$PROJ\""
-head_case "п.5: строки в compose.project.yml нет" "не добавлена ровно один раз $KIND_KEY" \
-  "sed -i '/$KIND_KEY/d' \"$PROJ\""
+NEWKIND_SED="0,/^      PRICE_DISK_SYNC_AT: .*/s//&\n      $KIND_KEY: \${$KIND_KEY:-false}/"
+head_case "пустые списки: в compose.project.yml HEAD строка п.5" "лишняя строка $KIND_KEY" \
+  "sed -i \"\$NEWKIND_SED\" \"$PROJ\""
+head_case "пустые списки: п.5 описан в .env.example" "новые переменные: $KIND_KEY" \
+  "printf '# Подбор по виду товара\n#$KIND_KEY=true\n' >>\"$ENVX\""
 SCRIPT="$SCRIPT_REAL"
 git_t reset -q --hard HEAD~1
 
