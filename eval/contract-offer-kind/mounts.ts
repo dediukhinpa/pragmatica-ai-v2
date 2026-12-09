@@ -27,6 +27,7 @@ export const KIND_MEASURE_ENTRY = 'eval/contract-offer-kind/measure.ts';
 
 /** Файлы, изменённые после образа .9 и нужные замеру (пути от корня проекта). */
 export const KIND_MEASURE_FILES: readonly string[] = [
+  'src/adapters/digest-page-picker-model.ts',
   'src/adapters/zip-parts.ts',
   'src/agents/documents/contract-registry.ts',
   'src/agents/documents/prepare-supplier-document.ts',
@@ -44,6 +45,8 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/agents/suppliers/update-form-tool.ts',
   'src/assembly/agents.ts',
   'src/assembly/chat-draft-streaming.ts',
+  'src/assembly/model-adapters.ts',
+  'src/assembly/supplier-digest-scheme.ts',
   'src/assembly/supplier-template-loader.ts',
   'src/assembly/turn-runtime-wrap.ts',
   'src/blank-specification.ts',

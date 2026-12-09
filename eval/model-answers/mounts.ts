@@ -1,10 +1,10 @@
 /*
  * Замер проверки строк прайсов (patch-144, docs/RUNBOOK.md 5ц) идёт на боевом образе (до
- * выкатки .8 - .7, теперь - .8) с новым кодом, смонтированным `:ro` поверх образа. Монтируются
- * каталог инструмента и ВСЕ файлы приложения, изменённые после образа, от которых зависит
- * замер: иначе в контейнере
- * окажется смесь нового и старого кода (новый модуль импортирует то, чего в старом нет). Полноту
- * списка сверяет тест `mounts.test.ts` по графу импортов и `git diff` от коммита образа.
+ * выкатки .8 - .7, затем .8, с patch-147 - .9) с новым кодом, смонтированным `:ro` поверх
+ * образа. Монтируются каталог инструмента и ВСЕ файлы приложения, изменённые после образа, от
+ * которых зависит замер: иначе в контейнере окажется смесь нового и старого кода (новый модуль
+ * импортирует то, чего в старом нет). Полноту списка сверяет тест `mounts.test.ts` по графу
+ * импортов и `git diff` от коммита образа.
  */
 
 /**
@@ -23,6 +23,7 @@ export const RELEVANCE_MEASURE_ENTRY = 'eval/model-answers/measure.ts';
 
 /** Файлы приложения, изменённые после образа и нужные замеру (пути от корня проекта). */
 export const RELEVANCE_MEASURE_FILES: readonly string[] = [
+  'src/adapters/digest-page-picker-model.ts',
   'src/adapters/zip-parts.ts',
   'src/agents/documents/contract-registry.ts',
   'src/agents/documents/prepare-supplier-document.ts',
@@ -40,6 +41,8 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/agents/suppliers/update-form-tool.ts',
   'src/assembly/agents.ts',
   'src/assembly/chat-draft-streaming.ts',
+  'src/assembly/model-adapters.ts',
+  'src/assembly/supplier-digest-scheme.ts',
   'src/assembly/supplier-template-loader.ts',
   'src/assembly/turn-runtime-wrap.ts',
   'src/blank-specification.ts',

@@ -26,7 +26,7 @@ const RUN_LINE = /^measure \S+ --/;
 /** Раздел 5ц RUNBOOK. */
 const section = (): string => runbookSection(RUNBOOK, SECTION_START);
 
-describe('тома замера проверки строк на образе .7 (patch-144)', () => {
+describe('тома замера проверки строк на образе .9 (patch-144, тома от .9 - patch-147)', () => {
   test('команда RUNBOOK 5ц монтирует ровно каталог инструмента и список файлов, :ro', () => {
     const mounted = sourceVolumes(section());
     expect(mounted.map(([source]) => source).sort()).toEqual(

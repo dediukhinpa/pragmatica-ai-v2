@@ -12,7 +12,11 @@ import {
 
 import type { SupplierDigestScheme } from '../../src/kit/ports/supplier-digest-scheme';
 import { findSuppliersForBase } from '../../src/supplier-discovery';
-import { SiteDigestSchemeV2, type DigestPagePicker } from '../../src/supplier-digest-v2';
+import {
+  SiteDigestSchemeV2,
+  type DigestNextPicker,
+  type DigestPagePicker,
+} from '../../src/supplier-digest-v2';
 import {
   buildDiscoveryWorld,
   companyPage,
@@ -25,10 +29,11 @@ import { VirtualTime } from '../../tests/project/virtual-time';
  * Время и чтения сводки сайтов в пополнении базы (patch-145), синтетика без сети и модели.
  *
  *   bun eval/site-digest/discovery-timing.ts [--seeds 20] [--pick-ms 5000] [--digest-ms 15000]
- *     [--search-ms 3000]
+ *     [--search-ms 3000] [--agentic]
  *
  * Один вызов `findSuppliersForBase` на 10 новых веб-кандидатов, схемы `current` и `v2`: все в
- * выдаче одного поиска или 5 + 5 в двух поисках (как на бою 09.12, patch-147).
+ * выдаче одного поиска или 5 + 5 в двух поисках (как на бою 09.12, patch-147). `--agentic` -
+ * ещё строка `v2+a`: схема v2 с агентным чтением (шаг модели - как выбор страниц, `--pick-ms`).
  * Читатель-подделка: обычная страница - `PAGE_MS`, доля страниц (по хэшу адреса и зерну) - в
  * таймаут платформы `PAGE_TIMEOUT_MS` с исходом `failed`. Модель выбора страниц и модель сводки -
  * подделки с задержкой. Время - виртуальные часы: задержки не ждутся по-настоящему, порядок
@@ -241,6 +246,8 @@ export interface TimingOptions {
   searches?: readonly number[];
   /** Время одного платного поиска, мс (по умолчанию 0). */
   searchMs?: number;
+  /** Схема v2 с агентным чтением (patch-147): шаг модели берёт первые предложенные ссылки. */
+  agentic?: boolean;
 }
 
 /** Итог прогона. */
@@ -339,9 +346,16 @@ export async function simulateDiscovery(options: TimingOptions): Promise<TimingR
         return input.links.slice(0, PICKED_NUMBERS).map((link) => link.n);
       },
     };
+    const next: DigestNextPicker = {
+      async pickNext(input, { signal }) {
+        await time.sleep(options.pickMs, signal);
+        return input.links.slice(0, input.max).map((link) => ({ n: link.n, url: link.url }));
+      },
+    };
     const v2 = new SiteDigestSchemeV2({
       sitemapReader: new FakeSitemapReader(reader),
       picker,
+      next: options.agentic === true ? next : undefined,
     });
     const scheme: SupplierDigestScheme = {
       readPages(host, context, input) {
@@ -431,10 +445,17 @@ async function main(): Promise<void> {
       'digests|call s p50/max|digest phase s p50/max|worst candidate s|shortlist limited|' +
       'time_out|web_fetch_error|read_cancelled',
   );
+  const variants = [
+    { scheme: 'current' as const, agentic: false, label: 'current' },
+    { scheme: 'v2' as const, agentic: false, label: 'v2' },
+    ...(process.argv.includes('--agentic')
+      ? [{ scheme: 'v2' as const, agentic: true, label: 'v2+a' }]
+      : []),
+  ];
   for (const searches of LAYOUTS) {
     for (const shortlist of [false, true]) {
       for (const timeoutShare of SHARES) {
-        for (const scheme of ['current', 'v2'] as const) {
+        for (const { scheme, agentic, label } of variants) {
           const runs: TimingResult[] = [];
           const count = timeoutShare === 0 ? 1 : seeds;
           for (let seed = 1; seed <= count; seed += 1) {
@@ -448,6 +469,7 @@ async function main(): Promise<void> {
                 shortlist,
                 searches,
                 searchMs,
+                agentic,
               }),
             );
           }
@@ -457,7 +479,7 @@ async function main(): Promise<void> {
           const phases = runs.map((run) => run.digestPhaseMs);
           console.log(
             [
-              scheme,
+              label,
               searches.join('+'),
               `${timeoutShare * 100}%`,
               shortlist ? 'yes' : 'no',

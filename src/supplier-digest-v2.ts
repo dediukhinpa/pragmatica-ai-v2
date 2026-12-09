@@ -65,6 +65,20 @@ export const DIGEST_PICK_MAX = 6;
 export const DIGEST_SECOND_PASS_PAGES = 3;
 /** Сколько страниц карты предлагается модели на выбор. */
 export const DIGEST_OFFER_MAX = 120;
+/**
+ * Агентное чтение (`SUPPLIER_DIGEST_AGENTIC`, patch-147): шагов «модель смотрит ссылки
+ * прочитанных страниц и выбирает следующие». Владелец: «чаще дёргать модель, чтобы она могла
+ * решать»; два шага - меню -> раздел каталога -> карточка товара с ценой и тиражом.
+ */
+export const DIGEST_NEXT_STEPS_MAX = 2;
+/** Страниц, которые модель выбирает за шаг агентного чтения: один круг чтений сайта (по 3). */
+export const DIGEST_NEXT_PICK_MAX = 3;
+/**
+ * Ссылок прочитанных страниц, которые видит модель за шаг: сначала подходящие по словам
+ * пустых разделов и запроса, затем остальные по порядку на странице. 60 ссылок с длинными
+ * адресами каталога - ~3 тыс. токенов входа вместе с инструкцией (оценка эвристикой платформы).
+ */
+export const DIGEST_NEXT_OFFER_MAX = 60;
 /** Подпись ссылки для модели не длиннее (длинные подписи - тексты карточек). */
 const OFFER_TITLE_MAX_CHARS = 80;
 /** Предел адресов карты из sitemap.xml и число вложенных карт индекса. */
@@ -398,12 +412,59 @@ export interface DigestPagePicker {
   pickPages(input: DigestPagePickInput, options: { signal: AbortSignal }): Promise<number[]>;
 }
 
+/**
+ * Вход шага агентного чтения (patch-147): запрос, пустые разделы сводки и ссылки уже
+ * прочитанных страниц того же сайта - номер, адрес и очищенная подпись. Текстов страниц нет.
+ */
+export interface DigestNextPickInput {
+  query: string;
+  missing: readonly { id: SupplierDigestSection; label: string }[];
+  max: number;
+  links: readonly DigestPageOffer[];
+}
+
+/** Выбор модели на шаге: номер ссылки и эхо её адреса (сверяется с номером кодом). */
+export interface DigestNextPick {
+  n: number;
+  url: string;
+}
+
+/** Модель агентного чтения: какие ссылки читать дальше; пусто - читать нечего. */
+export interface DigestNextPicker {
+  pickNext(input: DigestNextPickInput, options: { signal: AbortSignal }): Promise<DigestNextPick[]>;
+}
+
+/**
+ * Эхо адреса совпало с адресом предложенной ссылки: тот же сайт, путь (без конечной косой) и
+ * запрос. Модель ошиблась номером (на бою 144 оценки уходили соседу) - ссылка не читается.
+ */
+export function echoUrlMatches(echo: string, url: string): boolean {
+  // Пустое эхо разрешилось бы в сам адрес ссылки - это не эхо.
+  if (echo.trim() === '') return false;
+  let said: URL;
+  let own: URL;
+  try {
+    own = new URL(url);
+    said = new URL(echo.trim(), own);
+  } catch {
+    return false;
+  }
+  const path = (value: URL): string => `${value.pathname.replace(/\/+$/u, '')}${value.search}`;
+  return sameSite(said.hostname, own.hostname) && path(said) === path(own);
+}
+
 /** Параметры схемы. */
 export interface SiteDigestSchemeOptions {
   /** Читатель sitemap.xml (xml отдаётся текстом); нет - карта без sitemap.xml. */
   sitemapReader?: WebPageReader | undefined;
   /** Выбор страниц моделью; нет - по словам. */
   picker?: DigestPagePicker | undefined;
+  /**
+   * Агентное чтение (`SUPPLIER_DIGEST_AGENTIC`, patch-147): модель по ссылкам прочитанных
+   * страниц выбирает следующие, пока есть пустые разделы и время чтений. Нет (по умолчанию) -
+   * прежний второй проход по словам.
+   */
+  next?: DigestNextPicker | undefined;
   /** Сервис эмбеддингов проекта; нет - куски по словам. */
   embedder?: Embedder | undefined;
   cache?: SiteDigestCache | undefined;
@@ -449,6 +510,61 @@ interface PagesStats {
   linesKept: number;
   chunks: number;
   embed: 'on' | 'off' | 'failed';
+  /** Агентное чтение: шагов с ответом модели, прочитано страниц, ответов мимо эха, сбоев. */
+  nextSteps: number;
+  nextRead: number;
+  nextEchoMismatch: number;
+  nextFailed: number;
+}
+
+/** Что нужно шагам агентного чтения из вызова схемы. */
+interface NextSteps {
+  host: WebPageReadHost;
+  scope: ReadScope;
+  site: SiteCacheEntry;
+  stems: readonly string[];
+  roleOf: (page: ReadSitePage) => PageRole;
+  stats: PagesStats;
+}
+
+/**
+ * Ссылки прочитанных страниц для шага агентного чтения: того же сайта (`linksOf`), ещё не
+ * читанные, страницы, а не файлы, с подписью, прошедшей очистку ПДн. Сначала подходящие по словам
+ * пустых разделов и запроса (`rankPagesByWords`), затем остальные по порядку страниц.
+ */
+export function nextOffers(
+  pages: readonly Pick<ReadSitePage, 'links'>[],
+  tried: (url: string) => boolean,
+  missing: readonly SupplierDigestSection[],
+  stems: readonly string[],
+): DigestPageOffer[] {
+  const entries = new Map<string, SiteMapEntry>();
+  for (const page of pages) {
+    for (const link of page.links) {
+      if (!entries.has(link.url) && !tried(link.url) && isContentUrl(link.url)) {
+        entries.set(link.url, link);
+      }
+    }
+  }
+  const all = [...entries.values()];
+  const ranked = rankPagesByWords(all, {
+    count: DIGEST_NEXT_OFFER_MAX,
+    sections: missing,
+    stems,
+    exclude: new Set(),
+  });
+  const ordered = [
+    ...ranked.flatMap((url) => all.filter((entry) => entry.url === url)),
+    ...all.filter((entry) => !ranked.includes(entry.url)),
+  ];
+  const offers: DigestPageOffer[] = [];
+  for (const entry of ordered) {
+    if (offers.length >= DIGEST_NEXT_OFFER_MAX) break;
+    const title = offerTitle(entry.title);
+    if (title === null || title.trim() === '') continue;
+    offers.push({ n: offers.length + 1, url: entry.url, title });
+  }
+  return offers;
 }
 
 /** Числа до первого шага. */
@@ -463,6 +579,10 @@ const EMPTY_STATS: Omit<PagesStats, 'hostHash'> = {
   linesKept: 0,
   chunks: 0,
   embed: 'off',
+  nextSteps: 0,
+  nextRead: 0,
+  nextEchoMismatch: 0,
+  nextFailed: 0,
 };
 
 /** Роль страницы сайта в схеме. */
@@ -829,6 +949,11 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
     return this.options.picker;
   }
 
+  /** Модель агентного чтения (замер с моделью берёт её из собранного приложения). */
+  get pageNext(): DigestNextPicker | undefined {
+    return this.options.next;
+  }
+
   /** Эмбеддинги схемы (замер с моделью берёт их из собранного приложения). */
   get pageEmbedder(): Embedder | undefined {
     return this.options.embedder;
@@ -895,9 +1020,16 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
     const roleOf = (page: ReadSitePage): PageRole =>
       page === hitPage ? 'hit' : page === homePage ? 'home' : 'other';
     let chunks = this.chunksOf(site, pages, stems, roleOf, stats);
-    const missing = missingSections(chunks);
     const blocked = (): boolean => siteBlock(site.pages.values()) !== undefined;
-    if (missing.length > 0 && !scope.stopped() && !blocked()) {
+    // Агентное чтение (patch-147, за флагом): ответила модель - второй проход по словам не нужен.
+    const next = this.options.next;
+    let agentic = false;
+    if (next !== undefined) {
+      const steps = { host, scope, site, stems, roleOf, stats };
+      ({ chunks, answered: agentic } = await this.readNext(next, steps, input, pages, chunks));
+    }
+    const missing = missingSections(chunks);
+    if (!agentic && missing.length > 0 && !scope.stopped() && !blocked()) {
       input.onStage?.('second_pass');
       for (const url of pickedUrls.urls) read.add(url);
       for (const page of pages) read.add(page.url);
@@ -921,6 +1053,96 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
     stats.embed = await this.embed(chunks, input.query);
     const picked = selectChunks(chunks, DIGEST_V2_INPUT_MAX_CHARS);
     return this.finish(input, scope, site, stats, digestPagesOf(pages, picked));
+  }
+
+  /**
+   * Агентное чтение: до `DIGEST_NEXT_STEPS_MAX` шагов, пока есть пустые разделы, время чтений
+   * и ссылки. Модель видит запрос, пустые разделы и ссылки прочитанных страниц (адрес и
+   * очищенная подпись), выбирает до `DIGEST_NEXT_PICK_MAX`; код сверяет эхо адреса с номером и
+   * читает. `answered` - модель ответила хотя бы раз (иначе - второй проход по словам).
+   */
+  private async readNext(
+    next: DigestNextPicker,
+    steps: NextSteps,
+    input: SupplierDigestPagesInput,
+    pages: ReadSitePage[],
+    first: Chunk[],
+  ): Promise<{ chunks: Chunk[]; answered: boolean }> {
+    const { host, scope, site, stems, roleOf, stats } = steps;
+    let chunks = first;
+    let answered = false;
+    for (let step = 0; step < DIGEST_NEXT_STEPS_MAX; step += 1) {
+      const missing = missingSections(chunks);
+      if (missing.length === 0 || scope.stopped()) break;
+      if (siteBlock(site.pages.values()) !== undefined) break;
+      // Уже взятые в этот вызов и несчитываемые (сбой в кэше) не предлагаются; страница из кэша
+      // прошлого хода предлагается: её чтение бесплатно.
+      const tried = (url: string): boolean =>
+        site.pages.get(url) === null || pages.some((page) => page.url === url);
+      const offers = nextOffers(pages, tried, missing, stems);
+      if (offers.length === 0) break;
+      input.onStage?.('next');
+      const urls = await this.pickNext(next, scope, input.query, missing, offers, stats);
+      if (urls === null) break;
+      answered = true;
+      stats.nextSteps += 1;
+      if (urls.length === 0) break;
+      const extra = (await this.readAll(host, scope, site, urls)).filter(
+        (page): page is ReadSitePage =>
+          page !== null && !pages.some((known) => known.url === page.url),
+      );
+      stats.nextRead += extra.length;
+      if (extra.length === 0) continue;
+      pages.push(...extra);
+      chunks = this.chunksOf(site, pages, stems, roleOf, stats);
+    }
+    return { chunks, answered };
+  }
+
+  /** Шаг агентного чтения: адреса выбранных ссылок; сбой модели - null (журнал - код). */
+  private async pickNext(
+    next: DigestNextPicker,
+    scope: ReadScope,
+    query: string,
+    missing: readonly SupplierDigestSection[],
+    offers: readonly DigestPageOffer[],
+    stats: PagesStats,
+  ): Promise<string[] | null> {
+    let answer: DigestNextPick[];
+    try {
+      answer = await withTimeout(
+        (signal) =>
+          next.pickNext(
+            {
+              query,
+              missing: missing.map((id) => ({ id, label: SUPPLIER_DIGEST_LABELS[id] })),
+              max: DIGEST_NEXT_PICK_MAX,
+              links: offers,
+            },
+            { signal },
+          ),
+        scope.context.signal,
+      );
+    } catch (error) {
+      if (scope.outer?.aborted === true) throw error;
+      // Конец чтений оборвал шаг - не сбой модели.
+      if (!scope.stopped()) {
+        stats.nextFailed += 1;
+        this.options.log?.('supplier_digest_next_failed', { code: codeOf(error) });
+      }
+      return null;
+    }
+    const urls: string[] = [];
+    for (const item of answer) {
+      // Только номер из списка и с эхом своего адреса: выдуманный или чужой адрес не читается.
+      const offer = offers.find((candidate) => candidate.n === item.n);
+      if (offer === undefined || !echoUrlMatches(item.url, offer.url)) {
+        stats.nextEchoMismatch += 1;
+        continue;
+      }
+      if (!urls.includes(offer.url)) urls.push(offer.url);
+    }
+    return urls.slice(0, DIGEST_NEXT_PICK_MAX);
   }
 
   /**
