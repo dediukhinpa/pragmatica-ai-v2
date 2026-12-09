@@ -1,4 +1,4 @@
-# Патч 145: оценка поставщика, ссылка на карточку артикула, подбор предложений по виду товара
+# Патч 145: оценка поставщика, ссылка на карточку, подбор по виду, сводка v2, прямой путь
 
 Красная зона: все шаги на бою выполняет только владелец (или labops-ac с его разрешения).
 Меняется только РФ-сервер (`pragmatika-ru`). Шлюз (`pragmatika-gw`) не меняется.
@@ -6,13 +6,13 @@
 Порядок:
 
 1. Бэкап (шаг 2): `.env` и файлы compose.
-2. Патч 145 (шаг 3): новый `app` - одно пересоздание. `compose.project.yml` заменяется (новая
-   переменная `CONTRACT_OFFER_KIND_MATCH`, по умолчанию `false`). Строк `.env` в .9 нет
-   (`ENV_LINES=()`): `.env` патч не меняет, оба флага - `CONTRACT_OFFER_KIND_MATCH` и схема
-   сводки `v2` - остаются выключенными, `printenv` у нового `app` это проверяет (раздел 3).
-3. Проверка (шаг 4): `CONTRACT_OFFER_KIND_MATCH=false` и переменные прошлых патчей у `app`
-   (`printenv`), шорт-лист на живом боте: блок «Оценка поставщика» в файле карточек, ссылка
-   «карточка на сайте» в строках артикулов, событие `shortlist_web_details` с полем `links`.
+2. Патч 145 (шаг 3): новый `app` - одно пересоздание. `compose.project.yml` заменяется (три
+   новые переменные `app`, умолчания - выключено); в `.env` - четыре строки по решениям
+   владельца (раздел 3): схема сводки `v2`, подбор по виду товара, прямой путь четырёх тредов,
+   свой тред псевдонимизатора на вызов. `printenv` у нового `app` проверяет все четыре.
+3. Проверка (шаг 4): переменные у `app` (`printenv`), шорт-лист на живом боте (блок «Оценка
+   поставщика», ссылки на карточки), события журнала: `supplier_digest_time_out`,
+   `contract_offer_kind_match`, `model_direct_route_unavailable`, треды псевдонимизатора.
 
 Ставится **только поверх боя после patch-144** (`images.lock` `1.3.3-pragmatika.8`, сумма ключей
 `BAI_*` закреплена в патче, платформа 1.3.3). На боях после patch-141 и раньше патч откажет с
@@ -37,27 +37,32 @@
   поставщика готовой продукции с артикулами без ссылки теперь читается проверкой и при полной
   строке: одно чтение, без платных поисков. Событие `shortlist_web_details` считает найденные
   ссылки (`links`);
-- (в) п.5, подбор контрактных предложений карточек по виду товара за флагом
-  `CONTRACT_OFFER_KIND_MATCH` (новая переменная `app`, по умолчанию `false` - поведение как на
-  .8): предложение, не подошедшее по словам («кружки керамические» для «кружка с логотипом»),
-  решает модель - тот же ли вид товара; только прямой маршрут страниц сайтов (нужен
-  `WEB_PAGE_MODEL_ROUTE=true`), вход очищается от ПДн, температура 0. События журнала:
-  `contract_offer_kind_match` (итог хода), `contract_offer_kind_failed` и
-  `contract_offer_kind_route_unavailable` (warning). Включение - строкой `.env` по замеру
-  связного (`docs/RUNBOOK.md`, 5ш; раздел 3);
-- (г) потолок времени сводок сайтов схемы v2 (`src/supplier-discovery.ts`): сводки всех
-  кандидатов вызова строятся сразу, вызову - не больше 60 с; кандидат, не успевший к потолку,
-  остаётся без сводки (в списке - «Сводки нет»), событие `supplier_digest_time_out` (warning).
-  Работает только при `SUPPLIER_DIGEST_SCHEME=v2` (на бою `current` - поведение как на .8), новых
-  переменных нет (раздел 3);
-- (д) инструменты замеров: порча названий псевдонимизатором (`eval/pseudonymizer-damage`,
-  `docs/RUNBOOK.md`, 5ч), подбор по виду товара (`eval/contract-offer-kind`, 5ш) и
-  синтетический прогон времени сводок (`eval/site-digest/discovery-timing.ts`) - разовые шаги
-  разработчика и связного, к выкатке не относятся (раздел 8.3).
+- (в) п.5, подбор контрактных предложений карточек по виду товара (`CONTRACT_OFFER_KIND_MATCH`,
+  новая переменная `app`, умолчание `false`, строкой `.env` - `true`): предложение, не подошедшее
+  по словам («кружки керамические» для «кружка с логотипом»), решает модель - тот же ли вид
+  товара; только прямой маршрут страниц сайтов (нужен `WEB_PAGE_MODEL_ROUTE=true`), вход
+  очищается от ПДн, температура 0. События: `contract_offer_kind_match` (итог хода),
+  `contract_offer_kind_failed` и `contract_offer_kind_route_unavailable` (warning);
+- (г) схема сводки сайтов `v2` (`SUPPLIER_DIGEST_SCHEME`, ключ patch-141: `current` -> `v2`
+  строкой `.env` по явному разрешению, раздел 3) с потолком времени сводок
+  (`src/supplier-discovery.ts`): сводки всех кандидатов вызова строятся сразу, вызову - не больше
+  60 с; кандидат, не успевший к потолку, остаётся без сводки (в списке - «Сводки нет»), событие
+  `supplier_digest_time_out` (warning);
+- (д) прямой путь (шлюз страниц сайтов и очистка ПДн `enforce`) для тредов
+  `shortlist-compare`, `web-query-plan`, `web-hit-classify`, `site-text-edit`
+  (`MODEL_DIRECT_ROUTE_THREADS`, новая переменная `app`, умолчание пусто - прежний путь);
+- (е) свой тред псевдонимизатора на каждый вызов у `supplier-rating`, `price-file-*` и почтовых
+  тредов (`PSEUDONYMIZER_THREAD_PER_CALL`, новая переменная `app`, умолчание `false`);
+- (ж) инструменты замеров: порча названий псевдонимизатором (`eval/pseudonymizer-damage`,
+  `docs/RUNBOOK.md`, 5ч - не запускать, раздел 8.3), подбор по виду товара
+  (`eval/contract-offer-kind`, 5ш) и синтетический прогон времени сводок
+  (`eval/site-digest/discovery-timing.ts`) - к выкатке не относятся.
 
-`compose.project.yml` заменяется файлом пакета: одна новая строка
-`CONTRACT_OFFER_KIND_MATCH: ${CONTRACT_OFFER_KIND_MATCH:-false}` (список `PROJECT_APP_NEW_VARS`
-патча), прочие строки - как на бою после patch-144 (иначе отказ до изменений).
+`compose.project.yml` заменяется файлом пакета: три новые строки (список `PROJECT_APP_NEW_VARS`
+патча) - `CONTRACT_OFFER_KIND_MATCH: ${CONTRACT_OFFER_KIND_MATCH:-false}`,
+`MODEL_DIRECT_ROUTE_THREADS: ${MODEL_DIRECT_ROUTE_THREADS:-}`,
+`PSEUDONYMIZER_THREAD_PER_CALL: ${PSEUDONYMIZER_THREAD_PER_CALL:-false}`; прочие строки - как на
+бою после patch-144 (иначе отказ до изменений).
 
 Не меняется:
 
@@ -66,11 +71,10 @@
 - переменные прошлых патчей у `app`: patch-141 (`SESSION_SUMMARY_WAIT_MS`,
   `PRICE_RELEVANCE_MAX_NAMES`, `WEB_FETCH_MAX_PER_TURN`, `WEB_SEARCH_MAX_PER_TURN`,
   `WEB_SEARCH_USER_MAX_PER_WINDOW`, `SUPPLIER_CONTACTS_AUTOSAVE_ENABLED`,
-  `SUPPLIER_AUTO_ENRICH_ENABLED`, `SUPPLIER_DIGEST_SCHEME`) и patch-144
-  (`PRICE_RELEVANCE_TEMPERATURE=0`, `PRICE_RELEVANCE_DIRECT_ROUTE=true`,
-  `PRICE_RELEVANCE_RECHECK_DROPPED=false` на бою после .8): патч их не задаёт и не меняет; после
-  замены `app` проверяет, что значения прежние (по хэшам и `printenv`), иначе автооткат.
-  Исключение - ключ, который владелец разрешит сменить строкой `.env` (раздел 3).
+  `SUPPLIER_AUTO_ENRICH_ENABLED`) и patch-144 (`PRICE_RELEVANCE_TEMPERATURE=0`,
+  `PRICE_RELEVANCE_DIRECT_ROUTE=true`, `PRICE_RELEVANCE_RECHECK_DROPPED=false` на бою после .8):
+  патч их не задаёт и не меняет; после замены `app` проверяет, что значения прежние (по хэшам и
+  `printenv`), иначе автооткат. Исключение - `SUPPLIER_DIGEST_SCHEME` (раздел 3).
 
 ## 2. Простой
 
@@ -79,49 +83,42 @@
 
 ## 3. Строки `.env` патча
 
-Список строк `.env` патча (`ENV_LINES`) пуст: `.env` патч не меняет (копию
-`env-before-patch145` всё равно делает), у нового `app` ожидаются выключенные флаги
-(`ENV_EXPECT_DEFAULT`: `SUPPLIER_DIGEST_SCHEME=current`, `CONTRACT_OFFER_KIND_MATCH=false`).
-С выключенными флагами пакет и выкатывается. Кандидаты на включение:
+Решения владельца (через связного): в .9 всё включается строками `.env` (`ENV_LINES`, четыре
+строки; ожидаемых умолчаний `ENV_EXPECT_DEFAULT` нет):
 
-- `CONTRACT_OFFER_KIND_MATCH=true` - по боевому замеру связного (`docs/RUNBOOK.md`, 5ш; приёмку
-  решает владелец); до него ожидается `CONTRACT_OFFER_KIND_MATCH=false`.
-  Переменная новая (не прошлого патча): разрешение не нужно. Действует только при
-  `WEB_PAGE_MODEL_ROUTE=true` на бою (иначе - прежнее правило слов и warning);
-- `SUPPLIER_DIGEST_SCHEME=v2` - по «да» владельца; до него ожидается
-  `SUPPLIER_DIGEST_SCHEME=current`.
+```text
+SUPPLIER_DIGEST_SCHEME=v2
+CONTRACT_OFFER_KIND_MATCH=true
+MODEL_DIRECT_ROUTE_THREADS=shortlist-compare,web-query-plan,web-hit-classify,site-text-edit
+PSEUDONYMIZER_THREAD_PER_CALL=true
+```
 
-Включение - перенос строки из `ENV_EXPECT_DEFAULT` в `ENV_LINES` одним коммитом в `deploy/` и
-`tools/` (абзац «Куда вписать» ниже) и пересборка пакета; образ `app` при этом не меняется.
+Патч копирует `.env` (`env-before-patch145`), вписывает строки (ключ есть - заменит на месте,
+нет - допишет в конец; значение со списком через запятые пишется целиком), проверяет
+`printenv` у нового `app` (значение целиком, иначе автооткат) и при сбое возвращает `.env` из
+копии. Ключ ни в одной строке не должен быть задан в `secrets.env` и других env-файлах после
+`.env` (иначе отказ: строка не подействует).
 
 `SUPPLIER_DIGEST_SCHEME` - переменная patch-141: строки `.env` патча не вправе менять переменные
 прошлых патчей, кроме явно разрешённых (`ENV_LINES_PAST_ALLOWED` в `patch.sh` и сборщике:
-`SUPPLIER_DIGEST_SCHEME=current`). Если строку впишут: до патча у `app` должно быть ровно
-`current` (иначе отказ, код 3), после - `printenv` `v2` (иначе автооткат); откат возвращает
-строку из копии `.env` - снова `current`. Прочие переменные прошлых патчей сверяются как раньше.
+`SUPPLIER_DIGEST_SCHEME=current`). До патча у `app` должно быть ровно `current` (на бою .8 так и
+есть; `v2`, включённая руками до .9, - расхождение с эталоном: отказ, код 3, разобрать до
+выкатки), после - `printenv` `v2` (иначе автооткат); откат возвращает строку из копии `.env` -
+снова `current`. Прочие переменные прошлых патчей сверяются как раньше.
 
-Для решения о `v2` (синтетика `eval/site-digest/discovery-timing.ts`, код .9): при 20%
-таймаутов страниц вызов поиска поставщиков со сводками `v2` шёл 171-199 с, с потолком 60 с
-(раздел 1 (г)) - 75-81 с, сводок 9,5 из 10. Одновременных вызовов модели сводки - до 10 (все
-кандидаты вызова сразу). Живая проверка после включения `v2`: запрос, который ищет новых
-поставщиков, и число событий `supplier_digest_time_out` (у каждого - `candidates` и `late`,
-сколько кандидатов остались без сводки):
+Для `v2` (синтетика `eval/site-digest/discovery-timing.ts`, код .9): при 20% таймаутов страниц
+вызов поиска поставщиков со сводками `v2` шёл 171-199 с, с потолком 60 с (раздел 1 (г)) -
+75-81 с, сводок 9,5 из 10. Одновременных вызовов модели сводки - до 10 (все кандидаты вызова
+сразу). Живая проверка - раздел 8.2.
 
-```bash
-sudo docker logs --since 1h pragmatika-app-1 2>&1 | grep -c '"event":"supplier_digest_time_out"'
-sudo docker logs --since 1h pragmatika-app-1 2>&1 | grep '"event":"supplier_digest_time_out"' \
-  | grep -o '"late":[0-9]*' | sort | uniq -c
-```
-
-Единичные события - норма (медленные сайты); если они в большинстве вызовов или `late` близко к
-`candidates` - сообщить разработчику (откат `v2` - строкой `SUPPLIER_DIGEST_SCHEME=current` в
-`.env` и пересозданием `app`: `sudo HOTFIX_DOCX=0 bash hotfix/dc-v2.sh up -d --no-deps app` в
-`/opt/pragmatika-v2/deploy`, либо `--rollback` патча).
-
-Куда вписать: разработчик добавляет выбранные строки в `ENV_LINES` (`deploy/patch-145/patch.sh`
-и `tools/build-patch-145-package.sh`, списки обязаны совпадать) и убирает ту же переменную из
-`ENV_EXPECT_DEFAULT`, затем пересобирает пакет. Патч копирует `.env`, вписывает строки (есть -
-заменит, нет - допишет), проверяет `printenv` у нового `app` и при сбое возвращает `.env`.
+Выключить что-то до выкатки: разработчик убирает строку из `ENV_LINES` (`deploy/patch-145/patch.sh`
+и `tools/build-patch-145-package.sh`, списки обязаны совпадать), вписывает ту же переменную с
+выключенным значением в `ENV_EXPECT_DEFAULT` (`SUPPLIER_DIGEST_SCHEME=current`,
+`CONTRACT_OFFER_KIND_MATCH=false`, `MODEL_DIRECT_ROUTE_THREADS=`,
+`PSEUDONYMIZER_THREAD_PER_CALL=false`) и пересобирает пакет; образ `app` не меняется. После
+выкатки - строка в `.env` боя и пересоздание `app`
+(`sudo HOTFIX_DOCX=0 bash hotfix/dc-v2.sh up -d --no-deps app` в `/opt/pragmatika-v2/deploy`)
+или `--rollback` патча.
 
 ## 4. Шаг 0 на Fornex: пакет и образ
 
@@ -202,38 +199,41 @@ sudo bash patch.sh --images-tar "$I"; echo "код $?"
 
 - `состав пакета` - lock `1.3.3-pragmatika.9`, платформа 1.3.3 (не меняется), из файлов дерева
   только `images.lock` (`compose.project.yml` заменяется: переменные app `PROJECT_APP_*`) и
-  строки `.env` (нет), миграций нет;
+  строки `.env` (четыре, раздел 3), миграций нет;
 - `прежнее состояние` - `images.lock` боя по всем ключам `BAI_*` - lock patch-144;
-- `строки .env` - `дописать: нет; заменить: нет; уже так: нет (список строк патча пуст)`;
+- `строки .env` - `дописать: SUPPLIER_DIGEST_SCHEME CONTRACT_OFFER_KIND_MATCH
+  MODEL_DIRECT_ROUTE_THREADS PSEUDONYMIZER_THREAD_PER_CALL; заменить: нет; уже так: нет` (если
+  владелец вписывал что-то из них руками - в `заменить` или `уже так`);
 - `боевые файлы compose` - равны эталону после patch-144 (предупреждение `комментарии в боевых
   файлах` допустимо);
 - `переменные до замены` - флаги прошлых патчей, переменные patch-135, patch-141 и patch-144 у
-  `app` есть (значения не печатаются);
-- `конфигурация compose` - отличается от боевой только образом `app` и переменными патча
-  (новая `CONTRACT_OFFER_KIND_MATCH=false`; схема сводки сайтов прежняя -
-  `SUPPLIER_DIGEST_SCHEME=current`). Примерка идёт на копии дерева и копии `.env`,
-  копия сразу удаляется, бой не меняется;
+  `app` есть (значения не печатаются); `меняются по разрешению: SUPPLIER_DIGEST_SCHEME: current
+  -> v2`;
+- `конфигурация compose` - отличается от боевой только образом `app` и переменными патча (четыре
+  строки раздела 3). Примерка идёт на копии дерева и копии `.env`, копия сразу удаляется, бой
+  не меняется;
 - `канал MAX` - выключен; `ресурсы` - места хватает на бэкап.
 
 Preflight откажет (код 3, бой не тронут), если бой не после patch-144 (lock, платформа, образы
 `app` и `documents`, переменные patch-135, patch-141 и patch-144 у `app`) - в сообщении
 «сначала patch-144»; патч уже применён; боевые файлы compose правлены по существу;
-`compose.project.yml` пакета отличается от боевого не только строкой
-`CONTRACT_OFFER_KIND_MATCH` (или её умолчание не `false`); `SUPPLIER_DIGEST_SCHEME` у `app`
-не `current` (на бою .8 - `current`; `v2`, включённая руками до .9, - расхождение с
-эталоном: разобрать до выкатки, патч его не перезаписывает); нет подписей, нового или
+`compose.project.yml` пакета отличается от боевого не только тремя новыми строками (или их
+умолчания не выключены); `SUPPLIER_DIGEST_SCHEME` у `app` не `current` (на бою .8 - `current`;
+`v2`, включённая руками до .9, - расхождение с эталоном: разобрать до выкатки, патч его не
+перезаписывает); ключ строки `.env` патча задан в `secrets.env`; нет подписей, нового или
 прежнего образа `app`; бой нездоров; мало диска или памяти; в пакете есть каталоги `deploy`,
 `migration` или `db`.
 
 Применение: бэкап `deploy` и списка контейнеров -> одна копия `.env` (`env-before-patch145`) ->
-замена `images.lock` и `compose.project.yml` -> новый `app` (одно пересоздание). Проверки:
-образ равен lock; `docker compose ... exec app printenv <ИМЯ>`: `SUPPLIER_DIGEST_SCHEME=current`,
-`CONTRACT_OFFER_KIND_MATCH=false`, переменные
-patch-141 и patch-144 - значения прежние; переменные ПДн, флаги прошлых патчей и переменные
-patch-135, patch-141 и patch-144 прежние (по хэшам); канал MAX выключен; `/ready` и боты;
-`documents` здоров; маршруты стека; выдержка 2 минуты. Любой сбой - автооткат (`images.lock`,
-`compose.project.yml` и `.env` из бэкапа, `app` на прежнем образе без
-`CONTRACT_OFFER_KIND_MATCH`, проверка переменных у `app` - как до патча).
+четыре строки в `.env` -> замена `images.lock` и `compose.project.yml` -> новый `app` (одно
+пересоздание). Проверки: образ равен lock; `docker compose ... exec app printenv <ИМЯ>`: четыре
+строки раздела 3 - ровно эти значения (список тредов - целиком), переменные patch-141 (кроме
+схемы сводки) и patch-144 - значения прежние; переменные ПДн (кроме новой
+`PSEUDONYMIZER_THREAD_PER_CALL` - её проверяет `printenv`), флаги прошлых патчей и
+переменные patch-135, patch-141 и patch-144 прежние (по хэшам); канал MAX выключен; `/ready` и
+боты; `documents` здоров; маршруты стека; выдержка 2 минуты. Любой сбой - автооткат
+(`images.lock`, `compose.project.yml` и `.env` из бэкапа, `app` на прежнем образе без новых
+переменных, схема сводки снова `current`, проверка переменных у `app` - как до патча).
 
 | Код | Значение |
 |---|---|
@@ -264,17 +264,23 @@ patch-135, patch-141 и patch-144 прежние (по хэшам); канал M
 for v in SESSION_SUMMARY_WAIT_MS PRICE_RELEVANCE_MAX_NAMES WEB_FETCH_MAX_PER_TURN \
   WEB_SEARCH_MAX_PER_TURN WEB_SEARCH_USER_MAX_PER_WINDOW SUPPLIER_CONTACTS_AUTOSAVE_ENABLED \
   SUPPLIER_AUTO_ENRICH_ENABLED SUPPLIER_DIGEST_SCHEME PRICE_RELEVANCE_TEMPERATURE \
-  PRICE_RELEVANCE_DIRECT_ROUTE PRICE_RELEVANCE_RECHECK_DROPPED CONTRACT_OFFER_KIND_MATCH; do
+  PRICE_RELEVANCE_DIRECT_ROUTE PRICE_RELEVANCE_RECHECK_DROPPED CONTRACT_OFFER_KIND_MATCH \
+  MODEL_DIRECT_ROUTE_THREADS PSEUDONYMIZER_THREAD_PER_CALL; do
   printf '%s=%s\n' "$v" "$(sudo docker exec pragmatika-app-1 printenv "$v")"
 done
 ```
 
-Ожидается - как до патча: patch-141 (`SESSION_SUMMARY_WAIT_MS=3000`,
+Ожидается: patch-141 - как до патча (`SESSION_SUMMARY_WAIT_MS=3000`,
 `PRICE_RELEVANCE_MAX_NAMES=40`, `WEB_FETCH_MAX_PER_TURN=60`, `WEB_SEARCH_MAX_PER_TURN=60`,
 `WEB_SEARCH_USER_MAX_PER_WINDOW=200`, `SUPPLIER_CONTACTS_AUTOSAVE_ENABLED=true`,
-`SUPPLIER_AUTO_ENRICH_ENABLED=true`, `SUPPLIER_DIGEST_SCHEME=current`) и patch-144
-(`PRICE_RELEVANCE_TEMPERATURE=0`, `PRICE_RELEVANCE_DIRECT_ROUTE=true`,
-`PRICE_RELEVANCE_RECHECK_DROPPED=false`); новая переменная п.5 - `CONTRACT_OFFER_KIND_MATCH=false`.
+`SUPPLIER_AUTO_ENRICH_ENABLED=true`), кроме `SUPPLIER_DIGEST_SCHEME=v2`; patch-144 - как до
+патча (`PRICE_RELEVANCE_TEMPERATURE=0`, `PRICE_RELEVANCE_DIRECT_ROUTE=true`,
+`PRICE_RELEVANCE_RECHECK_DROPPED=false`); новые - `CONTRACT_OFFER_KIND_MATCH=true`,
+`PSEUDONYMIZER_THREAD_PER_CALL=true` и список тредов целиком:
+
+```text
+MODEL_DIRECT_ROUTE_THREADS=shortlist-compare,web-query-plan,web-hit-classify,site-text-edit
+```
 
 ### 8.2. Живой бот (выполняет связной)
 
@@ -288,61 +294,56 @@ done
   маркетплейс и не реестр, без меток `utm_*`;
 - в анкете поставщиков (шаблон для заполнения) - тот же блок «Оценка поставщика».
 
-Журнал `app` после запроса: событие `shortlist_web_details` с полем `links` (число найденных
-ссылок на карточки):
+Журнал `app` после запросов (точные имена событий и полей сверяются с итоговым кодом):
 
 ```bash
-sudo docker logs --since 30m pragmatika-app-1 2>&1 \
-  | grep '"event":"shortlist_web_details"' | grep -o '"links":[0-9]*' | sort | uniq -c
+L() { sudo docker logs --since 1h pragmatika-app-1 2>&1; }
+# ссылки на карточки: поле links
+L | grep '"event":"shortlist_web_details"' | grep -o '"links":[0-9]*' | sort | uniq -c
+# v2: сводки, не успевшие к потолку 60 с
+L | grep -c '"event":"supplier_digest_time_out"'
+# п.5: итог подбора по виду товара
+L | grep '"event":"contract_offer_kind_match"' \
+  | grep -oE '"(byModel|wordsConfirmed|wordsRejected)":[0-9]+' | sort | uniq -c
+# прямой путь: маршрут недоступен
+L | grep -c '"event":"model_direct_route_unavailable"'
 ```
 
-Ссылок нет ни у одного поставщика - не сбой (у прайса и сайта может не быть страниц артикулов);
-сообщить разработчику названия поставщиков с сайтами, где ссылка ожидалась.
+- ссылки: ни у одного поставщика нет - не сбой (у прайса и сайта может не быть страниц
+  артикулов); сообщить разработчику названия поставщиков с сайтами, где ссылка ожидалась;
+- `v2`: число `supplier_digest_time_out` (у каждого - `candidates` и `late`, сколько кандидатов
+  остались без сводки). Единичные - норма (медленные сайты); в большинстве вызовов или `late`
+  близко к `candidates` - сообщить разработчику;
+- п.5: событие `contract_offer_kind_match` есть, `byModel` больше 0 хотя бы в одном; записать
+  `wordsConfirmed` и `wordsRejected`. `contract_offer_kind_route_unavailable` - 0 (иначе нет
+  маршрута страниц: `WEB_PAGE_MODEL_ROUTE` не `true`, работает прежнее правило слов); отдельные
+  `contract_offer_kind_failed` (warning) - не сбой, частые - сообщить разработчику;
+- прямой путь: `model_direct_route_unavailable` - 0; в журнале хода у тредов
+  `shortlist-compare`, `web-query-plan`, `web-hit-classify`, `site-text-edit` - прямой маршрут;
+- свои треды псевдонимизатора: вызовы `supplier-rating`, `price-file-*` и почтовых тредов идут
+  с id треда вида `<тред>:<уникальная часть>` (не один общий тред на имя).
 
-Подбор по виду товара (п.5) выключен: событий `contract_offer_kind_*` в журнале нет - так и
-должно быть. После включения (строка `CONTRACT_OFFER_KIND_MATCH=true` по замеру 5ш, раздел 3) -
-тот же запрос с шорт-листом и журнал:
+### 8.3. Замеры 5ч и 5ш (к выкатке не относятся)
 
-```bash
-sudo docker logs --since 30m pragmatika-app-1 2>&1 | grep '"event":"contract_offer_kind_match"' \
-  | grep -o '"byModel":[0-9]*' | sort | uniq -c
-sudo docker logs pragmatika-app-1 2>&1 | grep -c '"event":"contract_offer_kind_route_unavailable"'
-```
+Замер 5ч (порча товарных слов псевдонимизатором, `eval/pseudonymizer-damage`) - не запускать:
+решение владельца - не оставлять ФИО в хранилище сервиса псевдонимизации (треды замера
+`eval-pd145-*`).
 
-Ожидается: событие `contract_offer_kind_match` есть и `byModel` больше 0 хотя бы в одном;
-`contract_offer_kind_route_unavailable` - 0 (иначе маршрута страниц нет:
-`WEB_PAGE_MODEL_ROUTE` не `true`, работает прежнее правило слов). Отдельные
-`contract_offer_kind_failed` (warning) - не сбой (прежнее правило слов), частые - сообщить
-разработчику.
-
-### 8.3. Замеры 5ч и 5ш (разовые шаги связного, к выкатке не относятся)
-
-Замер подбора по виду товара - `docs/RUNBOOK.md`, раздел 5ш (инструмент
-`eval/contract-offer-kind`, на образе .8 с новым кодом поверх, по разрешению владельца на траты,
-в базу ничего не пишется). По итогу приёмки (решает владелец) - строка
-`CONTRACT_OFFER_KIND_MATCH=true` в `.env` пакета .9 (раздел 3).
-
-Замер порчи товарных слов псевдонимизатором - `docs/RUNBOOK.md`, раздел 5ч (инструмент
-`eval/pseudonymizer-damage`, вечером или в выходной; траты модели 0, в базу ничего не пишется).
-Треды замера `eval-pd145-*` в хранилище сервиса псевдонимизации к выкатке не относятся.
-Вопрос владельцу до запуска 5ч - что с ними делать:
-
-- оставить до срока хранения - сервис удалит их через `PSEUDONYMIZER_RETENTION_DAYS=90` суток
-  без обращений; или
-- включить на время `DELETE /threads` (`PSEUDONYMIZER_ENABLE_DELETE_THREADS`, перезапуск сервиса
-  псевдонимизации), удалить треды из `$out/service-threads.txt` и выключить обратно.
+Замер 5ш (подбор по виду товара, `eval/contract-offer-kind`, `docs/RUNBOOK.md`, раздел 5ш) - по
+желанию связного и с разрешения владельца на траты, после выкатки; в базу ничего не пишет.
 
 ## 9. Откат к .8
 
-Весь патч (образ `app` `.8`, `images.lock`, `compose.project.yml` и `.env` из бэкапа):
+Весь патч (образ `app` `.8`, `images.lock`, `compose.project.yml` и строки `.env` из бэкапа):
 
 ```bash
 ssh -t pragmatika-ru 'cd ~/patch-145 && sudo bash patch.sh --rollback'
 ```
 
 Возвращает из бэкапа `images.lock` и `compose.project.yml` (побайтно, с прежними правами) и
-строки `.env` патча (сейчас их нет: `.env` патч не менял, правки после патча остаются). У `app`
-пропадает `CONTRACT_OFFER_KIND_MATCH`. Поднимает `app` на прежнем образе
+четыре строки `.env` патча из копии `env-before-patch145` (не правленный после патча `.env` -
+целиком; правки владельца после патча остаются). У `app` снова `SUPPLIER_DIGEST_SCHEME=current`,
+новых переменных нет. Поднимает `app` на прежнем образе
 (patch-144), проверяет `/ready`, боты, образы и переменные прошлых патчей у `app`. Шагов с базой
 нет. Повторный `--rollback` безопасен. Откат откажет (код 3), если после патча 145 на бой
 поставили другой патч: тогда сначала откатить тот.
@@ -368,7 +369,8 @@ sudo docker inspect -f '{{.Config.Image}}' pragmatika-app-1   # образ app �
 - Репетиции на стенде нет. Патч проверен только на заглушке docker
   (`tools/patch-145.test.sh`), сборщике пакета (`tools/build-patch-145-package.test.sh`) и
   переносе образа (`tools/transfer-images-145.test.sh`), не на настоящем Docker и не на бою.
-- Смена ключа прошлого патча строкой `.env` (`ENV_LINES_PAST_ALLOWED`) проверена только на
-  заглушке (вариант `SUPPLIER_DIGEST_SCHEME=v2`).
-- Ссылки на карточки и блок «Оценка поставщика» на боевых данных - только живой бот (шаг 4).
-- Подбор по виду товара на боевых данных - только замер 5ш и живой бот после включения.
+- Смена ключа прошлого патча строкой `.env` (`ENV_LINES_PAST_ALLOWED`,
+  `SUPPLIER_DIGEST_SCHEME=v2`) и запись списка тредов через запятые проверены только на
+  заглушке.
+- Ссылки на карточки, блок «Оценка поставщика», подбор по виду товара, сводки `v2`, прямой путь
+  и свои треды псевдонимизатора на боевых данных - только живой бот (шаг 4).
