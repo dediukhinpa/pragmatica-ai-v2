@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Сборка патч-пакета 145 (оценка поставщика и ссылка на карточку артикула; см. OWNER-RUNBOOK.md,
-# раздел 1; меняется ОДИН образ - app, образ проекта 1.3.3-pragmatika.9; из файлов дерева
-# patch.sh заменяет images.lock и compose.project.yml (только если списки PROJECT_APP_* не пусты;
-# сейчас пусты) и пишет строки .env ENV_LINES (сейчас список пуст); миграций нет): каталог,
+# Сборка патч-пакета 145 (оценка поставщика, ссылка на карточку артикула, подбор контрактных
+# предложений по виду товара за флагом; см. OWNER-RUNBOOK.md, раздел 1; меняется ОДИН образ -
+# app, образ проекта 1.3.3-pragmatika.9; из файлов дерева patch.sh заменяет images.lock и
+# compose.project.yml (новая переменная app CONTRACT_OFFER_KIND_MATCH, по умолчанию false) и
+# пишет строки .env ENV_LINES (сейчас список пуст); миграций нет): каталог,
 # который переносят на боевой хост и запускают там `bash patch.sh` (см. OWNER-RUNBOOK.md).
 # Ставится ТОЛЬКО поверх боя после patch-144 (lock 1.3.3-pragmatika.8, сумма ключей закреплена
 # ниже). Платформа не меняется (1.3.3). Шлюз не меняется. Красная зона: запускает владелец.
@@ -28,7 +29,8 @@
 #   reference/1.3.3-pragmatika.8/images.lock   lock боя после patch-144 (как дан в --prev-lock)
 #   reference/1.3.3-pragmatika.8/deploy/<REFERENCE_FILES>   эталоны файлов боя (ревизия боя)
 #   images.lock, cosign.pub               образы по digest и открытый ключ
-#   compose.project.yml                   только если списки PROJECT_APP_* не пусты (HEAD:deploy)
+#   compose.project.yml                   если списки PROJECT_APP_* не пусты (HEAD:deploy; у 145 -
+#                                         да: CONTRACT_OFFER_KIND_MATCH)
 #   signatures.txt                        подтверждение подписей (если дан --signatures)
 #   MANIFEST.sha256                       контрольные суммы всех файлов пакета
 # Каталогов deploy/, migration/ и db/ в пакете нет. Образы в пакет не входят: их переносит
@@ -43,12 +45,14 @@
 # копия платформы с PLATFORM-VERSION 1.3.3) равны ревизии боя - патч их не заменяет;
 # compose.project.yml отличается от эталона боя только переменными app PROJECT_APP_* (та же
 # project_diff, что в patch.sh; списки пусты - отличаться может только комментариями, и в пакет
-# он не кладётся); новые имена в deploy/.env.example - только PROJECT_APP_NEW_VARS; db/,
+# он не кладётся); новые имена в deploy/.env.example - только PROJECT_APP_NEW_VARS, и каждая
+# из них там описана; db/,
 # services/ и deploy/platform/ после ревизии боя не менялись (миграций нет, образ documents и
 # платформа остаются от patch-144). Строки .env патча (ENV_LINES): переменную передаёт app
 # эталон compose.base.yml или compose.project.yml HEAD, имя есть в .env.example HEAD, списки
 # patch.sh равны спискам сборщика. OWNER-RUNBOOK.md называет строки, printenv, копию .env,
-# живые проверки (блок «Оценка поставщика», событие shortlist_web_details) и замер 5ч.
+# живые проверки (блок «Оценка поставщика», событие shortlist_web_details, после включения п.5 -
+# contract_offer_kind_match) и замеры 5ч, 5ш.
 #
 # OWNER-RUNBOOK.md без пометок «уточнить по итоговой ветке» (места под итоговый код
 # заполнены); названные в нём файлы src/*.ts есть в HEAD, а подкоманды
@@ -110,12 +114,12 @@ PENDING_MARK="уточнить по итоговой ветке"
 # Точка входа разовых команд, подкоманды которой называет OWNER-RUNBOOK.md.
 CLI_FILE="src/background-cli.ts"
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
-# ДОЛЖНЫ совпадать с одноимёнными списками patch.sh. Пока пусты: кандидаты в строки .env
-# (CONTRACT_OFFER_KIND_MATCH=true, SUPPLIER_DIGEST_SCHEME=v2) - по решениям координатора и
-# владельца; CONTRACT_OFFER_KIND_MATCH=false войдёт в PROJECT_APP_NEW_VARS со строкой compose.
+# ДОЛЖНЫ совпадать с одноимёнными списками patch.sh. Строк .env пока нет: кандидаты
+# (CONTRACT_OFFER_KIND_MATCH=true, SUPPLIER_DIGEST_SCHEME=v2) - по замеру связного и «да»
+# владельца; новая переменная compose.project.yml - п.5, флаг выключен.
 ENV_LINES=()
 ENV_LINES_PAST_ALLOWED=(SUPPLIER_DIGEST_SCHEME=current)
-PROJECT_APP_NEW_VARS=()
+PROJECT_APP_NEW_VARS=(CONTRACT_OFFER_KIND_MATCH=false)
 PROJECT_APP_NEW_DEFAULTS=()
 PROJECT_APP_DROPPED_VARS=()
 PROJECT_FILE="compose.project.yml"
@@ -347,6 +351,12 @@ done < <(LC_ALL=C comm -13 <(env_names "$BATTLE_REV") <(env_names HEAD))
 [[ -z "$new_names" ]] \
   || fail "в HEAD:$ENV_EXAMPLE новые переменные:$new_names (патч 145 несёт только" \
     "${allowed# })"
+# Новая переменная compose.project.yml описана в .env.example (владелец находит её там).
+for pair in "${PROJECT_APP_NEW_VARS[@]}"; do
+  # Не через конвейер: grep -q закрыл бы его раньше, и pipefail счёл бы это сбоем.
+  grep -qx "${pair%%=*}" <<<"$(env_names HEAD)" \
+    || fail "в HEAD:$ENV_EXAMPLE нет ${pair%%=*}: новая переменная app не описана"
+done
 
 # Строки .env патча доходят до app: каждую переменную передаёт app эталон compose.base.yml или
 # новый compose.project.yml, имя описано в .env.example; списки patch.sh - те же, что здесь;
@@ -373,9 +383,10 @@ for list in ENV_LINES ENV_LINES_PAST_ALLOWED PROJECT_APP_NEW_VARS PROJECT_APP_NE
     && "$(array_block "$list" "$OUT/patch.sh")" == "$(array_block "$list" "$SELF")" ]] \
     || fail "$list в HEAD:$PATCH_DIR/patch.sh не тот, что у сборщика"
 done
-for word in printenv env-before-patch145 "Оценка поставщика" shortlist_web_details 5ч; do
+for word in printenv env-before-patch145 "Оценка поставщика" shortlist_web_details 5ч 5ш \
+  contract_offer_kind_match; do
   grep -qF -- "$word" "$OUT/OWNER-RUNBOOK.md" \
-    || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$word» (проверки, замер 5ч, откат)"
+    || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$word» (проверки, замеры, откат)"
 done
 
 # db/, services/ и deploy/platform/ после ревизии боя не менялись: миграций нет, documents и

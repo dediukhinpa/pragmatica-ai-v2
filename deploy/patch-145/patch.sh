@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Патч 145 (оценка поставщика в файле карточек, ссылка на карточку артикула в шорт-листе; см.
-# OWNER-RUNBOOK.md, раздел 1) - образ app 1.3.3-pragmatika.9 поверх patch-144. КРАСНАЯ ЗОНА:
+# Патч 145 (оценка поставщика в файле карточек, ссылка на карточку артикула в шорт-листе,
+# подбор контрактных предложений по виду товара за флагом; см. OWNER-RUNBOOK.md, раздел 1) -
+# образ app 1.3.3-pragmatika.9 поверх patch-144. КРАСНАЯ ЗОНА:
 # запускает только владелец на боевом хосте. Платформа не меняется (1.3.3). Меняется ОДИН образ:
 # app; documents, pseudonymizer, mask и прочие образы остаются от patch-144. Из файлов дерева
-# меняются images.lock и compose.project.yml (замена файлом пакета, только если списки
-# PROJECT_APP_* ниже не пусты; сейчас пусты - файл не меняется); строки .env - только из
+# меняются images.lock и compose.project.yml (замена файлом пакета: новая переменная app
+# CONTRACT_OFFER_KIND_MATCH, по умолчанию false - списки PROJECT_APP_* ниже); строки .env - из
 # ENV_LINES (каждая: заменить, если есть, иначе дописать; сейчас список пуст - кандидаты по
 # решениям координатора и владельца, OWNER-RUNBOOK.md раздел 3). Переменные прошлых патчей
 # (PATCH141_APP_KEYS, PATCH144_APP_KEYS) патч не задаёт и не меняет: у нового app те же
@@ -154,23 +155,22 @@ ENV_LINES_PAST_ALLOWED=(SUPPLIER_DIGEST_SCHEME=current)
 # Строки .env патча (ИМЯ=значение): каждая - заменить, если ключ есть, иначе дописать в конец;
 # одна копия .env до правок (делается и при пустом списке). Имена обязан передавать app compose
 # (compose.base.yml платформы или compose.project.yml). Список ПУСТ: кандидаты (OWNER-RUNBOOK.md
-# раздел 3) - CONTRACT_OFFER_KIND_MATCH=true (по боевому замеру связного) и
+# раздел 3) - CONTRACT_OFFER_KIND_MATCH=true (по замеру связного, RUNBOOK 5ш) и
 # SUPPLIER_DIGEST_SCHEME=v2 (по «да» владельца; ключ patch-141 - через ENV_LINES_PAST_ALLOWED).
 # ДОЛЖЕН совпадать с ENV_LINES tools/build-patch-145-package.sh.
 ENV_LINES=()
 # Переменные app, которые патч НЕ пишет в .env, но значение которых после замены обязано быть
-# таким (умолчание compose): схема сводки сайтов прежняя (current). Переменной из ENV_LINES
-# здесь быть не должно (иначе отказ): включённую строкой .env переменную перенести отсюда в
-# ENV_LINES. CONTRACT_OFFER_KIND_MATCH=false добавится вместе со строкой compose.project.yml.
-ENV_EXPECT_DEFAULT=(SUPPLIER_DIGEST_SCHEME=current)
+# таким (умолчание compose): схема сводки сайтов прежняя (current), подбор по виду товара
+# выключен (false, до замера связного). Переменной из ENV_LINES здесь быть не должно (иначе
+# отказ): включённую строкой .env переменную перенести отсюда в ENV_LINES.
+ENV_EXPECT_DEFAULT=(SUPPLIER_DIGEST_SCHEME=current CONTRACT_OFFER_KIND_MATCH=false)
 # compose.project.yml пакета (из корня пакета) отличается от эталона боя ТОЛЬКО строками
 # `      ИМЯ: ${ИМЯ:-умолчание}` переменных app: добавлены PROJECT_APP_NEW_VARS (ИМЯ=умолчание),
 # сменили умолчание PROJECT_APP_NEW_DEFAULTS (ИМЯ=новое умолчание), убраны
 # PROJECT_APP_DROPPED_VARS. Комментарии не в счёт. Все три списка пусты - compose.project.yml
-# не меняется и в пакете его быть не должно. Сейчас пусты (CONTRACT_OFFER_KIND_MATCH=false
-# добавится, когда строка появится в compose.project.yml ветки). ДОЛЖНЫ совпадать со списками
-# tools/build-patch-145-package.sh.
-PROJECT_APP_NEW_VARS=()
+# не меняется и в пакете его быть не должно. Патч 145 добавляет одну переменную (п.5, флаг
+# выключен). ДОЛЖНЫ совпадать со списками tools/build-patch-145-package.sh.
+PROJECT_APP_NEW_VARS=(CONTRACT_OFFER_KIND_MATCH=false)
 PROJECT_APP_NEW_DEFAULTS=()
 PROJECT_APP_DROPPED_VARS=()
 # Копия .env до правки - в каталоге бэкапа патча (рядом с копией deploy).
@@ -1808,6 +1808,7 @@ main() {
   state_set RESULT OK
   log "Проверка - OWNER-RUNBOOK.md, шаг 4: на живом боте шорт-лист - блок «Оценка поставщика» в" \
     "файле карточек, ссылка «карточка на сайте» в строках артикулов (событие" \
-    "shortlist_web_details с полем links). Патч их не запускает."
+    "shortlist_web_details с полем links). Патч их не запускает. Подбор по виду товара" \
+    "($PROJECT_FILE: CONTRACT_OFFER_KIND_MATCH) выключен - включение по замеру (раздел 3)."
 }
 main
