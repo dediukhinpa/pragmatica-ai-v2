@@ -97,6 +97,19 @@ describe('промпт проверки строк: сомнение - оста�
     expect(prompt).toContain('Вариация того же товара - НЕ "wrong"');
   });
 
+  test('вид совпадает по смыслу: синоним, составное слово и подвид - тот же вид', async () => {
+    const models = new MemoryModelGateway(() => ANSWER);
+    await new ModelPriceRelevanceChecker(models, 'alias').check(INPUT, signal());
+    const prompt = String(models.requests[0]?.messages[0]?.content);
+    expect(prompt).toContain('Вид совпадает по смыслу, а не по слову');
+    expect(prompt).toContain('синоним, составное слово или подвид того же товара');
+    expect(prompt).toContain('пауэрбанк = внешний аккумулятор');
+    expect(prompt).toContain('Другой вид - это другое изделие, а не другое слово');
+    // kind строки пишется словом вида позиции: сравнение одним словом.
+    expect(prompt).toMatch(/Если товар строки тот же, пиши её kind\s+словом вида позиции/);
+    expect(prompt).toContain('«Сумка-шоппер» - "exact" (kind «шопер»)');
+  });
+
   test('вид товара называется до оценки: в образце ответа kind стоит перед grade', async () => {
     const models = new MemoryModelGateway(() => ANSWER);
     await new ModelPriceRelevanceChecker(models, 'alias').check(INPUT, signal());
