@@ -34,11 +34,17 @@ import {
   type TurnScope,
 } from './agents/suppliers/supplier-tools';
 import type { PurchaseRequest } from './kit/domain/models';
+import { MAX_ANALYTICS_LENGTH } from './kit/domain/supplier-card-full';
 import { SHORTLIST_MAX_SIZE } from './kit/domain/shortlist';
 import { LOCATION_KIND_LABELS, type SupplierLocation } from './kit/domain/supplier-card-extra';
 import { extractWebPageFactsByCode } from './kit/domain/web-candidate';
+import type {
+  SupplierDigestPagesStage,
+  SupplierDigestSiteBlock,
+} from './kit/ports/supplier-digest-scheme';
 import { SENTENCE_BREAK, isAboutPerson } from './page-sentences';
 import { DIGEST_SOURCES_MAX, buildSupplierDigest } from './supplier-digest';
+import { cancelAwareHost, digestHostHash } from './supplier-digest-v2';
 import { SupplierIdentitySet, validInnOf } from './supplier-identity';
 import { readIndustryPages, type IndustryBudget } from './supplier-industry-sites';
 import {
@@ -54,6 +60,7 @@ import {
   type DiscoveryState,
 } from './supplier-discovery-state';
 import { parseSiteLocations } from './supplier-site-locations';
+import { NOT_BASE_REQUEST, discoveryRouteRefusal } from './supplier-discovery-intent';
 
 /**
  * Пополнение базы поставщиков (этап 8z, раздел B): отдельный сценарий БЕЗ шорт-листа и без
@@ -109,19 +116,41 @@ const DISCOVERY_READ_CONCURRENCY = 3;
  * четырьмя кругами: 108 с на вызов без таймаутов и до 199 с при 20% (синтетика patch-145,
  * `eval/site-digest/discovery-timing.ts`; прежняя схема - 68 и 77 с). По 5 с потолком 60 с
  * сводку получали 5 из 10 при 20% таймаутов, все сразу - 9,5 из 10. Сайты у кандидатов разные,
- * чтения лимитов не тратят; одновременных вызовов модели сводки - до 10.
+ * чтения лимитов не тратят; одновременных вызовов модели сводки - до 10. С patch-147 сводки
+ * второго поиска стартуют, не дожидаясь первого: кандидатов вызова всё равно не больше 10.
  */
 export const DIGEST_V2_CONCURRENCY = DISCOVERY_READS_PER_CALL;
 /**
- * Схема v2: потолок времени всех сводок одного вызова, мс. Один круг ~25 с без таймаутов в него
- * укладывается, а хвост из страниц в таймауте 10 с (запасные страницы и второй проход идут после
- * первого прохода) вызов больше не держит: кандидат, не успевший к потолку, остаётся без сводки
- * (событие `supplier_digest_time_out`, в списке - «Сводки нет»). Синтетика при 20% таймаутов:
- * вызов 75-81 с против 62-77 с у прежней схемы; 45 с срезали бы сводку у 3 из 10.
+ * Схема v2: свой потолок времени сводки у каждого кандидата, мс (patch-147). Был один потолок
+ * 60 с на вызов: на бою кандидаты второго поиска стартовали за ~3 с до него и остались без
+ * сводки (`late 3`). Кандидат без таймаутов страниц укладывается в ~25 с, с таймаутами 10 с
+ * (запасные страницы и второй проход идут после первого) - в ~40-60 с; 45 с - круг с одним
+ * таймаутом и вызов модели сводки. Не успевший - без сводки, событие называет этап.
  */
-export const DIGEST_V2_CALL_BUDGET_MS = 60_000;
-/** Причина отмены сводок схемы v2 по потолку времени вызова. */
+export const DIGEST_V2_CANDIDATE_BUDGET_MS = 45_000;
+/**
+ * Схема v2: сколько из потолка кандидата оставляется модели сводки, мс (patch-147). Чтения
+ * сайта кончаются за столько до потолка, и сводка строится из прочитанного: с одним жёстким
+ * потолком медленный сайт терял сводку целиком (синтетика при 20% таймаутов страниц: 7,3 сводки
+ * из 10 против 9,5 при прежнем потолке 60 с). Модель сводки - ~10 с на бою (patch-145: ~25 с на
+ * кандидата вместе с выбором страниц и чтениями), в синтетике - 15 с; запас 15 с впритык к ней
+ * оставлял 2,6 потолка из 10, ещё 5 с - на эмбеддинги кусков и разброс модели.
+ */
+export const DIGEST_V2_DIGEST_RESERVE_MS = 20_000;
+/**
+ * Схема v2: потолок всех сводок одного вызова, мс, от старта первой сводки (patch-147; было
+ * 60 с). Кандидаты второго поиска стартуют, пока идут сводки первого, со своими 45 с: поиск и
+ * чтение главных занимают ~10-35 с, и вызов укладывается в 90 с. Потолок держит вызов, если
+ * поиск или чтения вдруг затянулись: позже него кандидат не стартует и не продолжается. Агент
+ * ответа инструмента не ограничивает по времени (платформа 1.3.3: срок только у хода,
+ * `CHAT_TURN_TIMEOUT_MS` 600-840 с, и у одного запроса к модели, `MODEL_TIMEOUT_MS`, пока
+ * инструмент работает, запроса к модели нет).
+ */
+export const DIGEST_V2_CALL_BUDGET_MS = 90_000;
+/** Причина отмены сводки схемы v2 по потолку времени. */
 const DIGEST_TIME_OUT = 'supplier_digest_time_out';
+/** Причина конца чтений сайта перед сводкой (запас модели, `DIGEST_V2_DIGEST_RESERVE_MS`). */
+const DIGEST_READS_DONE = 'supplier_digest_reads_done';
 /** Сколько результатов просим у поиска за один запрос. */
 const DISCOVERY_HITS_PER_SEARCH = 10;
 /** Знаков текста одной страницы, которые разбирает код (дальше - хвост сайта). */
@@ -424,6 +453,12 @@ interface Round {
   industry: IndustryBudget;
   /** Схема v2: до какого момента (мс, часы `deps.clock`) строятся сводки вызова. */
   digestsUntil?: number;
+  /** Схема v2: идущие сводки вызова; список показывается, когда закончились все. */
+  digests?: Promise<void>[];
+  /** Схема v2: первая ошибка сводок, которую нельзя глотать (отмена хода). */
+  digestError?: { error: unknown };
+  /** Схема v2: остановка идущих сводок, если вызов закончился раньше них (сбой поиска). */
+  digestsStop?: AbortController;
 }
 
 /** Известен ли поставщик базе: по множеству и точечной проверкой дублей (ИНН, почта, название). */
@@ -454,6 +489,36 @@ interface AddedCandidate {
 }
 
 /**
+ * Этап сводки кандидата для события потолка (patch-147): ожидание старта, отраслевые сайты,
+ * страницы сайта (этапы схемы - `SupplierDigestPagesStage`), модель сводки.
+ */
+type DigestStage = 'start' | 'industry' | 'pages' | SupplierDigestPagesStage | 'digest';
+
+/** Где сейчас сводка кандидата: обновляется по ходу, читается при срабатывании потолка. */
+interface DigestProgress {
+  stage: DigestStage;
+  /** Конец чтений сайта: после него схема собирает куски из прочитанного. */
+  readSignal?: AbortSignal;
+  /** Сайт отдал заглушку вместо страниц (patch-147). */
+  blocked?: SupplierDigestSiteBlock;
+}
+
+/**
+ * Строка сводки для сотрудника, когда сайт закрыт заглушкой (patch-147): обход защиты не
+ * делаем, сотрудник смотрит сайт сам.
+ */
+export const SITE_BLOCK_NOTES: Readonly<Record<SupplierDigestSiteBlock, string>> = {
+  robots: 'Сайт не отдал страницы (защита от роботов): посмотрите его сами.',
+  shell: 'Сайт не отдал текст страниц (на всех адресах одна заглушка): посмотрите его сами.',
+};
+
+/** Сводка со строкой о заглушке первой: она важнее цитат с уцелевших страниц. */
+function withBlockNote(digest: string | undefined, block: SupplierDigestSiteBlock): string {
+  const note = SITE_BLOCK_NOTES[block];
+  return digest === undefined ? note : `${note}\n${digest}`.slice(0, MAX_ANALYTICS_LENGTH);
+}
+
+/**
  * Страницы сайта для сводки. Без схемы v2 (`SUPPLIER_DIGEST_SCHEME=current`) - те же, что
  * прочитаны для кандидата. Схема v2 читает свои; ничего не вышло - прежние страницы.
  */
@@ -461,6 +526,7 @@ async function digestPages(
   round: Round,
   context: ToolContext,
   candidate: AddedCandidate,
+  progress?: DigestProgress,
 ): Promise<readonly WebPage[]> {
   const { deps, state } = round;
   const scheme = deps.supplierDigestScheme;
@@ -469,8 +535,21 @@ async function digestPages(
     const pages = await scheme.readPages(deps, context, {
       hitUrl: candidate.hitUrl,
       query: state.query,
+      ...(progress === undefined
+        ? {}
+        : {
+            onStage: (stage: SupplierDigestPagesStage) => {
+              progress.stage = stage;
+            },
+            readSignal: progress.readSignal,
+            onBlocked: (block: SupplierDigestSiteBlock) => {
+              progress.blocked = block;
+            },
+          }),
     });
-    return pages.length > 0 ? pages : candidate.pages;
+    if (pages.length > 0) return pages;
+    // Сайт закрыт заглушкой: прежние страницы кандидата - та же заглушка, модели не отдаются.
+    return progress?.blocked === undefined ? candidate.pages : [];
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
     deps.log?.('supplier_digest_pages_failed', { code: codeOf(error) });
@@ -487,7 +566,7 @@ async function addDigests(round: Round, added: readonly AddedCandidate[]): Promi
   const { deps, context } = round;
   if (deps.supplierDigester === undefined) return;
   if (deps.supplierDigestScheme !== undefined) {
-    await addDigestsWithinBudget(round, added);
+    startDigests(round, added);
     return;
   }
   // Прежняя схема - как до patch-145: без потолка времени, по три кандидата.
@@ -502,57 +581,112 @@ async function digestOf(
   round: Round,
   context: ToolContext,
   candidate: AddedCandidate,
+  progress?: DigestProgress,
+  deps: OrderCalcDeps = round.deps,
 ): Promise<string | undefined> {
-  const { deps, state } = round;
+  const { state } = round;
   const { name, nameConfirmed, inn, domain } = candidate.item;
   const target = { name, nameConfirmed, inn, domain, query: state.query };
+  if (progress !== undefined) progress.stage = 'industry';
   const industry = await readIndustryPages(deps, context, target, round.industry);
-  const pages = await digestPages(round, context, candidate);
+  if (progress !== undefined) progress.stage = 'pages';
+  const pages = await digestPages({ ...round, deps }, context, candidate, progress);
   // Отраслевым страницам место оставлено заранее: страниц сайта бывает больше предела.
   const own = pages.slice(0, Math.max(0, DIGEST_SOURCES_MAX - industry.length));
-  return buildSupplierDigest(deps, context, {
+  if (progress !== undefined) progress.stage = 'digest';
+  const digest = await buildSupplierDigest(deps, context, {
     name,
     query: state.query,
     pages: [...own, ...industry],
   });
+  return progress?.blocked === undefined ? digest : withBlockNote(digest, progress.blocked);
 }
 
 /**
- * Сводки схемы v2: по `DIGEST_V2_CONCURRENCY` одновременно и не дольше `DIGEST_V2_CALL_BUDGET_MS`
- * на весь вызов (потолок общий для всех поисков вызова). К потолку незавершённые чтения и вызовы
- * модели отменяются сигналом, их результат не ждётся. Сводка, готовая после потолка, не
- * записывается: список показывается без неё. Отмена самого хода пробрасывается, как раньше.
+ * Сводки схемы v2 (patch-147): каждый кандидат стартует сразу, не дожидаясь сводок прежнего
+ * поиска, и со своим потолком `DIGEST_V2_CANDIDATE_BUDGET_MS`; все сводки вызова - не дольше
+ * `DIGEST_V2_CALL_BUDGET_MS` от первой. Список ждёт их в `settleDigests`.
  */
-async function addDigestsWithinBudget(
-  round: Round,
-  added: readonly AddedCandidate[],
-): Promise<void> {
+function startDigests(round: Round, added: readonly AddedCandidate[]): void {
+  round.digests ??= [];
+  for (const candidate of added) {
+    round.digests.push(
+      digestWithinBudget(round, candidate).catch((error: unknown) => {
+        round.digestError ??= { error };
+      }),
+    );
+  }
+}
+
+/** Дождаться сводок схемы v2 вызова; отмена хода пробрасывается, как раньше. */
+async function settleDigests(round: Round): Promise<void> {
+  await Promise.all(round.digests ?? []);
+  if (round.digestError !== undefined) throw round.digestError.error;
+}
+
+/**
+ * Будет ли в этом вызове ещё поиск: то же условие, что у цикла `runFind`. Сводки v2 идут фоном
+ * во время следующего поиска, а после последнего поиска вызова список их ждёт (patch-147).
+ */
+function willSearchAgain(round: Round): boolean {
+  const { state } = round;
+  return (
+    unshownOf(state).length < round.count &&
+    !state.exhausted &&
+    !round.limited &&
+    state.searchesDone < DISCOVERY_SEARCHES_MAX &&
+    round.searchesThisCall < DISCOVERY_SEARCHES_PER_CALL &&
+    round.readsLeft > 0
+  );
+}
+
+/**
+ * Сводка одного кандидата схемы v2 в пределах своего потолка и потолка вызова. К потолку
+ * незавершённые чтения и вызовы модели отменяются сигналом, их результат не ждётся; сводка,
+ * готовая после потолка, не записывается (в списке - «Сводки нет»). Отмена хода пробрасывается.
+ */
+async function digestWithinBudget(round: Round, candidate: AddedCandidate): Promise<void> {
   const { deps, context } = round;
-  if (added.length === 0) return;
   const now = deps.clock.now().getTime();
   round.digestsUntil ??= now + DIGEST_V2_CALL_BUDGET_MS;
-  const left = round.digestsUntil - now;
+  const callLeft = round.digestsUntil - now;
+  const left = Math.min(DIGEST_V2_CANDIDATE_BUDGET_MS, callLeft);
+  const limit = callLeft < DIGEST_V2_CANDIDATE_BUDGET_MS ? 'call' : 'candidate';
+  const reads = new AbortController();
+  const progress: DigestProgress = { stage: 'start', readSignal: reads.signal };
+  const late = (): void => logDigestTimeOut(deps, candidate, progress.stage, limit, left);
   if (left <= 0) {
-    logDigestTimeOut(deps, added.length, added.length);
+    late();
     return;
   }
   const timer = new AbortController();
   const timeout = setTimeout(() => timer.abort(new Error(DIGEST_TIME_OUT)), left);
+  // Чтения кончаются раньше потолка: модели сводки остаётся запас (patch-147).
+  const readsTimeout = setTimeout(
+    () => reads.abort(new Error(DIGEST_READS_DONE)),
+    Math.max(0, left - DIGEST_V2_DIGEST_RESERVE_MS),
+  );
   const stopped = new Promise<'stopped'>((resolve) => {
     timer.signal.addEventListener('abort', () => resolve('stopped'), { once: true });
   });
-  const signal =
-    context.signal === undefined ? timer.signal : AbortSignal.any([context.signal, timer.signal]);
+  round.digestsStop ??= new AbortController();
+  const signal = AbortSignal.any([
+    ...(context.signal === undefined ? [] : [context.signal]),
+    timer.signal,
+    round.digestsStop.signal,
+  ]);
   const bounded: ToolContext = { ...context, signal };
-  let done = 0;
+  let done = false;
   try {
-    const work = mapPool(added, DIGEST_V2_CONCURRENCY, async (candidate) => {
-      const analytics = await digestOf(round, bounded, candidate);
+    // Чтение, оборванное потолком или концом чтений, - своё событие, не сбой сайта.
+    const host = cancelAwareHost(deps, AbortSignal.any([timer.signal, reads.signal]));
+    const work = digestOf(round, bounded, candidate, progress, host).then((analytics) => {
       // Чтение, не услышавшее отмену, могло досчитать сводку после потолка: её не берём.
-      if (signal.aborted) return;
-      done += 1;
+      if (signal.aborted) return 'done' as const;
+      done = true;
       if (analytics !== undefined) candidate.item.analytics = analytics;
-    }).then(() => 'done' as const);
+      return 'done' as const;
+    });
     // После потолка результата никто не ждёт: его ошибка не должна стать необработанной.
     work.catch(() => undefined);
     if ((await Promise.race([work, stopped])) === 'stopped') context.signal?.throwIfAborted();
@@ -560,19 +694,56 @@ async function addDigestsWithinBudget(
     if (context.signal?.aborted === true || !timer.signal.aborted) throw error;
   } finally {
     clearTimeout(timeout);
+    clearTimeout(readsTimeout);
   }
-  if (timer.signal.aborted && done < added.length) {
-    logDigestTimeOut(deps, added.length, added.length - done);
+  if (timer.signal.aborted && !done) late();
+}
+
+/**
+ * Событие потолка сводки v2 по кандидату: этап, который не успел, какой потолок сработал
+ * (свой или вызова), бюджет и хэш хоста - без названий и адресов.
+ */
+function logDigestTimeOut(
+  deps: OrderCalcDeps,
+  candidate: AddedCandidate,
+  stage: DigestStage,
+  limit: 'candidate' | 'call',
+  budgetMs: number,
+): void {
+  deps.log?.(DIGEST_TIME_OUT, {
+    stage,
+    limit,
+    budgetMs: Math.max(0, budgetMs),
+    hostHash: digestHostHash(hostOfUrl(candidate.hitUrl)),
+  });
+}
+
+/** Хост адреса выдачи; негодный адрес - пусто (хэш пустой строки). */
+function hostOfUrl(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
   }
 }
 
-/** Событие потолка сводок v2: только числа, без названий и адресов. */
-function logDigestTimeOut(deps: OrderCalcDeps, candidates: number, late: number): void {
-  deps.log?.('supplier_digest_time_out', { candidates, late, budgetMs: DIGEST_V2_CALL_BUDGET_MS });
+/**
+ * Один платный поиск со сводками. Схема v2 (patch-147): сводки поиска идут фоном, пока идёт
+ * следующий поиск; после последнего поиска вызова они дожидаются здесь, до списка. Сбой поиска
+ * останавливает идущие сводки: вызов закончится ошибкой, их никто не ждёт.
+ */
+async function searchRound(round: Round): Promise<void> {
+  try {
+    await searchOnce(round);
+  } catch (error) {
+    round.digestsStop?.abort();
+    throw error;
+  }
+  if (!willSearchAgain(round)) await settleDigests(round);
 }
 
 /** Один платный поиск и разбор выдачи в новых кандидатов состояния. */
-async function searchRound(round: Round): Promise<void> {
+async function searchOnce(round: Round): Promise<void> {
   const { deps, context, state } = round;
   const text = searchTextFor(state);
   state.searchesDone += 1;
@@ -793,23 +964,48 @@ async function stateFor(
   return newDiscoveryState({ query: input.query, region: input.region, now });
 }
 
+/**
+ * Ответ с отказом `not_base_request` (patch-147): статусы обычного ответа и отказ маршрута. Схема
+ * расширяется здесь, чтобы не менять общий формат ответа, на который опирается `runFind`.
+ */
+const findRoutedOutputSchema = findOutputSchema.extend({
+  status: z.enum([...FIND_STATUSES, NOT_BASE_REQUEST]),
+});
+type FindRoutedOutput = z.infer<typeof findRoutedOutputSchema>;
+
 /** Поиск поставщиков в интернете для пополнения базы (без шорт-листа и заявки). */
-export const findSuppliersForBase = defineTool<FindInput, FindOutput, OrderCalcDeps>({
+export const findSuppliersForBase = defineTool<FindInput, FindRoutedOutput, OrderCalcDeps>({
   name: 'findSuppliersForBase',
   description:
-    'Найти в интернете поставщиков НЕ под заявку, а для пополнения общей базы («найди ' +
-    'поставщиков ёлочных игрушек для базы», «расширь базу по ...»). query - только название ' +
-    'товара или категории (1-5 слов), region - регион, если назван. Запрос с ФИО, телефоном, ' +
-    'почтой или ИНН отклоняется. Уже известные базе (ИНН, сайт, название) отсеиваются. Список ' +
-    'с номерами и ссылками на источники показывает сама система; вам возвращаются номера, ' +
-    'названия и статусы. Повторный вызов с тем же query даёт следующих без повторов. Шорт-' +
-    'лист и расчёт заказа в этом режиме не нужны.',
+    'Найти в интернете поставщиков НЕ под заявку, а для пополнения общей базы. Только если ' +
+    'сотрудник в этой реплике прямо просит о базе («найди поставщиков ёлочных игрушек для ' +
+    'базы», «пополни/расширь базу по ...», «добавь в базу ...») или просит «покажи ещё» по ' +
+    'уже показанному списку базы. «Найди/подбери поставщиков <товар>», «кто делает <товар>» ' +
+    'без слов о базе - это заявка (saveIntakeRequest, поиск, buildShortlist), а не этот ' +
+    'инструмент: без просьбы о базе код ответит not_base_request и ничего не найдёт. query - ' +
+    'только название товара или категории (1-5 слов), region - регион, если назван. Запрос с ' +
+    'ФИО, телефоном, почтой или ИНН отклоняется. Уже известные базе (ИНН, сайт, название) ' +
+    'отсеиваются. Список с номерами и ссылками на источники показывает сама система; вам ' +
+    'возвращаются номера, названия и статусы. Повторный вызов с тем же query даёт следующих ' +
+    'без повторов. Шорт-лист и расчёт заказа в этом режиме не нужны.',
   inputSchema: findInputSchema,
-  outputSchema: findOutputSchema,
+  outputSchema: findRoutedOutputSchema,
   async execute(input, deps, context) {
     requireEmployee(context);
     const threadId = await chatThreadOf(deps.state, context);
     if (threadId === null) throw new DomainError('access_denied', NO_CHAT_TEXT);
+    // Режим пополнения базы решает код по реплике этого хода, а не модель (patch-147): без
+    // просьбы о базе - отказ до поиска, показа и записи состояния списка.
+    const refusal = await discoveryRouteRefusal({
+      store: deps.state,
+      threadId,
+      turn: context.turnNumber,
+      query: input.query,
+      region: input.region,
+      now: deps.clock.now(),
+      log: deps.log,
+    });
+    if (refusal !== null) return refusal;
     // Проверка запроса и региона ДО любых обращений: ПДн во внешний поиск не уходят.
     assertExternalQuery(input.query);
     if (input.region !== undefined) assertExternalQuery(input.region);
@@ -1084,11 +1280,17 @@ export const supplierDiscoveryTools = [findSuppliersForBase, prepareDiscoveredSu
 export const SUPPLIER_DISCOVERY_PROMPT = `
 
 Пополнение базы поставщиков (отдельный режим: заявки и шорт-листа здесь нет).
-- Просьбы «найди поставщиков ёлочных игрушек для базы», «расширь базу по ...», «пополни
-  базу ...»: вызовите findSuppliersForBase. В query - только название товара или категории
-  (1-5 слов, без слов команды), регион - в region. Не вызывайте в этом режиме
-  buildShortlist, askManagerToChoose, searchWeb, searchKnowledgeSuppliers, расчёт заказа и
-  запрос к поставщику: это не заказ, а пополнение базы.
+- Режим только по ЯВНОЙ просьбе о базе в реплике сотрудника: «найди поставщиков ёлочных
+  игрушек для базы», «расширь базу по ...», «пополни базу ...», «добавь в базу ...». Тогда
+  вызовите findSuppliersForBase. В query - только название товара или категории (1-5 слов,
+  без слов команды), регион - в region. Не вызывайте в этом режиме buildShortlist,
+  askManagerToChoose, searchWeb, searchKnowledgeSuppliers, расчёт заказа и запрос к
+  поставщику: это не заказ, а пополнение базы.
+- Без слов о базе это заявка, а не этот режим: «найди поставщиков по кружкам с логотипом
+  300 шт», «подбери поставщика ручек», «кто делает термокружки» - приём заявки и шорт-лист
+  (saveIntakeRequest source=text, searchKnowledgeSuppliers и searchWeb, buildShortlist).
+  Сомневаетесь - это заявка; про базу не переспрашивайте. Ответ not_base_request значит то
+  же: findSuppliersForBase больше не вызывайте, сразу ведите заявку до шорт-листа.
 - Запрос с ФИО, телефоном, почтой или ИНН система отклонит: не вставляйте такие данные в
   query, а сотруднику скажите, что искать можно только по названию товара или категории.
 - Список кандидатов (номер, название, сайт, город, ссылка на источник) показывает сама

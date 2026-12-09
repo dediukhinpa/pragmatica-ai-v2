@@ -41,12 +41,20 @@ function zipEntryFields(
  * сотнями строк).
  */
 export function zipTextParts(parts: ReadonlyArray<[path: string, xml: string]>): Buffer {
+  return zipParts(parts.map(([path, xml]) => [path, Buffer.from(xml, 'utf8')]));
+}
+
+/**
+ * Собрать zip из частей с готовыми байтами (patch-147: пустой шаблон пересобирается с теми же
+ * картинками и прочими двоичными частями). Порядок частей сохраняется.
+ */
+export function zipParts(parts: ReadonlyArray<[path: string, data: Uint8Array]>): Buffer {
   const local: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
-  for (const [path, xml] of parts) {
+  for (const [path, bytes] of parts) {
     const name = Buffer.from(path, 'utf8');
-    const data = Buffer.from(xml, 'utf8');
+    const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const packed = deflateRawSync(data);
     const fields = zipEntryFields(name, { crc: crc32(data), packed, size: data.length });
     const localHead = Buffer.alloc(4);

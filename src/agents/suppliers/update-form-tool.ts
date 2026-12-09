@@ -32,11 +32,20 @@ import {
   type SupplierCardsHost,
 } from './deps';
 import {
-  matchesSupplierFilter,
+  priceSupplierMatches,
   resolveExportColumns,
+  shouldRelaxCategory,
+  supplierCategoryWords,
+  supplierEmptyNote,
   supplierFilterGroup,
   supplierFilterGroupAudit,
   supplierFilterGroupNote,
+  supplierMatchSource,
+  supplierSelectionAudit,
+  supplierSelectionNote,
+  type CategoryMatchMode,
+  type CategorySelection,
+  type PriceMatches,
 } from './export-suppliers';
 import {
   FORM_CARDS_SHEET,
@@ -234,30 +243,74 @@ function isIncomplete(card: SupplierCard, plan: FormPlan): boolean {
   return emptyCell || plan.sheets.some((sheet) => blankRecords(card, sheet).length > 0);
 }
 
+/** Отобранные карточки и откуда они: по категории, по прайсу; `categoryHits` - см. ниже. */
+interface Picked {
+  cards: SupplierCard[];
+  byCategory: number;
+  byPrice: number;
+  /** Совпадения по категории до условий kind и onlyIncomplete: решают об ослаблении. */
+  categoryHits: number;
+}
+
 /** Карточки по условиям сотрудника; null - база длиннее обхода. */
-async function selectCards(
+async function pickCards(
   deps: SupplierCardsDeps,
   input: FormInput,
   plan: FormPlan,
-): Promise<SupplierCard[] | null> {
+  mode: CategoryMatchMode,
+  prices: PriceMatches,
+): Promise<Picked | null> {
   const limit = input.limit ?? Number.POSITIVE_INFINITY;
-  const selected: SupplierCard[] = [];
+  const picked: Picked = { cards: [], byCategory: 0, byPrice: 0, categoryHits: 0 };
   let after: string | null = null;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const suppliers = await deps.suppliers.listPage(after, PAGE_SIZE);
     const last = suppliers.at(-1);
-    if (last === undefined) return selected;
+    if (last === undefined) return picked;
     after = last.id;
     for (const card of await deps.suppliers.getCards(suppliers.map((item) => item.id))) {
-      if (!matchesSupplierFilter(card, input)) continue;
+      const source = supplierMatchSource(card, input, mode, prices);
+      if (source === null) continue;
+      if (source === 'category') picked.categoryHits += 1;
       if (input.kind !== undefined && card.supplierKinds?.includes(input.kind) !== true) continue;
       if (input.onlyIncomplete === true && !isIncomplete(card, plan)) continue;
-      selected.push(card);
-      if (selected.length >= limit) return selected;
+      picked.cards.push(card);
+      if (source === 'category') picked.byCategory += 1;
+      else picked.byPrice += 1;
+      if (picked.cards.length >= limit) return picked;
     }
-    if (suppliers.length < PAGE_SIZE) return selected;
+    if (suppliers.length < PAGE_SIZE) return picked;
   }
   return null;
+}
+
+/**
+ * Отбор анкеты (patch-147), как у выгрузки: все слова товарной группы по основам и прайсы;
+ * ни одной карточки по категории - второй проход по главному слову. `cards` null - база длиннее
+ * обхода.
+ */
+async function selectCards(
+  deps: SupplierCardsDeps,
+  input: FormInput,
+  plan: FormPlan,
+): Promise<{ cards: SupplierCard[] | null; selection: CategorySelection }> {
+  const words = supplierCategoryWords(input);
+  let mode: CategoryMatchMode = 'strict';
+  let prices = await priceSupplierMatches(deps, input, mode);
+  let picked = await pickCards(deps, input, plan, mode, prices);
+  if (picked !== null && shouldRelaxCategory(words, picked.categoryHits)) {
+    mode = 'relaxed';
+    prices = await priceSupplierMatches(deps, input, mode);
+    picked = await pickCards(deps, input, plan, mode, prices);
+  }
+  const selection: CategorySelection = {
+    words,
+    mode,
+    byCategory: picked?.byCategory ?? 0,
+    byPrice: picked?.byPrice ?? 0,
+    pricesFailed: prices.failed,
+  };
+  return { cards: picked?.cards ?? null, selection };
 }
 
 const header = (text: string): FormCell => ({ text, style: 'header' });
@@ -479,18 +532,23 @@ export const issueSupplierUpdateForm = defineTool<FormInput, FormOutput, Supplie
     const plan = planForm(input);
     const filters = FILTER_KEYS.filter((key) => input[key] !== undefined);
     const group = supplierFilterGroup(input);
-    const scope =
+    const groupScope =
       `fields=${plan.columns.map((column) => column.key).join(',')} ` +
       `sheets=${plan.sheets.join(',')} filters=${filters.join(',')}` +
       supplierFilterGroupAudit(group);
-    const cards = await selectCards(deps, input, plan);
+    const { cards, selection } = await selectCards(deps, input, plan);
+    // Режим и числа отбора по словам - в журнал (без слов фильтра), объяснение - сотруднику.
+    const scope = `${groupScope}${supplierSelectionAudit(selection)}`;
+    const selectionNote = supplierSelectionNote(selection);
     if (cards === null) {
       await auditForm(deps, context, userId, 'base_too_long', scope);
       throw new DomainError('invalid_input', BASE_TOO_LONG_TEXT);
     }
     if (cards.length === 0) {
       await auditForm(deps, context, userId, 'empty', scope);
-      throw new DomainError('not_found', `${EMPTY_TEXT}${supplierFilterGroupNote(group)}`);
+      const empty =
+        `${EMPTY_TEXT}${supplierFilterGroupNote(group)}${supplierEmptyNote(selection)}`;
+      throw new DomainError('not_found', empty);
     }
     // Все файлы собираются до отправки первого: при отказе сотрудник не получит половину.
     let files: ReturnType<typeof buildFiles>;
@@ -522,7 +580,7 @@ export const issueSupplierUpdateForm = defineTool<FormInput, FormOutput, Supplie
     const text = formSentText(
       files.map((file) => file.suppliers),
       plan.sheets,
-      supplierFilterGroupNote(group),
+      `${supplierFilterGroupNote(group)}${selectionNote}`,
     );
     await deps.chat.reply(
       context.threadId,

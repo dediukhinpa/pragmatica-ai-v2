@@ -1,11 +1,19 @@
 import { describe, expect, test } from 'bun:test';
-import type { ToolContext, WebPage } from '@business-ai/core';
+import {
+  runAuditedWebUrlRead,
+  type ToolContext,
+  type WebPage,
+  type WebPageReadOutcome,
+} from '@business-ai/core';
 
 import {
   DIGEST_V2_CALL_BUDGET_MS,
+  DIGEST_V2_CANDIDATE_BUDGET_MS,
   DIGEST_V2_CONCURRENCY,
+  DIGEST_V2_DIGEST_RESERVE_MS,
   findSuppliersForBase,
 } from '../../src/supplier-discovery';
+import { SiteDigestSchemeV2, digestHostHash } from '../../src/supplier-digest-v2';
 import {
   buildDiscoveryWorld,
   companyPage,
@@ -17,26 +25,34 @@ import {
 import { VirtualTime } from './virtual-time';
 
 /*
- * Потолок времени и параллель сводок схемы v2 в пополнении базы (patch-145). Время виртуальное:
- * чтения сайта схемой и модель сводки - подделки с задержкой. Без схемы (`current`) - как
- * раньше: по три и без потолка. Данные синтетические (домены `.test`).
+ * Потолки времени и параллель сводок схемы v2 в пополнении базы (patch-145, patch-147). Время
+ * виртуальное: чтение сайта схемой (через `runAuditedWebUrlRead` платформы) и модель сводки -
+ * подделки с задержкой. С patch-147 у кандидата свой потолок 45 с, сводки второго поиска
+ * стартуют, не дожидаясь первого, общий потолок вызова - 90 с от первой сводки. Без схемы
+ * (`current`) - как раньше: по три и без потолка. Данные синтетические (домены `.test`).
  */
 
 const QUERY = 'ёлочные игрушки';
 const NO_DIGEST = 'Сводки нет';
 const TIME_OUT = 'supplier_digest_time_out';
+const FETCH_ERROR = 'web_fetch_error';
+const READ_CANCELLED = 'supplier_digest_read_cancelled';
 const SECOND = 1_000;
 
 interface Options {
-  /** Время чтения сайта схемой по кандидатам, мс; нет - схема выключена (`current`). */
+  /** Время чтения страницы выдачи схемой по кандидатам, мс; нет - схема выключена (`current`). */
   readMs?: readonly number[];
   /** Кандидаты, чьё чтение не слышит отмену (зависшее соединение). */
   deaf?: readonly number[];
+  /** Кандидаты, чьё чтение - сбой сайта (без задержки). */
+  broken?: readonly number[];
   digestMs: number;
   /** Кандидаты, чья модель сводки не слышит отмену. */
   deafDigest?: readonly number[];
   /** Время каждого платного поиска, мс. */
   searchMs?: number;
+  /** Этот по счёту поиск (с нуля) - сбой сервиса поиска. */
+  failSearch?: number;
   /** Кандидатов в выдаче каждого поиска (по умолчанию все в первом). */
   searches?: readonly number[];
   /** Отмена хода на этой миллисекунде. */
@@ -50,11 +66,14 @@ interface Outcome {
   /** Строки списка сводок по номерам: есть ли сводка. */
   digests: boolean[];
   events: Array<Record<string, unknown>>;
+  /** События чтений страниц: сбой сайта или отмена потолком (имя и поля). */
+  reads: Array<{ event: string; fields: Record<string, unknown> }>;
+  /** Когда стартовала схема у каждого кандидата, мс. */
+  starts: number[];
   schemeCalls: number;
   aborted: number;
   error?: unknown;
 }
-
 const hostOf = (index: number): string => `budget-${index + 1}.test`;
 const indexOf = (url: string): number => Number(new URL(url).hostname.match(/\d+/u)?.[0]) - 1;
 
@@ -78,9 +97,23 @@ async function run(options: Options): Promise<Outcome> {
   const world = await buildDiscoveryWorld({ hitsBySearch, pages: sitePages(pages) });
   const { deps } = world;
   const time = new VirtualTime(deps.clock);
-  const outcome: Outcome = { ms: 0, digests: [], events: [], schemeCalls: 0, aborted: 0 };
+  const outcome: Outcome = {
+    ms: 0,
+    digests: [],
+    events: [],
+    reads: [],
+    starts: [],
+    schemeCalls: 0,
+    aborted: 0,
+  };
   deps.log = (event, fields) => {
     if (event === TIME_OUT) outcome.events.push({ ...fields });
+    if (event === READ_CANCELLED) outcome.reads.push({ event, fields: { ...fields } });
+  };
+  deps.webSearchLog = (event, fields) => {
+    if (event === FETCH_ERROR || event === READ_CANCELLED) {
+      outcome.reads.push({ event, fields: { ...fields } });
+    }
   };
   deps.supplierDigester = {
     async digest(input, { signal }) {
@@ -91,23 +124,36 @@ async function run(options: Options): Promise<Outcome> {
     },
   };
   const search = deps.web.search.bind(deps.web);
+  let searched = 0;
   deps.web.search = async (...args) => {
     await time.sleep(options.searchMs ?? 0);
+    searched += 1;
+    if (searched - 1 === options.failSearch) throw new Error('search down');
     return search(...args);
   };
   const readMs = options.readMs;
   if (readMs !== undefined) {
+    // Чтение адреса схемой: задержка до ответа сайта, отмена сигналом - как у настоящего.
+    const readUrl = world.reader.readUrl.bind(world.reader);
+    world.reader.readUrl = async (url: string, readOptions?: { signal?: AbortSignal }) => {
+      const index = indexOf(url);
+      if (options.broken?.includes(index) === true) throw new Error('connection reset');
+      const deaf = options.deaf?.includes(index) === true;
+      await time.sleep(readMs[index] ?? 0, deaf ? undefined : readOptions?.signal);
+      return readUrl(url);
+    };
     deps.supplierDigestScheme = {
-      async readPages(_host, context, input): Promise<WebPage[]> {
+      async readPages(host, context, input): Promise<WebPage[]> {
         outcome.schemeCalls += 1;
-        const index = indexOf(input.hitUrl);
-        const deaf = options.deaf?.includes(index) === true;
+        outcome.starts[indexOf(input.hitUrl)] = time.now;
+        input.onStage?.('read');
         try {
-          await time.sleep(readMs[index] ?? 0, deaf ? undefined : context.signal);
+          await runAuditedWebUrlRead(host, context, input.hitUrl, { charge: false });
         } catch (error) {
-          outcome.aborted += 1;
+          if (context.signal?.aborted === true) outcome.aborted += 1;
           throw error;
         }
+        const index = indexOf(input.hitUrl);
         return [{ url: input.hitUrl, text: `Ёлочные игрушки от 100 руб., сайт ${index + 1}.` }];
       },
     };
@@ -132,69 +178,119 @@ async function run(options: Options): Promise<Outcome> {
   return outcome;
 }
 
-describe('сводки схемы v2: потолок времени вызова и параллель', () => {
+const timeOut = (
+  index: number,
+  stage: string,
+  limit: 'candidate' | 'call' = 'candidate',
+  budgetMs = DIGEST_V2_CANDIDATE_BUDGET_MS,
+): Record<string, unknown> => ({ stage, limit, budgetMs, hostHash: digestHostHash(hostOf(index)) });
+
+describe('сводки схемы v2: свой потолок у кандидата, общий у вызова, параллель', () => {
   test('десять кандидатов идут разом: вызов длится как один кандидат, все со сводкой', async () => {
     expect(DIGEST_V2_CONCURRENCY).toBe(10);
     const result = await run({ readMs: Array(10).fill(20 * SECOND), digestMs: 10 * SECOND });
     expect(result.digests).toEqual(Array(10).fill(true));
     expect(result.events).toEqual([]);
-    // По три кандидата было бы четыре круга по 30 с - за потолком.
+    // По три кандидата было бы четыре круга по 30 с.
     expect(result.ms).toBe(30 * SECOND);
   });
 
-  test('не успевший к потолку - без сводки, событие с числами, вызов не ждёт', async () => {
-    expect(DIGEST_V2_CALL_BUDGET_MS).toBe(60 * SECOND);
+  test('не успевший к своему потолку - без сводки, событие с этапом, вызов не ждёт', async () => {
+    expect(DIGEST_V2_CANDIDATE_BUDGET_MS).toBe(45 * SECOND);
     const result = await run({
-      // Граница: 54,999 + 5 с = 59,999 с - успел; 55,001 + 5 с - нет.
-      readMs: [10 * SECOND, 54_999, 20 * SECOND, 55_001, 200 * SECOND],
+      // Граница: 39,999 + 5 с = 44,999 с - успел; 40,001 + 5 с - нет (не успела модель).
+      readMs: [10 * SECOND, 39_999, 20 * SECOND, 40_001, 200 * SECOND],
       deaf: [4],
       digestMs: 5 * SECOND,
     });
     expect(result.digests).toEqual([true, true, true, false, false]);
-    expect(result.events).toEqual([{ candidates: 5, late: 2, budgetMs: 60 * SECOND }]);
+    expect(result.events).toEqual([timeOut(3, 'digest'), timeOut(4, 'read')]);
     // Зависшее чтение (200 с, отмену не слышит) вызов не держит.
-    expect(result.ms).toBe(60 * SECOND);
+    expect(result.ms).toBe(45 * SECOND);
   });
 
-  test('потолок общий на вызов: второй поиск получает только остаток', async () => {
+  test('второй поиск не ждёт сводок первого и не делит с ними потолок', async () => {
+    // patch-145: общий потолок 60 с на вызов - второй поиск получал остаток и сводок не было.
     const result = await run({
       readMs: Array(4).fill(40 * SECOND),
       digestMs: 0,
       searches: [2, 2],
+      searchMs: 5 * SECOND,
     });
-    expect(result.digests).toEqual([true, true, false, false]);
-    expect(result.events).toEqual([{ candidates: 2, late: 2, budgetMs: 60 * SECOND }]);
-    expect(result.aborted).toBe(2);
-    expect(result.ms).toBe(60 * SECOND);
+    expect(result.digests).toEqual([true, true, true, true]);
+    expect(result.events).toEqual([]);
+    // Кандидаты второго поиска стартуют после второго поиска, а не после сводок первого.
+    expect(result.starts).toEqual([5 * SECOND, 5 * SECOND, 10 * SECOND, 10 * SECOND]);
+    expect(result.ms).toBe(50 * SECOND);
   });
 
-  test('потолок исчерпан к следующему поиску: схема не вызывается вовсе', async () => {
+  test('общий потолок вызова 90 с от первой сводки урезает поздний старт', async () => {
+    expect(DIGEST_V2_CALL_BUDGET_MS).toBe(90 * SECOND);
+    // Поиск 50 с: сводки первого - с 50 с (потолок вызова 140 с), второго - со 100 с: 40 с.
     const result = await run({
-      readMs: [70 * SECOND, 70 * SECOND],
+      readMs: [42 * SECOND, 42 * SECOND],
       digestMs: 0,
       searches: [1, 1],
+      searchMs: 50 * SECOND,
+    });
+    expect(result.digests).toEqual([true, false]);
+    expect(result.events).toEqual([timeOut(1, 'read', 'call', 40 * SECOND)]);
+    expect(result.ms).toBe(140 * SECOND);
+  });
+
+  test('потолок вызова исчерпан к следующему поиску: схема не вызывается вовсе', async () => {
+    const result = await run({
+      readMs: [10 * SECOND, 10 * SECOND],
+      digestMs: 0,
+      searches: [1, 1],
+      searchMs: 100 * SECOND,
     });
     expect(result.schemeCalls).toBe(1);
-    expect(result.digests).toEqual([false, false]);
-    expect(result.events).toEqual([
-      { candidates: 1, late: 1, budgetMs: 60 * SECOND },
-      { candidates: 1, late: 1, budgetMs: 60 * SECOND },
-    ]);
+    expect(result.digests).toEqual([true, false]);
+    expect(result.events).toEqual([timeOut(1, 'start', 'call', 0)]);
   });
 
   test('сводка, досчитанная после потолка, в список не попадает', async () => {
-    // Поиск 5 с: сводки с 5 с, потолок - 65 с; модель не слышит отмену и отвечает на 66 с,
-    // а список показывается после второго поиска, на 70 с.
+    // Первый: старт 5 с, потолок 50 с; модель не слышит отмену и отвечает на 52 с - раньше
+    // списка: второй кандидат (старт 10 с) заканчивает на 54 с.
     const result = await run({
-      readMs: [50 * SECOND, 50 * SECOND],
+      readMs: [42 * SECOND, 39 * SECOND],
       deafDigest: [0],
-      digestMs: 11 * SECOND,
+      digestMs: 5 * SECOND,
       searches: [1, 1],
       searchMs: 5 * SECOND,
     });
-    expect(result.ms).toBe(70 * SECOND);
-    expect(result.digests).toEqual([false, false]);
-    expect(result.events).toHaveLength(2);
+    expect(result.ms).toBe(54 * SECOND);
+    expect(result.digests).toEqual([false, true]);
+    expect(result.events).toEqual([timeOut(0, 'digest')]);
+  });
+
+  test('чтение, оборванное потолком, - не сбой сайта; настоящий сбой - как раньше', async () => {
+    const result = await run({
+      readMs: [60 * SECOND, 0, 10 * SECOND],
+      broken: [1],
+      digestMs: 0,
+    });
+    expect(result.aborted).toBe(1);
+    expect(result.reads).toEqual([
+      { event: FETCH_ERROR, fields: { code: 'unexpected' } },
+      { event: READ_CANCELLED, fields: { code: 'unexpected' } },
+    ]);
+    expect(result.events).toEqual([timeOut(0, 'read')]);
+  });
+
+  test('сбой второго поиска: вызов падает, идущие сводки первого останавливаются', async () => {
+    const result = await run({
+      readMs: [30 * SECOND, 30 * SECOND],
+      digestMs: 0,
+      searches: [1, 1],
+      searchMs: 5 * SECOND,
+      failSearch: 1,
+    });
+    expect(result.error).toBeDefined();
+    // Сводка первого кандидата не досчитывается после ошибки вызова: её чтение оборвано.
+    expect(result.aborted).toBe(1);
+    expect(result.ms).toBe(10 * SECOND);
   });
 
   test('отмена хода во время сводок пробрасывается, как раньше', async () => {
@@ -213,5 +309,89 @@ describe('сводки схемы v2: потолок времени вызова
     expect(result.events).toEqual([]);
     // Четыре сводки по 70 с по три одновременно - два круга.
     expect(result.ms).toBe(140 * SECOND);
+  });
+});
+
+describe('сводки схемы v2: чтения кончаются раньше потолка, сводка - из прочитанного', () => {
+  const HOST = 'medlennyi.test';
+  const ok = (url: string, html: string): WebPageReadOutcome => ({
+    status: 'ok',
+    pages: [{ url, text: html.replace(/<[^>]+>/gu, ' '), html }],
+    errorCodes: [],
+    interrupted: false,
+    usage: { reads: 1, sourceDomains: [HOST], estimatedCostUsd: 0 },
+  });
+  const html = (body: string): string =>
+    `<html><head><title>Кружки</title></head><body>${body}</body></html>`;
+  const HOME =
+    '<a href="/ceny/">Цены</a><a href="/dostavka/">Доставка</a>' +
+    '<p>Компания занимается кружками с логотипом, собственное нанесение.</p>';
+  const HIT = '<p>Кружка керамическая 330 мл от 150 руб., тираж от 50 штук.</p>';
+
+  async function slowSite(hangMs: number): Promise<{
+    ms: number;
+    digests: boolean[];
+    events: string[];
+    pages: Record<string, unknown> | undefined;
+    sources: number;
+  }> {
+    const world = await buildDiscoveryWorld({
+      hitsBySearch: [[hit(HOST, 'Медленный', QUERY, '/catalog/')]],
+      pages: sitePages({ [HOST]: companyPage({ legal: 'ООО «Медленный»' }) }),
+    });
+    const { deps } = world;
+    const time = new VirtualTime(deps.clock);
+    const events: string[] = [];
+    let pages: Record<string, unknown> | undefined;
+    let sources = 0;
+    deps.log = (event, fields) => {
+      events.push(event);
+      if (event === 'supplier_digest_pages') pages = { ...fields };
+    };
+    deps.webSearchLog = (event) => events.push(event);
+    world.reader.readUrl = async (url: string, options?: { signal?: AbortSignal }) => {
+      const path = new URL(url).pathname;
+      // Страница цен висит (таймаута платформы нет): отмену слышит, как настоящее чтение.
+      await time.sleep(path === '/ceny/' ? hangMs : SECOND, options?.signal);
+      return ok(url, html(path === '/' ? HOME : path === '/catalog/' ? HIT : '<p>Доставка.</p>'));
+    };
+    deps.supplierDigestScheme = new SiteDigestSchemeV2({
+      log: (event, fields) => deps.log?.(event, fields),
+    });
+    deps.supplierDigester = {
+      async digest(input, { signal }) {
+        sources = input.sources.length;
+        await time.sleep(10 * SECOND, signal);
+        return { items: [] };
+      },
+    };
+    await time.run(() => findSuppliersForBase.execute({ query: QUERY }, deps, employeeContext()));
+    const list = sentTexts(deps).filter((text) => text.startsWith('Сводки по кандидатам'));
+    const digests = list
+      .flatMap((text) => text.split('\n\n').slice(1))
+      .map((item) => !item.includes(NO_DIGEST));
+    return { ms: time.now, digests, events, pages, sources };
+  }
+
+  test('висящая страница обрывается за запас модели до потолка, сводка есть', async () => {
+    expect(DIGEST_V2_DIGEST_RESERVE_MS).toBe(20 * SECOND);
+    const result = await slowSite(200 * SECOND);
+    expect(result.digests).toEqual([true]);
+    expect(result.events).not.toContain(TIME_OUT);
+    // Чтения до 25 с (45 - 20), модель - 10 с.
+    expect(result.ms).toBe(35 * SECOND);
+    expect(result.pages).toMatchObject({ readsStopped: true });
+    // Обрыв концом чтений - не сбой сайта и не сбой страницы.
+    expect(result.events).toContain(READ_CANCELLED);
+    expect(result.events).not.toContain(FETCH_ERROR);
+    expect(result.events).not.toContain('supplier_digest_page_failed');
+    expect(result.sources).toBeGreaterThan(0);
+  });
+
+  test('быстрый сайт конца чтений не замечает', async () => {
+    const result = await slowSite(2 * SECOND);
+    expect(result.digests).toEqual([true]);
+    expect(result.pages).toMatchObject({ readsStopped: false });
+    expect(result.events).not.toContain(READ_CANCELLED);
   });
 });

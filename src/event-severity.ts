@@ -45,6 +45,12 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   shortlist_paging_web_failed: 'warning',
   supplier_discovery: 'info',
   supplier_discovery_prepare: 'info',
+  // patch-147: вызов пополнения базы без просьбы о базе в реплике хода - штатный отказ маршрута
+  // (модель уводится в заявку), только причина без текста.
+  supplier_discovery_not_base_request: 'info',
+  // patch-147, фильтр 2а: поиск по прайсам в отборе списка/анкеты не удался - отбор идёт по
+  // категориям, сотруднику сказано «прайсы проверить не удалось»: деградация, не потеря ответа.
+  supplier_filter_prices_failed: 'warning',
   supplier_site_contacts: 'info',
   // П.4 и 5: сводка по кандидатам и отраслевые сайты. Сбой не мешает пополнению базы, сводки
   // просто нет. Отброшенные адреса списка - ошибка в настройке, её должен увидеть владелец.
@@ -70,8 +76,10 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_digest_embed_failed: 'warning',
   supplier_digest_page_failed: 'info',
   // patch-145: сводки схемы v2 не успели к потолку времени вызова (только числа); список
-  // показан, у части кандидатов «Сводки нет».
+  // показан, у части кандидатов «Сводки нет». С patch-147 - по кандидату (этап и хэш хоста).
   supplier_digest_time_out: 'warning',
+  // patch-147: чтение страницы оборвано потолком сводки - не сбой сайта (`web_fetch_error`).
+  supplier_digest_read_cancelled: 'info',
   industry_sites: 'info',
   industry_sites_search_failed: 'warning',
   industry_sites_read_failed: 'warning',
@@ -114,6 +122,13 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   site_template_send_failed: 'serious',
   // Этап 167: повторная выдача той же версии в том же ходе пропущена.
   site_template_send_skipped: 'info',
+  // patch-147: в пустом шаблоне после замены меток остались `{{`/`}}` - файл не ушёл, сотрудник
+  // шаблона не получил (serious, как не дошедший документ). Рендер сборки не дотянулся до поля,
+  // пустой шаблон собрал код по тем же правилам - файл ушёл (warning).
+  template_blank_tags_left: 'serious',
+  template_blank_render_fallback: 'warning',
+  // patch-147: CHAT_DRAFT_STREAMING=false - ответ без черновика одним сообщением (при старте).
+  chat_draft_streaming_off: 'info',
   web_hit_classify_implausible: 'warning',
   intake_task_read_denied: 'warning',
   intake_deal_read_denied: 'warning',

@@ -2147,9 +2147,10 @@ docker run --rm --network "container:$APP" --memory 768m --user "$(id -u):$(id -
 Замер «до выкатки .8» - на образе .7 (текущий бой) с новым кодом поверх образа `:ro`: каталог
 инструмента и все файлы приложения, изменённые после образа (список - `eval/model-answers/
 mounts.ts`, полноту по графу импортов сверяет `mounts.test.ts`). После выкатки .8 (patch-145)
-образ - .8 (`RELEVANCE_IMAGE_COMMIT` = b660158), тома ниже - файлы, изменённые после него в
-интеграции patch-145 (`SRC` - копия ветки `feature/integration-145`). Сеть и окружение контейнера
-`app`, база - только чтение. Запускает связной, только по разрешению владельца на траты. Три
+образ - .8 (`RELEVANCE_IMAGE_COMMIT` = b660158), с patch-147 - образ .9 (25b3f51): тома ниже -
+файлы графа замера, изменённые после .9 (`SRC` - копия ветки с patch-147). Сеть и окружение
+контейнера `app`, база - только чтение. Запускает связной, только по разрешению владельца на
+траты. Три
 запуска на тех же входах (запрос «кружки с логотипом 300 шт», `--calls relevance`): новый
 промпт; плюс `--temperature 0`; плюс `--recheck`.
 
@@ -2158,7 +2159,7 @@ set -euo pipefail
 APP="$(docker ps -q --filter label=com.docker.compose.project=<проект> \
   --filter label=com.docker.compose.service=app)"
 IMG="$(docker inspect -f '{{.Image}}' "$APP")"
-SRC=<копия ветки feature/integration-145 на сервере>
+SRC=<копия ветки интеграции patch-147 на сервере>
 EXPECT=<эталон связного expect.tsv на сервере, права 600>
 test -f "$EXPECT"
 measure() {
@@ -2169,39 +2170,28 @@ measure() {
   docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
-    -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
-    -v "$SRC/src/agents/order-calc/contract-offer-kind.ts:/app/project/src/agents/order-calc/contract-offer-kind.ts:ro" \
-    -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
-    -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
-    -v "$SRC/src/agents/order-calc/reply-matching.ts:/app/project/src/agents/order-calc/reply-matching.ts:ro" \
-    -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
-    -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
-    -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
-    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
-    -v "$SRC/src/agents/suppliers/supplier-template.ts:/app/project/src/agents/suppliers/supplier-template.ts:ro" \
-    -v "$SRC/src/agents/suppliers/update-form-guide.ts:/app/project/src/agents/suppliers/update-form-guide.ts:ro" \
+    -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro" \
+    -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
+    -v "$SRC/src/agents/documents/prepare-supplier-document.ts:/app/project/src/agents/documents/prepare-supplier-document.ts:ro" \
+    -v "$SRC/src/agents/documents/prompt.ts:/app/project/src/agents/documents/prompt.ts:ro" \
+    -v "$SRC/src/agents/documents/registry-check.ts:/app/project/src/agents/documents/registry-check.ts:ro" \
+    -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro" \
+    -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
     -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
-    -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
-    -v "$SRC/src/assembly/direct-route-threads.ts:/app/project/src/assembly/direct-route-threads.ts:ro" \
-    -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
+    -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro" \
+    -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro" \
+    -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
+    -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
+    -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
+    -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro" \
+    -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/call-thread.ts:/app/project/src/kit/adapters/litellm/call-thread.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-file-date-model-fallback.ts:/app/project/src/kit/adapters/litellm/price-file-date-model-fallback.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:/app/project/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-mail-model-assessor.ts:/app/project/src/kit/adapters/litellm/price-mail-model-assessor.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:/app/project/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/supplier-model-rater.ts:/app/project/src/kit/adapters/litellm/supplier-model-rater.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:/app/project/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:ro" \
-    -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro" \
-    -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
-    -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
-    -v "$SRC/src/kit/ports/contract-offer-kind.ts:/app/project/src/kit/ports/contract-offer-kind.ts:ro" \
-    -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
-    -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
+    -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
+    -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
+    -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2362,12 +2352,15 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   ответа модели), `byModel`, `byFallback`, `modelMatched`, `wordsConfirmed`, `wordsRejected`,
   `overLimit`, `calls`, `failedCalls`, `echoMismatch`, `echoRetryCalls`.
 
-Замер до включения - на образе .8 (текущий бой) с новым кодом поверх образа `:ro`: каталоги
+Замер до включения - на образе .9 (текущий бой, `KIND_IMAGE_COMMIT` = 25b3f51) с новым кодом
+поверх образа `:ro`: каталоги
 замеров (`eval` в образ не копируется; сборка app и учёт ответов - общие с замером 5ц) и все
 файлы приложения, изменённые после образа (список - `eval/contract-offer-kind/mounts.ts`,
-полноту по графу импортов сверяет `mounts.test.ts`). Сеть и окружение контейнера
-`app` (нужен `WEB_PAGE_MODEL_ROUTE=true`, иначе замер выходит с кодом 3), база - только чтение
-(`listPage`, `getCards`). Запускает связной, только по разрешению владельца на траты. Два
+полноту по графу импортов сверяет `mounts.test.ts`). С patch-147 образ - .9 (25b3f51, бой после
+выкатки .9): тома - файлы графа замера, изменённые после .9 (`SRC` - копия ветки с patch-147).
+Сеть и окружение контейнера `app` (нужен `WEB_PAGE_MODEL_ROUTE=true`, иначе замер выходит с
+кодом 3), база - только чтение (`listPage`, `getCards`). Запускает связной, только по разрешению
+владельца на траты. Два
 запуска: эталон связного (`match|nomatch<TAB>товар<TAB>предложение`, права 600) и запрос по базе
 боя.
 
@@ -2376,7 +2369,7 @@ set -euo pipefail
 APP="$(docker ps -q --filter label=com.docker.compose.project=<проект> \
   --filter label=com.docker.compose.service=app)"
 IMG="$(docker inspect -f '{{.Image}}' "$APP")"
-SRC=<копия ветки feature/integration-145 на сервере>
+SRC=<копия ветки интеграции patch-147 на сервере>
 EXPECT=<эталон связного kind-expect.tsv на сервере, права 600>
 test -f "$EXPECT"
 measure() {
@@ -2388,39 +2381,28 @@ measure() {
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/contract-offer-kind:/app/project/eval/contract-offer-kind:ro" \
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
-    -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
-    -v "$SRC/src/agents/order-calc/contract-offer-kind.ts:/app/project/src/agents/order-calc/contract-offer-kind.ts:ro" \
-    -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
-    -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
-    -v "$SRC/src/agents/order-calc/reply-matching.ts:/app/project/src/agents/order-calc/reply-matching.ts:ro" \
-    -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
-    -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
-    -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
-    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
-    -v "$SRC/src/agents/suppliers/supplier-template.ts:/app/project/src/agents/suppliers/supplier-template.ts:ro" \
-    -v "$SRC/src/agents/suppliers/update-form-guide.ts:/app/project/src/agents/suppliers/update-form-guide.ts:ro" \
+    -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro" \
+    -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
+    -v "$SRC/src/agents/documents/prepare-supplier-document.ts:/app/project/src/agents/documents/prepare-supplier-document.ts:ro" \
+    -v "$SRC/src/agents/documents/prompt.ts:/app/project/src/agents/documents/prompt.ts:ro" \
+    -v "$SRC/src/agents/documents/registry-check.ts:/app/project/src/agents/documents/registry-check.ts:ro" \
+    -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro" \
+    -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
     -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
-    -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
-    -v "$SRC/src/assembly/direct-route-threads.ts:/app/project/src/assembly/direct-route-threads.ts:ro" \
-    -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
+    -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro" \
+    -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro" \
+    -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
+    -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
+    -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
+    -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro" \
+    -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/call-thread.ts:/app/project/src/kit/adapters/litellm/call-thread.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-file-date-model-fallback.ts:/app/project/src/kit/adapters/litellm/price-file-date-model-fallback.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:/app/project/src/kit/adapters/litellm/price-file-supplier-model-judge.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-mail-model-assessor.ts:/app/project/src/kit/adapters/litellm/price-mail-model-assessor.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:/app/project/src/kit/adapters/litellm/supplier-mail-model-classifier.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/supplier-model-rater.ts:/app/project/src/kit/adapters/litellm/supplier-model-rater.ts:ro" \
-    -v "$SRC/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:/app/project/src/kit/adapters/litellm/supplier-reply-model-matcher.ts:ro" \
-    -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro" \
-    -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
-    -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
-    -v "$SRC/src/kit/ports/contract-offer-kind.ts:/app/project/src/kit/ports/contract-offer-kind.ts:ro" \
-    -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
-    -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
+    -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
+    -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
+    -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
 }
@@ -2473,6 +2455,26 @@ measure request --runs 3 --request "кружка с логотипом" --max-co
   удаляются никогда (к ним обращаются каждый день). Проверка после включения (раз в неделю):
   `docker compose ... exec pseudonymizer du -h /data/pseudonymizer.sqlite3`; рост больше
   ~15 МБ в неделю - сообщить владельцу (выключить переменную или сократить срок хранения).
+
+## 5ю. patch-147: реестр договоров проверяет код при сборке договора и NDA
+- Зачем: живая жалоба 09.12 - на «заполни NDA с поставщиком …» агент отвечал «номер основного
+  договора посмотрите в реестре»: для NDA модель реестр не вызывала. Теперь
+  `prepareSupplierDocument` (договор и NDA) сам читает реестры «Прагматика» и «Мастер Гифтс» тем
+  же кодом, что `searchContractRegistry`, по названию (без формы собственности, целым словом) и
+  ИНН поставщика; итог - `registryCheck` (found / not_found / unavailable, реестры и годы,
+  совпадения: реестр, строка, номер, дата) и готовая фраза `summary` для ответа сотруднику.
+- Годы: текущий и предыдущий по часам приложения (в январе файла нового года ещё нет). Файл
+  «<год> год Реестр заключенных договоров <юрлицо>» ищется в папке реестров и в её подпапке
+  «Реестры договоров <год>» (не глубже `REGISTRY_SEARCH_MAX_DEPTH`). Нет файла одного года - итог
+  по найденным, в фразе только реально проверенные годы и какие не найдены.
+- NDA: ровно один основной договор с поставщиком в реестре юрлица шаблона (запись с номером, не
+  NDA, не соглашение, не спецификация, не приложение) - его номер и дата ложатся в
+  `contract_number`/`contract_date` (источник в фразе: реестр, строка N; «строка» - номер строки
+  прочитанной таблицы, заголовок - строка 1). Несколько или ни одного - маркеры. Номер и дату,
+  названные сотрудником, реестр не перекрывает.
+- Переменных и миграций нет: нужен прежний `CONTRACT_REGISTRY_PATH` (на бою
+  `files:<каталог реестров>`). Реестр не найден или не читается - документ всё равно собирается,
+  `registryCheck.status=unavailable` с точной причиной. Откат - прежний образ.
 
 ## 6. Известные хвосты
 

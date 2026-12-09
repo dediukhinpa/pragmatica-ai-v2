@@ -33,6 +33,7 @@ import {
   loadSent,
 } from '../../src/agents/order-calc/state';
 import { noteEmployeeMessage } from '../../src/agents/documents/employee-messages';
+import { noteDiscoveryIntent } from '../../src/supplier-discovery-intent';
 import { ORDER_CALC_AGENT_ID, type OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import { PRICES_AGENT_ID } from '../../src/agents/prices/deps';
 import { createOrderCalcAgent } from '../../src/agents/order-calc/declaration';
@@ -273,6 +274,7 @@ export async function buildOrderCalcEnvironment(
   // Карточки поставщиков (этап 224): те же заглушки, что у агента документов; запись карточек
   // разрешена условному сотруднику кейса, ограничивает не право, а код инструмента.
   const cards = testCase.state.supplierCards;
+  const discovery = testCase.state.supplierDiscovery === true;
   const photos = testCase.state.chatPhotos;
   if (cards) {
     access.allow({
@@ -412,11 +414,16 @@ export async function buildOrderCalcEnvironment(
     // запроса поставщикам (он готовится только по ходу сотрудника) закрыты
     runContext: { initiator: { kind: 'user' as const, userId: EVAL_MANAGER_USER } },
     probe: (name, arg) => runProbe('order-calc', probes, name, arg),
-    // Как насос чата: текст сообщения сотрудника запоминается для сверки реквизитов карточки.
-    ...(cards
+    // Как насос чата: текст сообщения сотрудника запоминается для сверки реквизитов карточки, а
+    // признаки реплики (без текста) - для маршрута «пополнение базы или заявка» (patch-147).
+    ...(cards || discovery
       ? {
-          beforeRun: (threadId: string, request: string) =>
-            noteEmployeeMessage(deps.state, threadId, request),
+          beforeRun: async (threadId: string, request: string) => {
+            if (cards) await noteEmployeeMessage(deps.state, threadId, request);
+            if (discovery) {
+              await noteDiscoveryIntent(deps.state, threadId, request, deps.clock.now());
+            }
+          },
         }
       : {}),
     // Выбор менеджер пишет текстом в новом ходе (кнопок и приостановки нет).
@@ -426,6 +433,8 @@ export async function buildOrderCalcEnvironment(
     // кнопки «Готово».
     // Кнопка несёт отпечаток своего вопроса, как в настоящем чате.
     beforeFollowUp: async (threadId, followUp): Promise<FollowUpHandling | void> => {
+      // Реплика следующего хода: хук чата перезаписывает признаки маршрута пополнения базы.
+      if (discovery) await noteDiscoveryIntent(deps.state, threadId, followUp, deps.clock.now());
       const ask = await loadChoiceAsk(deps.state, threadId);
       if (ask === null) return;
       const text = renderPickPlaceholders(followUp, ask.requestId, ask.version);

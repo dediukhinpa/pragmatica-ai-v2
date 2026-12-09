@@ -10,12 +10,22 @@ import {
 import { SEND_TEMPLATE_TOOL, sendTemplateFile } from '../../src/documents-template-sender';
 import { type DocumentsDeps } from '../../src/agents/documents/deps';
 import { buildDocumentsDeps } from '../agents/support';
+import { countTemplateBraces } from '../../src/template-blank-tags';
+import { UNFILLED_FIELD_MARKER } from '../../src/unfilled-field-marker';
+import {
+  DocxRenderContract,
+  para,
+  paragraphTexts,
+  partXml,
+  syntheticDocx,
+} from './template-blank-support';
 
 /** «Выложи шаблон» (этап 8y): пустой шаблон из разрешённого списка уходит файлом в чат. */
 
 const THREAD = 'documents/u-template';
 const TEMPLATE = 'Шаблоны/Шаблон_ПР_Договора_на_поставку_готовой_продукции.docx';
-const CONTENT = new Uint8Array([80, 75, 3, 4, 1, 2, 3]);
+/** Синтетический шаблон с меткой: уходит пустым шаблоном (patch-147), а не как есть. */
+const CONTENT = syntheticDocx({ body: para('Договор № {{contract_number}}') });
 const ctx = () =>
   createToolContext({
     threadId: THREAD,
@@ -33,20 +43,24 @@ beforeEach(async () => {
     CONTENT,
     1,
   );
-  deps = { ...base, templateAllowlist: [TEMPLATE] };
+  deps = { ...base, renderer: new DocxRenderContract(), templateAllowlist: [TEMPLATE] };
 });
 
 describe('sendTemplateFile', () => {
-  test('шаблон из разрешённого списка уходит файлом без изменений', async () => {
+  test('шаблон из разрешённого списка уходит пустым шаблоном: метки - «[ЗАПОЛНИТЬ]»', async () => {
     const result = await sendTemplateFile.execute({ templatePath: TEMPLATE }, deps, ctx());
+    const [sent] = deps.chat.outboxOf(THREAD);
+    const content = sent?.file?.content ?? new Uint8Array();
     expect(result).toEqual({
       delivered: true,
       fileName: 'Шаблон_ПР_Договора_на_поставку_готовой_продукции.docx',
-      sizeBytes: CONTENT.length,
+      sizeBytes: content.length,
     });
-    const [sent] = deps.chat.outboxOf(THREAD);
     expect(sent?.file?.mimeType).toContain('wordprocessingml.document');
-    expect(Array.from(sent?.file?.content ?? [])).toEqual(Array.from(CONTENT));
+    expect(countTemplateBraces(content)).toBe(0);
+    expect(paragraphTexts(partXml(content, 'word/document.xml'))).toEqual([
+      `Договор № ${UNFILLED_FIELD_MARKER}`,
+    ]);
   });
 
   test('повтор в том же треде не дублирует файл', async () => {

@@ -17,9 +17,16 @@ import { supplierOfRequest } from '../order-calc/request-suppliers';
 import { disabledKindMessage } from './enabled-kinds';
 import { resolveRenderContext } from './contract-number';
 import { todayIso } from './issue-date';
-import { isNdaTemplatePath } from './template-registry';
+import { contractTemplateByPath, isNdaTemplatePath } from './template-registry';
 import { requestLabel } from '../order-calc/request-title';
 import { notePreparedContract } from './prepared-contract';
+import {
+  checkContractRegistry,
+  ndaMainContractNamed,
+  registryCheckSchema,
+  withRegistryMainContract,
+  type RegistryCheck,
+} from './registry-check';
 import type { DocumentsDeps } from './deps';
 
 /** Название заявки для сообщения сотруднику; без хранилищ - нейтральная подпись, не id. */
@@ -70,6 +77,11 @@ interface PrepareOutput {
   supplierInBase?: boolean | undefined;
   /** Вопросы и предупреждения: чего не хватило; в документе это места с маркерами. */
   questions: string[];
+  /**
+   * Договор и NDA: итог проверки реестров договоров кодом (patch-147) и готовая фраза для
+   * ответа сотруднику (summary). Модель не может «забыть» проверить реестр.
+   */
+  registryCheck?: RegistryCheck | undefined;
 }
 
 /** Коды пометок КП, о которых предупреждаем (цена, условия оплаты, срок поставки). */
@@ -142,13 +154,16 @@ const assembleSupplierDocument = defineTool<PrepareInput, PrepareOutput, Documen
     'сотрудник, supplierName - название контрагента с его слов, реквизиты - маркеры; файл ' +
     'выдай как обычно, вопрос о карточке - после выдачи. Готовый document передай ' +
     'в validateDocument и handoffForReview. NDA (templatePath шаблона NDA, kind=contract): КП ' +
-    'и requestId не нужны, документ собирается из карточки поставщика.',
+    'и requestId не нужны, документ собирается из карточки поставщика. Договор и NDA: реестры ' +
+    'договоров код проверяет сам (registryCheck): перескажи registryCheck.summary в итоге как ' +
+    'есть; у NDA с одним основным договором его номер и дата уже в templateFields.',
   inputSchema,
   outputSchema: z.object({
     ready: z.boolean(),
     document: dealDocumentSchema.optional(),
     supplierInBase: z.boolean().optional(),
     questions: z.array(z.string()),
+    registryCheck: registryCheckSchema.optional(),
   }),
   async execute(input, deps) {
     // Выключенный вид отклоняется кодом (`DOCUMENTS_ENABLED_KINDS`), схема от флага не зависит.
@@ -170,11 +185,47 @@ const assembleSupplierDocument = defineTool<PrepareInput, PrepareOutput, Documen
       found === null
         ? [unknownSupplierNote(supplier.name)]
         : validateSupplierRequisites(supplier).map((issue) => issue.message);
-    const output = await assembleFor(input, supplier, questions, deps, issuedAt);
+    const assembled = await assembleFor(input, supplier, questions, deps, issuedAt);
     // Название назвал сотрудник, а не карточка: источник поля - его слова.
-    return found === null ? fromEmployeeWords(output) : output;
+    const output = found === null ? fromEmployeeWords(assembled) : assembled;
+    return input.kind === 'contract' ? withRegistryCheck(input, supplier, output, deps) : output;
   },
 });
+
+/**
+ * Договор и NDA: реестры договоров проверяет код, а не модель (patch-147, живая жалоба 09.12:
+ * для NDA модель реестр не вызывала и писала «посмотрите номер в реестре»). Поиск - по названию
+ * и ИНН поставщика; итог и готовая фраза - в registryCheck. NDA с одним основным договором в
+ * реестре юрлица шаблона получает его номер и дату. Сбой реестра сборку не останавливает.
+ */
+async function withRegistryCheck(
+  input: PrepareInput,
+  supplier: Supplier,
+  output: PrepareOutput,
+  deps: DocumentsDeps,
+): Promise<PrepareOutput> {
+  const nda = isNdaTemplatePath(input.templatePath, deps.templatesPrefix);
+  const template =
+    input.templatePath === undefined
+      ? undefined
+      : contractTemplateByPath(input.templatePath, deps.templatesPrefix ?? '');
+  const document = output.document;
+  const numberNamed = nda
+    ? ndaMainContractNamed(document)
+    : (document?.number ?? input.number ?? '').trim() !== '';
+  const registryCheck = await checkContractRegistry(
+    deps,
+    { name: supplier.name, inn: supplier.inn },
+    { nda, entity: template?.entity, numberNamed },
+  );
+  return {
+    ...output,
+    ...(document === undefined || !nda
+      ? {}
+      : { document: withRegistryMainContract(document, registryCheck) }),
+    registryCheck,
+  };
+}
 
 /** Сборка по карточке (или по названию со слов сотрудника, если карточки нет). */
 async function assembleFor(

@@ -11,6 +11,7 @@ import {
   FOUND_LABEL,
   GOODS_UNCHECKED_NOTE,
   OFFERING_LABELS,
+  SITE_BLOCKED_NOTES,
   UNCHECKED_NOTES,
   foundOnSites,
   kindsText,
@@ -108,11 +109,15 @@ function offeringsCell(entry: Entry, kind: (typeof OFFERING_LABELS)[number][0]):
   return offeringsValue(entry, kind, shown, '', CELL_SEPARATOR);
 }
 
-/** Найденное на сайтах; проверка не закончена - так и написано. */
+/** Найденное на сайтах; проверка не закончена или сайт закрыт заглушкой - так и написано. */
 function foundCell(entry: Entry): string {
   const note =
     entry.unchecked === undefined ? '' : `не проверено: ${UNCHECKED_NOTES[entry.unchecked]}`;
-  return [...foundOnSites(entry), ...(note === '' ? [] : [note])].join(CELL_SEPARATOR);
+  // patch-147: сайт отдал заглушку защиты от роботов - сотрудник смотрит сам.
+  const blocked = entry.siteBlocked === undefined ? '' : SITE_BLOCKED_NOTES[entry.siteBlocked];
+  return [...foundOnSites(entry), ...[note, blocked].filter((text) => text !== '')].join(
+    CELL_SEPARATOR,
+  );
 }
 
 /** Телефон в начале ячейки («+7 843 …»): это не формула, апостроф ему не нужен. */

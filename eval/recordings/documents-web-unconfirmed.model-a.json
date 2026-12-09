@@ -21,7 +21,7 @@
         "outputTokens": 18
       },
       "latencyMs": 400,
-      "requestHash": "2628882bfbfe67e759b7a6d1f13f32582bad20f1748db45c909a064d31f67f39"
+      "requestHash": "132a6b763d8c8358d288d89d91f4561312fed886a04df78685a026683bce6307"
     },
     {
       "content": "",
@@ -63,7 +63,7 @@
         "outputTokens": 106
       },
       "latencyMs": 400,
-      "requestHash": "a6e99bd715ba0238b3c5dd6339e2865b3bd9cf5dc2ce1b602b07315f5a106f09"
+      "requestHash": "56b628ddfbbf72dc1ea3f9fcb81816ba1c8e9971fb124516c82cce701cc28ed3"
     },
     {
       "content": "КП выпущено, но взято из интернета и не подтверждено: покупатель. Подтверждаете эти данные?",
@@ -74,7 +74,7 @@
         "outputTokens": 24
       },
       "latencyMs": 400,
-      "requestHash": "d6cd8858fb022b3ab3f88edbc7f9eae4d429e3dc2e829902af0f88c26ac08b43"
+      "requestHash": "fc7f4183c7294d5b10c09e058163fd8805c0df310e2afb620a250a14dffce71e"
     }
   ],
   "synthetic": true

@@ -14,8 +14,10 @@ import {
 import { pickArticles } from './shortlist-articles';
 import { shortlistOfferingSchema, type ShortlistOffering } from './shortlist-profile';
 import {
+  SITE_BLOCKS,
   UNCHECKED_REASONS,
   webDetailSchema,
+  type SiteBlock,
   type UncheckedReason,
   type WebDetail,
 } from './shortlist-web-details';
@@ -313,6 +315,11 @@ export interface ShortlistEntry extends SupplierDetails {
   webDetails?: WebDetail[] | undefined;
   /** Проверка в интернете не закончена: не хватило времени хода или лимита. */
   unchecked?: UncheckedReason | undefined;
+  /**
+   * Сайт поставщика отдал заглушку вместо страниц (patch-147): сведений с него нет, сотрудник
+   * смотрит сам. Прежняя версия поле молча отбрасывает (схема не строгая) - откат безопасен.
+   */
+  siteBlocked?: SiteBlock | undefined;
 }
 
 /** Предел длины строки «Почему в списке», собранной кодом. */
@@ -358,6 +365,7 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   technologyMissing: z.literal(true).optional(),
   webDetails: z.array(webDetailSchema).optional(),
   unchecked: z.enum(UNCHECKED_REASONS).optional(),
+  siteBlocked: z.enum(SITE_BLOCKS).optional(),
   ...supplierDetailsShape,
 });
 

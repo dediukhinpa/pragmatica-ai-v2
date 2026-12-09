@@ -28,6 +28,7 @@ import {
 import {
   WEB_DETAILS_PER_KIND,
   WEB_DETAIL_URL_MAX_CHARS,
+  type SiteBlock,
   type UncheckedReason,
   type WebDetail,
   type WebDetailKind,
@@ -40,6 +41,7 @@ import {
   type QuoteOptions,
   type QuoteSubject,
 } from './page-quotes';
+import { siteBlockOfPages } from './supplier-digest-v2';
 import {
   mentionsCompany,
   namePattern,
@@ -359,17 +361,32 @@ interface Run {
   inns: ReadonlyMap<string, string>;
 }
 
-/** Страницы собственного сайта. Сбой чтения - страниц нет; отказ по лимиту отмечается. */
-async function readOwnPages(run: Run, host: string, onLimited: () => void): Promise<WebPage[]> {
+/** Что известно о сайте поставщика после чтения. */
+interface OwnSite {
+  onLimited: () => void;
+  /** Сайт отдал заглушку вместо страниц (patch-147). */
+  onBlocked: (block: SiteBlock) => void;
+}
+
+/**
+ * Страницы собственного сайта. Сбой чтения - страниц нет; отказ по лимиту отмечается. Заглушка
+ * защиты от роботов на всех прочитанных страницах (patch-147) - страниц нет, строка отмечается:
+ * цитат из заглушки не бывает, а сотрудник должен знать, что смотреть сайт надо самому.
+ */
+async function readOwnPages(run: Run, host: string, own: OwnSite): Promise<WebPage[]> {
   const { deps, context } = run;
   try {
     const outcome = await runAuditedWebPageRead(deps, context, host, {
       catalog: { words: run.wanted.products },
     });
-    if (outcome.failureCode === WEB_FETCH_RATE_LIMITED) onLimited();
+    if (outcome.failureCode === WEB_FETCH_RATE_LIMITED) own.onLimited();
     const domain = registrableDomain(host);
     // Сайт переехал на чужой домен: чей он теперь, неизвестно.
-    return outcome.pages.filter((page) => registrableDomain(page.url) === domain);
+    const pages = outcome.pages.filter((page) => registrableDomain(page.url) === domain);
+    const block = siteBlockOfPages(pages);
+    if (block === undefined) return pages;
+    own.onBlocked(block);
+    return [];
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
     deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
@@ -386,6 +403,7 @@ async function checkSupplier(
   { entry, needs, links }: Target,
   save: (details: readonly WebDetail[]) => void,
   saveLinks: (found: ArticleLinks) => void,
+  saveBlock: (block: SiteBlock) => void,
 ): Promise<boolean> {
   const { deps, context, industry } = run;
   const checkedAt = deps.clock.now().toISOString();
@@ -406,7 +424,8 @@ async function checkSupplier(
     save(found);
   };
   const host = ownHostOf(deps, entry);
-  const ownPages = host === '' ? [] : await readOwnPages(run, host, onLimited);
+  const own: OwnSite = { onLimited, onBlocked: saveBlock };
+  const ownPages = host === '' ? [] : await readOwnPages(run, host, own);
   collect(ownPages, needs, true);
   // Ссылки на карточки артикулов - только с сайта поставщика: на других сайтах их быть не может.
   if (links) saveLinks(articleLinksFrom(ownPages, entry.articles ?? [], entry.website));
@@ -464,6 +483,7 @@ export function createShortlistWebDetails(
     const budget: IndustryBudget = { searchesLeft: searches };
     const found = new Map<string, readonly WebDetail[]>();
     const linksFound = new Map<string, ArticleLinks>();
+    const blocked = new Map<string, SiteBlock>();
     // Пока строка не проверена до конца, она помечена; проверенная пометку теряет.
     const unchecked = new Map<string, UncheckedReason>(
       targets.map(({ entry }, index) => [entry.supplierId, index < granted ? 'time' : 'limit']),
@@ -483,6 +503,9 @@ export function createShortlistWebDetails(
             },
             (links) => {
               if (bounded.signal?.aborted !== true && links.size > 0) linksFound.set(id, links);
+            },
+            (block) => {
+              if (bounded.signal?.aborted !== true) blocked.set(id, block);
             },
           );
           if (bounded.signal?.aborted === true) return;
@@ -504,14 +527,17 @@ export function createShortlistWebDetails(
       found: [...found.values()].reduce((sum, details) => sum + details.length, 0),
       links: [...linksFound.values()].reduce((sum, links) => sum + links.size, 0),
       unchecked: unchecked.size,
+      blocked: blocked.size,
     });
     return entries.map((entry) => {
       const details = found.get(entry.supplierId) ?? [];
       const reason = entry.unchecked ?? unchecked.get(entry.supplierId);
+      const block = blocked.get(entry.supplierId);
       return {
         ...withArticleLinks(entry, linksFound.get(entry.supplierId)),
         ...(details.length === 0 ? {} : { webDetails: [...details] }),
         ...(reason === undefined ? {} : { unchecked: reason }),
+        ...(block === undefined ? {} : { siteBlocked: block }),
       };
     });
   };
