@@ -181,6 +181,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     stepTextOnRun: !draftStreaming,
     // patch-147: рассуждения модели на латинице вырезаются из итога у всех агентов.
     foreignGuard: project.REPLY_REASONING_GUARD_ENABLED === 'true',
+    // patch-147: текст шагов отделяется у всех агентов и на всех путях (run, resume тоже).
+    allAgents: project.STEP_TEXT_ALL_AGENTS_ENABLED === 'true',
     pricesAgentId: PRICES_AGENT_ID,
     log: services.log,
   });

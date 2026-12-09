@@ -282,12 +282,20 @@ describe('сборка и насос чата (контракт ChatPump 1.3.3)'
   });
 
   test('сборка: false - текст шагов прайсов отделяется и в run, true - run прежний', async () => {
-    composeWith({ [VARIABLE]: 'false' });
+    composeWith({ [VARIABLE]: 'false', STEP_TEXT_ALL_AGENTS_ENABLED: 'false' });
     const off = scripted(PRICES_AGENT_ID);
     expect((await off.runtime.run(off.spec, THREAD, 'правь')).output).toBe('B');
-    composeWith({});
+    composeWith({ STEP_TEXT_ALL_AGENTS_ENABLED: 'false' });
     const on = scripted(PRICES_AGENT_ID);
     expect((await on.runtime.run(on.spec, THREAD, 'правь')).output).toBe('AB');
+  });
+
+  test('сборка по умолчанию (все агенты): run отделяет текст шагов и с черновиком', async () => {
+    composeWith({});
+    for (const id of [PRICES_AGENT_ID, 'documents']) {
+      const agent = scripted(id);
+      expect((await agent.runtime.run(agent.spec, THREAD, 'правь')).output).toBe('B');
+    }
   });
 });
 

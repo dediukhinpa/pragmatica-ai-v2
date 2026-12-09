@@ -116,6 +116,8 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   // Этап 9u: один файл правки прайса за ход и разделение текста шагов; включено по умолчанию.
   ['PRICE_FILE_ONCE_PER_TURN_ENABLED', 'true'],
   ['STEP_TEXT_SEPARATE_ENABLED', 'true'],
+  // patch-147: отделение текста шагов у всех агентов и на всех путях; включено по умолчанию.
+  ['STEP_TEXT_ALL_AGENTS_ENABLED', 'true'],
   // patch-147: страховка итога от рассуждений модели на латинице; включено по умолчанию.
   ['REPLY_REASONING_GUARD_ENABLED', 'true'],
   // Этап 9v: сканы читаются и обрабатываются; включено по умолчанию (false - выключатель).

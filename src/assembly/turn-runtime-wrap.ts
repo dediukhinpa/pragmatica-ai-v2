@@ -25,7 +25,10 @@ import {
  *    Ход, закончившийся исключением или закрытый досрочно, отправляет собранное с пометкой.
  * 2. Для агента прайсов промежуточный текст шагов («отправляю копию заново») не склеивается с
  *    итогом: между шагами в поток уходит разделитель, а итог `done` - только текст после
- *    последнего вызова инструмента.
+ *    последнего вызова инструмента. С patch-147 (`allAgents`) - для всех агентов и на всех путях:
+ *    `run` и `resume` идут потоком.
+ * 3. patch-147 (`foreignGuard`): из итога хода сотрудника вырезаются рассуждения модели на
+ *    латинице (`dropForeignParagraphs`), у всех агентов и на всех путях.
  *
  * Ставится на прототип `MastraAgentRuntime` один раз за процесс и вызывает «прежний» метод, какой
  * бы он ни был: защита от пустого ответа (`empty-reply-guard.ts`) стоит на тех же методах, порядок
@@ -61,6 +64,14 @@ export interface TurnRuntimeWrapOptions {
    * на латинице (`dropForeignParagraphs`). Нет - итог прежний.
    */
   foreignGuard?: boolean | undefined;
+  /**
+   * `STEP_TEXT_ALL_AGENTS_ENABLED` (patch-147, при `stepTextEnabled`): текст шагов отделяется в
+   * ходе сотрудника у ВСЕХ агентов и на всех путях: `stream` и `streamResume` - как у прайсов,
+   * `run` и `resume` идут тем же потоком (иначе Mastra склеивает текст всех шагов в итог). Итог -
+   * текст после последнего инструмента; приписка внутренней защиты (лимит ответа) сохраняется.
+   * Нет - отделение только у агента прайсов, как в 9u (байт в байт).
+   */
+  allAgents?: boolean | undefined;
   /** Журнал службы; нет - события не пишутся. */
   log?: WrapLog | undefined;
 }
@@ -78,6 +89,7 @@ const current: TurnRuntimeWrapOptions = {
   pricesAgentId: '',
   stepTextOnRun: false,
   foreignGuard: false,
+  allAgents: false,
   log: undefined,
 };
 
@@ -90,9 +102,18 @@ function isEmployeeTurn(options: AgentRunOptions | undefined): boolean {
   return context.initiator?.kind !== 'scheduler';
 }
 
-/** Ход сотрудника у агента прайсов при включённом отделении текста шагов. */
+/**
+ * Ход сотрудника, в котором отделяется текст шагов: агент прайсов (9u) или любой агент при
+ * `allAgents` (patch-147).
+ */
 function separatesSteps(spec: AgentRunSpec, options: AgentRunOptions | undefined): boolean {
-  return isEmployeeTurn(options) && current.stepTextEnabled && spec.id === current.pricesAgentId;
+  if (!isEmployeeTurn(options) || !current.stepTextEnabled) return false;
+  return current.allAgents === true || spec.id === current.pricesAgentId;
+}
+
+/** Возобновление хода сотрудника: агента не знаем, поэтому только при `allAgents`. */
+function resumeSeparatesSteps(options: AgentRunOptions | undefined): boolean {
+  return isEmployeeTurn(options) && current.stepTextEnabled && current.allAgents === true;
 }
 
 /** Ход дочитанного потока: итог события `done`; поток без итога - сбой, как у насоса. */
@@ -176,10 +197,53 @@ export function withLastSegmentOnly(
   return { ...result, output: last.trim() };
 }
 
+/**
+ * Итог без промежуточных текстов для всех агентов (patch-147). Итог - текст после последнего
+ * инструмента; срезаются только тексты прежних шагов, найденные подряд в начале итога (склейка
+ * шагов), поэтому приписка внутренней защиты в конце итога сохраняется. Итог не начинается с
+ * прежних шагов (поток Mastra уже отдал только последний шаг; итог заменён защитой пустого
+ * ответа) - он не меняется. Событие `step_text_dropped`: число прежних сегментов и срезанных
+ * символов (текст в журнал не идёт).
+ */
+export function withLastSegmentKept(
+  result: AgentRunResult,
+  tracker: SegmentTracker,
+): AgentRunResult {
+  if (result.status !== 'completed' || result.turnEndedByTool === true) return result;
+  if (tracker.afterTool) return result;
+  const last = tracker.segments[tracker.segments.length - 1];
+  if (last === undefined || last.trim() === '') return result;
+  const earlier = tracker.segments.slice(0, -1).filter((segment) => segment.trim() !== '');
+  if (earlier.length === 0) return result;
+  const cut = gluedPrefixLength(result.output, earlier);
+  emit(STEP_TEXT_DROPPED_EVENT, { segments: earlier.length, chars: cut });
+  if (cut === 0) return result;
+  return { ...result, output: result.output.slice(cut).trimStart() };
+}
+
+/** Длина начала итога из прежних сегментов подряд (пробелы между ними допускаются); нет - 0. */
+function gluedPrefixLength(output: string, earlier: readonly string[]): number {
+  let cursor = 0;
+  for (const segment of earlier) {
+    while (cursor < output.length && /\s/u.test(output.charAt(cursor))) cursor += 1;
+    const text = segment.trim();
+    if (!output.startsWith(text, cursor)) return 0;
+    cursor += text.length;
+  }
+  return cursor;
+}
+
+/** Последний сегмент вместо итога: для всех агентов - срез склейки, для прайсов - как в 9u. */
+function lastSegmentOf(result: AgentRunResult, tracker: SegmentTracker): AgentRunResult {
+  return current.allAgents === true
+    ? withLastSegmentKept(result, tracker)
+    : withLastSegmentOnly(result, tracker);
+}
+
 /** Параметры потока: что открывать и к какому агенту относится. */
 interface StreamTurn {
   open: () => AsyncIterable<AgentEvent>;
-  /** Агент известен (`stream`) и это агент прайсов: можно отделять текст шагов. */
+  /** Отделять текст шагов (`separatesSteps` / `resumeSeparatesSteps`). */
   separateSteps: boolean;
   /** Вход хода (реплика сотрудника): просьба о тексте на другом языке снимает страховку. */
   input: string;
@@ -208,7 +272,7 @@ async function* turnStream(turn: StreamTurn): AsyncGenerator<AgentEvent> {
       const event = step.value;
       if (event.type === 'done') {
         const result = withoutForeignReasoning(
-          turn.separateSteps ? withLastSegmentOnly(event.result, tracker) : event.result,
+          turn.separateSteps ? lastSegmentOf(event.result, tracker) : event.result,
           turn.input,
         );
         flushed = true;
@@ -279,8 +343,10 @@ function install(): void {
     input: string,
     options?: AgentRunOptions,
   ): Promise<AgentRunResult> {
-    if (current.stepTextOnRun === true && separatesSteps(spec, options)) {
-      // Без черновика (patch-147): тот же поток с файлами хода и отделением текста шагов.
+    const viaStream = current.stepTextOnRun === true || current.allAgents === true;
+    if (viaStream && separatesSteps(spec, options)) {
+      // Без черновика или для всех агентов (patch-147): тот же поток с файлами хода и
+      // отделением текста шагов.
       return resultOfStream(
         turnStream({
           open: () => stream.call(this, spec, threadId, input, options),
@@ -297,6 +363,16 @@ function install(): void {
     input: string,
     options?: AgentRunOptions,
   ): Promise<AgentRunResult> {
+    if (resumeSeparatesSteps(options)) {
+      // patch-147: возобновление тем же потоком, текст шагов отделяется, как в `streamResume`.
+      return resultOfStream(
+        turnStream({
+          open: () => streamResume.call(this, threadId, input, options),
+          separateSteps: true,
+          input,
+        }),
+      );
+    }
     return guardedRun(options, input, () => resume.call(this, threadId, input, options));
   };
   proto.stream = function turnStreamMethod(
@@ -323,13 +399,15 @@ function install(): void {
     input: string,
     options?: AgentRunOptions,
   ): AsyncIterable<AgentEvent> {
-    // Агента при возобновлении не знаем: текст шагов не отделяем, только файлы и страховка.
-    if ((!current.enabled && current.foreignGuard !== true) || !isEmployeeTurn(options)) {
+    // Агента при возобновлении не знаем: текст шагов отделяем только для всех агентов.
+    const separateSteps = resumeSeparatesSteps(options);
+    const wraps = current.enabled || current.foreignGuard === true || separateSteps;
+    if (!wraps || !isEmployeeTurn(options)) {
       return streamResume.call(this, threadId, input, options);
     }
     return turnStream({
       open: () => streamResume.call(this, threadId, input, options),
-      separateSteps: false,
+      separateSteps,
       input,
     });
   };
@@ -346,6 +424,7 @@ export function configureTurnRuntimeWrap(options: TurnRuntimeWrapOptions): void 
   current.pricesAgentId = options.pricesAgentId;
   current.stepTextOnRun = options.stepTextOnRun === true;
   current.foreignGuard = options.foreignGuard === true;
+  current.allAgents = options.allAgents === true;
   current.log = options.log;
   configureTurnFileBuffer({ enabled: options.enabled, log: options.log });
   if (options.enabled || options.stepTextEnabled || current.foreignGuard) install();
