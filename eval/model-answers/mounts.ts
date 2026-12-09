@@ -1,13 +1,17 @@
 /*
- * Замер проверки строк прайсов «до выкатки .8» (patch-144, docs/RUNBOOK.md 5ц) идёт на образе
- * .7 с новым кодом, смонтированным `:ro` поверх образа. Монтируются каталог инструмента и ВСЕ
- * файлы приложения, изменённые после образа, от которых зависит замер: иначе в контейнере
+ * Замер проверки строк прайсов (patch-144, docs/RUNBOOK.md 5ц) идёт на боевом образе (до
+ * выкатки .8 - .7, теперь - .8) с новым кодом, смонтированным `:ro` поверх образа. Монтируются
+ * каталог инструмента и ВСЕ файлы приложения, изменённые после образа, от которых зависит
+ * замер: иначе в контейнере
  * окажется смесь нового и старого кода (новый модуль импортирует то, чего в старом нет). Полноту
  * списка сверяет тест `mounts.test.ts` по графу импортов и `git diff` от коммита образа.
  */
 
-/** Коммит, дерево которого собрано в образ .7 (бой; то же дерево, что `origin/prod` 73833a8). */
-export const RELEVANCE_IMAGE_COMMIT = 'e5fff82';
+/**
+ * Коммит боевого образа. До выкатки .8 - e5fff82 (образ .7); после неё (решение 9 patch-144:
+ * «после выкатки .8 сменить») - 237d6e8 (образ .8), а список ниже - файлы, изменённые после .8.
+ */
+export const RELEVANCE_IMAGE_COMMIT = '237d6e8';
 
 /** Каталог инструмента замера: монтируется целиком. */
 export const RELEVANCE_MEASURE_DIR = 'eval/model-answers';
@@ -15,17 +19,21 @@ export const RELEVANCE_MEASURE_DIR = 'eval/model-answers';
 /** Точка входа замера (команда в контейнере). */
 export const RELEVANCE_MEASURE_ENTRY = 'eval/model-answers/measure.ts';
 
-/** Файлы приложения, изменённые после образа .7 и нужные замеру (пути от корня проекта). */
+/** Файлы приложения, изменённые после образа и нужные замеру (пути от корня проекта). */
 export const RELEVANCE_MEASURE_FILES: readonly string[] = [
+  'src/agents/order-calc/build-shortlist.ts',
+  'src/agents/order-calc/contract-offer-kind.ts',
   'src/agents/order-calc/deps.ts',
   'src/agents/order-calc/price-relevance.ts',
+  'src/agents/order-calc/shortlist-profiles.ts',
   'src/assembly/answer-limits.ts',
   'src/assembly/model-adapters.ts',
   'src/config.ts',
   'src/event-severity.ts',
+  'src/kit/adapters/litellm/contract-offer-kind-model.ts',
   'src/kit/adapters/litellm/price-relevance-model.ts',
-  'src/kit/domain/price-relevance-answer.ts',
-  'src/kit/ports/price-relevance.ts',
+  'src/kit/domain/shortlist-profile.ts',
+  'src/kit/ports/contract-offer-kind.ts',
 ];
 
 /** Корень проекта в образе app. */

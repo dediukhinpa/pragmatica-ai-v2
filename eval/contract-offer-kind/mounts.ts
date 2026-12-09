@@ -1,0 +1,36 @@
+/*
+ * Замер подбора контрактных предложений по виду (patch-145, docs/RUNBOOK.md 5ч) идёт на
+ * образе .8 (текущий бой) с новым кодом, смонтированным `:ro` поверх образа: каталог
+ * инструмента и ВСЕ файлы приложения и замеров, изменённые после образа, от которых зависит
+ * замер, - иначе в контейнере окажется смесь нового и старого кода. Полноту списка сверяет тест
+ * `mounts.test.ts` по графу импортов и `git diff` от коммита образа.
+ */
+
+/** Коммит боевого образа .8 (ветка patch-144 после выкатки; дерево `src` как у сборки образа). */
+export const KIND_IMAGE_COMMIT = '237d6e8';
+
+/** Каталог инструмента замера: монтируется целиком. */
+export const KIND_MEASURE_DIR = 'eval/contract-offer-kind';
+
+/** Точка входа замера (команда в контейнере). */
+export const KIND_MEASURE_ENTRY = 'eval/contract-offer-kind/measure.ts';
+
+/** Файлы, изменённые после образа .8 и нужные замеру (пути от корня проекта). */
+export const KIND_MEASURE_FILES: readonly string[] = [
+  'src/agents/order-calc/build-shortlist.ts',
+  'src/agents/order-calc/contract-offer-kind.ts',
+  'src/agents/order-calc/deps.ts',
+  'src/agents/order-calc/price-relevance.ts',
+  'src/agents/order-calc/shortlist-profiles.ts',
+  'src/assembly/answer-limits.ts',
+  'src/assembly/model-adapters.ts',
+  'src/config.ts',
+  'src/event-severity.ts',
+  'src/kit/adapters/litellm/contract-offer-kind-model.ts',
+  'src/kit/adapters/litellm/price-relevance-model.ts',
+  'src/kit/domain/shortlist-profile.ts',
+  'src/kit/ports/contract-offer-kind.ts',
+];
+
+/** Корень проекта в образе app. */
+export const KIND_IMAGE_ROOT = '/app/project';

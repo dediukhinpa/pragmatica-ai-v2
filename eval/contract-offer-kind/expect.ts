@@ -45,6 +45,11 @@ export function pairHash(product: string, offer: string): string {
   return expectNameHash(pairKeyOf(product, offer));
 }
 
+/** Хэши пар с ошибкой в прогоне (ключи уже нормализованы - хэш тот же, что `pairHash`). */
+export function runErrorIds(run: KindExpectRun): string[] {
+  return [...run.falseMatches, ...run.falseNomatches].map(expectNameHash);
+}
+
 /**
  * Разобрать эталон. Пустые строки и строки с `#` пропускаются. Неверная строка или одна пара с
  * разными исходами - ошибка с номером строки (без текста: в нём названия). Повтор пары с тем же

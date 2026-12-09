@@ -2130,7 +2130,8 @@ docker run --rm --network "container:$APP" --memory 768m --user "$(id -u):$(id -
 
 Замер «до выкатки .8» - на образе .7 (текущий бой) с новым кодом поверх образа `:ro`: каталог
 инструмента и все файлы приложения, изменённые после образа (список - `eval/model-answers/
-mounts.ts`, полноту по графу импортов сверяет `mounts.test.ts`). Сеть и окружение контейнера
+mounts.ts`, полноту по графу импортов сверяет `mounts.test.ts`). После выкатки .8 (patch-145)
+образ - .8 (`RELEVANCE_IMAGE_COMMIT` = 237d6e8), тома ниже - файлы, изменённые после него. Сеть и окружение контейнера
 `app`, база - только чтение. Запускает связной, только по разрешению владельца на траты. Три
 запуска на тех же входах (запрос «кружки с логотипом 300 шт», `--calls relevance`): новый
 промпт; плюс `--temperature 0`; плюс `--recheck`.
@@ -2151,15 +2152,19 @@ measure() {
   docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
+    -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
+    -v "$SRC/src/agents/order-calc/contract-offer-kind.ts:/app/project/src/agents/order-calc/contract-offer-kind.ts:ro" \
     -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
     -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
     -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
-    -v "$SRC/src/kit/domain/price-relevance-answer.ts:/app/project/src/kit/domain/price-relevance-answer.ts:ro" \
-    -v "$SRC/src/kit/ports/price-relevance.ts:/app/project/src/kit/ports/price-relevance.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
+    -v "$SRC/src/kit/ports/contract-offer-kind.ts:/app/project/src/kit/ports/contract-offer-kind.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2211,6 +2216,96 @@ measure direct --runs 10 --expect /expect.tsv --max-cost-usd 1 --temperature 0 -
 - Пишет только в `$out` (`raw/`, `shapes.jsonl`, `summary.json`, `expect-errors.tsv`, всё 600) и
   неизбежные записи шлюза (`LiteLLM_SpendLogs`) и псевдонимизатора (тред `price-relevance`). В
   боевую базу - ничего. После разбора: `rm -rf` каталогов `$out`.
+
+## 5ч. patch-145: подбор контрактных предложений по виду товара
+
+Контрактное предложение карточки («тип продукции») подходило товару заявки, только если ВСЕ
+значимые слова товара есть в предложении (или все слова предложения - в товаре): «Кружки
+керамические» не подходили к «кружка с логотипом». С переменной app `CONTRACT_OFFER_KIND_MATCH=true`
+(по умолчанию `false`, миграций нет, включение и откат - смена переменной и перезапуск `app`):
+- полное совпадение слов по прежнему правилу - подходит без модели (`byWords`);
+- остальные пары «товар - предложение» показанных карточек вида «контрактная» (не больше 80 на
+  ход, сверх - прежнее правило, `overLimit`) решает модель: называет вид товара и вид
+  предложения и отвечает `same|other`; ответ принимается, только если повтор начала названия
+  (`n`) совпал с названием ключа, расхождение - один малый переспрос (`echoMismatch`,
+  `echoRetryCalls`, событие `contract_offer_kind_echo_mismatch`, warning);
+- маршрут - только прямой (шлюз страниц сайтов, нужен `WEB_PAGE_MODEL_ROUTE=true`), вход
+  очищается от ПДн всегда в режиме `enforce`, тред `contract-offer-kind`, температура 0, свой
+  потолок вывода; без маршрута страниц - только прежнее правило и событие
+  `contract_offer_kind_route_unavailable` (warning) при старте app;
+- сбой модели, негодный или пустой ответ, пропущенный ключ - прежнее правило слов и событие
+  `contract_offer_kind_failed` (warning, `code`, `sent`);
+- итог хода - событие `contract_offer_kind_match` (info): `byWords`, `byModel`, `byFallback`,
+  `modelMatched`, `overLimit`, `calls`, `failedCalls`, `echoMismatch`, `echoRetryCalls`.
+
+Известное ограничение (задание владельца - слова первыми): пары, которые прежнее правило слов
+подбирает ошибочно (однословный товар внутри названия аксессуара: «Обложки для блокнотов» для
+«блокнот А5»), модель не видит - в замере это `falseMatches` при `byWords`.
+
+Замер до включения - на образе .8 (текущий бой) с новым кодом поверх образа `:ro`: каталог
+инструмента и все файлы приложения, изменённые после образа (список - `eval/contract-offer-kind/
+mounts.ts`, полноту по графу импортов сверяет `mounts.test.ts`). Сеть и окружение контейнера
+`app` (нужен `WEB_PAGE_MODEL_ROUTE=true`, иначе замер выходит с кодом 3), база - только чтение
+(`listPage`, `getCards`). Запускает связной, только по разрешению владельца на траты. Два
+запуска: эталон связного (`match|nomatch<TAB>товар<TAB>предложение`, права 600) и запрос по базе
+боя.
+
+```bash
+set -euo pipefail
+APP="$(docker ps -q --filter label=com.docker.compose.project=<проект> \
+  --filter label=com.docker.compose.service=app)"
+IMG="$(docker inspect -f '{{.Image}}' "$APP")"
+SRC=<копия ветки feature/contract-offer-kind-145 на сервере>
+EXPECT=<эталон связного kind-expect.tsv на сервере, права 600>
+test -f "$EXPECT"
+measure() {
+  local name="$1"; shift
+  local out="/srv/pragmatika-eval/contract-kind-145-$name-$(date -u +%Y%m%dT%H%M)"
+  install -d -m 700 "$out"
+  echo "замер $name -> $out"
+  docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
+    -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
+    -v "$SRC/eval/contract-offer-kind:/app/project/eval/contract-offer-kind:ro" \
+    -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
+    -v "$SRC/src/agents/order-calc/contract-offer-kind.ts:/app/project/src/agents/order-calc/contract-offer-kind.ts:ro" \
+    -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
+    -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
+    -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
+    -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
+    -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
+    -v "$SRC/src/event-severity.ts:/app/project/src/event-severity.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist-profile.ts:/app/project/src/kit/domain/shortlist-profile.ts:ro" \
+    -v "$SRC/src/kit/ports/contract-offer-kind.ts:/app/project/src/kit/ports/contract-offer-kind.ts:ro" \
+    -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
+    eval/contract-offer-kind/measure.ts --out /out "$@"
+}
+measure expect --runs 5 --expect /expect.tsv --max-cost-usd 1
+measure request --runs 3 --request "кружка с логотипом" --max-cost-usd 1
+```
+
+- Ключи: `--expect <tsv>` - эталон пар, сравнение по нормализованным товару и названию
+  (пробелы, регистр, «ё»); `--request "<товар>"` - контрактные предложения всех карточек базы
+  против товара; `--runs` (по умолчанию 3); `--max-cost-usd` (по умолчанию 1: прогон не
+  начинается, если худшая его стоимость выводит за предел); `--max-candidates` (по умолчанию
+  200 - больше, чем 80 за ход в app: база целиком больше шорт-листа).
+- Вывод (только числа и хэши пар): по ответу шлюза - `run seq route status ok code stop maxTokens
+  out ms usd`; по прогону - `byWords byModel byFallback modelMatched overLimit calls failedCalls
+  echoMismatch echoRetryCalls`, при `--expect` ещё `falseMatches falseNomatches errorIds`; итог
+  `summary` - `shareWords`, `shareModel`, `shareFallback`, суммы тех же чисел, `falseMatches`,
+  `falseNomatches`, `expectFailedRuns`, `route` (`webpage` - прямой), `answers`, `okShare`,
+  `maxOut`, `non200`, `temperatureBodies`, `spentUsd`.
+- Названия - только в файлах (600): `$out/expect-errors.tsv` (`expected errors runs product
+  offer`) и `$out/request-offers.tsv` (`source matchedRuns runs name`: кем решено - `words`,
+  `model`, `fallback`). Проверка запроса связного: строки «кружки керамические» в
+  `request-offers.tsv` - `model` и `matchedRuns` = `runs`.
+- Приёмка (решает владелец): `falseNomatches` по эталону - заметно меньше, чем у прежнего правила
+  (`byWords` без модели), `falseMatches` - не больше прежнего, `okShare` 1, `route=webpage`,
+  `shareFallback` около 0. По итогу - строка `CONTRACT_OFFER_KIND_MATCH=true` в `.env` пакета .9.
+- Пишет только в `$out` (`summary.json`, `*.tsv`, всё 600) и неизбежные записи шлюза
+  (`LiteLLM_SpendLogs`). В боевую базу - ничего. После разбора: `rm -rf` каталогов `$out`.
 
 ## 6. Известные хвосты
 
