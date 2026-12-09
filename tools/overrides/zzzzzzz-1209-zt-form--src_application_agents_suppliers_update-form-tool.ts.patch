@@ -9,7 +9,56 @@
  import { FORM_CARDS_SHEET, FORM_CARD_COLUMNS, FORM_CODE_HEADER, FORM_CONTACT_COLUMN_KEYS, FORM_CONTROL_HEADER, FORM_ERASE_WORD, FORM_ID_HEADER, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_REMOVE_HEADER, FORM_SUPPLIER_HEADER, cardRecordCells, contactCells, encodeFormControl, formCardText, recordCodes, restoredFormColumn, type FormCardColumn, type FormRecordCells, type FormRecordSheet } from './update-form-layout';
  import { resolveSupplierField } from './supplier-template';
  import {
-@@ -183,32 +183,76 @@
+@@ -48,7 +48,10 @@
+   fields: z
+     .array(z.string())
+     .optional()
+-    .describe('Поля, которые назвал сотрудник (название и ИНН добавятся сами). Не назвал - нет'),
++    .describe(
++      'Только если сотрудник сам перечислил поля; иначе не передавай (название и ИНН в анкете ' +
++        'всегда)',
++    ),
+   sections: z
+     .array(z.enum(FORM_RECORD_SHEETS))
+     .optional()
+@@ -122,12 +125,33 @@
+ 
+ const NAME_FIELD = 'name';
+ 
+-/** Колонки и листы: без названных полей и листов - вся карточка. */
++/** Опознающие поля: в анкете есть всегда и сами по себе выбором полей не считаются. */
++const FORM_IDENTITY_KEYS: readonly string[] = ['name', 'inn'];
++
++/** Поле сотрудника - только опознающее (название, ИНН): выбора полей оно не сужает. */
++export function isFormIdentityField(field: string): boolean {
++  const resolved = resolveSupplierField(field);
++  return (
++    resolved.kind === 'columns' &&
++    resolved.columns.every((column) => FORM_IDENTITY_KEYS.includes(column.key))
++  );
++}
++
++/**
++ * Колонки и листы: без названных полей и листов - вся карточка. Одни опознающие поля в fields
++ * (patch-147, Дополнение 3: модель передавала name и inn, хотя сотрудник полей не называл, и
++ * основной лист сужался до них) - тоже «поля не названы»: основной лист целиком, листы - названные
++ * или все.
++ */
+ function planForm(input: FormInput): FormPlan {
+   const fields = (input.fields ?? []).filter((field) => field.trim() !== '');
+   const sections = input.sections ?? [];
+-  if (fields.length === 0 && sections.length === 0) {
+-    return { columns: FORM_CARD_COLUMNS, sheets: FORM_RECORD_SHEETS };
++  const named = fields.filter((field) => !isFormIdentityField(field));
++  if (named.length === 0 && (fields.length > 0 || sections.length === 0)) {
++    const sheets = FORM_RECORD_SHEETS.filter(
++      (sheet) => sections.length === 0 || sections.includes(sheet),
++    );
++    return { columns: FORM_CARD_COLUMNS, sheets };
+   }
+   // Колонки, которых нет в выгрузке, но есть в анкете (вид, бренды...), разбираются отдельно:
+   // общий разбор их не знает. Слово, которое знает выгрузка, остаётся за ней.
+@@ -183,32 +207,76 @@
    return emptyCell || plan.sheets.some((sheet) => blankRecords(card, sheet).length > 0);
  }
  
@@ -94,7 +143,7 @@
  const header = (text: string): FormCell => ({ text, style: 'header' });
  const service = (text: string): FormCell => ({ text, style: 'service' });
  /** Ячейка для заполнения: пустая выделяется, если её просят заполнить. */
-@@ -428,18 +472,23 @@
+@@ -428,18 +496,23 @@
      const plan = planForm(input);
      const filters = FILTER_KEYS.filter((key) => input[key] !== undefined);
      const group = supplierFilterGroup(input);
@@ -121,7 +170,7 @@
      }
      // Все файлы собираются до отправки первого: при отказе сотрудник не получит половину.
      let files: ReturnType<typeof buildFiles>;
-@@ -471,7 +520,7 @@
+@@ -471,7 +544,7 @@
      const text = formSentText(
        files.map((file) => file.suppliers),
        plan.sheets,
