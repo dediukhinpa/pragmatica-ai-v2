@@ -63,6 +63,7 @@ import { openMailProposalBlock } from './agents/suppliers/mail-proposal-store';
 import { SUPPLIER_HELP_TEXT } from './agents/suppliers/prompt';
 import { retiredPriceJumpButton } from './kit/app/chat-pump.owned';
 import { pragmatikaRuntime, type PragmatikaRuntime } from './runtime';
+import { noteDiscoveryIntent } from './supplier-discovery-intent';
 
 /** Тексты отказов и ответов на кнопки (как были в насосе чата до манифеста). */
 export const CHAT_FOREIGN_SCENARIO_TEXT = (owner: string, chatAgent: string): string =>
@@ -497,8 +498,17 @@ export const PROJECT_BUTTONS: readonly ChatButtonHandler[] = [
  * отправлено) с реальным текстом до псевдонимизации; по записи код проверяет, что реквизит в
  * документе прислал сам сотрудник. Служебное событие без автора не пишется. Сбой записи хук
  * не ловит: платформа сама пишет `chat_hook_failed` с кодом, ход агента не ломается.
+ *
+ * Агенту «Поиск поставщика» (patch-147) пишутся только признаки реплики для маршрута
+ * «пополнение базы или заявка» (`supplier-discovery-intent.ts`), без текста. Пишется каждое
+ * сообщение, в том числе без автора: прежняя просьба о базе не должна пережить новую реплику.
  */
 export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
+  if (services.agentId === ORDER_CALC_AGENT_ID) {
+    const now = pragmatikaRuntime()?.clock.now() ?? new Date();
+    await noteDiscoveryIntent(services.state, event.threadId, event.text, now);
+    return;
+  }
   if (services.agentId !== DOCUMENTS_AGENT_ID || event.userId === '') return;
   await noteEmployeeMessage(services.state, event.threadId, event.text);
 };

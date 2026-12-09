@@ -28,11 +28,13 @@ import {
 import {
   WEB_DETAILS_PER_KIND,
   WEB_DETAIL_URL_MAX_CHARS,
+  type SiteBlock,
   type UncheckedReason,
   type WebDetail,
   type WebDetailKind,
 } from './kit/domain/shortlist-web-details';
 import { isPortalHost } from './kit/domain/supplier-registry';
+import type { SupplierDigestScheme } from './kit/ports/supplier-digest-scheme';
 import {
   findQuotes,
   quotableLines,
@@ -40,6 +42,7 @@ import {
   type QuoteOptions,
   type QuoteSubject,
 } from './page-quotes';
+import { cancelAwareHost, siteBlockOfPages } from './supplier-digest-v2';
 import {
   mentionsCompany,
   namePattern,
@@ -77,6 +80,15 @@ export const DETAILS_SUPPLIERS_PER_TURN = DETAILS_LISTS_PER_TURN * SHORTLIST_MAX
 const DETAILS_CONCURRENCY = 5;
 /** Сколько последних ходов помнят счётчики. */
 const TURNS_REMEMBERED = 500;
+/**
+ * Свой предел чтений сайта одного поставщика схемой v2, мс (patch-147). У сводки пополнения базы
+ * чтения кандидата идут до 25 с (45 с потолка без 20 с запаса модели сводки); здесь модели сводки
+ * после чтений нет, и чтениям дано 30 с: дальше идут отраслевые сайты, а строк показа до десяти
+ * по пять одновременно - два круга, около минуты на показ.
+ */
+export const SHORTLIST_SITE_READ_BUDGET_MS = 30_000;
+/** Причина конца чтений сайта поставщика по пределу. */
+const SITE_READS_DONE = 'shortlist_site_reads_done';
 
 /**
  * Настройки дополнения шорт-листа. Пределов за показ нет (patch-142): проверяются все строки,
@@ -85,6 +97,12 @@ const TURNS_REMEMBERED = 500;
 export interface ShortlistDetailsSettings {
   /** Другие и отраслевые сайты; нет - читается только сайт поставщика, без платных поисков. */
   industry?: IndustrySitesSettings | undefined;
+  /**
+   * Сайт поставщика читается схемой сводки v2 (`SUPPLIER_DIGEST_SHORTLIST`, patch-147): карта
+   * сайта, выбор страниц моделью (и агентное чтение, если включено), заглушки защиты от
+   * роботов, свой предел времени поставщика. Нет - прежнее чтение платформы.
+   */
+  siteScheme?: SupplierDigestScheme | undefined;
 }
 
 /** Чего не хватает в строке. */
@@ -353,28 +371,95 @@ async function innsOf(
 interface Run {
   deps: OrderCalcDeps;
   context: ToolContext;
+  siteScheme: SupplierDigestScheme | undefined;
   wanted: OfferingRequest;
   industry: IndustrySitesSettings | undefined;
   budget: IndustryBudget;
   inns: ReadonlyMap<string, string>;
 }
 
-/** Страницы собственного сайта. Сбой чтения - страниц нет; отказ по лимиту отмечается. */
-async function readOwnPages(run: Run, host: string, onLimited: () => void): Promise<WebPage[]> {
+/** Что известно о сайте поставщика после чтения. */
+interface OwnSite {
+  /** Адрес, с которого начинается чтение схемой: страница выдачи на этом сайте или главная. */
+  hitUrl: string;
+  onLimited: () => void;
+  /** Сайт отдал заглушку вместо страниц (patch-147). */
+  onBlocked: (block: SiteBlock) => void;
+}
+
+/**
+ * Страницы собственного сайта. Сбой чтения - страниц нет; отказ по лимиту отмечается. Заглушка
+ * защиты от роботов на всех прочитанных страницах (patch-147) - страниц нет, строка отмечается:
+ * цитат из заглушки не бывает, а сотрудник должен знать, что смотреть сайт надо самому.
+ */
+async function readOwnPages(run: Run, host: string, own: OwnSite): Promise<WebPage[]> {
   const { deps, context } = run;
+  if (run.siteScheme !== undefined) return readOwnPagesBy(run.siteScheme, run, own);
   try {
     const outcome = await runAuditedWebPageRead(deps, context, host, {
       catalog: { words: run.wanted.products },
     });
-    if (outcome.failureCode === WEB_FETCH_RATE_LIMITED) onLimited();
+    if (outcome.failureCode === WEB_FETCH_RATE_LIMITED) own.onLimited();
     const domain = registrableDomain(host);
     // Сайт переехал на чужой домен: чей он теперь, неизвестно.
-    return outcome.pages.filter((page) => registrableDomain(page.url) === domain);
+    const pages = outcome.pages.filter((page) => registrableDomain(page.url) === domain);
+    const block = siteBlockOfPages(pages);
+    if (block === undefined) return pages;
+    own.onBlocked(block);
+    return [];
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
     deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
     return [];
   }
+}
+
+/**
+ * Страницы собственного сайта схемой v2 (patch-147): лучшие куски выбранных страниц, из них код
+ * берёт цитаты, как из страниц платформы. Чтения кончаются через `SHORTLIST_SITE_READ_BUDGET_MS`
+ * (что успело - остаётся), оборванное пределом чтение - не сбой сайта. Лимит чтений хода схема
+ * не тратит (как у сводки, решение владельца 28.10). Заглушка - строка отмечается, страниц нет.
+ */
+async function readOwnPagesBy(
+  scheme: SupplierDigestScheme,
+  run: Run,
+  own: OwnSite,
+): Promise<WebPage[]> {
+  const { deps, context } = run;
+  const reads = new AbortController();
+  const timeout = setTimeout(
+    () => reads.abort(new Error(SITE_READS_DONE)),
+    SHORTLIST_SITE_READ_BUDGET_MS,
+  );
+  let block: SiteBlock | undefined;
+  try {
+    const pages = await scheme.readPages(cancelAwareHost(deps, reads.signal), context, {
+      hitUrl: own.hitUrl,
+      query: run.wanted.products.join(' '),
+      readSignal: reads.signal,
+      onBlocked: (found) => {
+        block = found;
+      },
+    });
+    if (block !== undefined) own.onBlocked(block);
+    // Чужой сайт схема не читает (`sameSite`): страницы - сайта строки.
+    return pages;
+  } catch (error) {
+    if (context.signal?.aborted === true) throw error;
+    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    return [];
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/** Адрес начала чтения схемой: ссылка строки на том же сайте (страница выдачи) или главная. */
+function hitUrlOf(entry: ShortlistEntry, host: string): string {
+  const domain = registrableDomain(host);
+  const reference = entry.references.find(
+    (item) => /^https?:\/\//iu.test(item) && registrableDomain(item) === domain,
+  );
+  return reference ?? `https://${host}/`;
 }
 
 /**
@@ -386,6 +471,7 @@ async function checkSupplier(
   { entry, needs, links }: Target,
   save: (details: readonly WebDetail[]) => void,
   saveLinks: (found: ArticleLinks) => void,
+  saveBlock: (block: SiteBlock) => void,
 ): Promise<boolean> {
   const { deps, context, industry } = run;
   const checkedAt = deps.clock.now().toISOString();
@@ -406,7 +492,8 @@ async function checkSupplier(
     save(found);
   };
   const host = ownHostOf(deps, entry);
-  const ownPages = host === '' ? [] : await readOwnPages(run, host, onLimited);
+  const own: OwnSite = { hitUrl: hitUrlOf(entry, host), onLimited, onBlocked: saveBlock };
+  const ownPages = host === '' ? [] : await readOwnPages(run, host, own);
   collect(ownPages, needs, true);
   // Ссылки на карточки артикулов - только с сайта поставщика: на других сайтах их быть не может.
   if (links) saveLinks(articleLinksFrom(ownPages, entry.articles ?? [], entry.website));
@@ -440,7 +527,7 @@ export function createShortlistWebDetails(
   deps: OrderCalcDeps,
   settings: ShortlistDetailsSettings,
 ): ShortlistWebDetails {
-  const { industry } = settings;
+  const { industry, siteScheme } = settings;
   const searchesPerSupplier = industry?.searchesPerSupplier ?? 0;
   const suppliersInTurn = new TurnAllowance(DETAILS_SUPPLIERS_PER_TURN);
   // Поисков на ход - столько, сколько нужно потолку поставщиков: свой предел их не урезает.
@@ -464,6 +551,7 @@ export function createShortlistWebDetails(
     const budget: IndustryBudget = { searchesLeft: searches };
     const found = new Map<string, readonly WebDetail[]>();
     const linksFound = new Map<string, ArticleLinks>();
+    const blocked = new Map<string, SiteBlock>();
     // Пока строка не проверена до конца, она помечена; проверенная пометку теряет.
     const unchecked = new Map<string, UncheckedReason>(
       targets.map(({ entry }, index) => [entry.supplierId, index < granted ? 'time' : 'limit']),
@@ -472,7 +560,7 @@ export function createShortlistWebDetails(
     try {
       const inns = industry === undefined ? new Map<string, string>() : await innsOf(deps, queue);
       await withinTurnReserve(deps.clock, context, (bounded) => {
-        const run: Run = { deps, context: bounded, wanted, industry, budget, inns };
+        const run: Run = { deps, context: bounded, siteScheme, wanted, industry, budget, inns };
         return mapPool(queue, DETAILS_CONCURRENCY, async (target) => {
           const id = target.entry.supplierId;
           const limited = await checkSupplier(
@@ -483,6 +571,9 @@ export function createShortlistWebDetails(
             },
             (links) => {
               if (bounded.signal?.aborted !== true && links.size > 0) linksFound.set(id, links);
+            },
+            (block) => {
+              if (bounded.signal?.aborted !== true) blocked.set(id, block);
             },
           );
           if (bounded.signal?.aborted === true) return;
@@ -504,14 +595,17 @@ export function createShortlistWebDetails(
       found: [...found.values()].reduce((sum, details) => sum + details.length, 0),
       links: [...linksFound.values()].reduce((sum, links) => sum + links.size, 0),
       unchecked: unchecked.size,
+      blocked: blocked.size,
     });
     return entries.map((entry) => {
       const details = found.get(entry.supplierId) ?? [];
       const reason = entry.unchecked ?? unchecked.get(entry.supplierId);
+      const block = blocked.get(entry.supplierId);
       return {
         ...withArticleLinks(entry, linksFound.get(entry.supplierId)),
         ...(details.length === 0 ? {} : { webDetails: [...details] }),
         ...(reason === undefined ? {} : { unchecked: reason }),
+        ...(block === undefined ? {} : { siteBlocked: block }),
       };
     });
   };

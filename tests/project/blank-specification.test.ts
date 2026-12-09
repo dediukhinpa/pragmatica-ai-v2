@@ -8,6 +8,17 @@ import {
 import { noteEmployeeMessage } from '../../src/agents/documents/employee-messages';
 import { DocumentFormRefusedError } from '../../src/document-forms-client';
 import { buildFormsWorld, decode, encode, type FormsWorld } from './document-forms-support';
+import { countTemplateBraces } from '../../src/template-blank-tags';
+import { UNFILLED_FIELD_MARKER } from '../../src/unfilled-field-marker';
+import {
+  DocxRenderContract,
+  para,
+  paragraphTexts,
+  partXml,
+  syntheticDocx,
+  table,
+  tableRow,
+} from './template-blank-support';
 
 /** Пустая спецификация (patch-141): приложение № 1 нашего шаблона без договора. Синтетика. */
 
@@ -26,6 +37,11 @@ type TemplatePath = keyof typeof BODIES;
 const ALL_TEMPLATES = Object.keys(BODIES) as TemplatePath[];
 const APPENDIX = 'Спецификация № {{spec_number}} от {{spec_date}}\n{{items.name}} {{items.sum}}';
 const LABELS = ['spec_number', 'spec_date', 'items.name', 'items.sum'];
+/** Приложение после пустого шаблона: каждое поле - ровно «[ЗАПОЛНИТЬ]». */
+const BLANK_APPENDIX = [
+  `Спецификация № ${UNFILLED_FIELD_MARKER} от ${UNFILLED_FIELD_MARKER}`,
+  `${UNFILLED_FIELD_MARKER} ${UNFILLED_FIELD_MARKER}`,
+].join('\n');
 /** Просьба владельца из живого бага дословно: юрлицо в ней не названо. */
 const OWNER_REQUEST = 'выдай мне шаблон спецификации к договору контрактной продукции';
 const NEXT_TURN = 2;
@@ -81,8 +97,8 @@ describe('пустая спецификация: что уходит', () => {
     expect(world.forms.extracted).toEqual([BODIES[PR_CONTRACT]]);
     const [file] = world.chat.files(THREAD);
     expect(file?.name).toBe(`Пустая_спецификация_к_${PR_CONTRACT}`);
-    // Данных сделки нет: метки шаблона как есть, текста договора нет.
-    expect(fileText(file)).toBe(APPENDIX);
+    // Данных сделки нет: на месте меток «[ЗАПОЛНИТЬ]» (patch-147), текста договора нет.
+    expect(fileText(file)).toBe(BLANK_APPENDIX);
     expect(fileText(file)).not.toContain('штраф');
     expect(result.message).toContain('без договора и без данных сделки');
   });
@@ -222,5 +238,73 @@ describe('пустая спецификация: отказы', () => {
       await expect(call).rejects.toThrow();
     }
     expect(world.chat.outboxOf(THREAD)).toEqual([]);
+  });
+});
+
+/**
+ * patch-147: приложение docx уходит тем же рендером, что сборка; в файле нет `{{`/`}}`. Живой
+ * журнал 09.12: «пришли пустой шаблон NDA» попало в этот инструмент - NDA им не отправляется.
+ */
+describe('пустая спецификация: без сырых меток и не для NDA', () => {
+  test('приложение docx: поля, строка позиций, условие и метка из нескольких run', async () => {
+    const world = await blankWorld();
+    const renderer = new DocxRenderContract();
+    world.deps.renderer = renderer;
+    world.forms.appendix = {
+      text: '',
+      placeholders: LABELS,
+      bytes: syntheticDocx({
+        body:
+          para('Спецификация № {{spec_', 'number}} от {{spec_date}}') +
+          table(tableRow('{{items.name}}', '{{items.sum}}')) +
+          para('{{#if delivery_variant=pickup}}') +
+          para('Самовывоз со склада') +
+          para('{{/if}}'),
+      }),
+    };
+    await world.say('шаблон спецификации Прагматика, контрактная продукция');
+    expect((await run(world)).status).toBe('sent');
+    const [file] = world.chat.files(THREAD);
+    const content = file?.content ?? new Uint8Array();
+    expect(renderer.requests).toHaveLength(1);
+    expect(countTemplateBraces(content)).toBe(0);
+    expect(paragraphTexts(partXml(content, 'word/document.xml'))).toEqual([
+      `Спецификация № ${UNFILLED_FIELD_MARKER} от ${UNFILLED_FIELD_MARKER}`,
+      UNFILLED_FIELD_MARKER,
+      UNFILLED_FIELD_MARKER,
+      'Самовывоз со склада',
+    ]);
+  });
+
+  test('остались скобки - отказ, файла нет, событие журнала', async () => {
+    const world = await blankWorld();
+    const events: string[] = [];
+    world.deps.log = (event: string) => {
+      events.push(event);
+    };
+    world.forms.appendix = { text: 'Спецификация № {{spec_number}', placeholders: LABELS };
+    await world.say('шаблон спецификации Прагматика, контрактная продукция');
+    await expect(run(world)).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(world.chat.files(THREAD)).toEqual([]);
+    expect(events).toEqual(['template_blank_tags_left']);
+  });
+
+  const ndaRequests = ['пришли пустой шаблон NDA Прагматики', 'пустое соглашение о неразглашении'];
+  for (const request of ndaRequests) {
+    test(`«${request}» - не спецификация: файла нет, модель идёт в sendTemplateFile`, async () => {
+      const world = await blankWorld();
+      await world.say(request);
+      const result = await run(world, { entity: 'pr', variant: 'contract' });
+      expect(result.status).toBe('not_specification');
+      expect(result.message).toContain('sendTemplateFile');
+      expect(world.forms.extracted).toEqual([]);
+      expect(world.chat.outboxOf(THREAD)).toEqual([]);
+    });
+  }
+
+  test('спецификация к NDA в той же фразе - это просьба о спецификации, отказа нет', async () => {
+    const world = await blankWorld();
+    await world.say('шаблон спецификации Прагматика контрактная, не NDA');
+    expect((await run(world)).status).toBe('sent');
   });
 });

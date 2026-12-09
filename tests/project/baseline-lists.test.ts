@@ -44,6 +44,8 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   // П.11: спецификации и формы выключены; список «заполнено / осталось» - решение владельца.
   ['DOCUMENTS_SPECS_FORMS_ENABLED', 'false'],
   ['DOCUMENTS_FILL_REPORT_ENABLED', 'true'],
+  // patch-147: режим списка - прежний отдельным сообщением; пакет Прагматики ставит reply.
+  ['DOCUMENTS_FILL_REPORT_MODE', 'separate'],
   ['OWN_REQUISITES_DB_ENABLED', 'false'],
   ['PRICES_MAILBOX_OWNER_USER_ID', undefined],
   ['PRICE_FILE_DATE_MODEL_FALLBACK', 'false'],
@@ -92,6 +94,10 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['SUPPLIER_DIGEST_ENABLED', 'false'],
   // patch-140: схема чтения сайтов для сводки; v2 включает владелец по цифрам замера.
   ['SUPPLIER_DIGEST_SCHEME', 'current'],
+  // patch-147: сайт строки шорт-листа схемой v2 - выключено (включает владелец).
+  ['SUPPLIER_DIGEST_SHORTLIST', 'false'],
+  // patch-147: агентное чтение схемы v2 - выключено (включает владелец по цифрам замера).
+  ['SUPPLIER_DIGEST_AGENTIC', 'false'],
   // Ответ 3: до согласования с юристом выключено.
   ['SUPPLIER_CONTACTS_AUTOSAVE_ENABLED', 'false'],
   // patch-143, Z4: ночное дообогащение пишет в карточки - включает владелец.
@@ -111,9 +117,15 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['PRICE_EDIT_DB_WRITE_ENABLED', 'true'],
   // Этап 9t: защита от пустого ответа сотруднику; включено по умолчанию.
   ['EMPTY_REPLY_GUARD_ENABLED', 'true'],
+  // patch-147: потоковый черновик ответа - как платформа (пакет Прагматики ставит false).
+  ['CHAT_DRAFT_STREAMING', 'true'],
   // Этап 9u: один файл правки прайса за ход и разделение текста шагов; включено по умолчанию.
   ['PRICE_FILE_ONCE_PER_TURN_ENABLED', 'true'],
   ['STEP_TEXT_SEPARATE_ENABLED', 'true'],
+  // patch-147: отделение текста шагов у всех агентов и на всех путях; включено по умолчанию.
+  ['STEP_TEXT_ALL_AGENTS_ENABLED', 'true'],
+  // patch-147: страховка итога от рассуждений модели на латинице; включено по умолчанию.
+  ['REPLY_REASONING_GUARD_ENABLED', 'true'],
   // Этап 9v: сканы читаются и обрабатываются; включено по умолчанию (false - выключатель).
   ['PRICES_SCAN_FLOW_ENABLED', 'true'],
   // Этап 9s: архив файлов чатов ботов; хранение включено по умолчанию (false - выключатель).

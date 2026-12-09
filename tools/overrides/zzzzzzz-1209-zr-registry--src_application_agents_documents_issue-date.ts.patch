@@ -1,0 +1,35 @@
+--- src/application/agents/documents/issue-date.ts
++++ src/application/agents/documents/issue-date.ts
+@@ -1,5 +1,7 @@
+ import type { DealDocument } from '../../../domain/models';
+ import type { DocumentsDeps } from './deps';
++import { isoDay, parseDocumentDate } from './render-data';
++import { isNdaTemplatePath } from './template-registry';
+ 
+ /** Длина даты `ГГГГ-ММ-ДД` в ISO-строке момента. */
+ const ISO_DAY_LENGTH = 10;
+@@ -20,3 +22,24 @@
+   if (doc.kind === 'contract') return doc;
+   return doc.issuedAt.trim() !== '' ? doc : { ...doc, issuedAt: todayIso(deps) };
+ }
++
++/**
++ * Дату договора поставки поставила система, а не сотрудник (patch-147, решение связного 09.12):
++ * договор (не NDA), дата - сегодняшняя по часам зависимостей, а сотрудник её не называл
++ * (источник не `employee`). Такая дата остаётся - от неё считаются НДС и рабочие дни, - но в
++ * отчёте о заполнении идёт отдельной строкой, а не пунктом «заполнено». Отметки источника может
++ * не быть (модель пересобрала fieldSources): сегодняшнюю дату договора без слов сотрудника ставит
++ * только prepareSupplierDocument, поэтому решает именно «не employee».
++ */
++export function isSystemContractDate(
++  doc: DealDocument,
++  deps: Pick<DocumentsDeps, 'clock' | 'templatesPrefix'>,
++  templatePath: string,
++): boolean {
++  if (doc.kind !== 'contract' || isNdaTemplatePath(templatePath, deps.templatesPrefix)) {
++    return false;
++  }
++  if (doc.fieldSources?.['issuedAt'] === 'employee') return false;
++  const date = parseDocumentDate(doc.issuedAt);
++  return date !== undefined && isoDay(date) === todayIso(deps);
++}

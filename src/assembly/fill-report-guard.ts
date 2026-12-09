@@ -6,7 +6,17 @@ import type {
   AgentRunSpec,
   AgentRuntime,
 } from '@business-ai/core';
-import { forgetUndelivered, settleUndelivered, type ReportLog } from '../fill-report';
+import {
+  forgetReplyItems,
+  forgetUndelivered,
+  missingInReply,
+  pendingReplyItems,
+  pendingReplyLines,
+  replyAddendum,
+  settleUndelivered,
+  type FillReportMode,
+  type ReportLog,
+} from '../fill-report';
 
 /**
  * Проверка доставки списка «заполнено / осталось» в конце хода сотрудника (п.11). Если список
@@ -17,10 +27,19 @@ import { forgetUndelivered, settleUndelivered, type ReportLog } from '../fill-re
  * Ход без ответа сотруднику (ошибка, остановка на вопросе, конец по инструменту) даёт ещё одну
  * попытку отправить список; не вышло - записи войдут в следующий ответ этого треда. Записи
  * живут в памяти процесса.
+ *
+ * Режим `reply` (patch-147): список перечисляет модель в своём ответе. Здесь же, в конце хода,
+ * код сверяет: каждое место из «осталось» названо в ответе (нормализованно); упущенные
+ * дописываются к ТОМУ ЖЕ ответу блоком «Ещё не заполнено: …», отдельного сообщения нет. Путь тот
+ * же, что у поправки о недоставленном: итог хода (`run`/`resume` и `done` потока) меняется до
+ * того, как канал отправит ответ. Так же сверяются строки системы (сегодняшняя дата договора
+ * поставки, решение связного 09.12): нет строки в ответе - код дописывает её как есть.
  */
 
 /** Событие журнала: недоставленное добавлено к ответу. */
 export const FILL_REPORT_APPENDED_EVENT = 'fill_report_appended';
+/** Событие журнала: в ответе модели упущены места «осталось» или строки системы, код дописал. */
+export const FILL_REPORT_REPLY_COMPLETED_EVENT = 'fill_report_reply_completed';
 
 /** Методы рантайма, которые оборачиваются. */
 type GuardedMethods = Pick<AgentRuntime, 'run' | 'stream' | 'resume' | 'streamResume'>;
@@ -29,10 +48,20 @@ type GuardedMethods = Pick<AgentRuntime, 'run' | 'stream' | 'resume' | 'streamRe
 const INSTALLED = Symbol.for('pragmatika.fillReportGuard.installed');
 
 /** Настройка: обёртки читают её при каждом вызове. */
-const current: { enabled: boolean; log: ReportLog | undefined } = {
+const current: { enabled: boolean; mode: FillReportMode; log: ReportLog | undefined } = {
   enabled: false,
+  mode: 'separate',
   log: undefined,
 };
+
+/** Журнал вторичен: его сбой не меняет ответ. */
+function logSafely(event: string, count: number): void {
+  try {
+    current.log?.(event, { count });
+  } catch {
+    // Журнал вторичен.
+  }
+}
 
 /** Ход сотрудника (то же правило, что у защиты от пустого ответа). */
 function isEmployeeTurn(options: AgentRunOptions | undefined): boolean {
@@ -50,16 +79,28 @@ export async function withUndelivered(
 ): Promise<AgentRunResult> {
   if (!current.enabled || !isEmployeeTurn(options)) return result;
   const texts = [...new Set(await settleUndelivered(threadId))];
-  if (texts.length === 0) return result;
+  // separate: сверять нечего, путь прежний байт в байт.
+  const reply = current.mode === 'reply';
+  const expected = reply ? pendingReplyItems(threadId) : [];
+  const lines = reply ? pendingReplyLines(threadId) : [];
+  if (texts.length === 0 && expected.length === 0 && lines.length === 0) return result;
   if (result.status !== 'completed' || result.turnEndedByTool === true) return result;
   forgetUndelivered(threadId);
-  try {
-    current.log?.(FILL_REPORT_APPENDED_EVENT, { count: texts.length });
-  } catch {
-    // Журнал вторичен.
+  forgetReplyItems(threadId);
+  let output = result.output;
+  const missing = missingInReply(output, expected);
+  const missingLines = missingInReply(output, lines);
+  if (missing.length > 0 || missingLines.length > 0) {
+    logSafely(FILL_REPORT_REPLY_COMPLETED_EVENT, missing.length + missingLines.length);
+    const addendum = replyAddendum(missing, missingLines);
+    output = output.trim() === '' ? addendum : `${output}\n\n${addendum}`;
   }
-  const note = `Внимание, поправка системы к ответу выше.\n${texts.join('\n\n')}`;
-  return { ...result, output: result.output.trim() === '' ? note : `${result.output}\n\n${note}` };
+  if (texts.length > 0) {
+    logSafely(FILL_REPORT_APPENDED_EVENT, texts.length);
+    const note = `Внимание, поправка системы к ответу выше.\n${texts.join('\n\n')}`;
+    output = output.trim() === '' ? note : `${output}\n\n${note}`;
+  }
+  return output === result.output ? result : { ...result, output };
 }
 
 /** Выполнить ход с поправкой; ход с ошибкой тоже даёт списку ещё одну попытку. */
@@ -139,12 +180,17 @@ function install(): void {
   proto[INSTALLED] = true;
 }
 
-/** Настроить проверку (вызывает сборка с флагом `DOCUMENTS_FILL_REPORT_ENABLED`). */
+/**
+ * Настроить проверку (вызывает сборка с флагами `DOCUMENTS_FILL_REPORT_ENABLED` и
+ * `DOCUMENTS_FILL_REPORT_MODE`; режим не задан - `separate`, как раньше).
+ */
 export function configureFillReportGuard(options: {
   enabled: boolean;
+  mode?: FillReportMode | undefined;
   log?: ReportLog | undefined;
 }): void {
   current.enabled = options.enabled;
+  current.mode = options.mode ?? 'separate';
   current.log = options.log;
   if (options.enabled) install();
 }

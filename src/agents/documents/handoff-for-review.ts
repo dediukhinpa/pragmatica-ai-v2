@@ -26,6 +26,7 @@ import { assertTemplateOwnSideMatches } from './own-requisites';
 import { applyOwnSignatory } from './own-signatory';
 import { readAllowedTemplate } from './template-access';
 import { contractTemplateByPath, isNdaTemplatePath } from './template-registry';
+import { isSystemContractDate } from './issue-date';
 import { assessSupplierDocument, checkSupplierDocument } from './supplier-checks';
 import { deliverWithReport, reportInstruction } from '../../fill-report';
 import { templateFillReport, usedLabels } from '../../template-fill-report';
@@ -432,21 +433,26 @@ export const handoffForReview = defineTool<HandoffInput, HandoffOutput, Document
     const channelKey = `${key}:${threadId}`;
     // Чек-лист со значениями в чат не уходит, итог говорит модель (решение владельца 03.11).
     // Список «заполнено / осталось» считает и отправляет код (решение владельца 01.12, п.11).
+    // patch-147: в режиме reply список не уходит отдельно, его получает модель в message.
     const registered = contractTemplateByPath(template.path, deps.templatesPrefix ?? '');
+    const report = templateFillReport({
+      fileName: file.name,
+      data: filled.data,
+      gaps: rendered.gaps,
+      labels: usedLabels(filled.data, file.unusedKeys, registered?.id),
+      // Сегодняшнюю дату договора поставила система: отдельная строка, не «заполнено».
+      systemDate: isSystemContractDate(resolved.document, deps, template.path),
+    });
     const reported = await deliverWithReport({
       chat: deps.chat,
       enabled: deps.fillReport,
+      mode: deps.fillReportMode,
       log: deps.log,
       employeeThreadId: context.threadId,
       fileThreadId: threadId,
       file,
       key: channelKey,
-      report: templateFillReport({
-        fileName: file.name,
-        data: filled.data,
-        gaps: rendered.gaps,
-        labels: usedLabels(filled.data, file.unusedKeys, registered?.id),
-      }),
+      report,
     });
     const text = buildHandoffText(
       resolved.document,
@@ -483,7 +489,7 @@ export const handoffForReview = defineTool<HandoffInput, HandoffOutput, Document
       message: `${maskRequisiteDigits(text)}\n\n${
         reported === 'off'
           ? HANDOFF_MODEL_INSTRUCTION
-          : `${HANDOFF_WITH_REPORT_INSTRUCTION}${reportInstruction(reported)}`
+          : `${HANDOFF_WITH_REPORT_INSTRUCTION}${reportInstruction(reported, report)}`
       }`,
     };
   },

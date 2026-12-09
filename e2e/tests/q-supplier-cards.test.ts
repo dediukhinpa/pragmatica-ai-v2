@@ -55,7 +55,7 @@ import { findLeaks, type PiiSet } from '@business-ai/testing/e2e';
  *  q2 - дубли: «обнови существующую», «создай новую», «отмена»;
  *  q3 - правка через агента (новый показ вместо «Изменить»), заметка к карточке;
  *  q4 - пачка xlsx с ошибочными строками: отчёт, одно подтверждение, итог;
- *  q5 - приветствие без кнопок; старые кнопки «Помощь» и «Шаблон» ещё работают;
+ *  q5 - приветствие без кнопок; старая кнопка «Помощь» ещё работает, «Шаблон» устарела;
  *  q6 - личный слой связки: чужой сотрудник и чужой бот записей не видят;
  *  q7 - раздел поставщиков в базе знаний, шорт-лист по карточкам;
  *  q8 - повторный прогон миграций на базе с данными;
@@ -82,7 +82,12 @@ const ECHO_PREFIX = 'Итог ';
 
 /** Подписи старых кнопок приветствия и их id: прежние сообщения ещё могут их нести. */
 const BTN_HELP = 'Помощь по поставщикам';
-const BTN_TEMPLATE = 'Шаблон для поставщиков';
+/** patch-147: в приветствии вместо «Шаблона» - анкета Excel (единственный табличный путь). */
+const BTN_FORM = 'Анкета Excel по поставщикам';
+/** Прежняя подсказка «Шаблон»: в приветствии её больше нет. */
+const OLD_BTN_TEMPLATE = 'Шаблон для поставщиков';
+/** Ответ платформы на нажатие кнопки, которой больше нет в приветствии. */
+const STALE_BUTTON_TEXT = 'Эта кнопка устарела. Напишите запрос сообщением.';
 const BTN_ADD_SUPPLIER = 'Добавить поставщика';
 const LEGACY_HELP_BUTTON = 'greeting:supplier-help';
 const LEGACY_TEMPLATE_BUTTON = 'greeting:supplier-template';
@@ -1183,17 +1188,18 @@ describe('сценарий q4: пачка поставщиков файлом п
 // q5: «Помощь» и «Шаблон»
 // -------------------------------------------------------------------------------------------
 
-describe('сценарий q5: приветствие без кнопок, «Помощь» и «Шаблон» текстом', () => {
-  test('действия жирным; старые кнопки «Помощь» и «Шаблон» отвечает код', async () => {
+describe('сценарий q5: приветствие без кнопок, «Помощь» и «Анкета» текстом', () => {
+  test('действия жирным; старую «Помощь» отвечает код, старый «Шаблон» устарел', async () => {
     const run = await start(rulesAll);
     const threadA = threadOf(BOT_PRICES, USER_A);
     await say(run, BOT_PRICES, USER_A, 'Здравствуйте');
     await waitCount(run, threadA, 'Принято.');
     // Приветствие - текст с действиями жирным, кнопок нет (решение владельца 26.10.2026).
     const greeting = lastWith(run, threadA, 'Могу сразу:');
-    for (const label of [BTN_ADD_SUPPLIER, BTN_HELP, BTN_TEMPLATE]) {
+    for (const label of [BTN_ADD_SUPPLIER, BTN_HELP, BTN_FORM]) {
       expect(greeting).toContain(`**${label}**`);
     }
+    expect(greeting).not.toContain(OLD_BTN_TEMPLATE);
     expectNoButtons(run, threadA);
 
     // Действие, написанное текстом, - обычная реплика: её разбирает агент, а не код.
@@ -1208,17 +1214,13 @@ describe('сценарий q5: приветствие без кнопок, «П�
     await waitCount(run, threadA, SUPPLIER_HELP_TEXT.split('\n')[0] ?? '');
     expect(textsTo(run.chat, threadA)).toContain(SUPPLIER_HELP_TEXT);
 
+    // patch-147: кнопки «Шаблон» в приветствии больше нет - старое нажатие отвечает платформа,
+    // файл шаблона не отправляется (присланный сотрудником старый шаблон по-прежнему принимается).
     await pressId(run, BOT_PRICES, USER_A, LEGACY_TEMPLATE_BUTTON);
-    await waitFor('файл шаблона', () =>
-      run.chat.outbox.some((item) => item.threadId === threadA && item.file !== undefined),
-    );
-    const file = run.chat.outbox.find((item) => item.threadId === threadA && item.file)?.file;
-    expect(file?.name).toBe(TEMPLATE_FILE_NAME);
-    // Отдан файл репозитория как есть (путь задан настройкой SUPPLIER_TEMPLATE_PATH).
-    const expected = new Uint8Array(await readFile(templatePath()));
-    expect(file?.content.length).toBeGreaterThan(0);
-    expect([...(file?.content ?? [])]).toEqual([...expected]);
-    // Ни «Помощь», ни «Шаблон» к модели не обращаются.
+    await waitCount(run, threadA, STALE_BUTTON_TEXT);
+    const files = run.chat.outbox.filter((item) => item.threadId === threadA && item.file);
+    expect(files.map((item) => item.file?.name)).not.toContain(TEMPLATE_FILE_NAME);
+    // Ни «Помощь», ни устаревший «Шаблон» к модели не обращаются.
     expect(stub.requests.length).toBe(modelBefore);
     expectNoLeak();
   });

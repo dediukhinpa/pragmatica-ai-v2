@@ -1,0 +1,215 @@
+import { z } from 'zod';
+import { writeState } from '@business-ai/core';
+import type { WorkflowStateStore } from '@business-ai/core';
+import {
+  DISCOVERY_SEARCHES_MAX,
+  discoveryQueryKey,
+  loadDiscoveryState,
+} from './supplier-discovery-state';
+
+/**
+ * Маршрут «пополнение базы или заявка» (patch-147). Модель ловила «найди поставщиков <товар>»
+ * инструментом пополнения базы `findSuppliersForBase`, и сотрудник вместо шорт-листа по заявке
+ * получал «новых поставщиков для базы». Решает код, а не промпт: инструмент исполняется, только
+ * если в реплике сотрудника ЭТОГО хода есть явная просьба о базе («для базы», «в базу»,
+ * «пополни/расширь базу») или это продолжение уже показанного списка базы («покажи ещё»).
+ *
+ * Как инструмент видит реплику. В контексте инструмента текста хода нет, поэтому хук входящих
+ * сообщений чата (`projectOnIncoming`, платформа зовёт его в начале хода по каждому сообщению
+ * сотрудника, ходы треда идут по очереди) записывает по треду агента «Поиск поставщика» ТОЛЬКО
+ * признаки реплики (есть ли просьба о базе и слово продолжения) и время. Сам текст не хранится:
+ * в нём бывают ПДн, а решению он не нужен. Первый вызов инструмента в ходе привязывает запись к
+ * номеру хода: реплика одного хода не открывает режим в другом ходе (кнопка, файл без текста),
+ * а непривязанная запись старше `DISCOVERY_INTENT_MAX_AGE_MS` не действует. Нет записи - отказ:
+ * сомнение трактуется как заявка.
+ */
+
+/** Пространство состояния: признаки последней реплики сотрудника; ключ - тред чата. */
+export const DISCOVERY_INTENT_NAMESPACE = 'order-calc:discovery-intent';
+
+/** Код отказа инструмента пополнения базы: в реплике хода нет просьбы о базе. */
+export const NOT_BASE_REQUEST = 'not_base_request';
+
+const MINUTE_MS = 60_000;
+/**
+ * Сколько непривязанная запись признаков считается репликой текущего хода. Самый долгий ход -
+ * срок хода на бою (14 мин) и кредит ожидания очередей (30 мин): дольше реплика уже не его.
+ */
+export const DISCOVERY_INTENT_MAX_AGE_MS = 45 * MINUTE_MS;
+
+/**
+ * Явная просьба о базе. Текст уже нормализован (`normalizeIntentText`): нижний регистр, «е»
+ * вместо «ё», слова через один пробел. «В базе» (поиск по базе) и «базовый» сюда не входят.
+ */
+const BASE_MARKERS: readonly RegExp[] = [
+  // «для базы», «в базу», «для нашей базы», «в общую базу», «во нашу общую базу».
+  /(?<!\p{L})(?:для|в|во) (?:(?:наш|общ|сво)\p{L}* ){0,2}баз[уы](?!\p{L})/u,
+  // «пополни базу», «расширь нашу базу», «пополнение базы», «дополнить общую базу».
+  /(?<!\p{L})(?:пополн|расшир|дополн)\p{L}* (?:(?:наш|общ|сво)\p{L}* ){0,2}баз[уы](?!\p{L})/u,
+  // «базу поставщиков пополни», «базу расширь».
+  /(?<!\p{L})баз[уа] (?:поставщик\p{L}* )?(?:пополн|расшир|дополн)\p{L}*/u,
+];
+
+/** Продолжение уже показанного списка: «покажи ещё», «дальше», «следующих», «остальных». */
+const MORE_MARKER =
+  /(?<!\p{L})(?:еще|дальше|больше|следующ\p{L}*|остальн\p{L}*|продолж\p{L}*)(?!\p{L})/u;
+
+/** Нормализация реплики для признаков: регистр, «ё», знаки препинания и пробелы. */
+export function normalizeIntentText(text: string): string {
+  return text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replaceAll('ё', 'е')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/** Есть ли в реплике явная просьба о пополнении базы. */
+export function hasBaseMarker(text: string): boolean {
+  const normalized = normalizeIntentText(text);
+  return BASE_MARKERS.some((marker) => marker.test(normalized));
+}
+
+/** Есть ли в реплике слово продолжения списка («ещё», «дальше»). */
+export function hasMoreMarker(text: string): boolean {
+  return MORE_MARKER.test(normalizeIntentText(text));
+}
+
+const intentSchema = z.object({
+  /** В реплике есть явная просьба о базе. */
+  base: z.boolean(),
+  /** В реплике есть слово продолжения списка. */
+  more: z.boolean(),
+  /** Когда реплика записана (часы приложения). */
+  at: z.string().min(1),
+  /** Ход, к которому запись привязал первый вызов инструмента. */
+  turn: z.number().int().optional(),
+});
+type IntentRecord = z.infer<typeof intentSchema>;
+
+/**
+ * Записать признаки реплики сотрудника треда (зовёт хук входящих сообщений). Каждое сообщение
+ * перезаписывает прежнее: решение - по реплике текущего хода, а не по разговору целиком.
+ */
+export async function noteDiscoveryIntent(
+  store: WorkflowStateStore,
+  threadId: string,
+  text: string,
+  now: Date,
+): Promise<void> {
+  if (threadId === '') return;
+  const record: IntentRecord = {
+    base: hasBaseMarker(text),
+    more: hasMoreMarker(text),
+    at: now.toISOString(),
+  };
+  // Запись `done`: ретенция уберёт её по сроку хранения состояния.
+  await writeState(store, DISCOVERY_INTENT_NAMESPACE, threadId, record, { done: true });
+}
+
+/** Почему реплика хода не открыла режим: для журнала, без текста. */
+export type IntentMiss = 'no_record' | 'other_turn' | 'stale' | 'no_marker';
+
+/** Признаки реплики текущего хода или причина, по которой их нет. */
+export type TurnIntent =
+  | { kind: 'said'; base: boolean; more: boolean }
+  | { kind: 'unknown'; reason: Exclude<IntentMiss, 'no_marker'> };
+
+/**
+ * Признаки реплики хода `turn`. Непривязанная свежая запись привязывается к этому ходу (её
+ * записал хук в начале хода); запись другого хода и устаревшая не действуют.
+ */
+export async function turnDiscoveryIntent(
+  store: WorkflowStateStore,
+  threadId: string,
+  turn: number,
+  now: Date,
+): Promise<TurnIntent> {
+  const parsed = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
+  // Повреждённая запись - как отсутствующая: режим закрыт, сомнение - заявка.
+  if (!parsed.success) return { kind: 'unknown', reason: 'no_record' };
+  const record = parsed.data;
+  if (record.turn !== undefined) {
+    if (record.turn !== turn) return { kind: 'unknown', reason: 'other_turn' };
+    return { kind: 'said', base: record.base, more: record.more };
+  }
+  if (now.getTime() - Date.parse(record.at) > DISCOVERY_INTENT_MAX_AGE_MS) {
+    return { kind: 'unknown', reason: 'stale' };
+  }
+  await writeState(
+    store,
+    DISCOVERY_INTENT_NAMESPACE,
+    threadId,
+    { ...record, turn },
+    { done: true },
+  );
+  return { kind: 'said', base: record.base, more: record.more };
+}
+
+/** Текст отказа для модели: куда вести такой запрос. */
+export const NOT_BASE_REQUEST_MESSAGE =
+  'Это заявка, а не пополнение базы: в реплике сотрудника нет просьбы о базе («для базы», ' +
+  '«в базу», «пополни/расширь базу»). Ничего не искалось и не показано. Сразу сохраните ' +
+  'заявку saveIntakeRequest source=text (товар - позиция, количество - quantity, ' +
+  'характеристики вроде «с логотипом» - requirements), затем searchKnowledgeSuppliers и ' +
+  'searchWeb, затем buildShortlist. findSuppliersForBase в этом ходе больше не вызывайте и ' +
+  'сотрудника про базу не переспрашивайте.';
+
+/** Ответ инструмента при отказе: тот же формат, что у обычного вызова, без кандидатов. */
+export interface NotBaseRequestOutput {
+  status: typeof NOT_BASE_REQUEST;
+  shown: [];
+  remaining: number;
+  skippedKnown: number;
+  searchesDone: number;
+  searchesMax: number;
+  exhausted: boolean;
+  message: string;
+}
+
+/** Что нужно проверке маршрута: состояние, тред чата, ход, запрос модели и часы. */
+export interface DiscoveryRouteInput {
+  store: WorkflowStateStore;
+  threadId: string;
+  turn: number;
+  query: string;
+  region?: string | undefined;
+  now: Date;
+  log?: ((event: string, fields?: Record<string, string | number | boolean>) => void) | undefined;
+}
+
+/**
+ * Можно ли исполнять `findSuppliersForBase` в этом ходе. null - можно: в реплике хода есть
+ * просьба о базе, либо это «покажи ещё» по уже показанному списку базы с тем же запросом. Иначе
+ * - готовый ответ-отказ `not_base_request` (поиска, показа и записи состояния не было).
+ */
+export async function discoveryRouteRefusal(
+  input: DiscoveryRouteInput,
+): Promise<NotBaseRequestOutput | null> {
+  const intent = await turnDiscoveryIntent(input.store, input.threadId, input.turn, input.now);
+  if (intent.kind === 'said') {
+    if (intent.base) return null;
+    if (intent.more && (await continuesShownList(input))) return null;
+  }
+  const reason: IntentMiss = intent.kind === 'said' ? 'no_marker' : intent.reason;
+  // Событие с причиной, без текста реплики: класс - в `PROJECT_EVENT_SEVERITY`.
+  input.log?.('supplier_discovery_not_base_request', { reason });
+  return {
+    status: NOT_BASE_REQUEST,
+    shown: [],
+    remaining: 0,
+    skippedKnown: 0,
+    searchesDone: 0,
+    searchesMax: DISCOVERY_SEARCHES_MAX,
+    exhausted: false,
+    message: NOT_BASE_REQUEST_MESSAGE,
+  };
+}
+
+/** Продолжение: в треде есть живой список базы по тому же запросу и что-то из него показано. */
+async function continuesShownList(input: DiscoveryRouteInput): Promise<boolean> {
+  const state = await loadDiscoveryState(input.store, input.threadId, input.now);
+  if (state === null) return false;
+  if (state.queryKey !== discoveryQueryKey(input.query, input.region)) return false;
+  return state.candidates.some((item) => item.shown);
+}

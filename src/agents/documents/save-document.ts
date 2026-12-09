@@ -20,7 +20,7 @@ import { assertTemplateOwnSideMatches } from './own-requisites';
 import { applyOwnSignatory } from './own-signatory';
 import { readAllowedTemplate } from './template-access';
 import { classifySupplierDocument } from './supplier-checks';
-import { withIssueDate } from './issue-date';
+import { isSystemContractDate, withIssueDate } from './issue-date';
 import { contractTemplateByPath } from './template-registry';
 import { deliverWithReport, reportInstruction } from '../../fill-report';
 import { templateFillReport, usedLabels } from '../../template-fill-report';
@@ -187,20 +187,25 @@ export const saveDocument = defineTool<SaveDocumentInput, SaveDocumentOutput, Do
     // Ключ канала включает тред и реплику: иначе канал сам отбросил бы отправку в другой тред
     // или в новой реплике.
     const registered = contractTemplateByPath(template.path, deps.templatesPrefix ?? '');
+    // patch-147: в режиме reply список не уходит отдельно - он в report для ответа модели.
+    const report = templateFillReport({
+      fileName: file.name,
+      data: filled.data,
+      gaps: rendered.gaps,
+      labels: usedLabels(filled.data, file.unusedKeys, registered?.id),
+      // Сегодняшнюю дату договора поставила система: отдельная строка, не «заполнено».
+      systemDate: isSystemContractDate(resolved.document, deps, template.path),
+    });
     const reported = await deliverWithReport({
       chat: deps.chat,
       enabled: deps.fillReport,
+      mode: deps.fillReportMode,
       log: deps.log,
       employeeThreadId: context.threadId,
       fileThreadId: context.threadId,
       file,
       key: `${key}:${turnPredecessor(context.threadId, context.turnNumber)}`,
-      report: templateFillReport({
-        fileName: file.name,
-        data: filled.data,
-        gaps: rendered.gaps,
-        labels: usedLabels(filled.data, file.unusedKeys, registered?.id),
-      }),
+      report,
     });
     const sentAt = (deps.clock?.now() ?? new Date()).toISOString();
     return {
@@ -209,7 +214,7 @@ export const saveDocument = defineTool<SaveDocumentInput, SaveDocumentOutput, Do
       sentToThreadId: context.threadId,
       sentAt,
       unfilled: [...rendered.gaps.map((gap) => gap.question), ...rendered.warnings],
-      ...(reported === 'off' ? {} : { report: reportInstruction(reported).trim() }),
+      ...(reported === 'off' ? {} : { report: reportInstruction(reported, report).trim() }),
     };
   },
 });

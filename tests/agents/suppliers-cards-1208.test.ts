@@ -39,7 +39,6 @@ import {
 import {
   FORM_CARD_COLUMNS,
   FORM_RECORD_LAYOUTS,
-  FORM_RESTORED_COLUMN_KEYS,
 } from '../../src/agents/suppliers/update-form-layout';
 import {
   buildShortlistCardsSheet,
@@ -259,18 +258,16 @@ describe('скрытые поля: сотрудник их не видит, да
     expect(view.details ?? '').not.toContain('Вид поставщика');
   });
 
-  test('файл карточек шорт-листа: скрытые 08.12 поля снова в файле (решение 7, patch-142)', () => {
+  test('файл карточек шорт-листа: скрытых 08.12 полей нет (решение 7 отменено, patch-147)', () => {
     const sheets = buildShortlistCardsSheets([fullCard()]);
     const json = JSON.stringify(sheets);
-    // Руководитель из реквизитов не выводится: в карточке есть контакт-директор (решение 17).
-    for (const value of hiddenTexts.filter((item) => item !== HIDDEN_VALUES.director)) {
-      expect(json).toContain(value);
-    }
-    expect(json).not.toContain(HIDDEN_VALUES.director);
-    const [cards] = sheets;
+    for (const value of hiddenTexts) expect(json).not.toContain(value);
+    const [cards, contacts] = sheets;
     for (const title of ['Вид поставщика', 'Краткая сводка', 'Бренды', 'Регионы']) {
-      expect(cards?.columns).toContain(title);
+      expect(cards?.columns).not.toContain(title);
     }
+    expect(contacts?.columns).not.toContain('Мессенджер');
+    expect(contacts?.columns).not.toContain('Основной контакт');
     expect(cards?.columns).not.toContain('Руководитель');
   });
 
@@ -280,17 +277,15 @@ describe('скрытые поля: сотрудник их не видит, да
     const rows = buildSupplierTemplateRows();
     expect(rows[0]?.columns).not.toContain('Бренды');
     expect(rows[0]?.columns).not.toContain('Мессенджер');
-    // В анкете из скрытых - возвращённые патчами 141 и 142 (вид, бренды, регионы, город
-    // производства, скидка для агентства, эксклюзивность, сводка); руководитель - контактом с
-    // ролью (решение 17), мессенджер - колонкой листа «Контакты».
+    // patch-147: решение 7 patch-141 отменено владельцем 09.12 - в анкете скрытых колонок снова
+    // нет, как в шаблоне; руководитель - контактом с ролью (решение 17).
     const hiddenInForm = FORM_CARD_COLUMNS.filter((column) =>
       HIDDEN_SUPPLIER_COLUMN_KEYS.includes(column.key),
     ).map((column) => column.key);
-    expect(hiddenInForm.sort()).toEqual([...FORM_RESTORED_COLUMN_KEYS].sort());
-    expect(hiddenInForm).toContain('analytics');
-    expect(hiddenInForm).not.toContain('directorName');
+    expect(hiddenInForm).toEqual([]);
     const contactKeys = FORM_RECORD_LAYOUTS.contacts.columns.map((column) => column.key);
-    expect(contactKeys).toContain('messenger');
+    expect(contactKeys).not.toContain('messenger');
+    expect(contactKeys).not.toContain('isPrimary');
     expect(contactKeys).toContain('roles');
     expect(resolveSupplierField('бренды')).toEqual({ kind: 'unknown' });
     // «Скидка» больше не неоднозначна: скидка для агентства скрыта.

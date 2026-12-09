@@ -6,13 +6,14 @@ import type { SupplierDigestPagesInput } from '../../src/kit/ports/supplier-dige
 import type { SupplierDigestInput } from '../../src/kit/ports/web-candidate-model';
 import { readCandidatePages } from '../../src/agents/order-calc/web-page-facts';
 import { digestSources } from '../../src/supplier-digest';
-import { findSuppliersForBase } from '../../src/supplier-discovery';
+import { SITE_BLOCK_NOTES, findSuppliersForBase } from '../../src/supplier-discovery';
 import {
   INN_ALPHA,
   buildDiscoveryWorld,
   companyPage,
   employeeContext,
   hit,
+  sentTexts,
   sitePages,
   type DiscoveryWorld,
 } from './supplier-discovery-support';
@@ -91,7 +92,11 @@ describe('схема чтения сайта для сводки', () => {
       { url: `https://${ELKA}${HIT_PATH}`, text: V2_TEXT },
     ]);
     await find(world);
-    expect(world.schemeCalls).toEqual([{ hitUrl: `https://${ELKA}${HIT_PATH}`, query: QUERY }]);
+    // patch-147: схеме передаётся и приёмник этапов (для события потолка кандидата).
+    expect(world.schemeCalls.map(({ hitUrl, query }) => ({ hitUrl, query }))).toEqual([
+      { hitUrl: `https://${ELKA}${HIT_PATH}`, query: QUERY },
+    ]);
+    expect(typeof world.schemeCalls[0]?.onStage).toBe('function');
     expect(world.inputs[0]?.sources.map((source) => source.text)).toEqual([V2_TEXT]);
   });
 
@@ -106,5 +111,29 @@ describe('схема чтения сайта для сводки', () => {
     await find(failing);
     expect(failing.inputs[0]?.sources[0]?.text).toContain('Ёлочные игрушки оптом');
     expect(failing.logged).toContainEqual(['supplier_digest_pages_failed', { code: 'TypeError' }]);
+  });
+
+  test('сайт закрыт заглушкой: строка для сотрудника, страниц-заглушек нет', async () => {
+    const world = await worldWith(async (input) => {
+      input.onBlocked?.('robots');
+      return [];
+    });
+    await find(world);
+    // Прежние страницы кандидата - та же заглушка: модели сводки отдавать нечего.
+    expect(world.inputs).toEqual([]);
+    const list = sentTexts(world.deps).filter((text) => text.startsWith('Сводки по кандидатам'));
+    expect(list.join('\n')).toContain(SITE_BLOCK_NOTES.robots);
+    expect(SITE_BLOCK_NOTES.robots).toContain('защита от роботов');
+  });
+
+  test('заглушка после части страниц: строка первой, сводка по уцелевшим страницам', async () => {
+    const world = await worldWith(async (input) => {
+      input.onBlocked?.('robots');
+      return [{ url: `https://${ELKA}/`, text: V2_TEXT }];
+    });
+    await find(world);
+    expect(world.inputs[0]?.sources.map((source) => source.text)).toEqual([V2_TEXT]);
+    const list = sentTexts(world.deps).filter((text) => text.startsWith('Сводки по кандидатам'));
+    expect(list.join('\n')).toContain(SITE_BLOCK_NOTES.robots);
   });
 });
