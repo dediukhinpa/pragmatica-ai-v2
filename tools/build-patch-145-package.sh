@@ -2,8 +2,8 @@
 # Сборка патч-пакета 145 (оценка поставщика, ссылка на карточку артикула, подбор контрактных
 # предложений по виду товара за флагом; см. OWNER-RUNBOOK.md, раздел 1; меняется ОДИН образ -
 # app, образ проекта 1.3.3-pragmatika.9; из файлов дерева patch.sh заменяет images.lock и
-# compose.project.yml (новая переменная app CONTRACT_OFFER_KIND_MATCH, по умолчанию false) и
-# пишет строки .env ENV_LINES (сейчас список пуст); миграций нет): каталог,
+# compose.project.yml (три новые переменные app, умолчания - выключено) и пишет четыре строки
+# .env ENV_LINES (решения владельца); миграций нет): каталог,
 # который переносят на боевой хост и запускают там `bash patch.sh` (см. OWNER-RUNBOOK.md).
 # Ставится ТОЛЬКО поверх боя после patch-144 (lock 1.3.3-pragmatika.8, сумма ключей закреплена
 # ниже). Платформа не меняется (1.3.3). Шлюз не меняется. Красная зона: запускает владелец.
@@ -30,7 +30,7 @@
 #   reference/1.3.3-pragmatika.8/deploy/<REFERENCE_FILES>   эталоны файлов боя (ревизия боя)
 #   images.lock, cosign.pub               образы по digest и открытый ключ
 #   compose.project.yml                   если списки PROJECT_APP_* не пусты (HEAD:deploy; у 145 -
-#                                         да: CONTRACT_OFFER_KIND_MATCH)
+#                                         да: три новые переменные app)
 #   signatures.txt                        подтверждение подписей (если дан --signatures)
 #   MANIFEST.sha256                       контрольные суммы всех файлов пакета
 # Каталогов deploy/, migration/ и db/ в пакете нет. Образы в пакет не входят: их переносит
@@ -51,8 +51,9 @@
 # платформа остаются от patch-144). Строки .env патча (ENV_LINES): переменную передаёт app
 # эталон compose.base.yml или compose.project.yml HEAD, имя есть в .env.example HEAD, списки
 # patch.sh равны спискам сборщика. OWNER-RUNBOOK.md называет строки, printenv, копию .env,
-# живые проверки (блок «Оценка поставщика», событие shortlist_web_details, после включения п.5 -
-# contract_offer_kind_match) и замеры 5ч, 5ш.
+# живые проверки (блок «Оценка поставщика», события shortlist_web_details,
+# supplier_digest_time_out, contract_offer_kind_match, model_direct_route_unavailable) и
+# замеры 5ч (не запускать), 5ш.
 #
 # OWNER-RUNBOOK.md без пометок «уточнить по итоговой ветке» (места под итоговый код
 # заполнены); названные в нём файлы src/*.ts есть в HEAD, а подкоманды
@@ -114,12 +115,15 @@ PENDING_MARK="уточнить по итоговой ветке"
 # Точка входа разовых команд, подкоманды которой называет OWNER-RUNBOOK.md.
 CLI_FILE="src/background-cli.ts"
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
-# ДОЛЖНЫ совпадать с одноимёнными списками patch.sh. Строк .env пока нет: кандидаты
-# (CONTRACT_OFFER_KIND_MATCH=true, SUPPLIER_DIGEST_SCHEME=v2) - по замеру связного и «да»
-# владельца; новая переменная compose.project.yml - п.5, флаг выключен.
-ENV_LINES=()
+# ДОЛЖНЫ совпадать с одноимёнными списками patch.sh. Строки .env - решения владельца (схема
+# сводки v2 по явному разрешению, подбор по виду товара, прямой путь тредов, свой тред
+# псевдонимизатора); новые переменные compose.project.yml - с выключенными умолчаниями.
+ENV_LINES=(SUPPLIER_DIGEST_SCHEME=v2 CONTRACT_OFFER_KIND_MATCH=true
+  MODEL_DIRECT_ROUTE_THREADS=shortlist-compare,web-query-plan,web-hit-classify,site-text-edit
+  PSEUDONYMIZER_THREAD_PER_CALL=true)
 ENV_LINES_PAST_ALLOWED=(SUPPLIER_DIGEST_SCHEME=current)
-PROJECT_APP_NEW_VARS=(CONTRACT_OFFER_KIND_MATCH=false)
+PROJECT_APP_NEW_VARS=(CONTRACT_OFFER_KIND_MATCH=false MODEL_DIRECT_ROUTE_THREADS=
+  PSEUDONYMIZER_THREAD_PER_CALL=false)
 PROJECT_APP_NEW_DEFAULTS=()
 PROJECT_APP_DROPPED_VARS=()
 PROJECT_FILE="compose.project.yml"
@@ -384,7 +388,7 @@ for list in ENV_LINES ENV_LINES_PAST_ALLOWED PROJECT_APP_NEW_VARS PROJECT_APP_NE
     || fail "$list в HEAD:$PATCH_DIR/patch.sh не тот, что у сборщика"
 done
 for word in printenv env-before-patch145 "Оценка поставщика" shortlist_web_details 5ч 5ш \
-  contract_offer_kind_match; do
+  contract_offer_kind_match supplier_digest_time_out model_direct_route_unavailable; do
   grep -qF -- "$word" "$OUT/OWNER-RUNBOOK.md" \
     || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$word» (проверки, замеры, откат)"
 done

@@ -4,10 +4,10 @@
 # образ app 1.3.3-pragmatika.9 поверх patch-144. КРАСНАЯ ЗОНА:
 # запускает только владелец на боевом хосте. Платформа не меняется (1.3.3). Меняется ОДИН образ:
 # app; documents, pseudonymizer, mask и прочие образы остаются от patch-144. Из файлов дерева
-# меняются images.lock и compose.project.yml (замена файлом пакета: новая переменная app
-# CONTRACT_OFFER_KIND_MATCH, по умолчанию false - списки PROJECT_APP_* ниже); строки .env - из
-# ENV_LINES (каждая: заменить, если есть, иначе дописать; сейчас список пуст - кандидаты по
-# решениям координатора и владельца, OWNER-RUNBOOK.md раздел 3). Переменные прошлых патчей
+# меняются images.lock и compose.project.yml (замена файлом пакета: новые переменные app
+# CONTRACT_OFFER_KIND_MATCH, MODEL_DIRECT_ROUTE_THREADS, PSEUDONYMIZER_THREAD_PER_CALL - списки
+# PROJECT_APP_* ниже) и строки .env - только из ENV_LINES (каждая: заменить, если есть, иначе
+# дописать; решения владельца - OWNER-RUNBOOK.md раздел 3). Переменные прошлых патчей
 # (PATCH141_APP_KEYS, PATCH144_APP_KEYS) патч не задаёт и не меняет: у нового app те же
 # значения (сверка по хэшам и `compose exec app printenv`); исключение - ключ из
 # ENV_LINES_PAST_ALLOWED, если он вписан в ENV_LINES (смена «было -> станет» с проверкой).
@@ -149,28 +149,33 @@ PAST_APP_KEYS=("${PATCH141_APP_KEYS[@]}" "${PATCH144_APP_KEYS[@]}")
 # Явное разрешение: ключи прошлых патчей, которые ENV_LINES вправе сменить (ИМЯ=значение у app
 # до патча). Ключ из этого списка в ENV_LINES: до патча у app ровно это значение (иначе отказ),
 # после - значение строки ENV_LINES (printenv); сверка «прежнее значение» для него не идёт;
-# откат возвращает строку из копии .env. Схема сводки сайтов: «было current -> станет v2» - по
-# «да» владельца (OWNER-RUNBOOK.md раздел 3).
+# откат возвращает строку из копии .env. Схема сводки сайтов: «было current -> станет v2»
+# («да» владельца, OWNER-RUNBOOK.md раздел 3).
 ENV_LINES_PAST_ALLOWED=(SUPPLIER_DIGEST_SCHEME=current)
 # Строки .env патча (ИМЯ=значение): каждая - заменить, если ключ есть, иначе дописать в конец;
 # одна копия .env до правок (делается и при пустом списке). Имена обязан передавать app compose
-# (compose.base.yml платформы или compose.project.yml). Список ПУСТ: кандидаты (OWNER-RUNBOOK.md
-# раздел 3) - CONTRACT_OFFER_KIND_MATCH=true (по замеру связного, RUNBOOK 5ш) и
-# SUPPLIER_DIGEST_SCHEME=v2 (по «да» владельца; ключ patch-141 - через ENV_LINES_PAST_ALLOWED).
+# (compose.base.yml платформы или compose.project.yml). Значение - целиком до конца строки
+# (список через запятые пишется и сверяется printenv одной строкой). Решения владельца
+# (OWNER-RUNBOOK.md раздел 3): схема сводки v2 (ключ patch-141 - через ENV_LINES_PAST_ALLOWED),
+# подбор по виду товара, прямой путь для четырёх тредов, свой тред псевдонимизатора на вызов.
 # ДОЛЖЕН совпадать с ENV_LINES tools/build-patch-145-package.sh.
-ENV_LINES=()
+ENV_LINES=(SUPPLIER_DIGEST_SCHEME=v2 CONTRACT_OFFER_KIND_MATCH=true
+  MODEL_DIRECT_ROUTE_THREADS=shortlist-compare,web-query-plan,web-hit-classify,site-text-edit
+  PSEUDONYMIZER_THREAD_PER_CALL=true)
 # Переменные app, которые патч НЕ пишет в .env, но значение которых после замены обязано быть
-# таким (умолчание compose): схема сводки сайтов прежняя (current), подбор по виду товара
-# выключен (false, до замера связного). Переменной из ENV_LINES здесь быть не должно (иначе
-# отказ): включённую строкой .env переменную перенести отсюда в ENV_LINES.
-ENV_EXPECT_DEFAULT=(SUPPLIER_DIGEST_SCHEME=current CONTRACT_OFFER_KIND_MATCH=false)
+# таким (умолчание compose). Переменной из ENV_LINES здесь быть не должно (иначе отказ). В .9
+# всё включается строками .env - список пуст (повтор отсеянных false сверяется как ключ
+# patch-144).
+ENV_EXPECT_DEFAULT=()
 # compose.project.yml пакета (из корня пакета) отличается от эталона боя ТОЛЬКО строками
 # `      ИМЯ: ${ИМЯ:-умолчание}` переменных app: добавлены PROJECT_APP_NEW_VARS (ИМЯ=умолчание),
 # сменили умолчание PROJECT_APP_NEW_DEFAULTS (ИМЯ=новое умолчание), убраны
 # PROJECT_APP_DROPPED_VARS. Комментарии не в счёт. Все три списка пусты - compose.project.yml
-# не меняется и в пакете его быть не должно. Патч 145 добавляет одну переменную (п.5, флаг
-# выключен). ДОЛЖНЫ совпадать со списками tools/build-patch-145-package.sh.
-PROJECT_APP_NEW_VARS=(CONTRACT_OFFER_KIND_MATCH=false)
+# не меняется и в пакете его быть не должно. Патч 145 добавляет три переменные (умолчания -
+# выключено; включают строки ENV_LINES). ДОЛЖНЫ совпадать со списками
+# tools/build-patch-145-package.sh.
+PROJECT_APP_NEW_VARS=(CONTRACT_OFFER_KIND_MATCH=false MODEL_DIRECT_ROUTE_THREADS=
+  PSEUDONYMIZER_THREAD_PER_CALL=false)
 PROJECT_APP_NEW_DEFAULTS=()
 PROJECT_APP_DROPPED_VARS=()
 # Копия .env до правки - в каталоге бэкапа патча (рядом с копией deploy).
@@ -505,19 +510,31 @@ container_env_has() { # container_env_has <контейнер> <ИМЯ>: пер�
   { docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null || true; } \
     | grep -q "^$2="
 }
+# patch_var_names: имена переменных самого патча - строки .env, ожидаемые умолчания и списки
+# PROJECT_APP_* (их сверяют примерка и printenv, а не «значение прежнее»).
+patch_var_names() {
+  local all=("${ENV_LINES[@]}" "${ENV_EXPECT_DEFAULT[@]}" "${PROJECT_APP_NEW_VARS[@]}"
+    "${PROJECT_APP_NEW_DEFAULTS[@]}" "${PROJECT_APP_DROPPED_VARS[@]}")
+  ((${#all[@]} == 0)) || printf '%s\n' "${all[@]%%=*}"
+}
 # pii_env_digest <контейнер>: строки «ИМЯ<TAB>sha256 значения» для переменных псевдонимизатора и
-# mask. Значения идут только по конвейеру и нигде не сохраняются.
+# mask. Значения идут только по конвейеру и нигде не сохраняются. Переменные самого патча не в
+# счёт: новая PSEUDONYMIZER_THREAD_PER_CALL появляется у app по строке .env патча (её значение
+# проверяет printenv), а сверка «прежние» сочла бы её изменением и откатила патч.
 pii_env_digest() {
+  local skip
+  skip="$(patch_var_names | tr '\n' ' ')"
   docker inspect -f '{{json .Config.Env}}' "$1" 2>/dev/null | python3 -I -c '
 import hashlib, json, re, sys
 found = {}
+skip = set(sys.argv[2].split())
 for item in json.load(sys.stdin) or []:
     name, _, value = item.partition("=")
-    if re.match(sys.argv[1], name):
+    if re.match(sys.argv[1], name) and name not in skip:
         found[name] = hashlib.sha256(value.encode("utf-8", "surrogateescape")).hexdigest()
 for name in sorted(found):
     print(name + "\t" + found[name])
-' "$PII_ENV_RE"
+' "$PII_ENV_RE" "$skip"
 }
 value_hash() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
 
@@ -566,6 +583,11 @@ env_value_of_line() {
   return 1
 }
 # past_kept_keys: ключи прошлых патчей (141, 144), которые патч не меняет (не в ENV_LINES).
+# patch_pairs: строки .env патча и ожидаемые умолчания одной строкой («нет», если обоих нет).
+patch_pairs() {
+  local all=("${ENV_LINES[@]}" "${ENV_EXPECT_DEFAULT[@]}")
+  printf '%s' "${all[*]:-нет}"
+}
 past_kept_keys() {
   local key
   for key in "${PAST_APP_KEYS[@]}"; do
@@ -1312,7 +1334,7 @@ stage_tree() {
   [[ -z "$bad" ]] || refuse "новая конфигурация compose не сходится со снимком боя (допустимо:" \
     "только образ ${APPLY_ORDER[*]} из lock пакета и переменные app патча): ${bad#; }"
   check "конфигурация compose" ok "отличается от боевой только образом ${APPLY_ORDER[*]} и" \
-    "переменными app патча (${ENV_LINES[*]:-нет} ${ENV_EXPECT_DEFAULT[*]}; убраны:" \
+    "переменными app патча ($(patch_pairs); убраны:" \
     "${PROJECT_APP_DROPPED_VARS[*]:-нет})"
 }
 
@@ -1502,8 +1524,8 @@ verify_env_lines() {
   done
   [[ -z "$kept" ]] || bad+="${bad:+;} изменились переменные прошлых патчей:$kept"
   [[ -z "$bad" ]] || die "$EXIT_FAILED" "printenv у нового app:$bad"
-  check "переменные патча у app" ok "compose exec app printenv: ${ENV_LINES[*]:-строк патча нет}" \
-    "${ENV_EXPECT_DEFAULT[*]}; переменные прошлых патчей прежние" \
+  check "переменные патча у app" ok "compose exec app printenv: $(patch_pairs); переменные" \
+    "прошлых патчей прежние" \
     "($(past_kept_keys | sed 's/ $//'))"
 }
 
@@ -1808,7 +1830,8 @@ main() {
   state_set RESULT OK
   log "Проверка - OWNER-RUNBOOK.md, шаг 4: на живом боте шорт-лист - блок «Оценка поставщика» в" \
     "файле карточек, ссылка «карточка на сайте» в строках артикулов (событие" \
-    "shortlist_web_details с полем links). Патч их не запускает. Подбор по виду товара" \
-    "($PROJECT_FILE: CONTRACT_OFFER_KIND_MATCH) выключен - включение по замеру (раздел 3)."
+    "shortlist_web_details с полем links); схема сводки v2 (supplier_digest_time_out), подбор" \
+    "по виду товара (contract_offer_kind_match), прямой путь тредов и свои треды" \
+    "псевдонимизатора. Патч их не запускает."
 }
 main
