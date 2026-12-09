@@ -17,11 +17,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6353,
+        "inputTokens": 6547,
         "outputTokens": 21
       },
       "latencyMs": 650,
-      "requestHash": "702a52b1efb3ec19335a36d87b9e8a6e6301f56225127c859d7c4c9429021945"
+      "requestHash": "00a8b6e6b62cccfc297af67c4a085f5e899a4dcd71897ccb939d3eed4c0cc5c2"
     },
     {
       "content": "",
@@ -36,22 +36,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6532,
+        "inputTokens": 6726,
         "outputTokens": 35
       },
       "latencyMs": 650,
-      "requestHash": "86cc35af51bd9b3c9b4e6b9f133b20e09ad2ec9563ea2cf6088920c140fa68c5"
+      "requestHash": "400f20401f1d8d05d73d9691faa410688d240b373fc353b202119eaab86ff4ad"
     },
     {
       "content": "Отправил пустой шаблон договора файлом.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 6620,
+        "inputTokens": 6815,
         "outputTokens": 11
       },
       "latencyMs": 650,
-      "requestHash": "73db87019d2ca187b5de87c15d8505d40ab3dce2b01cbf17bdefe114c02759f2"
+      "requestHash": "dca21825f2c22bb5dd6bb60799076011ae36aa0b12eb23e085af66892c0458dd"
     },
     {
       "content": "",
@@ -66,11 +66,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6390,
+        "inputTokens": 6584,
         "outputTokens": 21
       },
       "latencyMs": 650,
-      "requestHash": "702a52b1efb3ec19335a36d87b9e8a6e6301f56225127c859d7c4c9429021945"
+      "requestHash": "00a8b6e6b62cccfc297af67c4a085f5e899a4dcd71897ccb939d3eed4c0cc5c2"
     },
     {
       "content": "",
@@ -85,22 +85,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6569,
+        "inputTokens": 6763,
         "outputTokens": 35
       },
       "latencyMs": 650,
-      "requestHash": "86cc35af51bd9b3c9b4e6b9f133b20e09ad2ec9563ea2cf6088920c140fa68c5"
+      "requestHash": "400f20401f1d8d05d73d9691faa410688d240b373fc353b202119eaab86ff4ad"
     },
     {
       "content": "Отправил пустой шаблон договора файлом.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 6657,
+        "inputTokens": 6851,
         "outputTokens": 11
       },
       "latencyMs": 650,
-      "requestHash": "73db87019d2ca187b5de87c15d8505d40ab3dce2b01cbf17bdefe114c02759f2"
+      "requestHash": "dca21825f2c22bb5dd6bb60799076011ae36aa0b12eb23e085af66892c0458dd"
     }
   ],
   "synthetic": true

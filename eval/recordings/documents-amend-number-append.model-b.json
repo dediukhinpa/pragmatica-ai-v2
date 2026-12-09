@@ -21,22 +21,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7687,
+        "inputTokens": 7881,
         "outputTokens": 31
       },
       "latencyMs": 650,
-      "requestHash": "f893e0a0c6cf70533d73e05004c595853debcbebff6803869e766f3e3531c47b"
+      "requestHash": "8d6989a5ce398457cbb73231cdcb39360eabb196ed2a28695cb92c85a69437bb"
     },
     {
       "content": "Готово: реквизиты вписаны, номер дополнен: было «103/11-26», стало «103/11-26 / 17/10».",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7872,
+        "inputTokens": 8066,
         "outputTokens": 23
       },
       "latencyMs": 650,
-      "requestHash": "50866e4a110323561a9bc106b7d85e4f9bd690192a7947aa1a93d7b40f38fc41"
+      "requestHash": "248edc2adbfa024d908cb1b9ceb4202a9e741aace4e3bbe8edb1a76f66382b69"
     }
   ],
   "synthetic": true

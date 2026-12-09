@@ -17,11 +17,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6373,
+        "inputTokens": 6567,
         "outputTokens": 18
       },
       "latencyMs": 400,
-      "requestHash": "71509985b048799124500bbca03e0c6094a8e9980c4550a73f8c7aaad7396604"
+      "requestHash": "a2d9b2e3176e53bc0b58701496c500f2c4a5e8ec8490037ed64af21388495ded"
     },
     {
       "content": "",
@@ -58,22 +58,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6489,
+        "inputTokens": 6683,
         "outputTokens": 98
       },
       "latencyMs": 400,
-      "requestHash": "33b1f9a377960058b177fe630ba3df8cf7120e1ad76e64e8e363f9510066c25b"
+      "requestHash": "fd338450e8ee8e3a694bacb5d3c2d5928b341b71d5f371ea6dae3326dcd256e7"
     },
     {
       "content": "Подтвердите, пожалуйста, данные из интернета.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 6615,
+        "inputTokens": 6809,
         "outputTokens": 12
       },
       "latencyMs": 400,
-      "requestHash": "0224788a62fb8c7df9a0b954af27fc4dcef1ae02e6f486388790a56537b73c78"
+      "requestHash": "e46875cd6e619aab4abe131cbfce9c32c76b0fc7dc1701637863d81e833a6c6a"
     },
     {
       "content": "",
@@ -111,11 +111,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6407,
+        "inputTokens": 6602,
         "outputTokens": 104
       },
       "latencyMs": 400,
-      "requestHash": "5a48352afca8732b2e2f132e417ed012d0248dd88863925f3f0109c35dbbd03c"
+      "requestHash": "593c83618d8a12d2d5021edae7757319f77967cafa4b264b00ebb1ee3499116c"
     },
     {
       "content": "",
@@ -153,22 +153,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6549,
+        "inputTokens": 6743,
         "outputTokens": 106
       },
       "latencyMs": 400,
-      "requestHash": "43cc89034ba40e62761e83be814f06695981dffc94c3085220252cbb5f2f910c"
+      "requestHash": "d73919258042bdbec682823e5ad658772a5c579afc1124cd8764b43595de8fee"
     },
     {
       "content": "КП выпущено: поля из интернета подтверждены сотрудником",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 6725,
+        "inputTokens": 6920,
         "outputTokens": 15
       },
       "latencyMs": 400,
-      "requestHash": "d1399bef143425d5c87fe520045b517d5bc6387d418d0d72cfc5729c55e304a9"
+      "requestHash": "1a32f9ff2564ae2e304989c0fc97904828dca30ae8c086a771986fbdf286b3a7"
     }
   ],
   "synthetic": true

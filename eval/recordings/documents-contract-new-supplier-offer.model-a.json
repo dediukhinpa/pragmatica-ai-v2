@@ -17,11 +17,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 8731,
+        "inputTokens": 8925,
         "outputTokens": 17
       },
       "latencyMs": 400,
-      "requestHash": "0d928d263a8fc4c7d10c9cfb5195f499a4ce2149cb3918990cc5d578d4e67be6"
+      "requestHash": "352dfd5f8ecb882322f5f4a8e480ab85177f2abab56e16e6b67cbe7c7069a087"
     },
     {
       "content": "",
@@ -37,22 +37,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 8923,
+        "inputTokens": 9117,
         "outputTokens": 27
       },
       "latencyMs": 400,
-      "requestHash": "10f87251d9b5be48d667a64b9ec96a1f27f115ae9f639c6feae2a5e8015a68d8"
+      "requestHash": "eeb24d1a8c7a45090373be012ddd523a4f6fe5c8bb4e75aa2e2c3bae020281fe"
     },
     {
       "content": "Договор подготовлен по данным из запроса, пропуски отмечены маркерами. Поставщика «Новый Поставщик» нет в базе. Добавить в базу?",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 9107,
+        "inputTokens": 9301,
         "outputTokens": 33
       },
       "latencyMs": 400,
-      "requestHash": "bce1a0719827c773add15e232ab624a322b19fc18be908ad6c32dcb9d87def15"
+      "requestHash": "3d99753c8dc53bbcc365950cc16df2a4588751bee9c6465d9e53e08f28a0b6cb"
     }
   ],
   "synthetic": true
