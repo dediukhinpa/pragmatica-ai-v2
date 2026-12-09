@@ -58,6 +58,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/kit/domain/shortlist-web-details.ts',
   'src/kit/domain/shortlist.ts',
   'src/kit/domain/telegram-query.ts',
+  'src/reply-language.ts',
   'src/shortlist-paging.ts',
   'src/shortlist-web-details.ts',
   'src/supplier-digest-v2.ts',

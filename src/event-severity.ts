@@ -131,6 +131,11 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   template_blank_render_fallback: 'warning',
   // patch-147: CHAT_DRAFT_STREAMING=false - ответ без черновика одним сообщением (при старте).
   chat_draft_streaming_off: 'info',
+  // patch-147: из итога вырезаны рассуждения модели на латинице - ответ исправлен, но модель
+  // нарушила правило промпта (warning). Ответ целиком на латинице оставлен как есть: сотрудник
+  // получил непонятный ответ (serious).
+  reply_foreign_paragraph_dropped: 'warning',
+  reply_foreign_reply_kept: 'serious',
   web_hit_classify_implausible: 'warning',
   intake_task_read_denied: 'warning',
   intake_deal_read_denied: 'warning',
