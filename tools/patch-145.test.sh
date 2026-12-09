@@ -1,24 +1,27 @@
 #!/usr/bin/env bash
-# Тест deploy/patch-145/patch.sh (патч 145: оценка поставщика, ссылка на карточку артикула и
-# подбор контрактных предложений по виду товара за флагом; поверх patch-144; меняются образ app,
-# images.lock и compose.project.yml - новая переменная app CONTRACT_OFFER_KIND_MATCH, по
-# умолчанию false; строк .env нет - кандидаты по решениям координатора и владельца; миграций
-# нет) без настоящего Docker: вместо docker - заглушка с памятью о контейнерах, их образах,
-# окружении, состоянии и времени старта. Бой «после patch-144» - настоящий lock пакета 144 (его
-# сумма закреплена в патче), его compose.project.yml (три переменные проверки строк прайса) и
-# строки .env (температура 0, прямой маршрут); новый digest app выдуман. Проверяются: отказы по
-# пакету и предусловиям (бой не тронут, код 3; бой после patch-141, 139, ..., G10a и любой чужой
-# lock - «сначала patch-144»; в пакете каталоги deploy, migration или db; compose.project.yml
-# пакета не только с новой строкой; у app нет переменных patch-135, patch-141 или patch-144; уже
-# применён и др.), --preflight-only, --images-tar, успешный ход (заменены lock и
-# compose.project.yml; .env побайтно прежний, копия .env рядом с бэкапом; printenv у нового app -
-# схема сводки current, подбор по виду false, переменные patch-141 и patch-144 прежние; к базе и
-# раннеру миграций обращений нет), проверки после замены, mask не запущен, сбои на каждом шаге с
-# автооткатом (код 1, дерево вместе с .env побайтно прежнее), невозможный откат (код 4), ручной
-# --rollback, отсутствие секретов в журнале и архиве. Группа digest - копия patch.sh со строкой
-# .env SUPPLIER_DIGEST_SCHEME=v2 (ключ patch-141 по явному разрешению ENV_LINES_PAST_ALLOWED):
-# current -> v2, отказы, откат; группа noproj - копия с пустыми списками PROJECT_APP_* (без
-# compose.project.yml в пакете). Репетиции на настоящем Docker для патча 145 нет.
+# Тест deploy/patch-145/patch.sh (патч 145: оценка поставщика, ссылка на карточку артикула,
+# подбор контрактных предложений по виду товара, схема сводки v2, прямой путь тредов, свой тред
+# псевдонимизатора; поверх patch-144; меняются образ app, images.lock, compose.project.yml - три
+# новые переменные app с выключенными умолчаниями - и четыре строки .env по решениям владельца:
+# SUPPLIER_DIGEST_SCHEME=v2 (ключ patch-141 по явному разрешению ENV_LINES_PAST_ALLOWED),
+# CONTRACT_OFFER_KIND_MATCH=true, MODEL_DIRECT_ROUTE_THREADS=<список через запятые>,
+# PSEUDONYMIZER_THREAD_PER_CALL=true; миграций нет) без настоящего Docker: вместо docker -
+# заглушка с памятью о контейнерах, их образах, окружении, состоянии и времени старта. Бой
+# «после patch-144» - настоящий lock пакета 144 (его сумма закреплена в патче), его
+# compose.project.yml (три переменные проверки строк прайса) и строки .env (температура 0,
+# прямой маршрут); новый digest app выдуман. Проверяются: отказы по пакету и предусловиям (бой
+# не тронут, код 3; бой после patch-141, 139, ..., G10a и любой чужой lock - «сначала
+# patch-144»; в пакете каталоги deploy, migration или db; compose.project.yml пакета не только
+# с новыми строками; у app нет переменных patch-135, patch-141 или patch-144; схема сводки у app
+# не current; ключ прошлого патча без разрешения; уже применён и др.), --preflight-only,
+# --images-tar, успешный ход (заменены lock и compose.project.yml; строки .env дописаны,
+# список тредов - целиком, прочее побайтно прежнее, копия .env рядом с бэкапом; printenv у
+# нового app - четыре строки, переменные patch-141 и patch-144 прежние; к базе и раннеру
+# миграций обращений нет), ключи уже в .env (заменить, уже так), проверки после замены, mask не
+# запущен, сбои на каждом шаге с автооткатом (код 1, дерево вместе с .env побайтно прежнее,
+# схема сводки снова current), невозможный откат (код 4), ручной --rollback, отсутствие
+# секретов в журнале и архиве. Группа flagsoff - копия patch.sh с выключенными флагами (строк
+# .env нет, ожидаемые умолчания). Репетиции на настоящем Docker для патча 145 нет.
 # PATCH145_SRC подменяет каталог со скриптом; PATCH145_TEST_KEEP=1 оставляет рабочий каталог.
 set -euo pipefail
 
@@ -110,14 +113,20 @@ DIRECT_KEY="PRICE_RELEVANCE_DIRECT_ROUTE"
 RECHECK_KEY="PRICE_RELEVANCE_RECHECK_DROPPED"
 APP144_PAIRS=("$TEMP_KEY=0" "$DIRECT_KEY=true" "$RECHECK_KEY=false")
 PAST_PAIRS=("${APP141_PAIRS[@]}" "${APP144_PAIRS[@]}")
-# Строки .env патча 145 (ENV_LINES patch.sh): список пуст. Группа digest задаёт свой.
-ENV_PAIRS=()
-# Новая переменная app compose.project.yml пакета (PROJECT_APP_NEW_VARS): подбор контрактных
-# предложений по виду товара, выключен; ожидаемые у нового app значения (ENV_EXPECT_DEFAULT):
-# схема сводки сайтов прежняя, подбор выключен (до замера связного).
+# Новые переменные app compose.project.yml пакета (PROJECT_APP_NEW_VARS, умолчания -
+# выключено): подбор по виду товара, прямой путь тредов, свой тред псевдонимизатора.
 KIND_KEY="CONTRACT_OFFER_KIND_MATCH"
-NEW_PAIRS=("$KIND_KEY=false")
-EXPECT_PAIRS=("$DIGEST_KEY=current" "$KIND_KEY=false")
+THREADS_KEY="MODEL_DIRECT_ROUTE_THREADS"
+PERCALL_KEY="PSEUDONYMIZER_THREAD_PER_CALL"
+NEW_PAIRS=("$KIND_KEY=false" "$THREADS_KEY=" "$PERCALL_KEY=false")
+# Строки .env патча 145 (ENV_LINES patch.sh, решения владельца): схема сводки v2 (ключ
+# patch-141 по разрешению), подбор, список тредов через запятые, свой тред. Ожидаемых умолчаний
+# (ENV_EXPECT_DEFAULT) нет; группа flagsoff задаёт свои списки.
+THREADS_VAL="shortlist-compare,web-query-plan,web-hit-classify,site-text-edit"
+ENV_PAIRS=("$DIGEST_KEY=v2" "$KIND_KEY=true" "$THREADS_KEY=$THREADS_VAL" "$PERCALL_KEY=true")
+EXPECT_PAIRS=()
+# Выключенные флаги (группа flagsoff и отказы): умолчания compose.
+OFF_PAIRS=("$DIGEST_KEY=current" "$KIND_KEY=false" "$THREADS_KEY=" "$PERCALL_KEY=false")
 # past_kept: пары прошлых патчей, ключей которых нет в ENV_PAIRS (их патч не меняет).
 past_kept() {
   local pair
@@ -130,7 +139,28 @@ past_kept() {
 n_printenv() { echo $((${#ENV_PAIRS[@]} + ${#EXPECT_PAIRS[@]} + $(past_kept | wc -l))); }
 P141_NAMES="${APP141_PAIRS[*]%%=*}"
 P144_NAMES="${APP144_PAIRS[*]%%=*}"
-PATCH_KEYS_RE="^($(printf '%s|' "${PAST_PAIRS[@]%%=*}")$KIND_KEY)="
+PATCH_KEYS_RE="^($(printf '%s|' "${PAST_PAIRS[@]%%=*}")$KIND_KEY|$THREADS_KEY|$PERCALL_KEY)="
+# list_of <ИМЯ> <файл>: объявление массива `ИМЯ=(...)` одной строкой (переносы - пробелом).
+list_of() {
+  awk -v n="$1=(" 'index($0, n) == 1 { p = 1 } p { print } p && /\)$/ { exit }' "$2" \
+    | tr -s ' \n' '  ' | sed 's/ $//'
+}
+# set_list <файл> <ИМЯ> [элемент...]: объявление массива ИМЯ (одной строкой или несколькими) -
+# одной строкой с этими элементами.
+set_list() {
+  python3 -I - "$@" <<'PY'
+import re
+import sys
+
+path, name, items = sys.argv[1], sys.argv[2], sys.argv[3:]
+text = open(path, encoding="utf-8").read()
+pattern = r"^" + re.escape(name) + r"=\([^)]*\)$"
+text, count = re.subn(pattern, name + "=(" + " ".join(items) + ")", text, count=1, flags=re.M)
+if count != 1:
+    sys.exit("set_list: нет " + name)
+open(path, "w", encoding="utf-8").write(text)
+PY
+}
 
 ok() { PASS=$((PASS + 1)); echo "PASS $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
@@ -710,16 +740,17 @@ if [[ -f "$BUILDER" ]]; then
   assert "сумма lock 144 у патча и сборщика одна" \
     "grep -qxF '  \"$VER_FROM=$KNOWN\"' '$BUILDER'"
 fi
-assert "списки патча: строк .env нет, ожидаются схема current и подбор false, п.5 в compose" \
-  "grep -qx 'ENV_LINES=()' '$SRC/patch.sh' \
-   && grep -qxF 'ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})' '$SRC/patch.sh' \
-   && grep -qxF 'PROJECT_APP_NEW_VARS=(${NEW_PAIRS[*]})' '$SRC/patch.sh' \
+assert "списки патча: четыре строки .env владельца, умолчаний нет, три новые переменные" \
+  "[[ \"\$(list_of ENV_LINES '$SRC/patch.sh')\" == 'ENV_LINES=(${ENV_PAIRS[*]})' ]] \
+   && grep -qx 'ENV_EXPECT_DEFAULT=()' '$SRC/patch.sh' \
+   && [[ \"\$(list_of PROJECT_APP_NEW_VARS '$SRC/patch.sh')\" \
+      == 'PROJECT_APP_NEW_VARS=(${NEW_PAIRS[*]})' ]] \
    && grep -qx 'PROJECT_APP_NEW_DEFAULTS=()' '$SRC/patch.sh' \
    && grep -qx 'PROJECT_APP_DROPPED_VARS=()' '$SRC/patch.sh'"
 assert "явное разрешение: только схема сводки, было current" \
   "grep -qx 'ENV_LINES_PAST_ALLOWED=($DIGEST_KEY=current)' '$SRC/patch.sh'"
-assert "OWNER-RUNBOOK называет ожидаемые значения и кандидатов" \
-  "(for p in ${EXPECT_PAIRS[*]} $DIGEST_KEY=v2 $KIND_KEY=true ${APP144_PAIRS[*]}; do
+assert "OWNER-RUNBOOK называет строки .env патча (список тредов целиком) и значения 144" \
+  "(for p in ${ENV_PAIRS[*]} ${APP144_PAIRS[*]}; do
      grep -qF -- \"\$p\" '$SRC/OWNER-RUNBOOK.md' || exit 1; done)"
 if [[ -f "$ROOT/deploy/compose.project.yml" ]]; then
   assert "новая переменная патча - в compose.project.yml дерева с тем же умолчанием" \
@@ -737,12 +768,11 @@ assert "переменные patch-144 теста = PATCH144_APP_KEYS патча
 assert "проверка после старта - printenv через compose exec у app" \
   "grep -qF 'dc_new exec -T \"\$APP_SERVICE\" printenv \"\$name\"' '$SRC/patch.sh'"
 if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
-  assert "OWNER-RUNBOOK: копия .env, printenv, живые проверки, замер 5ч, треды eval-pd145" \
-    "grep -qF 'printenv' '$SRC/OWNER-RUNBOOK.md' \
-     && grep -qF 'env-before-patch145' '$SRC/OWNER-RUNBOOK.md' \
-     && grep -qF 'Оценка поставщика' '$SRC/OWNER-RUNBOOK.md' \
-     && grep -qF 'shortlist_web_details' '$SRC/OWNER-RUNBOOK.md' \
-     && grep -qF '5ч' '$SRC/OWNER-RUNBOOK.md' && grep -qF 'eval-pd145' '$SRC/OWNER-RUNBOOK.md'"
+  assert "OWNER-RUNBOOK: копия .env, printenv, живые проверки, 5ч не запускать" \
+    "(for w in printenv env-before-patch145 'Оценка поставщика' shortlist_web_details \
+       supplier_digest_time_out contract_offer_kind_match wordsConfirmed wordsRejected \
+       model_direct_route_unavailable '<тред>:<уникальная часть>' '5ч' 'не запускать'; do
+       grep -qF -- \"\$w\" '$SRC/OWNER-RUNBOOK.md' || exit 1; done)"
 fi
 reset_stand
 run help --help
@@ -979,7 +1009,9 @@ for pair in "livefail|снимка нет" "stagefail|не принял новы
   "noproj-$RECHECK_KEY|services.app.environment.$RECHECK_KEY" \
   "noproj-$TEMP_KEY|services.app.environment.$TEMP_KEY" \
   "noproj-$DIRECT_KEY|services.app.environment.$DIRECT_KEY" \
-  "noproj-$KIND_KEY|нет-переменной app.$KIND_KEY"; do
+  "noproj-$KIND_KEY|нет-переменной app.$KIND_KEY" \
+  "noproj-$THREADS_KEY|нет-переменной app.$THREADS_KEY" \
+  "noproj-$PERCALL_KEY|нет-переменной app.$PERCALL_KEY"; do
   drift="${pair%%|*}"
   STUB_CFG="$drift" stand_refuse "cfg-$drift" "конфигурация compose: $drift" "${pair#*|}"
 done
@@ -1016,13 +1048,13 @@ assert "preflight: прежнее состояние - lock patch-144" \
   "out_has pre 'проверка прежнее состояние: ok'"
 assert "preflight: примерка - отличие только образом app" \
   "out_has pre 'проверка конфигурация compose: ok - отличается от боевой только образом app'"
-assert "preflight: состав пакета - lock и compose.project.yml, .env не меняется" \
+assert "preflight: состав пакета - lock, compose.project.yml и четыре строки .env" \
   "out_has pre 'из файлов дерева только images.lock (compose.project.yml заменяется: переменные' \
-   && out_has pre 'строки .env: нет - миграций нет' \
-   && out_has pre 'дописать: нет; заменить: нет; уже так: нет (список строк патча пуст)'"
+   && out_has pre 'строки .env: ${ENV_PAIRS[*]} - миграций нет' \
+   && out_has pre 'дописать: ${ENV_PAIRS[*]%%=*}; заменить: нет; уже так: нет'"
 assert "preflight: переменные patch-135, patch-141 и patch-144 запомнены" \
   "out_has pre 'переменные до замены: ok - флаги прошлых патчей (и patch-135, patch-141,' \
-   && ! out_has pre 'меняются по разрешению'"
+   && out_has pre 'меняются по разрешению: $DIGEST_KEY: current -> v2;'"
 reset_stand
 printf '%s\n' "$NEW_APP" >"$STUB/missing"
 printf '%s\n' "$NEW_APP" >"$TMP/images.tar"
@@ -1072,23 +1104,28 @@ assert "успех: images.lock и compose.project.yml = пакетные (пр�
       == \$(stat -c %a '$GOLDEN/compose.project.yml') ]]"
 assert "успех: прочие файлы deploy и дерево миграций прежние (с правами)" \
   "[[ \"\$(tree_without_patched)\" == \"\$W1\" && \$(stat -c %a '$LIVE/.env') == 600 ]]"
-assert "успех: .env побайтно прежний (список строк пуст), сказано, что не менялся" \
-  "cmp -s '$GOLDEN/.env' '$LIVE/.env' && out_has good 'список пуст: .env не изменился'"
+assert "успех: четыре строки дописаны в конец .env, прочее побайтно прежнее (600)" \
+  "env_expect '$GOLDEN/.env' | cmp -s - '$LIVE/.env' \
+   && [[ \"\$(tail -4 '$LIVE/.env' | tr '\n' ' ')\" == '${ENV_PAIRS[*]} ' ]] \
+   && out_has good '${ENV_PAIRS[*]} (прочие строки .env прежние)'"
+assert "успех: список тредов через запятые - в .env и у app целиком" \
+  "grep -qxF '$THREADS_KEY=$THREADS_VAL' '$LIVE/.env' \
+   && [[ \"\$(app_env_of $THREADS_KEY)\" == '$THREADS_VAL' ]] \
+   && grep -qF '$THREADS_KEY=$THREADS_VAL' '$GOOD_RUN/results/checks.tsv'"
 assert "успех: копия .env до правки рядом с бэкапом (600), равна прежнему .env" \
   "cmp -s '$GOLDEN/.env' '$B/env-before-patch145' \
    && [[ \$(stat -c %a '$B/env-before-patch145') == 600 ]]"
-assert "успех: у нового app схема current, подбор false, 141 и 144 прежние, printenv" \
+assert "успех: у нового app схема v2, флаги включены, 141 и 144 прежние, printenv" \
   "all_new_env && [[ \"\$(app_env_of $TEMP_KEY)\" == 0 ]] \
-   && [[ \"\$(app_env_of $KIND_KEY)\" == false ]] \
+   && [[ \"\$(app_env_of $DIGEST_KEY)\" == v2 && \"\$(app_env_of $KIND_KEY)\" == true ]] \
+   && [[ \"\$(app_env_of $PERCALL_KEY)\" == true ]] \
    && [[ \"\$(app_env_of $DIRECT_KEY)\" == true ]] \
-   && grep -q \"^переменные патча у app\"\$'\t''ok.*printenv: строк патча нет \
-${EXPECT_PAIRS[*]}' \
-     '$GOOD_RUN/results/checks.tsv' \
-   && grep -q 'переменные прошлых патчей прежние ($P141_NAMES $P144_NAMES)' \
+   && grep -qF \"переменные патча у app\"\$'\t'\"ok\"\$'\t'\"compose exec app printenv: \
+${ENV_PAIRS[*]}; переменные прошлых патчей прежние (${P141_NAMES% $DIGEST_KEY} $P144_NAMES)\" \
      '$GOOD_RUN/results/checks.tsv'"
-assert "успех: примерка - отличие образом app и новой переменной (подбор false)" \
-  "out_has good 'отличается от боевой только образом app и переменными app патча (нет \
-${EXPECT_PAIRS[*]}; убраны:' && out_has good 'убраны: нет)'"
+assert "успех: примерка - отличие образом app и переменными патча (четыре строки)" \
+  "out_has good 'отличается от боевой только образом app и переменными app патча \
+(${ENV_PAIRS[*]}; убраны:' && out_has good 'убраны: нет)'"
 assert "успех: бэкап deploy равен прежнему дереву, копии базы нет" \
   "[[ \"\$(cd '$B/deploy' && find . -type f | sort | xargs -d '\n' sha256sum)\" \
    == \"\$(cd '$GOLDEN' && find . -type f | sort | xargs -d '\n' sha256sum)\" ]] \
@@ -1149,8 +1186,9 @@ assert "--rollback: только up app, без stop, exec и раннера" \
 assert "--rollback: сообщение без шагов с базой" \
   "out_has rb 'ОТКАТ ПАТЧА ВЫПОЛНЕН: images.lock, compose.project.yml и строки .env из бэкапа' \
    && ! out_has rb 'миграц'"
-assert "--rollback: .env не менялся, у app переменные прошлых патчей прежние" \
-  "out_has rb 'проверка откат: .env: ok - как до патча' && all_old_env \
+assert "--rollback: .env из копии, у app схема current, переменные прошлых патчей прежние" \
+  "out_has rb 'проверка откат: .env: ok - возвращён из копии' && all_old_env \
+   && [[ \"\$(app_env_of $DIGEST_KEY)\" == current ]] \
    && out_has rb 'проверка откат: переменные патча и прошлых патчей у app: ok'"
 T_HOME=good run rb2 --rollback
 assert "--rollback повторно: код 0, всё прежнее" \
@@ -1174,23 +1212,54 @@ assert "ручной откат не удался (up app): код 4" "[[ $RC -e
 }
 
 group_env() {
-# 10. Список строк .env пуст: примерка, копия .env всё равно есть, правки владельца после патча
-# остаются; схема сводки v2 на бою - отказ (до решения владельца ожидается current); строки
-# .env с переменными прошлых патчей без разрешения - отказ.
+# 10. Строки .env патча: примерка; ключи уже в .env (заменить на месте, уже так; неполный
+# список тредов - заменён целиком); ключ в secrets.env; схема сводки у app не current, нет
+# разрешения или другое прежнее значение - отказ; ключ прошлого патча без разрешения - отказ;
+# правки владельца после патча остаются; нет копии .env - откат код 4.
 reset_stand
 T1="$(tree_snapshot)"
 run pre-env --preflight-only
 PRE_RUN="$(ls -d "$(run_dir pre-env)"/patch-145-2* | head -1)"
-assert "preflight: код 0, строк .env нет, бой и .env не тронуты" \
-  "[[ $RC -eq 0 ]] && out_has pre-env 'дописать: нет; заменить: нет; уже так: нет' \
+assert "preflight: код 0, четыре строки дописываются, бой и .env не тронуты" \
+  "[[ $RC -eq 0 ]] && out_has pre-env 'дописать: ${ENV_PAIRS[*]%%=*}; заменить: нет; уже так: нет' \
    && no_mutation pre-env && [[ \"\$(tree_snapshot)\" == \"\$T1\" ]]"
 assert "preflight: копии .env в каталоге запуска нет, секретов нет (кроме списка маскировки)" \
   "[[ -z \"\$(find '$PRE_RUN' -name .env)\" ]] \
    && ! grep -rqF --exclude=secrets.list -- '$SECRET_KEY' '$PRE_RUN'"
-# Схема сводки v2 на бою (владелец включил сам): патч ожидает current - отказ до изменений.
-stand_refuse digestv2 "схема сводки v2 в .env боя" "значение-не-то app.$DIGEST_KEY" \
+# Часть ключей владелец вписал заранее: схема current явно, подбор как у патча, список тредов
+# неполный - заменить на месте, уже так, список целиком; откат возвращает прежние строки.
+reset_stand
+printf '%s\n' "$DIGEST_KEY=current" "$KIND_KEY=true" "$THREADS_KEY=shortlist-compare" \
+  >>"$LIVE/.env"
+cp "$LIVE/.env" "$TMP/env-partial"
+T_HOME=partial run partial
+assert "ключи уже в .env: код 0, заменены на месте, дописан один, список тредов целиком" \
+  "[[ $RC -eq 0 ]] \
+   && out_has partial 'дописать: $PERCALL_KEY; заменить: $DIGEST_KEY $THREADS_KEY;' \
+   && out_has partial 'уже так: $KIND_KEY' \
+   && env_expect '$TMP/env-partial' | cmp -s - '$LIVE/.env' \
+   && [[ \$(grep -c '^$THREADS_KEY=' '$LIVE/.env') -eq 1 ]] \
+   && grep -qxF '$THREADS_KEY=$THREADS_VAL' '$LIVE/.env' \
+   && [[ \"\$(app_env_of $THREADS_KEY)\" == '$THREADS_VAL' ]] && all_new_env"
+T_HOME=partial run partial-rb --rollback
+assert "ключи уже в .env: --rollback код 0, .env прежний (неполный список, current)" \
+  "[[ $RC -eq 0 ]] && cmp -s '$TMP/env-partial' '$LIVE/.env' && all_old \
+   && [[ \"\$(app_env_of $DIGEST_KEY)\" == current ]]"
+stand_refuse tsecrets "список тредов в secrets.env (после .env)" \
+  "заданы в env-файлах после .env: $THREADS_KEY (secrets.env)" \
+  "echo '$THREADS_KEY=x' >\"\$LIVE/secrets.env\""
+stand_refuse dsecrets "схема сводки в secrets.env (после .env)" \
+  "заданы в env-файлах после .env: $DIGEST_KEY (secrets.env)" \
+  "echo '$DIGEST_KEY=current' >\"\$LIVE/secrets.env\""
+# Схема сводки v2 на бою (владелец включил руками до .9): расхождение с эталоном - отказ.
+stand_refuse digestv2 "схема сводки v2 в .env и у app до патча" "$DIGEST_KEY у app не current" \
   "echo '$DIGEST_KEY=v2' >>\"\$LIVE/.env\"
    sed -i 's/^$DIGEST_KEY=.*/$DIGEST_KEY=v2/' \"\$STUB/env/p-app-1\" \"\$STUB/env-golden/p-app-1\""
+pkg_refuse dnoallow "явного разрешения на схему сводки нет" \
+  "меняет переменные прошлых патчей: $DIGEST_KEY" \
+  "set_list \"\$PKG/patch.sh\" ENV_LINES_PAST_ALLOWED; seal"
+pkg_refuse dfrom "разрешение с другим прежним значением" "$DIGEST_KEY у app не v1" \
+  "set_list \"\$PKG/patch.sh\" ENV_LINES_PAST_ALLOWED $DIGEST_KEY=v1; seal"
 # Строки patch-144 в .env владелец поправил до патча (прямой маршрут выключен): патч их не
 # трогает, у нового app то же значение.
 reset_stand
@@ -1198,17 +1267,18 @@ sed -i "s/^$DIRECT_KEY=.*/$DIRECT_KEY=false/" "$LIVE/.env"
 sed -i "s/^$DIRECT_KEY=.*/$DIRECT_KEY=false/" "$STUB/env/p-app-1" "$STUB/env-golden/p-app-1"
 cp "$LIVE/.env" "$TMP/env-direct-off"
 T_HOME=directoff run directoff
-assert "прямой маршрут выключен владельцем: код 0, .env прежний, у нового app false" \
-  "[[ $RC -eq 0 ]] && cmp -s '$TMP/env-direct-off' '$LIVE/.env' && all_new \
+assert "прямой маршрут выключен владельцем: код 0, строка прежняя, у нового app false" \
+  "[[ $RC -eq 0 ]] && env_expect '$TMP/env-direct-off' | cmp -s - '$LIVE/.env' && all_new \
    && [[ \"\$(app_env_of $DIRECT_KEY)\" == false ]]"
-# После патча владелец правил .env: откат правку оставляет.
+# После патча владелец правил .env: откат возвращает только строки патча, правка остаётся.
 reset_stand
 T_HOME=edited run edited
 echo "CRM_SUPPLIERS_NIGHTLY_ENABLED=true" >>"$LIVE/.env"
 T_HOME=edited run edited-rb --rollback
-assert "правка .env после патча: --rollback код 0, правка осталась, прочее прежнее" \
+assert "правка .env после патча: --rollback код 0, убраны только строки патча" \
   "[[ $RC -eq 0 ]] && cmp -s <(cat '$GOLDEN/.env'; echo CRM_SUPPLIERS_NIGHTLY_ENABLED=true) \
-     '$LIVE/.env' && all_old_env && all_old"
+     '$LIVE/.env' && out_has edited-rb 'возвращены только строки $DIGEST_KEY' \
+   && all_old_env && all_old"
 # Копии .env нет: ручной откат не удаётся (код 4), lock всё равно возвращён.
 reset_stand
 T_HOME=nocopy run nocopy
@@ -1220,118 +1290,48 @@ assert "нет копии .env: --rollback код 4, lock и app прежние"
 # Строка .env с переменной прошлого патча без явного разрешения - отказ.
 pkg_refuse past144 "строка .env меняет переменную patch-144" \
   "меняет переменные прошлых патчей: $DIRECT_KEY" \
-  "sed -i 's/^ENV_LINES=(.*/ENV_LINES=($DIRECT_KEY=false)/' \"\$PKG/patch.sh\"; seal"
+  "set_list \"\$PKG/patch.sh\" ENV_LINES $DIRECT_KEY=false; seal"
 pkg_refuse past141 "строка .env меняет переменную patch-141 без разрешения" \
   "меняет переменные прошлых патчей: $WAIT_KEY" \
-  "sed -i 's/^ENV_LINES=(.*/ENV_LINES=($WAIT_KEY=1000)/' \"\$PKG/patch.sh\"; seal"
+  "set_list \"\$PKG/patch.sh\" ENV_LINES $WAIT_KEY=1000; seal"
 pkg_refuse pastexpect "схема сводки и в строках .env, и в ожидаемых умолчаниях" \
   "ENV_LINES и ENV_EXPECT_DEFAULT патча называют одну переменную: $DIGEST_KEY" \
-  "sed -i 's/^ENV_LINES=(.*/ENV_LINES=($DIGEST_KEY=v2)/' \"\$PKG/patch.sh\"; seal"
+  "set_list \"\$PKG/patch.sh\" ENV_EXPECT_DEFAULT $DIGEST_KEY=current; seal"
 }
 
-group_digest() {
-# 11. Строка .env SUPPLIER_DIGEST_SCHEME=v2 (так будет после «да» владельца): ключ patch-141 по
-# явному разрешению ENV_LINES_PAST_ALLOWED - у app до патча current, после v2; прочие
-# переменные прошлых патчей сверяются; откат возвращает current.
+group_flagsoff() {
+# 11. Флаги выключены (если владелец отзовёт решения до выкатки): копия patch.sh без строк .env,
+# ожидаемые умолчания - выключено; .env не меняется, у app схема current.
 local src="$PKGG"
-PKGG="$TMP/pkg-digest"
+PKGG="$TMP/pkg-flagsoff"
 cp -a "$src" "$PKGG"
-ENV_PAIRS=("$DIGEST_KEY=v2")
-EXPECT_PAIRS=("$KIND_KEY=false")
-sed -i -e "s/^ENV_LINES=(.*/ENV_LINES=($DIGEST_KEY=v2)/" \
-  -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})/" "$PKGG/patch.sh"
-assert "digest: списки в копии patch.sh" \
-  "grep -qx 'ENV_LINES=($DIGEST_KEY=v2)' '$PKGG/patch.sh' \
-   && grep -qxF 'ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})' '$PKGG/patch.sh'"
+ENV_PAIRS=()
+EXPECT_PAIRS=("${OFF_PAIRS[@]}")
+set_list "$PKGG/patch.sh" ENV_LINES
+set_list "$PKGG/patch.sh" ENV_EXPECT_DEFAULT "${EXPECT_PAIRS[@]}"
+assert "flagsoff: списки в копии patch.sh" \
+  "grep -qx 'ENV_LINES=()' '$PKGG/patch.sh' \
+   && grep -qxF 'ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})' '$PKGG/patch.sh' \
+   && bash -n '$PKGG/patch.sh'"
 reset_stand
 T1="$(tree_snapshot)"
-run dpre --preflight-only
-assert "digest preflight: код 0, строка дописывается, смена по разрешению названа" \
-  "[[ $RC -eq 0 ]] && out_has dpre 'дописать: $DIGEST_KEY; заменить: нет' \
-   && out_has dpre 'меняются по разрешению: $DIGEST_KEY: current -> v2;' \
-   && no_mutation dpre && [[ \"\$(tree_snapshot)\" == \"\$T1\" ]]"
+run fpre --preflight-only
+assert "flagsoff preflight: код 0, строк .env нет, бой не тронут" \
+  "[[ $RC -eq 0 ]] && out_has fpre 'дописать: нет; заменить: нет; уже так: нет (список строк' \
+   && ! out_has fpre 'меняются по разрешению' \
+   && no_mutation fpre && [[ \"\$(tree_snapshot)\" == \"\$T1\" ]]"
 reset_stand
-run dgood
-DG_RUN="$(readlink -f "$(run_dir dgood)/patch-145-latest" || true)"
-B="$(backup_of dgood)"
-assert "digest: код 0, app на новом образе, пересоздан только app" \
-  "[[ $RC -eq 0 ]] && all_new && [[ \"\$(ups dgood)\" == 'app' ]]"
-assert "digest: строка дописана в конец .env, прочее побайтно прежнее; копия = прежний .env" \
-  "env_expect '$GOLDEN/.env' | cmp -s - '$LIVE/.env' \
-   && cmp -s '$GOLDEN/.env' '$B/env-before-patch145' && [[ \$(stat -c %a '$LIVE/.env') == 600 ]]"
-assert "digest: у app v2, прочие переменные прошлых патчей прежние, printenv на каждую" \
-  "all_new_env && [[ \"\$(app_env_of $DIGEST_KEY)\" == v2 ]] \
-   && [[ \$(grep -c ' exec -T app printenv [A-Z0-9_]*\$' '$TMP/docker-dgood.log') \
-      -eq $(n_printenv) ]] \
-   && grep -q \"^переменные патча у app\"\$'\t''ok.*printenv: $DIGEST_KEY=v2' \
-     '$DG_RUN/results/checks.tsv' \
-   && ! grep -q 'прежние (.*$DIGEST_KEY' '$DG_RUN/results/checks.tsv'"
-T_HOME=dgood run dgood-rb --rollback
-assert "digest: --rollback код 0, дерево как до патча, у app снова current" \
+run fgood
+assert "flagsoff: код 0, .env прежний, у app флаги выключены, схема current" \
+  "[[ $RC -eq 0 ]] && all_new && cmp -s '$GOLDEN/.env' '$LIVE/.env' \
+   && out_has fgood 'список пуст: .env не изменился' && all_new_env \
+   && [[ \"\$(app_env_of $DIGEST_KEY)\" == current && \"\$(app_env_of $KIND_KEY)\" == false ]]"
+T_HOME=fgood run fgood-rb --rollback
+assert "flagsoff: --rollback код 0, дерево как до патча" \
   "[[ $RC -eq 0 ]] && [[ \"\$(tree_snapshot)\" == \"\$(golden_snapshot)\" ]] && all_old \
-   && all_old_env && out_has dgood-rb 'проверка откат: .env: ok - возвращён из копии' \
-   && out_has dgood-rb 'проверка откат: переменные патча и прошлых патчей у app: ok'"
-stand_refuse dalready "digest: у app уже v2" "$DIGEST_KEY у app не current" \
-  "sed -i 's/^$DIGEST_KEY=.*/$DIGEST_KEY=v2/' \"\$STUB/env/p-app-1\" \"\$STUB/env-golden/p-app-1\""
-pkg_refuse dnoallow "digest: явного разрешения нет" \
-  "меняет переменные прошлых патчей: $DIGEST_KEY" \
-  "sed -i 's/^ENV_LINES_PAST_ALLOWED=(.*/ENV_LINES_PAST_ALLOWED=()/' \"\$PKG/patch.sh\"; seal"
-pkg_refuse dfrom "digest: разрешение с другим прежним значением" "$DIGEST_KEY у app не v1" \
-  "sed -i 's/^ENV_LINES_PAST_ALLOWED=(.*/ENV_LINES_PAST_ALLOWED=($DIGEST_KEY=v1)/' \
-     \"\$PKG/patch.sh\"; seal"
-stand_refuse dsecrets "digest: схема сводки в secrets.env (после .env)" \
-  "заданы в env-файлах после .env: $DIGEST_KEY (secrets.env)" \
-  "echo '$DIGEST_KEY=current' >\"\$LIVE/secrets.env\""
-STUB_ENV_SET="app:$DIGEST_KEY=current" fail_case dprintenv "digest: у нового app осталась current" \
-  "printenv у нового app: $DIGEST_KEY="
-assert "digest: значение названо; после отката .env из копии, у app current" \
-  "grep -qF -- \"$DIGEST_KEY='current' (ожидается v2)\" '$TMP/out-dprintenv' \
-   && out_has dprintenv 'проверка откат: .env: ok - возвращён из копии' && all_old_env"
-STUB_ENV_SET="app:$WAIT_KEY=1" fail_case dwait "digest: другая переменная patch-141 изменилась" \
-  "изменились переменные прошлых патчей: $WAIT_KEY"
-STUB_ENV_SET="app:$DIRECT_KEY=false" fail_case ddirect \
-  "digest: переменная patch-144 изменилась" "изменились переменные прошлых патчей: $DIRECT_KEY"
-reset_stand
-T_HOME=dedited run dedited
-echo "CRM_SUPPLIERS_NIGHTLY_ENABLED=true" >>"$LIVE/.env"
-T_HOME=dedited run dedited-rb --rollback
-assert "digest: правки .env после патча - откат убирает только строку патча" \
-  "[[ $RC -eq 0 ]] && cmp -s <(cat '$GOLDEN/.env'; echo CRM_SUPPLIERS_NIGHTLY_ENABLED=true) \
-     '$LIVE/.env' && out_has dedited-rb 'возвращены только строки $DIGEST_KEY' && all_old_env"
-}
-
-group_noproj() {
-# 12. Списки PROJECT_APP_* пусты (если п.5 снимут с пакета): копия patch.sh без новой
-# переменной, compose.project.yml в пакете нет и на бою он не меняется; есть - отказ.
-local src="$PKGG"
-PKGG="$TMP/pkg-noproj"
-cp -a "$src" "$PKGG"
-rm "$PKGG/compose.project.yml"
-NEW_PAIRS=()
-EXPECT_PAIRS=("$DIGEST_KEY=current")
-sed -i -e "s/^ENV_EXPECT_DEFAULT=(.*/ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})/" \
-  -e "s/^PROJECT_APP_NEW_VARS=(.*/PROJECT_APP_NEW_VARS=()/" "$PKGG/patch.sh"
-assert "noproj: списки в копии patch.sh" \
-  "grep -qxF 'ENV_EXPECT_DEFAULT=(${EXPECT_PAIRS[*]})' '$PKGG/patch.sh' \
-   && grep -qx 'PROJECT_APP_NEW_VARS=()' '$PKGG/patch.sh'"
-reset_stand
-T1="$(tree_snapshot)"
-run npre --preflight-only
-assert "noproj preflight: код 0, compose.project.yml не меняется, бой не тронут" \
-  "[[ $RC -eq 0 ]] && out_has npre 'из файлов дерева только images.lock (compose.project.yml не' \
-   && no_mutation npre && [[ \"\$(tree_snapshot)\" == \"\$T1\" ]]"
-reset_stand
-run ngood
-assert "noproj: код 0, compose.project.yml и .env прежние, у app нет $KIND_KEY" \
-  "[[ $RC -eq 0 ]] && all_new && cmp -s '$GOLDEN/compose.project.yml' '$LIVE/compose.project.yml' \
-   && cmp -s '$GOLDEN/.env' '$LIVE/.env' && all_new_env \
-   && ! grep -q '^$KIND_KEY=' '$STUB/env/p-app-1'"
-T_HOME=ngood run ngood-rb --rollback
-assert "noproj: --rollback код 0, дерево как до патча" \
-  "[[ $RC -eq 0 ]] && [[ \"\$(tree_snapshot)\" == \"\$(golden_snapshot)\" ]] && all_old \
-   && all_old_env"
-pkg_refuse nproj-present "noproj: в пакете compose.project.yml при пустых списках" \
-  "списки PROJECT_APP_* патча пусты" 'cp "$GOLDEN/compose.project.yml" "$PKG/"; seal'
+   && all_old_env && out_has fgood-rb 'проверка откат: .env: ok - как до патча'"
+STUB_ENV_SET="app:$KIND_KEY=true" fail_case fkindset "flagsoff: подбор у нового app включён" \
+  "printenv у нового app: $KIND_KEY="
 }
 
 group_mask() {
@@ -1388,7 +1388,7 @@ STUB_PRINTENV="60000" fail_case waitold "printenv у нового app - не т�
   "изменились переменные прошлых патчей: $WAIT_KEY"
 assert "printenv не тот: значения не печатаются; после отката .env прежний, 141 и 144 у app" \
   "! out_has waitold \"$WAIT_KEY='60000'\" \
-   && out_has waitold 'проверка откат: .env: ok - как до патча' && all_old_env \
+   && out_has waitold 'проверка откат: .env: ok - возвращён из копии' && all_old_env \
    && out_has waitold 'проверка откат: переменные патча и прошлых патчей у app: ok'"
 STUB_PRINTENV_FAIL=1 fail_case waitexec "compose exec printenv не удался" \
   "изменились переменные прошлых патчей: $WAIT_KEY"
@@ -1401,14 +1401,27 @@ for key in "$TEMP_KEY" "$DIRECT_KEY" "$RECHECK_KEY"; do
 done
 STUB_ENV_DEL="app:$DIRECT_KEY" fail_case p144del "переменная patch-144 у нового app пропала" \
   "$DIRECT_KEY"
-STUB_ENV_SET="app:SUPPLIER_DIGEST_SCHEME=v2" \
-  fail_case p141set "переменная patch-141 у нового app изменилась" "SUPPLIER_DIGEST_SCHEME"
+STUB_ENV_SET="app:SUPPLIER_AUTO_ENRICH_ENABLED=false" \
+  fail_case p141set "переменная patch-141 у нового app изменилась" "SUPPLIER_AUTO_ENRICH_ENABLED"
 STUB_ENV_DEL="app:WEB_FETCH_MAX_PER_TURN" \
   fail_case p141del "переменная patch-141 у нового app пропала" "WEB_FETCH_MAX_PER_TURN"
-STUB_ENV_SET="app:$KIND_KEY=true" fail_case pkindset "подбор по виду у нового app включён" \
+STUB_ENV_SET="app:$KIND_KEY=false" fail_case pkindoff "подбор по виду у нового app выключен" \
   "printenv у нового app: $KIND_KEY="
-assert "подбор по виду включён: значение названо, после отката у app его нет" \
-  "grep -qF -- \"$KIND_KEY='true' (ожидается false)\" '$TMP/out-pkindset' && all_old_env"
+assert "подбор выключен: значение названо, после отката .env из копии, у app его нет" \
+  "grep -qF -- \"$KIND_KEY='false' (ожидается true)\" '$TMP/out-pkindoff' \
+   && out_has pkindoff 'проверка откат: .env: ok - возвращён из копии' && all_old_env"
+STUB_ENV_SET="app:$THREADS_KEY=shortlist-compare" fail_case pthreadcut \
+  "список тредов у нового app неполный" "printenv у нового app: $THREADS_KEY="
+assert "список тредов неполный: названо, что ожидается целиком" \
+  "grep -qF -- \"$THREADS_KEY='shortlist-compare' (ожидается $THREADS_VAL)\" '$TMP/out-pthreadcut'"
+STUB_ENV_SET="app:$PERCALL_KEY=false" fail_case ppercall \
+  "свой тред на вызов у нового app выключен" \
+  "printenv у нового app: $PERCALL_KEY="
+STUB_ENV_SET="app:$DIGEST_KEY=current" fail_case dprintenv "у нового app схема сводки current" \
+  "printenv у нового app: $DIGEST_KEY="
+assert "схема current: значение названо; после отката .env из копии, у app current" \
+  "grep -qF -- \"$DIGEST_KEY='current' (ожидается v2)\" '$TMP/out-dprintenv' \
+   && out_has dprintenv 'проверка откат: .env: ok - возвращён из копии' && all_old_env"
 STUB_ENV_DEL="app:$KIND_KEY" fail_case pkinddel "подбора по виду у нового app нет" \
   "printenv у нового app: $KIND_KEY="
 STUB_DOCS_SICK_LATE=1 fail_case docslate "documents заболел после замены app" \
@@ -1436,7 +1449,7 @@ assert "откат не удался: lock боя всё равно как до 
 
 # Группы независимы: у каждой свой каталог (дерево, пакет, память заглушки, вывод), поэтому
 # они идут параллельно. Группа, не дошедшая до конца, считается провалом.
-GROUPS_ALL=(style package battle vars pre success env digest noproj mask fail)
+GROUPS_ALL=(style package battle vars pre success env flagsoff mask fail)
 # PATCH145_TEST_GROUPS="battle pre" - только эти группы (для отладки).
 read -ra GROUPS_ALL <<<"${PATCH145_TEST_GROUPS:-${GROUPS_ALL[*]}}"
 JOBS="${PATCH145_TEST_JOBS:-$(nproc)}"
