@@ -1,3 +1,4 @@
+import { DEFAULT_EMBED_TIMEOUT_MS } from '@business-ai/adapters';
 import { describe, expect, test } from 'bun:test';
 
 import { DigestHttpEmbedder } from '../../src/adapters/digest-http-embedder';
@@ -8,6 +9,7 @@ import {
   DigestEmbedQueue,
   queuedEmbed,
 } from '../../src/supplier-digest-embed';
+import { DIGEST_V2_DIGEST_RESERVE_MS } from '../../src/supplier-discovery';
 
 /*
  * Очередь и срок эмбеддингов сводки (patch-158): не больше двух вызовов на процесс, зависший
@@ -29,8 +31,12 @@ function deadline(ms: number): AbortSignal {
 const hang = <T>(): Promise<T> => new Promise<T>(() => undefined);
 
 describe('эмбеддинги сводки: значения', () => {
-  test('срок 8 с на сводку, очередь на 2 вызова, общая очередь процесса - на 2', () => {
-    expect(DIGEST_EMBED_BUDGET_MS).toBe(8_000);
+  test('срок 60 с на сводку, очередь на 2 вызова, общая очередь процесса - на 2', () => {
+    expect(DIGEST_EMBED_BUDGET_MS).toBe(60_000);
+    // Срок HTTP-запроса по умолчанию платформы не режет срок сводки раньше.
+    expect(DEFAULT_EMBED_TIMEOUT_MS).toBeGreaterThanOrEqual(DIGEST_EMBED_BUDGET_MS);
+    // После эмбеддингов модели сводки остаётся не меньше такого же срока.
+    expect(DIGEST_V2_DIGEST_RESERVE_MS - DIGEST_EMBED_BUDGET_MS).toBeGreaterThanOrEqual(60_000);
     expect(DIGEST_EMBED_CONCURRENCY).toBe(2);
     expect(DIGEST_EMBED_QUEUE.limit).toBe(DIGEST_EMBED_CONCURRENCY);
   });
