@@ -78,6 +78,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/assembly/tool-summary-guard.ts',
   'src/assembly/direct-tool-call.ts',
   'src/assembly/direct-discovery-plan.ts',
+  'src/assembly/direct-form-plan.ts',
   'src/assembly/turn-runtime-wrap.ts',
   'src/blank-specification.ts',
   'src/chat-hooks.ts',

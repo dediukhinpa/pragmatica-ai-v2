@@ -48,6 +48,8 @@ const formIntentSchema = z.object({
   at: z.string().min(1),
   /** Когда в последний раз сотрудник говорил об анкете: окно для «отправь повторно». */
   lastFormAt: z.string().optional(),
+  /** Реплика - «отправь повторно» без слова «анкета» (patch-157); старые записи - нет. */
+  resend: z.boolean().optional(),
 });
 type FormIntent = z.infer<typeof formIntentSchema>;
 
@@ -80,6 +82,7 @@ export async function noteFormIntent(
   const at = now.toISOString();
   const record: FormIntent = {
     pending: form || resend,
+    resend,
     at,
     ...(form ? { lastFormAt: at } : lastFormAt === undefined ? {} : { lastFormAt }),
   };
@@ -95,4 +98,49 @@ export async function pendingFormRequest(
 ): Promise<boolean> {
   const parsed = formIntentSchema.safeParse(await store.get(FORM_INTENT_NAMESPACE, threadId));
   return parsed.success && parsed.data.pending && fresh(parsed.data.at, now);
+}
+
+/** Какая просьба об анкете в реплике хода: «анкета», «отправь повторно» после неё или никакая. */
+export async function formCallKind(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+): Promise<'form' | 'resend' | undefined> {
+  const parsed = formIntentSchema.safeParse(await store.get(FORM_INTENT_NAMESPACE, threadId));
+  if (!parsed.success || !parsed.data.pending || !fresh(parsed.data.at, now)) return undefined;
+  return parsed.data.resend === true ? 'resend' : 'form';
+}
+
+/**
+ * Аргументы последней выгрузки анкеты треда (patch-157): «отправь повторно» повторяет ровно её,
+ * без модели. Только условия выборки (группа, бренд, листы), значений из базы здесь нет.
+ */
+export const FORM_LAST_ARGS_NAMESPACE = 'order-calc:form-last-args';
+
+const lastArgsSchema = z.object({
+  args: z.record(z.string(), z.unknown()),
+  at: z.string().min(1),
+});
+
+/** Записать аргументы выгрузки анкеты, отправленной в тред. */
+export async function saveFormArgs(
+  store: WorkflowStateStore,
+  threadId: string,
+  args: Record<string, unknown>,
+  now: Date,
+): Promise<void> {
+  if (threadId === '') return;
+  const record = { args, at: now.toISOString() };
+  await writeState(store, FORM_LAST_ARGS_NAMESPACE, threadId, record, { done: true });
+}
+
+/** Аргументы последней выгрузки в окне «отправь повторно» или null. */
+export async function loadFormArgs(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+): Promise<Record<string, unknown> | null> {
+  const parsed = lastArgsSchema.safeParse(await store.get(FORM_LAST_ARGS_NAMESPACE, threadId));
+  if (!parsed.success || !fresh(parsed.data.at, now)) return null;
+  return parsed.data.args;
 }
