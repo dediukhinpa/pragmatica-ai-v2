@@ -251,7 +251,9 @@ function planCard(
       if (sums.some((sum) => sum !== undefined)) report.incompleteYears += 1;
       continue;
     }
-    const total = sums.reduce<number>((acc, sum) => acc + (sum ?? 0), 0);
+    // Целые рубли: суммы набора кратны 1000, а сравнение с карточкой и заметкой должно быть
+    // точным (сложение дробных давало бы 0,30000000000000004).
+    const total = Math.round(sums.reduce<number>((acc, sum) => acc + (sum ?? 0), 0));
     perInn.set(release.year, new Map(inns.map((inn) => [inn, release.incomes.get(inn) ?? 0])));
     if (total <= 0) {
       report.zeroYears += 1;
