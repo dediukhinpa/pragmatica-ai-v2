@@ -36,6 +36,7 @@ import { isMarketplaceSite } from './kit/domain/marketplace-sites';
 import { isPortalHost } from './kit/domain/supplier-registry';
 import type { SupplierDigestScheme } from './kit/ports/supplier-digest-scheme';
 import {
+  cardSummary,
   findQuotes,
   productHeadName,
   quotableLines,
@@ -111,6 +112,8 @@ interface Need {
   kind: WebDetailKind;
   aspects: readonly QuoteAspect[];
   subjects: readonly QuoteSubject[];
+  /** Номер артикула строки, чьё описание ищется (вид `article`, patch-163). */
+  article?: number | undefined;
 }
 
 /** Поставщик, которому не хватает сведений. */
@@ -174,6 +177,49 @@ export function articleLinksFrom(
   articles: readonly MarketPriceSample[],
   website: string | undefined,
 ): Map<number, string> {
+  const found = new Map<number, string>();
+  for (const [index, card] of articleCardPages(pages, articles, website, false)) {
+    if (articles[index]?.link === undefined) found.set(index, card.link);
+  }
+  return found;
+}
+
+/** Страница-карточка артикула: адрес на сайте из карточки и прочитанный текст. */
+interface ArticleCard {
+  link: string;
+  text: string;
+}
+
+/** Код вида «VZ-2040»: буквы, необязательный дефис и цифры (номер артикула в тексте). */
+const CODE = /(?<![\p{L}\p{N}])(\p{L}{1,5})-?(\d{2,}[\p{L}\p{N}-]*)(?![\p{L}\p{N}])/gu;
+
+/**
+ * В тексте есть другие номера той же серии («VZ-2040» рядом с «VZ-1025»): это список каталога,
+ * а не карточка. Номер без буквенной серии так не проверить - тогда текст карточкой не служит.
+ */
+function listsOtherCodes(text: string, sku: string): boolean {
+  const own = sku.trim().toLowerCase().replace('-', '');
+  const series = /^\p{L}+/u.exec(own)?.[0];
+  if (series === undefined) return true;
+  return [...text.matchAll(CODE)].some(
+    (match) =>
+      (match[1] ?? '').toLowerCase() === series &&
+      `${match[1] ?? ''}${match[2] ?? ''}`.toLowerCase() !== own,
+  );
+}
+
+/**
+ * Карточки артикулов среди прочитанных страниц (правило `articleLinksFrom`). Артикул со ссылкой
+ * из прайса (patch-163) узнаёт свою карточку и по этой ссылке: номера на ней может не быть.
+ * `strict` - для описания с карточки (patch-163): номер только в тексте годится, если в нём нет
+ * других номеров той же серии; иначе описание соседа из списка каталога ушло бы этому артикулу.
+ */
+function articleCardPages(
+  pages: readonly Pick<WebPage, 'url' | 'text'>[],
+  articles: readonly MarketPriceSample[],
+  website: string | undefined,
+  strict: boolean,
+): Map<number, ArticleCard> {
   const cards = pages.flatMap((page) => {
     const link = articleLinkOnSite(page.url, website);
     if (link === undefined) return [];
@@ -183,19 +229,27 @@ export function articleLinksFrom(
   });
   const patterns = articles.map((article) => skuPattern(article.sku));
   const skuOf = (index: number): string => (articles[index]?.sku ?? '').trim().toLowerCase();
-  const found = new Map<number, string>();
+  const found = new Map<number, ArticleCard>();
   articles.forEach((article, index) => {
+    const own = articleLinkOnSite(article.link ?? '', website);
+    const byLink = own === undefined ? undefined : cards.find((card) => card.link === own);
     const pattern = patterns[index];
-    if (article.link !== undefined || pattern === undefined) return;
+    if (pattern === undefined) {
+      if (byLink !== undefined) found.set(index, byLink);
+      return;
+    }
     const others = patterns.filter(
       (other, at): other is RegExp => other !== undefined && skuOf(at) !== skuOf(index),
     );
     const inPath = cards.find((card) => pattern.test(card.path));
     const inText = cards.find(
-      (card) => pattern.test(card.text) && !others.some((other) => other.test(card.text)),
+      (card) =>
+        pattern.test(card.text) &&
+        !others.some((other) => other.test(card.text)) &&
+        (!strict || !listsOtherCodes(card.text, article.sku ?? '')),
     );
-    const link = (inPath ?? inText)?.link;
-    if (link !== undefined) found.set(index, link);
+    const card = byLink ?? inPath ?? inText;
+    if (card !== undefined) found.set(index, card);
   });
   return found;
 }
@@ -313,19 +367,51 @@ function needsOf(entry: ShortlistEntry, wanted: OfferingRequest): Need[] {
 
 /**
  * Краткие описания артикулов, которых нет в прайсе (patch-160): по одной цитате на артикул, не
- * больше `WEB_DETAILS_PER_KIND` артикулов строки. Предмет - название товара из прайса: цитата
- * должна его называть. Ищется только на сайте самого поставщика (см. `checkSupplier`).
+ * больше `WEB_DETAILS_PER_KIND` артикулов строки. Сначала карточка артикула на сайте (по номеру
+ * или ссылке из прайса, patch-163), иначе предложение, где названо название товара из прайса.
+ * Ищется только на сайте самого поставщика (см. `checkSupplier`).
  */
 function articleNeeds(entry: ShortlistEntry): Need[] {
   if (entry.kinds?.includes('stock') !== true) return [];
-  const names = (entry.articles ?? []).flatMap((article) =>
-    article.description === undefined && article.offer !== undefined ? [article.offer] : [],
-  );
-  return [...new Set(names)].slice(0, WEB_DETAILS_PER_KIND).map((name) => ({
+  const wanted = (entry.articles ?? []).flatMap((article, index) => {
+    if (article.description !== undefined) return [];
+    const findable =
+      article.offer !== undefined ||
+      article.link !== undefined ||
+      skuPattern(article.sku) !== undefined;
+    return findable ? [{ article, index }] : [];
+  });
+  return wanted.slice(0, WEB_DETAILS_PER_KIND).map(({ article, index }) => ({
     kind: 'article',
     aspects: ['summary'],
-    subjects: [{ kind: 'product', name }],
+    subjects: article.offer === undefined ? [] : [{ kind: 'product', name: article.offer }],
+    article: index,
   }));
+}
+
+/**
+ * Описания артикулов с их карточек (patch-163): первое предложение со свойствами товара. Без
+ * требования названия в том же предложении - его на карточке ставит заголовок.
+ */
+function cardDetails(
+  pages: readonly Pick<WebPage, 'url' | 'text'>[],
+  entry: ShortlistEntry,
+  needs: readonly Need[],
+  checkedAt: string,
+): { details: WebDetail[]; done: ReadonlySet<Need> } {
+  const cards = articleCardPages(pages, entry.articles ?? [], entry.website, true);
+  const details: WebDetail[] = [];
+  const done = new Set<Need>();
+  for (const need of needs) {
+    const card = need.article === undefined ? undefined : cards.get(need.article);
+    if (need.kind !== 'article' || card === undefined) continue;
+    const taken = details.map((detail) => detail.quote);
+    const quote = cardSummary(quotableLines(card.text), taken);
+    if (quote === undefined) continue;
+    details.push({ kind: 'article', quote, url: card.link, checkedAt });
+    done.add(need);
+  }
+  return { details, done };
 }
 
 /** Хост сайта, который годится как сайт поставщика; иначе пусто. */
@@ -539,7 +625,10 @@ async function checkSupplier(
   const host = ownHostOf(deps, entry);
   const own: OwnSite = { hitUrl: hitUrlOf(entry, host), onLimited, onBlocked: saveBlock };
   const ownPages = host === '' ? [] : await readOwnPages(run, host, own);
-  collect(ownPages, needs, true);
+  // Описание артикула - сначала с его карточки; найденное по карточке второй раз не ищется.
+  const cards = cardDetails(ownPages, entry, needs, checkedAt);
+  found.push(...cards.details);
+  collect(ownPages, needs.filter((need) => !cards.done.has(need)), true);
   // Ссылки на карточки артикулов - только с сайта поставщика: на других сайтах их быть не может.
   if (links) saveLinks(articleLinksFrom(ownPages, entry.articles ?? [], entry.website));
   // Другие сайты - только за тем, чего на сайте поставщика нет. Описание артикула - только с
