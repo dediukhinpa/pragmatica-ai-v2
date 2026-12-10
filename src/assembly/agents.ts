@@ -71,6 +71,8 @@ import { directFormPlan, withFormArgsMemory } from './direct-form-plan';
 import { directLetterPlan } from './direct-letter-plan';
 import { directCardsPlan } from './direct-cards-plan';
 import { withSupplierContactsTool } from '../supplier-contacts-show';
+import { withSupplierDossierTool } from '../supplier-dossier';
+import { directDossierPlan } from './direct-dossier-plan';
 import { clearReshow, withShortlistReshow } from '../shortlist-reshow';
 import { directShortlistPlan, type ShortlistSource } from './direct-shortlist-plan';
 import { loadProposal } from '../agents/order-calc/state';
@@ -384,11 +386,14 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
       const now = clock.now();
       const discovery = await directDiscoveryPlan(state, threadId, now);
       if (discovery !== undefined || spec.id !== ORDER_CALC_AGENT_ID) return discovery;
+      const active = (id: string): Promise<string | null> => activeRequestId(orderCalc, id);
       return (
+        // patch-165 (.29): «досье» - файл собирает и отправляет код, модель его не пишет.
+        (await directDossierPlan(state, threadId, now, active)) ??
         (await directCardsPlan(state, threadId, now)) ??
         (await directConfirmPlan(state, threadId, now)) ??
         (await directFormPlan(state, threadId, now)) ??
-        (await directLetterPlan(state, threadId, now, (id) => activeRequestId(orderCalc, id))) ??
+        (await directLetterPlan(state, threadId, now, active)) ??
         (await directShortlistPlan(state, threadId, now, shortlistSource))
       );
     },
@@ -1054,7 +1059,7 @@ function declarationsOf(
         withFormArgsMemory(
           // patch-163: контакты поставщика показывает код (`showSupplierContacts`); повторный
           // показ шорт-листа кодом получает свой ключ операции.
-          withShortlistReshow(withSupplierContactsTool(declaration)),
+          withShortlistReshow(withSupplierDossierTool(withSupplierContactsTool(declaration))),
           services.state,
           services.clock,
           services.log,

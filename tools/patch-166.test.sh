@@ -953,7 +953,7 @@ pkg_refuse delkey "lock теряет ключ" "BAI_IMAGE_ALLOY" "pkg_lock_edit 
 pkg_refuse addkey "lock добавляет ключ" "BAI_IMAGE_NEWSVC" \
   "echo 'BAI_IMAGE_NEWSVC=r/n@sha256:$(hex e)' >>\"\$PKG/images.lock\"; pkg_lock_edit ''"
 pkg_refuse wrongver "версия пакета не $VER_TO" "$VER_TO" \
-  "pkg_lock_edit 's|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.29|'"
+  "pkg_lock_edit 's|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.30|'"
 pkg_refuse same-APP "lock не меняет app" "не меняет BAI_IMAGE_APP" \
   "pkg_lock_edit 's|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$OLD_APP|'"
 # app .29 собран на той же основе, что .28: другая основа в lock пакета - отказ.
