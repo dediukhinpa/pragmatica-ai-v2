@@ -94,10 +94,32 @@ const DESCRIPTION = new RegExp(
   'iu',
 );
 
-/** Свойства товара для краткого описания: материал, объём, размер, цвет, «из стали». */
+/**
+ * Свойства товара для краткого описания: материал, объём, размер, цвет, «из стали». «Из» - только
+ * со строчной буквы: «из Москвы», «из Китая» - откуда, а не из чего (patch-166, H).
+ */
 const ARTICLE_FACTS = new RegExp(
   '(?<!\\p{L})(?:материал|объ[её]м|размер|цвет|покрыт|вместим|плотност|формат)' +
-    '|\\d+(?:[.,]\\d+)? *(?:мл|л|мм|см|г|гр|кг)(?!\\p{L})|(?<!\\p{L})из +\\p{L}{4,}',
+    '|\\d+(?:[.,]\\d+)? *(?:мл|л|мм|см|г|гр|кг)(?!\\p{L})',
+  'iu',
+);
+/** «Из стали», «из белой керамики»: без флага i, чтобы «\p{Ll}» требовала строчную букву. */
+const MADE_OF = /(?<!\p{L})[Ии]з +\p{Ll}{4,}/u;
+
+/** Есть ли в строке свойства товара. */
+function hasArticleFacts(text: string): boolean {
+  return ARTICLE_FACTS.test(text) || MADE_OF.test(text);
+}
+
+/**
+ * Обвязка магазина, а не описание товара (patch-166, H): призывы интерфейса («выберите цвет,
+ * добавьте в корзину», «нажмите», «оформите»), корзина и избранное, доставка, оплата и самовывоз.
+ * Свойства в такой строке - подписи полей выбора, а не сведения о товаре.
+ */
+const SHOP_CHROME = new RegExp(
+  '(?<!\\p{L})(?:выберите|добавьте|нажмите|перейдите|оформите|войдите|укажите|' +
+    'зарегистрир\\p{L}*|подпишите\\p{L}*|корзин\\p{L}*|избранн\\p{L}*|сравнени\\p{L}*|' +
+    'доставк\\p{L}*|доставля\\p{L}*|самовывоз\\p{L}*|оплат\\p{L}*|каталог\\p{L}*)(?!\\p{L})',
   'iu',
 );
 
@@ -305,7 +327,7 @@ function tells(text: string, { subject, aspect, options }: QuoteQuery): boolean 
   }
   if (aspect === 'summary') {
     return (
-      text.length >= DESCRIPTION_MIN_CHARS && (DESCRIPTION.test(text) || ARTICLE_FACTS.test(text))
+      text.length >= DESCRIPTION_MIN_CHARS && (DESCRIPTION.test(text) || hasArticleFacts(text))
     );
   }
   return valueStarts(text, aspect).some((start) =>
@@ -433,7 +455,8 @@ export function cardSummary(
     (line) =>
       line.length >= DESCRIPTION_MIN_CHARS &&
       line.length <= WEB_DETAIL_MAX_CHARS &&
-      (DESCRIPTION.test(line) || ARTICLE_FACTS.test(line)) &&
+      (DESCRIPTION.test(line) || hasArticleFacts(line)) &&
+      !SHOP_CHROME.test(line) &&
       !FORBIDDEN.test(line) &&
       !isAboutPerson(line) &&
       !hasNegation(line) &&
