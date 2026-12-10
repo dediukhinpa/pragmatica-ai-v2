@@ -21,7 +21,7 @@
         "outputTokens": 17
       },
       "latencyMs": 650,
-      "requestHash": "66e3574f038ca1bdf03ca3ffcd36452862762081925a6d00409d41567834c00e"
+      "requestHash": "bc9863346f751bc195281b2fea8d6a8387ac08e018a6ca4a1293be19a544a31d"
     },
     {
       "content": "",
@@ -41,7 +41,7 @@
         "outputTokens": 27
       },
       "latencyMs": 650,
-      "requestHash": "fe368685fe27955e29845233a81f3f0e314876e709658d36f52e14b3320e89ab"
+      "requestHash": "14494df48c638632e5e8bd9acb04becf938bcf9214f9a16bfd7a37efed42b3db"
     },
     {
       "content": "Договор подготовлен по данным из запроса, пропуски отмечены маркерами. Поставщика «Новый Поставщик» нет в базе. Добавить в базу?",
@@ -52,7 +52,7 @@
         "outputTokens": 33
       },
       "latencyMs": 650,
-      "requestHash": "e26506652163cabe8ce6c36602fc28e5b5614370a3cd56f306a1ca67ba304786"
+      "requestHash": "a3dd533bf0dcd9bf05e65cfc43c5a136c1a78d58a3fb554b58ea286d7fc9afdb"
     }
   ],
   "synthetic": true
