@@ -119,6 +119,31 @@ describe('разбор команды «заведи»', () => {
     expect(parseCardCommand('заведи всех')).toBe('all');
   });
 
+  test('patch-170: «№», порядковые, «оформи/создай»; разные товары и обороты', () => {
+    expect(parseCardCommand('заведи №1')).toEqual([1]);
+    expect(parseCardCommand('заведи 1 и 3-го')).toEqual([1, 3]);
+    expect(parseCardCommand('добавь 2-ую и 4-й')).toEqual([2, 4]);
+    expect(parseCardCommand('заведи первого и третьего')).toEqual([1, 3]);
+    expect(parseCardCommand('внесите вторую карточку')).toEqual([2]);
+    expect(parseCardCommand('оформи карточки 1 и 2')).toEqual([1, 2]);
+    expect(parseCardCommand('создай карточки 1, 2')).toEqual([1, 2]);
+    expect(parseCardCommand('внеси их все')).toBe('all');
+  });
+
+  test('patch-170: вопрос, прошедшее время, отрицание - не команда', () => {
+    for (const text of [
+      'добавили все?',
+      'заведены все?',
+      'внесли все',
+      'добавь 2?',
+      'не заводи 2',
+      'пока не добавляй 1 и 3',
+      'добавил 4',
+    ]) {
+      expect([text, parseCardCommand(text)]).toEqual([text, undefined]);
+    }
+  });
+
   test('не команда: другие слова, нет номеров, обратный диапазон', () => {
     for (const text of [
       'добавь 2 позиции в заявку',
@@ -141,7 +166,7 @@ describe('разбор команды «заведи»', () => {
 
 describe('ход отдаёт код', () => {
   test('история: список из 8, живой - из 10; «заведи 10» - карточка 10 кодом', async () => {
-    const scripted = scriptedRuntime(declaration, {}, [say(FAKE)]);
+    const scripted = scriptedRuntime(declaration, {}, [say(FAKE), say('{"yes":true}')]);
     await shownList(8);
     configureDirectToolCall({ enabled: false });
     expect(await turn(scripted, 'заведи 10')).toBe(FAKE);
@@ -151,42 +176,52 @@ describe('ход отдаёт код', () => {
     const output = await turn(scripted, 'заведи 10');
     expect(calls).toEqual([[10]]);
     expect(output).toContain('Карточки 10 показаны выше');
-    expect(scripted.gateway.requests.length).toBe(before);
+    // patch-170: один запрос модели - подтверждение команды, номера разобрал код.
+    expect(scripted.gateway.requests.length).toBe(before + 1);
   });
 
   test('«заведи все» из 10 - первые 5 и подсказка про остальные', async () => {
     await shownList(10);
-    const scripted = scriptedRuntime(declaration, {}, []);
+    const scripted = scriptedRuntime(declaration, {}, [say('{"yes":true}')]);
     const output = await turn(scripted, 'заведи все');
     expect(calls).toEqual([[1, 2, 3, 4, 5]]);
     expect(output).toContain('«заведи 6, 7, 8, 9, 10»');
-    expect(scripted.gateway.requests).toHaveLength(0);
+    expect(scripted.gateway.requests).toHaveLength(1);
   });
 
-  test('номера вне списка - ответ кода по живому списку, а не по истории', async () => {
+  test('patch-170: номер вне живого списка - не номер (тираж, цена), ход модели', async () => {
     await shownList(10);
-    const scripted = scriptedRuntime(declaration, {}, []);
-    // 9 есть в живом списке из 10 (в старом списке из 8 его не было).
-    const output = await turn(scripted, 'заведи 9, 12');
-    expect(calls).toEqual([[9, 12]]);
-    expect(output).toContain('Номеров 12 нет');
-    expect(output).toContain('в нём 10 кандидатов');
+    const scripted = scriptedRuntime(declaration, {}, [say('Ответ модели.'), say('Ответ модели.')]);
+    expect(await turn(scripted, 'заведи 9, 12')).toBe('Ответ модели.');
+    expect(await turn(scripted, 'добавь 500')).toBe('Ответ модели.');
+    expect(calls).toEqual([]);
   });
 
-  test('stream: списка нет - честный ответ без модели', async () => {
-    const scripted = scriptedRuntime(declaration, {}, []);
+  test('patch-170 stream: списка нет - ход модели, без вызова кодом', async () => {
+    const scripted = scriptedRuntime(declaration, {}, [say('Ответ модели.')]);
     await noteDiscoveryIntent(store, THREAD, 'заведи 1-3', NOW);
     const done: string[] = [];
     for await (const event of scripted.runtime.stream(scripted.spec, THREAD, 'заведи 1-3')) {
       if (event.type === 'done') done.push(event.result.output);
     }
-    expect(done).toEqual([DIRECT_CARDS_NO_LIST_TEXT]);
-    expect(scripted.gateway.requests).toHaveLength(0);
+    expect(done).toEqual(['Ответ модели.']);
+    expect(calls).toEqual([]);
+    expect(DIRECT_CARDS_NO_LIST_TEXT).toContain('Списка кандидатов');
+  });
+
+  test('patch-170: модель не подтвердила команду - ход модели, карточек нет', async () => {
+    await shownList(10);
+    const scripted = scriptedRuntime(declaration, {}, [
+      say('{"yes":false}'),
+      say('Ответ модели.'),
+    ]);
+    expect(await turn(scripted, 'добавь 3')).toBe('Ответ модели.');
+    expect(calls).toEqual([]);
   });
 
   test('команда гасится: ход без новой реплики её не повторяет', async () => {
     await shownList(10);
-    const scripted = scriptedRuntime(declaration, {}, [say('Обычный ответ.')]);
+    const scripted = scriptedRuntime(declaration, {}, [say('{"yes":true}'), say('Обычный ответ.')]);
     await turn(scripted, 'заведи 3');
     const again = await scripted.runtime.run(scripted.spec, THREAD, 'файл');
     expect(again.output).toBe('Обычный ответ.');

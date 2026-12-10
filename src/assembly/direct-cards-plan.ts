@@ -57,7 +57,24 @@ export function cardsAnswer(
   );
 }
 
-/** План хода или undefined: в реплике нет команды «заведи …». */
+/**
+ * Подтверждение команды (patch-170): номера разобрал код, модель отвечает, просит ли сотрудник
+ * сейчас завести в базу кандидатов показанного списка с этими номерами.
+ */
+export function cardsConfirmText(numbers: readonly number[]): string {
+  return (
+    'Сотруднику показан нумерованный список кандидатов для базы поставщиков. Ответь только ' +
+    'JSON без пояснений: {"yes":true}, если реплика - просьба сейчас завести (добавить, ' +
+    `внести) в базу кандидатов с номерами ${listOf(numbers)} из этого списка; {"yes":false} - ` +
+    'если числа в ней означают другое (количество, тираж, цену, позиции заявки), если это ' +
+    'вопрос, отказ или ты не уверен.'
+  );
+}
+
+/**
+ * План хода или undefined: в реплике нет команды «заведи …», списка нет или номера не из него
+ * (patch-170: «добавь 500» - тираж, а не номер; ход у модели).
+ */
 export async function directCardsPlan(
   store: WorkflowStateStore,
   threadId: string,
@@ -71,21 +88,15 @@ export async function directCardsPlan(
     .map((item) => item.number)
     .sort((a, b) => a - b);
   const wanted = command === 'all' ? shownNumbers : command;
+  if (state === null || wanted.length === 0) return undefined;
+  if (wanted.some((number) => !shownNumbers.includes(number))) return undefined;
   const base = { tool: DIRECT_CARDS_TOOL, failText: DIRECT_CARDS_FAIL_TEXT };
-  if (state === null || wanted.length === 0) {
-    // Списка нет: инструмент сам ответит no_list - путь тот же, что у вызова моделью.
-    const asked = wanted.length === 0 ? [1] : wanted.slice(0, DISCOVERY_PREPARE_MAX);
-    return {
-      ...base,
-      arguments: { numbers: asked },
-      answer: (result) => cardsAnswer(result, asked, [], shownNumbers),
-    };
-  }
   const asked = wanted.slice(0, DISCOVERY_PREPARE_MAX);
   const rest = wanted.slice(DISCOVERY_PREPARE_MAX);
   return {
     ...base,
     arguments: { numbers: asked },
+    confirm: cardsConfirmText(wanted),
     answer: (result) => cardsAnswer(result, asked, rest, shownNumbers),
   };
 }

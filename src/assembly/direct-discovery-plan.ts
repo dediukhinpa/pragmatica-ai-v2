@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { JsonObject, WorkflowStateStore } from '@business-ai/core';
-import { discoveryCallKind } from '../supplier-discovery-intent';
+import { declineDiscoveryIntent, discoveryCallKind } from '../supplier-discovery-intent';
 import { loadDiscoveryState } from '../supplier-discovery-state';
 import type { DirectPlan } from './direct-tool-call';
 
@@ -39,6 +39,26 @@ export function parseDiscoveryArguments(value: unknown): JsonObject | null {
   return region === undefined ? { query } : { query, region };
 }
 
+/**
+ * Подтверждение поиска для базы (patch-170). Слова «в базу», «повторно» бывают и в других
+ * просьбах: «добавь этого поставщика в базу», «в базу пока не добавляй», «отправь повторно»,
+ * «покажи письмо ещё раз». Поиск кодом - только если модель ответила, что просят именно его.
+ */
+export const DIRECT_DISCOVERY_CONFIRM =
+  'Ответь только JSON без пояснений: {"yes":true}, если в реплике сотрудник прямо просит ' +
+  'сейчас найти в интернете НОВЫХ поставщиков какого-то товара для пополнения базы ' +
+  'поставщиков; {"yes":false} - если он просит добавить или сохранить конкретного уже ' +
+  'названного поставщика, загрузить прайс или файл, отменяет или откладывает действие, ' +
+  'спрашивает, или ты не уверен.';
+
+/** Подтверждение повтора поиска по показанному списку базы (patch-170). */
+export const DIRECT_DISCOVERY_REPEAT_CONFIRM =
+  'Сотруднику недавно показали список новых кандидатов для базы поставщиков. Ответь только ' +
+  'JSON без пояснений: {"yes":true}, если в реплике он просит повторить этот поиск ' +
+  'кандидатов или показать новых кандидатов; {"yes":false} - если он просит повторно ' +
+  'отправить или показать что-то другое (письмо, анкету, файл, шорт-лист заявки), ' +
+  'спрашивает, отменяет или ты не уверен.';
+
 export const DIRECT_DISCOVERY_FAIL_TEXT =
   'Не получилось выполнить поиск поставщиков для базы: не понял, какой товар искать. ' +
   'Напишите, пожалуйста, товар, например: «найди поставщиков кружек для базы».';
@@ -72,7 +92,11 @@ export async function directDiscoveryPlan(
 ): Promise<DirectPlan | undefined> {
   const required = await discoveryCallKind(store, threadId, now);
   if (required === undefined) return undefined;
-  const base = { tool: DIRECT_DISCOVERY_TOOL, answer: discoveryAnswer };
+  const base = {
+    tool: DIRECT_DISCOVERY_TOOL,
+    answer: discoveryAnswer,
+    onDeclined: () => declineDiscoveryIntent(store, threadId),
+  };
   const failText = DIRECT_DISCOVERY_FAIL_TEXT;
   if (required === 'repeat') {
     const state = await loadDiscoveryState(store, threadId, now);
@@ -81,12 +105,14 @@ export async function directDiscoveryPlan(
         state.region === undefined
           ? { query: state.query }
           : { query: state.query, region: state.region };
-      return { ...base, arguments: args, failText };
+      const confirm = DIRECT_DISCOVERY_REPEAT_CONFIRM;
+      return { ...base, arguments: args, failText, confirm };
     }
   }
   return {
     ...base,
     extract: { rules: DIRECT_DISCOVERY_RULES, parse: parseDiscoveryArguments },
+    confirm: DIRECT_DISCOVERY_CONFIRM,
     failText,
   };
 }

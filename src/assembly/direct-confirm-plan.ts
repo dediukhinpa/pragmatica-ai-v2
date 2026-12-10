@@ -66,6 +66,21 @@ export function confirmAnswer(results: unknown): string | typeof TO_MODEL {
   return messages.join('\n');
 }
 
+/**
+ * Подтверждение ответа (patch-170): решение разобрал код, модель отвечает, однозначно ли
+ * реплика означает его для всех ждущих карточек. «Не все», «да, кроме второй» - нет.
+ */
+export function confirmReplyText(decision: 'save' | 'cancel', count: number): string {
+  const meaning =
+    decision === 'save' ? 'записать в базу все показанные карточки' : 'не записывать ни одной';
+  return (
+    `Сотруднику показали ${count} карточк${count === 1 ? 'у' : 'и'} поставщиков и спросили, ` +
+    'записать ли их в базу. Ответь только JSON без пояснений: {"yes":true}, если его реплика ' +
+    `однозначно означает «${meaning}»; {"yes":false} - если ответ про часть карточек, с ` +
+    'условием или оговоркой, вопрос или ты не уверен.'
+  );
+}
+
 /** План хода или undefined: это не короткий ответ на карточки, показанные кодом. */
 export async function directConfirmPlan(
   store: WorkflowStateStore,
@@ -86,5 +101,5 @@ export async function directConfirmPlan(
   }
   const decision = reply.decision === 'yes' ? 'save' : 'cancel';
   const calls: JsonObject[] = open.map((item) => ({ requestId: item.token, decision }));
-  return { ...base, calls };
+  return { ...base, calls, confirm: confirmReplyText(decision, open.length) };
 }
