@@ -10,12 +10,8 @@ import {
 } from '../../kit/domain/shortlist';
 import { isStalePrice, latestPerLine } from '../../kit/domain/latest-price';
 import { leadTimeOrUndefined, priceDateNotInFuture } from '../../kit/domain/lead-time';
-import {
-  contactNameForUse,
-  primaryContact,
-  supplierFromCard,
-  type SupplierCard,
-} from '../../kit/domain/supplier-card';
+import { supplierFromCard, type SupplierCard } from '../../kit/domain/supplier-card';
+import { contactsLineOf } from '../../kit/domain/contact-phone';
 import { cardPlace } from '../../kit/domain/supplier-card-extra';
 import {
   cardInCategoryGroup,
@@ -324,16 +320,12 @@ function specializationOf(card: SupplierCard): string | undefined {
 }
 
 /**
- * Краткая строка контактов основного контакта карточки: ФИО, телефон, email - только то, что
+ * Краткая строка контактов карточки: основной контакт (ФИО, телефон, email) и, если у него нет
+ * телефона, телефон следующего контакта с ФИО (patch-158, `contactsLineOf`) - только то, что
  * записано в карточке, без домыслов. Нет ни одного сведения - undefined.
  */
 function contactsLine(card: SupplierCard): string | undefined {
-  const main = primaryContact(card.contacts);
-  if (main === undefined) return undefined;
-  const parts = [contactNameForUse(main), main.phone, main.email].filter(
-    (part): part is string => part !== undefined,
-  );
-  return parts.length === 0 ? undefined : parts.join(', ');
+  return contactsLineOf(card.contacts);
 }
 
 /** Цена строки прайса в форме шорт-листа (общая для поиска и названных поставщиков). */

@@ -1,5 +1,5 @@
 import { DomainError, isDomainError, isEmployeeChatTurn, joinKey } from '@business-ai/core';
-import { isMarketplaceHost, registrableDomain } from '@business-ai/core';
+import { registrableDomain } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
 import {
   REGISTRY_PERSON_ROLES,
@@ -24,6 +24,7 @@ import {
   type SupplierCard,
   type SupplierContact,
 } from './kit/domain/supplier-card';
+import { isMarketplaceSite } from './kit/domain/marketplace-sites';
 import {
   isPortalHost,
   matchRegistry,
@@ -102,7 +103,7 @@ export interface SavedCounts {
 function siteHost(raw: string | undefined): string {
   if (raw === undefined || raw === '') return '';
   const host = siteHostOf(/^https?:\/\//iu.test(raw) ? raw : `https://${raw}`);
-  if (host === '' || isPortalHost(host) || isMarketplaceHost(host)) return '';
+  if (host === '' || isPortalHost(host) || isMarketplaceSite(host)) return '';
   return host.replace(/^www\./u, '');
 }
 

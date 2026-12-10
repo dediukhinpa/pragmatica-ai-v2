@@ -1,5 +1,6 @@
-import { isMarketplaceHost, registrableDomain } from '@business-ai/core';
+import { registrableDomain } from '@business-ai/core';
 import { ARTICLE_LINK_MAX_CHARS } from './market-price';
+import { isMarketplaceSite } from './marketplace-sites';
 import { isPortalHost } from './supplier-registry';
 
 /**
@@ -45,7 +46,7 @@ function cardSiteHost(website: string | undefined): string {
  */
 export function articleSiteDomain(website: string | undefined): string {
   const host = cardSiteHost(website);
-  if (host === '' || isMarketplaceHost(host) || isPortalHost(host)) return '';
+  if (host === '' || isMarketplaceSite(host) || isPortalHost(host)) return '';
   return registrableDomain(host);
 }
 
@@ -81,7 +82,7 @@ export function articleLinkOnSite(raw: string, website: string | undefined): str
   const link = domain === '' ? undefined : cleanArticleLink(raw);
   if (link === undefined) return undefined;
   const host = new URL(link).hostname;
-  if (isMarketplaceHost(host) || isPortalHost(host)) return undefined;
+  if (isMarketplaceSite(host) || isPortalHost(host)) return undefined;
   return registrableDomain(host) === domain ? link : undefined;
 }
 
@@ -97,7 +98,7 @@ export function linkInPriceRow(texts: ReadonlyArray<string | undefined>): string
       const link = cleanArticleLink(raw);
       if (link === undefined) continue;
       const host = new URL(link).hostname;
-      if (!isMarketplaceHost(host) && !isPortalHost(host)) return link;
+      if (!isMarketplaceSite(host) && !isPortalHost(host)) return link;
     }
   }
   return undefined;

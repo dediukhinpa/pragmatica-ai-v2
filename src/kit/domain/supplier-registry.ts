@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { normalizeSupplierName } from './shortlist';
-import { hostOfUrl, isForeignHost, isMarketplaceHost, registrableDomain } from '@business-ai/core';
+import { hostOfUrl, isForeignHost, registrableDomain } from '@business-ai/core';
+import { isMarketplaceSite } from './marketplace-sites';
 import { isValidInn } from './requisites';
 import type { EnrichMatch, SupplierEnrichment } from './supplier-enrichment';
 import { MAX_CITY_LENGTH, MAX_PHONE_LENGTH, MAX_WEBSITE_LENGTH } from './supplier-card';
@@ -450,7 +451,7 @@ export function supplierSiteCandidates<T extends { title: string; url: string }>
   for (const hit of hits) {
     const host = hostOfUrl(hit.url);
     if (host === '' || !isHttpUrl(hit.url) || registryKindOfUrl(hit.url) !== null) continue;
-    if (isMarketplaceHost(host) || isForeignHost(host) || isPortalHost(host)) continue;
+    if (isMarketplaceSite(host) || isForeignHost(host) || isPortalHost(host)) continue;
     if (excludedDomains.includes(registrableDomain(host))) continue;
     if (seen.has(hit.url)) continue;
     seen.add(hit.url);

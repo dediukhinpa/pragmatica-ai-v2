@@ -3,7 +3,6 @@ import {
   externalQueryProblem,
   hostOfUrl,
   isForeignHost,
-  isMarketplaceHost,
   isWebSearchLimited,
   normalizeSiteHost,
   registrableDomain,
@@ -14,6 +13,7 @@ import {
 import type { ToolContext, WebPage, WebSearchHit } from '@business-ai/core';
 import type { IndustrySitesSettings, OrderCalcDeps } from './agents/order-calc/deps';
 import { codeOf } from './agents/order-calc/web-enrichment';
+import { isMarketplaceSite } from './kit/domain/marketplace-sites';
 import { isPortalHost } from './kit/domain/supplier-registry';
 import { SENTENCE_BREAK } from './page-sentences';
 
@@ -92,7 +92,7 @@ export function parseIndustryDomains(raw: readonly string[]): IndustryDomains {
   for (const value of raw) {
     const host = normalizeSiteHost(value);
     const domain = host === null ? '' : registrableDomain(host);
-    if (host === null || domain === '' || isMarketplaceHost(host) || isPortalHost(host)) {
+    if (host === null || domain === '' || isMarketplaceSite(host) || isPortalHost(host)) {
       rejected += 1;
     } else if (!domains.includes(domain)) {
       domains.push(domain);
@@ -231,7 +231,7 @@ function queriesFor(target: IndustryTarget, settings: IndustrySitesSettings): In
 function isUsableHit(hit: WebSearchHit, target: IndustryTarget, query: IndustryQuery): boolean {
   const host = hostOfUrl(hit.url);
   if (host === '' || !/^https?:\/\//iu.test(hit.url)) return false;
-  if (isMarketplaceHost(host) || isPortalHost(host)) return false;
+  if (isMarketplaceSite(host) || isPortalHost(host)) return false;
   const domain = registrableDomain(host);
   if (domain === '' || domain === target.domain) return false;
   // Сайт из списка Прагматики выбран намеренно, зона для него не важна.

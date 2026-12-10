@@ -48,6 +48,13 @@ export interface DirectPlan {
   /** Готовые аргументы; без них - извлечение моделью (`extract`). */
   arguments?: JsonObject | undefined;
   /**
+   * Несколько вызовов одним шагом (ответ «да, все» по нескольким карточкам): `answer` получает
+   * массив результатов в том же порядке (patch-157, .22).
+   */
+  calls?: readonly JsonObject[] | undefined;
+  /** Ответ кода без вызова (переспрос «по какой карточке?»): инструмент не зовётся. */
+  reply?: string | undefined;
+  /**
    * Извлечение аргументов из реплики: системные правила и разбор ответа. `TO_MODEL` - реплика
    * не просит действия (вопрос об анкете): ход идёт к модели как обычно (patch-157, .22).
    */
@@ -85,6 +92,8 @@ interface DirectTurn {
   /** `failed` - аргументов нет: любой следующий шаг хода (повтор страховки) - тот же отказ. */
   stage: 'call' | 'answer' | 'done' | 'failed';
   callId: string;
+  /** Id вызовов шага (`calls`); для одного вызова - `[callId]`. */
+  callIds: string[];
 }
 
 const turns = new Map<string, DirectTurn>();
@@ -152,6 +161,25 @@ async function directStep(
   if (turn.stage === 'failed') {
     return { model: request.model, content: plan.failText, stopReason: 'end_turn' };
   }
+  if (turn.stage === 'call' && plan.reply !== undefined) {
+    turn.stage = 'done';
+    emit(plan.tool, 'replied');
+    return { model: request.model, content: plan.reply, stopReason: 'end_turn' };
+  }
+  if (turn.stage === 'call' && plan.calls !== undefined) {
+    turn.stage = 'answer';
+    turn.callIds = plan.calls.map((_, index) => `${turn.callId}_${index + 1}`);
+    return {
+      model: request.model,
+      content: '',
+      toolCalls: plan.calls.map((args, index) => ({
+        id: turn.callIds[index] ?? turn.callId,
+        name: plan.tool,
+        arguments: args,
+      })),
+      stopReason: 'tool_use',
+    };
+  }
   if (turn.stage === 'call') {
     const args = await argumentsOf(inner, request, plan, options);
     if (args === TO_MODEL) {
@@ -173,7 +201,12 @@ async function directStep(
     };
   }
   turn.stage = 'done';
-  const result = toolResultOf(request.messages, turn.callId);
+  const results = turn.callIds.map((id) => toolResultOf(request.messages, id));
+  const result = results.some((item) => item === null)
+    ? null
+    : plan.calls !== undefined
+      ? results
+      : results[0];
   const text = result === null ? plan.failText : plan.answer(result);
   if (text === TO_MODEL) {
     emit(plan.tool, 'answer_to_model');
@@ -267,7 +300,8 @@ async function openDirectTurn(
     return false;
   }
   callCounter += 1;
-  turns.set(threadId, { plan, stage: 'call', callId: `${DIRECT_CALL_ID_PREFIX}${callCounter}` });
+  const callId = `${DIRECT_CALL_ID_PREFIX}${callCounter}`;
+  turns.set(threadId, { plan, stage: 'call', callId, callIds: [callId] });
   return true;
 }
 

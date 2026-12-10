@@ -1,6 +1,5 @@
 import {
   WEB_FETCH_RATE_LIMITED,
-  isMarketplaceHost,
   mapPool,
   registrableDomain,
   runAuditedWebPageRead,
@@ -33,6 +32,7 @@ import {
   type WebDetail,
   type WebDetailKind,
 } from './kit/domain/shortlist-web-details';
+import { isMarketplaceSite } from './kit/domain/marketplace-sites';
 import { isPortalHost } from './kit/domain/supplier-registry';
 import type { SupplierDigestScheme } from './kit/ports/supplier-digest-scheme';
 import {
@@ -310,7 +310,7 @@ function needsOf(entry: ShortlistEntry, wanted: OfferingRequest): Need[] {
 /** Хост сайта, который годится как сайт поставщика; иначе пусто. */
 function supplierHost(deps: OrderCalcDeps, raw: string | undefined): string {
   const host = siteHostOf(siteUrlVariants(raw ?? '')[0] ?? '');
-  if (host === '' || isMarketplaceHost(host) || isPortalHost(host)) return '';
+  if (host === '' || isMarketplaceSite(host) || isPortalHost(host)) return '';
   const domain = registrableDomain(host);
   return domain === '' || industryDomainsOf(deps).includes(domain) ? '' : host;
 }
