@@ -90,6 +90,7 @@ describe('диспетчер разовых команд', () => {
       'crm-suppliers-sync',
       'mail-info-backfill',
       'mail-trust-survey',
+      'supplier-addresses-to-locations',
       'supplier-types-bitrix',
     ]);
   });
