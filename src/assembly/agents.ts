@@ -74,6 +74,7 @@ import { withSupplierContactsTool } from '../supplier-contacts-show';
 import { withSupplierDossierTool } from '../supplier-dossier';
 import { directDossierPlan } from './direct-dossier-plan';
 import { clearReshow, withShortlistReshow } from '../shortlist-reshow';
+import { withWholeFileReading } from '../whole-file-reading';
 import { directShortlistPlan, type ShortlistSource } from './direct-shortlist-plan';
 import { loadProposal } from '../agents/order-calc/state';
 import { directConfirmPlan } from './direct-confirm-plan';
@@ -1059,7 +1060,10 @@ function declarationsOf(
         withFormArgsMemory(
           // patch-163: контакты поставщика показывает код (`showSupplierContacts`); повторный
           // показ шорт-листа кодом получает свой ключ операции.
-          withShortlistReshow(withSupplierDossierTool(withSupplierContactsTool(declaration))),
+          // patch-172: файл из чата дочитывается целиком частями у всех агентов.
+          withShortlistReshow(
+            withSupplierDossierTool(withSupplierContactsTool(withWholeFileReading(declaration))),
+          ),
           services.state,
           services.clock,
           services.log,

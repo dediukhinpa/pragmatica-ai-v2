@@ -100,6 +100,8 @@ const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
     'openChatTemplate',
     'prepareCleanTemplate',
     'readChatAttachments',
+    // patch-172: файл из чата дочитывается целиком частями.
+    'readChatAttachmentsPaged',
     'readEmployeeIdentity',
     'readTemplateStructure',
     'recordFeedback',
@@ -246,11 +248,13 @@ describe('сборка агентов Прагматики', () => {
     expect(PROJECT_EXTERNAL_TEXT_TOOL_NAMES.has(findSuppliersForBase.name)).toBe(true);
   });
 
-  test('приём заявки включается флагом и добавляет три инструмента', () => {
+  // patch-172: с обычным чтением файлов чата приходит и постраничное.
+  test('приём заявки включается флагом и добавляет четыре инструмента', () => {
     const base = toolsOf(buildPragmatika().app, 'order-calc');
     const on = toolsOf(buildPragmatika({ ORDER_CALC_INTAKE_ENABLED: 'true' }).app, 'order-calc');
     expect(on.filter((name) => !base.includes(name))).toEqual([
       'readChatAttachments',
+      'readChatAttachmentsPaged',
       'readIntakeSource',
       'saveIntakeRequest',
     ]);
