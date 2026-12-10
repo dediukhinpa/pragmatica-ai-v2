@@ -22,7 +22,6 @@ import {
   CARD_MISSING_TEXT,
   CARD_PRESENT_TEXT,
   DOSSIER_CONTACTS_SHEET,
-  NO_CONTACTS_NOTE,
   SUPPLIER_DOSSIER_AUDIT_ACTION,
   SUPPLIER_DOSSIER_TOOL,
   WEB_NOT_COLLECTED_TEXT,
@@ -150,7 +149,6 @@ describe('досье по показанному списку', () => {
     const before = dossiers().length;
     const out = await send(turn('op-2'));
     expect(out.status).toBe('sent');
-    expect(out.mode).toBe('full');
     expect(out.cards).toBe(2);
     const [file] = dossiers().slice(before);
     for (const value of VALUES) expect(file).toContain(value);
@@ -172,33 +170,22 @@ describe('досье по показанному списку', () => {
     const [entry] = own;
     expect(own).toHaveLength(1);
     expect(entry?.result).toBe('ok');
-    expect(entry?.details).toContain('mode=full');
+    expect(entry?.details).toContain('rows=2');
     expect(entry?.details).toMatch(/suppliers=s\d,s\d$/u);
     expect(JSON.stringify(own)).not.toMatch(/Тестов|@|metall/u);
   });
 
-  test('без права карточек: досье без контактов людей и с пометкой', async () => {
-    access.mode = 'deny';
-    await show(turn('op-1'));
-    const before = dossiers().length;
-    const out = await send(turn('op-2'));
-    expect(out.mode).toBe('no_contacts');
-    expect(out.message).toContain(NO_CONTACTS_NOTE);
-    const [file] = dossiers().slice(before);
-    for (const value of VALUES) expect(file).not.toContain(value);
-    expect(file).not.toContain('@');
-    expect(file).not.toContain(`# ${DOSSIER_CONTACTS_SHEET}`);
-    expect(file).toContain(NO_CONTACTS_NOTE);
-    expect(file).toContain('МеталлТорг');
-    expect(notes[0]).toContain('не включены');
-  });
-
-  test('справочник прав недоступен - отказ, файла нет', async () => {
-    await show(turn('op-1'));
-    access.mode = 'down';
-    const before = dossiers().length;
-    expect(await codeOf(turn('op-2'))).not.toBe('sent');
-    expect(dossiers().length).toBe(before);
+  test('без права карточек и при недоступном справочнике - всё равно с контактами', async () => {
+    // patch-166, решение владельца: контакты - всем сотрудникам с доступом к боту.
+    for (const mode of ['deny', 'down'] as const) {
+      access.mode = mode;
+      await show(turn(`op-show-${mode}`));
+      const out = await send(turn(`op-${mode}`));
+      expect(out.status).toBe('sent');
+      const file = dossiers().at(-1) ?? '';
+      for (const value of VALUES) expect(file).toContain(value);
+      expect(file).toContain(`# ${DOSSIER_CONTACTS_SHEET}`);
+    }
   });
 
   test('не показан, чужой сотрудник, другой тред, другая заявка - отказ', async () => {
@@ -248,7 +235,6 @@ describe('досье по показанному списку', () => {
           field: 'Срок',
           value: `срок-${entry.supplierId}`,
           source: `https://page.test/${entry.supplierId}`,
-          contact: false,
         })),
     });
     await send(turn('op-2'));
@@ -290,34 +276,31 @@ describe('листы досье', () => {
 
   test('«Состав»: каждая строка списка и что с карточкой', () => {
     const cards = new Map([['s1', { id: 's1', name: 'Первый' } as SupplierCard]]);
-    const sheet = buildCompositionSheet(entries, cards, 'full');
+    const sheet = buildCompositionSheet(entries, cards);
     expect(sheet.rows.map((row) => row[3])).toEqual([
       CARD_PRESENT_TEXT,
       CARD_EXTERNAL_TEXT,
       CARD_MISSING_TEXT,
     ]);
-    expect(buildCompositionSheet(entries, cards, 'no_contacts').rows).toHaveLength(4);
   });
 
   test('«Из интернета»: место под каждого поставщика, чужие и без адреса - нет', () => {
     const SOURCE = 'https://a.test';
-    const empty = buildWebSheet(entries, undefined, 'full');
+    const empty = buildWebSheet(entries, undefined);
     expect(empty.rows).toHaveLength(3);
     expect(empty.rows[0]?.slice(3)).toEqual([WEB_NOT_COLLECTED_TEXT, WEB_SOURCE_NONE]);
     const lines: DossierWebLine[] = [
-      { supplierId: 's1', field: 'Сайт', value: 'site.test', source: SOURCE, contact: false },
-      { supplierId: 's1', field: 'Телефон', value: '+7 1', source: SOURCE, contact: true },
-      { supplierId: 's1', field: 'Срок', value: '5 дней', source: ' ', contact: false },
-      { supplierId: 'чужой', field: 'Сайт', value: 'x', source: 'https://x.test', contact: false },
+      { supplierId: 's1', field: 'Сайт', value: 'site.test', source: SOURCE },
+      { supplierId: 's1', field: 'Телефон', value: '+7 1', source: SOURCE },
+      { supplierId: 's1', field: 'Срок', value: '5 дней', source: ' ' },
+      { supplierId: 'чужой', field: 'Сайт', value: 'x', source: 'https://x.test' },
     ];
-    const full = buildWebSheet(entries, lines, 'full');
+    const full = buildWebSheet(entries, lines);
     expect(full.rows.filter((row) => row[1] === 's1')).toHaveLength(2);
     expect(JSON.stringify(full.rows)).not.toContain('x.test');
     expect(JSON.stringify(full.rows)).not.toContain('5 дней');
     expect(full.rows.at(-1)?.[3]).toBe(WEB_NOT_FOUND_TEXT);
-    const limited = buildWebSheet(entries, lines, 'no_contacts');
-    expect(JSON.stringify(limited.rows)).not.toContain('+7 1');
-    expect(JSON.stringify(limited.rows)).toContain('site.test');
+    expect(JSON.stringify(full.rows)).toContain('+7 1');
   });
 });
 

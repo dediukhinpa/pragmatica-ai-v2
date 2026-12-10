@@ -18,10 +18,6 @@ import type {
 } from '@business-ai/core';
 import type { ShortlistEntry, ShortlistProposal } from './kit/domain/shortlist';
 import type { SupplierCard } from './kit/domain/supplier-card';
-import {
-  confirmCardUnavailableError,
-  confirmCardVerdict,
-} from './agents/suppliers/confirm-card-right';
 import { FILE_MAX_BYTES } from './agents/shared/create-file.owned';
 import {
   EXTERNAL_SUPPLIER_PREFIX,
@@ -39,7 +35,6 @@ import {
 } from './agents/order-calc/shortlist-cards-file';
 import {
   FILE_NAME_FORBIDDEN,
-  SHORTLIST_COLUMNS,
   buildShortlistSheets,
   textCell,
 } from './agents/order-calc/shortlist-xlsx';
@@ -60,14 +55,13 @@ import { loadProposal } from './agents/order-calc/state';
  * почта, мессенджер, источник), «Шорт-лист» (цены и сроки, как в показанном списке), «Из
  * интернета» (недостающее, с адресом страницы; заполняет `configureSupplierDossier`).
  *
- * Право на контакты - как у `showSupplierContacts` (`suppliers.confirm_card`). Без него досье
- * уходит без контактов людей: нет листа «Контакты», столбец контактов шорт-листа и контактные
- * строки из интернета пусты, в файле и в ответе - пометка. Выбор «без контактов, а не отказ» -
- * вариант исполнителя, решение за владельцем.
+ * patch-166, решение владельца: контакты видят все сотрудники с доступом к боту (доступ к боту
+ * платформа проверяет до хода). Отдельного права на досье нет; остаётся ход сотрудника в чате и
+ * право показа списка.
  */
 
 export const SUPPLIER_DOSSIER_TOOL = 'sendSupplierDossier';
-/** Действие в журнале аудита: заявка, режим и id поставщиков, без значений. */
+/** Действие в журнале аудита: заявка и id поставщиков, без значений. */
 export const SUPPLIER_DOSSIER_AUDIT_ACTION = 'suppliers.dossier';
 /** Событие журнала: запись аудита не удалась (файл уже у сотрудника). */
 export const SUPPLIER_DOSSIER_AUDIT_FAILED_EVENT = 'supplier_dossier_audit_failed';
@@ -80,15 +74,9 @@ export const DOSSIER_WEB_SHEET = 'Из интернета';
 const FILE_PREFIX = 'Досье_';
 const MODULE_NAME = 'карточки поставщиков';
 
-/** Режим досье: с контактами людей или без них (нет права карточек). */
-export type DossierMode = 'full' | 'no_contacts';
-
 export const CARD_PRESENT_TEXT = 'есть в базе';
 export const CARD_EXTERNAL_TEXT = 'нет: кандидат из интернета';
 export const CARD_MISSING_TEXT = 'не прочитана: карточки с этим кодом в базе нет';
-export const NO_CONTACTS_NOTE =
-  'Контакты людей в досье не включены: они выдаются руководителям отделов и менеджерам закупок ' +
-  'с доступом.';
 /** Строка «Из интернета», пока дозаполнение не подключено или по поставщику ничего нет. */
 export const WEB_NOT_COLLECTED_TEXT = 'не собиралось';
 export const WEB_NOT_FOUND_TEXT = 'не найдено';
@@ -105,8 +93,7 @@ const TOO_LARGE_TEXT = 'Файл досье больше допустимого 
 
 /**
  * Строка недостающего из интернета. Её даёт дозаполнение (`supplier-list-fill.ts`, другой
- * исполнитель): по поставщику - сведение, значение и адрес страницы. `contact` - значение
- * контактное (телефон, почта, человек): в досье без права такие строки не попадают.
+ * исполнитель): по поставщику - сведение, значение и адрес страницы.
  */
 export interface DossierWebLine {
   supplierId: string;
@@ -114,7 +101,6 @@ export interface DossierWebLine {
   value: string;
   /** Адрес страницы, откуда взято значение. Без адреса строка в досье не попадает. */
   source: string;
-  contact: boolean;
 }
 
 /** Дозаполнение из интернета: по строкам показанного списка - строки досье. */
@@ -185,7 +171,6 @@ async function shownProposal(
 export function buildCompositionSheet(
   entries: readonly ShortlistEntry[],
   cards: ReadonlyMap<string, SupplierCard>,
-  mode: DossierMode,
 ): TableSheet {
   const rows: TableCell[][] = entries.map((entry, index) => {
     const card = cards.get(entry.supplierId);
@@ -196,7 +181,6 @@ export function buildCompositionSheet(
         : CARD_PRESENT_TEXT;
     return [index + 1, textCell(card?.name ?? entry.name), entry.supplierId, status];
   });
-  if (mode === 'no_contacts') rows.push(['', textCell(NO_CONTACTS_NOTE), '', '']);
   return {
     name: DOSSIER_COMPOSITION_SHEET,
     columns: ['№', 'Поставщик', 'Код поставщика', 'Карточка в базе'],
@@ -225,28 +209,6 @@ export function buildDossierContactsSheet(cards: readonly SupplierCard[]): Table
   };
 }
 
-const CONTACTS_COLUMN = SHORTLIST_COLUMNS.indexOf('Контакты');
-
-/** Лист показанного шорт-листа (цены, сроки); без права столбец контактов пуст. */
-function priceSheets(
-  proposal: ShortlistProposal,
-  label: string | null,
-  mode: DossierMode,
-): TableSheet[] {
-  const sheets = buildShortlistSheets(proposal, label ?? undefined);
-  if (mode === 'full') return sheets;
-  return sheets.map((sheet, index) =>
-    index !== 0
-      ? sheet
-      : {
-          ...sheet,
-          rows: sheet.rows.map((row) =>
-            row.map((cell, column) => (column === CONTACTS_COLUMN ? '' : cell)),
-          ),
-        },
-  );
-}
-
 /**
  * Лист «Из интернета». Место под строки дозаполнения: по каждому поставщику списка - его строки
  * с адресом страницы; нет строк - одна строка «не найдено» (дозаполнение подключено) или «не
@@ -255,14 +217,12 @@ function priceSheets(
 export function buildWebSheet(
   entries: readonly ShortlistEntry[],
   lines: readonly DossierWebLine[] | undefined,
-  mode: DossierMode,
 ): TableSheet {
   const rows: TableCell[][] = entries.flatMap((entry) => {
     const own = (lines ?? []).filter(
       (line) =>
         line.supplierId === entry.supplierId &&
-        line.source.trim() !== '' &&
-        (mode === 'full' || !line.contact),
+        line.source.trim() !== '',
     );
     const name = textCell(entry.name);
     if (own.length === 0) {
@@ -291,16 +251,15 @@ export function buildDossierSheets(input: {
   label: string | null;
   cards: readonly SupplierCard[];
   web: readonly DossierWebLine[] | undefined;
-  mode: DossierMode;
 }): TableSheet[] {
-  const { proposal, cards, mode } = input;
+  const { proposal, cards } = input;
   const byId = new Map(cards.map((card) => [card.id, card]));
   return [
-    buildCompositionSheet(proposal.entries, byId, mode),
+    buildCompositionSheet(proposal.entries, byId),
     buildShortlistCardsSheet(cards),
-    ...(mode === 'full' ? [buildDossierContactsSheet(cards)] : []),
-    ...priceSheets(proposal, input.label, mode),
-    buildWebSheet(proposal.entries, input.web, mode),
+    buildDossierContactsSheet(cards),
+    ...buildShortlistSheets(proposal, input.label ?? undefined),
+    buildWebSheet(proposal.entries, input.web),
   ];
 }
 
@@ -308,7 +267,7 @@ export function buildDossierSheets(input: {
 async function audit(
   deps: OrderCalcDeps,
   context: ToolContext,
-  fact: { requestId: string; mode: DossierMode; ids: readonly string[]; result: string },
+  fact: { requestId: string; ids: readonly string[]; result: string },
 ): Promise<void> {
   const { initiator } = context;
   const actor =
@@ -321,8 +280,7 @@ async function audit(
         agent: context.agentId,
         action: SUPPLIER_DOSSIER_AUDIT_ACTION,
         details:
-          `request=${fact.requestId} mode=${fact.mode} rows=${fact.ids.length} ` +
-          `suppliers=${fact.ids.join(',')}`,
+          `request=${fact.requestId} rows=${fact.ids.length} suppliers=${fact.ids.join(',')}`,
         result: fact.result,
       },
       joinKey(
@@ -358,18 +316,16 @@ async function collectWeb(
 }
 
 /** Текст хода для истории: что отправлено, без значений. */
-export function dossierNote(suppliers: number, cards: number, mode: DossierMode): string {
-  const tail = mode === 'full' ? '' : ' Контакты людей не включены: нет права на них.';
+export function dossierNote(suppliers: number, cards: number): string {
   return (
     `Отправила файлом досье по показанному списку: поставщиков ${suppliers}, ` +
-    `с карточкой в базе ${cards}.${tail}`
+    `с карточкой в базе ${cards}.`
   );
 }
 
 const inputSchema = z.object({ requestId: z.string().trim().min(1).max(100) });
 const outputSchema = z.object({
   status: z.literal('sent'),
-  mode: z.enum(['full', 'no_contacts']),
   /** Сколько поставщиков в списке и у скольких прочитана карточка; значений здесь нет. */
   suppliers: z.number().int(),
   cards: z.number().int(),
@@ -401,14 +357,9 @@ export const sendSupplierDossier = defineTool<
   idempotencyPredecessor: async (_input, _deps, threadId, turn) => turnPredecessor(threadId, turn),
   async execute(input, deps, context) {
     const userId = assertEmployeeChatTurn(context);
-    const cardsPort = requirePort(deps.supplierCards, MODULE_NAME);
+    // Без журнала досье не отправляется: каждая выдача должна остаться в аудите.
+    requirePort(deps.supplierCards, MODULE_NAME);
     const exporter = requirePort(deps.tableExporter, 'выгрузка таблиц');
-    const verdict = await confirmCardVerdict(cardsPort.access, {
-      userId,
-      botId: context.agentId,
-    });
-    if (verdict === 'unavailable') throw confirmCardUnavailableError();
-    const mode: DossierMode = verdict === 'allowed' ? 'full' : 'no_contacts';
     const { requestId } = input;
     let ids: string[] = [];
     try {
@@ -424,7 +375,7 @@ export const sendSupplierDossier = defineTool<
       ids = ordered.map((card) => card.id);
       const label = await requestLabel(deps, requestId);
       const web = await collectWeb(deps, context, proposal.entries);
-      const sheets = buildDossierSheets({ proposal, label, cards: ordered, web, mode });
+      const sheets = buildDossierSheets({ proposal, label, cards: ordered, web });
       const name = `${FILE_PREFIX}${(label ?? requestId).replace(FILE_NAME_FORBIDDEN, '_')}`;
       const fileName = `${name}.${SUMMARY_FILE_FORMAT}`;
       const file = await exporter.export(sheets, SUMMARY_FILE_FORMAT, fileName);
@@ -439,18 +390,17 @@ export const sendSupplierDossier = defineTool<
       );
       const suppliers = proposal.entries.length;
       // В историю треда - запись об отправке без значений.
-      context.noteShown?.(dossierNote(suppliers, ordered.length, mode));
-      await audit(deps, context, { requestId, mode, ids, result: 'ok' });
+      context.noteShown?.(dossierNote(suppliers, ordered.length));
+      await audit(deps, context, { requestId, ids, result: 'ok' });
       return {
         status: 'sent',
-        mode,
         suppliers,
         cards: ordered.length,
-        message: mode === 'full' ? SENT_TEXT : `${SENT_TEXT} ${NO_CONTACTS_NOTE}`,
+        message: SENT_TEXT,
       };
     } catch (error) {
       const result = isDomainError(error) ? error.code : 'unexpected';
-      await audit(deps, context, { requestId, mode, ids: [], result });
+      await audit(deps, context, { requestId, ids: [], result });
       throw error;
     }
   },

@@ -246,10 +246,8 @@ const BUILT_SHEETS: ReadonlyArray<[string, () => TableSheet[]]> = [
             field: 'Срок',
             value: LONG,
             source: 'https://example.test/page',
-            contact: false,
           },
         ],
-        mode: 'full',
       }),
   ],
 ];
