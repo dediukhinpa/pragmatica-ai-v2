@@ -9,6 +9,7 @@ import {
 } from '../../src/assembly/direct-tool-call';
 import {
   DIRECT_DISCOVERY_FAIL_TEXT,
+  DIRECT_DISCOVERY_CONFIRM,
   DIRECT_DISCOVERY_RULES,
   discoveryAnswer,
   directDiscoveryPlan,
@@ -179,6 +180,7 @@ describe('ход отдаёт код', () => {
   test('история с выдумками + «для базы»: поиск вызван кодом, модель извлекла товар', async () => {
     const scripted = scriptedRuntime(orderCalc, {}, [
       ...FAKES.map(say),
+      say('{"yes":true}'),
       say('{"query":"кружки с логотипом"}'),
     ]);
     await seedFakes(scripted);
@@ -188,11 +190,16 @@ describe('ход отдаёт код', () => {
     const result = await scripted.runtime.run(scripted.spec, THREAD, text);
     expect(calls).toEqual([{ query: 'кружки с логотипом' }]);
     expect(result.output).toContain('заведи 1, 3');
-    // Один запрос к модели - извлечение: только правила и реплика, без инструментов и истории.
+    // Два запроса к модели - подтверждение (patch-170) и извлечение: только правила и реплика,
+    // без инструментов и истории.
     const requests = scripted.gateway.requests.slice(before);
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.tools).toBeUndefined();
+    expect(requests).toHaveLength(2);
+    expect(requests.every((request) => request.tools === undefined)).toBe(true);
     expect(requests[0]?.messages).toEqual([
+      { role: 'system', content: DIRECT_DISCOVERY_CONFIRM },
+      { role: 'user', content: text },
+    ]);
+    expect(requests[1]?.messages).toEqual([
       { role: 'system', content: DIRECT_DISCOVERY_RULES },
       { role: 'user', content: text },
     ]);
@@ -204,8 +211,12 @@ describe('ход отдаёт код', () => {
     ]);
   });
 
-  test('stream: «повторно» по списку базы - вызов кодом без запросов к модели', async () => {
-    const scripted = scriptedRuntime(orderCalc, {}, [...FAKES.map(say), say('Обычный ответ.')]);
+  test('stream: «повторно» по списку базы - вызов кодом, модель только подтверждает', async () => {
+    const scripted = scriptedRuntime(orderCalc, {}, [
+      ...FAKES.map(say),
+      say('{"yes":true}'),
+      say('Обычный ответ.'),
+    ]);
     await seedFakes(scripted);
     await shownBaseList('кружки с логотипом');
     status = 'none';
@@ -218,7 +229,7 @@ describe('ход отдаёт код', () => {
     expect(calls).toEqual([{ query: 'кружки с логотипом' }]);
     expect(done).toHaveLength(1);
     expect(done[0]).toContain('не нашлось');
-    expect(scripted.gateway.requests.length).toBe(before);
+    expect(scripted.gateway.requests.length).toBe(before + 1);
     // Следующий ход: в истории этого хода - итог кода по результату инструмента (история
     // платформы хранит тексты реплик), а не новая выдумка модели.
     await noteDiscoveryIntent(store, THREAD, 'спасибо', NOW);
@@ -228,7 +239,12 @@ describe('ход отдаёт код', () => {
   });
 
   test('товар не извлечён - честный отказ, модель больше не вызывается', async () => {
-    const scripted = scriptedRuntime(orderCalc, {}, [say('{}'), say('{}')]);
+    const scripted = scriptedRuntime(orderCalc, {}, [
+      say('{"yes":true}'),
+      say('{}'),
+      say('{"yes":true}'),
+      say('{}'),
+    ]);
     await noteDiscoveryIntent(store, THREAD, 'для базы', NOW);
     const result = await scripted.runtime.run(scripted.spec, THREAD, 'для базы');
     expect(calls).toEqual([]);
@@ -237,8 +253,26 @@ describe('ход отдаёт код', () => {
     // Извлечение и повтор страховки - только JSON-запросы без инструментов.
     // Порядок обёрток в процессе тестов зависит от файла: повтор либо снова извлекает, либо
     // сразу получает отказ хода - но к модели с инструментами не идёт никогда.
-    expect(scripted.gateway.requests.length).toBeLessThanOrEqual(2);
+    expect(scripted.gateway.requests.length).toBeLessThanOrEqual(4);
     for (const request of scripted.gateway.requests) expect(request.tools).toBeUndefined();
+  });
+
+  test('patch-170: «в базу», «повторно» не про поиск - не подтверждено, поиска нет', async () => {
+    await shownBaseList('пледы шерстяные');
+    for (const said of [
+      'добавь этого поставщика в базу: ООО Север, +7 900 000-00-00',
+      'в базу пока не добавляй',
+      'отправь повторно',
+      'покажи письмо ещё раз',
+    ]) {
+      calls = [];
+      const scripted = scriptedRuntime(orderCalc, {}, [say('{"yes":false}'), say('Ответ модели.')]);
+      await noteDiscoveryIntent(store, THREAD, said, NOW);
+      const plan = await directDiscoveryPlan(store, THREAD, NOW);
+      expect([said, plan?.confirm !== undefined]).toEqual([said, true]);
+      const result = await scripted.runtime.run(scripted.spec, THREAD, said);
+      expect([said, result.output, calls]).toEqual([said, 'Ответ модели.', []]);
+    }
   });
 
   test('«ещё» по шорт-листу и обычная заявка не перехватываются', async () => {

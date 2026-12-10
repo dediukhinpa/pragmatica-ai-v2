@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { writeState } from '@business-ai/core';
 import type { WorkflowStateStore } from '@business-ai/core';
+import { hasNegation, isQuestion } from './intent-strictness';
 import { normalizeIntentText } from './supplier-discovery-intent';
 
 /**
@@ -28,6 +29,11 @@ export function hasDossierMarker(text: string): boolean {
 const dossierIntentSchema = z.object({
   pending: z.boolean(),
   at: z.string().min(1),
+  /**
+   * Реплика без отрицания и вопроса (patch-170): «досье не нужно», «что в досье?» - ход
+   * модели, файл кодом не уходит. Старые записи без поля - нет.
+   */
+  plain: z.boolean().optional(),
 });
 
 /** Записать признак реплики (зовёт хук входящих). Каждая реплика перезаписывает прежнюю. */
@@ -38,7 +44,8 @@ export async function noteDossierIntent(
   now: Date,
 ): Promise<void> {
   if (threadId === '') return;
-  const record = { pending: hasDossierMarker(text), at: now.toISOString() };
+  const plain = !hasNegation(text) && !isQuestion(text);
+  const record = { pending: hasDossierMarker(text), at: now.toISOString(), plain };
   // Запись `done`: ретенция уберёт её по сроку хранения состояния.
   await writeState(store, DOSSIER_INTENT_NAMESPACE, threadId, record, { done: true });
 }
@@ -52,6 +59,6 @@ export async function pendingDossierRequest(
   const parsed = dossierIntentSchema.safeParse(
     await store.get(DOSSIER_INTENT_NAMESPACE, threadId),
   );
-  if (!parsed.success || !parsed.data.pending) return false;
+  if (!parsed.success || !parsed.data.pending || parsed.data.plain !== true) return false;
   return now.getTime() - Date.parse(parsed.data.at) <= DOSSIER_INTENT_MAX_AGE_MS;
 }

@@ -399,11 +399,12 @@ async function* guardedStream(
   open: (runOptions: AgentRunOptions | undefined) => AsyncIterable<AgentEvent>,
 ): AsyncGenerator<AgentEvent> {
   openTurn(threadId);
-  const required = await requiredFamily(spec, threadId);
   let family: ToolSummaryFamily | undefined;
   for await (const event of open(options)) {
     if (event.type === 'done' && current.enabled) {
-      family = fakeOf(event.result, threadId, required);
+      // Обязательность - после хода (patch-170): прямой вызов мог снять признаки реплики, когда
+      // модель не подтвердила просьбу; тогда и принуждать нечего.
+      family = fakeOf(event.result, threadId, await requiredFamily(spec, threadId));
       // Итог-подделка сотруднику не отдаётся: `done` - последнее событие потока.
       if (family !== undefined) break;
     }
@@ -438,9 +439,9 @@ function install(): void {
       return run.call(this, spec, threadId, input, options);
     }
     openTurn(threadId);
-    const required = await requiredFamily(spec, threadId);
     const first = await run.call(this, spec, threadId, input, options);
-    const family = fakeOf(first, threadId, required);
+    // Обязательность - после хода (patch-170, см. `guardedStream`).
+    const family = fakeOf(first, threadId, await requiredFamily(spec, threadId));
     if (family === undefined) return first;
     emit(family, 1);
     const retry = await run.call(this, spec, threadId, input, forcedOptions(options, family));

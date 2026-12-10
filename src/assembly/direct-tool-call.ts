@@ -59,6 +59,11 @@ export interface DirectPlan {
    * `true` (false, не JSON, сбой) - ход у модели, как обычно. Нет поля - без подтверждения.
    */
   confirm?: string | undefined;
+  /**
+   * Модель не подтвердила намерение (patch-170): снять признаки реплики, чтобы и страховка
+   * итога не требовала того же вызова от модели. Сбой не мешает ходу.
+   */
+  onDeclined?: (() => Promise<void>) | undefined;
   /** Ответ кода без вызова (переспрос «по какой карточке?»): инструмент не зовётся. */
   reply?: string | undefined;
   /**
@@ -204,6 +209,7 @@ async function directStep(
     if (!(await confirmedByModel(inner, request, plan.confirm, options))) {
       turn.stage = 'done';
       emit(plan.tool, 'not_confirmed');
+      await plan.onDeclined?.().catch(() => undefined);
       return null;
     }
   }

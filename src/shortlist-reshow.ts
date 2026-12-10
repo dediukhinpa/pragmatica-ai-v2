@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { readState, stableHash, writeState } from '@business-ai/core';
 import type { AgentDeclaration, AnyToolDefinition, WorkflowStateStore } from '@business-ai/core';
+import { hasNegation, isQuestion } from './intent-strictness';
 import { normalizeIntentText } from './supplier-discovery-intent';
 
 /**
@@ -21,25 +22,42 @@ export const PRODUCT_WORDS_NAMESPACE = 'order-calc:product-words';
 const MINUTE_MS = 60_000;
 /** Сколько действует запись: самый долгий ход с ожиданием очередей - до 45 мин. */
 export const PRODUCT_WORDS_MAX_AGE_MS = 45 * MINUTE_MS;
-/** Длина основы слова: «фарфоровые» и «фарфоровых» - одно слово. */
-const STEM_LENGTH = 5;
+/**
+ * Основа слова - слово без окончания (patch-170): у длинных слов - без двух последних букв, у
+ * коротких - без одной. Прежняя основа из пяти первых букв сливала разные слова с общим началом
+ * («термокружки» и «термосы»). Ошибка в другую сторону («вазами» и «вазы») безопасна: это не
+ * повтор, ход идёт к модели.
+ */
+const LONG_WORD = 6;
+function stemOf(word: string): string {
+  return word.slice(0, word.length - (word.length >= LONG_WORD ? 2 : 1));
+}
 /** Короче - не слово товара («и», «с», «по»). */
 const MIN_WORD_LENGTH = 3;
 
-/** Служебные слова просьбы: не товар. */
-const SERVICE_STEMS: readonly string[] = [
-  'нужн', 'надо', 'найд', 'найт', 'подбе', 'подоб', 'ищем', 'ищу', 'поищ', 'пожал',
-  'поста', 'штук', 'шт', 'тираж', 'хочу', 'хотим', 'нам', 'мне', 'для', 'еще', 'опять',
-  'снова', 'тоже', 'есть', 'покаж', 'дайт', 'дай',
-];
+/**
+ * Служебные слова просьбы: не товар. Целыми словами, а не началом слова (patch-170): начало
+ * «шт» съедало «шторы», «нам» - «наматрасники», «поста» - «постельное».
+ */
+const SERVICE_WORDS = new RegExp(
+  '^(?:' +
+    [
+      'нужн\\p{L}*', 'нужен', 'надо', 'найд\\p{L}*', 'найти', 'подбер\\p{L}*', 'подобр\\p{L}*',
+      'ищем', 'ищу', 'поищ\\p{L}*', 'пожалуйста', 'поставщик\\p{L}*', 'штук\\p{L}*', 'шт',
+      'тираж\\p{L}*', 'хочу', 'хотим', 'хотелось', 'нам', 'мне', 'для', 'еще', 'опять',
+      'снова', 'тоже', 'есть', 'покаж\\p{L}*', 'дайте', 'дай',
+    ].join('|') +
+    ')$',
+  'u',
+);
 
 /** Основы слов товара: без чисел, коротких и служебных слов. */
 export function productStems(text: string): string[] {
   const stems = normalizeIntentText(text)
     .split(' ')
     .filter((word) => word.length >= MIN_WORD_LENGTH && !/\d/u.test(word))
-    .map((word) => word.slice(0, STEM_LENGTH))
-    .filter((stem) => !SERVICE_STEMS.some((service) => stem.startsWith(service)));
+    .filter((word) => !SERVICE_WORDS.test(word))
+    .map(stemOf);
   return [...new Set(stems)].sort();
 }
 
@@ -51,6 +69,11 @@ function hashed(stems: readonly string[]): string[] {
 const recordSchema = z.object({
   hashes: z.array(z.string()),
   at: z.string().min(1),
+  /**
+   * Реплика - просьба без отрицания, вопроса и чисел (patch-170): «не нужны вазы», «а где
+   * вазы?», другой тираж или размер - не повтор прежнего списка. Старые записи без поля - нет.
+   */
+  plain: z.boolean().optional(),
 });
 
 /** Записать слова товара реплики (зовёт хук входящих). Каждая реплика перезаписывает. */
@@ -61,7 +84,8 @@ export async function noteProductWords(
   now: Date,
 ): Promise<void> {
   if (threadId === '') return;
-  const record = { hashes: hashed(productStems(text)), at: now.toISOString() };
+  const plain = !hasNegation(text) && !isQuestion(text) && !/\d/u.test(text);
+  const record = { hashes: hashed(productStems(text)), at: now.toISOString(), plain };
   await writeState(store, PRODUCT_WORDS_NAMESPACE, threadId, record, { done: true });
 }
 
@@ -76,7 +100,7 @@ export async function takeSameProduct(
   itemNames: readonly string[],
 ): Promise<boolean> {
   const record = await readState(store, PRODUCT_WORDS_NAMESPACE, threadId, recordSchema);
-  if (record === null || record.hashes.length === 0) return false;
+  if (record === null || record.hashes.length === 0 || record.plain !== true) return false;
   if (now.getTime() - Date.parse(record.at) > PRODUCT_WORDS_MAX_AGE_MS) return false;
   const wanted = hashed([...new Set(itemNames.flatMap(productStems))]);
   const same =

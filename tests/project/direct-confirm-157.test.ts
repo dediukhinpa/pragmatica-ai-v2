@@ -118,6 +118,8 @@ async function shownList(size: number): Promise<void> {
 }
 
 type Scripted = ReturnType<typeof scriptedRuntime>;
+/** Подтверждение моделью (patch-170): уверенное «да». */
+const YES = say('{"yes":true}');
 
 async function turn(scripted: Scripted, text: string): Promise<string> {
   await noteDiscoveryIntent(store, THREAD, text, NOW);
@@ -154,7 +156,7 @@ describe('разбор короткого ответа', () => {
 
 describe('ответ на карточки кодом', () => {
   test('история с выдумкой; «заведи 3» -> «да»: запись кодом по токену карточки', async () => {
-    const scripted = scriptedRuntime(declaration, {}, [say(FAKE)]);
+    const scripted = scriptedRuntime(declaration, {}, [say(FAKE), YES, YES]);
     configureDirectToolCall({ enabled: false });
     expect(await turn(scripted, 'да')).toBe(FAKE);
     configureDirectToolCall({
@@ -167,11 +169,12 @@ describe('ответ на карточки кодом', () => {
     const output = await turn(scripted, 'да');
     expect(confirms).toEqual([{ requestId: 'tok-1-3', decision: 'save' }]);
     expect(output).toBe('Карточка tok-1-3 записана.');
-    expect(scripted.gateway.requests).toHaveLength(1);
+    // patch-170: кроме выдумки - только два подтверждения (команды и ответа).
+    expect(scripted.gateway.requests).toHaveLength(3);
   });
 
   test('«нет, все» - обе отменены; «да» без «все» при двух - переспрос', async () => {
-    const scripted = scriptedRuntime(declaration, {}, []);
+    const scripted = scriptedRuntime(declaration, {}, [YES, YES, YES]);
     await turn(scripted, 'заведи 1, 2');
     const asked = await turn(scripted, 'да');
     expect(asked).toContain('Ждут ответа 2 карточки');
@@ -186,7 +189,7 @@ describe('ответ на карточки кодом', () => {
   });
 
   test('«да» не сразу после карточек - ход модели, ничего не записано', async () => {
-    const scripted = scriptedRuntime(declaration, {}, [say('Уточните тираж.'), say('Ок.')]);
+    const scripted = scriptedRuntime(declaration, {}, [YES, say('Уточните тираж.'), say('Ок.')]);
     await turn(scripted, 'заведи 3');
     expect(await turn(scripted, 'кстати, какой тираж в заявке?')).toBe('Уточните тираж.');
     expect(await turn(scripted, 'да')).toBe('Ок.');
@@ -194,7 +197,7 @@ describe('ответ на карточки кодом', () => {
   });
 
   test('закрытая карточка не считается: «да» относится к единственной открытой', async () => {
-    const scripted = scriptedRuntime(declaration, {}, [say('Обычный ответ.')]);
+    const scripted = scriptedRuntime(declaration, {}, [YES, YES, say('Обычный ответ.')]);
     await turn(scripted, 'заведи 1, 2');
     const closed = await store.get(SUPPLIER_CARD_REQUEST_NAMESPACE, 'tok-1-1');
     await writeState(store, SUPPLIER_CARD_REQUEST_NAMESPACE, 'tok-1-1', {
@@ -216,8 +219,29 @@ describe('ответ на карточки кодом', () => {
     expect(confirms).toEqual([]);
   });
 
+  test('patch-170: «не все», «все, кроме», вопрос - не ответ по всем, ход модели', async () => {
+    for (const text of ['не все', 'нет, не все', 'пока не всех', 'да, все кроме второй', 'да?']) {
+      expect([text, parseCardReply(text)]).toEqual([text, undefined]);
+    }
+    const scripted = scriptedRuntime(declaration, {}, [YES, say('Какие именно?')]);
+    await turn(scripted, 'заведи 1, 2');
+    expect(await turn(scripted, 'не все')).toBe('Какие именно?');
+    expect(confirms).toEqual([]);
+  });
+
+  test('patch-170: модель не подтвердила «да, все» - ничего не записано', async () => {
+    const scripted = scriptedRuntime(declaration, {}, [
+      YES,
+      say('{"yes":false}'),
+      say('Уточните, пожалуйста.'),
+    ]);
+    await turn(scripted, 'заведи 5, 6');
+    expect(await turn(scripted, 'да, все')).toBe('Уточните, пожалуйста.');
+    expect(confirms).toEqual([]);
+  });
+
   test('ответ с поправкой - ход модели', async () => {
-    const scripted = scriptedRuntime(declaration, {}, [say('Поправлю телефон.')]);
+    const scripted = scriptedRuntime(declaration, {}, [YES, say('Поправлю телефон.')]);
     await turn(scripted, 'заведи 3');
     expect(await turn(scripted, 'да, но телефон другой')).toBe('Поправлю телефон.');
     expect(confirms).toEqual([]);
