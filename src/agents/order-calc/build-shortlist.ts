@@ -69,9 +69,17 @@ interface BuildShortlistInput {
    */
   source?: OnlySource | undefined;
 }
-/** Источники, которыми сотрудник может ограничить первый поиск (patch-155). */
-const ONLY_SOURCES = ['telegram', 'web'] as const;
+/**
+ * Источники, которыми сотрудник может ограничить первый поиск (patch-155). `base` - только
+ * наша база («шорт-лист из базы», patch-171): без интернета и канала.
+ */
+const ONLY_SOURCES = ['telegram', 'web', 'base'] as const;
 type OnlySource = (typeof ONLY_SOURCES)[number];
+
+/** Источник поиска для ограничения шорт-листа: `base` - это база знаний. */
+function supplierSourceOf(only: OnlySource): SupplierSource {
+  return only === 'base' ? 'knowledge' : only;
+}
 interface BuildShortlistOutput {
   requestId: string;
   version: string;
@@ -145,7 +153,7 @@ async function sourceStatuses(
   for (const source of SUPPLIER_SOURCES) {
     // Поиск только в одном источнике (patch-155): остальные в сборку не идут и статусов не
     // дают - иначе база снова заняла бы все места, а «не проверялся» сбил бы модель.
-    if (only !== undefined && source !== only) continue;
+    if (only !== undefined && source !== supplierSourceOf(only)) continue;
     // Флаг канала выключили после поиска: запись `telegram` остаётся в хранилище, но в новую
     // сборку не берётся (иначе «выключено» не вернуло бы прежний шорт-лист по заявкам, где
     // канал уже опрашивался). Включили снова - запись читается как была.
@@ -246,8 +254,8 @@ export const buildShortlist = defineTool<
     'supplyKind. supplyKindHint передавай, только если в заявке нет этих слов, а из разговора ' +
     'вид ясен: при найденных кодом признаках подсказка не берётся. ' +
     "source - только если сотрудник просит искать в одном источнике: 'telegram' («найди в " +
-    "тг-канале …»), 'web' («найди в интернете …»); тогда шорт-лист только из него, база не " +
-    'подставляется. sourceUnavailable=true - источник не подключён: скажи честно, предложи ' +
+    "тг-канале …»), 'web' («найди в интернете …»), 'base' («шорт-лист из базы», «только по " +
+    'базе» - без интернета и канала); тогда шорт-лист только из него. sourceUnavailable=true - источник не подключён: скажи честно, предложи ' +
     'нашу базу или другой источник.',
   inputSchema: z.object({
     requestId: z.string().min(1),
@@ -517,7 +525,7 @@ function onlySourceFields(
 ): { source?: OnlySource; sourceUnavailable?: boolean } {
   if (only === undefined) return {};
   const channelOff = only === 'telegram' && deps.telegramChannel === undefined;
-  const status = statuses.find((item) => item.source === only);
+  const status = statuses.find((item) => item.source === supplierSourceOf(only));
   const failed = status !== undefined && status.status === 'unavailable';
   return channelOff || failed ? { source: only, sourceUnavailable: true } : { source: only };
 }

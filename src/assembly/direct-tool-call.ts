@@ -42,6 +42,12 @@ const EXTRACT_MAX_TOKENS = 200;
 /** Ответ разбора извлечения: действия не просили, ход отдаётся модели. */
 export const TO_MODEL = 'to_model';
 
+/** Вызов инструмента в цепочке хода (patch-171). */
+export interface DirectCall {
+  tool: string;
+  arguments: JsonObject;
+}
+
 /** Что сделать в ходе вместо модели. */
 export interface DirectPlan {
   /** Инструмент, который вызывает код. */
@@ -64,6 +70,12 @@ export interface DirectPlan {
    * итога не требовала того же вызова от модели. Сбой не мешает ходу.
    */
   onDeclined?: (() => Promise<void>) | undefined;
+  /**
+   * Цепочка вызовов (patch-171): по результатам уже сделанных вызовов (в порядке вызова) -
+   * следующий вызов или undefined (итог `answer` по последнему результату). Сбой цепочки -
+   * `failText`. Только для одиночного вызова (без `calls`).
+   */
+  next?: ((results: readonly unknown[]) => Promise<DirectCall | undefined>) | undefined;
   /** Ответ кода без вызова (переспрос «по какой карточке?»): инструмент не зовётся. */
   reply?: string | undefined;
   /**
@@ -106,6 +118,8 @@ interface DirectTurn {
   callId: string;
   /** Id вызовов шага (`calls`); для одного вызова - `[callId]`. */
   callIds: string[];
+  /** Результаты цепочки (`next`) до текущего шага, в порядке вызова. */
+  chain: unknown[];
 }
 
 /** Ответ подтверждения: только явное `true` открывает действие кода. */
@@ -194,6 +208,36 @@ async function argumentsOf(
   }
 }
 
+/**
+ * Следующий вызов цепочки (patch-171) или null - цепочка закончена, итог как обычно. Нет
+ * результата или сбой цепочки - честный отказ.
+ */
+async function nextCall(request: ModelRequest, turn: DirectTurn): Promise<ModelResponse | null> {
+  const { plan } = turn;
+  const result = toolResultOf(request.messages, turn.callId);
+  if (result === null || plan.next === undefined) return null;
+  turn.chain.push(result);
+  let call: DirectCall | undefined;
+  try {
+    call = await plan.next(turn.chain);
+  } catch {
+    turn.stage = 'failed';
+    emit(plan.tool, 'chain_failed');
+    return { model: request.model, content: plan.failText, stopReason: 'end_turn' };
+  }
+  if (call === undefined) return null;
+  callCounter += 1;
+  turn.callId = `${DIRECT_CALL_ID_PREFIX}${callCounter}`;
+  turn.callIds = [turn.callId];
+  emit(call.tool, 'chained');
+  return {
+    model: request.model,
+    content: '',
+    toolCalls: [{ id: turn.callId, name: call.tool, arguments: call.arguments }],
+    stopReason: 'tool_use',
+  };
+}
+
 /** Ответ кода на шаг хода, отданного коду; null - шаг (и весь ход) идёт к модели. */
 async function directStep(
   inner: ModelGateway,
@@ -251,6 +295,10 @@ async function directStep(
       toolCalls: [{ id: turn.callId, name: plan.tool, arguments: args }],
       stopReason: 'tool_use',
     };
+  }
+  if (plan.next !== undefined && plan.calls === undefined) {
+    const chained = await nextCall(request, turn);
+    if (chained !== null) return chained;
   }
   turn.stage = 'done';
   const results = turn.callIds.map((id) => toolResultOf(request.messages, id));
@@ -353,7 +401,7 @@ async function openDirectTurn(
   }
   callCounter += 1;
   const callId = `${DIRECT_CALL_ID_PREFIX}${callCounter}`;
-  turns.set(threadId, { plan, stage: 'call', callId, callIds: [callId] });
+  turns.set(threadId, { plan, stage: 'call', callId, callIds: [callId], chain: [] });
   return true;
 }
 
