@@ -165,9 +165,9 @@ describe('шлюз платформы с поправкой учёта', () => {
 describe('таблица цен', () => {
   test('у алиаса шлюза есть цены входа, выхода и кэша', () => {
     expect(PRICES[ALIAS]).toEqual({
-      inputPerMillion: 0.12,
-      outputPerMillion: 0.48,
-      cacheReadPerMillion: 0.0024,
+      inputPerMillion: 0.49,
+      outputPerMillion: 1.5,
+      cacheReadPerMillion: 0.23,
     });
   });
 });

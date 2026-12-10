@@ -21,7 +21,7 @@ import { PlatformModelGateway } from '../model-clients';
  * Ответ, где входные токены пришли уже в `message_start` (прежний поставщик), не меняется. *
  * Цены алиаса - файл `src/model-prices.json` в образе app (`MODEL_PRICES_FILE=
  * /app/project/src/model-prices.json`): каталог OpenRouter (`/api/v1/models`) на 10.12.2026 для
- * `deepseek/deepseek-v4.1-flash` - вход 0.12, выход 0.48, чтение кэша 0.0024 USD за 1 млн токенов.
+ * `deepseek/deepseek-v4-pro` (с 10.12.2026 по решению владельца) - вход 0.49, выход 1.50, чтение кэша 0.23 USD за 1 млн токенов.
  * Без файла платформа считала бы по встроенной цене прежней модели (выход в 20-30 раз дороже).
  */
 
