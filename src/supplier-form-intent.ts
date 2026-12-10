@@ -1,0 +1,98 @@
+import { z } from 'zod';
+import { writeState } from '@business-ai/core';
+import type { WorkflowStateStore } from '@business-ai/core';
+import { normalizeIntentText } from './supplier-discovery-intent';
+
+/**
+ * Намерение «анкета поставщиков» в реплике хода (patch-154). Бой, тред order/2508: «анкета» ->
+ * «я вам уже отправляла…», «отправь повторно» -> «Анкета… отправлена повторно: 1093 поставщика,
+ * 3 файла» - за один шаг, выгрузка `issueSupplierUpdateForm` не вызывалась. Выбора инструмента в
+ * платформе нет, поэтому код распознаёт просьбу (хук входящих, только признаки, без текста) и
+ * блоком хода требует вызвать выгрузку; страховка итога (`tool-summary-guard.ts`) ловит
+ * «анкета отправлена» без вызова, если требование не помогло.
+ */
+
+/** Пространство состояния: признаки последней реплики об анкете; ключ - тред чата. */
+export const FORM_INTENT_NAMESPACE = 'order-calc:form-intent';
+/** Стабильное имя системного блока-требования. */
+export const FORM_FORCE_BLOCK_ID = 'force_supplier_form';
+
+const MINUTE_MS = 60_000;
+/**
+ * Сколько действует признак: реплика текущего хода (самый долгий ход с ожиданием очередей - до
+ * 45 мин) и окно, в котором «отправь повторно» относится к недавней просьбе об анкете.
+ */
+export const FORM_INTENT_MAX_AGE_MS = 45 * MINUTE_MS;
+
+/** Слово «анкета» в любой форме. */
+const FORM_MARKER = /(?<!\p{L})анкет\p{L}*/u;
+/** Глаголы отправки в просьбе: «отправь», «пришли», «скинь», «вышли», «выгрузи». */
+const SEND = '(?:отправ|пришл|присыл|скин|вышл|выгруз)';
+/** «Отправь повторно», «пришли ещё раз», «заново скинь». */
+const RESEND_MARKERS: readonly RegExp[] = [
+  new RegExp(String.raw`(?<!\p{L})${SEND}\p{L}*(?: \p{L}+)? (?:повторно|еще раз|заново)`, 'u'),
+  new RegExp(String.raw`(?<!\p{L})(?:повторно|еще раз|заново) ${SEND}\p{L}*`, 'u'),
+];
+
+/** Блок хода: требование вызвать выгрузку анкеты. */
+export const FORM_FORCE_TEXT =
+  '[Справка системы: в реплике этого хода сотрудник говорит об анкете поставщиков или просит ' +
+  'отправить её повторно.] Если сотрудник просит прислать анкету (в том числе повторно), вызови ' +
+  'issueSupplierUpdateForm до ответа: файл отправляет только он, прошлая отправка из истории ' +
+  'не в счёт. Не пиши, что анкета отправлена, без этого вызова в этом ходе.';
+
+const formIntentSchema = z.object({
+  /** Реплика этого хода просит анкету (или повтор недавней анкеты). */
+  pending: z.boolean(),
+  /** Когда записана реплика (часы приложения). */
+  at: z.string().min(1),
+  /** Когда в последний раз сотрудник говорил об анкете: окно для «отправь повторно». */
+  lastFormAt: z.string().optional(),
+});
+type FormIntent = z.infer<typeof formIntentSchema>;
+
+/** Есть ли в реплике слово «анкета». */
+export function hasFormMarker(text: string): boolean {
+  return FORM_MARKER.test(normalizeIntentText(text));
+}
+
+/** Есть ли в реплике просьба отправить повторно. */
+export function hasResendMarker(text: string): boolean {
+  const normalized = normalizeIntentText(text);
+  return RESEND_MARKERS.some((marker) => marker.test(normalized));
+}
+
+const fresh = (at: string | undefined, now: Date): boolean =>
+  at !== undefined && now.getTime() - Date.parse(at) <= FORM_INTENT_MAX_AGE_MS;
+
+/** Записать признаки реплики (зовёт хук входящих сообщений). Каждая реплика перезаписывает. */
+export async function noteFormIntent(
+  store: WorkflowStateStore,
+  threadId: string,
+  text: string,
+  now: Date,
+): Promise<void> {
+  if (threadId === '') return;
+  const parsed = formIntentSchema.safeParse(await store.get(FORM_INTENT_NAMESPACE, threadId));
+  const lastFormAt = parsed.success ? parsed.data.lastFormAt : undefined;
+  const form = hasFormMarker(text);
+  const resend = !form && hasResendMarker(text) && fresh(lastFormAt, now);
+  const at = now.toISOString();
+  const record: FormIntent = {
+    pending: form || resend,
+    at,
+    ...(form ? { lastFormAt: at } : lastFormAt === undefined ? {} : { lastFormAt }),
+  };
+  // Запись `done`: ретенция уберёт её по сроку хранения состояния.
+  await writeState(store, FORM_INTENT_NAMESPACE, threadId, record, { done: true });
+}
+
+/** Просит ли реплика текущего хода анкету (свежая запись хука). */
+export async function pendingFormRequest(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+): Promise<boolean> {
+  const parsed = formIntentSchema.safeParse(await store.get(FORM_INTENT_NAMESPACE, threadId));
+  return parsed.success && parsed.data.pending && fresh(parsed.data.at, now);
+}
