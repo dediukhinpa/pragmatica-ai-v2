@@ -50,6 +50,10 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // patch-147: вызов пополнения базы без просьбы о базе в реплике хода - штатный отказ маршрута
   // (модель уводится в заявку), только причина без текста.
   supplier_discovery_not_base_request: 'info',
+  // patch-152: петля одинаковых вызовов с той же ошибкой остановлена кодом. «Остановитесь» модели -
+  // warning (модель зациклилась), вопрос сотруднику вместо ответа - serious (ход не довели).
+  agent_repeated_call_stopped: 'warning',
+  agent_repeated_call_asked: 'serious',
   // patch-147, фильтр 2а: поиск по прайсам в отборе списка/анкеты не удался - отбор идёт по
   // категориям, сотруднику сказано «прайсы проверить не удалось»: деградация, не потеря ответа.
   supplier_filter_prices_failed: 'warning',

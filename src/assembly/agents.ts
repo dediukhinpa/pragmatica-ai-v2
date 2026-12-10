@@ -58,6 +58,7 @@ import { HttpDocumentFormsClient } from '../document-forms-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { configureFillReportGuard } from './fill-report-guard';
 import { withPriceCopyTools } from './price-copy-tools';
+import { RepeatCallGuard } from './repeat-call-guard';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
 import { HttpPriceColumnClient } from '../price-column-client';
@@ -980,7 +981,9 @@ function declarationsOf(
   // Этап 9v: предупреждения о картинках по слайдам; false (VISION_TEXT_FIRST) - прежний промпт.
   const imageWarnings = config.vision.textFirst;
   const finalOnly = project.REPLY_REASONING_GUARD_ENABLED === 'true';
-  return restored.map((declaration) => withMinpromtorgTools({
+  // patch-152: петля одинаковых вызовов с той же ошибкой останавливается кодом у всех агентов.
+  const repeatGuard = new RepeatCallGuard((event, fields) => services.log(event, fields));
+  return restored.map((declaration) => repeatGuard.wrapDeclaration(withMinpromtorgTools({
     // Этап 9t: xlsx-копия прайса собирается кодом, скрипт получает совет при большом выводе
     ...withPriceCopyTools(withScanFlowTools(declaration, { enabled: scanFlow }), {
       copy: project.PRICE_EDIT_FIRST_ENABLED === 'true',
@@ -1000,7 +1003,7 @@ function declarationsOf(
       `\n${REPLY_LANGUAGE_PROMPT_RULE}\n` +
       // patch-147: рассуждения и план - не в ответ (без флага промпт прежний байт в байт).
       (finalOnly ? `${REPLY_FINAL_ONLY_PROMPT_RULE}\n` : ''),
-  }));
+  })));
 }
 
 
