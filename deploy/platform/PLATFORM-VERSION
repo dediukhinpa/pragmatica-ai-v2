@@ -1,10 +1,10 @@
 # Закреплённая копия платформы, нужная compose. Править файлы этого каталога нельзя: обновление
 # версии — заменой копии целиком (git show <коммит>:<путь>) и пересчётом строк ниже вместе с
 # версией пакетов в package.json. Проверяет tests/deploy/test_platform_pin.py.
-PLATFORM_PACKAGES_VERSION=1.3.3
-PLATFORM_COMMIT=2fbae1f91e9953b143edce9aa3ac1769413b993b
-PLATFORM_TAG=v1.3.3
-# Репозиторий-источник: business-ai, выпуск 1.3.3 (тег v1.3.3; 1.1.4 в git есть, но проект на нём
+PLATFORM_PACKAGES_VERSION=1.3.4
+PLATFORM_COMMIT=55aba566da95c1b9bd89602b43754381de525d0b
+PLATFORM_TAG=v1.3.4
+# Репозиторий-источник: business-ai, выпуск 1.3.4 (тег v1.3.4; 1.1.4 в git есть, но проект на нём
 # не работал; 1.1.7 не публиковался). Относительно 1.1.6 изменился только compose.base.yml: у documents
 # новая переменная DOCUMENTS_EDIT_PDF_TEXT (правка чисел PDF вне таблиц с линиями; действует вместе с
 # DOCUMENTS_EDIT_PDF), у speech mem_limit 1152m -> 1664m и переменные диаризации SPEECH_DIARIZATION_*
@@ -28,6 +28,10 @@ PLATFORM_TAG=v1.3.3
 # LARGE_FILE_MAX_CONCURRENT, INTAKE_MAX_TOTAL_BYTES, INTAKE_LARGE_FILE_RETENTION_DAYS. Умолчания
 # равны прежним пределам, BITRIX24_LARGE_UPLOAD_MODE=off. Остальные файлы копии те же, миграций нет.
 # Меняются образы app-base и documents (images.lock), pseudonymizer и mask - из 1.3.2.
+# Относительно 1.3.3 (1.3.4, labops-pii v1.3.4 - продуктовые слова не становятся именами за двумя
+# флагами псевдонимизатора, по умолчанию выключенными) файлы копии не изменились: флагов в
+# compose.base.yml нет (их передаёт compose.project.yml проекта), миграций нет. В @business-ai/*
+# сменились только номера версий; меняется образ pseudonymizer (images.lock).
 # Пути источника: deploy/compose.base.yml, deploy/nginx/, deploy/alloy/, db/migrate.sh, db/platform/.
 # Дополнительно: deploy/docker/project-app.Dockerfile(.dockerignore) и deploy/images.lock.example
 # лежат в deploy/docker/ и deploy/ проекта (образцы платформы, правятся проектом).
