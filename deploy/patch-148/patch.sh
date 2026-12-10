@@ -2,8 +2,10 @@
 # Патч 148, пакет .12 (анкета поставщика: строка «Адреса» в 4 колонки, прежняя анкета с 8
 # колонками принимается; см. OWNER-RUNBOOK.md, раздел 1) - образ app 1.3.3-pragmatika.12 поверх
 # patch-146 (.11). КРАСНАЯ ЗОНА: запускает только владелец на боевом хосте. Платформа не
-# меняется (копия 1.3.4 после patch-146). Меняется ОДИН образ: app; documents, pseudonymizer
-# (от patch-146), mask и прочие образы остаются из lock боя. Из файлов дерева меняется только
+# меняется (копия 1.3.4 после patch-146). В lock меняются образ app и его основа app-base
+# (решение связного: app .12 собран на основе 1.3.4); пересоздаётся ОДИН сервис - app (из
+# app-base контейнеры не запускаются); documents, pseudonymizer (от patch-146), mask и прочие
+# образы остаются из lock боя. Из файлов дерева меняется только
 # images.lock: новых переменных app нет (списки PROJECT_APP_* пусты, compose.project.yml не
 # меняется), строк .env нет (ENV_LINES пуст; копия .env всё равно делается). Перенос прежних
 # адресов в «Адреса» - отдельная команда после патча (OWNER-RUNBOOK.md), не часть патча.
@@ -38,10 +40,10 @@
 #      боевые файлы compose и копии платформы равны эталону (compose.project.yml - без учёта
 #      строк-комментариев); compose.project.yml в пакете есть, только если списки
 #      PROJECT_APP_* не пусты, и тогда отличается от эталона только этими переменными app; lock
-#      пакета меняет только версию и app; /ready 200 и боты; диск, память; новый и откатный
-#      образы на хосте; примерка: конфигурация compose после замены lock (и
+#      пакета меняет только версию, app и app-base; /ready 200 и боты; диск, память; новый и
+#      откатный образы на хосте; примерка: конфигурация compose после замены lock (и
 #      compose.project.yml, если он заменяется) и правки .env (копия во временном каталоге)
-#      отличается от боевой только образом app и переменными патча (ENV_LINES и
+#      отличается от боевой только образом и основой app и переменными патча (ENV_LINES и
 #      ENV_EXPECT_DEFAULT - ровно эти значения). Значения секретов не печатаются. Любое
 #      нарушение - код 3.
 #   1. Бэкап: весь каталог deploy (права сохраняются), список контейнеров и образов.
@@ -108,9 +110,9 @@ LOCK_VERSION_FROM="1.3.3-pragmatika.11"
 LOCK_VERSION_TO="1.3.3-pragmatika.12"
 # Известный lock боя после patch-146: sha256 строк BAI_* (LC_ALL=C sort, по строке на ключ;
 # порядок и комментарии не в счёт). Тот же lock, что в пакете 146 (images.lock); ДОЛЖНА
-# совпадать с KNOWN_LOCK_SUMS в tools/build-patch-148-package.sh. TODO(148): сумма lock .11 -
-# после сборки пакета 146 (его образ pseudonymizer ещё не собран); до того «нет» - отказ.
-KNOWN_LOCK_SUM_146="нет"
+# совпадать с KNOWN_LOCK_SUMS в tools/build-patch-148-package.sh (~/reports/pragmatika-p147/
+# lock-146.lock, бой .11 после выкатки 146).
+KNOWN_LOCK_SUM_146="064f2a054e8aa69f2f9d4a30e3f1cc83ea9cc4093a794a4da0e7530f80283ce9"
 STATE_HINT="сначала patch-146: патч 148 ставится только поверх боя после patch-146 (lock"
 STATE_HINT+=" ${LOCK_VERSION_FROM}, платформа ${PLATFORM_VERSION})"
 # Прежние версии lock боя, которые называются в отказе (бой до patch-146).
@@ -202,10 +204,11 @@ REFERENCE_LOOSE="compose.project.yml"
 # Каталоги, которых в пакете быть не должно: файлы дерева (images.lock, compose.project.yml,
 # если заменяется) - в корне пакета, миграций нет.
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
-# Ключи lock, которые патч вправе менять, и те, что обязаны смениться (образ app собран из
-# исправленного кода; основа app - та же, что в lock боя: платформа не меняется).
-PATCH_LOCK_KEYS="BAI_VERSION BAI_IMAGE_APP"
-REQUIRED_LOCK_KEYS="BAI_IMAGE_APP"
+# Ключи lock, которые патч вправе менять, и те, что обязаны смениться: образ app собран из
+# исправленного кода на новой основе app-base 1.3.4 (решение связного: пакеты @business-ai/* -
+# 1.3.4); основа .11 была 1.3.3 - не сменилась, значит app собран не на той основе.
+PATCH_LOCK_KEYS="BAI_VERSION BAI_IMAGE_APP BAI_IMAGE_APP_BASE"
+REQUIRED_LOCK_KEYS="BAI_IMAGE_APP BAI_IMAGE_APP_BASE"
 LOCK_KEY_APP_BASE="BAI_IMAGE_APP_BASE"
 LOCK_KEY_VERSION="BAI_VERSION"
 BUILD_ARG_APP_BASE="BAI_APP_BASE"
@@ -809,7 +812,7 @@ check_dir_files() {
 # отличается только ключами патча.
 check_reference_package() {
   local dir="$REFERENCE_ROOT/$LOCK_VERSION_FROM" bad rel changed key
-  # Сумма не внесена (заглушка до сборки пакета 146): отказ с причиной, а не «не тот lock».
+  # Сумма не 64 hex (испорчена при правке): отказ с причиной, а не «не тот lock».
   [[ "$KNOWN_LOCK_SUM_146" =~ ^[0-9a-f]{64}$ ]] \
     || refuse "в патче не внесена сумма lock боя после patch-146 (KNOWN_LOCK_SUM_146)"
   [[ -d "$REFERENCE_ROOT" ]] || refuse "в пакете нет эталона прежнего состояния (reference/)"
