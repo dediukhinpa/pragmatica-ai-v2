@@ -21,7 +21,7 @@
         "outputTokens": 19
       },
       "latencyMs": 650,
-      "requestHash": "e25099c909347385452530d71ec1f0436fc1a83f861734ae623378622089aaad"
+      "requestHash": "7d92bd7e4378d4248c974accb57bdc9b2861940710415159ff72680739ca2e93"
     },
     {
       "content": "Готово: наши реквизиты вписаны в сторону заказчика, номер договора остался прежним.",
@@ -32,7 +32,7 @@
         "outputTokens": 22
       },
       "latencyMs": 650,
-      "requestHash": "1aff88e6af166a100c33f150e548b80fa7152ab75518000ee5ad6aab29de629e"
+      "requestHash": "a1ac0ff3f655f4941fd6e554c52159b62e4909d116bd6039fa345ced371b5e13"
     }
   ],
   "synthetic": true

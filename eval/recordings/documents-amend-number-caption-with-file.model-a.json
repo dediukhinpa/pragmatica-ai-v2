@@ -25,7 +25,7 @@
         "outputTokens": 32
       },
       "latencyMs": 400,
-      "requestHash": "e78962da237719586e3be438c7d1484b23642fabd4e52ccbb275ecd1e56b8023"
+      "requestHash": "3c0da632163d5033095ee25fa21b07cccc41b0550060210c828198a78d7f2c30"
     },
     {
       "content": "Готово: номер дополнен, было «103/11-26», стало «103/11-26 / 17/10». Реквизиты не менял.",
@@ -36,7 +36,7 @@
         "outputTokens": 23
       },
       "latencyMs": 400,
-      "requestHash": "5dfc59d05176649f52196d4120e0f7ef4143030390c22126edee0771a256a012"
+      "requestHash": "da7f6302bdf978f49f22fc7a3ef03bb7d5998ef75122e2aed57221d6c5f7af30"
     }
   ],
   "synthetic": true
