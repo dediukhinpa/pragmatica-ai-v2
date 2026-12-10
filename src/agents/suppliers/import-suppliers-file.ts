@@ -1,18 +1,11 @@
-import {
-  DUPLICATE_REASON_LABELS,
-  duplicateReasons,
-  findDuplicateKeys,
-  type DuplicateKeys,
-  type DuplicateMatch,
-  type DuplicateReason,
-} from '../../kit/domain/supplier-card';
+import { DUPLICATE_REASON_LABELS, type DuplicateReason } from '../../kit/domain/supplier-card';
 import { isDomainError } from '@business-ai/core';
-import { checkSupplierNameForm } from '../../kit/domain/supplier-legal-form';
 import type { DiskFile, DocumentParser } from '@business-ai/core';
 import type { SupplierRepository } from '../../kit/ports/repositories.owned';
 import { requirePort, stableHash, toStoredJson } from '@business-ai/core';
 import type { SupplierCardFields } from './card-fields';
 import { CONFIRM_CARD_UNAVAILABLE_TEXT, confirmCardVerdict } from './confirm-card-right';
+import { checkSupplierRows } from './import-check';
 import { parseSupplierRow } from './import-row';
 import {
   decisionHintLine,
@@ -26,11 +19,7 @@ import {
   SUPPLIER_REPORT_LIST_LIMIT,
   type SupplierCardsDeps,
 } from './deps';
-import {
-  SUPPLIER_TEMPLATE_EXAMPLE_NAME,
-  matchSupplierHeaders,
-  type SupplierColumnKey,
-} from './supplier-template';
+import { matchSupplierHeaders, type SupplierColumnKey } from './supplier-template';
 import { findUpdateForm, processUpdateForm, type UpdateFormOutcome } from './update-form-import';
 
 /**
@@ -125,14 +114,6 @@ export interface SupplierImportReport {
   cleaned: ImportInvalidRow[];
 }
 
-function keysOf(fields: SupplierCardFields): DuplicateKeys {
-  return findDuplicateKeys({
-    name: fields.name ?? '',
-    ...(fields.inn === undefined ? {} : { inn: fields.inn }),
-    contacts: fields.contacts ?? [],
-  });
-}
-
 /**
  * Проверить строки таблицы: пустые и примерные пропускаются, остальные - в `valid`,
  * `duplicates` (повтор внутри файла или совпадение с базой) или `invalid`.
@@ -141,67 +122,11 @@ async function checkSupplierTable(
   suppliers: SupplierRepository,
   table: SupplierTable,
 ): Promise<SupplierImportReport> {
-  const report: SupplierImportReport = {
-    valid: [],
-    duplicates: [],
-    invalid: [],
-    skippedExamples: 0,
-    cleaned: [],
-  };
-  const seen: Array<{ row: number; keys: DuplicateKeys }> = [];
-  for (const { row, cells } of table.rows) {
-    if (isBlank(cells)) continue;
-    const { fields, issues, warnings: rowWarnings } = parseSupplierRow(cells, table.columns);
-    if (fields.name === SUPPLIER_TEMPLATE_EXAMPLE_NAME) {
-      report.skippedExamples += 1;
-      continue;
-    }
-    if (issues.length > 0) {
-      report.invalid.push({ row, issues });
-      continue;
-    }
-    const name = fields.name ?? '';
-    // Наименование в карточке не правится: только подсказка в отчёте.
-    const warnings = checkSupplierNameForm(name).map((issue) => issue.message);
-    if (rowWarnings.length > 0) report.cleaned.push({ row, issues: rowWarnings });
-    const keys = keysOf(fields);
-    const earlier = seen.find((item) => duplicateReasons(keys, item.keys).length > 0);
-    if (earlier !== undefined) {
-      const reasons = duplicateReasons(keys, earlier.keys);
-      report.duplicates.push({
-        row,
-        name,
-        fields,
-        warnings,
-        scope: 'file',
-        reasons,
-        firstRow: earlier.row,
-      });
-      continue;
-    }
-    seen.push({ row, keys });
-    const matches = await suppliers.findDuplicates({
-      name,
-      ...(fields.inn === undefined ? {} : { inn: fields.inn }),
-      contacts: fields.contacts ?? [],
-    });
-    const best: DuplicateMatch | undefined = matches[0];
-    if (best === undefined) {
-      report.valid.push({ row, name, fields, warnings });
-    } else {
-      report.duplicates.push({
-        row,
-        name,
-        fields,
-        warnings,
-        scope: 'base',
-        reasons: best.reasons,
-        targetId: best.supplierId,
-        existingName: best.name,
-      });
-    }
-  }
-  return report;
+  // Проверка вынесена в import-check (.12, п.1): ею же проверяются новые строки анкеты.
+  const parsed = table.rows.flatMap(({ row, cells }) =>
+    isBlank(cells) ? [] : [{ row, ...parseSupplierRow(cells, table.columns) }],
+  );
+  return checkSupplierRows(suppliers, parsed);
 }
 
 function reasonsText(reasons: readonly DuplicateReason[]): string {

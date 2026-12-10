@@ -9,21 +9,24 @@ import { buildFormGuideSheet } from '../../src/agents/suppliers/update-form-guid
 import { PROJECT_GREETING_ACTIONS } from '../../src/chat-hooks';
 
 /**
- * patch-147, решение владельца 09.12: у агента «Поставщики» один табличный путь - анкета Excel
- * (обновляет карточки, которые уже есть). Файл-шаблон не предлагается нигде, кроме одного
- * правила: на просьбу добавить пачку новых поставщиков таблицей агент отвечает «пока по одному
- * в чате или пришлите прежний файл-шаблон». Присланный старый шаблон по-прежнему принимается.
+ * patch-147, решение владельца 09.12: у агента «Поставщики» один табличный путь - анкета Excel.
+ * .12 (patch-148, п.1): анкета ещё и добавляет новых поставщиков строкой без ID, поэтому
+ * временный ответ .10 «пока по одному в чате или пришлите прежний файл-шаблон» снят. Шаблон
+ * звучит только в правиле «не предлагайте»; присланный старый шаблон по-прежнему принимается.
  */
 
 const TEMPLATE_WORD = /шаблон/iu;
-const BATCH_RULE = '«Пока по одному в чате или пришлите прежний файл-шаблон»';
+const TEMPLATE_RULE = 'Прежний файл-шаблон не предлагайте';
+/** Временный ответ .10 про пачку новых: в .12 его быть не должно. */
+const RETIRED_BATCH_ANSWER = 'Пока по одному в чате';
+const NEW_ROW_RULE = 'строка внизу основного листа без номера (ID)';
 
 /** Пункты промпта верхнего уровня («- ...» с продолжением строк). */
 function bullets(prompt: string): string[] {
   return prompt.split(/\n(?=- )/u).filter((part) => part.startsWith('- '));
 }
 
-describe('промпт: шаблон - только в правиле про пачку новых поставщиков', () => {
+describe('промпт: шаблон - только в правиле «не предлагайте», новые - анкетой', () => {
   for (const [name, prompt] of [
     ['с дополнением карточки', SUPPLIER_CARDS_PROMPT],
     ['без дополнения карточки', SUPPLIER_CARDS_PROMPT_WITHOUT_ENRICH],
@@ -32,16 +35,17 @@ describe('промпт: шаблон - только в правиле про п�
       const withTemplate = bullets(prompt).filter((part) => TEMPLATE_WORD.test(part));
       expect(withTemplate).toHaveLength(1);
       const [rule = ''] = withTemplate;
-      expect(rule).toContain('НОВЫХ поставщиков таблицей');
-      expect(rule).toContain(BATCH_RULE);
-      expect(rule.replace(/\s+/gu, ' ')).toContain('Больше этот файл нигде не предлагайте');
+      expect(rule).toContain(TEMPLATE_RULE);
+      expect(prompt).not.toContain(RETIRED_BATCH_ANSWER);
       // Прежний пункт «загрузить пачкой: файлом-шаблоном» как путь не звучит.
       expect(prompt).not.toContain('загрузить пачкой');
       expect(prompt).not.toContain('по шаблону');
-      // Табличный путь - анкета, и она только для существующих карточек.
+      // Табличный путь - анкета: и для существующих карточек, и для пачки новых.
       const form = bullets(prompt).find((part) => part.includes('issueSupplierUpdateForm'));
       expect(form).toContain('только анкетой Excel');
-      expect(form).toContain('новых строк в ней нет');
+      expect(form).toContain('НОВЫХ поставщиков');
+      expect(form?.replace(/\s+/gu, ' ')).toContain(NEW_ROW_RULE);
+      expect(form).not.toContain('новых строк в ней нет');
     });
   }
 });
@@ -54,6 +58,7 @@ describe('справка и кнопки: только анкета, без ша
     expect(numbered.map((line) => line.slice(0, 2))).toEqual(['1.', '2.']);
     expect(numbered[1]).toStartWith('2. Письмом или визиткой');
     expect(SUPPLIER_HELP_TEXT).toContain('«пришли анкету Excel»');
+    expect(SUPPLIER_HELP_TEXT).toContain('строками внизу основного листа без номера (ID)');
     expect(SUPPLIER_HELP_TEXT).not.toContain('500 строк');
   });
 
@@ -75,12 +80,13 @@ describe('справка и кнопки: только анкета, без ша
   });
 });
 
-describe('инструкция анкеты не обещает новых строк и не предлагает шаблон', () => {
+describe('инструкция анкеты: новые строки принимаются, шаблон не предлагается', () => {
   test('первый лист анкеты', () => {
     const sheet = buildFormGuideSheet([], []);
     const text = sheet.rows.flat().map((cell) => cell.text).join('\n');
-    expect(text).toContain('Новых строк она не принимает');
-    expect(text).toContain('нового поставщика добавьте в чате');
+    expect(text).toContain(NEW_ROW_RULE);
+    expect(text).not.toContain('Новых строк она не принимает');
+    expect(text).not.toContain('нового поставщика добавьте в чате');
     expect(text).not.toMatch(TEMPLATE_WORD);
   });
 });

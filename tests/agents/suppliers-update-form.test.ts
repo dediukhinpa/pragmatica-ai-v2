@@ -444,7 +444,7 @@ describe('загрузка анкеты', () => {
     expect((await stored()).website).toBe('fresh.example.ru');
   });
 
-  test('неизвестный id и строка без id новых поставщиков не создают', async () => {
+  test('неизвестный id не создаёт, строка без id с ИНН из базы - дубль, не создаётся', async () => {
     const sheets = await form();
     const table = sheets.table(FORM_CARDS_SHEET);
     const control = sheets.column(FORM_CARDS_SHEET, FORM_CONTROL_HEADER);
@@ -457,7 +457,8 @@ describe('загрузка анкеты', () => {
     }
     expect((await load(sheets)).kind).toBe('form_nothing');
     expect(lastText()).toContain('карточек с такими id нет в базе: 1');
-    expect(lastText()).toContain('нет id карточки');
+    // .12, п.1: строка без id - новый поставщик, но ИНН у неё от «Альфы» - не создаётся.
+    expect(lastText()).toContain('похоже на существующего: «ООО «Альфа»», id sup-1');
     expect(await world.suppliers.listPage(null, 10)).toHaveLength(1);
   });
 
