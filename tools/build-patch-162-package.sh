@@ -86,7 +86,7 @@ ENV_EXAMPLE="deploy/.env.example"
 UNCHANGED_DIRS=(db services deploy/platform)
 # Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
-# Ревизия, файлы deploy которой лежат на бою после patch-161: prod 901c729 (слияние PR .24).
+# Ревизия, файлы deploy которой лежат на бою после patch-161: prod 901c729 (слияние PR #45, .24).
 # Файлы compose и платформы те же,
 # что после patch-146 (patch-161 заменяет только images.lock). Суммы закреплены: другая сумма -
 # не тот бой. compose.project.yml - боевой .10 со строками флагов 146, PLATFORM-VERSION - копия
