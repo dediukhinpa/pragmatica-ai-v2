@@ -11,7 +11,8 @@
 # deploy/platform/ без изменений), пустые списки строк .env и переменных равны спискам patch.sh,
 # описания умолчаний кода в .env.example (ENV_EXAMPLE_DOC_ONLY: compose их app не передаёт),
 # runbook (printenv, копия .env, откат, живая проверка .21: «анкета» - issueSupplierUpdateForm
-# и direct_tool_call, «отправь повторно», «что такое анкета»), запрет секретов, пометки
+# и direct_tool_call, «отправь повторно», «письмо поставщику», «что такое анкета»), запрет
+# секретов, пометки
 # «уточнить» в runbook и заглушки TODO(158) в patch.sh, и что собранный пакет проходит проверки
 # состава и подписей в самом patch.sh.
 # Закреплённые значения (сумма lock .20, ревизия боя, суммы эталонов) сверяются с настоящими
@@ -323,10 +324,9 @@ assert "известный lock закреплён одной версией $VE
   "[[ \"\$(grep -cE '^  \"[0-9.]+-pragmatika\.[0-9]+=[0-9a-f]{64}\"\$' '$SCRIPT')\" -eq 1 ]] \
    && grep -qxF '  \"$VER_FROM=$KNOWN_PATCH\"' '$SCRIPT'"
 # Ревизия боя - prod после слияния patch-157 (пакет .20): в ней patch-157 есть, patch-158 нет.
-# Пока PR 157 не слит, ревизия боя - prod fe434a7 (в ней patch-156); после слияния - patch-157.
-assert "закреплённая ревизия боя есть в репозитории: patch-156 в ней есть, patch-158 нет" \
+assert "закреплённая ревизия боя есть в репозитории: patch-157 в ней есть, patch-158 нет" \
   "[[ \"\$BATTLE_REV_REAL\" =~ ^[0-9a-f]{40}\$ ]] \
-   && git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-156/patch.sh' \
+   && git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-157/patch.sh' \
    && ! git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-158/patch.sh' 2>/dev/null"
 for f in "${REFS[@]}"; do
   assert "закреплённая сумма эталона $f равна файлу ревизии боя" \
@@ -713,7 +713,8 @@ head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика
   "set_list \"\$REPO/deploy/patch-158/patch.sh\" PROJECT_APP_NEW_VARS \"$NEW_KEY=true\""
 # Разделитель sed - #: в словах runbook бывает «/» (180/300 с).
 for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING \
-  issueSupplierUpdateForm direct_tool_call "отправь повторно" "что такое анкета" \
+  issueSupplierUpdateForm direct_tool_call "отправь повторно" "письмо поставщику" \
+  "что такое анкета" \
   "${EXPECT_PAIRS[@]}"; do
   head_case "в runbook нет «$word»" "нет «$word»" \
     "sed -i 's#$word#xx#g' \"\$REPO/deploy/patch-158/OWNER-RUNBOOK.md\""

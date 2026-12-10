@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Сборка патч-пакета 158, пакет .21 («анкета» и «отправь повторно» - выгрузку анкеты вызывает
+# Сборка патч-пакета 158, пакет .21 (анкета, «отправь повторно» и письмо поставщику - вызывает
 # код; см. OWNER-RUNBOOK.md, раздел 1; в
 # lock
 # меняется только образ app - его основа app-base 1.3.4 та же, что у .20; пересоздаётся один
@@ -86,13 +86,12 @@ ENV_EXAMPLE="deploy/.env.example"
 UNCHANGED_DIRS=(db services deploy/platform)
 # Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
-# Ревизия, файлы deploy которой лежат на бою после patch-157: пока prod fe434a7 (слияние PR #40,
-# .19); пакет 157 эталонов deploy/ не меняет (только images.lock) - ревизию заменить хэшем prod
-# после выкатки .20. Файлы compose и платформы те же,
+# Ревизия, файлы deploy которой лежат на бою после patch-157: prod 5959d2e (слияние PR #41,
+# .20 на бою). Файлы compose и платформы те же,
 # что после patch-146 (patch-157 заменяет только images.lock). Суммы закреплены: другая сумма -
 # не тот бой. compose.project.yml - боевой .10 со строками флагов 146, PLATFORM-VERSION - копия
 # 1.3.4 (у 1.3.4 compose.base.yml тот же, что у 1.3.3).
-BATTLE_FILES_REV="fe434a7d049386b1cb5a3d4294b2457ff05b76ee"
+BATTLE_FILES_REV="5959d2e75e5920e96bd8d31efea98096666def67"
 REFERENCE_SHA256=(
   "compose.yml=dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
   "compat.env=754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"
@@ -125,15 +124,16 @@ TODO_MARK="TODO(158)"
 # Точка входа разовых команд, подкоманды которой называет OWNER-RUNBOOK.md (если называет).
 CLI_FILE="src/background-cli.ts"
 # Слова, которые OWNER-RUNBOOK.md обязан назвать: проверки, копия .env, откат и живая проверка
-# .21 (код 6321cfc: «анкета» - выгрузку issueSupplierUpdateForm вызывает код, событие
-# direct_tool_call, файлы; «отправь повторно» - снова файлы; «что такое анкета?» - без выгрузки).
+# .21 (код 389fe6c: «анкета» и «отправь повторно» - выгрузку issueSupplierUpdateForm вызывает
+# код; «письмо поставщику» при активной заявке - prepareSupplierRequestText вызывает код; событие
+# direct_tool_call; «что такое анкета?» - без выгрузки).
 RUNBOOK_WORDS=(printenv env-before-patch158 --rollback CHAT_DRAFT_STREAMING
   PSEUDONYMIZER_THREAD_PER_CALL issueSupplierUpdateForm direct_tool_call "отправь повторно"
-  "что такое анкета")
+  prepareSupplierRequestText "письмо поставщику" "что такое анкета")
 # Новые имена deploy/.env.example, которые только описывают умолчание кода: compose их app не
-# передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. Флаг прямого
-# вызова кодом от .20 (по умолчанию включён кодом): в .env.example ревизии боя fe434a7 его нет.
-ENV_EXAMPLE_DOC_ONLY=(DIRECT_TOOL_CALL_ENABLED)
+# передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. У .21 таких нет
+# (DIRECT_TOOL_CALL_ENABLED patch-157 уже есть в .env.example ревизии боя).
+ENV_EXAMPLE_DOC_ONLY=()
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
 # ДОЛЖНЫ совпадать с одноимёнными списками patch.sh (сравниваются построчно, с комментариями).
 # У .21 все пусты: новых переменных app нет (MODEL_PRICES_FILE - строка .env patch-152).
