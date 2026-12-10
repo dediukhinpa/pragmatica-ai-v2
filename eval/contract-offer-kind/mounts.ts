@@ -68,6 +68,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/assembly/chat-draft-streaming.ts',
   'src/assembly/fill-report-guard.ts',
   'src/assembly/model-adapters.ts',
+  'src/assembly/model-usage.ts',
   'src/assembly/supplier-digest-scheme.ts',
   'src/assembly/supplier-template-loader.ts',
   'src/assembly/turn-runtime-wrap.ts',
