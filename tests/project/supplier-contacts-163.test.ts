@@ -2,7 +2,6 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import type { AgentDeclaration, AnyToolDefinition, ChatMessage } from '@business-ai/core';
 import { callTool, say, scriptedRuntime } from '@business-ai/testing';
 import {
-  CONTACTS_DENIED_TEXT,
   SUPPLIER_CONTACTS_PROMPT,
   contactsText,
   showSupplierContacts,
@@ -97,7 +96,7 @@ describe('сообщение с контактами', () => {
 });
 
 describe('инструмент', () => {
-  test('с правом: контакты отправляет код, модели - только число, ход закончен', async () => {
+  test('контакты отправляет код, модели - только число, ход закончен', async () => {
     const { gateway, runtime, spec } = scriptedRuntime(declaration, host, [
       callTool('c1', 'showSupplierContacts', { id: CARD.id }),
     ]);
@@ -111,15 +110,22 @@ describe('инструмент', () => {
     expect(JSON.stringify(gateway.requests)).not.toContain('2328');
   });
 
-  test('без права - отказ до чтения карточки, ничего не отправлено', async () => {
+  test('права записи карточек не нужно: хватает доступа к боту', async () => {
     allowed = false;
-    const { gateway, runtime, spec } = scriptedRuntime(declaration, host, [
+    const { runtime, spec } = scriptedRuntime(declaration, host, [
       callTool('c1', 'showSupplierContacts', { id: CARD.id }),
-      say('Контакты доступны руководителям.'),
     ]);
-    await runtime.run(spec, THREAD, 'дай контакты', EMPLOYEE);
+    await runtime.run(spec, THREAD, 'какой у них телефон', EMPLOYEE);
+    expect(replies).toEqual([{ threadId: THREAD, text: contactsText(CARD) ?? '' }]);
+  });
+
+  test('не ход сотрудника в чате - ничего не отправлено', async () => {
+    const { runtime, spec } = scriptedRuntime(declaration, host, [
+      callTool('c1', 'showSupplierContacts', { id: CARD.id }),
+      say('Не могу показать.'),
+    ]);
+    await runtime.run(spec, THREAD, 'дай контакты');
     expect(replies).toEqual([]);
-    expect(JSON.stringify(gateway.requests[1])).toContain(CONTACTS_DENIED_TEXT);
   });
 
   test('сборка: инструмент и правило промпта - у агентов с поиском карточек', () => {
