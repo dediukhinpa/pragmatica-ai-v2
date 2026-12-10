@@ -84,6 +84,29 @@ describe('дозаполнение списка', () => {
     expect(beta).toEqual({ supplierId: 'beta', status: 'nothing_missing', values: [] });
   });
 
+  test('другая категория и другая запись контактов: текстиль, «тел. 8 …», «E-mail:»', async () => {
+    const textile: OfferingRequest = { products: ['Футболки хлопковые'], technology: '' };
+    // Срок - правилом цитат дополнения шорт-листа: товар назван до слов о сроке.
+    const lead = 'Футболки хлопковые: срок изготовления 10 рабочих дней';
+    const world = await worldWith({
+      'tkani.test': [
+        page('https://tkani.test/', `Швейный цех Текстиль-Опт\n${lead}`),
+        page('https://tkani.test/kontakty', 'тел. 8 812 333-22-11\nE-mail: zakaz@tkani.test'),
+      ],
+    });
+    const row = entry('tkani', { name: 'ИП Текстиль-Опт', website: 'tkani.test' });
+    const fill = await fillSupplierList(world.deps, employeeContext(), [row], {
+      wanted: textile,
+    });
+    const values = fill.suppliers[0]?.values ?? [];
+    expect(fieldsOf(values).sort()).toEqual([
+      'email: zakaz@tkani.test',
+      `leadTime: ${lead}`,
+      'phone: +78123332211',
+    ]);
+    expect(values.find((value) => value.field === 'phone')?.quote).toBe('тел. 8 812 333-22-11');
+  });
+
   test('строка для досье и файла карточек: пометка, адрес и дата', () => {
     const line = filledValueLine({
       field: 'phone',
