@@ -20,6 +20,9 @@ import {
   buildShortlistCardsSheet,
   buildShortlistCardsSheets,
   buildShortlistContactsSheet,
+  buildShortlistFileSheets,
+  FILE_EXTRA_COLUMN,
+  FILE_SOURCE_COLUMN,
   grantShortlistCards,
   sendShortlistCards,
 } from '../../src/agents/order-calc/shortlist-cards-file';
@@ -469,7 +472,27 @@ describe('право на файл', () => {
     expect(files().at(-1)).not.toContain('БезКонтакта');
   });
 
-  test('кандидат из интернета в файл не идёт, даже если нашлась карточка с его id', async () => {
+  test('колонки «Источник» и «Дополнительные сведения» - по supplierId строки', () => {
+    const entry = {
+      supplierId: 'ext-a',
+      name: 'Строка Списка',
+      sources: ['web' as const],
+      references: [],
+      score: 0,
+    };
+    const [cardsOut] = buildShortlistFileSheets(
+      [{ kind: 'list', entry, inBase: false }],
+      new Map([['ext-a', 'Телефон с сайта: +7 900 000-00-02']]),
+    );
+    const columns = cardsOut?.columns ?? [];
+    expect(columns.slice(-2)).toEqual([FILE_SOURCE_COLUMN, FILE_EXTRA_COLUMN]);
+    const [row] = cardsOut?.rows ?? [];
+    expect(row?.at(-1)).toBe('Телефон с сайта: +7 900 000-00-02');
+    expect(row?.at(-2)).toBe('нет в базе поставщиков; источник: веб');
+    expect(row?.[0]).toBe('Строка Списка');
+  });
+
+  test('интернет-кандидат: строка списка с источником, карточку по его id не читаем', async () => {
     await show(turn('op-1'));
     const proposal = (await loadProposal(deps, REQUEST_ID)) as ShortlistProposal;
     const [first] = proposal.entries;
@@ -479,17 +502,70 @@ describe('право на файл', () => {
       id: 'ext-1',
       name,
       status: 'new',
+      legalAddress: 'Адрес из чужой карточки',
       contacts: [],
       supplies: { categories: [], brands: [], regions: [] },
       terms: {},
       notes: [],
     });
-    const web = { ...first, supplierId: 'ext-1', name };
+    const web = { ...first, supplierId: 'ext-1', name, sources: ['web' as const] };
     const next = { ...proposal, entries: [...proposal.entries, web] };
     await saveProposal(deps, next);
     expect(await grantShortlistCards(deps, turn('op-2'), next)).toBe(true);
-    expect((await resend(turn('op-3'))).suppliers).toBe(2);
-    expect(files().at(-1)).not.toContain(name);
+    expect((await resend(turn('op-3'))).suppliers).toBe(3);
+    expect(files().at(-1)).toContain(name);
+    expect(files().at(-1)).toContain('нет в базе поставщиков; источник: веб');
+    expect(files().at(-1)).not.toContain('Адрес из чужой карточки');
+  });
+
+  test('в файле все поставщики списка по порядку: база, интернет, Telegram', async () => {
+    await show(turn('op-1'));
+    const proposal = (await loadProposal(deps, REQUEST_ID)) as ShortlistProposal;
+    const [first] = proposal.entries;
+    if (first === undefined) throw new Error('список пуст');
+    const bare = { references: [], score: 0, sources: [] };
+    const web = {
+      ...bare,
+      supplierId: 'ext-web',
+      name: 'Сувениры Онлайн',
+      sources: ['web' as const],
+      references: ['https://suveniry-online.example/'],
+      city: 'Тверь',
+      contacts: 'Пётр, +7 900 000-00-01',
+      email: 'sales@suveniry-online.example',
+    };
+    const channel = {
+      ...bare,
+      supplierId: 'ext-tg',
+      name: 'Канальный Поставщик',
+      sources: ['telegram' as const],
+      leadTime: '10 дней',
+    };
+    const lost = {
+      ...bare,
+      supplierId: 's9',
+      name: 'Удалённая Карточка',
+      sources: ['knowledge' as const],
+    };
+    const next = { ...proposal, entries: [...proposal.entries, web, channel, lost] };
+    await saveProposal(deps, next);
+    expect(await grantShortlistCards(deps, turn('op-2'), next)).toBe(true);
+    expect((await resend(turn('op-3'))).suppliers).toBe(next.entries.length);
+    const file = files().at(-1) ?? '';
+    for (const entry of next.entries) expect(file).toContain(entry.name);
+    expect(file).toContain('база поставщиков');
+    expect(file).toContain('https://suveniry-online.example/');
+    expect(file).toContain('Пётр, +7 900 000-00-01');
+    expect(file).toContain('sales@suveniry-online.example');
+    expect(file).toContain('нет в базе поставщиков; источник: из Telegram-канала');
+    expect(file).toContain('10 дней');
+    expect(file).toContain('карточка в базе не найдена; источник: база знаний');
+    // Порядок строк - порядок списка.
+    const at = next.entries.map((entry) => file.indexOf(entry.name));
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    const [record] = (await audit.list()).filter((item) => item.details.includes('ext-web'));
+    expect(record?.details).toContain(`rows=${next.entries.length}`);
+    expect(JSON.stringify(await audit.list())).not.toMatch(/Сувениры|Пётр/u);
   });
 
   test('сбой чтения состояния или карточек - отказ, файла нет', async () => {
