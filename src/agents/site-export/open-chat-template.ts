@@ -13,6 +13,7 @@ import {
   TEMPLATE_WORKBOOK_MAX_BYTES,
 } from './template-store';
 import { summarizeStructure, workbookSummarySchema } from './template-summary';
+import { XLS_EXTENSION, isXlsName, xlsAsXlsx } from './xls-template';
 
 const XLSX_EXTENSION = '.xlsx';
 
@@ -54,7 +55,8 @@ export const openChatTemplate = defineTool<
     'значения не затирай. Вернёт workbookId для readTemplateStructure, fillTemplateRows и ' +
     'sendTemplateFile. name или index выбирают файл, если их в чате несколько; не заданы - ' +
     'берётся последний присланный xlsx и в warnings идёт предупреждение (не спрашивай до ' +
-    'выдачи, вынеси его в итог). Другие форматы (pdf, docx, фото) читай ' +
+    'выдачи, вынеси его в итог). Старый .xls тоже открывается (код переводит его в xlsx). ' +
+    'Другие форматы (pdf, docx, фото) читай ' +
     'readChatAttachments: это материал по позициям, а не шаблон.',
   inputSchema,
   outputSchema,
@@ -62,6 +64,10 @@ export const openChatTemplate = defineTool<
     const workbook = requireWorkbook(deps);
     const selector = { name: input.name, index: input.index, extension: XLSX_EXTENSION };
     let file = await readChatFileBytes(deps, context, selector);
+    // patch-172: xlsx в чате нет - шаблоном может быть старый .xls (откроется через перевод).
+    if (file.status === 'not_found' && input.name === undefined && input.index === undefined) {
+      file = await readChatFileBytes(deps, context, { extension: XLS_EXTENSION });
+    }
     const warnings: string[] = [];
     if (file.status === 'ambiguous') {
       // Вопрос «какой файл» задерживал бы результат: берём последний присланный и предупреждаем.
@@ -109,10 +115,22 @@ export const openChatTemplate = defineTool<
         message: 'Файл слишком велик для обработки (около 6 МБ). Попроси файл поменьше.',
       };
     }
+    let bytes = file.bytes;
+    let fileName = file.name;
+    if (isXlsName(file.name)) {
+      const converted = await xlsAsXlsx(deps, file.name, file.bytes);
+      if (!converted.ok) return { status: 'not_xlsx', fileName: file.name, message: converted.message };
+      bytes = converted.bytes;
+      fileName = converted.fileName;
+      warnings.push(
+        `Файл ${file.name} в старом формате .xls открыт как ${fileName}: значения и строки те же, ` +
+          'оформление исходного файла (цвета, ширины, списки) не перенесено.',
+      );
+    }
     const headerRow = input.headerRow ?? TEMPLATE_DEFAULT_HEADER_ROW;
     let structure;
     try {
-      structure = await workbook.inspect({ bytes: file.bytes, headerRow, signal: context.signal });
+      structure = await workbook.inspect({ bytes, headerRow, signal: context.signal });
     } catch (error) {
       // Повреждённый или не xlsx файл - обычная ситуация, а не сбой сервиса.
       if (error instanceof DomainError && error.code === 'invalid_input') {
@@ -126,8 +144,8 @@ export const openChatTemplate = defineTool<
     }
     const workbookId = newWorkbookId(context.threadId, context.operationId);
     await saveWorkbook(deps, workbookId, {
-      bytes: file.bytes,
-      fileName: file.name,
+      bytes,
+      fileName,
       source: 'chat_file',
       headerRow,
       revision: 0,
@@ -137,7 +155,7 @@ export const openChatTemplate = defineTool<
     return {
       status: 'ok',
       workbookId,
-      fileName: file.name,
+      fileName,
       summary: summarizeStructure(structure),
       ...(warnings.length === 0 ? {} : { warnings }),
     };

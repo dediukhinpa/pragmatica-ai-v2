@@ -2280,6 +2280,8 @@ measure() {
     -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
+    -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro" \
+    -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro" \
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
     -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro" \
     -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro" \
@@ -2580,6 +2582,8 @@ measure() {
     -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
+    -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro" \
+    -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro" \
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
     -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro" \
     -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro" \
@@ -2843,6 +2847,8 @@ MOUNTS=(
   -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro"
   -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro"
   -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro"
+  -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro"
+  -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro"
   -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro"
   -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro"
   -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro"
