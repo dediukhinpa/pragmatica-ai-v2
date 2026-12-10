@@ -1,0 +1,40 @@
+--- src/application/agents/order-calc/save-intake-request.ts
++++ src/application/agents/order-calc/save-intake-request.ts
+@@ -67,17 +67,35 @@
+   comment: z.string().optional(),
+   // Длину не проверяем схемой: слишком длинное название код обрежет сам (`sanitizeRequestTitle`).
+   title: z.string().optional(),
++  // patch-152: минимальная заявка «товар + тираж» плоско (name, quantity без items) - одна
++  // позиция source=text. Модель так и звала («мёд, 200 шт»), получала отказ и повторяла его 60 раз.
++  name: z.string().describe('Одна позиция без items: товар, например «мёд»').optional(),
++  quantity: z.number().describe('Одна позиция без items: количество, например 200').optional(),
+ });
+ type SaveIntakeRawInput = z.infer<typeof inputSchema>;
+ 
+ /** Что нужно каждому источнику: подсказка модели при неверном сочетании полей. */
+ const INTAKE_FIELDS_HINT =
+   'source=text: items (и comment по желанию, ссылка не нужна); source=task: link, items ' +
+-  '(и comment - текст менеджера); source=deal: только link.';
++  '(и comment - текст менеджера); source=deal: только link. items - список позиций, пример: ' +
++  '{"source":"text","items":[{"name":"мёд","quantity":200}]}; товар не назван - спросите ' +
++  'сотрудника, какой товар нужен.';
++
++/**
++ * Плоские name/quantity при source=text без items - одна позиция (patch-152). Пустое название
++ * позицией не считается: отказ с формой items, а не заявка без товара.
++ */
++function withFlatItem(raw: SaveIntakeRawInput): SaveIntakeRawInput {
++  if (raw.source !== 'text' || raw.items !== undefined) return raw;
++  const name = raw.name?.trim() ?? '';
++  if (name === '') return raw;
++  const item = raw.quantity === undefined ? { name } : { name, quantity: raw.quantity };
++  return { ...raw, items: [item] };
++}
+ 
+ /** Проверить сочетание полей под источник; неверное - понятная ошибка для модели. */
+ function intakeInputOf(raw: SaveIntakeRawInput): SaveIntakeInput {
+-  const parsed = intakeInputSchema.safeParse(raw);
++  const parsed = intakeInputSchema.safeParse(withFlatItem(raw));
+   if (!parsed.success) {
+     throw new DomainError('invalid_input', `Не хватает полей заявки. ${INTAKE_FIELDS_HINT}`);
+   }
