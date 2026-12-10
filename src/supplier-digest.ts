@@ -170,6 +170,7 @@ function renderDigest(
   quotes: readonly DigestQuote[],
   sources: readonly DigestSource[],
   date: string,
+  pagesRead: number,
 ): string {
   const bySection = SUPPLIER_DIGEST_SECTIONS.map((section) => ({
     label: SUPPLIER_DIGEST_LABELS[section],
@@ -187,26 +188,30 @@ function renderDigest(
       }),
     ...(missing.length === 0 ? [] : [`Не нашли: ${missing.join(', ')}.`]),
     ...(used.length === 0
-      ? [`Просмотрено страниц: ${sources.length}, дата ${date}.`]
+      ? [`Просмотрено страниц: ${pagesRead}, дата ${date}.`]
       : [`Источники, просмотрены ${date}:`, ...used.map((item) => `[${item.number}] ${item.url}`)]),
   ].join('\n');
 }
 
 /**
  * Сводка целиком в пределах поля карточки. Не помещается - убираются последние цитаты, а не
- * обрезается текст: обрезанная ссылка или цитата ни на что бы не опиралась.
+ * обрезается текст: обрезанная ссылка или цитата ни на что бы не опиралась. `pagesRead` -
+ * сколько страниц реально прочитано (patch-150: схема v2 читает больше, чем отдаёт модели
+ * источников); нет - число источников, как раньше. Меньше числа источников не бывает.
  */
 export function buildDigestText(
   query: string,
   accepted: readonly DigestQuote[],
   sources: readonly DigestSource[],
   date: string,
+  pagesRead?: number,
 ): string {
   const quotes = [...accepted];
-  let text = renderDigest(query, quotes, sources, date);
+  const read = Math.max(pagesRead ?? 0, sources.length);
+  let text = renderDigest(query, quotes, sources, date, read);
   while (text.length > MAX_ANALYTICS_LENGTH && quotes.length > 0) {
     quotes.pop();
-    text = renderDigest(query, quotes, sources, date);
+    text = renderDigest(query, quotes, sources, date, read);
   }
   return text;
 }
@@ -218,7 +223,13 @@ export function buildDigestText(
 export async function buildSupplierDigest(
   deps: OrderCalcDeps,
   context: ToolContext,
-  input: { name: string; query: string; pages: readonly Pick<WebPage, 'url' | 'text'>[] },
+  input: {
+    name: string;
+    query: string;
+    pages: readonly Pick<WebPage, 'url' | 'text'>[];
+    /** Сколько страниц реально прочитано (patch-150); нет - число источников. */
+    pagesRead?: number;
+  },
 ): Promise<string | undefined> {
   const digester = deps.supplierDigester;
   if (digester === undefined) return undefined;
@@ -254,5 +265,5 @@ export async function buildSupplierDigest(
   const quotes = acceptQuotes(raw, sources);
   deps.log?.('supplier_digest', { sources: sources.length, quotes: quotes.length });
   const date = deps.clock.now().toISOString().slice(0, ISO_DATE_CHARS);
-  return buildDigestText(input.query, quotes, sources, date);
+  return buildDigestText(input.query, quotes, sources, date, input.pagesRead);
 }

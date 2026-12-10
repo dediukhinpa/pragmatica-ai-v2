@@ -136,4 +136,16 @@ describe('схема чтения сайта для сводки', () => {
     const list = sentTexts(world.deps).filter((text) => text.startsWith('Сводки по кандидатам'));
     expect(list.join('\n')).toContain(SITE_BLOCK_NOTES.robots);
   });
+
+  test('«Просмотрено страниц» - прочитанные схемой, не источники модели (patch-150)', async () => {
+    const pagesRead = 13;
+    const world = await worldWith(async (input) => {
+      input.onPagesRead?.(pagesRead);
+      return [{ url: `https://${ELKA}${HIT_PATH}`, text: V2_TEXT }];
+    });
+    await find(world);
+    expect(world.inputs[0]?.sources).toHaveLength(1);
+    const list = sentTexts(world.deps).filter((text) => text.startsWith('Сводки по кандидатам'));
+    expect(list.join('\n')).toContain(`Просмотрено страниц: ${pagesRead},`);
+  });
 });
