@@ -54,8 +54,11 @@ export interface DirectPlan {
   extract?:
     | { rules: string; parse: (value: unknown) => JsonObject | null | typeof TO_MODEL }
     | undefined;
-  /** Итог хода по результату инструмента (разобранный JSON или null). */
-  answer: (result: unknown) => string;
+  /**
+   * Итог хода по результату инструмента (разобранный JSON). `TO_MODEL` - итог пишет модель по
+   * результату (письмо: отказ инструмента объясняет она).
+   */
+  answer: (result: unknown) => string | typeof TO_MODEL;
   /** Честный отказ: аргументы не извлечены или результат не разобран. */
   failText: string;
 }
@@ -172,6 +175,10 @@ async function directStep(
   turn.stage = 'done';
   const result = toolResultOf(request.messages, turn.callId);
   const text = result === null ? plan.failText : plan.answer(result);
+  if (text === TO_MODEL) {
+    emit(plan.tool, 'answer_to_model');
+    return null;
+  }
   emit(plan.tool, result === null ? 'no_result' : 'answered');
   return { model: request.model, content: text, stopReason: 'end_turn' };
 }

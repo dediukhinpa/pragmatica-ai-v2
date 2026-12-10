@@ -63,11 +63,12 @@ import { withPriceCopyTools } from './price-copy-tools';
 import { RepeatCallGuard } from './repeat-call-guard';
 import { configureInterruptedTurn } from './interrupted-turn-wrap';
 import { configureToolSummaryGuard, withToolCallNotes } from './tool-summary-guard';
-import { markTurnInterrupted } from '../agents/order-calc/active-request';
+import { activeRequestId, markTurnInterrupted } from '../agents/order-calc/active-request';
 import { discoveryCallRequired } from '../supplier-discovery-intent';
 import { configureDirectToolCall } from './direct-tool-call';
 import { directDiscoveryPlan } from './direct-discovery-plan';
 import { directFormPlan, withFormArgsMemory } from './direct-form-plan';
+import { directLetterPlan } from './direct-letter-plan';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
 import { HttpPriceColumnClient } from '../price-column-client';
@@ -366,7 +367,10 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     planFor: async (spec, threadId) =>
       (await directDiscoveryPlan(state, threadId, clock.now())) ??
       (spec.id === ORDER_CALC_AGENT_ID
-        ? await directFormPlan(state, threadId, clock.now())
+        ? ((await directFormPlan(state, threadId, clock.now())) ??
+          (await directLetterPlan(state, threadId, clock.now(), (id) =>
+            activeRequestId(orderCalc, id),
+          )))
         : undefined),
     log: services.log,
   });
