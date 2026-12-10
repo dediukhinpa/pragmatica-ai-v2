@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { WEB_DETAIL_MAX_CHARS } from '../../src/kit/domain/shortlist-web-details';
 import {
   findQuotes,
+  productHeadName,
   quotableLines,
   type QuoteAspect,
   type QuoteSubject,
@@ -191,7 +192,6 @@ describe('нанесение: только нужная технология', (
     for (const text of [
       'Тампопечать от 10 ₽',
       'Вышивка и тампопечать от 10 ₽',
-      'Вышивка от 50 ₽, тампопечать от 10 ₽',
       'Футболка с вышивкой 1500 ₽',
       'Футболка, без вышивки 900 ₽',
       'Вышивка\nШелкография\nот 10 ₽',
@@ -199,5 +199,65 @@ describe('нанесение: только нужная технология', (
     ]) {
       expect(price(text)).toBe(0);
     }
+  });
+  test('patch-160: прайс нескольких технологий - цитата из части нужной технологии', () => {
+    expect(quotes('Вышивка от 50 ₽, тампопечать от 10 ₽', EMBROIDERY)).toEqual(['Вышивка от 50 ₽']);
+    expect(quotes('Тампопечать от 10 ₽, вышивка от 50 ₽ за изделие', EMBROIDERY)).toEqual([
+      'вышивка от 50 ₽ за изделие',
+    ]);
+    // Цена одна на две технологии - чья она, неизвестно.
+    expect(quotes('Вышивка и тампопечать от 10 ₽; шелкография от 20 ₽', EMBROIDERY)).toEqual([]);
+  });
+});
+
+describe('patch-160: сайт производителя без полного названия позиции', () => {
+  const DIARY: QuoteSubject = { kind: 'product', name: 'Ежедневник датированный 2027 А5' };
+  const HEAD: QuoteSubject = { kind: 'product', name: 'ежедневник' };
+  const own = (
+    page: string,
+    subjects: readonly QuoteSubject[],
+    aspects: readonly QuoteAspect[],
+    generalTerms: boolean,
+  ): string[] =>
+    findQuotes(quotableLines(page), subjects, aspects, {
+      joinLines: true,
+      limit: LIMIT,
+      generalTerms,
+    });
+
+  test('главное слово позиции находит цену, код формата «А5» её не прячет', () => {
+    const page = 'Производство ежедневников на заказ.\nЕжедневники А5 от 100 шт - цена от 450 руб.';
+    expect(productHeadName(DIARY.name)).toBe('ежедневник');
+    expect(own(page, [DIARY], ['price'], false)).toEqual([]);
+    expect(own(page, [DIARY, HEAD], ['price'], false)).toEqual([
+      'Ежедневники А5 от 100 шт - цена от 450 руб.',
+    ]);
+  });
+
+  test('общие условия - только на странице о предмете и только с флагом', () => {
+    const page =
+      'Ежедневники на заказ из экокожи.\nДоставка по всей России курьерской службой.\n' +
+      'Минимальный тираж 50 шт.';
+    expect(own(page, [HEAD], ['terms'], false)).toEqual([]);
+    expect(own(page, [HEAD], ['terms'], true)).toEqual(['Минимальный тираж 50 шт.']);
+    const other: QuoteSubject = { kind: 'product', name: 'кружка' };
+    expect(own(page, [other], ['terms'], true)).toEqual([]);
+    // Условия о другом товаре на той же странице (живой сайт: «… заказа чая - 10000 руб.»).
+    const otherGoods = page.replace(
+      'Минимальный тираж 50 шт.',
+      'Минимальная сумма заказа чая 10000 руб.',
+    );
+    expect(own(otherGoods, [HEAD], ['terms'], true)).toEqual([]);
+    // Страница об услуге нанесения: общий тираж к ней не относится.
+    const service =
+      'Вышивка от 50 ₽ за изделие.\nДоставка курьером по городу.\nМинимальный тираж 50 шт.';
+    expect(own(service, [EMBROIDERY], ['terms'], true)).toEqual([]);
+    const negated = 'Ежедневники на заказ.\nМинимальный тираж 50 шт, кроме акций.';
+    expect(own(negated, [HEAD], ['terms'], true)).toEqual([]);
+  });
+
+  test('у однословного названия главного слова сверх него нет', () => {
+    expect(productHeadName('Ежедневник')).toBeUndefined();
+    expect(productHeadName('Керамическая кружка')).toBe('кружка');
   });
 });

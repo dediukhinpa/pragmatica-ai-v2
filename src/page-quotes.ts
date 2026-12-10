@@ -117,8 +117,12 @@ const LEAD_IN_WORD = new RegExp(
 /** Прилагательные и причастия: «белая», «керамических», «оптовая». */
 const ADJECTIVE =
   /(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|его|ому|ему|ых|их|ым|им|ую|юю|ыми|ими)$/iu;
-/** Название модели сразу после товара: латиницей или в кавычках. */
-const MODEL_NAME = /«[^»\n]{1,30}»|"[^"\n]{1,30}"|[A-Za-z][A-Za-z0-9-]*/gu;
+/**
+ * Название модели сразу после товара: латиницей, в кавычках или кодом формата с цифрой («А5»,
+ * «B6»; patch-160: «Ежедневники А5 от 100 шт - цена от 450 руб» терял цену из-за «А5»).
+ */
+const MODEL_NAME =
+  /«[^»\n]{1,30}»|"[^"\n]{1,30}"|[A-Za-z][A-Za-z0-9-]*|(?<!\p{L})\p{Lu}{1,2}\d[\p{L}\p{N}-]*/gu;
 /** Знаки, после которых может начаться другой товар. */
 const ITEM_BREAK = /[\n,;|•/()]/u;
 
@@ -264,6 +268,12 @@ export interface QuoteOptions {
   limit: number;
   /** Название поставщика: перед товаром оно другим товаром не считается. */
   company?: RegExp | null | undefined;
+  /**
+   * Общие условия заказа без названия товара («Минимальный тираж 50 шт») берутся, если страница
+   * вообще о нужном товаре (patch-160). Только для сайта самого поставщика: на
+   * отраслевом сайте такие условия могут быть чьи угодно.
+   */
+  generalTerms?: boolean | undefined;
 }
 
 /** Что ищется в одной строке. */
@@ -322,6 +332,52 @@ function quoteAt(lines: readonly string[], start: number, query: QuoteQuery): st
   return undefined;
 }
 
+/** Разделитель частей строки прайса: «Тампопечать от 15 руб, шелкография от 20 руб». */
+const CLAUSE_BREAK = /(?<=[,;])\s+/u;
+
+/**
+ * Строки для поиска о технологии (patch-160). Строка прайса, где названо несколько технологий,
+ * делится на части по запятым: цена каждой стоит в её части, и цитата - дословная часть, а не
+ * вся строка. Прежде такая строка отбрасывалась целиком (правило «только нужные технологии»), а
+ * так выглядят почти все прайсы нанесения - на бою находилось 0 цитат. Часть с двумя
+ * технологиями («Вышивка и тампопечать от 10 ₽») по-прежнему не подходит.
+ */
+function linesFor(lines: readonly string[], subject: QuoteSubject): readonly string[] {
+  if (subject.kind !== 'technology') return lines;
+  return lines.flatMap((line) =>
+    technologiesOf(line).size > 1
+      ? line.split(CLAUSE_BREAK).map((part) => part.replace(/[,;]$/u, '').trim())
+      : [line],
+  );
+}
+
+/**
+ * Общие условия заказа (patch-160): строка из одних служебных слов и чисел на странице о нужном
+ * товаре. Отрицания, контакты и сведения о людях - не берутся.
+ */
+function generalTermsQuote(
+  lines: readonly string[],
+  subjects: readonly QuoteSubject[],
+  options: QuoteOptions,
+  taken: readonly string[],
+): string | undefined {
+  const company = options.company ?? null;
+  // Только о товаре: у производителя общий тираж - о его продукции, а не об услуге нанесения.
+  const about = subjects.some(
+    (subject) =>
+      subject.kind === 'product' &&
+      lines.some((line) => subjectSpans(line, subject, company).length > 0),
+  );
+  if (!about) return undefined;
+  return lines.find((line) => {
+    // Вся строка - служебные слова и числа: «Минимальная сумма заказа чая» - уже о другом товаре.
+    if (line.search(TERMS) < 0 || !isNeutralPart(line)) return false;
+    if (line.length < QUOTE_MIN_CHARS || line.length > WEB_DETAIL_MAX_CHARS) return false;
+    if (FORBIDDEN.test(line) || isAboutPerson(line) || hasNegation(line)) return false;
+    return !taken.includes(line);
+  });
+}
+
 /** Первая новая цитата с таким сведением: предметы по порядку, затем строки по порядку. */
 function firstQuote(
   lines: readonly string[],
@@ -331,12 +387,27 @@ function firstQuote(
   taken: readonly string[],
 ): string | undefined {
   for (const subject of subjects) {
-    for (let index = 0; index < lines.length; index += 1) {
-      const quote = quoteAt(lines, index, { subject, aspect, options });
+    const own = linesFor(lines, subject);
+    for (let index = 0; index < own.length; index += 1) {
+      const quote = quoteAt(own, index, { subject, aspect, options });
       if (quote !== undefined && !taken.includes(quote)) return quote;
     }
   }
+  if (aspect === 'terms' && options.generalTerms === true) {
+    return generalTermsQuote(lines, subjects, options, taken);
+  }
   return undefined;
+}
+
+/**
+ * Главное слово названия позиции - первое значимое слово, не прилагательное («Ежедневник
+ * датированный 2027 А5 с логотипом» -> «Ежедневник»). Нет - у названия одно слово или главного
+ * нет: искать по нему нечего сверх полного названия (patch-160).
+ */
+export function productHeadName(name: string): string | undefined {
+  const words = productWords(name);
+  if (words.length <= 1) return undefined;
+  return words.find((word) => !ADJECTIVE.test(word.word))?.word;
 }
 
 /**

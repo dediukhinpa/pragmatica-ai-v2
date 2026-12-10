@@ -37,6 +37,7 @@ import { isPortalHost } from './kit/domain/supplier-registry';
 import type { SupplierDigestScheme } from './kit/ports/supplier-digest-scheme';
 import {
   findQuotes,
+  productHeadName,
   quotableLines,
   type QuoteAspect,
   type QuoteOptions,
@@ -327,13 +328,32 @@ function ownHostOf(deps: OrderCalcDeps, entry: ShortlistEntry): string {
   return supplierHost(deps, raw);
 }
 
+/**
+ * Предметы для сайта самого поставщика (patch-160): после полного названия позиции - её главное
+ * слово. Полное название («Ежедневник датированный 2027 А5 с логотипом») целиком на сайте
+ * производителя почти не встречается, и на бою находилось 0 цитат. На чужих сайтах главного
+ * слова мало: там остаётся полное название.
+ */
+function withHeadNames(needs: readonly Need[]): Need[] {
+  return needs.map((need) => {
+    const names = new Set(
+      need.subjects.flatMap((subject) =>
+        subject.kind === 'product' ? [productHeadName(subject.name) ?? ''] : [],
+      ),
+    );
+    names.delete('');
+    const heads = [...names].map((name): QuoteSubject => ({ kind: 'product', name }));
+    return heads.length === 0 ? need : { ...need, subjects: [...need.subjects, ...heads] };
+  });
+}
+
 /** Цитаты о недостающем с одной страницы; найденное раньше не повторяется. */
 function detailsFrom(
   page: Pick<WebPage, 'url' | 'text'>,
   needs: readonly Need[],
   known: readonly WebDetail[],
   checkedAt: string,
-  options: Pick<QuoteOptions, 'joinLines' | 'company'>,
+  options: Pick<QuoteOptions, 'joinLines' | 'company' | 'generalTerms'>,
 ): WebDetail[] {
   if (page.url.length > WEB_DETAIL_URL_MAX_CHARS) return [];
   const lines = quotableLines(page.text);
@@ -486,8 +506,11 @@ async function checkSupplier(
     wantedNeeds: readonly Need[],
     joinLines: boolean,
   ): void => {
+    // Сайт поставщика (строки подряд): главное слово позиции и общие условия заказа (patch-160).
+    const own = joinLines ? withHeadNames(wantedNeeds) : wantedNeeds;
     for (const page of pages) {
-      found.push(...detailsFrom(page, wantedNeeds, found, checkedAt, { joinLines, company }));
+      const options = { joinLines, company, generalTerms: joinLines };
+      found.push(...detailsFrom(page, own, found, checkedAt, options));
     }
     save(found);
   };

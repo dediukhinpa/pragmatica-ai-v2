@@ -2247,6 +2247,7 @@ measure() {
     -v "$SRC/src/kit/domain/supplier-request-template.ts:/app/project/src/kit/domain/supplier-request-template.ts:ro" \
     -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro" \
     -v "$SRC/src/kit/domain/turnover-entities.ts:/app/project/src/kit/domain/turnover-entities.ts:ro" \
+    -v "$SRC/src/page-quotes.ts:/app/project/src/page-quotes.ts:ro" \
     -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro" \
     -v "$SRC/src/shortlist-paging-source.ts:/app/project/src/shortlist-paging-source.ts:ro" \
     -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
@@ -2524,6 +2525,7 @@ measure() {
     -v "$SRC/src/kit/domain/supplier-request-template.ts:/app/project/src/kit/domain/supplier-request-template.ts:ro" \
     -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro" \
     -v "$SRC/src/kit/domain/turnover-entities.ts:/app/project/src/kit/domain/turnover-entities.ts:ro" \
+    -v "$SRC/src/page-quotes.ts:/app/project/src/page-quotes.ts:ro" \
     -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro" \
     -v "$SRC/src/shortlist-paging-source.ts:/app/project/src/shortlist-paging-source.ts:ro" \
     -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
@@ -2763,6 +2765,7 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/supplier-request-template.ts:/app/project/src/kit/domain/supplier-request-template.ts:ro"
   -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro"
   -v "$SRC/src/kit/domain/turnover-entities.ts:/app/project/src/kit/domain/turnover-entities.ts:ro"
+  -v "$SRC/src/page-quotes.ts:/app/project/src/page-quotes.ts:ro"
   -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro"
   -v "$SRC/src/shortlist-paging-source.ts:/app/project/src/shortlist-paging-source.ts:ro"
   -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro"
