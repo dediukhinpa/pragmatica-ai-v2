@@ -86,14 +86,12 @@ ENV_EXAMPLE="deploy/.env.example"
 UNCHANGED_DIRS=(db services deploy/platform)
 # Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
-# Ревизия, файлы deploy которой лежат на бою после patch-163: пока prod 308e077 (слияние PR #46,
-# .25); пакет 163 эталонов deploy/ не меняет (только images.lock) - ревизию заменить хэшем prod
-# после выкатки .26.
+# Ревизия, файлы deploy которой лежат на бою после patch-163: prod 2c355ca (слияние PR #47, .26).
 # Файлы compose и платформы те же,
 # что после patch-146 (patch-163 заменяет только images.lock). Суммы закреплены: другая сумма -
 # не тот бой. compose.project.yml - боевой .10 со строками флагов 146, PLATFORM-VERSION - копия
 # 1.3.4 (у 1.3.4 compose.base.yml тот же, что у 1.3.3).
-BATTLE_FILES_REV="308e077e79be8bfa747ab9ea5956c10b25924d2d"
+BATTLE_FILES_REV="2c355ca399b9364bbffa5053da04cc233cb26ac5"
 REFERENCE_SHA256=(
   "compose.yml=dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
   "compat.env=754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"
