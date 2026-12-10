@@ -24,8 +24,11 @@ import { SENTENCE_BREAK, isAboutPerson } from './page-sentences';
  * - Предложения о людях, контакты и ссылки в цитату не попадают.
  */
 
-/** Что сказано в цитате. */
-export type QuoteAspect = 'price' | 'quantity' | 'terms' | 'description' | 'leadTime';
+/**
+ * Что сказано в цитате. `summary` (patch-160) - краткое описание артикула: предложение о товаре
+ * с его свойствами (материал, объём, размер, цвет), без требования слов о технологии.
+ */
+export type QuoteAspect = 'price' | 'quantity' | 'terms' | 'description' | 'leadTime' | 'summary';
 
 /** О чём ищется цитата: товар заявки или нужные технологии нанесения (id словаря). */
 export type QuoteSubject =
@@ -88,6 +91,13 @@ const PRICE = /\d[\d ]*(?:[.,]\d+)?\s*(?:₽|руб|р\.)/giu;
 /** Слова описания: материалы и технологии. */
 const DESCRIPTION = new RegExp(
   '(?<!\\p{L})(?:материал|технолог|метод|способ|изготавлива|производ|состав|подход|нанос)',
+  'iu',
+);
+
+/** Свойства товара для краткого описания: материал, объём, размер, цвет, «из стали». */
+const ARTICLE_FACTS = new RegExp(
+  '(?<!\\p{L})(?:материал|объ[её]м|размер|цвет|покрыт|вместим|плотност|формат)' +
+    '|\\d+(?:[.,]\\d+)? *(?:мл|л|мм|см|г|гр|кг)(?!\\p{L})|(?<!\\p{L})из +\\p{L}{4,}',
   'iu',
 );
 
@@ -250,7 +260,10 @@ function isNeutralBetween(text: string): boolean {
 }
 
 /** Где стоят значения. У описания значения нет: достаточно слов о материале или технологии. */
-function valueStarts(text: string, aspect: Exclude<QuoteAspect, 'description'>): number[] {
+function valueStarts(
+  text: string,
+  aspect: Exclude<QuoteAspect, 'description' | 'summary'>,
+): number[] {
   if (aspect === 'leadTime' && (!LEAD_WORDS.test(text) || OTHER_TERMS.test(text))) return [];
   const pattern = { price: PRICE, quantity: QUANTITY, terms: TERMS, leadTime: DURATION }[aspect];
   return [...text.matchAll(pattern)]
@@ -290,6 +303,11 @@ function tells(text: string, { subject, aspect, options }: QuoteQuery): boolean 
   if (aspect === 'description') {
     return text.length >= DESCRIPTION_MIN_CHARS && DESCRIPTION.test(text);
   }
+  if (aspect === 'summary') {
+    return (
+      text.length >= DESCRIPTION_MIN_CHARS && (DESCRIPTION.test(text) || ARTICLE_FACTS.test(text))
+    );
+  }
   return valueStarts(text, aspect).some((start) =>
     spans.some(
       ({ end }) =>
@@ -316,7 +334,8 @@ function quoteAt(lines: readonly string[], start: number, query: QuoteQuery): st
     subjectSpans(line, subject, options.company ?? null).length > 0;
   if (!isAbout(lines[start] ?? '')) return undefined;
   // Описание - целое предложение: соседние строки его не дополняют.
-  const extra = options.joinLines && aspect !== 'description' ? CARD_LINES_MAX : 0;
+  const whole = aspect === 'description' || aspect === 'summary';
+  const extra = options.joinLines && !whole ? CARD_LINES_MAX : 0;
   for (let size = 1; size <= extra + 1 && start + size <= lines.length; size += 1) {
     // Товар назван снова: цитата начнётся с этой строки.
     if (size > 1 && isAbout(lines[start + size - 1] ?? '')) return undefined;
