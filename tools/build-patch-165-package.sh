@@ -106,8 +106,7 @@ REFERENCE_SHA256=(
 # подменяет её ТОЛЬКО для теста сборщика; пакет с подменой patch.sh всё равно не примет.
 # Источник - ~/reports/pragmatika-p139/lock-164.lock (в репозиторий не копируется).
 KNOWN_LOCK_SUMS=(
-  # TODO(165): сумма lock-164 - после сборки .27.
-  "1.3.3-pragmatika.27="
+  "1.3.3-pragmatika.27=3ef6e8065f6031ade987f95002fcd16d04b1bbe7ace76265754177ed12abbe8b"
 )
 # app .28 собран на той же основе app-base 1.3.4, что .27: меняется только app, основа обязана
 # остаться прежней. ДОЛЖНЫ совпадать с PATCH_LOCK_KEYS и REQUIRED_LOCK_KEYS patch.sh.
