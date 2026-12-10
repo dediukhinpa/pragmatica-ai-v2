@@ -261,3 +261,28 @@ describe('patch-160: сайт производителя без полного �
     expect(productHeadName('Керамическая кружка')).toBe('кружка');
   });
 });
+
+describe('patch-160: краткое описание артикула', () => {
+  const CLASSIC: QuoteSubject = { kind: 'product', name: 'Кружка Classic' };
+  const summary = (text: string): string[] =>
+    findQuotes(quotableLines(text), [CLASSIC], ['summary'], { joinLines: true, limit: LIMIT });
+
+  test('предложение о товаре со свойствами - цитата целиком', () => {
+    expect(summary('Кружка Classic: объём 330 мл, белая керамика, можно мыть в машине.')).toEqual([
+      'Кружка Classic: объём 330 мл, белая керамика, можно мыть в машине.',
+    ]);
+    const porcelain = 'Кружка Classic из фарфора с золотой каймой и прямыми стенками';
+    expect(summary(porcelain)).toHaveLength(1);
+  });
+
+  test('без свойств, короткое, о другом товаре или с отрицанием - нет', () => {
+    for (const text of [
+      'Кружка Classic - хит продаж нашего магазина, покупайте!',
+      'Кружка Classic 330 мл',
+      'Коробка для кружки Classic из картона плотностью 300 г',
+      'Кружка Classic: объём 330 мл, нет в наличии до весны этого года',
+    ]) {
+      expect(summary(text)).toEqual([]);
+    }
+  });
+});

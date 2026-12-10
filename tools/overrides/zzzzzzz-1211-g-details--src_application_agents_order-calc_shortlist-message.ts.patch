@@ -1,0 +1,11 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -733,6 +733,8 @@
+   ['stock', 'готовая продукция'],
+   ['contract', 'контрактная продукция'],
+   ['branding', 'нанесение'],
++  // patch-160: описания артикула нет в прайсе - цитата с карточки товара на сайте поставщика.
++  ['article', 'описание артикула'],
+ ] as const;
+ /** Подпись ссылки на сайт. */
+ const SITE_LABEL = 'Сайт';

@@ -137,7 +137,9 @@ describe('пределы Битрикс24', () => {
     for (const kept of keptOf(1)) expect(text).toContain(kept);
     const quote = `«СРОК01${big(WEB_DETAIL_MAX_CHARS - 6)}» (ИЗ ИНТЕРНЕТА: ${'a'.repeat(59)}…`;
     expect(text).toContain(`Срок: ${quote}, просмотрено 01.12.2026)`);
-    expect(text).toContain('Найдено в интернете: ещё 6 в файле Excel');
+    // Четыре вида кроме срока по две цитаты (patch-160 добавил описание артикула): в чат не
+    // влезла ни одна, все восемь - в файле.
+    expect(text).toContain('Найдено в интернете: ещё 8 в файле Excel');
   });
 
   test.each([

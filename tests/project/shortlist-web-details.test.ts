@@ -7,6 +7,7 @@ import { SHORTLIST_TIME_RESERVE_MS } from '../../src/agents/order-calc/turn-rese
 import type { ShortlistEntry } from '../../src/kit/domain/shortlist';
 import type { OfferingRequest } from '../../src/kit/domain/shortlist-profile';
 import type { WebDetail } from '../../src/kit/domain/shortlist-web-details';
+import { foundOnSites } from '../../src/agents/order-calc/shortlist-message';
 import {
   DETAILS_SUPPLIERS_PER_TURN,
   createShortlistWebDetails,
@@ -190,6 +191,33 @@ describe('сайт поставщика', () => {
       'contract: Минимальный тираж 50 шт.',
       'branding: вышивка от 50 ₽ за изделие.',
     ]);
+  });
+
+  test('patch-160: описание артикула без описания в прайсе - с его карточки на сайте', async () => {
+    const card = 'Кружка Classic: объём 330 мл, белая керамика, можно мыть в машине.';
+    const world = await worldWith({
+      sites: { 'alpha.test': `Кружка Lux 450 мл из фарфора с позолотой по краю.\n${card}` },
+      industry: INDUSTRY,
+    });
+    const article = { item: 'Кружка', offer: 'Кружка Classic', sku: 'KR-101', amount: 100,
+      currency: 'RUB', stockQuantity: 5 };
+    const row = await addOne(world, entry('alpha', { articles: [article] }));
+    expect(quotesOf(row)).toEqual([`article: ${card}`]);
+    // На сайте только другой товар того же вида: его описание артикулу не приписывается.
+    const lux = await worldWith({
+      sites: { 'alpha.test': 'Кружка Lux 450 мл из фарфора с позолотой по краю.' },
+    });
+    expect(quotesOf(await addOne(lux, entry('alpha', { articles: [article] })))).toEqual([]);
+    // Описание есть в прайсе - описание артикула не ищется.
+    const described = entry('alpha', { articles: [{ ...article, description: 'Белая' }] });
+    expect(await addOne(world, described)).toEqual(described);
+    // Описания артикула на сайте нет - на чужие сайты за ним не ходят (у второго артикула
+    // описание есть, поэтому другого недостающего у строки нет).
+    const empty = await worldWith({ sites: { 'alpha.test': 'О компании' }, industry: INDUSTRY });
+    const other = { ...article, offer: 'Кружка Lux', sku: 'KR-202', description: 'Фарфор' };
+    const pair = entry('alpha', { articles: [article, other] });
+    expect(quotesOf(await addOne(empty, pair))).toEqual([]);
+    expect(empty.searches).toEqual([]);
   });
 
   test('срок нанесения ищется по технологии, а не по товару', async () => {
@@ -504,5 +532,22 @@ describe('нехватка времени', () => {
     const context = { ...contextWith(world, 5_000), signal: controller.signal };
     const run = world.details.add(context, [entry('alpha')], WANTED);
     await expect(run).rejects.toThrow();
+  });
+});
+
+describe('patch-160: показ описания артикула', () => {
+  test('цитата идёт в «Найдено в интернете» с подписью, сайтом и датой', () => {
+    const row = entry('alpha', {
+      webDetails: [{
+        kind: 'article',
+        quote: 'Кружка Classic: объём 330 мл, белая керамика.',
+        url: 'https://alpha.test/classic',
+        checkedAt: '2026-12-10T07:00:00.000Z',
+      }],
+    });
+    expect(foundOnSites(row)).toEqual([
+      'описание артикула: «Кружка Classic: объём 330 мл, белая керамика.» ' +
+        '(ИЗ ИНТЕРНЕТА: alpha.test, просмотрено 10.12.2026)',
+    ]);
   });
 });
