@@ -42,6 +42,7 @@ import {
 import {
   DIRECT_DOSSIER_FAIL_TEXT,
   DOSSIER_SENT_TEXT,
+  DIRECT_DOSSIER_CONFIRM,
   directDossierPlan,
   dossierAnswer,
 } from '../../src/assembly/direct-dossier-plan';
@@ -325,6 +326,27 @@ describe('прямой вызов и сборка', () => {
     expect(await directDossierPlan(store, 't1', late, active)).toBeUndefined();
     await noteDossierIntent(store, 't1', 'спасибо', now);
     expect(await directDossierPlan(store, 't1', now, active)).toBeUndefined();
+  });
+
+  test('patch-170: отказ и вопрос о досье - не кодом; просьба - с подтверждением', async () => {
+    const store = new MemoryWorkflowStateStore();
+    const now = new Date('2026-12-10T08:00:00Z');
+    const active = async (): Promise<string | null> => 'REQ-2';
+    for (const said of [
+      'досье не нужно',
+      'нет, досье не присылай',
+      'что будет в досье?',
+      'зачем досье, если есть карточки',
+    ]) {
+      await noteDossierIntent(store, 't2', said, now);
+      const plan = await directDossierPlan(store, 't2', now, active);
+      expect([said, plan]).toEqual([said, undefined]);
+    }
+    for (const said of ['скинь досье по пледам', 'Досье на всех из списка, пожалуйста']) {
+      await noteDossierIntent(store, 't2', said, now);
+      const plan = await directDossierPlan(store, 't2', now, active);
+      expect([said, plan?.confirm]).toEqual([said, DIRECT_DOSSIER_CONFIRM]);
+    }
   });
 
   test('итог хода: отправлено, текст отказа или общий сбой', () => {

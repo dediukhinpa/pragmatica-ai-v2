@@ -10,6 +10,15 @@ import type { DirectPlan } from './direct-tool-call';
  * Отказ инструмента (список не показан, пересобран, просрочен) уходит сотруднику его текстом.
  */
 
+/**
+ * Подтверждение отправки досье (patch-170): слово «досье» бывает и не в просьбе прислать файл.
+ * Код отправляет досье только при уверенном «да» модели.
+ */
+export const DIRECT_DOSSIER_CONFIRM =
+  'Ответь только JSON без пояснений: {"yes":true}, если в реплике сотрудник просит прислать ' +
+  'ему сейчас досье (файл со сведениями) по показанному списку поставщиков; {"yes":false} - ' +
+  'если он отказывается от досье, спрашивает о нём, обсуждает другое или ты не уверен.';
+
 export const DIRECT_DOSSIER_FAIL_TEXT =
   'Не получилось собрать досье по показанному списку. Повторите, пожалуйста, запрос.';
 /** Итог, если файл отправлен, а ход почему-то не закончился инструментом. */
@@ -38,6 +47,7 @@ export async function directDossierPlan(
   return {
     tool: SUPPLIER_DOSSIER_TOOL,
     arguments: { requestId },
+    confirm: DIRECT_DOSSIER_CONFIRM,
     answer: dossierAnswer,
     failText: DIRECT_DOSSIER_FAIL_TEXT,
   };
