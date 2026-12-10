@@ -2186,6 +2186,7 @@ measure() {
     -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro" \
     -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
+    -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
@@ -2231,6 +2232,8 @@ measure() {
     -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
+    -v "$SRC/src/kit/domain/supplier-request-items.ts:/app/project/src/kit/domain/supplier-request-items.ts:ro" \
+    -v "$SRC/src/kit/domain/supplier-request-template.ts:/app/project/src/kit/domain/supplier-request-template.ts:ro" \
     -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro" \
     -v "$SRC/src/kit/domain/turnover-entities.ts:/app/project/src/kit/domain/turnover-entities.ts:ro" \
     -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro" \
@@ -2445,6 +2448,7 @@ measure() {
     -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro" \
     -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
+    -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
@@ -2490,6 +2494,8 @@ measure() {
     -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
+    -v "$SRC/src/kit/domain/supplier-request-items.ts:/app/project/src/kit/domain/supplier-request-items.ts:ro" \
+    -v "$SRC/src/kit/domain/supplier-request-template.ts:/app/project/src/kit/domain/supplier-request-template.ts:ro" \
     -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro" \
     -v "$SRC/src/kit/domain/turnover-entities.ts:/app/project/src/kit/domain/turnover-entities.ts:ro" \
     -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro" \
@@ -2663,6 +2669,7 @@ MOUNTS=(
   -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro"
   -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro"
   -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro"
+  -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro"
   -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro"
@@ -2708,6 +2715,8 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro"
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro"
   -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro"
+  -v "$SRC/src/kit/domain/supplier-request-items.ts:/app/project/src/kit/domain/supplier-request-items.ts:ro"
+  -v "$SRC/src/kit/domain/supplier-request-template.ts:/app/project/src/kit/domain/supplier-request-template.ts:ro"
   -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro"
   -v "$SRC/src/kit/domain/turnover-entities.ts:/app/project/src/kit/domain/turnover-entities.ts:ro"
   -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro"
