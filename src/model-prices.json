@@ -1,0 +1,11 @@
+{
+  "note": "agent-main = OpenRouter deepseek-v4.1-flash, каталог на 10.12.2026 (model-usage.ts)",
+  "currency": "USD",
+  "models": {
+    "agent-main": {
+      "inputPerMillion": 0.12,
+      "outputPerMillion": 0.48,
+      "cacheReadPerMillion": 0.0024
+    }
+  }
+}
