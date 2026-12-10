@@ -1123,3 +1123,113 @@ describe('showMoreSuppliers: описание инструмента и пром
     expect(SHORTLIST_PAGING_PROMPT).toContain('не придумывай');
   });
 });
+
+describe('showMoreSuppliers: источник страницы (patch-155, «найти ещё в интернете»)', () => {
+  type Source = 'any' | 'base' | 'telegram' | 'web';
+  async function moreFrom(target: PagingDeps, number: number, source: Source) {
+    return showMoreSuppliers.execute({ requestId: REQUEST_ID, source }, target, turn(number));
+  }
+
+  test("source='web' при полной базе: только интернет, база не подставляется", async () => {
+    deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    await firstPage(deps);
+    const page1 = await entriesOf(deps);
+    expect(webOf(page1)).toHaveLength(0);
+    const out = await moreFrom(deps, 2, 'web');
+    expect(out.status).toBe('shown');
+    expect(out.source).toBe('web');
+    expect([out.fromBase, out.fromTelegram ?? 0, out.fromWeb]).toEqual([0, 0, SHORTLIST_PAGE_SIZE]);
+    const page = await newPage(deps, page1.length);
+    expect(page.every((entry) => isWebOnlyEntry(entry))).toBe(true);
+    expectNoRepeats(await entriesOf(deps));
+    // Страница без базы об исчерпании базы не судит: следующее «ещё» начнёт с её остатка.
+    expect((await loadPageState(deps.state, REQUEST_ID))?.baseExhausted).toBe(false);
+    const next = await more(deps, 3);
+    expect(next.fromBase).toBe(BASE_LEFTOVER);
+  });
+
+  test("source='web' не повторяет показанных интернет-строк с прежних страниц", async () => {
+    deps = await setup({ base: 6, web: HITS_PER_SEARCH });
+    await firstPage(deps);
+    const page1 = await entriesOf(deps);
+    const shownWeb = webOf(page1).map((entry) => normalizeSupplierName(entry.name));
+    expect(shownWeb.length).toBeGreaterThan(0);
+    const out = await moreFrom(deps, 2, 'web');
+    expect(out.fromBase).toBe(0);
+    const page = await newPage(deps, page1.length);
+    expect(page.some((entry) => shownWeb.includes(normalizeSupplierName(entry.name)))).toBe(false);
+    expectNoRepeats(await entriesOf(deps));
+  });
+
+  test("source='telegram': только канал, без базы и без поиска в интернете", async () => {
+    deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    addChannel(deps, 3);
+    await firstPage(deps);
+    const searched = deps.web.searches.length;
+    const sentBefore = deps.chat.outbox.length;
+    const out = await moreFrom(deps, 2, 'telegram');
+    expect(out.status).toBe('shown');
+    expect([out.fromBase, out.fromTelegram, out.fromWeb]).toEqual([0, 3, 0]);
+    expect(deps.web.searches).toHaveLength(searched);
+    expect(sentText(deps, sentBefore)).toContain('Это все новые подходящие поставщики в Telegram');
+  });
+
+  test("source='any' - как раньше: остаток базы, затем интернет", async () => {
+    deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    await firstPage(deps);
+    const out = await moreFrom(deps, 2, 'any');
+    expect([out.fromBase, out.fromWeb]).toEqual([BASE_LEFTOVER, WEB_AFTER_BASE_LEFTOVER]);
+    expect('source' in out).toBe(false);
+  });
+
+  test('канал не подключён: честный ответ кодом, страницы из базы нет', async () => {
+    deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    await firstPage(deps);
+    const before = await entriesOf(deps);
+    const outbox = deps.chat.outbox.length;
+    const out = await moreFrom(deps, 2, 'telegram');
+    expect(out.status).toBe('source_unavailable');
+    expect(out.shown).toBe(0);
+    expect(out.message).toContain('не подключён');
+    expect(deps.chat.outbox).toHaveLength(outbox);
+    expect(await entriesOf(deps)).toEqual(before);
+  });
+
+  test('поиск в интернете не подключён: source_unavailable, а не «повторите позже»', async () => {
+    deps = await setup({ base: BASE_LARGE, web: 0 });
+    await firstPage(deps);
+    deps.web.failure = new DomainError('not_configured', 'Веб-поиск: интеграция не настроена.');
+    const out = await moreFrom(deps, 2, 'web');
+    expect(out.status).toBe('source_unavailable');
+    expect(out.fromBase).toBe(0);
+    expect(out.message).toContain('Поиск в интернете сейчас не подключён');
+  });
+
+  test('в интернете пусто: честное «новых нет» про интернет, база не показана', async () => {
+    deps = await setup({ base: BASE_LARGE, web: 0, answer: () => [] });
+    await firstPage(deps);
+    const before = await entriesOf(deps);
+    await moreFrom(deps, 2, 'web');
+    const out = await moreFrom(deps, 3, 'web');
+    expect(out.status).toBe('no_new');
+    expect(out.exhausted).toBe(true);
+    expect(out.message).toContain('В интернете новых подходящих поставщиков нет');
+    expect(await entriesOf(deps)).toEqual(before);
+  });
+
+  test('источник входит в ключ идемпотентности, прежний ключ без источника не изменился', () => {
+    const key = showMoreSuppliers.idempotencyKey;
+    if (key === undefined) throw new Error('нет ключа');
+    const plain = key({ requestId: REQUEST_ID, count: SHORTLIST_PAGE_SIZE });
+    expect(plain).toBe(`order-more:${REQUEST_ID}:${SHORTLIST_PAGE_SIZE}`);
+    expect(key({ requestId: REQUEST_ID, count: SHORTLIST_PAGE_SIZE, source: 'web' })).not.toBe(
+      plain,
+    );
+  });
+
+  test('промпт и описание направляют «ещё в интернете» в source=web', () => {
+    expect(SHORTLIST_PAGING_PROMPT).toContain("source='web'");
+    expect(SHORTLIST_PAGING_PROMPT).toContain('source_unavailable');
+    expect(showMoreSuppliers.description).toContain('«ещё в интернете»');
+  });
+});
