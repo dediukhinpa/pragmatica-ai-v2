@@ -63,7 +63,12 @@ import { openMailProposalBlock } from './agents/suppliers/mail-proposal-store';
 import { SUPPLIER_HELP_TEXT } from './agents/suppliers/prompt';
 import { retiredPriceJumpButton } from './kit/app/chat-pump.owned';
 import { pragmatikaRuntime, type PragmatikaRuntime } from './runtime';
-import { noteDiscoveryIntent } from './supplier-discovery-intent';
+import {
+  DISCOVERY_FORCE_BLOCK_ID,
+  DISCOVERY_FORCE_TEXT,
+  noteDiscoveryIntent,
+  pendingBaseRequest,
+} from './supplier-discovery-intent';
 
 /** Тексты отказов и ответов на кнопки (как были в насосе чата до манифеста). */
 export const CHAT_FOREIGN_SCENARIO_TEXT = (owner: string, chatAgent: string): string =>
@@ -622,7 +627,11 @@ export const projectStateBlock: ChatStateBlock = async (threadId, agentId) => {
   await noteEmployeeContact(runtime, threadId, agentId);
   if (agentId !== ORDER_CALC_AGENT_ID) return null;
   const active = await activeRequestBlocks(runtime.orderCalc, threadId);
-  const blocks: SystemContextBlock[] = [...active];
+  // patch-154: просьба о базе в реплике хода - блок-принуждение первым (важнее справок).
+  const force = (await pendingBaseRequest(runtime.state, threadId, runtime.clock.now()))
+    ? [{ id: DISCOVERY_FORCE_BLOCK_ID, text: DISCOVERY_FORCE_TEXT }]
+    : [];
+  const blocks: SystemContextBlock[] = [...force, ...active];
   if (runtime.mailProposals !== undefined) {
     const offer = await openMailProposalBlock(runtime.mailProposals.deps, threadId);
     if (offer !== null) blocks.push(offer);

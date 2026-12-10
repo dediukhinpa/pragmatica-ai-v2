@@ -71,6 +71,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/assembly/repeat-call-guard.ts',
   'src/assembly/supplier-digest-scheme.ts',
   'src/assembly/supplier-template-loader.ts',
+  'src/assembly/tool-summary-guard.ts',
   'src/assembly/turn-runtime-wrap.ts',
   'src/blank-specification.ts',
   'src/chat-hooks.ts',
