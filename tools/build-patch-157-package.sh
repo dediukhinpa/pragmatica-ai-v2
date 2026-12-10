@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Сборка патч-пакета 157, пакет .20 (урезанный: «…для базы» и «повторно» без вызова поиска -
-# честный отказ; см. OWNER-RUNBOOK.md, раздел 1; в
+# Сборка патч-пакета 157, пакет .20 («…для базы» и «повторно» - поиск вызывает код; лимиты
+# сводок 180/300 с; см. OWNER-RUNBOOK.md, раздел 1; в
 # lock
 # меняется только образ app - его основа app-base 1.3.4 та же, что у .19; пересоздаётся один
 # сервис - app, образ проекта 1.3.3-pragmatika.20; из файлов дерева patch.sh заменяет только
@@ -124,15 +124,15 @@ TODO_MARK="TODO(157)"
 # Точка входа разовых команд, подкоманды которой называет OWNER-RUNBOOK.md (если называет).
 CLI_FILE="src/background-cli.ts"
 # Слова, которые OWNER-RUNBOOK.md обязан назвать: проверки, копия .env, откат и живая проверка
-# .20 (урезанный: «…для базы» без вызова findSuppliersForBase - честный отказ, а не выдуманный
-# ответ; «повторно» - так же; код .20 = dd775eb).
+# .20 (код fbce986: «…для базы» и «повторно» - findSuppliersForBase вызывает код, событие
+# direct_tool_call, полный список; сводки не пустые, лимиты 180/300 с).
 RUNBOOK_WORDS=(printenv env-before-patch157 --rollback CHAT_DRAFT_STREAMING
-  PSEUDONYMIZER_THREAD_PER_CALL findSuppliersForBase "честный отказ" повторно
-  "выдуманного ответа")
+  PSEUDONYMIZER_THREAD_PER_CALL findSuppliersForBase direct_tool_call повторно
+  "сводки не пустые" "180/300 с" DIRECT_TOOL_CALL_ENABLED)
 # Новые имена deploy/.env.example, которые только описывают умолчание кода: compose их app не
-# передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. У .20 таких нет
-# (TOOL_SUMMARY_GUARD_ENABLED patch-156 уже есть в .env.example ревизии боя).
-ENV_EXAMPLE_DOC_ONLY=()
+# передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. У .20 - флаг
+# прямого вызова поиска кодом (по умолчанию включён кодом).
+ENV_EXAMPLE_DOC_ONLY=(DIRECT_TOOL_CALL_ENABLED)
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
 # ДОЛЖНЫ совпадать с одноимёнными списками patch.sh (сравниваются построчно, с комментариями).
 # У .20 все пусты: новых переменных app нет (MODEL_PRICES_FILE - строка .env patch-152).

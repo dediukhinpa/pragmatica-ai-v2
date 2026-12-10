@@ -11,7 +11,7 @@
 # deploy/platform/ без изменений), пустые списки строк .env и переменных равны спискам patch.sh,
 # описания умолчаний кода в .env.example (ENV_EXAMPLE_DOC_ONLY: compose их app не передаёт),
 # runbook (printenv, копия .env, откат, живая проверка .20: findSuppliersForBase в треде с
-# прошлыми ответами - честный отказ, «повторно»), запрет секретов, пометки
+# прошлыми ответами - direct_tool_call, «повторно», сводки 180/300 с), запрет секретов, пометки
 # «уточнить» в runbook и заглушки TODO(157) в patch.sh, и что собранный пакет проходит проверки
 # состава и подписей в самом patch.sh.
 # Закреплённые значения (сумма lock .19, ревизия боя, суммы эталонов) сверяются с настоящими
@@ -711,7 +711,7 @@ head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика
   "PROJECT_APP_NEW_VARS в HEAD:deploy/patch-157/patch.sh не тот" \
   "set_list \"\$REPO/deploy/patch-157/patch.sh\" PROJECT_APP_NEW_VARS \"$NEW_KEY=true\""
 for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING \
-  findSuppliersForBase "честный отказ" повторно "выдуманного ответа" \
+  findSuppliersForBase direct_tool_call повторно "сводки не пустые" "180/300 с" \
   "${EXPECT_PAIRS[@]}"; do
   head_case "в runbook нет «$word»" "нет «$word»" \
     "sed -i 's/$word/xx/g' \"\$REPO/deploy/patch-157/OWNER-RUNBOOK.md\""

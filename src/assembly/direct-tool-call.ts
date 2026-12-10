@@ -38,16 +38,27 @@ export const DIRECT_CALL_ID_PREFIX = 'direct_call_';
 /** Предел ответа модели-извлекателя аргументов (токены): JSON из двух полей. */
 const EXTRACT_MAX_TOKENS = 200;
 
+/** Ответ разбора извлечения: действия не просили, ход отдаётся модели. */
+export const TO_MODEL = 'to_model';
+
 /** Что сделать в ходе вместо модели. */
 export interface DirectPlan {
   /** Инструмент, который вызывает код. */
   tool: string;
   /** Готовые аргументы; без них - извлечение моделью (`extract`). */
   arguments?: JsonObject | undefined;
-  /** Извлечение аргументов из реплики: системные правила и схема ответа. */
-  extract?: { rules: string; parse: (value: unknown) => JsonObject | null } | undefined;
-  /** Итог хода по результату инструмента (разобранный JSON или null). */
-  answer: (result: unknown) => string;
+  /**
+   * Извлечение аргументов из реплики: системные правила и разбор ответа. `TO_MODEL` - реплика
+   * не просит действия (вопрос об анкете): ход идёт к модели как обычно (patch-157, .22).
+   */
+  extract?:
+    | { rules: string; parse: (value: unknown) => JsonObject | null | typeof TO_MODEL }
+    | undefined;
+  /**
+   * Итог хода по результату инструмента (разобранный JSON). `TO_MODEL` - итог пишет модель по
+   * результату (письмо: отказ инструмента объясняет она).
+   */
+  answer: (result: unknown) => string | typeof TO_MODEL;
   /** Честный отказ: аргументы не извлечены или результат не разобран. */
   failText: string;
 }
@@ -108,7 +119,7 @@ async function argumentsOf(
   request: ModelRequest,
   plan: DirectPlan,
   options: ModelStreamOptions | undefined,
-): Promise<JsonObject | null> {
+): Promise<JsonObject | null | typeof TO_MODEL> {
   if (plan.arguments !== undefined) return plan.arguments;
   if (plan.extract === undefined) return null;
   try {
@@ -130,19 +141,24 @@ async function argumentsOf(
   }
 }
 
-/** Ответ кода на шаг хода, отданного коду. */
+/** Ответ кода на шаг хода, отданного коду; null - шаг (и весь ход) идёт к модели. */
 async function directStep(
   inner: ModelGateway,
   request: ModelRequest,
   turn: DirectTurn,
   options: ModelStreamOptions | undefined,
-): Promise<ModelResponse> {
+): Promise<ModelResponse | null> {
   const { plan } = turn;
   if (turn.stage === 'failed') {
     return { model: request.model, content: plan.failText, stopReason: 'end_turn' };
   }
   if (turn.stage === 'call') {
     const args = await argumentsOf(inner, request, plan, options);
+    if (args === TO_MODEL) {
+      turn.stage = 'done';
+      emit(plan.tool, TO_MODEL);
+      return null;
+    }
     if (args === null) {
       turn.stage = 'failed';
       emit(plan.tool, 'no_arguments');
@@ -159,6 +175,10 @@ async function directStep(
   turn.stage = 'done';
   const result = toolResultOf(request.messages, turn.callId);
   const text = result === null ? plan.failText : plan.answer(result);
+  if (text === TO_MODEL) {
+    emit(plan.tool, 'answer_to_model');
+    return null;
+  }
   emit(plan.tool, result === null ? 'no_result' : 'answered');
   return { model: request.model, content: text, stopReason: 'end_turn' };
 }
@@ -186,7 +206,10 @@ export class DirectCallGateway implements ModelGateway {
   complete(request: ModelRequest, options?: ModelStreamOptions): Promise<ModelResponse> {
     const turn = activeTurn(request.threadId);
     if (turn === undefined) return this.inner.complete(request, options);
-    return directStep(this.inner, request, turn, options);
+    const inner = this.inner;
+    return directStep(inner, request, turn, options).then(
+      (response) => response ?? inner.complete(request, options),
+    );
   }
 
   stream(request: ModelRequest, options?: ModelStreamOptions): AsyncIterable<ModelStreamEvent> {
@@ -194,7 +217,9 @@ export class DirectCallGateway implements ModelGateway {
     if (turn === undefined) return this.inner.stream(request, options);
     const inner = this.inner;
     return (async function* direct(): AsyncGenerator<ModelStreamEvent> {
-      yield* eventsOf(await directStep(inner, request, turn, options));
+      const response = await directStep(inner, request, turn, options);
+      if (response === null) yield* inner.stream(request, options);
+      else yield* eventsOf(response);
     })();
   }
 }
