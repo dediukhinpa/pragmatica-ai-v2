@@ -1400,9 +1400,12 @@ if [[ -n "$E1" ]]; then
     "echo '${E1%%=*}=x' >\"\$LIVE/secrets.env\""
 fi
 # Опоры строк (ENV_EXPECT_DEFAULT) у app до патча не те или их нет: отказ до изменений, ключ и
-# значение названы (флаги, не секреты). У .32 опор нет - случаи пропускаются.
+# значение названы (флаги, не секреты). Опора, которая сама - новая переменная compose.project.yml
+# (PROJECT_APP_NEW_VARS, у .32 - SUPPLIER_LIST_FILL_ENABLED), до патча не сверяется (как в
+# patch.sh): её проверяют примерка и printenv после замены - случаи пропускаются.
 for pair in "${EXPECT_PAIRS[@]}"; do
   key="${pair%%=*}"
+  [[ " ${NEW_PAIRS[*]%%=*} " != *" $key "* ]] || continue
   bad=false
   [[ "${pair#*=}" != false ]] || bad=true
   [[ "$key" != "$DIGEST_KEY" ]] || bad=current
