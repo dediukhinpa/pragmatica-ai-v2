@@ -120,6 +120,7 @@ const OWNED_ROOT_FILES = [
   'supplier-form-intent.ts',
   'supplier-letter-intent.ts',
   'supplier-contacts-show.ts',
+  'shortlist-reshow.ts',
   // Доработки 01.12.2026, этап «Поиск»: адреса с сайта, сводка, отраслевые сайты и запись
   // контактов без ответа сотрудника (по умолчанию выключена).
   'page-sentences.ts',

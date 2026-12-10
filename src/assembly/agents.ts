@@ -71,6 +71,9 @@ import { directFormPlan, withFormArgsMemory } from './direct-form-plan';
 import { directLetterPlan } from './direct-letter-plan';
 import { directCardsPlan } from './direct-cards-plan';
 import { withSupplierContactsTool } from '../supplier-contacts-show';
+import { clearReshow, withShortlistReshow } from '../shortlist-reshow';
+import { directShortlistPlan, type ShortlistSource } from './direct-shortlist-plan';
+import { loadProposal } from '../agents/order-calc/state';
 import { directConfirmPlan } from './direct-confirm-plan';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
@@ -364,19 +367,31 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   configureInterruptedTurn({ onInterrupted: markInterrupted, log: services.log });
   // patch-157: «… для базы» / «повторно» - поиск вызывает код, модель в ходе не пишет. Ставится
   // ДО страховки итога: её повтор хода снова идёт через прямой вызов, а не к модели.
+  // patch-163: что плану повторного показа шорт-листа нужно о заявке треда.
+  const shortlistSource: ShortlistSource = {
+    activeRequest: (threadId) => activeRequestId(orderCalc, threadId),
+    itemNames: async (requestId) =>
+      (await orderCalc.requests.get(requestId))?.items.map((item) => item.name) ?? null,
+    shortlistVersion: async (requestId) =>
+      (await loadProposal(orderCalc, requestId))?.version ?? null,
+  };
   configureDirectToolCall({
     enabled: project.DIRECT_TOOL_CALL_ENABLED === 'true',
     // .22: анкета - после поиска для базы; только у агента заказов (там пишутся признаки).
-    planFor: async (spec, threadId) =>
-      (await directDiscoveryPlan(state, threadId, clock.now())) ??
-      (spec.id === ORDER_CALC_AGENT_ID
-        ? ((await directCardsPlan(state, threadId, clock.now())) ??
-          (await directConfirmPlan(state, threadId, clock.now())) ??
-          (await directFormPlan(state, threadId, clock.now())) ??
-          (await directLetterPlan(state, threadId, clock.now(), (id) =>
-            activeRequestId(orderCalc, id),
-          )))
-        : undefined),
+    planFor: async (spec, threadId) => {
+      // patch-163: метка повторного показа шорт-листа живёт один ход.
+      clearReshow(threadId);
+      const now = clock.now();
+      const discovery = await directDiscoveryPlan(state, threadId, now);
+      if (discovery !== undefined || spec.id !== ORDER_CALC_AGENT_ID) return discovery;
+      return (
+        (await directCardsPlan(state, threadId, now)) ??
+        (await directConfirmPlan(state, threadId, now)) ??
+        (await directFormPlan(state, threadId, now)) ??
+        (await directLetterPlan(state, threadId, now, (id) => activeRequestId(orderCalc, id))) ??
+        (await directShortlistPlan(state, threadId, now, shortlistSource))
+      );
+    },
     log: services.log,
   });
   // patch-154: итог инструмента без его вызова (сочинённая концовка поиска) не уходит сотруднику.
@@ -1037,8 +1052,9 @@ function declarationsOf(
     withToolCallNotes(
       repeatGuard.wrapDeclaration(
         withFormArgsMemory(
-          // patch-163: контакты поставщика показывает код (`showSupplierContacts`).
-          withSupplierContactsTool(declaration),
+          // patch-163: контакты поставщика показывает код (`showSupplierContacts`); повторный
+          // показ шорт-листа кодом получает свой ключ операции.
+          withShortlistReshow(withSupplierContactsTool(declaration)),
           services.state,
           services.clock,
           services.log,
