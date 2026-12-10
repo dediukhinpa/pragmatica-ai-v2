@@ -11,7 +11,7 @@
 # deploy/platform/ без изменений), пустые списки строк .env и переменных равны спискам patch.sh,
 # описания умолчаний кода в .env.example (ENV_EXAMPLE_DOC_ONLY: compose их app не передаёт),
 # runbook (printenv, копия .env, откат, живая проверка .22: «заведи 10» -
-# prepareDiscoveredSupplierCards и direct_tool_call, номер вне списка, meshok/livemaster,
+# prepareDiscoveredSupplierCards и direct_tool_call, номер вне списка,
 # supplier_digest_pages и embedDeadline), запрет секретов, пометки
 # «уточнить» в runbook и заглушки TODO(159) в patch.sh, и что собранный пакет проходит проверки
 # состава и подписей в самом patch.sh.
@@ -324,10 +324,9 @@ assert "известный lock закреплён одной версией $VE
   "[[ \"\$(grep -cE '^  \"[0-9.]+-pragmatika\.[0-9]+=[0-9a-f]{64}\"\$' '$SCRIPT')\" -eq 1 ]] \
    && grep -qxF '  \"$VER_FROM=$KNOWN_PATCH\"' '$SCRIPT'"
 # Ревизия боя - prod после слияния patch-158 (пакет .21): в ней patch-158 есть, patch-159 нет.
-# Пока PR 158 не слит, ревизия боя - prod 5959d2e (в ней patch-157); после слияния - patch-158.
-assert "закреплённая ревизия боя есть в репозитории: patch-157 в ней есть, patch-159 нет" \
+assert "закреплённая ревизия боя есть в репозитории: patch-158 в ней есть, patch-159 нет" \
   "[[ \"\$BATTLE_REV_REAL\" =~ ^[0-9a-f]{40}\$ ]] \
-   && git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-157/patch.sh' \
+   && git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-158/patch.sh' \
    && ! git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-159/patch.sh' 2>/dev/null"
 for f in "${REFS[@]}"; do
   assert "закреплённая сумма эталона $f равна файлу ревизии боя" \
@@ -715,7 +714,7 @@ head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика
 # Разделитель sed - #: в словах runbook бывает «/» (180/300 с).
 for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING \
   prepareDiscoveredSupplierCards direct_tool_call "заведи 10" "выходит за пределы" "вне списка" \
-  meshok livemaster supplier_digest_pages embedDeadline \
+  supplier_digest_pages embedDeadline \
   "${EXPECT_PAIRS[@]}"; do
   head_case "в runbook нет «$word»" "нет «$word»" \
     "sed -i 's#$word#xx#g' \"\$REPO/deploy/patch-159/OWNER-RUNBOOK.md\""

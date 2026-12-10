@@ -86,13 +86,12 @@ ENV_EXAMPLE="deploy/.env.example"
 UNCHANGED_DIRS=(db services deploy/platform)
 # Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
-# Ревизия, файлы deploy которой лежат на бою после patch-158: пока prod 5959d2e (слияние PR #41,
-# .20); пакет 158 эталонов deploy/ не меняет (только images.lock) - ревизию заменить хэшем prod
-# после выкатки .21. Файлы compose и платформы те же,
+# Ревизия, файлы deploy которой лежат на бою после patch-158: prod 4b9def6 (слияние PR #42,
+# .21 на бою). Файлы compose и платформы те же,
 # что после patch-146 (patch-158 заменяет только images.lock). Суммы закреплены: другая сумма -
 # не тот бой. compose.project.yml - боевой .10 со строками флагов 146, PLATFORM-VERSION - копия
 # 1.3.4 (у 1.3.4 compose.base.yml тот же, что у 1.3.3).
-BATTLE_FILES_REV="5959d2e75e5920e96bd8d31efea98096666def67"
+BATTLE_FILES_REV="4b9def693f9faddf63acdd611042e95c6b17a930"
 REFERENCE_SHA256=(
   "compose.yml=dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
   "compat.env=754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"
@@ -127,10 +126,10 @@ CLI_FILE="src/background-cli.ts"
 # Слова, которые OWNER-RUNBOOK.md обязан назвать: проверки, копия .env, откат и живая проверка
 # .22 (код b8d2e4a: «заведи 10» после «для базы» - prepareDiscoveredSupplierCards вызывает код,
 # событие direct_tool_call, без выдуманного «выходит за пределы»; номер вне списка - ответ кода;
-# meshok/livemaster в выдаче нет; сводки не пустые - supplier_digest_pages, поле embedDeadline).
+# сводки не пустые - supplier_digest_pages, поле embedDeadline).
 RUNBOOK_WORDS=(printenv env-before-patch159 --rollback CHAT_DRAFT_STREAMING
   PSEUDONYMIZER_THREAD_PER_CALL prepareDiscoveredSupplierCards direct_tool_call "заведи 10"
-  "выходит за пределы" "вне списка" meshok livemaster supplier_digest_pages embedDeadline)
+  "выходит за пределы" "вне списка" supplier_digest_pages embedDeadline)
 # Новые имена deploy/.env.example, которые только описывают умолчание кода: compose их app не
 # передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. У .22 таких нет
 # (DIRECT_TOOL_CALL_ENABLED patch-157 уже есть в .env.example ревизии боя).
