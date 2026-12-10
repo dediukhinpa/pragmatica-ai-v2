@@ -103,8 +103,8 @@ export async function saveWorkbook(
   if (input.bytes.length > TEMPLATE_WORKBOOK_MAX_BYTES) {
     throw new DomainError(
       'invalid_input',
-      'Файл слишком большой для обработки (предел около 6 МБ). Попросите сотрудника прислать ' +
-        'файл меньшего размера.',
+      'Файл слишком большой для обработки (предел около 6 МБ). Скажи собеседнику: «Пришлите, ' +
+        'пожалуйста, файл меньшего размера».',
     );
   }
   const { bytes, ...rest } = input;

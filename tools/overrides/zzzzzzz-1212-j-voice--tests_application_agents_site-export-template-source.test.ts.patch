@@ -1,0 +1,11 @@
+--- tests/application/agents/site-export-template-source.test.ts
++++ tests/application/agents/site-export-template-source.test.ts
+@@ -37,7 +37,7 @@
+       siteTemplatePath: 'Сайт/шаблон.xlsx',
+     });
+     expect(result.status).toBe(TEMPLATE_NOT_FOUND);
+-    if (result.status === TEMPLATE_NOT_FOUND) expect(result.message).toContain('прислать');
++    if (result.status === TEMPLATE_NOT_FOUND) expect(result.message).toContain('Пришлите');
+   });
+ 
+   test('путь не настроен или нет источника: тоже template_not_found', async () => {

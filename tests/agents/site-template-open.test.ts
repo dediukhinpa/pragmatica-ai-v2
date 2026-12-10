@@ -47,7 +47,7 @@ describe('prepareCleanTemplate', () => {
     const world = await buildTemplateWorld({ diskBytes: null });
     const out = await prepareCleanTemplate.execute({}, world.deps, world.ctx);
     expect(out.status).toBe('template_not_found');
-    expect(out.message).toContain('прислать');
+    expect(out.message).toContain('Пришлите');
     expect(out.workbookId).toBeUndefined();
   });
 

@@ -1,0 +1,11 @@
+--- src/application/agents/suppliers/pair-notes.ts
++++ src/application/agents/suppliers/pair-notes.ts
+@@ -161,7 +161,7 @@
+     if (UNRESTORED_TOKEN_RE.test(input.text)) {
+       throw new DomainError(
+         'invalid_input',
+-        'В тексте остался служебный токен вместо данных: попросите сотрудника повторить.',
++        'В тексте остался служебный токен вместо данных. Скажи собеседнику: «Повторите, пожалуйста».',
+       );
+     }
+     // Показываем и сохраняем одну и ту же очищенную строку.

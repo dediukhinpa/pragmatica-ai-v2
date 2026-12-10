@@ -370,7 +370,7 @@ async function resolveRequestIdInput(
       } else {
         throw new DomainError(
           'not_found',
-          `Заявка «${record.requestId}» не найдена. Попроси сотрудника уточнить название заявки.`,
+          `Заявка «${record.requestId}» не найдена. Спроси собеседника точное название заявки.`,
         );
       }
     }
