@@ -1158,6 +1158,8 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
   ): WebPage[] {
     const block = siteBlock(site.pages.values());
     if (block !== undefined) input.onBlocked?.(block);
+    // Реально прочитанные страницы сайта (без заглушек) - для «Просмотрено страниц» (patch-150).
+    input.onPagesRead?.(stats.pages);
     this.options.log?.('supplier_digest_pages', {
       scheme: 'v2',
       ...stats,

@@ -518,6 +518,13 @@ function withBlockNote(digest: string | undefined, block: SupplierDigestSiteBloc
   return digest === undefined ? note : `${note}\n${digest}`.slice(0, MAX_ANALYTICS_LENGTH);
 }
 
+/** Страницы для сводки и сколько страниц сайта схема реально прочитала (patch-150). */
+interface DigestPagesRead {
+  pages: readonly WebPage[];
+  /** Нет - схема не сообщила (прежний путь): сводка считает источники. */
+  read?: number;
+}
+
 /**
  * Страницы сайта для сводки. Без схемы v2 (`SUPPLIER_DIGEST_SCHEME=current`) - те же, что
  * прочитаны для кандидата. Схема v2 читает свои; ничего не вышло - прежние страницы.
@@ -527,14 +534,21 @@ async function digestPages(
   context: ToolContext,
   candidate: AddedCandidate,
   progress?: DigestProgress,
-): Promise<readonly WebPage[]> {
+): Promise<DigestPagesRead> {
   const { deps, state } = round;
   const scheme = deps.supplierDigestScheme;
-  if (scheme === undefined) return candidate.pages;
+  if (scheme === undefined) return { pages: candidate.pages };
+  let read: number | undefined;
+  // Прочитанное схемой идёт в сводку, только если её страницы и пошли в сводку.
+  const withRead = (pages: readonly WebPage[]): DigestPagesRead =>
+    read === undefined ? { pages } : { pages, read };
   try {
     const pages = await scheme.readPages(deps, context, {
       hitUrl: candidate.hitUrl,
       query: state.query,
+      onPagesRead: (count: number) => {
+        read = count;
+      },
       ...(progress === undefined
         ? {}
         : {
@@ -547,13 +561,13 @@ async function digestPages(
             },
           }),
     });
-    if (pages.length > 0) return pages;
+    if (pages.length > 0) return withRead(pages);
     // Сайт закрыт заглушкой: прежние страницы кандидата - та же заглушка, модели не отдаются.
-    return progress?.blocked === undefined ? candidate.pages : [];
+    return progress?.blocked === undefined ? { pages: candidate.pages } : withRead([]);
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
     deps.log?.('supplier_digest_pages_failed', { code: codeOf(error) });
-    return candidate.pages;
+    return { pages: candidate.pages };
   }
 }
 
@@ -590,7 +604,7 @@ async function digestOf(
   if (progress !== undefined) progress.stage = 'industry';
   const industry = await readIndustryPages(deps, context, target, round.industry);
   if (progress !== undefined) progress.stage = 'pages';
-  const pages = await digestPages({ ...round, deps }, context, candidate, progress);
+  const { pages, read } = await digestPages({ ...round, deps }, context, candidate, progress);
   // Отраслевым страницам место оставлено заранее: страниц сайта бывает больше предела.
   const own = pages.slice(0, Math.max(0, DIGEST_SOURCES_MAX - industry.length));
   if (progress !== undefined) progress.stage = 'digest';
@@ -598,6 +612,8 @@ async function digestOf(
     name,
     query: state.query,
     pages: [...own, ...industry],
+    // Отраслевые страницы тоже прочитаны: в «Просмотрено страниц» они идут вместе с сайтом.
+    ...(read === undefined ? {} : { pagesRead: read + industry.length }),
   });
   return progress?.blocked === undefined ? digest : withBlockNote(digest, progress.blocked);
 }
