@@ -60,6 +60,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // patch-154: модель выдала итог инструмента без вызова - ход повторён или честный отказ.
   tool_summary_without_call: 'warning',
   tool_summary_required_failed: 'warning',
+  // patch-157: ход с просьбой о поиске для базы отдан коду (инструмент и исход).
+  direct_tool_call: 'info',
   // patch-147, фильтр 2а: поиск по прайсам в отборе списка/анкеты не удался - отбор идёт по
   // категориям, сотруднику сказано «прайсы проверить не удалось»: деградация, не потеря ответа.
   supplier_filter_prices_failed: 'warning',

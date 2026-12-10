@@ -2224,6 +2224,8 @@ measure() {
     -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro" \
     -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro" \
     -v "$SRC/src/assembly/tool-summary-guard.ts:/app/project/src/assembly/tool-summary-guard.ts:ro" \
+    -v "$SRC/src/assembly/direct-tool-call.ts:/app/project/src/assembly/direct-tool-call.ts:ro" \
+    -v "$SRC/src/assembly/direct-discovery-plan.ts:/app/project/src/assembly/direct-discovery-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
@@ -2494,6 +2496,8 @@ measure() {
     -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro" \
     -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro" \
     -v "$SRC/src/assembly/tool-summary-guard.ts:/app/project/src/assembly/tool-summary-guard.ts:ro" \
+    -v "$SRC/src/assembly/direct-tool-call.ts:/app/project/src/assembly/direct-tool-call.ts:ro" \
+    -v "$SRC/src/assembly/direct-discovery-plan.ts:/app/project/src/assembly/direct-discovery-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
@@ -2726,6 +2730,8 @@ MOUNTS=(
   -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro"
   -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro"
   -v "$SRC/src/assembly/tool-summary-guard.ts:/app/project/src/assembly/tool-summary-guard.ts:ro"
+  -v "$SRC/src/assembly/direct-tool-call.ts:/app/project/src/assembly/direct-tool-call.ts:ro"
+  -v "$SRC/src/assembly/direct-discovery-plan.ts:/app/project/src/assembly/direct-discovery-plan.ts:ro"
   -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro"
   -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro"
   -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro"

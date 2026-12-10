@@ -1,0 +1,297 @@
+import { MastraAgentRuntime } from '@business-ai/adapters';
+import type {
+  AgentEvent,
+  AgentRunOptions,
+  AgentRunResult,
+  AgentRunSpec,
+  AgentRuntime,
+  JsonObject,
+  ModelGateway,
+  ModelMessage,
+  ModelRequest,
+  ModelResponse,
+  ModelStreamEvent,
+  ModelStreamOptions,
+} from '@business-ai/core';
+import { extractModelJson } from '../kit/domain/model-answer';
+
+/**
+ * Прямой вызов инструмента кодом (patch-157). Бой 05:57-05:58: на «… для базы» и «…повторно»
+ * модель трижды не вызвала `findSuppliersForBase` и выдумала итог; промпт и блок-принуждение
+ * она игнорирует, выбора инструмента (`tool_choice`) в платформе нет, node_modules не правим.
+ *
+ * Поэтому на ходе, где код распознал просьбу (признаки реплики пишет хук входящих), шаги
+ * «модели» отдаёт код - обёртка шлюза модели рантайма:
+ * 1. первый шаг - вызов инструмента с аргументами плана (`planFor`): тот же путь платформы, что
+ *    у вызова моделью (проверки доступа, идемпотентность, показ списка сотруднику, учёт);
+ * 2. шаг после результата инструмента - короткий итог по статусу результата, его пишет код.
+ * Модель в ходе не пишет ни слова; аргументы без модели не извлечь надёжно (товар в свободной
+ * реплике), поэтому план может попросить модель ТОЛЬКО извлечь их JSON-ответом без инструментов.
+ * В истории треда остаётся настоящий вызов инструмента и его результат, а не выдумка.
+ * Не трогаются: дочерние ходы, плановые запуски, агенты без инструмента плана.
+ */
+
+/** Событие журнала: ход отдан коду (инструмент и исход), без текста реплики. */
+export const DIRECT_TOOL_CALL_EVENT = 'direct_tool_call';
+/** Префикс id вызова, который выдал код (по нему шаг итога находит свой результат). */
+export const DIRECT_CALL_ID_PREFIX = 'direct_call_';
+/** Предел ответа модели-извлекателя аргументов (токены): JSON из двух полей. */
+const EXTRACT_MAX_TOKENS = 200;
+
+/** Что сделать в ходе вместо модели. */
+export interface DirectPlan {
+  /** Инструмент, который вызывает код. */
+  tool: string;
+  /** Готовые аргументы; без них - извлечение моделью (`extract`). */
+  arguments?: JsonObject | undefined;
+  /** Извлечение аргументов из реплики: системные правила и схема ответа. */
+  extract?: { rules: string; parse: (value: unknown) => JsonObject | null } | undefined;
+  /** Итог хода по результату инструмента (разобранный JSON или null). */
+  answer: (result: unknown) => string;
+  /** Честный отказ: аргументы не извлечены или результат не разобран. */
+  failText: string;
+}
+
+/** План хода треда для агента или undefined (ход обычный). */
+export type DirectPlanOf = (
+  spec: AgentRunSpec,
+  threadId: string,
+) => Promise<DirectPlan | undefined>;
+
+type DirectLog = (event: string, fields?: Record<string, string | number>) => void;
+
+interface DirectOptions {
+  enabled: boolean;
+  planFor?: DirectPlanOf | undefined;
+  log?: DirectLog | undefined;
+}
+
+const current: DirectOptions = { enabled: false, planFor: undefined, log: undefined };
+
+/** Ход треда, отданный коду: план и стадия. */
+interface DirectTurn {
+  plan: DirectPlan;
+  /** `failed` - аргументов нет: любой следующий шаг хода (повтор страховки) - тот же отказ. */
+  stage: 'call' | 'answer' | 'done' | 'failed';
+  callId: string;
+}
+
+const turns = new Map<string, DirectTurn>();
+let callCounter = 0;
+
+function emit(tool: string, outcome: string): void {
+  try {
+    current.log?.(DIRECT_TOOL_CALL_EVENT, { tool, outcome });
+  } catch {
+    // Журнал вторичен.
+  }
+}
+
+/** Текст последней реплики сотрудника в запросе. */
+function lastUserText(messages: readonly ModelMessage[]): string {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role === 'user') return message.content;
+  }
+  return '';
+}
+
+/** Результат инструмента по id вызова (JSON или null). */
+function toolResultOf(messages: readonly ModelMessage[], callId: string): unknown {
+  const message = messages.find((item) => item.role === 'tool' && item.toolCallId === callId);
+  return message === undefined ? null : extractModelJson(message.content);
+}
+
+/** Аргументы плана: готовые или извлечённые моделью из реплики; null - не вышло. */
+async function argumentsOf(
+  inner: ModelGateway,
+  request: ModelRequest,
+  plan: DirectPlan,
+  options: ModelStreamOptions | undefined,
+): Promise<JsonObject | null> {
+  if (plan.arguments !== undefined) return plan.arguments;
+  if (plan.extract === undefined) return null;
+  try {
+    const reply = await inner.complete(
+      {
+        model: request.model,
+        threadId: request.threadId,
+        messages: [
+          { role: 'system', content: plan.extract.rules },
+          { role: 'user', content: lastUserText(request.messages) },
+        ],
+        maxTokens: EXTRACT_MAX_TOKENS,
+      },
+      options,
+    );
+    return plan.extract.parse(extractModelJson(reply.content));
+  } catch {
+    return null;
+  }
+}
+
+/** Ответ кода на шаг хода, отданного коду. */
+async function directStep(
+  inner: ModelGateway,
+  request: ModelRequest,
+  turn: DirectTurn,
+  options: ModelStreamOptions | undefined,
+): Promise<ModelResponse> {
+  const { plan } = turn;
+  if (turn.stage === 'failed') {
+    return { model: request.model, content: plan.failText, stopReason: 'end_turn' };
+  }
+  if (turn.stage === 'call') {
+    const args = await argumentsOf(inner, request, plan, options);
+    if (args === null) {
+      turn.stage = 'failed';
+      emit(plan.tool, 'no_arguments');
+      return { model: request.model, content: plan.failText, stopReason: 'end_turn' };
+    }
+    turn.stage = 'answer';
+    return {
+      model: request.model,
+      content: '',
+      toolCalls: [{ id: turn.callId, name: plan.tool, arguments: args }],
+      stopReason: 'tool_use',
+    };
+  }
+  turn.stage = 'done';
+  const result = toolResultOf(request.messages, turn.callId);
+  const text = result === null ? plan.failText : plan.answer(result);
+  emit(plan.tool, result === null ? 'no_result' : 'answered');
+  return { model: request.model, content: text, stopReason: 'end_turn' };
+}
+
+/** Поток из готового ответа: те же события, что у шлюза. */
+async function* eventsOf(response: ModelResponse): AsyncGenerator<ModelStreamEvent> {
+  if (response.content !== '') yield { type: 'text_delta', text: response.content };
+  for (const call of response.toolCalls ?? []) {
+    yield { type: 'tool_call_start', id: call.id, name: call.name };
+    yield { type: 'tool_call_end', call };
+  }
+  yield { type: 'stop', model: response.model, reason: response.stopReason ?? 'end_turn' };
+}
+
+/** Активный ход треда, отданный коду (и ещё не законченный). */
+function activeTurn(threadId: string): DirectTurn | undefined {
+  const turn = turns.get(threadId);
+  return turn !== undefined && turn.stage !== 'done' ? turn : undefined;
+}
+
+/** Обёртка шлюза рантайма: шаги хода, отданного коду, отвечает код; прочее - как было. */
+export class DirectCallGateway implements ModelGateway {
+  constructor(readonly inner: ModelGateway) {}
+
+  complete(request: ModelRequest, options?: ModelStreamOptions): Promise<ModelResponse> {
+    const turn = activeTurn(request.threadId);
+    if (turn === undefined) return this.inner.complete(request, options);
+    return directStep(this.inner, request, turn, options);
+  }
+
+  stream(request: ModelRequest, options?: ModelStreamOptions): AsyncIterable<ModelStreamEvent> {
+    const turn = activeTurn(request.threadId);
+    if (turn === undefined) return this.inner.stream(request, options);
+    const inner = this.inner;
+    return (async function* direct(): AsyncGenerator<ModelStreamEvent> {
+      yield* eventsOf(await directStep(inner, request, turn, options));
+    })();
+  }
+}
+
+/** Ход сотрудника (то же правило, что у страховки итога). */
+function isEmployeeTurn(options: AgentRunOptions | undefined): boolean {
+  const context = options?.context;
+  if (context === undefined) return true;
+  if (context.mode === 'call') return false;
+  if ((context.depth ?? 0) > 0) return false;
+  return context.initiator?.kind !== 'scheduler';
+}
+
+/** Поставить обёртку шлюза экземпляру рантайма (поле `models` платформы). */
+function ensureGateway(runtime: unknown): boolean {
+  const target = runtime as { models?: unknown };
+  const models = target.models;
+  if (models instanceof DirectCallGateway) return true;
+  if (typeof models !== 'object' || models === null) return false;
+  target.models = new DirectCallGateway(models as ModelGateway);
+  return true;
+}
+
+/** Открыть ход, отданный коду, если для него есть план. */
+async function openDirectTurn(
+  runtime: unknown,
+  spec: AgentRunSpec,
+  threadId: string,
+  options: AgentRunOptions | undefined,
+): Promise<boolean> {
+  turns.delete(threadId);
+  if (!current.enabled || !isEmployeeTurn(options) || current.planFor === undefined) return false;
+  let plan: DirectPlan | undefined;
+  try {
+    plan = await current.planFor(spec, threadId);
+  } catch {
+    emit('unknown', 'plan_failed');
+    return false;
+  }
+  if (plan === undefined) return false;
+  const tool = plan.tool;
+  if (!spec.tools.some((item) => item.name === tool)) return false;
+  if (!ensureGateway(runtime)) {
+    emit(tool, 'no_gateway');
+    return false;
+  }
+  callCounter += 1;
+  turns.set(threadId, { plan, stage: 'call', callId: `${DIRECT_CALL_ID_PREFIX}${callCounter}` });
+  return true;
+}
+
+type WrappedMethods = Pick<AgentRuntime, 'run' | 'stream'>;
+const INSTALLED = Symbol.for('pragmatika.directToolCall.installed');
+
+function install(): void {
+  const proto = MastraAgentRuntime.prototype as unknown as WrappedMethods &
+    Record<symbol, boolean | undefined>;
+  if (proto[INSTALLED] === true) return;
+  const { run, stream } = proto;
+  proto.run = async function directRun(
+    this: AgentRuntime,
+    spec: AgentRunSpec,
+    threadId: string,
+    input: string,
+    options?: AgentRunOptions,
+  ): Promise<AgentRunResult> {
+    await openDirectTurn(this, spec, threadId, options);
+    try {
+      return await run.call(this, spec, threadId, input, options);
+    } finally {
+      turns.delete(threadId);
+    }
+  };
+  proto.stream = function directStream(
+    this: AgentRuntime,
+    spec: AgentRunSpec,
+    threadId: string,
+    input: string,
+    options?: AgentRunOptions,
+  ): AsyncIterable<AgentEvent> {
+    const self = this;
+    return (async function* direct(): AsyncGenerator<AgentEvent> {
+      await openDirectTurn(self, spec, threadId, options);
+      try {
+        yield* stream.call(self, spec, threadId, input, options);
+      } finally {
+        turns.delete(threadId);
+      }
+    })();
+  };
+  proto[INSTALLED] = true;
+}
+
+/** Настроить прямой вызов (сборка агентов); выключатель действует сразу. */
+export function configureDirectToolCall(options: DirectOptions): void {
+  current.enabled = options.enabled;
+  current.planFor = options.planFor;
+  current.log = options.log;
+  install();
+}
