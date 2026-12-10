@@ -40,22 +40,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6294,
+        "inputTokens": 6553,
         "outputTokens": 108
       },
       "latencyMs": 650,
-      "requestHash": "fe8a630fb69ab26d04fbb13f582750169e7d7d9920f0c92bf93dd77f89e8841d"
+      "requestHash": "9fdb06713f63efdb119aecbbbc99f760de05d25326e9753afde428503d00b72f"
     },
     {
       "content": "Акт сверки выпущен",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 6636,
+        "inputTokens": 6895,
         "outputTokens": 5
       },
       "latencyMs": 650,
-      "requestHash": "110c23b338b98151f1e766a71f36dd3f1649d8883bb3e241b79b2e44b100b67f"
+      "requestHash": "98595a6d1b5c62cd4a04b23fe18e302fc0845ffd31ece5d36ae8ca08a1fd50c6"
     }
   ],
   "synthetic": true

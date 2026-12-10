@@ -11,7 +11,11 @@ import type { Embedder } from '@business-ai/core';
 
 import type { OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import { readCandidatePages } from '../../src/agents/order-calc/web-page-facts';
-import { SiteDigestSchemeV2, type DigestPagePicker } from '../../src/supplier-digest-v2';
+import {
+  SiteDigestSchemeV2,
+  type DigestNextPicker,
+  type DigestPagePicker,
+} from '../../src/supplier-digest-v2';
 import type { SiteEntry, SiteQuery } from './sites-tsv';
 
 /*
@@ -30,6 +34,8 @@ export interface SchemeInput {
   sitemapReader?: WebPageReader | undefined;
   /** Выбор страниц моделью (схема v2 с `--model`); нет - по словам. */
   picker?: DigestPagePicker | undefined;
+  /** Агентное чтение (`SUPPLIER_DIGEST_AGENTIC=true` в окружении с `--model`, patch-147). */
+  next?: DigestNextPicker | undefined;
   /** Эмбеддинги (`--embeddings-url`); нет - куски по словам. */
   embedder?: Embedder | undefined;
 }
@@ -107,6 +113,7 @@ export const v2Scheme: ReadScheme = async (input) => {
   const scheme = new SiteDigestSchemeV2({
     sitemapReader: input.sitemapReader,
     picker: input.picker,
+    next: input.next,
     embedder: input.embedder,
     log: (event, fields) => log(event, fields),
   });

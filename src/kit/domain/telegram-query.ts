@@ -195,6 +195,14 @@ function wordInText(word: string, text: string): boolean {
 }
 
 /**
+ * Общие с фильтром товарной группы поставщиков (patch-147): то же сравнение слов по основам, с
+ * окончаниями и беглой гласной, и то же правило «прилагательное или нет» для главного слова.
+ */
+export const isAdjectiveWord = isAdjective;
+export const wordStemVariants = stemVariants;
+export const wordInPhrase = wordInText;
+
+/**
  * Оценка поста для одной позиции: главное слово весит `HEAD_WEIGHT`, плюс доля найденных
  * остальных слов (0..1).
  */

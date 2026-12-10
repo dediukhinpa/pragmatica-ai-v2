@@ -35,6 +35,7 @@ import {
   shortlistHeaderLines,
   shortlistTitleLines,
   showSuppliers,
+  siteBlockedNotes,
   sourceLabel,
   uncheckedNotes,
 } from './shortlist-message';
@@ -176,6 +177,7 @@ function buildChoiceParts(
     ...notes,
     ...partialWebNote(proposal.sources),
     ...uncheckedNotes(proposal.entries),
+    ...siteBlockedNotes(proposal.entries),
     ...(reminder === undefined ? [] : [reminder]),
     ...(photoHint === undefined ? [] : [photoHint]),
     CHOICE_PROMPT,

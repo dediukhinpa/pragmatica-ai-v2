@@ -247,8 +247,10 @@ describe('каждый xlsx проекта - в общем виде', () => {
     ]);
     const all = texts(bytes);
     expect(all).toContain('0012345678');
-    expect(all).toContain('услуги по нанесению');
-    expect(all).toContain(LONG.trim());
+    // Вида поставщика и краткой сводки в файле нет: решение 7 patch-141 отменено владельцем
+    // 09.12 (patch-147).
+    expect(all).not.toContain('услуги по нанесению');
+    expect(all).not.toContain(LONG.trim());
     // Блок «Оценка поставщика» (patch-145): ОКВЭД текстом с нулём, оборот по годам.
     expect(all).toContain('Оценка поставщика: основной ОКВЭД');
     expect(all).toContain('01.10');

@@ -109,6 +109,8 @@ const OWNED_ROOT_FILES = [
   'supplier-discovery.ts',
   'supplier-site-contacts.ts',
   'contact-values-prompt.ts',
+  // patch-147: маршрут «пополнение базы или заявка» (признаки реплики хода).
+  'supplier-discovery-intent.ts',
   'supplier-discovery-state.ts',
   // Доработки 01.12.2026, этап «Поиск»: адреса с сайта, сводка, отраслевые сайты и запись
   // контактов без ответа сотрудника (по умолчанию выключена).
@@ -138,6 +140,11 @@ const OWNED_ROOT_FILES = [
   'supplier-kinds-backfill-cli.ts',
   // patch-143 Z6: вид карточек без вида при составлении шорт-листа.
   'shortlist-supplier-kinds.ts',
+  // patch-147: пустые шаблоны для сотрудника - «[ЗАПОЛНИТЬ]» вместо сырых меток {{...}}.
+  'template-blank.ts',
+  'template-blank-tags.ts',
+  // patch-147: общий маркер незаполненного поля (тот же файл в шаблонах и в реестре).
+  'unfilled-field-marker.ts',
   // П.1 от 07.12: разовая разметка типов поставщиков по Bitrix24 и список «прочих» в Word.
   'supplier-types-bitrix.ts',
   'background-supplier-types.ts',

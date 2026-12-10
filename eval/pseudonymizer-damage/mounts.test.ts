@@ -87,7 +87,7 @@ function changedSinceImage(): Set<string> {
   ]);
 }
 
-describe('тома замера порчи псевдонимизатором на образе .8 (patch-145)', () => {
+describe('тома замера порчи псевдонимизатором на образе .9 (patch-145; тома от .9)', () => {
   test('команда RUNBOOK 5ч монтирует ровно каталог инструмента и список файлов, :ro', () => {
     const mounted = volumes(section());
     expect(mounted.map(([source]) => source).sort()).toEqual(

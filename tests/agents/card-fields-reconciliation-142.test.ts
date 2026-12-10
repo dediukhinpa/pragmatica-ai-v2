@@ -25,7 +25,8 @@ import {
  * Сверка полей карточки (patch-142, исполнитель C): вход правки карточки (= поля инструкции в
  * карточке) -> анкета -> файл карточек шорт-листа. Тест общий для анкеты и файла: поле, которого
  * нет ни в одной из них и нет в списке исключений с причиной, - красный тест. Поля, скрытые 08.12,
- * обязаны быть и в анкете, и в файле (решение 7); руководитель - контактом с ролью (решение 17).
+ * - ни в анкете, ни в файле (решение 7 отменено владельцем 09.12, patch-147); руководитель -
+ * контактом с ролью (решение 17).
  */
 
 const RECORD_FIELDS: Readonly<Record<FormRecordSheet, string>> = {
@@ -113,7 +114,7 @@ const EVALUATION_PATHS = [
   'employeeCount',
 ] as const;
 
-/** Поля, скрытые от сотрудника 08.12 (решение 7 patch-141: показывать в анкете и файле). */
+/** Поля, скрытые от сотрудника 08.12 (patch-147: снова скрыты в анкете и файле). */
 const HIDDEN_0812 = [
   'supplierKinds',
   'analytics',
@@ -148,10 +149,12 @@ describe('сверка полей карточки: анкета и файл к�
     }
   });
 
-  test('поля, скрытые 08.12, - и в анкете, и в файле (решение 7)', () => {
-    for (const path of HIDDEN_0812) {
-      expect(form.has(path)).toBe(true);
-      expect(file.has(path)).toBe(true);
+  test('поля, скрытые 08.12, - ни в анкете, ни в файле (решение 7 отменено, patch-147)', () => {
+    for (const path of [...HIDDEN_0812, 'contacts.isPrimary']) {
+      expect(form.has(path)).toBe(false);
+      expect(file.has(path)).toBe(false);
+      expect(FORM_EXCLUDED_FIELDS[path]?.length ?? 0).toBeGreaterThan(0);
+      expect(SHORTLIST_CARD_FILE_EXCLUDED[path]?.length ?? 0).toBeGreaterThan(0);
     }
   });
 
@@ -170,7 +173,6 @@ describe('сверка полей карточки: анкета и файл к�
     );
     expect(onlyFile).toContain('bankName');
     expect(onlyFile).not.toContain('strengths');
-    expect(onlyFile).not.toContain('analytics');
   });
 
   test('оценка (раздел 9) - в анкете и в файле, банка и заметок в файле нет (patch-145)', () => {

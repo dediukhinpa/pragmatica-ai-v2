@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ACTION_EXPORT_SUPPLIERS } from '../../kit/domain/access.owned';
-import { DomainError, isDomainError } from '@business-ai/core';
+import { CancelledError, DomainError, failureName, isDomainError } from '@business-ai/core';
 import {
   SUPPLIER_STATUSES,
   cardStatuses,
@@ -19,8 +19,11 @@ import {
   cardInCategoryGroup,
   categoryGroupOf,
   categoryGroupSentence,
+  categoryGroupValues,
   type CategoryGroup,
 } from '../../kit/domain/category-groups';
+import { SERVICE_WORDS } from '../../kit/domain/product-search';
+import { isAdjectiveWord, wordInPhrase, wordStemVariants } from '../../kit/domain/telegram-query';
 import { SUPPLIER_AUDIT_EXPORT, type SupplierCardsDeps, type SupplierCardsHost } from './deps';
 import {
   resolveSupplierColumn,
@@ -89,6 +92,17 @@ const SAY_SENT_TEXT =
 const SAY_SENT_GROUP_TEXT =
   'Скажи сотруднику коротко, что отправил файл, какие в нём поля и по каким словам искала; ' +
   'значения не пересказывай.';
+/** Отбор по словам отличается от прежнего (patch-147): сотруднику - как отобраны поставщики. */
+const SAY_SENT_SELECTION_TEXT =
+  'Скажи сотруднику коротко, что отправил файл, какие в нём поля и как отобраны поставщики ' +
+  '(по категории и по прайсам, по какому слову); значения не пересказывай.';
+
+/** Подсказка модели после отправки: по группе, по словам с ослаблением или прайсами, прежняя. */
+function saySentText(group: CategoryGroup | undefined, selectionNote: string): string {
+  if (group !== undefined) return SAY_SENT_GROUP_TEXT;
+  return selectionNote === '' ? SAY_SENT_TEXT : SAY_SENT_SELECTION_TEXT;
+}
+
 const TOO_MANY_TEXT =
   `Подходящих поставщиков больше ${SUPPLIER_EXPORT_MAX_ROWS}: файл не создан. ` +
   'Предложи сотруднику сузить выборку (статус, товарная группа, бренд, часть названия).';
@@ -166,23 +180,190 @@ export function supplierFilterGroupAudit(group: CategoryGroup | undefined): stri
 }
 
 /**
- * Проверка карточки по фильтру сотрудника: условия действуют вместе. Товарная группа - прежняя
- * подстрока в категориях либо, если запрос - группа из словаря, любой её член по началу слова
- * в категориях, видах персонализации и технологиях карточки.
+ * Как искалась товарная группа фильтра словами (patch-147): `strict` - все значимые слова
+ * фразы по основам, `relaxed` - только главное существительное (строгий отбор по категориям
+ * никого не нашёл).
  */
-export function matchesSupplierFilter(card: SupplierCard, input: SupplierListFilter): boolean {
+export type CategoryMatchMode = 'strict' | 'relaxed';
+
+/** Слова товарной группы фильтра: фраза сотрудника, значимые слова и главное из них. */
+export interface CategoryWords {
+  phrase: string;
+  all: readonly string[];
+  head: string;
+}
+
+/** Короче слово в товарной группе не значимо («с», «и», «в»). */
+const CATEGORY_WORD_MIN_LENGTH = 3;
+/** Предел поставщиков из прайсов на один отбор: больше анкета и выгрузка не берут. */
+const PRICE_SUPPLIERS_MAX = SUPPLIER_EXPORT_MAX_ROWS;
+
+/**
+ * Значимые слова товарной группы и главное существительное (первое слово, которое не
+ * прилагательное; одни прилагательные - последнее). Группа из словаря, пустой фильтр или фраза
+ * без значимых слов - undefined: тогда действует прежний отбор.
+ */
+export function supplierCategoryWords(input: SupplierListFilter): CategoryWords | undefined {
+  const phrase = (input.category ?? '').trim();
+  if (phrase === '' || supplierFilterGroup(input) !== undefined) return undefined;
+  const words = foldText(phrase)
+    .split(/[^\p{L}\p{N}-]+/u)
+    .filter(
+      (word) =>
+        Array.from(word).length >= CATEGORY_WORD_MIN_LENGTH &&
+        !SERVICE_WORDS.has(word) &&
+        !/^\d+$/u.test(word),
+    );
+  const all = [...new Set(words)];
+  if (all.length === 0) return undefined;
+  const head = all.find((word) => !isAdjectiveWord(word)) ?? all.at(-1) ?? '';
+  return { phrase, all, head };
+}
+
+/** Тип, часть названия и бренд: условия фильтра, кроме товарной группы. */
+function matchesOtherFilters(card: SupplierCard, input: SupplierListFilter): boolean {
   const status: SupplierStatus | undefined = input.status;
   // У поставщика может быть несколько типов: он подходит, если среди них есть нужный.
   if (status !== undefined && !cardStatuses(card).includes(status)) return false;
   const query = foldText(input.query ?? '');
   if (query !== '' && !foldText(card.name).includes(query)) return false;
-  const category = foldText(input.category ?? '');
-  if (category !== '' && !includesFolded(card.supplies.categories, category)) {
-    const group = supplierFilterGroup(input);
-    if (group === undefined || !cardInCategoryGroup(group, card)) return false;
-  }
   const brand = foldText(input.brand ?? '');
   return brand === '' || includesFolded(card.supplies.brands, brand);
+}
+
+/**
+ * Товарная группа карточки: прежняя подстрока в категориях; группа из словаря - любой её член;
+ * иначе слова фразы по основам (с окончаниями и беглой гласной, тем же сравнением, что у постов
+ * каналов) в категориях, видах персонализации и технологиях. `relaxed` - только главное слово.
+ */
+export function matchesSupplierCategory(
+  card: SupplierCard,
+  input: SupplierListFilter,
+  mode: CategoryMatchMode = 'strict',
+): boolean {
+  const category = foldText(input.category ?? '');
+  if (category === '' || includesFolded(card.supplies.categories, category)) return true;
+  const group = supplierFilterGroup(input);
+  if (group !== undefined) return cardInCategoryGroup(group, card);
+  const words = supplierCategoryWords(input);
+  if (words === undefined) return false;
+  const wanted = mode === 'relaxed' ? [words.head] : words.all;
+  const values = categoryGroupValues(card);
+  return wanted.every((word) => values.some((value) => wordInPhrase(word, value)));
+}
+
+/**
+ * Проверка карточки по фильтру сотрудника: условия действуют вместе. Товарная группа - см.
+ * `matchesSupplierCategory`.
+ */
+export function matchesSupplierFilter(
+  card: SupplierCard,
+  input: SupplierListFilter,
+  mode: CategoryMatchMode = 'strict',
+): boolean {
+  return matchesOtherFilters(card, input) && matchesSupplierCategory(card, input, mode);
+}
+
+/** Поставщики с товаром группы в прайсах; `failed` - поиск по прайсам не удался. */
+export interface PriceMatches {
+  ids: ReadonlySet<string>;
+  failed: boolean;
+}
+
+/**
+ * Поставщики, у которых товар фразы есть в прайсах: те же основы слов, поиск по началу слова
+ * (`searchSuppliersByProduct`, запрос только на чтение с пределом). Без слов или без прайсов -
+ * пусто. Сбой поиска не ломает отбор по категориям: пусто с пометкой.
+ */
+export async function priceSupplierMatches(
+  deps: SupplierCardsDeps,
+  input: SupplierListFilter,
+  mode: CategoryMatchMode,
+): Promise<PriceMatches> {
+  const words = supplierCategoryWords(input);
+  if (deps.prices === undefined || words === undefined) return { ids: new Set(), failed: false };
+  const wanted = mode === 'relaxed' ? [words.head] : words.all;
+  const query = wanted.map((word) => wordStemVariants(word)[0] ?? word).join(' ');
+  try {
+    const items = await deps.prices.searchSuppliersByProduct(query, PRICE_SUPPLIERS_MAX, {
+      wordStart: true,
+    });
+    return { ids: new Set(items.map((item) => item.supplierId)), failed: false };
+  } catch (error) {
+    if (error instanceof CancelledError) throw error;
+    deps.log?.('supplier_filter_prices_failed', { code: failureName(error) });
+    return { ids: new Set(), failed: true };
+  }
+}
+
+/** Откуда карточка в отборе: по категории, по прайсу или не подходит (null). */
+export function supplierMatchSource(
+  card: SupplierCard,
+  input: SupplierListFilter,
+  mode: CategoryMatchMode,
+  prices: PriceMatches,
+): 'category' | 'price' | null {
+  if (!matchesOtherFilters(card, input)) return null;
+  if (matchesSupplierCategory(card, input, mode)) return 'category';
+  return prices.ids.has(card.id) ? 'price' : null;
+}
+
+/** Итог отбора по товарной группе для сводки сотруднику и журнала (только числа). */
+export interface CategorySelection {
+  words: CategoryWords | undefined;
+  mode: CategoryMatchMode;
+  byCategory: number;
+  byPrice: number;
+  pricesFailed: boolean;
+}
+
+/**
+ * Нужен второй проход с главным словом: строгий отбор по категориям не нашёл ни одной карточки
+ * (`categoryHits` - совпадения по категории до прочих условий отбора), а слов во фразе больше
+ * одного, то есть ослабление что-то меняет.
+ */
+export function shouldRelaxCategory(
+  words: CategoryWords | undefined,
+  categoryHits: number,
+): boolean {
+  return words !== undefined && words.all.length > 1 && categoryHits === 0;
+}
+
+/** Отбор отличается от прежнего (ослабление, прайсы, сбой прайсов): сказать сотруднику. */
+function selectionIsNotable(selection: CategorySelection): boolean {
+  return selection.mode === 'relaxed' || selection.byPrice > 0 || selection.pricesFailed;
+}
+
+/**
+ * Что дописать в сводку для сотрудника: честно об ослаблении и «по категории N, по прайсам M».
+ * Прежний отбор (всё по категориям строго, прайсы ничего не добавили) - '' (сводка байт в байт).
+ */
+export function supplierSelectionNote(selection: CategorySelection): string {
+  const words = selection.words;
+  if (words === undefined || !selectionIsNotable(selection)) return '';
+  const relaxed =
+    selection.mode === 'relaxed'
+      ? ` Точно «${words.phrase}» в категориях нет; взяла всех с «${words.head}» - ` +
+        `${selection.byCategory}.`
+      : '';
+  const failed = selection.pricesFailed ? ' Прайсы проверить не удалось.' : '';
+  return `${relaxed} По категории ${selection.byCategory}, по прайсам ${selection.byPrice}.${failed}`;
+}
+
+/** Пустой отбор после ослабления: по каким словам искала. Без ослабления - ''. */
+export function supplierEmptyNote(selection: CategorySelection): string {
+  const words = selection.words;
+  if (words === undefined || selection.mode !== 'relaxed') return '';
+  return ` Искала «${words.phrase}», затем «${words.head}» - в категориях и прайсах никого.`;
+}
+
+/** Поле журнала: режим и числа отбора (без слов фильтра); прежний отбор - ничего. */
+export function supplierSelectionAudit(selection: CategorySelection): string {
+  if (!selectionIsNotable(selection)) return '';
+  return (
+    ` match=${selection.mode} byCategory=${selection.byCategory}` +
+    ` byPrice=${selection.byPrice}${selection.pricesFailed ? ' prices=failed' : ''}`
+  );
 }
 
 /**
@@ -243,7 +424,7 @@ interface ExportRow {
 }
 
 type Collected =
-  | { kind: 'ok'; rows: ExportRow[] }
+  | { kind: 'ok'; rows: ExportRow[]; byCategory: number; byPrice: number }
   | { kind: 'too_many' }
   | { kind: 'too_large' };
 
@@ -262,8 +443,11 @@ async function collectRows(
   deps: SupplierCardsDeps,
   input: ExportInput,
   columns: readonly SupplierTemplateColumn[],
+  mode: CategoryMatchMode,
+  prices: PriceMatches,
 ): Promise<Collected> {
   const rows: ExportRow[] = [];
+  const counts = { category: 0, price: 0 };
   let size = columns.reduce((sum, column) => sum + column.header.length, 0);
   let after: string | null = null;
   let reachedEnd = false;
@@ -277,7 +461,9 @@ async function collectRows(
     after = last.id;
     const batch = await deps.suppliers.getCards(suppliers.map((supplier) => supplier.id));
     for (const card of batch) {
-      if (!matchesSupplierFilter(card, input)) continue;
+      const source = supplierMatchSource(card, input, mode, prices);
+      if (source === null) continue;
+      counts[source] += 1;
       const cells = columns.map((column) => cardCellValue(card, column.key));
       size += cells.reduce((sum: number, cell) => sum + cellLength(cell), 0);
       if (size > SIZE_ESTIMATE_MAX_CHARS) return { kind: 'too_large' };
@@ -286,7 +472,37 @@ async function collectRows(
     }
     reachedEnd = suppliers.length < PAGE_SIZE;
   }
-  return reachedEnd ? { kind: 'ok', rows } : { kind: 'too_many' };
+  if (!reachedEnd) return { kind: 'too_many' };
+  return { kind: 'ok', rows, byCategory: counts.category, byPrice: counts.price };
+}
+
+/**
+ * Отбор выгрузки (patch-147): сначала все слова товарной группы по основам и прайсы с ними же;
+ * нет ни одной карточки по категории - второй проход по главному слову.
+ */
+async function selectRows(
+  deps: SupplierCardsDeps,
+  input: ExportInput,
+  columns: readonly SupplierTemplateColumn[],
+): Promise<{ collected: Collected; selection: CategorySelection }> {
+  const words = supplierCategoryWords(input);
+  let mode: CategoryMatchMode = 'strict';
+  let prices = await priceSupplierMatches(deps, input, mode);
+  let collected = await collectRows(deps, input, columns, mode, prices);
+  if (collected.kind === 'ok' && shouldRelaxCategory(words, collected.byCategory)) {
+    mode = 'relaxed';
+    prices = await priceSupplierMatches(deps, input, mode);
+    collected = await collectRows(deps, input, columns, mode, prices);
+  }
+  const counted = collected.kind === 'ok' ? collected : { byCategory: 0, byPrice: 0 };
+  const selection: CategorySelection = {
+    words,
+    mode,
+    byCategory: counted.byCategory,
+    byPrice: counted.byPrice,
+    pricesFailed: prices.failed,
+  };
+  return { collected, selection };
 }
 
 /** Результат записи аудита: успех или код отказа. */
@@ -308,6 +524,8 @@ async function auditExport(
     filters: readonly string[];
     /** Товарная группа запроса: в запись идёт только её ключ. */
     group: CategoryGroup | undefined;
+    /** Режим и числа отбора по словам (`supplierSelectionAudit`), без самих слов. */
+    selection?: string;
   },
 ): Promise<void> {
   const at = deps.clock.now().toISOString();
@@ -321,7 +539,8 @@ async function auditExport(
         action: SUPPLIER_AUDIT_EXPORT,
         details:
           `rows=${fact.rows} fields=${fact.fields.join(',')} filters=${fact.filters.join(',')}` +
-          supplierFilterGroupAudit(fact.group),
+          supplierFilterGroupAudit(fact.group) +
+          (fact.selection ?? ''),
         result: fact.result,
       },
       `${SUPPLIER_AUDIT_EXPORT}:${fact.operationId}:${fact.result}`,
@@ -382,13 +601,16 @@ export const exportSuppliers = defineTool<ExportInput, ExportOutput, SupplierCar
     const group = supplierFilterGroup(input);
     const base = { actor: actorOf(context), agentId: context.agentId, group };
     const operationId = context.operationId;
+    /** Режим и числа отбора для журнала; до обхода базы - пусто. */
+    let selectionAudit = '';
     /** Отказ: запись в аудит и ошибка инструмента (рантайм её не кэширует). */
     const refuse = async (
       result: Exclude<AuditResult, 'ok'>,
       error: DomainError,
       fields: readonly string[] = [],
     ): Promise<never> => {
-      await auditExport(deps, { ...base, operationId, result, rows: 0, fields, filters });
+      const fact = { ...base, operationId, result, rows: 0, fields, filters };
+      await auditExport(deps, { ...fact, selection: selectionAudit });
       throw error;
     };
     let userId: string;
@@ -414,7 +636,9 @@ export const exportSuppliers = defineTool<ExportInput, ExportOutput, SupplierCar
     const columns = resolveExportColumns(input.fields);
     const fieldKeys = columns.map((column) => column.key);
     const exporter = requirePort(deps.tableExporter, 'выгрузка таблиц');
-    const collected = await collectRows(deps, input, columns);
+    const { collected, selection } = await selectRows(deps, input, columns);
+    selectionAudit = supplierSelectionAudit(selection);
+    const selectionNote = supplierSelectionNote(selection);
     if (collected.kind === 'too_many') {
       return refuse('too_many_rows', new DomainError('invalid_input', TOO_MANY_TEXT), fieldKeys);
     }
@@ -422,7 +646,8 @@ export const exportSuppliers = defineTool<ExportInput, ExportOutput, SupplierCar
       return refuse('too_large', new DomainError('invalid_input', TOO_LARGE_TEXT), fieldKeys);
     }
     if (collected.rows.length === 0) {
-      const empty = `${EMPTY_TEXT}${supplierFilterGroupNote(group)}`;
+      const empty =
+        `${EMPTY_TEXT}${supplierFilterGroupNote(group)}${supplierEmptyNote(selection)}`;
       return refuse('empty', new DomainError('not_found', empty), fieldKeys);
     }
     // Значения ячеек пишутся как есть, без safeCell: сервис выгрузки сам пишет строки текстом
@@ -453,13 +678,14 @@ export const exportSuppliers = defineTool<ExportInput, ExportOutput, SupplierCar
       rows: sheet.rows.length,
       fields: fieldKeys,
       filters,
+      selection: selectionAudit,
     });
     return {
       status: 'sent',
       message:
         `Файл отправлен в чат: ${sheet.rows.length} поставщиков, ` +
-        `столбцов ${sheet.columns.length}.${supplierFilterGroupNote(group)} ` +
-        (group === undefined ? SAY_SENT_TEXT : SAY_SENT_GROUP_TEXT),
+        `столбцов ${sheet.columns.length}.${supplierFilterGroupNote(group)}${selectionNote} ` +
+        saySentText(group, selectionNote),
       fileName: file.fileName,
       rows: sheet.rows.length,
       columns: sheet.columns,

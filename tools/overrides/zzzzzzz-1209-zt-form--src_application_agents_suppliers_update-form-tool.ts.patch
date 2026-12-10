@@ -1,0 +1,200 @@
+--- src/application/agents/suppliers/update-form-tool.ts
++++ src/application/agents/suppliers/update-form-tool.ts
+@@ -7,8 +7,8 @@
+ import { FILE_MAX_BYTES } from '../shared/create-file.owned';
+ import { CONFIRM_CARD_DENIED_TEXT, confirmCardUnavailableError, confirmCardVerdict } from './confirm-card-right';
+ import { SUPPLIER_AUDIT_UPDATE_FORM, SUPPLIER_BATCH_MAX_ROWS, type SupplierCardsDeps, type SupplierCardsHost } from './deps';
+-import { matchesSupplierFilter, resolveExportColumns, supplierFilterGroup, supplierFilterGroupAudit, supplierFilterGroupNote } from './export-suppliers';
+-import { FORM_CARDS_SHEET, FORM_CARD_COLUMNS, FORM_CODE_HEADER, FORM_CONTACT_COLUMN_KEYS, FORM_CONTROL_HEADER, FORM_ERASE_WORD, FORM_ID_HEADER, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_REMOVE_HEADER, FORM_SUPPLIER_HEADER, cardRecordCells, contactCells, encodeFormControl, formCardText, recordCodes, restoredFormColumn, type FormCardColumn, type FormRecordCells, type FormRecordSheet } from './update-form-layout';
++import { priceSupplierMatches, resolveExportColumns, shouldRelaxCategory, supplierCategoryWords, supplierEmptyNote, supplierFilterGroup, supplierFilterGroupAudit, supplierFilterGroupNote, supplierMatchSource, supplierSelectionAudit, supplierSelectionNote, type CategoryMatchMode, type CategorySelection, type PriceMatches } from './export-suppliers';
++import { FORM_CARDS_SHEET, FORM_CARD_COLUMNS, FORM_CODE_HEADER, FORM_CONTACT_COLUMN_KEYS, FORM_CONTROL_HEADER, FORM_ERASE_WORD, FORM_ID_HEADER, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_REMOVE_HEADER, FORM_SUPPLIER_HEADER, cardRecordCells, contactCells, encodeFormControl, formCardText, recordCodes, type FormCardColumn, type FormRecordCells, type FormRecordSheet } from './update-form-layout';
+ import { resolveSupplierField } from './supplier-template';
+ import {
+   FORM_GUIDE_SHEET,
+@@ -48,7 +48,10 @@
+   fields: z
+     .array(z.string())
+     .optional()
+-    .describe('Поля, которые назвал сотрудник (название и ИНН добавятся сами). Не назвал - нет'),
++    .describe(
++      'Только если сотрудник сам перечислил поля; иначе не передавай (название и ИНН в анкете ' +
++        'всегда)',
++    ),
+   sections: z
+     .array(z.enum(FORM_RECORD_SHEETS))
+     .optional()
+@@ -122,27 +125,37 @@
+ 
+ const NAME_FIELD = 'name';
+ 
+-/** Колонки и листы: без названных полей и листов - вся карточка. */
++/** Опознающие поля: в анкете есть всегда и сами по себе выбором полей не считаются. */
++const FORM_IDENTITY_KEYS: readonly string[] = ['name', 'inn'];
++
++/** Поле сотрудника - только опознающее (название, ИНН): выбора полей оно не сужает. */
++export function isFormIdentityField(field: string): boolean {
++  const resolved = resolveSupplierField(field);
++  return (
++    resolved.kind === 'columns' &&
++    resolved.columns.every((column) => FORM_IDENTITY_KEYS.includes(column.key))
++  );
++}
++
++/**
++ * Колонки и листы: без названных полей и листов - вся карточка. Одни опознающие поля в fields
++ * (patch-147, Дополнение 3: модель передавала name и inn, хотя сотрудник полей не называл, и
++ * основной лист сужался до них) - тоже «поля не названы»: основной лист целиком, листы - названные
++ * или все.
++ */
+ function planForm(input: FormInput): FormPlan {
+   const fields = (input.fields ?? []).filter((field) => field.trim() !== '');
+   const sections = input.sections ?? [];
+-  if (fields.length === 0 && sections.length === 0) {
+-    return { columns: FORM_CARD_COLUMNS, sheets: FORM_RECORD_SHEETS };
++  const named = fields.filter((field) => !isFormIdentityField(field));
++  if (named.length === 0 && (fields.length > 0 || sections.length === 0)) {
++    const sheets = FORM_RECORD_SHEETS.filter(
++      (sheet) => sections.length === 0 || sections.includes(sheet),
++    );
++    return { columns: FORM_CARD_COLUMNS, sheets };
+   }
+-  // Колонки, которых нет в выгрузке, но есть в анкете (вид, бренды...), разбираются отдельно:
+-  // общий разбор их не знает. Слово, которое знает выгрузка, остаётся за ней.
+-  const restored = fields.flatMap((field) => {
+-    if (resolveSupplierField(field).kind !== 'unknown') return [];
+-    const column = restoredFormColumn(field);
+-    return column === undefined ? [] : [{ field, key: column.key }];
+-  });
+-  const rest = fields.filter((field) => !restored.some((item) => item.field === field));
+   // Названы только листы: на основном листе остаются название и ИНН, чтобы узнать поставщика.
+-  const wanted = resolveExportColumns(rest.length === 0 ? [NAME_FIELD] : rest);
+-  const keys = new Set<string>([
+-    ...wanted.map((column) => column.key),
+-    ...restored.map((item) => item.key),
+-  ]);
++  const wanted = resolveExportColumns(fields.length === 0 ? [NAME_FIELD] : fields);
++  const keys = new Set<string>(wanted.map((column) => column.key));
+   const contacts = FORM_CONTACT_COLUMN_KEYS.some((key) => keys.has(key));
+   return {
+     columns: FORM_CARD_COLUMNS.filter((column) => keys.has(column.key)),
+@@ -183,32 +196,76 @@
+   return emptyCell || plan.sheets.some((sheet) => blankRecords(card, sheet).length > 0);
+ }
+ 
++/** Отобранные карточки и откуда они: по категории, по прайсу; `categoryHits` - см. ниже. */
++interface Picked {
++  cards: SupplierCard[];
++  byCategory: number;
++  byPrice: number;
++  /** Совпадения по категории до условий kind и onlyIncomplete: решают об ослаблении. */
++  categoryHits: number;
++}
++
+ /** Карточки по условиям сотрудника; null - база длиннее обхода. */
+-async function selectCards(
++async function pickCards(
+   deps: SupplierCardsDeps,
+   input: FormInput,
+   plan: FormPlan,
+-): Promise<SupplierCard[] | null> {
++  mode: CategoryMatchMode,
++  prices: PriceMatches,
++): Promise<Picked | null> {
+   const limit = input.limit ?? Number.POSITIVE_INFINITY;
+-  const selected: SupplierCard[] = [];
++  const picked: Picked = { cards: [], byCategory: 0, byPrice: 0, categoryHits: 0 };
+   let after: string | null = null;
+   for (let page = 0; page < MAX_PAGES; page += 1) {
+     const suppliers = await deps.suppliers.listPage(after, PAGE_SIZE);
+     const last = suppliers.at(-1);
+-    if (last === undefined) return selected;
++    if (last === undefined) return picked;
+     after = last.id;
+     for (const card of await deps.suppliers.getCards(suppliers.map((item) => item.id))) {
+-      if (!matchesSupplierFilter(card, input)) continue;
++      const source = supplierMatchSource(card, input, mode, prices);
++      if (source === null) continue;
++      if (source === 'category') picked.categoryHits += 1;
+       if (input.kind !== undefined && card.supplierKinds?.includes(input.kind) !== true) continue;
+       if (input.onlyIncomplete === true && !isIncomplete(card, plan)) continue;
+-      selected.push(card);
+-      if (selected.length >= limit) return selected;
++      picked.cards.push(card);
++      if (source === 'category') picked.byCategory += 1;
++      else picked.byPrice += 1;
++      if (picked.cards.length >= limit) return picked;
+     }
+-    if (suppliers.length < PAGE_SIZE) return selected;
++    if (suppliers.length < PAGE_SIZE) return picked;
+   }
+   return null;
+ }
+ 
++/**
++ * Отбор анкеты (patch-147), как у выгрузки: все слова товарной группы по основам и прайсы;
++ * ни одной карточки по категории - второй проход по главному слову. `cards` null - база длиннее
++ * обхода.
++ */
++async function selectCards(
++  deps: SupplierCardsDeps,
++  input: FormInput,
++  plan: FormPlan,
++): Promise<{ cards: SupplierCard[] | null; selection: CategorySelection }> {
++  const words = supplierCategoryWords(input);
++  let mode: CategoryMatchMode = 'strict';
++  let prices = await priceSupplierMatches(deps, input, mode);
++  let picked = await pickCards(deps, input, plan, mode, prices);
++  if (picked !== null && shouldRelaxCategory(words, picked.categoryHits)) {
++    mode = 'relaxed';
++    prices = await priceSupplierMatches(deps, input, mode);
++    picked = await pickCards(deps, input, plan, mode, prices);
++  }
++  const selection: CategorySelection = {
++    words,
++    mode,
++    byCategory: picked?.byCategory ?? 0,
++    byPrice: picked?.byPrice ?? 0,
++    pricesFailed: prices.failed,
++  };
++  return { cards: picked?.cards ?? null, selection };
++}
++
+ const header = (text: string): FormCell => ({ text, style: 'header' });
+ const service = (text: string): FormCell => ({ text, style: 'service' });
+ /** Ячейка для заполнения: пустая выделяется, если её просят заполнить. */
+@@ -428,18 +485,23 @@
+     const plan = planForm(input);
+     const filters = FILTER_KEYS.filter((key) => input[key] !== undefined);
+     const group = supplierFilterGroup(input);
+-    const scope =
++    const groupScope =
+       `fields=${plan.columns.map((column) => column.key).join(',')} ` +
+       `sheets=${plan.sheets.join(',')} filters=${filters.join(',')}` +
+       supplierFilterGroupAudit(group);
+-    const cards = await selectCards(deps, input, plan);
++    const { cards, selection } = await selectCards(deps, input, plan);
++    // Режим и числа отбора по словам - в журнал (без слов фильтра), объяснение - сотруднику.
++    const scope = `${groupScope}${supplierSelectionAudit(selection)}`;
++    const selectionNote = supplierSelectionNote(selection);
+     if (cards === null) {
+       await auditForm(deps, context, userId, 'base_too_long', scope);
+       throw new DomainError('invalid_input', BASE_TOO_LONG_TEXT);
+     }
+     if (cards.length === 0) {
+       await auditForm(deps, context, userId, 'empty', scope);
+-      throw new DomainError('not_found', `${EMPTY_TEXT}${supplierFilterGroupNote(group)}`);
++      const empty =
++        `${EMPTY_TEXT}${supplierFilterGroupNote(group)}${supplierEmptyNote(selection)}`;
++      throw new DomainError('not_found', empty);
+     }
+     // Все файлы собираются до отправки первого: при отказе сотрудник не получит половину.
+     let files: ReturnType<typeof buildFiles>;
+@@ -471,7 +533,7 @@
+     const text = formSentText(
+       files.map((file) => file.suppliers),
+       plan.sheets,
+-      supplierFilterGroupNote(group),
++      `${supplierFilterGroupNote(group)}${selectionNote}`,
+     );
+     await deps.chat.reply(
+       context.threadId,

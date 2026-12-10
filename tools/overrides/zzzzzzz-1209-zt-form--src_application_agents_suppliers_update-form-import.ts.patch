@@ -1,0 +1,77 @@
+--- src/application/agents/suppliers/update-form-import.ts
++++ src/application/agents/suppliers/update-form-import.ts
+@@ -5,7 +5,7 @@
+ import { SUPPLIER_BATCH_MAX_ROWS, SUPPLIER_BATCH_NAMESPACE, SUPPLIER_REPORT_LIST_LIMIT, type SupplierCardsDeps } from './deps';
+ import { normalizeHeader } from './supplier-template';
+ import { applyFormChanges, duplicateKeysChanged, isEraseWord, isYesWord, type FormChangeLine } from './update-form-changes';
+-import { FORM_CARD_COLUMNS, FORM_CODE_HEADER, FORM_CONTROL_HEADER, FORM_ERASE_WORD, FORM_EXAMPLE_MARK, FORM_ID_HEADER, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_REMOVE_HEADER, decodeFormControl, formHash, normalizeFormText, recordHash, type FormRecordCells, type FormRecordSheet } from './update-form-layout';
++import { FORM_YES_WORD, FORM_RETIRED_CONTACT_HEADERS, FORM_RETIRED_CARD_HEADERS, FORM_REMOVE_HEADER_LEGACY, FORM_CARD_COLUMNS, FORM_CODE_HEADER, FORM_CONTROL_HEADER, FORM_EXAMPLE_MARK, FORM_ID_HEADER, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_REMOVE_HEADER, decodeFormControl, formHash, normalizeFormText, recordHash, type FormRecordCells, type FormRecordSheet } from './update-form-layout';
+ import { isFormGuideTable } from './update-form-guide';
+ import type { FormCardChanges } from './update-form-schema';
+ import type { FormCell, FormSheet } from './update-form-workbook';
+@@ -116,9 +116,14 @@
+     const found = columnsOf(headers, [
+       ...wanted,
+       [CODE_KEY, FORM_CODE_HEADER],
++      // Анкеты .9: колонка удаления называлась «Удалить запись» (patch-147).
++      [REMOVE_KEY, FORM_REMOVE_HEADER_LEGACY],
+       [REMOVE_KEY, FORM_REMOVE_HEADER],
+     ]);
+     form.records[sheet] = { columns: found.set(ID_KEY, idIndex), rows };
++    if (sheet === 'contacts') {
++      retiredColumns(form, headers, `лист «${title}»`, FORM_RETIRED_CONTACT_HEADERS);
++    }
+     return;
+   }
+   const columns = columnsOf(headers, [
+@@ -131,9 +136,30 @@
+     form.warnings.push('лист с карточками в файле не один, прочитан только первый.');
+   } else {
+     form.cards = { columns: columns.set(ID_KEY, idIndex), rows };
++    retiredColumns(form, headers, 'лист карточек', FORM_RETIRED_CARD_HEADERS);
+   }
+ }
+ 
++/**
++ * Колонки анкеты .9, которых больше нет (patch-147: решение 7 patch-141 отменено): их значения
++ * не читаются и не пишутся, сотрудник узнаёт об этом одной строкой на лист.
++ */
++function retiredColumns(
++  form: UpdateForm,
++  headers: readonly string[],
++  place: string,
++  retired: readonly string[],
++): void {
++  const found = retired.filter((header) => headers.includes(normalizeHeader(header)));
++  if (found.length === 0) return;
++  const names = found.map((header) => `«${header}»`).join(', ');
++  form.warnings.push(
++    found.length === 1
++      ? `${place}: колонка ${names} больше не используется, значения из неё не записаны.`
++      : `${place}: колонки ${names} больше не используются, значения из них не записаны.`,
++  );
++}
++
+ /** Строка-пример с листа «Как заполнить», скопированная на лист анкеты: не читается. */
+ function isExampleRow(id: string): boolean {
+   return normalizeHeader(id) === normalizeHeader(FORM_EXAMPLE_MARK);
+@@ -184,8 +210,8 @@
+     if (id === '') {
+       if (filled.length === 0) continue;
+       into.warnings.push(
+-        `${place}: нет id карточки, строка пропущена. Новых поставщиков добавляйте ` +
+-          'обычным шаблоном.',
++        `${place}: нет id карточки, строка пропущена. Анкета только обновляет карточки, ` +
++          'нового поставщика добавьте в чате.',
+       );
+       continue;
+     }
+@@ -248,7 +274,7 @@
+     const remove = isEraseWord(removeText) || isYesWord(removeText);
+     if (removeText !== '' && !remove) {
+       into.warnings.push(
+-        `${place}: чтобы убрать запись, напишите «${FORM_ERASE_WORD}». Запись не удаляется.`,
++        `${place}: чтобы убрать строку, впишите «${FORM_YES_WORD}». Запись не удаляется.`,
+       );
+     }
+     if (code === '') {

@@ -6,6 +6,7 @@ import {
 import { createToolContext } from '@business-ai/core';
 import type { ToolContext, WebPage, WebSearchHit } from '@business-ai/core';
 import { SUPPLIER_CARD_REQUEST_NAMESPACE } from '../../src/agents/suppliers/deps';
+import { noteDiscoveryIntent } from '../../src/supplier-discovery-intent';
 import { buildOrderDeps, type OrderTestDeps } from '../agents/order-support';
 import { INN_ALPHA, INN_BETA, INN_BROKEN } from '../agents/suppliers-support';
 
@@ -19,6 +20,8 @@ export const EMPLOYEE = 'u-discovery';
 export const AGENT_ID = 'order-calc';
 /** Тред связки «бот + сотрудник»: в нём идёт ход и показываются карточки. */
 export const THREAD = `${AGENT_ID}/${EMPLOYEE}`;
+/** Реплика с явной просьбой о базе: без неё инструмент пополнения базы отказывает. */
+export const BASE_REQUEST_TEXT = 'Найди поставщиков ёлочных игрушек для базы';
 export { INN_ALPHA, INN_BETA, INN_BROKEN };
 
 /** Ход сотрудника в чате. */
@@ -68,8 +71,15 @@ export interface DiscoveryWorld {
 export async function buildDiscoveryWorld(options: {
   hitsBySearch: readonly (readonly WebSearchHit[])[];
   pages?: Record<string, WebPage[]>;
+  /**
+   * Реплика сотрудника хода, как её записал бы хук чата (patch-147). По умолчанию - просьба о
+   * базе; `null` - записи нет.
+   */
+  said?: string | null;
 }): Promise<DiscoveryWorld> {
   const deps = await buildOrderDeps({ request: null });
+  const said = options.said === undefined ? BASE_REQUEST_TEXT : options.said;
+  if (said !== null) await noteDiscoveryIntent(deps.state, THREAD, said, deps.clock.now());
   const searches: string[] = [];
   deps.web.search = async (query) => {
     const index = searches.length;

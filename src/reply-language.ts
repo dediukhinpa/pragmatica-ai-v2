@@ -222,3 +222,187 @@ export function guardReplyLanguage(
     },
   });
 }
+
+/**
+ * Правило промпта всех агентов (patch-147): рассуждения и план модели не идут в ответ
+ * сотруднику. Код дополнительно вырезает их из итога (`dropForeignParagraphs`).
+ */
+export const REPLY_FINAL_ONLY_PROMPT_RULE: string =
+  'Не пиши рассуждения и план в ответ: сразу вызывай инструменты; текст - только итог для ' +
+  'сотрудника, по-русски (на другом языке - только текст, который сотрудник сам попросил).';
+
+/** Журнал страховки ответа: только числа. */
+export type ReplyLanguageLog = (event: string, fields: Record<string, number>) => void;
+
+/** Буквы латиницы и кириллицы: доля латиницы решает, «чужой» ли абзац. */
+const LATIN_LETTER = /[A-Za-z]/gu;
+const CYRILLIC_LETTER = /[А-Яа-яЁё]/gu;
+/** Код (```, `x`): такой абзац не трогаем - это данные, а не рассуждение. */
+const CODE_MARK = /`/u;
+/** Ссылка или домен: адрес сайта поставщика в ответе - данные. */
+const LINK_MARK = new RegExp(
+  'https?://|www\\.|[\\p{L}\\p{N}-]+\\.(?:ru|рф|su|com|net|org|io|info|biz|pro|by|kz|uz|cn|de|eu)' +
+    '(?![\\p{L}\\p{N}])',
+  'iu',
+);
+/** Цитата: строка с «>» или абзац целиком в кавычках - чужой текст, который сотрудник ждёт. */
+const QUOTE_MARK = /^\s*>|^\s*[«"“][\s\S]*[»"”]\s*$/u;
+/** Слова английской фразы: по ним рассуждение отличается от списка брендов и артикулов. */
+const ENGLISH_WORD = /[a-z]+(?:'[a-z]+)?/gu;
+const ENGLISH_FUNCTION_WORDS: ReadonlySet<string> = new Set([
+  'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'to', 'of', 'and', 'or', 'but', 'not',
+  'i', "i'll", "i'm", "let's", 'let', 'me', 'my', 'we', 'it', "it's", 'its', 'this', 'that',
+  'these', 'those', 'there', 'here', 'now', 'then', 'so', 'will', 'should', 'can', 'need',
+  'in', 'on', 'for', 'with', 'as', 'at', 'by', 'from', 'which', 'what', 'also', 'all',
+]);
+/** Сколько служебных английских слов делает абзац фразой (название бренда - одно-два слова). */
+const MIN_FUNCTION_WORDS = 2;
+/** Ограда блока кода в начале строки. */
+const FENCE = /^\s*```/u;
+/** Граница фраз для снятия английского начала: после «.», «!», «?», «:» и перевод строки. */
+const LEAD_BREAK = /(?<=[.!?:])[ \t]+|\n/gu;
+/** Первая фраза абзаца (без «:»): по ней видно, начат ли абзац рассуждением. */
+const FIRST_SENTENCE_BREAK = /(?<=[.!?])\s+|\n/u;
+/** Просьба сотрудника о тексте на другом языке: тогда латиница в ответе ожидаема. */
+const FOREIGN_TEXT_REQUEST = /англ|english|translat/iu;
+
+/** Сколько раз встречается шаблон (глобальный). */
+function countOf(text: string, pattern: RegExp): number {
+  return text.match(pattern)?.length ?? 0;
+}
+
+/**
+ * Фраза на латинице, а не данные: латиница - больше половины букв, нет кода, ссылок и цитат, и
+ * это связная английская речь (служебные слова), а не названия и артикулы.
+ */
+function isForeignPhrase(text: string): boolean {
+  if (CODE_MARK.test(text) || LINK_MARK.test(text) || QUOTE_MARK.test(text)) return false;
+  const latin = countOf(text, LATIN_LETTER);
+  const cyrillic = countOf(text, CYRILLIC_LETTER);
+  if (latin * 2 <= latin + cyrillic) return false;
+  const words = text.toLowerCase().match(ENGLISH_WORD) ?? [];
+  return words.filter((word) => ENGLISH_FUNCTION_WORDS.has(word)).length >= MIN_FUNCTION_WORDS;
+}
+
+/** Абзац ответа: строки подряд без пустой; блок кода - один абзац, даже с пустыми строками. */
+interface Paragraph {
+  lines: string[];
+  fenced: boolean;
+}
+
+/** Разбить текст на абзацы (пустые строки между ними не сохраняются). */
+function paragraphsOf(text: string): Paragraph[] {
+  const paragraphs: Paragraph[] = [];
+  let current: Paragraph | undefined;
+  let inFence = false;
+  for (const line of text.split('\n')) {
+    const fence = FENCE.test(line);
+    if (!inFence && line.trim() === '' && !fence) {
+      current = undefined;
+      continue;
+    }
+    if (current === undefined || (fence && !inFence && current.lines.length > 0)) {
+      current = { lines: [], fenced: false };
+      paragraphs.push(current);
+    }
+    current.lines.push(line);
+    if (fence) {
+      current.fenced = true;
+      inFence = !inFence;
+    }
+  }
+  return paragraphs;
+}
+
+/** Абзац после снятия английского начала: `text` нет - абзац убран целиком. */
+interface LeadCut {
+  text: string | undefined;
+  /** Сколько начальных кусков снято. */
+  dropped: number;
+}
+
+/** Кусок английского начала: латиница без кириллицы (не код и не ссылка) или английская фраза. */
+function isLeadFragment(fragment: string): boolean {
+  if (CODE_MARK.test(fragment) || LINK_MARK.test(fragment)) return false;
+  if (countOf(fragment, CYRILLIC_LETTER) > 0) return isForeignPhrase(fragment);
+  return countOf(fragment, LATIN_LETTER) > 0;
+}
+
+/**
+ * Абзац без английского начала. Абзац, начатый английской фразой, теряет начальные куски до
+ * первого русского; остался русский текст - он и остаётся («The file is sent. Now the итог:
+ * Прайс пересчитан» -> «Прайс пересчитан»), иначе абзац убирается целиком (`undefined`).
+ * Абзац, начатый по-русски или названием, не меняется: «Поставщик пишет:» и цитата после него -
+ * данные. Последний кусок абзаца началом не считается.
+ */
+function withoutForeignLead(paragraph: string): LeadCut {
+  const first = paragraph.split(FIRST_SENTENCE_BREAK)[0] ?? '';
+  if (!isForeignPhrase(first)) return { text: paragraph, dropped: 0 };
+  const breaks = new RegExp(LEAD_BREAK.source, LEAD_BREAK.flags);
+  let start = 0;
+  let dropped = 0;
+  for (;;) {
+    breaks.lastIndex = start;
+    const found = breaks.exec(paragraph);
+    if (found === null || !isLeadFragment(paragraph.slice(start, found.index))) break;
+    dropped += 1;
+    start = found.index + found[0].length;
+  }
+  const rest = paragraph.slice(start);
+  const russian = countOf(rest, CYRILLIC_LETTER) > 0 && !isForeignPhrase(rest);
+  return russian ? { text: rest, dropped } : { text: undefined, dropped };
+}
+
+/**
+ * Страховка ответа сотруднику (patch-147): рассуждения модели на латинице вырезаются по абзацам.
+ * Абзац, начатый связной английской фразой (латиница больше половины букв, служебные английские
+ * слова; не код, не ссылка, не цитата), убирается; если в нём после английского начала идёт
+ * русский итог («… Now the итог: Прайс пересчитан»), остаётся только русский итог. Абзацы,
+ * начатые по-русски, блоки кода, абзац после русского вступления с двоеточием («Текст письма:»)
+ * и латинские названия и артикулы внутри русского текста не меняются. Если чужим оказался весь
+ * ответ, он остаётся как есть (пустота хуже непонятного ответа) - событие
+ * `reply_foreign_reply_kept`. Сотрудник сам просил текст на другом языке (`request`) - ответ не
+ * трогается. Текст без находок возвращается тем же значением.
+ */
+export function dropForeignParagraphs(
+  text: string,
+  request: string,
+  log?: ReplyLanguageLog,
+): string {
+  if (FOREIGN_TEXT_REQUEST.test(request)) return text;
+  const texts: string[] = [];
+  let droppedParagraphs = 0;
+  let droppedLead = 0;
+  const paragraphs = paragraphsOf(text);
+  // Абзац после русского вступления с двоеточием («Текст письма:») - данные, их не трогаем.
+  let afterIntro = false;
+  for (const paragraph of paragraphs) {
+    const joined = paragraph.lines.join('\n');
+    const lead: LeadCut =
+      paragraph.fenced || afterIntro ? { text: joined, dropped: 0 } : withoutForeignLead(joined);
+    if (lead.text === undefined) {
+      droppedParagraphs += 1;
+      afterIntro = false;
+      continue;
+    }
+    droppedLead += lead.dropped;
+    texts.push(lead.text);
+    afterIntro = lead.text.trimEnd().endsWith(':') && !isForeignPhrase(lead.text);
+  }
+  if (droppedParagraphs === 0 && droppedLead === 0) return text;
+  const result = texts.join('\n\n');
+  const allForeign = result.trim() === '';
+  try {
+    if (allForeign) log?.('reply_foreign_reply_kept', { paragraphs: paragraphs.length });
+    else {
+      log?.('reply_foreign_paragraph_dropped', {
+        paragraphs: droppedParagraphs,
+        sentences: droppedLead,
+        chars: text.length - result.length,
+      });
+    }
+  } catch {
+    // Журнал не должен ломать ответ.
+  }
+  return allForeign ? text : result;
+}

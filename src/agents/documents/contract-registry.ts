@@ -134,25 +134,47 @@ interface RegistryOutput {
   instruction: string;
 }
 
-/** Файл реестра на диске: первый подходящий по префиксу имени (xlsx раньше xls и csv). */
+/** Подпапка, куда переезжают реестры прошлых лет: «Реестры договоров <год>». */
+export function registryYearDirName(year: number): string {
+  return `Реестры договоров ${year}`;
+}
+
+/**
+ * Файл реестра на диске: первый подходящий по префиксу имени (xlsx раньше xls и csv). Ищется в
+ * самой папке реестров и в её подпапке «Реестры договоров <год>» (туда переезжают прошлые годы)
+ * не глубже `REGISTRY_SEARCH_MAX_DEPTH` уровней; файл в самой папке главнее.
+ */
 function findRegistryEntry(
   entries: readonly FileEntry[],
   dirPath: string,
   stem: string,
+  year: number,
 ): FileEntry | undefined {
-  const dir = fold(dirPath);
+  const dir = `${fold(dirPath)}/`;
   const wanted = fold(stem);
-  return entries
-    .filter((entry) => {
-      const path = entry.path.replaceAll('\\', '/').normalize('NFC');
-      const name = baseName(path);
-      // Служебные файлы-блокировки Excel «~$…» - не реестр.
-      if (name.startsWith('~$') || !REGISTRY_EXTENSIONS.includes(extensionOf(name))) return false;
-      return fold(path.slice(0, path.length - name.length)) === `${dir}/` &&
-        fold(name).startsWith(wanted);
-    })
-    .sort((a, b) => extensionRank(a.path) - extensionRank(b.path) || a.path.localeCompare(b.path))
-    .at(0);
+  const yearDir = fold(registryYearDirName(year));
+  const ranked: Array<{ entry: FileEntry; depth: number }> = [];
+  for (const entry of entries) {
+    const path = entry.path.replaceAll('\\', '/').normalize('NFC');
+    const name = baseName(path);
+    // Служебные файлы-блокировки Excel «~$…» - не реестр.
+    if (name.startsWith('~$') || !REGISTRY_EXTENSIONS.includes(extensionOf(name))) continue;
+    if (!fold(name).startsWith(wanted)) continue;
+    const parent = fold(path.slice(0, path.length - name.length));
+    if (!parent.startsWith(dir)) continue;
+    const nested = parent.slice(dir.length).split('/').filter((part) => part !== '');
+    // Вложенная папка годится только «Реестры договоров <тот же год>» в пределах глубины.
+    const tooDeep = nested.length > REGISTRY_SEARCH_MAX_DEPTH;
+    if (nested.length > 0 && (tooDeep || nested.at(-1) !== yearDir)) continue;
+    ranked.push({ entry, depth: nested.length });
+  }
+  ranked.sort(
+    (a, b) =>
+      a.depth - b.depth ||
+      extensionRank(a.entry.path) - extensionRank(b.entry.path) ||
+      a.entry.path.localeCompare(b.entry.path),
+  );
+  return ranked.at(0)?.entry;
 }
 
 /** В каталоге (от корня) есть хотя бы один файл, в том числе во вложенных папках. */
@@ -249,77 +271,95 @@ function readFailure(file: string, error: unknown): string {
   return `ошибка чтения файла ${file}`;
 }
 
+/** Статус реестра одного юрлица за один год (общий для инструмента и проверки при сборке). */
+export type RegistryState = z.infer<typeof registrySchema> & { year: number };
+
+/** Строка данных реестра: `line` - номер строки в прочитанной таблице, заголовок - строка 1. */
+export interface RegistryRow {
+  line: number;
+  cells: string[];
+}
+
+/** Таблица прочитанного реестра (лист файла). */
+export interface RegistrySheet {
+  entity: string;
+  year: number;
+  /** Лист/таблица реестра, если парсер их различает. */
+  sheet?: string | undefined;
+  header: string[];
+  rows: RegistryRow[];
+}
+
+/** Итог чтения реестров: статусы по юрлицам и годам, таблицы прочитанных и где искали. */
+export interface RegistryRead {
+  registries: RegistryState[];
+  sheets: RegistrySheet[];
+  search: z.infer<typeof searchSchema>;
+  /** Хоть один реестр не найден на диске: в search есть каталоги для сообщения. */
+  missing: boolean;
+}
+
+/** Номер первой строки данных: заголовок таблицы - строка 1. */
+const FIRST_DATA_LINE = 2;
+
+/** Текущий год по часам зависимостей, а не системным. */
+export function registryYear(deps: Pick<DocumentsDeps, 'clock'>): number {
+  return (deps.clock?.now() ?? new Date()).getUTCFullYear();
+}
+
 /**
- * Реестр договоров на диске К (только чтение): ищет договоры контрагента или юрлица по
- * подстроке в строках реестров «Прагматики» и «Мастер Гифтс» за текущий год. Файл читается
- * мимо списка разрешённых шаблонов осознанно, но только по двум именам реестров.
+ * Прочитать реестры «Прагматики» и «Мастер Гифтс» за заданные годы (только чтение: list/read).
+ * Один код для инструмента `searchContractRegistry` и проверки при сборке договора (patch-147).
+ * Нет файла одного года - статус этого реестра, остальные читаются.
  */
-export const searchContractRegistry = defineTool<RegistryInput, RegistryOutput, DocumentsDeps>({
-  name: 'searchContractRegistry',
-  description:
-    'Реестр заключенных договоров на диске («Юридическая документация», файлы «<год> год ' +
-    'Реестр заключенных договоров Прагматика» и «… Мастер Гифтс», год берётся по текущей ' +
-    'дате). Только чтение. query - контрагент или юрлицо (подстрока без учёта регистра). ' +
-    'Если найден договор с этим контрагентом - ОБЯЗАТЕЛЬНО скажи об этом сотруднику (какой ' +
-    'реестр и строка). Если реестр не найден или не читается - скажи сотруднику точную ' +
-    'причину из registries[].reason, не молчи. Номер и дату нового договора сотрудник ' +
-    'смотрит в реестре сам: система их не присваивает.',
-  inputSchema: z.object({ query: z.string().trim().min(MIN_QUERY_LENGTH) }),
-  outputSchema: z.object({
-    year: z.number().int(),
-    registries: z.array(registrySchema),
-    matches: z.array(matchSchema),
-    truncated: z.boolean(),
-    search: searchSchema,
-    instruction: z.string(),
-  }),
-  async execute(input, deps) {
-    const year = (deps.clock?.now() ?? new Date()).getUTCFullYear();
-    const needle = fold(input.query);
-    const registries: RegistryOutput['registries'] = [];
-    const matches: RegistryOutput['matches'] = [];
-    let truncated = false;
-    const configured = parseContractRegistryPath(deps.contractRegistryPath);
-    const configuredText = (deps.contractRegistryPath ?? '').trim();
-    const sources: Partial<Record<RegistryRoot, FileSource>> = {
-      templates: deps.files,
-      ...(deps.registryFiles === undefined ? {} : { files: deps.registryFiles }),
-    };
-    // Реестры только читаем: list/read, записи на диск нет.
-    const listings = new Map<RegistryRoot, RootListing>();
-    const candidates: Candidate[] = [];
-    const topDirs = new Map<RegistryRoot, string[]>();
-    let scannedDirs = 0;
-    for (const root of ROOT_ORDER) {
-      const source = sources[root];
-      if (source === undefined) continue;
-      try {
-        const entries = await listWithTimeout(source);
-        listings.set(root, { entries });
-        const scan = scanDirs(root, entries);
-        candidates.push(...scan.found);
-        topDirs.set(root, scan.topDirs);
-        scannedDirs += scan.scanned;
-      } catch (error) {
-        listings.set(root, { error: readFailure(CONTRACT_REGISTRY_DIR, error) });
-      }
+export async function readContractRegistries(
+  deps: DocumentsDeps,
+  years: readonly number[],
+): Promise<RegistryRead> {
+  const registries: RegistryState[] = [];
+  const sheets: RegistrySheet[] = [];
+  const configured = parseContractRegistryPath(deps.contractRegistryPath);
+  const configuredText = (deps.contractRegistryPath ?? '').trim();
+  const sources: Partial<Record<RegistryRoot, FileSource>> = {
+    templates: deps.files,
+    ...(deps.registryFiles === undefined ? {} : { files: deps.registryFiles }),
+  };
+  // Реестры только читаем: list/read, записи на диск нет.
+  const listings = new Map<RegistryRoot, RootListing>();
+  const candidates: Candidate[] = [];
+  const topDirs = new Map<RegistryRoot, string[]>();
+  let scannedDirs = 0;
+  for (const root of ROOT_ORDER) {
+    const source = sources[root];
+    if (source === undefined) continue;
+    try {
+      const entries = await listWithTimeout(source);
+      listings.set(root, { entries });
+      const scan = scanDirs(root, entries);
+      candidates.push(...scan.found);
+      topDirs.set(root, scan.topDirs);
+      scannedDirs += scan.scanned;
+    } catch (error) {
+      listings.set(root, { error: readFailure(CONTRACT_REGISTRY_DIR, error) });
     }
-    // Порядок: заданный путь, затем найденные папки: меньшая глубина и корень шаблонов раньше.
-    candidates.sort(
-      (a, b) =>
-        a.depth - b.depth ||
-        ROOT_ORDER.indexOf(a.root) - ROOT_ORDER.indexOf(b.root) ||
-        a.dir.localeCompare(b.dir),
-    );
-    if (configured !== undefined) candidates.unshift({ ...configured, depth: 0 });
-    const listError = [...listings.values()].every((item) => item.entries === undefined)
-      ? [...listings.values()].map((item) => item.error ?? '').find((text) => text !== '')
-      : undefined;
-    let foundIn: string | undefined;
-    for (const entity of CONTRACT_REGISTRY_ENTITIES) {
+  }
+  // Порядок: заданный путь, затем найденные папки: меньшая глубина и корень шаблонов раньше.
+  candidates.sort(
+    (a, b) =>
+      a.depth - b.depth ||
+      ROOT_ORDER.indexOf(a.root) - ROOT_ORDER.indexOf(b.root) ||
+      a.dir.localeCompare(b.dir),
+  );
+  if (configured !== undefined) candidates.unshift({ ...configured, depth: 0 });
+  const listError = [...listings.values()].every((item) => item.entries === undefined)
+    ? [...listings.values()].map((item) => item.error ?? '').find((text) => text !== '')
+    : undefined;
+  let foundIn: string | undefined;
+  for (const entity of CONTRACT_REGISTRY_ENTITIES) {
+    for (const year of years) {
       const stem = registryFileStem(year, entity);
       if (listError !== undefined) {
-        registries.push({ entity, file: stem, status: 'read_error', reason: listError });
+        registries.push({ entity, year, file: stem, status: 'read_error', reason: listError });
         continue;
       }
       let entry: FileEntry | undefined;
@@ -329,6 +369,7 @@ export const searchContractRegistry = defineTool<RegistryInput, RegistryOutput, 
           listings.get(candidate.root)?.entries ?? [],
           candidate.dir,
           stem,
+          year,
         );
         if (found === undefined) continue;
         entry = found;
@@ -344,6 +385,7 @@ export const searchContractRegistry = defineTool<RegistryInput, RegistryOutput, 
         );
         registries.push({
           entity,
+          year,
           file: stem,
           status: 'not_found',
           reason: folderExists
@@ -359,43 +401,102 @@ export const searchContractRegistry = defineTool<RegistryInput, RegistryOutput, 
           throw new DomainError('not_configured', 'разбор таблиц не настроен');
         }
         const parsed = await deps.parser.parse(file, await source.read(entry.path));
-        const found: RegistryOutput['matches'] = [];
         parsed.tables.forEach((table, index) => {
-          const header = (table[0] ?? []).join(SEPARATOR);
-          for (const cells of table.slice(1)) {
-            const row = cells.join(SEPARATOR);
-            if (fold(row).includes(needle)) {
-              const sheet = parsed.tableNames?.[index];
-              found.push({ entity, ...(sheet === undefined ? {} : { sheet }), header, row });
-            }
-          }
+          const sheet = parsed.tableNames?.[index];
+          sheets.push({
+            entity,
+            year,
+            ...(sheet === undefined ? {} : { sheet }),
+            header: table[0] ?? [],
+            rows: table.slice(1).map((cells, row) => ({ line: row + FIRST_DATA_LINE, cells })),
+          });
         });
-        if (found.length > MAX_MATCHES_PER_REGISTRY) truncated = true;
-        matches.push(...found.slice(0, MAX_MATCHES_PER_REGISTRY));
-        registries.push({ entity, file, status: 'read' });
+        registries.push({ entity, year, file, status: 'read' });
       } catch (error) {
         registries.push({
           entity,
+          year,
           file,
           status: 'read_error',
           reason: readFailure(file, error),
         });
       }
     }
-    const missing = registries.some((item) => item.status === 'not_found');
-    const search: RegistryOutput['search'] = {
-      ...(configured === undefined ? {} : { configuredPath: configuredText }),
-      ...(foundIn === undefined ? {} : { foundIn }),
-      maxDepth: REGISTRY_SEARCH_MAX_DEPTH,
-      scannedDirs,
-      roots: ROOT_ORDER.filter((root) => sources[root] !== undefined).map((root) => ({
-        root,
-        listed: listings.get(root)?.entries !== undefined,
-        topDirs: missing ? (topDirs.get(root) ?? []) : [],
-      })),
-    };
-    const instruction = instructionFor(registries, matches, missing ? search : undefined);
-    return { year, registries, matches, truncated, search, instruction };
+  }
+  const missing = registries.some((item) => item.status === 'not_found');
+  const search: RegistryRead['search'] = {
+    ...(configured === undefined ? {} : { configuredPath: configuredText }),
+    ...(foundIn === undefined ? {} : { foundIn }),
+    maxDepth: REGISTRY_SEARCH_MAX_DEPTH,
+    scannedDirs,
+    roots: ROOT_ORDER.filter((root) => sources[root] !== undefined).map((root) => ({
+      root,
+      listed: listings.get(root)?.entries !== undefined,
+      topDirs: missing ? (topDirs.get(root) ?? []) : [],
+    })),
+  };
+  return { registries, sheets, search, missing };
+}
+
+/** Ячейки строки одной строкой: так строку видит модель и так по ней ищется подстрока. */
+export function registryRowText(cells: readonly string[]): string {
+  return cells.join(SEPARATOR);
+}
+
+/** Сравнение строк реестра без регистра, «ё» и кавычек (как поиск инструмента). */
+export function foldRegistryText(value: string): string {
+  return fold(value);
+}
+
+/**
+ * Реестр договоров на диске К (только чтение): ищет договоры контрагента или юрлица по
+ * подстроке в строках реестров «Прагматики» и «Мастер Гифтс» за текущий год. Файл читается
+ * мимо списка разрешённых шаблонов осознанно, но только по двум именам реестров.
+ */
+export const searchContractRegistry = defineTool<RegistryInput, RegistryOutput, DocumentsDeps>({
+  name: 'searchContractRegistry',
+  description:
+    'Реестр заключенных договоров на диске («Юридическая документация», файлы «<год> год ' +
+    'Реестр заключенных договоров Прагматика» и «… Мастер Гифтс», год берётся по текущей ' +
+    'дате). Только чтение. query - контрагент или юрлицо (подстрока без учёта регистра). ' +
+    'Если найден договор с этим контрагентом - ОБЯЗАТЕЛЬНО скажи об этом сотруднику (какой ' +
+    'реестр и строка). Если реестр не найден или не читается - скажи сотруднику точную ' +
+    'причину из registries[].reason, не молчи. Номер нового договора система не присваивает. ' +
+    'При сборке договора и NDA реестр уже проверил prepareSupplierDocument (registryCheck): ' +
+    'для сборки этот инструмент не вызывай.',
+  inputSchema: z.object({ query: z.string().trim().min(MIN_QUERY_LENGTH) }),
+  outputSchema: z.object({
+    year: z.number().int(),
+    registries: z.array(registrySchema),
+    matches: z.array(matchSchema),
+    truncated: z.boolean(),
+    search: searchSchema,
+    instruction: z.string(),
+  }),
+  async execute(input, deps) {
+    const year = registryYear(deps);
+    const needle = fold(input.query);
+    const read = await readContractRegistries(deps, [year]);
+    const matches: RegistryOutput['matches'] = [];
+    let truncated = false;
+    for (const entity of CONTRACT_REGISTRY_ENTITIES) {
+      const found: RegistryOutput['matches'] = [];
+      for (const sheet of read.sheets.filter((item) => item.entity === entity)) {
+        const header = registryRowText(sheet.header);
+        for (const { cells } of sheet.rows) {
+          const row = registryRowText(cells);
+          if (!fold(row).includes(needle)) continue;
+          const named = sheet.sheet === undefined ? {} : { sheet: sheet.sheet };
+          found.push({ entity, ...named, header, row });
+        }
+      }
+      if (found.length > MAX_MATCHES_PER_REGISTRY) truncated = true;
+      matches.push(...found.slice(0, MAX_MATCHES_PER_REGISTRY));
+    }
+    // Год в статусе нужен проверке при сборке; инструменту хватает общего year.
+    const registries = read.registries.map(({ year: _year, ...rest }) => rest);
+    const instruction = instructionFor(registries, matches, read.missing ? read.search : undefined);
+    return { year, registries, matches, truncated, search: read.search, instruction };
   },
 });
 

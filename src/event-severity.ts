@@ -29,6 +29,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   document_not_sent: 'serious',
   fill_report_not_sent: 'warning',
   fill_report_appended: 'info',
+  // patch-147, режим reply: модель упустила места «осталось», код дописал их к её ответу.
+  fill_report_reply_completed: 'info',
   answer_limit_reached: 'serious',
   // Суточный забор реестра Минпромторга: успех - счётчики (info); осечка хрупкого забора -
   // warning (индекс не обновился, повтор завтра по расписанию, оповещение владельцу).
@@ -45,6 +47,12 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   shortlist_paging_web_failed: 'warning',
   supplier_discovery: 'info',
   supplier_discovery_prepare: 'info',
+  // patch-147: вызов пополнения базы без просьбы о базе в реплике хода - штатный отказ маршрута
+  // (модель уводится в заявку), только причина без текста.
+  supplier_discovery_not_base_request: 'info',
+  // patch-147, фильтр 2а: поиск по прайсам в отборе списка/анкеты не удался - отбор идёт по
+  // категориям, сотруднику сказано «прайсы проверить не удалось»: деградация, не потеря ответа.
+  supplier_filter_prices_failed: 'warning',
   supplier_site_contacts: 'info',
   // П.4 и 5: сводка по кандидатам и отраслевые сайты. Сбой не мешает пополнению базы, сводки
   // просто нет. Отброшенные адреса списка - ошибка в настройке, её должен увидеть владелец.
@@ -67,11 +75,15 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_digest_pages: 'info',
   supplier_digest_pages_failed: 'warning',
   supplier_digest_pick_failed: 'warning',
+  // patch-147: сбой шага агентного чтения - прежний второй проход по словам.
+  supplier_digest_next_failed: 'warning',
   supplier_digest_embed_failed: 'warning',
   supplier_digest_page_failed: 'info',
   // patch-145: сводки схемы v2 не успели к потолку времени вызова (только числа); список
-  // показан, у части кандидатов «Сводки нет».
+  // показан, у части кандидатов «Сводки нет». С patch-147 - по кандидату (этап и хэш хоста).
   supplier_digest_time_out: 'warning',
+  // patch-147: чтение страницы оборвано потолком сводки - не сбой сайта (`web_fetch_error`).
+  supplier_digest_read_cancelled: 'info',
   industry_sites: 'info',
   industry_sites_search_failed: 'warning',
   industry_sites_read_failed: 'warning',
@@ -114,6 +126,18 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   site_template_send_failed: 'serious',
   // Этап 167: повторная выдача той же версии в том же ходе пропущена.
   site_template_send_skipped: 'info',
+  // patch-147: в пустом шаблоне после замены меток остались `{{`/`}}` - файл не ушёл, сотрудник
+  // шаблона не получил (serious, как не дошедший документ). Рендер сборки не дотянулся до поля,
+  // пустой шаблон собрал код по тем же правилам - файл ушёл (warning).
+  template_blank_tags_left: 'serious',
+  template_blank_render_fallback: 'warning',
+  // patch-147: CHAT_DRAFT_STREAMING=false - ответ без черновика одним сообщением (при старте).
+  chat_draft_streaming_off: 'info',
+  // patch-147: из итога вырезаны рассуждения модели на латинице - ответ исправлен, но модель
+  // нарушила правило промпта (warning). Ответ целиком на латинице оставлен как есть: сотрудник
+  // получил непонятный ответ (serious).
+  reply_foreign_paragraph_dropped: 'warning',
+  reply_foreign_reply_kept: 'serious',
   web_hit_classify_implausible: 'warning',
   intake_task_read_denied: 'warning',
   intake_deal_read_denied: 'warning',
@@ -323,6 +347,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Дополнение с сайтов и запас времени хода: список уходит и без них, с пометкой.
   shortlist_web_details: 'info',
   shortlist_web_details_failed: 'warning',
+  // patch-147: SUPPLIER_DIGEST_SHORTLIST включён, а схема v2 не собрана - прежнее чтение.
+  shortlist_site_scheme_missing: 'warning',
   shortlist_time_reserve: 'warning',
   supplier_site_model_failed: 'warning',
   supplier_contacts_search_failed: 'warning',

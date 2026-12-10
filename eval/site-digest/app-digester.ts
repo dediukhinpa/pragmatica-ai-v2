@@ -10,7 +10,11 @@ import { composeProduction, loadProductionConfig } from '@business-ai/core/compo
 
 import type { SupplierDigester } from '../../src/kit/ports/web-candidate-model';
 import { pragmatikaRuntime } from '../../src/runtime';
-import { SiteDigestSchemeV2, type DigestPagePicker } from '../../src/supplier-digest-v2';
+import {
+  SiteDigestSchemeV2,
+  type DigestNextPicker,
+  type DigestPagePicker,
+} from '../../src/supplier-digest-v2';
 import type { UsageMeter } from './model-run';
 
 /*
@@ -30,6 +34,8 @@ export interface DigestModel {
   digester: SupplierDigester;
   /** Выбор страниц моделью схемы v2 (`SUPPLIER_DIGEST_SCHEME=v2` в окружении); нет - слова. */
   picker?: DigestPagePicker | undefined;
+  /** Агентное чтение схемы v2 (`SUPPLIER_DIGEST_AGENTIC=true` в окружении, patch-147). */
+  next?: DigestNextPicker | undefined;
   /** Эмбеддинги схемы v2 из окружения приложения (`EMBEDDINGS_*`). */
   embedder?: Embedder | undefined;
   close(): Promise<void>;
@@ -65,11 +71,12 @@ export async function appDigestModel(meter: UsageMeter): Promise<DigestModel> {
   const scheme = orderCalc?.supplierDigestScheme;
   const picker = scheme instanceof SiteDigestSchemeV2 ? scheme.pagePicker : undefined;
   const embedder = scheme instanceof SiteDigestSchemeV2 ? scheme.pageEmbedder : undefined;
+  const next = scheme instanceof SiteDigestSchemeV2 ? scheme.pageNext : undefined;
   if (digester === undefined) {
     await app.close();
     throw new Error(
       'Сводка выключена в окружении (SUPPLIER_DIGEST_ENABLED, WEB_SEARCH_MODEL_ENABLED)',
     );
   }
-  return { digester, picker, embedder, close: () => app.close() };
+  return { digester, picker, next, embedder, close: () => app.close() };
 }
