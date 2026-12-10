@@ -37,6 +37,12 @@ describe('площадки сверх списка платформы (patch-158
     }
   });
 
+  test('доски, где бывают настоящие поставщики, не режутся', () => {
+    for (const host of ['farpost.ru', 'vladivostok.farpost.ru', 'irr.ru', 'www.irr.ru']) {
+      expect(isMarketplaceSite(host)).toBe(false);
+    }
+  });
+
   test('список платформы по-прежнему действует, обычный сайт поставщика - не площадка', () => {
     expect(isMarketplaceSite('www.ozon.ru')).toBe(true);
     expect(isMarketplaceSite('market.yandex.ru')).toBe(true);

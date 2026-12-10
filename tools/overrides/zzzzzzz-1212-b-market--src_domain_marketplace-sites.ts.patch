@@ -1,0 +1,12 @@
+--- src/domain/marketplace-sites.ts
++++ src/domain/marketplace-sites.ts
+@@ -9,7 +9,8 @@
+  */
+ const PROJECT_MARKETPLACE_DOMAINS: ReadonlySet<string> = new Set([
+   // Аукционы и барахолки.
+-  'meshok.net', 'molotok.ru', 'au.ru', 'aukro.cz', 'violity.com', 'farpost.ru', 'irr.ru',
++  // farpost.ru и irr.ru не берём: там бывают настоящие поставщики (решение 10.12).
++  'meshok.net', 'molotok.ru', 'au.ru', 'aukro.cz', 'violity.com',
+   // Ручная работа и авторские вещи.
+   'livemaster.ru', 'chudesenka.ru',
+   // Маркетплейсы, которых нет у платформы.
