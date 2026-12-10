@@ -86,13 +86,12 @@ ENV_EXAMPLE="deploy/.env.example"
 UNCHANGED_DIRS=(db services deploy/platform)
 # Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
-# Ревизия, файлы deploy которой лежат на бою после patch-159: пока prod 4b9def6 (слияние PR #42,
-# .21); пакет 159 эталонов deploy/ не меняет (только images.lock) - ревизию заменить хэшем prod
-# после выкатки .22. Файлы compose и платформы те же,
+# Ревизия, файлы deploy которой лежат на бою после patch-159: prod 564fa56 (слияние PR #43,
+# .22). Файлы compose и платформы те же,
 # что после patch-146 (patch-159 заменяет только images.lock). Суммы закреплены: другая сумма -
 # не тот бой. compose.project.yml - боевой .10 со строками флагов 146, PLATFORM-VERSION - копия
 # 1.3.4 (у 1.3.4 compose.base.yml тот же, что у 1.3.3).
-BATTLE_FILES_REV="4b9def693f9faddf63acdd611042e95c6b17a930"
+BATTLE_FILES_REV="564fa5666cdbac9bc9de563db7b0878a093f2927"
 REFERENCE_SHA256=(
   "compose.yml=dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
   "compat.env=754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"
@@ -127,10 +126,12 @@ CLI_FILE="src/background-cli.ts"
 # Слова, которые OWNER-RUNBOOK.md обязан назвать: проверки, копия .env, откат и живая проверка
 # .23 (код 3f8b2a1: «заведи N», затем «да» - confirmSupplierRequest вызывает код, событие
 # direct_tool_call; «да» на другой вопрос - обычный ход; farpost.ru/irr.ru не отсеиваются,
-# meshok/livemaster в «для базы» нет; сводки без изменений поведения, срок embed 8 с).
+# meshok/livemaster в «для базы» нет; сводки без изменений поведения, срок embed 8 с;
+# телефон в «Контактах» шорт-листа, если он есть в базе).
 RUNBOOK_WORDS=(printenv env-before-patch160 --rollback CHAT_DRAFT_STREAMING
   PSEUDONYMIZER_THREAD_PER_CALL confirmSupplierRequest direct_tool_call "заведи N"
-  "на другой вопрос" farpost.ru irr.ru meshok livemaster "срок embed 8 с")
+  "на другой вопрос" farpost.ru irr.ru meshok livemaster "срок embed 8 с"
+  "есть телефон")
 # Новые имена deploy/.env.example, которые только описывают умолчание кода: compose их app не
 # передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. У .23 таких нет
 # (DIRECT_TOOL_CALL_ENABLED patch-157 уже есть в .env.example ревизии боя).

@@ -12,7 +12,7 @@
 # описания умолчаний кода в .env.example (ENV_EXAMPLE_DOC_ONLY: compose их app не передаёт),
 # runbook (printenv, копия .env, откат, живая проверка .23: «заведи N» и «да» -
 # confirmSupplierRequest и direct_tool_call, «да» на другой вопрос, площадки,
-# срок embed), запрет секретов, пометки
+# срок embed, телефон в «Контактах»), запрет секретов, пометки
 # «уточнить» в runbook и заглушки TODO(160) в patch.sh, и что собранный пакет проходит проверки
 # состава и подписей в самом patch.sh.
 # Закреплённые значения (сумма lock .22, ревизия боя, суммы эталонов) сверяются с настоящими
@@ -324,10 +324,9 @@ assert "известный lock закреплён одной версией $VE
   "[[ \"\$(grep -cE '^  \"[0-9.]+-pragmatika\.[0-9]+=[0-9a-f]{64}\"\$' '$SCRIPT')\" -eq 1 ]] \
    && grep -qxF '  \"$VER_FROM=$KNOWN_PATCH\"' '$SCRIPT'"
 # Ревизия боя - prod после слияния patch-159 (пакет .22): в ней patch-159 есть, patch-160 нет.
-# Пока PR 159 не слит, ревизия боя - prod 4b9def6 (в ней patch-158); после слияния - patch-159.
-assert "закреплённая ревизия боя есть в репозитории: patch-158 в ней есть, patch-160 нет" \
+assert "закреплённая ревизия боя есть в репозитории: patch-159 в ней есть, patch-160 нет" \
   "[[ \"\$BATTLE_REV_REAL\" =~ ^[0-9a-f]{40}\$ ]] \
-   && git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-158/patch.sh' \
+   && git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-159/patch.sh' \
    && ! git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-160/patch.sh' 2>/dev/null"
 for f in "${REFS[@]}"; do
   assert "закреплённая сумма эталона $f равна файлу ревизии боя" \
@@ -715,7 +714,7 @@ head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика
 # Разделитель sed - #: в словах runbook бывает «/» (180/300 с).
 for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING \
   confirmSupplierRequest direct_tool_call "заведи N" "на другой вопрос" farpost.ru irr.ru \
-  meshok livemaster "срок embed 8 с" \
+  meshok livemaster "срок embed 8 с" "есть телефон" \
   "${EXPECT_PAIRS[@]}"; do
   head_case "в runbook нет «$word»" "нет «$word»" \
     "sed -i 's#$word#xx#g' \"\$REPO/deploy/patch-160/OWNER-RUNBOOK.md\""

@@ -104,8 +104,8 @@ PLATFORM_VERSION_FILE="platform/PLATFORM-VERSION"
 PLATFORM_VERSION_KEY="PLATFORM_PACKAGES_VERSION"
 # Платформа не меняется: копия 1.3.4 (её поставил patch-146) до и после патча.
 PLATFORM_VERSION="1.3.4"
-# Версии lock: прежнее состояние - только бой после patch-159 (lock пакета 159, .22; prod
-# 4b9def6 до слияния PR 159: по deploy/ без отличий), пакет - .23.
+# Версии lock: прежнее состояние - только бой после patch-159 (lock пакета 159, .22, prod
+# 564fa56), пакет - .23.
 LOCK_VERSION_FROM="1.3.3-pragmatika.22"
 LOCK_VERSION_TO="1.3.3-pragmatika.23"
 # Известный lock боя после patch-159: sha256 строк BAI_* (LC_ALL=C sort, по строке на ключ;

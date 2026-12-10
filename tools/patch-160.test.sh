@@ -881,7 +881,7 @@ assert "проверка после старта - printenv через compose e
 if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
   assert "OWNER-RUNBOOK: копия .env, printenv, откат, живая проверка .23" \
     "(for w in printenv env-before-patch160 '--rollback' confirmSupplierRequest \
-       direct_tool_call 'заведи N' farpost.ru meshok 'срок embed 8 с'; do
+       direct_tool_call 'заведи N' farpost.ru meshok 'срок embed 8 с' 'есть телефон'; do
        grep -qF -- \"\$w\" '$SRC/OWNER-RUNBOOK.md' || exit 1; done)"
 fi
 reset_stand
