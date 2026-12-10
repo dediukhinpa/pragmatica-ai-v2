@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Сборка патч-пакета 148, пакет .12 (анкета поставщика: «Адреса» в 4 колонки; см.
-# OWNER-RUNBOOK.md, раздел 1; меняется ОДИН образ - app, образ проекта 1.3.3-pragmatika.12; из
+# OWNER-RUNBOOK.md, раздел 1; в lock меняются app и его основа app-base 1.3.4, пересоздаётся
+# один сервис - app, образ проекта 1.3.3-pragmatika.12; из
 # файлов дерева patch.sh заменяет только images.lock; строк .env и новых переменных app нет,
 # миграций нет; перенос прежних адресов - отдельная команда после патча): каталог, который
 # переносят на боевой хост и запускают там `bash patch.sh` (см. OWNER-RUNBOOK.md). Ставится
 # ТОЛЬКО поверх боя после patch-146 (lock 1.3.3-pragmatika.11, сумма ключей закреплена ниже).
 # Платформа не меняется (копия 1.3.4 от patch-146). Шлюз не меняется. Красная зона: запускает
-# владелец. Пакет не собирается, пока в HEAD:patch.sh есть пометки TODO(148) или у сборщика не
-# внесены сумма lock .11, ревизия боя и суммы эталонов (заглушки «нет» - после сборки пакета 146).
+# владелец. Пакет не собирается, пока в HEAD:patch.sh есть пометки TODO(148) или закреплённые
+# значения сборщика (сумма lock .11, ревизия боя, суммы эталонов) не внесены.
 #
 # Использование:
 #   bash tools/build-patch-148-package.sh --out КАТАЛОГ --lock ФАЙЛ --prev-lock ФАЙЛ
@@ -38,11 +39,12 @@
 # transfer-images-148.sh. Секретов, .env и ключей в пакет не кладётся: проверяется перед
 # записью манифеста.
 #
-# Проверки сборки: заглушки «нет» (сумма lock, ревизия боя, суммы эталонов) не внесены - отказ
-# сразу. lock - BAI_VERSION=1.3.3-pragmatika.12, app по digest; от lock patch-146 отличается
-# ТОЛЬКО ключами BAI_VERSION и BAI_IMAGE_APP, и app сменился (documents, pseudonymizer, основы и
-# прочие образы - как в lock 146); подтверждение подписей (если дано) относится к ЭТОМУ lock,
-# этому ключу и покрывает все его образы. Эталоны из ревизии боя - с закреплёнными суммами. HEAD:
+# Проверки сборки: закреплённые значения (сумма lock, ревизия боя, суммы эталонов) не внесены -
+# отказ сразу. lock - BAI_VERSION=1.3.3-pragmatika.12, app и app-base по digest; от lock
+# patch-146 отличается ТОЛЬКО ключами BAI_VERSION, BAI_IMAGE_APP и BAI_IMAGE_APP_BASE, и оба
+# образа сменились (documents, pseudonymizer, основа documents и прочие образы - как в lock
+# 146); подтверждение подписей (если дано) относится к ЭТОМУ lock, этому ключу и покрывает все
+# его образы. Эталоны из ревизии боя - с закреплёнными суммами. HEAD:
 # пакеты @business-ai/* в package.json - 1.3.4; файлы REFERENCE_FILES (compose.yml, compat.env,
 # копия платформы с PLATFORM-VERSION 1.3.4) равны ревизии боя - патч их не заменяет;
 # compose.project.yml отличается от эталона боя только комментариями (списки PROJECT_APP_*
@@ -82,28 +84,29 @@ UNCHANGED_DIRS=(db services deploy/platform)
 # Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
 # Ревизия, файлы deploy которой лежат на бою после patch-146: коммит ветки feature/patch-146,
-# из которого собран пакет 146. Суммы закреплены: другая сумма - не тот бой. TODO(148): ревизия
-# и суммы compose.project.yml (боевой .10 со строками флагов 146) и PLATFORM-VERSION (копия
-# 1.3.4) - после сборки пакета 146; до того «нет» - отказ. compose.yml, compat.env и
-# compose.base.yml patch-146 не меняет (у 1.3.4 compose.base.yml тот же, что у 1.3.3): суммы как
-# в пакете 146.
-BATTLE_FILES_REV="нет"
+# из которого собран пакет 146 (5268208, по deploy/ равен prod 90cfd3d). Суммы закреплены:
+# другая сумма - не тот бой. compose.project.yml - боевой .10 со строками флагов 146,
+# PLATFORM-VERSION - копия 1.3.4; compose.yml, compat.env и compose.base.yml patch-146 не меняет
+# (у 1.3.4 compose.base.yml тот же, что у 1.3.3).
+BATTLE_FILES_REV="5268208311bdc6d0ae7424d9cf0c6b4860cee8f0"
 REFERENCE_SHA256=(
   "compose.yml=dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
   "compat.env=754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"
-  "compose.project.yml=нет"
+  "compose.project.yml=af336dfaa629d36921034c1dfa5ef8bee65194336c328f7b6454f761f1151a43"
   "platform/compose.base.yml=ed95d9691bc30d286b5eba0d47d1645361d26c1a13f8aa1b7f722b82cb9dbf40"
-  "platform/PLATFORM-VERSION=нет"
+  "platform/PLATFORM-VERSION=15cb9acbaf0e8594964047a1dfe206ea5706bdcee38a465ae3b2381fe9306eb0"
 )
 # Известный lock боя после patch-146: sha256 строк BAI_* (LC_ALL=C sort, по строке на ключ)
 # images.lock пакета 146. ДОЛЖНА совпадать с KNOWN_LOCK_SUM_146 в patch.sh. BUILD148_KNOWN_LOCKS
 # подменяет её ТОЛЬКО для теста сборщика; пакет с подменой patch.sh всё равно не примет.
-# TODO(148): сумма - после сборки пакета 146 (образ pseudonymizer .11 ещё не собран).
+# Источник - ~/reports/pragmatika-p147/lock-146.lock (в репозиторий не копируется).
 KNOWN_LOCK_SUMS=(
-  "1.3.3-pragmatika.11=нет"
+  "1.3.3-pragmatika.11=064f2a054e8aa69f2f9d4a30e3f1cc83ea9cc4093a794a4da0e7530f80283ce9"
 )
-ALLOWED_LOCK_DIFF="BAI_VERSION BAI_IMAGE_APP"
-REQUIRED_LOCK_DIFF="BAI_IMAGE_APP"
+# app .12 собран на основе app-base 1.3.4 (решение связного; на .11 основа - 1.3.3): оба ключа
+# обязаны смениться. ДОЛЖНЫ совпадать с PATCH_LOCK_KEYS и REQUIRED_LOCK_KEYS patch.sh.
+ALLOWED_LOCK_DIFF="BAI_VERSION BAI_IMAGE_APP BAI_IMAGE_APP_BASE"
+REQUIRED_LOCK_DIFF="BAI_IMAGE_APP BAI_IMAGE_APP_BASE"
 LOCK_IMAGE_KEYS="BAI_IMAGE_APP BAI_IMAGE_APP_BASE BAI_IMAGE_DOCUMENTS"
 PLATFORM_VERSION_FILE="platform/PLATFORM-VERSION"
 PLATFORM_VERSION="1.3.4"
@@ -113,7 +116,7 @@ TARGET_LOCK_VERSION="1.3.3-pragmatika.12"
 PREV_LOCK_VERSION="1.3.3-pragmatika.11"
 # Пометка незаполненной ссылки в OWNER-RUNBOOK.md: с ней пакет не собирается.
 PENDING_MARK="уточнить по итоговой ветке"
-# Пометка заглушки в patch.sh (до сборки пакета 146): с ней пакет не собирается.
+# Пометка заглушки в patch.sh: с ней пакет не собирается.
 TODO_MARK="TODO(148)"
 # Точка входа разовых команд, подкоманды которой называет OWNER-RUNBOOK.md.
 CLI_FILE="src/background-cli.ts"
@@ -172,8 +175,8 @@ if [[ -n "${BUILD148_KNOWN_LOCKS:-}" ]]; then
   read -ra KNOWN_LOCK_SUMS <<<"$BUILD148_KNOWN_LOCKS"
   log "ВНИМАНИЕ: суммы известных lock подменены (BUILD148_KNOWN_LOCKS): пакет только для теста"
 fi
-# Заглушки «нет» (TODO(148): до сборки пакета 146): пакет без закреплённого прежнего состояния
-# не собирается - отказ до любых действий, с перечнем того, что не внесено.
+# Закреплённые значения не внесены (заглушка «нет» или испорчены правкой): пакет без закреплённого
+# прежнего состояния не собирается - отказ до любых действий, с перечнем того, что не внесено.
 stubs=""
 for pair in "${KNOWN_LOCK_SUMS[@]}"; do
   [[ "${pair#*=}" =~ ^[0-9a-f]{64}$ ]] || stubs+=" сумма lock ${pair%%=*};"
@@ -183,7 +186,7 @@ for pair in "${REFERENCE_SHA256[@]}"; do
   [[ "${pair#*=}" =~ ^[0-9a-f]{64}$ ]] || stubs+=" сумма эталона ${pair%%=*};"
 done
 [[ -z "$stubs" ]] \
-  || fail "не внесено (TODO(148), после сборки пакета 146):${stubs%;}"
+  || fail "не внесены закреплённые значения:${stubs%;}"
 
 # lock_keys_sum <lock>: sha256 строк BAI_* (порядок и комментарии не в счёт).
 lock_keys_sum() {
@@ -265,11 +268,12 @@ diff_keys="$(lock_diff "$PREV_LOCK" "$LOCK")" || fail "не удалось ср�
 for key in $diff_keys; do
   [[ " $ALLOWED_LOCK_DIFF " == *" $key "* ]] \
     || fail "$LOCK отличается от lock patch-146 по $key: разрешено только: $ALLOWED_LOCK_DIFF" \
-      "(патч 148 меняет только app; documents, основы и прочие образы - из lock 146)"
+      "(патч 148 меняет только app и app-base; прочие образы - из lock 146)"
 done
 for key in $REQUIRED_LOCK_DIFF; do
   [[ " $diff_keys " == *" $key "* ]] \
-    || fail "$LOCK не меняет $key относительно lock patch-146: образ app не пересобран"
+    || fail "$LOCK не меняет $key относительно lock patch-146: образ app не пересобран" \
+      "(на основе app-base 1.3.4)"
 done
 
 REVISION="$(git -C "$ROOT" rev-parse --short=12 HEAD)"

@@ -3,19 +3,20 @@
 # (каталогов deploy/, migration/ и db/ нет; compose.project.yml в пакет не кладётся - новых
 # переменных app нет; эталон боя после patch-146 в reference/1.3.3-pragmatika.11/ - lock как дан
 # в --prev-lock, пять файлов боя из ревизии боя), копии из HEAD, манифест, права и архив;
-# проверки lock (версия .12, образы по digest), сравнение с lock patch-146 (меняется только app и
-# обязан смениться), --prev-lock ровно один раз и только lock patch-146 (lock после patch-147,
-# 145, 144, ..., G10a не принимается), подтверждение подписей, закреплённые суммы эталонов, HEAD
+# проверки lock (версия .12, образы по digest), сравнение с lock patch-146 (меняются только app и
+# app-base, оба обязаны смениться), --prev-lock ровно один раз и только lock patch-146 (lock
+# после patch-147, 145, 144, ..., G10a не принимается), подтверждение подписей, закреплённые
+# суммы эталонов, HEAD
 # (package.json 1.3.4; файлы боя без правок; в .env.example новых имён нет; db/, services/ и
 # deploy/platform/ без изменений), пустые списки строк .env и переменных равны спискам patch.sh,
 # runbook (printenv, копия .env, откат, команда переноса адресов), запрет секретов, пометки
 # «уточнить» в runbook и заглушки TODO(148) в patch.sh, и что собранный пакет проходит проверки
 # состава и подписей в самом patch.sh.
-# Пока сумма lock .11, ревизия боя и суммы эталонов - заглушки «нет» (TODO(148): до сборки
-# пакета 146), настоящий сборщик обязан отказать именно на них (проверяется); прочие случаи идут
-# на копии сборщика, где заглушки заполнены синтетикой стенда: lock .11 - lock 145 с выдуманными
-# образами app (147) и pseudonymizer (146), эталоны - файлы deploy настоящего HEAD (ветка
-# patch-146 с боем .10).
+# Закреплённые значения (сумма lock .11, ревизия боя, суммы эталонов) сверяются с настоящими
+# (lock-146.lock, если он читается, и файлы ревизии боя); настоящий сборщик собирает пакет из
+# HEAD на настоящем lock .11 (lock пакета - он же с выдуманными app и app-base). Прочие случаи
+# идут на копии сборщика, где сумма lock - синтетики стенда: lock 145 с выдуманными образами
+# app (.10) и pseudonymizer (.11).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -130,6 +131,8 @@ LOCK145=(
   "SPEECH bai-speech 7e535f3eb4c9ed2cb975d2ee7263c63d032ae78d24943540abfb35e47b2b9c0c"
 )
 NEW_APP="$REG/pragmatika-app@sha256:$(hex a)"
+# Новая основа app (1.3.4): app .12 собран на ней, ключ обязан смениться.
+NEW_BASE="$REG/bai-app-base@sha256:$(hex b)"
 # write_lock <файл> <версия> [КЛЮЧ=ссылка...]: lock .11 с другой версией и заменами образов.
 write_lock() {
   local file="$1" ver="$2" row key repo digest pair line
@@ -148,13 +151,12 @@ write_lock() {
   } >"$file"
 }
 
-# Ревизия боя сборщика: в настоящем репозитории эталоны берутся отсюда. Заглушка «нет»
-# (TODO(148)) - стенд берёт файлы deploy настоящего HEAD (ветка patch-146 с боем .10).
+# Ревизия боя сборщика: в настоящем репозитории эталоны берутся отсюда.
 BATTLE_REV_REAL="$(str_of BATTLE_FILES_REV "$SCRIPT")"
-STUBBED=0
-[[ "$BATTLE_REV_REAL" != "нет" ]] || STUBBED=1
 BATTLE_SRC="$BATTLE_REV_REAL"
-((STUBBED == 0)) || BATTLE_SRC="$(git -C "$ROOT" rev-parse HEAD)"
+# Настоящий lock боя .11 (права 600, в репозиторий не копируется; нет доступа - случаи с ним
+# пропускаются).
+REAL_PREV="$HOME/reports/pragmatika-p147/lock-146.lock"
 battle_file() { git -C "$ROOT" show "$BATTLE_SRC:$1"; }
 write_package_json() { # write_package_json <версия>
   printf '{\n  "name": "pragmatika",\n  "dependencies": {\n    "@business-ai/core": "%s",\n' "$1" \
@@ -243,7 +245,7 @@ commit prod
 
 # Lock: бой после patch-146 (синтетика), пакет 148 (порядок строк другой, с комментарием).
 write_lock "$TMP/prev.good" "$VER_FROM"
-write_lock "$TMP/images.tmp" "$VER_TO" "BAI_IMAGE_APP=$NEW_APP"
+write_lock "$TMP/images.tmp" "$VER_TO" "BAI_IMAGE_APP=$NEW_APP" "BAI_IMAGE_APP_BASE=$NEW_BASE"
 { echo "# lock пакета 148"; tac "$TMP/images.tmp"; } >"$TMP/images.good"
 echo "public-key" >"$TMP/cosign.pub"
 make_sigs() { # make_sigs <файл> <result>
@@ -306,31 +308,22 @@ assert "каталоги, которых нет в пакете, у patch.sh и 
   "[[ \"\$(sed -n 's/^NO_PKG_DIRS=//p' '$PATCH_SH')\" \
      == \"\$(sed -n 's/^NO_PKG_DIRS=//p' '$SCRIPT')\" ]]"
 KNOWN_PATCH="$(str_of KNOWN_LOCK_SUM_146 "$PATCH_SH")"
-if ((STUBBED)); then
-  # До сборки пакета 146 (TODO(148)): заглушки «нет» у сборщика и patch.sh согласованы.
-  assert "заглушки TODO(148): сумма lock .11 «нет» у сборщика и patch.sh, ревизия боя «нет»" \
-    "[[ '$KNOWN_PATCH' == нет ]] && grep -qxF '  \"$VER_FROM=нет\"' '$SCRIPT' \
-     && grep -qF 'TODO(148)' '$PATCH_SH'"
-  for f in "${REFS[@]}"; do
-    assert "сумма эталона $f - заглушка или файл HEAD (ветка patch-146)" \
-      "grep -qxF '  \"$f=нет\"' '$SCRIPT' \
-       || grep -qxF \"  \\\"$f=\$(battle_file 'deploy/$f' | sha256sum | cut -d' ' -f1)\\\"\" \
-         '$SCRIPT'"
-  done
-else
-  assert "известный lock закреплён одной версией $VER_FROM, сумма как в patch.sh" \
-    "[[ \"\$(grep -cE '^  \"[0-9.]+-pragmatika\.[0-9]+=[0-9a-f]{64}\"\$' '$SCRIPT')\" -eq 1 ]] \
-     && grep -qxF '  \"$VER_FROM=$KNOWN_PATCH\"' '$SCRIPT'"
-  # Ревизия боя - коммит ветки patch-146 (пакет .11): в ней patch-146 есть, patch-148 нет.
-  assert "закреплённая ревизия боя есть в репозитории: patch-146 в ней есть, patch-148 нет" \
-    "[[ \"\$BATTLE_REV_REAL\" =~ ^[0-9a-f]{40}\$ ]] \
-     && git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-146/patch.sh' \
-     && ! git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-148/patch.sh' 2>/dev/null"
-  for f in "${REFS[@]}"; do
-    assert "закреплённая сумма эталона $f равна файлу ревизии боя" \
-      "grep -qxF \"  \\\"$f=\$(battle_file 'deploy/$f' | sha256sum | cut -d' ' -f1)\\\"\" \
-        '$SCRIPT'"
-  done
+assert "известный lock закреплён одной версией $VER_FROM, сумма как в patch.sh" \
+  "[[ \"\$(grep -cE '^  \"[0-9.]+-pragmatika\.[0-9]+=[0-9a-f]{64}\"\$' '$SCRIPT')\" -eq 1 ]] \
+   && grep -qxF '  \"$VER_FROM=$KNOWN_PATCH\"' '$SCRIPT'"
+# Ревизия боя - коммит ветки patch-146 (пакет .11): в ней patch-146 есть, patch-148 нет.
+assert "закреплённая ревизия боя есть в репозитории: patch-146 в ней есть, patch-148 нет" \
+  "[[ \"\$BATTLE_REV_REAL\" =~ ^[0-9a-f]{40}\$ ]] \
+   && git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-146/patch.sh' \
+   && ! git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-148/patch.sh' 2>/dev/null"
+for f in "${REFS[@]}"; do
+  assert "закреплённая сумма эталона $f равна файлу ревизии боя" \
+    "grep -qxF \"  \\\"$f=\$(battle_file 'deploy/$f' | sha256sum | cut -d' ' -f1)\\\"\" \
+      '$SCRIPT'"
+done
+if [[ -r "$REAL_PREV" ]]; then
+  assert "закреплённая сумма равна сумме настоящего lock-146.lock" \
+    "[[ \"\$(keys_sum '$REAL_PREV')\" == '$KNOWN_PATCH' ]]"
 fi
 
 # Сборка из настоящего HEAD: на 1.3.4, без правок compose, db/ и services/, без новых
@@ -348,19 +341,31 @@ real_head_ready() {
     && git -C "$ROOT" cat-file -e "HEAD:deploy/patch-148/patch.sh" 2>/dev/null \
     && git -C "$ROOT" cat-file -e "HEAD:tools/transfer-images-148.sh" 2>/dev/null
 }
-# Подкоманды background-cli.ts из runbook настоящего HEAD, которых нет в его
-# src/background-cli.ts. Runbook 148 называет supplier-addresses-to-locations: команда - в коде 148
-# (ветка feature/patch-148), до её слияния сюда её нет, и сборка обязана отказать.
+# Подкоманды background-cli.ts из runbook настоящего HEAD, имён которых нет строковым литералом
+# в src/*.ts HEAD (supplier-addresses-to-locations - константа в коде 148).
 REAL_RUNBOOK="$(git -C "$ROOT" show "HEAD:deploy/patch-148/OWNER-RUNBOOK.md" 2>/dev/null || true)"
 REAL_MISSING=""
 for cmd in $({ grep -oE 'background-cli\.ts[[:space:]]+[a-z][a-z0-9-]*' <<<"$REAL_RUNBOOK" \
   || true; } | awk '{ print $2 }' | LC_ALL=C sort -u); do
   git -C "$ROOT" grep -qE "['\"]$cmd['\"]" HEAD -- 'src/*.ts' || REAL_MISSING+=" $cmd"
 done
+# Настоящая сборка: прежнее состояние - настоящий lock .11 (копия во временном каталоге), lock
+# пакета - он же с версией .12 и выдуманными app и app-base (настоящего образа ещё нет); без
+# --signatures. Нет доступа к lock-146 - синтетика, и сборка обязана отказать на сумме.
+REAL_OK=0
+if [[ -r "$REAL_PREV" ]]; then
+  REAL_OK=1
+  cp "$REAL_PREV" "$TMP/real-prev.lock"
+  sed -e "s|^BAI_VERSION=.*|BAI_VERSION=$VER_TO|" -e "s|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$NEW_APP|" \
+    -e "s|^BAI_IMAGE_APP_BASE=.*|BAI_IMAGE_APP_BASE=$NEW_BASE|" "$REAL_PREV" \
+    >"$TMP/real-images.lock"
+else
+  cp "$TMP/prev.lock" "$TMP/real-prev.lock"
+  cp "$TMP/images.lock" "$TMP/real-images.lock"
+fi
 RC=0
-bash "$SCRIPT" --lock "$TMP/images.lock" --signatures "$TMP/signatures.txt" \
-  --cosign-pub "$TMP/cosign.pub" --prev-lock "$TMP/prev.lock" --out "$TMP/pkg-real" \
-  >"$TMP/out-real.log" 2>&1 || RC=$?
+bash "$SCRIPT" --lock "$TMP/real-images.lock" --cosign-pub "$TMP/cosign.pub" \
+  --prev-lock "$TMP/real-prev.lock" --out "$TMP/pkg-real" >"$TMP/out-real.log" 2>&1 || RC=$?
 if real_head_ready; then
   for dir in db services deploy/compose.yml deploy/platform; do
     assert "настоящий HEAD: $dir не менялся с ревизии боя" \
@@ -368,18 +373,15 @@ if real_head_ready; then
   done
   assert "настоящий HEAD: в OWNER-RUNBOOK нет пометок «уточнить»" "! real_head_pending"
   if [[ -z "$REAL_MISSING" ]]; then
-    ok "настоящий HEAD: подкоманды из OWNER-RUNBOOK есть в src/background-cli.ts"
+    ok "настоящий HEAD: подкоманды из OWNER-RUNBOOK есть в src/*.ts"
   else
-    echo "  (нет:$REAL_MISSING - код 148 ещё не влит, так и задумано; сборка обязана отказать)"
+    bad "настоящий HEAD: подкоманды из OWNER-RUNBOOK есть в src/*.ts (нет:$REAL_MISSING)"
   fi
 fi
-if real_head_ready && ((STUBBED)); then
-  # Заглушки «нет» сборщика (TODO(148): до сборки пакета 146): отказ именно на них, до сборки.
-  echo "  (сумма lock .11, ревизия боя и эталоны - заглушки TODO(148), так и задумано)"
-  assert "настоящий HEAD: сборка отказывает именно на заглушках TODO(148)" \
-    "[[ $RC -eq $EXIT_FAILED ]] && grep -q 'не внесено (TODO(148)' '$TMP/out-real.log' \
-     && grep -q 'сумма lock $VER_FROM' '$TMP/out-real.log' \
-     && [[ ! -e '$TMP/pkg-real/MANIFEST.sha256' ]]"
+if real_head_ready && ((REAL_OK == 0)); then
+  echo "  (lock-146.lock не читается: настоящая сборка на синтетике обязана отказать на сумме)"
+  assert "настоящий HEAD без lock-146: сборка отказывает на известном lock" \
+    "[[ $RC -eq $EXIT_FAILED ]] && grep -q 'не совпадает с известным lock' '$TMP/out-real.log'"
 elif real_head_ready && real_head_pending; then
   # Пометки «уточнить» в runbook настоящего HEAD (до влития кода): проверка «нет пометок» выше
   # падает (так и задумано), сборка обязана отказать именно на них.
@@ -389,7 +391,6 @@ elif real_head_ready && real_head_pending; then
      && [[ ! -e '$TMP/pkg-real/MANIFEST.sha256' ]]"
 elif real_head_ready && real_head_todo; then
   # Заглушки TODO(148) в patch.sh настоящего HEAD: сборка обязана отказать именно на них.
-  echo "  (в patch.sh заглушки TODO(148) - до сборки пакета 146 так и задумано)"
   assert "настоящий HEAD: сборка отказывает именно на заглушках TODO(148)" \
     "[[ $RC -eq $EXIT_FAILED ]] && grep -q 'остались заглушки' '$TMP/out-real.log' \
      && [[ ! -e '$TMP/pkg-real/MANIFEST.sha256' ]]"
@@ -410,8 +411,8 @@ elif ! real_head_ready; then
     "[[ $RC -eq $EXIT_FAILED && ! -e '$TMP/pkg-real/MANIFEST.sha256' ]]"
 fi
 
-# Дальше - копия сборщика с заполненными заглушками (синтетика стенда): сумма lock .11 - lock
-# теста, эталоны - файлы ревизии стенда, ревизия боя по умолчанию - BATTLE_SRC.
+# Дальше - копия сборщика, где сумма lock .11 - синтетики стенда (эталоны и ревизия боя - те
+# же, что у настоящего: стенд берёт файлы ревизии боя).
 SCRIPT_REAL="$SCRIPT"
 SCRIPT="$TMP/build-filled.sh"
 cp "$SCRIPT_REAL" "$SCRIPT"
@@ -512,6 +513,7 @@ assert "без --signatures: подписей нет, предупреждени
   "[[ ! -e '$TMP/pkg-live/signatures.txt' ]] && grep -q 'нужен cosign' '$TMP/out.log'"
 write_lock "$TMP/prev-fake.lock" "$VER_FROM" "BAI_IMAGE_SPEECH=$REG/bai-speech@sha256:$(hex f)"
 write_lock "$TMP/images-fake.lock" "$VER_TO" "BAI_IMAGE_APP=$NEW_APP" \
+  "BAI_IMAGE_APP_BASE=$NEW_BASE" \
   "BAI_IMAGE_SPEECH=$REG/bai-speech@sha256:$(hex f)"
 build --lock "$TMP/images-fake.lock" --cosign-pub "$TMP/cosign.pub" \
   --prev-lock "$TMP/prev-fake.lock" --battle-rev "$BATTLE" --out "$TMP/pkg-fake"
@@ -592,7 +594,7 @@ for ver in "$VER_147" "$VER_145" "$VER_144" "$VER_141" "$VER_139" "$VER_134" "$V
 done
 lock_case prev.lock "s|^BAI_IMAGE_ALLOY=\([^@]*\)@.*|BAI_IMAGE_ALLOY=\1@sha256:$(hex f)|" \
   "lock боя не известный" "не совпадает с известным lock"
-for key in ALLOY DOCUMENTS DOCUMENTS_BASE APP_BASE PSEUDONYMIZER MASK; do
+for key in ALLOY DOCUMENTS DOCUMENTS_BASE PSEUDONYMIZER MASK; do
   lock_case images.lock "s|^BAI_IMAGE_$key=\([^@]*\)@.*|BAI_IMAGE_$key=\1@sha256:$(hex f)|" \
     "lock меняет $key" "по BAI_IMAGE_$key"
 done
@@ -602,6 +604,10 @@ lock_case images.lock "\$a BAI_IMAGE_NEWSVC=$REG/n@sha256:$(hex e)" "lock доб
 old_app="$(grep "^BAI_IMAGE_APP=" "$TMP/prev.good")"
 lock_case images.lock "s|^BAI_IMAGE_APP=.*|$old_app|" "lock не меняет app" \
   "не меняет BAI_IMAGE_APP относительно lock patch-146"
+# app .12 собран на основе 1.3.4: основа .11 в lock пакета - отказ (app собран не на той основе).
+old_base="$(grep "^BAI_IMAGE_APP_BASE=" "$TMP/prev.good")"
+lock_case images.lock "s|^BAI_IMAGE_APP_BASE=.*|$old_base|" "lock не меняет app-base" \
+  "не меняет BAI_IMAGE_APP_BASE относительно lock patch-146"
 restore_locks
 make_sigs "$TMP/signatures.txt" FAIL
 fail_build "подписи result=FAIL" "подтверждение подписей"
@@ -785,6 +791,18 @@ BAI_PROJECT_DIR="$REPO" bash "$SCRIPT" "${COMMON[@]}" --prev-lock "$TMP/prev.loc
 assert "без --battle-rev - закреплённая ревизия (во временном репозитории её нет)" \
   "[[ $RC -eq $EXIT_FAILED ]] && grep -qF '$BATTLE_REV_REAL' '$TMP/out.log'"
 [[ -n "$PROD" ]]
+
+# Закреплённое значение не внесено (заглушка «нет»): отказ до любых действий, названо что.
+sed -e 's/^  "compose.project.yml=[0-9a-f]*"$/  "compose.project.yml=нет"/' \
+  -e 's/^BATTLE_FILES_REV=.*/BATTLE_FILES_REV="нет"/' "$SCRIPT" >"$TMP/build-stub.sh"
+RC=0
+BAI_PROJECT_DIR="$REPO" bash "$TMP/build-stub.sh" "${COMMON[@]}" --prev-lock "$TMP/prev.lock" \
+  --out "$TMP/pkg-stub" >"$TMP/out.log" 2>&1 || RC=$?
+assert "заглушки «нет» вместо ревизии боя и суммы эталона: код 1, оба названы, каталога нет" \
+  "[[ $RC -eq $EXIT_FAILED && ! -e '$TMP/pkg-stub' ]] \
+   && grep -q 'не внесены закреплённые значения' '$TMP/out.log' \
+   && grep -q 'ревизия боя' '$TMP/out.log' \
+   && grep -q 'сумма эталона compose.project.yml' '$TMP/out.log'"
 
 echo "----"
 echo "PASS=$PASS FAIL=$FAIL"

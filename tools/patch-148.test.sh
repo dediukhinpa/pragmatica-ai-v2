@@ -4,10 +4,11 @@
 # без настоящего Docker: вместо docker - заглушка с памятью о контейнерах, их образах,
 # окружении, состоянии и времени старта. Списки пакета (ENV_LINES, ENV_EXPECT_DEFAULT,
 # PROJECT_APP_*) тест берёт из patch.sh (у .12 пусты). Бой «после patch-146» - синтетика: lock
-# пакета 145 с выдуманными образами app (.10) и pseudonymizer (.11) - настоящий lock 146 ещё не
-# собран, и сумма lock .11 в патче - заглушка TODO(148); стенд вписывает в копию патча сумму
-# своего lock. compose.project.yml боя - переменные patch-135..145 и новые переменные
-# patch-147, .env - строки .9 и .10, копия платформы 1.3.4. Проверяются: отказы по пакету и
+# пакета 145 с выдуманными образами app (.10) и pseudonymizer (.11); стенд вписывает в копию
+# патча сумму своего lock (закреплённую сумму настоящего lock-146 проверяет группа style). Lock
+# пакета меняет app и app-base (app .12 собран на основе 1.3.4), пересоздаётся только app.
+# compose.project.yml боя - переменные patch-135..145 и новые переменные patch-147, .env -
+# строки .9 и .10, копия платформы 1.3.4. Проверяются: отказы по пакету и
 # предусловиям (бой не тронут, код 3; бой после patch-147, 145, ..., G10a и любой чужой lock -
 # «сначала patch-146»; в пакете каталоги deploy, migration или db; у app нет переменных
 # patch-135..147; уже применён и др.), --preflight-only, --images-tar, успешный ход (заменён
@@ -81,6 +82,8 @@ OLD_PSEUDO="$(ref145 PSEUDONYMIZER)"
 OLD_MASK="$(ref145 MASK)"
 H_NEW_APP="$(hex 2)"
 NEW_APP="$REG/pragmatika-app@sha256:$H_NEW_APP"
+# Новая основа app (1.3.4): в lock пакета обязана смениться, контейнеры из неё не запускаются.
+NEW_BASE="$REG/bai-app-base@sha256:$(hex 3)"
 # Выдуманные секреты и слово-исключение: ни в журнале, ни в архиве, ни в выводе их быть не должно.
 SECRET_KEY="stub-fernet-key-0123456789abcdef"
 SECRET_TOKEN="stub-pseudo-token-0123456789"
@@ -467,7 +470,8 @@ REF="$PKGG/reference/$VER_FROM"
 mkdir -p "$GOLDEN/platform" "$GOLDEN/hotfix" "$PKGG/tools" "$REF/deploy/platform" \
   "$GOLDEN_ROOT/db/app/rollback"
 write_lock "$GOLDEN/images.lock" "$VER_FROM"
-write_lock "$PKGG/images.lock" "$VER_TO" "BAI_IMAGE_APP=$NEW_APP"
+write_lock "$PKGG/images.lock" "$VER_TO" "BAI_IMAGE_APP=$NEW_APP" \
+  "BAI_IMAGE_APP_BASE=$NEW_BASE"
 echo "services: {}" >"$GOLDEN/compose.yml"
 echo "MARK=compat" >"$GOLDEN/compat.env"
 {
@@ -578,8 +582,8 @@ echo "#!/bin/true" >"$GOLDEN/hotfix/dc-v2.sh"
 date -u +%FT%TZ >"$GOLDEN/.cutover-deployed"
 cp "$ROOT/deploy/cutover/lib.sh" "$PKGG/lib.sh"
 cp "$SRC/patch.sh" "$PKGG/patch.sh"
-# Сумма lock .11 в патче - заглушка до сборки пакета 146 (TODO(148)): стенд вписывает сумму
-# синтетического lock боя (lock стенда), как сделает сборка по настоящему lock-146.
+# Сумма lock .11 в патче - настоящего lock-146; стенд вписывает сумму своего синтетического lock
+# боя.
 sed -i "s/^KNOWN_LOCK_SUM_146=.*/KNOWN_LOCK_SUM_146=\"$(keys_sum "$GOLDEN/images.lock")\"/" \
   "$PKGG/patch.sh"
 cp "$ROOT/tools/route-flags.tsv" "$PKGG/tools/route-flags.tsv"
@@ -812,18 +816,21 @@ assert "к базе и раннеру миграций патч не обращ�
 assert "digest образов в патче не закреплены (только сумма lock 146)" \
   "! grep -qE 'sha256:[0-9a-f]{64}' '$SRC/patch.sh'"
 KNOWN="$(sed -n 's/^KNOWN_LOCK_SUM_146="\(.*\)"$/\1/p' "$SRC/patch.sh")"
-# До сборки пакета 146 сумма - заглушка «нет» с пометкой TODO(148); стенд идёт на синтетике.
-assert "сумма lock .11: 64 hex или заглушка «нет» с пометкой TODO(148)" \
-  "[[ '$KNOWN' =~ ^[0-9a-f]{64}\$ ]] \
-   || { [[ '$KNOWN' == нет ]] && grep -q 'TODO(148)' '$SRC/patch.sh'; }"
-[[ "$KNOWN" != нет ]] || echo "  (сумма lock .11 - заглушка TODO(148): стенд на синтетическом lock)"
+assert "сумма lock .11 закреплена (64 hex), пометок TODO(148) в патче нет" \
+  "[[ '$KNOWN' =~ ^[0-9a-f]{64}\$ ]] && ! grep -q 'TODO(148)' '$SRC/patch.sh'"
+REAL_PREV="$HOME/reports/pragmatika-p147/lock-146.lock"
+if [[ -r "$REAL_PREV" ]]; then
+  assert "закреплённая сумма равна сумме настоящего lock-146.lock" \
+    "[[ \"\$(keys_sum '$REAL_PREV')\" == '$KNOWN' ]]"
+fi
 assert "переход $VER_FROM -> $VER_TO, платформа 1.3.4" \
   "grep -q '^LOCK_VERSION_FROM=\"$VER_FROM\"' '$SRC/patch.sh' \
    && grep -q '^LOCK_VERSION_TO=\"$VER_TO\"' '$SRC/patch.sh' \
    && grep -q '^PLATFORM_VERSION=\"1.3.4\"' '$SRC/patch.sh'"
-assert "меняется только app, откат - он же" \
+assert "пересоздаётся только app, откат - он же; в lock меняются app и app-base (обязательно)" \
   "grep -q '^APPLY_ORDER=(app)' '$SRC/patch.sh' && grep -q '^ROLLBACK_ORDER=(app)' '$SRC/patch.sh' \
-   && grep -q '^PATCH_LOCK_KEYS=\"BAI_VERSION BAI_IMAGE_APP\"' '$SRC/patch.sh'"
+   && grep -q '^PATCH_LOCK_KEYS=\"BAI_VERSION BAI_IMAGE_APP BAI_IMAGE_APP_BASE\"' '$SRC/patch.sh' \
+   && grep -q '^REQUIRED_LOCK_KEYS=\"BAI_IMAGE_APP BAI_IMAGE_APP_BASE\"' '$SRC/patch.sh'"
 P135_NAMES="$(for pair in "${P135_PAIRS[@]}"; do printf '%s ' "${pair%%=*}"; done)"
 assert "переменные patch-135 теста = PATCH135_APP_KEYS патча" \
   "[[ \"\$(sed -n '/^PATCH135_APP_KEYS=(/,/)\$/p' '$SRC/patch.sh' \
@@ -932,7 +939,7 @@ reset_stand
 TEST_COSIGN="$BIN/cosign-stub" run cosignok --preflight-only
 assert "cosign verify зелёный: preflight код 0" \
   "[[ $RC -eq 0 ]] && out_has cosignok 'cosign verify на хосте'"
-for key in ALLOY DOCUMENTS APP_BASE PSEUDONYMIZER MASK POSTGRES; do
+for key in ALLOY DOCUMENTS PSEUDONYMIZER MASK POSTGRES; do
   pkg_refuse "extra-$key" "lock меняет $key" "меняет BAI_IMAGE_$key" \
     "pkg_lock_edit 's|^BAI_IMAGE_$key=\([^@]*\)@.*|BAI_IMAGE_$key=\1@sha256:$(hex e)|'"
 done
@@ -943,6 +950,9 @@ pkg_refuse wrongver "версия пакета не $VER_TO" "$VER_TO" \
   "pkg_lock_edit 's|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.13|'"
 pkg_refuse same-APP "lock не меняет app" "не меняет BAI_IMAGE_APP" \
   "pkg_lock_edit 's|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$OLD_APP|'"
+# app .12 собран на основе 1.3.4: основа .11 в lock пакета - отказ.
+pkg_refuse same-BASE "lock не меняет app-base" "не меняет BAI_IMAGE_APP_BASE" \
+  "pkg_lock_edit 's|^BAI_IMAGE_APP_BASE=.*|BAI_IMAGE_APP_BASE=$(ref145 APP_BASE)|'"
 pkg_refuse tag-APP "app по тегу" "формате" \
   "pkg_lock_edit 's|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=r/x:latest|'"
 pkg_refuse noappbase "в lock нет основы app" "BAI_IMAGE_APP_BASE" \
