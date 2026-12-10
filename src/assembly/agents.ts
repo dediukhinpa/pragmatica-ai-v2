@@ -53,6 +53,7 @@ import {
   type DocxLayoutClient,
 } from '../docx-pages-client';
 import { installAnswerLimits } from './answer-limits';
+import { installModelUsageAccounting } from './model-usage';
 import { applyChatDraftStreaming } from './chat-draft-streaming';
 import { HttpDocumentFormsClient } from '../document-forms-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
@@ -163,6 +164,9 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // (этап 9t). Обёртки рантайма ставятся здесь: до его создания сборка доходит именно через эту
   // функцию, а флаг читается при каждом вызове (false - прежнее поведение платформы).
   installAnswerLimits();
+  // Учёт расхода модели за OpenRouter (10.12.2026): входные токены потока и стоимость обычных
+  // ответов поправляются в сети клиента модели, до разбора платформой (см. model-usage.ts).
+  installModelUsageAccounting(config.modelPrices);
   // Ответ без потокового черновика (patch-147): `services.chat` - тот же объект, что канал насоса
   // чата; снимаем у него `updateMessage` до обёрток каналов инструментов ниже. Выключает только
   // явное `false`: без значения черновик как прежде.
