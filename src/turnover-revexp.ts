@@ -242,6 +242,8 @@ function planCard(
   const changes = new Map<number, number>();
   const perInn = new Map<number, Map<string, number>>();
   const releases: string[] = [];
+  // Свои годы, подтверждённые текущими выпусками (сумма не изменилась).
+  const confirmedOwn = new Map<number, number>();
   let updatedOwn = 0;
   let anyData = false;
   for (const release of [...years].sort((a, b) => b.year - a.year)) {
@@ -262,7 +264,10 @@ function planCard(
     const existing = current.get(release.year);
     if (existing === total) {
       report.sameYears += 1;
-      if (own.has(release.year)) releases.push(release.releaseDate);
+      if (own.has(release.year)) {
+        confirmedOwn.set(release.year, total);
+        releases.push(release.releaseDate);
+      }
       continue;
     }
     if (existing !== undefined && !own.has(release.year)) {
@@ -284,7 +289,10 @@ function planCard(
       ...(card.turnoverByYear ?? []),
       ...[...changes.entries()].map(([year, rub]) => ({ year, rub })),
     ]) ?? [];
-  const nextOwn = new Map([...own, ...changes]);
+  // В заметку - только годы текущих выпусков: для прежних своих лет нет ни даты выпуска, ни
+  // разбивки по юрлицам, и заметка разошлась бы с оборотом. Такие годы перестают быть своими:
+  // дальше их не перезаписываем (безопасная сторона, как у внесённых людьми).
+  const nextOwn = new Map([...confirmedOwn, ...changes]);
   const note = {
     text: revexpNote(card, nextOwn, releases, perInn, inns),
     authorId: TURNOVER_REVEXP_ACTOR,
