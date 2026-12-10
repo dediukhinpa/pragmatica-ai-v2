@@ -46,6 +46,11 @@ const inputSchema = z.object({
    * Документ всё равно собирается с этим названием, реквизиты - маркеры.
    */
   supplierName: z.string().trim().min(1).optional(),
+  /**
+   * Сотрудник ответил, что ни одна из предложенных карточек (supplierChoices) не его поставщик:
+   * документ собирается с названием и маркерами, варианты больше не ищутся (patch-169).
+   */
+  notInBase: z.boolean().optional(),
   /** Номер документа, кроме договора на поставку: номер договора присваивает система. */
   number: z.string().min(1).optional(),
   /** Шаблон договора (путь из findTemplate): по нему система выдаёт номер юрлица. */
@@ -79,13 +84,9 @@ interface PrepareOutput {
   /** Вопросы и предупреждения: чего не хватило; в документе это места с маркерами. */
   questions: string[];
   /**
-   * Карточка взята по близкому названию (опечатка, patch-165): фразу сказать сотруднику прямо,
-   * вместе с выдачей документа.
-   */
-  supplierNote?: string | undefined;
-  /**
-   * Несколько карточек с близким названием (patch-165): документ НЕ собран, спроси сотрудника,
-   * кого из них он имел в виду (`supplierId` выбранного - в повторный вызов).
+   * Карточки, которые сотрудник мог иметь в виду (patch-165, patch-169): то же или похожее
+   * название, но не по id. Документ НЕ собран: спроси сотрудника и вызови снова - с supplierId
+   * выбранной карточки или с notInBase=true.
    */
   supplierChoices?: Array<{ id: string; name: string }> | undefined;
   /**
@@ -162,13 +163,15 @@ const assembleSupplierDocument = defineTool<PrepareInput, PrepareOutput, Documen
     'цены или условий - документ всё равно собирается из имеющегося, а questions содержит ' +
     'чего не хватило: это пропуски (в файле маркеры), а не вопросы; сотруднику их не задавай, ' +
     'перечисли в итоге, ничего не выдумывай. Спрашивать можно только юрлицо, вид договора и ' +
-    'контрагента (только если его не назвали вовсе). ready=false только если вид документа ' +
-    'выключен. Поставщика нет в базе - документ всё равно собирается: supplierId - как назвал ' +
+    'контрагента (только если его не назвали вовсе). ready=false - вид документа ' +
+    'выключен или есть supplierChoices. Поставщика нет в базе - документ всё равно ' +
+    'собирается: supplierId - как назвал ' +
     'сотрудник, supplierName - название контрагента с его слов, реквизиты - маркеры; файл ' +
-    'выдай как обычно, вопрос о карточке - после выдачи. Название с опечаткой код сверяет с ' +
-    'базой сам: supplierNote - карточка взята по близкому названию, скажи это сотруднику ' +
-    'прямо; supplierChoices - документа нет, спроси, кого из них имел в виду сотрудник, и ' +
-    'вызови снова с его supplierId. Готовый document передай ' +
+    'выдай как обычно, вопрос о карточке - после выдачи. Название код сверяет с базой сам: ' +
+    'supplierChoices - документа нет, покажи сотруднику варианты и спроси, его ли это ' +
+    'поставщик (даже если вариант один); «да»/выбор - вызови снова с supplierId карточки, ' +
+    '«нет» - снова с notInBase=true. Сам вариант не выбирай. ' +
+    'Готовый document передай ' +
     'в validateDocument и handoffForReview. NDA (templatePath шаблона NDA, kind=contract): КП ' +
     'и requestId не нужны, документ собирается из карточки поставщика. Договор и NDA: реестры ' +
     'договоров код проверяет сам (registryCheck): перескажи registryCheck.summary в итоге как ' +
@@ -179,7 +182,6 @@ const assembleSupplierDocument = defineTool<PrepareInput, PrepareOutput, Documen
     document: dealDocumentSchema.optional(),
     supplierInBase: z.boolean().optional(),
     questions: z.array(z.string()),
-    supplierNote: z.string().optional(),
     supplierChoices: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
     registryCheck: registryCheckSchema.optional(),
   }),
@@ -189,16 +191,18 @@ const assembleSupplierDocument = defineTool<PrepareInput, PrepareOutput, Documen
     if (disabled !== undefined) return { ready: false, questions: [disabled] };
     // Выбранный сотрудником без права на карточки поставщик записан только в заявке.
     const exact = await supplierOfRequest(deps, original.requestId, original.supplierId);
-    // Точно не нашёлся: название с опечаткой сверяется с базой ДО сборки (patch-165).
-    const near = exact === null ? await nearSupplier(original, deps) : undefined;
-    if (near?.kind === 'several') {
-      return { ready: false, questions: [SEVERAL_NEAR_TEXT], supplierChoices: near.choices };
+    // Точно (по id) не нашёлся: название сверяется с базой ДО сборки (patch-165). Любое
+    // совпадение не по id - только вариант (patch-169, бой с .28: «Упаковка-М» получила
+    // реквизиты «Упаковка-С»): документ не собирается, сотрудник подтверждает или выбирает,
+    // затем повторный вызов с supplierId карточки.
+    const choices =
+      exact === null && original.notInBase !== true ? await nameChoices(original, deps) : [];
+    if (choices.length > 0) {
+      const questions = [confirmChoiceText(choices.length)];
+      return { ready: false, questions, supplierChoices: choices };
     }
-    const input = near?.kind === 'one' ? { ...original, supplierId: near.id } : original;
-    const found =
-      near?.kind === 'one'
-        ? await supplierOfRequest(deps, input.requestId, input.supplierId)
-        : exact;
+    const input = original;
+    const found = exact;
     // Поставщика нет в базе (живой баг 08.12: NDA с новым поставщиком не ушло, агент сначала
     // спросил о карточке). Решение владельца: документ уходит в любом случае - с названием со
     // слов сотрудника и маркерами «[ЗАПОЛНИТЬ: …]» на месте реквизитов; вопрос о карточке
@@ -219,48 +223,39 @@ const assembleSupplierDocument = defineTool<PrepareInput, PrepareOutput, Documen
         : validateSupplierRequisites(supplier).map((issue) => issue.message);
     const assembled = await assembleFor(input, supplier, questions, deps, issuedAt);
     // Название назвал сотрудник, а не карточка: источник поля - его слова.
-    const named = found === null ? fromEmployeeWords(assembled) : assembled;
-    const output = near?.kind === 'one' ? { ...named, supplierNote: near.note } : named;
+    const output = found === null ? fromEmployeeWords(assembled) : assembled;
     return input.kind === 'contract' ? withRegistryCheck(input, supplier, output, deps) : output;
   },
 });
 
-/** Ответ, когда близких карточек несколько: документ не собирается, вопрос сотруднику. */
-const SEVERAL_NEAR_TEXT =
-  'Точного совпадения в базе нет, а близких по названию карточек несколько (supplierChoices): ' +
-  'документ не собран, чтобы не подставить чужие реквизиты. Спроси сотрудника, кого он имел в ' +
-  'виду, и вызови снова с supplierId выбранного.';
-
-/** Итог сверки названия с опечаткой: одна карточка или несколько на выбор. */
-type NearSupplier =
-  | { kind: 'one'; id: string; note: string }
-  | { kind: 'several'; choices: Array<{ id: string; name: string }> };
+/**
+ * Ответ при вариантах по названию: документ не собран, чтобы не подставить чужие реквизиты
+ * (patch-169). Даже одна карточка - вопрос, а не выбор кода.
+ */
+function confirmChoiceText(count: number): string {
+  const what =
+    count === 1
+      ? 'есть карточка с похожим названием (supplierChoices). Спроси сотрудника, она ли это'
+      : 'есть карточки с похожими названиями (supplierChoices). Спроси сотрудника, какая из них';
+  return (
+    `Точного совпадения в базе нет, ${what}, - или поставщика в базе нет. Документ не собран, ` +
+    'чтобы не подставить чужие реквизиты. После подтверждения вызови снова с supplierId ' +
+    'выбранной карточки; «нет» - снова с notInBase=true, документ соберётся с названием и ' +
+    'маркерами.'
+  );
+}
 
 /**
- * Карточка по названию с опечаткой (patch-165): название со слов сотрудника, иначе
- * `supplierId`, как его передала модель. Нет близких или сбой поиска - undefined, документ
- * собирается прежним путём (с названием и маркерами).
+ * Варианты карточки по названию со слов сотрудника (иначе - по `supplierId`, как его передала
+ * модель). Сбой поиска - вариантов нет, документ собирается прежним путём (название и маркеры).
  */
-async function nearSupplier(
+async function nameChoices(
   input: PrepareInput,
   deps: DocumentsDeps,
-): Promise<NearSupplier | undefined> {
+): Promise<Array<{ id: string; name: string }>> {
   const said = input.supplierName ?? input.supplierId;
   const cards = await cardsByNearName(deps.suppliers, said).catch(() => []);
-  const [only] = cards;
-  if (cards.length === 1 && only !== undefined) {
-    return {
-      kind: 'one',
-      id: only.id,
-      note:
-        `Поставщика «${said}» точно нет в базе; взята карточка с близким названием ` +
-        `«${only.name}» - вероятно, опечатка. Если имелся в виду другой поставщик, скажите.`,
-    };
-  }
-  if (cards.length > 1) {
-    return { kind: 'several', choices: cards.map((card) => ({ id: card.id, name: card.name })) };
-  }
-  return undefined;
+  return cards.map((card) => ({ id: card.id, name: card.name }));
 }
 
 /**

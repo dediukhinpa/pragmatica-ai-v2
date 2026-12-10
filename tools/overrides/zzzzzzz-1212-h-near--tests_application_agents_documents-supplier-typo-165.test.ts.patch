@@ -1,0 +1,181 @@
+--- tests/application/agents/documents-supplier-typo-165.test.ts
++++ tests/application/agents/documents-supplier-typo-165.test.ts
+@@ -9,10 +9,9 @@
+ import { THREAD_A, USER_A, buildSupplierWorld, turnContext } from './suppliers-support';
+ 
+ /*
+- * patch-165, бой 10.12: «поставщик - из базы фврфор сысерти» (одна буква) - договор ушёл с
+- * названием-опечаткой и пустыми реквизитами, хотя карточка была. Теперь карточка находится по
+- * близкому названию ДО сборки; несколько близких - вопрос, документа нет. Синтетика: названия
+- * вымышленные, ИНН с верной контрольной суммой.
++ * patch-165/169: название контрагента не совпало с карточкой точно. Похожие карточки - только
++ * варианты: документ не собирается, пока сотрудник не подтвердит (даже один вариант), чужие
++ * реквизиты не подставляются. Синтетика: названия вымышленные, ИНН с верной контрольной суммой.
+  */
+ 
+ const INN = '1234567894';
+@@ -39,92 +38,110 @@
+ 
+ const ctx = turnContext(USER_A, THREAD_A, 'documents');
+ 
+-describe('договор: название поставщика с опечаткой', () => {
+-  test('одна близкая карточка - документ по ней, реквизиты из карточки, сказано прямо', async () => {
++async function prepare(deps: DocumentsDeps, said: string, extra: object = {}) {
++  return prepareSupplierDocument.execute(
++    { kind: 'contract', supplierId: said, supplierName: said, ...extra },
++    deps,
++    ctx,
++  );
++}
++
++describe('договор: название не совпало с карточкой точно', () => {
++  test('одна похожая карточка - документа нет, вариант на подтверждение', async () => {
+     const deps = await depsWith([
+       card('zar', 'ООО «ФАРФОР ЗАРЕЧЬЯ»', INN),
+       card('agat', 'ООО «Агат»'),
+     ]);
++    const out = await prepare(deps, SAID);
++    expect(out.ready).toBe(false);
++    expect(out.document).toBeUndefined();
++    expect(out.supplierChoices).toEqual([{ id: 'zar', name: 'ООО «ФАРФОР ЗАРЕЧЬЯ»' }]);
++    expect(out.questions.join(' ')).toContain('Спроси сотрудника');
++    expect(JSON.stringify(out)).not.toContain(INN);
++  });
++
++  test('после «да» - сборка по id карточки с её реквизитами', async () => {
++    const deps = await depsWith([card('zar', 'ООО «ФАРФОР ЗАРЕЧЬЯ»', INN)]);
+     const out = await prepareSupplierDocument.execute(
+-      { kind: 'contract', supplierId: SAID, supplierName: SAID },
++      { kind: 'contract', supplierId: 'zar', supplierName: SAID },
+       deps,
+       ctx,
+     );
+     expect(out.ready).toBe(true);
+-    expect(out.supplierInBase).not.toBe(false);
+     expect(out.document?.seller).toBe('ООО «ФАРФОР ЗАРЕЧЬЯ»');
+-    expect(out.document?.seller).not.toBe(SAID);
+     expect(JSON.stringify(out.document?.requisites)).toContain(INN);
+-    expect(out.supplierNote).toContain('ООО «ФАРФОР ЗАРЕЧЬЯ»');
+-    expect(out.supplierNote).toContain(SAID);
++  });
++
++  test('после «нет» - документ с названием и маркерами, без вариантов', async () => {
++    const deps = await depsWith([card('zar', 'ООО «ФАРФОР ЗАРЕЧЬЯ»', INN)]);
++    const out = await prepare(deps, SAID, { notInBase: true });
++    expect(out.ready).toBe(true);
++    expect(out.supplierInBase).toBe(false);
++    expect(out.document?.seller).toBe(SAID);
++    expect(out.document?.requisites).toEqual({});
+     expect(out.supplierChoices).toBeUndefined();
+   });
+ 
+-  test('несколько близких - документа нет, выбор сотруднику', async () => {
++  test('то же название с другой формой - тоже вопрос: ООО и АО - разные лица', async () => {
++    const deps = await depsWith([card('ao', 'АО «Типография Вектор»', INN)]);
++    const out = await prepare(deps, 'ООО Типография Вектор');
++    expect(out.ready).toBe(false);
++    expect(out.supplierChoices?.map((item) => item.id)).toEqual(['ao']);
++  });
++
++  test('несколько похожих - документа нет, все варианты', async () => {
+     const deps = await depsWith([
+       card('zar', 'ООО «ФАРФОР ЗАРЕЧЬЯ»', INN),
+       card('zar2', 'ООО «Форфор Заречья»'),
+     ]);
+-    const out = await prepareSupplierDocument.execute(
+-      { kind: 'contract', supplierId: SAID, supplierName: SAID },
+-      deps,
+-      ctx,
+-    );
++    const out = await prepare(deps, SAID);
+     expect(out.ready).toBe(false);
+-    expect(out.document).toBeUndefined();
+     expect(out.supplierChoices?.map((item) => item.id).sort()).toEqual(['zar', 'zar2']);
+   });
+ 
+-  test('слабое сходство - чужих реквизитов нет: прежний путь с маркерами', async () => {
+-    const deps = await depsWith([card('zar', 'ООО «ФАРФОР ЗАРЕЧЬЯ»', INN)]);
+-    const out = await prepareSupplierDocument.execute(
+-      { kind: 'contract', supplierId: 'фарфор востока', supplierName: 'фарфор востока' },
+-      deps,
+-      ctx,
+-    );
+-    expect(out.ready).toBe(true);
+-    expect(out.supplierInBase).toBe(false);
+-    expect(out.document?.seller).toBe('фарфор востока');
+-    expect(out.document?.requisites).toEqual({});
+-    expect(out.supplierNote).toBeUndefined();
+-  });
+-
+-  test('короткое название с опечаткой - без допуска', async () => {
+-    const deps = await depsWith([card('agat', 'ООО «Агат»', INN)]);
+-    const out = await prepareSupplierDocument.execute(
+-      { kind: 'contract', supplierId: 'Акат', supplierName: 'Акат' },
+-      deps,
+-      ctx,
+-    );
+-    expect(out.supplierInBase).toBe(false);
+-    expect(out.document?.requisites).toEqual({});
++  test('другие компании с похожим названием - не варианты, чужих реквизитов нет', async () => {
++    const deps = await depsWith([
++      card('pack', 'ООО «Упаковка-С»', INN),
++      card('prof', 'ООО Проф Сервис', INN),
++      card('tech', 'ООО ТехноСнаб2', INN),
++      card('ivanova', 'ИП Иванова А.А.', INN),
++    ]);
++    for (const said of ['Упаковка-М', 'Пром Сервис', 'ИП Иванов А.А.']) {
++      const out = await prepare(deps, said);
++      expect(out.ready).toBe(true);
++      expect(out.supplierInBase).toBe(false);
++      expect(out.document?.seller).toBe(said);
++      expect(out.document?.requisites).toEqual({});
++      expect(out.supplierChoices).toBeUndefined();
++    }
+   });
+ });
+ 
+-describe('поиск поставщика в базе: опечатка в названии', () => {
+-  test('одна близкая карточка - found с пометкой nearName', async () => {
++describe('поиск поставщика: неточное совпадение - только варианты', () => {
++  test('похожее название - several с nearName, даже один вариант', async () => {
+     const world = buildSupplierWorld();
+     await world.suppliers.saveCard(card('zar', 'ООО «ФАРФОР ЗАРЕЧЬЯ»', INN));
+     const out = await lookupSupplierInBase.execute({ name: SAID }, world.host, ctx);
+-    expect(out.status).toBe('found');
++    expect(out.status).toBe('several');
+     expect(out.nearName).toBe(true);
+-    expect(out.card?.id).toBe('zar');
+-    expect(out.message).toContain('опечатка');
++    expect(out.card).toBeUndefined();
++    expect(out.candidates?.map((item) => item.id)).toEqual(['zar']);
+   });
+ 
+-  test('несколько близких - several; точное название - found без пометки', async () => {
++  test('часть названия («ТехноСнаб» в «ТехноСнаб2») - тоже вариант, не found', async () => {
++    const world = buildSupplierWorld();
++    await world.suppliers.saveCard(card('tech', 'ООО ТехноСнаб2', INN));
++    const out = await lookupSupplierInBase.execute({ name: 'ТехноСнаб' }, world.host, ctx);
++    expect(out.status).toBe('several');
++    expect(out.nearName).toBe(true);
++    expect(out.card).toBeUndefined();
++  });
++
++  test('точное название - found без пометки', async () => {
+     const world = buildSupplierWorld();
+     await world.suppliers.saveCard(card('zar', 'ООО «ФАРФОР ЗАРЕЧЬЯ»', INN));
+-    await world.suppliers.saveCard(card('zar2', 'ООО «Форфор Заречья»'));
+-    const several = await lookupSupplierInBase.execute({ name: SAID }, world.host, ctx);
+-    expect(several.status).toBe('several');
+-    expect(several.candidates?.map((item) => item.id).sort()).toEqual(['zar', 'zar2']);
+-    const exact = await lookupSupplierInBase.execute(
+-      { name: 'Фарфор Заречья' },
+-      world.host,
+-      ctx,
+-    );
+-    expect(exact.status).toBe('found');
+-    expect(exact.nearName).toBeUndefined();
++    const out = await lookupSupplierInBase.execute({ name: 'Фарфор Заречья' }, world.host, ctx);
++    expect(out.status).toBe('found');
++    expect(out.nearName).toBeUndefined();
+   });
+ });

@@ -26,7 +26,7 @@
         "outputTokens": 32
       },
       "latencyMs": 400,
-      "requestHash": "e33153e6176ccfe50f23e7192340972cddbb0fa50fe569fd8b6c36aae70d2515"
+      "requestHash": "33a342d1ddfef94d57a0f0ad2cd7fdb0ff7cdc9220f4b306a55c65318671a7c8"
     },
     {
       "content": "",
@@ -51,7 +51,7 @@
         "outputTokens": 51
       },
       "latencyMs": 400,
-      "requestHash": "64a663c57f08cacf20473461b0ac585960fab83f07847fcb7847e275cd381016"
+      "requestHash": "76a5a33f381ed6eb62238bbded289d18c58d49f25b22a01991df43e5342e9905"
     },
     {
       "content": "",
@@ -74,7 +74,7 @@
         "outputTokens": 35
       },
       "latencyMs": 400,
-      "requestHash": "791cd9f72b5db4a8262c88efad00539d0426a9f21093845fd7b9cb9142c83d8e"
+      "requestHash": "2b93a884513a2767b1bd7b6d2c45b9623e829104de126e2f90d73ef6d88721f3"
     },
     {
       "content": "Прайс обновлён, скачок цены записан как обычная цена",
@@ -85,7 +85,7 @@
         "outputTokens": 14
       },
       "latencyMs": 400,
-      "requestHash": "e72efe854faae0eb38f888b5f251d0c9a3e03957b89020739f66a496142c13c0"
+      "requestHash": "acee0ae6f17e9b100eb4c71fd0717383aa3576a59bb3d7e17a71b838d0cd031e"
     }
   ],
   "synthetic": true

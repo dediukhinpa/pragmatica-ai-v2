@@ -19,7 +19,7 @@
         "outputTokens": 15
       },
       "latencyMs": 650,
-      "requestHash": "8e416f0bc811b914615c69e0d5752054e52fdd09ec8195450d03c76a2ba2a472"
+      "requestHash": "7b59fe4792ae828751210412ae79c4a6f3a5614b8f4f6dd9d24fa3363428cb52"
     },
     {
       "content": "",
@@ -45,7 +45,7 @@
         "outputTokens": 48
       },
       "latencyMs": 650,
-      "requestHash": "27c341b7660a5f3f8780e9bb6cbfdd06578aaedd3fd336bae179685e50fdeaa7"
+      "requestHash": "1017d771f658eba06e0b7816f04d7dd5683ea05bd64e37680c46027d9078dd0e"
     },
     {
       "content": "Готово, исправленный файл отправил вам. Что изменено: слайд 11, строка «Саморез»: было 680, стало 700. Как называется поставщик? Обновить цены этих позиций в базе?",
@@ -56,7 +56,7 @@
         "outputTokens": 42
       },
       "latencyMs": 650,
-      "requestHash": "f65a4d37e4d0c3ea66a48ec6dcb02b2bf0bb1c59109101515f9b927f02be319d"
+      "requestHash": "cb4e3914718ca11f69cfe29dacab12a267bf27a093427ef1bdc3ae72c04774a7"
     },
     {
       "content": "",
@@ -73,7 +73,7 @@
         "outputTokens": 16
       },
       "latencyMs": 650,
-      "requestHash": "b2eb65954b3a7549f967d0734c09e645c69e2436b3a2387da20701d67dd4de2a"
+      "requestHash": "2077513cf7b9e4c20f5784cb35eeeb363c82eaaeb6ba0c2115d1176fcb4cc7d3"
     },
     {
       "content": "",
@@ -92,7 +92,7 @@
         "outputTokens": 20
       },
       "latencyMs": 650,
-      "requestHash": "0bcb2efbcd6594d542b69b42ed180a036ddf8e1ff55084ddb07eaf31ab5ec69e"
+      "requestHash": "67c33cd50c7084ef1102734b6b16ec7c8a012a207d451d3cfed2d717ef820090"
     },
     {
       "content": "",
@@ -117,7 +117,7 @@
         "outputTokens": 33
       },
       "latencyMs": 650,
-      "requestHash": "1f4b3e19c4f37ec9e0bb02685ec0b65158fb6b460a69b79d49a76c884d474a09"
+      "requestHash": "c0f0141d2e31b14729d0986d9b1162d8c73bbf1a6bc74e2328f19d2a27962d31"
     },
     {
       "content": "Принял: поставщик МеталлТорг. Цены записаны в базу: Саморез был 680, стал 700 (источник «сотрудник, правка файла»). Остальной прайс не менялся.",
@@ -128,7 +128,7 @@
         "outputTokens": 37
       },
       "latencyMs": 650,
-      "requestHash": "3b369a18287e192c027e24514102b1498c091b486c9d331e2b3ba1bdd71a6794"
+      "requestHash": "b39afa4fcc101855437633296ad33090c3e1e18fbcb7cc4710935df2550670dd"
     }
   ],
   "synthetic": true
