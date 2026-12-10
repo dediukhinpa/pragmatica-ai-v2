@@ -108,10 +108,8 @@ PLATFORM_FILES=(platform/PLATFORM-VERSION platform/compose.base.yml)
 # комментарии не в счёт). Вариант без суммы (не 64 знака hex) не принимается: сборщик такой пакет
 # не собирает, патч отказывает (эталон незакреплённого варианта). Первый вариант - основа lock
 # пакета. ДОЛЖНЫ совпадать с KNOWN_PREV_LOCKS tools/build-patch-146-package.sh.
-# TODO(146): сумма lock .10 - images.lock пакета 147 (lock-147), после его сборки
-# (lock_keys_sum).
 KNOWN_PREV_LOCKS=(
-  "1.3.3-pragmatika.10=нет"
+  "1.3.3-pragmatika.10=b4fc07cbd9d75a7ce8eed04478647e95c1e14f59df44bc7669053d90c06d377b"
 )
 LOCK_BASE_VERSION="${KNOWN_PREV_LOCKS[0]%%=*}"
 # Номер выкатки .11 - после .10 (patch-147). Префикс 1.3.3 - как у lock боя (решение
