@@ -1,0 +1,25 @@
+--- src/domain/supplier-request-template.ts
++++ src/domain/supplier-request-template.ts
+@@ -137,8 +137,11 @@
+ const SUBJECT_PRODUCT_MAX_CHARS = 80;
+ /** Единица тиража в теме: «300 шт». */
+ const SUBJECT_QUANTITY_UNIT = 'шт';
+-/** Тираж уже с единицей («300 шт», «300 шт.»): единица второй раз не дописывается. */
+-const QUANTITY_HAS_UNIT = /шт\.?$/i;
++/**
++ * Тираж кончается числом («300», «около 300»): только тогда дописывается «шт». Тираж с любой
++ * единицей («300 шт.», «200 кг» из позиции заявки) не трогаем: иначе вышло бы «200 кг шт».
++ */
++const QUANTITY_ENDS_WITH_NUMBER = /\d$/;
+ 
+ /**
+  * Тема письма - естественная, без кодов и меток (решение владельца 08.12): «Запрос КП:
+@@ -154,7 +157,7 @@
+   const quantity = known(values.quantity);
+   const parts = [
+     product,
+-    quantity === '' || QUANTITY_HAS_UNIT.test(quantity)
++    quantity === '' || !QUANTITY_ENDS_WITH_NUMBER.test(quantity)
+       ? quantity
+       : `${quantity} ${SUBJECT_QUANTITY_UNIT}`,
+   ].filter((part) => part !== '');
