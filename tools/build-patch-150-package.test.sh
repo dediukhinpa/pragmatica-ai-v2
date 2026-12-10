@@ -585,7 +585,7 @@ for key in BAI_IMAGE_APP BAI_IMAGE_APP_BASE BAI_IMAGE_DOCUMENTS; do
   lock_case images.lock "/^$key=/d" "в lock нет $key" "нет $key"
   lock_case images.lock "s|^$key=.*|$key=$REG/x:latest|" "$key по тегу" "нет $key"
 done
-lock_case images.lock "s|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.14|" "версия lock не та" \
+lock_case images.lock "s|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.15|" "версия lock не та" \
   "BAI_VERSION=$VER_TO"
 # Бой не после patch-149: lock patch-146, 147, 145, 144, 141, 139, 134, 133 или G10a в --prev-lock
 # не принимается.
