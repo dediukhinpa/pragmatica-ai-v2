@@ -131,8 +131,9 @@ LOCK145=(
   "SPEECH bai-speech 7e535f3eb4c9ed2cb975d2ee7263c63d032ae78d24943540abfb35e47b2b9c0c"
 )
 NEW_APP="$REG/pragmatika-app@sha256:$(hex a)"
-# Новая основа app (1.3.4): app .12 собран на ней, ключ обязан смениться.
-NEW_BASE="$REG/bai-app-base@sha256:$(hex b)"
+# Новая основа app: настоящий app-base 1.3.4 (тег v1.3.4 55aba56, собран 10.12); app .12 собран
+# на ней, ключ обязан смениться. Образ app - выдуман (lock-148 ещё не собран).
+NEW_BASE="$REG/bai-app-base@sha256:e2554ee4306a6c94722df21aa8842f903ea9add2b1ef0fa8895f0da0f4f0d7ab"
 # write_lock <файл> <версия> [КЛЮЧ=ссылка...]: lock .11 с другой версией и заменами образов.
 write_lock() {
   local file="$1" ver="$2" row key repo digest pair line
@@ -350,7 +351,7 @@ for cmd in $({ grep -oE 'background-cli\.ts[[:space:]]+[a-z][a-z0-9-]*' <<<"$REA
   git -C "$ROOT" grep -qE "['\"]$cmd['\"]" HEAD -- 'src/*.ts' || REAL_MISSING+=" $cmd"
 done
 # Настоящая сборка: прежнее состояние - настоящий lock .11 (копия во временном каталоге), lock
-# пакета - он же с версией .12 и выдуманными app и app-base (настоящего образа ещё нет); без
+# пакета - он же с версией .12, выдуманным app и настоящим app-base 1.3.4 (образа app ещё нет); без
 # --signatures. Нет доступа к lock-146 - синтетика, и сборка обязана отказать на сумме.
 REAL_OK=0
 if [[ -r "$REAL_PREV" ]]; then
