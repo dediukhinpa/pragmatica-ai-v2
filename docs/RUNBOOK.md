@@ -2188,6 +2188,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
+    -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
     -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
@@ -2376,6 +2377,7 @@ echo "замер порчи псевдонимизатором -> $out"
 docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
   -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
   -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
+  -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
@@ -2491,6 +2493,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
+    -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
     -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
@@ -2757,6 +2760,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro"
   -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro"
   -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro"
+  -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro"
   -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro"
   -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro"
   -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro"

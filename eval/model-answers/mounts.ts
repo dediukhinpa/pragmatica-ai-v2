@@ -38,6 +38,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/agents/documents/save-document.ts',
   'src/agents/documents/template-fields.ts',
   'src/agents/order-calc/active-request.ts',
+  'src/agents/order-calc/deps.ts',
   'src/agents/order-calc/ask-manager-to-choose.ts',
   'src/agents/order-calc/build-shortlist.ts',
   'src/agents/order-calc/intake.ts',
