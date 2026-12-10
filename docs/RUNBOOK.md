@@ -2228,6 +2228,7 @@ measure() {
     -v "$SRC/src/assembly/direct-discovery-plan.ts:/app/project/src/assembly/direct-discovery-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-form-plan.ts:/app/project/src/assembly/direct-form-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-letter-plan.ts:/app/project/src/assembly/direct-letter-plan.ts:ro" \
+    -v "$SRC/src/assembly/direct-cards-plan.ts:/app/project/src/assembly/direct-cards-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
@@ -2252,6 +2253,7 @@ measure() {
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
     -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro" \
     -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro" \
+    -v "$SRC/src/supplier-digest-embed.ts:/app/project/src/supplier-digest-embed.ts:ro" \
     -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
     -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro" \
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
@@ -2503,6 +2505,7 @@ measure() {
     -v "$SRC/src/assembly/direct-discovery-plan.ts:/app/project/src/assembly/direct-discovery-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-form-plan.ts:/app/project/src/assembly/direct-form-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-letter-plan.ts:/app/project/src/assembly/direct-letter-plan.ts:ro" \
+    -v "$SRC/src/assembly/direct-cards-plan.ts:/app/project/src/assembly/direct-cards-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
@@ -2527,6 +2530,7 @@ measure() {
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
     -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro" \
     -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro" \
+    -v "$SRC/src/supplier-digest-embed.ts:/app/project/src/supplier-digest-embed.ts:ro" \
     -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
     -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro" \
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
@@ -2740,6 +2744,7 @@ MOUNTS=(
   -v "$SRC/src/assembly/direct-discovery-plan.ts:/app/project/src/assembly/direct-discovery-plan.ts:ro"
   -v "$SRC/src/assembly/direct-form-plan.ts:/app/project/src/assembly/direct-form-plan.ts:ro"
   -v "$SRC/src/assembly/direct-letter-plan.ts:/app/project/src/assembly/direct-letter-plan.ts:ro"
+  -v "$SRC/src/assembly/direct-cards-plan.ts:/app/project/src/assembly/direct-cards-plan.ts:ro"
   -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro"
   -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro"
   -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro"
@@ -2764,6 +2769,7 @@ MOUNTS=(
   -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro"
   -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro"
   -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro"
+  -v "$SRC/src/supplier-digest-embed.ts:/app/project/src/supplier-digest-embed.ts:ro"
   -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro"
   -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro"
   -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro"

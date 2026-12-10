@@ -81,6 +81,59 @@ export function hasMoreMarker(text: string): boolean {
   return MORE_MARKER.test(normalizeIntentText(text));
 }
 
+/**
+ * Команда «заведи N» по списку базы (patch-157, .22): бой 06:46 - на «заведи 10» модель без
+ * вызова ответила по старому списку из истории («в нём 8 кандидатов»). Номера разбирает код:
+ * реплика - только глагол и номера («заведи 10», «добавь 1, 3», «заведи 1-3», «заведи все»),
+ * без других слов: «добавь 2 позиции в заявку» - не команда. Номера - не ПДн, их можно хранить.
+ */
+const CARD_VERB = /^(?:(?:пожалуйста|давай) )?(?:завед|заведи|добав|внес|занес)\p{L}* /u;
+/** Слова, допустимые рядом с номерами: связки, «номер», «кандидат», «в базу». */
+const CARD_FILLER = new Set([
+  'и', 'по', 'с', 'до', 'в', 'базу', 'нашу', 'общую', 'пожалуйста', 'тех', 'их', 'под',
+]);
+const CARD_FILLER_STEMS = /^(?:номер|кандидат|поставщик|карточк|компани)\p{L}*$/u;
+const CARD_ALL = new Set(['все', 'всех']);
+/** Самый длинный диапазон «с 1 по N»: больше - не номера списка. */
+const CARD_RANGE_MAX = 50;
+
+/** Номера команды «заведи …», `all` - «заведи все»; не команда - undefined. */
+export function parseCardCommand(text: string): number[] | 'all' | undefined {
+  const prepared = text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replaceAll('ё', 'е')
+    .replace(/(\d)\s*[-–—]\s*(\d)/gu, '$1 по $2')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+  const verb = CARD_VERB.exec(`${prepared} `);
+  if (verb === null) return undefined;
+  const words = prepared.slice(verb[0].length).split(' ').filter((word) => word !== '');
+  const numbers: number[] = [];
+  let all = false;
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index] ?? '';
+    if (CARD_ALL.has(word)) {
+      all = true;
+    } else if (/^\d{1,3}$/u.test(word)) {
+      const next = words[index + 2];
+      if (words[index + 1] === 'по' && next !== undefined && /^\d{1,3}$/u.test(next)) {
+        const from = Number(word);
+        const to = Number(next);
+        if (to < from || to - from > CARD_RANGE_MAX) return undefined;
+        for (let n = from; n <= to; n += 1) numbers.push(n);
+        index += 2;
+      } else {
+        numbers.push(Number(word));
+      }
+    } else if (!CARD_FILLER.has(word) && !CARD_FILLER_STEMS.test(word)) {
+      return undefined;
+    }
+  }
+  if (numbers.length > 0) return [...new Set(numbers)].filter((n) => n > 0);
+  return all ? 'all' : undefined;
+}
+
 /** Есть ли в реплике просьба повторить («повторно», «ещё раз», «заново»). */
 export function hasRepeatMarker(text: string): boolean {
   return REPEAT_MARKER.test(normalizeIntentText(text));
@@ -93,6 +146,8 @@ const intentSchema = z.object({
   more: z.boolean(),
   /** В реплике есть просьба повторить (patch-157); старые записи без поля - нет. */
   repeat: z.boolean().optional(),
+  /** Номера команды «заведи …» (patch-157, .22); `all` - «заведи все». */
+  cards: z.union([z.array(z.number().int().positive()), z.literal('all')]).optional(),
   /** Когда реплика записана (часы приложения). */
   at: z.string().min(1),
   /** Ход, к которому запись привязал первый вызов инструмента. */
@@ -111,15 +166,41 @@ export async function noteDiscoveryIntent(
   now: Date,
 ): Promise<void> {
   if (threadId === '') return;
+  const cards = cardsField(text);
   const record: IntentRecord = {
-    base: hasBaseMarker(text),
+    // «Заведи 2 в базу» - команда по списку, а не новый поиск для базы (patch-157, .22).
+    base: cards.cards === undefined && hasBaseMarker(text),
     // «Повторно» по показанному списку базы - то же продолжение, что «покажи ещё» (patch-157).
     more: hasMoreMarker(text) || hasRepeatMarker(text),
     repeat: hasRepeatMarker(text),
+    ...cards,
     at: now.toISOString(),
   };
   // Запись `done`: ретенция уберёт её по сроку хранения состояния.
   await writeState(store, DISCOVERY_INTENT_NAMESPACE, threadId, record, { done: true });
+}
+
+function cardsField(text: string): { cards?: number[] | 'all' } {
+  const cards = parseCardCommand(text);
+  return cards === undefined || (Array.isArray(cards) && cards.length === 0) ? {} : { cards };
+}
+
+/**
+ * Команда «заведи …» реплики текущего хода (свежая запись хука) и сразу её погашение: ход без
+ * новой реплики (кнопка, файл) ту же команду не повторит.
+ */
+export async function takeCardCommand(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+): Promise<number[] | 'all' | undefined> {
+  const parsed = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
+  if (!parsed.success) return undefined;
+  const { cards, ...rest } = parsed.data;
+  if (cards === undefined || rest.turn !== undefined) return undefined;
+  if (now.getTime() - Date.parse(rest.at) > DISCOVERY_INTENT_MAX_AGE_MS) return undefined;
+  await writeState(store, DISCOVERY_INTENT_NAMESPACE, threadId, rest, { done: true });
+  return cards;
 }
 
 /** Стабильное имя системного блока-принуждения к поиску для базы (patch-154). */

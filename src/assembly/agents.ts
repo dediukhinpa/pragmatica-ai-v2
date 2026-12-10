@@ -69,6 +69,7 @@ import { configureDirectToolCall } from './direct-tool-call';
 import { directDiscoveryPlan } from './direct-discovery-plan';
 import { directFormPlan, withFormArgsMemory } from './direct-form-plan';
 import { directLetterPlan } from './direct-letter-plan';
+import { directCardsPlan } from './direct-cards-plan';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
 import { HttpPriceColumnClient } from '../price-column-client';
@@ -367,7 +368,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     planFor: async (spec, threadId) =>
       (await directDiscoveryPlan(state, threadId, clock.now())) ??
       (spec.id === ORDER_CALC_AGENT_ID
-        ? ((await directFormPlan(state, threadId, clock.now())) ??
+        ? ((await directCardsPlan(state, threadId, clock.now())) ??
+          (await directFormPlan(state, threadId, clock.now())) ??
           (await directLetterPlan(state, threadId, clock.now(), (id) =>
             activeRequestId(orderCalc, id),
           )))
