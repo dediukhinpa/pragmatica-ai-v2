@@ -308,3 +308,77 @@ describe('сборка проекта', () => {
     expect(answers[2]).toContain('ОСТАНОВИТЕСЬ');
   });
 });
+
+describe('повтор уже выполненного действия (побочный эффект, ответ из хранилища)', () => {
+  const HONEY_ARGS = { source: 'text', items: [{ name: 'мёд', quantity: 200 }], title: 'мёд' };
+
+  test('3-й одинаковый успешный вызов - «остановитесь», 4-й - вопрос кодом', async () => {
+    const { guard, entries } = guardWithLog();
+    const { declaration, deps } = await orderCalc(guard);
+    const { gateway, runtime, spec } = scriptedRuntime(
+      declaration,
+      deps,
+      loopSteps(INTAKE_TOOL, HONEY_ARGS, MODEL_REPEATS),
+    );
+    const result = await runtime.run(spec, THREAD, 'Найди поставщиков меда, 200 штук');
+    expect(callsOf(gateway.requests, false)).toBe(MAX_CALLS_AFTER_FIX);
+    expect(result.status).toBe('suspended');
+    expect(result.output).toContain('уже выполнено');
+    const answers = toolAnswers(gateway.requests);
+    expect(answers[0]).toContain('requestId');
+    expect(answers[1]).toContain('requestId');
+    expect(answers[2]).toContain('уже выполнен в этом ходе');
+    expect(entries.map((entry) => entry.event)).toEqual([
+      REPEAT_STOPPED_EVENT,
+      REPEAT_ASKED_EVENT,
+    ]);
+  });
+
+  test('два одинаковых успешных вызова не трогаются', async () => {
+    const { guard, entries } = guardWithLog();
+    const { declaration, deps } = await orderCalc(guard);
+    const { gateway, runtime, spec } = scriptedRuntime(declaration, deps, [
+      ...loopSteps(INTAKE_TOOL, HONEY_ARGS, 2).slice(0, 2),
+      say('итог'),
+    ]);
+    const result = await runtime.run(spec, THREAD, 'мёд, 200 шт');
+    expect(result.status).toBe('completed');
+    expect(toolAnswers(gateway.requests)[1]).toContain('requestId');
+    expect(entries).toHaveLength(0);
+  });
+});
+
+describe('повтор действия, которое каждый раз выполняется заново', () => {
+  test('ключ меняется на каждом вызове - всё равно «остановитесь» на 3-м', async () => {
+    const { guard } = guardWithLog();
+    let state = 0;
+    const deps: OtherDeps = { calls: [] };
+    const save = defineTool<{ id: string }, { saved: boolean }, OtherDeps>({
+      name: 'saveThing',
+      description: 'Сохранить',
+      sideEffect: true,
+      inputSchema: z.object({ id: z.string() }),
+      outputSchema: z.object({ saved: z.boolean() }),
+      // Состояние до операции меняется после каждого сохранения: повтор не берётся из хранилища.
+      idempotencyPredecessor: async () => String(state),
+      async execute(input, toolDeps) {
+        state += 1;
+        toolDeps.calls.push(input.id);
+        return { saved: true };
+      },
+    });
+    const declaration: AgentDeclaration = {
+      ...otherDeclaration,
+      tools: [save as unknown as AnyToolDefinition],
+    };
+    const { gateway, runtime, spec } = scriptedRuntime(
+      guard.wrapDeclaration(declaration),
+      deps,
+      loopSteps('saveThing', { id: 'a' }, MODEL_REPEATS),
+    );
+    const result = await runtime.run(spec, 'other/t9', 'сохрани');
+    expect(result.status).toBe('suspended');
+    expect(callsOf(gateway.requests, false)).toBe(MAX_CALLS_AFTER_FIX);
+    expect(deps.calls).toEqual(['a', 'a']);
+  });
+});
