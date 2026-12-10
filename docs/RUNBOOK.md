@@ -2246,6 +2246,7 @@ measure() {
     -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro" \
     -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
+    -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
@@ -2534,6 +2535,7 @@ measure() {
     -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro" \
     -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
+    -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
@@ -2784,6 +2786,7 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro"
   -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro"
   -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro"
+  -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro"
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro"
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro"
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro"
