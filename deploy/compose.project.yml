@@ -94,6 +94,11 @@ services:
   pseudonymizer:
     <<: *log_tag
     environment:
+      # patch-146 (.11): товарные слова не становятся ФИО - словарный отсев находок NER и гигиена
+      # лемм треда (labops-pii 1.3.4). off - поведение 1.3.3; включает владелец строкой .env
+      # (deploy/patch-146/OWNER-RUNBOOK.md, раздел 8.3). Строки вписывает patch.sh.
+      PSEUDONYMIZER_NER_DICTIONARY_FILTER: ${PSEUDONYMIZER_NER_DICTIONARY_FILTER:-off}
+      PSEUDONYMIZER_THREAD_LEMMA_HYGIENE: ${PSEUDONYMIZER_THREAD_LEMMA_HYGIENE:-off}
       PSEUDONYMIZER_ADDRESS_MASK: ${PSEUDONYMIZER_ADDRESS_MASK:-on}
       PSEUDONYMIZER_ENABLE_INFLECT_SIGNATORY: ${PSEUDONYMIZER_ENABLE_INFLECT_SIGNATORY:-on}
       PSEUDONYMIZER_CONTACTS_FILE: /etc/pragmatika/contacts.txt
