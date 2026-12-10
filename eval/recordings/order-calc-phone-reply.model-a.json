@@ -24,11 +24,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 3787,
+        "inputTokens": 3944,
         "outputTokens": 40
       },
       "latencyMs": 400,
-      "requestHash": "097eedff52b165a71f38fa989545be7f3441a19b946e2ec230909f339f952e70"
+      "requestHash": "81b944cd6211e47384b9acb2e8647dd7ec74e4d5972eecb8ca6bd5fed602588f"
     },
     {
       "content": "",
@@ -43,11 +43,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 3917,
+        "inputTokens": 4074,
         "outputTokens": 19
       },
       "latencyMs": 400,
-      "requestHash": "ed3bc1afc98a5584b9d89cb0cadbe88202fee92c6dcb3da0df9024045b01272d"
+      "requestHash": "dda2c014c52a0778558e672cb7c26173cf6ef2d0a4af64a88c61a00d0561eddb"
     },
     {
       "content": "",
@@ -63,11 +63,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4154,
+        "inputTokens": 4311,
         "outputTokens": 27
       },
       "latencyMs": 400,
-      "requestHash": "4bc3fcd89c812ac6a65f92a9715031d04fc7b86b0fd95e7d780ec04a5e97f8c1"
+      "requestHash": "e5989c3c8be3b36fd8b302a0ae24a650165e5bf67e05e87cf61a3af2245c69f4"
     },
     {
       "content": "",
@@ -87,11 +87,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4207,
+        "inputTokens": 4363,
         "outputTokens": 34
       },
       "latencyMs": 400,
-      "requestHash": "01571077f05e3ab379a800a7f5afa7a9dd202fa5b9951aa6a32a29ce8fb8b16c"
+      "requestHash": "7adc0c4b6df4d801bf63ff7253571f050dfe73fa69b8a1760ba46606c3ea755d"
     },
     {
       "content": "",
@@ -110,11 +110,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4281,
+        "inputTokens": 4438,
         "outputTokens": 26
       },
       "latencyMs": 400,
-      "requestHash": "319a204a32ef3716da69afc60cdac1cb0711c0f14e61fd569753b50ab1ece8f4"
+      "requestHash": "cabc60c0222e1d4d5368b9c48c8234072f2581622cfda79aaaed6beb6335581f"
     },
     {
       "content": "",
@@ -129,11 +129,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4348,
+        "inputTokens": 4504,
         "outputTokens": 22
       },
       "latencyMs": 400,
-      "requestHash": "54d7214a404eae8c6841f9c94012fee02f9b72bbd179de4c834c136791a2561d"
+      "requestHash": "89d79bae1af8377b54eb14f01d0aa73be852ab2b9522b98dcec0cd5e52f999e2"
     },
     {
       "content": "",
@@ -151,22 +151,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4775,
+        "inputTokens": 4932,
         "outputTokens": 47
       },
       "latencyMs": 400,
-      "requestHash": "643db645b57ae97c92036ac65b131023382a0f0048298845a4d69b3b4e0c0d1b"
+      "requestHash": "be09528646232004dec91f051cbf87920a469c1639acfb1ebd3c54572225a119"
     },
     {
       "content": "Запись ответа показана, жду подтверждения",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 4889,
+        "inputTokens": 5046,
         "outputTokens": 11
       },
       "latencyMs": 400,
-      "requestHash": "a9e59b7f61a726f299ff0f2816a862c2738703041a5233b536c92f4559df6a51"
+      "requestHash": "4c67a9b64f0db226f59e621b9f06a5afb30c72d5550307004d9a3e2e028880e4"
     },
     {
       "content": "",
@@ -185,22 +185,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4805,
+        "inputTokens": 4961,
         "outputTokens": 51
       },
       "latencyMs": 400,
-      "requestHash": "f180eba223f0c62899e3573582e3c23e698200b086407d8c48bd3cc1b4a1743c"
+      "requestHash": "6fe0179ee29bacfd173a87c61a77e96d746af1b72f0edf5eef1f6dfa2e918e3a"
     },
     {
       "content": "Ответ записан",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 4930,
+        "inputTokens": 5087,
         "outputTokens": 4
       },
       "latencyMs": 400,
-      "requestHash": "ca0b0cc2d1d955290c00152b3bcbdcdca652d6e3db7baece5264e5722446d919"
+      "requestHash": "83bd6480865de1f3a129d9dc9350292daf3390a0ed965edf35dd3601e06b8311"
     },
     {
       "content": "",
@@ -226,22 +226,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4830,
+        "inputTokens": 4986,
         "outputTokens": 56
       },
       "latencyMs": 400,
-      "requestHash": "d1bcfea6cc7cdc34c7762f9f4da9afc584aa22d6633322eac82a43365911c8b2"
+      "requestHash": "3a27ecea5b2c6aebd84582b64d79fa4b0333966ef19b21cfd9985d42af12e696"
     },
     {
       "content": "КП записано по ответу, полученному по телефону",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 4946,
+        "inputTokens": 5102,
         "outputTokens": 12
       },
       "latencyMs": 400,
-      "requestHash": "ee17f1f10709ea3176a31349167bf4e90fced7f82ca6110964dfefd0e1977067"
+      "requestHash": "4864f46e38f8866f2983e4eabe13d3201f54e293acec22973ce73d4d4455d7f0"
     },
     {
       "content": "",
@@ -256,22 +256,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4862,
+        "inputTokens": 5019,
         "outputTokens": 19
       },
       "latencyMs": 400,
-      "requestHash": "048c7f09cbfdb55b020d41b5de0aa5f24459afcc85b8b395ec45a974308dae58"
+      "requestHash": "8f5c97acd8098d096d60cc2ad93b360d61df90cf83a1b0d442f9ebd118321593"
     },
     {
       "content": "Статус заказа показан",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 5042,
+        "inputTokens": 5198,
         "outputTokens": 6
       },
       "latencyMs": 400,
-      "requestHash": "6c71e74fc5b4bc2b98d8aade5976891ed7bec0c735f296a427857b1094f8a677"
+      "requestHash": "2a7f73cda9226c4038e5d1bc1e5fa7ab3723000f45e0b68f3b038754a4f3912c"
     }
   ],
   "synthetic": true
