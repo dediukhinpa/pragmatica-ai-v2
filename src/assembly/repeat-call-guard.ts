@@ -93,7 +93,15 @@ function signatureOf(error: unknown): { signature: string; message: string } | u
 export class RepeatCallGuard {
   private readonly turns = new Map<string, Map<string, FailureRecord>>();
 
-  constructor(private readonly log?: RepeatGuardLog) {}
+  /**
+   * @param log журнал защиты.
+   * @param onAsked ход треда закончен вопросом защиты (часть 2 patch-152: агент заказов
+   *   отмечает прерванный ход по активной заявке); сбой отметки вопрос не отменяет.
+   */
+  constructor(
+    private readonly log?: RepeatGuardLog,
+    private readonly onAsked?: (threadId: string) => Promise<void>,
+  ) {}
 
   /** Обернуть инструменты декларации; поля и флаги инструментов не меняются. */
   wrapDeclaration(declaration: AgentDeclaration): AgentDeclaration {
@@ -110,7 +118,7 @@ export class RepeatCallGuard {
       ...tool,
       execute: async (input, deps, context) => {
         const where = { agentId, threadId: context.threadId, turn: context.turnNumber };
-        this.precheck(where, tool.name, input);
+        await this.precheck(where, tool.name, input);
         try {
           const output = await tool.execute(input, deps, context);
           this.forget(where, tool.name, input);
@@ -125,7 +133,7 @@ export class RepeatCallGuard {
       // «Не хватает полей заявки» шла отсюда): её учитываем так же.
       wrapped.idempotencyPredecessor = async (input, deps, threadId, turnNumber) => {
         const where = { agentId, threadId, turn: turnNumber ?? 1 };
-        this.precheck(where, tool.name, input);
+        await this.precheck(where, tool.name, input);
         try {
           return await predecessor.call(tool, input, deps, threadId, turnNumber);
         } catch (error) {
@@ -137,10 +145,15 @@ export class RepeatCallGuard {
   }
 
   /** Вызов после «остановитесь» с теми же аргументами: ход заканчивается вопросом сотруднику. */
-  private precheck(where: TurnWhere, toolName: string, input: unknown): void {
+  private async precheck(where: TurnWhere, toolName: string, input: unknown): Promise<void> {
     const record = this.recordsOf(where, false)?.get(callKeyOf(toolName, input) ?? '');
     if (record === undefined || record.count < REPEAT_STOP_AT) return;
     this.log?.(REPEAT_ASKED_EVENT, { agent: where.agentId, tool: toolName });
+    try {
+      await this.onAsked?.(where.threadId);
+    } catch {
+      // Отметка вторична: вопрос сотруднику важнее.
+    }
     throw new ToolSuspension(repeatQuestionText(toolName, record.message));
   }
 

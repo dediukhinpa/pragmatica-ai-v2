@@ -54,6 +54,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // warning (модель зациклилась), вопрос сотруднику вместо ответа - serious (ход не довели).
   agent_repeated_call_stopped: 'warning',
   agent_repeated_call_asked: 'serious',
+  // patch-152, часть 2: отметка прерванного хода по заявке не записалась - следующий ход может
+  // продолжить заявку молча; ход сотрудника при этом не меняется.
+  interrupted_turn_mark_failed: 'warning',
   // patch-147, фильтр 2а: поиск по прайсам в отборе списка/анкеты не удался - отбор идёт по
   // категориям, сотруднику сказано «прайсы проверить не удалось»: деградация, не потеря ответа.
   supplier_filter_prices_failed: 'warning',
