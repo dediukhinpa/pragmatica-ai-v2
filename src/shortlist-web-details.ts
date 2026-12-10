@@ -305,7 +305,27 @@ function needsOf(entry: ShortlistEntry, wanted: OfferingRequest): Need[] {
       subjects: technology,
     },
   ];
-  return needs.filter((need) => need.aspects.length > 0 && need.subjects.length > 0);
+  return [
+    ...needs.filter((need) => need.aspects.length > 0 && need.subjects.length > 0),
+    ...articleNeeds(entry),
+  ];
+}
+
+/**
+ * Краткие описания артикулов, которых нет в прайсе (patch-160): по одной цитате на артикул, не
+ * больше `WEB_DETAILS_PER_KIND` артикулов строки. Предмет - название товара из прайса: цитата
+ * должна его называть. Ищется только на сайте самого поставщика (см. `checkSupplier`).
+ */
+function articleNeeds(entry: ShortlistEntry): Need[] {
+  if (entry.kinds?.includes('stock') !== true) return [];
+  const names = (entry.articles ?? []).flatMap((article) =>
+    article.description === undefined && article.offer !== undefined ? [article.offer] : [],
+  );
+  return [...new Set(names)].slice(0, WEB_DETAILS_PER_KIND).map((name) => ({
+    kind: 'article',
+    aspects: ['summary'],
+    subjects: [{ kind: 'product', name }],
+  }));
 }
 
 /** Хост сайта, который годится как сайт поставщика; иначе пусто. */
@@ -336,6 +356,8 @@ function ownHostOf(deps: OrderCalcDeps, entry: ShortlistEntry): string {
  */
 function withHeadNames(needs: readonly Need[]): Need[] {
   return needs.map((need) => {
+    // Описание артикула - только о нём самом: по главному слову нашлось бы описание соседа.
+    if (need.kind === 'article') return need;
     const names = new Set(
       need.subjects.flatMap((subject) =>
         subject.kind === 'product' ? [productHeadName(subject.name) ?? ''] : [],
@@ -520,8 +542,11 @@ async function checkSupplier(
   collect(ownPages, needs, true);
   // Ссылки на карточки артикулов - только с сайта поставщика: на других сайтах их быть не может.
   if (links) saveLinks(articleLinksFrom(ownPages, entry.articles ?? [], entry.website));
-  // Другие сайты - только за тем, чего на сайте поставщика нет.
-  const left = needs.filter((need) => !found.some((detail) => detail.kind === need.kind));
+  // Другие сайты - только за тем, чего на сайте поставщика нет. Описание артикула - только с
+  // сайта поставщика: на чужом сайте тот же товар бывает с другим описанием (patch-160).
+  const left = needs.filter(
+    (need) => need.kind !== 'article' && !found.some((detail) => detail.kind === need.kind),
+  );
   const inn = run.inns.get(entry.supplierId);
   const domain = host === '' ? '' : registrableDomain(host);
   if (industry === undefined || left.length === 0) return limited;
