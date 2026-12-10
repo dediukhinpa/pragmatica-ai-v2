@@ -2193,6 +2193,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
+    -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
@@ -2242,6 +2243,7 @@ measure() {
     -v "$SRC/src/fill-report.ts:/app/project/src/fill-report.ts:ro" \
     -v "$SRC/src/form-tools.ts:/app/project/src/form-tools.ts:ro" \
     -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro" \
+    -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro" \
     -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
@@ -2478,6 +2480,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
+    -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
@@ -2527,6 +2530,7 @@ measure() {
     -v "$SRC/src/fill-report.ts:/app/project/src/fill-report.ts:ro" \
     -v "$SRC/src/form-tools.ts:/app/project/src/form-tools.ts:ro" \
     -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro" \
+    -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro" \
     -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
@@ -2725,6 +2729,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro"
   -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro"
   -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro"
+  -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro"
@@ -2774,6 +2779,7 @@ MOUNTS=(
   -v "$SRC/src/fill-report.ts:/app/project/src/fill-report.ts:ro"
   -v "$SRC/src/form-tools.ts:/app/project/src/form-tools.ts:ro"
   -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro"
+  -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro"
   -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro"
   -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro"
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro"
