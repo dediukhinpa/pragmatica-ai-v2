@@ -2186,6 +2186,7 @@ measure() {
     -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro" \
     -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
+    -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
@@ -2212,6 +2213,7 @@ measure() {
     -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro" \
     -v "$SRC/src/assembly/fill-report-guard.ts:/app/project/src/assembly/fill-report-guard.ts:ro" \
     -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
+    -v "$SRC/src/assembly/repeat-call-guard.ts:/app/project/src/assembly/repeat-call-guard.ts:ro" \
     -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro" \
     -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
@@ -2442,6 +2444,7 @@ measure() {
     -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro" \
     -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
+    -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
@@ -2468,6 +2471,7 @@ measure() {
     -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro" \
     -v "$SRC/src/assembly/fill-report-guard.ts:/app/project/src/assembly/fill-report-guard.ts:ro" \
     -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
+    -v "$SRC/src/assembly/repeat-call-guard.ts:/app/project/src/assembly/repeat-call-guard.ts:ro" \
     -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro" \
     -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
@@ -2657,6 +2661,7 @@ MOUNTS=(
   -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro"
   -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro"
   -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro"
+  -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro"
@@ -2683,6 +2688,7 @@ MOUNTS=(
   -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro"
   -v "$SRC/src/assembly/fill-report-guard.ts:/app/project/src/assembly/fill-report-guard.ts:ro"
   -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro"
+  -v "$SRC/src/assembly/repeat-call-guard.ts:/app/project/src/assembly/repeat-call-guard.ts:ro"
   -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro"
   -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro"
   -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro"
