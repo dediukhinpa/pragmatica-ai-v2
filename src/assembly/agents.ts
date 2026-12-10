@@ -64,6 +64,9 @@ import { RepeatCallGuard } from './repeat-call-guard';
 import { configureInterruptedTurn } from './interrupted-turn-wrap';
 import { configureToolSummaryGuard, withToolCallNotes } from './tool-summary-guard';
 import { markTurnInterrupted } from '../agents/order-calc/active-request';
+import { discoveryCallRequired } from '../supplier-discovery-intent';
+import { configureDirectToolCall } from './direct-tool-call';
+import { directDiscoveryPlan } from './direct-discovery-plan';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
 import { HttpPriceColumnClient } from '../price-column-client';
@@ -354,10 +357,21 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   const markInterrupted = (threadId: string): Promise<void> =>
     markTurnInterrupted(orderCalc, threadId);
   configureInterruptedTurn({ onInterrupted: markInterrupted, log: services.log });
+  // patch-157: «… для базы» / «повторно» - поиск вызывает код, модель в ходе не пишет. Ставится
+  // ДО страховки итога: её повтор хода снова идёт через прямой вызов, а не к модели.
+  configureDirectToolCall({
+    enabled: project.DIRECT_TOOL_CALL_ENABLED === 'true',
+    planFor: (_spec, threadId) => directDiscoveryPlan(state, threadId, clock.now()),
+    log: services.log,
+  });
   // patch-154: итог инструмента без его вызова (сочинённая концовка поиска) не уходит сотруднику.
   configureToolSummaryGuard({
     enabled: project.TOOL_SUMMARY_GUARD_ENABLED === 'true',
     log: services.log,
+    // patch-157: просьба «для базы» / «повторно» обязывает ход позвать findSuppliersForBase -
+    // принуждение по просьбе сотрудника, а не по словам ответа.
+    required: async (threadId) =>
+      (await discoveryCallRequired(state, threadId, clock.now())) ? 'discovery' : undefined,
   });
   wireAccessAndHandoff(ctx, { prices, documents, orderCalc }, supplierCards?.deps, proposals);
   wireCommon(ctx, [prices, documents, orderCalc, siteExport], parser);

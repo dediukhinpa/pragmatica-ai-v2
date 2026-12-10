@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import {
   runAuditedWebUrlRead,
   type ToolContext,
@@ -27,9 +28,10 @@ import { VirtualTime } from './virtual-time';
 /*
  * Потолки времени и параллель сводок схемы v2 в пополнении базы (patch-145, patch-147). Время
  * виртуальное: чтение сайта схемой (через `runAuditedWebUrlRead` платформы) и модель сводки -
- * подделки с задержкой. С patch-147 у кандидата свой потолок 45 с, сводки второго поиска
- * стартуют, не дожидаясь первого, общий потолок вызова - 90 с от первой сводки. Без схемы
- * (`current`) - как раньше: по три и без потолка. Данные синтетические (домены `.test`).
+ * подделки с задержкой. С patch-147 у кандидата свой потолок, сводки второго поиска стартуют,
+ * не дожидаясь первого, у вызова общий потолок от первой сводки (patch-158: 180 с, запас модели
+ * 60 с, вызов 300 с; сценарии считаются от констант). Без схемы (`current`) - как раньше: по три
+ * и без потолка. Данные синтетические (домены `.test`).
  */
 
 const QUERY = 'ёлочные игрушки';
@@ -38,6 +40,10 @@ const TIME_OUT = 'supplier_digest_time_out';
 const FETCH_ERROR = 'web_fetch_error';
 const READ_CANCELLED = 'supplier_digest_read_cancelled';
 const SECOND = 1_000;
+/** Коротко: потолок кандидата, запас модели сводки и потолок вызова. */
+const BUDGET = DIGEST_V2_CANDIDATE_BUDGET_MS;
+const RESERVE = DIGEST_V2_DIGEST_RESERVE_MS;
+const CALL = DIGEST_V2_CALL_BUDGET_MS;
 
 interface Options {
   /** Время чтения страницы выдачи схемой по кандидатам, мс; нет - схема выключена (`current`). */
@@ -196,17 +202,23 @@ describe('сводки схемы v2: свой потолок у кандида�
   });
 
   test('не успевший к своему потолку - без сводки, событие с этапом, вызов не ждёт', async () => {
-    expect(DIGEST_V2_CANDIDATE_BUDGET_MS).toBe(45 * SECOND);
+    expect(DIGEST_V2_CANDIDATE_BUDGET_MS).toBe(180 * SECOND);
     const result = await run({
-      // Граница: 39,999 + 5 с = 44,999 с - успел; 40,001 + 5 с - нет (не успела модель).
-      readMs: [10 * SECOND, 39_999, 20 * SECOND, 40_001, 200 * SECOND],
+      // Граница: потолок - 5 с - 1 мс + 5 с модели - успел; + 1 мс - нет (не успела модель).
+      readMs: [
+        10 * SECOND,
+        BUDGET - 5 * SECOND - 1,
+        20 * SECOND,
+        BUDGET - 5 * SECOND + 1,
+        4 * BUDGET,
+      ],
       deaf: [4],
       digestMs: 5 * SECOND,
     });
     expect(result.digests).toEqual([true, true, true, false, false]);
     expect(result.events).toEqual([timeOut(3, 'digest'), timeOut(4, 'read')]);
-    // Зависшее чтение (200 с, отмену не слышит) вызов не держит.
-    expect(result.ms).toBe(45 * SECOND);
+    // Зависшее чтение (вчетверо дольше потолка, отмену не слышит) вызов не держит.
+    expect(result.ms).toBe(BUDGET);
   });
 
   test('второй поиск не ждёт сводок первого и не делит с ними потолок', async () => {
@@ -224,18 +236,18 @@ describe('сводки схемы v2: свой потолок у кандида�
     expect(result.ms).toBe(50 * SECOND);
   });
 
-  test('общий потолок вызова 90 с от первой сводки урезает поздний старт', async () => {
-    expect(DIGEST_V2_CALL_BUDGET_MS).toBe(90 * SECOND);
-    // Поиск 50 с: сводки первого - с 50 с (потолок вызова 140 с), второго - со 100 с: 40 с.
+  test('общий потолок вызова 300 с от первой сводки урезает поздний старт', async () => {
+    expect(DIGEST_V2_CALL_BUDGET_MS).toBe(300 * SECOND);
+    // Поиск 150 с: сводки первого - с 150 с (потолок вызова 450 с), второго - с 300 с: 150 с.
     const result = await run({
-      readMs: [42 * SECOND, 42 * SECOND],
+      readMs: [160 * SECOND, 160 * SECOND],
       digestMs: 0,
       searches: [1, 1],
-      searchMs: 50 * SECOND,
+      searchMs: 150 * SECOND,
     });
     expect(result.digests).toEqual([true, false]);
-    expect(result.events).toEqual([timeOut(1, 'read', 'call', 40 * SECOND)]);
-    expect(result.ms).toBe(140 * SECOND);
+    expect(result.events).toEqual([timeOut(1, 'read', 'call', CALL - 150 * SECOND)]);
+    expect(result.ms).toBe(150 * SECOND + CALL);
   });
 
   test('потолок вызова исчерпан к следующему поиску: схема не вызывается вовсе', async () => {
@@ -243,7 +255,7 @@ describe('сводки схемы v2: свой потолок у кандида�
       readMs: [10 * SECOND, 10 * SECOND],
       digestMs: 0,
       searches: [1, 1],
-      searchMs: 100 * SECOND,
+      searchMs: CALL + 10 * SECOND,
     });
     expect(result.schemeCalls).toBe(1);
     expect(result.digests).toEqual([true, false]);
@@ -251,23 +263,23 @@ describe('сводки схемы v2: свой потолок у кандида�
   });
 
   test('сводка, досчитанная после потолка, в список не попадает', async () => {
-    // Первый: старт 5 с, потолок 50 с; модель не слышит отмену и отвечает на 52 с - раньше
-    // списка: второй кандидат (старт 10 с) заканчивает на 54 с.
+    // Первый: старт 5 с, потолок 5 с + потолок; модель не слышит отмену и отвечает через 2 с
+    // после потолка - раньше списка: второй кандидат (старт 10 с) заканчивает ещё через 2 с.
     const result = await run({
-      readMs: [42 * SECOND, 39 * SECOND],
+      readMs: [BUDGET - 3 * SECOND, BUDGET - 6 * SECOND],
       deafDigest: [0],
       digestMs: 5 * SECOND,
       searches: [1, 1],
       searchMs: 5 * SECOND,
     });
-    expect(result.ms).toBe(54 * SECOND);
+    expect(result.ms).toBe(BUDGET + 9 * SECOND);
     expect(result.digests).toEqual([false, true]);
     expect(result.events).toEqual([timeOut(0, 'digest')]);
   });
 
   test('чтение, оборванное потолком, - не сбой сайта; настоящий сбой - как раньше', async () => {
     const result = await run({
-      readMs: [60 * SECOND, 0, 10 * SECOND],
+      readMs: [BUDGET + 15 * SECOND, 0, 10 * SECOND],
       broken: [1],
       digestMs: 0,
     });
@@ -374,12 +386,12 @@ describe('сводки схемы v2: чтения кончаются раньш
   }
 
   test('висящая страница обрывается за запас модели до потолка, сводка есть', async () => {
-    expect(DIGEST_V2_DIGEST_RESERVE_MS).toBe(20 * SECOND);
-    const result = await slowSite(200 * SECOND);
+    expect(DIGEST_V2_DIGEST_RESERVE_MS).toBe(60 * SECOND);
+    const result = await slowSite(2 * BUDGET);
     expect(result.digests).toEqual([true]);
     expect(result.events).not.toContain(TIME_OUT);
-    // Чтения до 25 с (45 - 20), модель - 10 с.
-    expect(result.ms).toBe(35 * SECOND);
+    // Чтения до потолка без запаса (180 - 60 = 120 с), модель - 10 с.
+    expect(result.ms).toBe(BUDGET - RESERVE + 10 * SECOND);
     expect(result.pages).toMatchObject({ readsStopped: true });
     // Обрыв концом чтений - не сбой сайта и не сбой страницы.
     expect(result.events).toContain(READ_CANCELLED);
@@ -393,5 +405,42 @@ describe('сводки схемы v2: чтения кончаются раньш
     expect(result.digests).toEqual([true]);
     expect(result.pages).toMatchObject({ readsStopped: false });
     expect(result.events).not.toContain(READ_CANCELLED);
+  });
+});
+
+/** Срок хода чата из файла развёртывания: значение `NAME=...` или умолчание `${NAME:-...}`. */
+function turnTimeoutIn(path: string, pattern: RegExp): number {
+  const found = readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8').match(pattern);
+  return Number(found?.[1]);
+}
+
+describe('потолки сводок v2 (patch-158): значения и соотношения со сроком хода', () => {
+  /** Умолчание платформы 1.3.3 (`DEFAULT_CHAT_TURN_TIMEOUT_MS`, chat-pump): 10 мин. */
+  const PLATFORM_TURN_DEFAULT_MS = 600 * SECOND;
+  /** Сколько хода остаётся поискам и ответу модели сверх потолка сводок вызова. */
+  const TURN_MARGIN_MS = 120 * SECOND;
+
+  test('значения: 180 с кандидат, 60 с запас модели, 300 с вызов', () => {
+    expect([BUDGET, RESERVE, CALL]).toEqual([180 * SECOND, 60 * SECOND, 300 * SECOND]);
+  });
+
+  test('запас модели меньше потолка кандидата, кандидат не дольше вызова', () => {
+    expect(RESERVE).toBeLessThan(BUDGET);
+    // Чтениям остаётся не меньше запаса модели.
+    expect(BUDGET - RESERVE).toBeGreaterThanOrEqual(RESERVE);
+    expect(BUDGET).toBeLessThan(CALL);
+  });
+
+  test('потолок вызова с запасом меньше срока хода: умолчания, compose и .env.example', () => {
+    const compose = turnTimeoutIn(
+      'deploy/platform/compose.base.yml',
+      /CHAT_TURN_TIMEOUT_MS: \$\{CHAT_TURN_TIMEOUT_MS:-(\d+)\}/u,
+    );
+    const example = turnTimeoutIn('deploy/.env.example', /^CHAT_TURN_TIMEOUT_MS=(\d+)$/mu);
+    expect(compose).toBe(PLATFORM_TURN_DEFAULT_MS);
+    expect(example).toBe(840 * SECOND);
+    for (const turn of [PLATFORM_TURN_DEFAULT_MS, compose, example]) {
+      expect(CALL + TURN_MARGIN_MS).toBeLessThan(turn);
+    }
   });
 });

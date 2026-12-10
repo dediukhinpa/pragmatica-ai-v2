@@ -2224,6 +2224,8 @@ measure() {
     -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro" \
     -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro" \
     -v "$SRC/src/assembly/tool-summary-guard.ts:/app/project/src/assembly/tool-summary-guard.ts:ro" \
+    -v "$SRC/src/assembly/direct-tool-call.ts:/app/project/src/assembly/direct-tool-call.ts:ro" \
+    -v "$SRC/src/assembly/direct-discovery-plan.ts:/app/project/src/assembly/direct-discovery-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
@@ -2494,6 +2496,8 @@ measure() {
     -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro" \
     -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro" \
     -v "$SRC/src/assembly/tool-summary-guard.ts:/app/project/src/assembly/tool-summary-guard.ts:ro" \
+    -v "$SRC/src/assembly/direct-tool-call.ts:/app/project/src/assembly/direct-tool-call.ts:ro" \
+    -v "$SRC/src/assembly/direct-discovery-plan.ts:/app/project/src/assembly/direct-discovery-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
@@ -2590,10 +2594,13 @@ measure request --runs 3 --request "кружка с логотипом" --max-co
 (`docker compose ... up -d --no-deps app`); данных патч не пишет, кроме прежних полей.
 
 Без переменных (при `SUPPLIER_DIGEST_SCHEME=v2`; `current` - прежний путь байт в байт):
-- у каждого кандидата свой потолок 45 с (`DIGEST_V2_CANDIDATE_BUDGET_MS`), все добавленные (до 10)
-  читаются параллельно, кандидаты второго поиска стартуют сразу со своими 45 с; чтения сайта
-  кончаются за 20 с до потолка (`DIGEST_V2_DIGEST_RESERVE_MS`) - сводка строится из
-  прочитанного; общий потолок вызова 90 с от первой сводки (`DIGEST_V2_CALL_BUDGET_MS`).
+- у каждого кандидата свой потолок 180 с (`DIGEST_V2_CANDIDATE_BUDGET_MS`), все добавленные (до 10)
+  читаются параллельно, кандидаты второго поиска стартуют сразу со своими 180 с; чтения сайта
+  кончаются за 60 с до потолка (`DIGEST_V2_DIGEST_RESERVE_MS`) - сводка строится из
+  прочитанного; общий потолок вызова 300 с от первой сводки (`DIGEST_V2_CALL_BUDGET_MS`).
+  patch-158 (было 45/20/90 с): на бою 8 сводок разом ждали эмбеддинги (/embed до 56 с) и 7 из 8
+  кончились по потолку на этапе embed. 300 с меньше срока хода (600 с по умолчанию, 840 с в
+  `.env.example`).
   Срока на ответ инструмента у платформы 1.3.3 нет (только ход `CHAT_TURN_TIMEOUT_MS` и запрос к
   модели `MODEL_TIMEOUT_MS`);
 - заглушка сайта: короткая страница (< 300 знаков) с title из IP, времени или даты либо один и
@@ -2723,6 +2730,8 @@ MOUNTS=(
   -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro"
   -v "$SRC/src/assembly/supplier-template-loader.ts:/app/project/src/assembly/supplier-template-loader.ts:ro"
   -v "$SRC/src/assembly/tool-summary-guard.ts:/app/project/src/assembly/tool-summary-guard.ts:ro"
+  -v "$SRC/src/assembly/direct-tool-call.ts:/app/project/src/assembly/direct-tool-call.ts:ro"
+  -v "$SRC/src/assembly/direct-discovery-plan.ts:/app/project/src/assembly/direct-discovery-plan.ts:ro"
   -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro"
   -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro"
   -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro"
