@@ -1,0 +1,19 @@
+--- src/application/agents/order-calc/web-hits.ts
++++ src/application/agents/order-calc/web-hits.ts
+@@ -1,5 +1,6 @@
+ import { z } from 'zod';
+-import { companyNameFromDomain, hostOfUrl, isForeignHost, isMarketplaceHost, registrableDomain, requestMentionsImport } from '@business-ai/core';
++import { companyNameFromDomain, hostOfUrl, isForeignHost, registrableDomain, requestMentionsImport } from '@business-ai/core';
++import { isMarketplaceSite } from '../../../domain/marketplace-sites';
+ import { type PurchaseRequest } from '../../../domain/models';
+ import { type SupplierCandidate } from '../../../domain/shortlist';
+ import type { WebHitDigest } from '../../../ports/web-candidate-model';
+@@ -242,7 +243,7 @@
+   const usable = found.filter(({ hit }) => {
+     // Площадку определяем по полному хосту: `market.yandex.ru` - маркетплейс, `yandex.ru` - нет.
+     const host = hostOfUrl(hit.url);
+-    if (host === '' || isMarketplaceHost(host)) return false;
++    if (host === '' || isMarketplaceSite(host)) return false;
+     if (industryDomains.includes(registrableDomain(host))) return false;
+     return allowForeign || !isForeignHost(host);
+   });

@@ -1,10 +1,10 @@
-import { HttpEmbedder } from '@business-ai/adapters';
 import type { ModelGateway, WebPageReader } from '@business-ai/core';
 
 import {
   projectSitemapReader,
   type PageFetchSettings,
 } from '../adapters/decoding-web-page-reader';
+import { DigestHttpEmbedder } from '../adapters/digest-http-embedder';
 import { ModelDigestPagePicker } from '../adapters/digest-page-picker-model';
 import type { SupplierDigestScheme } from '../kit/ports/supplier-digest-scheme';
 import { SiteDigestSchemeV2 } from '../supplier-digest-v2';
@@ -47,7 +47,8 @@ export function digestSchemeFor(input: DigestSchemeAssembly): SupplierDigestSche
     embedder:
       input.embeddings === undefined || input.embeddings.baseUrl === ''
         ? undefined
-        : new HttpEmbedder({
+        : // Свой клиент: срок этапа embed отменяет HTTP-запрос, а не ждёт его таймаута.
+          new DigestHttpEmbedder({
             baseUrl: input.embeddings.baseUrl,
             timeoutMs: input.embeddings.timeoutMs,
           }),
