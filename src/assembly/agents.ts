@@ -60,6 +60,8 @@ import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { configureFillReportGuard } from './fill-report-guard';
 import { withPriceCopyTools } from './price-copy-tools';
 import { RepeatCallGuard } from './repeat-call-guard';
+import { configureInterruptedTurn } from './interrupted-turn-wrap';
+import { markTurnInterrupted } from '../agents/order-calc/active-request';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
 import { HttpPriceColumnClient } from '../price-column-client';
@@ -345,6 +347,11 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     siteExport,
   });
   const proposals = wireMailProposals(ctx, orderCalc, mailConnected);
+  // patch-152 (часть 2): ход, упавший ошибкой или законченный вопросом защиты от повторов, не
+  // продолжается следующим ходом молча - агент заказов помнит прерванный ход по активной заявке.
+  const markInterrupted = (threadId: string): Promise<void> =>
+    markTurnInterrupted(orderCalc, threadId);
+  configureInterruptedTurn({ onInterrupted: markInterrupted, log: services.log });
   wireAccessAndHandoff(ctx, { prices, documents, orderCalc }, supplierCards?.deps, proposals);
   wireCommon(ctx, [prices, documents, orderCalc, siteExport], parser);
   // Только «Документы»: у заявок и прайсов сканы остаются табличными
@@ -397,7 +404,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     }),
   });
   return {
-    declarations: declarationsOf(ctx, cardsOption, proposals !== undefined),
+    declarations: declarationsOf(ctx, cardsOption, proposals !== undefined, markInterrupted),
     deps: {
       [PRICES_AGENT_ID]: prices,
       [DOCUMENTS_AGENT_ID]: documents,
@@ -904,6 +911,7 @@ function declarationsOf(
   ctx: Context,
   cardsOption: { supplierCards?: SupplierCardsAgentOptions },
   proposalsReady: boolean,
+  onAsked: (threadId: string) => Promise<void>,
 ): ProjectAgents['declarations'] {
   const { config, project, services, ports } = ctx;
   const dataScript = services.scriptSandbox === undefined ? {} : { dataScript: true };
@@ -986,7 +994,7 @@ function declarationsOf(
   const imageWarnings = config.vision.textFirst;
   const finalOnly = project.REPLY_REASONING_GUARD_ENABLED === 'true';
   // patch-152: петля одинаковых вызовов с той же ошибкой останавливается кодом у всех агентов.
-  const repeatGuard = new RepeatCallGuard((event, fields) => services.log(event, fields));
+  const repeatGuard = new RepeatCallGuard((event, fields) => services.log(event, fields), onAsked);
   return restored.map((declaration) => repeatGuard.wrapDeclaration(withMinpromtorgTools({
     // Этап 9t: xlsx-копия прайса собирается кодом, скрипт получает совет при большом выводе
     ...withPriceCopyTools(withScanFlowTools(declaration, { enabled: scanFlow }), {
