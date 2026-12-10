@@ -2186,9 +2186,11 @@ measure() {
     -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro" \
     -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
+    -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
     -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
+    -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
@@ -2454,9 +2456,11 @@ measure() {
     -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro" \
     -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
+    -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
     -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
+    -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
@@ -2681,9 +2685,11 @@ MOUNTS=(
   -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro"
   -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro"
   -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro"
+  -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro"
   -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro"
   -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro"
   -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro"
+  -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro"
   -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro"

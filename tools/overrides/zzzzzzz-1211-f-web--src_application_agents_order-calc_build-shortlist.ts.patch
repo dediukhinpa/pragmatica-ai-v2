@@ -1,0 +1,108 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -36,7 +36,15 @@
+    * подсказка берётся, только если правило не нашло ни одного признака.
+    */
+   supplyKindHint?: RequestSupplyKind | undefined;
++  /**
++   * Только один источник (patch-155): «найди в тг-канале …» / «найди в интернете …» первым
++   * запросом. Нет - все источники, как раньше.
++   */
++  source?: OnlySource | undefined;
+ }
++/** Источники, которыми сотрудник может ограничить первый поиск (patch-155). */
++const ONLY_SOURCES = ['telegram', 'web'] as const;
++type OnlySource = (typeof ONLY_SOURCES)[number];
+ interface BuildShortlistOutput {
+   requestId: string;
+   version: string;
+@@ -69,6 +77,10 @@
+    * только после согласия сотрудника; сам код карточку не меняет.
+    */
+   cardSaveSuggestions?: Array<{ supplierId: string; changes: CardSaveChanges }> | undefined;
++  /** Шорт-лист только из этого источника (patch-155); нет - из всех. */
++  source?: OnlySource | undefined;
++  /** Запрошенный источник не подключён или недоступен: честно сказать, предложить другие. */
++  sourceUnavailable?: boolean | undefined;
+   /** Пометки об источниках, которые не дали результата: недоступны или не запрашивались. */
+   unavailableSources: Array<{
+     source: SupplierSource;
+@@ -99,10 +111,14 @@
+ async function sourceStatuses(
+   deps: OrderCalcDeps,
+   requestId: string,
++  only?: OnlySource | undefined,
+ ): Promise<{ statuses: SourceStatus[]; results: SourceResult[] }> {
+   const statuses: SourceStatus[] = [];
+   const results: SourceResult[] = [];
+   for (const source of SUPPLIER_SOURCES) {
++    // Поиск только в одном источнике (patch-155): остальные в сборку не идут и статусов не
++    // дают - иначе база снова заняла бы все места, а «не проверялся» сбил бы модель.
++    if (only !== undefined && source !== only) continue;
+     // Флаг канала выключили после поиска: запись `telegram` остаётся в хранилище, но в новую
+     // сборку не берётся (иначе «выключено» не вернуло бы прежний шорт-лист по заявкам, где
+     // канал уже опрашивался). Включили снова - запись читается как была.
+@@ -201,7 +217,11 @@
+     'stock - готовый товар, contract - изготовить под заказ/по ТЗ/своя форма, branding - ' +
+     'только нанесение, stock_branding/contract_branding - товар с логотипом; итог - в ответе ' +
+     'supplyKind. supplyKindHint передавай, только если в заявке нет этих слов, а из разговора ' +
+-    'вид ясен: при найденных кодом признаках подсказка не берётся.',
++    'вид ясен: при найденных кодом признаках подсказка не берётся. ' +
++    "source - только если сотрудник просит искать в одном источнике: 'telegram' («найди в " +
++    "тг-канале …»), 'web' («найди в интернете …»); тогда шорт-лист только из него, база не " +
++    'подставляется. sourceUnavailable=true - источник не подключён: скажи честно, предложи ' +
++    'нашу базу или другой источник.',
+   inputSchema: z.object({
+     requestId: z.string().min(1),
+     limit: z.number().int().positive().max(SHORTLIST_MAX_SIZE).default(SHORTLIST_MAX_SIZE),
+@@ -212,6 +232,7 @@
+       .optional(),
+     location: z.string().trim().min(1).max(LOCATION_INPUT_MAX_LENGTH).optional(),
+     supplyKindHint: z.enum(REQUEST_SUPPLY_KINDS).optional(),
++    source: z.enum(ONLY_SOURCES).optional(),
+   }),
+   outputSchema: z.object({
+     requestId: z.string(),
+@@ -251,6 +272,8 @@
+         }),
+       )
+       .optional(),
++    source: z.enum(ONLY_SOURCES).optional(),
++    sourceUnavailable: z.boolean().optional(),
+     unavailableSources: z.array(
+       z.object({
+         source: z.enum(SUPPLIER_SOURCES),
+@@ -275,7 +298,7 @@
+   }),
+   async execute(input, deps, context) {
+     await assertOrderOwner(deps, input.requestId, context);
+-    const { statuses, results } = await sourceStatuses(deps, input.requestId);
++    const { statuses, results } = await sourceStatuses(deps, input.requestId, input.source);
+     const request = await deps.requests.get(input.requestId);
+     const locations = parseLocations(input.location);
+     const merged = mergeCandidates(results, {
+@@ -450,6 +473,24 @@
+         })),
+       ...(named === undefined ? {} : { namedSuppliers: named.outcomes }),
+       ...(warnings.length === 0 ? {} : { warnings }),
++      ...onlySourceFields(deps, input.source, statuses),
+     };
+   },
+ });
++
++/**
++ * Поля ответа для шорт-листа одного источника (patch-155). Источник не подключён (канал
++ * выключен, поиск в интернете не настроен) или недоступен - `sourceUnavailable`: модель честно
++ * говорит об этом и предлагает базу или другой источник, а не выдаёт пустоту за «не нашлось».
++ */
++function onlySourceFields(
++  deps: OrderCalcDeps,
++  only: OnlySource | undefined,
++  statuses: readonly SourceStatus[],
++): { source?: OnlySource; sourceUnavailable?: boolean } {
++  if (only === undefined) return {};
++  const channelOff = only === 'telegram' && deps.telegramChannel === undefined;
++  const status = statuses.find((item) => item.source === only);
++  const failed = status !== undefined && status.status === 'unavailable';
++  return channelOff || failed ? { source: only, sourceUnavailable: true } : { source: only };
++}
