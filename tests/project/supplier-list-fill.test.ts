@@ -7,6 +7,7 @@ import { createShortlistWebDetails } from '../../src/shortlist-web-details';
 import {
   WEB_UNVERIFIED_NOTE,
   contactValuesFrom,
+  createSupplierListFill,
   fillSupplierList,
   filledValueLine,
   type FilledValue,
@@ -180,5 +181,20 @@ describe('дозаполнение списка', () => {
     );
     expect(fill.suppliers[0]?.status).toBe('no_site');
     expect(await world.deps.suppliers.getCards(['solo'])).toEqual(before);
+  });
+});
+
+describe('порт дозаполнения', () => {
+  test('итог заявки переиспользуется: второй вызов сайт не читает', async () => {
+    const world = await worldWith({
+      'alpha.test': [page('https://alpha.test/contacts', CONTACT_LINE)],
+    });
+    const port = createSupplierListFill(world.deps);
+    const rows = [entry('alpha', { leadTime: '1 день' })];
+    const first = await port.linesFor(employeeContext(), 'req-1', rows);
+    expect(first.get('alpha')?.some((line) => line.includes(WEB_UNVERIFIED_NOTE))).toBe(true);
+    world.reader = new MemoryWebPageReader({}, {});
+    world.deps.webPageReader = world.reader;
+    expect(await port.linesFor(employeeContext(), 'req-1', rows)).toEqual(first);
   });
 });

@@ -2,6 +2,8 @@ import { mapPool, registrableDomain } from '@business-ai/core';
 import type { ToolContext, WebPage } from '@business-ai/core';
 
 import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './agents/order-calc/deps';
+import { offeringRequestOf } from './agents/order-calc/shortlist-profiles';
+import { loadCompleteness } from './agents/order-calc/state';
 import { siteUrlVariants } from './agents/order-calc/site-check';
 import { enrichShownSuppliers } from './agents/order-calc/supplier-enrich';
 import { readCandidatePages, siteHostOf } from './agents/order-calc/web-page-facts';
@@ -408,4 +410,75 @@ function addDetails(fills: Map<string, SupplierFill>, row: ShortlistEntry): void
   if (found.length === 0) return;
   const values = [...fill.values, ...found];
   fills.set(row.supplierId, { ...fill, status: 'filled', values });
+}
+
+/**
+ * Сколько живёт итог дозаполнения заявки: досье и файл карточек одного показа берут один итог
+ * и делят общий бюджет, а не ищут дважды. Дольше - список мог измениться, ищем заново.
+ */
+export const LIST_FILL_REUSE_MS = 10 * 60_000;
+/** Сколько итогов помним (старые вытесняются). */
+const LIST_FILL_REMEMBERED = 50;
+
+/**
+ * Порт для досье и файла карточек (patch-167): строки показа по `supplierId`. Подключение -
+ * отдельным шагом (порт в `OrderCalcDeps` через L1 и сборка в assembly), пока отложено.
+ */
+export interface SupplierListFillPort {
+  linesFor(
+    context: ToolContext,
+    requestId: string,
+    entries: readonly ShortlistEntry[],
+  ): Promise<ReadonlyMap<string, readonly string[]>>;
+}
+
+/** Строки показа по поставщику: только у строк, где что-то найдено. */
+export function listFillLines(fill: ListFill): Map<string, string[]> {
+  return new Map(
+    fill.suppliers
+      .filter((item) => item.values.length > 0)
+      .map((item) => [item.supplierId, item.values.map(filledValueLine)]),
+  );
+}
+
+/**
+ * Порт дозаполнения для досье и файла карточек: заявка - товары и технология из неё, итог по
+ * заявке и составу строк переиспользуется {@link LIST_FILL_REUSE_MS}.
+ */
+export function createSupplierListFill(
+  deps: OrderCalcDeps,
+  budgetMs: number = LIST_FILL_BUDGET_MS,
+): SupplierListFillPort {
+  const remembered = new Map<string, { at: number; fill: Promise<ListFill> }>();
+  const run = async (
+    context: ToolContext,
+    requestId: string,
+    entries: readonly ShortlistEntry[],
+  ): Promise<ListFill> => {
+    const request = await deps.requests.get(requestId);
+    const fields = (await loadCompleteness(deps, requestId))?.values;
+    const wanted = offeringRequestOf(request, fields);
+    return fillSupplierList(deps, context, entries, { wanted, budgetMs });
+  };
+  return {
+    async linesFor(context, requestId, entries) {
+      const ids = entries.map((entry) => entry.supplierId).sort();
+      const key = `${requestId}\u0000${ids.join('\u0000')}`;
+      const now = deps.clock.now().getTime();
+      const known = remembered.get(key);
+      if (known !== undefined && now - known.at < LIST_FILL_REUSE_MS) {
+        return listFillLines(await known.fill);
+      }
+      const fill = run(context, requestId, entries);
+      remembered.set(key, { at: now, fill });
+      // Сбой не запоминается: следующий вызов попробует заново.
+      fill.catch(() => remembered.delete(key));
+      while (remembered.size > LIST_FILL_REMEMBERED) {
+        const oldest = remembered.keys().next().value;
+        if (oldest === undefined) break;
+        remembered.delete(oldest);
+      }
+      return listFillLines(await fill);
+    },
+  };
 }
