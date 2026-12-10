@@ -540,9 +540,11 @@ if ((${#ENV_PAIRS[@]} == 0)); then
 fi
 {
   echo '# compose.base.yml 1.3.4 (как 1.3.3)'
+  # MODEL_PRICES_FILE (пустое умолчание) передаёт app настоящий compose.base.yml 1.3.4: на неё
+  # опирается строка .env патча 152.
   for pair in MAX_BOT_TOKEN= MAX_BOT_KEY=max MAX_ALLOWED_USER_IDS= MAX_POLL_INTERVAL_MS=5000 \
     LARGE_FILE_BYTES=104857600 DOCUMENTS_MAX_TABLE_UPLOAD_BYTES= "$WAIT_KEY=" \
-    WEB_FETCH_MAX_PER_TURN= WEB_SEARCH_USER_MAX_PER_WINDOW=; do
+    WEB_FETCH_MAX_PER_TURN= WEB_SEARCH_USER_MAX_PER_WINDOW= MODEL_PRICES_FILE=; do
     compose_line "$pair"
   done
 } >"$GOLDEN/platform/compose.base.yml"
