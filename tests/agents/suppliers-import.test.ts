@@ -9,6 +9,7 @@ import {
   matchSupplierHeaders,
   supplierTemplateFile,
 } from '../../src/agents/suppliers/supplier-template';
+import { ADDRESS_DUPLICATE_COLUMN_KEYS } from '../../src/agents/suppliers/address-columns';
 import {
   findSupplierTable,
   importSuppliersFile,
@@ -67,7 +68,11 @@ describe('шаблон', () => {
   test('листы «Поставщики» и «Как заполнить»; пример - одна строка', () => {
     const [data, guide] = buildSupplierTemplateRows();
     expect(data?.name).toBe('Поставщики');
-    expect(data?.columns).toEqual(HEADERS);
+    // Файл шаблона - без дублей листа «Адреса» (patch-148); разбор их по-прежнему узнаёт.
+    const fileHeaders = SUPPLIER_TEMPLATE_COLUMNS.filter(
+      (column) => !ADDRESS_DUPLICATE_COLUMN_KEYS.includes(column.key),
+    ).map((column) => column.header);
+    expect(data?.columns).toEqual(fileHeaders);
     expect(data?.rows).toHaveLength(1);
     expect(data?.rows[0]?.[0]).toBe(SUPPLIER_TEMPLATE_EXAMPLE_NAME);
     expect(guide?.name).toBe('Как заполнить');

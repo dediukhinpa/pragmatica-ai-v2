@@ -1,0 +1,40 @@
+--- src/application/agents/suppliers/update-form-import.ts
++++ src/application/agents/suppliers/update-form-import.ts
+@@ -9,6 +9,7 @@
+ import { isFormGuideTable } from './update-form-guide';
+ import { prepareNewRows, type FormNewRecord, type FormNewRow, type NewShownCard } from './update-form-new-rows';
+ import type { FormCardChanges } from './update-form-schema';
++import { LEGACY_LOCATION_COLUMNS, foldLegacyLocationCells } from './update-form-addresses';
+ import type { FormCell, FormSheet } from './update-form-workbook';
+ 
+ /**
+@@ -117,7 +118,10 @@
+       return;
+     }
+     const wanted = columns.map((column) => [column.key, column.header] as const);
++    // Анкеты до patch-148: восемь колонок «Адресов» узнаются по прежним заголовкам.
++    const legacy = sheet === 'locations' ? LEGACY_LOCATION_COLUMNS : [];
+     const found = columnsOf(headers, [
++      ...legacy,
+       ...wanted,
+       [CODE_KEY, FORM_CODE_HEADER],
+       // Анкеты .9: колонка удаления называлась «Удалить запись» (patch-147).
+@@ -268,11 +272,15 @@
+     if (isExampleRow(id)) continue;
+     const code = cellText(table, cells, CODE_KEY);
+     const removeText = cellText(table, cells, REMOVE_KEY);
+-    const values: FormRecordCells = {};
+-    for (const { key } of columns) {
++    const read: FormRecordCells = {};
++    for (const key of new Set([...columns.map((column) => column.key), ...table.columns.keys()])) {
++      // «Поставщик» (.12, п.1) - служебная привязка новой записи, не поле места.
++      if ([ID_KEY, CODE_KEY, REMOVE_KEY, SUPPLIER_KEY].includes(key)) continue;
+       const text = cellText(table, cells, key);
+-      if (text !== '') values[key] = text;
++      if (text !== '') read[key] = text;
+     }
++    // Прежние колонки «Адресов» склеиваются в «Для перевозчика» тем же правилом, что выгрузка.
++    const values = sheet === 'locations' ? foldLegacyLocationCells(read) : read;
+     if (id === '') {
+       if (Object.keys(values).length === 0) continue;
+       const supplier = cellText(table, cells, SUPPLIER_KEY);

@@ -93,7 +93,8 @@ const FULL_CARD = {
   updatedAt: secret('updatedAt'),
   source: secret('source'),
   productionCity: secret('productionCity'),
-  address: open('address'),
+  // Дубли «Адресов» с patch-148 в файл не идут: значения не должны появиться.
+  address: secret('address'),
   // Оценка поставщика (раздел 9) с patch-145 в файле - отдельным блоком колонок.
   strengths: open('strengths'),
   weaknesses: open('weaknesses'),
@@ -122,7 +123,7 @@ const FULL_CARD = {
   ],
   technicalRequirements: open('technicalRequirements'),
   pragmatikaPortfolio: open('pragmatikaPortfolio'),
-  transportInfo: open('transportInfo'),
+  transportInfo: secret('transportInfo'),
   locations: [
     {
       kind: 'warehouse',
@@ -296,8 +297,7 @@ describe('белый список полей', () => {
     expect(SHORTLIST_CARD_FIELDS.map((field) => field.title)).toEqual([
       'Поставщик', 'Тип', 'ИНН', 'КПП', 'ОГРН',
       'Юридический адрес', 'Год основания', 'Юридические лица', 'Сайт', 'Логотип',
-      'Адрес', 'Офисы, склады, производства',
-      'Для транспортной компании', 'Товарные группы',
+      'Офисы, склады, производства', 'Товарные группы',
       'Контрактная продукция и нанесение', 'Технологии', 'Виды персонализации',
       'Технические требования', 'Презентации', 'Портфолио', 'Портфолио заказов в Прагматике',
       'Система ценообразования', 'Срок', 'Оплата', 'Комментарии по оплате',
@@ -320,7 +320,8 @@ describe('белый список полей', () => {
     const risky = {
       ...FULL_CARD,
       name: '=HYPERLINK("x")',
-      address: 'я'.repeat(40_000),
+      // Колонка, которая в файле есть: адрес (patch-148) и сводка (patch-147) сняты.
+      legalAddress: 'я'.repeat(40_000),
     } as unknown as SupplierCard;
     const [row] = buildShortlistCardsSheet([risky]).rows;
     expect(row?.[0]).toBe('\'=HYPERLINK("x")');

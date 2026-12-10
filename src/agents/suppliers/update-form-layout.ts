@@ -4,8 +4,6 @@ import {
   type SupplierContact,
 } from '../../kit/domain/supplier-card';
 import {
-  LOCATION_KIND_LABELS,
-  LOCATION_TEXT_KEYS,
   OFFERING_KIND_LABELS,
   OFFERING_TEXT_KEYS,
   type SupplierLocation,
@@ -21,6 +19,8 @@ import {
   type SupplierColumnKey,
   type SupplierTemplateColumn,
 } from './supplier-template';
+import { ADDRESS_DUPLICATE_COLUMN_KEYS } from './address-columns';
+import { FORM_LOCATION_COLUMNS, locationFormCells } from './update-form-addresses';
 
 /**
  * Раскладка анкеты обновления: листы, колонки, тексты ячеек и отпечатки исходных значений.
@@ -127,6 +127,8 @@ export const FORM_RETIRED_CARD_KEYS = [
 ] as const satisfies readonly SupplierColumnKey[];
 
 function isFormColumn(key: SupplierColumnKey): boolean {
+  // Дубли листа «Адреса» на основном листе не выводятся (patch-148, раздел 7).
+  if (ADDRESS_DUPLICATE_COLUMN_KEYS.includes(key)) return false;
   return !HIDDEN_SUPPLIER_COLUMN_KEYS.includes(key);
 }
 
@@ -138,9 +140,15 @@ export const FORM_CARD_COLUMNS: readonly FormCardColumn[] = SUPPLIER_FILE_COLUMN
       : [],
 );
 
-/** Заголовки этих колонок в анкете .9 - так их писал `formCardHeader`. */
+/**
+ * Заголовки этих колонок в анкете .9 - так их писал `formCardHeader`. С patch-148 сюда же входят
+ * дубли листа «Адреса» (адрес, сведения для перевозчика): прежние анкеты их ещё содержат, и
+ * загрузка называет колонку, а не теряет вписанное молча.
+ */
 export const FORM_RETIRED_CARD_HEADERS: readonly string[] = SUPPLIER_FILE_COLUMNS.filter(
-  (column) => FORM_RETIRED_CARD_KEYS.some((key) => key === column.key),
+  (column) =>
+    FORM_RETIRED_CARD_KEYS.some((key) => key === column.key) ||
+    ADDRESS_DUPLICATE_COLUMN_KEYS.includes(column.key),
 ).map(formCardHeader);
 
 /** Колонки листа «Контакты» анкеты .9, которых больше нет: значения из них не пишутся. */
@@ -208,6 +216,10 @@ export const FORM_EXCLUDED_FIELDS: Readonly<Record<string, string>> = {
   removeCategories: 'операция правки: в анкете список в ячейке заменяется целиком.',
   removeBrands: 'операция правки; бренды в анкете не показываются (patch-147).',
   removeRegions: 'операция правки; регионы в анкете не показываются (patch-147).',
+  // patch-148, раздел 7: дубли листа «Адреса» (ADDRESS_DUPLICATE_COLUMN_KEYS). Город
+  // производства скрыт ещё отменой решения 7 (patch-147) - причина выше.
+  address: 'дубль листа «Адреса»: адрес пишется местом там (patch-148).',
+  transportInfo: 'дубль листа «Адреса»: колонка «Для перевозчика» у каждого места (patch-148).',
 };
 
 /**
@@ -253,7 +265,6 @@ const NARROW = 18;
 const MIDDLE = 26;
 const WIDE = 40;
 
-const HINT_PLACE_KIND = `${Object.values(LOCATION_KIND_LABELS).join(', ')}: одно значение.`;
 const HINT_OFFER_KIND = `${Object.values(OFFERING_KIND_LABELS).join(' или ')}: одно значение.`;
 const HINT_ROLES =
   `${Object.values(CONTACT_ROLE_LABELS).join('; ')}. Несколько ролей - через точку с запятой; ` +
@@ -287,22 +298,8 @@ export const FORM_RECORD_LAYOUTS: Readonly<Record<FormRecordSheet, FormRecordLay
     title: 'Адреса',
     markerKey: 'kind',
     noun: 'Адрес',
-    columns: [
-      { key: 'kind', header: 'Вид места', hint: HINT_PLACE_KIND, width: NARROW },
-      { key: 'city', header: 'Город', hint: 'Город.', width: NARROW },
-      { key: 'address', header: 'Адрес места', hint: 'Улица, дом, корпус.', width: WIDE },
-      { key: 'schedule', header: 'График работы', hint: 'Когда принимают машины.', width: MIDDLE },
-      { key: 'contact', header: 'Контакт на месте', hint: 'Кому звонить водителю.', width: MIDDLE },
-      { key: 'entry', header: 'Въезд', hint: 'Пропуск, габариты, тоннаж.', width: MIDDLE },
-      { key: 'loading', header: 'Погрузка', hint: 'Рампа, погрузчик, время.', width: MIDDLE },
-      {
-        key: 'note',
-        header: 'Примечание к адресу',
-        hint: 'Что ещё важно.',
-        width: MIDDLE,
-        optional: true,
-      },
-    ],
+    // Четыре колонки с patch-148: всё для перевозчика - одной ячейкой с подписями.
+    columns: FORM_LOCATION_COLUMNS,
   },
   offerings: {
     sheet: 'offerings',
@@ -383,8 +380,7 @@ export function contactCells(contact: SupplierContact): FormRecordCells {
 }
 
 export function locationCells(item: SupplierLocation): FormRecordCells {
-  const texts = LOCATION_TEXT_KEYS.map((key): [string, string] => [key, item[key] ?? '']);
-  return compact({ kind: LOCATION_KIND_LABELS[item.kind], ...Object.fromEntries(texts) });
+  return compact(locationFormCells(item));
 }
 
 export function offeringCells(item: SupplierOffering): FormRecordCells {

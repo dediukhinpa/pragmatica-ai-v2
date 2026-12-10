@@ -132,6 +132,12 @@ interface RowParse {
   warnings: string[];
 }
 
+/** Заметка строки: колонка «Заметка» и разбивка оборота по юрлицам, через перевод строки. */
+function rowNote(cell: string | undefined, turnover: string | undefined): string | undefined {
+  const parts = [cell, turnover].filter((part): part is string => part !== undefined);
+  return parts.length === 0 ? undefined : parts.join('\n');
+}
+
 /** Строка таблицы -> поля карточки и замечания (тексты без значений ячеек). */
 export function parseSupplierRow(
   cells: readonly string[],
@@ -190,7 +196,10 @@ export function parseSupplierCells(get: CellGetter): RowParse {
     ...(listOf(get('brands')) === undefined ? {} : { brands: listOf(get('brands')) }),
     ...(listOf(get('regions')) === undefined ? {} : { regions: listOf(get('regions')) }),
     ...(Object.keys(terms).length === 0 ? {} : { terms }),
-    ...(get('note') === undefined ? {} : { note: get('note') }),
+    // Заметка строки и разбивка оборота по юрлицам (patch-148) - одной заметкой.
+    ...(rowNote(get('note'), extra.fields.note) === undefined
+      ? {}
+      : { note: rowNote(get('note'), extra.fields.note) }),
   };
   // Схема принимает не всё (например, длинные списки полной карточки): непринятое поле
   // убираем из строки с предупреждением и разбираем остальное, а не бросаем всю строку.

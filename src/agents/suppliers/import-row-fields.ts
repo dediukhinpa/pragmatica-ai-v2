@@ -20,6 +20,8 @@ import {
   parseVat,
 } from '../../kit/domain/supplier-card-values';
 import type { SupplierCardFields } from './card-fields';
+import { parseTurnoverByEntity, turnoverEntitiesNote } from '../../kit/domain/turnover-entities';
+import { turnoverEntitiesNotices } from './turnover-entities-notice';
 import type { SupplierColumnKey, SupplierTemplateColumn } from './supplier-template';
 import { SUPPLIER_FILE_COLUMNS } from './supplier-template';
 
@@ -242,9 +244,15 @@ export function parseExtraRowFields(get: CellGetter): ExtraRowFields {
     // Сначала «год: сумма» (оборот по годам, разд. 10.9), затем прежняя запись одной суммой.
     const byYear = parseTurnoverByYear(turnover);
     const parsed = byYear.ok ? undefined : parseTurnoverRub(turnover);
+    // Несколько юрлиц (patch-148): сумма по годам, разбивка - заметкой карточки.
+    const byEntity = byYear.ok || parsed?.ok === true ? undefined : parseTurnoverByEntity(turnover);
     if (byYear.ok) fields['turnoverByYear'] = byYear.years;
     else if (parsed?.ok === true) fields['turnoverRub'] = parsed.value;
-    else bad('turnover');
+    else if (byEntity?.ok === true && byEntity.years.length > 0) {
+      fields['turnoverByYear'] = byEntity.years;
+      fields['note'] = turnoverEntitiesNote(turnover);
+      issues.push(...turnoverEntitiesNotices(headerOf('turnover'), byEntity));
+    } else bad('turnover');
   }
   const okved = get('okved');
   if (okved !== undefined) {

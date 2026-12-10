@@ -1,0 +1,19 @@
+--- /dev/null
++++ src/application/agents/suppliers/address-columns.ts
+@@ -0,0 +1,16 @@
++import type { SupplierColumnKey } from './supplier-template';
++
++/**
++ * Колонки раздела 7, которые дублируют лист «Адреса» (patch-148; решение связного 09.12.2026,
++ * владелец: «не знаю как лучше»): адрес склада и производства, сведения для транспортных
++ * компаний и город производства. В шаблон новых поставщиков, на основной лист анкеты и в файл
++ * карточек шорт-листа они не выводятся: адрес, город и всё для перевозчика пишутся по местам на
++ * листе «Адреса». Поля модели и данные в базе остаются; файл прежнего шаблона эти колонки
++ * по-прежнему узнаёт и разбирает. Прежние значения переносит в места команда
++ * `supplier-addresses-to-locations` (src/supplier-address-transfer.ts).
++ */
++export const ADDRESS_DUPLICATE_COLUMN_KEYS: readonly SupplierColumnKey[] = [
++  'productionCity',
++  'address',
++  'transportInfo',
++];

@@ -44,6 +44,14 @@ import {
   type MergedMapDeps,
 } from './crm-merged-map';
 import { pragmatikaPortsOf } from './ports';
+import {
+  ADDRESS_TRANSFER_COMMAND,
+  ADDRESS_TRANSFER_EXIT_ERROR,
+  PostgresAddressTransferStore,
+  parseAddressTransferArgs,
+  runAddressTransfer,
+  type AddressTransferDeps,
+} from './supplier-address-transfer';
 import { pragmatikaRuntime } from './runtime';
 
 /**
@@ -57,7 +65,9 @@ import { pragmatikaRuntime } from './runtime';
  * - `crm-merged-map` - файл соответствия карточек, слитых при чистке 26.11: вывод `pg_restore`
  *   дампа до чистки на stdin, текущая база только читается (patch-137);
  * - `crm-suppliers-mark-reported` - отметить текущие расхождения с CRM показанными перед
- *   включением ночного прохода: пробный проход, без `--apply` только числа (patch-139).
+ *   включением ночного прохода: пробный проход, без `--apply` только числа (patch-139);
+ * - `supplier-addresses-to-locations` - перенос прежних адреса и сведений для транспортных
+ *   компаний в «Адреса»: без `--apply` сухой прогон, запись - после бэкапа (patch-148).
  *
  * В прежней сборке это три отдельные точки входа без расписания и флага включения. Проход по CRM
  * теперь умеет запускать и служба (ночью, по флагу): одновременные запуски с записью разводит
@@ -89,6 +99,7 @@ export const BACKGROUND_COMMAND_NAMES = [
   TYPES_COMMAND,
   MERGED_MAP_COMMAND,
   MARK_COMMAND,
+  ADDRESS_TRANSFER_COMMAND,
 ] as const;
 
 /** Имя одной из команд. */
@@ -197,6 +208,7 @@ async function runSupplierTypes(
 export interface ExtraCommandDeps {
   supplierTypes?: SupplierTypesDeps | undefined;
   mergedMap?: MergedMapDeps | undefined;
+  addressTransfer?: AddressTransferDeps | undefined;
 }
 
 /**
@@ -226,6 +238,7 @@ export async function runBackgroundCommand(
     }
     return runMergedMapCommand(argv, extraDeps.mergedMap, print);
   }
+  if (name === ADDRESS_TRANSFER_COMMAND) return runAddressCommand(argv, extraDeps, print);
   if (name === 'mail-trust-survey') {
     const args = parseSurveyArgs(argv);
     if ('error' in args) {
@@ -250,6 +263,24 @@ export async function runBackgroundCommand(
     },
     print,
   );
+}
+
+/** Перенос адресов в «Адреса» (patch-148): нужна только база. */
+async function runAddressCommand(
+  argv: readonly string[],
+  extraDeps: ExtraCommandDeps,
+  print: (line: string) => void,
+): Promise<number> {
+  const args = parseAddressTransferArgs(argv);
+  if ('error' in args) {
+    print(args.error);
+    return ADDRESS_TRANSFER_EXIT_ERROR;
+  }
+  if (extraDeps.addressTransfer === undefined) {
+    print('база карточек для переноса адресов не собрана');
+    return ADDRESS_TRANSFER_EXIT_ERROR;
+  }
+  return runAddressTransfer(args, extraDeps.addressTransfer, print);
 }
 
 /**
@@ -290,6 +321,18 @@ async function main(argv: readonly string[]): Promise<number> {
     url: config.database.url,
     maxConnections: config.database.poolSize,
   });
+  if (name === ADDRESS_TRANSFER_COMMAND) {
+    // Как у файла соответствия: только база, приложение не собирается.
+    try {
+      const addressTransfer: AddressTransferDeps = {
+        store: new PostgresAddressTransferStore(db),
+        now: () => new Date(),
+      };
+      return await runAddressCommand(rest, { addressTransfer }, print);
+    } finally {
+      await db.close();
+    }
+  }
   if (name === MERGED_MAP_COMMAND) {
     try {
       if (process.stdin.isTTY) {

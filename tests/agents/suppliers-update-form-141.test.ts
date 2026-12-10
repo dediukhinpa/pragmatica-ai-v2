@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { z } from 'zod';
+import { FORM_CARRIER_KEY } from '../../src/agents/suppliers/update-form-addresses';
+import { CARRIER_KEYS } from '../../src/kit/domain/location-carrier';
 import { CONTACT_ROLE_LABELS, type SupplierCard } from '../../src/kit/domain/supplier-card';
 import { createSupplierCardService } from '../../src/agents/suppliers/card-approval';
 import { SUPPLIER_BATCH_MAX_ROWS } from '../../src/agents/suppliers/deps';
@@ -117,7 +119,11 @@ function formPaths(): Set<string> {
   for (const sheet of FORM_RECORD_SHEETS) {
     const field = RECORD_FIELDS[sheet];
     covered.add(field);
-    for (const column of FORM_RECORD_LAYOUTS[sheet].columns) covered.add(`${field}.${column.key}`);
+    for (const column of FORM_RECORD_LAYOUTS[sheet].columns) {
+      // «Для перевозчика» (patch-148) правит пять полей места одной ячейкой.
+      const keys = column.key === FORM_CARRIER_KEY ? CARRIER_KEYS : [column.key];
+      for (const key of keys) covered.add(`${field}.${key}`);
+    }
   }
   return covered;
 }
