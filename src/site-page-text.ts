@@ -89,7 +89,30 @@ const MENU_OPEN = new RegExp(
     `${MENU_VALUE_CHARS}(?:menu|nav|breadcrumb)${MENU_VALUE_CHARS}["'])[^>]*>|<(nav)\\b[^>]*>`,
   'giu',
 );
-const DIV_MENU_CLASS = /(?:main|top|header|mobile|nav|side)[-_]?(?:menu|nav)|navbar|breadcrumb/iu;
+// «breadcrumb» - только целым классом (patch-150): флаг темы `compact-breadcrumbs-N` у обёртки
+// страницы - не крошки.
+const DIV_MENU_CLASS =
+  /(?:main|top|header|mobile|nav|side)[-_]?(?:menu|nav)|navbar|(?<![\w-])breadcrumbs?(?![\w-])/iu;
+/**
+ * Доля текста страницы вне ссылок, больше которой блок меню не считается (patch-150). Класс
+ * ищется подстрокой, и обёртка всей страницы с флагами темы в классе (`compact-breadcrumbs-N`,
+ * `wides_menu`, `page-header-wrapper`) выглядела как меню: вырезалось всё тело, на каждой
+ * странице сайта оставались одни шапка и подвал, а их снимала вырезка повторов. Меню - подписи
+ * ссылок: замер на сайте боевого случая 10.12 (главная и раздел каталога) - у меню и подменю
+ * 0-4% текста страницы вне ссылок, у обёртки страницы 41% (главная) и 94% (каталог). Порог 25%
+ * - с запасом в обе стороны. Такой блок остаётся, а меню внутри него вырезаются по отдельности.
+ * Доля всего видимого текста не годится: мега-меню на главной - 79% её текста.
+ */
+export const MENU_PLAIN_TEXT_SHARE_MAX = 0.25;
+/** Тег и ссылка целиком для оценки доли (грубо, без разбора кавычек). */
+const ROUGH_TAG = /<[^>]*>/gu;
+const ROUGH_ANCHOR = /<a\b[\s\S]*?<\/a\s*>/giu;
+const ANY_SPACE = /\s+/gu;
+
+/** Видимых знаков вне ссылок в разметке (грубо: без ссылок, тегов и пробелов). */
+function plainTextChars(html: string): number {
+  return html.replace(ROUGH_ANCHOR, ' ').replace(ROUGH_TAG, '').replace(ANY_SPACE, '').length;
+}
 
 /** Начало и конец подписи ссылки в тексте (знаки частной области: в тексте страниц их нет). */
 const LINK_OPEN_MARK = '\uE000';
@@ -194,6 +217,7 @@ function stripMenus(html: string): string {
   const pairs = new Map<string, Map<number, number>>();
   let out = '';
   let cursor = 0;
+  let pageChars: number | undefined;
   for (const open of html.matchAll(MENU_OPEN)) {
     const start = open.index ?? 0;
     if (start < cursor) continue;
@@ -206,6 +230,10 @@ function stripMenus(html: string): string {
     }
     const end = byOpen.get(start) ?? -1;
     if (end < 0) continue;
+    // Блок с заметной частью текста страницы вне ссылок - обёртка, а не меню: разбор идёт
+    // внутрь него, вложенные меню вырезаются сами.
+    pageChars ??= plainTextChars(html);
+    if (plainTextChars(html.slice(start, end)) > MENU_PLAIN_TEXT_SHARE_MAX * pageChars) continue;
     out += `${html.slice(cursor, start)}\n`;
     cursor = end;
   }
