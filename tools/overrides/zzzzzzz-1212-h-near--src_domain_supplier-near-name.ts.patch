@@ -1,0 +1,102 @@
+--- src/domain/supplier-near-name.ts
++++ src/domain/supplier-near-name.ts
+@@ -2,33 +2,77 @@
+ import { normalizeSupplierName } from './shortlist';
+ 
+ /**
+- * Название поставщика с опечаткой (patch-165). Бой 10.12: «поставщик - из базы фврфор
+- * сысерти» (одна буква) -> «не найден в базе», договор ушёл с названием-опечаткой и пустыми
+- * реквизитами, хотя карточка «ООО «ФАРФОР СЫСЕРТИ»» была. Допуск строгий: чужие реквизиты
+- * при слабом сходстве хуже маркеров. Сравниваются названия без формы (ООО, АО) и кавычек.
++ * Название поставщика с опечаткой (patch-165, ужесточено в patch-169). Близкое название - лишь
++ * ВАРИАНТ для подтверждения сотрудником: сам по себе он карточку не выбирает. Бой 10.12 с .28:
++ * «Упаковка-М» сочлась с «Упаковка-С», «Пром Сервис» с «Проф Сервис», «ТехноСнаб» с
++ * «ТехноСнаб2», «Иванов А.А.» с «Иванова А.А.» - это разные компании, не опечатки. Поэтому
++ * сравнение идёт по словам (без формы ООО/АО и кавычек), и отличаться может только одно
++ * длинное слово, причём не цифрами, не одиночной буквой (инициал) и не окончанием.
+  */
+ 
+-/** Короче этого (без формы и кавычек) название сравнивается только точно: «Агат» ~ «Акат». */
+-export const NEAR_NAME_MIN_LENGTH = 8;
+-/** С этой длины допускаются две правки (буква, перестановка соседних), короче - одна. */
+-export const NEAR_NAME_TWO_EDITS_LENGTH = 16;
+-
+-/** Сколько правок допускается для названия такой длины (0 - только точное совпадение). */
+-function allowedEdits(length: number): number {
+-  if (length < NEAR_NAME_MIN_LENGTH) return 0;
+-  return length < NEAR_NAME_TWO_EDITS_LENGTH ? 1 : 2;
++/** Слово короче этого сравнивается только точно: «Пром» и «Проф» - разные слова. */
++export const NEAR_WORD_MIN_LENGTH = 6;
++/** С этой длины слова допускаются две правки (буква, перестановка соседних), короче - одна. */
++export const NEAR_WORD_TWO_EDITS_LENGTH = 12;
++/**
++ * Сколько последних букв слова считается окончанием: правка только в них - другая форма
++ * слова или другая фамилия («Иванов» - «Иванова», «Текстильщик» - «Текстильщица»), не опечатка.
++ */
++export const NEAR_WORD_ENDING_LENGTH = 2;
++
++const DIGITS = /\p{N}+/gu;
++
++/** Цифры слова по порядку: «техноснаб2» -> «2». Разные цифры - разные компании. */
++function digitsOf(word: string): string {
++  return (word.match(DIGITS) ?? []).join(' ');
++}
++
++/** Общее начало двух слов (в буквах). */
++function commonPrefixLength(a: readonly string[], b: readonly string[]): number {
++  let index = 0;
++  while (index < a.length && index < b.length && a[index] === b[index]) index += 1;
++  return index;
++}
++
++/** Те же буквы в другом порядке (перестановка): «ор» и «ро». */
++function sameLetters(a: readonly string[], b: readonly string[]): boolean {
++  return a.length === b.length && [...a].sort().join('') === [...b].sort().join('');
++}
++
++/** Два разных слова - одно и то же с опечаткой (строгие условия, см. описание модуля). */
++function isTypoWord(said: string, stored: string): boolean {
++  const a = Array.from(said);
++  const b = Array.from(stored);
++  const shorter = Math.min(a.length, b.length);
++  if (shorter < NEAR_WORD_MIN_LENGTH) return false;
++  if (digitsOf(said) !== digitsOf(stored)) return false;
++  if (a[0] !== b[0]) return false;
++  // Отличие только в окончании (последние буквы разные) - другая форма слова или другая
++  // фамилия, а не опечатка. Опечатки в конце слова - пропуск буквы перед тем же концом
++  // («кондитерскя») и перестановка двух последних букв («фарфро»).
++  const longer = Math.max(a.length, b.length);
++  const prefix = commonPrefixLength(a, b);
++  const endingOnly = prefix >= longer - NEAR_WORD_ENDING_LENGTH;
++  const swapped = sameLetters(a.slice(prefix), b.slice(prefix));
++  if (endingOnly && a[a.length - 1] !== b[b.length - 1] && !swapped) return false;
++  const limit = shorter < NEAR_WORD_TWO_EDITS_LENGTH ? 1 : 2;
++  return damerauLevenshtein(said, stored) <= limit;
+ }
+ 
+ /**
+- * Название из базы - то же, что назвал сотрудник, с поправкой на опечатку: те же слова по
+- * числу, та же первая буква, правок не больше допуска по длине (по более короткому названию).
++ * Название из базы может быть тем, что назвал сотрудник, с опечаткой: то же число слов, все
++ * слова совпадают, кроме одного, и это одно - опечатка по `isTypoWord`. Точное совпадение
++ * (после нормализации) сюда не относится: его проверяет вызывающий. Результат - повод
++ * СПРОСИТЬ сотрудника, а не взять карточку.
+  */
+ export function isNearSupplierName(said: string, stored: string): boolean {
+-  const wanted = normalizeSupplierName(said);
+-  const own = normalizeSupplierName(stored);
+-  if (wanted === '' || own === '') return false;
+-  if (wanted === own) return true;
+-  if (wanted.split(' ').length !== own.split(' ').length || wanted[0] !== own[0]) return false;
+-  const limit = allowedEdits(Math.min(Array.from(wanted).length, Array.from(own).length));
+-  return limit > 0 && damerauLevenshtein(wanted, own) <= limit;
++  const wanted = normalizeSupplierName(said).split(' ').filter((word) => word !== '');
++  const own = normalizeSupplierName(stored).split(' ').filter((word) => word !== '');
++  if (wanted.length === 0 || wanted.length !== own.length) return false;
++  const differing = wanted.flatMap((word, index) => {
++    const other = own[index];
++    return other === undefined || other === word ? [] : [[word, other] as const];
++  });
++  const [only] = differing;
++  return differing.length === 1 && only !== undefined && isTypoWord(only[0], only[1]);
+ }

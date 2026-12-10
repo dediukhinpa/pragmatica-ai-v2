@@ -19,7 +19,7 @@
         "outputTokens": 15
       },
       "latencyMs": 400,
-      "requestHash": "8d40f2c79449c50e258614584621ed150c2b4d1d7ec034dd4a1a2d2793e62066"
+      "requestHash": "b68b051a3611d480c680a3fb189616057e424850628d000cc00ac2f71943d184"
     },
     {
       "content": "",
@@ -38,7 +38,7 @@
         "outputTokens": 33
       },
       "latencyMs": 400,
-      "requestHash": "0aef6ac039abbf911290288c28e3bf2cc52e936540dff138d263cdec40cdaa26"
+      "requestHash": "62634f3c99b254e79c77994af73ae9e954d91b25f150b17f83d0888258e3624b"
     },
     {
       "content": "",
@@ -58,7 +58,7 @@
         "outputTokens": 36
       },
       "latencyMs": 400,
-      "requestHash": "6ed5992e6261f50da4bb1896cb80438caf053c8a340df63524421804c731998b"
+      "requestHash": "51a1ee3b351b073e5842be2d2b0ebe28ff139ca21582b1ecfde183fbb8c7216f"
     },
     {
       "content": "",
@@ -85,7 +85,7 @@
         "outputTokens": 51
       },
       "latencyMs": 400,
-      "requestHash": "28e39d36ce2e2d6dd9d3f14cf37239febc825ca98d23d8cedf3c7bea6e5d051a"
+      "requestHash": "1cc15dd8da5b2066427585a979aad2571d1368071542149d3925bbc8d3aeafc9"
     },
     {
       "content": "Готово, файл отправил вам. Что изменено: слайд 4, текст «Акция: 680 ₽ на саморез»: было 680, стало 700. Как называется поставщик? Обновить цены этих позиций в базе?",
@@ -96,7 +96,7 @@
         "outputTokens": 42
       },
       "latencyMs": 400,
-      "requestHash": "97804beffabd56223f5da96374db0b77e77ed32ac0b63c161b814a5ea3cff38f"
+      "requestHash": "d07559d4e9542039771beadddc8e98edcd64736ebae9c5bd6aab154d71456646"
     }
   ],
   "synthetic": true
