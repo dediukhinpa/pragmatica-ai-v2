@@ -14,22 +14,18 @@ import {
   type SupplierCard,
   type SupplierContact,
 } from './kit/domain/supplier-card';
-import {
-  confirmCardUnavailableError,
-  confirmCardVerdict,
-} from './agents/suppliers/confirm-card-right';
 import type { SupplierCardsDeps, SupplierCardsHost } from './agents/suppliers/deps';
 
 /**
  * Контакты поставщика показывает КОД (patch-163, .27). Бой 05:22-05:24: руководитель закупок
  * спросил контакты поставщика, а модель пересказала маски из карточки для модели
  * (`cardViewForModel`: «z***@домен», «***2328») и выдумала «видны только в CRM». Модели
- * настоящие значения не передаются по-прежнему; инструмент сам проверяет право и отправляет
- * сотруднику сообщение с контактами из карточки, модели возвращается только число.
+ * настоящие значения не передаются по-прежнему; инструмент отправляет сотруднику сообщение с
+ * контактами из карточки, модели возвращается только число.
  *
- * Право - то же, что у записи карточек (`suppliers.confirm_card`: руководители отделов и
- * менеджеры закупок с доступом). Без права - отказ; контакты поставщиков своего шорт-листа такой
- * сотрудник получает файлом карточек (`sendShortlistCards`), как и раньше.
+ * patch-166 (.29), решение владельца: контакты видят все сотрудники с доступом к боту. Доступ к
+ * боту платформа проверяет до хода, поэтому отдельного права здесь нет; остаётся только
+ * требование хода сотрудника в чате (не фоновая задача и не другой агент).
  */
 
 export const SHOW_SUPPLIER_CONTACTS_TOOL = 'showSupplierContacts';
@@ -37,9 +33,6 @@ export const SHOW_SUPPLIER_CONTACTS_TOOL = 'showSupplierContacts';
 export const SHOW_SUPPLIER_CONTACTS_AUDIT_ACTION = 'suppliers.contacts_show';
 const MODULE_NAME = 'карточки поставщиков';
 
-export const CONTACTS_DENIED_TEXT =
-  'Контакты поставщиков из базы показываются руководителям отделов и менеджерам закупок с ' +
-  'доступом. По поставщикам своего шорт-листа контакты есть в файле карточек.';
 const NOT_FOUND_TEXT = 'Карточки с таким id в базе нет: найдите её через findSupplierCard.';
 
 /** Строка контакта для сотрудника: имя, должность, роли, телефон, почта, мессенджер. */
@@ -131,7 +124,7 @@ export const showSupplierContacts = defineTool<
   description:
     'Показать сотруднику контакты поставщика из карточки общей базы (id из findSupplierCard), ' +
     'когда он просит телефон, почту или контакты. Контакты отправляет сотруднику сама ' +
-    'система с проверкой права; вам возвращается только число. Маски из findSupplierCard ' +
+    'система; вам возвращается только число. Маски из findSupplierCard ' +
     '(«***», «z***@…») сотруднику не пересказывайте и не пишите, что контакты скрыты или ' +
     'видны только в CRM.',
   sideEffect: true,
@@ -143,11 +136,8 @@ export const showSupplierContacts = defineTool<
   // Повтор в другом ходе показывает снова (свежие значения), в том же ходе - нет.
   idempotencyPredecessor: async (_input, _host, threadId, turn) => turnPredecessor(threadId, turn),
   async execute(input, host, context) {
-    const userId = assertEmployeeChatTurn(context);
+    assertEmployeeChatTurn(context);
     const deps = requirePort(host.supplierCards, MODULE_NAME);
-    const verdict = await confirmCardVerdict(deps.access, { userId, botId: context.agentId });
-    if (verdict === 'unavailable') throw confirmCardUnavailableError();
-    if (verdict === 'denied') throw new DomainError('access_denied', CONTACTS_DENIED_TEXT);
     const card = await deps.suppliers.getCard(input.id);
     if (card === null) throw new DomainError('not_found', NOT_FOUND_TEXT);
     const text = contactsText(card);
