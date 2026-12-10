@@ -1,0 +1,21 @@
+--- tests/application/agents/order-calc-articles.test.ts
++++ tests/application/agents/order-calc-articles.test.ts
+@@ -59,7 +59,8 @@
+     description: 'Объём 330 мл,\nматовая',
+   },
+   { productName: 'Кружка керамическая синяя', sku: 'K-200', price: 120 },
+-  { productName: 'Кружка стеклянная', sku: 'G-1', price: 10 },
++  // Материал не назван: стеклянная кружка на керамическую с patch-163 уходит как другой материал.
++  { productName: 'Кружка белая', sku: 'G-1', price: 10 },
+ ];
+ 
+ function checkerBy(grade: (name: string) => 'exact' | 'analog' | 'wrong') {
+@@ -139,7 +140,7 @@
+       {
+         id: 'b',
+         kinds: ['stock'],
+-        rows: [{ productName: 'Кружка стеклянная', sku: 'G-2', price: 9 }],
++        rows: [{ productName: 'Кружка белая', sku: 'G-2', price: 9 }],
+       },
+     ]);
+     deps.priceRelevance = checkerBy((name) => (name.includes('керам') ? 'exact' : 'analog'));

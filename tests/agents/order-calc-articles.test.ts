@@ -59,7 +59,8 @@ const MUGS: Row[] = [
     description: 'Объём 330 мл,\nматовая',
   },
   { productName: 'Кружка керамическая синяя', sku: 'K-200', price: 120 },
-  { productName: 'Кружка стеклянная', sku: 'G-1', price: 10 },
+  // Материал не назван: стеклянная кружка на керамическую с patch-163 уходит как другой материал.
+  { productName: 'Кружка белая', sku: 'G-1', price: 10 },
 ];
 
 function checkerBy(grade: (name: string) => 'exact' | 'analog' | 'wrong') {
@@ -139,7 +140,7 @@ describe('артикулы из прайса', () => {
       {
         id: 'b',
         kinds: ['stock'],
-        rows: [{ productName: 'Кружка стеклянная', sku: 'G-2', price: 9 }],
+        rows: [{ productName: 'Кружка белая', sku: 'G-2', price: 9 }],
       },
     ]);
     deps.priceRelevance = checkerBy((name) => (name.includes('керам') ? 'exact' : 'analog'));

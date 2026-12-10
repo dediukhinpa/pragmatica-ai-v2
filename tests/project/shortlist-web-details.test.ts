@@ -32,6 +32,8 @@ const PORTAL = 'otrasl.test';
 const WANTED: OfferingRequest = { products: ['Кружка керамическая'], technology: '' };
 const PRICE_LINE = 'Керамические кружки от 150 ₽ за штуку';
 const LEAD_LINE = 'Керамические кружки отгружаем за 2 дня';
+/** Заявка patch-163: вазы, поставщик готовой продукции. */
+const VASE: OfferingRequest = { products: ['Вазы фарфоровые'], technology: '' };
 
 /** Показ шорт-листа и список длиннее показа (строки, названные сотрудником, идут сверх). */
 const LIST_SIZE = 10;
@@ -218,6 +220,73 @@ describe('сайт поставщика', () => {
     const pair = entry('alpha', { articles: [article, other] });
     expect(quotesOf(await addOne(empty, pair))).toEqual([]);
     expect(empty.searches).toEqual([]);
+  });
+
+  test('patch-163: описание артикула с его карточки, где название только в заголовке', async () => {
+    const description =
+      'Высота 25 см, диаметр горлышка 8 см. Белый фарфор, покрыт прозрачной глазурью.';
+    const card = `Ваза «Мадлен» VZ-1025\nАртикул: VZ-1025\n1 500 руб.\n${description}`;
+    const catalog =
+      'Вазы: VZ-1025, VZ-2040.\nВаза «Роза» VZ-2040: объём 2 л, стекло ручной работы.';
+    const world = await worldWith({
+      sites: { 'alpha.test': 'О компании' },
+      urls: { 'https://alpha.test/vazy': catalog, 'https://alpha.test/vaza-madlen': card },
+    });
+    // Страницы сайта приходят чтением главной: заглушка отдаёт их по одной.
+    world.reader = new MemoryWebPageReader(
+      {
+        'alpha.test': [
+          { url: 'https://alpha.test/', text: 'О компании' },
+          { url: 'https://alpha.test/vazy', text: catalog },
+          { url: 'https://alpha.test/vaza-madlen', text: card },
+        ],
+      },
+      {},
+    );
+    world.deps.webPageReader = world.reader;
+    const article = {
+      item: 'Ваза', offer: 'Ваза фарфоровая «Мадлен» 25 см белая', sku: 'VZ-1025', amount: 1500,
+      currency: 'RUB', stockQuantity: 3,
+    };
+    const row = await addOne(world, entry('alpha', { articles: [article] }), VASE);
+    // Первая строка со свойствами целиком; названия в ней нет - оно в заголовке карточки.
+    // Список каталога с тем же номером (и номером соседа) карточкой не считается.
+    expect(row.webDetails?.filter((item) => item.kind === 'article')).toEqual([
+      {
+        kind: 'article',
+        quote: description,
+        url: 'https://alpha.test/vaza-madlen',
+        checkedAt: world.deps.clock.now().toISOString(),
+      },
+    ]);
+    // Список каталога с номерами нескольких артикулов той же серии карточкой не считается, даже
+    // если в строке один артикул; название товара на странице не стоит - описания нет.
+    const other = { ...article, offer: 'Ваза настольная', sku: 'VZ-2040' };
+    const none = await addOne(world, entry('alpha', { articles: [other] }), VASE);
+    expect(none.webDetails?.filter((item) => item.kind === 'article') ?? []).toEqual([]);
+  });
+
+  test('patch-163: ссылка из прайса узнаёт карточку без номера на ней', async () => {
+    const world = await worldWith({});
+    world.reader = new MemoryWebPageReader(
+      {
+        'alpha.test': [
+          { url: 'https://alpha.test/', text: 'О компании' },
+          {
+            url: 'https://alpha.test/p/42',
+            text: 'Ваза Мадлен\nБелый фарфор с золотой каймой, высота 25 см.',
+          },
+        ],
+      },
+      {},
+    );
+    world.deps.webPageReader = world.reader;
+    const article = {
+      item: 'Ваза', offer: 'Ваза Мадлен белая', amount: 1500, currency: 'RUB', stockQuantity: 3,
+      link: 'https://alpha.test/p/42',
+    };
+    const row = await addOne(world, entry('alpha', { articles: [article] }), VASE);
+    expect(quotesOf(row)).toContain('article: Белый фарфор с золотой каймой, высота 25 см.');
   });
 
   test('срок нанесения ищется по технологии, а не по товару', async () => {
