@@ -54,6 +54,12 @@ const BASE_MARKERS: readonly RegExp[] = [
 const MORE_MARKER =
   /(?<!\p{L})(?:еще|дальше|больше|следующ\p{L}*|остальн\p{L}*|продолж\p{L}*)(?!\p{L})/u;
 
+/**
+ * Повтор поиска для базы (patch-157): «повторно», «ещё раз», «заново», «снова». Отдельно от
+ * «ещё»: голое «ещё» бывает и у шорт-листа заявки, его принуждение не трогает.
+ */
+const REPEAT_MARKER = /(?<!\p{L})(?:повторн\p{L}*|еще раз|заново|снова)(?!\p{L})/u;
+
 /** Нормализация реплики для признаков: регистр, «ё», знаки препинания и пробелы. */
 export function normalizeIntentText(text: string): string {
   return text
@@ -75,11 +81,18 @@ export function hasMoreMarker(text: string): boolean {
   return MORE_MARKER.test(normalizeIntentText(text));
 }
 
+/** Есть ли в реплике просьба повторить («повторно», «ещё раз», «заново»). */
+export function hasRepeatMarker(text: string): boolean {
+  return REPEAT_MARKER.test(normalizeIntentText(text));
+}
+
 const intentSchema = z.object({
   /** В реплике есть явная просьба о базе. */
   base: z.boolean(),
   /** В реплике есть слово продолжения списка. */
   more: z.boolean(),
+  /** В реплике есть просьба повторить (patch-157); старые записи без поля - нет. */
+  repeat: z.boolean().optional(),
   /** Когда реплика записана (часы приложения). */
   at: z.string().min(1),
   /** Ход, к которому запись привязал первый вызов инструмента. */
@@ -100,7 +113,9 @@ export async function noteDiscoveryIntent(
   if (threadId === '') return;
   const record: IntentRecord = {
     base: hasBaseMarker(text),
-    more: hasMoreMarker(text),
+    // «Повторно» по показанному списку базы - то же продолжение, что «покажи ещё» (patch-157).
+    more: hasMoreMarker(text) || hasRepeatMarker(text),
+    repeat: hasRepeatMarker(text),
     at: now.toISOString(),
   };
   // Запись `done`: ретенция уберёт её по сроку хранения состояния.
@@ -135,6 +150,27 @@ export async function pendingBaseRequest(
   const record = parsed.data;
   if (record.turn !== undefined || !record.base) return false;
   return now.getTime() - Date.parse(record.at) <= DISCOVERY_INTENT_MAX_AGE_MS;
+}
+
+/**
+ * Обязан ли ход позвать `findSuppliersForBase` (patch-157): свежая непривязанная реплика с
+ * просьбой о базе либо «повторно» при живом показанном списке базы в треде. Решение по
+ * ПРОСЬБЕ сотрудника, а не по словам ответа модели. Только чтение, зовётся до хода.
+ */
+export async function discoveryCallRequired(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+): Promise<boolean> {
+  const parsed = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
+  if (!parsed.success) return false;
+  const record = parsed.data;
+  if (record.turn !== undefined) return false;
+  if (now.getTime() - Date.parse(record.at) > DISCOVERY_INTENT_MAX_AGE_MS) return false;
+  if (record.base) return true;
+  if (record.repeat !== true) return false;
+  const state = await loadDiscoveryState(store, threadId, now);
+  return state !== null && state.candidates.some((item) => item.shown);
 }
 
 /** Почему реплика хода не открыла режим: для журнала, без текста. */

@@ -64,6 +64,7 @@ import { RepeatCallGuard } from './repeat-call-guard';
 import { configureInterruptedTurn } from './interrupted-turn-wrap';
 import { configureToolSummaryGuard, withToolCallNotes } from './tool-summary-guard';
 import { markTurnInterrupted } from '../agents/order-calc/active-request';
+import { discoveryCallRequired } from '../supplier-discovery-intent';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
 import { HttpPriceColumnClient } from '../price-column-client';
@@ -358,6 +359,10 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   configureToolSummaryGuard({
     enabled: project.TOOL_SUMMARY_GUARD_ENABLED === 'true',
     log: services.log,
+    // patch-157: просьба «для базы» / «повторно» обязывает ход позвать findSuppliersForBase -
+    // принуждение по просьбе сотрудника, а не по словам ответа.
+    required: async (threadId) =>
+      (await discoveryCallRequired(state, threadId, clock.now())) ? 'discovery' : undefined,
   });
   wireAccessAndHandoff(ctx, { prices, documents, orderCalc }, supplierCards?.deps, proposals);
   wireCommon(ctx, [prices, documents, orderCalc, siteExport], parser);

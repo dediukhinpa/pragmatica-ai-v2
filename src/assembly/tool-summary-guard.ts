@@ -23,6 +23,9 @@ import type {
  *    ходе не звался - итог не отдаётся; ход повторяется ОДИН раз с системным блоком-принуждением
  *    («вызови инструмент, прошлые ответы не пересказывай»); повтор снова без вызова - сотруднику
  *    честное «не получилось», а не выдуманные числа.
+ * patch-157: признаков по тексту мало (бой 05:57: «новых подходящих нет» прошло). Если реплика
+ * сотрудника ПРОСИТ инструмент (`required`: «для базы», «повторно» по списку базы), а он не
+ * звался - подделка при любом тексте; после повтора с принуждением без вызова - отказ всегда.
  * Признаки - утверждения с числами о сделанной работе («показала 4 новых кандидата», «из 21
  * сравнённого кандидата»), а не слова темы: справка «как завести поставщика» не срабатывает.
  * Не трогаются: дочерние ходы, плановые запуски, приостановка, ход, законченный инструментом.
@@ -32,6 +35,9 @@ import type {
 
 /** Событие журнала: итог без вызова инструмента пойман (семейство и попытка). */
 export const TOOL_SUMMARY_FAKE_EVENT = 'tool_summary_without_call';
+
+/** Событие журнала: не удалось прочитать признаки просьбы до хода (ход идёт без принуждения). */
+export const REQUIRED_FAILED_EVENT = 'tool_summary_required_failed';
 
 /** Семейство инструментов и признаки его итога в тексте модели. */
 export interface ToolSummaryFamily {
@@ -49,6 +55,11 @@ export interface ToolSummaryFamily {
   /** Сотруднику, если и повтор без вызова. */
   failText: string;
 }
+
+/** Кто в итоге поиска для базы: поставщики, кандидаты, компании. */
+const WHO = String.raw`(?:поставщик|кандидат|компани)`;
+/** «По-прежнему нет» (дефис может пропасть). */
+const STILL_NONE = String.raw`по-?\s?прежнему\s+нет(?!\p{L})`;
 
 /** Число словами не ловим: модель пишет итоги инструментов цифрами (как в их ответах). */
 const COUNT = String.raw`\d+`;
@@ -78,6 +89,24 @@ export const TOOL_SUMMARY_FAMILIES: readonly ToolSummaryFamily[] = [
           String.raw`(?:уже\s+)?(?:есть|был\p{L}*)\s+в\s+базе`,
         'u',
       ),
+      // patch-157, бой 05:57: отрицательные итоги без вызова - «новых подходящих поставщиков
+      // нет», «по-прежнему нет новых», «все найденные ранее уже показаны», «все уже в базе».
+      new RegExp(
+        String.raw`нов\p{L}*\s+(?:\p{L}+\s+){0,2}?${WHO}\p{L}*\s+(?:\p{L}+\s+){0,3}?нет` +
+          String.raw`(?!\p{L})`,
+        'u',
+      ),
+      new RegExp(
+        // «Ответа от поставщика по-прежнему нет» - не итог поиска: только «нет новых/кандидатов».
+        String.raw`${STILL_NONE}\s+(?:\p{L}+\s+){0,2}?(?:нов|${WHO})`,
+        'u',
+      ),
+      new RegExp(
+        String.raw`${WHO}[^.\n]{0,60}?уже\s+(?:\p{L}+\s+){0,2}?показа[лн]|уже\s+показал` +
+          String.raw`\p{L}*\s+(?:\p{L}+\s+){0,3}?${WHO}`,
+        'u',
+      ),
+      /все\s+(?:\p{L}+\s+){0,4}?(?:уже\s+)?(?:есть|был\p{L}*)\s+в\s+(?:нашей\s+)?базе/u,
     ],
     forceText:
       'Прошлый ответ этого хода НЕ показан сотруднику: в нём итог поиска для базы без вызова ' +
@@ -248,12 +277,19 @@ export function withToolCallNotes(declaration: AgentDeclaration): AgentDeclarati
 /** Журнал: только коды. */
 type GuardLog = (event: string, fields?: Record<string, string | number>) => void;
 
+/**
+ * Семейство, инструмент которого ход ОБЯЗАН позвать по просьбе сотрудника (patch-157), или
+ * undefined. Зовётся до хода: признаки реплики пишет хук входящих.
+ */
+export type RequiredFamilyOf = (threadId: string) => Promise<string | undefined>;
+
 interface GuardOptions {
   enabled: boolean;
   log?: GuardLog | undefined;
+  required?: RequiredFamilyOf | undefined;
 }
 
-const current: GuardOptions = { enabled: false, log: undefined };
+const current: GuardOptions = { enabled: false, log: undefined, required: undefined };
 
 /** Ход сотрудника (то же правило, что у защиты от пустого ответа). */
 function isEmployeeTurn(options: AgentRunOptions | undefined): boolean {
@@ -265,9 +301,52 @@ function isEmployeeTurn(options: AgentRunOptions | undefined): boolean {
 }
 
 /** Итог, который надо проверить: законченный моделью ход сотрудника. */
-function fakeOf(result: AgentRunResult, threadId: string): ToolSummaryFamily | undefined {
-  if (result.status !== 'completed' || result.turnEndedByTool === true) return undefined;
-  return fakeSummaryFamily(result.output, calledIn(threadId));
+function checked(result: AgentRunResult): boolean {
+  return result.status === 'completed' && result.turnEndedByTool !== true;
+}
+
+/**
+ * Подделка первого прохода: итог похож на итог семейства без его вызова, либо просьба
+ * сотрудника требовала инструмент семейства, а он не звался - при любом тексте (patch-157).
+ */
+function fakeOf(
+  result: AgentRunResult,
+  threadId: string,
+  required: ToolSummaryFamily | undefined,
+): ToolSummaryFamily | undefined {
+  if (!checked(result)) return undefined;
+  const called = calledIn(threadId);
+  if (required !== undefined && !justified(required, called)) return required;
+  return fakeSummaryFamily(result.output, called);
+}
+
+/**
+ * Повтор с принуждением так и не позвал инструмент семейства - честный отказ ВСЕГДА, какими бы
+ * словами ни был ответ (patch-157: «новых нет» прошло мимо шаблонов).
+ */
+function retryFailed(result: AgentRunResult, threadId: string, family: ToolSummaryFamily): boolean {
+  return checked(result) && !justified(family, calledIn(threadId));
+}
+
+/** Обязательное семейство хода по просьбе сотрудника; сбой чтения - без принуждения. */
+async function requiredFamily(
+  spec: AgentRunSpec,
+  threadId: string,
+): Promise<ToolSummaryFamily | undefined> {
+  const of = current.required;
+  if (of === undefined) return undefined;
+  let id: string | undefined;
+  try {
+    id = await of(threadId);
+  } catch {
+    current.log?.(REQUIRED_FAILED_EVENT, {});
+    return undefined;
+  }
+  const family = TOOL_SUMMARY_FAMILIES.find((f) => f.id === id);
+  // Принуждать можно только агента, у которого инструмент семейства есть.
+  if (family === undefined || family.tools === 'any') return undefined;
+  const names = new Set(spec.tools.map((tool) => tool.name));
+  return family.tools.some((tool) => names.has(tool)) ? family : undefined;
 }
 
 /** Параметры повтора: системный блок-принуждение первым (важнейшим). */
@@ -296,15 +375,17 @@ const INSTALLED = Symbol.for('pragmatika.toolSummaryGuard.installed');
 
 /** Поток с проверкой итога: при подделке - повтор с принуждением, затем честный отказ. */
 async function* guardedStream(
+  spec: AgentRunSpec,
   threadId: string,
   options: AgentRunOptions | undefined,
   open: (runOptions: AgentRunOptions | undefined) => AsyncIterable<AgentEvent>,
 ): AsyncGenerator<AgentEvent> {
   openTurn(threadId);
+  const required = await requiredFamily(spec, threadId);
   let family: ToolSummaryFamily | undefined;
   for await (const event of open(options)) {
     if (event.type === 'done' && current.enabled) {
-      family = fakeOf(event.result, threadId);
+      family = fakeOf(event.result, threadId, required);
       // Итог-подделка сотруднику не отдаётся: `done` - последнее событие потока.
       if (family !== undefined) break;
     }
@@ -313,7 +394,7 @@ async function* guardedStream(
   if (family === undefined) return;
   emit(family, 1);
   for await (const event of open(forcedOptions(options, family))) {
-    if (event.type === 'done' && fakeOf(event.result, threadId) !== undefined) {
+    if (event.type === 'done' && retryFailed(event.result, threadId, family)) {
       emit(family, 2);
       yield { type: 'done', result: { ...event.result, output: family.failText } };
       return;
@@ -339,12 +420,13 @@ function install(): void {
       return run.call(this, spec, threadId, input, options);
     }
     openTurn(threadId);
+    const required = await requiredFamily(spec, threadId);
     const first = await run.call(this, spec, threadId, input, options);
-    const family = fakeOf(first, threadId);
+    const family = fakeOf(first, threadId, required);
     if (family === undefined) return first;
     emit(family, 1);
     const retry = await run.call(this, spec, threadId, input, forcedOptions(options, family));
-    if (fakeOf(retry, threadId) === undefined) return retry;
+    if (!retryFailed(retry, threadId, family)) return retry;
     emit(family, 2);
     return { ...retry, output: family.failText };
   };
@@ -358,7 +440,7 @@ function install(): void {
     if (!current.enabled || !isEmployeeTurn(options) || !summaryGuardCovers(spec)) {
       return stream.call(this, spec, threadId, input, options);
     }
-    return guardedStream(threadId, options, (runOptions) =>
+    return guardedStream(spec, threadId, options, (runOptions) =>
       stream.call(this, spec, threadId, input, runOptions),
     );
   };
@@ -369,5 +451,6 @@ function install(): void {
 export function configureToolSummaryGuard(options: GuardOptions): void {
   current.enabled = options.enabled;
   current.log = options.log;
+  current.required = options.required;
   install();
 }
