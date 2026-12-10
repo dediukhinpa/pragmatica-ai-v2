@@ -52,7 +52,8 @@
 # копия платформы с PLATFORM-VERSION 1.3.4) равны ревизии боя - патч их не заменяет;
 # compose.project.yml отличается от эталона боя только строками PROJECT_APP_* (та же
 # project_diff, что в patch.sh; у .32 - новая SUPPLIER_LIST_FILL_ENABLED, файл в пакете); новые
-# имена в deploy/.env.example - только новые переменные app; db/, services/ и deploy/platform/ после ревизии боя не менялись
+# имена в deploy/.env.example - только новые переменные app; db/, services/ и deploy/platform/
+# после ревизии боя не менялись
 # (миграций нет, documents и платформа остаются от patch-146). Списки ENV_LINES и PROJECT_APP_*
 # patch.sh равны спискам сборщика. OWNER-RUNBOOK.md называет printenv, копию .env,
 # откат патча и живую проверку .32 (RUNBOOK_WORDS).
@@ -132,7 +133,8 @@ CLI_FILE="src/background-cli.ts"
 # пластилин не пластик; .xls как .xlsx; ответ сотруднику без имён инструментов.
 RUNBOOK_WORDS=(printenv env-before-patch169 --rollback CHAT_DRAFT_STREAMING
   PSEUDONYMIZER_THREAD_PER_CALL SUPPLIER_LIST_FILL_ENABLED "не проверено" "второй файл карточек"
-  керамика пластилин .xls "без имён инструментов" "ничего не отправлять")
+  керамика пластилин .xls "без имён инструментов" "ничего не отправлять"
+  SUPPLIER_LIST_FILL_ENABLED=true)
 # Новые имена deploy/.env.example, которые только описывают умолчание кода: compose их app не
 # передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. У .32 таких нет
 # (SUPPLIER_LIST_FILL_ENABLED передаёт compose.project.yml - PROJECT_APP_NEW_VARS ниже).
@@ -143,7 +145,7 @@ ENV_EXAMPLE_DOC_ONLY=()
 # списка (умолчание true, как flagOn() в коде; SUPPLIER_LIST_FILL_ENABLED=false в .env - выкл.).
 ENV_LINES=()
 ENV_LINES_PAST_ALLOWED=()
-ENV_EXPECT_DEFAULT=()
+ENV_EXPECT_DEFAULT=(SUPPLIER_LIST_FILL_ENABLED=true)
 PROJECT_APP_NEW_VARS=(SUPPLIER_LIST_FILL_ENABLED=true)
 PROJECT_APP_NEW_DEFAULTS=()
 PROJECT_APP_DROPPED_VARS=()

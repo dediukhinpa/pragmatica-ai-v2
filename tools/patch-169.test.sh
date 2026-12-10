@@ -850,9 +850,10 @@ if [[ -f "$BUILDER" ]]; then
   assert "сумма lock 168 у патча и сборщика одна (или обе - заглушки)" \
     "grep -qxF '  \"$VER_FROM=$KNOWN\"' '$BUILDER'"
 fi
-assert "у .32 строк .env и опор нет, новая переменная app - выключатель дозаполнения" \
-  "[[ -z '${ENV_PAIRS[*]}${EXPECT_PAIRS[*]}${NEWDEF_PAIRS[*]}${DROP_NAMES[*]}' \
-     && '${NEW_PAIRS[*]}' == 'SUPPLIER_LIST_FILL_ENABLED=true' ]]"
+assert "у .32 строк .env нет, новая переменная app - выключатель дозаполнения (опора true)" \
+  "[[ -z '${ENV_PAIRS[*]}${NEWDEF_PAIRS[*]}${DROP_NAMES[*]}' \
+     && '${NEW_PAIRS[*]}' == 'SUPPLIER_LIST_FILL_ENABLED=true' \
+     && '${EXPECT_PAIRS[*]}' == 'SUPPLIER_LIST_FILL_ENABLED=true' ]]"
 dup=""
 for pair in "${ENV_PAIRS[@]}"; do
   [[ " ${EXPECT_PAIRS[*]%%=*} " != *" ${pair%%=*} "* ]] || dup+=" ${pair%%=*}"

@@ -231,8 +231,8 @@ for f in $({ grep -oE 'src/[A-Za-z0-9_/.-]+\.ts' "$REPO/deploy/patch-169/OWNER-R
 done
 cp "$HERE/transfer-images-169.sh" "$REPO/tools/"
 # compose.project.yml и .env.example prod - файлы боя со списками patch.sh: смены умолчаний,
-# убранные переменные, новые переменные app (у .32 - SUPPLIER_LIST_FILL_ENABLED; строки - после списка тредов
-# patch-145, описания - в конце .env.example).
+# убранные переменные, новые переменные app (у .32 - SUPPLIER_LIST_FILL_ENABLED; строки - после
+# списка тредов patch-145, описания - в конце .env.example).
 for pair in "${NEWDEF_PAIRS[@]}"; do
   name="${pair%%=*}"
   sed -i -E "s/^( {6}$name: [\$][{]$name:-)[^}]*[}]\$/\1${pair#*=}}/" \
