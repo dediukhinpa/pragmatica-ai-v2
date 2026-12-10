@@ -44,7 +44,7 @@ export const prepareCleanTemplate = defineTool<
     '11) очищены от примеров, шапка, строки 1-10, стили, выпадающие списки и листы целы. ' +
     'Вызывай, когда сотрудник не прислал свой файл шаблона. Вернёт workbookId: с ним работают ' +
     'readTemplateStructure, fillTemplateRows и sendTemplateFile (байты файла в контекст не ' +
-    'попадают). status template_not_found: шаблона на диске нет, попроси сотрудника прислать ' +
+    'попадают). status template_not_found: шаблона на диске нет, попроси собеседника прислать ' +
     'файл шаблона в чат, затем openChatTemplate. Если сотрудник прислал свой файл, дополняй ' +
     'его через openChatTemplate, а не этот инструмент.',
   inputSchema: z.object({}),

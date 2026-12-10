@@ -1,0 +1,43 @@
+--- src/application/agents/order-calc/shortlist-cards-file.ts
++++ src/application/agents/order-calc/shortlist-cards-file.ts
+@@ -597,15 +597,23 @@
+ export type ShortlistFileExtras = ReadonlyMap<string, string>;
+ 
+ /**
+- * Место подключения дополнительных сведений к файлу: по разрешённым id строк. Пока источника
+- * нет - пусто; сбой источника файла не останавливает (вызывающий ловит и идёт без сведений).
++ * Дополнительные сведения к файлу по строкам показанного списка: дозаполнение из интернета
++ * (порт `supplierListFill`, patch-167), строки одного поставщика - через перенос строки. Нет порта
++ * - пусто; сбой источника файла не останавливает (вызывающий ловит и идёт без сведений).
+  */
+ export async function shortlistFileExtras(
+-  _deps: CardsDeps,
+-  _requestId: string,
+-  _ids: readonly string[],
++  deps: CardsDeps,
++  context: ToolContext,
++  requestId: string,
++  entries: readonly ShortlistEntry[],
+ ): Promise<ShortlistFileExtras> {
+-  return new Map();
++  if (deps.supplierListFill === undefined || entries.length === 0) return new Map();
++  const lines = await deps.supplierListFill.linesFor(context, requestId, entries);
++  return new Map(
++    [...lines].flatMap(([id, items]) =>
++      items.length === 0 ? [] : [[id, items.join(LINE_SEPARATOR)] as const],
++    ),
++  );
+ }
+ 
+ /** Порядок списка: у кого есть карточка - карточка, у остальных - строка списка. */
+@@ -829,7 +837,9 @@
+     );
+     const ordered = fileRowsOf(ids, cards, allowedRows.entries);
+     // Дополнительные сведения - дополнение: их сбой файл не останавливает.
+-    const extras = await shortlistFileExtras(deps, requestId, ids).catch(
++    const shown = new Set(ids);
++    const rows = allowedRows.entries.filter((entry) => shown.has(entry.supplierId));
++    const extras = await shortlistFileExtras(deps, context, requestId, rows).catch(
+       (): ShortlistFileExtras => new Map(),
+     );
+     const label = await requestLabel(deps, requestId);

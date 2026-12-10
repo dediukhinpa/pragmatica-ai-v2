@@ -29,9 +29,10 @@ export type PickedFormFile =
     }
   | { kind: 'none' | 'ambiguous'; message: string };
 
-const NO_FILE_MESSAGE = 'В этом чате нет такого файла. Попроси сотрудника прислать его сюда.';
+const NO_FILE_MESSAGE =
+  'В этом чате нет такого файла. Скажи собеседнику: «Пришлите, пожалуйста, файл сюда».';
 const DOWNLOAD_FAILED_MESSAGE =
-  'Присланный файл не скачался. Попроси сотрудника прислать его ещё раз.';
+  'Присланный файл не скачался. Скажи собеседнику: «Пришлите, пожалуйста, файл ещё раз».';
 
 const hashOf = (file: BitrixAttachment): string => sha256HexSync(base64Of(file.bytes));
 
@@ -50,7 +51,7 @@ function tooLargeMessage(name: string, limitBytes: number): string {
   const limit = `${Math.floor(limitBytes / BYTES_PER_MIB)} МиБ`;
   return (
     `Файл «${name}» больше ${limit}: заполнять или брать за форму можно файлы до ${limit}. ` +
-    'Попроси сотрудника прислать файл меньше.'
+    'Скажи собеседнику: «Пришлите, пожалуйста, файл поменьше».'
   );
 }
 

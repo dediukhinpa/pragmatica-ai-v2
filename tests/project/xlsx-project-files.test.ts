@@ -240,14 +240,7 @@ const BUILT_SHEETS: ReadonlyArray<[string, () => TableSheet[]]> = [
         },
         label: 'Заявка',
         cards: [CARD],
-        web: [
-          {
-            supplierId: 'card-1',
-            field: 'Срок',
-            value: LONG,
-            source: 'https://example.test/page',
-          },
-        ],
+        web: new Map([['card-1', [`Срок: ${LONG} - из интернета (https://example.test/page)`]]]),
       }),
   ],
 ];
@@ -450,6 +443,8 @@ describe('сборка и места выгрузки', () => {
       'src/agents/order-calc/shortlist-cards-file.ts',
       'src/agents/order-calc/shortlist-xlsx.ts',
       'src/agents/prices/price-changes.ts',
+      // patch-172: шаблон .xls переводится в xlsx тем же экспортёром проекта.
+      'src/agents/site-export/xls-template.ts',
       'src/agents/suppliers/export-suppliers.ts',
       'src/agents/suppliers/supplier-template.ts',
       'src/assembly/price-file-copy.ts',

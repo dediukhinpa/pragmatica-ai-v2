@@ -157,6 +157,10 @@ const OWNED_ROOT_FILES = [
   'intent-strictness.ts',
   // patch-172: файл из чата дочитывается целиком частями у всех агентов.
   'whole-file-reading.ts',
+  // patch-167: дозаполнение списка поставщиков из интернета для досье и файла карточек.
+  'supplier-list-fill.ts',
+  // patch-172: имена инструментов не уходят собеседнику.
+  'tool-name-scrub.ts',
   // patch-147: пустые шаблоны для сотрудника - «[ЗАПОЛНИТЬ]» вместо сырых меток {{...}}.
   'template-blank.ts',
   'template-blank-tags.ts',

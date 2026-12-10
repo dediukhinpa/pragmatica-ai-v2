@@ -2188,6 +2188,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
+    -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
     -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
@@ -2280,9 +2281,23 @@ measure() {
     -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
+    -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
+    -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
+    -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
+    -v "$SRC/src/agents/site-export/template-store.ts:/app/project/src/agents/site-export/template-store.ts:ro" \
+    -v "$SRC/src/agents/suppliers/pair-notes.ts:/app/project/src/agents/suppliers/pair-notes.ts:ro" \
+    -v "$SRC/src/chat-form-file.ts:/app/project/src/chat-form-file.ts:ro" \
+    -v "$SRC/src/documents-paged-reader.ts:/app/project/src/documents-paged-reader.ts:ro" \
+    -v "$SRC/src/legacy-tool-texts.ts:/app/project/src/legacy-tool-texts.ts:ro" \
+    -v "$SRC/src/price-edit-direct.ts:/app/project/src/price-edit-direct.ts:ro" \
+    -v "$SRC/src/price-edit-prompt.ts:/app/project/src/price-edit-prompt.ts:ro" \
+    -v "$SRC/src/tool-name-scrub.ts:/app/project/src/tool-name-scrub.ts:ro" \
+    -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro" \
+    -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro" \
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
     -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro" \
     -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro" \
+    -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
@@ -2373,6 +2388,7 @@ echo "замер порчи псевдонимизатором -> $out"
 docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
   -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
   -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
+  -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
@@ -2488,6 +2504,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
+    -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
     -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
@@ -2580,9 +2597,23 @@ measure() {
     -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
+    -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
+    -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
+    -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
+    -v "$SRC/src/agents/site-export/template-store.ts:/app/project/src/agents/site-export/template-store.ts:ro" \
+    -v "$SRC/src/agents/suppliers/pair-notes.ts:/app/project/src/agents/suppliers/pair-notes.ts:ro" \
+    -v "$SRC/src/chat-form-file.ts:/app/project/src/chat-form-file.ts:ro" \
+    -v "$SRC/src/documents-paged-reader.ts:/app/project/src/documents-paged-reader.ts:ro" \
+    -v "$SRC/src/legacy-tool-texts.ts:/app/project/src/legacy-tool-texts.ts:ro" \
+    -v "$SRC/src/price-edit-direct.ts:/app/project/src/price-edit-direct.ts:ro" \
+    -v "$SRC/src/price-edit-prompt.ts:/app/project/src/price-edit-prompt.ts:ro" \
+    -v "$SRC/src/tool-name-scrub.ts:/app/project/src/tool-name-scrub.ts:ro" \
+    -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro" \
+    -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro" \
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
     -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro" \
     -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro" \
+    -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
@@ -2751,6 +2782,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro"
   -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro"
   -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro"
+  -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro"
   -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro"
   -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro"
   -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro"
@@ -2843,9 +2875,23 @@ MOUNTS=(
   -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro"
   -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro"
   -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro"
+  -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro"
+  -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro"
+  -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro"
+  -v "$SRC/src/agents/site-export/template-store.ts:/app/project/src/agents/site-export/template-store.ts:ro"
+  -v "$SRC/src/agents/suppliers/pair-notes.ts:/app/project/src/agents/suppliers/pair-notes.ts:ro"
+  -v "$SRC/src/chat-form-file.ts:/app/project/src/chat-form-file.ts:ro"
+  -v "$SRC/src/documents-paged-reader.ts:/app/project/src/documents-paged-reader.ts:ro"
+  -v "$SRC/src/legacy-tool-texts.ts:/app/project/src/legacy-tool-texts.ts:ro"
+  -v "$SRC/src/price-edit-direct.ts:/app/project/src/price-edit-direct.ts:ro"
+  -v "$SRC/src/price-edit-prompt.ts:/app/project/src/price-edit-prompt.ts:ro"
+  -v "$SRC/src/tool-name-scrub.ts:/app/project/src/tool-name-scrub.ts:ro"
+  -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro"
+  -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro"
   -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro"
   -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro"
   -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro"
+  -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro"
   -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro"
   -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro"
   -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro"

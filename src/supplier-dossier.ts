@@ -53,7 +53,7 @@ import { loadProposal } from './agents/order-calc/state';
  * Листы: «Состав» (все поставщики показанного списка и есть ли карточка), «Карточки» (реквизиты,
  * сайт, условия - белый список файла карточек), «Контакты» (все люди: ФИО полностью, телефон,
  * почта, мессенджер, источник), «Шорт-лист» (цены и сроки, как в показанном списке), «Из
- * интернета» (недостающее, с адресом страницы; заполняет `configureSupplierDossier`).
+ * интернета» (недостающее, с адресом страницы; порт `supplierListFill`).
  *
  * patch-166, решение владельца: контакты видят все сотрудники с доступом к боту (доступ к боту
  * платформа проверяет до хода). Отдельного права на досье нет; остаётся ход сотрудника в чате и
@@ -80,7 +80,6 @@ export const CARD_MISSING_TEXT = 'не прочитана: карточки с �
 /** Строка «Из интернета», пока дозаполнение не подключено или по поставщику ничего нет. */
 export const WEB_NOT_COLLECTED_TEXT = 'не собиралось';
 export const WEB_NOT_FOUND_TEXT = 'не найдено';
-export const WEB_SOURCE_NONE = 'интернет: дозаполнение не подключено';
 
 export const NO_GRANT_TEXT =
   'Досье собирается по шорт-листу, который показан вам в этом чате. Файл не создан; покажите ' +
@@ -91,33 +90,8 @@ export const REBUILT_TEXT =
   'Шорт-лист пересобран после показа. Досье не создано; сначала покажите новый список.';
 const TOO_LARGE_TEXT = 'Файл досье больше допустимого размера и не создан.';
 
-/**
- * Строка недостающего из интернета. Её даёт дозаполнение (`supplier-list-fill.ts`, другой
- * исполнитель): по поставщику - сведение, значение и адрес страницы.
- */
-export interface DossierWebLine {
-  supplierId: string;
-  field: string;
-  value: string;
-  /** Адрес страницы, откуда взято значение. Без адреса строка в досье не попадает. */
-  source: string;
-}
-
-/** Дозаполнение из интернета: по строкам показанного списка - строки досье. */
-export type DossierWebLines = (
-  deps: OrderCalcDeps,
-  context: ToolContext,
-  entries: readonly ShortlistEntry[],
-) => Promise<readonly DossierWebLine[]>;
-
-let webLines: DossierWebLines | undefined;
-
-/** Подключить дозаполнение из интернета; без него лист с пометкой «не собиралось». */
-export function configureSupplierDossier(options: {
-  webLines?: DossierWebLines | undefined;
-}): void {
-  webLines = options.webLines;
-}
+/** Строки дозаполнения по `supplierId` (порт `supplierListFill`, `supplier-list-fill.ts`). */
+export type DossierWebLines = ReadonlyMap<string, readonly string[]>;
 
 /** Право, записанное кодом при показе шорт-листа (та же запись, что у файла карточек). */
 const grantSchema = z.object({
@@ -210,37 +184,26 @@ export function buildDossierContactsSheet(cards: readonly SupplierCard[]): Table
 }
 
 /**
- * Лист «Из интернета». Место под строки дозаполнения: по каждому поставщику списка - его строки
- * с адресом страницы; нет строк - одна строка «не найдено» (дозаполнение подключено) или «не
- * собиралось» (не подключено). Строки чужих поставщиков и без адреса страницы не берутся.
+ * Лист «Из интернета»: по каждому поставщику списка - строки дозаполнения (в строке сведение,
+ * значение, пометка «из интернета, не проверено», адрес страницы и дата - `filledValueLine`);
+ * нет строк - «не найдено» (дозаполнение подключено) или «не собиралось» (не подключено).
  */
 export function buildWebSheet(
   entries: readonly ShortlistEntry[],
-  lines: readonly DossierWebLine[] | undefined,
+  lines: DossierWebLines | undefined,
 ): TableSheet {
   const rows: TableCell[][] = entries.flatMap((entry) => {
-    const own = (lines ?? []).filter(
-      (line) =>
-        line.supplierId === entry.supplierId &&
-        line.source.trim() !== '',
-    );
+    const own = (lines?.get(entry.supplierId) ?? []).filter((line) => line.trim() !== '');
     const name = textCell(entry.name);
     if (own.length === 0) {
       const empty = lines === undefined ? WEB_NOT_COLLECTED_TEXT : WEB_NOT_FOUND_TEXT;
-      const source = lines === undefined ? WEB_SOURCE_NONE : '';
-      return [[name, entry.supplierId, '', empty, source]];
+      return [[name, entry.supplierId, empty]];
     }
-    return own.map((line) => [
-      name,
-      entry.supplierId,
-      textCell(line.field),
-      textCell(line.value),
-      textCell(`интернет: ${line.source}`),
-    ]);
+    return own.map((line) => [name, entry.supplierId, textCell(line)]);
   });
   return {
     name: DOSSIER_WEB_SHEET,
-    columns: ['Поставщик', 'Код поставщика', 'Сведение', 'Значение', 'Источник'],
+    columns: ['Поставщик', 'Код поставщика', 'Сведения из интернета (не проверено)'],
     rows,
   };
 }
@@ -250,7 +213,7 @@ export function buildDossierSheets(input: {
   proposal: ShortlistProposal;
   label: string | null;
   cards: readonly SupplierCard[];
-  web: readonly DossierWebLine[] | undefined;
+  web: DossierWebLines | undefined;
 }): TableSheet[] {
   const { proposal, cards } = input;
   const byId = new Map(cards.map((card) => [card.id, card]));
@@ -298,20 +261,21 @@ async function audit(
   }
 }
 
-/** Строки из интернета; сбой дозаполнения досье не отменяет. */
+/** Строки из интернета (порт заказов); нет порта - undefined; сбой досье не отменяет. */
 async function collectWeb(
   deps: OrderCalcDeps,
   context: ToolContext,
+  requestId: string,
   entries: readonly ShortlistEntry[],
-): Promise<readonly DossierWebLine[] | undefined> {
-  if (webLines === undefined) return undefined;
+): Promise<DossierWebLines | undefined> {
+  if (deps.supplierListFill === undefined) return undefined;
   try {
-    return await webLines(deps, context, entries);
+    return await deps.supplierListFill.linesFor(context, requestId, entries);
   } catch (error) {
     deps.log?.(SUPPLIER_DOSSIER_WEB_FAILED_EVENT, {
       code: isDomainError(error) ? error.code : 'unexpected',
     });
-    return [];
+    return new Map();
   }
 }
 
@@ -374,7 +338,7 @@ export const sendSupplierDossier = defineTool<
       const ordered = wanted.flatMap((id) => byId.get(id) ?? []);
       ids = ordered.map((card) => card.id);
       const label = await requestLabel(deps, requestId);
-      const web = await collectWeb(deps, context, proposal.entries);
+      const web = await collectWeb(deps, context, requestId, proposal.entries);
       const sheets = buildDossierSheets({ proposal, label, cards: ordered, web });
       const name = `${FILE_PREFIX}${(label ?? requestId).replace(FILE_NAME_FORBIDDEN, '_')}`;
       const fileName = `${name}.${SUMMARY_FILE_FORMAT}`;
