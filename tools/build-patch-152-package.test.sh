@@ -364,14 +364,21 @@ for cmd in $({ grep -oE 'background-cli\.ts[[:space:]]+[a-z][a-z0-9-]*' <<<"$REA
   git -C "$ROOT" grep -qE "['\"]$cmd['\"]" HEAD -- 'src/*.ts' || REAL_MISSING+=" $cmd"
 done
 # Настоящая сборка: прежнее состояние - настоящий lock .14 (копия во временном каталоге), lock
-# пакета - он же с версией .15 и выдуманным app (образа app ещё нет; app-base прежний); без
-# --signatures. Нет доступа к lock-150 - синтетика, и сборка обязана отказать на сумме.
+# пакета - настоящий lock-152 (.15), если он уже есть, иначе lock .14 с версией .15 и выдуманным
+# app (app-base прежний); без --signatures. Нет доступа к lock-150 - синтетика, и сборка обязана
+# отказать на сумме.
+REAL_LOCK="$HOME/reports/pragmatika-p139/lock-152.lock"
 REAL_OK=0
 if [[ -r "$REAL_PREV" ]]; then
   REAL_OK=1
   cp "$REAL_PREV" "$TMP/real-prev.lock"
-  sed -e "s|^BAI_VERSION=.*|BAI_VERSION=$VER_TO|" -e "s|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$NEW_APP|" \
-    "$REAL_PREV" >"$TMP/real-images.lock"
+  if [[ -r "$REAL_LOCK" ]]; then
+    echo "  (lock пакета - настоящий lock-152.lock)"
+    cp "$REAL_LOCK" "$TMP/real-images.lock"
+  else
+    sed -e "s|^BAI_VERSION=.*|BAI_VERSION=$VER_TO|" \
+      -e "s|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$NEW_APP|" "$REAL_PREV" >"$TMP/real-images.lock"
+  fi
 else
   cp "$TMP/prev.lock" "$TMP/real-prev.lock"
   cp "$TMP/images.lock" "$TMP/real-images.lock"
@@ -603,7 +610,7 @@ for key in BAI_IMAGE_APP BAI_IMAGE_APP_BASE BAI_IMAGE_DOCUMENTS; do
   lock_case images.lock "/^$key=/d" "в lock нет $key" "нет $key"
   lock_case images.lock "s|^$key=.*|$key=$REG/x:latest|" "$key по тегу" "нет $key"
 done
-lock_case images.lock "s|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.15|" "версия lock не та" \
+lock_case images.lock "s|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.16|" "версия lock не та" \
   "BAI_VERSION=$VER_TO"
 # Бой не после patch-150: lock patch-146, 147, 145, 144, 141, 139, 134, 133 или G10a в --prev-lock
 # не принимается.

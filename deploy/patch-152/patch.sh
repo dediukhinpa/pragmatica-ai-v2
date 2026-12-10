@@ -106,7 +106,7 @@ PLATFORM_VERSION_KEY="PLATFORM_PACKAGES_VERSION"
 # Платформа не меняется: копия 1.3.4 (её поставил patch-146) до и после патча.
 PLATFORM_VERSION="1.3.4"
 # Версии lock: прежнее состояние - только бой после patch-150 (lock пакета 150, .14, prod
-# a7db8cc), пакет - .15.
+# 80b9c20), пакет - .15.
 LOCK_VERSION_FROM="1.3.3-pragmatika.14"
 LOCK_VERSION_TO="1.3.3-pragmatika.15"
 # Известный lock боя после patch-150: sha256 строк BAI_* (LC_ALL=C sort, по строке на ключ;
