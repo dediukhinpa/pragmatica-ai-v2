@@ -105,6 +105,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/shortlist-web-details.ts',
   'src/site-page-text.ts',
   'src/specification-tools.ts',
+  'src/supplier-digest-embed.ts',
   'src/supplier-digest-v2.ts',
   'src/supplier-digest.ts',
   'src/supplier-discovery-intent.ts',

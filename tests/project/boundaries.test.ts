@@ -137,6 +137,8 @@ const OWNED_ROOT_FILES = [
   'supplier-digest.ts',
   // patch-140: схема v2 чтения сайта для сводки (за флагом SUPPLIER_DIGEST_SCHEME).
   'supplier-digest-v2.ts',
+  // patch-158: срок и очередь эмбеддингов сводки v2.
+  'supplier-digest-embed.ts',
   'supplier-site-map.ts',
   'site-page-text.ts',
   'supplier-industry-sites.ts',

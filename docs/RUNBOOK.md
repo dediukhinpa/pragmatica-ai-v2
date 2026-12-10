@@ -2253,6 +2253,7 @@ measure() {
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
     -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro" \
     -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro" \
+    -v "$SRC/src/supplier-digest-embed.ts:/app/project/src/supplier-digest-embed.ts:ro" \
     -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
     -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro" \
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
@@ -2529,6 +2530,7 @@ measure() {
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
     -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro" \
     -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro" \
+    -v "$SRC/src/supplier-digest-embed.ts:/app/project/src/supplier-digest-embed.ts:ro" \
     -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
     -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro" \
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
@@ -2767,6 +2769,7 @@ MOUNTS=(
   -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro"
   -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro"
   -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro"
+  -v "$SRC/src/supplier-digest-embed.ts:/app/project/src/supplier-digest-embed.ts:ro"
   -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro"
   -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro"
   -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro"

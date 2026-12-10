@@ -4,7 +4,6 @@ import {
   mapPool,
   runAuditedWebUrlRead,
   sanitizeWebPageText,
-  type Embedder,
   type ToolContext,
   type WebPage,
   type WebPageReadHost,
@@ -30,6 +29,15 @@ import {
   type PageLine,
 } from './site-page-text';
 import { DIGEST_SOURCES_MAX, DIGEST_SOURCE_MAX_CHARS } from './supplier-digest';
+import {
+  DIGEST_EMBED_BUDGET_MS,
+  DIGEST_EMBED_DEADLINE,
+  DIGEST_EMBED_DONE,
+  DIGEST_EMBED_QUEUE,
+  queuedEmbed,
+  type DigestEmbedQueue,
+  type DigestEmbedder,
+} from './supplier-digest-embed';
 import {
   isContentUrl,
   normalizeWords,
@@ -468,7 +476,11 @@ export interface SiteDigestSchemeOptions {
    */
   next?: DigestNextPicker | undefined;
   /** Сервис эмбеддингов проекта; нет - куски по словам. */
-  embedder?: Embedder | undefined;
+  embedder?: DigestEmbedder | undefined;
+  /** Очередь вызовов эмбеддингов (patch-158); нет - общая очередь процесса. */
+  embedQueue?: DigestEmbedQueue | undefined;
+  /** Срок эмбеддингов одной сводки, мс (patch-158); нет - `DIGEST_EMBED_BUDGET_MS`. */
+  embedBudgetMs?: number | undefined;
   cache?: SiteDigestCache | undefined;
   log?: ((event: string, fields: Record<string, string | number | boolean>) => void) | undefined;
 }
@@ -536,6 +548,8 @@ interface PagesStats {
   keptChars: number;
   chunkChars: number;
   embed: 'on' | 'off' | 'failed';
+  /** Куски отобраны по словам, потому что эмбеддинги не успели к своему сроку (patch-158). */
+  embedDeadline: boolean;
   /** Агентное чтение: шагов с ответом модели, прочитано страниц, ответов мимо эха, сбоев. */
   nextSteps: number;
   nextRead: number;
@@ -609,6 +623,7 @@ const EMPTY_STATS: Omit<PagesStats, 'hostHash'> = {
   keptChars: 0,
   chunkChars: 0,
   embed: 'off',
+  embedDeadline: false,
   nextSteps: 0,
   nextRead: 0,
   nextEchoMismatch: 0,
@@ -985,7 +1000,7 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
   }
 
   /** Эмбеддинги схемы (замер с моделью берёт их из собранного приложения). */
-  get pageEmbedder(): Embedder | undefined {
+  get pageEmbedder(): DigestEmbedder | undefined {
     return this.options.embedder;
   }
 
@@ -1080,7 +1095,7 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
       }
     }
     input.onStage?.('embed');
-    stats.embed = await this.embed(chunks, input.query);
+    stats.embed = await this.embed(chunks, input.query, scope, stats);
     const picked = selectChunks(chunks, DIGEST_V2_INPUT_MAX_CHARS);
     return this.finish(input, scope, site, stats, digestPagesOf(pages, picked));
   }
@@ -1284,18 +1299,42 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
     return chunks;
   }
 
-  /** Близость кусков к разделам по эмбеддингам; сбой сервиса - остаются слова. */
-  private async embed(chunks: Chunk[], query: string): Promise<'on' | 'off' | 'failed'> {
+  /**
+   * Близость кусков к разделам по эмбеддингам; сбой сервиса - остаются слова. С patch-158 все
+   * вызовы одной сводки - в общей очереди процесса и в пределах своего срока (вместе с
+   * ожиданием места): по сроку куски отбираются по словам (`embedDeadline` в событии страниц),
+   * а оставшиеся вызовы отменяются - зависший сервис не съедает потолок кандидата.
+   */
+  private async embed(
+    chunks: Chunk[],
+    query: string,
+    scope: ReadScope,
+    stats: PagesStats,
+  ): Promise<'on' | 'off' | 'failed'> {
     const embedder = this.options.embedder;
     if (embedder === undefined) return 'off';
     const scored = chunks.filter((chunk) => chunk.words.size > 0).slice(0, EMBED_CHUNKS_MAX);
     if (scored.length === 0) return 'on';
+    const queue = this.options.embedQueue ?? DIGEST_EMBED_QUEUE;
+    const stop = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop.abort(new Error(DIGEST_EMBED_DEADLINE));
+    }, this.options.embedBudgetMs ?? DIGEST_EMBED_BUDGET_MS);
+    // Отмена хода (и потолок кандидата) тоже обрывает эмбеддинги.
+    const signal =
+      scope.outer === undefined ? stop.signal : AbortSignal.any([scope.outer, stop.signal]);
     try {
-      const vectors = await embedder.embedPassages(scored.map((chunk) => chunk.text));
+      const vectors = await queuedEmbed(queue, signal, (callSignal) =>
+        embedder.embedPassages(scored.map((chunk) => chunk.text), callSignal),
+      );
       const sections = await Promise.all(
         SUPPLIER_DIGEST_SECTIONS.map(async (section) => ({
           section,
-          vector: await embedder.embedQuery(`${SUPPLIER_DIGEST_LABELS[section]}: ${query}`),
+          vector: await queuedEmbed(queue, signal, (callSignal) =>
+            embedder.embedQuery(`${SUPPLIER_DIGEST_LABELS[section]}: ${query}`, callSignal),
+          ),
         })),
       );
       scored.forEach((chunk, index) => {
@@ -1307,8 +1346,17 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
       });
       return 'on';
     } catch (error) {
-      this.options.log?.('supplier_digest_embed_failed', { code: codeOf(error) });
+      stats.embedDeadline = timedOut;
+      this.options.log?.('supplier_digest_embed_failed', {
+        code: timedOut ? DIGEST_EMBED_DEADLINE : codeOf(error),
+        deadline: timedOut,
+        hostHash: stats.hostHash,
+      });
       return 'failed';
+    } finally {
+      clearTimeout(timer);
+      // Сбой одного вызова - остальные этой сводки не нужны: место в очереди освобождается.
+      stop.abort(new Error(DIGEST_EMBED_DONE));
     }
   }
 
