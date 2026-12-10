@@ -705,7 +705,8 @@ head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика
   "PROJECT_APP_NEW_VARS в HEAD:deploy/patch-153/patch.sh не тот" \
   "set_list \"\$REPO/deploy/patch-153/patch.sh\" PROJECT_APP_NEW_VARS \"$NEW_KEY=true\""
 for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING MODEL_PRICES_FILE \
-  Продукция Тираж "пустое письмо" "${EXPECT_PAIRS[@]}"; do
+  Продукция Тираж "пустое письмо" "как мне обновить базу поставщиков?" продолжай \
+  "${EXPECT_PAIRS[@]}"; do
   head_case "в runbook нет «$word»" "нет «$word»" \
     "sed -i 's/$word/xx/g' \"\$REPO/deploy/patch-153/OWNER-RUNBOOK.md\""
 done
