@@ -87,14 +87,13 @@ ENV_EXAMPLE="deploy/.env.example"
 UNCHANGED_DIRS=(db services deploy/platform)
 # Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
-# Ревизия, файлы deploy которой лежат на бою после patch-168. ПРАВИТЬ ЗДЕСЬ: prod после слияния
-# PR .31 (пока prod b0a0125, слияние PR #50, .29; пакет 168 эталонов deploy/ не меняет - суммы
-# те же). Тест сборщика принимает ревизию с patch-168 или (до слияния) с patch-167/166.
+# Ревизия, файлы deploy которой лежат на бою после patch-168: prod cce265c (слияние PR #52,
+# .31; пакет 168 эталонов deploy/ не менял).
 # Файлы compose и платформы те же,
 # что после patch-146 (patch-168 заменяет только images.lock). Суммы закреплены: другая сумма -
 # не тот бой. compose.project.yml - боевой .10 со строками флагов 146, PLATFORM-VERSION - копия
 # 1.3.4 (у 1.3.4 compose.base.yml тот же, что у 1.3.3).
-BATTLE_FILES_REV="b0a0125267ae3cc7fa3bc6c6227a0c2fa3d97638"
+BATTLE_FILES_REV="cce265c797c9bb4ded3ca1d6063075eeac56aff1"
 REFERENCE_SHA256=(
   "compose.yml=dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
   "compat.env=754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"
@@ -107,8 +106,7 @@ REFERENCE_SHA256=(
 # подменяет её ТОЛЬКО для теста сборщика; пакет с подменой patch.sh всё равно не примет.
 # Источник - ~/reports/pragmatika-p139/lock-168.lock (в репозиторий не копируется).
 KNOWN_LOCK_SUMS=(
-  # TODO(169): сумма lock-168 (lock пакета 168, .31) - та же, что KNOWN_LOCK_SUM_168 в patch.sh.
-  "1.3.3-pragmatika.31="
+  "1.3.3-pragmatika.31=36577e94b78f9421de86fbb0184380bfa2f84a87f58f67de7b73a7b415ef2ab9"
 )
 # app .32 собран на той же основе app-base 1.3.4, что .31: меняется только app, основа обязана
 # остаться прежней. ДОЛЖНЫ совпадать с PATCH_LOCK_KEYS и REQUIRED_LOCK_KEYS patch.sh.
