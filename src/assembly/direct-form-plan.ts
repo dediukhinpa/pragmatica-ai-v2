@@ -32,6 +32,16 @@ export const DIRECT_FORM_RULES =
   'другое (как заполнить, что в ней, почему) - {"send":false}. Пример: «пришли анкету по ' +
   'текстилю» -> {"send":true,"category":"текстиль"}.';
 
+/**
+ * Подтверждение повтора анкеты (patch-170): код повторяет прошлую выгрузку, только если модель
+ * ответила, что сотрудник сейчас просит прислать анкету ещё раз.
+ */
+export const DIRECT_FORM_RESEND_CONFIRM =
+  'Недавно сотруднику отправляли анкету поставщиков (Excel). Ответь только JSON без пояснений: ' +
+  '{"yes":true}, если в реплике сотрудник прямо просит прислать эту анкету ещё раз сейчас; ' +
+  '{"yes":false} - если он запрещает или отменяет отправку, спрашивает, жалуется, просит ' +
+  'прислать что-то другое (письмо, договор, список) или ты не уверен.';
+
 export const DIRECT_FORM_FAIL_TEXT =
   'Не получилось отправить анкету. Повторите, пожалуйста, запрос.';
 
@@ -75,7 +85,9 @@ export async function directFormPlan(
   const base = { tool: DIRECT_FORM_TOOL, answer: formAnswer, failText: DIRECT_FORM_FAIL_TEXT };
   if (kind === 'resend') {
     const last = await loadFormArgs(store, threadId, now);
-    if (last !== null) return { ...base, arguments: jsonOf(last) };
+    if (last !== null) {
+      return { ...base, arguments: jsonOf(last), confirm: DIRECT_FORM_RESEND_CONFIRM };
+    }
   }
   return { ...base, extract: { rules: DIRECT_FORM_RULES, parse: parseFormArguments } };
 }
