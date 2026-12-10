@@ -155,6 +155,8 @@ const OWNED_ROOT_FILES = [
   'shortlist-supplier-kinds.ts',
   // patch-170: строгое повеление - запись и отправка кодом только по нему.
   'intent-strictness.ts',
+  // patch-172: файл из чата дочитывается целиком частями у всех агентов.
+  'whole-file-reading.ts',
   // patch-147: пустые шаблоны для сотрудника - «[ЗАПОЛНИТЬ]» вместо сырых меток {{...}}.
   'template-blank.ts',
   'template-blank-tags.ts',
