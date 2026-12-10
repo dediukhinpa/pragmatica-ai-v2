@@ -16,6 +16,11 @@ import {
 } from '../../src/supplier-discovery';
 import { SiteDigestSchemeV2, digestHostHash } from '../../src/supplier-digest-v2';
 import {
+  DIGEST_EMBED_BUDGET_MS,
+  DigestEmbedQueue,
+  type DigestEmbedder,
+} from '../../src/supplier-digest-embed';
+import {
   buildDiscoveryWorld,
   companyPage,
   employeeContext,
@@ -340,7 +345,10 @@ describe('сводки схемы v2: чтения кончаются раньш
     '<p>Компания занимается кружками с логотипом, собственное нанесение.</p>';
   const HIT = '<p>Кружка керамическая 330 мл от 150 руб., тираж от 50 штук.</p>';
 
-  async function slowSite(hangMs: number): Promise<{
+  async function slowSite(
+    hangMs: number,
+    embedder?: DigestEmbedder,
+  ): Promise<{
     ms: number;
     digests: boolean[];
     events: string[];
@@ -368,6 +376,9 @@ describe('сводки схемы v2: чтения кончаются раньш
       return ok(url, html(path === '/' ? HOME : path === '/catalog/' ? HIT : '<p>Доставка.</p>'));
     };
     deps.supplierDigestScheme = new SiteDigestSchemeV2({
+      embedder,
+      // Своя очередь: зависшие вызовы теста не делят место с другими тестами процесса.
+      embedQueue: new DigestEmbedQueue(),
       log: (event, fields) => deps.log?.(event, fields),
     });
     deps.supplierDigester = {
@@ -398,6 +409,30 @@ describe('сводки схемы v2: чтения кончаются раньш
     expect(result.events).not.toContain(FETCH_ERROR);
     expect(result.events).not.toContain('supplier_digest_page_failed');
     expect(result.sources).toBeGreaterThan(0);
+  });
+
+  test('зависший сервис эмбеддингов: сводка по словам через свой срок, не по потолку', async () => {
+    // patch-158: на бою /embed ждал до 56 с, и сводки кончались по потолку на этапе embed.
+    const plain = await slowSite(2 * SECOND);
+    let calls = 0;
+    const never = <T>(): Promise<T> => {
+      calls += 1;
+      // Сигнал не слушает: место в очереди и сводку освобождает только срок.
+      return new Promise<T>(() => undefined);
+    };
+    const hung = await slowSite(2 * SECOND, {
+      embedQuery: () => never<number[]>(),
+      embedPassages: () => never<number[][]>(),
+    });
+    expect(calls).toBe(1);
+    expect(hung.digests).toEqual([true]);
+    expect(hung.events).not.toContain(TIME_OUT);
+    expect(hung.events).toContain('supplier_digest_embed_failed');
+    expect(hung.pages).toMatchObject({ embed: 'failed', embedDeadline: true });
+    expect(hung.sources).toBe(plain.sources);
+    // Ровно срок эмбеддингов сверх сводки без них - далеко до потолка кандидата.
+    expect(hung.ms).toBe(plain.ms + DIGEST_EMBED_BUDGET_MS);
+    expect(hung.ms).toBeLessThan(BUDGET);
   });
 
   test('быстрый сайт конца чтений не замечает', async () => {
