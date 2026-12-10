@@ -63,10 +63,12 @@ import { withPriceCopyTools } from './price-copy-tools';
 import { RepeatCallGuard } from './repeat-call-guard';
 import { configureInterruptedTurn } from './interrupted-turn-wrap';
 import { configureToolSummaryGuard, withToolCallNotes } from './tool-summary-guard';
-import { markTurnInterrupted } from '../agents/order-calc/active-request';
+import { activeRequestId, markTurnInterrupted } from '../agents/order-calc/active-request';
 import { discoveryCallRequired } from '../supplier-discovery-intent';
 import { configureDirectToolCall } from './direct-tool-call';
 import { directDiscoveryPlan } from './direct-discovery-plan';
+import { directFormPlan, withFormArgsMemory } from './direct-form-plan';
+import { directLetterPlan } from './direct-letter-plan';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
 import { HttpPriceColumnClient } from '../price-column-client';
@@ -361,7 +363,15 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // ДО страховки итога: её повтор хода снова идёт через прямой вызов, а не к модели.
   configureDirectToolCall({
     enabled: project.DIRECT_TOOL_CALL_ENABLED === 'true',
-    planFor: (_spec, threadId) => directDiscoveryPlan(state, threadId, clock.now()),
+    // .22: анкета - после поиска для базы; только у агента заказов (там пишутся признаки).
+    planFor: async (spec, threadId) =>
+      (await directDiscoveryPlan(state, threadId, clock.now())) ??
+      (spec.id === ORDER_CALC_AGENT_ID
+        ? ((await directFormPlan(state, threadId, clock.now())) ??
+          (await directLetterPlan(state, threadId, clock.now(), (id) =>
+            activeRequestId(orderCalc, id),
+          )))
+        : undefined),
     log: services.log,
   });
   // patch-154: итог инструмента без его вызова (сочинённая концовка поиска) не уходит сотруднику.
@@ -1017,8 +1027,13 @@ function declarationsOf(
   // patch-152: петля одинаковых вызовов с той же ошибкой останавливается кодом у всех агентов.
   const repeatGuard = new RepeatCallGuard((event, fields) => services.log(event, fields), onAsked);
   // patch-154: отметки вызовов инструментов хода для страховки от итога без вызова.
+  // patch-157 (.22): аргументы отправленной анкеты - для «отправь повторно» кодом.
   const guarded = (declaration: AgentDeclaration): AgentDeclaration =>
-    withToolCallNotes(repeatGuard.wrapDeclaration(declaration));
+    withToolCallNotes(
+      repeatGuard.wrapDeclaration(
+        withFormArgsMemory(declaration, services.state, services.clock, services.log),
+      ),
+    );
   return restored.map((declaration) => guarded(withMinpromtorgTools({
     // Этап 9t: xlsx-копия прайса собирается кодом, скрипт получает совет при большом выводе
     ...withPriceCopyTools(withScanFlowTools(declaration, { enabled: scanFlow }), {

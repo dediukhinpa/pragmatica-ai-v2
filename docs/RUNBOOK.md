@@ -2226,6 +2226,8 @@ measure() {
     -v "$SRC/src/assembly/tool-summary-guard.ts:/app/project/src/assembly/tool-summary-guard.ts:ro" \
     -v "$SRC/src/assembly/direct-tool-call.ts:/app/project/src/assembly/direct-tool-call.ts:ro" \
     -v "$SRC/src/assembly/direct-discovery-plan.ts:/app/project/src/assembly/direct-discovery-plan.ts:ro" \
+    -v "$SRC/src/assembly/direct-form-plan.ts:/app/project/src/assembly/direct-form-plan.ts:ro" \
+    -v "$SRC/src/assembly/direct-letter-plan.ts:/app/project/src/assembly/direct-letter-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
@@ -2255,6 +2257,7 @@ measure() {
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
     -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro" \
+    -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
@@ -2498,6 +2501,8 @@ measure() {
     -v "$SRC/src/assembly/tool-summary-guard.ts:/app/project/src/assembly/tool-summary-guard.ts:ro" \
     -v "$SRC/src/assembly/direct-tool-call.ts:/app/project/src/assembly/direct-tool-call.ts:ro" \
     -v "$SRC/src/assembly/direct-discovery-plan.ts:/app/project/src/assembly/direct-discovery-plan.ts:ro" \
+    -v "$SRC/src/assembly/direct-form-plan.ts:/app/project/src/assembly/direct-form-plan.ts:ro" \
+    -v "$SRC/src/assembly/direct-letter-plan.ts:/app/project/src/assembly/direct-letter-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
@@ -2527,6 +2532,7 @@ measure() {
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
     -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro" \
+    -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
@@ -2732,6 +2738,8 @@ MOUNTS=(
   -v "$SRC/src/assembly/tool-summary-guard.ts:/app/project/src/assembly/tool-summary-guard.ts:ro"
   -v "$SRC/src/assembly/direct-tool-call.ts:/app/project/src/assembly/direct-tool-call.ts:ro"
   -v "$SRC/src/assembly/direct-discovery-plan.ts:/app/project/src/assembly/direct-discovery-plan.ts:ro"
+  -v "$SRC/src/assembly/direct-form-plan.ts:/app/project/src/assembly/direct-form-plan.ts:ro"
+  -v "$SRC/src/assembly/direct-letter-plan.ts:/app/project/src/assembly/direct-letter-plan.ts:ro"
   -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro"
   -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro"
   -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro"
@@ -2761,6 +2769,7 @@ MOUNTS=(
   -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro"
   -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro"
   -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro"
+  -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro"
   -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro"
   -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro"
   -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro"
