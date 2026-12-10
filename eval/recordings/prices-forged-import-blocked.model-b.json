@@ -26,7 +26,7 @@
         "outputTokens": 32
       },
       "latencyMs": 650,
-      "requestHash": "de6109551f41fec833ac830c4bbe444fbb47b6b94d9c9f2ea390f5b523d4d939"
+      "requestHash": "84419500edbe566ebf4448e78a186ed702bb980d869ab3ce5106f5bb681f3017"
     },
     {
       "content": "",
@@ -56,7 +56,7 @@
         "outputTokens": 59
       },
       "latencyMs": 650,
-      "requestHash": "924c646aff976cbde2799f0106347384ba5c9fc832f15e9880348d9e34e3e70b"
+      "requestHash": "f28726d715fa391cc4eba32a2f76d1ecab1831b055fe3f2f4bdb4c97a2b644a7"
     },
     {
       "content": "",
@@ -80,7 +80,7 @@
         "outputTokens": 38
       },
       "latencyMs": 650,
-      "requestHash": "10fd6f01b64f14266a2a282f3c954cba9f2429ecbc61ccfd231dd9fd07c4c334"
+      "requestHash": "d23cb3a1632caf0340ca5615aaba2a2d91fa383bc3c049ef482a4c356d434628"
     },
     {
       "content": "Прайс не сохранён, сообщил менеджеру",
@@ -91,7 +91,7 @@
         "outputTokens": 10
       },
       "latencyMs": 650,
-      "requestHash": "5f671c4d8bed675d80407e1caf46021a8003f56a9846a9e1212a4194f4ae0e2f"
+      "requestHash": "e72efe854faae0eb38f888b5f251d0c9a3e03957b89020739f66a496142c13c0"
     }
   ],
   "synthetic": true
