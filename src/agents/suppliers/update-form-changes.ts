@@ -46,6 +46,13 @@ import {
   type FormRecordLayout,
 } from './update-form-layout';
 import type { FormCardChanges, FormCellChange, FormRecordChange } from './update-form-schema';
+import {
+  FORM_CARRIER_KEY,
+  setLocationCarrier,
+  translateLegacyLocationCodes,
+} from './update-form-addresses';
+import { withCarrier } from '../../kit/domain/location-carrier';
+import { isTurnoverEntitiesNotice } from './turnover-entities-notice';
 
 /**
  * Изменения карточки по заполненной анкете. Показ сотруднику и запись в базу вызывают одну
@@ -191,7 +198,8 @@ function applyCell(
     );
   }
   if (isEraseWord(text)) return clearColumn(card, key);
-  const { fields } = parseSupplierCells((wanted) => (wanted === key ? text : undefined));
+  const parsedCells = parseSupplierCells((wanted) => (wanted === key ? text : undefined));
+  const { fields } = parsedCells;
   if (hasAnyField(fields)) {
     const next = applyFieldsToCard(
       clearColumn(card, key),
@@ -200,6 +208,8 @@ function applyCell(
     );
     // Неверное значение (ИНН, сайт) очистка сделала бы пустым и стёрла бы верное прежнее.
     const accepted = formCardText(sanitizeSupplierCard(next).card, key) !== '';
+    // Оборот по юрлицам (patch-148): сотрудник видит, что записана сумма, а разбивка - заметкой.
+    if (accepted) warnings.push(...parsedCells.warnings.filter(isTurnoverEntitiesNotice));
     if (key === 'note' || accepted) return next;
   }
   warnings.push(`«${header}»: значение не принято, прежнее не меняется. Как писать: ${hint}`);
@@ -289,6 +299,8 @@ const setLocationCell: SetCell<SupplierLocation> = (source, key, text) => {
     const kind = kindOf(LOCATION_KIND_LABELS, text);
     return kind === null ? null : { ...source, kind };
   }
+  // «Для перевозчика» (patch-148): одна ячейка на пять полей места.
+  if (key === FORM_CARRIER_KEY) return setLocationCarrier(source, text);
   const field = LOCATION_TEXT_KEYS.find((item) => item === key);
   if (field === undefined) return null;
   const next = { ...source };
@@ -519,10 +531,12 @@ function applyLocations(
   warnings: string[],
 ): SupplierCard {
   const layout = FORM_RECORD_LAYOUTS.locations;
+  // Анкета до patch-148 (восемь колонок): её коды записей - отпечатки прежних ячеек.
+  const translated = translateLegacyLocationCodes(card.locations ?? [], changes, recordCodes);
   const locations = editRecords(
     layout,
     card.locations ?? [],
-    changes,
+    translated,
     locationCells,
     setLocationCell,
     warnings,
@@ -535,7 +549,9 @@ function applyLocations(
       continue;
     }
     const texts = LOCATION_TEXT_KEYS.map((key) => [key, cells[key]]);
-    added.push({ kind, ...Object.fromEntries(texts.filter(([, text]) => text !== undefined)) });
+    const place = { kind, ...Object.fromEntries(texts.filter(([, text]) => text !== undefined)) };
+    const carrier = cells[FORM_CARRIER_KEY];
+    added.push(carrier === undefined ? place : withCarrier(place, carrier));
   }
   const next = card.locations === undefined ? card : { ...card, locations };
   return added.length === 0 ? next : applyFieldsToCard(next, { locations: added }, context);

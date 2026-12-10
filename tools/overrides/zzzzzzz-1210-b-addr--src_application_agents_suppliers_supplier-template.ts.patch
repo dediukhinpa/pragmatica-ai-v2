@@ -1,0 +1,52 @@
+--- src/application/agents/suppliers/supplier-template.ts
++++ src/application/agents/suppliers/supplier-template.ts
+@@ -1,5 +1,6 @@
+ import { PACKAGING_KIND_LABELS, PACKAGING_KINDS, PACKAGING_PRICING_LABELS, PACKAGING_PRICINGS } from '../../../domain/supplier-card-full';
+ import { allowedVatRatesText } from '../../../domain/vat';
++import { ADDRESS_DUPLICATE_COLUMN_KEYS } from './address-columns';
+ import type { ExportedFile, TableExporter, TableSheet } from '@business-ai/core';
+ 
+ /**
+@@ -339,7 +340,8 @@
+     'Оборот за последние 2-3 года: «год: сумма» через «;», например ' +
+       '«2025: 150 млн; 2024: 120 млн; 2023: 100 млн» (суммы: 150000000, «1,5 млрд», ' +
+       '«500 000 000 руб.»). Допустима и одна сумма без года - она запишется как оборот ' +
+-      'без указания года.',
++      'без указания года. Несколько юрлиц - по каждому: «ООО А (ИНН): 2024 - 100 млн; ' +
++      'ООО Б (ИНН): 2024 - 50 млн»; запишется сумма по годам, разбивка - в заметке.',
+     ['оборот руб', 'оборот', 'оборот за 2 3 года', 'оборот по годам']),
+   column('okved', S109, 'Основной ОКВЭД', '32.99',
+     'Код ОКВЭД 2 (ОК 029-2014): 32, 32.9, 32.99, 32.99.1 или 32.99.11. Допустимы «3299», ' +
+@@ -356,6 +358,14 @@
+ export const SUPPLIER_TEMPLATE_COLUMNS: readonly SupplierTemplateColumn[] =
+   SUPPLIER_FILE_COLUMNS.filter((column) => !HIDDEN_SUPPLIER_COLUMN_KEYS.includes(column.key));
+ 
++/**
++ * Колонки файла шаблона новых поставщиков: без дублей листа «Адреса» анкеты
++ * (ADDRESS_DUPLICATE_COLUMN_KEYS, patch-148). Выгрузка списка по полям их по-прежнему знает.
++ */
++const TEMPLATE_FILE_COLUMNS: readonly SupplierTemplateColumn[] = SUPPLIER_TEMPLATE_COLUMNS.filter(
++  (column) => !ADDRESS_DUPLICATE_COLUMN_KEYS.includes(column.key),
++);
++
+ /** Название блока колонок раздела 9 инструкции (10.9 ТЗ) в анкете и в файле карточек. */
+ export const EVALUATION_BLOCK_TITLE = 'Оценка поставщика';
+ 
+@@ -457,14 +467,14 @@
+   return [
+     {
+       name: SUPPLIER_TEMPLATE_DATA_SHEET,
+-      columns: SUPPLIER_TEMPLATE_COLUMNS.map((column) => column.header),
+-      rows: [SUPPLIER_TEMPLATE_COLUMNS.map((column) => column.example)],
++      columns: TEMPLATE_FILE_COLUMNS.map((column) => column.header),
++      rows: [TEMPLATE_FILE_COLUMNS.map((column) => column.example)],
+     },
+     {
+       name: SUPPLIER_TEMPLATE_GUIDE_SHEET,
+       columns: [...GUIDE_COLUMNS],
+       rows: [
+-        ...SUPPLIER_TEMPLATE_COLUMNS.map((column) => [
++        ...TEMPLATE_FILE_COLUMNS.map((column) => [
+           column.section,
+           column.header,
+           column.hint,

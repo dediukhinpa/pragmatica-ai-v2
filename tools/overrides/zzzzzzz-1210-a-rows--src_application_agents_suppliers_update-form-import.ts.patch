@@ -1,0 +1,265 @@
+--- src/application/agents/suppliers/update-form-import.ts
++++ src/application/agents/suppliers/update-form-import.ts
+@@ -5,15 +5,17 @@
+ import { SUPPLIER_BATCH_MAX_ROWS, SUPPLIER_BATCH_NAMESPACE, SUPPLIER_REPORT_LIST_LIMIT, type SupplierCardsDeps } from './deps';
+ import { normalizeHeader } from './supplier-template';
+ import { applyFormChanges, duplicateKeysChanged, isEraseWord, isYesWord, type FormChangeLine } from './update-form-changes';
+-import { FORM_YES_WORD, FORM_RETIRED_CONTACT_HEADERS, FORM_RETIRED_CARD_HEADERS, FORM_REMOVE_HEADER_LEGACY, FORM_CARD_COLUMNS, FORM_CODE_HEADER, FORM_CONTROL_HEADER, FORM_EXAMPLE_MARK, FORM_ID_HEADER, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_REMOVE_HEADER, decodeFormControl, formHash, normalizeFormText, recordHash, type FormRecordCells, type FormRecordSheet } from './update-form-layout';
++import { FORM_YES_WORD, FORM_RETIRED_CONTACT_HEADERS, FORM_RETIRED_CARD_HEADERS, FORM_REMOVE_HEADER_LEGACY, FORM_CARD_COLUMNS, FORM_CODE_HEADER, FORM_CONTROL_HEADER, FORM_EXAMPLE_MARK, FORM_ID_HEADER, FORM_RECORD_LAYOUTS, FORM_RECORD_SHEETS, FORM_REMOVE_HEADER, FORM_SUPPLIER_HEADER, decodeFormControl, formHash, normalizeFormText, recordHash, type FormRecordCells, type FormRecordSheet } from './update-form-layout';
+ import { isFormGuideTable } from './update-form-guide';
++import { prepareNewRows, type FormNewRecord, type FormNewRow, type NewShownCard } from './update-form-new-rows';
+ import type { FormCardChanges } from './update-form-schema';
+ import type { FormCell, FormSheet } from './update-form-workbook';
+ 
+ /**
+  * Загрузка заполненной анкеты обновления (доработки 01.12.2026, п.13): разбор листов, показ
+  * «было - станет» и запрос подтверждения. Разбирает код, без модели: в файле ПДн. Карточки
+- * находятся только по id, новых поставщиков анкета не создаёт.
++ * находятся только по id; строка основного листа без id и с названием - новый поставщик
++ * (.12, п.1, `update-form-new-rows`).
+  */
+ 
+ /** Сколько первых строк листа просматриваем в поисках заголовков. */
+@@ -27,6 +29,8 @@
+ const CONTROL_KEY = 'control';
+ const CODE_KEY = 'code';
+ const REMOVE_KEY = 'remove';
++/** Колонка «Поставщик» листов записей: привязывает запись к новому поставщику. */
++const SUPPLIER_KEY = 'supplier';
+ 
+ /** Служебные колонки: по ним анкета отличается от обычного шаблона. */
+ const ID_HEADERS: readonly string[] = [normalizeHeader(FORM_ID_HEADER), 'id карточки'];
+@@ -119,6 +123,7 @@
+       // Анкеты .9: колонка удаления называлась «Удалить запись» (patch-147).
+       [REMOVE_KEY, FORM_REMOVE_HEADER_LEGACY],
+       [REMOVE_KEY, FORM_REMOVE_HEADER],
++      [SUPPLIER_KEY, FORM_SUPPLIER_HEADER],
+     ]);
+     form.records[sheet] = { columns: found.set(ID_KEY, idIndex), rows };
+     if (sheet === 'contacts') {
+@@ -185,6 +190,10 @@
+ interface CollectedChanges {
+   byId: Map<string, FormCardChanges>;
+   warnings: string[];
++  /** Строки основного листа без id: новые поставщики (.12, п.1). */
++  newRows: FormNewRow[];
++  /** Строки листов записей без id, но с поставщиком: записи новых поставщиков. */
++  newRecords: FormNewRecord[];
+ }
+ 
+ function changesOf(byId: Map<string, FormCardChanges>, id: string): FormCardChanges {
+@@ -208,11 +217,17 @@
+       return text === '' ? [] : [{ key, text }];
+     });
+     if (id === '') {
++      // Пустая строка (или только служебные ячейки) пропускается молча.
+       if (filled.length === 0) continue;
+-      into.warnings.push(
+-        `${place}: нет id карточки, строка пропущена. Анкета только обновляет карточки, ` +
+-          'нового поставщика добавьте в чате.',
+-      );
++      if (cellText(table, cells, NAME_KEY) === '') {
++        into.warnings.push(
++          `${place}: нет ни id карточки, ни названия, строка пропущена. Новому поставщику ` +
++            'впишите название.',
++        );
++        continue;
++      }
++      const values = Object.fromEntries(filled.map(({ key, text }) => [key, text]));
++      into.newRows.push({ row, cells: values });
+       continue;
+     }
+     if (twice.has(id)) {
+@@ -259,8 +274,16 @@
+       if (text !== '') values[key] = text;
+     }
+     if (id === '') {
+-      if (Object.keys(values).length > 0) {
+-        into.warnings.push(`${place}: нет id карточки, строка пропущена.`);
++      if (Object.keys(values).length === 0) continue;
++      const supplier = cellText(table, cells, SUPPLIER_KEY);
++      if (supplier === '') {
++        into.warnings.push(
++          `${place}: нет id карточки, строка пропущена. Для нового поставщика впишите его ` +
++            `название в колонку «${FORM_SUPPLIER_HEADER}».`,
++        );
++      } else if (!(isEraseWord(removeText) || isYesWord(removeText))) {
++        // Код у новой записи не нужен: строку могли скопировать с чужой записи.
++        into.newRecords.push({ row, sheet, supplier, change: { sheet, cells: values } });
+       }
+       continue;
+     }
+@@ -310,21 +333,37 @@
+   return { text: `«${flat.slice(0, SHOWN_VALUE_MAX_CHARS)}…»`, cut: true };
+ }
+ 
+-function describeChanges(shown: readonly ShownCard[], warnings: readonly string[]): ShownText {
+-  const total = shown.reduce((sum, card) => sum + card.lines.length, 0);
++function describeChanges(
++  shown: readonly ShownCard[],
++  created: readonly NewShownCard[],
++  warnings: readonly string[],
++): ShownText {
++  const changed = shown.reduce((sum, card) => sum + card.lines.length, 0);
++  const total = changed + created.reduce((sum, card) => sum + card.lines.length, 0);
+   const lines = [
+-    `Анкета поставщиков: карточек изменится ${shown.length}, изменений ${total}.`,
++    `Анкета поставщиков: карточек изменится ${shown.length}, изменений ${changed}.`,
++    // Новые строки (.12, п.1): в том же показе и под тем же подтверждением.
++    ...(created.length === 0 ? [] : [`Будет создано поставщиков: ${created.length}.`]),
+   ];
+   let left = SUPPLIER_REPORT_LIST_LIMIT;
+   let complete = total <= left;
+-  for (const card of shown) {
++  for (const card of [...shown, ...created]) {
+     if (left === 0) break;
+-    lines.push(`${card.row.row}. ${card.name}`);
++    const isNew = 'sourceRow' in card;
++    lines.push(
++      isNew
++        ? `${card.row.row}. Новый: ${card.name} (лист карточек, строка ${card.sourceRow})`
++        : `${card.row.row}. ${card.name}`,
++    );
+     for (const change of card.lines.slice(0, left)) {
+       const before = shownValue(change.before, 'пусто');
+       const after = shownValue(change.after, 'пусто');
+       if (before.cut || after.cut) complete = false;
+-      lines.push(`- ${change.field}: было ${before.text}, станет ${after.text}`);
++      lines.push(
++        isNew
++          ? `- ${change.field}: ${after.text}`
++          : `- ${change.field}: было ${before.text}, станет ${after.text}`,
++      );
+       left -= 1;
+     }
+   }
+@@ -344,7 +383,10 @@
+ const WARNINGS_WIDTH = 120;
+ 
+ /** Полный список изменений файлом: подтверждать можно только то, что видно целиком. */
+-function changesSheets(shown: readonly ShownCard[], warnings: readonly string[]): FormSheet[] {
++function changesSheets(
++  shown: readonly (ShownCard | NewShownCard)[],
++  warnings: readonly string[],
++): FormSheet[] {
+   const cells = (style: FormCell['style'], texts: readonly string[]): FormCell[] =>
+     texts.map((text) => ({ text, style }));
+   return [
+@@ -383,6 +425,12 @@
+   'Это анкета обновления поставщиков. Изменения по ней может записать руководитель отдела или ' +
+   'менеджер закупок с доступом: передайте файл им. В базу ничего не записано.';
+ const NOTHING_TEXT = 'Анкета поставщиков: изменений нет, записывать нечего.';
++
++/** Отказ без права: новые строки названы отдельно, чтобы не казалось, что они записаны. */
++function noRightText(newRows: number): string {
++  if (newRows === 0) return NO_RIGHT_TEXT;
++  return `${NO_RIGHT_TEXT} Новые поставщики из анкеты (${newRows}) тоже не созданы.`;
++}
+ const CONFIRM_HINTS = ['да, сохраняй', 'отмена'] as const;
+ 
+ /** Посчитать изменения каждой карточки той же функцией, которая их потом запишет. */
+@@ -427,7 +475,8 @@
+   }
+   if (unknown > 0) {
+     collected.warnings.push(
+-      `карточек с такими id нет в базе: ${unknown}. Их строки пропущены, новые не создаются.`,
++      `карточек с такими id нет в базе: ${unknown}. Их строки пропущены: у нового ` +
++        'поставщика ячейку id оставьте пустой.',
+     );
+   }
+   return shown;
+@@ -447,33 +496,54 @@
+   const token = stableHash(['scard-form', userId, threadId, requestedAt, form]);
+   const reply = (text: string, kind: string): Promise<void> =>
+     deps.chat.reply(threadId, { text }, `suppliers-form:${token}:${kind}`);
+-  const verdict = await confirmCardVerdict(deps.access, { userId, botId: agentId });
+-  if (verdict !== 'allowed') {
+-    const denied = verdict === 'denied';
+-    await reply(denied ? NO_RIGHT_TEXT : CONFIRM_CARD_UNAVAILABLE_TEXT, 'no-right');
+-    return { kind: denied ? 'form_no_permission' : 'form_access_unavailable' };
+-  }
+-  const collected: CollectedChanges = { byId: new Map(), warnings: [...form.warnings] };
++  // Разбор файла базу не читает: он нужен до проверки права, чтобы назвать в отказе новые строки.
++  const collected: CollectedChanges = {
++    byId: new Map(),
++    warnings: [...form.warnings],
++    newRows: [],
++    newRecords: [],
++  };
+   if (form.cards !== null) collectCards(form.cards, collected);
+   for (const sheet of FORM_RECORD_SHEETS) {
+     const table = form.records[sheet];
+     if (table !== undefined) collectRecords(sheet, table, collected);
+   }
+-  if (collected.byId.size > SUPPLIER_BATCH_MAX_ROWS) {
++  const verdict = await confirmCardVerdict(deps.access, { userId, botId: agentId });
++  if (verdict !== 'allowed') {
++    const denied = verdict === 'denied';
++    const text = denied ? noRightText(collected.newRows.length) : CONFIRM_CARD_UNAVAILABLE_TEXT;
++    await reply(text, 'no-right');
++    return { kind: denied ? 'form_no_permission' : 'form_access_unavailable' };
++  }
++  // Предел - на анкету в сумме: изменённые карточки и новые строки.
++  const rowsTotal = collected.byId.size + collected.newRows.length;
++  if (rowsTotal > SUPPLIER_BATCH_MAX_ROWS) {
++    const what =
++      collected.newRows.length === 0
++        ? `изменены ${collected.byId.size} карточек`
++        : `изменённых карточек и новых строк ${rowsTotal}`;
+     await reply(
+-      `В анкете изменены ${collected.byId.size} карточек, за один раз можно не больше ` +
++      `В анкете ${what}, за один раз можно не больше ` +
+         `${SUPPLIER_BATCH_MAX_ROWS}. Разделите файл на части. В базу ничего не записано.`,
+       'too-many',
+     );
+     return { kind: 'form_too_many' };
+   }
+-  const shown = await prepareCards(deps, { userId, nowIso: requestedAt }, collected);
+-  if (shown.length === 0) {
++  const context = { userId, nowIso: requestedAt, source: 'file' as const };
++  const shown = await prepareCards(deps, context, collected);
++  const created = await prepareNewRows(deps.suppliers, {
++    rows: collected.newRows,
++    records: collected.newRecords,
++    context,
++    firstNumber: shown.length + 1,
++  });
++  collected.warnings.push(...created.warnings);
++  if (shown.length === 0 && created.cards.length === 0) {
+     const { text } = describeWarnings(collected.warnings);
+     await reply([NOTHING_TEXT, ...text].join('\n'), 'nothing');
+     return { kind: 'form_nothing' };
+   }
+-  const described = describeChanges(shown, collected.warnings);
++  const described = describeChanges(shown, created.cards, collected.warnings);
+   if (!described.complete) {
+     const workbook = requirePort(deps.formWorkbook, 'сборка файла Excel');
+     await deps.chat.sendFile(
+@@ -481,7 +551,7 @@
+       {
+         name: CHANGES_FILE_NAME,
+         mimeType: XLSX_MIME_TYPE,
+-        content: workbook.build(changesSheets(shown, collected.warnings)),
++        content: workbook.build(changesSheets([...shown, ...created.cards], collected.warnings)),
+       },
+       `suppliers-form:${token}:changes`,
+     );
+@@ -495,12 +565,16 @@
+     threadId,
+     requestedAt,
+     status: 'shown',
+-    rows: [],
++    // Новые поставщики анкеты - строки создания той же пачки: одно подтверждение на всё.
++    rows: created.cards.map((card) => card.row),
+     duplicates: shown.map((card) => card.row),
+   };
+   await deps.state.put(SUPPLIER_BATCH_NAMESPACE, token, toStoredJson(request));
+   const full = described.complete ? [] : [`Полный список - в файле «${CHANGES_FILE_NAME}».`];
+-  const question = ['Сохранить изменения?', decisionHintLine(CONFIRM_HINTS)];
++  const question = [
++    created.cards.length === 0 ? 'Сохранить изменения?' : 'Сохранить изменения и создать новых?',
++    decisionHintLine(CONFIRM_HINTS),
++  ];
+   await deps.chat.reply(
+     threadId,
+     { text: [described.text, ...full, ...question].join('\n') },

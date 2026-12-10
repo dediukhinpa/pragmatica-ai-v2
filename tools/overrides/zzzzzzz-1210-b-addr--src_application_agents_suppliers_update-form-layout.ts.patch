@@ -1,0 +1,96 @@
+--- src/application/agents/suppliers/update-form-layout.ts
++++ src/application/agents/suppliers/update-form-layout.ts
+@@ -1,9 +1,11 @@
+ import { CONTACT_ROLE_LABELS, type SupplierCard, type SupplierContact } from '../../../domain/supplier-card';
+-import { LOCATION_KIND_LABELS, LOCATION_TEXT_KEYS, OFFERING_KIND_LABELS, OFFERING_TEXT_KEYS, type SupplierLocation, type SupplierOffering } from '../../../domain/supplier-card-extra';
++import { OFFERING_KIND_LABELS, OFFERING_TEXT_KEYS, type SupplierLocation, type SupplierOffering } from '../../../domain/supplier-card-extra';
+ import { stableHash } from '@business-ai/core';
+ import { cardCellValue } from './card-cells';
+ import { supplierTypeUnknown } from './card-follow-ups';
+ import { HIDDEN_SUPPLIER_COLUMN_KEYS, SUPPLIER_FILE_COLUMNS, normalizeHeader, type SupplierColumnKey, type SupplierTemplateColumn } from './supplier-template';
++import { ADDRESS_DUPLICATE_COLUMN_KEYS } from './address-columns';
++import { FORM_LOCATION_COLUMNS, locationFormCells } from './update-form-addresses';
+ 
+ /**
+  * Раскладка анкеты обновления: листы, колонки, тексты ячеек и отпечатки исходных значений.
+@@ -110,6 +112,8 @@
+ ] as const satisfies readonly SupplierColumnKey[];
+ 
+ function isFormColumn(key: SupplierColumnKey): boolean {
++  // Дубли листа «Адреса» на основном листе не выводятся (patch-148, раздел 7).
++  if (ADDRESS_DUPLICATE_COLUMN_KEYS.includes(key)) return false;
+   return !HIDDEN_SUPPLIER_COLUMN_KEYS.includes(key);
+ }
+ 
+@@ -121,9 +125,15 @@
+       : [],
+ );
+ 
+-/** Заголовки этих колонок в анкете .9 - так их писал `formCardHeader`. */
++/**
++ * Заголовки этих колонок в анкете .9 - так их писал `formCardHeader`. С patch-148 сюда же входят
++ * дубли листа «Адреса» (адрес, сведения для перевозчика): прежние анкеты их ещё содержат, и
++ * загрузка называет колонку, а не теряет вписанное молча.
++ */
+ export const FORM_RETIRED_CARD_HEADERS: readonly string[] = SUPPLIER_FILE_COLUMNS.filter(
+-  (column) => FORM_RETIRED_CARD_KEYS.some((key) => key === column.key),
++  (column) =>
++    FORM_RETIRED_CARD_KEYS.some((key) => key === column.key) ||
++    ADDRESS_DUPLICATE_COLUMN_KEYS.includes(column.key),
+ ).map(formCardHeader);
+ 
+ /** Колонки листа «Контакты» анкеты .9, которых больше нет: значения из них не пишутся. */
+@@ -191,6 +201,10 @@
+   removeCategories: 'операция правки: в анкете список в ячейке заменяется целиком.',
+   removeBrands: 'операция правки; бренды в анкете не показываются (patch-147).',
+   removeRegions: 'операция правки; регионы в анкете не показываются (patch-147).',
++  // patch-148, раздел 7: дубли листа «Адреса» (ADDRESS_DUPLICATE_COLUMN_KEYS). Город
++  // производства скрыт ещё отменой решения 7 (patch-147) - причина выше.
++  address: 'дубль листа «Адреса»: адрес пишется местом там (patch-148).',
++  transportInfo: 'дубль листа «Адреса»: колонка «Для перевозчика» у каждого места (patch-148).',
+ };
+ 
+ /**
+@@ -236,7 +250,6 @@
+ const MIDDLE = 26;
+ const WIDE = 40;
+ 
+-const HINT_PLACE_KIND = `${Object.values(LOCATION_KIND_LABELS).join(', ')}: одно значение.`;
+ const HINT_OFFER_KIND = `${Object.values(OFFERING_KIND_LABELS).join(' или ')}: одно значение.`;
+ const HINT_ROLES =
+   `${Object.values(CONTACT_ROLE_LABELS).join('; ')}. Несколько ролей - через точку с запятой; ` +
+@@ -270,22 +283,8 @@
+     title: 'Адреса',
+     markerKey: 'kind',
+     noun: 'Адрес',
+-    columns: [
+-      { key: 'kind', header: 'Вид места', hint: HINT_PLACE_KIND, width: NARROW },
+-      { key: 'city', header: 'Город', hint: 'Город.', width: NARROW },
+-      { key: 'address', header: 'Адрес места', hint: 'Улица, дом, корпус.', width: WIDE },
+-      { key: 'schedule', header: 'График работы', hint: 'Когда принимают машины.', width: MIDDLE },
+-      { key: 'contact', header: 'Контакт на месте', hint: 'Кому звонить водителю.', width: MIDDLE },
+-      { key: 'entry', header: 'Въезд', hint: 'Пропуск, габариты, тоннаж.', width: MIDDLE },
+-      { key: 'loading', header: 'Погрузка', hint: 'Рампа, погрузчик, время.', width: MIDDLE },
+-      {
+-        key: 'note',
+-        header: 'Примечание к адресу',
+-        hint: 'Что ещё важно.',
+-        width: MIDDLE,
+-        optional: true,
+-      },
+-    ],
++    // Четыре колонки с patch-148: всё для перевозчика - одной ячейкой с подписями.
++    columns: FORM_LOCATION_COLUMNS,
+   },
+   offerings: {
+     sheet: 'offerings',
+@@ -366,8 +365,7 @@
+ }
+ 
+ export function locationCells(item: SupplierLocation): FormRecordCells {
+-  const texts = LOCATION_TEXT_KEYS.map((key): [string, string] => [key, item[key] ?? '']);
+-  return compact({ kind: LOCATION_KIND_LABELS[item.kind], ...Object.fromEntries(texts) });
++  return compact(locationFormCells(item));
+ }
+ 
+ export function offeringCells(item: SupplierOffering): FormRecordCells {

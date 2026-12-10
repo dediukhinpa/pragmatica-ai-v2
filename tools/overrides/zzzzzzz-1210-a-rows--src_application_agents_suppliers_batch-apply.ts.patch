@@ -1,0 +1,25 @@
+--- src/application/agents/suppliers/batch-apply.ts
++++ src/application/agents/suppliers/batch-apply.ts
+@@ -6,6 +6,7 @@
+ import type { SupplierBatchRequest, SupplierBatchRow } from './card-request';
+ import type { SupplierCardsDeps } from './deps';
+ import { applyFormChanges, duplicateKeysChanged } from './update-form-changes';
++import { buildNewFormCard } from './update-form-new-rows';
+ 
+ /** Строка пачки, не попавшая в запись, и код причины (без значений полей). */
+ export interface BatchRowResult {
+@@ -127,8 +128,12 @@
+   result: Pick<BatchApplyResult, 'warnings' | 'followUpCards'>,
+ ): Promise<BatchRowResult | 'created'> {
+   const id = newCardId(row.fields);
+-  // Этап 177: неверные значения очищаются, строка записывается с предупреждением.
+-  const sanitized = sanitizeSupplierCard(cardFromFields(row.fields, context, id));
++  // Этап 177: неверные значения очищаются, строка записывается с предупреждением. Новая строка
++  // анкеты (.12, п.1) строится той же функцией, что и при показе: с записями других листов.
++  const sanitized =
++    row.form === undefined
++      ? sanitizeSupplierCard(cardFromFields(row.fields, context, id))
++      : buildNewFormCard(row.fields, row.form, context, id);
+   const card = sanitized.card;
+   if (validateSupplierCard(card).length > 0) {
+     return { row: row.row, code: BATCH_CODE_INVALID };

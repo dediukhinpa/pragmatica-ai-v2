@@ -241,7 +241,8 @@ describe('колонки анкеты и файла карточек после 
     const tables = await issue();
     const headers = table(tables, FORM_CARDS_SHEET)[0] ?? [];
     for (const header of FORM_RETIRED_CARD_HEADERS) expect(headers).not.toContain(header);
-    expect(FORM_RETIRED_CARD_HEADERS).toHaveLength(7);
+    // 7 колонок отменённого решения 7 и 2 дубля листа «Адреса» (адрес, перевозчик; patch-148).
+    expect(FORM_RETIRED_CARD_HEADERS).toHaveLength(9);
     const contactHeaders = table(tables, CONTACTS_SHEET)[0] ?? [];
     expect(contactHeaders).not.toContain('Мессенджер');
     expect(contactHeaders).not.toContain('Основной контакт');

@@ -1,0 +1,36 @@
+--- src/application/agents/suppliers/update-form-guide.ts
++++ src/application/agents/suppliers/update-form-guide.ts
+@@ -15,6 +15,8 @@
+   type FormRecordSheet,
+ } from './update-form-layout';
+ import type { FormCell, FormCellStyle, FormColumn, FormSheet } from './update-form-workbook';
++import { FORM_CARRIER_KEY } from './update-form-addresses';
++import { joinCarrier } from '../../../domain/location-carrier';
+ 
+ /**
+  * Листы-пояснения анкеты поставщиков (patch-141, решение владельца 08.12.2026 по п.13): первый
+@@ -70,16 +72,19 @@
+     kind: LOCATION_KIND_LABELS.warehouse,
+     city: 'Казань',
+     address: 'ул. Складская, д. 5',
+-    schedule: 'пн-пт 9:00-18:00',
+-    contact: 'кладовщик, +7 900 000-00-04',
+-    entry: 'пропуск на КПП, машины до 10 т',
+-    loading: 'рампа, погрузчик',
++    // «Для перевозчика» (patch-148): части с подписями в одной ячейке.
++    [FORM_CARRIER_KEY]: joinCarrier({
++      schedule: 'пн-пт 9:00-18:00',
++      contact: 'кладовщик, +7 900 000-00-04',
++      entry: 'пропуск на КПП, машины до 10 т',
++      loading: 'рампа, погрузчик',
++    }),
+   },
+   {
+     kind: LOCATION_KIND_LABELS.office,
+     city: 'Москва',
+     address: 'ул. Примерная, д. 1, офис 10',
+-    schedule: 'пн-пт 10:00-19:00',
++    [FORM_CARRIER_KEY]: joinCarrier({ schedule: 'пн-пт 10:00-19:00' }),
+   },
+ ];
+ 

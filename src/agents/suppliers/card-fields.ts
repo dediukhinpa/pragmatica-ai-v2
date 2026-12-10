@@ -203,6 +203,11 @@ export const supplierCardFieldsSchema = z.object({
 });
 export type SupplierCardFields = z.infer<typeof supplierCardFieldsSchema>;
 
+/** В карточке уже есть заметка с этим текстом (без учёта пробелов по краям). */
+function hasNote(notes: readonly { text: string }[], text: string): boolean {
+  return notes.some((note) => note.text.trim() === text.trim());
+}
+
 /** Источник записи на входе инструментов: файл идёт только через загрузку пачки. */
 export const toolSourceSchema = z.enum(['chat', 'email']);
 
@@ -456,8 +461,10 @@ export function applyFieldsToCard(
     ...assessmentOf(fields),
     ...pickFullParts(fields),
     ...requisitesOf(fields),
+    // Такая же заметка уже есть - не повторяем (patch-148): повторная загрузка того же файла с
+    // оборотом по юрлицам иначе добавляла бы разбивку заново.
     notes:
-      fields.note === undefined
+      fields.note === undefined || hasNote(existing.notes, fields.note)
         ? existing.notes
         : [
             ...existing.notes,

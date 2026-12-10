@@ -300,8 +300,9 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
   },
   { title: 'Сайт', paths: ['website'], read: (card) => text(card.website) },
   { title: 'Логотип', paths: ['logoRef'], read: (card) => text(card.logoRef) },
-  // Раздел 7. Расположение.
-  { title: 'Адрес', paths: ['address'], read: (card) => text(card.address) },
+  // Раздел 7. Расположение. Адрес и сведения для транспортной компании отдельными колонками
+  // сняты (patch-148): они дублируют места (SHORTLIST_CARD_FILE_EXCLUDED). Город производства
+  // скрыт ещё отменой решения 7 (patch-147).
   {
     title: 'Офисы, склады, производства',
     paths: [
@@ -316,11 +317,6 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
       'locations.note',
     ],
     read: locationLines,
-  },
-  {
-    title: 'Для транспортной компании',
-    paths: ['transportInfo'],
-    read: (card) => text(card.transportInfo),
   },
   // Раздел 6. О продукции.
   {
@@ -511,6 +507,10 @@ const CARDS_SHEET_FIELDS: readonly CardFileField[] = [
 
 const EDIT_OPERATION = 'операция правки, не поле карточки.';
 
+/** Причина для дублей раздела 7 (patch-148): то же есть в колонке «Офисы, склады, производства». */
+const ADDRESS_DUPLICATE =
+  'дубль колонки «Офисы, склады, производства» (patch-148, раздел 7); данные в базе остаются.';
+
 /**
  * Поля правки карточки, которых в файле нет, и почему. Остальные файл обязан показать: тест
  * сверки полей (общий с анкетой) сверяет вход правки с белым списком, блоком контактов и этим
@@ -548,6 +548,8 @@ export const SHORTLIST_CARD_FILE_EXCLUDED: Readonly<Record<string, string>> = {
   removeCategories: EDIT_OPERATION,
   removeBrands: EDIT_OPERATION,
   removeRegions: EDIT_OPERATION,
+  address: ADDRESS_DUPLICATE,
+  transportInfo: ADDRESS_DUPLICATE,
 };
 
 /**

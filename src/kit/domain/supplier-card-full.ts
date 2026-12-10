@@ -359,7 +359,13 @@ export const supplierFullFieldsShape = {
       }),
     )
     .max(MAX_TURNOVER_YEARS)
-    .optional(),
+    .optional()
+    // Несколько юрлиц (patch-148): структура та же, разбивка по юрлицам - заметкой.
+    .describe(
+      'Оборот по годам. У поставщика несколько юрлиц - сумма по юрлицам за каждый год, а ' +
+        'разбивку сотрудника текстом «ООО А (ИНН): 2024 - …; ООО Б (ИНН): 2024 - …» передай ' +
+        'в note. Год, где сумма известна не у всех юрлиц, не передавай',
+    ),
   okved: shortText(MAX_OKVED_INPUT_LENGTH).optional(),
   employeeCount: z.number().int().min(0).max(MAX_EMPLOYEE_COUNT).optional(),
 } satisfies Record<SupplierFullKey, z.ZodTypeAny>;

@@ -8,12 +8,15 @@ import {
   FORM_RECORD_LAYOUTS,
   FORM_REMOVE_HEADER,
   FORM_YES_WORD,
+  FORM_SUPPLIER_HEADER,
   formCardExample,
   type FormCardColumn,
   type FormRecordCells,
   type FormRecordSheet,
 } from './update-form-layout';
 import type { FormCell, FormCellStyle, FormColumn, FormSheet } from './update-form-workbook';
+import { FORM_CARRIER_KEY } from './update-form-addresses';
+import { joinCarrier } from '../../kit/domain/location-carrier';
 
 /**
  * Листы-пояснения анкеты поставщиков (patch-141, решение владельца 08.12.2026 по п.13): первый
@@ -69,16 +72,19 @@ const LOCATION_EXAMPLES: readonly FormRecordCells[] = [
     kind: LOCATION_KIND_LABELS.warehouse,
     city: 'Казань',
     address: 'ул. Складская, д. 5',
-    schedule: 'пн-пт 9:00-18:00',
-    contact: 'кладовщик, +7 900 000-00-04',
-    entry: 'пропуск на КПП, машины до 10 т',
-    loading: 'рампа, погрузчик',
+    // «Для перевозчика» (patch-148): части с подписями в одной ячейке.
+    [FORM_CARRIER_KEY]: joinCarrier({
+      schedule: 'пн-пт 9:00-18:00',
+      contact: 'кладовщик, +7 900 000-00-04',
+      entry: 'пропуск на КПП, машины до 10 т',
+      loading: 'рампа, погрузчик',
+    }),
   },
   {
     kind: LOCATION_KIND_LABELS.office,
     city: 'Москва',
     address: 'ул. Примерная, д. 1, офис 10',
-    schedule: 'пн-пт 10:00-19:00',
+    [FORM_CARRIER_KEY]: joinCarrier({ schedule: 'пн-пт 10:00-19:00' }),
   },
 ];
 
@@ -171,6 +177,14 @@ function stepRows(): FormCell[][] {
       'новая строка',
       'Новый контакт, адрес или предложение: добавьте строку внизу листа, скопируйте в неё ID ' +
         'карточки, код записи оставьте пустым.',
+    ),
+    // .12, п.1: новые поставщики строками анкеты.
+    noteRow(
+      'новый поставщик',
+      `Строка внизу листа «${FORM_CARDS_SHEET}» без номера (ID): заполните название и что ` +
+        'известно. Его контакты, адреса и продукцию добавьте строками на своих листах: ID ' +
+        `пустой, в колонке «${FORM_SUPPLIER_HEADER}» - его название или ИНН, как на ` +
+        'основном листе.',
     ),
     [],
     [cell('Шаг 3. Пришлите файл в этот же чат', 'section')],
@@ -301,8 +315,8 @@ export function buildFormGuideSheet(
       [cell(FORM_GUIDE_TITLE, 'title')],
       noteRow(
         '',
-        'Анкета обновляет карточки поставщиков, которые уже есть в базе. Новых строк ' +
-          'она не принимает: нового поставщика добавьте в чате.',
+        'Анкета обновляет карточки поставщиков, которые уже есть в базе, и добавляет новых: ' +
+          'новый поставщик - строка внизу основного листа без номера (ID).',
       ),
       [],
       ...stepRows(),
