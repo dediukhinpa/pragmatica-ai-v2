@@ -1,33 +1,40 @@
 import type { SupplierCard } from '../../kit/domain/supplier-card';
+import { normalizeSupplierName } from '../../kit/domain/shortlist';
 import { isNearSupplierName } from '../../kit/domain/supplier-near-name';
 import type { SupplierRepository } from '../../kit/ports/repositories.owned';
 
 /**
- * Карточки с названием, близким к названному сотрудником (patch-165): запасной поиск, когда
- * точный (`findCard`) ничего не нашёл. Подстрочный поиск опечатку не прощает, поэтому база
- * просматривается постранично (`listPage`) и сравнивается правилом `isNearSupplierName`.
+ * Карточки, которые сотрудник МОГ иметь в виду (patch-165, patch-169): то же название после
+ * нормализации (без ООО/АО и кавычек - форма может отличаться) или близкое (`isNearSupplierName`).
+ * Запасной поиск, когда точного по id нет. Это только варианты для вопроса сотруднику: ни одна
+ * из них не берётся без его подтверждения. База просматривается постранично (`listPage`).
  */
 
 /** Размер страницы обхода базы поставщиков. */
 const NEAR_NAME_PAGE = 500;
-/** Больше стольких близких карточек не нужно: «несколько» - уже вопрос сотруднику. */
+/** Больше стольких вариантов не показываем: сотрудник выбирает из короткого списка. */
 export const NEAR_NAME_CARDS_MAX = 5;
 
-/** Близкие по названию карточки (не больше `NEAR_NAME_CARDS_MAX`), в порядке id. */
+/** Варианты по названию (не больше `NEAR_NAME_CARDS_MAX`): то же название, затем близкие. */
 export async function cardsByNearName(
   suppliers: Pick<SupplierRepository, 'listPage' | 'getCards'>,
   said: string,
 ): Promise<SupplierCard[]> {
-  const ids: string[] = [];
+  const wanted = normalizeSupplierName(said);
+  if (wanted === '') return [];
+  const same: string[] = [];
+  const near: string[] = [];
   let after: string | null = null;
   for (;;) {
     const page = await suppliers.listPage(after, NEAR_NAME_PAGE);
     for (const supplier of page) {
-      if (isNearSupplierName(said, supplier.name)) ids.push(supplier.id);
+      if (normalizeSupplierName(supplier.name) === wanted) same.push(supplier.id);
+      else if (isNearSupplierName(said, supplier.name)) near.push(supplier.id);
     }
     const last = page[page.length - 1];
-    if (last === undefined || ids.length > NEAR_NAME_CARDS_MAX) break;
+    if (last === undefined || same.length + near.length > NEAR_NAME_CARDS_MAX) break;
     after = last.id;
   }
-  return ids.length === 0 ? [] : suppliers.getCards(ids.slice(0, NEAR_NAME_CARDS_MAX));
+  const ids = [...same, ...near].slice(0, NEAR_NAME_CARDS_MAX);
+  return ids.length === 0 ? [] : suppliers.getCards(ids);
 }
