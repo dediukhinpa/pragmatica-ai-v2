@@ -247,6 +247,8 @@ const PICK_ORDER: readonly SupplierDigestSection[] = [
 /** Страница сайта после чтения: адрес, строки текста и ссылки (только у html). */
 interface ReadSitePage {
   url: string;
+  /** Байт ответа (разметка или текст в UTF-8): для журнала по стадиям (patch-150). */
+  bytes?: number | undefined;
   lines: PageLine[];
   links: SiteMapEntry[];
   /** Короткий текст страницы (без цифр) - кандидат в заглушку; у обычной страницы нет. */
@@ -494,6 +496,21 @@ function readScopeOf(context: ToolContext, readSignal: AbortSignal | undefined):
   };
 }
 
+/** Знаков в строках страницы. */
+function linesChars(lines: readonly PageLine[]): number {
+  return lines.reduce((sum, line) => sum + line.text.length, 0);
+}
+
+/** Почему агентное чтение кончилось (событие `supplier_digest_next_done`). */
+type NextDoneReason =
+  | 'complete'
+  | 'stopped'
+  | 'blocked'
+  | 'no_offers'
+  | 'model_failed'
+  | 'none_picked'
+  | 'steps_max';
+
 /** Числа события `supplier_digest_pages` (без адресов и текстов). */
 interface PagesStats {
   /** Хэш хоста (`digestHostHash`): события одного сайта сводятся без адреса. */
@@ -509,6 +526,15 @@ interface PagesStats {
   lines: number;
   linesKept: number;
   chunks: number;
+  /**
+   * Объём по стадиям (patch-150; на бою 13 страниц дали 529 знаков, а где пропал текст, по
+   * событию не было видно): байт ответов, знаков текста страниц, после вырезки шаблона и в
+   * кусках. Только числа, без содержимого.
+   */
+  responseBytes: number;
+  textChars: number;
+  keptChars: number;
+  chunkChars: number;
   embed: 'on' | 'off' | 'failed';
   /** Агентное чтение: шагов с ответом модели, прочитано страниц, ответов мимо эха, сбоев. */
   nextSteps: number;
@@ -578,6 +604,10 @@ const EMPTY_STATS: Omit<PagesStats, 'hostHash'> = {
   lines: 0,
   linesKept: 0,
   chunks: 0,
+  responseBytes: 0,
+  textChars: 0,
+  keptChars: 0,
+  chunkChars: 0,
   embed: 'off',
   nextSteps: 0,
   nextRead: 0,
@@ -1071,31 +1101,69 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
     const { host, scope, site, stems, roleOf, stats } = steps;
     let chunks = first;
     let answered = false;
+    // Итог агентного чтения - событием (patch-150: на бою шаги шли, а в журнале их не было).
+    let reason: NextDoneReason = 'steps_max';
     for (let step = 0; step < DIGEST_NEXT_STEPS_MAX; step += 1) {
       const missing = missingSections(chunks);
-      if (missing.length === 0 || scope.stopped()) break;
-      if (siteBlock(site.pages.values()) !== undefined) break;
+      if (missing.length === 0) {
+        reason = 'complete';
+        break;
+      }
+      if (scope.stopped()) {
+        reason = 'stopped';
+        break;
+      }
+      if (siteBlock(site.pages.values()) !== undefined) {
+        reason = 'blocked';
+        break;
+      }
       // Уже взятые в этот вызов и несчитываемые (сбой в кэше) не предлагаются; страница из кэша
       // прошлого хода предлагается: её чтение бесплатно.
       const tried = (url: string): boolean =>
         site.pages.get(url) === null || pages.some((page) => page.url === url);
       const offers = nextOffers(pages, tried, missing, stems);
-      if (offers.length === 0) break;
+      if (offers.length === 0) {
+        reason = 'no_offers';
+        break;
+      }
       input.onStage?.('next');
       const urls = await this.pickNext(next, scope, input.query, missing, offers, stats);
-      if (urls === null) break;
+      if (urls === null) {
+        reason = scope.stopped() ? 'stopped' : 'model_failed';
+        break;
+      }
       answered = true;
       stats.nextSteps += 1;
-      if (urls.length === 0) break;
-      const extra = (await this.readAll(host, scope, site, urls)).filter(
-        (page): page is ReadSitePage =>
-          page !== null && !pages.some((known) => known.url === page.url),
-      );
+      const extra =
+        urls.length === 0
+          ? []
+          : (await this.readAll(host, scope, site, urls)).filter(
+              (page): page is ReadSitePage =>
+                page !== null && !pages.some((known) => known.url === page.url),
+            );
       stats.nextRead += extra.length;
+      this.options.log?.('supplier_digest_next_step', {
+        hostHash: stats.hostHash,
+        step: step + 1,
+        missing: missing.length,
+        offered: offers.length,
+        picked: urls.length,
+        read: extra.length,
+      });
+      if (urls.length === 0) {
+        reason = 'none_picked';
+        break;
+      }
       if (extra.length === 0) continue;
       pages.push(...extra);
       chunks = this.chunksOf(site, pages, stems, roleOf, stats);
     }
+    this.options.log?.('supplier_digest_next_done', {
+      hostHash: stats.hostHash,
+      steps: stats.nextSteps,
+      read: stats.nextRead,
+      reason,
+    });
     return { chunks, answered };
   }
 
@@ -1195,9 +1263,13 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
     stats.pages = own.length;
     stats.lines = own.reduce((sum, page) => sum + page.lines.length, 0);
     stats.linesKept = 0;
+    stats.responseBytes = own.reduce((sum, page) => sum + (page.bytes ?? 0), 0);
+    stats.textChars = own.reduce((sum, page) => sum + linesChars(page.lines), 0);
+    stats.keptChars = 0;
     const chunks = own.flatMap((page) => {
       const kept = contentLines(page.lines, template, shown);
       stats.linesKept += kept.length;
+      stats.keptChars += kept.reduce((sum, line) => sum + line.length, 0);
       const index = pages.indexOf(page);
       return chunkLines(kept).map((text, order) => ({
         page: index,
@@ -1208,6 +1280,7 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
       }));
     });
     stats.chunks = chunks.length;
+    stats.chunkChars = chunks.reduce((sum, chunk) => sum + chunk.text.length, 0);
     return chunks;
   }
 
@@ -1420,6 +1493,7 @@ export class SiteDigestSchemeV2 implements SupplierDigestScheme {
         const lines = page.html === undefined ? plainToLines(page.text) : htmlToLines(page.html);
         result = {
           url: page.url,
+          bytes: Buffer.byteLength(page.html ?? page.text, 'utf8'),
           lines,
           links: page.html === undefined ? [] : linksOf(page.html, base),
           ...stubSigns(lines, page.title ?? page.html?.match(HTML_TITLE)?.[1]),

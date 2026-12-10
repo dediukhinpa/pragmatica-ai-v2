@@ -77,6 +77,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_digest_pick_failed: 'warning',
   // patch-147: сбой шага агентного чтения - прежний второй проход по словам.
   supplier_digest_next_failed: 'warning',
+  // patch-150: шаг агентного чтения (числа: предложено, выбрано, прочитано) и его итог.
+  supplier_digest_next_step: 'info',
+  supplier_digest_next_done: 'info',
   supplier_digest_embed_failed: 'warning',
   supplier_digest_page_failed: 'info',
   // patch-145: сводки схемы v2 не успели к потолку времени вызова (только числа); список
