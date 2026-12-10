@@ -1,0 +1,213 @@
+import {
+  CancelledError,
+  DomainError,
+  ToolSuspension,
+  isDomainError,
+  stableHash,
+  type AgentDeclaration,
+  type AnyToolDefinition,
+} from '@business-ai/core';
+
+/**
+ * Защита от петли одинаковых вызовов инструмента (patch-152), для всех агентов проекта.
+ *
+ * Платформа (`loop-guard.ts` в `@business-ai/adapters`) на 3-м одинаковом вызове только пишет
+ * `agent_repeated_tool_call`, цикл не останавливает: модель 60 раз звала saveIntakeRequest с
+ * теми же аргументами, получала ту же ошибку и упиралась в лимит шагов («Не получилось»).
+ * Платформу не правим (node_modules - общие жёсткие ссылки), поэтому обёртка на инструментах
+ * проекта:
+ * 1. 3-й вызов (тот же инструмент, те же аргументы, тот же ход), который снова закончился той же
+ *    ошибкой, получает вместо неё жёсткое «остановитесь: задайте вопрос сотруднику»;
+ * 2. если модель всё же повторит его ещё раз, ход заканчивает код: приостановка с уточняющим
+ *    вопросом сотруднику (`ToolSuspension`), ответ сотрудника вернётся модели результатом.
+ * Законные повторы не трогаются: успешный ответ сбрасывает счёт (поллинг статусов), другие
+ * аргументы - другой счёт, другая ошибка - счёт заново.
+ */
+
+/** На каком одинаковом вызове с той же ошибкой модель получает «остановитесь». */
+export const REPEAT_STOP_AT = 3;
+/** Событие журнала: модели отдано «остановитесь» вместо повторной ошибки. */
+export const REPEAT_STOPPED_EVENT = 'agent_repeated_call_stopped';
+/** Событие журнала: ход закончен кодом уточняющим вопросом сотруднику. */
+export const REPEAT_ASKED_EVENT = 'agent_repeated_call_asked';
+/** Сколько ходов помним (старые вытесняются первыми): память не растёт без предела. */
+const MAX_TRACKED_TURNS = 500;
+/** Предел длины текста ошибки в вопросе сотруднику, знаков. */
+const MAX_REASON_CHARS = 300;
+const KEY_SEPARATOR = '\u0000';
+/** Подпись не-доменной ошибки: её текст модели не показывается, сравниваем по классу. */
+const UNEXPECTED_SIGNATURE = 'unexpected';
+
+/** Уточняющие вопросы сотруднику по инструментам, где недостающее известно заранее. */
+const TOOL_QUESTIONS: Readonly<Record<string, string>> = {
+  saveIntakeRequest:
+    'Не получилось сохранить заявку: не хватает позиций. Напишите, пожалуйста, одним ' +
+    'сообщением, какой товар нужен и сколько штук (например, «мёд, 200 шт»).',
+};
+
+/** Журнал защиты: только коды, имена агента и инструмента. */
+export type RepeatGuardLog = (event: string, fields?: Record<string, string | number>) => void;
+
+/** Запись о неудачных одинаковых вызовах. */
+interface FailureRecord {
+  /** Код и текст ошибки: «та же ошибка» - совпадение подписи. */
+  signature: string;
+  /** Текст доменной ошибки (для вопроса сотруднику); у чужой ошибки пусто. */
+  message: string;
+  count: number;
+}
+
+/** Текст для модели вместо 3-й одинаковой ошибки. */
+export function repeatStopText(toolName: string, message: string): string {
+  return (
+    `ОСТАНОВИТЕСЬ: ${toolName} с этими же аргументами уже ${REPEAT_STOP_AT} раза вернул ` +
+    `одну и ту же ошибку${message === '' ? '' : `: «${message}»`}. Не вызывайте этот ` +
+    'инструмент снова с теми же аргументами. Исправьте аргументы по тексту ошибки или задайте ' +
+    'сотруднику вопрос о недостающем и закончите ход.'
+  );
+}
+
+/** Вопрос сотруднику, которым код заканчивает ход после «остановитесь». */
+export function repeatQuestionText(toolName: string, message: string): string {
+  const known = TOOL_QUESTIONS[toolName];
+  if (known !== undefined) return known;
+  const reason = message.slice(0, MAX_REASON_CHARS).trim();
+  return (
+    'Не получается продолжить: ' +
+    `${reason === '' ? 'действие не выполняется' : reason}. ` +
+    'Уточните, пожалуйста, недостающие данные одним сообщением - и я продолжу.'
+  );
+}
+
+/** Подпись ошибки; undefined - не считаем (приостановка, отмена хода). */
+function signatureOf(error: unknown): { signature: string; message: string } | undefined {
+  // Приостановка и отмена хода (таймаут) - не повтор модели, а остановка работы.
+  if (error instanceof ToolSuspension || error instanceof CancelledError) return undefined;
+  if (isDomainError(error)) {
+    return { signature: `${error.code}${KEY_SEPARATOR}${error.message}`, message: error.message };
+  }
+  return { signature: UNEXPECTED_SIGNATURE, message: '' };
+}
+
+/** Счёт одинаковых неудачных вызовов по ходам. Один на процесс (сборку агентов). */
+export class RepeatCallGuard {
+  private readonly turns = new Map<string, Map<string, FailureRecord>>();
+
+  /**
+   * @param log журнал защиты.
+   * @param onAsked ход треда закончен вопросом защиты (часть 2 patch-152: агент заказов
+   *   отмечает прерванный ход по активной заявке); сбой отметки вопрос не отменяет.
+   */
+  constructor(
+    private readonly log?: RepeatGuardLog,
+    private readonly onAsked?: (threadId: string) => Promise<void>,
+  ) {}
+
+  /** Обернуть инструменты декларации; поля и флаги инструментов не меняются. */
+  wrapDeclaration(declaration: AgentDeclaration): AgentDeclaration {
+    return {
+      ...declaration,
+      tools: declaration.tools.map((tool) => this.wrapTool(declaration.id, tool)),
+    };
+  }
+
+  /** Обёртка одного инструмента: проверка до вызова и учёт ошибки после. */
+  wrapTool(agentId: string, tool: AnyToolDefinition): AnyToolDefinition {
+    const predecessor = tool.idempotencyPredecessor;
+    const wrapped: AnyToolDefinition = {
+      ...tool,
+      execute: async (input, deps, context) => {
+        const where = { agentId, threadId: context.threadId, turn: context.turnNumber };
+        await this.precheck(where, tool.name, input);
+        try {
+          const output = await tool.execute(input, deps, context);
+          this.forget(where, tool.name, input);
+          return output;
+        } catch (error) {
+          throw this.failure(where, tool.name, input, error);
+        }
+      },
+    };
+    if (predecessor !== undefined) {
+      // Ключ операции считается до `execute` и тоже бросает ошибку ввода (saveIntakeRequest:
+      // «Не хватает полей заявки» шла отсюда): её учитываем так же.
+      wrapped.idempotencyPredecessor = async (input, deps, threadId, turnNumber) => {
+        const where = { agentId, threadId, turn: turnNumber ?? 1 };
+        await this.precheck(where, tool.name, input);
+        try {
+          return await predecessor.call(tool, input, deps, threadId, turnNumber);
+        } catch (error) {
+          throw this.failure(where, tool.name, input, error);
+        }
+      };
+    }
+    return wrapped;
+  }
+
+  /** Вызов после «остановитесь» с теми же аргументами: ход заканчивается вопросом сотруднику. */
+  private async precheck(where: TurnWhere, toolName: string, input: unknown): Promise<void> {
+    const record = this.recordsOf(where, false)?.get(callKeyOf(toolName, input) ?? '');
+    if (record === undefined || record.count < REPEAT_STOP_AT) return;
+    this.log?.(REPEAT_ASKED_EVENT, { agent: where.agentId, tool: toolName });
+    try {
+      await this.onAsked?.(where.threadId);
+    } catch {
+      // Отметка вторична: вопрос сотруднику важнее.
+    }
+    throw new ToolSuspension(repeatQuestionText(toolName, record.message));
+  }
+
+  /** Успешный вызов: счёт этой пары сбрасывается (законный повтор, поллинг). */
+  private forget(where: TurnWhere, toolName: string, input: unknown): void {
+    const key = callKeyOf(toolName, input);
+    if (key !== undefined) this.recordsOf(where, false)?.delete(key);
+  }
+
+  /** Учесть ошибку; вернуть, что бросить: исходную ошибку или «остановитесь» на пороге. */
+  private failure(where: TurnWhere, toolName: string, input: unknown, error: unknown): unknown {
+    const key = callKeyOf(toolName, input);
+    const seen = signatureOf(error);
+    if (key === undefined || seen === undefined) return error;
+    const records = this.recordsOf(where, true);
+    const previous = records?.get(key);
+    const count = previous?.signature === seen.signature ? previous.count + 1 : 1;
+    records?.set(key, { ...seen, count });
+    if (count !== REPEAT_STOP_AT) return error;
+    this.log?.(REPEAT_STOPPED_EVENT, { agent: where.agentId, tool: toolName, count });
+    return new DomainError('invalid_input', repeatStopText(toolName, seen.message));
+  }
+
+  private recordsOf(
+    where: TurnWhere,
+    create: boolean,
+  ): Map<string, FailureRecord> | undefined {
+    const key = [where.agentId, where.threadId, String(where.turn)].join(KEY_SEPARATOR);
+    const known = this.turns.get(key);
+    if (known !== undefined || !create) return known;
+    const fresh = new Map<string, FailureRecord>();
+    this.turns.set(key, fresh);
+    // Map хранит порядок вставки: первым вытесняется самый старый ход.
+    if (this.turns.size > MAX_TRACKED_TURNS) {
+      const oldest = this.turns.keys().next().value;
+      if (oldest !== undefined) this.turns.delete(oldest);
+    }
+    return fresh;
+  }
+}
+
+/** Ход, в котором идёт вызов: агент, тред и номер реплики сотрудника. */
+interface TurnWhere {
+  agentId: string;
+  threadId: string;
+  turn: number;
+}
+
+/** Ключ пары «инструмент + аргументы»; сбой хэширования - пара не отслеживается. */
+function callKeyOf(toolName: string, input: unknown): string | undefined {
+  try {
+    return `${toolName}${KEY_SEPARATOR}${stableHash(input ?? null)}`;
+  } catch {
+    // Защита вторична: необычные аргументы не должны ронять вызов инструмента.
+    return undefined;
+  }
+}

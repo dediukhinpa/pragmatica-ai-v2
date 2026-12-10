@@ -41,6 +41,11 @@ import { workSubject } from '../shared/work-owner.owned';
 import { nonEmptyValues, sanitizeValues } from './check-request-completeness';
 import type { OrderCalcDeps } from './deps';
 import { supplierOfRequest } from './request-suppliers';
+import {
+  hasProduct,
+  mergeTemplateValues,
+  templateValuesFromItems,
+} from '../../kit/domain/supplier-request-items';
 import { checkSupplierRequest, recordSupplierRequestsPrepared } from './supplier-request-shared';
 import {
   loadCompleteness,
@@ -183,7 +188,8 @@ async function mergeEmployeeValues(
 }
 
 /**
- * Выбор менеджера, характеристики заказа (пространство полноты; нет - пустые поля) и карточки
+ * Выбор менеджера, характеристики заказа (пространство полноты, дополненное товаром, тиражом и
+ * требованиями позиций заявки; нет ни того, ни другого - пустые поля) и карточки
  * выбранных поставщиков. Выбора нет - отказ тем же замечанием, что и у проверки запроса.
  */
 async function loadSources(deps: OrderCalcDeps, requestId: string): Promise<RequestSources> {
@@ -193,10 +199,16 @@ async function loadSources(deps: OrderCalcDeps, requestId: string): Promise<Requ
   }
   const supplierIds = [...new Set(selection.supplierIds)];
   const completeness = await loadCompleteness(deps, requestId);
-  const templateValues =
+  const fromForm =
     completeness === null
       ? {}
       : templateValuesFromForm(completeness.kind, completeness.values, completeness.deferred);
+  // Заявку могли принять без проверки полноты: товар и тираж тогда есть только в её позициях,
+  // а без них письмо выходило пустым (бой .13). Значения входят в отпечаток источников, поэтому
+  // повтор после правки заявки собирает письмо заново.
+  const request = await deps.requests.get(requestId);
+  const fromItems = templateValuesFromItems(request?.items ?? []);
+  const templateValues = mergeTemplateValues(fromForm, fromItems);
   const cards = new Map<string, SupplierCard>();
   for (const card of await deps.suppliers.getCards(supplierIds)) cards.set(card.id, card);
   const suppliers = new Map<string, Supplier | null>();
@@ -235,12 +247,15 @@ function labelsOf(items: readonly SupplierRequestFieldRef[]): string {
   return items.map((item) => item.label).join('; ');
 }
 
-/** Предупреждение, когда в письмо не вошло ни продукция, ни тираж: оно ничего не сообщает. */
-const NOTHING_SPECIFIED_WARNING =
-  'Продукция не указана — письмо ничего не сообщает поставщику.';
-
-/** Поля, без которых письмо поставщику бессодержательно. */
-const ESSENTIAL_FIELD_IDS: readonly string[] = ['product', 'quantity'];
+/**
+ * Отказ без продукции (ни в форме, ни в позициях заявки): письмо без товара ничего не сообщает
+ * поставщику. Раньше оно показывалось с предупреждением, и сотрудник получал пустое письмо;
+ * теперь модель спрашивает товар и тираж и передаёт их в values.
+ */
+const NO_PRODUCT_REFUSAL =
+  'Товар не указан ни в заявке, ни в характеристиках заказа: письмо поставщику было бы ' +
+  'пустым и не показано. Спроси сотрудника, какой товар и какой тираж нужен, и вызови ' +
+  'инструмент снова с values (product и quantity; kind - вид запроса, если он ещё не определён).';
 
 /** Строка адреса для поставщика без почты: адрес не выдумываем, телефон показываем, если есть. */
 const NO_ADDRESS_LINE = 'адрес не найден, уточните контакт';
@@ -296,11 +311,7 @@ function supplierBlock(input: {
   omitted: readonly SupplierRequestFieldRef[];
   blank: readonly SupplierRequestFieldRef[];
 }): string {
-  // Ни продукции, ни тиража: письмо готовим (решение владельца), но предупреждаем первой строкой.
-  const blankIds = new Set<string>(input.blank.map((item) => item.id));
-  const nothingSpecified = ESSENTIAL_FIELD_IDS.every((id) => blankIds.has(id));
   const lines = [
-    ...(nothingSpecified ? [NOTHING_SPECIFIED_WARNING] : []),
     `Поставщик: ${input.name}`,
     `Кому: ${input.address}`,
     `Тема: ${input.subject}`,
@@ -458,6 +469,10 @@ export const prepareSupplierRequestText = defineTool<TextInput, TextOutput, Orde
       await mergeEmployeeValues(deps, input);
     }
     const sources = await loadSources(deps, input.requestId);
+    // Без товара письмо не показывается и не учитывается как подготовленное: до любой записи.
+    if (!hasProduct(sources.templateValues)) {
+      throw new DomainError('invalid_input', NO_PRODUCT_REFUSAL);
+    }
     // Явная просьба повторить письмо (в т.ч. прежним) получает новые ключи сообщений, иначе чат
     // счёл бы такое же письмо повтором шага и не показал его.
     const isRepeat = input.reshow === true || input.includePreviouslyChosen === true;

@@ -53,11 +53,15 @@ import {
   type DocxLayoutClient,
 } from '../docx-pages-client';
 import { installAnswerLimits } from './answer-limits';
+import { installModelUsageAccounting } from './model-usage';
 import { applyChatDraftStreaming } from './chat-draft-streaming';
 import { HttpDocumentFormsClient } from '../document-forms-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { configureFillReportGuard } from './fill-report-guard';
 import { withPriceCopyTools } from './price-copy-tools';
+import { RepeatCallGuard } from './repeat-call-guard';
+import { configureInterruptedTurn } from './interrupted-turn-wrap';
+import { markTurnInterrupted } from '../agents/order-calc/active-request';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
 import { HttpPriceColumnClient } from '../price-column-client';
@@ -163,6 +167,9 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // (этап 9t). Обёртки рантайма ставятся здесь: до его создания сборка доходит именно через эту
   // функцию, а флаг читается при каждом вызове (false - прежнее поведение платформы).
   installAnswerLimits();
+  // Учёт расхода модели за OpenRouter (10.12.2026): входные токены потока и стоимость обычных
+  // ответов поправляются в сети клиента модели, до разбора платформой (см. model-usage.ts).
+  installModelUsageAccounting(config.modelPrices);
   // Ответ без потокового черновика (patch-147): `services.chat` - тот же объект, что канал насоса
   // чата; снимаем у него `updateMessage` до обёрток каналов инструментов ниже. Выключает только
   // явное `false`: без значения черновик как прежде.
@@ -340,6 +347,11 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     siteExport,
   });
   const proposals = wireMailProposals(ctx, orderCalc, mailConnected);
+  // patch-152 (часть 2): ход, упавший ошибкой или законченный вопросом защиты от повторов, не
+  // продолжается следующим ходом молча - агент заказов помнит прерванный ход по активной заявке.
+  const markInterrupted = (threadId: string): Promise<void> =>
+    markTurnInterrupted(orderCalc, threadId);
+  configureInterruptedTurn({ onInterrupted: markInterrupted, log: services.log });
   wireAccessAndHandoff(ctx, { prices, documents, orderCalc }, supplierCards?.deps, proposals);
   wireCommon(ctx, [prices, documents, orderCalc, siteExport], parser);
   // Только «Документы»: у заявок и прайсов сканы остаются табличными
@@ -392,7 +404,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     }),
   });
   return {
-    declarations: declarationsOf(ctx, cardsOption, proposals !== undefined),
+    declarations: declarationsOf(ctx, cardsOption, proposals !== undefined, markInterrupted),
     deps: {
       [PRICES_AGENT_ID]: prices,
       [DOCUMENTS_AGENT_ID]: documents,
@@ -899,6 +911,7 @@ function declarationsOf(
   ctx: Context,
   cardsOption: { supplierCards?: SupplierCardsAgentOptions },
   proposalsReady: boolean,
+  onAsked: (threadId: string) => Promise<void>,
 ): ProjectAgents['declarations'] {
   const { config, project, services, ports } = ctx;
   const dataScript = services.scriptSandbox === undefined ? {} : { dataScript: true };
@@ -980,7 +993,9 @@ function declarationsOf(
   // Этап 9v: предупреждения о картинках по слайдам; false (VISION_TEXT_FIRST) - прежний промпт.
   const imageWarnings = config.vision.textFirst;
   const finalOnly = project.REPLY_REASONING_GUARD_ENABLED === 'true';
-  return restored.map((declaration) => withMinpromtorgTools({
+  // patch-152: петля одинаковых вызовов с той же ошибкой останавливается кодом у всех агентов.
+  const repeatGuard = new RepeatCallGuard((event, fields) => services.log(event, fields), onAsked);
+  return restored.map((declaration) => repeatGuard.wrapDeclaration(withMinpromtorgTools({
     // Этап 9t: xlsx-копия прайса собирается кодом, скрипт получает совет при большом выводе
     ...withPriceCopyTools(withScanFlowTools(declaration, { enabled: scanFlow }), {
       copy: project.PRICE_EDIT_FIRST_ENABLED === 'true',
@@ -1000,7 +1015,7 @@ function declarationsOf(
       `\n${REPLY_LANGUAGE_PROMPT_RULE}\n` +
       // patch-147: рассуждения и план - не в ответ (без флага промпт прежний байт в байт).
       (finalOnly ? `${REPLY_FINAL_ONLY_PROMPT_RULE}\n` : ''),
-  }));
+  })));
 }
 
 

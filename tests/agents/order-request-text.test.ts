@@ -324,20 +324,20 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
     expect(JSON.stringify(await loadSent(h.deps, REQUEST_ID))).not.toContain('RFQ');
   });
 
-  test('значения из пространства полноты; без них - пустые места и список', async () => {
+  test('значения из пространства полноты; без них - из позиций заявки и список', async () => {
     const empty = await prepareSupplierRequestText.execute(
       { requestId: REQUEST_ID },
       h.deps,
       contextOf(MAIL_OWNER),
     );
-    expect(empty.blankFields).toContain('Продукция');
-    expect(empty.blankFields).toContain('Тираж, шт.');
+    // Проверки полноты не было: товар и тираж берутся из позиции заявки (Арматура, 100 м).
+    expect(empty.blankFields).not.toContain('Продукция');
+    expect(empty.blankFields).not.toContain('Тираж, шт.');
     const shown = shownTexts(h.deps)[0] ?? '';
-    // Ничего не указано: предупреждение первой строкой, письмо всё равно готово.
-    expect(shown.split('\n')[0]).toBe(
-      'Продукция не указана — письмо ничего не сообщает поставщику.',
-    );
-    expect(shown).toContain('В письме нет (не указано): Продукция;');
+    expect(shown.split('\n')[0]).toBe('Поставщик: МеталлТорг');
+    expect(fencedBody(shown)).toContain('Продукция Арматура\nТираж, шт. 100 м\n');
+    expect(subjectLine(shown)).toBe('Запрос КП: Арматура, 100 м');
+    expect(shown).toContain('В письме нет (не указано): Желаемый срок изготовления;');
     expect(shown).toContain('Допишите в текст, если эти сведения есть.');
     expect(shown).not.toContain('Заполните перед отправкой');
     expect(shown).not.toContain('_____');
@@ -500,6 +500,8 @@ describe('prepareSupplierRequestText: отказы и особые случаи'
   });
 
   test('смесь с почтой и без: текст готов всем, адрес не выдуман', async () => {
+    // Заявки req-3 в хранилище нет: товар - из характеристик заказа, иначе отказ «спроси товар».
+    await saveOrderValues(h.deps, { product: 'Кружка', quantity: '10' }, 'req-3');
     await saveSelection(h.deps, {
       requestId: 'req-3',
       supplierIds: ['s1', 's3'],
@@ -537,6 +539,8 @@ describe('prepareSupplierRequestText: отказы и особые случаи'
     await h.deps.suppliers.upsert({ id: 'd2', name: 'Черновик-d2' });
     await h.deps.suppliers.saveCard(draft('d1', '+7 495 000-00-01'));
     await h.deps.suppliers.saveCard(draft('d2'));
+    // Заявки req-4 в хранилище нет: товар - из характеристик заказа, иначе отказ «спроси товар».
+    await saveOrderValues(h.deps, { product: 'Кружка', quantity: '10' }, 'req-4');
     await saveSelection(h.deps, {
       requestId: 'req-4',
       supplierIds: ['d1', 'd2'],
@@ -598,6 +602,8 @@ describe('prepareSupplierRequestText: отказы и особые случаи'
   });
 
   test('два сотрудника ведут разные заявки: у каждого свой владелец ящика', async () => {
+    // Заявки req-2 в хранилище нет: товар - из характеристик заказа, иначе отказ «спроси товар».
+    await saveOrderValues(h.deps, { product: 'Кружка', quantity: '10' }, 'req-2');
     await saveSelection(h.deps, {
       requestId: 'req-2',
       supplierIds: ['s1'],

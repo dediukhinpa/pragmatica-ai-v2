@@ -50,6 +50,13 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // patch-147: вызов пополнения базы без просьбы о базе в реплике хода - штатный отказ маршрута
   // (модель уводится в заявку), только причина без текста.
   supplier_discovery_not_base_request: 'info',
+  // patch-152: петля одинаковых вызовов с той же ошибкой остановлена кодом. «Остановитесь» модели -
+  // warning (модель зациклилась), вопрос сотруднику вместо ответа - serious (ход не довели).
+  agent_repeated_call_stopped: 'warning',
+  agent_repeated_call_asked: 'serious',
+  // patch-152, часть 2: отметка прерванного хода по заявке не записалась - следующий ход может
+  // продолжить заявку молча; ход сотрудника при этом не меняется.
+  interrupted_turn_mark_failed: 'warning',
   // patch-147, фильтр 2а: поиск по прайсам в отборе списка/анкеты не удался - отбор идёт по
   // категориям, сотруднику сказано «прайсы проверить не удалось»: деградация, не потеря ответа.
   supplier_filter_prices_failed: 'warning',
@@ -77,6 +84,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_digest_pick_failed: 'warning',
   // patch-147: сбой шага агентного чтения - прежний второй проход по словам.
   supplier_digest_next_failed: 'warning',
+  // patch-150: шаг агентного чтения (числа: предложено, выбрано, прочитано) и его итог.
+  supplier_digest_next_step: 'info',
+  supplier_digest_next_done: 'info',
   supplier_digest_embed_failed: 'warning',
   supplier_digest_page_failed: 'info',
   // patch-145: сводки схемы v2 не успели к потолку времени вызова (только числа); список
