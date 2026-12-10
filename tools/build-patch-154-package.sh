@@ -126,10 +126,11 @@ TODO_MARK="TODO(154)"
 CLI_FILE="src/background-cli.ts"
 # Слова, которые OWNER-RUNBOOK.md обязан назвать: проверки, копия .env, откат и живая проверка
 # .17 (анкета: вызов issueSupplierUpdateForm и повторная отправка; поиск для базы:
-# findSuppliersForBase; события tool_summary_* страховки итога без вызова).
+# findSuppliersForBase; события tool_summary_* страховки итога без вызова; cost_usd по ценам
+# DeepSeek V4 Pro).
 RUNBOOK_WORDS=(printenv env-before-patch154 --rollback CHAT_DRAFT_STREAMING
   PSEUDONYMIZER_THREAD_PER_CALL issueSupplierUpdateForm "отправь повторно" findSuppliersForBase
-  tool_summary_ TOOL_SUMMARY_GUARD_ENABLED)
+  tool_summary_ TOOL_SUMMARY_GUARD_ENABLED cost_usd "V4 Pro")
 # Новые имена deploy/.env.example, которые только описывают умолчание кода: compose их app не
 # передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. У .17 - флаг
 # страховки итога без вызова инструмента (по умолчанию включён кодом).
