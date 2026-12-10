@@ -240,14 +240,7 @@ const BUILT_SHEETS: ReadonlyArray<[string, () => TableSheet[]]> = [
         },
         label: 'Заявка',
         cards: [CARD],
-        web: [
-          {
-            supplierId: 'card-1',
-            field: 'Срок',
-            value: LONG,
-            source: 'https://example.test/page',
-          },
-        ],
+        web: new Map([['card-1', [`Срок: ${LONG} - из интернета (https://example.test/page)`]]]),
       }),
   ],
 ];

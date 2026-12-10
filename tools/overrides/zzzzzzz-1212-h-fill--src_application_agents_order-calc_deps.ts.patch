@@ -1,0 +1,30 @@
+--- src/application/agents/order-calc/deps.ts
++++ src/application/agents/order-calc/deps.ts
+@@ -87,6 +87,11 @@
+   /** Файл-таблица сводки по КП. Без неё sendQuoteSummary отвечает not_configured. */
+   tableExporter?: TableExporter | undefined;
+   /**
++   * Дозаполнение показанного списка из интернета (patch-167): строки по `supplierId` для файла
++   * карточек и досье. Нет порта - файл без дозаполнения, как раньше.
++   */
++  supplierListFill?: SupplierListFillPort | undefined;
++  /**
+    * Разбор вложений ответов (xlsx, xls, docx, doc, pptx, rtf, pdf). Без него - not_configured.
+    * Им же читаются вложения задач и сделок при приёме заявки (`attachments`): отдельного
+    * парсера для них нет.
+@@ -497,3 +502,15 @@
+ export function reminderThreadId(requestId: string): string {
+   return `${ORDER_CALC_AGENT_ID}-reminder:${requestId}`;
+ }
++
++/**
++ * Порт дозаполнения списка (patch-167): по строкам показанного списка заявки - строки «сведение:
++ * значение - из интернета, не проверено (адрес, дата)» по `supplierId`. Реализация - в сборке.
++ */
++export interface SupplierListFillPort {
++  linesFor(
++    context: ToolContext,
++    requestId: string,
++    entries: readonly ShortlistEntry[],
++  ): Promise<ReadonlyMap<string, readonly string[]>>;
++}

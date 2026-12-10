@@ -2285,6 +2285,7 @@ measure() {
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
     -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro" \
     -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro" \
+    -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
@@ -2587,6 +2588,7 @@ measure() {
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
     -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro" \
     -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro" \
+    -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
@@ -2852,6 +2854,7 @@ MOUNTS=(
   -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro"
   -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro"
   -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro"
+  -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro"
   -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro"
   -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro"
   -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro"

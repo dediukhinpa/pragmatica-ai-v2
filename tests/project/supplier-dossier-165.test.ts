@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import {
   MemoryAuditRepository,
   MemoryPairNoteStore,
@@ -12,6 +12,8 @@ import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sou
 import {
   SHORTLIST_CARDS_TTL_MS,
   grantShortlistCards,
+  sendShortlistCards,
+  settleShortlistFills,
 } from '../../src/agents/order-calc/shortlist-cards-file';
 import { workSubject } from '../../src/agents/shared/work-owner.owned';
 import { loadProposal, saveProposal } from '../../src/agents/order-calc/state';
@@ -26,13 +28,10 @@ import {
   SUPPLIER_DOSSIER_TOOL,
   WEB_NOT_COLLECTED_TEXT,
   WEB_NOT_FOUND_TEXT,
-  WEB_SOURCE_NONE,
   buildCompositionSheet,
   buildWebSheet,
-  configureSupplierDossier,
   sendSupplierDossier,
   withSupplierDossierTool,
-  type DossierWebLine,
 } from '../../src/supplier-dossier';
 import {
   DOSSIER_INTENT_MAX_AGE_MS,
@@ -142,7 +141,6 @@ beforeEach(async () => {
   });
 });
 
-afterEach(() => configureSupplierDossier({}));
 
 describe('досье по показанному списку', () => {
   test('с правом: все поставщики, ФИО полностью, телефон, почта; модели - числа', async () => {
@@ -229,23 +227,27 @@ describe('досье по показанному списку', () => {
 
   test('строки из интернета - по поставщику, с адресом; сбой их не отменяет досье', async () => {
     await show(turn('op-1'));
-    configureSupplierDossier({
-      webLines: async (_deps, _context, entries) =>
-        entries.map((entry) => ({
-          supplierId: entry.supplierId,
-          field: 'Срок',
-          value: `срок-${entry.supplierId}`,
-          source: `https://page.test/${entry.supplierId}`,
-        })),
-    });
+    const asked: string[] = [];
+    deps.supplierListFill = {
+      linesFor: async (_context, requestId, entries) => {
+        asked.push(requestId);
+        return new Map(
+          entries.map((entry) => [
+            entry.supplierId,
+            [`Срок: срок-${entry.supplierId} (https://page.test/${entry.supplierId})`],
+          ]),
+        );
+      },
+    };
     await send(turn('op-2'));
-    expect(dossiers().at(-1)).toContain('интернет: https://page.test/s1');
-    expect(dossiers().at(-1)).toContain('срок-s1');
-    configureSupplierDossier({
-      webLines: async () => {
+    expect(asked).toEqual([REQUEST_ID]);
+    expect(dossiers().at(-1)).toContain('https://page.test/s1');
+    expect(dossiers().at(-1)).toContain('срок-s2');
+    deps.supplierListFill = {
+      linesFor: async () => {
         throw new Error('сбой');
       },
-    });
+    };
     expect((await send(turn('op-3'))).status).toBe('sent');
     expect(events).toContain('supplier_dossier_web_failed');
     expect(dossiers().at(-1)).toContain(WEB_NOT_FOUND_TEXT);
@@ -285,22 +287,18 @@ describe('листы досье', () => {
     ]);
   });
 
-  test('«Из интернета»: место под каждого поставщика, чужие и без адреса - нет', () => {
-    const SOURCE = 'https://a.test';
+  test('«Из интернета»: место под каждого поставщика, чужие и пустые строки - нет', () => {
     const empty = buildWebSheet(entries, undefined);
     expect(empty.rows).toHaveLength(3);
-    expect(empty.rows[0]?.slice(3)).toEqual([WEB_NOT_COLLECTED_TEXT, WEB_SOURCE_NONE]);
-    const lines: DossierWebLine[] = [
-      { supplierId: 's1', field: 'Сайт', value: 'site.test', source: SOURCE },
-      { supplierId: 's1', field: 'Телефон', value: '+7 1', source: SOURCE },
-      { supplierId: 's1', field: 'Срок', value: '5 дней', source: ' ' },
-      { supplierId: 'чужой', field: 'Сайт', value: 'x', source: 'https://x.test' },
-    ];
+    expect(empty.rows[0]?.[2]).toBe(WEB_NOT_COLLECTED_TEXT);
+    const lines = new Map([
+      ['s1', ['Сайт: site.test - из интернета', 'Телефон: +7 1 - из интернета', ' ']],
+      ['чужой', ['Сайт: x.test']],
+    ]);
     const full = buildWebSheet(entries, lines);
     expect(full.rows.filter((row) => row[1] === 's1')).toHaveLength(2);
     expect(JSON.stringify(full.rows)).not.toContain('x.test');
-    expect(JSON.stringify(full.rows)).not.toContain('5 дней');
-    expect(full.rows.at(-1)?.[3]).toBe(WEB_NOT_FOUND_TEXT);
+    expect(full.rows.at(-1)?.[2]).toBe(WEB_NOT_FOUND_TEXT);
     expect(JSON.stringify(full.rows)).toContain('+7 1');
   });
 });
@@ -409,5 +407,89 @@ describe('другая категория и другая формулировк
     for (const text of ['Сотрудник ПосудаТест', 'c2@cups.test', 'Кружки-веб', CARD_EXTERNAL_TEXT]) {
       expect(file).toContain(text);
     }
+  });
+});
+
+describe('дозаполнение в файле карточек (patch-167)', () => {
+  const cardFiles = (): string[] =>
+    deps.chat.outbox.flatMap((record) =>
+      'file' in record && record.file.name.startsWith('Карточки_')
+        ? [new TextDecoder().decode(record.file.content as Uint8Array)]
+        : [],
+    );
+
+  test('строки порта - в колонке «Дополнительные сведения» по своему поставщику', async () => {
+    const seen: string[][] = [];
+    deps.supplierListFill = {
+      linesFor: async (_context, _requestId, entries) => {
+        seen.push(entries.map((entry) => entry.supplierId));
+        return new Map([['s2', ['Почта: zakaz@example.test (https://example.test, 2026-12-10)']]]);
+      },
+    };
+    // Показ не ждёт дозаполнения: файл без сведений уходит сразу, вопрос выбора - до него.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const inner = deps.supplierListFill;
+    deps.supplierListFill = {
+      linesFor: async (context, requestId, entries) => {
+        await gate;
+        return inner.linesFor(context, requestId, entries);
+      },
+    };
+    await show(turn('op-1'));
+    expect(cardFiles()).toHaveLength(1);
+    expect(cardFiles()[0]).not.toContain('zakaz@');
+    release();
+    await settleShortlistFills();
+    // Нашлось - тот же файл ещё раз, со сведениями; сам ход сигнала не передаёт.
+    expect(cardFiles()).toHaveLength(2);
+    expect(seen.at(-1)).toEqual(['s1', 's2']);
+    const file = cardFiles().at(-1) ?? '';
+    expect(file).toContain('Дополнительные сведения');
+    const row = file.split('\n').find((line) => line.startsWith('Болтик;'));
+    expect(row).toContain('zakaz@example.test');
+    expect(file.split('\n').find((line) => line.startsWith('МеталлТорг;'))).not.toContain(
+      'zakaz@',
+    );
+  });
+
+  test('в дозаполнение идут только показанные строки списка', async () => {
+    const seen: string[][] = [];
+    deps.supplierListFill = {
+      linesFor: async (_context, _requestId, entries) => {
+        seen.push(entries.map((entry) => entry.supplierId));
+        return new Map();
+      },
+    };
+    await show(turn('op-1'));
+    const proposal = (await loadProposal(deps, REQUEST_ID)) as ShortlistProposal;
+    const [first] = proposal.entries;
+    if (first === undefined) throw new Error('список пуст');
+    const added = { ...first, supplierId: 's3', name: 'НеПоказан' };
+    await saveProposal(deps, { ...proposal, entries: [...proposal.entries, added] });
+    await settleShortlistFills();
+    await sendShortlistCards.execute({ requestId: REQUEST_ID }, deps, turn('op-2'));
+    expect(seen.at(-1)).toEqual(['s1', 's2']);
+  });
+
+  test('порт упал - файл карточек всё равно уходит, без сведений', async () => {
+    deps.supplierListFill = {
+      linesFor: async () => {
+        throw new Error('сбой');
+      },
+    };
+    await show(turn('op-1'));
+    await settleShortlistFills();
+    expect(cardFiles()).toHaveLength(1);
+    expect(events).toContain('shortlist_cards_fill_failed');
+  });
+
+  test('ничего не нашлось - второго файла нет', async () => {
+    deps.supplierListFill = { linesFor: async () => new Map([['s1', []]]) };
+    await show(turn('op-1'));
+    await settleShortlistFills();
+    expect(cardFiles()).toHaveLength(1);
   });
 });

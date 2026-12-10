@@ -66,6 +66,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_contacts_audit_failed: 'warning',
   supplier_dossier_audit_failed: 'warning',
   supplier_dossier_web_failed: 'warning',
+  // patch-167: итог дозаполнения списка из интернета - только числа.
+  supplier_list_fill: 'info',
   // patch-147, фильтр 2а: поиск по прайсам в отборе списка/анкеты не удался - отбор идёт по
   // категориям, сотруднику сказано «прайсы проверить не удалось»: деградация, не потеря ответа.
   supplier_filter_prices_failed: 'warning',
@@ -362,6 +364,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   shortlist_xlsx_note_failed: 'warning',
   shortlist_profiles_failed: 'warning',
   shortlist_cards_failed: 'warning',
+  // patch-167: дозаполнение файла карточек после показа не удалось (файл без него уже ушёл).
+  shortlist_cards_fill_failed: 'warning',
   shortlist_cards_audit_failed: 'warning',
   // Дополнение с сайтов и запас времени хода: список уходит и без них, с пометкой.
   shortlist_web_details: 'info',
