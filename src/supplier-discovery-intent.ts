@@ -107,6 +107,36 @@ export async function noteDiscoveryIntent(
   await writeState(store, DISCOVERY_INTENT_NAMESPACE, threadId, record, { done: true });
 }
 
+/** Стабильное имя системного блока-принуждения к поиску для базы (patch-154). */
+export const DISCOVERY_FORCE_BLOCK_ID = 'force_discovery';
+
+/**
+ * Блок хода для реплики с просьбой о базе (patch-154): модель за один шаг без инструмента
+ * пересказала прошлый итог поиска из истории. Выбора инструмента в платформе нет, поэтому код
+ * говорит прямо; страховка итога (`tool-summary-guard.ts`) ловит, если не помогло.
+ */
+export const DISCOVERY_FORCE_TEXT =
+  '[Справка системы: в реплике этого хода сотрудник прямо просит поиск поставщиков для базы.] ' +
+  'Если инструмент findSuppliersForBase доступен, вызови его до ответа (query - товар из ' +
+  'реплики): кандидатов, числа и «заведи N» даёт только он. Прошлые ответы из истории не ' +
+  'пересказывай - это не результат этого хода.';
+
+/**
+ * Есть ли у треда свежая реплика с просьбой о базе, ещё не привязанная к ходу (её записал хук
+ * входящих в начале этого хода). Только чтение: привязку делает первый вызов инструмента.
+ */
+export async function pendingBaseRequest(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+): Promise<boolean> {
+  const parsed = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
+  if (!parsed.success) return false;
+  const record = parsed.data;
+  if (record.turn !== undefined || !record.base) return false;
+  return now.getTime() - Date.parse(record.at) <= DISCOVERY_INTENT_MAX_AGE_MS;
+}
+
 /** Почему реплика хода не открыла режим: для журнала, без текста. */
 export type IntentMiss = 'no_record' | 'other_turn' | 'stale' | 'no_marker';
 

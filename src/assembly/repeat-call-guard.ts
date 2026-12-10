@@ -22,6 +22,10 @@ import {
  *    вопросом сотруднику (`ToolSuspension`), ответ сотрудника вернётся модели результатом.
  * Законные повторы не трогаются: успешный ответ сбрасывает счёт (поллинг статусов), другие
  * аргументы - другой счёт, другая ошибка - счёт заново.
+ * Инструмент с побочным эффектом и ключом-предшественником (saveIntakeRequest) считается и на
+ * успехе: повтор уже выполненного действия возвращает ответ из хранилища ключей, не доходя до
+ * `execute`, поэтому петля «тот же успешный вызов» видна только в `idempotencyPredecessor`. Для
+ * действия повтор с теми же аргументами за ход законным не бывает: эффекта он не даёт.
  */
 
 /** На каком одинаковом вызове с той же ошибкой модель получает «остановитесь». */
@@ -37,6 +41,12 @@ const MAX_REASON_CHARS = 300;
 const KEY_SEPARATOR = '\u0000';
 /** Подпись не-доменной ошибки: её текст модели не показывается, сравниваем по классу. */
 const UNEXPECTED_SIGNATURE = 'unexpected';
+/** Подпись успешно выполненного действия (только для инструментов с побочным эффектом). */
+const DONE_SIGNATURE = 'done';
+/** Вопрос сотруднику, если петля шла по уже выполненному действию. */
+const DONE_QUESTION_TEXT =
+  'Это действие уже выполнено, но дальше продвинуться не получилось. Напишите, пожалуйста, ' +
+  'что сделать дальше - и я продолжу.';
 
 /** Уточняющие вопросы сотруднику по инструментам, где недостающее известно заранее. */
 const TOOL_QUESTIONS: Readonly<Record<string, string>> = {
@@ -67,6 +77,15 @@ export function repeatStopText(toolName: string, message: string): string {
   );
 }
 
+/** Текст для модели вместо 3-го повтора уже выполненного действия. */
+export function repeatDoneText(toolName: string): string {
+  return (
+    `ОСТАНОВИТЕСЬ: ${toolName} с этими же аргументами уже выполнен в этом ходе, повтор вернёт ` +
+    'тот же результат. Не вызывайте его снова: переходите к следующему шагу по полученному ' +
+    'ответу или задайте сотруднику вопрос и закончите ход.'
+  );
+}
+
 /** Вопрос сотруднику, которым код заканчивает ход после «остановитесь». */
 export function repeatQuestionText(toolName: string, message: string): string {
   const known = TOOL_QUESTIONS[toolName];
@@ -92,6 +111,8 @@ function signatureOf(error: unknown): { signature: string; message: string } | u
 /** Счёт одинаковых неудачных вызовов по ходам. Один на процесс (сборку агентов). */
 export class RepeatCallGuard {
   private readonly turns = new Map<string, Map<string, FailureRecord>>();
+  /** Входы вызовов, учтённых в `idempotencyPredecessor`: `execute` того же вызова их не считает. */
+  private readonly counted = new WeakSet<object>();
 
   /**
    * @param log журнал защиты.
@@ -121,7 +142,7 @@ export class RepeatCallGuard {
         await this.precheck(where, tool.name, input);
         try {
           const output = await tool.execute(input, deps, context);
-          this.forget(where, tool.name, input);
+          this.succeeded(where, tool, input);
           return output;
         } catch (error) {
           throw this.failure(where, tool.name, input, error);
@@ -134,6 +155,7 @@ export class RepeatCallGuard {
       wrapped.idempotencyPredecessor = async (input, deps, threadId, turnNumber) => {
         const where = { agentId, threadId, turn: turnNumber ?? 1 };
         await this.precheck(where, tool.name, input);
+        if (tool.sideEffect === true) this.noteRepeatOfDone(where, tool.name, input);
         try {
           return await predecessor.call(tool, input, deps, threadId, turnNumber);
         } catch (error) {
@@ -154,13 +176,41 @@ export class RepeatCallGuard {
     } catch {
       // Отметка вторична: вопрос сотруднику важнее.
     }
-    throw new ToolSuspension(repeatQuestionText(toolName, record.message));
+    const question =
+      record.signature === DONE_SIGNATURE
+        ? DONE_QUESTION_TEXT
+        : repeatQuestionText(toolName, record.message);
+    throw new ToolSuspension(question);
   }
 
-  /** Успешный вызов: счёт этой пары сбрасывается (законный повтор, поллинг). */
-  private forget(where: TurnWhere, toolName: string, input: unknown): void {
+  /**
+   * Успешный вызов. Чтение: счёт пары сбрасывается (законный повтор, поллинг). Действие:
+   * запоминается как выполненное (первый успех; повторы из хранилища считает предшественник).
+   */
+  private succeeded(where: TurnWhere, tool: AnyToolDefinition, input: unknown): void {
+    const key = callKeyOf(tool.name, input);
+    if (key === undefined) return;
+    if (tool.sideEffect !== true || tool.idempotencyPredecessor === undefined) {
+      this.recordsOf(where, false)?.delete(key);
+      return;
+    }
+    if (typeof input === 'object' && input !== null && this.counted.has(input)) return;
+    this.recordsOf(where, true)?.set(key, { signature: DONE_SIGNATURE, message: '', count: 1 });
+  }
+
+  /** Повтор уже выполненного действия с теми же аргументами: на пороге - «остановитесь». */
+  private noteRepeatOfDone(where: TurnWhere, toolName: string, input: unknown): void {
     const key = callKeyOf(toolName, input);
-    if (key !== undefined) this.recordsOf(where, false)?.delete(key);
+    if (key === undefined) return;
+    const records = this.recordsOf(where, false);
+    const previous = records?.get(key);
+    if (records === undefined || previous?.signature !== DONE_SIGNATURE) return;
+    const count = previous.count + 1;
+    records.set(key, { ...previous, count });
+    if (typeof input === 'object' && input !== null) this.counted.add(input);
+    if (count !== REPEAT_STOP_AT) return;
+    this.log?.(REPEAT_STOPPED_EVENT, { agent: where.agentId, tool: toolName, count });
+    throw new DomainError('invalid_input', repeatDoneText(toolName));
   }
 
   /** Учесть ошибку; вернуть, что бросить: исходную ошибку или «остановитесь» на пороге. */
