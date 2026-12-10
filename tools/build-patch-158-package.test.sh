@@ -711,11 +711,11 @@ head_case "у patch.sh другое явное разрешение, чем у �
 head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика" \
   "PROJECT_APP_NEW_VARS в HEAD:deploy/patch-158/patch.sh не тот" \
   "set_list \"\$REPO/deploy/patch-158/patch.sh\" PROJECT_APP_NEW_VARS \"$NEW_KEY=true\""
+# Разделитель sed - #: в словах runbook бывает «/» (180/300 с).
 for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING \
   issueSupplierUpdateForm direct_tool_call "отправь повторно" "что такое анкета" \
   "${EXPECT_PAIRS[@]}"; do
   head_case "в runbook нет «$word»" "нет «$word»" \
-    # разделитель # - в словах runbook бывает «/»
     "sed -i 's#$word#xx#g' \"\$REPO/deploy/patch-158/OWNER-RUNBOOK.md\""
 done
 if [[ -n "$E1" ]]; then
