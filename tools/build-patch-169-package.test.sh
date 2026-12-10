@@ -48,7 +48,7 @@ VER_133="1.3.2-pragmatika.1"
 VER_G10A="1.1.13-pragmatika.3"
 REFS=(compose.yml compat.env compose.project.yml platform/compose.base.yml
   platform/PLATFORM-VERSION)
-# Выдуманная новая переменная app (у .32 новых нет): для случаев «списки не те».
+# Выдуманная новая переменная app (не из списков .32): для случаев «списки не те».
 NEW_KEY="SUPPLIER_FORM_NEW_ROWS"
 # Списки пакета - из patch.sh (их пишет tools/release-patch-169.sh по входу сборки).
 # src_list <ИМЯ>: объявление массива ИМЯ из patch.sh (с комментариями внутри) - в текущую среду.
@@ -231,7 +231,7 @@ for f in $({ grep -oE 'src/[A-Za-z0-9_/.-]+\.ts' "$REPO/deploy/patch-169/OWNER-R
 done
 cp "$HERE/transfer-images-169.sh" "$REPO/tools/"
 # compose.project.yml и .env.example prod - файлы боя со списками patch.sh: смены умолчаний,
-# убранные переменные, новые переменные app (у .32 списки пусты; строки - после списка тредов
+# убранные переменные, новые переменные app (у .32 - SUPPLIER_LIST_FILL_ENABLED; строки - после списка тредов
 # patch-145, описания - в конце .env.example).
 for pair in "${NEWDEF_PAIRS[@]}"; do
   name="${pair%%=*}"
@@ -475,7 +475,7 @@ PKG_WANT+="routes.tsv signatures.txt tools/check-routes.sh tools/route-flags.tsv
 PKG_WANT+="transfer-images-169.sh verify-signatures.sh "
 assert "состав пакета - ровно ожидаемые файлы (нет deploy, migration, db, package.json)" \
   "[[ '$PKG_LIST' == '$PKG_WANT' ]]"
-# compose.project.yml - в пакете, только если он заменяется (у .32 нет).
+# compose.project.yml - в пакете, только если он заменяется (у .32 - да).
 COPIES=("patch.sh|deploy/patch-169/patch.sh")
 ((PROJ_REPLACE == 0)) || COPIES+=("compose.project.yml|deploy/compose.project.yml")
 for pair in "${COPIES[@]}" \

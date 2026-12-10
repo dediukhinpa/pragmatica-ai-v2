@@ -35,7 +35,7 @@
 #   reference/1.3.3-pragmatika.31/deploy/<REFERENCE_FILES>   эталоны файлов боя (ревизия боя)
 #   images.lock, cosign.pub               образы по digest и открытый ключ
 #   compose.project.yml                   если списки PROJECT_APP_* не пусты (HEAD:deploy; у 169 -
-#                                         нет: новых переменных app нет)
+#                                         да: SUPPLIER_LIST_FILL_ENABLED)
 #   signatures.txt                        подтверждение подписей (если дан --signatures)
 #   MANIFEST.sha256                       контрольные суммы всех файлов пакета
 # Каталогов deploy/, migration/ и db/ в пакете нет. Образы в пакет не входят: их переносит
@@ -50,11 +50,11 @@
 # из ревизии боя - с закреплёнными суммами. HEAD:
 # пакеты @business-ai/* в package.json - 1.3.4; файлы REFERENCE_FILES (compose.yml, compat.env,
 # копия платформы с PLATFORM-VERSION 1.3.4) равны ревизии боя - патч их не заменяет;
-# compose.project.yml отличается от эталона боя только комментариями (списки PROJECT_APP_*
-# пусты, та же project_diff, что в patch.sh; в пакет он не кладётся); новых имён в
-# deploy/.env.example нет; db/, services/ и deploy/platform/ после ревизии боя не менялись
+# compose.project.yml отличается от эталона боя только строками PROJECT_APP_* (та же
+# project_diff, что в patch.sh; у .32 - новая SUPPLIER_LIST_FILL_ENABLED, файл в пакете); новые
+# имена в deploy/.env.example - только новые переменные app; db/, services/ и deploy/platform/ после ревизии боя не менялись
 # (миграций нет, documents и платформа остаются от patch-146). Списки ENV_LINES и PROJECT_APP_*
-# patch.sh равны спискам сборщика (пусты). OWNER-RUNBOOK.md называет printenv, копию .env,
+# patch.sh равны спискам сборщика. OWNER-RUNBOOK.md называет printenv, копию .env,
 # откат патча и живую проверку .32 (RUNBOOK_WORDS).
 #
 # OWNER-RUNBOOK.md без пометок «уточнить по итоговой ветке» (места под итоговый код
@@ -134,17 +134,17 @@ RUNBOOK_WORDS=(printenv env-before-patch169 --rollback CHAT_DRAFT_STREAMING
   PSEUDONYMIZER_THREAD_PER_CALL SUPPLIER_LIST_FILL_ENABLED "не проверено" "второй файл карточек"
   керамика пластилин .xls "без имён инструментов" "ничего не отправлять")
 # Новые имена deploy/.env.example, которые только описывают умолчание кода: compose их app не
-# передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. У .32 - флаг
-# дозаполнения списка из интернета (по умолчанию включён кодом, flagOn; compose app его не
-# передаёт).
-ENV_EXAMPLE_DOC_ONLY=(SUPPLIER_LIST_FILL_ENABLED)
+# передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. У .32 таких нет
+# (SUPPLIER_LIST_FILL_ENABLED передаёт compose.project.yml - PROJECT_APP_NEW_VARS ниже).
+ENV_EXAMPLE_DOC_ONLY=()
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
 # ДОЛЖНЫ совпадать с одноимёнными списками patch.sh (сравниваются построчно, с комментариями).
-# У .32 все пусты: новых переменных app нет (MODEL_PRICES_FILE - строка .env patch-152).
+# У .32 строк .env нет; новая переменная app compose.project.yml - выключатель дозаполнения
+# списка (умолчание true, как flagOn() в коде; SUPPLIER_LIST_FILL_ENABLED=false в .env - выкл.).
 ENV_LINES=()
 ENV_LINES_PAST_ALLOWED=()
 ENV_EXPECT_DEFAULT=()
-PROJECT_APP_NEW_VARS=()
+PROJECT_APP_NEW_VARS=(SUPPLIER_LIST_FILL_ENABLED=true)
 PROJECT_APP_NEW_DEFAULTS=()
 PROJECT_APP_DROPPED_VARS=()
 PROJECT_FILE="compose.project.yml"

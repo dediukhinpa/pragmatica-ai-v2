@@ -6,7 +6,8 @@
 Порядок:
 
 1. Бэкап (шаг 2): `.env` и файлы compose.
-2. Патч 169 (шаг 3): новый образ `app`. Строк `.env` и новых переменных нет.
+2. Патч 169 (шаг 3): новый образ `app` и `compose.project.yml` с выключателем дозаполнения
+   `SUPPLIER_LIST_FILL_ENABLED` (умолчание `true`). Строк `.env` нет.
 3. Проверка (шаг 4): переменные у `app`, дозаполнение досье и второй файл карточек, замены
    товаров, шаблон .xls, ответы без имён инструментов.
 
@@ -35,14 +36,24 @@
 - шаблон .xls открывается и заполняется как .xlsx (таблицы переносятся, оформление .xls - нет);
 - ответ сотруднику напрямую, без имён инструментов (точные имена вычищаются из ответа).
 
-Выключатель дозаполнения - `SUPPLIER_LIST_FILL_ENABLED` (новое имя в `.env.example`, только
-описание умолчания кода: по умолчанию включено; compose его `app` не передаёт, строку `.env`
-патч не пишет; `false` - выключатель на будущее, для него понадобится строка в compose).
+Выключатель дозаполнения - `SUPPLIER_LIST_FILL_ENABLED`: новая переменная `app` в
+`compose.project.yml` (`PROJECT_APP_NEW_VARS`, умолчание `true`, как в коде; описана в
+`.env.example`). Строку `.env` патч не пишет: без неё дозаполнение включено. Выключить (по
+решению владельца, без нового патча):
 
-Новых переменных `app` нет.
+```bash
+cd /opt/pragmatika-v2/deploy
+sudo cp -a .env ".env.before-list-fill-off-$(date +%Y%m%d-%H%M%S)"
+echo 'SUPPLIER_LIST_FILL_ENABLED=false' | sudo tee -a .env >/dev/null
+sudo HOTFIX_DOCX=0 bash hotfix/dc-v2.sh up -d --no-deps app
+sudo docker exec pragmatika-app-1 printenv SUPPLIER_LIST_FILL_ENABLED   # false
+```
 
-Файлы дерева: только `images.lock`. `compose.project.yml` и `.env` не меняются (патч всё равно
-делает копию `.env` - `env-before-patch169`); строка `MODEL_PRICES_FILE` от patch-152 остаётся
+Включить обратно - убрать эту строку из `.env` (или `=true`) и пересоздать `app` так же.
+
+Файлы дерева: `images.lock` и `compose.project.yml` (одна новая строка переменной `app`,
+прочее как на бою). `.env` не меняется (патч всё равно делает копию `.env` -
+`env-before-patch169`); строка `MODEL_PRICES_FILE` от patch-152 остаётся
 в `.env` как есть.
 
 Не меняется: строки `.env` и переменные прошлых патчей у `app` - patch-141, patch-144,
@@ -130,7 +141,8 @@ sudo bash patch.sh --images-tar "$I"; echo "код $?"
 ```
 
 В выводе preflight должны быть строки `ok`: `состав пакета` (lock `1.3.3-pragmatika.32`
-меняет только `app`, платформа 1.3.4, `compose.project.yml` не меняется, строк `.env` нет);
+меняет только `app`, платформа 1.3.4, `compose.project.yml` заменяется: новая переменная
+`SUPPLIER_LIST_FILL_ENABLED`, строк `.env` нет);
 `прежнее состояние` (lock patch-168); `боевые файлы compose`; `переменные до замены`
 (переменные patch-135, 141, 144, 145, 147 у `app` есть); `конфигурация compose` (отличается от
 боевой только образом `app`); `канал MAX`; `ресурсы`.
@@ -140,9 +152,11 @@ Preflight откажет (код 3, бой не тронут): бой не по�
 правлены по существу; lock пакета не меняет `app` или меняет что-то кроме `app` (в том числе
 `app-base`); нет подписей, нового или прежнего образа `app`; бой нездоров; мало диска или памяти.
 
-Применение: бэкап -> копия `.env` -> замена `images.lock` -> новый `app` (одно пересоздание).
+Применение: бэкап -> копия `.env` -> замена `images.lock` и `compose.project.yml` -> новый `app`
+(одно пересоздание).
 Проверки: образ равен lock; `docker compose ... exec app printenv <ИМЯ>`: переменные прошлых
-патчей - прежние; переменные ПДн и флаги прошлых патчей прежние
+патчей - прежние, `SUPPLIER_LIST_FILL_ENABLED` - `true` (или значение строки `.env`, если она
+уже есть); переменные ПДн и флаги прошлых патчей прежние
 (по хэшам); канал MAX выключен;
 `/ready` и боты; `documents` здоров; маршруты стека; выдержка 2 минуты. Любой сбой - автооткат.
 
@@ -169,7 +183,7 @@ sudo docker exec pragmatika-app-1 sh -c 'test -s "$MODEL_PRICES_FILE" && echo "�
 for v in DOCUMENTS_FILL_REPORT_MODE SUPPLIER_DIGEST_AGENTIC SUPPLIER_DIGEST_SHORTLIST \
   REPLY_REASONING_GUARD_ENABLED STEP_TEXT_ALL_AGENTS_ENABLED CHAT_DRAFT_STREAMING \
   CONTRACT_OFFER_KIND_MATCH MODEL_DIRECT_ROUTE_THREADS PSEUDONYMIZER_THREAD_PER_CALL \
-  EMBEDDINGS_TIMEOUT_MS; do
+  EMBEDDINGS_TIMEOUT_MS SUPPLIER_LIST_FILL_ENABLED; do
   printf '%s=%s\n' "$v" "$(sudo docker exec pragmatika-app-1 printenv "$v")"
 done
 ```
@@ -179,7 +193,8 @@ done
 (строки `.env` .10: `reply`, `true`, `true`, `true`, `true`, `false`;
 `CONTRACT_OFFER_KIND_MATCH=true`, список тредов целиком, `PSEUDONYMIZER_THREAD_PER_CALL=true`);
 `EMBEDDINGS_TIMEOUT_MS` не меньше 60000 (пусто - умолчание платформы 60000, тоже годится).
-Меньше 60000 - сказать разработчику до живой проверки 7.2.
+Меньше 60000 - сказать разработчику до живой проверки 7.2. `SUPPLIER_LIST_FILL_ENABLED=true`
+(новая переменная `.32`; пусто или другое значение - сказать разработчику).
 
 ### 7.2. Дозаполнение, замены, .xls, ответы (выполняет связной)
 
@@ -217,8 +232,10 @@ sudo docker logs --since 20m pragmatika-app-1 2>&1 \
 ssh -t pragmatika-ru 'cd ~/patch-169 && sudo bash patch.sh --rollback'
 ```
 
-Возвращает из бэкапа `images.lock` (и `.env` из копии `env-before-patch169`, патч его не
-меняет; строка `MODEL_PRICES_FILE` остаётся), поднимает `app` на прежнем образе, проверяет
+Возвращает из бэкапа `images.lock` и `compose.project.yml` (у `app` снова нет
+`SUPPLIER_LIST_FILL_ENABLED`), `.env` - из копии `env-before-patch169` (патч его не меняет;
+строка `MODEL_PRICES_FILE` остаётся; строку `SUPPLIER_LIST_FILL_ENABLED`, если её дописали
+после патча, удалить вручную - на .31 она ни на что не влияет), поднимает `app` на прежнем образе, проверяет
 `/ready`, боты, образы и переменные прошлых патчей у `app`. Повторный `--rollback` безопасен.
 База патчем не менялась - откат её не трогает.
 
@@ -227,7 +244,7 @@ ssh -t pragmatika-ru 'cd ~/patch-169 && sudo bash patch.sh --rollback'
 ```bash
 B="$(sudo ls -d /root/backups/before-169-* | tail -1)"
 cd /opt/pragmatika-v2/deploy
-sudo cp -a "$B/images.lock" "$B/.env" .
+sudo cp -a "$B/images.lock" "$B/compose.project.yml" "$B/.env" .
 sudo HOTFIX_DOCX=0 bash hotfix/dc-v2.sh up -d --no-deps app
 ```
 

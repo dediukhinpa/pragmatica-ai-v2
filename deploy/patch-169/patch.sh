@@ -204,9 +204,11 @@ ENV_EXPECT_DEFAULT=()
 # `      ИМЯ: ${ИМЯ:-умолчание}` переменных app: добавлены PROJECT_APP_NEW_VARS (ИМЯ=умолчание),
 # сменили умолчание PROJECT_APP_NEW_DEFAULTS (ИМЯ=новое умолчание), убраны
 # PROJECT_APP_DROPPED_VARS. Комментарии не в счёт. Все три списка пусты - compose.project.yml
-# не меняется и в пакете его быть не должно (так у .32). ДОЛЖНЫ совпадать со списками
-# tools/build-patch-169-package.sh.
-PROJECT_APP_NEW_VARS=()
+# не меняется и в пакете его быть не должно. ДОЛЖНЫ совпадать со списками
+# tools/build-patch-169-package.sh. У .32 - выключатель дозаполнения списка из интернета:
+# умолчание true (как flagOn() в коде), строку .env патч не пишет; SUPPLIER_LIST_FILL_ENABLED=false
+# в .env боя выключает.
+PROJECT_APP_NEW_VARS=(SUPPLIER_LIST_FILL_ENABLED=true)
 PROJECT_APP_NEW_DEFAULTS=()
 PROJECT_APP_DROPPED_VARS=()
 # Копия .env до правки - в каталоге бэкапа патча (рядом с копией deploy).

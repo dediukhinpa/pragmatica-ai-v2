@@ -3,7 +3,7 @@
 # меняются только образ app и images.lock; строк .env и новых переменных app нет; миграций нет)
 # без настоящего Docker: вместо docker - заглушка с памятью о контейнерах, их образах,
 # окружении, состоянии и времени старта. Списки пакета (ENV_LINES, ENV_EXPECT_DEFAULT,
-# PROJECT_APP_*) тест берёт из patch.sh (у .32 пусты). Бой «после
+# PROJECT_APP_*) тест берёт из patch.sh (у .32 - одна новая переменная app). Бой «после
 # patch-168» - синтетика: lock
 # пакета 145 с выдуманными образами app (.31) и pseudonymizer (.11) и настоящей основой
 # app-base 1.3.4; стенд вписывает в копию патча сумму своего lock (закреплённую сумму настоящего
@@ -520,7 +520,7 @@ done
   echo "      # новые переменные app (169)"
   for pair in "${NEW_PAIRS[@]}"; do compose_line "$pair"; done
 } >"$PKGG/compose.project.yml"
-# Заменяется ли compose.project.yml (списки PROJECT_APP_* не пусты); у .32 нет - в пакете его нет.
+# Заменяется ли compose.project.yml (списки PROJECT_APP_* не пусты); у .32 - да.
 PROJ_REPLACE=0
 ((${#NEW_PAIRS[@]} + ${#NEWDEF_PAIRS[@]} + ${#DROP_NAMES[@]} == 0)) || PROJ_REPLACE=1
 ((PROJ_REPLACE)) || rm "$PKGG/compose.project.yml"
@@ -850,8 +850,9 @@ if [[ -f "$BUILDER" ]]; then
   assert "сумма lock 168 у патча и сборщика одна (или обе - заглушки)" \
     "grep -qxF '  \"$VER_FROM=$KNOWN\"' '$BUILDER'"
 fi
-assert "строк .env, опор и новых переменных app у .32 нет" \
-  "[[ -z '${ENV_PAIRS[*]}${EXPECT_PAIRS[*]}${NEW_PAIRS[*]}${NEWDEF_PAIRS[*]}${DROP_NAMES[*]}' ]]"
+assert "у .32 строк .env и опор нет, новая переменная app - выключатель дозаполнения" \
+  "[[ -z '${ENV_PAIRS[*]}${EXPECT_PAIRS[*]}${NEWDEF_PAIRS[*]}${DROP_NAMES[*]}' \
+     && '${NEW_PAIRS[*]}' == 'SUPPLIER_LIST_FILL_ENABLED=true' ]]"
 dup=""
 for pair in "${ENV_PAIRS[@]}"; do
   [[ " ${EXPECT_PAIRS[*]%%=*} " != *" ${pair%%=*} "* ]] || dup+=" ${pair%%=*}"
