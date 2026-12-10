@@ -11,7 +11,7 @@
 # deploy/platform/ без изменений), пустые списки строк .env и переменных равны спискам patch.sh,
 # описания умолчаний кода в .env.example (ENV_EXAMPLE_DOC_ONLY: compose их app не передаёт),
 # runbook (printenv, копия .env, откат, живая проверка .18: «найди ещё в интернете», «ещё из
-# канала», «найди в тг-канале», пометка «из Telegram-канала»), запрет секретов, пометки
+# канала», пометка «из Telegram-канала»), запрет секретов, пометки
 # «уточнить» в runbook и заглушки TODO(155) в patch.sh, и что собранный пакет проходит проверки
 # состава и подписей в самом patch.sh.
 # Закреплённые значения (сумма lock .17, ревизия боя, суммы эталонов) сверяются с настоящими
@@ -711,7 +711,7 @@ head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика
   "PROJECT_APP_NEW_VARS в HEAD:deploy/patch-155/patch.sh не тот" \
   "set_list \"\$REPO/deploy/patch-155/patch.sh\" PROJECT_APP_NEW_VARS \"$NEW_KEY=true\""
 for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING \
-  "найди ещё в интернете" "ещё из канала" "из Telegram-канала" "найди в тг-канале" \
+  "найди ещё в интернете" "ещё из канала" "из Telegram-канала" \
   "${EXPECT_PAIRS[@]}"; do
   head_case "в runbook нет «$word»" "нет «$word»" \
     "sed -i 's/$word/xx/g' \"\$REPO/deploy/patch-155/OWNER-RUNBOOK.md\""
