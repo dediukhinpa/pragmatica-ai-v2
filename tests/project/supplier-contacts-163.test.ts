@@ -110,7 +110,7 @@ describe('инструмент', () => {
     expect(JSON.stringify(gateway.requests)).not.toContain('2328');
   });
 
-  test('права записи карточек не нужно: сотрудник с доступом к боту получает контакты', async () => {
+  test('права записи карточек не нужно: хватает доступа к боту', async () => {
     allowed = false;
     const { runtime, spec } = scriptedRuntime(declaration, host, [
       callTool('c1', 'showSupplierContacts', { id: CARD.id }),
