@@ -93,6 +93,13 @@ describe('признаки итога без вызова', () => {
     expect(fakeSummaryFamily(FAKE_SHORTLIST, new Set(['buildShortlist']))).toBeUndefined();
   });
 
+  test('patch-155: итог «ещё в интернете» после showMoreSuppliers - законный', () => {
+    const text = 'В интернете нашла 0 новых поставщиков: все найденные уже показаны.';
+    expect(fakeSummaryFamily(text, new Set(['showMoreSuppliers']))).toBeUndefined();
+    // Без вызова - по-прежнему подделка.
+    expect(fakeSummaryFamily(text, new Set())?.id).toBe('discovery');
+  });
+
   test('обычные ответы и справки не срабатывают', () => {
     const ordinary = [
       REAL_ANSWER,

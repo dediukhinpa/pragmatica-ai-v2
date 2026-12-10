@@ -106,6 +106,8 @@ const OWNED_ROOT_FILES = [
   'schedules.ts',
   // Этап 8z: общие ключи идентичности поставщика.
   'signatory-nominative.ts',
+  // patch-155: источник страницы «ещё» (интернет, канал, база).
+  'shortlist-paging-source.ts',
   'shortlist-paging.ts',
   'shortlist-paging-state.ts',
   'supplier-discovery.ts',

@@ -109,6 +109,19 @@ import {
   type ShortlistPageState,
 } from './shortlist-paging-state';
 import { SupplierIdentitySet, type SupplierIdentityInput } from './supplier-identity';
+import {
+  DEFAULT_PAGING_SOURCE,
+  PAGING_SOURCES,
+  WEB_NOT_CONFIGURED,
+  isPoolResultOf,
+  sourceExhausted,
+  sourceExhaustedNote,
+  sourceNoNewMessage,
+  sourceUnavailableMessage,
+  usesSource,
+  webFailureReason,
+  type PagingSource,
+} from './shortlist-paging-source';
 
 /**
  * «Ещё 10» (этап 8z): следующая страница шорт-листа без повторов.
@@ -186,10 +199,16 @@ export const SHORTLIST_PAGING_PROMPT =
   'варианты?», вызови showMoreSuppliers (requestId - заявка, по которой показан шорт-лист; ' +
   'count - сколько показать, по умолчанию 10; location - только если сотрудник называл ' +
   'город). Не собирай шорт-лист заново и не вызывай buildShortlist ради этого.\n' +
-  '- Порядок выбирает код: сначала невыданные подходящие поставщики из базы, затем из ' +
-  'Telegram-канала (если он подключён), остаток добирает интернет; показанные раньше не ' +
+  '- Без source порядок выбирает код: сначала невыданные подходящие поставщики из базы, ' +
+  'затем из Telegram-канала (если он подключён), остаток добирает интернет; показанные раньше не ' +
   'повторяются, номера продолжаются (11, 12...). Любое соотношение источников нормально, ' +
   'не объясняй его и не обещай больше, чем нашёл код.\n' +
+  '- Источник (patch-155): «ещё в интернете», «найди в интернете», «поищи ещё в сети» - ' +
+  "source='web'; «ещё из канала», «что есть в Telegram» - source='telegram'; «ещё из базы» - " +
+  "source='base'. Тогда страница только из этого источника, база не подставляется. Просто " +
+  '«ещё» - source не задавай (как раньше). Не вызывай ради этого searchWeb и buildShortlist.\n' +
+  '- status=source_unavailable: источник не подключён - так и скажи, предложи «ещё» из других ' +
+  'источников; не выдавай поставщиков из базы за найденных в интернете.\n' +
   '- status=shown: страницу и вопрос «кому готовить запросы» уже отправил код, ход закончен: ' +
   'ничего не пересказывай и не добавляй. Выбор из любой страницы записывай ' +
   'recordManagerChoice по сквозному номеру или названию.\n' +
@@ -209,6 +228,8 @@ const PAGING_STATUSES = [
   'pages_limit',
   'no_shortlist',
   'criteria_changed',
+  // patch-155: запрошенный источник (интернет, канал) не подключён - страницы нет.
+  'source_unavailable',
 ] as const;
 type PagingStatus = (typeof PAGING_STATUSES)[number];
 
@@ -218,6 +239,8 @@ interface ShowMoreInput {
   count: number;
   /** Город или регион, как в `buildShortlist` (повторно называть не нужно: помнится). */
   location?: string | undefined;
+  /** Источник страницы (patch-155): `any` - прежнее «база -> канал -> интернет». */
+  source: PagingSource;
 }
 
 /** Ответ модели: числа и статус, без контактов и цен. */
@@ -242,6 +265,8 @@ interface ShowMoreOutput {
   choiceNeedsRepeat?: boolean | undefined;
   /** Поиск в интернете ограничен лимитом: найдено меньше возможного. */
   webLimited?: boolean | undefined;
+  /** Источник страницы, если просили один (`any` в ответе не пишется: ответ прежний). */
+  source?: Exclude<PagingSource, 'any'> | undefined;
   message: string;
 }
 
@@ -249,6 +274,7 @@ const showMoreInputSchema = z.object({
   requestId: z.string().min(1),
   count: z.number().int().positive().max(SHORTLIST_PAGE_SIZE).default(SHORTLIST_PAGE_SIZE),
   location: z.string().trim().min(1).max(LOCATION_INPUT_MAX_LENGTH).optional(),
+  source: z.enum(PAGING_SOURCES).default(DEFAULT_PAGING_SOURCE),
 });
 const showMoreOutputSchema = z.object({
   status: z.enum(PAGING_STATUSES),
@@ -263,6 +289,7 @@ const showMoreOutputSchema = z.object({
   version: z.string().optional(),
   choiceNeedsRepeat: z.boolean().optional(),
   webLimited: z.boolean().optional(),
+  source: z.enum(['base', 'telegram', 'web']).optional(),
   message: z.string(),
 });
 
@@ -286,6 +313,8 @@ interface Work {
    * Нет у шорт-листа, сохранённого раньше: тогда только «без вида - в конце».
    */
   supplyKind?: RequestSupplyKind | undefined;
+  /** Источник страницы: `any` - смешанная, иначе только этот (patch-155). */
+  source: PagingSource;
 }
 
 /** Идентичность кандидата поиска: название, сайт карточки и страницы-ссылки. */
@@ -414,7 +443,8 @@ function poolResults(work: Work): SourceResult[] {
   const all = [...work.stored, ...channelExtra(work)];
   if (work.state.baseExtra !== undefined) all.push(work.state.baseExtra);
   if (work.state.webCache.candidates.length > 0) all.push(work.state.webCache);
-  return all.map((result) => ({
+  // Страница одного источника (patch-155): остальные в пул не входят и мест не занимают.
+  return all.filter((result) => isPoolResultOf(work.source, result)).map((result) => ({
     ...result,
     candidates: result.candidates.filter((candidate) => !isShown(work, candidate)),
   }));
@@ -599,7 +629,7 @@ async function freshWebStep(work: Work): Promise<WebStepOutcome> {
         limit: WEB_SEARCH_MAX_RESULTS,
       }));
     } catch (error) {
-      limited = webSearchLimitReason(error) ?? 'unavailable';
+      limited = webFailureReason(error, webSearchLimitReason(error));
       deps.log?.('shortlist_paging_web_failed', {
         code: error instanceof Error ? error.name : 'unexpected',
       });
@@ -712,6 +742,8 @@ interface PageBuild {
   remaining: number;
   /** Поиск в интернете ограничен лимитом. */
   webLimited: boolean;
+  /** Поиск в интернете не подключён (код сбоя `not_configured`). */
+  webNotConfigured: boolean;
 }
 
 /**
@@ -724,20 +756,23 @@ async function buildPage(work: Work): Promise<PageBuild> {
   let merged = mergePool(work, poolResults(work));
   let baseUnavailable = false;
   const baseShort = baseCountOf(merged.entries) < count;
-  if (!state.baseExhausted && state.baseExtra === undefined && baseShort) {
+  const wantsBase = usesSource(work.source, 'base');
+  if (wantsBase && !state.baseExhausted && state.baseExtra === undefined && baseShort) {
     baseUnavailable = !(await researchBase(work));
     merged = mergePool(work, poolResults(work));
   }
   // Веб-кандидаты в счёт не идут: у канала приоритет и над уже найденным в интернете.
   const beforeWeb = merged.entries.filter((entry) => !isWebOnlyEntry(entry)).length;
   const channelIsOn = work.deps.telegramChannel !== undefined;
-  if (channelIsOn && state.telegramExtra === undefined && beforeWeb < count) {
+  const wantsChannel = channelIsOn && usesSource(work.source, 'telegram');
+  if (wantsChannel && state.telegramExtra === undefined && beforeWeb < count) {
     await askChannelOnce(work);
     merged = mergePool(work, poolResults(work));
   }
   let steps = 0;
   let limited: string | undefined;
   while (
+    usesSource(work.source, 'web') &&
     merged.entries.length < count &&
     canSearchWeb(state) &&
     steps < SHORTLIST_WEB_STEPS_PER_CALL &&
@@ -773,7 +808,8 @@ async function buildPage(work: Work): Promise<PageBuild> {
           })
         ).entries;
   // База не заполнила страницу - она исчерпана навсегда (сбой базы вывода не даёт).
-  if (!state.baseExhausted && !baseUnavailable && baseCountOf(ordered) < count) {
+  // Страница без базы (интернет, канал) об исчерпании базы ничего не говорит.
+  if (wantsBase && !state.baseExhausted && !baseUnavailable && baseCountOf(ordered) < count) {
     state.baseExhausted = true;
   }
   const withWeb = await enrichWebEntries(work, ordered);
@@ -789,7 +825,12 @@ async function buildPage(work: Work): Promise<PageBuild> {
     const group = work.locations.length === 0 ? undefined : assignedLocation(entry, work.locations);
     return group === undefined ? entry : { ...entry, locationGroup: group };
   });
-  return { page: arranged, remaining: merged.truncated, webLimited: limited !== undefined };
+  return {
+    page: arranged,
+    remaining: merged.truncated,
+    webLimited: limited !== undefined,
+    webNotConfigured: limited === WEB_NOT_CONFIGURED,
+  };
 }
 
 /** Новая версия шорт-листа: все показанные строки (страницы 1..N+1). */
@@ -820,6 +861,8 @@ interface PageNotes {
   partial: boolean;
   pagesLimit: boolean;
   webLimited: boolean;
+  /** Строка «это все» для страницы одного источника (вместо общей). */
+  exhaustedText?: string | undefined;
 }
 
 /** Сообщения страницы и текст карточек для истории модели (чужие тексты замаскированы). */
@@ -859,7 +902,7 @@ async function pageMessage(
     ...siteBlockedNotes(page, offset),
     ...(notes.webLimited ? [WEB_LIMITED_MESSAGE] : []),
     ...(notes.pagesLimit ? [NOTE_PAGES_LIMIT] : []),
-    ...(notes.exhausted && !notes.pagesLimit ? [NOTE_EXHAUSTED] : []),
+    ...(notes.exhausted && !notes.pagesLimit ? [notes.exhaustedText ?? NOTE_EXHAUSTED] : []),
     ...(notes.partial ? [NOTE_PARTIAL] : []),
     PAGE_CHOICE_PROMPT,
     ...(notes.exhausted || notes.pagesLimit ? [] : [NOTE_MORE]),
@@ -908,6 +951,9 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
     '«ещё 10», «покажи следующих» после шорт-листа. Код сам берёт сначала невыданных ' +
     'подходящих из нашей базы, затем из Telegram-канала (если он подключён), остаток ' +
     'добирает из интернета, показанных раньше не повторяет и продолжает нумерацию; ' +
+    "source: 'web' - «ещё в интернете», «найди в интернете»; 'telegram' - «ещё из канала»; " +
+    "'base' - «ещё из базы»: тогда страница только из этого источника; без просьбы об " +
+    "источнике source не задавай. source_unavailable: источник не подключён (скажи честно); " +
     'страницу и вопрос «кому готовить запросы» отправляет менеджеру ' +
     'сам (status=shown - ход закончен). count не больше ' +
     `${SHORTLIST_PAGE_SIZE}; location - город, если сотрудник его называл. no_new: новых ` +
@@ -920,7 +966,10 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
   endsTurnWhen: (output) => output.status === 'shown',
   inputSchema: showMoreInputSchema,
   outputSchema: showMoreOutputSchema,
-  idempotencyKey: (input) => `order-more:${input.requestId}:${input.count}`,
+  // Источник в ключе только у страницы одного источника: ключи прежних вызовов не меняются.
+  idempotencyKey: (input) =>
+    `order-more:${input.requestId}:${input.count}` +
+    (input.source === DEFAULT_PAGING_SOURCE ? '' : `:${input.source}`),
   // Ключ «на ход»: повтор того же хода не задваивает страницу, а следующая просьба «ещё» в
   // другой реплике сотрудника - новая операция.
   idempotencyPredecessor: async (_input, _deps, threadId, turnNumber) =>
@@ -959,6 +1008,15 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
         exhausted: true,
       });
     }
+    const source = input.source;
+    // Канал не подключён: честный ответ, а не страница из базы (интернет проверяет сам поиск).
+    if (source === 'telegram' && deps.telegramChannel === undefined) {
+      return refusal('source_unavailable', input.requestId, sourceUnavailableMessage(source), {
+        page: state.page,
+        totalShown,
+        source,
+      });
+    }
     const shown = SupplierIdentitySet.fromKeys(state.shownKeys);
     const work: Work = {
       deps,
@@ -972,12 +1030,18 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       shown,
       shownIds: new Set(state.shownIds),
       supplyKind: proposal.supplyKind?.kind,
+      source,
     };
     const built = await buildPage(work);
     // «Почему в списке» - по итоговым данным страницы, тем же правилом, что у первой выдачи.
     const page = withShortlistReasons(built.page, request.items.length);
     const bothExhausted = state.baseExhausted && state.webExhausted && !built.webLimited;
-    const exhausted = page.length < input.count && bothExhausted;
+    const single = source === 'any' ? undefined : source;
+    const sourceDone =
+      single === undefined ? bothExhausted : sourceExhausted(single, state, built.webLimited);
+    const exhausted = page.length < input.count && sourceDone;
+    // Источник в ответе и журнале - только у страницы одного источника: прежние ответы те же.
+    const sourceField = single === undefined ? {} : { source: single };
     state.expiresAt = pageStateExpiry(now);
     const { fromBase, fromTelegram, fromWeb } = sourceCounts(page);
     // Без строк канала поля нет: ответ модели и журнал при выключенном источнике прежние.
@@ -992,15 +1056,30 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       searches: state.webSearchesDone,
       baseExhausted: state.baseExhausted,
       webExhausted: state.webExhausted,
+      ...sourceField,
     });
     if (page.length === 0) {
       await savePageState(deps.state, state);
-      return refusal(
-        'no_new',
-        input.requestId,
-        exhausted ? NO_NEW_MESSAGE : built.webLimited ? WEB_LIMITED_MESSAGE : NOT_FOUND_YET_MESSAGE,
-        { ...counts, exhausted, webLimited: built.webLimited || undefined },
-      );
+      if (single === 'web' && built.webNotConfigured) {
+        return refusal('source_unavailable', input.requestId, sourceUnavailableMessage(single), {
+          ...counts,
+          ...sourceField,
+        });
+      }
+      const noNew =
+        single !== undefined && !built.webLimited
+          ? sourceNoNewMessage(single, exhausted)
+          : exhausted
+            ? NO_NEW_MESSAGE
+            : built.webLimited
+              ? WEB_LIMITED_MESSAGE
+              : NOT_FOUND_YET_MESSAGE;
+      return refusal('no_new', input.requestId, noNew, {
+        ...counts,
+        exhausted,
+        webLimited: built.webLimited || undefined,
+        ...sourceField,
+      });
     }
     // Показанное запоминается ДО сохранения: даже при сбое отправки повтор не вернёт эти строки.
     await rememberShown(deps, shown, work.shownIds, page);
@@ -1018,6 +1097,7 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       partial: page.length < input.count && !exhausted && !built.webLimited,
       pagesLimit,
       webLimited: built.webLimited,
+      ...(single === undefined ? {} : { exhaustedText: sourceExhaustedNote(single) }),
     };
     const previousChoice = await loadChoiceConfirmation(deps.state, input.requestId);
     // Нумерация сквозная: новая страница продолжает прежний список, и выбор принимается по любой.
@@ -1074,6 +1154,7 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       version: next.version,
       ...(previousChoice === null ? {} : { choiceNeedsRepeat: true }),
       ...(built.webLimited ? { webLimited: true } : {}),
+      ...sourceField,
       message: SHOWN_MESSAGE,
     };
   },

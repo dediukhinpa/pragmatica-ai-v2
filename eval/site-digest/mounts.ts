@@ -91,6 +91,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/kit/domain/telegram-query.ts',
   'src/kit/domain/turnover-entities.ts',
   'src/reply-language.ts',
+  'src/shortlist-paging-source.ts',
   'src/shortlist-paging.ts',
   'src/shortlist-web-details.ts',
   'src/site-page-text.ts',

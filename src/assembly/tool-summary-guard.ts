@@ -62,7 +62,9 @@ const SENT_BY_ME = String.raw`(?:(?:отправ|высл|направ)ила?|(
 export const TOOL_SUMMARY_FAMILIES: readonly ToolSummaryFamily[] = [
   {
     id: 'discovery',
-    tools: ['findSuppliersForBase', 'prepareDiscoveredSupplierCards'],
+    // patch-155: «ещё в интернете» (showMoreSuppliers, source='web') честно отвечает «нашла N
+    // новых поставщиков» тем же оборотом - это итог инструмента, а не подделка.
+    tools: ['findSuppliersForBase', 'prepareDiscoveredSupplierCards', 'showMoreSuppliers'],
     patterns: [
       // «Показала 4 новых кандидата», «нашёл 6 кандидатов для базы», «найдено 3 поставщика».
       new RegExp(
