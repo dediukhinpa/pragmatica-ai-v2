@@ -2233,8 +2233,10 @@ measure() {
     -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro" \
     -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro" \
     -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro" \
     -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
+    -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro" \
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
@@ -2487,8 +2489,10 @@ measure() {
     -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro" \
     -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro" \
     -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro" \
     -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
+    -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro" \
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
@@ -2700,8 +2704,10 @@ MOUNTS=(
   -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro"
   -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro"
   -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro"
+  -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro"
   -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro"
   -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro"
+  -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro"
   -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro"
   -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro"
   -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro"
