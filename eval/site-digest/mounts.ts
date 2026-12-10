@@ -130,6 +130,8 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/supplier-contacts-show.ts',
   'src/intent-strictness.ts',
   'src/whole-file-reading.ts',
+  'src/agents/site-export/open-chat-template.ts',
+  'src/agents/site-export/xls-template.ts',
   'src/shortlist-reshow.ts',
   'src/supplier-dossier.ts',
   'src/supplier-dossier-intent.ts',
