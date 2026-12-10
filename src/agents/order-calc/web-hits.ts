@@ -3,10 +3,10 @@ import {
   companyNameFromDomain,
   hostOfUrl,
   isForeignHost,
-  isMarketplaceHost,
   registrableDomain,
   requestMentionsImport,
 } from '@business-ai/core';
+import { isMarketplaceSite } from '../../kit/domain/marketplace-sites';
 import { type PurchaseRequest } from '../../kit/domain/models';
 import { type SupplierCandidate } from '../../kit/domain/shortlist';
 import type { WebHitDigest } from '../../kit/ports/web-candidate-model';
@@ -249,7 +249,7 @@ export async function refineWebHits(
   const usable = found.filter(({ hit }) => {
     // Площадку определяем по полному хосту: `market.yandex.ru` - маркетплейс, `yandex.ru` - нет.
     const host = hostOfUrl(hit.url);
-    if (host === '' || isMarketplaceHost(host)) return false;
+    if (host === '' || isMarketplaceSite(host)) return false;
     if (industryDomains.includes(registrableDomain(host))) return false;
     return allowForeign || !isForeignHost(host);
   });
