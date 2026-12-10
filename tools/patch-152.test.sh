@@ -694,7 +694,8 @@ env_expect() {
   out="${out%x}"
   for pair in "${ENV_PAIRS[@]}"; do
     if grep -q "^${pair%%=*}=" <<<"$out"; then
-      out="$(sed "s/^${pair%%=*}=.*/$pair/" <<<"$out"; echo x)"
+      # Разделитель «|»: значение строки патча может содержать «/» (путь MODEL_PRICES_FILE).
+      out="$(sed "s|^${pair%%=*}=.*|$pair|" <<<"$out"; echo x)"
       out="${out%x}"
       out="${out%$'\n'}"
     else
@@ -1370,6 +1371,10 @@ A1="${APPENDED[0]:-}"
 if [[ -n "$A1" ]]; then
   reset_stand
   printf '%s\n' "${A1%%=*}=x" >>"$LIVE/.env"
+  # Владелец вписал ключ до патча и app с тех пор пересоздавался: у запущенного app то же x
+  # (иначе откат по копии .env честно даст app значение, которого у него до патча не было).
+  { grep -v "^${A1%%=*}=" "$STUB/env/p-app-1" || true; echo "${A1%%=*}=x"; } >"$TMP/app-env.n"
+  mv "$TMP/app-env.n" "$STUB/env/p-app-1"
   cp "$LIVE/.env" "$TMP/env-partial"
   T_HOME=partial run partial
   assert "ключ уже в .env (другое значение): код 0, заменён на месте" \
