@@ -1072,7 +1072,7 @@ describe('showMoreSuppliers: карточки показанных страни�
     return world;
   }
 
-  test('после страницы в файле карточки базы со всех страниц', async () => {
+  test('после страницы в файле все показанные поставщики со всех страниц', async () => {
     deps = await withCards();
     await firstPage(deps);
     expect(cardFiles(deps)).toHaveLength(1);
@@ -1082,9 +1082,12 @@ describe('showMoreSuppliers: карточки показанных страни�
     for (let index = 1; index <= BASE_LARGE; index += 1) {
       expect(cardFiles(deps)[1]).toContain(`Базовый поставщик ${pad(index)}`);
     }
-    expect(cardFiles(deps)[1]).not.toContain('Веб Поставщик');
+    // patch-166: кандидаты из интернета тоже в файле - строкой списка с пометкой источника.
+    const web = (cardFiles(deps)[1] ?? '').match(/Веб Поставщик i-\d+/gu) ?? [];
+    expect(web.length).toBe(WEB_AFTER_BASE_LEFTOVER);
+    expect(cardFiles(deps)[1]).toContain('нет в базе поставщиков; источник: веб');
     const sent = await sendShortlistCards.execute({ requestId: REQUEST_ID }, deps, turn(3));
-    expect(sent.suppliers).toBe(BASE_LARGE);
+    expect(sent.suppliers).toBe(BASE_LARGE + WEB_AFTER_BASE_LEFTOVER);
   });
 
   test('страница не дошла: файл только по прежнему списку', async () => {

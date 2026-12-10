@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { writeState } from '@business-ai/core';
 import type { WorkflowStateStore } from '@business-ai/core';
+import { hasNegation, isQuestion, isStrictImperative } from './intent-strictness';
 import { normalizeIntentText } from './supplier-discovery-intent';
 
 /**
@@ -50,6 +51,14 @@ const formIntentSchema = z.object({
   lastFormAt: z.string().optional(),
   /** Реплика - «отправь повторно» без слова «анкета» (patch-157); старые записи - нет. */
   resend: z.boolean().optional(),
+  /**
+   * Реплика - строгое повеление без отрицания и вопроса (patch-170): повтор прошлой выгрузки
+   * кодом открывает только она. «Не отправляй повторно», «почему отправила повторно?» - ход
+   * модели. Старые записи без поля - нет.
+   */
+  strict: z.boolean().optional(),
+  /** В реплике нет отрицания и вопроса (patch-170): иначе анкету кодом не отправляем. */
+  plain: z.boolean().optional(),
 });
 type FormIntent = z.infer<typeof formIntentSchema>;
 
@@ -83,6 +92,8 @@ export async function noteFormIntent(
   const record: FormIntent = {
     pending: form || resend,
     resend,
+    strict: isStrictImperative(text),
+    plain: !hasNegation(text) && !isQuestion(text),
     at,
     ...(form ? { lastFormAt: at } : lastFormAt === undefined ? {} : { lastFormAt }),
   };
@@ -108,7 +119,10 @@ export async function formCallKind(
 ): Promise<'form' | 'resend' | undefined> {
   const parsed = formIntentSchema.safeParse(await store.get(FORM_INTENT_NAMESPACE, threadId));
   if (!parsed.success || !parsed.data.pending || !fresh(parsed.data.at, now)) return undefined;
-  return parsed.data.resend === true ? 'resend' : 'form';
+  // patch-170: отрицание или вопрос - ход модели. Повтор прошлой выгрузки без модели - только
+  // по строгому повелению; «анкета» - через ответ модели send (она и подтверждает просьбу).
+  if (parsed.data.resend === true) return parsed.data.strict === true ? 'resend' : undefined;
+  return parsed.data.plain === true ? 'form' : undefined;
 }
 
 /**

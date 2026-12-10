@@ -10,6 +10,7 @@ import {
 } from '../../src/assembly/direct-tool-call';
 import {
   DIRECT_FORM_FAIL_TEXT,
+  DIRECT_FORM_RESEND_CONFIRM,
   DIRECT_FORM_RULES,
   directFormPlan,
   formAnswer,
@@ -153,27 +154,34 @@ describe('ход отдаёт код', () => {
     ]);
   });
 
-  test('«отправь повторно» - та же выгрузка с прежними условиями, без модели', async () => {
+  test('«отправь повторно» - прежние условия; модель только подтверждает повтор', async () => {
     const scripted = scriptedRuntime(declarationOf('order-calc'), {}, [
       say('{"send":true,"category":"текстиль"}'),
+      say('{"yes":true}'),
     ]);
     await turn(scripted, 'пришли анкету по текстилю');
     expect(calls).toEqual([{ category: 'текстиль' }]);
     const before = scripted.gateway.requests.length;
     expect(await turn(scripted, 'отправь повторно')).toContain(SENT_TEXT);
     expect(calls).toEqual([{ category: 'текстиль' }, { category: 'текстиль' }]);
-    expect(scripted.gateway.requests.length).toBe(before);
+    // patch-170: один запрос - подтверждение повтора; аргументы - прежние, не от модели.
+    const confirm = scripted.gateway.requests.slice(before);
+    expect(confirm.map((request) => request.messages[0]?.content)).toEqual([
+      DIRECT_FORM_RESEND_CONFIRM,
+    ]);
   });
 
-  test('stream: вопрос об анкете (send=false) - ход у модели, выгрузки нет', async () => {
+  test('stream: модель ответила send=false - ход у модели, выгрузки нет', async () => {
     const answer = 'Заполните пустые поля и пришлите файл обратно в этот чат.';
     const scripted = scriptedRuntime(declarationOf('order-calc'), {}, [
       say('{"send":false}'),
       say(answer),
     ]);
-    await noteFormIntent(store, THREAD, 'как заполнить анкету?', NOW);
+    // Без вопроса и отрицания: кандидат на отправку, но модель отвечает send=false.
+    await noteFormIntent(store, THREAD, 'анкета у меня, спасибо', NOW);
     const done: string[] = [];
-    for await (const event of scripted.runtime.stream(scripted.spec, THREAD, 'как заполнить?')) {
+    const said = 'анкета у меня, спасибо';
+    for await (const event of scripted.runtime.stream(scripted.spec, THREAD, said)) {
       if (event.type === 'done') done.push(event.result.output);
     }
     expect(done).toEqual([answer]);
@@ -193,6 +201,44 @@ describe('ход отдаёт код', () => {
         fields: { tool: 'issueSupplierUpdateForm', outcome: 'no_arguments' },
       },
     ]);
+  });
+
+  test('patch-170: отрицание, вопрос, прошедшее время - анкета кодом не уходит', async () => {
+    const scripted = scriptedRuntime(declarationOf('order-calc'), {}, [
+      say('{"send":true,"category":"посуда"}'),
+    ]);
+    await turn(scripted, 'пришли анкету по посуде');
+    for (const said of [
+      'не отправляй повторно',
+      'почему отправила повторно?',
+      'анкету заново не надо',
+      'зачем ещё раз скинула',
+      'нет, повторно не высылай',
+    ]) {
+      await noteFormIntent(store, THREAD, said, NOW);
+      expect(await directFormPlan(store, THREAD, NOW)).toBeUndefined();
+    }
+    // Утверждение со словом «анкета» - решает модель (send), готовых аргументов у плана нет.
+    await noteFormIntent(store, THREAD, 'вы отправили анкету повторно', NOW);
+    const told = await directFormPlan(store, THREAD, NOW);
+    expect(told?.arguments).toBeUndefined();
+    expect(told?.extract?.rules).toBe(DIRECT_FORM_RULES);
+    for (const said of ['вышли ещё раз', 'пришлите повторно, пожалуйста', 'скинь заново']) {
+      await noteFormIntent(store, THREAD, said, NOW);
+      expect((await directFormPlan(store, THREAD, NOW))?.confirm).toBe(DIRECT_FORM_RESEND_CONFIRM);
+    }
+  });
+
+  test('patch-170: модель не подтвердила повтор - ход у модели, выгрузки нет', async () => {
+    const answer = 'Поняла, повторно не отправляю.';
+    const scripted = scriptedRuntime(declarationOf('order-calc'), {}, [
+      say('{"send":true}'),
+      say('{"yes":false}'),
+      say(answer),
+    ]);
+    await turn(scripted, 'пришли анкету');
+    expect(await turn(scripted, 'скинь заново')).toBe(answer);
+    expect(calls).toEqual([{}]);
   });
 
   test('другой агент (цены) с тем же инструментом - не перехватывается', async () => {

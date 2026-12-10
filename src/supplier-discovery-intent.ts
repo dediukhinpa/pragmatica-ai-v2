@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { writeState } from '@business-ai/core';
 import type { WorkflowStateStore } from '@business-ai/core';
+import { hasNegation, isQuestion } from './intent-strictness';
 import {
   DISCOVERY_SEARCHES_MAX,
   discoveryQueryKey,
@@ -87,22 +88,49 @@ export function hasMoreMarker(text: string): boolean {
  * реплика - только глагол и номера («заведи 10», «добавь 1, 3», «заведи 1-3», «заведи все»),
  * без других слов: «добавь 2 позиции в заявку» - не команда. Номера - не ПДн, их можно хранить.
  */
-const CARD_VERB = /^(?:(?:пожалуйста|давай) )?(?:завед|заведи|добав|внес|занес)\p{L}* /u;
+const CARD_VERB =
+  /^(?:(?:пожалуйста|давай|давайте) )?(?:заведи|добавь|внеси|занеси|оформи|создай)(?:те)? /u;
 /** Слова, допустимые рядом с номерами: связки, «номер», «кандидат», «в базу». */
 const CARD_FILLER = new Set([
   'и', 'по', 'с', 'до', 'в', 'базу', 'нашу', 'общую', 'пожалуйста', 'тех', 'их', 'под',
 ]);
 const CARD_FILLER_STEMS = /^(?:номер|кандидат|поставщик|карточк|компани)\p{L}*$/u;
 const CARD_ALL = new Set(['все', 'всех']);
+/**
+ * Порядковые числительные списка (patch-170): «заведи первого и третьего», «добавь вторую».
+ * Основа - номер; окончание любое. Дальше десятого словами номера не называют.
+ */
+const ORDINAL_STEMS: ReadonlyArray<readonly [RegExp, number]> = [
+  [/^перв\p{L}*$/u, 1],
+  [/^втор\p{L}*$/u, 2],
+  [/^трет\p{L}*$/u, 3],
+  [/^четверт\p{L}*$/u, 4],
+  [/^пят\p{L}+$/u, 5],
+  [/^шест\p{L}+$/u, 6],
+  [/^седьм\p{L}*$/u, 7],
+  [/^восьм\p{L}*$/u, 8],
+  [/^девят\p{L}+$/u, 9],
+  [/^десят\p{L}+$/u, 10],
+];
+/** Окончание порядкового после цифры: «3-го», «1-й», «2-ую», «4-ым». */
+const DIGIT_ORDINAL_END =
+  /(\d)\s*-?\s*(?:ый|ий|ой|й|ая|я|ую|ю|ое|е|ого|его|го|ому|ему|му|ым|им|м)(?!\p{L})/gu;
 /** Самый длинный диапазон «с 1 по N»: больше - не номера списка. */
 const CARD_RANGE_MAX = 50;
 
-/** Номера команды «заведи …», `all` - «заведи все»; не команда - undefined. */
+/**
+ * Номера команды «заведи …», `all` - «заведи все»; не команда - undefined. Команда - только
+ * строгое повеление (patch-170): «добавили все?», «не заводи 2» - не команда.
+ */
 export function parseCardCommand(text: string): number[] | 'all' | undefined {
+  if (hasNegation(text) || isQuestion(text)) return undefined;
   const prepared = text
+    // «№1» до NFKC: иначе знак становится буквами «No».
+    .replace(/№/gu, ' номер ')
     .normalize('NFKC')
     .toLowerCase()
     .replaceAll('ё', 'е')
+    .replace(DIGIT_ORDINAL_END, '$1')
     .replace(/(\d)\s*[-–—]\s*(\d)/gu, '$1 по $2')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
@@ -113,7 +141,10 @@ export function parseCardCommand(text: string): number[] | 'all' | undefined {
   let all = false;
   for (let index = 0; index < words.length; index += 1) {
     const word = words[index] ?? '';
-    if (CARD_ALL.has(word)) {
+    const ordinal = ORDINAL_STEMS.find(([stem]) => stem.test(word))?.[1];
+    if (ordinal !== undefined) {
+      numbers.push(ordinal);
+    } else if (CARD_ALL.has(word)) {
       all = true;
     } else if (/^\d{1,3}$/u.test(word)) {
       const next = words[index + 2];
@@ -260,6 +291,11 @@ export function parseCardReply(text: string): { decision: 'yes' | 'no'; all: boo
   const all = words.some((word) => REPLY_ALL.has(word));
   const plain = (vocabulary: ReadonlySet<string>): boolean =>
     words.every((word) => vocabulary.has(word) || REPLY_ALL.has(word) || REPLY_FILLER.has(word));
+  // «Не все», «не всех», «не обе» - про часть карточек, а не отказ по всем (patch-170).
+  const partial = words.some(
+    (word, index) => word === 'не' && REPLY_ALL.has(words[index + 1] ?? ''),
+  );
+  if (partial || text.includes('?')) return undefined;
   if (words.some((word) => NO_MARKS.has(word))) {
     return plain(NO_WORDS) ? { decision: 'no', all } : undefined;
   }
@@ -325,6 +361,21 @@ export async function discoveryCallKind(
   if (record.repeat !== true) return undefined;
   const state = await loadDiscoveryState(store, threadId, now);
   return state !== null && state.candidates.some((item) => item.shown) ? 'repeat' : undefined;
+}
+
+/**
+ * Модель не подтвердила поиск для базы (patch-170): признаки «для базы» и «повторно» реплики
+ * снимаются - ни прямой вызов, ни страховка итога не требуют поиска в этом ходе. Остальное
+ * (номера, ответ на карточки, продолжение) не меняется.
+ */
+export async function declineDiscoveryIntent(
+  store: WorkflowStateStore,
+  threadId: string,
+): Promise<void> {
+  const parsed = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
+  if (!parsed.success) return;
+  const record: IntentRecord = { ...parsed.data, base: false, more: false, repeat: false };
+  await writeState(store, DISCOVERY_INTENT_NAMESPACE, threadId, record, { done: true });
 }
 
 /** Почему реплика хода не открыла режим: для журнала, без текста. */

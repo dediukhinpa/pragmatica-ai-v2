@@ -19,6 +19,7 @@ import { createPriceFileCopy } from '../../src/assembly/price-file-copy';
 import { scanCopySheet } from '../../src/scan-price-copy';
 import { buildShortlistSheets } from '../../src/agents/order-calc/shortlist-xlsx';
 import { buildShortlistCardsSheets } from '../../src/agents/order-calc/shortlist-cards-file';
+import { buildDossierSheets } from '../../src/supplier-dossier';
 import { buildQuoteSheets } from '../../src/agents/order-calc/quote-summary';
 import { previewPriceChanges, sendPriceChangeFile } from '../../src/agents/prices/price-changes';
 import {
@@ -219,6 +220,35 @@ const BUILT_SHEETS: ReadonlyArray<[string, () => TableSheet[]]> = [
         36_150,
       ),
     ],
+  ],
+  // patch-165: в конце списка - проверки ниже берут прежние построители по номеру.
+  [
+    'досье поставщиков (patch-165)',
+    () =>
+      buildDossierSheets({
+        proposal: {
+          requestId: 'REQ-1',
+          version: 'v1',
+          createdAt: '2026-12-08T09:00:00.000Z',
+          managerThreadId: 'mgr',
+          truncated: 0,
+          sources: [],
+          entries: [
+            entry(1, { supplierId: 'card-1', contacts: 'Контакт Первый, +70000000001' }),
+            entry(2, { sources: ['web'] }),
+          ],
+        },
+        label: 'Заявка',
+        cards: [CARD],
+        web: [
+          {
+            supplierId: 'card-1',
+            field: 'Срок',
+            value: LONG,
+            source: 'https://example.test/page',
+          },
+        ],
+      }),
   ],
 ];
 
@@ -424,6 +454,7 @@ describe('сборка и места выгрузки', () => {
       'src/agents/suppliers/supplier-template.ts',
       'src/assembly/price-file-copy.ts',
       'src/scan-price-copy.ts',
+      'src/supplier-dossier.ts',
     ]);
     // Свой экспортёр платформы или голый xlsx мимо слоя код проекта не создаёт.
     const bare = sources

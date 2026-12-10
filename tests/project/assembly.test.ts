@@ -100,6 +100,8 @@ const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
     'openChatTemplate',
     'prepareCleanTemplate',
     'readChatAttachments',
+    // patch-172: файл из чата дочитывается целиком частями.
+    'readChatAttachmentsPaged',
     'readEmployeeIdentity',
     'readTemplateStructure',
     'recordFeedback',
@@ -185,7 +187,8 @@ describe('сборка агентов Прагматики', () => {
     });
     for (const id of AGENT_IDS) {
       // Карточки своего шорт-листа (ответ 2 владельца, 01.12.2026) - только у поиска.
-      const own = id === 'order-calc' ? ['sendShortlistCards'] : [];
+      // patch-165: досье по показанному шорт-листу кодом - там же, где файл карточек.
+      const own = id === 'order-calc' ? ['sendShortlistCards', 'sendSupplierDossier'] : [];
       const base = BASELINE_MINIMAL_TOOLS[id] ?? [];
       expect(toolsOf(app, id)).toEqual([...base, ...SUPPLIER_CARD_TOOLS, ...own].sort());
     }
@@ -245,11 +248,13 @@ describe('сборка агентов Прагматики', () => {
     expect(PROJECT_EXTERNAL_TEXT_TOOL_NAMES.has(findSuppliersForBase.name)).toBe(true);
   });
 
-  test('приём заявки включается флагом и добавляет три инструмента', () => {
+  // patch-172: с обычным чтением файлов чата приходит и постраничное.
+  test('приём заявки включается флагом и добавляет четыре инструмента', () => {
     const base = toolsOf(buildPragmatika().app, 'order-calc');
     const on = toolsOf(buildPragmatika({ ORDER_CALC_INTAKE_ENABLED: 'true' }).app, 'order-calc');
     expect(on.filter((name) => !base.includes(name))).toEqual([
       'readChatAttachments',
+      'readChatAttachmentsPaged',
       'readIntakeSource',
       'saveIntakeRequest',
     ]);

@@ -121,6 +121,8 @@ const OWNED_ROOT_FILES = [
   'supplier-letter-intent.ts',
   'supplier-contacts-show.ts',
   'shortlist-reshow.ts',
+  'supplier-dossier.ts',
+  'supplier-dossier-intent.ts',
   // Доработки 01.12.2026, этап «Поиск»: адреса с сайта, сводка, отраслевые сайты и запись
   // контактов без ответа сотрудника (по умолчанию выключена).
   'page-sentences.ts',
@@ -151,6 +153,10 @@ const OWNED_ROOT_FILES = [
   'supplier-kinds-backfill-cli.ts',
   // patch-143 Z6: вид карточек без вида при составлении шорт-листа.
   'shortlist-supplier-kinds.ts',
+  // patch-170: строгое повеление - запись и отправка кодом только по нему.
+  'intent-strictness.ts',
+  // patch-172: файл из чата дочитывается целиком частями у всех агентов.
+  'whole-file-reading.ts',
   // patch-147: пустые шаблоны для сотрудника - «[ЗАПОЛНИТЬ]» вместо сырых меток {{...}}.
   'template-blank.ts',
   'template-blank-tags.ts',

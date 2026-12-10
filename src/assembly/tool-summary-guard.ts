@@ -56,11 +56,6 @@ export interface ToolSummaryFamily {
   failText: string;
 }
 
-/** Кто в итоге поиска для базы: поставщики, кандидаты, компании. */
-const WHO = String.raw`(?:поставщик|кандидат|компани)`;
-/** «По-прежнему нет» (дефис может пропасть). */
-const STILL_NONE = String.raw`по-?\s?прежнему\s+нет(?!\p{L})`;
-
 /** Число словами не ловим: модель пишет итоги инструментов цифрами (как в их ответах). */
 const COUNT = String.raw`\d+`;
 /**
@@ -83,30 +78,11 @@ export const TOOL_SUMMARY_FAMILIES: readonly ToolSummaryFamily[] = [
           String.raw`(?:кандидат|поставщик|компани)`,
         'u',
       ),
-      // «15 компаний уже есть в базе», «3 поставщика уже были в базе».
-      new RegExp(
-        String.raw`${COUNT}\s+(?:компани|поставщик|кандидат)\p{L}*\s+` +
-          String.raw`(?:уже\s+)?(?:есть|был\p{L}*)\s+в\s+базе`,
-        'u',
-      ),
-      // patch-157, бой 05:57: отрицательные итоги без вызова - «новых подходящих поставщиков
-      // нет», «по-прежнему нет новых», «все найденные ранее уже показаны», «все уже в базе».
-      new RegExp(
-        String.raw`нов\p{L}*\s+(?:\p{L}+\s+){0,2}?${WHO}\p{L}*\s+(?:\p{L}+\s+){0,3}?нет` +
-          String.raw`(?!\p{L})`,
-        'u',
-      ),
-      new RegExp(
-        // «Ответа от поставщика по-прежнему нет» - не итог поиска: только «нет новых/кандидатов».
-        String.raw`${STILL_NONE}\s+(?:\p{L}+\s+){0,2}?(?:нов|${WHO})`,
-        'u',
-      ),
-      new RegExp(
-        String.raw`${WHO}[^.\n]{0,60}?уже\s+(?:\p{L}+\s+){0,2}?показа[лн]|уже\s+показал` +
-          String.raw`\p{L}*\s+(?:\p{L}+\s+){0,3}?${WHO}`,
-        'u',
-      ),
-      /все\s+(?:\p{L}+\s+){0,4}?(?:уже\s+)?(?:есть|был\p{L}*)\s+в\s+(?:нашей\s+)?базе/u,
+      // patch-166 (H): признаки «уже есть в базе», «новых нет», «уже показал» и «все в базе»
+      // сняты. Это обычные честные ответы и вне поиска («все позиции прайса уже есть в базе»,
+      // «новых компаний в договоре нет»), и страховка брала их за подделку. Выдумку «новых нет»
+      // в ответ на просьбу «для базы» / «повторно» ловит `required` при любом тексте (patch-157);
+      // здесь остаётся только итог с выдуманным числом найденных.
     ],
     forceText:
       'Прошлый ответ этого хода НЕ показан сотруднику: в нём итог поиска для базы без вызова ' +
@@ -399,11 +375,12 @@ async function* guardedStream(
   open: (runOptions: AgentRunOptions | undefined) => AsyncIterable<AgentEvent>,
 ): AsyncGenerator<AgentEvent> {
   openTurn(threadId);
-  const required = await requiredFamily(spec, threadId);
   let family: ToolSummaryFamily | undefined;
   for await (const event of open(options)) {
     if (event.type === 'done' && current.enabled) {
-      family = fakeOf(event.result, threadId, required);
+      // Обязательность - после хода (patch-170): прямой вызов мог снять признаки реплики, когда
+      // модель не подтвердила просьбу; тогда и принуждать нечего.
+      family = fakeOf(event.result, threadId, await requiredFamily(spec, threadId));
       // Итог-подделка сотруднику не отдаётся: `done` - последнее событие потока.
       if (family !== undefined) break;
     }
@@ -438,9 +415,9 @@ function install(): void {
       return run.call(this, spec, threadId, input, options);
     }
     openTurn(threadId);
-    const required = await requiredFamily(spec, threadId);
     const first = await run.call(this, spec, threadId, input, options);
-    const family = fakeOf(first, threadId, required);
+    // Обязательность - после хода (patch-170, см. `guardedStream`).
+    const family = fakeOf(first, threadId, await requiredFamily(spec, threadId));
     if (family === undefined) return first;
     emit(family, 1);
     const retry = await run.call(this, spec, threadId, input, forcedOptions(options, family));
