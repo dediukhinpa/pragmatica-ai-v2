@@ -402,8 +402,12 @@ async function initialState(
     shownKeys: shown.toKeys(),
     shownIds: [...shownIds],
     page: 1,
+    // Шорт-лист одного источника (patch-155, «найди в тг-канале …»): базу не спрашивали, и её
+    // пустота в списке не значит, что она исчерпана - «ещё из базы» должно её найти.
     baseExhausted:
-      baseCountOf(ranked) < SHORTLIST_MAX_SIZE && !builtWithSmallerLimit(proposal, ranked.length),
+      proposal.sources.some((status) => status.source === 'knowledge') &&
+      baseCountOf(ranked) < SHORTLIST_MAX_SIZE &&
+      !builtWithSmallerLimit(proposal, ranked.length),
     webExhausted: false,
     webSearchesDone: 0,
     webStep: 0,
