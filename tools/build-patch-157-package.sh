@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Сборка патч-пакета 157, пакет .20 (поиск для базы в треде с прошлыми ответами - обязательный
-# вызов findSuppliersForBase, анкета - файлы; см. OWNER-RUNBOOK.md, раздел 1; в
+# Сборка патч-пакета 157, пакет .20 (урезанный: «…для базы» без вызова поиска - честный отказ;
+# сводки сайтов не пустые; см. OWNER-RUNBOOK.md, раздел 1; в
 # lock
 # меняется только образ app - его основа app-base 1.3.4 та же, что у .19; пересоздаётся один
 # сервис - app, образ проекта 1.3.3-pragmatika.20; из файлов дерева patch.sh заменяет только
@@ -86,13 +86,12 @@ ENV_EXAMPLE="deploy/.env.example"
 UNCHANGED_DIRS=(db services deploy/platform)
 # Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
-# Ревизия, файлы deploy которой лежат на бою после patch-156: пока prod c558ab7 (слияние PR #39,
-# .18); пакет 156 эталонов deploy/ не меняет (только images.lock), после слияния PR 156 суммы те
-# же - ревизию заменить хэшем prod после выкатки .19. Файлы compose и платформы те же,
+# Ревизия, файлы deploy которой лежат на бою после patch-156: prod fe434a7 (слияние PR #40,
+# .19 на бою с 06:05). Файлы compose и платформы те же,
 # что после patch-146 (patch-156 заменяет только images.lock). Суммы закреплены: другая сумма -
 # не тот бой. compose.project.yml - боевой .10 со строками флагов 146, PLATFORM-VERSION - копия
 # 1.3.4 (у 1.3.4 compose.base.yml тот же, что у 1.3.3).
-BATTLE_FILES_REV="c558ab7c4fdc9e8977b021122fea9a9cb398e26b"
+BATTLE_FILES_REV="fe434a7d049386b1cb5a3d4294b2457ff05b76ee"
 REFERENCE_SHA256=(
   "compose.yml=dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
   "compat.env=754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"
@@ -125,10 +124,11 @@ TODO_MARK="TODO(157)"
 # Точка входа разовых команд, подкоманды которой называет OWNER-RUNBOOK.md (если называет).
 CLI_FILE="src/background-cli.ts"
 # Слова, которые OWNER-RUNBOOK.md обязан назвать: проверки, копия .env, откат и живая проверка
-# .20 (в треде с прошлыми ответами «…для базы» и «повторно» - вызов findSuppliersForBase, полный
-# список со сводками; «анкета» - файлы; выдуманных концовок нет).
+# .20 (урезанный: «…для базы» без вызова findSuppliersForBase - честный отказ, а не выдуманный
+# ответ; сводки сайтов на «вазы фарфоровые для базы» не пустые, лимиты 180/300 с).
 RUNBOOK_WORDS=(printenv env-before-patch157 --rollback CHAT_DRAFT_STREAMING
-  PSEUDONYMIZER_THREAD_PER_CALL findSuppliersForBase повторно анкета "выдуманных концовок")
+  PSEUDONYMIZER_THREAD_PER_CALL findSuppliersForBase "честный отказ" "вазы фарфоровые"
+  "180/300 с" "выдуманного ответа")
 # Новые имена deploy/.env.example, которые только описывают умолчание кода: compose их app не
 # передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. У .20 таких нет
 # (TOOL_SUMMARY_GUARD_ENABLED patch-156 уже есть в .env.example ревизии боя).

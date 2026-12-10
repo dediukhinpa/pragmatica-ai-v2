@@ -11,7 +11,7 @@
 # deploy/platform/ без изменений), пустые списки строк .env и переменных равны спискам patch.sh,
 # описания умолчаний кода в .env.example (ENV_EXAMPLE_DOC_ONLY: compose их app не передаёт),
 # runbook (printenv, копия .env, откат, живая проверка .20: findSuppliersForBase в треде с
-# прошлыми ответами, «повторно», «анкета»), запрет секретов, пометки
+# прошлыми ответами - честный отказ, сводки сайтов, 180/300 с), запрет секретов, пометки
 # «уточнить» в runbook и заглушки TODO(157) в patch.sh, и что собранный пакет проходит проверки
 # состава и подписей в самом patch.sh.
 # Закреплённые значения (сумма lock .19, ревизия боя, суммы эталонов) сверяются с настоящими
@@ -323,10 +323,9 @@ assert "известный lock закреплён одной версией $VE
   "[[ \"\$(grep -cE '^  \"[0-9.]+-pragmatika\.[0-9]+=[0-9a-f]{64}\"\$' '$SCRIPT')\" -eq 1 ]] \
    && grep -qxF '  \"$VER_FROM=$KNOWN_PATCH\"' '$SCRIPT'"
 # Ревизия боя - prod после слияния patch-156 (пакет .19): в ней patch-156 есть, patch-157 нет.
-# Пока PR 156 не слит, ревизия боя - prod c558ab7 (в ней patch-155); после слияния - patch-156.
-assert "закреплённая ревизия боя есть в репозитории: patch-155 в ней есть, patch-157 нет" \
+assert "закреплённая ревизия боя есть в репозитории: patch-156 в ней есть, patch-157 нет" \
   "[[ \"\$BATTLE_REV_REAL\" =~ ^[0-9a-f]{40}\$ ]] \
-   && git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-155/patch.sh' \
+   && git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-156/patch.sh' \
    && ! git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-157/patch.sh' 2>/dev/null"
 for f in "${REFS[@]}"; do
   assert "закреплённая сумма эталона $f равна файлу ревизии боя" \
@@ -712,7 +711,7 @@ head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика
   "PROJECT_APP_NEW_VARS в HEAD:deploy/patch-157/patch.sh не тот" \
   "set_list \"\$REPO/deploy/patch-157/patch.sh\" PROJECT_APP_NEW_VARS \"$NEW_KEY=true\""
 for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING \
-  findSuppliersForBase повторно анкета "выдуманных концовок" \
+  findSuppliersForBase "честный отказ" "вазы фарфоровые" "180/300 с" "выдуманного ответа" \
   "${EXPECT_PAIRS[@]}"; do
   head_case "в runbook нет «$word»" "нет «$word»" \
     "sed -i 's/$word/xx/g' \"\$REPO/deploy/patch-157/OWNER-RUNBOOK.md\""

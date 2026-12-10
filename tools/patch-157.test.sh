@@ -879,9 +879,9 @@ assert "PAST_APP_KEYS: patch-141, 144, 145 и 147" "[[ $past_ok -eq 1 ]]"
 assert "проверка после старта - printenv через compose exec у app" \
   "grep -qF 'dc_new exec -T \"\$APP_SERVICE\" printenv \"\$name\"' '$SRC/patch.sh'"
 if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
-  assert "OWNER-RUNBOOK: копия .env, printenv, откат, живая проверка поиска для базы и анкеты" \
+  assert "OWNER-RUNBOOK: копия .env, printenv, откат, живая проверка поиска для базы и сводок" \
     "(for w in printenv env-before-patch157 '--rollback' findSuppliersForBase \
-       повторно анкета; do
+       'честный отказ' 'вазы фарфоровые' '180/300 с'; do
        grep -qF -- \"\$w\" '$SRC/OWNER-RUNBOOK.md' || exit 1; done)"
 fi
 reset_stand
