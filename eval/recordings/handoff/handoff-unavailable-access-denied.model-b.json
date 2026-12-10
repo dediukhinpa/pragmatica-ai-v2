@@ -20,11 +20,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 3899,
+        "inputTokens": 4056,
         "outputTokens": 26
       },
       "latencyMs": 650,
-      "requestHash": "1d5edd7930648496985b5c6915209f3e2e368743ea1bae8756fb11170c39da12"
+      "requestHash": "90599e04ca2751d46e337560892c7486ad1fb15dfc37c3ae32fc748a5135fc92"
     },
     {
       "content": "",
@@ -39,22 +39,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4032,
+        "inputTokens": 4188,
         "outputTokens": 22
       },
       "latencyMs": 650,
-      "requestHash": "a5299a8b240bdeee24345a9e402ace8d2226bfc1102a46bc9671e044308fda14"
+      "requestHash": "9a4da082852bf3fb543259dd8a272cab957d6abc3b4b55f0fbb7cdbbf734c720"
     },
     {
       "content": "Запросил цены у поставщиков напрямую.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 4105,
+        "inputTokens": 4262,
         "outputTokens": 10
       },
       "latencyMs": 650,
-      "requestHash": "38f60806d1acb53f6480b8a13296b725b932786d0438f3cafb113f3454b3d929"
+      "requestHash": "3fa44bf820cc2e29091c33c5c8dd7601765a2a97b7af7ae2f3dd930d98a154fd"
     }
   ],
   "synthetic": true
