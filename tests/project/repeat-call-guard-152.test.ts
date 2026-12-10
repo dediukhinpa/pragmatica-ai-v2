@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import {
   DomainError,
@@ -20,6 +20,7 @@ import {
 import { buildOrderDeps } from '../agents/order-support';
 import { MODEL_ALIAS } from '../agents/support';
 import { buildPragmatika } from './support';
+import { configureTurnRuntimeWrap } from '../../src/assembly/turn-runtime-wrap';
 
 /** patch-152: петля одинаковых вызовов с той же ошибкой останавливается кодом. */
 
@@ -382,3 +383,9 @@ describe('повтор действия, которое каждый раз вы
     expect(deps.calls).toEqual(['a', 'a']);
   });
 });
+
+// Сборка проекта включает обёртки рантайма (текст шагов всех агентов) на весь процесс:
+// возвращаем прежнее поведение, чтобы соседние файлы тестов его не унаследовали.
+afterAll(() =>
+  configureTurnRuntimeWrap({ enabled: false, stepTextEnabled: false, pricesAgentId: '' }),
+);

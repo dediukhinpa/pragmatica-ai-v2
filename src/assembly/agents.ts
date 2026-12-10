@@ -9,6 +9,7 @@ import {
   WebSearchLimiter,
   createDurableSteps,
   isValidBotId,
+  type AgentDeclaration,
   type FileSource,
   type ProjectAgents,
   type ProjectContext,
@@ -60,6 +61,7 @@ import { configureFillReportGuard } from './fill-report-guard';
 import { withPriceCopyTools } from './price-copy-tools';
 import { RepeatCallGuard } from './repeat-call-guard';
 import { configureInterruptedTurn } from './interrupted-turn-wrap';
+import { configureToolSummaryGuard, withToolCallNotes } from './tool-summary-guard';
 import { markTurnInterrupted } from '../agents/order-calc/active-request';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
@@ -348,6 +350,11 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   const markInterrupted = (threadId: string): Promise<void> =>
     markTurnInterrupted(orderCalc, threadId);
   configureInterruptedTurn({ onInterrupted: markInterrupted, log: services.log });
+  // patch-154: итог инструмента без его вызова (сочинённая концовка поиска) не уходит сотруднику.
+  configureToolSummaryGuard({
+    enabled: project.TOOL_SUMMARY_GUARD_ENABLED === 'true',
+    log: services.log,
+  });
   wireAccessAndHandoff(ctx, { prices, documents, orderCalc }, supplierCards?.deps, proposals);
   wireCommon(ctx, [prices, documents, orderCalc, siteExport], parser);
   // Только «Документы»: у заявок и прайсов сканы остаются табличными
@@ -991,7 +998,10 @@ function declarationsOf(
   const finalOnly = project.REPLY_REASONING_GUARD_ENABLED === 'true';
   // patch-152: петля одинаковых вызовов с той же ошибкой останавливается кодом у всех агентов.
   const repeatGuard = new RepeatCallGuard((event, fields) => services.log(event, fields), onAsked);
-  return restored.map((declaration) => repeatGuard.wrapDeclaration(withMinpromtorgTools({
+  // patch-154: отметки вызовов инструментов хода для страховки от итога без вызова.
+  const guarded = (declaration: AgentDeclaration): AgentDeclaration =>
+    withToolCallNotes(repeatGuard.wrapDeclaration(declaration));
+  return restored.map((declaration) => guarded(withMinpromtorgTools({
     // Этап 9t: xlsx-копия прайса собирается кодом, скрипт получает совет при большом выводе
     ...withPriceCopyTools(withScanFlowTools(declaration, { enabled: scanFlow }), {
       copy: project.PRICE_EDIT_FIRST_ENABLED === 'true',
