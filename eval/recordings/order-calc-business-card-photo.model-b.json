@@ -15,11 +15,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7867,
+        "inputTokens": 7868,
         "outputTokens": 15
       },
       "latencyMs": 650,
-      "requestHash": "b06db7ff582642fa7cbfece33ae06a63a061595759aee2e6765e66182ddf739c"
+      "requestHash": "aff6fa7682a23dc4ec362addd2aea41b8d7ef0d0360a2618a034556b452389e9"
     },
     {
       "content": "",
@@ -34,11 +34,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7994,
+        "inputTokens": 7995,
         "outputTokens": 19
       },
       "latencyMs": 650,
-      "requestHash": "ae5f302ca64625d85cd7fd6a74f9b55e4a33cdb6741ae82975c9add1b9e22f58"
+      "requestHash": "1bce37c084e186865b5fd8e7de8272488cfd6d04e24f5ea7878c3d7b07a5b7cb"
     },
     {
       "content": "",
@@ -58,18 +58,18 @@
         "outputTokens": 62
       },
       "latencyMs": 650,
-      "requestHash": "163a80f2f618e641bd3916c840ace35df3cedb7a673a05a9952911a2ccd76dbd"
+      "requestHash": "8400b845e3cd8fdb062785bcf8c16aec51079796228384d968a97ab6201c6136"
     },
     {
       "content": "Завёл карточку поставщика по визитке. Проверьте её в общей базе.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 8339,
+        "inputTokens": 8340,
         "outputTokens": 17
       },
       "latencyMs": 650,
-      "requestHash": "f238cf9cf478a212459f2a5b45da6f787629d758c3586ef97719bd3a06b57cba"
+      "requestHash": "0a3b98bf66009e03ef79a38e78b66d44d4108a7fed426e90aa9aaf852ee438f4"
     }
   ],
   "synthetic": true
