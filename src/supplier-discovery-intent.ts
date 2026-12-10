@@ -162,15 +162,24 @@ export async function discoveryCallRequired(
   threadId: string,
   now: Date,
 ): Promise<boolean> {
+  return (await discoveryCallKind(store, threadId, now)) !== undefined;
+}
+
+/** Какая просьба обязывает вызов: «для базы», «повторно» по показанному списку или никакая. */
+export async function discoveryCallKind(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+): Promise<'base' | 'repeat' | undefined> {
   const parsed = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
-  if (!parsed.success) return false;
+  if (!parsed.success) return undefined;
   const record = parsed.data;
-  if (record.turn !== undefined) return false;
-  if (now.getTime() - Date.parse(record.at) > DISCOVERY_INTENT_MAX_AGE_MS) return false;
-  if (record.base) return true;
-  if (record.repeat !== true) return false;
+  if (record.turn !== undefined) return undefined;
+  if (now.getTime() - Date.parse(record.at) > DISCOVERY_INTENT_MAX_AGE_MS) return undefined;
+  if (record.base) return 'base';
+  if (record.repeat !== true) return undefined;
   const state = await loadDiscoveryState(store, threadId, now);
-  return state !== null && state.candidates.some((item) => item.shown);
+  return state !== null && state.candidates.some((item) => item.shown) ? 'repeat' : undefined;
 }
 
 /** Почему реплика хода не открыла режим: для журнала, без текста. */
