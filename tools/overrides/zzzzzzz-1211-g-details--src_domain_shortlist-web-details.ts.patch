@@ -1,0 +1,16 @@
+--- src/domain/shortlist-web-details.ts
++++ src/domain/shortlist-web-details.ts
+@@ -6,8 +6,11 @@
+  * просмотра ставит код. В карточку эти сведения сами не пишутся.
+  */
+ 
+-/** Чего не хватало: срок, готовая продукция, контрактная продукция, нанесение. */
+-export const WEB_DETAIL_KINDS = ['leadTime', 'stock', 'contract', 'branding'] as const;
++/**
++ * Чего не хватало: срок, готовая продукция, контрактная продукция, нанесение и (patch-160)
++ * краткое описание артикула, которого нет в прайсе.
++ */
++export const WEB_DETAIL_KINDS = ['leadTime', 'stock', 'contract', 'branding', 'article'] as const;
+ export type WebDetailKind = (typeof WEB_DETAIL_KINDS)[number];
+ 
+ /** Сколько цитат одного вида хранится у поставщика. */
