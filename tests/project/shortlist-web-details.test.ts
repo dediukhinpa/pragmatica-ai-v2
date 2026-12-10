@@ -171,6 +171,27 @@ describe('сайт поставщика', () => {
     ]);
   });
 
+  test('patch-160: производитель - главное слово позиции, общие условия, прайс', async () => {
+    const text = [
+      'Производство ежедневников на заказ.',
+      'Ежедневники А5 от 100 шт - цена от 450 руб.',
+      'Доставка по всей России курьерской службой.',
+      'Минимальный тираж 50 шт.',
+      'Тампопечать от 15 ₽ за оттиск, вышивка от 50 ₽ за изделие.',
+    ].join('\n');
+    const world = await worldWith({ sites: { 'alpha.test': text } });
+    const row = entry('alpha', { kinds: ['contract', 'branding'], offerings: [] });
+    const wanted = {
+      products: ['Ежедневник датированный 2027 А5 с логотипом'],
+      technology: 'вышивка',
+    };
+    expect(quotesOf(await addOne(world, row, wanted))).toEqual([
+      'contract: Ежедневники А5 от 100 шт - цена от 450 руб.',
+      'contract: Минимальный тираж 50 шт.',
+      'branding: вышивка от 50 ₽ за изделие.',
+    ]);
+  });
+
   test('срок нанесения ищется по технологии, а не по товару', async () => {
     const text = `${LEAD_LINE}\nВышивка: срок 3 дня`;
     const world = await worldWith({ sites: { 'alpha.test': text } });
@@ -255,6 +276,17 @@ describe('другие и отраслевые сайты', () => {
     ]);
     expect(other.reader.calls.map((call) => call.host)).toEqual(['alpha.test']);
     expect(other.searches).toEqual(['Фабрика alpha Кружка керамическая']);
+  });
+
+  test('patch-160: на чужом сайте главного слова позиции мало', async () => {
+    // Привязка к поставщику есть (сайт назван): отсекает именно неполное название позиции.
+    const text = 'Фабрика alpha: ежедневники А5 от 450 руб.\nСайт alpha.test';
+    const world = await worldWith({
+      sites: { 'alpha.test': 'О компании' }, urls: { [url]: text }, hits, industry: INDUSTRY,
+    });
+    const row = entry('alpha', { kinds: ['contract'], offerings: [] });
+    const wanted = { products: ['Ежедневник датированный 2027 А5'], technology: '' };
+    expect(quotesOf(await addOne(world, row, wanted))).toEqual([]);
   });
 
   test('на других сайтах ищется только то, чего нет на сайте поставщика', async () => {
