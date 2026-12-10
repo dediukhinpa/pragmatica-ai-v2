@@ -1,0 +1,57 @@
+--- src/application/agents/order-calc/active-request.ts
++++ src/application/agents/order-calc/active-request.ts
+@@ -6,6 +6,11 @@
+ import { titledRequest } from './request-title';
+ import { REMINDER_BLOCK_ID, reminderContextLines } from './reminder-reply';
+ import { loadCompleteness, loadProposal, loadSelection, loadSent } from './state';
++import {
++  INTERRUPTED_TURN_LINE,
++  saveInterruptedTurn,
++  takeInterruptedTurn,
++} from './interrupted-turn';
+ 
+ /**
+  * Активная заявка треда (этап 135). История диалога хранит только тексты, без вызовов
+@@ -51,6 +56,18 @@
+   return (await deps.requests.get(record.requestId)) === null ? null : record.requestId;
+ }
+ 
++/**
++ * Ход треда прерван (ошибка, предел шагов, вопрос защиты от повторов): если в треде есть
++ * активная заявка, следующий ход узнает об этом из блока (patch-152). Нет заявки - ничего.
++ */
++export async function markTurnInterrupted(
++  deps: Pick<OrderCalcDeps, 'state' | 'requests' | 'clock'>,
++  threadId: string,
++): Promise<void> {
++  const requestId = await activeRequestId(deps, threadId);
++  if (requestId !== null) await saveInterruptedTurn(deps, threadId, requestId);
++}
++
+ /** Этап заявки словами для модели: самый поздний из достигнутых. */
+ async function stageOf(deps: OrderCalcDeps, requestId: string): Promise<string> {
+   const closed = await readState(deps.state, ORDER_CLOSED_NAMESPACE, requestId, z.unknown());
+@@ -123,14 +140,23 @@
+     return `${index + 1}. ${name} - ${quantityText(item)} ${item.unit}`;
+   });
+   const more = request.items.length - shown.length;
++  const interrupted = await takeInterruptedTurn(deps, threadId, requestId);
+   const lines = [
+     '[Справка системы: активная заявка этого диалога; это не просьба сотрудника.]',
+     `requestId: ${requestId}`,
+     ...(title === '' ? [] : [`Название: ${title}`]),
+     `Этап: ${await stageOf(deps, requestId)}`,
++    ...(interrupted ? [INTERRUPTED_TURN_LINE] : []),
+     'Позиции:',
+     ...shown,
+     ...(more > 0 ? [`... и ещё ${more}`] : []),
++    // patch-152: справка - не задание. Вопрос сотрудника без данных заявки модель продолжением
++    // заявки не считает (бой: «как мне обновить базу поставщиков?» получил шорт-лист мёда).
++    'Это справка, а не задание. Если сообщение сотрудника - вопрос («как…», «что…», «можно ' +
++      'ли…») или другая тема без новых данных этой заявки, ответь на него и заявку не ' +
++      'продолжай; в конце можно спросить, продолжить ли заявку (по названию). Продолжай ' +
++      'заявку только по явной просьбе («продолжай», «да», «дальше») или если сообщение ' +
++      'дополняет её данные.',
+     'Продолжая работу над этой заявкой, передавай этот requestId и НЕ сохраняй заявку заново ' +
+       'через saveIntakeRequest. Новую заявку заводи, только если сотрудник прислал другую.',
+   ];
