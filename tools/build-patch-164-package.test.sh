@@ -714,7 +714,7 @@ head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика
   "set_list \"\$REPO/deploy/patch-164/patch.sh\" PROJECT_APP_NEW_VARS \"$NEW_KEY=true\""
 # Разделитель sed - #: в словах runbook бывает «/» (180/300 с).
 for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING \
-  "описание артикула" "карточки артикула" "сайта поставщика" "фарфоровые вазы" фарфалле \
+  "описание артикула" "карточки артикула" "сайте поставщика" "фарфоровые вазы" фарфалле \
   "пластиковая ваза" \
   "${EXPECT_PAIRS[@]}"; do
   head_case "в runbook нет «$word»" "нет «$word»" \
