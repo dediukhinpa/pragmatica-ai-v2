@@ -9,7 +9,8 @@ import { isMarketplaceHost, registrableDomain } from '@business-ai/core';
  */
 const PROJECT_MARKETPLACE_DOMAINS: ReadonlySet<string> = new Set([
   // Аукционы и барахолки.
-  'meshok.net', 'molotok.ru', 'au.ru', 'aukro.cz', 'violity.com', 'farpost.ru', 'irr.ru',
+  // farpost.ru и irr.ru не берём: там бывают настоящие поставщики (решение 10.12).
+  'meshok.net', 'molotok.ru', 'au.ru', 'aukro.cz', 'violity.com',
   // Ручная работа и авторские вещи.
   'livemaster.ru', 'chudesenka.ru',
   // Маркетплейсы, которых нет у платформы.
