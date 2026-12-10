@@ -9,6 +9,8 @@ const MAX_LINE = 100;
 
 /** Файлы корня src, написанные руками (остальное генерирует tools/sync-agents.sh). */
 const OWNED_ROOT_FILES = [
+  // Учёт расхода модели (10.12.2026): таблица цен алиаса шлюза, MODEL_PRICES_FILE.
+  'model-prices.json',
   'access-actions.ts',
   'background-cli.ts',
   'background-crm-sync.ts',
