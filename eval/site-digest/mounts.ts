@@ -99,6 +99,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/supplier-digest.ts',
   'src/supplier-discovery-intent.ts',
   'src/supplier-discovery.ts',
+  'src/supplier-form-intent.ts',
   'src/template-blank-tags.ts',
   'src/template-blank.ts',
   'src/template-fill-report.ts',

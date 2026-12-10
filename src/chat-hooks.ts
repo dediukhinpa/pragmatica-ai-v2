@@ -69,6 +69,12 @@ import {
   noteDiscoveryIntent,
   pendingBaseRequest,
 } from './supplier-discovery-intent';
+import {
+  FORM_FORCE_BLOCK_ID,
+  FORM_FORCE_TEXT,
+  noteFormIntent,
+  pendingFormRequest,
+} from './supplier-form-intent';
 
 /** Тексты отказов и ответов на кнопки (как были в насосе чата до манифеста). */
 export const CHAT_FOREIGN_SCENARIO_TEXT = (owner: string, chatAgent: string): string =>
@@ -512,6 +518,8 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
   if (services.agentId === ORDER_CALC_AGENT_ID) {
     const now = pragmatikaRuntime()?.clock.now() ?? new Date();
     await noteDiscoveryIntent(services.state, event.threadId, event.text, now);
+    // patch-154: просьба об анкете (или «отправь повторно» после неё) - блок-требование хода.
+    await noteFormIntent(services.state, event.threadId, event.text, now);
     return;
   }
   if (services.agentId !== DOCUMENTS_AGENT_ID || event.userId === '') return;
@@ -628,9 +636,15 @@ export const projectStateBlock: ChatStateBlock = async (threadId, agentId) => {
   if (agentId !== ORDER_CALC_AGENT_ID) return null;
   const active = await activeRequestBlocks(runtime.orderCalc, threadId);
   // patch-154: просьба о базе в реплике хода - блок-принуждение первым (важнее справок).
-  const force = (await pendingBaseRequest(runtime.state, threadId, runtime.clock.now()))
-    ? [{ id: DISCOVERY_FORCE_BLOCK_ID, text: DISCOVERY_FORCE_TEXT }]
-    : [];
+  const now = runtime.clock.now();
+  const force: SystemContextBlock[] = [
+    ...((await pendingBaseRequest(runtime.state, threadId, now))
+      ? [{ id: DISCOVERY_FORCE_BLOCK_ID, text: DISCOVERY_FORCE_TEXT }]
+      : []),
+    ...((await pendingFormRequest(runtime.state, threadId, now))
+      ? [{ id: FORM_FORCE_BLOCK_ID, text: FORM_FORCE_TEXT }]
+      : []),
+  ];
   const blocks: SystemContextBlock[] = [...force, ...active];
   if (runtime.mailProposals !== undefined) {
     const offer = await openMailProposalBlock(runtime.mailProposals.deps, threadId);
