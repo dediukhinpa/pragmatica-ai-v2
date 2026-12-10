@@ -1,0 +1,146 @@
+import { z } from 'zod';
+import { readState, stableHash, writeState } from '@business-ai/core';
+import type { AgentDeclaration, AnyToolDefinition, WorkflowStateStore } from '@business-ai/core';
+import { normalizeIntentText } from './supplier-discovery-intent';
+
+/**
+ * Повторная просьба по тому же товару - сохранённый шорт-лист показывает код (patch-163, .28).
+ * Бой 06:23: «нужны вазы фарфоровые» при уже собранном шорт-листе - модель за один шаг без
+ * инструмента пересказала список и цены по памяти. Код сравнивает слова товара реплики со
+ * словами позиций активной заявки треда: совпали ровно - `askManagerToChoose` с сохранённой
+ * версией шорт-листа вызывает код (тот же показ, вопрос выбора и учёт, что у модели); другой
+ * товар или лишние слова - обычный путь.
+ *
+ * Текст реплики не хранится: хук входящих пишет только хэши основ слов товара (без чисел и
+ * служебных слов «нужны», «найди», «шт»). Сравнение - по множествам хэшей.
+ */
+
+/** Пространство состояния: хэши слов товара последней реплики; ключ - тред чата. */
+export const PRODUCT_WORDS_NAMESPACE = 'order-calc:product-words';
+
+const MINUTE_MS = 60_000;
+/** Сколько действует запись: самый долгий ход с ожиданием очередей - до 45 мин. */
+export const PRODUCT_WORDS_MAX_AGE_MS = 45 * MINUTE_MS;
+/** Длина основы слова: «фарфоровые» и «фарфоровых» - одно слово. */
+const STEM_LENGTH = 5;
+/** Короче - не слово товара («и», «с», «по»). */
+const MIN_WORD_LENGTH = 3;
+
+/** Служебные слова просьбы: не товар. */
+const SERVICE_STEMS: readonly string[] = [
+  'нужн', 'надо', 'найд', 'найт', 'подбе', 'подоб', 'ищем', 'ищу', 'поищ', 'пожал',
+  'поста', 'штук', 'шт', 'тираж', 'хочу', 'хотим', 'нам', 'мне', 'для', 'еще', 'опять',
+  'снова', 'тоже', 'есть', 'покаж', 'дайт', 'дай',
+];
+
+/** Основы слов товара: без чисел, коротких и служебных слов. */
+export function productStems(text: string): string[] {
+  const stems = normalizeIntentText(text)
+    .split(' ')
+    .filter((word) => word.length >= MIN_WORD_LENGTH && !/\d/u.test(word))
+    .map((word) => word.slice(0, STEM_LENGTH))
+    .filter((stem) => !SERVICE_STEMS.some((service) => stem.startsWith(service)));
+  return [...new Set(stems)].sort();
+}
+
+/** Хэши основ: текст слов не хранится. */
+function hashed(stems: readonly string[]): string[] {
+  return stems.map((stem) => stableHash(stem)).sort();
+}
+
+const recordSchema = z.object({
+  hashes: z.array(z.string()),
+  at: z.string().min(1),
+});
+
+/** Записать слова товара реплики (зовёт хук входящих). Каждая реплика перезаписывает. */
+export async function noteProductWords(
+  store: WorkflowStateStore,
+  threadId: string,
+  text: string,
+  now: Date,
+): Promise<void> {
+  if (threadId === '') return;
+  const record = { hashes: hashed(productStems(text)), at: now.toISOString() };
+  await writeState(store, PRODUCT_WORDS_NAMESPACE, threadId, record, { done: true });
+}
+
+/**
+ * Реплика хода - ровно те же слова товара, что у позиций заявки (свежая запись хука); запись
+ * сразу гасится: ход без новой реплики показ не повторит.
+ */
+export async function takeSameProduct(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+  itemNames: readonly string[],
+): Promise<boolean> {
+  const record = await readState(store, PRODUCT_WORDS_NAMESPACE, threadId, recordSchema);
+  if (record === null || record.hashes.length === 0) return false;
+  if (now.getTime() - Date.parse(record.at) > PRODUCT_WORDS_MAX_AGE_MS) return false;
+  const wanted = hashed([...new Set(itemNames.flatMap(productStems))]);
+  const same =
+    wanted.length === record.hashes.length &&
+    wanted.every((hash, index) => hash === record.hashes[index]);
+  if (same) {
+    await writeState(
+      store,
+      PRODUCT_WORDS_NAMESPACE,
+      threadId,
+      { hashes: [], at: record.at },
+      { done: true },
+    );
+  }
+  return same;
+}
+
+/** Инструмент показа сохранённого шорт-листа. */
+export const RESHOW_TOOL = 'askManagerToChoose';
+
+/**
+ * Заявки, шорт-лист которых код в этом ходе показывает повторно: метка показа. Ключ операции
+ * показа - заявка и версия: повтор той же версии вернул бы ответ из хранилища и ничего не
+ * показал. Для такого показа ключ дополняется меткой; обычные вызовы модели не меняются.
+ * Разметка инструмента (заданные поля) та же: меняется только сама функция ключа.
+ */
+const reshowRequests = new Map<string, string>();
+let reshowCounter = 0;
+/** Тред -> заявка повторного показа: метка снимается в начале следующего хода треда. */
+const reshowByThread = new Map<string, string>();
+
+/** Отметить повторный показ заявки в ходе треда. */
+export function markReshow(threadId: string, requestId: string): void {
+  reshowCounter += 1;
+  reshowRequests.set(requestId, `${Date.now()}-${reshowCounter}`);
+  reshowByThread.set(threadId, requestId);
+}
+
+/** Снять метку прошлого хода треда (начало плана следующего хода). */
+export function clearReshow(threadId: string): void {
+  const requestId = reshowByThread.get(threadId);
+  if (requestId === undefined) return;
+  reshowRequests.delete(requestId);
+  reshowByThread.delete(threadId);
+}
+
+const keyInputSchema = z.object({ requestId: z.string() });
+
+/** Обернуть показ шорт-листа: при повторном показе кодом - свой ключ операции. */
+export function withShortlistReshow(declaration: AgentDeclaration): AgentDeclaration {
+  return {
+    ...declaration,
+    tools: declaration.tools.map((tool): AnyToolDefinition => {
+      const key = tool.idempotencyKey;
+      if (tool.name !== RESHOW_TOOL || key === undefined) return tool;
+      return {
+        ...tool,
+        idempotencyKey: (input) => {
+          const base = key.call(tool, input);
+          const parsed = keyInputSchema.safeParse(input);
+          const mark = parsed.success ? reshowRequests.get(parsed.data.requestId) : undefined;
+          return mark === undefined ? base : `${base}:reshow:${mark}`;
+        },
+      };
+    }),
+  };
+}

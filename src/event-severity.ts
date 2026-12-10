@@ -62,6 +62,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   tool_summary_required_failed: 'warning',
   // patch-157: ход с просьбой о поиске для базы отдан коду (инструмент и исход).
   direct_tool_call: 'info',
+  // patch-163: запись аудита показа контактов не удалась (контакты уже у сотрудника).
+  supplier_contacts_audit_failed: 'warning',
   // patch-147, фильтр 2а: поиск по прайсам в отборе списка/анкеты не удался - отбор идёт по
   // категориям, сотруднику сказано «прайсы проверить не удалось»: деградация, не потеря ответа.
   supplier_filter_prices_failed: 'warning',
