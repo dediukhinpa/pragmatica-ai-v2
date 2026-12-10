@@ -22,6 +22,7 @@ export const PSEUDO_MEASURE_ENTRY = 'eval/pseudonymizer-damage/measure.ts';
 export const PSEUDO_MEASURE_FILES: readonly string[] = [
   'src/kit/domain/shortlist-web-details.ts',
   'src/kit/domain/shortlist.ts',
+  'src/kit/domain/supplier-card-full.ts',
   'src/kit/domain/supplier-card.ts',
 ];
 
