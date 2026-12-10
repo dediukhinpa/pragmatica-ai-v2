@@ -19,6 +19,16 @@ export interface ShortlistSource {
   shortlistVersion(requestId: string): Promise<string | null>;
 }
 
+/**
+ * Подтверждение повторного показа (patch-170): слова товара совпали, но реплика может просить
+ * другое (новые условия, отказ от товара). Показ кодом - только при уверенном «да» модели.
+ */
+export const DIRECT_SHORTLIST_CONFIRM =
+  'По заявке сотрудника уже собран список поставщиков. Ответь только JSON без пояснений: ' +
+  '{"yes":true}, если в реплике он просит снова показать подбор по тем же товарам и тем же ' +
+  'условиям; {"yes":false} - если он меняет количество, размер, материал или другие ' +
+  'условия, отказывается от товара, спрашивает о чём-то или ты не уверен.';
+
 export const DIRECT_SHORTLIST_FAIL_TEXT =
   'Не получилось показать шорт-лист заявки. Повторите, пожалуйста, запрос.';
 
@@ -40,6 +50,7 @@ export async function directShortlistPlan(
   return {
     tool: RESHOW_TOOL,
     arguments: { requestId, version },
+    confirm: DIRECT_SHORTLIST_CONFIRM,
     // Показанный шорт-лист заканчивает ход сам; иначе (не показан) объясняет модель.
     answer: () => TO_MODEL,
     failText: DIRECT_SHORTLIST_FAIL_TEXT,

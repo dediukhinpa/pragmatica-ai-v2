@@ -107,6 +107,30 @@ describe('слова товара', () => {
     expect(productStems('нужны вазы')).not.toEqual(item);
   });
 
+  test('patch-170: служебные слова - целыми словами; другие товары не выпадают', () => {
+    expect(productStems('нужны хлопковые шторы')).toEqual(productStems('шторы хлопковые'));
+    expect(productStems('нужны хлопковые шторы')).not.toEqual(productStems('хлопковые'));
+    expect(productStems('наматрасники хлопковые')).toContain('наматрасни');
+    expect(productStems('постельное белье')).toContain('постельн');
+    expect(productStems('ваза фарфоровая')).toEqual(productStems('вазы фарфоровые'));
+    expect(productStems('нужен картофель')).not.toEqual(productStems('картон'));
+    expect(productStems('нужны термокружки')).not.toEqual(productStems('термосы'));
+  });
+
+  test('patch-170: отрицание, вопрос, другой тираж или размер - не повтор списка', async () => {
+    for (const said of [
+      'не нужны вазы фарфоровые',
+      'а где вазы фарфоровые?',
+      'вазы фарфоровые 40 см',
+      'вазы фарфоровые, 500 штук',
+    ]) {
+      await noteProductWords(store, THREAD, said, NOW);
+      expect([said, await takeSameProduct(store, THREAD, NOW, items)]).toEqual([said, false]);
+    }
+    await noteProductWords(store, THREAD, 'вазы фарфоровые пожалуйста нужны', NOW);
+    expect(await takeSameProduct(store, THREAD, NOW, items)).toBe(true);
+  });
+
   test('совпадение гасится: второй раз без новой реплики - нет', async () => {
     await noteProductWords(store, THREAD, 'нужны вазы фарфоровые', NOW);
     expect(await takeSameProduct(store, THREAD, NOW, items)).toBe(true);
@@ -132,6 +156,7 @@ describe('ход отдаёт код', () => {
       say(OLD_OTHER),
       callTool('c1', 'askManagerToChoose', { requestId: REQUEST, version: 'v3' }),
       say(FAKE),
+      say('{"yes":true}'),
     ]);
     configureDirectToolCall({ enabled: false });
     expect(await turn(scripted, 'что с бельём?')).toBe(OLD_OTHER);
@@ -147,12 +172,25 @@ describe('ход отдаёт код', () => {
     });
     const before = scripted.gateway.requests.length;
     expect(await turn(scripted, 'нужны вазы фарфоровые')).toBe(SHOWN);
-    // Та же версия показана снова (не ответ из хранилища ключей), модель не вызывалась.
+    // Та же версия показана снова (не ответ из хранилища ключей); модель только подтвердила.
     expect(shows).toEqual([
       { requestId: REQUEST, version: 'v3' },
       { requestId: REQUEST, version: 'v3' },
     ]);
-    expect(scripted.gateway.requests.length).toBe(before);
+    expect(scripted.gateway.requests.length).toBe(before + 1);
+  });
+
+  test('patch-170: модель не подтвердила повторный показ - ход модели, показа нет', async () => {
+    const scripted = scriptedRuntime(declaration, {}, [
+      say('{"yes":false}'),
+      say('Уточню условия.'),
+    ]);
+    configureDirectToolCall({
+      enabled: true,
+      planFor: (_spec, threadId) => directShortlistPlan(store, threadId, NOW, source),
+    });
+    expect(await turn(scripted, 'вазы фарфоровые')).toBe('Уточню условия.');
+    expect(shows).toEqual([]);
   });
 
   test('другой товар, шорт-лист не собран, другие слова - ход модели', async () => {
