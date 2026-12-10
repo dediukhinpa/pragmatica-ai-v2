@@ -364,6 +364,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   shortlist_xlsx_note_failed: 'warning',
   shortlist_profiles_failed: 'warning',
   shortlist_cards_failed: 'warning',
+  // patch-167: дозаполнение файла карточек после показа не удалось (файл без него уже ушёл).
+  shortlist_cards_fill_failed: 'warning',
   shortlist_cards_audit_failed: 'warning',
   // Дополнение с сайтов и запас времени хода: список уходит и без них, с пометкой.
   shortlist_web_details: 'info',

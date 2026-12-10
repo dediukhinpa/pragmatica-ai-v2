@@ -13,6 +13,7 @@ import {
   SHORTLIST_CARDS_TTL_MS,
   grantShortlistCards,
   sendShortlistCards,
+  settleShortlistFills,
 } from '../../src/agents/order-calc/shortlist-cards-file';
 import { workSubject } from '../../src/agents/shared/work-owner.owned';
 import { loadProposal, saveProposal } from '../../src/agents/order-calc/state';
@@ -403,8 +404,26 @@ describe('дозаполнение в файле карточек (patch-167)', 
         return new Map([['s2', ['Почта: zakaz@example.test (https://example.test, 2026-12-10)']]]);
       },
     };
+    // Показ не ждёт дозаполнения: файл без сведений уходит сразу, вопрос выбора - до него.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const inner = deps.supplierListFill;
+    deps.supplierListFill = {
+      linesFor: async (context, requestId, entries) => {
+        await gate;
+        return inner.linesFor(context, requestId, entries);
+      },
+    };
     await show(turn('op-1'));
-    expect(seen).toEqual([['s1', 's2']]);
+    expect(cardFiles()).toHaveLength(1);
+    expect(cardFiles()[0]).not.toContain('zakaz@');
+    release();
+    await settleShortlistFills();
+    // Нашлось - тот же файл ещё раз, со сведениями; сам ход сигнала не передаёт.
+    expect(cardFiles()).toHaveLength(2);
+    expect(seen.at(-1)).toEqual(['s1', 's2']);
     const file = cardFiles().at(-1) ?? '';
     expect(file).toContain('Дополнительные сведения');
     const row = file.split('\n').find((line) => line.startsWith('Болтик;'));
@@ -428,6 +447,7 @@ describe('дозаполнение в файле карточек (patch-167)', 
     if (first === undefined) throw new Error('список пуст');
     const added = { ...first, supplierId: 's3', name: 'НеПоказан' };
     await saveProposal(deps, { ...proposal, entries: [...proposal.entries, added] });
+    await settleShortlistFills();
     await sendShortlistCards.execute({ requestId: REQUEST_ID }, deps, turn('op-2'));
     expect(seen.at(-1)).toEqual(['s1', 's2']);
   });
@@ -439,6 +459,15 @@ describe('дозаполнение в файле карточек (patch-167)', 
       },
     };
     await show(turn('op-1'));
+    await settleShortlistFills();
+    expect(cardFiles()).toHaveLength(1);
+    expect(events).toContain('shortlist_cards_fill_failed');
+  });
+
+  test('ничего не нашлось - второго файла нет', async () => {
+    deps.supplierListFill = { linesFor: async () => new Map([['s1', []]]) };
+    await show(turn('op-1'));
+    await settleShortlistFills();
     expect(cardFiles()).toHaveLength(1);
   });
 });

@@ -858,6 +858,7 @@ async function sendCards(
   context: ToolContext,
   requestId: string,
   key: string,
+  extrasMode: ExtrasMode = 'wait',
 ): Promise<number> {
   // Без журнала файл не отправляется: каждая выдача должна остаться в аудите.
   requirePort(deps.supplierCards, 'карточки поставщиков');
@@ -872,12 +873,14 @@ async function sendCards(
       allowed.has(card.id),
     );
     const ordered = fileRowsOf(ids, cards, allowedRows.entries);
-    // Дополнительные сведения - дополнение: их сбой файл не останавливает.
-    const shown = new Set(ids);
-    const rows = allowedRows.entries.filter((entry) => shown.has(entry.supplierId));
-    const extras = await shortlistFileExtras(deps, context, requestId, rows).catch(
-      (): ShortlistFileExtras => new Map(),
-    );
+    // Дополнительные сведения - дополнение: их сбой файл не останавливает. Файл при показе
+    // списка их не ждёт (`skip`): дозаполнение идёт после хода и присылает файл позже.
+    const extras =
+      extrasMode === 'skip'
+        ? new Map<string, string>()
+        : await shortlistFileExtras(deps, context, requestId, shownRows(allowedRows)).catch(
+            (): ShortlistFileExtras => new Map(),
+          );
     const label = await requestLabel(deps, requestId);
     const name = `${CARDS_FILE_PREFIX}${(label ?? '').replace(FILE_NAME_FORBIDDEN, '_')}`;
     const file = await exporter.export(
@@ -917,12 +920,55 @@ export async function offerShortlistCards(
   try {
     if (!(await grantShortlistCards(deps, context, proposal))) return;
     const key = joinKey(SHORTLIST_CARDS_AUDIT_ACTION, proposal.requestId, proposal.version);
-    await sendCards(deps, context, proposal.requestId, key);
+    await sendCards(deps, context, proposal.requestId, key, 'skip');
+    fillLater(deps, context, proposal.requestId, key);
   } catch (error) {
     deps.log?.('shortlist_cards_failed', {
       code: isDomainError(error) ? error.code : 'unexpected',
     });
   }
+}
+
+/** Ждать ли дозаполнения в файле: `wait` - по просьбе сотрудника, `skip` - при показе списка. */
+type ExtrasMode = 'wait' | 'skip';
+
+/** Показанные строки списка (дозаполняются только они). */
+function shownRows(allowedRows: AllowedRows): ShortlistEntry[] {
+  const shown = new Set(allowedRows.ids);
+  return allowedRows.entries.filter((entry) => shown.has(entry.supplierId));
+}
+
+/** Фоновые дозаполнения после показа: тесты дожидаются их через `settleShortlistFills`. */
+const pendingFills = new Set<Promise<void>>();
+
+/** Дождаться фоновых дозаполнений (для тестов и остановки процесса). */
+export async function settleShortlistFills(): Promise<void> {
+  while (pendingFills.size > 0) await Promise.all([...pendingFills]);
+}
+
+/**
+ * Дозаполнение после показа (patch-167): шорт-лист и вопрос выбора его не ждут (до 90 с), файл
+ * карточек ушёл без него. Нашлось что-то - тот же файл ещё раз, со сведениями, своим ключом. Ход
+ * к этому времени закончен, поэтому сигнал хода не передаётся: срок задаёт бюджет порта.
+ */
+function fillLater(deps: CardsDeps, context: ToolContext, requestId: string, key: string): void {
+  const port = deps.supplierListFill;
+  if (port === undefined) return;
+  const { signal: _turnSignal, ...detached } = context;
+  const run = async (): Promise<void> => {
+    const rows = shownRows(await allowedCardIds(deps, requestId, detached));
+    const lines = await port.linesFor(detached, requestId, rows);
+    if (![...lines.values()].some((items) => items.length > 0)) return;
+    // Итог дозаполнения переиспользуется портом: второй файл сайты заново не читает.
+    await sendCards(deps, detached, requestId, joinKey(key, 'filled'));
+  };
+  const job = run().catch((error: unknown) => {
+    deps.log?.('shortlist_cards_fill_failed', {
+      code: isDomainError(error) ? error.code : 'unexpected',
+    });
+  });
+  pendingFills.add(job);
+  void job.finally(() => pendingFills.delete(job));
 }
 
 interface SendCardsInput {
