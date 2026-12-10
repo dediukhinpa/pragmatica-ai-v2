@@ -150,6 +150,10 @@ const OWNED_ROOT_FILES = [
   'background-supplier-types.ts',
   // patch-148, раздел 7: разовый перенос прежних адреса и сведений для перевозчика в «Адреса».
   'supplier-address-transfer.ts',
+  // patch-149: разовое заполнение «Оборот по годам» из открытого набора ФНС revexp.
+  'revexp-zip.ts',
+  'turnover-revexp.ts',
+  'turnover-revexp-cli.ts',
 ];
 
 /** Платформенные файлы, которых в проекте быть не должно: их держит пакет платформы. */
