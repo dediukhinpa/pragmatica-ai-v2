@@ -148,6 +148,14 @@ const intentSchema = z.object({
   repeat: z.boolean().optional(),
   /** Номера команды «заведи …» (patch-157, .22); `all` - «заведи все». */
   cards: z.union([z.array(z.number().int().positive()), z.literal('all')]).optional(),
+  /** Команду «заведи …» этой реплики исполнил код: следующая реплика - ответ на карточки. */
+  cardsAsked: z.boolean().optional(),
+  /** Прошлая реплика была исполненной командой «заведи …» (её карточки ждут ответа). */
+  afterCards: z.boolean().optional(),
+  /** Короткий ответ «да» / «нет» (с «все»), без других слов; иначе поля нет. */
+  reply: z.enum(['yes', 'no']).optional(),
+  /** В ответе «все / всех / обе»: решение для всех ждущих карточек. */
+  replyAll: z.boolean().optional(),
   /** Когда реплика записана (часы приложения). */
   at: z.string().min(1),
   /** Ход, к которому запись привязал первый вызов инструмента. */
@@ -167,6 +175,12 @@ export async function noteDiscoveryIntent(
 ): Promise<void> {
   if (threadId === '') return;
   const cards = cardsField(text);
+  const previous = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
+  const afterCards =
+    previous.success &&
+    previous.data.cardsAsked === true &&
+    now.getTime() - Date.parse(previous.data.at) <= DISCOVERY_INTENT_MAX_AGE_MS;
+  const reply = parseCardReply(text);
   const record: IntentRecord = {
     // «Заведи 2 в базу» - команда по списку, а не новый поиск для базы (patch-157, .22).
     base: cards.cards === undefined && hasBaseMarker(text),
@@ -174,6 +188,8 @@ export async function noteDiscoveryIntent(
     more: hasMoreMarker(text) || hasRepeatMarker(text),
     repeat: hasRepeatMarker(text),
     ...cards,
+    ...(afterCards ? { afterCards: true } : {}),
+    ...(reply === undefined ? {} : { reply: reply.decision, replyAll: reply.all }),
     at: now.toISOString(),
   };
   // Запись `done`: ретенция уберёт её по сроку хранения состояния.
@@ -199,8 +215,56 @@ export async function takeCardCommand(
   const { cards, ...rest } = parsed.data;
   if (cards === undefined || rest.turn !== undefined) return undefined;
   if (now.getTime() - Date.parse(rest.at) > DISCOVERY_INTENT_MAX_AGE_MS) return undefined;
-  await writeState(store, DISCOVERY_INTENT_NAMESPACE, threadId, rest, { done: true });
+  const asked = { ...rest, cardsAsked: true };
+  await writeState(store, DISCOVERY_INTENT_NAMESPACE, threadId, asked, { done: true });
   return cards;
+}
+
+/**
+ * Ответ «да» / «нет» на карточки, которые код показал по «заведи …» ПРОШЛОЙ репликой (patch-157,
+ * .22), и сразу его погашение. Только сразу следующая реплика: «да» на другой вопрос модели
+ * позже карточек не записывает.
+ */
+export async function takeCardReply(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+): Promise<{ decision: 'yes' | 'no'; all: boolean } | undefined> {
+  const parsed = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
+  if (!parsed.success) return undefined;
+  const { reply, replyAll, afterCards, ...rest } = parsed.data;
+  if (reply === undefined || afterCards !== true || rest.turn !== undefined) return undefined;
+  if (now.getTime() - Date.parse(rest.at) > DISCOVERY_INTENT_MAX_AGE_MS) return undefined;
+  await writeState(store, DISCOVERY_INTENT_NAMESPACE, threadId, rest, { done: true });
+  return { decision: reply, all: replyAll === true };
+}
+
+/** Согласие: «да», «ок», «записывай», «сохраняй», «давай». */
+const YES_WORDS = new Set([
+  'да', 'ага', 'ок', 'окей', 'ok', 'хорошо', 'давай', 'конечно', 'верно', 'записывай',
+  'запиши', 'сохраняй', 'сохрани', 'заводи', 'добавляй',
+]);
+/** Отказ: «нет», «не надо», «отмена», «пока не нужно». */
+const NO_MARKS = new Set(['нет', 'не', 'отмена', 'отмени', 'отменить']);
+const NO_WORDS = new Set([
+  ...NO_MARKS, 'надо', 'нужно', 'пока', 'записывай', 'сохраняй', 'заводи', 'добавляй',
+]);
+/** «Все / всех / обе» - решение для всех карточек; прочие связки. */
+const REPLY_ALL = new Set(['все', 'всех', 'обе', 'оба', 'обеих']);
+const REPLY_FILLER = new Set(['их', 'пожалуйста', 'и']);
+
+/** Короткий ответ на карточки: только слова согласия или отказа (и «все»); иначе undefined. */
+export function parseCardReply(text: string): { decision: 'yes' | 'no'; all: boolean } | undefined {
+  const words = normalizeIntentText(text).split(' ').filter((word) => word !== '');
+  if (words.length === 0) return undefined;
+  const all = words.some((word) => REPLY_ALL.has(word));
+  const plain = (vocabulary: ReadonlySet<string>): boolean =>
+    words.every((word) => vocabulary.has(word) || REPLY_ALL.has(word) || REPLY_FILLER.has(word));
+  if (words.some((word) => NO_MARKS.has(word))) {
+    return plain(NO_WORDS) ? { decision: 'no', all } : undefined;
+  }
+  if (!words.some((word) => YES_WORDS.has(word))) return undefined;
+  return plain(YES_WORDS) ? { decision: 'yes', all } : undefined;
 }
 
 /** Стабильное имя системного блока-принуждения к поиску для базы (patch-154). */
