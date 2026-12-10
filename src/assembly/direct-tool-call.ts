@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { MastraAgentRuntime } from '@business-ai/adapters';
 import type {
   AgentEvent,
@@ -52,6 +53,12 @@ export interface DirectPlan {
    * массив результатов в том же порядке (patch-157, .22).
    */
   calls?: readonly JsonObject[] | undefined;
+  /**
+   * Подтверждение намерения моделью до любого действия кода (patch-170): правила вопроса, ответ
+   * - JSON {"yes":true|false}. Регулярка реплики только отбирает кандидата; нет уверенного
+   * `true` (false, не JSON, сбой) - ход у модели, как обычно. Нет поля - без подтверждения.
+   */
+  confirm?: string | undefined;
   /** Ответ кода без вызова (переспрос «по какой карточке?»): инструмент не зовётся. */
   reply?: string | undefined;
   /**
@@ -94,6 +101,38 @@ interface DirectTurn {
   callId: string;
   /** Id вызовов шага (`calls`); для одного вызова - `[callId]`. */
   callIds: string[];
+}
+
+/** Ответ подтверждения: только явное `true` открывает действие кода. */
+const confirmSchema = z.object({ yes: z.literal(true) });
+
+/** Предел ответа подтверждения (токены): JSON из одного поля. */
+const CONFIRM_MAX_TOKENS = 50;
+
+/** Подтвердила ли модель намерение реплики; сомнение и сбой - нет. */
+async function confirmedByModel(
+  inner: ModelGateway,
+  request: ModelRequest,
+  rules: string,
+  options: ModelStreamOptions | undefined,
+): Promise<boolean> {
+  try {
+    const reply = await inner.complete(
+      {
+        model: request.model,
+        threadId: request.threadId,
+        messages: [
+          { role: 'system', content: rules },
+          { role: 'user', content: lastUserText(request.messages) },
+        ],
+        maxTokens: CONFIRM_MAX_TOKENS,
+      },
+      options,
+    );
+    return confirmSchema.safeParse(extractModelJson(reply.content)).success;
+  } catch {
+    return false;
+  }
 }
 
 const turns = new Map<string, DirectTurn>();
@@ -160,6 +199,13 @@ async function directStep(
   const { plan } = turn;
   if (turn.stage === 'failed') {
     return { model: request.model, content: plan.failText, stopReason: 'end_turn' };
+  }
+  if (turn.stage === 'call' && plan.confirm !== undefined) {
+    if (!(await confirmedByModel(inner, request, plan.confirm, options))) {
+      turn.stage = 'done';
+      emit(plan.tool, 'not_confirmed');
+      return null;
+    }
   }
   if (turn.stage === 'call' && plan.reply !== undefined) {
     turn.stage = 'done';
