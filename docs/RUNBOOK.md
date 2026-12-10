@@ -2208,6 +2208,8 @@ measure() {
     -v "$SRC/src/agents/suppliers/import-row.ts:/app/project/src/agents/suppliers/import-row.ts:ro" \
     -v "$SRC/src/agents/suppliers/import-suppliers-file.ts:/app/project/src/agents/suppliers/import-suppliers-file.ts:ro" \
     -v "$SRC/src/agents/suppliers/prompt.ts:/app/project/src/agents/suppliers/prompt.ts:ro" \
+    -v "$SRC/src/agents/suppliers/supplier-lookup.ts:/app/project/src/agents/suppliers/supplier-lookup.ts:ro" \
+    -v "$SRC/src/agents/suppliers/supplier-near-name.ts:/app/project/src/agents/suppliers/supplier-near-name.ts:ro" \
     -v "$SRC/src/agents/suppliers/supplier-template.ts:/app/project/src/agents/suppliers/supplier-template.ts:ro" \
     -v "$SRC/src/agents/suppliers/turnover-entities-notice.ts:/app/project/src/agents/suppliers/turnover-entities-notice.ts:ro" \
     -v "$SRC/src/agents/suppliers/update-form-addresses.ts:/app/project/src/agents/suppliers/update-form-addresses.ts:ro" \
@@ -2233,6 +2235,7 @@ measure() {
     -v "$SRC/src/assembly/direct-letter-plan.ts:/app/project/src/assembly/direct-letter-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-cards-plan.ts:/app/project/src/assembly/direct-cards-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-confirm-plan.ts:/app/project/src/assembly/direct-confirm-plan.ts:ro" \
+    -v "$SRC/src/assembly/direct-shortlist-plan.ts:/app/project/src/assembly/direct-shortlist-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
@@ -2251,6 +2254,7 @@ measure() {
     -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
+    -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-registry.ts:/app/project/src/kit/domain/supplier-registry.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-request-items.ts:/app/project/src/kit/domain/supplier-request-items.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-request-template.ts:/app/project/src/kit/domain/supplier-request-template.ts:ro" \
@@ -2272,6 +2276,8 @@ measure() {
     -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro" \
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
     -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro" \
+    -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro" \
+    -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
@@ -2497,6 +2503,8 @@ measure() {
     -v "$SRC/src/agents/suppliers/import-row.ts:/app/project/src/agents/suppliers/import-row.ts:ro" \
     -v "$SRC/src/agents/suppliers/import-suppliers-file.ts:/app/project/src/agents/suppliers/import-suppliers-file.ts:ro" \
     -v "$SRC/src/agents/suppliers/prompt.ts:/app/project/src/agents/suppliers/prompt.ts:ro" \
+    -v "$SRC/src/agents/suppliers/supplier-lookup.ts:/app/project/src/agents/suppliers/supplier-lookup.ts:ro" \
+    -v "$SRC/src/agents/suppliers/supplier-near-name.ts:/app/project/src/agents/suppliers/supplier-near-name.ts:ro" \
     -v "$SRC/src/agents/suppliers/supplier-template.ts:/app/project/src/agents/suppliers/supplier-template.ts:ro" \
     -v "$SRC/src/agents/suppliers/turnover-entities-notice.ts:/app/project/src/agents/suppliers/turnover-entities-notice.ts:ro" \
     -v "$SRC/src/agents/suppliers/update-form-addresses.ts:/app/project/src/agents/suppliers/update-form-addresses.ts:ro" \
@@ -2522,6 +2530,7 @@ measure() {
     -v "$SRC/src/assembly/direct-letter-plan.ts:/app/project/src/assembly/direct-letter-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-cards-plan.ts:/app/project/src/assembly/direct-cards-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-confirm-plan.ts:/app/project/src/assembly/direct-confirm-plan.ts:ro" \
+    -v "$SRC/src/assembly/direct-shortlist-plan.ts:/app/project/src/assembly/direct-shortlist-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
@@ -2540,6 +2549,7 @@ measure() {
     -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
+    -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-registry.ts:/app/project/src/kit/domain/supplier-registry.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-request-items.ts:/app/project/src/kit/domain/supplier-request-items.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-request-template.ts:/app/project/src/kit/domain/supplier-request-template.ts:ro" \
@@ -2561,6 +2571,8 @@ measure() {
     -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro" \
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
     -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro" \
+    -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro" \
+    -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
@@ -2749,6 +2761,8 @@ MOUNTS=(
   -v "$SRC/src/agents/suppliers/import-row.ts:/app/project/src/agents/suppliers/import-row.ts:ro"
   -v "$SRC/src/agents/suppliers/import-suppliers-file.ts:/app/project/src/agents/suppliers/import-suppliers-file.ts:ro"
   -v "$SRC/src/agents/suppliers/prompt.ts:/app/project/src/agents/suppliers/prompt.ts:ro"
+  -v "$SRC/src/agents/suppliers/supplier-lookup.ts:/app/project/src/agents/suppliers/supplier-lookup.ts:ro"
+  -v "$SRC/src/agents/suppliers/supplier-near-name.ts:/app/project/src/agents/suppliers/supplier-near-name.ts:ro"
   -v "$SRC/src/agents/suppliers/supplier-template.ts:/app/project/src/agents/suppliers/supplier-template.ts:ro"
   -v "$SRC/src/agents/suppliers/turnover-entities-notice.ts:/app/project/src/agents/suppliers/turnover-entities-notice.ts:ro"
   -v "$SRC/src/agents/suppliers/update-form-addresses.ts:/app/project/src/agents/suppliers/update-form-addresses.ts:ro"
@@ -2774,6 +2788,7 @@ MOUNTS=(
   -v "$SRC/src/assembly/direct-letter-plan.ts:/app/project/src/assembly/direct-letter-plan.ts:ro"
   -v "$SRC/src/assembly/direct-cards-plan.ts:/app/project/src/assembly/direct-cards-plan.ts:ro"
   -v "$SRC/src/assembly/direct-confirm-plan.ts:/app/project/src/assembly/direct-confirm-plan.ts:ro"
+  -v "$SRC/src/assembly/direct-shortlist-plan.ts:/app/project/src/assembly/direct-shortlist-plan.ts:ro"
   -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro"
   -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro"
   -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro"
@@ -2792,6 +2807,7 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro"
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro"
   -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro"
+  -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro"
   -v "$SRC/src/kit/domain/supplier-registry.ts:/app/project/src/kit/domain/supplier-registry.ts:ro"
   -v "$SRC/src/kit/domain/supplier-request-items.ts:/app/project/src/kit/domain/supplier-request-items.ts:ro"
   -v "$SRC/src/kit/domain/supplier-request-template.ts:/app/project/src/kit/domain/supplier-request-template.ts:ro"
@@ -2813,6 +2829,8 @@ MOUNTS=(
   -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro"
   -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro"
   -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro"
+  -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro"
+  -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro"
   -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro"
   -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro"
   -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro"

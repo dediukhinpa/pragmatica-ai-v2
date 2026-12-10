@@ -76,6 +76,7 @@ import {
   pendingFormRequest,
 } from './supplier-form-intent';
 import { noteLetterIntent } from './supplier-letter-intent';
+import { noteProductWords } from './shortlist-reshow';
 
 /** Тексты отказов и ответов на кнопки (как были в насосе чата до манифеста). */
 export const CHAT_FOREIGN_SCENARIO_TEXT = (owner: string, chatAgent: string): string =>
@@ -523,6 +524,8 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
     await noteFormIntent(services.state, event.threadId, event.text, now);
     // patch-157 (.22): реплика о письме поставщику - прямой вызов подготовки текста кодом.
     await noteLetterIntent(services.state, event.threadId, event.text, now);
+    // patch-163: слова товара реплики (хэши) - повторный показ шорт-листа по тому же товару.
+    await noteProductWords(services.state, event.threadId, event.text, now);
     return;
   }
   if (services.agentId !== DOCUMENTS_AGENT_ID || event.userId === '') return;

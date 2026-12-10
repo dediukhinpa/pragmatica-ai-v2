@@ -125,6 +125,8 @@ const SUPPLIER_CARD_TOOLS = [
   'rememberForMe',
   'issueSupplierUpdateForm',
   'whatDoYouRemember',
+  // patch-163: контакты из карточки показывает код - у всех агентов с поиском карточек.
+  'showSupplierContacts',
 ];
 
 const AGENT_IDS = ['prices', 'documents', 'order-calc', 'site-export'] as const;

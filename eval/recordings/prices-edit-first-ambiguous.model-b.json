@@ -19,7 +19,7 @@
         "outputTokens": 15
       },
       "latencyMs": 650,
-      "requestHash": "3d86b57213500e818933e3c2773a588981c35a259a9a2af56dd5448e054650e8"
+      "requestHash": "7c6c9861854099e781311a1824e0d2690bc929c4238d912c0e017e6b5dc751c5"
     },
     {
       "content": "",
@@ -44,7 +44,7 @@
         "outputTokens": 45
       },
       "latencyMs": 650,
-      "requestHash": "1361429403ad47593d7585f88aeb14a1c097f05ee2191cbc132a850665e101f3"
+      "requestHash": "3bf7d83f7cb9f069c135e66fdb50af43b8d79aed5eadc94b9f4976f8ad601299"
     },
     {
       "content": "Цена 680 есть на двух слайдах: слайд 2 (строка «Болт М8») и слайд 11 (строка «Саморез»). Какую из них поменять?",
@@ -55,7 +55,7 @@
         "outputTokens": 29
       },
       "latencyMs": 650,
-      "requestHash": "a1f5253f60851a9e84b8d282904964665b9cc98e0010991fb846cad5033cb1a2"
+      "requestHash": "7aa4cfa3dc062f2708950cd2c6f247910f8955244507b9903894a9f669093332"
     }
   ],
   "synthetic": true

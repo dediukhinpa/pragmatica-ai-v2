@@ -21,7 +21,7 @@
         "outputTokens": 18
       },
       "latencyMs": 650,
-      "requestHash": "1db46cfcee17308029f152e9443b6e8111acddcddd1bcce4e0863f7f19f94d54"
+      "requestHash": "2de9ae956ce6b00bbb38819f11fd176c93c7c5f8f7222c33a8d4bf7890019429"
     },
     {
       "content": "",
@@ -63,7 +63,7 @@
         "outputTokens": 108
       },
       "latencyMs": 650,
-      "requestHash": "fd338450e8ee8e3a694bacb5d3c2d5928b341b71d5f371ea6dae3326dcd256e7"
+      "requestHash": "b0dc12205f15dd4dbb4132b49e16fc3c2f808e17f6282cfeb7dd983a9e8268c8"
     },
     {
       "content": "КП выпущено: данные из базы знаний",
@@ -74,7 +74,7 @@
         "outputTokens": 9
       },
       "latencyMs": 650,
-      "requestHash": "1f905c832fb507c043b7e4425c39a189788c8be61f05b8d6d1e32a91510d7331"
+      "requestHash": "0bbda33d562f3f3a5756eaf3d094eaf70060c054bbedbc3d70d50ddb22ca0576"
     }
   ],
   "synthetic": true
