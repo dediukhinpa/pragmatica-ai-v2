@@ -11,9 +11,11 @@
 const COMMENT_OPEN = '<!--';
 const COMMENT_CLOSE = '-->';
 /** Блоки без видимого текста: вырезаются вместе с содержимым. */
-const SKIPPED_BLOCK = /<(script|style|noscript|svg|template|head)\b/giu;
-/** Незакрытый хвост такого блока: битая разметка не должна пускать скрипт в текст. */
-const SKIPPED_TAIL = /<(?:script|style|noscript|svg|template)\b[\s\S]*$/iu;
+const SKIPPED_BLOCK = /<(script|style|noscript|svg|template|head)\b[^>]*>/giu;
+/** Открывающий тег такого блока без пары: битая разметка не должна пускать скрипт в текст. */
+const SKIPPED_OPEN = /<(script|style|noscript|svg|template)\b[^>]*>/giu;
+/** Блоки с кодом: незакрытый хвост вырезается всегда (код в текст не идёт). */
+const CODE_BLOCKS: ReadonlySet<string> = new Set(['script', 'style']);
 /** Самый длинный тег, который разбираем (атрибуты с кавычками): защита от разбора вширь. */
 const TAG_MAX_CHARS = 4000;
 /**
@@ -94,6 +96,12 @@ const MENU_OPEN = new RegExp(
 const DIV_MENU_CLASS =
   /(?:main|top|header|mobile|nav|side)[-_]?(?:menu|nav)|navbar|(?<![\w-])breadcrumbs?(?![\w-])/iu;
 /**
+ * Список - меню, только если menu/nav/breadcrumb - целая часть класса (между `-`, `_`, пробелом),
+ * patch-150: подстрокой ловились «canvas», «unavailable» - каталоги и прайсы часто в ul.
+ * «price-menu», «catalog-nav-items» проходят сюда, их держит доля текста (ниже).
+ */
+const LIST_MENU_CLASS = /(?<![a-z0-9])(?:menu|nav|navbar|navigation|breadcrumbs?)(?![a-z0-9])/iu;
+/**
  * Доля текста страницы вне ссылок, больше которой блок меню не считается (patch-150). Класс
  * ищется подстрокой, и обёртка всей страницы с флагами темы в классе (`compact-breadcrumbs-N`,
  * `wides_menu`, `page-header-wrapper`) выглядела как меню: вырезалось всё тело, на каждой
@@ -171,7 +179,36 @@ function stripComments(html: string): string {
   return out + html.slice(cursor);
 }
 
-/** Вырезать закрытые блоки без видимого текста; без закрытия - хвост целиком. */
+/** Самозакрытый тег (`<svg ... />`): содержимого у него нет. */
+const selfClosed = (tag: string): boolean => tag.endsWith('/>');
+
+/**
+ * Хвост после блоков без пары (patch-150). Самозакрытый тег - только тег (раньше от `<svg/>`
+ * вырезался весь хвост страницы). Незакрытые script и style - хвост целиком: это код. Незакрытые
+ * svg, noscript, template - хвост, только если в нём не больше `MENU_PLAIN_TEXT_SHARE_MAX`
+ * текста страницы вне ссылок, иначе только тег: битая иконка не должна съедать каталог.
+ */
+function cutUnclosedTail(html: string): string {
+  let total: number | undefined;
+  let out = '';
+  let cursor = 0;
+  SKIPPED_OPEN.lastIndex = 0;
+  for (let open = SKIPPED_OPEN.exec(html); open !== null; open = SKIPPED_OPEN.exec(html)) {
+    const name = (open[1] ?? '').toLowerCase();
+    const before = `${out}${html.slice(cursor, open.index)} `;
+    if (!selfClosed(open[0]) && CODE_BLOCKS.has(name)) return before;
+    if (!selfClosed(open[0])) {
+      total ??= plainTextChars(html);
+      const tail = plainTextChars(html.slice(open.index));
+      if (tail <= MENU_PLAIN_TEXT_SHARE_MAX * total) return before;
+    }
+    out = before;
+    cursor = open.index + open[0].length;
+  }
+  return out + html.slice(cursor);
+}
+
+/** Вырезать закрытые блоки без видимого текста; без закрытия - см. `cutUnclosedTail`. */
 function stripSkipped(html: string): string {
   const closers = new Map<string, RegExp | null>();
   let out = '';
@@ -179,6 +216,12 @@ function stripSkipped(html: string): string {
   SKIPPED_BLOCK.lastIndex = 0;
   for (let open = SKIPPED_BLOCK.exec(html); open !== null; open = SKIPPED_BLOCK.exec(html)) {
     const name = (open[1] ?? '').toLowerCase();
+    // Самозакрытый `<svg/>` - только тег: иначе вырезалось бы всё до чужого `</svg>`.
+    if (selfClosed(open[0])) {
+      out += `${html.slice(cursor, open.index)} `;
+      cursor = open.index + open[0].length;
+      continue;
+    }
     if (!closers.has(name)) closers.set(name, new RegExp(`<\\/${name}\\s*>`, 'giu'));
     const closer = closers.get(name);
     if (closer === null || closer === undefined) continue;
@@ -192,7 +235,7 @@ function stripSkipped(html: string): string {
     cursor = close.index + close[0].length;
     SKIPPED_BLOCK.lastIndex = cursor;
   }
-  return (out + html.slice(cursor)).replace(SKIPPED_TAIL, ' ');
+  return cutUnclosedTail(out + html.slice(cursor));
 }
 
 /** Пары тегов одного имени: позиция открывающего -> позиция после закрывающего. */
@@ -223,6 +266,7 @@ function stripMenus(html: string): string {
     if (start < cursor) continue;
     const name = (open[1] ?? open[2] ?? '').toLowerCase();
     if (name === 'div' && !DIV_MENU_CLASS.test(open[0])) continue;
+    if ((name === 'ul' || name === 'ol') && !LIST_MENU_CLASS.test(open[0])) continue;
     let byOpen = pairs.get(name);
     if (byOpen === undefined) {
       byOpen = pairTags(html, name);
