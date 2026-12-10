@@ -95,26 +95,27 @@ TARGET_LOCK_VERSION="1.3.3-pragmatika.11"
 # Варианты прежнего состояния: «версия=сумма» - sha256 строк BAI_* lock боя (LC_ALL=C sort, по
 # строке на ключ). Первый - основа lock пакета. ДОЛЖЕН совпадать с KNOWN_PREV_LOCKS в patch.sh.
 # Только .10 (бой после patch-147); .9 не принимается - захочет владелец 146 раньше 147, пакет
-# пересобирается под то состояние. TODO(146): сумма lock .10 - images.lock пакета 147 (lock-147).
+# пересобирается под то состояние. Сумма lock .10 - images.lock пакета 147 (lock-147).
 KNOWN_PREV_LOCKS=(
-  "1.3.3-pragmatika.10=нет"
+  "1.3.3-pragmatika.10=b4fc07cbd9d75a7ce8eed04478647e95c1e14f59df44bc7669053d90c06d377b"
 )
-# Ревизия, файлы deploy которой лежат на бою варианта. TODO(146): .10 - коммит ветки
+# Ревизия, файлы deploy которой лежат на бою варианта. .10 - коммит ветки
 # feature/patch-147 после слияния заморозки (бой .9 - cee779f, HEAD ветки feature/patch-145 и
 # основа ветки patch-146). Ревизия .10 вливается в feature/patch-146: compose.project.yml HEAD -
 # боевой .10 с флагами, а db/, services/ и .env.example сверяются с ней.
 BATTLE_REVS=(
-  "1.3.3-pragmatika.10=нет"
+  "1.3.3-pragmatika.10=977b889ef1c6ce08f634a4571a37f7bf96db6a9e"
 )
 # Суммы эталонов «версия:файл=sha256»: другая сумма - не тот бой. patch-147 меняет образ app и
-# compose.project.yml (переменные app): прочие файлы .10 - как у боя .9 (cee779f). TODO(146):
+# compose.project.yml (переменные app): прочие файлы .10 - как у боя .9 (cee779f).
 # compose.project.yml .10 - по ревизии боя .10 (BATTLE_REVS); прочие сверяются с ней же.
 REFERENCE_SHA256=(
   "1.3.3-pragmatika.10:compose.yml=\
 dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
   "1.3.3-pragmatika.10:compat.env=\
 754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"
-  "1.3.3-pragmatika.10:compose.project.yml=нет"
+  "1.3.3-pragmatika.10:compose.project.yml=\
+f3154d0e0544b2c6657b8b38f8f1ca4dcfad7943b72a850617ce90664a32c3a0"
   "1.3.3-pragmatika.10:platform/compose.base.yml=\
 ed95d9691bc30d286b5eba0d47d1645361d26c1a13f8aa1b7f722b82cb9dbf40"
   "1.3.3-pragmatika.10:platform/PLATFORM-VERSION=\
