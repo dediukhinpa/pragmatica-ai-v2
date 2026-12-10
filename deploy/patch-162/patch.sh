@@ -112,8 +112,7 @@ LOCK_VERSION_TO="1.3.3-pragmatika.25"
 # порядок и комментарии не в счёт). Тот же lock, что в пакете 161 (images.lock); ДОЛЖНА
 # совпадать с KNOWN_LOCK_SUMS в tools/build-patch-162-package.sh (~/reports/pragmatika-p139/
 # lock-161.lock, бой .24 после выкатки 161).
-# TODO(162): сумма ключей lock-161 (появится после сборки .24).
-KNOWN_LOCK_SUM_161=""
+KNOWN_LOCK_SUM_161="23930b837dd777a1b59a5390d94bb9cfe51b127c6088b4d1305710442bcabdc9"
 STATE_HINT="сначала patch-161: патч 162 ставится только поверх боя после patch-161 (lock"
 STATE_HINT+=" ${LOCK_VERSION_FROM}, платформа ${PLATFORM_VERSION})"
 # Прежние версии lock боя, которые называются в отказе (бой до patch-161).
