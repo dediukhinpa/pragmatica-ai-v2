@@ -352,11 +352,10 @@ real_head_ready() {
 # src/background-cli.ts. Runbook 148 называет supplier-addresses-to-locations: команда - в коде 148
 # (ветка feature/patch-148), до её слияния сюда её нет, и сборка обязана отказать.
 REAL_RUNBOOK="$(git -C "$ROOT" show "HEAD:deploy/patch-148/OWNER-RUNBOOK.md" 2>/dev/null || true)"
-REAL_CLI="$(git -C "$ROOT" show "HEAD:src/background-cli.ts" 2>/dev/null || true)"
 REAL_MISSING=""
 for cmd in $({ grep -oE 'background-cli\.ts[[:space:]]+[a-z][a-z0-9-]*' <<<"$REAL_RUNBOOK" \
   || true; } | awk '{ print $2 }' | LC_ALL=C sort -u); do
-  grep -qE "['\"\`]$cmd['\"\`]" <<<"$REAL_CLI" || REAL_MISSING+=" $cmd"
+  git -C "$ROOT" grep -qE "['\"]$cmd['\"]" HEAD -- 'src/*.ts' || REAL_MISSING+=" $cmd"
 done
 RC=0
 bash "$SCRIPT" --lock "$TMP/images.lock" --signatures "$TMP/signatures.txt" \

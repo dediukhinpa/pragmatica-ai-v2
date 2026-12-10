@@ -308,10 +308,13 @@ done
 runbook_cmds="$({ grep -oE 'background-cli\.ts[[:space:]]+[a-z][a-z0-9-]*' \
   "$OUT/OWNER-RUNBOOK.md" || true; } | awk '{ print $2 }' | LC_ALL=C sort -u | tr '\n' ' ')"
 if [[ -n "${runbook_cmds// /}" ]]; then
-  cli_src="$(git -C "$ROOT" show "HEAD:$CLI_FILE" 2>/dev/null)" || fail "в HEAD нет $CLI_FILE"
+  git -C "$ROOT" cat-file -e "HEAD:$CLI_FILE" 2>/dev/null || fail "в HEAD нет $CLI_FILE"
   missing=""
+  # Имя подкоманды - строковый литерал в коде src/ (148 держит его константой рядом с
+  # командой, а не в $CLI_FILE), поэтому ищем по всем src/*.ts HEAD; комментарий в обратных
+  # кавычках не в счёт.
   for cmd in $runbook_cmds; do
-    grep -qE "['\"\`]$cmd['\"\`]" <<<"$cli_src" || missing+=" $cmd"
+    git -C "$ROOT" grep -qE "['\"]$cmd['\"]" HEAD -- 'src/*.ts' || missing+=" $cmd"
   done
   [[ -z "$missing" ]] \
     || fail "в OWNER-RUNBOOK.md названы подкоманды, которых нет в HEAD:$CLI_FILE:$missing" \
