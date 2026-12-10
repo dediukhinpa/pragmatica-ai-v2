@@ -133,6 +133,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/shortlist-reshow.ts',
   'src/supplier-dossier.ts',
   'src/supplier-dossier-intent.ts',
+  'src/supplier-list-fill.ts',
   'src/template-blank-tags.ts',
   'src/template-blank.ts',
   'src/template-fill-report.ts',

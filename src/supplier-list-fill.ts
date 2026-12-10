@@ -1,7 +1,11 @@
 import { mapPool, registrableDomain } from '@business-ai/core';
 import type { ToolContext, WebPage } from '@business-ai/core';
 
-import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './agents/order-calc/deps';
+import {
+  EXTERNAL_SUPPLIER_PREFIX,
+  type OrderCalcDeps,
+  type SupplierListFillPort,
+} from './agents/order-calc/deps';
 import { offeringRequestOf } from './agents/order-calc/shortlist-profiles';
 import { loadCompleteness } from './agents/order-calc/state';
 import { siteUrlVariants } from './agents/order-calc/site-check';
@@ -420,17 +424,8 @@ export const LIST_FILL_REUSE_MS = 10 * 60_000;
 /** Сколько итогов помним (старые вытесняются). */
 const LIST_FILL_REMEMBERED = 50;
 
-/**
- * Порт для досье и файла карточек (patch-167): строки показа по `supplierId`. Подключение -
- * отдельным шагом (порт в `OrderCalcDeps` через L1 и сборка в assembly), пока отложено.
- */
-export interface SupplierListFillPort {
-  linesFor(
-    context: ToolContext,
-    requestId: string,
-    entries: readonly ShortlistEntry[],
-  ): Promise<ReadonlyMap<string, readonly string[]>>;
-}
+/** Порт для досье и файла карточек (patch-167): тип - в зависимостях агента заказов. */
+export type { SupplierListFillPort } from './agents/order-calc/deps';
 
 /** Строки показа по поставщику: только у строк, где что-то найдено. */
 export function listFillLines(fill: ListFill): Map<string, string[]> {

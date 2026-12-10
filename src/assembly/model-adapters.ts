@@ -42,6 +42,7 @@ import {
 } from '../kit/adapters/litellm/web-candidate-model';
 import type { PragmatikaPorts } from '../ports';
 import { createShortlistWebDetails } from '../shortlist-web-details';
+import { createSupplierListFill } from '../supplier-list-fill';
 import { setThreadTemperature } from './answer-limits';
 import {
   DIRECT_ROUTE_TEMPERATURE,
@@ -162,6 +163,11 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
       services.log('shortlist_site_scheme_missing', {});
     }
     orderCalc.webDetails = createShortlistWebDetails(orderCalc, { industry, siteScheme });
+  }
+  // patch-167: дозаполнение показанного списка для файла карточек и досье - один порт, один
+  // общий срок и один итог на заявку (повторный файл и досье сайты заново не читают).
+  if (project.SUPPLIER_LIST_FILL_ENABLED === 'true') {
+    orderCalc.supplierListFill = createSupplierListFill(orderCalc);
   }
   if (project.TELEGRAM_CHANNEL_SOURCE_ENABLED === 'true') attachTelegram(input, orderCalcModel);
 }

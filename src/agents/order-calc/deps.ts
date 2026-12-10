@@ -114,6 +114,11 @@ export interface OrderCalcDeps extends HandoffCapable,
   /** Файл-таблица сводки по КП. Без неё sendQuoteSummary отвечает not_configured. */
   tableExporter?: TableExporter | undefined;
   /**
+   * Дозаполнение показанного списка из интернета (patch-167): строки по `supplierId` для файла
+   * карточек и досье. Нет порта - файл без дозаполнения, как раньше.
+   */
+  supplierListFill?: SupplierListFillPort | undefined;
+  /**
    * Разбор вложений ответов (xlsx, xls, docx, doc, pptx, rtf, pdf). Без него - not_configured.
    * Им же читаются вложения задач и сделок при приёме заявки (`attachments`): отдельного
    * парсера для них нет.
@@ -523,4 +528,16 @@ export const PICK_DONE_BUTTON_PREFIX = 'pickdone:';
 /** Тред отдельного запуска агента с напоминанием по заявке. */
 export function reminderThreadId(requestId: string): string {
   return `${ORDER_CALC_AGENT_ID}-reminder:${requestId}`;
+}
+
+/**
+ * Порт дозаполнения списка (patch-167): по строкам показанного списка заявки - строки «сведение:
+ * значение - из интернета, не проверено (адрес, дата)» по `supplierId`. Реализация - в сборке.
+ */
+export interface SupplierListFillPort {
+  linesFor(
+    context: ToolContext,
+    requestId: string,
+    entries: readonly ShortlistEntry[],
+  ): Promise<ReadonlyMap<string, readonly string[]>>;
 }
