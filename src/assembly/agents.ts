@@ -70,6 +70,7 @@ import { directDiscoveryPlan } from './direct-discovery-plan';
 import { directFormPlan, withFormArgsMemory } from './direct-form-plan';
 import { directLetterPlan } from './direct-letter-plan';
 import { directCardsPlan } from './direct-cards-plan';
+import { withSupplierContactsTool } from '../supplier-contacts-show';
 import { directConfirmPlan } from './direct-confirm-plan';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
@@ -1035,7 +1036,13 @@ function declarationsOf(
   const guarded = (declaration: AgentDeclaration): AgentDeclaration =>
     withToolCallNotes(
       repeatGuard.wrapDeclaration(
-        withFormArgsMemory(declaration, services.state, services.clock, services.log),
+        withFormArgsMemory(
+          // patch-163: контакты поставщика показывает код (`showSupplierContacts`).
+          withSupplierContactsTool(declaration),
+          services.state,
+          services.clock,
+          services.log,
+        ),
       ),
     );
   return restored.map((declaration) => guarded(withMinpromtorgTools({
