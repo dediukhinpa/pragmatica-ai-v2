@@ -59,6 +59,7 @@ import { enrichCandidatesWithinReserve } from './web-details';
 import { TIME_RESERVE_REASON } from './turn-reserve';
 import { refineWebHits } from './web-hits';
 import { filterRelevantPrices, type GradedPriceRow } from './price-relevance';
+import { keepRelatedRows } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
 
 /** Код причины недоступности, если ошибка не доменная. */
@@ -1009,8 +1010,9 @@ export const knowledgeSearch = {
             return { query, priceSearch, cards, documents };
           },
         );
-        // Одна проверка моделью на всю сборку: какие найденные строки - тот же товар.
-        const relevant = await filterRelevantPrices(
+        // Одна проверка моделью на всю сборку: какие найденные строки - тот же товар. Затем код
+        // убирает чужой материал и «похожие» без общего слова-товара (patch-163).
+        const checked = await filterRelevantPrices(
           deps,
           context,
           perQuery.map((found) => {
@@ -1021,6 +1023,9 @@ export const knowledgeSearch = {
               rows: rowsToCheck(found.priceSearch),
             };
           }),
+        );
+        const relevant = checked.map((graded, index) =>
+          keepRelatedRows(perQuery[index]?.query ?? '', graded),
         );
         const settled = perQuery.map((found, index) => ({
           ...found,

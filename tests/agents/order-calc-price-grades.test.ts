@@ -167,7 +167,10 @@ describe('пряники: колбаса не проходит, свои не о
   });
 
   test('неизвестные ключи отбрасываются, пропущенный ключ - не проверен (analog)', async () => {
-    const deps = await seed('Имбирные пряники', ['пряники', 'колбаса'], rows);
+    // patch-163: «похожий» без общего слова-товара с позицией (колбаса на пряники) уходит, а
+    // пропущенный ключ у строки с общим словом остаётся непроверенным «похожим».
+    const withMint: readonly Row[] = [...rows, ['m', 'Пряники мятные', 300]];
+    const deps = await seed('Имбирные пряники', ['пряники', 'колбаса'], withMint);
     deps.priceRelevance = new MemoryPriceRelevanceChecker((input: PriceRelevanceInput) => ({
       results: input.items.map((item) => ({
         item: item.item,
@@ -182,9 +185,10 @@ describe('пряники: колбаса не проходит, свои не о
     const candidates = await candidatesOf(deps);
     const l = candidates.find((c) => c.supplierId === 'l');
     expect(l?.prices?.[0]?.approximate).toBeUndefined();
-    const k = candidates.find((c) => c.supplierId === 'k');
+    expect(candidates.find((c) => c.supplierId === 'k')).toBeUndefined();
+    const m = candidates.find((c) => c.supplierId === 'm');
     // Модель ключ пропустила: цена не пропала молча и не попала в «подходящие».
-    expect(k?.prices?.[0]).toMatchObject({ approximate: true, similar: true });
+    expect(m?.prices?.[0]).toMatchObject({ approximate: true, similar: true });
   });
 });
 
