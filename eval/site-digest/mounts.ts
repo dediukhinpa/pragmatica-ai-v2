@@ -21,6 +21,7 @@ export const DIGEST_MEASURE_ENTRY = 'eval/site-digest/measure.ts';
 
 /** Файлы, изменённые после образа .9 и нужные замеру (пути от корня проекта). */
 export const DIGEST_MEASURE_FILES: readonly string[] = [
+  'src/adapters/digest-http-embedder.ts',
   'src/adapters/digest-page-picker-model.ts',
   'src/adapters/zip-parts.ts',
   'src/agents/documents/amend-counterparty-contract.ts',
