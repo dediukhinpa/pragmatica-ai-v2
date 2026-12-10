@@ -2281,6 +2281,17 @@ measure() {
     -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
+    -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
+    -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
+    -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
+    -v "$SRC/src/agents/site-export/template-store.ts:/app/project/src/agents/site-export/template-store.ts:ro" \
+    -v "$SRC/src/agents/suppliers/pair-notes.ts:/app/project/src/agents/suppliers/pair-notes.ts:ro" \
+    -v "$SRC/src/chat-form-file.ts:/app/project/src/chat-form-file.ts:ro" \
+    -v "$SRC/src/documents-paged-reader.ts:/app/project/src/documents-paged-reader.ts:ro" \
+    -v "$SRC/src/legacy-tool-texts.ts:/app/project/src/legacy-tool-texts.ts:ro" \
+    -v "$SRC/src/price-edit-direct.ts:/app/project/src/price-edit-direct.ts:ro" \
+    -v "$SRC/src/price-edit-prompt.ts:/app/project/src/price-edit-prompt.ts:ro" \
+    -v "$SRC/src/tool-name-scrub.ts:/app/project/src/tool-name-scrub.ts:ro" \
     -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro" \
     -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro" \
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
@@ -2586,6 +2597,17 @@ measure() {
     -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
+    -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
+    -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
+    -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
+    -v "$SRC/src/agents/site-export/template-store.ts:/app/project/src/agents/site-export/template-store.ts:ro" \
+    -v "$SRC/src/agents/suppliers/pair-notes.ts:/app/project/src/agents/suppliers/pair-notes.ts:ro" \
+    -v "$SRC/src/chat-form-file.ts:/app/project/src/chat-form-file.ts:ro" \
+    -v "$SRC/src/documents-paged-reader.ts:/app/project/src/documents-paged-reader.ts:ro" \
+    -v "$SRC/src/legacy-tool-texts.ts:/app/project/src/legacy-tool-texts.ts:ro" \
+    -v "$SRC/src/price-edit-direct.ts:/app/project/src/price-edit-direct.ts:ro" \
+    -v "$SRC/src/price-edit-prompt.ts:/app/project/src/price-edit-prompt.ts:ro" \
+    -v "$SRC/src/tool-name-scrub.ts:/app/project/src/tool-name-scrub.ts:ro" \
     -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro" \
     -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro" \
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
@@ -2853,6 +2875,17 @@ MOUNTS=(
   -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro"
   -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro"
   -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro"
+  -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro"
+  -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro"
+  -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro"
+  -v "$SRC/src/agents/site-export/template-store.ts:/app/project/src/agents/site-export/template-store.ts:ro"
+  -v "$SRC/src/agents/suppliers/pair-notes.ts:/app/project/src/agents/suppliers/pair-notes.ts:ro"
+  -v "$SRC/src/chat-form-file.ts:/app/project/src/chat-form-file.ts:ro"
+  -v "$SRC/src/documents-paged-reader.ts:/app/project/src/documents-paged-reader.ts:ro"
+  -v "$SRC/src/legacy-tool-texts.ts:/app/project/src/legacy-tool-texts.ts:ro"
+  -v "$SRC/src/price-edit-direct.ts:/app/project/src/price-edit-direct.ts:ro"
+  -v "$SRC/src/price-edit-prompt.ts:/app/project/src/price-edit-prompt.ts:ro"
+  -v "$SRC/src/tool-name-scrub.ts:/app/project/src/tool-name-scrub.ts:ro"
   -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro"
   -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro"
   -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro"

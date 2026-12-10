@@ -89,12 +89,12 @@ export const openChatTemplate = defineTool<
       case 'not_configured':
         return {
           status: 'not_configured',
-          message: 'Чтение файлов чата не подключено: попроси сотрудника вставить данные текстом.',
+          message: 'Чтение файлов чата не подключено. Скажи собеседнику: «Вставьте, пожалуйста, данные текстом».',
         };
       case 'not_found':
         return {
           status: 'not_found',
-          message: 'В чате нет подходящего файла xlsx. Попроси сотрудника прислать файл.',
+          message: 'В чате нет подходящего файла xlsx. Скажи собеседнику: «Пришлите, пожалуйста, файл xlsx».',
           files: file.available,
         };
       case 'ambiguous':

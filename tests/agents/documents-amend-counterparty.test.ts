@@ -282,7 +282,7 @@ describe('amendCounterpartyContract: .doc и RTF (этап 232)', () => {
     const out = await amendCounterpartyContract.execute({ entity: 'mg' } as never, host, ctx());
     expect(out.status).toBe('refused');
     expect(out.reason).toBe('conversion_failed');
-    expect(out.message).toContain('пересохранить');
+    expect(out.message).toContain('Пересохраните');
     // потолок памяти soffice (код 134) неотличим от других аварий: причина названа и «сложен»
     expect(out.message).toContain('слишком сложен для преобразования');
     expect(world.deps.chat.outbox).toHaveLength(0);

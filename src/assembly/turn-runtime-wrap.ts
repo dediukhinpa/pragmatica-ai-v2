@@ -16,6 +16,7 @@ import {
   runInTurnFileStore,
   type TurnFileStore,
 } from '../turn-file-buffer';
+import { scrubToolNames } from '../tool-name-scrub';
 
 /**
  * Обёртка рантайма для хода сотрудника (этап 9u: один файл правки прайса за ход).
@@ -28,7 +29,8 @@ import {
  *    последнего вызова инструмента. С patch-147 (`allAgents`) - для всех агентов и на всех путях:
  *    `run` и `resume` идут потоком.
  * 3. patch-147 (`foreignGuard`): из итога хода сотрудника вырезаются рассуждения модели на
- *    латинице (`dropForeignParagraphs`), у всех агентов и на всех путях.
+ *    латинице (`dropForeignParagraphs`), у всех агентов и на всех путях; patch-172 - и имена
+ *    инструментов (`scrubToolNames`).
  *
  * Ставится на прототип `MastraAgentRuntime` один раз за процесс и вызывает «прежний» метод, какой
  * бы он ни был: защита от пустого ответа (`empty-reply-guard.ts`) стоит на тех же методах, порядок
@@ -131,7 +133,8 @@ async function resultOfStream(events: AsyncIterable<AgentEvent>): Promise<AgentR
 function withoutForeignReasoning(result: AgentRunResult, input: string): AgentRunResult {
   if (current.foreignGuard !== true) return result;
   if (result.status !== 'completed' || result.turnEndedByTool === true) return result;
-  const output = dropForeignParagraphs(result.output, input, current.log);
+  // patch-172: и без имён инструментов (точные имена из объявлений агентов).
+  const output = scrubToolNames(dropForeignParagraphs(result.output, input, current.log));
   return output === result.output ? result : { ...result, output };
 }
 

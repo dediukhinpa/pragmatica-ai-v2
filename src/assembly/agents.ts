@@ -75,6 +75,7 @@ import { withSupplierDossierTool } from '../supplier-dossier';
 import { directDossierPlan } from './direct-dossier-plan';
 import { clearReshow, withShortlistReshow } from '../shortlist-reshow';
 import { withWholeFileReading } from '../whole-file-reading';
+import { rememberToolNames } from '../tool-name-scrub';
 import { directShortlistPlan, type ShortlistSource } from './direct-shortlist-plan';
 import { loadProposal } from '../agents/order-calc/state';
 import { directConfirmPlan } from './direct-confirm-plan';
@@ -1054,7 +1055,7 @@ function declarationsOf(
   const repeatGuard = new RepeatCallGuard((event, fields) => services.log(event, fields), onAsked);
   // patch-154: отметки вызовов инструментов хода для страховки от итога без вызова.
   // patch-157 (.22): аргументы отправленной анкеты - для «отправь повторно» кодом.
-  const guarded = (declaration: AgentDeclaration): AgentDeclaration =>
+  const guardedTools = (declaration: AgentDeclaration): AgentDeclaration =>
     withToolCallNotes(
       repeatGuard.wrapDeclaration(
         withFormArgsMemory(
@@ -1070,6 +1071,9 @@ function declarationsOf(
         ),
       ),
     );
+  // patch-172: имена всех инструментов агента - для страховки итога (`scrubToolNames`).
+  const guarded = (declaration: AgentDeclaration): AgentDeclaration =>
+    rememberToolNames(guardedTools(declaration));
   return restored.map((declaration) => guarded(withMinpromtorgTools({
     // Этап 9t: xlsx-копия прайса собирается кодом, скрипт получает совет при большом выводе
     ...withPriceCopyTools(withScanFlowTools(declaration, { enabled: scanFlow }), {
