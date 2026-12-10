@@ -315,11 +315,10 @@ KNOWN_PATCH="$(str_of KNOWN_LOCK_SUM_152 "$PATCH_SH")"
 assert "известный lock закреплён одной версией $VER_FROM, сумма как в patch.sh" \
   "[[ \"\$(grep -cE '^  \"[0-9.]+-pragmatika\.[0-9]+=[0-9a-f]{64}\"\$' '$SCRIPT')\" -eq 1 ]] \
    && grep -qxF '  \"$VER_FROM=$KNOWN_PATCH\"' '$SCRIPT'"
-# Ревизия боя - prod 80b9c20 (пакет .14): пакет 152 эталонов deploy/ не меняет, слияния PR 152
-# ещё нет; в ней patch-150 есть, patch-153 нет.
-assert "закреплённая ревизия боя есть в репозитории: patch-150 в ней есть, patch-153 нет" \
+# Ревизия боя - prod после слияния patch-152 (пакет .15): в ней patch-152 есть, patch-153 нет.
+assert "закреплённая ревизия боя есть в репозитории: patch-152 в ней есть, patch-153 нет" \
   "[[ \"\$BATTLE_REV_REAL\" =~ ^[0-9a-f]{40}\$ ]] \
-   && git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-150/patch.sh' \
+   && git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-152/patch.sh' \
    && ! git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-153/patch.sh' 2>/dev/null"
 for f in "${REFS[@]}"; do
   assert "закреплённая сумма эталона $f равна файлу ревизии боя" \
