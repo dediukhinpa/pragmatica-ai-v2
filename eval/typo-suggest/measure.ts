@@ -8,7 +8,7 @@ import { supplierNameSuggestionCost } from '../../src/kit/domain/supplier-near-n
  *
  *   bun run eval/typo-suggest/measure.ts                     # все названия базы (DATABASE_URL)
  *   bun run eval/typo-suggest/measure.ts --synthetic 5000    # синтетические названия
- *     [--seed 7] [--typo-names 2000] [--examples 5]
+ *     [--seed 7] [--typo-names 300] [--false-names 1000] [--examples 5]
  *
  * Названия базы читаются одним SELECT в транзакции READ ONLY. Для каждого названия делаются
  * синтетические опечатки разных видов; поиск повторяет путь агента: сначала подстрока
@@ -21,7 +21,9 @@ import { supplierNameSuggestionCost } from '../../src/kit/domain/supplier-near-n
 /** Сколько вариантов показывает подсказка (как `NEAR_NAME_CARDS_MAX`). */
 export const SUGGESTIONS_SHOWN = 5;
 /** Названий с опечатками по умолчанию (на каждое - все виды опечаток). */
-export const DEFAULT_TYPO_NAMES = 2000;
+export const DEFAULT_TYPO_NAMES = 300;
+/** Названий для проверки ложных подсказок по умолчанию (каждое - против всей базы). */
+export const DEFAULT_FALSE_NAMES = 1000;
 /** Примеров на вид по умолчанию. */
 export const DEFAULT_EXAMPLES = 5;
 const DEFAULT_SEED = 7;
@@ -259,7 +261,7 @@ function emptyStats(): KindStats {
 /** Замер по названиям; `typoNames` - сколько первых (после перемешивания) портить. */
 export function measure(
   names: readonly string[],
-  options: { seed: number; typoNames: number; examples: number },
+  options: { seed: number; typoNames: number; falseNames: number; examples: number },
 ): MeasureResult {
   const random = randomOf(options.seed);
   const base = indexNames(names);
@@ -303,23 +305,25 @@ export function measure(
   // Ложные «вы имели в виду»: название как новая фирма против остальных (без своих дублей).
   const falseSuggest = { checked: 0, foundBySearch: 0, suggestedOther: 0 };
   const falseExamples: string[] = [];
-  base.forEach((said, index) => {
+  for (const index of order.slice(0, options.falseNames)) {
+    const said = base[index];
+    if (said === undefined) continue;
     const others = base.filter(
       (item, other) => other !== index && item.normalized !== said.normalized,
     );
     falseSuggest.checked += 1;
     if (substringHits(said, others, -1).length > 0) {
       falseSuggest.foundBySearch += 1;
-      return;
+      continue;
     }
     const shown = suggestionsFor(said, others);
-    if (shown.length === 0) return;
+    if (shown.length === 0) continue;
     falseSuggest.suggestedOther += 1;
     const first = others[shown[0] ?? -1];
     if (first !== undefined && falseExamples.length < options.examples) {
       falseExamples.push(`${maskName(said.name)} -> ${maskName(first.name)}`);
     }
-  });
+  }
   return {
     names: base.length,
     distinctNormalized: new Set(base.map((item) => item.normalized)).size,
@@ -440,6 +444,7 @@ interface Args {
   synthetic?: number;
   seed: number;
   typoNames: number;
+  falseNames: number;
   examples: number;
 }
 
@@ -447,6 +452,7 @@ export function parseArgs(argv: readonly string[]): Args | { error: string } {
   const args: Args = {
     seed: DEFAULT_SEED,
     typoNames: DEFAULT_TYPO_NAMES,
+    falseNames: DEFAULT_FALSE_NAMES,
     examples: DEFAULT_EXAMPLES,
   };
   for (let index = 0; index < argv.length; index += 2) {
@@ -456,6 +462,7 @@ export function parseArgs(argv: readonly string[]): Args | { error: string } {
     if (key === '--synthetic') args.synthetic = value;
     else if (key === '--seed') args.seed = value;
     else if (key === '--typo-names') args.typoNames = value;
+    else if (key === '--false-names') args.falseNames = value;
     else if (key === '--examples') args.examples = value;
     else return { error: `неизвестный ключ ${key}` };
   }

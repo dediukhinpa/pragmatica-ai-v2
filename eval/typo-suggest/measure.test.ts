@@ -38,7 +38,7 @@ describe('замер подсказки похожего названия', () =
   test('синтетический набор: числа без названий в выводе, ложные считаются', () => {
     const names = syntheticNames(300, 5);
     expect(new Set(names).size).toBe(names.length);
-    const result = measure(names, { seed: 1, typoNames: 50, examples: 2 });
+    const result = measure(names, { seed: 1, typoNames: 50, falseNames: 300, examples: 2 });
     expect(result.names).toBe(300);
     expect(result.falseSuggest.checked).toBe(300);
     const tried = TYPO_KINDS.reduce((sum, kind) => sum + result.kinds[kind].tried, 0);
