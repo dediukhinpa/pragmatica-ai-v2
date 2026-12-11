@@ -18,6 +18,7 @@ import { deriveDiscoveredFacts, isCorporateRoleMailbox } from './supplier-discov
 import { pageHtmlOf, parseHtml, parseText, type BlockLine } from './web-contact-blocks';
 import {
   contactVerdict,
+  isContactsPage,
   ownOrg,
   plausibleWorkPhone,
   type ContactPage,
@@ -242,15 +243,12 @@ export function contactValuesFrom(
       for (const phone of org.phones) addPhone(phone, page.url, true);
       for (const email of org.emails) addEmail(email, page.url, true);
     }
-    const facts = deriveDiscoveredFacts({
-      // Ссылки tel:/mailto: - отдельными строками; заглушки (`tel:1`) разбор отбросил.
-      texts: [page.parsed.lines.flatMap((line) => [line.text, ...line.links]).join('\n')],
-      candidateName: name,
-      domain,
-      query: '',
-    });
-    for (const phone of facts.phones) addPhone(phone, page.url, false);
-    for (const email of facts.emails) addEmail(email, page.url, false);
+    for (const text of sourceTexts(page)) {
+      const input = { texts: [text], candidateName: name, domain, query: '' };
+      const facts = deriveDiscoveredFacts(input);
+      for (const phone of facts.phones) addPhone(phone, page.url, false);
+      for (const email of facts.emails) addEmail(email, page.url, false);
+    }
   }
   const values: FilledValue[] = [];
   if (wantPhone) values.push(...pickValues('phone', phones, own, name, checkedAt));
@@ -260,6 +258,43 @@ export function contactValuesFrom(
 
 /** В тексте есть номер (7+ цифр подряд с разделителями). */
 const OTHER_NUMBER = /(?:\d[\s()+-]{0,3}){7,}/u;
+
+/** Кусок текста для разбора фактов: меньше предела, с которого разбор усекает страницу. */
+const FACTS_CHUNK_CHARS = 7000;
+/** Кусков с одной страницы: дальше - не контакты, а каталог. */
+const MAX_FACTS_CHUNKS = 10;
+/** В строке есть телефон или почта: 7+ цифр с разделителями или `@`. */
+const CONTACT_LIKE = /@|(?:\d[\s()+.-]{0,3}){7,}/u;
+
+/**
+ * Тексты для разбора фактов: только строки, откуда значение вообще может быть взято (шапка,
+ * подвал, блок фирмы; на странице «Контакты» - все), и только с цифрами номера или `@`, плюс
+ * ссылки tel:/mailto: отдельными строками. Прочие строки значения не дадут (`contactVerdict`
+ * берёт цитату только из этих мест), а склеенные целиком они вытесняли подвал длинной страницы
+ * за предел разбора (8000 знаков). Строки режутся на куски меньше предела, кусков не больше
+ * `MAX_FACTS_CHUNKS`.
+ */
+function sourceTexts(page: ContactPage): string[] {
+  const all = isContactsPage(page);
+  const parts = page.parsed.lines
+    .filter((line) => all || line.regions.length > 0)
+    .flatMap((line) => [...(CONTACT_LIKE.test(line.text) ? [line.text] : []), ...line.links]);
+  const chunks: string[] = [];
+  let current: string[] = [];
+  let size = 0;
+  for (const part of parts) {
+    if (size + part.length + 1 > FACTS_CHUNK_CHARS && current.length > 0) {
+      chunks.push(current.join('\n'));
+      if (chunks.length >= MAX_FACTS_CHUNKS) return chunks;
+      current = [];
+      size = 0;
+    }
+    current.push(part);
+    size += part.length + 1;
+  }
+  if (current.length > 0) chunks.push(current.join('\n'));
+  return chunks;
+}
 
 /** Есть ли значение в строке: по цифрам номера или адресу, в тексте или ссылке. */
 function lineHas(kind: 'phone' | 'email', key: string): (line: BlockLine) => boolean {

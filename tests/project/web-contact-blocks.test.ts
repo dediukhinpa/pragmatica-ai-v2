@@ -269,6 +269,13 @@ describe('fix/web-contact-blocks: контакты по блокам разме�
       fill('<a'),
       fill('<script>'),
       fill('<footer><p>Телефон: +7 (495) 731-48-26</p></footer>'),
+      // Атрибуты на пределе длины тега: пробелы, кавычки, почти-ссылки, почти-классы.
+      fill(`<a href=${' '.repeat(1900)}>x</a>`),
+      fill(`<a href="${' \t'.repeat(900)}tel>x</a>`),
+      fill(`<a ${'href=" '.repeat(250)}>x</a>`),
+      fill(`<div class="${'header-'.repeat(250)}x">y</div>`),
+      fill(`<div style="${'display: '.repeat(200)}">y</div>`),
+      fill('<p>1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4</p>'),
     ];
     for (const markup of hostile) {
       const started = performance.now();
@@ -290,5 +297,14 @@ describe('fix/web-contact-blocks: контакты по блокам разме�
       .flatMap((outcome) => outcome.pages)
       .filter((page) => pageHtmlOf(page) !== undefined);
     expect(marked.length).toBe(12);
+  });
+  test('длинная страница: подвал не теряется за каталогом с цифрами', async () => {
+    const card = (index: number): string =>
+      `<div class="card"><p>Артикул ${100_000 + index}, цена ${index * 7} руб.</p></div>`;
+    const catalog = Array.from({ length: 3000 }, (_, index) => card(index)).join('');
+    const values = await found('vosem.test', 'Восемь', {
+      '/': html(`${catalog}<footer><p>Отдел продаж: +7 (843) 205-19-74</p></footer>`),
+    });
+    expect(values.map((value) => value.value)).toEqual(['+78432051974']);
   });
 });
