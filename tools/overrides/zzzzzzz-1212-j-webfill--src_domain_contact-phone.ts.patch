@@ -1,0 +1,37 @@
+--- src/domain/contact-phone.ts
++++ src/domain/contact-phone.ts
+@@ -1,4 +1,11 @@
+-import { contactNameForUse, primaryContact, type SupplierContact } from './supplier-card';
++import {
++  WEB_FILL_NOTE,
++  checkedContacts,
++  contactNameForUse,
++  isWebFillContact,
++  primaryContact,
++  type SupplierContact,
++} from './supplier-card';
+ 
+ /**
+  * Строка «Контакты» шорт-листа (patch-158, .23). На бою 10.12 у всех 10 поставщиков телефон в
+@@ -40,11 +47,17 @@
+  * одного сведения - undefined.
+  */
+ export function contactsLineOf(contacts: readonly SupplierContact[]): string | undefined {
+-  const main = primaryContact(contacts);
+-  if (main === undefined) return undefined;
+-  const groups = [contactParts(main, true)];
+-  const extra = phoneFallbackContact(contacts);
++  // patch-171: проверенные контакты - как раньше; записанные из интернета - в конце, с пометкой.
++  const checked = checkedContacts(contacts);
++  const main = primaryContact(checked);
++  const groups = main === undefined ? [] : [contactParts(main, true)];
++  const extra = phoneFallbackContact(checked);
+   if (extra !== undefined) groups.push(contactParts(extra, false));
+   const shown = groups.filter((parts) => parts.length > 0).map((parts) => parts.join(', '));
++  const web = contacts
++    .filter(isWebFillContact)
++    .flatMap((contact) => [filled(contact.phone), filled(contact.email)])
++    .filter((part): part is string => part !== undefined);
++  if (web.length > 0) shown.push(`${web.join(', ')} (${WEB_FILL_NOTE})`);
+   return shown.length === 0 ? undefined : shown.join('; ');
+ }

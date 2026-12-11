@@ -14,14 +14,20 @@ import { readCandidatePages, siteHostOf } from './agents/order-calc/web-page-fac
 import { supplierSearchName } from './kit/domain/price-draft-name';
 import type { ShortlistEntry } from './kit/domain/shortlist';
 import type { OfferingRequest } from './kit/domain/shortlist-profile';
+import {
+  writeListFillToCards,
+  writeResultLines,
+  type CardFillWriteDeps,
+} from './supplier-card-fill-write';
 import { deriveDiscoveredFacts, isCorporateRoleMailbox } from './supplier-discovery';
 
 /**
  * Дозаполнить список поставщиков из интернета (patch-167, клиент: «не хочу сам искать»).
  * Недостающее у строки - сайт, телефон, почта, срок, описание артикула - код ищет сам через
  * уже имеющиеся поиск и чтение сайтов и отдаёт досье и файлу карточек значения с цитатой,
- * адресом страницы и датой. Всё найденное - «из интернета, не проверено»: в карточки базы модуль
- * ничего не пишет (это решение владельца), платных источников сверх имеющихся не добавляет.
+ * адресом страницы и датой. Всё найденное - «из интернета, не проверено»; платных источников сверх
+ * имеющихся модуль не добавляет. Запись в карточки (patch-171, решение владельца 11.12) - отдельный
+ * шаг `supplier-card-fill-write.ts` под SUPPLIER_CARD_FILL_WRITE_ENABLED.
  *
  * - Сайт засчитывается, только если на его странице стоит название компании (строка-цитата).
  * - Телефон и почта - только цитатой со страницы того же домена, что и сайт компании; почта -
@@ -437,14 +443,41 @@ export function listFillLines(fill: ListFill): Map<string, string[]> {
 }
 
 /**
+ * Строки показа вместе с итогом записи в карточки: к найденному - «в карточку записано / не
+ * записано - почему». Сбой записи показ не ломает: строки остаются как без записи.
+ */
+async function linesWithWrite(
+  writer: CardFillWriteDeps,
+  context: ToolContext,
+  requestId: string,
+  entries: readonly ShortlistEntry[],
+  fill: ListFill,
+): Promise<Map<string, string[]>> {
+  const lines = listFillLines(fill);
+  try {
+    const report = await writeListFillToCards(writer, context, entries, fill, requestId);
+    for (const result of report.suppliers) {
+      const extra = writeResultLines(result);
+      if (extra.length === 0) continue;
+      lines.set(result.supplierId, [...(lines.get(result.supplierId) ?? []), ...extra]);
+    }
+  } catch {
+    // writeListFillToCards сам не бросает; сюда - только неожиданное: показ важнее записи.
+  }
+  return lines;
+}
+
+/**
  * Порт дозаполнения для досье и файла карточек: заявка - товары и технология из неё, итог по
  * заявке и составу строк переиспользуется {@link LIST_FILL_REUSE_MS}.
  */
 export function createSupplierListFill(
   deps: OrderCalcDeps,
   budgetMs: number = LIST_FILL_BUDGET_MS,
+  writer?: CardFillWriteDeps | undefined,
 ): SupplierListFillPort {
-  const remembered = new Map<string, { at: number; fill: Promise<ListFill> }>();
+  // Итог хранится уже со строками записи: повторный показ в карточки второй раз не пишет.
+  const remembered = new Map<string, { at: number; fill: Promise<Map<string, string[]>> }>();
   const run = async (
     context: ToolContext,
     requestId: string,
@@ -461,10 +494,12 @@ export function createSupplierListFill(
       const key = `${requestId}\u0000${ids.join('\u0000')}`;
       const now = deps.clock.now().getTime();
       const known = remembered.get(key);
-      if (known !== undefined && now - known.at < LIST_FILL_REUSE_MS) {
-        return listFillLines(await known.fill);
-      }
-      const fill = run(context, requestId, entries);
+      if (known !== undefined && now - known.at < LIST_FILL_REUSE_MS) return known.fill;
+      const fill = run(context, requestId, entries).then((found) =>
+        writer === undefined
+          ? listFillLines(found)
+          : linesWithWrite(writer, context, requestId, entries, found),
+      );
       remembered.set(key, { at: now, fill });
       // Сбой не запоминается: следующий вызов попробует заново.
       fill.catch(() => remembered.delete(key));
@@ -473,7 +508,7 @@ export function createSupplierListFill(
         if (oldest === undefined) break;
         remembered.delete(oldest);
       }
-      return listFillLines(await fill);
+      return fill;
     },
   };
 }

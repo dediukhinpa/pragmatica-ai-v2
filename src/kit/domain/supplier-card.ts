@@ -453,6 +453,26 @@ export function contactNameForUse(
     : contact?.fullName;
 }
 
+/** Пометка значений, записанных из интернета без проверки сотрудником (patch-171). */
+export const WEB_FILL_NOTE = 'из интернета, не проверено';
+/**
+ * Начало `source` контакта, записанного дозаполнением из интернета (patch-171): дальше - адрес
+ * страницы и дата. Такой контакт не проверен сотрудником: он не становится адресом отправки,
+ * не идёт в договор и показывается с пометкой. Сотрудник подтверждает его правкой карточки
+ * (другой `source`).
+ */
+export const WEB_FILL_SOURCE_PREFIX = 'Из интернета, не проверено: ';
+
+/** Контакт записан из интернета и сотрудником не подтверждён. */
+export function isWebFillContact(contact: Pick<SupplierContact, 'source'>): boolean {
+  return contact.source?.startsWith(WEB_FILL_SOURCE_PREFIX) === true;
+}
+
+/** Контакты, проверенные человеком: без записанных из интернета. */
+export function checkedContacts(contacts: readonly SupplierContact[]): SupplierContact[] {
+  return contacts.filter((contact) => !isWebFillContact(contact));
+}
+
 /** Основной контакт карточки; undefined, если контактов нет. */
 export function primaryContact(contacts: readonly SupplierContact[]): SupplierContact | undefined {
   return contacts.find((contact) => contact.isPrimary) ?? contacts[0];
@@ -461,10 +481,13 @@ export function primaryContact(contacts: readonly SupplierContact[]): SupplierCo
 /**
  * Прежняя запись `Supplier` из карточки: `email` - адрес основного контакта (при его
  * отсутствии - первого контакта с адресом), `contactName` - ФИО основного. Реквизиты те же.
+ * Контакты из интернета без проверки (`isWebFillContact`) не учитываются.
  */
 export function supplierFromCard(card: SupplierCard): Supplier {
-  const main = primaryContact(card.contacts);
-  const email = main?.email ?? card.contacts.find((contact) => contact.email !== undefined)?.email;
+  // patch-171: контакт из интернета не становится адресом отправки и ФИО записи.
+  const contacts = checkedContacts(card.contacts);
+  const main = primaryContact(contacts);
+  const email = main?.email ?? contacts.find((contact) => contact.email !== undefined)?.email;
   const contactName = contactNameForUse(main);
   const supplier: Supplier = {
     id: card.id,

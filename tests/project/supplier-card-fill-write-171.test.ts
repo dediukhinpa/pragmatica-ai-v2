@@ -1,0 +1,422 @@
+import { describe, expect, test } from 'bun:test';
+import { createToolContext } from '@business-ai/core';
+import type { AuditEntry, ToolContext } from '@business-ai/core';
+import { MemoryWorkflowStateStore } from '@business-ai/adapters';
+import { MemorySupplierRepository } from '../../src/kit/adapters/memory/repositories.owned';
+import { contactsLineOf } from '../../src/kit/domain/contact-phone';
+import type { ShortlistEntry } from '../../src/kit/domain/shortlist';
+import {
+  WEB_FILL_SOURCE_PREFIX,
+  supplierFromCard,
+  type SupplierCard,
+  type SupplierContact,
+} from '../../src/kit/domain/supplier-card';
+import { parseCardFillCliArgs } from '../../src/supplier-card-fill-cli';
+import {
+  CARD_FILL_NAMESPACE,
+  listCardFills,
+  rollbackCardFills,
+  writeListFillToCards,
+  writeResultLines,
+  writeSummaryText,
+  type CardFillWriteDeps,
+} from '../../src/supplier-card-fill-write';
+import type { FilledValue, ListFill } from '../../src/supplier-list-fill';
+
+/**
+ * Запись найденного дозаполнением в карточки (patch-171): только пустые телефон и почта, только
+ * карточке с тем же сайтом, с пометкой и источником; аудит и откат; контакт из интернета не
+ * становится адресом отправки и не идёт в договор. Данные синтетические, категории разные.
+ */
+
+const CHECKED_AT = '2026-12-11T08:00:00.000Z';
+const NOW = new Date('2026-12-11T09:00:00.000Z');
+
+/** Синтетические поставщики разных категорий: сайт, название, категория. */
+const KINDS = [
+  { id: 'cup', site: 'kruzhka-print.test', name: 'ООО «Кружка-Принт»', category: 'Посуда' },
+  { id: 'bolt', site: 'krepezh-sever.test', name: 'АО «Крепёж Север»', category: 'Метизы' },
+  { id: 'tex', site: 'tkani-yug.test', name: 'ИП Тканин', category: 'Текстиль' },
+] as const;
+
+function cardOf(id: string, patch: Partial<SupplierCard> = {}): SupplierCard {
+  return {
+    id,
+    name: `Поставщик ${id}`,
+    status: 'new',
+    contacts: [],
+    supplies: { categories: ['Прочее'], brands: [], regions: [] },
+    terms: {},
+    notes: [],
+    ...patch,
+  };
+}
+
+function entryOf(id: string): ShortlistEntry {
+  return { supplierId: id, name: `Поставщик ${id}`, sources: [], score: 1, references: [] };
+}
+
+function found(field: FilledValue['field'], value: string, url: string): FilledValue {
+  return { field, value, quote: value, url, checkedAt: CHECKED_AT };
+}
+
+function employee(operation = 'op-fill'): ToolContext {
+  return createToolContext({
+    threadId: 'chat-171',
+    agentId: 'order-calc',
+    operationId: operation,
+    initiator: { kind: 'user', userId: 'employee-1' },
+  });
+}
+
+interface World {
+  deps: CardFillWriteDeps;
+  repo: MemorySupplierRepository;
+  state: MemoryWorkflowStateStore;
+  audit: AuditEntry[];
+  logged: string[];
+}
+
+async function worldWith(cards: readonly SupplierCard[]): Promise<World> {
+  // Каждая запись - своя версия (как updated_at в базе): иначе конфликт версии не виден.
+  let tick = 0;
+  const repo = new MemorySupplierRepository(() => new Date(NOW.getTime() + ++tick).toISOString());
+  for (const card of cards) await repo.saveCard(card, { createOnly: true });
+  const state = new MemoryWorkflowStateStore();
+  const audit: AuditEntry[] = [];
+  const logged: string[] = [];
+  return {
+    repo,
+    state,
+    audit,
+    logged,
+    deps: {
+      suppliers: repo,
+      state,
+      clock: { now: () => NOW },
+      audit: {
+        async append(entry) {
+          audit.push(entry);
+        },
+        async list() {
+          return audit;
+        },
+      },
+      log: (event) => logged.push(event),
+    },
+  };
+}
+
+function fillOf(...suppliers: Array<[string, FilledValue[]]>): ListFill {
+  return {
+    complete: true,
+    suppliers: suppliers.map(([supplierId, values]) => ({ supplierId, status: 'filled', values })),
+  };
+}
+
+async function card(world: World, id: string): Promise<SupplierCard> {
+  const got = await world.repo.getCard(id);
+  if (got === null) throw new Error('нет карточки');
+  return got;
+}
+
+describe('patch-171: запись найденного в карточки', () => {
+  for (const kind of KINDS) {
+    test(`${kind.category}: телефон и почта - контактом с пометкой и источником`, async () => {
+      const world = await worldWith([
+        cardOf(kind.id, {
+          name: kind.name,
+          website: `https://${kind.site}`,
+          supplies: { categories: [kind.category], brands: [], regions: [] },
+        }),
+      ]);
+      const page = `https://www.${kind.site}/contacts`;
+      const report = await writeListFillToCards(
+        world.deps,
+        employee(),
+        [entryOf(kind.id)],
+        fillOf([
+          kind.id,
+          [
+            found('phone', '+7 (843) 555-01-02', page),
+            found('email', `sales@${kind.site}`, page),
+            found('leadTime', '5 дней', page),
+          ],
+        ]),
+        'req-1',
+      );
+      expect(report.suppliers[0]?.written).toEqual(['phone', 'email']);
+      const saved = await card(world, kind.id);
+      const web = saved.contacts.find((contact) => contact.email === `sales@${kind.site}`);
+      expect(web?.source).toBe(`${WEB_FILL_SOURCE_PREFIX}${page}, 2026-12-11`);
+      expect(web?.phone).toBe('+78435550102');
+      expect(saved.updatedBy).toBe('user:employee-1');
+      // п.6: адресом отправки и ФИО записи не становится.
+      expect(supplierFromCard(saved).email).toBeUndefined();
+      // Прежняя запись поставщика (адрес письма) не правит контакт из интернета.
+      await world.repo.upsert({ id: kind.id, name: kind.name, email: `boss@${kind.site}` });
+      const after = await card(world, kind.id);
+      expect(after.contacts.find((contact) => contact.source === web?.source)?.email).toBe(
+        `sales@${kind.site}`,
+      );
+      // п.2: при следующем чтении из базы - с пометкой.
+      expect(contactsLineOf(saved.contacts)).toContain('из интернета, не проверено');
+      // п.3: журнал для отката и аудит.
+      const records = await listCardFills(world.state, {});
+      expect(records.map((item) => item.record.field).sort()).toEqual(['email', 'phone']);
+      expect(records[0]?.record).toMatchObject({
+        previous: 'empty',
+        actor: 'user:employee-1',
+        operationId: 'op-fill',
+        url: page,
+        requestId: 'req-1',
+      });
+      expect(world.audit.map((entry) => entry.action)).toEqual(['suppliers.web_fill']);
+      // п.8: срок не записан - с причиной.
+      const first = report.suppliers[0] ?? { supplierId: '', written: [], skipped: [] };
+      const lines = writeResultLines(first);
+      expect(lines[0]).toContain('записано: телефон, почта');
+      expect(lines.join('\n')).toContain('не записано: срок');
+    });
+  }
+
+  test('п.1: заполненное не перезаписывается; повтор проверки в момент записи', async () => {
+    const own: SupplierContact = { fullName: 'Иванов', phone: '+74950000001', isPrimary: true };
+    const world = await worldWith([
+      cardOf('a', { website: 'https://alfa-pack.test', contacts: [own] }),
+    ]);
+    const page = 'https://alfa-pack.test/contacts';
+    const report = await writeListFillToCards(
+      world.deps,
+      employee(),
+      [entryOf('a')],
+      fillOf([
+        'a',
+        [found('phone', '+7 843 555-01-02', page), found('email', 'info@alfa-pack.test', page)],
+      ]),
+    );
+    expect(report.suppliers[0]?.written).toEqual(['email']);
+    expect(report.suppliers[0]?.skipped).toEqual([{ field: 'phone', reason: 'filled' }]);
+    const saved = await card(world, 'a');
+    expect(saved.contacts.filter((contact) => contact.phone !== undefined)).toHaveLength(1);
+    expect(saved.contacts[0]?.phone).toBe('+74950000001');
+  });
+
+  test('п.1: сотрудник заполнил между чтением и записью - конфликт, повтор, не пишем', async () => {
+    const world = await worldWith([cardOf('b', { website: 'https://beta-tara.test' })]);
+    const save = world.repo.saveCard.bind(world.repo);
+    let raced = false;
+    world.deps.suppliers = {
+      getCard: (id) => world.repo.getCard(id),
+      searchCards: (query) => world.repo.searchCards(query),
+      async saveCard(next, options) {
+        if (!raced) {
+          raced = true;
+          const current = await card(world, 'b');
+          await save({
+            ...current,
+            updatedAt: '2026-12-11T08:59:00.000Z',
+            contacts: [{ fullName: 'Петрова', email: 'petrova@beta-tara.test', isPrimary: true }],
+          });
+        }
+        return save(next, options);
+      },
+    };
+    const page = 'https://beta-tara.test/';
+    const report = await writeListFillToCards(
+      world.deps,
+      employee(),
+      [entryOf('b')],
+      fillOf(['b', [found('email', 'zakaz@beta-tara.test', page)]]),
+    );
+    expect(report.suppliers[0]?.written).toEqual([]);
+    expect(report.suppliers[0]?.skipped).toEqual([{ field: 'email', reason: 'filled' }]);
+    expect((await card(world, 'b')).contacts.map((contact) => contact.email)).toEqual([
+      'petrova@beta-tara.test',
+    ]);
+  });
+
+  test('п.4: без сайта в карточке, чужой домен, две карточки с сайтом - не пишем', async () => {
+    const world = await worldWith([
+      cardOf('nosite', { name: 'ООО «Гамма»' }),
+      cardOf('other', { website: 'https://gamma-opt.test' }),
+      cardOf('twin1', { website: 'https://delta.test' }),
+      cardOf('twin2', { website: 'http://www.delta.test/' }),
+    ]);
+    const report = await writeListFillToCards(
+      world.deps,
+      employee(),
+      ['nosite', 'other', 'twin1', 'twin2'].map(entryOf),
+      fillOf(
+        ['nosite', [found('phone', '+7 843 555-01-02', 'https://gamma.test/')]],
+        ['other', [found('phone', '+7 843 555-01-03', 'https://catalog-portal.test/gamma')]],
+        ['twin1', [found('phone', '+7 843 555-01-04', 'https://delta.test/')]],
+      ),
+    );
+    expect(report.suppliers.map((item) => item.skipped[0]?.reason)).toEqual([
+      'no_card_site',
+      'other_domain',
+      'ambiguous',
+    ]);
+    for (const id of ['nosite', 'other', 'twin1']) {
+      expect((await card(world, id)).contacts).toEqual([]);
+    }
+    expect(await listCardFills(world.state, {})).toEqual([]);
+  });
+
+  test('п.4: почта не на домене сайта и почта другой карточки - не пишем', async () => {
+    const world = await worldWith([
+      cardOf('e', { website: 'https://epsilon.test' }),
+      cardOf('z', {
+        website: 'https://zeta.test',
+        contacts: [{ email: 'shared@epsilon.test', isPrimary: true }],
+      }),
+    ]);
+    const report = await writeListFillToCards(
+      world.deps,
+      employee(),
+      [entryOf('e')],
+      fillOf([
+        'e',
+        [
+          found('email', 'epsilon@freemail.test', 'https://epsilon.test/'),
+          found('email', 'shared@epsilon.test', 'https://epsilon.test/'),
+        ],
+      ]),
+    );
+    expect(report.suppliers[0]?.written).toEqual([]);
+    expect(report.suppliers[0]?.skipped.map((item) => item.reason)).toEqual([
+      'other_domain',
+      'ambiguous',
+    ]);
+  });
+
+  test('не ход сотрудника и внешний поставщик - не пишем', async () => {
+    const world = await worldWith([cardOf('c', { website: 'https://cup.test' })]);
+    const fill = fillOf(['c', [found('phone', '+7 843 555-01-02', 'https://cup.test/')]]);
+    const scheduler = createToolContext({
+      threadId: 'weekly',
+      agentId: 'order-calc',
+      operationId: 'op-s',
+      initiator: { kind: 'scheduler' },
+    });
+    const bySchedule = await writeListFillToCards(world.deps, scheduler, [entryOf('c')], fill);
+    expect(bySchedule.suppliers).toEqual([]);
+    const external = fillOf(['ext-1', [found('phone', '+7 843 555-01-02', 'https://cup.test/')]]);
+    const report = await writeListFillToCards(world.deps, employee(), [entryOf('ext-1')], external);
+    expect(report.suppliers[0]?.skipped[0]?.reason).toBe('no_card');
+    expect((await card(world, 'c')).contacts).toEqual([]);
+  });
+
+  test('п.8: сбой записи не бросает, причина «сбой записи»', async () => {
+    const world = await worldWith([cardOf('f', { website: 'https://fail.test' })]);
+    world.deps.suppliers = {
+      getCard: (id) => world.repo.getCard(id),
+      searchCards: (query) => world.repo.searchCards(query),
+      saveCard: () => Promise.reject(new Error('база недоступна')),
+    };
+    const report = await writeListFillToCards(
+      world.deps,
+      employee(),
+      [entryOf('f')],
+      fillOf(['f', [found('phone', '+7 843 555-01-02', 'https://fail.test/')]]),
+    );
+    expect(report.suppliers[0]?.skipped).toEqual([{ field: 'phone', reason: 'failed' }]);
+    expect(world.logged).toContain('supplier_card_fill_write_failed');
+    expect(writeSummaryText(report)).toContain('у 1 не записано');
+  });
+});
+
+describe('patch-171: откат', () => {
+  async function written(): Promise<World> {
+    const world = await worldWith([cardOf('r', { website: 'https://rollback.test' })]);
+    const page = 'https://rollback.test/contacts';
+    await writeListFillToCards(
+      world.deps,
+      employee('op-r'),
+      [entryOf('r')],
+      fillOf([
+        'r',
+        [found('phone', '+7 843 555-01-02', page), found('email', 'opt@rollback.test', page)],
+      ]),
+    );
+    return world;
+  }
+
+  test('пробный проход ничего не меняет, --apply убирает контакт целиком', async () => {
+    const world = await written();
+    const dry = await rollbackCardFills(world.deps, { operationId: 'op-r' }, {
+      apply: false,
+      actor: 'system:test',
+    });
+    expect(dry.map((item) => item.outcome)).toEqual(['removed', 'removed']);
+    expect((await card(world, 'r')).contacts).toHaveLength(1);
+    const done = await rollbackCardFills(world.deps, { operationId: 'op-r' }, {
+      apply: true,
+      actor: 'system:test',
+    });
+    expect(done.map((item) => item.outcome)).toEqual(['removed', 'removed']);
+    expect((await card(world, 'r')).contacts).toEqual([]);
+    const rolled = world.audit.filter((entry) => entry.action === 'suppliers.web_fill_rollback');
+    expect(rolled).toHaveLength(2);
+    const again = await rollbackCardFills(world.deps, { supplierId: 'r' }, {
+      apply: true,
+      actor: 'system:test',
+    });
+    expect(again.map((item) => item.outcome)).toEqual(['done_before', 'done_before']);
+  });
+
+  test('поле, изменённое человеком после записи, откат не трогает', async () => {
+    const world = await written();
+    const current = await card(world, 'r');
+    await world.repo.saveCard({
+      ...current,
+      contacts: current.contacts.map((contact) => ({ ...contact, phone: '+74950000009' })),
+    });
+    const done = await rollbackCardFills(world.deps, { supplierId: 'r' }, {
+      apply: true,
+      actor: 'system:test',
+    });
+    expect(done.map((item) => [item.record.field, item.outcome])).toEqual([
+      ['email', 'removed'],
+      ['phone', 'changed'],
+    ]);
+    const after = await card(world, 'r');
+    expect(after.contacts.map((contact) => contact.phone)).toEqual(['+74950000009']);
+    expect(after.contacts[0]?.email).toBeUndefined();
+  });
+
+  test('подтверждённый сотрудником контакт (другой source) не трогается', async () => {
+    const world = await written();
+    const current = await card(world, 'r');
+    await world.repo.saveCard({
+      ...current,
+      contacts: current.contacts.map((contact) => ({ ...contact, source: 'проверено звонком' })),
+    });
+    const done = await rollbackCardFills(world.deps, { supplierId: 'r' }, {
+      apply: true,
+      actor: 'system:test',
+    });
+    expect(done.map((item) => item.outcome)).toEqual(['changed', 'changed']);
+    expect((await card(world, 'r')).contacts).toHaveLength(1);
+    // Подтверждённый - уже адрес отправки.
+    expect(supplierFromCard(await card(world, 'r')).email).toBe('opt@rollback.test');
+  });
+
+  test('записи журнала живут без done (ретенция их не удаляет)', async () => {
+    const world = await written();
+    const open = await world.state.list(CARD_FILL_NAMESPACE, null, 10, { openOnly: true });
+    expect(open).toHaveLength(2);
+  });
+
+  test('CLI: откат без отбора не запускается, --since проверяется', () => {
+    expect(parseCardFillCliArgs(['rollback'])).toHaveProperty('error');
+    expect(parseCardFillCliArgs(['rollback', '--since', 'вчера'])).toHaveProperty('error');
+    expect(parseCardFillCliArgs(['rollback', '--operation', 'op-r', '--apply'])).toEqual({
+      command: 'rollback',
+      filter: { operationId: 'op-r' },
+      apply: true,
+    });
+    expect(parseCardFillCliArgs(['list'])).toEqual({ command: 'list', filter: {}, apply: false });
+  });
+});

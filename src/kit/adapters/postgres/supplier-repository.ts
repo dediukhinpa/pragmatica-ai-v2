@@ -14,6 +14,7 @@ import {
   SUPPLIER_NOTES_READ_LIMIT,
   SUPPLIER_STATUSES,
   MAX_CONTACT_NAME_LENGTH,
+  WEB_FILL_SOURCE_PREFIX,
   MAX_EMAIL_LENGTH,
   type DuplicateCandidate,
   type DuplicateMatch,
@@ -352,18 +353,21 @@ export class PostgresSupplierRepository implements SupplierRepository {
         ],
       );
       if (email === null && contactName === null) return;
-      // Прежний email/contactName правят основной контакт; столбцы следуют за ним.
+      // Прежний email/contactName правят основной контакт; столбцы следуют за ним. Контакт из
+      // интернета без проверки (patch-171) не правится и в столбцы не идёт: он не адрес отправки.
+      const checked = `(source IS NULL OR left(source, ${WEB_FILL_SOURCE_PREFIX.length}) <> $4)`;
       await db.query(
         `UPDATE supplier_contacts SET email = COALESCE($2, email),
            full_name = COALESCE($3, full_name)
-         WHERE supplier_id = $1 AND is_primary`,
-        [supplier.id, email, contactName],
+         WHERE supplier_id = $1 AND is_primary AND ${checked}`,
+        [supplier.id, email, contactName, WEB_FILL_SOURCE_PREFIX],
       );
       await db.query(
         `UPDATE suppliers s SET email = c.email, contact_name = c.full_name
          FROM supplier_contacts c
-         WHERE s.id = $1 AND c.supplier_id = s.id AND c.is_primary`,
-        [supplier.id],
+         WHERE s.id = $1 AND c.supplier_id = s.id AND c.is_primary
+           AND (c.source IS NULL OR left(c.source, ${WEB_FILL_SOURCE_PREFIX.length}) <> $2)`,
+        [supplier.id, WEB_FILL_SOURCE_PREFIX],
       );
     };
     if (email === null && contactName === null) await write(this.db);

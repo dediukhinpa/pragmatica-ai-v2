@@ -123,6 +123,7 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['DIRECT_TOOL_CALL_ENABLED', 'true'],
   // patch-167: дозаполнение показанного списка из интернета; включено по умолчанию.
   ['SUPPLIER_LIST_FILL_ENABLED', 'true'],
+  ['SUPPLIER_CARD_FILL_WRITE_ENABLED', 'true'],
   // patch-147: потоковый черновик ответа - как платформа (пакет Прагматики ставит false).
   ['CHAT_DRAFT_STREAMING', 'true'],
   // Этап 9u: один файл правки прайса за ход и разделение текста шагов; включено по умолчанию.

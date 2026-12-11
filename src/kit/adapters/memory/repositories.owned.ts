@@ -1,5 +1,6 @@
 import {
   cardFromParts,
+  isWebFillContact,
   DEFAULT_SUPPLIER_STATUS,
   duplicateReasons,
   findDuplicateKeys,
@@ -105,7 +106,10 @@ export class MemorySupplierRepository implements SupplierRepository {
     const parts = cloneParts(existing.parts);
     parts.updatedAt = this.now();
     let supplier = prepared;
-    const primary = parts.contacts.find((contact) => contact.isPrimary);
+    // patch-171: контакт из интернета без проверки не правится и адресом записи не становится.
+    const primary = parts.contacts.find(
+      (contact) => contact.isPrimary && !isWebFillContact(contact),
+    );
     if (primary !== undefined) {
       // Есть сохранённые контакты: прежние email/contactName правят основной контакт.
       const email = prepared.email === undefined ? '' : normalizeEmail(prepared.email);

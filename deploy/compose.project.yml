@@ -361,6 +361,8 @@ services:
       # Дозаполнение показанного списка из интернета (patch-169): по умолчанию включено, как
       # flagOn() в коде; SUPPLIER_LIST_FILL_ENABLED=false в .env боя выключает.
       SUPPLIER_LIST_FILL_ENABLED: ${SUPPLIER_LIST_FILL_ENABLED:-true}
+      # flagOn() в коде; SUPPLIER_CARD_FILL_WRITE_ENABLED=false в .env боя выключает запись.
+      SUPPLIER_CARD_FILL_WRITE_ENABLED: ${SUPPLIER_CARD_FILL_WRITE_ENABLED:-true}
       PRICE_EDIT_FIRST_ENABLED: ${PRICE_EDIT_FIRST_ENABLED:-true}
       PRICE_EDIT_TEXT_BLOCKS_ENABLED: ${PRICE_EDIT_TEXT_BLOCKS_ENABLED:-true}
       PRICE_EDIT_DB_WRITE_ENABLED: ${PRICE_EDIT_DB_WRITE_ENABLED:-true}
