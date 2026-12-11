@@ -18,6 +18,7 @@ import type { ToolContext, WebPage } from '@business-ai/core';
 import {
   supplierListMessages,
   type SupplierList,
+  type SupplierListField,
   type SupplierListItem,
 } from './supplier-list-format';
 import type { OrderCalcDeps } from './agents/order-calc/deps';
@@ -906,7 +907,7 @@ function candidateItem(item: DiscoveredCandidate, digests: boolean): SupplierLis
     fields: [
       { label: 'Сайт', value: item.website, ...(site === undefined ? {} : { link: site }) },
       { label: 'Город', value: item.city ?? '' },
-      ...(digests ? [{ label: 'Сводка', value: item.analytics ?? NO_DIGEST_TEXT }] : []),
+      ...(digests ? digestFields(item.analytics) : []),
       { label: 'На странице есть', value: has.join(', ') },
       { label: 'Источник', value: item.sourceUrl, link: item.sourceUrl },
       ...(item.nameConfirmed
@@ -914,6 +915,41 @@ function candidateItem(item: DiscoveredCandidate, digests: boolean): SupplierLis
         : [{ label: 'Внимание', value: NAME_UNCONFIRMED_TEXT, alert: true }]),
     ],
   };
+}
+
+/** Шапка сводки «Сводка по запросу «…» (пояснение):» - в карточке повтор подписи поля. */
+const DIGEST_HEAD = /^Сводка по запросу «[^\n]*?» \(([^)\n]*)\):\n/u;
+/** Строка источника сводки «[1] https://…». */
+const DIGEST_SOURCE = /^\[(\d+)\] (https?:\/\/\S+)$/u;
+/** Строка над источниками: сами адреса уходят в поля ниже. */
+const DIGEST_SOURCES_HEAD = /^Источники, просмотрены ([^:\n]+):$/u;
+
+/**
+ * Сводка в карточке кандидата (11.12): без шапки, которая повторяла подпись «Сводка» (запрос
+ * уже в строке над списком), пояснение остаётся первой строкой; источники - отдельными полями
+ * «Источник [N]» со ссылкой, чтобы длинный адрес показывался коротко и оставался рабочим.
+ */
+function digestFields(analytics: string | undefined): SupplierListField[] {
+  if (analytics === undefined) return [{ label: 'Сводка', value: NO_DIGEST_TEXT }];
+  const lines = analytics.replace(DIGEST_HEAD, '$1:\n').split('\n');
+  const sources = lines.flatMap((line) => {
+    const match = DIGEST_SOURCE.exec(line);
+    return match === null ? [] : [{ number: match[1] ?? '', url: match[2] ?? '' }];
+  });
+  const text = lines
+    .filter((line) => !DIGEST_SOURCE.test(line))
+    .map((line) =>
+      sources.length === 0 ? line : line.replace(DIGEST_SOURCES_HEAD, 'Источники просмотрены $1.'),
+    )
+    .join('\n');
+  return [
+    { label: 'Сводка', value: text },
+    ...sources.map((source) => ({
+      label: `Источник сводки [${source.number}]`,
+      value: source.url,
+      link: source.url,
+    })),
+  ];
 }
 
 /** Адрес сайта для ссылки: только http(s). */

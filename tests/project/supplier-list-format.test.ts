@@ -3,7 +3,10 @@ import { markdownBoldToBbCode } from '@business-ai/adapters';
 import {
   LIST_TEXT_MAX_CHARS,
   plainValue,
+  SHORT_URL_MAX_CHARS,
+  shortUrl,
   supplierItemBlocks,
+  supplierItemText,
   supplierListMessages,
   type SupplierListItem,
 } from '../../src/supplier-list-format';
@@ -80,5 +83,28 @@ describe('вид выдачи', () => {
     expect(plainValue('[URL=https://evil.test]жми[/URL] **жирно** [1]')).toBe(
       '(URL=https://evil.test)жми(/URL) жирно [1]',
     );
+  });
+
+  test('длинный адрес с %D0… - коротко и читаемо, ссылка целиком', () => {
+    const encoded = encodeURIComponent('каталог-спецодежды-летней-и-зимней-для-рабочих-цехов');
+    const url = `https://www.shvei.test/${encoded}/?utm_source=x`;
+    const short = shortUrl(url);
+    expect(short.startsWith('shvei.test/каталог-спецодежды')).toBe(true);
+    expect(short).not.toContain('%');
+    expect(Array.from(short).length).toBeLessThanOrEqual(SHORT_URL_MAX_CHARS);
+    const field = { label: 'Источник', value: url, link: url };
+    const card = { number: 1, name: 'А', fields: [field] };
+    expect(supplierItemBlocks(card)[1]).toEqual({
+      kind: 'grid',
+      rows: [{ name: 'Источник', value: short, link: url }],
+    });
+    const [message] = supplierListMessages({ lead: 'Л', items: [card] }, false);
+    expect(message?.text).toContain(`Источник: [URL=${url}]${short}[/URL]`);
+    // Читаемый короткий адрес - как есть: канал сам делает его ссылкой.
+    const plain = { label: 'Сайт', value: 'https://shvei.test', link: 'https://shvei.test' };
+    expect(supplierItemText({ number: 2, name: 'Б', fields: [plain] })).toContain(
+      'Сайт: https://shvei.test',
+    );
+    expect(shortUrl('не адрес')).toBe('не адрес');
   });
 });

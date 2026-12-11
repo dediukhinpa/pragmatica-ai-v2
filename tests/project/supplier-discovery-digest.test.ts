@@ -106,7 +106,11 @@ describe('сводка при пополнении базы', () => {
     const [digests] = sentTexts(world.deps);
     const date = world.deps.clock.now().toISOString().slice(0, 10);
     expect(digests).toContain(`Чем занимается: «${OWN_QUOTE}» [1]`);
-    expect(digests).toContain(`Источники, просмотрены ${date}:\n[1] https://${ELKA}/`);
+    // Без шапки «Сводка по запросу» (повтор подписи), источник - отдельным полем со ссылкой.
+    expect(digests).toContain('Сводка: цитаты со страниц, проверьте перед решением:\n');
+    expect(digests).not.toContain('Сводка по запросу');
+    const sources = `Источники просмотрены ${date}.\nИсточник сводки [1]: https://${ELKA}/`;
+    expect(digests).toContain(sources);
     expect(digests).toContain('Не нашли: Производство и технологии');
     expect(JSON.stringify(out)).not.toContain(OWN_QUOTE);
     // Модель сводки не получает ни людей со страницы, ни адресов страниц.

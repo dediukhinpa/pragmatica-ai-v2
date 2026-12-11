@@ -56,6 +56,58 @@ export function plainValue(text: string): string {
 
 const filled = (field: SupplierListField): boolean => field.value.trim() !== '';
 
+/** Длиннее этого адрес показывается с «…»: строка карточки читается, ссылка остаётся целой. */
+export const SHORT_URL_MAX_CHARS = 60;
+
+/**
+ * Адрес для глаз (11.12): без схемы и «www.», путь раскодирован (`%D0%BA…` -> «к…»), без
+ * параметров; длиннее {@link SHORT_URL_MAX_CHARS} - обрезан с «…». Ссылка поля остаётся
+ * полной. Не разбирается - адрес как есть.
+ */
+export function shortUrl(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  let path = parsed.pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // Битая кодировка - путь как есть.
+  }
+  const host = parsed.hostname.replace(/^www\./u, '');
+  const shown = `${host}${path === '/' ? '' : path}`;
+  const chars = Array.from(shown);
+  return chars.length <= SHORT_URL_MAX_CHARS
+    ? shown
+    : `${chars.slice(0, SHORT_URL_MAX_CHARS - 1).join('')}…`;
+}
+
+/** Адрес нечитаем как есть: с кодировкой `%..` или длиннее предела. */
+const unreadableUrl = (url: string): boolean =>
+  url.includes('%') || Array.from(url).length > SHORT_URL_MAX_CHARS;
+
+/**
+ * Значение поля для показа: нечитаемый адрес-ссылка - коротко, читаемый - как есть (канал сам
+ * делает его ссылкой), остальное - без разметки.
+ */
+function shownValue(field: SupplierListField): string {
+  const short = field.link !== undefined && field.value === field.link && unreadableUrl(field.link);
+  return plainValue(short ? shortUrl(field.value) : field.value);
+}
+
+/**
+ * Значение поля текстом. Адрес, показанный коротко, - ссылкой `[URL=…]…[/URL]`: Битрикс24
+ * делает её кликабельной, адрес целиком. Короткий адрес совпал с полным - как есть.
+ */
+function textValue(field: SupplierListField): string {
+  const shown = shownValue(field);
+  if (field.link === undefined || field.value !== field.link || shown === field.link) return shown;
+  return `[URL=${field.link}]${shown}[/URL]`;
+}
+
 /** Пометка после названия: « · источник»; нет - пусто. */
 function noteOf(item: SupplierListItem): string {
   return item.note === undefined || item.note === '' ? '' : ` · ${plainValue(item.note)}`;
@@ -65,7 +117,7 @@ function noteOf(item: SupplierListItem): string {
 export function supplierItemBlocks(item: SupplierListItem): ChatBlock[] {
   const rows: ChatBlockRow[] = item.fields.filter(filled).map((field) => ({
     name: field.label,
-    value: plainValue(field.value),
+    value: shownValue(field),
     ...(field.link === undefined ? {} : { link: field.link }),
     ...(field.alert === true ? { tone: 'alert' as const } : {}),
   }));
@@ -80,7 +132,7 @@ export function supplierItemBlocks(item: SupplierListItem): ChatBlock[] {
 export function supplierItemText(item: SupplierListItem): string {
   const lines = item.fields
     .filter(filled)
-    .map((field) => `${field.label}: ${plainValue(field.value)}`);
+    .map((field) => `${field.label}: ${textValue(field)}`);
   return [`**${item.number}. ${plainValue(item.name)}**${noteOf(item)}`, ...lines].join('\n');
 }
 
