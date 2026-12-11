@@ -4,7 +4,6 @@ import {
   isDomainError,
   isEmployeeChatTurn,
   joinKey,
-  registrableDomain,
   toStoredJson,
 } from '@business-ai/core';
 import type { AuditRepository, ToolContext, WorkflowStateStore } from '@business-ai/core';
@@ -23,6 +22,12 @@ import {
   type SupplierContact,
 } from './kit/domain/supplier-card';
 import type { FilledValue, ListFill, ListFillField } from './supplier-list-fill';
+import {
+  hostsOverlap,
+  siteHostKey,
+  underHost,
+  type SupplierSiteOwners,
+} from './supplier-site-owners';
 
 /**
  * Запись найденного дозаполнением в карточки поставщиков (patch-171, решение владельца 11.12).
@@ -32,9 +37,11 @@ import type { FilledValue, ListFill, ListFillField } from './supplier-list-fill'
  * - Значение ложится отдельным контактом с `source` «Из интернета, не проверено: <адрес>,
  *   <дата>» (`WEB_FILL_SOURCE_PREFIX`). Такой контакт не становится адресом отправки, не идёт в
  *   договор и в письмо (`checkedContacts` в домене), а в показе стоит с пометкой.
- * - Только карточка того же поставщика: у карточки есть сайт, страница значения - на его
- *   домене, почта - на нём же. Одного названия мало. Если в списке две карточки с этим доменом
- *   или эту почту уже знает другая карточка - не пишется.
+ * - Только карточка того же поставщика: у карточки есть собственный сайт (не витрина на
+ *   площадке и не страница портала), страница значения и почта - на его хосте или под ним
+ *   (`supplier-site-owners.ts`: по хосту, а не по домену - у конструкторов сайтов под одним
+ *   доменом тысячи компаний). Одного названия мало. Если этот сайт есть ещё у одной карточки
+ *   (в списке или в базе - холдинг) или эту почту уже знает другая карточка - не пишется.
  * - Сайт, срок и описание не пишутся: срок и описание - про товар заявки, а у сайта и срока в
  *   карточке нет места для пометки источника. Реквизиты модуль не ищет и не пишет.
  * - Каждая запись - в журнал аудита и в состояние (`CARD_FILL_NAMESPACE`, без `done`: ретенция
@@ -68,8 +75,8 @@ const FIELD_NAMES: Readonly<Record<ListFillField, string>> = {
 /** Почему значение не записано. */
 export const SKIP_REASONS = {
   no_card: 'поставщика нет в базе',
-  no_card_site: 'в карточке нет сайта: принадлежность страницы не подтвердить',
-  other_domain: 'страница не на сайте из карточки',
+  no_card_site: 'в карточке нет своего сайта: принадлежность страницы не подтвердить',
+  other_domain: 'страница или почта не на сайте из карточки',
   ambiguous: 'тот же сайт или почта у другой карточки',
   filled: 'в карточке уже есть',
   not_card_field: 'в карточку не пишется (про товар заявки или без места для пометки)',
@@ -114,6 +121,8 @@ export type CardFillRecord = z.infer<typeof cardFillRecordSchema>;
 /** Порты записи: карточки, состояние, часы, аудит. */
 export interface CardFillWriteDeps {
   suppliers: Pick<SupplierRepository, 'getCard' | 'saveCard' | 'searchCards'>;
+  /** Другие карточки с тем же сайтом (холдинг): тогда принадлежность неоднозначна. */
+  siteOwners: SupplierSiteOwners;
   state: WorkflowStateStore;
   clock: { now(): Date };
   audit?: AuditRepository | undefined;
@@ -122,7 +131,7 @@ export interface CardFillWriteDeps {
 
 /** Сколько раз повторить запись от свежей карточки, если её успели изменить. */
 const CONFLICT_RETRIES = 1;
-/** Сколько карточек с той же почтой искать: эта и ещё одна. */
+/** Сколько карточек с той же почтой или сайтом искать: эта и ещё одна. */
 const EMAIL_OWNERS_LIMIT = 2;
 /** Длина даты `YYYY-MM-DD`. */
 const ISO_DATE_CHARS = 10;
@@ -134,11 +143,18 @@ export function cardFillKey(
   return joinKey(record.writtenAt, record.supplierId, record.field);
 }
 
-/** Регистрируемый домен сайта карточки; нет сайта - пусто. */
-function cardDomain(card: SupplierCard): string {
-  const site = card.website?.trim() ?? '';
-  if (site === '') return '';
-  return registrableDomain(/^https?:\/\//iu.test(site) ? site : `https://${site}`);
+/** Хост собственного сайта карточки; нет сайта или это площадка - пусто. */
+function cardHost(card: SupplierCard): string {
+  return siteHostKey(card.website);
+}
+
+/** Хост страницы без `www.`; не адрес - пусто. */
+function pageHost(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/\.$/u, '').replace(/^www\./u, '');
+  } catch {
+    return '';
+  }
 }
 
 /** Есть ли в карточке контакт с этим полем. */
@@ -171,11 +187,12 @@ interface Planned {
 export function planCardFill(
   card: SupplierCard,
   values: readonly FilledValue[],
-  sharedDomains: ReadonlySet<string>,
+  sharedSite: boolean,
+  othersEmails: ReadonlySet<string> = new Set(),
 ): { planned: Planned[]; skipped: SupplierWriteResult['skipped'] } {
   const planned: Planned[] = [];
   const skipped: SupplierWriteResult['skipped'] = [];
-  const domain = cardDomain(card);
+  const host = cardHost(card);
   for (const found of values) {
     if (found.field !== 'phone' && found.field !== 'email') {
       skipped.push({ field: found.field, reason: 'not_card_field' });
@@ -184,12 +201,13 @@ export function planCardFill(
     const field = found.field;
     const value = cleanValue(field, found.value);
     let reason: SkipReason | undefined;
-    if (domain === '') reason = 'no_card_site';
-    else if (sharedDomains.has(domain)) reason = 'ambiguous';
-    else if (registrableDomain(found.url) !== domain) reason = 'other_domain';
-    else if (field === 'email' && emailRegistrable(value) !== domain) reason = 'other_domain';
+    if (host === '') reason = 'no_card_site';
+    else if (sharedSite) reason = 'ambiguous';
+    else if (!underHost(pageHost(found.url), host)) reason = 'other_domain';
+    else if (field === 'email' && !underHost(emailHost(value), host)) reason = 'other_domain';
     else if (value === '') reason = 'invalid';
     else if (cardHas(card, field)) reason = 'filled';
+    else if (field === 'email' && othersEmails.has(value)) reason = 'ambiguous';
     else if (planned.some((item) => item.field === field)) continue;
     if (reason === undefined) planned.push({ field, value, found });
     else skipped.push({ field, reason });
@@ -197,10 +215,10 @@ export function planCardFill(
   return { planned, skipped };
 }
 
-/** Регистрируемый домен почты; не адрес - пусто. */
-function emailRegistrable(email: string): string {
+/** Домен почты; не адрес - пусто. */
+function emailHost(email: string): string {
   const at = email.lastIndexOf('@');
-  return at < 0 ? '' : registrableDomain(`https://${email.slice(at + 1)}`);
+  return at < 0 ? '' : email.slice(at + 1);
 }
 
 /** Карточка с новыми контактами: по контакту на страницу-источник. */
@@ -220,14 +238,23 @@ function turnActor(context: ToolContext): string | null {
   return `user:${context.initiator.userId}`;
 }
 
-/** Домены, на которые в списке приходится больше одной карточки: таким карточкам не пишем. */
-function sharedDomainsOf(cards: readonly SupplierCard[]): Set<string> {
-  const seen = new Map<string, number>();
-  for (const card of cards) {
-    const domain = cardDomain(card);
-    if (domain !== '') seen.set(domain, (seen.get(domain) ?? 0) + 1);
-  }
-  return new Set([...seen].filter(([, count]) => count > 1).map(([domain]) => domain));
+/**
+ * Сайт карточки есть ещё у одной карточки - в списке или в базе (холдинг, дубль): чья
+ * страница - не понять, не пишем.
+ */
+async function siteShared(
+  deps: CardFillWriteDeps,
+  card: SupplierCard,
+  listed: readonly SupplierCard[],
+): Promise<boolean> {
+  const host = cardHost(card);
+  if (host === '') return false;
+  const inList = listed.some(
+    (other) => other.id !== card.id && hostsOverlap(cardHost(other), host),
+  );
+  if (inList) return true;
+  const owners = await deps.siteOwners.idsOnHost(host, EMAIL_OWNERS_LIMIT);
+  return owners.some((id) => id !== card.id);
 }
 
 /** Почту уже знает другая карточка - запись неоднозначна. */
@@ -246,7 +273,7 @@ async function writeCard(
   deps: CardFillWriteDeps,
   supplierId: string,
   values: readonly FilledValue[],
-  sharedDomains: ReadonlySet<string>,
+  listed: readonly SupplierCard[],
   updatedBy: string,
 ): Promise<{ result: SupplierWriteResult; planned: Planned[]; at: string }> {
   for (let attempt = 0; ; attempt += 1) {
@@ -254,13 +281,16 @@ async function writeCard(
     if (card === null) {
       return { result: allSkipped(supplierId, values, 'no_card'), planned: [], at: '' };
     }
-    const plan = planCardFill(card, values, sharedDomains);
-    const planned: Planned[] = [];
-    for (const item of plan.planned) {
-      if (item.field === 'email' && (await emailOfOther(deps, supplierId, item.value))) {
-        plan.skipped.push({ field: item.field, reason: 'ambiguous' });
-      } else planned.push(item);
+    // Почты, которые уже знает другая карточка: до выбора, чтобы следующая своя почта не
+    // потерялась за чужой.
+    const othersEmails = new Set<string>();
+    for (const found of values) {
+      const email = found.field === 'email' ? normalizeEmail(found.value) : '';
+      if (email !== '' && (await emailOfOther(deps, supplierId, email))) othersEmails.add(email);
     }
+    const shared = await siteShared(deps, card, listed);
+    const plan = planCardFill(card, values, shared, othersEmails);
+    const planned = plan.planned;
     const done = (written: CardFillField[], at: string) => ({
       result: { supplierId, written, skipped: plan.skipped },
       planned,
@@ -356,7 +386,7 @@ export async function writeListFillToCards(
   const withValues = fill.suppliers.filter((item) => item.values.length > 0);
   const shownCards = entries.map((entry) => entry.supplierId).filter(isCardId);
   const known = await Promise.all(shownCards.map((id) => deps.suppliers.getCard(id)));
-  const shared = sharedDomainsOf(known.flatMap((card) => (card === null ? [] : [card])));
+  const listed = known.flatMap((card) => (card === null ? [] : [card]));
   const suppliers: SupplierWriteResult[] = [];
   for (const item of withValues) {
     if (!shownCards.includes(item.supplierId)) {
@@ -364,7 +394,7 @@ export async function writeListFillToCards(
       continue;
     }
     try {
-      const done = await writeCard(deps, item.supplierId, item.values, shared, actor);
+      const done = await writeCard(deps, item.supplierId, item.values, listed, actor);
       if (done.planned.length > 0 && done.result.written.length > 0) {
         await recordWrites(deps, context, actor, requestId, item.supplierId, done.planned, done.at);
       }

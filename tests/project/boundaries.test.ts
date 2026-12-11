@@ -162,6 +162,7 @@ const OWNED_ROOT_FILES = [
   // patch-171: запись найденного в карточки (аудит, откат) и команда отката в образе.
   'supplier-card-fill-write.ts',
   'supplier-card-fill-cli.ts',
+  'supplier-site-owners.ts',
   // patch-172: имена инструментов не уходят собеседнику.
   'tool-name-scrub.ts',
   // patch-147: пустые шаблоны для сотрудника - «[ЗАПОЛНИТЬ]» вместо сырых меток {{...}}.

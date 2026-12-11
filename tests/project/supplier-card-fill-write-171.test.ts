@@ -22,6 +22,7 @@ import {
   type CardFillWriteDeps,
 } from '../../src/supplier-card-fill-write';
 import type { FilledValue, ListFill } from '../../src/supplier-list-fill';
+import { repositorySiteOwners } from '../../src/supplier-site-owners';
 
 /**
  * Запись найденного дозаполнением в карточки (patch-171): только пустые телефон и почта, только
@@ -92,6 +93,7 @@ async function worldWith(cards: readonly SupplierCard[]): Promise<World> {
     logged,
     deps: {
       suppliers: repo,
+      siteOwners: repositorySiteOwners(repo),
       state,
       clock: { now: () => NOW },
       audit: {

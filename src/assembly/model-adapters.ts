@@ -43,6 +43,7 @@ import {
 import type { PragmatikaPorts } from '../ports';
 import { createShortlistWebDetails } from '../shortlist-web-details';
 import { createSupplierListFill } from '../supplier-list-fill';
+import { repositorySiteOwners } from '../supplier-site-owners';
 import { setThreadTemperature } from './answer-limits';
 import {
   DIRECT_ROUTE_TEMPERATURE,
@@ -173,6 +174,8 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
       project.SUPPLIER_CARD_FILL_WRITE_ENABLED === 'true'
         ? {
             suppliers: orderCalc.suppliers,
+            siteOwners:
+              input.ports.supplierSiteOwners ?? repositorySiteOwners(orderCalc.suppliers),
             state: orderCalc.state,
             clock: orderCalc.clock,
             audit: input.services.audit,
