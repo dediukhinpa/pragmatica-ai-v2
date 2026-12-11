@@ -434,6 +434,17 @@ describe('прежний товар не берётся', () => {
     expect(await lastBaseSearch(store, THREAD, NOW)).toBeNull();
     await noteShortlistBaseIntent(store, THREAD, 'вышли шорт-лист', NOW);
     expect(await directShortlistBasePlan(store, THREAD, NOW, source)).toBeUndefined();
+    // Короткое согласие и благодарность список не закрывают; вопрос и отказ - закрывают.
+    for (const text of ['Спасибо!', 'ок', 'да, хорошо', 'понял, спасибо']) {
+      await saveBaseSearch(store, THREAD, 'пледы', SEARCHED);
+      await noteShortlistBaseIntent(store, THREAD, text, EARLIER);
+      expect((await lastBaseSearch(store, THREAD, NOW))?.words).toBe('пледы');
+    }
+    for (const text of ['ок?', 'нет', 'спасибо, а сертификаты есть', '']) {
+      await saveBaseSearch(store, THREAD, 'пледы', SEARCHED);
+      await noteShortlistBaseIntent(store, THREAD, text, EARLIER);
+      expect(await lastBaseSearch(store, THREAD, NOW)).toBeNull();
+    }
     // Сама просьба шорт-листа список не закрывает.
     await saveBaseSearch(store, THREAD, 'пледы', SEARCHED);
     await noteShortlistBaseIntent(store, THREAD, 'вышли шорт-лист', NOW);

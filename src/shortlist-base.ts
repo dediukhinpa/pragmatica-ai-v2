@@ -397,6 +397,16 @@ export function shortlistBaseRequestOf(
 }
 
 /**
+ * Реплика только из слов согласия и вежливости («спасибо», «ок, понял», «да, хорошо») - без
+ * вопроса и отрицания. Пустая реплика (вложение, стикер) согласием не считается.
+ */
+export function isAcknowledgement(text: string): boolean {
+  if (text.includes('?') || hasNegation(text)) return false;
+  const words = normalizeIntentText(text).split(' ').filter((word) => word !== '');
+  return words.length > 0 && words.every((word) => COURTESY_WORDS.has(word));
+}
+
+/**
  * Записать признак реплики (хук входящих). Каждая реплика перезаписывает прежнюю. Слова
  * последнего поиска читаются тут же: реплика сверяется с товаром, а не хранится.
  */
@@ -410,8 +420,11 @@ export async function noteShortlistBaseIntent(
   const search = await lastBaseSearch(store, threadId, now);
   const request = shortlistBaseRequestOf(text, search?.words);
   // Любая другая реплика после показа (другая тема, вопрос, отказ) закрывает показанный
-  // список: следующая просьба шорт-листа не должна молча взять старый поиск.
-  if (request === null && search !== null) await saveBaseSearch(store, threadId, null, now);
+  // список: следующая просьба шорт-листа не должна молча взять старый поиск. Короткое
+  // согласие или благодарность («спасибо», «ок», «да») темы не меняет - список остаётся.
+  if (request === null && search !== null && !isAcknowledgement(text)) {
+    await saveBaseSearch(store, threadId, null, now);
+  }
   const record = {
     pending: hasShortlistMarker(text),
     strict: request !== null,
