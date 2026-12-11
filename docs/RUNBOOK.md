@@ -2279,6 +2279,8 @@ measure() {
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
     -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro" \
     -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro" \
+    -v "$SRC/src/agents/documents/render-data.ts:/app/project/src/agents/documents/render-data.ts:ro" \
+    -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
@@ -2595,6 +2597,8 @@ measure() {
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
     -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro" \
     -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro" \
+    -v "$SRC/src/agents/documents/render-data.ts:/app/project/src/agents/documents/render-data.ts:ro" \
+    -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
@@ -2873,6 +2877,8 @@ MOUNTS=(
   -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro"
   -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro"
   -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro"
+  -v "$SRC/src/agents/documents/render-data.ts:/app/project/src/agents/documents/render-data.ts:ro" \
+  -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
   -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro"
   -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro"
   -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro"

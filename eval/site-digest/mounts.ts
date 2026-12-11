@@ -129,6 +129,8 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/supplier-industry-sites.ts',
   'src/supplier-letter-intent.ts',
   'src/supplier-contacts-show.ts',
+  'src/agents/documents/render-data.ts',
+  'src/kit/domain/own-legal-entity.ts',
   'src/intent-strictness.ts',
   'src/whole-file-reading.ts',
   'src/agents/order-calc/request-title.ts',
