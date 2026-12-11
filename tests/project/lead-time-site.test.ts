@@ -79,6 +79,12 @@ describe('главная - заглушка', () => {
     expect(homeVerdict('')).toBe('stub');
     expect(homeVerdict(`${LONG} Купить домен у нас дешевле`)).toBe('site');
   });
+
+  test('истёкшая акция или счёт на коротком сайте - не парковка домена (11.12)', () => {
+    const shop = 'Шьём худи и свитшоты с логотипом. '.repeat(12);
+    expect(homeVerdict(`Срок действия скидки закончился. ${shop}`)).toBe('site');
+    expect(homeVerdict(`Срок оплаты заказа истёк. ${shop}`)).toBe('site');
+  });
 });
 
 /** Читатель с отказом по адресу: код сбоя как у прямого читателя. */
@@ -144,6 +150,22 @@ describe('чтение сайта', () => {
     expect(reader.urlCalls.slice(0, 2)).toEqual([ROBOTS, 'https://shop.test/']);
     // Найден общий срок - остальные разделы не читаются.
     expect(reader.urlCalls).not.toContain('https://shop.test/info/usloviya-raboty/');
+  });
+
+  test('срок-витрина на главной не обрывает чтение разделов; срок раздела - первым', async () => {
+    const home = html(
+      '<p>Пошив от 1 дня!</p><footer><a href="/sroki">Сроки и доставка</a></footer>',
+    );
+    const reader = new MemoryWebPageReader({}, {
+      'https://shop.test/': page('https://shop.test/', home),
+      'https://shop.test/sroki': page(
+        'https://shop.test/sroki',
+        html('<p>Срок пошива партии 12-15 рабочих дней.</p>'),
+      ),
+    });
+    const result = await read(reader, 'shop.test');
+    expect(reader.urlCalls).toContain('https://shop.test/sroki');
+    expect(result.found[0]?.finding.quote).toBe('Срок пошива партии 12-15 рабочих дней.');
   });
 
   test('срок в заголовке и описании главной', async () => {

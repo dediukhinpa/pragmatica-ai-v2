@@ -349,7 +349,10 @@ export async function readLeadTimeSite(
   if (verdict === 'stub' && homeFound.length === 0) {
     return { status: 'unread', found: [], pages: 1 };
   }
-  const found: LeadOnPage[] = homeFound.map((finding) => ({ finding, url: home.page.url }));
+  // Главная - витрина («изготовление от 1 дня!», «отправим КП за час»): её срок не повод
+  // бросать разделы, а при выборе он идёт после сроков из разделов того же вида.
+  const homeLeads: LeadOnPage[] = homeFound.map((finding) => ({ finding, url: home.page.url }));
+  const found: LeadOnPage[] = [];
   const domain = registrableDomain(base);
   const cards = input.cardUrls
     .filter((url) => registrableDomain(url) === domain)
@@ -387,6 +390,7 @@ export async function readLeadTimeSite(
       found.push({ finding, url: read.page.url });
     }
   }
+  found.push(...homeLeads);
   const picked = pickLeadFindings(
     found.map((item) => item.finding),
     input.limit,
@@ -394,7 +398,7 @@ export async function readLeadTimeSite(
   return { status: limited && picked.length === 0 ? 'limited' : 'read', found: picked, pages };
 }
 
-/** Найден срок не о доставке: дальше читать незачем. */
+/** В разделе сайта найден срок не о доставке: дальше читать незачем (главная не в счёт). */
 function enough(found: readonly LeadOnPage[]): boolean {
   return found.some((item) => !item.finding.negotiable && item.finding.stage !== 'delivery');
 }
