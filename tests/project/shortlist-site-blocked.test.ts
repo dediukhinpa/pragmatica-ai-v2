@@ -67,7 +67,13 @@ describe('сайт строки закрыт заглушкой', () => {
   test('живой сайт: пометки нет, главная и контакты прочитаны', async () => {
     const { row, events, reader } = await check();
     expect(row?.siteBlocked).toBeUndefined();
-    expect(reader.calls).toHaveLength(2);
+    // 177: срок читается своим обходом (robots.txt, главная), затем главная и контакты схемы.
+    expect(reader.calls).toEqual([
+      `https://${GIFT_HOST}/robots.txt`,
+      `https://${GIFT_HOST}/`,
+      `https://${GIFT_HOST}/`,
+      `https://${GIFT_HOST}/kontakty/`,
+    ]);
     const summary = expect.objectContaining({ blocked: 0 });
     expect(events).toContainEqual(['shortlist_web_details', summary]);
   });
