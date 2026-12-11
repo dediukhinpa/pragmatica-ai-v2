@@ -3,6 +3,8 @@ import { categoryGroupOf, categoryGroupSentence } from '../../kit/domain/categor
 import { confirmCardVerdict } from './confirm-card-right';
 import { DomainError } from '@business-ai/core';
 import {
+  isWebFillContact,
+  WEB_FILL_NOTE,
   CONTACT_ROLE_LABELS,
   DUPLICATE_REASON_LABELS,
   MAX_EMAIL_LENGTH,
@@ -137,6 +139,8 @@ const maskedContactSchema = z.object({
   /** Роли словами: генеральный директор, владелец, ответственный за работу с Прагматикой. */
   roles: z.array(z.string()).optional(),
   isPrimary: z.boolean(),
+  /** patch-172: контакт записан из интернета, сотрудник его не проверял. */
+  note: z.string().optional(),
 });
 export const cardViewSchema = z.object({
   id: z.string(),
@@ -172,6 +176,7 @@ function maskedContact(contact: SupplierContact): z.infer<typeof maskedContactSc
       ? {}
       : { roles: contact.roles.map((role) => CONTACT_ROLE_LABELS[role]) }),
     isPrimary: contact.isPrimary,
+    ...(isWebFillContact(contact) ? { note: WEB_FILL_NOTE } : {}),
   };
 }
 

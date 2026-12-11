@@ -109,6 +109,10 @@ function phoneOf(random: () => number): string {
   return `+7 (${pick(random, ['843', '495', '812', '383'])}) ${digits}`;
 }
 
+/**
+ * Значение пробы. Признак подписанной строки ставится всем контактам, и чужим тоже: выборка
+ * проверяет принадлежность по сайту и карточкам в худшем случае - когда проверка строки ошиблась.
+ */
 function value(
   field: 'phone' | 'email' | 'site',
   text: string,
@@ -116,7 +120,8 @@ function value(
   inn?: string,
 ): FilledValue {
   const base: FilledValue = { field, value: text, quote: text, url, checkedAt: CHECKED_AT };
-  return inn === undefined ? base : { ...base, inn };
+  const signed: FilledValue = field === 'site' ? base : { ...base, writable: true };
+  return inn === undefined ? signed : { ...signed, inn };
 }
 
 /** Весовые коэффициенты контрольной цифры ИНН юрлица. */
@@ -422,10 +427,14 @@ describe('patch-171: принадлежность записанного на б
 });
 
 describe('patch-171: чей сайт', () => {
-  test('площадка и портал - не сайт компании; www и путь не важны', () => {
-    expect(siteHostKey('https://www.ozon.ru/seller/firma')).toBe('');
-    expect(siteHostKey('vk.com/firma')).toBe('');
-    expect(siteHostKey('WWW.Firma.test/ru/')).toBe('firma.test');
+  test('сайт - только корень хоста: страница с путём - это чужой сайт (каталог, соцсеть)', () => {
+    expect(siteHostKey('https://www.ozon.ru/')).toBe('');
+    expect(siteHostKey('https://katalog-firm.test/firms/123')).toBe('');
+    expect(siteHostKey('https://sotsset.test/firma')).toBe('');
+    expect(siteHostKey('https://spravochnik.test/?id=5')).toBe('');
+    expect(siteHostKey('WWW.Firma.test/')).toBe('firma.test');
+    expect(siteHostKey('https://firma.test/index.html')).toBe('firma.test');
+    expect(siteHostKey('firma.tilda-like.test')).toBe('firma.tilda-like.test');
     expect(siteHostKey('ftp://firma.test')).toBe('');
   });
 
@@ -444,5 +453,20 @@ describe('patch-171: чей сайт', () => {
     } as unknown as PgClient;
     expect(await pgSupplierSiteOwners(db).idsOnHost('firma.test', 5)).toEqual(['a', 'c']);
     expect(asked[0]?.slice(0, 3)).toEqual(['%://firma.test%', '%.firma.test%', 'firma.test%']);
+  });
+
+  test('Postgres: телефон - по 10 цифрам без добавочного; короткий не ищется', async () => {
+    const asked: unknown[][] = [];
+    const db = {
+      async query(_sql: string, params: unknown[]) {
+        asked.push(params);
+        return [{ supplier_id: 'x' }];
+      },
+    } as unknown as PgClient;
+    const owners = pgSupplierSiteOwners(db);
+    expect(await owners.idsWithPhone('8 (843) 555-66-77 доб. 12', 3)).toEqual(['x']);
+    expect(asked[0]).toEqual(['8435556677', 3]);
+    expect(await owners.idsWithPhone('55-66-77', 3)).toEqual([]);
+    expect(asked).toHaveLength(1);
   });
 });

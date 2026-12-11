@@ -318,7 +318,9 @@ function isEmptyContact(contact: SupplierContact): boolean {
  * значения.
  */
 export function normalizeSupplierCard(card: SupplierCard): SupplierCard {
-  const contacts = card.contacts.map(cleanContact).filter((contact) => !isEmptyContact(contact));
+  const contacts = withoutConfirmedWebValues(card.contacts.map(cleanContact)).filter(
+    (contact) => !isEmptyContact(contact),
+  );
   const marked = contacts.findIndex((contact) => contact.isPrimary);
   const primaryIndex = marked >= 0 ? marked : defaultPrimaryIndex(contacts);
   const inn = cleanText(card.inn);
@@ -533,6 +535,31 @@ export function isWebFillContact(contact: Pick<SupplierContact, 'source'>): bool
 /** Контакты, проверенные человеком: без записанных из интернета. */
 export function checkedContacts(contacts: readonly SupplierContact[]): SupplierContact[] {
   return contacts.filter((contact) => !isWebFillContact(contact));
+}
+
+/** Последние 10 цифр телефона: один номер в любой записи. */
+function phoneDigits(phone: string | undefined): string {
+  return (phone ?? '').replace(/\D/gu, '').slice(-10);
+}
+
+/**
+ * patch-172: значение из интернета, которое есть и у проверенного контакта (его внёс человек
+ * или CRM), уже подтверждено - из контакта «из интернета» оно убирается, пустой такой контакт
+ * исчезает. Так правка человеком или CRM снимает пометку, а дубля не остаётся.
+ */
+function withoutConfirmedWebValues(contacts: readonly SupplierContact[]): SupplierContact[] {
+  const checked = checkedContacts(contacts);
+  const emails = new Set(
+    checked.flatMap((item) => (item.email === undefined ? [] : [item.email.toLowerCase()])),
+  );
+  const phones = new Set(checked.map((item) => phoneDigits(item.phone)).filter((d) => d !== ''));
+  return contacts.map((contact) => {
+    if (!isWebFillContact(contact)) return contact;
+    const next = { ...contact };
+    if (next.email !== undefined && emails.has(next.email.toLowerCase())) delete next.email;
+    if (next.phone !== undefined && phones.has(phoneDigits(next.phone))) delete next.phone;
+    return next;
+  });
 }
 
 /** Основной контакт карточки; undefined, если контактов нет. */

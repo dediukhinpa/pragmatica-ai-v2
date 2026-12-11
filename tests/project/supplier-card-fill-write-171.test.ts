@@ -57,6 +57,7 @@ function entryOf(id: string): ShortlistEntry {
   return { supplierId: id, name: `Поставщик ${id}`, sources: [], score: 1, references: [] };
 }
 
+/** Найденное значение; телефон и почта - из подписанной строки (`writable`). */
 function found(
   field: FilledValue['field'],
   value: string,
@@ -64,7 +65,9 @@ function found(
   inn?: string,
 ): FilledValue {
   const base: FilledValue = { field, value, quote: value, url, checkedAt: CHECKED_AT };
-  return inn === undefined ? base : { ...base, inn };
+  const contact = field === 'phone' || field === 'email';
+  const signed: FilledValue = contact ? { ...base, writable: true } : base;
+  return inn === undefined ? signed : { ...signed, inn };
 }
 
 /** Синтетические ИНН юрлиц (10 цифр с верной контрольной суммой). */

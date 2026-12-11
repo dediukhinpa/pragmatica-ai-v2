@@ -13,7 +13,14 @@ import { isMarketplaceSite } from './kit/domain/marketplace-sites';
  * хост совпадает с хостом сайта или лежит под ним (`shop.firma.test` под `firma.test`).
  */
 
-/** Хост сайта без `www.` в нижнем регистре; площадка, портал или не адрес - пусто. */
+/** Путь адреса, который ещё означает «весь сайт»: корень и главная страница. */
+const ROOT_PATH = /^\/(?:index\.(?:html?|php))?$/iu;
+
+/**
+ * Хост сайта без `www.` в нижнем регистре; площадка, портал, страница внутри чужого сайта или
+ * не адрес - пусто. Адрес с путём (`каталог.ру/firms/123`, `соцсеть.com/firma`) - это страница
+ * компании на чужом сайте, а не её сайт: общее правило вместо списков каталогов и соцсетей.
+ */
 export function siteHostKey(raw: string | undefined): string {
   const text = raw?.trim() ?? '';
   if (text === '') return '';
@@ -21,6 +28,7 @@ export function siteHostKey(raw: string | undefined): string {
   try {
     const url = new URL(/^https?:\/\//iu.test(text) ? text : `https://${text}`);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+    if (!ROOT_PATH.test(url.pathname) || url.search !== '') return '';
     host = url.hostname.toLowerCase().replace(/\.$/u, '').replace(/^www\./u, '');
   } catch {
     return '';
@@ -42,16 +50,31 @@ export function hostsOverlap(a: string, b: string): boolean {
   return underHost(a, b) || underHost(b, a);
 }
 
-/** Порт: есть ли в базе другие карточки с тем же (или вложенным) сайтом. */
+/** Начало добавочного номера: «доб.», «ext», «#» или запятая после номера. */
+const EXTENSION = /(?:доб|ext|#|,).*$/iu;
+
+/**
+ * Последние 10 цифр телефона без добавочного: так номер сравнивается в любой записи (+7, 8,
+ * скобки, «доб. 105»).
+ */
+export function phoneKey(phone: string): string {
+  return phone.replace(EXTENSION, '').replace(/\D/gu, '').slice(-PHONE_KEY_DIGITS);
+}
+const PHONE_KEY_DIGITS = 10;
+
+/** Порт: есть ли в базе другие карточки с тем же (или вложенным) сайтом или телефоном. */
 export interface SupplierSiteOwners {
   /** Id карточек, чей сайт пересекается с `host` (не больше `limit`). */
   idsOnHost(host: string, limit: number): Promise<string[]>;
+  /** Id карточек, у которых в контактах есть этот телефон (по `phoneKey`). */
+  idsWithPhone(phone: string, limit: number): Promise<string[]>;
 }
 
 /** Сколько кандидатов читать из базы за раз (по подстроке; точное сравнение - в коде). */
 const PG_CANDIDATES = 50;
 
 const idSite = z.object({ id: z.string(), website: z.string() });
+const idRow = z.object({ supplier_id: z.string() });
 
 /** Подстрока для LIKE без подстановочных знаков. */
 function likeLiteral(text: string): string {
@@ -78,6 +101,18 @@ export function pgSupplierSiteOwners(db: PgClient): SupplierSiteOwners {
         .map((row) => row.id)
         .slice(0, limit);
     },
+    async idsWithPhone(phone, limit) {
+      const key = phoneKey(phone);
+      if (key.length < PHONE_KEY_DIGITS) return [];
+      const rows = await db.query(
+        `SELECT DISTINCT supplier_id FROM supplier_contacts
+         WHERE right(regexp_replace(regexp_replace(lower(coalesce(phone, '')),
+                 '(доб|ext|#|,).*$', ''), '\\D', '', 'g'), 10) = $1
+         ORDER BY supplier_id LIMIT $2`,
+        [key, limit],
+      );
+      return parseRows(idRow, rows).map((row) => row.supplier_id);
+    },
   };
 }
 
@@ -97,6 +132,21 @@ export function repositorySiteOwners(
         const cards = await repo.getCards(page.map((supplier) => supplier.id));
         for (const card of cards) {
           if (hostsOverlap(siteHostKey(card.website), host)) found.push(card.id);
+        }
+        if (found.length >= limit || page.length < PAGE) return found.slice(0, limit);
+        after = page[page.length - 1]?.id ?? null;
+      }
+    },
+    async idsWithPhone(phone, limit) {
+      const key = phoneKey(phone);
+      if (key.length < PHONE_KEY_DIGITS) return [];
+      const found: string[] = [];
+      for (let after: string | null = null; ; ) {
+        const page = await repo.listPage(after, PAGE);
+        const cards = await repo.getCards(page.map((supplier) => supplier.id));
+        for (const card of cards) {
+          const has = card.contacts.some((contact) => phoneKey(contact.phone ?? '') === key);
+          if (has) found.push(card.id);
         }
         if (found.length >= limit || page.length < PAGE) return found.slice(0, limit);
         after = page[page.length - 1]?.id ?? null;

@@ -159,6 +159,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/supplier-list-fill.ts',
   'src/supplier-card-fill-write.ts',
   'src/supplier-site-owners.ts',
+  'src/web-contact-lines.ts',
   'src/template-blank-tags.ts',
   'src/template-blank.ts',
   'src/template-fill-report.ts',
