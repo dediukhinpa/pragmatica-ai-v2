@@ -26,7 +26,7 @@ import {
 
 const WANTED: OfferingRequest = { products: ['Кружка керамическая'], technology: '' };
 const LEAD_LINE = 'Керамические кружки отгружаем за 2 дня';
-const CONTACT_LINE = 'Отдел продаж: +7 (495) 123-45-67, sales@alpha.test';
+const CONTACT_LINE = 'Отдел продаж: +7 (495) 128-45-67, sales@alpha.test';
 
 function entry(id: string, patch: Partial<ShortlistEntry> = {}): ShortlistEntry {
   return {
@@ -78,7 +78,7 @@ describe('дозаполнение списка', () => {
     expect(fieldsOf(alpha?.values ?? []).sort()).toEqual([
       'email: sales@alpha.test',
       `leadTime: ${LEAD_LINE}`,
-      'phone: +74951234567',
+      'phone: +74951284567',
     ]);
     const phone = alpha?.values.find((value) => value.field === 'phone');
     expect(phone).toMatchObject({ quote: CONTACT_LINE, url: 'https://alpha.test/contacts' });
