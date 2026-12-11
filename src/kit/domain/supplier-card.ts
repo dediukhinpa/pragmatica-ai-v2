@@ -527,6 +527,17 @@ export function webMarkOf(
   return liveWebMarks(card).find((mark) => mark.field === field);
 }
 
+/** Сколько знаков ISO-времени занимает дата (ГГГГ-ММ-ДД). */
+const WEB_MARK_DATE_CHARS = 10;
+
+/**
+ * Пометка поля для людей: «из интернета, не проверено: <страница>, <дата>» - как у контакта
+ * из интернета (`WEB_FILL_SOURCE_PREFIX`).
+ */
+export function webMarkNote(mark: Pick<WebMark, 'url' | 'checkedAt'>): string {
+  return `${WEB_FILL_NOTE}: ${mark.url}, ${mark.checkedAt.slice(0, WEB_MARK_DATE_CHARS)}`;
+}
+
 /** Контакт записан из интернета и сотрудником не подтверждён. */
 export function isWebFillContact(contact: Pick<SupplierContact, 'source'>): boolean {
   return contact.source?.startsWith(WEB_FILL_SOURCE_PREFIX) === true;

@@ -16,6 +16,7 @@ import {
   primaryContact,
   statusesLabel,
   validateSupplierCard,
+  webMarkOf,
   type DuplicateMatch,
   type SupplierCard,
   type SupplierContact,
@@ -149,6 +150,10 @@ export const cardViewSchema = z.object({
   hasInn: z.boolean(),
   innLast4: z.string().optional(),
   website: z.string().optional(),
+  /** patch-172: сайт записан из интернета, сотрудник его не проверял. */
+  websiteNote: z.string().optional(),
+  /** patch-172: срок поставки (terms.leadTime) записан из интернета, не проверен. */
+  leadTimeNote: z.string().optional(),
   contacts: z.array(maskedContactSchema),
   categories: z.array(z.string()),
   // Бренды и регионы в карточке не показываются (решение владельца 08.12.2026, см.
@@ -198,6 +203,8 @@ export function cardViewForModel(card: SupplierCard): CardView {
     hasInn: card.inn !== undefined,
     ...(card.inn === undefined ? {} : { innLast4: innLast4(card.inn) }),
     ...(card.website === undefined ? {} : { website: maskDigitSeries(card.website) }),
+    ...(webMarkOf(card, 'website') === undefined ? {} : { websiteNote: WEB_FILL_NOTE }),
+    ...(webMarkOf(card, 'leadTime') === undefined ? {} : { leadTimeNote: WEB_FILL_NOTE }),
     contacts: ordered.map(maskedContact),
     categories: card.supplies.categories.map(maskDigitSeries),
     terms,

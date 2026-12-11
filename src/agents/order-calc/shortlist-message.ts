@@ -1,11 +1,14 @@
 import {
   SOURCE_LABELS,
+  isCardWebMarked,
   webPricesOf,
+  type CardWebMarkField,
   type ShortlistProposal,
   type SupplierSource,
   type WebField,
   webFieldsOfEntry,
 } from '../../kit/domain/shortlist';
+import { WEB_FILL_NOTE } from '../../kit/domain/supplier-card';
 import {
   ENRICH_NAME_MATCH_NOTE,
   WEB_SOURCE_MARK,
@@ -357,10 +360,21 @@ export function contactsText(entry: Entry): string {
 }
 
 /**
- * Срок поставки; со страницы сайта - с пометкой «ИЗ ИНТЕРНЕТА», из канала - «из Telegram-канала».
+ * Значение карточки с пометкой «из интернета, не проверено», если дозаполнение записало его из
+ * интернета, а человек не исправлял (patch-172, `cardWebMarks`); иначе как есть.
+ */
+function cardWebNoted(entry: Entry, field: CardWebMarkField, text: string): string {
+  return isCardWebMarked(entry, field) ? `${text} (${WEB_FILL_NOTE})` : text;
+}
+
+/**
+ * Срок поставки; со страницы сайта - с пометкой «ИЗ ИНТЕРНЕТА», из канала - «из Telegram-канала»,
+ * записанный в карточку из интернета - «из интернета, не проверено».
  */
 export function leadTimeText(entry: Entry, forModel = false): string {
-  if (entry.leadTime !== undefined) return marked(entry, 'leadTime', entry.leadTime);
+  if (entry.leadTime !== undefined) {
+    return cardWebNoted(entry, 'leadTime', marked(entry, 'leadTime', entry.leadTime));
+  }
   // Своего срока нет: дословная цитата с сайта, с источником и датой просмотра.
   return webDetailsOfKind(entry.webDetails, 'leadTime')
     .slice(0, 1)
@@ -491,14 +505,19 @@ export function siteOf(entry: Entry): { url?: string; text: string } | undefined
     if (check.status === 'broken') {
       if (fromWeb) return undefined;
       const date = checkedDate(check.checkedAt);
-      return { text: `${entry.website ?? check.url}${DASH}${SITE_BROKEN_NOTE} (${date})` };
+      const site = cardWebNoted(entry, 'website', entry.website ?? check.url);
+      return { text: `${site}${DASH}${SITE_BROKEN_NOTE} (${date})` };
     }
     const text = check.status === 'ok' ? check.url : `${check.url} (${SITE_UNCHECKED_NOTE})`;
-    return { url: check.url, text: fromWeb ? withWebNote(text) : text };
+    // Сайт карточки, записанный из интернета, помечается и после проверки: открывается - не
+    // значит, что это сайт этого поставщика.
+    const shown = fromWeb ? withWebNote(text) : cardWebNoted(entry, 'website', text);
+    return { url: check.url, text: shown };
   }
   if (entry.website !== undefined) {
     const url = absoluteSite(entry.website);
-    return url === undefined ? { text: entry.website } : { url, text: url };
+    const text = cardWebNoted(entry, 'website', url ?? entry.website);
+    return url === undefined ? { text } : { url, text };
   }
   const found = entry.webEnrichment?.site;
   return found === undefined ? undefined : { url: found, text: withWebNote(found) };

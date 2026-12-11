@@ -25,8 +25,11 @@ import {
   contactHasRole,
   directorFieldContact,
   statusesLabel,
+  webMarkNote,
+  webMarkOf,
   type SupplierCard,
   type SupplierContact,
+  type WebMarkField,
 } from '../../kit/domain/supplier-card';
 import { LOCATION_KIND_LABELS, OFFERING_KIND_LABELS } from '../../kit/domain/supplier-card-extra';
 import {
@@ -138,6 +141,16 @@ function isBaseId(id: string): boolean {
 
 const text = (value: string | undefined): TableCell =>
   value === undefined || value.trim() === '' ? null : value;
+
+/**
+ * Сайт или срок карточки; записанный дозаполнением из интернета и не исправленный человеком -
+ * с пометкой «из интернета, не проверено», страницей и датой (patch-172, `webMarks`).
+ */
+function webMarked(card: SupplierCard, field: WebMarkField, value: string | undefined): TableCell {
+  const shown = text(value);
+  const mark = webMarkOf(card, field);
+  return shown === null || mark === undefined ? shown : `${shown} (${webMarkNote(mark)})`;
+}
 
 function joined(parts: ReadonlyArray<string | undefined>, separator = LIST_SEPARATOR): TableCell {
   const filled = parts.filter((part) => part !== undefined && part.trim() !== '');
@@ -307,7 +320,7 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
         ),
       ),
   },
-  { title: 'Сайт', paths: ['website'], read: (card) => text(card.website) },
+  { title: 'Сайт', paths: ['website'], read: (card) => webMarked(card, 'website', card.website) },
   { title: 'Логотип', paths: ['logoRef'], read: (card) => text(card.logoRef) },
   // Раздел 7. Расположение. Адрес и сведения для транспортной компании отдельными колонками
   // сняты (patch-148): они дублируют места (SHORTLIST_CARD_FILE_EXCLUDED). Город производства
@@ -378,7 +391,11 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
     paths: ['pricingSystem'],
     read: (card) => text(card.pricingSystem),
   },
-  { title: 'Срок', paths: ['terms', 'terms.leadTime'], read: (card) => text(card.terms.leadTime) },
+  {
+    title: 'Срок',
+    paths: ['terms', 'terms.leadTime'],
+    read: (card) => webMarked(card, 'leadTime', card.terms.leadTime),
+  },
   { title: 'Оплата', paths: ['terms.payment'], read: (card) => text(card.terms.payment) },
   {
     title: 'Комментарии по оплате',
