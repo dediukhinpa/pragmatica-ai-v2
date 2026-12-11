@@ -1,0 +1,681 @@
+import { sanitizeWebPageText } from '@business-ai/core';
+import { LEAD_STAGES, type LeadStage } from './kit/domain/shortlist-web-details';
+import { isAboutPerson } from './page-sentences';
+
+export { LEAD_STAGES, type LeadStage };
+
+/**
+ * Срок со страницы сайта поставщика (177): дословная цитата, вид срока, регион и условие. Модели
+ * здесь нет: цитату и разбор делает код, поэтому придумать цифру некому. Правила общие, без
+ * товаров, поставщиков и фраз конкретных сайтов.
+ *
+ * - Срок - длительность («3-5 рабочих дней», «24 часа», «от 1 до 2 дней», «на следующий
+ *   рабочий день») рядом со словом о сроке: изготовление, отгрузка, доставка или общий срок.
+ *   Слова «срок поставки» не требуются: «изготовим от 3 дней», «выполним за 24 часа».
+ * - Слово о сроке ищется ближайшее к цифре: сначала перед ней, иначе сразу после. Ближайшее -
+ *   о другом (годность, оплата, возврат, ответ менеджера) - цитаты нет.
+ * - Цифра и подпись в разных блоках («24 часа» | «Минимальный срок заказа»): голая цифра берёт
+ *   подпись из соседней строки, только если подпись однозначно её (иначе цитаты нет).
+ * - Записи чисел приводятся к цифрам до разбора: «2-х», «двух», «суток-двое», «3−5», nbsp,
+ *   «в течении», склейка «Краснодару1–2».
+ * - Нет цифры, но сказано «сроки по согласованию» - отдельная находка с цитатой.
+ * - Ложный срок хуже пустого: сомнительное (даты новостей, частота «7 дней в неделю», значения
+ *   вне разумных пределов, две подписи у одной цифры) не берётся.
+ */
+
+/** Найденный срок. */
+export interface LeadFinding {
+  /** Дословный текст страницы (после приведения пробелов). */
+  quote: string;
+  stage: LeadStage;
+  /** Цифры нет: срок «по согласованию» (цитата объясняет). */
+  negotiable: boolean;
+  /** Где действует срок («по Москве»): у доставки это не общий срок. */
+  region?: string | undefined;
+  /** Условие («после оплаты», «до 500 шт»). */
+  condition?: string | undefined;
+  /** Длительность в днях (часы - доли суток): для порядка, в показ не идёт. */
+  minDays?: number | undefined;
+  maxDays?: number | undefined;
+}
+
+/** Предел цитаты: длиннее - смесь нескольких сведений (как у цитат шорт-листа). */
+export const LEAD_QUOTE_MAX_CHARS = 240;
+/** Цитата короче ни о чём не говорит. */
+const LEAD_QUOTE_MIN_CHARS = 6;
+/**
+ * Слово о сроке не дальше этого от цифры перед ней, знаков: «доставка заказа осуществляется в
+ * течение» - 35, «срок изготовления тиража с нанесением логотипа составляет» - 45; при 90
+ * проходило «технология производства чая ... длительностью цикла (15-20 суток)».
+ */
+export const LEAD_CUE_BEFORE_CHARS = 60;
+/** Слово о сроке сразу после цифры («24 часа - минимальный срок заказа»), знаков. */
+export const LEAD_CUE_AFTER_CHARS = 50;
+/** Строка-подпись к голой цифре не длиннее, знаков: длиннее - уже абзац, а не подпись. */
+export const LEAD_LABEL_MAX_CHARS = 60;
+/** Голая цифра: кроме длительности не больше стольких слов («от», «до», «всего»). */
+const BARE_EXTRA_WORDS_MAX = 2;
+/** Разумные пределы срока: больше - отсрочка, гарантия или опечатка, а не срок заказа. */
+export const LEAD_MAX_DAYS = 120;
+export const LEAD_MAX_HOURS = 72;
+/** Сколько дней в единице (рабочие дни считаются как дни: порядок, а не календарь). */
+const DAYS_PER_WEEK = 7;
+const DAYS_PER_MONTH = 30;
+const HOURS_PER_DAY = 24;
+/** Условие и регион короче этого - вероятно, обрывок. */
+const CONDITION_MAX_CHARS = 60;
+
+/** Числительные словами -> цифра (только рядом с единицей срока, см. `normalizeLeadText`). */
+export const NUMBER_WORDS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^(?:один|одна|одну|одного|одной|одних|одни|одного)$/iu, '1'],
+  [/^(?:два|две|двух)$/iu, '2'],
+  [/^(?:три|трех|трёх)$/iu, '3'],
+  [/^(?:четыре|четырех|четырёх)$/iu, '4'],
+  [/^(?:пять|пяти)$/iu, '5'],
+  [/^(?:шесть|шести)$/iu, '6'],
+  [/^(?:семь|семи)$/iu, '7'],
+  [/^(?:восемь|восьми)$/iu, '8'],
+  [/^(?:девять|девяти)$/iu, '9'],
+  [/^(?:десять|десяти)$/iu, '10'],
+  [/^(?:четырнадцать|четырнадцати)$/iu, '14'],
+  [/^(?:пятнадцать|пятнадцати)$/iu, '15'],
+  [/^(?:двадцать|двадцати)$/iu, '20'],
+  [/^(?:тридцать|тридцати)$/iu, '30'],
+];
+const NUMBER_WORD = new RegExp(
+  '(?<![\\p{L}\\p{N}])(один|одна|одну|одного|одной|одних|одни|два|две|двух|три|трех|трёх|' +
+    'четыре|четырех|четырёх|пять|пяти|шесть|шести|семь|семи|восемь|восьми|девять|девяти|' +
+    'десять|десяти|четырнадцать|четырнадцати|пятнадцать|пятнадцати|двадцать|двадцати|' +
+    'тридцать|тридцати)(?![\\p{L}\\p{N}])' +
+    // Только перед единицей срока (через «-», «рабочих», второе число): «два цвета» не трогаем.
+    '(?=(?:[\\s-]+[\\p{L}\\d]+){0,2}?[\\s-]+(?:рабоч|календарн|час|сут|дн|день|недел|месяц))',
+  'giu',
+);
+
+/** Единица срока (основа) после числа. */
+const UNIT =
+  '(?:час(?:а|ов)?|сут(?:ки|ок|кам)?|дн(?:я|ей|ю|ем)?|день|' +
+  'недел[\\p{L}]{0,3}|месяц[\\p{L}]{0,3}|мес\\.)';
+/** «рабочих», «календарных», «банковских» перед единицей. */
+const QUALIFIER = '(?:(?:рабоч|календарн|банковск)[\\p{L}]*\\s+)?';
+/** Число и диапазон: «3», «3-5», «2 / 4», «2 или 3». */
+const RANGE = '(\\d{1,3})(?:\\s*(?:-|/|или)\\s*(\\d{1,3}))?';
+/** Длительность: «от 1 до 2 дней» или «3-5 рабочих дней» (числа - после приведения). */
+const DURATION = new RegExp(
+  `(?<![\\p{L}\\p{N}.,])(?:от\\s+(\\d{1,3})\\s+до\\s+(\\d{1,3})|${RANGE})\\s*` +
+    `(${QUALIFIER})(${UNIT})(?![\\p{L}])`,
+  'giu',
+);
+/** Срок без цифры, но определённый: «на следующий рабочий день», «в день оплаты». */
+const DAY_PHRASE = new RegExp(
+  '(?<![\\p{L}])(?:(на\\s+следующий\\s+(?:рабочий\\s+)?день)|' +
+    '(в\\s+день\\s+(?:заказа|оплаты|обращения|заявки)|день\\s+в\\s+день|в\\s+тот\\s+же\\s+день))' +
+    '(?![\\p{L}])',
+  'giu',
+);
+/** Частота, а не срок: «7 дней в неделю», «24 часа в сутки». */
+const FREQUENCY_AFTER = /^\s*(?:в|за)\s+(?:неделю|сутки|день|месяц|год)(?![\p{L}])/iu;
+
+/** Основы слов списком: каждая - с начала слова (`\p{L}` перед ней нет). */
+function stems(parts: readonly string[]): RegExp {
+  return new RegExp(`(?<!\\p{L})(?:${parts.join('|')})`, 'iu');
+}
+
+/**
+ * Слова о сроке и о другом, с видом. Основа - с начала слова. Списки - то, что сайты пишут о
+ * сроке заказа, и то, о чём бывает число дней кроме него (замечания проверки 11.12).
+ */
+export const LEAD_CUES: ReadonlyArray<readonly [LeadStage | 'other', RegExp]> = [
+  // Изготовление: «изготовим», «производство занимает», «выпуск тиража», «выполним заказ».
+  // «производитель» и «выполненных заказов» - не о сроке.
+  [
+    'production',
+    stems([
+      'изготов', 'изготавл', 'производств(?:о|а|у|ом|е)(?!\\p{L})', 'производим', 'выпуск',
+      'запуск', 'выполн(?!енн)', 'выполня', 'сдела[ею]м', 'напечата', 'печата[ею]м', 'нанес[её]м',
+      'нанесени', 'отшив', 'пошив', 'сошь[её]м', 'готовност',
+    ]),
+  ],
+  // «Отправьте заявку» - не отгрузка: только «отправка», «отправим», «отправляем».
+  [
+    'shipping',
+    stems(['отгру[зж]', 'отправ(?:к|им|ля|лени|ит)', 'комплектац', 'передади', 'переда[её]м']),
+  ],
+  ['delivery', stems(['достав', 'привез', 'привоз', 'курьер'])],
+  // Общий срок: «срок поставки», «срок выполнения заказа», «поставим». Не «поставщик».
+  ['supply', stems(['срок', 'постав(?!щик)', 'исполнени'])],
+  // Не срок заказа: годность, гарантия, оплата и возврат, ответ и звонок, расчёт и макет,
+  // акции, «на небольшой срок» (на какой срок, а не за какой).
+  [
+    'other',
+    stems([
+      'годност', 'хранени', 'гаранти', 'возврат', 'обмен', 'претенз', 'рекламац', 'ответ',
+      'перезвон', 'свяж', 'звон', 'консульт', 'обработ', 'рассмотр', 'отсроч', 'рассроч', 'аренд',
+      'эксплуатац', 'служб[аыи](?!\\p{L})', 'действ', 'оплат', 'предоплат', 'сч[её]т', 'отзыв',
+      'подписк', 'пробн', 'регистрац', 'модерац', 'бронир', 'резерв', 'опыт', 'работаем',
+      'на\\s+рынке', 'скидк', 'акци', 'бонус', 'кэшбэк', 'вакан', 'стаж',
+      'на\\s+(?:\\p{L}+\\s+)?срок', 'расч[её]т', 'рассчита', 'просчит', 'разработ', 'подготов',
+      'созда[её]м', 'образ[ец]', 'образц', 'макет', 'доработ', 'паспорт', 'документ', 'интервал',
+      'ожидани', 'стоимост',
+    ]),
+  ],
+];
+
+/** Одно из этих слов в предложении - оно не о сроке заказа целиком (звонок, отзыв, гарантия). */
+export const LEAD_SENTENCE_REJECT = stems([
+  'перезвон', 'свяжемся', 'свяжется', 'ответим', 'отзыв', 'годност', 'гарантийн', 'возврат',
+  'претенз', 'персональн', 'cookie', 'куки', 'домен', 'забрать', 'забор', 'хранени', '©',
+]);
+
+/**
+ * Дата новости или отзыва рядом со сроком: «12.03.2021», «5 мая 2026», «март 2024». Год без дня
+ * и месяца («работаем с 2010 года») - не дата публикации и срок не отменяет.
+ */
+export const LEAD_DATE = new RegExp(
+  '(?<!\\d)\\d{1,2}[./]\\d{1,2}[./](?:19|20)?\\d{2}(?!\\d)|(?<!\\p{L})(?:январ|феврал|март|' +
+    'апрел|ма[яй]|июн|июл|август|сентябр|октябр|ноябр|декабр)\\p{L}*\\s+(?:19|20)\\d{2}',
+  'iu',
+);
+
+/** Признак отзыва рядом со сроком (заголовок, звёзды): это слова покупателя. */
+export const LEAD_REVIEW = /(?<!\p{L})(?:отзыв|review)|[★☆]/iu;
+/** Сколько строк до и после срока проверяется на отзыв и дату. */
+export const REVIEW_CONTEXT_LINES = 3;
+
+/** Сроки без цифры: «по согласованию», «индивидуально», «зависят от тиража». */
+export const LEAD_NEGOTIABLE = stems([
+  'по\\s+согласованию', 'согласовыва', 'оговарива', 'обсужда', 'индивидуальн', 'зависят?\\s+от',
+  'уточня\\p{L}*\\s+у\\s+менеджер',
+]);
+
+/** Где действует срок: «по Москве», «по Москве и МО», «по России», «по Краснодару», «за МКАД». */
+export const LEAD_REGION = new RegExp(
+  '(?<!\\p{L})(?:[Пп]о|[Вв]|[Вв]\\s+пределах|[Вв]нутри|[Вв]\\s+черте|[Зз]а)\\s+(?:всей\\s+)?' +
+    '(?:МКАД|Москв\\p{L}*(?:\\s+и\\s+(?:МО|Московск\\p{L}*\\s+област\\p{L}*|област\\p{L}*))?|' +
+    'МО(?!\\p{L})|СПб|Санкт-Петербург\\p{L}*|Петербург\\p{L}*|Росси\\p{L}*|РФ(?!\\p{L})|' +
+    'регион\\p{L}*|област\\p{L}*|город\\p{L}*|г\\.\\s?\\p{Lu}[\\p{L}-]+|\\p{Lu}\\p{Ll}[\\p{L}-]+)' +
+    '|(?<!\\p{L})[Вв]\\s+(?:регионы|другие\\s+города)',
+  'u',
+);
+
+/** Условие срока: «после оплаты», «с момента согласования», «при наличии», «до 500 шт». */
+export const LEAD_CONDITION = new RegExp(
+  '(?<!\\p{L})(?:после|с\\s+момента|с\\s+даты)\\s+[^.,;:!?()|]{3,60}' +
+    '|(?<!\\p{L})при\\s+(?:наличии|заказе|тираже|условии|оплате)[^.,;:!?()|]{0,50}' +
+    '|(?<!\\p{L})(?:до|от|свыше|более)\\s+\\d[\\d ]*\\s*' +
+    '(?:шт|штук|экз|бутыл|единиц|ед\\.|издели|кг|упаков|пачек|коробок)[\\p{L}.]*' +
+    '|(?<!\\p{L})(?:срочн|экспресс)\\p{L}*(?:\\s+(?:заказ|изготовлени|брендировани|печат)\\p{L}*)?',
+  'iu',
+);
+
+/** Пометки очистки, ссылки и почта: такая цитата не берётся. */
+const FORBIDDEN = /[[\]@]|https?:\/\/|www\./iu;
+
+/**
+ * Текст к разбору: пробелы (nbsp, узкие), минус и тире между числами, «в течении», склейка
+ * слова и числа из соседних ячеек, «2-х», числительные словами, «суток-двое». Смысл не
+ * меняется, длина - почти: цитата берётся из приведённого текста.
+ */
+export function normalizeLeadText(text: string): string {
+  return (
+    text
+      // Сущности, которые не раскрыла очистка разметки («1&minus;2 дня»).
+      .replace(/&(?:minus|ndash|mdash|#8722|#8211|#8212);/giu, '-')
+      .replace(/&(?:nbsp|#160);/giu, ' ')
+      .replace(/[\u00A0\u2007\u2009\u200A\u202F\u205F\u3000]/gu, ' ')
+      .replace(/[\u00AD\u200B-\u200D\u2060\uFEFF]/gu, '')
+      // «3−5», «3 – 5», «3—5»: любой знак тире или минуса между числами - дефис.
+      .replace(/(\d)\s*[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D-]\s*(?=\d)/gu, '$1-')
+      .replace(/(?<!\p{L})в\s+течени[ие](?!\p{L})/giu, 'в течение')
+      // Склейка ячеек: «Краснодару1–2 рабочих дня», «3дня».
+      .replace(/(\p{Ll})(\d)/gu, '$1 $2')
+      .replace(/(\d)(?=(?:час|сут|дн|день|недел|месяц)\p{L}*)/giu, '$1 ')
+      // «2-х», «5-ти», «7-ми» - падежные окончания у цифр.
+      .replace(/(\d)-(?:х|ти|ми|и|ух|ех|ёх)(?!\p{L})/giu, '$1')
+      .replace(/(?<!\p{L})(сутки|суток)[\s-]+двое(?!\p{L})/giu, '1-2 суток')
+      .replace(/(?<!\p{L})(день|дня)[\s-]+два(?!\p{L})/giu, '1-2 дня')
+      .replace(/(?<!\p{L})(неделю|недели)[\s-]+две(?!\p{L})/giu, '1-2 недели')
+      .replace(NUMBER_WORD, (word: string) => numberOf(word) ?? word)
+      .replace(/(\d)\s*-\s*(?=\d)/gu, '$1-')
+      .replace(/[^\S\n]+/gu, ' ')
+      .trim()
+  );
+}
+
+function numberOf(word: string): string | undefined {
+  return NUMBER_WORDS.find(([pattern]) => pattern.test(word))?.[1];
+}
+
+/** Длительность в днях по числу и единице; вне пределов - `undefined`. */
+function toDays(value: number, unit: string, qualifier: string): number | undefined {
+  // Банковские дни - срок оплаты, а не заказа.
+  if (/банковск/iu.test(qualifier)) return undefined;
+  const lower = unit.toLowerCase();
+  if (lower.startsWith('час')) {
+    return value > LEAD_MAX_HOURS || value === 0 ? undefined : value / HOURS_PER_DAY;
+  }
+  const days = lower.startsWith('недел')
+    ? value * DAYS_PER_WEEK
+    : lower.startsWith('мес')
+      ? value * DAYS_PER_MONTH
+      : value;
+  return days > LEAD_MAX_DAYS || value === 0 ? undefined : days;
+}
+
+/** Найденная в тексте длительность. */
+interface Duration {
+  start: number;
+  end: number;
+  minDays: number;
+  maxDays: number;
+}
+
+/** Длительности текста (приведённого); сомнительные отброшены. */
+export function durationsOf(text: string): Duration[] {
+  const found: Duration[] = [];
+  for (const match of text.matchAll(DURATION)) {
+    const [whole, fromA, toA, fromB, toB, qualifier = '', unit = ''] = match;
+    const low = Number(fromA ?? fromB);
+    const high = Number(toA ?? toB ?? low);
+    const start = match.index;
+    const end = start + whole.length;
+    if (FREQUENCY_AFTER.test(text.slice(end))) continue;
+    // «на 2-3 дня», «запас на 1-3 месяца» - на какой срок, а не за какой.
+    if (/(?<!\p{L})на\s+$/iu.test(text.slice(0, start))) continue;
+    // «с 10 до 19 часов» - часы работы, а не срок.
+    if (/(?<!\p{L})с\s+\d{1,2}(?:[.:]\d{2})?\s*до\s*$/iu.test(text.slice(0, start))) continue;
+    const minDays = toDays(low, unit, qualifier);
+    const maxDays = toDays(high, unit, qualifier);
+    if (minDays === undefined || maxDays === undefined || maxDays < minDays) continue;
+    found.push({ start, end, minDays, maxDays });
+  }
+  for (const match of text.matchAll(DAY_PHRASE)) {
+    const days = match[1] === undefined ? 0 : 1;
+    const start = match.index;
+    found.push({ start, end: start + match[0].length, minDays: days, maxDays: days });
+  }
+  return found.sort((a, b) => a.start - b.start);
+}
+
+/** Слово о сроке или о другом с местом в тексте. */
+interface Cue {
+  stage: LeadStage | 'other';
+  start: number;
+  end: number;
+}
+
+/** Между словами только окончание первого и пробел: одно словосочетание (второе - строчное). */
+const SAME_PHRASE = /^\p{L}{0,4}[^\S\n]+$/u;
+
+function cuesOf(text: string): Cue[] {
+  const cues: Cue[] = [];
+  for (const [stage, pattern] of LEAD_CUES) {
+    const global = new RegExp(pattern.source, 'giu');
+    for (const match of text.matchAll(global)) {
+      cues.push({ stage, start: match.index, end: match.index + match[0].length });
+    }
+  }
+  // Слово о другом поглощает слово вида внутри себя («на небольшой срок») и подчиняет слово
+  // сразу за собой («интервал доставки», «стоимость отгрузки»): это не срок заказа.
+  const others = cues.filter((cue) => cue.stage === 'other');
+  const subordinate = (cue: Cue): boolean =>
+    others.some(
+      (other) =>
+        (other.start <= cue.start && other.end >= cue.end) ||
+        (other.end <= cue.start &&
+          SAME_PHRASE.test(text.slice(other.end, cue.start)) &&
+          /\p{Ll}/u.test(text.charAt(cue.start))),
+    );
+  return cues
+    .map((cue): Cue =>
+      cue.stage !== 'other' && subordinate(cue) ? { ...cue, stage: 'other' } : cue,
+    )
+    .sort((a, b) => a.start - b.start);
+}
+
+/**
+ * О чём длительность: ближайшее слово перед ней (не дальше `LEAD_CUE_BEFORE_CHARS`, между ними
+ * нет другой длительности). Перед цифрой слова нет - слово сразу после неё, без знаков
+ * препинания и не дальше одного слова («24 часа минимальный срок заказа»): подпись самой
+ * цифры. «Срок» перед уточнением («срок изготовления») уступает уточнению.
+ */
+function topicOf(
+  text: string,
+  duration: Duration,
+  durations: readonly Duration[],
+): { cue: Cue; after: boolean } | null {
+  const cues = cuesOf(text);
+  const otherDuration = (from: number, to: number): boolean =>
+    durations.some((item) => item !== duration && item.start >= from && item.end <= to);
+  const before = cues
+    .filter(
+      (cue) =>
+        cue.end <= duration.start &&
+        duration.start - cue.end <= LEAD_CUE_BEFORE_CHARS &&
+        !otherDuration(cue.end, duration.start),
+    )
+    .at(-1);
+  if (before !== undefined) return { cue: refine(before, cues), after: false };
+  const after = cues.find((cue) => {
+    if (cue.start < duration.end) return false;
+    const gap = text.slice(duration.end, cue.start);
+    const words = gap.match(/\p{L}+/gu) ?? [];
+    return gap.length <= LEAD_CUE_AFTER_CHARS && words.length <= 1 && !/[.,;:!?()|·•]/u.test(gap);
+  });
+  if (after === undefined) return null;
+  // Подпись о другом («Изготовление образца», «хранение»): цифра не о сроке заказа.
+  if (cuesOf(tightLabel(text, after)).some((cue) => cue.stage === 'other')) return null;
+  return { cue: refine(after, cues), after: true };
+}
+
+/** Слово перед цифрой, без которого срок меняет смысл: «от 3 дней» - не «3 дня». */
+const BOUND_BEFORE =
+  /(?<!\p{L})(?:от|до|за|около|всего|не\s+более|не\s+менее|в\s+течение)\s+$/iu;
+
+/** Подпись после цифры в короткой цитате не длиннее, знаков. */
+const TIGHT_LABEL_MAX_CHARS = 40;
+
+/** Короткая цитата «цифра и подпись после неё»: от слова-границы до конца подписи. */
+function tightQuote(text: string, duration: Duration, cue: Cue): string {
+  const head = text.slice(0, duration.start);
+  const bound = BOUND_BEFORE.exec(head);
+  const start = bound === null ? duration.start : duration.start - bound[0].length;
+  return text.slice(start, cue.start + tightLabel(text, cue).length).trim();
+}
+
+/** Подпись с этого слова: до знака препинания, цифры или слова с большой буквы (новый блок). */
+function tightLabel(text: string, cue: Cue): string {
+  const tail = text.slice(cue.start, cue.start + TIGHT_LABEL_MAX_CHARS);
+  const stop = tail.slice(1).search(/[.,;:!?()|·•\d]|\s\p{Lu}/u);
+  return stop < 0 ? tail : tail.slice(0, stop + 1);
+}
+
+/** «Срок» сразу перед словом вида («срок изготовления», «сроки доставки») - вид этого слова. */
+function refine(cue: Cue, cues: readonly Cue[]): Cue {
+  if (cue.stage !== 'supply') return cue;
+  const next = cues.find((other) => other.start > cue.start && other.start - cue.end <= 3);
+  return next !== undefined && next.stage !== 'supply' ? next : cue;
+}
+
+/** Вид из подписи без цифры (`null` - подпись не о сроке или говорит о другом). */
+function labelStage(label: string): LeadStage | null {
+  const cues = cuesOf(label);
+  if (cues.length === 0 || cues.some((cue) => cue.stage === 'other')) return null;
+  const [first] = cues;
+  if (first === undefined) return null;
+  const { stage } = refine(first, cues);
+  return stage === 'other' ? null : stage;
+}
+
+/** Голая цифра: строка - длительность и не больше двух служебных слов. */
+function isBareValue(text: string): boolean {
+  const durations = durationsOf(text);
+  if (durations.length !== 1) return false;
+  const [only] = durations;
+  if (only === undefined) return false;
+  const rest = `${text.slice(0, only.start)} ${text.slice(only.end)}`;
+  const words = rest.match(/\p{L}+/gu) ?? [];
+  return words.length <= BARE_EXTRA_WORDS_MAX && words.every((word) => word.length <= 7);
+}
+
+/** Строка-подпись: короткая, без цифры срока, со словом о сроке. */
+function isLabel(text: string | undefined): boolean {
+  if (text === undefined || text.length > LEAD_LABEL_MAX_CHARS) return false;
+  return durationsOf(text).length === 0 && labelStage(text) !== null;
+}
+
+/** Регион и условие из цитаты; регион - только рядом со словом о доставке или отгрузке. */
+/** Слово после предлога - время или порядок, а не место. */
+const NOT_PLACE =
+  /\s(?:день|дни|дня|сутки|суток|час\p{L}*|недел\p{L}*|месяц\p{L}*|следующ\p{L}*|тот)$/iu;
+
+function detailsOf(quote: string, near: string): Pick<LeadFinding, 'region' | 'condition'> {
+  // Текст прописными («ПО МОСКВЕ»): регион ищется в записи с большой буквы только в начале
+  // слова; длина та же, вырезается исходный текст.
+  const caps = quote === quote.toUpperCase();
+  const words = caps
+    ? quote.toLowerCase().replace(/(?<!\p{L})\p{L}/gu, (letter) => letter.toUpperCase())
+    : quote;
+  const match = LEAD_REGION.exec(words);
+  // «В ДЕНЬ ЗАКАЗА», «ЗА СУТКИ» - время, а не место.
+  const found = match !== null && NOT_PLACE.test(match[0]) ? null : match;
+  const region =
+    found === null ? undefined : quote.slice(found.index, found.index + found[0].length).trim();
+  // Условие - рядом с цифрой и до следующего блока строки (слово с большой буквы).
+  const raw = LEAD_CONDITION.exec(near)?.[0]?.trim();
+  // Текст целиком прописными: большая буква не начинает нового блока.
+  const rawCaps = raw === undefined || raw === raw.toUpperCase();
+  const cut = rawCaps ? -1 : raw.slice(1).search(/\s\p{Lu}/u);
+  const condition = raw === undefined || cut < 0 ? raw : raw.slice(0, cut + 1);
+  return {
+    ...(region === undefined ? {} : { region: region.slice(0, CONDITION_MAX_CHARS) }),
+    ...(condition === undefined ? {} : { condition: condition.slice(0, CONDITION_MAX_CHARS) }),
+  };
+}
+
+/** Цитату можно показать: длина, без ссылок, почты, сведений о людях и ПДн. */
+export function isShowableQuote(quote: string): boolean {
+  if (quote.length < LEAD_QUOTE_MIN_CHARS || quote.length > LEAD_QUOTE_MAX_CHARS) return false;
+  if (FORBIDDEN.test(quote) || isAboutPerson(quote)) return false;
+  try {
+    // Очистка что-то пометила (телефон, ФИО, адрес) - цитату не берём целиком.
+    return sanitizeWebPageText(quote).text === quote;
+  } catch {
+    return false;
+  }
+}
+
+/** Предложение о сроке не годится целиком: дата новости, отзыв, звонок, гарантия. */
+function rejectedSentence(text: string): boolean {
+  // Вопрос («Доставляете ли за 1 день?») - не утверждение: ответ стоит рядом и берётся сам.
+  if (/\?\s*$/u.test(text)) return true;
+  return LEAD_DATE.test(text) || LEAD_SENTENCE_REJECT.test(text);
+}
+
+/**
+ * Кусок длинного предложения вокруг цифры и слова о сроке: от границы части (запятая, точка с
+ * запятой, двоеточие, тире) до следующей. Короткое предложение - целиком.
+ */
+function clauseAround(text: string, from: number, to: number): string {
+  if (text.length <= LEAD_QUOTE_MAX_CHARS) return text;
+  const head = text.slice(0, from);
+  const startAt = Math.max(head.lastIndexOf(', '), head.lastIndexOf('; '), head.lastIndexOf(': '));
+  const tail = text.slice(to).search(/[;.!?]\s|,\s(?=\p{Lu})/u);
+  const start = startAt < 0 ? 0 : startAt + 2;
+  const end = tail < 0 ? text.length : to + tail + 1;
+  return text.slice(start, end).trim();
+}
+
+/** Предложения строки: длинные строки делятся по концу предложения. */
+function sentencesOf(line: string): string[] {
+  return line
+    .split(/(?<=[\p{L}\p{N})»"]{2,}[.!?])\s+(?=[\p{Lu}\d«"])/u)
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+}
+
+/** Сроки одной строки (предложения), без подписей из соседних строк. */
+function inlineFindings(sentence: string): LeadFinding[] {
+  if (rejectedSentence(sentence)) return [];
+  const durations = durationsOf(sentence);
+  const results: LeadFinding[] = [];
+  for (const duration of durations) {
+    const found = topicOf(sentence, duration, durations);
+    if (found === null || found.cue.stage === 'other') continue;
+    const topic = found.cue;
+    // Подпись после цифры - короткая цитата: в строке-полосе цифр («50 000+ заказов 24 часа
+    // минимальный срок заказа 5+ брендов») остальное о другом.
+    const quote = found.after
+      ? tightQuote(sentence, duration, topic)
+      : clauseAround(
+          sentence,
+          Math.min(topic.start, duration.start),
+          Math.max(topic.end, duration.end),
+        );
+    if (!isShowableQuote(quote) || topic.stage === 'other') continue;
+    const stage = topic.stage === 'supply' ? (soleStage(sentence) ?? 'supply') : topic.stage;
+    // Условие ищется в своей части цитаты: до следующего слова о сроке после цифры («за 4-7 дней
+    // или отгрузка со склада при наличии» - наличие относится к отгрузке).
+    const from = Math.max(0, sentence.indexOf(quote));
+    const after = Math.max(duration.end, topic.end);
+    const next = cuesOf(sentence).find((cue) => cue.start >= after && cue.stage !== 'other');
+    const end = Math.min(from + quote.length, next?.start ?? sentence.length);
+    const near = sentence.slice(from, end);
+    results.push({
+      quote,
+      stage,
+      negotiable: false,
+      ...stageDetails(stage, quote, near),
+      minDays: duration.minDays,
+      maxDays: duration.maxDays,
+    });
+  }
+  if (durations.length === 0 && LEAD_NEGOTIABLE.test(sentence)) {
+    const negotiable = negotiableFinding(sentence);
+    if (negotiable !== undefined) results.push(negotiable);
+  }
+  return results;
+}
+
+/**
+ * Общий «срок» уточняется видом, если в предложении названо ровно одно действие: «курьером ...
+ * срок от 2 дней» - доставка, «срок ... относится к производству» - изготовление. Иначе
+ * (ни одного или несколько) - общий срок остаётся.
+ */
+function soleStage(sentence: string): LeadStage | undefined {
+  const stages = new Set(
+    cuesOf(sentence)
+      .map((cue) => cue.stage)
+      .filter((stage): stage is Exclude<LeadStage, 'supply'> =>
+        stage === 'production' || stage === 'shipping' || stage === 'delivery'),
+  );
+  return stages.size === 1 ? [...stages][0] : undefined;
+}
+
+/** Регион имеет смысл у доставки и отгрузки; условие - у любого вида. */
+function stageDetails(
+  stage: LeadStage,
+  quote: string,
+  near: string = quote,
+): Pick<LeadFinding, 'region' | 'condition'> {
+  const { region, condition } = detailsOf(quote, near);
+  // Регион у общего срока тоже: «по Москве в срок от 1 часа» - не общий срок поставщика.
+  const withRegion = stage !== 'production';
+  return {
+    ...(withRegion && region !== undefined ? { region } : {}),
+    ...(condition === undefined ? {} : { condition }),
+  };
+}
+
+/**
+ * «Сроки изготовления - по согласованию»: в предложении слово «срок» и слово вида либо сам
+ * «срок поставки». Без слова «срок» («условия доставки согласуем») - это не о сроке.
+ */
+function negotiableFinding(sentence: string): LeadFinding | undefined {
+  if (!/(?<!\p{L})срок/iu.test(sentence)) return undefined;
+  const cues = cuesOf(sentence);
+  if (cues.some((cue) => cue.stage === 'other')) return undefined;
+  const first = cues.find((cue) => cue.stage !== 'other');
+  if (first === undefined || !isShowableQuote(sentence)) return undefined;
+  const { stage } = refine(first, cues);
+  if (stage === 'other') return undefined;
+  return { quote: sentence, stage, negotiable: true, ...stageDetails(stage, sentence) };
+}
+
+/**
+ * Голая цифра и подпись в соседней строке. Подпись перед цифрой годится, если она не подпись
+ * предыдущей голой цифры (раскладка «цифра, затем подпись»), и наоборот. Подходят обе - цифра
+ * ничья, цитаты нет.
+ */
+function pairedFinding(lines: readonly string[], index: number): LeadFinding | undefined {
+  const value = lines[index] ?? '';
+  if (!isBareValue(value) || rejectedSentence(value)) return undefined;
+  const bare = (at: number): boolean => isBareValue(lines[at] ?? '');
+  const prev = isLabel(lines[index - 1]) && !bare(index - 2) ? lines[index - 1] : undefined;
+  const next = isLabel(lines[index + 1]) && !bare(index + 2) ? lines[index + 1] : undefined;
+  if ((prev === undefined) === (next === undefined)) return undefined;
+  const label = prev ?? next ?? '';
+  if (rejectedSentence(label)) return undefined;
+  const stage = labelStage(label);
+  const [duration] = durationsOf(value);
+  if (stage === null || duration === undefined) return undefined;
+  const quote = prev === undefined ? `${value} ${label}` : `${label} ${value}`;
+  if (!isShowableQuote(quote)) return undefined;
+  return {
+    quote,
+    stage,
+    negotiable: false,
+    ...stageDetails(stage, quote),
+    minDays: duration.minDays,
+    maxDays: duration.maxDays,
+  };
+}
+
+/**
+ * Все сроки страницы по строкам видимого текста (строка - блок разметки или предложение).
+ * Одинаковые цитаты - один раз.
+ */
+export function leadFindingsOf(rawLines: readonly string[]): LeadFinding[] {
+  const lines = rawLines.map(normalizeLeadText).filter((line) => line !== '');
+  const found: LeadFinding[] = [];
+  lines.forEach((line, index) => {
+    // Отзыв покупателя («отгрузка в день оплаты») и новость - чужие или старые слова: рядом
+    // заголовок отзывов, звёзды оценки или дата.
+    const context = [
+      ...lines.slice(Math.max(0, index - REVIEW_CONTEXT_LINES), index),
+      ...lines.slice(index + 1, index + 1 + REVIEW_CONTEXT_LINES),
+    ];
+    if (context.some((item) => LEAD_REVIEW.test(item) || LEAD_DATE.test(item))) return;
+    const paired = pairedFinding(lines, index);
+    if (paired !== undefined) {
+      found.push(paired);
+      return;
+    }
+    for (const sentence of sentencesOf(line)) found.push(...inlineFindings(sentence));
+  });
+  return found.filter(
+    (item, index) => found.findIndex((other) => other.quote === item.quote) === index,
+  );
+}
+
+/** Порядок вида при выборе: общий срок и изготовление важнее отгрузки, доставка - последней. */
+const STAGE_RANK: Readonly<Record<LeadStage, number>> = {
+  production: 0,
+  supply: 0,
+  shipping: 1,
+  delivery: 2,
+};
+
+/** Место находки в выборе: меньше - лучше. */
+function rankOf(item: LeadFinding): number {
+  const base = STAGE_RANK[item.stage];
+  // Доставка в один город - не общий срок: после доставки без региона.
+  const regional = item.region === undefined ? 0 : 1;
+  // Срочный заказ - особый случай, обычный срок важнее.
+  const urgent = /срочн|экспресс/iu.test(item.condition ?? '') ? 1 : 0;
+  // Без цифры - только если цифр нет вовсе (ниже отбирается отдельно).
+  return item.negotiable ? Number.MAX_SAFE_INTEGER : base * 4 + regional * 2 + urgent;
+}
+
+/**
+ * Что показать, не больше `limit`: лучшая находка с цифрой, затем лучшая другого вида (обычно
+ * доставка с регионом). Цифр нет - одна находка «по согласованию». Порядок равных - порядок
+ * страниц (первыми - страницы, читанные первыми).
+ */
+export function pickLeadFindings(found: readonly LeadFinding[], limit: number): LeadFinding[] {
+  const numeric = found.filter((item) => !item.negotiable);
+  if (numeric.length === 0) return found.filter((item) => item.negotiable).slice(0, 1);
+  const ordered = numeric
+    .map((item, order) => ({ item, order }))
+    .sort((a, b) => rankOf(a.item) - rankOf(b.item) || a.order - b.order)
+    .map(({ item }) => item);
+  const picked: LeadFinding[] = [];
+  for (const item of ordered) {
+    if (picked.length >= limit) break;
+    const sameKind = picked.some(
+      (other) => other.stage === item.stage && other.region === item.region,
+    );
+    if (!sameKind) picked.push(item);
+  }
+  return picked;
+}
