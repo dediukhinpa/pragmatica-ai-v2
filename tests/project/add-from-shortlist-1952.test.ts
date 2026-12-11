@@ -45,6 +45,9 @@ import { MODEL_ALIAS } from '../agents/support';
 const THREAD = 'order/t-1952';
 const T0 = new Date('2026-12-11T06:20:00Z');
 const NOW = new Date('2026-12-11T06:22:00Z');
+/** Часы теста: каждая реплика - минутой позже; показ - после реплики своего хода. */
+let tick = 0;
+const clock = (): Date => new Date(NOW.getTime() + tick * 60_000);
 const YES = say('{"yes":true}');
 const NO = say('{"yes":false}');
 
@@ -64,7 +67,7 @@ async function showCard(name: string): Promise<string> {
     agentId: 'order-calc',
     ownerUserId: 'u1',
     threadId: THREAD,
-    requestedAt: new Date(T0.getTime() + segment * 1000).toISOString(),
+    requestedAt: new Date(clock().getTime() + 1000 + segment).toISOString(),
     status: 'shown',
     kind: 'card',
     mode: 'create',
@@ -115,7 +118,7 @@ const confirmTool = defineTool<
       unknown
     > | null;
     if (raw === null) return { status: 'unknown_request', message: 'Показ не найден.' };
-    const closed = { ...raw, status: 'applied', closedAt: NOW.toISOString() };
+    const closed = { ...raw, status: 'saved', closedAt: clock().toISOString() };
     await store.put(SUPPLIER_CARD_REQUEST_NAMESPACE, token, closed, { done: true });
     const name = (raw['fields'] as { name: string }).name;
     return { status: 'saved', message: `Записала «${name}» в базу.` };
@@ -165,7 +168,8 @@ async function shortlist(category: string, size: number, inBase: number[] = [], 
 type Scripted = ReturnType<typeof scriptedRuntime>;
 
 async function turn(scripted: Scripted, text: string): Promise<string> {
-  await noteDiscoveryIntent(store, THREAD, text, NOW);
+  tick += 1;
+  await noteDiscoveryIntent(store, THREAD, text, clock());
   return (await scripted.runtime.run(scripted.spec, THREAD, text)).output;
 }
 
@@ -173,8 +177,8 @@ function directOn(): void {
   configureDirectToolCall({
     enabled: true,
     planFor: async (_spec, threadId) =>
-      (await directCardsPlan(store, threadId, NOW)) ??
-      (await directConfirmPlan(store, threadId, NOW)),
+      (await directCardsPlan(store, threadId, clock())) ??
+      (await directConfirmPlan(store, threadId, clock())),
   });
 }
 
@@ -183,6 +187,7 @@ beforeEach(() => {
   shows = [];
   confirms = [];
   segment = 0;
+  tick = 0;
   denied = new Set();
   configureToolSummaryGuard({ enabled: false });
   directOn();
@@ -253,20 +258,41 @@ describe('бой 1952: шорт-лист -> «добавь 1-7» -> «да со�
 });
 
 describe('зависшие карточки и частичный отказ', () => {
-  test('карточки, показанные моделью по одной, сохраняются «сохраняй все» позже', async () => {
+  test('давние карточки: «сохраняй все» - перечень, следующее «да» записывает', async () => {
+    const scripted = scriptedRuntime(declaration, {}, [
+      say('Показала.'),
+      say('Тираж 300.'),
+      YES,
+      YES,
+    ]);
+    await turn(scripted, 'покажи карточки');
+    // Модель показала три карточки по одной (бой: 7 показов), потом были другие реплики.
     for (const name of ['А', 'Б', 'В']) await showCard(`ООО «Термосы ${name}»`);
-    const scripted = scriptedRuntime(declaration, {}, [say('Тираж 300.'), YES]);
     await turn(scripted, 'какой тираж?');
-    await turn(scripted, 'сохраняй все');
+    const asked = await turn(scripted, 'сохраняй все');
+    expect(asked).toContain('Ждут ответа 3 карточки, показанные раньше');
+    expect(confirms).toEqual([]);
+    await turn(scripted, 'да');
     expect(confirms.map((item) => item['decision'])).toEqual(['save', 'save', 'save']);
-    expect(await openCardTokens(store, THREAD)).toEqual([]);
+    expect(await openCardTokens(store, THREAD, clock())).toEqual([]);
+  });
+
+  test('перечень не подтверждён моделью - следующее «да» ничего не пишет', async () => {
+    const scripted = scriptedRuntime(declaration, {}, [say('Ок.'), NO, say('Что?'), say('Ну.')]);
+    await turn(scripted, 'привет');
+    await showCard('ООО «Кубики 1»');
+    await turn(scripted, 'спасибо, подумаю');
+    await turn(scripted, 'да, все');
+    await turn(scripted, 'да');
+    expect(confirms).toEqual([]);
   });
 
   test('отказ по части карточек назван честно', async () => {
+    const scripted = scriptedRuntime(declaration, {}, [say('Показала.'), YES]);
+    await turn(scripted, 'покажи');
     const tokens = [];
     for (const name of ['А', 'Б', 'В']) tokens.push(await showCard(`ООО «Флешки ${name}»`));
     denied = new Set([tokens[1] ?? '', tokens[2] ?? '']);
-    const scripted = scriptedRuntime(declaration, {}, [YES]);
     const output = await turn(scripted, 'да, все');
     expect(output).toContain('Исполнено 1 из 3; не исполнены: «ООО «Флешки Б»», «ООО «Флешки В»»');
     expect(output.match(/Нет права записи/gu)).toHaveLength(1);
@@ -297,6 +323,70 @@ describe('мутации записи из кода: без строгого с�
     const scripted = scriptedRuntime(declaration, {}, [NO, say('Это тираж?')]);
     expect(await turn(scripted, 'добавь 1-3')).toBe('Это тираж?');
     expect(shows).toEqual([]);
+  });
+});
+
+describe('разбор 12925f8: сомнение - не писать и не отменять', () => {
+  test('свежие: «ок, всё», «всё хорошо», «нет, всё сохраняй», «нет, все» - модели', async () => {
+    for (const text of ['ок, всё', 'всё хорошо', 'нет, всё сохраняй', 'нет, все', 'все хорошо']) {
+      store = new MemoryWorkflowStateStore();
+      confirms = [];
+      const scripted = scriptedRuntime(declaration, {}, [say('Ок.'), YES, say('Модель.')]);
+      await turn(scripted, 'покажи');
+      await showCard('ООО «Ложки 1»');
+      await showCard('ООО «Ложки 2»');
+      await turn(scripted, text);
+      expect([text, confirms]).toEqual([text, []]);
+    }
+  });
+
+  test('повторный показ поставщика закрывает прежний: «да, все» - одна запись', async () => {
+    const wrapped = withThreadCardConfirm(declaration, store);
+    const scripted = scriptedRuntime(wrapped, {}, [
+      say('Ок.'),
+      callTool('p1', 'prepareSupplierCard', { name: 'ООО «Вилки»' }),
+      callTool('p2', 'prepareSupplierCard', { name: 'ООО «Вилки»' }),
+      say('Показала исправленную.'),
+      YES,
+    ]);
+    await turn(scripted, 'привет');
+    await turn(scripted, 'заведи вилки, телефон другой');
+    await turn(scripted, 'да, все');
+    expect(confirms).toHaveLength(1);
+  });
+
+  test('последним ждёт пачка из файла - ответ и вызов без id не перехватываются', async () => {
+    const scripted = scriptedRuntime(declaration, {}, [say('Ок.'), say('Модель.')]);
+    await turn(scripted, 'привет');
+    await showCard('ООО «Ножи»');
+    await showCard('ООО «Ножи 2»');
+    await notePendingSupplierRequest(store, THREAD, { token: 'batch-1', actions: ['save'] });
+    expect(await turn(scripted, 'да, все')).toBe('Модель.');
+    const tool = withThreadCardConfirm(declaration, store).tools.find(
+      (item) => item.name === 'confirmSupplierRequest',
+    );
+    await tool?.execute({ decision: 'save' }, {}, { threadId: THREAD } as never);
+    expect(confirms).toEqual([{ decision: 'save' }]);
+  });
+
+  test('«добавь все» после показа - ответ на карточки, а не новый показ шорт-листа', async () => {
+    await shortlist('Чашки', 6);
+    const scripted = scriptedRuntime(declaration, {}, [YES, YES]);
+    await turn(scripted, 'добавь 1-3');
+    expect(shows).toHaveLength(3);
+    await turn(scripted, 'добавь все');
+    expect(shows).toHaveLength(3);
+    expect(confirms).toHaveLength(3);
+  });
+
+  test('команда, не подтверждённая моделью, не делает следующее «да» ответом', async () => {
+    await shortlist('Свечи', 4);
+    const scripted = scriptedRuntime(declaration, {}, [say('Ок.'), NO, say('А.'), say('Б.')]);
+    await turn(scripted, 'привет');
+    await showCard('ООО «Старая»');
+    await turn(scripted, 'добавь 3');
+    expect(await turn(scripted, 'да')).toBe('Б.');
+    expect(confirms).toEqual([]);
   });
 });
 
@@ -379,8 +469,19 @@ describe('вычистка внутренних id из ответа', () => {
   test('поле requestId и токены вырезаны; числа, ИНН и слова целы', () => {
     const table = '| № | requestId |\n| 1 | `a1b2c3d4e5f60718` |';
     expect(scrubInternalIds(table)).toBe('| № | номер |\n| 1 |  |');
-    expect(scrubInternalIds('заявка req-0123456789abcdef')).toBe('заявка ');
-    const plain = 'ИНН 7701234567, тел. 89161234567, 300 шт, iPhone';
-    expect(scrubInternalIds(plain)).toBe(plain);
+    expect(scrubInternalIds('requestId: req-0123456789abcdef')).toBe('номер: ');
+    for (const plain of [
+      'ИНН 7701234567, тел. 89161234567, 300 шт, iPhone',
+      'заявка req-0123456789abcdef',
+      'Артикул 3fa85f64a1b2c3d4',
+      'https://example.ru/files/5f3e9a8b1c2d4e5f6a7b/price.pdf',
+      'https://x.ru/p/123e4567-e89b-12d3-a456-426614174000',
+    ]) {
+      expect(scrubInternalIds(plain)).toBe(plain);
+    }
+    // Ссылка в строке с полем: значение поля вырезано, ссылка цела.
+    expect(scrubInternalIds('requestId a1b2c3d4e5f60718 https://a.ru/a1b2c3d4e5f60718')).toBe(
+      'номер  https://a.ru/a1b2c3d4e5f60718',
+    );
   });
 });

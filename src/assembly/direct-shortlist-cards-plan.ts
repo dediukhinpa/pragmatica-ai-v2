@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { JsonObject, WorkflowStateStore } from '@business-ai/core';
 import { ACTIVE_REQUEST_NAMESPACE } from '../agents/order-calc/active-request';
 import { CHOICE_ASK_NAMESPACE, EXTERNAL_SUPPLIER_PREFIX } from '../agents/order-calc/deps';
+import { SUPPLIER_CARD_REQUEST_TTL_MS } from '../agents/suppliers/deps';
 import { loadProposal } from '../agents/order-calc/state';
 import type { ShortlistEntry, ShortlistProposal } from '../kit/domain/shortlist';
 import { TO_MODEL, type DirectPlan } from './direct-tool-call';
@@ -56,6 +57,7 @@ async function threadRequestIds(store: WorkflowStateStore, threadId: string): Pr
 export async function latestShortlist(
   store: WorkflowStateStore,
   threadId: string,
+  now?: Date,
 ): Promise<{ proposal: ShortlistProposal; at: number } | null> {
   let best: { proposal: ShortlistProposal; at: number } | null = null;
   for (const requestId of await threadRequestIds(store, threadId)) {
@@ -63,6 +65,8 @@ export async function latestShortlist(
     if (proposal === null || proposal.entries.length === 0) continue;
     const at = Date.parse(proposal.createdAt);
     if (Number.isNaN(at)) continue;
+    // Давний шорт-лист - не «показанный список»: срок тот же, что у показа карточки.
+    if (now !== undefined && now.getTime() - at > SUPPLIER_CARD_REQUEST_TTL_MS) continue;
     if (best === null || at > best.at) best = { proposal, at };
   }
   return best;
@@ -76,8 +80,9 @@ export async function lastShownList(
   store: WorkflowStateStore,
   threadId: string,
   discoveryAt: number | null,
+  now?: Date,
 ): Promise<ShownList | null> {
-  const shortlist = await latestShortlist(store, threadId);
+  const shortlist = await latestShortlist(store, threadId, now);
   if (shortlist === null) {
     return discoveryAt === null ? null : { kind: 'discovery', at: discoveryAt };
   }

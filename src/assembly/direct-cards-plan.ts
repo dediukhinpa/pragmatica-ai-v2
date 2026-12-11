@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import type { WorkflowStateStore } from '@business-ai/core';
 import { DISCOVERY_PREPARE_MAX } from '../supplier-discovery';
-import { takeCardCommand } from '../supplier-discovery-intent';
+import {
+  peekCardCommand,
+  takeCardCommand,
+} from '../supplier-discovery-intent';
+import { openCardTokens } from './direct-confirm-plan';
 import { loadDiscoveryState } from '../supplier-discovery-state';
 import {
   SHORTLIST_CARDS_TOOL,
@@ -77,6 +81,18 @@ export function cardsConfirmText(numbers: readonly number[]): string {
   );
 }
 
+/** Реплика - «… все» без номеров, а в чате ждут ответа карточки. */
+async function allAfterFreshShow(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+): Promise<boolean> {
+  if ((await peekCardCommand(store, threadId)) !== 'all') return false;
+  // Любые ждущие карточки: «добавь все» тогда - ответ на них (давние код перечислит и
+  // спросит), а не новый показ списка. Сомнение - не показывать заново.
+  return (await openCardTokens(store, threadId, now)).length > 0;
+}
+
 /** Подтверждение «заведи всех» без номеров (переспрос, какой список). */
 const ALL_CONFIRM_TEXT =
   'Сотруднику показан нумерованный список поставщиков. Ответь только JSON без пояснений: ' +
@@ -92,13 +108,21 @@ export async function directCardsPlan(
   threadId: string,
   now: Date,
 ): Promise<DirectPlan | undefined> {
+  // 1952: «добавь все» сразу после показа карточек - ответ на них, а не новый показ всего
+  // списка: команду не берём, её разберёт план ответа.
+  if (await allAfterFreshShow(store, threadId, now)) return undefined;
   const command = await takeCardCommand(store, threadId, now);
   if (command === undefined) return undefined;
   const state = await loadDiscoveryState(store, threadId, now);
   // 1952: номера относятся к списку, показанному последним: шорт-лист заявки или кандидаты
   // для базы; одинаково свежие - переспрос.
   const discoveryAt = state === null ? null : Date.parse(state.createdAt);
-  const list = await lastShownList(store, threadId, Number.isNaN(discoveryAt) ? null : discoveryAt);
+  const list = await lastShownList(
+    store,
+    threadId,
+    Number.isNaN(discoveryAt) ? null : discoveryAt,
+    now,
+  );
   if (list?.kind === 'shortlist') return shortlistCardsPlan(list.proposal, command);
   if (list?.kind === 'ambiguous') {
     // Инструмент показа карточек есть у агента всегда (список базы - только под опцией).
