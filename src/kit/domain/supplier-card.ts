@@ -199,6 +199,11 @@ export interface SupplierCard
   weaknesses?: string | undefined;
   /** Процент брака по заказам, 0-100 (разд. 10.9). 0 - сведение «брака нет», не отсутствие. */
   defectRatePercent?: number | undefined;
+  /**
+   * Пометки «из интернета, не проверено» у сайта и срока (patch-172, столбец `web_marks`):
+   * действуют, пока значение поля то же (`liveWebMarks`).
+   */
+  webMarks?: WebMark[] | undefined;
 }
 
 /** Необязательные поля расположения и оценки карточки (разд. 10.7 и 10.9 ТЗ). */
@@ -368,6 +373,10 @@ export function normalizeSupplierCard(card: SupplierCard): SupplierCard {
   // нормализованные.
   for (const key of SUPPLIER_FULL_KEYS) delete normalized[key];
   Object.assign(normalized, normalizeFullParts(pickFullParts(card)));
+  // patch-172: пометка живёт, пока значение поля то же, что записано из интернета.
+  const marks = liveWebMarks(normalized);
+  if (marks.length === 0) delete normalized.webMarks;
+  else normalized.webMarks = marks.map((mark) => ({ ...mark }));
   return normalized;
 }
 
@@ -463,6 +472,59 @@ export const WEB_FILL_NOTE = 'из интернета, не проверено';
  */
 export const WEB_FILL_SOURCE_PREFIX = 'Из интернета, не проверено: ';
 
+/** Поля карточки, у которых пометка «из интернета» хранится в `webMarks` (patch-172). */
+export const WEB_MARK_FIELDS = ['website', 'leadTime'] as const;
+export type WebMarkField = (typeof WEB_MARK_FIELDS)[number];
+
+/**
+ * Пометка поля «из интернета, не проверено» (patch-172, столбец `suppliers.web_marks`):
+ * записанное значение, адрес страницы-источника и дата проверки. Действует, только пока
+ * значение поля равно `value`: человек поправил поле - пометка снимается при нормализации.
+ */
+export interface WebMark {
+  field: WebMarkField;
+  value: string;
+  url: string;
+  checkedAt: string;
+}
+
+export const webMarkSchema = z.object({
+  field: z.enum(WEB_MARK_FIELDS),
+  value: z.string().min(1),
+  url: z.string().min(1),
+  checkedAt: z.string().min(1),
+});
+
+/** Текущее значение помечаемого поля карточки. */
+export function webMarkFieldValue(
+  card: Pick<SupplierCard, 'website' | 'terms'>,
+  field: WebMarkField,
+): string | undefined {
+  const value = field === 'website' ? card.website : card.terms.leadTime;
+  const trimmed = value?.trim();
+  return trimmed === undefined || trimmed === '' ? undefined : trimmed;
+}
+
+/** Действующие пометки: значение поля не меняли; по одной на поле. */
+export function liveWebMarks(card: Pick<SupplierCard, 'website' | 'terms' | 'webMarks'>): WebMark[] {
+  const seen = new Set<WebMarkField>();
+  return (card.webMarks ?? []).filter((mark) => {
+    if (seen.has(mark.field) || webMarkFieldValue(card, mark.field) !== mark.value.trim()) {
+      return false;
+    }
+    seen.add(mark.field);
+    return true;
+  });
+}
+
+/** Пометка поля, если значение записано из интернета и не правилось. */
+export function webMarkOf(
+  card: Pick<SupplierCard, 'website' | 'terms' | 'webMarks'>,
+  field: WebMarkField,
+): WebMark | undefined {
+  return liveWebMarks(card).find((mark) => mark.field === field);
+}
+
 /** Контакт записан из интернета и сотрудником не подтверждён. */
 export function isWebFillContact(contact: Pick<SupplierContact, 'source'>): boolean {
   return contact.source?.startsWith(WEB_FILL_SOURCE_PREFIX) === true;
@@ -517,6 +579,8 @@ export interface SupplierCardParts extends SupplierAssessmentParts, SupplierFull
   updatedBy?: string | undefined;
   updatedAt?: string | undefined;
   source?: SupplierCardSource | undefined;
+  /** Пометки «из интернета, не проверено» у сайта и срока (patch-172, `liveWebMarks`). */
+  webMarks?: WebMark[] | undefined;
 }
 
 /**

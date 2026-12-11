@@ -63,6 +63,11 @@ export interface FilledValue {
   url: string;
   /** Когда страницу прочитали (ISO 8601). */
   checkedAt: string;
+  /**
+   * Только у сайта: ИНН юрлица со страниц этого сайта (patch-172). По нему запись в карточку
+   * проверяет, что сайт - того же поставщика; на странице ИНН нет - сайт не пишется.
+   */
+  inn?: string | undefined;
 }
 
 /**
@@ -284,7 +289,20 @@ async function fillOne(
     // Найденный сайт - только с названием компании на его странице: иначе это чужой сайт.
     const named = nameLine(pages, entry.name);
     if (named === undefined) return { status: 'nothing_found', values: [] };
-    values.push({ field: 'site', value: site.url, quote: named.line, url: named.url, checkedAt });
+    const { inn } = deriveDiscoveredFacts({
+      texts: pages.map((page) => page.text),
+      candidateName: entry.name,
+      domain: registrableDomain(site.url),
+      query: '',
+    });
+    values.push({
+      field: 'site',
+      value: site.url,
+      quote: named.line,
+      url: named.url,
+      checkedAt,
+      ...(inn === undefined ? {} : { inn }),
+    });
   }
   values.push(...contactValuesFrom(pages, site.url, entry.name, checkedAt, missing));
   return { status: values.length > 0 ? 'filled' : 'nothing_found', values, site: site.url };

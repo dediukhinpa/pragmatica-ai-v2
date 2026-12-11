@@ -57,9 +57,19 @@ function entryOf(id: string): ShortlistEntry {
   return { supplierId: id, name: `Поставщик ${id}`, sources: [], score: 1, references: [] };
 }
 
-function found(field: FilledValue['field'], value: string, url: string): FilledValue {
-  return { field, value, quote: value, url, checkedAt: CHECKED_AT };
+function found(
+  field: FilledValue['field'],
+  value: string,
+  url: string,
+  inn?: string,
+): FilledValue {
+  const base: FilledValue = { field, value, quote: value, url, checkedAt: CHECKED_AT };
+  return inn === undefined ? base : { ...base, inn };
 }
+
+/** Синтетические ИНН юрлиц (10 цифр с верной контрольной суммой). */
+const INN_A = '7701000001';
+const INN_B = '7701000019';
 
 function employee(operation = 'op-fill'): ToolContext {
   return createToolContext({
@@ -147,7 +157,7 @@ describe('patch-171: запись найденного в карточки', () 
         ]),
         'req-1',
       );
-      expect(report.suppliers[0]?.written).toEqual(['phone', 'email']);
+      expect(report.suppliers[0]?.written).toEqual(['phone', 'email', 'leadTime']);
       const saved = await card(world, kind.id);
       const web = saved.contacts.find((contact) => contact.email === `sales@${kind.site}`);
       expect(web?.source).toBe(`${WEB_FILL_SOURCE_PREFIX}${page}, 2026-12-11`);
@@ -165,7 +175,8 @@ describe('patch-171: запись найденного в карточки', () 
       expect(contactsLineOf(saved.contacts)).toContain('из интернета, не проверено');
       // п.3: журнал для отката и аудит.
       const records = await listCardFills(world.state, {});
-      expect(records.map((item) => item.record.field).sort()).toEqual(['email', 'phone']);
+      const fields = records.map((item) => item.record.field).sort();
+      expect(fields).toEqual(['email', 'leadTime', 'phone']);
       expect(records[0]?.record).toMatchObject({
         previous: 'empty',
         actor: 'user:employee-1',
@@ -174,15 +185,19 @@ describe('patch-171: запись найденного в карточки', () 
         requestId: 'req-1',
       });
       expect(world.audit.map((entry) => entry.action)).toEqual(['suppliers.web_fill']);
-      // п.8: срок не записан - с причиной.
+      // patch-172: срок - в своё поле, пометка с источником - в webMarks.
+      expect(saved.terms.leadTime).toBe('5 дней');
+      expect(saved.webMarks).toEqual([
+        { field: 'leadTime', value: '5 дней', url: page, checkedAt: CHECKED_AT },
+      ]);
+      // п.8: что записано и что нет - с причиной.
       const first = report.suppliers[0] ?? { supplierId: '', written: [], skipped: [] };
       const lines = writeResultLines(first);
-      expect(lines[0]).toContain('записано: телефон, почта');
-      expect(lines.join('\n')).toContain('не записано: срок');
+      expect(lines[0]).toContain('записано: телефон, почта, срок');
     });
   }
 
-  test('п.1: заполненное не перезаписывается; повтор проверки в момент записи', async () => {
+  test('п.1: заполненные телефон, сайт и срок не перезаписываются', async () => {
     const own: SupplierContact = { fullName: 'Иванов', phone: '+74950000001', isPrimary: true };
     const world = await worldWith([
       cardOf('a', { website: 'https://alfa-pack.test', contacts: [own] }),
@@ -326,6 +341,154 @@ describe('patch-171: запись найденного в карточки', () 
     expect(report.suppliers[0]?.skipped).toEqual([{ field: 'phone', reason: 'failed' }]);
     expect(world.logged).toContain('supplier_card_fill_write_failed');
     expect(writeSummaryText(report)).toContain('у 1 не записано');
+  });
+});
+
+describe('patch-172: сайт и срок с пометкой', () => {
+  const SITES = [
+    { id: 'pen', site: 'ruchki-opt.test', category: 'Канцелярия', lead: 'Изготовление 7 дней' },
+    { id: 'box', site: 'korobka-pak.test', category: 'Упаковка', lead: 'Отгрузка за 3 дня' },
+  ] as const;
+  for (const kind of SITES) {
+    test(`${kind.category}: сайт по ИНН, затем телефон и срок с его домена`, async () => {
+      const world = await worldWith([
+        cardOf(kind.id, {
+          inn: INN_A,
+          supplies: { categories: [kind.category], brands: [], regions: [] },
+        }),
+      ]);
+      const site = `https://${kind.site}`;
+      const page = `${site}/contacts`;
+      const report = await writeListFillToCards(
+        world.deps,
+        employee(),
+        [entryOf(kind.id)],
+        fillOf([
+          kind.id,
+          [
+            found('site', site, `${site}/about`, INN_A),
+            found('phone', '+7 (843) 555-01-07', page),
+            found('leadTime', kind.lead, page),
+            found('description', 'Артикул 1: металл', page),
+          ],
+        ]),
+      );
+      expect(report.suppliers[0]?.written).toEqual(['website', 'phone', 'leadTime']);
+      expect(report.suppliers[0]?.skipped).toEqual([
+        { field: 'description', reason: 'not_card_field' },
+      ]);
+      const saved = await card(world, kind.id);
+      expect(saved.website).toBe(site);
+      expect(saved.terms.leadTime).toBe(kind.lead);
+      expect(saved.webMarks?.map((mark) => [mark.field, mark.url])).toEqual([
+        ['website', `${site}/about`],
+        ['leadTime', page],
+      ]);
+      // Человек поправил сайт - пометка снимается, откат сайт не трогает.
+      await world.repo.saveCard({ ...saved, website: `https://www.${kind.site}/ru` });
+      const edited = await card(world, kind.id);
+      expect(edited.webMarks?.map((mark) => mark.field)).toEqual(['leadTime']);
+      const done = await rollbackCardFills(world.deps, { supplierId: kind.id }, {
+        apply: true,
+        actor: 'system:test',
+      });
+      const outcomes = Object.fromEntries(done.map((item) => [item.record.field, item.outcome]));
+      expect(outcomes).toEqual({ website: 'changed', phone: 'removed', leadTime: 'removed' });
+      const after = await card(world, kind.id);
+      expect(after.website).toBe(`https://www.${kind.site}/ru`);
+      expect(after.terms.leadTime).toBeUndefined();
+      expect(after.webMarks).toBeUndefined();
+    });
+  }
+
+  test('п.4: на сайте нет ИНН карточки, чужой ИНН, ИНН у двух карточек - не пишем', async () => {
+    const world = await worldWith([
+      cardOf('noinn', { inn: INN_A }),
+      cardOf('other', { inn: INN_B }),
+      cardOf('twinA', { inn: '7701000033' }),
+      cardOf('twinB', { inn: '7701000033' }),
+    ]);
+    const site = 'https://sosed.test';
+    const report = await writeListFillToCards(
+      world.deps,
+      employee(),
+      ['noinn', 'other', 'twinA'].map(entryOf),
+      fillOf(
+        ['noinn', [found('site', site, site), found('phone', '+7 843 555-01-08', site)]],
+        ['other', [found('site', site, site, INN_A)]],
+        ['twinA', [found('site', site, site, '7701000033')]],
+      ),
+    );
+    expect(report.suppliers.map((item) => item.skipped)).toEqual([
+      [
+        { field: 'site', reason: 'no_inn' },
+        { field: 'phone', reason: 'no_card_site' },
+      ],
+      [{ field: 'site', reason: 'no_inn' }],
+      [{ field: 'site', reason: 'ambiguous' }],
+    ]);
+    for (const id of ['noinn', 'other', 'twinA']) {
+      expect((await card(world, id)).website).toBeUndefined();
+    }
+  });
+
+  test('п.4: найденный сайт - площадка или уже у другой карточки - не пишем', async () => {
+    const MARKET = 'https://www.ozon.ru/seller/mp';
+    const world = await worldWith([
+      cardOf('mp', { inn: INN_A }),
+      cardOf('hold', { inn: INN_B }),
+      cardOf('sister', { website: 'https://holding-x.test' }),
+    ]);
+    const report = await writeListFillToCards(
+      world.deps,
+      employee(),
+      ['mp', 'hold'].map(entryOf),
+      fillOf(
+        ['mp', [found('site', MARKET, MARKET, INN_A)]],
+        [
+          'hold',
+          [
+            found('site', 'https://holding-x.test', 'https://holding-x.test', INN_B),
+            found('phone', '+7 843 555-01-09', 'https://holding-x.test/contacts'),
+          ],
+        ],
+      ),
+    );
+    expect(report.suppliers.map((item) => item.skipped)).toEqual([
+      [{ field: 'site', reason: 'platform_site' }],
+      [
+        { field: 'site', reason: 'ambiguous' },
+        { field: 'phone', reason: 'no_card_site' },
+      ],
+    ]);
+  });
+
+  test('п.1: заполненные сайт и срок не перезаписываются', async () => {
+    const world = await worldWith([
+      cardOf('full', { inn: INN_A, website: 'https://svoi.test', terms: { leadTime: '10 дней' } }),
+    ]);
+    const report = await writeListFillToCards(
+      world.deps,
+      employee(),
+      [entryOf('full')],
+      fillOf([
+        'full',
+        [
+          found('site', 'https://drugoi.test', 'https://drugoi.test', INN_A),
+          found('leadTime', '2 дня', 'https://svoi.test/dostavka'),
+        ],
+      ]),
+    );
+    expect(report.suppliers[0]?.skipped).toEqual([
+      { field: 'site', reason: 'filled' },
+      { field: 'leadTime', reason: 'filled' },
+    ]);
+    const saved = await card(world, 'full');
+    expect([saved.website, saved.terms.leadTime, saved.webMarks]).toEqual([
+      'https://svoi.test',
+      '10 дней',
+      undefined,
+    ]);
   });
 });
 

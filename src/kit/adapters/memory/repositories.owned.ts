@@ -226,6 +226,9 @@ export class MemorySupplierRepository implements SupplierRepository {
       weaknesses: card.weaknesses,
       defectRatePercent: card.defectRatePercent,
       ...pickFullParts(card),
+      ...(card.webMarks === undefined
+        ? {}
+        : { webMarks: card.webMarks.map((mark) => ({ ...mark })) }),
     };
     const record = { supplier, parts: cloneParts(parts) };
     this.items.set(card.id, record);

@@ -14,8 +14,16 @@ import {
   MAX_CONTACTS,
   MAX_CONTACT_SOURCE_LENGTH,
   WEB_FILL_SOURCE_PREFIX,
+  MAX_TERM_LENGTH,
+  MAX_WEBSITE_LENGTH,
+  liveWebMarks,
   normalizeEmail,
+  normalizeInn,
   normalizePhone,
+  webMarkFieldValue,
+  webMarkOf,
+  type WebMark,
+  type WebMarkField,
   normalizeSupplierCard,
   validateSupplierCard,
   type SupplierCard,
@@ -32,18 +40,22 @@ import {
 /**
  * Запись найденного дозаполнением в карточки поставщиков (patch-171, решение владельца 11.12).
  *
- * - Пишутся только телефон и почта поставщика, и только если в карточке нет ни одного контакта
- *   с телефоном (почтой). Пустота проверяется ещё раз на свежей карточке в момент записи.
+ * - Пишутся телефон, почта (patch-171), сайт и срок (patch-172) - только в пустое: в карточке
+ *   нет ни одного контакта с телефоном (почтой), сайт и срок не заполнены. Пустота проверяется
+ *   ещё раз на свежей карточке в момент записи.
  * - Значение ложится отдельным контактом с `source` «Из интернета, не проверено: <адрес>,
  *   <дата>» (`WEB_FILL_SOURCE_PREFIX`). Такой контакт не становится адресом отправки, не идёт в
  *   договор и в письмо (`checkedContacts` в домене), а в показе стоит с пометкой.
- * - Только карточка того же поставщика: у карточки есть собственный сайт (не витрина на
- *   площадке и не страница портала), страница значения и почта - на его хосте или под ним
- *   (`supplier-site-owners.ts`: по хосту, а не по домену - у конструкторов сайтов под одним
- *   доменом тысячи компаний). Одного названия мало. Если этот сайт есть ещё у одной карточки
- *   (в списке или в базе - холдинг) или эту почту уже знает другая карточка - не пишется.
- * - Сайт, срок и описание не пишутся: срок и описание - про товар заявки, а у сайта и срока в
- *   карточке нет места для пометки источника. Реквизиты модуль не ищет и не пишет.
+ * - Сайт и срок ложатся в свои поля, пометка с адресом страницы и датой - в `webMarks`
+ *   карточки (столбец `web_marks`, миграция 029). Пометка действует, пока поле не правили.
+ * - Только карточка того же поставщика. Сайт - по ИНН: на страницах сайта стоит ИНН карточки,
+ *   этот ИНН только у неё, а сайт - не площадка, не портал и не записан у другой карточки.
+ *   Телефон, почта и срок - по сайту: страница на хосте сайта карточки (из базы или только что
+ *   записанного) или под ним, почта - там же (`supplier-site-owners.ts`: по хосту, а не по
+ *   домену - у конструкторов сайтов под одним доменом тысячи компаний). Одного названия мало.
+ *   Тот же сайт у другой карточки (в списке или в базе - холдинг) или эта почта у другой
+ *   карточки - не пишется.
+ * - Описание артикула - про товар заявки, в карточку не пишется. Реквизиты модуль не ищет.
  * - Каждая запись - в журнал аудита и в состояние (`CARD_FILL_NAMESPACE`, без `done`: ретенция
  *   его не трогает): что, куда, прежнее состояние, когда, чей ход. По нему работает откат
  *   (`supplier-card-fill-cli.ts`): контакт, который после нас изменили, он не трогает.
@@ -61,11 +73,12 @@ export const CARD_FILL_EVENT = 'supplier_card_fill_write';
 export const CARD_FILL_FAILED_EVENT = 'supplier_card_fill_write_failed';
 
 /** Что пишется в карточку. */
-export const CARD_FILL_FIELDS = ['phone', 'email'] as const;
+export const CARD_FILL_FIELDS = ['phone', 'email', 'website', 'leadTime'] as const;
 export type CardFillField = (typeof CARD_FILL_FIELDS)[number];
 
-const FIELD_NAMES: Readonly<Record<ListFillField, string>> = {
+const FIELD_NAMES: Readonly<Record<ListFillField | CardFillField, string>> = {
   site: 'сайт',
+  website: 'сайт',
   phone: 'телефон',
   email: 'почта',
   leadTime: 'срок',
@@ -76,10 +89,12 @@ const FIELD_NAMES: Readonly<Record<ListFillField, string>> = {
 export const SKIP_REASONS = {
   no_card: 'поставщика нет в базе',
   no_card_site: 'в карточке нет своего сайта: принадлежность страницы не подтвердить',
+  no_inn: 'на сайте нет ИНН карточки: принадлежность сайта не подтвердить',
+  platform_site: 'найденный адрес - площадка или портал, а не сайт компании',
   other_domain: 'страница или почта не на сайте из карточки',
-  ambiguous: 'тот же сайт или почта у другой карточки',
+  ambiguous: 'тот же сайт, ИНН или почта у другой карточки',
   filled: 'в карточке уже есть',
-  not_card_field: 'в карточку не пишется (про товар заявки или без места для пометки)',
+  not_card_field: 'в карточку не пишется (про товар заявки)',
   invalid: 'карточка не прошла проверку',
   failed: 'сбой записи',
 } as const;
@@ -102,12 +117,12 @@ export const cardFillRecordSchema = z.object({
   supplierId: z.string().min(1),
   field: z.enum(CARD_FILL_FIELDS),
   value: z.string().min(1),
-  /** `source` записанного контакта: по нему откат узнаёт «свой» контакт. */
+  /** Пометка записанного: `source` контакта или «url, дата» пометки поля - для отката. */
   source: z.string().min(1),
   url: z.string().min(1),
   checkedAt: z.string(),
   writtenAt: z.string(),
-  /** Прежнее состояние поля: в карточке не было ни одного контакта с этим полем. */
+  /** Прежнее состояние поля: пусто (для контакта - ни одного контакта с этим полем). */
   previous: z.literal('empty'),
   actor: z.string().min(1),
   agent: z.string(),
@@ -131,8 +146,8 @@ export interface CardFillWriteDeps {
 
 /** Сколько раз повторить запись от свежей карточки, если её успели изменить. */
 const CONFLICT_RETRIES = 1;
-/** Сколько карточек с той же почтой или сайтом искать: эта и ещё одна. */
-const EMAIL_OWNERS_LIMIT = 2;
+/** Сколько карточек с той же почтой, сайтом или ИНН искать: эта и ещё одна. */
+const OWNERS_LIMIT = 2;
 /** Длина даты `YYYY-MM-DD`. */
 const ISO_DATE_CHARS = 10;
 
@@ -157,14 +172,28 @@ function pageHost(url: string): string {
   }
 }
 
-/** Есть ли в карточке контакт с этим полем. */
+/** Заполнено ли поле карточки (для телефона и почты - хоть у одного контакта). */
 export function cardHas(card: SupplierCard, field: CardFillField): boolean {
+  if (field === 'website' || field === 'leadTime') {
+    return webMarkFieldValue(card, field) !== undefined;
+  }
   return card.contacts.some((contact) => (contact[field] ?? '').trim() !== '');
 }
 
 /** Нормализованное значение поля; не годится - пусто. */
 function cleanValue(field: CardFillField, value: string): string {
-  return field === 'email' ? normalizeEmail(value) : normalizePhone(value);
+  if (field === 'email') return normalizeEmail(value);
+  if (field === 'phone') return normalizePhone(value);
+  // Срок - цитата страницы: по пределу поля карточки.
+  const limit = field === 'website' ? MAX_WEBSITE_LENGTH : MAX_TERM_LENGTH;
+  const text = value.trim();
+  return field === 'website' && text.length > limit ? '' : text.slice(0, limit).trim();
+}
+
+/** Поле карточки для найденного; описание артикула в карточку не идёт. */
+function cardFieldOf(field: ListFillField): CardFillField | undefined {
+  if (field === 'site') return 'website';
+  return field === 'description' ? undefined : field;
 }
 
 /** Источник контакта: пометка, адрес страницы, дата проверки. */
@@ -180,25 +209,63 @@ interface Planned {
   found: FilledValue;
 }
 
+/** Что известно о карточке помимо неё самой: чужие сайты, ИНН и почты. */
+export interface PlanContext {
+  /** Хосты сайтов (карточки и найденных), которые есть ещё у другой карточки. */
+  sharedHosts: ReadonlySet<string>;
+  /** ИНН карточки есть и только у неё в базе. */
+  innUnique: boolean;
+  /** Почты, которые уже знает другая карточка. */
+  othersEmails: ReadonlySet<string>;
+}
+
+/** Сайт можно записать: поле пусто, на сайте ИНН карточки, ИНН и домен ни с кем не делит. */
+function siteReason(
+  card: SupplierCard,
+  found: FilledValue,
+  value: string,
+  plan: PlanContext,
+): SkipReason | undefined {
+  if (value === '') return 'invalid';
+  if (cardHas(card, 'website')) return 'filled';
+  const inn = normalizeInn(card.inn ?? '');
+  if (inn === '' || found.inn === undefined || normalizeInn(found.inn) !== inn) return 'no_inn';
+  if (siteHostKey(value) === '') return 'platform_site';
+  if (!plan.innUnique || plan.sharedHosts.has(siteHostKey(value))) return 'ambiguous';
+  return undefined;
+}
+
 /**
- * Что из найденного можно записать этой карточке: только телефон и почта, только со страницы
- * на домене сайта карточки (почта - на нём же). Остальное - с причиной.
+ * Что из найденного можно записать этой карточке; остальное - с причиной. Сайт - первым: его
+ * домен подтверждён ИНН, и по нему проверяются телефон, почта и срок той же строки.
  */
 export function planCardFill(
   card: SupplierCard,
   values: readonly FilledValue[],
-  sharedSite: boolean,
-  othersEmails: ReadonlySet<string> = new Set(),
+  plan: PlanContext,
 ): { planned: Planned[]; skipped: SupplierWriteResult['skipped'] } {
   const planned: Planned[] = [];
   const skipped: SupplierWriteResult['skipped'] = [];
-  const host = cardHost(card);
+  const sites = values.filter((found) => found.field === 'site');
+  let host = cardHost(card);
+  for (const found of sites) {
+    const value = cleanValue('website', found.value);
+    const reason = siteReason(card, found, value, plan);
+    if (reason !== undefined) skipped.push({ field: found.field, reason });
+    else if (!planned.some((item) => item.field === 'website')) {
+      planned.push({ field: 'website', value, found });
+      host = siteHostKey(value);
+    }
+  }
+  const sharedSite = plan.sharedHosts.has(host);
+  const othersEmails = plan.othersEmails;
   for (const found of values) {
-    if (found.field !== 'phone' && found.field !== 'email') {
+    if (found.field === 'site') continue;
+    const field = cardFieldOf(found.field);
+    if (field === undefined) {
       skipped.push({ field: found.field, reason: 'not_card_field' });
       continue;
     }
-    const field = found.field;
     const value = cleanValue(field, found.value);
     let reason: SkipReason | undefined;
     if (host === '') reason = 'no_card_site';
@@ -210,7 +277,7 @@ export function planCardFill(
     else if (field === 'email' && othersEmails.has(value)) reason = 'ambiguous';
     else if (planned.some((item) => item.field === field)) continue;
     if (reason === undefined) planned.push({ field, value, found });
-    else skipped.push({ field, reason });
+    else skipped.push({ field: found.field, reason });
   }
   return { planned, skipped };
 }
@@ -221,15 +288,41 @@ function emailHost(email: string): string {
   return at < 0 ? '' : email.slice(at + 1);
 }
 
-/** Карточка с новыми контактами: по контакту на страницу-источник. */
+/** Пометка поля: значение, страница, дата. */
+function markOf(item: Planned & { field: WebMarkField }): WebMark {
+  const { url, checkedAt } = item.found;
+  return { field: item.field, value: item.value, url, checkedAt };
+}
+
+/** Записанное для отката: `source` контакта или «url, дата» пометки поля. */
+function writtenSource(item: Planned): string {
+  return item.field === 'website' || item.field === 'leadTime'
+    ? `${item.found.url}, ${item.found.checkedAt}`
+    : webSource(item.found);
+}
+
+const isMarkField = (item: Planned): item is Planned & { field: WebMarkField } =>
+  item.field === 'website' || item.field === 'leadTime';
+
+/** Карточка с записанным: сайт и срок с пометками, телефон и почта - контактом на страницу. */
 function withContacts(card: SupplierCard, planned: readonly Planned[]): SupplierCard {
+  const marks = planned.filter(isMarkField);
+  let next: SupplierCard = card;
+  for (const item of marks) {
+    next =
+      item.field === 'website'
+        ? { ...next, website: item.value }
+        : { ...next, terms: { ...next.terms, leadTime: item.value } };
+  }
+  if (marks.length > 0) next = { ...next, webMarks: [...liveWebMarks(next), ...marks.map(markOf)] };
   const added = new Map<string, SupplierContact>();
   for (const item of planned) {
+    if (isMarkField(item)) continue;
     const source = webSource(item.found);
     const contact = added.get(source) ?? { source, isPrimary: false };
     added.set(source, { ...contact, [item.field]: item.value });
   }
-  return normalizeSupplierCard({ ...card, contacts: [...card.contacts, ...added.values()] });
+  return normalizeSupplierCard({ ...next, contacts: [...next.contacts, ...added.values()] });
 }
 
 /** Сотрудник хода; не ход сотрудника в чате - записи нет. */
@@ -239,21 +332,21 @@ function turnActor(context: ToolContext): string | null {
 }
 
 /**
- * Сайт карточки есть ещё у одной карточки - в списке или в базе (холдинг, дубль): чья
- * страница - не понять, не пишем.
+ * Сайт есть ещё у одной карточки - в списке или в базе (холдинг, дубль): чья страница - не
+ * понять, не пишем.
  */
 async function siteShared(
   deps: CardFillWriteDeps,
   card: SupplierCard,
+  host: string,
   listed: readonly SupplierCard[],
 ): Promise<boolean> {
-  const host = cardHost(card);
   if (host === '') return false;
   const inList = listed.some(
     (other) => other.id !== card.id && hostsOverlap(cardHost(other), host),
   );
   if (inList) return true;
-  const owners = await deps.siteOwners.idsOnHost(host, EMAIL_OWNERS_LIMIT);
+  const owners = await deps.siteOwners.idsOnHost(host, OWNERS_LIMIT);
   return owners.some((id) => id !== card.id);
 }
 
@@ -264,8 +357,16 @@ async function emailOfOther(
   email: string,
 ): Promise<boolean> {
   // Двух найденных хватает: важно лишь, есть ли кроме этой ещё одна.
-  const owners = await deps.suppliers.searchCards({ email, limit: EMAIL_OWNERS_LIMIT });
+  const owners = await deps.suppliers.searchCards({ email, limit: OWNERS_LIMIT });
   return owners.some((card) => card.id !== supplierId);
+}
+
+/** ИНН карточки есть и в базе только у неё. */
+async function innOnlyHere(deps: CardFillWriteDeps, card: SupplierCard): Promise<boolean> {
+  const inn = normalizeInn(card.inn ?? '');
+  if (inn === '') return false;
+  const owners = await deps.suppliers.searchCards({ inn, limit: OWNERS_LIMIT });
+  return owners.every((owner) => owner.id === card.id);
 }
 
 /** Записать одну карточку; при конфликте версии - один повтор от свежей. */
@@ -288,8 +389,17 @@ async function writeCard(
       const email = found.field === 'email' ? normalizeEmail(found.value) : '';
       if (email !== '' && (await emailOfOther(deps, supplierId, email))) othersEmails.add(email);
     }
-    const shared = await siteShared(deps, card, listed);
-    const plan = planCardFill(card, values, shared, othersEmails);
+    // Хосты сайта карточки и найденных сайтов, которые есть ещё у другой карточки.
+    const hosts = new Set([cardHost(card)]);
+    for (const found of values) if (found.field === 'site') hosts.add(siteHostKey(found.value));
+    const sharedHosts = new Set<string>();
+    for (const host of hosts) {
+      if (await siteShared(deps, card, host, listed)) sharedHosts.add(host);
+    }
+    const innUnique = values.some((found) => found.field === 'site')
+      ? await innOnlyHere(deps, card)
+      : false;
+    const plan = planCardFill(card, values, { sharedHosts, innUnique, othersEmails });
     const planned = plan.planned;
     const done = (written: CardFillField[], at: string) => ({
       result: { supplierId, written, skipped: plan.skipped },
@@ -335,7 +445,7 @@ async function recordWrites(
       supplierId,
       field: item.field,
       value: item.value,
-      source: webSource(item.found),
+      source: writtenSource(item),
       url: item.found.url,
       checkedAt: item.found.checkedAt,
       writtenAt: at,
@@ -504,19 +614,23 @@ function withoutWritten(
   card: SupplierCard,
   record: CardFillRecord,
 ): { card: SupplierCard; outcome: RollbackItem['outcome'] } {
+  if (record.field === 'website' || record.field === 'leadTime') {
+    return withoutMarked(card, record.field, record);
+  }
+  const field = record.field;
   const index = card.contacts.findIndex((contact) => contact.source === record.source);
   if (index < 0) {
     const changed = card.contacts.some(
-      (contact) => cleanValue(record.field, contact[record.field] ?? '') === record.value,
+      (contact) => cleanValue(field, contact[field] ?? '') === record.value,
     );
     return { card, outcome: changed ? 'changed' : 'missing' };
   }
   const contact = card.contacts[index];
   if (contact === undefined) return { card, outcome: 'missing' };
-  const current = cleanValue(record.field, contact[record.field] ?? '');
+  const current = cleanValue(field, contact[field] ?? '');
   if (current !== record.value) return { card, outcome: 'changed' };
   const rest: SupplierContact = { ...contact };
-  delete rest[record.field];
+  delete rest[field];
   const empty =
     (rest.phone ?? '').trim() === '' &&
     (rest.email ?? '').trim() === '' &&
@@ -526,6 +640,29 @@ function withoutWritten(
     at !== index ? [item] : empty ? [] : [rest],
   );
   return { card: normalizeSupplierCard({ ...card, contacts }), outcome: 'removed' };
+}
+
+/**
+ * Убрать записанные сайт или срок: только пока пометка жива (значение не правили) и взята с
+ * той же страницы. Иначе - `changed` (поле правил человек) или `missing` (поле уже пусто).
+ */
+function withoutMarked(
+  card: SupplierCard,
+  field: WebMarkField,
+  record: CardFillRecord,
+): { card: SupplierCard; outcome: RollbackItem['outcome'] } {
+  const mark = webMarkOf(card, field);
+  const ours =
+    mark !== undefined && mark.value === record.value && mark.url === record.url;
+  if (!ours) {
+    return { card, outcome: webMarkFieldValue(card, field) === undefined ? 'missing' : 'changed' };
+  }
+  const webMarks = liveWebMarks(card).filter((item) => item.field !== field);
+  const cleared: SupplierCard =
+    field === 'website'
+      ? { ...card, website: undefined, webMarks }
+      : { ...card, terms: { ...card.terms, leadTime: undefined }, webMarks };
+  return { card: normalizeSupplierCard(cleared), outcome: 'removed' };
 }
 
 /**

@@ -109,9 +109,30 @@ function phoneOf(random: () => number): string {
   return `+7 (${pick(random, ['843', '495', '812', '383'])}) ${digits}`;
 }
 
-function value(field: 'phone' | 'email', text: string, url: string): FilledValue {
-  return { field, value: text, quote: text, url, checkedAt: CHECKED_AT };
+function value(
+  field: 'phone' | 'email' | 'site',
+  text: string,
+  url: string,
+  inn?: string,
+): FilledValue {
+  const base: FilledValue = { field, value: text, quote: text, url, checkedAt: CHECKED_AT };
+  return inn === undefined ? base : { ...base, inn };
 }
+
+/** Весовые коэффициенты контрольной цифры ИНН юрлица. */
+const INN_WEIGHTS = [2, 4, 10, 3, 5, 9, 4, 6, 8];
+const INN_MODULUS = 11;
+const DECIMAL = 10;
+
+/** Синтетический ИНН юрлица с верной контрольной цифрой. */
+function innOf(index: number): string {
+  const base = `77${String(index).padStart(7, '0')}`;
+  const sum = [...base].reduce((acc, digit, at) => acc + Number(digit) * (INN_WEIGHTS[at] ?? 0), 0);
+  return `${base}${(sum % INN_MODULUS) % DECIMAL}`;
+}
+
+/** Сдвиг номеров ИНН для «других» компаний выборки. */
+const OTHER_INN_SHIFT = 1_000_000;
 
 /** Один поставщик со своим сайтом выбранного вида и набором проб. */
 function company(random: () => number, index: number, siteKind: SiteKind): Company {
@@ -160,6 +181,7 @@ function company(random: () => number, index: number, siteKind: SiteKind): Compa
     id,
     name: `ООО «Фирма ${index}»`,
     status: 'new',
+    inn: innOf(index),
     contacts: [],
     supplies: { categories: [pick(random, CATEGORIES)], brands: [], regions: [] },
     terms: {},
@@ -218,6 +240,26 @@ function company(random: () => number, index: number, siteKind: SiteKind): Compa
       own: false,
       kind: 'no_site_phone',
     });
+    // patch-172: сайт пишется по ИНН на его страницах; с него - и телефон.
+    const own = `https://firma${index}-sobstv.test`;
+    const ownSiteValue = value('site', own, `${own}/about`, innOf(index));
+    probes.push({ value: ownSiteValue, own: true, kind: 'own_site' });
+    const ownPhone = value('phone', phoneOf(random), `${own}/contacts`);
+    probes.push({ value: ownPhone, own: true, kind: 'own_site_phone' });
+    const rival = `https://konkurent${index}-sait.test`;
+    const rivalInn = innOf(index + OTHER_INN_SHIFT);
+    const rivalValue = value('site', rival, rival, rivalInn);
+    probes.push({ value: rivalValue, own: false, kind: 'rival_site' });
+    probes.push({ value: value('site', rival, rival), own: false, kind: 'site_without_inn' });
+    const market = `https://www.ozon.ru/seller/firma${index}`;
+    probes.push({
+      value: value('site', market, market, innOf(index)),
+      own: false,
+      kind: 'marketplace_site',
+    });
+    const taken = `https://zanyat${index}.test`;
+    const takenValue = value('site', taken, taken, innOf(index));
+    probes.push({ value: takenValue, own: false, kind: 'taken_site' });
   }
   if (ownHost !== '') {
     // Другая компания, свободная почта и почта на чужом домене со своей страницы.
@@ -232,14 +274,23 @@ function company(random: () => number, index: number, siteKind: SiteKind): Compa
       kind: 'free_mail',
     });
   }
-  const sister =
+  const sister: SupplierCard | undefined =
     holding
       ? {
           ...card,
           id: `${id}-sister`,
           name: `ООО «Фирма ${index} Сестра»`,
+          inn: innOf(index + OTHER_INN_SHIFT),
         }
-      : undefined;
+      : siteKind === 'none'
+        ? {
+            ...card,
+            id: `${id}-taken`,
+            name: `ООО «Занятый сайт ${index}»`,
+            inn: innOf(index + 2 * OTHER_INN_SHIFT),
+            website: `https://zanyat${index}.test`,
+          }
+        : undefined;
   return {
     id,
     card,
@@ -332,13 +383,17 @@ async function runSample(): Promise<Tally> {
       const web = (saved?.contacts ?? []).filter(isWebFillContact);
       for (const probe of item.probes) {
         const field = probe.value.field === 'email' ? 'email' : 'phone';
-        const written = web.some((contact) => {
-          const stored = contact[field] ?? '';
-          const digits = (text: string): string => text.replace(/\D/gu, '').slice(-10);
-          return field === 'email'
-            ? stored === probe.value.value.toLowerCase()
-            : digits(stored) === digits(probe.value.value);
-        });
+        const siteWritten = probe.value.field === 'site' && saved?.website === probe.value.value;
+        const contactWritten =
+          probe.value.field !== 'site' &&
+          web.some((contact) => {
+            const stored = contact[field] ?? '';
+            const digits = (text: string): string => text.replace(/\D/gu, '').slice(-10);
+            return field === 'email'
+              ? stored === probe.value.value.toLowerCase()
+              : digits(stored) === digits(probe.value.value);
+          });
+        const written = siteWritten || contactWritten;
         if (written && probe.own) tally.correct += 1;
         else if (written) {
           tally.foreign += 1;
