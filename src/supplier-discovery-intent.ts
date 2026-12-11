@@ -90,28 +90,37 @@ export function hasMoreMarker(text: string): boolean {
  */
 const CARD_VERB =
   /^(?:(?:пожалуйста|давай|давайте) )?(?:заведи|добавь|внеси|занеси|оформи|создай)(?:те)? /u;
+/** «Оформи/создай» без слова «карточки/базу» - не про базу («оформи 2» - заказ, заявка). */
+const OBJECT_VERB = /(?:оформи|создай)(?:те)? $/u;
+const CARD_OBJECT = /^(?:карточк\p{L}*|базу)$/u;
 /** Слова, допустимые рядом с номерами: связки, «номер», «кандидат», «в базу». */
 const CARD_FILLER = new Set([
-  'и', 'по', 'с', 'до', 'в', 'базу', 'нашу', 'общую', 'пожалуйста', 'тех', 'их', 'под',
+  'и', 'в', 'базу', 'нашу', 'общую', 'пожалуйста', 'тех', 'их', 'под',
 ]);
+/** Связки диапазона: только внутри «с X по Y» / «X по Y» (1952: «добавь по 2» - не номер). */
+const RANGE_FROM = 'с';
+const RANGE_TO = new Set(['по', 'до']);
+/** «Первые N»: количество словом. */
+const FIRST_N = /^перв(?:ые|ых)$/u;
+const COUNT_NUMBERS: Readonly<Record<string, number>> = {
+  два: 2, две: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9,
+  десять: 10,
+};
 const CARD_FILLER_STEMS = /^(?:номер|кандидат|поставщик|карточк|компани)\p{L}*$/u;
 const CARD_ALL = new Set(['все', 'всех']);
 /**
  * Порядковые числительные списка (patch-170): «заведи первого и третьего», «добавь вторую».
  * Основа - номер; окончание любое. Дальше десятого словами номера не называют.
  */
-const ORDINAL_STEMS: ReadonlyArray<readonly [RegExp, number]> = [
-  [/^перв\p{L}*$/u, 1],
-  [/^втор\p{L}*$/u, 2],
-  [/^трет\p{L}*$/u, 3],
-  [/^четверт\p{L}*$/u, 4],
-  [/^пят\p{L}+$/u, 5],
-  [/^шест\p{L}+$/u, 6],
-  [/^седьм\p{L}*$/u, 7],
-  [/^восьм\p{L}*$/u, 8],
-  [/^девят\p{L}+$/u, 9],
-  [/^десят\p{L}+$/u, 10],
-];
+/** Окончания порядковых (1952: «пятнадцать», «пятьсот» - не «пятый»). */
+const ORDINAL_END =
+  '(?:ый|ой|ий|ая|ую|ое|ые|ого|ому|ым|ых|ыми|ья|ью|ье|ьи|ьего|ьему|ьим|ьих|ьей|ей)';
+const ORDINAL_STEMS: ReadonlyArray<readonly [RegExp, number]> = (
+  [
+    ['перв', 1], ['втор', 2], ['трет', 3], ['четверт', 4], ['пят', 5], ['шест', 6], ['седьм', 7],
+    ['восьм', 8], ['девят', 9], ['десят', 10],
+  ] as const
+).map(([stem, value]) => [new RegExp(`^${stem}${ORDINAL_END}$`, 'u'), value] as const);
 /** Окончание порядкового после цифры: «3-го», «1-й», «2-ую», «4-ым». */
 const DIGIT_ORDINAL_END =
   /(\d)\s*-?\s*(?:ый|ий|ой|й|ая|я|ую|ю|ое|е|ого|его|го|ому|ему|му|ым|им|м)(?!\p{L})/gu;
@@ -124,6 +133,8 @@ const CARD_RANGE_MAX = 50;
  */
 export function parseCardCommand(text: string): number[] | 'all' | undefined {
   if (hasNegation(text) || isQuestion(text)) return undefined;
+  // 1952: дробь, время, процент, разряды («1.5», «10:30», «5%», «2 500») - не номера списка.
+  if (/\d\s*[.:%]\s*\d|\d\s*%|\d\s\d{3}(?!\d)/u.test(text)) return undefined;
   const prepared = text
     // «№1» до NFKC: иначе знак становится буквами «No».
     .replace(/№/gu, ' номер ')
@@ -137,30 +148,45 @@ export function parseCardCommand(text: string): number[] | 'all' | undefined {
   const verb = CARD_VERB.exec(`${prepared} `);
   if (verb === null) return undefined;
   const words = prepared.slice(verb[0].length).split(' ').filter((word) => word !== '');
+  if (OBJECT_VERB.test(verb[0]) && !words.some((word) => CARD_OBJECT.test(word))) return undefined;
+  const numberOf = (word: string | undefined): number | undefined => {
+    if (word === undefined) return undefined;
+    if (/^\d{1,3}$/u.test(word)) return Number(word);
+    return ORDINAL_STEMS.find(([stem]) => stem.test(word))?.[1];
+  };
   const numbers: number[] = [];
   let all = false;
   for (let index = 0; index < words.length; index += 1) {
     const word = words[index] ?? '';
-    const ordinal = ORDINAL_STEMS.find(([stem]) => stem.test(word))?.[1];
-    if (ordinal !== undefined) {
-      numbers.push(ordinal);
-    } else if (CARD_ALL.has(word)) {
-      all = true;
-    } else if (/^\d{1,3}$/u.test(word)) {
-      const next = words[index + 2];
-      if (words[index + 1] === 'по' && next !== undefined && /^\d{1,3}$/u.test(next)) {
-        const from = Number(word);
-        const to = Number(next);
-        if (to < from || to - from > CARD_RANGE_MAX) return undefined;
-        for (let n = from; n <= to; n += 1) numbers.push(n);
+    const next = words[index + 1];
+    const value = numberOf(word);
+    if (FIRST_N.test(word) && next !== undefined) {
+      // «Первые 3», «первых три» - с первого по N-й.
+      const count = /^\d{1,2}$/u.test(next) ? Number(next) : COUNT_NUMBERS[next];
+      if (count === undefined) return undefined;
+      for (let n = 1; n <= count; n += 1) numbers.push(n);
+      index += 1;
+    } else if (value !== undefined) {
+      const to = RANGE_TO.has(next ?? '') ? numberOf(words[index + 2]) : undefined;
+      if (RANGE_TO.has(next ?? '') && to === undefined) return undefined;
+      if (to !== undefined) {
+        if (to < value || to - value > CARD_RANGE_MAX) return undefined;
+        for (let n = value; n <= to; n += 1) numbers.push(n);
         index += 2;
       } else {
-        numbers.push(Number(word));
+        numbers.push(value);
       }
+    } else if (word === RANGE_FROM) {
+      // «с» - только начало диапазона: «с 1 по 7», «с первой по седьмую».
+      if (numberOf(next) === undefined || !RANGE_TO.has(words[index + 2] ?? '')) return undefined;
+    } else if (CARD_ALL.has(word)) {
+      all = true;
     } else if (!CARD_FILLER.has(word) && !CARD_FILLER_STEMS.test(word)) {
       return undefined;
     }
   }
+  // Номер строки списка не больше предела списка: «добавь 500» - тираж, а не номер.
+  if (numbers.some((n) => n > CARD_RANGE_MAX)) return undefined;
   if (numbers.length > 0) return [...new Set(numbers)].filter((n) => n > 0);
   return all ? 'all' : undefined;
 }
@@ -189,6 +215,8 @@ const intentSchema = z.object({
   replyAll: z.boolean().optional(),
   /** Когда реплика записана (часы приложения). */
   at: z.string().min(1),
+  /** 1952: когда записана прошлая реплика сотрудника треда (граница «свежих» показов). */
+  prevAt: z.string().optional(),
   /** Ход, к которому запись привязал первый вызов инструмента. */
   turn: z.number().int().optional(),
 });
@@ -207,10 +235,6 @@ export async function noteDiscoveryIntent(
   if (threadId === '') return;
   const cards = cardsField(text);
   const previous = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
-  const afterCards =
-    previous.success &&
-    previous.data.cardsAsked === true &&
-    now.getTime() - Date.parse(previous.data.at) <= DISCOVERY_INTENT_MAX_AGE_MS;
   const reply = parseCardReply(text);
   const record: IntentRecord = {
     // «Заведи 2 в базу» - команда по списку, а не новый поиск для базы (patch-157, .22).
@@ -219,9 +243,9 @@ export async function noteDiscoveryIntent(
     more: hasMoreMarker(text) || hasRepeatMarker(text),
     repeat: hasRepeatMarker(text),
     ...cards,
-    ...(afterCards ? { afterCards: true } : {}),
     ...(reply === undefined ? {} : { reply: reply.decision, replyAll: reply.all }),
     at: now.toISOString(),
+    ...(previous.success ? { prevAt: previous.data.at } : {}),
   };
   // Запись `done`: ретенция уберёт её по сроку хранения состояния.
   await writeState(store, DISCOVERY_INTENT_NAMESPACE, threadId, record, { done: true });
@@ -246,61 +270,176 @@ export async function takeCardCommand(
   const { cards, ...rest } = parsed.data;
   if (cards === undefined || rest.turn !== undefined) return undefined;
   if (now.getTime() - Date.parse(rest.at) > DISCOVERY_INTENT_MAX_AGE_MS) return undefined;
-  const asked = { ...rest, cardsAsked: true };
-  await writeState(store, DISCOVERY_INTENT_NAMESPACE, threadId, asked, { done: true });
+  // 1952: «команда исполнена» не отмечается - модель могла её не подтвердить; к каким
+  // карточкам относится следующий ответ, решает время показа (`prevAt`).
+  await writeState(store, DISCOVERY_INTENT_NAMESPACE, threadId, rest, { done: true });
   return cards;
 }
 
 /**
- * Ответ «да» / «нет» на карточки, которые код показал по «заведи …» ПРОШЛОЙ репликой (patch-157,
- * .22), и сразу его погашение. Только сразу следующая реплика: «да» на другой вопрос модели
- * позже карточек не записывает.
+ * Ответ «да» / «нет» на карточки (patch-157, 1952) реплики текущего хода и сразу его погашение.
+ * К каким карточкам он относится, решает план по `prevAt`: показанные после прошлой реплики
+ * сотрудника (или заново перечисленные кодом) - свежие; к давним ответ сам не применяется.
  */
 export async function takeCardReply(
   store: WorkflowStateStore,
   threadId: string,
   now: Date,
-): Promise<{ decision: 'yes' | 'no'; all: boolean } | undefined> {
+): Promise<CardReply | undefined> {
   const parsed = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
   if (!parsed.success) return undefined;
-  const { reply, replyAll, afterCards, ...rest } = parsed.data;
-  if (reply === undefined || afterCards !== true || rest.turn !== undefined) return undefined;
+  const { reply, replyAll, ...rest } = parsed.data;
+  if (reply === undefined || rest.turn !== undefined) return undefined;
   if (now.getTime() - Date.parse(rest.at) > DISCOVERY_INTENT_MAX_AGE_MS) return undefined;
   await writeState(store, DISCOVERY_INTENT_NAMESPACE, threadId, rest, { done: true });
-  return { decision: reply, all: replyAll === true };
+  return {
+    decision: reply,
+    all: replyAll === true,
+    ...(rest.prevAt === undefined ? {} : { prevAt: rest.prevAt }),
+  };
 }
 
-/** Согласие: «да», «ок», «записывай», «сохраняй», «давай». */
-const YES_WORDS = new Set([
-  'да', 'ага', 'ок', 'окей', 'ok', 'хорошо', 'давай', 'конечно', 'верно', 'записывай',
-  'запиши', 'сохраняй', 'сохрани', 'заводи', 'добавляй',
-]);
-/** Отказ: «нет», «не надо», «отмена», «пока не нужно». */
-const NO_MARKS = new Set(['нет', 'не', 'отмена', 'отмени', 'отменить']);
-const NO_WORDS = new Set([
-  ...NO_MARKS, 'надо', 'нужно', 'пока', 'записывай', 'сохраняй', 'заводи', 'добавляй',
-]);
-/** «Все / всех / обе» - решение для всех карточек; прочие связки. */
-const REPLY_ALL = new Set(['все', 'всех', 'обе', 'оба', 'обеих']);
-const REPLY_FILLER = new Set(['их', 'пожалуйста', 'и']);
+/** Команда «заведи …» реплики текущего хода без погашения; нет - undefined. */
+export async function peekCardCommand(
+  store: WorkflowStateStore,
+  threadId: string,
+): Promise<number[] | 'all' | undefined> {
+  const parsed = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
+  if (!parsed.success || parsed.data.turn !== undefined) return undefined;
+  return parsed.data.cards;
+}
 
-/** Короткий ответ на карточки: только слова согласия или отказа (и «все»); иначе undefined. */
+/** Время прошлой реплики сотрудника треда (по записи текущей); нет - undefined. */
+export async function previousMessageAt(
+  store: WorkflowStateStore,
+  threadId: string,
+): Promise<string | undefined> {
+  const parsed = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
+  return parsed.success ? parsed.data.prevAt : undefined;
+}
+
+/** Короткий ответ на карточки: решение, «по всем», время прошлой реплики сотрудника. */
+export interface CardReply {
+  decision: 'yes' | 'no';
+  all: boolean;
+  prevAt?: string;
+}
+
+/*
+ * Разбор ответа (1952, после независимого разбора 12925f8). Правило: запись - только по
+ * однозначному согласию, отмена - только по явному отказу; сомнение - undefined (ход у модели).
+ * - Согласие: слово согласия («да», «ок»…) или повелительная/неопределённая форма глагола
+ *   записи («сохраняй», «запиши», «добавь», «внести»…) без «не» перед ним.
+ * - Отказ: глагол отмены («отмени», «удали», «убери»), «не» + глагол записи, «не надо/нужно»,
+ *   «ничего/никого/ни одной». Голое «нет» - отказ только без слова «все» (одна карточка).
+ * - «Все/всех/обе/оба» - про все карточки. «Всё» (с ё) - обычно «хватит/всё в порядке»: про
+ *   все карточки только рядом с глаголом записи или отмены.
+ * - Согласие и отказ вместе («нет, всё сохраняй»), «не все», «кроме», вопрос, любое незнакомое
+ *   слово - undefined. Прошедшее время («добавили все») - не повеление: незнакомое слово.
+ */
+
+/** Частицы согласия без глагола. */
+const YES_WORDS = new Set([
+  'да', 'ага', 'угу', 'давай', 'давайте', 'конечно', 'согласен', 'согласна', 'подтверждаю',
+]);
+/**
+ * Оценочные слова: согласие, но рядом с «все» без глагола это сказуемое («все хорошо», «всё
+ * верно», «всё ок») - про все карточки тогда не считается.
+ */
+const EVALUATIVE_WORDS = new Set(['ок', 'окей', 'хорошо', 'верно', 'отлично', 'ладно']);
+/**
+ * Глагол записи: повелительная, неопределённая или «мы»-форма, у каждой основы свои окончания
+ * («запись» - существительное, «добавили» - прошедшее время: не глагол записи).
+ */
+const WRITE_VERB = new RegExp(
+  '^(?:сохран(?:яй|яйте|и|ите|ять|ить|яем|им)|запис(?:ывай|ывайте|ывать|ываем|ать)' +
+    '|запиш(?:и|ите|ем)|добав(?:ь|ьте|ляй|ляйте|лять|ить|ляем|им)|занос(?:и|ите|ить)' +
+    '|занес(?:и|ите|ем|ти)|внос(?:и|ите|ить)|внес(?:и|ите|ем|ти)|завод(?:и|ите|ить)' +
+    '|завед(?:и|ите|ем)|оформл(?:яй|яйте|ять))$',
+  'u',
+);
+/** Глаголы и слова отмены. */
+const CANCEL_WORDS = new Set([
+  'отмена', 'отмени', 'отмените', 'отменить', 'отменяй', 'отменяйте', 'удали', 'удалите',
+  'убери', 'уберите',
+]);
+/** «Ничего / никого / ни одной» - объём отказа по всем, только вместе с «не …» или отменой. */
+const NONE_WORDS = new Set(['ничего', 'никого', 'ни', 'одной', 'одного']);
+/** «Не надо / не нужно» (только после «не»). */
+const NEED_WORDS = new Set(['надо', 'нужно']);
+/** Слова «по всем» (с е). */
+const REPLY_ALL = new Set(['все', 'всех', 'обе', 'оба', 'обеих']);
+/** «Всё» с ё: про все карточки - только с глаголом. */
+const ALL_YO = 'всё';
+/** Служебные слова ответа. */
+const REPLY_FILLER = new Set([
+  'их', 'пожалуйста', 'и', 'в', 'базу', 'карточки', 'карточек', 'показанные', 'указанные',
+  'эти', 'спасибо', 'поставщиков', 'подходят',
+]);
+
+/** Короткий ответ на карточки; сомнение - undefined. */
 export function parseCardReply(text: string): { decision: 'yes' | 'no'; all: boolean } | undefined {
-  const words = normalizeIntentText(text).split(' ').filter((word) => word !== '');
+  if (text.includes('?')) return undefined;
+  // «Всё» отличаем от «все» до нормализации ё.
+  const raw = text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const words = raw.split(' ').filter((word) => word !== '');
   if (words.length === 0) return undefined;
-  const all = words.some((word) => REPLY_ALL.has(word));
-  const plain = (vocabulary: ReadonlySet<string>): boolean =>
-    words.every((word) => vocabulary.has(word) || REPLY_ALL.has(word) || REPLY_FILLER.has(word));
-  // «Не все», «не всех», «не обе» - про часть карточек, а не отказ по всем (patch-170).
-  const partial = words.some(
-    (word, index) => word === 'не' && REPLY_ALL.has(words[index + 1] ?? ''),
-  );
-  if (partial || text.includes('?')) return undefined;
-  if (words.some((word) => NO_MARKS.has(word))) {
-    return plain(NO_WORDS) ? { decision: 'no', all } : undefined;
+  let write = false;
+  let refusal = false;
+  let refusalVerb = false;
+  let evaluative = false;
+  let none = false;
+  /** Неопределённая форма («сохранить») - согласие только с «да» или «все»: одна - вопрос. */
+  let infinitive = false;
+  let no = false;
+  let yes = false;
+  let all = false;
+  let allYo = false;
+  for (const [index, word] of words.entries()) {
+    const before = words[index - 1] ?? '';
+    const after = words[index + 1] ?? '';
+    if (word === 'не') {
+      // «Не все» - про часть карточек; «не» перед чем-то, кроме глагола и «надо», - неясно.
+      if (WRITE_VERB.test(after) || NEED_WORDS.has(after)) continue;
+      return undefined;
+    }
+    const verb = word.replaceAll('ё', 'е');
+    if (WRITE_VERB.test(verb)) {
+      if (before === 'не') refusal = refusalVerb = true;
+      else if (/т[ьи]$/u.test(verb)) infinitive = true;
+      else write = true;
+    } else if (NEED_WORDS.has(word)) {
+      if (before !== 'не') return undefined;
+      refusal = true;
+    } else if (CANCEL_WORDS.has(word)) {
+      refusal = refusalVerb = true;
+    } else if (NONE_WORDS.has(word)) {
+      // «Ничего / никого / ни одной» - только объём отказа; сам отказ - «не …» или отмена.
+      if (word === 'ни' && !NONE_WORDS.has(after)) return undefined;
+      if ((word === 'одной' || word === 'одного') && before !== 'ни') return undefined;
+      none = true;
+    } else if (word === 'нет') no = true;
+    else if (YES_WORDS.has(word)) yes = true;
+    else if (EVALUATIVE_WORDS.has(word)) evaluative = true;
+    else if (REPLY_ALL.has(word)) all = true;
+    else if (word === ALL_YO) allYo = true;
+    else if (!REPLY_FILLER.has(word)) return undefined;
   }
-  if (!words.some((word) => YES_WORDS.has(word))) return undefined;
-  return plain(YES_WORDS) ? { decision: 'yes', all } : undefined;
+  if (infinitive && !write) {
+    if (!yes && !all && !allYo) return undefined;
+    write = true;
+  }
+  // «Всё» - про карточки только при глаголе записи или отмены, иначе это «хватит / в порядке».
+  if (allYo && !write && !refusalVerb) return undefined;
+  const scoped = all || allYo || none;
+  if (none && !refusal) return undefined;
+  if (refusal) return write || yes || evaluative ? undefined : { decision: 'no', all: scoped };
+  if (no) return write || yes || evaluative || scoped ? undefined : { decision: 'no', all: false };
+  // Оценочное слово без глагола записи («хорошо», «ладно», «да, все отлично») - не согласие
+  // на запись: это может быть «всё в порядке». Спросит модель.
+  if (evaluative && !write) return undefined;
+  if (write || yes) return { decision: 'yes', all: scoped };
+  return undefined;
 }
 
 /** Стабильное имя системного блока-принуждения к поиску для базы (patch-154). */

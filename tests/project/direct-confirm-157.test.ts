@@ -33,6 +33,9 @@ const FAKE = 'Завела в базу 3 поставщика.';
 let store = new MemoryWorkflowStateStore();
 let confirms: Array<Record<string, unknown>> = [];
 let segment = 0;
+/** Часы теста: каждая реплика - минутой позже (свежесть показа - по времени, 1952). */
+let tick = 0;
+const at = (): Date => new Date(NOW.getTime() + tick * 60_000);
 
 /** Показ карточек как у настоящего инструмента: запросы и ждущий показ треда. */
 const prepareTool = defineTool<
@@ -54,7 +57,7 @@ const prepareTool = defineTool<
         agentId: 'order-calc',
         ownerUserId: 'u1',
         threadId: THREAD,
-        requestedAt: NOW.toISOString(),
+        requestedAt: new Date(at().getTime() + 1000).toISOString(),
         status: 'shown',
         kind: 'card',
         mode: 'create',
@@ -122,7 +125,8 @@ type Scripted = ReturnType<typeof scriptedRuntime>;
 const YES = say('{"yes":true}');
 
 async function turn(scripted: Scripted, text: string): Promise<string> {
-  await noteDiscoveryIntent(store, THREAD, text, NOW);
+  tick += 1;
+  await noteDiscoveryIntent(store, THREAD, text, at());
   return (await scripted.runtime.run(scripted.spec, THREAD, text)).output;
 }
 
@@ -130,12 +134,13 @@ beforeEach(async () => {
   store = new MemoryWorkflowStateStore();
   confirms = [];
   segment = 0;
+  tick = 0;
   configureToolSummaryGuard({ enabled: false });
   configureDirectToolCall({
     enabled: true,
     planFor: async (_spec, threadId) =>
-      (await directCardsPlan(store, threadId, NOW)) ??
-      (await directConfirmPlan(store, threadId, NOW)),
+      (await directCardsPlan(store, threadId, at())) ??
+      (await directConfirmPlan(store, threadId, at())),
   });
   await shownList(10);
 });
@@ -162,8 +167,8 @@ describe('ответ на карточки кодом', () => {
     configureDirectToolCall({
       enabled: true,
       planFor: async (_spec, threadId) =>
-        (await directCardsPlan(store, threadId, NOW)) ??
-        (await directConfirmPlan(store, threadId, NOW)),
+        (await directCardsPlan(store, threadId, at())) ??
+        (await directConfirmPlan(store, threadId, at())),
     });
     await turn(scripted, 'заведи 3');
     const output = await turn(scripted, 'да');
@@ -173,19 +178,18 @@ describe('ответ на карточки кодом', () => {
     expect(scripted.gateway.requests).toHaveLength(3);
   });
 
-  test('«нет, все» - обе отменены; «да» без «все» при двух - переспрос', async () => {
+  test('«отмени все» при давних - перечень; «да» без «все» при двух - переспрос', async () => {
     const scripted = scriptedRuntime(declaration, {}, [YES, YES, YES]);
     await turn(scripted, 'заведи 1, 2');
     const asked = await turn(scripted, 'да');
     expect(asked).toContain('Ждут ответа 2 карточки');
     expect(confirms).toEqual([]);
     await turn(scripted, 'заведи 4, 5');
-    const output = await turn(scripted, 'нет, все');
-    expect(confirms).toEqual([
-      { requestId: 'tok-2-4', decision: 'cancel' },
-      { requestId: 'tok-2-5', decision: 'cancel' },
-    ]);
-    expect(output).toBe('Карточка tok-2-4 отменена.\nКарточка tok-2-5 отменена.');
+    // 1952: «нет, все» без глагола отмены - неясно (ход модели). «Отмени все», когда кроме
+    // свежих 4 и 5 ждут давние 1 и 2: часть молча не трогаем - перечень всех и вопрос.
+    const output = await turn(scripted, 'отмени все');
+    expect(confirms).toEqual([]);
+    expect(output).toContain('Ждут ответа 4 карточки, показанные раньше');
   });
 
   test('«да» не сразу после карточек - ход модели, ничего не записано', async () => {

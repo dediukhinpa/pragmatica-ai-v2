@@ -1,19 +1,35 @@
 import { z } from 'zod';
-import { readState } from '@business-ai/core';
-import type { JsonObject, WorkflowStateStore } from '@business-ai/core';
+import { DomainError } from '@business-ai/core';
+import type {
+  AgentDeclaration,
+  AnyToolDefinition,
+  JsonObject,
+  WorkflowStateStore,
+} from '@business-ai/core';
 import { cardRequestSchema, pendingSupplierRequest } from '../agents/suppliers/card-request';
-import { SUPPLIER_CARD_REQUEST_NAMESPACE } from '../agents/suppliers/deps';
-import { takeCardReply } from '../supplier-discovery-intent';
+import {
+  SUPPLIER_CARD_REQUEST_NAMESPACE,
+  SUPPLIER_CARD_REQUEST_TTL_MS,
+} from '../agents/suppliers/deps';
+import {
+  DISCOVERY_INTENT_MAX_AGE_MS,
+  normalizeIntentText,
+  takeCardReply,
+} from '../supplier-discovery-intent';
 import { TO_MODEL, type DirectPlan } from './direct-tool-call';
 
 /**
- * План прямого ответа на карточки базы (patch-157, .22): после «заведи N», исполненного кодом,
- * сразу следующая реплика «да» / «нет» (с «все») записывает или отменяет показанные карточки
- * кодом - `confirmSupplierRequest` с requestId каждой ждущей карточки треда. Это тот же путь
- * инструментов, что у модели: владелец, тред, агент показа и право записи проверяет инструмент,
- * идемпотентность - платформа. Модель не участвует, поэтому выдуманного «завела» нет.
- * Ждут несколько карточек, а в ответе нет «все» - код переспрашивает, ничего не записывая.
- * Другие ответы («первую да», «сохрани, но телефон другой») - ход модели, как раньше.
+ * План прямого ответа на карточки базы (patch-157, .22; 1952). Ответ «да» / «нет» (с «все»)
+ * записывает или отменяет кодом - `confirmSupplierRequest` с requestId каждой карточки, тем же
+ * путём инструментов, что у модели: владелец, тред, агент показа и право записи проверяет
+ * инструмент, идемпотентность - платформа. Модель только подтверждает намерение JSON-ответом.
+ *
+ * К каким карточкам относится ответ (1952, после независимого разбора 12925f8): только к
+ * СВЕЖИМ - показанным после прошлой реплики сотрудника или заново перечисленным кодом прошлым
+ * ходом. Давние карточки («да, все» через 20 часов - «всё, хорошо», а не ответ) ответ сам не
+ * трогает: на «да, все» / «сохрани все» код ничего не пишет, а перечисляет ждущие карточки и
+ * спрашивает; следующее сразу за этим «да, все» уже свежее. Сомнение - не писать и спросить.
+ * Последним ждёт ответа не карточка (пачка из файла, заметка) - не перехватываем.
  */
 
 export const DIRECT_CONFIRM_TOOL = 'confirmSupplierRequest';
@@ -22,48 +38,268 @@ export const DIRECT_CONFIRM_FAIL_TEXT =
   'Не получилось записать решение по карточкам: ничего не изменено. Повторите, пожалуйста, ' +
   'ответ.';
 
-/** Ждущие ответа показы карточек треда: токен и название. */
+/** Пространство «карточки заново перечислены кодом» (ключ - тред). */
+export const CARD_REASK_NAMESPACE = 'project:card-reask';
+
+/** Ждущий ответа показ карточки: токен, название и время показа. */
+export interface OpenCard {
+  token: string;
+  name: string;
+  requestedAt: string;
+  /** Правка существующей карточки: её id (у правки в показе нет названия). */
+  targetId?: string;
+}
+
+/** Название карточки базы по id (для перечня правок); null - не найдена. */
+export type CardNameOf = (supplierId: string) => Promise<string | null>;
+
+/** Название правки без найденной карточки: id не показываем. */
+const EDIT_FALLBACK_NAME = 'правка карточки из базы';
+
+/** Записей пространства показов за одно чтение и предел чтений (живых показов немного). */
+const OPEN_SCAN_PAGE = 200;
+const OPEN_SCAN_PAGES_MAX = 25;
+
+/** Открытый показ карточки треда или null (закрыт, другой вид, чужой тред, не разобран). */
+function openCardOf(value: unknown, threadId: string): OpenCard | null {
+  const parsed = cardRequestSchema.safeParse(value);
+  if (!parsed.success) return null;
+  const request = parsed.data;
+  if (request.closedAt !== undefined || request.kind !== 'card') return null;
+  if (request.threadId !== threadId) return null;
+  const targetId = request.mode === 'edit' ? request.targetId : undefined;
+  return {
+    token: request.token,
+    name: request.fields?.name ?? (targetId === undefined ? 'без названия' : EDIT_FALLBACK_NAME),
+    requestedAt: request.requestedAt,
+    ...(targetId === undefined ? {} : { targetId }),
+  };
+}
+
+/**
+ * Ключ «тот же поставщик»: название без кавычек и регистра. Форма собственности остаётся частью
+ * названия: ООО «Текстиль» и ИП Текстиль - разные поставщики.
+ */
+export function sameSupplierKey(name: string): string {
+  return normalizeIntentText(name);
+}
+
+/** Все открытые показы карточек треда (без срока), по времени показа. */
+async function allOpenCards(store: WorkflowStateStore, threadId: string): Promise<OpenCard[]> {
+  const found = new Map<string, OpenCard>();
+  const pending = await pendingSupplierRequest(store, threadId);
+  for (const token of pending === null ? [] : (pending.tokens ?? [pending.token])) {
+    const card = openCardOf(await store.get(SUPPLIER_CARD_REQUEST_NAMESPACE, token), threadId);
+    if (card !== null) found.set(card.token, card);
+  }
+  let after: string | null = null;
+  for (let page = 0; page < OPEN_SCAN_PAGES_MAX; page += 1) {
+    const entries = await store.list(SUPPLIER_CARD_REQUEST_NAMESPACE, after, OPEN_SCAN_PAGE, {
+      openOnly: true,
+    });
+    for (const entry of entries) {
+      const card = openCardOf(entry.value, threadId);
+      if (card !== null) found.set(card.token, card);
+    }
+    if (entries.length < OPEN_SCAN_PAGE) break;
+    after = entries.at(-1)?.key ?? null;
+  }
+  return [...found.values()].sort(
+    (a, b) => a.requestedAt.localeCompare(b.requestedAt) || a.token.localeCompare(b.token),
+  );
+}
+
+/**
+ * Ждущие ответа карточки треда (1952): и показанные прошлыми проходами (модель показывает по
+ * одной), не просроченные (срок запроса карточки), по одной на поставщика - последняя: повторный
+ * показ того же поставщика заменяет прежний, иначе «да, все» записало бы и ошибочную.
+ */
 export async function openCardTokens(
   store: WorkflowStateStore,
   threadId: string,
-): Promise<Array<{ token: string; name: string }>> {
-  const pending = await pendingSupplierRequest(store, threadId);
-  const open: Array<{ token: string; name: string }> = [];
-  for (const token of pending === null ? [] : (pending.tokens ?? [pending.token])) {
-    const request = await readState(
-      store,
-      SUPPLIER_CARD_REQUEST_NAMESPACE,
-      token,
-      cardRequestSchema,
-    );
-    if (request === null || request.closedAt !== undefined || request.kind !== 'card') continue;
-    open.push({ token, name: request.fields?.name ?? 'без названия' });
+  now: Date = new Date(),
+  nameOf?: CardNameOf,
+): Promise<OpenCard[]> {
+  const live = (await allOpenCards(store, threadId)).filter(
+    (card) => now.getTime() - Date.parse(card.requestedAt) <= SUPPLIER_CARD_REQUEST_TTL_MS,
+  );
+  // Новые карточки - по одной на поставщика (последняя). Правки (1952) не схлопываются: у правки
+  // нет названия, а разные правки одной карточки - разные изменения, терять их молча нельзя.
+  const latest = new Map<string, OpenCard>();
+  for (const card of live) {
+    if (card.targetId === undefined) latest.set(sameSupplierKey(card.name), card);
   }
-  return open;
+  const kept = live.filter(
+    (card) => card.targetId !== undefined || latest.get(sameSupplierKey(card.name)) === card,
+  );
+  if (nameOf === undefined) return kept;
+  const named: OpenCard[] = [];
+  for (const card of kept) {
+    if (card.targetId === undefined || card.name !== EDIT_FALLBACK_NAME) named.push(card);
+    else {
+      const name = await nameOf(card.targetId).catch(() => null);
+      named.push(name === null ? card : { ...card, name: `правка «${name}»` });
+    }
+  }
+  return named;
+}
+
+/**
+ * Несколько ждущих правок одной карточки: записывать их разом нельзя (вторая упрётся в
+ * изменённую первой карточку, а «последняя» молча выбросила бы прежние). Переспрос по каждой.
+ */
+export function sameTargetEdits(cards: readonly OpenCard[]): OpenCard[] {
+  const count = new Map<string, number>();
+  for (const card of cards) {
+    if (card.targetId !== undefined) count.set(card.targetId, (count.get(card.targetId) ?? 0) + 1);
+  }
+  return cards.filter((card) => card.targetId !== undefined && (count.get(card.targetId) ?? 0) > 1);
+}
+
+/** Переспрос: несколько правок одной карточки, ничего не записано и не отменено. */
+export function sameTargetText(edits: ReadonlyArray<{ name: string }>): string {
+  const names = edits.map((item, index) => `${index + 1}. ${item.name}`).join('\n');
+  return (
+    `По одной карточке ждут ${edits.length} разные правки:\n${names}\nНичего не записано и не ` +
+    'отменено: ответьте по каждой правке отдельно.'
+  );
+}
+
+/**
+ * Повторный показ того же поставщика закрывает прежние открытые показы треда (1952): ответ по
+ * ним больше ничего не запишет. Данные закрытого запроса стираются, как в терминальном статусе.
+ */
+export async function closeSupersededCards(
+  store: WorkflowStateStore,
+  threadId: string,
+  freshTokens: readonly string[],
+  now: Date,
+): Promise<number> {
+  const open = await allOpenCards(store, threadId);
+  const fresh = open.filter((card) => freshTokens.includes(card.token));
+  let closed = 0;
+  for (const card of open) {
+    // Правки не закрываются: другая правка той же карточки - другое изменение (1952).
+    if (freshTokens.includes(card.token) || card.targetId !== undefined) continue;
+    const key = sameSupplierKey(card.name);
+    const newer = fresh.some(
+      (item) =>
+        item.targetId === undefined &&
+        sameSupplierKey(item.name) === key &&
+        item.requestedAt >= card.requestedAt,
+    );
+    if (!newer) continue;
+    const raw = await store.get(SUPPLIER_CARD_REQUEST_NAMESPACE, card.token);
+    const parsed = cardRequestSchema.safeParse(raw);
+    if (!parsed.success) continue;
+    const { fields: _fields, noteText: _note, ...rest } = parsed.data;
+    const value = { ...rest, status: 'cancelled' as const, closedAt: now.toISOString() };
+    await store.put(SUPPLIER_CARD_REQUEST_NAMESPACE, card.token, value as JsonObject, {
+      done: true,
+    });
+    closed += 1;
+  }
+  return closed;
+}
+
+/** Последним ждёт ответа показ карточки (или ничего); пачка, заметка, «Запомнить?» - нет. */
+export async function lastShowIsCard(
+  store: WorkflowStateStore,
+  threadId: string,
+): Promise<boolean> {
+  const pending = await pendingSupplierRequest(store, threadId);
+  if (pending === null) return true;
+  const parsed = cardRequestSchema.safeParse(
+    await store.get(SUPPLIER_CARD_REQUEST_NAMESPACE, pending.token),
+  );
+  return parsed.success && parsed.data.kind === 'card';
+}
+
+const reaskSchema = z.object({ tokens: z.array(z.string()), at: z.string() });
+
+/**
+ * Свежие карточки: показаны не раньше прошлой реплики сотрудника или перечислены кодом прошлым
+ * ходом, и не давнее срока реплики (`DISCOVERY_INTENT_MAX_AGE_MS`, тот же, что у признаков
+ * реплики): вчерашний показ и ответ «ок» сегодня - не пара «вопрос - ответ».
+ */
+async function freshCards(
+  store: WorkflowStateStore,
+  threadId: string,
+  open: readonly OpenCard[],
+  prevAt: string | undefined,
+  now: Date,
+): Promise<{ cards: OpenCard[]; listed: boolean }> {
+  if (prevAt === undefined) return { cards: [], listed: false };
+  const recent = (at: string): boolean =>
+    at >= prevAt && now.getTime() - Date.parse(at) <= DISCOVERY_INTENT_MAX_AGE_MS;
+  const reask = reaskSchema.safeParse(await store.get(CARD_REASK_NAMESPACE, threadId));
+  const listed = reask.success && recent(reask.data.at) ? reask.data.tokens : [];
+  const cards = open.filter((card) => recent(card.requestedAt) || listed.includes(card.token));
+  // Прошлым ходом код перечислил ждущие и спросил «записать их?»: короткий ответ - про все.
+  return { cards, listed: listed.length > 0 && cards.every((c) => listed.includes(c.token)) };
+}
+
+/** Перечень давних ждущих карточек и вопрос (вместо записи по «да, все» без свежего показа). */
+export function reaskText(open: ReadonlyArray<{ name: string }>): string {
+  const names = open.map((item, index) => `${index + 1}. «${item.name}»`).join('\n');
+  return (
+    `Ждут ответа ${open.length} карточк${open.length === 1 ? 'а' : 'и'}, показанные раньше:\n` +
+    `${names}\nПока ничего не записано и не отменено. Записать их в базу? Ответьте «да, все», ` +
+    '«отмени все» или по каждой карточке.'
+  );
 }
 
 /** Переспрос: ждут несколько карточек, а в ответе не сказано, что про все. */
 export function whichCardText(open: ReadonlyArray<{ name: string }>, yes: boolean): string {
   const names = open.map((item) => `«${item.name}»`).join(', ');
-  const all = yes ? '«да, все»' : '«нет, все»';
+  const all = yes ? '«да, все»' : '«отмени все»';
   return (
     `Ждут ответа ${open.length} карточки: ${names}. Ничего не записано: ответьте ${all} или ` +
     'по каждой карточке отдельно.'
   );
 }
 
-const resultSchema = z.object({ message: z.string() });
+const resultSchema = z.object({ status: z.string().optional(), message: z.string() });
 
-/** Итог: сообщения инструмента по каждой карточке; ошибка любой - объясняет модель. */
-export function confirmAnswer(results: unknown): string | typeof TO_MODEL {
+/** Статусы инструмента, при которых решение по карточке исполнено (записана или отменена). */
+const DONE_STATUSES = new Set(['saved', 'cancelled', 'already_done']);
+
+/**
+ * Итог по каждой карточке (1952): при одной карточке - сообщение инструмента как было; при
+ * нескольких - сколько исполнено и честный перечень неисполненных с причиной. Причины без
+ * повторов: семь одинаковых отказов в праве - одна строка. Неразобранный результат - модель.
+ */
+export function confirmAnswer(
+  results: unknown,
+  names: readonly string[] = [],
+  decision: 'save' | 'cancel' = 'save',
+): string | typeof TO_MODEL {
   if (!Array.isArray(results)) return TO_MODEL;
-  const messages: string[] = [];
+  const parsed: Array<{ status: string; message: string }> = [];
   for (const item of results) {
-    const parsed = resultSchema.safeParse(item);
-    if (!parsed.success) return TO_MODEL;
-    messages.push(parsed.data.message);
+    const one = resultSchema.safeParse(item);
+    if (!one.success) return TO_MODEL;
+    parsed.push({ status: one.data.status ?? '', message: one.data.message });
   }
-  return messages.join('\n');
+  if (parsed.length <= 1 || names.length !== parsed.length) {
+    return parsed.map((item) => item.message).join('\n');
+  }
+  const done = parsed.filter((item) => DONE_STATUSES.has(item.status));
+  const verb = decision === 'save' ? 'Записано в базу' : 'Отменено';
+  if (done.length === parsed.length) {
+    const messages = new Set(parsed.map((item) => item.message));
+    return [`${verb}: ${done.length} из ${parsed.length}.`, ...messages].join('\n');
+  }
+  const failed = parsed
+    .map((item, index) => ({ ...item, name: names[index] ?? '' }))
+    .filter((item) => !DONE_STATUSES.has(item.status));
+  const reasons = [...new Set(failed.map((item) => item.message))];
+  const head =
+    done.length === 0
+      ? `Ни одна из ${parsed.length} карточек не исполнена.`
+      : `${verb}: ${done.length} из ${parsed.length}; не исполнены: ` +
+        `${failed.map((item) => `«${item.name}»`).join(', ')}.`;
+  return [head, ...reasons].join('\n');
 }
 
 /**
@@ -81,25 +317,132 @@ export function confirmReplyText(decision: 'save' | 'cancel', count: number): st
   );
 }
 
-/** План хода или undefined: это не короткий ответ на карточки, показанные кодом. */
+/** План хода или undefined: это не ответ на ждущие карточки. */
 export async function directConfirmPlan(
   store: WorkflowStateStore,
   threadId: string,
   now: Date,
+  nameOf?: CardNameOf,
 ): Promise<DirectPlan | undefined> {
   const reply = await takeCardReply(store, threadId, now);
   if (reply === undefined) return undefined;
-  const open = await openCardTokens(store, threadId);
+  if (!(await lastShowIsCard(store, threadId))) return undefined;
+  const open = await openCardTokens(store, threadId, now, nameOf);
   if (open.length === 0) return undefined;
+  const found = await freshCards(store, threadId, open, reply.prevAt, now);
+  const fresh = found.cards;
+  // После перечня короткое «да» - про все перечисленные; короткое «нет» - нет: отмена только по
+  // явному «отмени все» (сомнение - не отменять).
+  const all = reply.all || (found.listed && reply.decision === 'yes');
+  const decision = reply.decision === 'yes' ? 'save' : 'cancel';
+  // «По всем», а кроме свежих ждут и другие (давние, переделанные): часть молча не пишем -
+  // перечисляем все ждущие и спрашиваем. Нет свежих - то же, только по ответу «по всем».
+  const others = open.some((card) => !fresh.includes(card));
+  if (fresh.length === 0 || (all && others)) {
+    if (!all) return undefined;
+    await store.put(CARD_REASK_NAMESPACE, threadId, {
+      tokens: open.map((item) => item.token),
+      at: now.toISOString(),
+    });
+    return {
+      tool: DIRECT_CONFIRM_TOOL,
+      failText: DIRECT_CONFIRM_FAIL_TEXT,
+      confirm: confirmReplyText(decision, open.length),
+      onDeclined: () => store.delete(CARD_REASK_NAMESPACE, threadId),
+      reply: reaskText(open),
+      answer: () => TO_MODEL,
+    };
+  }
+  const names = fresh.map((item) => item.name);
   const base = {
     tool: DIRECT_CONFIRM_TOOL,
-    answer: confirmAnswer,
+    answer: (results: unknown) => confirmAnswer(results, names, decision),
     failText: DIRECT_CONFIRM_FAIL_TEXT,
   };
-  if (open.length > 1 && !reply.all) {
-    return { ...base, reply: whichCardText(open, reply.decision === 'yes') };
+  if (fresh.length > 1 && !all) {
+    return { ...base, reply: whichCardText(fresh, reply.decision === 'yes') };
   }
-  const decision = reply.decision === 'yes' ? 'save' : 'cancel';
-  const calls: JsonObject[] = open.map((item) => ({ requestId: item.token, decision }));
-  return { ...base, calls, confirm: confirmReplyText(decision, open.length) };
+  const doubled = sameTargetEdits(fresh);
+  if (doubled.length > 0) return { ...base, reply: sameTargetText(doubled) };
+  const calls: JsonObject[] = fresh.map((item) => ({ requestId: item.token, decision }));
+  return { ...base, calls, confirm: confirmReplyText(decision, fresh.length) };
+}
+
+const modelInputSchema = z.object({ requestId: z.string().optional(), decision: z.string() });
+
+/** Ошибка для модели: ответ без id при нескольких ждущих карточках треда. */
+export function severalOpenText(open: readonly OpenCard[]): string {
+  const list = open.map((item) => `${item.token} - ${item.name}`).join('; ');
+  return (
+    `Ждут ответа ${open.length} карточек, ничего не записано. Вызови инструмент отдельно для ` +
+    `каждой, о которой ответил сотрудник, с её requestId: ${list}. Внутренние id сотруднику ` +
+    'не показывай.'
+  );
+}
+
+/** Инструменты показа карточек: после показа прежние показы того же поставщика закрываются. */
+const SHOW_TOOLS = new Set(['prepareSupplierCard', 'prepareDiscoveredSupplierCards']);
+const shownOutputSchema = z.object({
+  requestId: z.string().optional(),
+  results: z.array(z.object({ requestId: z.string().optional() })).optional(),
+});
+
+/** Токены показов из результата инструмента показа. */
+function shownTokens(output: unknown): string[] {
+  const parsed = shownOutputSchema.safeParse(output);
+  if (!parsed.success) return [];
+  const one = parsed.data.requestId === undefined ? [] : [parsed.data.requestId];
+  const many = (parsed.data.results ?? []).flatMap((item) =>
+    item.requestId === undefined ? [] : [item.requestId],
+  );
+  return [...one, ...many];
+}
+
+/**
+ * Путь через модель (1952): «да сохранять все» - модель звала `confirmSupplierRequest` без
+ * requestId по разу на карточку, то есть с одними и теми же аргументами. Инструмент без id
+ * видит только показы последнего прохода (здесь - одну карточку из семи), повтор с тем же ключом
+ * возвращал сохранённый результат, а защита от повторов на третьем вызове останавливала ход
+ * («действие уже выполнено»). Обёртка: без id при нескольких ждущих карточках треда - ошибка
+ * (не результат, не кэшируется) с перечнем карточек. Последним ждёт пачка или заметка - вызов
+ * идёт в инструмент как был. Показ карточки закрывает прежние показы того же поставщика.
+ */
+export function withThreadCardConfirm(
+  declaration: AgentDeclaration,
+  store: WorkflowStateStore,
+): AgentDeclaration {
+  const tools = declaration.tools.map((tool): AnyToolDefinition => {
+    if (SHOW_TOOLS.has(tool.name)) {
+      return {
+        ...tool,
+        execute: async (input, deps, context) => {
+          const output = await tool.execute(input, deps, context);
+          const tokens = shownTokens(output);
+          if (tokens.length > 0) {
+            // Закрытие прежних вторично: сбой не отменяет показ.
+            await closeSupersededCards(store, context.threadId, tokens, new Date()).catch(
+              () => 0,
+            );
+          }
+          return output;
+        },
+      };
+    }
+    if (tool.name !== DIRECT_CONFIRM_TOOL) return tool;
+    return {
+      ...tool,
+      execute: async (input, deps, context) => {
+        const parsed = modelInputSchema.safeParse(input);
+        const noId = parsed.success && parsed.data.requestId === undefined;
+        if (noId && parsed.data.decision !== 'unclear') {
+          if (await lastShowIsCard(store, context.threadId)) {
+            const open = await openCardTokens(store, context.threadId);
+            if (open.length > 1) throw new DomainError('invalid_input', severalOpenText(open));
+          }
+        }
+        return tool.execute(input, deps, context);
+      },
+    };
+  });
+  return { ...declaration, tools };
 }

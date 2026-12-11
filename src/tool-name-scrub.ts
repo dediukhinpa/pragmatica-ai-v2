@@ -61,6 +61,56 @@ export function scrubToolNames(text: string): string {
   });
 }
 
+/**
+ * Внутренние идентификаторы (1952, бой .32): модель показала сотруднику таблицу с колонкой
+ * requestId и токенами показов карточек. Словарь имён инструментов их не знает: это имена
+ * полей и значения. Имя поля camelCase на Id/Ids заменяется везде. Значение (хэш-токен 16-64
+ * шестнадцатеричных знака с буквой и цифрой, можно с префиксом `req-`/`ext-`, или UUID)
+ * вырезается ТОЛЬКО в строке, где стоит такое имя поля (таблица, «requestId: …»): сам по себе
+ * такой же вид бывает у артикула или части ссылки, их не трогаем. Внутри ссылок не режем никогда.
+ */
+const ID_FIELD = /(?<![A-Za-z0-9_/.=?&#-])[a-z][a-z0-9]*Ids?(?![A-Za-z0-9_/.=?&#-])/gu;
+const ID_VALUE = new RegExp(
+  '(?<![\\p{L}\\p{N}_/.=?&#:%-])(?:' +
+    '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' +
+    '|(?:[a-z]{2,8}-)?(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{16,64}' +
+    ')(?![\\p{L}\\p{N}_/.=?&#%-])',
+  'giu',
+);
+/** Ссылка в строке: значения внутри неё не трогаются. */
+const URL_PART = /\b(?:https?:\/\/|www\.)\S+/giu;
+/** Чем заменяется имя поля-идентификатора. */
+export const ID_FIELD_REPLACEMENT = 'номер';
+/** Пустые обрамления, оставшиеся от вырезанного значения: `` , «», "", (). */
+const EMPTY_WRAP = /``|«»|""|\(\s*\)/gu;
+
+/** Строка без значений-id вне ссылок. */
+function scrubLineValues(line: string): string {
+  let out = '';
+  let last = 0;
+  for (const match of line.matchAll(URL_PART)) {
+    out += line.slice(last, match.index).replace(ID_VALUE, '') + match[0];
+    last = match.index + match[0].length;
+  }
+  out += line.slice(last).replace(ID_VALUE, '');
+  return out === line ? line : out.replace(EMPTY_WRAP, '');
+}
+
+/** Текст без внутренних идентификаторов: поле - «номер», значение в его строке вырезается. */
+export function scrubInternalIds(text: string): string {
+  const lines = text.split('\n');
+  // Таблица: имя поля в шапке - значения вырезаются во всех строках этой таблицы.
+  let inTable = false;
+  const out = lines.map((line) => {
+    const hasField = line.match(ID_FIELD) !== null;
+    const tableRow = line.trimStart().startsWith('|');
+    inTable = tableRow && (inTable || hasField);
+    const fields = line.replace(ID_FIELD, ID_FIELD_REPLACEMENT);
+    return hasField || inTable ? scrubLineValues(fields) : fields;
+  });
+  return out.join('\n');
+}
+
 /** Для тестов: забыть имена. */
 export function resetToolNames(): void {
   known.clear();
