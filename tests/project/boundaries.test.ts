@@ -33,6 +33,7 @@ const OWNED_ROOT_FILES = [
   'blank-specification.ts',
   'template-fill-report.ts',
   'value-sources.ts',
+  'web-contact-lines.ts',
   'document-places.ts',
   'docx-pages-client.ts',
   'docx-pages-prompt.ts',

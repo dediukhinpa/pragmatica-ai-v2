@@ -1,6 +1,7 @@
 import { DomainError, stableHash } from '@business-ai/core';
 import type { Clock } from '@business-ai/core';
 import {
+  checkedContacts,
   MAX_CONTACTS,
   MAX_SUPPLY_ITEMS,
   cardStatuses,
@@ -255,7 +256,8 @@ export function contactsToAppend(
   card: Pick<SupplierCard, 'contacts'>,
   incoming: readonly IncomingContact[] | undefined,
 ): { append: IncomingContact[]; skipped: number } {
-  const known = contactKeys(card.contacts);
+  // patch-172: контакт из интернета не мешает CRM: такой же из CRM ложится и подтверждает его.
+  const known = contactKeys(checkedContacts(card.contacts));
   const fresh: IncomingContact[] = [];
   for (const contact of incoming ?? []) {
     const keys = [...contactKeys([contact])];

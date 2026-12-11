@@ -24,10 +24,12 @@ import {
 import type { FilledValue, ListFill, ListFillField } from './supplier-list-fill';
 import {
   hostsOverlap,
+  phoneKey,
   siteHostKey,
   underHost,
   type SupplierSiteOwners,
 } from './supplier-site-owners';
+import { plausibleWorkPhone } from './web-contact-lines';
 
 /**
  * Запись найденного дозаполнением в карточки поставщиков (patch-171, решение владельца 11.12).
@@ -51,6 +53,11 @@ import {
 
 /** Пространство состояния записей: ключ - время записи, поставщик и поле. */
 export const CARD_FILL_NAMESPACE = 'supplier-card-web-fill';
+/**
+ * Откаченные значения (patch-172): ключ - поставщик, поле и значение. Откаченное повторно не
+ * пишется - ни этим ходом, ни следующим дозаполнением. Без `done`: ретенция его не трогает.
+ */
+export const CARD_FILL_ROLLED_NAMESPACE = 'supplier-card-web-fill-rolled';
 /** Действие в журнале аудита (id и поля, без значений). */
 export const CARD_FILL_AUDIT_ACTION = 'suppliers.web_fill';
 /** Действие отката в журнале аудита. */
@@ -79,6 +86,9 @@ export const SKIP_REASONS = {
   other_domain: 'страница или почта не на сайте из карточки',
   ambiguous: 'тот же сайт или почта у другой карточки',
   filled: 'в карточке уже есть',
+  unconfirmed_line: 'на странице нет явной подписи, что это контакт самой компании',
+  not_work_phone: 'не похоже на рабочий номер компании (мобильный или заглушка)',
+  rolled_back: 'запись отсюда уже откатывали - повторно не пишется',
   not_card_field: 'в карточку не пишется (про товар заявки или без места для пометки)',
   invalid: 'карточка не прошла проверку',
   failed: 'сбой записи',
@@ -189,6 +199,8 @@ export function planCardFill(
   values: readonly FilledValue[],
   sharedSite: boolean,
   othersEmails: ReadonlySet<string> = new Set(),
+  othersPhones: ReadonlySet<string> = new Set(),
+  rolled: ReadonlySet<string> = new Set(),
 ): { planned: Planned[]; skipped: SupplierWriteResult['skipped'] } {
   const planned: Planned[] = [];
   const skipped: SupplierWriteResult['skipped'] = [];
@@ -207,7 +219,11 @@ export function planCardFill(
     else if (field === 'email' && !underHost(emailHost(value), host)) reason = 'other_domain';
     else if (value === '') reason = 'invalid';
     else if (cardHas(card, field)) reason = 'filled';
+    else if (found.writable !== true) reason = 'unconfirmed_line';
+    else if (field === 'phone' && !plausibleWorkPhone(value)) reason = 'not_work_phone';
     else if (field === 'email' && othersEmails.has(value)) reason = 'ambiguous';
+    else if (field === 'phone' && othersPhones.has(phoneKey(value))) reason = 'ambiguous';
+    else if (rolled.has(rolledKey(card.id, field, value))) reason = 'rolled_back';
     else if (planned.some((item) => item.field === field)) continue;
     if (reason === undefined) planned.push({ field, value, found });
     else skipped.push({ field, reason });
@@ -268,13 +284,60 @@ async function emailOfOther(
   return owners.some((card) => card.id !== supplierId);
 }
 
-/** Записать одну карточку; при конфликте версии - один повтор от свежей. */
+/** Ключ откаченного значения: поставщик, поле, значение (телефон - по 10 цифрам). */
+export function rolledKey(supplierId: string, field: CardFillField, value: string): string {
+  return joinKey(supplierId, field, field === 'phone' ? phoneKey(value) : value);
+}
+
+/** Откаченные значения среди найденного для этой карточки. */
+async function rolledOf(
+  deps: CardFillWriteDeps,
+  supplierId: string,
+  values: readonly FilledValue[],
+): Promise<Set<string>> {
+  const rolled = new Set<string>();
+  for (const found of values) {
+    if (found.field !== 'phone' && found.field !== 'email') continue;
+    const value = cleanValue(found.field, found.value);
+    const key = rolledKey(supplierId, found.field, value);
+    if ((await deps.state.get(CARD_FILL_ROLLED_NAMESPACE, key)) !== null) rolled.add(key);
+  }
+  return rolled;
+}
+
+/** Телефоны, которые уже есть у другой карточки (по 10 цифрам). */
+async function othersPhonesOf(
+  deps: CardFillWriteDeps,
+  supplierId: string,
+  values: readonly FilledValue[],
+): Promise<Set<string>> {
+  const taken = new Set<string>();
+  for (const found of values) {
+    if (found.field !== 'phone') continue;
+    const owners = await deps.siteOwners.idsWithPhone(found.value, EMAIL_OWNERS_LIMIT);
+    if (owners.some((id) => id !== supplierId)) taken.add(phoneKey(found.value));
+  }
+  return taken;
+}
+
+/** Кто и в каком ходе пишет: для журнала записей. */
+interface WriteTurn {
+  context: ToolContext;
+  actor: string;
+  requestId: string | undefined;
+}
+
+/**
+ * Записать одну карточку; при конфликте версии - один повтор от свежей. Журнал для отката
+ * пишется ДО сохранения карточки: сохранение без журнала откатить было бы нечем. Не
+ * сохранилось - записи журнала убираются.
+ */
 async function writeCard(
   deps: CardFillWriteDeps,
   supplierId: string,
   values: readonly FilledValue[],
   listed: readonly SupplierCard[],
-  updatedBy: string,
+  turn: WriteTurn,
 ): Promise<{ result: SupplierWriteResult; planned: Planned[]; at: string }> {
   for (let attempt = 0; ; attempt += 1) {
     const card = await deps.suppliers.getCard(supplierId);
@@ -288,8 +351,10 @@ async function writeCard(
       const email = found.field === 'email' ? normalizeEmail(found.value) : '';
       if (email !== '' && (await emailOfOther(deps, supplierId, email))) othersEmails.add(email);
     }
+    const othersPhones = await othersPhonesOf(deps, supplierId, values);
+    const rolled = await rolledOf(deps, supplierId, values);
     const shared = await siteShared(deps, card, listed);
-    const plan = planCardFill(card, values, shared, othersEmails);
+    const plan = planCardFill(card, values, shared, othersEmails, othersPhones, rolled);
     const planned = plan.planned;
     const done = (written: CardFillField[], at: string) => ({
       result: { supplierId, written, skipped: plan.skipped },
@@ -303,33 +368,36 @@ async function writeCard(
       return { result: { supplierId, written: [], skipped: plan.skipped }, planned: [], at: '' };
     }
     const at = deps.clock.now().toISOString();
+    const keys = await journalWrites(deps, turn, supplierId, planned, at);
     try {
       // Версия - та, на которой проверена пустота: изменили между чтением и записью - заново.
       await deps.suppliers.saveCard(
-        { ...next, updatedBy, updatedAt: at },
+        { ...next, updatedBy: turn.actor, updatedAt: at },
         card.updatedAt === undefined ? {} : { expectedUpdatedAt: card.updatedAt },
       );
-      return done(
-        planned.map((item) => item.field),
-        at,
-      );
     } catch (error) {
+      for (const key of keys) await deps.state.delete(CARD_FILL_NAMESPACE, key);
       const conflict = error instanceof DomainError && error.code === 'conflict';
       if (!conflict || attempt >= CONFLICT_RETRIES) throw error;
+      continue;
     }
+    await auditWrite(deps, turn, supplierId, planned, at);
+    return done(
+      planned.map((item) => item.field),
+      at,
+    );
   }
 }
 
-/** Записи для отката и аудит; сбой журнала запись не отменяет, но виден в логе. */
-async function recordWrites(
+/** Журнал записей для отката (до сохранения карточки); возвращает ключи записей. */
+async function journalWrites(
   deps: CardFillWriteDeps,
-  context: ToolContext,
-  actor: string,
-  requestId: string | undefined,
+  turn: WriteTurn,
   supplierId: string,
   planned: readonly Planned[],
   at: string,
-): Promise<void> {
+): Promise<string[]> {
+  const keys: string[] = [];
   for (const item of planned) {
     const record: CardFillRecord = {
       supplierId,
@@ -340,14 +408,28 @@ async function recordWrites(
       checkedAt: item.found.checkedAt,
       writtenAt: at,
       previous: 'empty',
-      actor,
-      agent: context.agentId,
-      operationId: context.operationId,
-      ...(requestId === undefined ? {} : { requestId }),
+      actor: turn.actor,
+      agent: turn.context.agentId,
+      operationId: turn.context.operationId,
+      ...(turn.requestId === undefined ? {} : { requestId: turn.requestId }),
     };
+    const key = cardFillKey(record);
     // Без `done`: ретенция живое состояние не трогает, откат возможен и через месяцы.
-    await deps.state.put(CARD_FILL_NAMESPACE, cardFillKey(record), toStoredJson(record));
+    await deps.state.put(CARD_FILL_NAMESPACE, key, toStoredJson(record));
+    keys.push(key);
   }
+  return keys;
+}
+
+/** Аудит записанного; сбой журнала аудита запись не отменяет, но виден в логе. */
+async function auditWrite(
+  deps: CardFillWriteDeps,
+  turn: WriteTurn,
+  supplierId: string,
+  planned: readonly Planned[],
+  at: string,
+): Promise<void> {
+  const { context, actor } = turn;
   try {
     await deps.audit?.append(
       {
@@ -394,10 +476,8 @@ export async function writeListFillToCards(
       continue;
     }
     try {
-      const done = await writeCard(deps, item.supplierId, item.values, listed, actor);
-      if (done.planned.length > 0 && done.result.written.length > 0) {
-        await recordWrites(deps, context, actor, requestId, item.supplierId, done.planned, done.at);
-      }
+      const turn = { context, actor, requestId };
+      const done = await writeCard(deps, item.supplierId, item.values, listed, turn);
       suppliers.push(done.result);
     } catch (error) {
       deps.log?.(CARD_FILL_FAILED_EVENT, {
@@ -552,6 +632,16 @@ export async function rollbackCardFills(
         break;
       }
       const at = deps.clock.now().toISOString();
+      const rolled: CardFillRecord = {
+        ...record,
+        rolledBackAt: at,
+        rollback: outcome === 'done_before' ? 'missing' : outcome,
+      };
+      // Журнал отката - ДО сохранения карточки (patch-172), вместе с запретом повторной записи
+      // этого значения. Карточка не сохранилась - журнал возвращается как был.
+      await deps.state.put(CARD_FILL_NAMESPACE, key, toStoredJson(rolled));
+      const forbid = rolledKey(record.supplierId, record.field, record.value);
+      await deps.state.put(CARD_FILL_ROLLED_NAMESPACE, forbid, toStoredJson({ at, key }));
       try {
         if (card !== null && next !== null && outcome === 'removed') {
           await deps.suppliers.saveCard(
@@ -560,16 +650,11 @@ export async function rollbackCardFills(
           );
         }
       } catch (error) {
+        await deps.state.put(CARD_FILL_NAMESPACE, key, toStoredJson(record));
         const conflict = error instanceof DomainError && error.code === 'conflict';
         if (conflict && attempt < CONFLICT_RETRIES) continue;
         throw error;
       }
-      const rolled: CardFillRecord = {
-        ...record,
-        rolledBackAt: at,
-        rollback: outcome === 'done_before' ? 'missing' : outcome,
-      };
-      await deps.state.put(CARD_FILL_NAMESPACE, key, toStoredJson(rolled));
       await deps.audit?.append(
         {
           at,

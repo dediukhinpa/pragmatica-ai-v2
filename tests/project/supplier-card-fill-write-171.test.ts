@@ -57,8 +57,10 @@ function entryOf(id: string): ShortlistEntry {
   return { supplierId: id, name: `Поставщик ${id}`, sources: [], score: 1, references: [] };
 }
 
+/** Найденное значение; телефон и почта - из подписанной строки (`writable`), как у сайта. */
 function found(field: FilledValue['field'], value: string, url: string): FilledValue {
-  return { field, value, quote: value, url, checkedAt: CHECKED_AT };
+  const base: FilledValue = { field, value, quote: value, url, checkedAt: CHECKED_AT };
+  return field === 'phone' || field === 'email' ? { ...base, writable: true } : base;
 }
 
 function employee(operation = 'op-fill'): ToolContext {

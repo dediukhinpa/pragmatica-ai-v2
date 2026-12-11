@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  isWebFillContact,
   CONTACT_ROLES,
   DEFAULT_SUPPLIER_STATUS,
   SINGLE_CONTACT_ROLES,
@@ -351,7 +352,10 @@ function upsertContacts(
     if (found === undefined) {
       result.push(contact);
     } else {
-      result[index] = { ...found, ...contact, isPrimary: found.isPrimary || contact.isPrimary };
+      const merged = { ...found, ...contact, isPrimary: found.isPrimary || contact.isPrimary };
+      // patch-172: правка человеком подтверждает контакт из интернета - пометка снимается.
+      if (isWebFillContact(found) && contact.source === undefined) delete merged.source;
+      result[index] = merged;
     }
     const keep = index < 0 ? result.length - 1 : index;
     // Контакт, объявленный основным, снимает отметку с остальных.

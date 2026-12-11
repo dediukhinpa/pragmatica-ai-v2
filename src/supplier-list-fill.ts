@@ -20,6 +20,7 @@ import {
   type CardFillWriteDeps,
 } from './supplier-card-fill-write';
 import { deriveDiscoveredFacts, isCorporateRoleMailbox } from './supplier-discovery';
+import { writableValue } from './web-contact-lines';
 
 /**
  * Дозаполнить список поставщиков из интернета (patch-167, клиент: «не хочу сам искать»).
@@ -63,6 +64,12 @@ export interface FilledValue {
   url: string;
   /** Когда страницу прочитали (ISO 8601). */
   checkedAt: string;
+  /**
+   * Только телефон и почта (patch-172): каждая строка страниц сайта, где значение стоит, явно
+   * подписана как контакт самой компании (`web-contact-lines.ts`). Без признака в карточку не
+   * пишется - только показывается.
+   */
+  writable?: true | undefined;
 }
 
 /**
@@ -190,6 +197,11 @@ export function contactValuesFrom(
   if (domain === '') return [];
   const values: FilledValue[] = [];
   const seen = new Set<string>();
+  // Все строки страниц сайта: значение пишется, только если годится КАЖДАЯ его строка.
+  const allLines = pages
+    .filter((page) => registrableDomain(page.url) === domain)
+    .map((page) => linesOf(page));
+  const mark = (ok: boolean): { writable?: true } => (ok ? { writable: true } : {});
   for (const page of pages) {
     if (registrableDomain(page.url) !== domain) continue;
     const facts = deriveDiscoveredFacts({
@@ -205,7 +217,13 @@ export function contactValuesFrom(
         const quote = lines.find((line) => line.replace(/\D/gu, '').includes(tail));
         if (tail.length < PHONE_TAIL_DIGITS || quote === undefined || seen.has(tail)) continue;
         seen.add(tail);
-        values.push({ field: 'phone', value: phone, quote, url: page.url, checkedAt });
+        const ok = writableValue(
+          allLines,
+          (line) => line.replace(/\D/gu, '').includes(tail),
+          'phone',
+          name,
+        );
+        values.push({ field: 'phone', value: phone, quote, url: page.url, checkedAt, ...mark(ok) });
       }
     }
     if (missing.has('email')) {
@@ -216,7 +234,13 @@ export function contactValuesFrom(
         const quote = lines.find((line) => line.toLowerCase().includes(address));
         if (quote === undefined) continue;
         seen.add(address);
-        values.push({ field: 'email', value: email, quote, url: page.url, checkedAt });
+        const ok = writableValue(
+          allLines,
+          (line) => line.toLowerCase().includes(address),
+          'email',
+          name,
+        );
+        values.push({ field: 'email', value: email, quote, url: page.url, checkedAt, ...mark(ok) });
       }
     }
   }
