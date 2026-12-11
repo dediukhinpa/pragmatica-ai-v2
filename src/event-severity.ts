@@ -118,6 +118,10 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   own_signatory_refused: 'warning',
   own_signatory_not_found: 'warning',
   own_signatory_substituted: 'info',
+  // «М.П.» поставщика по просьбе сотрудника: отказ (нет просьбы, сервис не смог) - документ не
+  // собран, модель отвечает сотруднику; убрано - только числа.
+  seller_seal_refused: 'warning',
+  seller_seal_removed: 'info',
   // Этап 8y: подписант нашей стороны назван сотрудником для одного договора (запись юрлица не
   // меняется); файл с неподставленными значениями не отправлен (fail closed, значений в поле нет);
   // в тексте инструмента найдены слова «токен/метка» (только счётчик, текст не меняется).

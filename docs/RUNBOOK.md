@@ -2287,6 +2287,7 @@ measure() {
     -v "$SRC/src/kit/domain/errors.owned.ts:/app/project/src/kit/domain/errors.owned.ts:ro" \
     -v "$SRC/src/kit/ports/contract-amender.ts:/app/project/src/kit/ports/contract-amender.ts:ro" \
     -v "$SRC/src/seal-request-intent.ts:/app/project/src/seal-request-intent.ts:ro" \
+    -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
@@ -2611,6 +2612,7 @@ measure() {
     -v "$SRC/src/kit/domain/errors.owned.ts:/app/project/src/kit/domain/errors.owned.ts:ro" \
     -v "$SRC/src/kit/ports/contract-amender.ts:/app/project/src/kit/ports/contract-amender.ts:ro" \
     -v "$SRC/src/seal-request-intent.ts:/app/project/src/seal-request-intent.ts:ro" \
+    -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
@@ -2897,6 +2899,7 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/errors.owned.ts:/app/project/src/kit/domain/errors.owned.ts:ro" \
   -v "$SRC/src/kit/ports/contract-amender.ts:/app/project/src/kit/ports/contract-amender.ts:ro" \
   -v "$SRC/src/seal-request-intent.ts:/app/project/src/seal-request-intent.ts:ro" \
+  -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro" \
   -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro"
   -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro"
   -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro"

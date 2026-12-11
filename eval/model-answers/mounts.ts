@@ -139,6 +139,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/kit/domain/errors.owned.ts',
   'src/kit/ports/contract-amender.ts',
   'src/seal-request-intent.ts',
+  'src/seal-confirmations.ts',
   'src/intent-strictness.ts',
   'src/whole-file-reading.ts',
   'src/agents/order-calc/request-title.ts',

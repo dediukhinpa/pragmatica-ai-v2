@@ -1,0 +1,74 @@
+--- tests/application/agents/documents-seller-seal.test.ts
++++ tests/application/agents/documents-seller-seal.test.ts
+@@ -1,4 +1,4 @@
+-import { beforeEach, describe, expect, test } from 'bun:test';
++import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+ import { MemoryContractAmender } from '../../../src/adapters/memory/contract-amender';
+ import { createToolContext, type RenderRequest } from '@business-ai/core';
+ import { CONTRACT_TEMPLATES } from '../../../src/application/agents/documents/template-registry';
+@@ -12,6 +12,8 @@
+ import { SellerSealRefusedError } from '../../../src/domain/errors.owned';
+ import type { RemoveSellerSealResult } from '../../../src/ports/contract-amender';
+ import { buildDocument, buildDocumentsDeps } from './support';
++import { clearPragmatikaRuntime, setPragmatikaRuntime } from '../../src/runtime';
++import type { PragmatikaRuntime } from '../../src/runtime';
+ 
+ /**
+  * «М.П.» поставщика по просьбе сотрудника: флаг модели `seller_no_seal` сверяется с репликами
+@@ -56,6 +58,23 @@
+ 
+ const say = (text: string): Promise<void> => noteEmployeeMessage(deps.state, THREAD, text);
+ 
++afterEach(() => clearPragmatikaRuntime());
++
++/** История треда: вопрос агента об М.П. и следующий за ним ответ сотрудника. */
++function historyWith(question: string, reply: string): void {
++  const now = new Date('2026-12-11T08:00:00Z');
++  const agent = { role: 'agent' as const, text: question, at: new Date(now.getTime() - 60_000) };
++  const user = { role: 'user' as const, text: reply, at: now };
++  setPragmatikaRuntime({
++    clock: { now: () => now },
++    conversationHistory: {
++      async search() {
++        return [{ message: agent, before: [], after: [user], score: 1 }];
++      },
++    },
++  } as unknown as PragmatikaRuntime);
++}
++
+ describe('applySellerNoSeal', () => {
+   test('без флага шаблон и сервис не трогаются, даже если сотрудник просил', async () => {
+     await say('убери М.П. у поставщика');
+@@ -101,6 +120,32 @@
+     }
+   });
+ 
++  test('«да» на вопрос агента об М.П. - просьба; тот же ответ без вопроса - отказ', async () => {
++    await say('а можно без печати?');
++    await say('да, убери');
++    await expect(
++      applySellerNoSeal(host, template(), undefined, withFlag, THREAD),
++    ).rejects.toMatchObject({ code: 'invalid_input' });
++    historyWith('Убрать «М.П.» у поставщика?', 'Да, убери');
++    const out = await applySellerNoSeal(host, template(), undefined, withFlag, THREAD);
++    expect(decode(out.content)).not.toContain(SUPPLIER_LINE);
++    historyWith('Отправить договор на согласование?', 'Да, убери');
++    await expect(
++      applySellerNoSeal(host, template(), undefined, withFlag, THREAD),
++    ).rejects.toMatchObject({ code: 'invalid_input' });
++  });
++
++  test('у поставщика отметки нет - модели сказано, что убирать нечего', async () => {
++    await say('убери М.П. у поставщика');
++    const bare = {
++      path: 'x.docx',
++      content: encode(['Заказчик:', OUR_LINE, 'Поставщик:', '{{seller_directorName}}'].join('\n')),
++    };
++    await expect(
++      applySellerNoSeal(host, bare, undefined, withFlag, THREAD),
++    ).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('нечего') });
++  });
++
+   test('отказ сервиса (устарел, не разобрал) - документ не собирается', async () => {
+     await say('убери М.П. у поставщика');
+     for (const reason of ['service_outdated', 'seal_ambiguous'] as const) {

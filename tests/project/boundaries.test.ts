@@ -104,6 +104,8 @@ const OWNED_ROOT_FILES = [
   'project.ts',
   'runtime.ts',
   'schedules.ts',
+  'seal-confirmations.ts',
+  'seal-request-intent.ts',
   // Этап 8z: общие ключи идентичности поставщика.
   'signatory-nominative.ts',
   // patch-155: источник страницы «ещё» (интернет, канал, база).
