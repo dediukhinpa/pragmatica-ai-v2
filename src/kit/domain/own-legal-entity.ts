@@ -255,12 +255,125 @@ export function changedOwnEntityFields(
   return OWN_ENTITY_FIELDS.filter((field) => before?.[field] !== after[field]);
 }
 
-/** «Фамилия Имя Отчество» -> «Фамилия И.О.»; одно слово остаётся как есть. */
+/**
+ * Слово имени: заглавная и строчные буквы, части через дефис («Римский-Корсаков», «Анна-Мария»),
+ * приставка с апострофом («Д'Артаньян»). Цифры, кавычки, запятые, скобки, слова со строчной
+ * буквы («директор», «ван») и написанные целиком заглавными («ИО», «ИВАНОВ») - не имя: такое
+ * поле остаётся как есть (заглавные «ИО» иначе приняли бы за имя и потеряли второй инициал).
+ */
+const NAME_WORD = /^(?:\p{Lu}['’])?\p{Lu}\p{Ll}+(?:-\p{Lu}?\p{Ll}+)*$/u;
+/** Инициал: одна заглавная буква, с точкой или без («И.», «И»). */
+const INITIAL_WORD = /^\p{Lu}\.?$/u;
+/**
+ * Отчество по окончанию: -ич (Иванович, Ильич, Кузьмич), -вна (Ивановна), -ична (Ильинична,
+ * Саввична) и тюркское «Гасан-оглы». Окончание грамматическое, а не подбор под пример: других
+ * форм русского отчества нет. Фамилия на -ич (Бабич) тоже его даёт - тогда порядок неясен и ФИО
+ * остаётся как есть (см. shortPersonName).
+ */
+const PATRONYMIC_WORD = /(?:ич|вна|ична|-оглы|-кызы)$/u;
+/** Больше двух инициалов (имя и отчество) у человека не бывает: «Иванов И.О.П.» - как есть. */
+const MAX_INITIALS = 2;
+/** Отдельное слово-частица тюркского отчества: «Алиев Рашад Гасан оглы». */
+const PATRONYMIC_PARTICLES: ReadonlySet<string> = new Set(['оглы', 'кызы', 'улы', 'уулу']);
+/**
+ * Окончания, которые у русских фамилий есть, а у имён - нет (имя «Яков», «Лев», «Ева» отсекает
+ * требование основы не короче SURNAME_MIN_STEM букв). Нужны только для двух слов без отчества:
+ * какое из них фамилия, иначе не узнать. Окончаний -ин/-ина нет намеренно: так кончаются и имена
+ * (Мартин, Марина, Алина); такие пары остаются как есть.
+ */
+const SURNAME_ENDINGS: readonly string[] = [
+  'ов', 'ев', 'ёв', 'ова', 'ева', 'ёва', 'ский', 'цкий', 'ская', 'цкая', 'енко',
+];
+/** Основа фамилии перед окончанием, букв: «Яков», «Лев», «Ева» - имена, а не фамилии. */
+const SURNAME_MIN_STEM = 3;
+
+/** Первая буква слова как инициал: «Анна-Мария» -> «А.». */
+function initialOf(word: string): string {
+  return `${word.slice(0, 1).toUpperCase()}.`;
+}
+
+function isParticle(word: string): boolean {
+  return PATRONYMIC_PARTICLES.has(word.toLowerCase());
+}
+
+function isPatronymic(word: string): boolean {
+  return PATRONYMIC_WORD.test(word.toLowerCase());
+}
+
+function looksLikeSurname(word: string): boolean {
+  const lower = word.toLowerCase();
+  return SURNAME_ENDINGS.some(
+    (ending) => lower.endsWith(ending) && lower.length - ending.length >= SURNAME_MIN_STEM,
+  );
+}
+
+/** Уже сокращённое «Фамилия И.О.», «Фамилия И. О.», «И.О. Фамилия», «И.О.Фамилия». */
+function shortFromInitials(words: readonly string[]): string | undefined {
+  const names = words.filter((word) => !INITIAL_WORD.test(word));
+  const [surname] = names;
+  if (names.length !== 1 || surname === undefined || !NAME_WORD.test(surname)) return undefined;
+  const at = words.indexOf(surname);
+  const initials = at === 0 ? words.slice(1) : words.slice(0, at);
+  // Инициалы по обе стороны фамилии («И. Иванов О.») - порядок неясен.
+  if (initials.length === 0 || initials.length > MAX_INITIALS) return undefined;
+  if (initials.length + 1 !== words.length) return undefined;
+  return `${surname} ${initials.map(initialOf).join('')}`;
+}
+
+/** Полное ФИО словами: порядок определяется по отчеству, а без него - по окончанию фамилии. */
+function shortFromFullWords(words: readonly string[]): string | undefined {
+  if (!words.every((word) => NAME_WORD.test(word) || isParticle(word))) return undefined;
+  const particleAt = words.findIndex(isParticle);
+  if (particleAt !== -1) {
+    // «Фамилия Имя Отчество оглы» или «Имя Отчество оглы Фамилия»; иначе как есть.
+    const [a = '', b = '', c = '', d = ''] = words;
+    if (words.length !== 4) return undefined;
+    if (particleAt === 3) return `${a} ${initialOf(b)}${initialOf(c)}`;
+    return particleAt === 2 ? `${d} ${initialOf(a)}${initialOf(b)}` : undefined;
+  }
+  if (words.length === 3) {
+    const [a = '', b = '', c = ''] = words;
+    // Отчество ровно в одной из позиций 2 и 3: «Фамилия Имя Отчество» или «Имя Отчество Фамилия».
+    // Окончание фамилии не на своём месте («Иван Сидоров Петрович») - порядок неясен.
+    if (isPatronymic(c) && !isPatronymic(b)) {
+      return looksLikeSurname(b) && !looksLikeSurname(a)
+        ? undefined
+        : `${a} ${initialOf(b)}${initialOf(c)}`;
+    }
+    if (isPatronymic(b) && !isPatronymic(c) && !isPatronymic(a)) {
+      return looksLikeSurname(a) && !looksLikeSurname(c)
+        ? undefined
+        : `${c} ${initialOf(a)}${initialOf(b)}`;
+    }
+    return undefined;
+  }
+  if (words.length === 2) {
+    const [a = '', b = ''] = words;
+    if (isPatronymic(a) || isPatronymic(b)) return undefined;
+    const surnameA = looksLikeSurname(a);
+    const surnameB = looksLikeSurname(b);
+    if (surnameA === surnameB) return undefined;
+    return surnameA ? `${a} ${initialOf(b)}` : `${b} ${initialOf(a)}`;
+  }
+  return undefined;
+}
+
+/**
+ * ФИО для строки подписи: «Фамилия И.О.». Понимает «Фамилия Имя Отчество», «Имя Отчество
+ * Фамилия» (по отчеству), тюркское «... оглы/кызы», двойную фамилию через дефис, «Фамилия Имя» /
+ * «Имя Фамилия» (только если фамилию видно по окончанию) и уже сокращённые «Фамилия И.О.»,
+ * «Фамилия И. О.», «И.О. Фамилия». Что не разобрано уверенно (одно слово, четыре слова без
+ * частицы, нерусское имя без отчества, мусор в поле), возвращается как есть - лишь без лишних
+ * пробелов: лучше полное имя в подписи, чем чужие инициалы.
+ */
 export function shortPersonName(fullName: string): string {
-  const [surname, ...rest] = fullName.trim().split(/\s+/u);
-  if (surname === undefined) return '';
-  const initials = rest.map((part) => `${part.slice(0, 1).toUpperCase()}.`).join('');
-  return initials === '' ? surname : `${surname} ${initials}`;
+  const asIs = fullName.trim().replace(/\s+/gu, ' ');
+  if (asIs === '') return '';
+  // «И.О.Фамилия» и «Фамилия И.О.» -> отдельные слова по точкам после буквы.
+  const words = asIs.replace(/(\p{Lu})\.(?=\S)/gu, '$1. ').split(' ');
+  const hasInitials = words.some((word) => INITIAL_WORD.test(word));
+  const short = hasInitials ? shortFromInitials(words) : shortFromFullWords(words);
+  return short ?? asIs;
 }
 
 /**
