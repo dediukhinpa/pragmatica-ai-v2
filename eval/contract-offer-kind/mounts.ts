@@ -131,6 +131,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/supplier-digest.ts',
   'src/supplier-discovery-intent.ts',
   'src/supplier-discovery.ts',
+  'src/supplier-list-format.ts',
   'src/supplier-form-intent.ts',
   'src/supplier-industry-sites.ts',
   'src/supplier-letter-intent.ts',

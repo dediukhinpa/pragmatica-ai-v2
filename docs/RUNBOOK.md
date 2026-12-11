@@ -2275,6 +2275,7 @@ measure() {
     -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro" \
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
+    -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro" \
     -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro" \
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
     -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro" \
@@ -2591,6 +2592,7 @@ measure() {
     -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro" \
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
+    -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro" \
     -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro" \
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
     -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro" \
@@ -2869,6 +2871,7 @@ MOUNTS=(
   -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro"
   -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro"
   -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro"
+  -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro"
   -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro"
   -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro"
   -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro"
