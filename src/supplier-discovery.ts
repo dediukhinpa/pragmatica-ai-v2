@@ -15,6 +15,12 @@ import {
   stableHash,
 } from '@business-ai/core';
 import type { ToolContext, WebPage } from '@business-ai/core';
+import {
+  supplierListMessages,
+  type SupplierList,
+  type SupplierListField,
+  type SupplierListItem,
+} from './supplier-list-format';
 import type { OrderCalcDeps } from './agents/order-calc/deps';
 import { codeOf, type WebFound } from './agents/order-calc/web-enrichment';
 import { refineWebHits } from './agents/order-calc/web-hits';
@@ -879,52 +885,107 @@ function unshownOf(state: DiscoveryState): DiscoveredCandidate[] {
   return state.candidates.filter((item) => !item.shown);
 }
 
-/** Строка кандидата в списке для сотрудника: без значений контактов (они - в карточке). */
-function candidateLine(item: DiscoveredCandidate): string {
+/** Пометка кандидата с названием не со страницы: проверить. */
+export const NAME_UNCONFIRMED_TEXT = 'название по заголовку или домену: проверьте';
+/** Сводки нет (сводка включена, но не получилась). */
+export const NO_DIGEST_TEXT = 'Сводки нет: страницы не прочитаны или модель не ответила';
+
+/**
+ * Кандидат в общем виде выдачи списка поставщиков (`supplier-list-format.ts`): без значений
+ * контактов (они - в карточке), со сводкой, если она собиралась.
+ */
+function candidateItem(item: DiscoveredCandidate, digests: boolean): SupplierListItem {
   const has = [
     item.phones.length > 0 ? 'телефон' : undefined,
     item.emails.length > 0 ? 'почта' : undefined,
     item.inn === undefined ? undefined : 'ИНН',
   ].filter((part): part is string => part !== undefined);
-  return [
-    `${item.number}. ${item.name} - ${item.website}`,
-    item.city === undefined ? '' : `, г. ${item.city}`,
-    `. Источник: ${item.sourceUrl}`,
-    has.length === 0 ? '' : `. На странице есть: ${has.join(', ')}`,
-    item.nameConfirmed ? '' : '. Название по заголовку или домену: проверьте',
-  ].join('');
+  const site = siteLinkOf(item.website);
+  return {
+    number: item.number,
+    name: item.name,
+    fields: [
+      { label: 'Сайт', value: item.website, ...(site === undefined ? {} : { link: site }) },
+      { label: 'Город', value: item.city ?? '' },
+      ...(digests ? digestFields(item.analytics) : []),
+      { label: 'На странице есть', value: has.join(', ') },
+      { label: 'Источник', value: item.sourceUrl, link: item.sourceUrl },
+      ...(item.nameConfirmed
+        ? []
+        : [{ label: 'Внимание', value: NAME_UNCONFIRMED_TEXT, alert: true }]),
+    ],
+  };
 }
 
-/** Список кандидатов для сотрудника: его отправляет код, модель текст не пересказывает. */
-function candidateListText(input: {
+/** Шапка сводки «Сводка по запросу «…» (пояснение):» - в карточке повтор подписи поля. */
+const DIGEST_HEAD = /^Сводка по запросу «[^\n]*?» \(([^)\n]*)\):\n/u;
+/** Строка источника сводки «[1] https://…». */
+const DIGEST_SOURCE = /^\[(\d+)\] (https?:\/\/\S+)$/u;
+/** Строка над источниками: сами адреса уходят в поля ниже. */
+const DIGEST_SOURCES_HEAD = /^Источники, просмотрены ([^:\n]+):$/u;
+
+/**
+ * Сводка в карточке кандидата (11.12): без шапки, которая повторяла подпись «Сводка» (запрос
+ * уже в строке над списком), пояснение остаётся первой строкой; источники - отдельными полями
+ * «Источник [N]» со ссылкой, чтобы длинный адрес показывался коротко и оставался рабочим.
+ */
+function digestFields(analytics: string | undefined): SupplierListField[] {
+  if (analytics === undefined) return [{ label: 'Сводка', value: NO_DIGEST_TEXT }];
+  const lines = analytics.replace(DIGEST_HEAD, '$1:\n').split('\n');
+  const sources = lines.flatMap((line) => {
+    const match = DIGEST_SOURCE.exec(line);
+    return match === null ? [] : [{ number: match[1] ?? '', url: match[2] ?? '' }];
+  });
+  const text = lines
+    .filter((line) => !DIGEST_SOURCE.test(line))
+    .map((line) =>
+      sources.length === 0 ? line : line.replace(DIGEST_SOURCES_HEAD, 'Источники просмотрены $1.'),
+    )
+    .join('\n');
+  return [
+    { label: 'Сводка', value: text },
+    ...sources.map((source) => ({
+      label: `Источник сводки [${source.number}]`,
+      value: source.url,
+      link: source.url,
+    })),
+  ];
+}
+
+/** Адрес сайта для ссылки: только http(s). */
+function siteLinkOf(website: string): string | undefined {
+  const url = /^https?:\/\//iu.test(website) ? website : `https://${website}`;
+  try {
+    return new URL(url).protocol.startsWith('http') ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Список кандидатов для сотрудника: его отправляет код, модель текст не пересказывает. Одно
+ * сообщение (владелец 11.12): раньше вторым сообщением шли сводки - теперь сводка в карточке.
+ */
+export function candidateList(input: {
   query: string;
   shown: readonly DiscoveredCandidate[];
   skipped: number;
   more: boolean;
-}): string {
-  return [
-    `Нашёл кандидатов для базы по запросу «${input.query}» (их ещё нет в базе):`,
-    ...input.shown.map(candidateLine),
-    ...(input.skipped > 0
-      ? [`Не показаны как уже известные базе или показанные: ${input.skipped}.`]
-      : []),
-    'Чтобы завести в базу, назовите номера: «заведи 1, 3, 5». Покажу карточки целиком, ' +
-      'запись только после вашего «да»; заводят руководители отделов и менеджеры закупок ' +
-      'с доступом.',
-    ...(input.more ? ['Ещё кандидатов по этому запросу: «покажи ещё».'] : []),
-  ].join('\n');
-}
-
-/** Сообщение со сводками показанных кандидатов; его тоже отправляет код. */
-function digestListText(shown: readonly DiscoveredCandidate[]): string {
-  return [
-    'Сводки по кандидатам:',
-    ...shown.map(
-      (item) =>
-        `${item.number}. ${item.name}\n` +
-        (item.analytics ?? 'Сводки нет: страницы не прочитаны или модель не ответила.'),
-    ),
-  ].join('\n\n');
+  digests: boolean;
+}): SupplierList {
+  return {
+    lead: `Нашёл кандидатов для базы по запросу «${input.query}» (их ещё нет в базе):`,
+    items: input.shown.map((item) => candidateItem(item, input.digests)),
+    tail: [
+      ...(input.skipped > 0
+        ? [`Не показаны как уже известные базе или показанные: ${input.skipped}.`]
+        : []),
+      'Чтобы завести в базу, назовите номера: «заведи 1, 3, 5». Покажу карточки целиком, ' +
+        'запись только после вашего «да»; заводят руководители отделов и менеджеры закупок ' +
+        'с доступом.',
+      ...(input.more ? ['Ещё кандидатов по этому запросу: «покажи ещё».'] : []),
+    ],
+  };
 }
 
 const findInputSchema = z.object({
@@ -1094,17 +1155,19 @@ async function runFind(round: Round): Promise<FindOutput> {
   const remaining = unshownOf(state).length - shown.length;
   const exhausted = state.exhausted && remaining === 0;
   if (shown.length > 0) {
-    const text = candidateListText({
+    const list = candidateList({
       query: state.query,
       shown,
       skipped: round.skipped,
       more: remaining > 0 || !exhausted,
+      digests: deps.supplierDigester !== undefined,
     });
     const key = stableHash(['discovery', threadId, state.queryKey, state.searchesDone, shown]);
-    await deps.chat.reply(threadId, { text }, `discovery:${key}`);
-    if (deps.supplierDigester !== undefined) {
-      const digests = { text: digestListText(shown) };
-      await deps.chat.reply(threadId, digests, `discovery-digest:${key}`);
+    const messages = supplierListMessages(list, deps.shortlistAttachEnabled !== false);
+    for (const [index, message] of messages.entries()) {
+      // Первая часть - прежний ключ: повтор хода не пришлёт список второй раз.
+      const part = index === 0 ? '' : `:${index}`;
+      await deps.chat.reply(threadId, message, `discovery:${key}${part}`);
     }
     for (const item of shown) item.shown = true;
   }

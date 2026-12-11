@@ -102,10 +102,15 @@ describe('сводка при пополнении базы', () => {
   test('сводка показана сотруднику со ссылкой и датой, модели агента не отдана', async () => {
     const world = await worldWith(ownAnswer);
     const out = await find(world);
-    const [, digests] = sentTexts(world.deps);
+    // Сводка - в той же карточке списка (11.12): сообщение одно.
+    const [digests] = sentTexts(world.deps);
     const date = world.deps.clock.now().toISOString().slice(0, 10);
     expect(digests).toContain(`Чем занимается: «${OWN_QUOTE}» [1]`);
-    expect(digests).toContain(`Источники, просмотрены ${date}:\n[1] https://${ELKA}/`);
+    // Без шапки «Сводка по запросу» (повтор подписи), источник - отдельным полем со ссылкой.
+    expect(digests).toContain('Сводка: цитаты со страниц, проверьте перед решением:\n');
+    expect(digests).not.toContain('Сводка по запросу');
+    const sources = `Источники просмотрены ${date}.\nИсточник сводки [1]: https://${ELKA}/`;
+    expect(digests).toContain(sources);
     expect(digests).toContain('Не нашли: Производство и технологии');
     expect(JSON.stringify(out)).not.toContain(OWN_QUOTE);
     // Модель сводки не получает ни людей со страницы, ни адресов страниц.
@@ -137,8 +142,8 @@ describe('сводка при пополнении базы', () => {
       const world = await worldWith(answer);
       expect((await find(world)).status).toBe('found');
       expect(await analyticsOf(world)).toEqual([undefined]);
-      expect(sentTexts(world.deps)[1]).toContain('Сводки нет');
-      expect(sentTexts(world.deps)[1]).not.toContain('Не нашли');
+      expect(sentTexts(world.deps)[0]).toContain('Сводки нет');
+      expect(sentTexts(world.deps)[0]).not.toContain('Не нашли');
     }
   });
 
