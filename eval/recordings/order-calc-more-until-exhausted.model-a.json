@@ -28,7 +28,7 @@
         "outputTokens": 40
       },
       "latencyMs": 400,
-      "requestHash": "4529255062a65fc55d3259f8e5b05d09fad5fe31b168a55a206eebfce167a9b9"
+      "requestHash": "f05467feed05c05a120fb807214fc84b8f0e8b6121ed9d2de31957228a58a59b"
     },
     {
       "content": "",
@@ -47,7 +47,7 @@
         "outputTokens": 20
       },
       "latencyMs": 400,
-      "requestHash": "6ab5235ee7d8a91aa0a5ec906e4269d81c1f8993fffc44377d72010c764ca36f"
+      "requestHash": "ae40979f04cf04ce2ab71eab03a54196c4c23fb3efee473bd0c66d19af7d203b"
     },
     {
       "content": "",
@@ -67,7 +67,7 @@
         "outputTokens": 27
       },
       "latencyMs": 400,
-      "requestHash": "cf3c7ad4194bdb16cc9843ed8bfc56e3fd3d8419e0012da85c560f7cc4b6d8fa"
+      "requestHash": "81f9b9f4ee27ee160d8e899225d75ac9628c7b7906bbb68f6c62bab4799ef252"
     },
     {
       "content": "",
@@ -87,7 +87,7 @@
         "outputTokens": 23
       },
       "latencyMs": 400,
-      "requestHash": "5ad61ea0ce3d1e0fff033684430a48c8e78a41ea09874af90f7da3432b5aac09"
+      "requestHash": "f36fdc16a4cc1210efe12542ad955398e846412452fbb50ddc04c3d0647a6b01"
     },
     {
       "content": "",
@@ -107,7 +107,7 @@
         "outputTokens": 23
       },
       "latencyMs": 400,
-      "requestHash": "5ad61ea0ce3d1e0fff033684430a48c8e78a41ea09874af90f7da3432b5aac09"
+      "requestHash": "f36fdc16a4cc1210efe12542ad955398e846412452fbb50ddc04c3d0647a6b01"
     },
     {
       "content": "Новых подходящих поставщиков нет: все найденные уже показаны.",
@@ -118,7 +118,7 @@
         "outputTokens": 16
       },
       "latencyMs": 400,
-      "requestHash": "76088d5bc6e79e3028208887b4bfdf8ca809f08ed3f208b34144b278732b4388"
+      "requestHash": "9399ac1151102442bf9cee46d3ef5e5e301a718aaf16fbca203ee34823e2b83a"
     },
     {
       "content": "",
@@ -138,7 +138,7 @@
         "outputTokens": 23
       },
       "latencyMs": 400,
-      "requestHash": "5ad61ea0ce3d1e0fff033684430a48c8e78a41ea09874af90f7da3432b5aac09"
+      "requestHash": "f36fdc16a4cc1210efe12542ad955398e846412452fbb50ddc04c3d0647a6b01"
     },
     {
       "content": "Новых подходящих поставщиков по-прежнему нет, повторов не будет.",
@@ -149,7 +149,7 @@
         "outputTokens": 17
       },
       "latencyMs": 400,
-      "requestHash": "76088d5bc6e79e3028208887b4bfdf8ca809f08ed3f208b34144b278732b4388"
+      "requestHash": "9399ac1151102442bf9cee46d3ef5e5e301a718aaf16fbca203ee34823e2b83a"
     }
   ],
   "synthetic": true

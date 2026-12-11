@@ -28,7 +28,7 @@
         "outputTokens": 40
       },
       "latencyMs": 400,
-      "requestHash": "81b944cd6211e47384b9acb2e8647dd7ec74e4d5972eecb8ca6bd5fed602588f"
+      "requestHash": "a3aafa31d8ca4900398f7ffb7f2dae0bed384be3cd851292505ae268b33887d9"
     },
     {
       "content": "",
@@ -47,7 +47,7 @@
         "outputTokens": 19
       },
       "latencyMs": 400,
-      "requestHash": "dda2c014c52a0778558e672cb7c26173cf6ef2d0a4af64a88c61a00d0561eddb"
+      "requestHash": "028d4826c5fbf65e318bcfa10dea9e86bbdf0500117f81385f4d6d362eb02697"
     },
     {
       "content": "",
@@ -67,7 +67,7 @@
         "outputTokens": 27
       },
       "latencyMs": 400,
-      "requestHash": "e5989c3c8be3b36fd8b302a0ae24a650165e5bf67e05e87cf61a3af2245c69f4"
+      "requestHash": "d79dbb018fdc3b200d7ad09c4b566abbe5bc0e992a40ef664dbceb592c4e5e65"
     },
     {
       "content": "",
@@ -91,7 +91,7 @@
         "outputTokens": 34
       },
       "latencyMs": 400,
-      "requestHash": "7adc0c4b6df4d801bf63ff7253571f050dfe73fa69b8a1760ba46606c3ea755d"
+      "requestHash": "759a720a17d34a970e12d8638931311b7e47bb9400429bb6e1ad8302ef2828db"
     },
     {
       "content": "",
@@ -114,7 +114,7 @@
         "outputTokens": 26
       },
       "latencyMs": 400,
-      "requestHash": "cabc60c0222e1d4d5368b9c48c8234072f2581622cfda79aaaed6beb6335581f"
+      "requestHash": "46a735dc1c21ff64dd7161def7c70e4c1f0382cc62841eebd5566bfeaea11cab"
     },
     {
       "content": "Выбор записан: шорт-лист подтверждён менеджером",
@@ -125,7 +125,7 @@
         "outputTokens": 13
       },
       "latencyMs": 400,
-      "requestHash": "89d79bae1af8377b54eb14f01d0aa73be852ab2b9522b98dcec0cd5e52f999e2"
+      "requestHash": "65ce19cf48f4096b6c5bdff05ee4adff6a85540acad78e8232f8a21c1b99299c"
     }
   ],
   "synthetic": true

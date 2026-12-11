@@ -78,6 +78,7 @@ import {
 import { noteLetterIntent } from './supplier-letter-intent';
 import { noteDossierIntent } from './supplier-dossier-intent';
 import { noteProductWords } from './shortlist-reshow';
+import { noteShortlistBaseIntent } from './shortlist-base';
 
 /** Тексты отказов и ответов на кнопки (как были в насосе чата до манифеста). */
 export const CHAT_FOREIGN_SCENARIO_TEXT = (owner: string, chatAgent: string): string =>
@@ -529,6 +530,8 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
     await noteDossierIntent(services.state, event.threadId, event.text, now);
     // patch-163: слова товара реплики (хэши) - повторный показ шорт-листа по тому же товару.
     await noteProductWords(services.state, event.threadId, event.text, now);
+    // patch-171: «вышли шорт-лист» после поиска по базе - новая заявка на товар поиска кодом.
+    await noteShortlistBaseIntent(services.state, event.threadId, event.text, now);
     return;
   }
   if (services.agentId !== DOCUMENTS_AGENT_ID || event.userId === '') return;
