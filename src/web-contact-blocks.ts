@@ -143,7 +143,11 @@ const HIDDEN_ATTR = new RegExp(
 const ORG_ITEMTYPE =
   /\bitemtype\s*=\s*["'][^"'>]{0,200}(?:Organization|LocalBusiness|Corporation|Store)\b/iu;
 /** Ссылки tel: и mailto:. */
-const HREF_CONTACT = /\bhref\s*=\s*["']?\s*(?:tel|mailto):([^"'\s>?]{1,200})/iu;
+/**
+ * Ссылки tel: и mailto:. Пробелы перед схемой - только после кавычки и не больше
+ * восьми: у соседних `\s*` нет общего разбиения, поиск линеен по атрибутам.
+ */
+const HREF_CONTACT = /\bhref\s*=\s*(?:["'][ \t]{0,8})?(?:tel|mailto):([^"'\s>?]{1,200})/iu;
 const JSON_LD_TYPE = /\btype\s*=\s*["']?application\/ld\+json/iu;
 const TAG_NAME = /\/?([a-zA-Z][a-zA-Z0-9]*)/y;
 
