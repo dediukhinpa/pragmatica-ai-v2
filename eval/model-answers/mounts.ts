@@ -23,6 +23,7 @@ export const RELEVANCE_MEASURE_ENTRY = 'eval/model-answers/measure.ts';
 
 /** Файлы приложения, изменённые после образа и нужные замеру (пути от корня проекта). */
 export const RELEVANCE_MEASURE_FILES: readonly string[] = [
+  'src/adapters/decoding-web-page-reader.ts',
   'src/adapters/digest-http-embedder.ts',
   'src/adapters/digest-page-picker-model.ts',
   'src/adapters/zip-parts.ts',
@@ -156,6 +157,8 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/supplier-dossier.ts',
   'src/supplier-dossier-intent.ts',
   'src/supplier-list-fill.ts',
+  'src/web-contact-blocks.ts',
+  'src/web-contact-lines.ts',
   'src/template-blank-tags.ts',
   'src/template-blank.ts',
   'src/template-fill-report.ts',
