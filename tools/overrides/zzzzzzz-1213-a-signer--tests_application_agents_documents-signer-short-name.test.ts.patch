@@ -1,6 +1,6 @@
 --- /dev/null
 +++ tests/application/agents/documents-signer-short-name.test.ts
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,97 @@
 +import { beforeEach, describe, expect, test } from 'bun:test';
 +import { CONTRACT_TEMPLATES } from '../../../src/application/agents/documents/template-registry';
 +import { buildRenderData } from '../../../src/application/agents/documents/render-data';
@@ -81,6 +81,13 @@
 +      'ИП Смирнова А.',
 +    );
 +    expect(buildRenderData(contract(undefined)).fields['seller_directorName']).toBeUndefined();
++  });
++
++  test('документы других видов (КП, счёт) получают ФИО как в карточке', () => {
++    for (const kind of ['commercial_offer', 'invoice', 'closing'] as const) {
++      const fields = buildRenderData(contract(FULL_NAME, { kind })).fields;
++      expect(fields['seller_directorName']).toBe(FULL_NAME);
++    }
 +  });
 +
 +  test('сборка всех договоров через fillTemplate подставляет сокращённое ФИО', async () => {

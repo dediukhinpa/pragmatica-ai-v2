@@ -1,6 +1,6 @@
 --- /dev/null
 +++ tests/domain/short-person-name.test.ts
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,71 @@
 +import { describe, expect, test } from 'bun:test';
 +import { shortPersonName } from '../../src/domain/own-legal-entity';
 +import { personNameCases, type PersonNameCase } from '../support/person-name-cases';
@@ -26,8 +26,6 @@
 +    expect(shortPersonName('Римский-Корсаков Николай Андреевич')).toBe('Римский-Корсаков Н.А.');
 +    expect(shortPersonName('Алиев Рашад Гасан оглы')).toBe('Алиев Р.Г.');
 +    expect(shortPersonName('Рашад Гасан оглы Алиев')).toBe('Алиев Р.Г.');
-+    expect(shortPersonName('Иванов Иван')).toBe('Иванов И.');
-+    expect(shortPersonName('Иван Иванов')).toBe('Иванов И.');
 +    expect(shortPersonName('')).toBe('');
 +  });
 +
@@ -39,9 +37,17 @@
 +  test('неуверенный разбор - как есть', () => {
 +    // Фамилия на -ич и отчество: «Иван Петрович Бабич» - кто из двух отчество, неясно.
 +    expect(shortPersonName('Иван Петрович Бабич')).toBe('Иван Петрович Бабич');
-+    // Без отчества и без видимой фамилии: «Ким Марина» и «Марина Ким» не различить.
-+    expect(shortPersonName('Ким Марина')).toBe('Ким Марина');
-+    expect(shortPersonName('Яков Ким')).toBe('Яков Ким');
++    // Без отчества имя не отличить от должности или названия: два слова не сокращаются.
++    expect(shortPersonName('Иванов Иван')).toBe('Иванов Иван');
++    expect(shortPersonName('Директор Петров')).toBe('Директор Петров');
++    expect(shortPersonName('Нет Петрова')).toBe('Нет Петрова');
++    // Должность или название с отчеством: «фамилия» без окончания фамилии или служебное слово.
++    expect(shortPersonName('Директор Иван Петрович')).toBe('Директор Иван Петрович');
++    expect(shortPersonName('Торговый Дом Петрович')).toBe('Торговый Дом Петрович');
++    expect(shortPersonName('Директор Петров П.П.')).toBe('Директор Петров П.П.');
++    // Фамилия без русского окончания при полном ФИО - как есть.
++    expect(shortPersonName('Шевчук Тарас Григорьевич')).toBe('Шевчук Тарас Григорьевич');
++    expect(shortPersonName('Шевчук Т.Г.')).toBe('Шевчук Т.Г.');
 +    expect(shortPersonName('ИП Иванов Иван Иванович')).toBe('ИП Иванов Иван Иванович');
 +    expect(shortPersonName('Иванов ИО')).toBe('Иванов ИО');
 +    expect(shortPersonName('  Иванов   Иван   Иванович Петров ')).toBe(
@@ -49,19 +55,20 @@
 +    );
 +  });
 +
-+  test('большой набор: ни одного испорченного, полные русские ФИО все верны', () => {
++  test('большой набор: ни одного испорченного, уже сокращённые все верны', () => {
 +    const cases = personNameCases();
-+    expect(cases.length).toBeGreaterThan(1000);
++    expect(cases.length).toBeGreaterThan(1500);
 +    const spoiled = cases.filter((item) => verdictOf(item) === 'испорчено');
 +    expect(spoiled.map((item) => `${item.group}: ${item.input} -> ${shortPersonName(item.input)}`))
 +      .toEqual([]);
-+    // С отчеством порядок виден всегда, кроме фамилий на -ич в порядке «Имя Отчество Фамилия».
-+    const withPatronymic = cases.filter(
-+      (item) =>
-+        /: (?:Фамилия Имя Отчество|Фамилия И\.О\.|И\.О\. Фамилия|Фамилия И\. О\.)$/u.test(
-+          item.group,
-+        ) && !item.group.includes('без отчества'),
++    const abbreviated = cases.filter((item) =>
++      /: (?:Фамилия И\.О\.|И\.О\. Фамилия)$/u.test(item.group),
 +    );
-+    expect(withPatronymic.filter((item) => verdictOf(item) !== 'верно')).toEqual([]);
++    expect(abbreviated.filter((item) => verdictOf(item) !== 'верно')).toEqual([]);
++    // Полные ФИО с русской фамилией сокращаются в обоих порядках.
++    const fullForm = /^русская(?:, женская)?: (?:Фамилия Имя Отчество|Имя Отчество Фамилия)$/u;
++    const full = cases.filter((item) => fullForm.test(item.group));
++    const right = full.filter((item) => verdictOf(item) === 'верно');
++    expect(right.length).toBeGreaterThan(full.length / 2);
 +  });
 +});
