@@ -9,7 +9,12 @@ import {
   type CardFillWriteDeps,
 } from '../../src/supplier-card-fill-write';
 import type { FilledValue, ListFill } from '../../src/supplier-list-fill';
-import { repositorySiteOwners } from '../../src/supplier-site-owners';
+import type { PgClient } from '@business-ai/adapters';
+import {
+  pgSupplierSiteOwners,
+  repositorySiteOwners,
+  siteHostKey,
+} from '../../src/supplier-site-owners';
 
 /**
  * Принадлежность записанного на большой синтетической выборке (patch-171, условие выкатки):
@@ -359,4 +364,30 @@ describe('patch-171: принадлежность записанного на б
     expect(tally.foreign).toBe(0);
     expect(tally.correct).toBeGreaterThan(0);
   }, 120_000);
+});
+
+describe('patch-171: чей сайт', () => {
+  test('площадка и портал - не сайт компании; www и путь не важны', () => {
+    expect(siteHostKey('https://www.ozon.ru/seller/firma')).toBe('');
+    expect(siteHostKey('vk.com/firma')).toBe('');
+    expect(siteHostKey('WWW.Firma.test/ru/')).toBe('firma.test');
+    expect(siteHostKey('ftp://firma.test')).toBe('');
+  });
+
+  test('Postgres: точное сравнение хостов после отбора по подстроке', async () => {
+    const asked: unknown[][] = [];
+    const db = {
+      async query(_sql: string, params: unknown[]) {
+        asked.push(params);
+        return [
+          { id: 'a', website: 'https://firma.test' },
+          { id: 'b', website: 'https://superfirma.test' },
+          { id: 'c', website: 'shop.firma.test/' },
+          { id: 'd', website: 'https://firma.test.evil.test' },
+        ];
+      },
+    } as unknown as PgClient;
+    expect(await pgSupplierSiteOwners(db).idsOnHost('firma.test', 5)).toEqual(['a', 'c']);
+    expect(asked[0]?.slice(0, 3)).toEqual(['%://firma.test%', '%.firma.test%', 'firma.test%']);
+  });
 });

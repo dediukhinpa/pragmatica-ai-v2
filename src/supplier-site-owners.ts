@@ -63,9 +63,15 @@ export function pgSupplierSiteOwners(db: PgClient): SupplierSiteOwners {
   return {
     async idsOnHost(host, limit) {
       if (host === '') return [];
+      // Хост целиком после схемы или точки (`://firma.test`, `.firma.test`) или в начале
+      // записи без схемы: так `superfirma.test` не забивает предел кандидатов.
+      const literal = likeLiteral(host);
       const rows = await db.query(
-        `SELECT id, website FROM suppliers WHERE website ILIKE $1 ESCAPE '\\' ORDER BY id LIMIT $2`,
-        [`%${likeLiteral(host)}%`, PG_CANDIDATES],
+        `SELECT id, website FROM suppliers
+         WHERE website ILIKE $1 ESCAPE '\\' OR website ILIKE $2 ESCAPE '\\'
+           OR website ILIKE $3 ESCAPE '\\'
+         ORDER BY id LIMIT $4`,
+        [`%://${literal}%`, `%.${literal}%`, `${literal}%`, PG_CANDIDATES],
       );
       return parseRows(idSite, rows)
         .filter((row) => hostsOverlap(siteHostKey(row.website), host))
