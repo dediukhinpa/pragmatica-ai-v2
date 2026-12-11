@@ -63,7 +63,11 @@ import { withPriceCopyTools } from './price-copy-tools';
 import { RepeatCallGuard } from './repeat-call-guard';
 import { configureInterruptedTurn } from './interrupted-turn-wrap';
 import { configureToolSummaryGuard, withToolCallNotes } from './tool-summary-guard';
-import { activeRequestId, markTurnInterrupted } from '../agents/order-calc/active-request';
+import {
+  ACTIVE_REQUEST_NAMESPACE,
+  activeRequestId,
+  markTurnInterrupted,
+} from '../agents/order-calc/active-request';
 import { discoveryCallRequired } from '../supplier-discovery-intent';
 import { configureDirectToolCall } from './direct-tool-call';
 import { directDiscoveryPlan } from './direct-discovery-plan';
@@ -77,6 +81,12 @@ import { clearReshow, withShortlistReshow } from '../shortlist-reshow';
 import { withWholeFileReading } from '../whole-file-reading';
 import { rememberToolNames } from '../tool-name-scrub';
 import { directShortlistPlan, type ShortlistSource } from './direct-shortlist-plan';
+import {
+  directShortlistBasePlan,
+  updatedAtOf,
+  type ShortlistBaseSource,
+} from './direct-shortlist-base-plan';
+import { withBaseSearchMemory } from '../shortlist-base';
 import { loadProposal } from '../agents/order-calc/state';
 import { directConfirmPlan, withThreadCardConfirm } from './direct-confirm-plan';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
@@ -379,6 +389,19 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     shortlistVersion: async (requestId) =>
       (await loadProposal(orderCalc, requestId))?.version ?? null,
   };
+  // patch-171: «вышли шорт-лист» после поиска по базе - новая заявка на товар поиска.
+  const shortlistBaseSource: ShortlistBaseSource = {
+    activeRequestAt: async (threadId) => {
+      if ((await activeRequestId(orderCalc, threadId)) === null) return null;
+      return updatedAtOf(await state.get(ACTIVE_REQUEST_NAMESPACE, threadId));
+    },
+    activeItemNames: async (threadId) => {
+      const requestId = await activeRequestId(orderCalc, threadId);
+      if (requestId === null) return null;
+      return (await orderCalc.requests.get(requestId))?.items.map((item) => item.name) ?? null;
+    },
+    notice: (threadId, text, key) => orderCalc.chat.reply(threadId, { text }, key),
+  };
   configureDirectToolCall({
     enabled: project.DIRECT_TOOL_CALL_ENABLED === 'true',
     // .22: анкета - после поиска для базы; только у агента заказов (там пишутся признаки).
@@ -399,6 +422,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
         )) ??
         (await directFormPlan(state, threadId, now)) ??
         (await directLetterPlan(state, threadId, now, active)) ??
+        (await directShortlistBasePlan(state, threadId, now, shortlistBaseSource)) ??
         (await directShortlistPlan(state, threadId, now, shortlistSource))
       );
     },
@@ -1065,13 +1089,19 @@ function declarationsOf(
           // patch-163: контакты поставщика показывает код (`showSupplierContacts`); повторный
           // показ шорт-листа кодом получает свой ключ операции.
           // patch-172: файл из чата дочитывается целиком частями у всех агентов.
-          withShortlistReshow(
-            withSupplierDossierTool(
-              withSupplierContactsTool(
-                // 1952: ответ без id при нескольких карточках треда - перечень, а не повтор.
-                withThreadCardConfirm(withWholeFileReading(declaration), services.state),
+          // patch-171: слова удачного поиска карточек по базе - для «вышли шорт-лист».
+          withBaseSearchMemory(
+            withShortlistReshow(
+              withSupplierDossierTool(
+                withSupplierContactsTool(
+                  // 1952: ответ без id при нескольких карточках треда - перечень, а не повтор.
+                  withThreadCardConfirm(withWholeFileReading(declaration), services.state),
+                ),
               ),
             ),
+            services.state,
+            services.clock,
+            services.log,
           ),
           services.state,
           services.clock,

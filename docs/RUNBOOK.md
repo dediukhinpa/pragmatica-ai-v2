@@ -2239,6 +2239,7 @@ measure() {
     -v "$SRC/src/assembly/direct-confirm-plan.ts:/app/project/src/assembly/direct-confirm-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-shortlist-cards-plan.ts:/app/project/src/assembly/direct-shortlist-cards-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-shortlist-plan.ts:/app/project/src/assembly/direct-shortlist-plan.ts:ro" \
+    -v "$SRC/src/assembly/direct-shortlist-base-plan.ts:/app/project/src/assembly/direct-shortlist-base-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-dossier-plan.ts:/app/project/src/assembly/direct-dossier-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
@@ -2299,6 +2300,7 @@ measure() {
     -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro" \
     -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro" \
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
+    -v "$SRC/src/shortlist-base.ts:/app/project/src/shortlist-base.ts:ro" \
     -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro" \
     -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro" \
     -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro" \
@@ -2559,6 +2561,7 @@ measure() {
     -v "$SRC/src/assembly/direct-confirm-plan.ts:/app/project/src/assembly/direct-confirm-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-shortlist-cards-plan.ts:/app/project/src/assembly/direct-shortlist-cards-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-shortlist-plan.ts:/app/project/src/assembly/direct-shortlist-plan.ts:ro" \
+    -v "$SRC/src/assembly/direct-shortlist-base-plan.ts:/app/project/src/assembly/direct-shortlist-base-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-dossier-plan.ts:/app/project/src/assembly/direct-dossier-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
@@ -2619,6 +2622,7 @@ measure() {
     -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro" \
     -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro" \
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
+    -v "$SRC/src/shortlist-base.ts:/app/project/src/shortlist-base.ts:ro" \
     -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro" \
     -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro" \
     -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro" \
@@ -2841,6 +2845,7 @@ MOUNTS=(
   -v "$SRC/src/assembly/direct-confirm-plan.ts:/app/project/src/assembly/direct-confirm-plan.ts:ro"
   -v "$SRC/src/assembly/direct-shortlist-cards-plan.ts:/app/project/src/assembly/direct-shortlist-cards-plan.ts:ro" \
   -v "$SRC/src/assembly/direct-shortlist-plan.ts:/app/project/src/assembly/direct-shortlist-plan.ts:ro"
+  -v "$SRC/src/assembly/direct-shortlist-base-plan.ts:/app/project/src/assembly/direct-shortlist-base-plan.ts:ro"
   -v "$SRC/src/assembly/direct-dossier-plan.ts:/app/project/src/assembly/direct-dossier-plan.ts:ro"
   -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro"
   -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro"
@@ -2901,6 +2906,7 @@ MOUNTS=(
   -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro"
   -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro"
   -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro"
+  -v "$SRC/src/shortlist-base.ts:/app/project/src/shortlist-base.ts:ro"
   -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro"
   -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro"
   -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro"
