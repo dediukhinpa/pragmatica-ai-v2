@@ -881,7 +881,7 @@ assert "проверка после старта - printenv через compose e
 if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
   assert "OWNER-RUNBOOK: копия .env, printenv, откат, живая проверка .33" \
     "(for w in printenv env-before-patch170 '--rollback' \
-       'добавь в базу компании' 'да, все'; do
+       'Фамилия И.О.' 'преамбуле'; do
        grep -qF -- \"\$w\" '$SRC/OWNER-RUNBOOK.md' || exit 1; done)"
 fi
 reset_stand
