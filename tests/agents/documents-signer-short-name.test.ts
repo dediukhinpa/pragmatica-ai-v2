@@ -80,6 +80,13 @@ describe('seller_directorName в строке подписи - «Фамилия 
     expect(buildRenderData(contract(undefined)).fields['seller_directorName']).toBeUndefined();
   });
 
+  test('документы других видов (КП, счёт) получают ФИО как в карточке', () => {
+    for (const kind of ['commercial_offer', 'invoice', 'closing'] as const) {
+      const fields = buildRenderData(contract(FULL_NAME, { kind })).fields;
+      expect(fields['seller_directorName']).toBe(FULL_NAME);
+    }
+  });
+
   test('сборка всех договоров через fillTemplate подставляет сокращённое ФИО', async () => {
     for (const template of CONTRACT_TEMPLATES.filter((item) => item.variant !== 'nda')) {
       const fields = await renderedFields(contract(FULL_NAME), template.fileName);

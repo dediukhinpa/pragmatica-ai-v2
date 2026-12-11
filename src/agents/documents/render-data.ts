@@ -279,7 +279,7 @@ function contractFields(doc: DealDocument, options: RenderOptions): Record<strin
     ...variantFields(employee),
     ...penaltyFields(employee),
     current_year: options.currentYear ?? date?.year ?? '',
-    ...signatureDirector(doc.requisites?.['directorName']),
+    ...(doc.kind === 'contract' ? signatureDirector(doc.requisites?.['directorName']) : {}),
     // Контакт менеджера идёт последним: значение кода главнее ответа сотрудника.
     ...(doc.kind === 'contract' ? options.buyerContact : undefined),
   };
@@ -289,9 +289,10 @@ function contractFields(doc: DealDocument, options: RenderOptions): Record<strin
 }
 
 /**
- * Метка `seller_directorName` в договорах и спецификациях стоит только в строках подписи
- * поставщика («{{seller_position}} {{seller_directorName}} М.П.» и
- * «______/{{seller_directorName}}»), поэтому в шаблон идёт «Фамилия И.О.». Сокращается только
+ * Метка `seller_directorName` в договорах и спецификациях (kind=contract; другие виды не
+ * меняются) стоит только в строках подписи поставщика («{{seller_position}}
+ * {{seller_directorName}} М.П.» и «______/{{seller_directorName}}»), поэтому в шаблон идёт
+ * «Фамилия И.О.». Сокращается только
  * значение для шаблона: реквизиты документа и карточка поставщика хранят ФИО как было.
  * Преамбула - отдельная метка `seller_representative` с полным ФИО. Не разобранное уверенно ФИО
  * идёт как есть; нет ФИО - метки нет, на её месте маркер пропуска.
