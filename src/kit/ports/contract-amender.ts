@@ -139,6 +139,18 @@ export interface ReplaceSignatoryResult {
   unchanged: boolean;
 }
 
+/** Итог правки «М.П.» поставщика в шаблоне: только числа, значений нет. */
+export interface RemoveSellerSealResult {
+  /** Шаблон без отметок поставщика; при `unchanged` - исходные байты. */
+  bytes: Uint8Array;
+  /** Сколько отметок поставщика убрано. */
+  removed: number;
+  /** Сколько отметок заказчика оставлено. */
+  customer: number;
+  /** У поставщика в шаблоне отметки нет: правок нет. */
+  unchanged: boolean;
+}
+
 /**
  * Дополнение присланного договора исполнителя: наши реквизиты вписываются в сторону заказчика,
  * номер и данные исполнителя не меняются. Текст исполнителя не удаляется и не заменяется - это
@@ -176,4 +188,14 @@ export interface ContractAmender {
     forms: OwnSignatoryForms;
     signal?: AbortSignal | undefined;
   }): Promise<ReplaceSignatoryResult>;
+  /**
+   * Убрать «М.П.» стороны поставщика из шаблона договора, спецификации или NDA (по просьбе
+   * сотрудника: у части ИП печати нет). Сторона заказчика и остальной текст не меняются; сторона
+   * отметки определяется по меткам шаблона. Не разобрано или сервис устарел -
+   * `SellerSealRefusedError`. Необязателен: адаптер без него - операция не настроена.
+   */
+  removeSellerSeal?(request: {
+    bytes: Uint8Array;
+    signal?: AbortSignal | undefined;
+  }): Promise<RemoveSellerSealResult>;
 }

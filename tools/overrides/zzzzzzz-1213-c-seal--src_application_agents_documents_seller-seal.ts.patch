@@ -1,0 +1,72 @@
+--- src/application/agents/documents/seller-seal.ts
++++ src/application/agents/documents/seller-seal.ts
+@@ -3,7 +3,9 @@
+ import type { DealDocument } from '../../../domain/models';
+ import type { DocumentsDeps } from './deps';
+ import { readEmployeeText } from './employee-messages';
++import { readSealConfirmations } from '../../seal-confirmations';
+ import { sellerSealRemovalRequested } from '../../seal-request-intent';
++import { turnCaptionSource } from '../../turn-captions';
+ import type { AllowedTemplate } from './template-access';
+ 
+ /**
+@@ -16,8 +18,9 @@
+  *
+  * Флаг модели сам по себе не доверяется: код сверяет его с репликами сотрудника этого треда -
+  * последняя реплика про М.П. должна быть просьбой убрать её у поставщика (не отрицание, не
+- * вопрос, не наша сторона, не «верни»). Без флага шаблон не меняется и сервис не вызывается:
+- * обычная сборка от выкатки образа documents не зависит.
++ * вопрос, не наша сторона, не «верни») или ответом «да» на вопрос агента «Убрать «М.П.» у
++ * поставщика?» (пару «вопрос - ответ» даёт история треда). Без флага шаблон не меняется и
++ * сервис не вызывается: обычная сборка от выкатки образа documents не зависит.
+  */
+ 
+ /** Ключ `templateFields`: убрать «М.П.» поставщика в этом документе. */
+@@ -30,8 +33,16 @@
+   service_outdated: 'сервис документов ещё не умеет убирать «М.П.» (нужно обновление)',
+ };
+ 
++/** Отказ «убирать нечего»: ответ модели должен говорить правду, а не «убрала». */
++const NOTHING_TO_REMOVE =
++  'В этом шаблоне у поставщика нет отметки «М.П.» - убирать нечего, документ не собран. ' +
++  `Скажи сотруднику, что «М.П.» поставщика в шаблоне и так нет, убери ${SELLER_NO_SEAL_KEY} ` +
++  'и собери документ заново.';
++
+ /** Просил ли документ убрать «М.П.» поставщика (флаг модели, любое непустое значение). */
+-export function sellerNoSealOf(document: Pick<DealDocument, 'templateFields'> | undefined): boolean {
++export function sellerNoSealOf(
++  document: Pick<DealDocument, 'templateFields'> | undefined,
++): boolean {
+   return (document?.templateFields?.[SELLER_NO_SEAL_KEY]?.trim() ?? '') !== '';
+ }
+ 
+@@ -57,13 +68,15 @@
+ ): Promise<AllowedTemplate> {
+   if (!sellerNoSealOf(document)) return template;
+   const employeeText = await readEmployeeText(deps.state, threadId);
+-  if (!sellerSealRemovalRequested(employeeText.split('\n'))) {
++  const confirmations = await readSealConfirmations(turnCaptionSource(), threadId);
++  if (!sellerSealRemovalRequested(employeeText.split('\n'), confirmations)) {
+     deps.log?.('seller_seal_refused', { reason: 'not_requested' });
+     throw new DomainError(
+       'invalid_input',
+       `${SELLER_NO_SEAL_KEY} ставится только по прямой просьбе сотрудника убрать «М.П.» у ` +
+-        'поставщика, а в его репликах её нет (или он потом попросил вернуть). Убери поле и ' +
+-        'собери документ заново; если не ясно - спроси сотрудника.',
++        'поставщика, а в его репликах её нет (или он потом попросил вернуть, или просьба не ' +
++        'однозначна). Убери поле и собери документ заново, либо спроси сотрудника одним ' +
++        'вопросом «Убрать «М.П.» у поставщика?» - его ответ «да» засчитается.',
+     );
+   }
+   const amender = deps.contractAmender;
+@@ -78,7 +91,9 @@
+       customer: result.customer,
+       unchanged: result.unchanged,
+     });
+-    return result.unchanged ? template : { ...template, content: result.bytes };
++    // Убирать нечего: без сообщения модель сказала бы сотруднику «убрала» - не так.
++    if (result.unchanged) throw new DomainError('conflict', NOTHING_TO_REMOVE);
++    return { ...template, content: result.bytes };
+   } catch (error) {
+     if (!(error instanceof SellerSealRefusedError)) throw error;
+     deps.log?.('seller_seal_refused', { reason: error.reason });

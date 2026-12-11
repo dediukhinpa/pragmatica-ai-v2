@@ -18,6 +18,7 @@ import { resolveRenderContext } from './contract-number';
 import { buildRenderData, outputFileName } from './render-data';
 import { assertTemplateOwnSideMatches } from './own-requisites';
 import { applyOwnSignatory } from './own-signatory';
+import { applySellerNoSeal } from './seller-seal';
 import { readAllowedTemplate } from './template-access';
 import { classifySupplierDocument } from './supplier-checks';
 import { isSystemContractDate, withIssueDate } from './issue-date';
@@ -162,7 +163,15 @@ export const saveDocument = defineTool<SaveDocumentInput, SaveDocumentOutput, Do
     // Этап 230: напечатанные в шаблоне наши реквизиты должны совпадать с записью БД.
     await assertTemplateOwnSideMatches(deps, printed, context.signal);
     // Подписант нашей стороны - из записи БД (в шаблоне на шаре напечатан прежний).
-    const template = await applyOwnSignatory(deps, printed, context.signal, input.document);
+    const signed = await applyOwnSignatory(deps, printed, context.signal, input.document);
+    // «М.П.» поставщика - только по просьбе сотрудника (флаг seller_no_seal), иначе как есть.
+    const template = await applySellerNoSeal(
+      deps,
+      signed,
+      context.signal,
+      input.document,
+      context.threadId,
+    );
     // Данных шаблона договора достаточно, иначе сотрудника спросят, а не оборвут сборку.
     // Номер договора и текущий год задаёт код: значение модели в number перекрывается.
     const resolved = await resolveRenderContext(input.document, deps, template.path, 'issue', {

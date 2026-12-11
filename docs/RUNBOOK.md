@@ -2285,6 +2285,15 @@ measure() {
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
     -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro" \
     -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro" \
+    -v "$SRC/src/agents/documents/render-data.ts:/app/project/src/agents/documents/render-data.ts:ro" \
+    -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
+    -v "$SRC/src/agents/documents/fill-template.ts:/app/project/src/agents/documents/fill-template.ts:ro" \
+    -v "$SRC/src/agents/documents/seller-seal.ts:/app/project/src/agents/documents/seller-seal.ts:ro" \
+    -v "$SRC/src/kit/adapters/http/http-contract-amender.ts:/app/project/src/kit/adapters/http/http-contract-amender.ts:ro" \
+    -v "$SRC/src/kit/domain/errors.owned.ts:/app/project/src/kit/domain/errors.owned.ts:ro" \
+    -v "$SRC/src/kit/ports/contract-amender.ts:/app/project/src/kit/ports/contract-amender.ts:ro" \
+    -v "$SRC/src/seal-request-intent.ts:/app/project/src/seal-request-intent.ts:ro" \
+    -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
@@ -2610,6 +2619,15 @@ measure() {
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
     -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro" \
     -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro" \
+    -v "$SRC/src/agents/documents/render-data.ts:/app/project/src/agents/documents/render-data.ts:ro" \
+    -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
+    -v "$SRC/src/agents/documents/fill-template.ts:/app/project/src/agents/documents/fill-template.ts:ro" \
+    -v "$SRC/src/agents/documents/seller-seal.ts:/app/project/src/agents/documents/seller-seal.ts:ro" \
+    -v "$SRC/src/kit/adapters/http/http-contract-amender.ts:/app/project/src/kit/adapters/http/http-contract-amender.ts:ro" \
+    -v "$SRC/src/kit/domain/errors.owned.ts:/app/project/src/kit/domain/errors.owned.ts:ro" \
+    -v "$SRC/src/kit/ports/contract-amender.ts:/app/project/src/kit/ports/contract-amender.ts:ro" \
+    -v "$SRC/src/seal-request-intent.ts:/app/project/src/seal-request-intent.ts:ro" \
+    -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
@@ -2897,6 +2915,15 @@ MOUNTS=(
   -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro"
   -v "$SRC/src/supplier-letter-intent.ts:/app/project/src/supplier-letter-intent.ts:ro"
   -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro"
+  -v "$SRC/src/agents/documents/render-data.ts:/app/project/src/agents/documents/render-data.ts:ro" \
+  -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
+  -v "$SRC/src/agents/documents/fill-template.ts:/app/project/src/agents/documents/fill-template.ts:ro" \
+  -v "$SRC/src/agents/documents/seller-seal.ts:/app/project/src/agents/documents/seller-seal.ts:ro" \
+  -v "$SRC/src/kit/adapters/http/http-contract-amender.ts:/app/project/src/kit/adapters/http/http-contract-amender.ts:ro" \
+  -v "$SRC/src/kit/domain/errors.owned.ts:/app/project/src/kit/domain/errors.owned.ts:ro" \
+  -v "$SRC/src/kit/ports/contract-amender.ts:/app/project/src/kit/ports/contract-amender.ts:ro" \
+  -v "$SRC/src/seal-request-intent.ts:/app/project/src/seal-request-intent.ts:ro" \
+  -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro" \
   -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro"
   -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro"
   -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro"

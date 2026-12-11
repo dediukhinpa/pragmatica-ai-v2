@@ -4,8 +4,11 @@ import {
   ContractAmendRefusedError,
   OWN_SIGNATORY_REFUSALS,
   OwnSignatoryRefusedError,
+  SELLER_SEAL_REFUSALS,
+  SellerSealRefusedError,
   type ContractAmendRefusal,
   type OwnSignatoryRefusal,
+  type SellerSealRefusal,
 } from '../../domain/errors.owned';
 import { DomainError } from '@business-ai/core';
 import { base64Of } from '@business-ai/core';
@@ -18,6 +21,7 @@ import {
   type ContractKindResult,
   type OwnRequisites,
   type OwnSignatoryForms,
+  type RemoveSellerSealResult,
   type ReplaceSignatoryResult,
 } from '../../ports/contract-amender';
 import { type Telemetry } from '@business-ai/core';
@@ -82,6 +86,13 @@ const replaceSignatoryResponse = z.object({
   unchanged: z.boolean(),
 });
 
+const removeSealResponse = z.object({
+  content_base64: z.string(),
+  removed: z.number().int().nonnegative(),
+  customer: z.number().int().nonnegative(),
+  unchanged: z.boolean(),
+});
+
 const classifyResponse = z.object({
   verdict: z.enum(CONTRACT_VERDICTS),
   reasons: z.array(z.string()),
@@ -141,6 +152,27 @@ function mapSignatoryRefusal(status: number, body: unknown): DomainError | undef
   if (status === STATUS_UNPROCESSABLE) {
     const reason = signatoryRefusalOf(body);
     if (reason !== undefined) return new OwnSignatoryRefusedError(reason);
+  }
+  return mapRefusal(status, body);
+}
+
+/** Код отказа правки «М.П.» (`detail.error`), если он из известного набора. */
+function sealRefusalOf(body: unknown): SellerSealRefusal | undefined {
+  const parsed = errorBody.safeParse(body);
+  if (!parsed.success || typeof parsed.data.detail !== 'object') return undefined;
+  const code = parsed.data.detail.error;
+  return SELLER_SEAL_REFUSALS.find((item) => item === code);
+}
+
+/**
+ * Отказы `/docx/remove-seal`. 404 - сервис документов старее ядра (образ documents не обновлён):
+ * отметку убрать нельзя, документ не собирается, сотруднику понятная причина.
+ */
+function mapSealRefusal(status: number, body: unknown): DomainError | undefined {
+  if (status === STATUS_NOT_FOUND) return new SellerSealRefusedError('service_outdated');
+  if (status === STATUS_UNPROCESSABLE) {
+    const reason = sealRefusalOf(body);
+    if (reason !== undefined) return new SellerSealRefusedError(reason);
   }
   return mapRefusal(status, body);
 }
@@ -288,6 +320,33 @@ export class HttpContractAmender implements ContractAmender {
         : bytesOf(Buffer.from(parsed.content_base64, 'base64')),
       found: parsed.found,
       replaced: parsed.replaced,
+      unchanged: parsed.unchanged,
+    };
+  }
+
+  async removeSellerSeal(request: {
+    bytes: Uint8Array;
+    signal?: AbortSignal | undefined;
+  }): Promise<RemoveSellerSealResult> {
+    const data = await postDocumentsFile({
+      fetchFn: this.fetchFn,
+      trace: this.trace,
+      service: SERVICE,
+      url: `${this.baseUrl}/docx/remove-seal`,
+      timeoutMs: this.timeoutMs,
+      signal: request.signal,
+      mapError: mapSealRefusal,
+      fileName: PARTY_BLOCK_FILE_NAME,
+      bytes: request.bytes,
+      params: {},
+    });
+    const parsed = parseResponse(SERVICE, removeSealResponse, data);
+    return {
+      bytes: parsed.unchanged
+        ? request.bytes
+        : bytesOf(Buffer.from(parsed.content_base64, 'base64')),
+      removed: parsed.removed,
+      customer: parsed.customer,
       unchanged: parsed.unchanged,
     };
   }
