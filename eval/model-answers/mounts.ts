@@ -136,6 +136,8 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/ru-places-data.ts',
   'src/ru-places.ts',
   'src/supplier-place.ts',
+  'src/product-phrase.ts',
+  'src/shortlist-place.ts',
   'src/supplier-list-format.ts',
   'src/supplier-form-intent.ts',
   'src/supplier-industry-sites.ts',

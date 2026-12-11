@@ -117,6 +117,9 @@ const OWNED_ROOT_FILES = [
   'ru-places-data.ts',
   'ru-places.ts',
   'supplier-place.ts',
+  // fix/candidate-region-2: фраза товара карточки и обязательный город шорт-листа.
+  'product-phrase.ts',
+  'shortlist-place.ts',
   'supplier-site-contacts.ts',
   'contact-values-prompt.ts',
   // patch-147: маршрут «пополнение базы или заявка» (признаки реплики хода).

@@ -2284,6 +2284,8 @@ measure() {
     -v "$SRC/src/ru-places-data.ts:/app/project/src/ru-places-data.ts:ro" \
     -v "$SRC/src/ru-places.ts:/app/project/src/ru-places.ts:ro" \
     -v "$SRC/src/supplier-place.ts:/app/project/src/supplier-place.ts:ro" \
+    -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro" \
+    -v "$SRC/src/shortlist-place.ts:/app/project/src/shortlist-place.ts:ro" \
     -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro" \
     -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro" \
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
@@ -2613,6 +2615,8 @@ measure() {
     -v "$SRC/src/ru-places-data.ts:/app/project/src/ru-places-data.ts:ro" \
     -v "$SRC/src/ru-places.ts:/app/project/src/ru-places.ts:ro" \
     -v "$SRC/src/supplier-place.ts:/app/project/src/supplier-place.ts:ro" \
+    -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro" \
+    -v "$SRC/src/shortlist-place.ts:/app/project/src/shortlist-place.ts:ro" \
     -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro" \
     -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro" \
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
@@ -2904,6 +2908,8 @@ MOUNTS=(
   -v "$SRC/src/ru-places-data.ts:/app/project/src/ru-places-data.ts:ro"
   -v "$SRC/src/ru-places.ts:/app/project/src/ru-places.ts:ro"
   -v "$SRC/src/supplier-place.ts:/app/project/src/supplier-place.ts:ro"
+  -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro"
+  -v "$SRC/src/shortlist-place.ts:/app/project/src/shortlist-place.ts:ro"
   -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro"
   -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro"
   -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro"
