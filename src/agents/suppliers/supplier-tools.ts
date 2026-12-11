@@ -66,6 +66,7 @@ import {
 } from './deps';
 import { extractSupplierFromText, mergeExtracted } from './extract-supplier';
 import { sanitizeSupplierCard } from './card-sanitize';
+import { cardsBySimilarName } from './supplier-near-name';
 import { enforceSourceProvenance, rejectedNotice } from './source-provenance';
 
 /**
@@ -216,6 +217,11 @@ export function cardViewForModel(card: SupplierCard): CardView {
   };
 }
 
+/** Подсказка похожих названий: вопрос сотруднику, а не найденная карточка. */
+const DID_YOU_MEAN_TEXT =
+  'Карточки с таким названием нет; есть похожие (didYouMean). Спроси сотрудника, кого он имел ' +
+  'в виду; до его ответа ни одну не используй.';
+
 /** Поиск карточек: условия действуют вместе; ИНН и адрес в выдаче маскированы. */
 export const findSupplierCard = defineTool<
   {
@@ -226,7 +232,13 @@ export const findSupplierCard = defineTool<
     category?: string | undefined;
     brand?: string | undefined;
   },
-  { count: number; cards: CardView[]; searchedWords?: string | undefined },
+  {
+    count: number;
+    cards: CardView[];
+    searchedWords?: string | undefined;
+    didYouMean?: Array<{ id: string; name: string }> | undefined;
+    message?: string | undefined;
+  },
   SupplierCardsHost
 >({
   name: 'findSupplierCard',
@@ -237,7 +249,9 @@ export const findSupplierCard = defineTool<
     'Поле details - условия, доставка, документы, продукция, сервис и оценка по разделам ТЗ ' +
     '(без логотипа и файлов). Общая товарная группа в category («персонализация», «текстиль») ' +
     'расширяется её видами, в том числе по видам персонализации и технологиям; тогда ' +
-    'searchedWords - по каким словам искала, перескажи их сотруднику.',
+    'searchedWords - по каким словам искала, перескажи их сотруднику. По названию ничего нет, ' +
+    'но есть похожие (опечатка, падеж) - didYouMean: спроси сотрудника «вы имели в виду …?» ' +
+    'и не считай ни одну найденной, пока он не подтвердит.',
   inputSchema: z
     .object({
       id: z.string().min(1).optional(),
@@ -252,6 +266,9 @@ export const findSupplierCard = defineTool<
     cards: z.array(cardViewSchema),
     /** «Товарная группа «…» - искала: …»: слова словаря, значений базы в строке нет. */
     searchedWords: z.string().optional(),
+    /** Похожие названия при пустом поиске по названию (patch-173): только варианты. */
+    didYouMean: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+    message: z.string().optional(),
   }),
   async execute(input, host) {
     const deps = requirePort(host.supplierCards, MODULE_NAME);
@@ -289,7 +306,22 @@ export const findSupplierCard = defineTool<
       limit: SUPPLIER_SEARCH_LIMIT,
     });
     const found = { count: cards.length, cards: cards.map(cardViewForModel) };
-    return group === undefined ? found : { ...found, searchedWords: categoryGroupSentence(group) };
+    if (group !== undefined) return { ...found, searchedWords: categoryGroupSentence(group) };
+    // patch-173: по одному названию ничего нет - подсказка похожих («вы имели в виду …?»).
+    const onlyName =
+      byName !== undefined &&
+      byInn === undefined &&
+      input.email === undefined &&
+      input.category === undefined &&
+      input.brand === undefined;
+    if (cards.length > 0 || !onlyName) return found;
+    const similar = await cardsBySimilarName(deps.suppliers, byName).catch(() => []);
+    if (similar.length === 0) return found;
+    return {
+      ...found,
+      didYouMean: similar.map((card) => ({ id: card.id, name: maskDigitSeries(card.name) })),
+      message: DID_YOU_MEAN_TEXT,
+    };
   },
 });
 

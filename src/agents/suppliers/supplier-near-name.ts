@@ -1,6 +1,9 @@
 import type { SupplierCard } from '../../kit/domain/supplier-card';
 import { normalizeSupplierName } from '../../kit/domain/shortlist';
-import { isNearSupplierName } from '../../kit/domain/supplier-near-name';
+import {
+  isNearSupplierName,
+  supplierNameSuggestionCost,
+} from '../../kit/domain/supplier-near-name';
 import type { SupplierRepository } from '../../kit/ports/repositories.owned';
 
 /**
@@ -37,4 +40,36 @@ export async function cardsByNearName(
   }
   const ids = [...same, ...near].slice(0, NEAR_NAME_CARDS_MAX);
   return ids.length === 0 ? [] : suppliers.getCards(ids);
+}
+
+/**
+ * Подсказка «вы имели в виду …?» (patch-173): карточки с похожим названием по щедрому правилу
+ * (`supplierNameSuggestionCost`), ближние первыми, не больше `NEAR_NAME_CARDS_MAX`. Только
+ * варианты для вопроса сотруднику: ни одна не берётся без его подтверждения. Для сборки
+ * документа остаётся строгий `cardsByNearName`.
+ */
+export async function cardsBySimilarName(
+  suppliers: Pick<SupplierRepository, 'listPage' | 'getCards'>,
+  said: string,
+): Promise<SupplierCard[]> {
+  if (normalizeSupplierName(said) === '') return [];
+  const scored: Array<{ id: string; name: string; cost: number }> = [];
+  let after: string | null = null;
+  for (;;) {
+    const page = await suppliers.listPage(after, NEAR_NAME_PAGE);
+    for (const supplier of page) {
+      const cost = supplierNameSuggestionCost(said, supplier.name);
+      if (cost !== null) scored.push({ id: supplier.id, name: supplier.name, cost });
+    }
+    const last = page[page.length - 1];
+    if (last === undefined) break;
+    after = last.id;
+  }
+  const ids = scored
+    .sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name, 'ru'))
+    .slice(0, NEAR_NAME_CARDS_MAX)
+    .map((item) => item.id);
+  if (ids.length === 0) return [];
+  // getCards - в порядке ids: ближние первыми.
+  return suppliers.getCards(ids);
 }

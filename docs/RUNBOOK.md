@@ -2193,6 +2193,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
     -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro" \
+    -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
@@ -2554,6 +2555,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
     -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro" \
+    -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
@@ -2874,6 +2876,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro"
   -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro"
   -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro"
+  -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro"
   -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro"
   -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro"
   -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro"

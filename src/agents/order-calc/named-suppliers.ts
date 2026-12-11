@@ -18,6 +18,7 @@ import { stableHash } from '@business-ai/core';
 import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './deps';
 import { articleSampleOf, candidateOfCard, priceSampleOf, stockArticlesOf } from './search-sources';
 import { rateSupplierCards } from './supplier-rating';
+import { cardsBySimilarName } from '../suppliers/supplier-near-name';
 
 /**
  * Поставщики, которых сотрудник явно назвал в заявке или сообщении («подготовь запрос ТЕСТ
@@ -49,6 +50,8 @@ export interface NamedSupplierOutcome {
   inactive?: true | undefined;
   supplierId?: string | undefined;
   candidates?: Array<{ supplierId: string; name: string }> | undefined;
+  /** `ambiguous` по похожему названию (опечатка): спроси «вы имели в виду …?» (patch-173). */
+  nearName?: true | undefined;
 }
 
 /** Строки названных поставщиков и итоги по каждому названию. */
@@ -68,7 +71,7 @@ export interface NamedSuppliers {
 export type CardMatch =
   | { kind: 'card'; card: SupplierCard }
   | { kind: 'none' }
-  | { kind: 'ambiguous'; cards: SupplierCard[] };
+  | { kind: 'ambiguous'; cards: SupplierCard[]; near?: true };
 
 /** Карточки по подстроке названия: сначала как написано, затем без формы и кавычек. */
 async function searchByName(
@@ -84,6 +87,18 @@ async function searchByName(
   const normalized = normalizeSupplierName(name);
   if (normalized === '' || normalized === name.trim().toLowerCase()) return found;
   return deps.suppliers.searchCards({ query: normalized, limit });
+}
+
+/**
+ * Ничего не нашлось по подстроке: похожие названия (опечатки, падежи, patch-173) - только
+ * варианты «вы имели в виду …?» (`near`), ни один не берётся сам. Сбой обхода - как раньше.
+ */
+async function similarCards(
+  deps: Pick<OrderCalcDeps, 'suppliers'>,
+  name: string,
+): Promise<CardMatch> {
+  const cards = await cardsBySimilarName(deps.suppliers, name).catch(() => []);
+  return cards.length === 0 ? { kind: 'none' } : { kind: 'ambiguous', cards, near: true };
 }
 
 /**
@@ -104,7 +119,7 @@ export async function findCard(
   if (exact.length === 1 && onlyExact !== undefined) return { kind: 'card', card: onlyExact };
   const [only] = found;
   if (found.length === 1 && only !== undefined) return { kind: 'card', card: only };
-  if (found.length === 0) return { kind: 'none' };
+  if (found.length === 0) return similarCards(deps, name);
   const cards = (exact.length > 1 ? exact : found).slice(0, NAMED_SUPPLIER_CANDIDATES_MAX);
   return { kind: 'ambiguous', cards };
 }
@@ -259,7 +274,12 @@ export async function namedSupplierEntries(
     }
     if (match.kind === 'ambiguous') {
       const candidates = match.cards.map((card) => ({ supplierId: card.id, name: card.name }));
-      outcomes.push({ name, status: 'ambiguous', candidates });
+      outcomes.push({
+        name,
+        status: 'ambiguous',
+        candidates,
+        ...(match.near === true ? { nearName: true as const } : {}),
+      });
       continue;
     }
     const { card } = match;
