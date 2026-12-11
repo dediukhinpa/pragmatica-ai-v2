@@ -1,0 +1,30 @@
+--- src/application/agents/order-calc/site-check.ts
++++ src/application/agents/order-calc/site-check.ts
+@@ -14,6 +14,7 @@
+   type SiteCheck,
+   type SiteCheckStatus,
+ } from '../../../domain/shortlist';
++import { homeVerdict } from '../../../domain/site-stub-page';
+ import type { OrderCalcDeps } from './deps';
+ 
+ /**
+@@ -70,9 +71,17 @@
+   checkedAt: z.string().min(1),
+ });
+ 
+-/** Исход чтения главной страницы как вердикт проверки сайта. */
++/**
++ * Исход чтения главной страницы как вердикт проверки сайта. 177: главная - заглушка истёкшего
++ * или продаваемого домена - сайт не открывается: это уже не сайт поставщика, и ссылку на него
++ * показывать нельзя.
++ */
+ export function classifySiteOutcome(outcome: WebPageReadOutcome): SiteCheckStatus {
+-  if (outcome.status === 'ok') return 'ok';
++  if (outcome.status === 'ok') {
++    const [home] = outcome.pages;
++    const parked = home !== undefined && homeVerdict(home.text, home.title ?? '') === 'parked';
++    return parked ? 'broken' : 'ok';
++  }
+   const code = outcome.failureCode ?? '';
+   if (OPENS_CODES.has(code)) return 'ok';
+   return BROKEN_CODES.has(code) ? 'broken' : 'unknown';
