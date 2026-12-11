@@ -10,7 +10,7 @@ import type { WebPageReadOptions, WebPageReadOutcome, WebPageReader } from '@bus
 import { Readable, pipeline, type Transform } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate, createInflateRaw } from 'node:zlib';
 
-import { decodeHtml, htmlBlockLines, rememberPageBlocks } from '../web-contact-blocks';
+import { attachPageHtml, decodeHtml } from '../web-contact-blocks';
 
 /*
  * Свой читатель сайтов проекта (patch-142, п.4б). Часть сайтов отдаёт тело в gzip/deflate/br,
@@ -157,13 +157,11 @@ export interface PageFetchSettings {
 /** Сеть читателя: на бою - платформенные транспорт и резолвер, в тестах - подмена. */
 export type ReaderNetwork = Pick<DirectWebPageReaderOptions, 'transport' | 'resolver'>;
 
-/** Сколько последних html-ответов держит перехват: страницы одного чтения сайта. */
-const CAPTURED_PAGES = 16;
-
 /**
- * Перехват html-ответов (fix/web-contact-blocks): читатель платформы отдаёт текст страницы
- * одной строкой, а строки по блокам разметки нужны разбору контактов. Тело копируется по ходу
- * чтения (не больше того, что прочитал читатель), по адресу запроса.
+ * Перехват html-ответов одного чтения сайта (fix/web-contact-blocks): читатель платформы
+ * отдаёт текст страницы одной строкой, а разбору контактов нужна разметка. Перехват свой у
+ * каждого чтения - параллельные чтения друг у друга ничего не вытесняют; тело копируется по
+ * ходу чтения (не больше того, что прочитал читатель).
  */
 class HtmlCapture {
   private readonly pages = new Map<string, { chunks: Uint8Array[]; contentType: string }>();
@@ -175,13 +173,7 @@ class HtmlCapture {
       const contentType = response.headers['content-type'] ?? '';
       if (!/^\s*text\/html\b/iu.test(contentType)) return response;
       const chunks: Uint8Array[] = [];
-      this.pages.delete(request.url.href);
       this.pages.set(request.url.href, { chunks, contentType });
-      while (this.pages.size > CAPTURED_PAGES) {
-        const oldest = this.pages.keys().next().value;
-        if (oldest === undefined) break;
-        this.pages.delete(oldest);
-      }
       const source = response.body;
       async function* body(): AsyncGenerator<Uint8Array> {
         for await (const chunk of source) {
@@ -193,11 +185,10 @@ class HtmlCapture {
     };
   }
 
-  /** Разметка страницы по адресу (и забыть её); не перехвачена или кодировка чужая - нет. */
-  take(url: string): string | undefined {
+  /** Разметка страницы по адресу; не перехвачена или кодировка чужая - `undefined`. */
+  html(url: string): string | undefined {
     const page = this.pages.get(url);
     if (page === undefined) return undefined;
-    this.pages.delete(url);
     const total = page.chunks.reduce((sum, chunk) => sum + chunk.length, 0);
     const bytes = new Uint8Array(total);
     let at = 0;
@@ -210,40 +201,35 @@ class HtmlCapture {
 }
 
 /**
- * Читатель проекта: платформенный, плюс строки страниц по блокам разметки для разбора
- * контактов (`web-contact-blocks.ts`). Текст страниц и всё остальное - как у платформы.
+ * Читатель проекта: платформенный, плюс разметка страниц для разбора контактов. Только когда
+ * контакты нужны (`findContacts`): чтение идёт отдельным читателем со своим перехватом, а
+ * разметка прикрепляется к объекту страницы (`attachPageHtml`). Разбирается она лениво - при
+ * разборе контактов. Текст страниц и всё остальное - как у платформы.
  */
 class BlockAwareWebPageReader extends DirectWebPageReader {
   constructor(
-    options: DirectWebPageReaderOptions,
-    private readonly capture: HtmlCapture,
+    private readonly options: DirectWebPageReaderOptions,
+    private readonly baseTransport: HttpTransport,
   ) {
-    super(options);
+    super({ ...options, transport: baseTransport });
   }
 
   override async readSite(
     site: string,
     options: WebPageReadOptions = {},
   ): Promise<WebPageReadOutcome> {
-    const outcome = await super.readSite(site, options);
-    this.remember(outcome);
-    return outcome;
-  }
-
-  override async readUrl(
-    rawUrl: string,
-    options: Pick<WebPageReadOptions, 'signal'> = {},
-  ): Promise<WebPageReadOutcome> {
-    const outcome = await super.readUrl(rawUrl, options);
-    this.remember(outcome);
-    return outcome;
-  }
-
-  private remember(outcome: WebPageReadOutcome): void {
+    if (options.findContacts !== true) return super.readSite(site, options);
+    const capture = new HtmlCapture();
+    const reader = new DirectWebPageReader({
+      ...this.options,
+      transport: capture.wrap(this.baseTransport),
+    });
+    const outcome = await reader.readSite(site, options);
     for (const page of outcome.pages) {
-      const html = this.capture.take(page.url);
-      if (html !== undefined) rememberPageBlocks(page.url, page.text, htmlBlockLines(html));
+      const html = capture.html(page.url);
+      if (html !== undefined) attachPageHtml(page, html);
     }
+    return outcome;
   }
 }
 
@@ -252,15 +238,13 @@ export function createDecodingWebPageReader(
   settings: PageFetchSettings,
   network: ReaderNetwork = {},
 ): DirectWebPageReader {
-  const capture = new HtmlCapture();
   return new BlockAwareWebPageReader(
     {
       timeoutMs: settings.timeoutMs,
       maxBytes: settings.maxBytes,
-      transport: capture.wrap(decodingTransport(network.transport ?? nodeTransport)),
       ...(network.resolver === undefined ? {} : { resolver: network.resolver }),
     },
-    capture,
+    decodingTransport(network.transport ?? nodeTransport),
   );
 }
 

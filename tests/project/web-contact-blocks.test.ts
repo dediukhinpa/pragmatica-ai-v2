@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { HttpTransport } from '@business-ai/adapters';
 import { createDecodingWebPageReader } from '../../src/adapters/decoding-web-page-reader';
 import { contactValuesFrom, type ListFillField } from '../../src/supplier-list-fill';
-import { decodeHtml, htmlBlockLines, pageBlockLines } from '../../src/web-contact-blocks';
+import { decodeHtml, pageHtmlOf, parseHtml } from '../../src/web-contact-blocks';
 import { plausibleWorkPhone } from '../../src/web-contact-lines';
 
 /**
@@ -82,11 +82,12 @@ function ownBlock(random: () => number, phone: string, email: string): string {
   return pick(random, [
     `<footer><div>ООО «Компания»</div><p>Телефон: <a href="tel:1">${phone}</a></p>` +
       `<p>E-mail: ${email}</p></footer>`,
-    `<div class="contacts"><span>Отдел продаж</span><a href="tel:1">${phone}</a>` +
-      `<span>Почта для заявок</span><a>${email}</a></div>`,
-    `<table><tr><td>Тел.:</td><td>${phone}</td></tr>` +
-      `<tr><td>Электронная почта:</td><td>${email}</td></tr></table>`,
-    `<dl><dt>Телефон офиса</dt><dd>${phone}</dd><dt>Пишите</dt><dd>${email}</dd></dl>`,
+    `<div class="site-footer"><div>Отдел продаж</div><a href="tel:1">${phone}</a>` +
+      `<div>Почта для заявок</div><a>${email}</a></div>`,
+    `<footer><table><tr><td>Тел.:</td><td>${phone}</td></tr>` +
+      `<tr><td>Электронная почта:</td><td>${email}</td></tr></table></footer>`,
+    `<footer><dl><dt>Телефон офиса</dt><dd>${phone}</dd><dt>Пишите</dt><dd>${email}</dd></dl>` +
+      '</footer>',
     `<header><div class="logo">Компания</div><div><div>Звоните</div><div><a>${phone}</a></div>` +
       `</div><div><a>${email}</a></div></header>`,
   ]);
@@ -132,26 +133,30 @@ describe('fix/web-contact-blocks: контакты по блокам разме�
     expect(values[0]?.quote).toBe('Отдел продаж: +7 (495) 789-12-64');
   });
 
-  test('текст читателя не меняется: строки по блокам - только для разбора контактов', async () => {
-    const outcome = await readerFor({ '/': html('<p>Телефон: +7 (812) 319-47-52</p><p>Цех</p>') })
-      .readSite('tsekh.test');
-    const page = outcome.pages[0];
+  test('текст читателя не меняется; разметка - только когда нужны контакты', async () => {
+    const reader = readerFor({ '/': html('<p>Телефон: +7 (812) 319-47-52</p><p>Цех</p>') });
+    const plain = (await reader.readSite('tsekh.test')).pages[0];
+    expect(plain === undefined ? 'нет' : pageHtmlOf(plain)).toBeUndefined();
+    const page = (await reader.readSite('tsekh.test', { findContacts: true })).pages[0];
     expect(page?.text.includes('\n')).toBe(false);
-    const lines = pageBlockLines(page ?? { url: '', text: '' });
-    expect(lines?.map((line) => line.text)).toEqual(['Телефон: +7 (812) 319-47-52', 'Цех']);
+    const markup = pageHtmlOf(page ?? { url: '', text: '' }) ?? '';
+    expect(parseHtml(markup).lines.map((line) => line.text)).toEqual([
+      'Телефон: +7 (812) 319-47-52',
+      'Цех',
+    ]);
   });
 
   test('windows-1251 и служебные конструкции разметки', () => {
     const bytes = new Uint8Array([0xd2, 0xe5, 0xeb, 0xe5, 0xf4, 0xee, 0xed]);
     expect(decodeHtml(bytes, 'text/html; charset=windows-1251')).toBe('Телефон');
-    const lines = htmlBlockLines(
-      '<!DOCTYPE html><?xml x?><p>Офис</p><script>var a="<p>x</p>"</script>',
+    const { lines } = parseHtml(
+      '<!DOCTYPE html><?xml x?><p>Офис</p><SCRIPT>var a="<p>x</p>"</SCRIPT><!-- <p>y</p> -->',
     );
     expect(lines.map((line) => line.text)).toEqual(['Офис']);
   });
 
   test('строка таблицы - одна строка, меню и скрипты - не текст, h1 - заголовок страницы', () => {
-    const lines = htmlBlockLines(
+    const { lines } = parseHtml(
       '<h1>Фирменный магазин</h1><ul class="main-menu"><li>Дилерам</li></ul>' +
         '<table><tr><td>Тел.:</td><td>8 800 250-61-47</td></tr></table>',
     );
@@ -172,8 +177,8 @@ describe('fix/web-contact-blocks: контакты по блокам разме�
   test('склеенные соседние номера - не номер; номер точки розницы не берётся', async () => {
     const values = await found('kofe.test', 'Кофе', {
       '/': html(
-        '<div>Телефоны: +7 (343) 382-40-35 8 (804) 555-10-40</div>' +
-          '<section><h3>Наши кафе</h3><p>Телефон: +7 (4852) 33-55-39</p></section>',
+        '<footer><div>Телефоны: +7 (343) 382-40-35 8 (804) 555-10-40</div>' +
+          '<section><h3>Наши кафе</h3><p>Телефон: +7 (4852) 33-55-39</p></section></footer>',
       ),
     });
     expect(values.map((value) => value.value)).toEqual(['+78045551040']);
@@ -191,7 +196,11 @@ describe('fix/web-contact-blocks: контакты по блокам разме�
         mail: `${pick(random, ['partner', 'dealer', 'buh', 'service'])}@${host}`,
       }));
       const hasOwn = random() < 0.7;
-      const blocks = foreign.map((item) => foreignBlock(random, item.phone.shown, item.mail));
+      // Чужие блоки - и в подвале: надёжное место не делает чужое своим.
+      const blocks = foreign.map((item) => {
+        const block = foreignBlock(random, item.phone.shown, item.mail);
+        return random() < 0.5 ? `<footer>${block}</footer>` : block;
+      });
       if (hasOwn) {
         const at = Math.floor(random() * (blocks.length + 1));
         blocks.splice(at, 0, ownBlock(random, own.shown, ownMail));
@@ -215,4 +224,71 @@ describe('fix/web-contact-blocks: контакты по блокам разме�
     expect(tally.foreignFound).toBe(0);
     expect(tally.ownFound).toBeGreaterThan(tally.own / 2);
   }, 120_000);
+
+  test('берутся только надёжные места: шапка, подвал, schema.org фирмы, «Контакты»', async () => {
+    const body = '<section><p>Телефон: +7 (831) 266-40-15</p></section>';
+    expect(await found('tri.test', 'Три', { '/': html(body) })).toEqual([]);
+    const contacts = await found('tri.test', 'Три', { '/': html(ABOUT), '/kontakty': html(body) });
+    expect(contacts.map((value) => value.value)).toEqual(['+78312664015']);
+    const ld = (url: string): string =>
+      '<script type="application/ld+json">{"@type":"Organization","url":"' +
+      url +
+      '","telephone":"+7 (863) 204-71-35"}</script>';
+    const own = await found('chetyre.test', 'Четыре', {
+      '/': html(`${ld('https://chetyre.test/')}${ABOUT}`),
+    });
+    expect(own.map((value) => value.value)).toEqual(['+78632047135']);
+    const studio = await found('chetyre.test', 'Четыре', {
+      '/': html(`${ld('https://studio-web.test/')}${ABOUT}`),
+    });
+    expect(studio).toEqual([]);
+  });
+
+  test('в подвале: студия, скрытое, факс, несколько номеров без подписи - не берутся', async () => {
+    const cases = [
+      '<footer><p>Создание сайта — веб-студия, +7 (495) 731-48-26</p></footer>',
+      '<footer><div style="display:none"><p>Телефон: +7 (495) 731-48-26</p></div></footer>',
+      '<footer><table><tr><th>Телефон</th><th>Факс</th></tr>' +
+        '<tr><td>+7 (495) 731-48-27</td><td>+7 (495) 731-48-26</td></tr></table></footer>',
+      '<footer><p>+7 (495) 731-48-26</p><p>+7 (495) 731-58-29</p></footer>',
+    ];
+    for (const body of cases) {
+      const values = await found('pyat.test', 'Пять', { '/': html(body) });
+      expect(values.map((value) => value.value)).not.toContain('+74957314826');
+    }
+  });
+
+  test('2 МБ враждебной разметки разбираются быстро', () => {
+    const size = 2_000_000;
+    const fill = (unit: string): string => unit.repeat(Math.floor(size / unit.length));
+    const hostile = [
+      fill('<div><!-- -->Товар<!-- --></div>'),
+      fill('<div>x'),
+      `<ul>${fill('<li>позиция')}`,
+      `${'<div>'.repeat(20_000)}${fill('</section>')}`,
+      fill('<a'),
+      fill('<script>'),
+      fill('<footer><p>Телефон: +7 (495) 731-48-26</p></footer>'),
+    ];
+    for (const markup of hostile) {
+      const started = performance.now();
+      const page = { url: 'https://shest.test/', text: '', html: markup };
+      contactValuesFrom([page], 'https://shest.test', 'Шесть', AT, WANTED);
+      // Предел с запасом на медленную машину: квадратичный разбор шёл минутами.
+      expect(performance.now() - started).toBeLessThan(5000);
+    }
+  }, 60_000);
+
+  test('параллельные чтения не теряют разметку страниц', async () => {
+    const reads = Array.from({ length: 12 }, (_, index) =>
+      readerFor({
+        '/': html(`<footer><p>Тел.: +7 (495) 731-48-${10 + index}</p></footer>`),
+      }).readSite(`sem-${index}.test`, { findContacts: true }),
+    );
+    const outcomes = await Promise.all(reads);
+    const marked = outcomes
+      .flatMap((outcome) => outcome.pages)
+      .filter((page) => pageHtmlOf(page) !== undefined);
+    expect(marked.length).toBe(12);
+  });
 });
