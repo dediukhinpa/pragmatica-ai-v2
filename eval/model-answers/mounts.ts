@@ -137,8 +137,6 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/supplier-industry-sites.ts',
   'src/supplier-letter-intent.ts',
   'src/supplier-contacts-show.ts',
-  'src/agents/documents/render-data.ts',
-  'src/kit/domain/own-legal-entity.ts',
   'src/agents/documents/fill-template.ts',
   'src/agents/documents/seller-seal.ts',
   'src/kit/adapters/http/http-contract-amender.ts',
