@@ -58,6 +58,7 @@ from pragmatika_documents.docx_amend import (
 )
 from pragmatika_documents.docx_appendix import extract_appendix
 from pragmatika_documents.docx_pages import document_pages
+from pragmatika_documents.docx_seal import remove_supplier_seal
 from pragmatika_documents.docx_signatory import SignatoryForms, replace_signatory
 from pragmatika_documents.docx_specification import (
     SpecificationDeal,
@@ -84,6 +85,8 @@ FileRoute = Callable[..., Awaitable[Response]]
 ROUTE_AMEND = "/docx/amend"
 ROUTE_PARTY_BLOCK = "/docx/party-block"
 ROUTE_REPLACE_SIGNATORY = "/docx/replace-signatory"
+# «М.П.» стороны поставщика в шаблоне - по просьбе сотрудника (у ИП печати может не быть).
+ROUTE_REMOVE_SEAL = "/docx/remove-seal"
 ROUTE_CLASSIFY = "/docx/classify"
 ROUTE_PAGES = "/docx/pages"
 # Префикс общий с остальными проектными ручками: по нему их отличают проверки выкатки.
@@ -103,6 +106,7 @@ DOCX_ROUTES = (
     ROUTE_AMEND,
     ROUTE_PARTY_BLOCK,
     ROUTE_REPLACE_SIGNATORY,
+    ROUTE_REMOVE_SEAL,
     ROUTE_CLASSIFY,
     ROUTE_PAGES,
     ROUTE_PRICE_COLUMN,
@@ -204,6 +208,16 @@ class ReplaceSignatoryParams(BaseModel):
 
 class ReplaceSignatoryRequest(ReplaceSignatoryParams):
     """Тело /docx/replace-signatory: шаблон договора и формы подписанта."""
+
+    content_base64: str
+
+
+class RemoveSealParams(BaseModel):
+    """Параметры /docx/remove-seal без файла: параметров нет, сторона поставщика по шаблону."""
+
+
+class RemoveSealRequest(RemoveSealParams):
+    """Тело /docx/remove-seal: шаблон договора, спецификации или NDA."""
 
     content_base64: str
 
@@ -529,6 +543,33 @@ def register_docx_routes(
             file_route(
                 request, ReplaceSignatoryRequest, ReplaceSignatoryParams, decode_docx, run, gate
             )
+        )
+
+    @app.post(ROUTE_REMOVE_SEAL)
+    async def remove_seal_route(request: Request) -> Response:
+        """Убирает «М.П.» стороны поставщика из шаблона; сторона заказчика не меняется.
+
+        Сторона отметки определяется по меткам шаблона, блоку стороны и напечатанному ФИО (см.
+        `docx_seal`). Ответ `{file_name, mime_type, content_base64, supplier, customer, removed,
+        unchanged}`; значений нет. Отказ 422: `seal_ambiguous`, `seal_left`,
+        `verification_failed`.
+        """
+
+        def run(data: Source, _body: RemoveSealParams, _sink: BinaryIO | None) -> dict[str, Any]:
+            prepared = prepare_docx(read_all(data), cfg.limits)
+            result = remove_supplier_seal(prepared.content, cfg.limits)
+            return {
+                "file_name": "template.docx",
+                "mime_type": DOCX_MIME,
+                "supplier": result.report.supplier,
+                "customer": result.report.customer,
+                "removed": result.report.removed,
+                "unchanged": result.report.unchanged,
+                RESULT_CONTENT_KEY: result.content,
+            }
+
+        return await _guarded(
+            file_route(request, RemoveSealRequest, RemoveSealParams, decode_docx, run, gate)
         )
 
     @app.post(ROUTE_CLASSIFY)

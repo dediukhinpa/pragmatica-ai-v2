@@ -9,6 +9,7 @@ documents	POST	/docx/minpromtorg-fetch	route
 documents	POST	/docx/minpromtorg-index	route
 documents	POST	/docx/pages	route
 documents	POST	/docx/party-block	route
+documents	POST	/docx/remove-seal	route
 documents	POST	/docx/replace-signatory	route
 documents	POST	/docx/spec-refill	route
 documents	POST	/docx/xlsx-price-column	route

@@ -9,6 +9,7 @@ import { resolveRenderContext } from './contract-number';
 import { buildRenderData, outputFileName } from './render-data';
 import { assertTemplateOwnSideMatches } from './own-requisites';
 import { applyOwnSignatory } from './own-signatory';
+import { applySellerNoSeal } from './seller-seal';
 import { readAllowedTemplate } from './template-access';
 
 interface FillTemplateInput {
@@ -47,7 +48,15 @@ export const fillTemplate = defineTool<FillTemplateInput, FillTemplateOutput, Do
     // Этап 230: напечатанные в шаблоне наши реквизиты должны совпадать с записью БД.
     await assertTemplateOwnSideMatches(deps, printed, context.signal);
     // Подписант нашей стороны - из записи БД (в шаблоне на шаре напечатан прежний).
-    const template = await applyOwnSignatory(deps, printed, context.signal, input.document);
+    const signed = await applyOwnSignatory(deps, printed, context.signal, input.document);
+    // «М.П.» поставщика - только по просьбе сотрудника (флаг seller_no_seal), иначе как есть.
+    const template = await applySellerNoSeal(
+      deps,
+      signed,
+      context.signal,
+      input.document,
+      context.threadId,
+    );
     // Незаполненные плейсхолдеры шаблона = UnfilledPlaceholdersError с перечнем missing.
     // Данных шаблона договора достаточно, иначе сотрудника спросят, а не оборвут сборку.
     // Номер привязан к операции (поставщик, заявка, шаблон, год): сборка и выпуск получат тот же.

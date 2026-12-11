@@ -30,6 +30,7 @@ const DOCX_ROUTES = [
   '/docx/form-fill',
   '/docx/pages',
   '/docx/party-block',
+  '/docx/remove-seal',
   '/docx/replace-signatory',
   '/docx/spec-refill',
   '/docx/xlsx-price-column',

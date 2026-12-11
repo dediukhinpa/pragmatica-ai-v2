@@ -10,6 +10,7 @@ import {
 } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
 import { applyOwnSignatory } from './agents/documents/own-signatory';
+import { applySellerNoSeal } from './agents/documents/seller-seal';
 import { assertDocumentBuildable, documentWarnings } from './agents/documents/checks';
 import { assertTemplateOwnSideMatches } from './agents/documents/own-requisites';
 import { resolveRenderContext } from './agents/documents/contract-number';
@@ -223,7 +224,16 @@ export const sendSpecification = defineTool<OwnInput, SpecificationOutput, Docum
     const printed = await readAllowedTemplate(deps, input.templatePath);
     // Нашу сторону и подписанта сверяет и подставляет код, и для этого нужен шаблон целиком.
     await assertTemplateOwnSideMatches(deps, printed, context.signal);
-    const template = await applyOwnSignatory(deps, printed, context.signal, input.document);
+    const signed = await applyOwnSignatory(deps, printed, context.signal, input.document);
+    // «М.П.» поставщика - только по просьбе сотрудника (флаг seller_no_seal), до вырезки
+    // приложения.
+    const template = await applySellerNoSeal(
+      deps,
+      signed,
+      context.signal,
+      input.document,
+      context.threadId,
+    );
     const resolved = await resolveRenderContext(input.document, deps, template.path, 'issue', {
       initiator: context.initiator,
       parties: true,
