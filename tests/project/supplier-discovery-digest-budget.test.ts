@@ -182,9 +182,10 @@ async function run(options: Options): Promise<Outcome> {
     outcome.error = error;
   }
   outcome.ms = time.now;
-  const list = sentTexts(deps).filter((text) => text.startsWith('Сводки по кандидатам'));
+  const list = sentTexts(deps).filter((text) => text.startsWith('Нашёл кандидатов'));
   outcome.digests = list
-    .flatMap((text) => text.split('\n\n').slice(1))
+    // Карточки кандидатов (11.12): каждая начинается с жирного «**N. …».
+    .flatMap((text) => text.split(/\n\n(?=\*\*)/u).slice(1))
     .map((item) => !item.includes(NO_DIGEST));
   return outcome;
 }
@@ -389,9 +390,9 @@ describe('сводки схемы v2: чтения кончаются раньш
       },
     };
     await time.run(() => findSuppliersForBase.execute({ query: QUERY }, deps, employeeContext()));
-    const list = sentTexts(deps).filter((text) => text.startsWith('Сводки по кандидатам'));
+    const list = sentTexts(deps).filter((text) => text.startsWith('Нашёл кандидатов'));
     const digests = list
-      .flatMap((text) => text.split('\n\n').slice(1))
+      .flatMap((text) => text.split(/\n\n(?=\*\*)/u).slice(1))
       .map((item) => !item.includes(NO_DIGEST));
     return { ms: time.now, digests, events, pages, sources };
   }

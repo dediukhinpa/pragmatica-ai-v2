@@ -78,7 +78,7 @@ import { withWholeFileReading } from '../whole-file-reading';
 import { rememberToolNames } from '../tool-name-scrub';
 import { directShortlistPlan, type ShortlistSource } from './direct-shortlist-plan';
 import { loadProposal } from '../agents/order-calc/state';
-import { directConfirmPlan } from './direct-confirm-plan';
+import { directConfirmPlan, withThreadCardConfirm } from './direct-confirm-plan';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
 import { HttpPriceColumnClient } from '../price-column-client';
@@ -393,7 +393,10 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
         // patch-165 (.29): «досье» - файл собирает и отправляет код, модель его не пишет.
         (await directDossierPlan(state, threadId, now, active)) ??
         (await directCardsPlan(state, threadId, now)) ??
-        (await directConfirmPlan(state, threadId, now)) ??
+        (await directConfirmPlan(state, threadId, now, async (id) =>
+          // 1952: название правки для перечня - из карточки базы.
+          ((await orderCalc.suppliers.getCard(id))?.name ?? null),
+        )) ??
         (await directFormPlan(state, threadId, now)) ??
         (await directLetterPlan(state, threadId, now, active)) ??
         (await directShortlistPlan(state, threadId, now, shortlistSource))
@@ -1063,7 +1066,12 @@ function declarationsOf(
           // показ шорт-листа кодом получает свой ключ операции.
           // patch-172: файл из чата дочитывается целиком частями у всех агентов.
           withShortlistReshow(
-            withSupplierDossierTool(withSupplierContactsTool(withWholeFileReading(declaration))),
+            withSupplierDossierTool(
+              withSupplierContactsTool(
+                // 1952: ответ без id при нескольких карточках треда - перечень, а не повтор.
+                withThreadCardConfirm(withWholeFileReading(declaration), services.state),
+              ),
+            ),
           ),
           services.state,
           services.clock,

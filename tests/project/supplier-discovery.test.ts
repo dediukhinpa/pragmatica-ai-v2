@@ -99,10 +99,11 @@ describe('findSuppliersForBase: список кандидатов', () => {
     expect(forModel).not.toContain('/catalog');
     // Сотрудник видит список: источник каждого и что именно нашлось на странице.
     const [list] = sentTexts(world.deps);
-    expect(list).toContain('1. ООО «Ёлка-Опт» - https://elka-opt.test, г. Казань');
+    // Общий вид выдачи (11.12): жирное название, поля с подписями, одно сообщение.
+    expect(list).toContain('**1. ООО «Ёлка-Опт»**\nСайт: https://elka-opt.test\nГород: Казань');
     expect(list).toContain('Источник: https://elka-opt.test/catalog');
     expect(list).toContain('На странице есть: телефон, почта, ИНН');
-    expect(list).toContain('2. ООО «Шар-Маркет» - https://shar-market.test, г. Пермь');
+    expect(list).toContain('**2. ООО «Шар-Маркет»**\nСайт: https://shar-market.test\nГород: Пермь');
     expect(list).toContain('заведи 1, 3, 5');
     // Значения контактов в списке не печатаются: они видны на карточке.
     expect(list).not.toContain(PHONE_ELKA);

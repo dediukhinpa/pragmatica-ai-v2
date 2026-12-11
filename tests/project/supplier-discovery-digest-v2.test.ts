@@ -121,7 +121,7 @@ describe('схема чтения сайта для сводки', () => {
     await find(world);
     // Прежние страницы кандидата - та же заглушка: модели сводки отдавать нечего.
     expect(world.inputs).toEqual([]);
-    const list = sentTexts(world.deps).filter((text) => text.startsWith('Сводки по кандидатам'));
+    const list = sentTexts(world.deps).filter((text) => text.startsWith('Нашёл кандидатов'));
     expect(list.join('\n')).toContain(SITE_BLOCK_NOTES.robots);
     expect(SITE_BLOCK_NOTES.robots).toContain('защита от роботов');
   });
@@ -133,7 +133,7 @@ describe('схема чтения сайта для сводки', () => {
     });
     await find(world);
     expect(world.inputs[0]?.sources.map((source) => source.text)).toEqual([V2_TEXT]);
-    const list = sentTexts(world.deps).filter((text) => text.startsWith('Сводки по кандидатам'));
+    const list = sentTexts(world.deps).filter((text) => text.startsWith('Нашёл кандидатов'));
     expect(list.join('\n')).toContain(SITE_BLOCK_NOTES.robots);
   });
 
@@ -145,7 +145,7 @@ describe('схема чтения сайта для сводки', () => {
     });
     await find(world);
     expect(world.inputs[0]?.sources).toHaveLength(1);
-    const list = sentTexts(world.deps).filter((text) => text.startsWith('Сводки по кандидатам'));
+    const list = sentTexts(world.deps).filter((text) => text.startsWith('Нашёл кандидатов'));
     expect(list.join('\n')).toContain(`Просмотрено страниц: ${pagesRead},`);
   });
 });
