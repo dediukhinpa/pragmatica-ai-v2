@@ -369,6 +369,8 @@ describe('ход отдаёт код', () => {
     expect(notices).toEqual([]);
     // Признак снят: следующий ход без новой реплики не заводит заявку.
     expect(await pendingShortlistBase(store, THREAD, NOW)).toBeNull();
+    // Показанный список закрыт: следующая просьба не возьмёт старый поиск.
+    expect(await lastBaseSearch(store, THREAD, NOW)).toBeNull();
   });
 
   test('отрицание и вопрос - без подтверждения и без вызовов кода', async () => {
@@ -426,6 +428,37 @@ describe('ход отдаёт код', () => {
 });
 
 describe('прежний товар не берётся', () => {
+  test('другая реплика после показа закрывает список; просьба шорт-листа - нет', async () => {
+    await saveBaseSearch(store, THREAD, 'пледы', SEARCHED);
+    await noteShortlistBaseIntent(store, THREAD, 'а по вчерашнему заказу что с доставкой', EARLIER);
+    expect(await lastBaseSearch(store, THREAD, NOW)).toBeNull();
+    await noteShortlistBaseIntent(store, THREAD, 'вышли шорт-лист', NOW);
+    expect(await directShortlistBasePlan(store, THREAD, NOW, source)).toBeUndefined();
+    // Сама просьба шорт-листа список не закрывает.
+    await saveBaseSearch(store, THREAD, 'пледы', SEARCHED);
+    await noteShortlistBaseIntent(store, THREAD, 'вышли шорт-лист', NOW);
+    expect(await directShortlistBasePlan(store, THREAD, NOW, source)).toBeDefined();
+  });
+
+  test('исключение позиций, числа и адресат - ход модели', () => {
+    for (const text of [
+      'вышли шорт-лист без этих двух',
+      'собери шорт-лист без них',
+      'сделай шорт-лист из этих трех',
+      'отправь шорт-лист поставщикам',
+      'вышли шорт-лист им',
+      'скинь шорт-лист этим компаниям',
+    ]) {
+      expect(shortlistBaseRequestOf(text)).toBeNull();
+    }
+    for (const text of [
+      'вышли шорт-лист без интернета',
+      'собери шорт-лист по всем этим поставщикам',
+    ]) {
+      expect(shortlistBaseRequestOf(text)).toEqual({ fromBase: true });
+    }
+  });
+
   test('реплика до поиска (поиск в этом же ходе) - код не вмешивается', async () => {
     await noteShortlistBaseIntent(store, THREAD, 'вышли шорт-лист', EARLIER);
     await saveBaseSearch(store, THREAD, 'пледы', SEARCHED);

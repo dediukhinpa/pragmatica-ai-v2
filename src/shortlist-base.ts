@@ -81,17 +81,31 @@ const COURTESY_WORDS = new Set([
   'добра', 'добры', 'срочно', 'коллега', 'коллеги', 'слушай', 'слушайте', 'короче', 'понял',
   'поняла', 'принято', 'спс', 'плз', 'заранее', 'здравствуй', 'дальше',
 ]);
-/** Ссылки на показанный список и на базу: «по ним», «из этих пяти», «тех, кто в базе». */
+/**
+ * Ссылки на весь показанный список и на базу: «по ним», «из этих», «тех, кто в базе». Числа
+ * («из этих двух») и исключения («без них», «кроме первого») сюда не входят: какие позиции
+ * имеются в виду, код не разбирает - ход модели.
+ */
 const LIST_WORDS = new Set([
   'по', 'из', 'с', 'среди', 'в', 'ним', 'них', 'им', 'этим', 'этих', 'эти', 'этому', 'этого',
   'тем', 'тех', 'те', 'всем', 'всех', 'все', 'найденным', 'найденных', 'найденные',
   'показанным', 'показанных', 'поставщикам', 'поставщиков', 'поставщики', 'компаниям',
   'компаний', 'карточкам', 'карточек', 'списку', 'списка', 'выше', 'только',
   'есть', 'нашла', 'нашел', 'нашли', 'наша', 'нашей', 'нашим', 'наших', 'база', 'базы',
-  'базе', 'базу', 'базой', 'товару', 'товара', 'нему', 'без',
-  'двух', 'трех', 'четырех', 'пяти', 'шести', 'семи', 'восьми', 'девяти', 'десяти',
-  'двум', 'трем', 'четырем', 'два', 'две', 'три', 'четыре', 'пять', 'шесть', 'семь',
+  'базе', 'базу', 'базой', 'товару', 'товара', 'нему',
 ]);
+/**
+ * Дательный падеж ссылок на список: «по ним», «по этим поставщикам». Без «по» перед ними это
+ * адресат («отправь шорт-лист поставщикам», «перешли им») - пересылка, а не сборка.
+ */
+const DATIVE_WORDS = new Set([
+  'ним', 'им', 'этим', 'этому', 'тем', 'всем', 'найденным', 'показанным', 'поставщикам',
+  'компаниям', 'карточкам', 'списку', 'товару', 'нему',
+]);
+/** Предлог, с которым дательный - «по чему», а не «кому». */
+const DATIVE_PREPOSITION = 'по';
+/** «Без» допустим только перед интернетом («без интернета»), не перед позициями списка. */
+const WITHOUT_WORD = 'без';
 /** «Что», «кто» - не вопрос только после «тех», «те», «всех»: «тех, кто в базе». */
 const RELATIVE_WORDS = new Set(['что', 'кто']);
 const RELATIVE_HEADS = new Set(['тех', 'те', 'тем', 'всех', 'все', 'всем', 'того']);
@@ -354,6 +368,13 @@ export function shortlistBaseRequestOf(
     const word = rest[index] ?? '';
     if (RELATIVE_WORDS.has(word)) {
       if (!RELATIVE_HEADS.has(rest[index - 1] ?? '')) return null;
+    } else if (word === WITHOUT_WORD) {
+      if (!WEB_WORDS.test(rest[index + 1] ?? '')) return null;
+    } else if (DATIVE_WORDS.has(word)) {
+      // Начало цепочки дательных («по всем этим поставщикам») - только после «по».
+      let start = index;
+      while (start > 0 && DATIVE_WORDS.has(rest[start - 1] ?? '')) start -= 1;
+      if (rest[start - 1] !== DATIVE_PREPOSITION) return null;
     } else if (REQUEST_VERBS.has(word)) {
       verbs += 1;
     } else if (ASK_WORDS.has(word) && REQUEST_INFINITIVES.has(rest[index + 1] ?? '')) {
@@ -388,6 +409,9 @@ export async function noteShortlistBaseIntent(
   if (threadId === '') return;
   const search = await lastBaseSearch(store, threadId, now);
   const request = shortlistBaseRequestOf(text, search?.words);
+  // Любая другая реплика после показа (другая тема, вопрос, отказ) закрывает показанный
+  // список: следующая просьба шорт-листа не должна молча взять старый поиск.
+  if (request === null && search !== null) await saveBaseSearch(store, threadId, null, now);
   const record = {
     pending: hasShortlistMarker(text),
     strict: request !== null,
@@ -413,7 +437,7 @@ export async function pendingShortlistBase(
   return { fromBase: parsed.data.fromBase, at };
 }
 
-/** Снять признак (модель не подтвердила просьбу): ход идёт обычным путём. */
+/** Снять признак и закрыть показанный список (модель не подтвердила): ход идёт модели. */
 export async function declineShortlistBase(
   store: WorkflowStateStore,
   threadId: string,
@@ -421,4 +445,6 @@ export async function declineShortlistBase(
   if (threadId === '') return;
   const record = { pending: false, strict: false, fromBase: false, at: new Date(0).toISOString() };
   await writeState(store, SHORTLIST_BASE_INTENT_NAMESPACE, threadId, record, { done: true });
+  // Модель не подтвердила просьбу по показанному списку - список закрыт и для следующих реплик.
+  await saveBaseSearch(store, threadId, null, new Date(0));
 }
