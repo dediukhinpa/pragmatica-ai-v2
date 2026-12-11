@@ -178,21 +178,18 @@ describe('ответ на карточки кодом', () => {
     expect(scripted.gateway.requests).toHaveLength(3);
   });
 
-  test('«отмени все» - обе отменены; «да» без «все» при двух - переспрос', async () => {
+  test('«отмени все» при давних - перечень; «да» без «все» при двух - переспрос', async () => {
     const scripted = scriptedRuntime(declaration, {}, [YES, YES, YES]);
     await turn(scripted, 'заведи 1, 2');
     const asked = await turn(scripted, 'да');
     expect(asked).toContain('Ждут ответа 2 карточки');
     expect(confirms).toEqual([]);
     await turn(scripted, 'заведи 4, 5');
-    // 1952: «нет, все» без глагола отмены - неясно (ход модели); явное «отмени все» - только
-    // свежие карточки 4 и 5, давние 1 и 2 не трогаются.
+    // 1952: «нет, все» без глагола отмены - неясно (ход модели). «Отмени все», когда кроме
+    // свежих 4 и 5 ждут давние 1 и 2: часть молча не трогаем - перечень всех и вопрос.
     const output = await turn(scripted, 'отмени все');
-    expect(confirms).toEqual([
-      { requestId: 'tok-2-4', decision: 'cancel' },
-      { requestId: 'tok-2-5', decision: 'cancel' },
-    ]);
-    expect(output).toBe('Карточка tok-2-4 отменена.\nКарточка tok-2-5 отменена.');
+    expect(confirms).toEqual([]);
+    expect(output).toContain('Ждут ответа 4 карточки, показанные раньше');
   });
 
   test('«да» не сразу после карточек - ход модели, ничего не записано', async () => {

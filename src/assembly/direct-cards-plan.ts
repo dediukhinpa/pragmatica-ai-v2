@@ -81,16 +81,30 @@ export function cardsConfirmText(numbers: readonly number[]): string {
   );
 }
 
-/** Реплика - «… все» без номеров, а в чате ждут ответа карточки. */
+/**
+ * Реплика - «… все» без номеров, и последним в чате показаны карточки, а не нумерованный
+ * список: тогда это ответ на карточки (план ответа). Список (шорт-лист, кандидаты для базы)
+ * показан позже ждущих карточек - «добавь все» относится к нему (1952).
+ */
 async function allAfterFreshShow(
   store: WorkflowStateStore,
   threadId: string,
   now: Date,
 ): Promise<boolean> {
   if ((await peekCardCommand(store, threadId)) !== 'all') return false;
-  // Любые ждущие карточки: «добавь все» тогда - ответ на них (давние код перечислит и
-  // спросит), а не новый показ списка. Сомнение - не показывать заново.
-  return (await openCardTokens(store, threadId, now)).length > 0;
+  const open = await openCardTokens(store, threadId, now);
+  const lastCard = open.at(-1);
+  if (lastCard === undefined) return false;
+  const state = await loadDiscoveryState(store, threadId, now);
+  const discoveryAt = state === null ? Number.NaN : Date.parse(state.createdAt);
+  const list = await lastShownList(
+    store,
+    threadId,
+    Number.isNaN(discoveryAt) ? null : discoveryAt,
+    now,
+  );
+  if (list === null || list.kind === 'ambiguous') return true;
+  return Date.parse(lastCard.requestedAt) >= list.at;
 }
 
 /** Подтверждение «заведи всех» без номеров (переспрос, какой список). */

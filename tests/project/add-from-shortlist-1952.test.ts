@@ -14,6 +14,7 @@ import { directCardsPlan } from '../../src/assembly/direct-cards-plan';
 import {
   directConfirmPlan,
   openCardTokens,
+  sameSupplierKey,
   withThreadCardConfirm,
 } from '../../src/assembly/direct-confirm-plan';
 import { WHICH_LIST_TEXT } from '../../src/assembly/direct-shortlist-cards-plan';
@@ -294,7 +295,9 @@ describe('зависшие карточки и частичный отказ', (
     for (const name of ['А', 'Б', 'В']) tokens.push(await showCard(`ООО «Флешки ${name}»`));
     denied = new Set([tokens[1] ?? '', tokens[2] ?? '']);
     const output = await turn(scripted, 'да, все');
-    expect(output).toContain('Исполнено 1 из 3; не исполнены: «ООО «Флешки Б»», «ООО «Флешки В»»');
+    expect(output).toContain(
+      'Записано в базу: 1 из 3; не исполнены: «ООО «Флешки Б»», «ООО «Флешки В»»',
+    );
     expect(output.match(/Нет права записи/gu)).toHaveLength(1);
   });
 });
@@ -387,6 +390,64 @@ describe('разбор 12925f8: сомнение - не писать и не о�
     await turn(scripted, 'добавь 3');
     expect(await turn(scripted, 'да')).toBe('Б.');
     expect(confirms).toEqual([]);
+  });
+});
+
+describe('разбор 276c1cb: срок свежести, часть не пишется, «ничего», новый шорт-лист', () => {
+  test('показ час назад: «да», «ок», «нет», «ничего, спасибо» - ничего не делают', async () => {
+    for (const text of ['да', 'ок', 'нет', 'ничего, спасибо', 'ничего', 'одной']) {
+      store = new MemoryWorkflowStateStore();
+      confirms = [];
+      tick = 0;
+      const scripted = scriptedRuntime(declaration, {}, [say('Ок.'), YES, say('Модель.')]);
+      await turn(scripted, 'добавь');
+      await showCard('ООО «Пледы»');
+      tick += 60;
+      await turn(scripted, text);
+      expect([text, confirms]).toEqual([text, []]);
+    }
+  });
+
+  test('«да, все» при свежих и давних: ничего не пишется, перечень всех', async () => {
+    const scripted = scriptedRuntime(declaration, {}, [say('Ок.'), say('Ок.'), YES, YES]);
+    await turn(scripted, 'покажи');
+    for (const name of ['А', 'Б', 'В', 'Г', 'Д']) await showCard(`ООО «Шарфы ${name}»`);
+    await turn(scripted, 'а ещё двух');
+    for (const name of ['Е', 'Ж']) await showCard(`ООО «Шарфы ${name}»`);
+    const asked = await turn(scripted, 'да, все');
+    expect(asked).toContain('Ждут ответа 7 карточки');
+    expect(confirms).toEqual([]);
+    const saved = await turn(scripted, 'да');
+    expect(confirms).toHaveLength(7);
+    expect(saved).toContain('Записано в базу: 7 из 7.');
+  });
+
+  test('после перечня короткое «нет» ничего не отменяет', async () => {
+    const scripted = scriptedRuntime(declaration, {}, [say('Ок.'), YES, say('Модель.')]);
+    await turn(scripted, 'привет');
+    await showCard('ООО «Мячи 1»');
+    await showCard('ООО «Мячи 2»');
+    tick += 60;
+    await turn(scripted, 'сохрани все');
+    // Переспрос «отмени все или по каждой», но не отмена.
+    await turn(scripted, 'нет');
+    expect(confirms).toEqual([]);
+  });
+
+  test('новый шорт-лист после вчерашней карточки: «добавь все» - про шорт-лист', async () => {
+    const scripted = scriptedRuntime(declaration, {}, [say('Ок.'), YES]);
+    await turn(scripted, 'привет');
+    await showCard('ООО «Вчерашняя»');
+    tick += 600;
+    await shortlist('Ручки', 2, [], clock());
+    await turn(scripted, 'добавь все');
+    expect(shows.map((item) => item['name'])).toEqual(['ООО «Ручки 1»', 'ООО «Ручки 2»']);
+    expect(confirms).toEqual([]);
+  });
+
+  test('ООО и ИП с одним названием - разные поставщики', () => {
+    expect(sameSupplierKey('ООО «Текстиль»')).not.toBe(sameSupplierKey('ИП Текстиль'));
+    expect(sameSupplierKey('ООО «Текстиль»')).toBe(sameSupplierKey('ооо Текстиль'));
   });
 });
 

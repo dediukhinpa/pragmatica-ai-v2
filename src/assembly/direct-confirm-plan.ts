@@ -11,7 +11,11 @@ import {
   SUPPLIER_CARD_REQUEST_NAMESPACE,
   SUPPLIER_CARD_REQUEST_TTL_MS,
 } from '../agents/suppliers/deps';
-import { normalizeIntentText, takeCardReply } from '../supplier-discovery-intent';
+import {
+  DISCOVERY_INTENT_MAX_AGE_MS,
+  normalizeIntentText,
+  takeCardReply,
+} from '../supplier-discovery-intent';
 import { TO_MODEL, type DirectPlan } from './direct-tool-call';
 
 /**
@@ -62,12 +66,12 @@ function openCardOf(value: unknown, threadId: string): OpenCard | null {
   };
 }
 
-/** Ключ «тот же поставщик»: название без кавычек, форм и регистра. */
+/**
+ * Ключ «тот же поставщик»: название без кавычек и регистра. Форма собственности остаётся частью
+ * названия: ООО «Текстиль» и ИП Текстиль - разные поставщики.
+ */
 export function sameSupplierKey(name: string): string {
-  return normalizeIntentText(name)
-    .replace(/(?:^| )(?:ооо|ао|пао|зао|оао|ип|llc|ltd)(?= |$)/gu, ' ')
-    .replace(/\s+/gu, ' ')
-    .trim();
+  return normalizeIntentText(name);
 }
 
 /** Все открытые показы карточек треда (без срока), по времени показа. */
@@ -161,17 +165,24 @@ export async function lastShowIsCard(
 
 const reaskSchema = z.object({ tokens: z.array(z.string()), at: z.string() });
 
-/** Свежие карточки: показаны не раньше прошлой реплики сотрудника или перечислены кодом. */
+/**
+ * Свежие карточки: показаны не раньше прошлой реплики сотрудника или перечислены кодом прошлым
+ * ходом, и не давнее срока реплики (`DISCOVERY_INTENT_MAX_AGE_MS`, тот же, что у признаков
+ * реплики): вчерашний показ и ответ «ок» сегодня - не пара «вопрос - ответ».
+ */
 async function freshCards(
   store: WorkflowStateStore,
   threadId: string,
   open: readonly OpenCard[],
   prevAt: string | undefined,
+  now: Date,
 ): Promise<{ cards: OpenCard[]; listed: boolean }> {
   if (prevAt === undefined) return { cards: [], listed: false };
+  const recent = (at: string): boolean =>
+    at >= prevAt && now.getTime() - Date.parse(at) <= DISCOVERY_INTENT_MAX_AGE_MS;
   const reask = reaskSchema.safeParse(await store.get(CARD_REASK_NAMESPACE, threadId));
-  const listed = reask.success && reask.data.at >= prevAt ? reask.data.tokens : [];
-  const cards = open.filter((card) => card.requestedAt >= prevAt || listed.includes(card.token));
+  const listed = reask.success && recent(reask.data.at) ? reask.data.tokens : [];
+  const cards = open.filter((card) => recent(card.requestedAt) || listed.includes(card.token));
   // Прошлым ходом код перечислил ждущие и спросил «записать их?»: короткий ответ - про все.
   return { cards, listed: listed.length > 0 && cards.every((c) => listed.includes(c.token)) };
 }
@@ -182,14 +193,14 @@ export function reaskText(open: ReadonlyArray<{ name: string }>): string {
   return (
     `Ждут ответа ${open.length} карточк${open.length === 1 ? 'а' : 'и'}, показанные раньше:\n` +
     `${names}\nПока ничего не записано и не отменено. Записать их в базу? Ответьте «да, все», ` +
-    '«нет, все» или по каждой карточке.'
+    '«отмени все» или по каждой карточке.'
   );
 }
 
 /** Переспрос: ждут несколько карточек, а в ответе не сказано, что про все. */
 export function whichCardText(open: ReadonlyArray<{ name: string }>, yes: boolean): string {
   const names = open.map((item) => `«${item.name}»`).join(', ');
-  const all = yes ? '«да, все»' : '«нет, все»';
+  const all = yes ? '«да, все»' : '«отмени все»';
   return (
     `Ждут ответа ${open.length} карточки: ${names}. Ничего не записано: ответьте ${all} или ` +
     'по каждой карточке отдельно.'
@@ -209,6 +220,7 @@ const DONE_STATUSES = new Set(['saved', 'cancelled', 'already_done']);
 export function confirmAnswer(
   results: unknown,
   names: readonly string[] = [],
+  decision: 'save' | 'cancel' = 'save',
 ): string | typeof TO_MODEL {
   if (!Array.isArray(results)) return TO_MODEL;
   const parsed: Array<{ status: string; message: string }> = [];
@@ -221,7 +233,11 @@ export function confirmAnswer(
     return parsed.map((item) => item.message).join('\n');
   }
   const done = parsed.filter((item) => DONE_STATUSES.has(item.status));
-  if (done.length === parsed.length) return [...new Set(parsed.map((i) => i.message))].join('\n');
+  const verb = decision === 'save' ? 'Записано в базу' : 'Отменено';
+  if (done.length === parsed.length) {
+    const messages = new Set(parsed.map((item) => item.message));
+    return [`${verb}: ${done.length} из ${parsed.length}.`, ...messages].join('\n');
+  }
   const failed = parsed
     .map((item, index) => ({ ...item, name: names[index] ?? '' }))
     .filter((item) => !DONE_STATUSES.has(item.status));
@@ -229,7 +245,7 @@ export function confirmAnswer(
   const head =
     done.length === 0
       ? `Ни одна из ${parsed.length} карточек не исполнена.`
-      : `Исполнено ${done.length} из ${parsed.length}; не исполнены: ` +
+      : `${verb}: ${done.length} из ${parsed.length}; не исполнены: ` +
         `${failed.map((item) => `«${item.name}»`).join(', ')}.`;
   return [head, ...reasons].join('\n');
 }
@@ -260,13 +276,17 @@ export async function directConfirmPlan(
   if (!(await lastShowIsCard(store, threadId))) return undefined;
   const open = await openCardTokens(store, threadId, now);
   if (open.length === 0) return undefined;
-  const found = await freshCards(store, threadId, open, reply.prevAt);
+  const found = await freshCards(store, threadId, open, reply.prevAt, now);
   const fresh = found.cards;
-  const all = reply.all || found.listed;
+  // После перечня короткое «да» - про все перечисленные; короткое «нет» - нет: отмена только по
+  // явному «отмени все» (сомнение - не отменять).
+  const all = reply.all || (found.listed && reply.decision === 'yes');
   const decision = reply.decision === 'yes' ? 'save' : 'cancel';
-  if (fresh.length === 0) {
-    // Давние карточки: только по ответу «по всем» - перечень и вопрос, ничего не пишется.
-    if (!reply.all) return undefined;
+  // «По всем», а кроме свежих ждут и другие (давние, переделанные): часть молча не пишем -
+  // перечисляем все ждущие и спрашиваем. Нет свежих - то же, только по ответу «по всем».
+  const others = open.some((card) => !fresh.includes(card));
+  if (fresh.length === 0 || (all && others)) {
+    if (!all) return undefined;
     await store.put(CARD_REASK_NAMESPACE, threadId, {
       tokens: open.map((item) => item.token),
       at: now.toISOString(),
@@ -283,7 +303,7 @@ export async function directConfirmPlan(
   const names = fresh.map((item) => item.name);
   const base = {
     tool: DIRECT_CONFIRM_TOOL,
-    answer: (results: unknown) => confirmAnswer(results, names),
+    answer: (results: unknown) => confirmAnswer(results, names, decision),
     failText: DIRECT_CONFIRM_FAIL_TEXT,
   };
   if (fresh.length > 1 && !all) {

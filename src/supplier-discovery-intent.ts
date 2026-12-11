@@ -347,10 +347,15 @@ const YES_WORDS = new Set([
  * верно», «всё ок») - про все карточки тогда не считается.
  */
 const EVALUATIVE_WORDS = new Set(['ок', 'окей', 'хорошо', 'верно', 'отлично', 'ладно']);
-/** Глагол записи: основа и окончание повелительной, неопределённой или «мы»-формы. */
+/**
+ * Глагол записи: повелительная, неопределённая или «мы»-форма, у каждой основы свои окончания
+ * («запись» - существительное, «добавили» - прошедшее время: не глагол записи).
+ */
 const WRITE_VERB = new RegExp(
-  '^(?:сохран|запис|запиш|добав|занос|занес|внос|внес|завод|завед|оформл)' +
-    '(?:яй|яйте|и|ите|ять|ить|яем|им|ем|ывай|ывайте|ывать|ываем|ать|ь|ьте|ляй|ляйте|лять|ляем)$',
+  '^(?:сохран(?:яй|яйте|и|ите|ять|ить|яем|им)|запис(?:ывай|ывайте|ывать|ываем|ать)' +
+    '|запиш(?:и|ите|ем)|добав(?:ь|ьте|ляй|ляйте|лять|ить|ляем|им)|занос(?:и|ите|ить)' +
+    '|занес(?:и|ите|ем|ти)|внос(?:и|ите|ить)|внес(?:и|ите|ем|ти)|завод(?:и|ите|ить)' +
+    '|завед(?:и|ите|ем)|оформл(?:яй|яйте|ять))$',
   'u',
 );
 /** Глаголы и слова отмены. */
@@ -358,7 +363,7 @@ const CANCEL_WORDS = new Set([
   'отмена', 'отмени', 'отмените', 'отменить', 'отменяй', 'отменяйте', 'удали', 'удалите',
   'убери', 'уберите',
 ]);
-/** «Ничего / никого / ни одной» - отказ по всем. */
+/** «Ничего / никого / ни одной» - объём отказа по всем, только вместе с «не …» или отменой. */
 const NONE_WORDS = new Set(['ничего', 'никого', 'ни', 'одной', 'одного']);
 /** «Не надо / не нужно» (только после «не»). */
 const NEED_WORDS = new Set(['надо', 'нужно']);
@@ -369,10 +374,8 @@ const ALL_YO = 'всё';
 /** Служебные слова ответа. */
 const REPLY_FILLER = new Set([
   'их', 'пожалуйста', 'и', 'в', 'базу', 'карточки', 'карточек', 'показанные', 'указанные',
-  'эти', 'спасибо', 'поставщиков', 'пока', 'подходят',
+  'эти', 'спасибо', 'поставщиков', 'подходят',
 ]);
-/** Числа после «все» («все 7», «все три»): уточнение количества, не номера. */
-const COUNT_WORDS = new Set(['два', 'две', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь']);
 
 /** Короткий ответ на карточки; сомнение - undefined. */
 export function parseCardReply(text: string): { decision: 'yes' | 'no'; all: boolean } | undefined {
@@ -385,6 +388,9 @@ export function parseCardReply(text: string): { decision: 'yes' | 'no'; all: boo
   let refusal = false;
   let refusalVerb = false;
   let evaluative = false;
+  let none = false;
+  /** Неопределённая форма («сохранить») - согласие только с «да» или «все»: одна - вопрос. */
+  let infinitive = false;
   let no = false;
   let yes = false;
   let all = false;
@@ -397,33 +403,42 @@ export function parseCardReply(text: string): { decision: 'yes' | 'no'; all: boo
       if (WRITE_VERB.test(after) || NEED_WORDS.has(after)) continue;
       return undefined;
     }
-    if (WRITE_VERB.test(word)) {
+    const verb = word.replaceAll('ё', 'е');
+    if (WRITE_VERB.test(verb)) {
       if (before === 'не') refusal = refusalVerb = true;
+      else if (/т[ьи]$/u.test(verb)) infinitive = true;
       else write = true;
     } else if (NEED_WORDS.has(word)) {
       if (before !== 'не') return undefined;
       refusal = true;
-    } else if (CANCEL_WORDS.has(word) || NONE_WORDS.has(word)) {
-      refusal = true;
-      if (CANCEL_WORDS.has(word)) refusalVerb = true;
-      else all = true;
+    } else if (CANCEL_WORDS.has(word)) {
+      refusal = refusalVerb = true;
+    } else if (NONE_WORDS.has(word)) {
+      // «Ничего / никого / ни одной» - только объём отказа; сам отказ - «не …» или отмена.
+      if (word === 'ни' && !NONE_WORDS.has(after)) return undefined;
+      if ((word === 'одной' || word === 'одного') && before !== 'ни') return undefined;
+      none = true;
     } else if (word === 'нет') no = true;
     else if (YES_WORDS.has(word)) yes = true;
     else if (EVALUATIVE_WORDS.has(word)) evaluative = true;
     else if (REPLY_ALL.has(word)) all = true;
     else if (word === ALL_YO) allYo = true;
-    else if (/^\d+$/u.test(word) || COUNT_WORDS.has(word)) {
-      if (!REPLY_ALL.has(before)) return undefined;
-    } else if (!REPLY_FILLER.has(word)) return undefined;
+    else if (!REPLY_FILLER.has(word)) return undefined;
+  }
+  if (infinitive && !write) {
+    if (!yes && !all && !allYo) return undefined;
+    write = true;
   }
   // «Всё» - про карточки только при глаголе записи или отмены, иначе это «хватит / в порядке».
   if (allYo && !write && !refusalVerb) return undefined;
-  const scoped = all || allYo;
+  const scoped = all || allYo || none;
+  if (none && !refusal) return undefined;
   if (refusal) return write || yes || evaluative ? undefined : { decision: 'no', all: scoped };
   if (no) return write || yes || evaluative || scoped ? undefined : { decision: 'no', all: false };
-  // «Все хорошо» без глагола - оценка, а не «да, все».
-  if (scoped && !write && !yes) return undefined;
-  if (write || yes || evaluative) return { decision: 'yes', all: scoped };
+  // Оценочное слово без глагола записи («хорошо», «ладно», «да, все отлично») - не согласие
+  // на запись: это может быть «всё в порядке». Спросит модель.
+  if (evaluative && !write) return undefined;
+  if (write || yes) return { decision: 'yes', all: scoped };
   return undefined;
 }
 
