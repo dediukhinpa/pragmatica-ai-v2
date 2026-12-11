@@ -1504,8 +1504,8 @@ stage_tree() {
     [[ -z "$line" ]] || bad+="; $line"
   done <<<"$delta"
   [[ -z "$bad" ]] || refuse "новая конфигурация compose не сходится со снимком боя (допустимо:" \
-    "только образ ${APPLY_ORDER[*]} из lock пакета и переменные app патча): ${bad#; }"
-  check "конфигурация compose" ok "отличается от боевой только образом ${APPLY_ORDER[*]} и" \
+    "только образы ${APPLY_ORDER[*]} из lock пакета и переменные app патча): ${bad#; }"
+  check "конфигурация compose" ok "отличается от боевой только образами ${APPLY_ORDER[*]} и" \
     "переменными app патча ($(patch_pairs); убраны:" \
     "${PROJECT_APP_DROPPED_VARS[*]:-нет})"
 }

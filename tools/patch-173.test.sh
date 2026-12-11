@@ -851,10 +851,11 @@ assert "переход $VER_FROM -> $VER_TO, платформа 1.3.4" \
   "grep -q '^LOCK_VERSION_FROM=\"$VER_FROM\"' '$SRC/patch.sh' \
    && grep -q '^LOCK_VERSION_TO=\"$VER_TO\"' '$SRC/patch.sh' \
    && grep -q '^PLATFORM_VERSION=\"1.3.4\"' '$SRC/patch.sh'"
-assert "пересоздаётся только app, откат - он же; в lock меняется только app (обязательно)" \
-  "grep -q '^APPLY_ORDER=(app)' '$SRC/patch.sh' && grep -q '^ROLLBACK_ORDER=(app)' '$SRC/patch.sh' \
-   && grep -q '^PATCH_LOCK_KEYS=\"BAI_VERSION BAI_IMAGE_APP\"' '$SRC/patch.sh' \
-   && grep -q '^REQUIRED_LOCK_KEYS=\"BAI_IMAGE_APP\"' '$SRC/patch.sh'"
+assert "пересоздаются documents, затем app, откат - обратно; в lock меняются оба (обязательно)" \
+  "grep -q '^APPLY_ORDER=(documents app)' '$SRC/patch.sh' \
+   && grep -q '^ROLLBACK_ORDER=(app documents)' '$SRC/patch.sh' \
+   && grep -q '^PATCH_LOCK_KEYS=\"BAI_VERSION BAI_IMAGE_APP BAI_IMAGE_DOCUMENTS\"' '$SRC/patch.sh' \
+   && grep -q '^REQUIRED_LOCK_KEYS=\"BAI_IMAGE_APP BAI_IMAGE_DOCUMENTS\"' '$SRC/patch.sh'"
 P135_NAMES="$(for pair in "${P135_PAIRS[@]}"; do printf '%s ' "${pair%%=*}"; done)"
 assert "переменные patch-135 теста = PATCH135_APP_KEYS патча" \
   "[[ \"\$(sed -n '/^PATCH135_APP_KEYS=(/,/)\$/p' '$SRC/patch.sh' \
@@ -898,8 +899,8 @@ assert "проверка после старта - printenv через compose e
   "grep -qF 'dc_new exec -T \"\$APP_SERVICE\" printenv \"\$name\"' '$SRC/patch.sh'"
 if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
   assert "OWNER-RUNBOOK: копия .env, printenv, откат, живая проверка .36" \
-    "(for w in printenv env-before-patch173 '--rollback' \
-       'по товару из базы' 'телефон и почта с'; do
+    "(for w in printenv env-before-patch173 '--rollback' /docx/remove-seal \
+       '--no-deps documents' 'убери М.П. у поставщика' 'вышли шорт-лист' 'срок поставки с'; do
        grep -qF -- \"\$w\" '$SRC/OWNER-RUNBOOK.md' || exit 1; done)"
 fi
 reset_stand
@@ -963,7 +964,7 @@ reset_stand
 TEST_COSIGN="$BIN/cosign-stub" run cosignok --preflight-only
 assert "cosign verify зелёный: preflight код 0" \
   "[[ $RC -eq 0 ]] && out_has cosignok 'cosign verify на хосте'"
-for key in ALLOY DOCUMENTS PSEUDONYMIZER MASK POSTGRES; do
+for key in ALLOY DOCUMENTS_BASE PSEUDONYMIZER MASK POSTGRES; do
   pkg_refuse "extra-$key" "lock меняет $key" "меняет BAI_IMAGE_$key" \
     "pkg_lock_edit 's|^BAI_IMAGE_$key=\([^@]*\)@.*|BAI_IMAGE_$key=\1@sha256:$(hex e)|'"
 done
@@ -974,6 +975,8 @@ pkg_refuse wrongver "версия пакета не $VER_TO" "$VER_TO" \
   "pkg_lock_edit 's|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.37|'"
 pkg_refuse same-APP "lock не меняет app" "не меняет BAI_IMAGE_APP" \
   "pkg_lock_edit 's|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$OLD_APP|'"
+pkg_refuse same-DOCS "lock не меняет documents" "не меняет BAI_IMAGE_DOCUMENTS" \
+  "pkg_lock_edit 's|^BAI_IMAGE_DOCUMENTS=.*|BAI_IMAGE_DOCUMENTS=$OLD_DOCS|'"
 # app .36 собран на той же основе, что .35: другая основа в lock пакета - отказ.
 pkg_refuse new-BASE "lock меняет app-base" "меняет BAI_IMAGE_APP_BASE" \
   "pkg_lock_edit 's|^BAI_IMAGE_APP_BASE=.*|BAI_IMAGE_APP_BASE=$NEW_BASE|'"
@@ -1168,10 +1171,10 @@ for key in PRICE_DISK_SYNC_AT "$WAIT_KEY" "$DIGEST_KEY" SUPPLIER_AUTO_ENRICH_ENA
   fi
 done
 for pair in "livefail|снимка нет" "stagefail|не принял новый lock" \
-  "badjson|нет одного из сервисов" "nosvc|services.documents" \
+  "badjson|нет одного из сервисов" "nosvc|нет одного из сервисов documents app" \
   "noenv|со снимком боя" "other|со снимком боя" "appmem|services.app.mem_limit" \
   "base|основа-не-из-lock" "image-app|образ-не-из-lock app" \
-  "image-documents|services.documents.image" \
+  "image-documents|образ-не-из-lock documents" \
   "appextra|services.app.environment.UNKNOWN_EXTRA" \
   "docsextra|services.documents.environment.DOCUMENTS_UNKNOWN" \
   "appsecret|services.app.environment.LITELLM_API_KEY" \
@@ -1210,8 +1213,9 @@ assert "preflight: итог в состоянии" \
   "grep -q '^RESULT=PREFLIGHT_OK' '$(run_dir pre)'/patch-173-2*/state.env"
 assert "preflight: прежнее состояние - lock patch-172" \
   "out_has pre 'проверка прежнее состояние: ok'"
-assert "preflight: примерка - отличие только образом app" \
-  "out_has pre 'проверка конфигурация compose: ok - отличается от боевой только образом app'"
+assert "preflight: примерка - отличие только образами documents и app" \
+  "out_has pre 'проверка конфигурация compose: ok - отличается от боевой только образами \
+documents app'"
 assert "preflight: состав пакета - lock, compose.project.yml и строки .env" \
   "out_has pre '$PROJ_PRE_MSG' \
    && out_has pre 'строки .env: ${ENV_PAIRS[*]:-нет} - миграций нет' \
@@ -1290,8 +1294,8 @@ assert "успех: у нового app строки патча, .9 прежня
    && grep -qF \"переменные патча у app\"\$'\t'\"ok\"\$'\t'\"compose exec app printenv: \
 $PATCH_PAIRS; переменные прошлых патчей прежние ($KEPT_NAMES)\" \
      '$GOOD_RUN/results/checks.tsv'"
-assert "успех: примерка - отличие образом app и переменными патча" \
-  "out_has good 'отличается от боевой только образом app и переменными app патча \
+assert "успех: примерка - отличие образами documents и app и переменными патча" \
+  "out_has good 'отличается от боевой только образами documents app и переменными app патча \
 ($PATCH_PAIRS; убраны:' && out_has good 'убраны: нет)'"
 assert "успех: бэкап deploy равен прежнему дереву, копии базы нет" \
   "[[ \"\$(cd '$B/deploy' && find . -type f | sort | xargs -d '\n' sha256sum)\" \
@@ -1299,8 +1303,8 @@ assert "успех: бэкап deploy равен прежнему дереву, 
    && ! ls '$B' | grep -qE 'dump|migration' && [[ \$(stat -c %a '$B') == 700 ]]"
 assert "успех: список контейнеров и образов в бэкапе" \
   "grep -q \"^p-app-1\"\$'\t''$OLD_APP' '$B/containers-before.tsv'"
-assert "успех: проверка образа app" \
-  "[[ \$(grep -c 'совпал' '$GOOD_RUN/results/images-running.tsv') -eq 1 ]]"
+assert "успех: проверка образов documents и app" \
+  "[[ \$(grep -c 'совпал' '$GOOD_RUN/results/images-running.tsv') -eq 2 ]]"
 assert "успех: переменные patch-135 у нового app прежние" \
   "grep -qx 'PRICE_DISK_SYNC_AT=06:00,22:00' '$STUB/env/p-app-1' \
    && grep -qx 'PRICE_DISK_SUPPLIER_MODEL_ENABLED=true' '$STUB/env/p-app-1' \
@@ -1318,9 +1322,9 @@ assert "успех: провалов в проверках нет" \
   "! grep -q \$'\tfail\t' '$GOOD_RUN/results/checks.tsv'"
 assert "успех: итог OK и архив результатов" \
   "grep -q '^RESULT=OK' '$GOOD_RUN/state.env' && ls '$TMP'/home-good/patch173-*.tgz >/dev/null"
-assert "успех: названа проверка владельца после патча (живой бот, шорт-лист)" \
-  "out_has good 'Проверка - OWNER-RUNBOOK.md, шаг 4: на живом боте «найди поставщиков» ->' \
-   && out_has good 'отчёт о заполнении реестра в ответе'"
+assert "успех: названа проверка владельца после патча («убери М.П.», шорт-лист, сроки)" \
+  "out_has good 'Проверка - OWNER-RUNBOOK.md, шаг 4: на живом боте «убери М.П. у поставщика»' \
+   && out_has good 'сроки поставки'"
 mkdir -p "$TMP/arch-good"
 tar -C "$TMP/arch-good" -xzf "$(ls "$TMP"/home-good/patch173-*.tgz | head -1)"
 for secret in "$SECRET_KEY" "$SECRET_TOKEN" "$SECRET_WORDS" "$SECRET_MASK" "$APP_ENV_SECRET" \
@@ -1347,8 +1351,8 @@ assert "--rollback: код 0" "[[ $RC -eq 0 ]]"
 assert "--rollback: app на прежнем образе" "all_old"
 assert "--rollback: дерево (deploy и db) как до патча" \
   "[[ \"\$(tree_snapshot)\" == \"\$(golden_snapshot)\" ]]"
-assert "--rollback: только up app, без stop, exec и раннера" \
-  "[[ \"\$(ups rb)\" == 'app' ]] \
+assert "--rollback: up app, затем documents, без stop, exec и раннера" \
+  "[[ \"\$(ups rb)\" == 'app documents' ]] \
    && ! grep -qE '^exec|compose .* (stop|down|run)( |\$)' '$TMP/docker-rb.log'"
 assert "--rollback: сообщение без шагов с базой" \
   "out_has rb 'ОТКАТ ПАТЧА ВЫПОЛНЕН: images.lock, compose.project.yml и строки .env из бэкапа' \
@@ -1511,15 +1515,15 @@ for mode in absent exited; do
   else echo exited >"$STUB/status/p-mask-1"; fi
   run "mask-$mode"
   RD="$(readlink -f "$(run_dir "mask-$mode")/patch-173-latest" || true)"
-  assert "mask $mode: код 0, up только app" \
-    "[[ $RC -eq 0 && \"\$(ups mask-$mode)\" == 'app' ]]"
+  assert "mask $mode: код 0, up только documents и app" \
+    "[[ $RC -eq 0 && \"\$(ups mask-$mode)\" == 'documents app' ]]"
   assert "mask $mode: маршруты mask пропущены" \
     "grep -q -- '--skip-service mask' '$RD/results/routes-stack.txt' \
      && ! grep -q -- '--skip-service documents' '$RD/results/routes-stack.txt'"
   assert "mask $mode: предупреждение" "out_has mask-$mode 'маршруты mask пропускаются'"
   T_HOME="mask-$mode" run "mask-$mode-rb" --rollback
   assert "mask $mode: откат код 0" \
-    "[[ $RC -eq 0 && \"\$(ups mask-$mode-rb)\" == 'app' ]] && all_old_nomask"
+    "[[ $RC -eq 0 && \"\$(ups mask-$mode-rb)\" == 'app documents' ]] && all_old_nomask"
 done
 }
 all_old_nomask() { image_is documents "$OLD_DOCS" && image_is app "$OLD_APP"; }
@@ -1603,12 +1607,15 @@ STUB_DOCS_SICK_LATE=1 fail_case docslate "documents заболел после з
   "p-documents-1 не healthy"
 # documents: сбои до замены app - откат, app не пересоздавался.
 STUB_UP_FAIL=documents fail_case docsup "up documents не удался" "compose up documents"
-assert "up documents не удался: app не пересоздавался" "[[ \"\$(ups docsup)\" != *app* ]]"
+# Откат поднимает app и documents на прежних образах; нового app не было.
+assert "up documents не удался: новый app не поднимался" \
+  "[[ \"\$(ups docsup)\" == 'documents app documents' ]]"
 STUB_UNHEALTHY=documents fail_case docssick "новый documents нездоров" "не стал здоровым"
 STUB_DOCS_HEALTH_500=1 fail_case docshealth "/health нового documents 500" "не стал здоровым"
 STUB_SEAL_NEW="404 -" fail_case sealnew "новый documents без /docx/remove-seal" \
   "проба /docx/remove-seal"
-assert "нет маршрута после замены: app не пересоздавался" "[[ \"\$(ups sealnew)\" != *app* ]]"
+assert "нет маршрута после замены: новый app не поднимался" \
+  "[[ \"\$(ups sealnew)\" == 'documents app documents' ]]"
 STUB_ENV_SET="documents:DOCUMENTS_EDIT_PDF=false" \
   fail_case docsenv "флаг documents изменился" "DOCUMENTS_EDIT_PDF"
 assert "флаг documents изменился: значение не печатается" \
