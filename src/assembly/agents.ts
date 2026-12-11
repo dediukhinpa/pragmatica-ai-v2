@@ -393,7 +393,10 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
         // patch-165 (.29): «досье» - файл собирает и отправляет код, модель его не пишет.
         (await directDossierPlan(state, threadId, now, active)) ??
         (await directCardsPlan(state, threadId, now)) ??
-        (await directConfirmPlan(state, threadId, now)) ??
+        (await directConfirmPlan(state, threadId, now, async (id) =>
+          // 1952: название правки для перечня - из карточки базы.
+          ((await orderCalc.suppliers.getCard(id))?.name ?? null),
+        )) ??
         (await directFormPlan(state, threadId, now)) ??
         (await directLetterPlan(state, threadId, now, active)) ??
         (await directShortlistPlan(state, threadId, now, shortlistSource))

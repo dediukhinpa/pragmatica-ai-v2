@@ -46,7 +46,15 @@ export interface OpenCard {
   token: string;
   name: string;
   requestedAt: string;
+  /** Правка существующей карточки: её id (у правки в показе нет названия). */
+  targetId?: string;
 }
+
+/** Название карточки базы по id (для перечня правок); null - не найдена. */
+export type CardNameOf = (supplierId: string) => Promise<string | null>;
+
+/** Название правки без найденной карточки: id не показываем. */
+const EDIT_FALLBACK_NAME = 'правка карточки из базы';
 
 /** Записей пространства показов за одно чтение и предел чтений (живых показов немного). */
 const OPEN_SCAN_PAGE = 200;
@@ -59,10 +67,12 @@ function openCardOf(value: unknown, threadId: string): OpenCard | null {
   const request = parsed.data;
   if (request.closedAt !== undefined || request.kind !== 'card') return null;
   if (request.threadId !== threadId) return null;
+  const targetId = request.mode === 'edit' ? request.targetId : undefined;
   return {
     token: request.token,
-    name: request.fields?.name ?? 'без названия',
+    name: request.fields?.name ?? (targetId === undefined ? 'без названия' : EDIT_FALLBACK_NAME),
     requestedAt: request.requestedAt,
+    ...(targetId === undefined ? {} : { targetId }),
   };
 }
 
@@ -108,13 +118,51 @@ export async function openCardTokens(
   store: WorkflowStateStore,
   threadId: string,
   now: Date = new Date(),
+  nameOf?: CardNameOf,
 ): Promise<OpenCard[]> {
   const live = (await allOpenCards(store, threadId)).filter(
     (card) => now.getTime() - Date.parse(card.requestedAt) <= SUPPLIER_CARD_REQUEST_TTL_MS,
   );
+  // Новые карточки - по одной на поставщика (последняя). Правки (1952) не схлопываются: у правки
+  // нет названия, а разные правки одной карточки - разные изменения, терять их молча нельзя.
   const latest = new Map<string, OpenCard>();
-  for (const card of live) latest.set(sameSupplierKey(card.name), card);
-  return live.filter((card) => latest.get(sameSupplierKey(card.name)) === card);
+  for (const card of live) {
+    if (card.targetId === undefined) latest.set(sameSupplierKey(card.name), card);
+  }
+  const kept = live.filter(
+    (card) => card.targetId !== undefined || latest.get(sameSupplierKey(card.name)) === card,
+  );
+  if (nameOf === undefined) return kept;
+  const named: OpenCard[] = [];
+  for (const card of kept) {
+    if (card.targetId === undefined || card.name !== EDIT_FALLBACK_NAME) named.push(card);
+    else {
+      const name = await nameOf(card.targetId).catch(() => null);
+      named.push(name === null ? card : { ...card, name: `правка «${name}»` });
+    }
+  }
+  return named;
+}
+
+/**
+ * Несколько ждущих правок одной карточки: записывать их разом нельзя (вторая упрётся в
+ * изменённую первой карточку, а «последняя» молча выбросила бы прежние). Переспрос по каждой.
+ */
+export function sameTargetEdits(cards: readonly OpenCard[]): OpenCard[] {
+  const count = new Map<string, number>();
+  for (const card of cards) {
+    if (card.targetId !== undefined) count.set(card.targetId, (count.get(card.targetId) ?? 0) + 1);
+  }
+  return cards.filter((card) => card.targetId !== undefined && (count.get(card.targetId) ?? 0) > 1);
+}
+
+/** Переспрос: несколько правок одной карточки, ничего не записано и не отменено. */
+export function sameTargetText(edits: ReadonlyArray<{ name: string }>): string {
+  const names = edits.map((item, index) => `${index + 1}. ${item.name}`).join('\n');
+  return (
+    `По одной карточке ждут ${edits.length} разные правки:\n${names}\nНичего не записано и не ` +
+    'отменено: ответьте по каждой правке отдельно.'
+  );
 }
 
 /**
@@ -131,10 +179,14 @@ export async function closeSupersededCards(
   const fresh = open.filter((card) => freshTokens.includes(card.token));
   let closed = 0;
   for (const card of open) {
-    if (freshTokens.includes(card.token)) continue;
+    // Правки не закрываются: другая правка той же карточки - другое изменение (1952).
+    if (freshTokens.includes(card.token) || card.targetId !== undefined) continue;
     const key = sameSupplierKey(card.name);
     const newer = fresh.some(
-      (item) => sameSupplierKey(item.name) === key && item.requestedAt >= card.requestedAt,
+      (item) =>
+        item.targetId === undefined &&
+        sameSupplierKey(item.name) === key &&
+        item.requestedAt >= card.requestedAt,
     );
     if (!newer) continue;
     const raw = await store.get(SUPPLIER_CARD_REQUEST_NAMESPACE, card.token);
@@ -270,11 +322,12 @@ export async function directConfirmPlan(
   store: WorkflowStateStore,
   threadId: string,
   now: Date,
+  nameOf?: CardNameOf,
 ): Promise<DirectPlan | undefined> {
   const reply = await takeCardReply(store, threadId, now);
   if (reply === undefined) return undefined;
   if (!(await lastShowIsCard(store, threadId))) return undefined;
-  const open = await openCardTokens(store, threadId, now);
+  const open = await openCardTokens(store, threadId, now, nameOf);
   if (open.length === 0) return undefined;
   const found = await freshCards(store, threadId, open, reply.prevAt, now);
   const fresh = found.cards;
@@ -309,6 +362,8 @@ export async function directConfirmPlan(
   if (fresh.length > 1 && !all) {
     return { ...base, reply: whichCardText(fresh, reply.decision === 'yes') };
   }
+  const doubled = sameTargetEdits(fresh);
+  if (doubled.length > 0) return { ...base, reply: sameTargetText(doubled) };
   const calls: JsonObject[] = fresh.map((item) => ({ requestId: item.token, decision }));
   return { ...base, calls, confirm: confirmReplyText(decision, fresh.length) };
 }

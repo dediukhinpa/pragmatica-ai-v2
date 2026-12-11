@@ -12,6 +12,7 @@ import { callTool, say, scriptedRuntime } from '@business-ai/testing';
 import { configureDirectToolCall } from '../../src/assembly/direct-tool-call';
 import { directCardsPlan } from '../../src/assembly/direct-cards-plan';
 import {
+  closeSupersededCards,
   directConfirmPlan,
   openCardTokens,
   sameSupplierKey,
@@ -448,6 +449,73 @@ describe('разбор 276c1cb: срок свежести, часть не пи�
   test('ООО и ИП с одним названием - разные поставщики', () => {
     expect(sameSupplierKey('ООО «Текстиль»')).not.toBe(sameSupplierKey('ИП Текстиль'));
     expect(sameSupplierKey('ООО «Текстиль»')).toBe(sameSupplierKey('ооо Текстиль'));
+  });
+});
+
+describe('правки существующих карточек (1952, разбор b921908)', () => {
+  /** Показ правки карточки базы `targetId` (у правки в показе нет названия). */
+  async function showEdit(token: string, targetId: string): Promise<void> {
+    segment += 1;
+    await writeState(store, SUPPLIER_CARD_REQUEST_NAMESPACE, token, {
+      token,
+      agentId: 'order-calc',
+      ownerUserId: 'u1',
+      threadId: THREAD,
+      requestedAt: new Date(clock().getTime() + 1000 + segment).toISOString(),
+      status: 'shown',
+      kind: 'card',
+      mode: 'edit',
+      targetId,
+      duplicateIds: [],
+      fields: { categories: ['ручки'] },
+      source: 'chat',
+    });
+    await notePendingSupplierRequest(store, THREAD, { token, actions: ['save', 'cancel'] });
+  }
+  const names: Record<string, string> = { v: 'Вектор', g: 'Гранит', d: 'Дельта' };
+  const nameOf = async (id: string): Promise<string | null> => names[id] ?? null;
+  async function reply(text: string) {
+    tick += 1;
+    await noteDiscoveryIntent(store, THREAD, text, clock());
+    return directConfirmPlan(store, THREAD, clock(), nameOf);
+  }
+
+  test('три правки разных карточек: «да, все» и «отмени все» - по всем трём', async () => {
+    for (const [text, decision] of [['да, все', 'save'], ['отмени все', 'cancel']] as const) {
+      store = new MemoryWorkflowStateStore();
+      await noteDiscoveryIntent(store, THREAD, 'обнови категорию', clock());
+      for (const id of ['v', 'g', 'd']) await showEdit(`tk-${id}`, id);
+      const plan = await reply(text);
+      const want = ['v', 'g', 'd'].map((id) => ({ requestId: `tk-${id}`, decision }));
+      expect(plan?.calls).toEqual(want);
+    }
+  });
+
+  test('перечень правок называет карточки из базы, без id', async () => {
+    await noteDiscoveryIntent(store, THREAD, 'обнови категорию', clock());
+    for (const id of ['v', 'g']) await showEdit(`tk-${id}`, id);
+    const plan = await reply('да');
+    expect(plan?.reply).toContain('«правка «Вектор»», «правка «Гранит»»');
+    expect(plan?.reply).not.toContain('tk-');
+  });
+
+  test('две правки одной карточки: ничего не пишется, переспрос по каждой', async () => {
+    await noteDiscoveryIntent(store, THREAD, 'поправь Вектор', clock());
+    await showEdit('tk-v1', 'v');
+    await showEdit('tk-v2', 'v');
+    const plan = await reply('да, все');
+    expect(plan?.calls).toBeUndefined();
+    expect(plan?.reply).toContain('По одной карточке ждут 2 разные правки');
+  });
+
+  test('новый показ правки той же карточки не закрывает прежнюю', async () => {
+    await showEdit('tk-v1', 'v');
+    await showEdit('tk-v2', 'v');
+    expect(await closeSupersededCards(store, THREAD, ['tk-v2'], clock())).toBe(0);
+    expect((await openCardTokens(store, THREAD, clock())).map((card) => card.token)).toEqual([
+      'tk-v1',
+      'tk-v2',
+    ]);
   });
 });
 
