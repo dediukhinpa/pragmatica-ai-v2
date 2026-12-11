@@ -148,6 +148,8 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/supplier-dossier.ts',
   'src/supplier-dossier-intent.ts',
   'src/supplier-list-fill.ts',
+  'src/web-contact-blocks.ts',
+  'src/web-contact-lines.ts',
   'src/template-blank-tags.ts',
   'src/template-blank.ts',
   'src/template-fill-report.ts',

@@ -15,6 +15,8 @@ import { supplierSearchName } from './kit/domain/price-draft-name';
 import type { ShortlistEntry } from './kit/domain/shortlist';
 import type { OfferingRequest } from './kit/domain/shortlist-profile';
 import { deriveDiscoveredFacts, isCorporateRoleMailbox } from './supplier-discovery';
+import { pageBlockLines, textBlockLines, type BlockLine } from './web-contact-blocks';
+import { contactVerdict, plausibleWorkPhone } from './web-contact-lines';
 
 /**
  * Дозаполнить список поставщиков из интернета (patch-167, клиент: «не хочу сам искать»).
@@ -101,6 +103,8 @@ export const LIST_FILL_BUDGET_MS = 90_000;
 const LIST_FILL_CONCURRENCY = 5;
 /** Знаков цитаты: длиннее - это не строка контактов, а склеенный абзац. */
 const QUOTE_MAX_CHARS = 300;
+/** Цифры одного российского номера: 10 или 11 с 7/8 в начале. */
+const WHOLE_PHONE = /^(?:[78]\d{10}|\d{10})$/u;
 /** Значимых цифр российского номера без кода страны. */
 const PHONE_TAIL_DIGITS = 10;
 /** Слово названия короче не проверяется: «и», «по» есть в любой строке. */
@@ -169,9 +173,17 @@ function nameLine(
   return undefined;
 }
 
+/** Строки страницы по блокам: от читателя проекта (по разметке), иначе из текста. */
+function blockLinesOf(page: Pick<WebPage, 'url' | 'text'>): BlockLine[] {
+  return pageBlockLines(page) ?? textBlockLines(page.text);
+}
+
 /**
- * Телефоны и почты со страниц сайта компании: цитата - строка, где значение стоит. Страницы
- * чужих доменов (каталоги, соцсети) не годятся; почта - ролевой ящик домена сайта.
+ * Телефоны и почты со страниц сайта компании. Берётся только значение, подписанное как
+ * контакт самой компании и без признаков чужого в строке и заголовках её блоков
+ * (`web-contact-lines.ts`, «сомневаешься - не брать»); цитата - подписанная строка. Страницы
+ * чужих доменов (каталоги, соцсети) не годятся; почта - ролевой ящик домена сайта; телефон -
+ * рабочий номер (городской или 8-800), не заглушка.
  */
 export function contactValuesFrom(
   pages: readonly Pick<WebPage, 'url' | 'text'>[],
@@ -182,34 +194,53 @@ export function contactValuesFrom(
 ): FilledValue[] {
   const domain = registrableDomain(site);
   if (domain === '') return [];
+  const own = pages.filter((page) => registrableDomain(page.url) === domain);
+  const blocks = own.map(blockLinesOf);
   const values: FilledValue[] = [];
   const seen = new Set<string>();
-  for (const page of pages) {
-    if (registrableDomain(page.url) !== domain) continue;
+  for (const [at, page] of own.entries()) {
+    const lines = blocks[at] ?? [];
+    // Факты - по строкам блоков: текст читателя обрезан и склеен, строки разметки полнее.
     const facts = deriveDiscoveredFacts({
-      texts: [page.text],
+      texts: [lines.map((line) => line.text).join('\n')],
       candidateName: name,
       domain,
       query: '',
     });
-    const lines = linesOf(page);
     if (missing.has('phone')) {
       for (const phone of facts.phones) {
         const tail = phoneTail(phone);
-        const quote = lines.find((line) => line.replace(/\D/gu, '').includes(tail));
-        if (tail.length < PHONE_TAIL_DIGITS || quote === undefined || seen.has(tail)) continue;
+        if (tail.length < PHONE_TAIL_DIGITS || seen.has(tail)) continue;
+        // Склеенные соседние номера («…40-35 8 (804)…» - 12 цифр) - не номер.
+        if (!WHOLE_PHONE.test(phone.replace(/\D/gu, '')) || !plausibleWorkPhone(`+7${tail}`)) {
+          continue;
+        }
+        const verdict = contactVerdict(
+          blocks,
+          (line) => line.replace(/\D/gu, '').includes(tail),
+          'phone',
+          name,
+        );
+        if (!verdict.ok || verdict.quote === undefined) continue;
         seen.add(tail);
+        const quote = verdict.quote;
         values.push({ field: 'phone', value: phone, quote, url: page.url, checkedAt });
       }
     }
     if (missing.has('email')) {
       for (const email of facts.emails) {
         const address = email.toLowerCase();
-        const own = registrableDomain(`https://${address.slice(address.lastIndexOf('@') + 1)}`);
-        if (own !== domain || !isCorporateRoleMailbox(address) || seen.has(address)) continue;
-        const quote = lines.find((line) => line.toLowerCase().includes(address));
-        if (quote === undefined) continue;
+        const host = registrableDomain(`https://${address.slice(address.lastIndexOf('@') + 1)}`);
+        if (host !== domain || !isCorporateRoleMailbox(address) || seen.has(address)) continue;
+        const verdict = contactVerdict(
+          blocks,
+          (line) => line.toLowerCase().includes(address),
+          'email',
+          name,
+        );
+        if (!verdict.ok || verdict.quote === undefined) continue;
         seen.add(address);
+        const quote = verdict.quote;
         values.push({ field: 'email', value: email, quote, url: page.url, checkedAt });
       }
     }
