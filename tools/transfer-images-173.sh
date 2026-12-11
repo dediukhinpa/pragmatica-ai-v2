@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Перенос образа патча 173 (пакет .36; образ app 1.3.3-pragmatika.36) на боевой хост. Запускает
-# ВЛАДЕЛЕЦ на Fornex: у боевого сервера нет входа в реестр cr.yandex, а patch.sh ничего не
-# скачивает.
+# Перенос образов патча 173 (пакет .36; образы documents и app 1.3.3-pragmatika.36) на боевой
+# хост. Запускает ВЛАДЕЛЕЦ на Fornex: у боевого сервера нет входа в реестр cr.yandex, а patch.sh
+# ничего не скачивает.
 #
 # Использование:
 #   bash transfer-images-173.sh --host root@ХОСТ [--docker "docker"] [--lock ФАЙЛ] [--dry-run]
@@ -27,9 +27,9 @@
 #      с временной строкой sudoers NOPASSWD только на docker (--docker "sudo -n docker").
 #      После переноса право убрать.
 #
-# Что делает для каждого образа lock из набора IMAGE_KEYS - только app (основа сборки не
-# переносится: контейнеры из неё не запускаются, patch.sh её наличия не требует; documents,
-# pseudonymizer, mask и прочие образы патч 173 не меняет, они уже на хосте после patch-172):
+# Что делает для каждого образа lock из набора IMAGE_KEYS - documents и app (основы сборки не
+# переносятся: контейнеры из них не запускаются, patch.sh их наличия не требует; pseudonymizer,
+# mask и прочие образы патч 173 не меняет, они уже на хосте после patch-172):
 #   docker pull <репо>@sha256:… -> docker tag … <репо>:xfer-173 ->
 #   docker save <репо>:xfer-173 | ssh ХОСТ docker load ->
 #   проверка: на хосте образ находится по digest и его ID равен локальному.
@@ -48,7 +48,7 @@ REGISTRY_USER="json_key"
 TRANSFER_TAG="xfer-173"
 # Образы, которые меняет патч 173. ДОЛЖНЫ совпадать с ключами APPLY_ORDER в patch.sh
 # (SERVICE_LOCK_KEY): проверяет tools/transfer-images-173.test.sh.
-IMAGE_KEYS=(BAI_IMAGE_APP)
+IMAGE_KEYS=(BAI_IMAGE_DOCUMENTS BAI_IMAGE_APP)
 REF_RE="^${REGISTRY//./\\.}/[a-z0-9._/-]+@sha256:[0-9a-f]{64}\$"
 HOST_RE='^[A-Za-z0-9_][A-Za-z0-9._@-]*$'
 DOCKER_CMD_RE='^[A-Za-z0-9_./ -]+$'

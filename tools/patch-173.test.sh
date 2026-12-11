@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Тест deploy/patch-173/patch.sh (патч 173, пакет .36 = 1.3.3-pragmatika.36 поверх patch-172;
-# меняются только образ app и images.lock; строк .env и новых переменных app нет; миграций нет)
+# меняются образы documents и app и images.lock; строк .env и новых переменных app нет; миграций
+# нет)
 # без настоящего Docker: вместо docker - заглушка с памятью о контейнерах, их образах,
 # окружении, состоянии и времени старта. Списки пакета (ENV_LINES, ENV_EXPECT_DEFAULT,
 # PROJECT_APP_*) тест берёт из patch.sh (у .36 - одна новая переменная app). Бой «после
 # patch-172» - синтетика: lock
 # пакета 145 с выдуманными образами app (.35) и pseudonymizer (.11) и настоящей основой
 # app-base 1.3.4; стенд вписывает в копию патча сумму своего lock (закреплённую сумму настоящего
-# lock-172 проверяет группа style). Lock пакета меняет только app (app .36 собран на той же
-# основе 1.3.4; смена app-base - отказ), пересоздаётся только app.
+# lock-172 проверяет группа style). Lock пакета меняет documents и app (оба .36 собраны на тех же
+# основах 1.3.4; смена основы - отказ), пересоздаются documents, затем app; у documents -
+# /health из сети app, переменные DOCUMENTS_* прежние и проба нового маршрута /docx/remove-seal
+# (прежний образ - 404, новый - 422 bad_request).
 # compose.project.yml боя - переменные patch-135..145 и новые переменные patch-147, .env -
 # строки .9 и .10, копия платформы 1.3.4. Проверяются: отказы по пакету и
 # предусловиям (бой не тронут, код 3; бой после patch-146, 147, ..., G10a и любой чужой lock -
@@ -86,6 +89,9 @@ OLD_PSEUDO="$(ref145 PSEUDONYMIZER)"
 OLD_MASK="$(ref145 MASK)"
 H_NEW_APP="$(hex 2)"
 NEW_APP="$REG/pragmatika-app@sha256:$H_NEW_APP"
+# Новый documents .36 (маршрут /docx/remove-seal).
+H_NEW_DOCS="$(hex 4)"
+NEW_DOCS="$REG/pragmatika-documents@sha256:$H_NEW_DOCS"
 # Другая основа app: app .36 собран на основе .35, смена app-base в lock пакета - отказ.
 NEW_BASE="$REG/bai-app-base@sha256:$(hex 3)"
 # Выдуманные секреты и слово-исключение: ни в журнале, ни в архиве, ни в выводе их быть не должно.
@@ -232,7 +238,8 @@ bump_started() {
   echo $((n + 1)) >"$STUB/counter"
   printf '2026-12-08T10:00:%02dZ\n' "$((n + 1))" >"$STUB/started/$1"
 }
-is_new() { [[ "$1" == app && "$(image_of p-app-1)" == *"$H_NEW_APP"* ]]; }
+new_hash() { case "$1" in app) echo "$H_NEW_APP" ;; documents) echo "$H_NEW_DOCS" ;; esac; }
+is_new() { local h; h="$(new_hash "$1")"; [[ -n "$h" && "$(image_of "p-$1-1")" == *"$h"* ]]; }
 set_env() { # set_env <имя> <ИМЯ=значение>
   grep -v "^${2%%=*}=" "$STUB/env/$1" >"$STUB/env/$1.n" || true
   echo "$2" >>"$STUB/env/$1.n"
@@ -323,12 +330,13 @@ case "$1" in
         touch "$STUB/started-any"
         case "$svc" in
           app) ref="$(lock_ref "$lock" BAI_IMAGE_APP)" ;;
+          documents) ref="$(lock_ref "$lock" BAI_IMAGE_DOCUMENTS)" ;;
           *) echo "заглушка: up $svc не ожидался" >&2; exit 96 ;;
         esac
         changed=0
         [[ "$ref" == "$(image_of "$name")" \
           && "$(cat "$STUB/status/$name" 2>/dev/null || echo running)" == running ]] || changed=1
-        if [[ "$ref" == *"$H_NEW_APP"* ]]; then
+        if [[ "$ref" == *"$H_NEW_APP"* || "$ref" == *"$H_NEW_DOCS"* ]]; then
           [[ "${STUB_UP_FAIL:-}" != "$svc" ]] || { echo "compose: ошибка up" >&2; exit 1; }
           [[ "${STUB_WRONG_IMAGE:-}" != "$svc" ]] || ref="r/wrong@sha256:wrong"
           if [[ "${STUB_SIGNAL_AT:-}" == "$svc" ]]; then
@@ -410,7 +418,17 @@ print(json.dumps(open(sys.argv[1], encoding="utf-8").read().splitlines()))' "$ST
   run)
     if [[ "$*" == *"--entrypoint bun "* ]]; then
       body="$(printf '%s\n' "$@")"
-      if grep -q "8320/health" <<<"$body"; then
+      if grep -q "PATCH_SEAL_BODY=" <<<"$body"; then
+        # Пробы documents из сети app: маршрут /docx/remove-seal и /health.
+        if grep -q "/docx/remove-seal" <<<"$body"; then
+          if is_new documents; then echo "${STUB_SEAL_NEW:-422 bad_request}"
+          else echo "${STUB_SEAL_OLD:-404 -}"; fi
+        elif [[ "${STUB_DOCS_HEALTH_500:-0}" == 1 ]] && is_new documents; then
+          echo '500 {}'; exit 1
+        else
+          echo '200 {}'
+        fi
+      elif grep -q "8320/health" <<<"$body"; then
         if [[ "${STUB_MASK_DOWN:-0}" == 1 ]]; then echo "mask недоступен: refused"; exit 1; fi
         echo '200 {}'
       else
@@ -474,7 +492,7 @@ REF="$PKGG/reference/$VER_FROM"
 mkdir -p "$GOLDEN/platform" "$GOLDEN/hotfix" "$PKGG/tools" "$REF/deploy/platform" \
   "$GOLDEN_ROOT/db/app/rollback"
 write_lock "$GOLDEN/images.lock" "$VER_FROM"
-write_lock "$PKGG/images.lock" "$VER_TO" "BAI_IMAGE_APP=$NEW_APP"
+write_lock "$PKGG/images.lock" "$VER_TO" "BAI_IMAGE_APP=$NEW_APP" "BAI_IMAGE_DOCUMENTS=$NEW_DOCS"
 echo "services: {}" >"$GOLDEN/compose.yml"
 echo "MARK=compat" >"$GOLDEN/compat.env"
 {
@@ -592,7 +610,7 @@ cp "$SRC/patch.sh" "$PKGG/patch.sh"
 sed -i "s/^KNOWN_LOCK_SUM_172=.*/KNOWN_LOCK_SUM_172=\"$(keys_sum "$GOLDEN/images.lock")\"/" \
   "$PKGG/patch.sh"
 cp "$ROOT/tools/route-flags.tsv" "$PKGG/tools/route-flags.tsv"
-printf 'documents\tPOST\t/docx/pages\troute\n' >"$PKGG/routes.tsv"
+printf 'documents\tPOST\t%s\troute\n' /docx/pages /docx/remove-seal >"$PKGG/routes.tsv"
 cat >"$PKGG/tools/check-routes.sh" <<'ROUTES'
 #!/usr/bin/env bash
 echo "[check-routes] args: $*"
@@ -745,7 +763,7 @@ run() {
   mkdir -p "$TMP/home-$home"
   RC=0
   env HOME="$TMP/home-$home" PATH="$BIN:$PATH" DOCKER_LOG="$TMP/docker-$name.log" STUB="$STUB" \
-    TMP_DOCKER_ROOT="$TMP" H_NEW_APP="$H_NEW_APP" \
+    TMP_DOCKER_ROOT="$TMP" H_NEW_APP="$H_NEW_APP" H_NEW_DOCS="$H_NEW_DOCS" \
     APP_ENV_SECRET="$APP_ENV_SECRET" STUB_ENV_SET="${STUB_ENV_SET:-}" \
     STUB_ENV_DEL="${STUB_ENV_DEL:-}" CUTOVER_COSIGN="${TEST_COSIGN:-/nonexistent-cosign}" \
     CUTOVER_NEW_DIR="$LIVE_ROOT" CUTOVER_PROJECT=p CUTOVER_APP_CONTAINER=p-app-1 \
@@ -763,7 +781,7 @@ ups() { grep -oE ' up -d --no-deps [a-z]+$' "$TMP/docker-$1.log" | awk '{ print 
 image_is() { grep -q "^p-$1-1"$'\t'"$2\$" "$STUB/containers"; }
 all_old() { image_is documents "$OLD_DOCS" && image_is app "$OLD_APP" \
   && image_is pseudonymizer "$OLD_PSEUDO" && image_is mask "$OLD_MASK"; }
-all_new() { image_is documents "$OLD_DOCS" && image_is app "$NEW_APP" \
+all_new() { image_is documents "$NEW_DOCS" && image_is app "$NEW_APP" \
   && image_is pseudonymizer "$OLD_PSEUDO" && image_is mask "$OLD_MASK"; }
 run_dir() { echo "$TMP/home-$1/.pragmatika-cutover"; }
 backup_of() { find "$TMP/home-$1/backups" -mindepth 1 -maxdepth 1 -type d | head -1; }
@@ -1131,6 +1149,13 @@ stand_refuse miss-app "нет нового образа app" "нет образ�
 assert "нет образа app: подсказка о переносе" "out_has miss-app 'transfer-images-173.sh'"
 stand_refuse rbmiss-app "нет откатного образа app" "откат был бы невозможен" \
   "echo '$OLD_APP' >\"\$STUB/missing\""
+stand_refuse miss-docs "нет нового образа documents" "нет образов на хосте: documents" \
+  "echo '$NEW_DOCS' >\"\$STUB/missing\""
+stand_refuse rbmiss-docs "нет откатного образа documents" "откат был бы невозможен" \
+  "echo '$OLD_DOCS' >\"\$STUB/missing\""
+# Проба /docx/remove-seal до замены: ни прежний 404, ни ответ нового образа - отказ.
+STUB_SEAL_OLD="500 -" stand_refuse sealpre "проба /docx/remove-seal до замены не та" \
+  "/docx/remove-seal"
 # Нет переменной в примерке: у опоры (ENV_EXPECT_DEFAULT) и новой переменной патча - «нет
 # переменной», у прочих - отличие по ней.
 noproj_cases=()
@@ -1195,10 +1220,10 @@ assert "preflight: переменные patch-135, 141, 144, 145 и 147 запо
   "out_has pre 'переменные до замены: ok - флаги прошлых патчей (patch-135, 141, 144, 145, 147)' \
    && ! out_has pre 'меняются по разрешению'"
 reset_stand
-printf '%s\n' "$NEW_APP" >"$STUB/missing"
-printf '%s\n' "$NEW_APP" >"$TMP/images.tar"
+printf '%s\n' "$NEW_APP" "$NEW_DOCS" >"$STUB/missing"
+printf '%s\n' "$NEW_APP" "$NEW_DOCS" >"$TMP/images.tar"
 run tarpre --preflight-only --images-tar "$TMP/images.tar"
-assert "--images-tar: образ загружен, preflight код 0" \
+assert "--images-tar: оба образа загружены, preflight код 0" \
   "[[ $RC -eq 0 ]] && grep -q '^load -i $TMP/images.tar' '$TMP/docker-tarpre.log'"
 reset_stand
 run tarmissing --preflight-only --images-tar "$TMP/нет.tar"
@@ -1208,11 +1233,11 @@ reset_stand
 STUB_LOAD_FAIL=1 run tarfail --preflight-only --images-tar "$TMP/images.tar"
 assert "--images-tar: сбой docker load - код 3" "[[ $RC -eq $EXIT_REFUSED ]]"
 reset_stand
-printf '%s\n' "$NEW_APP" >"$STUB/missing"
-printf '%s\n' "other" >"$TMP/images-other.tar"
+printf '%s\n' "$NEW_APP" "$NEW_DOCS" >"$STUB/missing"
+printf '%s\n' "$NEW_APP" >"$TMP/images-other.tar"
 run tarpartial --preflight-only --images-tar "$TMP/images-other.tar"
-assert "--images-tar без нужного образа: код 3, назван app" \
-  "[[ $RC -eq $EXIT_REFUSED ]] && out_has tarpartial 'нет образов на хосте: app'"
+assert "--images-tar без нужного образа: код 3, назван documents" \
+  "[[ $RC -eq $EXIT_REFUSED ]] && out_has tarpartial 'нет образов на хосте: documents'"
 }
 
 group_success() {
@@ -1228,8 +1253,11 @@ unset BAI_IMAGE_APP PRICE_DISK_SYNC_AT POSTGRES_USER PRICE_DISK_SUPPLIER_MODEL_E
 GOOD_RUN="$(readlink -f "$(run_dir good)/patch-173-latest" || true)"
 B="$(backup_of good)"
 assert "успех: код 0" "[[ $RC -eq 0 ]]"
-assert "успех: app на новом образе, documents, pseudonymizer и mask прежние" "all_new"
-assert "успех: пересоздан только app" "[[ \"\$(ups good)\" == 'app' ]]"
+assert "успех: documents и app на новых образах, pseudonymizer и mask прежние" "all_new"
+assert "успех: пересозданы documents, затем app" "[[ \"\$(ups good)\" == 'documents app' ]]"
+assert "успех: проба /docx/remove-seal до и после, окружение documents прежнее" \
+  "out_has good 'documents ответил 422 bad_request (до замены: 404 -)' \
+   && out_has good 'окружение documents: ok'"
 assert "успех: нет stop, down, rm, pull, exec (кроме printenv у app) и запусков раннера" \
   "! grep -qE '^(rm|pull|volume|network|exec)|compose .* (stop|down|rm|pull|run)( |\$)' \
    '$TMP/docker-good.log' \
@@ -1573,6 +1601,18 @@ if [[ -n "$E1" ]]; then
 fi
 STUB_DOCS_SICK_LATE=1 fail_case docslate "documents заболел после замены app" \
   "p-documents-1 не healthy"
+# documents: сбои до замены app - откат, app не пересоздавался.
+STUB_UP_FAIL=documents fail_case docsup "up documents не удался" "compose up documents"
+assert "up documents не удался: app не пересоздавался" "[[ \"\$(ups docsup)\" != *app* ]]"
+STUB_UNHEALTHY=documents fail_case docssick "новый documents нездоров" "не стал здоровым"
+STUB_DOCS_HEALTH_500=1 fail_case docshealth "/health нового documents 500" "не стал здоровым"
+STUB_SEAL_NEW="404 -" fail_case sealnew "новый documents без /docx/remove-seal" \
+  "проба /docx/remove-seal"
+assert "нет маршрута после замены: app не пересоздавался" "[[ \"\$(ups sealnew)\" != *app* ]]"
+STUB_ENV_SET="documents:DOCUMENTS_EDIT_PDF=false" \
+  fail_case docsenv "флаг documents изменился" "DOCUMENTS_EDIT_PDF"
+assert "флаг documents изменился: значение не печатается" \
+  "! out_has docsenv 'DOCUMENTS_EDIT_PDF=false'"
 STUB_SIGNAL_AT=app STUB_SIGNAL=TERM fail_case sigterm "обрыв сигналом TERM" "автоматический откат"
 reset_stand
 T1="$(tree_snapshot)"

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Патч 173, пакет .36 (шорт-лист из базы и контакты поставщиков с сайта;
-# см. OWNER-RUNBOOK.md, раздел 1) - образ app
+# Патч 173, пакет .36 («убери М.П.» у поставщика, мелочи шорт-листа из базы, сроки с сайта;
+# см. OWNER-RUNBOOK.md, раздел 1) - ДВА образа: documents и app
 # 1.3.3-pragmatika.36 поверх
 # patch-172 (.35). КРАСНАЯ ЗОНА: запускает только владелец на боевом хосте. Платформа не
-# меняется (копия 1.3.4 от patch-146). В lock меняется только образ app: его основа app-base
-# 1.3.4 та же, что у .35 (app .36 собран на ней же); пересоздаётся ОДИН сервис - app; documents,
-# pseudonymizer (от patch-146), mask и прочие образы остаются из lock боя. Из файлов дерева
+# меняется (копия 1.3.4 от patch-146). В lock меняются образы documents (новый маршрут
+# /docx/remove-seal) и app; их основы (bai-documents и app-base 1.3.4) те же, что у .35.
+# Пересоздаются ДВА сервиса по очереди: documents, затем app (app .36 зовёт новый маршрут);
+# откат - в обратном порядке. pseudonymizer (от patch-146), mask и прочие образы остаются из
+# lock боя. Из файлов дерева
 # меняется только images.lock: новых переменных app нет (списки PROJECT_APP_* пусты,
 # compose.project.yml не меняется), строк .env нет (ENV_LINES пуст; копия .env всё равно
 # делается; строка MODEL_PRICES_FILE от patch-152 остаётся как есть).
@@ -23,9 +25,9 @@
 #   bash patch.sh --rollback [--run-dir КАТАЛОГ]   откат применённого патча вручную
 #   bash patch.sh --help
 #
-# Образ на хост заранее: у боя нет входа в реестр, патч НИЧЕГО не скачивает. На Fornex
-# `bash transfer-images-173.sh --images-tar ФАЙЛ` (из пакета) сохраняет образ app архивом; здесь
-# `--images-tar ФАЙЛ` (загрузка идёт уже на --preflight-only).
+# Образы на хост заранее: у боя нет входа в реестр, патч НИЧЕГО не скачивает. На Fornex
+# `bash transfer-images-173.sh --images-tar ФАЙЛ` (из пакета) сохраняет оба образа одним
+# архивом; здесь `--images-tar ФАЙЛ` (загрузка идёт уже на --preflight-only).
 #
 # Что делает (бой = compose-проект `pragmatika`, дерево /opt/pragmatika-v2):
 #   0. Предусловия, бой не меняется: целостность пакета, подписи всех образов lock, в пакете нет
@@ -40,25 +42,31 @@
 #      боевые файлы compose и копии платформы равны эталону (compose.project.yml - без учёта
 #      строк-комментариев); compose.project.yml в пакете есть, только если списки
 #      PROJECT_APP_* не пусты, и тогда отличается от эталона только этими переменными app; lock
-#      пакета меняет только версию и app; /ready 200 и боты; диск, память; новый и
-#      откатный образы на хосте; примерка: конфигурация compose после замены lock (и
+#      пакета меняет только версию, documents и app; /ready 200 и боты; documents здоров и
+#      отвечает /health из сети app; проба /docx/remove-seal (старый образ - 404); диск, память;
+#      новые и откатные образы обоих сервисов на хосте; переменные DOCUMENTS_* у documents
+#      запомнены; примерка: конфигурация compose после замены lock (и
 #      compose.project.yml, если он заменяется) и правки .env (копия во временном каталоге)
-#      отличается от боевой только образом app (основа - из lock) и переменными патча (ENV_LINES и
-#      ENV_EXPECT_DEFAULT - ровно эти значения). Значения секретов не печатаются. Любое
-#      нарушение - код 3.
+#      отличается от боевой только образами documents и app (основа app - из lock) и
+#      переменными патча (ENV_LINES и ENV_EXPECT_DEFAULT - ровно эти значения). Значения
+#      секретов не печатаются. Любое нарушение - код 3.
 #   1. Бэкап: весь каталог deploy (права сохраняются), список контейнеров и образов.
 #   2. Одна копия .env рядом с бэкапом (env-before-patch173), строки ENV_LINES в .env (список
 #      пуст или строки уже такие - .env побайтно прежний), замена images.lock (и
-#      compose.project.yml, если он заменяется); `up -d --no-deps app` - одно пересоздание. Без
-#      down, без --remove-orphans, без --force-recreate.
+#      compose.project.yml, если он заменяется); по очереди `up -d --no-deps documents`, проверки
+#      documents (здоровье, /health из сети app, переменные DOCUMENTS_* прежние, проба
+#      /docx/remove-seal - 422 bad_request), затем `up -d --no-deps app`. Без down, без
+#      --remove-orphans, без --force-recreate.
 #   3. Проверки: образ = lock (по digest); `compose exec app printenv <ИМЯ>`: ENV_LINES и
 #      ENV_EXPECT_DEFAULT - ровно эти значения, PAST_APP_KEYS (141, 144, 145, 147; кроме
 #      ключей ENV_LINES) - значения до замены;
 #      переменные прошлых патчей и псевдонимизатора у app прежние (по хэшам, значения не
-#      печатаются); канал MAX выключен; /ready и боты; documents здоров; маршруты стека
+#      печатаются); канал MAX выключен; /ready и боты; documents и app не перезапускались;
+#      маршруты стека (в том числе /docx/remove-seal)
 #      (routes.tsv пакета); выдержка (по умолчанию 2 минуты).
 #   Любой сбой после начала изменений -> автооткат: images.lock, compose.project.yml и .env из
-#   бэкапа, `up -d --no-deps app` на прежнем образе, проверка /ready и переменных патча и
+#   бэкапа, `up -d --no-deps` app и documents (в этом порядке) на прежних образах, здоровье
+#   обоих (documents - и /health из сети app), проверка /ready и переменных патча и
 #   прошлых патчей (141, 144, 145, 147) у app.
 # Результат: ~/patch173-<время>.tgz (журнал и проверки; без секретов и данных) - вернуть
 # разработчику.
@@ -231,18 +239,52 @@ NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
 # Ключи lock, которые патч вправе менять, и те, что обязаны смениться: образ app собран из
 # исправленного кода на той же основе app-base 1.3.4, что у .35 - основа в lock не меняется
 # (сборка app на другой основе - отказ: в lock разошёлся бы BAI_IMAGE_APP_BASE).
-PATCH_LOCK_KEYS="BAI_VERSION BAI_IMAGE_APP"
-REQUIRED_LOCK_KEYS="BAI_IMAGE_APP"
+PATCH_LOCK_KEYS="BAI_VERSION BAI_IMAGE_APP BAI_IMAGE_DOCUMENTS"
+REQUIRED_LOCK_KEYS="BAI_IMAGE_APP BAI_IMAGE_DOCUMENTS"
 LOCK_KEY_APP_BASE="BAI_IMAGE_APP_BASE"
 LOCK_KEY_VERSION="BAI_VERSION"
 BUILD_ARG_APP_BASE="BAI_APP_BASE"
-# Сервисы в порядке замены (откат - в обратном) и их ключи lock.
-APPLY_ORDER=(app)
-ROLLBACK_ORDER=(app)
-declare -A SERVICE_LOCK_KEY=([app]=BAI_IMAGE_APP)
-# Сервисы, которые патч не трогает, но которые обязаны работать на образах lock patch-172.
-declare -A STAY_LOCK_KEY=([documents]=BAI_IMAGE_DOCUMENTS)
-STAY_ORDER=(documents)
+# Сервисы в порядке замены (откат - в обратном) и их ключи lock. documents первым: app .36
+# зовёт его новый маршрут /docx/remove-seal (как в patch-134 - последнем, что менял documents).
+APPLY_ORDER=(documents app)
+ROLLBACK_ORDER=(app documents)
+declare -A SERVICE_LOCK_KEY=([documents]=BAI_IMAGE_DOCUMENTS [app]=BAI_IMAGE_APP)
+# Сервисы, которые патч не трогает, но которые обязаны работать на образах lock patch-172: у .36
+# таких нет (documents пересоздаётся).
+declare -A STAY_LOCK_KEY=()
+STAY_ORDER=()
+# Адрес documents в окружении app (по нему идут пробы), если ключ в окружении не найден.
+DOCUMENTS_URL_KEY="DOCUMENTS_URL"
+DOCUMENTS_URL_DEFAULT="http://documents:8310"
+DOCS_HEALTH_JS="try {
+  const base = process.env.PATCH_DOCS_URL ?? '$DOCUMENTS_URL_DEFAULT';
+  const r = await fetch(base + '/health');
+  console.log(r.status + ' ' + (await r.text()).slice(0, 80));
+  process.exit(r.ok ? 0 : 1);
+} catch (e) { console.log('documents недоступен: ' + e.message); process.exit(1); }"
+# Проба нового маршрута POST /docx/remove-seal с некорректным телом (не base64): файл не
+# разбирается, ничего не пишется. Новый образ отвечает 422 bad_request, прежний - 404 (маршрута
+# нет). В журнал идут только статус и код ошибки.
+SEAL_ROUTE_PATH="/docx/remove-seal"
+SEAL_PROBE_BODY='{"content_base64":"%%%"}'
+SEAL_PROBE_WANT="${PATCH173_SEAL_PROBE:-422 bad_request}"
+SEAL_PROBE_OLD="404 -"
+SEAL_ERROR_RE='^[a-z][a-z0-9_]{0,63}$'
+SEAL_ROUTE_JS="try {
+  const base = process.env.PATCH_DOCS_URL ?? '$DOCUMENTS_URL_DEFAULT';
+  const r = await fetch(base + '$SEAL_ROUTE_PATH', { method: 'POST',
+    headers: { 'content-type': 'application/json' }, body: process.env.PATCH_SEAL_BODY });
+  let code = '-';
+  try {
+    const detail = (await r.json())?.detail;
+    const raw = typeof detail === 'object' && detail !== null ? detail.error : undefined;
+    if (typeof raw === 'string' && /$SEAL_ERROR_RE/.test(raw)) code = raw;
+  } catch (e) { code = '-'; }
+  console.log(r.status + ' ' + code);
+} catch (e) { console.log('documents недоступен: ' + e.message); process.exit(1); }"
+# Переменные documents (выключатели правки форматов, не секреты): до и после замены равны.
+DOCS_ENV_KEYS=(DOCUMENTS_EDIT_ENDPOINTS DOCUMENTS_EDIT_PPTX DOCUMENTS_EDIT_PDF
+  DOCUMENTS_EDIT_PDF_FALLBACK_FONT DOCUMENTS_EDIT_PDF_TEXT DOCUMENTS_PPT_CONVERT)
 # Канал MAX (платформа 1.3.0+): проект его не включает.
 MAX_OFF_KEYS=(MAX_BOT_TOKEN MAX_ALLOWED_USER_IDS)
 # Переменные app от прошлых патчей (флаги и числа, не секреты; 5ж - от patch-133): до и после
@@ -581,6 +623,64 @@ container_status() { docker inspect -f '{{.State.Status}}' "$1" 2>/dev/null || e
 container_health() { docker inspect -f "$HEALTH_FORMAT" "$1" 2>/dev/null || echo отсутствует; }
 ref_image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null || echo "?"; }
 app_bun_image() { container_image_id "${SERVICE_NAME[app]}"; }
+
+# docs_probe <JS>: одноразовый контейнер в сети app (образ с bun берётся у самого app; как в
+# patch-134): пробы documents идут тем же путём, что вызовы app.
+docs_probe() {
+  local image url
+  image="$(app_bun_image)"
+  [[ -n "$image" ]] || { echo "нет контейнера app"; return 1; }
+  url="$(container_env_value "${SERVICE_NAME[app]}" "$DOCUMENTS_URL_KEY")"
+  docker run --rm --network "container:${SERVICE_NAME[app]}" --memory "$ONESHOT_MEM" \
+    -e "PATCH_DOCS_URL=${url:-$DOCUMENTS_URL_DEFAULT}" -e "PATCH_SEAL_BODY=$SEAL_PROBE_BODY" \
+    --entrypoint bun "$image" -e "$1" 2>&1
+}
+# probe_line <JS>: последняя непустая строка ответа пробы.
+probe_line() {
+  local out
+  out="$(docs_probe "$1" || true)"
+  grep -v '^[[:space:]]*$' <<<"$out" | tail -n 1 || true
+}
+
+DOCS_HEALTH_BODY=""
+# Ответ пробы /docx/remove-seal до замены (для журнала).
+SEAL_BEFORE=""
+# docs_health_wait <секунд>: /health documents из сети app отвечает 200.
+docs_health_wait() {
+  local waited=0
+  while :; do
+    if DOCS_HEALTH_BODY="$(docs_probe "$DOCS_HEALTH_JS")" && [[ "$DOCS_HEALTH_BODY" == 200* ]]; then
+      return 0
+    fi
+    ((waited < $1)) || return 1
+    sleep "$POLL_S"
+    waited=$((waited + POLL_S))
+  done
+}
+
+# wait_service <сервис> <секунд>: здоровье сервиса (documents - ещё и /health из сети app).
+wait_service() {
+  # Коды возврата явные: функция вызывается и из обработчика выхода (откат), где `return` без
+  # значения отдаёт статус команды, прервавшей скрипт.
+  wait_healthy "${SERVICE_NAME[$1]}" "$2" || return 1
+  if [[ "$1" == documents ]]; then
+    docs_health_wait "$2" || return 1
+  fi
+  return 0
+}
+
+# docs_env_values <контейнер>: «ИМЯ<TAB>значение» переменных DOCS_ENV_KEYS (нет ключа - «-»).
+# Выключатели форматов, не секреты; пишутся только в рабочий каталог запуска.
+docs_env_values() {
+  local key
+  for key in "${DOCS_ENV_KEYS[@]}"; do
+    if container_env_has "$1" "$key"; then
+      printf '%s\t=%s\n' "$key" "$(container_env_value "$1" "$key")"
+    else
+      printf '%s\t-\n' "$key"
+    fi
+  done
+}
 
 platform_version() { # platform_version <файл>: значение версии платформы (пусто, если нет)
   [[ -f "$1" ]] || return 0
@@ -1131,6 +1231,11 @@ capture_environment() {
     pii_env_digest "${SERVICE_NAME[$svc]}" >"$WORK/pii-env-$svc.before" \
       || refuse "не прочитано окружение ${SERVICE_NAME[$svc]}"
   done
+  # Переменные documents до замены: после замены те же (в результаты - только хэши).
+  docs_env_values "${SERVICE_NAME[documents]}" >"$WORK/docs-values-before.tsv"
+  while IFS=$'\t' read -r key got; do
+    printf '%s\t%s\n' "$key" "$(value_hash "$got")"
+  done <"$WORK/docs-values-before.tsv" >"$RES/docs-env-before.sha256.tsv"
   # Значения переменных патча и прошлых патчей у app до патча (числа и флаги; пусто - нет): с ними
   # сверяется откат.
   ENV_BEFORE=()
@@ -1191,11 +1296,22 @@ check_battle_health() {
   bots="$(ready_bots "$body")"
   ((bots >= CUTOVER_EXPECT_BOTS)) \
     || refuse "ботов $bots, ожидается не меньше $CUTOVER_EXPECT_BOTS (--expected-bots)"
-  for svc in "${STAY_ORDER[@]}"; do
+  for svc in "${APPLY_ORDER[@]}" "${STAY_ORDER[@]}"; do
+    [[ "$svc" == "$APP_SERVICE" ]] && continue
     [[ "$(container_health "${SERVICE_NAME[$svc]}")" == healthy ]] \
       || refuse "${SERVICE_NAME[$svc]} не healthy"
   done
-  check "бой здоров" ok "/ready 200, ботов $bots; ${STAY_ORDER[*]} healthy"
+  DOCS_HEALTH_BODY="$(docs_probe "$DOCS_HEALTH_JS" || true)"
+  [[ "$DOCS_HEALTH_BODY" == 200* ]] \
+    || refuse "/health documents из сети app не 200: ${DOCS_HEALTH_BODY:0:120}"
+  # Прежний образ documents маршрута /docx/remove-seal не знает (404): ответ запоминается для
+  # журнала; после замены нужен ответ нового образа.
+  SEAL_BEFORE="$(probe_line "$SEAL_ROUTE_JS")"
+  [[ "$SEAL_BEFORE" == "$SEAL_PROBE_OLD" || "$SEAL_BEFORE" == "$SEAL_PROBE_WANT" ]] \
+    || refuse "проба $SEAL_ROUTE_PATH до замены: '${SEAL_BEFORE:0:80}' (ожидается" \
+      "'$SEAL_PROBE_OLD' у прежнего образа documents)"
+  check "бой здоров" ok "/ready 200, ботов $bots; documents healthy, /health из сети app 200;" \
+    "проба $SEAL_ROUTE_PATH до замены: $SEAL_BEFORE"
 }
 
 check_resources() {
@@ -1512,7 +1628,7 @@ recreate() {
   log "up -d --no-deps $svc"
   dc_new up -d --no-deps "$svc" >>"$LOG_FILE" 2>&1 \
     || die "$EXIT_FAILED" "compose up $svc не удался"
-  wait_healthy "${SERVICE_NAME[$svc]}" "$HEALTH_WAIT_S" \
+  wait_service "$svc" "$HEALTH_WAIT_S" \
     || die "$EXIT_FAILED" "${SERVICE_NAME[$svc]} не стал здоровым за ${HEALTH_WAIT_S} с"
   STARTED_NEW[$svc]="$(container_started "${SERVICE_NAME[$svc]}")"
   check "сервис $svc" ok "пересоздан, ${SERVICE_NAME[$svc]} здоров"
@@ -1585,7 +1701,25 @@ verify_env_lines() {
     "($(past_kept_keys | sed 's/ $//'))"
 }
 
-# Пересозданные сервисы не перезапускались; documents (не пересоздавался) здоров.
+# documents после замены: переменные DOCUMENTS_* прежние, новый маршрут отвечает своим отказом
+# на некорректное тело (не 404 прежнего образа). Иначе - сбой и откат до замены app.
+verify_documents() {
+  phase "проверки documents"
+  local line
+  docs_env_values "${SERVICE_NAME[documents]}" >"$WORK/docs-values-after.tsv"
+  cmp -s "$WORK/docs-values-before.tsv" "$WORK/docs-values-after.tsv" \
+    || die "$EXIT_FAILED" "в окружении documents изменились переменные:" \
+      "$(diff "$WORK/docs-values-before.tsv" "$WORK/docs-values-after.tsv" \
+        | awk '/^[<>]/ { print $2 }' | sort -u | tr '\n' ' ')"
+  check "окружение documents" ok "${DOCS_ENV_KEYS[*]} равны прежним (значения не печатаются)"
+  line="$(probe_line "$SEAL_ROUTE_JS")"
+  [[ "$line" == "$SEAL_PROBE_WANT" ]] \
+    || die "$EXIT_FAILED" "проба $SEAL_ROUTE_PATH: '${line:0:80}', ожидается" \
+      "'$SEAL_PROBE_WANT' (новый образ documents)"
+  check "проба $SEAL_ROUTE_PATH" ok "documents ответил $line (до замены: $SEAL_BEFORE)"
+}
+
+# Пересозданные сервисы не перезапускались.
 verify_stable() {
   local svc started
   for svc in "${APPLY_ORDER[@]}"; do
@@ -1598,7 +1732,7 @@ verify_stable() {
     [[ "$(container_health "${SERVICE_NAME[$svc]}")" == healthy ]] \
       || die "$EXIT_FAILED" "${SERVICE_NAME[$svc]} не healthy после замены app"
   done
-  check "стабильность сервисов" ok "app не перезапускался; ${STAY_ORDER[*]} healthy"
+  check "стабильность сервисов" ok "${APPLY_ORDER[*]} не перезапускались после пересоздания"
 }
 
 report_other_containers() {
@@ -1658,17 +1792,20 @@ soak() {
     done
     body="$(ready_probe "${SERVICE_NAME[app]}" || true)"
     [[ "$body" == 200* ]] || die "$EXIT_FAILED" "во время выдержки /ready не 200: ${body:0:120}"
-    for svc in "${STAY_ORDER[@]}"; do
+    for svc in "${APPLY_ORDER[@]}" "${STAY_ORDER[@]}"; do
+      [[ "$svc" == "$APP_SERVICE" ]] && continue
       [[ "$(container_health "${SERVICE_NAME[$svc]}")" == healthy ]] \
         || die "$EXIT_FAILED" "во время выдержки ${SERVICE_NAME[$svc]} не healthy"
     done
     ((SECONDS - started < SOAK_S)) || break
   done
-  check "выдержка ${SOAK_S} с" ok "app не перезапускался и отвечает; ${STAY_ORDER[*]} healthy"
+  check "выдержка ${SOAK_S} с" ok "${APPLY_ORDER[*]} не перезапускались, app отвечает"
 }
 
 apply_services() {
   : >"$RES/images-running.tsv"
+  recreate documents
+  verify_documents
   recreate app
   phase "проверки после замены"
   verify_ready
@@ -1759,7 +1896,7 @@ rollback_env() {
 }
 
 # rollback_patch <каталог запуска>: images.lock, compose.project.yml и .env из бэкапа, up -d
-# --no-deps app на прежнем образе, проверки. 0 - бой как до патча.
+# --no-deps app и documents (ROLLBACK_ORDER) на прежних образах, проверки. 0 - бой как до патча.
 rollback_patch() {
   local run="$1" rel svc body bots name want got pair bad
   phase "откат патча"
@@ -1789,7 +1926,7 @@ rollback_patch() {
     fi
   done
   for svc in "${APPLY_ORDER[@]}"; do
-    if wait_healthy "${SERVICE_NAME[$svc]}" "$HEALTH_WAIT_S"; then
+    if wait_service "$svc" "$HEALTH_WAIT_S"; then
       rb_check "$svc работает" ok "${SERVICE_NAME[$svc]}"
     else
       rb_check "$svc работает" fail "${SERVICE_NAME[$svc]} нездоров за ${HEALTH_WAIT_S} с"
@@ -1826,8 +1963,8 @@ rollback_patch() {
     rb_check "переменные патча и прошлых патчей у app" fail "не как до патча:$bad"
   fi
   ((ROLLBACK_FAILED == 0)) || return 1
-  log "ОТКАТ ПАТЧА ВЫПОЛНЕН: images.lock, $PROJECT_FILE и строки .env из бэкапа, app на" \
-    "прежнем образе, проверки прошли. База не менялась."
+  log "ОТКАТ ПАТЧА ВЫПОЛНЕН: images.lock, $PROJECT_FILE и строки .env из бэкапа, app и" \
+    "documents на прежних образах, проверки прошли. База не менялась."
   state_set ROLLBACK_RESULT OK
 }
 
@@ -1884,8 +2021,8 @@ main() {
   apply_files
   apply_services
   state_set RESULT OK
-  log "Проверка - OWNER-RUNBOOK.md, шаг 4: на живом боте «найди поставщиков» -> шорт-лист," \
-    "сводка по строке шорт-листа с сайтом, отчёт о заполнении реестра в ответе, ответ одним" \
-    "сообщением без английских абзацев. Патч их не запускает."
+  log "Проверка - OWNER-RUNBOOK.md, шаг 4: на живом боте «убери М.П. у поставщика» в договоре," \
+    "спецификации и NDA (у нашей стороны отметка остаётся), шорт-лист из базы, сроки поставки" \
+    "с сайта в шорт-листе. Патч их не запускает."
 }
 main

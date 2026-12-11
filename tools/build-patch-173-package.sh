@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Сборка патч-пакета 173, пакет .36 (шорт-лист из базы и контакты поставщиков с сайта;
-# см. OWNER-RUNBOOK.md, раздел 1; в
-# lock
-# меняется только образ app - его основа app-base 1.3.4 та же, что у .35; пересоздаётся один
-# сервис - app, образ проекта 1.3.3-pragmatika.36; из файлов дерева patch.sh заменяет только
+# Сборка патч-пакета 173, пакет .36 («убери М.П.» у поставщика, мелочи шорт-листа, сроки с
+# сайта; см. OWNER-RUNBOOK.md, раздел 1; в lock меняются ДВА образа - documents и app, их
+# основы bai-documents и app-base 1.3.4 те же, что у .35; пересоздаются два сервиса -
+# documents, затем app, образы проекта 1.3.3-pragmatika.36; из файлов дерева patch.sh
+# заменяет только
 # images.lock; строк .env и новых переменных app нет, миграций нет): каталог, который
 # переносят на боевой хост и запускают там `bash patch.sh` (см.
 # OWNER-RUNBOOK.md).
@@ -16,7 +16,7 @@
 #   bash tools/build-patch-173-package.sh --out КАТАЛОГ --lock ФАЙЛ --prev-lock ФАЙЛ
 #        [--signatures ФАЙЛ] [--cosign-pub ФАЙЛ] [--battle-rev РЕВИЗИЯ] [--tgz ФАЙЛ] [--help]
 #   --lock           images.lock пакета (BAI_VERSION=1.3.3-pragmatika.36, образы по digest):
-#                    lock 172 с новым образом app (сборка из HEAD)
+#                    lock 172 с новыми образами documents и app (сборка из HEAD)
 #   --prev-lock      lock боя после patch-172 (BAI_VERSION=1.3.3-pragmatika.35): images.lock
 #                    пакета 172 или снятый с боя. Ровно один раз. Обязан совпасть (ключи BAI_*
 #                    без учёта порядка и комментариев) с известным lock: сумма закреплена
@@ -29,7 +29,7 @@
 # Состав (копии закоммиченного дерева, git show; незакоммиченное не попадает):
 #   patch.sh, OWNER-RUNBOOK.md            сценарий патча и инструкция (HEAD:deploy/patch-173)
 #   lib.sh, verify-signatures.sh          общие функции (HEAD:deploy/cutover)
-#   transfer-images-173.sh                перенос образа app с Fornex на бой (HEAD:tools)
+#   transfer-images-173.sh                перенос образов documents и app на бой (HEAD:tools)
 #   tools/check-routes.sh, route-flags.tsv, routes.tsv   проверка маршрутов стека после замены
 #   reference/1.3.3-pragmatika.35/images.lock   lock боя после patch-172 (как дан в --prev-lock)
 #   reference/1.3.3-pragmatika.35/deploy/<REFERENCE_FILES>   эталоны файлов боя (ревизия боя)
@@ -43,18 +43,21 @@
 # записью манифеста.
 #
 # Проверки сборки: закреплённые значения (сумма lock, ревизия боя, суммы эталонов) не внесены -
-# отказ сразу. lock - BAI_VERSION=1.3.3-pragmatika.36, app и app-base по digest; от lock
-# patch-172 отличается ТОЛЬКО ключами BAI_VERSION и BAI_IMAGE_APP, и образ app сменился (app-base,
-# documents, pseudonymizer, основа documents и прочие образы - как в lock 172); подтверждение
+# отказ сразу. lock - BAI_VERSION=1.3.3-pragmatika.36, app, documents и их основы по digest; от
+# lock patch-172 отличается ТОЛЬКО ключами BAI_VERSION, BAI_IMAGE_APP и BAI_IMAGE_DOCUMENTS, и оба
+# образа сменились (app-base, основа documents, pseudonymizer и прочие образы - как в lock 172);
+# подтверждение
 # подписей (если дано) относится к ЭТОМУ lock, этому ключу и покрывает все его образы. Эталоны
 # из ревизии боя - с закреплёнными суммами. HEAD:
 # пакеты @business-ai/* в package.json - 1.3.4; файлы REFERENCE_FILES (compose.yml, compat.env,
 # копия платформы с PLATFORM-VERSION 1.3.4) равны ревизии боя - патч их не заменяет;
 # compose.project.yml отличается от эталона боя только строками PROJECT_APP_* (та же
 # project_diff, что в patch.sh; у .36 списки пусты, файла в пакете нет); новые
-# имена в deploy/.env.example - только новые переменные app; db/, services/ и deploy/platform/
-# после ревизии боя не менялись
-# (миграций нет, documents и платформа остаются от patch-146). Списки ENV_LINES и PROJECT_APP_*
+# имена в deploy/.env.example - только новые переменные app; db/, deploy/platform/ и services/
+# вне кода образа documents (services/documents-docx) после ревизии боя не менялись, а код
+# образа documents изменился (иначе пересборка documents не нужна); в HEAD:routes.tsv есть
+# маршрут documents POST /docx/remove-seal (его пробует check-routes после замены)
+# (миграций нет, платформа остаётся от patch-146). Списки ENV_LINES и PROJECT_APP_*
 # patch.sh равны спискам сборщика. OWNER-RUNBOOK.md называет printenv, копию .env,
 # откат патча и живую проверку .36 (RUNBOOK_WORDS).
 #
@@ -82,9 +85,15 @@ REFERENCE_FILES=(compose.yml compat.env compose.project.yml platform/compose.bas
 REFERENCE_LOCK="images.lock"
 # Описание переменных окружения: новых имён в нём быть не должно (новых переменных app нет).
 ENV_EXAMPLE="deploy/.env.example"
-# Каталоги, которые после ревизии боя не должны меняться: миграции проекта, код образа
-# documents и копия платформы (её миграции, alloy и прочее; патч 173 их не заменяет).
-UNCHANGED_DIRS=(db services deploy/platform)
+# Каталоги, которые после ревизии боя не должны меняться: миграции проекта и копия платформы (её
+# миграции, alloy и прочее; патч 173 их не заменяет). services/ - кроме кода образа documents.
+UNCHANGED_DIRS=(db deploy/platform)
+# Код образа documents (project-documents.Dockerfile): обязан измениться с ревизии боя - .36
+# несёт новый маршрут; прочие каталоги services/ - не меняться.
+DOCUMENTS_SRC_DIR="services/documents-docx"
+SERVICES_DIR="services"
+# Маршрут нового образа documents в HEAD:deploy/cutover/routes.tsv (как /docx/pages у patch-134).
+SEAL_ROUTE_ROW=$'documents\tPOST\t/docx/remove-seal\troute'
 # Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
 # Ревизия, файлы deploy которой лежат на бою после patch-172: prod ca0aeff (слияние PR #56,
@@ -105,11 +114,11 @@ REFERENCE_SHA256=(
 KNOWN_LOCK_SUMS=(
   "1.3.3-pragmatika.35=013ad041a7a61d14261626f5e10b594e2acf728af297352bc326280cbe4ba4ff"
 )
-# app .36 собран на той же основе app-base 1.3.4, что .35: меняется только app, основа обязана
-# остаться прежней. ДОЛЖНЫ совпадать с PATCH_LOCK_KEYS и REQUIRED_LOCK_KEYS patch.sh.
-ALLOWED_LOCK_DIFF="BAI_VERSION BAI_IMAGE_APP"
-REQUIRED_LOCK_DIFF="BAI_IMAGE_APP"
-LOCK_IMAGE_KEYS="BAI_IMAGE_APP BAI_IMAGE_APP_BASE BAI_IMAGE_DOCUMENTS"
+# documents и app .36 собраны на тех же основах 1.3.4, что .35: меняются оба образа, основы
+# обязаны остаться прежними. ДОЛЖНЫ совпадать с PATCH_LOCK_KEYS и REQUIRED_LOCK_KEYS patch.sh.
+ALLOWED_LOCK_DIFF="BAI_VERSION BAI_IMAGE_APP BAI_IMAGE_DOCUMENTS"
+REQUIRED_LOCK_DIFF="BAI_IMAGE_APP BAI_IMAGE_DOCUMENTS"
+LOCK_IMAGE_KEYS="BAI_IMAGE_APP BAI_IMAGE_APP_BASE BAI_IMAGE_DOCUMENTS BAI_IMAGE_DOCUMENTS_BASE"
 PLATFORM_VERSION_FILE="platform/PLATFORM-VERSION"
 PLATFORM_VERSION="1.3.4"
 PLATFORM_PACKAGES_SCOPE="@business-ai/"
@@ -122,10 +131,11 @@ PENDING_MARK="уточнить по итоговой ветке"
 TODO_MARK="TODO(173)"
 # Точка входа разовых команд, подкоманды которой называет OWNER-RUNBOOK.md (если называет).
 CLI_FILE="src/background-cli.ts"
-# Слова, которые OWNER-RUNBOOK.md обязан назвать: проверки, копия .env, откат и живая проверка
-# .36: шорт-лист по товару из базы и контакты поставщиков с сайта.
+# Слова, которые OWNER-RUNBOOK.md обязан назвать: проверки, копия .env, откат, два образа и
+# живая проверка .36: «убери М.П.», шорт-лист из базы, сроки с сайта.
 RUNBOOK_WORDS=(printenv env-before-patch173 --rollback CHAT_DRAFT_STREAMING
-  PSEUDONYMIZER_THREAD_PER_CALL "по товару из базы" "телефон и почта с" "без имён инструментов")
+  PSEUDONYMIZER_THREAD_PER_CALL /docx/remove-seal "--no-deps documents"
+  "убери М.П. у поставщика" "вышли шорт-лист" "срок поставки с" "без имён инструментов")
 # Новые имена deploy/.env.example, которые только описывают умолчание кода: compose их app не
 # передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. У .36 таких нет
 # (SUPPLIER_LIST_FILL_ENABLED передаёт compose.project.yml - PROJECT_APP_NEW_VARS ниже).
@@ -278,12 +288,12 @@ diff_keys="$(lock_diff "$PREV_LOCK" "$LOCK")" || fail "не удалось ср�
 for key in $diff_keys; do
   [[ " $ALLOWED_LOCK_DIFF " == *" $key "* ]] \
     || fail "$LOCK отличается от lock patch-172 по $key: разрешено только: $ALLOWED_LOCK_DIFF" \
-      "(патч 173 меняет только app; app-base и прочие образы - из lock 172)"
+      "(патч 173 меняет только documents и app; основы и прочие образы - из lock 172)"
 done
 for key in $REQUIRED_LOCK_DIFF; do
   [[ " $diff_keys " == *" $key "* ]] \
-    || fail "$LOCK не меняет $key относительно lock patch-172: образ app не пересобран" \
-      "(на той же основе app-base 1.3.4)"
+    || fail "$LOCK не меняет $key относительно lock patch-172: образ не пересобран" \
+      "(documents и app - на тех же основах 1.3.4)"
 done
 
 REVISION="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
@@ -430,15 +440,26 @@ for word in "${RUNBOOK_WORDS[@]}"; do
     || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$word» (проверки, живая проверка, откат)"
 done
 
-# db/, services/ и deploy/platform/ после ревизии боя не менялись: миграций нет, documents и
-# платформа остаются от patch-146.
+# db/ и deploy/platform/ после ревизии боя не менялись: миграций нет, платформа остаётся от
+# patch-146. В services/ изменился только код образа documents - и он обязан измениться.
 for dir in "${UNCHANGED_DIRS[@]}"; do
   changes="$(git -C "$ROOT" diff --name-only "$BATTLE_REV" HEAD -- "$dir" | head -5 \
     | tr '\n' ' ')" || fail "не удалось сравнить $dir/ с ревизией боя"
   [[ -z "${changes// /}" ]] \
     || fail "$dir/ изменился после ревизии боя (${changes% }): патч 173 не несёт миграций и" \
-      "меняет только образ app"
+      "не меняет платформу"
 done
+changes="$(git -C "$ROOT" diff --name-only "$BATTLE_REV" HEAD -- "$SERVICES_DIR" \
+  ":(exclude)$DOCUMENTS_SRC_DIR" | head -5 | tr '\n' ' ')" \
+  || fail "не удалось сравнить $SERVICES_DIR/ с ревизией боя"
+[[ -z "${changes// /}" ]] \
+  || fail "$SERVICES_DIR/ вне $DOCUMENTS_SRC_DIR изменился после ревизии боя (${changes% }):" \
+    "патч 173 пересобирает только documents и app"
+[[ -n "$(git -C "$ROOT" diff --name-only "$BATTLE_REV" HEAD -- "$DOCUMENTS_SRC_DIR")" ]] \
+  || fail "$DOCUMENTS_SRC_DIR/ не менялся после ревизии боя: образ documents .36 пересобирать" \
+    "незачем (lock пакета меняет BAI_IMAGE_DOCUMENTS)"
+grep -qxF -- "$SEAL_ROUTE_ROW" "$OUT/routes.tsv" \
+  || fail "в HEAD:deploy/cutover/routes.tsv нет маршрута documents POST /docx/remove-seal"
 
 # Пакеты платформы в package.json HEAD - выпуск 1.3.4 (образ app собран на них).
 show HEAD package.json "$OUT/package.json.check"

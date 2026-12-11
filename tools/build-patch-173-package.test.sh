@@ -7,11 +7,12 @@
 # обязан смениться; смена app-base - отказ), --prev-lock ровно один раз и только lock patch-172
 # (lock после patch-146, 147, 145, ..., G10a не принимается), подтверждение подписей,
 # закреплённые суммы эталонов, HEAD
-# (package.json 1.3.4; файлы боя без правок; в .env.example новых имён нет; db/, services/ и
-# deploy/platform/ без изменений), пустые списки строк .env и переменных равны спискам patch.sh,
+# (package.json 1.3.4; файлы боя без правок; в .env.example новых имён нет; db/, deploy/platform/
+# и services/ вне кода documents без изменений, код documents изменён, маршрут /docx/remove-seal
+# в routes.tsv), пустые списки строк .env и переменных равны спискам patch.sh,
 # описания умолчаний кода в .env.example (ENV_EXAMPLE_DOC_ONLY: compose их app не передаёт),
-# runbook (printenv, копия .env, откат, живая проверка .36: шорт-лист по товару из базы,
-# телефон и почта с сайта, без имён инструментов), запрет
+# runbook (printenv, копия .env, откат, живая проверка .36: «убери М.П.», шорт-лист из базы,
+# сроки с сайта, без имён инструментов), подписи обоих новых образов, запрет
 # секретов, пометки
 # «уточнить» в runbook и заглушки TODO(173) в patch.sh, и что собранный пакет проходит проверки
 # состава и подписей в самом patch.sh.
@@ -136,6 +137,8 @@ LOCK145=(
   "SPEECH bai-speech 7e535f3eb4c9ed2cb975d2ee7263c63d032ae78d24943540abfb35e47b2b9c0c"
 )
 NEW_APP="$REG/pragmatika-app@sha256:$(hex a)"
+# Новый образ documents .36 (маршрут /docx/remove-seal) на прежней основе bai-documents.
+NEW_DOCS="$REG/pragmatika-documents@sha256:$(hex b)"
 # Другая основа app (выдумана): app .36 собран на основе .35 (1.3.4), смена ключа - отказ. Образ
 # app - выдуман (lock-173 ещё не собран).
 NEW_BASE="$REG/bai-app-base@sha256:$(hex 3)"
@@ -209,6 +212,9 @@ write_package_json 1.3.4
 commit battle
 BATTLE="$(git -C "$REPO" rev-parse HEAD)"
 echo "export const supplierFromDisk = 'ask';" >"$REPO/src/disk.ts"
+# Код образа documents изменился (новый маршрут), маршрут - в routes.tsv prod.
+echo "print('remove-seal')" >>"$REPO/services/documents-docx/main.py"
+printf 'documents\tPOST\t/docx/remove-seal\troute\n' >>"$REPO/deploy/cutover/routes.tsv"
 cp "$PATCH_SH" "$REPO/deploy/patch-173/patch.sh"
 # Runbook - настоящий (рабочая копия): его команды должны найтись в prod временного репозитория.
 cp "$ROOT/deploy/patch-173/OWNER-RUNBOOK.md" "$REPO/deploy/patch-173/OWNER-RUNBOOK.md"
@@ -257,7 +263,7 @@ commit prod
 
 # Lock: бой после patch-172 (синтетика), пакет 173 (порядок строк другой, с комментарием).
 write_lock "$TMP/prev.good" "$VER_FROM"
-write_lock "$TMP/images.tmp" "$VER_TO" "BAI_IMAGE_APP=$NEW_APP"
+write_lock "$TMP/images.tmp" "$VER_TO" "BAI_IMAGE_APP=$NEW_APP" "BAI_IMAGE_DOCUMENTS=$NEW_DOCS"
 { echo "# lock пакета 173"; tac "$TMP/images.tmp"; } >"$TMP/images.good"
 echo "public-key" >"$TMP/cosign.pub"
 make_sigs() { # make_sigs <файл> <result>
@@ -378,7 +384,9 @@ if [[ -r "$REAL_PREV" ]]; then
     cp "$REAL_LOCK" "$TMP/real-images.lock"
   else
     sed -e "s|^BAI_VERSION=.*|BAI_VERSION=$VER_TO|" \
-      -e "s|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$NEW_APP|" "$REAL_PREV" >"$TMP/real-images.lock"
+      -e "s|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$NEW_APP|" \
+      -e "s|^BAI_IMAGE_DOCUMENTS=.*|BAI_IMAGE_DOCUMENTS=$NEW_DOCS|" "$REAL_PREV" \
+      >"$TMP/real-images.lock"
   fi
 else
   cp "$TMP/prev.lock" "$TMP/real-prev.lock"
@@ -388,10 +396,18 @@ RC=0
 bash "$SCRIPT" --lock "$TMP/real-images.lock" --cosign-pub "$TMP/cosign.pub" \
   --prev-lock "$TMP/real-prev.lock" --out "$TMP/pkg-real" >"$TMP/out-real.log" 2>&1 || RC=$?
 if real_head_ready; then
-  for dir in db services deploy/compose.yml deploy/platform; do
+  for dir in db deploy/compose.yml deploy/platform; do
     assert "настоящий HEAD: $dir не менялся с ревизии боя" \
       "[[ -z \"\$(git -C '$ROOT' diff --name-only '$BATTLE_SRC' HEAD -- '$dir')\" ]]"
   done
+  assert "настоящий HEAD: services/ вне documents-docx не менялся с ревизии боя" \
+    "[[ -z \"\$(git -C '$ROOT' diff --name-only '$BATTLE_SRC' HEAD -- services \
+       ':(exclude)services/documents-docx')\" ]]"
+  assert "настоящий HEAD: код образа documents изменился (новый маршрут)" \
+    "[[ -n \"\$(git -C '$ROOT' diff --name-only '$BATTLE_SRC' HEAD \
+       -- services/documents-docx)\" ]]"
+  assert "настоящий HEAD: в routes.tsv есть documents POST /docx/remove-seal" \
+    "git -C '$ROOT' show HEAD:deploy/cutover/routes.tsv | grep -q '/docx/remove-seal'"
   assert "настоящий HEAD: в OWNER-RUNBOOK нет пометок «уточнить»" "! real_head_pending"
   if [[ -z "$REAL_MISSING" ]]; then
     ok "настоящий HEAD: подкоманды из OWNER-RUNBOOK есть в src/*.ts"
@@ -534,7 +550,7 @@ assert "без --signatures: подписей нет, предупреждени
   "[[ ! -e '$TMP/pkg-live/signatures.txt' ]] && grep -q 'нужен cosign' '$TMP/out.log'"
 write_lock "$TMP/prev-fake.lock" "$VER_FROM" "BAI_IMAGE_SPEECH=$REG/bai-speech@sha256:$(hex f)"
 write_lock "$TMP/images-fake.lock" "$VER_TO" "BAI_IMAGE_APP=$NEW_APP" \
-  "BAI_IMAGE_SPEECH=$REG/bai-speech@sha256:$(hex f)"
+  "BAI_IMAGE_DOCUMENTS=$NEW_DOCS" "BAI_IMAGE_SPEECH=$REG/bai-speech@sha256:$(hex f)"
 build --lock "$TMP/images-fake.lock" --cosign-pub "$TMP/cosign.pub" \
   --prev-lock "$TMP/prev-fake.lock" --battle-rev "$BATTLE" --out "$TMP/pkg-fake"
 assert "без подмены - закреплённая сумма: чужой lock той же версии не принят" \
@@ -599,7 +615,7 @@ lock_case() { # lock_case <файл> <sed> <описание> <фрагмент>
   make_sigs "$TMP/signatures.txt" OK
   fail_build "$3" "$4"
 }
-for key in BAI_IMAGE_APP BAI_IMAGE_APP_BASE BAI_IMAGE_DOCUMENTS; do
+for key in BAI_IMAGE_APP BAI_IMAGE_APP_BASE BAI_IMAGE_DOCUMENTS BAI_IMAGE_DOCUMENTS_BASE; do
   lock_case images.lock "/^$key=/d" "в lock нет $key" "нет $key"
   lock_case images.lock "s|^$key=.*|$key=$REG/x:latest|" "$key по тегу" "нет $key"
 done
@@ -614,7 +630,7 @@ for ver in "$VER_146" "$VER_147" "$VER_145" "$VER_144" "$VER_141" "$VER_139" "$V
 done
 lock_case prev.lock "s|^BAI_IMAGE_ALLOY=\([^@]*\)@.*|BAI_IMAGE_ALLOY=\1@sha256:$(hex f)|" \
   "lock боя не известный" "не совпадает с известным lock"
-for key in ALLOY DOCUMENTS DOCUMENTS_BASE PSEUDONYMIZER MASK; do
+for key in ALLOY DOCUMENTS_BASE PSEUDONYMIZER MASK; do
   lock_case images.lock "s|^BAI_IMAGE_$key=\([^@]*\)@.*|BAI_IMAGE_$key=\1@sha256:$(hex f)|" \
     "lock меняет $key" "по BAI_IMAGE_$key"
 done
@@ -624,6 +640,9 @@ lock_case images.lock "\$a BAI_IMAGE_NEWSVC=$REG/n@sha256:$(hex e)" "lock доб
 old_app="$(grep "^BAI_IMAGE_APP=" "$TMP/prev.good")"
 lock_case images.lock "s|^BAI_IMAGE_APP=.*|$old_app|" "lock не меняет app" \
   "не меняет BAI_IMAGE_APP относительно lock patch-172"
+old_docs="$(grep "^BAI_IMAGE_DOCUMENTS=" "$TMP/prev.good")"
+lock_case images.lock "s|^BAI_IMAGE_DOCUMENTS=.*|$old_docs|" "lock не меняет documents" \
+  "не меняет BAI_IMAGE_DOCUMENTS относительно lock patch-172"
 # app .36 собран на той же основе 1.3.4, что .35: другая основа в lock пакета - отказ.
 lock_case images.lock "s|^BAI_IMAGE_APP_BASE=.*|BAI_IMAGE_APP_BASE=$NEW_BASE|" \
   "lock меняет app-base" "по BAI_IMAGE_APP_BASE"
@@ -633,6 +652,12 @@ fail_build "подписи result=FAIL" "подтверждение подпис
 restore_locks
 sed -i '/BAI_IMAGE_MASK/d' "$TMP/signatures.txt"
 fail_build "подписи без mask" "подтверждение подписей"
+# Оба новых образа обязаны быть в подтверждении подписей.
+for key in BAI_IMAGE_DOCUMENTS BAI_IMAGE_APP; do
+  restore_locks
+  sed -i "/\t$key\t/d" "$TMP/signatures.txt"
+  fail_build "подписи без нового $key" "подтверждение подписей"
+done
 restore_locks
 echo "# другой" >>"$TMP/images.lock"
 fail_build "подписи от другого lock" "подтверждение подписей"
@@ -689,8 +714,13 @@ head_case "новая миграция" "db/ изменился после ре�
   'echo "SELECT 1;" >"$REPO/db/app/029_more.sql"'
 head_case "изменена прежняя миграция" "db/ изменился после ревизии боя" \
   'echo "-- x" >>"$REPO/db/app/028_supplier_other_type_pricing.sql"'
-head_case "изменён services/ (код documents)" "services/ изменился" \
-  'echo "# x" >>"$REPO/services/documents-docx/main.py"'
+head_case "изменён services/ вне кода documents" "services/ вне services/documents-docx" \
+  'mkdir -p "$REPO/services/other" && echo "# x" >"$REPO/services/other/main.py"'
+head_case "код documents не менялся с ревизии боя" "services/documents-docx/ не менялся" \
+  'git -C "$REPO" show "$BATTLE:services/documents-docx/main.py" \
+     >"$REPO/services/documents-docx/main.py"'
+head_case "нет маршрута /docx/remove-seal в routes.tsv" "нет маршрута documents POST" \
+  'sed -i "/remove-seal/d" "$REPO/deploy/cutover/routes.tsv"'
 head_case "миграция платформы в deploy/platform" "deploy/platform/ изменился" \
   'mkdir -p "$REPO/deploy/platform/db" && echo "SELECT 1;" >"$REPO/deploy/platform/db/099.sql"'
 head_case "patch.sh пишет не те строки .env, что сборщик" \
@@ -716,7 +746,8 @@ head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика
   "set_list \"\$REPO/deploy/patch-173/patch.sh\" PROJECT_APP_NEW_VARS \"$NEW_KEY=true\""
 # Разделитель sed - #: в словах runbook бывает «/» (180/300 с).
 for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING \
-  "по товару из базы" "телефон и почта с" "без имён инструментов" \
+  "--no-deps documents" "убери М.П. у поставщика" "вышли шорт-лист" "срок поставки с" \
+  "без имён инструментов" \
   "${EXPECT_PAIRS[@]}"; do
   head_case "в runbook нет «$word»" "нет «$word»" \
     "sed -i 's#$word#xx#g' \"\$REPO/deploy/patch-173/OWNER-RUNBOOK.md\""

@@ -4,8 +4,8 @@
 # реестр только через stdin во временный DOCKER_CONFIG (удаляется при любом исходе, ключ не
 # печатается), порядок pull -> tag -> save | ssh load -> проверка по digest и ID, ssh -n и
 # BatchMode, повторный запуск, префикс команды docker, --images-tar и сбои на каждом шаге. Патч 173
-# переносит только app: documents, pseudonymizer, mask и основы сборки не переносятся (набор
-# сверяется с образами, которые пересоздаёт deploy/patch-173/patch.sh).
+# переносит documents и app: pseudonymizer, mask и основы сборки не переносятся (набор сверяется
+# с образами, которые пересоздаёт deploy/patch-173/patch.sh).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,7 +16,7 @@ trap 'rm -rf "${TMP:?}"' EXIT
 PASS=0
 FAIL=0
 LIMIT=100
-IMAGES=1
+IMAGES=2
 EXIT_FAILED=1
 EXIT_USAGE=2
 EXIT_REFUSED=3
@@ -164,11 +164,11 @@ done
 reset
 run --host root@h --lock "$TMP/images.lock" --key "$TMP/none.json" --dry-run
 assert "dry-run: код 0 без вызовов" "[[ $RC -eq 0 ]] && quiet"
-assert "dry-run: один pull и проверка" \
+assert "dry-run: по pull и проверке на образ" \
   "[[ \$(grep -c 'docker pull ' '$TMP/out') -eq $IMAGES \
    && \$(grep -c 'image inspect' '$TMP/out') -eq $IMAGES ]]"
-assert "dry-run: documents, основы сборки, pseudonymizer и mask не переносятся" \
-  "! grep -qE 'pragmatika-documents|app-base|bai-documents|bai-pseudonymizer|bai-mask' '$TMP/out'"
+assert "dry-run: основы сборки, pseudonymizer и mask не переносятся" \
+  "! grep -qE 'app-base|bai-documents|bai-pseudonymizer|bai-mask' '$TMP/out'"
 reset
 full --images-tar "$TMP/dry.tar" --dry-run
 assert "dry-run с --images-tar: код 0, файла нет" \
@@ -188,13 +188,14 @@ assert "вход во временный DOCKER_CONFIG, pull с ним же" \
   "[[ '$LOGIN_CONFIG' == '$STUB/tmp/'* ]] \
    && [[ \"\$(sort -u '$STUB/pull.config')\" == '$LOGIN_CONFIG' ]]"
 assert "временный DOCKER_CONFIG удалён" "[[ ! -e '$LOGIN_CONFIG' ]] && no_login_left"
-assert "один pull по digest" "[[ \$(count docker.log '^pull -q cr.yandex/.*@sha256:') -eq 1 ]]"
-assert "метка :xfer-173" "[[ \$(count docker.log '^tag .*@sha256:[0-9a-f]+ .*:xfer-173$') -eq 1 ]]"
-assert "один save по метке и один load" \
-  "[[ \$(count docker.log '^save .*:xfer-173$') -eq 1 && \$(count ssh.log ' docker load$') -eq 1 ]]"
-assert "на хосте ровно app" "[[ \"\$(cat '$STUB/remote')\" == '$APP' ]]"
-assert "documents, основы, pseudonymizer и mask не передаются" \
-  "! grep -qE 'pragmatika-documents|app-base|bai-documents|bai-pseudonymizer|bai-mask' \
+assert "два pull по digest" "[[ \$(count docker.log '^pull -q cr.yandex/.*@sha256:') -eq 2 ]]"
+assert "метки :xfer-173" "[[ \$(count docker.log '^tag .*@sha256:[0-9a-f]+ .*:xfer-173$') -eq 2 ]]"
+assert "по save на метку и по load на образ" \
+  "[[ \$(count docker.log '^save .*:xfer-173$') -eq 2 && \$(count ssh.log ' docker load$') -eq 2 ]]"
+assert "на хосте ровно documents и app" \
+  "[[ \"\$(sort '$STUB/remote')\" == \"\$(printf '%s\n' '$APP' '$DOCS' | sort)\" ]]"
+assert "основы, pseudonymizer и mask не передаются" \
+  "! grep -qE 'app-base|bai-documents|bai-pseudonymizer|bai-mask' \
    '$STUB/docker.log' '$STUB/ssh.log'"
 assert "все ssh с BatchMode=yes" \
   "[[ \$(grep -vc -- '-o BatchMode=yes' '$STUB/ssh.log' || true) -eq 0 ]]"
@@ -202,7 +203,7 @@ assert "ssh без -n только у docker load" \
   "! grep -v ' docker load$' '$STUB/ssh.log' | grep -qv '^-n ' \
    && ! grep ' docker load$' '$STUB/ssh.log' | grep -q '^-n '"
 assert "проверка по digest после каждой загрузки" \
-  "[[ \$(count ssh.log \"image inspect -f '\\{\\{.Id\\}\\}' 'cr.yandex\") -eq 2 ]]"
+  "[[ \$(count ssh.log \"image inspect -f '\\{\\{.Id\\}\\}' 'cr.yandex\") -eq 4 ]]"
 
 # Повторный запуск: всё уже на хосте.
 : >"$STUB/docker.log"
@@ -215,7 +216,7 @@ assert "повтор: код 0, без pull, save и load" \
 sed -i "\|^$APP\$|d" "$STUB/remote"
 : >"$STUB/docker.log"
 full --host root@h
-assert "повтор после пропажи app: передан снова" \
+assert "повтор после пропажи app: передан только он" \
   "[[ $RC -eq 0 && \$(count docker.log '^save ') -eq 1 \
    && \$(count docker.log '^save .*pragmatika-app:xfer-173') -eq 1 ]]"
 
@@ -256,10 +257,11 @@ reset
 full --images-tar "$TMP/images-173.tar"
 assert "--images-tar: код 0, файл 600" \
   "[[ $RC -eq 0 && \$(stat -c %a '$TMP/images-173.tar') == 600 ]]"
-assert "--images-tar: один save -o с одной меткой app, без ssh" \
+assert "--images-tar: один save -o с двумя метками (documents и app), без ssh" \
   "[[ \$(count docker.log '^save ') -eq 1 && ! -s '$STUB/ssh.log' ]] \
-   && [[ \"\$(tar -xOf '$TMP/images-173.tar' tags)\" == *'pragmatika-app:xfer-173' ]] \
-   && [[ \$(tar -xOf '$TMP/images-173.tar' tags | grep -c ':xfer-173') -eq 1 ]]"
+   && [[ \"\$(tar -xOf '$TMP/images-173.tar' tags)\" == *'pragmatika-app:xfer-173'* ]] \
+   && [[ \"\$(tar -xOf '$TMP/images-173.tar' tags)\" == *'pragmatika-documents:xfer-173'* ]] \
+   && [[ \$(tar -xOf '$TMP/images-173.tar' tags | grep -c ':xfer-173') -eq 2 ]]"
 assert "--images-tar: sha256 и команда для боя" \
   "grep -q \"\$(sha256sum '$TMP/images-173.tar' | cut -d' ' -f1)\" '$TMP/out' \
    && grep -q 'patch.sh --preflight-only --images-tar <архив>' '$TMP/out' \
