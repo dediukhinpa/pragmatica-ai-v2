@@ -1,0 +1,65 @@
+--- src/domain/shortlist-web-details.ts
++++ src/domain/shortlist-web-details.ts
+@@ -20,6 +20,31 @@
+ /** Предел адреса источника: страница с более длинным адресом источником не служит. */
+ export const WEB_DETAIL_URL_MAX_CHARS = 300;
+ 
++/**
++ * Вид срока (177): общий (срок поставки, срок заказа), изготовление, отгрузка, доставка. У
++ * доставки с регионом («по Москве») это не общий срок, и показ так и подписывает.
++ */
++export const LEAD_STAGES = ['supply', 'production', 'shipping', 'delivery'] as const;
++export type LeadStage = (typeof LEAD_STAGES)[number];
++
++/** Что код разобрал в цитате срока: вид, регион, условие; цифры нет - «по согласованию». */
++export interface WebLeadInfo {
++  stage: LeadStage;
++  negotiable?: boolean | undefined;
++  region?: string | undefined;
++  condition?: string | undefined;
++}
++
++/** Предел региона и условия срока, знаков. */
++export const WEB_LEAD_PART_MAX_CHARS = 80;
++
++export const webLeadInfoSchema: z.ZodType<WebLeadInfo, z.ZodTypeDef, unknown> = z.object({
++  stage: z.enum(LEAD_STAGES),
++  negotiable: z.boolean().optional(),
++  region: z.string().min(1).max(WEB_LEAD_PART_MAX_CHARS).optional(),
++  condition: z.string().min(1).max(WEB_LEAD_PART_MAX_CHARS).optional(),
++});
++
+ export interface WebDetail {
+   kind: WebDetailKind;
+   /** Дословный текст страницы. */
+@@ -28,6 +53,8 @@
+   url: string;
+   /** Когда страницу прочитали (ISO 8601). */
+   checkedAt: string;
++  /** Разбор срока (177): только у вида `leadTime` со своего сайта поставщика. */
++  lead?: WebLeadInfo | undefined;
+ }
+ 
+ export const webDetailSchema: z.ZodType<WebDetail, z.ZodTypeDef, unknown> = z.object({
+@@ -35,15 +62,19 @@
+   quote: z.string().min(1).max(WEB_DETAIL_MAX_CHARS),
+   url: z.string().min(1).max(WEB_DETAIL_URL_MAX_CHARS),
+   checkedAt: z.string().min(1),
++  lead: webLeadInfoSchema.optional(),
+ });
+ 
+ /**
+  * Чем сайт закрыт от чтения (patch-147): `robots` - заглушка защиты от роботов (короткая
+  * страница, в заголовке IP или время), `shell` - одна короткая оболочка на всех адресах сайта.
+- * Обход защиты не делается: сотрудник смотрит сайт сам.
++ * 177: `unread` - сайт ответил, но текста не отдал (403, 429, таймаут, заглушка с кодом 200);
++ * `parked` - домен не продлён или продаётся. Обход защиты не делается: сотрудник смотрит сам.
+  */
+-export const SITE_BLOCKS = ['robots', 'shell'] as const;
++export const SITE_BLOCKS = ['robots', 'shell', 'unread', 'parked'] as const;
+ export type SiteBlock = (typeof SITE_BLOCKS)[number];
++/** Заглушки, которые узнаёт сама схема сводки (patch-147): остальные виды - чтение срока. */
++export type SchemeSiteBlock = Extract<SiteBlock, 'robots' | 'shell'>;
+ 
+ /** Почему сведения не проверены до конца: не хватило времени хода или лимита запросов. */
+ export const UNCHECKED_REASONS = ['time', 'limit'] as const;

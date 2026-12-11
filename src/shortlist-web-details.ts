@@ -34,6 +34,7 @@ import {
 } from './kit/domain/shortlist-web-details';
 import { isMarketplaceSite } from './kit/domain/marketplace-sites';
 import { isPortalHost } from './kit/domain/supplier-registry';
+import { homeVerdict } from './kit/domain/site-stub-page';
 import type { SupplierDigestScheme } from './kit/ports/supplier-digest-scheme';
 import {
   cardSummary,
@@ -44,7 +45,20 @@ import {
   type QuoteOptions,
   type QuoteSubject,
 } from './page-quotes';
-import { cancelAwareHost, siteBlockOfPages } from './supplier-digest-v2';
+import { leadFindingsOf, pickLeadFindings } from './lead-time-extract';
+import {
+  leadLinesOf,
+  readLeadTimeSite,
+  type LeadOnPage,
+  type LeadSiteResult,
+} from './lead-time-site';
+import {
+  BLOCKED_SITE_CACHE_TTL_MS,
+  SITE_CACHE_HOSTS_MAX,
+  SITE_CACHE_TTL_MS,
+  cancelAwareHost,
+  siteBlockOfPages,
+} from './supplier-digest-v2';
 import {
   mentionsCompany,
   namePattern,
@@ -91,6 +105,42 @@ const TURNS_REMEMBERED = 500;
 export const SHORTLIST_SITE_READ_BUDGET_MS = 30_000;
 /** Причина конца чтений сайта поставщика по пределу. */
 const SITE_READS_DONE = 'shortlist_site_reads_done';
+/**
+ * Предел чтения срока с сайта поставщика (177), мс: главная, robots.txt, до четырёх разделов и
+ * карточка - при 10 с на страницу у читателя и обычных 1-2 с на страницу укладывается с запасом.
+ * Идёт до чтения схемой: срок - первое, что сотрудник смотрит в строке.
+ */
+export const LEAD_SITE_READ_BUDGET_MS = 20_000;
+
+/**
+ * Итоги чтения срока по сайтам (177): та же строка в следующем показе хода и повторный показ
+ * не читают сайт заново. Прочитанное живёт как кэш схемы (6 ч), «не удалось прочитать» - 30 мин.
+ */
+export class LeadSiteCache {
+  private readonly entries = new Map<string, { result: LeadSiteResult; at: number }>();
+
+  get(key: string, now: number): LeadSiteResult | undefined {
+    const entry = this.entries.get(key);
+    if (entry === undefined) return undefined;
+    const ttl = entry.result.status === 'read' ? SITE_CACHE_TTL_MS : BLOCKED_SITE_CACHE_TTL_MS;
+    if (now - entry.at >= ttl) {
+      this.entries.delete(key);
+      return undefined;
+    }
+    return entry.result;
+  }
+
+  put(key: string, result: LeadSiteResult, now: number): void {
+    // Не проверено (предел, конец хода) - не запоминается: в следующий раз читаем.
+    if (result.status === 'limited') return;
+    this.entries.delete(key);
+    this.entries.set(key, { result, at: now });
+    const [oldest] = this.entries.keys();
+    if (this.entries.size > SITE_CACHE_HOSTS_MAX && oldest !== undefined) {
+      this.entries.delete(oldest);
+    }
+  }
+}
 
 /**
  * Настройки дополнения шорт-листа. Пределов за показ нет (patch-142): проверяются все строки,
@@ -504,6 +554,7 @@ interface Run {
   industry: IndustrySitesSettings | undefined;
   budget: IndustryBudget;
   inns: ReadonlyMap<string, string>;
+  leadCache: LeadSiteCache;
 }
 
 /** Что известно о сайте поставщика после чтения. */
@@ -513,6 +564,8 @@ interface OwnSite {
   onLimited: () => void;
   /** Сайт отдал заглушку вместо страниц (patch-147). */
   onBlocked: (block: SiteBlock) => void;
+  /** Сколько ещё можно читать сайт, мс: чтение срока (177) идёт из того же предела. */
+  budgetMs: number;
 }
 
 /**
@@ -555,10 +608,7 @@ async function readOwnPagesBy(
 ): Promise<WebPage[]> {
   const { deps, context } = run;
   const reads = new AbortController();
-  const timeout = setTimeout(
-    () => reads.abort(new Error(SITE_READS_DONE)),
-    SHORTLIST_SITE_READ_BUDGET_MS,
-  );
+  const timeout = setTimeout(() => reads.abort(new Error(SITE_READS_DONE)), own.budgetMs);
   let block: SiteBlock | undefined;
   try {
     const pages = await scheme.readPages(cancelAwareHost(deps, reads.signal), context, {
@@ -590,6 +640,97 @@ function hitUrlOf(entry: ShortlistEntry, host: string): string {
   return reference ?? `https://${host}/`;
 }
 
+/** Адреса карточек товара строки на сайте поставщика: выдача и ссылки артикулов. */
+function cardUrlsOf(entry: ShortlistEntry, host: string): string[] {
+  const domain = registrableDomain(host);
+  const urls = [...entry.references, ...(entry.articles ?? []).map((item) => item.link ?? '')];
+  return urls.filter((url) => /^https?:\/\//iu.test(url) && registrableDomain(url) === domain);
+}
+
+/**
+ * Срок с сайта поставщика (177) в пределах `LEAD_SITE_READ_BUDGET_MS`. Конец предела - не сбой:
+ * исход «не проверено». Отмена хода пробрасывается.
+ */
+async function readLead(run: Run, host: string, entry: ShortlistEntry): Promise<LeadSiteResult> {
+  const { deps, context } = run;
+  const cardUrls = cardUrlsOf(entry, host);
+  const key = JSON.stringify([host, cardUrls]);
+  const now = deps.clock.now().getTime();
+  const cached = run.leadCache.get(key, now);
+  if (cached !== undefined) return cached;
+  const reads = new AbortController();
+  const timeout = setTimeout(
+    () => reads.abort(new Error(SITE_READS_DONE)),
+    LEAD_SITE_READ_BUDGET_MS,
+  );
+  const signal =
+    context.signal === undefined ? reads.signal : AbortSignal.any([context.signal, reads.signal]);
+  try {
+    const result = await readLeadTimeSite(
+      cancelAwareHost(deps, reads.signal),
+      { ...context, signal },
+      { host, cardUrls, limit: WEB_DETAILS_PER_KIND },
+    );
+    run.leadCache.put(key, result, now);
+    return result;
+  } catch (error) {
+    if (context.signal?.aborted === true) throw error;
+    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    return { status: 'limited', found: [], pages: 0 };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/** Цитата срока с видом, регионом и условием. */
+function leadDetail({ finding, url }: LeadOnPage, checkedAt: string): WebDetail {
+  const { stage, negotiable, region, condition } = finding;
+  return {
+    kind: 'leadTime',
+    quote: finding.quote,
+    url,
+    checkedAt,
+    lead: {
+      stage,
+      ...(negotiable ? { negotiable } : {}),
+      ...(region === undefined ? {} : { region }),
+      ...(condition === undefined ? {} : { condition }),
+    },
+  };
+}
+
+/**
+ * Сроки сайта поставщика: прочитанные кодом разделы (177), иначе те же правила по страницам
+ * схемы или платформы. Цитата больше не требует названия товара в той же фразе: срок на сайте
+ * поставщика - его общий срок (на бою «изготовим от 3 дней» на главной давал «нет данных»).
+ */
+function leadDetailsOf(
+  lead: LeadSiteResult | undefined,
+  pages: readonly Pick<WebPage, 'url' | 'text' | 'title' | 'html'>[],
+  checkedAt: string,
+  serviceOnly: boolean,
+): WebDetail[] {
+  const fits = (item: LeadOnPage): boolean =>
+    item.url.length <= WEB_DETAIL_URL_MAX_CHARS &&
+    (!serviceOnly || item.finding.stage === 'production' || item.finding.stage === 'supply');
+  const own = (lead?.found ?? []).filter(fits);
+  if (own.length > 0) return own.map((item) => leadDetail(item, checkedAt));
+  const found = pages
+    .flatMap((page) =>
+      leadFindingsOf(leadLinesOf(page)).map((finding) => ({ finding, url: page.url })),
+    )
+    .filter(fits);
+  return pickLeadFindings(
+    found.map((item) => item.finding),
+    WEB_DETAILS_PER_KIND,
+  ).flatMap((finding) =>
+    found
+      .filter((item) => item.finding === finding)
+      .slice(0, 1)
+      .map((item) => leadDetail(item, checkedAt)),
+  );
+}
+
 /**
  * Проверить одного поставщика. Найденное сразу уходит в `save` и `saveLinks`: если время выйдет
  * на отраслевых сайтах, найденное на сайте поставщика не пропадёт. Возвращает, помешал ли лимит.
@@ -600,6 +741,7 @@ async function checkSupplier(
   save: (details: readonly WebDetail[]) => void,
   saveLinks: (found: ArticleLinks) => void,
   saveBlock: (block: SiteBlock) => void,
+  onParked: () => void,
 ): Promise<boolean> {
   const { deps, context, industry } = run;
   const checkedAt = deps.clock.now().toISOString();
@@ -623,12 +765,50 @@ async function checkSupplier(
     save(found);
   };
   const host = ownHostOf(deps, entry);
-  const own: OwnSite = { hitUrl: hitUrlOf(entry, host), onLimited, onBlocked: saveBlock };
+  const wantsLead = needs.some((need) => need.kind === 'leadTime');
+  // Срок - своим чтением разделов сайта (177); домен истёк - сайта поставщика больше нет.
+  const started = deps.clock.now().getTime();
+  const lead = wantsLead && host !== '' ? await readLead(run, host, entry) : undefined;
+  if (lead?.status === 'parked') {
+    saveBlock('parked');
+    onParked();
+    return limited;
+  }
+  if (lead?.status === 'limited') limited = true;
+  // Заглушку узнала схема (защита от роботов, оболочка): её пометка точнее общей «не прочитан».
+  let schemeBlocked = false;
+  const onBlocked = (block: SiteBlock): void => {
+    schemeBlocked = true;
+    saveBlock(block);
+  };
+  // Предел чтений сайта поставщика - общий на срок и схему: поставщик не ждёт дольше прежнего.
+  const spent = deps.clock.now().getTime() - started;
+  const budgetMs = Math.max(0, SHORTLIST_SITE_READ_BUDGET_MS - spent);
+  const own: OwnSite = { hitUrl: hitUrlOf(entry, host), onLimited, onBlocked, budgetMs };
   const ownPages = host === '' ? [] : await readOwnPages(run, host, own);
+  // Только нанесение: сначала срок, где названа нужная технология (прежнее правило); нет - общий
+  // срок изготовления сайта, но не отгрузка и доставка товара (нанесение - услуга, не товар).
+  const leadNeed = needs.find((need) => need.kind === 'leadTime');
+  const serviceOnly = leadNeed?.subjects.some((subject) => subject.kind === 'technology') === true;
+  if (serviceOnly && leadNeed !== undefined) collect(ownPages, [leadNeed], true);
+  if (!found.some((detail) => detail.kind === 'leadTime')) {
+    found.push(...leadDetailsOf(lead, ownPages, checkedAt, serviceOnly));
+  }
+  // Сайт не отдал текст ни нам, ни схеме (или отдал только заглушки): срока не «нет», его не
+  // удалось прочитать.
+  const leadFound = found.some((detail) => detail.kind === 'leadTime');
+  const ownStubs = ownPages.every((page) => homeVerdict(page.text, page.title ?? '') !== 'site');
+  if (lead?.status === 'unread' && ownStubs && !leadFound && !schemeBlocked) saveBlock('unread');
   // Описание артикула - сначала с его карточки; найденное по карточке второй раз не ищется.
   const cards = cardDetails(ownPages, entry, needs, checkedAt);
   found.push(...cards.details);
-  collect(ownPages, needs.filter((need) => !cards.done.has(need)), true);
+  // Срок на сайте поставщика уже разобран выше; по названию товара он ищется только на чужих
+  // сайтах (там общий срок страницы может быть чьим угодно).
+  collect(
+    ownPages,
+    needs.filter((need) => need.kind !== 'leadTime' && !cards.done.has(need)),
+    true,
+  );
   // Ссылки на карточки артикулов - только с сайта поставщика: на других сайтах их быть не может.
   if (links) saveLinks(articleLinksFrom(ownPages, entry.articles ?? [], entry.website));
   // Другие сайты - только за тем, чего на сайте поставщика нет. Описание артикула - только с
@@ -669,6 +849,7 @@ export function createShortlistWebDetails(
   const suppliersInTurn = new TurnAllowance(DETAILS_SUPPLIERS_PER_TURN);
   // Поисков на ход - столько, сколько нужно потолку поставщиков: свой предел их не урезает.
   const searchesInTurn = new TurnAllowance(DETAILS_SUPPLIERS_PER_TURN * searchesPerSupplier);
+  const leadCache = new LeadSiteCache();
 
   const add: ShortlistWebDetails['add'] = async (context, entries, wanted) => {
     if (deps.webPageReader === undefined) return [...entries];
@@ -689,6 +870,8 @@ export function createShortlistWebDetails(
     const found = new Map<string, readonly WebDetail[]>();
     const linksFound = new Map<string, ArticleLinks>();
     const blocked = new Map<string, SiteBlock>();
+    // Домен сайта истёк или продаётся (177): строка только из интернета в список не идёт.
+    const parked = new Set<string>();
     // Пока строка не проверена до конца, она помечена; проверенная пометку теряет.
     const unchecked = new Map<string, UncheckedReason>(
       targets.map(({ entry }, index) => [entry.supplierId, index < granted ? 'time' : 'limit']),
@@ -697,7 +880,16 @@ export function createShortlistWebDetails(
     try {
       const inns = industry === undefined ? new Map<string, string>() : await innsOf(deps, queue);
       await withinTurnReserve(deps.clock, context, (bounded) => {
-        const run: Run = { deps, context: bounded, siteScheme, wanted, industry, budget, inns };
+        const run: Run = {
+          deps,
+          context: bounded,
+          siteScheme,
+          wanted,
+          industry,
+          budget,
+          inns,
+          leadCache,
+        };
         return mapPool(queue, DETAILS_CONCURRENCY, async (target) => {
           const id = target.entry.supplierId;
           const limited = await checkSupplier(
@@ -711,6 +903,9 @@ export function createShortlistWebDetails(
             },
             (block) => {
               if (bounded.signal?.aborted !== true) blocked.set(id, block);
+            },
+            () => {
+              if (bounded.signal?.aborted !== true) parked.add(id);
             },
           );
           if (bounded.signal?.aborted === true) return;
@@ -733,8 +928,13 @@ export function createShortlistWebDetails(
       links: [...linksFound.values()].reduce((sum, links) => sum + links.size, 0),
       unchecked: unchecked.size,
       blocked: blocked.size,
+      parked: parked.size,
     });
-    return entries.map((entry) => {
+    const kept = entries.filter(
+      (entry) =>
+        !parked.has(entry.supplierId) || !entry.supplierId.startsWith(EXTERNAL_SUPPLIER_PREFIX),
+    );
+    return kept.map((entry) => {
       const details = found.get(entry.supplierId) ?? [];
       const reason = entry.unchecked ?? unchecked.get(entry.supplierId);
       const block = blocked.get(entry.supplierId);

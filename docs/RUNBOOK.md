@@ -2200,6 +2200,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
+    -v "$SRC/src/agents/order-calc/site-check.ts:/app/project/src/agents/order-calc/site-check.ts:ro" \
     -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro" \
     -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro" \
     -v "$SRC/src/agents/suppliers/batch-apply.ts:/app/project/src/agents/suppliers/batch-apply.ts:ro" \
@@ -2259,6 +2260,7 @@ measure() {
     -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
+    -v "$SRC/src/kit/domain/site-stub-page.ts:/app/project/src/kit/domain/site-stub-page.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro" \
@@ -2272,6 +2274,8 @@ measure() {
     -v "$SRC/src/shortlist-paging-source.ts:/app/project/src/shortlist-paging-source.ts:ro" \
     -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/lead-time-extract.ts:/app/project/src/lead-time-extract.ts:ro" \
+    -v "$SRC/src/lead-time-site.ts:/app/project/src/lead-time-site.ts:ro" \
     -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro" \
     -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro" \
     -v "$SRC/src/supplier-contact-autosave.ts:/app/project/src/supplier-contact-autosave.ts:ro" \
@@ -2532,6 +2536,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
+    -v "$SRC/src/agents/order-calc/site-check.ts:/app/project/src/agents/order-calc/site-check.ts:ro" \
     -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro" \
     -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro" \
     -v "$SRC/src/agents/suppliers/batch-apply.ts:/app/project/src/agents/suppliers/batch-apply.ts:ro" \
@@ -2591,6 +2596,7 @@ measure() {
     -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
+    -v "$SRC/src/kit/domain/site-stub-page.ts:/app/project/src/kit/domain/site-stub-page.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro" \
@@ -2604,6 +2610,8 @@ measure() {
     -v "$SRC/src/shortlist-paging-source.ts:/app/project/src/shortlist-paging-source.ts:ro" \
     -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
+    -v "$SRC/src/lead-time-extract.ts:/app/project/src/lead-time-extract.ts:ro" \
+    -v "$SRC/src/lead-time-site.ts:/app/project/src/lead-time-site.ts:ro" \
     -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro" \
     -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro" \
     -v "$SRC/src/supplier-contact-autosave.ts:/app/project/src/supplier-contact-autosave.ts:ro" \
@@ -2826,6 +2834,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro"
+  -v "$SRC/src/agents/order-calc/site-check.ts:/app/project/src/agents/order-calc/site-check.ts:ro"
   -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro"
   -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro"
   -v "$SRC/src/agents/suppliers/batch-apply.ts:/app/project/src/agents/suppliers/batch-apply.ts:ro"
@@ -2885,6 +2894,7 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro"
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro"
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro"
+  -v "$SRC/src/kit/domain/site-stub-page.ts:/app/project/src/kit/domain/site-stub-page.ts:ro"
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro"
   -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro"
   -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro"
@@ -2898,6 +2908,8 @@ MOUNTS=(
   -v "$SRC/src/shortlist-paging-source.ts:/app/project/src/shortlist-paging-source.ts:ro"
   -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro"
   -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro"
+  -v "$SRC/src/lead-time-extract.ts:/app/project/src/lead-time-extract.ts:ro"
+  -v "$SRC/src/lead-time-site.ts:/app/project/src/lead-time-site.ts:ro"
   -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro"
   -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro"
   -v "$SRC/src/supplier-contact-autosave.ts:/app/project/src/supplier-contact-autosave.ts:ro"
