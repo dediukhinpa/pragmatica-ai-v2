@@ -2171,6 +2171,7 @@ measure() {
   docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
+    -v "$SRC/src/adapters/decoding-web-page-reader.ts:/app/project/src/adapters/decoding-web-page-reader.ts:ro" \
     -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro" \
     -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
     -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro" \
@@ -2239,6 +2240,7 @@ measure() {
     -v "$SRC/src/assembly/direct-confirm-plan.ts:/app/project/src/assembly/direct-confirm-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-shortlist-cards-plan.ts:/app/project/src/assembly/direct-shortlist-cards-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-shortlist-plan.ts:/app/project/src/assembly/direct-shortlist-plan.ts:ro" \
+    -v "$SRC/src/assembly/direct-shortlist-base-plan.ts:/app/project/src/assembly/direct-shortlist-base-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-dossier-plan.ts:/app/project/src/assembly/direct-dossier-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
@@ -2303,9 +2305,12 @@ measure() {
     -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro" \
     -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro" \
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
+    -v "$SRC/src/shortlist-base.ts:/app/project/src/shortlist-base.ts:ro" \
     -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro" \
     -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro" \
     -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro" \
+    -v "$SRC/src/web-contact-blocks.ts:/app/project/src/web-contact-blocks.ts:ro" \
+    -v "$SRC/src/web-contact-lines.ts:/app/project/src/web-contact-lines.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
@@ -2495,6 +2500,7 @@ measure() {
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/contract-offer-kind:/app/project/eval/contract-offer-kind:ro" \
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
+    -v "$SRC/src/adapters/decoding-web-page-reader.ts:/app/project/src/adapters/decoding-web-page-reader.ts:ro" \
     -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro" \
     -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
     -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro" \
@@ -2563,6 +2569,7 @@ measure() {
     -v "$SRC/src/assembly/direct-confirm-plan.ts:/app/project/src/assembly/direct-confirm-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-shortlist-cards-plan.ts:/app/project/src/assembly/direct-shortlist-cards-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-shortlist-plan.ts:/app/project/src/assembly/direct-shortlist-plan.ts:ro" \
+    -v "$SRC/src/assembly/direct-shortlist-base-plan.ts:/app/project/src/assembly/direct-shortlist-base-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-dossier-plan.ts:/app/project/src/assembly/direct-dossier-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
@@ -2627,9 +2634,12 @@ measure() {
     -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro" \
     -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro" \
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
+    -v "$SRC/src/shortlist-base.ts:/app/project/src/shortlist-base.ts:ro" \
     -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro" \
     -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro" \
     -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro" \
+    -v "$SRC/src/web-contact-blocks.ts:/app/project/src/web-contact-blocks.ts:ro" \
+    -v "$SRC/src/web-contact-lines.ts:/app/project/src/web-contact-lines.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
@@ -2781,6 +2791,7 @@ EVAL=(
   -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro"
 )
 MOUNTS=(
+  -v "$SRC/src/adapters/decoding-web-page-reader.ts:/app/project/src/adapters/decoding-web-page-reader.ts:ro"
   -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro"
   -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro"
   -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro"
@@ -2849,6 +2860,7 @@ MOUNTS=(
   -v "$SRC/src/assembly/direct-confirm-plan.ts:/app/project/src/assembly/direct-confirm-plan.ts:ro"
   -v "$SRC/src/assembly/direct-shortlist-cards-plan.ts:/app/project/src/assembly/direct-shortlist-cards-plan.ts:ro" \
   -v "$SRC/src/assembly/direct-shortlist-plan.ts:/app/project/src/assembly/direct-shortlist-plan.ts:ro"
+  -v "$SRC/src/assembly/direct-shortlist-base-plan.ts:/app/project/src/assembly/direct-shortlist-base-plan.ts:ro"
   -v "$SRC/src/assembly/direct-dossier-plan.ts:/app/project/src/assembly/direct-dossier-plan.ts:ro"
   -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro"
   -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro"
@@ -2913,9 +2925,12 @@ MOUNTS=(
   -v "$SRC/src/agents/site-export/open-chat-template.ts:/app/project/src/agents/site-export/open-chat-template.ts:ro"
   -v "$SRC/src/agents/site-export/xls-template.ts:/app/project/src/agents/site-export/xls-template.ts:ro"
   -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro"
+  -v "$SRC/src/shortlist-base.ts:/app/project/src/shortlist-base.ts:ro"
   -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro"
   -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro"
   -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro"
+  -v "$SRC/src/web-contact-blocks.ts:/app/project/src/web-contact-blocks.ts:ro"
+  -v "$SRC/src/web-contact-lines.ts:/app/project/src/web-contact-lines.ts:ro"
   -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro"
   -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro"
   -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro"

@@ -23,6 +23,7 @@ export const RELEVANCE_MEASURE_ENTRY = 'eval/model-answers/measure.ts';
 
 /** Файлы приложения, изменённые после образа и нужные замеру (пути от корня проекта). */
 export const RELEVANCE_MEASURE_FILES: readonly string[] = [
+  'src/adapters/decoding-web-page-reader.ts',
   'src/adapters/digest-http-embedder.ts',
   'src/adapters/digest-page-picker-model.ts',
   'src/adapters/zip-parts.ts',
@@ -91,6 +92,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/assembly/direct-confirm-plan.ts',
   'src/assembly/direct-shortlist-cards-plan.ts',
   'src/assembly/direct-shortlist-plan.ts',
+  'src/assembly/direct-shortlist-base-plan.ts',
   'src/assembly/direct-dossier-plan.ts',
   'src/assembly/turn-runtime-wrap.ts',
   'src/blank-specification.ts',
@@ -155,9 +157,12 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/agents/site-export/open-chat-template.ts',
   'src/agents/site-export/xls-template.ts',
   'src/shortlist-reshow.ts',
+  'src/shortlist-base.ts',
   'src/supplier-dossier.ts',
   'src/supplier-dossier-intent.ts',
   'src/supplier-list-fill.ts',
+  'src/web-contact-blocks.ts',
+  'src/web-contact-lines.ts',
   'src/template-blank-tags.ts',
   'src/template-blank.ts',
   'src/template-fill-report.ts',

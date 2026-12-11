@@ -33,6 +33,8 @@ const OWNED_ROOT_FILES = [
   'blank-specification.ts',
   'template-fill-report.ts',
   'value-sources.ts',
+  'web-contact-blocks.ts',
+  'web-contact-lines.ts',
   'document-places.ts',
   'docx-pages-client.ts',
   'docx-pages-prompt.ts',
@@ -167,6 +169,8 @@ const OWNED_ROOT_FILES = [
   'supplier-list-format.ts',
   // patch-172: имена инструментов не уходят собеседнику.
   'tool-name-scrub.ts',
+  // patch-171: «вышли шорт-лист» после поиска по базе - память поиска и признак реплики.
+  'shortlist-base.ts',
   // patch-147: пустые шаблоны для сотрудника - «[ЗАПОЛНИТЬ]» вместо сырых меток {{...}}.
   'template-blank.ts',
   'template-blank-tags.ts',
