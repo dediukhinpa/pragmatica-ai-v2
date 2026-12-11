@@ -78,7 +78,7 @@ import { withWholeFileReading } from '../whole-file-reading';
 import { rememberToolNames } from '../tool-name-scrub';
 import { directShortlistPlan, type ShortlistSource } from './direct-shortlist-plan';
 import { loadProposal } from '../agents/order-calc/state';
-import { directConfirmPlan } from './direct-confirm-plan';
+import { directConfirmPlan, withThreadCardConfirm } from './direct-confirm-plan';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
 import { HttpPriceColumnClient } from '../price-column-client';
@@ -1063,7 +1063,12 @@ function declarationsOf(
           // показ шорт-листа кодом получает свой ключ операции.
           // patch-172: файл из чата дочитывается целиком частями у всех агентов.
           withShortlistReshow(
-            withSupplierDossierTool(withSupplierContactsTool(withWholeFileReading(declaration))),
+            withSupplierDossierTool(
+              withSupplierContactsTool(
+                // 1952: ответ без id при нескольких карточках треда - перечень, а не повтор.
+                withThreadCardConfirm(withWholeFileReading(declaration), services.state),
+              ),
+            ),
           ),
           services.state,
           services.clock,

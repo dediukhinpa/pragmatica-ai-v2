@@ -2236,6 +2236,7 @@ measure() {
     -v "$SRC/src/assembly/direct-letter-plan.ts:/app/project/src/assembly/direct-letter-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-cards-plan.ts:/app/project/src/assembly/direct-cards-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-confirm-plan.ts:/app/project/src/assembly/direct-confirm-plan.ts:ro" \
+    -v "$SRC/src/assembly/direct-shortlist-cards-plan.ts:/app/project/src/assembly/direct-shortlist-cards-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-shortlist-plan.ts:/app/project/src/assembly/direct-shortlist-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-dossier-plan.ts:/app/project/src/assembly/direct-dossier-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
@@ -2552,6 +2553,7 @@ measure() {
     -v "$SRC/src/assembly/direct-letter-plan.ts:/app/project/src/assembly/direct-letter-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-cards-plan.ts:/app/project/src/assembly/direct-cards-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-confirm-plan.ts:/app/project/src/assembly/direct-confirm-plan.ts:ro" \
+    -v "$SRC/src/assembly/direct-shortlist-cards-plan.ts:/app/project/src/assembly/direct-shortlist-cards-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-shortlist-plan.ts:/app/project/src/assembly/direct-shortlist-plan.ts:ro" \
     -v "$SRC/src/assembly/direct-dossier-plan.ts:/app/project/src/assembly/direct-dossier-plan.ts:ro" \
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
@@ -2830,6 +2832,7 @@ MOUNTS=(
   -v "$SRC/src/assembly/direct-letter-plan.ts:/app/project/src/assembly/direct-letter-plan.ts:ro"
   -v "$SRC/src/assembly/direct-cards-plan.ts:/app/project/src/assembly/direct-cards-plan.ts:ro"
   -v "$SRC/src/assembly/direct-confirm-plan.ts:/app/project/src/assembly/direct-confirm-plan.ts:ro"
+  -v "$SRC/src/assembly/direct-shortlist-cards-plan.ts:/app/project/src/assembly/direct-shortlist-cards-plan.ts:ro" \
   -v "$SRC/src/assembly/direct-shortlist-plan.ts:/app/project/src/assembly/direct-shortlist-plan.ts:ro"
   -v "$SRC/src/assembly/direct-dossier-plan.ts:/app/project/src/assembly/direct-dossier-plan.ts:ro"
   -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro"

@@ -3,6 +3,12 @@ import type { WorkflowStateStore } from '@business-ai/core';
 import { DISCOVERY_PREPARE_MAX } from '../supplier-discovery';
 import { takeCardCommand } from '../supplier-discovery-intent';
 import { loadDiscoveryState } from '../supplier-discovery-state';
+import {
+  SHORTLIST_CARDS_TOOL,
+  WHICH_LIST_TEXT,
+  lastShownList,
+  shortlistCardsPlan,
+} from './direct-shortlist-cards-plan';
 import { TO_MODEL, type DirectPlan } from './direct-tool-call';
 
 /**
@@ -71,6 +77,12 @@ export function cardsConfirmText(numbers: readonly number[]): string {
   );
 }
 
+/** Подтверждение «заведи всех» без номеров (переспрос, какой список). */
+const ALL_CONFIRM_TEXT =
+  'Сотруднику показан нумерованный список поставщиков. Ответь только JSON без пояснений: ' +
+  '{"yes":true}, если реплика - просьба сейчас завести (добавить, внести) в базу поставщиков ' +
+  'всех из списка; {"yes":false} - если это вопрос, отказ, другое или ты не уверен.';
+
 /**
  * План хода или undefined: в реплике нет команды «заведи …», списка нет или номера не из него
  * (patch-170: «добавь 500» - тираж, а не номер; ход у модели).
@@ -83,6 +95,21 @@ export async function directCardsPlan(
   const command = await takeCardCommand(store, threadId, now);
   if (command === undefined) return undefined;
   const state = await loadDiscoveryState(store, threadId, now);
+  // 1952: номера относятся к списку, показанному последним: шорт-лист заявки или кандидаты
+  // для базы; одинаково свежие - переспрос.
+  const discoveryAt = state === null ? null : Date.parse(state.createdAt);
+  const list = await lastShownList(store, threadId, Number.isNaN(discoveryAt) ? null : discoveryAt);
+  if (list?.kind === 'shortlist') return shortlistCardsPlan(list.proposal, command);
+  if (list?.kind === 'ambiguous') {
+    // Инструмент показа карточек есть у агента всегда (список базы - только под опцией).
+    return {
+      tool: SHORTLIST_CARDS_TOOL,
+      failText: DIRECT_CARDS_FAIL_TEXT,
+      confirm: command === 'all' ? ALL_CONFIRM_TEXT : cardsConfirmText(command),
+      reply: WHICH_LIST_TEXT,
+      answer: () => TO_MODEL,
+    };
+  }
   const shownNumbers = (state?.candidates ?? [])
     .filter((item) => item.shown)
     .map((item) => item.number)

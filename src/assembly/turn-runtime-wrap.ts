@@ -16,7 +16,7 @@ import {
   runInTurnFileStore,
   type TurnFileStore,
 } from '../turn-file-buffer';
-import { scrubToolNames } from '../tool-name-scrub';
+import { scrubInternalIds, scrubToolNames } from '../tool-name-scrub';
 
 /**
  * Обёртка рантайма для хода сотрудника (этап 9u: один файл правки прайса за ход).
@@ -134,7 +134,10 @@ function withoutForeignReasoning(result: AgentRunResult, input: string): AgentRu
   if (current.foreignGuard !== true) return result;
   if (result.status !== 'completed' || result.turnEndedByTool === true) return result;
   // patch-172: и без имён инструментов (точные имена из объявлений агентов).
-  const output = scrubToolNames(dropForeignParagraphs(result.output, input, current.log));
+  // 1952: и без внутренних id (поля requestId, токены показов): их нет в словаре имён.
+  const output = scrubInternalIds(
+    scrubToolNames(dropForeignParagraphs(result.output, input, current.log)),
+  );
   return output === result.output ? result : { ...result, output };
 }
 

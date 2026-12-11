@@ -61,6 +61,33 @@ export function scrubToolNames(text: string): string {
   });
 }
 
+/**
+ * Внутренние идентификаторы (1952, бой .32): модель показала сотруднику таблицу с колонкой
+ * requestId и токенами показов карточек. Словарь имён инструментов их не знает: это имена
+ * полей и значения, а не инструменты. Ловятся по виду: поле camelCase на Id/Ids, значение -
+ * хэш-токен (16-64 шестнадцатеричных знака, с буквой и цифрой, можно с префиксом `req-`,
+ * `ext-`) или UUID. Числа, ИНН, телефоны и слова не задеваются.
+ */
+const ID_FIELD = /(?<![A-Za-z0-9_])[a-z][a-z0-9]*Ids?(?![A-Za-z0-9_])/gu;
+const ID_VALUE = new RegExp(
+  '(?<![\\p{L}\\p{N}_-])(?:' +
+    '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' +
+    '|(?:[a-z]{2,8}[-:])?(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{16,64}' +
+    ')(?![\\p{L}\\p{N}_-])',
+  'giu',
+);
+/** Чем заменяется имя поля-идентификатора. */
+export const ID_FIELD_REPLACEMENT = 'номер';
+/** Пустые обрамления, оставшиеся от вырезанного значения: `` , «», "", (). */
+const EMPTY_WRAP = /``|«»|""|\(\s*\)/gu;
+
+/** Текст без внутренних идентификаторов: поле - «номер», значение вырезается. */
+export function scrubInternalIds(text: string): string {
+  const fields = text.replace(ID_FIELD, ID_FIELD_REPLACEMENT);
+  const values = fields.replace(ID_VALUE, '');
+  return values === fields ? fields : values.replace(EMPTY_WRAP, '');
+}
+
 /** Для тестов: забыть имена. */
 export function resetToolNames(): void {
   known.clear();

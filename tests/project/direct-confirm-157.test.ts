@@ -181,11 +181,16 @@ describe('ответ на карточки кодом', () => {
     expect(confirms).toEqual([]);
     await turn(scripted, 'заведи 4, 5');
     const output = await turn(scripted, 'нет, все');
+    // 1952: «нет, все» - по всем ждущим карточкам чата, и по оставшимся без ответа 1 и 2.
     expect(confirms).toEqual([
+      { requestId: 'tok-1-1', decision: 'cancel' },
+      { requestId: 'tok-1-2', decision: 'cancel' },
       { requestId: 'tok-2-4', decision: 'cancel' },
       { requestId: 'tok-2-5', decision: 'cancel' },
     ]);
-    expect(output).toBe('Карточка tok-2-4 отменена.\nКарточка tok-2-5 отменена.');
+    expect(output).toBe(
+      ['tok-1-1', 'tok-1-2', 'tok-2-4', 'tok-2-5'].map((t) => `Карточка ${t} отменена.`).join('\n'),
+    );
   });
 
   test('«да» не сразу после карточек - ход модели, ничего не записано', async () => {

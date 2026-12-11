@@ -86,6 +86,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/assembly/direct-letter-plan.ts',
   'src/assembly/direct-cards-plan.ts',
   'src/assembly/direct-confirm-plan.ts',
+  'src/assembly/direct-shortlist-cards-plan.ts',
   'src/assembly/direct-shortlist-plan.ts',
   'src/assembly/direct-dossier-plan.ts',
   'src/assembly/turn-runtime-wrap.ts',

@@ -260,29 +260,45 @@ export async function takeCardReply(
   store: WorkflowStateStore,
   threadId: string,
   now: Date,
-): Promise<{ decision: 'yes' | 'no'; all: boolean } | undefined> {
+): Promise<CardReply | undefined> {
   const parsed = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
   if (!parsed.success) return undefined;
   const { reply, replyAll, afterCards, ...rest } = parsed.data;
-  if (reply === undefined || afterCards !== true || rest.turn !== undefined) return undefined;
+  // 1952: ответ «по всем» («да, все», «сохраняй все») относится ко всем ждущим карточкам чата,
+  // кто бы их ни показал и когда; короткое «да» без «все» - только сразу после «заведи N».
+  if (reply === undefined || rest.turn !== undefined) return undefined;
+  if (afterCards !== true && replyAll !== true) return undefined;
   if (now.getTime() - Date.parse(rest.at) > DISCOVERY_INTENT_MAX_AGE_MS) return undefined;
   await writeState(store, DISCOVERY_INTENT_NAMESPACE, threadId, rest, { done: true });
-  return { decision: reply, all: replyAll === true };
+  return { decision: reply, all: replyAll === true, afterCards: afterCards === true };
+}
+
+/** Короткий ответ на карточки: решение, «по всем», и сразу ли после «заведи N» кодом. */
+export interface CardReply {
+  decision: 'yes' | 'no';
+  all: boolean;
+  afterCards: boolean;
 }
 
 /** Согласие: «да», «ок», «записывай», «сохраняй», «давай». */
 const YES_WORDS = new Set([
   'да', 'ага', 'ок', 'окей', 'ok', 'хорошо', 'давай', 'конечно', 'верно', 'записывай',
   'запиши', 'сохраняй', 'сохрани', 'заводи', 'добавляй',
+  // 1952: «да сохранять все» - инфинитив и вежливые формы тоже согласие.
+  'сохранять', 'записывать', 'заводить', 'добавлять', 'сохраните', 'запишите', 'записывайте',
+  'сохраняйте', 'сохраняем', 'записываем',
 ]);
 /** Отказ: «нет», «не надо», «отмена», «пока не нужно». */
 const NO_MARKS = new Set(['нет', 'не', 'отмена', 'отмени', 'отменить']);
 const NO_WORDS = new Set([
   ...NO_MARKS, 'надо', 'нужно', 'пока', 'записывай', 'сохраняй', 'заводи', 'добавляй',
+  'сохранять', 'записывать', 'заводить', 'добавлять', 'сохраняйте', 'записывайте',
 ]);
 /** «Все / всех / обе» - решение для всех карточек; прочие связки. */
 const REPLY_ALL = new Set(['все', 'всех', 'обе', 'оба', 'обеих']);
-const REPLY_FILLER = new Set(['их', 'пожалуйста', 'и']);
+const REPLY_FILLER = new Set([
+  'их', 'пожалуйста', 'и', 'в', 'базу', 'карточки', 'карточек', 'показанные', 'эти',
+]);
 
 /** Короткий ответ на карточки: только слова согласия или отказа (и «все»); иначе undefined. */
 export function parseCardReply(text: string): { decision: 'yes' | 'no'; all: boolean } | undefined {
