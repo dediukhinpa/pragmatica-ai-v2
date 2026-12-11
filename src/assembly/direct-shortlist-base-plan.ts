@@ -4,6 +4,7 @@ import {
   declineShortlistBase,
   lastBaseSearch,
   pendingShortlistBase,
+  sameProductWords,
 } from '../shortlist-base';
 import { TO_MODEL, type DirectCall, type DirectPlan } from './direct-tool-call';
 
@@ -14,8 +15,9 @@ import { TO_MODEL, type DirectCall, type DirectPlan } from './direct-tool-call';
  * 1. заводит новую заявку на товар поиска без тиража (`saveIntakeRequest`, source=text): она
  *    становится активной, прежняя заявка остаётся в базе;
  * 2. пишет сотруднику, что активная заявка сменилась (порт `notice`);
- * 3. при «из базы» - поиск по базе и шорт-лист только из базы (`buildShortlist` source=base) и
- *    показ (`askManagerToChoose`); без «из базы» - дальше обычный ход модели по новой заявке.
+ * 3. по умолчанию - поиск по базе и шорт-лист только из базы (`buildShortlist` source=base)
+ *    и показ (`askManagerToChoose`); если интернет просят явно («и из интернета») - дальше
+ *    обычный ход модели по новой заявке.
  */
 
 /** Инструменты цепочки (имена платформы агента заказов). */
@@ -73,10 +75,12 @@ export function updatedAtOf(record: unknown): Date | null {
   return Number.isNaN(at.getTime()) ? null : at;
 }
 
-/** Тот же товар, что у активной заявки: новую не заводим (шорт-лист - по ней). */
+/**
+ * Тот же товар, что у активной заявки: новую не заводим (шорт-лист - по ней). Сравнение по
+ * основам слов («пледы» и «Плед», «мёд» и «Мед»); сомнение в пользу «тот же» - тогда ход модели.
+ */
 function sameProduct(words: string, names: readonly string[] | null): boolean {
-  const target = words.toLowerCase().replaceAll('ё', 'е');
-  return (names ?? []).some((name) => name.toLowerCase().replaceAll('ё', 'е').trim() === target);
+  return (names ?? []).some((name) => sameProductWords(words, name));
 }
 
 /** План хода или undefined: не та просьба, нет свежего поиска или он старше заявки. */
@@ -89,7 +93,8 @@ export async function directShortlistBasePlan(
   const intent = await pendingShortlistBase(store, threadId, now);
   if (intent === null) return undefined;
   const search = await lastBaseSearch(store, threadId, now);
-  if (search === null) return undefined;
+  // Список должен быть показан ДО реплики: поиск в этом же ходе к реплике не относится.
+  if (search === null || search.at.getTime() >= intent.at.getTime()) return undefined;
   const activeAt = await source.activeRequestAt(threadId);
   if (activeAt !== null && activeAt.getTime() >= search.at.getTime()) return undefined;
   if (sameProduct(search.words, await source.activeItemNames(threadId))) return undefined;
@@ -136,7 +141,7 @@ export async function directShortlistBasePlan(
     confirm: shortlistBaseConfirmText(search.words),
     onDeclined: () => declineShortlistBase(store, threadId),
     next,
-    // Без «из базы» дальше обычный ход модели по новой заявке; показ шорт-листа заканчивает
+    // С интернетом дальше обычный ход модели по новой заявке; показ шорт-листа заканчивает
     // ход сам; отказ инструмента в цепочке объясняет модель.
     answer: () => TO_MODEL,
     failText: DIRECT_SHORTLIST_BASE_FAIL_TEXT,

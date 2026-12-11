@@ -19,12 +19,16 @@ import {
 } from '../../src/assembly/direct-shortlist-base-plan';
 import { configureToolSummaryGuard } from '../../src/assembly/tool-summary-guard';
 import {
+  asksForWeb,
   hasFromBaseMarker,
   hasShortlistMarker,
   lastBaseSearch,
   noteShortlistBaseIntent,
   pendingShortlistBase,
   productWordsOf,
+  sameProductWords,
+  saveBaseSearch,
+  shortlistBaseRequestOf,
   withBaseSearchMemory,
 } from '../../src/shortlist-base';
 import { MAIL_OWNER, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
@@ -40,6 +44,8 @@ const THREAD = 'order/t-171-base';
 const MINUTE_MS = 60_000;
 const NOW = new Date('2026-12-10T09:30:00Z');
 const EARLIER = new Date(NOW.getTime() - 10 * MINUTE_MS);
+/** Поиск по базе - раньше реплики про шорт-лист (список уже показан). */
+const SEARCHED = new Date(NOW.getTime() - 2 * MINUTE_MS);
 const SHOWN = 'Шорт-лист: 1. ООО Пример Текстиль; 2. ООО Пример Дом. Кому готовить запросы?';
 const MODEL_GOES_ON = 'Ищу поставщиков по новой заявке в базе и в интернете.';
 
@@ -74,16 +80,17 @@ function fakeTool(
   }) as unknown as AnyToolDefinition;
 }
 
-const clock = { now: (): Date => NOW };
+const clock = { now: (): Date => SEARCHED };
 
 /** Объявление без обёртки: обёртка памяти поиска ставится на хранилище теста. */
 const declaration: AgentDeclaration = {
   id: 'order-calc',
   prompt: 'Тест 171 шорт-лист из базы',
   tools: [
-    fakeTool('findSupplierCard', (input) =>
-      input.category === 'пусто' ? { count: 0, cards: [] } : { count: 2, cards: [] },
-    ),
+    fakeTool('findSupplierCard', (input) => {
+      if (input.category === 'сбой') throw new Error('база недоступна');
+      return input.category === 'пусто' ? { count: 0, cards: [] } : { count: 2, cards: [] };
+    }),
     fakeTool('saveIntakeRequest', (input) => {
       const items = input.items as Array<{ name: string }>;
       return {
@@ -154,10 +161,12 @@ describe('признаки реплики и память поиска', () => {
       expect(hasShortlistMarker(text)).toBe(true);
     }
     expect(hasShortlistMarker('вышли список поставщиков')).toBe(false);
-    for (const text of ['шорт лист из базы', 'по базе', 'только базу']) {
+    for (const text of ['шорт лист из базы', 'по базе', 'только базу', 'из нашей базы']) {
       expect(hasFromBaseMarker(text)).toBe(true);
     }
-    expect(hasFromBaseMarker('шорт лист из интернета')).toBe(false);
+    for (const text of ['шорт лист из интернета', 'по базовой цене', 'базовые модели']) {
+      expect(hasFromBaseMarker(text)).toBe(false);
+    }
   });
 
   test('отрицание, вопрос, упоминание - признака строгой просьбы нет', async () => {
@@ -172,18 +181,81 @@ describe('признаки реплики и память поиска', () => {
       expect(await pendingShortlistBase(store, THREAD, NOW)).toBeNull();
     }
     await noteShortlistBaseIntent(store, THREAD, 'Пожалуйста, вышли шорт лист из базы', NOW);
-    expect(await pendingShortlistBase(store, THREAD, NOW)).toEqual({ fromBase: true });
+    expect(await pendingShortlistBase(store, THREAD, NOW)).toEqual({ fromBase: true, at: NOW });
   });
 
-  test('слова товара - category или query; ИНН, почта, id и бренд - не товар', () => {
-    expect(productWordsOf({ category: 'пледы флисовые' })).toBe('пледы флисовые');
-    expect(productWordsOf({ query: '  ежедневники   датированные ' })).toBe(
-      'ежедневники датированные',
-    );
-    expect(productWordsOf({ category: 'термокружки', query: 'Пример' })).toBe('термокружки');
-    expect(productWordsOf({ query: '7700000000' })).toBeUndefined();
-    expect(productWordsOf({ query: 'sales@example.test' })).toBeUndefined();
-    expect(productWordsOf({ id: 'sup-1', query: 'пледы' })).toBeUndefined();
+  test('по умолчанию только база; интернет - только если просят явно', () => {
+    for (const text of [
+      'вышли по ним шорт-лист',
+      'собери шорт-лист из этих',
+      'пришли шорт-лист из нашей базы',
+      'скинь шорт-лист без интернета',
+    ]) {
+      expect(shortlistBaseRequestOf(text)).toEqual({ fromBase: true });
+    }
+    for (const text of [
+      'вышли шорт-лист из базы и из интернета',
+      'собери шорт-лист по базе и в сети',
+    ]) {
+      expect(asksForWeb(text)).toBe(true);
+      expect(shortlistBaseRequestOf(text)).toEqual({ fromBase: false });
+    }
+  });
+
+  test('другой порядок слов и вежливость - просьба; другое действие или товар - нет', () => {
+    for (const text of [
+      'отлично, вышли шорт-лист',
+      'шорт-лист по ним пришли',
+      'из них собери шорт-лист',
+      'прошу выслать шорт-лист по ним',
+      'давай шорт-лист',
+      'коллега, собирай шорт-лист по ним',
+      'вышли шорт-лист тех, кто в базе',
+    ]) {
+      expect(shortlistBaseRequestOf(text)).not.toBeNull();
+    }
+    // Товар поиска в реплике - тоже про показанный список.
+    expect(shortlistBaseRequestOf('собери шорт-лист по зонтам', 'зонты')).not.toBeNull();
+    for (const text of [
+      'перешлите шорт-лист на почту',
+      'убери шорт-лист',
+      'отправь шорт-лист директору',
+      'вышли старый шорт-лист',
+      'пришли шорт-лист по заявке на ручки',
+      'собери шорт-лист по зонтам',
+      'добавь в шорт-лист второго',
+      'вышли поставщики из шорт-листа',
+      'нужен шорт-лист',
+      'кто в шорт-листе',
+    ]) {
+      expect(shortlistBaseRequestOf(text, 'ежедневники')).toBeNull();
+    }
+  });
+
+  test('тот же товар - по основам слов, в любом порядке', () => {
+    for (const [words, name] of [
+      ['пледы', 'Плед'],
+      ['пледы флисовые', 'Флисовые пледы'],
+      ['ручки', 'Ручка шариковая'],
+      ['мёд', 'Мед'],
+      ['флешки', 'Флеш-карта USB'],
+      ['значки', 'Значок закатной'],
+    ] as const) {
+      expect(sameProductWords(words, name)).toBe(true);
+    }
+    expect(sameProductWords('зонты', 'Кружки керамические')).toBe(false);
+  });
+
+  test('слова товара - только category; название, ИНН, почта, id, бренд - не товар', () => {
+    expect(productWordsOf({ category: '  пледы   флисовые ' })).toBe('пледы флисовые');
+    // query - название поставщика (сайт, телефон, город), а не товар.
+    for (const query of ['ООО Пример', 'example.test', '+7 900 000-00-00', 'Энск']) {
+      expect(productWordsOf({ query })).toBeUndefined();
+    }
+    expect(productWordsOf({ category: 'термокружки', query: 'Пример' })).toBeUndefined();
+    expect(productWordsOf({ category: 'термокружки', brand: 'Пример' })).toBeUndefined();
+    expect(productWordsOf({ category: 'example.test' })).toBeUndefined();
+    expect(productWordsOf({ id: 'sup-1', category: 'пледы' })).toBeUndefined();
     expect(productWordsOf({ brand: 'Пример' })).toBeUndefined();
   });
 
@@ -204,6 +276,22 @@ describe('признаки реплики и память поиска', () => {
     expect(await lastBaseSearch(store, THREAD, NOW)).toBeNull();
     await turn(scripted, 'кто в базе по пледам');
     expect((await lastBaseSearch(store, THREAD, NOW))?.words).toBe('пледы');
+  });
+
+  test('новый поиск без товара, пустой или со сбоем сбрасывает прежние слова', async () => {
+    const declared = withBaseSearchMemory(declaration, store, clock);
+    const find = declared.tools.find((tool) => tool.name === 'findSupplierCard');
+    const context = { threadId: THREAD } as Parameters<AnyToolDefinition['execute']>[2];
+    for (const input of [
+      { query: 'ООО Пример' },
+      { brand: 'Пример' },
+      { category: 'пусто' },
+      { category: 'сбой' },
+    ]) {
+      await saveBaseSearch(store, THREAD, 'пледы', SEARCHED);
+      await find?.execute(input, {}, context).catch(() => undefined);
+      expect(await lastBaseSearch(store, THREAD, NOW)).toBeNull();
+    }
   });
 });
 
@@ -237,15 +325,26 @@ describe('ход отдаёт код', () => {
     expect(notices[0]).toContain('Прежняя заявка сохранена');
   });
 
-  test('«пришли шорт-лист» без «из базы»: заявка и пометка, дальше модель', async () => {
+  test('«по ним» без слова «база» - тоже только база', async () => {
     const scripted = runtimeOf([
-      callTool('c1', 'findSupplierCard', { query: 'ежедневники' }),
+      callTool('c1', 'findSupplierCard', { category: 'ежедневники' }),
+      say('В базе три поставщика ежедневников.'),
+      say('{"yes":true}'),
+    ]);
+    await turn(scripted, 'кто делает ежедневники?');
+    expect(await turn(scripted, 'отлично, пришли по ним шорт-лист')).toBe(SHOWN);
+    expect(calls[3]?.input).toEqual({ requestId: 'req-ежедневники', source: 'base' });
+  });
+
+  test('«и из интернета»: заявка и пометка, дальше модель', async () => {
+    const scripted = runtimeOf([
+      callTool('c1', 'findSupplierCard', { category: 'ежедневники' }),
       say('В базе три поставщика ежедневников.'),
       say('{"yes":true}'),
       say(MODEL_GOES_ON),
     ]);
     await turn(scripted, 'кто делает ежедневники?');
-    const output = await turn(scripted, 'пожалуйста, пришли шорт-лист');
+    const output = await turn(scripted, 'пожалуйста, пришли шорт-лист из базы и из интернета');
     expect(output).toBe(MODEL_GOES_ON);
     expect(toolsCalled()).toEqual(['findSupplierCard', 'saveIntakeRequest']);
     expect(notices).toEqual([activeChangedText('ежедневники', false)]);
@@ -263,7 +362,7 @@ describe('ход отдаёт код', () => {
       say('Уточню, по какой заявке.'),
     ]);
     await turn(scripted, 'термокружки в базе есть?');
-    expect(await turn(scripted, 'вышли шорт лист по старой заявке')).toBe(
+    expect(await turn(scripted, 'вышли шорт лист по ним')).toBe(
       'Уточню, по какой заявке.',
     );
     expect(toolsCalled()).toEqual(['findSupplierCard']);
@@ -323,6 +422,37 @@ describe('ход отдаёт код', () => {
       'searchKnowledgeSuppliers',
     ]);
     expect(notices).toEqual([activeChangedText('зонты', false)]);
+  });
+});
+
+describe('прежний товар не берётся', () => {
+  test('реплика до поиска (поиск в этом же ходе) - код не вмешивается', async () => {
+    await noteShortlistBaseIntent(store, THREAD, 'вышли шорт-лист', EARLIER);
+    await saveBaseSearch(store, THREAD, 'пледы', SEARCHED);
+    expect(await directShortlistBasePlan(store, THREAD, NOW, source)).toBeUndefined();
+  });
+
+  test('после поиска по названию поставщика прошлый товар не берётся', async () => {
+    const scripted = runtimeOf([
+      callTool('c1', 'findSupplierCard', { category: 'пледы' }),
+      say('Нашла поставщиков пледов.'),
+      callTool('c2', 'findSupplierCard', { query: 'ООО Пример' }),
+      say('Карточка ООО Пример.'),
+      say('Уточню, по какому товару шорт-лист.'),
+    ]);
+    await turn(scripted, 'пледы в базе');
+    await turn(scripted, 'найди ООО Пример');
+    expect(await turn(scripted, 'вышли шорт-лист')).toBe('Уточню, по какому товару шорт-лист.');
+    expect(toolsCalled()).toEqual(['findSupplierCard', 'findSupplierCard']);
+  });
+
+  test('активная заявка на тот же товар другими словами - новой заявки нет', async () => {
+    activeItems = ['Плед флисовый 130x170'];
+    await saveBaseSearch(store, THREAD, 'пледы', SEARCHED);
+    await noteShortlistBaseIntent(store, THREAD, 'вышли шорт-лист', NOW);
+    expect(await directShortlistBasePlan(store, THREAD, NOW, source)).toBeUndefined();
+    activeItems = ['Кружки керамические'];
+    expect(await directShortlistBasePlan(store, THREAD, NOW, source)).toBeDefined();
   });
 });
 
