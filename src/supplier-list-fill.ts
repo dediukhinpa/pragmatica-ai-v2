@@ -21,7 +21,14 @@ import {
   type CardFillWriteDeps,
 } from './supplier-card-fill-write';
 import { deriveDiscoveredFacts, isCorporateRoleMailbox } from './supplier-discovery';
-import { writableValue } from './web-contact-lines';
+import { pageHtmlOf, parseHtml, parseText, type BlockLine } from './web-contact-blocks';
+import {
+  contactVerdict,
+  otherParty,
+  ownOrg,
+  plausibleWorkPhone,
+  type ContactPage,
+} from './web-contact-lines';
 
 /**
  * Дозаполнить список поставщиков из интернета (patch-167, клиент: «не хочу сам искать»).
@@ -71,8 +78,8 @@ export interface FilledValue {
    */
   inn?: string | undefined;
   /**
-   * Только телефон и почта (patch-172): каждая строка страниц сайта, где значение стоит, явно
-   * подписана как контакт самой компании (`web-contact-lines.ts`). Без признака в карточку не
+   * Только телефон и почта (patch-172): значение прошло отбор по надёжным местам сайта и
+   * подписано как контакт самой компании (`web-contact-lines.ts`). Без признака в карточку не
    * пишется - только показывается.
    */
   writable?: true | undefined;
@@ -122,6 +129,8 @@ const LIST_FILL_CONCURRENCY = 5;
 const QUOTE_MAX_CHARS = 300;
 /** Значимых цифр российского номера без кода страны. */
 const PHONE_TAIL_DIGITS = 10;
+/** Цифры одного российского номера: 10 или 11 с 7/8 в начале. */
+const WHOLE_PHONE = /^(?:[78]\d{10}|\d{10})$/u;
 /** Слово названия короче не проверяется: «и», «по» есть в любой строке. */
 const NAME_WORD_MIN_CHARS = 3;
 /** Причина обрыва чтений по общему сроку. */
@@ -164,93 +173,155 @@ function nameWords(name: string): string[] {
 }
 
 /**
- * Строки страницы, годные в цитату. Не `quotableLines`: та нарочно отбрасывает строки с
- * контактами, а здесь контакты и нужны.
+ * Строка, где названа компания: все слова названия в одной строке по блокам разметки (текст
+ * читателя - одна строка на страницу, по нему названия не найти). Строка о третьих лицах
+ * («официальный дилер ООО …») - не подтверждение: это сайт дилера, а не компании.
  */
-function linesOf(page: Pick<WebPage, 'text'>): string[] {
-  return page.text
-    .split(/\r?\n/u)
-    .map((line) => line.replace(/\s+/gu, ' ').trim())
-    .filter((line) => line !== '' && line.length <= QUOTE_MAX_CHARS);
-}
-
-/** Строка, где названа компания: все слова названия в одной строке. */
 function nameLine(
-  pages: readonly Pick<WebPage, 'url' | 'text'>[],
+  pages: readonly ContactPage[],
   name: string,
 ): { line: string; url: string } | undefined {
   const words = nameWords(name);
   if (words.length === 0) return undefined;
   for (const page of pages) {
-    const line = linesOf(page).find((item) => words.every((word) => lowered(item).includes(word)));
-    if (line !== undefined) return { line, url: page.url };
+    for (const { text } of page.parsed.lines) {
+      if (text.length > QUOTE_MAX_CHARS || otherParty(text)) continue;
+      if (words.every((word) => lowered(text).includes(word))) return { line: text, url: page.url };
+    }
   }
   return undefined;
 }
 
+/** Разобрать страницу: разметка от читателя проекта (или `readUrl`), иначе текст. */
+function parsedOf(page: Pick<WebPage, 'url' | 'text' | 'html'>): ContactPage {
+  const html = pageHtmlOf(page);
+  return { url: page.url, parsed: html === undefined ? parseText(page.text) : parseHtml(html) };
+}
+
+/** Сколько разных значений одного вида со страниц сайта разбирать: дальше - не контакты. */
+const MAX_CANDIDATES = 30;
+
+/** Найденное значение и где его искать в строках. */
+interface Candidate {
+  value: string;
+  key: string;
+  url: string;
+  fromOrg: boolean;
+}
+
 /**
- * Телефоны и почты со страниц сайта компании: цитата - строка, где значение стоит. Страницы
- * чужих доменов (каталоги, соцсети) не годятся; почта - ролевой ящик домена сайта.
+ * Телефоны и почты со страниц сайта компании - только из надёжных мест (шапка, подвал,
+ * schema.org фирмы, страница «Контакты»), без признаков третьих лиц в строке и заголовках её
+ * блока (`web-contact-lines.ts`). Несколько разных номеров (почт) без подписи своей фирмы -
+ * ничего: не угадываем. Страницы чужих доменов не годятся; почта - ролевой ящик домена сайта;
+ * телефон - рабочий номер (городской или 8-800), не заглушка и не склейка двух номеров.
+ * Разметка разбирается здесь, лениво: только когда контакты нужны.
  */
 export function contactValuesFrom(
-  pages: readonly Pick<WebPage, 'url' | 'text'>[],
+  pages: readonly Pick<WebPage, 'url' | 'text' | 'html'>[],
   site: string,
   name: string,
   checkedAt: string,
   missing: ReadonlySet<ListFillField>,
 ): FilledValue[] {
   const domain = registrableDomain(site);
-  if (domain === '') return [];
-  const values: FilledValue[] = [];
-  const seen = new Set<string>();
-  // Все строки страниц сайта: значение пишется, только если годится КАЖДАЯ его строка.
-  const allLines = pages
-    .filter((page) => registrableDomain(page.url) === domain)
-    .map((page) => linesOf(page));
-  const mark = (ok: boolean): { writable?: true } => (ok ? { writable: true } : {});
-  for (const page of pages) {
-    if (registrableDomain(page.url) !== domain) continue;
+  const wantPhone = missing.has('phone');
+  const wantEmail = missing.has('email');
+  if (domain === '' || (!wantPhone && !wantEmail)) return [];
+  const own = pages.filter((page) => registrableDomain(page.url) === domain).map(parsedOf);
+  const phones = new Map<string, Candidate>();
+  const emails = new Map<string, Candidate>();
+  const addPhone = (phone: string, url: string, fromOrg: boolean): void => {
+    const digits = phone.replace(/\D/gu, '');
+    const key = phoneTail(phone);
+    // Склеенные соседние номера («…40-35 8 (804)…» - 12 цифр) - не номер.
+    if (!WHOLE_PHONE.test(digits) || !plausibleWorkPhone(`+7${key}`)) return;
+    const known = phones.get(key);
+    if (known === undefined && phones.size < MAX_CANDIDATES) {
+      phones.set(key, { value: `+7${key}`, key, url, fromOrg });
+    } else if (known !== undefined && fromOrg) known.fromOrg = true;
+  };
+  const addEmail = (email: string, url: string, fromOrg: boolean): void => {
+    const address = email.trim().toLowerCase();
+    const host = registrableDomain(`https://${address.slice(address.lastIndexOf('@') + 1)}`);
+    if (host !== domain || !isCorporateRoleMailbox(address)) return;
+    const known = emails.get(address);
+    if (known === undefined && emails.size < MAX_CANDIDATES) {
+      emails.set(address, { value: address, key: address, url, fromOrg });
+    } else if (known !== undefined && fromOrg) known.fromOrg = true;
+  };
+  for (const page of own) {
+    for (const org of page.parsed.orgs) {
+      if (!ownOrg(org, (url) => registrableDomain(url), domain, name)) continue;
+      for (const phone of org.phones) addPhone(phone, page.url, true);
+      for (const email of org.emails) addEmail(email, page.url, true);
+    }
     const facts = deriveDiscoveredFacts({
-      texts: [page.text],
+      // Ссылки tel:/mailto: - отдельными строками; заглушки (`tel:1`) разбор отбросил.
+      texts: [page.parsed.lines.flatMap((line) => [line.text, ...line.links]).join('\n')],
       candidateName: name,
       domain,
       query: '',
     });
-    const lines = linesOf(page);
-    if (missing.has('phone')) {
-      for (const phone of facts.phones) {
-        const tail = phoneTail(phone);
-        const quote = lines.find((line) => line.replace(/\D/gu, '').includes(tail));
-        if (tail.length < PHONE_TAIL_DIGITS || quote === undefined || seen.has(tail)) continue;
-        seen.add(tail);
-        const ok = writableValue(
-          allLines,
-          (line) => line.replace(/\D/gu, '').includes(tail),
-          'phone',
-          name,
-        );
-        values.push({ field: 'phone', value: phone, quote, url: page.url, checkedAt, ...mark(ok) });
-      }
-    }
-    if (missing.has('email')) {
-      for (const email of facts.emails) {
-        const address = email.toLowerCase();
-        const own = registrableDomain(`https://${address.slice(address.lastIndexOf('@') + 1)}`);
-        if (own !== domain || !isCorporateRoleMailbox(address) || seen.has(address)) continue;
-        const quote = lines.find((line) => line.toLowerCase().includes(address));
-        if (quote === undefined) continue;
-        seen.add(address);
-        const ok = writableValue(
-          allLines,
-          (line) => line.toLowerCase().includes(address),
-          'email',
-          name,
-        );
-        values.push({ field: 'email', value: email, quote, url: page.url, checkedAt, ...mark(ok) });
-      }
-    }
+    for (const phone of facts.phones) addPhone(phone, page.url, false);
+    for (const email of facts.emails) addEmail(email, page.url, false);
   }
+  const values: FilledValue[] = [];
+  if (wantPhone) values.push(...pickValues('phone', phones, own, name, checkedAt));
+  if (wantEmail) values.push(...pickValues('email', emails, own, name, checkedAt));
   return values;
+}
+
+/** В тексте есть номер (7+ цифр подряд с разделителями). */
+const OTHER_NUMBER = /(?:\d[\s()+-]{0,3}){7,}/u;
+
+/** Есть ли значение в строке: по цифрам номера или адресу, в тексте или ссылке. */
+function lineHas(kind: 'phone' | 'email', key: string): (line: BlockLine) => boolean {
+  if (kind === 'phone') {
+    // Номер только в ссылке tel: - если видимый текст строки не показывает другой номер
+    // (ссылка и текст расходятся - сомнение, не берём).
+    return (line) =>
+      line.text.replace(/\D/gu, '').includes(key) ||
+      (!OTHER_NUMBER.test(line.text) &&
+        line.links.some((link) => link.replace(/\D/gu, '').endsWith(key)));
+  }
+  // Почта только в ссылке mailto: при другой видимой почте - расхождение, не берём.
+  return (line) =>
+    line.text.toLowerCase().includes(key) ||
+    (!line.text.includes('@') && line.links.some((link) => link.toLowerCase().includes(key)));
+}
+
+/**
+ * Значения одного вида после проверки мест. Одно годное значение берётся и без подписи;
+ * несколько - только подписанные (подпись, ссылка, schema.org): разные номера без подписи
+ * своей фирмы не угадываются.
+ */
+function pickValues(
+  kind: 'phone' | 'email',
+  candidates: ReadonlyMap<string, Candidate>,
+  pages: readonly ContactPage[],
+  name: string,
+  checkedAt: string,
+): FilledValue[] {
+  const passed: Array<{ candidate: Candidate; signed: boolean; quote: string }> = [];
+  for (const candidate of candidates.values()) {
+    const has = lineHas(kind, candidate.key);
+    const verdict = contactVerdict(pages, has, kind, name, candidate.fromOrg);
+    if (!verdict.ok) continue;
+    // Только из schema.org (в тексте страницы значения нет) - цитата говорит об этом.
+    const quote = verdict.quote ?? `${candidate.value} (сведения о компании в разметке сайта)`;
+    passed.push({ candidate, signed: verdict.signed, quote });
+  }
+  const chosen = passed.length === 1 ? passed : passed.filter((item) => item.signed);
+  // В карточку (patch-172) - только подписанное: подпись, ссылка tel:/mailto:, schema.org.
+  return chosen.map(({ candidate, quote, signed }) => ({
+    field: kind,
+    value: candidate.value,
+    quote,
+    url: candidate.url,
+    checkedAt,
+    ...(signed ? { writable: true as const } : {}),
+  }));
 }
 
 /** Сайт строки: из карточки, иначе найденный обогащением; пусто - сайта нет. */
@@ -312,7 +383,7 @@ async function fillOne(
   const values: FilledValue[] = [];
   if (site.found) {
     // Найденный сайт - только с названием компании на его странице: иначе это чужой сайт.
-    const named = nameLine(pages, entry.name);
+    const named = nameLine(pages.map(parsedOf), entry.name);
     if (named === undefined) return { status: 'nothing_found', values: [] };
     const { inn } = deriveDiscoveredFacts({
       texts: pages.map((page) => page.text),

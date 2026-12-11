@@ -26,7 +26,7 @@ import {
 
 const WANTED: OfferingRequest = { products: ['Кружка керамическая'], technology: '' };
 const LEAD_LINE = 'Керамические кружки отгружаем за 2 дня';
-const CONTACT_LINE = 'Отдел продаж: +7 (495) 123-45-67, sales@alpha.test';
+const CONTACT_LINE = 'Отдел продаж: +7 (495) 128-45-67, sales@alpha.test';
 
 function entry(id: string, patch: Partial<ShortlistEntry> = {}): ShortlistEntry {
   return {
@@ -78,7 +78,7 @@ describe('дозаполнение списка', () => {
     expect(fieldsOf(alpha?.values ?? []).sort()).toEqual([
       'email: sales@alpha.test',
       `leadTime: ${LEAD_LINE}`,
-      'phone: +74951234567',
+      'phone: +74951284567',
     ]);
     const phone = alpha?.values.find((value) => value.field === 'phone');
     expect(phone).toMatchObject({ quote: CONTACT_LINE, url: 'https://alpha.test/contacts' });
@@ -111,13 +111,13 @@ describe('дозаполнение списка', () => {
   test('строка для досье и файла карточек: пометка, адрес и дата', () => {
     const line = filledValueLine({
       field: 'phone',
-      value: '+74951234567',
+      value: '+74951284567',
       quote: CONTACT_LINE,
       url: 'https://alpha.test/contacts',
       checkedAt: '2026-12-10T08:00:00.000Z',
     });
     expect(line).toBe(
-      `Телефон: +74951234567 - ${WEB_UNVERIFIED_NOTE} (https://alpha.test/contacts, 2026-12-10)`,
+      `Телефон: +74951284567 - ${WEB_UNVERIFIED_NOTE} (https://alpha.test/contacts, 2026-12-10)`,
     );
   });
 

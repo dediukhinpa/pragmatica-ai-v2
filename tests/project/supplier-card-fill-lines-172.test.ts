@@ -7,7 +7,7 @@ import { isWebFillContact } from '../../src/kit/domain/supplier-card';
 import { writeListFillToCards } from '../../src/supplier-card-fill-write';
 import { contactValuesFrom, type ListFill, type ListFillField } from '../../src/supplier-list-fill';
 import { phoneKey, repositorySiteOwners } from '../../src/supplier-site-owners';
-import { plausibleWorkPhone, trustedContactLine } from '../../src/web-contact-lines';
+import { plausibleWorkPhone } from '../../src/web-contact-lines';
 
 /**
  * Свои страницы компании с чужими контактами (patch-172, условие выкатки: 0 ложных записей).
@@ -268,17 +268,24 @@ describe('patch-172: чужие контакты на своём сайте ко
     expect(tally.email.correct).toBeGreaterThan(0);
   }, 120_000);
 
-  test('строка: подпись своей компании нужна, признак чужого запрещает', () => {
+  test('строка подвала: запись - только подписанное, признак чужого запрещает', () => {
     const own = 'ООО «Альфа Пак»';
-    expect(trustedContactLine('Отдел продаж: +7 (495) 111-22-33', 'phone', own)).toBe(true);
-    expect(trustedContactLine('ООО «Альфа Пак», телефон +7 (495) 111-22-33', 'phone', own)).toBe(
-      true,
-    );
-    expect(trustedContactLine('+7 (495) 111-22-33', 'phone', own)).toBe(false);
-    expect(trustedContactLine('Телефон ООО «Бета»: +7 (495) 111-22-33', 'phone', own)).toBe(false);
-    expect(trustedContactLine('Факс: +7 (495) 111-22-33', 'phone', own)).toBe(false);
-    expect(trustedContactLine('E-mail: info@alfa.test', 'email', own)).toBe(true);
-    expect(trustedContactLine('Бухгалтерия: buh@alfa.test', 'email', own)).toBe(false);
+    const written = (line: string, kind: ListFillField): string[] => {
+      const html = `<html><body><footer><p>${line}</p></footer></body></html>`;
+      const page = { url: 'https://alfa.test/', text: '', html };
+      return contactValuesFrom([page], 'https://alfa.test', own, AT, new Set([kind]))
+        .filter((value) => value.writable === true)
+        .map((value) => value.value);
+    };
+    expect(written('Отдел продаж: +7 (495) 111-22-33', 'phone')).toEqual(['+74951112233']);
+    expect(written('ООО «Альфа Пак», телефон +7 (495) 111-22-33', 'phone')).toEqual([
+      '+74951112233',
+    ]);
+    expect(written('+7 (495) 111-22-33', 'phone')).toEqual([]);
+    expect(written('Телефон ООО «Бета»: +7 (495) 111-22-33', 'phone')).toEqual([]);
+    expect(written('Факс: +7 (495) 111-22-33', 'phone')).toEqual([]);
+    expect(written('E-mail: info@alfa.test', 'email')).toEqual(['info@alfa.test']);
+    expect(written('Бухгалтерия: buh@alfa.test', 'email')).toEqual([]);
   });
 
   test('рабочий номер: городской или 8-800, не мобильный и не заглушка', () => {
