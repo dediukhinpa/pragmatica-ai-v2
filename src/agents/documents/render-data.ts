@@ -1,4 +1,5 @@
 import { REQUISITE_FIELDS } from '../../kit/domain/requisites';
+import { shortPersonName } from '../../kit/domain/own-legal-entity';
 import { fromMinorUnits, lineCents, sumLineCents, toMinorUnits } from '../../kit/domain/money';
 import { integerInWords, kopecksDigits, rublesInWords } from '../../kit/domain/amount-in-words';
 import { vatIncludedInTotal, vatRateOn } from '../../kit/domain/vat';
@@ -278,6 +279,7 @@ function contractFields(doc: DealDocument, options: RenderOptions): Record<strin
     ...variantFields(employee),
     ...penaltyFields(employee),
     current_year: options.currentYear ?? date?.year ?? '',
+    ...(doc.kind === 'contract' ? signatureDirector(doc.requisites?.['directorName']) : {}),
     // Контакт менеджера идёт последним: значение кода главнее ответа сотрудника.
     ...(doc.kind === 'contract' ? options.buyerContact : undefined),
   };
@@ -287,13 +289,28 @@ function contractFields(doc: DealDocument, options: RenderOptions): Record<strin
 }
 
 /**
+ * Метка `seller_directorName` в договорах и спецификациях (kind=contract; другие виды не
+ * меняются) стоит только в строках подписи поставщика («{{seller_position}}
+ * {{seller_directorName}} М.П.» и «______/{{seller_directorName}}»), поэтому в шаблон идёт
+ * «Фамилия И.О.». Сокращается только
+ * значение для шаблона: реквизиты документа и карточка поставщика хранят ФИО как было.
+ * Преамбула - отдельная метка `seller_representative` с полным ФИО. Не разобранное уверенно ФИО
+ * идёт как есть; нет ФИО - метки нет, на её месте маркер пропуска.
+ */
+function signatureDirector(name: string | undefined): Record<string, RenderValue> {
+  const short = shortPersonName(name ?? '');
+  return short === '' ? {} : { seller_directorName: short };
+}
+
+/**
  * Данные для шаблона из доменного документа.
  *
  * Скаляры: `{{number}}`, `{{kind}}`, `{{buyer}}`, `{{seller}}`, `{{currency}}`,
  * `{{issuedAt}}`, `{{dueDate}}` (только если задан), `{{total}}`.
  * Документ с поставщиком (только заданное): `{{paymentTerms}}`, `{{deliveryDays}}`,
  * `{{requestId}}`, `{{vatRate}}`, `{{vatAmount}}` и реквизиты поставщика `{{seller_inn}}`,
- * `{{seller_kpp}}`, `{{seller_bik}}`, `{{seller_legalAddress}}` и т. д. (по именам полей Supplier).
+ * `{{seller_kpp}}`, `{{seller_bik}}`, `{{seller_legalAddress}}` и т. д. (по именам полей Supplier);
+ * `{{seller_directorName}}` - «Фамилия И.О.» для строки подписи (`signatureDirector`).
  * Договор (kind=contract): `{{issuedAt}}` читаемой датой «21» октября 2026 года; итог по
  * строкам: `{{total_rubles}}`, `{{total_kopecks}}`, `{{total_rubles_words}}` (прописью, код);
  * `{{vat_rate}}` (число процентов по дате документа или `options.vatDate`) и `{{vat_amount}}`;

@@ -2183,6 +2183,7 @@ measure() {
     -v "$SRC/src/agents/documents/prepare-supplier-document.ts:/app/project/src/agents/documents/prepare-supplier-document.ts:ro" \
     -v "$SRC/src/agents/documents/prompt.ts:/app/project/src/agents/documents/prompt.ts:ro" \
     -v "$SRC/src/agents/documents/registry-check.ts:/app/project/src/agents/documents/registry-check.ts:ro" \
+    -v "$SRC/src/agents/documents/render-data.ts:/app/project/src/agents/documents/render-data.ts:ro" \
     -v "$SRC/src/agents/documents/save-document.ts:/app/project/src/agents/documents/save-document.ts:ro" \
     -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro" \
     -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro" \
@@ -2251,6 +2252,7 @@ measure() {
     -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro" \
     -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
+    -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
     -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
@@ -2499,6 +2501,7 @@ measure() {
     -v "$SRC/src/agents/documents/prepare-supplier-document.ts:/app/project/src/agents/documents/prepare-supplier-document.ts:ro" \
     -v "$SRC/src/agents/documents/prompt.ts:/app/project/src/agents/documents/prompt.ts:ro" \
     -v "$SRC/src/agents/documents/registry-check.ts:/app/project/src/agents/documents/registry-check.ts:ro" \
+    -v "$SRC/src/agents/documents/render-data.ts:/app/project/src/agents/documents/render-data.ts:ro" \
     -v "$SRC/src/agents/documents/save-document.ts:/app/project/src/agents/documents/save-document.ts:ro" \
     -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro" \
     -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro" \
@@ -2567,6 +2570,7 @@ measure() {
     -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro" \
     -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
+    -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
     -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
@@ -2777,6 +2781,7 @@ MOUNTS=(
   -v "$SRC/src/agents/documents/prepare-supplier-document.ts:/app/project/src/agents/documents/prepare-supplier-document.ts:ro"
   -v "$SRC/src/agents/documents/prompt.ts:/app/project/src/agents/documents/prompt.ts:ro"
   -v "$SRC/src/agents/documents/registry-check.ts:/app/project/src/agents/documents/registry-check.ts:ro"
+  -v "$SRC/src/agents/documents/render-data.ts:/app/project/src/agents/documents/render-data.ts:ro"
   -v "$SRC/src/agents/documents/save-document.ts:/app/project/src/agents/documents/save-document.ts:ro"
   -v "$SRC/src/agents/documents/template-fields.ts:/app/project/src/agents/documents/template-fields.ts:ro"
   -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro"
@@ -2845,6 +2850,7 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro"
   -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro"
   -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro"
+  -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro"
   -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro"
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro"
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro"
