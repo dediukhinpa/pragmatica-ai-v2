@@ -17,6 +17,7 @@ import type { OfferingRequest } from './kit/domain/shortlist-profile';
 import {
   writeListFillToCards,
   writeResultLines,
+  writeSummaryText,
   type CardFillWriteDeps,
 } from './supplier-card-fill-write';
 import { deriveDiscoveredFacts, isCorporateRoleMailbox } from './supplier-discovery';
@@ -464,13 +465,19 @@ export function listFillLines(fill: ListFill): Map<string, string[]> {
  * Строки показа вместе с итогом записи в карточки: к найденному - «в карточку записано / не
  * записано - почему». Сбой записи показ не ломает: строки остаются как без записи.
  */
+/** Итог порта по заявке: строки по поставщикам и строка-сводка записи в карточки. */
+interface FillOutcome {
+  lines: Map<string, string[]>;
+  summary?: string | undefined;
+}
+
 async function linesWithWrite(
   writer: CardFillWriteDeps,
   context: ToolContext,
   requestId: string,
   entries: readonly ShortlistEntry[],
   fill: ListFill,
-): Promise<Map<string, string[]>> {
+): Promise<FillOutcome> {
   const lines = listFillLines(fill);
   try {
     const report = await writeListFillToCards(writer, context, entries, fill, requestId);
@@ -479,10 +486,11 @@ async function linesWithWrite(
       if (extra.length === 0) continue;
       lines.set(result.supplierId, [...(lines.get(result.supplierId) ?? []), ...extra]);
     }
+    return { lines, summary: writeSummaryText(report) };
   } catch {
     // writeListFillToCards сам не бросает; сюда - только неожиданное: показ важнее записи.
+    return { lines };
   }
-  return lines;
 }
 
 /**
@@ -495,7 +503,7 @@ export function createSupplierListFill(
   writer?: CardFillWriteDeps | undefined,
 ): SupplierListFillPort {
   // Итог хранится уже со строками записи: повторный показ в карточки второй раз не пишет.
-  const remembered = new Map<string, { at: number; fill: Promise<Map<string, string[]>> }>();
+  const remembered = new Map<string, { at: number; fill: Promise<FillOutcome> }>();
   const run = async (
     context: ToolContext,
     requestId: string,
@@ -506,27 +514,38 @@ export function createSupplierListFill(
     const wanted = offeringRequestOf(request, fields);
     return fillSupplierList(deps, context, entries, { wanted, budgetMs });
   };
+  const outcome = (
+    context: ToolContext,
+    requestId: string,
+    entries: readonly ShortlistEntry[],
+  ): Promise<FillOutcome> => {
+    const ids = entries.map((entry) => entry.supplierId).sort();
+    const key = `${requestId}\u0000${ids.join('\u0000')}`;
+    const now = deps.clock.now().getTime();
+    const known = remembered.get(key);
+    if (known !== undefined && now - known.at < LIST_FILL_REUSE_MS) return known.fill;
+    const fill = run(context, requestId, entries).then((found) =>
+      writer === undefined
+        ? { lines: listFillLines(found) }
+        : linesWithWrite(writer, context, requestId, entries, found),
+    );
+    remembered.set(key, { at: now, fill });
+    // Сбой не запоминается: следующий вызов попробует заново.
+    fill.catch(() => remembered.delete(key));
+    while (remembered.size > LIST_FILL_REMEMBERED) {
+      const oldest = remembered.keys().next().value;
+      if (oldest === undefined) break;
+      remembered.delete(oldest);
+    }
+    return fill;
+  };
   return {
     async linesFor(context, requestId, entries) {
-      const ids = entries.map((entry) => entry.supplierId).sort();
-      const key = `${requestId}\u0000${ids.join('\u0000')}`;
-      const now = deps.clock.now().getTime();
-      const known = remembered.get(key);
-      if (known !== undefined && now - known.at < LIST_FILL_REUSE_MS) return known.fill;
-      const fill = run(context, requestId, entries).then((found) =>
-        writer === undefined
-          ? listFillLines(found)
-          : linesWithWrite(writer, context, requestId, entries, found),
-      );
-      remembered.set(key, { at: now, fill });
-      // Сбой не запоминается: следующий вызов попробует заново.
-      fill.catch(() => remembered.delete(key));
-      while (remembered.size > LIST_FILL_REMEMBERED) {
-        const oldest = remembered.keys().next().value;
-        if (oldest === undefined) break;
-        remembered.delete(oldest);
-      }
-      return fill;
+      return (await outcome(context, requestId, entries)).lines;
+    },
+    // Тот же итог, что у строк: сводка не запускает дозаполнение и запись второй раз.
+    async summaryFor(context, requestId, entries) {
+      return (await outcome(context, requestId, entries)).summary;
     },
   };
 }

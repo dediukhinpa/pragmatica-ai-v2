@@ -554,15 +554,31 @@ export function writeResultLines(result: SupplierWriteResult): string[] {
   return lines;
 }
 
-/** Одна строка для ответа сотруднику: у скольких записано и сколько не записано. */
+/**
+ * Сводка для чата (patch-172): у скольких поставщиков что записано в карточки и у скольких
+ * ничего не записано; причины по каждому - в файле карточек и досье. Найденного нет - undefined.
+ */
 export function writeSummaryText(report: CardFillReport): string | undefined {
-  if (report.suppliers.length === 0) return undefined;
-  const written = report.suppliers.filter((item) => item.written.length > 0).length;
-  const notWritten = report.suppliers.filter((item) => item.written.length === 0).length;
-  const parts = [`в карточки записано у ${written} поставщиков (из интернета, не проверено)`];
-  if (notWritten > 0) parts.push(`у ${notWritten} не записано - причины в файле`);
-  return `Найденное в интернете: ${parts.join('; ')}.`;
+  const total = report.suppliers.length;
+  if (total === 0) return undefined;
+  const written = report.suppliers.filter((item) => item.written.length > 0);
+  const byField = CARD_FILL_FIELDS.flatMap((field) => {
+    const count = written.filter((item) => item.written.includes(field)).length;
+    return count === 0 ? [] : [`${FIELD_NAMES[field]} - ${count}`];
+  });
+  const head =
+    written.length === 0
+      ? `Найденное в интернете в карточки не записано ни у одного из ${total} поставщиков`
+      : `Найденное в интернете записано в карточки у ${written.length} из ${total} ` +
+        `поставщиков (${byField.join(', ')}), с пометкой «из интернета, не проверено»`;
+  const rest = total - written.length;
+  const tail =
+    rest === 0 ? '' : `; не записано у ${rest} - причины в файле карточек, «${EXTRA_COLUMN}»`;
+  return `${head}${tail}.`;
 }
+
+/** Колонка файла карточек, где стоят строки записи (как `FILE_EXTRA_COLUMN` файла). */
+const EXTRA_COLUMN = 'Дополнительные сведения';
 
 /** Отбор записей для отката: по операции хода, поставщику или времени записи. */
 export interface RollbackFilter {

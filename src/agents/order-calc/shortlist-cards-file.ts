@@ -961,6 +961,13 @@ function fillLater(deps: CardsDeps, context: ToolContext, requestId: string, key
     if (![...lines.values()].some((items) => items.length > 0)) return;
     // Итог дозаполнения переиспользуется портом: второй файл сайты заново не читает.
     await sendCards(deps, detached, requestId, joinKey(key, 'filled'));
+    // patch-172: одна строка в чат - у скольких поставщиков что записано в карточки и у скольких
+    // нет; сбой сводки файл не отменяет (он уже ушёл).
+    const summary = await port.summaryFor?.(detached, requestId, rows).catch(() => undefined);
+    if (summary !== undefined) {
+      const summaryKey = joinKey(key, 'filled', 'summary');
+      await deps.chat.reply(detached.threadId, { text: summary }, summaryKey);
+    }
   };
   const job = run().catch((error: unknown) => {
     deps.log?.('shortlist_cards_fill_failed', {

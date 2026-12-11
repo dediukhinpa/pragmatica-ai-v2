@@ -340,7 +340,7 @@ describe('patch-171: запись найденного в карточки', () 
     );
     expect(report.suppliers[0]?.skipped).toEqual([{ field: 'phone', reason: 'failed' }]);
     expect(world.logged).toContain('supplier_card_fill_write_failed');
-    expect(writeSummaryText(report)).toContain('у 1 не записано');
+    expect(writeSummaryText(report)).toContain('не записано у 1');
   });
 });
 
@@ -583,5 +583,27 @@ describe('patch-171: откат', () => {
       apply: true,
     });
     expect(parseCardFillCliArgs(['list'])).toEqual({ command: 'list', filter: {}, apply: false });
+  });
+});
+
+describe('patch-172: сводка записи для чата', () => {
+  test('у скольких что записано и у скольких нет', () => {
+    const text = writeSummaryText({
+      suppliers: [
+        { supplierId: 'a', written: ['phone', 'website'], skipped: [] },
+        { supplierId: 'b', written: ['phone'], skipped: [] },
+        { supplierId: 'c', written: [], skipped: [{ field: 'email', reason: 'other_domain' }] },
+      ],
+    });
+    expect(text).toBe(
+      'Найденное в интернете записано в карточки у 2 из 3 поставщиков (телефон - 2, сайт - 1), ' +
+        'с пометкой «из интернета, не проверено»; не записано у 1 - причины в файле карточек, ' +
+        '«Дополнительные сведения».',
+    );
+    const none = writeSummaryText({
+      suppliers: [{ supplierId: 'c', written: [], skipped: [{ field: 'site', reason: 'no_inn' }] }],
+    });
+    expect(none).toStartWith('Найденное в интернете в карточки не записано ни у одного из 1');
+    expect(writeSummaryText({ suppliers: [] })).toBeUndefined();
   });
 });
