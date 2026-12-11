@@ -37,6 +37,11 @@ export interface SupplierListItem {
   /** После названия через «·»: источник, «есть в базе» и т.п. */
   note?: string | undefined;
   fields: readonly SupplierListField[];
+  /**
+   * Строка над карточкой: начало группы списка («Подтверждено в Челябинске:»). Жирным, до
+   * карточки; у остальных карточек группы её нет.
+   */
+  heading?: string | undefined;
 }
 
 /** Список целиком: строка над списком, поставщики, строки под списком. */
@@ -122,6 +127,7 @@ export function supplierItemBlocks(item: SupplierListItem): ChatBlock[] {
     ...(field.alert === true ? { tone: 'alert' as const } : {}),
   }));
   return [
+    ...headingBlocks(item),
     { kind: 'message', text: `[B]${item.number}. ${plainValue(item.name)}[/B]${noteOf(item)}` },
     ...(rows.length === 0 ? [] : [{ kind: 'grid' as const, rows }]),
     { kind: 'delimiter' },
@@ -133,7 +139,20 @@ export function supplierItemText(item: SupplierListItem): string {
   const lines = item.fields
     .filter(filled)
     .map((field) => `${field.label}: ${textValue(field)}`);
-  return [`**${item.number}. ${plainValue(item.name)}**${noteOf(item)}`, ...lines].join('\n');
+  const card = [`**${item.number}. ${plainValue(item.name)}**${noteOf(item)}`, ...lines];
+  return [...headingText(item), card.join('\n')].join('\n\n');
+}
+
+/** Строка группы над карточкой блоками: жирным отдельным сообщением. */
+function headingBlocks(item: SupplierListItem): ChatBlock[] {
+  const heading = item.heading?.trim() ?? '';
+  return heading === '' ? [] : [{ kind: 'message', text: `[B]${plainValue(heading)}[/B]` }];
+}
+
+/** Строка группы над карточкой текстом. */
+function headingText(item: SupplierListItem): string[] {
+  const heading = item.heading?.trim() ?? '';
+  return heading === '' ? [] : [`**${plainValue(heading)}**`];
 }
 
 /** Части текста не длиннее предела, по границам карточек (карточка длиннее - отдельно). */

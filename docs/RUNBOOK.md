@@ -2277,7 +2277,11 @@ measure() {
     -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
     -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro" \
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
+    -v "$SRC/src/supplier-discovery-state.ts:/app/project/src/supplier-discovery-state.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
+    -v "$SRC/src/ru-places-data.ts:/app/project/src/ru-places-data.ts:ro" \
+    -v "$SRC/src/ru-places.ts:/app/project/src/ru-places.ts:ro" \
+    -v "$SRC/src/supplier-place.ts:/app/project/src/supplier-place.ts:ro" \
     -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro" \
     -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro" \
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
@@ -2597,7 +2601,11 @@ measure() {
     -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
     -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro" \
     -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro" \
+    -v "$SRC/src/supplier-discovery-state.ts:/app/project/src/supplier-discovery-state.ts:ro" \
     -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro" \
+    -v "$SRC/src/ru-places-data.ts:/app/project/src/ru-places-data.ts:ro" \
+    -v "$SRC/src/ru-places.ts:/app/project/src/ru-places.ts:ro" \
+    -v "$SRC/src/supplier-place.ts:/app/project/src/supplier-place.ts:ro" \
     -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro" \
     -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro" \
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
@@ -2879,7 +2887,11 @@ MOUNTS=(
   -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro"
   -v "$SRC/src/supplier-digest.ts:/app/project/src/supplier-digest.ts:ro"
   -v "$SRC/src/supplier-discovery-intent.ts:/app/project/src/supplier-discovery-intent.ts:ro"
+  -v "$SRC/src/supplier-discovery-state.ts:/app/project/src/supplier-discovery-state.ts:ro"
   -v "$SRC/src/supplier-discovery.ts:/app/project/src/supplier-discovery.ts:ro"
+  -v "$SRC/src/ru-places-data.ts:/app/project/src/ru-places-data.ts:ro"
+  -v "$SRC/src/ru-places.ts:/app/project/src/ru-places.ts:ro"
+  -v "$SRC/src/supplier-place.ts:/app/project/src/supplier-place.ts:ro"
   -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro"
   -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro"
   -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro"

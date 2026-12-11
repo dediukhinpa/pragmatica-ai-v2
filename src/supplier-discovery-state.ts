@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { writeState } from '@business-ai/core';
 import type { WorkflowStateStore } from '@business-ai/core';
 import { supplierLocationSchema } from './kit/domain/supplier-card-extra';
+import { placeEvidenceSchema } from './supplier-place';
 import { HOUR_MS } from './kit/domain/time';
 
 /**
@@ -72,6 +73,11 @@ const candidateSchema = z.object({
    */
   analytics: z.string().optional(),
   evidence: z.string(),
+  /**
+   * Где фирма по её адресам и телефонам (fix/candidate-region): по этому решается, местная ли
+   * она для региона просьбы. Необязательное: список, найденный до правки, читается.
+   */
+  place: placeEvidenceSchema.optional(),
   /** Кандидат уже показан сотруднику списком. */
   shown: z.boolean(),
 });

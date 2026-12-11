@@ -67,6 +67,15 @@ import {
 } from './supplier-discovery-state';
 import { parseSiteLocations } from './supplier-site-locations';
 import { NOT_BASE_REQUEST, discoveryRouteRefusal } from './supplier-discovery-intent';
+import { parsePlaceRequest, type PlaceRequest, type PlaceTarget } from './ru-places';
+import {
+  PLACE_STATUS_ORDER,
+  firmCity,
+  placeEvidence,
+  placeVerdict,
+  type PlaceEvidence,
+  type PlaceVerdict,
+} from './supplier-place';
 
 /**
  * Пополнение базы поставщиков (этап 8z, раздел B): отдельный сценарий БЕЗ шорт-листа и без
@@ -443,10 +452,14 @@ function originOf(url: string): string {
   }
 }
 
-/** Текст платного поиска для следующего поиска состояния; null - дописка не проходит проверку. */
-function searchTextFor(state: DiscoveryState): string | null {
+/**
+ * Текст платного поиска для следующего поиска состояния; null - дописка не проходит проверку.
+ * Место, узнанное справочником, идёт в поиск названием («челябинские» - «Челябинск»).
+ */
+function searchTextFor(state: DiscoveryState, place?: PlaceRequest): string | null {
   const suffix = SEARCH_VARIANT_SUFFIXES[state.searchesDone] ?? '';
-  const parts = [state.query, ...(state.region === undefined ? [] : [state.region]), suffix];
+  const region = place?.kind === 'target' ? place.target.label : state.region;
+  const parts = [state.query, ...(region === undefined ? [] : [region]), suffix];
   const text = parts.filter((part) => part !== '').join(' ');
   return externalQueryProblem(text) === null ? text : null;
 }
@@ -477,6 +490,8 @@ interface Round {
   digestError?: { error: unknown };
   /** Схема v2: остановка идущих сводок, если вызов закончился раньше них (сбой поиска). */
   digestsStop?: AbortController;
+  /** Место просьбы (регион состояния), разобранное справочником; нет региона - нет. */
+  place?: PlaceRequest;
 }
 
 /** Известен ли поставщик базе: по множеству и точечной проверкой дублей (ИНН, почта, название). */
@@ -663,15 +678,7 @@ async function settleDigests(round: Round): Promise<void> {
  * во время следующего поиска, а после последнего поиска вызова список их ждёт (patch-147).
  */
 function willSearchAgain(round: Round): boolean {
-  const { state } = round;
-  return (
-    unshownOf(state).length < round.count &&
-    !state.exhausted &&
-    !round.limited &&
-    state.searchesDone < DISCOVERY_SEARCHES_MAX &&
-    round.searchesThisCall < DISCOVERY_SEARCHES_PER_CALL &&
-    round.readsLeft > 0
-  );
+  return needsMoreSearch(round);
 }
 
 /**
@@ -779,7 +786,7 @@ async function searchRound(round: Round): Promise<void> {
 /** Один платный поиск и разбор выдачи в новых кандидатов состояния. */
 async function searchOnce(round: Round): Promise<void> {
   const { deps, context, state } = round;
-  const text = searchTextFor(state);
+  const text = searchTextFor(state, round.place);
   state.searchesDone += 1;
   round.searchesThisCall += 1;
   if (text === null) return;
@@ -819,7 +826,11 @@ async function searchOnce(round: Round): Promise<void> {
     }
   }
   const needed = round.count + DISCOVERY_READ_MARGIN;
-  const toRead = fresh.slice(0, Math.min(round.readsLeft, needed));
+  const target = placeTargetOf(round);
+  // Регион просьбы: первыми читаются сайты, чей фрагмент выдачи уже говорит о месте, последними -
+  // с адресом в другом городе (чтений за вызов мало, местных нужно больше).
+  const ordered = target === undefined ? fresh : byHitPlace(fresh, target);
+  const toRead = ordered.slice(0, Math.min(round.readsLeft, needed));
   round.readsLeft -= toRead.length;
   const pages = await mapPool(toRead, DISCOVERY_READ_CONCURRENCY, (item) => readPages(round, item));
   const added: AddedCandidate[] = [];
@@ -842,12 +853,19 @@ async function addCandidate(
   const { state } = round;
   const domain = registrableDomain(item.hit.url);
   const website = originOf(item.hit.url);
-  const facts = deriveDiscoveredFacts({
+  const derived = deriveDiscoveredFacts({
     texts: [item.hit.title, item.hit.snippet, ...pages.map(labelledPageText)],
     candidateName: item.candidate.name,
     domain,
     query: state.query,
   });
+  // Место фирмы - из надёжных мест её страниц (schema.org, контакты, шапка и подвал), город
+  // карточки - из адреса фирмы, а не первое «г. ...» на странице (доставка, отзывы). Фрагмент
+  // выдачи поиска сюда не идёт: он только задаёт порядок чтения (`byHitPlace`).
+  const place = placeEvidence(pages);
+  const city = firmCity(place);
+  const { city: _pageCity, ...rest } = derived;
+  const facts: DiscoveredFacts = { ...rest, ...(city === undefined ? {} : { city }) };
   const identity = { name: facts.name, url: website, inn: facts.inn };
   const alreadySeen = round.seen.has(identity);
   const knownToBase = await isKnownToBase(round, { ...identity, emails: facts.emails });
@@ -873,6 +891,7 @@ async function addCandidate(
     categories: facts.categories,
     ...(facts.locations.length === 0 ? {} : { locations: facts.locations }),
     evidence: buildEvidence({ facts, website, sourceUrl: item.hit.url }),
+    place,
     shown: false,
   };
   state.candidates.push(candidate);
@@ -885,6 +904,89 @@ function unshownOf(state: DiscoveryState): DiscoveredCandidate[] {
   return state.candidates.filter((item) => !item.shown);
 }
 
+/** Цель проверки места вызова: регион назван и узнан справочником. */
+function placeTargetOf(round: Pick<Round, 'place'>): PlaceTarget | undefined {
+  return round.place?.kind === 'target' ? round.place.target : undefined;
+}
+
+/** Место кандидата относительно цели; сведений нет (старый список) - «не подтверждён». */
+function verdictOf(item: DiscoveredCandidate, target: PlaceTarget): PlaceVerdict {
+  const empty: PlaceEvidence = { addresses: [], phones: [] };
+  return placeVerdict(item.place ?? empty, target);
+}
+
+/** Кандидат подтверждён в месте просьбы. */
+function isLocal(item: DiscoveredCandidate, target: PlaceTarget): boolean {
+  return verdictOf(item, target).status === 'local';
+}
+
+/**
+ * Хиты по месту из заголовка и фрагмента выдачи: подтверждённые - первыми, с адресом в другом
+ * городе - последними; внутри группы - порядок выдачи.
+ */
+function byHitPlace(found: readonly WebFound[], target: PlaceTarget): WebFound[] {
+  const rank = (item: WebFound): number => {
+    const text = `${item.hit.title}\n${item.hit.snippet}`;
+    const status = placeVerdict(placeEvidence([{ url: item.hit.url, text }]), target).status;
+    return status === 'local' ? 0 : status === 'other' ? 2 : 1;
+  };
+  const ranked = found.map((item, index) => ({ item, index, rank: rank(item) }));
+  return ranked.sort((a, b) => a.rank - b.rank || a.index - b.index).map((entry) => entry.item);
+}
+
+/** Сколько ещё не показанных кандидатов идёт в счёт порции: с регионом - только местные. */
+function unshownCounted(round: Round): number {
+  const target = placeTargetOf(round);
+  const unshown = unshownOf(round.state);
+  if (target === undefined) return unshown.length;
+  return unshown.filter((item) => isLocal(item, target)).length;
+}
+
+/**
+ * Платных поисков за вызов, когда назван регион: на один больше обычного. Местных среди
+ * найденных меньше, а предел чтений за вызов (`DISCOVERY_READS_PER_CALL`) и поисков на запрос
+ * (`DISCOVERY_SEARCHES_MAX`) остаются прежними - расход ограничен ими.
+ */
+export const DISCOVERY_PLACE_SEARCHES_PER_CALL = DISCOVERY_SEARCHES_PER_CALL + 1;
+
+/** Нужен ли ещё поиск в этом вызове: до числа (местных) кандидатов и в пределах расхода. */
+function needsMoreSearch(round: Round): boolean {
+  const { state } = round;
+  const perCall =
+    placeTargetOf(round) === undefined
+      ? DISCOVERY_SEARCHES_PER_CALL
+      : DISCOVERY_PLACE_SEARCHES_PER_CALL;
+  return (
+    unshownCounted(round) < round.count &&
+    !state.exhausted &&
+    !round.limited &&
+    state.searchesDone < DISCOVERY_SEARCHES_MAX &&
+    round.searchesThisCall < perCall &&
+    round.readsLeft > 0
+  );
+}
+
+/**
+ * Порция показа. Без региона - по номерам. С регионом - подтверждённые первыми, затем
+ * противоречия, «город не подтверждён» и другие города; ещё не показанные получают номера
+ * заново по этому порядку (их номера сотрудник ещё не видел), чтобы список шёл 1, 2, 3...
+ */
+function pickShown(
+  state: DiscoveryState,
+  count: number,
+  target?: PlaceTarget,
+): DiscoveredCandidate[] {
+  const unshown = unshownOf(state);
+  if (target === undefined) return unshown.slice(0, count);
+  const numbers = unshown.map((item) => item.number).sort((a, b) => a - b);
+  const ordered = unshown
+    .map((item) => ({ item, order: PLACE_STATUS_ORDER[verdictOf(item, target).status] }))
+    .sort((a, b) => a.order - b.order || a.item.number - b.item.number)
+    .map((entry) => entry.item);
+  for (const [at, item] of ordered.entries()) item.number = numbers[at] ?? item.number;
+  return ordered.slice(0, count);
+}
+
 /** Пометка кандидата с названием не со страницы: проверить. */
 export const NAME_UNCONFIRMED_TEXT = 'название по заголовку или домену: проверьте';
 /** Сводки нет (сводка включена, но не получилась). */
@@ -894,7 +996,12 @@ export const NO_DIGEST_TEXT = 'Сводки нет: страницы не про
  * Кандидат в общем виде выдачи списка поставщиков (`supplier-list-format.ts`): без значений
  * контактов (они - в карточке), со сводкой, если она собиралась.
  */
-function candidateItem(item: DiscoveredCandidate, digests: boolean): SupplierListItem {
+function candidateItem(
+  item: DiscoveredCandidate,
+  digests: boolean,
+  verdict?: PlaceVerdict,
+  heading?: string,
+): SupplierListItem {
   const has = [
     item.phones.length > 0 ? 'телефон' : undefined,
     item.emails.length > 0 ? 'почта' : undefined,
@@ -904,9 +1011,14 @@ function candidateItem(item: DiscoveredCandidate, digests: boolean): SupplierLis
   return {
     number: item.number,
     name: item.name,
+    ...(verdict === undefined ? {} : { note: verdict.note }),
+    ...(heading === undefined ? {} : { heading }),
     fields: [
       { label: 'Сайт', value: item.website, ...(site === undefined ? {} : { link: site }) },
-      { label: 'Город', value: item.city ?? '' },
+      { label: 'Город', value: verdict?.city ?? item.city ?? '' },
+      ...(verdict?.alert === undefined
+        ? []
+        : [{ label: 'Противоречие', value: verdict.alert, alert: true }]),
       ...(digests ? digestFields(item.analytics) : []),
       { label: 'На странице есть', value: has.join(', ') },
       { label: 'Источник', value: item.sourceUrl, link: item.sourceUrl },
@@ -972,20 +1084,67 @@ export function candidateList(input: {
   skipped: number;
   more: boolean;
   digests: boolean;
+  /** Регион просьбы, разобранный справочником (`parsePlaceRequest`). */
+  place?: PlaceRequest;
 }): SupplierList {
+  const target = input.place?.kind === 'target' ? input.place.target : undefined;
+  const lead = `Нашёл кандидатов для базы по запросу «${input.query}» (их ещё нет в базе):`;
+  if (target === undefined) {
+    return {
+      lead,
+      items: input.shown.map((item) => candidateItem(item, input.digests)),
+      tail: [...placeTail(input.place), ...listTail(input)],
+    };
+  }
+  const verdicts = input.shown.map((item) => verdictOf(item, target));
+  const local = verdicts.filter((verdict) => verdict.status === 'local').length;
+  const firstOther = verdicts.findIndex((verdict) => verdict.status !== 'local');
+  const items = input.shown.map((item, at) =>
+    candidateItem(
+      item,
+      input.digests,
+      verdicts[at],
+      at === 0 && local > 0
+        ? `Подтверждено ${target.where} (адрес или телефон фирмы): ${local}`
+        : at === firstOther
+          ? `Не подтверждено ${target.where} - другой город или город не найден: ` +
+            `${input.shown.length - local}`
+          : undefined,
+    ),
+  );
+  const none = local === 0 ? [`Подтверждённых ${target.where} среди найденных нет.`] : [];
   return {
-    lead: `Нашёл кандидатов для базы по запросу «${input.query}» (их ещё нет в базе):`,
-    items: input.shown.map((item) => candidateItem(item, input.digests)),
-    tail: [
-      ...(input.skipped > 0
-        ? [`Не показаны как уже известные базе или показанные: ${input.skipped}.`]
-        : []),
-      'Чтобы завести в базу, назовите номера: «заведи 1, 3, 5». Покажу карточки целиком, ' +
-        'запись только после вашего «да»; заводят руководители отделов и менеджеры закупок ' +
-        'с доступом.',
-      ...(input.more ? ['Ещё кандидатов по этому запросу: «покажи ещё».'] : []),
-    ],
+    lead:
+      `Нашёл кандидатов для базы по запросу «${input.query}» ${target.where} (их ещё нет в ` +
+      'базе). Город проверен по адресу и телефону фирмы на её сайте, упоминания в отзывах и ' +
+      'списках доставки не в счёт.',
+    items,
+    tail: [...none, ...listTail(input)],
   };
+}
+
+/** Строка о регионе, который не проверялся: широкий («Урал») или не узнан справочником. */
+function placeTail(place: PlaceRequest | undefined): string[] {
+  if (place?.kind === 'broad') {
+    return [
+      `Регион «${place.label}» слишком широкий для проверки: город каждой фирмы - в поле ` +
+        '«Город», проверьте его сами.',
+    ];
+  }
+  return [];
+}
+
+/** Общий хвост списка: отсеянные, как завести, «покажи ещё». */
+function listTail(input: { skipped: number; more: boolean }): string[] {
+  return [
+    ...(input.skipped > 0
+      ? [`Не показаны как уже известные базе или показанные: ${input.skipped}.`]
+      : []),
+    'Чтобы завести в базу, назовите номера: «заведи 1, 3, 5». Покажу карточки целиком, ' +
+      'запись только после вашего «да»; заводят руководители отделов и менеджеры закупок ' +
+      'с доступом.',
+    ...(input.more ? ['Ещё кандидатов по этому запросу: «покажи ещё».'] : []),
+  ];
 }
 
 const findInputSchema = z.object({
@@ -1008,8 +1167,12 @@ const findOutputSchema = z.object({
       name: z.string(),
       website: z.string(),
       nameConfirmed: z.boolean(),
+      /** Регион назван: подтверждён ли кандидат в нём (адрес или телефон фирмы). */
+      inRegion: z.boolean().optional(),
     }),
   ),
+  /** Регион назван и узнан: сколько показанных подтверждены в нём. */
+  confirmedInRegion: z.number().int().optional(),
   /** Найденные, но ещё не показанные кандидаты (следующий вызов покажет их без поиска). */
   remaining: z.number().int(),
   /** Сколько найденных отсеяно как уже известные базе или показанные. */
@@ -1033,6 +1196,15 @@ const NONE_MESSAGE =
 const LIMITED_MESSAGE =
   'Лимит поиска в интернете сейчас исчерпан, новых кандидатов найти не удалось. Скажите ' +
   'сотруднику, что поиск можно повторить позже.';
+
+/** Модели: сколько подтверждено в регионе, остальных местными не называть. */
+function placeMessage(target: PlaceTarget, local: number, shown: number): string {
+  return (
+    `Подтверждено ${target.where} по адресу или телефону фирмы: ${local} из ${shown} ` +
+    '(inRegion). Остальных местными не называйте: у них другой город или город не найден, ' +
+    'это видно в списке.'
+  );
+}
 
 const MESSAGE_BY_STATUS: Readonly<Record<(typeof FIND_STATUSES)[number], string>> = {
   found: FOUND_MESSAGE,
@@ -1107,6 +1279,7 @@ export const findSuppliersForBase = defineTool<FindInput, FindRoutedOutput, Orde
       threadId,
       state,
       known: await loadBaseIdentity(deps),
+      ...(state.region === undefined ? {} : { place: parsePlaceRequest(state.region) }),
       seen: SupplierIdentitySet.fromKeys(state.seenKeys),
       count,
       readsLeft: DISCOVERY_READS_PER_CALL,
@@ -1140,18 +1313,12 @@ async function runFind(round: Round): Promise<FindOutput> {
     state.candidates.splice(state.candidates.indexOf(item), 1);
     round.skipped += 1;
   }
-  while (
-    unshownOf(state).length < count &&
-    !state.exhausted &&
-    !round.limited &&
-    state.searchesDone < DISCOVERY_SEARCHES_MAX &&
-    round.searchesThisCall < DISCOVERY_SEARCHES_PER_CALL &&
-    round.readsLeft > 0
-  ) {
+  while (needsMoreSearch(round)) {
     await searchRound(round);
   }
   if (state.searchesDone >= DISCOVERY_SEARCHES_MAX) state.exhausted = true;
-  const shown = unshownOf(state).slice(0, count);
+  const target = placeTargetOf(round);
+  const shown = pickShown(state, count, target);
   const remaining = unshownOf(state).length - shown.length;
   const exhausted = state.exhausted && remaining === 0;
   if (shown.length > 0) {
@@ -1161,6 +1328,7 @@ async function runFind(round: Round): Promise<FindOutput> {
       skipped: round.skipped,
       more: remaining > 0 || !exhausted,
       digests: deps.supplierDigester !== undefined,
+      ...(round.place === undefined ? {} : { place: round.place }),
     });
     const key = stableHash(['discovery', threadId, state.queryKey, state.searchesDone, shown]);
     const messages = supplierListMessages(list, deps.shortlistAttachEnabled !== false);
@@ -1171,11 +1339,13 @@ async function runFind(round: Round): Promise<FindOutput> {
     }
     for (const item of shown) item.shown = true;
   }
+  const local = target === undefined ? 0 : shown.filter((item) => isLocal(item, target)).length;
   deps.log?.('supplier_discovery', {
     shown: shown.length,
     remaining,
     skipped: round.skipped,
     searches: state.searchesDone,
+    ...(target === undefined ? {} : { inRegion: local }),
   });
   const status = shown.length > 0 ? 'found' : round.limited ? 'limited' : 'none';
   return {
@@ -1185,13 +1355,18 @@ async function runFind(round: Round): Promise<FindOutput> {
       name: maskDigitSeries(item.name),
       website: maskDigitSeries(item.website),
       nameConfirmed: item.nameConfirmed,
+      ...(target === undefined ? {} : { inRegion: isLocal(item, target) }),
     })),
+    ...(target === undefined ? {} : { confirmedInRegion: local }),
     remaining,
     skippedKnown: round.skipped,
     searchesDone: state.searchesDone,
     searchesMax: DISCOVERY_SEARCHES_MAX,
     exhausted,
-    message: MESSAGE_BY_STATUS[status],
+    message:
+      status === 'found' && target !== undefined
+        ? `${FOUND_MESSAGE} ${placeMessage(target, local, shown.length)}`
+        : MESSAGE_BY_STATUS[status],
   };
 }
 
