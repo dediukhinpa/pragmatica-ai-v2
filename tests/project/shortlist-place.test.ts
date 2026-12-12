@@ -59,10 +59,18 @@ describe('requiredPlaceOf: требование места в заявке', () 
     for (const text of negatives) expect(requiredPlaceOf([text])).toBeUndefined();
   });
 
-  test('город вне справочника - только с большой буквы', () => {
-    const unknown = requiredPlaceOf(['только в Верхнеозёрске'])?.target.unknownCities[0];
-    expect(unknown?.forms.has('верхнеозерск')).toBe(true);
-    expect(requiredPlaceOf(['только в верхнеозёрске'])).toBeUndefined();
+  test('слово вне справочника - не требование: материал, страна, упаковка, цвет', () => {
+    const texts = [
+      'только в Верхнеозёрске',
+      'только из Хлопка',
+      'только из ЛДСП',
+      'только из Китая',
+      'только в Коробках',
+      'только в Белом цвете',
+      'только в CMYK',
+    ];
+    for (const text of texts) expect(requiredPlaceOf([text])).toBeUndefined();
+    expect(requiredPlaceOf(['обязательно в Питере'])?.target.label).toBe('Санкт-Петербург');
   });
 });
 
@@ -105,6 +113,27 @@ describe('entryPlaceVerdict: место поставщика шорт-листа
   test('одноимённый город при цели-субъекте не подтверждён', () => {
     const region = targetOf('Челябинская область');
     expect(entryPlaceVerdict({ city: 'Троицк' }, region).status).toBe('unknown');
+  });
+
+  test('склад или филиал в месте цели подтверждает, даже если город карточки другой', () => {
+    const entry = { city: 'Москва', address: 'склад: г. Екатеринбург, ул. Бахчиванджи, 2' };
+    expect(entryPlaceVerdict(entry, ekb).status).toBe('local');
+  });
+
+  test('город федерального значения включает свои города; субъект - «другой регион»', () => {
+    const moscow = targetOf('Москва');
+    expect(entryPlaceVerdict({ city: 'Зеленоград' }, moscow).status).toBe('local');
+    expect(entryPlaceVerdict({ city: 'Химки' }, moscow).note).toBe('другой город: Химки');
+    expect(entryPlaceVerdict({ city: 'Московская область' }, moscow).note).toBe(
+      'другой регион: Московская область',
+    );
+  });
+
+  test('сокращение «Н. Новгород» - Нижний, а не Великий', () => {
+    const nizhny = targetOf('Нижний Новгород');
+    expect(entryPlaceVerdict({ city: 'Н. Новгород' }, nizhny).status).toBe('local');
+    expect(entryPlaceVerdict({ city: 'Н.Новгород' }, nizhny).status).toBe('local');
+    expect(entryPlaceVerdict({ city: 'Великий Новгород' }, nizhny).status).toBe('other');
   });
 
   test('места нет или только субъект при цели-городе - не подтверждено', () => {
@@ -217,6 +246,16 @@ describe('shortlistPlaceOf: откуда берётся место', () => {
     const place = shortlistPlaceOf({ items: [] }, undefined, 'Пермь', ['Пермь']);
     expect(place.locations).toEqual(['Пермь']);
     expect(place.required?.target.label).toBe('Пермь');
+  });
+
+  test('место вне справочника от модели («Китай», «любой город») - никого не помечаем', () => {
+    for (const location of ['Китай', 'любой город', 'Хлопка']) {
+      expect(shortlistPlaceOf({ items: [] }, undefined, location, [location]).required).toBe(
+        undefined,
+      );
+    }
+    const piter = shortlistPlaceOf({ items: [] }, undefined, 'в Питере', ['в Питере']);
+    expect(piter.required?.target.label).toBe('Санкт-Петербург');
   });
 
   test('поля формы тоже читаются; широкое или пустое место - как прежде', () => {

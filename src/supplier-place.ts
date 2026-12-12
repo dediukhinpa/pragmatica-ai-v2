@@ -130,7 +130,8 @@ const ADDRESS_LABEL = new RegExp(
  */
 const FOREIGN = new RegExp(
   '(?:доставк|доставл|доставим|отправ|отгруж|отгрузк|дилер|дистрибьют|партн[её]р|' +
-    'представител[ьия]|где купить|купить в|отзыв|клиент|заказчик|покупател|объект|проект|' +
+    'представител(?!ьств)[ьияе]|где купить|купить в|отзыв|клиент|заказчик|покупател|' +
+    'объект|проект|' +
     'реализов|выполнен|постав(?:ил|ля|ок|ки|ка|ке)(?!щик)|работаем (?:с|в|по)|' +
     'географи|по всей|по городам|регион|(?<!\\p{L})тк(?!\\p{L})|транспортн|сдэк|пэк|' +
     'деловые линии|пункт\\p{L}{0,3} выдачи|(?<!\\p{L})пвз(?!\\p{L})|постамат|терминал|' +
@@ -283,8 +284,21 @@ const OWN_ADDRESS_HEAD = new RegExp(
   'giu',
 );
 
-/** Адреса фирмы в одном отрезке надёжной зоны. */
-function segmentAddresses(text: string, heading: string): PlaceAddress[] {
+/** «Адрес офиса/склада/производства/филиала ...:» - подпись своего места фирмы. */
+const OWN_PLACE_HEAD = new RegExp(
+  'адрес\\p{L}{0,2}\\s+(?:офис|склад|производств|филиал|представительств|магазин|шоу-?рум|цех)' +
+    '[^:.]{0,30}:',
+  'iu',
+);
+
+/** Перед городом явная подпись своего адреса («Адрес:», «Мы находимся») или индекс. */
+function ownAddressBefore(text: string, start: number, window: string): boolean {
+  if (window.search(OWN_ADDRESS_HEAD) >= 0) return true;
+  return POSTAL_INDEX.test(text.slice(Math.max(0, start - INDEX_WINDOW), start));
+}
+
+/** Адреса фирмы в одном отрезке зоны (`strict` - середина страницы, см. `textZones`). */
+function segmentAddresses(text: string, heading: string, strict = false): PlaceAddress[] {
   const tokens = placeTokens(text);
   const spots = withoutLists(citySpots(tokens), tokens, text).filter((spot) =>
     acceptedSpot(spot, tokens, text),
@@ -300,7 +314,10 @@ function segmentAddresses(text: string, heading: string): PlaceAddress[] {
     if (first === undefined || last === undefined) continue;
     if (!addressShaped(text, first.start, last.end)) continue;
     // Признак чужого - перед городом в том же отрезке («Доставка в г. Челябинск, ул. ...»).
-    if (FOREIGN.test(foreignWindow(text, first.start))) continue;
+    const window = foreignWindow(text, first.start);
+    // «Адрес офиса в регионе:» - подпись своего места: слова чужого в ней не считаются.
+    if (FOREIGN.test(window) && window.search(OWN_PLACE_HEAD) < 0) continue;
+    if (strict && !ownAddressBefore(text, first.start, window)) continue;
     out.push(addressOf(spot, named));
   }
   return out;
@@ -357,14 +374,17 @@ function segmentPhones(text: string, heading: string): string[] {
 }
 
 /** Разбор зоны текста: адреса и телефоны отрезков. */
-function zoneFacts(zone: string): { addresses: PlaceAddress[]; phones: string[] } {
+function zoneFacts(zone: TextZone): { addresses: PlaceAddress[]; phones: string[] } {
   const addresses: PlaceAddress[] = [];
   const phones: string[] = [];
   let heading = '';
-  for (const segment of segmentsOf(zone)) {
-    addresses.push(...segmentAddresses(segment, heading));
-    phones.push(...segmentPhones(segment, heading));
-    heading = segment.length <= HEADING_MAX_CHARS && !/[,\d]/u.test(segment) ? segment : '';
+  for (const segment of segmentsOf(zone.text)) {
+    addresses.push(...segmentAddresses(segment, heading, zone.strict));
+    // Телефон в середине страницы без адреса - не фирмы (чаще чужой: партнёры, отзывы).
+    if (!zone.strict) phones.push(...segmentPhones(segment, heading));
+    // Заголовок - короткий отрезок без перечня, цифр и точки в конце (это не предложение).
+    const titleLike = !/[,\d]/u.test(segment) && !/[.!?]$/u.test(segment);
+    heading = segment.length <= HEADING_MAX_CHARS && titleLike ? segment : '';
   }
   return { addresses, phones };
 }
@@ -471,14 +491,31 @@ function markupFacts(html: string): {
  */
 const TRUNCATED_TEXT_MIN_CHARS = 11_000;
 
-/** Надёжные зоны текста страницы: контакты - целиком (до предела), иначе шапка и подвал. */
-function textZones(page: PlacePage): string[] {
+/** Зона текста страницы; `strict` - середина: только адрес с явной подписью или индексом. */
+interface TextZone {
+  text: string;
+  strict: boolean;
+}
+
+/**
+ * Зоны текста страницы: контакты - целиком (до предела), иначе шапка и подвал, а середина -
+ * строго: там отзывы и доставка, поэтому берётся только адрес под «Адрес:», «Мы находимся»
+ * или с почтовым индексом (разбор e7aa359: адрес посреди главной терялся).
+ */
+function textZones(page: PlacePage): TextZone[] {
   const text = page.text;
-  if (CONTACTS_URL.test(page.url)) return [text.slice(0, CONTACTS_PAGE_MAX_CHARS)];
-  if (text.length <= ZONE_HEAD_CHARS + ZONE_TAIL_CHARS) return [text];
-  const head = text.slice(0, ZONE_HEAD_CHARS);
+  if (CONTACTS_URL.test(page.url)) {
+    return [{ text: text.slice(0, CONTACTS_PAGE_MAX_CHARS), strict: false }];
+  }
+  if (text.length <= ZONE_HEAD_CHARS + ZONE_TAIL_CHARS) return [{ text, strict: false }];
+  const head = { text: text.slice(0, ZONE_HEAD_CHARS), strict: false };
   const truncated = text.length >= TRUNCATED_TEXT_MIN_CHARS && text.endsWith('…');
-  return truncated ? [head] : [head, text.slice(-ZONE_TAIL_CHARS)];
+  if (truncated) return [head, { text: text.slice(ZONE_HEAD_CHARS), strict: true }];
+  return [
+    head,
+    { text: text.slice(ZONE_HEAD_CHARS, -ZONE_TAIL_CHARS), strict: true },
+    { text: text.slice(-ZONE_TAIL_CHARS), strict: false },
+  ];
 }
 
 /** Место телефонов фирмы по кодам: без места (мобильные, 8-800) - не берутся. */
@@ -518,7 +555,7 @@ export function placeEvidence(pages: readonly PlacePage[]): PlaceEvidence {
       const markup = markupFacts(page.html);
       markup.addresses.forEach(addAddress);
       for (const phone of markup.phones) numbers.add(phone);
-      zones.push(...markup.zones);
+      zones.push(...markup.zones.map((text) => ({ text, strict: false })));
     }
     for (const zone of zones) {
       const facts = zoneFacts(zone);
@@ -594,8 +631,6 @@ function addressText(address: PlaceAddress, zone: ReadonlySet<string>): string {
 /** Адрес в месте просьбы. */
 function addressMatches(address: PlaceAddress, target: PlaceTarget): boolean {
   if (target.cities.some((city) => address.cities.includes(cityKey(city)))) return true;
-  const name = normPlace(address.name);
-  if (target.unknownCities.some((city) => city.forms.has(name))) return true;
   return target.regions.some((region) => address.regions.includes(region.id));
 }
 

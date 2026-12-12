@@ -289,15 +289,21 @@ function shareStems(wanted: readonly string[], words: readonly string[]): boolea
 }
 
 /**
- * Определения записи противоречат позиции: у обеих есть назначение (или материал), и общего
- * нет - «наполнители для диффузоров» против «наполнителя для упаковки». Прилагательные не
- * сравниваются: «домашние тапочки» и «войлочные тапочки» - один товар с разными признаками,
- * а требование общего прилагательного теряло настоящих поставщиков (замер, см. отчёт).
+ * Определения записи противоречат позиции:
+ * - у обеих есть назначение (или материал), и общего нет - «наполнители для диффузоров» против
+ *   «наполнителя для упаковки»;
+ * - запись узкая (у неё есть назначение или материал), а ни одно определение позиции в ней не
+ *   встречается - «наполнители для кошачьих туалетов» против «белого бумажного наполнителя»:
+ *   узкая запись о другом товаре того же названия (разбор e7aa359).
+ * Голая запись («наполнители») и запись только с прилагательными («домашние тапочки») не
+ * противоречат: требование общего прилагательного теряло настоящих поставщиков (замер).
  */
 function conflicts(phrase: ProductPhrase, own: ProductPhrase, words: readonly string[]): boolean {
   const clash = (mine: readonly string[], theirs: readonly string[]): boolean =>
     mine.length > 0 && theirs.length > 0 && !shareStems(mine, words);
-  return clash(phrase.purposes, own.purposes) || clash(phrase.materials, own.materials);
+  if (clash(phrase.purposes, own.purposes) || clash(phrase.materials, own.materials)) return true;
+  const narrow = own.purposes.length > 0 || own.materials.length > 0;
+  return narrow && clash(phrase.qualifiers, own.qualifiers);
 }
 
 /**
@@ -361,7 +367,11 @@ export interface PhraseCard {
  * («Hoco», «Bruno Visconti»), - тоже совпадение: бренд называет товар точнее любой категории.
  * Предмет не выделен - не мешает прежнему правилу.
  */
-export function cardFitsItem(card: PhraseCard, item: string): boolean {
+export function cardFitsItem(
+  card: PhraseCard,
+  item: string,
+  searchQueries: readonly string[] = [],
+): boolean {
   const brands = card.supplies.brands.map((brand) => normalizeProductName(brand));
   const latin = normalizeProductName(item).match(LATIN_WORD) ?? [];
   const brandHit = latin.some(
@@ -377,5 +387,33 @@ export function cardFitsItem(card: PhraseCard, item: string): boolean {
   }
   // Бренды карточки - тоже записи о товаре («термокружка металлическая», «Арматура Про»).
   const texts = [...card.supplies.categories, ...card.supplies.brands];
-  return cardFitsPhrase(phrase, texts) !== false;
+  if (cardFitsPhrase(phrase, texts) !== false) return true;
+  return queryPhrases(phrase, searchQueries).some(
+    (query) => cardFitsPhrase(query, texts) !== false,
+  );
+}
+
+/**
+ * Фразы запросов поиска позиции с другим предметом - синонимы модели («худи» к «толстовкам»,
+ * «бумажная стружка» к «бумажному наполнителю»). Определения позиции переходят к синониму: он
+ * о том же товаре, и узкая запись другого товара отсекается так же. Запрос с тем же предметом
+ * ничего не добавляет (иначе одно «наполнитель» снова брало бы наполнители для диффузоров).
+ */
+function queryPhrases(item: ProductPhrase, queries: readonly string[]): ProductPhrase[] {
+  const out: ProductPhrase[] = [];
+  for (const query of queries) {
+    const own = productPhrase(query);
+    const { head } = own;
+    if (head !== undefined && item.head !== undefined && sameHead(head, item.head)) continue;
+    const merge = (a: readonly string[], b: readonly string[]): string[] => [
+      ...new Set([...a, ...b]),
+    ];
+    out.push({
+      ...own,
+      qualifiers: merge(own.qualifiers, item.qualifiers),
+      purposes: merge(own.purposes, item.purposes),
+      materials: merge(own.materials, item.materials),
+    });
+  }
+  return out;
 }

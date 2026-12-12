@@ -56,10 +56,7 @@ function targetOf(phrase: string): PlaceTarget | undefined {
     const part = words.slice(0, count).join(' ');
     const parsed = parsePlaceRequest(part);
     if (parsed.kind !== 'target') continue;
-    const { target } = parsed;
-    if (target.cities.length > 0 || target.regions.length > 0) return target;
-    const first = words[0] ?? '';
-    if (count === 1 && /^\p{Lu}/u.test(first)) return target;
+    return parsed.target;
   }
   return undefined;
 }
@@ -168,17 +165,18 @@ function federalCityOf(region: RegionData): CityData | undefined {
   return placeIndex().cities.find((city) => city.region === region);
 }
 
+/**
+ * Город в цели: тот же город, город субъекта цели или, при цели - городе федерального значения,
+ * любой город этого субъекта («Зеленоград» - Москва).
+ */
 function cityInTarget(city: CityData, target: PlaceTarget): boolean {
   return (
-    target.cities.some((wanted) => wanted.name === city.name && wanted.region === city.region) ||
-    target.regions.includes(city.region)
+    target.cities.some(
+      (wanted) =>
+        wanted.region === city.region &&
+        (wanted.name === city.name || wanted.region.kind === 'federal'),
+    ) || target.regions.includes(city.region)
   );
-}
-
-/** Есть ли в тексте город вне справочника, названный в требовании. */
-function unknownCityIn(text: string, target: PlaceTarget): boolean {
-  const norms = placeTokens(text).map((token) => token.norm);
-  return target.unknownCities.some((city) => norms.some((norm) => city.forms.has(norm)));
 }
 
 /** Как назвать место поставщика в пометке: первый город, иначе субъект. */
@@ -198,7 +196,6 @@ function verdictOfText(
   wholeField: boolean,
   target: PlaceTarget,
 ): EntryPlaceVerdict | undefined {
-  if (unknownCityIn(text, target)) return { status: 'local' };
   const found = placesIn(text, wholeField);
   if (found.cities.length === 0 && found.regions.length === 0) return undefined;
   const localCity = found.cities.some((meanings) =>
@@ -220,13 +217,15 @@ function verdictOfText(
   if (regionOfCity) {
     return { status: 'unknown', note: `город не подтверждён: ${placeName(found) ?? text}` };
   }
-  return { status: 'other', note: `другой город: ${placeName(found) ?? text}` };
+  // Назван только субъект - это другое место, но не город: так и пишем.
+  const kind = found.cities.length === 0 ? 'другой регион' : 'другой город';
+  return { status: 'other', note: `${kind}: ${placeName(found) ?? text}` };
 }
 
 /**
- * Место поставщика по требованию. Источники по порядку: город карточки, город с сайта, адрес
- * без улиц; первый узнанный решает (город важнее адреса, как в приоритете локации). Ничего не
- * узнано - «город не подтверждён» (с тем, что записано, если записано).
+ * Место поставщика по требованию. Источники: город карточки, город с сайта, адрес без улиц.
+ * Подтверждение любого из них - «в месте»; иначе решает первый узнанный (город важнее адреса).
+ * Ничего не узнано - «город не подтверждён» (с тем, что записано, если записано).
  */
 export function entryPlaceVerdict(entry: EntryPlaceFacts, target: PlaceTarget): EntryPlaceVerdict {
   const sources: Array<{ text: string; whole: boolean }> = [];
@@ -238,10 +237,12 @@ export function entryPlaceVerdict(entry: EntryPlaceFacts, target: PlaceTarget): 
   if (entry.address !== undefined && entry.address.trim() !== '') {
     sources.push({ text: withoutStreets(entry.address), whole: false });
   }
-  for (const source of sources) {
-    const verdict = verdictOfText(source.text, source.whole, target);
-    if (verdict !== undefined) return verdict;
-  }
+  // Подтверждение из любого источника решает: склад или филиал в месте цели - фирма там есть
+  // (основной адрес в другом городе его не отменяет). Иначе - первый узнанный источник.
+  const verdicts = sources.map((source) => verdictOfText(source.text, source.whole, target));
+  const local = verdicts.find((verdict) => verdict?.status === 'local');
+  const decided = local ?? verdicts.find((verdict) => verdict !== undefined);
+  if (decided !== undefined) return decided;
   const written = sources[0]?.text.trim();
   return {
     status: 'unknown',

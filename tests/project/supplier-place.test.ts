@@ -467,6 +467,51 @@ describe('решение по сведениям', () => {
     expect(verdict.status).toBe('unknown');
   });
 
+  test('середина главной: адрес под «Мы находимся» или с индексом - берётся (e7aa359)', () => {
+    const filler = 'Описание наших услуг и преимуществ. '.repeat(60);
+    const where = target('в Челябинске');
+    const status = (middle: string): string =>
+      placeVerdict(
+        placeEvidence([{ url: 'https://x.test/', text: `${filler}${middle} ${filler}` }]),
+        where,
+      ).status;
+    expect(status('Мы находимся: г. Челябинск, ул. Труда, 3.')).toBe('local');
+    expect(status('Склад: 454000, г. Челябинск, ул. Труда, 3.')).toBe('local');
+    // Без подписи и индекса середина по-прежнему не берётся; доставка - тем более.
+    expect(status('Монтаж: г. Челябинск, ул. Труда, 3.')).toBe('unknown');
+    expect(status('Адрес доставки: г. Челябинск, ул. Труда, 3.')).toBe('unknown');
+    // Телефон посреди страницы - не фирмы (партнёры, отзывы): город по нему не ставится.
+    expect(status('Телефон: +7 (351) 222-33-44.')).toBe('unknown');
+  });
+
+  test('представительство и «адрес офиса в регионе» - своё место; представитель - нет', () => {
+    const status = (text: string): string =>
+      placeVerdict(
+        placeEvidence([{ url: 'https://x.test/contacts', text }]),
+        target('в Казани'),
+      ).status;
+    expect(status('Пермь, ул. Мира, 1. Представительство в Казани, ул. Труда, 3')).toBe('local');
+    expect(status('Адрес офиса в регионе: г. Казань, ул. Труда, 3')).toBe('local');
+    expect(status('Наш представитель: г. Казань, ул. Труда, 3. Адрес: г. Пермь, ул. Мира, 1')).toBe(
+      'other',
+    );
+  });
+
+  test('предложение перед адресом - не заголовок: «Производим ...» не прячет адрес', () => {
+    const verdict = placeVerdict(
+      placeEvidence([
+        { url: 'https://x.test/', text: 'Производим и доставляем пакеты. г. Уфа, ул. Труда, 3' },
+      ]),
+      target('Уфа'),
+    );
+    expect(verdict.status).toBe('local');
+    const titled = placeVerdict(
+      placeEvidence([{ url: 'https://x.test/', text: 'Доставка\nг. Уфа, ул. Труда, 3' }]),
+      target('Уфа'),
+    );
+    expect(titled.status).toBe('unknown');
+  });
+
   test('разбор линейный: большая страница и разметка - быстро', () => {
     const where = target('в Челябинске');
     const text = 'г. Челябинск, '.repeat(20_000);

@@ -136,6 +136,7 @@ export function nameForms(name: string, indeclinable = false): string[] {
 function parseCityRow(row: string, regions: ReadonlyMap<string, RegionData>): {
   city: CityData;
   forms: string[];
+  nominatives: readonly string[];
 } {
   const [name = '', regionId = '', codes = '', adjective = '', flags = '', extra = ''] =
     row.split('|');
@@ -151,9 +152,44 @@ function parseCityRow(row: string, regions: ReadonlyMap<string, RegionData>): {
     needsMarker: flags.includes('g'),
     indeclinable: flags.includes('!'),
   };
-  const extras = extra === '' ? [] : extra.split(',').map(normPlace);
-  const forms = [...nameForms(name, flags.includes('!')), ...extras];
-  return { city, forms };
+  // Другие названия в именительном («питер», «петербург») склоняются: «в Питере».
+  const extras = (extra === '' ? [] : extra.split(',').map(normPlace)).flatMap((word) =>
+    DECLINABLE_EXTRA.test(word) ? wordForms(word) : [word],
+  );
+  const indeclinable = flags.includes('!');
+  const initials = initialForms(norm, indeclinable);
+  const forms = [...nameForms(name, indeclinable), ...extras, ...initials.forms];
+  return { city, forms, nominatives: initials.nominatives };
+}
+
+/** Другое название, которое склоняется: одно слово на согласную или «ь», не сокращение. */
+const DECLINABLE_EXTRA = /^[а-я]{4,}[бвгджзклмнпрстфхцчшщь]$/u;
+
+/**
+ * Сокращение первого слова до буквы: «Н. Новгород», «Н.Тагил», «С.-Петербург» - формы
+ * «н новгород», «с-петербург». Без них «Н. Новгород» сводился к одному «Новгороду» (Великий).
+ */
+function initialForms(
+  norm: string,
+  indeclinable: boolean,
+): { forms: string[]; nominatives: string[] } {
+  const words = norm.split(' ');
+  const forms: string[] = [];
+  const nominatives: string[] = [];
+  const [first = '', ...rest] = words;
+  if (rest.length > 0 && first.length > 1 && !first.includes('-')) {
+    const tails = indeclinable ? [rest.join(' ')] : product(rest.map(hyphenForms), ' ');
+    for (const tail of tails) forms.push(`${first.charAt(0)} ${tail}`);
+    nominatives.push(`${first.charAt(0)} ${rest.join(' ')}`);
+  }
+  const parts = first.split('-');
+  if (rest.length === 0 && parts.length === 2 && !parts.includes('на') && parts[0] !== '') {
+    const [head = '', tail = ''] = parts;
+    const tails = indeclinable ? [tail] : wordForms(tail);
+    for (const form of tails) forms.push(`${head.charAt(0)}-${form}`, `${head.charAt(0)} ${form}`);
+    nominatives.push(`${head.charAt(0)}-${tail}`, `${head.charAt(0)} ${tail}`);
+  }
+  return { forms, nominatives };
 }
 
 /** Найденная форма города: город и признак именительного падежа. */
@@ -230,13 +266,14 @@ export function placeIndex(): PlaceIndex {
   const cities: CityData[] = [];
   let maxWords = 1;
   for (const row of RU_CITY_ROWS) {
-    const { city, forms } = parseCityRow(row, regions);
+    const { city, forms, nominatives } = parseCityRow(row, regions);
     cities.push(city);
     const nominative = normPlace(city.name);
     for (const form of forms) {
       const known = cityForms.get(form)?.find((item) => item.city === city);
       if (known !== undefined) continue;
-      push(cityForms, form, { city, nominative: form === nominative });
+      const isNominative = form === nominative || nominatives.includes(form);
+      push(cityForms, form, { city, nominative: isNominative });
       maxWords = Math.max(maxWords, form.split(' ').length);
     }
     if (city.adjective !== undefined) {
@@ -339,9 +376,14 @@ export interface PlaceToken {
   raw: string;
   start: number;
   end: number;
+  /** Одна заглавная буква с точкой («Н.»): сокращение первого слова названия. */
+  initial: boolean;
 }
 
 const WORD = /[\p{L}][\p{L}-]*[\p{L}]|[\p{L}]/gu;
+
+/** Одна заглавная буква. */
+const INITIAL_LETTER = /^\p{Lu}$/u;
 
 /** Слова текста с положением (дефисные слова - одним словом). */
 export function placeTokens(text: string): PlaceToken[] {
@@ -350,6 +392,7 @@ export function placeTokens(text: string): PlaceToken[] {
     raw: match[0],
     start: match.index,
     end: match.index + match[0].length,
+    initial: INITIAL_LETTER.test(match[0]) && text.charAt(match.index + 1) === '.',
   }));
 }
 
@@ -377,7 +420,9 @@ export function cityMentions(tokens: readonly PlaceToken[]): CityMention[] {
         break;
       }
     }
-    if (found === undefined) {
+    // «Н. Новгород», а такого сокращения в справочнике нет: не угадываем другой город.
+    const abbreviated = found !== undefined && tokens[at - 1]?.initial === true;
+    if (found === undefined || abbreviated) {
       at += 1;
     } else {
       out.push(found);
@@ -448,8 +493,6 @@ export interface PlaceTarget {
   where: string;
   /** Города справочника (город назван). */
   cities: readonly CityData[];
-  /** Города вне справочника: формы названия (из просьбы). */
-  unknownCities: readonly { label: string; forms: ReadonlySet<string> }[];
   /** Субъекты (назван субъект или «город и область»). */
   regions: readonly RegionData[];
 }
@@ -460,21 +503,9 @@ export type PlaceRequest =
   | { kind: 'broad'; label: string }
   | { kind: 'none' };
 
-/** Служебные слова просьбы о месте. */
-const REQUEST_STOP = new Set([
-  'в', 'во', 'на', 'по', 'из', 'для', 'и', 'г', 'гор', 'город', 'городе', 'городу', 'района',
-  'район', 'районе', 'фирмы', 'фирм', 'компании', 'поставщики', 'поставщиков', 'местные',
-  'местных', 'рядом', 'около', 'возле', 'с', 'со', 'от', 'до', 'регион', 'регионе', 'региона',
-  'окрестности', 'окрестностях', 'пригород', 'пригороде', 'только', 'это',
-]);
 /** «и область», «с областью», «и МО»: город вместе со своим субъектом. */
 const WITH_REGION =
   /(?:^|\s)(?:и|с|плюс)\s+(?:обл\p{L}*|област\p{L}*|кра[йеюя]\p{L}*|регион\p{L}*)/u;
-/** Короче - не название города вне справочника. */
-const UNKNOWN_CITY_MIN_CHARS = 4;
-/** Окончания падежей для названия вне справочника: «в Коркино», «в Еманжелинске». */
-const UNKNOWN_CITY_ENDINGS = ['ах', 'ом', 'ем', 'е', 'а', 'у', 'и', 'ы', 'ой', 'ью'] as const;
-
 /** Предложный падеж слова названия: «Челябинск» - «Челябинске», «область» - «области». */
 function prepositional(word: string): string {
   const ending = adjectiveEnding(word);
@@ -526,24 +557,18 @@ function prepositionalName(name: string, indeclinable: boolean): string {
 }
 
 /** «в Челябинске», «в Пермском крае», «в Татарстане»; несколько мест - списком. */
-function whereOf(
-  cities: readonly CityData[],
-  regions: readonly RegionData[],
-  unknown: readonly { label: string }[],
-): string {
+function whereOf(cities: readonly CityData[], regions: readonly RegionData[]): string {
   const names = [
     ...cities.map((city) => prepositionalName(city.name, city.indeclinable)),
     ...regions.map((region) => {
       const name = regionShortFull(region);
       return prepositionalName(name, INDECLINABLE_REGIONS.has(normPlace(name)));
     }),
-    ...unknown.map((city) => city.label),
   ];
-  if (names.length === 1 && unknown.length === 0) return `в ${names[0] ?? ''}`;
+  if (names.length === 1) return `в ${names[0] ?? ''}`;
   const labels = [
     ...cities.map((city) => city.name),
     ...regions.map((region) => region.name),
-    ...unknown.map((city) => city.label),
   ];
   return `в: ${labels.join(', ')}`;
 }
@@ -553,31 +578,12 @@ function regionShortFull(region: RegionData): string {
   return region.kind === 'republic' ? (regionBareName(region) ?? region.name) : region.name;
 }
 
-function capitalize(word: string): string {
-  return word
-    .split('-')
-    .map((part) => (part === 'на' ? part : part.charAt(0).toUpperCase() + part.slice(1)))
-    .join('-');
-}
-
-/** Формы названия вне справочника по слову просьбы: «Коркино», «Коркине» и т.п. */
-function unknownCityForms(word: string): Set<string> {
-  const lemmas = new Set([word]);
-  for (const ending of UNKNOWN_CITY_ENDINGS) {
-    if (word.endsWith(ending) && word.length - ending.length >= UNKNOWN_CITY_MIN_CHARS) {
-      const base = word.slice(0, -ending.length);
-      for (const tail of ['', 'а', 'о', 'ь', 'ы', 'и']) lemmas.add(base + tail);
-    }
-  }
-  return lemmas;
-}
-
 /**
  * Место в просьбе сотрудника. Город - по форме названия («в Челябинске») или прилагательному без
  * слова вида («челябинские»); субъект - по прилагательному со словом вида («Челябинская
  * область», «по Пермскому краю») или названию («Татарстан», «Подмосковье»); «город и область» -
- * оба. Широкое место («Урал», «Сибирь») - без проверки. Не нашлось, но похоже на название
- * города - город вне справочника (проверяется только по адресу).
+ * оба. Широкое место («Урал», «Сибирь») - без проверки. Не нашлось в справочнике - места нет
+ * (не уверены - не проверяем и не помечаем).
  */
 export function parsePlaceRequest(text: string): PlaceRequest {
   const norm = normPlace(text.replace(/[.,;:!?«»"()]/gu, ' '));
@@ -654,28 +660,16 @@ export function parsePlaceRequest(text: string): PlaceRequest {
   }
   // Город, чей субъект тоже назван, проверяется по субъекту («Челябинск и область»).
   const ownCities = cities.filter((city) => !regions.includes(city.region));
-  const unknownCities: { label: string; forms: ReadonlySet<string> }[] = [];
-  if (ownCities.length === 0 && regions.length === 0) {
-    const words = tokens
-      .filter((token, at) => !used.has(at) && !REQUEST_STOP.has(token.norm))
-      .filter((token) => !REGION_NOUN.test(token.norm));
-    const [word] = words;
-    if (words.length !== 1 || word === undefined || word.norm.length < UNKNOWN_CITY_MIN_CHARS) {
-      return { kind: 'none' };
-    }
-    unknownCities.push({ label: capitalize(word.norm), forms: unknownCityForms(word.norm) });
-  }
+  // Ничего не узнано справочником - места нет: слово вне справочника («Питере», «Хлопка»,
+  // «Китай») не проверяется и никого не понижает (разбор e7aa359).
+  if (ownCities.length === 0 && regions.length === 0) return { kind: 'none' };
   const labels = [
     ...ownCities.map((city) => city.name),
     ...regions.map((region) => region.name),
-    ...unknownCities.map((city) => city.label),
   ];
   const label = labels.join(', ');
-  const where = whereOf(ownCities, regions, unknownCities);
-  return {
-    kind: 'target',
-    target: { label, where, cities: ownCities, unknownCities, regions },
-  };
+  const where = whereOf(ownCities, regions);
+  return { kind: 'target', target: { label, where, cities: ownCities, regions } };
 }
 
 /** Короткое имя субъекта для пометок: «Челябинская обл.», «Пермский край», «Татарстан». */

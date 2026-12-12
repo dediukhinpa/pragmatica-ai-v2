@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  cityMentions,
   nameForms,
   parsePlaceRequest,
   phonePlace,
   placeIndex,
+  placeTokens,
   type CityData,
   type PlaceTarget,
 } from '../../src/ru-places';
@@ -117,10 +119,41 @@ describe('место в просьбе: субъекты', () => {
     expect(parsePlaceRequest('').kind).toBe('none');
   });
 
-  test('город вне справочника - по форме слова, только для адреса', () => {
-    const target = targetOf('в Нязепетровске');
-    expect(target.cities).toEqual([]);
-    expect(target.unknownCities[0]?.forms.has('нязепетровск')).toBe(true);
+  test('слово вне справочника - не место: не уверены - не проверяем (разбор e7aa359)', () => {
+    const texts = ['в Нязепетровске', 'Китай', 'любой город', 'центральный регион', 'Хлопка'];
+    for (const text of texts) {
+      expect(parsePlaceRequest(text).kind).toBe('none');
+    }
+  });
+
+  test('разговорное название склоняется: «в Питере», «из Питера»', () => {
+    expect(targetOf('в Питере').label).toBe('Санкт-Петербург');
+    expect(targetOf('из Питера').label).toBe('Санкт-Петербург');
+    expect(targetOf('в Петербурге').label).toBe('Санкт-Петербург');
+  });
+
+  test('сокращение первого слова: «Н. Новгород», «Н.Тагил», «С-Петербург»', () => {
+    const mention = (text: string): string[] =>
+      cityMentions(placeTokens(text)).flatMap((hit) => hit.cities.map((form) => form.city.name));
+    expect(mention('г. Н. Новгород, ул. Ленина')).toEqual(['Нижний Новгород']);
+    expect(mention('Н.Новгород')).toEqual(['Нижний Новгород']);
+    expect(mention('Н.Тагил')).toEqual(['Нижний Тагил']);
+    expect(mention('С-Петербург')).toEqual(['Санкт-Петербург']);
+    expect(mention('в Н. Новгороде')).toEqual(['Нижний Новгород']);
+    // Такого сокращения в справочнике нет - город не угадывается.
+    expect(mention('Б. Новгород')).toEqual([]);
+  });
+
+  test('каждый составной город справочника узнаётся по сокращению первого слова', () => {
+    let missed = 0;
+    for (const city of placeIndex().cities) {
+      const [first = '', ...rest] = city.name.split(' ');
+      if (rest.length === 0) continue;
+      const text = `${first.charAt(0)}. ${rest.join(' ')}`;
+      const found = cityMentions(placeTokens(text)).flatMap((hit) => hit.cities.map((f) => f.city));
+      if (!found.includes(city)) missed += 1;
+    }
+    expect(missed).toBe(0);
   });
 });
 
