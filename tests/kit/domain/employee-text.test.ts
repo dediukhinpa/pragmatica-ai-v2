@@ -66,4 +66,11 @@ describe('сверка значений с текстом сообщений с�
     expect(appendEmployeeText('привет', 'Привет', 100)).toBe('привет');
     expect(appendEmployeeText('abcdef', 'ghi', 5)).toBe('ef\nghi'.slice(-5));
   });
+
+  test('повтор - только последнее сообщение целиком, не совпавший хвост', () => {
+    expect(appendEmployeeText('спасибо, да', 'Да', 100)).toBe('спасибо, да\nда');
+    expect(appendEmployeeText('убери м.п.', 'п.', 100)).toBe('убери м.п.\nп.');
+    expect(appendEmployeeText('первое\nвторое', 'второе', 100)).toBe('первое\nвторое');
+    expect(appendEmployeeText('да\nнет', 'да', 100)).toBe('да\nнет\nда');
+  });
 });

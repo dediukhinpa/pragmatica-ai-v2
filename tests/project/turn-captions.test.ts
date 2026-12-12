@@ -8,7 +8,7 @@ import {
 } from '../../src/agents/documents/employee-messages';
 import { clearPragmatikaRuntime, setPragmatikaRuntime } from '../../src/runtime';
 import type { PragmatikaRuntime } from '../../src/runtime';
-import { FILE_NOTICE_QUERY, captionOf } from '../../src/turn-captions';
+import { FILE_NOTICE_QUERY, captionOf, employeeLineOf } from '../../src/turn-captions';
 
 /**
  * Подпись к файлу попадает в текст сообщений сотрудника (этап 9q): сверка номера договора и
@@ -58,6 +58,16 @@ describe('captionOf', () => {
   test('файл без подписи и обычное сообщение дают пустую строку', () => {
     expect(captionOf(FILE_LINE)).toBe('');
     expect(captionOf('Добавь 17/10 к номеру договора')).toBe('');
+  });
+});
+
+describe('employeeLineOf: строка текста сотрудника из реплики истории', () => {
+  test('обычная реплика - она сама, ход с файлом - подпись, файл без подписи - нет строки', () => {
+    expect(employeeLineOf('собери договор')).toBe('собери договор');
+    expect(employeeLineOf(`Собери спецификацию по файлу\n\n${FILE_LINE}`)).toBe(
+      'Собери спецификацию по файлу',
+    );
+    expect(employeeLineOf(FILE_LINE)).toBeUndefined();
   });
 });
 

@@ -14,7 +14,12 @@ import { normalizeEmployeeText } from './kit/domain/employee-text';
  * дату под М.П.», «убери печать этикеток», «удали КП без М.П.») значит, что объект глагола не
  * отметка или смысл не ясен: такая реплика просьбой не считается и сбрасывает прежнюю просьбу,
  * модель переспрашивает. Ответ «да»/«убирай» на вопрос агента об М.П. засчитывается через
- * `sealProposal` и `sealConfirmation` (реплики агента читает seal-confirmations.ts).
+ * `sealProposal` и `sealConfirmation` (реплики агента читает seal-confirmations.ts) - только
+ * та реплика, что была ответом на вопрос, а не любая с тем же текстом.
+ *
+ * Названная по имени сторона («у ИП <фамилия>», «с ООО <название>») не говорит, чья это отметка:
+ * поставщик может быть ИП, а может быть ИП и наша сторона в этом договоре. Такая реплика - не
+ * просьба убрать, а неясность: модель переспрашивает.
  */
 
 /** Отметка «М.П.» в любом написании (М.П., М. П., МП, М П). */
@@ -194,6 +199,32 @@ function sealAfter(words: readonly string[], preposition: string): boolean {
   });
 }
 
+/** Организационно-правовые формы: за ними - название стороны, а не её роль в договоре. */
+const LEGAL_FORMS: ReadonlySet<string> = new Set([
+  'ип', 'ооо', 'ао', 'зао', 'пао', 'оао', 'нао', 'ано', 'тоо', 'чп',
+]);
+/**
+ * Не имена после формы или «у»: местоимения («у меня», «у вас») и сказуемые («у ИП нет печати»,
+ * «ИП работает без печати»).
+ */
+const NOT_NAMES: ReadonlySet<string> = new Set([
+  'меня', 'тебя', 'вас', 'нее', 'него', 'нет', 'есть', 'был', 'была', 'было', 'были', 'будет',
+  'работает', 'работают', 'может', 'могут', 'ставит', 'ставят', 'имеет', 'не', 'что', 'где',
+  'который', 'которая', 'которое', 'которые',
+]);
+
+/**
+ * Сторона названа именем, а не ролью: форма с названием («ип <фамилия>», «ооо <название>»)
+ * или «у <имя>». Чья тогда отметка - не ясно (ИП бывает и наша сторона).
+ */
+function namedParty(words: readonly string[]): boolean {
+  return words.some((word, index) => {
+    const next = words[index + 1];
+    if (next === undefined || knownWord(next) || NOT_NAMES.has(next)) return false;
+    return LEGAL_FORMS.has(word) || word === 'у';
+  });
+}
+
 /** Предлоги места стороны: «у поставщика», «со стороны ИП», «для ИП». */
 const PLACEMENT_WORDS: ReadonlySet<string> = new Set(['у', 'стороны', 'для']);
 
@@ -313,8 +344,11 @@ export function sealRequestDecision(message: string): SealRequestDecision {
   const decision = lastDecision(
     sentences.map(({ sentence, question }) => sentenceDecision(sentence, question)),
   );
-  if (decision !== undefined) return decision;
   const words = sentences.flatMap(({ sentence }) => wordsOf(sentence));
+  // Сторона названа именем где угодно в реплике («убери М.П., это для ИП <фамилия>»): не
+  // убирать молча - модель переспросит, чья отметка.
+  if (decision === 'remove' && namedParty(words)) return 'unclear';
+  if (decision !== undefined) return decision;
   return hasWord(words, KEEP_VERBS, false) ? 'unclear' : undefined;
 }
 
@@ -366,20 +400,57 @@ export function sealReplyKey(reply: string): string {
 }
 
 /**
+ * Ответ сотрудника на вопрос агента об М.П. и место этого ответа среди реплик сотрудника.
+ * Текст ответа («да») сам по себе не уникален, поэтому ответ привязан к соседней реплике.
+ */
+export interface SealConfirmation {
+  /** Ответ сотрудника (`sealReplyKey`). */
+  reply: string;
+  /**
+   * Реплика сотрудника перед вопросом агента (`sealReplyKey`): ответ - та строка, что идёт
+   * сразу за ней. Нет (история её не отдала) - ответ засчитывается, только если он последняя
+   * реплика сотрудника.
+   */
+  previous: string | undefined;
+  /** Решение по ответу. */
+  decision: 'remove' | 'keep';
+}
+
+/** Ответ на вопрос агента, которым была реплика `index` (последний подходящий), если был. */
+function confirmationAt(
+  keys: readonly string[],
+  index: number,
+  confirmations: readonly SealConfirmation[],
+): SealConfirmation | undefined {
+  let found: SealConfirmation | undefined;
+  for (const confirmation of confirmations) {
+    if (confirmation.reply !== keys[index]) continue;
+    const placed =
+      confirmation.previous === undefined
+        ? index === keys.length - 1
+        : index > 0 && keys[index - 1] === confirmation.previous;
+    if (placed) found = confirmation;
+  }
+  return found;
+}
+
+/**
  * Просил ли сотрудник убрать «М.П.» поставщика: по репликам треда от старых к новым решает
  * последняя реплика про М.П. («верни М.П.» отменяет прежнее «убери», неясная - сбрасывает).
- * `confirmations` - ответы сотрудника на вопросы агента об М.П. (ключ `sealReplyKey`): реплика
- * без отметки («да») решает по ним.
+ * `confirmations` - ответы сотрудника на вопросы агента об М.П.: реплика без отметки («да»)
+ * решает по ним, только если именно она была ответом (по месту среди реплик, не по тексту).
  */
 export function sellerSealRemovalRequested(
   messages: readonly string[],
-  confirmations: ReadonlyMap<string, SealRequestDecision> = new Map(),
+  confirmations: readonly SealConfirmation[] = [],
 ): boolean {
+  const keys = messages.map(sealReplyKey);
   let decision: SealRequestDecision;
-  for (const message of messages) {
-    // Ответ на вопрос агента об М.П. («да», «верни») решает по вопросу, а не сам по себе. Такое
-    // же более раннее «да» о другом итог не меняет: последнее «да» даёт то же решение позже.
-    const own = confirmations.get(sealReplyKey(message)) ?? sealRequestDecision(message);
+  for (const [index, message] of messages.entries()) {
+    // Ответ на вопрос агента об М.П. («да», «верни») решает по вопросу, а не сам по себе; такое
+    // же «да» на другой вопрос - обычная реплика (про М.П. ничего не говорит).
+    const own =
+      confirmationAt(keys, index, confirmations)?.decision ?? sealRequestDecision(message);
     if (own === 'remove' || own === 'keep') decision = own;
     // Неясная реплика про М.П. сбрасывает прежнюю просьбу: сомнение - спросить, не убирать.
     if (own === 'unclear') decision = undefined;
