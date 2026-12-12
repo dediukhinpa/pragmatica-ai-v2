@@ -85,6 +85,17 @@ describe('срок без слов «срок поставки»', () => {
 });
 
 describe('настоящий срок рядом с ложными остаётся', () => {
+  test('предмет отправки - до предлога; «отгружаем» и тираж каталогов - товар', () => {
+    const contract = leadFindingsOf(['Отправим партию по договору поставки за 4 дня']);
+    expect(contract[0]?.stage).toBe('shipping');
+    expect(leadFindingsOf(['Отправляем груз с сопроводительным письмом за 2 дня'])[0]?.stage)
+      .toBe('shipping');
+    expect(leadFindingsOf(['Отгружаем буклеты тиражом за 5 дней'])[0]?.stage).toBe('shipping');
+    expect(leadFindingsOf(['Отправим фотоальбомы за 3 дня'])[0]?.stage).toBe('shipping');
+    expect(leadFindingsOf(['Отправим вам презентацию за 1 час'])).toEqual([]);
+    expect(leadFindingsOf(['Отправим коммерческое предложение за 2 часа'])).toEqual([]);
+  });
+
   test('отправка товара - срок; каталоги и фотоальбомы в печати - товар', () => {
     expect(leadFindingsOf(['Отправим заказ в течение 2 дней'])[0]?.stage).toBe('shipping');
     expect(leadFindingsOf(['Напечатаем каталоги за 3 дня'])[0]?.stage).toBe('production');
