@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { DomainError, isDomainError } from '@business-ai/core';
 import {
+  CARD_WEB_MARK_FIELDS,
   SUPPLIER_SOURCES,
   UNCHECKED_GOODS_POLICY,
+  type CardWebMarkField,
   normalizeSupplierName,
   type SourceResult,
   type SupplierCandidate,
@@ -10,7 +12,7 @@ import {
 } from '../../kit/domain/shortlist';
 import { isStalePrice, latestPerLine } from '../../kit/domain/latest-price';
 import { leadTimeOrUndefined, priceDateNotInFuture } from '../../kit/domain/lead-time';
-import { supplierFromCard, type SupplierCard } from '../../kit/domain/supplier-card';
+import { supplierFromCard, webMarkOf, type SupplierCard } from '../../kit/domain/supplier-card';
 import { contactsLineOf } from '../../kit/domain/contact-phone';
 import { cardPlace } from '../../kit/domain/supplier-card-extra';
 import {
@@ -416,6 +418,14 @@ export function candidateOfCard(
   const specialization = specializationOf(card);
   // Срок в карточке - свободный текст: заметка про другой товар сроком не показывается.
   const leadTime = leadTimeOrUndefined(card.terms.leadTime, now);
+  // patch-172: сайт и срок, записанные из интернета и не исправленные человеком, - с пометкой.
+  const shown: Record<CardWebMarkField, boolean> = {
+    website: card.website !== undefined,
+    leadTime: leadTime !== undefined,
+  };
+  const cardWebMarks = CARD_WEB_MARK_FIELDS.filter(
+    (field) => shown[field] && webMarkOf(card, field) !== undefined,
+  );
   return {
     name: card.name,
     supplierId: card.id,
@@ -436,6 +446,7 @@ export function candidateOfCard(
     // Пометка нужна только оценке модели; по правилу её нет (так считались и прежние записи).
     ...(rating.source === 'model' ? { ratingSource: rating.source } : {}),
     ...(rating.rationale === undefined ? {} : { ratingRationale: rating.rationale }),
+    ...(cardWebMarks.length === 0 ? {} : { cardWebMarks }),
   };
 }
 

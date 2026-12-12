@@ -540,4 +540,13 @@ export interface SupplierListFillPort {
     requestId: string,
     entries: readonly ShortlistEntry[],
   ): Promise<ReadonlyMap<string, readonly string[]>>;
+  /**
+   * Сводка записи найденного в карточки (patch-172) по тому же итогу, что `linesFor`: «у N из M
+   * записано, у K нет - причины в файле». Записи не было (выключено) - undefined.
+   */
+  summaryFor?(
+    context: ToolContext,
+    requestId: string,
+    entries: readonly ShortlistEntry[],
+  ): Promise<string | undefined>;
 }

@@ -1,0 +1,17 @@
+--- src/application/agents/suppliers/card-fields.ts
++++ src/application/agents/suppliers/card-fields.ts
+@@ -452,6 +452,14 @@
+   if (fields.name !== undefined) card.name = fields.name;
+   if (fields.inn !== undefined) card.inn = fields.inn;
+   if (fields.website !== undefined) card.website = fields.website;
++  // patch-172: сайт или срок, внесённые человеком, подтверждены - пометка «из интернета» снимается.
++  const confirmed = new Set<string>([
++    ...(fields.website === undefined ? [] : ['website']),
++    ...(fields.terms?.leadTime === undefined ? [] : ['leadTime']),
++  ]);
++  if (card.webMarks !== undefined && confirmed.size > 0) {
++    card.webMarks = card.webMarks.filter((mark) => !confirmed.has(mark.field));
++  }
+   const statuses = statusesOf(fields);
+   if (statuses !== undefined) {
+     card.statuses = statuses;

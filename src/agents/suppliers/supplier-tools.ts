@@ -3,6 +3,8 @@ import { categoryGroupOf, categoryGroupSentence } from '../../kit/domain/categor
 import { confirmCardVerdict } from './confirm-card-right';
 import { DomainError } from '@business-ai/core';
 import {
+  isWebFillContact,
+  WEB_FILL_NOTE,
   CONTACT_ROLE_LABELS,
   DUPLICATE_REASON_LABELS,
   MAX_EMAIL_LENGTH,
@@ -14,6 +16,7 @@ import {
   primaryContact,
   statusesLabel,
   validateSupplierCard,
+  webMarkOf,
   type DuplicateMatch,
   type SupplierCard,
   type SupplierContact,
@@ -137,6 +140,8 @@ const maskedContactSchema = z.object({
   /** Роли словами: генеральный директор, владелец, ответственный за работу с Прагматикой. */
   roles: z.array(z.string()).optional(),
   isPrimary: z.boolean(),
+  /** patch-172: контакт записан из интернета, сотрудник его не проверял. */
+  note: z.string().optional(),
 });
 export const cardViewSchema = z.object({
   id: z.string(),
@@ -145,6 +150,10 @@ export const cardViewSchema = z.object({
   hasInn: z.boolean(),
   innLast4: z.string().optional(),
   website: z.string().optional(),
+  /** patch-172: сайт записан из интернета, сотрудник его не проверял. */
+  websiteNote: z.string().optional(),
+  /** patch-172: срок поставки (terms.leadTime) записан из интернета, не проверен. */
+  leadTimeNote: z.string().optional(),
   contacts: z.array(maskedContactSchema),
   categories: z.array(z.string()),
   // Бренды и регионы в карточке не показываются (решение владельца 08.12.2026, см.
@@ -172,6 +181,7 @@ function maskedContact(contact: SupplierContact): z.infer<typeof maskedContactSc
       ? {}
       : { roles: contact.roles.map((role) => CONTACT_ROLE_LABELS[role]) }),
     isPrimary: contact.isPrimary,
+    ...(isWebFillContact(contact) ? { note: WEB_FILL_NOTE } : {}),
   };
 }
 
@@ -193,6 +203,8 @@ export function cardViewForModel(card: SupplierCard): CardView {
     hasInn: card.inn !== undefined,
     ...(card.inn === undefined ? {} : { innLast4: innLast4(card.inn) }),
     ...(card.website === undefined ? {} : { website: maskDigitSeries(card.website) }),
+    ...(webMarkOf(card, 'website') === undefined ? {} : { websiteNote: WEB_FILL_NOTE }),
+    ...(webMarkOf(card, 'leadTime') === undefined ? {} : { leadTimeNote: WEB_FILL_NOTE }),
     contacts: ordered.map(maskedContact),
     categories: card.supplies.categories.map(maskDigitSeries),
     terms,

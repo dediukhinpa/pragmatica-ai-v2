@@ -168,6 +168,10 @@ const OWNED_ROOT_FILES = [
   // 177: срок с сайта поставщика - разбор текста и чтение разделов сайта.
   'lead-time-extract.ts',
   'lead-time-site.ts',
+  // patch-171: запись найденного в карточки (аудит, откат) и команда отката в образе.
+  'supplier-card-fill-write.ts',
+  'supplier-card-fill-cli.ts',
+  'supplier-site-owners.ts',
   // patch-172: имена инструментов не уходят собеседнику.
   'tool-name-scrub.ts',
   // patch-171: «вышли шорт-лист» после поиска по базе - память поиска и признак реплики.

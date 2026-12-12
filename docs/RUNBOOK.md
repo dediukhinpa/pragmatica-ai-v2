@@ -2263,6 +2263,8 @@ measure() {
     -v "$SRC/src/kit/domain/site-stub-page.ts:/app/project/src/kit/domain/site-stub-page.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
+    -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
+    -v "$SRC/src/agents/documents/party-data.ts:/app/project/src/agents/documents/party-data.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-registry.ts:/app/project/src/kit/domain/supplier-registry.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-request-items.ts:/app/project/src/kit/domain/supplier-request-items.ts:ro" \
@@ -2318,6 +2320,9 @@ measure() {
     -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro" \
     -v "$SRC/src/web-contact-blocks.ts:/app/project/src/web-contact-blocks.ts:ro" \
     -v "$SRC/src/web-contact-lines.ts:/app/project/src/web-contact-lines.ts:ro" \
+    -v "$SRC/src/supplier-card-fill-write.ts:/app/project/src/supplier-card-fill-write.ts:ro" \
+    -v "$SRC/src/supplier-site-owners.ts:/app/project/src/supplier-site-owners.ts:ro" \
+    -v "$SRC/src/ports.ts:/app/project/src/ports.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
@@ -2413,6 +2418,7 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
   -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
+  -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
   -v "$out:/out" --entrypoint bun "$IMG" \
   eval/pseudonymizer-damage/measure.ts --out /out --run "$RUN" --limit 30 --max-texts 500
 ```
@@ -2599,6 +2605,8 @@ measure() {
     -v "$SRC/src/kit/domain/site-stub-page.ts:/app/project/src/kit/domain/site-stub-page.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
+    -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
+    -v "$SRC/src/agents/documents/party-data.ts:/app/project/src/agents/documents/party-data.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-registry.ts:/app/project/src/kit/domain/supplier-registry.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-request-items.ts:/app/project/src/kit/domain/supplier-request-items.ts:ro" \
@@ -2654,6 +2662,9 @@ measure() {
     -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro" \
     -v "$SRC/src/web-contact-blocks.ts:/app/project/src/web-contact-blocks.ts:ro" \
     -v "$SRC/src/web-contact-lines.ts:/app/project/src/web-contact-lines.ts:ro" \
+    -v "$SRC/src/supplier-card-fill-write.ts:/app/project/src/supplier-card-fill-write.ts:ro" \
+    -v "$SRC/src/supplier-site-owners.ts:/app/project/src/supplier-site-owners.ts:ro" \
+    -v "$SRC/src/ports.ts:/app/project/src/ports.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
@@ -2897,6 +2908,8 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/site-stub-page.ts:/app/project/src/kit/domain/site-stub-page.ts:ro"
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro"
   -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro"
+  -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro"
+  -v "$SRC/src/agents/documents/party-data.ts:/app/project/src/agents/documents/party-data.ts:ro"
   -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro"
   -v "$SRC/src/kit/domain/supplier-registry.ts:/app/project/src/kit/domain/supplier-registry.ts:ro"
   -v "$SRC/src/kit/domain/supplier-request-items.ts:/app/project/src/kit/domain/supplier-request-items.ts:ro"
@@ -2952,6 +2965,9 @@ MOUNTS=(
   -v "$SRC/src/supplier-list-fill.ts:/app/project/src/supplier-list-fill.ts:ro"
   -v "$SRC/src/web-contact-blocks.ts:/app/project/src/web-contact-blocks.ts:ro"
   -v "$SRC/src/web-contact-lines.ts:/app/project/src/web-contact-lines.ts:ro"
+  -v "$SRC/src/supplier-card-fill-write.ts:/app/project/src/supplier-card-fill-write.ts:ro"
+  -v "$SRC/src/supplier-site-owners.ts:/app/project/src/supplier-site-owners.ts:ro"
+  -v "$SRC/src/ports.ts:/app/project/src/ports.ts:ro"
   -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro"
   -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro"
   -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro"

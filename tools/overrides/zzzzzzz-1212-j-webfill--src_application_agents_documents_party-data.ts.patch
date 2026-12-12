@@ -1,0 +1,18 @@
+--- src/application/agents/documents/party-data.ts
++++ src/application/agents/documents/party-data.ts
+@@ -1,4 +1,4 @@
+-import { contactNameForUse, primaryContact, supplierFromCard } from '../../../domain/supplier-card';
++import { contactNameForUse, checkedContacts, primaryContact, supplierFromCard } from '../../../domain/supplier-card';
+ import { type ChecklistItem } from '../../../domain/supplier-document';
+ import { type DealDocument } from '../../../domain/models';
+ import type { TurnInitiator } from '@business-ai/core';
+@@ -91,7 +91,8 @@
+     card === null
+       ? await supplierOfRequest(deps, doc.requestId, doc.supplierId)
+       : supplierFromCard(card);
+-  const main = card === null ? undefined : primaryContact(card.contacts);
++  // patch-171: контакт из интернета без проверки сотрудником в договор не идёт.
++  const main = card === null ? undefined : primaryContact(checkedContacts(card.contacts));
+   const name = contactNameForUse(main) ?? supplier?.contactName;
+   const email = main?.email ?? supplier?.email;
+   const phone = main?.phone;

@@ -199,6 +199,11 @@ export interface SupplierCard
   weaknesses?: string | undefined;
   /** Процент брака по заказам, 0-100 (разд. 10.9). 0 - сведение «брака нет», не отсутствие. */
   defectRatePercent?: number | undefined;
+  /**
+   * Пометки «из интернета, не проверено» у сайта и срока (patch-172, столбец `web_marks`):
+   * действуют, пока значение поля то же (`liveWebMarks`).
+   */
+  webMarks?: WebMark[] | undefined;
 }
 
 /** Необязательные поля расположения и оценки карточки (разд. 10.7 и 10.9 ТЗ). */
@@ -313,7 +318,9 @@ function isEmptyContact(contact: SupplierContact): boolean {
  * значения.
  */
 export function normalizeSupplierCard(card: SupplierCard): SupplierCard {
-  const contacts = card.contacts.map(cleanContact).filter((contact) => !isEmptyContact(contact));
+  const contacts = withoutConfirmedWebValues(card.contacts.map(cleanContact)).filter(
+    (contact) => !isEmptyContact(contact),
+  );
   const marked = contacts.findIndex((contact) => contact.isPrimary);
   const primaryIndex = marked >= 0 ? marked : defaultPrimaryIndex(contacts);
   const inn = cleanText(card.inn);
@@ -368,6 +375,10 @@ export function normalizeSupplierCard(card: SupplierCard): SupplierCard {
   // нормализованные.
   for (const key of SUPPLIER_FULL_KEYS) delete normalized[key];
   Object.assign(normalized, normalizeFullParts(pickFullParts(card)));
+  // patch-172: пометка живёт, пока значение поля то же, что записано из интернета.
+  const marks = liveWebMarks(normalized);
+  if (marks.length === 0) delete normalized.webMarks;
+  else normalized.webMarks = marks.map((mark) => ({ ...mark }));
   return normalized;
 }
 
@@ -453,6 +464,115 @@ export function contactNameForUse(
     : contact?.fullName;
 }
 
+/** Пометка значений, записанных из интернета без проверки сотрудником (patch-171). */
+export const WEB_FILL_NOTE = 'из интернета, не проверено';
+/**
+ * Начало `source` контакта, записанного дозаполнением из интернета (patch-171): дальше - адрес
+ * страницы и дата. Такой контакт не проверен сотрудником: он не становится адресом отправки,
+ * не идёт в договор и показывается с пометкой. Сотрудник подтверждает его правкой карточки
+ * (другой `source`).
+ */
+export const WEB_FILL_SOURCE_PREFIX = 'Из интернета, не проверено: ';
+
+/** Поля карточки, у которых пометка «из интернета» хранится в `webMarks` (patch-172). */
+export const WEB_MARK_FIELDS = ['website', 'leadTime'] as const;
+export type WebMarkField = (typeof WEB_MARK_FIELDS)[number];
+
+/**
+ * Пометка поля «из интернета, не проверено» (patch-172, столбец `suppliers.web_marks`):
+ * записанное значение, адрес страницы-источника и дата проверки. Действует, только пока
+ * значение поля равно `value`: человек поправил поле - пометка снимается при нормализации.
+ */
+export interface WebMark {
+  field: WebMarkField;
+  value: string;
+  url: string;
+  checkedAt: string;
+}
+
+export const webMarkSchema = z.object({
+  field: z.enum(WEB_MARK_FIELDS),
+  value: z.string().min(1),
+  url: z.string().min(1),
+  checkedAt: z.string().min(1),
+});
+
+/** Текущее значение помечаемого поля карточки. */
+export function webMarkFieldValue(
+  card: Pick<SupplierCard, 'website' | 'terms'>,
+  field: WebMarkField,
+): string | undefined {
+  const value = field === 'website' ? card.website : card.terms.leadTime;
+  const trimmed = value?.trim();
+  return trimmed === undefined || trimmed === '' ? undefined : trimmed;
+}
+
+/** Действующие пометки: значение поля не меняли; по одной на поле. */
+export function liveWebMarks(card: Pick<SupplierCard, 'website' | 'terms' | 'webMarks'>): WebMark[] {
+  const seen = new Set<WebMarkField>();
+  return (card.webMarks ?? []).filter((mark) => {
+    if (seen.has(mark.field) || webMarkFieldValue(card, mark.field) !== mark.value.trim()) {
+      return false;
+    }
+    seen.add(mark.field);
+    return true;
+  });
+}
+
+/** Пометка поля, если значение записано из интернета и не правилось. */
+export function webMarkOf(
+  card: Pick<SupplierCard, 'website' | 'terms' | 'webMarks'>,
+  field: WebMarkField,
+): WebMark | undefined {
+  return liveWebMarks(card).find((mark) => mark.field === field);
+}
+
+/** Сколько знаков ISO-времени занимает дата (ГГГГ-ММ-ДД). */
+const WEB_MARK_DATE_CHARS = 10;
+
+/**
+ * Пометка поля для людей: «из интернета, не проверено: <страница>, <дата>» - как у контакта
+ * из интернета (`WEB_FILL_SOURCE_PREFIX`).
+ */
+export function webMarkNote(mark: Pick<WebMark, 'url' | 'checkedAt'>): string {
+  return `${WEB_FILL_NOTE}: ${mark.url}, ${mark.checkedAt.slice(0, WEB_MARK_DATE_CHARS)}`;
+}
+
+/** Контакт записан из интернета и сотрудником не подтверждён. */
+export function isWebFillContact(contact: Pick<SupplierContact, 'source'>): boolean {
+  return contact.source?.startsWith(WEB_FILL_SOURCE_PREFIX) === true;
+}
+
+/** Контакты, проверенные человеком: без записанных из интернета. */
+export function checkedContacts(contacts: readonly SupplierContact[]): SupplierContact[] {
+  return contacts.filter((contact) => !isWebFillContact(contact));
+}
+
+/** Последние 10 цифр телефона: один номер в любой записи. */
+function phoneDigits(phone: string | undefined): string {
+  return (phone ?? '').replace(/\D/gu, '').slice(-10);
+}
+
+/**
+ * patch-172: значение из интернета, которое есть и у проверенного контакта (его внёс человек
+ * или CRM), уже подтверждено - из контакта «из интернета» оно убирается, пустой такой контакт
+ * исчезает. Так правка человеком или CRM снимает пометку, а дубля не остаётся.
+ */
+function withoutConfirmedWebValues(contacts: readonly SupplierContact[]): SupplierContact[] {
+  const checked = checkedContacts(contacts);
+  const emails = new Set(
+    checked.flatMap((item) => (item.email === undefined ? [] : [item.email.toLowerCase()])),
+  );
+  const phones = new Set(checked.map((item) => phoneDigits(item.phone)).filter((d) => d !== ''));
+  return contacts.map((contact) => {
+    if (!isWebFillContact(contact)) return contact;
+    const next = { ...contact };
+    if (next.email !== undefined && emails.has(next.email.toLowerCase())) delete next.email;
+    if (next.phone !== undefined && phones.has(phoneDigits(next.phone))) delete next.phone;
+    return next;
+  });
+}
+
 /** Основной контакт карточки; undefined, если контактов нет. */
 export function primaryContact(contacts: readonly SupplierContact[]): SupplierContact | undefined {
   return contacts.find((contact) => contact.isPrimary) ?? contacts[0];
@@ -461,10 +581,13 @@ export function primaryContact(contacts: readonly SupplierContact[]): SupplierCo
 /**
  * Прежняя запись `Supplier` из карточки: `email` - адрес основного контакта (при его
  * отсутствии - первого контакта с адресом), `contactName` - ФИО основного. Реквизиты те же.
+ * Контакты из интернета без проверки (`isWebFillContact`) не учитываются.
  */
 export function supplierFromCard(card: SupplierCard): Supplier {
-  const main = primaryContact(card.contacts);
-  const email = main?.email ?? card.contacts.find((contact) => contact.email !== undefined)?.email;
+  // patch-171: контакт из интернета не становится адресом отправки и ФИО записи.
+  const contacts = checkedContacts(card.contacts);
+  const main = primaryContact(contacts);
+  const email = main?.email ?? contacts.find((contact) => contact.email !== undefined)?.email;
   const contactName = contactNameForUse(main);
   const supplier: Supplier = {
     id: card.id,
@@ -494,6 +617,8 @@ export interface SupplierCardParts extends SupplierAssessmentParts, SupplierFull
   updatedBy?: string | undefined;
   updatedAt?: string | undefined;
   source?: SupplierCardSource | undefined;
+  /** Пометки «из интернета, не проверено» у сайта и срока (patch-172, `liveWebMarks`). */
+  webMarks?: WebMark[] | undefined;
 }
 
 /**

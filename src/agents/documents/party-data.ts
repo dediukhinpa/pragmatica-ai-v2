@@ -1,5 +1,6 @@
 import {
   contactNameForUse,
+  checkedContacts,
   primaryContact,
   supplierFromCard,
 } from '../../kit/domain/supplier-card';
@@ -95,7 +96,8 @@ async function sellerContact(
     card === null
       ? await supplierOfRequest(deps, doc.requestId, doc.supplierId)
       : supplierFromCard(card);
-  const main = card === null ? undefined : primaryContact(card.contacts);
+  // patch-171: контакт из интернета без проверки сотрудником в договор не идёт.
+  const main = card === null ? undefined : primaryContact(checkedContacts(card.contacts));
   const name = contactNameForUse(main) ?? supplier?.contactName;
   const email = main?.email ?? supplier?.email;
   const phone = main?.phone;

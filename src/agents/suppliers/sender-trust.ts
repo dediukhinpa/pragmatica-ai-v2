@@ -1,4 +1,9 @@
-import { normalizeEmail, type SupplierCard } from '../../kit/domain/supplier-card';
+import {
+  checkedContacts,
+  normalizeEmail,
+  webMarkOf,
+  type SupplierCard,
+} from '../../kit/domain/supplier-card';
 import { FREE_MAIL_DOMAINS, emailDomain } from './mail-domains';
 
 /**
@@ -75,14 +80,17 @@ function hostOf(website: string | undefined): string {
 export function cardSenderView(card: SupplierCard): CardSenderView {
   const addresses = new Set<string>();
   const domains = new Set<string>();
-  for (const contact of card.contacts) {
+  // patch-172: адрес, записанный из интернета без проверки сотрудником, доверия не даёт.
+  for (const contact of checkedContacts(card.contacts)) {
     if (contact.email === undefined || contact.email.trim() === '') continue;
     const address = normalizeEmail(contact.email);
     addresses.add(address);
     const domain = emailDomain(address);
     if (domain !== '' && !FREE_MAIL_DOMAINS.has(domain)) domains.add(domain);
   }
-  return { addresses, emailDomains: [...domains], websiteHost: hostOf(card.website) };
+  // patch-172: сайт, записанный из интернета, доверия тоже не даёт, пока его не подтвердили.
+  const website = webMarkOf(card, 'website') === undefined ? card.website : undefined;
+  return { addresses, emailDomains: [...domains], websiteHost: hostOf(website) };
 }
 
 /**

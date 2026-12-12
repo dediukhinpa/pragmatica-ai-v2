@@ -43,6 +43,7 @@ import {
 import type { PragmatikaPorts } from '../ports';
 import { createShortlistWebDetails } from '../shortlist-web-details';
 import { createSupplierListFill } from '../supplier-list-fill';
+import { repositorySiteOwners } from '../supplier-site-owners';
 import { setThreadTemperature } from './answer-limits';
 import {
   DIRECT_ROUTE_TEMPERATURE,
@@ -167,7 +168,22 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
   // patch-167: дозаполнение показанного списка для файла карточек и досье - один порт, один
   // общий срок и один итог на заявку (повторный файл и досье сайты заново не читают).
   if (project.SUPPLIER_LIST_FILL_ENABLED === 'true') {
-    orderCalc.supplierListFill = createSupplierListFill(orderCalc);
+    // patch-171: найденное пишется в пустые поля карточек (телефон, почта) с аудитом и
+    // откатом; SUPPLIER_CARD_FILL_WRITE_ENABLED=false - только показ, как в patch-167.
+    const writer =
+      project.SUPPLIER_CARD_FILL_WRITE_ENABLED === 'true'
+        ? {
+            suppliers: orderCalc.suppliers,
+            siteOwners:
+              input.ports.supplierSiteOwners ?? repositorySiteOwners(orderCalc.suppliers),
+            state: orderCalc.state,
+            clock: orderCalc.clock,
+            audit: input.services.audit,
+            log: (event: string, fields?: Record<string, string | number>) =>
+              input.services.log(event, fields ?? {}),
+          }
+        : undefined;
+    orderCalc.supplierListFill = createSupplierListFill(orderCalc, undefined, writer);
   }
   if (project.TELEGRAM_CHANNEL_SOURCE_ENABLED === 'true') attachTelegram(input, orderCalcModel);
 }

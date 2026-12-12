@@ -83,7 +83,10 @@ function namesOtherOrg(line: string, own: ReadonlySet<string>): boolean {
   return false;
 }
 
-const otherParty = (text: string): boolean => OTHER_PARTIES.some((marker) => marker.test(text));
+/** Строка говорит о третьих лицах (дилер, партнёр, студия...): для названия сайта тоже. */
+export function otherParty(text: string): boolean {
+  return OTHER_PARTIES.some((marker) => marker.test(text));
+}
 
 /** Строка со значением говорит о чужом. */
 function foreignLine(text: string, own: ReadonlySet<string>): boolean {

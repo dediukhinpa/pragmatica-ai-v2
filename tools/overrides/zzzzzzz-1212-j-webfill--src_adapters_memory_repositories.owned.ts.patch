@@ -1,0 +1,20 @@
+--- src/adapters/memory/repositories.owned.ts
++++ src/adapters/memory/repositories.owned.ts
+@@ -1,4 +1,4 @@
+-import { cardFromParts, DEFAULT_SUPPLIER_STATUS, duplicateReasons, findDuplicateKeys, normalizeEmail, normalizeInn, parseSupplierNote, prepareCardForWrite, sortDuplicates, SUPPLIER_NOTES_READ_LIMIT, type DuplicateCandidate, type DuplicateMatch, type SupplierCard, type SupplierCardParts, type SupplierNote } from '../../domain/supplier-card';
++import { cardFromParts, isWebFillContact, DEFAULT_SUPPLIER_STATUS, duplicateReasons, findDuplicateKeys, normalizeEmail, normalizeInn, parseSupplierNote, prepareCardForWrite, sortDuplicates, SUPPLIER_NOTES_READ_LIMIT, type DuplicateCandidate, type DuplicateMatch, type SupplierCard, type SupplierCardParts, type SupplierNote } from '../../domain/supplier-card';
+ import { DomainError } from '@business-ai/core';
+ import { normalizeSku, priceItemKey } from '../../domain/price-diff';
+ import { NewerPriceVersionError, PriceBaseChangedError } from '../../domain/errors.owned';
+@@ -70,7 +70,10 @@
+     const parts = cloneParts(existing.parts);
+     parts.updatedAt = this.now();
+     let supplier = prepared;
+-    const primary = parts.contacts.find((contact) => contact.isPrimary);
++    // patch-171: контакт из интернета без проверки не правится и адресом записи не становится.
++    const primary = parts.contacts.find(
++      (contact) => contact.isPrimary && !isWebFillContact(contact),
++    );
+     if (primary !== undefined) {
+       // Есть сохранённые контакты: прежние email/contactName правят основной контакт.
+       const email = prepared.email === undefined ? '' : normalizeEmail(prepared.email);
