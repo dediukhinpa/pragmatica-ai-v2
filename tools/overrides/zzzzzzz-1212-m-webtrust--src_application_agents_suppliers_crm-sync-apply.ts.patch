@@ -1,0 +1,20 @@
+--- src/application/agents/suppliers/crm-sync-apply.ts
++++ src/application/agents/suppliers/crm-sync-apply.ts
+@@ -1,6 +1,6 @@
+ import { DomainError, stableHash } from '@business-ai/core';
+ import type { Clock } from '@business-ai/core';
+-import { MAX_CONTACTS, MAX_SUPPLY_ITEMS, cardStatuses, normalizeEmail, normalizePhone, type SupplierCard, type SupplierStatus, type SupplierTerms } from '../../../domain/supplier-card';
++import { checkedContacts, MAX_CONTACTS, MAX_SUPPLY_ITEMS, cardStatuses, normalizeEmail, normalizePhone, type SupplierCard, type SupplierStatus, type SupplierTerms } from '../../../domain/supplier-card';
+ import { MAX_SUPPLIER_LOCATIONS, MAX_SUPPLIER_OFFERINGS } from '../../../domain/supplier-card-extra';
+ import { normalizeSupplierName } from '../../../domain/shortlist';
+ import { enrichOrCreateSupplier, prepareFields, type DomainIndex, type EnrichmentFields, type EnrichmentOptions, type EnrichmentOutcome, type EnrichmentSource, type EnrichmentSuppliers } from './card-enrichment';
+@@ -234,7 +234,8 @@
+   card: Pick<SupplierCard, 'contacts'>,
+   incoming: readonly IncomingContact[] | undefined,
+ ): { append: IncomingContact[]; skipped: number } {
+-  const known = contactKeys(card.contacts);
++  // patch-172: контакт из интернета не мешает CRM: такой же из CRM ложится и подтверждает его.
++  const known = contactKeys(checkedContacts(card.contacts));
+   const fresh: IncomingContact[] = [];
+   for (const contact of incoming ?? []) {
+     const keys = [...contactKeys([contact])];

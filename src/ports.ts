@@ -16,6 +16,7 @@ import { PostgresSupplierPriceScripts } from './kit/adapters/postgres/supplier-p
 import { PostgresSupplierQuoteRepository } from './kit/adapters/postgres/supplier-quote-repository';
 import { PostgresSupplierRatingCache } from './kit/adapters/postgres/supplier-rating-cache';
 import { PostgresSupplierRepository } from './kit/adapters/postgres/supplier-repository';
+import { pgSupplierSiteOwners, type SupplierSiteOwners } from './supplier-site-owners';
 import type { KnowledgeSearch } from './kit/ports/knowledge-search.owned';
 import type { ContractNumbering } from './kit/ports/contract-numbering';
 import type { ImportStaging } from './kit/ports/import-staging';
@@ -53,6 +54,8 @@ export interface PragmatikaPorts {
   readonly pairNotes: PairNoteStore;
   /** Поиск по базе знаний с областью проекта (раздел поставщиков, один поставщик). */
   readonly knowledge: KnowledgeSearch;
+  /** Карточки с тем же сайтом (patch-171, запись найденного в карточки); нет - проход по базе. */
+  readonly supplierSiteOwners?: SupplierSiteOwners | undefined;
 }
 
 /** Что нужно сборке портов от платформы: пул БД и платформенная часть конфигурации. */
@@ -74,6 +77,7 @@ export function buildPragmatikaPorts(env: PragmatikaPortsEnv): PragmatikaPorts {
   });
   return {
     suppliers: new PostgresSupplierRepository(db),
+    supplierSiteOwners: pgSupplierSiteOwners(db),
     prices: new PostgresPriceRepository(db, {
       embedder,
       minCosine: config.project.PRICE_SEARCH_MIN_COSINE,

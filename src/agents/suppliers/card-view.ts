@@ -18,6 +18,9 @@ import {
   type DuplicateMatch,
   type SupplierCard,
   type SupplierContact,
+  webMarkNote,
+  webMarkOf,
+  type WebMarkField,
 } from '../../kit/domain/supplier-card';
 import {
   LOCATION_KIND_LABELS,
@@ -435,10 +438,19 @@ const NOT_SET = 'не указано';
  * Карточка «как будет сохранена»: текст показа. `header` - первая строка (что делаем).
  * Пустые разделы не выводятся, кроме названия.
  */
+/**
+ * Сайт или срок карточки; записанный дозаполнением из интернета и не исправленный человеком -
+ * с пометкой «из интернета, не проверено», страницей и датой (174, `webMarks`).
+ */
+function webNoted(card: SupplierCard, field: WebMarkField, value: string): string {
+  const mark = webMarkOf(card, field);
+  return mark === undefined ? value : `${value} (${webMarkNote(mark)})`;
+}
+
 export function describeSupplierCard(card: SupplierCard, header: string): string {
   const lines: string[] = [header, `Название: ${card.name === '' ? NOT_SET : card.name}`];
   if (card.inn !== undefined) lines.push(`ИНН: ${card.inn}`);
-  if (card.website !== undefined) lines.push(`Сайт: ${card.website}`);
+  if (card.website !== undefined) lines.push(`Сайт: ${webNoted(card, 'website', card.website)}`);
   lines.push(`Тип поставщика: ${statusesLabel(card)}`);
   if (card.contacts.length > 0) {
     lines.push('Контакты:', ...card.contacts.map(describeContact));
@@ -451,7 +463,12 @@ export function describeSupplierCard(card: SupplierCard, header: string): string
     ['Оплата', card.terms.payment],
     ['Доставка', card.terms.delivery],
     ['Минимальная партия', card.terms.minBatch],
-    ['Сроки', card.terms.leadTime],
+    [
+      'Сроки',
+      card.terms.leadTime === undefined
+        ? undefined
+        : webNoted(card, 'leadTime', card.terms.leadTime),
+    ],
     ['Дополнительная скидка (условия)', card.terms.discounts],
   ];
   for (const [label, value] of terms) {

@@ -1,0 +1,44 @@
+--- src/application/agents/suppliers/card-view.ts
++++ src/application/agents/suppliers/card-view.ts
+@@ -1,5 +1,5 @@
+ import { DOCUMENT_FLOW_LABELS, MATERIAL_KIND_LABELS, MATERIAL_KINDS, PACKAGING_KIND_LABELS, PACKAGING_PRICING_LABELS, SUPPLIER_FULL_TEXT_FIELDS, SUPPLIER_KIND_LABELS, TRAINING_FORMAT_LABELS, type SupplierFullParts, type SupplierFullTextKey, type SupplierTurnoverYear } from '../../../domain/supplier-card-full';
+-import { CONTACT_ROLE_LABELS, DUPLICATE_REASON_LABELS, statusesLabel, type DuplicateMatch, type SupplierCard, type SupplierContact } from '../../../domain/supplier-card';
++import { CONTACT_ROLE_LABELS, DUPLICATE_REASON_LABELS, statusesLabel, type DuplicateMatch, type SupplierCard, type SupplierContact, webMarkNote, webMarkOf, type WebMarkField } from '../../../domain/supplier-card';
+ import { LOCATION_KIND_LABELS, LOCATION_TEXT_FIELDS, LOCATION_TEXT_KEYS, OFFERING_KIND_LABELS, OFFERING_TEXT_FIELDS, OFFERING_TEXT_KEYS, type SupplierLocation, type SupplierOffering } from '../../../domain/supplier-card-extra';
+ import { REQUISITE_FIELDS, REQUISITE_LABELS } from '../../../domain/requisites';
+ import { VAT_MODE_LABELS } from '../../../domain/supplier-card-values';
+@@ -407,10 +407,19 @@
+  * Карточка «как будет сохранена»: текст показа. `header` - первая строка (что делаем).
+  * Пустые разделы не выводятся, кроме названия.
+  */
++/**
++ * Сайт или срок карточки; записанный дозаполнением из интернета и не исправленный человеком -
++ * с пометкой «из интернета, не проверено», страницей и датой (174, `webMarks`).
++ */
++function webNoted(card: SupplierCard, field: WebMarkField, value: string): string {
++  const mark = webMarkOf(card, field);
++  return mark === undefined ? value : `${value} (${webMarkNote(mark)})`;
++}
++
+ export function describeSupplierCard(card: SupplierCard, header: string): string {
+   const lines: string[] = [header, `Название: ${card.name === '' ? NOT_SET : card.name}`];
+   if (card.inn !== undefined) lines.push(`ИНН: ${card.inn}`);
+-  if (card.website !== undefined) lines.push(`Сайт: ${card.website}`);
++  if (card.website !== undefined) lines.push(`Сайт: ${webNoted(card, 'website', card.website)}`);
+   lines.push(`Тип поставщика: ${statusesLabel(card)}`);
+   if (card.contacts.length > 0) {
+     lines.push('Контакты:', ...card.contacts.map(describeContact));
+@@ -423,7 +432,12 @@
+     ['Оплата', card.terms.payment],
+     ['Доставка', card.terms.delivery],
+     ['Минимальная партия', card.terms.minBatch],
+-    ['Сроки', card.terms.leadTime],
++    [
++      'Сроки',
++      card.terms.leadTime === undefined
++        ? undefined
++        : webNoted(card, 'leadTime', card.terms.leadTime),
++    ],
+     ['Дополнительная скидка (условия)', card.terms.discounts],
+   ];
+   for (const [label, value] of terms) {

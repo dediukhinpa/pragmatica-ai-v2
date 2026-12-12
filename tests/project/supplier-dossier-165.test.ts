@@ -238,8 +238,14 @@ describe('досье по показанному списку', () => {
           ]),
         );
       },
+      // patch-172: сводка записи в карточки - отдельной строкой в чат после файла.
+      summaryFor: async () => 'Найденное в интернете записано в карточки у 1 из 2 поставщиков',
     };
     await send(turn('op-2'));
+    const texts = deps.chat.outbox.flatMap((record) =>
+      record.message === undefined ? [] : [record.message.text],
+    );
+    expect(texts.at(-1)).toBe('Найденное в интернете записано в карточки у 1 из 2 поставщиков');
     expect(asked).toEqual([REQUEST_ID]);
     expect(dossiers().at(-1)).toContain('https://page.test/s1');
     expect(dossiers().at(-1)).toContain('срок-s2');
@@ -437,6 +443,7 @@ describe('дозаполнение в файле карточек (patch-167)', 
         await gate;
         return inner.linesFor(context, requestId, entries);
       },
+      summaryFor: async () => 'Найденное в интернете записано в карточки у 1 из 2 поставщиков',
     };
     await show(turn('op-1'));
     expect(cardFiles()).toHaveLength(1);
@@ -452,7 +459,11 @@ describe('дозаполнение в файле карточек (patch-167)', 
     expect(row).toContain('zakaz@example.test');
     expect(file.split('\n').find((line) => line.startsWith('МеталлТорг;'))).not.toContain(
       'zakaz@',
+    );    // patch-172: после второго файла - строка-сводка записи в карточки.
+    const texts = deps.chat.outbox.flatMap((record) =>
+      record.message === undefined ? [] : [record.message.text],
     );
+    expect(texts.at(-1)).toBe('Найденное в интернете записано в карточки у 1 из 2 поставщиков');
   });
 
   test('в дозаполнение идут только показанные строки списка', async () => {

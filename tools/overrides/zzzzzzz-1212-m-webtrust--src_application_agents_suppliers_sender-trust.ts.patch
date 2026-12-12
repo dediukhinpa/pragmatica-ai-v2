@@ -1,0 +1,18 @@
+--- src/application/agents/suppliers/sender-trust.ts
++++ src/application/agents/suppliers/sender-trust.ts
+@@ -1,4 +1,4 @@
+-import { normalizeEmail, type SupplierCard } from '../../../domain/supplier-card';
++import { checkedContacts, normalizeEmail, type SupplierCard } from '../../../domain/supplier-card';
+ import { FREE_MAIL_DOMAINS, emailDomain } from './mail-domains';
+ 
+ /**
+@@ -75,7 +75,8 @@
+ export function cardSenderView(card: SupplierCard): CardSenderView {
+   const addresses = new Set<string>();
+   const domains = new Set<string>();
+-  for (const contact of card.contacts) {
++  // patch-172: адрес, записанный из интернета без проверки сотрудником, доверия не даёт.
++  for (const contact of checkedContacts(card.contacts)) {
+     if (contact.email === undefined || contact.email.trim() === '') continue;
+     const address = normalizeEmail(contact.email);
+     addresses.add(address);

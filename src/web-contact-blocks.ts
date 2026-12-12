@@ -448,24 +448,30 @@ export function ancestorOf(
   return path[index] ?? block;
 }
 
-/** Страница без разметки (текст): строки - каждая в корне, областей и ссылок нет. */
+/**
+ * Страница без разметки (текст): абзац (строки до пустой) - свой блок под корнем; областей и
+ * ссылок нет.
+ */
 export function parseText(text: string): ParsedPage {
-  const lines = text
-    .split(/\r?\n/u)
-    .map((line) => line.replace(/\s+/gu, ' ').trim())
-    .filter((line) => line !== '')
-    .slice(0, MAX_LINES)
-    .map(
-      (line): BlockLine => ({
+  const lines: BlockLine[] = [];
+  const parents: number[] = [-1];
+  for (const paragraph of text.split(/\r?\n\s*\r?\n/u)) {
+    const block = parents.length;
+    parents.push(0);
+    for (const raw of paragraph.split(/\r?\n/u)) {
+      const line = raw.replace(/\s+/gu, ' ').trim();
+      if (line === '' || lines.length >= MAX_LINES) continue;
+      lines.push({
         text: line.slice(0, MAX_LINE_CHARS),
-        block: 0,
+        block,
         heading: false,
         pageHeading: false,
         regions: [],
         links: [],
-      }),
-    );
-  return { lines, parents: [-1], orgs: [] };
+      });
+    }
+  }
+  return { lines, parents, orgs: [] };
 }
 
 /** Разметка страниц читателя проекта: по объекту страницы, без общего реестра. */
