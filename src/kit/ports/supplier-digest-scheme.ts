@@ -1,5 +1,5 @@
 import type { ToolContext, WebPage, WebPageReadHost } from '@business-ai/core';
-import type { SiteBlock } from '../domain/shortlist-web-details';
+import type { SchemeSiteBlock } from '../domain/shortlist-web-details';
 
 /**
  * Схема чтения сайта поставщика для сводки п.5 (patch-140). Включается флагом
@@ -20,7 +20,7 @@ export type SupplierDigestPagesStage =
   | 'embed';
 
 /** Чем сайт закрыт от чтения (patch-147, `SiteBlock`): заглушка защиты от роботов или оболочка. */
-export type SupplierDigestSiteBlock = SiteBlock;
+export type SupplierDigestSiteBlock = SchemeSiteBlock;
 
 /** Что известно о кандидате к моменту сводки. */
 export interface SupplierDigestPagesInput {

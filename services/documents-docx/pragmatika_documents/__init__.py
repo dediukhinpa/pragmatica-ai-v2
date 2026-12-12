@@ -1,7 +1,8 @@
 """Проектные маршруты `/docx/*` поверх платформенного сервиса документов (`documents`).
 
 Платформенный образ `bai-documents` не содержит договорных маршрутов Прагматики
-(`/docx/amend`, `/docx/party-block`, `/docx/replace-signatory`, `/docx/classify`). Этот пакет
+(`/docx/amend`, `/docx/party-block`, `/docx/replace-signatory`, `/docx/remove-seal`,
+`/docx/classify`). Этот пакет
 добавляет их, не копируя платформенные файлы: `create_app` платформы вызывается как есть, а
 маршруты регистрируются на полученном приложении (см. `app.py`).
 """

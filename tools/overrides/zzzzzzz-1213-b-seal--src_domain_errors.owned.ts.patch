@@ -1,0 +1,25 @@
+--- src/domain/errors.owned.ts
++++ src/domain/errors.owned.ts
+@@ -131,3 +131,22 @@
+     this.name = 'OwnSignatoryRefusedError';
+   }
+ }
++/**
++ * Причины отказа убрать «М.П.» поставщика из шаблона (коды сервиса документов): отметку не
++ * отнести к стороне, после правки отметка поставщика осталась, изменились номера документа;
++ * `service_outdated` - в сервисе документов нет маршрута (выкатка по частям).
++ */
++export const SELLER_SEAL_REFUSALS = [
++  'seal_ambiguous',
++  'seal_left',
++  'verification_failed',
++  'service_outdated',
++] as const;
++export type SellerSealRefusal = (typeof SELLER_SEAL_REFUSALS)[number];
++/** «М.П.» поставщика из шаблона убрать нельзя: документ не собирается, причина в `reason`. */
++export class SellerSealRefusedError extends DomainError {
++  constructor(readonly reason: SellerSealRefusal) {
++    super('conflict', `Отметка М.П. поставщика в шаблоне не убрана: ${reason}.`);
++    this.name = 'SellerSealRefusedError';
++  }
++}

@@ -1,4 +1,8 @@
-import { ContractAmendRefusedError, OwnSignatoryRefusedError } from '../../domain/errors.owned';
+import {
+  ContractAmendRefusedError,
+  OwnSignatoryRefusedError,
+  SellerSealRefusedError,
+} from '../../domain/errors.owned';
 import type {
   AmendContractRequest,
   AmendedContract,
@@ -8,6 +12,7 @@ import type {
   ConvertedFrom,
   OwnRequisites,
   OwnSignatoryForms,
+  RemoveSellerSealResult,
   ReplaceSignatoryResult,
 } from '../../ports/contract-amender';
 
@@ -78,6 +83,36 @@ function extensionOf(fileName: string): string {
 
 function convertedFromName(fileName: string): ConvertedFrom | null {
   return CONVERTED_EXTENSIONS[extensionOf(fileName)] ?? null;
+}
+
+/** Отметка «М.П.» заглавными (как в сервисе документов): строчное «м.п.» - метр погонный. */
+const SEAL = /\(?(?<![\p{L}\d_])[МM]\.\s?[ПP]\.?(?![\p{L}\d_])\)?/gu;
+/** Метка поставщика в шаблоне: `{{seller...}}` или `{seller...}`. */
+const SELLER_LABEL = /\{\{?\s*seller\w*\s*\}\}?/u;
+/** Напечатанное ФИО: так в шаблоне названа только наша сторона. */
+const PRINTED_NAME = new RegExp(`${SHORT}|${INIT}\\s*${CAP}`, 'u');
+/** Строка без текста: пробелы, табуляции, заполнители. */
+const BLANK = /^[\s_…./\\-]*$/u;
+
+/** Сторона отметки по строке подписи; `undefined` - не разобрать (как в сервисе документов). */
+function sealSide(
+  lines: readonly string[],
+  line: number,
+  before: string,
+): 'supplier' | 'customer' | undefined {
+  let signature = before;
+  for (let index = line - 1; BLANK.test(signature) && index >= 0; index -= 1) {
+    const text = lines[index] ?? '';
+    if (BLANK.test(text)) continue;
+    const seals = [...text.matchAll(SEAL)];
+    const last = seals[seals.length - 1];
+    signature = last === undefined ? text : text.slice((last.index ?? 0) + last[0].length);
+    break;
+  }
+  const supplier = SELLER_LABEL.test(signature);
+  const customer = PRINTED_NAME.test(signature);
+  if (supplier === customer) return undefined;
+  return supplier ? 'supplier' : 'customer';
 }
 
 function linesOf(bytes: Uint8Array): string[] {
@@ -295,6 +330,41 @@ export class MemoryContractAmender implements ContractAmender {
       bytes: new TextEncoder().encode(lines.join('\n')),
       found: found.length,
       replaced: changes.length,
+      unchanged: false,
+    };
+  }
+
+  /**
+   * «М.П.» поставщика в тексте заглушки: сторона по строке подписи (метка поставщика или
+   * напечатанное ФИО) - упрощённое правило сервиса документов (`docx_seal.py`) без таблиц и
+   * заголовков сторон.
+   */
+  async removeSellerSeal(request: {
+    bytes: Uint8Array;
+    signal?: AbortSignal | undefined;
+  }): Promise<RemoveSellerSealResult> {
+    const lines = linesOf(request.bytes);
+    let removed = 0;
+    let customer = 0;
+    const result = lines.map((text, line) => {
+      let kept = '';
+      let position = 0;
+      for (const match of text.matchAll(SEAL)) {
+        const start = match.index ?? 0;
+        const side = sealSide(lines, line, text.slice(position, start));
+        if (side === undefined) throw new SellerSealRefusedError('seal_ambiguous');
+        kept += text.slice(position, start) + (side === 'customer' ? match[0] : '');
+        if (side === 'customer') customer += 1;
+        else removed += 1;
+        position = start + match[0].length;
+      }
+      return kept + text.slice(position);
+    });
+    if (removed === 0) return { bytes: request.bytes, removed, customer, unchanged: true };
+    return {
+      bytes: new TextEncoder().encode(result.join('\n')),
+      removed,
+      customer,
       unchanged: false,
     };
   }

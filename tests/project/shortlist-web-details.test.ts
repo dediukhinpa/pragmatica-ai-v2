@@ -6,8 +6,13 @@ import type { IndustrySitesSettings, ShortlistWebDetails } from '../../src/agent
 import { SHORTLIST_TIME_RESERVE_MS } from '../../src/agents/order-calc/turn-reserve';
 import type { ShortlistEntry } from '../../src/kit/domain/shortlist';
 import type { OfferingRequest } from '../../src/kit/domain/shortlist-profile';
-import type { WebDetail } from '../../src/kit/domain/shortlist-web-details';
-import { foundOnSites } from '../../src/agents/order-calc/shortlist-message';
+import { webDetailsOfKind, type WebDetail } from '../../src/kit/domain/shortlist-web-details';
+import {
+  LEAD_UNREAD_TEXT,
+  foundOnSites,
+  leadTimeText,
+  siteBlockedNotes,
+} from '../../src/agents/order-calc/shortlist-message';
 import {
   DETAILS_SUPPLIERS_PER_TURN,
   createShortlistWebDetails,
@@ -111,6 +116,8 @@ describe('сайт поставщика', () => {
         quote: LEAD_LINE,
         url: 'https://alpha.test/',
         checkedAt: world.deps.clock.now().toISOString(),
+        // 177: вид срока разбирает код.
+        lead: { stage: 'shipping' },
       },
       {
         kind: 'stock',
@@ -618,5 +625,86 @@ describe('patch-160: показ описания артикула', () => {
       'описание артикула: «Кружка Classic: объём 330 мл, белая керамика.» ' +
         '(ИЗ ИНТЕРНЕТА: alpha.test, просмотрено 10.12.2026)',
     ]);
+  });
+});
+
+/** Дата просмотра в показе: день по часам мира. */
+function shownDate(world: World): string {
+  const [year, month, day] = world.deps.clock.now().toISOString().slice(0, 10).split('-');
+  return `${day}.${month}.${year}`;
+}
+
+describe('177: срок с сайта поставщика', () => {
+  test('общий срок без названия товара берётся; вид и условие - отдельно', async () => {
+    const text = 'Наш цех работает с 2010 года.\nИзготовим любой тираж от 3 дней после оплаты.';
+    const world = await worldWith({ sites: { 'alpha.test': text } });
+    const row = await addOne(world, entry('alpha', { leadTime: undefined }));
+    const [detail] = webDetailsOfKind(row.webDetails, 'leadTime');
+    expect(detail?.quote).toBe('Изготовим любой тираж от 3 дней после оплаты.');
+    expect(detail?.lead).toEqual({ stage: 'production', condition: 'после оплаты' });
+    expect(leadTimeText(row)).toBe(
+      'изготовление (после оплаты): «Изготовим любой тираж от 3 дней после оплаты.» ' +
+        `(ИЗ ИНТЕРНЕТА: alpha.test, просмотрено ${shownDate(world)})`,
+    );
+  });
+
+  test('доставка по городу подписана доставкой, а не общим сроком', async () => {
+    const world = await worldWith({ sites: { 'alpha.test': 'Доставка по Твери 1-2 рабочих дня' } });
+    const row = await addOne(world, entry('alpha', { leadTime: undefined }));
+    expect(leadTimeText(row)).toStartWith('доставка по Твери: «Доставка по Твери');
+  });
+
+  test('две короткие цитаты - обе; две длинные - только первая (место в чате)', () => {
+    const lead = (quote: string, stage: 'production' | 'delivery') => ({
+      kind: 'leadTime' as const,
+      quote,
+      url: 'https://alpha.test/dostavka',
+      checkedAt: '2026-12-10T07:00:00.000Z',
+      lead: { stage },
+    });
+    const short = entry('alpha', {
+      leadTime: undefined,
+      webDetails: [
+        lead('Изготовление 2-3 дня.', 'production'),
+        lead('Доставка 1 день.', 'delivery'),
+      ],
+    });
+    expect(leadTimeText(short)).toContain('; доставка: «Доставка 1 день.»');
+    const long = `Изготовление 2-3 дня, ${'подробно '.repeat(14)}`;
+    const both = entry('alpha', {
+      leadTime: undefined,
+      webDetails: [
+        lead(long, 'production'),
+        lead(long.replace('Изготовление', 'Доставка'), 'delivery'),
+      ],
+    });
+    expect(leadTimeText(both)).not.toContain('; доставка');
+  });
+
+  test('сайт отдал заглушку - «не удалось прочитать», а не «нет данных»', async () => {
+    const world = await worldWith({ sites: { 'alpha.test': 'Подтвердите, что вы не робот' } });
+    const row = await addOne(world, entry('alpha', { leadTime: undefined }));
+    expect(row.siteBlocked).toBe('unread');
+    expect(leadTimeText(row)).toBe(LEAD_UNREAD_TEXT);
+    expect(siteBlockedNotes([row])).toEqual([
+      'Сайт не удалось прочитать (отказ, ограничение запросов, таймаут или заглушка), ' +
+        'посмотрите его сами: №1.',
+    ]);
+  });
+
+  test('домен истёк: строка только из интернета убирается, строка базы помечается', async () => {
+    const parked = 'Домен продаётся. Купить домен';
+    const world = await worldWith({ sites: { 'alpha.test': parked, 'beta.test': parked } });
+    const web = entry('ext-alpha', {
+      leadTime: undefined,
+      website: 'alpha.test',
+      sources: ['web'],
+    });
+    const base = entry('beta', { leadTime: undefined });
+    const list = await world.details.add(employeeContext(), [web, base], WANTED);
+    expect(list.map((row) => row.supplierId)).toEqual(['beta']);
+    expect(list[0]?.siteBlocked).toBe('parked');
+    // Сайта поставщика нет: «не удалось прочитать» не пишется, срок пуст.
+    expect(leadTimeText(list[0] ?? base)).toBe('');
   });
 });

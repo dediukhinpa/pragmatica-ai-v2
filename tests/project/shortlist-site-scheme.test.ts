@@ -127,8 +127,9 @@ describe('шорт-лист: сайт строки схемой v2', () => {
     });
     expect(row?.siteBlocked).toBe('robots');
     expect(row?.webDetails).toBeUndefined();
-    // Главная (адрес строки) и один круг чтений: дальше сайт закрыт.
-    expect(reader.calls.length).toBeLessThanOrEqual(4);
+    // Главная (адрес строки) и один круг чтений: дальше сайт закрыт. 177: ещё два чтения срока
+    // (robots.txt и главная - заглушка, дальше срок не ищется).
+    expect(reader.calls.length).toBeLessThanOrEqual(6);
   });
 
   test('висящая страница: свой предел поставщика, обрыв - не сбой сайта', async () => {
