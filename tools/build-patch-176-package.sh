@@ -419,11 +419,6 @@ for pair in "${ENV_LINES[@]}"; do
   grep -qF -- "$pair" "$OUT/OWNER-RUNBOOK.md" \
     || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$pair» (строка .env патча)"
 done
-# Опоры - значения, которые patch.sh сверяет у нового app: runbook называет их для проверки.
-for pair in "${ENV_EXPECT_DEFAULT[@]}"; do
-  grep -qF -- "$pair" "$OUT/OWNER-RUNBOOK.md" \
-    || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$pair» (значение у app после патча)"
-done
 SELF="$HERE/${BASH_SOURCE[0]##*/}"
 # array_block <ИМЯ> <файл>: строки объявления массива `ИМЯ=(...)` (одной строкой или несколькими).
 array_block() {
@@ -439,6 +434,11 @@ done
 for word in "${RUNBOOK_WORDS[@]}"; do
   grep -qF -- "$word" "$OUT/OWNER-RUNBOOK.md" \
     || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$word» (проверки, живая проверка, откат)"
+done
+# Опоры - значения, которые patch.sh сверяет у нового app: runbook называет их для проверки.
+for pair in "${ENV_EXPECT_DEFAULT[@]}"; do
+  grep -qF -- "$pair" "$OUT/OWNER-RUNBOOK.md" \
+    || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$pair» (значение у app после патча)"
 done
 
 # db/: после ревизии боя добавлены ровно MIGRATION_FILES.
