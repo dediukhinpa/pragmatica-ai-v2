@@ -147,6 +147,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/kit/ports/contract-amender.ts',
   'src/seal-request-intent.ts',
   'src/seal-confirmations.ts',
+  'src/turn-captions.ts',
   'src/intent-strictness.ts',
   'src/whole-file-reading.ts',
   'src/agents/order-calc/request-title.ts',
