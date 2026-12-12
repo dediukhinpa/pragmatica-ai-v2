@@ -52,6 +52,7 @@ import type {
   WebQueryPlanner,
 } from '../../kit/ports/web-candidate-model';
 import type { SupplierDigestScheme } from '../../kit/ports/supplier-digest-scheme';
+import type { CardFitChecker } from '../../card-fit-check';
 
 /** Идентификатор агента «Поиск поставщика (ИИ агент)». */
 export const ORDER_CALC_AGENT_ID = 'order-calc';
@@ -244,6 +245,12 @@ export interface OrderCalcDeps extends HandoffCapable,
    * псевдонимизатором, `direct` - маршрут страниц сайтов без него. Только для журнала пачек.
    */
   priceRelevanceRoute?: 'main' | 'direct' | undefined;
+  /**
+   * Проверка спорных карточек подбора моделью (`SUPPLIER_CARD_FIT_MODEL_ENABLED`): у записи
+   * карточки есть назначение или материал, а в позиции их нет. Не задано - такие карточки
+   * остаются, как прежде.
+   */
+  cardFit?: CardFitChecker | undefined;
   /**
    * Подбор контрактных предложений карточек по виду товара (patch-145,
    * `CONTRACT_OFFER_KIND_MATCH`, только прямой маршрут): предложение, не подошедшее по прежнему

@@ -316,6 +316,12 @@ export const pragmatikaConfigSchema = z.object({
    */
   CONTRACT_OFFER_KIND_MATCH: emptyAsUnset(z.enum(['true', 'false']).default('false')),
   /**
+   * Спорные карточки подбора из базы (у записи есть назначение или материал, а в позиции их нет)
+   * проверяет модель агента «Поиск поставщика» одним вызовом на подбор. Выключено - такие
+   * карточки остаются, как прежде.
+   */
+  SUPPLIER_CARD_FIT_MODEL_ENABLED: emptyAsUnset(z.enum(['true', 'false']).default('false')),
+  /**
    * Свой тред псевдонимизатора на каждый вызов модели (patch-145) у тредов `supplier-rating`,
    * `price-file-suppliers`, `price-file-dates`, `supplier-mail-classification`,
    * `price-mail-assessment`, `supplier-reply-match`: id `<прежний id>:<uuid>`, запрос, его

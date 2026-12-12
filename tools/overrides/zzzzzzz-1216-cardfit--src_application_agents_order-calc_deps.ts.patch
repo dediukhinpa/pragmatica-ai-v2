@@ -1,0 +1,23 @@
+--- src/application/agents/order-calc/deps.ts
++++ src/application/agents/order-calc/deps.ts
+@@ -25,6 +25,7 @@
+ import type { SupplierQuoteRepository } from '../../../ports/supplier-quote-repository';
+ import type { SitePagePicker, SupplierDigester, SupplierSiteChooser, WebCandidateEnricher, WebHitClassifier, WebQueryPlanner } from '../../../ports/web-candidate-model';
+ import type { SupplierDigestScheme } from '../../../ports/supplier-digest-scheme';
++import type { CardFitChecker } from '../../card-fit-check';
+ 
+ /** Идентификатор агента «Поиск поставщика (ИИ агент)». */
+ export const ORDER_CALC_AGENT_ID = 'order-calc';
+@@ -218,6 +219,12 @@
+    */
+   priceRelevanceRoute?: 'main' | 'direct' | undefined;
+   /**
++   * Проверка спорных карточек подбора моделью (`SUPPLIER_CARD_FIT_MODEL_ENABLED`): у записи
++   * карточки есть назначение или материал, а в позиции их нет. Не задано - такие карточки
++   * остаются, как прежде.
++   */
++  cardFit?: CardFitChecker | undefined;
++  /**
+    * Подбор контрактных предложений карточек по виду товара (patch-145,
+    * `CONTRACT_OFFER_KIND_MATCH`, только прямой маршрут): предложение, не подошедшее по прежнему
+    * правилу слов, решает модель. Не задано - только правило слов, поведение прежнее.
