@@ -45,8 +45,13 @@ import { MODEL_ALIAS } from '../agents/support';
  */
 
 const THREAD = 'order/t-1952';
-const T0 = new Date('2026-12-11T06:20:00Z');
-const NOW = new Date('2026-12-11T06:22:00Z');
+/**
+ * Часы теста от текущего времени, а не от зашитой даты: обёртка пути через модель
+ * (`withThreadCardConfirm`) читает ждущие карточки по реальным часам, и показы старше срока
+ * запроса карточки (24 ч) отбрасывает - с зашитой датой тест ломался через сутки.
+ */
+const NOW = new Date(Math.floor(Date.now() / 60_000) * 60_000);
+const T0 = new Date(NOW.getTime() - 2 * 60_000);
 /** Часы теста: каждая реплика - минутой позже; показ - после реплики своего хода. */
 let tick = 0;
 const clock = (): Date => new Date(NOW.getTime() + tick * 60_000);
@@ -234,7 +239,7 @@ describe('бой 1952: шорт-лист -> «добавь 1-7» -> «да со�
     expect(new Set(confirms.map((item) => item['requestId'])).size).toBe(7);
     expect(confirms.every((item) => item['decision'] === 'save')).toBe(true);
     expect(saved).toContain('Записала «ООО «Кружки 7»» в базу.');
-    expect(await openCardTokens(store, THREAD)).toEqual([]);
+    expect(await openCardTokens(store, THREAD, clock())).toEqual([]);
     // Повторное «да, все»: ждущих нет - ход модели, ничего не продублировано.
     expect(await turn(scripted, 'да, все')).toBe('Ок.');
     expect(confirms).toHaveLength(7);
@@ -318,7 +323,7 @@ describe('мутации записи из кода: без строгого с�
       const scripted = scriptedRuntime(declaration, {}, replies);
       await turn(scripted, text);
       expect(confirms.filter((item) => item['decision'] === 'save')).toEqual([]);
-      expect(await openCardTokens(store, THREAD)).toHaveLength(2);
+      expect(await openCardTokens(store, THREAD, clock())).toHaveLength(2);
     });
   }
 
@@ -573,7 +578,7 @@ describe('путь через модель: повтор confirmSupplierRequest 
     // Первый вызов исполнен, повторы - из хранилища ключей, на 4-м ход остановлен вопросом.
     expect(confirms).toHaveLength(1);
     expect(result.status).toBe('suspended');
-    expect(await openCardTokens(store, THREAD)).toHaveLength(3);
+    expect(await openCardTokens(store, THREAD, clock())).toHaveLength(3);
   });
 
   test('с обёрткой: без id при нескольких карточках - перечень, повтора нет', async () => {
@@ -585,7 +590,7 @@ describe('путь через модель: повтор confirmSupplierRequest 
     expect(error).toBeInstanceOf(DomainError);
     expect(String((error as Error).message)).toContain('Ждут ответа 2 карточек');
     expect(confirms).toEqual([]);
-    const [first] = await openCardTokens(store, THREAD);
+    const [first] = await openCardTokens(store, THREAD, clock());
     await tool?.execute({ requestId: first?.token, decision: 'save' }, {}, context);
     expect(confirms).toHaveLength(1);
     // Одна ждущая - без id идёт в инструмент как раньше.

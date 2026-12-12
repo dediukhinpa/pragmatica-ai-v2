@@ -30,6 +30,17 @@ export function captionOf(turnText: string): string {
   return turnText.slice(0, match.index).trim();
 }
 
+/**
+ * Строка текста сотрудника, которой стала реплика истории: обычная реплика - она сама, ход с
+ * файлом - его подпись (`captionOf`, её дописывает `recordTurnCaptions`), файл без подписи -
+ * `undefined` (в тексте сотрудника такой строки нет).
+ */
+export function employeeLineOf(turnText: string): string | undefined {
+  if (!FILE_NOTICE_LINE.test(turnText)) return turnText;
+  const caption = captionOf(turnText);
+  return caption === '' ? undefined : caption;
+}
+
 /** Что нужно сверке, чтобы дописать подписи: поиск по истории и часы. */
 export interface TurnCaptionSource {
   history: ConversationHistorySearch;
