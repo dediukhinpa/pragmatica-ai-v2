@@ -61,6 +61,7 @@ import { refineWebHits } from './web-hits';
 import { filterRelevantPrices, type GradedPriceRow } from './price-relevance';
 import { keepRelatedRows } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
+import { cardFitsItem } from '../../product-phrase';
 
 /** Код причины недоступности, если ошибка не доменная. */
 const UNEXPECTED_REASON = 'unexpected';
@@ -300,7 +301,10 @@ async function findCards(
   }
   const found = new Map<string, CardMatch>();
   for (const card of (await Promise.all(calls)).flat()) {
-    if (cardMatchesProduct(card, phrases)) {
+    // Слово совпало - нужен ещё предмет позиции с его определениями (разбор order/2466:
+    // «наполнители для диффузоров» нашлись на «бумажный наполнитель для упаковки»). Запросы
+    // поиска позиции - её синонимы («худи» к «толстовкам»): сверяются тоже (разбор e7aa359).
+    if (cardMatchesProduct(card, phrases) && cardFitsItem(card, query, shortQueries)) {
       found.set(card.id, { card });
       continue;
     }

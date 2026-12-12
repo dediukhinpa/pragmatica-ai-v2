@@ -1,0 +1,417 @@
+/**
+ * Фраза товара позиции: предмет (главное слово) и его определения (разбор order/2466). Карточка
+ * базы подходит позиции, только если в ней есть сам предмет, а при определениях - и хотя бы одно
+ * из них: «наполнители для ароматических диффузоров» не подходят к «бумажному наполнителю для
+ * упаковки» по одному общему слову. Правило грамматическое: ни товаров, ни поставщиков в нём нет.
+ */
+import { normalizeProductName } from './kit/domain/price-diff';
+import { SERVICE_WORDS, wordStartMatches } from './kit/domain/product-search';
+import { cityMentions, placeTokens, regionMentions } from './ru-places';
+
+/** Предмет и определения позиции в виде основ (без окончаний). */
+export interface ProductPhrase {
+  /** Основа главного слова; `undefined` - предмет не выделен (правило не применяется). */
+  head: string | undefined;
+  /** Главное слово общее («товар», «изделие»): тогда предмет задают определения. */
+  generic: boolean;
+  /** Основы определений: прилагательные и дополнения предмета («для упаковки», «из кожи»). */
+  qualifiers: string[];
+  /** Из них назначение («для упаковки», «под чай», «на паспорт»). */
+  purposes: string[];
+  /** Из них материал («из кожи»). */
+  materials: string[];
+}
+
+/**
+ * Слова обращения и заявки, а не товара: «поставщик бумажного наполнителя», «нужны ...»,
+ * «обязательно в Екатеринбурге». Предмет ищется после них.
+ */
+const REQUEST_WORDS: ReadonlySet<string> = new Set([
+  'поставщик', 'поставщика', 'поставщики', 'поставщиков', 'производитель', 'производителя',
+  'производители', 'производителей', 'изготовитель', 'изготовителя', 'изготовители',
+  'изготовителей', 'компания', 'компании', 'фирма', 'фирмы', 'нужен', 'нужна', 'нужно', 'нужны',
+  'найти', 'найдите', 'найди', 'ищем', 'ищу', 'требуется', 'требуются', 'купить', 'закупить',
+  'заказать', 'закупка', 'закупку', 'обязательно', 'только', 'строго', 'исключительно',
+  'желательно', 'город', 'городе', 'регион', 'регионе', 'области', 'область', 'края', 'край',
+  'обл', 'г', 'гор',
+]);
+
+/**
+ * Общие слова предмета: сами по себе товар не называют, предмет задают определения
+ * («изделия из кожи», «набор конфитюров», «модель 220, сапоги детские»).
+ */
+const GENERIC_HEAD_WORDS: readonly string[] = [
+  'товар', 'изделие', 'продукция', 'продукт', 'позиция', 'вещь', 'материал', 'набор',
+  'комплект', 'ассорти', 'модель', 'артикул',
+  // Работа над товаром: «производство коробок», «пошив футболок» - предмет в дополнении.
+  'производство', 'изготовление', 'пошив', 'аренда', 'услуга', 'продажа', 'поставка',
+];
+/**
+ * Основы нанесения: «с логотипом», «с печатью» - не свойство товара, а услуга поверх него;
+ * определением предмета не считаются (как в признаках нанесения `request-supply-kind`).
+ */
+const BRANDING_STEMS: readonly string[] = [
+  'логотип', 'лого', 'нанес', 'нанос', 'персонал', 'персониф', 'брендир', 'гравир', 'печат',
+  'вышив', 'символик', 'принт', 'тиснен',
+];
+
+/** Предлоги назначения: «для упаковки», «под чай», «на паспорт». */
+const PURPOSE_LINKS: ReadonlySet<string> = new Set(['для', 'под', 'на']);
+/** Предлог материала: «из кожи». */
+const MATERIAL_LINKS: ReadonlySet<string> = new Set(['из']);
+/** Прочие предлоги-определения: «с крышкой». */
+const FEATURE_LINKS: ReadonlySet<string> = new Set(['с', 'со']);
+/** Предлоги места и тары: «в банках», «по городу» - не определение товара. */
+const OUTER_LINKS: ReadonlySet<string> = new Set(['в', 'во', 'по', 'от', 'до', 'к']);
+/** Союзы и знаки перечня: «тапочки и обувь», «рюкзаки, сумки» - несколько товаров. */
+/** Знаки, закрывающие дополнение с предлогом. */
+const CLAUSE_BREAK = /[,;:()]/u;
+const LIST_SPLIT = /\s+(?:и|или)\s+|[,;:/()|]+/u;
+
+/** Окончания прилагательных и причастий (именительный и косвенные падежи). */
+const ADJECTIVE_END =
+  /(?:ый|ой|ая|яя|ое|ее|ые|ого|его|ому|ему|ыми|ими|ым|им|ых|их|ую|юю|ою|ею)$/u;
+/**
+ * «-ий»/«-ие» - прилагательное только после этих букв («мягкий», «большие», «внешние»), не
+ * «изделие», «украшение», «гений».
+ */
+const ADJECTIVE_SOFT_END = /(?:[кгхжчшщ]ий|[кгхжчшщ]ие|[^еаяо]ний|[^еаяо]ние)$/u;
+/** Окончания существительных, от длинных к коротким. */
+const NOUN_ENDINGS = [
+  'ями', 'ами', 'иям', 'иях', 'ией', 'ях', 'ах', 'ов', 'ев', 'ей', 'ом', 'ем', 'ой', 'ью', 'ия',
+  'ие', 'ий', 'ья', 'ье', 'ам', 'ям', 'а', 'я', 'о', 'е', 'ы', 'и', 'у', 'ю', 'ь', 'й',
+];
+const ADJECTIVE_ENDINGS = [
+  'ого', 'его', 'ому', 'ему', 'ыми', 'ими', 'ый', 'ий', 'ой', 'ая', 'яя', 'ое', 'ее', 'ые', 'ие',
+  'ым', 'им', 'ых', 'их', 'ую', 'юю', 'ою', 'ею',
+];
+/** Короче этой основы слово не сравнивается (одиночные буквы, «г», «см»). */
+const MIN_STEM = 3;
+/** Слово короче этого не бывает прилагательным с полным окончанием («ой», «мой»). */
+const MIN_ADJECTIVE_LENGTH = 5;
+/** От этой длины основы допускается чередование в конце («бумаг» - «бумаж»). */
+const LOOSE_STEM_MIN = 5;
+/** Насколько длиннее основы может быть слово карточки при сравнении коротких основ. */
+const SHORT_STEM_TAIL = 3;
+/** Сколько определений берётся из позиции (дальше обычно размеры и пояснения). */
+const QUALIFIERS_MAX = 6;
+
+/** Слова перед названием места: «в», «из», «г.» - после них слово-город точно место. */
+const PLACE_MARKERS: ReadonlySet<string> = new Set(['в', 'во', 'из', 'г', 'гор', 'город']);
+
+const CYRILLIC_WORD = /^[а-я]+$/u;
+const WORD_SPLIT = /[^\p{L}\p{N}]+/u;
+
+/** Слово текста и его положение в нормализованной строке. */
+interface PhraseWord {
+  word: string;
+  start: number;
+}
+
+const WORD = /[\p{L}\p{N}]+/gu;
+
+/** Слова текста: нижний регистр, без «ё». */
+function wordsOf(text: string): string[] {
+  return normalizeProductName(text)
+    .split(WORD_SPLIT)
+    .filter((word) => word !== '');
+}
+
+function isAdjective(word: string): boolean {
+  if (Array.from(word).length < MIN_ADJECTIVE_LENGTH) return false;
+  return ADJECTIVE_END.test(word) || ADJECTIVE_SOFT_END.test(word);
+}
+
+/** Основа слова: без окончания, но не короче `MIN_STEM`. */
+export function phraseStem(word: string): string {
+  const endings = isAdjective(word) ? ADJECTIVE_ENDINGS : NOUN_ENDINGS;
+  for (const ending of endings) {
+    if (word.endsWith(ending) && word.length - ending.length >= MIN_STEM) {
+      return word.slice(0, -ending.length);
+    }
+  }
+  return word;
+}
+
+/** Длина общего начала двух строк. */
+function commonPrefix(a: string, b: string): number {
+  let length = 0;
+  while (length < a.length && length < b.length && a[length] === b[length]) length += 1;
+  return length;
+}
+
+/**
+ * Слово карточки - форма той же основы: начинается с неё (короткая основа - лишь с окончанием,
+ * иначе «мед» нашёл бы «медаль»), а длинная допускает чередование последней буквы основы.
+ */
+function stemMatchesWord(stem: string, word: string): boolean {
+  if (stem.length <= MIN_STEM) {
+    return word.startsWith(stem) && word.length <= stem.length + SHORT_STEM_TAIL;
+  }
+  if (word.startsWith(stem)) return true;
+  return stem.length >= LOOSE_STEM_MIN && commonPrefix(stem, word) >= stem.length - 1;
+}
+
+/**
+ * Начала слов, входящих в названия мест (город, субъект): это не товар. Город, чьё имя - обычное
+ * слово («Мирный», «Орёл»), считается местом только после предлога или «г.».
+ */
+function placeWordStarts(text: string): Set<number> {
+  const tokens = placeTokens(text);
+  const found = new Set<number>();
+  const mark = (from: number, to: number): void => {
+    for (let at = from; at < to; at += 1) {
+      const token = tokens[at];
+      if (token !== undefined) found.add(token.start);
+    }
+  };
+  for (const mention of cityMentions(tokens)) {
+    const before = tokens[mention.from - 1]?.norm ?? '';
+    const marked = PLACE_MARKERS.has(before);
+    if (marked || mention.cities.some((form) => !form.city.needsMarker)) {
+      mark(mention.from, mention.to);
+    }
+  }
+  for (const mention of regionMentions(tokens)) mark(mention.from, mention.to);
+  return found;
+}
+
+/** Слово может быть предметом или определением: кириллица, не служебное, не короче основы. */
+function isContentWord(word: string): boolean {
+  return (
+    CYRILLIC_WORD.test(word) &&
+    word.length >= MIN_STEM &&
+    !SERVICE_WORDS.has(word) &&
+    !REQUEST_WORDS.has(word)
+  );
+}
+
+/** Вид определения: прилагательное или «с ...», назначение, материал. */
+type QualifierSlot = 'attribute' | 'purpose' | 'material';
+
+function slotOf(link: string): QualifierSlot | 'outer' | undefined {
+  if (OUTER_LINKS.has(link)) return 'outer';
+  if (PURPOSE_LINKS.has(link)) return 'purpose';
+  if (MATERIAL_LINKS.has(link)) return 'material';
+  if (FEATURE_LINKS.has(link)) return 'attribute';
+  return undefined;
+}
+
+/**
+ * Разбор позиции: первое существительное после слов заявки - предмет, прилагательные и
+ * дополнения с «для/под/на/из/с» - определения (назначение и материал помечаются отдельно).
+ * Слова мест и всё после «в/по» (тара, доставка) определениями не считаются. Нет кириллического
+ * существительного - предмет не выделен (бренд, артикул): действует прежнее правило совпадения.
+ */
+export function productPhrase(name: string): ProductPhrase {
+  const text = normalizeProductName(name);
+  const words: PhraseWord[] = [...text.matchAll(WORD)].map((match) => ({
+    word: match[0],
+    start: match.index,
+  }));
+  const places = placeWordStarts(text);
+  let head: string | undefined;
+  const qualifiers: string[] = [];
+  const purposes: string[] = [];
+  const materials: string[] = [];
+  // Вид текущего дополнения: после «в/по» до следующего предлога-определения - не товар.
+  let slot: QualifierSlot | 'outer' = 'attribute';
+  let previousEnd = 0;
+  for (const { word, start } of words) {
+    // Знак препинания закрывает дополнение: «для упаковки, белый» - «белый» снова признак.
+    if (CLAUSE_BREAK.test(text.slice(previousEnd, start))) slot = 'attribute';
+    previousEnd = start + word.length;
+    const link = slotOf(word);
+    if (link !== undefined) {
+      slot = link;
+      continue;
+    }
+    if (slot === 'outer' || places.has(start) || !isContentWord(word)) continue;
+    if (BRANDING_STEMS.some((branding) => word.startsWith(branding))) continue;
+    const stem = phraseStem(word);
+    if (head === undefined && slot === 'attribute' && !isAdjective(word)) {
+      head = stem;
+      continue;
+    }
+    if (qualifiers.includes(stem) || stem === head) continue;
+    if (qualifiers.length >= QUALIFIERS_MAX) continue;
+    qualifiers.push(stem);
+    if (slot === 'purpose') purposes.push(stem);
+    if (slot === 'material') materials.push(stem);
+  }
+  return {
+    head,
+    generic: head !== undefined && genericHeads().has(head),
+    qualifiers,
+    purposes,
+    materials,
+  };
+}
+
+let genericCache: ReadonlySet<string> | undefined;
+
+/** Основы общих слов предмета (считаются один раз тем же `phraseStem`). */
+function genericHeads(): ReadonlySet<string> {
+  genericCache ??= new Set(GENERIC_HEAD_WORDS.map(phraseStem));
+  return genericCache;
+}
+
+/** Есть ли основа среди слов текста. */
+function hasStem(stem: string, words: readonly string[]): boolean {
+  return words.some((word) => stemMatchesWord(stem, word));
+}
+
+/** Сколько разобранных записей карточек помнить (одни и те же категории у многих позиций). */
+const ENTRY_CACHE_MAX = 4000;
+const entryCache = new Map<string, ProductPhrase>();
+
+/** Разбор записи карточки с памятью: при переполнении память очищается целиком. */
+function entryPhrase(text: string): ProductPhrase {
+  const known = entryCache.get(text);
+  if (known !== undefined) return known;
+  if (entryCache.size >= ENTRY_CACHE_MAX) entryCache.clear();
+  const parsed = productPhrase(text);
+  entryCache.set(text, parsed);
+  return parsed;
+}
+
+/** Две основы предмета - одно слово (с беглой гласной: «подарок» - «подарк»). */
+function sameHead(a: string, b: string): boolean {
+  if (a === b) return true;
+  const shorter = Math.min(a.length, b.length);
+  if (shorter < LOOSE_STEM_MIN) return stemMatchesWord(a, b) || stemMatchesWord(b, a);
+  return commonPrefix(a, b) >= shorter - 1;
+}
+
+/** Есть ли общее определение в двух списках основ. */
+function shareStems(wanted: readonly string[], words: readonly string[]): boolean {
+  return wanted.some((stem) => hasStem(stem, words));
+}
+
+/**
+ * Определения записи противоречат позиции, если у обеих есть назначение (или материал), и
+ * общего нет - «наполнители для диффузоров» против «наполнителя для упаковки».
+ * Различие только в прилагательных не противоречие («футболки мужские» и «футболки из
+ * хлопка», «кружки белые» и «для сублимации»): правило «узкая запись без общего прилагательного»
+ * отсекало 9 из 13 настоящих пар (разбор 87a6214); лишняя запись в выдаче - меньший вред.
+ * Голая запись («наполнители») и запись только с прилагательными («домашние тапочки») не
+ * противоречат: требование общего прилагательного теряло настоящих поставщиков (замер).
+ */
+function conflicts(phrase: ProductPhrase, own: ProductPhrase, words: readonly string[]): boolean {
+  const clash = (mine: readonly string[], theirs: readonly string[]): boolean =>
+    mine.length > 0 && theirs.length > 0 && !shareStems(mine, words);
+  return clash(phrase.purposes, own.purposes) || clash(phrase.materials, own.materials);
+}
+
+/**
+ * Подходит ли одна запись карточки (часть названия или категории) фразе позиции. Запись - тоже
+ * фраза: её предмет должен быть предметом позиции, а её назначение и материал не должны
+ * противоречить позиции («наполнители для ароматических диффузоров» не подходят «бумажному
+ * наполнителю для упаковки»). Предмет позиции лишь как определение записи («упаковка для
+ * наполнителя») - другой товар. У общего предмета («набор конфитюров») ищется определение.
+ */
+function entryFits(phrase: ProductPhrase, head: string, text: string): boolean {
+  const own = entryPhrase(text);
+  const words = wordsOf(text);
+  if (phrase.generic) return shareStems(phrase.qualifiers, words);
+  // Запись об общем предмете или работе («производство наполнителей»): предмет - в дополнении.
+  if (own.generic) return hasStem(head, words) && !conflicts(phrase, own, words);
+  // Предмет записи не выделен («нанесение логотипа на кружки», латиница): по словам записи.
+  if (own.head === undefined) {
+    const sharing = phrase.qualifiers.length === 0 || shareStems(phrase.qualifiers, words);
+    return hasStem(head, words) && sharing;
+  }
+  if (!sameHead(head, own.head)) return false;
+  return !conflicts(phrase, own, words);
+}
+
+/** Части записи-перечня: «тапочки и обувь», «рюкзаки, сумки (кожаные)». */
+function listParts(text: string): string[] {
+  return text
+    .split(LIST_SPLIT)
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+}
+
+/**
+ * Подходит ли карточка фразе товара. `texts` - название карточки и её категории по одной;
+ * подходит, если подходит хоть одна часть записи (`entryFits`). `undefined` - предмет позиции
+ * не выделен (бренд, артикул) или общий без определений: решает прежнее правило.
+ */
+export function cardFitsPhrase(
+  phrase: ProductPhrase,
+  texts: readonly string[],
+): boolean | undefined {
+  const { head } = phrase;
+  if (head === undefined) return undefined;
+  if (phrase.generic && phrase.qualifiers.length === 0) return undefined;
+  return texts.flatMap(listParts).some((text) => entryFits(phrase, head, text));
+}
+
+/** Латинское слово позиции (бренд, модель) от этой длины сверяется с брендами карточки. */
+const BRAND_WORD_MIN = 3;
+const LATIN_WORD = /[a-z][a-z0-9]+/gu;
+
+/** Карточка базы: что нужно для сверки с фразой позиции. */
+export interface PhraseCard {
+  name: string;
+  supplies: { categories: readonly string[]; brands: readonly string[] };
+}
+
+/**
+ * Карточка подходит позиции по фразе товара: `cardFitsPhrase` по категориям и брендам, а в
+ * названии фирмы достаточно предмета в начале слова. Бренд позиции, совпавший с брендом карточки
+ * («Hoco», «Bruno Visconti»), - тоже совпадение: бренд называет товар точнее любой категории.
+ * Предмет не выделен - не мешает прежнему правилу.
+ */
+export function cardFitsItem(
+  card: PhraseCard,
+  item: string,
+  searchQueries: readonly string[] = [],
+): boolean {
+  const brands = card.supplies.brands.map((brand) => normalizeProductName(brand));
+  const latin = normalizeProductName(item).match(LATIN_WORD) ?? [];
+  const brandHit = latin.some(
+    (word) =>
+      word.length >= BRAND_WORD_MIN &&
+      brands.some((brand) => brand.match(LATIN_WORD)?.includes(word) === true),
+  );
+  if (brandHit) return true;
+  const phrase = productPhrase(item);
+  // Название фирмы - не фраза товара («Медовый дом»): достаточно предмета в начале слова.
+  if (phrase.head !== undefined && !phrase.generic && wordStartMatches(phrase.head, card.name)) {
+    return true;
+  }
+  // Бренды карточки - тоже записи о товаре («термокружка металлическая», «Арматура Про»).
+  const texts = [...card.supplies.categories, ...card.supplies.brands];
+  if (cardFitsPhrase(phrase, texts) !== false) return true;
+  return queryPhrases(phrase, searchQueries).some(
+    (query) => cardFitsPhrase(query, texts) !== false,
+  );
+}
+
+/**
+ * Фразы запросов поиска позиции с другим предметом - синонимы модели («худи» к «толстовкам»,
+ * «бумажная стружка» к «бумажному наполнителю»). Определения позиции переходят к синониму: он
+ * о том же товаре, и запись с противоречащим назначением или материалом отсекается так же. Запрос
+ * с тем же предметом ничего не добавляет (иначе «наполнитель для диффузоров» подменял бы
+ * назначение позиции).
+ */
+function queryPhrases(item: ProductPhrase, queries: readonly string[]): ProductPhrase[] {
+  const out: ProductPhrase[] = [];
+  for (const query of queries) {
+    const own = productPhrase(query);
+    const { head } = own;
+    if (head !== undefined && item.head !== undefined && sameHead(head, item.head)) continue;
+    const merge = (a: readonly string[], b: readonly string[]): string[] => [
+      ...new Set([...a, ...b]),
+    ];
+    out.push({
+      ...own,
+      qualifiers: merge(own.qualifiers, item.qualifiers),
+      purposes: merge(own.purposes, item.purposes),
+      materials: merge(own.materials, item.materials),
+    });
+  }
+  return out;
+}

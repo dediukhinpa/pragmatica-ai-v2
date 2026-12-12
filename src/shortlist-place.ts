@@ -1,0 +1,373 @@
+/**
+ * «Обязательно в <город>» в шорт-листе (разбор order/2466): место - требование, а не только
+ * приоритет. Поставщики, чьё место подтверждено городом или адресом карточки (или найденным
+ * сайтом), идут первыми из всех источников; у остальных - честная пометка «другой город: X» или
+ * «город не подтверждён». Справочник мест общий с поиском кандидатов (`ru-places`).
+ */
+import {
+  cityMentions,
+  parsePlaceRequest,
+  placeIndex,
+  placeTokens,
+  regionMentions,
+  type CityData,
+  type PlaceTarget,
+  type PlaceToken,
+  type RegionData,
+} from './ru-places';
+
+/** Требование места из заявки: цель проверки и как оно названо. */
+export interface RequiredPlace {
+  target: PlaceTarget;
+}
+
+/**
+ * «обязательно / только / строго / исключительно / непременно / именно» + «в/во/из» + место до
+ * знака препинания. Без предлога («только бумажный») это не место.
+ */
+const STRICT_PLACE = new RegExp(
+  String.raw`(?<!\p{L})(?:обязательно|только|строго|исключительно|непременно|именно)\s+` +
+    String.raw`(?:в|во|из)\s+([^,.;:!?\n()]{2,60})`,
+  'giu',
+);
+/** Слова доставки перед требованием: «доставка обязательно в Москву» - про доставку. */
+const DELIVERY_BEFORE = /(?<!\p{L})(?:доставк|достав|привез|отгруз|отправ|везти|довез)\p{L}*/iu;
+/** Сколько знаков перед требованием смотреть на слова доставки (в пределах фразы). */
+const DELIVERY_WINDOW = 40;
+/** Конец фразы: слова доставки за ним к требованию не относятся. */
+const CLAUSE_END = /[.;!?\n]/u;
+/** Сколько первых слов после предлога относится к месту («Екатеринбурге или области»). */
+const PLACE_WORDS_MAX = 4;
+
+/** Текст перед требованием в той же фразе (не длиннее `DELIVERY_WINDOW`). */
+function clauseBefore(text: string, at: number): string {
+  const before = text.slice(Math.max(0, at - DELIVERY_WINDOW), at);
+  const parts = before.split(CLAUSE_END);
+  return parts[parts.length - 1] ?? '';
+}
+
+/**
+ * Цель из слов после предлога. Город вне справочника принимается, только если написан с большой
+ * буквы («только в Арамиле»): иначе «только в срок» стал бы городом «Срок».
+ */
+function targetOf(phrase: string): PlaceTarget | undefined {
+  const words = phrase.trim().split(/\s+/u).slice(0, PLACE_WORDS_MAX);
+  for (let count = words.length; count >= 1; count -= 1) {
+    const part = words.slice(0, count).join(' ');
+    const parsed = parsePlaceRequest(part);
+    if (parsed.kind !== 'target') continue;
+    return parsed.target;
+  }
+  return undefined;
+}
+
+/**
+ * Требование места в текстах заявки (названия и требования позиций, поля формы, локация от
+ * модели): первое «обязательно/только в X», не относящееся к доставке. Нет - `undefined`, и
+ * шорт-лист собирается как раньше (локация - только приоритет).
+ */
+export function requiredPlaceOf(
+  texts: readonly (string | undefined)[],
+): RequiredPlace | undefined {
+  for (const text of texts) {
+    if (text === undefined || text.trim() === '') continue;
+    for (const match of text.matchAll(STRICT_PLACE)) {
+      if (DELIVERY_BEFORE.test(clauseBefore(text, match.index))) continue;
+      const target = targetOf(match[1] ?? '');
+      if (target !== undefined) return { target };
+    }
+  }
+  return undefined;
+}
+
+/** Всё, что шорт-лист знает о месте поставщика. */
+export interface EntryPlaceFacts {
+  city?: string | undefined;
+  address?: string | undefined;
+  webEnrichment?: { city?: string | undefined } | undefined;
+}
+
+/** Итог проверки места поставщика по требованию. */
+export type EntryPlaceStatus = 'local' | 'unknown' | 'other';
+
+export interface EntryPlaceVerdict {
+  status: EntryPlaceStatus;
+  /** Пометка для строки шорт-листа; у подтверждённых нет. */
+  note?: string | undefined;
+}
+
+/** Порядок групп: подтверждённые, без подтверждения, другой город. */
+const STATUS_ORDER: Readonly<Record<EntryPlaceStatus, number>> = {
+  local: 0,
+  unknown: 1,
+  other: 2,
+};
+
+/** Часть адреса с улицей: «ул. Тольятти», «Московский пр-т» - не место фирмы. */
+const STREET_PART = new RegExp(
+  String.raw`(?<!\p{L})(?:ул|улица|пр|пр-т|просп|проспект|пер|переулок|ш|шоссе|наб|` +
+    String.raw`набережная|б-р|бульвар|пл|площадь|тракт|проезд|тупик|мкр|микрорайон)(?!\p{L})`,
+  'iu',
+);
+/** Отметка города перед названием в адресе: «г.», «город», почтовый индекс. */
+const CITY_MARKERS: ReadonlySet<string> = new Set(['г', 'гор', 'город']);
+const POSTAL_INDEX = /(?<!\d)\d{6}(?!\d)/u;
+
+/** Адрес без частей с улицами (части - через запятую). */
+function withoutStreets(address: string): string {
+  return address
+    .split(',')
+    .filter((part) => !STREET_PART.test(part))
+    .join(', ');
+}
+
+/** Места, найденные в одном тексте: города и субъекты справочника. */
+interface FoundPlaces {
+  /** Каждое упоминание города - его возможные значения (одноимённые города - несколько). */
+  cities: Array<readonly CityData[]>;
+  regions: RegionData[];
+}
+
+/**
+ * Города и субъекты в тексте. Город-слово («Мирный», «Орёл») засчитывается, только если поле -
+ * одно это название, либо перед ним «г.», либо в тексте есть почтовый индекс.
+ */
+function placesIn(text: string, wholeField: boolean): FoundPlaces {
+  const tokens: PlaceToken[] = placeTokens(text);
+  const marked = POSTAL_INDEX.test(text);
+  const cities: Array<readonly CityData[]> = [];
+  const regionHits = regionMentions(tokens);
+  const inRegion = new Set<number>();
+  for (const hit of regionHits) for (let at = hit.from; at < hit.to; at += 1) inRegion.add(at);
+  for (const mention of cityMentions(tokens)) {
+    if (inRegion.has(mention.from)) continue;
+    const before = tokens[mention.from - 1]?.norm ?? '';
+    const only = wholeField && mention.from === 0 && mention.to === tokens.length;
+    const plain = mention.cities.filter((form) => !form.city.needsMarker);
+    const usable =
+      only || marked || CITY_MARKERS.has(before)
+        ? mention.cities.map((form) => form.city)
+        : plain.map((form) => form.city);
+    if (usable.length > 0) cities.push([...new Set(usable)]);
+  }
+  // Город федерального значения («Москва», «Санкт-Петербург») - город, а не только субъект.
+  const regions: RegionData[] = [];
+  for (const region of regionHits.flatMap((hit) => [...hit.regions])) {
+    const city = region.kind === 'federal' ? federalCityOf(region) : undefined;
+    if (city === undefined) regions.push(region);
+    else cities.push([city]);
+  }
+  return { cities, regions };
+}
+
+/** Город федерального значения по его субъекту. */
+function federalCityOf(region: RegionData): CityData | undefined {
+  return placeIndex().cities.find((city) => city.region === region);
+}
+
+/**
+ * Город в цели: тот же город, город субъекта цели или, при цели - городе федерального значения,
+ * любой город этого субъекта («Зеленоград» - Москва).
+ */
+function cityInTarget(city: CityData, target: PlaceTarget): boolean {
+  return (
+    target.cities.some(
+      (wanted) =>
+        wanted.region === city.region &&
+        (wanted.name === city.name || wanted.region.kind === 'federal'),
+    ) || target.regions.includes(city.region)
+  );
+}
+
+/** Как назвать место поставщика в пометке: первый город, иначе субъект. */
+function placeName(found: FoundPlaces): string | undefined {
+  const [first] = found.cities;
+  if (first !== undefined && first.length === 1) return first[0]?.name;
+  if (first !== undefined) return first[0]?.name;
+  return found.regions[0]?.name;
+}
+
+/**
+ * Проверка одного текста места: подтверждён (все значения города - в цели, либо субъект цели),
+ * другой город (место узнано и не цель), одноимённый город или пусто - не решено (`undefined`).
+ */
+function verdictOfText(
+  text: string,
+  wholeField: boolean,
+  target: PlaceTarget,
+): EntryPlaceVerdict | undefined {
+  const found = placesIn(text, wholeField);
+  if (found.cities.length === 0 && found.regions.length === 0) return undefined;
+  const localCity = found.cities.some((meanings) =>
+    meanings.every((city) => cityInTarget(city, target)),
+  );
+  const localRegion =
+    found.cities.length === 0 && found.regions.some((region) => target.regions.includes(region));
+  if (localCity || localRegion) return { status: 'local' };
+  const namesake = found.cities.some((meanings) =>
+    meanings.some((city) => cityInTarget(city, target)),
+  );
+  if (namesake) {
+    return { status: 'unknown', note: `город не подтверждён: ${placeName(found) ?? text}` };
+  }
+  // Субъект цели без города («Свердловская обл.») при цели-городе - город не подтверждён.
+  const regionOfCity =
+    found.cities.length === 0 &&
+    found.regions.some((region) => target.cities.some((city) => city.region === region));
+  if (regionOfCity) {
+    return { status: 'unknown', note: `город не подтверждён: ${placeName(found) ?? text}` };
+  }
+  // Назван только субъект - это другое место, но не город: так и пишем.
+  const kind = found.cities.length === 0 ? 'другой регион' : 'другой город';
+  return { status: 'other', note: `${kind}: ${placeName(found) ?? text}` };
+}
+
+/**
+ * Место поставщика по требованию. Источники: город карточки, город с сайта, адрес без улиц.
+ * Подтверждение любого из них - «в месте»; иначе решает первый узнанный (город важнее адреса).
+ * Ничего не узнано - «город не подтверждён» (с тем, что записано, если записано).
+ */
+export function entryPlaceVerdict(entry: EntryPlaceFacts, target: PlaceTarget): EntryPlaceVerdict {
+  const sources: Array<{ text: string; whole: boolean }> = [];
+  if (entry.city !== undefined && entry.city.trim() !== '') {
+    sources.push({ text: entry.city, whole: true });
+  }
+  const webCity = entry.webEnrichment?.city;
+  if (webCity !== undefined && webCity.trim() !== '') sources.push({ text: webCity, whole: true });
+  if (entry.address !== undefined && entry.address.trim() !== '') {
+    sources.push({ text: withoutStreets(entry.address), whole: false });
+  }
+  // Подтверждение из любого источника решает: склад или филиал в месте цели - фирма там есть
+  // (основной адрес в другом городе его не отменяет). Иначе - первый узнанный источник.
+  const verdicts = sources.map((source) => verdictOfText(source.text, source.whole, target));
+  const local = verdicts.find((verdict) => verdict?.status === 'local');
+  const decided = local ?? verdicts.find((verdict) => verdict !== undefined);
+  if (decided !== undefined) return decided;
+  const written = sources[0]?.text.trim();
+  return {
+    status: 'unknown',
+    note: written === undefined ? 'город не подтверждён' : `город не подтверждён: ${written}`,
+  };
+}
+
+/** Строка шорт-листа, которую можно отнести к локации. */
+type PlaceEntry = EntryPlaceFacts & { locationGroup?: string | undefined };
+
+/** Строка без отнесения к локации: прежнее правило могло отнести одноимённый город. */
+function withoutLocation<T extends PlaceEntry>(entry: T): T {
+  const copy = { ...entry };
+  delete copy.locationGroup;
+  return copy;
+}
+
+/** Строка шорт-листа с пометкой места. */
+export type WithPlaceNote<T> = T & { placeNote?: string | undefined };
+
+/**
+ * Поставщики по требованию места: подтверждённые первыми (из любого источника), затем без
+ * подтверждения, затем другого города; внутри групп порядок прежний. Подтверждённым ставится
+ * `locationGroup` (метка «локация: X»), остальным - пометка `placeNote`.
+ */
+export function arrangeByRequiredPlace<T extends PlaceEntry>(
+  entries: readonly T[],
+  required: RequiredPlace,
+): Array<WithPlaceNote<T>> {
+  const marked = entries.map((entry, index) => {
+    const verdict = entryPlaceVerdict(entry, required.target);
+    const withNote: WithPlaceNote<T> =
+      verdict.status === 'local'
+        ? { ...entry, locationGroup: entry.locationGroup ?? required.target.label }
+        : { ...withoutLocation(entry), placeNote: verdict.note };
+    return { entry: withNote, order: STATUS_ORDER[verdict.status], index };
+  });
+  marked.sort((a, b) => a.order - b.order || a.index - b.index);
+  return marked.map((item) => item.entry);
+}
+
+/** Сколько поставщиков подтверждено в месте (для ответа модели и строки над списком). */
+export function confirmedCount(
+  entries: readonly EntryPlaceFacts[],
+  required: RequiredPlace,
+): number {
+  return entries.filter((entry) => entryPlaceVerdict(entry, required.target).status === 'local')
+    .length;
+}
+
+/** Заявка для поиска требования места: названия и требования позиций. */
+export interface PlaceRequestSource {
+  items: ReadonlyArray<{ name: string; requirements?: string | undefined }>;
+}
+
+/** Локации шорт-листа и проверяемое место. */
+export interface ShortlistPlace {
+  /** Локации для приоритета (как прежде), с требованием из заявки, если модель не назвала. */
+  locations: string[];
+  /** Место, по которому строки помечаются и упорядочиваются; нет - как прежде. */
+  required?: RequiredPlace | undefined;
+}
+
+/**
+ * Место для шорт-листа: локация от модели, если справочник её узнаёт, иначе «обязательно/только
+ * в X» из заявки (позиции, требования, поля формы). Требование из заявки без локации от модели
+ * само становится локацией приоритета. Широкое («Урал») или неузнанное место - как прежде.
+ */
+export function shortlistPlaceOf(
+  request: PlaceRequestSource | null | undefined,
+  fields: Readonly<Record<string, string | undefined>> | undefined,
+  location: string | undefined,
+  parsedLocations: readonly string[],
+): ShortlistPlace {
+  const fromLocation = location === undefined ? undefined : parsePlaceRequest(location);
+  if (fromLocation?.kind === 'target') {
+    return { locations: [...parsedLocations], required: { target: fromLocation.target } };
+  }
+  const texts = [
+    location,
+    ...(request?.items ?? []).flatMap((item) => [item.name, item.requirements]),
+    ...Object.values(fields ?? {}),
+  ];
+  const required = requiredPlaceOf(texts);
+  if (required === undefined) return { locations: [...parsedLocations] };
+  const locations = parsedLocations.length > 0 ? [...parsedLocations] : [required.target.label];
+  return { locations, required };
+}
+
+/**
+ * Итоговый порядок показа: названные сотрудником (первые `namedCount`) остаются первыми, у
+ * остальных при проверяемом месте - подтверждённые вперёд и пометки (`arrangeByRequiredPlace`).
+ */
+export function placeArranged<T extends PlaceEntry>(
+  entries: readonly T[],
+  namedCount: number,
+  required: RequiredPlace | undefined,
+): Array<WithPlaceNote<T>> {
+  if (required === undefined) return [...entries];
+  return [
+    ...entries.slice(0, namedCount),
+    ...arrangeByRequiredPlace(entries.slice(namedCount), required),
+  ];
+}
+
+/** Итог проверки места для ответа модели: где, сколько подтверждено из показанных. */
+export interface PlaceCheck {
+  where: string;
+  confirmed: number;
+  shown: number;
+  /** Готовая фраза для модели: сколько подтверждено и что остальных местными не называть. */
+  note: string;
+}
+
+/** Поле ответа `placeCheck` или пусто, если место не проверялось. */
+export function placeCheckOf(
+  entries: readonly EntryPlaceFacts[],
+  required: RequiredPlace | undefined,
+): { placeCheck?: PlaceCheck } {
+  if (required === undefined) return {};
+  const confirmed = confirmedCount(entries, required);
+  const { where } = required.target;
+  const note =
+    `Подтверждено ${where} по городу или адресу: ${confirmed} из ${entries.length}. ` +
+    'Остальные помечены в списке («другой город» или «город не подтверждён»); местными их не ' +
+    'называйте.';
+  return { placeCheck: { where, confirmed, shown: entries.length, note } };
+}

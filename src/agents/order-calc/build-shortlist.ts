@@ -50,6 +50,12 @@ import {
   type RequestSupplyKindBasis,
 } from '../../kit/domain/request-supply-kind';
 import { withShortlistReasons } from '../../kit/domain/shortlist-reason';
+import {
+  placeArranged,
+  placeCheckOf,
+  shortlistPlaceOf,
+  type PlaceCheck,
+} from '../../shortlist-place';
 
 interface BuildShortlistInput {
   requestId: string;
@@ -124,6 +130,8 @@ interface BuildShortlistOutput {
   }>;
   /** Итог по каждому названию из `namedSuppliers`; нет поля - названий не передавали. */
   namedSuppliers?: NamedSupplierOutcome[] | undefined;
+  /** Место названо: сколько показанных подтверждено в нём; нет поля - место не проверялось. */
+  placeCheck?: PlaceCheck | undefined;
 }
 
 /** Правка карточки по найденному в интернете (форма входа `prepareSupplierCardEdit`). */
@@ -318,6 +326,14 @@ export const buildShortlist = defineTool<
       }),
     ),
     warnings: z.array(z.string()).optional(),
+    placeCheck: z
+      .object({
+        where: z.string(),
+        confirmed: z.number().int().nonnegative(),
+        shown: z.number().int().nonnegative(),
+        note: z.string(),
+      })
+      .optional(),
     namedSuppliers: z
       .array(
         z.object({
@@ -336,7 +352,15 @@ export const buildShortlist = defineTool<
     await assertOrderOwner(deps, input.requestId, context);
     const { statuses, results } = await sourceStatuses(deps, input.requestId, input.source);
     const request = await deps.requests.get(input.requestId);
-    const locations = parseLocations(input.location);
+    // Поля формы нужны до слияния: «обязательно в X» из них задаёт локацию (order/2466).
+    const completeness = await loadCompleteness(deps, input.requestId);
+    const place = shortlistPlaceOf(
+      request,
+      completeness?.values,
+      input.location,
+      parseLocations(input.location),
+    );
+    const { locations } = place;
     const merged = mergeCandidates(results, {
       limit: input.limit,
       locations,
@@ -344,7 +368,6 @@ export const buildShortlist = defineTool<
     });
     // Вид запроса решает код (решение 08.12.2026); виды поставщиков пула читаются до отбора,
     // чтобы места шорт-листа доставались нужному виду, а не только показ шёл по виду.
-    const completeness = await loadCompleteness(deps, input.requestId);
     const supplyKind = decideRequestSupplyKind(
       supplyTextOf(request, completeness),
       input.supplyKindHint,
@@ -422,7 +445,10 @@ export const buildShortlist = defineTool<
     // итоговым данным - после поиска, обогащения и проверки сайтов (замечания 26.11.2026).
     const fields = (await loadCompleteness(deps, input.requestId))?.values;
     const wanted = offeringRequestOf(request, fields);
-    const checked = await checkShownSites(deps, context, located);
+    // Названное место - требование: подтверждённые из любого источника первыми, у остальных
+    // пометка «другой город»/«город не подтверждён» (order/2466).
+    const placed = placeArranged(located, namedCount, place.required);
+    const checked = await checkShownSites(deps, context, placed);
     const profiled = await withSupplierProfiles(deps, checked, wanted, context.signal);
     const shown = withShortlistReasons(
       await withWebDetails(deps, context, profiled, wanted),
@@ -509,6 +535,7 @@ export const buildShortlist = defineTool<
         })),
       ...(named === undefined ? {} : { namedSuppliers: named.outcomes }),
       ...(warnings.length === 0 ? {} : { warnings }),
+      ...placeCheckOf(proposal.entries, place.required),
       ...onlySourceFields(deps, input.source, statuses),
     };
   },
