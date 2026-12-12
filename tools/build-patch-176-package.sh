@@ -419,13 +419,18 @@ for pair in "${ENV_LINES[@]}"; do
   grep -qF -- "$pair" "$OUT/OWNER-RUNBOOK.md" \
     || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$pair» (строка .env патча)"
 done
+# Опоры - значения, которые patch.sh сверяет у нового app: runbook называет их для проверки.
+for pair in "${ENV_EXPECT_DEFAULT[@]}"; do
+  grep -qF -- "$pair" "$OUT/OWNER-RUNBOOK.md" \
+    || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$pair» (значение у app после патча)"
+done
 SELF="$HERE/${BASH_SOURCE[0]##*/}"
 # array_block <ИМЯ> <файл>: строки объявления массива `ИМЯ=(...)` (одной строкой или несколькими).
 array_block() {
   awk -v n="$1=(" 'index($0, n) == 1 { p = 1 } p { print } p && /\)$/ { exit }' "$2"
 }
-for list in MIGRATION_FILES ENV_LINES ENV_LINES_PAST_ALLOWED ENV_EXPECT_DEFAULT PROJECT_APP_NEW_VARS \
-  PROJECT_APP_NEW_DEFAULTS PROJECT_APP_DROPPED_VARS; do
+for list in MIGRATION_FILES ENV_LINES ENV_LINES_PAST_ALLOWED ENV_EXPECT_DEFAULT \
+  PROJECT_APP_NEW_VARS PROJECT_APP_NEW_DEFAULTS PROJECT_APP_DROPPED_VARS; do
   [[ -n "$(array_block "$list" "$SELF")" \
     && "$(array_block "$list" "$OUT/patch.sh")" == "$(array_block "$list" "$SELF")" ]] \
     || fail "$list в HEAD:$PATCH_DIR/patch.sh не тот, что у сборщика"

@@ -457,7 +457,7 @@ print(json.dumps(open(sys.argv[1], encoding="utf-8").read().splitlines()))' "$ST
       *" psql "*" -f - "*)
         body="$(cat)"
         [[ "${STUB_DOWN_FAIL:-0}" != 1 ]] || { echo "ERROR: down" >&2; exit 1; }
-        if grep -q '^DELETE FROM schema_migrations' <<<"$body"; then
+        if grep -qE '^ *DELETE FROM schema_migrations' <<<"$body"; then
           sed -i '/^app\/029_/d' "$STUB/applied"
         fi ;;
       *" psql "*"pg_database_size"*) echo "${STUB_DB_SIZE:-10485760}" ;;
