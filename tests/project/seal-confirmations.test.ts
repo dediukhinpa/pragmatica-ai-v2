@@ -7,6 +7,7 @@ import {
   sealReplyKey,
   sealRequestDecision,
   sellerSealRemovalRequested,
+  type SealConfirmation,
 } from '../../src/seal-request-intent';
 import type { TurnCaptionSource } from '../../src/turn-captions';
 
@@ -87,23 +88,72 @@ describe('sealConfirmation: ответ сотрудника', () => {
   });
 });
 
+/** Решения найденных ответов по тексту ответа (для проверок). */
+function decisionsOf(found: readonly SealConfirmation[], reply: string): unknown[] {
+  return found.filter((c) => c.reply === sealReplyKey(reply)).map((c) => c.decision);
+}
+
 describe('readSealConfirmations', () => {
-  test('вопрос агента и следующая реплика сотрудника - пара', async () => {
+  test('вопрос и ответ - пара, привязанная к реплике перед вопросом', async () => {
     const queries: string[] = [];
     const found = await readSealConfirmations(
-      source([hit(agent(QUESTION, 3), [], [user('Да, убери', 2)])], queries),
+      source(
+        [hit(agent(QUESTION, 3), [user('Собери договор', 4)], [user('Да, убери', 2)])],
+        queries,
+      ),
       'bot/u-1',
     );
-    expect(found.get(sealReplyKey('да, убери'))).toBe('remove');
+    expect(found).toEqual([
+      { reply: sealReplyKey('да, убери'), previous: 'собери договор', decision: 'remove' },
+    ]);
     expect(queries).toEqual([SEAL_HISTORY_QUERY]);
   });
 
   test('найдена реплика сотрудника: вопрос - предыдущая реплика агента', async () => {
     const found = await readSealConfirmations(
-      source([hit(user('убирай', 2), [user('собери договор', 9), agent(QUESTION, 3)])]),
+      source([hit(user('убирай', 2), [agent(QUESTION, 3)])]),
       'bot/u-1',
     );
-    expect(found.get('убирай')).toBe('remove');
+    expect(found).toEqual([{ reply: 'убирай', previous: undefined, decision: 'remove' }]);
+  });
+
+  test('одна пара из двух находок: берётся та, где есть реплика перед вопросом', async () => {
+    const found = await readSealConfirmations(
+      source([
+        hit(user('да', 2), [agent(QUESTION, 3)]),
+        hit(agent(QUESTION, 3), [user('собери нда', 4)], [user('да', 2)]),
+      ]),
+      'bot/u-1',
+    );
+    expect(found).toEqual([{ reply: 'да', previous: 'собери нда', decision: 'remove' }]);
+  });
+
+  test('ответ без привязки, после которого сотрудник ещё писал, не засчитывается', async () => {
+    const found = await readSealConfirmations(
+      source([
+        hit(user('да', 9), [agent(QUESTION, 10)], [agent('Убрала.', 8)]),
+        hit(user('верни М.П.', 5), [agent('Убрала.', 8)]),
+      ]),
+      'bot/u-1',
+    );
+    expect(decisionsOf(found, 'да')).toEqual([]);
+  });
+
+  test('«да» после «да» хранится одной строкой: без привязки, только последний', async () => {
+    const thread = [user('да', 5), agent(QUESTION, 4), user('да', 3)];
+    const latest = await readSealConfirmations(
+      source([hit(agent(QUESTION, 4), [thread[0]!], [thread[2]!])]),
+      'bot/u-1',
+    );
+    expect(latest).toEqual([{ reply: 'да', previous: undefined, decision: 'remove' }]);
+    const older = await readSealConfirmations(
+      source([
+        hit(agent(QUESTION, 4), [thread[0]!], [thread[2]!]),
+        hit(user('верни М.П.', 1), [agent('Убрала.', 2)]),
+      ]),
+      'bot/u-1',
+    );
+    expect(older).toEqual([]);
   });
 
   test('реплика после чужого вопроса, перед ответом - сотрудник: не пара', async () => {
@@ -114,7 +164,7 @@ describe('readSealConfirmations', () => {
       ]),
       'bot/u-1',
     );
-    expect(found.has('да')).toBe(false);
+    expect(decisionsOf(found, 'да')).toEqual([]);
   });
 
   test('после вопроса агента снова агент - ответа нет', async () => {
@@ -122,23 +172,12 @@ describe('readSealConfirmations', () => {
       source([hit(agent(QUESTION, 5), [], [agent('Да.', 4)])]),
       'bot/u-1',
     );
-    expect(found.size).toBe(0);
-  });
-
-  test('одинаковый ответ на разные вопросы: решает более поздний', async () => {
-    const found = await readSealConfirmations(
-      source([
-        hit(agent('Отправить договор на согласование?', 5), [], [user('да', 4)]),
-        hit(agent(QUESTION, 30), [], [user('да', 29)]),
-      ]),
-      'bot/u-1',
-    );
-    expect(found.has('да')).toBe(false);
+    expect(found).toEqual([]);
   });
 
   test('нет истории, нет треда, сбой поиска - пусто', async () => {
-    expect((await readSealConfirmations(undefined, 'bot/u-1')).size).toBe(0);
-    expect((await readSealConfirmations(source([]), undefined)).size).toBe(0);
+    expect(await readSealConfirmations(undefined, 'bot/u-1')).toEqual([]);
+    expect(await readSealConfirmations(source([]), undefined)).toEqual([]);
     const failing: TurnCaptionSource = {
       clock: { now: () => NOW },
       history: {
@@ -147,21 +186,39 @@ describe('readSealConfirmations', () => {
         },
       },
     };
-    expect((await readSealConfirmations(failing, 'bot/u-1')).size).toBe(0);
+    expect(await readSealConfirmations(failing, 'bot/u-1')).toEqual([]);
   });
 });
 
 describe('sellerSealRemovalRequested с ответами на вопрос агента', () => {
-  const yes = new Map([[sealReplyKey('да'), 'remove' as const]]);
+  const after = (previous: string | undefined): SealConfirmation[] => [
+    { reply: 'да', previous, decision: 'remove' },
+  ];
 
   test('«да» на вопрос агента - просьба; без вопроса - нет (замкнутого круга нет)', () => {
-    expect(sellerSealRemovalRequested(['а можно без печати?', 'да'], yes)).toBe(true);
-    expect(sellerSealRemovalRequested(['а можно без печати?', 'да'])).toBe(false);
+    const lines = ['а можно без печати?', 'да'];
+    expect(sellerSealRemovalRequested(lines, after('а можно без печати?'))).toBe(true);
+    expect(sellerSealRemovalRequested(lines, after(undefined))).toBe(true);
+    expect(sellerSealRemovalRequested(lines)).toBe(false);
   });
 
-  test('решает последняя реплика: «верни» после «да» отменяет, «да» после «верни» - нет', () => {
-    expect(sellerSealRemovalRequested(['да', 'верни М.П.', 'да'], yes)).toBe(true);
-    expect(sellerSealRemovalRequested(['да', 'верни М.П. поставщику'], yes)).toBe(false);
+  test('ответ привязан к своей реплике: такое же «да» в другом месте - не ответ', () => {
+    const lines = ['собери договор', 'да', 'верни М.П.', 'да'];
+    // Ответ - «да» после «собери договор»; последнее «да» - на другой вопрос.
+    expect(sellerSealRemovalRequested(lines, after('собери договор'))).toBe(false);
+    // Без привязки - только последняя строка.
+    expect(sellerSealRemovalRequested(['да', 'спасибо'], after(undefined))).toBe(false);
+    expect(sellerSealRemovalRequested(['да', 'верни М.П.', 'спасибо'], after(undefined))).toBe(
+      false,
+    );
+    expect(sellerSealRemovalRequested(['да', 'верни М.П. поставщику'], after(undefined))).toBe(
+      false,
+    );
+  });
+
+  test('ответ «нет» на «убрать?» - оставить; «да» на «вернуть?» после просьбы - отмена', () => {
+    const keep: SealConfirmation[] = [{ reply: 'да', previous: 'ок', decision: 'keep' }];
+    expect(sellerSealRemovalRequested(['убери М.П. у поставщика', 'ок', 'да'], keep)).toBe(false);
   });
 
   test('неясная реплика про М.П. и «верни как было» сбрасывают прежнюю просьбу', () => {

@@ -1,0 +1,25 @@
+--- src/domain/employee-text.ts
++++ src/domain/employee-text.ts
+@@ -30,11 +30,20 @@
+   return text.normalize('NFKC').toLowerCase().replace(/ё/gu, 'е').replace(/\s+/gu, ' ').trim();
+ }
+ 
++/**
++ * Последнее сообщение накопленного текста: сообщения разделены переводом строки, а внутри
++ * нормализованного сообщения его нет (пробелы схлопнуты).
++ */
++function lastMessageOf(known: string): string {
++  return known.slice(known.lastIndexOf('\n') + 1);
++}
++
+ /** Дописать сообщение к накопленному тексту треда; хвост до `maxChars` знаков самый свежий. */
+ export function appendEmployeeText(known: string, added: string, maxChars: number): string {
+   const next = normalizeEmployeeText(added);
+-  // Повтор последнего сообщения (повтор хода) текст не раздувает.
+-  if (next === '' || known.endsWith(next)) return known;
++  // Повтор последнего сообщения (повтор хода) текст не раздувает. Сравнение - с последним
++  // сообщением целиком: совпавший хвост («да» после «спасибо, да») - это новое сообщение.
++  if (next === '' || lastMessageOf(known) === next) return known;
+   return [known, next].filter((part) => part !== '').join('\n').slice(-maxChars);
+ }
+ 
