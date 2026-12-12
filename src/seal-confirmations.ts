@@ -92,7 +92,9 @@ export async function readSealConfirmations(
     if (anchor === undefined && reply.at.getTime() < latestUser) continue;
     // Ответ, который ничего не решает («да, но сначала цену»), решает сам своим текстом.
     const decision = sealConfirmation(reply.text, sealProposal(question.text));
-    if (decision !== undefined) confirmations.push({ reply: replyKey, previous: anchor, decision });
+    if (decision === 'remove' || decision === 'keep') {
+      confirmations.push({ reply: replyKey, previous: anchor, decision });
+    }
   }
   return confirmations;
 }

@@ -2254,6 +2254,7 @@ measure() {
     -v "$SRC/src/form-tools.ts:/app/project/src/form-tools.ts:ro" \
     -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro" \
     -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro" \
+    -v "$SRC/src/kit/domain/employee-text.ts:/app/project/src/kit/domain/employee-text.ts:ro" \
     -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
     -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
@@ -2590,6 +2591,7 @@ measure() {
     -v "$SRC/src/form-tools.ts:/app/project/src/form-tools.ts:ro" \
     -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro" \
     -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro" \
+    -v "$SRC/src/kit/domain/employee-text.ts:/app/project/src/kit/domain/employee-text.ts:ro" \
     -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
     -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
@@ -2888,6 +2890,7 @@ MOUNTS=(
   -v "$SRC/src/form-tools.ts:/app/project/src/form-tools.ts:ro"
   -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro"
   -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro"
+  -v "$SRC/src/kit/domain/employee-text.ts:/app/project/src/kit/domain/employee-text.ts:ro"
   -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro"
   -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro"
   -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro"

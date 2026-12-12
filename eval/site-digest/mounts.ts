@@ -104,6 +104,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/form-tools.ts',
   'src/kit/domain/article-link.ts',
   'src/kit/domain/contact-phone.ts',
+  'src/kit/domain/employee-text.ts',
   'src/kit/domain/location-carrier.ts',
   'src/kit/domain/marketplace-sites.ts',
   'src/kit/domain/own-legal-entity.ts',
