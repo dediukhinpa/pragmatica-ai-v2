@@ -5,7 +5,7 @@ import {
   sealReplyKey,
   type SealConfirmation,
 } from './seal-request-intent';
-import type { TurnCaptionSource } from './turn-captions';
+import { employeeLineOf, type TurnCaptionSource } from './turn-captions';
 
 /**
  * Ответы сотрудника на вопрос агента про «М.П.» поставщика. Агент при неясной просьбе
@@ -82,16 +82,22 @@ export async function readSealConfirmations(
   }
   const ordered = [...pairs.values()].sort((a, b) => a.reply.at.getTime() - b.reply.at.getTime());
   for (const { question, reply, previous } of ordered) {
-    const replyKey = sealReplyKey(reply.text);
+    // Реплики сравниваются со строками текста сотрудника: у хода с файлом это подпись, а не
+    // запрос хода со служебными строками; файл без подписи строки не даёт.
+    const replyLine = employeeLineOf(reply.text);
+    if (replyLine === undefined) continue;
+    const replyKey = sealReplyKey(replyLine);
     // Повтор того же текста подряд хранится одной строкой (appendEmployeeText): «да» после
-    // «да» к соседней реплике не привязать - как и ответ без реплики перед вопросом.
-    const previousKey = previous === undefined ? undefined : sealReplyKey(previous.text);
+    // «да» к соседней реплике не привязать - как и ответ без реплики перед вопросом (или
+    // когда перед вопросом был файл без подписи).
+    const previousLine = previous === undefined ? undefined : employeeLineOf(previous.text);
+    const previousKey = previousLine === undefined ? undefined : sealReplyKey(previousLine);
     const anchor = previousKey === replyKey ? undefined : previousKey;
     // Без привязки место ответа - только «последняя реплика сотрудника»: если после него
     // сотрудник ещё писал, такой ответ не засчитывается.
     if (anchor === undefined && reply.at.getTime() < latestUser) continue;
     // Ответ, который ничего не решает («да, но сначала цену»), решает сам своим текстом.
-    const decision = sealConfirmation(reply.text, sealProposal(question.text));
+    const decision = sealConfirmation(replyLine, sealProposal(question.text));
     if (decision === 'remove' || decision === 'keep') {
       confirmations.push({ reply: replyKey, previous: anchor, decision });
     }

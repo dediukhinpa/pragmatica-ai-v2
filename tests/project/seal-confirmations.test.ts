@@ -93,7 +93,46 @@ function decisionsOf(found: readonly SealConfirmation[], reply: string): unknown
   return found.filter((c) => c.reply === sealReplyKey(reply)).map((c) => c.decision);
 }
 
+/** Служебная строка хода с файлом (синтетика). */
+const FILE_LINE = 'Сотрудник прислал файл «шаблон.docx», путь intake/шаблон.docx';
+
 describe('readSealConfirmations', () => {
+  test('перед вопросом ход с файлом: привязка к подписи, «да» засчитывается', async () => {
+    const before = user(`Собери NDA по шаблону\n\n${FILE_LINE}`, 4);
+    const found = await readSealConfirmations(
+      source([hit(agent(QUESTION, 3), [before], [user('да', 2)])]),
+      'bot/u-1',
+    );
+    expect(found).toEqual([
+      { reply: 'да', previous: sealReplyKey('Собери NDA по шаблону'), decision: 'remove' },
+    ]);
+    // Строки текста сотрудника: подпись файла, затем ответ.
+    expect(sellerSealRemovalRequested(['собери nda по шаблону', 'да'], found)).toBe(true);
+  });
+
+  test('перед вопросом файл без подписи: без привязки, только последний ответ', async () => {
+    const found = await readSealConfirmations(
+      source([hit(agent(QUESTION, 3), [user(FILE_LINE, 4)], [user('да', 2)])]),
+      'bot/u-1',
+    );
+    expect(found).toEqual([{ reply: 'да', previous: undefined, decision: 'remove' }]);
+    expect(sellerSealRemovalRequested(['собери договор', 'да'], found)).toBe(true);
+    expect(sellerSealRemovalRequested(['да', 'верни М.П.', 'спасибо'], found)).toBe(false);
+  });
+
+  test('ответ - ход с файлом: решает подпись; файл без подписи ответом не считается', async () => {
+    const withCaption = await readSealConfirmations(
+      source([hit(agent(QUESTION, 3), [user('собери договор', 4)], [user(`да\n${FILE_LINE}`, 2)])]),
+      'bot/u-1',
+    );
+    expect(withCaption).toEqual([{ reply: 'да', previous: 'собери договор', decision: 'remove' }]);
+    const bare = await readSealConfirmations(
+      source([hit(agent(QUESTION, 3), [user('собери договор', 4)], [user(FILE_LINE, 2)])]),
+      'bot/u-1',
+    );
+    expect(bare).toEqual([]);
+  });
+
   test('вопрос и ответ - пара, привязанная к реплике перед вопросом', async () => {
     const queries: string[] = [];
     const found = await readSealConfirmations(
