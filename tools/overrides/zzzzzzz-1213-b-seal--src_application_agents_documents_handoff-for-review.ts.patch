@@ -1,0 +1,27 @@
+--- src/application/agents/documents/handoff-for-review.ts
++++ src/application/agents/documents/handoff-for-review.ts
+@@ -18,6 +18,7 @@
+ import { DEAL_REF_FIELD, buildRenderData, outputFileName } from './render-data';
+ import { assertTemplateOwnSideMatches } from './own-requisites';
+ import { applyOwnSignatory } from './own-signatory';
++import { applySellerNoSeal } from './seller-seal';
+ import { readAllowedTemplate } from './template-access';
+ import { contractTemplateByPath, isNdaTemplatePath } from './template-registry';
+ import { isSystemContractDate } from './issue-date';
+@@ -382,7 +383,15 @@
+     // Этап 230: напечатанные в шаблоне наши реквизиты должны совпадать с записью БД.
+     await assertTemplateOwnSideMatches(deps, printed, context.signal);
+     // Подписант нашей стороны - из записи БД (в шаблоне на шаре напечатан прежний).
+-    const template = await applyOwnSignatory(deps, printed, context.signal, doc);
++    const signed = await applyOwnSignatory(deps, printed, context.signal, doc);
++    // «М.П.» поставщика - только по просьбе сотрудника (флаг seller_no_seal), иначе как есть.
++    const template = await applySellerNoSeal(
++      deps,
++      signed,
++      context.signal,
++      doc,
++      context.threadId,
++    );
+     // Данных шаблона договора достаточно, иначе сотрудника спросят, а не оборвут сборку.
+     // Номер договора и текущий год задаёт код: значение модели в number перекрывается.
+     const resolved = await resolveRenderContext(doc, deps, template.path, 'issue', {

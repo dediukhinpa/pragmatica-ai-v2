@@ -36,8 +36,11 @@ import { SHORTLIST_ARTICLES_IN_CHAT, plainForeignText } from '../../kit/domain/s
 import {
   SITE_BLOCKS,
   UNCHECKED_REASONS,
+  WEB_DETAIL_MAX_CHARS,
+  WEB_DETAILS_PER_KIND,
   webDetailHost,
   webDetailsOfKind,
+  type LeadStage,
   type SiteBlock,
   type UncheckedReason,
   type WebDetail,
@@ -361,11 +364,56 @@ export function contactsText(entry: Entry): string {
  */
 export function leadTimeText(entry: Entry, forModel = false): string {
   if (entry.leadTime !== undefined) return marked(entry, 'leadTime', entry.leadTime);
-  // Своего срока нет: дословная цитата с сайта, с источником и датой просмотра.
-  return webDetailsOfKind(entry.webDetails, 'leadTime')
-    .slice(0, 1)
-    .map((detail) => webDetailText(detail, forModel))
-    .join('');
+  // Своего срока нет: дословная цитата с сайта, с источником и датой просмотра. 177: с видом
+  // срока, регионом и условием - доставка по Москве не выдаётся за общий срок; до двух цитат
+  // (обычно изготовление и доставка).
+  const details = shownLeadDetails(webDetailsOfKind(entry.webDetails, 'leadTime'));
+  if (details.length > 0) {
+    return details
+      .map((detail) => `${leadLabel(detail, forModel)}${webDetailText(detail, forModel)}`)
+      .join('; ');
+  }
+  // Сайт не прочитан (защита, 403/429, таймаут, заглушка): это не «срока нет».
+  return entry.siteBlocked === undefined || entry.siteBlocked === 'parked' ? '' : LEAD_UNREAD_TEXT;
+}
+
+/**
+ * Цитаты срока для показа: вторая - только если обе вместе не длиннее одной предельной. Срок
+ * в чате не сокращается, и место у поставщика рассчитано на одну цитату (пределы Битрикс24).
+ */
+function shownLeadDetails(details: readonly WebDetail[]): readonly WebDetail[] {
+  const [first, ...rest] = details.slice(0, WEB_DETAILS_PER_KIND);
+  if (first === undefined) return [];
+  const fits = rest.filter(
+    (detail) => first.quote.length + detail.quote.length <= WEB_DETAIL_MAX_CHARS,
+  );
+  return [first, ...fits];
+}
+
+/** Срок не найден, потому что сайт не отдал текст (177). */
+export const LEAD_UNREAD_TEXT = 'не удалось прочитать сайт';
+
+/** Подписи вида срока; у общего срока подписи нет. */
+const LEAD_STAGE_LABELS: Readonly<Record<LeadStage, string>> = {
+  supply: '',
+  production: 'изготовление',
+  shipping: 'отгрузка',
+  delivery: 'доставка',
+};
+
+/** «доставка по Москве (после оплаты): » перед цитатой; без разбора - пусто. */
+function leadLabel(detail: WebDetail, forModel: boolean): string {
+  const lead = detail.lead;
+  if (lead === undefined) return '';
+  const stage = LEAD_STAGE_LABELS[lead.stage];
+  const region = lead.region === undefined ? '' : foreignText(lead.region, forModel);
+  const parts = [lead.negotiable === true ? 'по согласованию' : '', stage, region].filter(
+    (part) => part !== '',
+  );
+  const condition =
+    lead.condition === undefined ? '' : ` (${foreignText(lead.condition, forModel)})`;
+  const label = `${parts.join(' ')}${condition}`.trim();
+  return label === '' ? '' : `${label}: `;
 }
 
 /** Цитата с сайта: «текст» (ИЗ ИНТЕРНЕТА: сайт, просмотрено дата). */
@@ -404,6 +452,10 @@ export const UNCHECKED_NOTES: Readonly<Record<UncheckedReason, string>> = {
 export const SITE_BLOCKED_NOTES: Readonly<Record<SiteBlock, string>> = {
   robots: 'Сайт не отдал страницы (защита от роботов), посмотрите его сами',
   shell: 'Сайт не отдал текст страниц (на всех адресах одна заглушка), посмотрите его сами',
+  unread:
+    'Сайт не удалось прочитать (отказ, ограничение запросов, таймаут или заглушка), ' +
+    'посмотрите его сами',
+  parked: 'Домен сайта не продлён или продаётся (заглушка регистратора), сайт не показан',
 };
 
 /** Одна строка на весь список по каждому виду заглушки: номера строк. Пусто - таких нет. */

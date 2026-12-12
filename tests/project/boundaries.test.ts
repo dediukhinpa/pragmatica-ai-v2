@@ -106,6 +106,8 @@ const OWNED_ROOT_FILES = [
   'project.ts',
   'runtime.ts',
   'schedules.ts',
+  'seal-confirmations.ts',
+  'seal-request-intent.ts',
   // Этап 8z: общие ключи идентичности поставщика.
   'signatory-nominative.ts',
   // patch-155: источник страницы «ещё» (интернет, канал, база).
@@ -170,6 +172,9 @@ const OWNED_ROOT_FILES = [
   'supplier-list-fill.ts',
   // 176: общий вид выдачи списка поставщиков (база, интернет, канал, досье).
   'supplier-list-format.ts',
+  // 177: срок с сайта поставщика - разбор текста и чтение разделов сайта.
+  'lead-time-extract.ts',
+  'lead-time-site.ts',
   // patch-172: имена инструментов не уходят собеседнику.
   'tool-name-scrub.ts',
   // patch-171: «вышли шорт-лист» после поиска по базе - память поиска и признак реплики.
