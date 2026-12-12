@@ -2254,6 +2254,7 @@ measure() {
     -v "$SRC/src/form-tools.ts:/app/project/src/form-tools.ts:ro" \
     -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro" \
     -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro" \
+    -v "$SRC/src/kit/domain/employee-text.ts:/app/project/src/kit/domain/employee-text.ts:ro" \
     -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
     -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
@@ -2296,6 +2297,7 @@ measure() {
     -v "$SRC/src/kit/ports/contract-amender.ts:/app/project/src/kit/ports/contract-amender.ts:ro" \
     -v "$SRC/src/seal-request-intent.ts:/app/project/src/seal-request-intent.ts:ro" \
     -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro" \
+    -v "$SRC/src/turn-captions.ts:/app/project/src/turn-captions.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
@@ -2590,6 +2592,7 @@ measure() {
     -v "$SRC/src/form-tools.ts:/app/project/src/form-tools.ts:ro" \
     -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro" \
     -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro" \
+    -v "$SRC/src/kit/domain/employee-text.ts:/app/project/src/kit/domain/employee-text.ts:ro" \
     -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
     -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
@@ -2632,6 +2635,7 @@ measure() {
     -v "$SRC/src/kit/ports/contract-amender.ts:/app/project/src/kit/ports/contract-amender.ts:ro" \
     -v "$SRC/src/seal-request-intent.ts:/app/project/src/seal-request-intent.ts:ro" \
     -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro" \
+    -v "$SRC/src/turn-captions.ts:/app/project/src/turn-captions.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
@@ -2888,6 +2892,7 @@ MOUNTS=(
   -v "$SRC/src/form-tools.ts:/app/project/src/form-tools.ts:ro"
   -v "$SRC/src/kit/domain/article-link.ts:/app/project/src/kit/domain/article-link.ts:ro"
   -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro"
+  -v "$SRC/src/kit/domain/employee-text.ts:/app/project/src/kit/domain/employee-text.ts:ro"
   -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro"
   -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro"
   -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro"
@@ -2930,6 +2935,7 @@ MOUNTS=(
   -v "$SRC/src/kit/ports/contract-amender.ts:/app/project/src/kit/ports/contract-amender.ts:ro"
   -v "$SRC/src/seal-request-intent.ts:/app/project/src/seal-request-intent.ts:ro"
   -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro"
+  -v "$SRC/src/turn-captions.ts:/app/project/src/turn-captions.ts:ro"
   -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro"
   -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro"
   -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro"
