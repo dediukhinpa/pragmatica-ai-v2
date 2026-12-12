@@ -2204,7 +2204,10 @@ measure() {
     -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro" \
     -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro" \
     -v "$SRC/src/agents/suppliers/batch-apply.ts:/app/project/src/agents/suppliers/batch-apply.ts:ro" \
+    -v "$SRC/src/agents/suppliers/card-cells.ts:/app/project/src/agents/suppliers/card-cells.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro" \
+    -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro" \
+    -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro" \
     -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro" \
     -v "$SRC/src/agents/suppliers/export-suppliers.ts:/app/project/src/agents/suppliers/export-suppliers.ts:ro" \
     -v "$SRC/src/agents/suppliers/import-check.ts:/app/project/src/agents/suppliers/import-check.ts:ro" \
@@ -2212,9 +2215,11 @@ measure() {
     -v "$SRC/src/agents/suppliers/import-row.ts:/app/project/src/agents/suppliers/import-row.ts:ro" \
     -v "$SRC/src/agents/suppliers/import-suppliers-file.ts:/app/project/src/agents/suppliers/import-suppliers-file.ts:ro" \
     -v "$SRC/src/agents/suppliers/prompt.ts:/app/project/src/agents/suppliers/prompt.ts:ro" \
+    -v "$SRC/src/agents/suppliers/sender-trust.ts:/app/project/src/agents/suppliers/sender-trust.ts:ro" \
     -v "$SRC/src/agents/suppliers/supplier-lookup.ts:/app/project/src/agents/suppliers/supplier-lookup.ts:ro" \
     -v "$SRC/src/agents/suppliers/supplier-near-name.ts:/app/project/src/agents/suppliers/supplier-near-name.ts:ro" \
     -v "$SRC/src/agents/suppliers/supplier-template.ts:/app/project/src/agents/suppliers/supplier-template.ts:ro" \
+    -v "$SRC/src/agents/suppliers/supplier-tools.ts:/app/project/src/agents/suppliers/supplier-tools.ts:ro" \
     -v "$SRC/src/agents/suppliers/turnover-entities-notice.ts:/app/project/src/agents/suppliers/turnover-entities-notice.ts:ro" \
     -v "$SRC/src/agents/suppliers/update-form-addresses.ts:/app/project/src/agents/suppliers/update-form-addresses.ts:ro" \
     -v "$SRC/src/agents/suppliers/update-form-changes.ts:/app/project/src/agents/suppliers/update-form-changes.ts:ro" \
@@ -2258,6 +2263,7 @@ measure() {
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
     -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
     -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
     -v "$SRC/src/kit/domain/site-stub-page.ts:/app/project/src/kit/domain/site-stub-page.ts:ro" \
@@ -2294,6 +2300,7 @@ measure() {
     -v "$SRC/src/agents/documents/fill-template.ts:/app/project/src/agents/documents/fill-template.ts:ro" \
     -v "$SRC/src/agents/documents/seller-seal.ts:/app/project/src/agents/documents/seller-seal.ts:ro" \
     -v "$SRC/src/kit/adapters/http/http-contract-amender.ts:/app/project/src/kit/adapters/http/http-contract-amender.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/shortlist-model-comparer.ts:/app/project/src/kit/adapters/litellm/shortlist-model-comparer.ts:ro" \
     -v "$SRC/src/kit/domain/errors.owned.ts:/app/project/src/kit/domain/errors.owned.ts:ro" \
     -v "$SRC/src/kit/ports/contract-amender.ts:/app/project/src/kit/ports/contract-amender.ts:ro" \
     -v "$SRC/src/seal-request-intent.ts:/app/project/src/seal-request-intent.ts:ro" \
@@ -2414,11 +2421,13 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
   -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
   -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/shortlist-model-comparer.ts:/app/project/src/kit/adapters/litellm/shortlist-model-comparer.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
   -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
   -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
+  -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
   -v "$out:/out" --entrypoint bun "$IMG" \
   eval/pseudonymizer-damage/measure.ts --out /out --run "$RUN" --limit 30 --max-texts 500
 ```
@@ -2546,7 +2555,10 @@ measure() {
     -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro" \
     -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro" \
     -v "$SRC/src/agents/suppliers/batch-apply.ts:/app/project/src/agents/suppliers/batch-apply.ts:ro" \
+    -v "$SRC/src/agents/suppliers/card-cells.ts:/app/project/src/agents/suppliers/card-cells.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro" \
+    -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro" \
+    -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro" \
     -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro" \
     -v "$SRC/src/agents/suppliers/export-suppliers.ts:/app/project/src/agents/suppliers/export-suppliers.ts:ro" \
     -v "$SRC/src/agents/suppliers/import-check.ts:/app/project/src/agents/suppliers/import-check.ts:ro" \
@@ -2554,9 +2566,11 @@ measure() {
     -v "$SRC/src/agents/suppliers/import-row.ts:/app/project/src/agents/suppliers/import-row.ts:ro" \
     -v "$SRC/src/agents/suppliers/import-suppliers-file.ts:/app/project/src/agents/suppliers/import-suppliers-file.ts:ro" \
     -v "$SRC/src/agents/suppliers/prompt.ts:/app/project/src/agents/suppliers/prompt.ts:ro" \
+    -v "$SRC/src/agents/suppliers/sender-trust.ts:/app/project/src/agents/suppliers/sender-trust.ts:ro" \
     -v "$SRC/src/agents/suppliers/supplier-lookup.ts:/app/project/src/agents/suppliers/supplier-lookup.ts:ro" \
     -v "$SRC/src/agents/suppliers/supplier-near-name.ts:/app/project/src/agents/suppliers/supplier-near-name.ts:ro" \
     -v "$SRC/src/agents/suppliers/supplier-template.ts:/app/project/src/agents/suppliers/supplier-template.ts:ro" \
+    -v "$SRC/src/agents/suppliers/supplier-tools.ts:/app/project/src/agents/suppliers/supplier-tools.ts:ro" \
     -v "$SRC/src/agents/suppliers/turnover-entities-notice.ts:/app/project/src/agents/suppliers/turnover-entities-notice.ts:ro" \
     -v "$SRC/src/agents/suppliers/update-form-addresses.ts:/app/project/src/agents/suppliers/update-form-addresses.ts:ro" \
     -v "$SRC/src/agents/suppliers/update-form-changes.ts:/app/project/src/agents/suppliers/update-form-changes.ts:ro" \
@@ -2600,6 +2614,7 @@ measure() {
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
     -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
     -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
     -v "$SRC/src/kit/domain/site-stub-page.ts:/app/project/src/kit/domain/site-stub-page.ts:ro" \
@@ -2636,6 +2651,7 @@ measure() {
     -v "$SRC/src/agents/documents/fill-template.ts:/app/project/src/agents/documents/fill-template.ts:ro" \
     -v "$SRC/src/agents/documents/seller-seal.ts:/app/project/src/agents/documents/seller-seal.ts:ro" \
     -v "$SRC/src/kit/adapters/http/http-contract-amender.ts:/app/project/src/kit/adapters/http/http-contract-amender.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/shortlist-model-comparer.ts:/app/project/src/kit/adapters/litellm/shortlist-model-comparer.ts:ro" \
     -v "$SRC/src/kit/domain/errors.owned.ts:/app/project/src/kit/domain/errors.owned.ts:ro" \
     -v "$SRC/src/kit/ports/contract-amender.ts:/app/project/src/kit/ports/contract-amender.ts:ro" \
     -v "$SRC/src/seal-request-intent.ts:/app/project/src/seal-request-intent.ts:ro" \
@@ -2849,7 +2865,10 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro"
   -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro"
   -v "$SRC/src/agents/suppliers/batch-apply.ts:/app/project/src/agents/suppliers/batch-apply.ts:ro"
+  -v "$SRC/src/agents/suppliers/card-cells.ts:/app/project/src/agents/suppliers/card-cells.ts:ro"
   -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro"
+  -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro"
+  -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro"
   -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro"
   -v "$SRC/src/agents/suppliers/export-suppliers.ts:/app/project/src/agents/suppliers/export-suppliers.ts:ro"
   -v "$SRC/src/agents/suppliers/import-check.ts:/app/project/src/agents/suppliers/import-check.ts:ro"
@@ -2857,9 +2876,11 @@ MOUNTS=(
   -v "$SRC/src/agents/suppliers/import-row.ts:/app/project/src/agents/suppliers/import-row.ts:ro"
   -v "$SRC/src/agents/suppliers/import-suppliers-file.ts:/app/project/src/agents/suppliers/import-suppliers-file.ts:ro"
   -v "$SRC/src/agents/suppliers/prompt.ts:/app/project/src/agents/suppliers/prompt.ts:ro"
+  -v "$SRC/src/agents/suppliers/sender-trust.ts:/app/project/src/agents/suppliers/sender-trust.ts:ro"
   -v "$SRC/src/agents/suppliers/supplier-lookup.ts:/app/project/src/agents/suppliers/supplier-lookup.ts:ro"
   -v "$SRC/src/agents/suppliers/supplier-near-name.ts:/app/project/src/agents/suppliers/supplier-near-name.ts:ro"
   -v "$SRC/src/agents/suppliers/supplier-template.ts:/app/project/src/agents/suppliers/supplier-template.ts:ro"
+  -v "$SRC/src/agents/suppliers/supplier-tools.ts:/app/project/src/agents/suppliers/supplier-tools.ts:ro"
   -v "$SRC/src/agents/suppliers/turnover-entities-notice.ts:/app/project/src/agents/suppliers/turnover-entities-notice.ts:ro"
   -v "$SRC/src/agents/suppliers/update-form-addresses.ts:/app/project/src/agents/suppliers/update-form-addresses.ts:ro"
   -v "$SRC/src/agents/suppliers/update-form-changes.ts:/app/project/src/agents/suppliers/update-form-changes.ts:ro"
@@ -2903,6 +2924,7 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro"
   -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro"
   -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro"
+  -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro"
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro"
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro"
   -v "$SRC/src/kit/domain/site-stub-page.ts:/app/project/src/kit/domain/site-stub-page.ts:ro"
@@ -2939,6 +2961,7 @@ MOUNTS=(
   -v "$SRC/src/agents/documents/fill-template.ts:/app/project/src/agents/documents/fill-template.ts:ro"
   -v "$SRC/src/agents/documents/seller-seal.ts:/app/project/src/agents/documents/seller-seal.ts:ro"
   -v "$SRC/src/kit/adapters/http/http-contract-amender.ts:/app/project/src/kit/adapters/http/http-contract-amender.ts:ro"
+  -v "$SRC/src/kit/adapters/litellm/shortlist-model-comparer.ts:/app/project/src/kit/adapters/litellm/shortlist-model-comparer.ts:ro"
   -v "$SRC/src/kit/domain/errors.owned.ts:/app/project/src/kit/domain/errors.owned.ts:ro"
   -v "$SRC/src/kit/ports/contract-amender.ts:/app/project/src/kit/ports/contract-amender.ts:ro"
   -v "$SRC/src/seal-request-intent.ts:/app/project/src/seal-request-intent.ts:ro"

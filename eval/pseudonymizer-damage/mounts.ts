@@ -21,7 +21,9 @@ export const PSEUDO_MEASURE_ENTRY = 'eval/pseudonymizer-damage/measure.ts';
 /** Файлы приложения, изменённые после образа .8 и нужные замеру (пути от корня проекта). */
 export const PSEUDO_MEASURE_FILES: readonly string[] = [
   'src/agents/order-calc/deps.ts',
+  'src/kit/adapters/litellm/shortlist-model-comparer.ts',
   'src/kit/adapters/postgres/supplier-repository.ts',
+  'src/kit/domain/shortlist-compare.ts',
   'src/kit/domain/shortlist-web-details.ts',
   'src/kit/domain/shortlist.ts',
   'src/kit/domain/supplier-card-full.ts',
