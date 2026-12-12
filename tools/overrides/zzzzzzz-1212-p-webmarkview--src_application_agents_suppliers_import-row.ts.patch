@@ -1,0 +1,41 @@
+--- src/application/agents/suppliers/import-row.ts
++++ src/application/agents/suppliers/import-row.ts
+@@ -1,5 +1,5 @@
+ import type { ZodIssue } from 'zod';
+-import { CONTACT_ROLES, CONTACT_ROLE_LABELS, SUPPLIER_STATUS_LABELS, SUPPLIER_STATUSES, validateSupplierCard, type ContactRole, type SupplierStatus } from '../../../domain/supplier-card';
++import { CONTACT_ROLES, CONTACT_ROLE_LABELS, SUPPLIER_STATUS_LABELS, SUPPLIER_STATUSES, validateSupplierCard, type ContactRole, type SupplierStatus, WEB_FILL_NOTE } from '../../../domain/supplier-card';
+ import { cardFromFields, supplierCardFieldsSchema, type ContactFields, type SupplierCardFields } from './card-fields';
+ import { sanitizeSupplierCard } from './card-sanitize';
+ import { columnKeyOfField, parseExtraRowFields, type CellGetter } from './import-row-fields';
+@@ -133,10 +133,30 @@
+   return parseSupplierCells((key) => cellOf(cells, columns, key));
+ }
+ 
++/** Пометка выгрузки в конце ячейки: «(из интернета, не проверено…)». */
++const WEB_MARK_TAIL = new RegExp(`\\(${WEB_FILL_NOTE}[^()]*\\)\\s*$`, 'u');
++
++/**
++ * Ячейки выгрузки с пометкой «из интернета, не проверено» (174) не загружаются: иначе обратная
++ * загрузка файла сделала бы непроверенное значение проверенным. Сотрудник проверил - убирает
++ * пометку, и значение загружается. Пропуск - с предупреждением без значения ячейки.
++ */
++function withoutWebMarked(get: CellGetter, warnings: string[]): CellGetter {
++  return (key) => {
++    const value = get(key);
++    if (value === undefined || !WEB_MARK_TAIL.test(value)) return value;
++    warnings.push(
++      `Ячейка с пометкой «${WEB_FILL_NOTE}» не загружена: проверьте значение и уберите пометку.`,
++    );
++    return undefined;
++  };
++}
++
+ /** То же по отдельным ячейкам: ячейку, для которой `get` вернул undefined, разбор пропускает. */
+-export function parseSupplierCells(get: CellGetter): RowParse {
++export function parseSupplierCells(cells: CellGetter): RowParse {
+   const issues: string[] = [];
+   const warnings: string[] = [];
++  const get = withoutWebMarked(cells, warnings);
+   const statuses = statusesOfCell(get('status'));
+   if (statuses === 'unknown') {
+     warnings.push(

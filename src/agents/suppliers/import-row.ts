@@ -7,6 +7,7 @@ import {
   validateSupplierCard,
   type ContactRole,
   type SupplierStatus,
+  WEB_FILL_NOTE,
 } from '../../kit/domain/supplier-card';
 import {
   cardFromFields,
@@ -146,10 +147,30 @@ export function parseSupplierRow(
   return parseSupplierCells((key) => cellOf(cells, columns, key));
 }
 
+/** Пометка выгрузки в конце ячейки: «(из интернета, не проверено…)». */
+const WEB_MARK_TAIL = new RegExp(`\\(${WEB_FILL_NOTE}[^()]*\\)\\s*$`, 'u');
+
+/**
+ * Ячейки выгрузки с пометкой «из интернета, не проверено» (174) не загружаются: иначе обратная
+ * загрузка файла сделала бы непроверенное значение проверенным. Сотрудник проверил - убирает
+ * пометку, и значение загружается. Пропуск - с предупреждением без значения ячейки.
+ */
+function withoutWebMarked(get: CellGetter, warnings: string[]): CellGetter {
+  return (key) => {
+    const value = get(key);
+    if (value === undefined || !WEB_MARK_TAIL.test(value)) return value;
+    warnings.push(
+      `Ячейка с пометкой «${WEB_FILL_NOTE}» не загружена: проверьте значение и уберите пометку.`,
+    );
+    return undefined;
+  };
+}
+
 /** То же по отдельным ячейкам: ячейку, для которой `get` вернул undefined, разбор пропускает. */
-export function parseSupplierCells(get: CellGetter): RowParse {
+export function parseSupplierCells(cells: CellGetter): RowParse {
   const issues: string[] = [];
   const warnings: string[] = [];
+  const get = withoutWebMarked(cells, warnings);
   const statuses = statusesOfCell(get('status'));
   if (statuses === 'unknown') {
     warnings.push(
