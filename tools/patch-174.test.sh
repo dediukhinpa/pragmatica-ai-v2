@@ -592,7 +592,8 @@ cp "$SRC/patch.sh" "$PKGG/patch.sh"
 sed -i "s/^KNOWN_LOCK_SUM_173=.*/KNOWN_LOCK_SUM_173=\"$(keys_sum "$GOLDEN/images.lock")\"/" \
   "$PKGG/patch.sh"
 cp "$ROOT/tools/route-flags.tsv" "$PKGG/tools/route-flags.tsv"
-printf 'documents\tPOST\t/docx/pages\troute\n' >"$PKGG/routes.tsv"
+# Маршруты documents прод-образа .36 (/docx/remove-seal в том числе): патч их не меняет.
+printf 'documents\tPOST\t%s\troute\n' /docx/pages /docx/remove-seal >"$PKGG/routes.tsv"
 cat >"$PKGG/tools/check-routes.sh" <<'ROUTES'
 #!/usr/bin/env bash
 echo "[check-routes] args: $*"
