@@ -10,8 +10,8 @@
 # (package.json 1.3.4; файлы боя без правок; в .env.example новых имён нет; db/, services/ и
 # deploy/platform/ без изменений), пустые списки строк .env и переменных равны спискам patch.sh,
 # описания умолчаний кода в .env.example (ENV_EXAMPLE_DOC_ONLY: compose их app не передаёт),
-# runbook (printenv, копия .env, откат, живая проверка .37: шорт-лист по товару из базы,
-# телефон и почта с сайта, без имён инструментов), запрет
+# runbook (printenv, копия .env, откат, живая проверка .37: «убери М.П.» у названной стороны,
+# «верни М.П.», файл с подписью, срок поставки с сайта, без имён инструментов), запрет
 # секретов, пометки
 # «уточнить» в runbook и заглушки TODO(174) в patch.sh, и что собранный пакет проходит проверки
 # состава и подписей в самом patch.sh.
@@ -716,7 +716,8 @@ head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика
   "set_list \"\$REPO/deploy/patch-174/patch.sh\" PROJECT_APP_NEW_VARS \"$NEW_KEY=true\""
 # Разделитель sed - #: в словах runbook бывает «/» (180/300 с).
 for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING \
-  "по товару из базы" "телефон и почта с" "без имён инструментов" \
+  "убери М.П. у ИП" "верни М.П." "файлом с подписью" "срок поставки с сайта" \
+  "без имён инструментов" \
   "${EXPECT_PAIRS[@]}"; do
   head_case "в runbook нет «$word»" "нет «$word»" \
     "sed -i 's#$word#xx#g' \"\$REPO/deploy/patch-174/OWNER-RUNBOOK.md\""

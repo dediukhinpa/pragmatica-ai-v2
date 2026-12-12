@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Сборка патч-пакета 174, пакет .37 (шорт-лист из базы и контакты поставщиков с сайта;
+# Сборка патч-пакета 174, пакет .37 (мелочи «убери М.П.» и сроков поставки с сайта;
 # см. OWNER-RUNBOOK.md, раздел 1; в
 # lock
 # меняется только образ app - его основа app-base 1.3.4 та же, что у .36; пересоздаётся один
@@ -113,7 +113,7 @@ LOCK_IMAGE_KEYS="BAI_IMAGE_APP BAI_IMAGE_APP_BASE BAI_IMAGE_DOCUMENTS"
 PLATFORM_VERSION_FILE="platform/PLATFORM-VERSION"
 PLATFORM_VERSION="1.3.4"
 PLATFORM_PACKAGES_SCOPE="@business-ai/"
-# Версии подтверждены связным 10.12: пакет .37 поверх lock пакета 173 (.36).
+# Версии подтверждены связным 12.12: пакет .37 поверх lock пакета 173 (.36).
 TARGET_LOCK_VERSION="1.3.3-pragmatika.37"
 PREV_LOCK_VERSION="1.3.3-pragmatika.36"
 # Пометка незаполненной ссылки в OWNER-RUNBOOK.md: с ней пакет не собирается.
@@ -123,9 +123,10 @@ TODO_MARK="TODO(174)"
 # Точка входа разовых команд, подкоманды которой называет OWNER-RUNBOOK.md (если называет).
 CLI_FILE="src/background-cli.ts"
 # Слова, которые OWNER-RUNBOOK.md обязан назвать: проверки, копия .env, откат и живая проверка
-# .37: шорт-лист по товару из базы и контакты поставщиков с сайта.
+# .37: «убери М.П.» (названная сторона, «да» на вопрос бота, файл с подписью), сроки с сайта.
 RUNBOOK_WORDS=(printenv env-before-patch174 --rollback CHAT_DRAFT_STREAMING
-  PSEUDONYMIZER_THREAD_PER_CALL "по товару из базы" "телефон и почта с" "без имён инструментов")
+  PSEUDONYMIZER_THREAD_PER_CALL "убери М.П. у ИП" "верни М.П." "файлом с подписью"
+  "срок поставки с сайта" "без имён инструментов")
 # Новые имена deploy/.env.example, которые только описывают умолчание кода: compose их app не
 # передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. У .37 таких нет
 # (SUPPLIER_LIST_FILL_ENABLED передаёт compose.project.yml - PROJECT_APP_NEW_VARS ниже).

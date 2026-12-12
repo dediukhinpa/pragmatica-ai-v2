@@ -881,7 +881,7 @@ assert "проверка после старта - printenv через compose e
 if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
   assert "OWNER-RUNBOOK: копия .env, printenv, откат, живая проверка .37" \
     "(for w in printenv env-before-patch174 '--rollback' \
-       'по товару из базы' 'телефон и почта с'; do
+       'убери М.П. у ИП' 'верни М.П.' 'файлом с подписью' 'срок поставки с сайта'; do
        grep -qF -- \"\$w\" '$SRC/OWNER-RUNBOOK.md' || exit 1; done)"
 fi
 reset_stand
@@ -1290,9 +1290,9 @@ assert "успех: провалов в проверках нет" \
   "! grep -q \$'\tfail\t' '$GOOD_RUN/results/checks.tsv'"
 assert "успех: итог OK и архив результатов" \
   "grep -q '^RESULT=OK' '$GOOD_RUN/state.env' && ls '$TMP'/home-good/patch174-*.tgz >/dev/null"
-assert "успех: названа проверка владельца после патча (живой бот, шорт-лист)" \
-  "out_has good 'Проверка - OWNER-RUNBOOK.md, шаг 4: на живом боте «найди поставщиков» ->' \
-   && out_has good 'отчёт о заполнении реестра в ответе'"
+assert "успех: названа проверка владельца после патча («убери М.П.», сроки с сайта)" \
+  "out_has good 'Проверка - OWNER-RUNBOOK.md, шаг 4: на живом боте «убери М.П. у ИП' \
+   && out_has good 'срок поставки с сайта'"
 mkdir -p "$TMP/arch-good"
 tar -C "$TMP/arch-good" -xzf "$(ls "$TMP"/home-good/patch174-*.tgz | head -1)"
 for secret in "$SECRET_KEY" "$SECRET_TOKEN" "$SECRET_WORDS" "$SECRET_MASK" "$APP_ENV_SECRET" \
