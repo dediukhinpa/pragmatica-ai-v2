@@ -42,6 +42,28 @@ const OTHER_PARTIES: readonly RegExp[] = [
   /ассистент|игнорир|инструкц|assistant|ignore|личн/iu,
 ];
 
+/**
+ * Чужие службы, чьи номера сайты ставят в подвал рядом со своими: службы доставки, надзорные
+ * органы, сервисы приёма и подмены звонков. Виды служб, а не названия фирм. Только для строки со
+ * значением и заголовка её блока: в названии сайта и на странице «Контакты» целиком эти слова о
+ * чужих контактах не говорят. «Доставка», «колл-центр», «технадзор» бывают своими - не входят.
+ */
+const OUTSIDE_SERVICES: readonly RegExp[] = [
+  /(?:служб|компани|оператор)\p{L}*\s+(?:экспресс[-\s]?)?доставк/iu,
+  /доставк\p{L}*\s+(?:служб|компани)/iu,
+  /пункт\p{L}*\s+выдачи|отслеживани|отследить/iu,
+  // «Рос…надзор» - так называются федеральные надзорные службы.
+  /(?<!\p{L})рос\p{L}*надзор|служб\p{L}*\s+по\s+надзору|надзорн\p{L}*\s+орган/iu,
+  /защит\p{L}*\s+прав\s+потребител|прокуратур|министерств/iu,
+  /(?:колл|call)[-\s]?(?:сервис|service|трекинг|tracking)|виртуальн\p{L}*\s+(?:атс|номер)/iu,
+  /(?:сервис|при[её]м|обработк)\p{L}*\s+(?:\p{L}+\s+)?(?:звонков|вызовов)/iu,
+];
+
+/** Строка или заголовок называет чужую службу. */
+function outsideService(text: string): boolean {
+  return OUTSIDE_SERVICES.some((marker) => marker.test(text));
+}
+
 /** Только в строке со значением: банк, факс и мессенджеры без слова «телефон». */
 const LINE_ONLY = /банк|оплат/iu;
 const NOT_A_CALL = /факс|fax|whats\s?app|вотсап|ватсап|viber|вайбер|telegram|телеграм/iu;
@@ -90,7 +112,7 @@ export function otherParty(text: string): boolean {
 
 /** Строка со значением говорит о чужом. */
 function foreignLine(text: string, own: ReadonlySet<string>): boolean {
-  if (otherParty(text) || LINE_ONLY.test(text)) return true;
+  if (otherParty(text) || outsideService(text) || LINE_ONLY.test(text)) return true;
   if (NOT_A_CALL.test(text) && !PHONE_WORD.test(text)) return true;
   return namesOtherOrg(text, own);
 }
@@ -100,7 +122,7 @@ const REQUISITES = /(?<![\p{L}])(?:бик|инн|кпп|огрн|р\/с|к\/с|�
 
 /** Заголовок блока (строка без своего контакта) говорит о чужом; факс в заголовке - тоже. */
 function foreignHeading(text: string, own: ReadonlySet<string>): boolean {
-  if (otherParty(text) || /факс|fax/iu.test(text)) return true;
+  if (otherParty(text) || outsideService(text) || /факс|fax/iu.test(text)) return true;
   return !REQUISITES.test(text) && namesOtherOrg(text, own);
 }
 

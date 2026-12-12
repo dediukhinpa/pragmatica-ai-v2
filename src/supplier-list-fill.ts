@@ -556,6 +556,31 @@ const DETAIL_FIELDS: ReadonlyMap<string, ListFillField> = new Map([
   ['article', 'description'],
 ]);
 
+/**
+ * Срок не самого поставщика, а третьего лица: партнёра, подрядчика, поставщика, чужого завода
+ * («отгрузка от завода-партнёра», «по срокам производителя»). Слова языка, а не названия фирм.
+ * «От производителя» и «поставщик» без указания «от кого» или «чей срок» не считаются: так
+ * производители и поставщики пишут о себе.
+ */
+const THIRD_PARTY_TERMS: readonly RegExp[] = [
+  // «Партнёрское производство», «наши партнёры», «субподряд».
+  /(?<!\p{L})(?:партн[её]рск|субподряд|наш\p{L}{0,3}\s+партн[её]р)/iu,
+  // «Завод-партнёр», «фабрики-изготовителя».
+  /(?<!\p{L})(?:завод|фабрик)\p{L}*-(?:партн|изготовител|производител|поставщик)/iu,
+  // «От партнёра», «у поставщика», «на складе подрядчика», «сроки партнёров».
+  new RegExp(
+    '(?<!\\p{L})(?:от|у|склад\\p{L}*|производств\\p{L}*|срок\\p{L}*)\\s+(?:\\p{L}+\\s+)?' +
+      '(?:партн[её]р|подрядчик|смежник|поставщик)',
+    'iu',
+  ),
+  // «Сроки производителя», «срок завода».
+  new RegExp(
+    '(?<!\\p{L})срок\\p{L}*\\s+(?:\\p{L}+\\s+)?' +
+      '(?:завода|фабрики|производителя|изготовителя)(?!\\p{L})',
+    'iu',
+  ),
+];
+
 /** Срок и описания артикулов строки из цитат дополнения шорт-листа. */
 function addDetails(fills: Map<string, SupplierFill>, row: ShortlistEntry): void {
   const fill = fills.get(row.supplierId);
@@ -564,6 +589,8 @@ function addDetails(fills: Map<string, SupplierFill>, row: ShortlistEntry): void
     const field = DETAIL_FIELDS.get(detail.kind);
     if (field === undefined) return [];
     const { quote, url, checkedAt } = detail;
+    // Чужой срок поставщику не приписывается - ни в показе, ни в карточке.
+    if (field === 'leadTime' && THIRD_PARTY_TERMS.some((term) => term.test(quote))) return [];
     return [{ field, value: quote, quote, url, checkedAt }];
   });
   if (found.length === 0) return;
