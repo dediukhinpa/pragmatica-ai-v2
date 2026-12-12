@@ -1,24 +1,25 @@
 #!/usr/bin/env bash
 # Тест tools/build-patch-176-package.sh (пакет .39, 1.3.3-pragmatika.39): состав пакета 176
-# (каталогов deploy/, migration/ и db/ нет; compose.project.yml в пакет не кладётся - новых
-# переменных app нет; эталон боя после patch-175 в reference/1.3.3-pragmatika.38/ - lock как дан
-# в --prev-lock, пять файлов боя из ревизии боя), копии из HEAD, манифест, права и архив;
+# (compose.project.yml и migration/ с миграцией 029 и её откатом; каталогов deploy/ и db/ нет;
+# эталон боя после patch-175 в reference/1.3.3-pragmatika.38/ - lock как дан в --prev-lock, пять
+# файлов боя из ревизии боя), копии из HEAD, манифест, права и архив;
 # проверки lock (версия .39, образы по digest), сравнение с lock patch-175 (меняется только app и
 # обязан смениться; смена app-base - отказ), --prev-lock ровно один раз и только lock patch-175
 # (lock после patch-146, 147, 145, ..., G10a не принимается), подтверждение подписей,
 # закреплённые суммы эталонов, HEAD
-# (package.json 1.3.4; файлы боя без правок; в .env.example новых имён нет; db/, services/ и
-# deploy/platform/ без изменений), пустые списки строк .env и переменных равны спискам patch.sh,
+# (package.json 1.3.4; файлы боя без правок; в .env.example новых имён нет, кроме переменной
+# патча; в db/ - только миграция 029; services/ и deploy/platform/ без изменений), списки строк
+# .env, переменных и миграций равны спискам patch.sh,
 # описания умолчаний кода в .env.example (ENV_EXAMPLE_DOC_ONLY: compose их app не передаёт),
-# runbook (printenv, копия .env, откат, живая проверка .39: поиск поставщиков в городе,
-# «город не подтверждён», «обязательно в», без имён инструментов), запрет
+# runbook (printenv, копия .env, откат с CLI и 029_down, живая проверка .39: пометка «из
+# интернета, не проверено», без имён инструментов), запрет
 # секретов, пометки
 # «уточнить» в runbook и заглушки TODO(176) в patch.sh, и что собранный пакет проходит проверки
 # состава и подписей в самом patch.sh.
 # Закреплённые значения (сумма lock .38, ревизия боя, суммы эталонов) сверяются с настоящими
 # (lock-175.lock, если он читается, и файлы ревизии боя); настоящий сборщик собирает пакет из
 # HEAD на настоящем lock .38 (lock пакета - настоящий lock-176, если он есть). Код .39 сборщик
-# не сверяет: runbook не зовёт новых команд. Прочие случаи идут
+# отдельно не сверяет (файлы src/*.ts из runbook - да). Прочие случаи идут
 # на копии сборщика, где сумма lock - синтетики стенда: lock 145 с выдуманными образами app
 # (.38) и pseudonymizer (.11) и настоящей основой app-base 1.3.4.
 set -euo pipefail
@@ -209,6 +210,9 @@ write_package_json 1.3.4
 commit battle
 BATTLE="$(git -C "$REPO" rev-parse HEAD)"
 echo "export const supplierFromDisk = 'ask';" >"$REPO/src/disk.ts"
+for f in app/029_supplier_web_marks.sql app/rollback/029_down.sql; do
+  cp "$ROOT/db/$f" "$REPO/db/$f"
+done
 cp "$PATCH_SH" "$REPO/deploy/patch-176/patch.sh"
 # Runbook - настоящий (рабочая копия): его команды должны найтись в prod временного репозитория.
 cp "$ROOT/deploy/patch-176/OWNER-RUNBOOK.md" "$REPO/deploy/patch-176/OWNER-RUNBOOK.md"
@@ -310,7 +314,8 @@ for pair in PATCH_LOCK_KEYS:ALLOWED_LOCK_DIFF REQUIRED_LOCK_KEYS:REQUIRED_LOCK_D
     "[[ -n \"\$(str_of ${pair%%:*} '$PATCH_SH')\" \
      && \"\$(str_of ${pair%%:*} '$PATCH_SH')\" == \"\$(str_of ${pair#*:} '$SCRIPT')\" ]]"
 done
-for list in ENV_LINES ENV_LINES_PAST_ALLOWED ENV_EXPECT_DEFAULT PROJECT_APP_NEW_VARS \
+for list in MIGRATION_FILES ENV_LINES ENV_LINES_PAST_ALLOWED ENV_EXPECT_DEFAULT \
+  PROJECT_APP_NEW_VARS \
   PROJECT_APP_NEW_DEFAULTS PROJECT_APP_DROPPED_VARS; do
   assert "$list patch.sh равен сборщику" \
     "[[ -n \"\$(block_of $list '$PATCH_SH')\" \
@@ -341,8 +346,8 @@ if [[ -r "$REAL_PREV" ]]; then
     "[[ \"\$(keys_sum '$REAL_PREV')\" == '$KNOWN_PATCH' ]]"
 fi
 
-# Сборка из настоящего HEAD: на 1.3.4, без правок compose, db/ и services/, без новых
-# переменных; нужны закоммиченные сценарии патча.
+# Сборка из настоящего HEAD: на 1.3.4, в db/ только миграция 029, без правок services/; нужны
+# закоммиченные сценарии патча.
 real_head_pending() {
   # Без grep -q: ранний выход grep оборвал бы конвейер, и pipefail счёл бы это сбоем.
   git -C "$ROOT" show "HEAD:deploy/patch-176/OWNER-RUNBOOK.md" 2>/dev/null | tr -s ' \n' '  ' \
@@ -388,7 +393,10 @@ RC=0
 bash "$SCRIPT" --lock "$TMP/real-images.lock" --cosign-pub "$TMP/cosign.pub" \
   --prev-lock "$TMP/real-prev.lock" --out "$TMP/pkg-real" >"$TMP/out-real.log" 2>&1 || RC=$?
 if real_head_ready; then
-  for dir in db services deploy/compose.yml deploy/platform; do
+  assert "настоящий HEAD: в db/ после ревизии боя только миграция 029" \
+    "[[ \"\$(git -C '$ROOT' diff --name-only '$BATTLE_SRC' HEAD -- db | tr '\n' ' ')\" \
+       == 'db/app/029_supplier_web_marks.sql db/app/rollback/029_down.sql ' ]]"
+  for dir in services deploy/compose.yml deploy/platform; do
     assert "настоящий HEAD: $dir не менялся с ревизии боя" \
       "[[ -z \"\$(git -C '$ROOT' diff --name-only '$BATTLE_SRC' HEAD -- '$dir')\" ]]"
   done
@@ -466,6 +474,7 @@ PKG_LIST="$(cd "$OUT" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\
 PKG_WANT="MANIFEST.sha256 OWNER-RUNBOOK.md "
 ((PROJ_REPLACE == 0)) || PKG_WANT+="compose.project.yml "
 PKG_WANT+="cosign.pub images.lock lib.sh "
+PKG_WANT+="migration/app/029_supplier_web_marks.sql migration/app/rollback/029_down.sql "
 PKG_WANT+="patch.sh "
 PKG_WANT+="reference/$VER_FROM/deploy/compat.env reference/$VER_FROM/deploy/compose.project.yml "
 PKG_WANT+="reference/$VER_FROM/deploy/compose.yml "
@@ -473,7 +482,7 @@ PKG_WANT+="reference/$VER_FROM/deploy/platform/PLATFORM-VERSION "
 PKG_WANT+="reference/$VER_FROM/deploy/platform/compose.base.yml reference/$VER_FROM/images.lock "
 PKG_WANT+="routes.tsv signatures.txt tools/check-routes.sh tools/route-flags.tsv "
 PKG_WANT+="transfer-images-176.sh verify-signatures.sh "
-assert "состав пакета - ровно ожидаемые файлы (нет deploy, migration, db, package.json)" \
+assert "состав пакета - ровно ожидаемые файлы (нет deploy, db, package.json)" \
   "[[ '$PKG_LIST' == '$PKG_WANT' ]]"
 # compose.project.yml - в пакете, только если он заменяется (у .39 - да).
 COPIES=("patch.sh|deploy/patch-176/patch.sh")
@@ -483,7 +492,9 @@ for pair in "${COPIES[@]}" \
   "verify-signatures.sh|deploy/cutover/verify-signatures.sh" \
   "transfer-images-176.sh|tools/transfer-images-176.sh" \
   "tools/check-routes.sh|tools/check-routes.sh" "tools/route-flags.tsv|tools/route-flags.tsv" \
-  "routes.tsv|deploy/cutover/routes.tsv"; do
+  "routes.tsv|deploy/cutover/routes.tsv" \
+  "migration/app/029_supplier_web_marks.sql|db/app/029_supplier_web_marks.sql" \
+  "migration/app/rollback/029_down.sql|db/app/rollback/029_down.sql"; do
   assert "${pair%%|*} - копия из HEAD" \
     "git -C '$REPO' show HEAD:${pair#*|} | cmp -s - '$OUT/${pair%%|*}'"
 done
@@ -509,7 +520,9 @@ assert "архив: режим 600, корень patch-package/" \
 assert "вывод сборки: прежнее состояние, lock, compose.project.yml и строки .env" \
   "grep -q 'прежнее состояние: $VER_FROM (patch-175), платформа 1.3.4' '$TMP/out.log' \
    && grep -q 'только images.lock (compose.project.yml заменяется: $PROJ_REPLACE) и' \
-     '$TMP/out.log' && grep -qF 'строки .env: ${ENV_PAIRS[*]:-нет}, миграций нет' '$TMP/out.log' \
+     '$TMP/out.log' \
+   && grep -qF 'строки .env: ${ENV_PAIRS[*]:-нет}, миграция: app/029_supplier_web_marks' \
+     '$TMP/out.log' \
    && ! grep -q 'BUILD176_KNOWN_LOCKS' '$TMP/out.log'"
 mkdir -p "$TMP/unpack"
 tar -C "$TMP/unpack" -xzf "$TMP/p.tgz"
@@ -685,9 +698,11 @@ if [[ -n "$N1" ]]; then
     "нет $N1_NAME: новая переменная app не описана" \
     "sed -i '/^#\\?$N1_NAME=/d' \"$ENVX\""
 fi
-head_case "новая миграция" "db/ изменился после ревизии боя" \
-  'echo "SELECT 1;" >"$REPO/db/app/029_more.sql"'
-head_case "изменена прежняя миграция" "db/ изменился после ревизии боя" \
+head_case "лишняя миграция" "не только миграция 029" \
+  'echo "SELECT 1;" >"$REPO/db/app/030_more.sql"'
+head_case "нет миграции 029 в HEAD" "029_supplier_web_marks" \
+  'rm "$REPO/db/app/029_supplier_web_marks.sql"'
+head_case "изменена прежняя миграция" "не только миграция 029" \
   'echo "-- x" >>"$REPO/db/app/028_supplier_other_type_pricing.sql"'
 head_case "изменён services/ (код documents)" "services/ изменился" \
   'echo "# x" >>"$REPO/services/documents-docx/main.py"'
@@ -716,8 +731,8 @@ head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика
   "set_list \"\$REPO/deploy/patch-176/patch.sh\" PROJECT_APP_NEW_VARS \"$NEW_KEY=true\""
 # Разделитель sed - #: в словах runbook бывает «/» (180/300 с).
 for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING \
-  "найди поставщиков" "город не подтверждён" "обязательно в" \
-  "без имён инструментов" \
+  SUPPLIER_CARD_FILL_WRITE_ENABLED "из интернета, не проверено" \
+  "supplier-card-fill-cli.ts rollback --since" 029_down "без имён инструментов" \
   "${EXPECT_PAIRS[@]}"; do
   head_case "в runbook нет «$word»" "нет «$word»" \
     "sed -i 's#$word#xx#g' \"\$REPO/deploy/patch-176/OWNER-RUNBOOK.md\""
