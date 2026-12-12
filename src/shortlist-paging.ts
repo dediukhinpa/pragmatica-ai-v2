@@ -22,6 +22,7 @@ import { assertOrderOwner } from './agents/order-calc/order-access';
 import { requestLabel } from './agents/order-calc/request-title';
 import { offerShortlistCards } from './agents/order-calc/shortlist-cards-file';
 import { orderShortlistPool } from './agents/order-calc/shortlist-compare';
+import { placeArranged, shortlistPlaceOf, type ShortlistPlace } from './shortlist-place';
 import {
   shortlistTitleLines,
   showSuppliers,
@@ -293,6 +294,16 @@ const showMoreOutputSchema = z.object({
   message: z.string(),
 });
 
+/** Локации и проверяемое место страницы - тем же правилом, что у первой выдачи. */
+function placeOfWork(
+  request: PurchaseRequest,
+  fields: Record<string, string>,
+  location: string | undefined,
+): { locations: string[]; place: ShortlistPlace } {
+  const place = shortlistPlaceOf(request, fields, location, parseLocations(location));
+  return { locations: place.locations, place };
+}
+
 /** Рабочий контекст одного вызова «ещё». */
 interface Work {
   deps: OrderCalcDeps;
@@ -302,6 +313,8 @@ interface Work {
   state: ShortlistPageState;
   count: number;
   locations: string[];
+  /** Проверяемое место (локация или «обязательно в X» из заявки), как у первой выдачи. */
+  place: ShortlistPlace;
   /** Поля формы заявки: модель сравнения видит, что нужно заказчику. */
   fields: Record<string, string>;
   /** Сохранённые результаты источников первой выдачи. */
@@ -825,10 +838,12 @@ async function buildPage(work: Work): Promise<PageBuild> {
   );
   const profiled = await withSupplierProfiles(work.deps, checked, wanted, work.context.signal);
   const enriched = await withWebDetails(work.deps, work.context, profiled, wanted);
-  const arranged = regroupByLocation(enriched, work.locations, work.supplyKind).map((entry) => {
+  const located = regroupByLocation(enriched, work.locations, work.supplyKind).map((entry) => {
     const group = work.locations.length === 0 ? undefined : assignedLocation(entry, work.locations);
     return group === undefined ? entry : { ...entry, locationGroup: group };
   });
+  // Названное место - требование и на следующих страницах (order/2466).
+  const arranged = placeArranged(located, 0, work.place.required);
   return {
     page: arranged,
     remaining: merged.truncated,
@@ -1028,7 +1043,7 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       request,
       state,
       count: input.count,
-      locations: parseLocations(state.location),
+      ...placeOfWork(request, fields, state.location),
       fields,
       stored: await loadStoredResults(deps, input.requestId),
       shown,

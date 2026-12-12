@@ -115,6 +115,13 @@ const OWNED_ROOT_FILES = [
   'shortlist-paging.ts',
   'shortlist-paging-state.ts',
   'supplier-discovery.ts',
+  // fix/candidate-region: справочник мест России и город фирмы по адресу и телефону.
+  'ru-places-data.ts',
+  'ru-places.ts',
+  'supplier-place.ts',
+  // fix/candidate-region-2: фраза товара карточки и обязательный город шорт-листа.
+  'product-phrase.ts',
+  'shortlist-place.ts',
   'supplier-site-contacts.ts',
   'contact-values-prompt.ts',
   // patch-147: маршрут «пополнение базы или заявка» (признаки реплики хода).

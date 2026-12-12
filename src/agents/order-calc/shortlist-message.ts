@@ -867,7 +867,9 @@ function locationOrigin(entry: Entry, location: string): Origin {
 
 /** Хвост заголовка с локацией, к которой отнесён поставщик (если приоритет локации применялся). */
 function locationNote(entry: Entry): string {
-  const { locationGroup } = entry;
+  const { locationGroup, placeNote } = entry;
+  // Место не подтверждено при названной локации - честная пометка вместо локации.
+  if (placeNote !== undefined) return ` · ${placeNote}`;
   if (locationGroup === undefined) return '';
   const shown = noted(locationOrigin(entry, locationGroup), locationGroup);
   return ` · локация: ${shown}`;

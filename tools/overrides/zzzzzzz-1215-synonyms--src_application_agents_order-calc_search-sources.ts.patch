@@ -1,0 +1,14 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -269,8 +269,9 @@
+   const found = new Map<string, CardMatch>();
+   for (const card of (await Promise.all(calls)).flat()) {
+     // Слово совпало - нужен ещё предмет позиции с его определениями (разбор order/2466:
+-    // «наполнители для диффузоров» нашлись на «бумажный наполнитель для упаковки»).
+-    if (cardMatchesProduct(card, phrases) && cardFitsItem(card, query)) {
++    // «наполнители для диффузоров» нашлись на «бумажный наполнитель для упаковки»). Запросы
++    // поиска позиции - её синонимы («худи» к «толстовкам»): сверяются тоже (разбор e7aa359).
++    if (cardMatchesProduct(card, phrases) && cardFitsItem(card, query, shortQueries)) {
+       found.set(card.id, { card });
+       continue;
+     }

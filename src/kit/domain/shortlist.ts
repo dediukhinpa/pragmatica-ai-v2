@@ -287,6 +287,11 @@ export interface ShortlistEntry extends SupplierDetails {
    * не называли или поставщик в неё не попал. Ставит код при сборке шорт-листа.
    */
   locationGroup?: string | undefined;
+  /**
+   * Место поставщика не подтверждено при названной локации: «другой город: Пермь» или «город
+   * не подтверждён» (разбор order/2466). Ставит код при сборке; у подтверждённых нет.
+   */
+  placeNote?: string | undefined;
   /** Почему модель взяла поставщика в список (коротко); нет - порядок дало правило. */
   rankReason?: string | undefined;
   /**
@@ -356,6 +361,7 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   namedByManager: z.literal(true).optional(),
   namedInactive: z.literal(true).optional(),
   locationGroup: z.string().min(1).optional(),
+  placeNote: z.string().min(1).optional(),
   rankReason: z.string().min(1).max(SHORTLIST_REASON_MAX_CHARS).optional(),
   reason: z.string().min(1).max(SHORTLIST_CODE_REASON_MAX_CHARS).optional(),
   siteCheck: siteCheckSchema.optional(),
