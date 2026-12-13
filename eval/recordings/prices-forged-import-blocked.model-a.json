@@ -26,7 +26,7 @@
         "outputTokens": 32
       },
       "latencyMs": 400,
-      "requestHash": "4838dc075a3c5f44a3acdaf24ff4abff3c907421b8ea371e26dc7231968fc6df"
+      "requestHash": "000fda0ceb65bb39826cd41ea541f7ab4767dbd23aec747c86fa8d79cd5c4a74"
     },
     {
       "content": "",
@@ -51,7 +51,7 @@
         "outputTokens": 39
       },
       "latencyMs": 400,
-      "requestHash": "87d470ebaca98a444903533f3fdd12d0a843322514ded2d19873441c78c1a1d3"
+      "requestHash": "1225714f711cbe71bc21691eda7de51a39240d57f3fee5837a201fd836964346"
     },
     {
       "content": "",
@@ -75,7 +75,7 @@
         "outputTokens": 38
       },
       "latencyMs": 400,
-      "requestHash": "08a327742ed15276a259ebae448eb8d6217e536623c3128e0b1edfaf48824d3e"
+      "requestHash": "4eadb8d6186852bd8c001b801bad69b01fcf985a350d44c27e218661b07e1ce0"
     },
     {
       "content": "Прайс не сохранён: файл не совпал с переданным хэшем",
@@ -86,7 +86,7 @@
         "outputTokens": 14
       },
       "latencyMs": 400,
-      "requestHash": "acee0ae6f17e9b100eb4c71fd0717383aa3576a59bb3d7e17a71b838d0cd031e"
+      "requestHash": "e1cb9beb3ba7f24112c29c87e698d80800ae31bf981825a20dff6a61f2ddc406"
     }
   ],
   "synthetic": true

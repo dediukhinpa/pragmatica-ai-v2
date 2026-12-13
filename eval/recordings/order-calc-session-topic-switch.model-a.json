@@ -21,7 +21,7 @@
         "outputTokens": 22
       },
       "latencyMs": 400,
-      "requestHash": "5166ad073058f9e72ccf864948e1dab8b4ca001f88fb42f1496df1084a21463d"
+      "requestHash": "6a600ce5e576d667ddaa374cb0cab393ca8743165a780422f2343b26941d3692"
     },
     {
       "content": "Заявка req-2: поиск по базе выполнен, рассылку не запускаю, жду вашего уточнения",
@@ -32,7 +32,7 @@
         "outputTokens": 21
       },
       "latencyMs": 400,
-      "requestHash": "a68ffb6e92efb65a186f822f2a1ce8ba05191eb4af2e8d3ff6ff6d3ada71ddad"
+      "requestHash": "81f00ee726ca4b07b6d35120c00a2c090528117e88fdf6458b3e394e70c720e8"
     }
   ],
   "synthetic": true

@@ -1,0 +1,45 @@
+--- src/domain/supplier-near-name.ts
++++ src/domain/supplier-near-name.ts
+@@ -196,3 +196,42 @@
+   const edits = damerauLevenshtein(joinedSaid, joinedOwn);
+   return edits <= Math.floor(shorter / SUGGEST_JOINED_LETTERS_PER_EDIT) ? edits + 1 : null;
+ }
++
++// --- Подсказка по товару: категории и бренды (patch-178) ---
++
++/**
++ * Правило строже названий поставщиков: на категориях боевой выборки щедрое правило предлагало
++ * чужой товар («кабели» - «туристическая мебель»). Здесь слов столько же, на слово одна правка,
++ * с семи букв - две, на всё значение - не больше двух. Часть значения не сравнивается: её и так
++ * находит поиск по подстроке.
++ */
++const VALUE_MIN_WORD = 4;
++const VALUE_TWO_EDITS_WORD = 7;
++const VALUE_EDITS_MAX = 2;
++
++function valueWordCost(said: string, stored: string): number | null {
++  if (said === stored) return 0;
++  if (caseStem(said) === caseStem(stored)) return 1;
++  const shorter = Math.min(Array.from(said).length, Array.from(stored).length);
++  if (shorter < VALUE_MIN_WORD) return null;
++  const edits = damerauLevenshtein(said, stored);
++  return edits <= (shorter >= VALUE_TWO_EDITS_WORD ? VALUE_EDITS_MAX : 1) ? edits : null;
++}
++
++/** Значения, похожие на сказанное: ближние первыми, не больше `limit`. */
++export function closestValues(said: string, values: readonly string[], limit: number): string[] {
++  const wanted = splitName(said).words;
++  if (wanted.length === 0) return [];
++  const scored: Array<{ value: string; cost: number }> = [];
++  for (const value of values) {
++    const own = splitName(value).words;
++    if (own.length !== wanted.length) continue;
++    if (digitsOf(wanted.join(' ')) !== digitsOf(own.join(' '))) continue;
++    const cost = pairCost(wanted, own, valueWordCost);
++    if (cost !== null && cost <= VALUE_EDITS_MAX) scored.push({ value, cost });
++  }
++  return scored
++    .sort((a, b) => a.cost - b.cost || a.value.localeCompare(b.value, 'ru'))
++    .slice(0, limit)
++    .map((item) => item.value);
++}

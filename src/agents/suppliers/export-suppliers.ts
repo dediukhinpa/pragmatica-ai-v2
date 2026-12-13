@@ -15,6 +15,8 @@ import { assertEmployeeChatTurn } from '@business-ai/core';
 import { requirePort } from '@business-ai/core';
 import { stableHash } from '@business-ai/core';
 import { cardCellValue } from './card-cells';
+import { maskDigitSeries } from './card-view';
+import { cardsBySimilarName } from './supplier-near-name';
 import {
   cardInCategoryGroup,
   categoryGroupOf,
@@ -350,6 +352,23 @@ export function supplierSelectionNote(selection: CategorySelection): string {
   return `${relaxed} По категории ${selection.byCategory}, по прайсам ${selection.byPrice}.${failed}`;
 }
 
+/**
+ * Выгрузка по части названия пуста (patch-178): похожие названия вопросом сотруднику. Есть
+ * другие условия или сбой обхода - пусто.
+ */
+async function similarNamesNote(
+  deps: SupplierCardsDeps,
+  input: SupplierListFilter,
+): Promise<string> {
+  const { query, category, brand, status } = input;
+  if (query === undefined || query.trim() === '') return '';
+  if (category !== undefined || brand !== undefined || status !== undefined) return '';
+  const similar = await cardsBySimilarName(deps.suppliers, query).catch(() => []);
+  if (similar.length === 0) return '';
+  const names = similar.map((card) => `«${maskDigitSeries(card.name)}»`).join(', ');
+  return ` Есть похожие названия: ${names}. Спроси сотрудника «вы имели в виду …?».`;
+}
+
 /** Пустой отбор после ослабления: по каким словам искала. Без ослабления - ''. */
 export function supplierEmptyNote(selection: CategorySelection): string {
   const words = selection.words;
@@ -647,7 +666,8 @@ export const exportSuppliers = defineTool<ExportInput, ExportOutput, SupplierCar
     }
     if (collected.rows.length === 0) {
       const empty =
-        `${EMPTY_TEXT}${supplierFilterGroupNote(group)}${supplierEmptyNote(selection)}`;
+        `${EMPTY_TEXT}${supplierFilterGroupNote(group)}${supplierEmptyNote(selection)}` +
+        (await similarNamesNote(deps, input));
       return refuse('empty', new DomainError('not_found', empty), fieldKeys);
     }
     // Значения ячеек пишутся как есть, без safeCell: сервис выгрузки сам пишет строки текстом

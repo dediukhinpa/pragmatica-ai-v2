@@ -1,6 +1,11 @@
 import { registrableDomain, runAuditedWebUrlRead, WEB_FETCH_RATE_LIMITED } from '@business-ai/core';
 import type { ToolContext, WebPage, WebPageReadHost } from '@business-ai/core';
-import { leadFindingsOf, pickLeadFindings, type LeadFinding } from './lead-time-extract';
+import {
+  isUrgentLabel,
+  leadFindingsOf,
+  pickLeadFindings,
+  type LeadFinding,
+} from './lead-time-extract';
 import { SENTENCE_BREAK } from './page-sentences';
 import { htmlAnchors, htmlToLines } from './site-page-text';
 import { homeVerdict } from './kit/domain/site-stub-page';
@@ -14,6 +19,8 @@ import { homeVerdict } from './kit/domain/site-stub-page';
  * и ищет срок по строкам разметки (`lead-time-extract.ts`).
  *
  * - robots.txt соблюдается: запрещённое для всех роботов (или для нашего) не читается.
+ * - Голый домен не открылся вовсе (не отказ и не таймаут) - пробуется «www» того же
+ *   домена; адрес проверяет тот же читатель, что и любой другой.
  * - 403, 429, таймаут, цикл редиректов, уход на чужой домен и заглушка с кодом 200 - «не
  *   удалось прочитать», а не «срока нет». Домен истёк или продаётся - отдельный исход.
  * - Чтения бесплатные (прямой читатель), лимит хода не тратят: служебные, как проверка сайта
@@ -21,7 +28,7 @@ import { homeVerdict } from './kit/domain/site-stub-page';
  */
 
 /** Сколько страниц разделов (кроме главной и карточки) читается у одного сайта. */
-export const LEAD_INFO_PAGES_MAX = 4;
+export const LEAD_INFO_PAGES_MAX = 6;
 /** Сколько карточек товара (адрес из выдачи, ссылка артикула) читается. */
 export const LEAD_CARD_PAGES_MAX = 1;
 /** Ссылка с меньшей оценкой - не раздел об условиях заказа. */
@@ -32,38 +39,50 @@ export const LEAD_ROBOTS_AGENT = 'agentplatformpagereader';
 /**
  * Подписи и адреса разделов, где пишут срок, с весом. Подпись - основы слов меню и подвала;
  * адрес - транслит и английские имена тех же разделов. Вес: «доставка» и «сроки» - почти
- * всегда срок; «оплата», «опт», «условия», «как заказать», «вопрос-ответ» - часто вместе с
- * доставкой; «покупателям», «информация» - иногда.
+ * всегда срок; «опт» и «вопрос-ответ» - там прямо отвечают, за сколько выполнят заказ, они
+ * наравне с «производством»; «условия», «как заказать», «оплата» - часто вместе с доставкой;
+ * «покупателям», «информация» - иногда. «Производители» - не «производство».
  */
 export const LEAD_LINK_WORDS: ReadonlyArray<readonly [RegExp, number]> = [
   [/(?<!\p{L})(?:доставк|сроки|срок\s+изготовл|срок\s+поставк)/iu, 10],
   [/(?<!\p{L})(?:производств|изготовлени)/iu, 8],
   [/(?<!\p{L})(?:услови|как\s+заказать|порядок\s+работ|как\s+мы\s+работаем|этапы\s+работ)/iu, 7],
-  [/(?<!\p{L})(?:оплат|опт(?!\p{L}{3})|оптов|вопрос|faq|частые\s+вопрос)/iu, 6],
+  [/(?<!\p{L})(?:опт(?!\p{L}{3})|оптов|вопрос|faq|частые\s+вопрос)/iu, 8],
+  [/(?<!\p{L})оплат/iu, 6],
   [/(?<!\p{L})(?:покупател|клиент|информаци|сотрудничеств|дилер)/iu, 3],
 ];
 export const LEAD_LINK_PATHS: ReadonlyArray<readonly [RegExp, number]> = [
   [/dostav|delivery|shipping|sroki/iu, 10],
-  [/proizvod|production|manufactur|izgotov/iu, 8],
+  [/proizvod(?!itel)|production|manufactur(?!er)|izgotov/iu, 8],
   [/uslovi|terms|conditions|kak-?zakaz|how-?to-?order|poryadok|order-?info/iu, 7],
-  [/oplat|payment|(?<![a-z])opt(?:om|ovy\w*)?(?![a-z])|wholesale|faq|vopros|question/iu, 6],
+  [/(?<![a-z])opt(?:om|ovy\w*)?(?![a-z])|wholesale|faq|vopros|question/iu, 8],
+  [/oplat|payment/iu, 6],
   [/pokupat|buyers?|client|klient|(?<![a-z])info(?![a-z])|partner|dealer|diler/iu, 3],
 ];
-/** Не разделы условий: новости, блог, отзывы, вакансии, политика, корзина, вход, поиск. */
+/**
+ * Страницы каталога: «оптом» и «производство» в их адресе - о товаре, а не об условиях
+ * заказа. Читаются, только если после разделов осталось место.
+ */
+const LEAD_LINK_CATALOG = /\/(?:catalog\w*|katalog\w*|products?|produktsiya|tovary?|shop)\//iu;
+/**
+ * Не разделы условий: новости, блог, отзывы, рецепты, экскурсии, портфолио (сроки прошлых
+ * работ), вакансии, политика, корзина, вход, поиск.
+ */
 export const LEAD_LINK_SKIP = new RegExp(
   [
     'news', 'novost', 'blog', 'stat[iy]', 'article', 'otzyv', 'review', 'vakans', 'vacanc',
-    'career', 'privacy', 'politik', 'personal', 'oferta', 'offer', 'cart', 'basket', 'korzin',
+    'career', 'recipe', 'rec[z]?ept', 'ekskurs', 'excursion', 'portfolio', 'portfel',
+    'privacy', 'politik', 'personal', 'oferta', 'offer', 'cart', 'basket', 'korzin',
     'login',
     'auth', 'regist', 'search', 'poisk', 'compare', 'sravn',
     '\\.(?:pdf|docx?|xlsx?|jpe?g|png|zip|rar)$',
   ].join('|'),
   'iu',
 );
-/** Подписи тех же разделов: новости, отзывы, политика - не читаются. */
+/** Подписи тех же разделов: новости, отзывы, рецепты, портфолио, политика - не читаются. */
 const LEAD_LINK_SKIP_TEXT = new RegExp(
-  '(?<!\\p{L})(?:новост|блог|стать|отзыв|ваканс|политик|персональн|оферт|корзин|войти|вход|' +
-    'регистрац)',
+  '(?<!\\p{L})(?:новост|блог|стать|отзыв|рецепт|экскурс|портфолио|кейс|ваканс|политик|' +
+    'персональн|оферт|корзин|войти|вход|регистрац)',
   'iu',
 );
 /** Поддомен мобильной версии: полная версия сайта беднее не бывает, мобильная - бывает. */
@@ -125,6 +144,16 @@ export function fullSiteHost(host: string): string {
     : lower;
 }
 
+/**
+ * Имя сайта для чтения ссылки: полная версия; главная открыта под «www» - ссылки на голый домен
+ * (он может не открываться) читаются под тем же именем.
+ */
+function siteNameOf(linkHost: string, base: string): string {
+  const full = fullSiteHost(linkHost);
+  const baseHost = new URL(base).hostname;
+  return baseHost === `www.${full}` ? baseHost : full;
+}
+
 /** Оценка ссылки как раздела с условиями заказа: по подписи и адресу. */
 export function leadLinkScore(text: string, url: URL): number {
   const path = decodeURIComponentSafe(`${url.pathname}${url.search}`);
@@ -135,7 +164,8 @@ export function leadLinkScore(text: string, url: URL): number {
       0,
     );
   // Подпись и адрес говорят об одном: берётся большая оценка, а не сумма.
-  return Math.max(best(LEAD_LINK_WORDS, text), best(LEAD_LINK_PATHS, path));
+  const score = Math.max(best(LEAD_LINK_WORDS, text), best(LEAD_LINK_PATHS, path));
+  return LEAD_LINK_CATALOG.test(path) ? Math.min(score, LEAD_LINK_SCORE_MIN) : score;
 }
 
 function decodeURIComponentSafe(text: string): string {
@@ -163,7 +193,7 @@ export function leadLinks(html: string, base: string, max = LEAD_INFO_PAGES_MAX)
     if (url.protocol !== 'https:' && url.protocol !== 'http:') continue;
     if (domain === '' || registrableDomain(url.hostname) !== domain) continue;
     url.hash = '';
-    url.hostname = fullSiteHost(url.hostname);
+    url.hostname = siteNameOf(url.hostname, base);
     if (url.pathname === '/' && url.search === '') continue;
     const score = leadLinkScore(anchor.text, url);
     if (score < LEAD_LINK_SCORE_MIN) continue;
@@ -251,7 +281,10 @@ export function leadLinesOf(page: Pick<WebPage, 'text' | 'title' | 'html'>): str
   const title = /<title\b[^>]*>([^<]{0,300})<\/title>/iu.exec(page.html)?.[1] ?? '';
   const meta = META_DESCRIPTION.exec(page.html);
   const description = meta?.[1] ?? meta?.[2] ?? '';
-  const lines = htmlToLines(page.html).map((line) => line.text);
+  // Ссылка «Экспресс-доставка» - пункт меню, а не пометка срока под ней.
+  const lines = htmlToLines(page.html)
+    .filter((line) => !(line.link && isUrgentLabel(line.text)))
+    .map((line) => line.text);
   return [decodeBasic(title), decodeBasic(description), ...lines].filter((line) => line !== '');
 }
 
@@ -287,27 +320,54 @@ async function readOne(
   return { failure: UNREAD_CODES.has(code) ? 'unread' : 'broken' };
 }
 
-/** Главная: полная версия, затем как записано; https, затем http. */
+/**
+ * Имена, под которыми пробуется главная: полная версия, «www» у голого домена (сайт без
+ * адреса на самом домене), затем как записано.
+ */
+export function homeHosts(siteHost: string): string[] {
+  const full = fullSiteHost(siteHost);
+  // Голый домен: не поддомен и не IP-адрес.
+  const bare = registrableDomain(full) === full && !/^[\d.]+$|:/u.test(full);
+  return [...new Set([full, ...(bare ? [`www.${full}`] : []), siteHost.toLowerCase()])];
+}
+
+/** Главная прочитана: адрес, по которому открылась, и правила robots.txt этого имени. */
+type HomeRead =
+  | { page: WebPage; base: string; rules: RobotsRule[] }
+  | { failure: 'unread' | 'broken' | 'limited' | 'robots' };
+
+/**
+ * Главная по именам `homeHosts`; https, затем http. У каждого имени сначала свой robots.txt:
+ * запрет - конец, другие имена не пробуются. «www» - только если голый домен не открылся вовсе:
+ * ответивший отказом (401, 403, 429) или таймаутом под другим именем не переспрашивается.
+ */
 async function readHome(
   host: WebPageReadHost,
   context: ToolContext,
   siteHost: string,
-): Promise<PageRead & { base?: string }> {
-  const hosts = [...new Set([fullSiteHost(siteHost), siteHost.toLowerCase()])];
-  let last: PageRead = { failure: 'broken' };
-  for (const name of hosts) {
+): Promise<HomeRead> {
+  let last: 'unread' | 'broken' | 'limited' = 'broken';
+  const www = `www.${fullSiteHost(siteHost)}`;
+  for (const name of homeHosts(siteHost)) {
+    if (name === www && name !== siteHost.toLowerCase() && last !== 'broken') continue;
+    const rules = await readRobots(host, context, `https://${name}/`);
+    if (!robotsAllows(rules, '/')) return { failure: 'robots' };
     for (const scheme of ['https', 'http']) {
       const base = `${scheme}://${name}/`;
       const read = await readOne(host, context, base);
-      if ('page' in read) return { ...read, base };
-      // «Не удалось прочитать» и предел важнее «не открылся»: сайт есть.
-      if (last.failure === 'broken' || read.failure !== 'broken') last = read;
-      if (read.failure === 'limited' || context.signal?.aborted === true) return last;
+      if ('page' in read) return { page: read.page, base, rules };
+      // «Не удалось прочитать» и предел важнее «не открылся»: сайт есть. Время, кончившееся
+      // на следующем имени, не отменяет уже полученный отказ сайта.
+      const spent = read.failure === 'limited' && last === 'unread';
+      if (!spent && (last === 'broken' || read.failure !== 'broken')) last = read.failure;
+      if (read.failure === 'limited' || context.signal?.aborted === true) {
+        return { failure: last };
+      }
       // Сайт ответил, но не отдал текст: http его не исправит.
       if (read.failure === 'unread') break;
     }
   }
-  return last;
+  return { failure: last };
 }
 
 /** robots.txt сайта; не прочитался - ограничений нет. */
@@ -323,25 +383,20 @@ async function readRobots(
 /**
  * Срок с сайта поставщика: robots.txt, главная полной версии, до `LEAD_INFO_PAGES_MAX` разделов
  * по ссылкам главной и до `LEAD_CARD_PAGES_MAX` карточек. Чтение останавливается, когда найден
- * срок не о доставке (изготовление, отгрузка, общий). Отмена хода пробрасывается.
+ * срок изготовления или общий. Отмена хода пробрасывается.
  */
 export async function readLeadTimeSite(
   host: WebPageReadHost,
   context: ToolContext,
   input: LeadSiteInput,
 ): Promise<LeadSiteResult> {
-  // robots.txt - до главной: запрет касается и её.
-  const rules = await readRobots(host, context, `https://${fullSiteHost(input.host)}/`);
+  const home = await readHome(host, context, input.host);
+  if (!('page' in home)) return { status: home.failure, found: [], pages: 0 };
+  const { base, rules } = home;
   const allowed = (url: string): boolean => {
     const parsed = new URL(url);
     return robotsAllows(rules, `${parsed.pathname}${parsed.search}`);
   };
-  if (!allowed(`https://${fullSiteHost(input.host)}/`)) {
-    return { status: 'robots', found: [], pages: 0 };
-  }
-  const home = await readHome(host, context, input.host);
-  if (!('page' in home)) return { status: home.failure, found: [], pages: 0 };
-  const base = home.base ?? `https://${fullSiteHost(input.host)}/`;
   const homeLines = leadLinesOf(home.page);
   const homeFound = leadFindingsOf(homeLines);
   const verdict = homeVerdict(home.page.text, home.page.title ?? '');
@@ -358,7 +413,7 @@ export async function readLeadTimeSite(
     .filter((url) => registrableDomain(url) === domain)
     .map((url) => {
       const parsed = new URL(url);
-      parsed.hostname = fullSiteHost(parsed.hostname);
+      parsed.hostname = siteNameOf(parsed.hostname, base);
       parsed.hash = '';
       return parsed.href;
     })
@@ -398,7 +453,13 @@ export async function readLeadTimeSite(
   return { status: limited && picked.length === 0 ? 'limited' : 'read', found: picked, pages };
 }
 
-/** В разделе сайта найден срок не о доставке: дальше читать незачем (главная не в счёт). */
+/**
+ * В разделе найден срок изготовления или общий: дальше читать незачем (главная не в счёт).
+ * Одна отгрузка - не повод: срок изготовления часто на следующей странице очереди.
+ */
 function enough(found: readonly LeadOnPage[]): boolean {
-  return found.some((item) => !item.finding.negotiable && item.finding.stage !== 'delivery');
+  return found.some(
+    ({ finding }) =>
+      !finding.negotiable && (finding.stage === 'production' || finding.stage === 'supply'),
+  );
 }

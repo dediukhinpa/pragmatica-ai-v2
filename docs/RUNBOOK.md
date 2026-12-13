@@ -2193,6 +2193,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
     -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro" \
+    -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
@@ -2272,6 +2273,7 @@ measure() {
     -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
+    -v "$SRC/src/kit/application/search-suppliers.ts:/app/project/src/kit/application/search-suppliers.ts:ro" \
     -v "$SRC/src/agents/documents/party-data.ts:/app/project/src/agents/documents/party-data.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-registry.ts:/app/project/src/kit/domain/supplier-registry.ts:ro" \
@@ -2554,6 +2556,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
     -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro" \
+    -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
@@ -2633,6 +2636,7 @@ measure() {
     -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
+    -v "$SRC/src/kit/application/search-suppliers.ts:/app/project/src/kit/application/search-suppliers.ts:ro" \
     -v "$SRC/src/agents/documents/party-data.ts:/app/project/src/agents/documents/party-data.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-registry.ts:/app/project/src/kit/domain/supplier-registry.ts:ro" \
@@ -2874,6 +2878,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro"
   -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro"
   -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro"
+  -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro"
   -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro"
   -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro"
   -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro"
@@ -2953,6 +2958,7 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro"
   -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro"
   -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro"
+  -v "$SRC/src/kit/application/search-suppliers.ts:/app/project/src/kit/application/search-suppliers.ts:ro"
   -v "$SRC/src/agents/documents/party-data.ts:/app/project/src/agents/documents/party-data.ts:ro"
   -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro"
   -v "$SRC/src/kit/domain/supplier-registry.ts:/app/project/src/kit/domain/supplier-registry.ts:ro"

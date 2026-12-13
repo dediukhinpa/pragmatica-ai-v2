@@ -1,7 +1,12 @@
 import type { SupplierCard } from '../../kit/domain/supplier-card';
 import { normalizeSupplierName } from '../../kit/domain/shortlist';
-import { isNearSupplierName } from '../../kit/domain/supplier-near-name';
+import {
+  closestValues,
+  isNearSupplierName,
+  supplierNameSuggestionCost,
+} from '../../kit/domain/supplier-near-name';
 import type { SupplierRepository } from '../../kit/ports/repositories.owned';
+import { maskDigitSeries } from './card-view';
 
 /**
  * Карточки, которые сотрудник МОГ иметь в виду (patch-165, patch-169): то же название после
@@ -37,4 +42,64 @@ export async function cardsByNearName(
   }
   const ids = [...same, ...near].slice(0, NEAR_NAME_CARDS_MAX);
   return ids.length === 0 ? [] : suppliers.getCards(ids);
+}
+
+/**
+ * Подсказка «вы имели в виду …?» (patch-173): карточки с похожим названием по щедрому правилу
+ * (`supplierNameSuggestionCost`), ближние первыми, не больше `NEAR_NAME_CARDS_MAX`. Только
+ * варианты для вопроса сотруднику: ни одна не берётся без его подтверждения. Для сборки
+ * документа остаётся строгий `cardsByNearName`.
+ */
+export async function cardsBySimilarName(
+  suppliers: Pick<SupplierRepository, 'listPage' | 'getCards'>,
+  said: string,
+): Promise<SupplierCard[]> {
+  if (normalizeSupplierName(said) === '') return [];
+  const scored: Array<{ id: string; name: string; cost: number }> = [];
+  let after: string | null = null;
+  for (;;) {
+    const page = await suppliers.listPage(after, NEAR_NAME_PAGE);
+    for (const supplier of page) {
+      const cost = supplierNameSuggestionCost(said, supplier.name);
+      if (cost !== null) scored.push({ id: supplier.id, name: supplier.name, cost });
+    }
+    const last = page[page.length - 1];
+    if (last === undefined) break;
+    after = last.id;
+  }
+  const ids = scored
+    .sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name, 'ru'))
+    .slice(0, NEAR_NAME_CARDS_MAX)
+    .map((item) => item.id);
+  if (ids.length === 0) return [];
+  // getCards - в порядке ids: ближние первыми.
+  return suppliers.getCards(ids);
+}
+
+/**
+ * Подсказка при опечатке в товаре (patch-178): значения категорий или брендов из карточек базы,
+ * похожие на сказанное. Словаря в коде нет - только то, что записано в базе. Только варианты
+ * для вопроса сотруднику: поиск по ним сам не повторяется.
+ */
+export async function similarSupplyValues(
+  suppliers: Pick<SupplierRepository, 'listPage' | 'getCards'>,
+  said: string,
+  field: 'categories' | 'brands',
+): Promise<string[]> {
+  const values = new Map<string, string>();
+  let after: string | null = null;
+  for (;;) {
+    const page = await suppliers.listPage(after, NEAR_NAME_PAGE);
+    const last = page[page.length - 1];
+    if (last === undefined) break;
+    for (const card of await suppliers.getCards(page.map((supplier) => supplier.id))) {
+      for (const value of card.supplies[field]) {
+        const key = normalizeSupplierName(value);
+        if (key !== '' && !values.has(key)) values.set(key, value);
+      }
+    }
+    after = last.id;
+  }
+  // Значения уходят в модель: серии цифр маскируются, как в выдаче карточки.
+  return closestValues(said, [...values.values()], NEAR_NAME_CARDS_MAX).map(maskDigitSeries);
 }

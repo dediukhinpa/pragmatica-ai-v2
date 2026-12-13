@@ -250,7 +250,8 @@ export const buildShortlist = defineTool<
     'namedSuppliers - названия (или supplierId) поставщиков, которых сотрудник сам назвал в ' +
     'заявке или сообщении: они идут в шорт-лист первыми вне limit с пометкой «вы указали». ' +
     'Итог по каждому - в ответе namedSuppliers: ambiguous - подходят несколько карточек ' +
-    '(candidates), не угадывай, уточни у сотрудника и пересобери с supplierId; not_found - ' +
+    '(candidates; nearName - похожие названия, возможно опечатка: спроси «вы имели в виду ' +
+    '…?»), не угадывай, уточни у сотрудника и пересобери с supplierId; not_found - ' +
     'карточки нет; added с inactive=true - у карточки статус «не работаем», но поставщик ' +
     'добавлен по указанию сотрудника (в списке пометка), письма ему готовятся как всем. ' +
     'location - город или регион, если сотрудник его назвал (как написал, несколько через «и» ' +
@@ -344,6 +345,7 @@ export const buildShortlist = defineTool<
           candidates: z
             .array(z.object({ supplierId: z.string(), name: z.string() }))
             .optional(),
+          nearName: z.literal(true).optional(),
         }),
       )
       .optional(),

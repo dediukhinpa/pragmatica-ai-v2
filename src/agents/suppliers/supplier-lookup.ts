@@ -5,7 +5,7 @@ import { defineTool, resolveDelegationInitiator, type ToolContext } from '@busin
 import { confirmCardVerdict } from './confirm-card-right';
 import { findCard } from '../order-calc/named-suppliers';
 import { normalizeSupplierName } from '../../kit/domain/shortlist';
-import { cardsByNearName } from './supplier-near-name';
+import { cardsBySimilarName } from './supplier-near-name';
 import type { SupplierCardsDeps, SupplierCardsHost } from './deps';
 import { maskDigitSeries } from './card-view';
 import { registerLookupOffer, lookupNameOf } from './supplier-lookup-offer';
@@ -116,12 +116,16 @@ async function search(
     return { kind: 'card', card: match.card };
   }
   if (match.kind === 'ambiguous') {
-    return { kind: 'several', cards: match.cards.slice(0, SEVERAL_MAX) };
+    const cards = match.cards.slice(0, SEVERAL_MAX);
+    return match.near === true
+      ? { kind: 'several', cards, near: true }
+      : { kind: 'several', cards };
   }
   // Точно не нашлось (patch-169): единственное вхождение подстроки («ТехноСнаб» в «ТехноСнаб2»)
   // и похожие названия - только варианты для подтверждения сотрудником, даже если он один.
   const byWords = match.kind === 'card' ? [match.card] : [];
-  const near = await cardsByNearName(deps.suppliers, name);
+  // patch-173: подсказка щедрая (опечатки, падежи, часть названия) - это всё равно вопрос.
+  const near = await cardsBySimilarName(deps.suppliers, name);
   const seen = new Set(byWords.map((card) => card.id));
   const variants = [...byWords, ...near.filter((card) => !seen.has(card.id))];
   if (variants.length === 0) return null;
