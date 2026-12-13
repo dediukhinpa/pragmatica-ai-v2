@@ -9,6 +9,7 @@ import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import {
   loadChoiceAsk,
   loadChoiceConfirmation,
+  loadSimilarAsk,
 } from '../../src/agents/order-calc/choice-confirmation';
 import { recordSelection } from '../../src/agents/order-calc/record-selection';
 import { searchKnowledgeSuppliers, searchWeb } from '../../src/agents/order-calc/search-sources';
@@ -34,6 +35,8 @@ const employee: ToolContext = { ...CTX, initiator: { kind: 'user', userId: MANAG
 const BASE_NAME = 'Гвоздь-Опт';
 const SIMILAR = 'Васильковая Мануфактура';
 const TYPO = 'Василковая Мануфактура';
+const SECOND = 'Ромашковый Комбинат';
+const SECOND_TYPO = 'Ромашковый Комбинад';
 
 describe('выбор поставщиков: похожее название не блокирует остальных', () => {
   let deps: OrderTestDeps;
@@ -99,6 +102,49 @@ describe('выбор поставщиков: похожее название н�
       expect((await choose([SIMILAR])).status).toBe('not_asked');
     });
   }
+
+  // Два «да» подряд: набор накапливается при любом порядке и с recordSelection между ними.
+  const yesOrders = [
+    ['первый, затем второй', [SIMILAR, SECOND], ['s11', 's12']],
+    ['второй, затем первый', [SECOND, SIMILAR], ['s12', 's11']],
+  ] as const;
+  for (const [order, [one, two], ids] of yesOrders) {
+    for (const between of [false, true]) {
+      const step = between ? 'с recordSelection' : 'без recordSelection';
+      for (const [branch, extra] of [
+        ['одни похожие', []],
+        ['с найденным', [BASE_NAME]],
+      ] as const) {
+        test(`${branch}, ${order}, ${step}: в выборе оба подтверждённых`, async () => {
+          await deps.suppliers.upsert({ id: 's12', name: SECOND });
+          const out = await choose([...extra, TYPO, SECOND_TYPO]);
+          expect(out.status).toBe('ambiguous');
+          const base = extra.length === 0 ? [] : ['s10'];
+          expect(await saved()).toEqual(extra.length === 0 ? undefined : base);
+          expect((await choose([one])).status).toBe('recorded');
+          if (between) await select();
+          expect((await choose([two])).status).toBe('recorded');
+          expect(await saved()).toEqual([...base, ...ids]);
+          await select();
+          expect(await selected()).toEqual([...base, ...ids]);
+        });
+      }
+    }
+  }
+
+  test('похожие названы двумя сообщениями до «да»: помним оба вопроса', async () => {
+    await deps.suppliers.upsert({ id: 's12', name: SECOND });
+    await choose([TYPO]);
+    await choose([SECOND_TYPO]);
+    await choose([SIMILAR]);
+    await choose([SECOND]);
+    expect(await saved()).toEqual(['s11', 's12']);
+  });
+
+  test('отклонённый целиком ответ вопрос о похожем не запоминает', async () => {
+    await choose([TYPO, '99']);
+    expect(await loadSimilarAsk(deps.state, CTX.threadId, REQUEST_ID)).toBeNull();
+  });
 
   test('после recordSelection чужой ответ без похожего выбор не меняет', async () => {
     await choose([BASE_NAME, TYPO]);
