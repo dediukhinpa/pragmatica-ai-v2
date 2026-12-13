@@ -9,7 +9,9 @@ import {
   listCardFills,
   rollbackCardFills,
   rollbackLine,
+  rollbackProblemLines,
   type RollbackFilter,
+  type RollbackItem,
 } from './supplier-card-fill-write';
 
 /**
@@ -19,7 +21,9 @@ import {
  * `list` - что записано (время, поставщик, поле, ход, сотрудник). `rollback` без `--apply` -
  * пробный проход: что будет убрано; с `--apply` - убирает. Поле, которое после записи изменил
  * человек, не трогается. `rollback` без отбора не запускается (откат всего - `--since` с датой).
- * Коды выхода: 0 - готово, 1 - ошибка, 2 - неверные аргументы.
+ * Сбой на одной записи проход не прерывает: в конце - перечень неснятых и код 1; повторный запуск
+ * безопасен.
+ * Коды выхода: 0 - готово, 1 - ошибка или снято не всё, 2 - неверные аргументы.
  */
 
 const EXIT_OK = 0;
@@ -69,6 +73,19 @@ export function parseCardFillCliArgs(argv: readonly string[]): CardFillCliArgs |
   return { command, filter, apply };
 }
 
+/** Напечатать отчёт отката; код выхода 1, если что-то не снято или не попало в аудит. */
+export function reportRollback(
+  items: readonly RollbackItem[],
+  apply: boolean,
+  print: (line: string) => void,
+): number {
+  for (const item of items) print(rollbackLine(item));
+  if (!apply) print(`пробный проход: ${items.length} записей; --apply выполнит`);
+  const problems = rollbackProblemLines(items);
+  for (const line of problems) print(line);
+  return problems.length === 0 ? EXIT_OK : EXIT_ERROR;
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   const args = parseCardFillCliArgs(argv);
   if ('error' in args) {
@@ -103,9 +120,7 @@ async function main(argv: readonly string[]): Promise<number> {
       args.filter,
       { apply: args.apply, actor: ROLLBACK_ACTOR },
     );
-    for (const item of items) console.log(rollbackLine(item));
-    if (!args.apply) console.log(`пробный проход: ${items.length} записей; --apply выполнит`);
-    return EXIT_OK;
+    return reportRollback(items, args.apply, (line) => console.log(line));
   } finally {
     await db.close();
   }

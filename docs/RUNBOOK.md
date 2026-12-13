@@ -2229,6 +2229,7 @@ measure() {
     -v "$SRC/src/agents/suppliers/update-form-new-rows.ts:/app/project/src/agents/suppliers/update-form-new-rows.ts:ro" \
     -v "$SRC/src/agents/suppliers/update-form-tool.ts:/app/project/src/agents/suppliers/update-form-tool.ts:ro" \
     -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
+    -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
     -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro" \
     -v "$SRC/src/assembly/fill-report-guard.ts:/app/project/src/assembly/fill-report-guard.ts:ro" \
     -v "$SRC/src/assembly/interrupted-turn-wrap.ts:/app/project/src/assembly/interrupted-turn-wrap.ts:ro" \
@@ -2297,6 +2298,7 @@ measure() {
     -v "$SRC/src/ru-places-data.ts:/app/project/src/ru-places-data.ts:ro" \
     -v "$SRC/src/ru-places.ts:/app/project/src/ru-places.ts:ro" \
     -v "$SRC/src/supplier-place.ts:/app/project/src/supplier-place.ts:ro" \
+    -v "$SRC/src/card-fit-check.ts:/app/project/src/card-fit-check.ts:ro" \
     -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro" \
     -v "$SRC/src/shortlist-place.ts:/app/project/src/shortlist-place.ts:ro" \
     -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro" \
@@ -2588,6 +2590,7 @@ measure() {
     -v "$SRC/src/agents/suppliers/update-form-new-rows.ts:/app/project/src/agents/suppliers/update-form-new-rows.ts:ro" \
     -v "$SRC/src/agents/suppliers/update-form-tool.ts:/app/project/src/agents/suppliers/update-form-tool.ts:ro" \
     -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
+    -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
     -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro" \
     -v "$SRC/src/assembly/fill-report-guard.ts:/app/project/src/assembly/fill-report-guard.ts:ro" \
     -v "$SRC/src/assembly/interrupted-turn-wrap.ts:/app/project/src/assembly/interrupted-turn-wrap.ts:ro" \
@@ -2656,6 +2659,7 @@ measure() {
     -v "$SRC/src/ru-places-data.ts:/app/project/src/ru-places-data.ts:ro" \
     -v "$SRC/src/ru-places.ts:/app/project/src/ru-places.ts:ro" \
     -v "$SRC/src/supplier-place.ts:/app/project/src/supplier-place.ts:ro" \
+    -v "$SRC/src/card-fit-check.ts:/app/project/src/card-fit-check.ts:ro" \
     -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro" \
     -v "$SRC/src/shortlist-place.ts:/app/project/src/shortlist-place.ts:ro" \
     -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro" \
@@ -2906,6 +2910,7 @@ MOUNTS=(
   -v "$SRC/src/agents/suppliers/update-form-new-rows.ts:/app/project/src/agents/suppliers/update-form-new-rows.ts:ro"
   -v "$SRC/src/agents/suppliers/update-form-tool.ts:/app/project/src/agents/suppliers/update-form-tool.ts:ro"
   -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro"
+  -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro"
   -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro"
   -v "$SRC/src/assembly/fill-report-guard.ts:/app/project/src/assembly/fill-report-guard.ts:ro"
   -v "$SRC/src/assembly/interrupted-turn-wrap.ts:/app/project/src/assembly/interrupted-turn-wrap.ts:ro"
@@ -2974,6 +2979,7 @@ MOUNTS=(
   -v "$SRC/src/ru-places-data.ts:/app/project/src/ru-places-data.ts:ro"
   -v "$SRC/src/ru-places.ts:/app/project/src/ru-places.ts:ro"
   -v "$SRC/src/supplier-place.ts:/app/project/src/supplier-place.ts:ro"
+  -v "$SRC/src/card-fit-check.ts:/app/project/src/card-fit-check.ts:ro"
   -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro"
   -v "$SRC/src/shortlist-place.ts:/app/project/src/shortlist-place.ts:ro"
   -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro"

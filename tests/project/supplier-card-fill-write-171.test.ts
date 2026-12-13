@@ -11,7 +11,7 @@ import {
   type SupplierCard,
   type SupplierContact,
 } from '../../src/kit/domain/supplier-card';
-import { parseCardFillCliArgs } from '../../src/supplier-card-fill-cli';
+import { parseCardFillCliArgs, reportRollback } from '../../src/supplier-card-fill-cli';
 import {
   CARD_FILL_NAMESPACE,
   listCardFills,
@@ -569,6 +569,99 @@ describe('patch-171: откат', () => {
     expect((await card(world, 'r')).contacts).toHaveLength(1);
     // Подтверждённый - уже адрес отправки.
     expect(supplierFromCard(await card(world, 'r')).email).toBe('opt@rollback.test');
+  });
+
+  /** Две карточки разных категорий с записями; сбой сохранения - у первой. */
+  async function twoWritten(): Promise<World> {
+    const world = await worldWith([
+      cardOf('bad', { website: 'https://rollback.test' }),
+      cardOf('good', { website: 'https://drugoy.test' }),
+    ]);
+    await writeListFillToCards(
+      world.deps,
+      employee('op-two'),
+      ['bad', 'good'].map(entryOf),
+      fillOf(
+        ['bad', [found('phone', '+7 843 555-01-02', 'https://rollback.test/c')]],
+        ['good', [found('email', 'sales@drugoy.test', 'https://drugoy.test/c')]],
+      ),
+    );
+    return world;
+  }
+
+  /** Репозиторий, у которого сохранение карточки `id` падает; текст ошибки несёт значение. */
+  function brokenSave(world: World, id: string): CardFillWriteDeps {
+    const suppliers = Object.create(world.repo) as MemorySupplierRepository;
+    suppliers.saveCard = async (next, options) => {
+      if (next.id === id) throw new TypeError('+7 843 555-01-02');
+      return world.repo.saveCard(next, options);
+    };
+    return { ...world.deps, suppliers };
+  }
+
+  test('сбой на карточке не прерывает откат: перечень без значений, код 1, повтор', async () => {
+    const world = await twoWritten();
+    const options = { apply: true, actor: 'system:test' };
+    const done = await rollbackCardFills(brokenSave(world, 'bad'), { operationId: 'op-two' },
+      options);
+    expect(done.map((item) => [item.record.supplierId, item.outcome])).toEqual([
+      ['bad', 'failed'],
+      ['good', 'removed'],
+    ]);
+    expect((await card(world, 'good')).contacts).toEqual([]);
+    expect((await card(world, 'bad')).contacts).toHaveLength(1);
+    const lines: string[] = [];
+    expect(reportRollback(done, true, (line) => lines.push(line))).toBe(1);
+    const report = lines.join('\n');
+    expect(report).toContain('НЕ СНЯТО записей: 1');
+    expect(lines.at(-1)).toContain(' bad ');
+    expect(lines.at(-1)).toContain('(TypeError)');
+    expect(report).not.toContain('555-01-02');
+    const again = await rollbackCardFills(world.deps, { operationId: 'op-two' }, options);
+    expect(again.map((item) => item.outcome)).toEqual(['removed', 'done_before']);
+    expect((await card(world, 'bad')).contacts).toEqual([]);
+    expect(reportRollback(again, true, () => {})).toBe(0);
+  });
+
+  test('отметка «снято» при неснятом значении: повтор всё равно снимает', async () => {
+    const world = await twoWritten();
+    // Сбой и сохранения карточки, и возврата журнала: отметка об откате остаётся.
+    const state = Object.create(world.state) as MemoryWorkflowStateStore;
+    let puts = 0;
+    state.put = async (namespace, key, value) => {
+      if (namespace === CARD_FILL_NAMESPACE && ++puts > 1) throw new Error('нет связи');
+      return world.state.put(namespace, key, value);
+    };
+    const options = { apply: true, actor: 'system:test' };
+    const done = await rollbackCardFills({ ...brokenSave(world, 'bad'), state },
+      { supplierId: 'bad' }, options);
+    expect(done.map((item) => item.outcome)).toEqual(['failed']);
+    const [stuck] = await listCardFills(world.state, { supplierId: 'bad' });
+    expect(stuck?.record.rolledBackAt).toBeDefined();
+    const again = await rollbackCardFills(world.deps, { supplierId: 'bad' }, options);
+    expect(again.map((item) => item.outcome)).toEqual(['removed']);
+    expect((await card(world, 'bad')).contacts).toEqual([]);
+  });
+
+  test('сбой аудита: поле снято, строка об этом и код 1', async () => {
+    const world = await twoWritten();
+    const deps: CardFillWriteDeps = {
+      ...world.deps,
+      audit: {
+        append: async () => {
+          throw new Error('аудит недоступен');
+        },
+        list: async () => [],
+      },
+    };
+    const done = await rollbackCardFills(deps, { operationId: 'op-two' }, {
+      apply: true,
+      actor: 'system:test',
+    });
+    expect(done.map((item) => item.outcome)).toEqual(['removed', 'removed']);
+    const lines: string[] = [];
+    expect(reportRollback(done, true, (line) => lines.push(line))).toBe(1);
+    expect(lines.join('\n')).toContain('Снято без записи в аудит: 2');
   });
 
   test('записи журнала живут без done (ретенция их не удаляет)', async () => {
