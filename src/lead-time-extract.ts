@@ -220,6 +220,52 @@ export const LEAD_SENTENCE_REJECT = stems([
   'конкурент',
 ]);
 
+/*
+ * Получение посылки, а не поставка (179): сколько отправление лежит в отделении или пункте
+ * выдачи, как его продлить и получить. Само по себе «отделение» или «пункт выдачи» не признак:
+ * «доставка до пункта выдачи 2-3 дня» - срок поставки.
+ */
+const PICKUP_PLACE = stems(['отделени', 'пункт\\p{L}*\\s+выдач', 'пвз(?!\\p{L})', 'постамат']);
+/** Срок продлевает получатель или по его истечении отправление вернут: это хранение. */
+const STORAGE_TERM = stems([
+  '(?:можно|можете|возможно)(?:\\s+\\p{L}+){0,2}?\\s+продлить',
+  '(?:верн[её]т|вернут|возвращ)\\p{L}*\\s+(?:\\p{L}+\\s+)?(?:отправител|обратно|продавцу)',
+  'у\\s+вас\\s+(?:есть|будет)\\s[^.!?]{0,40}(?:получить|забрать)',
+]);
+/** Отправление лежит или выдаётся получателю: вместе с местом выдачи это хранение. */
+const WAITS_THERE = stems([
+  'жд[её]т', 'ждут', 'будет\\s+(?:ждать|лежать)', 'лежит', 'лежат', 'дожида',
+  'ожида(?:ет|ют)\\s+(?:вас|получател|выдач|в\\s)',
+  '(?:можно|нужно|необходимо|надо)(?:\\s+\\p{L}+){0,2}?\\s+получить[^.!?]{0,60}в\\s+течение',
+  'получить(?:\\s+\\p{L}+){0,4}?\\s+можно\\s+в\\s+течение',
+]);
+/** «Через 2 дня заказ будет ждать в пункте выдачи» - как раз срок доставки. */
+const ARRIVES_AFTER = /(?<!\p{L})через\s+\d/iu;
+/**
+ * Разговор о получении: признак только для голого «срока» без своего действия («базовый срок -
+ * 15 дней»). «Срок доставки: 5 дней, выдача по паспорту» остаётся сроком доставки.
+ */
+const RECEIPT = stems([
+  'паспорт', 'код\\p{L}*\\s+из\\s+(?:смс|sms)', '(?:смс|sms)[-\\s]код', 'код\\p{L}*\\s+получени',
+  'получ\\p{L}*\\s+(?:посылк|отправлени)',
+]);
+const HANDOVER = stems(['получ', 'выдач', 'выда[юёе]', 'вручени']);
+
+/** Текст о хранении или выдаче отправления: ни один срок в нём не срок поставки. */
+function isStorageText(text: string): boolean {
+  if (STORAGE_TERM.test(text)) return true;
+  return PICKUP_PLACE.test(text) && WAITS_THERE.test(text) && !ARRIVES_AFTER.test(text);
+}
+
+/** Текст о получении отправления: голый «срок» в нём или сразу после него - не поставка. */
+function isReceiptText(text: string): boolean {
+  return (
+    RECEIPT.test(text) ||
+    isStorageText(text) ||
+    (PICKUP_PLACE.test(text) && HANDOVER.test(text))
+  );
+}
+
 /**
  * Дата новости или отзыва рядом со сроком: «12.03.2021», «5 мая 2026», «март 2024». Год без дня
  * и месяца («работаем с 2010 года») - не дата публикации и срок не отменяет.
@@ -623,7 +669,7 @@ export function isShowableQuote(quote: string): boolean {
 function rejectedSentence(text: string): boolean {
   // Вопрос («Доставляете ли за 1 день?») - не утверждение: ответ стоит рядом и берётся сам.
   if (/\?\s*$/u.test(text)) return true;
-  return LEAD_DATE.test(text) || LEAD_SENTENCE_REJECT.test(text);
+  return LEAD_DATE.test(text) || LEAD_SENTENCE_REJECT.test(text) || isStorageText(text);
 }
 
 /**
@@ -836,8 +882,11 @@ function perItemLabels(paired: ReadonlyArray<readonly [string, LeadFinding]>): S
   );
 }
 
-/** Сроки одной строки (предложения), без подписей из соседних строк. */
-function inlineFindings(sentence: string): LeadFinding[] {
+/**
+ * Сроки одной строки (предложения), без подписей из соседних строк. `previous` - предложение
+ * или строка перед ним: по ним голый «срок» узнаётся как срок получения посылки.
+ */
+function inlineFindings(sentence: string, previous = ''): LeadFinding[] {
   if (rejectedSentence(sentence)) return [];
   const durations = durationsOf(sentence);
   const results: LeadFinding[] = [];
@@ -845,6 +894,7 @@ function inlineFindings(sentence: string): LeadFinding[] {
     const found = topicOf(sentence, duration, durations);
     if (found === null || found.cue.stage === 'other') continue;
     const topic = found.cue;
+    if (topic.stage === 'supply' && (isReceiptText(sentence) || isReceiptText(previous))) continue;
     // Подпись после цифры - короткая цитата: в строке-полосе цифр («50 000+ заказов 24 часа
     // минимальный срок заказа 5+ брендов») остальное о другом.
     const quote = found.after
@@ -942,6 +992,8 @@ function pairedFinding(lines: readonly string[], index: number): LeadFinding | u
   const stage = labelStage(label);
   const [duration] = durationsOf(value);
   if (stage === null || duration === undefined) return undefined;
+  const before = lines[prev === undefined ? index - 1 : index - 2] ?? '';
+  if (stage === 'supply' && (isReceiptText(label) || isReceiptText(before))) return undefined;
   const quote = prev === undefined ? `${value} ${label}` : `${label} ${value}`;
   if (!isShowableQuote(quote)) return undefined;
   return {
@@ -983,7 +1035,8 @@ export function leadFindingsOf(rawLines: readonly string[]): LeadFinding[] {
     }
     const inline = sentences.flatMap((sentence, at) => {
       const urgent = at === 0 ? above : urgencyOf(sentences[at - 1]);
-      return inlineFindings(sentence).map((item) => asUrgent(item, urgent));
+      const previous = sentences[at - 1] ?? lines[index - 1] ?? '';
+      return inlineFindings(sentence, previous).map((item) => asUrgent(item, urgent));
     });
     const row = inline.length === 0 ? rows.get(index) : undefined;
     found.push(...(row === undefined ? inline : [asUrgent(row, above)]));
