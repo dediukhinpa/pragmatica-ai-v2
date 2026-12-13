@@ -1,0 +1,26 @@
+--- src/application/agents/order-calc/choice-confirmation.ts
++++ src/application/agents/order-calc/choice-confirmation.ts
+@@ -634,13 +634,16 @@
+     ...suggested.map((item) => item.candidates),
+   ];
+   // Неоднозначное, не действующее и опечатка в номере отклоняют весь ответ, как раньше.
+-  if (
+-    badIndexes.length > 0 ||
+-    ambiguous.length > 0 ||
+-    inactive.length > 0 ||
+-    (unmatched.length === 0 && supplierIds.length === 0)
+-  ) {
+-    // Сюда же попадает ответ из одних похожих названий: записывать нечего.
++  const refused = badIndexes.length > 0 || ambiguous.length > 0 || inactive.length > 0;
++  if (refused || (unmatched.length === 0 && supplierIds.length === 0)) {
++    // Сюда же попадает ответ из одних похожих названий: записывать нечего, но вопрос о них
++    // запоминается - иначе второе «да» не отличить от нового перечня, и оно затрёт первое.
++    if (!refused && suggested.length > 0) {
++      await saveSimilarGroups(state, answer.threadId, answer.requestId, [
++        ...unanswered,
++        ...similar,
++      ]);
++    }
+     return {
+       kind: 'unmatched',
+       picks: [...unmatched, ...badIndexes],
