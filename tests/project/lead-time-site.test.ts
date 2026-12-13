@@ -4,6 +4,8 @@ import type { ToolContext, WebPage, WebPageReadOutcome, WebPageReader } from '@b
 import { homeVerdict } from '../../src/kit/domain/site-stub-page';
 import {
   fullSiteHost,
+  homeHosts,
+  LEAD_INFO_PAGES_MAX,
   leadLinks,
   readLeadTimeSite,
   robotsAllows,
@@ -218,12 +220,14 @@ describe('чтение сайта', () => {
     for (const code of ['http_error', 'timeout']) {
       const reader = new FailingReader(memory, { 'https://shop.test/': code });
       expect((await read(reader, 'shop.test')).status).toBe('unread');
-      // Сайт ответил отказом - http его не исправит.
+      // Сайт ответил отказом или молчит - ни http, ни «www» не пробуются.
       expect(reader.urlCalls).toEqual([ROBOTS, 'https://shop.test/']);
     }
     const gone = new FailingReader(memory, {
       'https://shop.test/': 'dns_failed',
       'http://shop.test/': 'dns_failed',
+      'https://www.shop.test/': 'dns_failed',
+      'http://www.shop.test/': 'dns_failed',
     });
     expect((await read(gone, 'shop.test')).status).toBe('broken');
   });
@@ -237,5 +241,145 @@ describe('чтение сайта', () => {
       'https://shop.test/': page('https://shop.test/', '<p>Этот домен продаётся. Купить домен</p>'),
     });
     expect((await read(parked, 'shop.test')).status).toBe('parked');
+  });
+});
+
+describe('«www», когда голый домен не открылся', () => {
+  const WWW = 'https://www.shop.test/';
+  const home = html('<footer><a href="https://shop.test/dostavka">Доставка</a></footer>');
+  const pages = {
+    [WWW]: page(WWW, home),
+    'https://www.shop.test/dostavka': page(
+      'https://www.shop.test/dostavka',
+      html('<p>Пошив партии занимает 5 дней.</p>'),
+    ),
+  };
+  const dead = {
+    'https://shop.test/': 'url_not_accessible',
+    'http://shop.test/': 'url_not_accessible',
+  };
+
+  test('главная и разделы читаются под «www», ссылки на голый домен - тоже', async () => {
+    const reader = new FailingReader(new MemoryWebPageReader({}, pages), dead);
+    const result = await read(reader, 'shop.test');
+    expect(result.found.map((item) => item.url)).toEqual(['https://www.shop.test/dostavka']);
+    expect(reader.urlCalls).not.toContain('https://shop.test/dostavka');
+  });
+
+  test('время кончилось на следующем имени - отказ сайта остаётся «не прочитано»', async () => {
+    const reader = new FailingReader(new MemoryWebPageReader({}, {}), {
+      'https://shop.test/': 'timeout',
+      'https://m.shop.test/': 'aborted',
+    });
+    expect((await read(reader, 'm.shop.test')).status).toBe('unread');
+    expect(reader.urlCalls).not.toContain('https://www.shop.test/');
+  });
+
+  test('после отказа под голым доменом «www» не пробуется', async () => {
+    for (const code of ['http_error', 'timeout', 'too_many_redirects']) {
+      const reader = new FailingReader(new MemoryWebPageReader({}, pages), {
+        'https://shop.test/': code,
+      });
+      expect((await read(reader, 'shop.test')).status).toBe('unread');
+      expect(reader.urlCalls).not.toContain(WWW);
+    }
+  });
+
+  test('robots.txt имени «www» соблюдается', async () => {
+    const robots = 'https://www.shop.test/robots.txt';
+    const reader = new FailingReader(
+      new MemoryWebPageReader({}, {
+        ...pages,
+        [robots]: { url: robots, text: 'User-agent: *\nDisallow: /' },
+      }),
+      dead,
+    );
+    expect((await read(reader, 'shop.test')).status).toBe('robots');
+    expect(reader.urlCalls).not.toContain(WWW);
+  });
+
+  test('только у голого домена: поддомену и IP «www» не добавляется', () => {
+    expect(homeHosts('shop.test')).toEqual(['shop.test', 'www.shop.test']);
+    expect(homeHosts('m.shop.test')).toEqual(['shop.test', 'www.shop.test', 'm.shop.test']);
+    expect(homeHosts('opt.shop.test')).toEqual(['opt.shop.test']);
+    expect(homeHosts('10.0.0.1')).toEqual(['10.0.0.1']);
+  });
+});
+
+describe('очередь разделов', () => {
+  const link = (href: string, text: string): string => `<a href="${href}">${text}</a>`;
+
+  test('опт и вопросы выше оплаты; рецепты, экскурсии, производители - не разделы', () => {
+    const body = [
+      link('/oplata', 'Оплата'),
+      link('/usloviya', 'Условия'),
+      link('/vopros-otvet', 'Вопрос-ответ'),
+      link('/kupit-optom', 'Купить оптом'),
+      link('/recepty/proizvodstvo-syra', 'Производство сыра'),
+      link('/a', 'Экскурсии на производство'),
+      link('/strany-proizvoditeli', 'Страны'),
+      link('/catalog/manufacturer-acme', 'Acme'),
+    ].join('');
+    expect(leadLinks(body, 'https://shop.test/')).toEqual([
+      'https://shop.test/vopros-otvet',
+      'https://shop.test/kupit-optom',
+      'https://shop.test/usloviya',
+      'https://shop.test/oplata',
+    ]);
+  });
+
+  test('страницы каталога - после разделов, портфолио - не раздел', () => {
+    const body = [
+      link('/catalog/fleshki_optom/', 'Флешки оптом'),
+      link('/portfolio/izgotovlenie-plaketki', 'Изготовление плакетки'),
+      link('/kak-my-rabotaem/', 'Как мы работаем'),
+    ].join('');
+    expect(leadLinks(body, 'https://shop.test/')).toEqual([
+      'https://shop.test/kak-my-rabotaem/',
+      'https://shop.test/catalog/fleshki_optom/',
+    ]);
+  });
+
+  test('отгрузка чтение не обрывает, срок изготовления - обрывает', async () => {
+    const home = html(
+      '<footer><a href="/dostavka">Доставка</a><a href="/proizvodstvo">Производство</a>' +
+        '<a href="/usloviya">Условия</a></footer>',
+    );
+    const at = (path: string, body: string): [string, WebPage] => [
+      `https://shop.test${path}`,
+      page(`https://shop.test${path}`, body),
+    ];
+    const reader = new MemoryWebPageReader(
+      {},
+      Object.fromEntries([
+        at('/', home),
+        at('/dostavka', html('<p>Отгрузка 2 дня</p>')),
+        at('/proizvodstvo', html('<p>Пошив партии занимает 5 дней.</p>')),
+        at('/usloviya', html('<p>Условия работы</p>')),
+      ]),
+    );
+    await read(reader, 'shop.test');
+    expect(reader.urlCalls).toContain('https://shop.test/proizvodstvo');
+    expect(reader.urlCalls).not.toContain('https://shop.test/usloviya');
+  });
+
+  test('читается не больше шести разделов', () => {
+    const body = Array.from({ length: 9 }, (_, n) => link(`/dostavka-${n}`, 'Доставка')).join('');
+    expect(LEAD_INFO_PAGES_MAX).toBe(6);
+    expect(leadLinks(body, 'https://shop.test/')).toHaveLength(6);
+  });
+});
+
+describe('пункт меню о срочной доставке', () => {
+  test('ссылка «Экспресс-доставка» над сроком не делает его срочным', async () => {
+    const home = html(
+      '<div><a href="/x">Экспресс-печать</a></div><p>Изготовим партию за 5 дней.</p>',
+    );
+    const reader = new MemoryWebPageReader({}, {
+      'https://shop.test/': page('https://shop.test/', home),
+    });
+    const [item] = (await read(reader, 'shop.test')).found;
+    expect(item?.finding.quote).toBe('Изготовим партию за 5 дней.');
+    expect(item?.finding.condition).toBeUndefined();
   });
 });
