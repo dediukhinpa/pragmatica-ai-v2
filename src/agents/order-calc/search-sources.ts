@@ -1063,8 +1063,8 @@ export const knowledgeSearch = {
             request,
             perQuery.map(({ query, cards }) => ({
               query,
-              cards: [...cards].flatMap(([cardId, { disputed }]) =>
-                disputed === undefined ? [] : [{ cardId, texts: disputed }],
+              cards: [...cards].flatMap(([cardId, { card, disputed }]) =>
+                disputed === undefined ? [] : [{ cardId, name: card.name, texts: disputed }],
               ),
             })),
           ),

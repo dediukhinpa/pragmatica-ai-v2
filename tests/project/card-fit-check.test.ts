@@ -20,7 +20,7 @@ import { pragmatikaConfigSchema } from '../../src/config';
 import type { PurchaseRequest, RequestItem } from '../../src/kit/domain/models';
 import type { SupplierCandidate } from '../../src/kit/domain/shortlist';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
-import { cardFit, cardFitsItem } from '../../src/product-phrase';
+import { cardFit, cardFitsItem, cardFitsPhrase, productPhrase } from '../../src/product-phrase';
 import { CTX } from '../agents/support';
 import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
 
@@ -109,6 +109,30 @@ describe('cardFit: какая карточка спорная', () => {
   test('синоним: бесспорная запись снимает спор, спорная - спрашивается', () => {
     expect(fit(['ленты для касс', 'тесьма'], 'лента атласная', ['тесьма'])).toEqual([]);
     expect(fit(['тесьма для штор'], 'лента атласная', ['тесьма'])).toEqual(['тесьма для штор']);
+  });
+});
+
+describe('cardFit: прежнее поведение кода', () => {
+  test('синоним без выделенного предмета не отбрасывает карточку', () => {
+    const own = card('a', ['ежедневники']);
+    for (const query of ['канцелярские', 'удобные']) {
+      expect(cardFit(own, 'ручка шариковая', [query])).toEqual({ fits: true, disputed: [] });
+      expect(cardFitsItem(own, 'ручка шариковая', [query])).toBe(true);
+    }
+    // Синоним с предметом, не подходящим карточке, по-прежнему отсекает.
+    expect(cardFitsItem(own, 'ручка шариковая', ['ручки'])).toBe(false);
+  });
+
+  test('вердикт по коду совпадает с прежним `cardFitsPhrase !== false` на синтетике', () => {
+    const items = ['ежедневник датированный', 'ручка шариковая', 'товары', 'лента атласная'];
+    const texts = [['ежедневники'], ['ручки'], ['ленты для касс'], ['стаканы из хрусталя'], []];
+    for (const item of items) {
+      for (const categories of texts) {
+        const own = card('a', categories, 'Фирма');
+        const legacy = cardFitsPhrase(productPhrase(item), categories) !== false;
+        expect(cardFitsItem(own, item)).toBe(legacy);
+      }
+    }
   });
 });
 
@@ -266,7 +290,16 @@ describe('подбор из базы со спорными карточками'
     expect(ids).toEqual(['crystal', 'satin']);
     expect(models.requests).toHaveLength(1);
     expect(events).toEqual([
-      ['supplier_card_fit', { disputed: 2, sent: 2, cached: 0, rejected: 1 }],
+      [
+        'supplier_card_fit',
+        {
+          disputed: 2,
+          sent: 2,
+          cached: 0,
+          rejected: 1,
+          dropped: JSON.stringify([['till', 'лента атласная']]),
+        },
+      ],
     ]);
     // Названия фирм и контакты модели не уходят.
     const sent = String(models.requests[0]?.messages[1]?.content);
@@ -322,6 +355,15 @@ describe('подбор из базы со спорными карточками'
     });
     expect(more).toEqual(['crystal', 'satin']);
     expect(models.requests).toHaveLength(1);
+  });
+
+  test('запись с ПДн или названием фирмы не уходит, карточка остаётся', async () => {
+    const models = judge(['кассовых']);
+    const pii = card('pii', ['ленты для кассовых аппаратов ivan@example.test']);
+    const firm = card('firm', ['ленты для кассовых аппаратов Ромашка'], 'Ромашка');
+    const { ids } = await search([ITEMS[0]!], [pii, firm], models);
+    expect(models.requests).toHaveLength(0);
+    expect(ids).toEqual(['firm', 'pii']);
   });
 
   test('позиция с телефоном модели не уходит', async () => {

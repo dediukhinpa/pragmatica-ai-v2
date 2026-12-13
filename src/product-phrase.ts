@@ -443,7 +443,9 @@ export function cardFit(
   if (own.fits && disputed.size === 0) return CLEAN_FIT;
   for (const query of queryPhrases(phrase, searchQueries)) {
     const fit = phraseFit(query, texts);
-    if (fit === undefined || !fit.fits) continue;
+    // Предмет синонима не выделен - правило не применяется и не мешает, как прежде.
+    if (fit === undefined) return CLEAN_FIT;
+    if (!fit.fits) continue;
     if (fit.disputed.length === 0) return CLEAN_FIT;
     for (const text of fit.disputed) disputed.add(text);
   }

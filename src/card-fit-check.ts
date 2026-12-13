@@ -99,8 +99,10 @@ function sentTexts(texts: readonly string[]): string[] {
 
 /**
  * Проверка моделью агента «Поиск поставщика» через шлюз псевдонимизации. Одинаковые пары разных
- * карточек спрашиваются один раз. Принятые ответы помнятся в памяти процесса: «ещё» запускает
- * поиск заново и должно решать так же, как первая выдача (после перезапуска - заново).
+ * карточек спрашиваются один раз. Принятые ответы помнятся в памяти процесса, поэтому «ещё» по
+ * тем же парам решает так же, как первая выдача. Не помнятся пары без принятого ответа (сбой,
+ * негодный ответ, пары сверх `CARD_FIT_MAX_PAIRS`) - их при «ещё» спросят заново; при
+ * переполнении памяти (`CARD_FIT_CACHE_MAX`) и после перезапуска она очищается целиком.
  */
 export class ModelCardFitChecker implements CardFitChecker {
   private readonly known = new Map<string, boolean>();
@@ -216,10 +218,27 @@ export class ModelCardFitChecker implements CardFitChecker {
   }
 }
 
+/** Минимальная длина названия фирмы для поиска его в записях (короче - случайные совпадения). */
+const FIRM_NAME_MIN_CHARS = 3;
+
+/**
+ * Можно ли отправить записи карточки модели. Не уходят: запись с ПДн или токеном (та же проверка,
+ * что у требований позиции), запись с названием фирмы (в брендах бывает название юрлица или ИП).
+ * Одна сомнительная запись - не уходит вся карточка: без части записей модель отсеяла бы
+ * поставщика, у которого подходящая запись как раз скрыта.
+ */
+function safeToSend(name: string, texts: readonly string[]): boolean {
+  const firm = name.replace(/\s+/g, ' ').trim().toLowerCase();
+  return texts.every((text) => {
+    if (requirementsForModel(text) === undefined) return false;
+    return firm.length < FIRM_NAME_MIN_CHARS || !text.toLowerCase().includes(firm);
+  });
+}
+
 /** Спорные карточки одной позиции: id карточки и её спорные записи. */
 export interface DisputedCardsOfQuery {
   query: string;
-  cards: ReadonlyArray<{ cardId: string; texts: readonly string[] }>;
+  cards: ReadonlyArray<{ cardId: string; name: string; texts: readonly string[] }>;
 }
 
 /**
@@ -243,7 +262,9 @@ export async function rejectedCards(
     const wanted = query.trim().toLowerCase();
     const item = request.items.find((entry) => entry.name.trim().toLowerCase() === wanted);
     const requirements = requirementsForModel(item?.requirements);
-    for (const { cardId, texts } of cards) {
+    for (const { cardId, name, texts } of cards) {
+      // Сомнение - карточка остаётся без проверки: ПДн в записи или название фирмы в бренде.
+      if (!safeToSend(name, texts)) continue;
       pairs.push({
         index,
         cardId,
@@ -272,6 +293,12 @@ export async function rejectedCards(
       sent: outcome.sent,
       cached: outcome.cached,
       rejected: outcome.rejected.filter(Boolean).length,
+      // Только id карточки и позиция (проверена на ПДн выше): без названий и записей поставщиков.
+      dropped: JSON.stringify(
+        pairs.flatMap((pair, at) =>
+          outcome.rejected[at] === true ? [[pair.cardId, pair.position]] : [],
+        ),
+      ),
     });
   } catch (error) {
     deps.log?.('supplier_card_fit_failed', { code: codeOf(error), disputed: pairs.length });
