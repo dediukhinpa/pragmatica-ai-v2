@@ -718,7 +718,7 @@ head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика
 # Разделитель sed - #: в словах runbook бывает «/» (180/300 с).
 for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING \
   "вы имели в виду" "опечат" "писем поставщикам" "не мерена" \
-  "найди поставщиков" "sudo sh -c" \
+  "найди поставщиков" "срок поставки с сайта" "sudo sh -c" \
   "без имён инструментов" \
   "${EXPECT_PAIRS[@]}"; do
   head_case "в runbook нет «$word»" "нет «$word»" \
