@@ -1,6 +1,11 @@
 import { registrableDomain, runAuditedWebUrlRead, WEB_FETCH_RATE_LIMITED } from '@business-ai/core';
 import type { ToolContext, WebPage, WebPageReadHost } from '@business-ai/core';
-import { leadFindingsOf, pickLeadFindings, type LeadFinding } from './lead-time-extract';
+import {
+  isUrgentLabel,
+  leadFindingsOf,
+  pickLeadFindings,
+  type LeadFinding,
+} from './lead-time-extract';
 import { SENTENCE_BREAK } from './page-sentences';
 import { htmlAnchors, htmlToLines } from './site-page-text';
 import { homeVerdict } from './kit/domain/site-stub-page';
@@ -14,8 +19,8 @@ import { homeVerdict } from './kit/domain/site-stub-page';
  * и ищет срок по строкам разметки (`lead-time-extract.ts`).
  *
  * - robots.txt соблюдается: запрещённое для всех роботов (или для нашего) не читается.
- * - Голый домен не открылся - пробуется «www» того же домена; адрес проверяет тот же
- *   читатель, что и любой другой.
+ * - Голый домен не открылся вовсе (не отказ и не таймаут) - пробуется «www» того же
+ *   домена; адрес проверяет тот же читатель, что и любой другой.
  * - 403, 429, таймаут, цикл редиректов, уход на чужой домен и заглушка с кодом 200 - «не
  *   удалось прочитать», а не «срока нет». Домен истёк или продаётся - отдельный исход.
  * - Чтения бесплатные (прямой читатель), лимит хода не тратят: служебные, как проверка сайта
@@ -276,7 +281,10 @@ export function leadLinesOf(page: Pick<WebPage, 'text' | 'title' | 'html'>): str
   const title = /<title\b[^>]*>([^<]{0,300})<\/title>/iu.exec(page.html)?.[1] ?? '';
   const meta = META_DESCRIPTION.exec(page.html);
   const description = meta?.[1] ?? meta?.[2] ?? '';
-  const lines = htmlToLines(page.html).map((line) => line.text);
+  // Ссылка «Экспресс-доставка» - пункт меню, а не пометка срока под ней.
+  const lines = htmlToLines(page.html)
+    .filter((line) => !(line.link && isUrgentLabel(line.text)))
+    .map((line) => line.text);
   return [decodeBasic(title), decodeBasic(description), ...lines].filter((line) => line !== '');
 }
 
@@ -330,7 +338,8 @@ type HomeRead =
 
 /**
  * Главная по именам `homeHosts`; https, затем http. У каждого имени сначала свой robots.txt:
- * запрет - конец, другие имена не пробуются.
+ * запрет - конец, другие имена не пробуются. «www» - только если голый домен не открылся вовсе:
+ * ответивший отказом (401, 403, 429) или таймаутом под другим именем не переспрашивается.
  */
 async function readHome(
   host: WebPageReadHost,
@@ -338,7 +347,9 @@ async function readHome(
   siteHost: string,
 ): Promise<HomeRead> {
   let last: 'unread' | 'broken' | 'limited' = 'broken';
+  const www = `www.${fullSiteHost(siteHost)}`;
   for (const name of homeHosts(siteHost)) {
+    if (name === www && name !== siteHost.toLowerCase() && last !== 'broken') continue;
     const rules = await readRobots(host, context, `https://${name}/`);
     if (!robotsAllows(rules, '/')) return { failure: 'robots' };
     for (const scheme of ['https', 'http']) {

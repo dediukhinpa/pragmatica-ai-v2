@@ -220,13 +220,8 @@ describe('чтение сайта', () => {
     for (const code of ['http_error', 'timeout']) {
       const reader = new FailingReader(memory, { 'https://shop.test/': code });
       expect((await read(reader, 'shop.test')).status).toBe('unread');
-      // Сайт ответил отказом - http его не исправит; «www» пробуется со своим robots.txt.
-      expect(reader.urlCalls.slice(0, 4)).toEqual([
-        ROBOTS,
-        'https://shop.test/',
-        'https://www.shop.test/robots.txt',
-        'https://www.shop.test/',
-      ]);
+      // Сайт ответил отказом или молчит - ни http, ни «www» не пробуются.
+      expect(reader.urlCalls).toEqual([ROBOTS, 'https://shop.test/']);
     }
     const gone = new FailingReader(memory, {
       'https://shop.test/': 'dns_failed',
@@ -271,12 +266,23 @@ describe('«www», когда голый домен не открылся', () =
     expect(reader.urlCalls).not.toContain('https://shop.test/dostavka');
   });
 
-  test('время кончилось на «www»: отказ голого домена остаётся «не прочитано»', async () => {
+  test('время кончилось на следующем имени - отказ сайта остаётся «не прочитано»', async () => {
     const reader = new FailingReader(new MemoryWebPageReader({}, {}), {
       'https://shop.test/': 'timeout',
-      'https://www.shop.test/': 'aborted',
+      'https://m.shop.test/': 'aborted',
     });
-    expect((await read(reader, 'shop.test')).status).toBe('unread');
+    expect((await read(reader, 'm.shop.test')).status).toBe('unread');
+    expect(reader.urlCalls).not.toContain('https://www.shop.test/');
+  });
+
+  test('после отказа под голым доменом «www» не пробуется', async () => {
+    for (const code of ['http_error', 'timeout', 'too_many_redirects']) {
+      const reader = new FailingReader(new MemoryWebPageReader({}, pages), {
+        'https://shop.test/': code,
+      });
+      expect((await read(reader, 'shop.test')).status).toBe('unread');
+      expect(reader.urlCalls).not.toContain(WWW);
+    }
   });
 
   test('robots.txt имени «www» соблюдается', async () => {
@@ -361,5 +367,19 @@ describe('очередь разделов', () => {
     const body = Array.from({ length: 9 }, (_, n) => link(`/dostavka-${n}`, 'Доставка')).join('');
     expect(LEAD_INFO_PAGES_MAX).toBe(6);
     expect(leadLinks(body, 'https://shop.test/')).toHaveLength(6);
+  });
+});
+
+describe('пункт меню о срочной доставке', () => {
+  test('ссылка «Экспресс-доставка» над сроком не делает его срочным', async () => {
+    const home = html(
+      '<div><a href="/x">Экспресс-печать</a></div><p>Изготовим партию за 5 дней.</p>',
+    );
+    const reader = new MemoryWebPageReader({}, {
+      'https://shop.test/': page('https://shop.test/', home),
+    });
+    const [item] = (await read(reader, 'shop.test')).found;
+    expect(item?.finding.quote).toBe('Изготовим партию за 5 дней.');
+    expect(item?.finding.condition).toBeUndefined();
   });
 });
