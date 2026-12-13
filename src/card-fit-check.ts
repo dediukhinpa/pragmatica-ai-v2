@@ -3,14 +3,17 @@
  * у записи карточки есть назначение или материал, а в позиции их нет (`cardFit`). Прежнее
  * кодовое отсечение таких записей теряло настоящих поставщиков, поэтому решает модель «тот ли это
  * товар». Один пакетный вызов на подбор; спорных нет - вызова нет. Модель видит только позицию,
- * требования к ней и спорные записи (без названий поставщиков и контактов) и ходит через шлюз
- * псевдонимизации. Отсеивает лишь явный ответ «другой товар»: сбой, таймаут, негодный или
- * неполный ответ карточку оставляют. Ни товаров, ни поставщиков в правилах нет.
+ * требования к ней и спорные записи (без контактов; карточка, в записях которой замечены ПДн или
+ * название фирмы, не отправляется - `safeToSend`) и ходит через шлюз псевдонимизации. Отсеивает
+ * лишь явный ответ «другой товар»: сбой, таймаут, негодный или неполный ответ карточку оставляют.
+ * Ни товаров, ни поставщиков в правилах нет.
  */
 import { externalQueryProblem, requirementsForModel, type ToolContext } from '@business-ai/core';
 import type { ModelGateway } from '@business-ai/core';
 import { z } from 'zod';
 
+import { registryNameNeedle } from './agents/documents/registry-check';
+import { buildSupplierNameIndex, nameTokens } from './agents/shared/supplier-name-index';
 import { codeOf, withTimeout } from './agents/order-calc/web-enrichment';
 import type { OrderCalcDeps } from './agents/order-calc/deps';
 import { echoMatches } from './agents/order-calc/price-relevance';
@@ -18,7 +21,8 @@ import { reserveSignal } from './agents/order-calc/turn-reserve';
 import { persistentThreadIds, type CallThreadIds } from './kit/adapters/litellm/call-thread';
 import { completeWithSchema } from './kit/adapters/litellm/model-schema-call';
 import { answerTokenCeiling } from './kit/domain/model-answer';
-import type { PurchaseRequest } from './kit/domain/models';
+import type { PurchaseRequest, Supplier } from './kit/domain/models';
+import { startsWithLegalForm } from './kit/domain/supplier-legal-form';
 
 /** Тред запросов: токены псевдонимизации стабильны в его рамках. */
 export const CARD_FIT_THREAD_ID = 'supplier-card-fit';
@@ -218,21 +222,43 @@ export class ModelCardFitChecker implements CardFitChecker {
   }
 }
 
-/** Минимальная длина названия фирмы для поиска его в записях (короче - случайные совпадения). */
+/** Короче - название целиком в записях не ищется (случайные совпадения). */
 const FIRM_NAME_MIN_CHARS = 3;
+
+/** Названа ли в тексте организация: в любом месте есть правовая форма (ООО, ИП, «... общество»). */
+function hasLegalForm(text: string): boolean {
+  const words = text.split(/[^\p{L}\p{N}]+/u).filter((word) => word !== '');
+  // `nameTokens` без слова - это форма из его списка (в нём есть «гк», «llc»).
+  return words.some(
+    (word, at) => nameTokens(word).length === 0 || startsWithLegalForm(words.slice(at).join(' ')),
+  );
+}
+
+/** Признак «в записи названа сама фирма»: название без правовой формы и кавычек. */
+function firmMention(name: string): (text: string) => boolean {
+  const words = nameTokens(registryNameNeedle(name)).filter((word) => !startsWithLegalForm(word));
+  const whole = words.join(' ');
+  // Отдельные слова названия - с падежными окончаниями; короткие и общие («торг») не ищутся.
+  const asNames = words.map((word) => ({ id: word, name: word }) as Supplier);
+  const byWord = buildSupplierNameIndex(asNames);
+  return (text) =>
+    (whole.length >= FIRM_NAME_MIN_CHARS && nameTokens(text).join(' ').includes(whole)) ||
+    byWord.find(text).length > 0;
+}
 
 /**
  * Можно ли отправить записи карточки модели. Не уходят: запись с ПДн или токеном (та же проверка,
- * что у требований позиции), запись с названием фирмы (в брендах бывает название юрлица или ИП).
- * Одна сомнительная запись - не уходит вся карточка: без части записей модель отсеяла бы
- * поставщика, у которого подходящая запись как раз скрыта.
+ * что у требований позиции), запись с правовой формой (названа какая-то организация), запись с
+ * названием самой фирмы - целиком или любым его отличительным словом. Одна сомнительная запись -
+ * не уходит вся карточка: без части записей модель отсеяла бы поставщика, у которого подходящая
+ * запись как раз скрыта. Это эвристика: чужое название без формы, имя с фамилией без отчества и
+ * адрес она не распознаёт.
  */
 function safeToSend(name: string, texts: readonly string[]): boolean {
-  const firm = name.replace(/\s+/g, ' ').trim().toLowerCase();
-  return texts.every((text) => {
-    if (requirementsForModel(text) === undefined) return false;
-    return firm.length < FIRM_NAME_MIN_CHARS || !text.toLowerCase().includes(firm);
-  });
+  const namesFirm = firmMention(name);
+  return texts.every(
+    (text) => requirementsForModel(text) !== undefined && !hasLegalForm(text) && !namesFirm(text),
+  );
 }
 
 /** Спорные карточки одной позиции: id карточки и её спорные записи. */
