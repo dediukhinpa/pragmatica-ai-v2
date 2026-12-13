@@ -424,7 +424,10 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
         )) ??
         (await directFormPlan(state, threadId, now)) ??
         (await directLetterPlan(state, threadId, now, active)) ??
-        (await directLookupPlan(state, threadId, now, shortlistSource.itemNames)) ??
+        // Инструмента нет при выключенном поиске - и плана с его вызовом тоже.
+        (project.SUPPLIER_LIST_FILL_ENABLED === 'true'
+          ? await directLookupPlan(state, threadId, now, shortlistSource.itemNames)
+          : undefined) ??
         (await directShortlistBasePlan(state, threadId, now, shortlistBaseSource)) ??
         (await directShortlistPlan(state, threadId, now, shortlistSource))
       );
@@ -1102,6 +1105,7 @@ function declarationsOf(
                     withThreadCardConfirm(withWholeFileReading(declaration), services.state),
                   ),
                 ),
+                project.SUPPLIER_LIST_FILL_ENABLED === 'true',
               ),
             ),
             services.state,

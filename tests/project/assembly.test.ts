@@ -198,6 +198,15 @@ describe('сборка агентов Прагматики', () => {
     }
   });
 
+  test('SUPPLIER_LIST_FILL_ENABLED=false: ни инструмента сведений по списку, ни правила', () => {
+    const env = { SUPPLIER_CARDS_ENABLED: 'true' };
+    const on = buildPragmatika(env).app;
+    expect(on.registry.get('order-calc').prompt).toContain('lookupShortlistSupplier');
+    const off = buildPragmatika({ ...env, SUPPLIER_LIST_FILL_ENABLED: 'false' }).app;
+    expect(toolsOf(off, 'order-calc')).not.toContain('lookupShortlistSupplier');
+    expect(off.registry.get('order-calc').prompt).not.toContain('lookupShortlistSupplier');
+  });
+
   test('выгрузка поставщиков появляется только у «Поиска поставщика» и только с карточками', () => {
     const on = buildPragmatika({
       SUPPLIER_CARDS_ENABLED: 'true',

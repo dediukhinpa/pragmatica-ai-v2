@@ -72,7 +72,7 @@ const FILLER = new Set(
     'артикулов электронную электронный электронные адрес эл интернете интернет сети списке ' +
     'списка списку шорт лист листа листе да ок окей хорошо отлично спасибо супер ладно ага ' +
     'слушай слушайте коллега коллеги срочно будь будьте добр добра добры плз здравствуйте привет ' +
-    'инфу информацию данные инете ооо оао зао пао ао ип нко'
+    'инфу информацию данные инете включительно ооо оао зао пао ао ип нко'
   ).split(' '),
 );
 const FILLER_STEMS =
@@ -129,26 +129,84 @@ function namedBy(word: string, names: ReadonlyArray<readonly string[]>): number[
   });
 }
 
+/** Знак диапазона между номерами: дефис, тире, многоточие. */
+const RANGE_MARK = /(-|–|—|\.{2,}|…)/u;
+/** Слова диапазона между номерами: «с 1 по 3», «от 1 до 3». */
+const RANGE_WORDS = new Set(['по', 'до']);
+
+/** Слова реплики и номера слов, после которых стоит знак диапазона. */
+function wordsOf(text: string): { words: string[]; dashed: ReadonlySet<number> } {
+  const words: string[] = [];
+  const dashed = new Set<number>();
+  for (const part of text.replace(/e-mail/giu, 'email').split(RANGE_MARK)) {
+    if (RANGE_MARK.test(part)) dashed.add(words.length - 1);
+    else words.push(...normalizeIntentText(part).split(' ').filter((word) => word !== ''));
+  }
+  return { words, dashed };
+}
+
+/** Номер строки словом или цифрами; не номер - undefined. */
+function lineNumberOf(word: string): number | undefined {
+  const ordinal = ORDINAL_STEMS.find(([stem]) => stem.test(word))?.[1];
+  return ordinal ?? (/^\d{1,3}$/u.test(word) ? Number(word) : undefined);
+}
+
+/**
+ * Диапазоны номеров целиком: «1-3», «с первого по третий». Возвращает номера строк и номера
+ * слов, уже разобранных диапазоном; диапазон за пределами списка или задом наперёд - «не наше».
+ */
+function rangesOf(
+  words: readonly string[],
+  dashed: ReadonlySet<number>,
+  size: number,
+): { numbers: number[]; used: ReadonlySet<number>; broken: boolean } {
+  const numbers: number[] = [];
+  const used = new Set<number>();
+  let broken = false;
+  words.forEach((word, index) => {
+    const from = lineNumberOf(word);
+    const byWord = RANGE_WORDS.has(words[index + 1] ?? '');
+    const end = index + (byWord ? 2 : 1);
+    const to = lineNumberOf(words[end] ?? '');
+    if (from === undefined || to === undefined || (!byWord && !dashed.has(index))) return;
+    // «2-3 телефона» - количество, а не номера строк.
+    const before = words[index - 1] ?? '';
+    const counted =
+      !['номер', 'у', 'с', 'со', 'от'].includes(before) &&
+      !NOUN.test(before) &&
+      FIELD_WORDS.some((item) => item.word.test(words[end + 1] ?? ''));
+    if (counted || from < 1 || to < from || to > size) {
+      broken = true;
+      return;
+    }
+    for (let line = from; line <= to; line += 1) numbers.push(line);
+    for (let at = index; at <= end; at += 1) used.add(at);
+    // «От» - часть диапазона («от 2 до 3»), само по себе служебным словом не считается.
+    if (before === 'от') used.add(index - 1);
+  });
+  return { numbers, used, broken };
+}
+
 function parse(text: string, entries: ReadonlyArray<Pick<ShortlistEntry, 'name'>>): Parsed {
-  const words = normalizeIntentText(text.replace(/e-mail/giu, 'email'))
-    .split(' ')
-    .filter((word) => word !== '');
+  const { words, dashed } = wordsOf(text);
+  const ranges = rangesOf(words, dashed, entries.length);
   const names = entries.map((entry) => nameWords(entry.name));
   const parsed: Parsed = {
     action: undefined,
     fields: new Set(),
     pluralField: false,
-    numbers: [],
+    numbers: [...ranges.numbers],
     one: false,
     all: false,
     ambiguousName: false,
     noun: undefined,
-    unknown: false,
+    unknown: ranges.broken,
   };
   const hits = new Map<number, number>();
   words.forEach((word, index) => {
     const before = words[index - 1] ?? '';
     const next = words[index + 1] ?? '';
+    if (ranges.used.has(index)) return;
     if (CHECK_VERBS.has(word)) parsed.action = 'check';
     else if (FIND_VERBS.has(word)) parsed.action ??= 'find';
     else if (SITE_WORD.test(word) && SITE_SOURCE_PREPOSITIONS.has(before)) return;

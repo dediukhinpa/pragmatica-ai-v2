@@ -12,6 +12,8 @@ import { siteUrlVariants } from './agents/order-calc/site-check';
 import { enrichShownSuppliers } from './agents/order-calc/supplier-enrich';
 import { readCandidatePages, siteHostOf } from './agents/order-calc/web-page-facts';
 import { supplierSearchName } from './kit/domain/price-draft-name';
+import { homeVerdict } from './kit/domain/site-stub-page';
+import type { ReportingWebDetails, SearchOutcomes } from './shortlist-web-details';
 import type { ShortlistEntry } from './kit/domain/shortlist';
 import type { OfferingRequest } from './kit/domain/shortlist-profile';
 import {
@@ -99,10 +101,23 @@ export type SupplierFillStatus =
   | 'not_read'
   | 'not_reached';
 
+/**
+ * Искали ли сведение: `searched` - да, и «не нашла» про него - правда; остальное - почему нет
+ * (`site_search` - не искали сам сайт, `off` - поиск сроков и описаний не собран).
+ */
+export type FieldSearch =
+  | SearchOutcomes['leadTime']
+  | 'not_confirmed'
+  | 'not_reached'
+  | 'site_search'
+  | 'off';
+
 export interface SupplierFill {
   supplierId: string;
   status: SupplierFillStatus;
   values: FilledValue[];
+  /** Только при заданных `fields`: по каждому названному сведению. */
+  search?: Partial<Record<ListFillField, FieldSearch>> | undefined;
 }
 
 export interface ListFill {
@@ -119,7 +134,8 @@ export interface ListFillOptions {
   budgetMs?: number | undefined;
   /**
    * Искать эти сведения у каждой строки, даже если они в списке уже есть (просьба «найди ещё
-   * телефон» по показанному списку). Не задано - только недостающее.
+   * телефон» по показанному списку). Не задано - только недостающее. Задано - по каждому
+   * сведению строки возвращается, искали ли его (`SupplierFill.search`).
    */
   fields?: ReadonlySet<ListFillField> | undefined;
 }
@@ -411,20 +427,40 @@ async function fillOne(
   context: ToolContext,
   entry: ShortlistEntry,
   missing: ReadonlySet<ListFillField>,
-): Promise<{ status: SupplierFillStatus; values: FilledValue[]; site?: string | undefined }> {
+): Promise<{
+  status: SupplierFillStatus;
+  values: FilledValue[];
+  /** Искали ли телефон и почту на сайте. */
+  contacts: FieldSearch;
+  site?: string | undefined;
+}> {
   const site = siteOf(entry);
-  if (site === undefined) return { status: 'no_site', values: [] };
+  if (site === undefined) return { status: 'no_site', values: [], contacts: 'no_site' };
   const wantsContacts = missing.has('phone') || missing.has('email');
-  if (!site.found && !wantsContacts) return { status: 'nothing_found', values: [], site: site.url };
+  if (!site.found && !wantsContacts) {
+    return { status: 'nothing_found', values: [], contacts: 'not_reached', site: site.url };
+  }
   const pages = await readCandidatePages(deps, context, site.url);
-  if (context.signal?.aborted === true) return { status: 'not_reached', values: [] };
-  if (pages.length === 0) return { status: 'not_read', values: [] };
+  if (context.signal?.aborted === true) {
+    return { status: 'not_reached', values: [], contacts: 'not_reached' };
+  }
+  if (pages.length === 0) return { status: 'not_read', values: [], contacts: 'not_read' };
+  // Контакты берутся только со страниц домена сайта; заглушка и оболочка - не чтение.
+  const domain = registrableDomain(site.url);
+  const readable = pages.some(
+    (page) =>
+      registrableDomain(page.url) === domain &&
+      homeVerdict(page.text, page.title ?? '') === 'site',
+  );
   const checkedAt = deps.clock.now().toISOString();
   const values: FilledValue[] = [];
   if (site.found) {
     // Найденный сайт - только с названием компании на его странице: иначе это чужой сайт.
     const named = nameLine(pages.map(parsedOf), entry.name);
-    if (named === undefined) return { status: 'nothing_found', values: [] };
+    if (named === undefined) {
+      const contacts = readable ? 'not_confirmed' : 'not_read';
+      return { status: 'nothing_found', values: [], contacts };
+    }
     const { inn } = deriveDiscoveredFacts({
       texts: pages.map((page) => page.text),
       candidateName: entry.name,
@@ -440,8 +476,23 @@ async function fillOne(
       ...(inn === undefined ? {} : { inn }),
     });
   }
-  values.push(...contactValuesFrom(pages, site.url, entry.name, checkedAt, missing));
-  return { status: values.length > 0 ? 'filled' : 'nothing_found', values, site: site.url };
+  const found = contactValuesFrom(pages, site.url, entry.name, checkedAt, missing);
+  values.push(...found);
+  const status = values.length > 0 ? 'filled' : 'nothing_found';
+  // Найденный контакт сам доказывает, что текст сайта прочитан, даже короткий.
+  const contacts = readable || found.length > 0 ? 'searched' : 'not_read';
+  return { status, values, contacts, site: site.url };
+}
+
+/**
+ * Строка для явной просьбы: названное ищется заново, даже если в списке оно уже есть. Убираются
+ * срок и описания из прайса (иначе дополнение их не ищет) и итоги прошлой проверки сайта.
+ */
+function askedAgain(entry: ShortlistEntry, fields: ReadonlySet<ListFillField>): ShortlistEntry {
+  const { webDetails, unchecked, siteBlocked, ...row } = entry;
+  if (fields.has('leadTime')) delete row.leadTime;
+  if (!fields.has('description') || row.articles === undefined) return row;
+  return { ...row, articles: row.articles.map(({ description, ...article }) => article) };
 }
 
 /** Поставщик базы: только у них есть карточка, которую ищет обогащение. */
@@ -474,15 +525,27 @@ export async function fillSupplierList(
       },
     ]),
   );
+  // Что искали по каждому названному сведению: пока не доказано обратное - не искали.
+  const searches = new Map(
+    entries.map((entry): [string, Partial<Record<ListFillField, FieldSearch>>] => [
+      entry.supplierId,
+      Object.fromEntries([...(fields ?? [])].map((field) => [field, 'not_reached'])),
+    ]),
+  );
+  const noteSearch = (id: string, field: ListFillField, outcome: FieldSearch): void => {
+    const search = searches.get(id);
+    if (search !== undefined && fields?.has(field) === true) search[field] = outcome;
+  };
   const result = (complete: boolean): ListFill => ({
-    suppliers: entries.map(
-      (entry) =>
-        fills.get(entry.supplierId) ?? {
-          supplierId: entry.supplierId,
-          status: 'not_reached',
-          values: [],
-        },
-    ),
+    suppliers: entries.map((entry) => {
+      const fill: SupplierFill = fills.get(entry.supplierId) ?? {
+        supplierId: entry.supplierId,
+        status: 'not_reached',
+        values: [],
+      };
+      const search = searches.get(entry.supplierId);
+      return fields === undefined || search === undefined ? fill : { ...fill, search };
+    }),
     complete,
   });
   const wanted = entries.filter((entry) => missingIn(entry).size > 0);
@@ -510,6 +573,11 @@ export async function fillSupplierList(
         try {
           const one = await fillOne(deps, bounded, entry, missingIn(entry));
           if (expired() && one.status === 'not_reached') return;
+          // Сайт, которого нет: искали его, только если обогащение оставило свой итог.
+          const siteSearched = entry.webEnrichment !== undefined;
+          noteSearch(entry.supplierId, 'site', siteSearched ? 'searched' : 'site_search');
+          noteSearch(entry.supplierId, 'phone', one.contacts);
+          noteSearch(entry.supplierId, 'email', one.contacts);
           fills.set(entry.supplierId, {
             supplierId: entry.supplierId,
             status: one.status,
@@ -522,7 +590,13 @@ export async function fillSupplierList(
       }),
     );
     // 3. Срок и описание артикула - цитаты дополнения шорт-листа (сайт - подтверждённый).
-    const details = deps.webDetails;
+    const details = deps.webDetails as ReportingWebDetails | undefined;
+    if (details === undefined) {
+      for (const { supplierId } of rows) {
+        noteSearch(supplierId, 'leadTime', 'off');
+        noteSearch(supplierId, 'description', 'off');
+      }
+    }
     const detailRows = rows
       .filter((entry) => {
         const missing = missingIn(entry);
@@ -530,15 +604,25 @@ export async function fillSupplierList(
       })
       .map((entry) => {
         const site = sites.get(entry.supplierId);
-        return site === undefined || entry.website !== undefined
-          ? entry
-          : { ...entry, website: site };
+        const row =
+          site === undefined || entry.website !== undefined ? entry : { ...entry, website: site };
+        return fields === undefined ? row : askedAgain(row, fields);
       });
     if (details !== undefined && detailRows.length > 0 && !expired()) {
+      const reports = new Map<string, SearchOutcomes>();
       const added = await untilAborted(
         bounded.signal,
-        details.add(bounded, detailRows, options.wanted).catch(() => undefined),
+        details
+          .add(bounded, detailRows, options.wanted, (id, outcomes) => reports.set(id, outcomes))
+          .catch(() => undefined),
       );
+      // Дополнение сорвалось - найденное им потеряно, и «не нашла» было бы неправдой.
+      if (added !== undefined) {
+        for (const [id, outcomes] of reports) {
+          noteSearch(id, 'leadTime', outcomes.leadTime);
+          noteSearch(id, 'description', outcomes.article);
+        }
+      }
       for (const row of added ?? []) addDetails(fills, row);
     }
     const complete =

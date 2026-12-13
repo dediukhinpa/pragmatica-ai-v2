@@ -12,6 +12,7 @@ import {
   lookupAskText,
 } from '../../src/assembly/direct-lookup-plan';
 import { projectOnIncoming } from '../../src/chat-hooks';
+import { createShortlistWebDetails } from '../../src/shortlist-web-details';
 import type { ShortlistEntry, ShortlistProposal } from '../../src/kit/domain/shortlist';
 import {
   SHORTLIST_LOOKUP_MAX_AGE_MS,
@@ -61,6 +62,16 @@ describe('разбор реплики', () => {
     ['найди адрес сайта этих поставщиков', { action: 'find', fields: ['site'], target: 'all' }],
     ['найди по нему телефон', { action: 'find', fields: ['phone'], target: 'ask' }],
     ['найди телефон фабрики', { action: 'find', fields: ['phone'], target: 'ask' }],
+    ['проверь 1-3', { action: 'check', fields: ALL_FIELDS, target: [1, 2, 3] }],
+    ['проверь 1 – 3', { action: 'check', fields: ALL_FIELDS, target: [1, 2, 3] }],
+    ['проверь с 1 по 3', { action: 'check', fields: ALL_FIELDS, target: [1, 2, 3] }],
+    ['найди телефоны от 2 до 3', { action: 'find', fields: ['phone'], target: [2, 3] }],
+    ['проверь с первого по третий включительно', {
+      action: 'check',
+      fields: ALL_FIELDS,
+      target: [1, 2, 3],
+    }],
+    ['найди сроки первого-третьего', { action: 'find', fields: ['leadTime'], target: [1, 2, 3] }],
   ];
   test.each(cases)('%s', (text, expected) => {
     expect(parseLookup(text, LIST)).toEqual(expected as never);
@@ -91,6 +102,9 @@ describe('разбор реплики', () => {
     'позвони второму',
     'найди 2 телефона',
     'проверь 7',
+    'проверь 2-7',
+    'проверь 3-1',
+    'найди 2-3 телефона',
     'проверь',
     'найди по нему',
   ])('не берётся: %s', (text) => {
@@ -345,14 +359,108 @@ describe('инструмент', () => {
     expect(replies()).toContain('Остальные строки (11, 12)');
   });
 
+  describe('«не нашла» - только про то, что искали', () => {
+    const FILLER_TEXT = 'Производим изделия из металла для строительных компаний. '.repeat(8);
+    const LEAD = 'Срок изготовления заказа от 7 рабочих дней.';
+
+    /** Сайт строки 1 с этим текстом главной; дополнение сроков и описаний - настоящее. */
+    const site = (text?: string): void => {
+      const url = 'https://ext-alpha.test/';
+      const page = { url, text: text ?? '' };
+      deps.webPageReader =
+        text === undefined
+          ? new MemoryWebPageReader({}, {})
+          : new MemoryWebPageReader({ 'ext-alpha.test': [page] }, { [url]: page });
+      deps.webDetails = createShortlistWebDetails(deps, {});
+    };
+    const listOf = (patch: Partial<ShortlistEntry> = {}) =>
+      show([row('ext-alpha', 'Фабрика Альфа', patch)]);
+
+    test('срок уже есть в списке - всё равно ищется на сайте', async () => {
+      await listOf({ leadTime: '5 дней' });
+      site(`${FILLER_TEXT}\n${LEAD}`);
+      await run({ fields: ['leadTime'] });
+      expect(replies()).toContain('Срок, в списке: 5 дней');
+      expect(replies()).toContain('от 7 рабочих дней');
+      expect(replies()).not.toContain('не нашла');
+    });
+
+    test('срока на прочитанном сайте нет - «не нашла»', async () => {
+      await listOf({ leadTime: '5 дней' });
+      site(FILLER_TEXT);
+      await run({ fields: ['leadTime'] });
+      expect(replies()).toContain('Срок: на сайте не нашла');
+    });
+
+    test('артикулов нет - описание не искалось', async () => {
+      await listOf();
+      site(FILLER_TEXT);
+      await run({ fields: ['description'] });
+      expect(replies()).toContain('Нет артикулов, по которым искать описание');
+      expect(replies()).not.toContain('не нашла');
+    });
+
+    test('сайт не открылся при просьбе только о сроке', async () => {
+      await listOf();
+      site();
+      await run({ fields: ['leadTime'] });
+      expect(replies()).toContain('Сайт не открылся. Не проверяла: Срок.');
+      expect(replies()).not.toContain('не нашла');
+    });
+
+    test('сайт не открылся - ни про одно из пяти сведений не «не нашла»', async () => {
+      await listOf();
+      site();
+      await run({});
+      expect(replies()).toContain('Сайт не открылся. Не проверяла: Телефон, Почта, Срок.');
+      expect(replies()).toContain('Не проверяла: Описание.');
+      expect(replies()).not.toContain('не нашла');
+    });
+
+    test('пустая оболочка вместо сайта - не чтение', async () => {
+      await listOf();
+      site('Загрузка');
+      await run({ fields: ['phone', 'leadTime'] });
+      expect(replies()).not.toContain('не нашла');
+      expect(replies()).toContain('Не проверяла');
+    });
+
+    test('сайта нет; поиск сроков не собран; сбой дополнения', async () => {
+      await listOf({ website: undefined });
+      site(FILLER_TEXT);
+      await run({});
+      expect(replies()).toContain('Сайта нет - искать негде');
+      expect(replies()).toContain('Поиск самого сайта не выполнялся. Не проверяла: Сайт.');
+      expect(replies()).not.toContain('не нашла');
+      await listOf();
+      deps.webDetails = undefined;
+      await run({ fields: ['leadTime'] });
+      expect(replies()).toContain('Поиск сроков и описаний на сайтах выключен');
+      deps.webDetails = { industryDomains: [], add: () => Promise.reject(new Error('сбой')) };
+      await run({ fields: ['leadTime'] });
+      expect(replies()).toContain('Не успела проверить');
+      expect(replies()).not.toContain('не нашла');
+    });
+
+    test('найденный сайт без названия компании - контакты по нему не «не нашла»', async () => {
+      const webEnrichment = { match: 'name' as const, site: 'ext-alpha.test' };
+      await listOf({ website: undefined, webEnrichment });
+      site(FILLER_TEXT);
+      await run({ fields: ['phone'] });
+      expect(replies()).toContain('не подтверждён названием компании');
+      expect(replies()).not.toContain('не нашла');
+    });
+  });
+
   test('инструмент добавляется рядом с файлом карточек', () => {
     const tool = (name: string): AnyToolDefinition => ({ name }) as AnyToolDefinition;
     const base = { id: 'order-calc', prompt: 'п', tools: [] } as unknown as AgentDeclaration;
-    expect(withShortlistLookupTool(base)).toBe(base);
+    expect(withShortlistLookupTool(base, true)).toBe(base);
     const order = { ...base, tools: [tool('sendShortlistCards')] } as AgentDeclaration;
-    const wrapped = withShortlistLookupTool(order);
+    expect(withShortlistLookupTool(order, false)).toBe(order);
+    const wrapped = withShortlistLookupTool(order, true);
     expect(wrapped.tools.map((item) => item.name)).toContain(SHORTLIST_LOOKUP_TOOL);
     expect(wrapped.prompt).toContain('showMoreSuppliers');
-    expect(withShortlistLookupTool(wrapped)).toBe(wrapped);
+    expect(withShortlistLookupTool(wrapped, true)).toBe(wrapped);
   });
 });

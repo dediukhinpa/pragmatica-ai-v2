@@ -19,6 +19,7 @@ import {
   WEB_UNVERIFIED_NOTE,
   fillSupplierList,
   filledValueLine,
+  type FieldSearch,
   type FilledValue,
   type ListFillField,
   type SupplierFill,
@@ -95,7 +96,7 @@ function fieldLines(
   entry: ShortlistEntry,
   field: ListFillField,
   values: readonly FilledValue[],
-  searched: boolean,
+  search: FieldSearch,
 ): string[] {
   const known = listed(entry, field);
   const label = FIELD_NAMES[field];
@@ -105,19 +106,51 @@ function fieldLines(
   lines.push(...fresh.map(filledValueLine));
   if (found.length > fresh.length) lines.push(`${label}: на сайте тот же, что в списке`);
   // Сайт из списка не ищется заново: «не нашла» про него было бы неправдой.
-  if (found.length === 0 && !(field === 'site' && known !== undefined)) {
-    if (searched) lines.push(`${label}: на сайте не нашла`);
-    else if (known === undefined) lines.push(`${label}: нет данных`);
+  if (found.length === 0 && search === 'searched' && !(field === 'site' && known !== undefined)) {
+    lines.push(field === 'site' ? `${label}: не нашла` : `${label}: на сайте не нашла`);
   }
   return lines;
 }
 
-/** Почему по строке ничего не прочитано. */
-const UNREAD_TEXT: Readonly<Partial<Record<SupplierFill['status'], string>>> = {
-  no_site: 'Сайта нет - искать негде.',
-  not_read: 'Сайт не открылся.',
-  not_reached: 'Не успела проверить - повторите просьбу по этому поставщику.',
+/** Почему сведение не искали. */
+const SKIP_TEXT: Readonly<Record<Exclude<FieldSearch, 'searched' | 'no_subject'>, string>> = {
+  no_site: 'Сайта нет - искать негде',
+  site_search: 'Поиск самого сайта не выполнялся',
+  not_read: 'Сайт не открылся',
+  not_confirmed: 'Найденный сайт не подтверждён названием компании',
+  not_reached: 'Не успела проверить - повторите просьбу по этому поставщику',
+  off: 'Поиск сроков и описаний на сайтах выключен',
+  robots: 'Сайт не даёт читать страницы автоматически',
+  shell: 'Сайт не отдал текст страниц',
+  parked: 'Домен сайта не продлён или продаётся',
+  limit: 'Не дочитала сайт из-за лимита чтений',
 };
+
+/** Искать было не по чему: причина зависит от сведения. */
+const NO_SUBJECT_TEXT: Readonly<Partial<Record<ListFillField, string>>> = {
+  leadTime: 'Нет позиции, по которой искать срок',
+  description: 'Нет артикулов, по которым искать описание',
+};
+
+/** Что не проверено и почему: по строке на причину. */
+function skippedLines(
+  entry: ShortlistEntry,
+  fields: readonly ListFillField[],
+  values: readonly FilledValue[],
+  searchOf: (field: ListFillField) => FieldSearch,
+): string[] {
+  const byReason = new Map<string, string[]>();
+  for (const field of fields) {
+    const search = searchOf(field);
+    const found = values.some((value) => value.field === field);
+    if (search === 'searched' || found) continue;
+    if (field === 'site' && listed(entry, field) !== undefined) continue;
+    const reason =
+      search === 'no_subject' ? (NO_SUBJECT_TEXT[field] ?? 'Искать нечего') : SKIP_TEXT[search];
+    byReason.set(reason, [...(byReason.get(reason) ?? []), FIELD_NAMES[field]]);
+  }
+  return [...byReason].map(([reason, names]) => `${reason}. Не проверяла: ${names.join(', ')}.`);
+}
 
 /** Блок одного поставщика. */
 function supplierBlock(
@@ -128,12 +161,10 @@ function supplierBlock(
 ): string {
   const external = entry.supplierId.startsWith(EXTERNAL_SUPPLIER_PREFIX);
   const head = `${number}. ${entry.name}${external ? ' (карточки в базе нет)' : ''}`;
-  const status = fill?.status ?? 'not_reached';
-  const unread = UNREAD_TEXT[status];
-  const lines = fields.flatMap((field) =>
-    fieldLines(entry, field, fill?.values ?? [], unread === undefined),
-  );
-  return [head, ...(unread === undefined ? [] : [unread]), ...lines].join('\n');
+  const values = fill?.values ?? [];
+  const searchOf = (field: ListFillField): FieldSearch => fill?.search?.[field] ?? 'not_reached';
+  const lines = fields.flatMap((field) => fieldLines(entry, field, values, searchOf(field)));
+  return [head, ...lines, ...skippedLines(entry, fields, values, searchOf)].join('\n');
 }
 
 /** Выбранные строки списка с номерами; номер вне списка - отказ без поиска. */
@@ -244,7 +275,12 @@ export const SHORTLIST_LOOKUP_PROMPT =
   'только когда просят ещё поставщиков.';
 
 /** Добавить инструмент агентам с файлом карточек шорт-листа (агент заказов). */
-export function withShortlistLookupTool(declaration: AgentDeclaration): AgentDeclaration {
+export function withShortlistLookupTool(
+  declaration: AgentDeclaration,
+  enabled: boolean,
+): AgentDeclaration {
+  // Поиск выключен - ни инструмента, ни правила о нём в промпте.
+  if (!enabled) return declaration;
   const has = (name: string): boolean => declaration.tools.some((tool) => tool.name === name);
   if (!has(SHORTLIST_CARDS_TOOL) || has(SHORTLIST_LOOKUP_TOOL)) return declaration;
   return {

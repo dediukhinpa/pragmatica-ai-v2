@@ -143,6 +143,46 @@ export class LeadSiteCache {
 }
 
 /**
+ * Чем кончился поиск сведения на сайте самого поставщика: `searched` - сайт прочитан и сведение
+ * искали; остальное - почему не искали. «Не нашла» можно писать только про `searched`.
+ */
+export type SearchOutcome =
+  | 'searched'
+  | 'no_subject'
+  | 'no_site'
+  | 'not_read'
+  | 'robots'
+  | 'shell'
+  | 'parked'
+  | 'limit';
+
+/** Что искали у поставщика: срок и описания артикулов. */
+export interface SearchOutcomes {
+  leadTime: SearchOutcome;
+  article: SearchOutcome;
+}
+
+/** Отчёт о поиске по строке; нет отчёта - до строки не дошли. */
+export type SearchReport = (supplierId: string, outcomes: SearchOutcomes) => void;
+
+/** Дополнение строк с отчётом о том, что искали (порт `ShortlistWebDetails` шире не стал). */
+export interface ReportingWebDetails extends ShortlistWebDetails {
+  add(
+    context: ToolContext,
+    entries: readonly ShortlistEntry[],
+    wanted: OfferingRequest,
+    report?: SearchReport,
+  ): Promise<ShortlistEntry[]>;
+}
+
+/** Один исход на оба сведения: сайт не читали или читать нечего. */
+function sameOutcome(needs: readonly Need[], failed: SearchOutcome): SearchOutcomes {
+  const of = (kind: WebDetailKind): SearchOutcome =>
+    needs.some((need) => need.kind === kind) ? failed : 'no_subject';
+  return { leadTime: of('leadTime'), article: of('article') };
+}
+
+/**
  * Настройки дополнения шорт-листа. Пределов за показ нет (patch-142): проверяются все строки,
  * платных поисков у каждого поставщика - не больше `searchesPerSupplier` отраслевых сайтов.
  */
@@ -742,6 +782,7 @@ async function checkSupplier(
   saveLinks: (found: ArticleLinks) => void,
   saveBlock: (block: SiteBlock) => void,
   onParked: () => void,
+  onSearched: (outcomes: SearchOutcomes) => void,
 ): Promise<boolean> {
   const { deps, context, industry } = run;
   const checkedAt = deps.clock.now().toISOString();
@@ -772,13 +813,14 @@ async function checkSupplier(
   if (lead?.status === 'parked') {
     saveBlock('parked');
     onParked();
+    onSearched(sameOutcome(needs, 'parked'));
     return limited;
   }
   if (lead?.status === 'limited') limited = true;
   // Заглушку узнала схема (защита от роботов, оболочка): её пометка точнее общей «не прочитан».
-  let schemeBlocked = false;
+  let schemeBlocked: SiteBlock | undefined;
   const onBlocked = (block: SiteBlock): void => {
-    schemeBlocked = true;
+    schemeBlocked = block;
     saveBlock(block);
   };
   // Предел чтений сайта поставщика - общий на срок и схему: поставщик не ждёт дольше прежнего.
@@ -798,7 +840,24 @@ async function checkSupplier(
   // удалось прочитать.
   const leadFound = found.some((detail) => detail.kind === 'leadTime');
   const ownStubs = ownPages.every((page) => homeVerdict(page.text, page.title ?? '') !== 'site');
-  if (lead?.status === 'unread' && ownStubs && !leadFound && !schemeBlocked) saveBlock('unread');
+  if (lead?.status === 'unread' && ownStubs && !leadFound && schemeBlocked === undefined) {
+    saveBlock('unread');
+  }
+  // Что из названного сайт поставщика дал прочитать: заглушка и пустая оболочка - не чтение.
+  const readPages = ownPages.some(
+    (page) => homeVerdict(page.text, page.title ?? '') === 'site',
+  );
+  const blockedOutcome = schemeBlocked === 'unread' ? 'not_read' : schemeBlocked;
+  const failed: SearchOutcome =
+    blockedOutcome ?? (lead?.status === 'robots' ? 'robots' : limited ? 'limit' : 'not_read');
+  if (host === '') onSearched(sameOutcome(needs, 'no_site'));
+  else {
+    const article = sameOutcome(needs, readPages ? 'searched' : failed).article;
+    // Оборванное чтение разделов срока - срок не досмотрен, даже если часть страниц есть.
+    const leadRead = lead?.status === 'read' || readPages;
+    const leadOutcome = lead?.status === 'limited' ? 'limit' : leadRead ? 'searched' : failed;
+    onSearched({ leadTime: sameOutcome(needs, leadOutcome).leadTime, article });
+  }
   // Описание артикула - сначала с его карточки; найденное по карточке второй раз не ищется.
   const cards = cardDetails(ownPages, entry, needs, checkedAt);
   found.push(...cards.details);
@@ -843,7 +902,7 @@ async function checkSupplier(
 export function createShortlistWebDetails(
   deps: OrderCalcDeps,
   settings: ShortlistDetailsSettings,
-): ShortlistWebDetails {
+): ReportingWebDetails {
   const { industry, siteScheme } = settings;
   const searchesPerSupplier = industry?.searchesPerSupplier ?? 0;
   const suppliersInTurn = new TurnAllowance(DETAILS_SUPPLIERS_PER_TURN);
@@ -851,17 +910,25 @@ export function createShortlistWebDetails(
   const searchesInTurn = new TurnAllowance(DETAILS_SUPPLIERS_PER_TURN * searchesPerSupplier);
   const leadCache = new LeadSiteCache();
 
-  const add: ShortlistWebDetails['add'] = async (context, entries, wanted) => {
+  const add: ReportingWebDetails['add'] = async (context, entries, wanted, report) => {
     if (deps.webPageReader === undefined) return [...entries];
     const targets = entries.flatMap((entry): Target[] => {
       const needs = needsOf(entry, wanted);
       const links = linksWanted(entry);
       return needs.length === 0 && !links ? [] : [{ entry, needs, links }];
     });
+    // Строки, которым искать нечего: отчёт о них тоже нужен.
+    const aimed = new Set(targets.map(({ entry }) => entry.supplierId));
+    for (const { supplierId } of entries) {
+      if (!aimed.has(supplierId)) report?.(supplierId, sameOutcome([], 'no_subject'));
+    }
     if (targets.length === 0) return [...entries];
     // Все строки показа; урезать может только защита от цикла на ход.
     const granted = suppliersInTurn.take(context, targets.length);
     const queue = targets.slice(0, granted);
+    for (const { entry, needs } of targets.slice(granted)) {
+      report?.(entry.supplierId, sameOutcome(needs, 'limit'));
+    }
     const searches =
       industry === undefined || queue.length === 0
         ? 0
@@ -906,6 +973,9 @@ export function createShortlistWebDetails(
             },
             () => {
               if (bounded.signal?.aborted !== true) parked.add(id);
+            },
+            (outcomes) => {
+              if (bounded.signal?.aborted !== true) report?.(id, outcomes);
             },
           );
           if (bounded.signal?.aborted === true) return;
