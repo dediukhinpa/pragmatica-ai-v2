@@ -10,6 +10,10 @@
 --   psql --single-transaction -v ON_ERROR_STOP=1 -f db/app/rollback/029_down.sql
 -- Файл лежит вне потока: раннер (migrate.sh) его не применяет.
 
+-- Не ждать чужую блокировку вечно (в том числе при запуске руками): то же значение, что у раннера
+-- миграций и MIGRATION_LOCK_TIMEOUT_MS в patch.sh. Не дождались - транзакция откатывается.
+SET lock_timeout = '30s';
+
 ALTER TABLE suppliers DROP COLUMN IF EXISTS web_marks;
 
 -- Учёт: запись 029 исчезает, раннер сможет применить миграцию заново.

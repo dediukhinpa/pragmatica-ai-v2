@@ -947,6 +947,21 @@ if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
        'supplier-card-fill-cli.ts rollback --since' 'из интернета, не проверено'; do
        grep -qF -- \"\$w\" '$SRC/OWNER-RUNBOOK.md' || exit 1; done)"
 fi
+# Маску под /root раскрывает тот, кто запустил команду: `sudo ls /root/.../*` у обычного
+# пользователя не находит ничего. Допустима только внутри `sudo sh -c '...'`.
+if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
+  assert "OWNER-RUNBOOK: нет маски под /root вне sudo sh -c" \
+    "! grep -E '\bsudo +(ls|cp|cat|rm|tail|head|grep|du|stat|find) [^|;]*/root/[^ \"]*[*?]' \
+       '$SRC/OWNER-RUNBOOK.md'"
+fi
+# Ожидание блокировки ограничено: прямые миграции - раннером, обратная - патчем и самим файлом.
+RUNNER_MS="$(sed -n 's/^LOCK_TIMEOUT_MS=//p' "$ROOT/deploy/platform/db/migrate.sh")"
+assert "lock_timeout: раннер, patch.sh и 029_down - одно значение" \
+  "[[ '$RUNNER_MS' =~ ^[1-9][0-9]*000\$ ]] \
+   && grep -qF 'lock_timeout=\${LOCK_TIMEOUT_MS}' '$ROOT/deploy/platform/db/migrate.sh' \
+   && grep -qx 'MIGRATION_LOCK_TIMEOUT_MS=$RUNNER_MS' '$SRC/patch.sh' \
+   && grep -qx \"SET lock_timeout = '$((RUNNER_MS / 1000))s';\" \\
+     '$ROOT/db/app/rollback/029_down.sql'"
 reset_stand
 run help --help
 assert "--help: код 0 и ключи" "[[ $RC -eq 0 ]] && out_has help '--rollback' \
@@ -1420,6 +1435,8 @@ assert "--rollback: stop app, снятие записей, копия базы, 
      && \$(line_of rb '$CLI_CALL') -lt \$(line_of rb 'pg_dump') \
      && \$(line_of rb 'pg_dump') -lt \$(line_of rb 'exec .* -f -') \
      && \$(line_of rb 'exec .* -f -') -lt \$(line_of rb ' up -d --no-deps app') ]]"
+assert "--rollback: обратная миграция идёт с lock_timeout" \
+  "grep -qE -- 'exec -i -e PGOPTIONS=-c lock_timeout=30000 .* -f -' '$TMP/docker-rb.log'"
 assert "--rollback: CLI - новым образом, с --since запуска нового app и --apply, отчёт в бэкапе" \
   "[[ \"\$(cat '$STUB/cli-image.log')\" == '$NEW_APP' ]] \
    && grep -qE -- \"$CLI_CALL \$(sed -n 's/^APP_UP_AT=//p' '$GOOD_RUN/state.env') --apply\$\" \

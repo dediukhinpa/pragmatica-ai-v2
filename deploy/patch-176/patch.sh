@@ -238,6 +238,12 @@ MIGRATION_FILES=(app/029_supplier_web_marks.sql app/rollback/029_down.sql)
 MIGRATION_VERSIONS=(app/029_supplier_web_marks)
 # Обратная миграция (одна транзакция; убирает столбец и запись учёта).
 MIGRATION_DOWN="app/rollback/029_down.sql"
+# Сколько обратная миграция ждёт чужую блокировку (мс): DROP COLUMN нужен монопольный доступ к
+# таблице, и без предела откат висел бы, пока жива чужая транзакция (копия базы, индексатор,
+# открытый psql), а app всё это время остановлен. Значение то же, что раннер `migrate` платформы
+# ставит прямым миграциям (LOCK_TIMEOUT_MS в deploy/platform/db/migrate.sh; PGOPTIONS снаружи он
+# перекрывает, поэтому там задавать нечего). Не дождались - откат с кодом 4, повтор безопасен.
+MIGRATION_LOCK_TIMEOUT_MS=30000
 # Соседний файл дерева миграций боя: по нему права и владелец новых файлов (028 ставил
 # patch-135; его отсутствие - бой не после него).
 MIGRATION_NEIGHBOR="app/028_supplier_other_type_pricing.sql"
@@ -2019,8 +2025,10 @@ rollback_db() {
       rb_check "остановка app" fail "compose stop не удался"
       return 0
     fi
-    if [[ -f "$down" ]] && docker exec -i "$PG_NAME" psql -X -q -v ON_ERROR_STOP=1 \
-      --single-transaction -U "$PG_USER" -d "$PG_DB" -f - <"$down" \
+    if [[ -f "$down" ]] && docker exec -i \
+      -e "PGOPTIONS=-c lock_timeout=$MIGRATION_LOCK_TIMEOUT_MS" \
+      "$PG_NAME" psql -X -q -v ON_ERROR_STOP=1 --single-transaction \
+      -U "$PG_USER" -d "$PG_DB" -f - <"$down" \
       >"$RES/rollback-down.txt" 2>&1; then
       rb_check "обратная миграция" ok "$MIGRATION_DOWN применена одной транзакцией"
     else

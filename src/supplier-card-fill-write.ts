@@ -683,8 +683,15 @@ export interface RollbackFilter {
 export interface RollbackItem {
   key: string;
   record: CardFillRecord;
-  /** removed - поле очищено; changed - человек изменил, не трогали; missing - контакта нет. */
-  outcome: 'removed' | 'changed' | 'missing' | 'done_before';
+  /**
+   * removed - поле очищено; changed - человек изменил, не трогали; missing - контакта нет;
+   * failed - сбой на этой записи, она не снята (повторный запуск попробует снова).
+   */
+  outcome: 'removed' | 'changed' | 'missing' | 'done_before' | 'failed';
+  /** Код или имя ошибки при `failed`: без текста, в нём могли бы быть значения карточки. */
+  failure?: string;
+  /** Поле снято, но запись в аудит не прошла: код или имя ошибки. */
+  unaudited?: string;
 }
 
 /** Сколько записей состояния читать за раз. */
@@ -772,53 +779,57 @@ function withoutMarked(
   return { card: normalizeSupplierCard(cleared), outcome: 'removed' };
 }
 
-/**
- * Откат записей по отбору. Без `apply` - только показывает, что будет сделано. Каждая
- * отменённая запись - в аудит и помечается в состоянии (повторный откат её пропустит).
- */
-export async function rollbackCardFills(
-  deps: Omit<CardFillWriteDeps, 'siteOwners'>,
-  filter: RollbackFilter,
+type RollbackDeps = Omit<CardFillWriteDeps, 'siteOwners'>;
+
+/** Чем назвать ошибку в отчёте: код предметной ошибки или имя класса, без текста. */
+function failureName(error: unknown): string {
+  if (error instanceof DomainError) return error.code;
+  return error instanceof Error ? error.name : 'unknown';
+}
+
+/** Откат одной записи журнала; сбой - исключением (журнал карточки возвращается как был). */
+async function rollbackOne(
+  deps: RollbackDeps,
+  key: string,
+  record: CardFillRecord,
   options: { apply: boolean; actor: string },
-): Promise<RollbackItem[]> {
-  const items: RollbackItem[] = [];
-  for (const { key, record } of await listCardFills(deps.state, filter)) {
-    if (record.rolledBackAt !== undefined) {
-      items.push({ key, record, outcome: 'done_before' });
-      continue;
-    }
-    for (let attempt = 0; ; attempt += 1) {
-      const card = await deps.suppliers.getCard(record.supplierId);
-      const next = card === null ? null : withoutWritten(card, record);
-      const outcome = next?.outcome ?? 'missing';
-      if (!options.apply) {
-        items.push({ key, record, outcome });
-        break;
-      }
-      const at = deps.clock.now().toISOString();
-      const rolled: CardFillRecord = {
-        ...record,
-        rolledBackAt: at,
-        rollback: outcome === 'done_before' ? 'missing' : outcome,
-      };
-      // Журнал отката - ДО сохранения карточки (patch-172), вместе с запретом повторной записи
-      // этого значения. Карточка не сохранилась - журнал возвращается как был.
-      await deps.state.put(CARD_FILL_NAMESPACE, key, toStoredJson(rolled));
+): Promise<RollbackItem> {
+  const done = record.rolledBackAt !== undefined;
+  const doneItem: RollbackItem = { key, record, outcome: 'done_before' };
+  // Отметка «снято» ставится до сохранения карточки: прерванный проход мог оставить отметку
+  // при неснятом значении. Поэтому у снятых карточка перепроверяется.
+  if (done && record.rollback !== 'removed') return doneItem;
+  for (let attempt = 0; ; attempt += 1) {
+    const card = await deps.suppliers.getCard(record.supplierId);
+    const next = card === null ? null : withoutWritten(card, record);
+    const outcome = next?.outcome ?? 'missing';
+    if (done && outcome !== 'removed') return doneItem;
+    if (!options.apply) return { key, record, outcome };
+    const at = deps.clock.now().toISOString();
+    const rolled: CardFillRecord = {
+      ...record,
+      rolledBackAt: at,
+      rollback: outcome === 'done_before' || outcome === 'failed' ? 'missing' : outcome,
+    };
+    // Журнал отката - ДО сохранения карточки (patch-172), вместе с запретом повторной записи
+    // этого значения. Карточка не сохранилась - журнал возвращается как был.
+    await deps.state.put(CARD_FILL_NAMESPACE, key, toStoredJson(rolled));
+    try {
       const forbid = rolledKey(record.supplierId, record.field, record.value);
       await deps.state.put(CARD_FILL_ROLLED_NAMESPACE, forbid, toStoredJson({ at, key }));
-      try {
-        if (card !== null && next !== null && outcome === 'removed') {
-          await deps.suppliers.saveCard(
-            { ...next.card, updatedBy: options.actor, updatedAt: at },
-            card.updatedAt === undefined ? {} : { expectedUpdatedAt: card.updatedAt },
-          );
-        }
-      } catch (error) {
-        await deps.state.put(CARD_FILL_NAMESPACE, key, toStoredJson(record));
-        const conflict = error instanceof DomainError && error.code === 'conflict';
-        if (conflict && attempt < CONFLICT_RETRIES) continue;
-        throw error;
+      if (card !== null && next !== null && outcome === 'removed') {
+        await deps.suppliers.saveCard(
+          { ...next.card, updatedBy: options.actor, updatedAt: at },
+          card.updatedAt === undefined ? {} : { expectedUpdatedAt: card.updatedAt },
+        );
       }
+    } catch (error) {
+      await deps.state.put(CARD_FILL_NAMESPACE, key, toStoredJson(record));
+      const conflict = error instanceof DomainError && error.code === 'conflict';
+      if (conflict && attempt < CONFLICT_RETRIES) continue;
+      throw error;
+    }
+    try {
       await deps.audit?.append(
         {
           at,
@@ -830,8 +841,29 @@ export async function rollbackCardFills(
         },
         joinKey(CARD_FILL_ROLLBACK_AUDIT_ACTION, key),
       );
-      items.push({ key, record, outcome });
-      break;
+    } catch (error) {
+      return { key, record, outcome, unaudited: failureName(error) };
+    }
+    return { key, record, outcome };
+  }
+}
+
+/**
+ * Откат записей по отбору. Без `apply` - только показывает, что будет сделано. Каждая
+ * отменённая запись - в аудит и помечается в состоянии (повторный откат её пропустит). Сбой на
+ * одной записи остальные не останавливает: она возвращается с исходом `failed`.
+ */
+export async function rollbackCardFills(
+  deps: RollbackDeps,
+  filter: RollbackFilter,
+  options: { apply: boolean; actor: string },
+): Promise<RollbackItem[]> {
+  const items: RollbackItem[] = [];
+  for (const { key, record } of await listCardFills(deps.state, filter)) {
+    try {
+      items.push(await rollbackOne(deps, key, record, options));
+    } catch (error) {
+      items.push({ key, record, outcome: 'failed', failure: failureName(error) });
     }
   }
   return items;
@@ -842,6 +874,7 @@ const ROLLBACK_OUTCOMES: Readonly<Record<RollbackItem['outcome'], string>> = {
   changed: 'не тронуто: после записи поле изменил человек',
   missing: 'не тронуто: записанного контакта в карточке уже нет',
   done_before: 'уже откатывалось',
+  failed: 'НЕ СНЯТО: сбой',
 };
 
 /** Строка отчёта отката: id и поле, без значений (значение - в состоянии и в карточке). */
@@ -849,6 +882,25 @@ export function rollbackLine(item: RollbackItem): string {
   const { record } = item;
   return (
     `${record.writtenAt} ${record.supplierId} ${FIELD_NAMES[record.field]} ` +
-    `(ход ${record.operationId}, ${record.actor}): ${ROLLBACK_OUTCOMES[item.outcome]}`
+    `(ход ${record.operationId}, ${record.actor}): ${ROLLBACK_OUTCOMES[item.outcome]}` +
+    (item.failure === undefined ? '' : ` (${item.failure})`) +
+    (item.unaudited === undefined ? '' : `; аудит НЕ записан (${item.unaudited})`)
   );
+}
+
+/** Конец отчёта отката: перечень неснятых и снятых без аудита (пусто - всё прошло). */
+export function rollbackProblemLines(items: readonly RollbackItem[]): string[] {
+  const failed = items.filter((item) => item.outcome === 'failed');
+  const unaudited = items.filter((item) => item.unaudited !== undefined);
+  const lines: string[] = [];
+  if (failed.length > 0) {
+    lines.push(
+      `НЕ СНЯТО записей: ${failed.length}; остальные обработаны, команду можно повторить:`,
+      ...failed.map(rollbackLine),
+    );
+  }
+  if (unaudited.length > 0) {
+    lines.push(`Снято без записи в аудит: ${unaudited.length}:`, ...unaudited.map(rollbackLine));
+  }
+  return lines;
 }

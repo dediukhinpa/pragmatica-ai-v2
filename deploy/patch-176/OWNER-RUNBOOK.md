@@ -234,7 +234,11 @@ ssh -t pragmatika-ru 'cd ~/patch-176 && sudo bash patch.sh --rollback'
 записи из интернета с этого времени; отчёт `card-fill-rollback-*.txt` в каталоге бэкапа) ->
 `images.lock`, `compose.project.yml`, `.env` из бэкапа -> копия базы, обратная миграция
 `029_down` одной транзакцией, файлы 029 из дерева боя убираются -> `app` на прежнем образе,
-проверки `/ready`, ботов, образов и переменных. Повторный `--rollback` безопасен.
+проверки `/ready`, ботов, образов и переменных. Повторный `--rollback` безопасен. Обратная миграция ждёт чужую блокировку не больше 30 с (как и
+прямая в раннере `migrate`), затем откат кончается кодом 4 - повторить позже.
+
+Сбой на отдельной карточке снятие не прерывает: остальные снимаются, в конце отчёта - строка
+«НЕ СНЯТО записей» с перечнем (id поставщика и поле, без значений), команда даёт ненулевой код.
 
 **Код 4 и строка «записи из интернета в карточках НЕ сняты»**: прежний `app` поднят, столбец
 029 оставлен. Повторить `sudo bash patch.sh --rollback` - он снова снимет записи и уберёт
@@ -245,7 +249,8 @@ ssh -t pragmatika-ru 'cd ~/patch-176 && sudo bash patch.sh --rollback'
 
 ```bash
 S="$(sudo sed -n 's/^APP_UP_AT=//p' /root/.pragmatika-cutover/patch-176-latest/state.env)"
-B="$(sudo ls -d /root/backups/before-176-* | tail -1)"
+# Маску раскрывает оболочка под root: обычный пользователь /root не видит.
+B="$(sudo sh -c 'ls -d /root/backups/before-176-*' | tail -1)"
 cd /opt/pragmatika-v2/deploy
 sudo HOTFIX_DOCX=0 bash hotfix/dc-v2.sh stop app
 sudo HOTFIX_DOCX=0 bash hotfix/dc-v2.sh run --rm --no-deps -T app \
