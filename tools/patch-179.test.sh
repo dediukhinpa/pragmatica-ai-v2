@@ -1298,7 +1298,7 @@ assert "успех: провалов в проверках нет" \
 assert "успех: итог OK и архив результатов" \
   "grep -q '^RESULT=OK' '$GOOD_RUN/state.env' && ls '$TMP'/home-good/patch179-*.tgz >/dev/null"
 assert "успех: названа проверка владельца после патча, без писем поставщикам" \
-  "out_has good 'Проверка - OWNER-RUNBOOK.md, шаг 4: на живом боте поиск поставщика' \
+  "out_has good 'Проверка - OWNER-RUNBOOK.md, шаг 4: на живом боте «проверь первого»' \
    && out_has good 'писем поставщикам не отправлять'"
 mkdir -p "$TMP/arch-good"
 tar -C "$TMP/arch-good" -xzf "$(ls "$TMP"/home-good/patch179-*.tgz | head -1)"
