@@ -2273,6 +2273,7 @@ measure() {
     -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
+    -v "$SRC/src/kit/application/search-suppliers.ts:/app/project/src/kit/application/search-suppliers.ts:ro" \
     -v "$SRC/src/agents/documents/party-data.ts:/app/project/src/agents/documents/party-data.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-registry.ts:/app/project/src/kit/domain/supplier-registry.ts:ro" \
@@ -2635,6 +2636,7 @@ measure() {
     -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
+    -v "$SRC/src/kit/application/search-suppliers.ts:/app/project/src/kit/application/search-suppliers.ts:ro" \
     -v "$SRC/src/agents/documents/party-data.ts:/app/project/src/agents/documents/party-data.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro" \
     -v "$SRC/src/kit/domain/supplier-registry.ts:/app/project/src/kit/domain/supplier-registry.ts:ro" \
@@ -2956,6 +2958,7 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro"
   -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro"
   -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro"
+  -v "$SRC/src/kit/application/search-suppliers.ts:/app/project/src/kit/application/search-suppliers.ts:ro"
   -v "$SRC/src/agents/documents/party-data.ts:/app/project/src/agents/documents/party-data.ts:ro"
   -v "$SRC/src/kit/domain/supplier-near-name.ts:/app/project/src/kit/domain/supplier-near-name.ts:ro"
   -v "$SRC/src/kit/domain/supplier-registry.ts:/app/project/src/kit/domain/supplier-registry.ts:ro"

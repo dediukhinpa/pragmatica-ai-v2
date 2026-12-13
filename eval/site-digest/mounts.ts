@@ -111,6 +111,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/fill-report.ts',
   'src/form-tools.ts',
   'src/kit/adapters/postgres/supplier-repository.ts',
+  'src/kit/application/search-suppliers.ts',
   'src/kit/domain/article-link.ts',
   'src/kit/domain/contact-phone.ts',
   'src/kit/domain/employee-text.ts',
