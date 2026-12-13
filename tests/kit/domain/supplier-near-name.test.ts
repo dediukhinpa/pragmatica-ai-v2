@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  closestValues,
   isNearSupplierName,
   supplierNameSuggestionCost,
 } from '../../../src/kit/domain/supplier-near-name';
@@ -110,5 +111,26 @@ describe('подсказка: действительно разные поста
     expect(suggested('Ромашка', 'Лютик')).toBe(false);
     // Каждое слово с правкой, а букв мало: правок больше, чем по одной на три буквы.
     expect(suggested('Ра Ми', 'Ре Мо')).toBe(false);
+  });
+});
+
+describe('closestValues: опечатка в категории или бренде', () => {
+  const VALUES = ['мармелад', 'посуда из фарфора', 'туристическая мебель', 'кабель', 'вазы'];
+
+  test('опечатка, падеж и порядок слов - значение базы', () => {
+    expect(closestValues('мармилад', VALUES, 5)).toEqual(['мармелад']);
+    expect(closestValues('фарфора посуда из', VALUES, 5)).toEqual(['посуда из фарфора']);
+    expect(closestValues('туристичиская мебель', VALUES, 5)).toEqual(['туристическая мебель']);
+  });
+
+  test('другой товар, часть значения и лишнее слово - подсказки нет', () => {
+    expect(closestValues('фанера', VALUES, 5)).toEqual([]);
+    expect(closestValues('кабели туристические', VALUES, 5)).toEqual([]);
+    expect(closestValues('мебель', VALUES, 5)).toEqual([]);
+    expect(closestValues('', VALUES, 5)).toEqual([]);
+  });
+
+  test('предел выдачи: ближние первыми', () => {
+    expect(closestValues('шторы', ['штора', 'шторы', 'штофы'], 2)).toEqual(['шторы', 'штора']);
   });
 });

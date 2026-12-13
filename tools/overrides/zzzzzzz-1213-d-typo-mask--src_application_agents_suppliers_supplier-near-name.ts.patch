@@ -1,0 +1,18 @@
+--- src/application/agents/suppliers/supplier-near-name.ts
++++ src/application/agents/suppliers/supplier-near-name.ts
+@@ -6,6 +6,7 @@
+   supplierNameSuggestionCost,
+ } from '../../../domain/supplier-near-name';
+ import type { SupplierRepository } from '../../../ports/repositories.owned';
++import { maskDigitSeries } from './card-view';
+ 
+ /**
+  * Карточки, которые сотрудник МОГ иметь в виду (patch-165, patch-169): то же название после
+@@ -99,5 +100,6 @@
+     }
+     after = last.id;
+   }
+-  return closestValues(said, [...values.values()], NEAR_NAME_CARDS_MAX);
++  // Значения уходят в модель: серии цифр маскируются, как в выдаче карточки.
++  return closestValues(said, [...values.values()], NEAR_NAME_CARDS_MAX).map(maskDigitSeries);
+ }

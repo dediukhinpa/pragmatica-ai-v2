@@ -38,6 +38,7 @@ import { articleLinkOnSite, linkInPriceRow } from '../../kit/domain/article-link
 import type { KnowledgeScope } from '../../kit/ports/knowledge-search.owned';
 import { defineTool } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
+import { similarSupplyValues } from '../suppliers/supplier-near-name';
 import { KNOWLEDGE_REFERENCE_LIMIT, SOURCE_RESULT_LIMIT, type OrderCalcDeps } from './deps';
 import {
   assertExternalQuery,
@@ -113,6 +114,8 @@ interface SearchOutput {
    * искала: …» - слова словаря, без значений базы.
    */
   searchedWords?: string | undefined;
+  /** Ничего не найдено: в базе есть похожие категории - возможно опечатка (patch-178). */
+  didYouMeanValues?: string[] | undefined;
 }
 
 const searchOutputSchema = z.object({
@@ -123,6 +126,7 @@ const searchOutputSchema = z.object({
   excludedInactive: z.number().int().positive().optional(),
   references: z.array(z.object({ documentId: z.string(), snippet: z.string() })),
   searchedWords: z.string().optional(),
+  didYouMeanValues: z.array(z.string()).optional(),
 });
 
 interface SearchInput {
@@ -1283,7 +1287,7 @@ export const knowledgeSearch = {
       options.capture,
     );
     try {
-      const output = await knowledge;
+      const output = await withSimilarCategories(await knowledge, input, deps);
       const { searchedWords } = groupNote;
       return searchedWords === undefined ? output : { ...output, searchedWords };
     } finally {
@@ -1291,6 +1295,22 @@ export const knowledgeSearch = {
     }
   },
 };
+
+/**
+ * Свой запрос сотрудника (query) ничего не нашёл в базе (patch-178): похожие категории карточек.
+ * Запросы по позициям заявки не трогаются - их слова сотрудник в этом ходе не набирал.
+ */
+async function withSimilarCategories(
+  output: SearchOutput,
+  input: KnowledgeSearchInput,
+  deps: OrderCalcDeps,
+): Promise<SearchOutput> {
+  if (input.query === undefined || output.status !== 'ok' || output.found > 0) return output;
+  const values = await similarSupplyValues(deps.suppliers, input.query, 'categories').catch(
+    () => [],
+  );
+  return values.length === 0 ? output : { ...output, didYouMeanValues: values };
+}
 
 /** Поиск в базе знаний как инструмент агента; тело - `knowledgeSearch.run`. */
 export const searchKnowledgeSuppliers = defineTool<
@@ -1306,7 +1326,8 @@ export const searchKnowledgeSuppliers = defineTool<
     'в excludedInactive) и документы-подсказки. section=suppliers или supplierId ограничивают ' +
     'подсказки разделом поставщиков / одним поставщиком. Позиция - общая товарная группа ' +
     '(«персонализация», «сладости»): карточки ищутся и по её видам, searchedWords - по каким ' +
-    'словам искала; скажи это сотруднику.',
+    'словам искала; скажи это сотруднику. didYouMeanValues - ничего нет, но есть похожие ' +
+    'категории: спроси «вы имели в виду …?», сам по ним не ищи.',
   inputSchema: knowledgeSearchInputSchema,
   outputSchema: searchOutputSchema,
   execute: (input, deps, context) => knowledgeSearch.run(input, deps, context),

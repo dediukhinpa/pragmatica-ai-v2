@@ -109,6 +109,8 @@ async function similarCards(
 export async function findCard(
   deps: Pick<OrderCalcDeps, 'suppliers'>,
   name: string,
+  /** `suggest: false` - сверка кодом без вопроса сотруднику: похожие названия не нужны. */
+  options: { suggest?: boolean } = {},
 ): Promise<CardMatch> {
   const byId = await deps.suppliers.getCard(name);
   if (byId !== null) return { kind: 'card', card: byId };
@@ -119,7 +121,9 @@ export async function findCard(
   if (exact.length === 1 && onlyExact !== undefined) return { kind: 'card', card: onlyExact };
   const [only] = found;
   if (found.length === 1 && only !== undefined) return { kind: 'card', card: only };
-  if (found.length === 0) return similarCards(deps, name);
+  if (found.length === 0) {
+    return options.suggest === false ? { kind: 'none' } : similarCards(deps, name);
+  }
   const cards = (exact.length > 1 ? exact : found).slice(0, NAMED_SUPPLIER_CANDIDATES_MAX);
   return { kind: 'ambiguous', cards };
 }

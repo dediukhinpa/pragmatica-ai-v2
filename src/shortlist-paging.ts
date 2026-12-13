@@ -562,7 +562,8 @@ function knownIdentities(work: Work): SupplierIdentitySet {
 /** Веб-кандидат совпал с карточкой базы по названию, сайту или ИНН (сбой поиска - не совпал). */
 async function matchesBaseCard(work: Work, candidate: SupplierCandidate): Promise<boolean> {
   try {
-    const match = await findCard(work.deps, candidate.name);
+    // patch-178: сверка кодом, вопроса сотруднику здесь нет - похожие названия не ищутся.
+    const match = await findCard(work.deps, candidate.name, { suggest: false });
     const cards =
       match.kind === 'card' ? [match.card] : match.kind === 'ambiguous' ? match.cards : [];
     if (cards.length === 0) return false;

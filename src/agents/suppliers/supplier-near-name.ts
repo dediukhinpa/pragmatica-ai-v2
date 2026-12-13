@@ -1,10 +1,12 @@
 import type { SupplierCard } from '../../kit/domain/supplier-card';
 import { normalizeSupplierName } from '../../kit/domain/shortlist';
 import {
+  closestValues,
   isNearSupplierName,
   supplierNameSuggestionCost,
 } from '../../kit/domain/supplier-near-name';
 import type { SupplierRepository } from '../../kit/ports/repositories.owned';
+import { maskDigitSeries } from './card-view';
 
 /**
  * Карточки, которые сотрудник МОГ иметь в виду (patch-165, patch-169): то же название после
@@ -72,4 +74,32 @@ export async function cardsBySimilarName(
   if (ids.length === 0) return [];
   // getCards - в порядке ids: ближние первыми.
   return suppliers.getCards(ids);
+}
+
+/**
+ * Подсказка при опечатке в товаре (patch-178): значения категорий или брендов из карточек базы,
+ * похожие на сказанное. Словаря в коде нет - только то, что записано в базе. Только варианты
+ * для вопроса сотруднику: поиск по ним сам не повторяется.
+ */
+export async function similarSupplyValues(
+  suppliers: Pick<SupplierRepository, 'listPage' | 'getCards'>,
+  said: string,
+  field: 'categories' | 'brands',
+): Promise<string[]> {
+  const values = new Map<string, string>();
+  let after: string | null = null;
+  for (;;) {
+    const page = await suppliers.listPage(after, NEAR_NAME_PAGE);
+    const last = page[page.length - 1];
+    if (last === undefined) break;
+    for (const card of await suppliers.getCards(page.map((supplier) => supplier.id))) {
+      for (const value of card.supplies[field]) {
+        const key = normalizeSupplierName(value);
+        if (key !== '' && !values.has(key)) values.set(key, value);
+      }
+    }
+    after = last.id;
+  }
+  // Значения уходят в модель: серии цифр маскируются, как в выдаче карточки.
+  return closestValues(said, [...values.values()], NEAR_NAME_CARDS_MAX).map(maskDigitSeries);
 }
