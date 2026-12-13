@@ -239,11 +239,12 @@ const WAITS_THERE = stems([
   '(?:можно|нужно|необходимо|надо)(?:\\s+\\p{L}+){0,2}?\\s+получить[^.!?]{0,60}в\\s+течение',
   'получить(?:\\s+\\p{L}+){0,4}?\\s+можно\\s+в\\s+течение',
 ]);
-/** «Через 2 дня заказ будет ждать в пункте выдачи» - как раз срок доставки. */
-const ARRIVES_AFTER = /(?<!\p{L})через\s+\d/iu;
+/** «Через» прямо перед сроком: это срок прибытия. */
+const ARRIVES_AFTER = /(?<!\p{L})через\s+$/iu;
 /**
  * Разговор о получении: признак только для голого «срока» без своего действия («базовый срок -
- * 15 дней»). «Срок доставки: 5 дней, выдача по паспорту» остаётся сроком доставки.
+ * 15 дней»). «Срок доставки: 5 дней, выдача по паспорту» остаётся сроком доставки, «срок
+ * поставки 14 дней» под «получением в пункте выдачи» - сроком поставки.
  */
 const RECEIPT = stems([
   'паспорт', 'код\\p{L}*\\s+из\\s+(?:смс|sms)', '(?:смс|sms)[-\\s]код', 'код\\p{L}*\\s+получени',
@@ -251,10 +252,47 @@ const RECEIPT = stems([
 ]);
 const HANDOVER = stems(['получ', 'выдач', 'выда[юёе]', 'вручени']);
 
-/** Текст о хранении или выдаче отправления: ни один срок в нём не срок поставки. */
+/**
+ * Слово о самой поставке: срок после него - про заказ, даже если рядом сказано о выдаче
+ * («доставим в отделение за 5 дней», «срок поставки 14 дней»). «Доставленный» - уже привезён.
+ */
+const SUPPLY_ACTION = stems([
+  'достав(?!ленн)', 'привез', 'привоз', 'постав(?!щик|ленн)', 'отгру[зж]', 'отправ(?!лени)',
+  'изготов', 'производ', 'исполнени', 'выполн',
+]);
+
+/** Места в тексте, где стоит совпадение шаблона. */
+function positionsOf(pattern: RegExp, text: string): number[] {
+  return [...text.matchAll(new RegExp(pattern.source, 'giu'))].map((match) => match.index);
+}
+
+/**
+ * Этот срок - хранение посылки, а не поставка. Судится каждый срок отдельно: его определяет
+ * ближайшее перед ним слово (о хранении или о поставке), а если перед ним таких нет -
+ * ближайшее после. Иначе настоящий срок доставки пропадал вместе с соседним сроком хранения.
+ */
+function isStorageTerm(text: string, duration: { start: number; end: number }): boolean {
+  // «Через 2 дня заказ будет ждать в пункте выдачи» - как раз срок доставки.
+  if (ARRIVES_AFTER.test(text.slice(0, duration.start))) return false;
+  const storage = [
+    ...positionsOf(STORAGE_TERM, text),
+    ...(PICKUP_PLACE.test(text) ? positionsOf(WAITS_THERE, text) : []),
+  ];
+  if (storage.length === 0) return false;
+  const marks = [
+    ...storage.map((at) => ({ at, waits: true })),
+    ...positionsOf(SUPPLY_ACTION, text).map((at) => ({ at, waits: false })),
+  ].sort((a, b) => a.at - b.at);
+  const near =
+    marks.filter((mark) => mark.at < duration.start).at(-1) ??
+    marks.find((mark) => mark.at >= duration.end);
+  return near?.waits === true;
+}
+
+/** Текст о хранении отправления целиком: так судятся заголовки и соседние строки. */
 function isStorageText(text: string): boolean {
   if (STORAGE_TERM.test(text)) return true;
-  return PICKUP_PLACE.test(text) && WAITS_THERE.test(text) && !ARRIVES_AFTER.test(text);
+  return PICKUP_PLACE.test(text) && WAITS_THERE.test(text);
 }
 
 /** Текст о получении отправления: голый «срок» в нём или сразу после него - не поставка. */
@@ -669,7 +707,7 @@ export function isShowableQuote(quote: string): boolean {
 function rejectedSentence(text: string): boolean {
   // Вопрос («Доставляете ли за 1 день?») - не утверждение: ответ стоит рядом и берётся сам.
   if (/\?\s*$/u.test(text)) return true;
-  return LEAD_DATE.test(text) || LEAD_SENTENCE_REJECT.test(text) || isStorageText(text);
+  return LEAD_DATE.test(text) || LEAD_SENTENCE_REJECT.test(text);
 }
 
 /**
@@ -738,7 +776,7 @@ function headingStage(line: string): LeadStage | null {
   if (line.length > LEAD_LABEL_MAX_CHARS || !HEADING_START.test(line)) return null;
   // Длинный ряд слов - меню или шапка таблицы по городам, а не заголовок блока.
   if ((line.match(/[\p{L}-]+/gu) ?? []).length > HEADING_WORDS_MAX) return null;
-  if (durationsOf(line).length > 0 || rejectedSentence(line)) return null;
+  if (durationsOf(line).length > 0 || rejectedSentence(line) || isStorageText(line)) return null;
   if (LEAD_ROW_OFF_TOPIC.test(line)) return null;
   const cues = cuesOf(line);
   if (cues.some((cue) => cue.stage === 'other')) return null;
@@ -803,6 +841,7 @@ function headingRow(heading: string, stage: LeadStage, row: string): LeadFinding
   if (row.length > LEAD_ROW_MAX_CHARS || rejectedSentence(row)) return undefined;
   const durations = durationsOf(row);
   if (durations.length === 0 || cuesOf(row).length > 0) return undefined;
+  if (durations.some((item) => isStorageTerm(row, item))) return undefined;
   const quote = `${heading} ${row}`;
   if (!isShowableQuote(quote)) return undefined;
   return {
@@ -894,7 +933,9 @@ function inlineFindings(sentence: string, previous = ''): LeadFinding[] {
     const found = topicOf(sentence, duration, durations);
     if (found === null || found.cue.stage === 'other') continue;
     const topic = found.cue;
-    if (topic.stage === 'supply' && (isReceiptText(sentence) || isReceiptText(previous))) continue;
+    if (isStorageTerm(sentence, duration)) continue;
+    const bare = topic.stage === 'supply' && !SUPPLY_ACTION.test(sentence);
+    if (bare && (isReceiptText(sentence) || isReceiptText(previous))) continue;
     // Подпись после цифры - короткая цитата: в строке-полосе цифр («50 000+ заказов 24 часа
     // минимальный срок заказа 5+ брендов») остальное о другом.
     const quote = found.after
@@ -993,8 +1034,10 @@ function pairedFinding(lines: readonly string[], index: number): LeadFinding | u
   const [duration] = durationsOf(value);
   if (stage === null || duration === undefined) return undefined;
   const before = lines[prev === undefined ? index - 1 : index - 2] ?? '';
-  if (stage === 'supply' && (isReceiptText(label) || isReceiptText(before))) return undefined;
+  const unnamed = stage === 'supply' && !SUPPLY_ACTION.test(label);
+  if (unnamed && (isReceiptText(label) || isReceiptText(before))) return undefined;
   const quote = prev === undefined ? `${value} ${label}` : `${label} ${value}`;
+  if (durationsOf(quote).some((item) => isStorageTerm(quote, item))) return undefined;
   if (!isShowableQuote(quote)) return undefined;
   return {
     quote,
