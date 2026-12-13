@@ -78,6 +78,7 @@ import {
 import { noteLetterIntent } from './supplier-letter-intent';
 import { noteDossierIntent } from './supplier-dossier-intent';
 import { noteProductWords } from './shortlist-reshow';
+import { noteShortlistLookup } from './shortlist-lookup-intent';
 import { noteShortlistBaseIntent } from './shortlist-base';
 
 /** Тексты отказов и ответов на кнопки (как были в насосе чата до манифеста). */
@@ -532,6 +533,8 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
     await noteProductWords(services.state, event.threadId, event.text, now);
     // patch-171: «вышли шорт-лист» после поиска по базе - новая заявка на товар поиска кодом.
     await noteShortlistBaseIntent(services.state, event.threadId, event.text, now);
+    // «Проверь поставщика», «найди по нему телефон» по показанному списку - вызов кодом.
+    await noteShortlistLookup(services.state, event.threadId, event.text, now);
     return;
   }
   if (services.agentId !== DOCUMENTS_AGENT_ID || event.userId === '') return;

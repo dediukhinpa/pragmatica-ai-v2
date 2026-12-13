@@ -136,6 +136,9 @@ const OWNED_ROOT_FILES = [
   'shortlist-reshow.ts',
   'supplier-dossier.ts',
   'supplier-dossier-intent.ts',
+  // Сведения по строке показанного шорт-листа: разбор реплики и инструмент.
+  'shortlist-lookup-intent.ts',
+  'shortlist-supplier-lookup.ts',
   // Доработки 01.12.2026, этап «Поиск»: адреса с сайта, сводка, отраслевые сайты и запись
   // контактов без ответа сотрудника (по умолчанию выключена).
   'page-sentences.ts',

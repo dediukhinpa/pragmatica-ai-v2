@@ -115,7 +115,7 @@ const CARD_ALL = new Set(['все', 'всех']);
 /** Окончания порядковых (1952: «пятнадцать», «пятьсот» - не «пятый»). */
 const ORDINAL_END =
   '(?:ый|ой|ий|ая|ую|ое|ые|ого|ому|ым|ых|ыми|ья|ью|ье|ьи|ьего|ьему|ьим|ьих|ьей|ей)';
-const ORDINAL_STEMS: ReadonlyArray<readonly [RegExp, number]> = (
+export const ORDINAL_STEMS: ReadonlyArray<readonly [RegExp, number]> = (
   [
     ['перв', 1], ['втор', 2], ['трет', 3], ['четверт', 4], ['пят', 5], ['шест', 6], ['седьм', 7],
     ['восьм', 8], ['девят', 9], ['десят', 10],

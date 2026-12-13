@@ -117,6 +117,11 @@ export interface ListFillOptions {
   wanted: OfferingRequest;
   /** Срок на весь список, мс; по умолчанию {@link LIST_FILL_BUDGET_MS}. */
   budgetMs?: number | undefined;
+  /**
+   * Искать эти сведения у каждой строки, даже если они в списке уже есть (просьба «найди ещё
+   * телефон» по показанному списку). Не задано - только недостающее.
+   */
+  fields?: ReadonlySet<ListFillField> | undefined;
 }
 
 /**
@@ -167,7 +172,7 @@ function missingOf(entry: ShortlistEntry): Set<ListFillField> {
 }
 
 /** Слова названия компании без формы и кавычек («ООО "Альфа Пак"» - «альфа», «пак»). */
-function nameWords(name: string): string[] {
+export function nameWords(name: string): string[] {
   return (lowered(supplierSearchName(name)).match(/[\p{L}\p{N}]+/gu) ?? []).filter(
     (word) => word.length >= NAME_WORD_MIN_CHARS,
   );
@@ -456,12 +461,15 @@ export async function fillSupplierList(
   entries: readonly ShortlistEntry[],
   options: ListFillOptions,
 ): Promise<ListFill> {
+  const { fields } = options;
+  const missingIn = (entry: ShortlistEntry): ReadonlySet<ListFillField> =>
+    fields ?? missingOf(entry);
   const fills = new Map<string, SupplierFill>(
     entries.map((entry) => [
       entry.supplierId,
       {
         supplierId: entry.supplierId,
-        status: missingOf(entry).size === 0 ? 'nothing_missing' : 'not_reached',
+        status: missingIn(entry).size === 0 ? 'nothing_missing' : 'not_reached',
         values: [],
       },
     ]),
@@ -477,7 +485,7 @@ export async function fillSupplierList(
     ),
     complete,
   });
-  const wanted = entries.filter((entry) => missingOf(entry).size > 0);
+  const wanted = entries.filter((entry) => missingIn(entry).size > 0);
   if (wanted.length === 0 || deps.webPageReader === undefined) {
     return result(wanted.length === 0);
   }
@@ -500,7 +508,7 @@ export async function fillSupplierList(
       bounded.signal,
       mapPool(rows, LIST_FILL_CONCURRENCY, async (entry) => {
         try {
-          const one = await fillOne(deps, bounded, entry, missingOf(entry));
+          const one = await fillOne(deps, bounded, entry, missingIn(entry));
           if (expired() && one.status === 'not_reached') return;
           fills.set(entry.supplierId, {
             supplierId: entry.supplierId,
@@ -517,7 +525,7 @@ export async function fillSupplierList(
     const details = deps.webDetails;
     const detailRows = rows
       .filter((entry) => {
-        const missing = missingOf(entry);
+        const missing = missingIn(entry);
         return missing.has('leadTime') || missing.has('description');
       })
       .map((entry) => {

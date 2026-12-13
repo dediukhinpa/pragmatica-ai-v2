@@ -77,6 +77,8 @@ import { directCardsPlan } from './direct-cards-plan';
 import { withSupplierContactsTool } from '../supplier-contacts-show';
 import { withSupplierDossierTool } from '../supplier-dossier';
 import { directDossierPlan } from './direct-dossier-plan';
+import { directLookupPlan } from './direct-lookup-plan';
+import { withShortlistLookupTool } from '../shortlist-supplier-lookup';
 import { clearReshow, withShortlistReshow } from '../shortlist-reshow';
 import { withWholeFileReading } from '../whole-file-reading';
 import { rememberToolNames } from '../tool-name-scrub';
@@ -422,6 +424,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
         )) ??
         (await directFormPlan(state, threadId, now)) ??
         (await directLetterPlan(state, threadId, now, active)) ??
+        (await directLookupPlan(state, threadId, now, shortlistSource.itemNames)) ??
         (await directShortlistBasePlan(state, threadId, now, shortlistBaseSource)) ??
         (await directShortlistPlan(state, threadId, now, shortlistSource))
       );
@@ -1092,10 +1095,12 @@ function declarationsOf(
           // patch-171: слова удачного поиска карточек по базе - для «вышли шорт-лист».
           withBaseSearchMemory(
             withShortlistReshow(
-              withSupplierDossierTool(
-                withSupplierContactsTool(
-                  // 1952: ответ без id при нескольких карточках треда - перечень, а не повтор.
-                  withThreadCardConfirm(withWholeFileReading(declaration), services.state),
+              withShortlistLookupTool(
+                withSupplierDossierTool(
+                  withSupplierContactsTool(
+                    // 1952: ответ без id при нескольких карточках треда - перечень, не повтор.
+                    withThreadCardConfirm(withWholeFileReading(declaration), services.state),
+                  ),
                 ),
               ),
             ),
