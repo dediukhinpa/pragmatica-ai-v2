@@ -231,3 +231,99 @@ describe('ложные сроки отсеиваются', () => {
     expect(leadFindingsOf(['Доставка 1 день, звоните info@example.test'])).toEqual([]);
   });
 });
+
+describe('заголовок «Сроки ...» задаёт вид строкам под ним', () => {
+  const pick = (lines: string[]): Array<[string, string]> =>
+    leadFindingsOf(lines).map((item) => [item.stage, item.quote]);
+
+  test('диапазоны одной строкой и строки таблицы', () => {
+    const row = 'от 2-4 дней простые наборы от 6-9 дней сложные наборы';
+    const [found] = leadFindingsOf(['Сроки изготовления', row]);
+    expect(found).toEqual(
+      expect.objectContaining({
+        stage: 'production',
+        quote: `Сроки изготовления ${row}`,
+        minDays: 2,
+        maxDays: 9,
+      }),
+    );
+    expect(pick(['Сроки доставки', 'Тверь', '1-2 дня', 'Тула - 3-4 дня'])).toEqual([
+      ['delivery', 'Сроки доставки 1-2 дня'],
+      ['delivery', 'Сроки доставки Тула - 3-4 дня'],
+    ]);
+    const both = pick(['Наши сроки изготовления и доставки:', 'партия до ста штук 3-5 дней']);
+    expect(both[0]?.[0]).toBe('supply');
+  });
+
+  test('не заголовок срока заказа, меню и чужая строка - вида не дают', () => {
+    // Не голая цифра: пара «подпись + цифра» сюда не приложима.
+    const row = 'партия простых наборов 2-4 дня';
+    for (const heading of [
+      'Сроки хранения',
+      'Сроки проведения',
+      'Сроки оплаты',
+      'Команда сроки изготовления Доставка Контакты',
+      'Город Срок доставки',
+      'Сроки доставки из Твери партнёрами по всей стране',
+    ]) {
+      expect(leadFindingsOf([heading, row])).toEqual([]);
+    }
+    // Своё слово в строке, абзац и две строки без цифры заканчивают блок.
+    const head = 'Сроки изготовления';
+    expect(leadFindingsOf([head, 'Гарантия', row])).toEqual([]);
+    expect(leadFindingsOf([head, 'Шьём худи', 'и свитшоты', row])).toEqual([]);
+    expect(leadFindingsOf([head, 'Шьём худи и свитшоты. '.repeat(5), row])).toEqual([]);
+  });
+});
+
+describe('срочность из соседнего текста', () => {
+  const conditions = (lines: string[]): Array<string | undefined> =>
+    leadFindingsOf(lines).map((item) => item.condition);
+
+  test('заголовок и вопрос перед сроком', () => {
+    expect(conditions(['Экспресс-изготовление', 'Изготовим партию за 1 день'])).toEqual([
+      'Экспресс-изготовление',
+    ]);
+    expect(conditions(['Нужно срочно? Изготовим партию за 1 день.'])).toEqual(['срочно']);
+  });
+
+  test('та же цифра в другом месте страницы названа срочной', () => {
+    const found = leadFindingsOf([
+      'Изготовим партию в течение 24 часов',
+      'Изготовим партию за 5 дней',
+      'Срочный заказ изготовим за 24 часа',
+    ]);
+    expect(found[0]?.condition).toBe('Срочный заказ');
+    expect(found[1]?.condition).toBeUndefined();
+    expect(pickLeadFindings(found, 1)[0]?.quote).toBe('Изготовим партию за 5 дней');
+  });
+
+  test('обычный срок и меню срочными не становятся', () => {
+    expect(conditions(['Есть срочные заказы?', 'Обычный срок изготовления 5 дней'])).toEqual([
+      undefined,
+    ]);
+    expect(conditions(['Акции Экспресс-печать Каталог О компании', 'Изготовим за 5 дней'])).toEqual(
+      [undefined],
+    );
+  });
+});
+
+describe('явное «Срок доставки: N» выше «на следующий день»', () => {
+  test('словесный срок того же вида не показывается', () => {
+    const found = leadFindingsOf([
+      'Доставка осуществляется на следующий день после оформления заказа.',
+      'Срок доставки: от 1 до 2 дней',
+    ]);
+    expect(pickLeadFindings(found, 2).map((item) => item.quote)).toEqual([
+      'Срок доставки: от 1 до 2 дней',
+    ]);
+  });
+
+  test('без явного срока и для другого вида словесный остаётся', () => {
+    const found = leadFindingsOf([
+      'Отгружаем на следующий день.',
+      'Срок доставки: 3 дня',
+    ]);
+    expect(pickLeadFindings(found, 2).map((item) => item.stage)).toEqual(['shipping', 'delivery']);
+  });
+});

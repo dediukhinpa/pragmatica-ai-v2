@@ -16,6 +16,10 @@ export { LEAD_STAGES, type LeadStage };
  *   о другом (годность, оплата, возврат, ответ менеджера) - цитаты нет.
  * - Цифра и подпись в разных блоках («24 часа» | «Минимальный срок заказа»): голая цифра берёт
  *   подпись из соседней строки, только если подпись однозначно её (иначе цитаты нет).
+ * - Заголовок «Сроки изготовления» или «Сроки доставки» задаёт вид строкам с цифрами под ним
+ *   («от 2-5 рабочих дней простые заказы ...»), у которых своего слова о сроке нет.
+ * - «Срочно» и «экспресс» из заголовка, вопроса перед ответом или другого места страницы с той
+ *   же цифрой переносятся в условие: особый срок не выдаётся за обычный.
  * - Записи чисел приводятся к цифрам до разбора: «2-х», «двух», «суток-двое», «3−5», nbsp,
  *   «в течении», склейка «Краснодару1–2».
  * - Нет цифры, но сказано «сроки по согласованию» - отдельная находка с цитатой.
@@ -62,6 +66,12 @@ export const LEAD_MAX_HOURS = 72;
 const DAYS_PER_WEEK = 7;
 const DAYS_PER_MONTH = 30;
 const HOURS_PER_DAY = 24;
+/** Сколько строк под заголовком «Сроки ...» могут быть его строками: небольшая таблица. */
+export const LEAD_HEADING_ROWS_MAX = 6;
+/** Подряд строк без цифры внутри блока под заголовком (название позиции перед цифрой). */
+const HEADING_GAP_MAX = 1;
+/** Строка таблицы сроков не длиннее, знаков: длиннее - уже абзац о другом. */
+export const LEAD_ROW_MAX_CHARS = 200;
 /** Условие и регион короче этого - вероятно, обрывок. */
 const CONDITION_MAX_CHARS = 60;
 
@@ -113,6 +123,9 @@ const DAY_PHRASE = new RegExp(
     '(?![\\p{L}])',
   'giu',
 );
+/** Явно названный срок: «Срок доставки: 1-2 дня», «сроки изготовления - от 3 дней». */
+const LABELLED_TERM =
+  /(?<!\p{L})срок\p{L}*(?:\s+\p{L}+){0,2}?\s*[:-]?\s*(?:(?:от|до)\s+)?\d/iu;
 /** Частота, а не срок: «7 дней в неделю», «24 часа в сутки». */
 const FREQUENCY_AFTER = /^\s*(?:в|за)\s+(?:неделю|сутки|день|месяц|год)(?![\p{L}])/iu;
 
@@ -249,6 +262,13 @@ export const LEAD_CONDITION = new RegExp(
     '|(?<!\\p{L})(?:срочн|экспресс)\\p{L}*(?:\\s+(?:заказ|изготовлени|брендировани|печат)\\p{L}*)?',
   'iu',
 );
+
+/** Особый срочный заказ: «срочный заказ», «экспресс-изготовление». */
+const URGENT = /(?<!\p{L})(?:срочн|экспресс)[\p{L}-]*(?:\s+(?:заказ|изготовлени|печат)\p{L}*)?/iu;
+/** Ответ говорит об обычном сроке: срочность вопроса или заголовка на него не переносится. */
+const ORDINARY = /(?<!\p{L})(?:обычн|стандартн)/iu;
+/** Заголовок или вопрос о срочности: начинается с неё либо кончается «?», «:». */
+const URGENT_HEADING = /^(?:срочн|экспресс)|[?:]\s*$/iu;
 
 /** Пометки очистки, ссылки и почта: такая цитата не берётся. */
 const FORBIDDEN = /[[\]@]|https?:\/\/|www\./iu;
@@ -594,6 +614,109 @@ function sentencesOf(line: string): string[] {
     .filter((part) => part !== '');
 }
 
+/** Слова о срочности из заголовка или вопроса перед сроком. */
+function urgencyOf(lead: string | undefined): string | undefined {
+  if (lead === undefined || lead.length > LEAD_LABEL_MAX_CHARS) return undefined;
+  if (!URGENT_HEADING.test(lead) || durationsOf(lead).length > 0) return undefined;
+  return URGENT.exec(lead)?.[0];
+}
+
+/** Находка с пометкой срочности в условии (если её там ещё нет). */
+function asUrgent(item: LeadFinding, urgent: string | undefined): LeadFinding {
+  if (urgent === undefined || item.negotiable) return item;
+  if (URGENT.test(item.condition ?? '') || ORDINARY.test(item.quote)) return item;
+  const condition = item.condition === undefined ? urgent : `${urgent}, ${item.condition}`;
+  return { ...item, condition: condition.slice(0, CONDITION_MAX_CHARS) };
+}
+
+/**
+ * Та же цифра изготовления или общего срока в другом месте страницы названа срочной
+ * («срочный заказ выполним за 24 часа») - и здесь это срочный срок, а не обычный.
+ */
+function spreadUrgency(found: readonly LeadFinding[]): LeadFinding[] {
+  const isUrgent = (item: LeadFinding): boolean => URGENT.test(item.condition ?? '');
+  const sameTerm = (a: LeadFinding, b: LeadFinding): boolean =>
+    STAGE_RANK[a.stage] === 0 &&
+    STAGE_RANK[b.stage] === 0 &&
+    a.minDays === b.minDays &&
+    a.maxDays === b.maxDays;
+  return found.map((item) => {
+    const twin = found.find((other) => isUrgent(other) && sameTerm(other, item));
+    return asUrgent(item, URGENT.exec(twin?.condition ?? '')?.[0]);
+  });
+}
+
+/** Вид из заголовка «Сроки ...»; `null` - строка не такой заголовок. */
+function headingStage(line: string): LeadStage | null {
+  if (line.length > LEAD_LABEL_MAX_CHARS || !HEADING_START.test(line)) return null;
+  // Длинный ряд слов - меню или шапка таблицы по городам, а не заголовок блока.
+  if ((line.match(/[\p{L}-]+/gu) ?? []).length > HEADING_WORDS_MAX) return null;
+  if (durationsOf(line).length > 0 || rejectedSentence(line)) return null;
+  const cues = cuesOf(line);
+  if (cues.some((cue) => cue.stage === 'other')) return null;
+  const stages = new Set(cues.map((cue) => cue.stage).filter((stage) => stage !== 'supply'));
+  const [only] = stages;
+  // «Сроки изготовления и доставки» - общий срок; два действия без «и» - меню.
+  if (stages.size > 1) return /\sи\s|\//u.test(line) ? 'supply' : null;
+  if (only !== undefined && only !== 'other') return only;
+  // Без действия - только сам срок заказа: «Сроки проведения» и подобное не берутся.
+  return GENERAL_HEADING.test(line) ? 'supply' : null;
+}
+
+/**
+ * «Сроки ...», «Наши сроки ...», «Минимальные сроки ...»: перед «срок» - только определение
+ * («Город Срок доставки» - шапка таблицы, а не заголовок).
+ */
+const HEADING_START = /^(?:\p{L}+(?:ые|ие|ый|ий|и)\s+)?сроки?(?!\p{L})/iu;
+/** Слов в заголовке блока не больше: «Наши сроки изготовления и доставки» - пять. */
+const HEADING_WORDS_MAX = 5;
+/** Заголовок общего срока целиком. */
+const GENERAL_HEADING =
+  /^(?:\p{L}+\s+)?сроки?(?:\s+(?:выполнения|исполнения|поставки|заказов?|работ))*\s*:?$/iu;
+
+/** Строка блока под заголовком: цифры есть, своего слова о сроке или о другом нет. */
+function headingRow(heading: string, stage: LeadStage, row: string): LeadFinding | undefined {
+  if (row.length > LEAD_ROW_MAX_CHARS || rejectedSentence(row)) return undefined;
+  const durations = durationsOf(row);
+  if (durations.length === 0 || cuesOf(row).length > 0) return undefined;
+  const quote = `${heading} ${row}`;
+  if (!isShowableQuote(quote)) return undefined;
+  return {
+    quote,
+    stage,
+    negotiable: false,
+    ...stageDetails(stage, quote),
+    minDays: Math.min(...durations.map((item) => item.minDays)),
+    maxDays: Math.max(...durations.map((item) => item.maxDays)),
+  };
+}
+
+/**
+ * Строки под заголовком «Сроки ...» (номер строки -> находка). Блок кончается на абзаце,
+ * вопросе, строке со своим словом о сроке или о другом и на двух строках без цифры подряд.
+ */
+function headingRows(lines: readonly string[]): Map<number, LeadFinding> {
+  const rows = new Map<number, LeadFinding>();
+  lines.forEach((heading, at) => {
+    const stage = headingStage(heading);
+    if (stage === null) return;
+    let gap = 0;
+    for (let index = at + 1; index <= at + LEAD_HEADING_ROWS_MAX; index += 1) {
+      const row = lines[index];
+      if (row === undefined || cuesOf(row).length > 0 || /\?\s*$/u.test(row)) break;
+      if (durationsOf(row).length === 0) {
+        gap += 1;
+        if (gap > HEADING_GAP_MAX || row.length > LEAD_LABEL_MAX_CHARS) break;
+        continue;
+      }
+      gap = 0;
+      const finding = headingRow(heading, stage, row);
+      if (finding !== undefined) rows.set(index, finding);
+    }
+  });
+  return rows;
+}
+
 /** Сроки одной строки (предложения), без подписей из соседних строк. */
 function inlineFindings(sentence: string): LeadFinding[] {
   if (rejectedSentence(sentence)) return [];
@@ -717,6 +840,7 @@ function pairedFinding(lines: readonly string[], index: number): LeadFinding | u
  */
 export function leadFindingsOf(rawLines: readonly string[]): LeadFinding[] {
   const lines = rawLines.map(normalizeLeadText).filter((line) => line !== '');
+  const rows = headingRows(lines);
   const found: LeadFinding[] = [];
   lines.forEach((line, index) => {
     // Отзыв покупателя («отгрузка в день оплаты») и новость - чужие или старые слова: рядом
@@ -726,15 +850,25 @@ export function leadFindingsOf(rawLines: readonly string[]): LeadFinding[] {
       ...lines.slice(index + 1, index + 1 + REVIEW_CONTEXT_LINES),
     ];
     if (context.some((item) => LEAD_REVIEW.test(item) || LEAD_DATE.test(item))) return;
-    const paired = pairedFinding(lines, index);
-    if (paired !== undefined) {
-      found.push(paired);
+    const sentences = sentencesOf(line);
+    const own = pairedFinding(lines, index);
+    // Срочность из строки-заголовка над сроком или из вопроса перед ответом.
+    const above = urgencyOf(lines[index - 1]);
+    if (own !== undefined) {
+      found.push(asUrgent(own, above));
       return;
     }
-    for (const sentence of sentencesOf(line)) found.push(...inlineFindings(sentence));
+    const inline = sentences.flatMap((sentence, at) => {
+      const urgent = at === 0 ? above : urgencyOf(sentences[at - 1]);
+      return inlineFindings(sentence).map((item) => asUrgent(item, urgent));
+    });
+    const row = inline.length === 0 ? rows.get(index) : undefined;
+    found.push(...(row === undefined ? inline : [asUrgent(row, above)]));
   });
-  return found.filter(
-    (item, index) => found.findIndex((other) => other.quote === item.quote) === index,
+  return spreadUrgency(
+    found.filter(
+      (item, index) => found.findIndex((other) => other.quote === item.quote) === index,
+    ),
   );
 }
 
@@ -752,9 +886,36 @@ function rankOf(item: LeadFinding): number {
   // Доставка в один город - не общий срок: после доставки без региона.
   const regional = item.region === undefined ? 0 : 1;
   // Срочный заказ - особый случай, обычный срок важнее.
-  const urgent = /срочн|экспресс/iu.test(item.condition ?? '') ? 1 : 0;
+  const urgent = URGENT.test(item.condition ?? '') ? 1 : 0;
   // Без цифры - только если цифр нет вовсе (ниже отбирается отдельно).
   return item.negotiable ? Number.MAX_SAFE_INTEGER : base * 4 + regional * 2 + urgent;
+}
+
+/** Срок словами без цифры («на следующий день», «в день оплаты»). */
+function isDayPhrase(item: LeadFinding): boolean {
+  return new RegExp(DAY_PHRASE.source, 'iu').test(item.quote) && !hasNumberTerm(item.quote);
+}
+
+/** В цитате есть длительность цифрой. */
+function hasNumberTerm(quote: string): boolean {
+  return new RegExp(DURATION.source, 'iu').test(quote);
+}
+
+/**
+ * Явное «Срок доставки: N» точнее, чем «на следующий день» того же вида и региона: словесный
+ * срок тогда не показывается.
+ */
+function dropVaguer(found: readonly LeadFinding[]): LeadFinding[] {
+  return found.filter(
+    (item) =>
+      !isDayPhrase(item) ||
+      !found.some(
+        (other) =>
+          other.stage === item.stage &&
+          other.region === item.region &&
+          LABELLED_TERM.test(other.quote),
+      ),
+  );
 }
 
 /**
@@ -763,7 +924,7 @@ function rankOf(item: LeadFinding): number {
  * страниц (первыми - страницы, читанные первыми).
  */
 export function pickLeadFindings(found: readonly LeadFinding[], limit: number): LeadFinding[] {
-  const numeric = found.filter((item) => !item.negotiable);
+  const numeric = dropVaguer(found.filter((item) => !item.negotiable));
   if (numeric.length === 0) return found.filter((item) => item.negotiable).slice(0, 1);
   const ordered = numeric
     .map((item, order) => ({ item, order }))
