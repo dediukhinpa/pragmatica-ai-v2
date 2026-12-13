@@ -490,21 +490,29 @@ export interface ChoicePicksAnswer {
  */
 export type OutsidePickMatch =
   | { kind: 'card'; supplierId: string; name: string }
-  | { kind: 'ambiguous'; candidates: string[] }
+  /** `near` - кандидаты только по похожему названию (подсказка опечатки). */
+  | { kind: 'ambiguous'; candidates: string[]; near?: true | undefined }
   | { kind: 'inactive'; name: string }
   | { kind: 'none' };
 export type OutsidePickResolver = (pick: string) => Promise<OutsidePickMatch>;
 
 /** Итог записи выбора по ответу сотрудника. */
 export type ChoicePicksOutcome =
-  | { kind: 'recorded'; supplierIds: string[]; names: string[] }
+  /** `suggested` - пункты с похожим названием: остальные записаны, про эти надо спросить. */
+  | { kind: 'recorded'; supplierIds: string[]; names: string[]; suggested?: SuggestedPick[] }
   | { kind: 'already_recorded'; supplierIds: string[]; names: string[] }
   | { kind: 'no_open_ask' }
   /**
    * Часть пунктов - названия, которых нет ни в шорт-листе, ни в базе (этап 163). Найденные
    * записаны (`supplierIds` может быть пустым), по недостающим код спрашивает про карточку.
    */
-  | { kind: 'card_missing'; supplierIds: string[]; names: string[]; missing: string[] }
+  | {
+      kind: 'card_missing';
+      supplierIds: string[];
+      names: string[];
+      missing: string[];
+      suggested?: SuggestedPick[];
+    }
   | {
       kind: 'unmatched';
       /** Пункты, которых нет ни в шорт-листе, ни в базе. */
@@ -515,6 +523,12 @@ export type ChoicePicksOutcome =
       inactive: string[];
     }
   | { kind: 'no_identity' };
+
+/** Пункт, которому нашлось только похожее название: кандидаты для вопроса сотруднику. */
+export interface SuggestedPick {
+  pick: string;
+  candidates: string[];
+}
 
 /**
  * Записать выбор сотрудника по номерам или названиям (решение владельца 26.10.2026: кнопок
@@ -537,6 +551,8 @@ export async function recordChoicePicks(
   // Номер вне списка - опечатка, а не поставщик без карточки: карточку по нему не предлагаем.
   const badIndexes: string[] = [];
   const ambiguous: Array<{ pick: string; candidates: string[] }> = [];
+  // Похожее название - подсказка, а не неоднозначность: она не отменяет остальной выбор.
+  const suggested: SuggestedPick[] = [];
   const inactive: string[] = [];
   for (const pick of answer.picks) {
     const id = matchPick(ask.entries, pick);
@@ -557,7 +573,8 @@ export async function recordChoicePicks(
       outsideNames.set(outside.supplierId, outside.name);
       if (!supplierIds.includes(outside.supplierId)) supplierIds.push(outside.supplierId);
     } else if (outside.kind === 'ambiguous') {
-      ambiguous.push({ pick, candidates: outside.candidates });
+      const list = outside.near === true ? suggested : ambiguous;
+      list.push({ pick, candidates: outside.candidates });
     } else if (outside.kind === 'inactive') {
       inactive.push(pick);
     } else {
@@ -571,7 +588,13 @@ export async function recordChoicePicks(
     inactive.length > 0 ||
     (unmatched.length === 0 && supplierIds.length === 0)
   ) {
-    return { kind: 'unmatched', picks: [...unmatched, ...badIndexes], ambiguous, inactive };
+    // Сюда же попадает ответ из одних похожих названий: записывать нечего.
+    return {
+      kind: 'unmatched',
+      picks: [...unmatched, ...badIndexes],
+      ambiguous: [...ambiguous, ...suggested],
+      inactive,
+    };
   }
   const names = supplierIds.map(
     (id) =>
@@ -583,7 +606,18 @@ export async function recordChoicePicks(
     if (supplierIds.length > 0) {
       await writeConfirmation(state, clock, ask, supplierIds, answer.userId, 'text', true);
     }
-    return { kind: 'card_missing', supplierIds, names, missing: unmatched };
+    return {
+      kind: 'card_missing',
+      supplierIds,
+      names,
+      missing: unmatched,
+      ...(suggested.length > 0 ? { suggested } : {}),
+    };
+  }
+  if (suggested.length > 0) {
+    // Решение владельца 03.11: письмо найденным не блокируем, спрашиваем только про похожих.
+    await writeConfirmation(state, clock, ask, supplierIds, answer.userId, 'text', true);
+    return { kind: 'recorded', supplierIds, names, suggested };
   }
   const known = await currentConfirmation(state, ask);
   const same =

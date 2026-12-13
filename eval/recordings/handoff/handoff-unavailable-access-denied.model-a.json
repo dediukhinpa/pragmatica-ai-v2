@@ -24,7 +24,7 @@
         "outputTokens": 26
       },
       "latencyMs": 400,
-      "requestHash": "30292f7787bb234110227bd6242b3a4bd74af1e87a2cfa4839ef3328326ef922"
+      "requestHash": "674b8db9806e0bcb71c0bf4fb2c6649227a35993dc07a0185be4ec35c2eaed53"
     },
     {
       "content": "Передать агенту «Актуализация прайса (ИИ агент)» не удалось: у вас нет доступа к этому помощнику.",
@@ -35,7 +35,7 @@
         "outputTokens": 25
       },
       "latencyMs": 400,
-      "requestHash": "c9ce56e61c88a6a891ebb3e442c710df136482088d9e2df401f7efbded75f8f2"
+      "requestHash": "7bb10320c0d77f88ebefc207f5130baf4addb7aae847f741ea7a15ac4bd32f4d"
     }
   ],
   "synthetic": true
