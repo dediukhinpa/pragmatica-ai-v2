@@ -17,9 +17,11 @@ import { offerShortlistCards } from './shortlist-cards-file';
 import {
   loadChoiceConfirmation,
   loadOpenChoiceAsks,
+  loadSimilarAsk,
   noteUnclearChoiceAnswer,
   recordChoicePicks,
   saveChoiceAsk,
+  saveSimilarGroups,
   type OutsidePickMatch,
 } from './choice-confirmation';
 import { findCard } from './named-suppliers';
@@ -382,7 +384,16 @@ const SUGGESTED_NOTE =
   'Выбор chosen уже записан, письмо для них не откладывай: recordSelection и ' +
   'prepareSupplierRequestText. В том же сообщении спроси только про похожее название ' +
   '(ambiguous): это ли имелось в виду. Если сотрудник подтвердит, вызови recordManagerChoice ' +
-  'с полным перечнем: все из chosen и подтверждённый.';
+  'с этим названием из candidates (код сам добавит его к chosen), затем recordSelection; если ' +
+  'ответит, что это не он, - recordManagerChoice с decision=decline.';
+
+/** Похожее название, а записывать пока некого: про записанный выбор не говорим. */
+const SUGGESTED_ONLY_NOTE =
+  'Выбор ещё не записан. Спроси про похожее название (ambiguous): это ли имелось в виду. Если ' +
+  'сотрудник подтвердит, вызови recordManagerChoice с этим названием из candidates.';
+
+const SIMILAR_DECLINED_NOTE =
+  'Похожий поставщик не добавлен; записанный раньше выбор остаётся, письмо для него в силе.';
 
 /**
  * Защитный предел перечня пунктов (этап 177): схема инструмента его больше не проверяет.
@@ -401,6 +412,13 @@ async function noPickDecision(
   threadId: string,
   decision: 'decline' | 'unclear',
 ): Promise<ChoiceOutput> {
+  // Ответ «нет» на вопрос о похожем названии: записанные раньше остаются, вопрос снят.
+  const similar = await loadSimilarAsk(deps.state, threadId, requestId);
+  if (similar !== null && (await loadChoiceConfirmation(deps.state, requestId)) !== null) {
+    if (decision === 'unclear') return { status: 'unclear', repeatQuestion: false };
+    await saveSimilarGroups(deps.state, threadId, requestId, []);
+    return { status: 'declined', note: SIMILAR_DECLINED_NOTE };
+  }
   const open = await loadOpenChoiceAsks(deps.state, threadId);
   if (!open.some((ask) => ask.requestId === requestId)) return { status: 'not_asked' };
   if (decision === 'decline') return { status: 'declined', note: CHOICE_DECLINED_NOTE };
@@ -505,6 +523,7 @@ export const recordManagerChoice = defineTool<ChoiceInput, ChoiceOutput, OrderCa
       userId,
       threadId: context.threadId,
       resolveOutside: (pick) => resolveOutsideShortlist(deps, pick),
+      nameOf: async (supplierId) => (await deps.suppliers.get(supplierId))?.name,
     });
     switch (outcome.kind) {
       case 'recorded':
@@ -551,6 +570,7 @@ export const recordManagerChoice = defineTool<ChoiceInput, ChoiceOutput, OrderCa
         context.holdTurn?.();
         const similar =
           outcome.suggested === undefined ? {} : { ambiguous: outcome.suggested };
+        const similarNote = outcome.names.length > 0 ? SUGGESTED_NOTE : SUGGESTED_ONLY_NOTE;
         // Не руководитель карточку в общей базе завести не вправе: вопрос «создать?» ему не
         // задаётся (ответ «да» всё равно закончился бы отказом). Найденные поставщики уже
         // записаны, письмо для них готовится как обычно. Сбой справочника (право неизвестно)
@@ -564,7 +584,7 @@ export const recordManagerChoice = defineTool<ChoiceInput, ChoiceOutput, OrderCa
             note:
               outcome.suggested === undefined
                 ? CARD_CREATE_DENIED_NOTE
-                : `${CARD_CREATE_DENIED_NOTE} ${SUGGESTED_NOTE}`,
+                : `${CARD_CREATE_DENIED_NOTE} ${similarNote}`,
           };
         }
         // Карточки нет: запоминаем предложение, вопрос отдаём модели готовым текстом. Найденные
@@ -581,7 +601,7 @@ export const recordManagerChoice = defineTool<ChoiceInput, ChoiceOutput, OrderCa
           missing: offer.items.map((item) => item.name),
           question: offer.question,
           ...similar,
-          ...(outcome.suggested === undefined ? {} : { note: SUGGESTED_NOTE }),
+          ...(outcome.suggested === undefined ? {} : { note: similarNote }),
         };
       }
       case 'no_open_ask':

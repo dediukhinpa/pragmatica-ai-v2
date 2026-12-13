@@ -10,10 +10,12 @@ import {
   loadChoiceAsk,
   loadChoiceConfirmation,
 } from '../../src/agents/order-calc/choice-confirmation';
+import { recordSelection } from '../../src/agents/order-calc/record-selection';
 import { searchKnowledgeSuppliers, searchWeb } from '../../src/agents/order-calc/search-sources';
 import { lookupSupplierInBase } from '../../src/agents/suppliers/supplier-lookup';
 import { recordSupplierLookupDecision } from '../../src/agents/suppliers/supplier-lookup-offer';
 import { ACTION_CONFIRM_SUPPLIER_CARD } from '../../src/kit/domain/access.owned';
+import { loadSelection } from '../../src/agents/order-calc/state';
 import { CTX } from '../agents/support';
 import { REQUEST_ID, buildOrderDeps, type OrderTestDeps } from '../agents/order-support';
 import {
@@ -69,6 +71,63 @@ describe('выбор поставщиков: похожее название н�
     // Подтвердил похожего: полный перечень.
     expect((await choose(['1', BASE_NAME, SIMILAR])).status).toBe('recorded');
     expect(await saved()).toEqual([first, 's10', 's11']);
+  });
+
+  // Порядок настоящего хода: recordSelection закрывает вопрос раньше ответа сотрудника.
+  const select = () => recordSelection.execute({ requestId: REQUEST_ID }, deps, employee);
+  const selected = async () => (await loadSelection(deps, REQUEST_ID))?.supplierIds;
+  const decide = (decision: 'decline' | 'unclear') =>
+    recordManagerChoice.execute({ requestId: REQUEST_ID, decision }, deps, employee);
+
+  for (const [branch, extra] of [
+    ['найденные и похожий', []],
+    ['с неизвестным названием', ['Несуществующий Поставщик']],
+  ] as const) {
+    test(`${branch}: «да, это он» после recordSelection дописывает похожего`, async () => {
+      const first = await firstListed();
+      await choose(['1', BASE_NAME, TYPO, ...extra]);
+      await select();
+      expect(await selected()).toEqual([first, 's10']);
+      // Модель передаёт только подтверждённого, а не весь перечень.
+      const out = await choose([SIMILAR]);
+      expect(out.status).toBe('recorded');
+      expect(out.chosen).toHaveLength(3);
+      expect(out.chosen).toContain(BASE_NAME);
+      await select();
+      expect(await selected()).toEqual([first, 's10', 's11']);
+      // Вопрос о похожем снят: дальше закрытый вопрос ничего не принимает.
+      expect((await choose([SIMILAR])).status).toBe('not_asked');
+    });
+  }
+
+  test('после recordSelection чужой ответ без похожего выбор не меняет', async () => {
+    await choose([BASE_NAME, TYPO]);
+    await select();
+    expect((await choose(['1'])).status).toBe('not_asked');
+    expect(await saved()).toEqual(['s10']);
+  });
+
+  test('«нет, это другой» после recordSelection: выбор прежний, вопрос снят', async () => {
+    await choose([BASE_NAME, TYPO]);
+    await select();
+    expect((await decide('unclear')).status).toBe('unclear');
+    const out = await decide('decline');
+    expect(out.status).toBe('declined');
+    expect(out.note).toContain('остаётся');
+    expect((await choose([SIMILAR])).status).toBe('not_asked');
+    expect(await saved()).toEqual(['s10']);
+  });
+
+  test('записывать некого: про записанный выбор не говорим, ответ принимается', async () => {
+    const out = await choose([TYPO, 'Несуществующий Поставщик']);
+    expect(out.status).toBe('card_missing');
+    expect(out.chosen).toBeUndefined();
+    expect(out.note).toContain('ещё не записан');
+    expect(out.note).not.toContain('уже записан');
+    expect(await saved()).toBeUndefined();
+    expect((await choose([SIMILAR])).status).toBe('recorded');
+    await select();
+    expect(await selected()).toEqual(['s11']);
   });
 
   test('один только похожий - ничего не пишется, вопрос', async () => {
