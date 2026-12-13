@@ -1,0 +1,13 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -1030,8 +1030,8 @@
+             request,
+             perQuery.map(({ query, cards }) => ({
+               query,
+-              cards: [...cards].flatMap(([cardId, { disputed }]) =>
+-                disputed === undefined ? [] : [{ cardId, texts: disputed }],
++              cards: [...cards].flatMap(([cardId, { card, disputed }]) =>
++                disputed === undefined ? [] : [{ cardId, name: card.name, texts: disputed }],
+               ),
+             })),
+           ),

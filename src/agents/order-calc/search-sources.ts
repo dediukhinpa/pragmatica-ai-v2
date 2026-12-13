@@ -63,7 +63,8 @@ import { refineWebHits } from './web-hits';
 import { filterRelevantPrices, type GradedPriceRow } from './price-relevance';
 import { keepRelatedRows } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
-import { cardFitsItem } from '../../product-phrase';
+import { cardFit } from '../../product-phrase';
+import { rejectedCards } from '../../card-fit-check';
 
 /** Код причины недоступности, если ошибка не доменная. */
 const UNEXPECTED_REASON = 'unexpected';
@@ -248,6 +249,25 @@ function cardMatchesProduct(card: SupplierCard, phrases: readonly string[]): boo
 interface CardMatch {
   card: SupplierCard;
   group?: CategoryGroup | undefined;
+  /** Спорные записи карточки: тот ли это товар, решает модель (`card-fit-check`). */
+  disputed?: readonly string[] | undefined;
+  /** Группа спорной карточки: по ней она остаётся, если модель отсеет по товару. */
+  groupIfRejected?: CategoryGroup | undefined;
+}
+
+/** Убрать карточки, отсеянные моделью; подходящие по товарной группе остаются по ней. */
+function withoutRejected(
+  cards: ReadonlyMap<string, CardMatch>,
+  rejected: ReadonlySet<string>,
+): Map<string, CardMatch> {
+  const kept = new Map<string, CardMatch>();
+  for (const [id, match] of cards) {
+    if (!rejected.has(id)) kept.set(id, match);
+    else if (match.groupIfRejected !== undefined) {
+      kept.set(id, { card: match.card, group: match.groupIfRejected });
+    }
+  }
+  return kept;
 }
 
 /**
@@ -306,12 +326,19 @@ async function findCards(
     // Слово совпало - нужен ещё предмет позиции с его определениями (разбор order/2466:
     // «наполнители для диффузоров» нашлись на «бумажный наполнитель для упаковки»). Запросы
     // поиска позиции - её синонимы («худи» к «толстовкам»): сверяются тоже (разбор e7aa359).
-    if (cardMatchesProduct(card, phrases) && cardFitsItem(card, query, shortQueries)) {
+    const fit = cardMatchesProduct(card, phrases)
+      ? cardFit(card, query, shortQueries)
+      : undefined;
+    if (fit?.fits === true && fit.disputed.length === 0) {
       found.set(card.id, { card });
       continue;
     }
     // Не подошла по товару - может подойти по товарной группе фразы (только такой фразы).
     const group = groups.find((item) => cardInCategoryGroup(item.group, card))?.group;
+    if (fit?.fits === true) {
+      found.set(card.id, { card, disputed: fit.disputed, groupIfRejected: group });
+      continue;
+    }
     if (group !== undefined && !found.has(card.id)) found.set(card.id, { card, group });
   }
   return found;
@@ -1027,24 +1054,39 @@ export const knowledgeSearch = {
         );
         // Одна проверка моделью на всю сборку: какие найденные строки - тот же товар. Затем код
         // убирает чужой материал и «похожие» без общего слова-товара (patch-163).
-        const checked = await filterRelevantPrices(
-          deps,
-          context,
-          perQuery.map((found) => {
-            const requirements = requirementsForItem(request, found.query);
-            return {
-              position: found.query,
-              ...(requirements === undefined ? {} : { requirements }),
-              rows: rowsToCheck(found.priceSearch),
-            };
-          }),
-        );
+        // Спорные карточки всех позиций - одним вызовом, рядом с проверкой строк.
+        const [checked, rejected] = await Promise.all([
+          filterRelevantPrices(
+            deps,
+            context,
+            perQuery.map((found) => {
+              const requirements = requirementsForItem(request, found.query);
+              return {
+                position: found.query,
+                ...(requirements === undefined ? {} : { requirements }),
+                rows: rowsToCheck(found.priceSearch),
+              };
+            }),
+          ),
+          rejectedCards(
+            deps,
+            context,
+            request,
+            perQuery.map(({ query, cards }) => ({
+              query,
+              cards: [...cards].flatMap(([cardId, { card, disputed }]) =>
+                disputed === undefined ? [] : [{ cardId, name: card.name, texts: disputed }],
+              ),
+            })),
+          ),
+        ]);
         const relevant = checked.map((graded, index) =>
           keepRelatedRows(perQuery[index]?.query ?? '', graded),
         );
         const settled = perQuery.map((found, index) => ({
           ...found,
           ...settlePrices(found.priceSearch, relevant[index] ?? [], resultLimit),
+          cards: withoutRejected(found.cards, rejected[index] ?? new Set<string>()),
           articles: articleRowsOf(found.query, found.priceSearch, relevant[index] ?? []),
         }));
         // Неподтверждённые предложения цен (не с диска) по поставщику: только справка.

@@ -3,6 +3,7 @@ import type { ProductionConfig } from '@business-ai/core/compose';
 import type { OrderCalcDeps } from '../agents/order-calc';
 import type { IndustrySitesSettings } from '../agents/order-calc/deps';
 import { TelegramPostCache } from '../agents/order-calc/telegram-source';
+import { ModelCardFitChecker } from '../card-fit-check';
 import type { PricesDeps } from '../agents/prices';
 import type { SiteExportDeps } from '../agents/site-export';
 import type { PragmatikaConfig } from '../config';
@@ -128,6 +129,10 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
         orderCalcModel,
       ),
     };
+  }
+  // Спорные карточки подбора из базы; через тот же шлюз с псевдонимизацией.
+  if (project.SUPPLIER_CARD_FIT_MODEL_ENABLED === 'true') {
+    orderCalc.cardFit = new ModelCardFitChecker(models, orderCalcModel, threadIds);
   }
   // Проверка строк прайсов моделью.
   if (project.PRICE_RELEVANCE_ENABLED === 'true') {

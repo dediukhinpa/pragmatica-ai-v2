@@ -304,15 +304,43 @@ function conflicts(phrase: ProductPhrase, own: ProductPhrase, words: readonly st
 }
 
 /**
+ * Подошедшая запись: `clean` - решено кодом; `disputed` - у записи есть назначение или материал,
+ * которых в позиции нет («белый бумажный наполнитель» против «наполнителей для диффузоров»).
+ * Кодом такую запись не отсечь без потери настоящих поставщиков: тот ли это товар, решает
+ * модель (`card-fit-check`), а без модели запись подходит, как прежде.
+ */
+type EntryVerdict = 'clean' | 'disputed' | 'no';
+
+/**
+ * У записи есть назначение (или материал), а позиция своего не называет - ни предлогом, ни
+ * другим определением («упаковочная бумага» называет назначение «для упаковки» прилагательным).
+ */
+function addsUnsaid(phrase: ProductPhrase, own: ProductPhrase): boolean {
+  const unsaid = (mine: readonly string[], theirs: readonly string[]): boolean =>
+    mine.length === 0 && theirs.length > 0 && !shareStems(theirs, phrase.qualifiers);
+  return unsaid(phrase.purposes, own.purposes) || unsaid(phrase.materials, own.materials);
+}
+
+/**
  * Подходит ли одна запись карточки (часть названия или категории) фразе позиции. Запись - тоже
  * фраза: её предмет должен быть предметом позиции, а её назначение и материал не должны
  * противоречить позиции («наполнители для ароматических диффузоров» не подходят «бумажному
  * наполнителю для упаковки»). Предмет позиции лишь как определение записи («упаковка для
  * наполнителя») - другой товар. У общего предмета («набор конфитюров») ищется определение.
  */
-function entryFits(phrase: ProductPhrase, head: string, text: string): boolean {
+function entryFits(phrase: ProductPhrase, head: string, text: string): EntryVerdict {
   const own = entryPhrase(text);
-  const words = wordsOf(text);
+  if (!passesByCode(phrase, head, own, wordsOf(text))) return 'no';
+  return addsUnsaid(phrase, own) ? 'disputed' : 'clean';
+}
+
+/** Проходит ли запись по правилу кода. */
+function passesByCode(
+  phrase: ProductPhrase,
+  head: string,
+  own: ProductPhrase,
+  words: readonly string[],
+): boolean {
   if (phrase.generic) return shareStems(phrase.qualifiers, words);
   // Запись об общем предмете или работе («производство наполнителей»): предмет - в дополнении.
   if (own.generic) return hasStem(head, words) && !conflicts(phrase, own, words);
@@ -333,6 +361,33 @@ function listParts(text: string): string[] {
     .filter((part) => part !== '');
 }
 
+/** Подходит ли карточка позиции и какие её записи спорные. */
+export interface CardFit {
+  fits: boolean;
+  /**
+   * Спорные записи карточки - только когда ни одной бесспорной нет: от них и зависит, останется
+   * ли карточка. Пусто - решено кодом.
+   */
+  disputed: readonly string[];
+}
+
+const CLEAN_FIT: CardFit = { fits: true, disputed: [] };
+const NO_FIT: CardFit = { fits: false, disputed: [] };
+
+/** Итог по записям карточки; `undefined` - правило не применяется (см. `cardFitsPhrase`). */
+function phraseFit(phrase: ProductPhrase, texts: readonly string[]): CardFit | undefined {
+  const { head } = phrase;
+  if (head === undefined) return undefined;
+  if (phrase.generic && phrase.qualifiers.length === 0) return undefined;
+  const disputed: string[] = [];
+  for (const text of texts.flatMap(listParts)) {
+    const verdict = entryFits(phrase, head, text);
+    if (verdict === 'clean') return CLEAN_FIT;
+    if (verdict === 'disputed') disputed.push(text);
+  }
+  return disputed.length === 0 ? NO_FIT : { fits: true, disputed };
+}
+
 /**
  * Подходит ли карточка фразе товара. `texts` - название карточки и её категории по одной;
  * подходит, если подходит хоть одна часть записи (`entryFits`). `undefined` - предмет позиции
@@ -342,10 +397,7 @@ export function cardFitsPhrase(
   phrase: ProductPhrase,
   texts: readonly string[],
 ): boolean | undefined {
-  const { head } = phrase;
-  if (head === undefined) return undefined;
-  if (phrase.generic && phrase.qualifiers.length === 0) return undefined;
-  return texts.flatMap(listParts).some((text) => entryFits(phrase, head, text));
+  return phraseFit(phrase, texts)?.fits;
 }
 
 /** Латинское слово позиции (бренд, модель) от этой длины сверяется с брендами карточки. */
@@ -359,16 +411,17 @@ export interface PhraseCard {
 }
 
 /**
- * Карточка подходит позиции по фразе товара: `cardFitsPhrase` по категориям и брендам, а в
+ * Карточка подходит позиции по фразе товара: `phraseFit` по категориям и брендам, а в
  * названии фирмы достаточно предмета в начале слова. Бренд позиции, совпавший с брендом карточки
  * («Hoco», «Bruno Visconti»), - тоже совпадение: бренд называет товар точнее любой категории.
- * Предмет не выделен - не мешает прежнему правилу.
+ * Предмет не выделен - не мешает прежнему правилу. Бесспорная запись по позиции или по синониму
+ * снимает спор; иначе спорные записи всех фраз возвращаются вызывающему.
  */
-export function cardFitsItem(
+export function cardFit(
   card: PhraseCard,
   item: string,
   searchQueries: readonly string[] = [],
-): boolean {
+): CardFit {
   const brands = card.supplies.brands.map((brand) => normalizeProductName(brand));
   const latin = normalizeProductName(item).match(LATIN_WORD) ?? [];
   const brandHit = latin.some(
@@ -376,18 +429,36 @@ export function cardFitsItem(
       word.length >= BRAND_WORD_MIN &&
       brands.some((brand) => brand.match(LATIN_WORD)?.includes(word) === true),
   );
-  if (brandHit) return true;
+  if (brandHit) return CLEAN_FIT;
   const phrase = productPhrase(item);
   // Название фирмы - не фраза товара («Медовый дом»): достаточно предмета в начале слова.
   if (phrase.head !== undefined && !phrase.generic && wordStartMatches(phrase.head, card.name)) {
-    return true;
+    return CLEAN_FIT;
   }
   // Бренды карточки - тоже записи о товаре («термокружка металлическая», «Арматура Про»).
   const texts = [...card.supplies.categories, ...card.supplies.brands];
-  if (cardFitsPhrase(phrase, texts) !== false) return true;
-  return queryPhrases(phrase, searchQueries).some(
-    (query) => cardFitsPhrase(query, texts) !== false,
-  );
+  const own = phraseFit(phrase, texts);
+  if (own === undefined) return CLEAN_FIT;
+  const disputed = new Set(own.disputed);
+  if (own.fits && disputed.size === 0) return CLEAN_FIT;
+  for (const query of queryPhrases(phrase, searchQueries)) {
+    const fit = phraseFit(query, texts);
+    // Предмет синонима не выделен - правило не применяется и не мешает, как прежде.
+    if (fit === undefined) return CLEAN_FIT;
+    if (!fit.fits) continue;
+    if (fit.disputed.length === 0) return CLEAN_FIT;
+    for (const text of fit.disputed) disputed.add(text);
+  }
+  return disputed.size === 0 ? NO_FIT : { fits: true, disputed: [...disputed] };
+}
+
+/** Подходит ли карточка позиции по правилу кода (спорная - тоже подходит). */
+export function cardFitsItem(
+  card: PhraseCard,
+  item: string,
+  searchQueries: readonly string[] = [],
+): boolean {
+  return cardFit(card, item, searchQueries).fits;
 }
 
 /**
