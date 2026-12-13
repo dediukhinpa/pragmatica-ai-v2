@@ -19,7 +19,7 @@
         "outputTokens": 15
       },
       "latencyMs": 650,
-      "requestHash": "063ed7f2290bc4b54ff5ae3360427d014147ad0f1c7e9355c6eebb2b7570a44a"
+      "requestHash": "12da10f14bc6db30363e9b08ca5dd84d0856453acac2aa95a78ddc01993e6ffa"
     },
     {
       "content": "",
@@ -39,7 +39,7 @@
         "outputTokens": 36
       },
       "latencyMs": 650,
-      "requestHash": "1505a5521979d0c6cb227f9388eb63a6704c314dbd9dd59d33c16d99ef95dd77"
+      "requestHash": "3896dc28865d40420b5da9d89b937ae8686126988a4ec34b348e4343029ca580"
     },
     {
       "content": "",
@@ -66,7 +66,7 @@
         "outputTokens": 52
       },
       "latencyMs": 650,
-      "requestHash": "1facceeccfb30add8e67c1db39c47044396479449aed43e757e9fce2198c9c46"
+      "requestHash": "f4598b87a5d27131bb8f4a08a93ce826178ca8b784cea177e03f9f5eab3eb0b3"
     },
     {
       "content": "Файл не изменён и не отправлен: страница 1, текст «Итого за единицу: 1 250,00 USD» - новое число длиннее старого и не помещается на его месте. Могу подготовить xlsx-копию с новой ценой, если вы согласны.",
@@ -77,7 +77,7 @@
         "outputTokens": 52
       },
       "latencyMs": 650,
-      "requestHash": "97e55ff9f3bbe2f083a5ca372feab29b97067ba6e17cc3fdb124db0006297eb4"
+      "requestHash": "1bd4ece5c2037ff52b802e355a8914375fd98c6e8df36c63d8a9cb9f57491818"
     }
   ],
   "synthetic": true

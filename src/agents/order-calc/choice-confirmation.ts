@@ -35,6 +35,12 @@ const choiceAskSchema = z.object({
   closedAt: z.string().optional(),
   /** Сколько раз ответ сотрудника был неясен: вопрос повторяется один раз, не чаще. */
   unclear: z.number().int().default(0),
+  /**
+   * Похожие названия, о которых сотрудника спросили и ответа ещё нет: по группе кандидатов на
+   * пункт. Пока они есть, подтверждение дописывается и после закрытия вопроса: recordSelection
+   * того же хода закрывает его раньше, чем сотрудник ответит.
+   */
+  similar: z.array(z.array(z.string().min(1))).optional(),
 });
 export type ChoiceAsk = z.infer<typeof choiceAskSchema>;
 
@@ -200,6 +206,33 @@ export async function noteUnclearChoiceAnswer(
     asks.map((item) => (item === ask ? { ...item, unclear: item.unclear + 1 } : item)),
   );
   return ask.unclear;
+}
+
+/** Вопрос по заявке (открытый или закрытый), где ждут ответа про похожее название. */
+export async function loadSimilarAsk(
+  state: WorkflowStateStore,
+  threadId: string,
+  requestId: string,
+): Promise<ChoiceAsk | null> {
+  const asks = (await loadAskBook(state, threadId)) ?? [];
+  return asks.find((ask) => ask.requestId === requestId && ask.similar !== undefined) ?? null;
+}
+
+/** Запомнить, про какие похожие названия ещё ждут ответа; пустой перечень - ни про какие. */
+export async function saveSimilarGroups(
+  state: WorkflowStateStore,
+  threadId: string,
+  requestId: string,
+  groups: readonly string[][],
+): Promise<void> {
+  const asks = await loadAskBook(state, threadId);
+  if (asks === null) return;
+  const updated = asks.map((ask) => {
+    if (ask.requestId !== requestId) return ask;
+    const { similar: _previous, ...rest } = ask;
+    return groups.length === 0 ? rest : { ...rest, similar: [...groups] };
+  });
+  await saveAskBook(state, threadId, updated);
 }
 
 /** Подтверждённый набор по заявке; null, если менеджер ничего не выбрал. */
@@ -481,6 +514,8 @@ export interface ChoicePicksAnswer {
    * выбор только из шорт-листа.
    */
   resolveOutside?: OutsidePickResolver | undefined;
+  /** Название поставщика из базы: для записанных раньше, которых нет в шорт-листе. */
+  nameOf?: ((supplierId: string) => Promise<string | undefined>) | undefined;
 }
 
 /**
@@ -490,21 +525,29 @@ export interface ChoicePicksAnswer {
  */
 export type OutsidePickMatch =
   | { kind: 'card'; supplierId: string; name: string }
-  | { kind: 'ambiguous'; candidates: string[] }
+  /** `near` - кандидаты только по похожему названию (подсказка опечатки). */
+  | { kind: 'ambiguous'; candidates: string[]; near?: true | undefined }
   | { kind: 'inactive'; name: string }
   | { kind: 'none' };
 export type OutsidePickResolver = (pick: string) => Promise<OutsidePickMatch>;
 
 /** Итог записи выбора по ответу сотрудника. */
 export type ChoicePicksOutcome =
-  | { kind: 'recorded'; supplierIds: string[]; names: string[] }
+  /** `suggested` - пункты с похожим названием: остальные записаны, про эти надо спросить. */
+  | { kind: 'recorded'; supplierIds: string[]; names: string[]; suggested?: SuggestedPick[] }
   | { kind: 'already_recorded'; supplierIds: string[]; names: string[] }
   | { kind: 'no_open_ask' }
   /**
    * Часть пунктов - названия, которых нет ни в шорт-листе, ни в базе (этап 163). Найденные
    * записаны (`supplierIds` может быть пустым), по недостающим код спрашивает про карточку.
    */
-  | { kind: 'card_missing'; supplierIds: string[]; names: string[]; missing: string[] }
+  | {
+      kind: 'card_missing';
+      supplierIds: string[];
+      names: string[];
+      missing: string[];
+      suggested?: SuggestedPick[];
+    }
   | {
       kind: 'unmatched';
       /** Пункты, которых нет ни в шорт-листе, ни в базе. */
@@ -515,6 +558,12 @@ export type ChoicePicksOutcome =
       inactive: string[];
     }
   | { kind: 'no_identity' };
+
+/** Пункт, которому нашлось только похожее название: кандидаты для вопроса сотруднику. */
+export interface SuggestedPick {
+  pick: string;
+  candidates: string[];
+}
 
 /**
  * Записать выбор сотрудника по номерам или названиям (решение владельца 26.10.2026: кнопок
@@ -528,15 +577,20 @@ export async function recordChoicePicks(
   answer: ChoicePicksAnswer,
 ): Promise<ChoicePicksOutcome> {
   if (!hasPressIdentity(answer.userId)) return { kind: 'no_identity' };
-  const open = await loadOpenChoiceAsks(state, answer.threadId);
-  const ask = open.find((item) => item.requestId === answer.requestId);
+  // Закрытый вопрос годится только для ответа про похожее название (проверка ниже).
+  const ask = ((await loadAskBook(state, answer.threadId)) ?? []).find(
+    (item) =>
+      item.requestId === answer.requestId && (isOpen(item) || item.similar !== undefined),
+  );
   if (ask === undefined) return { kind: 'no_open_ask' };
-  const supplierIds: string[] = [];
+  let supplierIds: string[] = [];
   const outsideNames = new Map<string, string>();
   const unmatched: string[] = [];
   // Номер вне списка - опечатка, а не поставщик без карточки: карточку по нему не предлагаем.
   const badIndexes: string[] = [];
   const ambiguous: Array<{ pick: string; candidates: string[] }> = [];
+  // Похожее название - подсказка, а не неоднозначность: она не отменяет остальной выбор.
+  const suggested: SuggestedPick[] = [];
   const inactive: string[] = [];
   for (const pick of answer.picks) {
     const id = matchPick(ask.entries, pick);
@@ -557,13 +611,33 @@ export async function recordChoicePicks(
       outsideNames.set(outside.supplierId, outside.name);
       if (!supplierIds.includes(outside.supplierId)) supplierIds.push(outside.supplierId);
     } else if (outside.kind === 'ambiguous') {
-      ambiguous.push({ pick, candidates: outside.candidates });
+      const list = outside.near === true ? suggested : ambiguous;
+      list.push({ pick, candidates: outside.candidates });
     } else if (outside.kind === 'inactive') {
       inactive.push(pick);
     } else {
       unmatched.push(pick);
     }
   }
+  const listedName = (id: string): string | undefined =>
+    ask.entries.find((entry) => entry.supplierId === id)?.name ?? outsideNames.get(id);
+  const picked = new Set(supplierIds.map((id) => normalizeName(listedName(id) ?? '')));
+  const waiting = ask.similar ?? [];
+  const unanswered = waiting.filter(
+    (group) => !group.some((name) => picked.has(normalizeName(name))),
+  );
+  const confirms = unanswered.length < waiting.length;
+  if (!confirms && !isOpen(ask)) return { kind: 'no_open_ask' };
+  // Подтверждённый похожий дописывается к записанному набору кодом: на то, что модель передаст
+  // весь перечень, не полагаемся.
+  if (confirms) {
+    const known = await currentConfirmation(state, ask);
+    supplierIds = [...new Set([...(known?.supplierIds ?? []), ...supplierIds])];
+  }
+  const similar = [
+    ...(confirms ? unanswered : []),
+    ...suggested.map((item) => item.candidates),
+  ];
   // Неоднозначное, не действующее и опечатка в номере отклоняют весь ответ, как раньше.
   if (
     badIndexes.length > 0 ||
@@ -571,19 +645,36 @@ export async function recordChoicePicks(
     inactive.length > 0 ||
     (unmatched.length === 0 && supplierIds.length === 0)
   ) {
-    return { kind: 'unmatched', picks: [...unmatched, ...badIndexes], ambiguous, inactive };
+    // Сюда же попадает ответ из одних похожих названий: записывать нечего.
+    return {
+      kind: 'unmatched',
+      picks: [...unmatched, ...badIndexes],
+      ambiguous: [...ambiguous, ...suggested],
+      inactive,
+    };
   }
-  const names = supplierIds.map(
-    (id) =>
-      ask.entries.find((entry) => entry.supplierId === id)?.name ?? outsideNames.get(id) ?? id,
+  const names = await Promise.all(
+    supplierIds.map(async (id) => listedName(id) ?? (await answer.nameOf?.(id)) ?? id),
   );
+  await saveSimilarGroups(state, answer.threadId, answer.requestId, similar);
   if (unmatched.length > 0) {
     // Письмо для найденных не блокируем (решение владельца 03.11): их выбор записывается сразу,
     // а про поставщика без карточки задаётся вопрос.
     if (supplierIds.length > 0) {
       await writeConfirmation(state, clock, ask, supplierIds, answer.userId, 'text', true);
     }
-    return { kind: 'card_missing', supplierIds, names, missing: unmatched };
+    return {
+      kind: 'card_missing',
+      supplierIds,
+      names,
+      missing: unmatched,
+      ...(suggested.length > 0 ? { suggested } : {}),
+    };
+  }
+  if (suggested.length > 0) {
+    // Решение владельца 03.11: письмо найденным не блокируем, спрашиваем только про похожих.
+    await writeConfirmation(state, clock, ask, supplierIds, answer.userId, 'text', true);
+    return { kind: 'recorded', supplierIds, names, suggested };
   }
   const known = await currentConfirmation(state, ask);
   const same =

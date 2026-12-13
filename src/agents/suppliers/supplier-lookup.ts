@@ -31,6 +31,10 @@ const STATUSES = ['found', 'several', 'none', 'inactive', 'unavailable'] as cons
 export const lookupInputShape = {
   name: z.string().trim().min(1).max(INPUT_MAX_LENGTH).optional(),
   inn: z.string().trim().min(1).max(INPUT_MAX_LENGTH).optional(),
+  otherCompany: z
+    .boolean()
+    .optional()
+    .describe('true - сотрудник ответил, что предложенные похожие карточки - другие компании'),
 };
 const inputSchema = z.object(lookupInputShape);
 type Input = z.infer<typeof inputSchema>;
@@ -61,7 +65,9 @@ const outputSchema = lookupOutputSchema;
 const NEAR_NAME_TEXT =
   'Точного совпадения нет; в базе есть карточки с похожим названием (candidates). Это может ' +
   'быть другая компания: ни одну не бери сама, покажи сотруднику и спроси, его ли это ' +
-  'поставщик (даже если вариант один). Нет ответа - работай без привязки к карточке.';
+  'поставщик (даже если вариант один). Нет ответа - работай без привязки к карточке. ' +
+  'Ответил, что это другой, - вызови поиск снова с тем же названием и otherCompany=true: ' +
+  'тогда будет вопрос о добавлении в базу.';
 
 const UNAVAILABLE_TEXT =
   'Предупреждение: база поставщиков сейчас недоступна, поиск не выполнен; работа продолжается.';
@@ -102,6 +108,8 @@ async function search(
   deps: SupplierCardsDeps,
   name: string | undefined,
   rawInn: string | undefined,
+  /** Похожие отвергнуты сотрудником: в ответе только карточки с тем же названием. */
+  exactOnly: boolean,
 ): Promise<Found | null> {
   const digits = rawInn === undefined ? '' : normalizeInn(rawInn);
   if (INN_QUERY.test(digits)) {
@@ -116,11 +124,16 @@ async function search(
     return { kind: 'card', card: match.card };
   }
   if (match.kind === 'ambiguous') {
-    const cards = match.cards.slice(0, SEVERAL_MAX);
+    const listed = exactOnly
+      ? match.cards.filter((card) => namedExactly(card, name))
+      : match.cards;
+    if (listed.length === 0) return null;
+    const cards = listed.slice(0, SEVERAL_MAX);
     return match.near === true
       ? { kind: 'several', cards, near: true }
       : { kind: 'several', cards };
   }
+  if (exactOnly) return null;
   // Точно не нашлось (patch-169): единственное вхождение подстроки («ТехноСнаб» в «ТехноСнаб2»)
   // и похожие названия - только варианты для подтверждения сотрудником, даже если он один.
   const byWords = match.kind === 'card' ? [match.card] : [];
@@ -154,7 +167,7 @@ export async function runSupplierLookup(
   if (deps === undefined) return { status: 'unavailable', message: UNAVAILABLE_TEXT };
   const wanted = name === '' ? undefined : name;
   try {
-    const found = await search(deps, wanted, input.inn);
+    const found = await search(deps, wanted, input.inn, input.otherCompany === true);
     if (found?.kind === 'card') {
       const inactive = found.card.status === 'inactive';
       deps.log?.('supplier_lookup', { status: inactive ? 'inactive' : 'found' });
@@ -220,7 +233,8 @@ export const lookupSupplierInBase = defineTool<Input, Output, SupplierCardsHost>
     'карточка есть, но поставщик не действует: сообщи об этом, работу не останавливай; ' +
     'several - несколько подходящих (candidates; nearName - похожие, не точные, даже один ' +
     'вариант: спроси сотрудника, сама не выбирай), уточни у сотрудника или используй ' +
-    'совпадающую по ИНН; none - в базе нет: сначала выполни основную работу, а в конце того же ' +
+    'совпадающую по ИНН; сотрудник ответил, что похожие - другая компания, - повтори вызов с ' +
+    'тем же name и otherCompany=true; none - в базе нет: сначала выполни основную работу, а в конце того же ' +
     'сообщения задай вопрос question дословно (если offer=asked) и закончи; offer=' +
     'declined_before - сотрудник уже отказал, не спрашивай; offer=not_offered - предложения ' +
     'нет (причина в message), не спрашивай; unavailable - предупреждение, ' +

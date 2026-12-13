@@ -17,9 +17,11 @@ import { offerShortlistCards } from './shortlist-cards-file';
 import {
   loadChoiceConfirmation,
   loadOpenChoiceAsks,
+  loadSimilarAsk,
   noteUnclearChoiceAnswer,
   recordChoicePicks,
   saveChoiceAsk,
+  saveSimilarGroups,
   type OutsidePickMatch,
 } from './choice-confirmation';
 import { findCard } from './named-suppliers';
@@ -368,13 +370,30 @@ async function resolveOutsideShortlist(
   const match = await findCard(deps, lookupNameOfPick(pick));
   if (match.kind === 'none') return { kind: 'none' };
   if (match.kind === 'ambiguous') {
-    return { kind: 'ambiguous', candidates: match.cards.map((card) => card.name) };
+    const candidates = match.cards.map((card) => card.name);
+    return { kind: 'ambiguous', candidates, ...(match.near === true ? { near: true } : {}) };
   }
   const { card } = match;
   // Не действующий поставщик исключён и из шорт-листа: письмо ему сами не готовим.
   if (card.status === 'inactive') return { kind: 'inactive', name: card.name };
   return { kind: 'card', supplierId: card.id, name: card.name };
 }
+
+/** Похожее название при записанном выборе: что спросить и как дописать ответ. */
+const SUGGESTED_NOTE =
+  'Выбор chosen уже записан, письмо для них не откладывай: recordSelection и ' +
+  'prepareSupplierRequestText. В том же сообщении спроси только про похожее название ' +
+  '(ambiguous): это ли имелось в виду. Если сотрудник подтвердит, вызови recordManagerChoice ' +
+  'с этим названием из candidates (код сам добавит его к chosen), затем recordSelection; если ' +
+  'ответит, что это не он, - recordManagerChoice с decision=decline.';
+
+/** Похожее название, а записывать пока некого: про записанный выбор не говорим. */
+const SUGGESTED_ONLY_NOTE =
+  'Выбор ещё не записан. Спроси про похожее название (ambiguous): это ли имелось в виду. Если ' +
+  'сотрудник подтвердит, вызови recordManagerChoice с этим названием из candidates.';
+
+const SIMILAR_DECLINED_NOTE =
+  'Похожий поставщик не добавлен; записанный раньше выбор остаётся, письмо для него в силе.';
 
 /**
  * Защитный предел перечня пунктов (этап 177): схема инструмента его больше не проверяет.
@@ -393,6 +412,13 @@ async function noPickDecision(
   threadId: string,
   decision: 'decline' | 'unclear',
 ): Promise<ChoiceOutput> {
+  // Ответ «нет» на вопрос о похожем названии: записанные раньше остаются, вопрос снят.
+  const similar = await loadSimilarAsk(deps.state, threadId, requestId);
+  if (similar !== null && (await loadChoiceConfirmation(deps.state, requestId)) !== null) {
+    if (decision === 'unclear') return { status: 'unclear', repeatQuestion: false };
+    await saveSimilarGroups(deps.state, threadId, requestId, []);
+    return { status: 'declined', note: SIMILAR_DECLINED_NOTE };
+  }
   const open = await loadOpenChoiceAsks(deps.state, threadId);
   if (!open.some((ask) => ask.requestId === requestId)) return { status: 'not_asked' };
   if (decision === 'decline') return { status: 'declined', note: CHOICE_DECLINED_NOTE };
@@ -428,7 +454,8 @@ export const recordManagerChoice = defineTool<ChoiceInput, ChoiceOutput, OrderCa
     '(note), шорт-лист не присылай. unclear: ответь по существу и при repeatQuestion=true один ' +
     'раз коротко повтори question дословно, иначе не переспрашивай. unmatched: часть ответа ' +
     'не найдена ни в списке, ни в базе — переспроси менеджера. ambiguous: названию подходят ' +
-    'несколько карточек (candidates) — спроси, какая нужна, не выбирай сам. inactive: ' +
+    'несколько карточек (candidates) — спроси, какая нужна, не выбирай сам; если при этом ' +
+    'есть chosen, они уже записаны: следуй note. inactive: ' +
     'поставщик не действует — скажи об этом. card_missing: названного поставщика нет ни в ' +
     'списке, ни в базе (missing); chosen — найденные, они уже записаны. Если есть chosen, ' +
     'сразу recordSelection и prepareSupplierRequestText для них; в ОДНОМ сообщении ' +
@@ -496,9 +523,26 @@ export const recordManagerChoice = defineTool<ChoiceInput, ChoiceOutput, OrderCa
       userId,
       threadId: context.threadId,
       resolveOutside: (pick) => resolveOutsideShortlist(deps, pick),
+      nameOf: async (supplierId) => (await deps.suppliers.get(supplierId))?.name,
     });
     switch (outcome.kind) {
       case 'recorded':
+        if (outcome.suggested !== undefined) {
+          // Письмо и вопрос о похожем названии - одним сообщением: ход кодом не заканчивается.
+          context.holdTurn?.();
+          return {
+            status: 'ambiguous',
+            chosen: outcome.names,
+            ambiguous: outcome.suggested,
+            note: SUGGESTED_NOTE,
+            ...(warnings.length === 0 ? {} : { warnings }),
+          };
+        }
+        return {
+          status: outcome.kind,
+          chosen: outcome.names,
+          ...(warnings.length === 0 ? {} : { warnings }),
+        };
       case 'already_recorded':
         return {
           status: outcome.kind,
@@ -524,6 +568,9 @@ export const recordManagerChoice = defineTool<ChoiceInput, ChoiceOutput, OrderCa
         // Вопрос про карточку задаёт модель (письмо и вопрос одним сообщением): её текст нужен,
         // поэтому показ письма кодом ход не заканчивает.
         context.holdTurn?.();
+        const similar =
+          outcome.suggested === undefined ? {} : { ambiguous: outcome.suggested };
+        const similarNote = outcome.names.length > 0 ? SUGGESTED_NOTE : SUGGESTED_ONLY_NOTE;
         // Не руководитель карточку в общей базе завести не вправе: вопрос «создать?» ему не
         // задаётся (ответ «да» всё равно закончился бы отказом). Найденные поставщики уже
         // записаны, письмо для них готовится как обычно. Сбой справочника (право неизвестно)
@@ -533,7 +580,11 @@ export const recordManagerChoice = defineTool<ChoiceInput, ChoiceOutput, OrderCa
             status: 'card_missing',
             ...(outcome.names.length > 0 ? { chosen: outcome.names } : {}),
             missing: outcome.missing.map(lookupNameOfPick),
-            note: CARD_CREATE_DENIED_NOTE,
+            ...similar,
+            note:
+              outcome.suggested === undefined
+                ? CARD_CREATE_DENIED_NOTE
+                : `${CARD_CREATE_DENIED_NOTE} ${similarNote}`,
           };
         }
         // Карточки нет: запоминаем предложение, вопрос отдаём модели готовым текстом. Найденные
@@ -549,6 +600,8 @@ export const recordManagerChoice = defineTool<ChoiceInput, ChoiceOutput, OrderCa
           ...(outcome.names.length > 0 ? { chosen: outcome.names } : {}),
           missing: offer.items.map((item) => item.name),
           question: offer.question,
+          ...similar,
+          ...(outcome.suggested === undefined ? {} : { note: similarNote }),
         };
       }
       case 'no_open_ask':
