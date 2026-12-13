@@ -188,10 +188,23 @@ describe('сборка агентов Прагматики', () => {
     for (const id of AGENT_IDS) {
       // Карточки своего шорт-листа (ответ 2 владельца, 01.12.2026) - только у поиска.
       // patch-165: досье по показанному шорт-листу кодом - там же, где файл карточек.
-      const own = id === 'order-calc' ? ['sendShortlistCards', 'sendSupplierDossier'] : [];
+      // Сведения по строкам показанного списка - там же.
+      const own =
+        id === 'order-calc'
+          ? ['lookupShortlistSupplier', 'sendShortlistCards', 'sendSupplierDossier']
+          : [];
       const base = BASELINE_MINIMAL_TOOLS[id] ?? [];
       expect(toolsOf(app, id)).toEqual([...base, ...SUPPLIER_CARD_TOOLS, ...own].sort());
     }
+  });
+
+  test('SUPPLIER_LIST_FILL_ENABLED=false: ни инструмента сведений по списку, ни правила', () => {
+    const env = { SUPPLIER_CARDS_ENABLED: 'true' };
+    const on = buildPragmatika(env).app;
+    expect(on.registry.get('order-calc').prompt).toContain('lookupShortlistSupplier');
+    const off = buildPragmatika({ ...env, SUPPLIER_LIST_FILL_ENABLED: 'false' }).app;
+    expect(toolsOf(off, 'order-calc')).not.toContain('lookupShortlistSupplier');
+    expect(off.registry.get('order-calc').prompt).not.toContain('lookupShortlistSupplier');
   });
 
   test('выгрузка поставщиков появляется только у «Поиска поставщика» и только с карточками', () => {
