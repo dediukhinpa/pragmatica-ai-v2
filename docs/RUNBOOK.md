@@ -2190,6 +2190,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
+    -v "$SRC/src/agents/order-calc/choice-confirmation.ts:/app/project/src/agents/order-calc/choice-confirmation.ts:ro" \
     -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
     -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro" \
@@ -2556,6 +2557,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro" \
     -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro" \
+    -v "$SRC/src/agents/order-calc/choice-confirmation.ts:/app/project/src/agents/order-calc/choice-confirmation.ts:ro" \
     -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
     -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro" \
     -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro" \
@@ -2881,6 +2883,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/active-request.ts:/app/project/src/agents/order-calc/active-request.ts:ro"
   -v "$SRC/src/agents/order-calc/ask-manager-to-choose.ts:/app/project/src/agents/order-calc/ask-manager-to-choose.ts:ro"
   -v "$SRC/src/agents/order-calc/build-shortlist.ts:/app/project/src/agents/order-calc/build-shortlist.ts:ro"
+  -v "$SRC/src/agents/order-calc/choice-confirmation.ts:/app/project/src/agents/order-calc/choice-confirmation.ts:ro"
   -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro"
   -v "$SRC/src/agents/order-calc/intake.ts:/app/project/src/agents/order-calc/intake.ts:ro"
   -v "$SRC/src/agents/order-calc/interrupted-turn.ts:/app/project/src/agents/order-calc/interrupted-turn.ts:ro"

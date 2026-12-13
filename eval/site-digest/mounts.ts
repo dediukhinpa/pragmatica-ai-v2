@@ -42,6 +42,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/agents/order-calc/deps.ts',
   'src/agents/order-calc/ask-manager-to-choose.ts',
   'src/agents/order-calc/build-shortlist.ts',
+  'src/agents/order-calc/choice-confirmation.ts',
   'src/agents/order-calc/intake.ts',
   'src/agents/order-calc/interrupted-turn.ts',
   'src/agents/order-calc/named-suppliers.ts',
