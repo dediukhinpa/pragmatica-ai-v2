@@ -261,6 +261,18 @@ const SUPPLY_ACTION = stems([
   'изготов', 'производ', 'исполнени', 'выполн',
 ]);
 
+/**
+ * Уже случившееся действие («доставлено в отделение», «отправили», «после доставки»): срок после
+ * него не про то, когда привезут. «Будет доставлен» - ещё впереди. Только для выбора между
+ * хранением и поставкой.
+ */
+const DONE_ACTION = new RegExp(
+  '(?<!(?<!\\p{L})(?:будет|будут|быть)(?:\\s+\\p{L}+){0,2}\\s+)(?<!\\p{L})' +
+    '(?:(?:достав|отправ|прив[её]з)(?:лен[аоы]?|ил[аи]?|[её]н[аоы]?|ли)(?!\\p{L})(?!\\s+будет)' +
+    '|(?<=(?<!\\p{L})после\\s+)доставки)',
+  'iu',
+);
+
 /** Места в тексте, где стоит совпадение шаблона. */
 function positionsOf(pattern: RegExp, text: string): number[] {
   return [...text.matchAll(new RegExp(pattern.source, 'giu'))].map((match) => match.index);
@@ -279,9 +291,11 @@ function isStorageTerm(text: string, duration: { start: number; end: number }): 
     ...(PICKUP_PLACE.test(text) ? positionsOf(WAITS_THERE, text) : []),
   ];
   if (storage.length === 0) return false;
+  const done = new Set(positionsOf(DONE_ACTION, text));
+  const supply = positionsOf(SUPPLY_ACTION, text).filter((at) => !done.has(at));
   const marks = [
     ...storage.map((at) => ({ at, waits: true })),
-    ...positionsOf(SUPPLY_ACTION, text).map((at) => ({ at, waits: false })),
+    ...supply.map((at) => ({ at, waits: false })),
   ].sort((a, b) => a.at - b.at);
   const near =
     marks.filter((mark) => mark.at < duration.start).at(-1) ??
