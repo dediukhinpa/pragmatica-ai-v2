@@ -1,0 +1,28 @@
+--- src/application/agents/suppliers/supplier-tools.ts
++++ src/application/agents/suppliers/supplier-tools.ts
+@@ -2,7 +2,7 @@
+ import { categoryGroupOf, categoryGroupSentence } from '../../../domain/category-groups';
+ import { confirmCardVerdict } from './confirm-card-right';
+ import { DomainError } from '@business-ai/core';
+-import { CONTACT_ROLE_LABELS, DUPLICATE_REASON_LABELS, MAX_EMAIL_LENGTH, MAX_NOTE_LENGTH, MAX_SUPPLY_ITEM_LENGTH, contactNameForUse, normalizeInn, normalizeSupplierCard, primaryContact, statusesLabel, validateSupplierCard, type DuplicateMatch, type SupplierCard, type SupplierContact } from '../../../domain/supplier-card';
++import { isWebFillContact, WEB_FILL_NOTE, CONTACT_ROLE_LABELS, DUPLICATE_REASON_LABELS, MAX_EMAIL_LENGTH, MAX_NOTE_LENGTH, MAX_SUPPLY_ITEM_LENGTH, contactNameForUse, normalizeInn, normalizeSupplierCard, primaryContact, statusesLabel, validateSupplierCard, type DuplicateMatch, type SupplierCard, type SupplierContact } from '../../../domain/supplier-card';
+ import { defineTool } from '@business-ai/core';
+ import { chatThreadOf, requireEmployee, requirePort, stableHash, toStoredJson } from '@business-ai/core';
+ import { MAX_INN_INPUT_LENGTH, applyFieldsToCard, innWouldChange, cardFromFields, hasAnyField, newCardId, supplierCardFieldsSchema, toolSourceSchema, type CardBuildContext, type SupplierCardFields } from './card-fields';
+@@ -85,6 +85,8 @@
+   /** Роли словами: генеральный директор, владелец, ответственный за работу с Прагматикой. */
+   roles: z.array(z.string()).optional(),
+   isPrimary: z.boolean(),
++  /** patch-172: контакт записан из интернета, сотрудник его не проверял. */
++  note: z.string().optional(),
+ });
+ export const cardViewSchema = z.object({
+   id: z.string(),
+@@ -120,6 +122,7 @@
+       ? {}
+       : { roles: contact.roles.map((role) => CONTACT_ROLE_LABELS[role]) }),
+     isPrimary: contact.isPrimary,
++    ...(isWebFillContact(contact) ? { note: WEB_FILL_NOTE } : {}),
+   };
+ }
+ 

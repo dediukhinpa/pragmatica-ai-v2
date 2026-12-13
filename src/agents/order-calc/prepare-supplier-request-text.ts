@@ -24,7 +24,7 @@ import {
   type SupplierRequestKnownId,
 } from '../../kit/domain/supplier-request-template';
 import { type Supplier } from '../../kit/domain/models';
-import { type SupplierCard } from '../../kit/domain/supplier-card';
+import { checkedContacts, type SupplierCard } from '../../kit/domain/supplier-card';
 import type { ChatMessage } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
 import {
@@ -281,8 +281,10 @@ function addressLine(
 /** Первый телефон карточки: основной контакт в приоритете. */
 function phoneOfCard(card: SupplierCard | undefined): string | undefined {
   if (card === undefined) return undefined;
-  const main = card.contacts.find((contact) => contact.isPrimary && contact.phone !== undefined);
-  return (main ?? card.contacts.find((contact) => contact.phone !== undefined))?.phone;
+  // patch-171: телефон из интернета без проверки сотрудником в письмо не идёт.
+  const contacts = checkedContacts(card.contacts);
+  const main = contacts.find((contact) => contact.isPrimary && contact.phone !== undefined);
+  return (main ?? contacts.find((contact) => contact.phone !== undefined))?.phone;
 }
 
 /** Ограда markdown: чат Битрикс24 показывает её блоком кода (границы видны, текст копируется). */

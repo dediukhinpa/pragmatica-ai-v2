@@ -14,11 +14,18 @@ import { readCandidatePages, siteHostOf } from './agents/order-calc/web-page-fac
 import { supplierSearchName } from './kit/domain/price-draft-name';
 import type { ShortlistEntry } from './kit/domain/shortlist';
 import type { OfferingRequest } from './kit/domain/shortlist-profile';
+import {
+  writeListFillToCards,
+  writeResultLines,
+  writeSummaryText,
+  type CardFillWriteDeps,
+} from './supplier-card-fill-write';
 import { deriveDiscoveredFacts, isCorporateRoleMailbox } from './supplier-discovery';
 import { pageHtmlOf, parseHtml, parseText, type BlockLine } from './web-contact-blocks';
 import {
   contactVerdict,
   isContactsPage,
+  otherParty,
   ownOrg,
   plausibleWorkPhone,
   type ContactPage,
@@ -28,8 +35,9 @@ import {
  * Дозаполнить список поставщиков из интернета (patch-167, клиент: «не хочу сам искать»).
  * Недостающее у строки - сайт, телефон, почта, срок, описание артикула - код ищет сам через
  * уже имеющиеся поиск и чтение сайтов и отдаёт досье и файлу карточек значения с цитатой,
- * адресом страницы и датой. Всё найденное - «из интернета, не проверено»: в карточки базы модуль
- * ничего не пишет (это решение владельца), платных источников сверх имеющихся не добавляет.
+ * адресом страницы и датой. Всё найденное - «из интернета, не проверено»; платных источников сверх
+ * имеющихся модуль не добавляет. Запись в карточки (patch-171, решение владельца 11.12) - отдельный
+ * шаг `supplier-card-fill-write.ts` под SUPPLIER_CARD_FILL_WRITE_ENABLED.
  *
  * - Сайт засчитывается, только если на его странице стоит название компании (строка-цитата).
  * - Телефон и почта - только цитатой со страницы того же домена, что и сайт компании; почта -
@@ -65,6 +73,17 @@ export interface FilledValue {
   url: string;
   /** Когда страницу прочитали (ISO 8601). */
   checkedAt: string;
+  /**
+   * Только у сайта: ИНН юрлица со страниц этого сайта (patch-172). По нему запись в карточку
+   * проверяет, что сайт - того же поставщика; на странице ИНН нет - сайт не пишется.
+   */
+  inn?: string | undefined;
+  /**
+   * Только телефон и почта (patch-172): значение прошло отбор по надёжным местам сайта и
+   * подписано как контакт самой компании (`web-contact-lines.ts`). Без признака в карточку не
+   * пишется - только показывается.
+   */
+  writable?: true | undefined;
 }
 
 /**
@@ -155,26 +174,21 @@ function nameWords(name: string): string[] {
 }
 
 /**
- * Строки страницы, годные в цитату. Не `quotableLines`: та нарочно отбрасывает строки с
- * контактами, а здесь контакты и нужны.
+ * Строка, где названа компания: все слова названия в одной строке по блокам разметки (текст
+ * читателя - одна строка на страницу, по нему названия не найти). Строка о третьих лицах
+ * («официальный дилер ООО …») - не подтверждение: это сайт дилера, а не компании.
  */
-function linesOf(page: Pick<WebPage, 'text'>): string[] {
-  return page.text
-    .split(/\r?\n/u)
-    .map((line) => line.replace(/\s+/gu, ' ').trim())
-    .filter((line) => line !== '' && line.length <= QUOTE_MAX_CHARS);
-}
-
-/** Строка, где названа компания: все слова названия в одной строке. */
 function nameLine(
-  pages: readonly Pick<WebPage, 'url' | 'text'>[],
+  pages: readonly ContactPage[],
   name: string,
 ): { line: string; url: string } | undefined {
   const words = nameWords(name);
   if (words.length === 0) return undefined;
   for (const page of pages) {
-    const line = linesOf(page).find((item) => words.every((word) => lowered(item).includes(word)));
-    if (line !== undefined) return { line, url: page.url };
+    for (const { text } of page.parsed.lines) {
+      if (text.length > QUOTE_MAX_CHARS || otherParty(text)) continue;
+      if (words.every((word) => lowered(text).includes(word))) return { line: text, url: page.url };
+    }
   }
   return undefined;
 }
@@ -334,12 +348,14 @@ function pickValues(
     passed.push({ candidate, signed: verdict.signed, quote });
   }
   const chosen = passed.length === 1 ? passed : passed.filter((item) => item.signed);
-  return chosen.map(({ candidate, quote }) => ({
+  // В карточку (patch-172) - только подписанное: подпись, ссылка tel:/mailto:, schema.org.
+  return chosen.map(({ candidate, quote, signed }) => ({
     field: kind,
     value: candidate.value,
     quote,
     url: candidate.url,
     checkedAt,
+    ...(signed ? { writable: true as const } : {}),
   }));
 }
 
@@ -402,9 +418,22 @@ async function fillOne(
   const values: FilledValue[] = [];
   if (site.found) {
     // Найденный сайт - только с названием компании на его странице: иначе это чужой сайт.
-    const named = nameLine(pages, entry.name);
+    const named = nameLine(pages.map(parsedOf), entry.name);
     if (named === undefined) return { status: 'nothing_found', values: [] };
-    values.push({ field: 'site', value: site.url, quote: named.line, url: named.url, checkedAt });
+    const { inn } = deriveDiscoveredFacts({
+      texts: pages.map((page) => page.text),
+      candidateName: entry.name,
+      domain: registrableDomain(site.url),
+      query: '',
+    });
+    values.push({
+      field: 'site',
+      value: site.url,
+      quote: named.line,
+      url: named.url,
+      checkedAt,
+      ...(inn === undefined ? {} : { inn }),
+    });
   }
   values.push(...contactValuesFrom(pages, site.url, entry.name, checkedAt, missing));
   return { status: values.length > 0 ? 'filled' : 'nothing_found', values, site: site.url };
@@ -527,6 +556,31 @@ const DETAIL_FIELDS: ReadonlyMap<string, ListFillField> = new Map([
   ['article', 'description'],
 ]);
 
+/**
+ * Срок не самого поставщика, а третьего лица: партнёра, подрядчика, поставщика, чужого завода
+ * («отгрузка от завода-партнёра», «по срокам производителя»). Слова языка, а не названия фирм.
+ * «От производителя» и «поставщик» без указания «от кого» или «чей срок» не считаются: так
+ * производители и поставщики пишут о себе.
+ */
+const THIRD_PARTY_TERMS: readonly RegExp[] = [
+  // «Партнёрское производство», «наши партнёры», «субподряд».
+  /(?<!\p{L})(?:партн[её]рск|субподряд|наш\p{L}{0,3}\s+партн[её]р)/iu,
+  // «Завод-партнёр», «фабрики-изготовителя».
+  /(?<!\p{L})(?:завод|фабрик)\p{L}*-(?:партн|изготовител|производител|поставщик)/iu,
+  // «От партнёра», «у поставщика», «на складе подрядчика», «сроки партнёров».
+  new RegExp(
+    '(?<!\\p{L})(?:от|у|склад\\p{L}*|производств\\p{L}*|срок\\p{L}*)\\s+(?:\\p{L}+\\s+)?' +
+      '(?:партн[её]р|подрядчик|смежник|поставщик)',
+    'iu',
+  ),
+  // «Сроки производителя», «срок завода».
+  new RegExp(
+    '(?<!\\p{L})срок\\p{L}*\\s+(?:\\p{L}+\\s+)?' +
+      '(?:завода|фабрики|производителя|изготовителя)(?!\\p{L})',
+    'iu',
+  ),
+];
+
 /** Срок и описания артикулов строки из цитат дополнения шорт-листа. */
 function addDetails(fills: Map<string, SupplierFill>, row: ShortlistEntry): void {
   const fill = fills.get(row.supplierId);
@@ -535,6 +589,8 @@ function addDetails(fills: Map<string, SupplierFill>, row: ShortlistEntry): void
     const field = DETAIL_FIELDS.get(detail.kind);
     if (field === undefined) return [];
     const { quote, url, checkedAt } = detail;
+    // Чужой срок поставщику не приписывается - ни в показе, ни в карточке.
+    if (field === 'leadTime' && THIRD_PARTY_TERMS.some((term) => term.test(quote))) return [];
     return [{ field, value: quote, quote, url, checkedAt }];
   });
   if (found.length === 0) return;
@@ -563,14 +619,48 @@ export function listFillLines(fill: ListFill): Map<string, string[]> {
 }
 
 /**
+ * Строки показа вместе с итогом записи в карточки: к найденному - «в карточку записано / не
+ * записано - почему». Сбой записи показ не ломает: строки остаются как без записи.
+ */
+/** Итог порта по заявке: строки по поставщикам и строка-сводка записи в карточки. */
+interface FillOutcome {
+  lines: Map<string, string[]>;
+  summary?: string | undefined;
+}
+
+async function linesWithWrite(
+  writer: CardFillWriteDeps,
+  context: ToolContext,
+  requestId: string,
+  entries: readonly ShortlistEntry[],
+  fill: ListFill,
+): Promise<FillOutcome> {
+  const lines = listFillLines(fill);
+  try {
+    const report = await writeListFillToCards(writer, context, entries, fill, requestId);
+    for (const result of report.suppliers) {
+      const extra = writeResultLines(result);
+      if (extra.length === 0) continue;
+      lines.set(result.supplierId, [...(lines.get(result.supplierId) ?? []), ...extra]);
+    }
+    return { lines, summary: writeSummaryText(report) };
+  } catch {
+    // writeListFillToCards сам не бросает; сюда - только неожиданное: показ важнее записи.
+    return { lines };
+  }
+}
+
+/**
  * Порт дозаполнения для досье и файла карточек: заявка - товары и технология из неё, итог по
  * заявке и составу строк переиспользуется {@link LIST_FILL_REUSE_MS}.
  */
 export function createSupplierListFill(
   deps: OrderCalcDeps,
   budgetMs: number = LIST_FILL_BUDGET_MS,
+  writer?: CardFillWriteDeps | undefined,
 ): SupplierListFillPort {
-  const remembered = new Map<string, { at: number; fill: Promise<ListFill> }>();
+  // Итог хранится уже со строками записи: повторный показ в карточки второй раз не пишет.
+  const remembered = new Map<string, { at: number; fill: Promise<FillOutcome> }>();
   const run = async (
     context: ToolContext,
     requestId: string,
@@ -581,25 +671,38 @@ export function createSupplierListFill(
     const wanted = offeringRequestOf(request, fields);
     return fillSupplierList(deps, context, entries, { wanted, budgetMs });
   };
+  const outcome = (
+    context: ToolContext,
+    requestId: string,
+    entries: readonly ShortlistEntry[],
+  ): Promise<FillOutcome> => {
+    const ids = entries.map((entry) => entry.supplierId).sort();
+    const key = `${requestId}\u0000${ids.join('\u0000')}`;
+    const now = deps.clock.now().getTime();
+    const known = remembered.get(key);
+    if (known !== undefined && now - known.at < LIST_FILL_REUSE_MS) return known.fill;
+    const fill = run(context, requestId, entries).then((found) =>
+      writer === undefined
+        ? { lines: listFillLines(found) }
+        : linesWithWrite(writer, context, requestId, entries, found),
+    );
+    remembered.set(key, { at: now, fill });
+    // Сбой не запоминается: следующий вызов попробует заново.
+    fill.catch(() => remembered.delete(key));
+    while (remembered.size > LIST_FILL_REMEMBERED) {
+      const oldest = remembered.keys().next().value;
+      if (oldest === undefined) break;
+      remembered.delete(oldest);
+    }
+    return fill;
+  };
   return {
     async linesFor(context, requestId, entries) {
-      const ids = entries.map((entry) => entry.supplierId).sort();
-      const key = `${requestId}\u0000${ids.join('\u0000')}`;
-      const now = deps.clock.now().getTime();
-      const known = remembered.get(key);
-      if (known !== undefined && now - known.at < LIST_FILL_REUSE_MS) {
-        return listFillLines(await known.fill);
-      }
-      const fill = run(context, requestId, entries);
-      remembered.set(key, { at: now, fill });
-      // Сбой не запоминается: следующий вызов попробует заново.
-      fill.catch(() => remembered.delete(key));
-      while (remembered.size > LIST_FILL_REMEMBERED) {
-        const oldest = remembered.keys().next().value;
-        if (oldest === undefined) break;
-        remembered.delete(oldest);
-      }
-      return listFillLines(await fill);
+      return (await outcome(context, requestId, entries)).lines;
+    },
+    // Тот же итог, что у строк: сводка не запускает дозаполнение и запись второй раз.
+    async summaryFor(context, requestId, entries) {
+      return (await outcome(context, requestId, entries)).summary;
     },
   };
 }

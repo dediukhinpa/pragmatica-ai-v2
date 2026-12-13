@@ -59,6 +59,14 @@ export const SOURCE_LABELS: Record<SupplierSource, string> = {
 export const WEB_FIELDS = ['city', 'address', 'contacts', 'email', 'leadTime', 'site'] as const;
 export type WebField = (typeof WEB_FIELDS)[number];
 
+/**
+ * Поля карточки базы, записанные дозаполнением из интернета и не проверенные человеком
+ * (patch-172, `webMarks` карточки): сайт и срок поставки. Тип свой, как у статуса: модуль
+ * карточки сам зависит от шорт-листа. В показе у них пометка «из интернета, не проверено».
+ */
+export const CARD_WEB_MARK_FIELDS = ['website', 'leadTime'] as const;
+export type CardWebMarkField = (typeof CARD_WEB_MARK_FIELDS)[number];
+
 /** Является ли значение поддерживаемым источником (старые записи могли хранить другие). */
 function isSupplierSource(value: unknown): value is SupplierSource {
   return SUPPLIER_SOURCES.some((source) => source === value);
@@ -178,6 +186,12 @@ interface SupplierDetails {
    */
   webFields?: WebField[] | undefined;
   /**
+   * Сайт и срок из карточки базы, записанные дозаполнением из интернета и человеком не
+   * проверенные (patch-172, действующие `webMarks` карточки на момент сборки). В показе - с
+   * пометкой «из интернета, не проверено». Нет поля - пометок нет (и у прежних записей).
+   */
+  cardWebMarks?: CardWebMarkField[] | undefined;
+  /**
    * Какие из полей строки взяты из Telegram-канала (город, контакты, почта, срок, цены); в
    * показе у них пометка «из Telegram-канала». Нет поля - ничего не из канала (так читаются и
    * записи, сохранённые до появления источника).
@@ -211,6 +225,7 @@ const supplierDetailsShape = {
   noContacts: z.literal(true).optional(),
   webEnrichment: supplierEnrichmentSchema.optional(),
   webFields: z.array(z.enum(WEB_FIELDS)).min(1).optional(),
+  cardWebMarks: z.array(z.enum(CARD_WEB_MARK_FIELDS)).min(1).optional(),
   telegramFields: z.array(z.enum(TELEGRAM_FIELDS)).min(1).optional(),
 };
 
@@ -527,6 +542,8 @@ interface Group {
   noContacts: true | undefined;
   /** Поля, чьё значение взято у веб-кандидата (см. `webFields` строки). */
   webFields: Set<WebField>;
+  /** Сайт и срок группы, взятые у карточки с пометкой «из интернета» (`cardWebMarks`). */
+  cardWebMarks: Set<CardWebMarkField>;
   /** Поля, чьё значение взято у кандидата из Telegram-канала (см. `telegramFields` строки). */
   telegramFields: Set<TelegramField>;
 }
@@ -608,6 +625,7 @@ export function mergeCandidates(
         ratingRationale: undefined,
         noContacts: undefined,
         webFields: new Set(),
+        cardWebMarks: new Set(),
         telegramFields: new Set(),
       };
       groups.set(supplierId, group);
@@ -632,10 +650,14 @@ export function mergeCandidates(
     group.webPrice ??= candidate.webPrice;
     group.webPrices ??= candidate.webPrices;
     group.noContacts ??= candidate.noContacts;
+    const hadLeadTime = group.leadTime !== undefined;
     adoptField(group, 'leadTime', candidate.leadTime, origin('leadTime'));
+    // Пометка карточки идёт за значением: срок взят у этого кандидата - и пометка его.
+    if (!hadLeadTime) markCardWebField(group, candidate, 'leadTime');
     // Сайт и специализация идут только из карточки базы: у них нет пометки происхождения, а
     // веб-кандидат их и не ставит (сайт веб-кандидата - `reference`, поле `site` в `webFields`).
     if (source !== 'web') {
+      if (group.website === undefined) markCardWebField(group, candidate, 'website');
       group.website ??= candidate.website;
       group.specialization ??= candidate.specialization;
       group.cardGroup ??= candidate.cardGroup;
@@ -733,10 +755,31 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.webFields.size === 0
       ? {}
       : { webFields: WEB_FIELDS.filter((field) => group.webFields.has(field)) }),
+    ...(group.cardWebMarks.size === 0
+      ? {}
+      : { cardWebMarks: CARD_WEB_MARK_FIELDS.filter((field) => group.cardWebMarks.has(field)) }),
     ...(telegramFieldsOfGroup(group).length === 0
       ? {}
       : { telegramFields: telegramFieldsOfGroup(group) }),
   };
+}
+
+/** Запомнить пометку карточки у поля, значение которого группа берёт у кандидата. */
+function markCardWebField(
+  group: Group,
+  candidate: SupplierCandidate,
+  field: CardWebMarkField,
+): void {
+  if (candidate[field] === undefined) return;
+  if (candidate.cardWebMarks?.includes(field) === true) group.cardWebMarks.add(field);
+}
+
+/** Сайт или срок строки записан из интернета и человеком не проверен (`cardWebMarks`). */
+export function isCardWebMarked(
+  entry: Pick<ShortlistEntry, 'cardWebMarks'>,
+  field: CardWebMarkField,
+): boolean {
+  return entry.cardWebMarks?.includes(field) === true;
 }
 
 /** Есть ли у группы хоть одна цена (прайс, страница сайта). */

@@ -1,0 +1,24 @@
+--- src/application/agents/order-calc/prepare-supplier-request-text.ts
++++ src/application/agents/order-calc/prepare-supplier-request-text.ts
+@@ -4,7 +4,7 @@
+ import { REQUEST_VALUE_MAX_CHARS, requestFieldKeys, requestKindSchema, type RequestKind } from '../../../domain/request-forms';
+ import { knownFieldsFromCard, renderSupplierRequest, supplierRequestSubject, templateValuesFromForm, type SupplierRequestFieldRef, type SupplierRequestKnownId } from '../../../domain/supplier-request-template';
+ import { type Supplier } from '../../../domain/models';
+-import { type SupplierCard } from '../../../domain/supplier-card';
++import { checkedContacts, type SupplierCard } from '../../../domain/supplier-card';
+ import type { ChatMessage } from '@business-ai/core';
+ import { defineTool } from '@business-ai/core';
+ import { chatThreadOf, isPlausibleEmailAddress, joinKey, loadWorkOwner, predecessorOf, recordWorkOwner, requireEmployee, stableHash } from '@business-ai/core';
+@@ -239,8 +239,10 @@
+ /** Первый телефон карточки: основной контакт в приоритете. */
+ function phoneOfCard(card: SupplierCard | undefined): string | undefined {
+   if (card === undefined) return undefined;
+-  const main = card.contacts.find((contact) => contact.isPrimary && contact.phone !== undefined);
+-  return (main ?? card.contacts.find((contact) => contact.phone !== undefined))?.phone;
++  // patch-171: телефон из интернета без проверки сотрудником в письмо не идёт.
++  const contacts = checkedContacts(card.contacts);
++  const main = contacts.find((contact) => contact.isPrimary && contact.phone !== undefined);
++  return (main ?? contacts.find((contact) => contact.phone !== undefined))?.phone;
+ }
+ 
+ /** Ограда markdown: чат Битрикс24 показывает её блоком кода (границы видны, текст копируется). */

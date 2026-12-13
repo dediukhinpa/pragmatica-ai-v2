@@ -14,6 +14,9 @@ import {
   SUPPLIER_NOTES_READ_LIMIT,
   SUPPLIER_STATUSES,
   MAX_CONTACT_NAME_LENGTH,
+  WEB_FILL_SOURCE_PREFIX,
+  webMarkSchema,
+  type WebMark,
   MAX_EMAIL_LENGTH,
   type DuplicateCandidate,
   type DuplicateMatch,
@@ -201,7 +204,8 @@ const CARD_COLUMNS = `id, name, email, contact_name, inn, kpp, ogrn, legal_addre
   to_jsonb(supplier_types)::text AS supplier_types, to_jsonb(categories)::text AS categories, to_jsonb(brands)::text AS brands,
   to_jsonb(regions)::text AS regions, payment_terms, delivery_terms, min_batch, lead_time,
   discounts, created_by, updated_by, source, production_city, address, strengths, weaknesses,
-  defect_rate_percent, created_at, updated_at, ${FULL_SELECT_COLUMNS}`;
+  defect_rate_percent, created_at, updated_at, web_marks::text AS web_marks,
+  ${FULL_SELECT_COLUMNS}`;
 
 const COLUMNS = `id, name, email, contact_name, inn, kpp, ogrn, legal_address, bank_name, bik,
   settlement_account, correspondent_account, director_name`;
@@ -352,18 +356,21 @@ export class PostgresSupplierRepository implements SupplierRepository {
         ],
       );
       if (email === null && contactName === null) return;
-      // Прежний email/contactName правят основной контакт; столбцы следуют за ним.
+      // Прежний email/contactName правят основной контакт; столбцы следуют за ним. Контакт из
+      // интернета без проверки (patch-171) не правится и в столбцы не идёт: он не адрес отправки.
+      const checked = `(source IS NULL OR left(source, ${WEB_FILL_SOURCE_PREFIX.length}) <> $4)`;
       await db.query(
         `UPDATE supplier_contacts SET email = COALESCE($2, email),
            full_name = COALESCE($3, full_name)
-         WHERE supplier_id = $1 AND is_primary`,
-        [supplier.id, email, contactName],
+         WHERE supplier_id = $1 AND is_primary AND ${checked}`,
+        [supplier.id, email, contactName, WEB_FILL_SOURCE_PREFIX],
       );
       await db.query(
         `UPDATE suppliers s SET email = c.email, contact_name = c.full_name
          FROM supplier_contacts c
-         WHERE s.id = $1 AND c.supplier_id = s.id AND c.is_primary`,
-        [supplier.id],
+         WHERE s.id = $1 AND c.supplier_id = s.id AND c.is_primary
+           AND (c.source IS NULL OR left(c.source, ${WEB_FILL_SOURCE_PREFIX.length}) <> $2)`,
+        [supplier.id, WEB_FILL_SOURCE_PREFIX],
       );
     };
     if (email === null && contactName === null) await write(this.db);
@@ -496,6 +503,11 @@ export class PostgresSupplierRepository implements SupplierRepository {
       // Столбец `is_draft` (миграция 031) больше не пишется и не читается: черновиков нет,
       // старые черновики считаются боевыми (миграция 042 сбрасывает флаг у существующих строк).
       await replaceFullLists(tx, card.id, card);
+      // Пометки «из интернета» (patch-172, миграция 029): отдельный столбец; нет - NULL.
+      await tx.query('UPDATE suppliers SET web_marks = $2::jsonb WHERE id = $1', [
+        card.id,
+        card.webMarks === undefined ? null : JSON.stringify(card.webMarks),
+      ]);
       await tx.query('DELETE FROM supplier_contacts WHERE supplier_id = $1', [card.id]);
       // Контакты и заметки - по одному запросу на пачку (jsonb_array_elements), а не по запросу
       // на строку: заметок бывает до сотен, а транзакция держит advisory-блокировку карточки.
@@ -692,6 +704,20 @@ async function insertNotes(
 }
 
 /** Карточки по id (в порядке ids): пять запросов на пачку, без запроса на каждую карточку. */
+/**
+ * Пометки «из интернета» из столбца `web_marks` (patch-172). Неверная запись не ломает чтение
+ * карточки: пропускается (пометки нет - поле показывается как обычное).
+ */
+function readWebMarks(raw: unknown): WebMark[] {
+  if (typeof raw !== 'string' || raw === '') return [];
+  try {
+    const parsed = z.array(webMarkSchema).safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : [];
+  } catch {
+    return [];
+  }
+}
+
 async function loadCards(db: PgClient, ids: readonly string[]): Promise<SupplierCard[]> {
   if (ids.length === 0) return [];
   const idList = jsonParam(ids);
@@ -702,6 +728,8 @@ async function loadCards(db: PgClient, ids: readonly string[]): Promise<Supplier
   const supplierRows = parseRows(cardRow, rawRows);
   const fullById = new Map<string, SupplierFullParts>();
   for (const raw of rawRows) fullById.set(String(raw['id']), readFullColumns(raw));
+  const marksById = new Map<string, WebMark[]>();
+  for (const raw of rawRows) marksById.set(String(raw['id']), readWebMarks(raw['web_marks']));
   const lists = await loadFullLists(db, idList);
   const contactRows = parseRows(
     contactRow,
@@ -757,7 +785,9 @@ async function loadCards(db: PgClient, ids: readonly string[]): Promise<Supplier
       ...(lists.entities.has(id) ? { legalEntities: lists.entities.get(id) } : {}),
       ...(lists.materials.has(id) ? { materials: lists.materials.get(id) } : {}),
     };
-    cards.push(toCard(row, contacts.get(id) ?? [], notes.get(id) ?? [], full));
+    const card = toCard(row, contacts.get(id) ?? [], notes.get(id) ?? [], full);
+    const marks = marksById.get(id) ?? [];
+    cards.push(marks.length === 0 ? card : { ...card, webMarks: marks });
   }
   return cards;
 }

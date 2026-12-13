@@ -1,0 +1,12 @@
+--- src/adapters/memory/repositories.owned.ts
++++ src/adapters/memory/repositories.owned.ts
+@@ -190,6 +190,9 @@
+       weaknesses: card.weaknesses,
+       defectRatePercent: card.defectRatePercent,
+       ...pickFullParts(card),
++      ...(card.webMarks === undefined
++        ? {}
++        : { webMarks: card.webMarks.map((mark) => ({ ...mark })) }),
+     };
+     const record = { supplier, parts: cloneParts(parts) };
+     this.items.set(card.id, record);

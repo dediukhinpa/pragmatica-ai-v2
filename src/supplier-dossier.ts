@@ -279,6 +279,28 @@ async function collectWeb(
   }
 }
 
+/**
+ * Сводка записи в карточки (patch-172) отдельной строкой в чат: у скольких записано и у
+ * скольких нет. Нет записи или сбой - молча: досье уже отправлено.
+ */
+async function sendWriteSummary(
+  deps: OrderCalcDeps,
+  context: ToolContext,
+  requestId: string,
+  entries: readonly ShortlistEntry[],
+  key: string,
+): Promise<void> {
+  try {
+    const summary = await deps.supplierListFill?.summaryFor?.(context, requestId, entries);
+    if (summary === undefined) return;
+    await deps.chat.reply(context.threadId, { text: summary }, joinKey(key, 'summary'));
+  } catch (error) {
+    deps.log?.(SUPPLIER_DOSSIER_WEB_FAILED_EVENT, {
+      code: isDomainError(error) ? error.code : 'unexpected',
+    });
+  }
+}
+
 /** Текст хода для истории: что отправлено, без значений. */
 export function dossierNote(suppliers: number, cards: number): string {
   return (
@@ -331,6 +353,9 @@ export const sendSupplierDossier = defineTool<
       const wanted = [...new Set(proposal.entries.map((entry) => entry.supplierId))].filter(
         isCardId,
       );
+      // patch-172: сначала дозаполнение (оно пишет в пустые поля карточек), затем карточки -
+      // в файле они уже с записанным и его пометками.
+      const web = await collectWeb(deps, context, requestId, proposal.entries);
       const cards = wanted.length === 0 ? [] : await deps.suppliers.getCards(wanted);
       const byId = new Map(cards.map((card) => [card.id, card]));
       // В файл - только карточки показанного списка и в его порядке: лишнее из репозитория
@@ -338,7 +363,6 @@ export const sendSupplierDossier = defineTool<
       const ordered = wanted.flatMap((id) => byId.get(id) ?? []);
       ids = ordered.map((card) => card.id);
       const label = await requestLabel(deps, requestId);
-      const web = await collectWeb(deps, context, requestId, proposal.entries);
       const sheets = buildDossierSheets({ proposal, label, cards: ordered, web });
       const name = `${FILE_PREFIX}${(label ?? requestId).replace(FILE_NAME_FORBIDDEN, '_')}`;
       const fileName = `${name}.${SUMMARY_FILE_FORMAT}`;
@@ -352,6 +376,7 @@ export const sendSupplierDossier = defineTool<
         { name: file.fileName, mimeType: file.mimeType, content: file.bytes },
         key,
       );
+      await sendWriteSummary(deps, context, requestId, proposal.entries, key);
       const suppliers = proposal.entries.length;
       // В историю треда - запись об отправке без значений.
       context.noteShown?.(dossierNote(suppliers, ordered.length));

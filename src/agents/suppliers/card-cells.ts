@@ -11,6 +11,11 @@ import {
   SUPPLIER_STATUS_LABELS,
   cardStatuses,
   type SupplierCard,
+  WEB_FILL_NOTE,
+  isWebFillContact,
+  webMarkNote,
+  webMarkOf,
+  type WebMarkField,
 } from '../../kit/domain/supplier-card';
 import { VAT_MODE_LABELS } from '../../kit/domain/supplier-card-values';
 import type { TableCell } from '@business-ai/core';
@@ -51,6 +56,25 @@ function label<K extends string>(
   value: K | undefined,
 ): TableCell {
   return value === undefined ? null : labels[value];
+}
+
+/**
+ * Ячейка сайта или срока; записанное дозаполнением из интернета и не исправленное человеком -
+ * с пометкой «из интернета, не проверено», страницей и датой (174). Загрузка такую ячейку не
+ * берёт (`import-row.ts`), пока сотрудник не уберёт пометку.
+ */
+function webMarked(card: SupplierCard, field: WebMarkField, value: string | undefined): TableCell {
+  const shown = text(value);
+  const mark = webMarkOf(card, field);
+  return shown === null || mark === undefined ? shown : `${shown} (${webMarkNote(mark)})`;
+}
+
+/** Ячейка основного контакта: контакт из интернета, не проверенный сотрудником, - с пометкой. */
+function contactCell(card: SupplierCard, value: string | undefined): TableCell {
+  const shown = text(value);
+  const contact = primaryContact(card);
+  if (shown === null || contact === undefined || !isWebFillContact(contact)) return shown;
+  return `${shown} (${WEB_FILL_NOTE})`;
 }
 
 /** Основной контакт: помеченный, иначе первый (одна строка файла - один контакт). */
@@ -104,11 +128,11 @@ const READERS: Readonly<Record<SupplierColumnKey, CellReader>> = {
   correspondentAccount: (card) => text(card.correspondentAccount),
   directorName: (card) => text(card.directorName),
   foundedYear: (card) => card.foundedYear ?? null,
-  website: (card) => text(card.website),
+  website: (card) => webMarked(card, 'website', card.website),
   contactName: (card) => text(primaryContact(card)?.fullName),
   contactPosition: (card) => text(primaryContact(card)?.position),
-  phone: (card) => text(primaryContact(card)?.phone),
-  email: (card) => text(primaryContact(card)?.email),
+  phone: (card) => contactCell(card, primaryContact(card)?.phone),
+  email: (card) => contactCell(card, primaryContact(card)?.email),
   messenger: (card) => text(primaryContact(card)?.messenger),
   contactRoles: (card) =>
     list((primaryContact(card)?.roles ?? []).map((role) => CONTACT_ROLE_LABELS[role])),
@@ -123,7 +147,7 @@ const READERS: Readonly<Record<SupplierColumnKey, CellReader>> = {
   payment: (card) => text(card.terms.payment),
   paymentNotes: (card) => text(card.paymentNotes),
   vat: vatCell,
-  leadTime: (card) => text(card.terms.leadTime),
+  leadTime: (card) => webMarked(card, 'leadTime', card.terms.leadTime),
   delivery: (card) => text(card.terms.delivery),
   freeDelivery: (card) => text(card.freeDelivery),
   documentFlow: (card) => label(DOCUMENT_FLOW_LABELS, card.documentFlow),

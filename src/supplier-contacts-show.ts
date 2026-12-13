@@ -10,6 +10,9 @@ import {
 import type { AgentDeclaration, AnyToolDefinition, ToolContext } from '@business-ai/core';
 import {
   CONTACT_ROLE_LABELS,
+  WEB_FILL_NOTE,
+  WEB_FILL_SOURCE_PREFIX,
+  isWebFillContact,
   primaryContact,
   type SupplierCard,
   type SupplierContact,
@@ -47,7 +50,10 @@ function contactLine(contact: SupplierContact): string {
     contact.messenger === undefined ? undefined : `мессенджер ${contact.messenger}`,
   ].filter((part): part is string => part !== undefined && part !== '');
   const head = who.length === 0 ? 'Контакт' : who.join(', ');
-  return `• ${head}${contact.isPrimary ? ' (основной)' : ''}: ${ways.join('; ')}`;
+  // patch-172: контакт из интернета без проверки сотрудником - с пометкой и источником.
+  const from = (contact.source ?? '').slice(WEB_FILL_SOURCE_PREFIX.length);
+  const note = isWebFillContact(contact) ? ` (${WEB_FILL_NOTE}: ${from})` : '';
+  return `• ${head}${contact.isPrimary ? ' (основной)' : ''}: ${ways.join('; ')}${note}`;
 }
 
 /** Сообщение с контактами карточки: основной первым; контакты без способов связи не печатаются. */

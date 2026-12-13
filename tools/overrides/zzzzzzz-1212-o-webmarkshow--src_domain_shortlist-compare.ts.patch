@@ -1,0 +1,37 @@
+--- src/domain/shortlist-compare.ts
++++ src/domain/shortlist-compare.ts
+@@ -625,6 +625,11 @@
+   hasContacts: boolean;
+   hasCity: boolean;
+   hasLeadTime: boolean;
++  /**
++   * Что из site и leadTime записано в карточку из интернета и человеком не проверено
++   * (patch-172, `cardWebMarks` строки). Нет поля - таких нет.
++   */
++  unverified?: Array<'site' | 'leadTime'> | undefined;
+ }
+ 
+ /** Позиция заявки с кодом для модели. */
+@@ -816,6 +821,14 @@
+     const site = siteOf(entry);
+     const specialization = textForModel(entry.specialization, COMPARE_SPECIALIZATION_MAX_CHARS);
+     const city = textForModel(entry.city ?? entry.webEnrichment?.city, COMPARE_CITY_MAX_CHARS);
++    // Пометка идёт за значением: сайт - только если показан сайт карточки, а не найденный иначе.
++    const marks = entry.cardWebMarks ?? [];
++    const unverified = [
++      ...(site !== undefined && entry.website !== undefined && marks.includes('website')
++        ? (['site'] as const)
++        : []),
++      ...(leadTime !== undefined && marks.includes('leadTime') ? (['leadTime'] as const) : []),
++    ];
+     return {
+       id,
+       source: sourceLabel(entry),
+@@ -834,6 +847,7 @@
+       hasContacts: hasContactsOf(entry),
+       hasCity: hasCityOf(entry),
+       hasLeadTime: leadTime !== undefined,
++      ...(unverified.length === 0 ? {} : { unverified }),
+     };
+   });
+   const list = [...positions.values()];

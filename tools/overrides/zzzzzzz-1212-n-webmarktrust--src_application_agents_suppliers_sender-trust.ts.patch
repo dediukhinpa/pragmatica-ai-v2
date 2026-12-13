@@ -1,0 +1,24 @@
+--- src/application/agents/suppliers/sender-trust.ts
++++ src/application/agents/suppliers/sender-trust.ts
+@@ -1,4 +1,9 @@
+-import { checkedContacts, normalizeEmail, type SupplierCard } from '../../../domain/supplier-card';
++import {
++  checkedContacts,
++  normalizeEmail,
++  webMarkOf,
++  type SupplierCard,
++} from '../../../domain/supplier-card';
+ import { FREE_MAIL_DOMAINS, emailDomain } from './mail-domains';
+ 
+ /**
+@@ -83,7 +88,9 @@
+     const domain = emailDomain(address);
+     if (domain !== '' && !FREE_MAIL_DOMAINS.has(domain)) domains.add(domain);
+   }
+-  return { addresses, emailDomains: [...domains], websiteHost: hostOf(card.website) };
++  // patch-172: сайт, записанный из интернета, доверия тоже не даёт, пока его не подтвердили.
++  const website = webMarkOf(card, 'website') === undefined ? card.website : undefined;
++  return { addresses, emailDomains: [...domains], websiteHost: hostOf(website) };
+ }
+ 
+ /**
