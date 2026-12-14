@@ -24,7 +24,8 @@ import { resolveRenderContext } from './contract-number';
 import { DEAL_REF_FIELD, buildRenderData, outputFileName } from './render-data';
 import { assertTemplateOwnSideMatches } from './own-requisites';
 import { applyOwnSignatory } from './own-signatory';
-import { applySellerNoSeal } from './seller-seal';
+import { applySellerNoSeal, sellerNoSealOf } from './seller-seal';
+import { withSignatureBlock } from '../../signature-block';
 import { readAllowedTemplate } from './template-access';
 import { contractTemplateByPath, isNdaTemplatePath } from './template-registry';
 import { isSystemContractDate } from './issue-date';
@@ -408,7 +409,7 @@ export const handoffForReview = defineTool<HandoffInput, HandoffOutput, Document
     // Пропуски не останавливают передачу: на их месте маркеры [ЗАПОЛНИТЬ: ...], а список
     // уходит в чек-лист и в начало сообщения. Статус остаётся «ожидает проверки».
     const filled = fillTemplateGaps(template.path, data, doc, deps.templatesPrefix);
-    const rendered = await renderWithMarkers(
+    const drawn = await renderWithMarkers(
       deps.renderer,
       {
         template: { kind: 'bytes', content: template.content },
@@ -417,9 +418,24 @@ export const handoffForReview = defineTool<HandoffInput, HandoffOutput, Document
       },
       filled,
     );
+    // «Подписи Сторон» без блока под ними: таблицу подписей добавляет код.
+    const rendered = await withSignatureBlock(
+      deps,
+      drawn,
+      {
+        templatePath: template.path,
+        document: doc,
+        data: filled.data,
+        counterpartySeal: !sellerNoSealOf(doc),
+      },
+      context.signal,
+    );
     const file = rendered.file;
     // Предупреждения сборки (лишние ключи модели) - в тот же список проверяющему.
     warnings.push(...filled.warnings);
+    // Сверх них сборка могла добавить своё (блок подписей не проверен) - тоже проверяющему.
+    const added = rendered.warnings.slice(filled.warnings.length);
+    warnings.push(...added.map((message) => warningIssue('signature_block', message)));
     // Подтверждённые кнопкой веб-поля берутся из состояния; неподтверждённые уже в warnings.
     const web = await webFieldsStatus(doc, deps, context.threadId);
     const checklist = markEmployeeItems(

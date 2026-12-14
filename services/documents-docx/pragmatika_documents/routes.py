@@ -59,6 +59,7 @@ from pragmatika_documents.docx_amend import (
 from pragmatika_documents.docx_appendix import extract_appendix
 from pragmatika_documents.docx_pages import document_pages
 from pragmatika_documents.docx_seal import remove_supplier_seal
+from pragmatika_documents.docx_signature_block import SignatureParty, add_signature_block
 from pragmatika_documents.docx_signatory import SignatoryForms, replace_signatory
 from pragmatika_documents.docx_specification import (
     SpecificationDeal,
@@ -87,6 +88,8 @@ ROUTE_PARTY_BLOCK = "/docx/party-block"
 ROUTE_REPLACE_SIGNATORY = "/docx/replace-signatory"
 # «М.П.» стороны поставщика в шаблоне - по просьбе сотрудника (у ИП печати может не быть).
 ROUTE_REMOVE_SEAL = "/docx/remove-seal"
+# Блок подписей под «Подписи Сторон», если в заполненном документе его нет.
+ROUTE_SIGNATURE_BLOCK = "/docx/signature-block"
 ROUTE_CLASSIFY = "/docx/classify"
 ROUTE_PAGES = "/docx/pages"
 # Префикс общий с остальными проектными ручками: по нему их отличают проверки выкатки.
@@ -107,6 +110,7 @@ DOCX_ROUTES = (
     ROUTE_PARTY_BLOCK,
     ROUTE_REPLACE_SIGNATORY,
     ROUTE_REMOVE_SEAL,
+    ROUTE_SIGNATURE_BLOCK,
     ROUTE_CLASSIFY,
     ROUTE_PAGES,
     ROUTE_PRICE_COLUMN,
@@ -122,6 +126,8 @@ ERR_REGISTRY_FETCH = "registry_fetch_failed"
 ERR_REGISTRY_FORMAT = "registry_format"
 ERR_BAD_REQUEST = "bad_request"
 MAX_SIGNATORY_FORM_CHARS = 200
+# Строка блока подписей (наименование, должность, ФИО).
+MAX_SIGNATURE_LINE_CHARS = 500
 MAX_COLUMN_TITLE_CHARS = 100
 MAX_PRICE_FACTOR = 100
 # Пределы запроса новых ручек; смысл значений проверяют сами операции.
@@ -218,6 +224,28 @@ class RemoveSealParams(BaseModel):
 
 class RemoveSealRequest(RemoveSealParams):
     """Тело /docx/remove-seal: шаблон договора, спецификации или NDA."""
+
+    content_base64: str
+
+
+class SignaturePartyModel(BaseModel):
+    """Сторона в блоке подписей: готовые строки (значение или маркер пропуска)."""
+
+    name: str = Field(min_length=1, max_length=MAX_SIGNATURE_LINE_CHARS)
+    position: str = Field(min_length=1, max_length=MAX_SIGNATURE_LINE_CHARS)
+    signatory: str = Field(min_length=1, max_length=MAX_SIGNATURE_LINE_CHARS)
+
+
+class SignatureBlockParams(BaseModel):
+    """Параметры /docx/signature-block без файла: стороны и нужна ли «М.П.» контрагента."""
+
+    own: SignaturePartyModel
+    counterparty: SignaturePartyModel
+    counterparty_seal: bool = True
+
+
+class SignatureBlockRequest(SignatureBlockParams):
+    """Тело /docx/signature-block: заполненный договор или NDA и стороны."""
 
     content_base64: str
 
@@ -570,6 +598,38 @@ def register_docx_routes(
 
         return await _guarded(
             file_route(request, RemoveSealRequest, RemoveSealParams, decode_docx, run, gate)
+        )
+
+    @app.post(ROUTE_SIGNATURE_BLOCK)
+    async def signature_block_route(request: Request) -> Response:
+        """Добавляет блок подписей под «Подписи Сторон», где его нет (`docx_signature_block`).
+
+        Ответ `{file_name, mime_type, content_base64, headings, added}`; значений нет.
+        """
+
+        def run(
+            data: Source, body: SignatureBlockParams, _sink: BinaryIO | None
+        ) -> dict[str, Any]:
+            prepared = prepare_docx(read_all(data), cfg.limits)
+            result = add_signature_block(
+                prepared.content,
+                SignatureParty(**body.own.model_dump()),
+                SignatureParty(**body.counterparty.model_dump()),
+                cfg.limits,
+                body.counterparty_seal,
+            )
+            return {
+                "file_name": "document.docx",
+                "mime_type": DOCX_MIME,
+                "headings": result.report.headings,
+                "added": result.report.added,
+                RESULT_CONTENT_KEY: result.content,
+            }
+
+        return await _guarded(
+            file_route(
+                request, SignatureBlockRequest, SignatureBlockParams, decode_docx, run, gate
+            )
         )
 
     @app.post(ROUTE_CLASSIFY)

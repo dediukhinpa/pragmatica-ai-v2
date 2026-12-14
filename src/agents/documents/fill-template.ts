@@ -9,7 +9,8 @@ import { resolveRenderContext } from './contract-number';
 import { buildRenderData, outputFileName } from './render-data';
 import { assertTemplateOwnSideMatches } from './own-requisites';
 import { applyOwnSignatory } from './own-signatory';
-import { applySellerNoSeal } from './seller-seal';
+import { applySellerNoSeal, sellerNoSealOf } from './seller-seal';
+import { withSignatureBlock } from '../../signature-block';
 import { readAllowedTemplate } from './template-access';
 
 interface FillTemplateInput {
@@ -68,7 +69,7 @@ export const fillTemplate = defineTool<FillTemplateInput, FillTemplateOutput, Do
     // Пропуски не останавливают сборку: на их месте маркеры [ЗАПОЛНИТЬ: ...], сотрудник
     // видит их в файле и в списке и заполняет до подписания.
     const filled = fillTemplateGaps(template.path, data, input.document, deps.templatesPrefix);
-    const rendered = await renderWithMarkers(
+    const drawn = await renderWithMarkers(
       deps.renderer,
       {
         template: { kind: 'bytes', content: template.content },
@@ -76,6 +77,18 @@ export const fillTemplate = defineTool<FillTemplateInput, FillTemplateOutput, Do
         outputName: outputFileName(resolved.document),
       },
       filled,
+    );
+    // «Подписи Сторон» без блока под ними: таблицу подписей добавляет код.
+    const rendered = await withSignatureBlock(
+      deps,
+      drawn,
+      {
+        templatePath: template.path,
+        document: input.document,
+        data: filled.data,
+        counterpartySeal: !sellerNoSealOf(input.document),
+      },
+      context.signal,
     );
     const file = rendered.file;
     return {

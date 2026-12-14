@@ -2314,6 +2314,7 @@ measure() {
     -v "$SRC/src/card-fit-check.ts:/app/project/src/card-fit-check.ts:ro" \
     -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro" \
     -v "$SRC/src/shortlist-place.ts:/app/project/src/shortlist-place.ts:ro" \
+    -v "$SRC/src/signature-block.ts:/app/project/src/signature-block.ts:ro" \
     -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro" \
     -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro" \
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
@@ -2687,6 +2688,7 @@ measure() {
     -v "$SRC/src/card-fit-check.ts:/app/project/src/card-fit-check.ts:ro" \
     -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro" \
     -v "$SRC/src/shortlist-place.ts:/app/project/src/shortlist-place.ts:ro" \
+    -v "$SRC/src/signature-block.ts:/app/project/src/signature-block.ts:ro" \
     -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro" \
     -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro" \
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \

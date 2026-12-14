@@ -163,6 +163,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/card-fit-check.ts',
   'src/product-phrase.ts',
   'src/shortlist-place.ts',
+  'src/signature-block.ts',
   'src/supplier-list-format.ts',
   'src/supplier-form-intent.ts',
   'src/supplier-industry-sites.ts',

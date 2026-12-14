@@ -18,7 +18,8 @@ import { resolveRenderContext } from './contract-number';
 import { buildRenderData, outputFileName } from './render-data';
 import { assertTemplateOwnSideMatches } from './own-requisites';
 import { applyOwnSignatory } from './own-signatory';
-import { applySellerNoSeal } from './seller-seal';
+import { applySellerNoSeal, sellerNoSealOf } from './seller-seal';
+import { withSignatureBlock } from '../../signature-block';
 import { readAllowedTemplate } from './template-access';
 import { classifySupplierDocument } from './supplier-checks';
 import { isSystemContractDate, withIssueDate } from './issue-date';
@@ -181,7 +182,7 @@ export const saveDocument = defineTool<SaveDocumentInput, SaveDocumentOutput, Do
     const data = buildRenderData(resolved.document, resolved.options);
     // Пропуски не останавливают выдачу: на их месте маркеры [ЗАПОЛНИТЬ: ...].
     const filled = fillTemplateGaps(template.path, data, input.document, deps.templatesPrefix);
-    const rendered = await renderWithMarkers(
+    const drawn = await renderWithMarkers(
       deps.renderer,
       {
         template: { kind: 'bytes', content: template.content },
@@ -189,6 +190,18 @@ export const saveDocument = defineTool<SaveDocumentInput, SaveDocumentOutput, Do
         outputName: outputFileName(resolved.document),
       },
       filled,
+    );
+    // «Подписи Сторон» без блока под ними: таблицу подписей добавляет код.
+    const rendered = await withSignatureBlock(
+      deps,
+      drawn,
+      {
+        templatePath: template.path,
+        document: input.document,
+        data: filled.data,
+        counterpartySeal: !sellerNoSealOf(input.document),
+      },
+      context.signal,
     );
     const file = rendered.file;
     const key = saveDocumentKey(input);
