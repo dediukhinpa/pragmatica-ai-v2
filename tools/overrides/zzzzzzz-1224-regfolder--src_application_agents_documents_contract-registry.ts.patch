@@ -1,0 +1,174 @@
+--- src/application/agents/documents/contract-registry.ts
++++ src/application/agents/documents/contract-registry.ts
+@@ -30,6 +30,7 @@
+ 
+ /** Таймаут получения списка файлов корня при поиске, мс: зависшая шара не вешает ход агента. */
+ const SEARCH_LIST_TIMEOUT_MS = 20_000;
++const MS_PER_SECOND = 1000;
+ 
+ /** Сколько имён каталогов показываем в сообщении об отказе (только имена, без файлов). */
+ const MAX_REPORTED_DIRS = 40;
+@@ -56,7 +57,9 @@
+   const match = /^(files|templates):(.*)$/.exec(text);
+   if (match === null) return undefined;
+   const dir = (match[2] ?? '').replaceAll('\\', '/').split('/').filter((part) => part !== '');
+-  if (dir.length === 0 || dir.includes('..') || dir.includes('.')) return undefined;
++  if (dir.length === 0 || dir.includes('..') || dir.includes('.') || text.includes('\0')) {
++    return undefined;
++  }
+   if ((match[2] ?? '').trim().startsWith('/')) return undefined;
+   return { root: match[1] as RegistryRoot, dir: dir.join('/') };
+ }
+@@ -193,7 +196,11 @@
+   let timer: ReturnType<typeof setTimeout> | undefined;
+   const timeout = new Promise<never>((_, reject) => {
+     timer = setTimeout(
+-      () => reject(new DomainError('external_failure', 'список файлов не получен за отведённое время')),
++      () => {
++        const seconds = SEARCH_LIST_TIMEOUT_MS / MS_PER_SECOND;
++        const message = `список файлов не получен за ${seconds} с`;
++        reject(new DomainError('external_failure', message));
++      },
+       SEARCH_LIST_TIMEOUT_MS,
+     );
+   });
+@@ -207,6 +214,19 @@
+ interface RootListing {
+   entries?: FileEntry[];
+   error?: string;
++  /** Заданной папки на диске нет (а не сбой чтения). */
++  absent?: boolean;
++}
++
++/** Отказ листинга своими словами: системный текст ошибки наружу не идёт, только код домена. */
++function listFailure(error: unknown): string {
++  return error instanceof DomainError ? error.message : 'сбой чтения диска';
++}
++
++/** Ошибка «такой папки нет» от файловой системы. */
++function isAbsentDir(error: unknown): boolean {
++  const code = (error as { code?: unknown } | null)?.code;
++  return code === 'ENOENT' || code === 'ENOTDIR';
+ }
+ 
+ interface Candidate extends RegistryLocation {
+@@ -248,16 +268,20 @@
+ 
+ /** Что сказать сотруднику, если реестр не прочитан: где искали и какие каталоги видны. */
+ function searchReport(search: z.infer<typeof searchSchema>): string {
++  if (search.configuredPath !== undefined) {
++    return (
++      `Реестр не найден: читали только папку CONTRACT_REGISTRY_PATH=${search.configuredPath}. ` +
++      'Назови сотруднику, где искали. Оператору: проверить, что папка есть и реестр лежит в ' +
++      'ней или в подпапке «Реестры договоров <год>».'
++    );
++  }
+   const roots = search.roots.map((item) => {
+     const state = item.listed ? `каталоги: ${item.topDirs.join(', ') || 'нет'}` : 'не прочитан';
+     return `корень ${ROOT_LABEL[item.root]} (${item.root}) - ${state}`;
+   });
+-  const configured =
+-    search.configuredPath === undefined
+-      ? 'CONTRACT_REGISTRY_PATH не задан'
+-      : `CONTRACT_REGISTRY_PATH=${search.configuredPath} не дал результата`;
+   return (
+-    `Папка «${CONTRACT_REGISTRY_DIR}» с нужным реестром не найдена: ${configured}; искали в ` +
++    `Папка «${CONTRACT_REGISTRY_DIR}» с нужным реестром не найдена: CONTRACT_REGISTRY_PATH не задан; ` +
++    `искали в ` +
+     `корнях на глубину ${search.maxDepth} (просмотрено каталогов: ${search.scannedDirs}). ` +
+     `${roots.join('; ')}. Назови сотруднику, где искали. Оператору: положить реестр в папку ` +
+     `«${CONTRACT_REGISTRY_DIR}» в каталоге шаблонов или задать CONTRACT_REGISTRY_PATH ` +
+@@ -320,10 +344,14 @@
+   const sheets: RegistrySheet[] = [];
+   const configured = parseContractRegistryPath(deps.contractRegistryPath);
+   const configuredText = (deps.contractRegistryPath ?? '').trim();
+-  const sources: Partial<Record<RegistryRoot, FileSource>> = {
++  const all: Partial<Record<RegistryRoot, FileSource>> = {
+     templates: deps.files,
+     ...(deps.registryFiles === undefined ? {} : { files: deps.registryFiles }),
+   };
++  // Путь задан - читаем ТОЛЬКО эту папку: обход всего диска не укладывается в таймаут.
++  const only = configured === undefined ? undefined : (deps.registryFolder ?? all[configured.root]);
++  const sources: Partial<Record<RegistryRoot, FileSource>> =
++    configured === undefined ? all : only === undefined ? {} : { [configured.root]: only };
+   // Реестры только читаем: list/read, записи на диск нет.
+   const listings = new Map<RegistryRoot, RootListing>();
+   const candidates: Candidate[] = [];
+@@ -335,12 +363,19 @@
+     try {
+       const entries = await listWithTimeout(source);
+       listings.set(root, { entries });
++      if (configured !== undefined) continue;
+       const scan = scanDirs(root, entries);
+       candidates.push(...scan.found);
+       topDirs.set(root, scan.topDirs);
+       scannedDirs += scan.scanned;
+     } catch (error) {
+-      listings.set(root, { error: readFailure(CONTRACT_REGISTRY_DIR, error) });
++      if (configured !== undefined && isAbsentDir(error)) {
++        listings.set(root, { entries: [], absent: true });
++        continue;
++      }
++      const where = configured === undefined ? `корень ${ROOT_LABEL[root]}` : 'папку реестров';
++      const named = configured === undefined ? where : `${where} «${configured.dir}»`;
++      listings.set(root, { error: `${named} не удалось прочитать: ${listFailure(error)}` });
+     }
+   }
+   // Порядок: заданный путь, затем найденные папки: меньшая глубина и корень шаблонов раньше.
+@@ -350,10 +385,13 @@
+       ROOT_ORDER.indexOf(a.root) - ROOT_ORDER.indexOf(b.root) ||
+       a.dir.localeCompare(b.dir),
+   );
+-  if (configured !== undefined) candidates.unshift({ ...configured, depth: 0 });
+-  const listError = [...listings.values()].every((item) => item.entries === undefined)
+-    ? [...listings.values()].map((item) => item.error ?? '').find((text) => text !== '')
+-    : undefined;
++  if (configured !== undefined) candidates.push({ ...configured, depth: 0 });
++  const failures = [...listings.values()].flatMap((item) => item.error ?? []).join('; ');
++  const listError =
++    failures !== '' && [...listings.values()].every((item) => item.entries === undefined)
++      ? failures
++      : undefined;
++  const absent = [...listings.values()].some((item) => item.absent === true);
+   let foundIn: string | undefined;
+   for (const entity of CONTRACT_REGISTRY_ENTITIES) {
+     for (const year of years) {
+@@ -378,6 +416,29 @@
+         break;
+       }
+       if (entry === undefined || source === undefined) {
++        // Часть корней не прочитана: «не найдена» утверждать нельзя.
++        if (failures !== '') {
++          registries.push({
++            entity,
++            year,
++            file: stem,
++            status: 'read_error',
++            reason: `${failures}; в прочитанном реестра нет`,
++          });
++          continue;
++        }
++        if (configured !== undefined) {
++          registries.push({
++            entity,
++            year,
++            file: stem,
++            status: 'not_found',
++            reason: absent
++              ? `папка реестров «${configured.dir}» не найдена на диске`
++              : `в папке реестров «${configured.dir}» нет файла «${stem}»`,
++          });
++          continue;
++        }
+         // Две разные причины: «папки нет нигде» и «папка есть, файла реестра в ней нет». Раньше
+         // всегда писали «в папке», и агент пересказывал «папка найдена», хотя её не было.
+         const folderExists = candidates.some((candidate) =>
+@@ -431,7 +492,7 @@
+     scannedDirs,
+     roots: ROOT_ORDER.filter((root) => sources[root] !== undefined).map((root) => ({
+       root,
+-      listed: listings.get(root)?.entries !== undefined,
++      listed: listings.get(root)?.entries !== undefined && listings.get(root)?.absent !== true,
+       topDirs: missing ? (topDirs.get(root) ?? []) : [],
+     })),
+   };
