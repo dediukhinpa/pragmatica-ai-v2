@@ -377,8 +377,7 @@ async function readRobots(
   base: string,
 ): Promise<RobotsRule[]> {
   const read = await readOne(host, context, new URL('/robots.txt', base).href);
-  // Разбирается тело файла: в `text` читатель склеивает строки в одну, и правил там не видно.
-  return 'page' in read ? robotsRules(read.page.html ?? read.page.text) : [];
+  return 'page' in read ? robotsRules(read.page.text) : [];
 }
 
 /**
