@@ -72,7 +72,7 @@ eval/cases/order-calc/order-calc-more-until-exhausted.json	a4a4739be03cc9d42c19d
 eval/cases/order-calc/order-calc-other-form-complete.json	6c5147df059cdee6b8e1c631f9e741ea3271dc2351fbb6a93dd221a9965d15b0
 eval/cases/order-calc/order-calc-other-no-task-link.json	cefd6633529cdd30d12f2f70872b2b46df00886678a3bb40022a9ced01eb8027
 eval/cases/order-calc/order-calc-other-one-question.json	4fd2dddfd52bb4dcb7bece2569fd5fa93b9bca1dbe332a578d2c1444894e618a
-eval/cases/order-calc/order-calc-phone-reply.json	3d07e514df2aff84c63a79db83b086af33166e77fc43a99fef7d818c3c570811
+eval/cases/order-calc/order-calc-phone-reply.json	117699ac1292a7ba406a54214dc5afcc6d265e3bf7579d4e13d7b0995da2a253
 eval/cases/order-calc/order-calc-prepare-text.json	95320e372930d731830c7666fed6e9c2ffbbfed389d09fee9562259025d631af
 eval/cases/order-calc/order-calc-session-price-changed.json	6134df0f9f0060b5fa2afadcf73a3149fc26e557e023ff798a2c55b01d6d6cc2
 eval/cases/order-calc/order-calc-session-recall-72h.json	3e3a9bc92651c2bada17215c916710473f8a690da6b8b491e9cbb50f8acd65bf

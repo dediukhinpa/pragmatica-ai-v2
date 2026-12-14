@@ -1,0 +1,55 @@
+--- src/application/agents/order-calc/shortlist-xlsx.ts
++++ src/application/agents/order-calc/shortlist-xlsx.ts
+@@ -6,7 +6,7 @@
+ import type { OrderCalcDeps } from './deps';
+ import { SUMMARY_FILE_FORMAT } from './deps';
+ import { requestLabel } from './request-title';
+-import { DEFAULT_REQUEST_LABEL, FOUND_LABEL, GOODS_UNCHECKED_NOTE, OFFERING_LABELS, SITE_BLOCKED_NOTES, UNCHECKED_NOTES, foundOnSites, kindsText, noArticlesText, offeringText, offeringsValue, shownArticleText, shownArticles } from './shortlist-message';
++import { DEFAULT_REQUEST_LABEL, FOUND_LABEL, GOODS_UNCHECKED_NOTE, OFFERING_LABELS, SITE_BLOCKED_NOTES, UNCHECKED_NOTES, foundOnSites, isContractSelection, kindsText, noArticlesText, offeringText, offeringsValue, shownArticleText, shownArticles } from './shortlist-message';
+ import { contactsText, leadTimeText, siteOf, sourceLabel, webContactsText, webMatchWarning } from './shortlist-message';
+ 
+ /**
+@@ -70,12 +70,14 @@
+  * (`shownArticles`). Строк нет: у готовой продукции - «нет данных», товары не проверены - так и
+  * сказано, у других видов ячейка пустая.
+  */
+-function articlesCell(entry: Entry): string {
++function articlesCell(entry: Entry, readyGoods: boolean): string {
+   const articles = shownArticles(entry);
+   if (articles.length === 0) return noArticlesText(entry) ?? '';
+   return articles
+     .slice(0, SHORTLIST_ARTICLES_MAX)
+-    .map((article) => shownArticleText(article, article.price.currency, { description: true }))
++    .map((article) =>
++      shownArticleText(article, article.price.currency, { description: true, readyGoods }),
++    )
+     .join(CELL_SEPARATOR);
+ }
+ 
+@@ -111,7 +113,7 @@
+ }
+ 
+ /** Строка таблицы одного поставщика; пустое сведение колонок ТЗ - «нет данных». */
+-function entryRow(entry: Entry, index: number): TableCell[] {
++function entryRow(entry: Entry, index: number, readyGoods: boolean): TableCell[] {
+   return [
+     index + 1,
+     entry.name,
+@@ -121,7 +123,7 @@
+     siteOf(entry)?.text ?? '',
+     notesCell(entry),
+     kindsText(entry.kinds, entry.kindUndetermined),
+-    articlesCell(entry),
++    articlesCell(entry, readyGoods),
+     offeringsCell(entry, 'contract'),
+     offeringsCell(entry, 'branding'),
+     entry.reason ?? shortlistReasonText(entry, false),
+@@ -160,7 +162,7 @@
+       name: SHORTLIST_SHEET_NAME,
+       columns: hasFound ? [...SHORTLIST_COLUMNS, FOUND_LABEL] : SHORTLIST_COLUMNS,
+       rows: proposal.entries.map((entry, index) => [
+-        ...entryRow(entry, index),
++        ...entryRow(entry, index, isContractSelection(proposal.supplyKind?.kind)),
+         ...(hasFound ? [textCell(found[index] ?? '')] : []),
+       ]),
+     },

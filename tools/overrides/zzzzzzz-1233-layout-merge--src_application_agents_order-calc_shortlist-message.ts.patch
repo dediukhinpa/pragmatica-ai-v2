@@ -1,6 +1,6 @@
 --- src/application/agents/order-calc/shortlist-message.ts
 +++ src/application/agents/order-calc/shortlist-message.ts
-@@ -18,6 +18,7 @@
+@@ -22,6 +22,7 @@
  import { SUPPLIER_KIND_LABELS, type SupplierKind } from '../../../domain/supplier-card-full';
  import { maskDigitSeries, redactTextRisks } from '@business-ai/core';
  import type { ChatBlock, ChatBlockRow } from '@business-ai/core';
@@ -8,7 +8,16 @@
  
  /**
   * Тексты шорт-листа для менеджера (ТЗ, разд. 4). Строит код, не модель: контакты поставщиков
-@@ -340,7 +341,7 @@
+@@ -85,7 +86,7 @@
+   { ...FULL_VIEW, articles: 1, descriptions: false },
+   { ...SHORT_VIEW, found: FOUND_SHORT, valueChars: 200 },
+   { ...SHORT_VIEW, valueChars: 60 },
+-  { ...SHORT_VIEW, valueChars: 30, requiredChars: 450 },
++  { ...SHORT_VIEW, valueChars: 30, requiredChars: 420 },
+ ];
+ 
+ /** Как показывать строку. */
+@@ -346,7 +347,7 @@
   * Срок поставки; со страницы сайта - с пометкой «ИЗ ИНТЕРНЕТА», из канала - «из Telegram-канала».
   * Срок, записанный в карточку из интернета, - с пометкой «из интернета, не проверено».
   */
@@ -17,7 +26,7 @@
    if (entry.leadTime !== undefined) {
      return cardWebNoted(entry, 'leadTime', marked(entry, 'leadTime', entry.leadTime));
    }
-@@ -351,7 +352,7 @@
+@@ -357,7 +358,7 @@
    if (details.length > 0) {
      return details
        .map((detail) => `${leadLabel(detail, forModel)}${webDetailText(detail, forModel)}`)
@@ -26,22 +35,16 @@
    }
    // Сайт не прочитан (защита, 403/429, таймаут, заглушка): это не «срока нет».
    return entry.siteBlocked === undefined || entry.siteBlocked === 'parked' ? '' : LEAD_UNREAD_TEXT;
-@@ -617,7 +618,13 @@
- export function articleText(
-   price: MarketPriceSample,
-   currency: string,
--  options: { description: boolean; forModel?: boolean; labelChars?: number | undefined },
-+  options: {
-+    description: boolean;
-+    forModel?: boolean;
-+    labelChars?: number | undefined;
-+    /** Между частями артикула; в чате - строки с «•». */
-+    separator?: string | undefined;
-+  },
- ): string {
-   const forModel = options.forModel === true;
-   const sku =
-@@ -655,30 +662,7 @@
+@@ -629,6 +630,8 @@
+   labelChars?: number | undefined;
+   /** Контрактный подбор: у цены `READY_GOODS_NOTE`. */
+   readyGoods?: boolean;
++  /** Между частями артикула; в чате - строки с «•». */
++  separator?: string | undefined;
+ }
+ 
+ /**
+@@ -678,30 +681,7 @@
        ? ARTICLE_LINK_MISSING
        : `${ARTICLE_LINK_LABEL}: ${articleLinkText(price.link, forModel)}`,
    );
@@ -73,7 +76,7 @@
  }
  
  /** Агент определял вид при шорт-листе и не определил (patch-143, Z6): сомнение, нет признаков. */
-@@ -703,6 +687,91 @@
+@@ -726,6 +706,94 @@
   */
  export const MAIN_TECHNOLOGIES_NOTE = 'технология в заявке не названа, основные технологии';
  
@@ -131,9 +134,12 @@
 +    return shown.length > 1 || !options.description ? named(offering, text) : text;
 +  });
 +  const rest = own.length - shown.length;
-+  if (rest > 0) prices.push(`и ещё ${rest}`);
++  // Приписка к последнему значению: отдельный пункт занял бы лишние строки лимита.
++  if (rest > 0) prices[prices.length - 1] = `${prices.at(-1) ?? NO_DATA}; и ещё ${rest}`;
 +  if (kind === 'branding' && entry.technologyMissing === true && shown.length > 0) {
-+    prices[0] = `${MAIN_TECHNOLOGIES_NOTE}: ${prices[0] ?? NO_DATA}`;
++    // Одно предложение - пометка перед ценой, несколько - отдельным первым пунктом.
++    if (shown.length > 1) prices.unshift(MAIN_TECHNOLOGIES_NOTE);
++    else prices[0] = `${MAIN_TECHNOLOGIES_NOTE}: ${prices[0] ?? NO_DATA}`;
 +  }
 +  const [priceLabel, descriptionLabel, termsLabel] = OFFERING_FIELD_LABELS[kind];
 +  const suffix = options.labelSuffix ?? '';
@@ -165,16 +171,7 @@
  /**
   * Почему предложений этого вида нет. Технология не названа - значит, в карточке нет ни одной
   * технологии нанесения (иначе показаны основные); названа - нет подходящей.
-@@ -753,7 +822,7 @@
- export function shownArticleText(
-   article: ShownArticle,
-   currency: string,
--  options: { description: boolean; forModel?: boolean; labelChars?: number | undefined },
-+  options: Parameters<typeof articleText>[2],
- ): string {
-   return noted(article.origin, articleText(article.price, currency, options));
- }
-@@ -767,32 +836,13 @@
+@@ -792,32 +860,13 @@
    return entry.kinds?.includes('stock') === true ? NO_ARTICLES_TEXT : undefined;
  }
  
@@ -210,7 +207,7 @@
  export const OFFERING_LABELS = [
    ['contract', 'Контрактная продукция'],
    ['branding', 'Нанесение'],
-@@ -891,7 +941,7 @@
+@@ -916,7 +965,7 @@
    const { view, moreInFile, forModel } = show;
    const fields: EntryField[] = [];
    const add = (label: string, value: string, extra: Partial<EntryField> = {}): void => {
@@ -219,7 +216,7 @@
      // Пустое значение всегда приглушено.
      fields.push({
        label,
-@@ -902,7 +952,7 @@
+@@ -927,7 +976,7 @@
      });
    };
    const required = (text: string): string => cutValue(text, view.requiredChars);
@@ -228,15 +225,16 @@
    add('Контакты', required(contactsText(entry) || webContactsText(entry)));
    add('Вид', kindsText(entry.kinds, entry.kindUndetermined));
    const kinds = entry.kinds ?? [];
-@@ -922,6 +972,7 @@
-         description: view.descriptions,
+@@ -948,6 +997,8 @@
          forModel,
          labelChars: view.valueChars,
-+        separator: '\n• ',
+         readyGoods: show.readyGoods === true,
++        // В сжатом показе (без описаний) - в строку: каждый знак в счёт предела.
++        separator: view.descriptions ? '\n• ' : '; ',
        }),
        link === undefined ? {} : { link },
      );
-@@ -930,25 +981,26 @@
+@@ -956,25 +1007,26 @@
    if (restArticles > 0) {
      add('Ещё артикулов', `${restArticles}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}`);
    }
@@ -276,7 +274,7 @@
    }
    // «Почему в списке» собирает код после обогащения (`reason`, пометки источника - у частей).
    // У прежних записей её нет или она сравнивала цену со средней: собирается по данным строки.
-@@ -979,10 +1031,13 @@
+@@ -1005,10 +1057,13 @@
  ): string[] {
    const sources = entry.sources.map((source) => sourceLabel(source)).join(', ');
    const notes = `${namedNote(entry)}${locationNote(entry)}`;

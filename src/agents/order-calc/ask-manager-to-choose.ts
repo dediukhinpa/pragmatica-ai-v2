@@ -168,7 +168,7 @@ function buildChoiceParts(
     groups.push(proposal.entries.slice(from, from + SHORTLIST_MAX_SIZE));
   }
   const shown = groups.map((group, index) =>
-    showSuppliers(group, index * SHORTLIST_MAX_SIZE, moreInFile),
+    showSuppliers(group, index * SHORTLIST_MAX_SIZE, moreInFile, proposal.supplyKind?.kind),
   );
   const shortened = shown.some((part) => part.shortened);
   const reminder = missingReminderLine(missing);

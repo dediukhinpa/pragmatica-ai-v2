@@ -1,0 +1,102 @@
+--- src/domain/shortlist-reason.ts
++++ src/domain/shortlist-reason.ts
+@@ -133,6 +133,9 @@
+     .sort((a, b) => (b.priceDate ?? '').localeCompare(a.priceDate ?? ''))[0];
+ }
+ 
++/** Пометка цен прайса, когда подбирают изготовителей на заказ (как у артикулов). */
++export const REASON_READY_GOODS_NOTE = 'готовое изделие из прайса';
++
+ /** Причина в строке поставщика, чьи товары модель не проверила (`goodsUnchecked`). */
+ export const UNCHECKED_GOODS_TEXT = 'найден в прайсах базы, товары не проверены';
+ 
+@@ -154,7 +157,11 @@
+ }
+ 
+ /** Главный факт: совпадение, цены и дата прайса либо где найден. */
+-function mainFact(entry: ShortlistEntry, singlePosition: boolean): string {
++function mainFact(
++  entry: ShortlistEntry,
++  singlePosition: boolean,
++  contractSelection: boolean,
++): string {
+   const samples = pricedSamples(entry);
+   if (samples.length === 0) return foundText(entry);
+   const shown = shownSamples(samples);
+@@ -173,7 +180,10 @@
+     ...(latest === undefined ? [] : priceDateNotes(latest.priceDate, latest.priceStale === true)),
+   ].filter((part): part is string => part !== undefined);
+   const coverage = coverageText(samples, singlePosition);
+-  const text = details.length === 0 ? coverage : `${coverage}: ${details.join(', ')}`;
++  const priced = details.length === 0 ? coverage : `${coverage}: ${details.join(', ')}`;
++  // Цена из прайса - не цена изготовления на заказ.
++  const ready = contractSelection && first?.origin === 'base';
++  const text = ready ? `${priced} (${REASON_READY_GOODS_NOTE})` : priced;
+   if (first?.origin === 'web') return withWebNote(text);
+   return first?.origin === 'telegram' ? withTelegramNote(text) : text;
+ }
+@@ -259,14 +269,15 @@
+   return dated.length === priced.length ? strictBest(dated, (a, b) => a > b) : undefined;
+ }
+ 
+-function peersOf(entries: readonly ShortlistEntry[]): Peers {
++function peersOf(entries: readonly ShortlistEntry[], contractSelection: boolean): Peers {
+   if (entries.length < PEERS_MIN) return {};
+   const only = (kind: 'contract' | 'branding'): ShortlistEntry | undefined => {
+     const found = entries.filter((entry) => offers(entry, kind));
+     return found.length === 1 ? found[0] : undefined;
+   };
+   return {
+-    cheapest: cheapestOf(entries),
++    // Цены готовых изделий для подбора на заказ не сравниваются.
++    cheapest: contractSelection ? undefined : cheapestOf(entries),
+     newest: newestOf(entries),
+     onlyContract: only('contract'),
+     onlyBranding: only('branding'),
+@@ -274,7 +285,12 @@
+ }
+ 
+ /** Факты строки: первый - главный (совпадение), дальше - что ещё интересно под запрос. */
+-function factsOf(entry: ShortlistEntry, singlePosition: boolean, peers: Peers): string[] {
++function factsOf(
++  entry: ShortlistEntry,
++  singlePosition: boolean,
++  peers: Peers,
++  contractSelection = false,
++): string[] {
+   const alone = (other: ShortlistEntry | undefined): string =>
+     other === entry ? ' (в этом списке только он)' : '';
+   const contract = offers(entry, 'contract')
+@@ -286,7 +302,7 @@
+     ? `может нанести логотип${technology}${alone(peers.onlyBranding)}`
+     : undefined;
+   return [
+-    mainFact(entry, singlePosition),
++    mainFact(entry, singlePosition, contractSelection),
+     peers.cheapest === entry ? 'самая низкая цена среди этих поставщиков' : undefined,
+     peers.newest === entry ? 'самый свежий прайс среди этих поставщиков' : undefined,
+     contract,
+@@ -332,10 +348,11 @@
+ export function shortlistReasonFacts(
+   entries: readonly ShortlistEntry[],
+   positionCount?: number | undefined,
++  contractSelection = false,
+ ): string[][] {
+   const single = (positionCount ?? positionsOf(entries)) <= 1;
+-  const peers = peersOf(entries);
+-  return entries.map((entry) => factsOf(entry, single, peers));
++  const peers = peersOf(entries, contractSelection);
++  return entries.map((entry) => factsOf(entry, single, peers, contractSelection));
+ }
+ 
+ /**
+@@ -345,7 +362,8 @@
+ export function withShortlistReasons(
+   entries: readonly ShortlistEntry[],
+   positionCount?: number | undefined,
++  contractSelection = false,
+ ): ShortlistEntry[] {
+-  const facts = shortlistReasonFacts(entries, positionCount);
++  const facts = shortlistReasonFacts(entries, positionCount, contractSelection);
+   return entries.map((entry, index) => ({ ...entry, reason: reasonOf(facts[index] ?? []) }));
+ }

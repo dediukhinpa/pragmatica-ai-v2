@@ -18,7 +18,7 @@ import { persistentThreadIds, type CallThreadIds } from './kit/adapters/litellm/
 import { completeWithSchema } from './kit/adapters/litellm/model-schema-call';
 import { answerTokenCeiling } from './kit/domain/model-answer';
 import type { ShortlistEntry } from './kit/domain/shortlist';
-import { shortlistReasonFacts } from './kit/domain/shortlist-reason';
+import { REASON_READY_GOODS_NOTE, shortlistReasonFacts } from './kit/domain/shortlist-reason';
 import { TELEGRAM_SOURCE_MARK } from './kit/domain/telegram-source';
 import { WEB_SOURCE_MARK } from './kit/domain/supplier-enrichment';
 
@@ -167,10 +167,10 @@ export function rejectReason(
   return undefined;
 }
 
-/** Пометка внешнего источника из фактов не должна пропасть из строки. */
+/** Пометка источника или готового изделия из фактов не должна пропасть из строки. */
 function keepSourceMarks(text: string, facts: readonly string[]): string {
   const source = facts.join(' ');
-  return [WEB_SOURCE_MARK, TELEGRAM_SOURCE_MARK]
+  return [WEB_SOURCE_MARK, TELEGRAM_SOURCE_MARK, REASON_READY_GOODS_NOTE]
     .filter((mark) => source.includes(mark) && !text.includes(mark))
     .reduce((out, mark) => `${out} (${mark})`, text);
 }
@@ -181,12 +181,14 @@ export interface ShortlistReasonWriter {
    * @param entries строки страницы с причинами, собранными кодом
    * @param positions позиций в заявке (для фактов)
    * @param signal отмена хода и его запас времени
+   * @param contractSelection подбирают на заказ: цены прайса подписаны готовым изделием
    * @returns те же строки; принятые тексты модели заменяют причину кода
    */
   write(
     entries: readonly ShortlistEntry[],
     positions: number | undefined,
     signal: ToolContext['signal'],
+    contractSelection?: boolean,
   ): Promise<ShortlistEntry[]>;
 }
 
@@ -205,8 +207,9 @@ export class ModelShortlistReasonWriter implements ShortlistReasonWriter {
     entries: readonly ShortlistEntry[],
     positions: number | undefined,
     signal: ToolContext['signal'],
+    contractSelection = false,
   ): Promise<ShortlistEntry[]> {
-    const facts = shortlistReasonFacts(entries, positions);
+    const facts = shortlistReasonFacts(entries, positions, contractSelection);
     const suppliers = entries.map((_entry, index) => ({
       key: `${KEY_PREFIX}${index + 1}`,
       facts: (facts[index] ?? []).map((fact) => maskDigitSeries(fact)),

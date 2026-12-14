@@ -32,7 +32,11 @@ import { pluralRu, type PluralForms } from '@business-ai/core';
 import { priceDateNotes } from '../../kit/domain/latest-price';
 import { type PriceVat } from '../../kit/domain/models';
 import { isChannelEntry } from '../../kit/domain/shortlist-compare';
-import { supplyKindLine } from '../../kit/domain/request-supply-kind';
+import {
+  supplyKindLine,
+  wantedSupplierKinds,
+  type RequestSupplyKind,
+} from '../../kit/domain/request-supply-kind';
 import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
 import { matchesLocation } from '../../kit/domain/shortlist-location';
 import { SHORTLIST_ARTICLES_IN_CHAT, plainForeignText } from '../../kit/domain/shortlist-articles';
@@ -126,6 +130,8 @@ interface ShowOptions {
   moreInFile: boolean;
   /** Текст для истории модели: чужие тексты маскируются. */
   forModel: boolean;
+  /** Контрактный подбор: цены прайса подписаны как готовое изделие. */
+  readyGoods?: boolean;
 }
 const DEFAULT_SHOW: ShowOptions = { view: FULL_VIEW, moreInFile: false, forModel: false };
 
@@ -633,6 +639,13 @@ export function vatCounterpartText(price: MarketPriceSample, currency: string): 
 export const ARTICLE_LINK_LABEL = 'карточка на сайте';
 /** Карточка артикула не найдена: сказано прямо, сайт поставщика остаётся отдельным полем. */
 export const ARTICLE_LINK_MISSING = 'ссылка на артикул: нет данных';
+/** Пометка цены из прайса в контрактном подборе: это не цена изготовления на заказ. */
+export const READY_GOODS_NOTE = 'готовое изделие из прайса';
+
+/** Нужна ли пометка `READY_GOODS_NOTE`: подбирают изготовителей на заказ. */
+export function isContractSelection(kind: RequestSupplyKind | undefined): boolean {
+  return kind !== undefined && wantedSupplierKinds(kind).product === 'contract';
+}
 
 /**
  * Ссылка на карточку артикула. Сотрудник видит адрес целиком; в историю модели идёт только сайт
@@ -644,6 +657,17 @@ function articleLinkText(link: string, forModel: boolean): string {
   return maskDigitSeries(cutValue(webDetailHost(link), HOST_MAX_CHARS));
 }
 
+/** Как показать артикул. */
+export interface ArticleTextOptions {
+  description: boolean;
+  forModel?: boolean;
+  labelChars?: number | undefined;
+  /** Контрактный подбор: у цены `READY_GOODS_NOTE`. */
+  readyGoods?: boolean;
+  /** Между частями артикула; в чате - строки с «•». */
+  separator?: string | undefined;
+}
+
 /**
  * Артикул готовой продукции (п.9): номер, товар, цена с НДС и без НДС, остаток с датой,
  * описание и ссылка на карточку артикула на сайте поставщика. Чего нет -
@@ -652,15 +676,10 @@ function articleLinkText(link: string, forModel: boolean): string {
 export function articleText(
   price: MarketPriceSample,
   currency: string,
-  options: {
-    description: boolean;
-    forModel?: boolean;
-    labelChars?: number | undefined;
-    /** Между частями артикула; в чате - строки с «•». */
-    separator?: string | undefined;
-  },
+  options: ArticleTextOptions,
 ): string {
   const forModel = options.forModel === true;
+  const ready = options.readyGoods === true ? ` (${READY_GOODS_NOTE})` : '';
   const sku =
     price.sku === undefined
       ? `артикул: ${NO_DATA}`
@@ -684,7 +703,7 @@ export function articleText(
   const unconfirmed = price.unconfirmed === undefined ? '' : ` (${price.unconfirmed})`;
   const parts = [
     `${sku}${name}: ${priceValueText(price, currency)}${dateNotes(price)}, ` +
-      `${vatNote(price.vat)}${pair}${terms}${unconfirmed}${rough}`,
+      `${vatNote(price.vat)}${pair}${terms}${unconfirmed}${rough}${ready}`,
     stockText(price),
   ];
   if (options.description) {
@@ -859,9 +878,11 @@ export function shownArticles(entry: Entry): ShownArticle[] {
 export function shownArticleText(
   article: ShownArticle,
   currency: string,
-  options: Parameters<typeof articleText>[2],
+  options: ArticleTextOptions,
 ): string {
-  return noted(article.origin, articleText(article.price, currency, options));
+  // Пометка - только о строке прайса: цены со страницы и из канала подписаны своим источником.
+  const readyGoods = options.readyGoods === true && article.origin === undefined;
+  return noted(article.origin, articleText(article.price, currency, { ...options, readyGoods }));
 }
 
 /**
@@ -1009,6 +1030,7 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
         description: view.descriptions,
         forModel,
         labelChars: view.valueChars,
+        readyGoods: show.readyGoods === true,
         // В сжатом показе (без описаний) - в строку: каждый знак в счёт предела.
         separator: view.descriptions ? '\n• ' : '; ',
       }),
@@ -1124,10 +1146,15 @@ export interface ShownSuppliers {
 }
 
 /** Самый полный вид строки, который укладывается в предел текста поставщика. */
-function viewThatFits(entry: Entry, index: number, moreInFile: boolean): EntryView {
+function viewThatFits(
+  entry: Entry,
+  index: number,
+  moreInFile: boolean,
+  readyGoods: boolean,
+): EntryView {
   const fits = (view: EntryView): boolean =>
-    entryLines(entry, index, { view, moreInFile, forModel: false }).join('\n').length <=
-    SUPPLIER_TEXT_MAX_CHARS;
+    entryLines(entry, index, { view, moreInFile, forModel: false, readyGoods }).join('\n')
+      .length <= SUPPLIER_TEXT_MAX_CHARS;
   return ENTRY_VIEWS.find(fits) ?? ENTRY_VIEWS[ENTRY_VIEWS.length - 1] ?? FULL_VIEW;
 }
 
@@ -1136,22 +1163,24 @@ export function showSuppliers(
   entries: readonly Entry[],
   offset: number,
   moreInFile: boolean,
+  supplyKind?: RequestSupplyKind | undefined,
 ): ShownSuppliers {
+  const readyGoods = isContractSelection(supplyKind);
   const items = entries.map((entry, position) => {
     const index = offset + position;
-    return { entry, index, view: viewThatFits(entry, index, moreInFile) };
+    return { entry, index, view: viewThatFits(entry, index, moreInFile, readyGoods) };
   });
   const textOf = (forModel: boolean): string =>
     items
       .map(({ entry, index, view }) =>
-        entryLines(entry, index, { view, moreInFile, forModel }).join('\n'),
+        entryLines(entry, index, { view, moreInFile, forModel, readyGoods }).join('\n'),
       )
       .join('\n\n');
   return {
     text: textOf(false),
     modelText: textOf(true),
     blocks: items.flatMap(({ entry, index, view }): ChatBlock[] => [
-      ...entryCardBlocks(entry, index, { view, moreInFile, forModel: false }),
+      ...entryCardBlocks(entry, index, { view, moreInFile, forModel: false, readyGoods }),
       { kind: 'delimiter' },
     ]),
     shortened: items.some(

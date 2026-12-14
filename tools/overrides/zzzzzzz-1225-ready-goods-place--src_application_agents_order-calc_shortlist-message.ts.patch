@@ -1,0 +1,13 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -665,8 +665,8 @@
+   const terms = price.note === undefined ? '' : ` (${price.note})`;
+   const unconfirmed = price.unconfirmed === undefined ? '' : ` (${price.unconfirmed})`;
+   const parts = [
+-    `${sku}${name}: ${priceValueText(price, currency)}${ready}${dateNotes(price)}, ` +
+-      `${vatNote(price.vat)}${pair}${terms}${unconfirmed}${rough}`,
++    `${sku}${name}: ${priceValueText(price, currency)}${dateNotes(price)}, ` +
++      `${vatNote(price.vat)}${pair}${terms}${unconfirmed}${rough}${ready}`,
+     stockText(price),
+   ];
+   if (options.description) {

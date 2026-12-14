@@ -10,12 +10,12 @@
  import type { OrderCalcDeps } from './deps';
  import { SUMMARY_FILE_FORMAT } from './deps';
  import { requestLabel } from './request-title';
--import { DEFAULT_REQUEST_LABEL, FOUND_LABEL, GOODS_UNCHECKED_NOTE, OFFERING_LABELS, SITE_BLOCKED_NOTES, UNCHECKED_NOTES, foundOnSites, kindsText, noArticlesText, offeringText, offeringsValue, shownArticleText, shownArticles } from './shortlist-message';
-+import { DEFAULT_REQUEST_LABEL, FOUND_LABEL, GOODS_UNCHECKED_NOTE, OFFERING_LABELS, SITE_BLOCKED_NOTES, UNCHECKED_NOTES, foundOnSites, kindsText, noArticlesText, offeringFields, shownArticleText, shownArticles } from './shortlist-message';
+-import { DEFAULT_REQUEST_LABEL, FOUND_LABEL, GOODS_UNCHECKED_NOTE, OFFERING_LABELS, SITE_BLOCKED_NOTES, UNCHECKED_NOTES, foundOnSites, isContractSelection, kindsText, noArticlesText, offeringText, offeringsValue, shownArticleText, shownArticles } from './shortlist-message';
++import { DEFAULT_REQUEST_LABEL, FOUND_LABEL, GOODS_UNCHECKED_NOTE, OFFERING_LABELS, SITE_BLOCKED_NOTES, UNCHECKED_NOTES, foundOnSites, isContractSelection, kindsText, noArticlesText, offeringFields, shownArticleText, shownArticles } from './shortlist-message';
  import { contactsText, leadTimeText, siteOf, sourceLabel, webContactsText, webMatchWarning } from './shortlist-message';
  
  /**
-@@ -79,13 +80,12 @@
+@@ -81,13 +82,12 @@
      .join(CELL_SEPARATOR);
  }
  
