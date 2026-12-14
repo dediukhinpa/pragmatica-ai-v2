@@ -2207,6 +2207,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
     -v "$SRC/src/agents/order-calc/site-check.ts:/app/project/src/agents/order-calc/site-check.ts:ro" \
+    -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro" \
     -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro" \
     -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro" \
     -v "$SRC/src/agents/suppliers/batch-apply.ts:/app/project/src/agents/suppliers/batch-apply.ts:ro" \
@@ -2299,6 +2300,7 @@ measure() {
     -v "$SRC/src/lead-time-site.ts:/app/project/src/lead-time-site.ts:ro" \
     -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro" \
     -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro" \
+    -v "$SRC/src/supplier-auto-enrich-store.ts:/app/project/src/supplier-auto-enrich-store.ts:ro" \
     -v "$SRC/src/supplier-contact-autosave.ts:/app/project/src/supplier-contact-autosave.ts:ro" \
     -v "$SRC/src/supplier-digest-embed.ts:/app/project/src/supplier-digest-embed.ts:ro" \
     -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
@@ -2444,6 +2446,7 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
   -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
   -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
+  -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/shortlist-model-comparer.ts:/app/project/src/kit/adapters/litellm/shortlist-model-comparer.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
@@ -2577,6 +2580,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
     -v "$SRC/src/agents/order-calc/site-check.ts:/app/project/src/agents/order-calc/site-check.ts:ro" \
+    -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro" \
     -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro" \
     -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro" \
     -v "$SRC/src/agents/suppliers/batch-apply.ts:/app/project/src/agents/suppliers/batch-apply.ts:ro" \
@@ -2669,6 +2673,7 @@ measure() {
     -v "$SRC/src/lead-time-site.ts:/app/project/src/lead-time-site.ts:ro" \
     -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro" \
     -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro" \
+    -v "$SRC/src/supplier-auto-enrich-store.ts:/app/project/src/supplier-auto-enrich-store.ts:ro" \
     -v "$SRC/src/supplier-contact-autosave.ts:/app/project/src/supplier-contact-autosave.ts:ro" \
     -v "$SRC/src/supplier-digest-embed.ts:/app/project/src/supplier-digest-embed.ts:ro" \
     -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
@@ -2906,6 +2911,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro"
   -v "$SRC/src/agents/order-calc/site-check.ts:/app/project/src/agents/order-calc/site-check.ts:ro"
+  -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro"
   -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro"
   -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro"
   -v "$SRC/src/agents/suppliers/batch-apply.ts:/app/project/src/agents/suppliers/batch-apply.ts:ro"
@@ -2998,6 +3004,7 @@ MOUNTS=(
   -v "$SRC/src/lead-time-site.ts:/app/project/src/lead-time-site.ts:ro"
   -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro"
   -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro"
+  -v "$SRC/src/supplier-auto-enrich-store.ts:/app/project/src/supplier-auto-enrich-store.ts:ro"
   -v "$SRC/src/supplier-contact-autosave.ts:/app/project/src/supplier-contact-autosave.ts:ro"
   -v "$SRC/src/supplier-digest-embed.ts:/app/project/src/supplier-digest-embed.ts:ro"
   -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro"
