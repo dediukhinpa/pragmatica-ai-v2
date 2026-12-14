@@ -6,6 +6,11 @@
       "inputPerMillion": 0.49,
       "outputPerMillion": 1.5,
       "cacheReadPerMillion": 0.23
+    },
+    "agent-vision": {
+      "inputPerMillion": 0.12,
+      "outputPerMillion": 0.48,
+      "cacheReadPerMillion": 0.0024
     }
   }
 }
