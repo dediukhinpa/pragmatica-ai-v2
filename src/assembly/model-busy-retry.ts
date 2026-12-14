@@ -18,6 +18,10 @@ const MAX_RETRIES = 6;
 const MIN_DELAY_MS = 500;
 const MS_PER_SECOND = 1_000;
 const SECONDS_PER_MINUTE = 60;
+const MINUTES_PER_HOUR = 60;
+const HOURS_PER_DAY = 24;
+const MS_PER_MINUTE = SECONDS_PER_MINUTE * MS_PER_SECOND;
+const MS_PER_HOUR = MINUTES_PER_HOUR * MS_PER_MINUTE;
 const STATUS_BUSY = 429;
 /**
  * `Retry-After` отданного платформе ответа после исчерпания ожидания, с: он больше её предела,
@@ -27,9 +31,21 @@ const GIVE_UP_RETRY_AFTER = '3600';
 /** Отказ по деньгам ждать бессмысленно: ответ уходит платформе как есть, она его распознает. */
 const QUOTA_MARKERS =
   /credit balance is too low|purchase credits|billing_error|spend(ing)? limit|usage limit|budget/i;
-/** «try again in 7.5s», «retry after 20 seconds», «retry_after: 3». */
-const BODY_HINT =
-  /(?:retry[ _-]?after|try again in|retry in)\D{0,12}?(\d+(?:\.\d+)?)\s*(ms\b|m(?:in)?\b)?/i;
+/** «try again in 7.5s», «retry after 20 seconds», «retry_after: 3»: начало подсказки. */
+const BODY_HINT = /(?:retry[ _-]?after|try again in|retry in)\D{0,12}?(?=\d)/i;
+/** Часть срока с единицей: «5m», «2 hours»; составной срок («6m0s») - несколько частей подряд. */
+const DURATION_UNIT = 'milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d';
+const DURATION_PART = new RegExp(
+  `(\\d+(?:\\.\\d+)?)(?:\\s*(${DURATION_UNIT})(?![a-z]))?(?:,?\\s*(?:and\\s+)?(?=\\d))?`,
+  'iy',
+);
+/** Миллисекунд в единице по первой букве (`ms` разбирается отдельно). */
+const UNIT_MS: Record<string, number> = {
+  s: MS_PER_SECOND,
+  m: MS_PER_MINUTE,
+  h: MS_PER_HOUR,
+  d: HOURS_PER_DAY * MS_PER_HOUR,
+};
 
 const INSTALLED = Symbol.for('pragmatika.modelBusyRetry.installed');
 
@@ -63,6 +79,24 @@ const abortableSleep: Sleep = (ms, signal) =>
 
 const current: ModelBusyOptions = {};
 
+/** Срок из текста тела в мс; число без единицы - секунды. */
+function bodyHintMs(body: string): number | undefined {
+  const start = BODY_HINT.exec(body);
+  if (start === null) return undefined;
+  DURATION_PART.lastIndex = start.index + start[0].length;
+  let total: number | undefined;
+  for (let part = DURATION_PART.exec(body); part !== null; part = DURATION_PART.exec(body)) {
+    const unit = part[2]?.toLowerCase();
+    // Число без единицы после первой части сроку не принадлежит («in 5s, 3 requests»).
+    if (unit === undefined && total !== undefined) break;
+    const isMillis = unit === 'ms' || unit?.startsWith('milli') === true;
+    const scale = isMillis ? 1 : (UNIT_MS[unit?.charAt(0) ?? 's'] ?? MS_PER_SECOND);
+    total = (total ?? 0) + Number(part[1]) * scale;
+    if (unit === undefined) break;
+  }
+  return total;
+}
+
 /** Подсказка сервера в мс: заголовки, затем текст тела; `undefined` - подсказки нет. */
 export function busyHintMs(headers: Headers, body: string): number | undefined {
   const millis = Number(headers.get('retry-after-ms') ?? Number.NaN);
@@ -74,12 +108,7 @@ export function busyHintMs(headers: Headers, body: string): number | undefined {
     const at = Date.parse(header);
     if (!Number.isNaN(at)) return Math.max(0, at - Date.now());
   }
-  const found = BODY_HINT.exec(body);
-  if (found === null) return undefined;
-  const value = Number(found[1]);
-  const unit = found[2]?.toLowerCase();
-  if (unit === 'ms') return value;
-  return value * MS_PER_SECOND * (unit === undefined ? 1 : SECONDS_PER_MINUTE);
+  return bodyHintMs(body);
 }
 
 /** Копия ответа с уже прочитанным телом; при отказе от ожидания - с дальним `Retry-After`. */
@@ -103,8 +132,13 @@ export function withBusyRetry(inner: ModelFetch): ModelFetch {
       const response = await inner(input, init);
       if (response.status !== STATUS_BUSY) return response;
       const body = await response.text().catch(() => '');
+      // Квота раньше подсказки из тела: «retry after» в тексте отказа по деньгам не повод ждать,
+      // иначе оператор не узнает о балансе. С заголовком `Retry-After` это временный лимит - так
+      // же различает и платформа.
+      if (!response.headers.has('retry-after') && QUOTA_MARKERS.test(body)) {
+        return rebuilt(response, body, false);
+      }
       const hint = busyHintMs(response.headers, body);
-      if (hint === undefined && QUOTA_MARKERS.test(body)) return rebuilt(response, body, false);
       const delay = Math.max(MIN_DELAY_MS, hint ?? BASE_DELAY_MS * 2 ** retry);
       if (retry >= MAX_RETRIES || waited + delay > MODEL_BUSY_MAX_TOTAL_WAIT_MS) {
         current.log?.('model_busy_gave_up', { retries: retry, waitedMs: Math.round(waited) });

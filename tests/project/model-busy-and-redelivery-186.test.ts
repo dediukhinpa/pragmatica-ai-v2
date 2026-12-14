@@ -21,6 +21,7 @@ import { applyChatReplyRedelivery } from '../../src/assembly/chat-reply-redelive
 import { PlatformModelGateway } from '../../src/model-clients';
 import {
   MODEL_BUSY_MAX_TOTAL_WAIT_MS,
+  busyHintMs,
   configureModelBusyRetry,
   installModelBusyRetry,
 } from '../../src/assembly/model-busy-retry';
@@ -213,6 +214,50 @@ describe('429 модели', () => {
     expect(waits).toEqual([]);
   });
 
+  test.each(['retry after 3 seconds', 'try again in 5m', 'retry_after: 2'])(
+    'квота с подсказкой «%s» в теле без Retry-After - сразу сигнал о балансе',
+    async (hint) => {
+      waits.length = 0;
+      const message = `Your credit balance is too low, ${hint}`;
+      const net = network(() => busy(JSON.stringify({ error: { message } })));
+      await expect(gatewayOf(net).complete(request)).rejects.toMatchObject({
+        kind: 'quota_exhausted',
+      });
+      expect(waits).toEqual([]);
+      expect(net.calls()).toBe(1);
+    },
+  );
+
+  test('с заголовком Retry-After это временный лимит: ждём, хотя в теле usage limit', async () => {
+    waits.length = 0;
+    const net = network(
+      () => busy('{"error":{"message":"usage limit per minute"}}', { 'retry-after': '5' }),
+      () => ok('ок'),
+    );
+    expect((await gatewayOf(net).complete(request)).content).toBe('ок');
+    expect(waits).toEqual([5_000]);
+  });
+
+  test.each([
+    ['try again in 250ms', 250],
+    ['try again in 250 milliseconds', 250],
+    ['retry after 20', 20_000],
+    ['retry after 20 seconds', 20_000],
+    ['try again in 5m', 300_000],
+    ['try again in 5 minutes', 300_000],
+    ['retry in 2 mins', 120_000],
+    ['retry after 2 hours', 7_200_000],
+    ['retry in 1h', 3_600_000],
+    ['try again in 6m0s', 360_000],
+    ['try again in 1h30m', 5_400_000],
+    ['retry after 1 hour and 5 minutes', 3_900_000],
+    ['retry after 1 day', 86_400_000],
+    ['try again in 5s, 3 requests left', 5_000],
+    ['try again later', undefined],
+  ])('срок из тела «%s»', (body, expected) => {
+    expect(busyHintMs(new Headers(), body)).toBe(expected);
+  });
+
   test('отмена хода прерывает ожидание', async () => {
     const abort = new AbortController();
     configureModelBusyRetry({});
@@ -291,6 +336,12 @@ describe('недоставленный ответ досылается', () => {
 });
 
 describe('изображения', () => {
+  test('запрет только на создание и правку: готовые фото читать и пересылать можно', () => {
+    const text = IMAGE_CAPABILITY_PROMPT.replace(/\s+/g, ' ');
+    expect(text).toContain('только на создание и правку изображений');
+    expect(text).toContain('Читать и пересылать готовые фото (из КП, портфолио');
+  });
+
   test('правило в промпте всех четырёх агентов', () => {
     const config = loadProductionConfig(pragmatikaEnv(), pragmatikaProject);
     const db = nullDb();
