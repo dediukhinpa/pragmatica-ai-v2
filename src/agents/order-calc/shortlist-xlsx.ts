@@ -14,6 +14,7 @@ import {
   SITE_BLOCKED_NOTES,
   UNCHECKED_NOTES,
   foundOnSites,
+  isContractSelection,
   kindsText,
   noArticlesText,
   offeringText,
@@ -91,12 +92,14 @@ function orNoData(value: string): string {
  * (`shownArticles`). Строк нет: у готовой продукции - «нет данных», товары не проверены - так и
  * сказано, у других видов ячейка пустая.
  */
-function articlesCell(entry: Entry): string {
+function articlesCell(entry: Entry, readyGoods: boolean): string {
   const articles = shownArticles(entry);
   if (articles.length === 0) return noArticlesText(entry) ?? '';
   return articles
     .slice(0, SHORTLIST_ARTICLES_MAX)
-    .map((article) => shownArticleText(article, article.price.currency, { description: true }))
+    .map((article) =>
+      shownArticleText(article, article.price.currency, { description: true, readyGoods }),
+    )
     .join(CELL_SEPARATOR);
 }
 
@@ -132,7 +135,7 @@ export function textCell(cell: TableCell): TableCell {
 }
 
 /** Строка таблицы одного поставщика; пустое сведение колонок ТЗ - «нет данных». */
-function entryRow(entry: Entry, index: number): TableCell[] {
+function entryRow(entry: Entry, index: number, readyGoods: boolean): TableCell[] {
   return [
     index + 1,
     entry.name,
@@ -142,7 +145,7 @@ function entryRow(entry: Entry, index: number): TableCell[] {
     siteOf(entry)?.text ?? '',
     notesCell(entry),
     kindsText(entry.kinds, entry.kindUndetermined),
-    articlesCell(entry),
+    articlesCell(entry, readyGoods),
     offeringsCell(entry, 'contract'),
     offeringsCell(entry, 'branding'),
     entry.reason ?? shortlistReasonText(entry, false),
@@ -181,7 +184,7 @@ export function buildShortlistSheets(
       name: SHORTLIST_SHEET_NAME,
       columns: hasFound ? [...SHORTLIST_COLUMNS, FOUND_LABEL] : SHORTLIST_COLUMNS,
       rows: proposal.entries.map((entry, index) => [
-        ...entryRow(entry, index),
+        ...entryRow(entry, index, isContractSelection(proposal.supplyKind?.kind)),
         ...(hasFound ? [textCell(found[index] ?? '')] : []),
       ]),
     },
