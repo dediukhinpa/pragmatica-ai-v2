@@ -111,7 +111,7 @@ src/agents/order-calc/supplier-request-shared.ts	21ca9c5ae6ebe7f317580c1104ada5e
 src/agents/order-calc/telegram-source.ts	8c754ad4046ac4988f25b5156c19a698ce9042603a11a812635a065670de3d63
 src/agents/order-calc/turn-reserve.ts	edb70158e1f592773e454c8395326c96f907f793115a705c302b0894175075ad
 src/agents/order-calc/web-details.ts	5b55b3b6cf77a3f8e41eca30764da2dba7f09c8e1041934fdfe4d95488d96d7f
-src/agents/order-calc/web-enrichment.ts	71275962eba0bb85a40d7582dd7342f199f786f8c592c8717b05006a10f731ba
+src/agents/order-calc/web-enrichment.ts	a52b117808ca84f1339a595b1233c2f8964d09317f1d7bb6530271917f9403e0
 src/agents/order-calc/web-hits.ts	b64aba1e8b9b01e2900d6eb976d70546b774f044a2572c34578eef9f91581373
 src/agents/order-calc/web-page-facts.ts	5c0e17671ee8d32a83ee58d1c8d3c0af41d8e6709e5ab358c77e249a96f04321
 src/agents/prices/answer-price-file-supplier.ts	0cfb508b6d182fcaf9f53be8d337ce6d92896d3daf3769a0041db348e27d8e78
