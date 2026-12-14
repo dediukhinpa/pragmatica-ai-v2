@@ -1,0 +1,40 @@
+--- src/application/agents/documents/save-document.ts
++++ src/application/agents/documents/save-document.ts
+@@ -13,7 +13,8 @@
+ import { buildRenderData, outputFileName } from './render-data';
+ import { assertTemplateOwnSideMatches } from './own-requisites';
+ import { applyOwnSignatory } from './own-signatory';
+-import { applySellerNoSeal } from './seller-seal';
++import { applySellerNoSeal, sellerNoSealOf } from './seller-seal';
++import { withSignatureBlock } from '../../signature-block';
+ import { readAllowedTemplate } from './template-access';
+ import { classifySupplierDocument } from './supplier-checks';
+ import { isSystemContractDate, withIssueDate } from './issue-date';
+@@ -176,7 +177,7 @@
+     const data = buildRenderData(resolved.document, resolved.options);
+     // Пропуски не останавливают выдачу: на их месте маркеры [ЗАПОЛНИТЬ: ...].
+     const filled = fillTemplateGaps(template.path, data, input.document, deps.templatesPrefix);
+-    const rendered = await renderWithMarkers(
++    const drawn = await renderWithMarkers(
+       deps.renderer,
+       {
+         template: { kind: 'bytes', content: template.content },
+@@ -185,6 +186,18 @@
+       },
+       filled,
+     );
++    // «Подписи Сторон» без блока под ними: таблицу подписей добавляет код.
++    const rendered = await withSignatureBlock(
++      deps,
++      drawn,
++      {
++        templatePath: template.path,
++        document: input.document,
++        data: filled.data,
++        counterpartySeal: !sellerNoSealOf(input.document),
++      },
++      context.signal,
++    );
+     const file = rendered.file;
+     const key = saveDocumentKey(input);
+     // Файл уходит в тред, в котором идёт диалог: его даёт рантайм, а не настройка агента.

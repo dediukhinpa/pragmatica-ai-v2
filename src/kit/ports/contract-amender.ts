@@ -151,6 +151,21 @@ export interface RemoveSellerSealResult {
   unchanged: boolean;
 }
 
+/** Сторона в блоке подписей: готовые строки (значение или маркер пропуска). */
+export interface SignatureBlockParty {
+  name: string;
+  position: string;
+  signatory: string;
+}
+
+/** Итог добавления блока подписей: `added` 0 - заголовка нет или блоки на месте. */
+export interface AddSignatureBlockResult {
+  /** При `added` 0 - исходные байты. */
+  bytes: Uint8Array;
+  headings: number;
+  added: number;
+}
+
 /**
  * Дополнение присланного договора исполнителя: наши реквизиты вписываются в сторону заказчика,
  * номер и данные исполнителя не меняются. Текст исполнителя не удаляется и не заменяется - это
@@ -198,4 +213,16 @@ export interface ContractAmender {
     bytes: Uint8Array;
     signal?: AbortSignal | undefined;
   }): Promise<RemoveSellerSealResult>;
+  /**
+   * Добавить таблицу подписей под «Подписи Сторон» заполненного договора или NDA, если её там
+   * нет. Названия сторон сервис берёт из самого документа. Необязателен: адаптер без него -
+   * операция не настроена.
+   */
+  addSignatureBlock?(request: {
+    bytes: Uint8Array;
+    own: SignatureBlockParty;
+    counterparty: SignatureBlockParty;
+    counterpartySeal: boolean;
+    signal?: AbortSignal | undefined;
+  }): Promise<AddSignatureBlockResult>;
 }

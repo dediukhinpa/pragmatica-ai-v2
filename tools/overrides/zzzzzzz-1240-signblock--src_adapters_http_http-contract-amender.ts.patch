@@ -1,0 +1,65 @@
+--- src/adapters/http/http-contract-amender.ts
++++ src/adapters/http/http-contract-amender.ts
+@@ -2,7 +2,7 @@
+ import { CONTRACT_AMEND_REFUSALS, ContractAmendRefusedError, OWN_SIGNATORY_REFUSALS, OwnSignatoryRefusedError, SELLER_SEAL_REFUSALS, SellerSealRefusedError, type ContractAmendRefusal, type OwnSignatoryRefusal, type SellerSealRefusal } from '../../domain/errors.owned';
+ import { DomainError } from '@business-ai/core';
+ import { base64Of } from '@business-ai/core';
+-import { CONTRACT_VERDICTS, type AmendContractRequest, type AmendedContract, type ClassifyContractRequest, type ContractAmender, type ContractKindResult, type OwnRequisites, type OwnSignatoryForms, type RemoveSellerSealResult, type ReplaceSignatoryResult } from '../../ports/contract-amender';
++import { CONTRACT_VERDICTS, type AmendContractRequest, type AmendedContract, type ClassifyContractRequest, type ContractAmender, type ContractKindResult, type OwnRequisites, type OwnSignatoryForms, type RemoveSellerSealResult, type ReplaceSignatoryResult, type AddSignatureBlockResult, type SignatureBlockParty } from '../../ports/contract-amender';
+ import { type Telemetry } from '@business-ai/core';
+ import { bytesOf } from '../buffer-view.owned';
+ import { postDocumentsFile } from '@business-ai/adapters';
+@@ -72,6 +72,12 @@
+   unchanged: z.boolean(),
+ });
+ 
++const signatureBlockResponse = z.object({
++  content_base64: z.string(),
++  headings: z.number().int().nonnegative(),
++  added: z.number().int().nonnegative(),
++});
++
+ const classifyResponse = z.object({
+   verdict: z.enum(CONTRACT_VERDICTS),
+   reasons: z.array(z.string()),
+@@ -330,6 +336,40 @@
+     };
+   }
+ 
++  async addSignatureBlock(request: {
++    bytes: Uint8Array;
++    own: SignatureBlockParty;
++    counterparty: SignatureBlockParty;
++    counterpartySeal: boolean;
++    signal?: AbortSignal | undefined;
++  }): Promise<AddSignatureBlockResult> {
++    const data = await postDocumentsFile({
++      fetchFn: this.fetchFn,
++      trace: this.trace,
++      service: SERVICE,
++      url: `${this.baseUrl}/docx/signature-block`,
++      timeoutMs: this.timeoutMs,
++      signal: request.signal,
++      mapError: mapRefusal,
++      fileName: PARTY_BLOCK_FILE_NAME,
++      bytes: request.bytes,
++      params: {
++        own: request.own,
++        counterparty: request.counterparty,
++        counterparty_seal: request.counterpartySeal,
++      },
++    });
++    const parsed = parseResponse(SERVICE, signatureBlockResponse, data);
++    return {
++      bytes:
++        parsed.added === 0
++          ? request.bytes
++          : bytesOf(Buffer.from(parsed.content_base64, 'base64')),
++      headings: parsed.headings,
++      added: parsed.added,
++    };
++  }
++
+   async readPartyBlock(request: {
+     bytes: Uint8Array;
+     role: string;

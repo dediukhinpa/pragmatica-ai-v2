@@ -184,6 +184,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/shortlist-reason-model.ts',
   'src/product-phrase.ts',
   'src/shortlist-place.ts',
+  'src/signature-block.ts',
   'src/supplier-list-format.ts',
   'src/supplier-form-intent.ts',
   'src/supplier-industry-sites.ts',

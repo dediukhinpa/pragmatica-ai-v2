@@ -6,6 +6,7 @@ import { readEmployeeText } from './employee-messages';
 import { readSealConfirmations } from '../../seal-confirmations';
 import { sellerSealRemovalRequested } from '../../seal-request-intent';
 import { turnCaptionSource } from '../../turn-captions';
+import { templateLacksSignatureBlock } from '../../signature-block';
 import type { AllowedTemplate } from './template-access';
 
 /**
@@ -92,7 +93,11 @@ export async function applySellerNoSeal(
       unchanged: result.unchanged,
     });
     // Убирать нечего: без сообщения модель сказала бы сотруднику «убрала» - не так.
-    if (result.unchanged) throw new DomainError('conflict', NOTHING_TO_REMOVE);
+    if (result.unchanged) {
+      // Блока подписей в шаблоне нет: его добавит код, уже без «М.П.» поставщика.
+      if (await templateLacksSignatureBlock(amender, template.content, signal)) return template;
+      throw new DomainError('conflict', NOTHING_TO_REMOVE);
+    }
     return { ...template, content: result.bytes };
   } catch (error) {
     if (!(error instanceof SellerSealRefusedError)) throw error;

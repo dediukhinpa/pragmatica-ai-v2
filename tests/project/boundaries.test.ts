@@ -207,6 +207,8 @@ const OWNED_ROOT_FILES = [
   'revexp-zip.ts',
   'turnover-revexp.ts',
   'turnover-revexp-cli.ts',
+  // Блок подписей под «Подписи Сторон» в договорах и NDA.
+  'signature-block.ts',
 ];
 
 /** Платформенные файлы, которых в проекте быть не должно: их держит пакет платформы. */

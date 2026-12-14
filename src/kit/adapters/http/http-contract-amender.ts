@@ -23,6 +23,8 @@ import {
   type OwnSignatoryForms,
   type RemoveSellerSealResult,
   type ReplaceSignatoryResult,
+  type AddSignatureBlockResult,
+  type SignatureBlockParty,
 } from '../../ports/contract-amender';
 import { type Telemetry } from '@business-ai/core';
 import { bytesOf } from '../buffer-view.owned';
@@ -91,6 +93,12 @@ const removeSealResponse = z.object({
   removed: z.number().int().nonnegative(),
   customer: z.number().int().nonnegative(),
   unchanged: z.boolean(),
+});
+
+const signatureBlockResponse = z.object({
+  content_base64: z.string(),
+  headings: z.number().int().nonnegative(),
+  added: z.number().int().nonnegative(),
 });
 
 const classifyResponse = z.object({
@@ -348,6 +356,40 @@ export class HttpContractAmender implements ContractAmender {
       removed: parsed.removed,
       customer: parsed.customer,
       unchanged: parsed.unchanged,
+    };
+  }
+
+  async addSignatureBlock(request: {
+    bytes: Uint8Array;
+    own: SignatureBlockParty;
+    counterparty: SignatureBlockParty;
+    counterpartySeal: boolean;
+    signal?: AbortSignal | undefined;
+  }): Promise<AddSignatureBlockResult> {
+    const data = await postDocumentsFile({
+      fetchFn: this.fetchFn,
+      trace: this.trace,
+      service: SERVICE,
+      url: `${this.baseUrl}/docx/signature-block`,
+      timeoutMs: this.timeoutMs,
+      signal: request.signal,
+      mapError: mapRefusal,
+      fileName: PARTY_BLOCK_FILE_NAME,
+      bytes: request.bytes,
+      params: {
+        own: request.own,
+        counterparty: request.counterparty,
+        counterparty_seal: request.counterpartySeal,
+      },
+    });
+    const parsed = parseResponse(SERVICE, signatureBlockResponse, data);
+    return {
+      bytes:
+        parsed.added === 0
+          ? request.bytes
+          : bytesOf(Buffer.from(parsed.content_base64, 'base64')),
+      headings: parsed.headings,
+      added: parsed.added,
     };
   }
 

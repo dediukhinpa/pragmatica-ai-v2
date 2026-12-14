@@ -124,6 +124,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // собран, модель отвечает сотруднику; убрано - только числа.
   seller_seal_refused: 'warning',
   seller_seal_removed: 'info',
+  signature_block: 'info',
+  signature_block_failed: 'warning',
   // Этап 8y: подписант нашей стороны назван сотрудником для одного договора (запись юрлица не
   // меняется); файл с неподставленными значениями не отправлен (fail closed, значений в поле нет);
   // в тексте инструмента найдены слова «токен/метка» (только счётчик, текст не меняется).
