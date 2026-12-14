@@ -12,7 +12,12 @@ import {
 } from '../../src/agents/order-calc/shortlist-cards-file';
 import { loadProposal, saveProposal } from '../../src/agents/order-calc/state';
 import { LIST_FILL_BUDGET_MS } from '../../src/supplier-list-fill';
-import { MAIL_OWNER, REQUEST_ID, buildOrderDeps, type OrderTestDeps } from '../agents/order-support';
+import {
+  MAIL_OWNER,
+  REQUEST_ID,
+  buildOrderDeps,
+  type OrderTestDeps,
+} from '../agents/order-support';
 import { MANAGER_THREAD } from '../agents/support';
 import { SwitchableAccess } from '../agents/suppliers-support';
 
