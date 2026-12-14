@@ -581,15 +581,26 @@ export function webMatchWarning(entry: Entry): string | undefined {
     : undefined;
 }
 
-/** Остаток и его дата. Ноль - это ноль; дата цены датой остатка не становится. */
-function stockText(price: MarketPriceSample): string {
-  if (price.stockQuantity === undefined) return `остаток: ${NO_DATA}`;
+/**
+ * Остаток прайса с датой прайса (решение владельца 14.12): дата остатка из файла, без неё дата
+ * прайса. Ноль - это ноль. Проверенный на сайте остаток идёт следом, прайсовый не заменяет.
+ */
+function stockText(price: MarketPriceSample, forModel: boolean): string {
+  const site = siteStockText(price, forModel);
+  if (price.stockQuantity === undefined) return `остаток: ${NO_DATA}${site}`;
   const quantity = String(price.stockQuantity).replace('.', ',');
-  const date =
-    price.stockDate === undefined
-      ? `, дата остатка: ${NO_DATA}`
-      : ` на ${checkedDate(price.stockDate)}`;
-  return `остаток: ${quantity}${date}`;
+  const day = price.stockDate ?? price.priceDate;
+  return day === undefined
+    ? `остаток по прайсу: ${quantity}, дата прайса: ${NO_DATA}${site}`
+    : `остаток по прайсу от ${checkedDate(day)}: ${quantity}${site}`;
+}
+
+/** Что сказал сайт поставщика об остатке; не проверяли - ничего. */
+function siteStockText(price: MarketPriceSample, forModel: boolean): string {
+  if (price.siteStock === undefined) return '';
+  if (price.siteStock === null) return `; ${SITE_STOCK_MISSING}`;
+  const detail: WebDetail = { kind: 'stock', ...price.siteStock };
+  return `; ${SITE_STOCK_LABEL}: ${webDetailText(detail, forModel)}`;
 }
 
 /** Чужой текст для показа; в тексте для модели ещё скрыты длинные номера и контакты. */
@@ -628,6 +639,9 @@ export function vatCounterpartText(price: MarketPriceSample, currency: string): 
   return `${formatPriceWithQualifier(scaled)} ${other} (расчёт по ставке ${rate} %)`;
 }
 
+/** Подписи остатка с сайта поставщика. */
+export const SITE_STOCK_LABEL = 'на сайте сейчас';
+export const SITE_STOCK_MISSING = 'на сайте остаток не найден';
 /** Подпись ссылки на карточку артикула на сайте поставщика (поле инструкции, patch-145 п.7). */
 export const ARTICLE_LINK_LABEL = 'карточка на сайте';
 /** Карточка артикула не найдена: сказано прямо, сайт поставщика остаётся отдельным полем. */
@@ -678,7 +692,7 @@ export function articleText(
   const parts = [
     `${sku}${name}: ${priceValueText(price, currency)}${dateNotes(price)}, ` +
       `${vatNote(price.vat)}${pair}${terms}${unconfirmed}${rough}`,
-    stockText(price),
+    stockText(price, forModel),
   ];
   if (options.description) {
     const description = foreignText(price.description ?? '', forModel);

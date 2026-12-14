@@ -126,7 +126,7 @@ describe('пределы Битрикс24', () => {
       // Остаётся ровно первый артикул, с ценой и остатком.
       expect(part.match(/Артикул \d+:/gu)).toEqual(['Артикул 1:']);
       expect(part).toContain(`АРТ-${numberOf(index + 1)}-0`);
-      expect(part).toContain('остаток: 999999999 на 30.11.2026');
+      expect(part).toContain('остаток по прайсу от 30.11.2026: 999999999');
       expect(part).toContain('остальное в файле Excel');
     });
   });

@@ -122,6 +122,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/kit/domain/contact-phone.ts',
   'src/kit/domain/employee-text.ts',
   'src/kit/domain/location-carrier.ts',
+  'src/kit/domain/market-price.ts',
   'src/kit/domain/marketplace-sites.ts',
   'src/kit/domain/own-legal-entity.ts',
   'src/kit/domain/product-related.ts',

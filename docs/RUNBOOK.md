@@ -2273,6 +2273,7 @@ measure() {
     -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro" \
     -v "$SRC/src/kit/domain/employee-text.ts:/app/project/src/kit/domain/employee-text.ts:ro" \
     -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro" \
+    -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
     -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
     -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro" \
@@ -2453,6 +2454,7 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
   -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
   -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
+  -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
   -v "$out:/out" --entrypoint bun "$IMG" \
   eval/pseudonymizer-damage/measure.ts --out /out --run "$RUN" --limit 30 --max-texts 500
@@ -2646,6 +2648,7 @@ measure() {
     -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro" \
     -v "$SRC/src/kit/domain/employee-text.ts:/app/project/src/kit/domain/employee-text.ts:ro" \
     -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro" \
+    -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
     -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
     -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro" \
@@ -2977,6 +2980,7 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/contact-phone.ts:/app/project/src/kit/domain/contact-phone.ts:ro"
   -v "$SRC/src/kit/domain/employee-text.ts:/app/project/src/kit/domain/employee-text.ts:ro"
   -v "$SRC/src/kit/domain/location-carrier.ts:/app/project/src/kit/domain/location-carrier.ts:ro"
+  -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro"
   -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro"
   -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro"
   -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro"

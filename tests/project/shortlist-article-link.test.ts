@@ -241,11 +241,11 @@ describe('источник 2: проверка сайта поставщика',
     });
     const { result } = await checkWith({ [SITE]: [home, product] }, row);
     expect(linksOf(result)).toEqual([PRICE_URL, undefined]);
-    // У всех артикулов ссылка из прайса, остального хватает: сайт не читается.
+    // Ссылка из прайса есть и остального хватает: сайт читается только ради остатка (14.12).
     const full = entry({ articles: [article({ link: PRICE_URL })] });
     const again = await checkWith({ [SITE]: [home, product] }, full);
-    expect(again.calls).toEqual([]);
-    expect(again.result).toEqual(full);
+    expect(again.calls).toHaveLength(1);
+    expect(linksOf(again.result)).toEqual([PRICE_URL]);
   });
 
   test('ссылки ищутся только у готовой продукции и только на сайте из карточки', async () => {

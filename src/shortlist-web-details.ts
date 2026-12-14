@@ -4,6 +4,7 @@ import {
   mapPool,
   registrableDomain,
   runAuditedWebPageRead,
+  runAuditedWebUrlRead,
 } from '@business-ai/core';
 import type { ToolContext, WebPage } from '@business-ai/core';
 import {
@@ -18,7 +19,7 @@ import { withinTurnReserve } from './agents/order-calc/turn-reserve';
 import { codeOf } from './agents/order-calc/web-enrichment';
 import { siteHostOf } from './agents/order-calc/web-page-facts';
 import { articleLinkOnSite, articleSiteDomain } from './kit/domain/article-link';
-import type { MarketPriceSample } from './kit/domain/market-price';
+import type { MarketPriceSample, SiteStock } from './kit/domain/market-price';
 import { SHORTLIST_MAX_SIZE, type ShortlistEntry } from './kit/domain/shortlist';
 import {
   technologiesOf,
@@ -27,6 +28,7 @@ import {
 } from './kit/domain/shortlist-profile';
 import {
   WEB_DETAILS_PER_KIND,
+  WEB_DETAIL_MAX_CHARS,
   WEB_DETAIL_URL_MAX_CHARS,
   type SiteBlock,
   type UncheckedReason,
@@ -220,6 +222,8 @@ interface Target {
   needs: readonly Need[];
   /** Ищутся ссылки на карточки артикулов на сайте из карточки (patch-145 п.7). */
   links: boolean;
+  /** Проверяется остаток артикулов на сайте, в том числе названный прайсом. */
+  stock: boolean;
 }
 
 /** Найденные ссылки: по номеру артикула в строке; нет номера - ссылка не найдена. */
@@ -361,6 +365,134 @@ function withArticleLinks(entry: ShortlistEntry, links: ArticleLinks | undefined
   const articles = entry.articles.map((article, index) => {
     const link = links.get(index);
     return link === undefined ? article : { ...article, link };
+  });
+  return { ...entry, articles };
+}
+
+/** Остатки сайта по номеру артикула в строке; `null` - смотрели, остатка нет. */
+type ArticleStock = ReadonlyMap<number, SiteStock | null>;
+
+/** Слова об остатке, рядом с которыми стоит число. */
+const STOCK_WORDS = String.raw`(?:остат(?:ок|ки)|наличи[еи]|на складе|доступно)`;
+/** Число рядом со словом об остатке, до или после него. */
+const STOCK_NUMBER = new RegExp(
+  String.raw`(?<!\p{L})${STOCK_WORDS}[^\d\n]{0,25}\d` +
+    String.raw`|\d[\d  ]*(?:шт\.?|штук|ед\.?)?\s*(?:на складе|в наличии|доступно)`,
+  'iu',
+);
+/** Отметка наличия без числа: только вся строка целиком, иначе это рассказ о магазине. */
+const STOCK_STATUS = new RegExp(
+  '^(?:товар )?(?:нет в наличии|нет на складе|есть в наличии|есть на складе|в наличии|' +
+    'на складе|под заказ)[.!]?$',
+  'iu',
+);
+/** Не остаток этого товара: ассортимент, адрес склада, сроки. */
+const STOCK_NOISE = new RegExp(
+  String.raw`наименован|товаров|позици|ассортимент|артикулов|моделей|видов|склад\p{L}* в |` +
+    String.raw`ул\.|тел\.|дн(?:я|ей)|год`,
+  'iu',
+);
+
+/** Дословная строка карточки об остатке: сначала с числом, иначе отметка наличия. */
+export function siteStockLine(text: string): string | undefined {
+  const lines = quotableLines(text).filter(
+    (line) => line.length <= WEB_DETAIL_MAX_CHARS && !STOCK_NOISE.test(line),
+  );
+  return (
+    lines.find((line) => STOCK_NUMBER.test(line)) ?? lines.find((line) => STOCK_STATUS.test(line))
+  );
+}
+
+/**
+ * Нужна ли проверка остатка: готовая продукция, годный сайт из карточки и артикул, чью карточку
+ * можно опознать (номер или ссылка прайса): без них остаток сайта не к чему отнести. Остаток
+ * прайса проверку не отменяет (решение владельца 14.12): показываются оба.
+ */
+function stockWanted(entry: ShortlistEntry): boolean {
+  return (
+    entry.kinds?.includes('stock') === true &&
+    articleSiteDomain(entry.website) !== '' &&
+    (entry.articles ?? []).some(
+      (article) => article.link !== undefined || skuPattern(article.sku) !== undefined,
+    )
+  );
+}
+
+/**
+ * Карточки артикулов по ссылкам прайса, которых нет среди прочитанного: не больше
+ * `WEB_DETAILS_PER_KIND` и в остатке предела времени поставщика. Сбой - карточки нет.
+ */
+async function readLinkedCards(
+  run: Run,
+  entry: ShortlistEntry,
+  pages: readonly Pick<WebPage, 'url' | 'text'>[],
+  budgetMs: number,
+  onLimited: () => void,
+): Promise<Pick<WebPage, 'url' | 'text'>[]> {
+  const { deps, context } = run;
+  const read = new Set(pages.map((page) => articleLinkOnSite(page.url, entry.website)));
+  const urls = (entry.articles ?? [])
+    .flatMap((article) => {
+      const link = articleLinkOnSite(article.link ?? '', entry.website);
+      return link === undefined || read.has(link) ? [] : [link];
+    })
+    .slice(0, WEB_DETAILS_PER_KIND);
+  if (urls.length === 0 || budgetMs <= 0) return [];
+  const reads = new AbortController();
+  const timeout = setTimeout(() => reads.abort(new Error(SITE_READS_DONE)), budgetMs);
+  const found: Pick<WebPage, 'url' | 'text'>[] = [];
+  try {
+    const host = cancelAwareHost(deps, reads.signal);
+    const limited = { ...host, webUrlReadLimiter: run.cardReads };
+    for (const url of new Set(urls)) {
+      if (reads.signal.aborted) break;
+      const outcome = await runAuditedWebUrlRead(limited, context, url);
+      if (outcome.failureCode === WEB_FETCH_RATE_LIMITED) onLimited();
+      found.push(...outcome.pages);
+    }
+  } catch (error) {
+    if (context.signal?.aborted === true) throw error;
+    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+  } finally {
+    clearTimeout(timeout);
+  }
+  return found;
+}
+
+/**
+ * Остаток артикулов по их карточкам. «Не найдено» (`null`) пишется, если прочитана карточка без
+ * остатка, либо сайт прочитан без отказа по пределу (`checked`) и непрочитанной карточки по
+ * ссылке прайса нет. Артикул без номера и ссылки не отмечается: его карточку не опознать.
+ */
+export function siteStockOf(
+  pages: readonly Pick<WebPage, 'url' | 'text'>[],
+  entry: Pick<ShortlistEntry, 'articles' | 'website'>,
+  checked: boolean,
+  checkedAt: string,
+): Map<number, SiteStock | null> {
+  const articles = entry.articles ?? [];
+  const cards = articleCardPages(pages, articles, entry.website, true);
+  const stock = new Map<number, SiteStock | null>();
+  articles.forEach((article, index) => {
+    const card = cards.get(index);
+    const quote = card === undefined ? undefined : siteStockLine(card.text);
+    if (card !== undefined && quote !== undefined) {
+      stock.set(index, { quote, url: card.link, checkedAt });
+      return;
+    }
+    const linked = articleLinkOnSite(article.link ?? '', entry.website) !== undefined;
+    const sought = !linked && skuPattern(article.sku) !== undefined;
+    if (card !== undefined || (checked && sought)) stock.set(index, null);
+  });
+  return stock;
+}
+
+/** Артикулы строки с остатком сайта; остаток прайса не меняется. */
+function withSiteStock(entry: ShortlistEntry, stock: ArticleStock | undefined): ShortlistEntry {
+  if (stock === undefined || stock.size === 0 || entry.articles === undefined) return entry;
+  const articles = entry.articles.map((article, index) => {
+    const found = stock.get(index);
+    return found === undefined ? article : { ...article, siteStock: found };
   });
   return { ...entry, articles };
 }
@@ -605,6 +737,8 @@ interface Run {
   pageReads: WebSearchLimiter | undefined;
   inns: ReadonlyMap<string, string>;
   leadCache: LeadSiteCache;
+  /** Свой счётчик чтений карточек артикулов ради остатка. */
+  cardReads: WebSearchLimiter;
 }
 
 /** Что известно о сайте поставщика после чтения. */
@@ -787,9 +921,10 @@ function leadDetailsOf(
  */
 async function checkSupplier(
   run: Run,
-  { entry, needs, links }: Target,
+  { entry, needs, links, stock }: Target,
   save: (details: readonly WebDetail[]) => void,
   saveLinks: (found: ArticleLinks) => void,
+  saveStock: (found: ArticleStock) => void,
   saveBlock: (block: SiteBlock) => void,
   onParked: () => void,
   onSearched: (outcomes: SearchOutcomes) => void,
@@ -880,6 +1015,13 @@ async function checkSupplier(
   );
   // Ссылки на карточки артикулов - только с сайта поставщика: на других сайтах их быть не может.
   if (links) saveLinks(articleLinksFrom(ownPages, entry.articles ?? [], entry.website));
+  if (stock && host !== '') {
+    // Карточки по ссылкам прайса читаются в остатке того же предела времени поставщика.
+    const left = SHORTLIST_SITE_READ_BUDGET_MS - (deps.clock.now().getTime() - started);
+    const linked = await readLinkedCards(run, entry, ownPages, left, onLimited);
+    const stockPages = [...ownPages, ...linked];
+    saveStock(siteStockOf(stockPages, entry, readPages && !limited, checkedAt));
+  }
   // Другие сайты - только за тем, чего на сайте поставщика нет. Описание артикула - только с
   // сайта поставщика: на чужом сайте тот же товар бывает с другим описанием (patch-160).
   const left = needs.filter(
@@ -931,12 +1073,19 @@ export function createShortlistWebDetails(
           userMaxPerWindow: DETAILS_PAGE_READS_PER_WINDOW,
         });
 
+  const cardReads = new WebSearchLimiter({
+    clock: deps.clock,
+    maxPerTurn: DETAILS_SUPPLIERS_PER_TURN * WEB_DETAILS_PER_KIND,
+    userMaxPerWindow: DETAILS_PAGE_READS_PER_WINDOW,
+  });
+
   const add: ReportingWebDetails['add'] = async (context, entries, wanted, report) => {
     if (deps.webPageReader === undefined) return [...entries];
     const targets = entries.flatMap((entry): Target[] => {
       const needs = needsOf(entry, wanted);
       const links = linksWanted(entry);
-      return needs.length === 0 && !links ? [] : [{ entry, needs, links }];
+      const stock = stockWanted(entry);
+      return needs.length === 0 && !links && !stock ? [] : [{ entry, needs, links, stock }];
     });
     // Строки, которым искать нечего: отчёт о них тоже нужен.
     const aimed = new Set(targets.map(({ entry }) => entry.supplierId));
@@ -957,6 +1106,7 @@ export function createShortlistWebDetails(
     const budget: IndustryBudget = { searchesLeft: searches };
     const found = new Map<string, readonly WebDetail[]>();
     const linksFound = new Map<string, ArticleLinks>();
+    const stockFound = new Map<string, ArticleStock>();
     const blocked = new Map<string, SiteBlock>();
     // Домен сайта истёк или продаётся (177): строка только из интернета в список не идёт.
     const parked = new Set<string>();
@@ -978,6 +1128,7 @@ export function createShortlistWebDetails(
           pageReads,
           inns,
           leadCache,
+          cardReads,
         };
         return mapPool(queue, DETAILS_CONCURRENCY, async (target) => {
           const id = target.entry.supplierId;
@@ -989,6 +1140,9 @@ export function createShortlistWebDetails(
             },
             (links) => {
               if (bounded.signal?.aborted !== true && links.size > 0) linksFound.set(id, links);
+            },
+            (stock) => {
+              if (bounded.signal?.aborted !== true) stockFound.set(id, stock);
             },
             (block) => {
               if (bounded.signal?.aborted !== true) blocked.set(id, block);
@@ -1021,6 +1175,9 @@ export function createShortlistWebDetails(
       unchecked: unchecked.size,
       blocked: blocked.size,
       parked: parked.size,
+      stock: [...stockFound.values()]
+        .flatMap((stock) => [...stock.values()])
+        .filter((value) => value !== null).length,
     });
     const kept = entries.filter(
       (entry) =>
@@ -1031,7 +1188,10 @@ export function createShortlistWebDetails(
       const reason = entry.unchecked ?? unchecked.get(entry.supplierId);
       const block = blocked.get(entry.supplierId);
       return {
-        ...withArticleLinks(entry, linksFound.get(entry.supplierId)),
+        ...withSiteStock(
+          withArticleLinks(entry, linksFound.get(entry.supplierId)),
+          stockFound.get(entry.supplierId),
+        ),
         ...(details.length === 0 ? {} : { webDetails: [...details] }),
         ...(reason === undefined ? {} : { unchecked: reason }),
         ...(block === undefined ? {} : { siteBlocked: block }),
