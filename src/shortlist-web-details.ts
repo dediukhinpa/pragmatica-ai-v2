@@ -1,5 +1,6 @@
 import {
   WEB_FETCH_RATE_LIMITED,
+  WebSearchLimiter,
   mapPool,
   registrableDomain,
   runAuditedWebPageRead,
@@ -94,15 +95,22 @@ export const DETAILS_SUPPLIERS_PER_TURN = DETAILS_LISTS_PER_TURN * SHORTLIST_MAX
  * чтений; 5 при десяти строках - те же два круга, поэтому полный показ укладывается в то же время.
  */
 const DETAILS_CONCURRENCY = 5;
+/**
+ * Страниц других сайтов на сотрудника за окно лимитера (10 минут) при проверке строк, x10 от
+ * платформенных 60 (решение владельца 14.12).
+ */
+export const DETAILS_PAGE_READS_PER_WINDOW = 600;
 /** Сколько последних ходов помнят счётчики. */
 const TURNS_REMEMBERED = 500;
 /**
  * Свой предел чтений сайта одного поставщика схемой v2, мс (patch-147). У сводки пополнения базы
- * чтения кандидата идут до 25 с (45 с потолка без 20 с запаса модели сводки); здесь модели сводки
- * после чтений нет, и чтениям дано 30 с: дальше идут отраслевые сайты, а строк показа до десяти
- * по пять одновременно - два круга, около минуты на показ.
+ * чтения кандидата идут до 25 с (45 с потолка без 20 с запаса модели сводки). Из предела строки
+ * сначала читается срок (до `LEAD_SITE_READ_BUDGET_MS`, 20 с): при прежних 30 с схеме после
+ * медленного срока оставалось 10 с, и сайт выходил непрочитанным. 45 с = 20 с срока и те же
+ * 25 с схемы, что у сводки. Десять строк по пять одновременно - два круга, до полутора минут
+ * на показ: меньше хода (600 с) за вычетом запаса `SHORTLIST_TIME_RESERVE_MS` (120 с).
  */
-export const SHORTLIST_SITE_READ_BUDGET_MS = 30_000;
+export const SHORTLIST_SITE_READ_BUDGET_MS = 45_000;
 /** Причина конца чтений сайта поставщика по пределу. */
 const SITE_READS_DONE = 'shortlist_site_reads_done';
 /**
@@ -593,6 +601,8 @@ interface Run {
   wanted: OfferingRequest;
   industry: IndustrySitesSettings | undefined;
   budget: IndustryBudget;
+  /** Свой счётчик страниц других сайтов: остальные чтения хода его не расходуют. */
+  pageReads: WebSearchLimiter | undefined;
   inns: ReadonlyMap<string, string>;
   leadCache: LeadSiteCache;
 }
@@ -881,7 +891,7 @@ async function checkSupplier(
   if (inn === undefined && domain === '') return limited;
   const inBase = !entry.supplierId.startsWith(EXTERNAL_SUPPLIER_PREFIX);
   const pages = await readIndustryPages(
-    deps,
+    run.pageReads === undefined ? deps : { ...deps, webUrlReadLimiter: run.pageReads },
     context,
     {
       name: entry.name,
@@ -909,6 +919,17 @@ export function createShortlistWebDetails(
   // Поисков на ход - столько, сколько нужно потолку поставщиков: свой предел их не урезает.
   const searchesInTurn = new TurnAllowance(DETAILS_SUPPLIERS_PER_TURN * searchesPerSupplier);
   const leadCache = new LeadSiteCache();
+  // Защита от цикла остаётся: за ход не больше, чем нужно потолку поставщиков. Общий счётчик
+  // чтений по адресу не годится: 10 строк по 2 страницы плюс чтения пополнения базы того же
+  // хода его исчерпывали, и последние строки выходили с «проверка прервана».
+  const pageReads =
+    industry === undefined
+      ? undefined
+      : new WebSearchLimiter({
+          clock: deps.clock,
+          maxPerTurn: DETAILS_SUPPLIERS_PER_TURN * industry.pagesPerSupplier,
+          userMaxPerWindow: DETAILS_PAGE_READS_PER_WINDOW,
+        });
 
   const add: ReportingWebDetails['add'] = async (context, entries, wanted, report) => {
     if (deps.webPageReader === undefined) return [...entries];
@@ -954,6 +975,7 @@ export function createShortlistWebDetails(
           wanted,
           industry,
           budget,
+          pageReads,
           inns,
           leadCache,
         };

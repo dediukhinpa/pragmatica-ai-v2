@@ -140,6 +140,16 @@ type Context = ProjectContext<PragmatikaConfig>;
 
 /** Миллисекунд в минуте: окно лимита поиска на сотрудника задаётся в минутах. */
 const MS_PER_MINUTE = 60_000;
+/*
+ * Пределы чтения страниц (решение владельца 14.12: x10 от платформенных 12 и 60). Это защита
+ * от цикла, а не бюджет.
+ */
+/** Страниц по точному адресу за ход и за окно лимитера. */
+const URL_READS_PER_TURN = 120;
+const URL_READS_PER_WINDOW = 600;
+/** Чтений сайтов за ход без раздела `webFetch` (с ним - `WEB_FETCH_MAX_PER_TURN`) и за окно. */
+const SITE_READS_PER_TURN = 600;
+const SITE_READS_PER_WINDOW = 600;
 
 /** Источники файлов: прайсы/диск К и шаблоны, под одним сторожем шары. */
 interface ProjectFiles {
@@ -248,11 +258,24 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   const managerThreadId = managerThreadOf(ctx);
   const secret = config.pseudonymizer.apiToken;
   if (secret === undefined) throw new Error('Не задан PSEUDONYMIZER_API_TOKEN');
+  // Чтения страниц: пределы проекта вместо платформенных (решение владельца 14.12, x3).
+  // Окно сотрудника - 10 минут (умолчание лимитера платформы).
+  const webFetchLimiter = new WebSearchLimiter({
+    clock,
+    maxPerTurn: config.webFetch?.maxPerTurn ?? SITE_READS_PER_TURN,
+    userMaxPerWindow: SITE_READS_PER_WINDOW,
+  });
+  const webUrlReadLimiter = new WebSearchLimiter({
+    clock,
+    maxPerTurn: URL_READS_PER_TURN,
+    userMaxPerWindow: URL_READS_PER_WINDOW,
+  });
   // Поиск общий на процесс; лимит за ход берётся из WEB_SEARCH_MAX_PER_TURN.
   const webSearchLimiter = new WebSearchLimiter({
     clock,
     maxPerTurn: project.WEB_SEARCH_MAX_PER_TURN,
-    userMaxPerWindow: config.agents.webSearchUserMaxPerWindow,
+    // Своё окно проекта: у `WEB_SEARCH_USER_MAX_PER_WINDOW` платформы потолок схемы 1000.
+    userMaxPerWindow: project.WEB_SEARCH_PROJECT_USER_MAX_PER_WINDOW,
     userWindowMs: config.agents.webSearchUserWindowMinutes * MS_PER_MINUTE,
   });
   // Прайсы-картинки и сканы читает зрение (режим table), дальше обычный разбор таблиц. Агенту
@@ -322,8 +345,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     knowledge: own.knowledge,
     web: services.webSearch,
     webSearchLimiter,
-    webFetchLimiter: services.webFetchLimiter,
-    webUrlReadLimiter: services.webUrlReadLimiter,
+    webFetchLimiter,
+    webUrlReadLimiter,
     ...(webPageReader === undefined ? {} : { webPageReader }),
     scheduler: services.scheduler,
     chat,

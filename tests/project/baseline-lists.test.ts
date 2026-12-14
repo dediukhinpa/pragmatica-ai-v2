@@ -86,7 +86,9 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['TELEGRAM_READER_BASE_URL', undefined],
   ['TELEGRAM_CHANNELS', undefined],
   // patch-142: защита от цикла, а не бюджет (проверка в интернете по всем строкам).
-  ['WEB_SEARCH_MAX_PER_TURN', 60],
+  ['WEB_SEARCH_MAX_PER_TURN', 600],
+  // 14.12: своё окно сотрудника у агентов проекта (потолок платформы - 1000).
+  ['WEB_SEARCH_PROJECT_USER_MAX_PER_WINDOW', 2000],
   ['SUPPLIER_CARDS_ENABLED', 'false'],
   ['SUPPLIER_EXPORT_ENABLED', 'false'],
   // Этап 8z: по решению владельца включены по умолчанию (false - выключатель).

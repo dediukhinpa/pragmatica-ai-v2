@@ -432,7 +432,7 @@ describe('ночное дообогащение: бюджет и повтор', 
   });
 
   test('бюджет: остаток, проверка наибольшего расхода и предел ЕГРЮЛ', () => {
-    const budget = new NightBudget({ searches: 0, reads: 395, egrul: 239 });
+    const budget = new NightBudget({ searches: 0, reads: 3995, egrul: 239 });
     expect(budget.affords({ reads: 5, egrul: 1 })).toBe(true);
     expect(budget.affords({ reads: 6 })).toBe(false);
     expect(budget.take('egrul')).toBe(true);

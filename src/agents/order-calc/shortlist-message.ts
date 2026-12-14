@@ -630,11 +630,13 @@ export function vatCounterpartText(price: MarketPriceSample, currency: string): 
 
 /** Подпись ссылки на карточку артикула на сайте поставщика (поле инструкции, patch-145 п.7). */
 export const ARTICLE_LINK_LABEL = 'карточка на сайте';
+/** Карточка артикула не найдена: сказано прямо, сайт поставщика остаётся отдельным полем. */
+export const ARTICLE_LINK_MISSING = 'ссылка на артикул: нет данных';
 
 /**
  * Ссылка на карточку артикула. Сотрудник видит адрес целиком; в историю модели идёт только сайт
  * с замаскированными сериями цифр: в пути бывают номера и метки, а модели адрес не нужен - ссылку
- * сотруднику показывает код. Нет ссылки - части нет вовсе (без «нет данных» и без догадок).
+ * сотруднику показывает код. Нет ссылки - `ARTICLE_LINK_MISSING` (без догадок).
  */
 function articleLinkText(link: string, forModel: boolean): string {
   if (!forModel) return link;
@@ -643,7 +645,7 @@ function articleLinkText(link: string, forModel: boolean): string {
 
 /**
  * Артикул готовой продукции (п.9): номер, товар, цена с НДС и без НДС, остаток с датой,
- * описание и ссылка на карточку артикула на сайте поставщика, если она есть. Чего нет в прайсе -
+ * описание и ссылка на карточку артикула на сайте поставщика. Чего нет -
  * «нет данных». `currency` - знак (чат) или код валюты (Excel).
  */
 export function articleText(
@@ -682,9 +684,11 @@ export function articleText(
     const description = foreignText(price.description ?? '', forModel);
     parts.push(`описание: ${description === '' ? NO_DATA : description}`);
   }
-  if (price.link !== undefined) {
-    parts.push(`${ARTICLE_LINK_LABEL}: ${articleLinkText(price.link, forModel)}`);
-  }
+  parts.push(
+    price.link === undefined
+      ? ARTICLE_LINK_MISSING
+      : `${ARTICLE_LINK_LABEL}: ${articleLinkText(price.link, forModel)}`,
+  );
   return parts.join('; ');
 }
 

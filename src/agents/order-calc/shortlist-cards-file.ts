@@ -869,20 +869,50 @@ async function audit(
   }
 }
 
+/** Что уже известно отложенной отправке: строки показа и итог дозаполнения. */
+interface CardsSource {
+  rows?: AllowedRows | undefined;
+  extras?: ShortlistFileExtras | undefined;
+}
+
+/**
+ * Сколько ждать дозаполнение перед файлом, мс: общий срок порта (90 с) и запись в карточки.
+ * Дольше файл уходит без дополнений - зависший источник его не задерживает.
+ */
+export const CARDS_FILL_WAIT_MS = 120_000;
+/** Дозаполнение не уложилось в `CARDS_FILL_WAIT_MS`. */
+const FILL_TIMEOUT_CODE = 'fill_timeout';
+
+/** Работа порта дозаполнения не дольше предела; не успела - `DomainError`, её итог не ждут. */
+async function withinFillWait<T>(deps: CardsDeps, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new DomainError('external_failure', FILL_TIMEOUT_CODE)),
+      deps.supplierListFillWaitMs ?? CARDS_FILL_WAIT_MS,
+    );
+  });
+  try {
+    return await Promise.race([work, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Отправить файл: единственный путь и для показа, и для инструмента. Возвращает число строк. */
 async function sendCards(
   deps: CardsDeps,
   context: ToolContext,
   requestId: string,
   key: string,
-  extrasMode: ExtrasMode = 'wait',
+  source: CardsSource = {},
 ): Promise<number> {
   // Без журнала файл не отправляется: каждая выдача должна остаться в аудите.
   requirePort(deps.supplierCards, 'карточки поставщиков');
   const exporter = requirePort(deps.tableExporter, 'выгрузка таблиц');
   let ids: string[] = [];
   try {
-    const allowedRows = await allowedCardIds(deps, requestId, context);
+    const allowedRows = source.rows ?? (await allowedCardIds(deps, requestId, context));
     ids = allowedRows.ids;
     const allowed = new Set(ids.filter(isBaseId));
     // Репозиторий вернёт только запрошенное, но в файл всё равно идут только разрешённые id.
@@ -890,14 +920,13 @@ async function sendCards(
       allowed.has(card.id),
     );
     const ordered = fileRowsOf(ids, cards, allowedRows.entries);
-    // Дополнительные сведения - дополнение: их сбой файл не останавливает. Файл при показе
-    // списка их не ждёт (`skip`): дозаполнение идёт после хода и присылает файл позже.
+    // Дополнительные сведения - дополнение: их сбой или зависание файл не останавливают.
     const extras =
-      extrasMode === 'skip'
-        ? new Map<string, string>()
-        : await shortlistFileExtras(deps, context, requestId, shownRows(allowedRows)).catch(
-            (): ShortlistFileExtras => new Map(),
-          );
+      source.extras ??
+      (await withinFillWait(
+        deps,
+        shortlistFileExtras(deps, context, requestId, shownRows(allowedRows)),
+      ).catch((): ShortlistFileExtras => new Map()));
     const label = await requestLabel(deps, requestId);
     const name = `${CARDS_FILE_PREFIX}${(label ?? '').replace(FILE_NAME_FORBIDDEN, '_')}`;
     const file = await exporter.export(
@@ -924,9 +953,11 @@ async function sendCards(
 }
 
 /**
- * После показа списка: записать право и сразу отправить файл. Не бросает: файл - дополнение к
- * списку, который сотрудник уже видит. Ключ отправки - версия списка, поэтому повтор хода второго
- * файла не пришлёт. В списке нет карточек базы или модуль карточек выключен - файла нет.
+ * После показа списка: записать право и отправить ОДИН файл (решение владельца 14.12: прежние
+ * «сразу» и «ещё раз со сведениями» приходили двумя файлами с одним именем). С дозаполнением файл
+ * уходит после него, не задерживая вопрос выбора; без дозаполнения - сразу. Не бросает: файл -
+ * дополнение к списку, который сотрудник уже видит. Ключ отправки - версия списка, поэтому повтор
+ * хода второго файла не пришлёт. Список пуст или модуль карточек выключен - файла нет.
  */
 export async function offerShortlistCards(
   deps: CardsDeps,
@@ -936,18 +967,25 @@ export async function offerShortlistCards(
   if (deps.supplierCards === undefined || listIdsOf(proposal).length === 0) return;
   try {
     if (!(await grantShortlistCards(deps, context, proposal))) return;
-    const key = joinKey(SHORTLIST_CARDS_AUDIT_ACTION, proposal.requestId, proposal.version);
-    await sendCards(deps, context, proposal.requestId, key, 'skip');
-    fillLater(deps, context, proposal.requestId, key);
+    const { requestId } = proposal;
+    const key = joinKey(SHORTLIST_CARDS_AUDIT_ACTION, requestId, proposal.version);
+    if (deps.supplierListFill === undefined) {
+      await sendCards(deps, context, requestId, key);
+      return;
+    }
+    // Строки показа берутся сейчас: пересборка списка за время ожидания файл не отменит. Сбой
+    // чтения - отправка прочтёт их заново и запишет отказ в аудит, если не сможет.
+    const rows = await allowedCardIds(deps, requestId, context).catch(() => undefined);
+    sendAfterFill(deps, context, requestId, key, rows);
   } catch (error) {
-    deps.log?.('shortlist_cards_failed', {
-      code: isDomainError(error) ? error.code : 'unexpected',
-    });
+    deps.log?.('shortlist_cards_failed', { code: codeOf(error) });
   }
 }
 
-/** Ждать ли дозаполнения в файле: `wait` - по просьбе сотрудника, `skip` - при показе списка. */
-type ExtrasMode = 'wait' | 'skip';
+/** Код ошибки для журнала: без текста и данных. */
+function codeOf(error: unknown): string {
+  return isDomainError(error) ? error.code : 'unexpected';
+}
 
 /** Показанные строки списка (дозаполняются только они). */
 function shownRows(allowedRows: AllowedRows): ShortlistEntry[] {
@@ -964,32 +1002,48 @@ export async function settleShortlistFills(): Promise<void> {
 }
 
 /**
- * Дозаполнение после показа (patch-167): шорт-лист и вопрос выбора его не ждут (до 90 с), файл
- * карточек ушёл без него. Нашлось что-то - тот же файл ещё раз, со сведениями, своим ключом. Ход
- * к этому времени закончен, поэтому сигнал хода не передаётся: срок задаёт бюджет порта.
+ * Один файл после дозаполнения (patch-167), вне хода: шорт-лист и вопрос выбора его не ждут. Ход
+ * к этому времени закончен, поэтому сигнал хода не передаётся. Дозаполнение пусто, упало или не
+ * уложилось в `CARDS_FILL_WAIT_MS` - уходит тот же файл без дополнений.
  */
-function fillLater(deps: CardsDeps, context: ToolContext, requestId: string, key: string): void {
-  const port = deps.supplierListFill;
-  if (port === undefined) return;
+function sendAfterFill(
+  deps: CardsDeps,
+  context: ToolContext,
+  requestId: string,
+  key: string,
+  rows: AllowedRows | undefined,
+): void {
   const { signal: _turnSignal, ...detached } = context;
   const run = async (): Promise<void> => {
-    const rows = shownRows(await allowedCardIds(deps, requestId, detached));
-    const lines = await port.linesFor(detached, requestId, rows);
-    if (![...lines.values()].some((items) => items.length > 0)) return;
-    // Итог дозаполнения переиспользуется портом: второй файл сайты заново не читает.
-    await sendCards(deps, detached, requestId, joinKey(key, 'filled'));
+    const shown = rows === undefined ? [] : shownRows(rows);
+    const extras = await withinFillWait(
+      deps,
+      shortlistFileExtras(deps, detached, requestId, shown),
+    ).catch((error: unknown): ShortlistFileExtras => {
+      deps.log?.('shortlist_cards_fill_failed', { code: codeOf(error) });
+      return new Map();
+    });
+    try {
+      await sendCards(deps, detached, requestId, key, { rows, extras });
+    } catch (error) {
+      if (extras.size === 0) throw error;
+      // Файл со сведениями не собрался или не ушёл: сам файл важнее сведений.
+      deps.log?.('shortlist_cards_fill_failed', { code: codeOf(error) });
+      await sendCards(deps, detached, requestId, key, { rows, extras: new Map() });
+      return;
+    }
+    if (extras.size === 0) return;
     // patch-172: одна строка в чат - у скольких поставщиков что записано в карточки и у скольких
-    // нет; сбой сводки файл не отменяет (он уже ушёл).
-    const summary = await port.summaryFor?.(detached, requestId, rows).catch(() => undefined);
+    // нет; она ссылается на файл со сведениями, поэтому идёт только после него.
+    const summary = await deps.supplierListFill
+      ?.summaryFor?.(detached, requestId, shown)
+      .catch(() => undefined);
     if (summary !== undefined) {
-      const summaryKey = joinKey(key, 'filled', 'summary');
-      await deps.chat.reply(detached.threadId, { text: summary }, summaryKey);
+      await deps.chat.reply(detached.threadId, { text: summary }, joinKey(key, 'summary'));
     }
   };
   const job = run().catch((error: unknown) => {
-    deps.log?.('shortlist_cards_fill_failed', {
-      code: isDomainError(error) ? error.code : 'unexpected',
-    });
+    deps.log?.('shortlist_cards_failed', { code: codeOf(error) });
   });
   pendingFills.add(job);
   void job.finally(() => pendingFills.delete(job));
@@ -1009,7 +1063,7 @@ export const sendShortlistCards = defineTool<SendCardsInput, SendCardsOutput, Or
   name: SHORTLIST_CARDS_TOOL,
   description:
     'Ещё раз прислать сотруднику файл с карточками поставщиков шорт-листа по заявке requestId. ' +
-    'Первый раз файл отправляет код вместе со списком. Поставщиков назвать нельзя: в файл ' +
+    'Первый раз файл отправляет код сам после показа списка. Поставщиков назвать нельзя: в файл ' +
     'войдут все поставщики, показанные этому сотруднику в этом чате (без карточки - строка из ' +
     'списка с пометкой источника). Значений карточек ' +
     'в ответе нет.',
@@ -1039,7 +1093,8 @@ export const sendShortlistCards = defineTool<SendCardsInput, SendCardsOutput, Or
 export const SHORTLIST_CARDS_PROMPT =
   '\n\n## Карточки поставщиков шорт-листа\n' +
   '- Файл с карточками всех поставщиков списка (без карточки - строка из списка) код ' +
-  'отправляет сам вместе со списком и после «ещё». ' +
+  'отправляет сам после показа списка и после «ещё»; он может прийти на пару минут позже ' +
+  'списка, поэтому не пиши, что файл уже отправлен. ' +
   `Если сотрудник просит карточки ещё раз, вызови ${SHORTLIST_CARDS_TOOL} с requestId этой ` +
   'заявки. Права на выгрузку базы для этого не нужны.\n' +
   '- Отказ объясни своими словами. exportSuppliers и createFile вместо этого инструмента не ' +
