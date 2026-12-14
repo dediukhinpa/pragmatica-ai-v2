@@ -21,6 +21,7 @@ import {
   offeringFields,
   shownArticleText,
   shownArticles,
+  siteTermsParts,
 } from './shortlist-message';
 import {
   contactsText,
@@ -117,9 +118,9 @@ function foundCell(entry: Entry): string {
     entry.unchecked === undefined ? '' : `не проверено: ${UNCHECKED_NOTES[entry.unchecked]}`;
   // patch-147: сайт отдал заглушку защиты от роботов - сотрудник смотрит сам.
   const blocked = entry.siteBlocked === undefined ? '' : SITE_BLOCKED_NOTES[entry.siteBlocked];
-  return [...foundOnSites(entry), ...[note, blocked].filter((text) => text !== '')].join(
-    CELL_SEPARATOR,
-  );
+  const terms = siteTermsParts(entry).map((part) => part.text);
+  const notes = [note, blocked].filter((text) => text !== '');
+  return [...foundOnSites(entry), ...terms, ...notes].join(CELL_SEPARATOR);
 }
 
 /** Телефон в начале ячейки («+7 843 …»): это не формула, апостроф ему не нужен. */

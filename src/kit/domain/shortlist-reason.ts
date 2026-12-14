@@ -307,7 +307,7 @@ function factsOf(
     peers.newest === entry ? 'самый свежий прайс среди этих поставщиков' : undefined,
     contract,
     branding,
-    inStock(entry) ? 'есть остаток на складе' : undefined,
+    inStock(entry) ? 'есть остаток по прайсу' : undefined,
     leadFact(entry),
   ].filter((fact): fact is string => fact !== undefined);
 }

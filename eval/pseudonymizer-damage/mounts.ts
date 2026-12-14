@@ -24,6 +24,8 @@ export const PSEUDO_MEASURE_FILES: readonly string[] = [
   'src/agents/order-calc/web-enrichment.ts',
   'src/kit/adapters/litellm/shortlist-model-comparer.ts',
   'src/kit/adapters/postgres/supplier-repository.ts',
+  'src/kit/domain/lead-time.ts',
+  'src/kit/domain/market-price.ts',
   'src/kit/domain/request-forms.ts',
   'src/kit/domain/shortlist-compare.ts',
   'src/kit/domain/shortlist-web-details.ts',

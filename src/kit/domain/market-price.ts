@@ -33,6 +33,13 @@ export const ARTICLE_LINK_MAX_CHARS = 300;
 /** Предел длины причины оценки, знаки (с запасом над усечением в проверке цен). */
 const GRADE_REASON_MAX_CHARS = 200;
 
+/** Строка сайта об остатке: текст, страница и когда прочитана (ISO 8601). */
+export interface SiteStock {
+  quote: string;
+  url: string;
+  checkedAt: string;
+}
+
 /** Одна найденная цена: на какую позицию заявки, сколько, в какой валюте и за какую единицу. */
 export interface MarketPriceSample extends PriceStockFields {
   /**
@@ -46,6 +53,12 @@ export interface MarketPriceSample extends PriceStockFields {
    * (`article-link.ts`). Есть только у артикулов строки (`articles`); нет - ссылки нет.
    */
   link?: string | undefined;
+  /**
+   * Остаток на сайте поставщика сейчас (решение владельца 14.12): дословная строка карточки
+   * артикула; `null` - сайт и карточку смотрели, остатка нет; поля нет - не проверялось.
+   * Остаток прайса (`stockQuantity`) он не заменяет: показываются оба.
+   */
+  siteStock?: SiteStock | null | undefined;
   /** Позиция заявки, по которой найдена цена; без позиции цены считаются одной группой. */
   item?: string | undefined;
   amount: number;
@@ -130,6 +143,14 @@ export const marketPriceSampleSchema: z.ZodType<MarketPriceSample, z.ZodTypeDef,
     fromTelegram: z.literal(true).optional(),
     sku: z.string().min(1).optional(),
     link: z.string().min(1).max(ARTICLE_LINK_MAX_CHARS).optional(),
+    siteStock: z
+      .object({
+        quote: z.string().min(1),
+        url: z.string().min(1),
+        checkedAt: z.string().min(1),
+      })
+      .nullable()
+      .optional(),
     ...priceStockShape,
   });
 

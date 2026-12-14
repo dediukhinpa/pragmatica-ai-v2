@@ -8,16 +8,26 @@
  
  /**
   * Тексты шорт-листа для менеджера (ТЗ, разд. 4). Строит код, не модель: контакты поставщиков
-@@ -85,7 +86,7 @@
+@@ -58,6 +59,8 @@
+    * разорвало бы сообщение посреди поставщика.
+    */
+   requiredChars?: number | undefined;
++  /** Условия с сайта не поместились: вместо них отсылка к файлу. Цитаты не обрезаются. */
++  hideTerms?: boolean;
+ }
+ 
+ const FULL_VIEW: EntryView = {
+@@ -85,7 +88,8 @@
    { ...FULL_VIEW, articles: 1, descriptions: false },
    { ...SHORT_VIEW, found: FOUND_SHORT, valueChars: 200 },
    { ...SHORT_VIEW, valueChars: 60 },
 -  { ...SHORT_VIEW, valueChars: 30, requiredChars: 450 },
 +  { ...SHORT_VIEW, valueChars: 30, requiredChars: 420 },
++  { ...SHORT_VIEW, valueChars: 30, requiredChars: 420, hideTerms: true },
  ];
  
  /** Как показывать строку. */
-@@ -346,7 +347,7 @@
+@@ -346,7 +350,7 @@
   * Срок поставки; со страницы сайта - с пометкой «ИЗ ИНТЕРНЕТА», из канала - «из Telegram-канала».
   * Срок, записанный в карточку из интернета, - с пометкой «из интернета, не проверено».
   */
@@ -26,7 +36,7 @@
    if (entry.leadTime !== undefined) {
      return cardWebNoted(entry, 'leadTime', marked(entry, 'leadTime', entry.leadTime));
    }
-@@ -357,7 +358,7 @@
+@@ -357,7 +361,7 @@
    if (details.length > 0) {
      return details
        .map((detail) => `${leadLabel(detail, forModel)}${webDetailText(detail, forModel)}`)
@@ -35,7 +45,98 @@
    }
    // Сайт не прочитан (защита, 403/429, таймаут, заглушка): это не «срока нет».
    return entry.siteBlocked === undefined || entry.siteBlocked === 'parked' ? '' : LEAD_UNREAD_TEXT;
-@@ -629,6 +630,8 @@
+@@ -421,6 +425,42 @@
+   );
+ }
+ 
++/** Подпись поля с условиями заказа со страниц сайта поставщика. */
++export const SITE_TERMS_LABEL = 'Условия на сайте';
++/**
++ * Условия заказа со страниц сайта. Срок сайта - только когда в поле «Срок» стоит срок карточки:
++ * иначе он уже там.
++ */
++const SITE_TERM_LABELS = [
++  ['leadTime', 'срок'],
++  ['delivery', 'доставка'],
++  ['payment', 'оплата'],
++  ['minOrder', 'мин. заказ'],
++] as const;
++
++/**
++ * Дословные условия с пометкой «ИЗ ИНТЕРНЕТА»; адрес страницы - один раз после её фраз
++ * (в истории модели адресов нет, только сайт).
++ */
++export function siteTermsParts(
++  entry: Entry,
++  options: { forModel?: boolean } = {},
++): { text: string; url: string }[] {
++  const forModel = options.forModel === true;
++  const found = SITE_TERM_LABELS.flatMap(([kind, label]) =>
++    kind === 'leadTime' && entry.leadTime === undefined
++      ? []
++      : webDetailsOfKind(entry.webDetails, kind)
++          .slice(0, 1)
++          .map((detail) => ({ label, detail })),
++  );
++  return found.map(({ label, detail }, index) => {
++    const text = `${label}: ${webDetailText(detail, forModel)}`;
++    const last = !found.slice(index + 1).some((next) => next.detail.url === detail.url);
++    return { text: last && !forModel ? `${text} ${detail.url}` : text, url: detail.url };
++  });
++}
++
+ /**
+  * Почему проверка в интернете не закончена. Слов о лимите запросов в чате нет (владелец 08.12,
+  * patch-142): проверка идёт по всем строкам, `limit` остаётся только от защиты от цикла и
+@@ -553,15 +593,29 @@
+     : undefined;
+ }
+ 
+-/** Остаток и его дата. Ноль - это ноль; дата цены датой остатка не становится. */
+-function stockText(price: MarketPriceSample): string {
+-  if (price.stockQuantity === undefined) return `остаток: ${NO_DATA}`;
++/**
++ * Остаток прайса с датой прайса (решение владельца 14.12): дата остатка из файла, без неё дата
++ * прайса. Ноль - это ноль. Проверенный на сайте остаток идёт следом, прайсовый не заменяет.
++ */
++function stockParts(price: MarketPriceSample, forModel: boolean): string[] {
++  const site = siteStockText(price, forModel);
++  const rest = site === undefined ? [] : [site];
++  if (price.stockQuantity === undefined) return [`остаток: ${NO_DATA}`, ...rest];
+   const quantity = String(price.stockQuantity).replace('.', ',');
+-  const date =
+-    price.stockDate === undefined
+-      ? `, дата остатка: ${NO_DATA}`
+-      : ` на ${checkedDate(price.stockDate)}`;
+-  return `остаток: ${quantity}${date}`;
++  const day = price.stockDate ?? price.priceDate;
++  const own =
++    day === undefined
++      ? `остаток по прайсу: ${quantity}, дата прайса: ${NO_DATA}`
++      : `остаток по прайсу от ${checkedDate(day)}: ${quantity}`;
++  return [own, ...rest];
++}
++
++/** Что сказал сайт поставщика об остатке; не проверяли - ничего. */
++function siteStockText(price: MarketPriceSample, forModel: boolean): string | undefined {
++  if (price.siteStock === undefined) return undefined;
++  if (price.siteStock === null) return SITE_STOCK_MISSING;
++  const detail: WebDetail = { kind: 'stock', ...price.siteStock };
++  return `${SITE_STOCK_LABEL}: ${webDetailText(detail, forModel)}`;
+ }
+ 
+ /** Чужой текст для показа; в тексте для модели ещё скрыты длинные номера и контакты. */
+@@ -600,6 +654,9 @@
+   return `${formatPriceWithQualifier(scaled)} ${other} (расчёт по ставке ${rate} %)`;
+ }
+ 
++/** Подписи остатка с сайта поставщика. */
++export const SITE_STOCK_LABEL = 'на сайте сейчас';
++export const SITE_STOCK_MISSING = 'на сайте остаток не найден';
+ /** Подпись ссылки на карточку артикула на сайте поставщика (поле инструкции, patch-145 п.7). */
+ export const ARTICLE_LINK_LABEL = 'карточка на сайте';
+ /** Карточка артикула не найдена: сказано прямо, сайт поставщика остаётся отдельным полем. */
+@@ -629,6 +686,8 @@
    labelChars?: number | undefined;
    /** Контрактный подбор: у цены `READY_GOODS_NOTE`. */
    readyGoods?: boolean;
@@ -44,7 +145,16 @@
  }
  
  /**
-@@ -678,30 +681,7 @@
+@@ -667,7 +726,7 @@
+   const parts = [
+     `${sku}${name}: ${priceValueText(price, currency)}${dateNotes(price)}, ` +
+       `${vatNote(price.vat)}${pair}${terms}${unconfirmed}${rough}${ready}`,
+-    stockText(price),
++    ...stockParts(price, forModel),
+   ];
+   if (options.description) {
+     const description = foreignText(price.description ?? '', forModel);
+@@ -678,30 +737,7 @@
        ? ARTICLE_LINK_MISSING
        : `${ARTICLE_LINK_LABEL}: ${articleLinkText(price.link, forModel)}`,
    );
@@ -76,7 +186,7 @@
  }
  
  /** Агент определял вид при шорт-листе и не определил (patch-143, Z6): сомнение, нет признаков. */
-@@ -726,6 +706,94 @@
+@@ -726,6 +762,94 @@
   */
  export const MAIN_TECHNOLOGIES_NOTE = 'технология в заявке не названа, основные технологии';
  
@@ -171,7 +281,7 @@
  /**
   * Почему предложений этого вида нет. Технология не названа - значит, в карточке нет ни одной
   * технологии нанесения (иначе показаны основные); названа - нет подходящей.
-@@ -792,32 +860,13 @@
+@@ -792,32 +916,13 @@
    return entry.kinds?.includes('stock') === true ? NO_ARTICLES_TEXT : undefined;
  }
  
@@ -207,7 +317,7 @@
  export const OFFERING_LABELS = [
    ['contract', 'Контрактная продукция'],
    ['branding', 'Нанесение'],
-@@ -916,7 +965,7 @@
+@@ -916,7 +1021,7 @@
    const { view, moreInFile, forModel } = show;
    const fields: EntryField[] = [];
    const add = (label: string, value: string, extra: Partial<EntryField> = {}): void => {
@@ -216,7 +326,7 @@
      // Пустое значение всегда приглушено.
      fields.push({
        label,
-@@ -927,7 +976,7 @@
+@@ -927,7 +1032,7 @@
      });
    };
    const required = (text: string): string => cutValue(text, view.requiredChars);
@@ -225,7 +335,7 @@
    add('Контакты', required(contactsText(entry) || webContactsText(entry)));
    add('Вид', kindsText(entry.kinds, entry.kindUndetermined));
    const kinds = entry.kinds ?? [];
-@@ -948,6 +997,8 @@
+@@ -948,6 +1053,8 @@
          forModel,
          labelChars: view.valueChars,
          readyGoods: show.readyGoods === true,
@@ -234,7 +344,7 @@
        }),
        link === undefined ? {} : { link },
      );
-@@ -956,25 +1007,26 @@
+@@ -956,25 +1063,34 @@
    if (restArticles > 0) {
      add('Ещё артикулов', `${restArticles}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}`);
    }
@@ -271,10 +381,18 @@
      const more = rest > 0 ? [`ещё ${rest}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}`] : [];
 -    add(FOUND_LABEL, [...shown, ...more].join('; '));
 +    add(FOUND_LABEL, listValue([...shown, ...more]));
++  }
++  const terms = siteTermsParts(entry, { forModel });
++  const [firstTerm] = terms;
++  if (firstTerm !== undefined && view.hideTerms === true) {
++    add(SITE_TERMS_LABEL, moreInFile ? IN_FILE_NOTE : SHORTENED_NOTE);
++  } else if (firstTerm !== undefined) {
++    const text = listValue(terms.map((part) => part.text));
++    add(SITE_TERMS_LABEL, text, forModel ? {} : { link: firstTerm.url });
    }
    // «Почему в списке» собирает код после обогащения (`reason`, пометки источника - у частей).
    // У прежних записей её нет или она сравнивала цену со средней: собирается по данным строки.
-@@ -1005,10 +1057,13 @@
+@@ -1005,10 +1121,13 @@
  ): string[] {
    const sources = entry.sources.map((source) => sourceLabel(source)).join(', ');
    const notes = `${namedNote(entry)}${locationNote(entry)}`;

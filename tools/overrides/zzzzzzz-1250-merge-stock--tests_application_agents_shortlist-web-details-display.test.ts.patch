@@ -1,0 +1,48 @@
+--- tests/application/agents/shortlist-web-details-display.test.ts
++++ tests/application/agents/shortlist-web-details-display.test.ts
+@@ -1,6 +1,13 @@
+ import { describe, expect, test } from 'bun:test';
+ import { WEB_SEARCH_QUOTA_NOTE, buildChoiceMessage } from '../../../src/application/agents/order-calc/ask-manager-to-choose';
+-import { FOUND_LABEL, UNCHECKED_NOTES, entryLines, showSuppliers, uncheckedNotes } from '../../../src/application/agents/order-calc/shortlist-message';
++import {
++  FOUND_LABEL,
++  UNCHECKED_NOTES,
++  entryLines,
++  showSuppliers,
++  uncheckedNotes,
++  SITE_TERMS_LABEL,
++} from '../../../src/application/agents/order-calc/shortlist-message';
+ import { SHORTLIST_COLUMNS, buildShortlistSheets } from '../../../src/application/agents/order-calc/shortlist-xlsx';
+ import { shortlistProposalSchema, type ShortlistProposal } from '../../../src/domain/shortlist';
+ import { shortlistReasonText } from '../../../src/domain/shortlist-reason';
+@@ -38,7 +45,12 @@
+   sources: [],
+ });
+ 
+-const textOf = (target: Entry): string => entryLines(target, 0).join('\n');
++const textOf = (target: Entry): string =>
++  entryLines(target, 0)
++    .join('\n')
++    // Пункты под подписью - в одну строку через «;».
++    .replace(/:\n\s+• /gu, ': ')
++    .replace(/\n\s+• /gu, '; ');
+ const SOURCE = '(ИЗ ИНТЕРНЕТА: alpha.test, просмотрено 01.12.2026)';
+ 
+ describe('найденное на сайтах в чате и Excel', () => {
+@@ -63,11 +75,13 @@
+     const found = entry({ webDetails });
+     expect(textOf(found)).toContain(`Срок: «Кружки отгружаем за 2 дня» ${SOURCE}`);
+     expect(textOf(found)).not.toContain(FOUND_LABEL);
+-    expect(shortlistReasonText(found, true)).toContain('есть срок');
+-    expect(shortlistReasonText(entry(), true)).toContain('нет данных: срок');
++    expect(shortlistReasonText(found, true)).toContain('На сайте указан срок');
++    expect(shortlistReasonText(entry(), true)).not.toContain('срок');
+     const own = textOf(entry({ webDetails, leadTime: '5 дней' }));
+     expect(own).toContain('Срок: 5 дней');
+-    expect(own).not.toContain('отгружаем');
++    // Срок сайта не занимает поле срока: он показан отдельно, с пометкой из интернета.
++    expect(own).not.toContain('Срок: «');
++    expect(own).toContain(`${SITE_TERMS_LABEL}: срок: «Кружки отгружаем за 2 дня»`);
+   });
+ 
+   test('ничего не найдено: поля и столбца нет, прежний файл не меняется', () => {

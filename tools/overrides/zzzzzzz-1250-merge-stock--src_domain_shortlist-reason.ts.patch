@@ -1,0 +1,11 @@
+--- src/domain/shortlist-reason.ts
++++ src/domain/shortlist-reason.ts
+@@ -307,7 +307,7 @@
+     peers.newest === entry ? 'самый свежий прайс среди этих поставщиков' : undefined,
+     contract,
+     branding,
+-    inStock(entry) ? 'есть остаток на складе' : undefined,
++    inStock(entry) ? 'есть остаток по прайсу' : undefined,
+     leadFact(entry),
+   ].filter((fact): fact is string => fact !== undefined);
+ }
