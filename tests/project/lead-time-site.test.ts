@@ -383,3 +383,14 @@ describe('пункт меню о срочной доставке', () => {
     expect(item?.finding.condition).toBeUndefined();
   });
 });
+
+describe('robots.txt живого читателя', () => {
+  test('строки в text склеены читателем - запрет берётся из тела файла', async () => {
+    const body = 'User-agent: *\nDisallow: /\n';
+    const reader = new MemoryWebPageReader({}, {
+      [ROBOTS]: { url: ROBOTS, text: body.replace(/\s+/gu, ' '), html: body },
+      'https://shop.test/': page('https://shop.test/', HOME),
+    });
+    expect((await read(reader, 'shop.test')).status).toBe('robots');
+  });
+});
