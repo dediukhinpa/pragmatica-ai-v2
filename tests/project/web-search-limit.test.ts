@@ -10,7 +10,7 @@ afterAll(removeTempDirs);
  * Поисков за ход по умолчанию - защита от цикла (patch-142: проверка в интернете по всем строкам
  * шорт-листа; прежние 20 её обрывали).
  */
-const DEFAULT_PER_TURN = 60;
+const DEFAULT_PER_TURN = 600;
 /** Окно сотрудника шире хода: иначе первым отказал бы его лимит, а не лимит хода. */
 const WIDE_USER_WINDOW = '1000';
 /** Малый предел для проверки: наглядно меньше умолчания. */
@@ -41,7 +41,7 @@ function acquiredInTurn(env: Record<string, string>, turnNumber: number): number
 }
 
 describe('предел веб-поиска за ход (WEB_SEARCH_MAX_PER_TURN)', () => {
-  test('умолчание - 60 поисков за ход', () => {
+  test('умолчание - 600 поисков за ход', () => {
     expect(acquiredInTurn({ WEB_SEARCH_USER_MAX_PER_WINDOW: WIDE_USER_WINDOW }, 1)).toBe(
       DEFAULT_PER_TURN,
     );

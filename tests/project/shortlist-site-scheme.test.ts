@@ -144,7 +144,7 @@ describe('шорт-лист: сайт строки схемой v2', () => {
       return reader;
     };
     const { row, events, ms } = await check({ siteScheme: scheme(), reader: slow, virtual: true });
-    expect(SHORTLIST_SITE_READ_BUDGET_MS).toBe(30 * SECOND);
+    expect(SHORTLIST_SITE_READ_BUDGET_MS).toBe(45 * SECOND);
     expect(ms).toBe(SHORTLIST_SITE_READ_BUDGET_MS);
     expect(events).toContain(DIGEST_READ_CANCELLED);
     expect(events).not.toContain('web_fetch_error');

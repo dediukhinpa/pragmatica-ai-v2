@@ -1190,10 +1190,14 @@ MAX, канал выключен) и `compose.project.yml` (16 переменн�
   `WEB_INDUSTRY_PAGES_PER_SUPPLIER` страниц (2): на показ из 10 строк - до 20 поисков.
 - Защита от цикла на ход - не больше 30 поставщиков (три полных показа) и поисков по 2-5 на
   каждого. Счётчик хранится в памяти `app` и после перезапуска начинается заново. Общие
-  лимиты хода (`WEB_SEARCH_MAX_PER_TURN`, 60) и сотрудника действуют сверх этого. Чтений
-  сайтов за ход - `WEB_FETCH_MAX_PER_TURN` (платформа, 10 по умолчанию; для боя - 60). Страниц
-  по адресу за ход - 12 (платформа, не настраивается). Кэша нет, повторная сборка тратит
-  поиски снова. Строки, до которых проверка не дошла, под списком: «Не успели проверить в
+  лимиты хода (`WEB_SEARCH_MAX_PER_TURN`, 600) и сотрудника
+  (`WEB_SEARCH_PROJECT_USER_MAX_PER_WINDOW`, 2000 за 10 минут) действуют сверх этого. Чтений
+  сайтов за ход - `WEB_FETCH_MAX_PER_TURN` (платформа, 10 по умолчанию; для боя - 600), за
+  10 минут - 600. Страниц по адресу за ход - 120, за 10 минут - 600 (код проекта, не
+  настраивается). Суточный предел Яндекса `YANDEX_SEARCH_DAILY_MAX` для боя - 10000 (в худшем
+  случае ~4900 руб. в сутки). Страницы других сайтов при проверке строк считаются отдельно: за ход
+  30 x `WEB_INDUSTRY_PAGES_PER_SUPPLIER` (60), за 10 минут - 600. Кэша нет, повторная сборка
+  тратит поиски снова. Строки, до которых проверка не дошла, под списком: «Не успели проверить в
   интернете (проверка прервана)» - слов о лимите запросов в чате нет.
 - События: `shortlist_web_details` (числа за показ), `shortlist_web_details_failed`.
 
@@ -2018,8 +2022,8 @@ robots.txt (кэш правил - сутки; robots недоступен - ст
 `suppliers.auto_enrich` (id и числа).
 
 Бюджет ночи (константы `AUTO_ENRICH_NIGHT_LIMITS`, расход - `suppliers:auto-enrich-night`):
-100 поисков Яндекса (~0,49 руб. за запрос - не больше ~49 руб. за ночь, ~1 500 руб. в месяц;
-входят в общий `YANDEX_SEARCH_DAILY_MAX`), 400 чтений страниц, 240 запросов к ЕГРЮЛ. Карточка
+1000 поисков Яндекса (~0,49 руб. за запрос - не больше ~490 руб. за ночь, ~15 000 руб. в месяц;
+входят в общий `YANDEX_SEARCH_DAILY_MAX`), 4000 чтений страниц, 240 запросов к ЕГРЮЛ. Карточка
 начинается, только если остатка хватает на её наибольший расход; иначе тик останавливается, и
 остаток ждёт следующей ночи. После законченной попытки (нашлось или нет) карточка ждёт повтора
 не меньше 7 дней (`suppliers:auto-enrich-attempt`).
@@ -2203,6 +2207,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
     -v "$SRC/src/agents/order-calc/site-check.ts:/app/project/src/agents/order-calc/site-check.ts:ro" \
+    -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro" \
     -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro" \
     -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro" \
     -v "$SRC/src/agents/suppliers/batch-apply.ts:/app/project/src/agents/suppliers/batch-apply.ts:ro" \
@@ -2295,6 +2300,7 @@ measure() {
     -v "$SRC/src/lead-time-site.ts:/app/project/src/lead-time-site.ts:ro" \
     -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro" \
     -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro" \
+    -v "$SRC/src/supplier-auto-enrich-store.ts:/app/project/src/supplier-auto-enrich-store.ts:ro" \
     -v "$SRC/src/supplier-contact-autosave.ts:/app/project/src/supplier-contact-autosave.ts:ro" \
     -v "$SRC/src/supplier-digest-embed.ts:/app/project/src/supplier-digest-embed.ts:ro" \
     -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
@@ -2440,6 +2446,7 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
   -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
   -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
+  -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/shortlist-model-comparer.ts:/app/project/src/kit/adapters/litellm/shortlist-model-comparer.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
@@ -2573,6 +2580,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
     -v "$SRC/src/agents/order-calc/site-check.ts:/app/project/src/agents/order-calc/site-check.ts:ro" \
+    -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro" \
     -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro" \
     -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro" \
     -v "$SRC/src/agents/suppliers/batch-apply.ts:/app/project/src/agents/suppliers/batch-apply.ts:ro" \
@@ -2665,6 +2673,7 @@ measure() {
     -v "$SRC/src/lead-time-site.ts:/app/project/src/lead-time-site.ts:ro" \
     -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro" \
     -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro" \
+    -v "$SRC/src/supplier-auto-enrich-store.ts:/app/project/src/supplier-auto-enrich-store.ts:ro" \
     -v "$SRC/src/supplier-contact-autosave.ts:/app/project/src/supplier-contact-autosave.ts:ro" \
     -v "$SRC/src/supplier-digest-embed.ts:/app/project/src/supplier-digest-embed.ts:ro" \
     -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro" \
@@ -2902,6 +2911,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro"
   -v "$SRC/src/agents/order-calc/site-check.ts:/app/project/src/agents/order-calc/site-check.ts:ro"
+  -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro"
   -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro"
   -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro"
   -v "$SRC/src/agents/suppliers/batch-apply.ts:/app/project/src/agents/suppliers/batch-apply.ts:ro"
@@ -2994,6 +3004,7 @@ MOUNTS=(
   -v "$SRC/src/lead-time-site.ts:/app/project/src/lead-time-site.ts:ro"
   -v "$SRC/src/site-page-text.ts:/app/project/src/site-page-text.ts:ro"
   -v "$SRC/src/specification-tools.ts:/app/project/src/specification-tools.ts:ro"
+  -v "$SRC/src/supplier-auto-enrich-store.ts:/app/project/src/supplier-auto-enrich-store.ts:ro"
   -v "$SRC/src/supplier-contact-autosave.ts:/app/project/src/supplier-contact-autosave.ts:ro"
   -v "$SRC/src/supplier-digest-embed.ts:/app/project/src/supplier-digest-embed.ts:ro"
   -v "$SRC/src/supplier-digest-v2.ts:/app/project/src/supplier-digest-v2.ts:ro"

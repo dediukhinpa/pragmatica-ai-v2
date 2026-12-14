@@ -432,7 +432,7 @@ describe('дозаполнение в файле карточек (patch-167)', 
         return new Map([['s2', ['Почта: zakaz@example.test (https://example.test, 2026-12-10)']]]);
       },
     };
-    // Показ не ждёт дозаполнения: файл без сведений уходит сразу, вопрос выбора - до него.
+    // Показ не ждёт дозаполнения: вопрос выбора - до него, файл один и после него.
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -446,12 +446,11 @@ describe('дозаполнение в файле карточек (patch-167)', 
       summaryFor: async () => 'Найденное в интернете записано в карточки у 1 из 2 поставщиков',
     };
     await show(turn('op-1'));
-    expect(cardFiles()).toHaveLength(1);
-    expect(cardFiles()[0]).not.toContain('zakaz@');
+    expect(cardFiles()).toHaveLength(0);
     release();
     await settleShortlistFills();
-    // Нашлось - тот же файл ещё раз, со сведениями; сам ход сигнала не передаёт.
-    expect(cardFiles()).toHaveLength(2);
+    // Один файл, со сведениями; сам ход сигнала не передаёт.
+    expect(cardFiles()).toHaveLength(1);
     expect(seen.at(-1)).toEqual(['s1', 's2']);
     const file = cardFiles().at(-1) ?? '';
     expect(file).toContain('Дополнительные сведения');
@@ -459,7 +458,7 @@ describe('дозаполнение в файле карточек (patch-167)', 
     expect(row).toContain('zakaz@example.test');
     expect(file.split('\n').find((line) => line.startsWith('МеталлТорг;'))).not.toContain(
       'zakaz@',
-    );    // patch-172: после второго файла - строка-сводка записи в карточки.
+    );    // patch-172: после файла - строка-сводка записи в карточки.
     const texts = deps.chat.outbox.flatMap((record) =>
       record.message === undefined ? [] : [record.message.text],
     );
@@ -497,7 +496,7 @@ describe('дозаполнение в файле карточек (patch-167)', 
     expect(events).toContain('shortlist_cards_fill_failed');
   });
 
-  test('ничего не нашлось - второго файла нет', async () => {
+  test('ничего не нашлось - файл один, без сведений', async () => {
     deps.supplierListFill = { linesFor: async () => new Map([['s1', []]]) };
     await show(turn('op-1'));
     await settleShortlistFills();

@@ -119,6 +119,8 @@ export interface OrderCalcDeps extends HandoffCapable,
    * карточек и досье. Нет порта - файл без дозаполнения, как раньше.
    */
   supplierListFill?: SupplierListFillPort | undefined;
+  /** Предел ожидания дозаполнения перед файлом, мс; нет - `CARDS_FILL_WAIT_MS` (тесты - меньше). */
+  supplierListFillWaitMs?: number | undefined;
   /**
    * Разбор вложений ответов (xlsx, xls, docx, doc, pptx, rtf, pdf). Без него - not_configured.
    * Им же читаются вложения задач и сделок при приёме заявки (`attachments`): отдельного

@@ -75,6 +75,8 @@ const OWN_COMPANY_SEPARATOR = ';';
 const MAX_HOUR_OF_DAY = 23;
 /** Наибольший процент. */
 const MAX_PERCENT = 100;
+/** Поисков на сотрудника за окно по умолчанию (`WEB_SEARCH_PROJECT_USER_MAX_PER_WINDOW`). */
+const SEARCHES_PER_USER_WINDOW = 2000;
 /** entityTypeId компаний Bitrix24 по умолчанию (стандартный тип «компания»). */
 const DEFAULT_CONTRACTOR_ENTITY_TYPE_ID = 4;
 /** categoryId категории «контрагенты» Bitrix24 по умолчанию (у заказчика). */
@@ -368,8 +370,14 @@ export const pragmatikaConfigSchema = z.object({
   TELEGRAM_READER_BASE_URL: emptyAsUnset(z.string().url().optional()),
   /** Каналы, которыми ограничен поиск (через запятую); не заданы - всеми. */
   TELEGRAM_CHANNELS: emptyAsUnset(splitList(',').optional()),
-  /** Поисков за один ход агента (общий лимитер; защита от цикла, patch-142 - 60). */
+  /** Поисков за один ход агента (общий лимитер; защита от цикла, не бюджет). */
   WEB_SEARCH_MAX_PER_TURN: emptyAsUnset(positiveInt(WEB_SEARCH_PER_TURN_WITH_ENRICH)),
+  /**
+   * Поисков на сотрудника за окно `WEB_SEARCH_USER_WINDOW_MINUTES` у агентов проекта (решение
+   * владельца 14.12: x10 от боевых 200). Переменная платформы выше 1000 не принимается, поэтому
+   * своя; `WEB_SEARCH_USER_MAX_PER_WINDOW` на лимитер агентов проекта больше не влияет.
+   */
+  WEB_SEARCH_PROJECT_USER_MAX_PER_WINDOW: emptyAsUnset(positiveInt(SEARCHES_PER_USER_WINDOW)),
   /** Карточки поставщиков: инструменты, кнопки, загрузка файлом, личные заметки. */
   SUPPLIER_CARDS_ENABLED: flag(),
   /** Выгрузка базы поставщиков файлом xlsx (требует SUPPLIER_CARDS_ENABLED). */
