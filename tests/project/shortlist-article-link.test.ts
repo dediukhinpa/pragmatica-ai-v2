@@ -3,6 +3,7 @@ import type { WebPage } from '@business-ai/core';
 import { articleSampleOf, stockArticlesOf } from '../../src/agents/order-calc/search-sources';
 import {
   ARTICLE_LINK_LABEL,
+  ARTICLE_LINK_MISSING,
   articleText,
   entryCardBlocks,
   entryLines,
@@ -272,13 +273,36 @@ describe('показ', () => {
     expect(row?.value).toContain(CARD_URL);
   });
 
-  test('история модели: только сайт, серии цифр замаскированы; без ссылки части нет', () => {
+  test('история модели: только сайт, серии цифр замаскированы', () => {
     const withDigits = article({ link: 'https://shop12345.alpha.test/p/987654321' });
     const forModel = articleText(withDigits, '₽', { description: false, forModel: true });
     expect(forModel).toContain(`${ARTICLE_LINK_LABEL}: `);
     expect(forModel).not.toContain('987654321');
     expect(forModel).not.toContain('/p/');
-    expect(articleText(article(), '₽', { description: true })).not.toContain(ARTICLE_LINK_LABEL);
+  });
+
+  test('ссылки на артикул нет - так и сказано, в чате и в файле, сайт остаётся', () => {
+    const bare = articleText(article(), '₽', { description: true });
+    expect(bare).not.toContain(ARTICLE_LINK_LABEL);
+    expect(bare.endsWith(`; ${ARTICLE_LINK_MISSING}`)).toBe(true);
+    expect(ARTICLE_LINK_MISSING).toBe('ссылка на артикул: нет данных');
+    const proposal: ShortlistProposal = {
+      requestId: 'r-1',
+      version: 'v-1',
+      createdAt: NOW.toISOString(),
+      managerThreadId: 'thread-1',
+      // Две позиции одной строки: у каждой своя ссылка или своя пометка.
+      entries: [{ ...linked, articles: [article({ link: CARD_URL }), article()] }],
+      truncated: 0,
+      sources: [],
+    };
+    const [sheet] = buildShortlistSheets(proposal);
+    const cell = (name: string): string =>
+      String(sheet?.rows[0]?.[SHORTLIST_COLUMNS.findIndex((column) => column === name)]);
+    const [first, second] = cell('Артикулы').split('\n');
+    expect(first).toContain(`${ARTICLE_LINK_LABEL}: ${CARD_URL}`);
+    expect(second).toContain(ARTICLE_LINK_MISSING);
+    expect(sheet?.rows[0]?.join(' ')).toContain('alpha.test');
   });
 
   test('файл шорт-листа: ссылка в ячейке артикулов', () => {
