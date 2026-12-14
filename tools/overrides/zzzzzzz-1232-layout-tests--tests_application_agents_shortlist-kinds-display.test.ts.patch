@@ -1,0 +1,127 @@
+--- tests/application/agents/shortlist-kinds-display.test.ts
++++ tests/application/agents/shortlist-kinds-display.test.ts
+@@ -46,7 +46,9 @@
+   sources: [],
+ });
+ 
+-const textOf = (target: Entry): string => entryLines(target, 0).join('\n');
++/** Пункты под подписью - в одну строку через «;»: проверки читают значения подряд. */
++const flat = (text: string): string => text.replace(/\n\s+• /gu, '; ');
++const textOf = (target: Entry): string => flat(entryLines(target, 0).join('\n'));
+ 
+ function cell(target: Entry, name: string): string {
+   const [sheet] = buildShortlistSheets(proposal([target]));
+@@ -106,7 +108,7 @@
+     const text = textOf(target);
+     expect(text).toContain(' · товары не проверены');
+     expect(text).toContain('Артикулы: товары не проверены: строки прайса не показаны');
+-    expect(text).toContain('Почему в списке: найден в прайсах базы, товары не проверены; нет');
++    expect(text).toContain('Почему в списке: Найден в прайсах базы, товары не проверены.');
+     expect(text).not.toContain('тот же товар');
+     expect(text).not.toContain('подходящих артикулов в прайсе не найдено');
+     expect(cell(target, 'Пометки')).toBe('товары не проверены');
+@@ -125,7 +127,7 @@
+ });
+ 
+ describe('контрактная продукция, нанесение и вид', () => {
+-  test('цены, описание и условия; нет - «нет данных»', () => {
++  test('поля вида пунктами у поставщика; пустое поле - «нет данных»', () => {
+     const target = entry({
+       kinds: ['contract', 'branding'],
+       offerings: [
+@@ -133,20 +135,45 @@
+         { kind: 'branding', name: 'Шелкография', prices: '15 руб.', terms: 'от 100 шт' },
+       ],
+     });
+-    const contract =
+-      'Кружки: ориентировочные цены: от 90 руб.; описание: керамика; условия: нет данных';
+-    const print = 'Шелкография: прайс: 15 руб.; описание: нет данных; условия: от 100 шт';
+-    expect(textOf(target)).toContain(`Контрактная продукция: ${contract}`);
+-    expect(textOf(target)).toContain(`Нанесение: ${print}`);
+-    expect(cell(target, 'Контрактная продукция')).toBe(contract);
+-    expect(cell(target, 'Нанесение')).toBe(print);
++    const contract = [
++      'Ориентировочные цены: от 90 руб.',
++      'Описание (материалы и технологии): Кружки: керамика',
++      'Условия выполнения заказов: нет данных',
++    ];
++    const print = [
++      'Прайс на нанесение: 15 руб.',
++      'Описание технологии: Шелкография: нет данных',
++      'Условия выполнения заказов: от 100 шт',
++    ];
++    const text = textOf(target);
++    expect(text).toContain(
++      '   Ориентировочные цены: от 90 руб.\n' +
++        '   Описание (материалы и технологии): Кружки: керамика\n' +
++        '   Условия выполнения заказов (контрактная продукция): нет данных\n' +
++        '   Прайс на нанесение: 15 руб.\n' +
++        '   Описание технологии: Шелкография: нет данных\n' +
++        '   Условия выполнения заказов (услуги по нанесению): от 100 шт',
++    );
++    expect(text).not.toMatch(/Контрактная продукция:|Нанесение:/u);
++    expect(cell(target, 'Контрактная продукция')).toBe(contract.join('\n'));
++    expect(cell(target, 'Нанесение')).toBe(print.join('\n'));
+   });
+ 
+-  test('подходящего нет; технология не названа, технологий в карточке нет - так и написано', () => {
+-    const text = textOf(entry({ kinds: ['contract', 'branding'], technologyMissing: true }));
+-    expect(text).toContain('Контрактная продукция: нет данных (по запросу в карточке нет)');
+-    expect(text).toContain('Нанесение: нет данных (технологий нанесения в карточке нет)');
+-    expect(text).not.toContain('технология не названа)');
++  test('подходящего нет: поля вида с «нет данных», без пояснений и отдельной строки', () => {
++    const target = entry({ kinds: ['contract'], technologyMissing: true });
++    const text = textOf(target);
++    for (const label of [
++      'Ориентировочные цены',
++      'Описание (материалы и технологии)',
++      'Условия выполнения заказов',
++    ]) {
++      expect(text).toContain(`   ${label}: нет данных`);
++    }
++    expect(text).not.toMatch(/по запросу в карточке нет|Контрактная продукция:/u);
++    const print = textOf(entry({ kinds: ['branding'], technologyMissing: true }));
++    expect(print).toContain('   Прайс на нанесение: нет данных');
++    expect(print).toContain('   Описание технологии: нет данных');
++    expect(print).not.toMatch(/технологий нанесения в карточке нет|технология не названа/u);
+   });
+ 
+   test('технология не названа: основные технологии поставщика с ценами', () => {
+@@ -158,13 +185,14 @@
+         { kind: 'branding', name: 'Гравировка', prices: 'от 40 руб.' },
+       ],
+     });
+-    expect(textOf(target)).toContain(
+-      'Нанесение: технология в заявке не названа, основные технологии: Тампопечать: прайс: ' +
+-        'от 15 руб.;',
++    expect(entryLines(target, 0).join('\n')).toContain(
++      '   Прайс на нанесение:\n' +
++        '     • технология в заявке не названа, основные технологии\n' +
++        '     • Тампопечать: от 15 руб.\n' +
++        '     • Гравировка: от 40 руб.',
+     );
+-    expect(textOf(target)).toContain(' | Гравировка: прайс: от 40 руб.;');
+-    expect(cell(target, 'Нанесение').split('\n')).toHaveLength(2);
+     expect(cell(target, 'Нанесение')).toContain('основные технологии');
++    expect(cell(target, 'Нанесение')).toContain('• Гравировка: от 40 руб.');
+   });
+ 
+   test('вид не указан - общие элементы и строки прайса; не прочитан - «нет данных»', () => {
+@@ -174,7 +202,7 @@
+     expect(none).toContain('Вид: вид не указан');
+     expect(none).toContain('Почему в списке:');
+     expect(none).toContain('Артикул 1: арт. K-1');
+-    expect(none).not.toMatch(/Артикулы:|Контрактная|Нанесение/u);
++    expect(none).not.toMatch(/Артикулы:|Ориентировочные цены|Прайс на нанесение/u);
+     expect(textOf(entry({ kinds: [] }))).not.toContain('Артикул');
+     expect(textOf(entry())).toContain('Вид: нет данных');
+   });
+@@ -245,7 +273,7 @@
+     );
+     const { text } = buildChoiceMessage(proposal(entries));
+     for (let n = 1; n <= entries.length; n += 1) {
+-      expect(text).toContain(`${n}. Поставщик: Фирма ${n} `);
++      expect(text).toContain(`${n}. Поставщик: Фирма ${n}[/B] `);
+     }
+   });
+ });

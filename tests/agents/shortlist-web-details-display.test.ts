@@ -55,7 +55,12 @@ const proposal = (entries: Entry[]): ShortlistProposal => ({
   sources: [],
 });
 
-const textOf = (target: Entry): string => entryLines(target, 0).join('\n');
+const textOf = (target: Entry): string =>
+  entryLines(target, 0)
+    .join('\n')
+    // Пункты под подписью - в одну строку через «;».
+    .replace(/:\n\s+• /gu, ': ')
+    .replace(/\n\s+• /gu, '; ');
 const SOURCE = '(ИЗ ИНТЕРНЕТА: alpha.test, просмотрено 01.12.2026)';
 
 describe('найденное на сайтах в чате и Excel', () => {
@@ -80,8 +85,8 @@ describe('найденное на сайтах в чате и Excel', () => {
     const found = entry({ webDetails });
     expect(textOf(found)).toContain(`Срок: «Кружки отгружаем за 2 дня» ${SOURCE}`);
     expect(textOf(found)).not.toContain(FOUND_LABEL);
-    expect(shortlistReasonText(found, true)).toContain('есть срок');
-    expect(shortlistReasonText(entry(), true)).toContain('нет данных: срок');
+    expect(shortlistReasonText(found, true)).toContain('На сайте указан срок');
+    expect(shortlistReasonText(entry(), true)).not.toContain('срок');
     const own = textOf(entry({ webDetails, leadTime: '5 дней' }));
     expect(own).toContain('Срок: 5 дней');
     expect(own).not.toContain('отгружаем');

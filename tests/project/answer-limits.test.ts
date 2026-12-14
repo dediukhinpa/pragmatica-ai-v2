@@ -205,8 +205,8 @@ describe('вызовы со схемой: свой потолок вывода (
       GUARDED_ROUTE_MAX_TOKENS,
     ]);
     // Проверка строк, сравнение, обогащение, сводка, подбор контрактных предложений (patch-145)
-    // и проверка спорных карточек подбора.
-    expect(CEILED_THREAD_IDS.size).toBe(6);
+    // проверка спорных карточек подбора и «Почему в списке».
+    expect(CEILED_THREAD_IDS.size).toBe(7);
     expect(CEILED_THREAD_IDS.has(CONTRACT_OFFER_KIND_THREAD_ID)).toBe(true);
   });
 });

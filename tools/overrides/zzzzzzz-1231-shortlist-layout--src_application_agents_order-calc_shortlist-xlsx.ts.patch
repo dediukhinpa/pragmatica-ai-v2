@@ -1,0 +1,35 @@
+--- src/application/agents/order-calc/shortlist-xlsx.ts
++++ src/application/agents/order-calc/shortlist-xlsx.ts
+@@ -1,4 +1,5 @@
+ import { DomainError, safeCell } from '@business-ai/core';
++import { labelled } from '../../chat-layout';
+ import { SHORTLIST_ARTICLES_MAX } from '../../../domain/shortlist-articles';
+ import { shortlistReasonText } from '../../../domain/shortlist-reason';
+ import { type ShortlistProposal } from '../../../domain/shortlist';
+@@ -6,7 +7,7 @@
+ import type { OrderCalcDeps } from './deps';
+ import { SUMMARY_FILE_FORMAT } from './deps';
+ import { requestLabel } from './request-title';
+-import { DEFAULT_REQUEST_LABEL, FOUND_LABEL, GOODS_UNCHECKED_NOTE, OFFERING_LABELS, SITE_BLOCKED_NOTES, UNCHECKED_NOTES, foundOnSites, kindsText, noArticlesText, offeringText, offeringsValue, shownArticleText, shownArticles } from './shortlist-message';
++import { DEFAULT_REQUEST_LABEL, FOUND_LABEL, GOODS_UNCHECKED_NOTE, OFFERING_LABELS, SITE_BLOCKED_NOTES, UNCHECKED_NOTES, foundOnSites, kindsText, noArticlesText, offeringFields, shownArticleText, shownArticles } from './shortlist-message';
+ import { contactsText, leadTimeText, siteOf, sourceLabel, webContactsText, webMatchWarning } from './shortlist-message';
+ 
+ /**
+@@ -79,13 +80,12 @@
+     .join(CELL_SEPARATOR);
+ }
+ 
+-/** Предложения вида, по одному на строку ячейки; у других видов ячейка пустая. */
++/** Поля предложений вида строками ячейки; у других видов ячейка пустая. */
+ function offeringsCell(entry: Entry, kind: (typeof OFFERING_LABELS)[number][0]): string {
+   if (entry.kinds?.includes(kind) !== true) return '';
+-  const own = (entry.offerings ?? []).filter((offering) => offering.kind === kind);
+-  const shown = own.map((offering) => offeringText(offering, { description: true }));
+-  // Нанесение без названной технологии - с пометкой «основные технологии», как в чате.
+-  return offeringsValue(entry, kind, shown, '', CELL_SEPARATOR);
++  return offeringFields(entry, kind, { description: true })
++    .flatMap((field) => labelled(field.label, field.values))
++    .join(CELL_SEPARATOR);
+ }
+ 
+ /** Найденное на сайтах; проверка не закончена или сайт закрыт заглушкой - так и написано. */

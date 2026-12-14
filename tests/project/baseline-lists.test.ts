@@ -70,6 +70,7 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['CONTRACT_OFFER_KIND_MATCH', 'false'],
   // Проверка спорных карточек подбора моделью - выключена.
   ['SUPPLIER_CARD_FIT_MODEL_ENABLED', 'false'],
+  ['SHORTLIST_REASON_MODEL_ENABLED', 'false'],
   // patch-145: свой тред псевдонимизатора на вызов - выключен.
   ['PSEUDONYMIZER_THREAD_PER_CALL', 'false'],
   // patch-145: прямой маршрут тредов - пусто (все треды через псевдонимизатор, как прежде).

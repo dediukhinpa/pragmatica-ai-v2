@@ -52,6 +52,7 @@ import type { ShortlistOffering } from '../../kit/domain/shortlist-profile';
 import { SUPPLIER_KIND_LABELS, type SupplierKind } from '../../kit/domain/supplier-card-full';
 import { maskDigitSeries, redactTextRisks } from '@business-ai/core';
 import type { ChatBlock, ChatBlockRow } from '@business-ai/core';
+import { bold, bullets } from '../../chat-layout';
 
 /**
  * Тексты шорт-листа для менеджера (ТЗ, разд. 4). Строит код, не модель: контакты поставщиков
@@ -115,7 +116,7 @@ const ENTRY_VIEWS: readonly EntryView[] = [
   { ...FULL_VIEW, articles: 1, descriptions: false },
   { ...SHORT_VIEW, found: FOUND_SHORT, valueChars: 200 },
   { ...SHORT_VIEW, valueChars: 60 },
-  { ...SHORT_VIEW, valueChars: 30, requiredChars: 450 },
+  { ...SHORT_VIEW, valueChars: 30, requiredChars: 420 },
 ];
 
 /** Как показывать строку. */
@@ -374,7 +375,7 @@ function cardWebNoted(entry: Entry, field: CardWebMarkField, text: string): stri
  * Срок поставки; со страницы сайта - с пометкой «ИЗ ИНТЕРНЕТА», из канала - «из Telegram-канала».
  * Срок, записанный в карточку из интернета, - с пометкой «из интернета, не проверено».
  */
-export function leadTimeText(entry: Entry, forModel = false): string {
+export function leadTimeText(entry: Entry, forModel = false, separator = '; '): string {
   if (entry.leadTime !== undefined) {
     return cardWebNoted(entry, 'leadTime', marked(entry, 'leadTime', entry.leadTime));
   }
@@ -385,7 +386,7 @@ export function leadTimeText(entry: Entry, forModel = false): string {
   if (details.length > 0) {
     return details
       .map((detail) => `${leadLabel(detail, forModel)}${webDetailText(detail, forModel)}`)
-      .join('; ');
+      .join(separator);
   }
   // Сайт не прочитан (защита, 403/429, таймаут, заглушка): это не «срока нет».
   return entry.siteBlocked === undefined || entry.siteBlocked === 'parked' ? '' : LEAD_UNREAD_TEXT;
@@ -651,7 +652,13 @@ function articleLinkText(link: string, forModel: boolean): string {
 export function articleText(
   price: MarketPriceSample,
   currency: string,
-  options: { description: boolean; forModel?: boolean; labelChars?: number | undefined },
+  options: {
+    description: boolean;
+    forModel?: boolean;
+    labelChars?: number | undefined;
+    /** Между частями артикула; в чате - строки с «•». */
+    separator?: string | undefined;
+  },
 ): string {
   const forModel = options.forModel === true;
   const sku =
@@ -689,30 +696,7 @@ export function articleText(
       ? ARTICLE_LINK_MISSING
       : `${ARTICLE_LINK_LABEL}: ${articleLinkText(price.link, forModel)}`,
   );
-  return parts.join('; ');
-}
-
-/** Предложение карточки (контрактная продукция или нанесение): цены, описание, условия. */
-export function offeringText(
-  offering: ShortlistOffering,
-  options: { description: boolean; forModel?: boolean; valueChars?: number | undefined },
-): string {
-  const value = (text: string | undefined): string => {
-    const shown = foreignText(text ?? '', options.forModel === true);
-    return shown === '' ? NO_DATA : cutValue(shown, options.valueChars);
-  };
-  const date =
-    offering.date === undefined ? '' : ` (сведения на ${cutValue(value(offering.date), 40)})`;
-  return (
-    `${value(offering.name)}: ` +
-    [
-      `${offering.kind === 'branding' ? 'прайс' : 'ориентировочные цены'}: ` +
-        value(offering.prices),
-      ...(options.description ? [`описание: ${value(offering.description)}`] : []),
-      `условия: ${value(offering.terms)}`,
-    ].join('; ') +
-    date
-  );
+  return parts.join(options.separator ?? '; ');
 }
 
 /** Агент определял вид при шорт-листе и не определил (patch-143, Z6): сомнение, нет признаков. */
@@ -736,6 +720,94 @@ export function kindsText(
  * основные технологии поставщика с ценами (п.9, patch-142), и строка говорит об этом прямо.
  */
 export const MAIN_TECHNOLOGIES_NOTE = 'технология в заявке не названа, основные технологии';
+
+/** Поля предложений каждого вида по ТЗ (уточнение владельца, patch-188). */
+const OFFERING_FIELD_LABELS = {
+  contract: [
+    'Ориентировочные цены',
+    'Описание (материалы и технологии)',
+    'Условия выполнения заказов',
+  ],
+  branding: ['Прайс на нанесение', 'Описание технологии', 'Условия выполнения заказов'],
+} as const;
+
+/** Поле предложений: подпись и значения (по одному на предложение). */
+export interface OfferingField {
+  label: string;
+  values: string[];
+}
+
+/**
+ * Поля предложений одного вида: цены, описание, условия. Пустое - «нет данных» (это поля ТЗ).
+ * Название предложения стоит в описании; когда предложений несколько - у каждого значения.
+ * Заголовка вида и пояснений, почему пусто, нет. Нанесение без названной технологии -
+ * с пометкой, что это основные технологии поставщика. `labelSuffix` различает одинаковые
+ * подписи у поставщика двух видов.
+ */
+export function offeringFields(
+  entry: Entry,
+  kind: ShortlistOffering['kind'],
+  options: {
+    description: boolean;
+    forModel?: boolean;
+    valueChars?: number | undefined;
+    limit?: number | undefined;
+    labelSuffix?: string | undefined;
+  },
+): OfferingField[] {
+  const own = (entry.offerings ?? []).filter((offering) => offering.kind === kind);
+  const shown = own.slice(0, options.limit ?? own.length);
+  const value = (text: string | undefined): string => {
+    const clean = foreignText(text ?? '', options.forModel === true);
+    return clean === '' ? NO_DATA : cutValue(clean, options.valueChars);
+  };
+  const named = (offering: ShortlistOffering, text: string): string =>
+    `${value(offering.name)}: ${text}`;
+  const column = (read: (offering: ShortlistOffering) => string): string[] =>
+    shown.length === 0 ? [NO_DATA] : shown.map(read);
+  const prices = column((offering) => {
+    const date =
+      offering.date === undefined
+        ? ''
+        : ` (сведения на ${cutValue(value(offering.date), 40)})`;
+    const text = `${value(offering.prices)}${date}`;
+    // Без описаний (сжатый показ) название предложения остаётся у цены.
+    return shown.length > 1 || !options.description ? named(offering, text) : text;
+  });
+  const rest = own.length - shown.length;
+  // Приписка к последнему значению: отдельный пункт занял бы лишние строки лимита.
+  if (rest > 0) prices[prices.length - 1] = `${prices.at(-1) ?? NO_DATA}; и ещё ${rest}`;
+  if (kind === 'branding' && entry.technologyMissing === true && shown.length > 0) {
+    // Одно предложение - пометка перед ценой, несколько - отдельным первым пунктом.
+    if (shown.length > 1) prices.unshift(MAIN_TECHNOLOGIES_NOTE);
+    else prices[0] = `${MAIN_TECHNOLOGIES_NOTE}: ${prices[0] ?? NO_DATA}`;
+  }
+  const [priceLabel, descriptionLabel, termsLabel] = OFFERING_FIELD_LABELS[kind];
+  const suffix = options.labelSuffix ?? '';
+  return [
+    { label: priceLabel, values: prices },
+    ...(options.description
+      ? [
+          {
+            label: descriptionLabel,
+            values: column((offering) => named(offering, value(offering.description))),
+          },
+        ]
+      : []),
+    {
+      label: `${termsLabel}${suffix}`,
+      values: column((offering) =>
+        shown.length > 1
+          ? named(offering, value(offering.terms))
+          : value(offering.terms),
+      ),
+    },
+  ];
+}
+
+/** Значение поля из нескольких пунктов: каждый со своей строки. */
+const listValue = (values: readonly string[]): string =>
+  values.length > 1 ? `\n${bullets([...values]).join('\n')}` : (values[0] ?? '');
 
 /**
  * Почему предложений этого вида нет. Технология не названа - значит, в карточке нет ни одной
@@ -787,7 +859,7 @@ export function shownArticles(entry: Entry): ShownArticle[] {
 export function shownArticleText(
   article: ShownArticle,
   currency: string,
-  options: { description: boolean; forModel?: boolean; labelChars?: number | undefined },
+  options: Parameters<typeof articleText>[2],
 ): string {
   return noted(article.origin, articleText(article.price, currency, options));
 }
@@ -801,32 +873,13 @@ export function noArticlesText(entry: Entry): string | undefined {
   return entry.kinds?.includes('stock') === true ? NO_ARTICLES_TEXT : undefined;
 }
 
-/** Разделитель предложений одного вида в строке чата. */
-const OFFERINGS_SEPARATOR = ' | ';
-
-/**
- * Предложения одного вида текстом: у нанесения без названной технологии - с пометкой, что это
- * основные технологии поставщика. Нет предложений - причина «нет данных». `separator` - между
- * предложениями (в Excel - перенос строки).
- */
-export function offeringsValue(
-  entry: Entry,
-  kind: ShortlistOffering['kind'],
-  shown: readonly string[],
-  rest: string,
-  separator: string = OFFERINGS_SEPARATOR,
-): string {
-  if (shown.length === 0) return noOfferingsText(entry, kind);
-  const lead =
-    kind === 'branding' && entry.technologyMissing === true ? `${MAIN_TECHNOLOGIES_NOTE}: ` : '';
-  return `${lead}${shown.join(separator)}${rest}`;
-}
-
 /** Подпись строки-предупреждения в карточке. */
 const ALERT_LABEL = 'Внимание';
 /** Подпись пометки о сокращённой строке в карточке. */
 const SHORTENED_LABEL = 'Полнота';
-/** Виды с предложениями карточки и подписи их полей в порядке показа. */
+/** Виды с предложениями карточки, в порядке показа. */
+const OFFERING_KINDS = ['contract', 'branding'] as const;
+/** Виды с предложениями и подписи их столбцов в файле. */
 export const OFFERING_LABELS = [
   ['contract', 'Контрактная продукция'],
   ['branding', 'Нанесение'],
@@ -925,7 +978,7 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
   const { view, moreInFile, forModel } = show;
   const fields: EntryField[] = [];
   const add = (label: string, value: string, extra: Partial<EntryField> = {}): void => {
-    const empty = value.trim() === '';
+    const empty = value.trim() === '' || value === NO_DATA;
     // Пустое значение всегда приглушено.
     fields.push({
       label,
@@ -936,7 +989,7 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
     });
   };
   const required = (text: string): string => cutValue(text, view.requiredChars);
-  add('Срок', required(leadTimeText(entry, forModel)));
+  add('Срок', required(leadTimeText(entry, forModel, '\n')));
   add('Контакты', required(contactsText(entry) || webContactsText(entry)));
   add('Вид', kindsText(entry.kinds, entry.kindUndetermined));
   const kinds = entry.kinds ?? [];
@@ -956,6 +1009,8 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
         description: view.descriptions,
         forModel,
         labelChars: view.valueChars,
+        // В сжатом показе (без описаний) - в строку: каждый знак в счёт предела.
+        separator: view.descriptions ? '\n• ' : '; ',
       }),
       link === undefined ? {} : { link },
     );
@@ -964,25 +1019,26 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
   if (restArticles > 0) {
     add('Ещё артикулов', `${restArticles}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}`);
   }
-  for (const [kind, label] of OFFERING_LABELS) {
-    if (!kinds.includes(kind)) continue;
-    const own = (entry.offerings ?? []).filter((offering) => offering.kind === kind);
-    const shown = own.slice(0, view.offerings).map((offering) =>
-      offeringText(offering, {
-        description: view.descriptions,
-        forModel,
-        valueChars: view.valueChars,
-      }),
-    );
-    const rest = own.length - shown.length;
-    add(label, offeringsValue(entry, kind, shown, rest > 0 ? `; и ещё ${rest}` : ''));
+  const offeringKinds = OFFERING_KINDS.filter((kind) => kinds.includes(kind));
+  for (const kind of offeringKinds) {
+    // Одинаковые подписи у двух видов различаются названием вида.
+    const labelSuffix =
+      offeringKinds.length > 1 ? ` (${SUPPLIER_KIND_LABELS[kind]})` : undefined;
+    const groups = offeringFields(entry, kind, {
+      description: view.descriptions,
+      forModel,
+      valueChars: view.valueChars,
+      limit: view.offerings,
+      labelSuffix,
+    });
+    for (const group of groups) add(group.label, listValue(group.values));
   }
   const found = foundOnSites(entry, forModel);
   if (found.length > 0) {
     const shown = found.slice(0, view.found);
     const rest = found.length - shown.length;
     const more = rest > 0 ? [`ещё ${rest}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}`] : [];
-    add(FOUND_LABEL, [...shown, ...more].join('; '));
+    add(FOUND_LABEL, listValue([...shown, ...more]));
   }
   // «Почему в списке» собирает код после обогащения (`reason`, пометки источника - у частей).
   // У прежних записей её нет или она сравнивала цену со средней: собирается по данным строки.
@@ -1013,10 +1069,13 @@ export function entryLines(
 ): string[] {
   const sources = entry.sources.map((source) => sourceLabel(source)).join(', ');
   const notes = `${namedNote(entry)}${locationNote(entry)}`;
-  const header = `${index + 1}. Поставщик: ${entry.name} (${sources})${notes}`;
-  const body = entryFields(entry, show).map((field) =>
-    field.label === '' ? `   ${field.value}` : `   ${field.label}: ${field.value}`,
-  );
+  const header = `${bold(`${index + 1}. Поставщик: ${entry.name}`)} (${sources})${notes}`;
+  const body = entryFields(entry, show).map((field) => {
+    // Пункты многострочного значения стоят с отступом под своей подписью.
+    const value = field.value.replaceAll('\n', '\n     ');
+    if (field.label === '') return `   ${value}`;
+    return `   ${field.label}:${value.startsWith('\n') ? '' : ' '}${value}`;
+  });
   return [header, ...body];
 }
 

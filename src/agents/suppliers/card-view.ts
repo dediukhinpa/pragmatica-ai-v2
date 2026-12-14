@@ -141,6 +141,10 @@ function recordDetails(details: readonly string[]): string[] {
   return details.map((detail) => `    • ${detail}`);
 }
 
+/** «Подпись: значение»; у значения списком после двоеточия пробела нет. */
+const fieldLine = (label: string, value: string): string =>
+  `${label}:${value.startsWith('\n') ? '' : ' '}${value}`;
+
 /** Список записей: каждая с новой строки, чтобы длинный перечень читался. */
 function recordsText(items: readonly string[]): string | undefined {
   return items.length === 0 ? undefined : items.map((item) => `\n  • ${item}`).join('');
@@ -435,7 +439,7 @@ function assessmentEntries(card: SupplierCard): CardFieldEntry[] {
 /** Строки «подпись: значение» только для заполненных полей. */
 function entryLines(entries: readonly CardFieldEntry[]): string[] {
   return entries.flatMap((item) =>
-    item.value === undefined || item.value === '' ? [] : [`${item.label}: ${item.value}`],
+    item.value === undefined || item.value === '' ? [] : [fieldLine(item.label, item.value)],
   );
 }
 

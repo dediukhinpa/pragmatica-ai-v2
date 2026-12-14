@@ -58,15 +58,20 @@ function contactLine(contact: SupplierContact): string {
   return [`${bold(head)}${primary}${note}`, ...bullets(ways)].join('\n');
 }
 
-/** Сообщение с контактами карточки: основной первым; контакты без способов связи не печатаются. */
-export function contactsText(card: SupplierCard): string | null {
+/** Контакты, которые печатаются: основной первым, только с хотя бы одним способом связи. */
+function shownContacts(card: SupplierCard): SupplierContact[] {
   const main = primaryContact(card.contacts);
   const others = card.contacts.filter((contact) => contact !== main);
   const ordered = main === undefined ? card.contacts : [main, ...others];
-  const usable = ordered.filter(
+  return ordered.filter(
     (contact) =>
       contact.phone !== undefined || contact.email !== undefined || contact.messenger !== undefined,
   );
+}
+
+/** Сообщение с контактами карточки: основной первым; контакты без способов связи не печатаются. */
+export function contactsText(card: SupplierCard): string | null {
+  const usable = shownContacts(card);
   if (usable.length === 0) return null;
   return blocks(bold(`Контакты поставщика «${card.name}»`), ...usable.map(contactLine));
 }
@@ -150,7 +155,7 @@ export const showSupplierContacts = defineTool<
     if (card === null) throw new DomainError('not_found', NOT_FOUND_TEXT);
     const text = contactsText(card);
     if (text === null) return { status: 'no_contacts', contacts: 0, message: NO_CONTACTS_TEXT };
-    const count = text.split('\n').length - 1;
+    const count = shownContacts(card).length;
     const key = joinKey('supplier-contacts', card.id, context.threadId, context.turnNumber);
     await deps.chat.reply(context.threadId, { text }, key);
     // В историю треда (и в модель следующих ходов) - запись о показе без значений контактов.

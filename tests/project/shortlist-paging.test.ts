@@ -856,8 +856,8 @@ describe('showMoreSuppliers: показ, выбор и обогащение', ()
     const before = await entriesOf(deps);
     await more(deps, 2);
     const text = sentText(deps, sent);
-    expect(text).toMatch(/^11\. Поставщик:/m);
-    expect(text).toMatch(/^20\. Поставщик:/m);
+    expect(text).toMatch(/^\[B\]11\. Поставщик:/m);
+    expect(text).toMatch(/^\[B\]20\. Поставщик:/m);
     expect(text).not.toMatch(/^10\. Поставщик:/m);
     for (const entry of before) expect(text).not.toContain(entry.name);
     expect(text).toContain('Из базы знаний: 4, из интернета: 6.');

@@ -2311,6 +2311,20 @@ measure() {
     -v "$SRC/src/ru-places-data.ts:/app/project/src/ru-places-data.ts:ro" \
     -v "$SRC/src/ru-places.ts:/app/project/src/ru-places.ts:ro" \
     -v "$SRC/src/supplier-place.ts:/app/project/src/supplier-place.ts:ro" \
+    -v "$SRC/src/agents/documents/update-own-requisites.ts:/app/project/src/agents/documents/update-own-requisites.ts:ro" \
+    -v "$SRC/src/agents/documents/web-confirmation.ts:/app/project/src/agents/documents/web-confirmation.ts:ro" \
+    -v "$SRC/src/agents/order-calc/order-status.ts:/app/project/src/agents/order-calc/order-status.ts:ro" \
+    -v "$SRC/src/agents/order-calc/quote-summary.ts:/app/project/src/agents/order-calc/quote-summary.ts:ro" \
+    -v "$SRC/src/agents/order-calc/reply-routing.ts:/app/project/src/agents/order-calc/reply-routing.ts:ro" \
+    -v "$SRC/src/agents/prices/initial-import-summary.ts:/app/project/src/agents/prices/initial-import-summary.ts:ro" \
+    -v "$SRC/src/agents/prices/price-mail-triggers.ts:/app/project/src/agents/prices/price-mail-triggers.ts:ro" \
+    -v "$SRC/src/agents/suppliers/mail-proposal-store.ts:/app/project/src/agents/suppliers/mail-proposal-store.ts:ro" \
+    -v "$SRC/src/assembly/reply-layout-prompt.ts:/app/project/src/assembly/reply-layout-prompt.ts:ro" \
+    -v "$SRC/src/chat-layout.ts:/app/project/src/chat-layout.ts:ro" \
+    -v "$SRC/src/crm-suppliers-report.ts:/app/project/src/crm-suppliers-report.ts:ro" \
+    -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist-reason.ts:/app/project/src/kit/domain/shortlist-reason.ts:ro" \
+    -v "$SRC/src/shortlist-reason-model.ts:/app/project/src/shortlist-reason-model.ts:ro" \
     -v "$SRC/src/card-fit-check.ts:/app/project/src/card-fit-check.ts:ro" \
     -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro" \
     -v "$SRC/src/shortlist-place.ts:/app/project/src/shortlist-place.ts:ro" \
@@ -2453,6 +2467,7 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
   -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
   -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
+  -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
   -v "$out:/out" --entrypoint bun "$IMG" \
   eval/pseudonymizer-damage/measure.ts --out /out --run "$RUN" --limit 30 --max-texts 500
@@ -2684,6 +2699,20 @@ measure() {
     -v "$SRC/src/ru-places-data.ts:/app/project/src/ru-places-data.ts:ro" \
     -v "$SRC/src/ru-places.ts:/app/project/src/ru-places.ts:ro" \
     -v "$SRC/src/supplier-place.ts:/app/project/src/supplier-place.ts:ro" \
+    -v "$SRC/src/agents/documents/update-own-requisites.ts:/app/project/src/agents/documents/update-own-requisites.ts:ro" \
+    -v "$SRC/src/agents/documents/web-confirmation.ts:/app/project/src/agents/documents/web-confirmation.ts:ro" \
+    -v "$SRC/src/agents/order-calc/order-status.ts:/app/project/src/agents/order-calc/order-status.ts:ro" \
+    -v "$SRC/src/agents/order-calc/quote-summary.ts:/app/project/src/agents/order-calc/quote-summary.ts:ro" \
+    -v "$SRC/src/agents/order-calc/reply-routing.ts:/app/project/src/agents/order-calc/reply-routing.ts:ro" \
+    -v "$SRC/src/agents/prices/initial-import-summary.ts:/app/project/src/agents/prices/initial-import-summary.ts:ro" \
+    -v "$SRC/src/agents/prices/price-mail-triggers.ts:/app/project/src/agents/prices/price-mail-triggers.ts:ro" \
+    -v "$SRC/src/agents/suppliers/mail-proposal-store.ts:/app/project/src/agents/suppliers/mail-proposal-store.ts:ro" \
+    -v "$SRC/src/assembly/reply-layout-prompt.ts:/app/project/src/assembly/reply-layout-prompt.ts:ro" \
+    -v "$SRC/src/chat-layout.ts:/app/project/src/chat-layout.ts:ro" \
+    -v "$SRC/src/crm-suppliers-report.ts:/app/project/src/crm-suppliers-report.ts:ro" \
+    -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
+    -v "$SRC/src/kit/domain/shortlist-reason.ts:/app/project/src/kit/domain/shortlist-reason.ts:ro" \
+    -v "$SRC/src/shortlist-reason-model.ts:/app/project/src/shortlist-reason-model.ts:ro" \
     -v "$SRC/src/card-fit-check.ts:/app/project/src/card-fit-check.ts:ro" \
     -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro" \
     -v "$SRC/src/shortlist-place.ts:/app/project/src/shortlist-place.ts:ro" \
@@ -3015,6 +3044,20 @@ MOUNTS=(
   -v "$SRC/src/ru-places-data.ts:/app/project/src/ru-places-data.ts:ro"
   -v "$SRC/src/ru-places.ts:/app/project/src/ru-places.ts:ro"
   -v "$SRC/src/supplier-place.ts:/app/project/src/supplier-place.ts:ro"
+  -v "$SRC/src/agents/documents/update-own-requisites.ts:/app/project/src/agents/documents/update-own-requisites.ts:ro" \
+  -v "$SRC/src/agents/documents/web-confirmation.ts:/app/project/src/agents/documents/web-confirmation.ts:ro" \
+  -v "$SRC/src/agents/order-calc/order-status.ts:/app/project/src/agents/order-calc/order-status.ts:ro" \
+  -v "$SRC/src/agents/order-calc/quote-summary.ts:/app/project/src/agents/order-calc/quote-summary.ts:ro" \
+  -v "$SRC/src/agents/order-calc/reply-routing.ts:/app/project/src/agents/order-calc/reply-routing.ts:ro" \
+  -v "$SRC/src/agents/prices/initial-import-summary.ts:/app/project/src/agents/prices/initial-import-summary.ts:ro" \
+  -v "$SRC/src/agents/prices/price-mail-triggers.ts:/app/project/src/agents/prices/price-mail-triggers.ts:ro" \
+  -v "$SRC/src/agents/suppliers/mail-proposal-store.ts:/app/project/src/agents/suppliers/mail-proposal-store.ts:ro" \
+  -v "$SRC/src/assembly/reply-layout-prompt.ts:/app/project/src/assembly/reply-layout-prompt.ts:ro" \
+  -v "$SRC/src/chat-layout.ts:/app/project/src/chat-layout.ts:ro" \
+  -v "$SRC/src/crm-suppliers-report.ts:/app/project/src/crm-suppliers-report.ts:ro" \
+  -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
+  -v "$SRC/src/kit/domain/shortlist-reason.ts:/app/project/src/kit/domain/shortlist-reason.ts:ro" \
+  -v "$SRC/src/shortlist-reason-model.ts:/app/project/src/shortlist-reason-model.ts:ro" \
   -v "$SRC/src/card-fit-check.ts:/app/project/src/card-fit-check.ts:ro"
   -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro"
   -v "$SRC/src/shortlist-place.ts:/app/project/src/shortlist-place.ts:ro"

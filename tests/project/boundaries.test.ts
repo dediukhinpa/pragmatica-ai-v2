@@ -86,6 +86,8 @@ const OWNED_ROOT_FILES = [
   'chat-hooks.ts',
   // patch-188: разметка сообщений чата - жирные названия, перечни, пустые строки.
   'chat-layout.ts',
+  // patch-188: «Почему в списке» словами модели с проверкой по полям строки.
+  'shortlist-reason-model.ts',
   'config.ts',
   'eval.ts',
   'event-severity.ts',

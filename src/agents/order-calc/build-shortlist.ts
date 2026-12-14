@@ -452,10 +452,18 @@ export const buildShortlist = defineTool<
     const placed = placeArranged(located, namedCount, place.required);
     const checked = await checkShownSites(deps, context, placed);
     const profiled = await withSupplierProfiles(deps, checked, wanted, context.signal);
-    const shown = withShortlistReasons(
+    const reasoned = withShortlistReasons(
       await withWebDetails(deps, context, profiled, wanted),
       request?.items.length,
     );
+    // Модель переписывает «Почему в списке» связным текстом; не подключена или не успела -
+    // остаются строки кода.
+    const shown =
+      (await deps.shortlistReason?.write(
+        reasoned,
+        request?.items.length,
+        reserveSignal(deps.clock, context),
+      )) ?? reasoned;
     // Не показано: всё активное за вычетом показанных (пул сравнения - только его часть).
     // Названные не из результатов поиска в найденные не входили - их не вычитаем.
     const truncated = Math.max(

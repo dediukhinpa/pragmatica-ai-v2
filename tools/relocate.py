@@ -99,6 +99,8 @@ PROJECT_SPECS = {
     ("src/application/agents/documents/web-confirmation.ts", "../../chat-layout"),
     ("src/application/agents/order-calc/prepare-supplier-request-text.ts", "../../chat-layout"),
     ("src/application/agents/order-calc/shortlist-message.ts", "../../chat-layout"),
+    ("src/application/agents/order-calc/shortlist-xlsx.ts", "../../chat-layout"),
+    ("src/application/agents/order-calc/deps.ts", "../../shortlist-reason-model"),
 }
 # Пути-литералы относительно файла теста: `join(import.meta.dir, '../x')` и
 # `new URL('../x', import.meta.url)`. Цель - файл или каталог в любом месте дерева.

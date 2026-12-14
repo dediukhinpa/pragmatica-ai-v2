@@ -500,7 +500,7 @@ describe('правки существующих карточек (1952, разб
     await noteDiscoveryIntent(store, THREAD, 'обнови категорию', clock());
     for (const id of ['v', 'g']) await showEdit(`tk-${id}`, id);
     const plan = await reply('да');
-    expect(plan?.reply).toContain('«правка «Вектор»», «правка «Гранит»»');
+    expect(plan?.reply).toContain('• «правка «Вектор»»\n• «правка «Гранит»»');
     expect(plan?.reply).not.toContain('tk-');
   });
 

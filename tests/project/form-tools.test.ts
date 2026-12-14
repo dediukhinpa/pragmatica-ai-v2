@@ -106,8 +106,8 @@ describe('fillForm', () => {
       'label_mismatch',
     ]);
     const [report] = world.chat.texts(THREAD);
-    expect(report).toContain('Заполнено (1):\n- ИНН');
-    expect(report).toContain('Осталось заполнить (1):\n- Счёт');
+    expect(report).toContain('[B]Заполнено (1):[/B]\n- ИНН');
+    expect(report).toContain('[B]Осталось заполнить (1):[/B]\n- Счёт');
     expect(report).toContain('места для подписи и печати - 1');
     expect(report).toContain('не записано «Другая подпись»'.replace('Другая подпись', 'ИНН'));
     await fill(world, values);

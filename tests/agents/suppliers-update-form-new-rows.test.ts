@@ -149,7 +149,7 @@ describe('новые строки анкеты', () => {
     const text = lastText();
     expect(text).toContain('карточек изменится 1');
     expect(text).toContain('Будет создано поставщиков: 2.');
-    expect(text).toContain('2. Новый: ООО «Бета» (лист карточек, строка 3)');
+    expect(text).toContain('2. Новый: [B]ООО «Бета»[/B] (лист карточек, строка 3)');
     expect(text).toContain('Сохранить изменения и создать новых?');
     // До подтверждения в базе ничего нового.
     expect(await allCards()).toHaveLength(1);

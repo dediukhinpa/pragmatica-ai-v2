@@ -1,4 +1,5 @@
 import { DomainError, safeCell } from '@business-ai/core';
+import { labelled } from '../../chat-layout';
 import { SHORTLIST_ARTICLES_MAX } from '../../kit/domain/shortlist-articles';
 import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
 import { type ShortlistProposal } from '../../kit/domain/shortlist';
@@ -16,8 +17,7 @@ import {
   foundOnSites,
   kindsText,
   noArticlesText,
-  offeringText,
-  offeringsValue,
+  offeringFields,
   shownArticleText,
   shownArticles,
 } from './shortlist-message';
@@ -100,13 +100,12 @@ function articlesCell(entry: Entry): string {
     .join(CELL_SEPARATOR);
 }
 
-/** Предложения вида, по одному на строку ячейки; у других видов ячейка пустая. */
+/** Поля предложений вида строками ячейки; у других видов ячейка пустая. */
 function offeringsCell(entry: Entry, kind: (typeof OFFERING_LABELS)[number][0]): string {
   if (entry.kinds?.includes(kind) !== true) return '';
-  const own = (entry.offerings ?? []).filter((offering) => offering.kind === kind);
-  const shown = own.map((offering) => offeringText(offering, { description: true }));
-  // Нанесение без названной технологии - с пометкой «основные технологии», как в чате.
-  return offeringsValue(entry, kind, shown, '', CELL_SEPARATOR);
+  return offeringFields(entry, kind, { description: true })
+    .flatMap((field) => labelled(field.label, field.values))
+    .join(CELL_SEPARATOR);
 }
 
 /** Найденное на сайтах; проверка не закончена или сайт закрыт заглушкой - так и написано. */
