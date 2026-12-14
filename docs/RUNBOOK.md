@@ -3081,6 +3081,7 @@ MOUNTS=(
   -v "$SRC/src/supplier-contacts-show.ts:/app/project/src/supplier-contacts-show.ts:ro"
   -v "$SRC/src/agents/documents/fill-template.ts:/app/project/src/agents/documents/fill-template.ts:ro"
   -v "$SRC/src/agents/documents/seller-seal.ts:/app/project/src/agents/documents/seller-seal.ts:ro"
+  -v "$SRC/src/signature-block.ts:/app/project/src/signature-block.ts:ro"
   -v "$SRC/src/kit/adapters/http/http-contract-amender.ts:/app/project/src/kit/adapters/http/http-contract-amender.ts:ro"
   -v "$SRC/src/kit/adapters/litellm/shortlist-model-comparer.ts:/app/project/src/kit/adapters/litellm/shortlist-model-comparer.ts:ro"
   -v "$SRC/src/kit/domain/errors.owned.ts:/app/project/src/kit/domain/errors.owned.ts:ro"
