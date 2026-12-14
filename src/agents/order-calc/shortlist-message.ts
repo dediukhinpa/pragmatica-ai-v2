@@ -88,6 +88,8 @@ interface EntryView {
    * разорвало бы сообщение посреди поставщика.
    */
   requiredChars?: number | undefined;
+  /** Условия с сайта не поместились: вместо них отсылка к файлу. Цитаты не обрезаются. */
+  hideTerms?: boolean;
 }
 
 const FULL_VIEW: EntryView = {
@@ -116,6 +118,7 @@ const ENTRY_VIEWS: readonly EntryView[] = [
   { ...SHORT_VIEW, found: FOUND_SHORT, valueChars: 200 },
   { ...SHORT_VIEW, valueChars: 60 },
   { ...SHORT_VIEW, valueChars: 30, requiredChars: 450 },
+  { ...SHORT_VIEW, valueChars: 30, requiredChars: 450, hideTerms: true },
 ];
 
 /** Как показывать строку. */
@@ -447,6 +450,42 @@ export function foundOnSites(entry: Entry, forModel = false): string[] {
       (detail) => `${label}: ${webDetailText(detail, forModel)}`,
     ),
   );
+}
+
+/** Подпись поля с условиями заказа со страниц сайта поставщика. */
+export const SITE_TERMS_LABEL = 'Условия на сайте';
+/**
+ * Условия заказа со страниц сайта. Срок сайта - только когда в поле «Срок» стоит срок карточки:
+ * иначе он уже там.
+ */
+const SITE_TERM_LABELS = [
+  ['leadTime', 'срок'],
+  ['delivery', 'доставка'],
+  ['payment', 'оплата'],
+  ['minOrder', 'мин. заказ'],
+] as const;
+
+/**
+ * Дословные условия с пометкой «ИЗ ИНТЕРНЕТА»; адрес страницы - один раз после её фраз
+ * (в истории модели адресов нет, только сайт).
+ */
+export function siteTermsParts(
+  entry: Entry,
+  options: { forModel?: boolean } = {},
+): { text: string; url: string }[] {
+  const forModel = options.forModel === true;
+  const found = SITE_TERM_LABELS.flatMap(([kind, label]) =>
+    kind === 'leadTime' && entry.leadTime === undefined
+      ? []
+      : webDetailsOfKind(entry.webDetails, kind)
+          .slice(0, 1)
+          .map((detail) => ({ label, detail })),
+  );
+  return found.map(({ label, detail }, index) => {
+    const text = `${label}: ${webDetailText(detail, forModel)}`;
+    const last = !found.slice(index + 1).some((next) => next.detail.url === detail.url);
+    return { text: last && !forModel ? `${text} ${detail.url}` : text, url: detail.url };
+  });
 }
 
 /**
@@ -997,6 +1036,14 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
     const rest = found.length - shown.length;
     const more = rest > 0 ? [`ещё ${rest}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}`] : [];
     add(FOUND_LABEL, [...shown, ...more].join('; '));
+  }
+  const terms = siteTermsParts(entry, { forModel });
+  const [firstTerm] = terms;
+  if (firstTerm !== undefined && view.hideTerms === true) {
+    add(SITE_TERMS_LABEL, moreInFile ? IN_FILE_NOTE : SHORTENED_NOTE);
+  } else if (firstTerm !== undefined) {
+    const text = terms.map((part) => part.text).join('; ');
+    add(SITE_TERMS_LABEL, text, forModel ? {} : { link: firstTerm.url });
   }
   // «Почему в списке» собирает код после обогащения (`reason`, пометки источника - у частей).
   // У прежних записей её нет или она сравнивала цену со средней: собирается по данным строки.

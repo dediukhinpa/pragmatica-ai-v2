@@ -1,0 +1,52 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -54,6 +54,8 @@
+    * разорвало бы сообщение посреди поставщика.
+    */
+   requiredChars?: number | undefined;
++  /** Условия с сайта не поместились: вместо них отсылка к файлу. Цитаты не обрезаются. */
++  hideTerms?: boolean;
+ }
+ 
+ const FULL_VIEW: EntryView = {
+@@ -82,6 +84,7 @@
+   { ...SHORT_VIEW, found: FOUND_SHORT, valueChars: 200 },
+   { ...SHORT_VIEW, valueChars: 60 },
+   { ...SHORT_VIEW, valueChars: 30, requiredChars: 450 },
++  { ...SHORT_VIEW, valueChars: 30, requiredChars: 450, hideTerms: true },
+ ];
+ 
+ /** Как показывать строку. */
+@@ -434,7 +437,7 @@
+  */
+ export function siteTermsParts(
+   entry: Entry,
+-  options: { forModel?: boolean; valueChars?: number | undefined } = {},
++  options: { forModel?: boolean } = {},
+ ): { text: string; url: string }[] {
+   const forModel = options.forModel === true;
+   const found = SITE_TERM_LABELS.flatMap(([kind, label]) =>
+@@ -445,8 +448,7 @@
+           .map((detail) => ({ label, detail })),
+   );
+   return found.map(({ label, detail }, index) => {
+-    const quote = cutValue(detail.quote, options.valueChars);
+-    const text = `${label}: ${webDetailText({ ...detail, quote }, forModel)}`;
++    const text = `${label}: ${webDetailText(detail, forModel)}`;
+     const last = !found.slice(index + 1).some((next) => next.detail.url === detail.url);
+     return { text: last && !forModel ? `${text} ${detail.url}` : text, url: detail.url };
+   });
+@@ -1001,9 +1003,11 @@
+     const more = rest > 0 ? [`ещё ${rest}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}`] : [];
+     add(FOUND_LABEL, [...shown, ...more].join('; '));
+   }
+-  const terms = siteTermsParts(entry, { forModel, valueChars: view.valueChars });
++  const terms = siteTermsParts(entry, { forModel });
+   const [firstTerm] = terms;
+-  if (firstTerm !== undefined) {
++  if (firstTerm !== undefined && view.hideTerms === true) {
++    add(SITE_TERMS_LABEL, moreInFile ? IN_FILE_NOTE : SHORTENED_NOTE);
++  } else if (firstTerm !== undefined) {
+     const text = terms.map((part) => part.text).join('; ');
+     add(SITE_TERMS_LABEL, text, forModel ? {} : { link: firstTerm.url });
+   }

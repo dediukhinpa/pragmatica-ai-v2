@@ -10,7 +10,17 @@ import { z } from 'zod';
  * Чего не хватало: срок, готовая продукция, контрактная продукция, нанесение и (patch-160)
  * краткое описание артикула, которого нет в прайсе.
  */
-export const WEB_DETAIL_KINDS = ['leadTime', 'stock', 'contract', 'branding', 'article'] as const;
+export const WEB_DETAIL_KINDS = [
+  'leadTime',
+  'stock',
+  'contract',
+  'branding',
+  'article',
+  // Условия заказа со страниц сайта (решение владельца 14.12): показываются своим полем.
+  'delivery',
+  'payment',
+  'minOrder',
+] as const;
 export type WebDetailKind = (typeof WEB_DETAIL_KINDS)[number];
 
 /** Сколько цитат одного вида хранится у поставщика. */

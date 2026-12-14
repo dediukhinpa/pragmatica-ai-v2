@@ -179,6 +179,7 @@ const OWNED_ROOT_FILES = [
   'supplier-list-format.ts',
   // 177: срок с сайта поставщика - разбор текста и чтение разделов сайта.
   'lead-time-extract.ts',
+  'order-terms-extract.ts',
   'lead-time-site.ts',
   // patch-171: запись найденного в карточки (аудит, откат) и команда отката в образе.
   'supplier-card-fill-write.ts',

@@ -9,6 +9,7 @@ import {
 import { SENTENCE_BREAK } from './page-sentences';
 import { htmlAnchors, htmlToLines } from './site-page-text';
 import { homeVerdict } from './kit/domain/site-stub-page';
+import { orderTermsOf, type OrderTerms } from './order-terms-extract';
 
 /**
  * Чтение срока с сайта поставщика (177). Схема сводки и чтение платформы берут главную и
@@ -124,6 +125,35 @@ export interface LeadSiteResult {
   found: LeadOnPage[];
   /** Сколько страниц прочитано (для журнала). */
   pages: number;
+  /** Условия заказа тех же страниц; лишних чтений ради них нет. */
+  terms?: TermOnPage[] | undefined;
+}
+
+/** Условие заказа с адресом страницы. */
+export interface TermOnPage {
+  kind: keyof OrderTerms;
+  quote: string;
+  url: string;
+}
+
+/**
+ * Условия заказа с прочитанных страниц: по одному на вид, разделы раньше главной и карточки.
+ * Доставка и оплата - только из разделов условий: на витрине это пункты меню и баннеры.
+ */
+function termsOfPages(sections: readonly WebPage[], others: readonly WebPage[]): TermOnPage[] {
+  const found = new Map<keyof OrderTerms, TermOnPage>();
+  const take = (page: WebPage, kinds: ReadonlyArray<keyof OrderTerms>): void => {
+    const terms = orderTermsOf(leadLinesOf(page));
+    for (const kind of kinds) {
+      const quote = terms[kind];
+      if (quote !== undefined && !found.has(kind)) {
+        found.set(kind, { kind, quote, url: page.url });
+      }
+    }
+  };
+  for (const page of sections) take(page, ['delivery', 'payment', 'minOrder']);
+  for (const page of others) take(page, ['minOrder']);
+  return [...found.values()];
 }
 
 /** Что читать. */
@@ -425,6 +455,8 @@ export async function readLeadTimeSite(
   );
   let pages = 1;
   let limited = false;
+  const sections: WebPage[] = [];
+  const others: WebPage[] = [home.page];
   for (const url of queue) {
     if (enough(found)) break;
     if (context.signal?.aborted === true) {
@@ -440,6 +472,7 @@ export async function readLeadTimeSite(
       continue;
     }
     pages += 1;
+    (links.includes(url) ? sections : others).push(read.page);
     // Перенаправление на чужой сайт читатель не пропускает; страница - этого сайта.
     for (const finding of leadFindingsOf(leadLinesOf(read.page))) {
       found.push({ finding, url: read.page.url });
@@ -450,7 +483,8 @@ export async function readLeadTimeSite(
     found.map((item) => item.finding),
     input.limit,
   ).flatMap((finding) => found.filter((item) => item.finding === finding).slice(0, 1));
-  return { status: limited && picked.length === 0 ? 'limited' : 'read', found: picked, pages };
+  const status = limited && picked.length === 0 ? 'limited' : 'read';
+  return { status, found: picked, pages, terms: termsOfPages(sections, others) };
 }
 
 /**

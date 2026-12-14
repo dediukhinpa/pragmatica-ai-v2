@@ -226,6 +226,22 @@ interface Target {
   stock: boolean;
 }
 
+/**
+ * Условия сайта строками показа: доставка, оплата, минимальный заказ. Когда в карточке есть свой
+ * срок, срок сайта кладётся рядом (карточка не меняется).
+ */
+function termDetails(
+  site: LeadSiteResult,
+  entry: ShortlistEntry,
+  checkedAt: string,
+): WebDetail[] {
+  const terms = (site.terms ?? [])
+    .filter((term) => term.url.length <= WEB_DETAIL_URL_MAX_CHARS)
+    .map(({ kind, quote, url }): WebDetail => ({ kind, quote, url, checkedAt }));
+  if (entry.leadTime === undefined) return terms;
+  return [...leadDetailsOf(site, [], checkedAt, false).slice(0, 1), ...terms];
+}
+
 /** Найденные ссылки: по номеру артикула в строке; нет номера - ссылка не найдена. */
 type ArticleLinks = ReadonlyMap<number, string>;
 
@@ -954,7 +970,15 @@ async function checkSupplier(
   const wantsLead = needs.some((need) => need.kind === 'leadTime');
   // Срок - своим чтением разделов сайта (177); домен истёк - сайта поставщика больше нет.
   const started = deps.clock.now().getTime();
-  const lead = wantsLead && host !== '' ? await readLead(run, host, entry) : undefined;
+  // Разделы условий читаются у каждой строки со своим сайтом (14.12): доставка, оплата и
+  // минимальный заказ нужны и тогда, когда срок есть в карточке.
+  const site = host !== '' ? await readLead(run, host, entry) : undefined;
+  if (site !== undefined) {
+    found.push(...termDetails(site, entry, checkedAt));
+    save(found);
+  }
+  // Исход чтения (домен истёк, не прочитан) касается строки, только когда искали срок.
+  const lead = wantsLead ? site : undefined;
   if (lead?.status === 'parked') {
     saveBlock('parked');
     onParked();
@@ -972,7 +996,9 @@ async function checkSupplier(
   const spent = deps.clock.now().getTime() - started;
   const budgetMs = Math.max(0, SHORTLIST_SITE_READ_BUDGET_MS - spent);
   const own: OwnSite = { hitUrl: hitUrlOf(entry, host), onLimited, onBlocked, budgetMs };
-  const ownPages = host === '' ? [] : await readOwnPages(run, host, own);
+  // Строке, которой кроме условий искать нечего, страницы каталога не нужны.
+  const wantsPages = needs.length > 0 || links || stock;
+  const ownPages = host === '' || !wantsPages ? [] : await readOwnPages(run, host, own);
   // Только нанесение: сначала срок, где названа нужная технология (прежнее правило); нет - общий
   // срок изготовления сайта, но не отгрузка и доставка товара (нанесение - услуга, не товар).
   const leadNeed = needs.find((need) => need.kind === 'leadTime');
@@ -1085,7 +1111,10 @@ export function createShortlistWebDetails(
       const needs = needsOf(entry, wanted);
       const links = linksWanted(entry);
       const stock = stockWanted(entry);
-      return needs.length === 0 && !links && !stock ? [] : [{ entry, needs, links, stock }];
+      const terms = ownHostOf(deps, entry) !== '';
+      return needs.length === 0 && !links && !stock && !terms
+        ? []
+        : [{ entry, needs, links, stock }];
     });
     // Строки, которым искать нечего: отчёт о них тоже нужен.
     const aimed = new Set(targets.map(({ entry }) => entry.supplierId));

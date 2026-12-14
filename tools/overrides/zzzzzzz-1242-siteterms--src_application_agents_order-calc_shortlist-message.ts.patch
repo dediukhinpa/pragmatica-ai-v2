@@ -1,0 +1,59 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -415,6 +415,43 @@
+   );
+ }
+ 
++/** Подпись поля с условиями заказа со страниц сайта поставщика. */
++export const SITE_TERMS_LABEL = 'Условия на сайте';
++/**
++ * Условия заказа со страниц сайта. Срок сайта - только когда в поле «Срок» стоит срок карточки:
++ * иначе он уже там.
++ */
++const SITE_TERM_LABELS = [
++  ['leadTime', 'срок'],
++  ['delivery', 'доставка'],
++  ['payment', 'оплата'],
++  ['minOrder', 'мин. заказ'],
++] as const;
++
++/**
++ * Дословные условия с пометкой «ИЗ ИНТЕРНЕТА»; адрес страницы - один раз после её фраз
++ * (в истории модели адресов нет, только сайт).
++ */
++export function siteTermsParts(
++  entry: Entry,
++  options: { forModel?: boolean; valueChars?: number | undefined } = {},
++): { text: string; url: string }[] {
++  const forModel = options.forModel === true;
++  const found = SITE_TERM_LABELS.flatMap(([kind, label]) =>
++    kind === 'leadTime' && entry.leadTime === undefined
++      ? []
++      : webDetailsOfKind(entry.webDetails, kind)
++          .slice(0, 1)
++          .map((detail) => ({ label, detail })),
++  );
++  return found.map(({ label, detail }, index) => {
++    const quote = cutValue(detail.quote, options.valueChars);
++    const text = `${label}: ${webDetailText({ ...detail, quote }, forModel)}`;
++    const last = !found.slice(index + 1).some((next) => next.detail.url === detail.url);
++    return { text: last && !forModel ? `${text} ${detail.url}` : text, url: detail.url };
++  });
++}
++
+ /**
+  * Почему проверка в интернете не закончена. Слов о лимите запросов в чате нет (владелец 08.12,
+  * patch-142): проверка идёт по всем строкам, `limit` остаётся только от защиты от цикла и
+@@ -964,6 +1001,12 @@
+     const more = rest > 0 ? [`ещё ${rest}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}`] : [];
+     add(FOUND_LABEL, [...shown, ...more].join('; '));
+   }
++  const terms = siteTermsParts(entry, { forModel, valueChars: view.valueChars });
++  const [firstTerm] = terms;
++  if (firstTerm !== undefined) {
++    const text = terms.map((part) => part.text).join('; ');
++    add(SITE_TERMS_LABEL, text, forModel ? {} : { link: firstTerm.url });
++  }
+   // «Почему в списке» собирает код после обогащения (`reason`, пометки источника - у частей).
+   // У прежних записей её нет или она сравнивала цену со средней: собирается по данным строки.
+   // Фраза модели ранжирования не показывается: в ней могла быть и средняя цена, и оценка.

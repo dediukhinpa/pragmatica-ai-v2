@@ -9,6 +9,7 @@ import {
   entryLines,
   showSuppliers,
   uncheckedNotes,
+  SITE_TERMS_LABEL,
 } from '../../src/agents/order-calc/shortlist-message';
 import {
   SHORTLIST_COLUMNS,
@@ -84,7 +85,9 @@ describe('найденное на сайтах в чате и Excel', () => {
     expect(shortlistReasonText(entry(), true)).toContain('нет данных: срок');
     const own = textOf(entry({ webDetails, leadTime: '5 дней' }));
     expect(own).toContain('Срок: 5 дней');
-    expect(own).not.toContain('отгружаем');
+    // Срок сайта не занимает поле срока: он показан отдельно, с пометкой из интернета.
+    expect(own).not.toContain('Срок: «');
+    expect(own).toContain(`${SITE_TERMS_LABEL}: срок: «Кружки отгружаем за 2 дня»`);
   });
 
   test('ничего не найдено: поля и столбца нет, прежний файл не меняется', () => {
