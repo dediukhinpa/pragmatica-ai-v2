@@ -1,0 +1,11 @@
+--- eval/cases/order-calc/order-calc-phone-reply.json
++++ eval/cases/order-calc/order-calc-phone-reply.json
+@@ -127,7 +127,7 @@
+       },
+       {
+         "probe": "chatTextContains",
+-        "arg": "Болтик: запрос подготовлен",
++        "arg": "[B]Болтик[/B]\n• запрос подготовлен",
+         "op": "gte",
+         "value": 1
+       }

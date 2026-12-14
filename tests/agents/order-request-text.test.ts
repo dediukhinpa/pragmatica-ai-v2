@@ -334,10 +334,10 @@ describe('prepareSupplierRequestText: текст в чате, письмо не 
     expect(empty.blankFields).not.toContain('Продукция');
     expect(empty.blankFields).not.toContain('Тираж, шт.');
     const shown = shownTexts(h.deps)[0] ?? '';
-    expect(shown.split('\n')[0]).toBe('Поставщик: МеталлТорг');
+    expect(shown.split('\n')[0]).toBe('[B]Поставщик: МеталлТорг[/B]');
     expect(fencedBody(shown)).toContain('Продукция Арматура\nТираж, шт. 100 м\n');
     expect(subjectLine(shown)).toBe('Запрос КП: Арматура, 100 м');
-    expect(shown).toContain('В письме нет (не указано): Желаемый срок изготовления;');
+    expect(shown).toContain('В письме нет (не указано):\n• Желаемый срок изготовления\n');
     expect(shown).toContain('Допишите в текст, если эти сведения есть.');
     expect(shown).not.toContain('Заполните перед отправкой');
     expect(shown).not.toContain('_____');

@@ -24,6 +24,7 @@ import {
 } from '@business-ai/core';
 import type { DocumentsDeps } from './deps';
 import { documentFingerprint } from './fingerprint';
+import { bold } from '../../chat-layout';
 
 /**
  * Подтверждение полей из интернета сотрудником кнопкой (вне модели). Документ с веб-полями не
@@ -215,9 +216,11 @@ function buildMessage(doc: DealDocument, paths: readonly string[]): ChatMessage 
   const rest = paths.length - shown.length;
   return {
     text: [
-      'Взято из интернета (не проверено):',
+      bold('Взято из интернета (не проверено):'),
+      '',
       ...shown,
       ...(rest > 0 ? [`И ещё ${rest}.`] : []),
+      '',
       'Подтверждаете эти данные? Без подтверждения документ не будет собран.',
       `Например: ${WEB_ANSWER_EXAMPLES}.`,
     ].join('\n'),

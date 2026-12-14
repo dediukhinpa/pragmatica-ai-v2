@@ -1,0 +1,11 @@
+--- tests/application/agents/order-completeness.test.ts
++++ tests/application/agents/order-completeness.test.ts
+@@ -501,7 +501,7 @@
+       kind: FORM_KIND,
+       values: { product: SECRET },
+     });
+-    expect(out.question).toContain('Уже понял: Продукция');
++    expect(out.question).toContain('[B]Уже понял:[/B]\n• Продукция');
+     expect(out.question).not.toContain(SECRET);
+   });
+ 

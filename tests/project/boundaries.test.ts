@@ -84,6 +84,10 @@ const OWNED_ROOT_FILES = [
   'legacy-tool-texts.ts',
   'legacy-tools.ts',
   'chat-hooks.ts',
+  // patch-188: разметка сообщений чата - жирные названия, перечни, пустые строки.
+  'chat-layout.ts',
+  // patch-188: «Почему в списке» словами модели с проверкой по полям строки.
+  'shortlist-reason-model.ts',
   'config.ts',
   'eval.ts',
   'event-severity.ts',
@@ -179,6 +183,7 @@ const OWNED_ROOT_FILES = [
   'supplier-list-format.ts',
   // 177: срок с сайта поставщика - разбор текста и чтение разделов сайта.
   'lead-time-extract.ts',
+  'order-terms-extract.ts',
   'lead-time-site.ts',
   // patch-171: запись найденного в карточки (аудит, откат) и команда отката в образе.
   'supplier-card-fill-write.ts',

@@ -1,4 +1,5 @@
 import type { ChatChannel, ChatFile } from '@business-ai/core';
+import { blocks, bold, labelled } from './chat-layout';
 
 /**
  * Список «заполнено / осталось» после каждого документа (п.11, решение владельца 01.12). Список
@@ -88,21 +89,23 @@ export function fillReportText(report: FillReport): string {
   const systemLines = [...new Set(cleanItems(report.systemLines ?? []))];
   const empty =
     report.incomplete === undefined ? 'пустых мест код не нашёл.' : 'найденных пустых мест нет.';
-  return [
-    `Файл «${maskLongNumbers(report.fileName)}»: что заполнено и что осталось.`,
-    ...(filled.length === 0
-      ? ['Заполнено: ничего.']
-      : [`Заполнено (${filled.length}):`, ...placeLines(filled)]),
-    ...systemLines,
-    ...(remaining.length === 0
-      ? [`Осталось заполнить: ${empty}`]
-      : [`Осталось заполнить (${remaining.length}):`, ...placeLines(remaining)]),
-    ...(report.incomplete === undefined
-      ? []
-      : [`Список «осталось» может быть неполным: ${report.incomplete}`]),
-    ...(notes.length === 0 ? [] : ['Проверьте:', ...notes]),
+  return blocks(
+    bold(`Файл «${maskLongNumbers(report.fileName)}»: что заполнено и что осталось.`),
+    filled.length === 0
+      ? 'Заполнено: ничего.'
+      : [bold(`Заполнено (${filled.length}):`), ...placeLines(filled)],
+    systemLines,
+    [
+      ...(remaining.length === 0
+        ? [`Осталось заполнить: ${empty}`]
+        : [bold(`Осталось заполнить (${remaining.length}):`), ...placeLines(remaining)]),
+      ...(report.incomplete === undefined
+        ? []
+        : [`Список «осталось» может быть неполным: ${report.incomplete}`]),
+    ],
+    notes.length === 0 ? [] : [bold('Проверьте:'), ...notes],
     'Документ не подписан и не согласован.',
-  ].join('\n');
+  );
 }
 
 /** Пункты списка для ответа модели: «а; б; в» или «ничего». */
@@ -348,6 +351,7 @@ export function missingInReply(output: string, items: readonly string[]): string
 
 /** Дописка к ответу модели: упущенные места коротким блоком, упущенные строки системы как есть. */
 export function replyAddendum(missing: readonly string[], lines: readonly string[] = []): string {
-  return [...(missing.length === 0 ? [] : [`Ещё не заполнено: ${missing.join('; ')}.`]), ...lines]
-    .join('\n');
+  return [...(missing.length === 0 ? [] : labelled('Ещё не заполнено', missing)), ...lines].join(
+    '\n',
+  );
 }

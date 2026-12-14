@@ -1,0 +1,30 @@
+--- src/domain/shortlist-reason.ts
++++ src/domain/shortlist-reason.ts
+@@ -160,8 +160,13 @@
+   const shown = shownSamples(samples);
+   const [first] = shown;
+   // Диапазон - только по одной позиции: цены разных товаров не складываются.
+-  const onePosition = new Set(shown.map((item) => positionKey(item.sample))).size === 1;
+-  const range = onePosition ? rangeText(shown) : undefined;
++  // Есть артикулы тех же товаров - диапазон по ним, иначе по ценам строки.
++  const goods = (entry.articles ?? [])
++    .filter(isExact)
++    .map((sample): PricedSample => ({ sample, origin: first?.origin ?? 'base' }));
++  const ranged = goods.length > 0 ? goods : shown;
++  const onePosition = new Set(ranged.map((item) => positionKey(item.sample))).size === 1;
++  const range = onePosition ? rangeText(ranged) : undefined;
+   const latest = freshest(shown);
+   const details = [
+     articlesText(entry, range),
+@@ -275,9 +280,8 @@
+   const contract = offers(entry, 'contract')
+     ? `может изготовить под заказ${alone(peers.onlyContract)}`
+     : undefined;
+-  // Технология не названа - в строке основные технологии поставщика (п.9, patch-142).
+-  const technology =
+-    entry.technologyMissing === true ? ', показаны основные технологии' : ' нужной технологией';
++  // Технология не названа - о «нужной» говорить нечего.
++  const technology = entry.technologyMissing === true ? '' : ' нужной технологией';
+   const branding = offers(entry, 'branding')
+     ? `может нанести логотип${technology}${alone(peers.onlyBranding)}`
+     : undefined;

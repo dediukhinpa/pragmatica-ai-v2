@@ -130,6 +130,12 @@ function visibleKeys(card: SupplierCard): Set<string> {
   return new Set(modelVisibleEntries(card).flatMap((item) => item.keys.map(String)));
 }
 
+/** Списки под подписью - в одну строку: проверки читают значения подряд. */
+const flat = (text: unknown): string =>
+  String(text)
+    .replace(/:\n\s+• /gu, ': ')
+    .replace(/\n\s+• /gu, '; ');
+
 describe('что видит модель: полнота полей карточки (разд. 10)', () => {
   test('фикстура охватывает ровно список полей полной карточки', () => {
     expect(Object.keys(FULL_PARTS).sort()).toEqual([...SUPPLIER_FULL_KEYS].sort());
@@ -192,7 +198,7 @@ describe('что видит модель: полнота полей карточ
       expect(details).not.toContain(secret ?? '');
     }
     // Название юрлица и маскированный ИНН (разд. 10.5) остаются.
-    expect(details).toContain('Юридические лица: ООО Альфа (ИНН ***3893)');
+    expect(flat(details)).toContain('Юридические лица: ООО Альфа (ИНН ***3893)');
     // Адрес склада и производства - не юридический адрес, он виден.
     expect(details).toContain('Адрес склада и производства: ');
   });
@@ -201,7 +207,7 @@ describe('что видит модель: полнота полей карточ
   for (const item of shownEntries) {
     test(`поле «${item.label}» присутствует в выдаче`, () => {
       expect(item.value).toBeDefined();
-      expect(describeCardForModel(FULL_CARD)).toContain(`${item.label}: `);
+      expect(describeCardForModel(FULL_CARD)).toContain(`${item.label}:`);
     });
   }
 
@@ -226,7 +232,9 @@ describe('что видит модель: полнота полей карточ
     const details = describeCardForModel(FULL_CARD);
     expect(details).toContain('НДС: с НДС 22%');
     expect(details).toContain('Оборот: 150 000 000 руб.');
-    expect(details).toContain('Оборот по годам: 2025 - 160 000 000 руб.; 2024 - 150 000 000 руб.');
+    expect(flat(details)).toContain(
+      'Оборот по годам: 2025 - 160 000 000 руб.; 2024 - 150 000 000 руб.',
+    );
     // Скидка для агентства скрыта (решение владельца 08.12.2026): модели не отдаётся.
     expect(details).not.toContain('Скидка для агентства');
     expect(details).toContain('Процент брака: 1.5%');
@@ -294,7 +302,7 @@ describe('что видит модель: контакты и серии циф�
   test('инструмент отдаёт подробности без логотипа и файлов, контакты маскированы', async () => {
     const card = await foundCard();
     const wire = JSON.stringify(card);
-    expect(card?.details).toContain('Юридические лица: ООО Альфа (ИНН ***3893)');
+    expect(flat(card?.details)).toContain('Юридические лица: ООО Альфа (ИНН ***3893)');
     for (const secret of [LOGO_REF, MATERIAL_REF, CONTACT_PHONE, CONTACT_EMAIL, ACCOUNT]) {
       expect(wire).not.toContain(secret);
     }

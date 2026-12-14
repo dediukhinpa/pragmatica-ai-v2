@@ -50,8 +50,8 @@ describe('предложение', () => {
     const result = await run();
     expect(result).toMatchObject({ status: 'done', proposed: 1, candidates: 2 });
     const [text] = world.sentTo(EMPLOYEE_A);
-    expect(text).toContain('1. «ООО «Бета Трейд»');
-    expect(text).toContain('2. «ООО «Гамма Трейд»');
+    expect(text).toContain('1. [B]ООО «Бета Трейд»[/B]');
+    expect(text).toContain('2. [B]ООО «Гамма Трейд»[/B]');
     expect(text).toContain('да');
     expect(text).toContain('нет');
     // Карточки без ответа сотрудника не заводятся.

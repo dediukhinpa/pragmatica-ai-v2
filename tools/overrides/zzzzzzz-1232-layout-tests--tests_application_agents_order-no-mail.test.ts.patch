@@ -1,0 +1,47 @@
+--- tests/application/agents/order-no-mail.test.ts
++++ tests/application/agents/order-no-mail.test.ts
+@@ -67,6 +67,13 @@
+ 
+ beforeEach(prepareOrder);
+ 
++/** Текст без жирного, перечни - в строку: проверки читают значения подряд. */
++const plain = (text: unknown): string =>
++  String(text)
++    .replace(/\[\/?B\]/gu, '')
++    .replace(/:\n• /gu, ': ')
++    .replace(/\n• /gu, ', ');
++
+ describe('Статус заказа без почты: сценарий целиком', () => {
+   test('выбор -> ответ по телефону -> КП -> сравнение -> сводка', async () => {
+     const replyId = await recordPhoneReply();
+@@ -87,8 +94,8 @@
+     expect(sent).toMatchObject({ delivered: true, answered: 1, notAnswered: 1 });
+     // В сводке КП неответивший поставщик назван, ответивший по телефону учтён.
+     const texts = deps.chat.outbox.map((record) => record.message?.text ?? '').join('\n');
+-    expect(texts).toContain('Ответили (1 из 2): МеталлТорг');
+-    expect(texts).toContain('Не ответили: Болтик');
++    expect(plain(texts)).toContain('Ответили (1 из 2): МеталлТорг');
++    expect(plain(texts)).toContain('Не ответили: Болтик');
+   });
+ 
+   test('ответ из recordSupplierReply хранится с почтовыми, с каналом и автором', async () => {
+@@ -230,8 +237,8 @@
+     expect(s1).toMatchObject({ requestState: 'prepared', answered: false, quoteRecorded: false });
+     expect(s1?.missing).toEqual(['no_reply', 'no_quote']);
+     const text = deps.chat.outboxOf(THREAD)[0]?.message?.text ?? '';
+-    expect(text).toContain('МеталлТорг: запрос подготовлен');
+-    expect(text).toContain('Болтик: запрос подготовлен 31.12; ответа нет');
++    expect(text).toContain('[B]МеталлТорг[/B]\n• запрос подготовлен');
++    expect(text).toContain('[B]Болтик[/B]\n• запрос подготовлен 31.12\n• ответа нет');
+     // Срока ответа менеджеру по продажам в статусе нет совсем (этап 141).
+     expect(text).not.toMatch(/срок|24 ч|SLA/i);
+     expect(out).not.toHaveProperty('sla');
+@@ -245,7 +252,7 @@
+     expect(s1).toMatchObject({ answered: true, replyChannels: ['phone'] });
+     expect(s1?.missing).toEqual(['no_quote']);
+     const texts = deps.chat.outboxOf(THREAD).map((m) => m.message?.text ?? '');
+-    expect(texts.at(-1)).toContain('МеталлТорг: запрос подготовлен 31.12; ответил (телефон,');
++    expect(texts.at(-1)).toContain('[B]МеталлТорг[/B]\n• запрос подготовлен 31.12\n• ответил (телефон,');
+   });
+ 
+   test('названия поставщиков в ответ модели не попадают', async () => {

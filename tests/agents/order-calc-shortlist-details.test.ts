@@ -110,7 +110,7 @@ describe('сообщение менеджеру: средней цены нет 
     if (read === null) throw new Error('прежняя запись не прочиталась');
     const shown = [buildChoiceMessage(read), buildShortlistSheets(read)];
     expect(JSON.stringify(shown)).not.toMatch(/средн/iu);
-    expect(buildChoiceMessage(read).text).toContain('Почему в списке: тот же товар');
+    expect(buildChoiceMessage(read).text).toContain('Почему в списке: Есть тот же товар');
   });
 });
 
@@ -153,8 +153,7 @@ describe('сообщение менеджеру: строки поставщик
     // Причину собирает код: цен нет - где найден, с пометкой источника.
     expect(web[at + 3]).toBe('   Вид: вид не указан');
     expect(web[at + 4]).toBe(
-      '   Почему в списке: найден поиском по товару заявки, цен на странице нет ' +
-        '(ИЗ ИНТЕРНЕТА); есть сайт; нет данных: срок',
+      '   Почему в списке: Найден поиском по товару заявки (ИЗ ИНТЕРНЕТА).',
     );
     expect(web[at + 5]).toMatch(/Сайт: https?:\/\//u);
   });
@@ -164,7 +163,7 @@ describe('сообщение менеджеру: строки поставщик
     const { version, proposal } = await build();
     const message = buildChoiceMessage(proposal);
     expect(message.buttons).toBeUndefined();
-    const numbered = lines(message.text).filter((line) => /^\d+\. Поставщик: /u.test(line));
+    const numbered = lines(message.text).filter((line) => /^\[B\]\d+\. Поставщик: /u.test(line));
     expect(numbered).toHaveLength(proposal.entries.length);
     expect(message.text).toContain('«берём 1 и 3»');
     const ask = await askManagerToChoose.execute({ requestId: REQUEST_ID, version }, deps, CTX);

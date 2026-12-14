@@ -21,6 +21,12 @@ import { parseExtraRowFields } from '../../src/agents/suppliers/import-row-field
 
 const CONTEXT = { userId: 'u1', nowIso: '2026-10-21T10:00:00.000Z', source: 'chat' as const };
 
+/** Списки под подписью - в одну строку: проверки читают значения подряд. */
+const flat = (text: unknown): string =>
+  String(text)
+    .replace(/:\n\s+• /gu, ': ')
+    .replace(/\n\s+• /gu, '; ');
+
 describe('полная карточка: поля, правка, показ (разд. 10 ТЗ)', () => {
   test('схема принимает все поля раздела 10 и отклоняет неверные', () => {
     const ok = supplierCardFieldsSchema.safeParse({
@@ -84,7 +90,7 @@ describe('полная карточка: поля, правка, показ (р�
     const old = describeSupplierCard(FULL_CARD, 'Карточка');
     expect(old).not.toContain('Вид поставщика');
     expect(old).not.toContain('Юридические лица');
-    const shown = describeSupplierCard({ ...FULL_CARD, ...FULL_SECTION_10 }, 'Карточка');
+    const shown = flat(describeSupplierCard({ ...FULL_CARD, ...FULL_SECTION_10 }, 'Карточка'));
     expect(shown).toContain('Тип поставщика: действующий');
     // Вид поставщика в показе скрыт (решение владельца 08.12.2026).
     expect(shown).not.toContain('Вид поставщика');

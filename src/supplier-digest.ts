@@ -10,6 +10,7 @@ import {
   type SupplierDigestSection,
 } from './kit/domain/supplier-digest';
 import { SENTENCE_BREAK, isAboutPerson } from './page-sentences';
+import { labelled } from './chat-layout';
 
 /**
  * Краткая сводка о поставщике при пополнении базы (доработки 01.12.2026, п.5): чем занимается,
@@ -182,10 +183,12 @@ function renderDigest(
     `Сводка по запросу «${query}» (цитаты со страниц, проверьте перед решением):`,
     ...bySection
       .filter((part) => part.items.length > 0)
-      .map((part) => {
-        const cited = part.items.map((item) => `«${item.quote}» [${item.source}]`);
-        return `${part.label}: ${cited.join('; ')}`;
-      }),
+      .flatMap((part) =>
+        labelled(
+          part.label,
+          part.items.map((item) => `«${item.quote}» [${item.source}]`),
+        ),
+      ),
     ...(missing.length === 0 ? [] : [`Не нашли: ${missing.join(', ')}.`]),
     ...(used.length === 0
       ? [`Просмотрено страниц: ${pagesRead}, дата ${date}.`]

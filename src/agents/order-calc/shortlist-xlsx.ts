@@ -1,4 +1,5 @@
 import { DomainError, safeCell } from '@business-ai/core';
+import { labelled } from '../../chat-layout';
 import { SHORTLIST_ARTICLES_MAX } from '../../kit/domain/shortlist-articles';
 import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
 import { type ShortlistProposal } from '../../kit/domain/shortlist';
@@ -14,12 +15,13 @@ import {
   SITE_BLOCKED_NOTES,
   UNCHECKED_NOTES,
   foundOnSites,
+  isContractSelection,
   kindsText,
   noArticlesText,
-  offeringText,
-  offeringsValue,
+  offeringFields,
   shownArticleText,
   shownArticles,
+  siteTermsParts,
 } from './shortlist-message';
 import {
   contactsText,
@@ -91,22 +93,23 @@ function orNoData(value: string): string {
  * (`shownArticles`). Строк нет: у готовой продукции - «нет данных», товары не проверены - так и
  * сказано, у других видов ячейка пустая.
  */
-function articlesCell(entry: Entry): string {
+function articlesCell(entry: Entry, readyGoods: boolean): string {
   const articles = shownArticles(entry);
   if (articles.length === 0) return noArticlesText(entry) ?? '';
   return articles
     .slice(0, SHORTLIST_ARTICLES_MAX)
-    .map((article) => shownArticleText(article, article.price.currency, { description: true }))
+    .map((article) =>
+      shownArticleText(article, article.price.currency, { description: true, readyGoods }),
+    )
     .join(CELL_SEPARATOR);
 }
 
-/** Предложения вида, по одному на строку ячейки; у других видов ячейка пустая. */
+/** Поля предложений вида строками ячейки; у других видов ячейка пустая. */
 function offeringsCell(entry: Entry, kind: (typeof OFFERING_LABELS)[number][0]): string {
   if (entry.kinds?.includes(kind) !== true) return '';
-  const own = (entry.offerings ?? []).filter((offering) => offering.kind === kind);
-  const shown = own.map((offering) => offeringText(offering, { description: true }));
-  // Нанесение без названной технологии - с пометкой «основные технологии», как в чате.
-  return offeringsValue(entry, kind, shown, '', CELL_SEPARATOR);
+  return offeringFields(entry, kind, { description: true })
+    .flatMap((field) => labelled(field.label, field.values))
+    .join(CELL_SEPARATOR);
 }
 
 /** Найденное на сайтах; проверка не закончена или сайт закрыт заглушкой - так и написано. */
@@ -115,9 +118,9 @@ function foundCell(entry: Entry): string {
     entry.unchecked === undefined ? '' : `не проверено: ${UNCHECKED_NOTES[entry.unchecked]}`;
   // patch-147: сайт отдал заглушку защиты от роботов - сотрудник смотрит сам.
   const blocked = entry.siteBlocked === undefined ? '' : SITE_BLOCKED_NOTES[entry.siteBlocked];
-  return [...foundOnSites(entry), ...[note, blocked].filter((text) => text !== '')].join(
-    CELL_SEPARATOR,
-  );
+  const terms = siteTermsParts(entry).map((part) => part.text);
+  const notes = [note, blocked].filter((text) => text !== '');
+  return [...foundOnSites(entry), ...terms, ...notes].join(CELL_SEPARATOR);
 }
 
 /** Телефон в начале ячейки («+7 843 …»): это не формула, апостроф ему не нужен. */
@@ -132,7 +135,7 @@ export function textCell(cell: TableCell): TableCell {
 }
 
 /** Строка таблицы одного поставщика; пустое сведение колонок ТЗ - «нет данных». */
-function entryRow(entry: Entry, index: number): TableCell[] {
+function entryRow(entry: Entry, index: number, readyGoods: boolean): TableCell[] {
   return [
     index + 1,
     entry.name,
@@ -142,7 +145,7 @@ function entryRow(entry: Entry, index: number): TableCell[] {
     siteOf(entry)?.text ?? '',
     notesCell(entry),
     kindsText(entry.kinds, entry.kindUndetermined),
-    articlesCell(entry),
+    articlesCell(entry, readyGoods),
     offeringsCell(entry, 'contract'),
     offeringsCell(entry, 'branding'),
     entry.reason ?? shortlistReasonText(entry, false),
@@ -181,7 +184,7 @@ export function buildShortlistSheets(
       name: SHORTLIST_SHEET_NAME,
       columns: hasFound ? [...SHORTLIST_COLUMNS, FOUND_LABEL] : SHORTLIST_COLUMNS,
       rows: proposal.entries.map((entry, index) => [
-        ...entryRow(entry, index),
+        ...entryRow(entry, index, isContractSelection(proposal.supplyKind?.kind)),
         ...(hasFound ? [textCell(found[index] ?? '')] : []),
       ]),
     },

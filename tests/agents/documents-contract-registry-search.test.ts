@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, jest, test } from 'bun:test';
+import { DomainError } from '@business-ai/core';
 import { MemoryFileSource } from '@business-ai/adapters';
 import {
   parseContractRegistryPath,
@@ -12,6 +13,7 @@ import { CTX, buildDocumentsDeps, putFile } from './support';
 const DIR = 'Юридическая документация';
 const FILE = '2026 год Реестр заключенных договоров Прагматика.xlsx';
 const MTIME = 1;
+const LIST_TIMEOUT_MS = 20_000;
 
 class StubParser implements DocumentParser {
   parsed: string[] = [];
@@ -136,8 +138,11 @@ describe('поиск папки реестра договоров', () => {
     expect(prRegistry(out)?.status).toBe('read');
     expect(out.search.foundIn).toBe('files:zakupki/Архив/Реестры');
     expect(out.search.configuredPath).toBe('files:zakupki/Архив/Реестры');
-    // Мастер Гифтс в заданной папке нет: берётся найденной папкой автопоиска.
-    expect(out.registries.find((r) => r.entity === 'Мастер Гифтс')?.status).toBe('read');
+    // Мастер Гифтс в заданной папке нет: в других папках не ищем.
+    const gifts = out.registries.find((r) => r.entity === 'Мастер Гифтс');
+    expect(gifts?.status).toBe('not_found');
+    expect(gifts?.reason).toContain('в папке реестров «zakupki/Архив/Реестры» нет файла');
+    expect(out.instruction).toContain('читали только папку CONTRACT_REGISTRY_PATH=files:');
   });
 
   test('настройка templates: читает корень шаблонов', async () => {
@@ -148,12 +153,89 @@ describe('поиск папки реестра договоров', () => {
     expect(out.search.foundIn).toBe(`templates:Договоры/${DIR}`);
   });
 
-  test('заданный путь неверен: автопоиск всё равно находит папку', async () => {
+  test('заданный путь неверен: в других папках не ищем', async () => {
     deps.contractRegistryPath = 'files:нет/такой';
     put(disk, `sait/${DIR}/${FILE}`);
     const out = await run();
+    expect(prRegistry(out)?.status).toBe('not_found');
+    expect(out.search.foundIn).toBeUndefined();
+  });
+
+  const source = (list: FileSource['list']): FileSource => ({
+    list,
+    stat: async () => null,
+    read: async () => new Uint8Array([1]),
+    changesSince: async () => [],
+  });
+  const failing = (error: Error): FileSource =>
+    source(async () => {
+      throw error;
+    });
+
+  test('путь задан: корни целиком не листаются, читается суженный источник', async () => {
+    let walked = 0;
+    const whole = source(async () => {
+      walked += 1;
+      return [];
+    });
+    Object.assign(deps, { files: whole, registryFiles: whole });
+    deps.contractRegistryPath = 'files:reestr';
+    put(disk, `reestr/${FILE}`);
+    deps.registryFolder = disk;
+    const out = await run();
     expect(prRegistry(out)?.status).toBe('read');
-    expect(out.search.foundIn).toBe(`files:sait/${DIR}`);
+    expect(walked).toBe(0);
+  });
+
+  test('отказ чтения заданной папки назван отказом, а не «не найдена»', async () => {
+    deps.contractRegistryPath = 'files:reestr';
+    deps.registryFolder = failing(new DomainError('external_failure', 'сбой чтения шары'));
+    const out = await run();
+    expect(prRegistry(out)?.status).toBe('read_error');
+    expect(prRegistry(out)?.reason).toBe(
+      'папку реестров «reestr» не удалось прочитать: сбой чтения шары',
+    );
+    expect(out.instruction).not.toContain('не найден');
+  });
+
+  test('таймаут чтения заданной папки назван таймаутом', async () => {
+    deps.contractRegistryPath = 'templates:Договоры';
+    deps.registryFolder = source(() => new Promise<never>(() => {}));
+    jest.useFakeTimers();
+    try {
+      const pending = run();
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      jest.advanceTimersByTime(LIST_TIMEOUT_MS);
+      const out = await pending;
+      expect(prRegistry(out)?.reason).toContain('не получен за 20 с');
+      expect(out.instruction).not.toContain('не найден');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('заданной папки нет на диске: так и сказано', async () => {
+    deps.contractRegistryPath = 'files:reestr';
+    deps.registryFolder = failing(Object.assign(new Error('нет'), { code: 'ENOENT' }));
+    const out = await run();
+    expect(prRegistry(out)?.status).toBe('not_found');
+    expect(prRegistry(out)?.reason).toBe('папка реестров «reestr» не найдена на диске');
+  });
+
+  test('без пути: один корень не прочитан - не утверждаем «не найдена»', async () => {
+    deps.registryFiles = failing(new DomainError('external_failure', 'сбой чтения шары'));
+    const out = await run();
+    expect(prRegistry(out)?.status).toBe('read_error');
+    expect(prRegistry(out)?.reason).toContain('корень файлов не удалось прочитать');
+    expect(prRegistry(out)?.reason).not.toContain('не найдена');
+  });
+
+  test('без пути: суженный источник не используется, поиск прежний', async () => {
+    deps.registryFolder = failing(new Error('не должен читаться'));
+    put(disk, `zakupki/${DIR}/${FILE}`);
+    const out = await run();
+    expect(prRegistry(out)?.status).toBe('read');
+    expect(out.search.foundIn).toBe(`files:zakupki/${DIR}`);
   });
 
   test('регистр и NFD в имени папки не мешают', async () => {

@@ -38,6 +38,7 @@ import {
   type SupplierSiteOwners,
 } from './supplier-site-owners';
 import { plausibleWorkPhone } from './web-contact-lines';
+import { blocks, bullets } from './chat-layout';
 
 /**
  * Запись найденного дозаполнением в карточки поставщиков (patch-171, решение владельца 11.12).
@@ -659,13 +660,13 @@ export function writeSummaryText(report: CardFillReport): string | undefined {
   });
   const head =
     written.length === 0
-      ? `Найденное в интернете в карточки не записано ни у одного из ${total} поставщиков`
+      ? `Найденное в интернете в карточки не записано ни у одного из ${total} поставщиков.`
       : `Найденное в интернете записано в карточки у ${written.length} из ${total} ` +
-        `поставщиков (${byField.join(', ')}), с пометкой «из интернета, не проверено»`;
+        'поставщиков, с пометкой «из интернета, не проверено»:';
   const rest = total - written.length;
   const tail =
-    rest === 0 ? '' : `; не записано у ${rest} - причины в файле карточек, «${EXTRA_COLUMN}»`;
-  return `${head}${tail}.`;
+    rest === 0 ? '' : `Не записано у ${rest} - причины в файле карточек, «${EXTRA_COLUMN}».`;
+  return blocks([head, ...bullets(byField)], tail);
 }
 
 /** Колонка файла карточек, где стоят строки записи (как `FILE_EXTRA_COLUMN` файла). */

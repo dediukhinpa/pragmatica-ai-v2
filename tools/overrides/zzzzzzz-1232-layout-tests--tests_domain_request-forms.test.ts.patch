@@ -1,0 +1,11 @@
+--- tests/domain/request-forms.test.ts
++++ tests/domain/request-forms.test.ts
+@@ -402,7 +402,7 @@
+       'не хочешь ли ты например дополнить по заказу определенные сведения для более ' +
+         'точного поиска, так как их не хватает',
+     );
+-    expect(question).toContain('- Бумажный пакет: Тираж; Размер: ширина, высота, глубина');
++    expect(question).toContain('[B]Бумажный пакет[/B]\n• Тираж\n• Размер: ширина, высота, глубина');
+     expect(question).not.toContain('Дата запуска');
+     expect(question).toContain('Подсказка по бумаге.');
+     expect(question.match(/Подсказка по бумаге/g)).toHaveLength(1);

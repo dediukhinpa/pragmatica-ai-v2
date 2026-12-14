@@ -25,7 +25,8 @@ function entryWith(price: MarketPriceSample): ShortlistEntry {
 }
 
 function priceLine(price: MarketPriceSample): string {
-  return entryLines(entryWith(price), 0).join('\n');
+  // Части артикула стоят пунктами: проверки читают их подряд.
+  return entryLines(entryWith(price), 0).join('\n').replace(/\n\s+• /gu, '; ');
 }
 
 describe('НДС в строке шорт-листа (артикул: цена с НДС и без НДС, п.9)', () => {

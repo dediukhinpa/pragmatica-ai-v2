@@ -120,6 +120,13 @@ beforeEach(async () => {
   });
 });
 
+/** Текст без жирного, перечни - в строку: проверки читают значения подряд. */
+const plain = (text: unknown): string =>
+  String(text)
+    .replace(/\[\/?B\]/gu, '')
+    .replace(/:\n• /gu, ': ')
+    .replace(/\n• /gu, ', ');
+
 describe('readSupplierReplies', () => {
   test('без выбора менеджера читать рано', async () => {
     deps = await buildOrderDeps({ request: TWO_ITEMS });
@@ -323,7 +330,7 @@ describe('compareQuotes и sendQuoteSummary', () => {
     const text = deps.chat.outbox.find((o) => o.message !== undefined)?.message?.text ?? '';
     expect(text).not.toContain('Не ответили:');
     expect(text).not.toContain('ответа на запрос нет');
-    expect(text).toContain('Ответили, но КП ещё не записано: БезКонтакта (телефон).');
+    expect(plain(text)).toContain('Ответили, но КП ещё не записано: БезКонтакта (телефон)');
   });
 
   test('ответ без КП (отказ, без цены) меняет отпечаток: сводка пересылается заново', async () => {
@@ -391,7 +398,7 @@ describe('compareQuotes и sendQuoteSummary', () => {
     const args = { requestId: REQUEST_ID, quotesHash: out.quotesHash };
     await sendQuoteSummary.execute(args, deps, CTX);
     const text = deps.chat.outbox.find((o) => o.message !== undefined)?.message?.text ?? '';
-    expect(text).toContain('Отказались давать КП: БезКонтакта.');
+    expect(plain(text)).toContain('Отказались давать КП: БезКонтакта');
     expect(text).not.toContain('Не ответили:');
   });
 
@@ -411,8 +418,8 @@ describe('compareQuotes и sendQuoteSummary', () => {
     expect(texts).toHaveLength(1);
     expect(files).toHaveLength(1);
     const text = texts[0]?.message?.text ?? '';
-    expect(text).toContain('Ответили (2 из 3)');
-    expect(text).toContain('Не ответили: БезКонтакта');
+    expect(plain(text)).toContain('Ответили (2 из 3)');
+    expect(plain(text)).toContain('Не ответили: БезКонтакта');
     expect(text).toContain('Выбор поставщика за вами');
     const csv = new TextDecoder().decode(files[0]?.file?.content);
     for (const sheet of ['# Сравнение', '# Условия', '# Не ответили']) expect(csv).toContain(sheet);
@@ -492,7 +499,7 @@ describe('сценарии агента «Поиск поставщика (ИИ 
     const result = await runtime.run(spec, 't1', 'Проверь ответы');
     expect(result.status).toBe('completed');
     const summary = deps.chat.outbox.find((o) => o.message !== undefined)?.message?.text ?? '';
-    expect(summary).toContain('Не ответили: БезКонтакта');
+    expect(plain(summary)).toContain('Не ответили: БезКонтакта');
     expect(summary).toContain('БезКонтакта: ответа на запрос нет');
     expect(deps.chat.outbox.some((o) => o.file !== undefined)).toBe(true);
     const tasks = await deps.scheduler.claimDue(new Date('2026-01-03T00:00:00.000Z'));

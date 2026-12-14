@@ -1,0 +1,32 @@
+--- tests/application/agents/order-web-enrichment.test.ts
++++ tests/application/agents/order-web-enrichment.test.ts
+@@ -131,7 +131,7 @@
+     expect(entry?.webFields).toEqual(['city', 'contacts', 'leadTime', 'site']);
+     expect(bare?.webFields).toEqual(['site']);
+     if (proposal === null) throw new Error('нет шорт-листа');
+-    const lines = buildChoiceMessage(proposal).text.split('\n');
++    const lines = buildChoiceMessage(proposal).text.replace(/\n\s+• /gu, '; ').split('\n');
+     const at = lines.findIndex((line) => line.includes('Поставщик: Арматура-Центр'));
+     // Строка по п.9 (patch-142): срок, контакты, вид, цена со страницы - артикулом; рейтинга и
+     // города нет.
+@@ -149,9 +149,9 @@
+     );
+     // Затем причина, собранная кодом, и ссылка.
+     expect(lines[empty + 3]).toContain('Вид: вид не указан');
+-    expect(lines[empty + 4]).toContain('Почему в списке: найден поиском по товару заявки');
++    expect(lines[empty + 4]).toContain('Почему в списке: Найден поиском по товару заявки');
+     expect(lines[empty + 5]).toContain('Сайт: https://empty.test (ИЗ ИНТЕРНЕТА)');
+-    expect(lines[at + 5]).toContain('Почему в списке: тот же товар, что в заявке (ИЗ ИНТЕРНЕТА)');
++    expect(lines[at + 5]).toContain('Почему в списке: Есть тот же товар, что в заявке');
+     expect(lines[at + 6]).toContain('Сайт: https://armatura.test (ИЗ ИНТЕРНЕТА)');
+   });
+ 
+@@ -241,7 +241,7 @@
+     await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
+     const proposal = await loadProposal(deps, REQUEST_ID);
+     if (proposal === null) throw new Error('нет шорт-листа');
+-    const lines = buildChoiceMessage(proposal).text.split('\n');
++    const lines = buildChoiceMessage(proposal).text.replace(/\n\s+• /gu, '; ').split('\n');
+     // Цена со страницы - артикулом (п.9): первая строка «Артикул» после заголовка поставщика.
+     const priceOf = (name: string): string => {
+       const at = lines.findIndex((line) => line.includes(`Поставщик: ${name}`));

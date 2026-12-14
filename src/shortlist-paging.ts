@@ -24,6 +24,7 @@ import { offerShortlistCards } from './agents/order-calc/shortlist-cards-file';
 import { orderShortlistPool } from './agents/order-calc/shortlist-compare';
 import { placeArranged, shortlistPlaceOf, type ShortlistPlace } from './shortlist-place';
 import {
+  isContractSelection,
   shortlistTitleLines,
   showSuppliers,
   siteBlockedNotes,
@@ -911,7 +912,7 @@ async function pageMessage(
     `Следующие поставщики: №${offset + 1}–${offset + page.length} (страница ${pageNumber}).`,
     `Из базы знаний: ${fromBase},${telegramPart} из интернета: ${fromWeb}.`,
   ];
-  const shown = showSuppliers(page, offset, isXlsxPlanned(deps));
+  const shown = showSuppliers(page, offset, isXlsxPlanned(deps), proposal.supplyKind?.kind);
   // Пустая строка после шапки и между поставщиками: по ней портал режет длинный текст.
   const lead = [...header, CARDS_SEPARATOR].join('\n');
   const text = `${lead}\n\n${shown.text}`;
@@ -1054,7 +1055,16 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
     };
     const built = await buildPage(work);
     // «Почему в списке» - по итоговым данным страницы, тем же правилом, что у первой выдачи.
-    const page = withShortlistReasons(built.page, request.items.length);
+    const contractSelection = isContractSelection(proposal.supplyKind?.kind);
+    const reasoned = withShortlistReasons(built.page, request.items.length, contractSelection);
+    // Модель переписывает «Почему в списке» связным текстом - один вызов на страницу.
+    const page =
+      (await deps.shortlistReason?.write(
+        reasoned,
+        request.items.length,
+        reserveSignal(deps.clock, context),
+        contractSelection,
+      )) ?? reasoned;
     const bothExhausted = state.baseExhausted && state.webExhausted && !built.webLimited;
     const single = source === 'any' ? undefined : source;
     const sourceDone =

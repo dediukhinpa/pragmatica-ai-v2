@@ -456,8 +456,8 @@ describe('отчёт руководителю закупок', () => {
     expect(first.sent + first.pending).toBe(total);
     expect(first.pending).toBeGreaterThan(0);
     for (const { text } of chat.sent) {
-      // Предел относится к пунктам, короткая шапка добавляется сверх него.
-      const body = text.slice(text.indexOf('\n\n'));
+      // Предел относится к пунктам, короткая шапка (два абзаца) добавляется сверх него.
+      const body = text.slice(text.indexOf('\n\n', text.indexOf('\n\n') + 1));
       expect(body.length).toBeLessThanOrEqual(CRM_REPORT_MAX_CHARS);
     }
     expect(new Set(chat.sent.map(({ key }) => key)).size).toBe(CRM_REPORT_MAX_PARTS);

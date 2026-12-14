@@ -299,7 +299,7 @@ describe('шорт-лист с каналом', () => {
     const proposal = await loadProposal(deps, REQUEST_ID);
     if (proposal === null) throw new Error('нет шорт-листа');
     expect(proposal.sources.map((item) => item.source)).toEqual(['knowledge', 'web', 'telegram']);
-    const lines = buildChoiceMessage(proposal).text.split('\n');
+    const lines = buildChoiceMessage(proposal).text.replace(/\n\s+• /gu, '; ').split('\n');
     const at = lines.findIndex((line) => line.includes('Поставщик: Канальный металл'));
     expect(lines[at]).toContain(`(${TELEGRAM_SOURCE_MARK})`);
     // «Города» в строке нет (п.9, patch-142); цена канала - артикулом с пометкой канала.

@@ -1,5 +1,6 @@
 import type { ModelRequest, ModelResponse, ModelStreamEvent } from '@business-ai/core';
 import { CARD_FIT_THREAD_ID } from '../card-fit-check';
+import { SHORTLIST_REASON_THREAD_ID } from '../shortlist-reason-model';
 import { baseThreadIdOf } from '../kit/adapters/litellm/call-thread';
 import { CONTRACT_OFFER_KIND_THREAD_ID } from '../kit/adapters/litellm/contract-offer-kind-model';
 import { PRICE_RELEVANCE_THREAD_ID } from '../kit/adapters/litellm/price-relevance-model';
@@ -56,6 +57,7 @@ export const CEILED_THREAD_IDS: ReadonlySet<string> = new Set([
   WEB_CANDIDATE_ENRICH_THREAD_ID,
   SUPPLIER_DIGEST_THREAD_ID,
   CARD_FIT_THREAD_ID,
+  SHORTLIST_REASON_THREAD_ID,
 ]);
 
 /**

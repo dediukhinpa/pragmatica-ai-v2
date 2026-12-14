@@ -51,6 +51,11 @@ export interface DocumentsDeps extends
   registryFiles?: FileSource | undefined;
   /** `CONTRACT_REGISTRY_PATH`: `files:<путь>` или `templates:<путь>`; пусто - только поиск. */
   contractRegistryPath?: string | undefined;
+  /**
+   * Источник, суженный до папки `CONTRACT_REGISTRY_PATH` (пути записей - от того же корня, с
+   * префиксом папки): чтение не обходит весь диск. Не задан - папка выбирается из списка корня.
+   */
+  registryFolder?: FileSource | undefined;
   knowledge: KnowledgeSearch;
   renderer: DocumentRenderer;
   suppliers: SupplierRepository;

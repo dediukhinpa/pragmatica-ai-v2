@@ -1,0 +1,31 @@
+--- src/domain/lead-time.ts
++++ src/domain/lead-time.ts
+@@ -41,6 +41,20 @@
+   'декабр',
+ ];
+ 
++/** Основы названий месяцев для заметки «к такому-то сроку». */
++const MONTH_WORD = String.raw`(?:январ|феврал|март|апрел|ма[йяю]|июн|июл|август|сентябр|октябр` +
++  String.raw`|ноябр|декабр)\p{L}*`;
++/**
++ * Привязка к календарю без года: «успеваем сделать к началу ноября», «заказы до 20 декабря»,
++ * «к Новому году». Это заметка одного сезона, а не действующий срок: даже с числом дней её
++ * нельзя выдавать за срок - он ищется на сайте. Дата с годом проверяется отдельно.
++ */
++const SEASONAL_NOTE = new RegExp(
++  String.raw`(?<!\p{L})(?:к|до)\s+(?:(?:(?:начал|конц|середин)\p{L}*|\d{1,2}(?:-?(?:му|го))?)\s+)?` +
++    String.raw`(?:${MONTH_WORD}(?!\p{L}|\s+\d{4})|нов\p{L}+\s+год)`,
++  'iu',
++);
++
+ function hasDuration(text: string): boolean {
+   for (const match of text.matchAll(LEAD_DURATION_PATTERN)) {
+     const unit = (match[1] ?? '').toLowerCase();
+@@ -75,6 +89,7 @@
+  * не в прошлом. Дата без года проверке не поддаётся и сроком не считается.
+  */
+ export function looksLikeLeadTime(text: string, now: Date): boolean {
++  if (SEASONAL_NOTE.test(text)) return datesIn(text).some((date) => date >= now);
+   if (hasDuration(text) || LEAD_PHRASE_PATTERN.test(text)) return true;
+   return datesIn(text).some((date) => date.getTime() >= now.getTime());
+ }
