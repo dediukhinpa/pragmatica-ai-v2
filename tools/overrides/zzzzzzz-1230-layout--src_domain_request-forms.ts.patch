@@ -1,0 +1,31 @@
+--- src/domain/request-forms.ts
++++ src/domain/request-forms.ts
+@@ -498,7 +498,7 @@
+ export type DeferredKeys = readonly string[];
+ 
+ /** Заголовок блока уже известных форме сведений в вопросе. */
+-const UNDERSTOOD_HEADER = 'Уже понял:';
++const UNDERSTOOD_HEADER = '[B]Уже понял:[/B]';
+ /** Пометка отложенного поля в блоке «Уже понял». */
+ const DEFERRED_MARK = 'уточним позже';
+ 
+@@ -594,14 +594,16 @@
+   }
+   const lines: string[] = [COMPLETENESS_QUESTION_INTRO, ''];
+   // Сначала показываем, что уже понято: сотрудник видит, что его ответ учтён, и не повторяется.
+-  if (understood.length > 0) lines.push(`${UNDERSTOOD_HEADER} ${understood.join('; ')}.`, '');
+-  lines.push(`Форма: ${form.title}. Не хватает:`);
++  if (understood.length > 0) {
++    lines.push(UNDERSTOOD_HEADER, ...understood.map((item) => `• ${item}`), '');
++  }
++  lines.push(`[B]Форма: ${form.title}. Не хватает:[/B]`);
+   for (const [group, items] of groups) {
+     const plain = items.filter((item) => item.anyOf === undefined).map(questionLine);
+     const either = items.filter((item) => item.anyOf !== undefined).map(questionLine);
+     const parts = [...plain];
+     if (either.length > 0) parts.push(`достаточно одного из: ${either.join(' | ')}`);
+-    lines.push(`- ${group}: ${parts.join('; ')}`);
++    lines.push('', `[B]${group}[/B]`, ...parts.map((part) => `• ${part}`));
+   }
+   const hint = missing.find((item) => item.hint !== undefined)?.hint;
+   if (hint !== undefined) lines.push('', `Подсказка по бумаге. ${hint}`);

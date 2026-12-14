@@ -17,6 +17,7 @@ import { readState, stableHash, writeState } from '@business-ai/core';
 import { confirmCardVerdict, type ConfirmCardVerdict } from './confirm-card-right';
 import type { SupplierCardsDeps } from './deps';
 import type { SenderTrustPolicy } from './sender-trust';
+import { bold } from '../../chat-layout';
 
 /**
  * Хранилище и общие части обзора почты сотрудников (этап 222): пространства состояния, схемы
@@ -354,7 +355,7 @@ export function proposalText(proposal: Proposal, timezone: string): string {
     const subject = item.subject === '' ? EMPTY_SUBJECT_LABEL : item.subject;
     const date = shortDate(item.receivedAt, timezone);
     const when = date === '' ? '' : ` от ${date}`;
-    return `${item.number}. «${item.label}» — письмо${when}, тема «${subject}»`;
+    return `${item.number}. ${bold(item.label)} — письмо${when}, тема «${subject}»`;
   });
   const more =
     proposal.more > 0
@@ -362,8 +363,10 @@ export function proposalText(proposal: Proposal, timezone: string): string {
       : [];
   return [
     'В вашей почте за последние дни есть письма от компаний, которых нет в базе поставщиков:',
+    '',
     ...lines,
     ...more,
+    '',
     'Завести карточки? Ответьте «да», «нет» или номера, например «только 1 и 3». ' +
       'Карточки заведу по письмам, вопросов по форме не будет.',
   ].join('\n');

@@ -205,7 +205,7 @@ describe('заявка с поставщиком без карточки дох�
     expect(compared.notRepliedSupplierIds).toEqual([]);
     const summary = { requestId: REQUEST_ID, quotesHash: compared.quotesHash };
     await sendQuoteSummary.execute(summary, deps, employee);
-    expect(texts()).toContain(`Ответили (1 из 1): ${WEB_NAME}`);
+    expect(texts()).toContain(`[B]Ответили (1 из 1):[/B]\n• ${WEB_NAME}`);
     expect(await baseSize()).toBe(before);
   });
 

@@ -509,7 +509,7 @@ describe('отложенные ответы и «Уже понял»', () => {
       kind: FORM_KIND,
       values: { product: SECRET },
     });
-    expect(out.question).toContain('Уже понял: Продукция');
+    expect(out.question).toContain('[B]Уже понял:[/B]\n• Продукция');
     expect(out.question).not.toContain(SECRET);
   });
 

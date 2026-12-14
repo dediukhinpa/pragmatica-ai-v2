@@ -71,10 +71,10 @@ describe('поиск по базе: позиция - товарная групп
     expect(logo?.cardGroup).toBeUndefined();
     if (laser === undefined || logo === undefined) throw new Error('нет строк шорт-листа');
     expect(shortlistReasonText(laser, true)).toContain(
-      'найден в базе по товарной группе «персонализация»: гравировка, цен в прайсах нет',
+      'Найден в базе по товарной группе «персонализация»: гравировка.',
     );
     expect(shortlistReasonText(logo, true)).toContain(
-      'найден в базе по товару заявки, цен в прайсах нет',
+      'Найден в базе по товару заявки.',
     );
   });
 

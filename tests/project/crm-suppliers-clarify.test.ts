@@ -81,7 +81,7 @@ describe('раздел «уточнить тип и вид» в отчёте р�
     const id = await firstNight();
     expect(chat.sent).toHaveLength(1);
     const text = chat.sent[0]?.text ?? '';
-    expect(text).toContain(`${TITLE}\n- «Альфа Завод» (№ 1): не указаны тип и вид.`);
+    expect(text).toContain(`[B]${TITLE}[/B]\n• «Альфа Завод» (№ 1): не указаны тип и вид.`);
     for (const value of [id, INN_ALPHA]) expect(text).not.toContain(value);
     expect(await reported()).toEqual(['clarify:1']);
   });

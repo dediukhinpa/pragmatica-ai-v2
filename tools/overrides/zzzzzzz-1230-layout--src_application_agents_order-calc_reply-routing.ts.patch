@@ -1,0 +1,12 @@
+--- src/application/agents/order-calc/reply-routing.ts
++++ src/application/agents/order-calc/reply-routing.ts
+@@ -343,7 +343,9 @@
+         'письмо не разбирается и в сравнение КП не попадает.' +
+         (mail.senderVerified === false ? ` ${UNVERIFIED_SENDER_NOTE}` : '') +
+         (shared ? ' Адрес общий у нескольких поставщиков: назовите заявку и поставщика.' : ''),
++      '',
+       ...options,
++      '',
+       'Ответьте своими словами, например: ' +
+         `«отнеси к заявке ${labelOf(first)}» или номер заявки.`,
+     ].join('\n'),

@@ -1,3 +1,5 @@
+import { realpath } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   FileShareGuard,
   LocalFileSource,
@@ -6,10 +8,13 @@ import {
   turnScope,
 } from '@business-ai/adapters';
 import {
+  DomainError,
   WebSearchLimiter,
   createDurableSteps,
   isValidBotId,
   type AgentDeclaration,
+  type FileChange,
+  type FileEntry,
   type FileSource,
   type ProjectAgents,
   type ProjectContext,
@@ -18,6 +23,7 @@ import { ORDER_CALC_AGENT_ID } from '../agents/order-calc';
 import { createOrderCalcAgent } from '../agents/order-calc/declaration';
 import type { OrderCalcDeps } from '../agents/order-calc';
 import { createDocumentsAgent } from '../agents/documents/declaration';
+import { parseContractRegistryPath } from '../agents/documents/contract-registry';
 import { guardOutgoingFiles } from '../outgoing-guard';
 import {
   REPLY_FINAL_ONLY_PROMPT_RULE,
@@ -100,6 +106,7 @@ import { PRICE_COLUMN_PROMPT } from '../price-column';
 import { configureTurnRuntimeWrap } from './turn-runtime-wrap';
 import { CONTACT_VALUES_PROMPT } from '../contact-values-prompt';
 import { IMAGE_CAPABILITY_PROMPT } from './image-capability-prompt';
+import { REPLY_LAYOUT_PROMPT } from './reply-layout-prompt';
 import { IMAGE_WARNINGS_PROMPT } from '../image-warnings-prompt';
 import { ORDINAL_CONFIRM_PROMPT } from '../ordinal-confirm-prompt';
 import { PDF_PRICE_FALLBACK_PROMPT } from '../pdf-price-fallback-prompt';
@@ -155,15 +162,88 @@ const SITE_READS_PER_WINDOW = 600;
 interface ProjectFiles {
   prices: FileSource;
   templates: FileSource;
+  /** Только папка `CONTRACT_REGISTRY_PATH`; не задана - нет. */
+  registry?: FileSource;
+}
+
+/**
+ * Одна подпапка корня как источник файлов: обходится только она, а не весь диск (холодный обход
+ * шары не укладывается в таймаут поиска реестра). Пути записей - от корня, с префиксом папки.
+ * Папка, которая через симлинк ведёт не туда, отклоняется; `..` внутри пути отклоняет сам
+ * `LocalFileSource`.
+ */
+export class RegistryFolderSource implements FileSource {
+  private readonly inner: LocalFileSource;
+
+  constructor(
+    private readonly root: string,
+    private readonly dir: string,
+    options: Omit<ConstructorParameters<typeof LocalFileSource>[0], 'root'>,
+  ) {
+    this.inner = new LocalFileSource({ ...options, root: join(root, dir) });
+  }
+
+  async list(): Promise<FileEntry[]> {
+    await this.assertInside();
+    return (await this.inner.list()).map((entry) => this.outer(entry));
+  }
+
+  async stat(path: string): Promise<FileEntry | null> {
+    const rest = this.relative(path);
+    await this.assertInside();
+    const entry = await this.inner.stat(rest);
+    return entry === null ? null : this.outer(entry);
+  }
+
+  async read(path: string): Promise<Uint8Array> {
+    const rest = this.relative(path);
+    await this.assertInside();
+    return this.inner.read(rest);
+  }
+
+  async changesSince(known: FileEntry[]): Promise<FileChange[]> {
+    await this.assertInside();
+    const inner = known.map((entry) => ({ ...entry, path: this.relative(entry.path) }));
+    const changes = await this.inner.changesSince(inner);
+    return changes.map((change) => ({ ...change, entry: this.outer(change.entry) }));
+  }
+
+  private outer(entry: FileEntry): FileEntry {
+    return { ...entry, path: `${this.dir}/${entry.path}` };
+  }
+
+  private relative(path: string): string {
+    const prefix = `${this.dir}/`;
+    if (!path.startsWith(prefix)) {
+      throw new DomainError('access_denied', 'Путь вне папки реестров.');
+    }
+    return path.slice(prefix.length);
+  }
+
+  /** Настоящий путь папки совпадает с заданным под корнем. Нет папки - ошибка ENOENT. */
+  private async assertInside(): Promise<void> {
+    const expected = join(await realpath(this.root), this.dir);
+    if ((await realpath(join(this.root, this.dir))) !== expected) {
+      throw new DomainError('access_denied', 'Папка реестров ведёт через симлинк.');
+    }
+  }
 }
 
 /** Файлы Прагматики: два корня, лимит параллелизма и выключатель шары общие (как раньше). */
 function buildFiles(ctx: Context): ProjectFiles {
   const guard = new FileShareGuard();
   const common = { stableSeconds: ctx.config.files.stableSeconds, guard };
+  const roots = {
+    files: ctx.project.PRICES_FILES_ROOT,
+    templates: ctx.project.TEMPLATES_FILES_ROOT,
+  };
+  const folder = parseContractRegistryPath(ctx.project.CONTRACT_REGISTRY_PATH);
   return {
-    prices: new LocalFileSource({ root: ctx.project.PRICES_FILES_ROOT, ...common }),
-    templates: new LocalFileSource({ root: ctx.project.TEMPLATES_FILES_ROOT, ...common }),
+    prices: new LocalFileSource({ root: roots.files, ...common }),
+    templates: new LocalFileSource({ root: roots.templates, ...common }),
+    ...(folder === undefined
+      ? {}
+      : { registry: new RegistryFolderSource(roots[folder.root], folder.dir, common) }),
   };
 }
 
@@ -600,6 +680,7 @@ function buildDocumentsDeps(
     files: files.templates,
     // Диск К - второй корень поиска реестра договоров (только чтение).
     registryFiles: files.prices,
+    ...(files.registry === undefined ? {} : { registryFolder: files.registry }),
     ...(project.CONTRACT_REGISTRY_PATH === undefined
       ? {}
       : { contractRegistryPath: project.CONTRACT_REGISTRY_PATH }),
@@ -1171,6 +1252,8 @@ function declarationsOf(
       CONTACT_VALUES_PROMPT +
       // patch-186: фото не создаём и не переделываем - сказать прямо, а не обещать.
       IMAGE_CAPABILITY_PROMPT +
+      // patch-188: перечни списком, названия жирным, пустые строки - в свободных ответах.
+      REPLY_LAYOUT_PROMPT +
       `\n${REPLY_LANGUAGE_PROMPT_RULE}\n` +
       // patch-147: рассуждения и план - не в ответ (без флага промпт прежний байт в байт).
       (finalOnly ? `${REPLY_FINAL_ONLY_PROMPT_RULE}\n` : ''),

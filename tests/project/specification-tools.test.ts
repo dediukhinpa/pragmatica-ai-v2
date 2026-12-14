@@ -217,7 +217,7 @@ describe('спецификация по присланному договору'
     expect(sent?.vatSum).toBe('901,64');
     expect(sent?.contractDate).toBeUndefined();
     const [report] = world.chat.texts(THREAD);
-    expect(report).toContain('Осталось заполнить (1):\n- артикул');
+    expect(report).toContain('[B]Осталось заполнить (1):[/B]\n- артикул');
     expect(report).toContain('осталось из присланного файла: «Доставка: склад 5»');
     expect(report).toContain('и ещё таких строк из присланного файла: 2');
     expect(report).toContain('стороны, реквизиты и остальной текст взяты из присланного файла');
@@ -231,7 +231,7 @@ describe('спецификация по присланному договору'
     world.forms.refill = { gaps: ['артикул', 'срок'] };
     await runFile(world);
     expect(world.chat.texts(THREAD)[0]).toContain(
-      'Осталось заполнить (4):\n- срок\n- артикул\n- подпись (мест: 2)\n',
+      '[B]Осталось заполнить (4):[/B]\n- срок\n- артикул\n- подпись (мест: 2)\n',
     );
   });
 

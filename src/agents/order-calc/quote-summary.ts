@@ -16,6 +16,7 @@ import { loadReplies, type ReplyChannel } from './reply-store';
 import { supplierOfRequest } from './request-suppliers';
 import { loadSelection } from './state';
 import { DEFAULT_REQUEST_LABEL } from './shortlist-message';
+import { bold, bullets, nestedBullets } from '../../chat-layout';
 
 /** Загруженные данные для сравнения и отпечаток набора КП. */
 export interface LoadedComparison {
@@ -141,17 +142,23 @@ export function buildQuoteSummaryText(
 ): ChatMessage {
   const answered = comparison.suppliers.filter((s) => s.replied);
   const lines: string[] = [
-    `Заявка «${label}»: сводка по КП поставщиков. Выбор поставщика за вами.`,
-    `Ответили (${answered.length} из ${comparison.suppliers.length}): ` +
-      `${answered.map((s) => s.name).join(', ') || 'никто'}.`,
+    bold(`Заявка «${label}»: сводка по КП поставщиков.`),
+    'Выбор поставщика за вами.',
+    '',
+    bold(`Ответили (${answered.length} из ${comparison.suppliers.length}):`),
+    ...(answered.length === 0 ? ['никто'] : bullets(answered.map((s) => s.name))),
   ];
+  const list = (title: string, items: readonly string[]): void => {
+    lines.push('', bold(title), ...bullets(items));
+  };
+  const names = (ids: readonly string[]): string[] => ids.map((id) => namesOf(comparison, [id]));
   // Ответ мог прийти по телефону или в мессенджере: такие поставщики не «не ответили».
   const answeredIds = new Set(answeredWithoutQuote.map((item) => item.supplierId));
   const silentIds = comparison.notRepliedSupplierIds.filter((id) => !answeredIds.has(id));
-  if (silentIds.length > 0) lines.push(`Не ответили: ${namesOf(comparison, silentIds)}.`);
+  if (silentIds.length > 0) list('Не ответили:', names(silentIds));
   const declinedIds = answeredWithoutQuote.filter((item) => item.declined).map((i) => i.supplierId);
   if (declinedIds.length > 0) {
-    lines.push(`Отказались давать КП: ${namesOf(comparison, declinedIds)}.`);
+    list('Отказались давать КП:', names(declinedIds));
   }
   const noQuote = answeredWithoutQuote.filter((item) => !item.declined);
   if (noQuote.length > 0) {
@@ -161,45 +168,51 @@ export function buildQuoteSummaryText(
           .map((channel) => CHANNEL_NAMES[channel])
           .join(', ')})`,
     );
-    lines.push(`Ответили, но КП ещё не записано: ${described.join(', ')}.`);
+    list('Ответили, но КП ещё не записано:', described);
   }
   const incomparableRows = comparison.rows.filter((row) => row.incomparable === true);
   const rows = comparison.rows.filter((row) => row.minUnitPrice !== undefined);
   if (incomparableRows.length > 0) {
-    lines.push(
-      'НЕСОПОСТАВИМО: минимум не назван по позициям ' +
-        `${incomparableRows.map((row) => `«${row.itemName}»`).join(', ')} ` +
-        '(условия цены, фасовка или минимальная партия различаются, см. предупреждения).',
+    list(
+      'НЕСОПОСТАВИМО: минимум не назван по позициям',
+      incomparableRows.map((row) => `«${row.itemName}»`),
     );
+    lines.push('Условия цены, фасовка или минимальная партия различаются, см. предупреждения.');
   }
   if (rows.length > 0) {
-    lines.push(`Минимальные цены за единицу (${comparison.baseCurrency}):`);
+    lines.push('', bold(`Минимальные цены за единицу (${comparison.baseCurrency}):`));
     for (const row of rows) {
       lines.push(
-        `- ${row.itemName}: ${fmt(row.minUnitPrice)} ` +
+        `• ${row.itemName}: ${fmt(row.minUnitPrice)} ` +
           `(${namesOf(comparison, row.minSupplierIds)}), максимум ${fmt(row.maxUnitPrice)}`,
       );
     }
   }
   const totals = answered.filter((s) => s.orderTotal !== undefined);
   if (totals.length > 0) {
-    lines.push('Итог по заказу у каждого:');
+    lines.push('', bold('Итог по заказу у каждого:'));
     for (const s of totals) {
+      const notes = [
+        ...(s.unitMismatchItems > 0
+          ? [
+              `НЕСОПОСТАВИМО: по ${s.unitMismatchItems} поз. цена в другой единице ` +
+                'и в итог не входит',
+            ]
+          : []),
+        ...(s.incomparableReasons.length > 0
+          ? [`НЕСОПОСТАВИМО: ${s.incomparableReasons.map((r) => REASON_TEXT[r]).join(', ')}`]
+          : []),
+      ];
       lines.push(
-        `- ${s.name}: ${fmt(s.orderTotal)} ${s.currency} ` +
-          `(цена по ${s.pricedItems} из ${s.totalItems} поз.)` +
-          (s.unitMismatchItems > 0
-            ? `; НЕСОПОСТАВИМО: по ${s.unitMismatchItems} поз. цена в другой единице ` +
-              'и в итог не входит'
-            : '') +
-          (s.incomparableReasons.length > 0
-            ? `; НЕСОПОСТАВИМО: ${s.incomparableReasons.map((r) => REASON_TEXT[r]).join(', ')}`
-            : ''),
+        `• ${s.name}: ${fmt(s.orderTotal)} ${s.currency} ` +
+          `(цена по ${s.pricedItems} из ${s.totalItems} поз.)`,
+        ...nestedBullets(notes),
       );
     }
   }
   if (unverifiedSupplierIds.length > 0) {
     lines.push(
+      '',
       `${UNVERIFIED_SENDER_NOTE} КП получено от: ` +
         `${namesOf(comparison, unverifiedSupplierIds)}. Проверьте цены у поставщика.`,
     );
@@ -215,11 +228,11 @@ export function buildQuoteSummaryText(
   );
   const shown = flags.slice(0, SUMMARY_MAX_FLAGS);
   if (shown.length > 0) {
-    lines.push('Предупреждения:', ...shown.map((flag) => `- ${flag.message}`));
+    lines.push('', bold('Предупреждения:'), ...bullets(shown.map((flag) => flag.message)));
     const rest = flags.length - shown.length;
-    if (rest > 0) lines.push(`- ещё ${rest} предупреждений в файле.`);
+    if (rest > 0) lines.push(`• ещё ${rest} предупреждений в файле.`);
   }
-  lines.push('Подробности: файл с листами «Сравнение», «Условия», «Не ответили».');
+  lines.push('', 'Подробности: файл с листами «Сравнение», «Условия», «Не ответили».');
   return { text: lines.join('\n') };
 }
 

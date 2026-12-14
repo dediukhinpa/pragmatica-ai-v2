@@ -172,7 +172,9 @@ describe('что попадает в список', () => {
   test('документ клиенту: незнакомая метка шаблона не теряется', async () => {
     const world = await routesWorld();
     await ROUTES['документ клиенту']?.(world);
-    expect(world.chat.texts(THREAD)[0]).toContain('Осталось заполнить (1):\n- unknown_label');
+    expect(world.chat.texts(THREAD)[0]).toContain(
+      '[B]Осталось заполнить (1):[/B]\n- unknown_label',
+    );
   });
 
   test('присланный договор: пустые места берутся из готового файла', async () => {
@@ -180,7 +182,7 @@ describe('что попадает в список', () => {
     await amend(world);
     const [report] = world.chat.texts(THREAD);
     expect(report).toContain('- реквизиты вписаны в сторону заказчика');
-    expect(report).toContain('Осталось заполнить (1):\n- ИНН');
+    expect(report).toContain('[B]Осталось заполнить (1):[/B]\n- ИНН');
     expect(report).toContain('не найдено в документе: наименование стороны в преамбуле');
     expect(report).toContain('пустых мест в блоке стороны: 2');
   });
@@ -194,7 +196,9 @@ describe('что попадает в список', () => {
     });
     const [report] = world.chat.texts(THREAD);
     expect(report).toContain('Заполнено: ничего.');
-    expect(report).toContain('Проверьте:\n- номер договора в документе не найден, не изменён');
+    expect(report).toContain(
+      '[B]Проверьте:[/B]\n- номер договора в документе не найден, не изменён',
+    );
   });
 
   test('присланный договор: старый сервис и сбой проверки не останавливают выдачу', async () => {

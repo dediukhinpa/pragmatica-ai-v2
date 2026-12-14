@@ -1,43 +1,46 @@
 import { pluralRu, type PluralForms } from '@business-ai/core';
-import type { MarketPriceSample } from './market-price';
-import { SHORTLIST_CODE_REASON_MAX_CHARS, type ShortlistEntry } from './shortlist';
+import { priceDateNotes } from './latest-price';
+import { formatPrice, formatPriceAmount, type MarketPriceSample } from './market-price';
+import {
+  SHORTLIST_CODE_REASON_MAX_CHARS,
+  isCardWebMarked,
+  webFieldsOfEntry,
+  type ShortlistEntry,
+} from './shortlist';
 import { webDetailsOfKind } from './shortlist-web-details';
+import { WEB_FILL_NOTE } from './supplier-card';
 import { withWebNote } from './supplier-enrichment';
 import { withTelegramNote } from './telegram-source';
 
 /**
- * «Почему в списке» - строка, которую собирает КОД по данным строки шорт-листа после поиска и
- * обогащения из интернета (замечания заказчика 26.11.2026). Модель ранжирования задаёт только
- * порядок; её фраза в показ больше не идёт: оценки без чисел («цена умеренная») клиенту
- * непонятны, а писалась она до обогащения и противоречила найденному («нет контактов» рядом с
- * контактами из интернета). Про контакты строка не пишет: пометки «нет контактов» в шорт-листе
- * нет по решению владельца 28.10, контакты видны в своём поле.
+ * «Почему в списке» - чем поставщик интересен под запрос: что совпало, цены, свежесть прайса,
+ * изготовление или нанесение, срок и отличие от других в списке, в одном-двух предложениях.
+ * Факты берутся только из полей строки; чего нет, не упоминается (решение владельца, patch-188).
+ * Здесь же факты для модели (`shortlistReasonFacts`) и запасной текст кода: он идёт в показ,
+ * когда модель не подключена, не ответила или её фраза не подтвердилась.
  *
- * Критерий - соответствие заявке: по скольким позициям у поставщика тот же товар (точная
- * цена), по скольким - только похожий (аналог или цена по части слов позиции). Со средней
- * ценой строка не сравнивает: средней в шорт-листе нет (решение владельца 01.12.2026, п.6).
- * Цен нет совсем - где найден: в базе, поиском в интернете или в канале по товару заявки.
- * Дальше - что подошло по виду поставщика (артикулы, контрактная продукция, технология) и
- * какие показанные сведения есть, а каких нет (п.9, 01.12.2026). Оценок в строке нет.
- * Части из интернета и из канала помечены каждая отдельно, а не вся строка.
+ * Про контакты строка не пишет (решение владельца 28.10), со средней ценой не сравнивает
+ * (решение владельца 01.12.2026, п.6), оценок в ней нет. Части из интернета и из канала
+ * помечены.
  */
 
 /** После «по»: «по 1 позиции», «по 2 позициям», «по 5 позициям». */
 const BY_POSITION_FORMS: PluralForms = ['позиции', 'позициям', 'позициям'];
-const PART_SEPARATOR = '; ';
+const ARTICLE_FORMS: PluralForms = ['артикул', 'артикула', 'артикулов'];
 const DASH = ' — ';
+const RANGE_DASH = '–';
+/** Знак рубля; прочие валюты - кодом, как в прайсе. */
+const RUBLE_SIGN = '₽';
+/** Цитата или срок длиннее этого в причину не переписываются. */
+const LEAD_MAX_CHARS = 60;
+/** Сравнение с другими имеет смысл от двух поставщиков. */
+const PEERS_MIN = 2;
 
 /** Откуда цена: прайс базы, страница сайта, Telegram-канал. */
 type PriceOrigin = 'base' | 'web' | 'telegram';
 
 interface PricedSample {
   sample: MarketPriceSample;
-  origin: PriceOrigin;
-}
-
-/** Часть строки причины и её источник (для пометки). */
-interface ReasonPart {
-  text: string;
   origin: PriceOrigin;
 }
 
@@ -74,141 +77,259 @@ function coverageText(samples: readonly PricedSample[], singlePosition: boolean)
   );
   const by = (count: number): string => `по ${count} ${pluralRu(count, BY_POSITION_FORMS)}`;
   if (exact.size === 0) {
-    return singlePosition ? 'только похожий товар' : `только похожий товар ${by(similar.size)}`;
+    const head = 'есть похожий (не тот же) товар';
+    return singlePosition ? head : `${head} ${by(similar.size)}`;
   }
-  const head = singlePosition ? 'тот же товар, что в заявке' : `тот же товар ${by(exact.size)}`;
+  const head = singlePosition
+    ? 'есть тот же товар, что в заявке'
+    : `есть тот же товар ${by(exact.size)}`;
   return similar.size === 0 ? head : `${head}, похожий${DASH}${by(similar.size)}`;
 }
+
+const sign = (currency: string): string =>
+  currency.trim().toUpperCase() === 'RUB' ? RUBLE_SIGN : currency;
+
+/** Ключ сопоставимости цен: валюта, единица и пометка НДС. */
+const priceKey = (sample: MarketPriceSample): string =>
+  JSON.stringify([sample.currency.toUpperCase(), sample.unit ?? '', sample.vat ?? '']);
+
+/** Цены, о которых говорит строка: тот же товар раньше похожего, база и канал раньше сайта. */
+function shownSamples(samples: readonly PricedSample[]): PricedSample[] {
+  const exact = samples.filter((item) => isExact(item.sample));
+  const matched = exact.length > 0 ? exact : [...samples];
+  const own = matched.filter((item) => item.origin !== 'web');
+  return own.length > 0 ? own : matched;
+}
+
+/** Цена или диапазон; разные валюты, единицы, НДС и «от» одним диапазоном не называются. */
+function rangeText(samples: readonly PricedSample[]): string | undefined {
+  const [first] = samples;
+  if (first === undefined) return undefined;
+  const comparable = samples.every(
+    (item) =>
+      item.sample.qualifier === undefined && priceKey(item.sample) === priceKey(first.sample),
+  );
+  if (!comparable) return undefined;
+  const amounts = samples.map((item) => item.sample.amount);
+  const min = Math.min(...amounts);
+  const max = Math.max(...amounts);
+  const last = formatPrice({ ...first.sample, amount: max, currency: sign(first.sample.currency) });
+  return min === max ? last : `${formatPriceAmount(min)}${RANGE_DASH}${last}`;
+}
+
+/** Точные артикулы строки: их число называется вместе с ценой. */
+function articlesText(entry: ShortlistEntry, range: string | undefined): string | undefined {
+  const count = (entry.articles ?? []).filter(isExact).length;
+  if (count === 0) return range === undefined ? undefined : `цена ${range}`;
+  const articles = `${count} ${pluralRu(count, ARTICLE_FORMS)}`;
+  return range === undefined ? articles : `${articles} по цене ${range}`;
+}
+
+/** Свежая дата прайса среди названных цен (у страницы сайта даты прайса нет). */
+function freshest(samples: readonly PricedSample[]): MarketPriceSample | undefined {
+  return samples
+    .map((item) => item.sample)
+    .filter((sample) => sample.priceDate !== undefined)
+    .sort((a, b) => (b.priceDate ?? '').localeCompare(a.priceDate ?? ''))[0];
+}
+
+/** Пометка цен прайса, когда подбирают изготовителей на заказ (как у артикулов). */
+export const REASON_READY_GOODS_NOTE = 'готовое изделие из прайса';
 
 /** Причина в строке поставщика, чьи товары модель не проверила (`goodsUnchecked`). */
 export const UNCHECKED_GOODS_TEXT = 'найден в прайсах базы, товары не проверены';
 
-/**
- * Строка без цен: где поставщик найден. Совпадение по товару заявки без цены - карточка или
- * прайс базы по названию позиции, страница из поиска в интернете, пост в канале. Названного
- * сотрудником поставщика поиск мог и не найти: он в списке, потому что его назвали.
- */
-function foundWithoutPrices(entry: ShortlistEntry): ReasonPart {
-  if (entry.namedByManager === true) {
-    return { text: 'добавлен по вашему указанию, цен по заявке нет', origin: 'base' };
-  }
-  if (entry.goodsUnchecked === true) {
-    // Проверка строк прайса моделью не удалась (patch-142): строк не показываем, говорим
-    // прямо; в строке шорт-листа та же пометка - в заголовке и вместо артикулов.
-    return { text: UNCHECKED_GOODS_TEXT, origin: 'base' };
-  }
+/** Где поставщик найден, когда цен нет. Что цен нет, не пишется. */
+function foundText(entry: ShortlistEntry): string {
+  if (entry.namedByManager === true) return 'добавлен по вашему указанию';
+  // Проверка строк прайса моделью не удалась (patch-142): говорим прямо.
+  if (entry.goodsUnchecked === true) return UNCHECKED_GOODS_TEXT;
   if (entry.sources.includes('knowledge')) {
-    // По товарной группе («персонализация» - «гравировка») слов позиции в карточке нет:
-    // строка называет группу и совпавшие слова словаря, чтобы было видно, почему он здесь.
+    // По товарной группе слов позиции в карточке нет: строка называет группу.
     return entry.cardGroup === undefined
-      ? { text: 'найден в базе по товару заявки, цен в прайсах нет', origin: 'base' }
-      : {
-          text: `найден в базе по товарной группе ${entry.cardGroup}, цен в прайсах нет`,
-          origin: 'base',
-        };
+      ? 'найден в базе по товару заявки'
+      : `найден в базе по товарной группе ${entry.cardGroup}`;
   }
   if (entry.sources.includes('telegram')) {
-    return { text: 'найден в канале по товару заявки, цен нет', origin: 'telegram' };
+    return withTelegramNote('найден в канале по товару заявки');
   }
-  return { text: 'найден поиском по товару заявки, цен на странице нет', origin: 'web' };
+  return withWebNote('найден поиском по товару заявки');
 }
 
-/** Источник всех цен строки: если он один и внешний, совпадение тоже из него. */
-function commonOrigin(samples: readonly PricedSample[]): PriceOrigin {
-  const origins = new Set(samples.map((item) => item.origin));
-  const [only] = origins;
-  return origins.size === 1 && only !== undefined ? only : 'base';
+/** Главный факт: совпадение, цены и дата прайса либо где найден. */
+function mainFact(
+  entry: ShortlistEntry,
+  singlePosition: boolean,
+  contractSelection: boolean,
+): string {
+  const samples = pricedSamples(entry);
+  if (samples.length === 0) return foundText(entry);
+  const shown = shownSamples(samples);
+  const [first] = shown;
+  // Диапазон - только по одной позиции: цены разных товаров не складываются.
+  // Есть артикулы тех же товаров - диапазон по ним, иначе по ценам строки.
+  const goods = (entry.articles ?? [])
+    .filter(isExact)
+    .map((sample): PricedSample => ({ sample, origin: first?.origin ?? 'base' }));
+  const ranged = goods.length > 0 ? goods : shown;
+  const onePosition = new Set(ranged.map((item) => positionKey(item.sample))).size === 1;
+  const range = onePosition ? rangeText(ranged) : undefined;
+  const latest = freshest(shown);
+  const details = [
+    articlesText(entry, range),
+    ...(latest === undefined ? [] : priceDateNotes(latest.priceDate, latest.priceStale === true)),
+  ].filter((part): part is string => part !== undefined);
+  const coverage = coverageText(samples, singlePosition);
+  const priced = details.length === 0 ? coverage : `${coverage}: ${details.join(', ')}`;
+  // Цена из прайса - не цена изготовления на заказ.
+  const ready = contractSelection && first?.origin === 'base';
+  const text = ready ? `${priced} (${REASON_READY_GOODS_NOTE})` : priced;
+  if (first?.origin === 'web') return withWebNote(text);
+  return first?.origin === 'telegram' ? withTelegramNote(text) : text;
 }
 
-/** Что подошло по видам поставщика; вида нет - ничего не добавляется. */
-function kindParts(entry: ShortlistEntry): string[] {
-  const kinds = entry.kinds ?? [];
-  const offers = (kind: 'contract' | 'branding'): boolean =>
-    entry.offerings?.some((offering) => offering.kind === kind) === true;
-  const parts: string[] = [];
-  // Товары не проверены: о строках прайса сказала первая часть, «не найдено» было бы неправдой.
-  if (kinds.includes('stock') && entry.goodsUnchecked !== true) {
-    const articles = entry.articles ?? [];
-    const exact = articles.filter(isExact).length;
-    if (exact > 0) parts.push(`подходящих артикулов: ${exact}`);
-    else if (articles.length > 0) parts.push(`похожих артикулов: ${articles.length}`);
-    else parts.push('подходящих артикулов в прайсе не найдено');
+/** Срок: из карточки или строки либо дословно с сайта, с пометкой источника. */
+function leadFact(entry: ShortlistEntry): string | undefined {
+  if (entry.leadTime !== undefined) {
+    if (entry.leadTime.length > LEAD_MAX_CHARS) return undefined;
+    const text = `срок поставки ${entry.leadTime}`;
+    if (webFieldsOfEntry(entry).includes('leadTime')) return withWebNote(text);
+    if (entry.telegramFields?.includes('leadTime') === true) return withTelegramNote(text);
+    return isCardWebMarked(entry, 'leadTime') ? `${text} (${WEB_FILL_NOTE})` : text;
   }
-  if (kinds.includes('contract')) {
-    parts.push(
-      offers('contract')
-        ? 'есть контрактная продукция по запросу'
-        : 'контрактной продукции по запросу в карточке нет',
-    );
-  }
-  if (kinds.includes('branding')) {
-    // Технология не названа - в строке основные технологии поставщика (п.9, patch-142).
-    if (entry.technologyMissing === true) {
-      parts.push(
-        offers('branding')
-          ? 'технология нанесения в заявке не названа, показаны основные технологии'
-          : 'технология нанесения в заявке не названа, технологий в карточке нет',
-      );
-    } else if (offers('branding')) parts.push('есть нужная технология нанесения');
-    else parts.push('нужной технологии нанесения в карточке нет');
-  }
-  return parts;
+  const [detail] = webDetailsOfKind(entry.webDetails, 'leadTime');
+  if (detail === undefined) return undefined;
+  const quoted =
+    detail.quote.length > LEAD_MAX_CHARS
+      ? 'на сайте указан срок'
+      : `на сайте указан срок «${detail.quote}»`;
+  return withWebNote(quoted);
 }
 
-/** Срок найден на сайте: в показе он стоит цитатой с источником и датой. */
-function foundLeadTime(entry: ShortlistEntry): boolean {
-  return webDetailsOfKind(entry.webDetails, 'leadTime').length > 0;
+const offers = (entry: ShortlistEntry, kind: 'contract' | 'branding'): boolean =>
+  entry.kinds?.includes(kind) === true &&
+  entry.offerings?.some((offering) => offering.kind === kind) === true;
+
+/** Есть ли товар в остатке по прайсу. */
+const inStock = (entry: ShortlistEntry): boolean =>
+  (entry.articles ?? []).some((item) => isExact(item) && (item.stockQuantity ?? 0) > 0);
+
+/** Отличие от остальных: только когда остальных есть с чем сравнить. */
+interface Peers {
+  cheapest?: ShortlistEntry | undefined;
+  newest?: ShortlistEntry | undefined;
+  onlyContract?: ShortlistEntry | undefined;
+  onlyBranding?: ShortlistEntry | undefined;
 }
 
-/** Есть ли у строки рабочий сайт (не открывшийся при проверке не считается). */
-function hasSite(entry: ShortlistEntry): boolean {
-  if (entry.references.some((reference) => /^https?:\/\//u.test(reference))) return true;
-  if (entry.siteCheck !== undefined) return entry.siteCheck.status !== 'broken';
-  return entry.website !== undefined || entry.webEnrichment?.site !== undefined;
+/** Единственная строка с лучшим значением; равенство или одна строка - сравнивать не с чем. */
+function strictBest<T extends number | string>(
+  rows: ReadonlyArray<{ entry: ShortlistEntry; value: T }>,
+  better: (a: T, b: T) => boolean,
+): ShortlistEntry | undefined {
+  if (rows.length < PEERS_MIN) return undefined;
+  return rows.find((row) => rows.every((other) => other === row || better(row.value, other.value)))
+    ?.entry;
 }
 
 /**
- * Какие показанные сведения есть и каких нет. О ценах говорит первая часть строки, а контактов
- * здесь нет по решению владельца 28.10: они видны в своём поле.
+ * Самая низкая цена называется, только если у всех строк с тем же товаром цены сопоставимы:
+ * своя база, одна валюта, единица и НДС, без «от». Иначе «самая низкая» могла бы быть неправдой.
  */
-function elementParts(entry: ShortlistEntry): string[] {
-  const elements: ReadonlyArray<readonly [name: string, present: boolean]> = [
-    ['срок', entry.leadTime !== undefined || foundLeadTime(entry)],
-    ['сайт', hasSite(entry)],
-  ];
-  const names = (present: boolean): string =>
-    elements
-      .filter(([, has]) => has === present)
-      .map(([name]) => name)
-      .join(', ');
-  const present = names(true);
-  const missing = names(false);
-  return [
-    ...(present === '' ? [] : [`есть ${present}`]),
-    ...(missing === '' ? [] : [`нет данных: ${missing}`]),
-  ];
+function cheapestOf(entries: readonly ShortlistEntry[]): ShortlistEntry | undefined {
+  const rows = entries.flatMap((entry) => {
+    const exact = pricedSamples(entry).filter((item) => isExact(item.sample));
+    return exact.length === 0 ? [] : [{ entry, exact }];
+  });
+  const all = rows.flatMap((row) => row.exact);
+  const [first] = all;
+  if (first === undefined) return undefined;
+  const comparable = all.every(
+    (item) =>
+      item.origin === 'base' &&
+      item.sample.qualifier === undefined &&
+      positionKey(item.sample) === positionKey(first.sample) &&
+      priceKey(item.sample) === priceKey(first.sample),
+  );
+  if (!comparable) return undefined;
+  const values = rows.map((row) => ({
+    entry: row.entry,
+    value: Math.min(...row.exact.map((item) => item.sample.amount)),
+  }));
+  return strictBest(values, (a, b) => a < b);
 }
 
-function noted(part: ReasonPart): string {
-  if (part.origin === 'web') return withWebNote(part.text);
-  return part.origin === 'telegram' ? withTelegramNote(part.text) : part.text;
+/** Самый свежий прайс - только когда дата есть у всех строк с ценами своей базы. */
+function newestOf(entries: readonly ShortlistEntry[]): ShortlistEntry | undefined {
+  const priced = entries.filter((entry) => pricedSamples(entry).length > 0);
+  const dated = priced.flatMap((entry) => {
+    const date = freshest(shownSamples(pricedSamples(entry)))?.priceDate;
+    return date === undefined ? [] : [{ entry, value: date.slice(0, 'YYYY-MM-DD'.length) }];
+  });
+  return dated.length === priced.length ? strictBest(dated, (a, b) => a > b) : undefined;
+}
+
+function peersOf(entries: readonly ShortlistEntry[], contractSelection: boolean): Peers {
+  if (entries.length < PEERS_MIN) return {};
+  const only = (kind: 'contract' | 'branding'): ShortlistEntry | undefined => {
+    const found = entries.filter((entry) => offers(entry, kind));
+    return found.length === 1 ? found[0] : undefined;
+  };
+  return {
+    // Цены готовых изделий для подбора на заказ не сравниваются.
+    cheapest: contractSelection ? undefined : cheapestOf(entries),
+    newest: newestOf(entries),
+    onlyContract: only('contract'),
+    onlyBranding: only('branding'),
+  };
+}
+
+/** Факты строки: первый - главный (совпадение), дальше - что ещё интересно под запрос. */
+function factsOf(
+  entry: ShortlistEntry,
+  singlePosition: boolean,
+  peers: Peers,
+  contractSelection = false,
+): string[] {
+  const alone = (other: ShortlistEntry | undefined): string =>
+    other === entry ? ' (в этом списке только он)' : '';
+  const contract = offers(entry, 'contract')
+    ? `может изготовить под заказ${alone(peers.onlyContract)}`
+    : undefined;
+  // Технология не названа - о «нужной» говорить нечего.
+  const technology = entry.technologyMissing === true ? '' : ' нужной технологией';
+  const branding = offers(entry, 'branding')
+    ? `может нанести логотип${technology}${alone(peers.onlyBranding)}`
+    : undefined;
+  return [
+    mainFact(entry, singlePosition, contractSelection),
+    peers.cheapest === entry ? 'самая низкая цена среди этих поставщиков' : undefined,
+    peers.newest === entry ? 'самый свежий прайс среди этих поставщиков' : undefined,
+    contract,
+    branding,
+    inStock(entry) ? 'есть остаток по прайсу' : undefined,
+    leadFact(entry),
+  ].filter((fact): fact is string => fact !== undefined);
+}
+
+const capitalized = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+
+/** Одно-два предложения из фактов: главное, затем остальное. */
+function reasonOf(facts: readonly string[]): string {
+  const [main = '', ...rest] = facts;
+  const sentences = [main, rest.join(', ')].filter((part) => part !== '');
+  return sentences
+    .map((part) => `${capitalized(part)}.`)
+    .join(' ')
+    .slice(0, SHORTLIST_CODE_REASON_MAX_CHARS);
 }
 
 /**
- * Строка «Почему в списке» для одной строки шорт-листа. `singlePosition` - в заявке одна
- * позиция (тогда без «по N позициям»).
+ * Строка «Почему в списке» для одной строки шорт-листа без сравнения с другими.
+ * `singlePosition` - в заявке одна позиция (тогда без «по N позициям»).
  */
 export function shortlistReasonText(entry: ShortlistEntry, singlePosition: boolean): string {
-  const samples = pricedSamples(entry);
-  const parts: ReasonPart[] = [
-    samples.length > 0
-      ? { text: coverageText(samples, singlePosition), origin: commonOrigin(samples) }
-      : foundWithoutPrices(entry),
-    ...[...kindParts(entry), ...elementParts(entry)].map(
-      (text): ReasonPart => ({ text, origin: 'base' }),
-    ),
-  ];
-  return parts.map(noted).join(PART_SEPARATOR).slice(0, SHORTLIST_CODE_REASON_MAX_CHARS);
+  return reasonOf(factsOf(entry, singlePosition, {}));
 }
 
 /** Позиций заявки, по которым у строк есть цены (для «тот же товар, что в заявке»). */
@@ -221,14 +342,28 @@ function positionsOf(entries: readonly ShortlistEntry[]): number {
 }
 
 /**
- * Строки шорт-листа с причиной «Почему в списке» (`reason`), посчитанной кодом по итоговым
- * данным: вызывается после обогащения из интернета, на каждой выдаче и странице «ещё».
+ * Факты «Почему в списке» по строкам одной выдачи, в порядке строк: с отличиями от остальных.
  * `positionCount` - позиций в заявке; не известно - по ценам всех строк.
+ */
+export function shortlistReasonFacts(
+  entries: readonly ShortlistEntry[],
+  positionCount?: number | undefined,
+  contractSelection = false,
+): string[][] {
+  const single = (positionCount ?? positionsOf(entries)) <= 1;
+  const peers = peersOf(entries, contractSelection);
+  return entries.map((entry) => factsOf(entry, single, peers, contractSelection));
+}
+
+/**
+ * Строки шорт-листа с причиной «Почему в списке» (`reason`), собранной кодом по итоговым
+ * данным: вызывается после обогащения из интернета, на каждой выдаче и странице «ещё».
  */
 export function withShortlistReasons(
   entries: readonly ShortlistEntry[],
   positionCount?: number | undefined,
+  contractSelection = false,
 ): ShortlistEntry[] {
-  const single = (positionCount ?? positionsOf(entries)) <= 1;
-  return entries.map((entry) => ({ ...entry, reason: shortlistReasonText(entry, single) }));
+  const facts = shortlistReasonFacts(entries, positionCount, contractSelection);
+  return entries.map((entry, index) => ({ ...entry, reason: reasonOf(facts[index] ?? []) }));
 }

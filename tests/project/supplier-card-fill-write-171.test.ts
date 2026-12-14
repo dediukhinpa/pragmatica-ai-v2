@@ -343,7 +343,7 @@ describe('patch-171: запись найденного в карточки', () 
     );
     expect(report.suppliers[0]?.skipped).toEqual([{ field: 'phone', reason: 'failed' }]);
     expect(world.logged).toContain('supplier_card_fill_write_failed');
-    expect(writeSummaryText(report)).toContain('не записано у 1');
+    expect(writeSummaryText(report)).toContain('Не записано у 1');
   });
 });
 
@@ -692,9 +692,9 @@ describe('patch-172: сводка записи для чата', () => {
       ],
     });
     expect(text).toBe(
-      'Найденное в интернете записано в карточки у 2 из 3 поставщиков (телефон - 2, сайт - 1), ' +
-        'с пометкой «из интернета, не проверено»; не записано у 1 - причины в файле карточек, ' +
-        '«Дополнительные сведения».',
+      'Найденное в интернете записано в карточки у 2 из 3 поставщиков, ' +
+        'с пометкой «из интернета, не проверено»:\n• телефон - 2\n• сайт - 1\n\n' +
+        'Не записано у 1 - причины в файле карточек, «Дополнительные сведения».',
     );
     const none = writeSummaryText({
       suppliers: [{ supplierId: 'c', written: [], skipped: [{ field: 'site', reason: 'no_inn' }] }],

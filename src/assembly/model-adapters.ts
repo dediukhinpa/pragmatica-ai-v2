@@ -4,6 +4,7 @@ import type { OrderCalcDeps } from '../agents/order-calc';
 import type { IndustrySitesSettings } from '../agents/order-calc/deps';
 import { TelegramPostCache } from '../agents/order-calc/telegram-source';
 import { ModelCardFitChecker } from '../card-fit-check';
+import { ModelShortlistReasonWriter } from '../shortlist-reason-model';
 import type { PricesDeps } from '../agents/prices';
 import type { SiteExportDeps } from '../agents/site-export';
 import type { PragmatikaConfig } from '../config';
@@ -133,6 +134,15 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
   // Спорные карточки подбора из базы; через тот же шлюз с псевдонимизацией.
   if (project.SUPPLIER_CARD_FIT_MODEL_ENABLED === 'true') {
     orderCalc.cardFit = new ModelCardFitChecker(models, orderCalcModel, threadIds);
+  }
+  // «Почему в списке» словами модели с проверкой по полям строки; тот же шлюз.
+  if (project.SHORTLIST_REASON_MODEL_ENABLED === 'true') {
+    orderCalc.shortlistReason = new ModelShortlistReasonWriter(
+      models,
+      orderCalcModel,
+      input.services.log,
+      threadIds,
+    );
   }
   // Проверка строк прайсов моделью.
   if (project.PRICE_RELEVANCE_ENABLED === 'true') {

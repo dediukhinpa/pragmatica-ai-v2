@@ -203,8 +203,9 @@ describe('patch-172: пометка у сайта и срока карточки
           `${sample.leadTime} (${WEB_FILL_NOTE}: https://${sample.id}.test/delivery, 2026-12-12)`,
           `${sample.leadTime} ${NOTE}`,
         ]);
+        // Пятое место - «Почему в списке»: срок из интернета и там с пометкой.
         expect(texts.filter((text) => text.includes(NOTE) || text.includes(`${WEB_FILL_NOTE}:`)))
-          .toHaveLength(4);
+          .toHaveLength(5);
       });
 
       test('факты сравнения и карточка для модели - с признаком', () => {

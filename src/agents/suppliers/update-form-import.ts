@@ -52,6 +52,7 @@ import {
 import type { FormCardChanges } from './update-form-schema';
 import { LEGACY_LOCATION_COLUMNS, foldLegacyLocationCells } from './update-form-addresses';
 import type { FormCell, FormSheet } from './update-form-workbook';
+import { bold } from '../../chat-layout';
 
 /**
  * Загрузка заполненной анкеты обновления (доработки 01.12.2026, п.13): разбор листов, показ
@@ -400,9 +401,10 @@ function describeChanges(
     if (left === 0) break;
     const isNew = 'sourceRow' in card;
     lines.push(
+      '',
       isNew
-        ? `${card.row.row}. Новый: ${card.name} (лист карточек, строка ${card.sourceRow})`
-        : `${card.row.row}. ${card.name}`,
+        ? `${card.row.row}. Новый: ${bold(card.name)} (лист карточек, строка ${card.sourceRow})`
+        : `${card.row.row}. ${bold(card.name)}`,
     );
     for (const change of card.lines.slice(0, left)) {
       const before = shownValue(change.before, 'пусто');
@@ -425,7 +427,7 @@ function describeWarnings(warnings: readonly string[]): { text: string[]; comple
   const shown = warnings.slice(0, SUPPLIER_REPORT_LIST_LIMIT).map((item) => `- ${item}`);
   const rest = warnings.length - shown.length;
   const tail = rest > 0 ? [`- и ещё ${rest}`] : [];
-  return { text: ['Предупреждения:', ...shown, ...tail], complete: rest === 0 };
+  return { text: ['', bold('Предупреждения:'), ...shown, ...tail], complete: rest === 0 };
 }
 
 const CHANGES_WIDTHS = [6, 36, 36, 60, 60] as const;

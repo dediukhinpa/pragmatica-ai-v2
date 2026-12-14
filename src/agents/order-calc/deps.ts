@@ -53,6 +53,7 @@ import type {
 } from '../../kit/ports/web-candidate-model';
 import type { SupplierDigestScheme } from '../../kit/ports/supplier-digest-scheme';
 import type { CardFitChecker } from '../../card-fit-check';
+import type { ShortlistReasonWriter } from '../../shortlist-reason-model';
 
 /** Идентификатор агента «Поиск поставщика (ИИ агент)». */
 export const ORDER_CALC_AGENT_ID = 'order-calc';
@@ -253,6 +254,11 @@ export interface OrderCalcDeps extends HandoffCapable,
    * остаются, как прежде.
    */
   cardFit?: CardFitChecker | undefined;
+  /**
+   * «Почему в списке» словами модели с проверкой по полям строки
+   * (`SHORTLIST_REASON_MODEL_ENABLED`). Не задано - строка, собранная кодом.
+   */
+  shortlistReason?: ShortlistReasonWriter | undefined;
   /**
    * Подбор контрактных предложений карточек по виду товара (patch-145,
    * `CONTRACT_OFFER_KIND_MATCH`, только прямой маршрут): предложение, не подошедшее по прежнему

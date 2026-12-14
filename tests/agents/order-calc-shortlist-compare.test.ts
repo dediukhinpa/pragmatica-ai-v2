@@ -227,6 +227,6 @@ describe('причина выбора в строке шорт-листа', () =
     const withReason = entryLines({ ...base, rankReason: 'точный товар, цена ниже' }, 0);
     expect(withReason.join('\n')).not.toContain('цена ниже');
     expect(withReason).toEqual(entryLines(base, 0));
-    expect(withReason.join('\n')).toContain('Почему в списке: найден в базе по товару заявки');
+    expect(withReason.join('\n')).toContain('Почему в списке: Найден в базе по товару заявки');
   });
 });

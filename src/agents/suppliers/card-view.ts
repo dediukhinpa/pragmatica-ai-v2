@@ -35,6 +35,7 @@ import {
 import { REQUISITE_FIELDS, REQUISITE_LABELS } from '../../kit/domain/requisites';
 import { VAT_MODE_LABELS } from '../../kit/domain/supplier-card-values';
 import { SUPPLIER_REPORT_LIST_LIMIT } from './deps';
+import { bold } from '../../chat-layout';
 
 /**
  * Показ карточки сотруднику строит код, а не модель. В сообщении сотруднику допустимы полные
@@ -107,11 +108,11 @@ function describeContact(contact: SupplierContact, index: number): string {
     ...(contact.roles ?? []).map((role) => CONTACT_ROLE_LABELS[role]),
     ...(contact.source === undefined ? [] : [`источник: ${contact.source}`]),
   ];
-  const suffix = marks.length === 0 ? '' : ` (${marks.join('; ')})`;
+  const suffix = marks.length === 0 ? '' : ` (${marks.join(', ')})`;
   return `  ${index + 1}. ${parts.join(', ')}${suffix}`;
 }
 
-/** Место одной строкой: «склад: Казань, ул. Складская, 5; график: 9-18». */
+/** Место: «склад: Казань, ул. Складская, 5», под ним сведения пунктами. */
 function describeLocation(item: SupplierLocation, forModel: boolean): string {
   const place = [item.city, item.address].filter((part) => part !== undefined).join(', ');
   const details = LOCATION_TEXT_KEYS.flatMap((key) => {
@@ -121,21 +122,32 @@ function describeLocation(item: SupplierLocation, forModel: boolean): string {
     const shown = forModel && key === 'contact' ? 'есть' : value;
     return [`${LOCATION_TEXT_FIELDS[key].label}: ${shown}`];
   });
-  return [`${LOCATION_KIND_LABELS[item.kind]}: ${place}`, ...details].join('; ');
+  return [`${LOCATION_KIND_LABELS[item.kind]}: ${place}`, ...recordDetails(details)].join('\n');
 }
 
-/** Предложение одной строкой: «нанесение: тампопечать; цены: от 10 руб.». */
+/** Предложение: «нанесение: тампопечать», под ним цены и условия пунктами. */
 function describeOffering(item: SupplierOffering): string {
   const details = OFFERING_TEXT_KEYS.flatMap((key) => {
     const value = item[key];
     return value === undefined ? [] : [`${OFFERING_TEXT_FIELDS[key].label}: ${value}`];
   });
-  return [`${OFFERING_KIND_LABELS[item.kind]}: ${item.name}`, ...details].join('; ');
+  return [`${OFFERING_KIND_LABELS[item.kind]}: ${item.name}`, ...recordDetails(details)].join(
+    '\n',
+  );
 }
+
+/** Сведения записи - вложенными пунктами под её первой строкой. */
+function recordDetails(details: readonly string[]): string[] {
+  return details.map((detail) => `    • ${detail}`);
+}
+
+/** «Подпись: значение»; у значения списком после двоеточия пробела нет. */
+const fieldLine = (label: string, value: string): string =>
+  `${label}:${value.startsWith('\n') ? '' : ' '}${value}`;
 
 /** Список записей: каждая с новой строки, чтобы длинный перечень читался. */
 function recordsText(items: readonly string[]): string | undefined {
-  return items.length === 0 ? undefined : items.map((item) => `\n  - ${item}`).join('');
+  return items.length === 0 ? undefined : items.map((item) => `\n  • ${item}`).join('');
 }
 
 const YES = 'да';
@@ -171,10 +183,10 @@ function rublesText(value: number | undefined): string | undefined {
   return `${whole.replace(THOUSANDS_GROUP, ' ')}${kopecks} руб.`;
 }
 
-/** Оборот по годам для показа: `2025 - 150 000 000 руб.; 2024 - 120 000 000 руб.`. */
+/** Оборот по годам для показа: по году в строке. */
 function turnoverYearsText(years: readonly SupplierTurnoverYear[] | undefined): string | undefined {
   if (years === undefined || years.length === 0) return undefined;
-  return years.map((item) => `${item.year} - ${rublesText(item.rub) ?? ''}`).join('; ');
+  return recordsText(years.map((item) => `${item.year} - ${rublesText(item.rub) ?? ''}`));
 }
 
 /** «Без НДС» с пояснением режима: УСН - самый частый случай. */
@@ -233,15 +245,15 @@ function cardFieldEntries(card: SupplierCard): CardFieldEntry[] {
   const materials = (kind: (typeof MATERIAL_KINDS)[number]): string | undefined => {
     const items = (card.materials ?? []).filter((item) => item.kind === kind);
     if (items.length === 0) return undefined;
-    return items
-      .map((item) => (item.title === undefined ? item.ref : `${item.title}: ${item.ref}`))
-      .join('; ');
+    return recordsText(
+      items.map((item) => (item.title === undefined ? item.ref : `${item.title}: ${item.ref}`)),
+    );
   };
-  const entities = (card.legalEntities ?? [])
-    .map((entity) =>
+  const entities = recordsText(
+    (card.legalEntities ?? []).map((entity) =>
       entity.inn === undefined ? entity.name : `${entity.name} (ИНН ${entity.inn})`,
-    )
-    .join('; ');
+    ),
+  );
   const training = card.trainingFormats?.map((format) => TRAINING_FORMAT_LABELS[format]).join(', ');
   const entry = (
     section: CardSection,
@@ -427,7 +439,7 @@ function assessmentEntries(card: SupplierCard): CardFieldEntry[] {
 /** Строки «подпись: значение» только для заполненных полей. */
 function entryLines(entries: readonly CardFieldEntry[]): string[] {
   return entries.flatMap((item) =>
-    item.value === undefined || item.value === '' ? [] : [`${item.label}: ${item.value}`],
+    item.value === undefined || item.value === '' ? [] : [fieldLine(item.label, item.value)],
   );
 }
 
@@ -448,12 +460,16 @@ function webNoted(card: SupplierCard, field: WebMarkField, value: string): strin
 }
 
 export function describeSupplierCard(card: SupplierCard, header: string): string {
-  const lines: string[] = [header, `Название: ${card.name === '' ? NOT_SET : card.name}`];
+  const lines: string[] = [
+    bold(header),
+    '',
+    `Название: ${card.name === '' ? NOT_SET : card.name}`,
+  ];
   if (card.inn !== undefined) lines.push(`ИНН: ${card.inn}`);
   if (card.website !== undefined) lines.push(`Сайт: ${webNoted(card, 'website', card.website)}`);
   lines.push(`Тип поставщика: ${statusesLabel(card)}`);
   if (card.contacts.length > 0) {
-    lines.push('Контакты:', ...card.contacts.map(describeContact));
+    lines.push('', bold('Контакты:'), ...card.contacts.map(describeContact), '');
   }
   // Бренды и регионы скрыты (EMPLOYEE_HIDDEN_CARD_KEYS): остаются только товарные группы.
   if (card.supplies.categories.length > 0) {
@@ -477,8 +493,9 @@ export function describeSupplierCard(card: SupplierCard, header: string): string
   lines.push(...entryLines(assessmentEntries(card).filter(shownToEmployee)));
   lines.push(...entryLines(cardFieldEntries(card).filter(shownToEmployee)));
   const lastNote = card.notes.at(-1);
-  if (lastNote !== undefined) lines.push(`Заметка: ${lastNote.text}`);
-  return lines.join('\n');
+  if (lastNote !== undefined) lines.push('', `Заметка: ${lastNote.text}`);
+  // Пустые строки - только между блоками: без контактов и разделов лишних не остаётся.
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd();
 }
 
 /** Причины совпадения словами: «совпадает ИНН, совпадает email». */

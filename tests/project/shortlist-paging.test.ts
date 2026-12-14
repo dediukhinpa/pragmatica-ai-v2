@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
+import type { ShortlistProposal } from '../../src/kit/domain/shortlist';
 import { MemoryAuditRepository, MemoryPairNoteStore } from '@business-ai/adapters';
 import { DomainError, createToolContext } from '@business-ai/core';
 import type { ToolContext, WebSearch, WebSearchHit } from '@business-ai/core';
@@ -23,7 +24,12 @@ import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { loadChoiceAsk } from '../../src/agents/order-calc/choice-confirmation';
 import { recordSelection } from '../../src/agents/order-calc/record-selection';
 import { searchKnowledgeSuppliers, searchWeb } from '../../src/agents/order-calc/search-sources';
-import { loadProposal, loadSourceResult } from '../../src/agents/order-calc/state';
+import { READY_GOODS_NOTE } from '../../src/agents/order-calc/shortlist-message';
+import {
+  loadProposal,
+  loadSourceResult,
+  saveProposal,
+} from '../../src/agents/order-calc/state';
 import { TELEGRAM_SEARCH_MAX_POSTS_LIMIT } from '../../src/agents/order-calc/telegram-source';
 import {
   isWebOnlyEntry,
@@ -610,6 +616,41 @@ describe('showMoreSuppliers: дополнение с сайтов и время 
   });
 });
 
+describe('showMoreSuppliers: пометка цены из прайса (14.12)', () => {
+  test('вопрос менеджеру по сохранённому списку с контрактным подбором', async () => {
+    deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    const context = turn(1);
+    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, context);
+    await searchWeb.execute({ requestId: REQUEST_ID }, deps, context);
+    const { version } = await buildShortlist.execute({ requestId: REQUEST_ID }, deps, context);
+    const proposal = await loadProposal(deps, REQUEST_ID);
+    if (proposal === null) throw new Error('шорт-лист не сохранён');
+    const supplyKind: ShortlistProposal['supplyKind'] = {
+      kind: 'contract',
+      basis: 'rule',
+      markers: [],
+    };
+    await saveProposal(deps, { ...proposal, supplyKind });
+    const sent = deps.chat.outbox.length;
+    await askManagerToChoose.execute({ requestId: REQUEST_ID, version }, deps, context);
+    expect(sentText(deps, sent)).toContain(READY_GOODS_NOTE);
+  });
+
+  test.each([
+    ['contract', true],
+    ['stock', false],
+  ] as const)('следующая страница, вид подбора %s', async (kind, marked) => {
+    deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
+    await firstPage(deps);
+    const proposal = await loadProposal(deps, REQUEST_ID);
+    if (proposal === null) throw new Error('шорт-лист не сохранён');
+    await saveProposal(deps, { ...proposal, supplyKind: { kind, basis: 'rule', markers: [] } });
+    const sent = deps.chat.outbox.length;
+    await more(deps, 2);
+    expect(sentText(deps, sent).includes(READY_GOODS_NOTE)).toBe(marked);
+  });
+});
+
 describe('showMoreSuppliers: повторы, кэш и пределы', () => {
   test('пять страниц подряд без повторов; шестая - предел страниц', async () => {
     deps = await setup({ base: BASE_LARGE, web: HITS_PER_SEARCH });
@@ -856,8 +897,8 @@ describe('showMoreSuppliers: показ, выбор и обогащение', ()
     const before = await entriesOf(deps);
     await more(deps, 2);
     const text = sentText(deps, sent);
-    expect(text).toMatch(/^11\. Поставщик:/m);
-    expect(text).toMatch(/^20\. Поставщик:/m);
+    expect(text).toMatch(/^\[B\]11\. Поставщик:/m);
+    expect(text).toMatch(/^\[B\]20\. Поставщик:/m);
     expect(text).not.toMatch(/^10\. Поставщик:/m);
     for (const entry of before) expect(text).not.toContain(entry.name);
     expect(text).toContain('Из базы знаний: 4, из интернета: 6.');

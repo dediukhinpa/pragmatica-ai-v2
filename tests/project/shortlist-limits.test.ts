@@ -29,7 +29,7 @@ const MAX_CHUNK_CHARS = 4000;
 const MAX_CHUNKS = 10;
 const SUPPLIERS = 10;
 /** Начало строки поставщика в тексте и начало его карточки во вложении. */
-const TEXT_START = /^\d+\. Поставщик: /u;
+const TEXT_START = /^\[B\]\d+\. Поставщик: /u;
 
 const big = (chars: number): string => 'Щ'.repeat(chars);
 const numberOf = (n: number): string => String(n).padStart(2, '0');
@@ -121,12 +121,12 @@ describe('пределы Битрикс24', () => {
     expect(parts).toHaveLength(SUPPLIERS);
     parts.forEach((part, index) => {
       expect(part.length).toBeLessThanOrEqual(SUPPLIER_TEXT_MAX_CHARS);
-      expect(part).toStartWith(`${index + 1}. Поставщик: `);
+      expect(part).toStartWith(`[B]${index + 1}. Поставщик: `);
       for (const kept of keptOf(index + 1)) expect(part).toContain(kept);
       // Остаётся ровно первый артикул, с ценой и остатком.
       expect(part.match(/Артикул \d+:/gu)).toEqual(['Артикул 1:']);
       expect(part).toContain(`АРТ-${numberOf(index + 1)}-0`);
-      expect(part).toContain('остаток: 999999999 на 30.11.2026');
+      expect(part).toContain('остаток по прайсу от 30.11.2026: 999999999');
       expect(part).toContain('остальное в файле Excel');
     });
   });

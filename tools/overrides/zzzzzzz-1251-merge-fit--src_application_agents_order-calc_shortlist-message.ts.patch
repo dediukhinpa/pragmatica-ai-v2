@@ -1,0 +1,11 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -89,7 +89,7 @@
+   { ...SHORT_VIEW, found: FOUND_SHORT, valueChars: 200 },
+   { ...SHORT_VIEW, valueChars: 60 },
+   { ...SHORT_VIEW, valueChars: 30, requiredChars: 420 },
+-  { ...SHORT_VIEW, valueChars: 30, requiredChars: 420, hideTerms: true },
++  { ...SHORT_VIEW, valueChars: 30, requiredChars: 380, hideTerms: true },
+ ];
+ 
+ /** Как показывать строку. */
