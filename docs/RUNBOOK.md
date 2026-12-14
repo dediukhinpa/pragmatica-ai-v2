@@ -2233,9 +2233,12 @@ measure() {
     -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
     -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
     -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro" \
+    -v "$SRC/src/assembly/chat-reply-redelivery.ts:/app/project/src/assembly/chat-reply-redelivery.ts:ro" \
+    -v "$SRC/src/assembly/image-capability-prompt.ts:/app/project/src/assembly/image-capability-prompt.ts:ro" \
     -v "$SRC/src/assembly/fill-report-guard.ts:/app/project/src/assembly/fill-report-guard.ts:ro" \
     -v "$SRC/src/assembly/interrupted-turn-wrap.ts:/app/project/src/assembly/interrupted-turn-wrap.ts:ro" \
     -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
+    -v "$SRC/src/assembly/model-busy-retry.ts:/app/project/src/assembly/model-busy-retry.ts:ro" \
     -v "$SRC/src/assembly/model-usage.ts:/app/project/src/assembly/model-usage.ts:ro" \
     -v "$SRC/src/assembly/repeat-call-guard.ts:/app/project/src/assembly/repeat-call-guard.ts:ro" \
     -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro" \
@@ -2600,9 +2603,12 @@ measure() {
     -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro" \
     -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro" \
     -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro" \
+    -v "$SRC/src/assembly/chat-reply-redelivery.ts:/app/project/src/assembly/chat-reply-redelivery.ts:ro" \
+    -v "$SRC/src/assembly/image-capability-prompt.ts:/app/project/src/assembly/image-capability-prompt.ts:ro" \
     -v "$SRC/src/assembly/fill-report-guard.ts:/app/project/src/assembly/fill-report-guard.ts:ro" \
     -v "$SRC/src/assembly/interrupted-turn-wrap.ts:/app/project/src/assembly/interrupted-turn-wrap.ts:ro" \
     -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro" \
+    -v "$SRC/src/assembly/model-busy-retry.ts:/app/project/src/assembly/model-busy-retry.ts:ro" \
     -v "$SRC/src/assembly/model-usage.ts:/app/project/src/assembly/model-usage.ts:ro" \
     -v "$SRC/src/assembly/repeat-call-guard.ts:/app/project/src/assembly/repeat-call-guard.ts:ro" \
     -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro" \
@@ -2926,9 +2932,12 @@ MOUNTS=(
   -v "$SRC/src/assembly/agents.ts:/app/project/src/assembly/agents.ts:ro"
   -v "$SRC/src/assembly/answer-limits.ts:/app/project/src/assembly/answer-limits.ts:ro"
   -v "$SRC/src/assembly/chat-draft-streaming.ts:/app/project/src/assembly/chat-draft-streaming.ts:ro"
+  -v "$SRC/src/assembly/chat-reply-redelivery.ts:/app/project/src/assembly/chat-reply-redelivery.ts:ro"
+  -v "$SRC/src/assembly/image-capability-prompt.ts:/app/project/src/assembly/image-capability-prompt.ts:ro"
   -v "$SRC/src/assembly/fill-report-guard.ts:/app/project/src/assembly/fill-report-guard.ts:ro"
   -v "$SRC/src/assembly/interrupted-turn-wrap.ts:/app/project/src/assembly/interrupted-turn-wrap.ts:ro"
   -v "$SRC/src/assembly/model-adapters.ts:/app/project/src/assembly/model-adapters.ts:ro"
+  -v "$SRC/src/assembly/model-busy-retry.ts:/app/project/src/assembly/model-busy-retry.ts:ro"
   -v "$SRC/src/assembly/model-usage.ts:/app/project/src/assembly/model-usage.ts:ro"
   -v "$SRC/src/assembly/repeat-call-guard.ts:/app/project/src/assembly/repeat-call-guard.ts:ro"
   -v "$SRC/src/assembly/supplier-digest-scheme.ts:/app/project/src/assembly/supplier-digest-scheme.ts:ro"

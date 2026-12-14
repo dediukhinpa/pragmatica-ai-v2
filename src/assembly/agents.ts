@@ -56,6 +56,8 @@ import {
 import { installAnswerLimits } from './answer-limits';
 import { installModelUsageAccounting } from './model-usage';
 import { applyChatDraftStreaming } from './chat-draft-streaming';
+import { applyChatReplyRedelivery } from './chat-reply-redelivery';
+import { configureModelBusyRetry, installModelBusyRetry } from './model-busy-retry';
 import { HttpDocumentFormsClient } from '../document-forms-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { configureFillReportGuard } from './fill-report-guard';
@@ -97,6 +99,7 @@ import { HttpPriceColumnClient } from '../price-column-client';
 import { PRICE_COLUMN_PROMPT } from '../price-column';
 import { configureTurnRuntimeWrap } from './turn-runtime-wrap';
 import { CONTACT_VALUES_PROMPT } from '../contact-values-prompt';
+import { IMAGE_CAPABILITY_PROMPT } from './image-capability-prompt';
 import { IMAGE_WARNINGS_PROMPT } from '../image-warnings-prompt';
 import { ORDINAL_CONFIRM_PROMPT } from '../ordinal-confirm-prompt';
 import { PDF_PRICE_FALLBACK_PROMPT } from '../pdf-price-fallback-prompt';
@@ -199,11 +202,16 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // Учёт расхода модели за OpenRouter (10.12.2026): входные токены потока и стоимость обычных
   // ответов поправляются в сети клиента модели, до разбора платформой (см. model-usage.ts).
   installModelUsageAccounting(config.modelPrices);
+  // Занятый шлюз модели (429) пережидается по подсказке сервера (patch-186, model-busy-retry.ts).
+  installModelBusyRetry();
+  configureModelBusyRetry({ log: services.log });
   // Ответ без потокового черновика (patch-147): `services.chat` - тот же объект, что канал насоса
   // чата; снимаем у него `updateMessage` до обёрток каналов инструментов ниже. Выключает только
   // явное `false`: без значения черновик как прежде.
   const draftStreaming = project.CHAT_DRAFT_STREAMING !== 'false';
   applyChatDraftStreaming(services.chat, draftStreaming, services.log);
+  // Ответ, не принятый порталом с трёх попыток насоса, досылается позже (patch-186).
+  applyChatReplyRedelivery(services.chat, services.log);
   configureEmptyReplyGuard({
     enabled: project.EMPTY_REPLY_GUARD_ENABLED === 'true',
     log: services.log,
@@ -1138,6 +1146,8 @@ function declarationsOf(
       `${declaration.id === ORDER_CALC_AGENT_ID ? ORDINAL_CONFIRM_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID ? PDF_PRICE_FALLBACK_PROMPT : ''}` +
       CONTACT_VALUES_PROMPT +
+      // patch-186: фото не создаём и не переделываем - сказать прямо, а не обещать.
+      IMAGE_CAPABILITY_PROMPT +
       `\n${REPLY_LANGUAGE_PROMPT_RULE}\n` +
       // patch-147: рассуждения и план - не в ответ (без флага промпт прежний байт в байт).
       (finalOnly ? `${REPLY_FINAL_ONLY_PROMPT_RULE}\n` : ''),

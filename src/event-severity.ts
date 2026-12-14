@@ -160,6 +160,12 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   template_blank_render_fallback: 'warning',
   // patch-147: CHAT_DRAFT_STREAMING=false - ответ без черновика одним сообщением (при старте).
   chat_draft_streaming_off: 'info',
+  // patch-186: шлюз модели занят - ждём (warning); не дождались - ход не удался (serious).
+  // Ответ дослан после сбоя портала (warning) или потерян: сотрудник его не получил (serious).
+  model_busy_wait: 'warning',
+  model_busy_gave_up: 'serious',
+  chat_reply_redelivered: 'warning',
+  chat_reply_lost: 'serious',
   // patch-147: из итога вырезаны рассуждения модели на латинице - ответ исправлен, но модель
   // нарушила правило промпта (warning). Ответ целиком на латинице оставлен как есть: сотрудник
   // получил непонятный ответ (serious).
