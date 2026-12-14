@@ -1,0 +1,86 @@
+--- src/application/agents/prices/initial-import-summary.ts
++++ src/application/agents/prices/initial-import-summary.ts
+@@ -1,4 +1,5 @@
+ import type { DiskSyncOutcome } from './disk-sync-outcome';
++import { bold, bullets } from '../../chat-layout';
+ 
+ /**
+  * Сводка первичного импорта ответственному за прайсы: сколько файлов записано, сколько
+@@ -146,11 +147,12 @@
+   }
+   const lines: string[] = [];
+   for (const [reason, files] of byReason) {
+-    const shown = files.slice(0, LISTED_FILES_PER_REASON).join('; ');
++    const shown = files.slice(0, LISTED_FILES_PER_REASON);
+     const rest = files.length - LISTED_FILES_PER_REASON;
+     lines.push(
+-      `Пропущено — ${labelOf(reason)}: ${files.length}. ${shown}` +
+-        (rest > 0 ? `; и ещё ${rest}` : ''),
++      '',
++      bold(`Пропущено — ${labelOf(reason)}: ${files.length}.`),
++      ...bullets(rest > 0 ? [...shown, `и ещё ${rest}`] : shown),
+     );
+   }
+   return lines;
+@@ -174,15 +176,17 @@
+     .filter((item) => item.status !== 'written')
+     .map((item) => ({ ...item, reason: item.reason ?? NO_RESULT_REASON }));
+   const lines = [
+-    `Догрузка отложенных прайсов (попытка ${attempt}) завершена.`,
++    bold(`Догрузка отложенных прайсов (попытка ${attempt}) завершена.`),
++    '',
+     `Записано в первый проход: ${first.length} (позиций: ${rowsOf(first)}).`,
+     `Записано при догрузке: ${retried.length} (позиций: ${rowsOf(retried)}).`,
+     ...priceFormsLines(written),
+     ...scriptLines(written),
++    '',
+     `Всё ещё не записано: ${skipped.length}.`,
+     ...skippedLines(skipped),
+   ];
+-  if (truncated) lines.push('Список итогов прочитан не целиком: цифры могут быть занижены.');
++  if (truncated) lines.push('', 'Список итогов прочитан не целиком: цифры могут быть занижены.');
+   return lines.join('\n');
+ }
+ 
+@@ -227,27 +231,29 @@
+   const uniqueDrafts = [...new Map(drafts.map((draft) => [draft.supplierId, draft])).values()];
+   const rows = written.reduce((sum, item) => sum + (item.rows ?? 0), 0);
+   const lines = [
+-    'Первичный импорт прайсов с диска завершён.',
+-    `Файлов обработано: ${outcomes.length}. Записано: ${written.length} (позиций: ${rows}). ` +
++    bold('Первичный импорт прайсов с диска завершён.'),
++    '',
++    `Файлов обработано: ${outcomes.length}.`,
++    ...bullets([
++      `Записано: ${written.length} (позиций: ${rows}).`,
+       `Пропущено: ${skipped.length}.`,
++    ]),
+     ...priceFormsLines(written),
+     ...scriptLines(written),
+     ...skippedLines(skipped),
+   ];
+   if (uniqueDrafts.length > 0) {
+-    const shown = uniqueDrafts
+-      .slice(0, LISTED_DRAFTS)
+-      .map((draft) => `«${draft.name}»`)
+-      .join(', ');
++    const shown = uniqueDrafts.slice(0, LISTED_DRAFTS).map((draft) => `«${draft.name}»`);
+     const rest = uniqueDrafts.length - LISTED_DRAFTS;
+     lines.push(
+-      `Созданы новые карточки поставщиков (по шапке файла): ${uniqueDrafts.length}. ` +
+-        `${shown}` +
+-        (rest > 0 ? `, и ещё ${rest}` : '') +
+-        '. Карточки сразу рабочие; при необходимости дополните их данными.',
++      '',
++      bold(`Созданы новые карточки поставщиков (по шапке файла): ${uniqueDrafts.length}.`),
++      ...bullets(rest > 0 ? [...shown, `и ещё ${rest}`] : shown),
++      'Карточки сразу рабочие; при необходимости дополните их данными.',
++      '',
++      `У новых карточек (${uniqueDrafts.length}) ${CLARIFY_NEW_CARDS}`,
+     );
+-    lines.push(`У новых карточек (${uniqueDrafts.length}) ${CLARIFY_NEW_CARDS}`);
+   }
+-  if (truncated) lines.push('Список итогов прочитан не целиком: цифры могут быть занижены.');
++  if (truncated) lines.push('', 'Список итогов прочитан не целиком: цифры могут быть занижены.');
+   return lines.join('\n');
+ }

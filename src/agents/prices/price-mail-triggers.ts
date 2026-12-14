@@ -54,6 +54,7 @@ import {
 } from './deps';
 import { employeeAccessVerdict } from './employee-threads';
 import { nameSearchText } from './price-mail-name-text';
+import { blocks, bold, bullets } from '../../chat-layout';
 
 /** Писем за один запрос к ящику. */
 const TRIGGER_INBOX_PAGE_SIZE = 50;
@@ -670,9 +671,10 @@ async function notifyLag(
     parts.push(`писем, отложенных из-за предела оценок за проход: ${stats.assessDeferred}`);
   }
   if (parts.length === 0) return;
-  const text =
-    'Просмотр писем о ценах отстаёт, часть уведомлений может быть потеряна: ' +
-    `${parts.join('; ')}. Просмотр продолжится на следующем проходе.`;
+  const text = blocks(
+    [bold('Просмотр писем о ценах отстаёт, часть уведомлений может быть потеряна:'), ...bullets(parts)],
+    'Просмотр продолжится на следующем проходе.',
+  );
   try {
     await deps.chat.reply(
       responsibleThread(deps),

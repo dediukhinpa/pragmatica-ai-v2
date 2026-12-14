@@ -19,6 +19,7 @@ import {
   type CrmFinding,
   type CrmFindingSection,
 } from './crm-suppliers-findings';
+import { bold } from './chat-layout';
 
 /**
  * Отчёт руководителю закупок по ночному проходу: только новое и изменившееся. О чём уже
@@ -93,8 +94,8 @@ function partsOf(findings: readonly CrmFinding[]): ReportPart[] {
     findings.filter((finding) => finding.section === name),
   );
   for (const finding of ordered) {
-    const line = `\n- ${finding.text}`;
-    const heading = `\n\n${CRM_FINDING_TITLES[finding.section]}`;
+    const line = `\n• ${finding.text}`;
+    const heading = `\n\n${bold(CRM_FINDING_TITLES[finding.section])}`;
     const added = section === finding.section ? line : `${heading}${line}`;
     if (part.findings.length > 0 && part.body.length + added.length > CRM_REPORT_MAX_CHARS) {
       parts.push(part);
@@ -116,7 +117,11 @@ function headerOf(
 ): string {
   const { part, parts, total, deferred } = position;
   const lines = [
-    `Обновление поставщиков из Битрикс24, ${dateKey}${parts > 1 ? ` (${part} из ${parts})` : ''}`,
+    bold(
+      `Обновление поставщиков из Битрикс24, ${dateKey}` +
+        (parts > 1 ? ` (${part} из ${parts})` : ''),
+    ),
+    '',
     `Прочитано компаний: ${result.scanned}, новых карточек: ${result.created}, ` +
       `дополнено: ${result.enriched}. Новых пунктов для проверки: ${total}.`,
   ];

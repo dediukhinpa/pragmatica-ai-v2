@@ -17,6 +17,7 @@ import {
   takeCardReply,
 } from '../supplier-discovery-intent';
 import { TO_MODEL, type DirectPlan } from './direct-tool-call';
+import { bullets } from '../chat-layout';
 
 /**
  * План прямого ответа на карточки базы (patch-157, .22; 1952). Ответ «да» / «нет» (с «все»)
@@ -160,8 +161,8 @@ export function sameTargetEdits(cards: readonly OpenCard[]): OpenCard[] {
 export function sameTargetText(edits: ReadonlyArray<{ name: string }>): string {
   const names = edits.map((item, index) => `${index + 1}. ${item.name}`).join('\n');
   return (
-    `По одной карточке ждут ${edits.length} разные правки:\n${names}\nНичего не записано и не ` +
-    'отменено: ответьте по каждой правке отдельно.'
+    `По одной карточке ждут ${edits.length} разные правки:\n${names}\n\nНичего не записано и ` +
+    'не отменено: ответьте по каждой правке отдельно.'
   );
 }
 
@@ -244,18 +245,18 @@ export function reaskText(open: ReadonlyArray<{ name: string }>): string {
   const names = open.map((item, index) => `${index + 1}. «${item.name}»`).join('\n');
   return (
     `Ждут ответа ${open.length} карточк${open.length === 1 ? 'а' : 'и'}, показанные раньше:\n` +
-    `${names}\nПока ничего не записано и не отменено. Записать их в базу? Ответьте «да, все», ` +
+    `${names}\n\nПока ничего не записано и не отменено. Записать их в базу? Ответьте «да, все», ` +
     '«отмени все» или по каждой карточке.'
   );
 }
 
 /** Переспрос: ждут несколько карточек, а в ответе не сказано, что про все. */
 export function whichCardText(open: ReadonlyArray<{ name: string }>, yes: boolean): string {
-  const names = open.map((item) => `«${item.name}»`).join(', ');
+  const names = bullets(open.map((item) => `«${item.name}»`)).join('\n');
   const all = yes ? '«да, все»' : '«отмени все»';
   return (
-    `Ждут ответа ${open.length} карточки: ${names}. Ничего не записано: ответьте ${all} или ` +
-    'по каждой карточке отдельно.'
+    `Ждут ответа ${open.length} карточки:\n${names}\n\nНичего не записано: ответьте ${all} ` +
+    'или по каждой карточке отдельно.'
   );
 }
 

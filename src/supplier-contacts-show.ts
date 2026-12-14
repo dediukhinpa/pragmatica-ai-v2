@@ -18,6 +18,7 @@ import {
   type SupplierContact,
 } from './kit/domain/supplier-card';
 import type { SupplierCardsDeps, SupplierCardsHost } from './agents/suppliers/deps';
+import { blocks, bold, bullets } from './chat-layout';
 
 /**
  * Контакты поставщика показывает КОД (patch-163, .27). Бой 05:22-05:24: руководитель закупок
@@ -53,7 +54,8 @@ function contactLine(contact: SupplierContact): string {
   // patch-172: контакт из интернета без проверки сотрудником - с пометкой и источником.
   const from = (contact.source ?? '').slice(WEB_FILL_SOURCE_PREFIX.length);
   const note = isWebFillContact(contact) ? ` (${WEB_FILL_NOTE}: ${from})` : '';
-  return `• ${head}${contact.isPrimary ? ' (основной)' : ''}: ${ways.join('; ')}${note}`;
+  const primary = contact.isPrimary ? ' (основной)' : '';
+  return [`${bold(head)}${primary}${note}`, ...bullets(ways)].join('\n');
 }
 
 /** Сообщение с контактами карточки: основной первым; контакты без способов связи не печатаются. */
@@ -66,7 +68,7 @@ export function contactsText(card: SupplierCard): string | null {
       contact.phone !== undefined || contact.email !== undefined || contact.messenger !== undefined,
   );
   if (usable.length === 0) return null;
-  return [`Контакты поставщика «${card.name}»:`, ...usable.map(contactLine)].join('\n');
+  return blocks(bold(`Контакты поставщика «${card.name}»`), ...usable.map(contactLine));
 }
 
 /** Текст хода для истории: что показано, без самих контактов. */

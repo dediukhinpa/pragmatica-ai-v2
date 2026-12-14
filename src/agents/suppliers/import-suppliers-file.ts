@@ -21,6 +21,7 @@ import {
 } from './deps';
 import { matchSupplierHeaders, type SupplierColumnKey } from './supplier-template';
 import { findUpdateForm, processUpdateForm, type UpdateFormOutcome } from './update-form-import';
+import { bold } from '../../chat-layout';
 
 /**
  * Загрузка поставщиков файлом-шаблоном: детерминированный разбор таблицы (без модели),
@@ -144,7 +145,7 @@ function formatSupplierImportReport(report: SupplierImportReport): string {
   const baseDuplicates = report.duplicates.filter((item) => item.scope === 'base');
   const fileDuplicates = report.duplicates.filter((item) => item.scope === 'file');
   const lines = [
-    'Проверка файла поставщиков:',
+    bold('Проверка файла поставщиков:'),
     `Можно записать новыми: ${report.valid.length}.`,
     `Уже есть в базе: ${baseDuplicates.length}.`,
     `Повторы внутри файла: ${fileDuplicates.length}.`,
@@ -153,7 +154,8 @@ function formatSupplierImportReport(report: SupplierImportReport): string {
   if (report.skippedExamples > 0) lines.push('Примерная строка шаблона пропущена.');
   if (baseDuplicates.length > 0) {
     lines.push(
-      'Совпадают с базой:',
+      '',
+      bold('Совпадают с базой:'),
       ...limited(
         baseDuplicates.map(
           (item) =>
@@ -165,7 +167,8 @@ function formatSupplierImportReport(report: SupplierImportReport): string {
   }
   if (fileDuplicates.length > 0) {
     lines.push(
-      'Повторы в файле (записывается только первая строка):',
+      '',
+      bold('Повторы в файле (записывается только первая строка):'),
       ...limited(
         fileDuplicates.map(
           (item) =>
@@ -177,14 +180,16 @@ function formatSupplierImportReport(report: SupplierImportReport): string {
   }
   if (report.invalid.length > 0) {
     lines.push(
-      'Пропущены:',
+      '',
+      bold('Пропущены:'),
       ...limited(report.invalid.map((item) => `- строка ${item.row}: ${item.issues.join(' ')}`)),
     );
   }
   const cleaned = report.cleaned;
   if (cleaned.length > 0) {
     lines.push(
-      'Предупреждения (строки записываются, неверные значения оставлены пустыми):',
+      '',
+      bold('Предупреждения (строки записываются, неверные значения оставлены пустыми):'),
       ...limited(cleaned.map((item) => `- строка ${item.row}: ${item.issues.join(' ')}`)),
     );
   }
@@ -193,7 +198,8 @@ function formatSupplierImportReport(report: SupplierImportReport): string {
   );
   if (hinted.length > 0) {
     lines.push(
-      'Подсказки (строки записываются как есть, наименование не меняется):',
+      '',
+      bold('Подсказки (строки записываются как есть, наименование не меняется):'),
       ...limited(
         hinted
           .sort((a, b) => a.row - b.row)

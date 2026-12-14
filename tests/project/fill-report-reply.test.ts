@@ -107,7 +107,7 @@ describe('reply: код не шлёт список отдельным сообщ
     await deliverWithReport(delivery());
     const answer = 'Готово. Осталось: номер основного договора.';
     const result = await withUndelivered(done(answer), THREAD, undefined);
-    expect(result.output).toBe(`${answer}\n\nЕщё не заполнено: размер штрафа; дата договора.`);
+    expect(result.output).toBe(`${answer}\n\nЕщё не заполнено:\n• размер штрафа\n• дата договора`);
     expect(chat.texts(THREAD)).toEqual([]);
     expect(events).toEqual([FILL_REPORT_REPLY_COMPLETED_EVENT]);
     // Сверено один раз: следующий ответ не трогается.
@@ -128,7 +128,7 @@ describe('reply: код не шлёт список отдельным сообщ
     const silent = done('', { turnEndedByTool: true });
     expect(await withUndelivered(silent, THREAD, undefined)).toBe(silent);
     const later = await withUndelivered(done('Готово.'), THREAD, undefined);
-    expect(later.output).toContain('Ещё не заполнено: номер основного договора');
+    expect(later.output).toContain('Ещё не заполнено:\n• номер основного договора');
   });
 
   test('строка о дате системы: в указании модели, упущенная - дописывается как есть', async () => {
@@ -161,7 +161,7 @@ describe('reply: код не шлёт список отдельным сообщ
       `${answer}\n\n${replyAddendum(['размер штрафа'], [SYSTEM_CONTRACT_DATE_LINE])}`,
     );
     expect(result.output).toContain(
-      `Ещё не заполнено: размер штрафа.\n${SYSTEM_CONTRACT_DATE_LINE}`,
+      `Ещё не заполнено: размер штрафа\n${SYSTEM_CONTRACT_DATE_LINE}`,
     );
   });
 
@@ -180,7 +180,7 @@ describe('reply: код не шлёт список отдельным сообщ
     const result = await turn.runtime.run(turn.spec, THREAD, 'заполни NDA');
     // Текст в чат уходит один - ответ хода; код отдельного сообщения не слал.
     expect(chat.texts(THREAD)).toEqual([]);
-    expect(result.output).toContain('Ещё не заполнено: дата договора.');
+    expect(result.output).toContain('Ещё не заполнено: дата договора');
     expect(result.output.match(/Ещё не заполнено/gu)).toHaveLength(1);
   });
 });

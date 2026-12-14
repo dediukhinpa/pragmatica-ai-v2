@@ -18,6 +18,7 @@ import {
 import { assertOrderOwner } from './order-access';
 import { loadSelection, loadSent } from './state';
 import { requestLabel } from './request-title';
+import { blocks, bold, bullets } from '../../chat-layout';
 
 /** Окно, в пределах которого повторный вопрос о статусе считается тем же вызовом, мс. */
 const STATUS_SLOT_MS = 60_000;
@@ -77,7 +78,7 @@ function supplierLine(supplier: SupplierProgress, legacySent: boolean): string {
   }
   if (supplier.declined) parts.push('отказался давать КП');
   parts.push(supplier.quoteRecorded ? 'КП записано' : 'КП не записано');
-  return `- ${supplier.name}: ${parts.join('; ')}.`;
+  return [bold(supplier.name), ...bullets(parts)].join('\n');
 }
 
 /** Статус заказа, по которому менеджер ещё не выбрал поставщиков. */
@@ -85,12 +86,12 @@ const NO_SUPPLIERS_CHOSEN_TEXT = 'Поставщики по заявке ещё 
 
 /** Текст статуса сотруднику. */
 function statusText(progress: OrderProgress, label: string): string {
-  const lines = [`Статус заказа «${label}»${progress.closed ? ' (закрыт)' : ''}:`];
-  if (progress.suppliers.length === 0) lines.push(NO_SUPPLIERS_CHOSEN_TEXT);
-  for (const supplier of progress.suppliers) {
-    lines.push(supplierLine(supplier, progress.legacySent));
-  }
-  return lines.join('\n');
+  const head = `${bold(`Статус заказа «${label}»`)}${progress.closed ? ' (закрыт)' : ''}`;
+  if (progress.suppliers.length === 0) return blocks(head, NO_SUPPLIERS_CHOSEN_TEXT);
+  return blocks(
+    head,
+    ...progress.suppliers.map((supplier) => supplierLine(supplier, progress.legacySent)),
+  );
 }
 
 /** Данные статуса: из системы, не из почты. */

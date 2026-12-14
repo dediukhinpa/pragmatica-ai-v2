@@ -87,6 +87,18 @@ PROJECT_SPECS = {
     ("src/application/agents/documents/handoff-for-review.ts", "../../template-fill-report"),
     ("src/application/agents/documents/save-document.ts", "../../fill-report"),
     ("src/application/agents/documents/save-document.ts", "../../template-fill-report"),
+    ("src/application/agents/suppliers/card-view.ts", "../../chat-layout"),
+    ("src/application/agents/order-calc/order-status.ts", "../../chat-layout"),
+    ("src/application/agents/order-calc/quote-summary.ts", "../../chat-layout"),
+    ("src/application/agents/prices/initial-import-summary.ts", "../../chat-layout"),
+    ("src/application/agents/prices/price-mail-triggers.ts", "../../chat-layout"),
+    ("src/application/agents/suppliers/mail-proposal-store.ts", "../../chat-layout"),
+    ("src/application/agents/suppliers/import-suppliers-file.ts", "../../chat-layout"),
+    ("src/application/agents/suppliers/update-form-import.ts", "../../chat-layout"),
+    ("src/application/agents/documents/update-own-requisites.ts", "../../chat-layout"),
+    ("src/application/agents/documents/web-confirmation.ts", "../../chat-layout"),
+    ("src/application/agents/order-calc/prepare-supplier-request-text.ts", "../../chat-layout"),
+    ("src/application/agents/order-calc/shortlist-message.ts", "../../chat-layout"),
 }
 # Пути-литералы относительно файла теста: `join(import.meta.dir, '../x')` и
 # `new URL('../x', import.meta.url)`. Цель - файл или каталог в любом месте дерева.

@@ -1,0 +1,24 @@
+--- src/application/agents/prices/price-mail-triggers.ts
++++ src/application/agents/prices/price-mail-triggers.ts
+@@ -13,6 +13,7 @@
+ import { MAIL_TRIGGER_NAMESPACE, PRICES_AGENT_ID, TRIGGER_CURSOR_NAMESPACE, responsibleThread, type PricesDeps } from './deps';
+ import { employeeAccessVerdict } from './employee-threads';
+ import { nameSearchText } from './price-mail-name-text';
++import { blocks, bold, bullets } from '../../chat-layout';
+ 
+ /** Писем за один запрос к ящику. */
+ const TRIGGER_INBOX_PAGE_SIZE = 50;
+@@ -629,9 +630,10 @@
+     parts.push(`писем, отложенных из-за предела оценок за проход: ${stats.assessDeferred}`);
+   }
+   if (parts.length === 0) return;
+-  const text =
+-    'Просмотр писем о ценах отстаёт, часть уведомлений может быть потеряна: ' +
+-    `${parts.join('; ')}. Просмотр продолжится на следующем проходе.`;
++  const text = blocks(
++    [bold('Просмотр писем о ценах отстаёт, часть уведомлений может быть потеряна:'), ...bullets(parts)],
++    'Просмотр продолжится на следующем проходе.',
++  );
+   try {
+     await deps.chat.reply(
+       responsibleThread(deps),

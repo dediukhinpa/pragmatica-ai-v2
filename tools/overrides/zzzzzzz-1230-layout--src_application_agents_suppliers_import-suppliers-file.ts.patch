@@ -1,0 +1,68 @@
+--- src/application/agents/suppliers/import-suppliers-file.ts
++++ src/application/agents/suppliers/import-suppliers-file.ts
+@@ -11,6 +11,7 @@
+ import { SUPPLIER_BATCH_MAX_ROWS, SUPPLIER_BATCH_NAMESPACE, SUPPLIER_REPORT_LIST_LIMIT, type SupplierCardsDeps } from './deps';
+ import { matchSupplierHeaders, type SupplierColumnKey } from './supplier-template';
+ import { findUpdateForm, processUpdateForm, type UpdateFormOutcome } from './update-form-import';
++import { bold } from '../../chat-layout';
+ 
+ /**
+  * Загрузка поставщиков файлом-шаблоном: детерминированный разбор таблицы (без модели),
+@@ -134,7 +135,7 @@
+   const baseDuplicates = report.duplicates.filter((item) => item.scope === 'base');
+   const fileDuplicates = report.duplicates.filter((item) => item.scope === 'file');
+   const lines = [
+-    'Проверка файла поставщиков:',
++    bold('Проверка файла поставщиков:'),
+     `Можно записать новыми: ${report.valid.length}.`,
+     `Уже есть в базе: ${baseDuplicates.length}.`,
+     `Повторы внутри файла: ${fileDuplicates.length}.`,
+@@ -143,7 +144,8 @@
+   if (report.skippedExamples > 0) lines.push('Примерная строка шаблона пропущена.');
+   if (baseDuplicates.length > 0) {
+     lines.push(
+-      'Совпадают с базой:',
++      '',
++      bold('Совпадают с базой:'),
+       ...limited(
+         baseDuplicates.map(
+           (item) =>
+@@ -155,7 +157,8 @@
+   }
+   if (fileDuplicates.length > 0) {
+     lines.push(
+-      'Повторы в файле (записывается только первая строка):',
++      '',
++      bold('Повторы в файле (записывается только первая строка):'),
+       ...limited(
+         fileDuplicates.map(
+           (item) =>
+@@ -167,14 +170,16 @@
+   }
+   if (report.invalid.length > 0) {
+     lines.push(
+-      'Пропущены:',
++      '',
++      bold('Пропущены:'),
+       ...limited(report.invalid.map((item) => `- строка ${item.row}: ${item.issues.join(' ')}`)),
+     );
+   }
+   const cleaned = report.cleaned;
+   if (cleaned.length > 0) {
+     lines.push(
+-      'Предупреждения (строки записываются, неверные значения оставлены пустыми):',
++      '',
++      bold('Предупреждения (строки записываются, неверные значения оставлены пустыми):'),
+       ...limited(cleaned.map((item) => `- строка ${item.row}: ${item.issues.join(' ')}`)),
+     );
+   }
+@@ -183,7 +188,8 @@
+   );
+   if (hinted.length > 0) {
+     lines.push(
+-      'Подсказки (строки записываются как есть, наименование не меняется):',
++      '',
++      bold('Подсказки (строки записываются как есть, наименование не меняется):'),
+       ...limited(
+         hinted
+           .sort((a, b) => a.row - b.row)

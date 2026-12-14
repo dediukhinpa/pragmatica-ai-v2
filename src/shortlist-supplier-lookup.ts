@@ -24,6 +24,7 @@ import {
   type ListFillField,
   type SupplierFill,
 } from './supplier-list-fill';
+import { bold, bullets } from './chat-layout';
 
 /**
  * Сведения по строкам показанного шорт-листа прямо в чат: «проверь поставщика», «найди по нему
@@ -160,11 +161,12 @@ function supplierBlock(
   fill: SupplierFill | undefined,
 ): string {
   const external = entry.supplierId.startsWith(EXTERNAL_SUPPLIER_PREFIX);
-  const head = `${number}. ${entry.name}${external ? ' (карточки в базе нет)' : ''}`;
+  const head = `${bold(`${number}. ${entry.name}`)}${external ? ' (карточки в базе нет)' : ''}`;
   const values = fill?.values ?? [];
   const searchOf = (field: ListFillField): FieldSearch => fill?.search?.[field] ?? 'not_reached';
   const lines = fields.flatMap((field) => fieldLines(entry, field, values, searchOf(field)));
-  return [head, ...lines, ...skippedLines(entry, fields, values, searchOf)].join('\n');
+  const skipped = skippedLines(entry, fields, values, searchOf);
+  return [head, ...bullets([...lines, ...skipped])].join('\n');
 }
 
 /** Выбранные строки списка с номерами; номер вне списка - отказ без поиска. */

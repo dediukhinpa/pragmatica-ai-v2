@@ -100,6 +100,7 @@ import { PRICE_COLUMN_PROMPT } from '../price-column';
 import { configureTurnRuntimeWrap } from './turn-runtime-wrap';
 import { CONTACT_VALUES_PROMPT } from '../contact-values-prompt';
 import { IMAGE_CAPABILITY_PROMPT } from './image-capability-prompt';
+import { REPLY_LAYOUT_PROMPT } from './reply-layout-prompt';
 import { IMAGE_WARNINGS_PROMPT } from '../image-warnings-prompt';
 import { ORDINAL_CONFIRM_PROMPT } from '../ordinal-confirm-prompt';
 import { PDF_PRICE_FALLBACK_PROMPT } from '../pdf-price-fallback-prompt';
@@ -1148,6 +1149,8 @@ function declarationsOf(
       CONTACT_VALUES_PROMPT +
       // patch-186: фото не создаём и не переделываем - сказать прямо, а не обещать.
       IMAGE_CAPABILITY_PROMPT +
+      // patch-188: перечни списком, названия жирным, пустые строки - в свободных ответах.
+      REPLY_LAYOUT_PROMPT +
       `\n${REPLY_LANGUAGE_PROMPT_RULE}\n` +
       // patch-147: рассуждения и план - не в ответ (без флага промпт прежний байт в байт).
       (finalOnly ? `${REPLY_FINAL_ONLY_PROMPT_RULE}\n` : ''),

@@ -23,6 +23,7 @@ import { readState, requirePort, stableHash, writeState } from '@business-ai/cor
 import { DOCUMENTS_AGENT_ID, type DocumentsDeps } from './deps';
 import { readEmployeeText, readRecentEmployeeMessages } from './employee-messages';
 import { entityNamedIn } from './template-registry';
+import { bold } from '../../chat-layout';
 
 /**
  * Изменение наших реквизитов по указанию сотрудника (этап 230). Два шага, как у подтверждения
@@ -126,10 +127,12 @@ function askText(
   rows: ReadonlyArray<{ field: OwnEntityField; before: string; after: string }>,
 ): string {
   return [
-    `Изменить реквизиты юрлица «${OWN_ENTITY_TITLES[code]}»:`,
+    bold(`Изменить реквизиты юрлица «${OWN_ENTITY_TITLES[code]}»:`),
+    '',
     ...rows.map(
       (row) => `- ${OWN_ENTITY_FIELD_LABELS[row.field]}: было «${row.before}», станет «${row.after}»`,
     ),
+    '',
     'Эти реквизиты попадают в договоры. Подтверждаете изменение?',
     `Например: ${ANSWER_EXAMPLES}.`,
   ].join('\n');

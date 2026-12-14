@@ -57,6 +57,7 @@ import {
   saveReshowCount,
   sentAtFor,
 } from './state';
+import { bold, labelled } from '../../chat-layout';
 
 /** Префикс ключа сообщения чата с письмом(ами) и пометками. */
 const BLOCK_KEY_PREFIX = 'order-request-text';
@@ -243,8 +244,8 @@ async function supplierIdsToPrepare(
 }
 
 /** Подписи полей через запятую для сообщения сотруднику. */
-function labelsOf(items: readonly SupplierRequestFieldRef[]): string {
-  return items.map((item) => item.label).join('; ');
+function labelsOf(items: readonly SupplierRequestFieldRef[]): string[] {
+  return items.map((item) => item.label);
 }
 
 /**
@@ -314,7 +315,7 @@ function supplierBlock(input: {
   blank: readonly SupplierRequestFieldRef[];
 }): string {
   const lines = [
-    `Поставщик: ${input.name}`,
+    bold(`Поставщик: ${input.name}`),
     `Кому: ${input.address}`,
     `Тема: ${input.subject}`,
     '',
@@ -323,15 +324,18 @@ function supplierBlock(input: {
   if (input.omitted.length > 0) {
     lines.push(
       '',
-      `Не спрашиваю у этого поставщика, это уже есть в его карточке: ${labelsOf(input.omitted)}.`,
+      ...labelled(
+        'Не спрашиваю у этого поставщика, это уже есть в его карточке',
+        labelsOf(input.omitted),
+      ),
     );
   }
   if (input.blank.length > 0) {
     // Пустые поля в письмо не вошли: сотруднику - что можно дописать, если сведения есть.
     lines.push(
       '',
-      `В письме нет (не указано): ${labelsOf(input.blank)}. ` +
-        'Допишите в текст, если эти сведения есть.',
+      ...labelled('В письме нет (не указано)', labelsOf(input.blank)),
+      'Допишите в текст, если эти сведения есть.',
     );
   }
   return lines.join('\n');
@@ -347,20 +351,24 @@ function closingNote(input: {
   const lines = [
     'Письма я не отправляю: скопируйте текст и отправьте поставщику сами со своей почты.',
   ];
+  // Каждая пометка - отдельным абзацем.
   if (input.withoutContact.length > 0) {
     lines.push(
+      '',
       'Нет пригодного адреса почты у поставщиков: ' +
         `${input.withoutContact.join(', ')}. Текст для них готов, адрес уточните и отправьте сами.`,
     );
   }
   if (input.webEmailSuppliers.length > 0) {
     lines.push(
+      '',
       `Адрес почты найден в интернете (${ENRICH_EMAIL_REVIEW_NOTE}), в карточке его нет: ` +
         `${input.webEmailSuppliers.join(', ')}. Убедитесь, что это нужная компания.`,
     );
   }
   if (!input.mailConnected) {
     lines.push(
+      '',
       'Почта не подключена: ответы поставщиков я прочитать не смогу, проверяйте статус по ' +
         'заявке вручную.',
     );

@@ -84,6 +84,8 @@ const OWNED_ROOT_FILES = [
   'legacy-tool-texts.ts',
   'legacy-tools.ts',
   'chat-hooks.ts',
+  // patch-188: разметка сообщений чата - жирные названия, перечни, пустые строки.
+  'chat-layout.ts',
   'config.ts',
   'eval.ts',
   'event-severity.ts',
