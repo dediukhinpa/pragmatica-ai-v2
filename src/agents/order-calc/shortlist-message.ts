@@ -123,7 +123,7 @@ const ENTRY_VIEWS: readonly EntryView[] = [
   { ...SHORT_VIEW, found: FOUND_SHORT, valueChars: 200 },
   { ...SHORT_VIEW, valueChars: 60 },
   { ...SHORT_VIEW, valueChars: 30, requiredChars: 420 },
-  { ...SHORT_VIEW, valueChars: 30, requiredChars: 420, hideTerms: true },
+  { ...SHORT_VIEW, valueChars: 30, requiredChars: 380, hideTerms: true },
 ];
 
 /** Как показывать строку. */

@@ -119,7 +119,10 @@ describe('условия сайта в строке', () => {
     expect(result.leadTime).toBe('5 дней');
     const text = entryLines(result, 0).join('\n');
     expect(text).toContain('Срок: 5 дней');
-    expect(text).toContain(`${SITE_TERMS_LABEL}: срок: «Срок доставки 3-7 рабочих дней.»`);
+    // Условия - пунктами под подписью; для проверки читаются одной строкой.
+    expect(text.replace(/:\n\s+• /gu, ': ')).toContain(
+      `${SITE_TERMS_LABEL}: срок: «Срок доставки 3-7 рабочих дней.»`,
+    );
     expect(text).toContain('оплата: «Оплатить можно наличными или по счёту для организаций.»');
     expect(text).toContain('мин. заказ: «Минимальная сумма заказа - 5000 руб.»');
     expect(text).toContain('ИЗ ИНТЕРНЕТА: alpha.test');
