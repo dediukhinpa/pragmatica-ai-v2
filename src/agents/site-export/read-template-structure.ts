@@ -49,7 +49,14 @@ const columnSchema = z.object({
 });
 
 const cellTextSchema = z.object({ ref: z.string(), text: z.string() });
-const rowsSchema = z.array(z.object({ row: z.number().int(), cells: z.array(cellTextSchema) }));
+/**
+ * Вид строки: `above_header` - пояснения над шапкой (служебная таблица, подсказки, образец
+ * набора), `example` - пример заполнения под шапкой. Ни то ни другое не шапка колонок.
+ */
+const rowKindSchema = z.enum(['above_header', 'example']);
+const rowsSchema = z.array(
+  z.object({ row: z.number().int(), kind: rowKindSchema, cells: z.array(cellTextSchema) }),
+);
 
 const outputSchema = z.object({
   workbookId: z.string(),
@@ -58,6 +65,10 @@ const outputSchema = z.object({
   sheets: z.array(z.string()),
   sheet: z.string(),
   headerRow: z.number().int(),
+  /** Где настоящая шапка и что такое строки выше неё: колонками считай только `columns`. */
+  headerRowNote: z.string(),
+  /** Сколько непустых строк над шапкой (их содержимое покажет includeExamples). */
+  aboveRowsCount: z.number().int(),
   columns: z.array(columnSchema),
   nameColumn: z.string().nullable(),
   skuColumn: z.string().nullable(),
@@ -75,6 +86,9 @@ const outputSchema = z.object({
   /** Для listColumn, которую не удалось найти или назвали неоднозначно. */
   listColumnProblem: z.string().optional(),
   aboveRows: rowsSchema.optional(),
+  /** Как читать aboveRows: это пояснения, не шапка и не данные. */
+  aboveRowsNote: z.string().optional(),
+  exampleRowsNote: z.string().optional(),
   exampleRows: rowsSchema.optional(),
   examplesTruncated: z.boolean().optional(),
 });
@@ -83,9 +97,24 @@ function clip(text: string): string {
   return text.length > CELL_TEXT_MAX ? `${text.slice(0, CELL_TEXT_MAX)}...` : text;
 }
 
-function showRows(rows: readonly TemplateRow[], limit: number): z.infer<typeof rowsSchema> {
+/** Пометка шапки для модели: строки выше неё - не колонки (решение общее, не под один файл). */
+export function headerRowNote(headerRow: number, aboveCount: number): string {
+  const base = `Шапка колонок - строка ${headerRow}; колонки - только поле columns.`;
+  if (aboveCount === 0) return base;
+  return (
+    `${base} Строки над шапкой (1-${headerRow - 1}) - пояснения для людей, а не колонки и ` +
+    'не данные: даже если там есть таблица со своими заголовками, шапкой она не является.'
+  );
+}
+
+function showRows(
+  rows: readonly TemplateRow[],
+  limit: number,
+  kind: z.infer<typeof rowKindSchema>,
+): z.infer<typeof rowsSchema> {
   return rows.slice(0, limit).map((row) => ({
     row: row.row,
+    kind,
     cells: row.cells.slice(0, EXAMPLE_CELLS_MAX).map((cell) => ({
       ref: cell.ref,
       text: clip(String(cell.date ?? cell.value ?? (cell.formula ? '(формула)' : ''))),
@@ -110,8 +139,10 @@ export const readTemplateStructure = defineTool<
     'ставит код) и допустимыми значениями списков. Короткие списки (до 40 значений) идут ' +
     'целиком, длинные сокращённо: для полного поиска задай listColumn и listFilter ' +
     '(подстрока). firstFreeRow - первая строка, куда писать новую позицию. includeExamples ' +
-    'покажет пояснения над шапкой и заполненные строки. Значения для колонок со списком ' +
-    'бери только из этих списков.',
+    'покажет пояснения над шапкой (aboveRows, kind above_header: служебная таблица для людей, ' +
+    'НЕ шапка и не колонки) и образцы под шапкой (kind example). Шапка - только строка ' +
+    'headerRow; колонки - только поле columns. Значения для колонок со списком бери только ' +
+    'из этих списков.',
   inputSchema,
   outputSchema,
   async execute(input, deps, context) {
@@ -151,6 +182,8 @@ export const readTemplateStructure = defineTool<
       sheets: structure.sheets,
       sheet: structure.sheet,
       headerRow: structure.headerRow,
+      headerRowNote: headerRowNote(structure.headerRow, structure.aboveRows.length),
+      aboveRowsCount: structure.aboveRows.length,
       columns,
       nameColumn: structure.nameColumn,
       skuColumn: structure.skuColumn,
@@ -177,8 +210,15 @@ export const readTemplateStructure = defineTool<
       }
     }
     if (input.includeExamples) {
-      out.aboveRows = showRows(structure.aboveRows, structure.aboveRows.length);
-      out.exampleRows = showRows(structure.exampleRows, EXAMPLE_ROWS_MAX);
+      out.aboveRows = showRows(structure.aboveRows, structure.aboveRows.length, 'above_header');
+      out.aboveRowsNote =
+        `Пояснения над шапкой (строки до ${structure.headerRow}), не данные и не колонки: ` +
+        'подсказки и образец набора для людей. Колонки берёшь только из columns; в эти строки ' +
+        'ничего не пишется.';
+      out.exampleRows = showRows(structure.exampleRows, EXAMPLE_ROWS_MAX, 'example');
+      out.exampleRowsNote =
+        'Образцы заполнения под шапкой: показывают формат значений, это не шапка и не ' +
+        'обязательные данные.';
       out.examplesTruncated =
         structure.examplesTruncated || structure.exampleRows.length > EXAMPLE_ROWS_MAX;
     }

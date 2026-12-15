@@ -1,0 +1,28 @@
+--- src/application/agents/site-export/prepare-clean-template.ts
++++ src/application/agents/site-export/prepare-clean-template.ts
+@@ -6,7 +6,7 @@
+ import { recordWorkOwner } from '@business-ai/core';
+ import { workSubject } from '../shared/work-owner.owned';
+ import type { SiteExportDeps } from './deps';
+-import { readSiteTemplate, TEMPLATE_NOT_FOUND } from './template-source';
++import { fileFingerprint, readSiteTemplate, TEMPLATE_NOT_FOUND } from './template-source';
+ import { newWorkbookId, requireWorkbook, saveWorkbook, TEMPLATE_WORKBOOK_MAX_BYTES } from './template-store';
+ import { summarizeStructure, workbookSummarySchema } from './template-summary';
+ 
+@@ -21,6 +21,8 @@
+   /** Ячейки, которые очистка не тронула (формулы, объединения): список ссылок. */
+   clearSkipped: z.array(z.string()).optional(),
+   summary: workbookSummarySchema.optional(),
++  /** Отпечаток шаблона с диска (до очистки): единственное основание говорить о версии. */
++  fingerprint: z.string().optional(),
+ });
+ 
+ /**
+@@ -82,6 +84,7 @@
+       clearedCells: cleared.cleared,
+       clearSkipped: cleared.skipped.map((item) => `${item.ref}: ${item.reason}`),
+       summary: summarizeStructure(structure),
++      fingerprint: fileFingerprint(template.bytes),
+     };
+   },
+ });
