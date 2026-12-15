@@ -590,11 +590,22 @@ export function mergeCandidates(
   const fromBase = (pair: { candidate: SupplierCandidate }): number =>
     Number(pair.candidate.supplierId !== undefined);
   pairs.sort((a, b) => fromBase(b) - fromBase(a));
+  // Одно название у нескольких карточек: строка канала без карточки ни к одной не клеится.
+  const cardsOfName = new Map<string, Set<string>>();
+  for (const { candidate } of pairs) {
+    if (candidate.supplierId === undefined) continue;
+    const name = normalizeSupplierName(candidate.name);
+    cardsOfName.set(name, (cardsOfName.get(name) ?? new Set()).add(candidate.supplierId));
+  }
   for (const { source, candidate } of pairs) {
     const normalized = normalizeSupplierName(candidate.name);
+    const doubtful =
+      source === 'telegram' &&
+      candidate.supplierId === undefined &&
+      (cardsOfName.get(normalized)?.size ?? 0) > 1;
     const supplierId =
       candidate.supplierId ??
-      byName.get(normalized)?.supplierId ??
+      (doubtful ? undefined : byName.get(normalized)?.supplierId) ??
       options.externalId(normalized);
     let group = groups.get(supplierId);
     if (group === undefined) {
@@ -630,7 +641,7 @@ export function mergeCandidates(
       };
       groups.set(supplierId, group);
     }
-    byName.set(normalized, group);
+    if (!doubtful) byName.set(normalized, group);
     group.sources.add(source);
     group.score = Math.max(group.score, candidate.score);
     group.fromBase ||= candidate.supplierId !== undefined;

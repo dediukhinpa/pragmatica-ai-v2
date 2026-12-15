@@ -30,6 +30,7 @@ import {
   namedSupplierEntries,
   type NamedSupplierOutcome,
 } from './named-suppliers';
+import { channelCardCandidates, withChannelCards } from '../../channel-cards';
 import { assertOrderOwner } from './order-access';
 import { orderShortlistPool, webShownCount } from './shortlist-compare';
 import { loadCompleteness, loadSourceResult, saveProposal } from './state';
@@ -353,8 +354,21 @@ export const buildShortlist = defineTool<
   }),
   async execute(input, deps, context) {
     await assertOrderOwner(deps, input.requestId, context);
-    const { statuses, results } = await sourceStatuses(deps, input.requestId, input.source);
+    const { statuses, results: found } = await sourceStatuses(
+      deps,
+      input.requestId,
+      input.source,
+    );
     const request = await deps.requests.get(input.requestId);
+    // Карточки базы для строк канала, которых поиск по базе не вернул.
+    const results = withChannelCards(
+      found,
+      await channelCardCandidates(
+        deps,
+        found,
+        request?.items.map((item) => item.name) ?? [],
+      ),
+    );
     // Поля формы нужны до слияния: «обязательно в X» из них задаёт локацию (order/2466).
     const completeness = await loadCompleteness(deps, input.requestId);
     const place = shortlistPlaceOf(

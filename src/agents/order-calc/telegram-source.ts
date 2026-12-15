@@ -31,6 +31,8 @@ import { externalQueryProblem, mapPool, requirementsForModel } from '@business-a
 import type { OrderCalcDeps } from './deps';
 import { filterRelevantPrices, type PriceRowsOfItem } from './price-relevance';
 import { saveSourceResult } from './state';
+import { linkChannelCards } from '../../channel-cards';
+import { leadTimeOrUndefined } from '../../kit/domain/lead-time';
 import { codeOf, webPricesFields, withTimeout } from './web-enrichment';
 
 /**
@@ -306,7 +308,7 @@ function pricesOf(
 
 /** Итог разбора одного поста: кандидат, пост без названия или сбой. */
 type PostOutcome =
-  | { kind: 'candidate'; candidate: SupplierCandidate; postDate: string }
+  | { kind: 'candidate'; candidate: SupplierCandidate; postDate: string; text: string }
   | { kind: 'dropped' }
   | { kind: 'failed' };
 
@@ -340,18 +342,21 @@ async function candidateOfPost(
     if (parsed === null) return { kind: 'dropped' };
     const { name, facts } = parsed;
     const contacts = webContactsLine(facts);
+    // Срок поста - свободный текст модели: рекламная фраза без срока не берётся.
+    const leadTime = leadTimeOrUndefined(facts.leadTime, deps.clock.now());
     const prices = pricesOf(facts, positions);
     const details = {
       ...(facts.city === undefined ? {} : { city: facts.city }),
       ...(contacts === undefined ? {} : { contacts }),
       ...(facts.email === undefined ? {} : { email: facts.email }),
-      ...(facts.leadTime === undefined ? {} : { leadTime: facts.leadTime }),
+      ...(leadTime === undefined ? {} : { leadTime }),
       ...(prices.length === 0 ? {} : { prices }),
     };
     const telegramFields = telegramFieldsOfCandidate(details);
     return {
       kind: 'candidate',
       postDate: post.date,
+      text,
       candidate: {
         name,
         reference: telegramReference(post.channel, post.messageId),
@@ -511,12 +516,17 @@ async function candidatesOfPosts(
   );
   const found = outcomes.flatMap((outcome) =>
     outcome.kind === 'candidate'
-      ? [{ candidate: outcome.candidate, postDate: outcome.postDate }]
+      ? [{ candidate: outcome.candidate, postDate: outcome.postDate, text: outcome.text }]
       : [],
   );
   // Цены канала проходят ту же проверку соответствия товара и отсев выбросов, что и прайсы
   // базы, прежде чем попасть в шорт-лист (ревью 216, п.2): «exact» ставит не разбор поста.
-  const candidates = await verifyChannelPrices(deps, context, request, found);
+  const verified = await verifyChannelPrices(deps, context, request, found);
+  // Карточка базы того же поставщика (по названию и домену сайта из поста).
+  const candidates = await linkChannelCards(
+    deps,
+    verified.map((candidate, index) => ({ candidate, text: found[index]?.text ?? '' })),
+  );
   const failed = outcomes.filter((outcome) => outcome.kind === 'failed').length;
   const dropped = outcomes.filter((outcome) => outcome.kind === 'dropped').length;
   // Только счётчики: тексты постов, названия и контакты в журнал не попадают.
