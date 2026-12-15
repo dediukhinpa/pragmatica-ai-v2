@@ -6,7 +6,7 @@ import { assertEmployeeChatTurn } from '@business-ai/core';
 import { recordWorkOwner } from '@business-ai/core';
 import { workSubject } from '../shared/work-owner.owned';
 import type { SiteExportDeps } from './deps';
-import { readSiteTemplate, TEMPLATE_NOT_FOUND } from './template-source';
+import { fileFingerprint, readSiteTemplate, TEMPLATE_NOT_FOUND } from './template-source';
 import {
   newWorkbookId,
   requireWorkbook,
@@ -26,6 +26,8 @@ const outputSchema = z.object({
   /** Ячейки, которые очистка не тронула (формулы, объединения): список ссылок. */
   clearSkipped: z.array(z.string()).optional(),
   summary: workbookSummarySchema.optional(),
+  /** Отпечаток шаблона с диска (до очистки): единственное основание говорить о версии. */
+  fingerprint: z.string().optional(),
 });
 
 /**
@@ -87,6 +89,7 @@ export const prepareCleanTemplate = defineTool<
       clearedCells: cleared.cleared,
       clearSkipped: cleared.skipped.map((item) => `${item.ref}: ${item.reason}`),
       summary: summarizeStructure(structure),
+      fingerprint: fileFingerprint(template.bytes),
     };
   },
 });

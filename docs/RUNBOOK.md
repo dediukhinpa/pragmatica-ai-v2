@@ -2354,6 +2354,9 @@ measure() {
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
     -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
     -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
+    -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro" \
+    -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro" \
+    -v "$SRC/src/agents/site-export/template-summary.ts:/app/project/src/agents/site-export/template-summary.ts:ro" \
     -v "$SRC/src/agents/site-export/template-store.ts:/app/project/src/agents/site-export/template-store.ts:ro" \
     -v "$SRC/src/agents/suppliers/pair-notes.ts:/app/project/src/agents/suppliers/pair-notes.ts:ro" \
     -v "$SRC/src/chat-form-file.ts:/app/project/src/chat-form-file.ts:ro" \
@@ -2752,6 +2755,9 @@ measure() {
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
     -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
     -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
+    -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro" \
+    -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro" \
+    -v "$SRC/src/agents/site-export/template-summary.ts:/app/project/src/agents/site-export/template-summary.ts:ro" \
     -v "$SRC/src/agents/site-export/template-store.ts:/app/project/src/agents/site-export/template-store.ts:ro" \
     -v "$SRC/src/agents/suppliers/pair-notes.ts:/app/project/src/agents/suppliers/pair-notes.ts:ro" \
     -v "$SRC/src/chat-form-file.ts:/app/project/src/chat-form-file.ts:ro" \
@@ -3105,6 +3111,9 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro"
   -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro"
   -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro"
+  -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro"
+  -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro"
+  -v "$SRC/src/agents/site-export/template-summary.ts:/app/project/src/agents/site-export/template-summary.ts:ro"
   -v "$SRC/src/agents/site-export/template-store.ts:/app/project/src/agents/site-export/template-store.ts:ro"
   -v "$SRC/src/agents/suppliers/pair-notes.ts:/app/project/src/agents/suppliers/pair-notes.ts:ro"
   -v "$SRC/src/chat-form-file.ts:/app/project/src/chat-form-file.ts:ro"

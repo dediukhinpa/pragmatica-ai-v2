@@ -5,6 +5,8 @@ import type { TemplateStructure } from '@business-ai/core';
 export const workbookSummarySchema = z.object({
   sheets: z.array(z.string()),
   headerRow: z.number().int(),
+  /** Сколько непустых строк над шапкой: это пояснения для людей, а не колонки и не данные. */
+  aboveHeaderRows: z.number().int(),
   /** Сколько колонок в шапке и сколько из них жёлтые (их заполняем по умолчанию). */
   columns: z.number().int(),
   yellowColumns: z.array(z.string()),
@@ -20,6 +22,7 @@ export function summarizeStructure(structure: TemplateStructure): WorkbookSummar
   return {
     sheets: structure.sheets,
     headerRow: structure.headerRow,
+    aboveHeaderRows: structure.aboveRows.length,
     columns: structure.headers.length,
     yellowColumns: structure.headers
       .filter((header) => header.yellow)

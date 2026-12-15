@@ -50,6 +50,13 @@ export interface ToolSummaryFamily {
   tools: readonly string[] | 'any';
   /** Признаки итога (по тексту в нижнем регистре, «ё» -> «е»). */
   patterns: readonly RegExp[];
+  /**
+   * Свой признак вместо `patterns` (по тексту в нижнем регистре, «ё» -> «е»). Для семейства
+   * `unconditional` вызовы хода итог не оправдывают: он подделка всегда, когда признак есть.
+   */
+  detect?: ((text: string) => boolean) | undefined;
+  /** Итог не оправдывается никакими вызовами хода (обещание без действия). */
+  unconditional?: boolean | undefined;
   /** Системный блок повтора: что вызвать. */
   forceText: string;
   /** Сотруднику, если и повтор без вызова. */
@@ -63,6 +70,46 @@ const COUNT = String.raw`\d+`;
  * сотрудника, его не ловим (окончание «-ли» отсечено).
  */
 const SENT_BY_ME = String.raw`(?:(?:отправ|высл|направ)ила?|(?:отправля|высыла)ла?)(?!\p{L})`;
+
+/**
+ * Обещание действия в конце хода (решение 15.12, бой: «проверю структуру заново» - и ход
+ * кончился без вызова). Глаголы первого лица будущего времени и «сейчас <делаю>».
+ */
+const PROMISE_VERB =
+  String.raw`(?:проверю|перепроверю|посмотрю|перечитаю|прочитаю|открою|заполню|сделаю|` +
+  String.raw`подготовлю|соберу|найду|запишу|выполню|займусь|попробую|разберусь|пересоберу|` +
+  String.raw`загляну|вызову|повторю|исправлю|уточню|сверю|продолжу|приступлю)`;
+const PROMISE_PRESENT = String.raw`(?:сейчас|теперь|заново)\s+(?:\p{L}+\s+){0,2}?` +
+  String.raw`(?:проверя|перепроверя|смотр|перечитыва|открыва|заполня|дела|пробу)ю`;
+const PROMISE_RE = new RegExp(
+  String.raw`(?<!\p{L})(?:${PROMISE_VERB}|приступаю|начинаю)(?!\p{L})|${PROMISE_PRESENT}`,
+  'u',
+);
+/** Условие или просьба к сотруднику: обещание зависит от него, это не пустое обещание. */
+const PROMISE_CONDITION_RE = new RegExp(
+  String.raw`(?<!\p{L})(?:если|после|когда|как\s+только|пока|подтвердите|пришлите|напишите|` +
+    String.raw`скажите|ответьте|уточните|дайте|жду)(?!\p{L})`,
+  'u',
+);
+
+/** Последнее предложение текста (по знакам конца и переносам строки), без пробелов по краям. */
+function lastSentence(text: string): { sentence: string; question: boolean } {
+  const trimmed = text.trim();
+  const parts = trimmed.split(/(?<=[.!?…])\s+|\n+/u).filter((part) => part.trim() !== '');
+  const sentence = (parts[parts.length - 1] ?? '').trim();
+  return { sentence, question: trimmed.endsWith('?') || sentence.endsWith('?') };
+}
+
+/**
+ * Ход кончается обещанием действия без вопроса к сотруднику. Смотрим только последнее
+ * предложение: промежуточное «проверю» в отчёте о сделанном - не обещание.
+ */
+export function endsWithPromise(text: string): boolean {
+  const { sentence, question } = lastSentence(text);
+  if (question || sentence === '') return false;
+  if (PROMISE_CONDITION_RE.test(sentence)) return false;
+  return PROMISE_RE.test(sentence);
+}
 
 /** Семейства итогов проекта. Признаки сняты с реальных итогов (сообщения кода и ответы модели). */
 export const TOOL_SUMMARY_FAMILIES: readonly ToolSummaryFamily[] = [
@@ -162,6 +209,24 @@ export const TOOL_SUMMARY_FAMILIES: readonly ToolSummaryFamily[] = [
       'Не получилось выполнить действие: ответ был собран без него. Повторите, пожалуйста, ' +
       'запрос.',
   },
+  {
+    // Решение 15.12 (общее правило для всех агентов): ход не кончается обещанием «проверю»,
+    // «сейчас сделаю». Либо вызов инструмента, либо вопрос сотруднику. Вызовы хода не
+    // оправдывают: обещание в последнем предложении после любых вызовов остаётся пустым.
+    id: 'promise',
+    tools: 'any',
+    unconditional: true,
+    patterns: [],
+    detect: endsWithPromise,
+    forceText:
+      'Прошлый ответ этого хода НЕ показан сотруднику: он закончился обещанием («проверю», ' +
+      '«сейчас сделаю») без действия, а после обещания ход заканчивается. Сделай это действие ' +
+      'сейчас в этом же ходе: вызови нужный инструмент. Не можешь продолжить - задай ' +
+      'сотруднику один конкретный вопрос, чего не хватает. Обещаний без вызова не пиши.',
+    failText:
+      'Не получилось довести работу до действия: ответ остановился на обещании. Напишите ' +
+      '«продолжи» или уточните, что именно сделать.',
+  },
 ];
 
 /** Нормализация итога для признаков: регистр и «ё». */
@@ -176,13 +241,19 @@ export function fakeSummaryFamily(
   families: readonly ToolSummaryFamily[] = TOOL_SUMMARY_FAMILIES,
 ): ToolSummaryFamily | undefined {
   const text = normalized(output);
-  return families.find(
-    (family) => !justified(family, called) && family.patterns.some((p) => p.test(text)),
-  );
+  return families.find((family) => !justified(family, called) && matches(family, text));
+}
+
+/** Есть ли в нормализованном тексте признак итога семейства. */
+function matches(family: ToolSummaryFamily, text: string): boolean {
+  return family.detect === undefined
+    ? family.patterns.some((p) => p.test(text))
+    : family.detect(text);
 }
 
 /** Оправдан ли итог семейства вызовами хода. */
 function justified(family: ToolSummaryFamily, called: ReadonlySet<string>): boolean {
+  if (family.unconditional === true) return false;
   if (family.tools === 'any') return called.size > 0;
   return family.tools.some((tool) => called.has(tool));
 }
@@ -319,7 +390,10 @@ function fakeOf(
  * словами ни был ответ (patch-157: «новых нет» прошло мимо шаблонов).
  */
 function retryFailed(result: AgentRunResult, threadId: string, family: ToolSummaryFamily): boolean {
-  return checked(result) && !justified(family, calledIn(threadId));
+  if (!checked(result)) return false;
+  // Обещание: повтор прошёл, если больше не кончается обещанием (вызов или вопрос).
+  if (family.unconditional === true) return matches(family, normalized(result.output));
+  return !justified(family, calledIn(threadId));
 }
 
 /** Обязательное семейство хода по просьбе сотрудника; сбой чтения - без принуждения. */

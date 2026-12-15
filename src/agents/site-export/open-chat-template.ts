@@ -12,6 +12,7 @@ import {
   saveWorkbook,
   TEMPLATE_WORKBOOK_MAX_BYTES,
 } from './template-store';
+import { checkAgainstDisk, templateCheckSchema } from './template-source';
 import { summarizeStructure, workbookSummarySchema } from './template-summary';
 import { XLS_EXTENSION, isXlsName, xlsAsXlsx } from './xls-template';
 
@@ -35,6 +36,8 @@ const outputSchema = z.object({
   workbookId: z.string().optional(),
   fileName: z.string().optional(),
   summary: workbookSummarySchema.optional(),
+  /** Сверка с шаблоном на диске: без неё о «другой версии» говорить нельзя. */
+  templateCheck: templateCheckSchema.optional(),
   /** Предупреждения к результату (например, из нескольких xlsx взят последний). */
   warnings: z.array(z.string()).optional(),
 });
@@ -56,6 +59,8 @@ export const openChatTemplate = defineTool<
     'sendTemplateFile. name или index выбирают файл, если их в чате несколько; не заданы - ' +
     'берётся последний присланный xlsx и в warnings идёт предупреждение (не спрашивай до ' +
     'выдачи, вынеси его в итог). Старый .xls тоже открывается (код переводит его в xlsx). ' +
+    'templateCheck сверяет файл с шаблоном на диске: «другая версия» можно говорить только ' +
+    'при diskTemplate=differs. ' +
     'Другие форматы (pdf, docx, фото) читай ' +
     'readChatAttachments: это материал по позициям, а не шаблон.',
   inputSchema,
@@ -117,6 +122,7 @@ export const openChatTemplate = defineTool<
     }
     let bytes = file.bytes;
     let fileName = file.name;
+    const convertedFromXls = isXlsName(file.name);
     if (isXlsName(file.name)) {
       const converted = await xlsAsXlsx(deps, file.name, file.bytes);
       if (!converted.ok) return { status: 'not_xlsx', fileName: file.name, message: converted.message };
@@ -157,6 +163,7 @@ export const openChatTemplate = defineTool<
       workbookId,
       fileName,
       summary: summarizeStructure(structure),
+      templateCheck: await checkAgainstDisk(deps, bytes, !convertedFromXls),
       ...(warnings.length === 0 ? {} : { warnings }),
     };
   },
