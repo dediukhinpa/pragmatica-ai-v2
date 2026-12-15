@@ -388,6 +388,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Дополнение с сайтов и запас времени хода: список уходит и без них, с пометкой.
   shortlist_web_details: 'info',
   shortlist_web_details_failed: 'warning',
+  shortlist_site_product: 'info',
   // patch-147: SUPPLIER_DIGEST_SHORTLIST включён, а схема v2 не собрана - прежнее чтение.
   shortlist_site_scheme_missing: 'warning',
   shortlist_time_reserve: 'warning',

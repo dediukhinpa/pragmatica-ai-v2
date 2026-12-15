@@ -1,12 +1,14 @@
 import {
   WEB_FETCH_RATE_LIMITED,
   WebSearchLimiter,
+  isWebSearchLimited,
   mapPool,
   registrableDomain,
   runAuditedWebPageRead,
+  runAuditedWebSearch,
   runAuditedWebUrlRead,
 } from '@business-ai/core';
-import type { ToolContext, WebPage } from '@business-ai/core';
+import type { ToolContext, WebPage, WebPageReader } from '@business-ai/core';
 import {
   EXTERNAL_SUPPLIER_PREFIX,
   industryDomainsOf,
@@ -20,7 +22,7 @@ import { codeOf } from './agents/order-calc/web-enrichment';
 import { siteHostOf } from './agents/order-calc/web-page-facts';
 import { articleLinkOnSite, articleSiteDomain } from './kit/domain/article-link';
 import type { MarketPriceSample, SiteStock } from './kit/domain/market-price';
-import { SHORTLIST_MAX_SIZE, type ShortlistEntry } from './kit/domain/shortlist';
+import { SHORTLIST_MAX_SIZE, type ShortlistEntry, webPricesOf } from './kit/domain/shortlist';
 import {
   technologiesOf,
   type OfferingRequest,
@@ -48,12 +50,14 @@ import {
   type QuoteOptions,
   type QuoteSubject,
 } from './page-quotes';
+import { ProductSite, productSummary, termsFound } from './site-product';
 import { leadFindingsOf, pickLeadFindings } from './lead-time-extract';
 import {
   leadLinesOf,
   readLeadTimeSite,
   type LeadOnPage,
   type LeadSiteResult,
+  type LeadSiteStatus,
 } from './lead-time-site';
 import {
   BLOCKED_SITE_CACHE_TTL_MS,
@@ -97,6 +101,21 @@ export const DETAILS_SUPPLIERS_PER_TURN = DETAILS_LISTS_PER_TURN * SHORTLIST_MAX
  * чтений; 5 при десяти строках - те же два круга, поэтому полный показ укладывается в то же время.
  */
 const DETAILS_CONCURRENCY = 5;
+/** Исходы чтения сайта, после которых карточка товара не ищется. */
+const SITE_CLOSED: ReadonlySet<LeadSiteStatus> = new Set([
+  'unread',
+  'parked',
+  'broken',
+  'robots',
+]);
+/** Время на карточку товара и разделы условий одного поставщика, мс. */
+export const PRODUCT_SITE_BUDGET_MS = 15_000;
+/** Позиций заявки, под которые ищется карточка: берётся первая найденная. */
+const PRODUCT_POSITIONS_MAX = 2;
+/** Поисков по домену на поставщика: карточка товара и разделы условий. */
+export const SITE_SEARCHES_PER_SUPPLIER = 2;
+/** Сколько адресов берётся из одного поиска по домену. */
+const SITE_SEARCH_HITS = 5;
 /**
  * Страниц других сайтов на сотрудника за окно лимитера (10 минут) при проверке строк, x10 от
  * платформенных 60 (решение владельца 14.12).
@@ -205,6 +224,8 @@ export interface ShortlistDetailsSettings {
    * роботов, свой предел времени поставщика. Нет - прежнее чтение платформы.
    */
   siteScheme?: SupplierDigestScheme | undefined;
+  /** Читатель карт сайта: по ним ищется карточка товара; нет - по ссылкам главной и поиску. */
+  sitemapReader?: WebPageReader | undefined;
 }
 
 /** Чего не хватает в строке. */
@@ -224,6 +245,25 @@ interface Target {
   links: boolean;
   /** Проверяется остаток артикулов на сайте, в том числе названный прайсом. */
   stock: boolean;
+  /** Нет ни цены, ни ссылки: на сайте поставщика ищется карточка товара под позицию. */
+  product: boolean;
+}
+
+/**
+ * Нужна ли строке карточка товара с сайта: у неё нет цены и ссылки на товар, и она не только
+ * про нанесение (это услуга, а не товар).
+ */
+function productWanted(entry: ShortlistEntry, wanted: OfferingRequest): boolean {
+  const kinds = entry.kinds ?? [];
+  return (
+    wanted.products.length > 0 &&
+    !(kinds.length === 1 && kinds[0] === 'branding') &&
+    (entry.prices ?? []).length === 0 &&
+    webPricesOf(entry).length === 0 &&
+    !(entry.articles ?? []).some((article) => article.link !== undefined) &&
+    // Уже найденная карточка повторно не ищется (файл карточек дозаполняет тот же список).
+    !(entry.webDetails ?? []).some((detail) => detail.kind === 'product')
+  );
 }
 
 /**
@@ -753,6 +793,9 @@ interface Run {
   pageReads: WebSearchLimiter | undefined;
   inns: ReadonlyMap<string, string>;
   leadCache: LeadSiteCache;
+  sitemapReader: WebPageReader | undefined;
+  /** Платные поиски по домену за карточкой товара и разделами условий: не больше за ход. */
+  siteSearches: { left: number };
   /** Свой счётчик чтений карточек артикулов ради остатка. */
   cardReads: WebSearchLimiter;
 }
@@ -931,13 +974,125 @@ function leadDetailsOf(
   );
 }
 
+/** Адреса из поиска по домену; лимит исчерпан - поиски хода кончаются, сбой - пусто. */
+async function searchOnSite(
+  run: Run,
+  context: ToolContext,
+  query: string,
+  domain: string,
+  onLimited: () => void,
+): Promise<string[]> {
+  const { deps, siteSearches } = run;
+  if (siteSearches.left <= 0) {
+    onLimited();
+    return [];
+  }
+  // Списывается до await: параллельные поставщики не превысят предел хода.
+  siteSearches.left -= 1;
+  try {
+    const { hits } = await runAuditedWebSearch(deps, context, query, {
+      limit: SITE_SEARCH_HITS,
+      siteDomain: domain,
+    });
+    return hits.map((hit) => hit.url);
+  } catch (error) {
+    if (context.signal?.aborted === true) throw error;
+    if (isWebSearchLimited(error)) {
+      siteSearches.left = 0;
+      onLimited();
+    }
+    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    return [];
+  }
+}
+
+/** Что нашлось на сайте под позицию: цитаты карточки товара и разделов условий. */
+interface SiteFinds {
+  product: WebDetail[];
+  terms: WebDetail[];
+}
+
+/**
+ * Карточка товара и, если чтение разделов не дало доставки и оплаты, сами эти разделы - по
+ * картам сайта, иначе поиском по домену. Всё в момент запроса, в пределах своего времени.
+ */
+async function findOnSite(
+  run: Run,
+  host: string,
+  { entry, product: wantsProduct }: Target,
+  lead: LeadSiteResult,
+  checkedAt: string,
+  onLimited: () => void,
+): Promise<SiteFinds> {
+  const { deps, context } = run;
+  const finds: SiteFinds = { product: [], terms: [] };
+  const wantsTerms = !(lead.terms ?? []).some((term) => term.kind !== 'minOrder');
+  if (!wantsProduct && !wantsTerms) return finds;
+  const reads = new AbortController();
+  const timeout = setTimeout(
+    () => reads.abort(new Error(SITE_READS_DONE)),
+    PRODUCT_SITE_BUDGET_MS,
+  );
+  const signal =
+    context.signal === undefined ? reads.signal : AbortSignal.any([context.signal, reads.signal]);
+  const bounded: ToolContext = { ...context, signal };
+  const site = new ProductSite({
+    host: cancelAwareHost(deps, reads.signal),
+    sitemapReader: run.sitemapReader,
+    search: (query, domain) => searchOnSite(run, bounded, query, domain, onLimited),
+    context: bounded,
+    siteHost: host,
+  });
+  try {
+    if (wantsProduct) {
+      for (const name of run.wanted.products.slice(0, PRODUCT_POSITIONS_MAX)) {
+        const found = await site.product(name, run.wanted.technology);
+        if (found === undefined) continue;
+        const { url, lead: term } = found;
+        if (url.length > WEB_DETAIL_URL_MAX_CHARS) continue;
+        const quote = productSummary(found).slice(0, WEB_DETAIL_MAX_CHARS);
+        finds.product.push({ kind: 'product', quote, url, checkedAt });
+        if (term !== undefined) {
+          finds.product.push(leadDetail({ finding: term, url }, checkedAt));
+        }
+        break;
+      }
+    }
+    if (wantsTerms) {
+      const found = termsFound(await site.termsPages());
+      const listed = termDetails(
+        { status: 'read', found: [], pages: 0, terms: found.terms },
+        entry,
+        checkedAt,
+      );
+      finds.terms.push(...listed);
+      if (found.lead !== undefined && lead.found.length === 0) {
+        finds.terms.push(leadDetail(found.lead, checkedAt));
+      }
+    }
+  } catch (error) {
+    if (context.signal?.aborted === true) throw error;
+    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+  } finally {
+    clearTimeout(timeout);
+    if (site.limited) onLimited();
+    // Только числа: без названий и адресов.
+    deps.log?.('shortlist_site_product', {
+      reads: site.reads,
+      searches: site.searches,
+      found: finds.product.length > 0,
+    });
+  }
+  return finds;
+}
+
 /**
  * Проверить одного поставщика. Найденное сразу уходит в `save` и `saveLinks`: если время выйдет
  * на отраслевых сайтах, найденное на сайте поставщика не пропадёт. Возвращает, помешал ли лимит.
  */
 async function checkSupplier(
   run: Run,
-  { entry, needs, links, stock }: Target,
+  target: Target,
   save: (details: readonly WebDetail[]) => void,
   saveLinks: (found: ArticleLinks) => void,
   saveStock: (found: ArticleStock) => void,
@@ -946,6 +1101,7 @@ async function checkSupplier(
   onSearched: (outcomes: SearchOutcomes) => void,
 ): Promise<boolean> {
   const { deps, context, industry } = run;
+  const { entry, needs, links, stock } = target;
   const checkedAt = deps.clock.now().toISOString();
   const company = namePattern(entry.name);
   const found: WebDetail[] = [];
@@ -986,6 +1142,14 @@ async function checkSupplier(
     return limited;
   }
   if (lead?.status === 'limited') limited = true;
+  // Защита от роботов, заглушка, запрет robots.txt и мёртвый домен дальше не обходятся.
+  if (site !== undefined && !SITE_CLOSED.has(site.status)) {
+    const finds = await findOnSite(run, host, target, site, checkedAt, onLimited);
+    // Срок с карточки товара точнее общего срока сайта: он идёт первым.
+    found.unshift(...finds.product);
+    found.push(...finds.terms.filter((detail) => !found.some((own) => own.kind === detail.kind)));
+    save(found);
+  }
   // Заглушку узнала схема (защита от роботов, оболочка): её пометка точнее общей «не прочитан».
   let schemeBlocked: SiteBlock | undefined;
   const onBlocked = (block: SiteBlock): void => {
@@ -1087,6 +1251,9 @@ export function createShortlistWebDetails(
   // Поисков на ход - столько, сколько нужно потолку поставщиков: свой предел их не урезает.
   const searchesInTurn = new TurnAllowance(DETAILS_SUPPLIERS_PER_TURN * searchesPerSupplier);
   const leadCache = new LeadSiteCache();
+  const siteSearchesInTurn = new TurnAllowance(
+    DETAILS_SUPPLIERS_PER_TURN * SITE_SEARCHES_PER_SUPPLIER,
+  );
   // Защита от цикла остаётся: за ход не больше, чем нужно потолку поставщиков. Общий счётчик
   // чтений по адресу не годится: 10 строк по 2 страницы плюс чтения пополнения базы того же
   // хода его исчерпывали, и последние строки выходили с «проверка прервана».
@@ -1112,9 +1279,10 @@ export function createShortlistWebDetails(
       const links = linksWanted(entry);
       const stock = stockWanted(entry);
       const terms = ownHostOf(deps, entry) !== '';
+      const product = terms && productWanted(entry, wanted);
       return needs.length === 0 && !links && !stock && !terms
         ? []
-        : [{ entry, needs, links, stock }];
+        : [{ entry, needs, links, stock, product }];
     });
     // Строки, которым искать нечего: отчёт о них тоже нужен.
     const aimed = new Set(targets.map(({ entry }) => entry.supplierId));
@@ -1158,6 +1326,10 @@ export function createShortlistWebDetails(
           inns,
           leadCache,
           cardReads,
+          sitemapReader: settings.sitemapReader,
+          siteSearches: {
+            left: siteSearchesInTurn.take(context, queue.length * SITE_SEARCHES_PER_SUPPLIER),
+          },
         };
         return mapPool(queue, DETAILS_CONCURRENCY, async (target) => {
           const id = target.entry.supplierId;

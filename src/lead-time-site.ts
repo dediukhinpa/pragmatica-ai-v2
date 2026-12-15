@@ -400,6 +400,14 @@ async function readHome(
   return { failure: last };
 }
 
+/**
+ * Текст robots.txt построчно: читатель склеивает простой текст в одну строку (правила тогда не
+ * разбирались вовсе), исходное тело остаётся в `html`.
+ */
+export function robotsText(page: Pick<WebPage, 'text' | 'html'>): string {
+  return page.html ?? page.text;
+}
+
 /** robots.txt сайта; не прочитался - ограничений нет. */
 async function readRobots(
   host: WebPageReadHost,
@@ -407,7 +415,7 @@ async function readRobots(
   base: string,
 ): Promise<RobotsRule[]> {
   const read = await readOne(host, context, new URL('/robots.txt', base).href);
-  return 'page' in read ? robotsRules(read.page.text) : [];
+  return 'page' in read ? robotsRules(robotsText(read.page)) : [];
 }
 
 /**

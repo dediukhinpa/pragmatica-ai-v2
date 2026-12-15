@@ -42,6 +42,7 @@ import {
   WEB_HIT_CLASSIFY_THREAD_ID,
   WEB_QUERY_PLAN_THREAD_ID,
 } from '../kit/adapters/litellm/web-candidate-model';
+import { projectSitemapReader } from '../adapters/decoding-web-page-reader';
 import type { PragmatikaPorts } from '../ports';
 import { createShortlistWebDetails } from '../shortlist-web-details';
 import { createSupplierListFill } from '../supplier-list-fill';
@@ -178,7 +179,12 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
     if (project.SUPPLIER_DIGEST_SHORTLIST === 'true' && siteScheme === undefined) {
       services.log('shortlist_site_scheme_missing', {});
     }
-    orderCalc.webDetails = createShortlistWebDetails(orderCalc, { industry, siteScheme });
+    orderCalc.webDetails = createShortlistWebDetails(orderCalc, {
+      industry,
+      siteScheme,
+      // Карты сайта (в том числе объявленные в robots.txt): по ним ищется карточка товара.
+      sitemapReader: projectSitemapReader(services.webPageReader, input.config.webPageFetch),
+    });
   }
   // patch-167: дозаполнение показанного списка для файла карточек и досье - один порт, один
   // общий срок и один итог на заявку (повторный файл и досье сайты заново не читают).
