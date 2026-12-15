@@ -140,7 +140,7 @@ interface CardPrices {
  * поиск по базе поставщика не вернул: он берёт по позиции только самых дешёвых. Все такие
  * строки идут ещё и артикулами.
  */
-async function pricesOfCard(
+export async function pricesOfCard(
   deps: OrderCalcDeps,
   supplierId: string,
   positions: readonly string[],

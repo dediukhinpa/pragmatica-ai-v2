@@ -454,9 +454,14 @@ function webDetailText(detail: WebDetail, forModel: boolean): string {
 export function foundOnSites(entry: Entry, forModel = false): string[] {
   return FOUND_LABELS.flatMap(([kind, label]) =>
     webDetailsOfKind(entry.webDetails, kind).map(
-      (detail) => `${label}: ${webDetailText(detail, forModel)}`,
+      (detail) => `${label}: ${webDetailText(detail, forModel)}${linkOf(detail)}`,
     ),
   );
+
+  // Карточку товара сотрудник открывает по ссылке; в историю модели адрес не идёт.
+  function linkOf(detail: WebDetail): string {
+    return detail.kind === 'product' && !forModel ? ` ${detail.url}` : '';
+  }
 }
 
 /** Подпись поля с условиями заказа со страниц сайта поставщика. */
@@ -969,6 +974,7 @@ const FOUND_LABELS = [
   ['branding', 'нанесение'],
   // patch-160: описания артикула нет в прайсе - цитата с карточки товара на сайте поставщика.
   ['article', 'описание артикула'],
+  ['product', 'товар на сайте'],
 ] as const;
 /** Подпись ссылки на сайт. */
 const SITE_LABEL = 'Сайт';

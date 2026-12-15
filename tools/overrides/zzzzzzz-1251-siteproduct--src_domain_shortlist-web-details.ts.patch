@@ -1,0 +1,11 @@
+--- src/domain/shortlist-web-details.ts
++++ src/domain/shortlist-web-details.ts
+@@ -16,6 +16,8 @@
+   'contract',
+   'branding',
+   'article',
++  // Карточка товара, найденная на сайте поставщика под позицию: название, материал, цена.
++  'product',
+   // Условия заказа со страниц сайта (решение владельца 14.12): показываются своим полем.
+   'delivery',
+   'payment',

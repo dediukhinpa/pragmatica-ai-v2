@@ -14,6 +14,7 @@ import {
 import type { ToolContext, WebSearchHit } from '@business-ai/core';
 import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './agents/order-calc/deps';
 import { checkShownSites } from './agents/order-calc/site-check';
+import { channelCardCandidates, withChannelCards } from './channel-cards';
 import { withShortlistReasons } from './kit/domain/shortlist-reason';
 import { knowledgeSearch } from './agents/order-calc/search-sources';
 import { loadChoiceConfirmation, saveChoiceAsk } from './agents/order-calc/choice-confirmation';
@@ -320,6 +321,8 @@ interface Work {
   fields: Record<string, string>;
   /** Сохранённые результаты источников первой выдачи. */
   stored: SourceResult[];
+  /** Карточки базы для строк канала, которых поиск по базе не вернул. */
+  channelCards: SupplierCandidate[];
   shown: SupplierIdentitySet;
   shownIds: Set<string>;
   /**
@@ -462,10 +465,20 @@ function poolResults(work: Work): SourceResult[] {
   if (work.state.baseExtra !== undefined) all.push(work.state.baseExtra);
   if (work.state.webCache.candidates.length > 0) all.push(work.state.webCache);
   // Страница одного источника (patch-155): остальные в пул не входят и мест не занимают.
-  return all.filter((result) => isPoolResultOf(work.source, result)).map((result) => ({
+  const own = all.filter((result) => isPoolResultOf(work.source, result));
+  return withChannelCards(own, work.channelCards).map((result) => ({
     ...result,
     candidates: result.candidates.filter((candidate) => !isShown(work, candidate)),
   }));
+}
+
+/** Карточки строк канала по всему, что найдено: сохранённому и дополнительному запросу. */
+async function loadChannelCards(work: Work): Promise<void> {
+  work.channelCards = await channelCardCandidates(
+    work.deps,
+    [...work.stored, ...channelExtra(work)],
+    work.request.items.map((item) => item.name),
+  );
 }
 
 /** Слияние пула тем же правилом, что у первой выдачи: база, затем канал, затем интернет. */
@@ -554,6 +567,7 @@ function knownIdentities(work: Work): SupplierIdentitySet {
   const results = [...work.stored, ...channelExtra(work)];
   if (work.state.baseExtra !== undefined) results.push(work.state.baseExtra);
   results.push(work.state.webCache);
+  results.push({ source: 'knowledge', status: 'ok', candidates: work.channelCards });
   for (const result of results) {
     for (const candidate of result.candidates) known.add(candidateIdentity(candidate));
   }
@@ -786,6 +800,7 @@ async function buildPage(work: Work): Promise<PageBuild> {
   const wantsChannel = channelIsOn && usesSource(work.source, 'telegram');
   if (wantsChannel && state.telegramExtra === undefined && beforeWeb < count) {
     await askChannelOnce(work);
+    await loadChannelCards(work);
     merged = mergePool(work, poolResults(work));
   }
   let steps = 0;
@@ -1048,11 +1063,13 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       ...placeOfWork(request, fields, state.location),
       fields,
       stored: await loadStoredResults(deps, input.requestId),
+      channelCards: [],
       shown,
       shownIds: new Set(state.shownIds),
       supplyKind: proposal.supplyKind?.kind,
       source,
     };
+    await loadChannelCards(work);
     const built = await buildPage(work);
     // «Почему в списке» - по итоговым данным страницы, тем же правилом, что у первой выдачи.
     const contractSelection = isContractSelection(proposal.supplyKind?.kind);

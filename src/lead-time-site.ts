@@ -400,6 +400,14 @@ async function readHome(
   return { failure: last };
 }
 
+/**
+ * Текст robots.txt построчно для поиска страницы товара: читатель склеивает простой текст в одну
+ * строку, исходное тело остаётся в `html`. Чтение сроков этим не пользуется (решение владельца).
+ */
+export function robotsText(page: Pick<WebPage, 'text' | 'html'>): string {
+  return page.html ?? page.text;
+}
+
 /** robots.txt сайта; не прочитался - ограничений нет. */
 async function readRobots(
   host: WebPageReadHost,

@@ -2207,6 +2207,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
     -v "$SRC/src/agents/order-calc/site-check.ts:/app/project/src/agents/order-calc/site-check.ts:ro" \
+    -v "$SRC/src/agents/order-calc/telegram-source.ts:/app/project/src/agents/order-calc/telegram-source.ts:ro" \
     -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro" \
     -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro" \
     -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro" \
@@ -2332,6 +2333,8 @@ measure() {
     -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro" \
     -v "$SRC/src/shortlist-place.ts:/app/project/src/shortlist-place.ts:ro" \
     -v "$SRC/src/signature-block.ts:/app/project/src/signature-block.ts:ro" \
+    -v "$SRC/src/channel-cards.ts:/app/project/src/channel-cards.ts:ro" \
+    -v "$SRC/src/site-product.ts:/app/project/src/site-product.ts:ro" \
     -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro" \
     -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro" \
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
@@ -2371,6 +2374,7 @@ measure() {
     -v "$SRC/src/web-contact-blocks.ts:/app/project/src/web-contact-blocks.ts:ro" \
     -v "$SRC/src/web-contact-lines.ts:/app/project/src/web-contact-lines.ts:ro" \
     -v "$SRC/src/supplier-card-fill-write.ts:/app/project/src/supplier-card-fill-write.ts:ro" \
+    -v "$SRC/src/supplier-site-map.ts:/app/project/src/supplier-site-map.ts:ro" \
     -v "$SRC/src/supplier-site-owners.ts:/app/project/src/supplier-site-owners.ts:ro" \
     -v "$SRC/src/ports.ts:/app/project/src/ports.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
@@ -2601,6 +2605,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro" \
     -v "$SRC/src/agents/order-calc/site-check.ts:/app/project/src/agents/order-calc/site-check.ts:ro" \
+    -v "$SRC/src/agents/order-calc/telegram-source.ts:/app/project/src/agents/order-calc/telegram-source.ts:ro" \
     -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro" \
     -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro" \
     -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro" \
@@ -2726,6 +2731,8 @@ measure() {
     -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro" \
     -v "$SRC/src/shortlist-place.ts:/app/project/src/shortlist-place.ts:ro" \
     -v "$SRC/src/signature-block.ts:/app/project/src/signature-block.ts:ro" \
+    -v "$SRC/src/channel-cards.ts:/app/project/src/channel-cards.ts:ro" \
+    -v "$SRC/src/site-product.ts:/app/project/src/site-product.ts:ro" \
     -v "$SRC/src/supplier-list-format.ts:/app/project/src/supplier-list-format.ts:ro" \
     -v "$SRC/src/supplier-form-intent.ts:/app/project/src/supplier-form-intent.ts:ro" \
     -v "$SRC/src/supplier-industry-sites.ts:/app/project/src/supplier-industry-sites.ts:ro" \
@@ -2765,6 +2772,7 @@ measure() {
     -v "$SRC/src/web-contact-blocks.ts:/app/project/src/web-contact-blocks.ts:ro" \
     -v "$SRC/src/web-contact-lines.ts:/app/project/src/web-contact-lines.ts:ro" \
     -v "$SRC/src/supplier-card-fill-write.ts:/app/project/src/supplier-card-fill-write.ts:ro" \
+    -v "$SRC/src/supplier-site-map.ts:/app/project/src/supplier-site-map.ts:ro" \
     -v "$SRC/src/supplier-site-owners.ts:/app/project/src/supplier-site-owners.ts:ro" \
     -v "$SRC/src/ports.ts:/app/project/src/ports.ts:ro" \
     -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro" \
@@ -2950,6 +2958,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/shortlist-message.ts:/app/project/src/agents/order-calc/shortlist-message.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-xlsx.ts:/app/project/src/agents/order-calc/shortlist-xlsx.ts:ro"
   -v "$SRC/src/agents/order-calc/site-check.ts:/app/project/src/agents/order-calc/site-check.ts:ro"
+  -v "$SRC/src/agents/order-calc/telegram-source.ts:/app/project/src/agents/order-calc/telegram-source.ts:ro"
   -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro"
   -v "$SRC/src/agents/order-calc/web-hits.ts:/app/project/src/agents/order-calc/web-hits.ts:ro"
   -v "$SRC/src/agents/suppliers/address-columns.ts:/app/project/src/agents/suppliers/address-columns.ts:ro"
@@ -3082,6 +3091,8 @@ MOUNTS=(
   -v "$SRC/src/agents/documents/fill-template.ts:/app/project/src/agents/documents/fill-template.ts:ro"
   -v "$SRC/src/agents/documents/seller-seal.ts:/app/project/src/agents/documents/seller-seal.ts:ro"
   -v "$SRC/src/signature-block.ts:/app/project/src/signature-block.ts:ro"
+  -v "$SRC/src/channel-cards.ts:/app/project/src/channel-cards.ts:ro"
+  -v "$SRC/src/site-product.ts:/app/project/src/site-product.ts:ro"
   -v "$SRC/src/kit/adapters/http/http-contract-amender.ts:/app/project/src/kit/adapters/http/http-contract-amender.ts:ro"
   -v "$SRC/src/kit/adapters/litellm/shortlist-model-comparer.ts:/app/project/src/kit/adapters/litellm/shortlist-model-comparer.ts:ro"
   -v "$SRC/src/kit/domain/errors.owned.ts:/app/project/src/kit/domain/errors.owned.ts:ro"
@@ -3114,6 +3125,7 @@ MOUNTS=(
   -v "$SRC/src/web-contact-blocks.ts:/app/project/src/web-contact-blocks.ts:ro"
   -v "$SRC/src/web-contact-lines.ts:/app/project/src/web-contact-lines.ts:ro"
   -v "$SRC/src/supplier-card-fill-write.ts:/app/project/src/supplier-card-fill-write.ts:ro"
+  -v "$SRC/src/supplier-site-map.ts:/app/project/src/supplier-site-map.ts:ro"
   -v "$SRC/src/supplier-site-owners.ts:/app/project/src/supplier-site-owners.ts:ro"
   -v "$SRC/src/ports.ts:/app/project/src/ports.ts:ro"
   -v "$SRC/src/template-blank-tags.ts:/app/project/src/template-blank-tags.ts:ro"

@@ -154,7 +154,7 @@ const TRANSLIT_ALT: Readonly<Record<string, string>> = {
   щ: 'shch',
 };
 
-function transliterate(word: string, alt: boolean): string {
+export function transliterate(word: string, alt: boolean): string {
   return Array.from(word)
     .map((char) => (alt ? (TRANSLIT_ALT[char] ?? TRANSLIT[char]) : TRANSLIT[char]) ?? char)
     .join('');
