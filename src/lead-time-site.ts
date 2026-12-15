@@ -401,8 +401,8 @@ async function readHome(
 }
 
 /**
- * Текст robots.txt построчно: читатель склеивает простой текст в одну строку (правила тогда не
- * разбирались вовсе), исходное тело остаётся в `html`.
+ * Текст robots.txt построчно для поиска страницы товара: читатель склеивает простой текст в одну
+ * строку, исходное тело остаётся в `html`. Чтение сроков этим не пользуется (решение владельца).
  */
 export function robotsText(page: Pick<WebPage, 'text' | 'html'>): string {
   return page.html ?? page.text;
@@ -415,7 +415,7 @@ async function readRobots(
   base: string,
 ): Promise<RobotsRule[]> {
   const read = await readOne(host, context, new URL('/robots.txt', base).href);
-  return 'page' in read ? robotsRules(robotsText(read.page)) : [];
+  return 'page' in read ? robotsRules(read.page.text) : [];
 }
 
 /**
