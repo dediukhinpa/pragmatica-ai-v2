@@ -4,7 +4,14 @@ import type { WebPage } from '@business-ai/core';
 import { foundOnSites, leadTimeText } from '../../src/agents/order-calc/shortlist-message';
 import type { ShortlistEntry } from '../../src/kit/domain/shortlist';
 import { createShortlistWebDetails } from '../../src/shortlist-web-details';
-import { ProductSite, productOfPage, productSummary, termsFound } from '../../src/site-product';
+import {
+  PRODUCT_SITEMAPS_MAX,
+  ProductSite,
+  SITEMAPS_BUDGET_MS,
+  productOfPage,
+  productSummary,
+  termsFound,
+} from '../../src/site-product';
 import { buildDiscoveryWorld, employeeContext } from './supplier-discovery-support';
 
 /**
@@ -54,12 +61,14 @@ function site(
   urls: Record<string, WebPage>,
   search?: (query: string, domain: string) => Promise<readonly string[]>,
   withMaps = true,
+  now?: () => number,
 ): ProductSite {
   const reader = new MemoryWebPageReader({}, urls);
   return new ProductSite({
     host: { webPageReader: reader },
     ...(withMaps ? { sitemapReader: reader } : {}),
     ...(search === undefined ? {} : { search }),
+    ...(now === undefined ? {} : { now }),
     context: employeeContext(),
     siteHost: HOST,
   });
@@ -96,6 +105,15 @@ describe('карточка товара', () => {
     expect(shop.searches).toBe(1);
   });
 
+  test('разметка Product: JSON-LD и обратный порядок атрибутов', () => {
+    const ld =
+      '<h1>Ваза для цветов стеклянная</h1><script type="application/ld+json">' +
+      '{"@type":"Product","offers":{"price":"312","priceCurrency":"RUB"}}</script>';
+    expect(productOfPage(page(CARD, ld), ['ваз'], ['стекло'])?.price).toBe(312);
+    const meta = '<h1>Ваза</h1><meta content="99.50" itemprop="price">';
+    expect(productOfPage(page(CARD, meta), ['ваз'], [])?.price).toBe(99.5);
+  });
+
   test('список товаров и страница без товара карточкой не служат', () => {
     const price = (_: unknown, i: number): string => `<meta itemprop="price" content="${i}0">`;
     const prices = Array.from({ length: 9 }, price);
@@ -112,6 +130,69 @@ describe('карточка товара', () => {
     expect(found.terms).toEqual([
       { kind: 'delivery', quote: 'Доставка по всей России транспортной компанией.', url },
     ]);
+  });
+});
+
+/** Сайт с заданными телами по адресу поверх карточки и главной. */
+function custom(bodies: Record<string, string>): Record<string, WebPage> {
+  const base = pages();
+  const own = Object.entries(bodies).map(([url, body]) => [url, page(url, body)] as const);
+  return {
+    [CARD]: base[CARD]!,
+    'https://shop.test/': base['https://shop.test/']!,
+    ...Object.fromEntries(own),
+  };
+}
+
+const index = (...urls: string[]): string =>
+  `${XML_HEAD}<sitemapindex>${urls.map((url) => `<sitemap><loc>${url}</loc></sitemap>`).join('')}` +
+  '</sitemapindex>';
+
+describe('карты любого сайта', () => {
+  const searched = async (): Promise<readonly string[]> => [CARD];
+
+  test('товарная карта с посторонним именем, объявлена в индексе', async () => {
+    const shop = site(
+      custom({
+        'https://shop.test/robots.txt': 'Sitemap: https://shop.test/x/main.xml',
+        'https://shop.test/x/main.xml': index('https://shop.test/x/data-17.xml'),
+        'https://shop.test/x/data-17.xml': urlset(CARD),
+      }),
+    );
+    expect((await shop.product('Ваза фарфоровая', ''))?.url).toBe(CARD);
+    expect(shop.searches).toBe(0);
+  });
+
+  test('карт нет вовсе - поиск по домену', async () => {
+    const shop = site(custom({}), searched);
+    expect((await shop.product('Ваза фарфоровая', ''))?.url).toBe(CARD);
+    expect(shop.searches).toBe(1);
+  });
+
+  const HUGE = Array.from({ length: 300 }, (_, i) => `https://shop.test/items-${i}.xml`);
+  const hugeSite = (): Record<string, WebPage> =>
+    custom({
+      'https://shop.test/robots.txt': 'Sitemap: https://shop.test/sitemap.xml',
+      'https://shop.test/sitemap.xml': index(...HUGE),
+      ...Object.fromEntries(
+        HUGE.map((url, i) => [url, urlset(`https://shop.test/item/${i}-stul`)]),
+      ),
+    });
+
+  test('огромный индекс: число чтений ограничено, дальше поиск по домену', async () => {
+    const shop = site(hugeSite(), searched);
+    expect((await shop.product('Ваза фарфоровая', ''))?.url).toBe(CARD);
+    // robots.txt, карты, главная и найденная карточка.
+    expect(shop.reads).toBe(PRODUCT_SITEMAPS_MAX + 3);
+  });
+
+  test('огромный индекс: время на карты вышло - поиск всё равно идёт', async () => {
+    let clock = 0;
+    const tick = (): number => (clock += SITEMAPS_BUDGET_MS / 2);
+    const shop = site(hugeSite(), searched, true, tick);
+    expect((await shop.product('Ваза фарфоровая', ''))?.url).toBe(CARD);
+    expect(shop.reads).toBeLessThan(PRODUCT_SITEMAPS_MAX);
+    expect(shop.searches).toBe(1);
   });
 });
 

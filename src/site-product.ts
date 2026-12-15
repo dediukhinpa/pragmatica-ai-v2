@@ -23,9 +23,11 @@ import { queryStems, transliterate } from './supplier-site-map';
  */
 
 /** Сколько файлов карты сайта читается у одного сайта. */
-export const PRODUCT_SITEMAPS_MAX = 4;
-/** Адресов из карт сайта не больше. */
-const SITEMAP_URLS_MAX = 5000;
+export const PRODUCT_SITEMAPS_MAX = 6;
+/** Время на карты: дальше очередные не читаются, чтобы осталось на поиск по домену, мс. */
+export const SITEMAPS_BUDGET_MS = 7_000;
+/** Адресов из одного файла карты не больше (предел формата); общего предела на сайт нет. */
+const SITEMAP_URLS_PER_FILE_MAX = 50_000;
 /** Сколько страниц-кандидатов читается с карты или главной и столько же - из поиска. */
 export const PRODUCT_PAGES_MAX = 3;
 /** Сколько разделов условий читается по карте сайта или поиску. */
@@ -46,6 +48,8 @@ const OUT_OF_STOCK_TEXT = /(?<!\p{L})(?:нет\s+в\s+наличии|распр�
 const PRICE_META = new RegExp(
   '(?:itemprop=["\'](?:price|lowPrice|highPrice)["\']|property=["\']product:price:amount["\'])' +
     '\\s+content=["\']([\\d\\s.,]{1,15})["\']' +
+    // Атрибуты микроразметки бывают и в обратном порядке.
+    '|content=["\']([\\d\\s.,]{1,15})["\']\\s+itemprop=["\'](?:price|lowPrice|highPrice)["\']' +
     '|"(?:price|lowPrice|highPrice)"\\s*:\\s*"?(\\d[\\d .]{0,11})',
   'giu',
 );
@@ -119,6 +123,26 @@ export interface ProductSearchInput {
   search?: ((query: string, domain: string) => Promise<readonly string[]>) | undefined;
   context: ToolContext;
   siteHost: string;
+  /** Часы для предела времени на карты (в тестах - подмена). */
+  now?: (() => number) | undefined;
+}
+
+/**
+ * Очередь чтения карт. Товарные ли в карте адреса, видно только из неё самой, поэтому имя файла
+ * лишь подсказывает порядок: сначала похожие на товарные, и по одному файлу из каждой серии
+ * (`items-1`, `items-2`, …), чтобы большой индекс одной серии не занял все чтения.
+ */
+function readingOrder(urls: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return [...new Set(urls)]
+    .map((url, order) => {
+      const series = url.replace(/\d+/gu, '0');
+      const turn = seen.get(series) ?? 0;
+      seen.set(series, turn + 1);
+      return { url, order, turn, hint: SITEMAP_PRODUCT_NAME.test(decoded(url)) ? 0 : 1 };
+    })
+    .sort((a, b) => a.turn - b.turn || a.hint - b.hint || a.order - b.order)
+    .map((item) => item.url);
 }
 
 /** Открытый на этот вызов сайт: правила robots.txt и адреса карт. */
@@ -182,22 +206,21 @@ export class ProductSite {
       const reader = this.input.sitemapReader;
       if (reader === undefined) return [];
       await this.open();
-      const queue = [...new Set([...this.declared, new URL('/sitemap.xml', this.base).href])];
-      // Карта товаров важнее карты страниц: при пределе она читается первой.
-      const rank = (url: string): number => (SITEMAP_PRODUCT_NAME.test(decoded(url)) ? 0 : 1);
-      queue.sort((a, b) => rank(a) - rank(b));
+      const queue = readingOrder([...this.declared, new URL('/sitemap.xml', this.base).href]);
+      const now = this.input.now ?? Date.now;
+      const deadline = now() + SITEMAPS_BUDGET_MS;
       const seen = new Set<string>();
       const found = new Set<string>();
       let files = 0;
-      while (queue.length > 0 && files < PRODUCT_SITEMAPS_MAX) {
+      while (queue.length > 0 && files < PRODUCT_SITEMAPS_MAX && now() < deadline) {
         const url = queue.shift() ?? '';
         if (seen.has(url) || !this.allowed(url)) continue;
         seen.add(url);
         files += 1;
         const page = await this.read(url, reader);
         if (page === undefined) continue;
-        const map = parseSitemap(page.html ?? page.text, SITEMAP_URLS_MAX - found.size);
-        if (map.isIndex) queue.unshift(...[...map.urls].sort((a, b) => rank(a) - rank(b)));
+        const map = parseSitemap(page.html ?? page.text, SITEMAP_URLS_PER_FILE_MAX);
+        if (map.isIndex) queue.unshift(...readingOrder(map.urls));
         else for (const item of map.urls) found.add(item);
       }
       return [...found];
@@ -319,7 +342,8 @@ function pricesOf(html: string): number[] {
   if (OTHER_CURRENCY.test(html)) return [];
   const found = new Set<number>();
   for (const match of html.matchAll(PRICE_META)) {
-    const value = Number((match[1] ?? match[2] ?? '').replace(/\s/gu, '').replace(',', '.'));
+    const raw = match[1] ?? match[2] ?? match[3] ?? '';
+    const value = Number(raw.replace(/\s/gu, '').replace(',', '.'));
     if (Number.isFinite(value) && value > 0) found.add(value);
   }
   return [...found].sort((a, b) => a - b);
