@@ -10,6 +10,7 @@ describe('агент «Актуализация сайта (ИИ агент)»: 
       'openChatTemplate',
       'readTemplateStructure',
       'fillTemplateRows',
+      'transferTemplateRows',
       'sendTemplateFile',
       'computeSitePrice',
       'nameSitePhotos',

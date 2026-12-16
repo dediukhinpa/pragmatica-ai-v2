@@ -1,0 +1,10 @@
+--- tests/application/agents/site-export-scenarios.test.ts
++++ tests/application/agents/site-export-scenarios.test.ts
+@@ -10,6 +10,7 @@
+       'openChatTemplate',
+       'readTemplateStructure',
+       'fillTemplateRows',
++      'transferTemplateRows',
+       'sendTemplateFile',
+       'computeSitePrice',
+       'nameSitePhotos',

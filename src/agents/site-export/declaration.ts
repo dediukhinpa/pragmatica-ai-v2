@@ -14,6 +14,7 @@ import { SITE_CARD_ENRICH_PROMPT, buildSiteExportPrompt } from './prompt';
 import { reportExportToManager } from './report-to-manager';
 import { computeSitePrice } from './site-price';
 import { fillTemplateRows } from './fill-template-rows';
+import { transferTemplateRows } from './transfer-template-rows';
 import { nameSitePhotos } from './site-photo-names';
 import { openChatTemplate } from './open-chat-template';
 import { prepareCleanTemplate } from './prepare-clean-template';
@@ -62,6 +63,7 @@ export function createSiteExportAgent(options: SiteExportAgentOptions): AgentDec
       openChatTemplate,
       readTemplateStructure,
       fillTemplateRows,
+      transferTemplateRows,
       sendTemplateFile,
       computeSitePrice,
       nameSitePhotos,
