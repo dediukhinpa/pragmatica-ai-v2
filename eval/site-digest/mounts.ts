@@ -230,6 +230,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/template-blank.ts',
   'src/template-fill-report.ts',
   'src/unfilled-field-marker.ts',
+  'src/assembly/suspended-thread-release.ts',
   'src/agents/prices/intake-tools.ts',
   'src/agents/prices/price-sources.ts',
   'src/agents/prices/prompt.ts',
@@ -241,7 +242,6 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/assembly/model-format-retry.ts',
   'src/assembly/model-stream-diag.ts',
   'src/assembly/site-failure-salvage.ts',
-  'src/assembly/suspended-thread-release.ts',
 ];
 
 /** Корень проекта в образе app. */

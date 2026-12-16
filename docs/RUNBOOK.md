@@ -2384,6 +2384,7 @@ measure() {
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
+    -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
     -v "$SRC/src/agents/prices/intake-tools.ts:/app/project/src/agents/prices/intake-tools.ts:ro" \
     -v "$SRC/src/agents/prices/price-sources.ts:/app/project/src/agents/prices/price-sources.ts:ro" \
     -v "$SRC/src/agents/prices/prompt.ts:/app/project/src/agents/prices/prompt.ts:ro" \
@@ -2395,7 +2396,6 @@ measure() {
     -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro" \
     -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro" \
     -v "$SRC/src/assembly/site-failure-salvage.ts:/app/project/src/assembly/site-failure-salvage.ts:ro" \
-    -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2797,6 +2797,7 @@ measure() {
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
+    -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
     -v "$SRC/src/agents/prices/intake-tools.ts:/app/project/src/agents/prices/intake-tools.ts:ro" \
     -v "$SRC/src/agents/prices/price-sources.ts:/app/project/src/agents/prices/price-sources.ts:ro" \
     -v "$SRC/src/agents/prices/prompt.ts:/app/project/src/agents/prices/prompt.ts:ro" \
@@ -2808,7 +2809,6 @@ measure() {
     -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro" \
     -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro" \
     -v "$SRC/src/assembly/site-failure-salvage.ts:/app/project/src/assembly/site-failure-salvage.ts:ro" \
-    -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
 }
@@ -3165,6 +3165,7 @@ MOUNTS=(
   -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro"
   -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro"
   -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro"
+  -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro"
   -v "$SRC/src/agents/prices/intake-tools.ts:/app/project/src/agents/prices/intake-tools.ts:ro"
   -v "$SRC/src/agents/prices/price-sources.ts:/app/project/src/agents/prices/price-sources.ts:ro"
   -v "$SRC/src/agents/prices/prompt.ts:/app/project/src/agents/prices/prompt.ts:ro"
@@ -3176,7 +3177,6 @@ MOUNTS=(
   -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro"
   -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro"
   -v "$SRC/src/assembly/site-failure-salvage.ts:/app/project/src/assembly/site-failure-salvage.ts:ro"
-  -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro"
 )
 measure before-9 "${EVAL[@]}"
 measure after-147 "${EVAL[@]}" "${MOUNTS[@]}" -e SUPPLIER_DIGEST_AGENTIC=true
