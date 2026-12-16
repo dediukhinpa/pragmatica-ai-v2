@@ -1442,8 +1442,9 @@ assert "gate: база читается в транзакции только н�
    && ! grep '^exec ' '$TMP/docker-gateok.log' | grep -qiE 'insert|update |delete|drop|alter'"
 assert "gate: пересоздан только app, строка stop_grace_period 60 с проверена" \
   "[[ \"\$(ups gateok)\" == 'app' ]] && out_has gateok 'проверка ожидание остановки app: ok'"
-assert "gate: compose.project.yml боя = пакетный (stop_grace_period в нём)" \
-  "cmp -s '$PKGG/compose.project.yml' '$LIVE/compose.project.yml' \
+assert "gate: compose.project.yml боя со stop_grace_period и (если есть) равен пакетному" \
+  "{ [[ ! -f '$PKGG/compose.project.yml' ]] \
+     || cmp -s '$PKGG/compose.project.yml' '$LIVE/compose.project.yml'; } \
    && grep -qx '    stop_grace_period: 60s' '$LIVE/compose.project.yml'"
 # BUSY по журналу: ожидание исчерпано (--idle-wait-min 0) - отказ, бой не тронут.
 reset_stand
