@@ -141,7 +141,7 @@ describe('подтверждение вида изделия у строк пр�
     expect(asked).toHaveLength(0);
   });
 
-  test('«похожий» без совпадения категории и вида не ставится, судья его не спасает', async () => {
+  test('«похожий» без подтверждения: противоречащая категория убирает, общая оставляет в конце', async () => {
     const { checker, asked } = judge([]);
     deps.cardFit = checker;
     // Обобщённые случаи жалобы order/60 (названия компаний - синтетика): игрушка с одним
@@ -151,7 +151,12 @@ describe('подтверждение вида изделия у строк пр�
       row('s-wear', 'Безрукавки белые', 'analog'),
       row('s-print', 'На изделие L', 'analog'),
     ]);
-    expect(kept).toEqual([]);
+    // Игрушки (категории про другое) исключены; одежда и нанесение - общие категории: остаются
+    // без «тот же товар» (analog, товары не проверены), судья не нужен.
+    expect(kept.map((entry) => [entry.row.supplierId, entry.grade, entry.unverified])).toEqual([
+      ['s-wear', 'analog', true],
+      ['s-print', 'analog', true],
+    ]);
     expect(asked).toHaveLength(0);
   });
 
@@ -171,7 +176,9 @@ describe('подтверждение вида изделия у строк пр�
       row('s-wear', 'Безрукавки белые'),
       row('s-knit', 'Безрукавки белые'),
     ]);
-    expect(kept.map((entry) => entry.row.supplierId)).toEqual(['s-knit']);
-    expect(kept[0]?.grade).toBe('exact');
+    expect(kept.map((entry) => [entry.row.supplierId, entry.grade])).toEqual([
+      ['s-wear', 'analog'],
+      ['s-knit', 'exact'],
+    ]);
   });
 });
