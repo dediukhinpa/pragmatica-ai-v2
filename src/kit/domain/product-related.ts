@@ -1,5 +1,6 @@
 import { productQueryWithoutPackaging, significantProductTokens } from './product-search';
 import { normalizeProductName } from './price-diff';
+import { CATEGORY_GROUPS, categoryValueInGroup } from './category-groups';
 
 /**
  * Отсев строк прайса после проверки моделью (patch-163). Бой 10.12, «фарфоровые вазы»: в шорт-
@@ -264,3 +265,139 @@ export function nameConfirmsKind(position: string, productName: string): boolean
   if (kindWordsOf(position).length < KIND_CONFIRM_WORDS) return true;
   return matchedKindWords(position, productName).length >= KIND_CONFIRM_WORDS;
 }
+
+/** Исход сверки предмета запроса с категориями поставщика. */
+export type KindVerdict = 'confirmed' | 'contradicts' | 'unknown';
+
+/** Данные для сверки: справочники связей и общих категорий; пусто - встроенные. */
+export interface KindVerdictOptions {
+  /**
+   * Основа слова -> основы связанных слов (синонимы, род и вид). Это данные, а не код: справочник
+   * строится из категорий базы и подаётся снаружи; пусто - только словоформы и общие основы.
+   */
+  related?: ReadonlyMap<string, readonly string[]> | undefined;
+  /** Основы слов общих категорий («надкласс»): они ничего не опровергают и не подтверждают. */
+  umbrella?: readonly string[] | undefined;
+}
+
+/**
+ * Основы слов ОБЩИХ категорий базы: «сувенирная продукция», «посуда», «канцтовары»... Поставщик с
+ * такой категорией может поставлять почти любой предмет, поэтому она предмет не опровергает
+ * (исход «неизвестно», а не «противоречит») и один не подтверждает. Данные, снятые с самых
+ * частых значений categories базы; дополняются без правки кода (`KindVerdictOptions.umbrella`).
+ * Основы слов, на которые указывают триггеры товарных групп (`CATEGORY_GROUPS`), общими тоже
+ * считаются.
+ */
+export const UMBRELLA_CATEGORY_STEMS: readonly string[] = [
+  'сувенир', 'подар', 'подароч', 'корпоратив', 'продукц', 'посуд', 'текстил', 'пошив', 'мерч',
+  'нанесен', 'логотип', 'брендир', 'полиграф', 'типограф', 'печат', 'канцел', 'канцтовар',
+  'электроник', 'гаджет', 'аксессуар', 'хозтовар', 'товар', 'издели', 'набор',
+  'материал', 'интерьер', 'декор', 'продукт', 'игр', 'спорт', 'одежд', 'упаков',
+  'промо', 'реклам', 'производств', 'заказ', 'кожан', 'строительн', 'бытов', 'техник', 'кухн',
+  'кухон',
+];
+/** Общая длина начала основ, с которой слова считаются родственными («флешка» - «флеш-»). */
+const COMMON_PREFIX_CHARS = 4;
+/** Служебные слова, после которых идут уточнения предмета («с логотипом», «для воды»). */
+const QUALIFIER_PREPOSITIONS: ReadonlySet<string> = new Set([
+  'с', 'со', 'для', 'по', 'на', 'из', 'в', 'под', 'без', 'от', 'к', 'у', 'при',
+]);
+
+/** Длина общего начала двух основ. */
+function commonPrefix(a: string, b: string): number {
+  let index = 0;
+  while (index < a.length && index < b.length && a[index] === b[index]) index += 1;
+  return index;
+}
+
+/** Слово родственно: одна основа, словоформа или общее начало не короче порога. */
+function kin(wanted: string, word: string): boolean {
+  return sameWordForm(wanted, word) || commonPrefix(wanted, word) >= COMMON_PREFIX_CHARS;
+}
+
+/** Основа слова общая (надкласс). */
+function isUmbrella(stem: string, umbrella: readonly string[]): boolean {
+  // Короткая основа («игр») - только целое слово: «игрушки» к общим не относятся.
+  return umbrella.some((item) => stem.startsWith(item) && (item.length > COMMON_PREFIX_CHARS || stem === item));
+}
+
+/**
+ * Главные существительные предмета: слова до первого предлога, без прилагательных-признаков
+ * и без слов общих категорий («изделия», «набор»): «ваза керамическая» - «ваза», «ручка
+ * шариковая с логотипом» - «ручка».
+ */
+function headStems(subject: string, umbrella: readonly string[]): string[] {
+  const words = wordsOf(subject);
+  const cut = words.findIndex((word) => QUALIFIER_PREPOSITIONS.has(word));
+  const head = (cut < 0 ? words : words.slice(0, cut)).filter(
+    (word) => /\p{L}{3}/u.test(word) && !looksLikeAdjective(word),
+  );
+  return head.map(wordFormStem).filter((stem) => !isUmbrella(stem, umbrella));
+}
+
+/** Товарные группы текста (словарь `CATEGORY_GROUPS`): значение в группе либо слово - триггер. */
+function groupIdsOf(text: string): Set<string> {
+  const stems = wordsOf(text);
+  return new Set(
+    CATEGORY_GROUPS.filter(
+      (group) =>
+        categoryValueInGroup(group, text) ||
+        stems.some((word) => group.triggers.some((trigger) => word.startsWith(trigger))),
+    ).map((group) => group.id),
+  );
+}
+
+/**
+ * Чистая проверка «предмет запроса - категории поставщика» (бой 16.12, order/2508):
+ * - `confirmed` - главное существительное предмета названо в категории (уточнения вроде
+ *   материала и «с логотипом» не обязательны) либо категории называют изделие целиком;
+ * - `contradicts` - категории есть, все они конкретные (не общие), и ни одна не связана с
+ *   предметом: ни словоформой, ни общим началом слова, ни товарной группой справочника;
+ * - `unknown` - категорий нет, либо среди них есть общая («сувенирная продукция»), либо связь
+ *   есть, но подтверждения нет: правило не решает, поставщика не отнимаем и не подтверждаем.
+ * Модели здесь нет; подмена решения «неизвестно» - у вызывающего. Ни товаров, ни слов в правиле
+ * нет: только основы слов запроса, категорий и справочники.
+ */
+export function kindVerdict(
+  subject: string,
+  categories: readonly string[],
+  options: KindVerdictOptions = {},
+): KindVerdict {
+  const named = categories.map((category) => category.trim()).filter((category) => category !== '');
+  if (named.length === 0) return 'unknown';
+  if (categoriesConfirmKind(subject, named)) return 'confirmed';
+  const umbrella = [
+    ...(options.umbrella ?? UMBRELLA_CATEGORY_STEMS),
+    ...CATEGORY_GROUPS.flatMap((group) => group.triggers),
+  ];
+  const heads = headStems(subject, umbrella);
+  const words = named.map((category) => wordsOf(category).map(wordFormStem));
+  const related = (stem: string): string[] => [stem, ...(options.related?.get(stem) ?? [])];
+  if (heads.some((head) => words.some((own) => own.some((word) => related(head).some((r) => sameWordForm(r, word)))))) {
+    return 'confirmed';
+  }
+  const wanted = kindWordsOf(subject).map(({ stem }) => stem).filter((stem) => !isUmbrella(stem, umbrella));
+  const touches = words.some((own) =>
+    wanted.some((stem) => own.some((word) => related(stem).some((r) => kin(r, word)))),
+  );
+  if (touches) return 'unknown';
+  const wantedGroups = groupIdsOf(subject);
+  if (named.some((category) => [...groupIdsOf(category)].some((id) => wantedGroups.has(id)))) {
+    return 'unknown';
+  }
+  // Общая категория («посуда», «сувенирная продукция») предмет не опровергает.
+  // Общим считается значение, чьё главное слово общее («товары для кухни», «продукты питания»);
+  // «интерьерные игрушки» - конкретное: главное слово «игрушки».
+  const generic = named.some((category) => {
+    const first = headStems(category, []).at(0);
+    return first !== undefined && isUmbrella(first, umbrella);
+  });
+  if (generic) return 'unknown';
+  return 'contradicts';
+}
+
+/**
+ * Имя точки входа для эталона категорий (`EVAL_CATEGORY_CHECK`): запрос и категории поставщика
+ * на входе, исход на выходе. Тот же `kindVerdict`, без сети и без модели.
+ */
+export const checkCategories = kindVerdict;

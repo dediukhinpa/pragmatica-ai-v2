@@ -1,27 +1,25 @@
 import type { ToolContext } from '@business-ai/core';
 import type { PurchaseRequest } from '../../kit/domain/models';
 import {
-  categoriesConfirmKind,
+  kindVerdict,
   isDoubtfulKind,
   nameConfirmsKind,
 } from '../../kit/domain/product-related';
+import type { KindVerdict } from '../../kit/domain/product-related';
 import type { SupplierCard } from '../../kit/domain/supplier-card';
-import { rejectedCards } from '../../card-fit-check';
 import type { OrderCalcDeps } from './deps';
 import type { GradedPriceRow } from './price-relevance';
 
 /**
  * Подтверждение вида изделия у строк прайса (жалоба order/60, «вязаные изделия»: в шорт-лист
- * попали «Безрукавки белые» и «Носочки Вязаные» - ёлочные шары, по одному общему слову).
- * Строка, чьё название вид изделия не подтверждает (`isDoubtfulKind`), проходит два шага:
- * 1. категории поставщика в карточке называют изделие так же полно - строка остаётся;
- * 2. иначе один пакетный вопрос модели-судье по существующему алиасу (`rejectedCards`): «тот ли
- *    это товар». Ответ «другой товар» убирает строку.
- * «Похожий» товар (`analog`) строже: судья его не спасает. Он остаётся, только если название
- * или категории поставщика явно называют изделие позиции (общее правило order/60: «похожий
- * товар» без явного совпадения категории или вида в шорт-лист не ставится).
- * Сбой чтения карточек, нет судьи, таймаут, негодный ответ - строка остаётся (как у соседних
- * проверок: сомнение не отнимает поставщика). Ни товаров, ни слов в правилах нет.
+ * попали «Безрукавки белые» и «Носочки Вязаные» - ёлочные шары, по одному общему слову; повтор
+ * 16.12, order/2508: модель-судья и оценка строки `exact` пропустили их снова).
+ * Строка, чьё название вид изделия не подтверждает (`isDoubtfulKind`, для «похожего» - строже),
+ * остаётся, только если профиль поставщика (категории карточки) называет изделие позиции так же
+ * полно. Нет подтверждения (категории другие или пусты, вид поставщика неизвестен) - строка
+ * убирается: ни «тот же товар», ни «похожий». Модель-судья на это не влияет: решает код.
+ * Сбой чтения карточек - профиля нет, но поставщика это не отнимает: сомнительная строка
+ * остаётся как `analog` («похожий», не «тот же товар»). Ни товаров, ни слов в правилах нет.
  */
 
 /** Категории карточки поставщика, по которым подтверждается вид изделия. */
@@ -35,8 +33,8 @@ function categoriesOf(card: SupplierCard | undefined): string[] {
  */
 export async function confirmRowKinds(
   deps: OrderCalcDeps,
-  context: ToolContext,
-  request: PurchaseRequest,
+  _context: ToolContext,
+  _request: PurchaseRequest,
   positions: readonly string[],
   graded: readonly (readonly GradedPriceRow[])[],
 ): Promise<GradedPriceRow[][]> {
@@ -58,36 +56,40 @@ export async function confirmRowKinds(
   ];
   if (supplierIds.length === 0) return graded.map((rows) => [...rows]);
   const cards = new Map<string, SupplierCard>();
+  let cardsFailed = false;
   try {
     for (const card of await deps.suppliers.getCards(supplierIds)) cards.set(card.id, card);
   } catch (error) {
+    cardsFailed = true;
     deps.log?.('row_kind_cards_failed', { code: error instanceof Error ? error.name : 'unexpected' });
   }
-  const confirmedByCategory = (index: number, supplierId: string): boolean =>
-    categoriesConfirmKind(positions[index] ?? '', categoriesOf(cards.get(supplierId)));
-  // «Похожий» без подтверждения названием или категорией убирается сразу, без судьи.
-  const dropped = graded.map((rows, index) =>
-    rows.map(
-      (entry, at) =>
-        doubts[index]?.[at] === true &&
-        entry.grade === 'analog' &&
-        !confirmedByCategory(index, entry.row.supplierId),
-    ),
-  );
-  // Остальные сомнительные строки без подтверждения категорией идут судье; ключ - номер строки.
-  const asked = graded.map((rows, index) => ({
-    query: positions[index] ?? '',
-    cards: rows.flatMap((entry, at) => {
-      if (doubts[index]?.[at] !== true || dropped[index]?.[at] === true) return [];
-      if (entry.grade === 'analog' || confirmedByCategory(index, entry.row.supplierId)) return [];
-      const card = cards.get(entry.row.supplierId);
-      return [{ cardId: String(at), name: card?.name ?? '', texts: [entry.row.productName] }];
-    }),
-  }));
-  const rejected = await rejectedCards(deps, context, request, asked);
-  return graded.map((rows, index) =>
-    rows.filter(
-      (_, at) => dropped[index]?.[at] !== true && rejected[index]?.has(String(at)) !== true,
-    ),
-  );
+  const verdictOf = (index: number, supplierId: string): KindVerdict =>
+    cardsFailed
+      ? 'unknown'
+      : kindVerdict(positions[index] ?? '', categoriesOf(cards.get(supplierId)));
+  // Три исхода (решение владельца 16.12): подтверждено - строка остаётся как есть; противоречит
+  // (категории есть и все про другое) - строка убирается, в журнал уходят только числа; неизвестно
+  // (категорий нет) - поставщик остаётся в конце с пометкой «товары не проверены»: не «тот же
+  // товар» и не «похожий», список из-за пустых категорий не пустеет. Судья не участвует.
+  let contradicted = 0;
+  let unknown = 0;
+  const result: GradedPriceRow[][] = [];
+  for (const [index, rows] of graded.entries()) {
+    const kept: GradedPriceRow[] = [];
+    for (const [at, entry] of rows.entries()) {
+      if (doubts[index]?.[at] !== true) {
+        kept.push(entry);
+        continue;
+      }
+      const verdict = verdictOf(index, entry.row.supplierId);
+      if (verdict === 'confirmed') kept.push(entry);
+      else if (verdict === 'unknown') {
+        unknown += 1;
+        kept.push({ ...entry, grade: 'analog', unverified: true });
+      } else contradicted += 1;
+    }
+    result.push(kept);
+  }
+  if (contradicted + unknown > 0) deps.log?.('row_kind_verdicts', { contradicted, unknown });
+  return result;
 }

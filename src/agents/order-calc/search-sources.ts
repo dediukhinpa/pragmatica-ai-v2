@@ -63,7 +63,7 @@ import { TIME_RESERVE_REASON } from './turn-reserve';
 import { refineWebHits } from './web-hits';
 import { filterRelevantPrices, type GradedPriceRow } from './price-relevance';
 import { confirmRowKinds } from './row-kind-confirm';
-import { keepRelatedRows } from '../../kit/domain/product-related';
+import { keepRelatedRows, kindVerdict, sharesProductWord } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
 import { cardFit } from '../../product-phrase';
 import { rejectedCards } from '../../card-fit-check';
@@ -898,6 +898,47 @@ function rankScore(index: number, total: number): number {
   return total <= 0 ? 0 : (total - index) / total;
 }
 
+/**
+ * Доля запросов, чей предмет называют категории карточки (`kindVerdict` = confirmed). Такая
+ * карточка идёт выше совпадений по одному слову в строке прайса: категория названа поставщиком,
+ * строка могла совпасть случайно. Читает только поля карточки, лишних обращений нет.
+ */
+function confirmedShare(card: SupplierCard, matched: ReadonlySet<string>, total: number): number {
+  if (total === 0) return 0;
+  const hits = [...matched].filter(
+    (query) => kindVerdict(query, card.supplies.categories) === 'confirmed',
+  ).length;
+  return hits / total;
+}
+
+/**
+ * Явный запрос поиска относится к товару заявки: делит значимое слово-товар с одной из позиций
+ * (в любую сторону, по основе слова). Заявка без позиций ничего не ограничивает.
+ */
+function queryFitsRequest(request: PurchaseRequest, query: string): boolean {
+  if (request.items.length === 0) return true;
+  return request.items.some(
+    (item) => sharesProductWord(item.name, query) || sharesProductWord(query, item.name),
+  );
+}
+
+/**
+ * Бой 16.12 (order/2508): «найди поставщиков вязаных изделий» искали под старой заявкой «фарфоровые
+ * вазы», а «собери ещё раз» пересобрало шорт-лист по вазам и выгрузило файл с их названием. Тема
+ * поиска - это позиции заявки: другой товар - новая заявка, прежняя не меняется.
+ */
+function assertQueryFitsRequest(request: PurchaseRequest, query: string): void {
+  if (queryFitsRequest(request, query)) return;
+  const names = request.items.map((item) => item.name).join('; ');
+  throw new DomainError(
+    'conflict',
+    `Запрос «${query}» не относится к позициям этой заявки (${names}): это другой товар. ` +
+      'Заведи НОВУЮ заявку через saveIntakeRequest (source=text, items - этот товар) без ' +
+      'вопроса сотруднику, прежнюю заявку не меняй, и повтори поиск и buildShortlist с ' +
+      'requestId новой заявки.',
+  );
+}
+
 async function loadRequest(deps: OrderCalcDeps, requestId: string): Promise<PurchaseRequest> {
   const request = await deps.requests.get(requestId);
   if (request === null) throw new DomainError('not_found', `Заявка ${requestId} не найдена.`);
@@ -926,6 +967,8 @@ async function searchSource(
   if (input.query !== undefined && input.query.trim() === '') {
     throw new DomainError('validation_failed', 'Поисковый запрос пуст: укажите название позиции.');
   }
+  // Внешний поиск проверяет запрос сам (`externalQueriesOf`: только название позиции).
+  if (input.query !== undefined && !external) assertQueryFitsRequest(request, input.query);
   // Небезопасный запрос во внешний сервис отклоняется до любых обращений наружу.
   const queries = external
     ? await externalQueriesOf(request, input, deps, signal)
@@ -1218,7 +1261,11 @@ export const knowledgeSearch = {
           const priceScore = [...matched.values()].reduce((sum, v) => sum + v, 0) / queries.length;
           rawDrafts.push({
             card,
-            score: Math.max(priceScore, cardScore * CARD_MATCH_WEIGHT),
+            score: Math.max(
+              priceScore,
+              cardScore * CARD_MATCH_WEIGHT,
+              confirmedShare(card, cardsMatched.get(supplierId)?.queries ?? new Set(), queries.length),
+            ),
             prices: pricesOf.get(supplierId),
             articles: articlesOf.get(supplierId),
             reference: documentsOf.get(supplierId)?.documentId,
@@ -1229,7 +1276,10 @@ export const knowledgeSearch = {
           if (added.has(supplierId)) continue;
           rawDrafts.push({
             card,
-            score: (matched.size / queries.length) * CARD_MATCH_WEIGHT,
+            score: Math.max(
+              (matched.size / queries.length) * CARD_MATCH_WEIGHT,
+              confirmedShare(card, matched, queries.length),
+            ),
             reference: documentsOf.get(supplierId)?.documentId,
             ...(group === undefined ? {} : { cardGroup: cardGroupText(group, card) }),
             // Найден по карточке, а строки его прайса модель не проверила (patch-142, приёмка
