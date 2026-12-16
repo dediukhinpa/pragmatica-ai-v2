@@ -96,6 +96,41 @@ describe('поиск поля по названию', () => {
     expect(await field.key(undefined)).toBe(FIELD_KEY);
   });
 
+  test('подпись с подсказкой внутри (как на боевом портале); title - код поля', async () => {
+    const hint = 'Все юридические лица: название компании 1 (ИНН); название компании 2 (ИНН); ';
+    const field = new LegalEntitiesField(
+      fieldsClient([], {
+        [FIELD_CODE]: {
+          type: 'string',
+          title: FIELD_CODE,
+          formLabel: hint,
+          listLabel: hint,
+          filterLabel: hint,
+        },
+      }) as never,
+      undefined,
+    );
+    expect(await field.key(undefined)).toBe(FIELD_KEY);
+  });
+
+  test('границы: «группы» не подходит; точное совпадение важнее подсказки', async () => {
+    const other = { type: 'string', title: 'UF_CRM_X', formLabel: 'Все юридические лица группы' };
+    const hinted = { type: 'string', title: 'UF_CRM_Y', formLabel: 'Все юридические лица (ИНН)' };
+    const exact = { type: 'string', title: 'UF_CRM_Z', formLabel: 'Все юридические лица' };
+    const only = new LegalEntitiesField(fieldsClient([], { UF_CRM_X: other }) as never, undefined);
+    expect(await only.key(undefined)).toBeNull();
+    const both = new LegalEntitiesField(
+      fieldsClient([], { UF_CRM_Y: hinted, UF_CRM_Z: exact }) as never,
+      undefined,
+    );
+    expect(await both.key(undefined)).toBe('ufCrmZ');
+    const empty = new LegalEntitiesField(
+      fieldsClient([], { UF_CRM_E: { type: 'string', title: '', formLabel: '  ' } }) as never,
+      undefined,
+    );
+    expect(await empty.key(undefined)).toBeNull();
+  });
+
   test('нет поля или сбой чтения: null; переопределение кодом без запроса', async () => {
     const none = new LegalEntitiesField(fieldsClient([], {}) as never, undefined);
     expect(await none.key(undefined)).toBeNull();
