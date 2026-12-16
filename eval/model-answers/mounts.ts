@@ -233,6 +233,9 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/template-fill-report.ts',
   'src/unfilled-field-marker.ts',
   'src/assembly/suspended-thread-release.ts',
+  'src/runtime.ts',
+  'src/schedules.ts',
+  'src/thread-health.ts',
 ];
 
 /** Корень проекта в образе app. */

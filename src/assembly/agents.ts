@@ -574,6 +574,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     timezone: project.BUSINESS_TIMEZONE,
     orderDigestOpenMaxDays: project.ORDER_DIGEST_OPEN_MAX_DAYS,
     monitoringEnabled: config.agents.monitoringEnabled,
+    threadHealth: pragmatikaPortsOf(ctx.ports.extra).threadHealth,
     priceDiskSyncEnabled: project.PRICE_DISK_SYNC_ENABLED === 'true',
     priceDiskInitialImportEnabled: project.PRICE_DISK_INITIAL_IMPORT_ENABLED === 'true',
     conversationHistory: ctx.services.conversationHistory,

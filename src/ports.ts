@@ -1,3 +1,4 @@
+import { pgThreadHealth, type ThreadHealthStore } from './thread-health';
 import { HttpEmbedder, PostgresPairNoteStore, type PgClient } from '@business-ai/adapters';
 import type { PairNoteStore } from '@business-ai/core';
 import type { ProductionConfig } from '@business-ai/core/compose';
@@ -56,6 +57,8 @@ export interface PragmatikaPorts {
   readonly knowledge: KnowledgeSearch;
   /** Карточки с тем же сайтом (patch-171, запись найденного в карточки); нет - проход по базе. */
   readonly supplierSiteOwners?: SupplierSiteOwners | undefined;
+  /** Самоисцеление застрявших тредов (patch-199): запросы по таблице `threads`. */
+  readonly threadHealth?: ThreadHealthStore | undefined;
 }
 
 /** Что нужно сборке портов от платформы: пул БД и платформенная часть конфигурации. */
@@ -78,6 +81,7 @@ export function buildPragmatikaPorts(env: PragmatikaPortsEnv): PragmatikaPorts {
   return {
     suppliers: new PostgresSupplierRepository(db),
     supplierSiteOwners: pgSupplierSiteOwners(db),
+    threadHealth: pgThreadHealth(db),
     prices: new PostgresPriceRepository(db, {
       embedder,
       minCosine: config.project.PRICE_SEARCH_MIN_COSINE,
