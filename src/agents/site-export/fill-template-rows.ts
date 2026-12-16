@@ -18,6 +18,7 @@ import {
   type SizeUnresolvedEntry,
 } from './size-unresolved';
 import { loadWorkbook, requireWorkbook, saveWorkbook } from './template-store';
+import { recordRowItems, type RowItem } from './photo-rows';
 import { assertBatchFits, BATCH_TOKEN_BUDGET } from './batch-limit';
 
 /** Позиций в одном вызове: задача до 300 позиций, вызов принимает все сразу. */
@@ -520,6 +521,22 @@ export async function runFill(
       nextFreeRow = after.firstFreeRow;
       afterWrite = { sheets: after.sheets.length, columns: after.headers.length };
       for (const edit of okEdits) index.values.set(edit.ref, edit.value);
+      // Артикулы и названия записанных строк нужны sendTemplateFile: фото каталога по умолчанию.
+      if (isMainSheet) {
+        const skuLetter = findHeader(structure.headers, 'sku')?.letter;
+        const nameLetter = findHeader(structure.headers, 'name')?.letter;
+        const perRow = new Map<number, RowItem>();
+        for (const edit of okEdits) {
+          if (edit.stamped || (edit.letter !== skuLetter && edit.letter !== nameLetter)) continue;
+          const text = String(edit.value).trim();
+          if (text === '') continue;
+          const entry = perRow.get(edit.row) ?? { row: edit.row };
+          if (edit.letter === skuLetter) entry.sku = text;
+          else entry.name = text;
+          perRow.set(edit.row, entry);
+        }
+        await recordRowItems(deps, loaded.id, [...perRow.values()]);
+      }
     }
   }
 

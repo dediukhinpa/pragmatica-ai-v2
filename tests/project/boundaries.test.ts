@@ -17,6 +17,7 @@ const OWNED_ROOT_FILES = [
   'background-mail-backfill.ts',
   'background-mail-survey.ts',
   'background-wiring.ts',
+  'catalog-photos-probe.ts',
   'chat-attachments-cli.ts',
   'lifecycle-disk-sync.ts',
   'documents-paged-reader.ts',
