@@ -190,6 +190,7 @@ describe('поиск заявки по названию', () => {
     for (const name of ['buildShortlist', 'orderStatus', 'closeOrder', 'remindManager']) {
       expect(byName.get(name)?.resolveInput).toBeDefined();
     }
-    expect(byName.get('saveIntakeRequest')?.resolveInput).toBeUndefined();
+    // У приёма заявки requestId появился только для уточнения; без него вход не меняется.
+    expect(byName.get('saveIntakeRequest')?.resolveInput).toBeDefined();
   });
 });

@@ -23,13 +23,13 @@ const LIVE_MAX_NAMES = 150;
 
 type Row = readonly [supplierId: string, productName: string, price: number];
 
-function card(id: string): SupplierCard {
+function card(id: string, categories: string[] = []): SupplierCard {
   return {
     id,
     name: `Поставщик ${id}`,
     status: 'new',
     contacts: [{ fullName: 'Иван', email: `${id}@example.test`, isPrimary: true }],
-    supplies: { categories: [], brands: [], regions: [] },
+    supplies: { categories, brands: [], regions: [] },
     terms: {},
     notes: [],
   };
@@ -39,6 +39,8 @@ async function seed(
   name: string,
   searchQueries: string[],
   rows: readonly Row[],
+  /** Категории карточек по поставщикам: «похожий» товар ставится только с явной категорией. */
+  categoriesOf: Readonly<Record<string, string[]>> = {},
 ): Promise<OrderTestDeps> {
   const request: PurchaseRequest = {
     ...ORDER_REQUEST,
@@ -48,7 +50,7 @@ async function seed(
   const bySupplier = new Map<string, Row[]>();
   for (const row of rows) bySupplier.set(row[0], [...(bySupplier.get(row[0]) ?? []), row]);
   for (const [supplierId, own] of bySupplier) {
-    await deps.suppliers.saveCard(card(supplierId));
+    await deps.suppliers.saveCard(card(supplierId, categoriesOf[supplierId]));
     await deps.prices.saveImport(
       supplierId,
       own.map(([, productName, price]) => ({
@@ -170,7 +172,10 @@ describe('пряники: колбаса не проходит, свои не о
     // patch-163: «похожий» без общего слова-товара с позицией (колбаса на пряники) уходит, а
     // пропущенный ключ у строки с общим словом остаётся непроверенным «похожим».
     const withMint: readonly Row[] = [...rows, ['m', 'Пряники мятные', 300]];
-    const deps = await seed('Имбирные пряники', ['пряники', 'колбаса'], withMint);
+    // Категория карточки называет вид изделия: «похожий» без неё в шорт-лист не ставится (order/60).
+    const deps = await seed('Имбирные пряники', ['пряники', 'колбаса'], withMint, {
+      m: ['Имбирные пряники'],
+    });
     deps.priceRelevance = new MemoryPriceRelevanceChecker((input: PriceRelevanceInput) => ({
       results: input.items.map((item) => ({
         item: item.item,

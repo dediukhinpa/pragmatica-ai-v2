@@ -4,6 +4,7 @@ import {
   isDoubtfulKind,
   keepRelatedRows,
   materialsOf,
+  nameConfirmsKind,
   otherMaterial,
   sharesProductWord,
   wordFormStem,
@@ -159,5 +160,12 @@ describe('подтверждение вида изделия нескольки�
   test('отсев «похожих» прежний: общее слово-товар нужно по-прежнему', () => {
     const kept = keepRelatedRows(VASES, [row(PASTA, 'analog'), row('Ваза напольная', 'analog')]);
     expect(kept).toHaveLength(1);
+  });
+
+  test('«похожий» подтверждается названием только двумя словами позиции', () => {
+    expect(nameConfirmsKind(KNIT, 'На изделие L')).toBe(false);
+    expect(nameConfirmsKind(KNIT, 'Носочки Вязаные цветочки')).toBe(false);
+    expect(nameConfirmsKind(KNIT, 'Изделия вязаные детские')).toBe(true);
+    expect(nameConfirmsKind('вазы', 'Ваза напольная')).toBe(true);
   });
 });

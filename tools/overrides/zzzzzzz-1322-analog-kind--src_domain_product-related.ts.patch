@@ -1,0 +1,17 @@
+--- src/domain/product-related.ts
++++ src/domain/product-related.ts
+@@ -253,3 +253,14 @@
+   if (need === 0) return false;
+   return categories.some((category) => matchedKindWords(position, category).length >= need);
+ }
++
++/**
++ * Название подтверждает вид изделия для «похожего» товара: позиция из нескольких слов и в
++ * названии совпало не меньше двух (одно слово, даже существительное вроде «изделие», вид не
++ * подтверждает: жалоба order/60, «На изделие L» на «вязаные изделия»). Позиция из одного
++ * значимого слова решается `sharesProductWord`.
++ */
++export function nameConfirmsKind(position: string, productName: string): boolean {
++  if (kindWordsOf(position).length < KIND_CONFIRM_WORDS) return true;
++  return matchedKindWords(position, productName).length >= KIND_CONFIRM_WORDS;
++}

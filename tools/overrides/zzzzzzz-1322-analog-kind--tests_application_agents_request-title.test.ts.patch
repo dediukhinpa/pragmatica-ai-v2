@@ -1,0 +1,11 @@
+--- tests/application/agents/request-title.test.ts
++++ tests/application/agents/request-title.test.ts
+@@ -183,6 +183,7 @@
+     for (const name of ['buildShortlist', 'orderStatus', 'closeOrder', 'remindManager']) {
+       expect(byName.get(name)?.resolveInput).toBeDefined();
+     }
+-    expect(byName.get('saveIntakeRequest')?.resolveInput).toBeUndefined();
++    // У приёма заявки requestId появился только для уточнения; без него вход не меняется.
++    expect(byName.get('saveIntakeRequest')?.resolveInput).toBeDefined();
+   });
+ });
