@@ -2384,6 +2384,7 @@ measure() {
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
+    -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2785,6 +2786,7 @@ measure() {
     -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro" \
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
+    -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
 }
@@ -3141,6 +3143,7 @@ MOUNTS=(
   -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro"
   -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro"
   -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro"
+  -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro"
 )
 measure before-9 "${EVAL[@]}"
 measure after-147 "${EVAL[@]}" "${MOUNTS[@]}" -e SUPPLIER_DIGEST_AGENTIC=true
