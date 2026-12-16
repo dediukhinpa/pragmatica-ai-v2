@@ -1,11 +1,11 @@
-import { AnthropicModelGateway } from '@business-ai/adapters';
+import { PlatformModelGateway } from '../model-clients';
 import type { ModelStreamEvent } from '@business-ai/core';
 
 /**
  * Один повтор шага модели при «неверном формате» ответа (бой 16.12, ход site-export, ~26 вызовов
  * записи: после 89 с ожидания пришёл 200 с телом не по схеме, `kind=format`, `retryable=false`,
  * и ход умер). Платформа такой сбой не повторяет, а править её нельзя, поэтому метод одной
- * попытки шлюза (`streamOnce` / `completeOnce` на прототипе `AnthropicModelGateway`) повторяется
+ * попытки шлюза (`streamOnce` / `completeOnce` на прототипе `PlatformModelGateway`) повторяется
  * здесь ОДИН раз и только пока от шага ничего не отдано потребителю: поток, уже выдавший
  * события, не повторяется (иначе задвоились бы куски текста и вызовов). Второй сбой идёт дальше
  * как есть: частичный файл и честный текст отдаёт `model-failure-salvage.ts`. В журнал - только
@@ -60,11 +60,11 @@ function noteUnavailable(reason: string): void {
 /**
  * Поставить повтор (один раз за процесс) и журнал. Если прототип шлюза или нужные методы
  * не найдены (платформа обновилась), обёртка не ставится, работа идёт как раньше.
- * @param target прототип шлюза; по умолчанию прототип AnthropicModelGateway (для тестов).
+ * @param target прототип шлюза; по умолчанию прототип PlatformModelGateway (для тестов).
  */
 export function installModelFormatRetry(logger?: DiagLog, target?: object): void {
   log = logger;
-  const proto = (target ?? AnthropicModelGateway?.prototype) as Patchable | undefined;
+  const proto = (target ?? PlatformModelGateway?.prototype) as Patchable | undefined;
   if (proto === undefined || proto === null) return noteUnavailable('no_prototype');
   if (proto[INSTALLED] === true) return;
   const streamOnce = proto['streamOnce'];
@@ -81,7 +81,8 @@ export function installModelFormatRetry(logger?: DiagLog, target?: object): void
       noteUnavailable('stream_not_iterable');
       return first;
     }
-    return retryStream(first as AsyncIterable<ModelStreamEvent>, () => streamFn.apply(this, args), args);
+    const again = (): unknown => streamFn.apply(this, args);
+    return retryStream(first as AsyncIterable<ModelStreamEvent>, again, args);
   };
   proto['completeOnce'] = async function retryingCompleteOnce(
     this: unknown,

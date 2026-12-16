@@ -21,7 +21,11 @@ const PRICES_TEXT =
   'сохранён до сбоя. Иначе повторите, пожалуйста, просьбу.';
 
 /** Сколько строк с данными в книге (по первой строке под данными и строке шапки). */
-async function filledRows(deps: SiteExportDeps, bytes: Uint8Array, headerRow: number): Promise<number | null> {
+async function filledRows(
+  deps: SiteExportDeps,
+  bytes: Uint8Array,
+  headerRow: number,
+): Promise<number | null> {
   if (deps.workbook === undefined) return null;
   try {
     const structure = await deps.workbook.inspect({ bytes, headerRow });
@@ -66,7 +70,7 @@ async function salvageSiteBook(deps: SiteExportDeps, threadId: string): Promise<
   };
 }
 
-/** Спасение по агентам: сайт отправляет книгу, прайсы только объясняют (файлы хода шлёт обёртка). */
+/** Спасение по агентам: сайт отправляет книгу, прайсы только объясняют (файлы шлёт обёртка). */
 export function createFailureSalvage(
   siteDeps: SiteExportDeps,
   ids: { site: string; prices: string },

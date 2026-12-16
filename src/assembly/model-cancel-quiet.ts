@@ -1,4 +1,4 @@
-import { AnthropicModelGateway } from '@business-ai/adapters';
+import { PlatformModelGateway } from '../model-clients';
 
 /**
  * Бой 16.12: ожидание сводки сессии (`session_summary_timeout`, 3 с) отменяет запрос к модели
@@ -37,10 +37,10 @@ export function isCancelledFailure(error: unknown): boolean {
 
 /**
  * Поставить подмену (один раз за процесс).
- * @param target прототип шлюза; по умолчанию прототип AnthropicModelGateway (для тестов).
+ * @param target прототип шлюза; по умолчанию прототип PlatformModelGateway (для тестов).
  */
 export function installModelCancelQuiet(log?: DiagLog, target?: object): void {
-  const proto = (target ?? AnthropicModelGateway?.prototype) as Patchable | undefined;
+  const proto = (target ?? PlatformModelGateway?.prototype) as Patchable | undefined;
   const original = proto?.['reportFailure'];
   if (proto === undefined || proto === null || typeof original !== 'function') {
     if (!unavailableLogged) {

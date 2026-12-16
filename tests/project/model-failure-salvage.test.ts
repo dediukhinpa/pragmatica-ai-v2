@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { AnthropicModelGateway } from '@business-ai/adapters';
+import { PlatformModelGateway } from '../../src/model-clients';
 import {
   DomainError,
   createToolContext,
@@ -21,11 +21,15 @@ import {
 } from '../../src/assembly/model-failure-salvage';
 import { createFailureSalvage } from '../../src/assembly/site-failure-salvage';
 import { installModelFormatRetry } from '../../src/assembly/model-format-retry';
-import { MODEL_STREAM_FAILED_EVENT, setModelStreamDiagLog, startStreamDiag } from '../../src/assembly/model-stream-diag';
+import {
+  MODEL_STREAM_FAILED_EVENT,
+  setModelStreamDiagLog,
+  startStreamDiag,
+} from '../../src/assembly/model-stream-diag';
 import { buildTemplateWorld, THREAD_ID } from '../agents/site-template-support';
 import { MODEL_ALIAS } from '../agents/support';
 
-/** Сбой модели посреди хода: частичный файл и честный текст вместо молчания; один повтор формата. */
+/** Сбой модели посреди хода: частичный файл и честный текст; один повтор формата. */
 
 const SITE = 'site-export';
 const PRICES = 'prices';
@@ -99,7 +103,11 @@ describe('отметки книги по инструментам', () => {
   test('workbookId из входа и результата запоминается по треду', async () => {
     const tool = declaration.tools[0];
     if (tool === undefined) throw new Error('нет инструмента');
-    const context = createToolContext({ threadId: 'orders/notes', agentId: SITE, operationId: 'o' });
+    const context = createToolContext({
+      threadId: 'orders/notes',
+      agentId: SITE,
+      operationId: 'o',
+    });
     await tool.execute({ workbookId: 'wb-abc' }, {}, context);
     expect(workbookOfThread('orders/notes')).toBe('wb-abc');
     await tool.execute({ workbookId: 'чужое' }, {}, context);
@@ -209,11 +217,15 @@ describe('один повтор шага модели при неверном ф
       status: 200,
       headers: { 'content-type': 'application/json' },
     });
-  const request = { model: 'm', threadId: 't', messages: [{ role: 'user' as const, content: 'q' }] };
+  const request = {
+    model: 'm',
+    threadId: 't',
+    messages: [{ role: 'user' as const, content: 'q' }],
+  };
 
   const gatewayWith = (replies: Array<() => Response>) => {
     let calls = 0;
-    const gateway = new AnthropicModelGateway({
+    const gateway = new PlatformModelGateway({
       baseUrl: 'http://gw.local',
       apiKey: 'k',
       fetchFn: async () => {
@@ -226,9 +238,11 @@ describe('один повтор шага модели при неверном ф
     return { gateway, calls: () => calls };
   };
 
-  beforeEach(() => installModelFormatRetry((event, fields = {}) => entries.push({ event, fields })));
+  beforeEach(() =>
+    installModelFormatRetry((event, fields = {}) => entries.push({ event, fields })),
+  );
 
-  test('complete: первый ответ не по схеме, второй годный - итог второго, повтор в журнале', async () => {
+  test('complete: первый ответ не по схеме, второй годный - итог второго', async () => {
     const { gateway, calls } = gatewayWith([() => json({ error: 'x' }), () => json(okBody)]);
     const response = await gateway.complete(request);
     expect(response.content).toBe('ok');

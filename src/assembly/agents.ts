@@ -561,7 +561,10 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   installModelCancelQuiet(services.log);
   configureModelFailureSalvage({
     enabled: true,
-    salvage: createFailureSalvage(siteExport, { site: SITE_EXPORT_AGENT_ID, prices: PRICES_AGENT_ID }),
+    salvage: createFailureSalvage(siteExport, {
+      site: SITE_EXPORT_AGENT_ID,
+      prices: PRICES_AGENT_ID,
+    }),
     log: services.log,
   });
   // patch-154: итог инструмента без его вызова (сочинённая концовка поиска) не уходит сотруднику.

@@ -10,7 +10,8 @@ type Proto = {
   completeOnce?: (...a: unknown[]) => unknown;
 };
 
-const formatError = (): Error => Object.assign(new Error('format'), { kind: 'format', retryable: false });
+const formatError = (): Error =>
+  Object.assign(new Error('format'), { kind: 'format', retryable: false });
 
 let entries: Entry[] = [];
 const logger = (event: string, fields: Record<string, string | number> = {}): void => {
