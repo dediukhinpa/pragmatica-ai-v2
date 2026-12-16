@@ -1,6 +1,7 @@
 import { HttpDocumentParser, VisionTableDocumentParser } from '@business-ai/adapters';
 import { isArchiveName } from '@business-ai/core';
 import { withScanTableParser } from '../scan-price-parser';
+import type { CatalogImageReader } from '../agents/site-export/extract-catalog-photos';
 import type {
   DiskFile,
   DocumentParser,
@@ -176,4 +177,28 @@ export function buildDocumentParsers(
   );
   // Документам скан нужен целиком страницами: их разборщик остаётся прежним табличным.
   return { table: prices, text };
+}
+
+/**
+ * Читатель встроенных картинок PDF-каталога для `extractCatalogPhotos`: текст с маркерами
+ * картинок и сами картинки из сервиса документов. Не боевой разборщик (заглушка тестов) -
+ * `undefined`: инструмент честно откажет, а не станет угадывать.
+ */
+export function catalogImageReaderOf(source: DocumentParser): CatalogImageReader | undefined {
+  if (!(source instanceof HttpDocumentParser)) return undefined;
+  return {
+    async read(name, bytes) {
+      const { document, images } = await source.parseWithImages(name, bytes);
+      return {
+        text: document.text,
+        images: images.map((image) => ({
+          index: image.index,
+          placeholder: image.placeholder,
+          mime: image.mime,
+          bytes: image.bytes,
+          rendered: image.rendered,
+        })),
+      };
+    },
+  };
 }

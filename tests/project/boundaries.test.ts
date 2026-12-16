@@ -160,6 +160,7 @@ const OWNED_ROOT_FILES = [
   'chat-failure-watch.ts',
   'supplier-auto-enrich.ts',
   'supplier-bitrix-link.ts',
+  'site-photo.ts',
   'thread-health.ts',
   'supplier-auto-enrich-store.ts',
   'supplier-digest.ts',

@@ -12,6 +12,7 @@ describe('агент «Актуализация сайта (ИИ агент)»: 
       'readTemplateStructure',
       'fillTemplateRows',
       'transferTemplateRows',
+      'extractCatalogPhotos',
       'sendTemplateFile',
       'computeSitePrice',
       'nameSitePhotos',

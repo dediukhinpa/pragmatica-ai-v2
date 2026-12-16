@@ -113,6 +113,7 @@ const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
     'sendTemplateFile',
     // Срочное исправление 193: перенос строк файла кодом.
     'transferTemplateRows',
+    'extractCatalogPhotos',
   ]
 };
 
