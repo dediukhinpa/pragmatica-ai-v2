@@ -10,6 +10,8 @@
 import type { Bitrix24PortalClient } from '@business-ai/adapters';
 import { isDomainError } from '@business-ai/core';
 import { z } from 'zod';
+import { legalFieldText, parseLegalEntitiesText } from './bitrix24-legal-entities-text';
+import type { LegalEntitiesField } from './bitrix24-legal-field';
 import { bitrixCompanyUrl } from '../agents/shared/bitrix-link';
 import {
   BITRIX_REQUISITES_MAX,
@@ -59,10 +61,13 @@ export class Bitrix24CompanyCards implements BitrixCompanyReader {
     private readonly client: PortalClient,
     /** Адрес портала для ссылки; нет - карточка без ссылки. */
     private readonly portalOrigin: string | undefined,
+    /** Поле «Все юридические лица»; не задано - читаются только реквизиты. */
+    private readonly legalField?: LegalEntitiesField,
   ) {}
 
   async read(companyId: string, signal?: AbortSignal): Promise<BitrixCompanyCard | null> {
     let item: z.infer<typeof itemReply>['item'];
+    const legalKey = (await this.legalField?.key(signal)) ?? null;
     try {
       const reply = await this.client.callMethod(
         'crm.item.get',
@@ -101,12 +106,29 @@ export class Bitrix24CompanyCards implements BitrixCompanyReader {
       };
       requisites.push(entry);
     }
+    // Юрлица из поля «Все юридические лица»: ИНН, которого нет в реквизитах, добавляется; ИНН
+    // из обоих мест объединяется (название берётся из реквизита, а если там пусто - из текста).
+    if (legalKey !== null) {
+      const text = legalFieldText((item as Record<string, unknown>)[legalKey]);
+      for (const mention of parseLegalEntitiesText(text)) {
+        const same = requisites.find((entry) => entry.inn === mention.inn);
+        if (same === undefined) {
+          requisites.push({
+            inn: mention.inn,
+            ...(mention.name === '' ? {} : { fullName: mention.name }),
+          });
+        } else if (same.fullName === undefined && mention.name !== '') {
+          same.fullName = mention.name;
+        }
+      }
+    }
     const url = bitrixCompanyUrl(this.portalOrigin, companyId);
     return {
       id: companyId,
       title: clean(item.title) ?? '',
       ...(url === undefined ? {} : { url }),
       requisites,
+      legalFieldFound: legalKey !== null,
     };
   }
 }

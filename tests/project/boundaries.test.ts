@@ -46,6 +46,9 @@ const OWNED_ROOT_FILES = [
   'crm-suppliers-nightly.ts',
   'crm-suppliers-report.ts',
   'crm-suppliers-run.ts',
+  // Задача 201: привязка к Битриксу по ИНН и разовая команда «только привязка».
+  'crm-suppliers-link-command.ts',
+  'supplier-bitrix-link.ts',
   // patch-137: файл слитых при чистке 26.11 и Word по несопоставленным компаниям.
   'crm-merged-map-read.ts',
   'crm-suppliers-unmatched.ts',

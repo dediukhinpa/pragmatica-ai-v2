@@ -1,0 +1,16 @@
+--- src/application/agents/suppliers/bitrix-company-port.ts
++++ src/application/agents/suppliers/bitrix-company-port.ts
+@@ -19,7 +19,13 @@
+   title: string;
+   /** Ссылка на карточку компании в интерфейсе портала; нет адреса портала - нет и ссылки. */
+   url?: string | undefined;
++  /** Юрлица: реквизиты и пункты поля «Все юридические лица» (повторы по ИНН объединены). */
+   requisites: BitrixRequisite[];
++  /**
++   * Поле «Все юридические лица» найдено на портале. false - поля нет (или не прочиталось): в
++   * `requisites` только реквизиты, и об этом надо сказать, а не молчать.
++   */
++  legalFieldFound: boolean;
+ }
+ 
+ /** Читатель компании портала: один `crm.item.get` и один `crm.requisite.list`, только чтение. */

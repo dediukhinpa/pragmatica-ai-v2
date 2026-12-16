@@ -20,7 +20,11 @@ const INN_A = '7707083893';
 const INN_B = '7736050003';
 const INN_C = '7728168971';
 
-function company(id: string, inn?: string, unread?: CrmSupplierCompany['unread']): CrmSupplierCompany {
+function company(
+  id: string,
+  inn?: string,
+  unread?: CrmSupplierCompany['unread'],
+): CrmSupplierCompany {
   return {
     id,
     title: `Компания ${id}`,
@@ -77,7 +81,11 @@ class FakeStore implements BitrixLinkStore {
   }
 }
 
-function supplier(id: string, inn: string | null, linked: string | null = null): BitrixLinkSupplier {
+function supplier(
+  id: string,
+  inn: string | null,
+  linked: string | null = null,
+): BitrixLinkSupplier {
   return { id, inn, bitrixCompanyId: linked };
 }
 
@@ -132,7 +140,7 @@ describe('привязка к Битрикс24 по ИНН внутри суто
     expect(tapped.calls).toBe(plain.calls);
   });
 
-  test('несколько компаний с одним ИНН или несколько поставщиков с одним ИНН - не привязываем', async () => {
+  test('несколько компаний или поставщиков с одним ИНН - не привязываем', async () => {
     const store = new FakeStore([
       supplier('s1', INN_A),
       supplier('s2', INN_B),
@@ -151,7 +159,10 @@ describe('привязка к Битрикс24 по ИНН внутри суто
     const { outcome, events } = await pass(crm, store);
     expect(outcome).toMatchObject({ status: 'skipped', reason: 'requisites_unread' });
     expect(store.writes).toEqual([]);
-    expect(events).toContainEqual(['supplier_bitrix_link_skipped', { reason: 'requisites_unread' }]);
+    expect(events).toContainEqual([
+      'supplier_bitrix_link_skipped',
+      { reason: 'requisites_unread' },
+    ]);
   });
 
   test('оборванный проход, нечитаемые строки и пробный проход - не привязываем', async () => {
@@ -180,7 +191,7 @@ describe('привязка к Битрикс24 по ИНН внутри суто
     expect(store.rows[1]?.bitrixCompanyId).toBe('99');
   });
 
-  test('связь уже верная: unchanged, записи нет; другая однозначная компания - обновление', async () => {
+  test('связь уже верная: unchanged, записи нет; другая компания - обновление', async () => {
     const store = new FakeStore([supplier('s1', INN_A, '11'), supplier('s2', INN_B, '5')]);
     const crm = new FakeCrm([[company('11', INN_A), company('12', INN_B)]]);
     const { outcome } = await pass(crm, store);

@@ -9,6 +9,7 @@ import type { CrmSuppliers } from '../kit/ports/crm-suppliers';
 import type { CompanyTypeReader } from '../supplier-types-bitrix';
 import { bitrixPortalOrigin } from '../agents/shared/bitrix-link';
 import { Bitrix24CompanyCards } from './bitrix24-company-card';
+import { LegalEntitiesField } from './bitrix24-legal-field';
 import { Bitrix24CompanyTypes, DEFAULT_COMPANY_CATEGORY } from './bitrix24-company-types';
 import { Bitrix24CrmSuppliers, type Bitrix24SupplierMarker } from './bitrix24-crm-suppliers';
 import { PostgresRunLock, type RunLock } from './run-lock';
@@ -34,6 +35,8 @@ export class CrmSupplierPorts {
 export interface CrmSupplierMarkerConfig {
   CRM_SUPPLIERS_CATEGORY_ID?: number | undefined;
   CRM_SUPPLIERS_COMPANY_TYPE?: string | undefined;
+  /** Код поля «Все юридические лица» (необязательно: иначе ищется по названию). */
+  CRM_SUPPLIERS_LEGAL_FIELD?: string | undefined;
 }
 
 /** Что нужно сборке: портал платформы, пул базы и признаки «поставщик». */
@@ -54,7 +57,13 @@ export function supplierMarkersOf(project: CrmSupplierMarkerConfig): Bitrix24Sup
 /** Порты прохода по CRM для `ports.extra`; портала нет - пусто. */
 export function buildCrmSupplierPorts(env: CrmSupplierPortsEnv): Record<string, unknown> {
   if (env.portal === undefined) return {};
+  // Поле «Все юридические лица»: один кэш описания полей на чтение списка и чтение карточки.
+  const legalField = new LegalEntitiesField(
+    env.portal.portal.client,
+    env.config.project.CRM_SUPPLIERS_LEGAL_FIELD,
+  );
   const crm = new Bitrix24CrmSuppliers({
+    legalField,
     portal: env.portal.portal,
     markers: supplierMarkersOf(env.config.project),
     logger: (event, fields) => {
@@ -75,6 +84,7 @@ export function buildCrmSupplierPorts(env: CrmSupplierPortsEnv): Record<string, 
       new Bitrix24CompanyCards(
         env.portal.portal.client,
         bitrixPortalOrigin(env.config.bitrix24?.webhookUrl),
+        legalField,
       ),
     ),
   };

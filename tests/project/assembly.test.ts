@@ -123,6 +123,7 @@ const SUPPLIER_CARD_TOOLS = [
   'findSupplierCard',
   'forgetMyNote',
   'prepareSupplierCard',
+  'readBitrixCompanyCard',
   'prepareSupplierCardEdit',
   'rememberForMe',
   'issueSupplierUpdateForm',
