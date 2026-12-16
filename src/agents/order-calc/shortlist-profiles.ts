@@ -10,6 +10,7 @@ import {
 } from '../../kit/domain/shortlist-profile';
 import type { SupplierCard } from '../../kit/domain/supplier-card';
 import { offerKindFit, type OfferKindPair } from './contract-offer-kind';
+import { bitrixCompanyUrl } from '../shared/bitrix-link';
 import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './deps';
 import { detectShortlistKinds, shortlistRowKinds } from '../../shortlist-supplier-kinds';
 
@@ -25,7 +26,7 @@ import { detectShortlistKinds, shortlistRowKinds } from '../../shortlist-supplie
 type KindDetectDeps = Partial<Pick<OrderCalcDeps, 'prices' | 'clock' | 'supplierCards'>>;
 
 /** Модель подбора контрактных предложений по виду (patch-145); нет - только правило слов. */
-type OfferKindDeps = Partial<Pick<OrderCalcDeps, 'contractOfferKind'>>;
+type OfferKindDeps = Partial<Pick<OrderCalcDeps, 'contractOfferKind' | 'bitrixPortalUrl'>>;
 
 /** Поля формы заявки, в которых названа технология нанесения (по видам заявок). */
 const TECHNOLOGY_FIELDS = ['personalization_tech', 'application_method', 'tech_colors'] as const;
@@ -67,6 +68,9 @@ export async function withSupplierProfiles(
   try {
     const list = ids.length === 0 ? [] : await deps.suppliers.getCards(ids);
     const cards = new Map(list.map((card) => [card.id, card]));
+    // Пока ни у одной прочитанной карточки нет связи (суточная привязка по ИНН ещё не прошла),
+    // метка «нет в Битрикс24» была бы ложью у каждой строки: метку печатаем только со связью.
+    const anyLinked = list.some((card) => card.bitrixCompanyId !== undefined);
     const outsidePool = new Set(
       entries.filter((entry) => entry.kinds === undefined).map((entry) => entry.supplierId),
     );
@@ -95,9 +99,20 @@ export async function withSupplierProfiles(
       const offerings = matchOfferings(card?.offerings ?? [], wanted, kindFit).filter(
         (offering) => kinds.includes(offering.kind),
       );
+      // Задача 201: метка Битрикса только у тех, чью карточку прочитали (нет id - «нет в Битриксе»).
+      const bitrixUrl = bitrixCompanyUrl(deps.bitrixPortalUrl, card?.bitrixCompanyId);
       return {
         ...rest,
         ...row,
+        ...(card === undefined || !anyLinked
+          ? {}
+          : {
+              inBitrix: card.bitrixCompanyId !== undefined,
+              ...(card.bitrixCompanyId === undefined
+                ? {}
+                : { bitrixCompanyId: card.bitrixCompanyId }),
+              ...(bitrixUrl === undefined ? {} : { bitrixUrl }),
+            }),
         ...(offerings.length === 0 ? {} : { offerings }),
         ...(kinds.includes('branding') && !technologyKnown
           ? { technologyMissing: true as const }
@@ -146,6 +161,8 @@ const PRODUCT_FIELDS: ReadonlySet<string> = new Set(['product', 'item_name', 'na
 export function supplyTextOf(
   request: Pick<PurchaseRequest, 'items'> | null,
   form: { kind: RequestKind; values: Readonly<Record<string, string>> } | null,
+  /** Уточнения сотрудника к заявке (`request-clarifications`): слова вида идут в «прочее». */
+  clarifications: readonly string[] = [],
 ): RequestSupplyText {
   const items = request?.items ?? [];
   const fields = Object.entries(form?.values ?? {}).filter(
@@ -159,6 +176,7 @@ export function supplyTextOf(
     details: [
       ...items.flatMap((item) => (item.requirements === undefined ? [] : [item.requirements])),
       ...fields.filter(([key]) => !PRODUCT_FIELDS.has(key)).map(([, value]) => value),
+      ...clarifications,
     ],
     ...(form === null ? {} : { formKind: form.kind }),
   };

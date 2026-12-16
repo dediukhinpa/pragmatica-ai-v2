@@ -2201,6 +2201,10 @@ measure() {
     -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
+    -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
+    -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
+    -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
@@ -2216,6 +2220,17 @@ measure() {
     -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro" \
     -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro" \
+    -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro" \
+    -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro" \
+    -v "$SRC/src/agents/shared/bitrix-link.ts:/app/project/src/agents/shared/bitrix-link.ts:ro" \
+    -v "$SRC/src/agents/suppliers/bitrix-company.ts:/app/project/src/agents/suppliers/bitrix-company.ts:ro" \
+    -v "$SRC/src/agents/suppliers/deps.ts:/app/project/src/agents/suppliers/deps.ts:ro" \
+    -v "$SRC/src/agents/suppliers/tools.ts:/app/project/src/agents/suppliers/tools.ts:ro" \
+    -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro" \
+    -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro" \
+    -v "$SRC/src/project.ts:/app/project/src/project.ts:ro" \
+    -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro" \
     -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro" \
     -v "$SRC/src/agents/suppliers/export-suppliers.ts:/app/project/src/agents/suppliers/export-suppliers.ts:ro" \
     -v "$SRC/src/agents/suppliers/import-check.ts:/app/project/src/agents/suppliers/import-check.ts:ro" \
@@ -2353,6 +2368,7 @@ measure() {
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
     -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
+    -v "$SRC/src/agents/site-export/reopen-last-workbook.ts:/app/project/src/agents/site-export/reopen-last-workbook.ts:ro" \
     -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
     -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro" \
     -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro" \
@@ -2404,6 +2420,7 @@ measure() {
     -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro" \
     -v "$SRC/src/schedules.ts:/app/project/src/schedules.ts:ro" \
     -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro" \
+    -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2622,6 +2639,10 @@ measure() {
     -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
+    -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
+    -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
+    -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
@@ -2637,6 +2658,17 @@ measure() {
     -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro" \
     -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro" \
+    -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro" \
+    -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro" \
+    -v "$SRC/src/agents/shared/bitrix-link.ts:/app/project/src/agents/shared/bitrix-link.ts:ro" \
+    -v "$SRC/src/agents/suppliers/bitrix-company.ts:/app/project/src/agents/suppliers/bitrix-company.ts:ro" \
+    -v "$SRC/src/agents/suppliers/deps.ts:/app/project/src/agents/suppliers/deps.ts:ro" \
+    -v "$SRC/src/agents/suppliers/tools.ts:/app/project/src/agents/suppliers/tools.ts:ro" \
+    -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro" \
+    -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro" \
+    -v "$SRC/src/project.ts:/app/project/src/project.ts:ro" \
+    -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro" \
     -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro" \
     -v "$SRC/src/agents/suppliers/export-suppliers.ts:/app/project/src/agents/suppliers/export-suppliers.ts:ro" \
     -v "$SRC/src/agents/suppliers/import-check.ts:/app/project/src/agents/suppliers/import-check.ts:ro" \
@@ -2774,6 +2806,7 @@ measure() {
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
     -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
+    -v "$SRC/src/agents/site-export/reopen-last-workbook.ts:/app/project/src/agents/site-export/reopen-last-workbook.ts:ro" \
     -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
     -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro" \
     -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro" \
@@ -2825,6 +2858,7 @@ measure() {
     -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro" \
     -v "$SRC/src/schedules.ts:/app/project/src/schedules.ts:ro" \
     -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro" \
+    -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
 }
@@ -2998,6 +3032,10 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro"
   -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro"
   -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro"
+  -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
+  -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
+  -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
+  -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
   -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro"
   -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro"
@@ -3013,6 +3051,17 @@ MOUNTS=(
   -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro"
   -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro"
   -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro"
+  -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro"
+  -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro"
+  -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro"
+  -v "$SRC/src/agents/shared/bitrix-link.ts:/app/project/src/agents/shared/bitrix-link.ts:ro"
+  -v "$SRC/src/agents/suppliers/bitrix-company.ts:/app/project/src/agents/suppliers/bitrix-company.ts:ro"
+  -v "$SRC/src/agents/suppliers/deps.ts:/app/project/src/agents/suppliers/deps.ts:ro"
+  -v "$SRC/src/agents/suppliers/tools.ts:/app/project/src/agents/suppliers/tools.ts:ro"
+  -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro"
+  -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro"
+  -v "$SRC/src/project.ts:/app/project/src/project.ts:ro"
+  -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro"
   -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro"
   -v "$SRC/src/agents/suppliers/export-suppliers.ts:/app/project/src/agents/suppliers/export-suppliers.ts:ro"
   -v "$SRC/src/agents/suppliers/import-check.ts:/app/project/src/agents/suppliers/import-check.ts:ro"
@@ -3150,6 +3199,7 @@ MOUNTS=(
   -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro"
   -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro"
   -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro"
+  -v "$SRC/src/agents/site-export/reopen-last-workbook.ts:/app/project/src/agents/site-export/reopen-last-workbook.ts:ro"
   -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro"
   -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro"
   -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro"
@@ -3201,6 +3251,7 @@ MOUNTS=(
   -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro"
   -v "$SRC/src/schedules.ts:/app/project/src/schedules.ts:ro"
   -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro"
+  -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro"
 )
 measure before-9 "${EVAL[@]}"
 measure after-147 "${EVAL[@]}" "${MOUNTS[@]}" -e SUPPLIER_DIGEST_AGENTIC=true
@@ -3354,6 +3405,22 @@ run_revexp --restore /work/apply-backup.jsonl
 Откат добавляет заметку «Автозаполнение оборота (...) отменено»: после неё значения считаются
 не своими, повторный проход заполнит только отсутствующие годы. После всех шагов:
 `rm -f "$ZIP" "$ZIP.headers"` (бэкап и курсор оставить до подтверждения владельца).
+
+## 5ъ. Задача 201: связь поставщиков с компаниями Битрикс24
+
+- Миграция `db/app/030_supplier_bitrix_company_id.sql` (откат `db/app/rollback/030_down.sql`):
+  колонка `suppliers.bitrix_company_id` (NULL - нет в Битриксе). Применять ДО выката образа:
+  `CARD_COLUMNS` читает колонку (как 029). Применение на боевой - только по слову владельца.
+- Привязка идёт внутри суточного прохода `suppliers.crm-sync` (`src/supplier-bitrix-link.ts`,
+  `src/adapters/supplier-bitrix-link-store.ts`): по ИНН из уже прочитанных компаний и
+  реквизитов, без новых запросов к порталу. Читает только CRM, пишет только
+  `bitrix_company_id`. Нет ИНН или неоднозначно - не привязывает, событие со счётчиком
+  (`supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_skipped`).
+- Шорт-лист: пометка «в Битрикс24 / нет в Битрикс24» со ссылкой (домен - хост
+  `BITRIX24_WEBHOOK_URL`) и флаг `bitrixOnly` у `buildShortlist`.
+- Вопрос про юрлица: инструмент `readBitrixCompanyCard` (`src/agents/suppliers/bitrix-company.ts`,
+  `src/adapters/bitrix24-company-card.ts`): 2 запроса к порталу на вопрос (`crm.item.get`,
+  `crm.requisite.list`), только чтение, расхождения показывает оба.
 
 ## 6. Известные хвосты
 

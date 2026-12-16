@@ -256,6 +256,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   contract_offer_kind_echo_mismatch: 'warning',
   contract_offer_kind_route_unavailable: 'warning',
   supplier_card_fit_failed: 'warning',
+  // Подтверждение вида изделия у строк прайса (order/60): карточки поставщиков не прочитались.
+  row_kind_cards_failed: 'warning',
   // Прямой маршрут тредов (patch-145, MODEL_DIRECT_ROUTE_THREADS): тред в списке, а маршрута
   // страниц нет - основной шлюз; эхо ключа не совпало - переспрос, затем прежний путь треда.
   model_direct_route_unavailable: 'warning',
@@ -306,6 +308,14 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_crm_sync_unlock_failed: 'warning',
   supplier_crm_sync_unread: 'warning',
   supplier_crm_sync_missing_suspect: 'warning',
+  // Задача 201: привязка к компаниям Битрикс24 по ИНН. Неоднозначные ИНН не привязываются, их
+  // число смотрит владелец; сбой чтения портала повторится следующим тиком.
+  supplier_bitrix_link: 'info',
+  supplier_bitrix_link_ambiguous: 'warning',
+  supplier_bitrix_link_failed: 'warning',
+  supplier_bitrix_link_skipped: 'info',
+  // Задача 201: «только из Битрикса» не смог прочитать карточки - список остался без ограничения.
+  shortlist_bitrix_only_failed: 'warning',
   // Пункты отчёта не потеряны, но их никто не видит: ждут получателя или следующей отправки.
   supplier_crm_report_no_recipient: 'warning',
   supplier_crm_report_failed: 'warning',

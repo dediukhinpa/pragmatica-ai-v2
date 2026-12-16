@@ -29,6 +29,14 @@ export async function readTurnSends(
   return record !== null && record.turnNumber === turnNumber ? record : null;
 }
 
+/** Последняя выдача книги в любом ходе (для reopenLastWorkbook); выдач не было - null. */
+export async function readLastSend(
+  deps: SiteExportDeps,
+  workbookId: string,
+): Promise<SendRecord | null> {
+  return readState(deps.state, TEMPLATE_SEND_NAMESPACE, workbookId, sendRecordSchema);
+}
+
 /** Запомнить выдачу версии в ходе. */
 export async function recordSend(
   deps: SiteExportDeps,

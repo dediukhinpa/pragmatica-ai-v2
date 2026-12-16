@@ -1,6 +1,7 @@
 import type { AnyToolDefinition } from '@business-ai/core';
 import { createSupplierFromAttachment } from './attachment-create';
 import { confirmSupplierRequest } from './card-decision';
+import { readBitrixCompanyCard } from './bitrix-company';
 import { classifySupplier } from './classify-supplier';
 import { exportSuppliers } from './export-suppliers';
 import { enrichSupplierCard } from './enrich-card-tool';
@@ -41,6 +42,7 @@ export interface SupplierCardsAgentOptions {
 export function supplierCardsTools(): AnyToolDefinition[] {
   return [
     findSupplierCard,
+    readBitrixCompanyCard,
     prepareSupplierCard,
     createSupplierFromAttachment,
     enrichSupplierCard,

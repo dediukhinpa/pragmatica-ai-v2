@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  ORDER_CALC_MAIL_PROMPT,
+  ORDER_CALC_PROMPT,
+} from '../../src/agents/order-calc/prompt';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { activeRequestBlock } from '../../src/agents/order-calc/active-request';
 import { createToolContext } from '@business-ai/core';
@@ -93,5 +97,26 @@ describe('активная заявка треда между ходами', () 
       ctxOf(THREAD),
     );
     expect((await activeRequestBlock(deps, THREAD))?.text).toContain(second.requestId);
+  });
+});
+
+describe('правило «найди N поставщиков» в справке и промпте (order/60)', () => {
+  test('справка велит продолжать активную заявку без вопроса и сообщать одной строкой', async () => {
+    const deps = await buildOrderDeps({ request: null });
+    await saveIntakeRequest.execute(
+      { source: 'text', title: 'пледы', items: [{ name: 'Плед', quantity: 5, unit: 'шт' }] },
+      deps,
+      ctxOf(THREAD),
+    );
+    const block = await activeRequestBlock(deps, THREAD);
+    expect(block?.text).toContain('продолжаю заявку');
+    expect(block?.text).toContain('без вопроса');
+  });
+
+  test('оба промпта агента содержат правило шорт-листа по умолчанию', () => {
+    for (const prompt of [ORDER_CALC_PROMPT, ORDER_CALC_MAIL_PROMPT]) {
+      expect(prompt).toContain('сразу шорт-лист по умолчанию');
+      expect(prompt).toContain('продолжаю заявку');
+    }
   });
 });

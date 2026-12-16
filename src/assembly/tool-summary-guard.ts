@@ -57,6 +57,11 @@ export interface ToolSummaryFamily {
   detect?: ((text: string) => boolean) | undefined;
   /** Итог не оправдывается никакими вызовами хода (обещание без действия). */
   unconditional?: boolean | undefined;
+  /**
+   * Семейство касается только агента, у которого есть хоть один из `tools`: у остальных такой
+   * текст (например, «пришлите шаблон» у агента документов) законен.
+   */
+  onlyWithTools?: boolean | undefined;
   /** Системный блок повтора: что вызвать. */
   forceText: string;
   /** Сотруднику, если и повтор без вызова. */
@@ -153,6 +158,16 @@ export function asksAboutRemaining(text: string): boolean {
   const sentences = text.split(/(?<=[.!?…])\s+|\n+/u);
   return sentences.some((part) => part.trim().endsWith('?') && REMAINING_QUESTION_RE.test(part));
 }
+
+/**
+ * Отказ «пришлите шаблон» без попытки открыть книгу (бой site/1952, 16.12: «это не шаблон,
+ * пришлите шаблон» через полчаса после отправки файла, в журнале ни одного вызова).
+ */
+const TEMPLATE_REFUSAL_PATTERNS: readonly RegExp[] = [
+  /это\s+не\s+(?:тот\s+)?шаблон/iu,
+  /(?:пришлит|отправьт|загрузит|скиньт|вышлит|приложит)\p{L}*[\s,]+(?:\p{L}+[\s,]+){0,3}?шаблон/iu,
+  /не\s+вижу\s+(?:\p{L}+\s+){0,2}?(?:шаблон|файл)/iu,
+];
 
 /** Семейства итогов проекта. Признаки сняты с реальных итогов (сообщения кода и ответы модели). */
 export const TOOL_SUMMARY_FAMILIES: readonly ToolSummaryFamily[] = [
@@ -279,6 +294,23 @@ export const TOOL_SUMMARY_FAMILIES: readonly ToolSummaryFamily[] = [
       'пойдёт с того места, где остановился.',
   },
   {
+    // Книга правится в новом ходе: открыть её можно тремя инструментами, и отказ без попытки
+    // открыть любой из них - подделка. Вызвал и получил not_found - отказ честный.
+    id: 'template_refusal',
+    tools: ['openChatTemplate', 'prepareCleanTemplate', 'reopenLastWorkbook'],
+    onlyWithTools: true,
+    patterns: TEMPLATE_REFUSAL_PATTERNS,
+    forceText:
+      'Прошлый ответ этого хода НЕ показан сотруднику: в нём «это не шаблон» или просьба ' +
+      'прислать шаблон, но книгу ты не пытался открыть. Сейчас вызови reopenLastWorkbook ' +
+      '(правка к файлу, который ты уже отправлял); not_found - openChatTemplate, если ' +
+      'сотрудник прислал xlsx, либо prepareCleanTemplate. Просить шаблон можно только после ' +
+      'их отказа.',
+    failText:
+      'Не получилось открыть рабочую книгу. Пришлите, пожалуйста, файл ещё раз или напишите, ' +
+      'что нужно сделать.',
+  },
+  {
     // Решение 15.12 (общее правило для всех агентов): ход не кончается обещанием «проверю»,
     // «сейчас сделаю». Либо вызов инструмента, либо вопрос сотруднику. Вызовы хода не
     // оправдывают: обещание в последнем предложении после любых вызовов остаётся пустым.
@@ -308,9 +340,24 @@ export function fakeSummaryFamily(
   output: string,
   called: ReadonlySet<string>,
   families: readonly ToolSummaryFamily[] = TOOL_SUMMARY_FAMILIES,
+  /** Инструменты агента: семейства с `onlyWithTools` без них не применяются. */
+  agentTools?: ReadonlySet<string>,
 ): ToolSummaryFamily | undefined {
   const text = normalized(output);
-  return families.find((family) => !justified(family, called) && matches(family, text));
+  return families.find(
+    (family) =>
+      appliesTo(family, agentTools) && !justified(family, called) && matches(family, text),
+  );
+}
+
+/** Касается ли семейство агента: `onlyWithTools` требует его инструмента у агента. */
+function appliesTo(
+  family: ToolSummaryFamily,
+  agentTools: ReadonlySet<string> | undefined,
+): boolean {
+  if (family.onlyWithTools !== true) return true;
+  if (agentTools === undefined || family.tools === 'any') return false;
+  return family.tools.some((tool) => agentTools.has(tool));
 }
 
 /** Есть ли в нормализованном тексте признак итога семейства. */
@@ -447,11 +494,12 @@ function fakeOf(
   result: AgentRunResult,
   threadId: string,
   required: ToolSummaryFamily | undefined,
+  agentTools: ReadonlySet<string>,
 ): ToolSummaryFamily | undefined {
   if (!checked(result)) return undefined;
   const called = calledIn(threadId);
   if (required !== undefined && !justified(required, called)) return required;
-  return fakeSummaryFamily(result.output, called);
+  return fakeSummaryFamily(result.output, called, TOOL_SUMMARY_FAMILIES, agentTools);
 }
 
 /**
@@ -508,6 +556,11 @@ async function requiredFamily(
   return family.tools.some((tool) => names.has(tool)) ? family : undefined;
 }
 
+/** Имена инструментов агента хода. */
+function toolNamesOf(spec: AgentRunSpec): ReadonlySet<string> {
+  return new Set(spec.tools.map((tool) => tool.name));
+}
+
 /** Параметры повтора: системный блок-принуждение первым (важнейшим). */
 function forcedOptions(
   options: AgentRunOptions | undefined,
@@ -548,7 +601,7 @@ async function* guardedStream(
       // Обязательность - после хода (patch-170): прямой вызов мог снять признаки реплики, когда
       // модель не подтвердила просьбу; тогда и принуждать нечего.
       required = await requiredFamily(spec, threadId);
-      family = fakeOf(event.result, threadId, required);
+      family = fakeOf(event.result, threadId, required, toolNamesOf(spec));
       // Итог-подделка сотруднику не отдаётся: `done` - последнее событие потока.
       if (family !== undefined) break;
     }
@@ -587,7 +640,7 @@ function install(): void {
     const first = await run.call(this, spec, threadId, input, options);
     // Обязательность - после хода (patch-170, см. `guardedStream`).
     const required = await requiredFamily(spec, threadId);
-    const family = fakeOf(first, threadId, required);
+    const family = fakeOf(first, threadId, required, toolNamesOf(spec));
     if (family === undefined) return first;
     emit(family, 1);
     const onTopic = askedTopic(family, input, required);

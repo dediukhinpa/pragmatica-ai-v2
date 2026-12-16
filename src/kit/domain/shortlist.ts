@@ -327,6 +327,18 @@ export interface ShortlistEntry extends SupplierDetails {
    * определён». Нет поля - вид в карточке есть, найден или не определялся.
    */
   kindUndetermined?: true | undefined;
+  /**
+   * Компания поставщика в Битрикс24 (задача 201): id из карточки базы. Нет - поставщика нет в
+   * Битриксе (в показе «нет в Битрикс24»); поля нет и у строк из интернета и канала.
+   */
+  bitrixCompanyId?: string | undefined;
+  /**
+   * Результат сверки с Битриксом: true - у карточки есть компания, false - нет. Поля нет, если
+   * карточку не читали (поставщик из интернета или канала, сбой чтения): метки в показе нет.
+   */
+  inBitrix?: boolean | undefined;
+  /** Ссылка на компанию в Битриксе: строится при сборке из id и адреса портала. */
+  bitrixUrl?: string | undefined;
   /** Предложения карточки, подходящие запросу (`matchOfferings`). */
   offerings?: ShortlistOffering[] | undefined;
   /** Поставщик наносит, но технология в заявке не названа: подобрать прайс не к чему. */
@@ -382,6 +394,9 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   siteCheck: siteCheckSchema.optional(),
   kinds: z.array(z.enum(SUPPLIER_KINDS)).optional(),
   kindUndetermined: z.literal(true).optional(),
+  bitrixCompanyId: z.string().regex(/^[0-9]+$/u).optional(),
+  inBitrix: z.boolean().optional(),
+  bitrixUrl: z.string().url().optional(),
   offerings: z.array(shortlistOfferingSchema).optional(),
   technologyMissing: z.literal(true).optional(),
   webDetails: z.array(webDetailSchema).optional(),
@@ -475,6 +490,8 @@ export interface ShortlistProposal {
    * следующие страницы по нему же, показ объясняет выбор. Нет у записей, сохранённых раньше.
    */
   supplyKind?: RequestSupplyKindDecision | undefined;
+  /** Названия поставщиков, исключённых отказом сотрудника по заявке (строка «исключены»). */
+  excludedNames?: string[] | undefined;
 }
 export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef, unknown> =
   z.preprocess(
@@ -490,6 +507,7 @@ export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef,
       compared: z.number().int().positive().optional(),
       orderMethod: z.enum(SHORTLIST_ORDER_METHODS).optional(),
       supplyKind: requestSupplyKindDecisionSchema.optional(),
+      excludedNames: z.array(z.string().min(1)).optional(),
     }),
   );
 

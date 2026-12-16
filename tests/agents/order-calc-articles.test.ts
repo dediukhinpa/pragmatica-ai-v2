@@ -16,13 +16,17 @@ type Row = Partial<PriceItem> & { productName: string; price: number };
 
 const POSITION = 'Кружка керамическая';
 
-function card(id: string, kinds: SupplierKind[] | undefined): SupplierCard {
+function card(
+  id: string,
+  kinds: SupplierKind[] | undefined,
+  categories: string[] = [],
+): SupplierCard {
   return {
     id,
     name: `Поставщик ${id}`,
     status: 'active',
     contacts: [{ fullName: 'Иван', email: `${id}@example.test`, isPrimary: true }],
-    supplies: { categories: [], brands: [], regions: [] },
+    supplies: { categories, brands: [], regions: [] },
     terms: {},
     notes: [],
     ...(kinds === undefined ? {} : { supplierKinds: kinds }),
@@ -30,15 +34,15 @@ function card(id: string, kinds: SupplierKind[] | undefined): SupplierCard {
 }
 
 async function seed(
-  suppliers: Array<{ id: string; kinds?: SupplierKind[]; rows: Row[] }>,
+  suppliers: Array<{ id: string; kinds?: SupplierKind[]; rows: Row[]; categories?: string[] }>,
 ): Promise<OrderTestDeps> {
   const request: PurchaseRequest = {
     ...ORDER_REQUEST,
     items: [{ name: POSITION, quantity: 10, unit: 'шт', searchQueries: ['кружка'] }],
   };
   const deps = await buildOrderDeps({ request });
-  for (const { id, kinds, rows } of suppliers) {
-    await deps.suppliers.saveCard(card(id, kinds));
+  for (const { id, kinds, rows, categories } of suppliers) {
+    await deps.suppliers.saveCard(card(id, kinds, categories));
     await deps.prices.saveImport(
       id,
       rows.map((row) => ({ supplierId: id, currency: 'RUB', date: '2026-01-01', ...row })),
@@ -140,6 +144,8 @@ describe('артикулы из прайса', () => {
       {
         id: 'b',
         kinds: ['stock'],
+        // «Похожий» ставится только с явной категорией поставщика (order/60).
+        categories: ['Кружки керамические'],
         rows: [{ productName: 'Кружка белая', sku: 'G-2', price: 9 }],
       },
     ]);

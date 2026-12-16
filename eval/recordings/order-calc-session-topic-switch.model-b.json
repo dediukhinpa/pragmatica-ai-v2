@@ -17,22 +17,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 4049,
+        "inputTokens": 4175,
         "outputTokens": 22
       },
       "latencyMs": 650,
-      "requestHash": "c68dc8913d55381aaa15fca2adf79455183db20c9393c4bf5597e6caab3d8c11"
+      "requestHash": "8f502e701347620869162d051b869345146ecd9e83251d0db80bf1713c602a94"
     },
     {
       "content": "Заявка req-2: поиск по базе выполнен, рассылку не запускаю, жду вашего уточнения",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 4131,
+        "inputTokens": 4257,
         "outputTokens": 21
       },
       "latencyMs": 650,
-      "requestHash": "9d067677ffa3dc7b763e7171f103bab4ef2c955c2ff6423c412ee857607a546f"
+      "requestHash": "22a602acd154e465eb8bda4ffa1f488aa3a45ca8fc433bb4ef1708293581cb92"
     }
   ],
   "synthetic": true

@@ -88,6 +88,8 @@ describe('запись только после кнопки', () => {
     const names = supplierCardsTools().map((tool) => tool.name);
     expect(names).toEqual([
       'findSupplierCard',
+      // Задача 201: юрлица и реквизиты из Битрикса, только чтение.
+      'readBitrixCompanyCard',
       'prepareSupplierCard',
       // Единственная запись без показа: только по вложению и когда поставщика нет в базе.
       'createSupplierFromAttachment',

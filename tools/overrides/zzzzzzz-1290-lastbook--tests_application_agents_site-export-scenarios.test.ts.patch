@@ -1,0 +1,10 @@
+--- tests/application/agents/site-export-scenarios.test.ts
++++ tests/application/agents/site-export-scenarios.test.ts
+@@ -8,6 +8,7 @@
+     expect(declaration.tools.map((tool) => tool.name)).toEqual([
+       'prepareCleanTemplate',
+       'openChatTemplate',
++      'reopenLastWorkbook',
+       'readTemplateStructure',
+       'fillTemplateRows',
+       'sendTemplateFile',

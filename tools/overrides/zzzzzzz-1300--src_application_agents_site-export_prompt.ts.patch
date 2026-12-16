@@ -30,10 +30,10 @@
  5. Фото: nameSitePhotos даёт имена (<артикул>, <артикул>-1, -2, -3, по умолчанию .jpg; нет
     артикула — по короткому названию позиции). Имена идут в ячейки фото; сами файлы ты не
     переименовываешь и не отправляешь.
-@@ -162,6 +176,7 @@
-     FILE_ONLY_RULE,
+@@ -163,6 +177,7 @@
      TEMPLATE_READING_RULE,
      NO_EMPTY_PROMISE_RULE,
+     REOPEN_LAST_RULE,
 +    ASK_ONCE_RULE,
      STEPS,
      RULES,
