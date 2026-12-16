@@ -1,0 +1,11 @@
+--- src/application/agents/site-export/open-chat-template.ts
++++ src/application/agents/site-export/open-chat-template.ts
+@@ -151,7 +151,7 @@
+       headerRow,
+       revision: 0,
+       written: [],
+-    });
++    }, undefined, context.threadId);
+     await recordWorkOwner(deps.state, workSubject.export(workbookId), context);
+     return {
+       status: 'ok',

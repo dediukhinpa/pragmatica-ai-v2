@@ -1,0 +1,68 @@
+--- src/application/agents/site-export/template-store.ts
++++ src/application/agents/site-export/template-store.ts
+@@ -19,6 +19,12 @@
+  * есть около 6 МБ самого файла.
+  */
+ export const TEMPLATE_WORKBOOK_MAX_BYTES = 6_000_000;
++/**
++ * Указатель «последняя книга треда»: threadId -> workbookId. Модель знает workbookId только из
++ * ответов инструментов прошлых ходов, а на правку «заполни ещё 30 шт» к уже отправленному
++ * файлу нужна именно эта книга (бой site/1952, 16.12: «пришлите шаблон» без единого вызова).
++ */
++export const TEMPLATE_LAST_NAMESPACE = 'site-template-last.v1';
+ /** Приставка идентификатора рабочей книги. */
+ const WORKBOOK_ID_PREFIX = 'wb-';
+ /** Сколько знаков отпечатка идёт в идентификатор. */
+@@ -49,6 +55,31 @@
+ });
+ export type WorkbookRecord = z.infer<typeof workbookRecordSchema>;
+ 
++const lastWorkbookSchema = z.object({ workbookId: z.string().min(1) });
++
++/** Запомнить книгу как последнюю в треде (запись `done`: уйдёт с ретенцией через 90 дней). */
++export async function rememberLastWorkbook(
++  deps: SiteExportDeps,
++  threadId: string,
++  workbookId: string,
++): Promise<void> {
++  await deps.state.put(
++    TEMPLATE_LAST_NAMESPACE,
++    threadId,
++    toStoredJson({ workbookId }),
++    { done: true },
++  );
++}
++
++/** Идентификатор последней книги треда; указателя нет - null. */
++export async function readLastWorkbookId(
++  deps: SiteExportDeps,
++  threadId: string,
++): Promise<string | null> {
++  const stored = await readState(deps.state, TEMPLATE_LAST_NAMESPACE, threadId, lastWorkbookSchema);
++  return stored === null ? null : stored.workbookId;
++}
++
+ /** Загруженная книга: запись и её байты. */
+ export interface LoadedWorkbook {
+   id: string;
+@@ -84,6 +115,11 @@
+    * вызов, и молча затирать его правку нельзя (оптимистичная блокировка).
+    */
+   expectedRevision?: number,
++  /**
++   * Тред сотрудника: книга становится «последней» в нём (указатель для reopenLastWorkbook).
++   * Не задан - указатель не трогаем (вызовы без чата).
++   */
++  threadId?: string,
+ ): Promise<void> {
+   if (expectedRevision !== undefined) {
+     const current = await readState(
+@@ -110,6 +146,8 @@
+   const { bytes, ...rest } = input;
+   const record: WorkbookRecord = { ...rest, base64: toBase64(bytes) };
+   await deps.state.put(TEMPLATE_WORKBOOK_NAMESPACE, id, toStoredJson(record), { done: true });
++  // Указатель пишем после книги: сбой между записями не оставит указатель на несуществующую.
++  if (threadId !== undefined) await rememberLastWorkbook(deps, threadId, id);
+ }
+ 
+ /** Прочитать рабочую книгу; нет такой - понятный отказ (идентификатор мог устареть). */

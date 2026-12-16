@@ -8,6 +8,7 @@ describe('агент «Актуализация сайта (ИИ агент)»: 
     expect(declaration.tools.map((tool) => tool.name)).toEqual([
       'prepareCleanTemplate',
       'openChatTemplate',
+      'reopenLastWorkbook',
       'readTemplateStructure',
       'fillTemplateRows',
       'sendTemplateFile',

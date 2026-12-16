@@ -388,6 +388,7 @@ export const fillTemplateRows = defineTool<z.infer<typeof inputSchema>, Output, 
             sizeUnresolved: sizeEntries,
           },
           loaded.record.revision,
+          context.threadId,
         );
         const after = await workbook.inspect({
           bytes: result.bytes,
@@ -416,6 +417,7 @@ export const fillTemplateRows = defineTool<z.infer<typeof inputSchema>, Output, 
           sizeUnresolved: sizeEntries,
         },
         loaded.record.revision,
+        context.threadId,
       );
     }
 

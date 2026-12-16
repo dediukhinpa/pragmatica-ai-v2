@@ -206,6 +206,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/whole-file-reading.ts',
   'src/agents/order-calc/request-title.ts',
   'src/agents/site-export/prepare-clean-template.ts',
+  'src/agents/site-export/reopen-last-workbook.ts',
   'src/agents/site-export/template-source.ts',
   'src/agents/site-export/prompt.ts',
   'src/agents/site-export/read-template-structure.ts',

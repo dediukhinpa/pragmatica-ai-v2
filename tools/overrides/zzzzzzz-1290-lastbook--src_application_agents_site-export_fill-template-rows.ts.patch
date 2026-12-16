@@ -1,0 +1,18 @@
+--- src/application/agents/site-export/fill-template-rows.ts
++++ src/application/agents/site-export/fill-template-rows.ts
+@@ -383,6 +383,7 @@
+             sizeUnresolved: sizeEntries,
+           },
+           loaded.record.revision,
++          context.threadId,
+         );
+         const after = await workbook.inspect({
+           bytes: result.bytes,
+@@ -411,6 +412,7 @@
+           sizeUnresolved: sizeEntries,
+         },
+         loaded.record.revision,
++        context.threadId,
+       );
+     }
+ 

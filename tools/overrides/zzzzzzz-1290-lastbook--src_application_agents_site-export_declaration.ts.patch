@@ -1,0 +1,18 @@
+--- src/application/agents/site-export/declaration.ts
++++ src/application/agents/site-export/declaration.ts
+@@ -17,6 +17,7 @@
+ import { readEmployeeIdentity } from './read-employee-identity';
+ import { readTemplateStructure } from './read-template-structure';
+ import { sendTemplateFile } from './send-template-file';
++import { reopenLastWorkbook } from './reopen-last-workbook';
+ import { enrichSupplierCardFromExportMaterial } from './card-enrich';
+ import { SITE_EXPORT_GREETING } from './greeting';
+ import { SUPPLIER_CARDS_PROMPT, withSupplierCardsGreeting } from '../suppliers/prompt';
+@@ -53,6 +54,7 @@
+       // инструментами. Условий «проверка -> отпечаток» перед выдачей файла нет.
+       prepareCleanTemplate,
+       openChatTemplate,
++      reopenLastWorkbook,
+       readTemplateStructure,
+       fillTemplateRows,
+       sendTemplateFile,

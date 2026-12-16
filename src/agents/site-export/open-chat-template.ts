@@ -156,7 +156,7 @@ export const openChatTemplate = defineTool<
       headerRow,
       revision: 0,
       written: [],
-    });
+    }, undefined, context.threadId);
     await recordWorkOwner(deps.state, workSubject.export(workbookId), context);
     return {
       status: 'ok',
