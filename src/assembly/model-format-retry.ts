@@ -15,6 +15,9 @@ import type { ModelStreamEvent } from '@business-ai/core';
 /** Событие журнала: шаг модели повторён после сбоя формата. */
 export const MODEL_FORMAT_RETRY_EVENT = 'model_format_retry';
 
+/** Событие журнала: у шлюза платформы нет ожидаемых методов, повтор не поставлен. */
+export const MODEL_FORMAT_RETRY_UNAVAILABLE_EVENT = 'model_format_retry_unavailable';
+
 type DiagLog = (event: string, fields?: Record<string, string | number>) => void;
 type Patchable = Record<string | symbol, unknown>;
 type AnyMethod = (this: unknown, ...args: unknown[]) => unknown;
@@ -26,14 +29,6 @@ let log: DiagLog | undefined;
 export function isFormatFailure(error: unknown): boolean {
   const { kind, retryable } = (error ?? {}) as { kind?: unknown; retryable?: unknown };
   return kind === 'format' && retryable !== true;
-}
-
-function methodOf(proto: Patchable, name: string): AnyMethod {
-  const method = proto[name];
-  if (typeof method !== 'function') {
-    throw new Error(`Повтор формата: в платформе нет метода ${name}.`);
-  }
-  return method as AnyMethod;
 }
 
 function note(operation: string, started: number): void {
@@ -49,31 +44,44 @@ function aborted(signal: unknown): boolean {
   return (signal as AbortSignal | undefined)?.aborted === true;
 }
 
-/** Поставить повтор (один раз за процесс) и журнал. */
-export function installModelFormatRetry(logger?: DiagLog): void {
+let unavailableLogged = false;
+
+/** Один раз сообщить, что платформа изменилась и обёртка не ставится. */
+function noteUnavailable(reason: string): void {
+  if (unavailableLogged) return;
+  unavailableLogged = true;
+  try {
+    log?.(MODEL_FORMAT_RETRY_UNAVAILABLE_EVENT, { reason });
+  } catch {
+    // Журнал вторичен.
+  }
+}
+
+/**
+ * Поставить повтор (один раз за процесс) и журнал. Если прототип шлюза или нужные методы
+ * не найдены (платформа обновилась), обёртка не ставится, работа идёт как раньше.
+ * @param target прототип шлюза; по умолчанию прототип AnthropicModelGateway (для тестов).
+ */
+export function installModelFormatRetry(logger?: DiagLog, target?: object): void {
   log = logger;
-  const proto = AnthropicModelGateway.prototype as unknown as Patchable;
+  const proto = (target ?? AnthropicModelGateway?.prototype) as Patchable | undefined;
+  if (proto === undefined || proto === null) return noteUnavailable('no_prototype');
   if (proto[INSTALLED] === true) return;
-  const streamOnce = methodOf(proto, 'streamOnce');
-  const completeOnce = methodOf(proto, 'completeOnce');
-  proto['streamOnce'] = async function* retryingStreamOnce(
-    this: unknown,
-    ...args: unknown[]
-  ): AsyncGenerator<ModelStreamEvent> {
-    const started = Date.now();
-    let yielded = false;
-    try {
-      for await (const event of streamOnce.apply(this, args) as AsyncIterable<ModelStreamEvent>) {
-        yielded = true;
-        yield event;
-      }
-      return;
-    } catch (error) {
-      const options = args[1] as { signal?: AbortSignal } | undefined;
-      if (yielded || !isFormatFailure(error) || aborted(options?.signal)) throw error;
-      note('stream', started);
+  const streamOnce = proto['streamOnce'];
+  const completeOnce = proto['completeOnce'];
+  if (typeof streamOnce !== 'function' || typeof completeOnce !== 'function') {
+    return noteUnavailable('method_missing');
+  }
+  const streamFn = streamOnce as AnyMethod;
+  const completeFn = completeOnce as AnyMethod;
+  proto['streamOnce'] = function retryingStreamOnce(this: unknown, ...args: unknown[]): unknown {
+    const first = streamFn.apply(this, args);
+    // Сигнатура другая (не поток событий): отдаём как есть.
+    if (typeof (first as AsyncIterable<ModelStreamEvent>)?.[Symbol.asyncIterator] !== 'function') {
+      noteUnavailable('stream_not_iterable');
+      return first;
     }
-    yield* streamOnce.apply(this, args) as AsyncIterable<ModelStreamEvent>;
+    return retryStream(first as AsyncIterable<ModelStreamEvent>, () => streamFn.apply(this, args), args);
   };
   proto['completeOnce'] = async function retryingCompleteOnce(
     this: unknown,
@@ -81,12 +89,40 @@ export function installModelFormatRetry(logger?: DiagLog): void {
   ): Promise<unknown> {
     const started = Date.now();
     try {
-      return await completeOnce.apply(this, args);
+      return await completeFn.apply(this, args);
     } catch (error) {
       if (!isFormatFailure(error) || aborted(args[1])) throw error;
       note('complete', started);
     }
-    return completeOnce.apply(this, args);
+    return completeFn.apply(this, args);
   };
   proto[INSTALLED] = true;
+}
+
+/** Повтор потока: не больше одного и только если потребителю ещё ничего не отдано. */
+async function* retryStream(
+  first: AsyncIterable<ModelStreamEvent>,
+  again: () => unknown,
+  args: unknown[],
+): AsyncGenerator<ModelStreamEvent> {
+  const started = Date.now();
+  let yielded = false;
+  try {
+    for await (const event of first) {
+      yielded = true;
+      yield event;
+    }
+    return;
+  } catch (error) {
+    const options = args[1] as { signal?: AbortSignal } | undefined;
+    if (yielded || !isFormatFailure(error) || aborted(options?.signal)) throw error;
+    note('stream', started);
+  }
+  yield* again() as AsyncIterable<ModelStreamEvent>;
+}
+
+/** Сброс состояния для тестов. */
+export function resetModelFormatRetryForTests(): void {
+  unavailableLogged = false;
+  log = undefined;
 }
