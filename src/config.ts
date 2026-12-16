@@ -387,6 +387,8 @@ export const pragmatikaConfigSchema = z.object({
   SUPPLIER_CARDS_ENABLED: flag(),
   /** Выгрузка базы поставщиков файлом xlsx (требует SUPPLIER_CARDS_ENABLED). */
   SUPPLIER_EXPORT_ENABLED: flag(),
+  /** Поиск файлов поставщика на диске по имени и пути (задача 206), только чтение. */
+  SUPPLIER_FILES_ENABLED: flag(),
   /** «Ещё 10»: следующая выдача без повторов (этап 8z); включено, false - выключатель. */
   SHORTLIST_PAGING_ENABLED: flagOn(),
   /**

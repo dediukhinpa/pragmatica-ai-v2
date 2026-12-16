@@ -28,6 +28,8 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/adapters/digest-page-picker-model.ts',
   'src/adapters/supplier-bitrix-link-store.ts',
   'src/adapters/zip-parts.ts',
+  'src/agents/order-calc/declaration.ts',
+  'src/agents/order-calc/find-supplier-files.ts',
   'src/adapters/knowledge-search.ts',
   'src/secret-file-guard.ts',
   'src/agents/documents/amend-counterparty-contract.ts',

@@ -453,6 +453,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     quotes: own.quotes,
     managerThreadId,
     parser,
+    // Задача 206: диск только для чтения; без флага инструмента нет, источник не нужен.
+    ...(project.SUPPLIER_FILES_ENABLED === 'true' ? { diskFiles: files.prices } : {}),
     shortlistAttachEnabled: project.SHORTLIST_ATTACH_ENABLED === 'true',
     shortlistXlsxEnabled: project.SHORTLIST_XLSX_ENABLED === 'true',
     senderTrust: services.mailSenderTrust,
@@ -1210,6 +1212,7 @@ function declarationsOf(
       ...cardsOption,
       // Только у агента «Поиск поставщика»; кросс-проверка гарантирует включённые карточки.
       supplierExport: project.SUPPLIER_EXPORT_ENABLED === 'true',
+      supplierFiles: project.SUPPLIER_FILES_ENABLED === 'true',
     }),
     createSiteExportAgent({
       model: ctx.modelOf(SITE_EXPORT_AGENT_ID),
