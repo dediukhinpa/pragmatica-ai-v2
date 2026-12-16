@@ -1446,10 +1446,10 @@ assert "--rollback: app на прежнем образе" "all_old"
 assert "--rollback: дерево (deploy и db) как до патча, 030 нет в учёте" \
   "[[ \"\$(tree_snapshot)\" == \"\$(golden_snapshot)\" && \"\$(ups rb)\" == 'app' ]] \
    && unmigrated"
-assert "--rollback: stop app, копия базы, 030_down, затем прежний app" \
-  "[[ \$(line_of rb ' stop app') -gt 0 \
-     && \$(line_of rb ' stop app') -lt \$(line_of rb 'pg_dump') \
-     && \$(line_of rb 'pg_dump') -lt \$(line_of rb 'exec .* -f -') \
+assert "--rollback: копия базы, stop app, 030_down, затем прежний app" \
+  "[[ \$(line_of rb 'pg_dump') -gt 0 \
+     && \$(line_of rb 'pg_dump') -lt \$(line_of rb ' stop app') \
+     && \$(line_of rb ' stop app') -lt \$(line_of rb 'exec .* -f -') \
      && \$(line_of rb 'exec .* -f -') -lt \$(line_of rb ' up -d --no-deps app') ]]"
 assert "--rollback: обратная миграция идёт с lock_timeout" \
   "grep -qE -- 'exec -i -e PGOPTIONS=-c lock_timeout=30000 .* -f -' '$TMP/docker-rb.log'"
