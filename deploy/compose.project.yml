@@ -237,6 +237,10 @@ services:
       dockerfile: deploy/docker/project-app.Dockerfile
       args:
         BAI_APP_BASE: ${BAI_IMAGE_APP_BASE:-bai-app-base}
+    # patch-202: остановка app ждёт 60 с, а не 10 с Docker по умолчанию. Насос чата при остановке
+    # ждёт начатые ходы до 30 с (drain), затем отменяет их и пишет след; при 10 с SIGKILL
+    # приходил раньше конца ожидания, и ход обрывался без следа.
+    stop_grace_period: 60s
     environment:
       # --- пути и подключение: боевые значения вместо платформенных умолчаний ---
       DATABASE_URL: postgres://${POSTGRES_USER:-pragmatika}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:-pragmatika}

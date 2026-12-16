@@ -68,6 +68,9 @@ export async function withSupplierProfiles(
   try {
     const list = ids.length === 0 ? [] : await deps.suppliers.getCards(ids);
     const cards = new Map(list.map((card) => [card.id, card]));
+    // Пока ни у одной прочитанной карточки нет связи (суточная привязка по ИНН ещё не прошла),
+    // метка «нет в Битрикс24» была бы ложью у каждой строки: метку печатаем только со связью.
+    const anyLinked = list.some((card) => card.bitrixCompanyId !== undefined);
     const outsidePool = new Set(
       entries.filter((entry) => entry.kinds === undefined).map((entry) => entry.supplierId),
     );
@@ -101,7 +104,7 @@ export async function withSupplierProfiles(
       return {
         ...rest,
         ...row,
-        ...(card === undefined
+        ...(card === undefined || !anyLinked
           ? {}
           : {
               inBitrix: card.bitrixCompanyId !== undefined,
@@ -158,6 +161,8 @@ const PRODUCT_FIELDS: ReadonlySet<string> = new Set(['product', 'item_name', 'na
 export function supplyTextOf(
   request: Pick<PurchaseRequest, 'items'> | null,
   form: { kind: RequestKind; values: Readonly<Record<string, string>> } | null,
+  /** Уточнения сотрудника к заявке (`request-clarifications`): слова вида идут в «прочее». */
+  clarifications: readonly string[] = [],
 ): RequestSupplyText {
   const items = request?.items ?? [];
   const fields = Object.entries(form?.values ?? {}).filter(
@@ -171,6 +176,7 @@ export function supplyTextOf(
     details: [
       ...items.flatMap((item) => (item.requirements === undefined ? [] : [item.requirements])),
       ...fields.filter(([key]) => !PRODUCT_FIELDS.has(key)).map(([, value]) => value),
+      ...clarifications,
     ],
     ...(form === null ? {} : { formKind: form.kind }),
   };

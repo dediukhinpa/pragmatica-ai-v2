@@ -2201,6 +2201,10 @@ measure() {
     -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
+    -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
+    -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
+    -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
@@ -2224,7 +2228,6 @@ measure() {
     -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro" \
     -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro" \
     -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro" \
-    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
     -v "$SRC/src/agents/shared/bitrix-link.ts:/app/project/src/agents/shared/bitrix-link.ts:ro" \
     -v "$SRC/src/agents/suppliers/bitrix-company.ts:/app/project/src/agents/suppliers/bitrix-company.ts:ro" \
     -v "$SRC/src/agents/suppliers/deps.ts:/app/project/src/agents/suppliers/deps.ts:ro" \
@@ -2370,6 +2373,7 @@ measure() {
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
     -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
+    -v "$SRC/src/agents/site-export/reopen-last-workbook.ts:/app/project/src/agents/site-export/reopen-last-workbook.ts:ro" \
     -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
     -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro" \
     -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro" \
@@ -2408,11 +2412,20 @@ measure() {
     -v "$SRC/src/agents/site-export/batch-limit.ts:/app/project/src/agents/site-export/batch-limit.ts:ro" \
     -v "$SRC/src/agents/site-export/fill-template-rows.ts:/app/project/src/agents/site-export/fill-template-rows.ts:ro" \
     -v "$SRC/src/agents/site-export/template-kind.ts:/app/project/src/agents/site-export/template-kind.ts:ro" \
+    -v "$SRC/src/agents/site-export/transfer-template-rows.ts:/app/project/src/agents/site-export/transfer-template-rows.ts:ro" \
+    -v "$SRC/src/agents/site-export/declaration.ts:/app/project/src/agents/site-export/declaration.ts:ro" \
+    -v "$SRC/src/agents/site-export/deps.ts:/app/project/src/agents/site-export/deps.ts:ro" \
+    -v "$SRC/src/assembly/document-parsers.ts:/app/project/src/assembly/document-parsers.ts:ro" \
     -v "$SRC/src/assembly/model-cancel-quiet.ts:/app/project/src/assembly/model-cancel-quiet.ts:ro" \
     -v "$SRC/src/assembly/model-failure-salvage.ts:/app/project/src/assembly/model-failure-salvage.ts:ro" \
     -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro" \
     -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro" \
     -v "$SRC/src/assembly/site-failure-salvage.ts:/app/project/src/assembly/site-failure-salvage.ts:ro" \
+    -v "$SRC/src/chat-failure-watch.ts:/app/project/src/chat-failure-watch.ts:ro" \
+    -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro" \
+    -v "$SRC/src/schedules.ts:/app/project/src/schedules.ts:ro" \
+    -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro" \
+    -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2631,6 +2644,10 @@ measure() {
     -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
+    -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
+    -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
+    -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
@@ -2654,7 +2671,6 @@ measure() {
     -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro" \
     -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro" \
     -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro" \
-    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
     -v "$SRC/src/agents/shared/bitrix-link.ts:/app/project/src/agents/shared/bitrix-link.ts:ro" \
     -v "$SRC/src/agents/suppliers/bitrix-company.ts:/app/project/src/agents/suppliers/bitrix-company.ts:ro" \
     -v "$SRC/src/agents/suppliers/deps.ts:/app/project/src/agents/suppliers/deps.ts:ro" \
@@ -2800,6 +2816,7 @@ measure() {
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
     -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
+    -v "$SRC/src/agents/site-export/reopen-last-workbook.ts:/app/project/src/agents/site-export/reopen-last-workbook.ts:ro" \
     -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
     -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro" \
     -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro" \
@@ -2838,11 +2855,20 @@ measure() {
     -v "$SRC/src/agents/site-export/batch-limit.ts:/app/project/src/agents/site-export/batch-limit.ts:ro" \
     -v "$SRC/src/agents/site-export/fill-template-rows.ts:/app/project/src/agents/site-export/fill-template-rows.ts:ro" \
     -v "$SRC/src/agents/site-export/template-kind.ts:/app/project/src/agents/site-export/template-kind.ts:ro" \
+    -v "$SRC/src/agents/site-export/transfer-template-rows.ts:/app/project/src/agents/site-export/transfer-template-rows.ts:ro" \
+    -v "$SRC/src/agents/site-export/declaration.ts:/app/project/src/agents/site-export/declaration.ts:ro" \
+    -v "$SRC/src/agents/site-export/deps.ts:/app/project/src/agents/site-export/deps.ts:ro" \
+    -v "$SRC/src/assembly/document-parsers.ts:/app/project/src/assembly/document-parsers.ts:ro" \
     -v "$SRC/src/assembly/model-cancel-quiet.ts:/app/project/src/assembly/model-cancel-quiet.ts:ro" \
     -v "$SRC/src/assembly/model-failure-salvage.ts:/app/project/src/assembly/model-failure-salvage.ts:ro" \
     -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro" \
     -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro" \
     -v "$SRC/src/assembly/site-failure-salvage.ts:/app/project/src/assembly/site-failure-salvage.ts:ro" \
+    -v "$SRC/src/chat-failure-watch.ts:/app/project/src/chat-failure-watch.ts:ro" \
+    -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro" \
+    -v "$SRC/src/schedules.ts:/app/project/src/schedules.ts:ro" \
+    -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro" \
+    -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
 }
@@ -3016,6 +3042,10 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro"
   -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro"
   -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro"
+  -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
+  -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
+  -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
+  -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
   -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro"
   -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro"
@@ -3039,7 +3069,6 @@ MOUNTS=(
   -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro"
   -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro"
   -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro"
-  -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro"
   -v "$SRC/src/agents/shared/bitrix-link.ts:/app/project/src/agents/shared/bitrix-link.ts:ro"
   -v "$SRC/src/agents/suppliers/bitrix-company.ts:/app/project/src/agents/suppliers/bitrix-company.ts:ro"
   -v "$SRC/src/agents/suppliers/deps.ts:/app/project/src/agents/suppliers/deps.ts:ro"
@@ -3185,6 +3214,7 @@ MOUNTS=(
   -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro"
   -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro"
   -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro"
+  -v "$SRC/src/agents/site-export/reopen-last-workbook.ts:/app/project/src/agents/site-export/reopen-last-workbook.ts:ro"
   -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro"
   -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro"
   -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro"
@@ -3223,11 +3253,20 @@ MOUNTS=(
   -v "$SRC/src/agents/site-export/batch-limit.ts:/app/project/src/agents/site-export/batch-limit.ts:ro"
   -v "$SRC/src/agents/site-export/fill-template-rows.ts:/app/project/src/agents/site-export/fill-template-rows.ts:ro"
   -v "$SRC/src/agents/site-export/template-kind.ts:/app/project/src/agents/site-export/template-kind.ts:ro"
+  -v "$SRC/src/agents/site-export/transfer-template-rows.ts:/app/project/src/agents/site-export/transfer-template-rows.ts:ro"
+  -v "$SRC/src/agents/site-export/declaration.ts:/app/project/src/agents/site-export/declaration.ts:ro"
+  -v "$SRC/src/agents/site-export/deps.ts:/app/project/src/agents/site-export/deps.ts:ro"
+  -v "$SRC/src/assembly/document-parsers.ts:/app/project/src/assembly/document-parsers.ts:ro"
   -v "$SRC/src/assembly/model-cancel-quiet.ts:/app/project/src/assembly/model-cancel-quiet.ts:ro"
   -v "$SRC/src/assembly/model-failure-salvage.ts:/app/project/src/assembly/model-failure-salvage.ts:ro"
   -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro"
   -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro"
   -v "$SRC/src/assembly/site-failure-salvage.ts:/app/project/src/assembly/site-failure-salvage.ts:ro"
+  -v "$SRC/src/chat-failure-watch.ts:/app/project/src/chat-failure-watch.ts:ro"
+  -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro"
+  -v "$SRC/src/schedules.ts:/app/project/src/schedules.ts:ro"
+  -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro"
+  -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro"
 )
 measure before-9 "${EVAL[@]}"
 measure after-147 "${EVAL[@]}" "${MOUNTS[@]}" -e SUPPLIER_DIGEST_AGENTIC=true
@@ -3410,6 +3449,37 @@ src/background-cli.ts crm-suppliers-link` (пробный: портал чита
 блокировка `suppliers-crm-sync` та же. Выход 0 - список прочитан целиком; 2 - идёт другой
 проход или чтение оборвалось. События: `supplier_bitrix_link` (companies, withoutInn, linked,
 unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_skipped`.
+
+## 5ы. patch-202: сообщения во время перезапуска app (`CHAT_TURN_JOURNAL_ENABLED`, `stop_grace_period`)
+
+**Что происходит при остановке app.** Насос чата перестаёт принимать новое и ждёт начатые ходы до
+30 с (drain), затем отменяет их: ход оставляет ответ «Сервис перезапускается. Повторите запрос через
+минуту.» и запись `interrupted` в аудите. Сообщение, пришедшее во время drain, при выключенном
+журнале хода теряется: источник (опрос портала) уже сдвинул курсор, а в БД события нет.
+
+**Что даёт пакет.** В `deploy/compose.project.yml` у `app` стоит `stop_grace_period: 60s`: раньше
+действовали 10 с Docker по умолчанию, SIGKILL приходил раньше конца drain, и ход обрывался без
+следа. Журнал хода НЕ включается пакетом: `CHAT_TURN_JOURNAL_ENABLED=false` (как в `.env.example` и
+платформенном compose), включение - только по слову владельца.
+
+**Включение (после решения владельца).**
+1. В `.env` боя: `CHAT_TURN_JOURNAL_ENABLED=true` (миграций нет: записи лежат в `workflow_state`,
+   пространство `chat-turn.v1/<сутки>`).
+2. До пересоздания app: `bash tools/check-bots-idle.sh --host root@ХОСТ` (IDLE) - тот же контроль
+   нужен перед любой выкаткой.
+3. `up -d --no-deps app` (одно пересоздание).
+
+**Проверка.**
+- `docker exec <app> printenv CHAT_TURN_JOURNAL_ENABLED` -> `true`; `docker inspect <app>` ->
+  `StopTimeout` 60.
+- Во время перезапуска отправьте боту сообщение: ожидаем «Сервис перезапускается, продолжу после
+  запуска.», после старта - «Продолжаю после перезапуска.» и ровно один ответ (дубля нет).
+- `SELECT count(*) FROM workflow_state WHERE namespace LIKE 'chat-turn.v1/%' AND done = false` после
+  старта -> 0 (открытые записи доведены).
+- В журнале app нет `chat_turn_journal_failed` и `chat_turn_journal_bypassed`.
+
+**Откат.** `CHAT_TURN_JOURNAL_ENABLED=false` в `.env`, пересоздание app. Открытые записи журнала
+остаются в БД и уходят по сроку хранения состояния; на ход они больше не влияют.
 
 ## 6. Известные хвосты
 

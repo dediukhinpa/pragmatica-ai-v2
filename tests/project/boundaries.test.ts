@@ -43,12 +43,11 @@ const OWNED_ROOT_FILES = [
   'crm-merged-map.ts',
   // П.12 от 01.12: ночное обновление поставщиков из CRM и его отчёт.
   'crm-suppliers-findings.ts',
+  'crm-suppliers-link-command.ts',
   'crm-suppliers-nightly.ts',
   'crm-suppliers-report.ts',
   'crm-suppliers-run.ts',
-  // Задача 201: привязка к Битриксу по ИНН и разовая команда «только привязка».
-  'crm-suppliers-link-command.ts',
-  'supplier-bitrix-link.ts',
+  // Задача 201: привязка к Битриксу по ИНН.
   // patch-137: файл слитых при чистке 26.11 и Word по несопоставленным компаниям.
   'crm-merged-map-read.ts',
   'crm-suppliers-unmatched.ts',
@@ -159,7 +158,10 @@ const OWNED_ROOT_FILES = [
   'registry-robots.ts',
   'supplier-contact-autosave.ts',
   // patch-143, Z4: ночное дообогащение поставщиков (очередь, бюджет ночи, проход).
+  'chat-failure-watch.ts',
   'supplier-auto-enrich.ts',
+  'supplier-bitrix-link.ts',
+  'thread-health.ts',
   'supplier-auto-enrich-store.ts',
   'supplier-digest.ts',
   // patch-140: схема v2 чтения сайта для сводки (за флагом SUPPLIER_DIGEST_SCHEME).

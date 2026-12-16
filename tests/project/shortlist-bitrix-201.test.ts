@@ -40,10 +40,11 @@ const request: PurchaseRequest = {
   ],
 };
 
-async function seeded(withPortal: boolean) {
+async function seeded(withPortal: boolean, linked = true) {
   const deps = await buildOrderDeps({ request });
   if (withPortal) deps.bitrixPortalUrl = PORTAL;
-  await deps.suppliers.saveCard(card('honey', 'Пасека Липовая', { bitrixCompanyId: '55' }));
+  const link = linked ? { bitrixCompanyId: '55' } : {};
+  await deps.suppliers.saveCard(card('honey', 'Пасека Липовая', link));
   await deps.suppliers.saveCard(card('nuts', 'Кедровый Бор'));
   for (const [id, product] of [
     ['honey', 'Мёд липовый 0,5 кг'],
@@ -119,6 +120,19 @@ describe('метка в карточке шорт-листа', () => {
     expect(entryLines(external as Entry, 0).join('\n')).not.toContain('Битрикс24');
   });
 
+  test('привязка ещё не выполнялась: метки «нет в Битрикс24» нет ни у одной строки', async () => {
+    const deps = await seeded(true, false);
+    const entries = await withSupplierProfiles(
+      deps,
+      [entry({ supplierId: 'honey' }), entry({ supplierId: 'nuts' })],
+      offeringRequestOf(request, undefined),
+    );
+    for (const item of entries) {
+      expect(item.inBitrix).toBeUndefined();
+      expect(entryLines(item, 0).join('\n')).not.toContain('Битрикс24');
+    }
+  });
+
   test('карточку сохраняют заново - связь не теряется (память, как столбец в базе)', async () => {
     const repo = new MemorySupplierRepository();
     await repo.saveCard(card('a', 'А', { bitrixCompanyId: '7' }));
@@ -134,6 +148,14 @@ describe('фильтр «только из Битрикса»', () => {
     const out = await buildShortlist.execute(input, deps, CTX);
     expect(out.entries.map((item) => item.supplierId)).toEqual(['honey']);
     expect(out.warnings?.join('|')).toContain('Только из Битрикса: оставлено кандидатов 1 из 2');
+  });
+
+  test('привязка не выполнялась: список не обнуляется, честное замечание', async () => {
+    const deps = await seeded(true, false);
+    const input = { requestId: REQUEST_ID, bitrixOnly: true };
+    const out = await buildShortlist.execute(input, deps, CTX);
+    expect(out.entries.map((item) => item.supplierId).sort()).toEqual(['honey', 'nuts']);
+    expect(out.warnings?.join('|')).toContain('Привязка к Битрикс24 ещё не выполнялась');
   });
 
   test('без флага в списке оба поставщика', async () => {

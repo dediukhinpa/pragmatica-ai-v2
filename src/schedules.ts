@@ -25,6 +25,7 @@ import type { PragmatikaConfig } from './config';
 import { runCrmSuppliersNightly } from './crm-suppliers-nightly';
 import { runSupplierAutoEnrichTick } from './supplier-auto-enrich';
 import { pragmatikaRuntime } from './runtime';
+import { THREAD_HEALTH_DUTY, runThreadHealthDuty } from './thread-health';
 import { PRICE_DISK_SYNC_TIME_ZONE, priceDiskSyncAt } from './price-disk-schedule';
 
 /** Синхронизация цен с диска (диск - источник правды). */
@@ -98,6 +99,7 @@ function duties(options: DefaultJobsOptions, now: Date): readonly MonitoringDuty
       ? undefined
       : { chat: options.chat, threadId: options.operatorThreadId };
   const tick = { timezone, log, audit: options.audit, alert, telemetry: options.app.telemetry };
+  const health = runtime.threadHealth;
   return [
     {
       name: 'orders_digest',
@@ -108,6 +110,23 @@ function duties(options: DefaultJobsOptions, now: Date): readonly MonitoringDuty
             openMaxDays: runtime.orderDigestOpenMaxDays,
           })
         ).status,
+    },
+    {
+      // patch-199: застрявшие приостановленные и зависшие треды снимаются, оператор получает число.
+      name: THREAD_HEALTH_DUTY,
+      run:
+        health === undefined
+          ? null
+          : () =>
+              runThreadHealthDuty(
+                {
+                  store: health,
+                  state: runtime.state,
+                  log,
+                  signal: (code) => signalDutyFailure(tick, THREAD_HEALTH_DUTY, code, now),
+                },
+                now,
+              ),
     },
     {
       name: 'stale_price_files',

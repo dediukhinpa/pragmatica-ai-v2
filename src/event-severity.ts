@@ -65,6 +65,11 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   thread_conflict: 'serious',
   suspended_thread_fix_failed: 'serious',
   suspended_release_not_installed: 'serious',
+  // patch-199: найдены застрявшие приостановленные или зависшие треды (числа); часть уже снята.
+  stale_threads_found: 'serious',
+  // patch-199: сообщение сотрудника закончилось отказом (serious); повтор подряд - critical.
+  chat_message_failed: 'serious',
+  chat_message_failed_repeat: 'critical',
   // patch-154: модель выдала итог инструмента без вызова - ход повторён или честный отказ.
   tool_summary_without_call: 'warning',
   tool_summary_required_failed: 'warning',
@@ -251,6 +256,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   contract_offer_kind_echo_mismatch: 'warning',
   contract_offer_kind_route_unavailable: 'warning',
   supplier_card_fit_failed: 'warning',
+  // Подтверждение вида изделия у строк прайса (order/60): карточки поставщиков не прочитались.
+  row_kind_cards_failed: 'warning',
   // Прямой маршрут тредов (patch-145, MODEL_DIRECT_ROUTE_THREADS): тред в списке, а маршрута
   // страниц нет - основной шлюз; эхо ключа не совпало - переспрос, затем прежний путь треда.
   model_direct_route_unavailable: 'warning',

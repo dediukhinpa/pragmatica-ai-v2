@@ -17,7 +17,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7057,
+        "inputTokens": 7184,
         "outputTokens": 22
       },
       "latencyMs": 650,
@@ -28,7 +28,7 @@
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7289,
+        "inputTokens": 7415,
         "outputTokens": 21
       },
       "latencyMs": 650,
@@ -50,7 +50,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7097,
+        "inputTokens": 7223,
         "outputTokens": 23
       },
       "latencyMs": 650,
@@ -61,7 +61,7 @@
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7283,
+        "inputTokens": 7409,
         "outputTokens": 17
       },
       "latencyMs": 650,

@@ -106,10 +106,13 @@ const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
     'readTemplateStructure',
     'recordFeedback',
     'recordSupplierLookupDecision',
+    'reopenLastWorkbook',
     'reportToManager',
     'searchConversationHistory',
     'searchInternet',
     'sendTemplateFile',
+    // Срочное исправление 193: перенос строк файла кодом.
+    'transferTemplateRows',
   ]
 };
 

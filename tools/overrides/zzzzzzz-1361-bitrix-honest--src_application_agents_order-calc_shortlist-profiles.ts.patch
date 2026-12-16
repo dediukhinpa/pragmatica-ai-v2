@@ -1,0 +1,21 @@
+--- src/application/agents/order-calc/shortlist-profiles.ts
++++ src/application/agents/order-calc/shortlist-profiles.ts
+@@ -64,6 +64,9 @@
+   try {
+     const list = ids.length === 0 ? [] : await deps.suppliers.getCards(ids);
+     const cards = new Map(list.map((card) => [card.id, card]));
++    // Пока ни у одной прочитанной карточки нет связи (суточная привязка по ИНН ещё не прошла),
++    // метка «нет в Битрикс24» была бы ложью у каждой строки: метку печатаем только со связью.
++    const anyLinked = list.some((card) => card.bitrixCompanyId !== undefined);
+     const outsidePool = new Set(
+       entries.filter((entry) => entry.kinds === undefined).map((entry) => entry.supplierId),
+     );
+@@ -97,7 +100,7 @@
+       return {
+         ...rest,
+         ...row,
+-        ...(card === undefined
++        ...(card === undefined || !anyLinked
+           ? {}
+           : {
+               inBitrix: card.bitrixCompanyId !== undefined,

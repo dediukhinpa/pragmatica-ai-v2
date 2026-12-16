@@ -1,0 +1,52 @@
+--- src/application/agents/order-calc/request-clarifications.ts
++++ src/application/agents/order-calc/request-clarifications.ts
+@@ -66,3 +66,49 @@
+   await writeState(deps.state, REQUEST_CLARIFICATIONS_NAMESPACE, requestId, { items });
+   return { added: true, count: items.length };
+ }
++
++/**
++ * Поставщики, которых сотрудник отклонил по этой заявке («1, 3, 5 - нет вязаных»). Лежат как
++ * уточнения - в состоянии заявки, ключ - id заявки; повторный подбор их исключает. Имя хранится
++ * рядом: строка «исключены: ...» не должна зависеть от того, вернул ли их поиск снова.
++ */
++export const REJECTED_SUPPLIERS_NAMESPACE = 'order-calc:request-rejected-suppliers';
++/** Сколько отклонённых хранится по заявке. */
++export const REJECTED_SUPPLIERS_MAX = 100;
++const rejectedSchema = z.object({
++  items: z
++    .array(z.object({ id: z.string().min(1), name: z.string().min(1) }))
++    .max(REJECTED_SUPPLIERS_MAX),
++});
++export type RejectedSupplier = z.infer<typeof rejectedSchema>['items'][number];
++
++/** Отклонённые сотрудником поставщики заявки; нет записи - пусто. */
++export async function loadRejectedSuppliers(
++  deps: Pick<OrderCalcDeps, 'state'>,
++  requestId: string,
++): Promise<RejectedSupplier[]> {
++  const record = await readState(
++    deps.state,
++    REJECTED_SUPPLIERS_NAMESPACE,
++    requestId,
++    rejectedSchema,
++  );
++  return record?.items ?? [];
++}
++
++/** Добавить отклонённых (повтор по id не дублируется); возвращает все отклонённые заявки. */
++export async function appendRejectedSuppliers(
++  deps: Pick<OrderCalcDeps, 'state'>,
++  requestId: string,
++  added: readonly RejectedSupplier[],
++): Promise<RejectedSupplier[]> {
++  const own = await loadRejectedSuppliers(deps, requestId);
++  const known = new Set(own.map((item) => item.id));
++  const fresh = added
++    .filter((item) => item.id !== '' && item.name.trim() !== '')
++    .filter((item) => !known.has(item.id) && known.add(item.id));
++  if (fresh.length === 0) return own;
++  const items = [...own, ...fresh].slice(-REJECTED_SUPPLIERS_MAX);
++  await writeState(deps.state, REJECTED_SUPPLIERS_NAMESPACE, requestId, { items });
++  return items;
++}

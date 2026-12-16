@@ -14,12 +14,14 @@ import { SITE_CARD_ENRICH_PROMPT, buildSiteExportPrompt } from './prompt';
 import { reportExportToManager } from './report-to-manager';
 import { computeSitePrice } from './site-price';
 import { fillTemplateRows } from './fill-template-rows';
+import { transferTemplateRows } from './transfer-template-rows';
 import { nameSitePhotos } from './site-photo-names';
 import { openChatTemplate } from './open-chat-template';
 import { prepareCleanTemplate } from './prepare-clean-template';
 import { readEmployeeIdentity } from './read-employee-identity';
 import { readTemplateStructure } from './read-template-structure';
 import { sendTemplateFile } from './send-template-file';
+import { reopenLastWorkbook } from './reopen-last-workbook';
 import { enrichSupplierCardFromExportMaterial } from './card-enrich';
 import { SITE_EXPORT_GREETING } from './greeting';
 import { SUPPLIER_CARDS_PROMPT, withSupplierCardsGreeting } from '../suppliers/prompt';
@@ -60,8 +62,10 @@ export function createSiteExportAgent(options: SiteExportAgentOptions): AgentDec
       // инструментами. Условий «проверка -> отпечаток» перед выдачей файла нет.
       prepareCleanTemplate,
       openChatTemplate,
+      reopenLastWorkbook,
       readTemplateStructure,
       fillTemplateRows,
+      transferTemplateRows,
       sendTemplateFile,
       computeSitePrice,
       nameSitePhotos,

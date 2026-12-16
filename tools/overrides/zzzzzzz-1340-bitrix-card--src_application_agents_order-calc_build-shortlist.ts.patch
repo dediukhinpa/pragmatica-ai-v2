@@ -57,15 +57,18 @@
      // Поля формы нужны до слияния: «обязательно в X» из них задаёт локацию (order/2466).
      const completeness = await loadCompleteness(deps, input.requestId);
      const place = shortlistPlaceOf(
-@@ -351,7 +366,7 @@
-       parseLocations(input.location),
-     );
-     const { locations } = place;
--    const merged = mergeCandidates(results, {
-+    const merged = mergeCandidates(scoped?.results ?? results, {
-       limit: input.limit,
-       locations,
-       externalId: (normalized) => `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`,
+@@ -377,8 +366,9 @@
+     const rejectedIds = new Set(rejectedList.map((item) => item.id));
+     const externalId = (normalized: string): string =>
+       `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`;
++    const inScope = scoped?.results ?? results;
+     const allowed =
+       rejectedIds.size === 0
+-        ? results
+-        : results.map((result) => ({
++        ? inScope
++        : inScope.map((result) => ({
+             ...result,
 @@ -398,10 +413,12 @@
      const namedNames = (input.namedSuppliers ?? []).map((name) =>
        name.slice(0, NAMED_SUPPLIER_MAX_LENGTH).trim(),
