@@ -25,6 +25,7 @@ import { LEGACY_PROJECT_PROMPTS } from './legacy-tool-texts';
 import { buildDealRequestPorts } from './adapters/deal-request-ports';
 import { buildContractorPorts } from './adapters/contractor-ports';
 import { buildCrmSupplierPorts } from './adapters/crm-supplier-ports';
+import { buildBitrixLinkPorts } from './adapters/supplier-bitrix-link-store';
 import { buildNewSupplierCardsPorts } from './adapters/supplier-new-cards';
 import { diskSyncJobHooks, pricesWaitThreadOf } from './lifecycle-disk-sync';
 import { senderAllowlistOf } from './mail-sender-lookup';
@@ -79,6 +80,8 @@ export const pragmatikaProject = defineProject({
     ...buildCrmSupplierPorts(env),
     // Новые карточки для очереди ночного дообогащения (patch-143, Z4): только SELECT.
     ...buildNewSupplierCardsPorts(env),
+    // Привязка поставщиков к компаниям Битрикс24 по ИНН (задача 201): запись одного столбца.
+    ...buildBitrixLinkPorts(env),
   }),
   migrationsDir: 'db/app',
   eval: pragmatikaEval,

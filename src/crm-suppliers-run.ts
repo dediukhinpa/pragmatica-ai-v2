@@ -1,4 +1,9 @@
 import { failureName, type FailureLog } from '@business-ai/core';
+import {
+  TapCrmSuppliers,
+  linkSuppliersToBitrix,
+  type BitrixLinkStore,
+} from './supplier-bitrix-link';
 import type { RunLock } from './adapters/run-lock';
 import {
   runSupplierCrmPass,
@@ -43,6 +48,12 @@ export interface CrmSuppliersRunnerDeps {
   log?: FailureLog | undefined;
   /** Период продления блокировки; подменяется в тестах. */
   renewMs?: number | undefined;
+  /**
+   * Привязка поставщиков к компаниям Битрикс24 (задача 201): проход читает портал через
+   * прослойку, а после настоящего (не пробного) прохода по прочитанному ставится связь.
+   * Запросов к порталу шаг не добавляет.
+   */
+  bitrixLink?: BitrixLinkStore | undefined;
 }
 
 /** Собрать запуск прохода. */
@@ -84,7 +95,15 @@ export function createCrmSuppliersRunner(deps: CrmSuppliersRunnerDeps): CrmSuppl
           : AbortSignal.any([options.signal, lost.signal]);
       try {
         if (beforeRun !== undefined && !(await beforeRun())) return { status: 'skipped' };
-        const result = await runSupplierCrmPass(pass, { ...settings, signal });
+        // Прослойка запоминает компании, которые проход всё равно читает (запросов не добавляет).
+        const tap = deps.bitrixLink === undefined ? undefined : new TapCrmSuppliers(pass.crm);
+        const result = await runSupplierCrmPass(
+          tap === undefined ? pass : { ...pass, crm: tap },
+          { ...settings, signal },
+        );
+        if (tap !== undefined && deps.bitrixLink !== undefined) {
+          await linkSuppliersToBitrix(tap, result, deps.bitrixLink, log);
+        }
         return { status: 'done', result };
       } finally {
         clearInterval(timer);

@@ -308,6 +308,12 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_crm_sync_unlock_failed: 'warning',
   supplier_crm_sync_unread: 'warning',
   supplier_crm_sync_missing_suspect: 'warning',
+  // Задача 201: привязка к компаниям Битрикс24 по ИНН. Неоднозначные ИНН не привязываются, их
+  // число смотрит владелец; сбой чтения портала повторится следующим тиком.
+  supplier_bitrix_link: 'info',
+  supplier_bitrix_link_ambiguous: 'warning',
+  supplier_bitrix_link_failed: 'warning',
+  supplier_bitrix_link_skipped: 'info',
   // Пункты отчёта не потеряны, но их никто не видит: ждут получателя или следующей отправки.
   supplier_crm_report_no_recipient: 'warning',
   supplier_crm_report_failed: 'warning',

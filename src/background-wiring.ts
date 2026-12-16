@@ -6,6 +6,7 @@ import {
 import type { ProjectContext, WorkflowStateStore } from '@business-ai/core';
 import { LookupSenderAllowlist } from '@business-ai/core/compose';
 import { crmSupplierPortsOf } from './adapters/crm-supplier-ports';
+import { bitrixLinkStoreOf } from './adapters/supplier-bitrix-link-store';
 import { findSuppliersByAddress } from './agents/shared/supplier-email-index';
 import type { BackfillApplyDeps } from './agents/suppliers/mail-backfill-apply';
 import type { SupplierMailEnrichDeps } from './agents/suppliers/mail-enrich';
@@ -80,6 +81,8 @@ export function buildCrmRunner(ctx: Context): CrmSuppliersRunner | undefined {
     lock: ports.lock,
     missingMaxPercent: project.CRM_SUPPLIERS_MISSING_MAX_PERCENT,
     log: services.log,
+    // Задача 201: связь поставщика с компанией Битрикс24 по ИНН - из того же прохода.
+    bitrixLink: bitrixLinkStoreOf(ctx.ports.extra),
   });
 }
 
