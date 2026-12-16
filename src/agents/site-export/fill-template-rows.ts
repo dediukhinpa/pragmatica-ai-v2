@@ -510,6 +510,7 @@ export async function runFill(
           sizeUnresolved: sizeEntries,
         },
         loaded.record.revision,
+        context.threadId,
       );
       const after = await workbook.inspect({
         bytes: result.bytes,
@@ -538,6 +539,7 @@ export async function runFill(
         sizeUnresolved: sizeEntries,
       },
       loaded.record.revision,
+      context.threadId,
     );
   }
 

@@ -1,0 +1,11 @@
+--- src/application/agents/site-export/prepare-clean-template.ts
++++ src/application/agents/site-export/prepare-clean-template.ts
+@@ -75,7 +75,7 @@
+       headerRow,
+       revision: 0,
+       written: [],
+-    });
++    }, undefined, context.threadId);
+     await recordWorkOwner(deps.state, workSubject.export(workbookId), context);
+     return {
+       status: 'ok',

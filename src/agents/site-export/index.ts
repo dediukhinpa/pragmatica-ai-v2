@@ -25,4 +25,5 @@ export * from './fill-plan';
 export * from './fill-template-rows';
 export * from './transfer-template-rows';
 export * from './send-template-file';
+export * from './reopen-last-workbook';
 export * from './card-enrich';
