@@ -924,8 +924,10 @@ if [[ -f "$BUILDER" ]]; then
   assert "сумма lock 192 у патча и сборщика одна (или обе - заглушки)" \
     "grep -qxF '  \"$VER_FROM=$KNOWN\"' '$BUILDER'"
 fi
-assert "у .56 строк .env и новых переменных app нет" \
-  "[[ -z '${ENV_PAIRS[*]}${EXPECT_PAIRS[*]}${NEW_PAIRS[*]}${NEWDEF_PAIRS[*]}${DROP_NAMES[*]}' ]]"
+assert "у .56 строк .env нет, новая переменная app одна: SUPPLIER_FILES_ENABLED=false" \
+  "[[ -z '${ENV_PAIRS[*]}${NEWDEF_PAIRS[*]}${DROP_NAMES[*]}' \
+     && '${NEW_PAIRS[*]}' == 'SUPPLIER_FILES_ENABLED=false' \
+     && '${EXPECT_PAIRS[*]}' == 'SUPPLIER_FILES_ENABLED=false' ]]"
 dup=""
 for pair in "${ENV_PAIRS[@]}"; do
   [[ " ${EXPECT_PAIRS[*]%%=*} " != *" ${pair%%=*} "* ]] || dup+=" ${pair%%=*}"
