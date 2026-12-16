@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { MemoryWorkflowStateStore } from '@business-ai/adapters';
+import { PROJECT_EVENT_SEVERITY } from '../../src/event-severity';
 import {
   RUNNING_RELEASE_AFTER_HOURS,
   STALE_THREADS_EVENT,
+  STALE_THREADS_PENDING_EVENT,
   SUSPENDED_ALERT_AFTER_HOURS,
   SUSPENDED_RELEASE_AFTER_HOURS,
   healThreads,
@@ -12,6 +14,8 @@ import {
 } from '../../src/thread-health';
 
 /** patch-199: самоисцеление застрявших тредов (синтетика, без базы). */
+
+const severityOf = (event: string): string | undefined => PROJECT_EVENT_SEVERITY[event];
 
 const NOW = new Date('2026-12-16T12:00:00.000Z');
 const MS_PER_HOUR = 3_600_000;
@@ -62,8 +66,11 @@ describe('самоисцеление тредов', () => {
     expect(calls.suspended).toBe(2);
   });
 
-  test('найденное: событие с числами и сигнал оператору', async () => {
-    const { store } = fakeStore([SUSPENDED_RELEASE_AFTER_HOURS + 1], []);
+  test('всё снято: событие info с числами, ни сигнала сбоя, ни сообщения', async () => {
+    const { store } = fakeStore(
+      [SUSPENDED_RELEASE_AFTER_HOURS + 1],
+      [RUNNING_RELEASE_AFTER_HOURS + 1],
+    );
     const logged: Array<[string, Record<string, string | number> | undefined]> = [];
     const signals: string[] = [];
     const result = await runThreadHealthDuty(
@@ -77,14 +84,36 @@ describe('самоисцеление тредов', () => {
       },
       NOW,
     );
-    expect(result).toBe('found');
+    expect(result).toBe('released');
     expect(logged).toEqual([
       [
         STALE_THREADS_EVENT,
-        { released_suspended: 1, released_running: 0, pending_suspended: 0 },
+        { released_suspended: 1, released_running: 1, pending_suspended: 0 },
       ],
     ]);
+    expect(signals).toEqual([]);
+    expect(severityOf(STALE_THREADS_EVENT)).toBe('info');
+  });
+
+  test('остались неснятые: событие serious и сигнал сбоя оператору', async () => {
+    const { store } = fakeStore([SUSPENDED_ALERT_AFTER_HOURS + 1], []);
+    const logged: string[] = [];
+    const signals: string[] = [];
+    const result = await runThreadHealthDuty(
+      {
+        store,
+        state: new MemoryWorkflowStateStore(),
+        log: (event) => logged.push(event),
+        signal: async (code) => {
+          signals.push(code);
+        },
+      },
+      NOW,
+    );
+    expect(result).toBe('found');
+    expect(logged).toEqual([STALE_THREADS_PENDING_EVENT]);
     expect(signals).toEqual(['stale_threads']);
+    expect(severityOf(STALE_THREADS_PENDING_EVENT)).toBe('serious');
   });
 
   test('запросы к базе: статус и граница по updated_at, число снятых', async () => {

@@ -22,6 +22,8 @@ export const RUNNING_RELEASE_AFTER_HOURS = 6;
 export const SUSPENDED_ALERT_AFTER_HOURS = 6;
 /** Событие журнала: найдены застрявшие треды (только числа). */
 export const STALE_THREADS_EVENT = 'stale_threads_found';
+/** Событие журнала: часть застрявших тредов осталась неснятой (числа), оператору - сигнал. */
+export const STALE_THREADS_PENDING_EVENT = 'stale_threads_pending';
 /** Код сбоя обязанности для сигнала оператору. */
 export const STALE_THREADS_CODE = 'stale_threads';
 
@@ -103,7 +105,8 @@ export interface ThreadHealthDutyDeps {
 
 /**
  * Обязанность тика (каждые 15 минут): проход не чаще раза в час по слоту `YYYY-MM-DDTHH`.
- * Что-то найдено - событие `stale_threads_found` (serious) и сигнал оператору.
+ * Всё снято - событие `stale_threads_found` (info) без сообщений оператору. Остались неснятые -
+ * событие `stale_threads_pending` (serious) и сигнал сбоя оператору.
  */
 export async function runThreadHealthDuty(deps: ThreadHealthDutyDeps, now: Date): Promise<string> {
   const hourKey = now.toISOString().slice(0, HOUR_KEY_LENGTH);
@@ -112,11 +115,19 @@ export async function runThreadHealthDuty(deps: ThreadHealthDutyDeps, now: Date)
   await markSlot(deps.state, THREAD_HEALTH_DUTY, hourKey, now);
   const found = report.releasedSuspended + report.releasedRunning + report.pendingSuspended;
   if (found === 0) return 'clean';
-  deps.log(STALE_THREADS_EVENT, {
+  const fields = {
     released_suspended: report.releasedSuspended,
     released_running: report.releasedRunning,
     pending_suspended: report.pendingSuspended,
-  });
+  };
+  // patch-208: «ошибкой» (signalDutyFailure) - только если что-то осталось неснятым. Успешное
+  // снятие оператору не сообщается вовсе (иначе владелец читает «ошибка», где действий не нужно):
+  // остаётся событие уровня info.
+  if (report.pendingSuspended === 0) {
+    deps.log(STALE_THREADS_EVENT, fields);
+    return 'released';
+  }
+  deps.log(STALE_THREADS_PENDING_EVENT, fields);
   await deps.signal(STALE_THREADS_CODE);
   return 'found';
 }
