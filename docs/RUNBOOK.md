@@ -2216,6 +2216,18 @@ measure() {
     -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro" \
     -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro" \
+    -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro" \
+    -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
+    -v "$SRC/src/agents/shared/bitrix-link.ts:/app/project/src/agents/shared/bitrix-link.ts:ro" \
+    -v "$SRC/src/agents/suppliers/bitrix-company.ts:/app/project/src/agents/suppliers/bitrix-company.ts:ro" \
+    -v "$SRC/src/agents/suppliers/deps.ts:/app/project/src/agents/suppliers/deps.ts:ro" \
+    -v "$SRC/src/agents/suppliers/tools.ts:/app/project/src/agents/suppliers/tools.ts:ro" \
+    -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro" \
+    -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro" \
+    -v "$SRC/src/project.ts:/app/project/src/project.ts:ro" \
+    -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro" \
     -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro" \
     -v "$SRC/src/agents/suppliers/export-suppliers.ts:/app/project/src/agents/suppliers/export-suppliers.ts:ro" \
     -v "$SRC/src/agents/suppliers/import-check.ts:/app/project/src/agents/suppliers/import-check.ts:ro" \
@@ -2629,6 +2641,18 @@ measure() {
     -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro" \
     -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro" \
+    -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro" \
+    -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
+    -v "$SRC/src/agents/shared/bitrix-link.ts:/app/project/src/agents/shared/bitrix-link.ts:ro" \
+    -v "$SRC/src/agents/suppliers/bitrix-company.ts:/app/project/src/agents/suppliers/bitrix-company.ts:ro" \
+    -v "$SRC/src/agents/suppliers/deps.ts:/app/project/src/agents/suppliers/deps.ts:ro" \
+    -v "$SRC/src/agents/suppliers/tools.ts:/app/project/src/agents/suppliers/tools.ts:ro" \
+    -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro" \
+    -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro" \
+    -v "$SRC/src/project.ts:/app/project/src/project.ts:ro" \
+    -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro" \
     -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro" \
     -v "$SRC/src/agents/suppliers/export-suppliers.ts:/app/project/src/agents/suppliers/export-suppliers.ts:ro" \
     -v "$SRC/src/agents/suppliers/import-check.ts:/app/project/src/agents/suppliers/import-check.ts:ro" \
@@ -2997,6 +3021,18 @@ MOUNTS=(
   -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro"
   -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro"
   -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro"
+  -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro"
+  -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro"
+  -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro"
+  -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro"
+  -v "$SRC/src/agents/shared/bitrix-link.ts:/app/project/src/agents/shared/bitrix-link.ts:ro"
+  -v "$SRC/src/agents/suppliers/bitrix-company.ts:/app/project/src/agents/suppliers/bitrix-company.ts:ro"
+  -v "$SRC/src/agents/suppliers/deps.ts:/app/project/src/agents/suppliers/deps.ts:ro"
+  -v "$SRC/src/agents/suppliers/tools.ts:/app/project/src/agents/suppliers/tools.ts:ro"
+  -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro"
+  -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro"
+  -v "$SRC/src/project.ts:/app/project/src/project.ts:ro"
+  -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro"
   -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro"
   -v "$SRC/src/agents/suppliers/export-suppliers.ts:/app/project/src/agents/suppliers/export-suppliers.ts:ro"
   -v "$SRC/src/agents/suppliers/import-check.ts:/app/project/src/agents/suppliers/import-check.ts:ro"
@@ -3330,6 +3366,22 @@ run_revexp --restore /work/apply-backup.jsonl
 Откат добавляет заметку «Автозаполнение оборота (...) отменено»: после неё значения считаются
 не своими, повторный проход заполнит только отсутствующие годы. После всех шагов:
 `rm -f "$ZIP" "$ZIP.headers"` (бэкап и курсор оставить до подтверждения владельца).
+
+## 5ъ. Задача 201: связь поставщиков с компаниями Битрикс24
+
+- Миграция `db/app/030_supplier_bitrix_company_id.sql` (откат `db/app/rollback/030_down.sql`):
+  колонка `suppliers.bitrix_company_id` (NULL - нет в Битриксе). Применять ДО выката образа:
+  `CARD_COLUMNS` читает колонку (как 029). Применение на боевой - только по слову владельца.
+- Привязка идёт внутри суточного прохода `suppliers.crm-sync` (`src/supplier-bitrix-link.ts`,
+  `src/adapters/supplier-bitrix-link-store.ts`): по ИНН из уже прочитанных компаний и
+  реквизитов, без новых запросов к порталу. Читает только CRM, пишет только
+  `bitrix_company_id`. Нет ИНН или неоднозначно - не привязывает, событие со счётчиком
+  (`supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_skipped`).
+- Шорт-лист: пометка «в Битрикс24 / нет в Битрикс24» со ссылкой (домен - хост
+  `BITRIX24_WEBHOOK_URL`) и флаг `bitrixOnly` у `buildShortlist`.
+- Вопрос про юрлица: инструмент `readBitrixCompanyCard` (`src/agents/suppliers/bitrix-company.ts`,
+  `src/adapters/bitrix24-company-card.ts`): 2 запроса к порталу на вопрос (`crm.item.get`,
+  `crm.requisite.list`), только чтение, расхождения показывает оба.
 
 ## 6. Известные хвосты
 
