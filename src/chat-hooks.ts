@@ -80,6 +80,7 @@ import { noteDossierIntent } from './supplier-dossier-intent';
 import { noteProductWords } from './shortlist-reshow';
 import { noteShortlistLookup } from './shortlist-lookup-intent';
 import { noteShortlistBaseIntent } from './shortlist-base';
+import { noteTaskSwitch, taskSwitchBlocks } from './task-switch-wiring';
 
 /** Тексты отказов и ответов на кнопки (как были в насосе чата до манифеста). */
 export const CHAT_FOREIGN_SCENARIO_TEXT = (owner: string, chatAgent: string): string =>
@@ -520,6 +521,17 @@ export const PROJECT_BUTTONS: readonly ChatButtonHandler[] = [
  * сообщение, в том числе без автора: прежняя просьба о базе не должна пережить новую реплику.
  */
 export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
+  // fix/urgent-215: человек бросил старую задачу и пишет о другой - прежняя откладывается.
+  // Без платных вызовов; сбой классификации ход не ломает (платформа пишет chat_hook_failed).
+  const switchNow = pragmatikaRuntime()?.clock.now() ?? new Date();
+  await noteTaskSwitch(
+    services.state,
+    pragmatikaRuntime()?.orderCalc,
+    services.agentId,
+    event.threadId,
+    event.text,
+    switchNow,
+  ).catch(() => undefined);
   if (services.agentId === ORDER_CALC_AGENT_ID) {
     const now = pragmatikaRuntime()?.clock.now() ?? new Date();
     await noteDiscoveryIntent(services.state, event.threadId, event.text, now);
@@ -648,7 +660,13 @@ export const projectStateBlock: ChatStateBlock = async (threadId, agentId) => {
   const runtime = pragmatikaRuntime();
   if (runtime === undefined) return null;
   await noteEmployeeContact(runtime, threadId, agentId);
-  if (agentId !== ORDER_CALC_AGENT_ID) return null;
+  const switchBlocks = await taskSwitchBlocks(
+    runtime.state,
+    agentId,
+    threadId,
+    runtime.clock.now(),
+  ).catch(() => []);
+  if (agentId !== ORDER_CALC_AGENT_ID) return switchBlocks.length === 0 ? null : switchBlocks;
   const active = await activeRequestBlocks(runtime.orderCalc, threadId);
   // patch-154: просьба о базе в реплике хода - блок-принуждение первым (важнее справок).
   const now = runtime.clock.now();
@@ -660,7 +678,7 @@ export const projectStateBlock: ChatStateBlock = async (threadId, agentId) => {
       ? [{ id: FORM_FORCE_BLOCK_ID, text: FORM_FORCE_TEXT }]
       : []),
   ];
-  const blocks: SystemContextBlock[] = [...force, ...active];
+  const blocks: SystemContextBlock[] = [...force, ...switchBlocks, ...active];
   if (runtime.mailProposals !== undefined) {
     const offer = await openMailProposalBlock(runtime.mailProposals.deps, threadId);
     if (offer !== null) blocks.push(offer);
