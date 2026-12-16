@@ -30,6 +30,8 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/adapters/digest-page-picker-model.ts',
   'src/adapters/supplier-bitrix-link-store.ts',
   'src/adapters/zip-parts.ts',
+  'src/adapters/knowledge-search.ts',
+  'src/secret-file-guard.ts',
   'src/agents/documents/amend-counterparty-contract.ts',
   'src/agents/documents/contract-registry.ts',
   'src/agents/documents/declaration.ts',
