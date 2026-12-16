@@ -1,0 +1,123 @@
+--- src/application/agents/site-export/extract-catalog-photos.ts
++++ src/application/agents/site-export/extract-catalog-photos.ts
+@@ -33,10 +33,28 @@
+   }>;
+ }
+ 
++/** Результат загрузки фото с подтверждённой страницы сайта (модуль загрузчика сайта). */
++export type SitePhotoResult =
++  | { status: 'ok'; bytes: Uint8Array; ext: 'jpg' | 'png' | 'gif' | 'webp' }
++  | { status: 'not_found' | 'unconfirmed' | 'blocked'; reason: string };
++
++/** Загрузчик фото с сайта: один на ход (счётчики страниц и картинок внутри него). */
++export interface SitePhotoFetcher {
++  fetch(
++    input: { pageUrl: string; sku?: string; name?: string; confirmedByLink?: boolean },
++    signal?: AbortSignal,
++  ): Promise<SitePhotoResult>;
++}
++
+ const itemSchema = z.object({
+   sku: z.string().min(1).max(80),
+   /** Название нужно только для отчёта: по нему фото не подбирается. */
+   name: z.string().max(200).optional(),
++  /**
++   * Ссылка на карточку товара ИЗ прайса, каталога или шаблона (не найденная тобой поиском):
++   * по ней берётся главное фото сайта, если в каталоге фото нет. Нет ссылки - с сайта не берём.
++   */
++  pageUrl: z.string().url().max(500).optional(),
+ });
+ 
+ const inputSchema = z.object({
+@@ -127,6 +145,7 @@
+     .sort((a, b) => a.at - b.at);
+   const candidates: Candidate[] = [];
+   const skipped = { ambiguous: 0, unusable: 0, noText: images.length - places.length };
++  let last: string | undefined;
+   places.forEach((entry, position) => {
+     const { image } = entry;
+     const sniffed = sniffImage(image.bytes);
+@@ -142,14 +161,27 @@
+     }
+     const prev = position === 0 ? 0 : (places[position - 1]?.at ?? 0) + (places[position - 1]?.image.placeholder.length ?? 0);
+     const next = places[position + 1]?.at ?? text.length;
+-    const hits = skusInWindow(
+-      windowOf(text, entry.at, image.placeholder.length, prev, next),
+-      items,
++    // Сначала абзац с картинкой (подпись в нём), и только если артикула там нет - соседний текст.
++    const length = image.placeholder.length;
++    const before = text.lastIndexOf('\n\n', entry.at);
++    const after = text.indexOf('\n\n', entry.at + length);
++    const paragraph = text.slice(
++      Math.max(prev, before < 0 ? 0 : before),
++      Math.min(next, after < 0 ? text.length : after),
+     );
++    const own = skusInWindow(paragraph.replace(image.placeholder, ' '), items);
++    const hits = own.length > 0 ? own : skusInWindow(windowOf(text, entry.at, length, prev, next), items);
++    // Галерея: картинка без текста между ней и предыдущей картинкой - допфото той же позиции.
++    const gap = text.slice(prev, entry.at).trim();
++    if (hits.length === 0 && gap === '' && last !== undefined) {
++      candidates.push({ sku: last, bytes: image.bytes, ext: sniffed.ext });
++      return;
++    }
+     if (hits.length !== 1 || hits[0] === undefined) {
+       if (hits.length > 1) skipped.ambiguous += 1;
+       return;
+     }
++    last = hits[0];
+     candidates.push({ sku: hits[0], bytes: image.bytes, ext: sniffed.ext });
+   });
+   return { candidates, skipped };
+@@ -235,6 +267,42 @@
+       total += take.length;
+       found.push({ sku: item.sku, photos });
+     }
++    const siteReasons = new Map<string, string>();
++    const fetcher = deps.sitePhotos?.();
++    for (const item of input.items) {
++      if (item.pageUrl === undefined || used.includes(item.sku)) continue;
++      const base = sanitizePhotoBase(item.sku);
++      if (base === '' || total >= CATALOG_PHOTOS_MAX) continue;
++      if (fetcher === undefined) {
++        siteReasons.set(item.sku, 'загрузка фото с сайта не подключена');
++        continue;
++      }
++      const got = await fetcher.fetch(
++        {
++          pageUrl: item.pageUrl,
++          sku: item.sku,
++          ...(item.name === undefined ? {} : { name: item.name }),
++          confirmedByLink: true,
++        },
++        context.signal,
++      );
++      if (got.status !== 'ok') {
++        siteReasons.set(item.sku, `сайт: ${got.reason}`);
++        continue;
++      }
++      const sniffed = sniffImage(got.bytes);
++      if (sniffed === null || got.bytes.length > CATALOG_PHOTO_MAX_BYTES) {
++        siteReasons.set(item.sku, 'сайт: файл не прошёл проверку как картинка');
++        continue;
++      }
++      files.push({ name: `${base}.${sniffed.ext}`, bytes: got.bytes });
++      found.push({
++        sku: item.sku,
++        photos: [{ slot: SITE_PHOTO_SLOTS[0] ?? 'Основное фото', fileName: `${base}.${sniffed.ext}` }],
++      });
++      used.push(item.sku);
++      total += 1;
++    }
+     const unique = uniqueEntryNames(files.map((file) => file.name));
+     // Уникальные имена в ZIP и в колонках должны совпасть: правим и найденное тем же порядком.
+     let cursor = 0;
+@@ -249,7 +317,8 @@
+       .filter((item) => !foundSkus.has(item.sku))
+       .map((item) => ({
+         sku: item.sku,
+-        reason: 'артикул не найден рядом с подходящей картинкой каталога',
++        reason:
++          siteReasons.get(item.sku) ?? 'артикул не найден рядом с подходящей картинкой каталога',
+       }));
+     const entries = files.map((file, index) => ({ name: unique[index] ?? file.name, bytes: file.bytes }));
+     const parts = splitForZip(entries);

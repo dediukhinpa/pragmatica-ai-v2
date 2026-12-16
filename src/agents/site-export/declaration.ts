@@ -15,6 +15,7 @@ import { reportExportToManager } from './report-to-manager';
 import { computeSitePrice } from './site-price';
 import { fillTemplateRows } from './fill-template-rows';
 import { transferTemplateRows } from './transfer-template-rows';
+import { extractCatalogPhotos } from './extract-catalog-photos';
 import { nameSitePhotos } from './site-photo-names';
 import { openChatTemplate } from './open-chat-template';
 import { prepareCleanTemplate } from './prepare-clean-template';
@@ -66,6 +67,7 @@ export function createSiteExportAgent(options: SiteExportAgentOptions): AgentDec
       readTemplateStructure,
       fillTemplateRows,
       transferTemplateRows,
+      extractCatalogPhotos,
       sendTemplateFile,
       computeSitePrice,
       nameSitePhotos,

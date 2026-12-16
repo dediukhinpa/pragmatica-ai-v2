@@ -1,0 +1,20 @@
+--- src/application/agents/site-export/deps.ts
++++ src/application/agents/site-export/deps.ts
+@@ -13,7 +13,7 @@
+ import type { WebSearchHost } from '@business-ai/core';
+ import { resolveRecipientThread } from '@business-ai/core';
+ import { workSubject } from '../shared/work-owner.owned';
+-import type { CatalogImageReader } from './extract-catalog-photos';
++import type { CatalogImageReader, SitePhotoFetcher } from './extract-catalog-photos';
+ 
+ /** Идентификатор агента «Актуализация сайта (ИИ агент)». */
+ export const SITE_EXPORT_AGENT_ID = 'site-export';
+@@ -99,6 +99,8 @@
+   priceSources?: PricesDeps | undefined;
+   /** Читатель встроенных картинок PDF-каталога (сервис документов) для extractCatalogPhotos. */
+   catalogImages?: CatalogImageReader | undefined;
++  /** Фабрика загрузчика фото с сайта (на каждый вызов свой: счётчики сессии). Нет - «не подключено». */
++  sitePhotos?: (() => SitePhotoFetcher) | undefined;
+ }
+ 
+ /**

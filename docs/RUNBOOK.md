@@ -2405,6 +2405,9 @@ measure() {
     -v "$SRC/src/agents/prices/price-sources.ts:/app/project/src/agents/prices/price-sources.ts:ro" \
     -v "$SRC/src/agents/prices/prompt.ts:/app/project/src/agents/prices/prompt.ts:ro" \
     -v "$SRC/src/agents/site-export/batch-limit.ts:/app/project/src/agents/site-export/batch-limit.ts:ro" \
+    -v "$SRC/src/agents/site-export/extract-catalog-photos.ts:/app/project/src/agents/site-export/extract-catalog-photos.ts:ro" \
+    -v "$SRC/src/agents/site-export/photo-image.ts:/app/project/src/agents/site-export/photo-image.ts:ro" \
+    -v "$SRC/src/agents/site-export/photo-zip.ts:/app/project/src/agents/site-export/photo-zip.ts:ro" \
     -v "$SRC/src/agents/site-export/fill-template-rows.ts:/app/project/src/agents/site-export/fill-template-rows.ts:ro" \
     -v "$SRC/src/agents/site-export/template-kind.ts:/app/project/src/agents/site-export/template-kind.ts:ro" \
     -v "$SRC/src/agents/site-export/transfer-template-rows.ts:/app/project/src/agents/site-export/transfer-template-rows.ts:ro" \
@@ -2843,6 +2846,9 @@ measure() {
     -v "$SRC/src/agents/prices/price-sources.ts:/app/project/src/agents/prices/price-sources.ts:ro" \
     -v "$SRC/src/agents/prices/prompt.ts:/app/project/src/agents/prices/prompt.ts:ro" \
     -v "$SRC/src/agents/site-export/batch-limit.ts:/app/project/src/agents/site-export/batch-limit.ts:ro" \
+    -v "$SRC/src/agents/site-export/extract-catalog-photos.ts:/app/project/src/agents/site-export/extract-catalog-photos.ts:ro" \
+    -v "$SRC/src/agents/site-export/photo-image.ts:/app/project/src/agents/site-export/photo-image.ts:ro" \
+    -v "$SRC/src/agents/site-export/photo-zip.ts:/app/project/src/agents/site-export/photo-zip.ts:ro" \
     -v "$SRC/src/agents/site-export/fill-template-rows.ts:/app/project/src/agents/site-export/fill-template-rows.ts:ro" \
     -v "$SRC/src/agents/site-export/template-kind.ts:/app/project/src/agents/site-export/template-kind.ts:ro" \
     -v "$SRC/src/agents/site-export/transfer-template-rows.ts:/app/project/src/agents/site-export/transfer-template-rows.ts:ro" \
@@ -3236,6 +3242,9 @@ MOUNTS=(
   -v "$SRC/src/agents/prices/price-sources.ts:/app/project/src/agents/prices/price-sources.ts:ro"
   -v "$SRC/src/agents/prices/prompt.ts:/app/project/src/agents/prices/prompt.ts:ro"
   -v "$SRC/src/agents/site-export/batch-limit.ts:/app/project/src/agents/site-export/batch-limit.ts:ro"
+  -v "$SRC/src/agents/site-export/extract-catalog-photos.ts:/app/project/src/agents/site-export/extract-catalog-photos.ts:ro"
+  -v "$SRC/src/agents/site-export/photo-image.ts:/app/project/src/agents/site-export/photo-image.ts:ro"
+  -v "$SRC/src/agents/site-export/photo-zip.ts:/app/project/src/agents/site-export/photo-zip.ts:ro"
   -v "$SRC/src/agents/site-export/fill-template-rows.ts:/app/project/src/agents/site-export/fill-template-rows.ts:ro"
   -v "$SRC/src/agents/site-export/template-kind.ts:/app/project/src/agents/site-export/template-kind.ts:ro"
   -v "$SRC/src/agents/site-export/transfer-template-rows.ts:/app/project/src/agents/site-export/transfer-template-rows.ts:ro"

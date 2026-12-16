@@ -1,0 +1,18 @@
+--- src/application/agents/site-export/declaration.ts
++++ src/application/agents/site-export/declaration.ts
+@@ -12,6 +12,7 @@
+ import { computeSitePrice } from './site-price';
+ import { fillTemplateRows } from './fill-template-rows';
+ import { transferTemplateRows } from './transfer-template-rows';
++import { extractCatalogPhotos } from './extract-catalog-photos';
+ import { nameSitePhotos } from './site-photo-names';
+ import { openChatTemplate } from './open-chat-template';
+ import { prepareCleanTemplate } from './prepare-clean-template';
+@@ -59,6 +60,7 @@
+       readTemplateStructure,
+       fillTemplateRows,
+       transferTemplateRows,
++      extractCatalogPhotos,
+       sendTemplateFile,
+       computeSitePrice,
+       nameSitePhotos,

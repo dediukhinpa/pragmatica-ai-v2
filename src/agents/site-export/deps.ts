@@ -23,6 +23,7 @@ import type { SupplierCardsDeps } from '../suppliers/deps';
 import type { WebSearchHost } from '@business-ai/core';
 import { resolveRecipientThread } from '@business-ai/core';
 import { workSubject } from '../shared/work-owner.owned';
+import type { CatalogImageReader, SitePhotoFetcher } from './extract-catalog-photos';
 
 /** Идентификатор агента «Актуализация сайта (ИИ агент)». */
 export const SITE_EXPORT_AGENT_ID = 'site-export';
@@ -106,6 +107,10 @@ export interface SiteExportDeps extends
    * читаются без них. Нет - перенос по path отвечает отказом (чат работает).
    */
   priceSources?: PricesDeps | undefined;
+  /** Читатель встроенных картинок PDF-каталога (сервис документов) для extractCatalogPhotos. */
+  catalogImages?: CatalogImageReader | undefined;
+  /** Фабрика загрузчика фото с сайта (на каждый вызов свой: счётчики сессии). Нет - «не подключено». */
+  sitePhotos?: (() => SitePhotoFetcher) | undefined;
 }
 
 /**

@@ -146,7 +146,7 @@ import {
   type SupplierCardsRuntime,
 } from '../runtime';
 import { wireChatAttachments } from './chat-attachments';
-import { buildDocumentParsers } from './document-parsers';
+import { buildDocumentParsers, catalogImageReaderOf } from './document-parsers';
 import { attachModelAdapters } from './model-adapters';
 import { supplierTemplateLoader } from './supplier-template-loader';
 import { blankWorkbookReads } from '../template-blank';
@@ -488,6 +488,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // transferTemplateRows открывает файлы диска общим открывателем агента прайсов (тот же диск,
   // файлы сотрудников и кэш разбора), а не своим: источник и разбор не дублируются.
   siteExport.priceSources = prices;
+  // Фото из PDF-каталога: картинки берёт тот же сервис документов, что читает файлы.
+  siteExport.catalogImages = catalogImageReaderOf(services.parser);
   const mailConnected = isMailConnected(ctx);
   const yandexReady =
     config.yandexSearch?.apiKey !== undefined && config.yandexSearch.folderId !== undefined;
