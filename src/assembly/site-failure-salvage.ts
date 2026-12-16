@@ -4,6 +4,7 @@ import type { SiteExportDeps } from '../agents/site-export/deps';
 import { TEMPLATE_SEND_NAMESPACE } from '../agents/site-export/send-ledger';
 import { loadWorkbook, WORKBOOK_MIME } from '../agents/site-export/template-store';
 import { templateFileName } from '../agents/site-export/send-template-file';
+import { transferTallyOf } from './site-budget-guard';
 import { workbookOfThread, type SalvageFn, type Salvaged } from './model-failure-salvage';
 
 /**
@@ -80,4 +81,47 @@ export function createFailureSalvage(
     if (agentId === ids.prices) return { outcome: 'no_book', text: PRICES_TEXT };
     return undefined;
   };
+}
+
+/** Итог хода, в котором исчерпан бюджет результатов: файл не дописан, числа - из журнала. */
+async function budgetFinalSite(deps: SiteExportDeps, threadId: string): Promise<Salvaged> {
+  const id = workbookOfThread(threadId);
+  if (id === undefined) return { outcome: 'no_book', text: NOTHING_TEXT };
+  const loaded = await loadWorkbook(deps, id).catch(() => null);
+  if (loaded === null || loaded.record.revision === 0) {
+    return { outcome: 'nothing_written', text: NOTHING_TEXT };
+  }
+  const sent = await readState(deps.state, TEMPLATE_SEND_NAMESPACE, id, sentRecordSchema);
+  const alreadySent = sent !== null && sent.revision === loaded.record.revision;
+  if (!alreadySent) {
+    const stem = loaded.record.fileName.replace(/\.xlsx$/iu, '');
+    const fileName = templateFileName(`${stem} - не дописано`, 'Шаблон сайта - не дописано');
+    await deps.chat.sendFile(
+      threadId,
+      { name: fileName, mimeType: WORKBOOK_MIME, content: loaded.bytes },
+      `site-template-budget:${id}:${loaded.record.revision}`,
+    );
+  }
+  const tally = transferTallyOf(id);
+  const rows = await filledRows(deps, loaded.bytes, loaded.record.headerRow);
+  const counts =
+    tally === undefined
+      ? rows === null
+        ? ''
+        : ` В файле позиций: ${rows}.`
+      : ` Перенесено ${tally.transferred} из ${tally.rowsRead} строк источника` +
+        (tally.notTransferred > 0 ? `, не перенесено ${tally.notTransferred}.` : '.');
+  return {
+    outcome: alreadySent ? 'file_already_sent' : 'file_sent',
+    text:
+      (alreadySent ? 'Файл отправлен выше.' : 'Отправляю файл с пометкой «не дописано».') +
+      `${counts} Лимит объёма данных за один ход исчерпан, оставшиеся допоправки (например, ` +
+      'дополнительные колонки) не сделаны. Напишите «продолжи», и я допишу остальное.',
+  };
+}
+
+/** Итог по агентам при исчерпанном бюджете: только агент сайта. */
+export function createBudgetFinal(siteDeps: SiteExportDeps, siteId: string): SalvageFn {
+  return async (agentId, threadId) =>
+    agentId === siteId ? budgetFinalSite(siteDeps, threadId) : undefined;
 }

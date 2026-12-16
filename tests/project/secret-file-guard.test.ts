@@ -18,8 +18,7 @@ describe('isSecretFilePath', () => {
       'API-token.md',
       'Токен доступа.docx',
       'Доступы к серверу.xlsx',
-      'Секретные ключи.docx',
-      'ключ/секрет.txt',
+      'Адъютант_Общий пароль для входа.docx',
       'zakupki/Данные для входа/доступ.pdf',
       'ПАРОЛЬ2024.docx',
     ];
@@ -27,8 +26,14 @@ describe('isSecretFilePath', () => {
   });
 
   test('ё и е равны, регистр не важен', () => {
-    expect(isSecretFilePath('Секрет')).toBe(true);
-    expect(isSecretFilePath('СЕКРЕТ')).toBe(true);
+    expect(isSecretFilePath('ПАРОЛЬ')).toBe(true);
+    expect(isSecretFilePath('Токен')).toBe(true);
+  });
+
+  test('«секрет» - товарное слово, не признак секрета', () => {
+    for (const name of ['Секрет сияния.xlsx', 'БАННЫЕ СЕКРЕТЫ.pdf', 'СЕКРЕТ ТАЙГИ.docx']) {
+      expect(isSecretFilePath(name)).toBe(false);
+    }
   });
 
   test('обычные файлы и однокоренные несекретные слова не задеваются', () => {

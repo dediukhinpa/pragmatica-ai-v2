@@ -283,6 +283,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/thread-health.ts',
   'src/agents/site-export/send-ledger.ts',
   'src/agents/order-calc/suspicious-file-card.ts',
+  'src/assembly/site-budget-guard.ts',
 ];
 
 /** Корень проекта в образе app. */

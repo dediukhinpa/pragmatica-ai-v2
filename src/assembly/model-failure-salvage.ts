@@ -9,6 +9,7 @@ import type {
   AgentRuntime,
   AnyToolDefinition,
 } from '@business-ai/core';
+import { BUDGET_FINALIZED_EVENT, BUDGET_REFUSAL_MARK } from './site-budget-guard';
 
 /**
  * Сбой модели в середине хода (бой 16.12, site-export, kind=format): ход умирал исключением, и
@@ -42,10 +43,17 @@ type GuardLog = (event: string, fields?: Record<string, string | number>) => voi
 interface SalvageOptions {
   enabled: boolean;
   salvage?: SalvageFn | undefined;
+  /** Итог хода с исчерпанным бюджетом результатов: файл и честные числа вместо текста модели. */
+  budgetFinal?: SalvageFn | undefined;
   log?: GuardLog | undefined;
 }
 
-const current: SalvageOptions = { enabled: false, salvage: undefined, log: undefined };
+const current: SalvageOptions = {
+  enabled: false,
+  salvage: undefined,
+  budgetFinal: undefined,
+  log: undefined,
+};
 
 /** Рабочая книга последнего хода по треду: заполняют отметки инструментов. */
 const bookByThread = new Map<string, string>();
@@ -148,6 +156,23 @@ async function salvagedResult(
   return { threadId, status: 'completed', output: salvaged.text };
 }
 
+/** Итог хода с исчерпанным бюджетом; без итога от кода остаётся ответ модели. */
+async function budgetResult(
+  spec: AgentRunSpec,
+  threadId: string,
+  original: AgentRunResult,
+): Promise<AgentRunResult> {
+  try {
+    const final = await current.budgetFinal?.(spec.id, threadId);
+    if (final === undefined) return original;
+    current.log?.(BUDGET_FINALIZED_EVENT, { agent: spec.id, outcome: final.outcome });
+    return { ...original, status: 'completed', output: final.text };
+  } catch {
+    // Сбой итога вторичен: уходит ответ модели, как раньше.
+    return original;
+  }
+}
+
 type WrappedMethods = Pick<AgentRuntime, 'run' | 'stream'>;
 const INSTALLED = Symbol.for('pragmatika.modelFailureSalvage.installed');
 
@@ -159,7 +184,25 @@ async function* salvagingStream(
   open: () => AsyncIterable<AgentEvent>,
 ): AsyncGenerator<AgentEvent> {
   try {
-    yield* open();
+    if (current.budgetFinal === undefined) {
+      yield* open();
+      return;
+    }
+    let exhausted = false;
+    for await (const event of open()) {
+      if (event.type === 'tool_end' && event.summary.includes(BUDGET_REFUSAL_MARK)) {
+        exhausted = true;
+      }
+      // После отказа по бюджету текст модели не уходит: итог соберёт код по журналу переноса.
+      if (exhausted && event.type === 'text_delta') continue;
+      if (exhausted && event.type === 'done') {
+        const result = await budgetResult(spec, threadId, event.result);
+        yield { type: 'text_delta', text: result.output };
+        yield { type: 'done', result };
+        return;
+      }
+      yield event;
+    }
   } catch (error) {
     const result = await salvagedResult(spec, threadId, error, options);
     if (result === undefined) throw error;
@@ -209,6 +252,7 @@ function install(): void {
 export function configureModelFailureSalvage(options: SalvageOptions): void {
   current.enabled = options.enabled;
   current.salvage = options.salvage;
+  current.budgetFinal = options.budgetFinal;
   current.log = options.log;
   install();
 }
