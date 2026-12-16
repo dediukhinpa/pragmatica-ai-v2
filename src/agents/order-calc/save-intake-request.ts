@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CancelledError, DomainError, ExternalAccessDeniedError } from '@business-ai/core';
+import type { ToolContext } from '@business-ai/core';
 import type { AttachmentBundle } from '@business-ai/core';
 import {
   purchaseRequestSchema,
@@ -11,6 +12,9 @@ import { predecessorOf, recordWorkOwner, stableHash } from '@business-ai/core';
 import { releaseAttachments } from '../shared/attachment-release';
 import { workSubject } from '../shared/work-owner.owned';
 import { setActiveRequest } from './active-request';
+import { appendClarification, appendRejectedSuppliers } from './request-clarifications';
+import { loadProposal } from './state';
+import { assertOrderOwner } from './order-access';
 import { attachmentsSignal, buildAttachmentContext } from './attachment-context';
 import { chooseRequestTitle, saveRequestTitle, titledRequest } from './request-title';
 import { DEFAULT_ATTACHMENT_CONTEXT_MAX_CHARS, type OrderCalcDeps } from './deps';
@@ -93,6 +97,11 @@ const inputSchema = z.object({
   // patch-152: минимальная заявка «товар + тираж» плоско (name, quantity без items) - одна
   // позиция source=text. Модель так и звала («мёд, 200 шт»), получала отказ и повторяла его 60 раз.
   name: z.string().describe('Одна позиция без items: товар, например «мёд»').optional(),
+  // Уточнение к уже принятой заявке: requestId активной заявки и comment - слова сотрудника.
+  requestId: z.string().min(1).optional(),
+  // Отказ сотрудника («1, 3, 5 - нет вязаных»): номера строк показанного шорт-листа. Только
+  // вместе с requestId. Код сам сопоставляет номера поставщикам и исключит их из подбора.
+  rejectedNumbers: z.array(z.number().int().positive()).max(50).optional(),
   quantity: z.number().describe('Одна позиция без items: количество, например 200').optional(),
 });
 type SaveIntakeRawInput = z.infer<typeof inputSchema>;
@@ -139,7 +148,13 @@ interface SaveIntakeOutput {
   notice?: string | undefined;
   /** Предупреждения приёма: что обрезано, пропущено или не принято. Заявка при этом сохранена. */
   warnings?: string[] | undefined;
+  /** Названия поставщиков, исключённых из подбора по заявке (отказы сотрудника). */
+  excluded?: string[] | undefined;
 }
+
+/** Уточнение принято к заявке `requestId`: слова сотрудника записаны, заявка та же. */
+const CLARIFICATION_NOTICE =
+  'Уточнение сотрудника добавлено к заявке: вид подбора и источник пересчитает buildShortlist.';
 
 /** Заявка без id: id считается по источнику и позициям. */
 interface DraftRequest {
@@ -375,6 +390,61 @@ async function taskDraft(
 }
 
 /**
+ * Уточнение сотрудника к уже принятой заявке (жалоба order/60). Репозиторий заявок запись не
+ * обновляет, а id заявки не должен меняться, поэтому слова сотрудника дописываются в её
+ * уточнения (дубли и ПДн отбрасываются), а вид подбора и источник код пересчитывает при сборке
+ * шорт-листа. Чужую заявку менять нельзя (`assertOrderOwner`).
+ */
+async function clarifyRequest(
+  raw: SaveIntakeRawInput,
+  deps: OrderCalcDeps,
+  context: ToolContext,
+): Promise<SaveIntakeOutput> {
+  const requestId = raw.requestId ?? '';
+  const request = await deps.requests.get(requestId);
+  if (request === null) {
+    throw new DomainError('not_found', 'Заявка не найдена: проверьте requestId активной заявки.');
+  }
+  await assertOrderOwner(deps, requestId, context);
+  const text = managerTextOf(raw.comment);
+  const hasComment = text.text.trim() !== '';
+  const result = hasComment
+    ? await appendClarification(deps, requestId, text.text)
+    : { added: false, count: 0 };
+  // Отказ по номерам: строки показанного шорт-листа; вне списка - предупреждение, не отказ.
+  const proposal = await loadProposal(deps, requestId);
+  const numbers = [...new Set(raw.rejectedNumbers ?? [])];
+  const picked = numbers.flatMap((number) => {
+    const entry = proposal?.entries[number - 1];
+    return entry === undefined ? [] : [{ id: entry.supplierId, name: entry.name }];
+  });
+  const rejected = await appendRejectedSuppliers(deps, requestId, picked);
+  const warnings = [
+    ...text.warnings,
+    ...(hasComment && !result.added
+      ? ['уточнение не добавлено: пусто, повтор или в тексте личные данные']
+      : []),
+    ...(picked.length < numbers.length
+      ? ['часть номеров не найдена в показанном шорт-листе: проверьте номера']
+      : []),
+  ];
+  const excluded = rejected.map((item) => item.name);
+  await setActiveRequest(deps, context.threadId, requestId);
+  return {
+    requestId,
+    title: (await titledRequest(deps, requestId))?.title ?? requestId,
+    dealRef: request.dealRef,
+    itemCount: request.items.length,
+    source: raw.source,
+    itemsFrom: 'model',
+    duplicate: true,
+    notice: CLARIFICATION_NOTICE,
+    ...(excluded.length === 0 ? {} : { excluded }),
+    ...(warnings.length === 0 ? {} : { warnings }),
+  };
+}
+
+/**
  * Принять заявку и сохранить её в репозитории заявок. Позиции из текста и задачи проверяет
  * код; из сделки позиции берёт только код (от модели не принимаются). Идентификатор
  * детерминирован: тот же источник и те же позиции - та же заявка, второй не создаётся.
@@ -410,7 +480,13 @@ export const saveIntakeRequest = defineTool<
     'орехами» или «пледы»; без имён людей и номеров): по нему сотрудник ' +
     'узнаёт заявку, id ему не показывай. Вернёт requestId для ' +
     'buildShortlist; ' +
-    'повтор того же ввода вернёт ту же заявку (duplicate=true).',
+    'повтор того же ввода вернёт ту же заявку (duplicate=true). Уточнение сотрудника к ' +
+    'принятой заявке («делают под заказ», «с логотипом», «из Битрикса») сохраняй этим же ' +
+    'инструментом: requestId активной заявки и comment - его слова как есть; позиции не ' +
+    'передавай, заявка не меняется, текст дописывается, вид подбора и источник пересчитаются. ' +
+    'Отказ сотрудника по строкам шорт-листа («1, 3, 5 - нет вязаных») передай тем же вызовом: ' +
+    'requestId и rejectedNumbers - номера этих строк; код исключит поставщиков из повторного ' +
+    'подбора, в ответе excluded - их названия; затем пересобери buildShortlist.',
   sideEffect: true,
   // Для text и task перефраз позиций на повторе даёт другой requestId и вторую заявку:
   // оборванный ход повторяется только по подтверждению человека.
@@ -421,6 +497,8 @@ export const saveIntakeRequest = defineTool<
   // источника (позиции, прочитанные из CRM или присланные для задачи): сделку изменили - новая
   // операция, а не старый результат. Источник читается и тут, и в `execute` (два чтения).
   idempotencyPredecessor: async (raw, deps, threadId) => {
+    // Уточнение к существующей заявке: ключ - тред (позиции не читаются и не пересчитываются).
+    if (raw.requestId !== undefined) return predecessorOf(threadId);
     const input = intakeInputOf(raw);
     if (input.source === 'text') return predecessorOf(threadId);
     const draft = await draftOf(input, deps, threadId);
@@ -437,8 +515,10 @@ export const saveIntakeRequest = defineTool<
     duplicate: z.boolean(),
     notice: z.string().optional(),
     warnings: z.array(z.string()).optional(),
+    excluded: z.array(z.string()).optional(),
   }),
   async execute(raw, deps, context) {
+    if (raw.requestId !== undefined) return clarifyRequest(raw, deps, context);
     const draft = await draftOf(intakeInputOf(raw), deps, context.threadId, context.signal);
     const requestId = `${INTAKE_REQUEST_ID_PREFIX}${stableHash(fingerprintOf(draft))}`;
     const now = deps.clock.now();

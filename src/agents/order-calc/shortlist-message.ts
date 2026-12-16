@@ -305,6 +305,10 @@ export function shortlistHeaderLines(
     ...shortlistTitleLines(label),
     // Вид запроса (решение 08.12.2026): у записей, сохранённых раньше, его нет - строки нет.
     ...(proposal.supplyKind === undefined ? [] : [supplyKindLine(proposal.supplyKind)]),
+    // Отказы сотрудника по заявке: он видит, кого код убрал из подбора (order/60).
+    ...(proposal.excludedNames === undefined || proposal.excludedNames.length === 0
+      ? []
+      : [`Исключены по вашему отзыву: ${proposal.excludedNames.join(', ')}.`]),
     ...(compared === undefined ? [] : [compared]),
   ];
 }

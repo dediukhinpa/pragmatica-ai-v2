@@ -1,0 +1,73 @@
+--- tests/application/agents/row-kind-confirm.test.ts
++++ tests/application/agents/row-kind-confirm.test.ts
+@@ -25,9 +25,13 @@
+   notes: [],
+ });
+ 
+-const row = (supplierId: string, productName: string): GradedPriceRow => ({
++const row = (
++  supplierId: string,
++  productName: string,
++  grade: 'exact' | 'analog' = 'exact',
++): GradedPriceRow => ({
+   row: { supplierId, productName, price: 100, currency: 'RUB', date: CREATED_AT } as PriceItem,
+-  grade: 'analog',
++  grade,
+   checked: true,
+ });
+ 
+@@ -60,6 +64,8 @@
+     });
+     await deps.suppliers.saveCard(card('s-knit', 'Вязальня', ['Вязаные изделия']));
+     await deps.suppliers.saveCard(card('s-toys', 'Ёлочка', ['Новогодние украшения']));
++    await deps.suppliers.saveCard(card('s-wear', 'Одежда Плюс', ['Одежда', 'Спецодежда']));
++    await deps.suppliers.saveCard(card('s-print', 'Печатник', ['Нанесение логотипа']));
+   });
+ 
+   const run = (rows: GradedPriceRow[]) =>
+@@ -76,7 +82,7 @@
+   test('категории поставщика называют изделие - судья не нужен, строка остаётся', async () => {
+     const { checker, asked } = judge(['шар']);
+     deps.cardFit = checker;
+-    const kept = await run([row('s-knit', 'Безрукавки белые')]);
++    const kept = await run([row('s-knit', 'Безрукавки белые', 'analog')]);
+     expect(kept).toHaveLength(1);
+     expect(asked).toHaveLength(0);
+   });
+@@ -132,4 +138,36 @@
+     expect(kept[0]).toHaveLength(2);
+     expect(asked).toHaveLength(0);
+   });
++
++  test('«похожий» без совпадения категории и вида не ставится, судья его не спасает', async () => {
++    const { checker, asked } = judge([]);
++    deps.cardFit = checker;
++    // Обобщённые случаи жалобы order/60 (названия компаний - синтетика): игрушка с одним
++    // общим словом, одежда другого вида, «изделие» как единственное общее слово.
++    const kept = await run([
++      row('s-toys', 'Носочки Вязаные цветочки', 'analog'),
++      row('s-wear', 'Безрукавки белые', 'analog'),
++      row('s-print', 'На изделие L', 'analog'),
++    ]);
++    expect(kept).toEqual([]);
++    expect(asked).toHaveLength(0);
++  });
++
++  test('«похожий» остаётся, если категория поставщика называет вид изделия', async () => {
++    deps.cardFit = judge(['шар']).checker;
++    const kept = await run([
++      row('s-knit', 'Безрукавки белые', 'analog'),
++      row('s-knit', 'На изделие L', 'analog'),
++    ]);
++    expect(kept).toHaveLength(2);
++  });
++
++  test('точный товар с одним словом проверяет судья: игрушка отсеивается, одежда остаётся', async () => {
++    deps.cardFit = judge(['цветочки']).checker;
++    const kept = await run([
++      row('s-toys', 'Носочки Вязаные цветочки'),
++      row('s-wear', 'Безрукавки белые'),
++    ]);
++    expect(kept.map((entry) => entry.row.supplierId)).toEqual(['s-wear']);
++  });
+ });

@@ -2201,6 +2201,10 @@ measure() {
     -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
+    -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
+    -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
+    -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
@@ -2618,6 +2622,10 @@ measure() {
     -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro" \
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
+    -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
+    -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
+    -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
     -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro" \
@@ -2990,6 +2998,10 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/named-suppliers.ts:/app/project/src/agents/order-calc/named-suppliers.ts:ro"
   -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro"
   -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro"
+  -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
+  -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
+  -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
+  -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
   -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro"
   -v "$SRC/src/agents/order-calc/search-sources.ts:/app/project/src/agents/order-calc/search-sources.ts:ro"
   -v "$SRC/src/agents/order-calc/shortlist-cards-file.ts:/app/project/src/agents/order-calc/shortlist-cards-file.ts:ro"

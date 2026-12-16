@@ -475,6 +475,8 @@ export interface ShortlistProposal {
    * следующие страницы по нему же, показ объясняет выбор. Нет у записей, сохранённых раньше.
    */
   supplyKind?: RequestSupplyKindDecision | undefined;
+  /** Названия поставщиков, исключённых отказом сотрудника по заявке (строка «исключены»). */
+  excludedNames?: string[] | undefined;
 }
 export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef, unknown> =
   z.preprocess(
@@ -490,6 +492,7 @@ export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef,
       compared: z.number().int().positive().optional(),
       orderMethod: z.enum(SHORTLIST_ORDER_METHODS).optional(),
       supplyKind: requestSupplyKindDecisionSchema.optional(),
+      excludedNames: z.array(z.string().min(1)).optional(),
     }),
   );
 

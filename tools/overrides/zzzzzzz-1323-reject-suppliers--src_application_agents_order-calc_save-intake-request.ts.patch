@@ -1,0 +1,90 @@
+--- src/application/agents/order-calc/save-intake-request.ts
++++ src/application/agents/order-calc/save-intake-request.ts
+@@ -8,7 +8,8 @@
+ import { releaseAttachments } from '../shared/attachment-release';
+ import { workSubject } from '../shared/work-owner.owned';
+ import { setActiveRequest } from './active-request';
+-import { appendClarification } from './request-clarifications';
++import { appendClarification, appendRejectedSuppliers } from './request-clarifications';
++import { loadProposal } from './state';
+ import { assertOrderOwner } from './order-access';
+ import { attachmentsSignal, buildAttachmentContext } from './attachment-context';
+ import { chooseRequestTitle, saveRequestTitle, titledRequest } from './request-title';
+@@ -75,6 +76,9 @@
+   name: z.string().describe('Одна позиция без items: товар, например «мёд»').optional(),
+   // Уточнение к уже принятой заявке: requestId активной заявки и comment - слова сотрудника.
+   requestId: z.string().min(1).optional(),
++  // Отказ сотрудника («1, 3, 5 - нет вязаных»): номера строк показанного шорт-листа. Только
++  // вместе с requestId. Код сам сопоставляет номера поставщикам и исключит их из подбора.
++  rejectedNumbers: z.array(z.number().int().positive()).max(50).optional(),
+   quantity: z.number().describe('Одна позиция без items: количество, например 200').optional(),
+ });
+ type SaveIntakeRawInput = z.infer<typeof inputSchema>;
+@@ -121,6 +125,8 @@
+   notice?: string | undefined;
+   /** Предупреждения приёма: что обрезано, пропущено или не принято. Заявка при этом сохранена. */
+   warnings?: string[] | undefined;
++  /** Названия поставщиков, исключённых из подбора по заявке (отказы сотрудника). */
++  excluded?: string[] | undefined;
+ }
+ 
+ /** Уточнение принято к заявке `requestId`: слова сотрудника записаны, заявка та же. */
+@@ -378,11 +384,28 @@
+   }
+   await assertOrderOwner(deps, requestId, context);
+   const text = managerTextOf(raw.comment);
+-  const result = await appendClarification(deps, requestId, text.text);
++  const hasComment = text.text.trim() !== '';
++  const result = hasComment
++    ? await appendClarification(deps, requestId, text.text)
++    : { added: false, count: 0 };
++  // Отказ по номерам: строки показанного шорт-листа; вне списка - предупреждение, не отказ.
++  const proposal = await loadProposal(deps, requestId);
++  const numbers = [...new Set(raw.rejectedNumbers ?? [])];
++  const picked = numbers.flatMap((number) => {
++    const entry = proposal?.entries[number - 1];
++    return entry === undefined ? [] : [{ id: entry.supplierId, name: entry.name }];
++  });
++  const rejected = await appendRejectedSuppliers(deps, requestId, picked);
+   const warnings = [
+     ...text.warnings,
+-    ...(result.added ? [] : ['уточнение не добавлено: пусто, повтор или в тексте личные данные']),
++    ...(hasComment && !result.added
++      ? ['уточнение не добавлено: пусто, повтор или в тексте личные данные']
++      : []),
++    ...(picked.length < numbers.length
++      ? ['часть номеров не найдена в показанном шорт-листе: проверьте номера']
++      : []),
+   ];
++  const excluded = rejected.map((item) => item.name);
+   await setActiveRequest(deps, context.threadId, requestId);
+   return {
+     requestId,
+@@ -393,6 +416,7 @@
+     itemsFrom: 'model',
+     duplicate: true,
+     notice: CLARIFICATION_NOTICE,
++    ...(excluded.length === 0 ? {} : { excluded }),
+     ...(warnings.length === 0 ? {} : { warnings }),
+   };
+ }
+@@ -436,7 +460,10 @@
+     'повтор того же ввода вернёт ту же заявку (duplicate=true). Уточнение сотрудника к ' +
+     'принятой заявке («делают под заказ», «с логотипом», «из Битрикса») сохраняй этим же ' +
+     'инструментом: requestId активной заявки и comment - его слова как есть; позиции не ' +
+-    'передавай, заявка не меняется, текст дописывается, вид подбора и источник пересчитаются.',
++    'передавай, заявка не меняется, текст дописывается, вид подбора и источник пересчитаются. ' +
++    'Отказ сотрудника по строкам шорт-листа («1, 3, 5 - нет вязаных») передай тем же вызовом: ' +
++    'requestId и rejectedNumbers - номера этих строк; код исключит поставщиков из повторного ' +
++    'подбора, в ответе excluded - их названия; затем пересобери buildShortlist.',
+   sideEffect: true,
+   // Для text и task перефраз позиций на повторе даёт другой requestId и вторую заявку:
+   // оборванный ход повторяется только по подтверждению человека.
+@@ -465,6 +492,7 @@
+     duplicate: z.boolean(),
+     notice: z.string().optional(),
+     warnings: z.array(z.string()).optional(),
++    excluded: z.array(z.string()).optional(),
+   }),
+   async execute(raw, deps, context) {
+     if (raw.requestId !== undefined) return clarifyRequest(raw, deps, context);

@@ -256,6 +256,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   contract_offer_kind_echo_mismatch: 'warning',
   contract_offer_kind_route_unavailable: 'warning',
   supplier_card_fit_failed: 'warning',
+  // Подтверждение вида изделия у строк прайса (order/60): карточки поставщиков не прочитались.
+  row_kind_cards_failed: 'warning',
   // Прямой маршрут тредов (patch-145, MODEL_DIRECT_ROUTE_THREADS): тред в списке, а маршрута
   // страниц нет - основной шлюз; эхо ключа не совпало - переспрос, затем прежний путь треда.
   model_direct_route_unavailable: 'warning',
