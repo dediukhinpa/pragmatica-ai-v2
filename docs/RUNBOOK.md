@@ -3422,6 +3422,13 @@ run_revexp --restore /work/apply-backup.jsonl
   `src/adapters/bitrix24-company-card.ts`): 2 запроса к порталу на вопрос (`crm.item.get`,
   `crm.requisite.list`), только чтение, расхождения показывает оба.
 
+Разовая привязка без полного прохода: `docker exec pragmatika-app-1 bun run
+src/background-cli.ts crm-suppliers-link` (пробный: портал читается, в базу не пишется) и с
+`--apply` (пишет только `suppliers.bitrix_company_id`). Карточки не создаёт и не дополняет;
+блокировка `suppliers-crm-sync` та же. Выход 0 - список прочитан целиком; 2 - идёт другой
+проход или чтение оборвалось. События: `supplier_bitrix_link` (companies, withoutInn, linked,
+unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_skipped`.
+
 ## 5ы. patch-202: сообщения во время перезапуска app (`CHAT_TURN_JOURNAL_ENABLED`, `stop_grace_period`)
 
 **Что происходит при остановке app.** Насос чата перестаёт принимать новое и ждёт начатые ходы до
