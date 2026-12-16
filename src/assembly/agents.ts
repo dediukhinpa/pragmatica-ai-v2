@@ -472,6 +472,9 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   wireWebAndMail(ctx, { prices, documents, orderCalc, siteExport }, webSearchLimiter);
   wireSiteExport(ctx, siteExport, files);
   wirePrices(ctx, prices);
+  // transferTemplateRows открывает файлы диска общим открывателем агента прайсов (тот же диск,
+  // файлы сотрудников и кэш разбора), а не своим: источник и разбор не дублируются.
+  siteExport.priceSources = prices;
   const mailConnected = isMailConnected(ctx);
   const yandexReady =
     config.yandexSearch?.apiKey !== undefined && config.yandexSearch.folderId !== undefined;

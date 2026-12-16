@@ -3,7 +3,7 @@ import { DEFAULT_BUSINESS_TIMEZONE } from '../../kit/domain/monitoring';
 import { localDateKey } from '@business-ai/core';
 import { DomainError } from '@business-ai/core';
 import type { TemplateCellValue, TemplateWriteSkip } from '@business-ai/core';
-import { defineTool } from '@business-ai/core';
+import { defineTool, type ToolContext } from '@business-ai/core';
 import { assertEmployeeChatTurn } from '@business-ai/core';
 import { resolveEmployeeIdentity } from './employee-identity';
 import type { SiteExportDeps } from './deps';
@@ -102,7 +102,7 @@ const tableSchema = z.object({
     .max(FILL_ITEMS_MAX),
 });
 
-type FillItem = z.infer<typeof itemSchema>;
+export type FillItem = z.infer<typeof itemSchema>;
 
 /**
  * Свести items и table к одному списку позиций (сначала items, затем строки table): порядок
@@ -244,7 +244,7 @@ const outputSchema = z.object({
   columnsCount: z.number().int().optional(),
   structureUnchanged: z.boolean().optional(),
 });
-type Output = z.infer<typeof outputSchema>;
+export type Output = z.infer<typeof outputSchema>;
 
 function positionLabel(
   value: string | number | boolean | undefined,
@@ -290,302 +290,348 @@ export const fillTemplateRows = defineTool<z.infer<typeof inputSchema>, Output, 
     // Порция проверяется до чтения и записи книги: слишком большая отклоняется целиком.
     const requestItems = resolveItems(input);
     assertBatchFits({ items: input.items, table: input.table }, requestItems.length);
-    const workbook = requireWorkbook(deps);
-    const loaded = await loadWorkbook(deps, input.workbookId);
-    const { headerRow } = loaded.record;
-    const main = await workbook.inspect({
-      bytes: loaded.bytes,
-      headerRow,
-      signal: context.signal,
-    });
-    const mainSheet = main.sheet;
-    const sheetName = input.sheet ?? mainSheet;
-    const isMainSheet = sheetName === mainSheet;
-    const structure = isMainSheet
-      ? main
-      : await workbook.inspect({
-          bytes: loaded.bytes,
-          headerRow: OTHER_SHEET_HEADER_ROW,
-          sheet: sheetName,
-          signal: context.signal,
-        });
-    const hasRequest =
-      input.requestedByEmployee && !isBlank(input.requestQuote ?? '');
-    const warnings: string[] = [];
-    if (input.requestedByEmployee && !hasRequest) {
-      warnings.push('requestedByEmployee без requestQuote не учитывается: нужна цитата просьбы.');
-    }
-    if (structure.headers.length === 0 && isMainSheet) {
-      warnings.push('В шапке файла нет заголовков: проверь, что это шаблон сайта.');
-    }
+    return (await runFill({ ...input, items: requestItems }, deps, context)).output;
+  },
+});
 
-    // Автополя: имя из каталога сотрудников (не из текста), дата по часам в поясе бизнеса.
-    const askEmployee: string[] = [];
-    let managerName: string | null = null;
-    let dateIso: string | null = null;
-    const stampEnabled = input.stampManager && isMainSheet;
-    if (stampEnabled) {
-      const identity = await resolveEmployeeIdentity(deps, context);
-      if (identity.status === 'known') managerName = identity.fullName;
-      else {
-        // Имя не выдумываем и вопросом результат не задерживаем: колонка пуста + предупреждение.
-        warnings.push(
-          'Менеджер не проставлен: сотрудника нет в каталоге, колонка осталась пустой.',
-        );
-      }
-      if (deps.clock === undefined) {
-        warnings.push('Часы не подключены: дата корректировки не поставлена.');
-      } else {
-        const zone = deps.businessTimeZone ?? DEFAULT_BUSINESS_TIMEZONE;
-        dateIso = localDateKey(deps.clock.now(), zone);
-      }
-    }
+/** Запрос записи: позиции уже сведены в список, размер порции проверен вызывающим. */
+export interface FillRun {
+  workbookId: string;
+  sheet?: string | undefined;
+  items: FillItem[];
+  requestedByEmployee: boolean;
+  requestQuote?: string | undefined;
+  confirmedByEmployee: boolean;
+  overwrite: boolean;
+  stampManager: boolean;
+}
 
-    const written = new Set(loaded.record.written);
-    const index = indexSheet(structure, !isMainSheet);
-    // Пробелы и размер по единице шапки - локально, до плана и без модели (этап 225).
-    const prepared = prepareCells({
-      items: requestItems.map((item) => ({
-        ...item,
-        cells: item.cells.map(({ value, ...cell }) => ({ ...cell, value: value ?? '' })),
-      })),
-      structure,
-      isMainSheet,
-    });
-    warnings.push(...prepared.warnings);
-    const planInput = {
-      sheet: sheetName,
-      isMainSheet,
-      structure,
-      index,
-      verdicts: prepared.verdicts,
-      permissions: {
-        requested: hasRequest,
-        confirmed: input.confirmedByEmployee,
-        overwrite: input.overwrite,
-      },
-      written,
-      stamp: { enabled: stampEnabled, managerName, dateIso },
-    };
-    // Правка описаний моделью - только для ячеек, которые план принял: чужие непустые ячейки,
-    // защищённые строки и дубли в модель не уходят. Затем план повторяется уже с принятыми
-    // текстами и полной проверкой предела (при выключенном редакторе предел держит первый план).
-    const editor = isMainSheet ? deps.textEditor : undefined;
-    let plan = planFill({
-      ...planInput,
-      items: prepared.items,
-      deferDescriptionLimit: editor !== undefined,
-    });
-    if (editor !== undefined) {
-      const refined = await refineDescriptions({
-        plan,
-        items: prepared.items,
-        structure,
-        editor,
-        signal: context.signal ?? new AbortController().signal,
-        threadId: context.threadId,
-      });
-      warnings.push(...refined.warnings);
-      plan = planFill({
-        ...planInput,
-        items: refined.items,
-        verdicts: new Map([...prepared.verdicts, ...refined.verdicts]),
-      });
-    }
+/** Что запись знает по позициям, но не отдаёт модели в ответе (ответ усечён по размеру). */
+export interface FillDetail {
+  /** Номера позиций, у которых записана хотя бы одна ячейка (кроме автополей). */
+  itemsWithWrites: Set<number>;
+  /** Все пропуски без усечения. */
+  skips: PlanSkip[];
+}
 
-    // Предупреждение о размерах собирает код (решение владельца 15), по накопленному списку
-    // книги: пакетов может быть несколько, а итог пишет модель в самом конце. Подписи позиций
-    // без названия берутся из строки листа плана - она уникальна между пакетами.
-    const storedUnresolved = loaded.record.sizeUnresolved ?? [];
-    const sizeEntries: SizeUnresolvedEntry[] = mergeSizeUnresolved({
-      stored: storedUnresolved,
-      fresh: prepared.sizeUnresolved,
-      rows: plan.rows,
-      resolvedItems: prepared.sizeResolved,
-      batchTag: loaded.record.revision + 1,
-    });
-    const sizeUnresolved = sizeUnresolvedLabels(sizeEntries);
-    if (sizeEntries.length > 0) warnings.push(sizeUnresolvedWarning(sizeEntries));
-    const sizeUnresolvedChanged = JSON.stringify(sizeEntries) !== JSON.stringify(storedUnresolved);
+export interface FillResult {
+  output: Output;
+  detail: FillDetail;
+}
 
-    const skips: PlanSkip[] = [...plan.skips];
-    let writtenCount = 0;
-    let revision = loaded.record.revision;
-    let afterWrite = { sheets: structure.sheets.length, columns: structure.headers.length };
-    let nextFreeRow: number | undefined;
-    const okEdits: PlannedEdit[] = [];
-    if (plan.edits.length > 0) {
-      const result = await workbook.writeCells({
+/**
+ * Общее ядро записи: им пользуются fillTemplateRows (позиции от модели, проверка размера порции
+ * до вызова) и transferTemplateRows (позиции собирает код из файла-источника, модель их не
+ * пишет). Правила шаблона (жёлтые колонки, списки, защита, чужие ячейки) едины для обоих.
+ */
+export async function runFill(
+  input: FillRun,
+  deps: SiteExportDeps,
+  context: ToolContext,
+): Promise<FillResult> {
+  const requestItems = input.items;
+  const workbook = requireWorkbook(deps);
+  const loaded = await loadWorkbook(deps, input.workbookId);
+  const { headerRow } = loaded.record;
+  const main = await workbook.inspect({
+    bytes: loaded.bytes,
+    headerRow,
+    signal: context.signal,
+  });
+  const mainSheet = main.sheet;
+  const sheetName = input.sheet ?? mainSheet;
+  const isMainSheet = sheetName === mainSheet;
+  const structure = isMainSheet
+    ? main
+    : await workbook.inspect({
         bytes: loaded.bytes,
-        edits: plan.edits.map(toServiceEdit),
+        headerRow: OTHER_SHEET_HEADER_ROW,
+        sheet: sheetName,
         signal: context.signal,
       });
-      const refused = new Map<string, TemplateWriteSkip>();
-      for (const item of result.skipped) refused.set(`${item.sheet}|${item.ref ?? ''}`, item);
-      for (const edit of plan.edits) {
-        const refusal = refused.get(`${edit.sheet}|${edit.ref}`);
-        if (refusal === undefined) {
-          okEdits.push(edit);
-        } else if (!edit.stamped) {
-          skips.push({
-            itemIndex: edit.itemIndex,
-            row: edit.row,
-            column: edit.column,
-            reason: refusal.reason as PlanSkip['reason'],
-            message: `Сервис не записал ячейку ${edit.ref}: ${refusal.reason}.`,
-          });
-        } else {
-          plan.stampSkipped.push({ row: edit.row, column: edit.column, reason: refusal.reason });
-        }
-      }
-      writtenCount = result.written;
-      if (result.written !== okEdits.length) {
-        warnings.push(
-          `Сервис записал ${result.written} ячеек из ${okEdits.length} запланированных: ` +
-            'проверь файл перед выдачей.',
-        );
-      }
-      if (result.needsDateStyle.length > 0) {
-        warnings.push(
-          'Дата записана в ячейки без датового формата (' +
-            result.needsDateStyle.map((cell) => cell.ref).join(', ') +
-            '): в файле она видна числом. Скажи об этом сотруднику.',
-        );
-      }
-      if (writtenCount > 0) {
-        revision += 1;
-        const refs = okEdits.map((edit) => `${edit.sheet}!${edit.ref}`);
-        await saveWorkbook(
-          deps,
-          loaded.id,
-          {
-            bytes: result.bytes,
-            fileName: loaded.record.fileName,
-            source: loaded.record.source,
-            headerRow,
-            revision,
-            written: [...new Set([...loaded.record.written, ...refs])],
-            sizeUnresolved: sizeEntries,
-          },
-          loaded.record.revision,
-        );
-        const after = await workbook.inspect({
-          bytes: result.bytes,
-          headerRow,
-          signal: context.signal,
+  const hasRequest =
+    input.requestedByEmployee && !isBlank(input.requestQuote ?? '');
+  const warnings: string[] = [];
+  if (input.requestedByEmployee && !hasRequest) {
+    warnings.push('requestedByEmployee без requestQuote не учитывается: нужна цитата просьбы.');
+  }
+  if (structure.headers.length === 0 && isMainSheet) {
+    warnings.push('В шапке файла нет заголовков: проверь, что это шаблон сайта.');
+  }
+
+  // Автополя: имя из каталога сотрудников (не из текста), дата по часам в поясе бизнеса.
+  const askEmployee: string[] = [];
+  let managerName: string | null = null;
+  let dateIso: string | null = null;
+  const stampEnabled = input.stampManager && isMainSheet;
+  if (stampEnabled) {
+    const identity = await resolveEmployeeIdentity(deps, context);
+    if (identity.status === 'known') managerName = identity.fullName;
+    else {
+      // Имя не выдумываем и вопросом результат не задерживаем: колонка пуста + предупреждение.
+      warnings.push(
+        'Менеджер не проставлен: сотрудника нет в каталоге, колонка осталась пустой.',
+      );
+    }
+    if (deps.clock === undefined) {
+      warnings.push('Часы не подключены: дата корректировки не поставлена.');
+    } else {
+      const zone = deps.businessTimeZone ?? DEFAULT_BUSINESS_TIMEZONE;
+      dateIso = localDateKey(deps.clock.now(), zone);
+    }
+  }
+
+  const written = new Set(loaded.record.written);
+  const index = indexSheet(structure, !isMainSheet);
+  // Пробелы и размер по единице шапки - локально, до плана и без модели (этап 225).
+  const prepared = prepareCells({
+    items: requestItems.map((item) => ({
+      ...item,
+      cells: item.cells.map(({ value, ...cell }) => ({ ...cell, value: value ?? '' })),
+    })),
+    structure,
+    isMainSheet,
+  });
+  warnings.push(...prepared.warnings);
+  const planInput = {
+    sheet: sheetName,
+    isMainSheet,
+    structure,
+    index,
+    verdicts: prepared.verdicts,
+    permissions: {
+      requested: hasRequest,
+      confirmed: input.confirmedByEmployee,
+      overwrite: input.overwrite,
+    },
+    written,
+    stamp: { enabled: stampEnabled, managerName, dateIso },
+  };
+  // Правка описаний моделью - только для ячеек, которые план принял: чужие непустые ячейки,
+  // защищённые строки и дубли в модель не уходят. Затем план повторяется уже с принятыми
+  // текстами и полной проверкой предела (при выключенном редакторе предел держит первый план).
+  const editor = isMainSheet ? deps.textEditor : undefined;
+  let plan = planFill({
+    ...planInput,
+    items: prepared.items,
+    deferDescriptionLimit: editor !== undefined,
+  });
+  if (editor !== undefined) {
+    const refined = await refineDescriptions({
+      plan,
+      items: prepared.items,
+      structure,
+      editor,
+      signal: context.signal ?? new AbortController().signal,
+      threadId: context.threadId,
+    });
+    warnings.push(...refined.warnings);
+    plan = planFill({
+      ...planInput,
+      items: refined.items,
+      verdicts: new Map([...prepared.verdicts, ...refined.verdicts]),
+    });
+  }
+
+  // Предупреждение о размерах собирает код (решение владельца 15), по накопленному списку
+  // книги: пакетов может быть несколько, а итог пишет модель в самом конце. Подписи позиций
+  // без названия берутся из строки листа плана - она уникальна между пакетами.
+  const storedUnresolved = loaded.record.sizeUnresolved ?? [];
+  const sizeEntries: SizeUnresolvedEntry[] = mergeSizeUnresolved({
+    stored: storedUnresolved,
+    fresh: prepared.sizeUnresolved,
+    rows: plan.rows,
+    resolvedItems: prepared.sizeResolved,
+    batchTag: loaded.record.revision + 1,
+  });
+  const sizeUnresolved = sizeUnresolvedLabels(sizeEntries);
+  if (sizeEntries.length > 0) warnings.push(sizeUnresolvedWarning(sizeEntries));
+  const sizeUnresolvedChanged = JSON.stringify(sizeEntries) !== JSON.stringify(storedUnresolved);
+
+  const skips: PlanSkip[] = [...plan.skips];
+  let writtenCount = 0;
+  let revision = loaded.record.revision;
+  let afterWrite = { sheets: structure.sheets.length, columns: structure.headers.length };
+  let nextFreeRow: number | undefined;
+  const okEdits: PlannedEdit[] = [];
+  if (plan.edits.length > 0) {
+    const result = await workbook.writeCells({
+      bytes: loaded.bytes,
+      edits: plan.edits.map(toServiceEdit),
+      signal: context.signal,
+    });
+    const refused = new Map<string, TemplateWriteSkip>();
+    for (const item of result.skipped) refused.set(`${item.sheet}|${item.ref ?? ''}`, item);
+    for (const edit of plan.edits) {
+      const refusal = refused.get(`${edit.sheet}|${edit.ref}`);
+      if (refusal === undefined) {
+        okEdits.push(edit);
+      } else if (!edit.stamped) {
+        skips.push({
+          itemIndex: edit.itemIndex,
+          row: edit.row,
+          column: edit.column,
+          reason: refusal.reason as PlanSkip['reason'],
+          message: `Сервис не записал ячейку ${edit.ref}: ${refusal.reason}.`,
         });
-        nextFreeRow = after.firstFreeRow;
-        afterWrite = { sheets: after.sheets.length, columns: after.headers.length };
-        for (const edit of okEdits) index.values.set(edit.ref, edit.value);
+      } else {
+        plan.stampSkipped.push({ row: edit.row, column: edit.column, reason: refusal.reason });
       }
     }
-
-    // Ничего не записано, а список позиций без размера изменился: сохраняем только его, версия
-    // файла (revision) и байты прежние - повторная выдача файла из-за этого не нужна.
-    if (writtenCount === 0 && sizeUnresolvedChanged) {
+    writtenCount = result.written;
+    if (result.written !== okEdits.length) {
+      warnings.push(
+        `Сервис записал ${result.written} ячеек из ${okEdits.length} запланированных: ` +
+          'проверь файл перед выдачей.',
+      );
+    }
+    if (result.needsDateStyle.length > 0) {
+      warnings.push(
+        'Дата записана в ячейки без датового формата (' +
+          result.needsDateStyle.map((cell) => cell.ref).join(', ') +
+          '): в файле она видна числом. Скажи об этом сотруднику.',
+      );
+    }
+    if (writtenCount > 0) {
+      revision += 1;
+      const refs = okEdits.map((edit) => `${edit.sheet}!${edit.ref}`);
       await saveWorkbook(
         deps,
         loaded.id,
         {
-          bytes: loaded.bytes,
+          bytes: result.bytes,
           fileName: loaded.record.fileName,
           source: loaded.record.source,
           headerRow,
-          revision: loaded.record.revision,
-          written: loaded.record.written,
+          revision,
+          written: [...new Set([...loaded.record.written, ...refs])],
           sizeUnresolved: sizeEntries,
         },
         loaded.record.revision,
       );
+      const after = await workbook.inspect({
+        bytes: result.bytes,
+        headerRow,
+        signal: context.signal,
+      });
+      nextFreeRow = after.firstFreeRow;
+      afterWrite = { sheets: after.sheets.length, columns: after.headers.length };
+      for (const edit of okEdits) index.values.set(edit.ref, edit.value);
     }
+  }
 
-    // Файл в этом ходе уже ушёл: подсказка нужна модели, а не сотруднику.
-    const issued = await readTurnSends(deps, loaded.id, context.turnNumber);
-    if (issued !== null) {
-      warnings.push(
-        'Файл уже выдан сотруднику в этом обращении. Перед повторной выдачей убедись, что ' +
-          'правка нужна сотруднику; если да - одной короткой фразой скажи, что исправлено.',
-      );
-    }
-
-    const missingListValues: Output['missingListValues'] = [];
-    if (isMainSheet) {
-      const writtenRows = new Set(okEdits.filter((edit) => !edit.stamped).map((edit) => edit.row));
-      const nameHeader = findHeader(structure.headers, 'name');
-      const skuHeader = findHeader(structure.headers, 'sku');
-      for (const row of [...writtenRows].sort((a, b) => a - b)) {
-        const columns = structure.headers
-          .filter((header) => header.yellow && columnRole(header) === 'plain')
-          .filter((header) => header.allowedValues !== null || header.listUnresolved)
-          .filter((header) => isBlank(index.values.get(`${header.letter}${row}`)))
-          .map((header) => ({
-            column: header.text,
-            options: (header.allowedValues ?? []).slice(0, MISSING_OPTIONS_MAX),
-            listSize: header.allowedValues?.length ?? 0,
-          }));
-        if (columns.length === 0) continue;
-        const label = positionLabel(
-          index.values.get(`${nameHeader?.letter ?? ''}${row}`) ??
-            index.values.get(`${skuHeader?.letter ?? ''}${row}`),
-          `строка ${row}`,
-        );
-        missingListValues.push({ row, position: label, columns });
-      }
-    }
-
-    warnings.push(...plan.warnings);
-    const byReason = new Map<string, number>();
-    for (const item of skips) byReason.set(item.reason, (byReason.get(item.reason) ?? 0) + 1);
-    const reasonOrder = (reason: string): number => {
-      const position = (SKIP_REASONS as readonly string[]).indexOf(reason);
-      return position < 0 ? SKIP_REASONS.length : position;
-    };
-    deps.fileLog?.('site_template_filled', {
-      written: writtenCount,
-      skipped: skips.length,
-      items: requestItems.length,
-      mainSheet: isMainSheet,
-    });
-    return {
-      workbookId: loaded.id,
-      sheet: sheetName,
-      revision,
-      written: writtenCount,
-      rows: plan.rows.map((row, item) => ({ item, row })),
-      skippedTotal: skips.length,
-      skippedByReason: [...byReason.entries()]
-        .sort(([a], [b]) => reasonOrder(a) - reasonOrder(b))
-        .map(([reason, count]) => ({ reason, count })),
-      skipped: skips.slice(0, FILL_SKIPS_LISTED_MAX).map((item) => ({
-        item: item.itemIndex,
-        row: item.row,
-        column: item.column,
-        reason: item.reason,
-        message: item.message,
-        ...(item.hint === undefined ? {} : { hint: item.hint }),
-      })),
-      stamped: {
-        ...(managerName === null || !okEdits.some((edit) => edit.stamped)
-          ? {}
-          : { managerName }),
-        ...(dateIso === null || !okEdits.some((edit) => edit.stamped) ? {} : { date: dateIso }),
-        notStamped: plan.stampSkipped,
+  // Ничего не записано, а список позиций без размера изменился: сохраняем только его, версия
+  // файла (revision) и байты прежние - повторная выдача файла из-за этого не нужна.
+  if (writtenCount === 0 && sizeUnresolvedChanged) {
+    await saveWorkbook(
+      deps,
+      loaded.id,
+      {
+        bytes: loaded.bytes,
+        fileName: loaded.record.fileName,
+        source: loaded.record.source,
+        headerRow,
+        revision: loaded.record.revision,
+        written: loaded.record.written,
+        sizeUnresolved: sizeEntries,
       },
-      askEmployee,
-      missingListValues,
-      overwrittenCells: plan.overwritten,
-      ...(prepared.sizeUnits.length === 0 ? {} : { sizeUnits: prepared.sizeUnits }),
-      ...(sizeUnresolved.length === 0 ? {} : { sizeUnresolved }),
-      warnings,
-      ...(nextFreeRow === undefined ? {} : { nextFreeRow }),
-      sheetsCount: afterWrite.sheets,
-      columnsCount: afterWrite.columns,
-      structureUnchanged:
-        afterWrite.sheets === structure.sheets.length &&
-        afterWrite.columns === structure.headers.length,
-    };
-  },
-});
+      loaded.record.revision,
+    );
+  }
+
+  // Файл в этом ходе уже ушёл: подсказка нужна модели, а не сотруднику.
+  const issued = await readTurnSends(deps, loaded.id, context.turnNumber);
+  if (issued !== null) {
+    warnings.push(
+      'Файл уже выдан сотруднику в этом обращении. Перед повторной выдачей убедись, что ' +
+        'правка нужна сотруднику; если да - одной короткой фразой скажи, что исправлено.',
+    );
+  }
+
+  const missingListValues: Output['missingListValues'] = [];
+  if (isMainSheet) {
+    const writtenRows = new Set(okEdits.filter((edit) => !edit.stamped).map((edit) => edit.row));
+    const nameHeader = findHeader(structure.headers, 'name');
+    const skuHeader = findHeader(structure.headers, 'sku');
+    for (const row of [...writtenRows].sort((a, b) => a - b)) {
+      const columns = structure.headers
+        .filter((header) => header.yellow && columnRole(header) === 'plain')
+        .filter((header) => header.allowedValues !== null || header.listUnresolved)
+        .filter((header) => isBlank(index.values.get(`${header.letter}${row}`)))
+        .map((header) => ({
+          column: header.text,
+          options: (header.allowedValues ?? []).slice(0, MISSING_OPTIONS_MAX),
+          listSize: header.allowedValues?.length ?? 0,
+        }));
+      if (columns.length === 0) continue;
+      const label = positionLabel(
+        index.values.get(`${nameHeader?.letter ?? ''}${row}`) ??
+          index.values.get(`${skuHeader?.letter ?? ''}${row}`),
+        `строка ${row}`,
+      );
+      missingListValues.push({ row, position: label, columns });
+    }
+  }
+
+  warnings.push(...plan.warnings);
+  const byReason = new Map<string, number>();
+  for (const item of skips) byReason.set(item.reason, (byReason.get(item.reason) ?? 0) + 1);
+  const reasonOrder = (reason: string): number => {
+    const position = (SKIP_REASONS as readonly string[]).indexOf(reason);
+    return position < 0 ? SKIP_REASONS.length : position;
+  };
+  deps.fileLog?.('site_template_filled', {
+    written: writtenCount,
+    skipped: skips.length,
+    items: requestItems.length,
+    mainSheet: isMainSheet,
+  });
+  const output: Output = {
+    workbookId: loaded.id,
+    sheet: sheetName,
+    revision,
+    written: writtenCount,
+    rows: plan.rows.map((row, item) => ({ item, row })),
+    skippedTotal: skips.length,
+    skippedByReason: [...byReason.entries()]
+      .sort(([a], [b]) => reasonOrder(a) - reasonOrder(b))
+      .map(([reason, count]) => ({ reason, count })),
+    skipped: skips.slice(0, FILL_SKIPS_LISTED_MAX).map((item) => ({
+      item: item.itemIndex,
+      row: item.row,
+      column: item.column,
+      reason: item.reason,
+      message: item.message,
+      ...(item.hint === undefined ? {} : { hint: item.hint }),
+    })),
+    stamped: {
+      ...(managerName === null || !okEdits.some((edit) => edit.stamped)
+        ? {}
+        : { managerName }),
+      ...(dateIso === null || !okEdits.some((edit) => edit.stamped) ? {} : { date: dateIso }),
+      notStamped: plan.stampSkipped,
+    },
+    askEmployee,
+    missingListValues,
+    overwrittenCells: plan.overwritten,
+    ...(prepared.sizeUnits.length === 0 ? {} : { sizeUnits: prepared.sizeUnits }),
+    ...(sizeUnresolved.length === 0 ? {} : { sizeUnresolved }),
+    warnings,
+    ...(nextFreeRow === undefined ? {} : { nextFreeRow }),
+    sheetsCount: afterWrite.sheets,
+    columnsCount: afterWrite.columns,
+    structureUnchanged:
+      afterWrite.sheets === structure.sheets.length &&
+      afterWrite.columns === structure.headers.length,
+  };
+  return {
+    output,
+    detail: {
+      itemsWithWrites: new Set(okEdits.filter((edit) => !edit.stamped).map((e) => e.itemIndex)),
+      skips,
+    },
+  };
+}
 
 function toServiceEdit(edit: PlannedEdit): {
   sheet: string;
