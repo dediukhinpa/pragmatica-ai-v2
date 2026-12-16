@@ -1,6 +1,7 @@
 import type { ModelRequest, ModelResponse, ModelStreamEvent } from '@business-ai/core';
 import { CARD_FIT_THREAD_ID } from '../card-fit-check';
 import { SHORTLIST_REASON_THREAD_ID } from '../shortlist-reason-model';
+import { noteBodyBytes, startStreamDiag } from './model-stream-diag';
 import { baseThreadIdOf } from '../kit/adapters/litellm/call-thread';
 import { CONTRACT_OFFER_KIND_THREAD_ID } from '../kit/adapters/litellm/contract-offer-kind-model';
 import { PRICE_RELEVANCE_THREAD_ID } from '../kit/adapters/litellm/price-relevance-model';
@@ -201,6 +202,7 @@ function patchGateway(proto: Patchable): void {
   proto['buildBody'] = function limitedBody(this: unknown, ...args: unknown[]): unknown {
     const body = buildBody.apply(this, args) as Record<string, unknown>;
     const main = isMainRoute(this);
+    noteBodyBytes(args[0], body);
     if (hasOwnCeiling(args[0])) return withThreadTemperature(withOwnCeiling(body, main), args[0]);
     // Температура треда и без своего потолка (patch-145, прямой маршрут плана запросов,
     // классификации выдачи и правки текстов сайта); у треда без настройки тело прежнее.
@@ -221,9 +223,17 @@ function patchGateway(proto: Patchable): void {
     ...rest: unknown[]
   ): AsyncGenerator<ModelStreamEvent> {
     const events = stream.call(this, request, ...rest) as AsyncIterable<ModelStreamEvent>;
-    for await (const event of events) {
-      if (event.type === 'stop') noteStop(request as ModelRequest, event.reason);
-      yield event;
+    // Диагностика обрыва: числа и коды в журнал (без текстов), исключение идёт дальше как было.
+    const diag = startStreamDiag(request);
+    try {
+      for await (const event of events) {
+        diag.note(event);
+        if (event.type === 'stop') noteStop(request as ModelRequest, event.reason);
+        yield event;
+      }
+    } catch (error) {
+      diag.fail(error);
+      throw error;
     }
   };
 }
