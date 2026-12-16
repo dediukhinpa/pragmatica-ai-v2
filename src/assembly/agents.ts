@@ -50,6 +50,7 @@ import { newSupplierCardsOf } from '../adapters/supplier-new-cards';
 import { bitrixPortalOrigin } from '../agents/shared/bitrix-link';
 import { PlatformBackedCrm } from '../adapters/platform-crm';
 import { XlsxFormWorkbook } from '../adapters/xlsx-form-workbook';
+import { createSitePhotoFetcher } from '../site-photo';
 import { projectWebPageReader } from '../adapters/decoding-web-page-reader';
 import { projectTableExporter } from '../adapters/styled-table-exporter';
 import { assertCrossChecks, type PragmatikaConfig } from '../config';
@@ -490,6 +491,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   siteExport.priceSources = prices;
   // Фото из PDF-каталога: картинки берёт тот же сервис документов, что читает файлы.
   siteExport.catalogImages = catalogImageReaderOf(services.parser);
+  // Фото с сайта: загрузчик на каждый вызов инструмента (счётчики и паузы живут в нём).
+  siteExport.sitePhotos = () => createSitePhotoFetcher();
   const mailConnected = isMailConnected(ctx);
   const yandexReady =
     config.yandexSearch?.apiKey !== undefined && config.yandexSearch.folderId !== undefined;

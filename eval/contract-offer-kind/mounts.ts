@@ -253,6 +253,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/template-fill-report.ts',
   'src/unfilled-field-marker.ts',
   'src/assembly/suspended-thread-release.ts',
+  'src/site-photo.ts',
   'src/agents/prices/intake-tools.ts',
   'src/agents/prices/price-sources.ts',
   'src/agents/prices/prompt.ts',

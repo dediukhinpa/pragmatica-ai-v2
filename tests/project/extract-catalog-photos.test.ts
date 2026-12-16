@@ -4,6 +4,7 @@ import {
   type CatalogImageReader,
   type SitePhotoFetcher,
 } from '../../src/agents/site-export/extract-catalog-photos';
+import { createSitePhotoFetcher } from '../../src/site-photo';
 import { sniffImage } from '../../src/agents/site-export/photo-image';
 import {
   buildZip,
@@ -259,3 +260,62 @@ describe('extractCatalogPhotos: фото с сайта по ссылке из п
     expect(out.notFound[0]?.reason).toContain('не подключена');
   });
 });
+
+describe('extractCatalogPhotos: настоящий загрузчик сайта на синтетическом сайте', () => {
+  const html = '<meta property="og:image" content="/img/a.png"><h1>Чайник</h1>';
+  const pages: Record<string, { type: string; body: string | Uint8Array }> = {
+    'https://shop.example/robots.txt': { type: 'text/plain', body: 'User-agent: *\nAllow: /\n' },
+    'https://shop.example/p/1': { type: 'text/html', body: html },
+    'https://shop.example/img/a.png': { type: 'image/png', body: png(SIDE) },
+  };
+
+  function fetcher() {
+    let clock = 0;
+    return createSitePhotoFetcher({
+      fetchFn: (async (url: string) => {
+        const page = pages[url];
+        if (page === undefined) return new Response('нет', { status: 404 });
+        const body = typeof page.body === 'string' ? page.body : page.body.slice();
+        return new Response(body, { status: 200, headers: { 'content-type': page.type } });
+      }) as unknown as typeof fetch,
+      resolve: async () => ['93.184.216.34'],
+      sleep: async (ms) => {
+        clock += ms;
+      },
+      now: () => clock,
+    });
+  }
+
+  async function run(urlOfSecond: string) {
+    const world = await buildTemplateWorld();
+    world.deps.catalogImages = reader('нет артикулов', []);
+    world.deps.sitePhotos = fetcher;
+    world.setChatFile('Каталог.pdf', new Uint8Array([1]));
+    const out = await extractCatalogPhotos.execute(
+      {
+        items: [
+          { sku: 'AB-100', pageUrl: 'https://shop.example/p/1' },
+          { sku: 'CD-200', pageUrl: urlOfSecond },
+        ],
+      },
+      world.deps,
+      world.ctx,
+    );
+    const files = world.deps.chat.outbox.flatMap((r) => ('file' in r ? [r.file] : []));
+    return { out, files };
+  }
+
+  test('страница по ссылке даёт фото в ZIP, битая ссылка - notFound с причиной', async () => {
+    const { out, files } = await run('https://shop.example/none');
+    expect(out.found.map((f) => f.photos[0]?.fileName)).toEqual(['AB-100.png']);
+    expect(zipNames(files[0]?.content ?? new Uint8Array())).toEqual(['AB-100.png']);
+    expect(out.notFound[0]?.sku).toBe('CD-200');
+    expect(out.notFound[0]?.reason).toContain('сайт');
+  });
+
+  test('закрытый адрес не запрашивается', async () => {
+    const { out } = await run('http://127.0.0.1/p');
+    expect(out.notFound[0]?.reason).toContain('сайт');
+  });
+});
+
