@@ -156,7 +156,9 @@ const OWNED_ROOT_FILES = [
   'registry-robots.ts',
   'supplier-contact-autosave.ts',
   // patch-143, Z4: ночное дообогащение поставщиков (очередь, бюджет ночи, проход).
+  'chat-failure-watch.ts',
   'supplier-auto-enrich.ts',
+  'thread-health.ts',
   'supplier-auto-enrich-store.ts',
   'supplier-digest.ts',
   // patch-140: схема v2 чтения сайта для сводки (за флагом SUPPLIER_DIGEST_SCHEME).

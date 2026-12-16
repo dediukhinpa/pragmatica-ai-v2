@@ -61,6 +61,16 @@ export interface ToolSummaryFamily {
   forceText: string;
   /** Сотруднику, если и повтор без вызова. */
   failText: string;
+  /**
+   * Просит ли реплика сотрудника тему семейства (по тексту в нижнем регистре, «ё» -> «е»).
+   * Бой 16.12: вопрос «есть ли у ИНН ещё юрлица» не про контакты, но в ответе мелькнули маски
+   * контактов, и сотруднику ушло «Не получилось показать контакты». Если семейство задано, а
+   * реплика его темы не просит, повтор без вызова допустим, когда признаков подделки в нём
+   * больше нет (вызывать инструмент незачем), а отказ - `failTextOffTopic`.
+   */
+  asked?: ((request: string) => boolean) | undefined;
+  /** Сотруднику, если реплика не по теме семейства, а повтор всё ещё с признаками подделки. */
+  failTextOffTopic?: string | undefined;
 }
 
 /** Число словами не ловим: модель пишет итоги инструментов цифрами (как в их ответах). */
@@ -109,6 +119,15 @@ export function endsWithPromise(text: string): boolean {
   if (question || sentence === '') return false;
   if (PROMISE_CONDITION_RE.test(sentence)) return false;
   return PROMISE_RE.test(sentence);
+}
+
+/** Реплика просит контакты (почта, телефон, связаться): тогда их показывает инструмент. */
+const CONTACTS_ASKED_RE =
+  /контакт|телефон|(?<!\p{L})тел(?!\p{L})|почт|e-?mail|емейл|имейл|мейл|связат|связь|позвон|crm/u;
+
+/** Спрашивает ли реплика (нижний регистр, «ё» -> «е») про контакты поставщика. */
+export function asksContacts(request: string): boolean {
+  return CONTACTS_ASKED_RE.test(request);
 }
 
 /** Семейства итогов проекта. Признаки сняты с реальных итогов (сообщения кода и ответы модели). */
@@ -185,11 +204,19 @@ export const TOOL_SUMMARY_FAMILIES: readonly ToolSummaryFamily[] = [
       /\(скрыт\p{L}*\)/u,
       /(?:видн|доступн)\p{L}*\s+только\s+в\s+crm/u,
     ],
+    asked: asksContacts,
     forceText:
       'Прошлый ответ этого хода НЕ показан сотруднику: в нём маски контактов из карточки для ' +
-      'модели. Настоящие контакты показывает только showSupplierContacts: вызови его с id ' +
-      'карточки; маски не пересказывай и не пиши, что контакты скрыты.',
+      'модели. Если сотрудник просит контакты - настоящие показывает только ' +
+      'showSupplierContacts: вызови его с id карточки; маски не пересказывай и не пиши, что ' +
+      'контакты скрыты. Если вопрос не про контакты (юрлица, ИНН, реквизиты, состав базы) - ' +
+      'ответь на него по карточкам и их данным БЕЗ почт, телефонов и масок, инструмент контактов ' +
+      'не зови.',
     failText: 'Не получилось показать контакты поставщика. Повторите, пожалуйста, запрос.',
+    failTextOffTopic:
+      'Не получилось ответить: в ответ попали скрытые контакты, а вы о них не спрашивали. ' +
+      'Повторите вопрос, пожалуйста; для контактов напишите «покажи контакты» и название или ' +
+      'ИНН поставщика.',
   },
   {
     // Общие утверждения о сделанном действии без единого вызова инструмента в ходе.
@@ -389,11 +416,33 @@ function fakeOf(
  * Повтор с принуждением так и не позвал инструмент семейства - честный отказ ВСЕГДА, какими бы
  * словами ни был ответ (patch-157: «новых нет» прошло мимо шаблонов).
  */
-function retryFailed(result: AgentRunResult, threadId: string, family: ToolSummaryFamily): boolean {
+function retryFailed(
+  result: AgentRunResult,
+  threadId: string,
+  family: ToolSummaryFamily,
+  askedTopic: boolean,
+): boolean {
   if (!checked(result)) return false;
   // Обещание: повтор прошёл, если больше не кончается обещанием (вызов или вопрос).
   if (family.unconditional === true) return matches(family, normalized(result.output));
+  // Реплика не по теме семейства: инструмент не нужен, важно лишь, что подделки в ответе нет.
+  if (!askedTopic) return matches(family, normalized(result.output));
   return !justified(family, calledIn(threadId));
+}
+
+/** Реплика сотрудника по теме семейства (без признака темы - всегда да). */
+function askedTopic(
+  family: ToolSummaryFamily,
+  request: string,
+  required: ToolSummaryFamily | undefined,
+): boolean {
+  if (family.asked === undefined || required?.id === family.id) return true;
+  return family.asked(normalized(request));
+}
+
+/** Текст отказа после повтора: по теме семейства или честный «не по теме». */
+function failTextOf(family: ToolSummaryFamily, askedOnTopic: boolean): string {
+  return askedOnTopic ? family.failText : (family.failTextOffTopic ?? family.failText);
 }
 
 /** Обязательное семейство хода по просьбе сотрудника; сбой чтения - без принуждения. */
@@ -445,16 +494,19 @@ const INSTALLED = Symbol.for('pragmatika.toolSummaryGuard.installed');
 async function* guardedStream(
   spec: AgentRunSpec,
   threadId: string,
+  input: string,
   options: AgentRunOptions | undefined,
   open: (runOptions: AgentRunOptions | undefined) => AsyncIterable<AgentEvent>,
 ): AsyncGenerator<AgentEvent> {
   openTurn(threadId);
   let family: ToolSummaryFamily | undefined;
+  let required: ToolSummaryFamily | undefined;
   for await (const event of open(options)) {
     if (event.type === 'done' && current.enabled) {
       // Обязательность - после хода (patch-170): прямой вызов мог снять признаки реплики, когда
       // модель не подтвердила просьбу; тогда и принуждать нечего.
-      family = fakeOf(event.result, threadId, await requiredFamily(spec, threadId));
+      required = await requiredFamily(spec, threadId);
+      family = fakeOf(event.result, threadId, required);
       // Итог-подделка сотруднику не отдаётся: `done` - последнее событие потока.
       if (family !== undefined) break;
     }
@@ -462,10 +514,11 @@ async function* guardedStream(
   }
   if (family === undefined) return;
   emit(family, 1);
+  const onTopic = askedTopic(family, input, required);
   for await (const event of open(forcedOptions(options, family))) {
-    if (event.type === 'done' && retryFailed(event.result, threadId, family)) {
+    if (event.type === 'done' && retryFailed(event.result, threadId, family, onTopic)) {
       emit(family, 2);
-      yield { type: 'done', result: { ...event.result, output: family.failText } };
+      yield { type: 'done', result: { ...event.result, output: failTextOf(family, onTopic) } };
       return;
     }
     yield event;
@@ -491,13 +544,15 @@ function install(): void {
     openTurn(threadId);
     const first = await run.call(this, spec, threadId, input, options);
     // Обязательность - после хода (patch-170, см. `guardedStream`).
-    const family = fakeOf(first, threadId, await requiredFamily(spec, threadId));
+    const required = await requiredFamily(spec, threadId);
+    const family = fakeOf(first, threadId, required);
     if (family === undefined) return first;
     emit(family, 1);
+    const onTopic = askedTopic(family, input, required);
     const retry = await run.call(this, spec, threadId, input, forcedOptions(options, family));
-    if (!retryFailed(retry, threadId, family)) return retry;
+    if (!retryFailed(retry, threadId, family, onTopic)) return retry;
     emit(family, 2);
-    return { ...retry, output: family.failText };
+    return { ...retry, output: failTextOf(family, onTopic) };
   };
   proto.stream = function summaryGuardedStream(
     this: AgentRuntime,
@@ -509,7 +564,7 @@ function install(): void {
     if (!current.enabled || !isEmployeeTurn(options) || !summaryGuardCovers(spec)) {
       return stream.call(this, spec, threadId, input, options);
     }
-    return guardedStream(spec, threadId, options, (runOptions) =>
+    return guardedStream(spec, threadId, input, options, (runOptions) =>
       stream.call(this, spec, threadId, input, runOptions),
     );
   };
