@@ -62,6 +62,7 @@ import { enrichCandidatesWithinReserve } from './web-details';
 import { TIME_RESERVE_REASON } from './turn-reserve';
 import { refineWebHits } from './web-hits';
 import { filterRelevantPrices, type GradedPriceRow } from './price-relevance';
+import { confirmRowKinds } from './row-kind-confirm';
 import { keepRelatedRows } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
 import { cardFit } from '../../product-phrase';
@@ -1084,8 +1085,17 @@ export const knowledgeSearch = {
             })),
           ),
         ]);
-        const relevant = checked.map((graded, index) =>
+        const related = checked.map((graded, index) =>
           keepRelatedRows(perQuery[index]?.query ?? '', graded),
+        );
+        // Вид изделия подтверждается несколькими признаками, а не одним общим словом
+        // названия (жалоба order/60); сомнительные строки - категории поставщика, затем судья.
+        const relevant = await confirmRowKinds(
+          deps,
+          context,
+          request,
+          perQuery.map(({ query }) => query),
+          related,
         );
         const settled = perQuery.map((found, index) => ({
           ...found,

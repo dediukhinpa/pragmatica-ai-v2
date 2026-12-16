@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  categoriesConfirmKind,
+  isDoubtfulKind,
   keepRelatedRows,
   materialsOf,
   otherMaterial,
@@ -125,5 +127,37 @@ describe('patch-169: формы и синонимы одного товара', 
     expect(kept('кружки с логотипом', 'Чашка чайная')).toBe(false);
     expect(kept('носки с логотипом', 'Нож складной')).toBe(false);
     expect(kept('толстовки с капюшоном', 'Футболка базовая')).toBe(false);
+  });
+});
+
+describe('подтверждение вида изделия несколькими признаками (order/60)', () => {
+  const KNIT = 'вязаные изделия';
+
+  test('одно общее слово-прилагательное не подтверждает вид', () => {
+    expect(isDoubtfulKind(KNIT, 'Носочки Вязаные')).toBe(true);
+    expect(isDoubtfulKind(KNIT, 'Безрукавки белые')).toBe(true);
+  });
+
+  test('два слова позиции или существительное-предмет подтверждают', () => {
+    expect(isDoubtfulKind(KNIT, 'Изделия вязаные детские')).toBe(false);
+    expect(isDoubtfulKind(VASES, 'Вазочка декоративная')).toBe(false);
+    expect(isDoubtfulKind(VASES, 'Ваза керамическая напольная')).toBe(false);
+  });
+
+  test('позиция из одного значимого слова без сомнения', () => {
+    expect(isDoubtfulKind('носки', 'Носочки Вязаные')).toBe(false);
+    expect(isDoubtfulKind('мёд', 'Чай')).toBe(false);
+  });
+
+  test('категории поставщика подтверждают, если названо изделие целиком', () => {
+    expect(categoriesConfirmKind(KNIT, ['Вязаные изделия'])).toBe(true);
+    expect(categoriesConfirmKind(KNIT, ['Вязаные носки', 'Изделия из пластика'])).toBe(false);
+    expect(categoriesConfirmKind(KNIT, ['Новогодние украшения'])).toBe(false);
+    expect(categoriesConfirmKind(KNIT, [])).toBe(false);
+  });
+
+  test('отсев «похожих» прежний: общее слово-товар нужно по-прежнему', () => {
+    const kept = keepRelatedRows(VASES, [row(PASTA, 'analog'), row('Ваза напольная', 'analog')]);
+    expect(kept).toHaveLength(1);
   });
 });

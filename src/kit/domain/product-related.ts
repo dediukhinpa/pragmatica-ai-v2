@@ -184,3 +184,72 @@ export function keepRelatedRows<T extends GradedName>(
         sharesProductWord(position, row.productName)),
   );
 }
+
+/**
+ * Подтверждение вида изделия несколькими признаками (срочная жалоба order/60, «вязаные изделия»:
+ * в шорт-лист попали «Безрукавки белые» и «Носочки Вязаные» - ёлочные шары). Одно общее слово
+ * названия, особенно прилагательное-признак («вязаные»), вид изделия не подтверждает. Признаки:
+ * 1. в названии строки совпали два и более значимых слова позиции либо слово-существительное
+ *    (оно называет сам предмет);
+ * 2. категории поставщика (карточка) называют изделие так же полно: совпало не меньше двух слов
+ *    позиции (или все слова, если их меньше двух);
+ * 3. иначе строка «под сомнением»: её проверяет модель-судья один раз (см. `row-kind-confirm`).
+ * Позиция из одного значимого слова решается прежними правилами: сомнения нет.
+ */
+
+/** Окончания прилагательных: слово с таким окончанием - признак изделия, а не сам предмет. */
+const ADJECTIVE_ENDINGS: readonly string[] = [
+  'ый', 'ий', 'ой', 'ая', 'яя', 'ое', 'ее', 'ые', 'ие', 'ых', 'их', 'ую', 'юю', 'ого', 'его',
+  'ым', 'им', 'ому', 'ему',
+];
+/** Слово короче этого окончанием прилагательного не считается: «дом», «мой». */
+const ADJECTIVE_MIN_LENGTH = 5;
+/** Сколько слов позиции должно совпасть, чтобы вид изделия считался подтверждённым. */
+const KIND_CONFIRM_WORDS = 2;
+
+/** Слова позиции, называющие изделие: значимые, без тары. Слово и его основа. */
+function kindWordsOf(position: string): Array<{ word: string; stem: string }> {
+  const words = wordsOf(productQueryWithoutPackaging(position)).filter(
+    (word) => significantProductTokens(word).length > 0,
+  );
+  const unique = new Map(words.map((word) => [wordFormStem(word), word] as const));
+  return [...unique].map(([stem, word]) => ({ word, stem }));
+}
+
+/** Слово похоже на прилагательное (признак изделия: «вязаные», «чайный»). */
+function looksLikeAdjective(word: string): boolean {
+  return (
+    Array.from(word).length >= ADJECTIVE_MIN_LENGTH &&
+    ADJECTIVE_ENDINGS.some((ending) => word.endsWith(ending))
+  );
+}
+
+/** Какие слова позиции нашлись в тексте (по основе, как в `sharesProductWord`). */
+function matchedKindWords(
+  position: string,
+  text: string,
+): Array<{ word: string; stem: string }> {
+  const own = wordsOf(text).map(wordFormStem);
+  return kindWordsOf(position).filter(({ stem }) => own.some((word) => sameWordForm(stem, word)));
+}
+
+/** Строка под сомнением: позиция из нескольких слов, а название её вид не подтверждает. */
+export function isDoubtfulKind(position: string, productName: string): boolean {
+  const wanted = kindWordsOf(position);
+  if (wanted.length < KIND_CONFIRM_WORDS) return false;
+  const matched = matchedKindWords(position, productName);
+  if (matched.length >= KIND_CONFIRM_WORDS) return false;
+  // Одно совпавшее слово подтверждает вид, только если оно - существительное (предмет).
+  return !(matched.length === 1 && !looksLikeAdjective(matched[0]?.word ?? ''));
+}
+
+/**
+ * Категории поставщика называют изделие позиции: в одной категории совпало не меньше двух её
+ * слов. Слова из разных категорий («вязаные носки» и «изделия из пластика») не складываются.
+ */
+export function categoriesConfirmKind(position: string, categories: readonly string[]): boolean {
+  const wanted = kindWordsOf(position);
+  const need = Math.min(KIND_CONFIRM_WORDS, wanted.length);
+  if (need === 0) return false;
+  return categories.some((category) => matchedKindWords(position, category).length >= need);
+}
