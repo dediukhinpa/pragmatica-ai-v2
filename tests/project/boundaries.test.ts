@@ -141,6 +141,9 @@ const OWNED_ROOT_FILES = [
   'supplier-letter-intent.ts',
   'supplier-contacts-show.ts',
   'shortlist-reshow.ts',
+  // fix/urgent-215: смена задачи в диалоге (классификатор, доска задач, хранение).
+  'task-switch.ts',
+  'task-switch-state.ts',
   'supplier-dossier.ts',
   'supplier-dossier-intent.ts',
   // Сведения по строке показанного шорт-листа: разбор реплики и инструмент.
