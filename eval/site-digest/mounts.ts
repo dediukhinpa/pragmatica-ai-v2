@@ -59,7 +59,6 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/agents/order-calc/search-sources.ts',
   'src/agents/order-calc/shortlist-cards-file.ts',
   'src/agents/order-calc/shortlist-message.ts',
-  'src/agents/order-calc/shortlist-profiles.ts',
   'src/agents/order-calc/shortlist-xlsx.ts',
   'src/agents/order-calc/site-check.ts',
   'src/agents/order-calc/telegram-source.ts',
@@ -267,11 +266,6 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/runtime.ts',
   'src/schedules.ts',
   'src/thread-health.ts',
-  'src/adapters/supplier-bitrix-link-store.ts',
-  'src/background-wiring.ts',
-  'src/crm-suppliers-run.ts',
-  'src/project.ts',
-  'src/supplier-bitrix-link.ts',
   'src/agents/site-export/send-ledger.ts',
 ];
 

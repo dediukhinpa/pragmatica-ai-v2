@@ -127,6 +127,7 @@ const SUPPLIER_CARD_TOOLS = [
   'forgetMyNote',
   'prepareSupplierCard',
   'prepareSupplierCardEdit',
+  'readBitrixCompanyCard',
   'rememberForMe',
   'issueSupplierUpdateForm',
   'whatDoYouRemember',

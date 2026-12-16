@@ -11,7 +11,7 @@ import { supplierCardsTools } from '../../src/agents/suppliers/tools';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import { THREAD_A, USER_A, buildSupplierWorld, turnContext } from '../agents/suppliers-support';
 
-/** Задача 201: юрлица и реквизиты из Битрикса в момент вопроса; только чтение. Данные выдуманные. */
+/** Задача 201: юрлица и реквизиты из Битрикса в момент вопроса; только чтение. Данные условные. */
 
 const INN = '7707083893';
 const OTHER_INN = '7736050003';
@@ -54,7 +54,8 @@ class FakeReader implements BitrixCompanyReader {
 async function world(saved: SupplierCard, reader?: BitrixCompanyReader) {
   const base = buildSupplierWorld();
   await base.suppliers.saveCard(saved);
-  const host = { supplierCards: { ...base.deps, ...(reader === undefined ? {} : { bitrixCompany: reader }) } };
+  const extra = reader === undefined ? {} : { bitrixCompany: reader };
+  const host = { supplierCards: { ...base.deps, ...extra } };
   return { host, suppliers: base.suppliers };
 }
 
@@ -77,7 +78,7 @@ describe('readBitrixCompanyCard', () => {
     expect(out.status).toBe('supplier_not_found');
   });
 
-  test('связь есть, расхождений нет: данные Битрикса, ИНН маскирован, база не тронута', async () => {
+  test('связь есть, расхождений нет: данные Битрикса, ИНН скрыт, база не тронута', async () => {
     const reader = new FakeReader(company());
     const { host, suppliers } = await world(card({ bitrixCompanyId: '55' }), reader);
     const before = JSON.stringify(await suppliers.getCard('sup-1'));
@@ -111,15 +112,18 @@ describe('readBitrixCompanyCard', () => {
       card({ bitrixCompanyId: '55' }),
       new FakeReader(new DomainError('external_failure', 'портал недоступен')),
     );
-    expect((await readBitrixCompanyCard.execute({ supplierId: 'sup-1' }, down.host, ctx)).status).toBe(
+    const downOut = await readBitrixCompanyCard.execute({ supplierId: 'sup-1' }, down.host, ctx);
+    expect(downOut.status).toBe(
       'unavailable',
     );
     const gone = await world(card({ bitrixCompanyId: '55' }), new FakeReader(null));
-    expect((await readBitrixCompanyCard.execute({ supplierId: 'sup-1' }, gone.host, ctx)).status).toBe(
+    const goneOut = await readBitrixCompanyCard.execute({ supplierId: 'sup-1' }, gone.host, ctx);
+    expect(goneOut.status).toBe(
       'not_in_bitrix',
     );
     const none = await world(card({ bitrixCompanyId: '55' }));
-    expect((await readBitrixCompanyCard.execute({ supplierId: 'sup-1' }, none.host, ctx)).status).toBe(
+    const noneOut = await readBitrixCompanyCard.execute({ supplierId: 'sup-1' }, none.host, ctx);
+    expect(noneOut.status).toBe(
       'not_configured',
     );
   });

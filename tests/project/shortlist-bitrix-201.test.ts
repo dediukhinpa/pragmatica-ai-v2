@@ -2,7 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
 import { entryCardBlocks, entryLines } from '../../src/agents/order-calc/shortlist-message';
-import { offeringRequestOf, withSupplierProfiles } from '../../src/agents/order-calc/shortlist-profiles';
+import {
+  offeringRequestOf,
+  withSupplierProfiles,
+} from '../../src/agents/order-calc/shortlist-profiles';
 import { bitrixCompanyUrl, bitrixPortalOrigin } from '../../src/agents/shared/bitrix-link';
 import { MemorySupplierRepository } from '../../src/kit/adapters/memory/repositories.owned';
 import type { PurchaseRequest } from '../../src/kit/domain/models';
@@ -103,7 +106,7 @@ describe('метка в карточке шорт-листа', () => {
     );
   });
 
-  test('без адреса портала метка есть, ссылки нет; строка без карточки метки не имеет', async () => {
+  test('без адреса портала метка есть, ссылки нет; без карточки метки нет', async () => {
     const deps = await seeded(false);
     const [honey, external] = await withSupplierProfiles(
       deps,
@@ -127,7 +130,8 @@ describe('метка в карточке шорт-листа', () => {
 describe('фильтр «только из Битрикса»', () => {
   test('bitrixOnly оставляет поставщиков с компанией и сообщает, сколько', async () => {
     const deps = await seeded(true);
-    const out = await buildShortlist.execute({ requestId: REQUEST_ID, bitrixOnly: true }, deps, CTX);
+    const input = { requestId: REQUEST_ID, bitrixOnly: true };
+    const out = await buildShortlist.execute(input, deps, CTX);
     expect(out.entries.map((item) => item.supplierId)).toEqual(['honey']);
     expect(out.warnings?.join('|')).toContain('Только из Битрикса: оставлено кандидатов 1 из 2');
   });
@@ -144,7 +148,8 @@ describe('фильтр «только из Битрикса»', () => {
     deps.suppliers.getCards = async () => {
       throw new Error('база недоступна');
     };
-    const out = await buildShortlist.execute({ requestId: REQUEST_ID, bitrixOnly: true }, deps, CTX);
+    const input = { requestId: REQUEST_ID, bitrixOnly: true };
+    const out = await buildShortlist.execute(input, deps, CTX);
     expect(out.warnings?.join('|')).toContain('проверить не удалось');
     expect(out.entries.length).toBeGreaterThan(0);
   });
