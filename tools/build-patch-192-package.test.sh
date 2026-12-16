@@ -750,8 +750,12 @@ for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING stop
   CHAT_TURN_JOURNAL_ENABLED BUSY crm-suppliers-link \
   "писем поставщикам" "не проверен" "sudo sh -c" "без имён инструментов" \
   "${EXPECT_PAIRS[@]}"; do
+  # Имя подкоманды background-cli заменяется другой подкомандой заглушки (иначе раньше сработала
+  # бы проверка «подкоманда есть в HEAD», а не проверка слова).
+  repl=xx
+  [[ "$word" != crm-suppliers-link ]] || repl=crm-merged-map
   head_case "в runbook нет «$word»" "нет «$word»" \
-    "sed -i 's#$word#xx#g' \"\$REPO/deploy/patch-192/OWNER-RUNBOOK.md\""
+    "sed -i 's#$word#$repl#g' \"\$REPO/deploy/patch-192/OWNER-RUNBOOK.md\""
 done
 if [[ -n "$E1" ]]; then
   head_case "в runbook нет строки .env «$E1»" "нет «$E1» (строка .env патча)" \
