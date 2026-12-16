@@ -1,10 +1,11 @@
 import type { ToolContext } from '@business-ai/core';
 import type { PurchaseRequest } from '../../kit/domain/models';
 import {
-  categoriesConfirmKind,
+  kindVerdict,
   isDoubtfulKind,
   nameConfirmsKind,
 } from '../../kit/domain/product-related';
+import type { KindVerdict } from '../../kit/domain/product-related';
 import type { SupplierCard } from '../../kit/domain/supplier-card';
 import type { OrderCalcDeps } from './deps';
 import type { GradedPriceRow } from './price-relevance';
@@ -62,22 +63,33 @@ export async function confirmRowKinds(
     cardsFailed = true;
     deps.log?.('row_kind_cards_failed', { code: error instanceof Error ? error.name : 'unexpected' });
   }
-  const confirmedByCategory = (index: number, supplierId: string): boolean =>
-    categoriesConfirmKind(positions[index] ?? '', categoriesOf(cards.get(supplierId)));
-  // Строка, чей вид не подтверждён ни названием, ни профилем поставщика, не ставится: ни как
-  // «тот же товар», ни как «похожий». Судья её не спасает: по одному названию («Носочки
-  // Вязаные цветочки») он принимал ёлочные игрушки за вязаные изделия (бой 16.12, order/2508).
+  const verdictOf = (index: number, supplierId: string): KindVerdict =>
+    cardsFailed
+      ? 'unknown'
+      : kindVerdict(positions[index] ?? '', categoriesOf(cards.get(supplierId)));
+  // Три исхода (решение владельца 16.12): подтверждено - строка остаётся как есть; противоречит
+  // (категории есть и все про другое) - строка убирается, в журнал уходят только числа; неизвестно
+  // (категорий нет) - поставщик остаётся в конце с пометкой «товары не проверены»: не «тот же
+  // товар» и не «похожий», список из-за пустых категорий не пустеет. Судья не участвует.
+  let contradicted = 0;
+  let unknown = 0;
   const result: GradedPriceRow[][] = [];
   for (const [index, rows] of graded.entries()) {
     const kept: GradedPriceRow[] = [];
     for (const [at, entry] of rows.entries()) {
-      if (doubts[index]?.[at] !== true || confirmedByCategory(index, entry.row.supplierId)) {
+      if (doubts[index]?.[at] !== true) {
         kept.push(entry);
-      } else if (cardsFailed) {
-        kept.push({ ...entry, grade: 'analog' });
+        continue;
       }
+      const verdict = verdictOf(index, entry.row.supplierId);
+      if (verdict === 'confirmed') kept.push(entry);
+      else if (verdict === 'unknown') {
+        unknown += 1;
+        kept.push({ ...entry, grade: 'analog', unverified: true });
+      } else contradicted += 1;
     }
     result.push(kept);
   }
+  if (contradicted + unknown > 0) deps.log?.('row_kind_verdicts', { contradicted, unknown });
   return result;
 }

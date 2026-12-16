@@ -264,3 +264,51 @@ export function nameConfirmsKind(position: string, productName: string): boolean
   if (kindWordsOf(position).length < KIND_CONFIRM_WORDS) return true;
   return matchedKindWords(position, productName).length >= KIND_CONFIRM_WORDS;
 }
+
+/** Исход сверки предмета запроса с категориями поставщика. */
+export type KindVerdict = 'confirmed' | 'contradicts' | 'unknown';
+
+/** Данные для сверки: справочник родо-видовых связей и синонимов, собранный из категорий базы. */
+export interface KindVerdictOptions {
+  /**
+   * Основа слова -> основы связанных слов (синонимы, род и вид). Это данные, а не код: справочник
+   * строится из уже имеющихся категорий базы и подаётся снаружи; пусто - только словоформы.
+   */
+  related?: ReadonlyMap<string, readonly string[]> | undefined;
+}
+
+/**
+ * Чистая проверка «предмет запроса - категории поставщика» (бой 16.12, order/2508):
+ * - `confirmed` - категории называют предмет так же полно (`categoriesConfirmKind`);
+ * - `contradicts` - категории есть, и ни одно слово предмета (и связанное с ним по справочнику)
+ *   в них не встречается: поставщик занимается другим;
+ * - `unknown` - категорий нет либо совпала лишь часть слов: правило не решает, поставщика не
+ *   отнимаем и не подтверждаем. Модели здесь нет; подмена решения «неизвестно» - у вызывающего.
+ * Ни товаров, ни слов в правиле нет: только основы слов запроса и категорий.
+ */
+export function kindVerdict(
+  subject: string,
+  categories: readonly string[],
+  options: KindVerdictOptions = {},
+): KindVerdict {
+  const named = categories.map((category) => category.trim()).filter((category) => category !== '');
+  if (named.length === 0) return 'unknown';
+  if (categoriesConfirmKind(subject, named)) return 'confirmed';
+  const wanted = kindWordsOf(subject);
+  if (wanted.length === 0) return 'unknown';
+  const touches = named.some((category) => {
+    const own = wordsOf(category).map(wordFormStem);
+    return wanted.some(({ stem }) =>
+      [stem, ...(options.related?.get(stem) ?? [])].some((candidate) =>
+        own.some((word) => sameWordForm(candidate, word)),
+      ),
+    );
+  });
+  return touches ? 'unknown' : 'contradicts';
+}
+
+/**
+ * Имя точки входа для эталона категорий (`EVAL_CATEGORY_CHECK`): запрос и категории поставщика
+ * на входе, исход на выходе. Тот же `kindVerdict`, без сети и без модели.
+ */
+export const checkCategories = kindVerdict;

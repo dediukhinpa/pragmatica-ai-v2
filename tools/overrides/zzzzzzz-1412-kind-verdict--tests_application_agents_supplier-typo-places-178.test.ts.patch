@@ -1,0 +1,38 @@
+--- tests/application/agents/supplier-typo-places-178.test.ts
++++ tests/application/agents/supplier-typo-places-178.test.ts
+@@ -8,7 +8,7 @@
+ import { ACTION_EXPORT_SUPPLIERS } from '../../../src/domain/access.owned';
+ import type { SupplierCard } from '../../../src/domain/supplier-card';
+ import { CTX } from './support';
+-import { REQUEST_ID, buildOrderDeps } from './order-support';
++import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from './order-support';
+ import { THREAD_A, USER_A, buildSupplierWorld, turnContext } from './suppliers-support';
+ 
+ /*
+@@ -110,7 +110,10 @@
+ 
+ describe('searchKnowledgeSuppliers: свой запрос с опечаткой', () => {
+   test('ничего не найдено - похожие категории карточек; по позициям заявки - нет', async () => {
+-    const deps = await buildOrderDeps();
++    // Свой запрос идёт только под заявкой с тем же товаром (16.12: чужой товар - новая заявка).
++    const deps = await buildOrderDeps({
++      request: { ...ORDER_REQUEST, items: [{ name: 'мармилад', quantity: 1, unit: 'шт' }] },
++    });
+     for (const item of CARDS) await deps.suppliers.saveCard(item);
+     const typo = await searchKnowledgeSuppliers.execute(
+       { requestId: REQUEST_ID, query: 'мармилад' },
+@@ -119,7 +122,13 @@
+     );
+     expect(typo.found).toBe(0);
+     expect(typo.didYouMeanValues).toEqual(['мармелад']);
+-    const byItems = await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
++    const exactDeps = await buildOrderDeps();
++    for (const item of CARDS) await exactDeps.suppliers.saveCard(item);
++    const byItems = await searchKnowledgeSuppliers.execute(
++      { requestId: REQUEST_ID },
++      exactDeps,
++      CTX,
++    );
+     expect(byItems.didYouMeanValues).toBeUndefined();
+   });
+ });
