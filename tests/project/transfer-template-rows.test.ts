@@ -134,7 +134,11 @@ describe('transferTemplateRows: ядро', () => {
   test('заголовок можно назвать началом или номером столбца', async () => {
     const { world, id } = await setup(csv(['Наименование товара', 'Артикул'], [['Кружка', 'K-1']]));
     const out = await transferTemplateRows.execute(
-      { ...base, workbookId: id, mapping: [{ from: 'Наименование', to: 'Название' }, { from: 1, to: 'Артикул' }] },
+      {
+        ...base,
+        workbookId: id,
+        mapping: [{ from: 'Наименование', to: 'Название' }, { from: 1, to: 'Артикул' }],
+      },
       world.deps,
       world.ctx,
     );
@@ -335,7 +339,7 @@ describe('transferTemplateRows: полнота и повторный перен�
     expect(out.status).toBe('incomplete');
   });
 
-  test('повторный перенос с исправленным mapping и тем же startRow правит свои строки', async () => {
+  test('повтор с исправленным mapping и тем же startRow правит свои строки', async () => {
     const first = csv(['Наименование', 'Артикул'], [['Кружка', 'K-1'], ['Ручка', 'R-2']]);
     const { world, id } = await setup(first);
     const done = await transferTemplateRows.execute(
@@ -379,7 +383,10 @@ describe('transferTemplateRows: цена с коэффициентом', () => {
 
   test('цена умножается на k, пишется числом; артикул как есть', async () => {
     const { world, id } = await setup(
-      csv(['Наименование', 'Артикул', 'Цена'], [['Кружка', 'K-001', '1000.5'], ['Ручка', 'R-2', '50']]),
+      csv(
+        ['Наименование', 'Артикул', 'Цена'],
+        [['Кружка', 'K-001', '1000.5'], ['Ручка', 'R-2', '50']],
+      ),
     );
     const out = await transferTemplateRows.execute(
       {

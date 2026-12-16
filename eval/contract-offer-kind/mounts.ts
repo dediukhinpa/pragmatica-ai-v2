@@ -243,6 +243,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/agents/site-export/batch-limit.ts',
   'src/agents/site-export/fill-template-rows.ts',
   'src/agents/site-export/template-kind.ts',
+  'src/agents/site-export/transfer-template-rows.ts',
   'src/assembly/model-cancel-quiet.ts',
   'src/assembly/model-failure-salvage.ts',
   'src/assembly/model-format-retry.ts',

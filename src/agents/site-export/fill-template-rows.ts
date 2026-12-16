@@ -258,7 +258,9 @@ function positionLabel(
 export const fillTemplateRows = defineTool<z.infer<typeof inputSchema>, Output, SiteExportDeps>({
   name: 'fillTemplateRows',
   description:
-    'Записать позиции в рабочую книгу workbookId порциями. Порция - 50-100 строк в форме ' +
+    'Записать позиции в рабочую книгу workbookId порциями - ТОЛЬКО когда данные не лежат в ' +
+    'файле (текст сообщения, сайт, фото) или нужна мелкая правка; прайс из файла переноси ' +
+    'transferTemplateRows. Порция - 50-100 строк в форме ' +
     'table (columns один раз, у строки только values по порядку columns, null - не менять ' +
     'ячейку); с длинными текстами порция меньше. Вызов, чьи аргументы больше половины предела ' +
     `ответа (около ${BATCH_TOKEN_BUDGET} токенов), код отклоняет целиком с подсказкой «уменьши ` +

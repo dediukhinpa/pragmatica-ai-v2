@@ -2391,6 +2391,7 @@ measure() {
     -v "$SRC/src/agents/site-export/batch-limit.ts:/app/project/src/agents/site-export/batch-limit.ts:ro" \
     -v "$SRC/src/agents/site-export/fill-template-rows.ts:/app/project/src/agents/site-export/fill-template-rows.ts:ro" \
     -v "$SRC/src/agents/site-export/template-kind.ts:/app/project/src/agents/site-export/template-kind.ts:ro" \
+    -v "$SRC/src/agents/site-export/transfer-template-rows.ts:/app/project/src/agents/site-export/transfer-template-rows.ts:ro" \
     -v "$SRC/src/assembly/model-cancel-quiet.ts:/app/project/src/assembly/model-cancel-quiet.ts:ro" \
     -v "$SRC/src/assembly/model-failure-salvage.ts:/app/project/src/assembly/model-failure-salvage.ts:ro" \
     -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro" \
@@ -2804,6 +2805,7 @@ measure() {
     -v "$SRC/src/agents/site-export/batch-limit.ts:/app/project/src/agents/site-export/batch-limit.ts:ro" \
     -v "$SRC/src/agents/site-export/fill-template-rows.ts:/app/project/src/agents/site-export/fill-template-rows.ts:ro" \
     -v "$SRC/src/agents/site-export/template-kind.ts:/app/project/src/agents/site-export/template-kind.ts:ro" \
+    -v "$SRC/src/agents/site-export/transfer-template-rows.ts:/app/project/src/agents/site-export/transfer-template-rows.ts:ro" \
     -v "$SRC/src/assembly/model-cancel-quiet.ts:/app/project/src/assembly/model-cancel-quiet.ts:ro" \
     -v "$SRC/src/assembly/model-failure-salvage.ts:/app/project/src/assembly/model-failure-salvage.ts:ro" \
     -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro" \
@@ -3172,6 +3174,7 @@ MOUNTS=(
   -v "$SRC/src/agents/site-export/batch-limit.ts:/app/project/src/agents/site-export/batch-limit.ts:ro"
   -v "$SRC/src/agents/site-export/fill-template-rows.ts:/app/project/src/agents/site-export/fill-template-rows.ts:ro"
   -v "$SRC/src/agents/site-export/template-kind.ts:/app/project/src/agents/site-export/template-kind.ts:ro"
+  -v "$SRC/src/agents/site-export/transfer-template-rows.ts:/app/project/src/agents/site-export/transfer-template-rows.ts:ro"
   -v "$SRC/src/assembly/model-cancel-quiet.ts:/app/project/src/assembly/model-cancel-quiet.ts:ro"
   -v "$SRC/src/assembly/model-failure-salvage.ts:/app/project/src/assembly/model-failure-salvage.ts:ro"
   -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro"

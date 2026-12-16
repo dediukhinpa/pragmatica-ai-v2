@@ -12,6 +12,60 @@ import type {
 /** Расширения файлов-картинок: их целиком читает зрение (как у разборщика прайсов). */
 const IMAGE_FILE_PATTERN = /\.(jpe?g|png|webp|gif|bmp|tiff?)$/i;
 
+/** Файлы-таблицы: текст строк читается без зрения, если он есть (TextRowsFirstTableParser). */
+const TABLE_FILE_PATTERN = /\.(xlsx|xlsm|xls|csv)$/i;
+/** Строк с текстом, начиная с которых таблица считается прочитанной без картинок. */
+export const TEXT_ROWS_MIN = 5;
+const HAS_LETTER = /\p{L}/u;
+/** Предупреждение вместо чтения картинок: цены и названия берутся из ячеек. */
+export const IMAGES_SKIPPED_WARNING =
+  'Картинки внутри таблицы не распознавались: в строках файла есть текст, данные взяты из ячеек.';
+
+/** В таблицах документа есть строки с текстом (не одни числа и пустые ячейки). */
+export function hasTextRows(document: ParsedDocument): boolean {
+  let rows = 0;
+  for (const table of document.tables) {
+    for (const row of table) {
+      if (!row.some((cell) => HAS_LETTER.test(cell))) continue;
+      rows += 1;
+      if (rows >= TEXT_ROWS_MIN) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Табличный разборщик, который не гоняет зрение по картинкам xlsx/csv, когда текст строк уже
+ * есть (бой .51: прайс чайных пар на ~200 строк с картинками, шесть проходов по 20 картинок
+ * впустую и пустой вызов модели на каждый). Сначала файл разбирается без картинок; хватает
+ * текста (`hasTextRows`) - результат отдаётся с предупреждением. Нет текста (прайс - реальные
+ * картинки) или файл не таблица - прежний путь с чтением картинок. Остаётся
+ * `VisionTableDocumentParser`: разборщик с диска (`parseFile`) вызывает этот `parse`.
+ */
+export class TextRowsFirstTableParser extends VisionTableDocumentParser {
+  constructor(
+    private readonly plain: HttpDocumentParser,
+    reader: ImageReader,
+    options: ConstructorParameters<typeof VisionTableDocumentParser>[2] = {},
+  ) {
+    super(plain, reader, options);
+  }
+
+  override async parse(
+    name: string,
+    content: Uint8Array,
+    options?: ParseOptions,
+  ): Promise<ParsedDocument> {
+    if (TABLE_FILE_PATTERN.test(name)) {
+      const text = await this.plain.parse(name, content, options);
+      if (hasTextRows(text)) {
+        return { ...text, warnings: [...text.warnings, IMAGES_SKIPPED_WARNING] };
+      }
+    }
+    return super.parse(name, content, options);
+  }
+}
+
 /** Страницы скана вместе с разбором: то, что отдаёт `HttpDocumentParser.parseWithImages`. */
 type ScanRead = Awaited<ReturnType<HttpDocumentParser['parseWithImages']>>;
 
@@ -113,11 +167,11 @@ export function buildDocumentParsers(
 ): DocumentParsers {
   if (!(source instanceof HttpDocumentParser)) return { table: source, text: source };
   const textFirstWarnings = options.textFirstWarnings ?? true;
-  const plain = new VisionTableDocumentParser(source, imageReader, { textFirstWarnings });
+  const plain = new TextRowsFirstTableParser(source, imageReader, { textFirstWarnings });
   const text = new ScanTextDocumentParser(source, plain);
   if (options.scanFlow !== true) return { table: plain, text };
   const prices = withScanTableParser(
-    new VisionTableDocumentParser(source, imageReader, { textFirstWarnings, keepScanText: true }),
+    new TextRowsFirstTableParser(source, imageReader, { textFirstWarnings, keepScanText: true }),
     true,
   );
   // Документам скан нужен целиком страницами: их разборщик остаётся прежним табличным.

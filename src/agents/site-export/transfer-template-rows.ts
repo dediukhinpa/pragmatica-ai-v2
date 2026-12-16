@@ -22,7 +22,9 @@ import { loadWorkbook, requireWorkbook } from './template-store';
  */
 
 /** Строк источника за один вызов; остальные - следующим вызовом с firstRow из ответа. */
-export const TRANSFER_ROWS_MAX = 3_000;
+export const TRANSFER_ROWS_MAX = 10_000;
+/** Позиций в одной записи книги внутри вызова: порции модель не видит. */
+export const TRANSFER_CHUNK_ITEMS = 1_000;
 /** Столбцов сопоставления: не больше ячеек одной позиции записи. */
 export const TRANSFER_MAPPING_MAX = FILL_CELLS_PER_ITEM_MAX;
 /**
@@ -347,7 +349,10 @@ function formatRefusal(name: string): string | null {
 export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
   name: 'transferTemplateRows',
   description:
-    'Перенести строки прайса из файла (xlsx, csv, docx; файл чата по file/fileIndex или path) ' +
+    'ОСНОВНОЙ способ заполнить шаблон данными из файла или прайса: все позиции одним вызовом, ' +
+    'без вопросов («заполни шаблон из прайса» = ВСЕ строки; спрашивать, загружать ли ' +
+    'остальные, запрещено). Перенести строки прайса из файла (xlsx, csv, docx; файл чата по ' +
+    'file/fileIndex или path) ' +
     'в рабочую книгу workbookId КОДОМ, без передачи данных через тебя. Ты задаёшь только ' +
     'таблицу (tableIndex, headerRows) и mapping [{from: заголовок или номер столбца источника, ' +
     'to: колонка шаблона}]; строки читает и пишет код по тем же правилам, что fillTemplateRows ' +
@@ -358,7 +363,8 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     '(коэффициент ×k, 1 - как есть; результат числом); артикул и название - без multiplier. ' +
     'Файлы xls, pdf и фото прайса не берутся: код ответит отказом. Ответ - сводка: rowsRead, rowsTransferred, ' +
     'rowsNotTransferred с причинами, sample (несколько строк для сверки с источником), nextRow ' +
-    `(диапазон длиннее ${TRANSFER_ROWS_MAX} строк - повтори с firstRow=nextRow). status ` +
+    `(диапазон длиннее ${TRANSFER_ROWS_MAX} строк - сразу повтори с firstRow=nextRow, ничего не ` +
+    'спрашивая у сотрудника). status ' +
     `incomplete (не перенесено больше ${NOT_TRANSFERRED_MAX_PERCENT}% строк или файл прочитан ` +
     'не целиком): в итоге назови цифры и причины, «готово» не пиши. Исправленное сопоставление - ' +
     'повторный вызов с тем же startRow (targetRows.first прошлого ответа) и overwrite=true. ' +
@@ -534,54 +540,92 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       };
     }
 
-    // 5. Запись общим ядром fillTemplateRows: правила шаблона едины.
-    const result = await runFill(
-      {
-        workbookId: input.workbookId,
-        items,
-        requestedByEmployee: input.requestedByEmployee,
-        requestQuote: input.requestQuote,
-        confirmedByEmployee: false,
-        overwrite: input.overwrite,
-        stampManager: input.stampManager,
-      },
-      deps,
-      context,
-    );
-    const { output, detail } = result;
-    warnings.push(...output.warnings);
+    // 5. Запись общим ядром fillTemplateRows порциями ВНУТРИ кода: правила шаблона едины, а
+    // продолжать за порциями модель не должна и сотрудника про «остальные» не спрашивает.
+    const itemsWithWrites = new Set<number>();
+    const firstSkip = new Map<number, { reason: string; message: string }>();
+    const rowOfItem: Array<number | null> = [];
+    const cellReasons = new Map<string, number>();
+    let cellsWritten = 0;
+    let revision: number | undefined;
+    let nextFreeRow: number | undefined;
+    let stoppedAt: number | undefined;
+    for (let start = 0; start < items.length; start += TRANSFER_CHUNK_ITEMS) {
+      let result: Awaited<ReturnType<typeof runFill>>;
+      try {
+        result = await runFill(
+          {
+            workbookId: input.workbookId,
+            items: items.slice(start, start + TRANSFER_CHUNK_ITEMS),
+            requestedByEmployee: input.requestedByEmployee,
+            requestQuote: input.requestQuote,
+            confirmedByEmployee: false,
+            overwrite: input.overwrite,
+            stampManager: input.stampManager,
+          },
+          deps,
+          context,
+        );
+      } catch (error) {
+        // Первая порция - ошибка наружу (ничего не записано); позже - честная остановка: что
+        // записано, то записано, продолжение с места остановки.
+        if (start === 0 || !(error instanceof DomainError)) throw error;
+        stoppedAt = start;
+        warnings.push(`Перенос остановлен на строке источника ${sourceRows[start] ?? 0}: ${error.message}`);
+        break;
+      }
+      const { output, detail } = result;
+      warnings.push(...output.warnings);
+      for (const index of detail.itemsWithWrites) itemsWithWrites.add(start + index);
+      for (const skip of detail.skips) {
+        const global = start + skip.itemIndex;
+        if (!firstSkip.has(global)) {
+          firstSkip.set(global, { reason: skip.reason, message: skip.message });
+        }
+      }
+      output.rows.forEach((entry, index) => {
+        rowOfItem[start + index] = entry.row;
+      });
+      for (const entry of output.skippedByReason) {
+        cellReasons.set(entry.reason, (cellReasons.get(entry.reason) ?? 0) + entry.count);
+      }
+      cellsWritten += output.written;
+      revision = output.revision;
+      nextFreeRow = output.nextFreeRow ?? nextFreeRow;
+    }
+    const skippedByReason = [...cellReasons.entries()]
+      .sort(([, a], [, b]) => b - a)
+      .map(([reason, count]) => ({ reason, count }));
+    const stoppedRow = stoppedAt === undefined ? undefined : sourceRows[stoppedAt];
 
     // 6. Сводка: что перенесено, что нет и почему, несколько строк для проверки.
-    const firstSkip = new Map<number, { reason: string; message: string }>();
-    for (const skip of detail.skips) {
-      if (!firstSkip.has(skip.itemIndex)) {
-        firstSkip.set(skip.itemIndex, { reason: skip.reason, message: skip.message });
-      }
-    }
-    const failedIndexes = items.map((_, index) => index).filter((i) => !detail.itemsWithWrites.has(i));
+    const failedIndexes = items.map((_, index) => index).filter((i) => !itemsWithWrites.has(i));
     const failed = [
       ...unparsed,
       ...failedIndexes.map((index) => ({
         sourceRow: sourceRows[index] ?? 0,
-        ...(firstSkip.get(index) ?? { reason: 'not_written', message: 'Ячейки не записаны.' }),
+        ...(firstSkip.get(index) ??
+          (stoppedAt !== undefined && index >= stoppedAt
+            ? { reason: 'not_attempted', message: 'Перенос остановлен раньше этой строки.' }
+            : { reason: 'not_written', message: 'Ячейки не записаны.' })),
       })),
     ].sort((a, b) => a.sourceRow - b.sourceRow);
     const rowsRead = items.length + unparsed.length;
-    const transferred = detail.itemsWithWrites.size;
+    const transferred = itemsWithWrites.size;
     const percent =
       Math.round((failed.length / rowsRead) * PERCENT * PERCENT_DIGITS) / PERCENT_DIGITS;
-    const sample = [...detail.itemsWithWrites]
+    const sample = [...itemsWithWrites]
       .sort((a, b) => a - b)
       .slice(0, TRANSFER_SAMPLE_ROWS)
       .map((index) => ({
         sourceRow: sourceRows[index] ?? 0,
-        row: output.rows[index]?.row ?? null,
+        row: rowOfItem[index] ?? null,
         values: (items[index]?.cells ?? []).map((cell) => ({
           column: cell.column,
           value: shortValue(String(cell.value ?? '')),
         })),
       }));
-    const written = output.rows.flatMap((entry) => (entry.row === null ? [] : [entry.row]));
+    const written = rowOfItem.flatMap((row) => (row === null || row === undefined ? [] : [row]));
     const targetRows =
       written.length === 0 ? undefined : { first: Math.min(...written), last: Math.max(...written) };
     if (problemCount > 0) {
@@ -589,12 +633,18 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
         `Цена не разобрана в ${problemCount} ячейках (по запросу, диапазон, текст): ячейки пусты.`,
       );
     }
-    const incomplete = percent > NOT_TRANSFERRED_MAX_PERCENT || parsed.truncated;
+    // Остановка или недочитанный диапазон: продолжение с этой строки источника без вопросов.
+    const continueFrom = stoppedRow ?? nextRow;
+    const incomplete =
+      percent > NOT_TRANSFERRED_MAX_PERCENT || parsed.truncated || continueFrom !== undefined;
     if (parsed.truncated) {
       warnings.push('Файл прочитан не целиком (предел разбора): строки за ним не перенесены.');
     }
     const message = incomplete
-      ? `Перенесено ${transferred} из ${rowsRead} строк источника, не перенесено ` +
+      ? (continueFrom === undefined
+          ? ''
+          : `Перенос не закончен: продолжи сам вызовом с firstRow=${continueFrom}, сотрудника не спрашивай. `) +
+        `Перенесено ${transferred} из ${rowsRead} строк источника, не перенесено ` +
         `${failed.length} (${percent}%).${parsed.truncated ? ' Файл прочитан не целиком.' : ''} ` +
         'Скажи сотруднику цифры и причины (notTransferredByReason); «готово» не пиши.'
       : undefined;
@@ -606,13 +656,13 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       rows: rowsRead,
       transferred,
       notTransferred: failed.length,
-      cells: output.written,
+      cells: cellsWritten,
     });
     return {
       status: incomplete ? 'incomplete' : 'ok',
       ...(message === undefined ? {} : { message }),
-      workbookId: output.workbookId,
-      revision: output.revision,
+      workbookId: input.workbookId,
+      ...(revision === undefined ? {} : { revision }),
       source: sourceInfo,
       mapping: mappingInfo,
       rowsRead,
@@ -620,15 +670,15 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       rowsNotTransferred: failed.length,
       emptyRows,
       notTransferredPercent: percent,
-      cellsWritten: output.written,
+      cellsWritten,
       notTransferred: failed.slice(0, TRANSFER_FAILED_LISTED),
       notTransferredByReason: countBy(failed.map((item) => item.reason)),
-      skippedByReason: output.skippedByReason,
+      skippedByReason,
       sample,
       ...(targetRows === undefined ? {} : { targetRows }),
       ...(problemCount === 0 ? {} : { cellProblems: { count: problemCount, examples: problems } }),
-      ...(nextRow === undefined ? {} : { nextRow }),
-      ...(output.nextFreeRow === undefined ? {} : { nextFreeRow: output.nextFreeRow }),
+      ...(continueFrom === undefined ? {} : { nextRow: continueFrom }),
+      ...(nextFreeRow === undefined ? {} : { nextFreeRow }),
       warnings: listed,
     };
   },
