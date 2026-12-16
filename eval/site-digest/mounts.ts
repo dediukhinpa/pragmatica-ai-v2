@@ -22,6 +22,10 @@ export const DIGEST_MEASURE_ENTRY = 'eval/site-digest/measure.ts';
 /** Файлы, изменённые после образа .9 и нужные замеру (пути от корня проекта). */
 export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/adapters/bitrix24-company-card.ts',
+  'src/adapters/bitrix24-crm-suppliers.ts',
+  'src/adapters/bitrix24-item-fields.ts',
+  'src/adapters/bitrix24-legal-entities-text.ts',
+  'src/adapters/bitrix24-legal-field.ts',
   'src/adapters/crm-supplier-ports.ts',
   'src/adapters/decoding-web-page-reader.ts',
   'src/adapters/digest-http-embedder.ts',
@@ -149,6 +153,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/kit/domain/supplier-request-template.ts',
   'src/kit/domain/telegram-query.ts',
   'src/kit/domain/turnover-entities.ts',
+  'src/kit/ports/crm-suppliers.ts',
   'src/page-quotes.ts',
   'src/ports.ts',
   'src/project.ts',
