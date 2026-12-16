@@ -66,6 +66,7 @@ import { applyChatReplyRedelivery } from './chat-reply-redelivery';
 import { configureModelBusyRetry, installModelBusyRetry } from './model-busy-retry';
 import { HttpDocumentFormsClient } from '../document-forms-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
+import { configureSuspendedRelease } from './suspended-thread-release';
 import { configureFillReportGuard } from './fill-report-guard';
 import { withPriceCopyTools } from './price-copy-tools';
 import { RepeatCallGuard } from './repeat-call-guard';
@@ -302,6 +303,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   applyChatDraftStreaming(services.chat, draftStreaming, services.log);
   // Ответ, не принятый порталом с трёх попыток насоса, досылается позже (patch-186).
   applyChatReplyRedelivery(services.chat, services.log);
+  configureSuspendedRelease({ log: services.log });
   configureEmptyReplyGuard({
     enabled: project.EMPTY_REPLY_GUARD_ENABLED === 'true',
     log: services.log,

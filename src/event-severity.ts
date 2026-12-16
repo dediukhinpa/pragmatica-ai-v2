@@ -57,6 +57,14 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // patch-152, часть 2: отметка прерванного хода по заявке не записалась - следующий ход может
   // продолжить заявку молча; ход сотрудника при этом не меняется.
   interrupted_turn_mark_failed: 'warning',
+  // patch-198: приостановленный тред не возобновлялся (инструмент удалён из декларации): spec
+  // обновлён и тред продолжен (warning); приостановка снята (warning); conflict, который не
+  // вылечен, - serious (сотрудник получил отказ); сбой починки и отсутствие обёрток - serious.
+  thread_spec_tools_dropped: 'warning',
+  suspended_thread_released: 'warning',
+  thread_conflict: 'serious',
+  suspended_thread_fix_failed: 'serious',
+  suspended_release_not_installed: 'serious',
   // patch-154: модель выдала итог инструмента без вызова - ход повторён или честный отказ.
   tool_summary_without_call: 'warning',
   tool_summary_required_failed: 'warning',
