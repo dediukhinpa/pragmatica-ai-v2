@@ -1,24 +1,20 @@
 #!/usr/bin/env bash
 # Тест deploy/patch-191/patch.sh (патч 191, пакет .54 = 1.3.3-pragmatika.54 поверх patch-190;
-# меняются только образ app и images.lock; строк .env и новых переменных app нет; миграций нет)
-# без настоящего Docker: вместо docker - заглушка с памятью о контейнерах, их образах,
-# окружении, состоянии и времени старта. Списки пакета (ENV_LINES, ENV_EXPECT_DEFAULT,
-# PROJECT_APP_*) тест берёт из patch.sh (у .54 пусты). Бой «после
-# patch-190» - синтетика: lock
-# пакета 145 с выдуманными образами app (.53) и pseudonymizer (.11) и настоящей основой
-# app-base 1.3.4; стенд вписывает в копию патча сумму своего lock (закреплённую сумму настоящего
-# lock-190 проверяет группа style). Lock пакета меняет только app (app .54 собран на той же
-# основе 1.3.4; смена app-base - отказ), пересоздаётся только app.
-# compose.project.yml боя - переменные patch-135..145 и новые переменные patch-147, .env -
-# строки .9 и .10, копия платформы 1.3.4. Проверяются: отказы по пакету и
-# предусловиям (бой не тронут, код 3; бой после patch-146, 147, ..., G10a и любой чужой lock -
-# «сначала patch-190»; в пакете каталоги deploy, migration или db; у app нет переменных
-# patch-135..147; уже применён и др.), --preflight-only, --images-tar, успешный ход (заменён
-# lock; .env побайтно прежний, копия .env рядом с бэкапом; printenv у нового app - переменные
-# прошлых патчей прежние; к базе и раннеру миграций обращений нет), проверки после замены, mask
-# не запущен, сбои на каждом шаге с автооткатом (код 1, дерево вместе с .env побайтно прежнее),
-# невозможный откат (код 4), ручной --rollback, отсутствие секретов в журнале и архиве.
-# Репетиции на настоящем Docker для патча 191 нет.
+# меняются образ app, images.lock и миграция app/030 (столбец suppliers.bitrix_company_id);
+# строк .env и новых переменных app нет) без настоящего Docker и базы: вместо docker - заглушка
+# с памятью о контейнерах, их образах, окружении, состоянии, времени старта и учёте миграций.
+# Списки пакета (ENV_LINES, ENV_EXPECT_DEFAULT, PROJECT_APP_*) тест берёт из patch.sh. Бой
+# «после patch-190» - синтетика: lock пакета 145 с выдуманными образами app (.53) и
+# pseudonymizer (.11) и настоящей основой app-base 1.3.4; стенд вписывает в копию патча сумму
+# своего lock (закреплённую сумму настоящего lock-190 проверяет группа style). Lock пакета
+# меняет только app (смена app-base - отказ), пересоздаётся только app. compose.project.yml
+# боя - переменные patch-135..145 и новые переменные patch-147, .env - строки .9 и .10, копия
+# платформы 1.3.4. Проверяются: отказы по пакету и предусловиям (бой не тронут, код 3),
+# --preflight-only, --images-tar, успешный ход (копия базы, миграция до замены app, lock; .env
+# побайтно прежний), проверки после замены, mask не запущен, сбои на каждом шаге с автооткатом
+# (030_down; дерево побайтно прежнее), невозможный откат (код 4), ручной --rollback, отсутствие
+# секретов. Репетиции на настоящем Docker для патча 191 нет; 030 и 030_down на настоящем
+# Postgres этот тест не выполняет.
 # PATCH191_SRC подменяет каталог со скриптом; PATCH191_TEST_KEEP=1 оставляет рабочий каталог.
 set -euo pipefail
 
@@ -97,8 +93,11 @@ APP_ENV_SECRET="TOPSEC1"
 MAX_TOKEN_VALUE="stub-max-bot-token-0123456789"
 THREAD_VALUE="prices/7001"
 # Изменяющие команды docker: при отказе не должна появиться ни одна.
-MUTATING_RE='^(create|rm|stop|kill|start|restart|load|pull|volume|network|exec'
-MUTATING_RE+='|compose .* (up|stop|down|run)( |$))'
+# Чтение базы (psql -c, migrate --plan) изменением не считается.
+MUTATING_RE='^(create|rm|stop|kill|start|restart|load|pull|volume|network|exec .*pg_dump'
+MUTATING_RE+='|exec .* -f -|compose .* (up|stop|down)( |$)|compose .* run .* migrate$'
+MUTATING_RE+='|compose .* run .* app )'
+MIG="app/030_supplier_bitrix_company_id"
 # Переменные app от patch-135 (compose.project.yml боя): ИМЯ=умолчание.
 P135_PAIRS=(PRICE_DISK_SYNC_AT= PRICE_DISK_SUPPLIER_MODEL_ENABLED=true
   PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS=)
@@ -222,8 +221,8 @@ assert() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
 # --- Заглушка docker ---------------------------------------------------------------------------
 # Память стенда: $STUB/containers (имя<TAB>образ), $STUB/env/<имя>, $STUB/started/<имя>,
-# $STUB/status/<имя>; журнал вызовов - $DOCKER_LOG. Ручки сбоев - STUB_*. К базе (exec) и раннеру
-# миграций (run) патч 191 не обращается: такие вызовы - ошибка заглушки.
+# $STUB/status/<имя>, учёт миграций - $STUB/applied; журнал вызовов - $DOCKER_LOG. Ручки сбоев -
+# STUB_*. Из базы заглушка знает только запросы патча; прочие - ошибка заглушки.
 BIN="$TMP/bin"
 mkdir -p "$BIN"
 cat >"$BIN/docker" <<'STUB'
@@ -324,6 +323,24 @@ case "$1" in
     dir="$(dirname "${lock:-/nonexistent/x}")"
     case " $* " in
       *" config "*"--format json"*) config_json "$dir" "$lock" ;;
+      *" run --rm --no-deps -T migrate --plan "*|*" run --rm --no-deps -T migrate "*)
+        root="$(dirname "$dir")"
+        [[ "$*" != *--plan* || "${STUB_PLAN_FAIL:-0}" != 1 ]] || exit 1
+        if [[ "$*" != *--plan* && "${STUB_MIGRATE_FAIL:-0}" == 1 ]]; then
+          echo "ОШИБКА: миграция не прошла" >&2; exit 1
+        fi
+        for f in "$root"/db/app/*.sql; do
+          v="app/$(basename "$f" .sql)"
+          if grep -qx "$v" "$STUB/applied"; then echo "applied $v"
+          elif [[ "$*" == *--plan* ]]; then echo "pending $v"
+          else echo "$v" >>"$STUB/applied"; echo "Применяю: $v"; fi
+        done
+        if [[ "$*" == *--plan* && -n "${STUB_PLAN_EXTRA:-}" ]]; then
+          echo "pending $STUB_PLAN_EXTRA"
+        fi ;;
+      *" stop app "*)
+        [[ "${STUB_STOP_FAIL:-0}" != 1 ]] || exit 1
+        echo exited >"$STUB/status/p-app-1" ;;
       *" exec -T app printenv "*)
         # Окружение процесса нового app (STUB_PRINTENV подменяет ответ, _FAIL - сбой exec).
         [[ "${STUB_PRINTENV_FAIL:-0}" != 1 ]] || { echo "service app is not running" >&2; exit 1; }
@@ -441,7 +458,25 @@ print(json.dumps(open(sys.argv[1], encoding="utf-8").read().splitlines()))' "$ST
     else
       echo "заглушка: run без bun не ожидался" >&2; exit 94
     fi ;;
-  exec) echo "заглушка: exec $* не ожидался (патч 191 не обращается к базе)" >&2; exit 93 ;;
+  exec)
+    case " $* " in
+      *" psql "*" -f - "*)
+        body="$(cat)"
+        [[ "${STUB_DOWN_FAIL:-0}" != 1 ]] || { echo "ERROR: down" >&2; exit 1; }
+        if grep -qE '^ *DELETE FROM schema_migrations' <<<"$body"; then
+          sed -i '/^app\/029_/d' "$STUB/applied"
+        fi ;;
+      *" psql "*"pg_database_size"*) echo "${STUB_DB_SIZE:-10485760}" ;;
+      *" psql "*"count(*) FROM schema_migrations"*)
+        n=0
+        while read -r v; do [[ "${*: -1}" != *"'$v'"* ]] || n=$((n + 1)); done <"$STUB/applied"
+        echo "$n" ;;
+      *" pg_dump "*)
+        [[ "${STUB_DUMP_FAIL:-0}" != 1 ]] || exit 1
+        echo "PGDMP-stub" ;;
+      *" pg_restore --list "*) cat >/dev/null; echo "; оглавление копии" ;;
+      *) echo "заглушка: exec $* не ожидался" >&2; exit 93 ;;
+    esac ;;
 esac
 exit 0
 STUB
@@ -574,7 +609,11 @@ for f in compose.yml compat.env compose.project.yml platform/compose.base.yml \
   cp "$GOLDEN/$f" "$REF/deploy/$f"
 done
 cp "$GOLDEN/images.lock" "$REF/images.lock"
-# Дерево миграций боя (после patch-190): патч 191 его не трогает.
+# Миграция в пакете - настоящие файлы проекта.
+mkdir -p "$PKGG/migration/app/rollback"
+cp "$ROOT/db/app/030_supplier_bitrix_company_id.sql" "$PKGG/migration/app/"
+cp "$ROOT/db/app/rollback/030_down.sql" "$PKGG/migration/app/rollback/"
+# Дерево миграций боя (после patch-190): патч кладёт в него только файлы 030.
 printf -- '-- 026\nSELECT 1;\n' >"$GOLDEN_ROOT/db/app/026_knowledge_scope_compat.sql"
 printf -- '-- 027\nSELECT 1;\n' >"$GOLDEN_ROOT/db/app/027_supplier_types_places_offerings.sql"
 printf -- '-- 027 down\nSELECT 1;\n' >"$GOLDEN_ROOT/db/app/rollback/027_down.sql"
@@ -696,6 +735,8 @@ reset_stand() { # бой «после patch-190», пакет как собра�
   for svc in "${SERVICES[@]}"; do cp "$STUB/env/p-$svc-1" "$STUB/env-golden/p-$svc-1"; done
   : >"$STUB/missing"
   : >"$STUB/shellenv.log"
+  printf '%s\n' app/026_knowledge_scope_compat app/027_supplier_types_places_offerings \
+    app/028_supplier_other_type_pricing >"$STUB/applied"
   reset_pkg
 }
 drop_container() { # drop_container <имя>
@@ -709,8 +750,14 @@ snap_of() { (cd "$1" && find . -type f | sort | xargs -d '\n' sha256sum \
 tree_snapshot() { snap_of "$LIVE_ROOT"; }
 golden_snapshot() { snap_of "$GOLDEN_ROOT"; }
 tree_without_patched() { (cd "$LIVE_ROOT" && find . -type f ! -path ./deploy/images.lock \
-  ! -path ./deploy/.env ! -path ./deploy/compose.project.yml | sort | xargs -d '\n' sha256sum \
-  && find . -type f -printf '%m %p\n' | sort); }
+  ! -path ./deploy/.env ! -path ./deploy/compose.project.yml ! -name '030_*' | sort \
+  | xargs -d '\n' sha256sum && find . -type f ! -name '030_*' -printf '%m %p\n' | sort); }
+# migrated: 030 в учёте; unmigrated: учёт и дерево миграций - как до патча.
+migrated() { grep -qx "$MIG" "$STUB/applied"; }
+unmigrated() {
+  ! migrated && [[ ! -e "$LIVE_ROOT/db/app/030_supplier_bitrix_company_id.sql" \
+    && ! -e "$LIVE_ROOT/db/app/rollback/030_down.sql" ]]
+}
 # env_expect <файл>: .env стенда после патча (строки ENV_PAIRS: есть - заменить на месте, нет -
 # дописать в конец по порядку; своя реализация, не код патча).
 env_expect() {
@@ -827,6 +874,7 @@ fail_case() {
   assert "$2: дерево (deploy и db) побайтно прежнее" \
     "[[ \"\$(tree_snapshot)\" == \"\$T1\" ]]"
   assert "$2: все сервисы на прежних образах" "all_old"
+  assert "$2: 030 снята из базы и дерева миграций" "unmigrated"
   assert "$2: откат проверен" "out_has $1 'ОТКАТ ПАТЧА ВЫПОЛНЕН'"
 }
 assert "patch.sh на месте" "[[ -f '$SRC/patch.sh' ]]"
@@ -841,9 +889,12 @@ assert "set -euo pipefail" "grep -q '^set -euo pipefail' '$SRC/patch.sh'"
 assert "в командах нет down, --remove-orphans, --force-recreate, pull, prune" \
   "! grep -vE '^[[:space:]]*#' '$SRC/patch.sh' \
    | grep -qE 'dc_new down|--remove-orphans|--force-recreate|docker pull|compose pull|prune'"
-assert "к базе и раннеру миграций патч не обращается (нет pg_dump, psql, migrate)" \
-  "! grep -vE '^[[:space:]]*#' '$SRC/patch.sh' \
-   | grep -qE 'pg_dump|psql|pg_restore|MIGRATE_SERVICE|schema_migrations|docker exec'"
+assert "несёт ровно миграцию 030 и её откат" \
+  "[[ \"\$(list_of MIGRATION_FILES '$SRC/patch.sh')\" == \"MIGRATION_FILES=($MIG.sql \
+app/rollback/030_down.sql)\" ]] && grep -qx 'MIGRATION_VERSIONS=($MIG)' '$SRC/patch.sh'"
+assert "обратная миграция - одной транзакцией, запросы патча к базе - только чтение" \
+  "grep -q -- '--single-transaction' '$SRC/patch.sh' \
+   && grep -q 'default_transaction_read_only=on' '$SRC/patch.sh'"
 assert "digest образов в патче не закреплены (только сумма lock 190)" \
   "! grep -qE 'sha256:[0-9a-f]{64}' '$SRC/patch.sh'"
 KNOWN="$(sed -n 's/^KNOWN_LOCK_SUM_190="\(.*\)"$/\1/p' "$SRC/patch.sh")"
@@ -875,8 +926,8 @@ if [[ -f "$BUILDER" ]]; then
   assert "сумма lock 190 у патча и сборщика одна (или обе - заглушки)" \
     "grep -qxF '  \"$VER_FROM=$KNOWN\"' '$BUILDER'"
 fi
-assert "у .54 строк .env и новых переменных app нет" \
-  "[[ -z '${ENV_PAIRS[*]}${EXPECT_PAIRS[*]}${NEW_PAIRS[*]}${NEWDEF_PAIRS[*]}${DROP_NAMES[*]}' ]]"
+assert "у .54 строк .env, опор и новых переменных app нет" \
+  "[[ -z '${ENV_PAIRS[*]}${NEW_PAIRS[*]}${NEWDEF_PAIRS[*]}${DROP_NAMES[*]}${EXPECT_PAIRS[*]}' ]]"
 dup=""
 for pair in "${ENV_PAIRS[@]}"; do
   [[ " ${EXPECT_PAIRS[*]%%=*} " != *" ${pair%%=*} "* ]] || dup+=" ${pair%%=*}"
@@ -905,18 +956,32 @@ assert "PAST_APP_KEYS: patch-141, 144, 145, 147, 182 и 183" "[[ $past_ok -eq 1 
 assert "проверка после старта - printenv через compose exec у app" \
   "grep -qF 'dc_new exec -T \"\$APP_SERVICE\" printenv \"\$name\"' '$SRC/patch.sh'"
 if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
-  assert "OWNER-RUNBOOK: копия .env, printenv, откат, живая проверка .54" \
-    "(for w in printenv env-before-patch191 '--rollback' 'site_template_transferred' \
-       'transferTemplateRows' 'Картинки внутри таблицы не распознавались' \
-       'остальных строк' 'писем поставщикам' \
+  assert "OWNER-RUNBOOK: копия .env, printenv, откат с 030_down, живая проверка .54" \
+    "(for w in printenv env-before-patch191 '--rollback' 030_down bitrix_company_id \
+       readBitrixCompanyCard reopenLastWorkbook 'найди 10 поставщиков' 'писем поставщикам' \
        'не проверен'; do
        grep -qF -- \"\$w\" '$SRC/OWNER-RUNBOOK.md' || exit 1; done)"
 fi
+# Маску под /root раскрывает тот, кто запустил команду: `sudo ls /root/.../*` у обычного
+# пользователя не находит ничего. Допустима только внутри `sudo sh -c '...'`.
+if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
+  assert "OWNER-RUNBOOK: нет маски под /root вне sudo sh -c" \
+    "! grep -E '\bsudo +(ls|cp|cat|rm|tail|head|grep|du|stat|find) [^|;]*/root/[^ \"]*[*?]' \
+       '$SRC/OWNER-RUNBOOK.md'"
+fi
+# Ожидание блокировки ограничено: прямые миграции - раннером, обратная - патчем и самим файлом.
+RUNNER_MS="$(sed -n 's/^LOCK_TIMEOUT_MS=//p' "$ROOT/deploy/platform/db/migrate.sh")"
+assert "lock_timeout: раннер, patch.sh и 030_down - одно значение" \
+  "[[ '$RUNNER_MS' =~ ^[1-9][0-9]*000\$ ]] \
+   && grep -qF 'lock_timeout=\${LOCK_TIMEOUT_MS}' '$ROOT/deploy/platform/db/migrate.sh' \
+   && grep -qx 'MIGRATION_LOCK_TIMEOUT_MS=$RUNNER_MS' '$SRC/patch.sh' \
+   && grep -qx \"SET lock_timeout = '$((RUNNER_MS / 1000))s';\" \\
+     '$ROOT/db/app/rollback/030_down.sql'"
 reset_stand
 run help --help
 assert "--help: код 0 и ключи" "[[ $RC -eq 0 ]] && out_has help '--rollback' \
   && out_has help '--images-tar' && out_has help 'transfer-images-191.sh' \
-  && out_has help 'сначала' && out_has help 'Миграций нет' && out_has help 'PATCH141_APP_KEYS' \
+  && out_has help 'сначала' && out_has help 'app/030' && out_has help 'PATCH141_APP_KEYS' \
   && out_has help 'ENV_LINES' && out_has help 'PROJECT_APP_*'"
 assert "--help не печатает код" "! grep -q 'set -euo' '$TMP/out-help'"
 for args in "--bogus" "--soak-seconds abc" "--expected-bots x" "--preflight-only --rollback" \
@@ -991,15 +1056,21 @@ pkg_refuse tag-APP "app по тегу" "формате" \
   "pkg_lock_edit 's|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=r/x:latest|'"
 pkg_refuse noappbase "в lock нет основы app" "BAI_IMAGE_APP_BASE" \
   "pkg_lock_edit '/^BAI_IMAGE_APP_BASE=/d'"
-# Файлов дерева, кроме lock, и миграций в пакете нет.
+# Файлы дерева - только в корне пакета, миграции - только в migration/ и ровно MIGRATION_FILES.
 for rel in deploy/compose.project.yml deploy/images.lock deploy/platform/compose.base.yml \
-  migration/app/029_more.sql db/app/029_more.sql deploy/db/app/029.sql stack/db/app/029.sql; do
+  db/app/030_more.sql deploy/db/app/030.sql stack/db/app/030.sql; do
   dir="${rel%%/*}"
   [[ "$rel" != deploy/db/* && "$rel" != stack/db/* ]] || dir="${rel%/app/*}"
   [[ "$dir" != deploy/db ]] || dir=deploy
   pkg_refuse "pkgdir-${rel//[^a-z0-9]/}" "в пакете $rel" "в патче есть каталог $dir" \
     "mkdir -p \"\$(dirname \"\$PKG/$rel\")\"; echo x >\"\$PKG/$rel\"; seal"
 done
+pkg_refuse migextra "в пакете лишняя миграция" "в пакете файл migration/app/030_more.sql" \
+  'echo "SELECT 1;" >"$PKG/migration/app/030_more.sql"; seal'
+pkg_refuse migmissing "в пакете нет миграции 030" "нет migration/$MIG.sql" \
+  'rm "$PKG/migration/$MIG.sql"; seal'
+pkg_refuse migdown "обратная миграция пуста" "нет migration/app/rollback/030_down.sql" \
+  ': >"$PKG/migration/app/rollback/030_down.sql"; seal'
 R="reference/$VER_FROM"
 pkg_refuse refsecond "в пакете второй эталон (patch-134)" "в reference/ лишнее: $VER_134" \
   "cp -a \"\$PKG/$R\" \"\$PKG/reference/$VER_134\"; seal"
@@ -1112,6 +1183,19 @@ STUB_MASK_DOWN=1 stand_refuse maskdown "mask запущен, /health не 200" "
 stand_refuse maxtoken "токен MAX в .env" "канал MAX включён, задано: MAX_BOT_TOKEN" \
   "echo 'MAX_BOT_TOKEN=$MAX_TOKEN_VALUE' >>\"\$LIVE/.env\""
 assert "токен MAX: значение не печатается" "! out_has maxtoken '$MAX_TOKEN_VALUE'"
+# База и миграции боя.
+stand_refuse dbapplied "030 уже в учёте" "$MIG уже в учёте" 'echo "$MIG" >>"$STUB/applied"'
+stand_refuse dbfile "файл 030 уже в дереве миграций" "в дереве миграций боя уже есть" \
+  'echo "SELECT 1;" >"$LIVE_ROOT/db/$MIG.sql"'
+stand_refuse dbneighbor "нет 028 в дереве миграций" "в дереве миграций боя нет" \
+  'rm "$LIVE_ROOT/db/app/028_supplier_other_type_pricing.sql"'
+stand_refuse dbpending "у боя есть ожидающая миграция" "боевым деревом ожидает" \
+  "sed -i '/^app\/028_/d' \"\$STUB/applied\""
+STUB_PLAN_FAIL=1 stand_refuse dbplan "migrate --plan не отработал" "боевым деревом не отработал"
+stand_refuse dbdown "нет контейнера postgres" "нет контейнера postgres" \
+  "drop_container p-postgres-1"
+STUB_DB_SIZE=x stand_refuse dbsize "размер базы не прочитан" "размер базы не прочитан"
+STUB_DB_SIZE=999999999999999 stand_refuse dbbig "нет места под копии базы" "копии базы"
 }
 
 group_vars() {
@@ -1217,8 +1301,11 @@ assert "preflight: примерка - отличие только образом
   "out_has pre 'проверка конфигурация compose: ok - отличается от боевой только образом app'"
 assert "preflight: состав пакета - lock, compose.project.yml и строки .env" \
   "out_has pre '$PROJ_PRE_MSG' \
-   && out_has pre 'строки .env: ${ENV_PAIRS[*]:-нет} - миграций нет' \
+   && out_has pre 'строки .env: ${ENV_PAIRS[*]:-нет}; миграция $MIG' \
    && out_has pre '$(env_plan "$GOLDEN/.env")'"
+assert "preflight: 030 не применена, план на примерке - ровно она" \
+  "unmigrated && out_has pre 'проверка база и миграции: ok' \
+   && out_has pre 'на примерке ожидает ровно $MIG'"
 assert "preflight: переменные patch-135, 141, 144, 145 и 147 запомнены, разрешённых смен нет" \
   "out_has pre 'переменные до замены: ok - флаги прошлых патчей (patch-135, 141, 144, 145, 147' \
    && ! out_has pre 'меняются по разрешению'"
@@ -1258,12 +1345,19 @@ B="$(backup_of good)"
 assert "успех: код 0" "[[ $RC -eq 0 ]]"
 assert "успех: app на новом образе, documents, pseudonymizer и mask прежние" "all_new"
 assert "успех: пересоздан только app" "[[ \"\$(ups good)\" == 'app' ]]"
-assert "успех: нет stop, down, rm, pull, exec (кроме printenv у app) и запусков раннера" \
-  "! grep -qE '^(rm|pull|volume|network|exec)|compose .* (stop|down|rm|pull|run)( |\$)' \
+assert "успех: нет stop, down, rm, pull и обратной миграции" \
+  "! grep -qE '^(rm|pull|volume|network)|compose .* (stop|down|rm|pull)( |\$)|exec .* -f -' \
    '$TMP/docker-good.log' \
-   && [[ \$(grep -c ' exec ' '$TMP/docker-good.log') -eq $(n_printenv) ]] \
    && [[ \$(grep -c ' exec -T app printenv [A-Z_]*\$' '$TMP/docker-good.log') \
       -eq $(n_printenv) ]]"
+assert "успех: копия базы, затем migrate, затем новый app" \
+  "[[ \$(line_of good 'pg_dump') -gt 0 \
+     && \$(line_of good 'pg_dump') -lt \$(line_of good '-T migrate\$') \
+     && \$(line_of good '-T migrate\$') -lt \$(line_of good ' up -d --no-deps app') ]]"
+assert "успех: 030 в учёте, файлы в дереве миграций равны пакетным, права как у соседа" \
+  "migrated && cmp -s '$PKG/migration/$MIG.sql' '$LIVE_ROOT/db/$MIG.sql' \
+   && cmp -s '$PKG/migration/app/rollback/030_down.sql' '$LIVE_ROOT/db/app/rollback/030_down.sql' \
+   && [[ \$(stat -c %a '$LIVE_ROOT/db/$MIG.sql') == 640 ]]"
 assert "успех: images.lock и compose.project.yml = пакетные (права прежние)" \
   "cmp -s '$PKG/images.lock' '$LIVE/images.lock' \
    && cmp -s '$PROJ_WANT' '$LIVE/compose.project.yml' \
@@ -1293,10 +1387,12 @@ $PATCH_PAIRS; переменные прошлых патчей прежние ($
 assert "успех: примерка - отличие образом app и переменными патча" \
   "out_has good 'отличается от боевой только образом app и переменными app патча \
 ($PATCH_PAIRS; убраны:' && out_has good 'убраны: нет)'"
-assert "успех: бэкап deploy равен прежнему дереву, копии базы нет" \
+assert "успех: бэкап deploy равен прежнему дереву, есть копия базы и файлы миграции" \
   "[[ \"\$(cd '$B/deploy' && find . -type f | sort | xargs -d '\n' sha256sum)\" \
    == \"\$(cd '$GOLDEN' && find . -type f | sort | xargs -d '\n' sha256sum)\" ]] \
-   && ! ls '$B' | grep -qE 'dump|migration' && [[ \$(stat -c %a '$B') == 700 ]]"
+   && [[ -s '$B/db-before-191.dump' && \$(stat -c %a '$B/db-before-191.dump') == 600 ]] \
+   && cmp -s '$PKG/migration/app/rollback/030_down.sql' '$B/migration/app/rollback/030_down.sql' \
+   && [[ \$(stat -c %a '$B') == 700 ]]"
 assert "успех: список контейнеров и образов в бэкапе" \
   "grep -q \"^p-app-1\"\$'\t''$OLD_APP' '$B/containers-before.tsv'"
 assert "успех: проверка образа app" \
@@ -1319,7 +1415,7 @@ assert "успех: провалов в проверках нет" \
 assert "успех: итог OK и архив результатов" \
   "grep -q '^RESULT=OK' '$GOOD_RUN/state.env' && ls '$TMP'/home-good/patch191-*.tgz >/dev/null"
 assert "успех: названа проверка владельца после патча, без писем поставщикам" \
-  "out_has good 'Проверка - OWNER-RUNBOOK.md, шаг 4: на живом боте заполнение шаблона' \
+  "out_has good 'Проверка - OWNER-RUNBOOK.md, шаг 4: на живом боте «найди 10 поставщиков»' \
    && out_has good 'писем поставщикам не отправлять'"
 mkdir -p "$TMP/arch-good"
 tar -C "$TMP/arch-good" -xzf "$(ls "$TMP"/home-good/patch191-*.tgz | head -1)"
@@ -1345,21 +1441,30 @@ assert "повторный запуск: уже применён, latest ука�
 T_HOME=good run rb --rollback
 assert "--rollback: код 0" "[[ $RC -eq 0 ]]"
 assert "--rollback: app на прежнем образе" "all_old"
-assert "--rollback: дерево (deploy и db) как до патча" \
-  "[[ \"\$(tree_snapshot)\" == \"\$(golden_snapshot)\" ]]"
-assert "--rollback: только up app, без stop, exec и раннера" \
-  "[[ \"\$(ups rb)\" == 'app' ]] \
-   && ! grep -qE '^exec|compose .* (stop|down|run)( |\$)' '$TMP/docker-rb.log'"
-assert "--rollback: сообщение без шагов с базой" \
+assert "--rollback: дерево (deploy и db) как до патча, 030 нет в учёте" \
+  "[[ \"\$(tree_snapshot)\" == \"\$(golden_snapshot)\" && \"\$(ups rb)\" == 'app' ]] \
+   && unmigrated"
+assert "--rollback: stop app, копия базы, 030_down, затем прежний app" \
+  "[[ \$(line_of rb ' stop app') -gt 0 \
+     && \$(line_of rb ' stop app') -lt \$(line_of rb 'pg_dump') \
+     && \$(line_of rb 'pg_dump') -lt \$(line_of rb 'exec .* -f -') \
+     && \$(line_of rb 'exec .* -f -') -lt \$(line_of rb ' up -d --no-deps app') ]]"
+assert "--rollback: обратная миграция идёт с lock_timeout" \
+  "grep -qE -- 'exec -i -e PGOPTIONS=-c lock_timeout=30000 .* -f -' '$TMP/docker-rb.log'"
+assert "--rollback: копия базы перед обратной миграцией в бэкапе" \
+  "ls '$B'/db-before-rollback-*.dump >/dev/null"
+assert "--rollback: сообщение называет снятие записей и миграцию" \
   "out_has rb 'ОТКАТ ПАТЧА ВЫПОЛНЕН: images.lock, compose.project.yml и строки .env из бэкапа' \
-   && ! out_has rb 'миграц'"
+   && out_has rb 'миграция убрана'"
 assert "--rollback: .env из копии, у app схема v2 (.9), новых переменных нет" \
   "out_has rb '$ENV_RB_MSG' && all_old_env \
    && [[ \"\$(app_env_of $DIGEST_KEY)\" == v2 ]] \
    && out_has rb 'проверка откат: переменные патча и прошлых патчей у app: ok'"
 T_HOME=good run rb2 --rollback
-assert "--rollback повторно: код 0, всё прежнее" \
-  "[[ $RC -eq 0 ]] && all_old && [[ \"\$(tree_snapshot)\" == \"\$(golden_snapshot)\" ]] \
+assert "--rollback повторно: код 0, всё прежнее, 030_down не запускается" \
+  "[[ $RC -eq 0 ]] && unmigrated && all_old \
+   && ! grep -qE 'exec .* -f -' '$TMP/docker-rb2.log' \
+   && [[ \"\$(tree_snapshot)\" == \"\$(golden_snapshot)\" ]] \
    && out_has rb2 'проверка откат: .env: ok - как до патча'"
 reset_stand
 T_HOME=foreign run foreign-apply
@@ -1376,6 +1481,38 @@ reset_stand
 T_HOME=rbstuck run rbstuck-apply
 STUB_RB_FAIL=app T_HOME=rbstuck run rbstuck-rb --rollback
 assert "ручной откат не удался (up app): код 4" "[[ $RC -eq $EXIT_STUCK ]]"
+# app не остановился перед обратной миграцией: прежний app поднят, столбец и файлы 030 остаются,
+# код 4; повтор --rollback убирает миграцию.
+for knob in STUB_STOP_FAIL; do
+  reset_stand
+  T_HOME="$knob" run "$knob-apply"
+  export "$knob=1"
+  T_HOME="$knob" run "$knob-rb" --rollback
+  unset "$knob"
+  assert "$knob: код 4, прежний app поднят, файлы дерева прежние" \
+    "[[ $RC -eq $EXIT_STUCK ]] && all_old && cmp -s '$GOLDEN/images.lock' '$LIVE/images.lock' \
+     && cmp -s '$GOLDEN/compose.project.yml' '$LIVE/compose.project.yml'"
+  assert "$knob: 030 и её файлы остаются, обратная миграция не запускалась" \
+    "migrated && [[ -f '$LIVE_ROOT/db/app/rollback/030_down.sql' ]] \
+     && ! grep -qE 'exec .* -f -' '$TMP/docker-$knob-rb.log'"
+  T_HOME="$knob" run "$knob-rb2" --rollback
+  assert "$knob: повторный --rollback убирает миграцию, код 0" \
+    "[[ $RC -eq 0 ]] && unmigrated && all_old \
+     && [[ \"\$(tree_snapshot)\" == \"\$(golden_snapshot)\" ]]"
+done
+# Копия базы перед обратной миграцией не снята: миграция остаётся, код 4.
+reset_stand
+T_HOME=rbdump run rbdump-apply
+STUB_DUMP_FAIL=1 T_HOME=rbdump run rbdump-rb --rollback
+assert "нет копии базы при откате: код 4, 030 остаётся, прежний app работает" \
+  "[[ $RC -eq $EXIT_STUCK ]] && migrated && all_old \
+   && ! grep -qE 'exec .* -f -' '$TMP/docker-rbdump-rb.log'"
+reset_stand
+T_HOME=rbdown run rbdown-apply
+STUB_DOWN_FAIL=1 T_HOME=rbdown run rbdown-rb --rollback
+assert "обратная миграция не прошла: код 4, файлы 030 остаются, прежний app работает" \
+  "[[ $RC -eq $EXIT_STUCK ]] && migrated && all_old \
+   && [[ -f '$LIVE_ROOT/db/$MIG.sql' ]] && out_has rbdown-rb 'не применилась'"
 }
 
 group_env() {
@@ -1529,11 +1666,31 @@ all_old_nomask() { image_is documents "$OLD_DOCS" && image_is app "$OLD_APP"; }
 
 group_fail() {
 # 9. Сбои после начала изменений: автооткат.
+# До замены app: копия базы и миграция. Сбой - app не пересоздаётся, записей снимать нечего.
+for knob in STUB_DUMP_FAIL STUB_MIGRATE_FAIL; do
+  reset_stand
+  T1="$(tree_snapshot)"
+  export "$knob=1"
+  run "$knob"
+  unset "$knob"
+\
+  assert "$knob: app не пересоздавался и не останавливался" \
+    "all_old && [[ \"\$(cat '$STUB/started/p-app-1')\" == 2026-12-07T18:00:00Z ]] \
+     && ! grep -qF -- ' stop app' '$TMP/docker-$knob.log'"
+  assert "$knob: дерево прежнее, 030 нет" "[[ \"\$(tree_snapshot)\" == \"\$T1\" ]] && unmigrated"
+done
+assert "копия базы не снята: отказ до изменений (код 3), migrate не запускался" \
+  "out_has STUB_DUMP_FAIL 'копия базы pg_dump не снята' \
+   && ! grep -qE -- '-T migrate\$' '$TMP/docker-STUB_DUMP_FAIL.log'"
+assert "migrate не прошёл: названа причина, откат выполнен" \
+  "out_has STUB_MIGRATE_FAIL 'migrate завершился ошибкой' \
+   && out_has STUB_MIGRATE_FAIL 'ОТКАТ ПАТЧА ВЫПОЛНЕН'"
 STUB_UP_FAIL=app fail_case upfail "up app не удался" "compose up app"
 STUB_WRONG_IMAGE=app fail_case wrong "неверный образ app" "не равен lock"
 STUB_UNHEALTHY=app fail_case sick "app нездоров" "не стал здоровым"
-assert "сбой: откат без stop, exec и раннера" \
-  "! grep -qE '^exec|compose .* (stop|down|run)( |\$)' '$TMP/docker-sick.log'"
+assert "сбой после замены: автооткат останавливает app, затем 030_down" \
+  "[[ \$(line_of sick ' stop app') -lt \$(line_of sick 'exec .* -f -') ]]"
+reset_stand
 STUB_ENV_SET="app:PSEUDONYMIZER_URL=http://other:1" \
   fail_case piienv "PSEUDONYMIZER_URL у app изменилась" "PSEUDONYMIZER_URL"
 STUB_READY_500=1 fail_case ready500 "/ready 500 после замены" "/ready не 200"

@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Сборка патч-пакета 191, пакет .54 (перенос строк прайса в шаблон кодом, запрет вопроса об
-# остальных строках, таблицы с текстом без vision; см. OWNER-RUNBOOK.md, раздел 1;
-# в lock меняется только образ app - его основа
-# app-base 1.3.4 та же, что у .53; пересоздаётся один сервис - app, образ проекта
+# Сборка патч-пакета 191, пакет .54 (подбор поставщиков, связь с Битрикс24 по ИНН, повторное
+# открытие последней книги; см. OWNER-RUNBOOK.md, раздел 1; в lock меняется только образ app -
+# его основа app-base 1.3.4 та же, что у .53; пересоздаётся один сервис - app, образ проекта
 # 1.3.3-pragmatika.54; из файлов дерева patch.sh заменяет только images.lock; строк .env и новых
-# переменных app нет, миграций нет): каталог, который
+# переменных app нет; миграция app/030): каталог, который
 # переносят на боевой хост и запускают там `bash patch.sh` (см.
 # OWNER-RUNBOOK.md).
 # Ставится ТОЛЬКО поверх боя после patch-190 (lock 1.3.3-pragmatika.53, сумма ключей закреплена
@@ -35,10 +34,11 @@
 #   reference/1.3.3-pragmatika.53/deploy/<REFERENCE_FILES>   эталоны файлов боя (ревизия боя)
 #   images.lock, cosign.pub               образы по digest и открытый ключ
 #   compose.project.yml                   если списки PROJECT_APP_* не пусты (HEAD:deploy; у 191 -
-#                                         нет)
+#                                         да)
+#   migration/<MIGRATION_FILES>           миграция 030 и её откат (HEAD:db)
 #   signatures.txt                        подтверждение подписей (если дан --signatures)
 #   MANIFEST.sha256                       контрольные суммы всех файлов пакета
-# Каталогов deploy/, migration/ и db/ в пакете нет. Образы в пакет не входят: их переносит
+# Каталогов deploy/ и db/ в пакете нет. Образы в пакет не входят: их переносит
 # transfer-images-191.sh. Секретов, .env и ключей в пакет не кладётся: проверяется перед
 # записью манифеста.
 #
@@ -52,11 +52,9 @@
 # копия платформы с PLATFORM-VERSION 1.3.4) равны ревизии боя - патч их не заменяет;
 # compose.project.yml отличается от эталона боя только строками PROJECT_APP_* (та же
 # project_diff, что в patch.sh; у .54 списки пусты, файла в пакете нет); новые
-# имена в deploy/.env.example - только новые переменные app; db/, deploy/platform/ и services/
-# вне кода образа documents (services/documents-docx) после ревизии боя не менялись, а код
-# образа documents изменился (иначе пересборка documents не нужна); в HEAD:routes.tsv есть
-# маршрут documents POST /docx/signature-block (его пробует check-routes после замены)
-# (миграций нет, платформа остаётся от patch-146). Списки ENV_LINES и PROJECT_APP_*
+# имена в deploy/.env.example - только новые переменные app; в db/ после ревизии боя добавлены
+# ровно MIGRATION_FILES; services/ и deploy/platform/ не менялись (documents от patch-184,
+# платформа от patch-146). Списки ENV_LINES и PROJECT_APP_*
 # patch.sh равны спискам сборщика. OWNER-RUNBOOK.md называет printenv, копию .env,
 # откат патча и живую проверку .54 (RUNBOOK_WORDS).
 #
@@ -84,11 +82,14 @@ REFERENCE_FILES=(compose.yml compat.env compose.project.yml platform/compose.bas
 REFERENCE_LOCK="images.lock"
 # Описание переменных окружения: новых имён в нём быть не должно (новых переменных app нет).
 ENV_EXAMPLE="deploy/.env.example"
-# Каталоги, которые после ревизии боя не должны меняться: миграции проекта, код образа
-# documents и копия платформы (её миграции, alloy и прочее; патч 191 их не заменяет).
-UNCHANGED_DIRS=(db services deploy/platform)
-# Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
-NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
+# Каталоги, которые после ревизии боя не должны меняться: код образа documents и копия платформы
+# (её миграции, alloy и прочее; патч 191 их не заменяет). db/ - отдельная проверка ниже.
+UNCHANGED_DIRS=(services deploy/platform)
+# ДОЛЖЕН совпадать с MIGRATION_FILES в patch.sh.
+MIGRATION_FILES=(app/030_supplier_bitrix_company_id.sql app/rollback/030_down.sql)
+MIGRATION_DIR_NAME="migration"
+# Каталогов файлов дерева и db/ в пакете нет (их проверяет и patch.sh).
+NO_PKG_DIRS=(deploy db stack/db deploy/db)
 # Ревизия, файлы deploy которой лежат на бою после patch-190: prod 9a41d4a (слияние PR #75,
 # .53; compose.project.yml в последний раз менял patch-183). Суммы закреплены:
 # другая сумма - не тот бой. PLATFORM-VERSION - копия 1.3.4.
@@ -124,18 +125,18 @@ PENDING_MARK="уточнить по итоговой ветке"
 TODO_MARK="TODO(191)"
 # Точка входа разовых команд, подкоманды которой называет OWNER-RUNBOOK.md (если называет).
 CLI_FILE="src/background-cli.ts"
-# Слова, которые OWNER-RUNBOOK.md обязан назвать: проверки, копия .env, откат, флаги и живая
-# проверка .54 без писем поставщикам, и что не проверено.
+# Слова, которые OWNER-RUNBOOK.md обязан назвать: проверки, копия .env, откат, миграция 030 и
+# живая проверка .54 без писем поставщикам, и что не проверено.
 RUNBOOK_WORDS=(printenv env-before-patch191 --rollback CHAT_DRAFT_STREAMING
-  PSEUDONYMIZER_THREAD_PER_CALL "site_template_transferred" "transferTemplateRows"
-  "Картинки внутри таблицы не распознавались" "остальных строк"
-  "писем поставщикам" "не проверен" "без имён инструментов" "sudo sh -c")
+  PSEUDONYMIZER_THREAD_PER_CALL 030_down bitrix_company_id readBitrixCompanyCard
+  reopenLastWorkbook "найди 10 поставщиков" "писем поставщикам" "не проверен"
+  "без имён инструментов" "sudo sh -c")
 # Новые имена deploy/.env.example, которые только описывают умолчание кода: compose их app не
 # передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. У .54 таких нет.
 ENV_EXAMPLE_DOC_ONLY=()
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
 # ДОЛЖНЫ совпадать с одноимёнными списками patch.sh (сравниваются построчно, с комментариями).
-# У .54 строк .env и новых переменных app нет.
+# У .54 строк .env нет, новая переменная app одна.
 ENV_LINES=()
 ENV_LINES_PAST_ALLOWED=()
 ENV_EXPECT_DEFAULT=()
@@ -306,6 +307,8 @@ for f in "${SCRIPTS_PATCH[@]}" "${DOCS_PATCH[@]}"; do show HEAD "$PATCH_DIR/$f" 
 for f in "${SCRIPTS_CUTOVER[@]}"; do show HEAD "deploy/cutover/$f" "$OUT/$f"; done
 for f in "${SCRIPTS_TOOLS[@]}"; do show HEAD "tools/$f" "$OUT/$f"; done
 for f in "${ROUTE_TOOLS[@]}"; do show HEAD "tools/$f" "$OUT/tools/$f"; done
+# Миграция 030 обязана быть в HEAD: без столбца 030 новый app не работает с поставщиками.
+for f in "${MIGRATION_FILES[@]}"; do show HEAD "db/$f" "$OUT/$MIGRATION_DIR_NAME/$f"; done
 chmod +x "$OUT/patch.sh" "$OUT/verify-signatures.sh" "$OUT/transfer-images-191.sh" \
   "$OUT/tools/check-routes.sh"
 show HEAD deploy/cutover/routes.tsv "$OUT/routes.tsv"
@@ -421,8 +424,8 @@ SELF="$HERE/${BASH_SOURCE[0]##*/}"
 array_block() {
   awk -v n="$1=(" 'index($0, n) == 1 { p = 1 } p { print } p && /\)$/ { exit }' "$2"
 }
-for list in ENV_LINES ENV_LINES_PAST_ALLOWED ENV_EXPECT_DEFAULT PROJECT_APP_NEW_VARS \
-  PROJECT_APP_NEW_DEFAULTS PROJECT_APP_DROPPED_VARS; do
+for list in MIGRATION_FILES ENV_LINES ENV_LINES_PAST_ALLOWED ENV_EXPECT_DEFAULT \
+  PROJECT_APP_NEW_VARS PROJECT_APP_NEW_DEFAULTS PROJECT_APP_DROPPED_VARS; do
   [[ -n "$(array_block "$list" "$SELF")" \
     && "$(array_block "$list" "$OUT/patch.sh")" == "$(array_block "$list" "$SELF")" ]] \
     || fail "$list в HEAD:$PATCH_DIR/patch.sh не тот, что у сборщика"
@@ -438,14 +441,23 @@ for pair in "${ENV_EXPECT_DEFAULT[@]}"; do
     || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$pair» (значение у app после патча)"
 done
 
-# db/, services/ и deploy/platform/ после ревизии боя не менялись: миграций нет, documents и
-# платформа остаются от patch-146.
+# db/: после ревизии боя добавлены ровно MIGRATION_FILES.
+db_want="$(printf 'A\tdb/%s\n' "${MIGRATION_FILES[@]}" | LC_ALL=C sort)"
+db_got="$(git -C "$ROOT" diff --no-renames --name-status "$BATTLE_REV" HEAD -- db \
+  | LC_ALL=C sort)" || fail "не удалось сравнить db/ с ревизией боя"
+[[ "$db_got" == "$db_want" ]] \
+  || fail "db/ в HEAD после ревизии боя не только миграция 030:" \
+    "$(tr '\n\t' '; ' <<<"${db_got:-без изменений}") (патч 191 несёт только" \
+    "${MIGRATION_FILES[*]})"
+
+# services/ и deploy/platform/ после ревизии боя не менялись: documents и платформа остаются от
+# patch-146.
 for dir in "${UNCHANGED_DIRS[@]}"; do
   changes="$(git -C "$ROOT" diff --name-only "$BATTLE_REV" HEAD -- "$dir" | head -5 \
     | tr '\n' ' ')" || fail "не удалось сравнить $dir/ с ревизией боя"
   [[ -z "${changes// /}" ]] \
-    || fail "$dir/ изменился после ревизии боя (${changes% }): патч 191 не несёт миграций и" \
-      "меняет только образ app"
+    || fail "$dir/ изменился после ревизии боя (${changes% }): патч 191 меняет только образ app" \
+      "и несёт только миграцию проекта"
 done
 
 # Пакеты платформы в package.json HEAD - выпуск 1.3.4 (образ app собран на них).
@@ -491,6 +503,13 @@ want="$(printf '%s\n' "$PREV_LOCK_VERSION/$REFERENCE_LOCK" \
   "${REFERENCE_FILES[@]/#/$PREV_LOCK_VERSION/deploy/}" | LC_ALL=C sort | tr '\n' ' ')"
 [[ "$got" == "$want" ]] || fail "в пакете файлы reference/ '$got', разрешено только '$want'"
 
+# Миграций в пакете ровно MIGRATION_FILES.
+got="$(cd "$OUT/$MIGRATION_DIR_NAME" && find . -type f | sed 's|^\./||' | LC_ALL=C sort \
+  | tr '\n' ' ')"
+want="$(printf '%s\n' "${MIGRATION_FILES[@]}" | LC_ALL=C sort | tr '\n' ' ')"
+[[ "$got" == "$want" ]] \
+  || fail "в пакете файлы $MIGRATION_DIR_NAME/ '$got', разрешено только '$want'"
+
 log "MANIFEST.sha256"
 (cd "$OUT" && find . -type f ! -name MANIFEST.sha256 | sort | sed 's|^\./||' \
   | xargs -d '\n' sha256sum >MANIFEST.sha256)
@@ -505,4 +524,4 @@ fi
 log "готово: $OUT ($(find "$OUT" -type f | wc -l) файлов, ревизия проекта $REVISION, эталоны" \
   "боя из ${BATTLE_REV:0:12}, прежнее состояние: $PREV_LOCK_VERSION (patch-190), платформа" \
   "$PLATFORM_VERSION, из файлов дерева только images.lock ($PROJECT_FILE заменяется:" \
-  "$PROJECT_REPLACE) и строки .env: ${ENV_LINES[*]:-нет}, миграций нет"
+  "$PROJECT_REPLACE) и строки .env: ${ENV_LINES[*]:-нет}, миграция: ${MIGRATION_FILES[0]}"
