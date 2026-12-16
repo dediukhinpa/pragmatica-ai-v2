@@ -16,7 +16,7 @@ BACKUP_DIR="${BACKUP_DIR:-/var/backups/pragmatika}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP_FILE="$BACKUP_DIR/knowledge-secret-chunks-$STAMP.csv"
 # Шаблон: тот же, что в src/secret-file-guard.ts (сверяется тестом).
-PATTERN='(?:^|[^а-яa-z])(?:парол(?:ь|я|ю|ем|е|и|ей|ям|ями|ях)|логин(?:а|у|ом|е|ы|ов|ам|ами|ах)?|секрет(?:а|у|ом|е|ы|ов|ам|ами|ах|н[а-я]*)?|токен(?:а|у|ом|е|ы|ов|ам|ами|ах)?|доступ(?:а|у|ом|е|ы|ов|ам|ами|ах)?|password[a-z]*|passwd|login[a-z]*|credentials?|token[a-z]*)(?:$|[^а-яa-z])'
+PATTERN='(?:^|[^а-яa-z])(?:парол(?:ь|я|ю|ем|е|и|ей|ям|ями|ях)|логин(?:а|у|ом|е|ы|ов|ам|ами|ах)?|токен(?:а|у|ом|е|ы|ов|ам|ами|ах)?|доступ(?:а|у|ом|е|ы|ов|ам|ами|ах)?|password[a-z]*|passwd|login[a-z]*|credentials?|token[a-z]*)(?:$|[^а-яa-z])'
 WHERE="translate(coalesce(source, '') || ' ' || document_id, 'ёЁ', 'еЕ') ~* '$PATTERN'"
 
 echo "Считаю фрагменты с секретами в имени или пути"
