@@ -34,7 +34,7 @@
 #   reference/1.3.3-pragmatika.55/images.lock   lock боя после patch-192 (как дан в --prev-lock)
 #   reference/1.3.3-pragmatika.55/deploy/<REFERENCE_FILES>   эталоны файлов боя (ревизия боя)
 #   images.lock, cosign.pub               образы по digest и открытый ключ
-#   compose.project.yml                   HEAD:deploy; у 193 заменяется (переменная SUPPLIER_FILES_ENABLED)
+#   compose.project.yml                   HEAD:deploy; у 193 заменяется (SUPPLIER_FILES_ENABLED)
 #   lib/bots-idle-gate.sh                 контроль паузы ботов перед пересозданием app
 #                                         (HEAD:deploy/lib)
 #   tools/check-bots-idle.sh              проверка паузы ботов, только чтение (HEAD:tools)
