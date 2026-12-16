@@ -2224,6 +2224,11 @@ measure() {
     -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro" \
     -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-crm-suppliers.ts:/app/project/src/adapters/bitrix24-crm-suppliers.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-item-fields.ts:/app/project/src/adapters/bitrix24-item-fields.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-legal-entities-text.ts:/app/project/src/adapters/bitrix24-legal-entities-text.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-legal-field.ts:/app/project/src/adapters/bitrix24-legal-field.ts:ro" \
+    -v "$SRC/src/kit/ports/crm-suppliers.ts:/app/project/src/kit/ports/crm-suppliers.ts:ro" \
     -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro" \
     -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro" \
     -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro" \
@@ -2671,6 +2676,11 @@ measure() {
     -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro" \
     -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-crm-suppliers.ts:/app/project/src/adapters/bitrix24-crm-suppliers.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-item-fields.ts:/app/project/src/adapters/bitrix24-item-fields.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-legal-entities-text.ts:/app/project/src/adapters/bitrix24-legal-entities-text.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-legal-field.ts:/app/project/src/adapters/bitrix24-legal-field.ts:ro" \
+    -v "$SRC/src/kit/ports/crm-suppliers.ts:/app/project/src/kit/ports/crm-suppliers.ts:ro" \
     -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro" \
     -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro" \
     -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro" \
@@ -3073,6 +3083,11 @@ MOUNTS=(
   -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro"
   -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro"
   -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro"
+  -v "$SRC/src/adapters/bitrix24-crm-suppliers.ts:/app/project/src/adapters/bitrix24-crm-suppliers.ts:ro"
+  -v "$SRC/src/adapters/bitrix24-item-fields.ts:/app/project/src/adapters/bitrix24-item-fields.ts:ro"
+  -v "$SRC/src/adapters/bitrix24-legal-entities-text.ts:/app/project/src/adapters/bitrix24-legal-entities-text.ts:ro"
+  -v "$SRC/src/adapters/bitrix24-legal-field.ts:/app/project/src/adapters/bitrix24-legal-field.ts:ro"
+  -v "$SRC/src/kit/ports/crm-suppliers.ts:/app/project/src/kit/ports/crm-suppliers.ts:ro"
   -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro"
   -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro"
   -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro"
@@ -3448,6 +3463,12 @@ run_revexp --restore /work/apply-backup.jsonl
 - Вопрос про юрлица: инструмент `readBitrixCompanyCard` (`src/agents/suppliers/bitrix-company.ts`,
   `src/adapters/bitrix24-company-card.ts`): 2 запроса к порталу на вопрос (`crm.item.get`,
   `crm.requisite.list`), только чтение, расхождения показывает оба.
+
+Юрлица из поля «Все юридические лица» (дополнение 201): поле ищется по названию в
+`crm.company.fields` (кэш 10 минут; общий для чтения списка и карточки), код можно задать
+`CRM_SUPPLIERS_LEGAL_FIELD=UF_CRM_...`. ИНН из текста поля и из ВСЕХ реквизитов компании
+участвует в привязке; поле читается в `crm.item.list` через `select`. Поле не найдено - привязка
+идёт по реквизитам, а в ответе по карточке сказано «поле не найдено».
 
 Разовая привязка без полного прохода: `docker exec pragmatika-app-1 bun run
 src/background-cli.ts crm-suppliers-link` (пробный: портал читается, в базу не пишется) и с

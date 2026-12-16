@@ -39,6 +39,8 @@ const fieldsSchema = z.record(z.string(), z.unknown());
 
 /** Описание поля: тип и подписи вариантов списка (id -> подпись). */
 export interface ItemFieldInfo {
+  /** Подписи поля из описания (название, подпись формы и списка); для поиска по названию. */
+  labels: readonly string[];
   type: string;
   options: ReadonlyMap<string, string>;
 }
@@ -67,9 +69,31 @@ export async function readFieldInfos(
     const options = new Map(
       (parsed.data.items ?? parsed.data.LIST ?? []).map((item) => [String(item.ID), item.VALUE]),
     );
-    infos.set(itemFieldKey(code), { type: parsed.data.type, options });
+    infos.set(itemFieldKey(code), {
+      labels: labelsOf(value),
+      type: parsed.data.type,
+      options,
+    });
   }
   return infos;
+}
+
+/** Ключи подписей поля в `crm.company.fields`. */
+const LABEL_KEYS = ['title', 'formLabel', 'listLabel', 'filterLabel', 'editFormLabel'] as const;
+
+/** Подписи поля: строки или строки по языкам (`{ru: ...}`). */
+function labelsOf(raw: unknown): string[] {
+  if (typeof raw !== 'object' || raw === null) return [];
+  const record = raw as Record<string, unknown>;
+  const labels: string[] = [];
+  for (const key of LABEL_KEYS) {
+    const value = record[key];
+    if (typeof value === 'string') labels.push(value);
+    else if (typeof value === 'object' && value !== null) {
+      for (const inner of Object.values(value)) if (typeof inner === 'string') labels.push(inner);
+    }
+  }
+  return labels;
 }
 
 /** Параметры чтения страниц. */

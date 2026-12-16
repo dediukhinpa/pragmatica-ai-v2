@@ -79,8 +79,8 @@ describe('crm-suppliers-link: только привязка', () => {
   });
 
   test('лишний аргумент отвергается', async () => {
-    const deps = build(new FakeStore(), new FakeCrm());
-    const code = await runCrmLinkCommand(['--all'], deps, () => {});
+    const runner = build(new FakeStore(), new FakeCrm());
+    const code = await runCrmLinkCommand(['--all'], runner, () => undefined);
     expect(code).toBe(1);
   });
 });

@@ -191,7 +191,7 @@ describe('привязка к Битрикс24 по ИНН внутри суто
     expect(store.rows[1]?.bitrixCompanyId).toBe('99');
   });
 
-  test('связь уже верная: unchanged, записи нет; другая однозначная - обновление', async () => {
+  test('связь уже верная: unchanged, записи нет; другая компания - обновление', async () => {
     const store = new FakeStore([supplier('s1', INN_A, '11'), supplier('s2', INN_B, '5')]);
     const crm = new FakeCrm([[company('11', INN_A), company('12', INN_B)]]);
     const { outcome } = await pass(crm, store);

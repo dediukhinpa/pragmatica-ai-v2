@@ -660,6 +660,17 @@ export const pragmatikaConfigSchema = z.object({
   SUPPLIER_MAIL_PROPOSALS_MAX_CLASSIFY_PER_RUN: emptyAsUnset(
     positiveInt(SUPPLIER_MAIL_PROPOSALS_MAX_CLASSIFY_PER_RUN),
   ),
+  /**
+   * Код поля компании «Все юридические лица» (`UF_CRM_...`), если искать его по названию не
+   * нужно или нельзя. Не задан - поле ищется по названию в описании полей портала.
+   */
+  CRM_SUPPLIERS_LEGAL_FIELD: emptyAsUnset(
+    z
+      .string()
+      .trim()
+      .regex(/^UF_CRM_[A-Za-z0-9_]{1,60}$/)
+      .optional(),
+  ),
   /** Признак «поставщик» - тип компании CRM (код вроде `SUPPLIER`). */
   CRM_SUPPLIERS_COMPANY_TYPE: emptyAsUnset(
     z

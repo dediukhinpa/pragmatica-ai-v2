@@ -16,7 +16,9 @@ import type {
  * единственный столбец; остальные поля карточки и правила прохода не затрагиваются.
  *
  * Правила сопоставления (намеренно узкие):
- * - только ИНН с верной контрольной суммой; без ИНН у поставщика или у компании - не привязываем;
+ * - только ИНН с верной контрольной суммой; у компании их несколько (все реквизиты и поле
+ *   «Все юридические лица»), совпадение по любому;
+ *   без ИНН у поставщика или у компании - не привязываем;
  * - у ИНН в портале несколько компаний или у ИНН в базе несколько поставщиков - неоднозначно,
  *   не привязываем, число таких случаев идёт в событие;
  * - привязка только по полностью прочитанному списку: оборванный проход, нечитаемые строки или
@@ -68,7 +70,7 @@ export function linkInnOf(raw: string | null | undefined): string | null {
 export class TapCrmSuppliers implements CrmSuppliers {
   readonly passes: readonly string[];
   /** Компании по id: повторные выдачи (запас по времени, разные проходы) схлопываются. */
-  readonly seen = new Map<string, { inn: string | null; incomplete: boolean }>();
+  readonly seen = new Map<string, { inns: string[]; incomplete: boolean }>();
   unreadable = 0;
 
   constructor(private readonly inner: CrmSuppliers) {
@@ -85,7 +87,17 @@ export class TapCrmSuppliers implements CrmSuppliers {
   private remember(company: CrmSupplierCompany): void {
     // Реквизиты не прочитаны: ИНН неизвестен, а не «пуст» - список нельзя считать полным.
     const incomplete = company.unread?.includes('requisites') === true;
-    this.seen.set(company.id, { inn: incomplete ? null : linkInnOf(company.inn), incomplete });
+    // Все ИНН компании: основной, из всех реквизитов и из поля «Все юридические лица».
+    const inns = incomplete
+      ? []
+      : [
+          ...new Set(
+            [company.inn, ...(company.legalInns ?? [])]
+              .map(linkInnOf)
+              .filter((inn): inn is string => inn !== null),
+          ),
+        ];
+    this.seen.set(company.id, { inns, incomplete });
   }
 }
 
@@ -148,13 +160,15 @@ export async function linkSuppliersToBitrix(
     }
     const companiesByInn = new Map<string, Set<string>>();
     for (const [id, company] of tap.seen) {
-      if (company.inn === null) {
+      if (company.inns.length === 0) {
         tally.withoutInn += 1;
         continue;
       }
-      const ids = companiesByInn.get(company.inn) ?? new Set<string>();
-      ids.add(id);
-      companiesByInn.set(company.inn, ids);
+      for (const inn of company.inns) {
+        const ids = companiesByInn.get(inn) ?? new Set<string>();
+        ids.add(id);
+        companiesByInn.set(inn, ids);
+      }
     }
     for (const [inn, owners] of await readSuppliers(store)) {
       const ids = companiesByInn.get(inn);
