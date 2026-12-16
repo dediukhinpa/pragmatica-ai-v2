@@ -653,6 +653,14 @@ async function keepBitrixCandidates(
       note: 'Связь с Битриксом проверить не удалось: список не ограничен Битриксом.',
     };
   }
+  // Ни у одного кандидата базы нет связи: суточная привязка по ИНН ещё не прошла. Отбросить всех
+  // значило бы выдать «в Битриксе никого нет» - вместо этого список как есть и честное замечание.
+  if (ids.length > 0 && linked.size === 0) {
+    return {
+      results: [...results],
+      note: 'Привязка к Битрикс24 ещё не выполнялась: список не ограничен Битриксом.',
+    };
+  }
   const before = results.reduce((sum, result) => sum + result.candidates.length, 0);
   const kept = results.map((result) => ({
     ...result,
