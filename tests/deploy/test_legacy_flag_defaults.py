@@ -16,6 +16,7 @@ ALWAYS_ON_FLAGS = {
     "B24_TASK_DEAL_LINK": "привязка задач к сделкам читалась всегда",
     "B24_PORTAL_LINKS": "ссылки портала разбирались всегда",
     "TEMPLATE_WORKBOOK_ENABLED": "xlsx-шаблоны через сервис documents были всегда",
+    "CHAT_TURN_JOURNAL_ENABLED": "журнал хода чата включён по слову владельца (16.12)",
 }
 
 
