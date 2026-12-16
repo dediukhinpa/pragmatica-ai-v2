@@ -2179,6 +2179,10 @@ measure() {
     -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro" \
     -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
     -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro" \
+    -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
+    -v "$SRC/src/agents/order-calc/find-supplier-files.ts:/app/project/src/agents/order-calc/find-supplier-files.ts:ro" \
+    -v "$SRC/src/adapters/knowledge-search.ts:/app/project/src/adapters/knowledge-search.ts:ro" \
+    -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
     -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
     -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro" \
@@ -2622,6 +2626,10 @@ measure() {
     -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro" \
     -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
     -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro" \
+    -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
+    -v "$SRC/src/agents/order-calc/find-supplier-files.ts:/app/project/src/agents/order-calc/find-supplier-files.ts:ro" \
+    -v "$SRC/src/adapters/knowledge-search.ts:/app/project/src/adapters/knowledge-search.ts:ro" \
+    -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
     -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
     -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro" \
@@ -3020,6 +3028,10 @@ MOUNTS=(
   -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro"
   -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro"
   -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro"
+  -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
+  -v "$SRC/src/agents/order-calc/find-supplier-files.ts:/app/project/src/agents/order-calc/find-supplier-files.ts:ro" \
+  -v "$SRC/src/adapters/knowledge-search.ts:/app/project/src/adapters/knowledge-search.ts:ro" \
+  -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
   -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro"
   -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro"
   -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro"

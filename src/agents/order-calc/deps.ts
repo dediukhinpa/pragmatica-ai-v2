@@ -21,6 +21,7 @@ import type {
   ChatChannel,
   Clock,
   DocumentParser,
+  FileSource,
   BotFileRegistry,
   ImageReader,
   IntakeStore,
@@ -153,6 +154,13 @@ export interface OrderCalcDeps extends HandoffCapable,
    * readChatAttachments ничего не читает.
    */
   botFiles?: BotFileRegistry | undefined;
+  /**
+   * Диск с файлами поставщиков, только чтение (задача 206): инструмент findSupplierFiles ищет
+   * по имени и пути, содержимое не читает. Нет источника - инструмент отвечает unavailable.
+   */
+  diskFiles?: FileSource | undefined;
+  /** Как называется диск в ответе сотруднику («K:»); нет - «K:». */
+  diskLabel?: string | undefined;
   /** Передача задач другим агентам; подключается только при включённом флаге. */
   handoff?: HandoffDeps | undefined;
   /** Синхронный вызов других агентов; подключается только при `AGENT_CALL_ENABLED`. */

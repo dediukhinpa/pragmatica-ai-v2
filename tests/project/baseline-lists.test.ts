@@ -92,6 +92,7 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['WEB_SEARCH_PROJECT_USER_MAX_PER_WINDOW', 2000],
   ['SUPPLIER_CARDS_ENABLED', 'false'],
   ['SUPPLIER_EXPORT_ENABLED', 'false'],
+  ['SUPPLIER_FILES_ENABLED', 'false'],
   // Этап 8z: по решению владельца включены по умолчанию (false - выключатель).
   ['SHORTLIST_PAGING_ENABLED', 'true'],
   ['SUPPLIER_DISCOVERY_ENABLED', 'true'],

@@ -36,7 +36,8 @@ describe('ProjectKnowledgeSearch', () => {
       suppliersOnly: true,
     });
     expect(hits).toEqual([{ documentId: 'doc-1', snippet: 'текст', score: 0.5 }]);
-    expect(calls).toHaveLength(1);
+    // Второй запрос - чтение источников найденных документов для отсева секретных.
+    expect(calls).toHaveLength(2);
     expect(calls[0]?.sql).toContain('hybrid_search_suppliers');
   });
 
@@ -59,5 +60,43 @@ describe('ProjectKnowledgeSearch', () => {
     const { db, calls } = fakeDb([]);
     expect((await new ProjectKnowledgeSearch(db, embedder).supplierIdsOf([])).size).toBe(0);
     expect(calls).toHaveLength(0);
+  });
+
+  test('документ с секретным именем или источником не попадает в выдачу (задача 206)', async () => {
+    const hitRows = [
+      { document_id: 'doc-ok', snippet: 'прайс', score: '0.9' },
+      { document_id: 'doc-src', snippet: 'пароль: ***', score: '0.8' },
+      { document_id: 'produkciya/Общий пароль для входа.docx', snippet: 'пароль', score: '0.7' },
+    ];
+    const calls: Captured[] = [];
+    const db = {
+      query: async (sql: string, params: readonly unknown[] = []) => {
+        calls.push({ sql, params });
+        if (sql.includes('FROM knowledge_chunks')) {
+          return [
+            { document_id: 'doc-ok', source: 'produkciya/Прайс.xlsx' },
+            { document_id: 'doc-src', source: 'sait/Логин и Пароль.pdf' },
+          ];
+        }
+        return hitRows;
+      },
+    } as unknown as PgClient;
+    const hits = await new ProjectKnowledgeSearch(db, embedder).search('вход', 5);
+    expect(hits.map((hit) => hit.documentId)).toEqual(['doc-ok']);
+    // Источники читаются только для документов, не отсеянных по самому id.
+    expect(calls[1]?.params[0]).toBe(JSON.stringify(['doc-ok', 'doc-src']));
+  });
+
+  test('запрашивается с запасом и обрезается до limit после отсева', async () => {
+    const calls: Captured[] = [];
+    const db = {
+      query: async (sql: string, params: readonly unknown[] = []) => {
+        calls.push({ sql, params });
+        if (sql.includes('FROM knowledge_chunks')) return [];
+        return ['a', 'b', 'c', 'd'].map((id) => ({ document_id: id, snippet: id, score: 1 }));
+      },
+    } as unknown as PgClient;
+    const hits = await new ProjectKnowledgeSearch(db, embedder).search('цемент', 2);
+    expect(hits).toHaveLength(2);
   });
 });

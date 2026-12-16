@@ -5,6 +5,7 @@ import {
 } from '@business-ai/adapters';
 import type { Embedder, KnowledgeHit } from '@business-ai/core';
 import type { KnowledgeScope, KnowledgeSearch } from '../kit/ports/knowledge-search.owned';
+import { isSecretFilePath } from '../secret-file-guard';
 
 /** Порог косинусной близости векторной ветки, как у поиска платформы по умолчанию. */
 const DEFAULT_MIN_COSINE = 0.3;
@@ -15,6 +16,19 @@ interface HitRow {
   snippet: string;
   score: number | string;
 }
+
+/** Строка источника документа. */
+interface SourceRow {
+  document_id: string;
+  source: string | null;
+}
+
+/**
+ * Во сколько раз больше документов берётся из поиска, чтобы после отсева секретных осталось
+ * достаточно (потолок - `OVERFETCH_MAX`).
+ */
+const OVERFETCH_FACTOR = 2;
+const OVERFETCH_MAX = 100;
 
 /** Строка привязки документа к поставщику. */
 interface BindingRow {
@@ -46,8 +60,41 @@ export class ProjectKnowledgeSearch implements KnowledgeSearch {
     this.base = new PostgresKnowledgeSearch(db, embedder, minCosine);
   }
 
-  /** Порт: без области - вся база; `supplierId` - один поставщик; `suppliersOnly` - раздел. */
+  /**
+   * Порт: без области - вся база; `supplierId` - один поставщик; `suppliersOnly` - раздел.
+   * Документы, в имени или пути (id документа, источник) которых есть слова секрета, из выдачи
+   * убираются вместе с фрагментом: уже проиндексированный файл с паролем бот не цитирует.
+   */
   async search(query: string, limit: number, scope: KnowledgeScope = {}): Promise<KnowledgeHit[]> {
+    const wide = Math.min(limit * OVERFETCH_FACTOR, OVERFETCH_MAX);
+    const found = await this.rawSearch(query, Math.max(limit, wide), scope);
+    return (await this.withoutSecrets(found)).slice(0, limit);
+  }
+
+  /** Убрать документы с секретным именем или путём; без документов запроса к БД нет. */
+  private async withoutSecrets(hits: KnowledgeHit[]): Promise<KnowledgeHit[]> {
+    const visible = hits.filter((hit) => !isSecretFilePath(hit.documentId));
+    if (visible.length === 0) return visible;
+    const rows = await this.db.query(
+      `SELECT DISTINCT document_id, source
+       FROM knowledge_chunks
+       WHERE document_id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
+      [JSON.stringify(visible.map((hit) => hit.documentId))],
+    );
+    const secret = new Set(
+      (rows as unknown as SourceRow[])
+        .filter((row) => isSecretFilePath(row.source))
+        .map((row) => row.document_id),
+    );
+    return visible.filter((hit) => !secret.has(hit.documentId));
+  }
+
+  /** Поиск без отсева. */
+  private async rawSearch(
+    query: string,
+    limit: number,
+    scope: KnowledgeScope,
+  ): Promise<KnowledgeHit[]> {
     if (scope.supplierId === undefined && scope.suppliersOnly !== true) {
       return this.base.search(query, limit);
     }

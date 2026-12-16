@@ -48,6 +48,7 @@ const declarations: AgentDeclaration[] = [
     shortlistPaging: true,
     supplierDiscovery: true,
     supplierExport: true,
+    supplierFiles: true,
     ...cards,
   }),
   createSiteExportAgent({ model: MODEL, dataScript: true, ...cards }),

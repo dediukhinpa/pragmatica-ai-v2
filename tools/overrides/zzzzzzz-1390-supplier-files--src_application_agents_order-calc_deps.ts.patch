@@ -1,0 +1,25 @@
+--- src/application/agents/order-calc/deps.ts
++++ src/application/agents/order-calc/deps.ts
+@@ -15,7 +15,7 @@
+ import type { DataScriptHost } from '@business-ai/core';
+ import type { WebPageReadHost } from '@business-ai/core';
+ import type { WebSearchHost } from '@business-ai/core';
+-import type { AccessPolicy, BitrixAttachmentReader, ChatChannel, Clock, DocumentParser, BotFileRegistry, ImageReader, IntakeStore, MailboxDirectory, PortalLinks, Scheduler, TableExporter, TaskReader, WebSearch, WorkflowStateStore } from '@business-ai/core';
++import type { AccessPolicy, BitrixAttachmentReader, ChatChannel, Clock, DocumentParser, FileSource, BotFileRegistry, ImageReader, IntakeStore, MailboxDirectory, PortalLinks, Scheduler, TableExporter, TaskReader, WebSearch, WorkflowStateStore } from '@business-ai/core';
+ import type { Crm } from '../../../ports/crm.owned';
+ import type { KnowledgeSearch } from '../../../ports/knowledge-search.owned';
+ import type { PriceRelevanceChecker } from '../../../ports/price-relevance';
+@@ -126,6 +126,13 @@
+    * readChatAttachments ничего не читает.
+    */
+   botFiles?: BotFileRegistry | undefined;
++  /**
++   * Диск с файлами поставщиков, только чтение (задача 206): инструмент findSupplierFiles ищет
++   * по имени и пути, содержимое не читает. Нет источника - инструмент отвечает unavailable.
++   */
++  diskFiles?: FileSource | undefined;
++  /** Как называется диск в ответе сотруднику («K:»); нет - «K:». */
++  diskLabel?: string | undefined;
+   /** Передача задач другим агентам; подключается только при включённом флаге. */
+   handoff?: HandoffDeps | undefined;
+   /** Синхронный вызов других агентов; подключается только при `AGENT_CALL_ENABLED`. */
