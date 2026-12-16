@@ -1,6 +1,6 @@
 --- tests/application/agents/order-calc-shortlist-details.test.ts
 +++ tests/application/agents/order-calc-shortlist-details.test.ts
-@@ -116,9 +116,9 @@
+@@ -116,10 +116,10 @@
      const { proposal } = await build();
      const all = lines(buildChoiceMessage(proposal).text);
      const start = all.findIndex((line) => line.includes('Поставщик: Болтик'));
@@ -12,3 +12,5 @@
      expect(all[start + 1]).toContain('Срок: нет данных');
      expect(all[start + 2]).toContain('info@boltik.test');
      // Подпись цены - товар из прайса поставщика, а не позиция заявки
+-    expect(all[start + 4]).toContain('Арматура 12 мм: 50 ₽');
++    expect(all[start + 5]).toContain('Арматура 12 мм: 50 ₽');
