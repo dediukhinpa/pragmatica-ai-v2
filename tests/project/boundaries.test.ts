@@ -158,6 +158,7 @@ const OWNED_ROOT_FILES = [
   // patch-143, Z4: ночное дообогащение поставщиков (очередь, бюджет ночи, проход).
   'chat-failure-watch.ts',
   'supplier-auto-enrich.ts',
+  'supplier-bitrix-link.ts',
   'thread-health.ts',
   'supplier-auto-enrich-store.ts',
   'supplier-digest.ts',

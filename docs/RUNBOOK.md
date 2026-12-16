@@ -2404,6 +2404,11 @@ measure() {
     -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro" \
     -v "$SRC/src/schedules.ts:/app/project/src/schedules.ts:ro" \
     -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro" \
+    -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro" \
+    -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro" \
+    -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro" \
+    -v "$SRC/src/project.ts:/app/project/src/project.ts:ro" \
+    -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2825,6 +2830,11 @@ measure() {
     -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro" \
     -v "$SRC/src/schedules.ts:/app/project/src/schedules.ts:ro" \
     -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro" \
+    -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro" \
+    -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro" \
+    -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro" \
+    -v "$SRC/src/project.ts:/app/project/src/project.ts:ro" \
+    -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
 }
@@ -3201,6 +3211,11 @@ MOUNTS=(
   -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro"
   -v "$SRC/src/schedules.ts:/app/project/src/schedules.ts:ro"
   -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro"
+  -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro"
+  -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro"
+  -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro"
+  -v "$SRC/src/project.ts:/app/project/src/project.ts:ro"
+  -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro"
 )
 measure before-9 "${EVAL[@]}"
 measure after-147 "${EVAL[@]}" "${MOUNTS[@]}" -e SUPPLIER_DIGEST_AGENTIC=true

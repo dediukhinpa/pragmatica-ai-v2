@@ -250,6 +250,11 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/runtime.ts',
   'src/schedules.ts',
   'src/thread-health.ts',
+  'src/adapters/supplier-bitrix-link-store.ts',
+  'src/background-wiring.ts',
+  'src/crm-suppliers-run.ts',
+  'src/project.ts',
+  'src/supplier-bitrix-link.ts',
 ];
 
 /** Корень проекта в образе app. */
