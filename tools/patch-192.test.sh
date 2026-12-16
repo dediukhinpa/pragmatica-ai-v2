@@ -888,7 +888,8 @@ assert "патч не делает копий базы и миграций (не
   "! grep -vE '^[[:space:]]*#' '$SRC/patch.sh' \
    | grep -qE 'pg_dump|psql|pg_restore|MIGRATE_SERVICE|schema_migrations|docker exec'"
 assert "контроль паузы ботов только читает (нет записей и изменяющих команд docker)" \
-  "! grep -vE '^[[:space:]]*#' '$ROOT/tools/check-bots-idle.sh' '$ROOT/deploy/lib/bots-idle-gate.sh' \
+  "! grep -vE '^[[:space:]]*#' '$ROOT/tools/check-bots-idle.sh' \
+     '$ROOT/deploy/lib/bots-idle-gate.sh' \
    | grep -qE 'INSERT|UPDATE |DELETE|DROP|ALTER|docker (stop|rm|restart|kill|up)| up -d'" 
 assert "digest образов в патче не закреплены (только сумма lock 191)" \
   "! grep -qE 'sha256:[0-9a-f]{64}' '$SRC/patch.sh'"
@@ -952,9 +953,9 @@ assert "проверка после старта - printenv через compose e
   "grep -qF 'dc_new exec -T \"\$APP_SERVICE\" printenv \"\$name\"' '$SRC/patch.sh'"
 if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
   assert "OWNER-RUNBOOK: копия .env, printenv, откат, живая проверка .55" \
-    "(for w in printenv env-before-patch192 '--rollback' 'site_template_transferred' \
-       'transferTemplateRows' 'Картинки внутри таблицы не распознавались' \
-       'остальных строк' 'писем поставщикам' \
+    "(for w in printenv env-before-patch192 '--rollback' stop_grace_period check-bots-idle.sh \
+       '--idle-wait-min' '--skip-idle-check' OWNER_CONFIRMED_SKIP_IDLE \
+       CHAT_TURN_JOURNAL_ENABLED BUSY crm-suppliers-link 'писем поставщикам' \
        'не проверен'; do
        grep -qF -- \"\$w\" '$SRC/OWNER-RUNBOOK.md' || exit 1; done)"
 fi
@@ -1304,10 +1305,11 @@ B="$(backup_of good)"
 assert "успех: код 0" "[[ $RC -eq 0 ]]"
 assert "успех: app на новом образе, documents, pseudonymizer и mask прежние" "all_new"
 assert "успех: пересоздан только app" "[[ \"\$(ups good)\" == 'app' ]]"
-assert "успех: нет stop, down, rm, pull, exec (кроме printenv у app) и запусков раннера" \
-  "! grep -qE '^(rm|pull|volume|network|exec)|compose .* (stop|down|rm|pull|run)( |\$)' \
-   '$TMP/docker-good.log' \
-   && [[ \$(grep -c ' exec ' '$TMP/docker-good.log') -eq $(n_printenv) ]] \
+assert "успех: нет stop, down, rm, pull, exec (кроме printenv у app и чтения контроля) и раннера" \
+  "! grep -v 'default_transaction_read_only=on' '$TMP/docker-good.log' \
+     | grep -qE '^(rm|pull|volume|network|exec)|compose .* (stop|down|rm|pull|run)( |\$)' \
+   && [[ \$(grep -v 'default_transaction_read_only=on' '$TMP/docker-good.log' \
+     | grep -c ' exec ') -eq $(n_printenv) ]] \
    && [[ \$(grep -c ' exec -T app printenv [A-Z_]*\$' '$TMP/docker-good.log') \
       -eq $(n_printenv) ]]"
 assert "успех: images.lock и compose.project.yml = пакетные (права прежние)" \
@@ -1365,7 +1367,7 @@ assert "успех: провалов в проверках нет" \
 assert "успех: итог OK и архив результатов" \
   "grep -q '^RESULT=OK' '$GOOD_RUN/state.env' && ls '$TMP'/home-good/patch192-*.tgz >/dev/null"
 assert "успех: названа проверка владельца после патча, без писем поставщикам" \
-  "out_has good 'Проверка - OWNER-RUNBOOK.md, шаг 4: на живом боте заполнение шаблона' \
+  "out_has good 'Проверка - OWNER-RUNBOOK.md, шаг 4: рестарт app прошёл через контроль' \
    && out_has good 'писем поставщикам не отправлять'"
 mkdir -p "$TMP/arch-good"
 tar -C "$TMP/arch-good" -xzf "$(ls "$TMP"/home-good/patch192-*.tgz | head -1)"
@@ -1448,7 +1450,8 @@ T1="$(tree_snapshot)"
 STUB_APP_LOGS='{"event":"chat_message_received"}' run gatebusy --idle-wait-min 0
 refuse_case gatebusy "занятые боты (журнал)"
 assert "занятые боты (журнал): причина названа, app не пересоздан" \
-  "out_has gatebusy 'боты заняты: пересоздание app отменено' && all_old && [[ -z \"\$(ups gatebusy)\" ]]"
+  "out_has gatebusy 'боты заняты: пересоздание app отменено' && all_old \
+   && [[ -z \"\$(ups gatebusy)\" ]]"
 # BUSY по базе (открытая запись очереди).
 reset_stand
 T1="$(tree_snapshot)"
@@ -1667,7 +1670,8 @@ STUB_UP_FAIL=app fail_case upfail "up app не удался" "compose up app"
 STUB_WRONG_IMAGE=app fail_case wrong "неверный образ app" "не равен lock"
 STUB_UNHEALTHY=app fail_case sick "app нездоров" "не стал здоровым"
 assert "сбой: откат без stop, exec и раннера" \
-  "! grep -qE '^exec|compose .* (stop|down|run)( |\$)' '$TMP/docker-sick.log'"
+  "! grep -v 'default_transaction_read_only=on' '$TMP/docker-sick.log' \
+   | grep -qE '^exec|compose .* (stop|down|run)( |\$)'"
 STUB_ENV_SET="app:PSEUDONYMIZER_URL=http://other:1" \
   fail_case piienv "PSEUDONYMIZER_URL у app изменилась" "PSEUDONYMIZER_URL"
 STUB_READY_500=1 fail_case ready500 "/ready 500 после замены" "/ready не 200"
