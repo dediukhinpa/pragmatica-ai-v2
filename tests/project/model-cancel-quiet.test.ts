@@ -5,7 +5,7 @@ import {
 } from '../../src/assembly/model-cancel-quiet';
 import { PROJECT_EVENT_SEVERITY } from '../../src/event-severity';
 
-type Entry = { event: string; fields?: Record<string, string | number> };
+type Entry = { event: string; fields?: Record<string, string | number> | undefined };
 let entries: Entry[] = [];
 const log = (event: string, fields?: Record<string, string | number>): void => {
   entries.push({ event, fields });
