@@ -244,6 +244,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/shortlist-reshow.ts',
   'src/shortlist-base.ts',
   'src/supplier-dossier.ts',
+  'src/supplier-disk-materials.ts',
   'src/supplier-dossier-intent.ts',
   'src/shortlist-lookup-intent.ts',
   'src/shortlist-supplier-lookup.ts',

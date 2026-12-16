@@ -70,6 +70,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // patch-208: неснятые остались - serious и сигнал оператору (успешное снятие - info, молча).
   stale_threads_pending: 'serious',
   // patch-199: сообщение сотрудника закончилось отказом (serious); повтор подряд - critical.
+  // patch-210: список диска не прочитан, карточка показана без файлов.
+  supplier_disk_materials_failed: 'warning',
   chat_message_failed: 'serious',
   chat_message_failed_repeat: 'critical',
   // patch-154: модель выдала итог инструмента без вызова - ход повторён или честный отказ.

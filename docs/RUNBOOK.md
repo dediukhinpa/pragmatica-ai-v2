@@ -2395,6 +2395,7 @@ measure() {
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
     -v "$SRC/src/shortlist-base.ts:/app/project/src/shortlist-base.ts:ro" \
     -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro" \
+    -v "$SRC/src/supplier-disk-materials.ts:/app/project/src/supplier-disk-materials.ts:ro" \
     -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro" \
     -v "$SRC/src/shortlist-lookup-intent.ts:/app/project/src/shortlist-lookup-intent.ts:ro" \
     -v "$SRC/src/shortlist-supplier-lookup.ts:/app/project/src/shortlist-supplier-lookup.ts:ro" \
@@ -2848,6 +2849,7 @@ measure() {
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
     -v "$SRC/src/shortlist-base.ts:/app/project/src/shortlist-base.ts:ro" \
     -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro" \
+    -v "$SRC/src/supplier-disk-materials.ts:/app/project/src/supplier-disk-materials.ts:ro" \
     -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro" \
     -v "$SRC/src/shortlist-lookup-intent.ts:/app/project/src/shortlist-lookup-intent.ts:ro" \
     -v "$SRC/src/shortlist-supplier-lookup.ts:/app/project/src/shortlist-supplier-lookup.ts:ro" \
@@ -3256,6 +3258,7 @@ MOUNTS=(
   -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro"
   -v "$SRC/src/shortlist-base.ts:/app/project/src/shortlist-base.ts:ro"
   -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro"
+  -v "$SRC/src/supplier-disk-materials.ts:/app/project/src/supplier-disk-materials.ts:ro"
   -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro"
   -v "$SRC/src/shortlist-lookup-intent.ts:/app/project/src/shortlist-lookup-intent.ts:ro"
   -v "$SRC/src/shortlist-supplier-lookup.ts:/app/project/src/shortlist-supplier-lookup.ts:ro"

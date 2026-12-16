@@ -163,6 +163,7 @@ const OWNED_ROOT_FILES = [
   'supplier-auto-enrich.ts',
   'supplier-bitrix-link.ts',
   'site-photo.ts',
+  'supplier-disk-materials.ts',
   'thread-health.ts',
   'supplier-auto-enrich-store.ts',
   'supplier-digest.ts',
