@@ -736,7 +736,7 @@ reset_stand() { # бой «после patch-194», пакет как собра�
     LARGE_FILE_BYTES=209715200 PRICE_DISK_SYNC_AT=06:00,22:00 \
     PRICE_DISK_SUPPLIER_MODEL_ENABLED=true PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS= \
     SUPPLIER_CARD_FILL_WRITE_ENABLED=true SUPPLIER_CARD_FIT_MODEL_ENABLED=false \
-    "${PAST_PAIRS[@]}" >>"$STUB/env/p-app-1"
+    SUPPLIER_FILES_ENABLED=false "${PAST_PAIRS[@]}" >>"$STUB/env/p-app-1"
   for svc in "${SERVICES[@]}"; do cp "$STUB/env/p-$svc-1" "$STUB/env-golden/p-$svc-1"; done
   : >"$STUB/missing"
   : >"$STUB/shellenv.log"
@@ -1577,7 +1577,7 @@ fi
 # patch.sh): её проверяют примерка и printenv после замены - случаи пропускаются.
 for pair in "${EXPECT_PAIRS[@]}"; do
   key="${pair%%=*}"
-  [[ " ${NEW_PAIRS[*]%%=*} " != *" $key "* ]] || continue
+  [[ " ${NEW_PAIRS[*]%%=*} ${NEWDEF_PAIRS[*]%%=*} " != *" $key "* ]] || continue
   bad=false
   [[ "${pair#*=}" != false ]] || bad=true
   [[ "$key" != "$DIGEST_KEY" ]] || bad=current
