@@ -14,7 +14,15 @@ class FakeCrm implements CrmSuppliers {
   async listSupplierCompanies() {
     this.calls += 1;
     const company = { id: '55', name: 'Ромашка', inn: INN } as unknown as CrmSupplierCompany;
-    return { companies: [company], hasMore: false, viewedUntil: null, unreadable: 0, skipped: 0, markerMismatch: 0, coveredIds: ['55'] };
+    return {
+      companies: [company],
+      hasMore: false,
+      viewedUntil: null,
+      unreadable: 0,
+      skipped: 0,
+      markerMismatch: 0,
+      coveredIds: ['55'],
+    };
   }
 }
 
@@ -71,7 +79,8 @@ describe('crm-suppliers-link: только привязка', () => {
   });
 
   test('лишний аргумент отвергается', async () => {
-    const code = await runCrmLinkCommand(['--all'], build(new FakeStore(), new FakeCrm()), () => {});
+    const deps = build(new FakeStore(), new FakeCrm());
+    const code = await runCrmLinkCommand(['--all'], deps, () => {});
     expect(code).toBe(1);
   });
 });
