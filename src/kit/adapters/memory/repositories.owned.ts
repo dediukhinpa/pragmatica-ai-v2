@@ -229,6 +229,10 @@ export class MemorySupplierRepository implements SupplierRepository {
       ...(card.webMarks === undefined
         ? {}
         : { webMarks: card.webMarks.map((mark) => ({ ...mark })) }),
+      // Как в базе: запись карточки столбец связи не меняет, прежнее значение остаётся.
+      ...((card.bitrixCompanyId ?? existing?.parts.bitrixCompanyId) === undefined
+        ? {}
+        : { bitrixCompanyId: card.bitrixCompanyId ?? existing?.parts.bitrixCompanyId }),
     };
     const record = { supplier, parts: cloneParts(parts) };
     this.items.set(card.id, record);

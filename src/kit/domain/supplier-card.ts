@@ -204,6 +204,13 @@ export interface SupplierCard
    * действуют, пока значение поля то же (`liveWebMarks`).
    */
   webMarks?: WebMark[] | undefined;
+  /**
+   * Компания этого поставщика в Битрикс24 (задача 201, столбец `bitrix_company_id`): id в CRM.
+   * Нет - поставщика нет в Битриксе или связь не установлена. Ставит только привязка по ИНН
+   * задачи `suppliers.crm-sync`; запись карточки это поле не меняет. Ссылка строится из id и
+   * адреса портала при показе, в базе она не хранится.
+   */
+  bitrixCompanyId?: string | undefined;
 }
 
 /** Необязательные поля расположения и оценки карточки (разд. 10.7 и 10.9 ТЗ). */
@@ -619,6 +626,8 @@ export interface SupplierCardParts extends SupplierAssessmentParts, SupplierFull
   source?: SupplierCardSource | undefined;
   /** Пометки «из интернета, не проверено» у сайта и срока (patch-172, `liveWebMarks`). */
   webMarks?: WebMark[] | undefined;
+  /** Компания в Битрикс24 (задача 201): см. `SupplierCard.bitrixCompanyId`. */
+  bitrixCompanyId?: string | undefined;
 }
 
 /**

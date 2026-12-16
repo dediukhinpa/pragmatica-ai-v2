@@ -10,6 +10,7 @@ import type {
   WorkflowStateStore,
 } from '@business-ai/core';
 import type { PriceRepository, SupplierRepository } from '../../kit/ports/repositories.owned';
+import type { BitrixCompanyReader } from './bitrix-company-port';
 import type { FormWorkbookBuilder } from './update-form-workbook';
 
 /**
@@ -43,6 +44,11 @@ export interface SupplierCardsDeps {
    * `suppliers.confirm_card`, что и кнопка. Нет политики - такая запись запрещена.
    */
   access?: AccessPolicy | undefined;
+  /**
+   * Чтение компании Битрикс24 по связи карточки (задача 201): юрлица и реквизиты в момент
+   * вопроса, только чтение. Нет - инструмент отвечает not_configured.
+   */
+  bitrixCompany?: BitrixCompanyReader | undefined;
   /** Сбой побочной записи (аудит) не роняет нажатие: только метка в журнал. */
   log?: ((event: string, fields?: Record<string, string | number | boolean>) => void) | undefined;
 }

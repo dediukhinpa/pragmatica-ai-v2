@@ -10,6 +10,7 @@ import {
 } from '../../kit/domain/shortlist-profile';
 import type { SupplierCard } from '../../kit/domain/supplier-card';
 import { offerKindFit, type OfferKindPair } from './contract-offer-kind';
+import { bitrixCompanyUrl } from '../shared/bitrix-link';
 import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './deps';
 import { detectShortlistKinds, shortlistRowKinds } from '../../shortlist-supplier-kinds';
 
@@ -25,7 +26,7 @@ import { detectShortlistKinds, shortlistRowKinds } from '../../shortlist-supplie
 type KindDetectDeps = Partial<Pick<OrderCalcDeps, 'prices' | 'clock' | 'supplierCards'>>;
 
 /** Модель подбора контрактных предложений по виду (patch-145); нет - только правило слов. */
-type OfferKindDeps = Partial<Pick<OrderCalcDeps, 'contractOfferKind'>>;
+type OfferKindDeps = Partial<Pick<OrderCalcDeps, 'contractOfferKind' | 'bitrixPortalUrl'>>;
 
 /** Поля формы заявки, в которых названа технология нанесения (по видам заявок). */
 const TECHNOLOGY_FIELDS = ['personalization_tech', 'application_method', 'tech_colors'] as const;
@@ -95,9 +96,20 @@ export async function withSupplierProfiles(
       const offerings = matchOfferings(card?.offerings ?? [], wanted, kindFit).filter(
         (offering) => kinds.includes(offering.kind),
       );
+      // Задача 201: метка Битрикса только у тех, чью карточку прочитали (нет id - «нет в Битриксе»).
+      const bitrixUrl = bitrixCompanyUrl(deps.bitrixPortalUrl, card?.bitrixCompanyId);
       return {
         ...rest,
         ...row,
+        ...(card === undefined
+          ? {}
+          : {
+              inBitrix: card.bitrixCompanyId !== undefined,
+              ...(card.bitrixCompanyId === undefined
+                ? {}
+                : { bitrixCompanyId: card.bitrixCompanyId }),
+              ...(bitrixUrl === undefined ? {} : { bitrixUrl }),
+            }),
         ...(offerings.length === 0 ? {} : { offerings }),
         ...(kinds.includes('branding') && !technologyKnown
           ? { technologyMissing: true as const }

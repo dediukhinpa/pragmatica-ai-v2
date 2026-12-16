@@ -45,7 +45,9 @@ import { buildBackgroundCommands, buildCrmRunner } from '../background-wiring';
 import { HttpSignatoryInflector } from '../adapters/http-signatory-inflector';
 import { dealRequestsOf } from '../adapters/deal-request-ports';
 import { contractorsOf } from '../adapters/contractor-ports';
+import { crmSupplierPortsOf } from '../adapters/crm-supplier-ports';
 import { newSupplierCardsOf } from '../adapters/supplier-new-cards';
+import { bitrixPortalOrigin } from '../agents/shared/bitrix-link';
 import { PlatformBackedCrm } from '../adapters/platform-crm';
 import { XlsxFormWorkbook } from '../adapters/xlsx-form-workbook';
 import { projectWebPageReader } from '../adapters/decoding-web-page-reader';
@@ -425,6 +427,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // Прямой читатель сайтов платформы - со своим транспортом, распаковывающим gzip/deflate/br
   // (patch-142, п.4б): те же таймаут и предел байт, защита адреса платформенная.
   const webPageReader = projectWebPageReader(services.webPageReader, config.webPageFetch);
+  const bitrixPortalUrl = bitrixPortalOrigin(config.bitrix24?.webhookUrl);
   const orderCalc: OrderCalcDeps = {
     requests: own.requests,
     suppliers: own.suppliers,
@@ -445,6 +448,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     shortlistAttachEnabled: project.SHORTLIST_ATTACH_ENABLED === 'true',
     shortlistXlsxEnabled: project.SHORTLIST_XLSX_ENABLED === 'true',
     senderTrust: services.mailSenderTrust,
+    // Задача 201: ссылки на компании Битрикс24 в шорт-листе - от хоста вебхука; нет - без ссылки.
+    ...(bitrixPortalUrl === undefined ? {} : { bitrixPortalUrl }),
     ...shared,
   };
   const siteExport: SiteExportDeps = {
@@ -637,6 +642,12 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     },
     botFileAgentIds,
   };
+}
+
+/** Читатель компаний Битрикс24 для карточек поставщиков; портала нет - пустой объект. */
+function bitrixCompanyDepsOf(ctx: Context): Pick<SupplierCardsDeps, 'bitrixCompany'> {
+  const cards = crmSupplierPortsOf(ctx.ports.extra)?.cards;
+  return cards === undefined ? {} : { bitrixCompany: cards };
 }
 
 /** Порты проекта, нужные частям сборки. */
@@ -974,6 +985,8 @@ function wireSupplierCards(
     clock: services.clock,
     state: services.state,
     pairNotes: services.pairNotes ?? own.pairNotes,
+    // Задача 201: юрлица и реквизиты из Битрикса в момент вопроса; нет портала - не задано.
+    ...bitrixCompanyDepsOf(ctx),
     audit: services.audit,
     // Цены нужны инструментам карточек (перенос и сверка прайса).
     prices: own.prices,
