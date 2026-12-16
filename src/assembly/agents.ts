@@ -72,6 +72,7 @@ import { configureModelBusyRetry, installModelBusyRetry } from './model-busy-ret
 import { HttpDocumentFormsClient } from '../document-forms-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { configureSuspendedRelease } from './suspended-thread-release';
+import { watchChatFailures } from '../chat-failure-watch';
 import { configureFillReportGuard } from './fill-report-guard';
 import { withPriceCopyTools } from './price-copy-tools';
 import { RepeatCallGuard } from './repeat-call-guard';
@@ -309,6 +310,13 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // Ответ, не принятый порталом с трёх попыток насоса, досылается позже (patch-186).
   applyChatReplyRedelivery(services.chat, services.log);
   configureSuspendedRelease({ log: services.log });
+  // patch-199: сообщение сотрудника с отказом - событие журнала; повтор подряд - сообщение
+  // оператору в тред владельца.
+  watchChatFailures(services.audit, {
+    log: services.log,
+    alertOperator: (text, key) =>
+      services.chat.reply(config.agents.ownerThreadId, { text }, key),
+  });
   configureEmptyReplyGuard({
     enabled: project.EMPTY_REPLY_GUARD_ENABLED === 'true',
     log: services.log,
@@ -594,6 +602,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     timezone: project.BUSINESS_TIMEZONE,
     orderDigestOpenMaxDays: project.ORDER_DIGEST_OPEN_MAX_DAYS,
     monitoringEnabled: config.agents.monitoringEnabled,
+    threadHealth: pragmatikaPortsOf(ctx.ports.extra).threadHealth,
     priceDiskSyncEnabled: project.PRICE_DISK_SYNC_ENABLED === 'true',
     priceDiskInitialImportEnabled: project.PRICE_DISK_INITIAL_IMPORT_ENABLED === 'true',
     conversationHistory: ctx.services.conversationHistory,

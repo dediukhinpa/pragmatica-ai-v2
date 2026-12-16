@@ -2396,6 +2396,10 @@ measure() {
     -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro" \
     -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro" \
     -v "$SRC/src/assembly/site-failure-salvage.ts:/app/project/src/assembly/site-failure-salvage.ts:ro" \
+    -v "$SRC/src/chat-failure-watch.ts:/app/project/src/chat-failure-watch.ts:ro" \
+    -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro" \
+    -v "$SRC/src/schedules.ts:/app/project/src/schedules.ts:ro" \
+    -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2809,6 +2813,10 @@ measure() {
     -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro" \
     -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro" \
     -v "$SRC/src/assembly/site-failure-salvage.ts:/app/project/src/assembly/site-failure-salvage.ts:ro" \
+    -v "$SRC/src/chat-failure-watch.ts:/app/project/src/chat-failure-watch.ts:ro" \
+    -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro" \
+    -v "$SRC/src/schedules.ts:/app/project/src/schedules.ts:ro" \
+    -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
 }
@@ -3177,6 +3185,10 @@ MOUNTS=(
   -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro"
   -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro"
   -v "$SRC/src/assembly/site-failure-salvage.ts:/app/project/src/assembly/site-failure-salvage.ts:ro"
+  -v "$SRC/src/chat-failure-watch.ts:/app/project/src/chat-failure-watch.ts:ro"
+  -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro"
+  -v "$SRC/src/schedules.ts:/app/project/src/schedules.ts:ro"
+  -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro"
 )
 measure before-9 "${EVAL[@]}"
 measure after-147 "${EVAL[@]}" "${MOUNTS[@]}" -e SUPPLIER_DIGEST_AGENTIC=true

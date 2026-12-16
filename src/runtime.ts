@@ -6,6 +6,7 @@ import type { CrmContractorsReader } from './crm-contractors';
 import type { CrmSuppliersRunner } from './crm-suppliers-run';
 import type { OrderCalcDeps } from './agents/order-calc';
 import type { PricesDeps } from './agents/prices';
+import type { ThreadHealthStore } from './thread-health';
 import type { SupplierCardButtons } from './agents/suppliers/card-approval';
 import type { SupplierCardsDeps } from './agents/suppliers/deps';
 import type { SupplierMailProposalsOptions } from './agents/suppliers/mail-proposals';
@@ -80,6 +81,8 @@ export interface PragmatikaRuntime {
    * `SUPPLIER_AUTO_ENRICH_ENABLED=true`: без него задача из очереди ничего не делает.
    */
   autoEnrich?: AutoEnrichDeps | undefined;
+  /** Самоисцеление застрявших тредов (patch-199); нет - обязанность не подключена. */
+  threadHealth?: ThreadHealthStore | undefined;
 }
 
 /** Один процесс - одно приложение: последняя сборка и есть действующая. */

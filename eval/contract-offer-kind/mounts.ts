@@ -248,6 +248,10 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/assembly/model-format-retry.ts',
   'src/assembly/model-stream-diag.ts',
   'src/assembly/site-failure-salvage.ts',
+  'src/chat-failure-watch.ts',
+  'src/runtime.ts',
+  'src/schedules.ts',
+  'src/thread-health.ts',
 ];
 
 /** Корень проекта в образе app. */
