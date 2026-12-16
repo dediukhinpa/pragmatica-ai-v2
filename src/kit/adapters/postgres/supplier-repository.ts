@@ -205,6 +205,7 @@ const CARD_COLUMNS = `id, name, email, contact_name, inn, kpp, ogrn, legal_addre
   to_jsonb(regions)::text AS regions, payment_terms, delivery_terms, min_batch, lead_time,
   discounts, created_by, updated_by, source, production_city, address, strengths, weaknesses,
   defect_rate_percent, created_at, updated_at, web_marks::text AS web_marks,
+  bitrix_company_id::text AS bitrix_company_id,
   ${FULL_SELECT_COLUMNS}`;
 
 const COLUMNS = `id, name, email, contact_name, inn, kpp, ogrn, legal_address, bank_name, bik,
@@ -718,6 +719,11 @@ function readWebMarks(raw: unknown): WebMark[] {
   }
 }
 
+/** Id компании Битрикс24 из столбца `bitrix_company_id` (цифры); нет или неверный - не задан. */
+function bitrixIdOf(raw: unknown): string | undefined {
+  return typeof raw === 'string' && /^[0-9]+$/u.test(raw) ? raw : undefined;
+}
+
 async function loadCards(db: PgClient, ids: readonly string[]): Promise<SupplierCard[]> {
   if (ids.length === 0) return [];
   const idList = jsonParam(ids);
@@ -728,6 +734,8 @@ async function loadCards(db: PgClient, ids: readonly string[]): Promise<Supplier
   const supplierRows = parseRows(cardRow, rawRows);
   const fullById = new Map<string, SupplierFullParts>();
   for (const raw of rawRows) fullById.set(String(raw['id']), readFullColumns(raw));
+  const rawById = new Map<string, Record<string, unknown>>();
+  for (const raw of rawRows) rawById.set(String(raw['id']), raw);
   const marksById = new Map<string, WebMark[]>();
   for (const raw of rawRows) marksById.set(String(raw['id']), readWebMarks(raw['web_marks']));
   const lists = await loadFullLists(db, idList);
@@ -787,7 +795,12 @@ async function loadCards(db: PgClient, ids: readonly string[]): Promise<Supplier
     };
     const card = toCard(row, contacts.get(id) ?? [], notes.get(id) ?? [], full);
     const marks = marksById.get(id) ?? [];
-    cards.push(marks.length === 0 ? card : { ...card, webMarks: marks });
+    const bitrixCompanyId = bitrixIdOf(rawById.get(id)?.['bitrix_company_id']);
+    cards.push({
+      ...card,
+      ...(marks.length === 0 ? {} : { webMarks: marks }),
+      ...(bitrixCompanyId === undefined ? {} : { bitrixCompanyId }),
+    });
   }
   return cards;
 }

@@ -21,6 +21,7 @@ import {
   type CardEditChanges,
 } from '../../kit/domain/supplier-registry';
 import { regroupByLocation } from '../../kit/domain/shortlist-compare';
+import { isDomainError } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
 import { recordWorkOwner, resolveRecipientThread, stableHash } from '@business-ai/core';
 import { workSubject } from '../shared/work-owner.owned';
@@ -79,6 +80,11 @@ interface BuildShortlistInput {
    * запросом. Нет - все источники, как раньше.
    */
   source?: OnlySource | undefined;
+  /**
+   * Только поставщики, у которых есть компания в Битрикс24 (задача 201): «только из Битрикса».
+   * Остальные кандидаты (без связи, из интернета и канала) в подбор не берутся.
+   */
+  bitrixOnly?: boolean | undefined;
 }
 /**
  * Источники, которыми сотрудник может ограничить первый поиск (patch-155). `base` - только
@@ -127,6 +133,8 @@ interface BuildShortlistOutput {
   cardSaveSuggestions?: Array<{ supplierId: string; changes: CardSaveChanges }> | undefined;
   /** Шорт-лист только из этого источника (patch-155); нет - из всех. */
   source?: OnlySource | undefined;
+  /** Замечания к сборке (обрезанное название, ограничение «только из Битрикса»). */
+  warnings?: string[] | undefined;
   /** Запрошенный источник не подключён или недоступен: честно сказать, предложить другие. */
   sourceUnavailable?: boolean | undefined;
   /** Пометки об источниках, которые не дали результата: недоступны или не запрашивались. */
@@ -272,6 +280,9 @@ export const buildShortlist = defineTool<
     "source - только если сотрудник просит искать в одном источнике: 'telegram' («найди в " +
     "тг-канале …»), 'web' («найди в интернете …»), 'base' («шорт-лист из базы», «только по " +
     'базе» - без интернета и канала); тогда шорт-лист только из него. ' +
+    'bitrixOnly=true - если сотрудник просит «только из Битрикса», «из Битрикс24», «компании ' +
+    'из CRM»: в подбор берутся только поставщики базы, у которых есть компания в Битрикс24 ' +
+    '(связь по ИНН); без неё, из интернета и канала - нет (в warnings сколько оставлено). ' +
     'sourceUnavailable=true - источник не подключён: скажи честно, предложи ' +
     'нашу базу или другой источник.',
   inputSchema: z.object({
@@ -285,6 +296,7 @@ export const buildShortlist = defineTool<
     location: z.string().trim().min(1).max(LOCATION_INPUT_MAX_LENGTH).optional(),
     supplyKindHint: z.enum(REQUEST_SUPPLY_KINDS).optional(),
     source: z.enum(ONLY_SOURCES).optional(),
+    bitrixOnly: z.boolean().optional(),
   }),
   outputSchema: z.object({
     requestId: z.string(),
@@ -380,6 +392,9 @@ export const buildShortlist = defineTool<
         request?.items.map((item) => item.name) ?? [],
       ),
     );
+    // Задача 201: «только из Битрикса» - кандидаты без связи с компанией отбрасываются до слияния
+    // (иначе места шорт-листа заняли бы поставщики вне Битрикса). Названные сотрудником остаются.
+    const scoped = input.bitrixOnly === true ? await keepBitrixCandidates(deps, results) : undefined;
     // Поля формы нужны до слияния: «обязательно в X» из них задаёт локацию (order/2466).
     const completeness = await loadCompleteness(deps, input.requestId);
     const place = shortlistPlaceOf(
@@ -395,10 +410,11 @@ export const buildShortlist = defineTool<
     const rejectedIds = new Set(rejectedList.map((item) => item.id));
     const externalId = (normalized: string): string =>
       `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`;
+    const inScope = scoped?.results ?? results;
     const allowed =
       rejectedIds.size === 0
-        ? results
-        : results.map((result) => ({
+        ? inScope
+        : inScope.map((result) => ({
             ...result,
             candidates: result.candidates.filter(
               (candidate) =>
@@ -454,10 +470,12 @@ export const buildShortlist = defineTool<
     const namedNames = (input.namedSuppliers ?? []).map((name) =>
       name.slice(0, NAMED_SUPPLIER_MAX_LENGTH).trim(),
     );
-    const warnings =
-      namedNames.some((name, index) => name !== input.namedSuppliers?.[index])
+    const warnings = [
+      ...(namedNames.some((name, index) => name !== input.namedSuppliers?.[index])
         ? [`название поставщика длиннее ${NAMED_SUPPLIER_MAX_LENGTH} знаков обрезано: проверьте`]
-        : [];
+        : []),
+      ...(scoped === undefined ? [] : [scoped.note]),
+    ];
     const named =
       namedNames.length === 0
         ? undefined
@@ -601,6 +619,53 @@ export const buildShortlist = defineTool<
     };
   },
 });
+
+/**
+ * «Только из Битрикса» (задача 201): оставить кандидатов базы, у чьей карточки есть компания в
+ * Битрикс24. Карточки читаются пачкой; сбой чтения - не отбрасывать всё молча, а оставить список
+ * как есть с честным замечанием. Кандидаты без id базы (интернет, канал) отбрасываются.
+ */
+async function keepBitrixCandidates(
+  deps: OrderCalcDeps,
+  results: readonly SourceResult[],
+): Promise<{ results: SourceResult[]; note: string }> {
+  const ids = [
+    ...new Set(
+      results.flatMap((result) =>
+        result.candidates
+          .map((candidate) => candidate.supplierId)
+          .filter((id): id is string => id !== undefined),
+      ),
+    ),
+  ];
+  let linked: ReadonlySet<string>;
+  try {
+    const cards = ids.length === 0 ? [] : await deps.suppliers.getCards(ids);
+    linked = new Set(
+      cards.filter((card) => card.bitrixCompanyId !== undefined).map((card) => card.id),
+    );
+  } catch (error) {
+    deps.log?.('shortlist_bitrix_only_failed', {
+      code: isDomainError(error) ? error.code : 'unexpected',
+    });
+    return {
+      results: [...results],
+      note: 'Связь с Битриксом проверить не удалось: список не ограничен Битриксом.',
+    };
+  }
+  const before = results.reduce((sum, result) => sum + result.candidates.length, 0);
+  const kept = results.map((result) => ({
+    ...result,
+    candidates: result.candidates.filter(
+      (candidate) => candidate.supplierId !== undefined && linked.has(candidate.supplierId),
+    ),
+  }));
+  const after = kept.reduce((sum, result) => sum + result.candidates.length, 0);
+  return {
+    results: kept,
+    note: `Только из Битрикса: оставлено кандидатов ${after} из ${before}.`,
+  };
+}
 
 /**
  * Поля ответа для шорт-листа одного источника (patch-155). Источник не подключён (канал

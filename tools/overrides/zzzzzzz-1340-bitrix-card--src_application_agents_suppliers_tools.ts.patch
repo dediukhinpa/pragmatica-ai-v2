@@ -1,0 +1,18 @@
+--- src/application/agents/suppliers/tools.ts
++++ src/application/agents/suppliers/tools.ts
+@@ -1,6 +1,7 @@
+ import type { AnyToolDefinition } from '@business-ai/core';
+ import { createSupplierFromAttachment } from './attachment-create';
+ import { confirmSupplierRequest } from './card-decision';
++import { readBitrixCompanyCard } from './bitrix-company';
+ import { classifySupplier } from './classify-supplier';
+ import { exportSuppliers } from './export-suppliers';
+ import { enrichSupplierCard } from './enrich-card-tool';
+@@ -36,6 +37,7 @@
+ export function supplierCardsTools(): AnyToolDefinition[] {
+   return [
+     findSupplierCard,
++    readBitrixCompanyCard,
+     prepareSupplierCard,
+     createSupplierFromAttachment,
+     enrichSupplierCard,

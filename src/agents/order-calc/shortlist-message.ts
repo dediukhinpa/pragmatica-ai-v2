@@ -139,6 +139,8 @@ interface ShowOptions {
 const DEFAULT_SHOW: ShowOptions = { view: FULL_VIEW, moreInFile: false, forModel: false };
 
 const IN_FILE_NOTE = 'в файле Excel';
+/** Подпись поля связи с Битриксом (задача 201). */
+const BITRIX_LABEL = 'Битрикс24';
 /** Пометки сокращённой строки: про файл - только если он будет. */
 export const SHORTENED_IN_FILE_NOTE = `показано не всё, остальное ${IN_FILE_NOTE}`;
 export const SHORTENED_NOTE = 'показано не всё: сообщение ограничено по длине';
@@ -1079,6 +1081,14 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
   add('Срок', required(leadTimeText(entry, forModel, '\n')));
   add('Контакты', required(contactsText(entry) || webContactsText(entry)));
   add('Вид', kindsText(entry.kinds, entry.kindUndetermined));
+  // Задача 201: метка связи с Битриксом (только у поставщиков из базы, чью карточку прочитали).
+  if (entry.inBitrix !== undefined) {
+    add(
+      BITRIX_LABEL,
+      entry.inBitrix ? 'в Битрикс24' : 'нет в Битрикс24',
+      entry.bitrixUrl === undefined ? {} : { link: entry.bitrixUrl },
+    );
+  }
   const kinds = entry.kinds ?? [];
   // Артикулы - у готовой продукции, а строки прайса - у любого поставщика: это его товары с
   // ценами, и без «Стоимости» они иначе пропали бы из строки.
@@ -1168,7 +1178,12 @@ export function entryLines(
   const header = `${bold(`${index + 1}. Поставщик: ${entry.name}`)} (${sources})${notes}`;
   const body = entryFields(entry, show).map((field) => {
     // Пункты многострочного значения стоят с отступом под своей подписью.
-    const value = field.value.replaceAll('\n', '\n     ');
+    // В текстовом откате кликабельной ссылки нет: адрес компании Битрикса идёт в самой строке.
+    const shown =
+      field.label === BITRIX_LABEL && field.link !== undefined
+        ? `${field.value}: ${field.link}`
+        : field.value;
+    const value = shown.replaceAll('\n', '\n     ');
     if (field.label === '') return `   ${value}`;
     return `   ${field.label}:${value.startsWith('\n') ? '' : ' '}${value}`;
   });

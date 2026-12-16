@@ -4,8 +4,11 @@
  */
 
 import type { Bitrix24PortalClient, PgClient } from '@business-ai/adapters';
+import type { BitrixCompanyReader } from '../agents/suppliers/bitrix-company-port';
 import type { CrmSuppliers } from '../kit/ports/crm-suppliers';
 import type { CompanyTypeReader } from '../supplier-types-bitrix';
+import { bitrixPortalOrigin } from '../agents/shared/bitrix-link';
+import { Bitrix24CompanyCards } from './bitrix24-company-card';
 import { Bitrix24CompanyTypes, DEFAULT_COMPANY_CATEGORY } from './bitrix24-company-types';
 import { Bitrix24CrmSuppliers, type Bitrix24SupplierMarker } from './bitrix24-crm-suppliers';
 import { PostgresRunLock, type RunLock } from './run-lock';
@@ -22,6 +25,8 @@ export class CrmSupplierPorts {
     readonly lock: RunLock,
     /** Поля и значения типов компаний: для разовой разметки типов поставщиков (08.12.2026). */
     readonly types?: CompanyTypeReader,
+    /** Чтение компании «по требованию» (задача 201): юрлица и реквизиты в момент вопроса. */
+    readonly cards?: BitrixCompanyReader,
   ) {}
 }
 
@@ -35,7 +40,7 @@ export interface CrmSupplierMarkerConfig {
 export interface CrmSupplierPortsEnv {
   portal: { portal: Bitrix24PortalClient } | undefined;
   db: Pick<PgClient, 'query'>;
-  config: { project: CrmSupplierMarkerConfig };
+  config: { project: CrmSupplierMarkerConfig; bitrix24?: { webhookUrl: string } | undefined };
 }
 
 /** Признаки «поставщик»: сначала воронка (основной раздел), затем тип компании. */
@@ -63,7 +68,15 @@ export function buildCrmSupplierPorts(env: CrmSupplierPortsEnv): Record<string, 
   }
   const types = new Bitrix24CompanyTypes(env.portal.portal.client, [...categories]);
   return {
-    [CRM_SUPPLIERS_PORTS_KEY]: new CrmSupplierPorts(crm, new PostgresRunLock(env.db), types),
+    [CRM_SUPPLIERS_PORTS_KEY]: new CrmSupplierPorts(
+      crm,
+      new PostgresRunLock(env.db),
+      types,
+      new Bitrix24CompanyCards(
+        env.portal.portal.client,
+        bitrixPortalOrigin(env.config.bitrix24?.webhookUrl),
+      ),
+    ),
   };
 }
 
