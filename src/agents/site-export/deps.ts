@@ -18,6 +18,7 @@ import type { ConversationHistoryHost } from '@business-ai/core';
 import type { CreateFileHost } from '@business-ai/core';
 import type { ChatAttachmentsHost } from '../order-calc/read-chat-attachments';
 import type { DataScriptHost } from '@business-ai/core';
+import type { PricesDeps } from '../prices/deps';
 import type { SupplierCardsDeps } from '../suppliers/deps';
 import type { WebSearchHost } from '@business-ai/core';
 import { resolveRecipientThread } from '@business-ai/core';
@@ -99,6 +100,12 @@ export interface SiteExportDeps extends
    * орфография не правится, а описание длиннее предела возвращается агенту на сокращение.
    */
   textEditor?: SiteTextEditor | undefined;
+  /**
+   * Зависимости агента прайсов, нужные общему открывателю источников (`openPriceSource`):
+   * диск, файлы от сотрудников, разбор с кэшем. Для transferTemplateRows по `path`; файлы чата
+   * читаются без них. Нет - перенос по path отвечает отказом (чат работает).
+   */
+  priceSources?: PricesDeps | undefined;
 }
 
 /**
