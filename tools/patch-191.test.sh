@@ -464,7 +464,7 @@ print(json.dumps(open(sys.argv[1], encoding="utf-8").read().splitlines()))' "$ST
         body="$(cat)"
         [[ "${STUB_DOWN_FAIL:-0}" != 1 ]] || { echo "ERROR: down" >&2; exit 1; }
         if grep -qE '^ *DELETE FROM schema_migrations' <<<"$body"; then
-          sed -i '/^app\/029_/d' "$STUB/applied"
+          sed -i '/^app\/030_/d' "$STUB/applied"
         fi ;;
       *" psql "*"pg_database_size"*) echo "${STUB_DB_SIZE:-10485760}" ;;
       *" psql "*"count(*) FROM schema_migrations"*)
@@ -619,6 +619,8 @@ printf -- '-- 027\nSELECT 1;\n' >"$GOLDEN_ROOT/db/app/027_supplier_types_places_
 printf -- '-- 027 down\nSELECT 1;\n' >"$GOLDEN_ROOT/db/app/rollback/027_down.sql"
 printf -- '-- 028\nSELECT 1;\n' >"$GOLDEN_ROOT/db/app/028_supplier_other_type_pricing.sql"
 printf -- '-- 028 down\nSELECT 1;\n' >"$GOLDEN_ROOT/db/app/rollback/028_down.sql"
+printf -- '-- 029\nSELECT 1;\n' >"$GOLDEN_ROOT/db/app/029_supplier_web_marks.sql"
+printf -- '-- 029 down\nSELECT 1;\n' >"$GOLDEN_ROOT/db/app/rollback/029_down.sql"
 printf 'old\tnew\n' >"$GOLDEN_ROOT/db/legacy-map.tsv"
 chmod 640 "$GOLDEN_ROOT"/db/app/*.sql
 printf 'POSTGRES_USER=pragmatika\nPSEUDONYMIZER_KEY=%s\nPSEUDONYMIZER_API_TOKEN=%s\n' \
@@ -736,7 +738,7 @@ reset_stand() { # бой «после patch-190», пакет как собра�
   : >"$STUB/missing"
   : >"$STUB/shellenv.log"
   printf '%s\n' app/026_knowledge_scope_compat app/027_supplier_types_places_offerings \
-    app/028_supplier_other_type_pricing >"$STUB/applied"
+    app/028_supplier_other_type_pricing app/029_supplier_web_marks >"$STUB/applied"
   reset_pkg
 }
 drop_container() { # drop_container <имя>
@@ -1187,8 +1189,8 @@ assert "токен MAX: значение не печатается" "! out_has m
 stand_refuse dbapplied "030 уже в учёте" "$MIG уже в учёте" 'echo "$MIG" >>"$STUB/applied"'
 stand_refuse dbfile "файл 030 уже в дереве миграций" "в дереве миграций боя уже есть" \
   'echo "SELECT 1;" >"$LIVE_ROOT/db/$MIG.sql"'
-stand_refuse dbneighbor "нет 028 в дереве миграций" "в дереве миграций боя нет" \
-  'rm "$LIVE_ROOT/db/app/028_supplier_other_type_pricing.sql"'
+stand_refuse dbneighbor "нет 029 в дереве миграций" "в дереве миграций боя нет" \
+  'rm "$LIVE_ROOT/db/app/029_supplier_web_marks.sql"'
 stand_refuse dbpending "у боя есть ожидающая миграция" "боевым деревом ожидает" \
   "sed -i '/^app\/028_/d' \"\$STUB/applied\""
 STUB_PLAN_FAIL=1 stand_refuse dbplan "migrate --plan не отработал" "боевым деревом не отработал"
