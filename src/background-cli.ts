@@ -1,3 +1,4 @@
+import { runCrmLinkCommand } from './crm-suppliers-link-command';
 import {
   MemoryChatChannel,
   MemoryCrm,
@@ -66,6 +67,8 @@ import { pragmatikaRuntime } from './runtime';
  *   дампа до чистки на stdin, текущая база только читается (patch-137);
  * - `crm-suppliers-mark-reported` - отметить текущие расхождения с CRM показанными перед
  *   включением ночного прохода: пробный проход, без `--apply` только числа (patch-139);
+ * - `crm-suppliers-link` - только привязка поставщиков к компаниям Битрикс24 по ИНН (задача 201):
+ *   портал читается, пишется один столбец `bitrix_company_id`, только с `--apply`;
  * - `supplier-addresses-to-locations` - перенос прежних адреса и сведений для транспортных
  *   компаний в «Адреса»: без `--apply` сухой прогон, запись - после бэкапа (patch-148).
  *
@@ -84,7 +87,9 @@ const TYPES_COMMAND = 'supplier-types-bitrix';
 /** Команды, для которых собирается портал Bitrix24. */
 /** Отметка текущих расхождений показанными (patch-139): тот же проход, что у `CRM_COMMAND`. */
 const MARK_COMMAND = 'crm-suppliers-mark-reported';
-const PORTAL_COMMANDS: readonly string[] = [CRM_COMMAND, TYPES_COMMAND, MARK_COMMAND];
+/** Только привязка поставщиков к Битриксу по ИНН (задача 201); без `--apply` пробная. */
+const LINK_COMMAND = 'crm-suppliers-link';
+const PORTAL_COMMANDS: readonly string[] = [CRM_COMMAND, TYPES_COMMAND, MARK_COMMAND, LINK_COMMAND];
 /**
  * Файл соответствия слитых карточек (patch-137): нужна только база, приложение не собирается
  * (команда не пишет ни в базу, ни в чат и не трогает почту).
@@ -99,6 +104,7 @@ export const BACKGROUND_COMMAND_NAMES = [
   TYPES_COMMAND,
   MERGED_MAP_COMMAND,
   MARK_COMMAND,
+  LINK_COMMAND,
   ADDRESS_TRANSFER_COMMAND,
 ] as const;
 
@@ -155,6 +161,23 @@ async function runCrmMark(
     return CRM_EXIT_ERROR;
   }
   return runCrmMarkCommand(args, { runner, state, clock: { now: () => new Date() } }, print);
+}
+
+async function runCrmLink(
+  argv: readonly string[],
+  commands: BackgroundCommands,
+  env: BackgroundCommandEnv,
+  print: (line: string) => void,
+): Promise<number> {
+  if (!env.bitrix24Configured) {
+    print('не заданы переменные: BITRIX24_WEBHOOK_URL');
+    return CRM_EXIT_ERROR;
+  }
+  if (commands.crmPass === undefined) {
+    print('портал CRM-поставщиков не собран');
+    return CRM_EXIT_ERROR;
+  }
+  return runCrmLinkCommand(argv, commands.crmPass, print);
 }
 
 async function runCrmSync(
@@ -230,6 +253,7 @@ export async function runBackgroundCommand(
   }
   if (name === CRM_COMMAND) return runCrmSync(argv, commands, env, print);
   if (name === MARK_COMMAND) return runCrmMark(argv, commands, env, print);
+  if (name === LINK_COMMAND) return runCrmLink(argv, commands, env, print);
   if (name === TYPES_COMMAND) return runSupplierTypes(argv, env, extraDeps.supplierTypes, print);
   if (name === MERGED_MAP_COMMAND) {
     if (extraDeps.mergedMap === undefined) {

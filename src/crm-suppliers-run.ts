@@ -1,7 +1,9 @@
-import { failureName, type FailureLog } from '@business-ai/core';
+import { failureName, isDomainError, type FailureLog } from '@business-ai/core';
+import type { CrmSuppliersCursor, CrmSuppliersPage } from './kit/ports/crm-suppliers';
 import {
   TapCrmSuppliers,
   linkSuppliersToBitrix,
+  type BitrixLinkOutcome,
   type BitrixLinkStore,
 } from './supplier-bitrix-link';
 import type { RunLock } from './adapters/run-lock';
@@ -9,6 +11,7 @@ import {
   runSupplierCrmPass,
   type SupplierCrmSyncDeps,
   type SupplierCrmSyncOptions,
+  type SupplierCrmStop,
   type SupplierCrmSyncResult,
 } from './agents/suppliers/crm-sync';
 
@@ -37,7 +40,30 @@ export interface CrmSuppliersRunner {
     options: SupplierCrmSyncOptions,
     beforeRun?: () => Promise<boolean>,
   ): Promise<CrmSuppliersRunOutcome>;
+  /**
+   * Только привязка к Битриксу (задача 201): читает список компаний (только чтение портала) и
+   * ставит `bitrix_company_id`; карточки не создаёт и не дополняет, остального не пишет.
+   * Нет у сборок без привязки.
+   */
+  linkOnly?(options: BitrixLinkOnlyOptions): Promise<BitrixLinkOnlyOutcome>;
 }
+
+/** Параметры разовой привязки. */
+export interface BitrixLinkOnlyOptions {
+  /** false - пробный: читает портал и считает, но в базу не пишет. */
+  apply: boolean;
+  signal?: AbortSignal | undefined;
+}
+
+/** Итог разовой привязки. */
+export type BitrixLinkOnlyOutcome =
+  | { status: 'busy' | 'unavailable' }
+  | { status: 'done'; stoppedBy: string; link: BitrixLinkOutcome };
+
+/** Размер порции чтения при разовой привязке (как у прохода). */
+const LINK_ONLY_PAGE = 50;
+/** Пауза между порциями, мс: как у прохода, чтобы не давить на портал. */
+const LINK_ONLY_PAUSE_MS = 1_000;
 
 /** Зависимости запуска. */
 export interface CrmSuppliersRunnerDeps {
@@ -56,10 +82,70 @@ export interface CrmSuppliersRunnerDeps {
   bitrixLink?: BitrixLinkStore | undefined;
 }
 
+/** Прочитать все компании всех проходов через прослойку; причина ранней остановки или `none`. */
+async function readAllCompanies(
+  tap: TapCrmSuppliers,
+  signal: AbortSignal | undefined,
+): Promise<string> {
+  for (const pass of tap.passes) {
+    let after: CrmSuppliersCursor | null = null;
+    for (;;) {
+      if (signal?.aborted === true) return 'cancelled';
+      let page: CrmSuppliersPage;
+      try {
+        page = await tap.listSupplierCompanies({ pass, after, limit: LINK_ONLY_PAGE, signal });
+      } catch (error) {
+        // Сбой портала не роняет команду: привязка по неполному списку не делается.
+        if (isDomainError(error)) return 'portal_failure';
+        throw error;
+      }
+      if (!page.hasMore) break;
+      const next = page.viewedUntil;
+      // Чтение не сдвинулось - выходим, иначе цикл не кончится.
+      if (next === null || (after !== null && next.modifiedAt === after.modifiedAt
+        && next.id === after.id)) return 'budget';
+      after = { modifiedAt: next.modifiedAt, id: next.id };
+      await new Promise((resolve) => setTimeout(resolve, LINK_ONLY_PAUSE_MS));
+    }
+  }
+  return 'none';
+}
+
 /** Собрать запуск прохода. */
 export function createCrmSuppliersRunner(deps: CrmSuppliersRunnerDeps): CrmSuppliersRunner {
   const { pass, lock, missingMaxPercent, log } = deps;
   return {
+    linkOnly: async (options) => {
+      const store = deps.bitrixLink;
+      if (store === undefined) return { status: 'unavailable' };
+      const lease = await lock.acquire(CRM_SUPPLIERS_LOCK, CRM_SUPPLIERS_LOCK_TTL_MS);
+      if (lease === null) {
+        log?.('supplier_crm_sync_busy', {});
+        return { status: 'busy' };
+      }
+      // Блокировку держим на время чтения; продление - как у прохода.
+      const timer = setInterval(() => {
+        lease.renew(CRM_SUPPLIERS_LOCK_TTL_MS).catch(() => undefined);
+      }, deps.renewMs ?? LOCK_RENEW_MS);
+      try {
+        const tap = new TapCrmSuppliers(pass.crm);
+        const stoppedBy = await readAllCompanies(tap, options.signal);
+        // Пробный: «запись» ничего не пишет, но считает, сколько связей поставилось бы.
+        const target: BitrixLinkStore = options.apply
+          ? store
+          : { listPage: (a, l) => store.listPage(a, l), setCompanyId: async () => true };
+        const link = await linkSuppliersToBitrix(
+          tap,
+          { dryRun: false, stoppedBy: stoppedBy as SupplierCrmStop },
+          target,
+          options.apply ? log : undefined,
+        );
+        return { status: 'done', stoppedBy, link };
+      } finally {
+        clearInterval(timer);
+        await lease.release().catch(() => undefined);
+      }
+    },
     run: async (options, beforeRun) => {
       const settings: SupplierCrmSyncOptions = {
         ...options,
