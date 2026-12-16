@@ -119,9 +119,9 @@ describe('сообщение менеджеру: строки поставщик
     const { proposal } = await build();
     const all = lines(buildChoiceMessage(proposal).text);
     const start = all.findIndex((line) => line.includes('Поставщик: Болтик'));
-    const labels = all.slice(start + 1, start + 5).map((line) => line.trim().split(':')[0]);
+    const labels = all.slice(start + 1, start + 6).map((line) => line.trim().split(':')[0]);
     // Элементы п.9: срок и контакты всегда, вид, строки прайса - артикулами.
-    expect(labels).toEqual(['Срок', 'Контакты', 'Вид', 'Артикул 1']);
+    expect(labels).toEqual(['Срок', 'Контакты', 'Вид', 'Битрикс24', 'Артикул 1']);
     expect(all[start + 1]).toContain('Срок: нет данных');
     expect(all[start + 2]).toContain('info@boltik.test');
     // Подпись цены - товар из прайса поставщика, а не позиция заявки
