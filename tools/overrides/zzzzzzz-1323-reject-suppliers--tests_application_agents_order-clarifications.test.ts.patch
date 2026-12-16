@@ -1,0 +1,114 @@
+--- tests/application/agents/order-clarifications.test.ts
++++ tests/application/agents/order-clarifications.test.ts
+@@ -4,7 +4,9 @@
+ import {
+   CLARIFICATIONS_MAX,
+   appendClarification,
++  appendRejectedSuppliers,
+   loadClarifications,
++  loadRejectedSuppliers,
+ } from '../../../src/application/agents/order-calc/request-clarifications';
+ import { saveIntakeRequest } from '../../../src/application/agents/order-calc/save-intake-request';
+ import { searchKnowledgeSuppliers } from '../../../src/application/agents/order-calc/search-sources';
+@@ -12,6 +14,8 @@
+   sourceFromClarifications,
+   sourceNamedIn,
+ } from '../../../src/application/agents/order-calc/supplier-source-intent';
++import { shortlistHeaderLines } from '../../../src/application/agents/order-calc/shortlist-message';
++import { loadProposal } from '../../../src/application/agents/order-calc/state';
+ import { CREATED_AT, CTX } from './support';
+ import { REQUEST_ID, buildOrderDeps, type OrderTestDeps } from './order-support';
+ 
+@@ -166,3 +170,92 @@
+     expect(built.source).toBe('base');
+   });
+ });
++
++describe('отказы сотрудника: «1, 3, 5 - нет вязаных»', () => {
++  const CARDS: ReadonlyArray<readonly [string, string]> = [
++    ['k-1', 'Вязальня'],
++    ['k-2', 'Ёлочка'],
++    ['k-3', 'Модный Дом'],
++  ];
++
++  async function seeded(): Promise<{ deps: OrderTestDeps; requestId: string }> {
++    const deps = await buildOrderDeps({ request: null });
++    const saved = await saveIntakeRequest.execute(
++      { source: 'text', items: [{ name: 'Кружка', quantity: 10, unit: 'шт' }] },
++      deps,
++      THREAD_CTX,
++    );
++    for (const [id, name] of CARDS) {
++      await deps.suppliers.saveCard({
++        id,
++        name,
++        status: 'active',
++        contacts: [],
++        supplies: { categories: [], brands: [], regions: [] },
++        terms: {},
++        notes: [],
++      });
++      await deps.prices.saveImport(
++        id,
++        [{ supplierId: id, productName: 'Кружка', price: 100, currency: 'RUB', date: CREATED_AT }],
++        `seed-${id}`,
++      );
++    }
++    return { deps, requestId: saved.requestId };
++  }
++
++  test('хранилище: повтор по id не дублируется', async () => {
++    const deps = await buildOrderDeps({ request: null });
++    await appendRejectedSuppliers(deps, 'r1', [{ id: 'a', name: 'А' }]);
++    const all = await appendRejectedSuppliers(deps, 'r1', [
++      { id: 'a', name: 'А' },
++      { id: 'b', name: 'Б' },
++    ]);
++    expect(all.map((item) => item.id)).toEqual(['a', 'b']);
++    expect(await loadRejectedSuppliers(deps, 'r2')).toEqual([]);
++  });
++
++  test('номера из показанного списка исключаются из повторного подбора, строка «исключены»', async () => {
++    const { deps, requestId } = await seeded();
++    const input = { requestId };
++    await searchKnowledgeSuppliers.execute(input, deps, THREAD_CTX);
++    const first = await buildShortlist.execute(input, deps, THREAD_CTX);
++    expect(first.entries.map((entry) => entry.supplierId).sort()).toEqual(['k-1', 'k-2', 'k-3']);
++    const proposal = await loadProposal(deps, requestId);
++    const names = new Map(proposal?.entries.map((entry) => [entry.supplierId, entry.name]));
++    const rejectedAt = [1, 3].map((number) => proposal?.entries[number - 1]?.supplierId ?? '');
++
++    const feedback = await saveIntakeRequest.execute(
++      { source: 'text', requestId, rejectedNumbers: [1, 3, 99] },
++      deps,
++      THREAD_CTX,
++    );
++    expect(feedback.excluded?.sort()).toEqual(
++      rejectedAt.map((id) => names.get(id) ?? '').sort(),
++    );
++    expect(feedback.warnings?.length).toBe(1);
++
++    await searchKnowledgeSuppliers.execute(input, deps, THREAD_CTX);
++    const second = await buildShortlist.execute(input, deps, THREAD_CTX);
++    const shown = second.entries.map((entry) => entry.supplierId);
++    for (const id of rejectedAt) expect(shown).not.toContain(id);
++    expect(shown).toHaveLength(1);
++    expect(second.excluded?.length).toBe(2);
++    const saved = await loadProposal(deps, requestId);
++    const lines = shortlistHeaderLines(saved as NonNullable<typeof saved>).join('\n');
++    expect(lines).toContain('Исключены по вашему отзыву');
++  });
++
++  test('отказ не трогает другую заявку, а названного сотрудником поставщика не отсеивает', async () => {
++    const { deps, requestId } = await seeded();
++    await appendRejectedSuppliers(deps, requestId, [{ id: 'k-1', name: 'Вязальня' }]);
++    expect(await loadRejectedSuppliers(deps, 'другая-заявка')).toEqual([]);
++    await searchKnowledgeSuppliers.execute({ requestId }, deps, THREAD_CTX);
++    const built = await buildShortlist.execute(
++      { requestId, namedSuppliers: ['Вязальня'] },
++      deps,
++      THREAD_CTX,
++    );
++    expect(built.entries.map((entry) => entry.supplierId)).toContain('k-1');
++  });
++});

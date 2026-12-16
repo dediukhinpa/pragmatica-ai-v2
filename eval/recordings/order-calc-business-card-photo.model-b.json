@@ -19,7 +19,7 @@
         "outputTokens": 15
       },
       "latencyMs": 650,
-      "requestHash": "1f468499ac8b333b943ea194c8b57f937d25b6e24de9c79854de2fc68071def5"
+      "requestHash": "fe861016ae1254f1dde8817c4fabf037374c40bfb23997c009dd1dc596891910"
     },
     {
       "content": "",
@@ -38,7 +38,7 @@
         "outputTokens": 19
       },
       "latencyMs": 650,
-      "requestHash": "a45213dd6898661c746192b71553ba83e23f5cbb309deedd028626d29a3210af"
+      "requestHash": "41a8928d44242ad712007d0aa1ba3273791e999ecd7d05912525d919af704e6b"
     },
     {
       "content": "",
@@ -58,7 +58,7 @@
         "outputTokens": 62
       },
       "latencyMs": 650,
-      "requestHash": "c625b5d9e81792d61c000776657687339aef314ac9cb20aa2d7473c83d98741e"
+      "requestHash": "6540d79279aa2e860fdb9f99b63c8277522d06ca4f7b0f39eafcdf9cbef0a64f"
     },
     {
       "content": "Завёл карточку поставщика по визитке. Проверьте её в общей базе.",
@@ -69,7 +69,7 @@
         "outputTokens": 17
       },
       "latencyMs": 650,
-      "requestHash": "a36f5ea44fd737af8cbd9faa29f9205f274744bf65a04ea86fbf4cfa80a68726"
+      "requestHash": "e7f134dc1af85277361de737768ed5aba8a62e621e58dca4de9037b90e025bb7"
     }
   ],
   "synthetic": true

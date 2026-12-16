@@ -4,6 +4,7 @@ import {
   SUPPLIER_SOURCES,
   hasExactPrice,
   mergeCandidates,
+  normalizeSupplierName,
   type ShortlistProposal,
   type SourceResult,
   type SourceStatus,
@@ -32,7 +33,7 @@ import {
 } from './named-suppliers';
 import { channelCardCandidates, withChannelCards } from '../../channel-cards';
 import { assertOrderOwner } from './order-access';
-import { loadClarifications } from './request-clarifications';
+import { loadClarifications, loadRejectedSuppliers } from './request-clarifications';
 import { sourceFromClarifications } from './supplier-source-intent';
 import { orderShortlistPool, webShownCount } from './shortlist-compare';
 import { loadCompleteness, loadSourceResult, saveProposal } from './state';
@@ -116,6 +117,8 @@ interface BuildShortlistOutput {
   documentHints: number;
   /** Сколько поставщиков исключено из шорт-листа: у карточки статус «не работаем». */
   excludedInactive?: number | undefined;
+  /** Названия поставщиков, исключённых отказами сотрудника по заявке («исключены: ...»). */
+  excluded?: string[] | undefined;
   /**
    * Найденное в интернете для поставщиков базы, которое можно предложить сохранить в карточку
    * (совпало по ИНН или с сайта карточки). `changes` передаётся в `prepareSupplierCardEdit`
@@ -306,6 +309,7 @@ export const buildShortlist = defineTool<
     baseSuppliersWithPrice: z.number().int().nonnegative(),
     documentHints: z.number().int().nonnegative(),
     excludedInactive: z.number().int().positive().optional(),
+    excluded: z.array(z.string()).optional(),
     cardSaveSuggestions: z
       .array(
         z.object({
@@ -385,10 +389,28 @@ export const buildShortlist = defineTool<
       parseLocations(input.location),
     );
     const { locations } = place;
-    const merged = mergeCandidates(results, {
+    // Отказы сотрудника по заявке («1, 3, 5 - нет вязаных»): отклонённые не попадают в отбор.
+    // Названные сотрудником поставщики (`namedSuppliers`) идут отдельно и не отсеиваются.
+    const rejectedList = await loadRejectedSuppliers(deps, input.requestId);
+    const rejectedIds = new Set(rejectedList.map((item) => item.id));
+    const externalId = (normalized: string): string =>
+      `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`;
+    const allowed =
+      rejectedIds.size === 0
+        ? results
+        : results.map((result) => ({
+            ...result,
+            candidates: result.candidates.filter(
+              (candidate) =>
+                !rejectedIds.has(
+                  candidate.supplierId ?? externalId(normalizeSupplierName(candidate.name)),
+                ),
+            ),
+          }));
+    const merged = mergeCandidates(allowed, {
       limit: input.limit,
       locations,
-      externalId: (normalized) => `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`,
+      externalId,
     });
     // Вид запроса решает код (решение 08.12.2026); виды поставщиков пула читаются до отбора,
     // чтобы места шорт-листа доставались нужному виду, а не только показ шёл по виду.
@@ -540,6 +562,9 @@ export const buildShortlist = defineTool<
         ? {}
         : { compared: ordered.compared, orderMethod: ordered.method }),
       supplyKind,
+      ...(rejectedList.length === 0
+        ? {}
+        : { excludedNames: rejectedList.map((item) => item.name) }),
     };
     await saveProposal(deps, proposal);
     return {
@@ -561,6 +586,7 @@ export const buildShortlist = defineTool<
         ? {}
         : { cardSaveSuggestions: saveSuggestions(proposal.entries) }),
       ...(excludedInactive === 0 ? {} : { excludedInactive }),
+      ...(rejectedList.length === 0 ? {} : { excluded: rejectedList.map((item) => item.name) }),
       unavailableSources: statuses
         .filter((item) => item.status !== 'ok')
         .map((item) => ({
