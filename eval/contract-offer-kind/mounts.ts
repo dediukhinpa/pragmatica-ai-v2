@@ -28,6 +28,7 @@ export const KIND_MEASURE_ENTRY = 'eval/contract-offer-kind/measure.ts';
 /** Файлы, изменённые после образа .9 и нужные замеру (пути от корня проекта). */
 export const KIND_MEASURE_FILES: readonly string[] = [
   'src/adapters/bitrix24-company-card.ts',
+  'src/adapters/bitrix24-company-files.ts',
   'src/adapters/bitrix24-crm-suppliers.ts',
   'src/adapters/bitrix24-item-fields.ts',
   'src/adapters/bitrix24-legal-entities-text.ts',

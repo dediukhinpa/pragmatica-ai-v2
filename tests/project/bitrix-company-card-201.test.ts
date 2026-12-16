@@ -149,7 +149,8 @@ describe('Bitrix24CompanyCards: только чтение, два запроса
     };
     const reader = new Bitrix24CompanyCards(client as never, 'https://portal.example.test');
     const found = await reader.read('55');
-    expect(methods).toEqual(['crm.item.get', 'crm.requisite.list']);
+    // Описание полей (файловые поля, задача 211) - тоже чтение; с общим кэшем оно уже есть.
+    expect(methods).toEqual(['crm.item.get', 'crm.requisite.list', 'crm.company.fields']);
     expect(found?.requisites[0]).toMatchObject({ inn: INN, fullName: 'ООО Ромашка' });
     expect(found?.url).toBe('https://portal.example.test/crm/company/details/55/');
   });

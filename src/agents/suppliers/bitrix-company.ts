@@ -6,6 +6,8 @@ import type { BitrixCompanyCard, BitrixCompanyReader } from './bitrix-company-po
 
 export type {
   BitrixCompanyCard,
+  BitrixCompanyFileField,
+  BitrixCompanyFileLink,
   BitrixCompanyReader,
   BitrixRequisite,
 } from './bitrix-company-port';
@@ -94,6 +96,14 @@ export function compareLegalData(card: SupplierCard, company: BitrixCompanyCard)
   return conflicts;
 }
 
+/** Материалы компании из файловых полей Битрикса: подпись поля и ссылки (задача 211). */
+const filesSchema = z.array(
+  z.object({
+    label: z.string(),
+    links: z.array(z.object({ url: z.string(), name: z.string().optional() })),
+  }),
+);
+
 const requisiteSchema = z.object({
   fullName: z.string().optional(),
   inn: z.string().optional(),
@@ -116,6 +126,7 @@ export const readBitrixCompanyCard = defineTool<
       | { title: string; url?: string | undefined; legalEntities: z.infer<typeof requisiteSchema>[] }
       | undefined;
     conflicts?: BitrixConflict[] | undefined;
+    files?: z.infer<typeof filesSchema> | undefined;
   },
   SupplierCardsHost
 >({
@@ -128,7 +139,9 @@ export const readBitrixCompanyCard = defineTool<
     'Битрикс расходятся: покажи ОБА варианта и не выбирай, ничего не записывай ни в базу, ни ' +
     'в Битрикс. Цифры в ответе маскированы: показывай как есть. unavailable - Битрикс ' +
     'недоступен, скажи об этом и ответь по базе. Вызывай, когда спрашивают про юрлица, ' +
-    'реквизиты, ИНН поставщика «как в Битриксе».',
+    'реквизиты, ИНН поставщика «как в Битриксе», а также про материалы (презентация, ' +
+    'портфолио, прайсы): files - файловые поля карточки компании, ссылки дай как есть ' +
+    '(их открывают сотрудники с доступом к Битриксу). Нет files - файлов в Битриксе нет.',
   inputSchema: z.object({ supplierId: z.string().min(1) }),
   outputSchema: z.object({
     status: z.enum(['ok', 'not_in_bitrix', 'supplier_not_found', 'not_configured', 'unavailable']),
@@ -141,6 +154,7 @@ export const readBitrixCompanyCard = defineTool<
         legalEntities: z.array(requisiteSchema),
       })
       .optional(),
+    files: filesSchema.optional(),
     conflicts: z
       .array(
         z.object({
@@ -201,6 +215,9 @@ export const readBitrixCompanyCard = defineTool<
           })),
         },
         ...(conflicts.length === 0 ? {} : { conflicts }),
+        ...(company.files === undefined || company.files.length === 0
+          ? {}
+          : { files: company.files }),
       };
     } catch (error) {
       if (!isDomainError(error)) throw error;

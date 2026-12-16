@@ -2224,6 +2224,7 @@ measure() {
     -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro" \
     -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-company-files.ts:/app/project/src/adapters/bitrix24-company-files.ts:ro" \
     -v "$SRC/src/adapters/bitrix24-crm-suppliers.ts:/app/project/src/adapters/bitrix24-crm-suppliers.ts:ro" \
     -v "$SRC/src/adapters/bitrix24-item-fields.ts:/app/project/src/adapters/bitrix24-item-fields.ts:ro" \
     -v "$SRC/src/adapters/bitrix24-legal-entities-text.ts:/app/project/src/adapters/bitrix24-legal-entities-text.ts:ro" \
@@ -2678,6 +2679,7 @@ measure() {
     -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro" \
     -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-company-files.ts:/app/project/src/adapters/bitrix24-company-files.ts:ro" \
     -v "$SRC/src/adapters/bitrix24-crm-suppliers.ts:/app/project/src/adapters/bitrix24-crm-suppliers.ts:ro" \
     -v "$SRC/src/adapters/bitrix24-item-fields.ts:/app/project/src/adapters/bitrix24-item-fields.ts:ro" \
     -v "$SRC/src/adapters/bitrix24-legal-entities-text.ts:/app/project/src/adapters/bitrix24-legal-entities-text.ts:ro" \
@@ -3087,6 +3089,7 @@ MOUNTS=(
   -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro"
   -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro"
   -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro"
+  -v "$SRC/src/adapters/bitrix24-company-files.ts:/app/project/src/adapters/bitrix24-company-files.ts:ro"
   -v "$SRC/src/adapters/bitrix24-crm-suppliers.ts:/app/project/src/adapters/bitrix24-crm-suppliers.ts:ro"
   -v "$SRC/src/adapters/bitrix24-item-fields.ts:/app/project/src/adapters/bitrix24-item-fields.ts:ro"
   -v "$SRC/src/adapters/bitrix24-legal-entities-text.ts:/app/project/src/adapters/bitrix24-legal-entities-text.ts:ro"
@@ -3475,6 +3478,12 @@ run_revexp --restore /work/apply-backup.jsonl
 `CRM_SUPPLIERS_LEGAL_FIELD=UF_CRM_...`. ИНН из текста поля и из ВСЕХ реквизитов компании
 участвует в привязке; поле читается в `crm.item.list` через `select`. Поле не найдено - привязка
 идёт по реквизитам, а в ответе по карточке сказано «поле не найдено».
+
+Материалы компании (задача 211): файловые поля карточки компании Битрикса (Презентация,
+Портфолио, Прайсы...) находятся по типу «file» в `crm.company.fields` (без зашитых кодов) и
+приходят в ответе `readBitrixCompanyCard` как `files` со ссылками из ответа портала. Только чтение
+(то же `crm.item.get` при вопросе про карточку), файлы не скачиваются, в базу ничего не пишется;
+пустое поле пропускается молча. Новый файл: `src/adapters/bitrix24-company-files.ts`.
 
 Разовая привязка без полного прохода: `docker exec pragmatika-app-1 bun run
 src/background-cli.ts crm-suppliers-link` (пробный: портал читается, в базу не пишется) и с
