@@ -3383,6 +3383,13 @@ run_revexp --restore /work/apply-backup.jsonl
   `src/adapters/bitrix24-company-card.ts`): 2 запроса к порталу на вопрос (`crm.item.get`,
   `crm.requisite.list`), только чтение, расхождения показывает оба.
 
+Разовая привязка без полного прохода: `docker exec pragmatika-app-1 bun run
+src/background-cli.ts crm-suppliers-link` (пробный: портал читается, в базу не пишется) и с
+`--apply` (пишет только `suppliers.bitrix_company_id`). Карточки не создаёт и не дополняет;
+блокировка `suppliers-crm-sync` та же. Выход 0 - список прочитан целиком; 2 - идёт другой
+проход или чтение оборвалось. События: `supplier_bitrix_link` (companies, withoutInn, linked,
+unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_skipped`.
+
 ## 6. Известные хвосты
 
 - `pragmatika-cert-expiry.service` падает с `203/EXEC` с начала ноября: у
