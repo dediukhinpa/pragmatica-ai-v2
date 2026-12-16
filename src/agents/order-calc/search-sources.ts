@@ -67,6 +67,7 @@ import { keepRelatedRows } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
 import { cardFit } from '../../product-phrase';
 import { rejectedCards } from '../../card-fit-check';
+import { isSuspiciousFileCard } from './suspicious-file-card';
 
 /** Код причины недоступности, если ошибка не доменная. */
 const UNEXPECTED_REASON = 'unexpected';
@@ -1285,6 +1286,9 @@ export const knowledgeSearch = {
             draft.cardGroup,
           ),
           ...(draft.goodsUnchecked === true ? { goodsUnchecked: true as const } : {}),
+          // Задача 207: карточка из файла с именем-обрывком и без ИНН, сайта и контактов в подбор
+          // не берётся (как «не работаем»); в базе она остаётся для ручного разбора.
+          ...(isSuspiciousFileCard(draft.card) ? { status: 'inactive' as const } : {}),
         }));
         return candidates;
       },

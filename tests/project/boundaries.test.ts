@@ -47,6 +47,7 @@ const OWNED_ROOT_FILES = [
   'crm-suppliers-nightly.ts',
   'crm-suppliers-report.ts',
   'crm-suppliers-run.ts',
+  // Задача 201: привязка к Битриксу по ИНН.
   // patch-137: файл слитых при чистке 26.11 и Word по несопоставленным компаниям.
   'crm-merged-map-read.ts',
   'crm-suppliers-unmatched.ts',
@@ -113,6 +114,7 @@ const OWNED_ROOT_FILES = [
   'schedules.ts',
   'seal-confirmations.ts',
   'seal-request-intent.ts',
+  'secret-file-guard.ts',
   // Этап 8z: общие ключи идентичности поставщика.
   'signatory-nominative.ts',
   // patch-155: источник страницы «ещё» (интернет, канал, база).
@@ -160,6 +162,7 @@ const OWNED_ROOT_FILES = [
   'chat-failure-watch.ts',
   'supplier-auto-enrich.ts',
   'supplier-bitrix-link.ts',
+  'site-photo.ts',
   'thread-health.ts',
   'supplier-auto-enrich-store.ts',
   'supplier-digest.ts',

@@ -180,11 +180,15 @@ export const readBitrixCompanyCard = defineTool<
         };
       }
       const conflicts = compareLegalData(card, company);
+      const fieldNote = company.legalFieldFound
+        ? undefined
+        : 'Поле «Все юридические лица» в Битриксе не найдено: показаны только реквизиты.';
       const mask = (value: string | undefined): string | undefined =>
         value === undefined ? undefined : maskDigitSeries(value);
       return {
         status: 'ok',
         supplierName: card.name,
+        ...(fieldNote === undefined ? {} : { message: fieldNote }),
         bitrix: {
           title: company.title,
           ...(company.url === undefined ? {} : { url: company.url }),

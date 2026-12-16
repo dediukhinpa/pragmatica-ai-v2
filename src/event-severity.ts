@@ -66,7 +66,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   suspended_thread_fix_failed: 'serious',
   suspended_release_not_installed: 'serious',
   // patch-199: найдены застрявшие приостановленные или зависшие треды (числа); часть уже снята.
-  stale_threads_found: 'serious',
+  stale_threads_found: 'info',
+  // patch-208: неснятые остались - serious и сигнал оператору (успешное снятие - info, молча).
+  stale_threads_pending: 'serious',
   // patch-199: сообщение сотрудника закончилось отказом (serious); повтор подряд - critical.
   chat_message_failed: 'serious',
   chat_message_failed_repeat: 'critical',

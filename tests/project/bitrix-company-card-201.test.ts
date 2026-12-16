@@ -11,7 +11,7 @@ import { supplierCardsTools } from '../../src/agents/suppliers/tools';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import { THREAD_A, USER_A, buildSupplierWorld, turnContext } from '../agents/suppliers-support';
 
-/** Задача 201: юрлица и реквизиты из Битрикса в момент вопроса; только чтение. Данные условные. */
+/** Задача 201: юрлица и реквизиты из Битрикса в момент вопроса; чтение; данные вымышлены. */
 
 const INN = '7707083893';
 const OTHER_INN = '7736050003';
@@ -37,6 +37,7 @@ function company(patch: Partial<BitrixCompanyCard> = {}): BitrixCompanyCard {
     title: 'Ромашка',
     url: 'https://portal.example.test/crm/company/details/55/',
     requisites: [{ fullName: 'ООО Ромашка', inn: INN }],
+    legalFieldFound: true,
     ...patch,
   };
 }
@@ -78,7 +79,7 @@ describe('readBitrixCompanyCard', () => {
     expect(out.status).toBe('supplier_not_found');
   });
 
-  test('связь есть, расхождений нет: данные Битрикса, ИНН скрыт, база не тронута', async () => {
+  test('связь есть, расхождений нет: ИНН маскирован, база не тронута', async () => {
     const reader = new FakeReader(company());
     const { host, suppliers } = await world(card({ bitrixCompanyId: '55' }), reader);
     const before = JSON.stringify(await suppliers.getCard('sup-1'));
@@ -113,19 +114,13 @@ describe('readBitrixCompanyCard', () => {
       new FakeReader(new DomainError('external_failure', 'портал недоступен')),
     );
     const downOut = await readBitrixCompanyCard.execute({ supplierId: 'sup-1' }, down.host, ctx);
-    expect(downOut.status).toBe(
-      'unavailable',
-    );
+    expect(downOut.status).toBe('unavailable');
     const gone = await world(card({ bitrixCompanyId: '55' }), new FakeReader(null));
     const goneOut = await readBitrixCompanyCard.execute({ supplierId: 'sup-1' }, gone.host, ctx);
-    expect(goneOut.status).toBe(
-      'not_in_bitrix',
-    );
+    expect(goneOut.status).toBe('not_in_bitrix');
     const none = await world(card({ bitrixCompanyId: '55' }));
     const noneOut = await readBitrixCompanyCard.execute({ supplierId: 'sup-1' }, none.host, ctx);
-    expect(noneOut.status).toBe(
-      'not_configured',
-    );
+    expect(noneOut.status).toBe('not_configured');
   });
 });
 

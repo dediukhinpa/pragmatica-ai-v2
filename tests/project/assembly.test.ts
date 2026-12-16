@@ -113,6 +113,7 @@ const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
     'sendTemplateFile',
     // Срочное исправление 193: перенос строк файла кодом.
     'transferTemplateRows',
+    'extractCatalogPhotos',
   ]
 };
 
@@ -126,8 +127,8 @@ const SUPPLIER_CARD_TOOLS = [
   'findSupplierCard',
   'forgetMyNote',
   'prepareSupplierCard',
-  'prepareSupplierCardEdit',
   'readBitrixCompanyCard',
+  'prepareSupplierCardEdit',
   'rememberForMe',
   'issueSupplierUpdateForm',
   'whatDoYouRemember',

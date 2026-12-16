@@ -53,6 +53,8 @@ import {
 } from './bitrix24-item-fields';
 import { BACKGROUND_PRIORITY, PORTAL_PAGE_SIZE, listAllPages } from './bitrix24-lists';
 import { portalFailure } from './portal-errors';
+import { legalFieldText, parseLegalEntitiesText } from './bitrix24-legal-entities-text';
+import type { LegalEntitiesField } from './bitrix24-legal-field';
 
 /** Тип сущности «компания» в реквизитах и `crm.item.*`. */
 const COMPANY_ENTITY_TYPE_ID = 4;
@@ -108,6 +110,11 @@ export interface Bitrix24CrmSuppliersOptions {
   markers: readonly Bitrix24SupplierMarker[];
   /** Журнал: только счётчики, без названий, ИНН, ФИО, телефонов и почты. */
   logger?: CrmSuppliersLogger | undefined;
+  /**
+   * Поле «Все юридические лица» (задача 201): ИНН из него идут в `legalInns` компании. Не
+   * задано - читаются только реквизиты. Общий с чтением карточки компании (один кэш описания).
+   */
+  legalField?: LegalEntitiesField | undefined;
 }
 
 const textSchema = z.string().nullish();
@@ -371,9 +378,13 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
   private readonly markers: readonly Bitrix24SupplierMarker[];
   readonly passes: readonly string[];
   private readonly logger: CrmSuppliersLogger;
+  private readonly legalField: LegalEntitiesField | undefined;
+  /** Имя поля «Все юридические лица» в строках списка на время чтения; нет поля - null. */
+  private legalKey: string | null = null;
 
   constructor(options: Bitrix24CrmSuppliersOptions) {
     this.portal = options.portal;
+    this.legalField = options.legalField;
     // Код типа нормализуется: фильтр портала сравнивает без учёта регистра, а локальная сверка
     // строки - нет, и строчная настройка отбросила бы все компании.
     this.markers = options.markers.map(normalizedMarker);
@@ -400,6 +411,8 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
     if (own === undefined) {
       throw new DomainError('invalid_input', 'Неизвестный проход чтения поставщиков CRM.');
     }
+    // Поле «Все юридические лица»: код нужен для `select` (без него портал поля не отдаёт).
+    this.legalKey = (await this.legalField?.key(query.signal)) ?? null;
     // Признаки более ранних проходов: такие компании отдаёт тот проход, здесь они пропускаются.
     const priorMarkers = this.markers.slice(0, passIndex);
     const found: CrmSupplierCompany[] = [];
@@ -537,7 +550,7 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
         entityTypeId: COMPANY_ENTITY_TYPE_ID,
         filter,
         order: { updatedTime: 'ASC', id: 'ASC' },
-        select: ITEM_SELECT,
+        select: this.legalKey === null ? ITEM_SELECT : [...ITEM_SELECT, this.legalKey],
         // Без `-1`: поведение «без подсчёта всего» у crm.item.list не проверено, а в списке
         // сотни записей, подсчёт дёшев.
         start: tieOffset,
@@ -603,7 +616,10 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
   ): Promise<ProfileStats> {
     const stats: ProfileStats = { unknownOptions: 0, undescribed: 0 };
     if (companies.length === 0) return stats;
-    const infos = await readFieldInfos(this.portal.client, 'crm.company.fields', signal);
+    const infos =
+      this.legalField === undefined
+        ? await readFieldInfos(this.portal.client, 'crm.company.fields', signal)
+        : await this.legalField.infos(signal);
     for (const company of companies) {
       company.profile = profileOf(items.get(company.id) ?? {}, infos, stats);
     }
@@ -624,6 +640,8 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
     // Первый реквизит компании (порядок по id): из него руководитель, название и ОКВЭД, если
     // реквизита с ИНН нет.
     const firstOf = new Map<string, CompanyRequisites>();
+    // Все ИНН реквизитов компании: у компании с несколькими юрлицами их несколько.
+    const allInns = new Map<string, Set<string>>();
     for (const chunk of chunksOf(companies)) {
       const rows = await listAllPages(
         this.portal.client,
@@ -657,6 +675,11 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
         const entityId = String(parsed.data.ENTITY_ID);
         const requisites = requisitesOf(parsed.data);
         if (!firstOf.has(entityId)) firstOf.set(entityId, requisites);
+        if (requisites.inn !== undefined) {
+          const known = allInns.get(entityId) ?? new Set<string>();
+          known.add(requisites.inn);
+          allInns.set(entityId, known);
+        }
         // Первый реквизит с ИНН: у компании их бывает несколько (разные юрлица).
         if (requisites.inn === undefined || byCompany.has(entityId)) continue;
         byCompany.set(entityId, requisites);
@@ -672,6 +695,14 @@ export class Bitrix24CrmSuppliers implements CrmSuppliers {
         requisites.inn ??
         (unreadRequisites ? undefined : itemText(item, BITRIX24_TECH_INN_FIELD));
       if (inn !== undefined) company.inn = inn;
+      // Все ИНН компании: реквизиты и поле «Все юридические лица» (по ним идёт привязка).
+      const legalText = this.legalKey === null ? undefined : legalFieldText(item[this.legalKey]);
+      const legalInns = new Set<string>([
+        ...(inn === undefined ? [] : [inn]),
+        ...(allInns.get(company.id) ?? []),
+        ...parseLegalEntitiesText(legalText).map((entry) => entry.inn),
+      ]);
+      if (legalInns.size > 0) company.legalInns = [...legalInns];
       if (requisites.kpp !== undefined) company.kpp = requisites.kpp;
       if (requisites.ogrn !== undefined) company.ogrn = requisites.ogrn;
       if (requisites.director !== undefined) company.director = requisites.director;

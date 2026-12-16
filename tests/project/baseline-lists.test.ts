@@ -92,6 +92,7 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['WEB_SEARCH_PROJECT_USER_MAX_PER_WINDOW', 2000],
   ['SUPPLIER_CARDS_ENABLED', 'false'],
   ['SUPPLIER_EXPORT_ENABLED', 'false'],
+  ['SUPPLIER_FILES_ENABLED', 'false'],
   // Этап 8z: по решению владельца включены по умолчанию (false - выключатель).
   ['SHORTLIST_PAGING_ENABLED', 'true'],
   ['SUPPLIER_DISCOVERY_ENABLED', 'true'],
@@ -165,6 +166,7 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['SUPPLIER_MAIL_PROPOSALS_WINDOW_DAYS', 7],
   ['SUPPLIER_MAIL_PROPOSALS_MAX_CLASSIFY_PER_RUN', 40],
   ['CRM_SUPPLIERS_COMPANY_TYPE', undefined],
+  ['CRM_SUPPLIERS_LEGAL_FIELD', undefined],
   ['CRM_SUPPLIERS_CATEGORY_ID', undefined],
   ['CRM_SUPPLIERS_NIGHTLY_ENABLED', 'false'],
   ['CRM_SUPPLIERS_NIGHTLY_HOUR', 3],
