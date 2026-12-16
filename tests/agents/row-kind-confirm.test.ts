@@ -76,7 +76,8 @@ describe('подтверждение вида изделия у строк пр�
     deps.cardFit = checker;
     const kept = await run([row('s-toys', 'Носочки Вязаные (ёлочный шар)')]);
     expect(kept).toEqual([]);
-    expect(asked).toHaveLength(1);
+    // Решает код по профилю поставщика, судью не спрашиваем (16.12, order/2508).
+    expect(asked).toHaveLength(0);
   });
 
   test('категории поставщика называют изделие - судья не нужен, строка остаётся', async () => {
@@ -95,20 +96,21 @@ describe('подтверждение вида изделия у строк пр�
     expect(asked).toHaveLength(0);
   });
 
-  test('судья считает строку тем же товаром - остаётся', async () => {
+  test('судья «тот же товар» строку не спасает: профиль поставщика её не подтверждает', async () => {
     deps.cardFit = judge([]).checker;
-    expect(await run([row('s-toys', 'Носочки Вязаные')])).toHaveLength(1);
+    expect(await run([row('s-toys', 'Носочки Вязаные')])).toHaveLength(0);
   });
 
-  test('нет судьи или сбой судьи - строка остаётся (сомнение не отнимает поставщика)', async () => {
+  test('нет судьи или сбой судьи на результат не влияют: решает профиль поставщика', async () => {
     deps.cardFit = undefined;
-    expect(await run([row('s-toys', 'Носочки Вязаные')])).toHaveLength(1);
+    expect(await run([row('s-toys', 'Носочки Вязаные')])).toHaveLength(0);
     deps.cardFit = {
       check: async () => {
         throw new Error('model down');
       },
     };
-    expect(await run([row('s-toys', 'Носочки Вязаные')])).toHaveLength(1);
+    expect(await run([row('s-toys', 'Носочки Вязаные')])).toHaveLength(0);
+    expect(await run([row('s-knit', 'Безрукавки белые')])).toHaveLength(1);
   });
 
   test('позиция из одного слова решается прежними правилами: проверки нет', async () => {
@@ -162,12 +164,14 @@ describe('подтверждение вида изделия у строк пр�
     expect(kept).toHaveLength(2);
   });
 
-  test('точный товар с одним словом проверяет судья: игрушка отсеивается, одежда остаётся', async () => {
-    deps.cardFit = judge(['цветочки']).checker;
+  test('точный товар с одним словом: профиль не подтверждает - убирается, подтверждает - остаётся', async () => {
+    deps.cardFit = judge([]).checker;
     const kept = await run([
       row('s-toys', 'Носочки Вязаные цветочки'),
       row('s-wear', 'Безрукавки белые'),
+      row('s-knit', 'Безрукавки белые'),
     ]);
-    expect(kept.map((entry) => entry.row.supplierId)).toEqual(['s-wear']);
+    expect(kept.map((entry) => entry.row.supplierId)).toEqual(['s-knit']);
+    expect(kept[0]?.grade).toBe('exact');
   });
 });
