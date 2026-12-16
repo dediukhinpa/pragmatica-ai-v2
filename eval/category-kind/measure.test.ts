@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
+import { checkCategories } from '../../src/kit/domain/product-related';
 import { GOLD } from './gold';
 import {
   baselineCheck,
@@ -63,6 +64,21 @@ describe('эталон проверки по категориям', () => {
 
   test('база prod держит порог точности и пустые категории - «неизвестно»', () => {
     const report = evaluate(baselineCheck);
+    expect(thresholdFailures(report)).toEqual([]);
+  });
+});
+
+describe('проверка по категориям из src (checkCategories)', () => {
+  /** Порог точности новой проверки (d98d1e35: 0.973). */
+  const MIN_CHECK_PRECISION = 0.95;
+  /** Порог полноты новой проверки (d98d1e35: 0.763). */
+  const MIN_CHECK_RECALL = 0.7;
+  const check: CategoryCheck = (request, categories) => checkCategories(request, categories);
+
+  test('точность, полнота и отбрасывания держат пороги', () => {
+    const report = evaluate(check);
+    expect(report.precision).toBeGreaterThanOrEqual(MIN_CHECK_PRECISION);
+    expect(report.recall).toBeGreaterThanOrEqual(MIN_CHECK_RECALL);
     expect(thresholdFailures(report)).toEqual([]);
   });
 });
