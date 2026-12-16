@@ -441,6 +441,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   model_format_retry: 'warning',
   model_format_retry_unavailable: 'warning',
   model_failure_salvaged: 'warning',
+  site_budget_finalized: 'warning',
   model_cancel_quiet_unavailable: 'warning',
 };
 
