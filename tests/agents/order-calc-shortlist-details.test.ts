@@ -125,7 +125,7 @@ describe('сообщение менеджеру: строки поставщик
     expect(all[start + 1]).toContain('Срок: нет данных');
     expect(all[start + 2]).toContain('info@boltik.test');
     // Подпись цены - товар из прайса поставщика, а не позиция заявки
-    expect(all[start + 4]).toContain('Арматура 12 мм: 50 ₽');
+    expect(all[start + 5]).toContain('Арматура 12 мм: 50 ₽');
     expect(buildChoiceMessage(proposal).text).not.toContain('не указано');
   });
 
