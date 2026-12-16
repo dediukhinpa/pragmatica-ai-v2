@@ -3,7 +3,7 @@ import { DomainError, isIntakePath } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
 import { extensionOf, requirePort } from '@business-ai/core';
 import { SCAN_EXTENSIONS, type PricesDeps } from './deps';
-import { openPriceSource } from './price-sources';
+import { openPriceSource, resolveIntakePath } from './price-sources';
 import {
   readPriceFileOutputSchema,
   readPricePage,
@@ -67,13 +67,15 @@ export const readIntakeFile = defineTool<ReadIntakeInput, ReadPriceFileOutput, P
   inputSchema: z.object({ path: z.string().min(1), cursor: z.string().min(1).optional() }),
   outputSchema: readPriceFileOutputSchema,
   async execute(input, deps, context) {
-    if (!isIntakePath(input.path)) {
+    // Модель могла передать имя файла или исказить идентификатор: сверяем с файлами этого чата.
+    const path = (await resolveIntakePath(deps, context.threadId, input.path)) ?? input.path;
+    if (!isIntakePath(path)) {
       throw new DomainError(
         'invalid_input',
         'Нужен идентификатор файла от сотрудника (из listIntakeFiles), а не путь на диске.',
       );
     }
-    const source = await openPriceSource(deps, input.path, context);
+    const source = await openPriceSource(deps, path, context);
     return readPricePage(deps, source, input.cursor);
   },
 });

@@ -79,15 +79,26 @@ describe('запись позиций', () => {
     expect(out.sheetsCount).toBe(4);
   });
 
-  test('несколько сотен позиций за один вызов', async () => {
+  test('порция в развёрнутой форме items записывается целиком', async () => {
+    const world = await buildTemplateWorld();
+    const id = await cleanBook(world);
+    const items = Array.from({ length: 40 }, (_, n) => item(full(`Позиция ${n + 1}`)));
+    const args = { ...base, workbookId: id, items };
+    const out = await fillTemplateRows.execute(args, world.deps, world.ctx);
+    expect(out.rows[39]?.row).toBe(51);
+    expect(out.skippedTotal).toBe(0);
+    expect(out.missingListValues).toEqual([]);
+  });
+
+  test('несколько сотен позиций за один вызов отклоняются честной ошибкой', async () => {
     const world = await buildTemplateWorld();
     const id = await cleanBook(world);
     const items = Array.from({ length: 300 }, (_, n) => item(full(`Позиция ${n + 1}`)));
     const args = { ...base, workbookId: id, items };
-    const out = await fillTemplateRows.execute(args, world.deps, world.ctx);
-    expect(out.rows[299]?.row).toBe(311);
-    expect(out.skippedTotal).toBe(0);
-    expect(out.missingListValues).toEqual([]);
+    await expect(fillTemplateRows.execute(args, world.deps, world.ctx)).rejects.toThrow(
+      /Уменьши порцию/,
+    );
+    expect((await cellsOf(world, id)).cells['H12']).toBeUndefined();
   });
 
   test('значение вне списка отклоняется с подсказкой, ячейка пуста', async () => {

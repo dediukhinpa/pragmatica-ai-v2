@@ -14,6 +14,12 @@ import {
 } from './template-store';
 import { checkAgainstDisk, templateCheckSchema } from './template-source';
 import { summarizeStructure, workbookSummarySchema } from './template-summary';
+import {
+  chatFileKindSchema,
+  classifyChatWorkbook,
+  readDiskStructure,
+  SOURCE_HINT,
+} from './template-kind';
 import { XLS_EXTENSION, isXlsName, xlsAsXlsx } from './xls-template';
 
 const XLSX_EXTENSION = '.xlsx';
@@ -33,6 +39,14 @@ const outputSchema = z.object({
   message: z.string().optional(),
   /** Файлы чата (not_found) или подходящие файлы (ambiguous). */
   files: z.array(z.string()).optional(),
+  /**
+   * Решение кода (этап 196): template - файл с шапкой и жёлтыми колонками шаблона, работай с
+   * workbookId; source - это прайс или список позиций, workbookId нет: шаблон бери
+   * prepareCleanTemplate, а файл читай readChatAttachments.
+   */
+  kind: chatFileKindSchema.optional(),
+  /** Что делать дальше (для kind=source) и почему файл так определён. */
+  hint: z.string().optional(),
   workbookId: z.string().optional(),
   fileName: z.string().optional(),
   summary: workbookSummarySchema.optional(),
@@ -53,9 +67,13 @@ export const openChatTemplate = defineTool<
 >({
   name: 'openChatTemplate',
   description:
-    'Открыть xlsx, который сотрудник прислал в чат (шаблон сайта или частично заполненный ' +
-    'файл), как рабочую книгу. Файл НЕ очищается: пиши с первой свободной строки, чужие ' +
-    'значения не затирай. Вернёт workbookId для readTemplateStructure, fillTemplateRows и ' +
+    'Открыть xlsx, который сотрудник прислал в чат. Код сам решает, что это: kind=template - ' +
+    'шаблон сайта или частично заполненный файл, открыт как рабочая книга (workbookId); ' +
+    'kind=source - прайс или список позиций БЕЗ шапки шаблона: workbookId нет, сразу ' +
+    'prepareCleanTemplate (шаблон с диска, без вопросов), а присланный файл читай ' +
+    'readChatAttachments как источник позиций (см. hint). ' +
+    'Для template файл НЕ очищается: пиши с первой свободной строки, чужие значения не ' +
+    'затирай. Вернёт workbookId для readTemplateStructure, fillTemplateRows и ' +
     'sendTemplateFile. name или index выбирают файл, если их в чате несколько; не заданы - ' +
     'берётся последний присланный xlsx и в warnings идёт предупреждение (не спрашивай до ' +
     'выдачи, вынеси его в итог). Старый .xls тоже открывается (код переводит его в xlsx). ' +
@@ -148,6 +166,20 @@ export const openChatTemplate = defineTool<
       }
       throw error;
     }
+    // Этап 196: прайс без шапки шаблона - источник данных, а не рабочая книга. Книгу не
+    // создаём, чтобы модель не принимала его за шаблон и не просила «пришлите шаблон».
+    const disk = convertedFromXls ? undefined : await readDiskStructure(deps, headerRow);
+    const decision = classifyChatWorkbook(structure, disk);
+    if (decision.kind === 'source') {
+      return {
+        status: 'ok',
+        kind: 'source',
+        fileName,
+        summary: summarizeStructure(structure),
+        hint: `${SOURCE_HINT} Причина: ${decision.reason}.`,
+        ...(warnings.length === 0 ? {} : { warnings }),
+      };
+    }
     const workbookId = newWorkbookId(context.threadId, context.operationId);
     await saveWorkbook(deps, workbookId, {
       bytes,
@@ -160,6 +192,7 @@ export const openChatTemplate = defineTool<
     await recordWorkOwner(deps.state, workSubject.export(workbookId), context);
     return {
       status: 'ok',
+      kind: 'template',
       workbookId,
       fileName,
       summary: summarizeStructure(structure),

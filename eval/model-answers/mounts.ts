@@ -233,6 +233,17 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/template-fill-report.ts',
   'src/unfilled-field-marker.ts',
   'src/assembly/suspended-thread-release.ts',
+  'src/agents/prices/intake-tools.ts',
+  'src/agents/prices/price-sources.ts',
+  'src/agents/prices/prompt.ts',
+  'src/agents/site-export/batch-limit.ts',
+  'src/agents/site-export/fill-template-rows.ts',
+  'src/agents/site-export/template-kind.ts',
+  'src/assembly/model-cancel-quiet.ts',
+  'src/assembly/model-failure-salvage.ts',
+  'src/assembly/model-format-retry.ts',
+  'src/assembly/model-stream-diag.ts',
+  'src/assembly/site-failure-salvage.ts',
 ];
 
 /** Корень проекта в образе app. */

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { DEFAULT_BUSINESS_TIMEZONE } from '../../kit/domain/monitoring';
 import { localDateKey } from '@business-ai/core';
+import { DomainError } from '@business-ai/core';
 import type { TemplateCellValue, TemplateWriteSkip } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
 import { assertEmployeeChatTurn } from '@business-ai/core';
@@ -17,6 +18,7 @@ import {
   type SizeUnresolvedEntry,
 } from './size-unresolved';
 import { loadWorkbook, requireWorkbook, saveWorkbook } from './template-store';
+import { assertBatchFits, BATCH_TOKEN_BUDGET } from './batch-limit';
 
 /** Позиций в одном вызове: задача до 300 позиций, вызов принимает все сразу. */
 export const FILL_ITEMS_MAX = 300;
@@ -82,11 +84,82 @@ const itemSchema = z.object({
   cells: z.array(cellSchema).min(1).max(FILL_CELLS_PER_ITEM_MAX),
 });
 
+const tableValueSchema = z.union([z.string(), z.number().finite(), z.null()]);
+
+const tableSchema = z.object({
+  /** Названия колонок из шапки (или буквы), один раз на всю порцию. */
+  columns: z.array(z.string().min(1)).min(1).max(FILL_CELLS_PER_ITEM_MAX),
+  rows: z
+    .array(
+      z.object({
+        /** Номер строки; не задан - первая свободная (как row у позиции items). */
+        row: z.number().int().min(1).optional(),
+        /** Значения по порядку columns; null - не менять ячейку. Не длиннее columns. */
+        values: z.array(tableValueSchema).min(1).max(FILL_CELLS_PER_ITEM_MAX),
+      }),
+    )
+    .min(1)
+    .max(FILL_ITEMS_MAX),
+});
+
+type FillItem = z.infer<typeof itemSchema>;
+
+/**
+ * Свести items и table к одному списку позиций (сначала items, затем строки table): порядок
+ * задаёт номер item в ответе. Пустые позиции и лишние значения - понятная ошибка до записи.
+ */
+function resolveItems(input: {
+  items?: FillItem[] | undefined;
+  table?: z.infer<typeof tableSchema> | undefined;
+}): FillItem[] {
+  const items: FillItem[] = [...(input.items ?? [])];
+  const { table } = input;
+  if (table !== undefined) {
+    table.rows.forEach((entry, index) => {
+      if (entry.values.length > table.columns.length) {
+        throw new DomainError(
+          'invalid_input',
+          `table.rows[${index}]: значений ${entry.values.length}, колонок ${table.columns.length}. ` +
+            'Значения идут по порядку columns, лишних быть не должно. Ничего не записано.',
+        );
+      }
+      const cells: FillItem['cells'] = [];
+      entry.values.forEach((value, col) => {
+        const column = table.columns[col];
+        if (value === null || column === undefined) return;
+        cells.push({ column, value });
+      });
+      if (cells.length === 0) {
+        throw new DomainError(
+          'invalid_input',
+          `table.rows[${index}]: нет ни одного значения (все null). Убери строку из порции. ` +
+            'Ничего не записано.',
+        );
+      }
+      items.push({ ...(entry.row === undefined ? {} : { row: entry.row }), cells });
+    });
+  }
+  if (items.length === 0) {
+    throw new DomainError(
+      'invalid_input',
+      'Передай позиции: items (ячейки {column, value}) или table (columns и rows). Ничего не ' +
+        'записано.',
+    );
+  }
+  return items;
+}
+
 const inputSchema = z.object({
   workbookId: z.string().min(1),
   /** Лист по имени; по умолчанию первый (рабочий лист оператора). Листы 2-4 - особый режим. */
   sheet: z.string().min(1).optional(),
-  items: z.array(itemSchema).min(1).max(FILL_ITEMS_MAX),
+  /** Позиции с ячейками {column, value}; нужны, когда есть dimensions. Либо table. */
+  items: z.array(itemSchema).min(1).max(FILL_ITEMS_MAX).optional(),
+  /**
+   * Компактная форма: колонки названы один раз, у позиции только значения по порядку columns
+   * (null или пропуск - ячейку не менять). Короче items в 2-3 раза, пригодна для 50-100 строк.
+   */
+  table: tableSchema.optional(),
   /**
    * Сотрудник ЯВНО просил (например, «заполни колонку N», «укажи раздел ...», «перезапиши»).
    * Только с непустым requestQuote.
@@ -185,9 +258,13 @@ function positionLabel(
 export const fillTemplateRows = defineTool<z.infer<typeof inputSchema>, Output, SiteExportDeps>({
   name: 'fillTemplateRows',
   description:
-    'Записать позиции в рабочую книгу workbookId пакетами, НЕ БОЛЬШЕ 5 позиций за вызов ' +
-    '(длинный вызов обрывается, и ничего не записывается). items - ' +
-    'позиции: cells = [{column, value}], column - название колонки из шапки или её буква, ' +
+    'Записать позиции в рабочую книгу workbookId порциями. Порция - 50-100 строк в форме ' +
+    'table (columns один раз, у строки только values по порядку columns, null - не менять ' +
+    'ячейку); с длинными текстами порция меньше. Вызов, чьи аргументы больше половины предела ' +
+    `ответа (около ${BATCH_TOKEN_BUDGET} токенов), код отклоняет целиком с подсказкой «уменьши ` +
+    'порцию», ничего не записав; слишком длинный вызов без проверки обрывается. ' +
+    'Форма items - позиции: cells = [{column, value}] (нужна для dimensions), либо table, ' +
+    'либо вместе (сначала items). column - название колонки из шапки или её буква, ' +
     'НЕ угадывай буквы: бери из readTemplateStructure. Без row позиция идёт в первую ' +
     'свободную строку; чтобы исправить уже записанную позицию, передай её row из прошлого ' +
     'ответа (иначе будет дубль). Правила проверяет код: пишутся только ЖЕЛТЫЕ колонки ' +
@@ -210,6 +287,9 @@ export const fillTemplateRows = defineTool<z.infer<typeof inputSchema>, Output, 
   outputSchema,
   async execute(input, deps, context) {
     assertEmployeeChatTurn(context);
+    // Порция проверяется до чтения и записи книги: слишком большая отклоняется целиком.
+    const requestItems = resolveItems(input);
+    assertBatchFits({ items: input.items, table: input.table }, requestItems.length);
     const workbook = requireWorkbook(deps);
     const loaded = await loadWorkbook(deps, input.workbookId);
     const { headerRow } = loaded.record;
@@ -265,7 +345,7 @@ export const fillTemplateRows = defineTool<z.infer<typeof inputSchema>, Output, 
     const index = indexSheet(structure, !isMainSheet);
     // Пробелы и размер по единице шапки - локально, до плана и без модели (этап 225).
     const prepared = prepareCells({
-      items: input.items.map((item) => ({
+      items: requestItems.map((item) => ({
         ...item,
         cells: item.cells.map(({ value, ...cell }) => ({ ...cell, value: value ?? '' })),
       })),
@@ -463,7 +543,7 @@ export const fillTemplateRows = defineTool<z.infer<typeof inputSchema>, Output, 
     deps.fileLog?.('site_template_filled', {
       written: writtenCount,
       skipped: skips.length,
-      items: input.items.length,
+      items: requestItems.length,
       mainSheet: isMainSheet,
     });
     return {
