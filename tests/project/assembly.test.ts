@@ -110,6 +110,8 @@ const BASELINE_MINIMAL_TOOLS: Record<string, readonly string[]> = {
     'searchConversationHistory',
     'searchInternet',
     'sendTemplateFile',
+    // Срочное исправление 193: перенос строк файла кодом.
+    'transferTemplateRows',
   ]
 };
 

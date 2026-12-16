@@ -1,0 +1,685 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { DomainError } from '@business-ai/core';
+import type { ParsedDocument, TemplateHeader, ToolContext } from '@business-ai/core';
+import { defineTool } from '@business-ai/core';
+import { assertEmployeeChatTurn } from '@business-ai/core';
+import { readChatFileBytes } from '../order-calc/chat-file-bytes';
+import { parseSource } from '../prices/parse-cache';
+import { openPriceSource, type PriceSource } from '../prices/price-sources';
+import { hiddenTableWarnings } from '../prices/sheet-tables';
+import { parsePrice } from '../prices/table-rows';
+import type { SiteExportDeps } from './deps';
+import { FILL_CELLS_PER_ITEM_MAX, runFill, type FillItem } from './fill-template-rows';
+import { lookupColumn, normalizeText } from './template-columns';
+import { loadWorkbook, requireWorkbook } from './template-store';
+
+/**
+ * Перенос строк прайса (файл в чате или на диске) в шаблон сайта кодом, без прохода данных через
+ * модель (срочное исправление 193). Модель называет файл, таблицу и сопоставление колонок;
+ * строки читает и пишет код. Ответ - сводка и несколько строк для проверки: все строки в
+ * контекст не возвращаются, поэтому предел ответа платформы не зависит от размера прайса.
+ */
+
+/** Строк источника за один вызов; остальные - следующим вызовом с firstRow из ответа. */
+export const TRANSFER_ROWS_MAX = 10_000;
+/** Позиций в одной записи книги внутри вызова: порции модель не видит. */
+export const TRANSFER_CHUNK_ITEMS = 1_000;
+/** Столбцов сопоставления: не больше ячеек одной позиции записи. */
+export const TRANSFER_MAPPING_MAX = FILL_CELLS_PER_ITEM_MAX;
+/**
+ * Допустимая доля строк, которые не удалось перенести, в процентах. Выше - итог «перенос
+ * неполный»: сотруднику называются цифры и причины, а не «готово».
+ */
+export const NOT_TRANSFERRED_MAX_PERCENT = 10;
+/** Строк для проверки в ответе. */
+export const TRANSFER_SAMPLE_ROWS = 5;
+/** Не перенесённых строк в ответе подробно; остальные сведены по причинам. */
+export const TRANSFER_FAILED_LISTED = 10;
+/** Сколько заголовков столбцов источника показываем, когда названного нет. */
+const HEADERS_LISTED_MAX = 30;
+/** Предупреждений в ответе; остальные считаются. */
+const WARNINGS_LISTED_MAX = 20;
+/** Знаков значения в строке проверки. */
+const SAMPLE_VALUE_MAX_CHARS = 80;
+/** Знаков хэша содержимого файла чата для ключа кэша разбора. */
+const CONTENT_HASH_CHARS = 32;
+/** Ячеек цены, не разобранных как число, показываем примерами. */
+const TRANSFER_PROBLEMS_LISTED = 5;
+/** Копеек в рубле: цена с коэффициентом округляется до копейки. */
+const KOPECKS = 100;
+const PERCENT = 100;
+const PERCENT_DIGITS = 10;
+
+const columnRefSchema = z.union([z.string().min(1), z.number().int().min(0)]);
+
+const mappingSchema = z.object({
+  /**
+   * Столбец источника: заголовок (точно или начало/часть, если подходит один) либо номер
+   * столбца с 0 (первый столбец - 0).
+   */
+  from: columnRefSchema,
+  /** Колонка шаблона: название из шапки или буква (как в fillTemplateRows). */
+  to: z.string().min(1),
+  /**
+   * Коэффициент цены: значение столбца умножается на него и пишется числом (1 - число как есть).
+   * Только для столбцов с ценой: «по запросу», диапазон и текст в ячейке не переносятся.
+   * Не задан - значение пишется текстом, как в источнике (артикул, название).
+   */
+  multiplier: z.number().positive().finite().optional(),
+});
+
+const inputSchema = z.object({
+  workbookId: z.string().min(1),
+  /** Имя файла в чате сотрудника (как в списке чата). Не нужно, если файл один или задан path. */
+  file: z.string().min(1).optional(),
+  /** Номер файла в списке чата (с 1), если по имени не выбрать. */
+  fileIndex: z.number().int().min(1).optional(),
+  /** Файл диска или присланный сотрудником: путь/идентификатор, как его отдали инструменты. */
+  path: z.string().min(1).optional(),
+  /** Номер таблицы в файле (лист) с 0. */
+  tableIndex: z.number().int().min(0).default(0),
+  /** Строк шапки в таблице источника. */
+  headerRows: z.number().int().min(0).default(1),
+  /**
+   * Строка шаблона, с которой писать позиции подряд. Не задан - с первой свободной. Нужен для
+   * повторного переноса с исправленным mapping: тот же startRow и overwrite=true исправляют
+   * уже записанные строки, а не добавляют новые (startRow даёт targetRows прошлого ответа).
+   */
+  startRow: z.number().int().min(1).optional(),
+  /** Первая строка источника для переноса (с 1, как в таблице); по умолчанию - после шапки. */
+  firstRow: z.number().int().min(1).optional(),
+  /** Последняя строка источника для переноса; по умолчанию - до конца таблицы. */
+  lastRow: z.number().int().min(1).optional(),
+  mapping: z.array(mappingSchema).min(1).max(TRANSFER_MAPPING_MAX),
+  /**
+   * Заменить непустые значения в шаблоне. По умолчанию нет: заполненные ячейки не трогаются.
+   * Повторный перенос с исправленным сопоставлением разрешён и идёт с overwrite=true.
+   */
+  overwrite: z.boolean().default(false),
+  /** Сотрудник ЯВНО просил заполнить нежёлтую колонку: тогда нужна цитата в requestQuote. */
+  requestedByEmployee: z.boolean().default(false),
+  requestQuote: z.string().optional(),
+  /** Ставить менеджера и дату корректировки автоматически (по умолчанию да). */
+  stampManager: z.boolean().default(true),
+});
+type Input = z.infer<typeof inputSchema>;
+
+const failedSchema = z.object({
+  /** Номер строки источника (с 1, как в таблице). */
+  sourceRow: z.number().int(),
+  reason: z.string(),
+  message: z.string(),
+});
+
+const outputSchema = z.object({
+  /**
+   * ok - перенесено в пределах нормы; incomplete - не перенесено больше допустимой доли или
+   * файл прочитан не целиком (в итоге назови цифры, не пиши «готово»); refused - ничего не
+   * записано, причина в message.
+   */
+  status: z.enum(['ok', 'incomplete', 'refused']),
+  message: z.string().optional(),
+  workbookId: z.string().optional(),
+  revision: z.number().int().optional(),
+  source: z
+    .object({
+      name: z.string(),
+      tableIndex: z.number().int(),
+      tableName: z.string().optional(),
+      /** Строк данных в таблице после шапки. */
+      dataRows: z.number().int(),
+      /** Первая и последняя строки источника, взятые в этом вызове. */
+      firstRow: z.number().int(),
+      lastRow: z.number().int(),
+    })
+    .optional(),
+  /** Какой столбец источника в какую колонку шаблона пошёл. */
+  mapping: z.array(z.object({ from: z.string(), to: z.string() })).optional(),
+  /** Непустых строк источника в диапазоне (пустые и без значений не считаются). */
+  rowsRead: z.number().int().optional(),
+  rowsTransferred: z.number().int().optional(),
+  rowsNotTransferred: z.number().int().optional(),
+  /** Строки диапазона без значений в сопоставленных столбцах: не позиции, не ошибка. */
+  emptyRows: z.number().int().optional(),
+  /** Доля не перенесённых строк, %. */
+  notTransferredPercent: z.number().optional(),
+  cellsWritten: z.number().int().optional(),
+  /** Не перенесённые строки: первые, остальные - в notTransferredByReason. */
+  notTransferred: z.array(failedSchema).optional(),
+  notTransferredByReason: z
+    .array(z.object({ reason: z.string(), count: z.number().int() }))
+    .optional(),
+  /** Пропуски по ячейкам: причина и число (строка могла быть перенесена частично). */
+  skippedByReason: z.array(z.object({ reason: z.string(), count: z.number().int() })).optional(),
+  /** Несколько перенесённых строк: сверь с источником перед итогом. */
+  sample: z
+    .array(
+      z.object({
+        sourceRow: z.number().int(),
+        row: z.number().int().nullable(),
+        values: z.array(z.object({ column: z.string(), value: z.string() })),
+      }),
+    )
+    .optional(),
+  /** Строки шаблона, в которые легли позиции этого вызова (для повторного переноса). */
+  targetRows: z.object({ first: z.number().int(), last: z.number().int() }).optional(),
+  /** Ячейки, которые не удалось разобрать как цену и пропущены: причина, число, примеры. */
+  cellProblems: z
+    .object({
+      count: z.number().int(),
+      examples: z.array(z.object({ sourceRow: z.number().int(), column: z.string(), value: z.string() })),
+    })
+    .optional(),
+  /** Перенос продолжается с этой строки источника (диапазон больше предела вызова). */
+  nextRow: z.number().int().optional(),
+  nextFreeRow: z.number().int().optional(),
+  warnings: z.array(z.string()),
+});
+type Output = z.infer<typeof outputSchema>;
+
+/** Отказ: ничего не записано, причина для сотрудника. */
+function refused(message: string, warnings: string[] = []): Output {
+  return { status: 'refused', message, warnings };
+}
+
+/** Источник из файла чата: байты читаются при разборе, ключ кэша - от содержимого. */
+function chatSource(name: string, bytes: Uint8Array): PriceSource {
+  const hash = createHash('sha256').update(bytes).digest('hex').slice(0, CONTENT_HASH_CHARS);
+  return {
+    path: `chat:${name}`,
+    name,
+    hash,
+    kind: 'intake',
+    read: () => Promise.resolve(bytes),
+    meta: { source: 'intake', fileName: name, notes: [] },
+  };
+}
+
+type SourceResult = { source: PriceSource } | { refusal: Output };
+
+/** Открыть файл-источник: диск или присланный сотрудником (общий открыватель прайсов) либо чат. */
+async function openSource(
+  input: Input,
+  deps: SiteExportDeps,
+  context: ToolContext,
+): Promise<SourceResult> {
+  if (input.path !== undefined) {
+    if (deps.priceSources === undefined) {
+      return { refusal: refused('Чтение файлов диска для переноса не подключено.') };
+    }
+    if (input.path.startsWith('mail:')) {
+      return {
+        refusal: refused(
+          'Вложение письма для переноса не берётся: попроси сотрудника прислать файл в чат.',
+        ),
+      };
+    }
+    return { source: await openPriceSource(deps.priceSources, input.path, context) };
+  }
+  const file = await readChatFileBytes(deps, context, {
+    name: input.file,
+    index: input.fileIndex,
+  });
+  switch (file.status) {
+    case 'ok':
+      return { source: chatSource(file.name, file.bytes) };
+    case 'not_configured':
+      return { refusal: refused('Чтение файлов чата не подключено.') };
+    case 'not_found':
+      return {
+        refusal: refused(
+          file.available.length === 0
+            ? 'В чате нет файлов: попроси сотрудника прислать прайс.'
+            : `В чате нет такого файла. Есть: ${file.available.join('; ')}.`,
+        ),
+      };
+    case 'ambiguous':
+      return {
+        refusal: refused(
+          `В чате несколько подходящих файлов: ${file.candidates.join('; ')}. Назови file или ` +
+            'fileIndex.',
+        ),
+      };
+    case 'failed':
+      return { refusal: refused(`Файл ${file.name} не прочитан: ${file.message}`) };
+  }
+}
+
+/** Заголовок столбца источника: непустые ячейки строк шапки через пробел. */
+function headerTextOf(table: readonly (readonly string[])[], headerRows: number, col: number): string {
+  const parts: string[] = [];
+  for (let row = 0; row < headerRows; row += 1) {
+    const text = (table[row]?.[col] ?? '').replace(/\s+/g, ' ').trim();
+    if (text !== '' && !parts.includes(text)) parts.push(text);
+  }
+  return parts.join(' ');
+}
+
+/** Ширина таблицы: самая длинная строка (строки разбора бывают разной длины). */
+function tableWidth(table: readonly (readonly string[])[]): number {
+  return table.reduce((width, row) => Math.max(width, row.length), 0);
+}
+
+type ColumnResolution = { col: number; label: string } | { problem: string };
+
+/** Столбец источника по заголовку или номеру; неоднозначное и отсутствующее - отказ с вариантами. */
+function resolveSourceColumn(
+  ref: string | number,
+  headers: readonly string[],
+): ColumnResolution {
+  const listing = headers
+    .slice(0, HEADERS_LISTED_MAX)
+    .map((text, col) => `${col}: ${text === '' ? '(без заголовка)' : text}`)
+    .join('; ');
+  const tail = headers.length > HEADERS_LISTED_MAX ? '; ...' : '';
+  if (typeof ref === 'number') {
+    if (ref >= headers.length) {
+      return { problem: `Столбца ${ref} нет в таблице (столбцов ${headers.length}).` };
+    }
+    return { col: ref, label: headers[ref] === '' ? `столбец ${ref}` : (headers[ref] ?? '') };
+  }
+  const wanted = normalizeText(ref);
+  const norm = headers.map((text) => normalizeText(text));
+  const pick = (matches: number[]): ColumnResolution | null => {
+    if (matches.length === 0) return null;
+    const [first] = matches;
+    if (matches.length === 1 && first !== undefined) return { col: first, label: headers[first] ?? '' };
+    return {
+      problem:
+        `Столбец «${ref}» подходит нескольким заголовкам источника: ` +
+        `${matches.map((col) => `${col}: ${headers[col] ?? ''}`).join('; ')}. Назови номер столбца.`,
+    };
+  };
+  const indexes = norm.map((_, col) => col);
+  return (
+    pick(indexes.filter((col) => norm[col] === wanted)) ??
+    pick(indexes.filter((col) => wanted !== '' && (norm[col] ?? '').startsWith(wanted))) ??
+    pick(indexes.filter((col) => wanted !== '' && (norm[col] ?? '').includes(wanted))) ?? {
+      problem: `Столбца «${ref}» нет в таблице. Заголовки: ${listing}${tail}.`,
+    }
+  );
+}
+
+/** Значение ячейки источника для записи; пусто - null. */
+function cellText(raw: string | undefined): string | null {
+  const text = (raw ?? '').replace(/ /g, ' ').trim();
+  return text === '' ? null : text;
+}
+
+/** Цена с коэффициентом, округлённая до копейки. */
+function scaled(price: number, multiplier: number): number {
+  return Math.round(price * multiplier * KOPECKS) / KOPECKS;
+}
+
+function shortValue(value: string): string {
+  return value.length > SAMPLE_VALUE_MAX_CHARS ? `${value.slice(0, SAMPLE_VALUE_MAX_CHARS)}...` : value;
+}
+
+function countBy(reasons: readonly string[]): Array<{ reason: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const reason of reasons) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  return [...counts.entries()]
+    .sort(([, a], [, b]) => b - a)
+    .map(([reason, count]) => ({ reason, count }));
+}
+
+const IMAGE_NAME = /\.(jpe?g|png|gif|webp|heic|bmp|tiff?)$/i;
+
+/**
+ * Форматы, которые переносом не берутся: честный отказ вместо угаданных строк. Старый xls и pdf
+ * разбираются ненадёжно (границы таблиц, объединённые ячейки), фото прайса - только распознаванием.
+ */
+function formatRefusal(name: string): string | null {
+  if (/\.xls$/i.test(name)) {
+    return 'Старый формат .xls для переноса не берётся: попроси сотрудника пересохранить прайс ' +
+      'в xlsx и прислать снова.';
+  }
+  if (/\.pdf$/i.test(name)) {
+    return 'PDF для переноса не берётся (границы таблиц и строк в PDF ненадёжны): попроси ' +
+      'прайс в xlsx или csv.';
+  }
+  if (IMAGE_NAME.test(name)) {
+    return 'Фото прайса для переноса не берётся: попроси прайс файлом xlsx или csv.';
+  }
+  return null;
+}
+
+/** Перенос строк файла-источника в рабочую книгу шаблона по сопоставлению колонок. */
+export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
+  name: 'transferTemplateRows',
+  description:
+    'ОСНОВНОЙ способ заполнить шаблон данными из файла или прайса: все позиции одним вызовом, ' +
+    'без вопросов («заполни шаблон из прайса» = ВСЕ строки; спрашивать, загружать ли ' +
+    'остальные, запрещено). Перенести строки прайса из файла (xlsx, csv, docx; файл чата по ' +
+    'file/fileIndex или path) ' +
+    'в рабочую книгу workbookId КОДОМ, без передачи данных через тебя. Ты задаёшь только ' +
+    'таблицу (tableIndex, headerRows) и mapping [{from: заголовок или номер столбца источника, ' +
+    'to: колонка шаблона}]; строки читает и пишет код по тем же правилам, что fillTemplateRows ' +
+    '(жёлтые колонки, списки, защита, чужие ячейки не затираются: overwrite=false). Используй ' +
+    'ВМЕСТО fillTemplateRows, когда данные уже лежат в файле, особенно от 50 строк. Не ' +
+    'подтверждай сопоставление у сотрудника: спрашивай только когда нет колонки названия или ' +
+    'цены либо подходят несколько равных столбцов. Цену переноси с mapping.multiplier ' +
+    '(коэффициент ×k, 1 - как есть; результат числом); артикул и название - без multiplier. ' +
+    'Файлы xls, pdf и фото прайса не берутся: код ответит отказом. Ответ - сводка: rowsRead, rowsTransferred, ' +
+    'rowsNotTransferred с причинами, sample (несколько строк для сверки с источником), nextRow ' +
+    `(диапазон длиннее ${TRANSFER_ROWS_MAX} строк - сразу повтори с firstRow=nextRow, ничего не ` +
+    'спрашивая у сотрудника). status ' +
+    `incomplete (не перенесено больше ${NOT_TRANSFERRED_MAX_PERCENT}% строк или файл прочитан ` +
+    'не целиком): в итоге назови цифры и причины, «готово» не пиши. Исправленное сопоставление - ' +
+    'повторный вызов с тем же startRow (targetRows.first прошлого ответа) и overwrite=true. ' +
+    'Перечисли в итоге, какие столбцы куда пошли.',
+  inputSchema,
+  outputSchema,
+  async execute(input, deps, context) {
+    assertEmployeeChatTurn(context);
+    const workbook = requireWorkbook(deps);
+    const warnings: string[] = [];
+
+    // 1. Колонки шаблона: до чтения файла, чтобы ошибка названия не стоила разбора.
+    const loaded = await loadWorkbook(deps, input.workbookId);
+    const structure = await workbook.inspect({
+      bytes: loaded.bytes,
+      headerRow: loaded.record.headerRow,
+      signal: context.signal,
+    });
+    const targets: TemplateHeader[] = [];
+    for (const entry of input.mapping) {
+      const found = lookupColumn(structure.headers, entry.to);
+      if (found.status === 'ok') {
+        targets.push(found.header);
+        continue;
+      }
+      return refused(
+        found.status === 'ambiguous'
+          ? `Колонка шаблона «${entry.to}» подходит нескольким: ${found.candidates.join('; ')}. ` +
+              'Назови точнее.'
+          : `Колонки шаблона «${entry.to}» нет в шапке. Возьми названия из readTemplateStructure.`,
+      );
+    }
+    if (new Set(targets.map((header) => header.letter)).size !== targets.length) {
+      return refused('Две записи mapping ведут в одну колонку шаблона: сопоставление неоднозначно.');
+    }
+
+    // 2. Источник и его таблица (общий открыватель и разбор с кэшем из агента прайсов).
+    const opened = await openSource(input, deps, context);
+    if ('refusal' in opened) return opened.refusal;
+    const { source } = opened;
+    const unsupported = formatRefusal(source.name);
+    if (unsupported !== null) return refused(unsupported);
+    if (deps.parser === undefined) return refused('Разбор файлов не подключён.');
+    let parsed: ParsedDocument;
+    try {
+      parsed = await parseSource(deps.parser, source, deps.priceSources?.turnScope);
+    } catch (error) {
+      // Формат, который парсер не читает, - отказ с его текстом; сбои и отмена идут выше.
+      if (error instanceof DomainError && error.code === 'invalid_input') {
+        return refused(`Файл ${source.name} не разобран: ${error.message}`);
+      }
+      throw error;
+    }
+    if (parsed.needsOcr) {
+      return refused(
+        'В файле нет текстового слоя (скан или фото): перенос невозможен, попроси прайс в ' +
+          'xlsx или csv.',
+      );
+    }
+    warnings.push(...parsed.warnings, ...hiddenTableWarnings(parsed, input.tableIndex));
+    const table = parsed.tables[input.tableIndex];
+    if (table === undefined) {
+      return refused(
+        `В файле нет таблицы ${input.tableIndex} (всего ${parsed.tables.length}).`,
+        warnings,
+      );
+    }
+
+    // 3. Столбцы источника.
+    const width = tableWidth(table);
+    const headers = Array.from({ length: width }, (_, col) =>
+      headerTextOf(table, input.headerRows, col),
+    );
+    const columns: Array<{
+      col: number;
+      label: string;
+      target: TemplateHeader;
+      multiplier: number | undefined;
+    }> = [];
+    for (const [position, entry] of input.mapping.entries()) {
+      const resolved = resolveSourceColumn(entry.from, headers);
+      const target = targets[position];
+      if ('problem' in resolved) return refused(resolved.problem, warnings);
+      if (target === undefined) continue;
+      columns.push({ ...resolved, target, multiplier: input.mapping[position]?.multiplier });
+    }
+    if (new Set(columns.map((item) => item.col)).size !== columns.length) {
+      warnings.push('Один столбец источника идёт в несколько колонок шаблона.');
+    }
+
+    // 4. Строки: диапазон, пустые не считаем, значения собирает код.
+    const dataRows = Math.max(0, table.length - input.headerRows);
+    const firstRow = Math.max(input.firstRow ?? input.headerRows + 1, input.headerRows + 1);
+    const lastWanted = Math.min(input.lastRow ?? table.length, table.length);
+    const lastRow = Math.min(lastWanted, firstRow + TRANSFER_ROWS_MAX - 1);
+    const nextRow = lastRow < lastWanted ? lastRow + 1 : undefined;
+    const items: FillItem[] = [];
+    const sourceRows: number[] = [];
+    // Строки, где ни одна ячейка не разобрана как цена: в запись не идут, считаются не перенесёнными.
+    const unparsed: Array<{ sourceRow: number; reason: string; message: string }> = [];
+    const problems: Array<{ sourceRow: number; column: string; value: string }> = [];
+    let problemCount = 0;
+    let emptyRows = 0;
+    let ordinal = 0;
+    for (let rowNumber = firstRow; rowNumber <= lastRow; rowNumber += 1) {
+      const row = table[rowNumber - 1] ?? [];
+      const cells: FillItem['cells'] = [];
+      let present = 0;
+      for (const item of columns) {
+        const text = cellText(row[item.col]);
+        if (text === null) continue;
+        present += 1;
+        const multiplier = item.multiplier;
+        if (multiplier === undefined) {
+          cells.push({ column: item.target.text, value: text });
+          continue;
+        }
+        const price = parsePrice(text);
+        if (price === null) {
+          problemCount += 1;
+          if (problems.length < TRANSFER_PROBLEMS_LISTED) {
+            problems.push({ sourceRow: rowNumber, column: item.target.text, value: shortValue(text) });
+          }
+          continue;
+        }
+        cells.push({ column: item.target.text, value: scaled(price, multiplier) });
+      }
+      if (present === 0) {
+        emptyRows += 1;
+        continue;
+      }
+      if (cells.length === 0) {
+        unparsed.push({
+          sourceRow: rowNumber,
+          reason: 'not_a_price',
+          message: 'Значение цены не число (по запросу, диапазон или текст): строка не перенесена.',
+        });
+        ordinal += 1;
+        continue;
+      }
+      items.push({
+        ...(input.startRow === undefined ? {} : { row: input.startRow + ordinal }),
+        cells,
+      });
+      sourceRows.push(rowNumber);
+      ordinal += 1;
+    }
+    const sourceInfo = {
+      name: source.name,
+      tableIndex: input.tableIndex,
+      ...(parsed.tableNames?.[input.tableIndex] === undefined
+        ? {}
+        : { tableName: parsed.tableNames[input.tableIndex] }),
+      dataRows,
+      firstRow,
+      lastRow,
+    };
+    const mappingInfo = columns.map((item) => ({
+      from: `${item.col}: ${item.label}`,
+      to: item.multiplier === undefined ? item.target.text : `${item.target.text} (×${item.multiplier})`,
+    }));
+    if (items.length === 0) {
+      return {
+        ...refused(
+          unparsed.length > 0
+            ? `Ни одна цена не распознана как число (${unparsed.length} строк): проверь столбец цены.`
+            : 'В выбранных строках нет значений в сопоставленных столбцах: проверь tableIndex, ' +
+                'headerRows, диапазон и mapping.',
+          warnings,
+        ),
+        source: sourceInfo,
+        mapping: mappingInfo,
+      };
+    }
+
+    // 5. Запись общим ядром fillTemplateRows порциями ВНУТРИ кода: правила шаблона едины, а
+    // продолжать за порциями модель не должна и сотрудника про «остальные» не спрашивает.
+    const itemsWithWrites = new Set<number>();
+    const firstSkip = new Map<number, { reason: string; message: string }>();
+    const rowOfItem: Array<number | null> = [];
+    const cellReasons = new Map<string, number>();
+    let cellsWritten = 0;
+    let revision: number | undefined;
+    let nextFreeRow: number | undefined;
+    let stoppedAt: number | undefined;
+    for (let start = 0; start < items.length; start += TRANSFER_CHUNK_ITEMS) {
+      let result: Awaited<ReturnType<typeof runFill>>;
+      try {
+        result = await runFill(
+          {
+            workbookId: input.workbookId,
+            items: items.slice(start, start + TRANSFER_CHUNK_ITEMS),
+            requestedByEmployee: input.requestedByEmployee,
+            requestQuote: input.requestQuote,
+            confirmedByEmployee: false,
+            overwrite: input.overwrite,
+            stampManager: input.stampManager,
+          },
+          deps,
+          context,
+        );
+      } catch (error) {
+        // Первая порция - ошибка наружу (ничего не записано); позже - честная остановка: что
+        // записано, то записано, продолжение с места остановки.
+        if (start === 0 || !(error instanceof DomainError)) throw error;
+        stoppedAt = start;
+        warnings.push(`Перенос остановлен на строке источника ${sourceRows[start] ?? 0}: ${error.message}`);
+        break;
+      }
+      const { output, detail } = result;
+      warnings.push(...output.warnings);
+      for (const index of detail.itemsWithWrites) itemsWithWrites.add(start + index);
+      for (const skip of detail.skips) {
+        const global = start + skip.itemIndex;
+        if (!firstSkip.has(global)) {
+          firstSkip.set(global, { reason: skip.reason, message: skip.message });
+        }
+      }
+      output.rows.forEach((entry, index) => {
+        rowOfItem[start + index] = entry.row;
+      });
+      for (const entry of output.skippedByReason) {
+        cellReasons.set(entry.reason, (cellReasons.get(entry.reason) ?? 0) + entry.count);
+      }
+      cellsWritten += output.written;
+      revision = output.revision;
+      nextFreeRow = output.nextFreeRow ?? nextFreeRow;
+    }
+    const skippedByReason = [...cellReasons.entries()]
+      .sort(([, a], [, b]) => b - a)
+      .map(([reason, count]) => ({ reason, count }));
+    const stoppedRow = stoppedAt === undefined ? undefined : sourceRows[stoppedAt];
+
+    // 6. Сводка: что перенесено, что нет и почему, несколько строк для проверки.
+    const failedIndexes = items.map((_, index) => index).filter((i) => !itemsWithWrites.has(i));
+    const failed = [
+      ...unparsed,
+      ...failedIndexes.map((index) => ({
+        sourceRow: sourceRows[index] ?? 0,
+        ...(firstSkip.get(index) ??
+          (stoppedAt !== undefined && index >= stoppedAt
+            ? { reason: 'not_attempted', message: 'Перенос остановлен раньше этой строки.' }
+            : { reason: 'not_written', message: 'Ячейки не записаны.' })),
+      })),
+    ].sort((a, b) => a.sourceRow - b.sourceRow);
+    const rowsRead = items.length + unparsed.length;
+    const transferred = itemsWithWrites.size;
+    const percent =
+      Math.round((failed.length / rowsRead) * PERCENT * PERCENT_DIGITS) / PERCENT_DIGITS;
+    const sample = [...itemsWithWrites]
+      .sort((a, b) => a - b)
+      .slice(0, TRANSFER_SAMPLE_ROWS)
+      .map((index) => ({
+        sourceRow: sourceRows[index] ?? 0,
+        row: rowOfItem[index] ?? null,
+        values: (items[index]?.cells ?? []).map((cell) => ({
+          column: cell.column,
+          value: shortValue(String(cell.value ?? '')),
+        })),
+      }));
+    const written = rowOfItem.flatMap((row) => (row === null || row === undefined ? [] : [row]));
+    const targetRows =
+      written.length === 0 ? undefined : { first: Math.min(...written), last: Math.max(...written) };
+    if (problemCount > 0) {
+      warnings.push(
+        `Цена не разобрана в ${problemCount} ячейках (по запросу, диапазон, текст): ячейки пусты.`,
+      );
+    }
+    // Остановка или недочитанный диапазон: продолжение с этой строки источника без вопросов.
+    const continueFrom = stoppedRow ?? nextRow;
+    const incomplete =
+      percent > NOT_TRANSFERRED_MAX_PERCENT || parsed.truncated || continueFrom !== undefined;
+    if (parsed.truncated) {
+      warnings.push('Файл прочитан не целиком (предел разбора): строки за ним не перенесены.');
+    }
+    const message = incomplete
+      ? (continueFrom === undefined
+          ? ''
+          : `Перенос не закончен: продолжи сам вызовом с firstRow=${continueFrom}, сотрудника не спрашивай. `) +
+        `Перенесено ${transferred} из ${rowsRead} строк источника, не перенесено ` +
+        `${failed.length} (${percent}%).${parsed.truncated ? ' Файл прочитан не целиком.' : ''} ` +
+        'Скажи сотруднику цифры и причины (notTransferredByReason); «готово» не пиши.'
+      : undefined;
+    const listed = warnings.slice(0, WARNINGS_LISTED_MAX);
+    if (warnings.length > listed.length) {
+      listed.push(`И ещё предупреждений: ${warnings.length - listed.length}.`);
+    }
+    deps.fileLog?.('site_template_transferred', {
+      rows: rowsRead,
+      transferred,
+      notTransferred: failed.length,
+      cells: cellsWritten,
+    });
+    return {
+      status: incomplete ? 'incomplete' : 'ok',
+      ...(message === undefined ? {} : { message }),
+      workbookId: input.workbookId,
+      ...(revision === undefined ? {} : { revision }),
+      source: sourceInfo,
+      mapping: mappingInfo,
+      rowsRead,
+      rowsTransferred: transferred,
+      rowsNotTransferred: failed.length,
+      emptyRows,
+      notTransferredPercent: percent,
+      cellsWritten,
+      notTransferred: failed.slice(0, TRANSFER_FAILED_LISTED),
+      notTransferredByReason: countBy(failed.map((item) => item.reason)),
+      skippedByReason,
+      sample,
+      ...(targetRows === undefined ? {} : { targetRows }),
+      ...(problemCount === 0 ? {} : { cellProblems: { count: problemCount, examples: problems } }),
+      ...(continueFrom === undefined ? {} : { nextRow: continueFrom }),
+      ...(nextFreeRow === undefined ? {} : { nextFreeRow }),
+      warnings: listed,
+    };
+  },
+});
