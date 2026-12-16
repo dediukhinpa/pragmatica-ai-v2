@@ -61,6 +61,7 @@ import {
 } from '../docx-pages-client';
 import { installAnswerLimits } from './answer-limits';
 import { installModelFormatRetry } from './model-format-retry';
+import { installModelCancelQuiet } from './model-cancel-quiet';
 import { setModelStreamDiagLog } from './model-stream-diag';
 import { configureModelFailureSalvage, withWorkbookNotes } from './model-failure-salvage';
 import { createFailureSalvage } from './site-failure-salvage';
@@ -554,6 +555,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   setModelStreamDiagLog(services.log);
   // Один повтор шага модели при ответе неверного формата (платформа его не повторяет).
   installModelFormatRetry(services.log);
+  // Отмена запроса нашей стороной (таймаут сводки сессии) не пишется как critical.
+  installModelCancelQuiet(services.log);
   configureModelFailureSalvage({
     enabled: true,
     salvage: createFailureSalvage(siteExport, { site: SITE_EXPORT_AGENT_ID, prices: PRICES_AGENT_ID }),

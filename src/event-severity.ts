@@ -411,6 +411,12 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   chat_attachment_failed: 'warning',
   chat_attachments_evicted: 'warning',
   chat_attachments_purged: 'info',
+  // Бой 16.12: отмена запроса к модели нашей стороной (таймаут сводки сессии 3 с) не авария.
+  model_request_cancelled: 'warning',
+  model_format_retry: 'warning',
+  model_format_retry_unavailable: 'warning',
+  model_failure_salvaged: 'warning',
+  model_cancel_quiet_unavailable: 'warning',
 };
 
 /**
