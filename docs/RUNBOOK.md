@@ -3422,6 +3422,37 @@ run_revexp --restore /work/apply-backup.jsonl
   `src/adapters/bitrix24-company-card.ts`): 2 запроса к порталу на вопрос (`crm.item.get`,
   `crm.requisite.list`), только чтение, расхождения показывает оба.
 
+## 5ы. patch-202: сообщения во время перезапуска app (`CHAT_TURN_JOURNAL_ENABLED`, `stop_grace_period`)
+
+**Что происходит при остановке app.** Насос чата перестаёт принимать новое и ждёт начатые ходы до
+30 с (drain), затем отменяет их: ход оставляет ответ «Сервис перезапускается. Повторите запрос через
+минуту.» и запись `interrupted` в аудите. Сообщение, пришедшее во время drain, при выключенном
+журнале хода теряется: источник (опрос портала) уже сдвинул курсор, а в БД события нет.
+
+**Что даёт пакет.** В `deploy/compose.project.yml` у `app` стоит `stop_grace_period: 60s`: раньше
+действовали 10 с Docker по умолчанию, SIGKILL приходил раньше конца drain, и ход обрывался без
+следа. Журнал хода НЕ включается пакетом: `CHAT_TURN_JOURNAL_ENABLED=false` (как в `.env.example` и
+платформенном compose), включение - только по слову владельца.
+
+**Включение (после решения владельца).**
+1. В `.env` боя: `CHAT_TURN_JOURNAL_ENABLED=true` (миграций нет: записи лежат в `workflow_state`,
+   пространство `chat-turn.v1/<сутки>`).
+2. До пересоздания app: `bash tools/check-bots-idle.sh --host root@ХОСТ` (IDLE) - тот же контроль
+   нужен перед любой выкаткой.
+3. `up -d --no-deps app` (одно пересоздание).
+
+**Проверка.**
+- `docker exec <app> printenv CHAT_TURN_JOURNAL_ENABLED` -> `true`; `docker inspect <app>` ->
+  `StopTimeout` 60.
+- Во время перезапуска отправьте боту сообщение: ожидаем «Сервис перезапускается, продолжу после
+  запуска.», после старта - «Продолжаю после перезапуска.» и ровно один ответ (дубля нет).
+- `SELECT count(*) FROM workflow_state WHERE namespace LIKE 'chat-turn.v1/%' AND done = false` после
+  старта -> 0 (открытые записи доведены).
+- В журнале app нет `chat_turn_journal_failed` и `chat_turn_journal_bypassed`.
+
+**Откат.** `CHAT_TURN_JOURNAL_ENABLED=false` в `.env`, пересоздание app. Открытые записи журнала
+остаются в БД и уходят по сроку хранения состояния; на ход они больше не влияют.
+
 ## 6. Известные хвосты
 
 - `pragmatika-cert-expiry.service` падает с `203/EXEC` с начала ноября: у
