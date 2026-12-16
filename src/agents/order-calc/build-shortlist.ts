@@ -32,6 +32,8 @@ import {
 } from './named-suppliers';
 import { channelCardCandidates, withChannelCards } from '../../channel-cards';
 import { assertOrderOwner } from './order-access';
+import { loadClarifications } from './request-clarifications';
+import { sourceFromClarifications } from './supplier-source-intent';
 import { orderShortlistPool, webShownCount } from './shortlist-compare';
 import { loadCompleteness, loadSourceResult, saveProposal } from './state';
 import { enrichWithinReserve, withWebDetails } from './web-details';
@@ -354,10 +356,15 @@ export const buildShortlist = defineTool<
   }),
   async execute(input, deps, context) {
     await assertOrderOwner(deps, input.requestId, context);
+    // Уточнения сотрудника хранятся отдельно от позиций: заявка не обновляется, а вид и
+    // источник должны учитывать новые слова (жалоба order/60). Источник, названный словами
+    // («из Битрикса» - наша база), берёт код; явный `source` от модели главнее.
+    const clarifications = await loadClarifications(deps, input.requestId);
+    const onlySource = input.source ?? sourceFromClarifications(clarifications);
     const { statuses, results: found } = await sourceStatuses(
       deps,
       input.requestId,
-      input.source,
+      onlySource,
     );
     const request = await deps.requests.get(input.requestId);
     // Карточки базы для строк канала, которых поиск по базе не вернул.
@@ -386,7 +393,7 @@ export const buildShortlist = defineTool<
     // Вид запроса решает код (решение 08.12.2026); виды поставщиков пула читаются до отбора,
     // чтобы места шорт-листа доставались нужному виду, а не только показ шёл по виду.
     const supplyKind = decideRequestSupplyKind(
-      supplyTextOf(request, completeness),
+      supplyTextOf(request, completeness, clarifications),
       input.supplyKindHint,
     );
     deps.log?.('shortlist_supply_kind', {
@@ -564,7 +571,7 @@ export const buildShortlist = defineTool<
       ...(named === undefined ? {} : { namedSuppliers: named.outcomes }),
       ...(warnings.length === 0 ? {} : { warnings }),
       ...placeCheckOf(proposal.entries, place.required),
-      ...onlySourceFields(deps, input.source, statuses),
+      ...onlySourceFields(deps, onlySource, statuses),
     };
   },
 });

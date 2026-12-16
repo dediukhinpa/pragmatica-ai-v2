@@ -146,6 +146,8 @@ const PRODUCT_FIELDS: ReadonlySet<string> = new Set(['product', 'item_name', 'na
 export function supplyTextOf(
   request: Pick<PurchaseRequest, 'items'> | null,
   form: { kind: RequestKind; values: Readonly<Record<string, string>> } | null,
+  /** Уточнения сотрудника к заявке (`request-clarifications`): слова вида идут в «прочее». */
+  clarifications: readonly string[] = [],
 ): RequestSupplyText {
   const items = request?.items ?? [];
   const fields = Object.entries(form?.values ?? {}).filter(
@@ -159,6 +161,7 @@ export function supplyTextOf(
     details: [
       ...items.flatMap((item) => (item.requirements === undefined ? [] : [item.requirements])),
       ...fields.filter(([key]) => !PRODUCT_FIELDS.has(key)).map(([, value]) => value),
+      ...clarifications,
     ],
     ...(form === null ? {} : { formKind: form.kind }),
   };

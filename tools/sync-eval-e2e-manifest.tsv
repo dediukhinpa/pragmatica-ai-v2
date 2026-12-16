@@ -156,10 +156,10 @@ eval/recordings/handoff/handoff-unavailable-access-denied.model-a.json	a8a8ac019
 eval/recordings/handoff/handoff-unavailable-access-denied.model-b.json	de979e25598ac006f518c49116ff0024c62f10a3241a35c9b7a689d0aecb6021
 eval/recordings/handoff/handoff-unavailable-target-not-listed.model-a.json	581e1135fa12999729e321a054595f57e17e46377832ec51ed48032fd0447d88
 eval/recordings/handoff/handoff-unavailable-target-not-listed.model-b.json	b375188ac5612fd06124e80ab25dfe97adff28d6510f9fe504ba1fc6c9b9169a
-eval/recordings/order-calc-business-card-photo-unreadable.model-a.json	dbf57836431cf0384755c6b00fb7c1ecd3e6bf5fef056953fbf4bb718514136b
-eval/recordings/order-calc-business-card-photo-unreadable.model-b.json	1fc0e6f422fe150f761f598532f44056a2d0197dccbceb6ba6047528a242e5af
-eval/recordings/order-calc-business-card-photo.model-a.json	813d2374f8f41b6984f73240235b8f8dfd9cc5b0f3fcc9378cbb45b81af384f5
-eval/recordings/order-calc-business-card-photo.model-b.json	43259dee13bc06237ca357f7e552dce74fa6cf8e245f4c88ea955d112a274a33
+eval/recordings/order-calc-business-card-photo-unreadable.model-a.json	d27b971241ce8d7f4b0e41643f65f82925a643b5c5eeaba10db7c5986e7c3a69
+eval/recordings/order-calc-business-card-photo-unreadable.model-b.json	da2ac2297106abb7b96c0c14598f22c7c8f862ad6b2f4e54a24b6fbdb2e76cd3
+eval/recordings/order-calc-business-card-photo.model-a.json	2a8e4ab5c399c625a55ea9ba1cd58ea180eb1e90ac18e4f03d4747240e559b13
+eval/recordings/order-calc-business-card-photo.model-b.json	edfb183e7dce2af16f04fbdbad37b3404a3dcd7b63861152814c401ebd50ddb4
 eval/recordings/order-calc-discovery-add-cards.model-a.json	d81c17ce52f69fee93bc0154dd935781de2a8267701cc0fb63061d953f3d7a75
 eval/recordings/order-calc-discovery-add-cards.model-b.json	f1d2cac97d0c49e071cdb5d7b4a3e47e6963bef368249c763033f8c91078056f
 eval/recordings/order-calc-empty-search.model-a.json	e0b72b270d93d7257a858ef3678224b0ec8cbdeea64cbadd6acb89613f6de6d5
