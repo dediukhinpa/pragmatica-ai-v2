@@ -17,22 +17,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7184,
+        "inputTokens": 7212,
         "outputTokens": 22
       },
       "latencyMs": 650,
-      "requestHash": "2b564651335912e59b5c3ba21f19825b024c420a0168718f73fbe33af16a0f69"
+      "requestHash": "1e65fa37af7d5874b7cbd0843358cb5fe928d61c8220dad96dbf630131f33802"
     },
     {
       "content": "Нашёл новых кандидатов, список показан выше. Назовите номера, кого завести в базу.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7415,
+        "inputTokens": 7443,
         "outputTokens": 21
       },
       "latencyMs": 650,
-      "requestHash": "e7d7d645cea79858894197ba7aa130ed30b78cfd7ddf4e6756ae4ad812531462"
+      "requestHash": "93aaa01aa4f3a1cbd1d461f0cc92381fd29ae98b20bd6dfef73cfc80f5f985cc"
     },
     {
       "content": "",
@@ -50,22 +50,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7223,
+        "inputTokens": 7251,
         "outputTokens": 23
       },
       "latencyMs": 650,
-      "requestHash": "0ef9b04ccff948e9defd924314553a65113ed589d8769460640c45fcddc53f71"
+      "requestHash": "a83a475f196f02af02afddc9381c3cda5cd331b7755b304a905eabb299802827"
     },
     {
       "content": "Показал карточки 1 и 3: запишу в базу только после вашего ответа.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7409,
+        "inputTokens": 7438,
         "outputTokens": 17
       },
       "latencyMs": 650,
-      "requestHash": "eceb3e8b1a2987e8c608a83353746049e0abe3caf7581532ecdd7be563a898c6"
+      "requestHash": "2496c0e508775b27d3428ef4e7b7850295c48cb530cc62f61c835d5dc927dbc7"
     }
   ],
   "synthetic": true
