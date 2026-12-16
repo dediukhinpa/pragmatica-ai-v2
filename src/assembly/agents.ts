@@ -93,6 +93,7 @@ import { directFormPlan, withFormArgsMemory } from './direct-form-plan';
 import { directLetterPlan } from './direct-letter-plan';
 import { directCardsPlan } from './direct-cards-plan';
 import { withSupplierContactsTool } from '../supplier-contacts-show';
+import { withSupplierDiskMaterials } from '../supplier-disk-materials';
 import { withSupplierDossierTool } from '../supplier-dossier';
 import { directDossierPlan } from './direct-dossier-plan';
 import { directLookupPlan } from './direct-lookup-plan';
@@ -652,7 +653,13 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     }),
   });
   return {
-    declarations: declarationsOf(ctx, cardsOption, proposals !== undefined, markInterrupted),
+    declarations: declarationsOf(
+      ctx,
+      cardsOption,
+      proposals !== undefined,
+      markInterrupted,
+      project.SUPPLIER_FILES_ENABLED === 'true' ? files.prices : undefined,
+    ),
     deps: {
       [PRICES_AGENT_ID]: prices,
       [DOCUMENTS_AGENT_ID]: documents,
@@ -1169,6 +1176,7 @@ function declarationsOf(
   cardsOption: { supplierCards?: SupplierCardsAgentOptions },
   proposalsReady: boolean,
   onAsked: (threadId: string) => Promise<void>,
+  diskFiles: FileSource | undefined,
 ): ProjectAgents['declarations'] {
   const { config, project, services, ports } = ctx;
   const dataScript = services.scriptSandbox === undefined ? {} : { dataScript: true };
@@ -1255,6 +1263,13 @@ function declarationsOf(
   const repeatGuard = new RepeatCallGuard((event, fields) => services.log(event, fields), onAsked);
   // patch-154: отметки вызовов инструментов хода для страховки от итога без вызова.
   // patch-157 (.22): аргументы отправленной анкеты - для «отправь повторно» кодом.
+  const withDiskMaterials = (declaration: AgentDeclaration): AgentDeclaration =>
+    diskFiles === undefined
+      ? declaration
+      : withSupplierDiskMaterials(declaration, {
+          source: diskFiles,
+          log: (event, fields) => services.log(event, fields),
+        });
   const guardedTools = (declaration: AgentDeclaration): AgentDeclaration =>
     withWorkbookNotes(withToolCallNotes(
       repeatGuard.wrapDeclaration(
@@ -1269,7 +1284,10 @@ function declarationsOf(
                 withSupplierDossierTool(
                   withSupplierContactsTool(
                     // 1952: ответ без id при нескольких карточках треда - перечень, не повтор.
-                    withThreadCardConfirm(withWholeFileReading(declaration), services.state),
+                    // patch-210: файлы поставщика с диска показываются в карточке (без записи).
+                    withDiskMaterials(
+                      withThreadCardConfirm(withWholeFileReading(declaration), services.state),
+                    ),
                   ),
                 ),
                 project.SUPPLIER_LIST_FILL_ENABLED === 'true',
