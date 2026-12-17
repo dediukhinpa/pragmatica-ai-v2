@@ -451,3 +451,22 @@ describe('createPriceFileCopy: обычные однострочные шапк�
   });
 });
 
+describe('createPriceFileCopy: заголовок со словом цены не исключается', () => {
+  test('«Размер/Цена» и «Код, цена» меняются, «Диаметр, см» и «Артикул» - нет', async () => {
+    const path = await putDocx();
+    const table = [
+      ['Диаметр, см', 'Артикул', 'Размер/Цена', 'Код, цена'],
+      ['10', '1201', '100', '300'],
+      ['20', '1202', '200', '400'],
+    ];
+    const out = await createPriceFileCopy.execute(
+      { path, multiplier: 2 },
+      { ...deps, parser: parserOf([table]) },
+      ctx,
+    );
+    expect(out.changed).toBe(4);
+    expect(sentFiles[0]?.text).toContain('10;1201;200;600');
+    expect(sentFiles[0]?.text).toContain('20;1202;400;800');
+  });
+});
+

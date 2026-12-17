@@ -237,7 +237,8 @@ function priceColumnsOf(
       continue;
     }
     const own = (header.ownTitles[index] ?? []).map((text) => normalizeHeader(text));
-    if (own.some((title) => NOT_PRICE_HEADER.test(title))) continue;
+    // «Размер/Цена», «Код, цена»: слово цены в том же заголовке снимает исключение
+    if (own.some((title) => NOT_PRICE_HEADER.test(title) && !PRICE_HEADER.test(title))) continue;
     if (titles.some((title) => PRICE_HEADER.test(title))) found.add(index);
   }
   return found;
