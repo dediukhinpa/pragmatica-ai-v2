@@ -400,3 +400,54 @@ describe('createPriceFileCopy: однострочная шапка работа�
   });
 });
 
+describe('createPriceFileCopy: обычные однострочные шапки не принимают данные за шапку', () => {
+  test('[Название, Артикул, Цена]: изменены все четыре цены', async () => {
+    const path = await putDocx();
+    const table = [
+      ['Название', 'Артикул', 'Цена'],
+      ['Кружка А-12', '1201', '140'],
+      ['Ручка Б-7', '7', '50'],
+      ['Блокнот 4455', '4455', '200'],
+      ['Зонт 7788', '7788', '900'],
+    ];
+    const out = await createPriceFileCopy.execute(
+      { path, multiplier: 2 },
+      { ...deps, parser: parserOf([table]) },
+      ctx,
+    );
+    expect(out.changed).toBe(4);
+    expect(out.skippedCount).toBe(0);
+    expect(sentFiles[0]?.text).toContain('Зонт 7788;7788;1800');
+  });
+
+  test('[Название, Опт, Розница] с текстом и пустыми: изменены все четыре цены', async () => {
+    const path = await putDocx();
+    const table = [
+      ['Название', 'Опт', 'Розница'],
+      ['Кружка', 'по запросу', '140 руб.'],
+      ['Ручка', '', '50 руб.'],
+      ['Блокнот', '150 руб.', '200 руб.'],
+    ];
+    const out = await createPriceFileCopy.execute(
+      { path, multiplier: 2 },
+      { ...deps, parser: parserOf([table]) },
+      ctx,
+    );
+    expect(out.changed).toBe(4);
+    expect(sentFiles[0]?.text).toContain('Блокнот;300 руб.;400 руб.');
+  });
+
+  test('число в ценовом столбце строки шапки не молчит: попадает в skipped', async () => {
+    const path = await putDocx();
+    const table = tieredTable();
+    table[2] = rowOf({ 0: 'Тел.', 1: '8000000000' });
+    const out = await createPriceFileCopy.execute(
+      { path, multiplier: TIER_FACTOR },
+      { ...deps, parser: parserOf([table]) },
+      ctx,
+    );
+    expect(out.changed).toBe(TIER_PRICES);
+    expect(out.skipped.some((item) => item.reason.includes('шапке'))).toBe(true);
+  });
+});
+

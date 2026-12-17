@@ -109,8 +109,8 @@ function columnNames(header: readonly string[], width: number): string[] {
 
 /** Сколько первых строк просматриваем в поисках первой строки данных (многострочная шапка). */
 const MAX_HEADER_SCAN_ROWS = 20;
-/** Меньше стольких чисел в строке - это не строка данных (одиночный телефон, индекс). */
-const MIN_DATA_NUMBERS = 2;
+/** Строка шапки и строка данных - не меньше стольких заполненных ячеек. */
+const MIN_HEADER_CELLS = 2;
 /** Голое число в ячейке: цифры, пробелы-разделители, точка или запятая. */
 const BARE_NUMBER = /^\d[\d\s.,]*$/u;
 /** Название столбца, который не цена: диаметр, артикул, размер, вес, количество, штрихкод. */
@@ -143,32 +143,56 @@ function isDataCell(text: string): boolean {
   );
 }
 
-/** Строка данных: не меньше двух ячеек-данных и они в большинстве среди непустых. */
-function isDataRow(row: readonly string[]): boolean {
-  const filled = row.map((cell) => cell.trim()).filter((cell) => cell !== '');
-  const numbers = filled.filter((cell) => isDataCell(cell)).length;
-  return numbers >= MIN_DATA_NUMBERS && numbers * 2 > filled.length;
-}
+/** Тираж в шапке: «от 100 шт.». */
+const TIRAGE_HEADER = /^от\s*\d/iu;
+/** Сколько ячеек в строке заполнено. */
+const filledOf = (row: readonly string[]): number =>
+  row.filter((cell) => cell.trim() !== '').length;
 
 /**
- * Найти шапку: строки перед первой строкой данных. Однострочная шапка (данные со второй
- * строки или данных с числами не нашли) - это первая строка, как раньше.
+ * Первая строка данных. Если в первой строке уже есть заголовок цены (две и больше заполненных
+ * ячеек) - шапка однострочная, данные со второй строки, как раньше. Иначе шапка - строки до
+ * первой строки ПОСЛЕ последней строки с заголовком цены или тиража, где в ценовом столбце
+ * стоит число; не нашли - однострочная шапка.
  */
-function headerOf(table: readonly (readonly string[])[], width: number): TableHeader {
-  let dataStart = 1;
-  const limit = Math.min(table.length, MAX_HEADER_SCAN_ROWS);
-  for (let index = 1; index < limit; index += 1) {
-    if (isDataRow((table[index] ?? []).map((cell) => String(cell)))) {
-      dataStart = index;
-      break;
-    }
+function dataStartOf(table: readonly (readonly string[])[], width: number): number {
+  const rows = table.map((row) => row.map((cell) => String(cell).trim()));
+  const first = rows[0] ?? [];
+  if (filledOf(first) >= MIN_HEADER_CELLS && first.some((cell) => PRICE_HEADER.test(cell))) {
+    return 1;
   }
-  const filledCount = (row: readonly string[]): number =>
-    row.filter((cell) => cell.trim() !== '').length;
+  let last = -1;
+  for (let index = 0; index < Math.min(rows.length, MAX_HEADER_SCAN_ROWS); index += 1) {
+    const row = rows[index] ?? [];
+    const dataCells = row.filter((cell) => isDataCell(cell)).length;
+    if (last >= 0 && dataCells >= MIN_HEADER_CELLS) break;
+    const titled = row.some((cell) => PRICE_HEADER.test(cell) || TIRAGE_HEADER.test(cell));
+    if (filledOf(row) >= MIN_HEADER_CELLS && dataCells === 0 && titled) last = index;
+  }
+  if (last < 1) return 1;
+  const priced = priceColumnsOf(buildHeader(rows, width, last + 1), width, undefined, new Set());
+  for (let index = last + 1; index < rows.length; index += 1) {
+    const row = rows[index] ?? [];
+    if ([...priced].some((col) => isDataCell(row[col] ?? ''))) return index;
+  }
+  return 1;
+}
+
+/** Шапка таблицы: см. dataStartOf. */
+function headerOf(table: readonly (readonly string[])[], width: number): TableHeader {
+  return buildHeader(table, width, dataStartOf(table, width));
+}
+
+/** Собрать шапку из строк до `dataStart`. */
+function buildHeader(
+  table: readonly (readonly string[])[],
+  width: number,
+  dataStart: number,
+): TableHeader {
   let rows = table.slice(0, dataStart).map((row) => row.map((cell) => String(cell).trim()));
   if (dataStart > 1) {
     // Одиночные ячейки (адрес, реквизиты, заголовок) шапкой столбцов не считаем
-    const real = rows.filter((row) => filledCount(row) >= MIN_DATA_NUMBERS);
+    const real = rows.filter((row) => filledOf(row) >= MIN_HEADER_CELLS);
     rows = real.length > 0 ? real : rows.slice(-1);
   }
   const titles: string[][] = Array.from({ length: width }, () => []);
@@ -340,6 +364,17 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
           const raw = String(row[col] ?? '');
           // Строки шапки (реквизиты, названия столбцов, тиражи) переносятся как есть
           if (!requested || rowIndex + 1 < header.dataStart) {
+            // Страховка от молчания: число или цена в ценовом столбце строки шапки не правится,
+            // но попадает в skipped, чтобы сотрудник узнал о пропуске
+            if (requested && priced.has(col) && isDataCell(raw.trim())) {
+              skippedCount += 1;
+              if (skipped.length < MAX_SKIPPED_LISTED) {
+                skipped.push({
+                  place: `лист «${sheetName}», строка ${rowIndex + 2}, ${labels[col] ?? col + 1}`,
+                  reason: 'строка отнесена к шапке таблицы',
+                });
+              }
+            }
             cells.push(raw);
             continue;
           }
