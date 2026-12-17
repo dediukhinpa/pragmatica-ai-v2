@@ -131,6 +131,72 @@ describe('цитаты с сайта сверяются по материалу 
     expect(sameMaterialDetails([dashed], products)).toHaveLength(0);
   });
 
+  test('дословные цитаты жалобы .71', () => {
+    const wanted = ['керамические кружки с логотипом'];
+    const hidden = detail(
+      'product',
+      'Самая востребованная технология нанесения логотипа на пластиковые кружки — ' +
+        'круговая УФ-печать',
+    );
+    expect(sameMaterialDetails([hidden], wanted)).toHaveLength(0);
+    const shown = detail('product', 'Белые керамические кружки с логотипом; 119 ₽ - 3290 ₽');
+    expect(sameMaterialDetails([shown], wanted)).toHaveLength(1);
+    // Материал стоит после слова товара, в пределах трёх слов; смешанные материалы показываются.
+    const after = detail('product', 'Печать на кружках из пластика в наличии');
+    expect(sameMaterialDetails([after], wanted)).toHaveLength(0);
+    const mixed = detail('product', 'Печать на керамических и пластиковых кружках');
+    expect(sameMaterialDetails([mixed], wanted)).toHaveLength(1);
+    const packed = detail('product', 'Нанесение логотипа на кружки в подарочной коробке из дерева');
+    expect(sameMaterialDetails([packed], wanted)).toHaveLength(1);
+  });
+
+  test('цитаты ревью .71: упаковка, части и чужие слова окон не создают', () => {
+    const wanted = ['керамические кружки с логотипом'];
+    const keep = [
+      'Кружка в пластиковой упаковке',
+      'Кружка 300 мл с логотипом и пластиковой крышкой керамика',
+      'Логотип на пластиковой коробке',
+      'Нанесение логотипа на пластиковые карты',
+      'Белые керамические кружки с логотипом; 119 ₽ - 3290 ₽',
+    ];
+    for (const quote of keep) {
+      expect(sameMaterialDetails([detail('product', quote)], wanted)).toHaveLength(1);
+    }
+    const hide = [
+      'Самая востребованная технология нанесения логотипа на пластиковые кружки — ' +
+        'круговая УФ-печать',
+      'Печать на кружках из пластика в наличии',
+      'Кружка пластиковая 300 мл',
+      'Кружка с логотипом пластиковая',
+    ];
+    for (const quote of hide) {
+      expect(sameMaterialDetails([detail('product', quote)], wanted)).toHaveLength(0);
+    }
+  });
+
+  test('принадлежности рядом с товаром материала товара не меняют (ревью .71)', () => {
+    const cups = ['керамические кружки с логотипом'];
+    const keepCups = [
+      'Кружка с металлической ложкой', 'Кружка с пластиковым дозатором',
+      'Кружка с бамбуковой ложкой', 'Кружка с деревянной ложечкой',
+      'Кружка с пластиковой соломинкой', 'Кружка с металлическим ободком',
+      'Кружка с пластиковой накладкой', 'Кружка на пластиковом основании',
+      'Кружка к пластиковому подносу', 'Кружка и пластиковая ложка',
+      'Кружка и стеклянный бокал в наборе',
+    ];
+    for (const quote of keepCups) {
+      expect(sameMaterialDetails([detail('product', quote)], cups)).toHaveLength(1);
+    }
+    const keep = (quote: string, wanted: string): number =>
+      sameMaterialDetails([detail('product', quote)], [wanted]).length;
+    expect(keep('Ручка с металлическим клипом, корпус дерево', 'деревянные ручки')).toBe(1);
+    expect(keep('Ручка с металлическим наконечником деревянная', 'деревянные ручки')).toBe(1);
+    expect(keep('Стакан с пластиковой трубочкой стеклянный', 'стеклянные стаканы')).toBe(1);
+    expect(keep('Стакан с металлической ложкой', 'стеклянные стаканы')).toBe(1);
+    // Слово, совпавшее с товаром, списком упаковки не отсекается.
+    expect(keep('Пакеты бумажные 40 см', 'пластиковые пакеты')).toBe(0);
+  });
+
   test('несколько материалов в цитате, позиция без материала, условия заказа - остаются', () => {
     const mixed = detail('product', 'Кружки керамические и пластиковые');
     expect(sameMaterialDetails([mixed], products)).toHaveLength(1);

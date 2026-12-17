@@ -47,7 +47,7 @@ describe('итог по книге в sendTemplateFile', () => {
     expect(sent.warnings ?? []).toEqual([]);
   });
 
-  test('строки не из последней попытки названы остатками, не записанными', async () => {
+  test('строки не из последней попытки: файл не уходит, строки названы (срочная 71)', async () => {
     const { world, workbookId } = await setup();
     // Последняя попытка отметила только строки 12-14: 15 и 16 - остатки прошлой.
     await writeTransferAttempt(world.deps, workbookId, {
@@ -55,8 +55,7 @@ describe('итог по книге в sendTemplateFile', () => {
       rows: [12, 13, 14], sourceRows: [2, 3, 4], coverage: [], pairs: [],
     });
     const sent = await sendTemplateFile.execute({ workbookId }, world.deps, world.ctxOf('op-s'));
-    expect(sent.book?.extraRows).toEqual([15, 16]);
-    expect(sent.warnings?.join('\n')).toContain('Строки 15, 16 не относятся к последней попытке');
-    expect(sent.book?.summary).toContain('последней попыткой переноса записано 3');
+    expect(sent.delivered).toBe(false);
+    expect(sent.message).toContain('в книге строки (15, 16) не из последней попытки');
   });
 });

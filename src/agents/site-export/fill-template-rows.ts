@@ -18,7 +18,13 @@ import {
   type SizeUnresolvedEntry,
 } from './size-unresolved';
 import { loadWorkbook, requireWorkbook, saveWorkbook } from './template-store';
-import { markFillAttempt, markFillWrote, recordRowItems, type RowItem } from './photo-rows';
+import {
+  addRowsToTransferAttempt,
+  markFillAttempt,
+  markFillWrote,
+  recordRowItems,
+  type RowItem,
+} from './photo-rows';
 import { assertBatchFits, BATCH_TOKEN_BUDGET } from './batch-limit';
 
 /** Позиций в одном вызове: задача до 300 позиций, вызов принимает все сразу. */
@@ -574,6 +580,7 @@ export async function runFill(
   const missingListValues: Output['missingListValues'] = [];
   if (isMainSheet) {
     const writtenRows = new Set(okEdits.filter((edit) => !edit.stamped).map((edit) => edit.row));
+    await addRowsToTransferAttempt(deps, loaded.id, context.turnNumber, [...writtenRows]);
     const nameHeader = findHeader(structure.headers, 'name');
     const skuHeader = findHeader(structure.headers, 'sku');
     for (const row of [...writtenRows].sort((a, b) => a - b)) {

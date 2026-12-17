@@ -1,0 +1,92 @@
+--- src/application/agents/site-export/send-template-file.ts
++++ src/application/agents/site-export/send-template-file.ts
+@@ -82,6 +82,61 @@
+   'параметрами; если заполнить не получилось, скажи сотруднику об этом и о причине. Чистый ' +
+   'шаблон без заполнения отправляется по просьбе сотрудника.';
+ 
++/** Служебные строки итогов в книге: это не позиции. */
++const SERVICE_ROW_NAME = /^\s*(?:итого|всего)(?![\p{L}])/iu;
++
++/** Сколько номеров строк называем в причине отказа. */
++const PROBLEM_ROWS_SHOWN = 10;
++
++function rowsText(rows: readonly number[]): string {
++  const shown = rows.slice(0, PROBLEM_ROWS_SHOWN).join(', ');
++  return rows.length > PROBLEM_ROWS_SHOWN ? `${shown} и др.` : shown;
++}
++
++/**
++ * Сверка книги с учётом переноса этого хода (срочная 71): у одной строки источника ровно одна
++ * строка книги; после нескольких попыток переноса в книге нет строк не из последней попытки;
++ * служебных строк («Итого») нет. Не сошлось - причина для сотрудника, файл не отправляется.
++ */
++export function bookIntegrityProblem(
++  structure: TemplateStructure,
++  attempt: { attempt: number; rows: readonly number[]; pairs: ReadonlyArray<readonly [number, number]> },
++): string | null {
++  const seen = new Map<number, number[]>();
++  for (const [source, row] of attempt.pairs) seen.set(source, [...(seen.get(source) ?? []), row]);
++  const doubled = [...seen.entries()].filter(([, rows]) => rows.length > 1);
++  if (doubled.length > 0) {
++    return (
++      `Файл не отправлен: в книге по две строки от одной строки источника (источник ` +
++      `${doubled.map(([source]) => source).slice(0, PROBLEM_ROWS_SHOWN).join(', ')}). ` +
++      'Перенеси прайс заново одним вызовом и проверь книгу.'
++    );
++  }
++  if (structure.examplesTruncated || structure.nameColumn === null) return null;
++  const index = indexSheet(structure, false);
++  const service: number[] = [];
++  const stale: number[] = [];
++  const own = new Set(attempt.rows);
++  for (const ref of index.values.keys()) {
++    const match = /^([A-Z]+)(\d+)$/.exec(ref);
++    if (match === null || match[1] !== structure.nameColumn) continue;
++    const row = Number(match[2]);
++    if (row <= structure.headerRow) continue;
++    if (SERVICE_ROW_NAME.test(String(index.values.get(ref) ?? ''))) service.push(row);
++    else if (attempt.attempt > 1 && !own.has(row)) stale.push(row);
++  }
++  if (service.length > 0) {
++    return `Файл не отправлен: в книге служебные строки (${rowsText(service)}), это не позиции.`;
++  }
++  if (stale.length > 0) {
++    return (
++      `Файл не отправлен: в книге строки (${rowsText(stale.sort((a, b) => a - b))}) не из ` +
++      'последней попытки переноса: остались от прежних попыток. Перенеси прайс заново.'
++    );
++  }
++  return null;
++}
++
+ /** Предел номеров строк в предупреждении об остатках. */
+ const EXTRA_ROWS_SHOWN = 20;
+ 
+@@ -232,6 +287,27 @@
+         ...sizeNotice,
+       };
+     }
++    // Сверка книги с учётом переноса: не сошлось - файл и фото не отправляются.
++    const checkedAttempt = await readTransferAttempt(deps, loaded.id);
++    if (checkedAttempt !== null && checkedAttempt.turnNumber === context.turnNumber) {
++      const problem = bookIntegrityProblem(structure, checkedAttempt);
++      if (problem !== null) {
++        deps.fileLog?.('site_template_send_refused_integrity', {
++          revision: loaded.record.revision,
++          attempt: checkedAttempt.attempt,
++        });
++        return {
++          delivered: false,
++          message: problem,
++          fileName,
++          revision: loaded.record.revision,
++          sizeBytes: loaded.bytes.length,
++          sheets: structure.sheets.length,
++          alreadySent: false,
++          sendsThisRequest: previous?.sends ?? 0,
++        };
++      }
++    }
+     // Фото из каталога по умолчанию (патч 214): не по слову сотрудника и не по памяти модели.
+     // Шаблон с колонками фото и PDF-каталог в чате - ZIP уходит вместе с файлом, имена файлов
+     // ложатся в колонки, а счёт найдено/нет попадает в ответ. Сбой фото файл не задерживает.

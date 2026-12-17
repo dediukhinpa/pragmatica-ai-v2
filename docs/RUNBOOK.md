@@ -2460,6 +2460,8 @@ measure() {
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
+    -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro" \
+    -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2939,6 +2941,8 @@ measure() {
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
+    -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro" \
+    -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
 }
@@ -3371,6 +3375,8 @@ MOUNTS=(
   -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro"
   -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro"
   -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro"
+  -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro"
+  -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro"
 )
 measure before-9 "${EVAL[@]}"
 measure after-147 "${EVAL[@]}" "${MOUNTS[@]}" -e SUPPLIER_DIGEST_AGENTIC=true

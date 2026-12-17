@@ -67,7 +67,7 @@ import { installModelFormatRetry } from './model-format-retry';
 import { installModelCancelQuiet } from './model-cancel-quiet';
 import { setModelStreamDiagLog } from './model-stream-diag';
 import { configureModelFailureSalvage, withWorkbookNotes } from './model-failure-salvage';
-import { createBudgetFinal, createFailureSalvage } from './site-failure-salvage';
+import { createBookRows, createBudgetFinal, createFailureSalvage } from './site-failure-salvage';
 import { SITE_EXTRA_COLUMNS_PROMPT, withSiteBudgetTools } from './site-budget-guard';
 import { installModelUsageAccounting } from './model-usage';
 import { applyChatDraftStreaming } from './chat-draft-streaming';
@@ -81,6 +81,7 @@ import { configureFillReportGuard } from './fill-report-guard';
 import { withPriceCopyTools } from './price-copy-tools';
 import { RepeatCallGuard } from './repeat-call-guard';
 import { configureInterruptedTurn } from './interrupted-turn-wrap';
+import { configureFinalNumbersGuard } from './final-numbers-guard';
 import { configureToolSummaryGuard, withToolCallNotes } from './tool-summary-guard';
 import {
   ACTIVE_REQUEST_NAMESPACE,
@@ -117,6 +118,7 @@ import { HttpPriceColumnClient } from '../price-column-client';
 import { PRICE_COLUMN_PROMPT } from '../price-column';
 import { configureTurnRuntimeWrap, installSiteFilesWrap } from './turn-runtime-wrap';
 import { configureSiteFilesFirst, observeSiteIncoming } from '../site-files-first';
+import { configureSiteFalseDone } from './site-false-done-guard';
 import { hasOpenSiteTask, sendSignature } from '../site-open-task';
 import { CONTACT_VALUES_PROMPT } from '../contact-values-prompt';
 import { IMAGE_CAPABILITY_PROMPT } from './image-capability-prompt';
@@ -629,6 +631,14 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     budgetFinal: createBudgetFinal(siteExport, SITE_EXPORT_AGENT_ID),
     log: services.log,
   });
+  // Числа и причины итога переноса берёт код из книги; расхождение - сводка кода. Вызов ДО
+  // охран ложного успеха: обёртка, поставленная позже, снаружи, и видит уже сверенный итог.
+  configureFinalNumbersGuard({
+    enabled: true,
+    agentId: SITE_EXPORT_AGENT_ID,
+    log: services.log,
+    bookRows: createBookRows(siteExport),
+  });
   // patch-154: итог инструмента без его вызова (сочинённая концовка поиска) не уходит сотруднику.
   configureToolSummaryGuard({
     enabled: project.TOOL_SUMMARY_GUARD_ENABLED === 'true',
@@ -638,6 +648,10 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     required: async (threadId) =>
       (await discoveryCallRequired(state, threadId, clock.now())) ? 'discovery' : undefined,
   });
+  // Ложный успех (.71): слова «готово» без выданного файла заменяются причиной. Ставится ПОСЛЕ
+  // всех проверок итога (итоговые числа, сводка инструментов): обёртка, поставленная позже,
+  // внешняя, и «Файл не отправлен» не перекрывается чужой заменой итога.
+  configureSiteFalseDone({ agentId: SITE_EXPORT_AGENT_ID, deps: siteExport, log: services.log });
   wireAccessAndHandoff(ctx, { prices, documents, orderCalc }, supplierCards?.deps, proposals);
   wireCommon(ctx, [prices, documents, orderCalc, siteExport], parser);
   // Только «Документы»: у заявок и прайсов сканы остаются табличными
