@@ -84,6 +84,26 @@ export interface ToolSummaryFamily {
   asked?: ((request: string) => boolean) | undefined;
   /** Сотруднику, если реплика не по теме семейства, а повтор всё ещё с признаками подделки. */
   failTextOffTopic?: string | undefined;
+  /**
+   * Семейство ловится только на реплику, для которой признак истинен (по тексту реплики в нижнем
+   * регистре, «ё» -> «е»): текст ответа сам по себе законен для других реплик («что с заявкой»).
+   */
+  whenAsked?: ((request: string) => boolean) | undefined;
+}
+
+/** Реплика - самостоятельная просьба о подборе: глагол просьбы и тема, без «ещё» и отказов. */
+const PICK_VERB_RE = /(?:собери|найди|подбери|сделай|составь|покажи|дай|нужн[аоы]?)/u;
+const PICK_TOPIC_RE = /(?:шорт-?\s?лист|шортлист|подбор|поставщик)/u;
+const PICK_EXCLUDE_RE = new RegExp(
+  String.raw`(?:(?<!\p{L})ещ[её](?!\p{L})|не\s+подход|отклон|исключ|убер|берем|возьмем|` +
+    String.raw`что\s+с\s+заявк|какой\s+(?:список|шорт)|почему|\?)`,
+  'u',
+);
+
+function isStandalonePickRequest(request: string): boolean {
+  return (
+    PICK_VERB_RE.test(request) && PICK_TOPIC_RE.test(request) && !PICK_EXCLUDE_RE.test(request)
+  );
 }
 
 /** Число словами не ловим: модель пишет итоги инструментов цифрами (как в их ответах). */
@@ -220,6 +240,26 @@ export const TOOL_SUMMARY_FAMILIES: readonly ToolSummaryFamily[] = [
       'Прошлый ответ этого хода НЕ показан сотруднику: в нём шорт-лист без вызова ' +
       'buildShortlist. Шорт-лист, числа и цены даёт только инструмент. Сейчас вызови нужные ' +
       'инструменты заявки (поиск, buildShortlist); ответы из истории не пересказывай.',
+    failText: 'Не получилось собрать шорт-лист. Повторите, пожалуйста, запрос.',
+  },
+  {
+    // Бой 15.12 12:44 и 17.12 18:39 (order/60, order/2508): тот же запрос второй раз - «у вас уже
+    // есть активная заявка» / «шорт-лист уже собран и показан выше» без единого вызова.
+    // Каждая просьба о подборе - новая заявка (промпт заказов).
+    id: 'shortlist_duplicate',
+    tools: ['buildShortlist', 'askManagerToChoose', 'showMoreSuppliers'],
+    patterns: [
+      /(?:шорт-?\s?лист|список|подбор)[^.\n]{0,40}?уже\s+(?:собран|показан|готов)/u,
+      /(?:собран|показан)\p{L}*[^.\n]{0,20}?выше/u,
+      /уже\s+есть\s+активн\p{L}*\s+заявк/u,
+      /активн\p{L}*\s+заявк\p{L}*[^.\n]{0,20}?уже/u,
+    ],
+    whenAsked: isStandalonePickRequest,
+    forceText:
+      'Прошлый ответ этого хода НЕ показан сотруднику: в нём сказано, что список уже собран или ' +
+      'есть активная заявка, но инструменты не вызывались. Каждая просьба о подборе - НОВАЯ ' +
+      'заявка: сохрани её (saveIntakeRequest) и собери список (buildShortlist) либо вызови ' +
+      'askManagerToChoose с сохранённой версией. Ссылаться на список выше нельзя.',
     failText: 'Не получилось собрать шорт-лист. Повторите, пожалуйста, запрос.',
   },
   {
@@ -382,11 +422,17 @@ export function fakeSummaryFamily(
   families: readonly ToolSummaryFamily[] = TOOL_SUMMARY_FAMILIES,
   /** Инструменты агента: семейства с `onlyWithTools` без них не применяются. */
   agentTools?: ReadonlySet<string>,
+  /** Реплика сотрудника: семейства с `whenAsked` ловятся только по ней (без неё - не ловятся). */
+  request?: string,
 ): ToolSummaryFamily | undefined {
   const text = normalized(output);
+  const asked = request === undefined ? undefined : normalized(request);
   return families.find(
     (family) =>
-      appliesTo(family, agentTools) && !justified(family, called) && matches(family, text),
+      appliesTo(family, agentTools) &&
+      (family.whenAsked === undefined || (asked !== undefined && family.whenAsked(asked))) &&
+      !justified(family, called) &&
+      matches(family, text),
   );
 }
 
@@ -535,11 +581,12 @@ function fakeOf(
   threadId: string,
   required: ToolSummaryFamily | undefined,
   agentTools: ReadonlySet<string>,
+  request: string,
 ): ToolSummaryFamily | undefined {
   if (!checked(result)) return undefined;
   const called = calledIn(threadId);
   if (required !== undefined && !justified(required, called)) return required;
-  return fakeSummaryFamily(result.output, called, TOOL_SUMMARY_FAMILIES, agentTools);
+  return fakeSummaryFamily(result.output, called, TOOL_SUMMARY_FAMILIES, agentTools, request);
 }
 
 /**
@@ -801,7 +848,7 @@ async function* guardedStream(
       // Обязательность - после хода (patch-170): прямой вызов мог снять признаки реплики, когда
       // модель не подтвердила просьбу; тогда и принуждать нечего.
       required = await requiredFamily(spec, threadId);
-      family = fakeOf(event.result, threadId, required, toolNamesOf(spec));
+      family = fakeOf(event.result, threadId, required, toolNamesOf(spec), input);
       // Итог-подделка сотруднику не отдаётся: `done` - последнее событие потока.
       if (family !== undefined) break;
     }
@@ -851,7 +898,7 @@ function install(): void {
     const first = await run.call(this, spec, threadId, input, firstOptions(options, input));
     // Обязательность - после хода (patch-170, см. `guardedStream`).
     const required = await requiredFamily(spec, threadId);
-    const family = fakeOf(first, threadId, required, toolNamesOf(spec));
+    const family = fakeOf(first, threadId, required, toolNamesOf(spec), input);
     if (family === undefined) return first;
     emit(family, 1);
     const onTopic = askedTopic(family, input, required);
