@@ -16,6 +16,7 @@ import {
 import { openPdfPages, type PdfPageSource } from './pdf-page-subset';
 import {
   CROPS_TOO_LARGE,
+  PHOTO_EXTENSION,
   PDF_CROP_MAX_REGIONS,
   PDF_LAYOUT_MAX_PAGES,
   type CropOutcome,
@@ -44,7 +45,6 @@ export const CROP_PHOTO_MAX_BYTES = 12 * 1024 * 1024;
 export const CROP_PHOTO_MIN_SIDE_PX = 40;
 /** Предел длины имени файла без расширения: как у архива (`ZIP_NAME_MAX_CHARS`). */
 export const PHOTO_FILE_NAME_MAX_CHARS = 120;
-const PHOTO_EXTENSION = '.png';
 // eslint-disable-next-line no-control-regex
 const FORBIDDEN_IN_NAME = /[\u0000-\u001F\u007F-\u009F<>:"|?*\\/]/g;
 const FORBIDDEN_TAIL = /[. ]+$/;

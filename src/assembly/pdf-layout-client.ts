@@ -31,6 +31,10 @@ const FILE_FIELD = 'file';
 const PARAMS_FIELD = 'params';
 const BASE64_RATIO = 4 / 3;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
+const JPEG_SIGNATURE = [0xff, 0xd8, 0xff] as const;
+/** Формат фото, который просит приложение у `/docx/pdf-crop`; расширение файла - от него. */
+export const PHOTO_FORMAT = 'jpeg';
+export const PHOTO_EXTENSION = '.jpg';
 
 const lineSchema = z.object({
   text: z.string(),
@@ -63,7 +67,7 @@ const cropSchema = z.discriminatedUnion('status', [
   z.object({
     id: z.string(),
     status: z.literal('ok'),
-    mime_type: z.literal('image/png'),
+    mime_type: z.enum(['image/png', 'image/jpeg']),
     content_base64: z.string().min(1),
     width: z.number().int().positive(),
     height: z.number().int().positive(),
@@ -123,9 +127,11 @@ export interface HttpPdfLayoutClientOptions {
   onFailure?: (reason: string) => void;
 }
 
-/** Это PNG по сигнатуре: ответ сервиса проверяется, а не принимается на веру. */
-export function isPng(bytes: Uint8Array): boolean {
-  return PNG_SIGNATURE.every((value, index) => bytes[index] === value);
+/** Это PNG или JPEG по сигнатуре: ответ сервиса проверяется, а не принимается на веру. */
+export function isPhoto(bytes: Uint8Array): boolean {
+  const starts = (signature: readonly number[]): boolean =>
+    signature.every((value, index) => bytes[index] === value);
+  return starts(PNG_SIGNATURE) || starts(JPEG_SIGNATURE);
 }
 
 function blobOf(bytes: Uint8Array): Blob {
@@ -172,7 +178,7 @@ export class HttpPdfLayoutClient implements PdfLayoutPort {
     const body = await this.post(
       (init) => this.fetchFn(`${this.baseUrl}/docx/pdf-crop`, { method: 'POST', ...init }),
       file,
-      { file_name: file.name, regions, trim: true },
+      { file_name: file.name, regions, trim: true, format: PHOTO_FORMAT },
       this.cropTimeoutMs,
       signal,
     );
@@ -197,8 +203,8 @@ export class HttpPdfLayoutClient implements PdfLayoutPort {
       const bytes = new Uint8Array(Buffer.from(crop.content_base64, 'base64'));
       total += bytes.length;
       if (total > PDF_CROP_MAX_BYTES) return this.fail('crops over limit');
-      if (!isPng(bytes)) {
-        crops.push({ id: crop.id, status: 'failed', reason: 'not_png' });
+      if (!isPhoto(bytes)) {
+        crops.push({ id: crop.id, status: 'failed', reason: 'not_image' });
         continue;
       }
       crops.push({

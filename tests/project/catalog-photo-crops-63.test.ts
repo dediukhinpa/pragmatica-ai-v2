@@ -236,7 +236,7 @@ describe('вырезка каталога', () => {
     const out = await cropCatalogPhotos(port, FILE, items);
     expect(out.status).toBe('ok');
     if (out.status !== 'ok') return;
-    expect(out.photos.map((p) => p.fileName)).toEqual(['Подарочный набор «Лунный свет».png']);
+    expect(out.photos.map((p) => p.fileName)).toEqual(['Подарочный набор «Лунный свет».jpg']);
     expect(out.notFound.map((n) => n.key)).toEqual(['b']);
   });
 
@@ -311,20 +311,20 @@ describe('вырезка каталога', () => {
 
 describe('имена файлов и архив', () => {
   test('заменяются только запрещённые в именах знаки', () => {
-    expect(photoFileNameOf('Набор «Лунный свет», 500 г')).toBe('Набор «Лунный свет», 500 г.png');
-    expect(photoFileNameOf('A/B:C*D?')).toBe('A_B_C_D_.png');
-    expect(photoFileNameOf('Набор. ')).toBe('Набор__.png');
+    expect(photoFileNameOf('Набор «Лунный свет», 500 г')).toBe('Набор «Лунный свет», 500 г.jpg');
+    expect(photoFileNameOf('A/B:C*D?')).toBe('A_B_C_D_.jpg');
+    expect(photoFileNameOf('Набор. ')).toBe('Набор__.jpg');
     expect(photoFileNameOf('x'.repeat(200))).toBeUndefined();
   });
 
   test('точные имена не переименовываются, повтор получает суффикс', () => {
     expect(
       distinctNames([
-        { name: 'Набор «А».png', exact: true },
-        { name: 'набор «а».png', exact: true },
+        { name: 'Набор «А».jpg', exact: true },
+        { name: 'набор «а».jpg', exact: true },
         { name: 'сайт фото.jpg' },
       ]),
-    ).toEqual(['Набор «А».png', 'набор «а»_2.png', 'сайт_фото.jpg']);
+    ).toEqual(['Набор «А».jpg', 'набор «а»_2.jpg', 'сайт_фото.jpg']);
   });
 });
 
@@ -361,8 +361,8 @@ describe('инструмент extractCatalogPhotos с вырезкой', () => 
       'Подарочный набор «Не из каталога»',
     ]);
     expect(zipNames(files[0]?.content ?? new Uint8Array())).toEqual([
-      'Подарочный набор «Лунный свет».png',
-      'Подарочный набор «Зимняя сказка».png',
+      'Подарочный набор «Лунный свет».jpg',
+      'Подарочный набор «Зимняя сказка».jpg',
     ]);
     expect(out.found.map((f) => f.photos.length)).toEqual([1, 1]);
     expect(out.message).toContain('Подарочный набор «Не из каталога»');
@@ -419,7 +419,7 @@ describe('HTTP-клиент маршрутов', () => {
     const ok = await make({ crops: [crop('r', PNG_BYTES)] }).crop(FILE, [region]);
     expect(ok.ok && ok.crops[0]?.status).toBe('ok');
     const notPng = await make({ crops: [crop('r', new Uint8Array([1, 2]))] }).crop(FILE, [region]);
-    expect(notPng.ok && notPng.crops[0]).toEqual({ id: 'r', status: 'failed', reason: 'not_png' });
+    expect(notPng.ok && notPng.crops[0]).toEqual({ id: 'r', status: 'failed', reason: 'not_image' });
     const alien = await make({ crops: [crop('zzz', PNG_BYTES)] }).crop(FILE, [region]);
     expect(alien.ok).toBe(false);
   });
