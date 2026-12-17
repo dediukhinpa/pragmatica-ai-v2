@@ -55,6 +55,16 @@ function remember(key: string): void {
   if (cleanBlocks.size > CLEAN_CACHE_MAX && oldest !== undefined) cleanBlocks.delete(oldest);
 }
 
+/**
+ * Постоянные блоки приложения (force_*, fresh_request): наш текст без данных сотрудника. Если
+ * проверка не удалась, они остаются как есть: решает шлюз, а ход не теряет обязательное правило.
+ * Сводка, заметки связки, состояние проекта и retry_facts при неудаче по-прежнему выбрасываются.
+ */
+const PERMANENT_BLOCK = /^(?:force_.+|fresh_request)$/u;
+
+/** Событие журнала: постоянный блок не проверен и оставлен как есть. */
+export const SYSTEM_BLOCK_KEPT_EVENT = 'system_block_kept_unchecked';
+
 /** Блок без ПДн (как есть или после маскирования); null - блок выбрасывается. */
 async function cleanBlock(
   block: SystemContextBlock,
@@ -62,6 +72,7 @@ async function cleanBlock(
   service: Checker,
   log: BlockLog | undefined,
 ): Promise<SystemContextBlock | null> {
+  const permanent = PERMANENT_BLOCK.test(block.id);
   const key = cacheKey(threadId, block);
   if (cleanBlocks.has(key)) return block;
   try {
@@ -80,6 +91,10 @@ async function cleanBlock(
     }
   } catch {
     // Проверить не удалось - непроверенным блок не отправляется.
+  }
+  if (permanent) {
+    log?.(SYSTEM_BLOCK_KEPT_EVENT, { block: block.id });
+    return block;
   }
   log?.(SYSTEM_BLOCK_DROPPED_EVENT, { block: block.id });
   return null;

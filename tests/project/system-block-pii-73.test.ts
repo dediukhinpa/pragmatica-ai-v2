@@ -122,6 +122,15 @@ describe('системные блоки хода без имён', () => {
     expect(await cleanSystemBlocks([CLEAN_SUMMARY, OLD_SUMMARY], THREAD, service)).toEqual([]);
   });
 
+  test('постоянные блоки при сбое проверки остаются, остальные нет', async () => {
+    const force: SystemContextBlock = { id: 'force_discovery', text: 'Вызови поиск поставщиков.' };
+    const fresh: SystemContextBlock = { id: 'fresh_request', text: 'Новый запрос.' };
+    const retry: SystemContextBlock = { id: 'retry_facts', text: 'Факты прошлой попытки.' };
+    const service = fakeService({ maskWorks: true, failing: true });
+    const blocks = await cleanSystemBlocks([force, fresh, retry, OLD_SUMMARY], THREAD, service);
+    expect(blocks).toEqual([force, fresh]);
+  });
+
   test('чистый блок рядом с блоком с именем остаётся', async () => {
     const notes: SystemContextBlock = { id: 'pair-notes', text: 'Заметка: цены в рублях.' };
     const blocks = await cleanSystemBlocks(
