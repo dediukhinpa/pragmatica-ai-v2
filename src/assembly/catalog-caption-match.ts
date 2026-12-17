@@ -202,7 +202,7 @@ export function captionsOf(page: PdfLayoutPage): Caption[] {
 
 /** Результат сопоставления одной ячейки. */
 export type CellMatch =
-  | { status: 'matched'; caption: Caption }
+  | { status: 'matched'; caption: Caption; note?: string }
   | { status: 'not_found'; reason: string };
 
 const sameKinds = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
@@ -242,8 +242,29 @@ export function matchCells(
       (caption) => !(kinds.size > 0 && caption.kinds.size > 0) || sameKinds(kinds, caption.kinds),
     );
     // Известный другой вес - другой товар, даже если кандидат один.
+    const sameKind = found;
     if (weight !== undefined) {
       found = found.filter((caption) => caption.weight === undefined || caption.weight === weight);
+    }
+    // Исключение ТОЛЬКО для набора (.65): название совпало полностью и такая подпись одна -
+    // вес в каталоге и в прайсе мог разойтись; фото отдаётся, расхождение уходит на проверку.
+    const [lone] = sameKind;
+    if (
+      found.length === 0 &&
+      weight !== undefined &&
+      lone !== undefined &&
+      sameKind.length === 1 &&
+      kinds.has('набор') &&
+      lone.kinds.has('набор') &&
+      normalizeTitle(lone.title) === wanted
+    ) {
+      claims.set(lone, [...(claims.get(lone) ?? []), cell.key]);
+      result.set(cell.key, {
+        status: 'matched',
+        caption: lone,
+        note: `вес в каталоге ${lone.weight ?? '?'} г, в прайсе ${weight} г, проверьте`,
+      });
+      continue;
     }
     const [only] = found;
     if (only === undefined) {
