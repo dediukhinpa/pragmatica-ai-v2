@@ -95,6 +95,8 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['SUPPLIER_FILES_ENABLED', 'false'],
   // Этап 8z: по решению владельца включены по умолчанию (false - выключатель).
   ['SHORTLIST_PAGING_ENABLED', 'true'],
+  // .70: файлы без задания в боте сайта - вопрос без хода модели (false - выключатель).
+  ['SITE_FILES_FIRST_ENABLED', 'true'],
   ['SUPPLIER_DISCOVERY_ENABLED', 'true'],
   // Доработки 01.12.2026, п.4 и 5: платные, по умолчанию выключены.
   ['SUPPLIER_DIGEST_ENABLED', 'false'],

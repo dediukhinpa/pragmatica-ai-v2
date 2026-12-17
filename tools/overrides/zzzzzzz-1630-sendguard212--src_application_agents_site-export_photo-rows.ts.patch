@@ -1,0 +1,83 @@
+--- src/application/agents/site-export/photo-rows.ts
++++ src/application/agents/site-export/photo-rows.ts
+@@ -140,6 +140,80 @@
+   return slots;
+ }
+ 
++/**
++ * Попытка заполнить книгу в ходе (перенос или запись строк), в том числе неудачная: по ней
++ * отправка файла отличает «чистый шаблон по просьбе» от «заполнение не удалось».
++ */
++export const FILL_ATTEMPT_NAMESPACE = 'site-fill-attempt.v1';
++
++const fillAttemptSchema = z.object({
++  /** Ход сотрудника, в котором была первая попытка заполнить книгу. */
++  turnNumber: z.number().int(),
++  /** Была ли в этом ходе реальная запись ячеек (в том числе правка уже записанных). */
++  wrote: z.boolean().default(false),
++});
++export type FillAttempt = z.infer<typeof fillAttemptSchema>;
++
++/**
++ * Отметить попытку заполнения (первая за ход остаётся). Сбой записи ход не ломает: без отметки
++ * защита отправки пропадает, и файл уходит как раньше (осознанный выбор: отметка вторична).
++ */
++export async function markFillAttempt(
++  deps: SiteExportDeps,
++  workbookId: string,
++  turnNumber: number,
++): Promise<void> {
++  try {
++    const current = await readState(
++      deps.state,
++      FILL_ATTEMPT_NAMESPACE,
++      workbookId,
++      fillAttemptSchema,
++    );
++    if (current !== null && current.turnNumber === turnNumber) return;
++    await writeState(
++      deps.state,
++      FILL_ATTEMPT_NAMESPACE,
++      workbookId,
++      { turnNumber, wrote: false },
++      { done: true },
++    );
++  } catch {
++    // Отметка вторична: без неё отправка работает как раньше.
++  }
++}
++
++/** Отметить реальную запись ячеек в этом ходе (после успешного сохранения книги). */
++export async function markFillWrote(
++  deps: SiteExportDeps,
++  workbookId: string,
++  turnNumber: number,
++): Promise<void> {
++  try {
++    await writeState(
++      deps.state,
++      FILL_ATTEMPT_NAMESPACE,
++      workbookId,
++      { turnNumber, wrote: true },
++      { done: true },
++    );
++  } catch {
++    // Отметка вторична: см. markFillAttempt.
++  }
++}
++
++/** Отметка попытки; сбой чтения не мешает отправке, поэтому он даёт null. */
++export async function readFillAttempt(
++  deps: SiteExportDeps,
++  workbookId: string,
++): Promise<FillAttempt | null> {
++  try {
++    return await readState(deps.state, FILL_ATTEMPT_NAMESPACE, workbookId, fillAttemptSchema);
++  } catch {
++    return null;
++  }
++}
++
+ /** Учёт попыток переноса прайса в книгу: повтор в том же ходе заменяет строки прошлой попытки. */
+ export const TRANSFER_ATTEMPT_NAMESPACE = 'site-transfer-attempt.v1';
+ 

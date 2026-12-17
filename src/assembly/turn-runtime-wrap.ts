@@ -8,6 +8,7 @@ import type {
   AgentRuntime,
 } from '@business-ai/core';
 import { dropForeignParagraphs } from '../reply-language';
+import { decideSiteTurn, finishSiteTurn, siteFilesFirstActive } from '../site-files-first';
 import {
   configureTurnFileBuffer,
   createTurnFileStore,
@@ -349,6 +350,27 @@ function install(): void {
     input: string,
     options?: AgentRunOptions,
   ): Promise<AgentRunResult> {
+    if (siteFilesFirstActive(spec.id)) {
+      return decideSiteTurn(this, spec.id, threadId, input, options).then((decision) =>
+        decision.kind === 'answer'
+          ? { threadId, status: 'completed' as const, output: decision.text }
+          : turnRunInner
+              .call(this, spec, threadId, decision.input, options)
+              .then(async (result) => {
+                await finishSiteTurn(spec.id, threadId);
+                return result;
+              }),
+      );
+    }
+    return turnRunInner.call(this, spec, threadId, input, options);
+  };
+  function turnRunInner(
+    this: AgentRuntime,
+    spec: AgentRunSpec,
+    threadId: string,
+    input: string,
+    options?: AgentRunOptions,
+  ): Promise<AgentRunResult> {
     const viaStream = current.stepTextOnRun === true || current.allAgents === true;
     if (viaStream && separatesSteps(spec, options)) {
       // Без черновика или для всех агентов (patch-147): тот же поток с файлами хода и
@@ -362,7 +384,7 @@ function install(): void {
       );
     }
     return guardedRun(options, input, () => run.call(this, spec, threadId, input, options));
-  };
+  }
   proto.resume = function turnResume(
     this: AgentRuntime,
     threadId: string,
@@ -388,6 +410,31 @@ function install(): void {
     input: string,
     options?: AgentRunOptions,
   ): AsyncIterable<AgentEvent> {
+    if (siteFilesFirstActive(spec.id)) {
+      const self = this;
+      return (async function* siteStream(): AsyncGenerator<AgentEvent> {
+        const decision = await decideSiteTurn(self, spec.id, threadId, input, options);
+        if (decision.kind === 'answer') {
+          yield { type: 'text_delta', text: decision.text };
+          yield {
+            type: 'done',
+            result: { threadId, status: 'completed', output: decision.text },
+          };
+          return;
+        }
+        yield* turnStreamInner.call(self, spec, threadId, decision.input, options);
+        await finishSiteTurn(spec.id, threadId);
+      })();
+    }
+    return turnStreamInner.call(this, spec, threadId, input, options);
+  };
+  function turnStreamInner(
+    this: AgentRuntime,
+    spec: AgentRunSpec,
+    threadId: string,
+    input: string,
+    options?: AgentRunOptions,
+  ): AsyncIterable<AgentEvent> {
     const employee = isEmployeeTurn(options);
     const separateSteps = separatesSteps(spec, options);
     if (!employee || (!current.enabled && !separateSteps && current.foreignGuard !== true)) {
@@ -398,7 +445,7 @@ function install(): void {
       separateSteps,
       input,
     });
-  };
+  }
   proto.streamResume = function turnStreamResume(
     this: AgentRuntime,
     threadId: string,
@@ -433,5 +480,11 @@ export function configureTurnRuntimeWrap(options: TurnRuntimeWrapOptions): void 
   current.allAgents = options.allAgents === true;
   current.log = options.log;
   configureTurnFileBuffer({ enabled: options.enabled, log: options.log });
+  // Файлы без задания в боте сайта (.70): обёртка нужна, даже когда прочие выключены.
   if (options.enabled || options.stepTextEnabled || current.foreignGuard) install();
+}
+
+/** Установить обёртки рантайма для перехвата файлов сайта (вызывает сборка агентов). */
+export function installSiteFilesWrap(): void {
+  install();
 }

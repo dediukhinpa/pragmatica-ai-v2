@@ -2388,6 +2388,8 @@ measure() {
     -v "$SRC/src/agents/order-calc/chat-file-bytes.ts:/app/project/src/agents/order-calc/chat-file-bytes.ts:ro" \
     -v "$SRC/src/reject-intent.ts:/app/project/src/reject-intent.ts:ro" \
     -v "$SRC/src/reply-grounding.ts:/app/project/src/reply-grounding.ts:ro" \
+    -v "$SRC/src/site-files-first.ts:/app/project/src/site-files-first.ts:ro" \
+    -v "$SRC/src/site-open-task.ts:/app/project/src/site-open-task.ts:ro" \
     -v "$SRC/src/agents/site-export/photo-rows.ts:/app/project/src/agents/site-export/photo-rows.ts:ro" \
     -v "$SRC/src/agents/site-export/send-template-file.ts:/app/project/src/agents/site-export/send-template-file.ts:ro" \
     -v "$SRC/src/agents/site-export/site-photo-names.ts:/app/project/src/agents/site-export/site-photo-names.ts:ro" \
@@ -2865,6 +2867,8 @@ measure() {
     -v "$SRC/src/agents/order-calc/chat-file-bytes.ts:/app/project/src/agents/order-calc/chat-file-bytes.ts:ro" \
     -v "$SRC/src/reject-intent.ts:/app/project/src/reject-intent.ts:ro" \
     -v "$SRC/src/reply-grounding.ts:/app/project/src/reply-grounding.ts:ro" \
+    -v "$SRC/src/site-files-first.ts:/app/project/src/site-files-first.ts:ro" \
+    -v "$SRC/src/site-open-task.ts:/app/project/src/site-open-task.ts:ro" \
     -v "$SRC/src/agents/site-export/photo-rows.ts:/app/project/src/agents/site-export/photo-rows.ts:ro" \
     -v "$SRC/src/agents/site-export/send-template-file.ts:/app/project/src/agents/site-export/send-template-file.ts:ro" \
     -v "$SRC/src/agents/site-export/site-photo-names.ts:/app/project/src/agents/site-export/site-photo-names.ts:ro" \
@@ -3295,6 +3299,8 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/chat-file-bytes.ts:/app/project/src/agents/order-calc/chat-file-bytes.ts:ro"
   -v "$SRC/src/reject-intent.ts:/app/project/src/reject-intent.ts:ro"
   -v "$SRC/src/reply-grounding.ts:/app/project/src/reply-grounding.ts:ro"
+  -v "$SRC/src/site-files-first.ts:/app/project/src/site-files-first.ts:ro"
+  -v "$SRC/src/site-open-task.ts:/app/project/src/site-open-task.ts:ro"
   -v "$SRC/src/agents/site-export/photo-rows.ts:/app/project/src/agents/site-export/photo-rows.ts:ro"
   -v "$SRC/src/agents/site-export/send-template-file.ts:/app/project/src/agents/site-export/send-template-file.ts:ro"
   -v "$SRC/src/agents/site-export/site-photo-names.ts:/app/project/src/agents/site-export/site-photo-names.ts:ro"
