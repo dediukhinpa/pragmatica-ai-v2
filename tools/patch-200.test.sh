@@ -449,11 +449,11 @@ print(json.dumps(open(sys.argv[1], encoding="utf-8").read().splitlines()))' "$ST
   run)
     if [[ "$*" == *"--entrypoint bun "* ]]; then
       body="$(printf '%s\n' "$@")"
-      if grep -q "PATCH_SIGN_BODY=" <<<"$body"; then
-        # Пробы documents из сети app: маршрут /docx/signature-block и /health.
-        if grep -q "/docx/signature-block" <<<"$body"; then
-          if is_new documents; then echo "${STUB_SIGN_NEW:-422 bad_request}"
-          else echo "${STUB_SIGN_OLD:-404 -}"; fi
+      if grep -q "PATCH_DOCS_URL=" <<<"$body"; then
+        # Пробы documents из сети app: новые маршруты (PATCH_ROUTE) и /health.
+        if grep -q "PATCH_ROUTE=" <<<"$body"; then
+          if is_new documents; then echo "${STUB_ROUTE_NEW:-422 {\"detail\":{\"error\":\"unsupported_format\"}}}"
+          else echo "${STUB_ROUTE_OLD:-404 -}"; fi
         elif [[ "${STUB_DOCS_HEALTH_500:-0}" == 1 ]] && is_new documents; then
           echo '500 {}'; exit 1
         else
@@ -1242,9 +1242,6 @@ stand_refuse miss-docs "нет нового образа documents" "нет об
   "echo '$NEW_DOCS' >\"\$STUB/missing\""
 stand_refuse rbmiss-docs "нет откатного образа documents" "откат был бы невозможен" \
   "echo '$OLD_DOCS' >\"\$STUB/missing\""
-# Проба /docx/signature-block до замены: ни прежний 404, ни ответ нового образа - отказ.
-STUB_SIGN_OLD="500 -" stand_refuse sealpre "проба /docx/signature-block до замены не та" \
-  "/docx/signature-block"
 # Нет переменной в примерке: у опоры (ENV_EXPECT_DEFAULT) и новой переменной патча - «нет
 # переменной», у прочих - отличие по ней.
 noproj_cases=()
@@ -1791,8 +1788,10 @@ assert "up documents не удался: новый app не поднимался
   "[[ \"\$(ups docsup)\" == 'documents app documents' ]]"
 STUB_UNHEALTHY=documents fail_case docssick "новый documents нездоров" "не стал здоровым"
 STUB_DOCS_HEALTH_500=1 fail_case docshealth "/health нового documents 500" "не стал здоровым"
-STUB_SIGN_NEW="404 -" fail_case sealnew "новый documents без /docx/signature-block" \
-  "проба /docx/signature-block"
+STUB_ROUTE_NEW="404 -" fail_case sealnew "новый documents без /docx/pdf-layout" \
+  "/docx/pdf-layout"
+STUB_ROUTE_NEW="200 {}" fail_case sealnew2 "новый documents отвечает не по контракту" \
+  "не по контракту"
 assert "нет маршрута после замены: новый app не поднимался" \
   "[[ \"\$(ups sealnew)\" == 'documents app documents' ]]"
 STUB_ENV_SET="documents:DOCUMENTS_EDIT_PDF=false" \
