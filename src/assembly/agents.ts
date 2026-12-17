@@ -67,7 +67,8 @@ import { installModelFormatRetry } from './model-format-retry';
 import { installModelCancelQuiet } from './model-cancel-quiet';
 import { setModelStreamDiagLog } from './model-stream-diag';
 import { configureModelFailureSalvage, withWorkbookNotes } from './model-failure-salvage';
-import { createFailureSalvage } from './site-failure-salvage';
+import { createBudgetFinal, createFailureSalvage } from './site-failure-salvage';
+import { SITE_EXTRA_COLUMNS_PROMPT, withSiteBudgetTools } from './site-budget-guard';
 import { installModelUsageAccounting } from './model-usage';
 import { applyChatDraftStreaming } from './chat-draft-streaming';
 import { applyChatReplyRedelivery } from './chat-reply-redelivery';
@@ -588,6 +589,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
       site: SITE_EXPORT_AGENT_ID,
       prices: PRICES_AGENT_ID,
     }),
+    // Бюджет результатов исчерпан: файл «не дописано» и числа из журнала переноса.
+    budgetFinal: createBudgetFinal(siteExport, SITE_EXPORT_AGENT_ID),
     log: services.log,
   });
   // patch-154: итог инструмента без его вызова (сочинённая концовка поиска) не уходит сотруднику.
@@ -1255,8 +1258,10 @@ function declarationsOf(
   const repeatGuard = new RepeatCallGuard((event, fields) => services.log(event, fields), onAsked);
   // patch-154: отметки вызовов инструментов хода для страховки от итога без вызова.
   // patch-157 (.22): аргументы отправленной анкеты - для «отправь повторно» кодом.
+  const withSiteBudget = (declaration: AgentDeclaration): AgentDeclaration =>
+    declaration.id === SITE_EXPORT_AGENT_ID ? withSiteBudgetTools(declaration) : declaration;
   const guardedTools = (declaration: AgentDeclaration): AgentDeclaration =>
-    withWorkbookNotes(withToolCallNotes(
+    withWorkbookNotes(withSiteBudget(withToolCallNotes(
       repeatGuard.wrapDeclaration(
         withFormArgsMemory(
           // patch-163: контакты поставщика показывает код (`showSupplierContacts`); повторный
@@ -1284,7 +1289,7 @@ function declarationsOf(
           services.log,
         ),
       ),
-    ));
+    )));
   // patch-172: имена всех инструментов агента - для страховки итога (`scrubToolNames`).
   const guarded = (declaration: AgentDeclaration): AgentDeclaration =>
     rememberToolNames(guardedTools(declaration));
@@ -1303,6 +1308,7 @@ function declarationsOf(
       `${declaration.id === PRICES_AGENT_ID && imageWarnings ? IMAGE_WARNINGS_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID && priceEditFirst ? PRICE_COLUMN_PROMPT : ''}` +
       `${declaration.id === ORDER_CALC_AGENT_ID ? ORDINAL_CONFIRM_PROMPT : ''}` +
+      `${declaration.id === SITE_EXPORT_AGENT_ID ? SITE_EXTRA_COLUMNS_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID ? PDF_PRICE_FALLBACK_PROMPT : ''}` +
       CONTACT_VALUES_PROMPT +
       // patch-186: фото не создаём и не переделываем - сказать прямо, а не обещать.
