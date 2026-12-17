@@ -34,9 +34,10 @@ export async function transferredRows(
   try {
     const attempt = await readTransferAttempt(deps, workbookId);
     if (attempt === null) return null;
-    const rows = new Set<number>(attempt.rows);
-    for (const [, row] of attempt.pairs) rows.add(row);
-    return rows.size;
+    // Пары «источник -> строка книги» - только то, что перенесено; `rows` ещё хранит строки,
+    // дозаполненные fillTemplateRows, поэтому берётся лишь когда пар нет (прежний учёт).
+    if (attempt.pairs.length > 0) return new Set(attempt.pairs.map(([, row]) => row)).size;
+    return new Set(attempt.rows).size;
   } catch {
     return null;
   }
