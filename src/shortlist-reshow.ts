@@ -118,6 +118,46 @@ export async function takeSameProduct(
   return same;
 }
 
+/**
+ * Слова товара реплики хода и позиции заявки пересекаются «по смыслу» (бой 17.12, order/2508:
+ * просьба длиннее названия позиции, точного совпадения нет, а модель трижды отвечает «уже
+ * собран»): целиком названа хотя бы одна позиция заявки ЛИБО вся просьба состоит из слов позиций.
+ * Другой товар («керамические изделия» при заявке «вязаные изделия») - не совпадение.
+ */
+export async function looselySameProduct(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+  itemNames: readonly string[],
+): Promise<boolean> {
+  const record = await readState(store, PRODUCT_WORDS_NAMESPACE, threadId, recordSchema);
+  if (record === null || record.hashes.length === 0) return false;
+  if (now.getTime() - Date.parse(record.at) > PRODUCT_WORDS_MAX_AGE_MS) return false;
+  const asked = new Set(record.hashes);
+  const perItem = itemNames.map((name) => hashed(productStems(name)));
+  const named = perItem.some((hashes) => hashes.length > 0 && hashes.every((h) => asked.has(h)));
+  const all = new Set(perItem.flat());
+  return named || record.hashes.every((hash) => all.has(hash));
+}
+
+/** Треды, где охрана итога повторяет ход после отговорки «список уже собран». */
+const duplicateRetries = new Set<string>();
+
+/** Отметить: идёт повтор хода после отговорки; план показа может сработать по смыслу. */
+export function markDuplicateRetry(threadId: string): void {
+  duplicateRetries.add(threadId);
+}
+
+/** Снять отметку повтора. */
+export function clearDuplicateRetry(threadId: string): void {
+  duplicateRetries.delete(threadId);
+}
+
+/** Идёт ли повтор после отговорки в треде. */
+export function isDuplicateRetry(threadId: string): boolean {
+  return duplicateRetries.has(threadId);
+}
+
 /** Инструмент показа сохранённого шорт-листа. */
 export const RESHOW_TOOL = 'askManagerToChoose';
 

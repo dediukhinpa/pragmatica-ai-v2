@@ -11,6 +11,8 @@ import type {
 } from '@business-ai/core';
 import { isServiceRequestText } from '../agents/order-calc/digest-switch';
 import { workbookOfThread } from './model-failure-salvage';
+import { openDirectTurn } from './direct-tool-call';
+import { clearDuplicateRetry, markDuplicateRetry } from '../shortlist-reshow';
 import { lastSendOf, transferTallyOf } from './site-budget-guard';
 
 /**
@@ -90,6 +92,9 @@ export interface ToolSummaryFamily {
    */
   whenAsked?: ((request: string) => boolean) | undefined;
 }
+
+/** Id семейства отговорки «список уже собран». */
+const DUPLICATE_FAMILY_ID = 'shortlist_duplicate';
 
 /** Реплика - самостоятельная просьба о подборе: глагол просьбы и тема, без «ещё» и отказов. */
 const PICK_VERB_RE = /(?:собери|найди|подбери|сделай|составь|покажи|дай|нуж(?:ен|н[аоы]))/u;
@@ -248,7 +253,7 @@ export const TOOL_SUMMARY_FAMILIES: readonly ToolSummaryFamily[] = [
     // Бой 15.12 12:44 и 17.12 18:39 (order/60, order/2508): тот же запрос второй раз - «у вас уже
     // есть активная заявка» / «шорт-лист уже собран и показан выше» без единого вызова.
     // Каждая просьба о подборе - новая заявка (промпт заказов).
-    id: 'shortlist_duplicate',
+    id: DUPLICATE_FAMILY_ID,
     tools: ['buildShortlist', 'askManagerToChoose', 'showMoreSuppliers'],
     patterns: [
       /(?:шорт-?\s?лист|список|подбор)[^.\n]{0,40}?уже\s+(?:собран|показан|готов)/u,
@@ -847,6 +852,7 @@ async function* guardedStream(
   options: AgentRunOptions | undefined,
   open: (runOptions: AgentRunOptions | undefined) => AsyncIterable<AgentEvent>,
   facts: (noHistory: boolean) => Promise<SystemContextBlock | undefined> = async () => undefined,
+  prepare: (runOptions: AgentRunOptions) => Promise<unknown> = async () => undefined,
 ): AsyncGenerator<AgentEvent> {
   openTurn(threadId);
   let family: ToolSummaryFamily | undefined;
@@ -885,37 +891,47 @@ async function* guardedStream(
   const noHistory = dropHistoryOnRetry(family, threadId, input);
   const factBlock = await facts(noHistory);
   const holdOnRetry = isStandalonePickRequest(normalized(input));
-  for (let retry = 1; retry <= RETRY_LIMIT; retry += 1) {
-    let failed = false;
-    let retryHeld: AgentEvent[] = [];
-    let retryHolding = holdOnRetry;
-    for await (const event of open(forcedOptions(options, family, factBlock, noHistory))) {
-      if (retryHolding && event.type === 'text_delta') {
-        retryHeld.push(event);
-        continue;
+  try {
+    for (let retry = 1; retry <= RETRY_LIMIT; retry += 1) {
+      let failed = false;
+      let retryHeld: AgentEvent[] = [];
+      let retryHolding = holdOnRetry;
+      const forced = forcedOptions(options, family, factBlock, noHistory);
+      if (family.id === DUPLICATE_FAMILY_ID) {
+        markDuplicateRetry(threadId);
+        await prepare(forced);
       }
-      if (retryHolding && event.type === 'tool_start') {
-        retryHolding = false;
-        yield* retryHeld;
-        retryHeld = [];
-      }
-      if (event.type === 'done' && retryFailed(event.result, threadId, family, onTopic)) {
-        emit(family, retry + 1);
-        failed = true;
-        if (retry === RETRY_LIMIT || !hasTimeForRetry(options)) {
-          yield { type: 'done', result: { ...event.result, output: failTextOf(family, onTopic) } };
-          return;
+      for await (const event of open(forced)) {
+        if (retryHolding && event.type === 'text_delta') {
+          retryHeld.push(event);
+          continue;
         }
-        break;
+        if (retryHolding && event.type === 'tool_start') {
+          retryHolding = false;
+          yield* retryHeld;
+          retryHeld = [];
+        }
+        if (event.type === 'done' && retryFailed(event.result, threadId, family, onTopic)) {
+          emit(family, retry + 1);
+          failed = true;
+          if (retry === RETRY_LIMIT || !hasTimeForRetry(options)) {
+            const output = failTextOf(family, onTopic);
+            yield { type: 'done', result: { ...event.result, output } };
+            return;
+          }
+          break;
+        }
+        // События повтора идут сразу (признаки работы), придерживается только итог `done`.
+        if (event.type === 'done') {
+          yield* retryHeld;
+          retryHeld = [];
+        }
+        yield event;
       }
-      // События повтора идут сразу (признаки работы), придерживается только итог `done`.
-      if (event.type === 'done') {
-        yield* retryHeld;
-        retryHeld = [];
-      }
-      yield event;
+      if (!failed) return;
     }
-    if (!failed) return;
+  } finally {
+    clearDuplicateRetry(threadId);
   }
 }
 
@@ -946,12 +962,18 @@ function install(): void {
     let retry = first;
     const noHistory = dropHistoryOnRetry(family, threadId, input);
     const factBlock = await factsBlock(this, threadId, input, noHistory);
-    for (let attempt = 1; attempt <= RETRY_LIMIT; attempt += 1) {
-      const forced = forcedOptions(options, family, factBlock, noHistory);
-      retry = await run.call(this, spec, threadId, input, forced);
-      if (!retryFailed(retry, threadId, family, onTopic)) return retry;
-      emit(family, attempt + 1);
-      if (!hasTimeForRetry(options)) break;
+    if (family.id === DUPLICATE_FAMILY_ID) markDuplicateRetry(threadId);
+    try {
+      for (let attempt = 1; attempt <= RETRY_LIMIT; attempt += 1) {
+        const forced = forcedOptions(options, family, factBlock, noHistory);
+        if (family.id === DUPLICATE_FAMILY_ID) await openDirectTurn(this, spec, threadId, forced);
+        retry = await run.call(this, spec, threadId, input, forced);
+        if (!retryFailed(retry, threadId, family, onTopic)) return retry;
+        emit(family, attempt + 1);
+        if (!hasTimeForRetry(options)) break;
+      }
+    } finally {
+      clearDuplicateRetry(threadId);
     }
     return { ...retry, output: failTextOf(family, onTopic) };
   };
@@ -972,6 +994,7 @@ function install(): void {
       options,
       (runOptions) => stream.call(this, spec, threadId, input, runOptions),
       (noHistory) => factsBlock(this, threadId, input, noHistory),
+      (forced) => openDirectTurn(this, spec, threadId, forced),
     );
   };
   proto[INSTALLED] = true;
