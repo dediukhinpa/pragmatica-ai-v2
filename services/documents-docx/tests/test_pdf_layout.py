@@ -152,3 +152,29 @@ def test_not_pdf_and_too_many_regions() -> None:
         pdf_layout("это не PDF".encode())
     with pytest.raises(PdfLayoutError):
         pdf_crop(grid_with_images(), [Region(str(i), 1, 0, 0, 50, 50) for i in range(401)])
+
+
+def test_group_lines_splits_captions_with_narrow_gap() -> None:
+    """Подписи ряда на расстоянии 12-30 пунктов при кегле 11 не сливаются (с. 14, 25 шоколада)."""
+
+    def word(text: str, x0: float, x1: float) -> dict:
+        return {"text": text, "x0": x0, "x1": x1, "top": 505.0, "bottom": 516.0}
+
+    lines = group_lines(
+        [
+            word("«МАНГО,", 308, 350),
+            word("ФУНДУК,", 353, 395),
+            word("«МАЛИНА,", 408, 455),
+            word("КЛУБНИКА,", 458, 510),
+        ]
+    )
+    assert [line["text"] for line in lines] == ["«МАНГО, ФУНДУК,", "«МАЛИНА, КЛУБНИКА,"]
+
+
+def test_crop_jpeg_format() -> None:
+    data = grid_with_images()
+    crop = pdf_crop(data, [Region("a", 1, 60, 140, 260, 340)], image_format="jpeg")[0]
+    assert crop.status == "ok" and crop.mime_type == "image/jpeg"
+    assert crop.content[:3] == b"\xff\xd8\xff"
+    with pytest.raises(PdfLayoutError):
+        pdf_crop(data, [], image_format="gif")

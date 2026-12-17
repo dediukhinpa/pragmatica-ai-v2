@@ -13,7 +13,7 @@ import logging
 import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -321,6 +321,7 @@ class PdfCropParams(BaseModel):
     file_name: str = ""
     regions: list[CropRegionModel] = Field(max_length=MAX_CROP_REGIONS)
     trim: bool = True
+    format: Literal["png", "jpeg"] = "png"
 
 
 class PdfCropRequest(PdfCropParams):
@@ -491,7 +492,9 @@ def layout_response(data: bytes) -> dict[str, Any]:
         raise AmendError(ERR_PDF_UNREADABLE, str(exc)) from exc
 
 
-def crop_response(data: bytes, regions: list[Any], trim: bool) -> dict[str, Any]:
+def crop_response(
+    data: bytes, regions: list[Any], trim: bool, image_format: str = "png"
+) -> dict[str, Any]:
     """Вырезка областей: `{crops: [{id, status, mime_type, content_base64, ...}]}`."""
     _require_pdf(data)
     try:
@@ -499,6 +502,7 @@ def crop_response(data: bytes, regions: list[Any], trim: bool) -> dict[str, Any]
             data,
             [Region(r.id, r.page, r.x0, r.top, r.x1, r.bottom) for r in regions],
             trim=trim,
+            image_format=image_format,
         )
     except PdfLayoutError as exc:
         unreadable = exc.args[0] == ERR_PDF_UNREADABLE
@@ -511,7 +515,7 @@ def crop_response(data: bytes, regions: list[Any], trim: bool) -> dict[str, Any]
                 "status": crop.status,
                 **(
                     {
-                        "mime_type": "image/png",
+                        "mime_type": crop.mime_type,
                         "content_base64": base64.b64encode(crop.content).decode("ascii"),
                         "width": crop.width,
                         "height": crop.height,
@@ -809,7 +813,7 @@ def register_docx_routes(
         """
 
         def run(data: Source, body: PdfCropParams, _sink: BinaryIO | None) -> dict[str, Any]:
-            return crop_response(read_all(data), body.regions, body.trim)
+            return crop_response(read_all(data), body.regions, body.trim, body.format)
 
         return await _guarded(
             file_route(request, PdfCropRequest, PdfCropParams, decode_docx, run, gate)

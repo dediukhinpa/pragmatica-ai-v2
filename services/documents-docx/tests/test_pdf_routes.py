@@ -42,3 +42,11 @@ def test_not_pdf_and_bad_base64_are_refused(client: TestClient) -> None:
     broken = client.post(ROUTE_PDF_LAYOUT, json={"file_name": "k.pdf", "content_base64": "!!"})
     assert broken.status_code == 422
     assert broken.json()["detail"]["error"] == "bad_request"
+
+
+def test_crop_route_jpeg(client: TestClient) -> None:
+    regions = [{"id": "a", "page": 1, "x0": 60, "top": 140, "x1": 260, "bottom": 340}]
+    body = _body(grid_with_images(), regions=regions, format="jpeg")
+    crop = client.post(ROUTE_PDF_CROP, json=body).json()["crops"][0]
+    assert crop["mime_type"] == "image/jpeg"
+    assert base64.b64decode(crop["content_base64"])[:3] == b"\xff\xd8\xff"

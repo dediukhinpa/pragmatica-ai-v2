@@ -33,13 +33,16 @@ MAX_DPI = 300
 DEFAULT_DPI = 144
 # Слова одной строки: вертикальный допуск и разрыв, после которого это уже другая подпись.
 LINE_TOP_TOLERANCE = 3.0
-LINE_GAP_FACTOR = 2.5
+LINE_GAP_FACTOR = 0.8
 # Обрезка светлой подложки: пиксель светлее порога считается подложкой, поля после обрезки.
 TRIM_LIGHT_LEVEL = 238
 TRIM_MARGIN_PX = 2
 # Обрезка применяется, только если остаётся не меньше этой доли площади (иначе область пустая).
 TRIM_MIN_KEEP_SHARE = 0.1
-MIME_PNG = "image/png"
+FORMAT_PNG = "png"
+FORMAT_JPEG = "jpeg"
+MIME_BY_FORMAT = {FORMAT_PNG: "image/png", FORMAT_JPEG: "image/jpeg"}
+JPEG_QUALITY = 90
 POINTS_PER_INCH = 72.0
 
 
@@ -69,6 +72,7 @@ class Crop:
     width: int = 0
     height: int = 0
     dpi: int = 0
+    mime_type: str = "image/png"
     reason: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -193,15 +197,19 @@ def trim_light_margins(image: Any) -> Any:
     return image.crop((left, top, right, bottom))
 
 
-def pdf_crop(data: bytes, regions: list[Region], *, trim: bool = True) -> list[Crop]:
+def pdf_crop(
+    data: bytes, regions: list[Region], *, trim: bool = True, image_format: str = FORMAT_PNG
+) -> list[Crop]:
     """Вырезает области страниц в PNG; сбой одной области не мешает остальным."""
     if len(regions) > MAX_REGIONS:
         raise PdfLayoutError("too_many_regions")
+    if image_format not in MIME_BY_FORMAT:
+        raise PdfLayoutError("bad_format")
     crops: list[Crop] = []
     total = 0
     with _open(data) as pdf:
         for region in regions:
-            crop = _one(pdf, region, trim)
+            crop = _one(pdf, region, trim, image_format)
             total += len(crop.content)
             if total > MAX_CROP_BYTES_TOTAL:
                 raise PdfLayoutError("crops_too_large")
@@ -209,7 +217,7 @@ def pdf_crop(data: bytes, regions: list[Region], *, trim: bool = True) -> list[C
     return crops
 
 
-def _one(pdf: pdfplumber.PDF, region: Region, trim: bool) -> Crop:
+def _one(pdf: pdfplumber.PDF, region: Region, trim: bool, image_format: str) -> Crop:
     if not 1 <= region.page <= len(pdf.pages):
         return Crop(region.region_id, "failed", reason="page_out_of_range")
     page = pdf.pages[region.page - 1]
@@ -224,7 +232,11 @@ def _one(pdf: pdfplumber.PDF, region: Region, trim: bool) -> Crop:
         if trim:
             rendered = trim_light_margins(rendered)
         buffer = io.BytesIO()
-        rendered.save(buffer, format="PNG")
+        # JPEG без альфы; подложка у страницы и так белая (RGB-рендер).
+        if image_format == FORMAT_JPEG:
+            rendered.save(buffer, format="JPEG", quality=JPEG_QUALITY)
+        else:
+            rendered.save(buffer, format="PNG")
     except Exception:  # noqa: BLE001 - одна область не должна ронять запрос
         logger.warning("вырезка области не удалась", exc_info=True)
         return Crop(region.region_id, "failed", reason="render_failed")
@@ -235,4 +247,5 @@ def _one(pdf: pdfplumber.PDF, region: Region, trim: bool) -> Crop:
         rendered.width,
         rendered.height,
         dpi,
+        MIME_BY_FORMAT[image_format],
     )

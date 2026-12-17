@@ -13,7 +13,7 @@ multipart (поле `file` и поле `params`). Координаты - пун�
 
 Ответ 200: `{page_count, pages: [{number, width, height, lines, images}], truncated}`.
 - `lines`: строки текста `{text, x0, top, x1, bottom}`. Слова одного ряда склеены в строку, пока
-  зазор не больше 2,5 высоты слова; шире зазор - отдельная строка, поэтому две подписи одного
+  зазор не больше 0,8 высоты слова (межсловный зазор 0,27-0,3); шире зазор - отдельная строка, поэтому две подписи одного
   ряда не сливаются. Порядок: сверху вниз, слева направо.
 - `images`: рамки картинок страницы `{x0, top, x1, bottom, width_px, height_px}`.
 - Пределы: страниц 200, строк на страницу 400, картинок на страницу 100; сверх - `truncated: true`.
@@ -161,10 +161,11 @@ multipart (поле `file` и поле `params`). Координаты - пун�
 
 ## /docx/pdf-crop
 
-Запрос: `{file_name, content_base64, regions: [{id, page, x0, top, x1, bottom}], trim: true}`
+Запрос: `{file_name, content_base64, regions: [{id, page, x0, top, x1, bottom}], trim: true,
+format: "png"}` (`format`: `"png"` по умолчанию или `"jpeg"`, качество 90, подложка белая)
 (областей не больше 400).
 
-Ответ 200: `{crops: [{id, status: "ok", mime_type: "image/png", content_base64, width, height,
+Ответ 200: `{crops: [{id, status: "ok", mime_type: "image/png" | "image/jpeg", content_base64, width, height,
 dpi}]}`; по области, которую вырезать нельзя: `{id, status: "failed", reason}`, причины
 `page_out_of_range`, `region_too_small` (меньше 8 пунктов), `render_failed`. Сбой одной области
 остальные не затрагивает.
