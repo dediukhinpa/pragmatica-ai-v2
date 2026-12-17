@@ -159,25 +159,25 @@ describe('Сводка пропускает треды с выключенной
     expect(JSON.stringify(events)).not.toContain('ivanov');
   });
 
-  test('признак в треде менеджера шорт-листа гасит сводку адресату-владельцу', async () => {
-    // Признак пишется по треду хода, адресат берётся по владельцу работы: они могут разойтись.
+  test('признак на треде менеджера по умолчанию не гасит сводку другим получателям', async () => {
     await openOrder('req-a', THREAD_A);
     await openOrder('req-b', THREAD_B);
-    await writeDigestSwitch(deps.state, deps.managerThreadId, false, {
-      now: new Date(),
-      by: 'operator',
-    });
-    expect(await run()).toEqual({ status: 'sent', messages: 2, orders: 2 });
-  });
-
-  test('выключено по общему треду менеджера: тред владельца пропущен', async () => {
-    await openOrder('req-a', THREAD_A);
     await writeDigestSwitch(deps.state, deps.managerThreadId, true, {
       now: new Date(),
       by: 'operator',
     });
-    expect(await run()).toEqual({ status: 'nothing_to_report', messages: 0, orders: 1 });
-    expect(deps.chat.outbox).toHaveLength(0);
+    expect(await run()).toEqual({ status: 'sent', messages: 2, orders: 2 });
+    expect(deps.chat.outboxOf(THREAD_A)).toHaveLength(1);
+    expect(deps.chat.outboxOf(THREAD_B)).toHaveLength(1);
+  });
+
+  test('признак на треде-получателе: он пропущен, остальные получают', async () => {
+    await openOrder('req-a', THREAD_A);
+    await openOrder('req-b', THREAD_B);
+    await writeDigestSwitch(deps.state, THREAD_B, true, { now: new Date(), by: 'operator' });
+    expect(await run()).toEqual({ status: 'sent', messages: 1, orders: 2 });
+    expect(deps.chat.outboxOf(THREAD_A)).toHaveLength(1);
+    expect(deps.chat.outboxOf(THREAD_B)).toHaveLength(0);
   });
 
   test('все выключены: ничего не уходит, слот занят, повтор не шлёт', async () => {

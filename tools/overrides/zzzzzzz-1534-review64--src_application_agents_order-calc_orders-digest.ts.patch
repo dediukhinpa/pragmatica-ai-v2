@@ -1,60 +1,11 @@
 --- src/application/agents/order-calc/orders-digest.ts
 +++ src/application/agents/order-calc/orders-digest.ts
-@@ -77,6 +77,12 @@
- interface DigestOrder {
-   progress: OrderProgress;
-   threadId: string;
-+  /**
-+   * Треды, в которых сотрудник мог выключить сводку по заявке: адресат, тред менеджера
-+   * шорт-листа и менеджер по умолчанию. Признак пишется по треду хода (`context.threadId`), а
-+   * адресат берётся по владельцу работы - они могут разойтись, поэтому смотрим все.
-+   */
-+  switchThreads: string[];
-   /** Дней с первой подготовки/отправки запроса. */
-   ageDays: number;
-   /** Старше предела: в сводке отдельным блоком старых заказов. */
-@@ -85,6 +91,14 @@
-   mailboxIssue?: MailboxIssue;
- }
- 
-+/** Сводка выключена хотя бы в одном из тредов. */
-+async function anyDigestOff(deps: OrderCalcDeps, threads: string[]): Promise<boolean> {
-+  for (const thread of threads) {
-+    if (await isDigestOff(deps, thread)) return true;
-+  }
-+  return false;
-+}
-+
- /** Код ошибки для журнала: код доменной ошибки или `unexpected` (без текста и адресов). */
- function errorCodeOf(error: unknown): string {
-   return error instanceof DomainError ? error.code : 'unexpected';
-@@ -223,6 +237,7 @@
-       UNKNOWN_SUPPLIER_NAME,
-     );
-     const proposal = await loadProposal(deps, record.requestId);
-+    const recipient = await orderRecipient(deps, record.requestId, proposal);
-     const mailboxIssue = unreadable.get(record.mailboxOwnerId);
-     const ageDays =
-       progress.firstSentAt === undefined
-@@ -230,7 +245,10 @@
-         : daysSince(progress.firstSentAt, now, options.timezone);
-     orders.push({
-       progress,
--      threadId: await orderRecipient(deps, record.requestId, proposal),
-+      threadId: recipient,
-+      switchThreads: [
-+        ...new Set([recipient, proposal?.managerThreadId, deps.managerThreadId]),
-+      ].filter((thread): thread is string => thread !== undefined && thread !== ''),
-       ageDays,
-       stale: ageDays > options.openMaxDays,
-       ...(mailboxIssue === undefined ? {} : { mailboxIssue }),
-@@ -487,7 +505,8 @@
+@@ -487,6 +487,8 @@
    for (const [threadId, threadOrders] of [...byThread].sort(([a], [b]) => a.localeCompare(b))) {
      try {
        // Сотрудник отказался от сводки (setDigestEnabled): тред пропускается, остальным идёт.
--      if (await isDigestOff(deps, threadId)) {
-+      const candidates = new Set(threadOrders.flatMap((order) => order.switchThreads));
-+      if (await anyDigestOff(deps, [...candidates])) {
++      // Решает только признак треда-получателя (владелец заявки): общий тред менеджера по
++      // умолчанию не смотрим, иначе отказ владельца молча отключил бы сводку всем.
+       if (await isDigestOff(deps, threadId)) {
          skippedOff += 1;
          continue;
-       }
