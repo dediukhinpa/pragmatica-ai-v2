@@ -35,10 +35,10 @@ const ROWS = [
   '6,A-105,Чайная пара «Роза»,1600,1',
 ];
 
-async function run(headerRows: number) {
+async function run(headerRows: number, extra: Record<string, unknown> = {}, rows = ROWS) {
   const world = await buildTemplateWorld();
   world.deps.parser = new MemoryDocumentParser();
-  world.setChatFile('прайс.csv', new TextEncoder().encode([...HEADER, ...ROWS].join('\n')));
+  world.setChatFile('прайс.csv', new TextEncoder().encode([...HEADER, ...rows].join('\n')));
   const prep = await prepareCleanTemplate.execute({}, world.deps, world.ctx);
   return transferTemplateRows.execute(
     {
@@ -49,6 +49,7 @@ async function run(headerRows: number) {
       stampManager: true,
       workbookId: prep.workbookId ?? '',
       mapping: MAPPING,
+      ...extra,
     },
     world.deps,
     world.ctx,
@@ -68,5 +69,18 @@ describe('строки шапки не переносятся как товар�
     expect(out.warnings?.join(' ')).toContain('Строки шапки не перенесены');
     const full = await run(4);
     expect(full.warnings?.join(' ') ?? '').not.toContain('Строки шапки не перенесены');
+  }, 120_000);
+
+  test('заголовок цены с числом («РРЦ 2026») тоже шапка', async () => {
+    const rows = ['7,Артикул,Номенклатура,РРЦ 2026,', ...ROWS];
+    const out = await run(4, {}, rows);
+    expect(out.rowsTransferred).toBe(PRODUCTS);
+  }, 120_000);
+
+  test('продолжение с firstRow: товар без цены «Марка...» не теряется', async () => {
+    const rows = [...ROWS, '7,A-106,Марка «Север» набор,,3'];
+    const tail = 4 + rows.length;
+    const out = await run(4, { firstRow: tail, startRequestedByEmployee: true, startQuote: 'с последней' }, rows);
+    expect(out.rowsTransferred).toBe(1);
   }, 120_000);
 });

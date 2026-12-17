@@ -895,20 +895,29 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
             item.target.letter === skuLetter,
         )
         .map((item) => ({ item, text: cellText(row[item.col]) }));
-      const hasPrice = watched.some(
-        ({ item, text }) =>
-          item.multiplier !== undefined && text !== null && parsePrice(text) !== null,
-      );
-      if (hasPrice) return false;
-      return watched.some(({ item, text }) => {
-        if (text === null) return false;
+      const looksHeader = (item: { col: number }, text: string): boolean => {
         const normal = normalizedHeaderCell(text);
         const own = normalizedHeaderCell(headers[item.col] ?? '');
         return headerWordLike(normal) || (normal !== '' && normal === own);
-      });
+      };
+      // Заголовок с числом («РРЦ 2026», «Цена с 01.12») числом цены не считается.
+      const hasPrice = watched.some(
+        ({ item, text }) =>
+          item.multiplier !== undefined &&
+          text !== null &&
+          parsePrice(text) !== null &&
+          !looksHeader(item, text),
+      );
+      if (hasPrice) return false;
+      return watched.some(({ item, text }) => text !== null && looksHeader(item, text));
     };
     const headerRowsInData: number[] = [];
-    let leadingRows = true;
+    // Только если до диапазона в источнике не было строк с данными: у продолжения (firstRow
+    // в глубине прайса) шапки быть не может, товар «Марка...» без цены не должен пропасть.
+    let leadingRows = !Array.from(
+      { length: Math.max(0, firstRow - input.headerRows - 1) },
+      (_, i) => input.headerRows + 1 + i,
+    ).some(dataLike);
     const items: FillItem[] = [];
     const sourceRows: number[] = [];
     // Строки, где ни одна ячейка не разобрана как цена: в запись не идут, считаются не перенесёнными.
