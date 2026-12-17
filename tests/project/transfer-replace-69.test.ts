@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { DocumentParser, ParsedDocument } from '@business-ai/core';
 import { prepareCleanTemplate } from '../../src/agents/site-export/prepare-clean-template';
-import { loadWorkbook } from '../../src/agents/site-export/template-store';
+import { loadWorkbook, saveWorkbook } from '../../src/agents/site-export/template-store';
 import {
   isWeightText,
   looksLikePriceHeader,
@@ -90,13 +90,33 @@ async function setup() {
     };
     return model.cells[SHEET_MAIN] ?? {};
   };
-  const transfer = (extra: Record<string, unknown>, mapping = MAPPING) =>
+  const transfer = (
+    extra: Record<string, unknown>,
+    mapping = MAPPING,
+    ctx: typeof world.ctx = world.ctx,
+  ) =>
     transferTemplateRows.execute(
       { ...call, workbookId, file: 'прайс.xlsx', headerRows: 7, mapping, ...extra } as never,
       world.deps,
-      world.ctx,
+      ctx,
     );
-  return { world, workbookId, book, transfer };
+  /** Ручная правка ячейки листа вне инструментов переноса. */
+  const editByHand = async (ref: string, value: string) => {
+    const loaded = await loadWorkbook(world.deps, workbookId);
+    const model = JSON.parse(new TextDecoder().decode(loaded.bytes)) as {
+      cells: Record<string, Record<string, string | number>>;
+    };
+    (model.cells[SHEET_MAIN] ??= {})[ref] = value;
+    await saveWorkbook(
+      world.deps,
+      workbookId,
+      { ...loaded.record, bytes: new TextEncoder().encode(JSON.stringify(model)),
+        revision: loaded.record.revision + 1 },
+      loaded.record.revision,
+    );
+  };
+  const nextTurn = (turn: number) => ({ ...world.ctx, turnNumber: turn });
+  return { world, workbookId, book, transfer, editByHand, nextTurn };
 }
 
 const filledRows = (cells: Record<string, unknown>): number[] =>
@@ -136,12 +156,34 @@ describe('повторный перенос в том же ходе', () => {
     );
   });
 
-  test('чужая ручная правка в строке прошлой попытки не очищается', async () => {
-    const { book, transfer } = await setup();
+  test('ручная правка в строке прошлой попытки реально вписана и не очищается', async () => {
+    const { book, transfer, editByHand } = await setup();
     await transfer({});
+    await editByHand('AB30', 'ручная заметка');
+    expect((await book())['AB30']).toBe('ручная заметка');
     const again = await transfer({ lastRow: 20 });
-    expect(again.warnings?.join('\n')).not.toContain('не очищены');
-    expect((await book())['A12'] ?? '').toBe('');
+    expect(again.warnings?.join('\n')).toContain('очищены лишние строки');
+    const cells = await book();
+    expect(cells['AB30']).toBe('ручная заметка');
+    expect(cells['H30'] ?? '').toBe('');
+  });
+
+  test('повтор не затирает чужую ячейку (перезапись не включается сама)', async () => {
+    const { book, transfer, editByHand } = await setup();
+    await transfer({}, MAPPING.slice(0, 2));
+    await editByHand('I12', 'РУЧНОЙ');
+    const again = await transfer({}, MAPPING, undefined);
+    expect(again.status).not.toBe('refused');
+    const cells = await book();
+    expect(cells['I12']).toBe('РУЧНОЙ');
+    expect(cells['I13']).toBe('104-1011');
+  });
+
+  test('нормальная многострочная шапка (заголовок цены в нижней строке) принимается', async () => {
+    const { transfer } = await setup();
+    const out = await transfer({ headerRows: 8 });
+    expect(out.status).toBe('ok');
+    expect(out.rowsTransferred).toBe(SETS);
   });
 
   test('цена из столбца «Срок годности» - отказ, ничего не записано', async () => {
@@ -174,10 +216,59 @@ describe('повторный перенос в том же ходе', () => {
     expect(next.status).not.toBe('refused');
   });
 
+  test('продолжение с firstRow в другом ходе и после служебной строки не отказывает', async () => {
+    const { transfer, nextTurn } = await setup();
+    await transfer({ lastRow: 14 });
+    const next = await transfer({ firstRow: 15 }, MAPPING, nextTurn(7));
+    expect(next.status).toBe('ok');
+    expect(next.rowsTransferred).toBeGreaterThan(0);
+  });
+
+  test('firstRow после осознанно пропущенной служебной строки не отказывает', async () => {
+    const world = await buildTemplateWorld();
+    const table = priceTable();
+    const junk = Array.from({ length: COLS }, () => '');
+    junk[3] = 'Набор с нулевым артикулом';
+    junk[7] = '5';
+    junk[10] = '0,00';
+    table.splice(11, 0, junk);
+    world.deps.parser = parserOf(table);
+    world.setChatFile('прайс.xlsx', new Uint8Array([1]));
+    const { workbookId = '' } = await prepareCleanTemplate.execute({}, world.deps, world.ctx);
+    const run = (extra: Record<string, unknown>) =>
+      transferTemplateRows.execute(
+        {
+          ...call, workbookId, file: 'прайс.xlsx', headerRows: 7, mapping: MAPPING, ...extra,
+        } as never,
+        world.deps,
+        { ...world.ctx, turnNumber: 9 },
+      );
+    await run({ lastRow: 11 });
+    const out = await run({ firstRow: 13 });
+    expect(out.message ?? '').not.toContain('пропускает');
+    expect(out.status).not.toBe('refused');
+  });
+
+  test('повтор из другого источника не очищает и не заменяет прошлые строки', async () => {
+    const { world, book, transfer } = await setup();
+    await transfer({ lastRow: 14 });
+    world.setChatFile('другой.xlsx', new Uint8Array([2]));
+    const other = await transfer({ file: 'другой.xlsx', firstRow: 9, lastRow: 10 });
+    expect(other.warnings?.join('\n') ?? '').not.toContain('очищены лишние');
+    const cells = await book();
+    expect(cells['H12']).toBe('Подарочный набор «Набор 1», 500 гр');
+    expect(cells['H16']).toBe('Подарочный набор «Набор 5», 504 гр');
+  });
+
   test('вес - только число: состав в ячейку веса не пишется', () => {
     expect(isWeightText('540')).toBe(true);
     expect(isWeightText('0,5 кг')).toBe(true);
     expect(isWeightText('540 гр.')).toBe(true);
+    const good = ['250/500', '1 000 г', '1\u00a0000 г', '250-300 г', '250 g'];
+    good.push('500 мл', '1,5 л', '10 шт');
+    for (const ok of good) {
+      expect(isWeightText(ok)).toBe(true);
+    }
     expect(isWeightText('1. Шоколад «А», 25 гр\n2. Мёд')).toBe(false);
     expect(isWeightText('Подарочный набор «Набор 1»')).toBe(false);
   });
@@ -205,5 +296,11 @@ describe('повторный перенос в том же ходе', () => {
     expect(looksLikePriceHeader('Price')).toBe(true);
     expect(looksLikePriceHeader('Срок годности')).toBe(false);
     expect(looksLikePriceHeader('Сумма, руб.')).toBe(false);
+    for (const yes of ['Цена за шт', 'Опт', 'Розница', 'РРЦ', 'МРЦ', 'Тариф', 'Ставка', 'Прайс']) {
+      expect(looksLikePriceHeader(yes)).toBe(true);
+    }
+    for (const no of ['Процент', 'Наценка', 'Оценка', 'Рубрика', 'Кол-во']) {
+      expect(looksLikePriceHeader(no)).toBe(false);
+    }
   });
 });

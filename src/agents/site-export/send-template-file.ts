@@ -115,7 +115,7 @@ export function summarizeBook(
     extraRows,
     summary:
       `В книге заполнено строк с названием: ${rows.length} (строки ${first}-${last})` +
-      (extraRows.length === 0 ? '.' : `, из них последней попыткой записано ${owned}.`),
+      (extraRows.length === 0 ? '.' : `, из них последней попыткой переноса записано ${owned}.`),
   };
 }
 
@@ -230,11 +230,14 @@ export const sendTemplateFile = defineTool<
               : [
                   `Строки ${book.extraRows.slice(0, EXTRA_ROWS_SHOWN).join(', ')}` +
                     `${book.extraRows.length > EXTRA_ROWS_SHOWN ? ' и др.' : ''} не относятся к ` +
-                    'последней попытке переноса (остатки): записанными их не называй, ' +
-                    'проверь и очисти.',
+                    'последней попытке переноса прайса (ручная запись, другой источник или ' +
+                    'прежняя попытка): записанными переносом их не называй, проверь их.',
                 ]),
           ];
     const allWarnings = [
+      ...(structure.examplesTruncated
+        ? ['Итог по книге не проверен: строки книги прочитаны не целиком (предел разбора).']
+        : []),
       ...bookWarnings,
       ...(photos === null ? [] : [photos.message]),
       ...('warnings' in sizeNotice && sizeNotice.warnings !== undefined ? sizeNotice.warnings : []),

@@ -57,6 +57,6 @@ describe('итог по книге в sendTemplateFile', () => {
     const sent = await sendTemplateFile.execute({ workbookId }, world.deps, world.ctxOf('op-s'));
     expect(sent.book?.extraRows).toEqual([15, 16]);
     expect(sent.warnings?.join('\n')).toContain('Строки 15, 16 не относятся к последней попытке');
-    expect(sent.book?.summary).toContain('последней попыткой записано 3');
+    expect(sent.book?.summary).toContain('последней попыткой переноса записано 3');
   });
 });

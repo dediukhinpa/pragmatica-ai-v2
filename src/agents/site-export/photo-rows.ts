@@ -154,6 +154,12 @@ const attemptSchema = z.object({
   rows: z.array(z.number().int()),
   /** Строки источника, перенесённые за ход (для проверки пропущенных до firstRow). */
   sourceRows: z.array(z.number().int()),
+  /** Первая строка шаблона, куда попытка начала писать (для повтора с тем же началом). */
+  startRow: z.number().int().optional(),
+  /** Пройденные диапазоны строк источника по источникам, независимо от хода. */
+  coverage: z
+    .array(z.object({ source: z.string(), first: z.number().int(), last: z.number().int() }))
+    .default([]),
 });
 export type TransferAttempt = z.infer<typeof attemptSchema>;
 
