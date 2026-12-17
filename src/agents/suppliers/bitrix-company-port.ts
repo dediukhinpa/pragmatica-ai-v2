@@ -13,6 +13,19 @@ export interface BitrixRequisite {
   director?: string | undefined;
 }
 
+/** Ссылка на файл поля компании: как в ответе портала, файл не скачивается (задача 211). */
+export interface BitrixCompanyFileLink {
+  url: string;
+  /** Имя файла, если портал его отдал. */
+  name?: string | undefined;
+}
+
+/** Файловое поле компании («Презентация», «Портфолио», «Прайсы»...): подпись и ссылки. */
+export interface BitrixCompanyFileField {
+  label: string;
+  links: BitrixCompanyFileLink[];
+}
+
 /** Компания Битрикс24 в момент вопроса. */
 export interface BitrixCompanyCard {
   id: string;
@@ -26,6 +39,8 @@ export interface BitrixCompanyCard {
    * `requisites` только реквизиты, и об этом надо сказать, а не молчать.
    */
   legalFieldFound: boolean;
+  /** Файловые поля компании; нет файлов - поля нет (пустые поля молча пропускаются). */
+  files?: BitrixCompanyFileField[] | undefined;
 }
 
 /** Читатель компании портала: один `crm.item.get` и один `crm.requisite.list`, только чтение. */

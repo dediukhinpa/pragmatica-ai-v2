@@ -54,6 +54,12 @@ import {
   type AddressTransferDeps,
 } from './supplier-address-transfer';
 import { pragmatikaRuntime } from './runtime';
+import {
+  CATALOG_PROBE_COMMAND,
+  CATALOG_PROBE_EXIT_ERROR,
+  parseCatalogProbeArgs,
+  runCatalogProbe,
+} from './catalog-photos-probe';
 
 /**
  * Разовые команды владельца: `bun run src/background-cli.ts <команда> [аргументы]`.
@@ -69,6 +75,9 @@ import { pragmatikaRuntime } from './runtime';
  *   включением ночного прохода: пробный проход, без `--apply` только числа (patch-139);
  * - `crm-suppliers-link` - только привязка поставщиков к компаниям Битрикс24 по ИНН (задача 201):
  *   портал читается, пишется один столбец `bitrix_company_id`, только с `--apply`;
+ * - `catalog-photos-probe` - только чтение: сколько позиций прайса получат фото из PDF-каталога
+ *   (найдено/нет, по артикулу и по названию); ничего не пишет и не отправляет, моделей не зовёт
+ *   (задача 214);
  * - `supplier-addresses-to-locations` - перенос прежних адреса и сведений для транспортных
  *   компаний в «Адреса»: без `--apply` сухой прогон, запись - после бэкапа (patch-148).
  *
@@ -106,6 +115,7 @@ export const BACKGROUND_COMMAND_NAMES = [
   MARK_COMMAND,
   LINK_COMMAND,
   ADDRESS_TRANSFER_COMMAND,
+  CATALOG_PROBE_COMMAND,
 ] as const;
 
 /** Имя одной из команд. */
@@ -232,6 +242,8 @@ export interface ExtraCommandDeps {
   supplierTypes?: SupplierTypesDeps | undefined;
   mergedMap?: MergedMapDeps | undefined;
   addressTransfer?: AddressTransferDeps | undefined;
+  /** Чтение файла с диска для пробы фото каталога; по умолчанию файловая система. */
+  readFile?: ((path: string) => Promise<Uint8Array>) | undefined;
 }
 
 /**
@@ -263,6 +275,9 @@ export async function runBackgroundCommand(
     return runMergedMapCommand(argv, extraDeps.mergedMap, print);
   }
   if (name === ADDRESS_TRANSFER_COMMAND) return runAddressCommand(argv, extraDeps, print);
+  if (name === CATALOG_PROBE_COMMAND) {
+    return runCatalogProbeCommand(argv, commands, extraDeps, print);
+  }
   if (name === 'mail-trust-survey') {
     const args = parseSurveyArgs(argv);
     if ('error' in args) {
@@ -287,6 +302,29 @@ export async function runBackgroundCommand(
     },
     print,
   );
+}
+
+/** Проба фото каталога (задача 214): только чтение файлов и сервис документов. */
+async function runCatalogProbeCommand(
+  argv: readonly string[],
+  commands: BackgroundCommands,
+  extraDeps: ExtraCommandDeps,
+  print: (line: string) => void,
+): Promise<number> {
+  const args = parseCatalogProbeArgs(argv);
+  if ('error' in args) {
+    print(args.error);
+    return CATALOG_PROBE_EXIT_ERROR;
+  }
+  const probe = commands.catalogProbe;
+  if (probe === undefined) {
+    print('сервис документов не собран: картинки каталога прочитать нечем');
+    return CATALOG_PROBE_EXIT_ERROR;
+  }
+  const readFile =
+    extraDeps.readFile ??
+    (async (path: string) => new Uint8Array(await Bun.file(path).arrayBuffer()));
+  return runCatalogProbe(args, { reader: probe.reader, parser: probe.parser, readFile }, print);
 }
 
 /** Перенос адресов в «Адреса» (patch-148): нужна только база. */

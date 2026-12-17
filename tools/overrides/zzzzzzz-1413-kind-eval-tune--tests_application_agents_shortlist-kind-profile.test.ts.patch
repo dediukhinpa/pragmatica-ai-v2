@@ -1,0 +1,55 @@
+--- tests/application/agents/shortlist-kind-profile.test.ts
++++ tests/application/agents/shortlist-kind-profile.test.ts
+@@ -39,20 +39,25 @@
+   test('три исхода и слова из любых запросов', () => {
+     expect(kindVerdict(POSITION, ['Вязаные изделия'])).toBe('confirmed');
+     expect(kindVerdict(POSITION, ['Новогодние игрушки', 'Ёлочные украшения'])).toBe('contradicts');
+-    expect(kindVerdict(POSITION, ['Трикотаж', 'Футболки', 'Поло', 'Пошив'])).toBe('contradicts');
++    // Общие категории («одежда», «пошив») предмет не опровергают: неизвестно, не противоречие.
++    expect(kindVerdict(POSITION, ['Трикотаж', 'Футболки', 'Поло', 'Пошив'])).toBe('unknown');
++    expect(kindVerdict(POSITION, ['сувенирная продукция', 'корпоративные подарки'])).toBe('unknown');
+     expect(kindVerdict(POSITION, [])).toBe('unknown');
+     expect(kindVerdict(POSITION, [' ', ''])).toBe('unknown');
+     // Частичное совпадение («изделия» из кожи): правило не решает - неизвестно, не противоречие.
+     expect(kindVerdict(POSITION, ['Изделия из кожи'])).toBe('unknown');
++    // Главное существительное названо - уточнения (материал, «с логотипом») не обязательны.
++    expect(kindVerdict('ваза керамическая', ['вазы'])).toBe('confirmed');
++    expect(kindVerdict('ручка шариковая с логотипом', ['ручки', 'канцелярия'])).toBe('confirmed');
+     // Другой запрос - тот же механизм, без зашитых слов.
+     expect(kindVerdict('фарфоровые вазы', ['Вазы фарфоровые', 'Посуда'])).toBe('confirmed');
+     expect(kindVerdict('фарфоровые вазы', ['Спецодежда'])).toBe('contradicts');
+   });
+ 
+   test('справочник связей (данные) переводит «противоречит» в «неизвестно»', () => {
+-    const related = new Map([['вязан', ['трикотаж']]]);
+-    expect(kindVerdict(POSITION, ['Трикотаж'], { related })).toBe('unknown');
+-    expect(kindVerdict(POSITION, ['Трикотаж'])).toBe('contradicts');
++    const related = new Map([['шапк', ['колпак']]]);
++    expect(kindVerdict('шапка вязаная', ['Колпаки'], { related })).toBe('confirmed');
++    expect(kindVerdict('шапка вязаная', ['Колпаки'])).toBe('contradicts');
+   });
+ });
+ 
+@@ -82,7 +87,7 @@
+   const run = (rows: GradedPriceRow[]) =>
+     confirmRowKinds(deps, CTX, ORDER_REQUEST, [POSITION], [rows]).then(([kept]) => kept ?? []);
+ 
+-  test('противоречащие категории: поставщик исключён, событие без текста карточки', async () => {
++  test('противоречащие категории исключены, общие остаются в конце; событие без текста карточки', async () => {
+     const logged: Array<[string, unknown]> = [];
+     deps.log = (event, fields) => logged.push([event, fields]);
+     const kept = await run([
+@@ -90,8 +95,11 @@
+       exact('anna', 'Рукавички Вязаные цветочки'),
+       exact('modern', 'Безрукавки белые'),
+     ]);
+-    expect(kept).toEqual([]);
+-    expect(logged).toEqual([['row_kind_verdicts', { contradicted: 3, unknown: 0 }]]);
++    // Игрушки исключены; «Модерн» (трикотаж, пошив - общие категории) остаётся без «тот же товар».
++    expect(kept.map((entry) => [entry.row.supplierId, entry.grade, entry.unverified])).toEqual([
++      ['modern', 'analog', true],
++    ]);
++    expect(logged).toEqual([['row_kind_verdicts', { contradicted: 2, unknown: 1 }]]);
+   });
+ 
+   test('категория называет изделие: «тот же товар» остаётся у четырёх поставщиков', async () => {

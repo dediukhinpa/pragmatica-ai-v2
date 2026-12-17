@@ -14,6 +14,8 @@ import type { MailTrustSurveyDeps } from './agents/suppliers/mail-trust-survey';
 import type { PragmatikaConfig } from './config';
 import { createCrmSuppliersRunner, type CrmSuppliersRunner } from './crm-suppliers-run';
 import { pragmatikaPortsOf } from './ports';
+import { catalogImageReaderOf } from './assembly/document-parsers';
+import type { CatalogImageReader } from './agents/site-export/extract-catalog-photos';
 
 /**
  * Зависимости разовых команд владельца (проход по общему ящику, обследование доверия, проход по
@@ -45,6 +47,10 @@ export interface BackgroundCommands {
   crmPass?: CrmSuppliersRunner | undefined;
   /** Состояние, где ночной отчёт помнит показанные пункты (отметка расхождений, patch-139). */
   crmState?: WorkflowStateStore | undefined;
+  /** Проба фото каталога (задача 214): чтение картинок PDF и таблиц прайса, без моделей. */
+  catalogProbe?:
+    | { reader: CatalogImageReader; parser: ProjectContext<PragmatikaConfig>['services']['parser'] }
+    | undefined;
 }
 
 /** Что сборке агентов известно лучше, чем контексту. */
@@ -156,5 +162,14 @@ export function buildBackgroundCommands(
     },
     crmPass: input.crmPass,
     crmState: services.state,
+    catalogProbe: probeOf(services.parser),
   };
+}
+
+/** Читатель картинок каталога и разборщик прайса для пробы; не боевой разборщик - `undefined`. */
+function probeOf(
+  parser: ProjectContext<PragmatikaConfig>['services']['parser'],
+): BackgroundCommands['catalogProbe'] {
+  const reader = catalogImageReaderOf(parser);
+  return reader === undefined ? undefined : { reader, parser };
 }

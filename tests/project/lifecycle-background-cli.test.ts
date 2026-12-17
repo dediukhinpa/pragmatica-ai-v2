@@ -85,6 +85,7 @@ async function run(
 describe('диспетчер разовых команд', () => {
   test('известны команды прежних точек входа, разметка типов и файл слитых карточек', () => {
     expect([...BACKGROUND_COMMAND_NAMES].sort()).toEqual([
+      'catalog-photos-probe',
       'crm-merged-map',
       'crm-suppliers-link',
       'crm-suppliers-mark-reported',

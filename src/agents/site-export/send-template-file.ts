@@ -7,6 +7,7 @@ import type { SiteExportDeps } from './deps';
 import { readTurnSends, recordSend } from './send-ledger';
 import { sizeUnresolvedLabels, sizeUnresolvedWarning } from './size-unresolved';
 import { loadWorkbook, requireWorkbook, WORKBOOK_MIME } from './template-store';
+import { autoCatalogPhotos } from './catalog-photos-auto';
 
 /** Предел длины имени файла без расширения. */
 export const SEND_FILE_NAME_MAX_CHARS = 80;
@@ -43,6 +44,20 @@ const outputSchema = z.object({
   sizeUnresolved: z.array(z.string()).optional(),
   /** Готовые предупреждения для итогового сообщения: перенеси их в «Предупреждения» как есть. */
   warnings: z.array(z.string()).optional(),
+  /**
+   * Фото из PDF-каталога, выданные кодом вместе с файлом (колонки фото в шаблоне, каталог в чате):
+   * сколько позиций с фото, какие без, отправлен ли архив. Только когда шаг выполнялся.
+   */
+  photos: z
+    .object({
+      status: z.enum(['sent', 'none_found', 'failed']),
+      requested: z.number().int(),
+      found: z.number().int(),
+      notFound: z.array(z.string()),
+      zipFiles: z.array(z.string()),
+      message: z.string(),
+    })
+    .optional(),
 });
 
 /** Имя файла: без запрещённых знаков, с расширением .xlsx. */
@@ -70,7 +85,9 @@ export const sendTemplateFile = defineTool<
     'всё заполнено и сверено. Та же версия в том же ходе повторно не уходит (alreadySent=true); ' +
     'новая версия после fillTemplateRows уходит, а sendsThisRequest покажет число выдач. ' +
     'Скажи сотруднику «отправил» только если delivered=true; при ошибке файл не доставлен, ' +
-    'так и скажи. fileName - осмысленное имя (.xlsx добавится само). Если в ответе есть ' +
+    'так и скажи. Если в шаблоне есть колонки фото, а в чате PDF-каталог, код сам отправит ZIP ' +
+    'с фото и впишет имена файлов в колонки: счёт найдено/нет придёт в photos и warnings, ' +
+    'перенеси его в итог. fileName - осмысленное имя (.xlsx добавится само). Если в ответе есть ' +
     'warnings (например, «Размеры не удалось определить для: ...»), включи их в итоговое ' +
     'сообщение дословно.',
   inputSchema,
@@ -122,18 +139,45 @@ export const sendTemplateFile = defineTool<
         ...sizeNotice,
       };
     }
+    // Фото из каталога по умолчанию (патч 214): не по слову сотрудника и не по памяти модели.
+    // Шаблон с колонками фото и PDF-каталог в чате - ZIP уходит вместе с файлом, имена файлов
+    // ложатся в колонки, а счёт найдено/нет попадает в ответ. Сбой фото файл не задерживает.
+    const photos = await autoCatalogPhotos(deps, context, loaded, structure);
+    const current = photos?.workbook ?? loaded;
+    const photoNotice =
+      photos === null
+        ? {}
+        : {
+            photos: {
+              status: photos.status,
+              requested: photos.requested,
+              found: photos.found,
+              notFound: photos.notFound,
+              zipFiles: photos.zipFiles,
+              message: photos.message,
+            },
+          };
+    const allWarnings = [
+      ...(photos === null ? [] : [photos.message]),
+      ...('warnings' in sizeNotice && sizeNotice.warnings !== undefined ? sizeNotice.warnings : []),
+    ];
+    const notices = {
+      ...sizeNotice,
+      ...photoNotice,
+      ...(allWarnings.length === 0 ? {} : { warnings: allWarnings }),
+    };
     // Ключ с номером версии, тредом и репликой сотрудника: каждая версия уходит отдельным файлом,
     // новая реплика выдаёт ту же версию снова, а повтор хода (ретрай, возобновление) не задвоит
     // файл. Идентификатор вызова в ключ не входит: рантайм не обязан его давать (без него это
     // «имя + аргументы», одинаковые в каждой реплике), и тогда канал молча отбрасывал повтор.
     const turn = turnPredecessor(context.threadId, context.turnNumber);
-    const key = `site-template-file:${loaded.id}:${loaded.record.revision}:${turn}`;
+    const key = `site-template-file:${loaded.id}:${current.record.revision}:${turn}`;
     try {
       // Подпись кода не добавляем: отчёт о заполнении пишет модель, и два сообщения о том же
       // файле дублировали бы друг друга (автор отчёта один - модель). Подпись есть, только если
       // модель сама передала comment. Ход инструмент не заканчивает (endsTurn нет): итог за
       // моделью.
-      const file = { name: fileName, mimeType: WORKBOOK_MIME, content: loaded.bytes };
+      const file = { name: fileName, mimeType: WORKBOOK_MIME, content: current.bytes };
       if (input.comment !== undefined) {
         await deps.chat.reply(context.threadId, { text: input.comment }, key);
       }
@@ -146,19 +190,19 @@ export const sendTemplateFile = defineTool<
     // Запись после доставки: сбой канала не помечает версию выданной.
     await recordSend(deps, loaded.id, {
       turnNumber: context.turnNumber,
-      revision: loaded.record.revision,
+      revision: current.record.revision,
       sends,
     });
     deps.fileLog?.('site_template_sent', { ...fields, sends });
     return {
       delivered: true,
       fileName,
-      revision: loaded.record.revision,
-      sizeBytes: loaded.bytes.length,
+      revision: current.record.revision,
+      sizeBytes: current.bytes.length,
       sheets: structure.sheets.length,
       alreadySent: false,
       sendsThisRequest: sends,
-      ...sizeNotice,
+      ...notices,
     };
   },
 });

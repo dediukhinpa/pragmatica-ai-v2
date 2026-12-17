@@ -70,6 +70,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // patch-208: неснятые остались - serious и сигнал оператору (успешное снятие - info, молча).
   stale_threads_pending: 'serious',
   // patch-199: сообщение сотрудника закончилось отказом (serious); повтор подряд - critical.
+  // patch-210: список диска не прочитан, карточка показана без файлов.
+  supplier_disk_materials_failed: 'warning',
   chat_message_failed: 'serious',
   chat_message_failed_repeat: 'critical',
   // patch-154: модель выдала итог инструмента без вызова - ход повторён или честный отказ.
@@ -260,6 +262,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_card_fit_failed: 'warning',
   // Подтверждение вида изделия у строк прайса (order/60): карточки поставщиков не прочитались.
   row_kind_cards_failed: 'warning',
+  // Итог сверки вида изделия с категориями поставщика (16.12): сколько строк убрано и оставлено
+  // без подтверждения; только числа, текста карточек нет.
+  row_kind_verdicts: 'info',
   // Прямой маршрут тредов (patch-145, MODEL_DIRECT_ROUTE_THREADS): тред в списке, а маршрута
   // страниц нет - основной шлюз; эхо ключа не совпало - переспрос, затем прежний путь треда.
   model_direct_route_unavailable: 'warning',

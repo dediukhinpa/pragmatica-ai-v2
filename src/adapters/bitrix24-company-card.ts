@@ -10,12 +10,15 @@
 import type { Bitrix24PortalClient } from '@business-ai/adapters';
 import { isDomainError } from '@business-ai/core';
 import { z } from 'zod';
+import { companyFileFields } from './bitrix24-company-files';
+import { readFieldInfos } from './bitrix24-item-fields';
 import { legalFieldText, parseLegalEntitiesText } from './bitrix24-legal-entities-text';
 import type { LegalEntitiesField } from './bitrix24-legal-field';
 import { bitrixCompanyUrl } from '../agents/shared/bitrix-link';
 import {
   BITRIX_REQUISITES_MAX,
   type BitrixCompanyCard,
+  type BitrixCompanyFileField,
   type BitrixCompanyReader,
   type BitrixRequisite,
 } from '../agents/suppliers/bitrix-company';
@@ -122,6 +125,9 @@ export class Bitrix24CompanyCards implements BitrixCompanyReader {
         }
       }
     }
+    // Файловые поля (Презентация, Портфолио, Прайсы...): по типу «файл» в описании полей. Описание
+    // не прочиталось - файлов просто нет в ответе, остальное карточки не страдает.
+    const files = await this.filesOf(item as Record<string, unknown>, signal);
     const url = bitrixCompanyUrl(this.portalOrigin, companyId);
     return {
       id: companyId,
@@ -129,6 +135,23 @@ export class Bitrix24CompanyCards implements BitrixCompanyReader {
       ...(url === undefined ? {} : { url }),
       requisites,
       legalFieldFound: legalKey !== null,
+      ...(files.length === 0 ? {} : { files }),
     };
+  }
+
+  private async filesOf(
+    item: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+  ): Promise<BitrixCompanyFileField[]> {
+    try {
+      const infos =
+        this.legalField === undefined
+          ? await readFieldInfos(this.client, 'crm.company.fields', signal)
+          : await this.legalField.infos(signal);
+      return companyFileFields(item, infos, this.portalOrigin);
+    } catch (error) {
+      if (isDomainError(error)) return [];
+      throw error;
+    }
   }
 }

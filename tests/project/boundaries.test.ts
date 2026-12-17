@@ -17,6 +17,7 @@ const OWNED_ROOT_FILES = [
   'background-mail-backfill.ts',
   'background-mail-survey.ts',
   'background-wiring.ts',
+  'catalog-photos-probe.ts',
   'chat-attachments-cli.ts',
   'lifecycle-disk-sync.ts',
   'documents-paged-reader.ts',
@@ -141,6 +142,10 @@ const OWNED_ROOT_FILES = [
   'supplier-letter-intent.ts',
   'supplier-contacts-show.ts',
   'shortlist-reshow.ts',
+  // fix/urgent-215: смена задачи в диалоге (классификатор, доска задач, хранение).
+  'task-switch.ts',
+  'task-switch-state.ts',
+  'task-switch-wiring.ts',
   'supplier-dossier.ts',
   'supplier-dossier-intent.ts',
   // Сведения по строке показанного шорт-листа: разбор реплики и инструмент.
@@ -163,6 +168,7 @@ const OWNED_ROOT_FILES = [
   'supplier-auto-enrich.ts',
   'supplier-bitrix-link.ts',
   'site-photo.ts',
+  'supplier-disk-materials.ts',
   'thread-health.ts',
   'supplier-auto-enrich-store.ts',
   'supplier-digest.ts',

@@ -2224,6 +2224,7 @@ measure() {
     -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro" \
     -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-company-files.ts:/app/project/src/adapters/bitrix24-company-files.ts:ro" \
     -v "$SRC/src/adapters/bitrix24-crm-suppliers.ts:/app/project/src/adapters/bitrix24-crm-suppliers.ts:ro" \
     -v "$SRC/src/adapters/bitrix24-item-fields.ts:/app/project/src/adapters/bitrix24-item-fields.ts:ro" \
     -v "$SRC/src/adapters/bitrix24-legal-entities-text.ts:/app/project/src/adapters/bitrix24-legal-entities-text.ts:ro" \
@@ -2378,6 +2379,9 @@ measure() {
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
     -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
     -v "$SRC/src/agents/site-export/reopen-last-workbook.ts:/app/project/src/agents/site-export/reopen-last-workbook.ts:ro" \
+    -v "$SRC/src/agents/site-export/catalog-photos-auto.ts:/app/project/src/agents/site-export/catalog-photos-auto.ts:ro" \
+    -v "$SRC/src/agents/site-export/photo-rows.ts:/app/project/src/agents/site-export/photo-rows.ts:ro" \
+    -v "$SRC/src/agents/site-export/send-template-file.ts:/app/project/src/agents/site-export/send-template-file.ts:ro" \
     -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
     -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro" \
     -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro" \
@@ -2395,6 +2399,7 @@ measure() {
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
     -v "$SRC/src/shortlist-base.ts:/app/project/src/shortlist-base.ts:ro" \
     -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro" \
+    -v "$SRC/src/supplier-disk-materials.ts:/app/project/src/supplier-disk-materials.ts:ro" \
     -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro" \
     -v "$SRC/src/shortlist-lookup-intent.ts:/app/project/src/shortlist-lookup-intent.ts:ro" \
     -v "$SRC/src/shortlist-supplier-lookup.ts:/app/project/src/shortlist-supplier-lookup.ts:ro" \
@@ -2410,6 +2415,9 @@ measure() {
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
     -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
+    -v "$SRC/src/task-switch-wiring.ts:/app/project/src/task-switch-wiring.ts:ro" \
+    -v "$SRC/src/task-switch.ts:/app/project/src/task-switch.ts:ro" \
+    -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro" \
     -v "$SRC/src/site-photo.ts:/app/project/src/site-photo.ts:ro" \
     -v "$SRC/src/agents/prices/intake-tools.ts:/app/project/src/agents/prices/intake-tools.ts:ro" \
     -v "$SRC/src/agents/prices/price-sources.ts:/app/project/src/agents/prices/price-sources.ts:ro" \
@@ -2677,6 +2685,7 @@ measure() {
     -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro" \
     -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro" \
+    -v "$SRC/src/adapters/bitrix24-company-files.ts:/app/project/src/adapters/bitrix24-company-files.ts:ro" \
     -v "$SRC/src/adapters/bitrix24-crm-suppliers.ts:/app/project/src/adapters/bitrix24-crm-suppliers.ts:ro" \
     -v "$SRC/src/adapters/bitrix24-item-fields.ts:/app/project/src/adapters/bitrix24-item-fields.ts:ro" \
     -v "$SRC/src/adapters/bitrix24-legal-entities-text.ts:/app/project/src/adapters/bitrix24-legal-entities-text.ts:ro" \
@@ -2831,6 +2840,9 @@ measure() {
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
     -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
     -v "$SRC/src/agents/site-export/reopen-last-workbook.ts:/app/project/src/agents/site-export/reopen-last-workbook.ts:ro" \
+    -v "$SRC/src/agents/site-export/catalog-photos-auto.ts:/app/project/src/agents/site-export/catalog-photos-auto.ts:ro" \
+    -v "$SRC/src/agents/site-export/photo-rows.ts:/app/project/src/agents/site-export/photo-rows.ts:ro" \
+    -v "$SRC/src/agents/site-export/send-template-file.ts:/app/project/src/agents/site-export/send-template-file.ts:ro" \
     -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
     -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro" \
     -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro" \
@@ -2848,6 +2860,7 @@ measure() {
     -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro" \
     -v "$SRC/src/shortlist-base.ts:/app/project/src/shortlist-base.ts:ro" \
     -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro" \
+    -v "$SRC/src/supplier-disk-materials.ts:/app/project/src/supplier-disk-materials.ts:ro" \
     -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro" \
     -v "$SRC/src/shortlist-lookup-intent.ts:/app/project/src/shortlist-lookup-intent.ts:ro" \
     -v "$SRC/src/shortlist-supplier-lookup.ts:/app/project/src/shortlist-supplier-lookup.ts:ro" \
@@ -2863,6 +2876,9 @@ measure() {
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
     -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
+    -v "$SRC/src/task-switch-wiring.ts:/app/project/src/task-switch-wiring.ts:ro" \
+    -v "$SRC/src/task-switch.ts:/app/project/src/task-switch.ts:ro" \
+    -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro" \
     -v "$SRC/src/site-photo.ts:/app/project/src/site-photo.ts:ro" \
     -v "$SRC/src/agents/prices/intake-tools.ts:/app/project/src/agents/prices/intake-tools.ts:ro" \
     -v "$SRC/src/agents/prices/price-sources.ts:/app/project/src/agents/prices/price-sources.ts:ro" \
@@ -3085,6 +3101,7 @@ MOUNTS=(
   -v "$SRC/src/agents/suppliers/card-fields.ts:/app/project/src/agents/suppliers/card-fields.ts:ro"
   -v "$SRC/src/agents/suppliers/card-view.ts:/app/project/src/agents/suppliers/card-view.ts:ro"
   -v "$SRC/src/agents/suppliers/crm-sync-apply.ts:/app/project/src/agents/suppliers/crm-sync-apply.ts:ro"
+  -v "$SRC/src/adapters/bitrix24-company-files.ts:/app/project/src/adapters/bitrix24-company-files.ts:ro"
   -v "$SRC/src/adapters/bitrix24-crm-suppliers.ts:/app/project/src/adapters/bitrix24-crm-suppliers.ts:ro"
   -v "$SRC/src/adapters/bitrix24-item-fields.ts:/app/project/src/adapters/bitrix24-item-fields.ts:ro"
   -v "$SRC/src/adapters/bitrix24-legal-entities-text.ts:/app/project/src/adapters/bitrix24-legal-entities-text.ts:ro"
@@ -3239,6 +3256,9 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro"
   -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro"
   -v "$SRC/src/agents/site-export/reopen-last-workbook.ts:/app/project/src/agents/site-export/reopen-last-workbook.ts:ro"
+  -v "$SRC/src/agents/site-export/catalog-photos-auto.ts:/app/project/src/agents/site-export/catalog-photos-auto.ts:ro"
+  -v "$SRC/src/agents/site-export/photo-rows.ts:/app/project/src/agents/site-export/photo-rows.ts:ro"
+  -v "$SRC/src/agents/site-export/send-template-file.ts:/app/project/src/agents/site-export/send-template-file.ts:ro"
   -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro"
   -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro"
   -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro"
@@ -3256,6 +3276,7 @@ MOUNTS=(
   -v "$SRC/src/shortlist-reshow.ts:/app/project/src/shortlist-reshow.ts:ro"
   -v "$SRC/src/shortlist-base.ts:/app/project/src/shortlist-base.ts:ro"
   -v "$SRC/src/supplier-dossier.ts:/app/project/src/supplier-dossier.ts:ro"
+  -v "$SRC/src/supplier-disk-materials.ts:/app/project/src/supplier-disk-materials.ts:ro"
   -v "$SRC/src/supplier-dossier-intent.ts:/app/project/src/supplier-dossier-intent.ts:ro"
   -v "$SRC/src/shortlist-lookup-intent.ts:/app/project/src/shortlist-lookup-intent.ts:ro"
   -v "$SRC/src/shortlist-supplier-lookup.ts:/app/project/src/shortlist-supplier-lookup.ts:ro"
@@ -3271,6 +3292,9 @@ MOUNTS=(
   -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro"
   -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro"
   -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro"
+  -v "$SRC/src/task-switch-wiring.ts:/app/project/src/task-switch-wiring.ts:ro"
+  -v "$SRC/src/task-switch.ts:/app/project/src/task-switch.ts:ro"
+  -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro"
   -v "$SRC/src/site-photo.ts:/app/project/src/site-photo.ts:ro"
   -v "$SRC/src/agents/prices/intake-tools.ts:/app/project/src/agents/prices/intake-tools.ts:ro"
   -v "$SRC/src/agents/prices/price-sources.ts:/app/project/src/agents/prices/price-sources.ts:ro"
@@ -3472,6 +3496,12 @@ run_revexp --restore /work/apply-backup.jsonl
 `CRM_SUPPLIERS_LEGAL_FIELD=UF_CRM_...`. ИНН из текста поля и из ВСЕХ реквизитов компании
 участвует в привязке; поле читается в `crm.item.list` через `select`. Поле не найдено - привязка
 идёт по реквизитам, а в ответе по карточке сказано «поле не найдено».
+
+Материалы компании (задача 211): файловые поля карточки компании Битрикса (Презентация,
+Портфолио, Прайсы...) находятся по типу «file» в `crm.company.fields` (без зашитых кодов) и
+приходят в ответе `readBitrixCompanyCard` как `files` со ссылками из ответа портала. Только чтение
+(то же `crm.item.get` при вопросе про карточку), файлы не скачиваются, в базу ничего не пишется;
+пустое поле пропускается молча. Новый файл: `src/adapters/bitrix24-company-files.ts`.
 
 Разовая привязка без полного прохода: `docker exec pragmatika-app-1 bun run
 src/background-cli.ts crm-suppliers-link` (пробный: портал читается, в базу не пишется) и с
