@@ -1,5 +1,6 @@
 import { MastraAgentRuntime } from '@business-ai/adapters';
 import { DomainError, SessionSummarizer, toRunSpec } from '@business-ai/core';
+import { isRepeatGuardQuestion } from './repeat-call-guard';
 import type {
   AgentDeclaration,
   AgentEvent,
@@ -26,7 +27,11 @@ import type {
  *    вместе с вопросом, на который он отвечает;
  * 2. любой другой `conflict` при возобновлении: приостановка снимается, ход идёт как `run`;
  *    `run` и `stream` так же лечат расхождение статуса (`используйте resume`);
- * 3. кнопка «Новый диалог» в приостановленном треде: приостановка снимается и сессия
+ * 3. тред, приостановленный вопросом защиты от повторов (patch-152): возобновление повторило бы
+ *    тот же сбойный вызов и вопрос (новый файл и просьба сотрудника терялись, patch-74), поэтому
+ *    приостановка снимается и сообщение идёт новым ходом (`run`) с новыми вложениями; настоящие
+ *    вопросы агента возобновляются как раньше;
+ * 4. кнопка «Новый диалог» в приостановленном треде: приостановка снимается и сессия
  *    закрывается (платформа отвечала «ждём ответа» без выхода).
  */
 
@@ -38,7 +43,7 @@ export const RELEASE_NOT_INSTALLED_EVENT = 'suspended_release_not_installed';
 export const THREAD_CONFLICT_EVENT = 'thread_conflict';
 /** Предел длины списка имён в событии журнала, знаков. */
 const NAMES_MAX_CHARS = 200;
-/** Событие журнала: приостановка снята (поле `why`: `state` или `new_dialog`). */
+/** Событие журнала: приостановка снята (поле `why`: `state`, `guard` или `new_dialog`). */
 export const SUSPENSION_RELEASED_EVENT = 'suspended_thread_released';
 /** Событие журнала: починить тред не удалось (только код ошибки). */
 export const SUSPENSION_FIX_FAILED_EVENT = 'suspended_thread_fix_failed';
@@ -139,6 +144,21 @@ async function release(
   }
 }
 
+/** Тред приостановлен вопросом защиты от повторов: снять приостановку, идти новым ходом. */
+async function releaseGuardSuspension(
+  runtime: unknown,
+  threadId: string,
+): Promise<StoredThread | undefined> {
+  try {
+    const stored = await threadsOf(runtime)?.load(threadId);
+    if (!isRepeatGuardQuestion(stored?.suspension?.reason)) return undefined;
+  } catch (error) {
+    note(SUSPENSION_FIX_FAILED_EVENT, { code: codeOf(error) });
+    return undefined;
+  }
+  return release(runtime, threadId, 'guard');
+}
+
 /** Любой `conflict` платформы. */
 function isConflict(error: unknown): boolean {
   return error instanceof DomainError && error.code === 'conflict';
@@ -172,6 +192,8 @@ function install(): void {
       input: string,
       options?: AgentRunOptions,
     ): Promise<AgentRunResult> {
+      const fresh = await releaseGuardSuspension(this, threadId);
+      if (fresh !== undefined) return run.call(this, fresh.spec, threadId, input, options);
       await refreshSpec(this, threadId);
       try {
         return await resume.call(this, threadId, input, options);
@@ -188,6 +210,11 @@ function install(): void {
       input: string,
       options?: AgentRunOptions,
     ): AsyncGenerator<AgentEvent> {
+      const fresh = await releaseGuardSuspension(this, threadId);
+      if (fresh !== undefined) {
+        yield* stream.call(this, fresh.spec, threadId, input, options);
+        return;
+      }
       await refreshSpec(this, threadId);
       let started = false;
       try {
