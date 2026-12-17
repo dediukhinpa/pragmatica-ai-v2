@@ -12,7 +12,7 @@ import { buildTemplateWorld } from '../agents/site-template-support';
 const SITE = 'https://shop.example';
 const SIDE = 200;
 /** Предел страниц для проверки порций: хватает на часть позиций, не на все. */
-const PORTION_PAGES = 8;
+const PORTION_PAGES = 4;
 const PNG_HEAD = [
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
 ];

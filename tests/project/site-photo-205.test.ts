@@ -240,7 +240,9 @@ describe('site-photo (205)', () => {
     const s = site(base());
     const pages = createSitePhotoFetcher({ ...s.options, maxPages: 1 });
     expect((await pages.fetch(input)).status).toBe('ok');
-    const second = await pages.fetch(input);
+    // Та же страница берётся из кэша сессии и предела не тратит; другая - упирается в предел.
+    expect((await pages.fetch(input)).status).toBe('ok');
+    const second = await pages.fetch({ ...input, pageUrl: 'https://shop.example/p/2' });
     expect(second).toMatchObject({ status: 'blocked', reason: 'лимит страниц сессии' });
     const images = createSitePhotoFetcher({ ...site(base()).options, maxImages: 0 });
     expect(await images.fetch(input)).toMatchObject({ status: 'blocked' });
