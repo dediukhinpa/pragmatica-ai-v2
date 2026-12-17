@@ -79,8 +79,6 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // patch-154: модель выдала итог инструмента без вызова - ход повторён или честный отказ.
   tool_summary_without_call: 'warning',
   tool_summary_required_failed: 'warning',
-  // Забракованные охраной ответы не убраны из истории треда (журнал без текста).
-  rejected_reply_prune_failed: 'warning',
   // patch-157: ход с просьбой о поиске для базы отдан коду (инструмент и исход).
   direct_tool_call: 'info',
   // patch-163: запись аудита показа контактов не удалась (контакты уже у сотрудника).
