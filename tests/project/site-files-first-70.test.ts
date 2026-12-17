@@ -22,6 +22,9 @@ let now = T0;
 const clock: Clock = { now: () => now };
 let openTask = false;
 let files: string[] = [];
+/** Файлы реестра по порядку прихода: имя служит и ключом. */
+const registry = (): { key: string; name: string }[] =>
+  files.map((name) => ({ key: name, name }));
 
 function setup(): void {
   now = T0;
@@ -31,7 +34,7 @@ function setup(): void {
     agentId: SITE,
     state: new MemoryWorkflowStateStore(),
     clock,
-    recentFileNames: () => files,
+    recentFiles: registry,
     hasOpenTask: async () => openTask,
   });
 }
@@ -95,18 +98,24 @@ describe('файлы без задания в боте сайта', () => {
     expect(await decide(input)).toEqual({ kind: 'answer', text: SITE_FILES_QUESTION });
   });
 
-  test('три файла подряд, затем текст: один вопрос и один запуск со всеми файлами', async () => {
+  test('три файла, затем текст: один вопрос и запуск, старые файлы не берутся', async () => {
     setup();
+    // Прошлая задача: старый файл уже отдан ходу.
+    files = ['старый.txt'];
+    await decide('Сделай прошлую выгрузку');
     const file = await pumpFileInput('а.txt');
+    files = ['старый.txt', 'а.txt'];
     expect(await decide(file)).toEqual({ kind: 'answer', text: SITE_FILES_QUESTION });
+    files = ['старый.txt', 'а.txt', 'б.txt'];
     expect(await decide(file)).toEqual({ kind: 'answer', text: SITE_FILES_MORE });
+    files = ['старый.txt', 'а.txt', 'б.txt', 'в.txt'];
     expect(await decide(file)).toEqual({ kind: 'answer', text: SITE_FILES_MORE });
-    files = ['а.txt', 'б.txt', 'в.txt'];
     const turn = await decide('Сделай выгрузку');
     expect(turn.kind).toBe('pass');
     if (turn.kind === 'pass') {
       expect(turn.input).toContain('Сделай выгрузку');
       expect(turn.input).toContain('«а.txt», «б.txt», «в.txt»');
+      expect(turn.input).not.toContain('старый');
     }
     // Состояние снято: следующий текст идёт без дополнений.
     expect(await decide('ещё')).toEqual({ kind: 'pass', input: 'ещё' });

@@ -28,7 +28,22 @@ export const SITE_FILES_ASK_TTL_MS = ASK_TTL_MINUTES * MS_PER_MINUTE;
 /** Сколько имён файлов называется в запросе хода. */
 const NAMES_LISTED_MAX = 20;
 
-const askedSchema = z.object({ at: z.string().min(1), files: z.number().int().positive() });
+const askedSchema = z.object({
+  at: z.string().min(1),
+  files: z.number().int().positive(),
+  /** Ключи файлов серии без задания: только они идут в запуск по тексту. */
+  series: z.array(z.string()).default([]),
+});
+/** Файлы, уже отданные ходу: всё, что в реестре на тот момент, к новой серии не относится. */
+const baselineSchema = z.object({ keys: z.array(z.string()) });
+/** Ключ состояния базы файлов треда. */
+export const SITE_FILES_BASELINE_NAMESPACE = 'site-files-baseline.v1';
+
+/** Файл реестра треда: устойчивый ключ и имя. */
+export interface SiteChatFile {
+  key: string;
+  name: string;
+}
 
 /** Что нужно перехвату: состояние, часы, реестр файлов чата и проверка открытой задачи. */
 export interface SiteFilesFirstConfig {
@@ -36,8 +51,8 @@ export interface SiteFilesFirstConfig {
   agentId: string;
   state: WorkflowStateStore;
   clock: Clock;
-  /** Файлы чата треда (имена); нет реестра - пустой список. */
-  recentFileNames(threadId: string): string[];
+  /** Файлы чата треда; нет реестра - пустой список. */
+  recentFiles(threadId: string): SiteChatFile[];
   /** У треда есть открытая (не завершённая выдачей файла) задача. */
   hasOpenTask(threadId: string): Promise<boolean>;
 }
@@ -86,7 +101,36 @@ async function clearAsked(config: SiteFilesFirstConfig, threadId: string): Promi
   await writeState(config.state, SITE_FILES_NAMESPACE, threadId, {
     at: new Date(0).toISOString(),
     files: 1,
+    series: [],
   });
+}
+
+async function readBaseline(config: SiteFilesFirstConfig, threadId: string): Promise<Set<string>> {
+  const record = await readState(
+    config.state,
+    SITE_FILES_BASELINE_NAMESPACE,
+    threadId,
+    baselineSchema,
+  );
+  return new Set(record?.keys ?? []);
+}
+
+/** Всё, что сейчас в реестре, отдано ходу: к следующей серии оно не относится. */
+async function markConsumed(config: SiteFilesFirstConfig, threadId: string): Promise<void> {
+  const keys = config.recentFiles(threadId).map((file) => file.key);
+  await writeState(config.state, SITE_FILES_BASELINE_NAMESPACE, threadId, { keys });
+}
+
+/** Файлы новой серии: присланные после последнего хода плюс уже запомненные серией. */
+async function seriesOf(
+  config: SiteFilesFirstConfig,
+  threadId: string,
+  known: readonly string[],
+): Promise<SiteChatFile[]> {
+  const baseline = await readBaseline(config, threadId);
+  return config
+    .recentFiles(threadId)
+    .filter((file) => known.includes(file.key) || !baseline.has(file.key));
 }
 
 /** Примечание к запросу: файлы, присланные до этого сообщения; имена как данные. */
@@ -121,22 +165,34 @@ export async function decideSiteTurn(
   const asked = await readAsked(config, threadId);
   const filesOnly = employeeLineOf(input) === undefined;
   if (!filesOnly) {
-    if (asked === null) return { kind: 'pass', input };
+    if (asked === null) {
+      await markConsumed(config, threadId);
+      return { kind: 'pass', input };
+    }
+    // Только файлы серии: старые файлы прошлых задач треда в запрос не попадают.
+    const series = await seriesOf(config, threadId, asked.series);
     await clearAsked(config, threadId);
-    return { kind: 'pass', input: `${input}\n\n${filesNote(config.recentFileNames(threadId))}` };
+    await markConsumed(config, threadId);
+    return { kind: 'pass', input: `${input}\n\n${filesNote(series.map((file) => file.name))}` };
   }
   if (asked !== null) {
+    const series = await seriesOf(config, threadId, asked.series);
     await writeState(config.state, SITE_FILES_NAMESPACE, threadId, {
       at: asked.at,
       files: asked.files + 1,
+      series: series.map((file) => file.key),
     });
     return { kind: 'answer', text: SITE_FILES_MORE };
   }
-  if (await config.hasOpenTask(threadId)) return { kind: 'pass', input };
-  if (await lastAgentAsked(runtime, threadId)) return { kind: 'pass', input };
+  if ((await config.hasOpenTask(threadId)) || (await lastAgentAsked(runtime, threadId))) {
+    await markConsumed(config, threadId);
+    return { kind: 'pass', input };
+  }
+  const series = await seriesOf(config, threadId, []);
   await writeState(config.state, SITE_FILES_NAMESPACE, threadId, {
     at: config.clock.now().toISOString(),
     files: 1,
+    series: series.map((file) => file.key),
   });
   return { kind: 'answer', text: SITE_FILES_QUESTION };
 }

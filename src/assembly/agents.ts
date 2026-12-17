@@ -498,8 +498,11 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
           agentId: SITE_EXPORT_AGENT_ID,
           state: siteExport.state,
           clock: services.clock,
-          recentFileNames: (threadId) =>
-            (siteExport.botFiles?.recent(threadId) ?? []).map((file) => file.name ?? ''),
+          recentFiles: (threadId) =>
+            (siteExport.botFiles?.recent(threadId) ?? []).map((file) => ({
+              key: `${file.botId}:${file.fileId}`,
+              name: file.name ?? '',
+            })),
           hasOpenTask: (threadId) => hasOpenSiteTask(siteExport, threadId),
         }
       : undefined,
