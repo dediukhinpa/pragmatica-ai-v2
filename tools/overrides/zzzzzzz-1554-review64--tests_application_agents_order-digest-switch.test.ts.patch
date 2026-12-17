@@ -1,0 +1,30 @@
+--- tests/application/agents/order-digest-switch.test.ts
++++ tests/application/agents/order-digest-switch.test.ts
+@@ -159,6 +159,27 @@
+     expect(JSON.stringify(events)).not.toContain('ivanov');
+   });
+ 
++  test('признак на треде менеджера по умолчанию не гасит сводку другим получателям', async () => {
++    await openOrder('req-a', THREAD_A);
++    await openOrder('req-b', THREAD_B);
++    await writeDigestSwitch(deps.state, deps.managerThreadId, true, {
++      now: new Date(),
++      by: 'operator',
++    });
++    expect(await run()).toEqual({ status: 'sent', messages: 2, orders: 2 });
++    expect(deps.chat.outboxOf(THREAD_A)).toHaveLength(1);
++    expect(deps.chat.outboxOf(THREAD_B)).toHaveLength(1);
++  });
++
++  test('признак на треде-получателе: он пропущен, остальные получают', async () => {
++    await openOrder('req-a', THREAD_A);
++    await openOrder('req-b', THREAD_B);
++    await writeDigestSwitch(deps.state, THREAD_B, true, { now: new Date(), by: 'operator' });
++    expect(await run()).toEqual({ status: 'sent', messages: 1, orders: 2 });
++    expect(deps.chat.outboxOf(THREAD_A)).toHaveLength(1);
++    expect(deps.chat.outboxOf(THREAD_B)).toHaveLength(0);
++  });
++
+   test('все выключены: ничего не уходит, слот занят, повтор не шлёт', async () => {
+     await openOrder('req-a', THREAD_A);
+     await setDigestEnabled.execute({ enabled: false }, deps, chatCtx(THREAD_A));
