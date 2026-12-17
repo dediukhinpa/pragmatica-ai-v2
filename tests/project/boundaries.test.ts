@@ -125,6 +125,8 @@ const OWNED_ROOT_FILES = [
   'shortlist-paging.ts',
   'reject-intent.ts',
   'reply-grounding.ts',
+  'site-files-first.ts',
+  'site-open-task.ts',
   'shortlist-paging-state.ts',
   'supplier-discovery.ts',
   // fix/candidate-region: справочник мест России и город фирмы по адресу и телефону.
