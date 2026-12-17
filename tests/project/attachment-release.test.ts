@@ -255,6 +255,46 @@ describe('saveIntakeRequest: вложения задачи', () => {
   });
 });
 
+describe('readChatFileBytes: повторно присланный прайс (ревью .65)', () => {
+  const read = async (names: string[], selector: Parameters<typeof readChatFileBytes>[2]) => {
+    const threadId = nextThread('price');
+    const requested: number[] = [];
+    const deps = {
+      attachments: {
+        async fetchAttachments(input: { botFiles: BotFileRef[] }): Promise<AttachmentBundle> {
+          const [ref] = input.botFiles;
+          requested.push(ref?.fileId ?? 0);
+          return { attachments: [fileOf(ref?.name ?? '', 'xlsx')], errors: [] };
+        },
+      },
+      botFiles: registryWith(threadId, names),
+    };
+    return { out: await readChatFileBytes(deps, employeeContext(threadId), selector), requested };
+  };
+
+  test('два xlsx с одним именем: по умолчанию «неоднозначно»', async () => {
+    const { out } = await read(['прайс.xlsx', 'прайс.xlsx'], { extension: '.xlsx' });
+    expect(out.status).toBe('ambiguous');
+  });
+
+  test('с newestOfSameName берётся последний присланный, число файлов названо', async () => {
+    const { out, requested } = await read(['прайс.xlsx', 'прайс.xlsx'], {
+      extension: '.xlsx',
+      newestOfSameName: true,
+    });
+    expect(out).toMatchObject({ status: 'ok', name: 'прайс.xlsx', sameNameFiles: 2 });
+    expect(requested).toEqual([2]);
+  });
+
+  test('разные имена остаются неоднозначными и с newestOfSameName', async () => {
+    const { out } = await read(['прайс.xlsx', 'прайс-новый.xlsx'], {
+      extension: '.xlsx',
+      newestOfSameName: true,
+    });
+    expect(out.status).toBe('ambiguous');
+  });
+});
+
 describe('readChatFileBytes (шаблон сайта из чата)', () => {
   async function bytesOf(
     events: Events,

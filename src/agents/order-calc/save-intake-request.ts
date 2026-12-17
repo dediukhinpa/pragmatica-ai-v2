@@ -12,9 +12,9 @@ import { predecessorOf, recordWorkOwner, stableHash, turnPredecessor } from '@bu
 import { releaseAttachments } from '../shared/attachment-release';
 import { workSubject } from '../shared/work-owner.owned';
 import { SERVICE_REQUEST_REFUSAL, isServiceRequestText } from './digest-switch';
+import { groundedFragments, groundedName, replyGrounding } from '../../reply-grounding';
 import { setActiveRequest } from './active-request';
-import { appendClarification, appendRejectedSuppliers } from './request-clarifications';
-import { loadProposal } from './state';
+import { appendClarification, rejectByNumbers } from './request-clarifications';
 import { assertOrderOwner } from './order-access';
 import { attachmentsSignal, buildAttachmentContext } from './attachment-context';
 import { chooseRequestTitle, saveRequestTitle, titledRequest } from './request-title';
@@ -149,6 +149,11 @@ function continuesRequest(raw: SaveIntakeRawInput): boolean {
   );
 }
 
+/** В вызове есть поля новой заявки (позиции, название, ссылка). */
+function hasNewRequestFields(raw: SaveIntakeRawInput): boolean {
+  return (raw.items?.length ?? 0) > 0 || raw.name !== undefined || raw.link !== undefined;
+}
+
 /** Проверить сочетание полей под источник; неверное - понятная ошибка для модели. */
 function intakeInputOf(raw: SaveIntakeRawInput): SaveIntakeInput {
   const parsed = intakeInputSchema.safeParse(withFlatItem(raw));
@@ -243,9 +248,21 @@ async function draftOf(
   signal?: AbortSignal,
 ): Promise<DraftRequest> {
   if (input.source === 'text') {
-    const manager = managerTextOf(input.comment);
+    // Атрибуты - только из слов реплик сотрудника: «с логотипом», «под заказ», которых он не
+    // говорил, модель могла перенести из прежней заявки или придумать.
+    const filter = await replyGrounding(deps.state, threadId, deps.clock.now());
+    const manager = managerTextOf(groundedFragments(input.comment ?? '', filter));
     // Дубли от модели объединяем (O24), текст менеджера уходит в требования позиций.
-    const taken = normalizeIntake(input.items, 'merge');
+    const taken = normalizeIntake(
+      input.items.map((item) => ({
+        ...item,
+        name: groundedName(item.name, filter),
+        ...(item.requirements === undefined
+          ? {}
+          : { requirements: groundedFragments(item.requirements, filter) }),
+      })),
+      'merge',
+    );
     return {
       origin: threadId,
       identity: 'text',
@@ -438,26 +455,26 @@ async function clarifyRequest(
     throw new DomainError('not_found', 'Заявка не найдена: проверьте requestId активной заявки.');
   }
   await assertOrderOwner(deps, requestId, context);
-  const text = managerTextOf(raw.comment);
+  const filter = await replyGrounding(deps.state, context.threadId, deps.clock.now());
+  const text = managerTextOf(groundedFragments(raw.comment ?? '', filter));
   const hasComment = text.text.trim() !== '';
   const result = hasComment
     ? await appendClarification(deps, requestId, text.text)
     : { added: false, count: 0 };
   // Отказ по номерам: строки показанного шорт-листа; вне списка - предупреждение, не отказ.
-  const proposal = await loadProposal(deps, requestId);
-  const numbers = [...new Set(raw.rejectedNumbers ?? [])];
-  const picked = numbers.flatMap((number) => {
-    const entry = proposal?.entries[number - 1];
-    return entry === undefined ? [] : [{ id: entry.supplierId, name: entry.name }];
-  });
-  const rejected = await appendRejectedSuppliers(deps, requestId, picked);
+  const { rejected, unmatched } = await rejectByNumbers(deps, requestId, raw.rejectedNumbers ?? []);
   const warnings = [
     ...text.warnings,
     ...(hasComment && !result.added
       ? ['уточнение не добавлено: пусто, повтор или в тексте личные данные']
       : []),
-    ...(picked.length < numbers.length
+    ...(unmatched > 0
       ? ['часть номеров не найдена в показанном шорт-листе: проверьте номера']
+      : []),
+    // Позиции, название или ссылка вместе с отказами не приняты: отказ записан, а новая заявка
+    // создаётся отдельным вызовом без requestId (молча терять позиции нельзя).
+    ...(hasNewRequestFields(raw)
+      ? ['позиции из вызова не приняты: отказы записаны, новую заявку передай отдельным вызовом']
       : []),
   ];
   const excluded = rejected.map((item) => item.name);

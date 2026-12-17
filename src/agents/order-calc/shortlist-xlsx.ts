@@ -2,7 +2,7 @@ import { DomainError, safeCell } from '@business-ai/core';
 import { labelled } from '../../chat-layout';
 import { SHORTLIST_ARTICLES_MAX } from '../../kit/domain/shortlist-articles';
 import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
-import { type ShortlistProposal } from '../../kit/domain/shortlist';
+import { isExcludedEntry, type ShortlistProposal } from '../../kit/domain/shortlist';
 import type { TableCell, TableSheet } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
 import { SUMMARY_FILE_FORMAT } from './deps';
@@ -166,7 +166,11 @@ export function buildShortlistSheets(
   proposal: ShortlistProposal,
   label: string = DEFAULT_REQUEST_LABEL,
 ): TableSheet[] {
-  const shown = proposal.entries.length;
+  // Отклонённые сотрудником («1 и 2 не подходят») в файл не идут; номера остаются как в чате.
+  const visible = proposal.entries
+    .map((entry, index) => ({ entry, index }))
+    .filter(({ entry }) => !isExcludedEntry(proposal, entry));
+  const shown = visible.length;
   const info: TableCell[][] = [
     ['Заявка', textCell(label)],
     ['Дата', dateText(proposal.createdAt)],
@@ -177,15 +181,15 @@ export function buildShortlistSheets(
   ];
   // Столбец найденного на сайтах есть, только когда есть что показать: функция с ним по
   // умолчанию выключена, и пустой столбец выглядел бы как «искали и не нашли».
-  const found = proposal.entries.map(foundCell);
+  const found = visible.map(({ entry }) => foundCell(entry));
   const hasFound = found.some((text) => text !== '');
   return [
     {
       name: SHORTLIST_SHEET_NAME,
       columns: hasFound ? [...SHORTLIST_COLUMNS, FOUND_LABEL] : SHORTLIST_COLUMNS,
-      rows: proposal.entries.map((entry, index) => [
+      rows: visible.map(({ entry, index }, row) => [
         ...entryRow(entry, index, isContractSelection(proposal.supplyKind?.kind)),
-        ...(hasFound ? [textCell(found[index] ?? '')] : []),
+        ...(hasFound ? [textCell(found[row] ?? '')] : []),
       ]),
     },
     { name: SHORTLIST_INFO_SHEET_NAME, columns: ['Параметр', 'Значение'], rows: info },

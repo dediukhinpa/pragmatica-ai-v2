@@ -61,7 +61,13 @@ import { markWebFields, planWebQueries, webProductName, type WebFound } from './
 import { enrichCandidatesWithinReserve } from './web-details';
 import { TIME_RESERVE_REASON } from './turn-reserve';
 import { refineWebHits } from './web-hits';
-import { filterRelevantPrices, type GradedPriceRow } from './price-relevance';
+import {
+  filterRelevantPrices,
+  MATERIAL_UNKNOWN_NOTE,
+  supplierMaterialDrops,
+  supplierMaterialVerdict,
+  type GradedPriceRow,
+} from './price-relevance';
 import { confirmRowKinds } from './row-kind-confirm';
 import { keepRelatedRows, kindVerdict, sharesProductWord } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
@@ -178,6 +184,17 @@ function knowledgeScopeOf(input: KnowledgeSearchInput): KnowledgeScope | undefin
 
 /** Вес оценки кандидата, найденного только по карточке: слабее, чем совпадение по прайсу. */
 const CARD_MATCH_WEIGHT = 0.5;
+/** Во сколько раз снижается оценка поставщика, все цены которого с неизвестным материалом. */
+const UNKNOWN_MATERIAL_SCORE_FACTOR = 0.5;
+
+/** Все цены поставщика помечены «материал не указан»: он идёт ниже тех, у кого материал ясен. */
+function unknownMaterialFactor(prices: readonly MarketPriceSample[] | undefined): number {
+  const all =
+    prices !== undefined &&
+    prices.length > 0 &&
+    prices.every(({ gradeReason }) => gradeReason?.includes(MATERIAL_UNKNOWN_NOTE) === true);
+  return all ? UNKNOWN_MATERIAL_SCORE_FACTOR : 1;
+}
 /** Вес оценки поставщика, найденного только по документу-подсказке: слабее карточки. */
 const DOCUMENT_MATCH_WEIGHT = 0.25;
 /** Сколько документов раздела поставщиков берётся по каждому запросу в кандидаты. */
@@ -553,10 +570,14 @@ function bestPerSupplier(rows: readonly GradedPriceRow[], limit: number): Graded
     byCurrency.set(graded.row.currency, list);
   }
   const placed: Array<{ place: number; graded: GradedPriceRow }> = [];
+  /** Строка с неизвестным материалом идёт после остальных той же оценки. */
+  const unknownMaterialRank = ({ reason }: GradedPriceRow): number =>
+    reason?.includes(MATERIAL_UNKNOWN_NOTE) === true ? 1 : 0;
   for (const list of byCurrency.values()) {
     list.sort(
       (a, b) =>
         gradeRank(a.grade) - gradeRank(b.grade) ||
+        unknownMaterialRank(a) - unknownMaterialRank(b) ||
         a.row.price - b.row.price ||
         compareIds(a.row.supplierId, b.row.supplierId),
     );
@@ -1141,11 +1162,48 @@ export const knowledgeSearch = {
           perQuery.map(({ query }) => query),
           related,
         );
+        // Материал запроса и поставщик: в строках прайса материала нет, он назван в названии или
+        // описании поставщика (срочная 66). Несовместимый поставщик в выдачу позиции не идёт.
+        const rowCards = new Map(
+          (
+            await deps.suppliers.getCards([
+              ...new Set(relevant.flat().map(({ row }) => row.supplierId)),
+            ])
+          ).map((card) => [card.id, card]),
+        );
+        const sameMaterial = relevant.map((graded, index) => {
+          const query = perQuery[index]?.query ?? '';
+          const wanted = `${query} ${requirementsForItem(request, query) ?? ''}`;
+          return graded.flatMap((entry) => {
+            const card = rowCards.get(entry.row.supplierId);
+            // Непроверенная строка «похожей» не названа: её отсекает только явный конфликт.
+            const shown = entry.unverified === true ? 'exact' : entry.grade;
+            if (card === undefined) return [entry];
+            const verdict = supplierMaterialVerdict(wanted, card, entry.row.productName, shown);
+            if (verdict === 'drop') return [];
+            // Материал неизвестен: строка не прячется, идёт ниже (оценка analog) с пометкой.
+            if (verdict === 'unknown') {
+              const reason = [entry.reason, MATERIAL_UNKNOWN_NOTE].filter(Boolean).join('; ');
+              return [{ ...entry, reason }];
+            }
+            return [entry];
+          });
+        });
         const settled = perQuery.map((found, index) => ({
           ...found,
-          ...settlePrices(found.priceSearch, relevant[index] ?? [], resultLimit),
-          cards: withoutRejected(found.cards, rejected[index] ?? new Set<string>()),
-          articles: articleRowsOf(found.query, found.priceSearch, relevant[index] ?? []),
+          ...settlePrices(found.priceSearch, sameMaterial[index] ?? [], resultLimit),
+          cards: new Map(
+            [...withoutRejected(found.cards, rejected[index] ?? new Set<string>())].filter(
+              ([, { card }]) =>
+                !supplierMaterialDrops(
+                  `${found.query} ${requirementsForItem(request, found.query) ?? ''}`,
+                  card,
+                  '',
+                  'exact',
+                ),
+            ),
+          ),
+          articles: articleRowsOf(found.query, found.priceSearch, sameMaterial[index] ?? []),
         }));
         // Неподтверждённые предложения цен (не с диска) по поставщику: только справка.
         const proposalsOf = new Map<string, PriceProposal[]>();
@@ -1233,7 +1291,7 @@ export const knowledgeSearch = {
         const unverifiedIds =
           UNCHECKED_GOODS_POLICY === 'mark_below_checked'
             ? new Set(
-                relevant.flat().flatMap(({ row, unverified }) =>
+                sameMaterial.flat().flatMap(({ row, unverified }) =>
                   unverified === true ? [row.supplierId] : [],
                 ),
               )
@@ -1241,15 +1299,16 @@ export const knowledgeSearch = {
         const uncheckedSuppliers = [...unverifiedIds].filter(
           (id) => !covered.has(id) && !cardsMatched.has(id),
         );
-        const priceCards = new Map(
-          (
-            await deps.suppliers.getCards([
-              ...covered.keys(),
-              ...documentSuppliers,
-              ...uncheckedSuppliers,
-            ])
-          ).map((card) => [card.id, card]),
-        );
+        // Карточки, уже прочитанные для сверки материала, повторно не читаются (один getCards).
+        const missingCards = [
+          ...new Set([...covered.keys(), ...documentSuppliers, ...uncheckedSuppliers]),
+        ].filter((id) => !rowCards.has(id));
+        const priceCards = new Map(rowCards);
+        if (missingCards.length > 0) {
+          for (const card of await deps.suppliers.getCards(missingCards)) {
+            priceCards.set(card.id, card);
+          }
+        }
         // Кандидаты из карточек без оценки: сначала поставщики с ценами прайса, затем
         // поставщики только с карточкой (слабее, чем покрытие позиций прайсом).
         const rawDrafts: CardDraft[] = [];
@@ -1261,11 +1320,16 @@ export const knowledgeSearch = {
           const priceScore = [...matched.values()].reduce((sum, v) => sum + v, 0) / queries.length;
           rawDrafts.push({
             card,
-            score: Math.max(
-              priceScore,
-              cardScore * CARD_MATCH_WEIGHT,
-              confirmedShare(card, cardsMatched.get(supplierId)?.queries ?? new Set(), queries.length),
-            ),
+            score:
+              Math.max(
+                priceScore,
+                cardScore * CARD_MATCH_WEIGHT,
+                confirmedShare(
+                  card,
+                  cardsMatched.get(supplierId)?.queries ?? new Set(),
+                  queries.length,
+                ),
+              ) * unknownMaterialFactor(pricesOf.get(supplierId)),
             prices: pricesOf.get(supplierId),
             articles: articlesOf.get(supplierId),
             reference: documentsOf.get(supplierId)?.documentId,

@@ -20,8 +20,13 @@ import { knowledgeSearch } from './agents/order-calc/search-sources';
 import { loadChoiceConfirmation, saveChoiceAsk } from './agents/order-calc/choice-confirmation';
 import { findCard } from './agents/order-calc/named-suppliers';
 import { assertOrderOwner } from './agents/order-calc/order-access';
+import { rejectByNumbers } from './agents/order-calc/request-clarifications';
 import { requestLabel } from './agents/order-calc/request-title';
-import { offerShortlistCards } from './agents/order-calc/shortlist-cards-file';
+import {
+  CARDS_FILE_PROMISE,
+  isCardsFilePlanned,
+  offerShortlistCards,
+} from './agents/order-calc/shortlist-cards-file';
 import { orderShortlistPool } from './agents/order-calc/shortlist-compare';
 import { placeArranged, shortlistPlaceOf, type ShortlistPlace } from './shortlist-place';
 import {
@@ -203,6 +208,10 @@ export const SHORTLIST_PAGING_PROMPT =
   'варианты?», вызови showMoreSuppliers (requestId - заявка, по которой показан шорт-лист; ' +
   'count - сколько показать, по умолчанию 10; location - только если сотрудник называл ' +
   'город). Не собирай шорт-лист заново и не вызывай buildShortlist ради этого.\n' +
+  '- «1 и 2 не подходят, найди ещё» (отказ и «ещё» в одной реплике): один вызов ' +
+  'showMoreSuppliers с rejectedNumbers - номера строк последнего показанного списка. Код ' +
+  'запишет отказ, исключённых не покажет ни в списке, ни в файле карточек и добавит строку ' +
+  '«Учёл: ... исключены». Какая заявка - не спрашивай, это заявка последнего списка.\n' +
   '- Без source порядок выбирает код: сначала невыданные подходящие поставщики из базы, ' +
   'затем из Telegram-канала (если он подключён), остаток добирает интернет; показанные раньше не ' +
   'повторяются, номера продолжаются (11, 12...). Любое соотношение источников нормально, ' +
@@ -245,6 +254,8 @@ interface ShowMoreInput {
   location?: string | undefined;
   /** Источник страницы (patch-155): `any` - прежнее «база -> канал -> интернет». */
   source: PagingSource;
+  /** Отказ сотрудника в той же реплике: номера строк последнего показанного списка. */
+  rejectedNumbers?: number[] | undefined;
 }
 
 /** Ответ модели: числа и статус, без контактов и цен. */
@@ -279,6 +290,9 @@ const showMoreInputSchema = z.object({
   count: z.number().int().positive().max(SHORTLIST_PAGE_SIZE).default(SHORTLIST_PAGE_SIZE),
   location: z.string().trim().min(1).max(LOCATION_INPUT_MAX_LENGTH).optional(),
   source: z.enum(PAGING_SOURCES).default(DEFAULT_PAGING_SOURCE),
+  // «1 и 2 не подходят, найди ещё»: номера строк последнего показанного списка. Код записывает
+  // отказ тем же путём, что saveIntakeRequest, и исключённых в следующем списке и файле нет.
+  rejectedNumbers: z.array(z.number().int().positive()).max(50).optional(),
 });
 const showMoreOutputSchema = z.object({
   status: z.enum(PAGING_STATUSES),
@@ -889,6 +903,7 @@ function extendedProposal(
     ...(proposal.supplyKind === undefined ? {} : { supplyKind: proposal.supplyKind }),
     // Отказы сотрудника переносятся: без них строка «Учёл: ... исключены» пропадала после «ещё».
     ...(proposal.excludedNames === undefined ? {} : { excludedNames: proposal.excludedNames }),
+    ...(proposal.excludedIds === undefined ? {} : { excludedIds: proposal.excludedIds }),
     // `compared` и `orderMethod` описывают только первую выдачу: на расширенном списке строка
     // «сравнено N из M» вводила бы в заблуждение, поэтому поля не переносятся.
   };
@@ -900,6 +915,8 @@ interface PageNotes {
   partial: boolean;
   pagesLimit: boolean;
   webLimited: boolean;
+  /** Файл с карточками будет отправлен после страницы: об этом строка в конце. */
+  cardsFile?: boolean | undefined;
   /** Строка «это все» для страницы одного источника (вместо общей). */
   exhaustedText?: string | undefined;
 }
@@ -947,6 +964,7 @@ async function pageMessage(
     ...(notes.pagesLimit ? [NOTE_PAGES_LIMIT] : []),
     ...(notes.exhausted && !notes.pagesLimit ? [notes.exhaustedText ?? NOTE_EXHAUSTED] : []),
     ...(notes.partial ? [NOTE_PARTIAL] : []),
+    ...(notes.cardsFile === true ? [CARDS_FILE_PROMISE] : []),
     PAGE_CHOICE_PROMPT,
     ...(notes.exhausted || notes.pagesLimit ? [] : [NOTE_MORE]),
   ];
@@ -994,6 +1012,8 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
     '«ещё 10», «покажи следующих» после шорт-листа. Код сам берёт сначала невыданных ' +
     'подходящих из нашей базы, затем из Telegram-канала (если он подключён), остаток ' +
     'добирает из интернета, показанных раньше не повторяет и продолжает нумерацию; ' +
+    'rejectedNumbers - номера строк показанного списка, если в той же реплике сотрудник ' +
+    'отказал («1 и 2 не подходят, найди ещё»): код запишет отказ и покажет «Учёл». ' +
     "source: 'web' - «ещё в интернете», «найди в интернете»; 'telegram' - «ещё из канала»; " +
     "'base' - «ещё из базы»: тогда страница только из этого источника; без просьбы об " +
     "источнике source не задавай. source_unavailable: источник не подключён (скажи честно); " +
@@ -1019,8 +1039,19 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
     turnPredecessor(threadId, turnNumber),
   async execute(input, deps, context): Promise<ShowMoreOutput> {
     await assertOrderOwner(deps, input.requestId, context);
-    const proposal = await loadProposal(deps, input.requestId);
-    if (proposal === null) return refusal('no_shortlist', input.requestId, NO_SHORTLIST_MESSAGE);
+    const stored = await loadProposal(deps, input.requestId);
+    if (stored === null) return refusal('no_shortlist', input.requestId, NO_SHORTLIST_MESSAGE);
+    // Отказ записывается до показа и не зависит от того, нашлись ли новые: он общий с
+    // saveIntakeRequest (`rejectByNumbers`), номера - строки последнего показанного списка.
+    const { rejected } = await rejectByNumbers(deps, input.requestId, input.rejectedNumbers ?? []);
+    const proposal: ShortlistProposal =
+      rejected.length === 0
+        ? stored
+        : {
+            ...stored,
+            excludedNames: rejected.map((item) => item.name),
+            excludedIds: rejected.map((item) => item.id),
+          };
     const request = await deps.requests.get(input.requestId);
     if (request === null) {
       throw new DomainError('not_found', `Заявка ${input.requestId} не найдена.`);
@@ -1151,6 +1182,7 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       partial: page.length < input.count && !exhausted && !built.webLimited,
       pagesLimit,
       webLimited: built.webLimited,
+      cardsFile: isCardsFilePlanned(deps, context, next),
       ...(single === undefined ? {} : { exhaustedText: sourceExhaustedNote(single) }),
     };
     const previousChoice = await loadChoiceConfirmation(deps.state, input.requestId);

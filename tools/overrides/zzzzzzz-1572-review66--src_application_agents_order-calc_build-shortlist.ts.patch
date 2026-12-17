@@ -1,0 +1,14 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -554,7 +554,10 @@
+       supplyKind,
+       ...(rejectedList.length === 0
+         ? {}
+-        : { excludedNames: rejectedList.map((item) => item.name) }),
++        : {
++            excludedNames: rejectedList.map((item) => item.name),
++            excludedIds: rejectedList.map((item) => item.id),
++          }),
+     };
+     await saveProposal(deps, proposal);
+     return {

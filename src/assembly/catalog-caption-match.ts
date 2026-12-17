@@ -222,6 +222,9 @@ export function matchCells(
   const result = new Map<string, CellMatch>();
   const titles = captions.map((caption) => normalizeTitle(caption.title));
   const claims = new Map<Caption, string[]>();
+  const textOf = new Map(
+    cells.map((cell) => [cell.key, normalizeTitle(QUOTE.exec(cell.name)?.[1] ?? '')]),
+  );
   for (const cell of cells) {
     const quoted = QUOTE.exec(cell.name)?.[1];
     const wanted = normalizeTitle(quoted ?? '');
@@ -265,8 +268,9 @@ export function matchCells(
           normalizeTitle(QUOTE.exec(other.name)?.[1] ?? '') === wanted &&
           weightOf(other.name) !== weight,
       ) &&
-      // Подпись уже занята другой строкой: чужую подпись не берём.
-      !claims.has(lone)
+      // Подпись занята строкой с ДРУГИМ названием: чужую подпись не берём. Строка с тем же
+      // названием (повтор с тем же весом) подпись делит: фото получают обе.
+      !(claims.get(lone) ?? []).some((key) => textOf.get(key) !== wanted)
     ) {
       claims.set(lone, [...(claims.get(lone) ?? []), cell.key]);
       result.set(cell.key, {
@@ -292,9 +296,6 @@ export function matchCells(
   }
   // Одна подпись у названий с одним и тем же названием в кавычках - тот же товар (прайс
   // дописывает цену за кг и т.п.); разные названия на одной подписи - неоднозначность.
-  const textOf = new Map(
-    cells.map((cell) => [cell.key, normalizeTitle(QUOTE.exec(cell.name)?.[1] ?? '')]),
-  );
   for (const keys of claims.values()) {
     if (new Set(keys.map((key) => textOf.get(key))).size < 2) continue;
     for (const key of keys) {

@@ -123,6 +123,8 @@ const OWNED_ROOT_FILES = [
   // patch-155: источник страницы «ещё» (интернет, канал, база).
   'shortlist-paging-source.ts',
   'shortlist-paging.ts',
+  'reject-intent.ts',
+  'reply-grounding.ts',
   'shortlist-paging-state.ts',
   'supplier-discovery.ts',
   // fix/candidate-region: справочник мест России и город фирмы по адресу и телефону.

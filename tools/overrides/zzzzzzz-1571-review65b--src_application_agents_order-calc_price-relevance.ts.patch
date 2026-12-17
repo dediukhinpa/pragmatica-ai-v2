@@ -1,0 +1,52 @@
+--- src/application/agents/order-calc/price-relevance.ts
++++ src/application/agents/order-calc/price-relevance.ts
+@@ -226,17 +226,23 @@
+  * Материал запроса и поставщик (срочная 66): в строках прайса материала нет («Кружка без
+  * крышки 0.25»), он назван в названии или описании поставщика («...эмаль»). Запрос называет
+  * материал, поставщик называет несовместимый - его строки не показываются. Материал
+- * поставщика неизвестен, строка оценена моделью `analog` и сама материала не называет - тоже
+- * не показывается: неизвестный материал за «похожий товар» не выдаётся.
++ * поставщика неизвестен, строка оценена моделью `analog` и сама материала не называет - она
++ * не прячется (материал неизвестен, не «другой»), а идёт ниже с пометкой `unknown`:
++ * «материал не указан, уточните». Скрывается только явно другой материал.
+  */
+-export function supplierMaterialDrops(
++export type MaterialVerdict = 'drop' | 'unknown' | 'keep';
++
++/** Пометка строки, у которой материал при заданном в запросе неизвестен. */
++export const MATERIAL_UNKNOWN_NOTE = 'материал не указан, уточните';
++
++export function supplierMaterialVerdict(
+   wantedText: string,
+   card: SupplierMaterialSource,
+   rowName: string,
+   grade: 'exact' | 'analog',
+-): boolean {
++): MaterialVerdict {
+   const wanted = materialGroups(wantedText);
+-  if (wanted.size === 0) return false;
++  if (wanted.size === 0) return 'keep';
+   const own = materialGroups(
+     [
+       card.name,
+@@ -246,8 +252,18 @@
+       card.strengths ?? '',
+     ].join(' '),
+   );
+-  if (own.size > 0) return ![...own].some((group) => wanted.has(group));
+-  return grade === 'analog' && materialGroups(rowName).size === 0;
++  if (own.size > 0) return [...own].some((group) => wanted.has(group)) ? 'keep' : 'drop';
++  return grade === 'analog' && materialGroups(rowName).size === 0 ? 'unknown' : 'keep';
++}
++
++/** Явно другой материал: строки поставщика не показываются совсем. */
++export function supplierMaterialDrops(
++  wantedText: string,
++  card: SupplierMaterialSource,
++  rowName: string,
++  grade: 'exact' | 'analog',
++): boolean {
++  return supplierMaterialVerdict(wantedText, card, rowName, grade) === 'drop';
+ }
+ 
+ /** Название, отправляемое на проверку, и его ключ для модели. */

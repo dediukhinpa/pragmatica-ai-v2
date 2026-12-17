@@ -6,6 +6,7 @@ import {
   exactConflictReason,
   filterRelevantPrices,
 } from '../../src/agents/order-calc/price-relevance';
+import { otherMaterial } from '../../src/kit/domain/product-related';
 import {
   UNCHECKED_BLOCK_TITLE,
   buildChoiceMessage,
@@ -65,7 +66,7 @@ describe('цена конкретного товара и «тот же това
     expect(exactConflictReason('кружки', undefined, 'Кружка стальная')).toBeNull();
   });
 
-  test('оценка модели exact понижается кодом до analog с причиной', async () => {
+  test('другой материал: строка с оценкой модели exact не остаётся в выдаче', async () => {
     const deps = await buildOrderDeps({ request: null });
     deps.priceRelevance = new MemoryPriceRelevanceChecker((input) => ({
       results: input.items.map((item) => ({
@@ -86,11 +87,10 @@ describe('цена конкретного товара и «тот же това
         rows: [row('Кружка керамическая'), row('Термокружка стальная')],
       },
     ]);
+    // Другой материал - строка не показывается вовсе (ни «тот же», ни «похожий товар»).
     expect(graded?.map((item) => [item.row.productName, item.grade])).toEqual([
       ['Кружка керамическая', 'exact'],
-      ['Термокружка стальная', 'analog'],
     ]);
-    expect(graded?.[1]?.reason).toBe(MATERIAL_CONFLICT_REASON);
   });
 });
 
@@ -189,5 +189,37 @@ describe('поставщики с непроверенными товарами 
   test('без непроверенных заголовка нет', () => {
     const text = buildChoiceMessage(proposalOf([entry(1, false), entry(2, false)]), false).text;
     expect(text).not.toContain(UNCHECKED_BLOCK_TITLE);
+  });
+});
+
+describe('эмалированная посуда для «керамических кружек» (п. 2 срочной 66)', () => {
+  test('эмаль не керамика: строка отсеивается и как analog', async () => {
+    const deps = await buildOrderDeps({ request: null });
+    deps.priceRelevance = new MemoryPriceRelevanceChecker((input) => ({
+      results: input.items.map((item) => ({
+        item: item.item,
+        grades: item.names.map(({ key }) => ({ key, grade: 'analog', reason: 'модель' })),
+      })),
+    }));
+    const row = (productName: string) => ({
+      supplierId: 's1',
+      productName,
+      price: 213.72,
+      currency: 'RUB',
+      date: '2026-01-01',
+    });
+    const [graded] = await filterRelevantPrices(deps, CTX, [
+      {
+        position: 'керамические кружки',
+        rows: [row('Кружка эмалированная 400 мл'), row('Кружка фарфоровая 350 мл')],
+      },
+    ]);
+    expect(graded?.map((item) => item.row.productName)).toEqual(['Кружка фарфоровая 350 мл']);
+  });
+
+  test('отсев по справочнику вида товара знает эмаль и сталь', () => {
+    expect(otherMaterial('керамические кружки', 'Кружка эмалированная')).toBe(true);
+    expect(otherMaterial('керамические кружки', 'Термокружка стальная')).toBe(true);
+    expect(otherMaterial('керамические кружки', 'Кружка фарфоровая')).toBe(false);
   });
 });

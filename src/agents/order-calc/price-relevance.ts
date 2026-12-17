@@ -127,12 +127,13 @@ export function nameKey(name: string): string {
 /**
  * Группы материалов по основам слов: строка с материалом другой группы не «тот же товар», даже
  * если модель оценила её `exact` (вариация материала - `analog`, пометка «похожий товар»).
- * Эмаль - покрытие металла, поэтому в группе металла.
+ * Эмаль - отдельная группа: покрытие металла не заменяет керамику.
  */
 const MATERIAL_STEMS: ReadonlyArray<readonly string[]> = [
   ['керами', 'фарфор', 'фаянс'],
   ['стекл'],
-  ['метал', 'сталь', 'стальн', 'нержав', 'алюмин', 'латун', 'медн', 'титан', 'эмал'],
+  ['метал', 'сталь', 'стальн', 'нержав', 'алюмин', 'латун', 'медн', 'титан'],
+  ['эмал'],
   ['пластик', 'пластмасс', 'полипропилен', 'акрил', 'тритан'],
   ['дерев', 'бамбук', 'фанер'],
   ['ткан', 'хлопк', 'хлопков', 'льнян', 'оксфорд', 'полиэстер', 'войлок', 'фетр', 'нетканы'],
@@ -162,6 +163,73 @@ function materialGroups(text: string): Set<number> {
   }
   return found;
 }
+
+/** Окончания прилагательного и существительного: слово материала целиком, не начало слова. */
+const ADJ_END = '(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|его|ых|их|ым|им|ую|юю|ом|ем|ыми|ими)';
+const NOUN_END = '(?:а|у|ы|е|ой|ом|ов|ам|ами|ах|и|ей|ью|ь|ю|я)?';
+/**
+ * Слова материалов целиком для карточки поставщика (по группам `MATERIAL_STEMS`): «Металлург»,
+ * «деревообработка», «стекловата», «Титан» (бренд) материалом не считаются.
+ */
+const MATERIAL_WORD_PARTS: ReadonlyArray<readonly string[]> = [
+  [`керамик${NOUN_END}`, `керамическ${ADJ_END}`, `фарфор${NOUN_END}`, `фарфоров${ADJ_END}`,
+    `фаянс${NOUN_END}`, `фаянсов${ADJ_END}`],
+  [`стекл(?:о|а|у|е|ом|ам|ами|ах)?`, `стеклянн${ADJ_END}`],
+  [`металл${NOUN_END}`, `металлическ${ADJ_END}`, `нержавеющ${ADJ_END}`, `нержавейк${NOUN_END}`,
+    `стал(?:ь|и|ью)`, `стальн${ADJ_END}`, `алюмини(?:й|я|ю|ем|и)`, `алюминиев${ADJ_END}`,
+    `латун${NOUN_END}`, `мед(?:ь|и|ью)`, `медн${ADJ_END}`, `титанов${ADJ_END}`],
+  [`эмал${NOUN_END}`, `эмалированн${ADJ_END}`, `эмалев${ADJ_END}`],
+  [`пластик${NOUN_END}`, `пластиков${ADJ_END}`, `пластмасс${NOUN_END}`, `пластмассов${ADJ_END}`,
+    `полипропилен${NOUN_END}`, `акрил${NOUN_END}`, `акрилов${ADJ_END}`],
+  [`дерев(?:о|а|у|е|ом|ья|ьев|ьям|ьями|ьях)`, `деревянн${ADJ_END}`, `бамбук${NOUN_END}`,
+    `бамбуков${ADJ_END}`, `фанер${NOUN_END}`],
+  [`ткан(?:ь|и|ью)`, `тканев${ADJ_END}`, `хлопк${NOUN_END}`, `хлопков${ADJ_END}`, `льнян${ADJ_END}`,
+    `войлок`, `фетр${NOUN_END}`, `полиэстер${NOUN_END}`, `оксфорд${NOUN_END}`],
+  [`бумаж${ADJ_END}`, `бумаг${NOUN_END}`, `картон${NOUN_END}`, `картонн${ADJ_END}`],
+  [`силикон${NOUN_END}`, `силиконов${ADJ_END}`],
+  [`кож(?:а|и|у|ей)`, `кожан${ADJ_END}`, `экокож${NOUN_END}`],
+];
+const MATERIAL_WORDS = MATERIAL_WORD_PARTS.map(
+  (parts) => new RegExp(`^(?:${parts.join('|')})$`, 'u'),
+);
+/** Самая короткая часть составного слова («стальэмаль»). */
+const MIN_COMPOUND_PART = 3;
+
+function strictGroupOf(word: string): number | null {
+  const group = MATERIAL_WORDS.findIndex((pattern) => pattern.test(word));
+  return group < 0 ? null : group;
+}
+
+/** Слово целиком из слов материалов («стальэмаль» = сталь + эмаль): группы всех частей. */
+function compoundGroups(word: string): number[] | null {
+  const direct = strictGroupOf(word);
+  if (direct !== null) return [direct];
+  for (let cut = MIN_COMPOUND_PART; cut <= word.length - MIN_COMPOUND_PART; cut += 1) {
+    const head = strictGroupOf(word.slice(0, cut));
+    if (head === null) continue;
+    const tail = compoundGroups(word.slice(cut));
+    if (tail !== null) return [head, ...tail];
+  }
+  return null;
+}
+
+/** Материалы, названные в тексте словами целиком (для карточки поставщика и строки прайса). */
+function strictMaterialGroups(text: string): Set<number> {
+  const found = new Set<number>();
+  // Дефис делит слова: «Эмаль-Трейд» - два слова.
+  for (const word of foldWords(text).flatMap((item) => item.split('-'))) {
+    for (const group of compoundGroups(word) ?? []) found.add(group);
+  }
+  return found;
+}
+
+/** Эмаль - покрытие металла: при проверке «единственного материала» они одно семейство. */
+const groupWith = (stem: string): number =>
+  MATERIAL_STEMS.findIndex((stems) => stems.some((item) => item.startsWith(stem)));
+const ENAMEL_GROUP = groupWith('эмал');
+const METAL_GROUP = groupWith('метал');
+const familyOf = (group: number): number => (group === ENAMEL_GROUP ? METAL_GROUP : group);
+const familiesOf = (groups: ReadonlySet<number>): Set<number> => new Set([...groups].map(familyOf));
 
 /** Слова-модели («kt-275» -> «kt275»): латинские буквы вместе с цифрами. */
 function modelTokens(text: string): Set<string> {
@@ -216,6 +284,65 @@ export function exactConflictReason(
   const brands = brandWords(position);
   if (brands.length === 0) return null;
   return brands.some((brand) => rowCompact.includes(brand)) ? null : MODEL_CONFLICT_REASON;
+}
+
+/** Что код знает о поставщике для сверки материала: название, категории, заметки. */
+export interface SupplierMaterialSource {
+  name: string;
+  supplies: { categories: readonly string[]; brands: readonly string[] };
+  notes: ReadonlyArray<{ text: string }>;
+  strengths?: string | undefined;
+}
+
+/**
+ * Материал запроса и поставщик (срочная 66): в строках прайса материала нет («Кружка без
+ * крышки 0.25»), он назван в названии или описании поставщика («...эмаль»). Запрос называет
+ * материал, поставщик называет несовместимый - его строки не показываются. Материал
+ * поставщика неизвестен, строка оценена моделью `analog` и сама материала не называет - она
+ * не прячется (материал неизвестен, не «другой»), а идёт ниже с пометкой `unknown`:
+ * «материал не указан, уточните». Скрывается только явно другой материал.
+ */
+export type MaterialVerdict = 'drop' | 'unknown' | 'keep';
+
+/** Пометка строки, у которой материал при заданном в запросе неизвестен. */
+export const MATERIAL_UNKNOWN_NOTE = 'материал не указан, уточните';
+
+export function supplierMaterialVerdict(
+  wantedText: string,
+  card: SupplierMaterialSource,
+  rowName: string,
+  grade: 'exact' | 'analog',
+): MaterialVerdict {
+  // Сравнение по семействам с обеих сторон: эмаль и металл - одно семейство (покрытие металла).
+  const wanted = familiesOf(strictMaterialGroups(wantedText));
+  if (wanted.size === 0) return 'keep';
+  // Строка сама называет материал: решает она, а не карточка поставщика («Кружка керамическая»
+  // у «Стеклозавода» остаётся; «Кружка стеклянная» при запросе керамики - не показывается).
+  const row = familiesOf(strictMaterialGroups(rowName));
+  if (row.size > 0) return [...row].some((group) => wanted.has(group)) ? 'keep' : 'drop';
+  // Бренды в сверку не входят: слово бренда («Титан») не материал.
+  const ownText = [
+    card.name,
+    ...card.supplies.categories,
+    ...card.notes.map((note) => note.text),
+    card.strengths ?? '',
+  ].join(' ');
+  const own = familiesOf(strictMaterialGroups(ownText));
+  if (own.size === 0) return grade === 'analog' ? 'unknown' : 'keep';
+  if ([...own].some((family) => wanted.has(family))) return 'keep';
+  // Материал поставщика единственный и однозначный (одно семейство) - только тогда он другой.
+  if (own.size === 1) return 'drop';
+  return grade === 'analog' ? 'unknown' : 'keep';
+}
+
+/** Явно другой материал: строки поставщика не показываются совсем. */
+export function supplierMaterialDrops(
+  wantedText: string,
+  card: SupplierMaterialSource,
+  rowName: string,
+  grade: 'exact' | 'analog',
+): boolean {
+  return supplierMaterialVerdict(wantedText, card, rowName, grade) === 'drop';
 }
 
 /** Название, отправляемое на проверку, и его ключ для модели. */
@@ -467,6 +594,13 @@ export async function filterRelevantPrices(
       ? await recheckDropped(deps, context, plans, answers, maxNames)
       : undefined;
   let unverifiedRows = 0;
+  // Позиции, чьи названия не вошли в пачки из-за предела вызовов: причина «не проверены» - предел.
+  const overLimit = new Set(
+    calls.slice(allowed.length).flatMap((call) => call.map((piece) => piece.groupIndex)),
+  );
+  // Причина непроверенности по поставщику (код и id поставщика, без текстов): после живого
+  // хода видно, почему поставщик ушёл в «товары не проверены».
+  const unverifiedWhy = new Map<string, { reason: string; rows: number }>();
   const result = groups.map((group, index) => {
     if (!planned.has(index)) return unchanged(group);
     const own = answers.verdicts.get(index) ?? new Map<string, Verdict>();
@@ -483,15 +617,16 @@ export async function filterRelevantPrices(
         // Ключ пропущен в ответившей пачке - непроверенное, точной ценой не считается.
         if (verdict === undefined) graded.push({ row, grade: 'analog' });
         else if (verdict.grade !== 'wrong') {
-          // Страховка кодом: материал или модель названия не совпали с позицией - не `exact`.
-          const conflict =
-            verdict.grade === 'exact'
-              ? exactConflictReason(group.position, group.requirements, row.productName)
-              : null;
+          // Страховка кодом. Материал названия несовместим с названным в позиции (эмаль для
+          // «керамических кружек») - строка не показывается ни как «тот же», ни как «похожий»;
+          // другая модель или артикул - не `exact`, а `analog`.
+          const conflict = exactConflictReason(group.position, group.requirements, row.productName);
+          if (conflict === MATERIAL_CONFLICT_REASON) continue;
+          const demoted = conflict !== null && verdict.grade === 'exact';
           graded.push({
             row,
-            grade: conflict === null ? verdict.grade : 'analog',
-            reason: conflict ?? verdict.reason,
+            grade: demoted ? 'analog' : verdict.grade,
+            reason: demoted ? conflict : verdict.reason,
             checked: true,
           });
         }
@@ -501,10 +636,21 @@ export async function filterRelevantPrices(
       if (anyAnswer && !planNames.has(key)) continue;
       // Проверка была нужна и не удалась: не «тот же товар» (аварийная страховка, п.3).
       unverifiedRows += 1;
+      const why = unverifiedWhy.get(row.supplierId) ?? {
+        // Часть названий группы модель оценила, а этого ключа нет - `missing_key`; ответа нет
+        // вовсе - `model_failed`; пачка не вошла в лимит вызовов - `call_limit`.
+        reason: overLimit.has(index) ? 'call_limit' : anyAnswer ? 'missing_key' : 'model_failed',
+        rows: 0,
+      };
+      why.rows += 1;
+      unverifiedWhy.set(row.supplierId, why);
       graded.push({ row, grade: 'analog', unverified: true });
     }
     return graded;
   });
+  for (const [supplierId, why] of unverifiedWhy) {
+    deps.log?.('price_relevance_unverified', { supplierId, reason: why.reason, rows: why.rows });
+  }
   deps.log?.('price_relevance_batches', {
     batches: allowed.length,
     skipped: calls.length - allowed.length,

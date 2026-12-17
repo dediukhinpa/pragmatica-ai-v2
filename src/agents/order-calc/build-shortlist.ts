@@ -582,7 +582,10 @@ export const buildShortlist = defineTool<
       supplyKind,
       ...(rejectedList.length === 0
         ? {}
-        : { excludedNames: rejectedList.map((item) => item.name) }),
+        : {
+            excludedNames: rejectedList.map((item) => item.name),
+            excludedIds: rejectedList.map((item) => item.id),
+          }),
     };
     await saveProposal(deps, proposal);
     return {

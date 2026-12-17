@@ -1,0 +1,42 @@
+--- src/application/agents/site-export/transfer-template-rows.ts
++++ src/application/agents/site-export/transfer-template-rows.ts
+@@ -197,7 +197,7 @@
+   };
+ }
+ 
+-type SourceResult = { source: PriceSource } | { refusal: Output };
++type SourceResult = { source: PriceSource; note?: string } | { refusal: Output };
+ 
+ /** Открыть файл-источник: диск или присланный сотрудником (общий открыватель прайсов) либо чат. */
+ async function openSource(
+@@ -221,10 +221,21 @@
+   const file = await readChatFileBytes(deps, context, {
+     name: input.file,
+     index: input.fileIndex,
++    // Прайс, присланный повторно под тем же именем: берётся новейший, сотруднику - предупреждение.
++    newestOfSameName: true,
+   });
+   switch (file.status) {
+     case 'ok':
+-      return { source: chatSource(file.name, file.bytes) };
++      return {
++        source: chatSource(file.name, file.bytes),
++        ...(file.sameNameFiles === undefined
++          ? {}
++          : {
++              note:
++                `Файлов с именем ${file.name} в чате: ${file.sameNameFiles}, ` +
++                'взят последний присланный.',
++            }),
++      };
+     case 'not_configured':
+       return { refusal: refused('Чтение файлов чата не подключено.') };
+     case 'not_found':
+@@ -409,6 +420,7 @@
+     const opened = await openSource(input, deps, context);
+     if ('refusal' in opened) return opened.refusal;
+     const { source } = opened;
++    if (opened.note !== undefined) warnings.push(opened.note);
+     const unsupported = formatRefusal(source.name);
+     if (unsupported !== null) return refused(unsupported);
+     if (deps.parser === undefined) return refused('Разбор файлов не подключён.');
