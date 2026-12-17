@@ -74,4 +74,14 @@ describe('повторный показ шорт-листа кодом', () => {
     expect(sent()).toBe(first * 2);
     clearReshow(CTX.threadId);
   });
+
+  test('ретрай того же шага хода (та же метка) второго сообщения не даёт', async () => {
+    await show();
+    markReshow(CTX.threadId, REQUEST_ID);
+    await show();
+    const afterReshow = sent();
+    await show();
+    expect(sent()).toBe(afterReshow);
+    clearReshow(CTX.threadId);
+  });
 });

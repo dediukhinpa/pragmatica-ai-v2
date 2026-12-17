@@ -38,6 +38,8 @@ let store = new MemoryWorkflowStateStore();
 let shows: Array<{ requestId: string; version: string }> = [];
 let items: readonly string[] = ['Вязаные изделия'];
 let version: string | null = 'v1';
+/** Показ кодом ничего не отправил (сбой канала): сотрудник не увидел текста. */
+let silentShow = false;
 let events: string[] = [];
 
 const askTool = defineTool<{ requestId: string; version: string }, { asked: boolean }, unknown>({
@@ -51,7 +53,7 @@ const askTool = defineTool<{ requestId: string; version: string }, { asked: bool
   idempotencyKey: (input) => `order-ask:${input.requestId}:${input.version}`,
   async execute(input, _deps, context) {
     shows.push(input);
-    context.noteShown?.(SHOWN);
+    if (!silentShow) context.noteShown?.(SHOWN);
     return { asked: true };
   },
 });
@@ -96,6 +98,7 @@ beforeEach(() => {
   shows = [];
   items = ['Вязаные изделия'];
   version = 'v1';
+  silentShow = false;
   events = [];
   configureToolSummaryGuard({
     enabled: true,
@@ -145,6 +148,26 @@ describe('после отговорки список показывает код
     ]);
     expect(await ask(scripted, ASK)).toBe(LIST);
     expect(shows).toEqual([]);
+  });
+
+  test('показ кодом ничего не отправил - повтор через модель, текст сотруднику', async () => {
+    silentShow = true;
+    const scripted = scriptedRuntime(declaration, {}, [
+      say(DUP),
+      callTool('c1', 'saveIntakeRequest', { q: 'новая' }),
+      callTool('c2', 'buildShortlist', { q: 'новая' }),
+      say(LIST),
+    ]);
+    expect(await ask(scripted, ASK)).toBe(LIST);
+    expect(shows).toHaveLength(1);
+    expect(events).toEqual(['tool_summary_without_call:1']);
+  });
+
+  test('показ кодом пуст, модель снова отговаривается - текст отказа', async () => {
+    silentShow = true;
+    const scripted = scriptedRuntime(declaration, {}, [say(DUP), say(DUP), say(DUP)]);
+    const text = await ask(scripted, ASK);
+    expect(text).toBe('Не получилось собрать шорт-лист. Повторите, пожалуйста, запрос.');
   });
 
   test.each(['что с заявкой?', 'берём 1 и 3', 'какой список ты показывал'])(
