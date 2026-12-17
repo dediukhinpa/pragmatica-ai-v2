@@ -143,7 +143,7 @@ WINDOW_KEY="WEB_SEARCH_PROJECT_USER_MAX_PER_WINDOW"
 APP182_PAIRS=(YANDEX_SEARCH_DAILY_MAX=10000 "$WINDOW_KEY=2000")
 # Переменная patch-199: строка .env и строка compose.project.yml.
 REASON_KEY="SHORTLIST_REASON_MODEL_ENABLED"
-APP184_PAIRS=("$REASON_KEY=true")
+APP183_PAIRS=("$REASON_KEY=true")
 PAST_PAIRS=("${APP141_PAIRS[@]}" "${APP144_PAIRS[@]}" "${APP145_PAIRS[@]}" "${APP147_PAIRS[@]}"
   "${APP182_PAIRS[@]}" "${APP183_PAIRS[@]}")
 # Списки пакета - из patch.sh (их пишет tools/release-patch-200.sh по входу сборки).
@@ -194,7 +194,7 @@ P141_NAMES="${APP141_PAIRS[*]%%=*}"
 P144_NAMES="${APP144_PAIRS[*]%%=*}"
 P145_NAMES="${APP145_PAIRS[*]%%=*}"
 P182_NAMES="${APP182_PAIRS[*]%%=*}"
-P184_NAMES="${APP184_PAIRS[*]%%=*}"
+P183_NAMES="${APP183_PAIRS[*]%%=*}"
 # Пары патча в журнале (строки .env, затем опоры; «нет», если пусто) и неизменные ключи прошлых
 # патчей (без ключей строк .env) - как печатает патч.
 PATCH_PAIRS="$(all=("${ENV_PAIRS[@]}" "${EXPECT_PAIRS[@]}"); printf '%s' "${all[*]:-нет}")"
@@ -452,7 +452,8 @@ print(json.dumps(open(sys.argv[1], encoding="utf-8").read().splitlines()))' "$ST
       if grep -q "PATCH_DOCS_URL=" <<<"$body"; then
         # Пробы documents из сети app: новые маршруты (PATCH_ROUTE) и /health.
         if grep -q "PATCH_ROUTE=" <<<"$body"; then
-          if is_new documents; then echo "${STUB_ROUTE_NEW:-422 {\"detail\":{\"error\":\"unsupported_format\"}}}"
+          if is_new documents; then
+            echo "${STUB_ROUTE_NEW:-422 unsupported_format}"
           else echo "${STUB_ROUTE_OLD:-404 -}"; fi
         elif [[ "${STUB_DOCS_HEALTH_500:-0}" == 1 ]] && is_new documents; then
           echo '500 {}'; exit 1
@@ -968,16 +969,16 @@ assert "переменные patch-141 теста = PATCH141_APP_KEYS патча
      | sed 's/^PATCH141_APP_KEYS=(//; s/)\$//' | tr -s ' \n' '  ' | sed 's/^ //; s/ \$//')\" \
      == '$P141_NAMES' ]]"
 P147_NAMES="${APP147_PAIRS[*]%%=*}"
-for k in 144 145 147 182 184; do
+for k in 144 145 147 182 183; do
   names="P${k}_NAMES"
   assert "переменные patch-$k теста = PATCH${k}_APP_KEYS патча" \
     "[[ \"\$(list_of PATCH${k}_APP_KEYS '$SRC/patch.sh')\" == 'PATCH${k}_APP_KEYS=(${!names})' ]]"
 done
 past_want='PAST_APP_KEYS=("${PATCH141_APP_KEYS[@]}" "${PATCH144_APP_KEYS[@]}"'
 past_want+=' "${PATCH145_APP_KEYS[@]}" "${PATCH147_APP_KEYS[@]}"'
-past_want+=' "${PATCH182_APP_KEYS[@]}" "${PATCH184_APP_KEYS[@]}")'
+past_want+=' "${PATCH182_APP_KEYS[@]}" "${PATCH183_APP_KEYS[@]}")'
 [[ "$(list_of PAST_APP_KEYS "$SRC/patch.sh")" == "$past_want" ]] && past_ok=1 || past_ok=0
-assert "PAST_APP_KEYS: patch-141, 144, 145, 147, 182 и 184" "[[ $past_ok -eq 1 ]]"
+assert "PAST_APP_KEYS: patch-141, 144, 145, 147, 182 и 183" "[[ $past_ok -eq 1 ]]"
 assert "проверка после старта - printenv через compose exec у app" \
   "grep -qF 'dc_new exec -T \"\$APP_SERVICE\" printenv \"\$name\"' '$SRC/patch.sh'"
 if [[ -f "$SRC/OWNER-RUNBOOK.md" ]]; then
@@ -1345,10 +1346,11 @@ assert "успех: пересозданы documents, затем app" "[[ \"\$(u
 assert "успех: окружение documents прежнее" \
   "true \
    && out_has good 'окружение documents: ok'"
-assert "успех: нет stop, down, rm, pull, exec (кроме printenv у app) и запусков раннера" \
-  "! grep -qE '^(rm|pull|volume|network|exec)|compose .* (stop|down|rm|pull|run)( |\$)' \
-   '$TMP/docker-good.log' \
-   && [[ \$(grep -c ' exec ' '$TMP/docker-good.log') -eq $(n_printenv) ]] \
+assert "успех: нет stop, down, rm, pull, exec (кроме printenv у app и чтения контроля), раннера" \
+  "! grep -v 'default_transaction_read_only=on' '$TMP/docker-good.log' \
+     | grep -qE '^(rm|pull|volume|network|exec)|compose .* (stop|down|rm|pull|run)( |\$)' \
+   && [[ \$(grep -v 'default_transaction_read_only=on' '$TMP/docker-good.log' \
+     | grep -c ' exec ') -eq $(n_printenv) ]] \
    && [[ \$(grep -c ' exec -T app printenv [A-Z_]*\$' '$TMP/docker-good.log') \
       -eq $(n_printenv) ]]"
 assert "успех: images.lock и compose.project.yml = пакетные (права прежние)" \
@@ -1477,8 +1479,9 @@ assert "gate: чтение журнала и базы - ДО первого из
 assert "gate: база читается в транзакции только на чтение, только SELECT" \
   "grep '^exec ' '$TMP/docker-gateok.log' | grep -qF 'default_transaction_read_only=on' \
    && ! grep '^exec ' '$TMP/docker-gateok.log' | grep -qiE 'insert|update |delete|drop|alter'"
-assert "gate: пересоздан только app, строка stop_grace_period 60 с проверена" \
-  "[[ \"\$(ups gateok)\" == 'app' ]] && out_has gateok 'проверка ожидание остановки app: ok'"
+assert "gate: пересозданы documents, затем app, stop_grace_period 60 с проверена" \
+  "[[ \"\$(ups gateok)\" == 'documents app' ]] \
+   && out_has gateok 'проверка ожидание остановки app: ok'"
 assert "gate: compose.project.yml боя со stop_grace_period и (если есть) равен пакетному" \
   "{ [[ ! -f '$PKGG/compose.project.yml' ]] \
      || cmp -s '$PKGG/compose.project.yml' '$LIVE/compose.project.yml'; } \

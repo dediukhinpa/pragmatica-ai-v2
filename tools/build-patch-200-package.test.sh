@@ -8,8 +8,8 @@
 # (lock после patch-146, 147, 145, ..., G10a не принимается), подтверждение подписей,
 # закреплённые суммы эталонов, HEAD
 # (package.json 1.3.4; файлы боя без правок; в .env.example новых имён нет; db/, deploy/platform/
-# и services/ вне кода documents без изменений, код documents изменён, маршруты /docx/pdf-layout и /docx/pdf-crop
-# в routes.tsv), пустые списки строк .env и переменных равны спискам patch.sh,
+# и services/ вне кода documents без изменений, код documents изменён, маршруты
+# /docx/pdf-layout и /docx/pdf-crop в routes.tsv), пустые списки строк .env и переменных равны спискам patch.sh,
 # описания умолчаний кода в .env.example (ENV_EXAMPLE_DOC_ONLY: compose их app не передаёт),
 # runbook (printenv, копия .env, откат, маршруты /docx/pdf-layout и /docx/pdf-crop), подписи
 # обоих новых образов, запрет
@@ -140,7 +140,7 @@ LOCK145=(
   "SPEECH bai-speech 7e535f3eb4c9ed2cb975d2ee7263c63d032ae78d24943540abfb35e47b2b9c0c"
 )
 NEW_APP="$REG/pragmatika-app@sha256:$(hex a)"
-# Новый образ documents .63 (маршруты /docx/pdf-layout и /docx/pdf-crop) на прежней основе bai-documents.
+# Новый образ documents .63 (маршруты pdf-layout и pdf-crop) на прежней основе bai-documents.
 NEW_DOCS="$REG/pragmatika-documents@sha256:$(hex b)"
 # Другая основа app (выдумана): app .63 собран на основе .62 (1.3.4), смена ключа - отказ. Образ
 # app - выдуман (lock-200 ещё не собран).

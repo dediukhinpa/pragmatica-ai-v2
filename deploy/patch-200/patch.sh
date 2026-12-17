@@ -58,8 +58,9 @@
 #   2. Одна копия .env рядом с бэкапом (env-before-patch200), строки ENV_LINES в .env (список
 #      пуст или строки уже такие - .env побайтно прежний), замена images.lock (и
 #      compose.project.yml, если он заменяется); по очереди `up -d --no-deps documents`, проверки
-#      documents (здоровье, /health из сети app, переменные DOCUMENTS_* прежние), затем `up -d --no-deps app`. Без down, без
-#      --remove-orphans, без --force-recreate.
+#      documents (здоровье, /health из сети app, переменные DOCUMENTS_* прежние, пробы новых
+#      маршрутов), затем `up -d --no-deps app`. Без down, без --remove-orphans, без
+#      --force-recreate.
 #   3. Проверки: образ = lock (по digest); `compose exec app printenv <ИМЯ>`: ENV_LINES и
 #      ENV_EXPECT_DEFAULT - ровно эти значения, PAST_APP_KEYS (141, 144, 145, 147, 182, 184; кроме
 #      ключей ENV_LINES) - значения до замены;
@@ -228,7 +229,7 @@ PATCH182_APP_KEYS=(YANDEX_SEARCH_DAILY_MAX WEB_SEARCH_PROJECT_USER_MAX_PER_WINDO
 # patch-199.
 PATCH183_APP_KEYS=(SHORTLIST_REASON_MODEL_ENABLED)
 PAST_APP_KEYS=("${PATCH141_APP_KEYS[@]}" "${PATCH144_APP_KEYS[@]}" "${PATCH145_APP_KEYS[@]}"
-  "${PATCH147_APP_KEYS[@]}" "${PATCH182_APP_KEYS[@]}" "${PATCH184_APP_KEYS[@]}")
+  "${PATCH147_APP_KEYS[@]}" "${PATCH182_APP_KEYS[@]}" "${PATCH183_APP_KEYS[@]}")
 # Явное разрешение: ключи прошлых патчей, которые ENV_LINES вправе сменить (ИМЯ=значение у app
 # до патча). Ключ из этого списка в ENV_LINES: до патча у app ровно это значение (иначе отказ),
 # после - значение строки ENV_LINES (printenv); сверка «прежнее значение» для него не идёт;
@@ -315,7 +316,8 @@ DOCS_HEALTH_JS="try {
   process.exit(r.ok ? 0 : 1);
 } catch (e) { console.log('documents недоступен: ' + e.message); process.exit(1); }"
 # Пробы новых маршрутов documents (CONTRACT-63.md): не-PDF в теле - отказ 422 unsupported_format
-# (прежний образ отвечает 404). Тело - base64 от строки "x" с именем .txt; ничего не пишется.
+# (прежний образ отвечает 404). Тело - base64 от строки "x" с именем .txt и пустой regions
+# (поле обязательно у pdf-crop); ничего не пишется.
 DOCS_NEW_ROUTES=(/docx/pdf-layout /docx/pdf-crop)
 DOCS_ROUTE_WANT_STATUS="422"
 DOCS_ROUTE_WANT_CODE="unsupported_format"
@@ -323,7 +325,7 @@ DOCS_ROUTE_JS="try {
   const base = process.env.PATCH_DOCS_URL ?? '$DOCUMENTS_URL_DEFAULT';
   const r = await fetch(base + process.env.PATCH_ROUTE, { method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ file_name: 'probe.txt', content_base64: 'eA==' }) });
+    body: JSON.stringify({ file_name: 'probe.txt', content_base64: 'eA==', regions: [] }) });
   console.log(r.status + ' ' + (await r.text()).slice(0, 80));
 } catch (e) { console.log('documents недоступен: ' + e.message); process.exit(1); }"
 # Переменные documents (выключатели правки форматов, не секреты): до и после замены равны.
