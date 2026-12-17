@@ -373,7 +373,9 @@ describe('transferTemplateRows: полнота и повторный перен�
     const args = { ...base, workbookId: id, mapping: [NAME_MAP, SKU_MAP] };
     await transferTemplateRows.execute(args, world.deps, world.ctx);
     const again = await transferTemplateRows.execute(args, world.deps, world.ctx);
-    expect(again.status).toBe('incomplete');
+    // Повтор в том же ходе заменяет строки прошлой попытки (задача .69), а не дублирует их.
+    expect(again.status).toBe('ok');
+    expect((await mainCells(world, id)).cells[`H${FIRST_ROW}`]).toBe('Кружка');
     expect((await mainCells(world, id)).cells[`H${FIRST_ROW + 1}`]).toBeUndefined();
   });
 });

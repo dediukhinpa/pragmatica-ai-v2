@@ -191,7 +191,10 @@ describe('строка прайса без кавычек и без цены: п
     ]);
     expect(out.rowsTransferred).toBeGreaterThanOrEqual(2);
     const text = out.warnings.join('\n');
-    expect(text).toContain('Строка 3: название без кавычек и без цены, перенесена как есть.');
+    expect(text).toContain(
+      'Строка 3 «Коробка-книжка, размер 28х22х5,5см»: название без кавычек и без цены, ' +
+        'перенесена как есть.',
+    );
     // Строки с ценой или с кавычками не затронуты.
     expect(text).not.toContain('Строка 2:');
     expect(text).not.toContain('Строка 4:');
