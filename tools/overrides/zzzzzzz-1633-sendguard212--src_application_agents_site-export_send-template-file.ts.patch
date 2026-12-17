@@ -32,7 +32,7 @@
  /** Предел номеров строк в предупреждении об остатках. */
  const EXTRA_ROWS_SHOWN = 20;
  
-@@ -158,6 +167,29 @@
+@@ -158,6 +167,31 @@
      const workbook = requireWorkbook(deps);
      const loaded = await loadWorkbook(deps, input.workbookId);
      const previous = await readTurnSends(deps, loaded.id, context.turnNumber);
@@ -42,7 +42,9 @@
 +    if (
 +      fillAttempt !== null &&
 +      fillAttempt.turnNumber === context.turnNumber &&
-+      loaded.record.written.length <= fillAttempt.writtenBefore
++      !fillAttempt.wrote &&
++      // Книга заполнена прошлым ходом (есть записанные агентом ячейки): отправка разрешена.
++      loaded.record.written.length === 0
 +    ) {
 +      deps.fileLog?.('site_template_send_refused_unfilled', {
 +        revision: loaded.record.revision,

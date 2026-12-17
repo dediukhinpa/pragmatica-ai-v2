@@ -18,7 +18,7 @@ import {
   type SizeUnresolvedEntry,
 } from './size-unresolved';
 import { loadWorkbook, requireWorkbook, saveWorkbook } from './template-store';
-import { markFillAttempt, recordRowItems, type RowItem } from './photo-rows';
+import { markFillAttempt, markFillWrote, recordRowItems, type RowItem } from './photo-rows';
 import { assertBatchFits, BATCH_TOKEN_BUDGET } from './batch-limit';
 
 /** Позиций в одном вызове: задача до 300 позиций, вызов принимает все сразу. */
@@ -335,7 +335,7 @@ export async function runFill(
   const requestItems = input.items;
   const workbook = requireWorkbook(deps);
   const loaded = await loadWorkbook(deps, input.workbookId);
-  await markFillAttempt(deps, input.workbookId, context.turnNumber, loaded.record.written.length);
+  await markFillAttempt(deps, input.workbookId, context.turnNumber);
   const { headerRow } = loaded.record;
   const main = await workbook.inspect({
     bytes: loaded.bytes,
@@ -514,6 +514,7 @@ export async function runFill(
         loaded.record.revision,
         context.threadId,
       );
+      await markFillWrote(deps, input.workbookId, context.turnNumber);
       const after = await workbook.inspect({
         bytes: result.bytes,
         headerRow,
