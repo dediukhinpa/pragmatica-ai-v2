@@ -113,4 +113,50 @@ describe('отправка после попытки заполнить книг
     expect((await send(FIRST_TURN, 'op-a')).delivered).toBe(false);
     expect((await send(NEXT_TURN, 'op-b')).delivered).toBe(true);
   });
+
+  test('правка уже записанных ячеек в следующем ходе: отправка разрешена', async () => {
+    const { world, workbookId, transfer, send, sentFiles, ctx } = await setup();
+    await transfer([{ from: 'Наименование', to: 'Название' }]);
+    expect((await send(FIRST_TURN, 'op-a')).delivered).toBe(true);
+    const fix = await fillTemplateRows.execute(
+      {
+        workbookId,
+        requestedByEmployee: true,
+        confirmedByEmployee: true,
+        overwrite: true,
+        items: [{ row: 12, cells: [{ column: 'Название', value: 'Набор «Исправленный»' }] }],
+      } as never,
+      world.deps,
+      ctx(NEXT_TURN, 'op-f'),
+    );
+    expect(fix.written).toBeGreaterThan(0);
+    const sent = await send(NEXT_TURN, 'op-b');
+    expect(sent.delivered).toBe(true);
+    expect(sent.message).toBeUndefined();
+    expect(sentFiles()).toHaveLength(2);
+  });
+
+  test('перенос без новых строк при книге, заполненной прошлым ходом: отправка разрешена',
+    async () => {
+      const { transfer, send, sentFiles } = await setup();
+      const mapping = [{ from: 'Наименование', to: 'Название' }];
+      await transfer(mapping);
+      expect((await send(FIRST_TURN, 'op-a')).delivered).toBe(true);
+      // Тот же перенос в следующем ходе: строки заняты, новых записей нет.
+      await transfer(mapping, NEXT_TURN);
+      const sent = await send(NEXT_TURN, 'op-b');
+      expect(sent.delivered).toBe(true);
+      expect(sentFiles()).toHaveLength(2);
+    });
+
+  test('сбой чтения отметки попытки не блокирует отправку', async () => {
+    const { world, send } = await setup();
+    const state = world.deps.state;
+    const original = state.get.bind(state);
+    state.get = (async (...args: unknown[]) => {
+      if (String(args[0]).includes('site-fill-attempt')) throw new Error('сбой');
+      return (original as (...a: unknown[]) => unknown)(...args);
+    }) as never;
+    expect((await send()).delivered).toBe(true);
+  });
 });

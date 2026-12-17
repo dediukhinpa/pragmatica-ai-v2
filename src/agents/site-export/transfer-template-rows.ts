@@ -604,7 +604,7 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     // 1. Колонки шаблона: до чтения файла, чтобы ошибка названия не стоила разбора.
     const loaded = await loadWorkbook(deps, input.workbookId);
     // Попытка заполнить книгу отмечается до разбора файла: отказ тоже попытка (см. отправку).
-    await markFillAttempt(deps, input.workbookId, context.turnNumber, loaded.record.written.length);
+    await markFillAttempt(deps, input.workbookId, context.turnNumber);
     const structure = await workbook.inspect({
       bytes: loaded.bytes,
       headerRow: loaded.record.headerRow,

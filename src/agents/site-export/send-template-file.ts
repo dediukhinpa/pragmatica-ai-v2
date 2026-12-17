@@ -173,7 +173,9 @@ export const sendTemplateFile = defineTool<
     if (
       fillAttempt !== null &&
       fillAttempt.turnNumber === context.turnNumber &&
-      loaded.record.written.length <= fillAttempt.writtenBefore
+      !fillAttempt.wrote &&
+      // Книга заполнена прошлым ходом (есть записанные агентом ячейки): отправка разрешена.
+      loaded.record.written.length === 0
     ) {
       deps.fileLog?.('site_template_send_refused_unfilled', {
         revision: loaded.record.revision,
