@@ -121,7 +121,7 @@ LOCK_VERSION_TO="1.3.3-pragmatika.71"
 # порядок и комментарии не в счёт). Тот же lock, что в пакете 207 (images.lock); ДОЛЖНА
 # совпадать с KNOWN_LOCK_SUMS в tools/build-patch-208-package.sh (~/reports/pragmatika-p139/
 # lock-207.lock, бой .70 после выкатки 201).
-KNOWN_LOCK_SUM_207="66dbcabe142c1cf1aae1a57f41b8d1bb2d04c09833f65e66d64478b7e25d1037"
+KNOWN_LOCK_SUM_207="7f507163515b36b2298d0876908ac478538a11eca080a8a664f58885b3e74145"
 STATE_HINT="сначала patch-207: патч 208 ставится только поверх боя после patch-207 (lock"
 STATE_HINT+=" ${LOCK_VERSION_FROM}, платформа ${PLATFORM_VERSION})"
 # Прежние версии lock боя, которые называются в отказе (бой до patch-207).
