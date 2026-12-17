@@ -1,0 +1,128 @@
+--- src/application/agents/site-export/extract-catalog-photos.ts
++++ src/application/agents/site-export/extract-catalog-photos.ts
+@@ -31,6 +31,8 @@
+   ): Promise<{
+     text: string;
+     images: { index: number; placeholder: string; mime: string; bytes: Uint8Array; rendered: boolean }[];
++    /** Замечания чтения (например, часть страниц каталога не прочитана): идут в ответ. */
++    warnings?: readonly string[];
+   }>;
+ }
+ 
+@@ -174,21 +176,59 @@
+   key: string;
+   stems: string[];
+   need: number;
++  /** Основы, которые есть не у большинства позиций: «шоколад молочный» - общее, «pistachio» - своё. */
++  distinct: Set<string>;
++  needDistinct: number;
++}
++
++/** Основа названия, которая встречается у стольких позиций и больше, считается общей. */
++const NAME_COMMON_MIN_ITEMS = 3;
++/** Своих слов позиции, которых достаточно и без слов группы рядом (список названий). */
++const NAME_OWN_ALONE_MIN = 2;
++/** Сколько первых слов названия берётся в поиск: дальше идёт описание, а не название. */
++const NAME_CORE_WORDS_MAX = 6;
++/** Начало нумерованного описания в склеенном названии: «... 540 гр. 1. Десерт 2. Конфеты». */
++const NAME_LIST_START = /\s\d{1,2}[.)]\s/;
++/** Масса, объём и количество в названии: к названию товара в каталоге не относятся. */
++const NAME_QUANTITY =
++  /(?<![\p{L}\p{N}])\d+(?:[.,]\d+)?\s*(?:гр|г|кг|мл|л|шт|см|мм|g|kg|ml|pcs)(?![\p{L}\p{N}])\.?/giu;
++
++/**
++ * Название без склеенного описания: до первого нумерованного пункта и первой новой строки,
++ * без массы и количества. Для набора ««Имя», 540 гр. 1. Десерт ... 2. ...» остаётся ««Имя»».
++ */
++export function nameCoreOf(name: string): string {
++  const line = (name.split(/\r?\n/)[0] ?? '').trim();
++  const listAt = line.search(NAME_LIST_START);
++  const head = listAt > 0 ? line.slice(0, listAt) : line;
++  const core = head.replace(NAME_QUANTITY, ' ').replace(/\s+/g, ' ').trim();
++  return core === '' ? line : core;
+ }
+ 
+ /** Позиции с названием, пригодным для поиска: основы слов и сколько из них должно совпасть. */
+ function namedItems(items: readonly Item[]): NamedItem[] {
+   const named: NamedItem[] = [];
+   for (const item of items) {
+-    const name = (item.name ?? '').trim();
++    const name = nameCoreOf((item.name ?? '').trim());
+     if (name === '') continue;
+     const words = wordStems(name);
+-    const stems = [...new Set(words.map((word) => word.stem))];
++    const stems = [...new Set(words.map((word) => word.stem))].slice(0, NAME_CORE_WORDS_MAX);
+     const longest = Math.max(0, ...(name.match(/[\p{L}\p{N}]+/gu) ?? []).map((word) => word.length));
+     if (stems.length === 0) continue;
+     if (stems.length === 1 && longest < NAME_SINGLE_WORD_MIN_CHARS) continue;
+     const need = stems.length === 1 ? 1 : Math.max(2, Math.ceil(stems.length * NAME_MATCH_SHARE));
+-    named.push({ key: itemKey(item), stems, need });
++    named.push({ key: itemKey(item), stems, need, distinct: new Set(), needDistinct: 0 });
++  }
++  const frequency = new Map<string, number>();
++  for (const item of named) {
++    for (const stem of item.stems) frequency.set(stem, (frequency.get(stem) ?? 0) + 1);
++  }
++  for (const item of named) {
++    item.distinct = new Set(
++      item.stems.filter((stem) => (frequency.get(stem) ?? 0) < NAME_COMMON_MIN_ITEMS),
++    );
++    item.needDistinct =
++      item.distinct.size === 0 ? 0 : Math.max(1, Math.ceil(item.distinct.size * NAME_MATCH_SHARE));
+   }
+   return named;
+ }
+@@ -202,9 +242,15 @@
+   const words = wordStems(window);
+   const hits = named.flatMap((item) => {
+     const present = item.stems.filter((stem) => words.some((word) => word.stem === stem));
+-    if (present.length < item.need) return [];
++    // Общие слова группы («шоколад молочный») сами позицию не выбирают: нужны её собственные.
++    const own = present.filter((stem) => item.distinct.has(stem));
++    if (own.length < item.needDistinct) return [];
++    // В списке сгруппированных названий слов группы рядом нет: хватает двух своих слов.
++    const listed = own.length >= NAME_OWN_ALONE_MIN && own.length >= item.needDistinct;
++    if (present.length < item.need && !listed) return [];
++    const near = own.length > 0 ? own : present;
+     const dist = Math.min(
+-      ...words.filter((word) => present.includes(word.stem)).map((word) => Math.abs(word.at - origin)),
++      ...words.filter((word) => near.includes(word.stem)).map((word) => Math.abs(word.at - origin)),
+     );
+     return [{ key: item.key, dist, stems: present }];
+   });
+@@ -456,6 +502,8 @@
+   skipped: { ambiguous: number; unusable: number; noText: number };
+   /** Сколько фото привязано артикулом и названием (допфото галереи считаются отдельно). */
+   via: Record<MatchVia, number>;
++  /** Замечания чтения каталога (часть страниц не прочитана и т.п.). */
++  readWarnings: string[];
+ }
+ 
+ export interface CollectOptions {
+@@ -565,7 +613,15 @@
+     });
+   }
+   const entries = files.map((file, index) => ({ name: unique[index] ?? file.name, bytes: file.bytes }));
+-  return { catalog: opened.name, found, notFound, files: entries, skipped, via };
++  return {
++    catalog: opened.name,
++    found,
++    notFound,
++    files: entries,
++    skipped,
++    via,
++    readWarnings: [...(opened.read.warnings ?? [])],
++  };
+ }
+ 
+ /** Отправить ZIP-архив(ы) с фото в чат; ключ повтора включает ход и состав. */
+@@ -639,7 +695,8 @@
+             `Архив отправлен: ${zipFiles.join(', ')}.` +
+             (run.skipped.ambiguous > 0
+               ? ` Картинок с несколькими позициями рядом пропущено: ${run.skipped.ambiguous}.`
+-              : ''),
++              : '') +
++            run.readWarnings.map((warning) => ` ${warning}`).join(''),
+       found: run.found,
+       notFound: run.notFound,
+       photosCount: run.files.length,

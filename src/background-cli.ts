@@ -244,6 +244,8 @@ export interface ExtraCommandDeps {
   addressTransfer?: AddressTransferDeps | undefined;
   /** Чтение файла с диска для пробы фото каталога; по умолчанию файловая система. */
   readFile?: ((path: string) => Promise<Uint8Array>) | undefined;
+  /** Запись образцов пробы (`--samples=`); по умолчанию файловая система. */
+  writeFile?: ((path: string, bytes: Uint8Array) => Promise<void>) | undefined;
 }
 
 /**
@@ -324,7 +326,16 @@ async function runCatalogProbeCommand(
   const readFile =
     extraDeps.readFile ??
     (async (path: string) => new Uint8Array(await Bun.file(path).arrayBuffer()));
-  return runCatalogProbe(args, { reader: probe.reader, parser: probe.parser, readFile }, print);
+  const writeFile =
+    extraDeps.writeFile ??
+    (async (path: string, bytes: Uint8Array) => {
+      await Bun.write(path, bytes);
+    });
+  return runCatalogProbe(
+    args,
+    { reader: probe.reader, parser: probe.parser, readFile, writeFile },
+    print,
+  );
 }
 
 /** Перенос адресов в «Адреса» (patch-148): нужна только база. */
