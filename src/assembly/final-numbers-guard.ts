@@ -29,9 +29,20 @@ interface GuardOptions {
   /** Агент, чей итог сверяется (агент сайта). */
   agentId?: string | undefined;
   log?: GuardLog | undefined;
+  /**
+   * Сколько строк с данными в книге треда сейчас; `null` или отсутствие - неизвестно.
+   * Повтор переноса перезаписывает те же строки книги, поэтому сумма вызовов не годится:
+   * итог сверяется с числом строк книги, а не с попытками, замещёнными повтором.
+   */
+  bookRows?: ((threadId: string) => Promise<number | null>) | undefined;
 }
 
-const current: GuardOptions = { enabled: false, agentId: undefined, log: undefined };
+const current: GuardOptions = {
+  enabled: false,
+  agentId: undefined,
+  log: undefined,
+  bookRows: undefined,
+};
 
 /** Число с разделителями тысяч («1 200») или простое. */
 const NUMBER = String.raw`\d{1,3}(?:[   ]\d{3})+|\d+`;
@@ -91,7 +102,7 @@ interface Truth {
   open: boolean;
 }
 
-function truthOf(tally: TransferTally, sinceSeq: number): Truth {
+function truthOf(tally: TransferTally, sinceSeq: number, bookRows: number | null): Truth {
   const calls = tally.calls ?? [];
   const turn = calls.filter((call) => call.seq > sinceSeq);
   const sum = (items: typeof calls, key: 'rowsRead' | 'transferred' | 'notTransferred') =>
@@ -114,6 +125,13 @@ function truthOf(tally: TransferTally, sinceSeq: number): Truth {
   for (const { read, moved, not } of groups) {
     pairs.push([moved, read], [moved, moved + not]);
     notMoved.add(not);
+  }
+  if (bookRows !== null) {
+    // Строки книги известны: допустимы только они и итог последнего (не замещённого) вызова.
+    const last = calls.at(-1);
+    pairs.length = 0;
+    pairs.push([bookRows, bookRows], [bookRows, bookRows + tally.notTransferred]);
+    if (last !== undefined) pairs.push([last.transferred, last.rowsRead]);
   }
   return { pairs, notMoved, reasons: tally.reasons ?? [], open: calls.at(-1)?.open === true };
 }
@@ -156,8 +174,9 @@ export function mismatchOf(
   text: string,
   tally: TransferTally,
   sinceSeq: number,
+  bookRows: number | null = null,
 ): string | undefined {
-  const truth = truthOf(tally, sinceSeq);
+  const truth = truthOf(tally, sinceSeq, bookRows);
   for (const sentence of sentencesOf(text)) {
     if (!truth.open && rowsPairWrong(sentence, truth)) return 'rows';
     if (notMovedWrong(sentence, truth)) return 'not_moved';
@@ -172,12 +191,17 @@ export function mismatchOf(
 }
 
 /** Сводка кода: числа и причины из журнала переноса. */
-export function summaryOf(tally: TransferTally): string {
-  const head = `Перенесено ${tally.transferred} из ${tally.rowsRead} строк источника`;
-  if (tally.notTransferred === 0) return `${head}, пропусков нет.`;
+export function summaryOf(tally: TransferTally, bookRows: number | null = null): string {
+  const last = tally.calls?.at(-1);
+  // Строки книги, а не сумма попыток: повтор переноса перезаписывает те же строки.
+  const moved = bookRows ?? tally.transferred;
+  const read = bookRows === null ? tally.rowsRead : bookRows + (last?.notTransferred ?? 0);
+  const head = `Перенесено ${moved} из ${read} строк источника`;
+  const not = bookRows === null ? tally.notTransferred : (last?.notTransferred ?? 0);
+  if (not === 0) return `${head}, пропусков нет.`;
   const reasons = (tally.reasons ?? []).slice(0, 5).join('; ');
   const tail = reasons === '' ? '.' : `: ${reasons}.`;
-  return `${head}, не перенесено ${tally.notTransferred}${tail}`;
+  return `${head}, не перенесено ${not}${tail}`;
 }
 
 function isEmployeeTurn(options: AgentRunOptions | undefined): boolean {
@@ -195,12 +219,12 @@ function covers(spec: AgentRunSpec, options: AgentRunOptions | undefined): boole
 }
 
 /** Итог хода с проверкой: при расхождении с книгой вместо текста модели - сводка кода. */
-function checked(
+async function checked(
   spec: AgentRunSpec,
   threadId: string,
   result: AgentRunResult,
   sinceSeq: number,
-): AgentRunResult {
+): Promise<AgentRunResult> {
   try {
     if (result.status !== 'completed') return result;
     const id = workbookOfThread(threadId);
@@ -208,10 +232,12 @@ function checked(
     if (tally === undefined || (tally.calls ?? []).every((call) => call.seq <= sinceSeq)) {
       return result;
     }
-    const kind = mismatchOf(result.output, tally, sinceSeq);
+    const rows = await current.bookRows?.(threadId).catch(() => null);
+    const bookRows = rows ?? null;
+    const kind = mismatchOf(result.output, tally, sinceSeq, bookRows);
     if (kind === undefined) return result;
     current.log?.(FINAL_NUMBERS_REPLACED_EVENT, { agent: spec.id, kind });
-    return { ...result, output: summaryOf(tally) };
+    return { ...result, output: summaryOf(tally, bookRows) };
   } catch {
     // Сверка вторична: при сбое уходит ответ модели, как раньше.
     return result;
@@ -236,7 +262,7 @@ export async function* guardedStream(
         continue;
       }
       if (event.type === 'done') {
-        const result = checked(spec, threadId, event.result, sinceSeq);
+        const result = await checked(spec, threadId, event.result, sinceSeq);
         if (result.output === event.result.output) yield* held;
         else yield { type: 'text_delta', text: result.output };
         held.length = 0;
@@ -267,7 +293,12 @@ function install(): void {
   ): Promise<AgentRunResult> {
     if (!covers(spec, options)) return run.call(this, spec, threadId, input, options);
     const sinceSeq = transferSeq();
-    return checked(spec, threadId, await run.call(this, spec, threadId, input, options), sinceSeq);
+    return await checked(
+      spec,
+      threadId,
+      await run.call(this, spec, threadId, input, options),
+      sinceSeq,
+    );
   };
   proto.stream = function numbersGuardedStream(
     this: AgentRuntime,
@@ -287,5 +318,6 @@ export function configureFinalNumbersGuard(options: GuardOptions): void {
   current.enabled = options.enabled;
   current.agentId = options.agentId;
   current.log = options.log;
+  current.bookRows = options.bookRows;
   install();
 }

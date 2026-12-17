@@ -274,3 +274,42 @@ describe('поток охраны', () => {
     }
   });
 });
+
+describe('повторы переноса (retry): сверка с числом строк книги', () => {
+  const retried = (): TransferTally =>
+    tallyWith(
+      { rowsRead: 6, rowsTransferred: 6, rowsNotTransferred: 0 },
+      { rowsRead: 20, rowsTransferred: 20, rowsNotTransferred: 0 },
+    );
+
+  test('«6 из 6» замещённой попытки не проходит при 20 строках в книге', () => {
+    const tally = retried();
+    expect(mismatchOf('Перенесено 6 из 6 строк.', tally, 0, 20)).toBe('rows');
+    expect(mismatchOf('Перенесено 20 из 20 строк.', tally, 0, 20)).toBeUndefined();
+  });
+
+  test('сводка берёт строки книги, а не сумму попыток', () => {
+    expect(summaryOf(retried(), 20)).toBe('Перенесено 20 из 20 строк источника, пропусков нет.');
+  });
+
+  test('без числа строк книги работает прежняя сверка', () => {
+    expect(mismatchOf('Перенесено 6 из 6 строк.', retried(), 0)).toBeUndefined();
+  });
+
+  test('run: итог с числом попытки заменяется сводкой 20 из 20', async () => {
+    configureFinalNumbersGuard({
+      enabled: true,
+      agentId: AGENT_ID,
+      log: (event, fields = {}) => entries.push({ event, fields }),
+      bookRows: async () => 20,
+    });
+    // Первая попытка (6 строк) замещена повтором в этом же ходе (20 строк).
+    noteTransfer(BOOK, { rowsRead: 6, rowsTransferred: 6, rowsNotTransferred: 0 });
+    const { runtime, spec } = scriptedRuntime(declaration, {}, [
+      callTool('c0', 'transferTemplateRows', { id: BOOK }),
+      say('Готово. Перенесено 6 из 6 строк.'),
+    ]);
+    const result = await runtime.run(spec, THREAD, 'перенеси');
+    expect(result.output).toBe('Перенесено 20 из 20 строк источника, пропусков нет.');
+  });
+});
