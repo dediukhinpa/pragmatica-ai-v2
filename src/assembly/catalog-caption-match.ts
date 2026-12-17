@@ -37,6 +37,8 @@ const SOLID_TOP_INSET = 2;
 const SOLID_BOTTOM_INSET = 1;
 /** Пересечение областей меньше этой площади (пункты в квадрате) считается касанием. */
 const OVERLAP_EPSILON = 1;
+/** Области пересекаются, если общая часть больше этой доли меньшей из двух. */
+const OVERLAP_MAX_SHARE = 0.15;
 const QUOTE = /[«"]\s*([^»"]+?)\s*[»"]/u;
 const QUOTE_ALL = /[«"]\s*([^»"]+?)\s*[»"]/gu;
 const OPEN_QUOTE = /[«"]/u;
@@ -362,7 +364,10 @@ export function crossingRegions(regions: readonly Box[]): Set<number> {
   const crossing = new Set<number>();
   regions.forEach((a, i) => {
     regions.forEach((b, j) => {
-      if (j <= i || overlapArea(a, b) <= OVERLAP_EPSILON) return;
+      const common = overlapArea(a, b);
+      const smaller = Math.min(widthOf(a) * heightOf(a), widthOf(b) * heightOf(b));
+      // Рамки соседних фото на сплошной вёрстке заходят друг на друга краями: это не чужое фото.
+      if (j <= i || common <= OVERLAP_EPSILON || common <= smaller * OVERLAP_MAX_SHARE) return;
       crossing.add(i);
       crossing.add(j);
     });

@@ -209,15 +209,20 @@ export async function cropCatalogPhotos(
         source: sourceOf.get(match.caption.page) ?? 0,
       });
     }
-    // Области одной страницы не должны пересекаться: иначе непонятно, чьё это фото.
-    const byPage = new Map<number, number[]>();
+    // Области одной страницы не должны пересекаться: иначе непонятно, чьё это фото. Несколько
+    // ячеек с одной подписью дают одну и ту же область - это не пересечение разных подписей.
+    const byPage = new Map<number, Map<string, number[]>>();
     planned.forEach((entry, index) => {
-      byPage.set(entry.page, [...(byPage.get(entry.page) ?? []), index]);
+      const boxes = byPage.get(entry.page) ?? new Map<string, number[]>();
+      const same = boxes.get(JSON.stringify(entry.box)) ?? [];
+      boxes.set(JSON.stringify(entry.box), [...same, index]);
+      byPage.set(entry.page, boxes);
     });
     const dropped = new Set<number>();
-    for (const indexes of byPage.values()) {
-      const crossing = crossingRegions(indexes.map((index) => planned[index]?.box as Box));
-      crossing.forEach((at) => dropped.add(indexes[at] ?? -1));
+    for (const boxes of byPage.values()) {
+      const groups = [...boxes.values()];
+      const crossing = crossingRegions(groups.map((group) => planned[group[0] ?? -1]?.box as Box));
+      crossing.forEach((at) => (groups[at] ?? []).forEach((index) => dropped.add(index)));
     }
     const kept = planned.filter((_, index) => !dropped.has(index));
     for (const index of dropped) {
@@ -230,11 +235,15 @@ export async function cropCatalogPhotos(
       const part = layout.sources[source];
       const mine = kept.filter((entry) => entry.source === source);
       if (part === undefined || mine.length === 0) continue;
-      const regions = mine.map((entry) =>
-        cropRegionOf(entry.item.key, part.pages.indexOf(entry.page) + 1, entry.box),
-      );
+      // Идентификатор области короткий: сервис ограничивает его длину, а название бывает длинным.
+      const keyOf = new Map<string, string>();
+      const regions = mine.map((entry, index) => {
+        const id = `r${source}-${index}`;
+        keyOf.set(id, entry.item.key);
+        return cropRegionOf(id, part.pages.indexOf(entry.page) + 1, entry.box);
+      });
       for (const crop of await cropAll(port, part, regions, signal, budget)) {
-        crops.set(crop.id, crop);
+        crops.set(keyOf.get(crop.id) ?? crop.id, crop);
       }
     }
     return finish(items, kept, crops, notFound, warnings);
@@ -246,6 +255,11 @@ export async function cropCatalogPhotos(
   }
 }
 
+/** Те же байты: два названия, различающиеся регистром, у одной подписи - одно фото. */
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
 /** Фото в ответ: проверка вырезок, имена файлов, позиции без фото с причинами. */
 function finish(
   items: readonly CatalogCropItem[],
@@ -255,7 +269,7 @@ function finish(
   warnings: string[],
 ): CatalogCropOutcome {
   const photos: { key: string; fileName: string; bytes: Uint8Array }[] = [];
-  const names = new Map<string, string>();
+  const names = new Map<string, Uint8Array>();
   for (const { item } of kept) {
     const crop = crops.get(item.key);
     const fileName = photoFileNameOf(item.name);
@@ -269,10 +283,10 @@ function finish(
       Math.min(crop.width, crop.height) < CROP_PHOTO_MIN_SIDE_PX
     ) {
       notFound.set(item.key, 'вырезка не годится как фото');
-    } else if (taken !== undefined && taken !== item.name) {
+    } else if (taken !== undefined && !sameBytes(taken, crop.bytes)) {
       notFound.set(item.key, 'название совпадает с другим по имени файла');
     } else {
-      names.set(fileName.toLowerCase(), item.name);
+      names.set(fileName.toLowerCase(), crop.bytes);
       photos.push({ key: item.key, fileName, bytes: crop.bytes });
     }
   }
