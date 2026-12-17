@@ -156,14 +156,12 @@ describe('extractCatalogPhotos', () => {
     expect(zipNames(files[0]?.content ?? new Uint8Array())).toEqual(['AB-100.png', 'CD-200.jpg']);
   });
 
-  test('допфото получают суффиксы -1, -2, а слоты совпадают с колонками', async () => {
+  test('картинки без подписи подряд не становятся допфото (привязки по порядку нет)', async () => {
     const t = 'AB-100 [[IMAGE:1]] [[IMAGE:2]] [[IMAGE:3]]';
     const images = [png(SIDE), png(SIDE + 1), png(SIDE + 2)].map((bytes) => ({ bytes }));
     const { out } = await run(t, images, ['AB-100']);
     expect(out.found[0]?.photos.map((p) => `${p.slot}:${p.fileName}`)).toEqual([
       'Основное фото:AB-100.png',
-      'Допфото 1:AB-100-1.png',
-      'Допфото 2:AB-100-2.png',
     ]);
   });
 

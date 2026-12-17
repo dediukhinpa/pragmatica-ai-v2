@@ -189,9 +189,13 @@ export function buildDocumentParsers(
 export function catalogImageReaderOf(
   source: DocumentParser,
   pageSource?: PdfPageSource,
+  cropper?: CatalogImageReader['cropByCaptions'],
 ): CatalogImageReader | undefined {
   if (!(source instanceof HttpDocumentParser)) return undefined;
   const parse = (fileName: string, content: Uint8Array) =>
     source.parseWithImages(fileName, content);
-  return { read: (name, bytes) => readCatalogImages(parse, name, bytes, pageSource) };
+  return {
+    read: (name, bytes) => readCatalogImages(parse, name, bytes, pageSource),
+    ...(cropper === undefined ? {} : { cropByCaptions: cropper }),
+  };
 }

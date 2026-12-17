@@ -149,7 +149,9 @@ import {
   type SupplierCardsRuntime,
 } from '../runtime';
 import { wireChatAttachments } from './chat-attachments';
+import { cropByCaptionsOf } from './catalog-photo-cropper';
 import { buildDocumentParsers, catalogImageReaderOf } from './document-parsers';
+import { HttpPdfLayoutClient } from './pdf-layout-client';
 import { attachModelAdapters } from './model-adapters';
 import { supplierTemplateLoader } from './supplier-template-loader';
 import { blankWorkbookReads } from '../template-blank';
@@ -494,7 +496,18 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // файлы сотрудников и кэш разбора), а не своим: источник и разбор не дублируются.
   siteExport.priceSources = prices;
   // Фото из PDF-каталога: картинки берёт тот же сервис документов, что читает файлы.
-  siteExport.catalogImages = catalogImageReaderOf(services.parser);
+  siteExport.catalogImages = catalogImageReaderOf(
+    services.parser,
+    undefined,
+    // Задача .63: фото вырезкой по координатам подписей; маршрут недоступен - прежняя нарезка.
+    cropByCaptionsOf(
+      new HttpPdfLayoutClient({
+        baseUrl: config.documents.baseUrl,
+        // Причина без имени и содержимого файла: ПДн в журнал не попадают.
+        onFailure: (reason) => services.log('catalog_photo_crop_unavailable', { reason }),
+      }),
+    ),
+  );
   // Фото с сайта: загрузчик на каждый вызов инструмента (счётчики и паузы живут в нём).
   siteExport.sitePhotos = () => createSitePhotoFetcher();
   const mailConnected = isMailConnected(ctx);
