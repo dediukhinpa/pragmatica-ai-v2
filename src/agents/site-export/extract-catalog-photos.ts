@@ -600,30 +600,68 @@ export interface CollectOptions {
 /** Причина для второй позиции с тем же артикулом, но другим названием. */
 export const DUPLICATE_SKU_REASON = 'артикул совпадает с другим товаром: файл не перезаписан';
 
+/** Название для сравнения: регистр, ё, пробелы (в том числе неразрывные) и виды кавычек. */
+function nameForCompare(name: string | undefined): string {
+  return (name ?? '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[«»„“”"]/g, '"')
+    .replace(/[\s\u00A0]+/g, ' ')
+    .trim();
+}
+
+interface SkuNamed {
+  sku?: string | undefined;
+  name?: string | undefined;
+}
+
 /**
- * Позиции с одним артикулом и разными названиями - разные товары под одним именем файла: первая
- * остаётся, вторая и далее выходят из подбора и честно попадают в «не найдено» с предупреждением.
+ * Одна проверка дубля артикула на оба пути (вырезка и авто-фото). Ключ - основа имени файла по
+ * артикулу без регистра (`articleBaseOf`): штрихкод и негодный артикул ключа не дают (файл
+ * называется по названию, перезаписи нет). Первое непустое название задаёт товар; позиция с
+ * тем же артикулом и другим названием - дубль: она выходит из подбора, в «не найдено» идёт с
+ * причиной (одна запись на пару «артикул + название»). Строка без названия ничего не замораживает.
  */
-function splitDuplicateSkus(items: readonly Item[]): {
-  items: Item[];
-  duplicates: { label: string; reason: string }[];
-} {
+export function splitDuplicateSkus<T extends SkuNamed>(
+  items: readonly T[],
+): { items: T[]; duplicates: { label: string; reason: string }[] } {
   const firstName = new Map<string, string>();
-  const kept: Item[] = [];
-  const duplicates: { label: string; reason: string }[] = [];
+  const spelling = new Map<string, string>();
+  const kept: T[] = [];
+  const duplicates = new Map<string, { label: string; reason: string }>();
   for (const item of items) {
-    const name = (item.name ?? '').trim();
-    const first = item.sku === undefined ? undefined : firstName.get(item.sku.toLowerCase());
-    if (item.sku !== undefined && first === undefined) firstName.set(item.sku.toLowerCase(), name);
-    const other =
-      first !== undefined && name !== '' && first !== '' && first.toLowerCase() !== name.toLowerCase();
-    if (other) {
-      duplicates.push({ label: `${item.sku ?? ''} (${name})`, reason: DUPLICATE_SKU_REASON });
+    const skuKey = articleBaseOf(item.sku)?.toLowerCase();
+    const name = nameForCompare(item.name);
+    const first = skuKey === undefined ? undefined : firstName.get(skuKey);
+    if (skuKey !== undefined && name !== '' && (first === undefined || first === '')) {
+      firstName.set(skuKey, name);
+    } else if (skuKey !== undefined && first === undefined) {
+      firstName.set(skuKey, '');
+    }
+    const known = skuKey === undefined ? undefined : firstName.get(skuKey);
+    if (skuKey !== undefined && name !== '' && known !== undefined && known !== name) {
+      const label = `${item.sku ?? ''} (${(item.name ?? '').trim()})`;
+      duplicates.set(`${skuKey}|${name}`, { label, reason: DUPLICATE_SKU_REASON });
     } else {
-      kept.push(item);
+      // Тот же артикул в другом регистре - та же позиция: пишется как в первой строке.
+      const canonical = skuKey === undefined ? undefined : spelling.get(skuKey) ?? item.sku;
+      if (skuKey !== undefined && canonical !== undefined) spelling.set(skuKey, canonical);
+      const same = canonical === undefined || canonical === item.sku;
+      kept.push(same ? item : { ...item, sku: canonical });
     }
   }
-  return { items: kept, duplicates };
+  return { items: kept, duplicates: [...duplicates.values()] };
+}
+
+/**
+ * Позиция без «артикула», который артикулом не является (штрихкод): ключ - название, иначе
+ * варианты с одним штрихкодом слились бы в одну позицию. Без названия остаётся как есть.
+ */
+export function withoutBarcodeSku<T extends SkuNamed>(item: T): T {
+  if (item.sku === undefined || articleBaseOf(item.sku) !== undefined) return item;
+  if ((item.name ?? '').trim() === '') return item;
+  const { sku: _barcode, ...rest } = item;
+  return rest as T;
 }
 
 /** Подобрать фото позиций из PDF каталога (и с сайта по ссылке из прайса); ничего не отправляет. */
@@ -636,7 +674,7 @@ export async function collectCatalogPhotos(
   const maxPhotos = options.maxPhotos ?? CATALOG_PHOTOS_MAX;
   const opened = await openCatalogFile(deps, context, input);
   if ('status' in opened) return opened;
-  const split = splitDuplicateSkus(input.items);
+  const split = splitDuplicateSkus(input.items.map(withoutBarcodeSku));
   const itemsOf = split.items;
   const reader = deps.catalogImages;
   if (reader === undefined) return refused('Чтение картинок каталога не подключено.');
@@ -776,7 +814,9 @@ export async function collectCatalogPhotos(
   for (const file of files) {
     const lower = file.name.toLowerCase();
     if (seenNames.has(lower)) {
-      readWarnings.push(`${file.name}: имя файла у двух позиций одно, второй добавлен суффикс (_2).`);
+      readWarnings.push(
+        `${file.name}: имя файла у двух позиций одно, второй добавлен суффикс (_2).`,
+      );
     }
     seenNames.add(lower);
   }

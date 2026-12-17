@@ -6,6 +6,8 @@ import {
   collectCatalogPhotos,
   DUPLICATE_SKU_REASON,
   distinctNames,
+  splitDuplicateSkus,
+  withoutBarcodeSku,
   itemKey,
   pdfNamesOf,
   sendCatalogZip,
@@ -97,16 +99,9 @@ export async function autoCatalogPhotos(
   const itemOfKey = new Map<string, RowItem>();
   // Один артикул у товаров с разными названиями: фото первого чужому не отдаётся (ложная
   // привязка хуже пропуска), остальные строки идут в «не найдено» с причиной.
-  const nameOfKey = new Map<string, string>();
-  const duplicates: string[] = [];
-  for (const row of pending) {
-    const rowName = (row.name ?? '').trim().toLowerCase();
-    const known = row.sku === undefined ? undefined : nameOfKey.get(itemKey({ sku: row.sku }));
-    if (row.sku !== undefined && known === undefined) nameOfKey.set(row.sku, rowName);
-    if (known !== undefined && known !== '' && rowName !== '' && known !== rowName) {
-      duplicates.push(`${row.sku ?? ''} (${(row.name ?? '').trim()})`);
-      continue;
-    }
+  const split = splitDuplicateSkus(pending.map(withoutBarcodeSku));
+  const duplicates = split.duplicates.map((entry) => entry.label);
+  for (const row of split.items) {
     const item = {
       ...(row.sku === undefined ? {} : { sku: row.sku }),
       ...(row.name === undefined ? {} : { name: row.name }),
@@ -116,6 +111,12 @@ export async function autoCatalogPhotos(
       rowsOf.set(key, []);
       items.push(item);
       itemOfKey.set(key, row);
+    } else {
+      // Первая строка без названия, следующая с названием: название берётся у той, где оно есть.
+      const known = items.find((entry) => itemKey(entry) === key);
+      if (known !== undefined && (known.name ?? '').trim() === '' && item.name !== undefined) {
+        known.name = item.name;
+      }
     }
     rowsOf.get(key)?.push(row.row);
   }
@@ -233,7 +234,12 @@ export async function autoCatalogPhotos(
       notFound: notFoundLabels,
       zipFiles,
       message:
-        photosSummaryLine(items.length + duplicates.length, found.length, notFoundDetailed, zipFiles) +
+        photosSummaryLine(
+          items.length + duplicates.length,
+          found.length,
+          notFoundDetailed,
+          zipFiles,
+        ) +
         [...new Set(runs.flatMap((run) => run.readWarnings))].map((text) => ` ${text}`).join(''),
       workbook,
     };

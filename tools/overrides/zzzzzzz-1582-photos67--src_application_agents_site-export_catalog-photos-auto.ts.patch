@@ -1,33 +1,43 @@
 --- src/application/agents/site-export/catalog-photos-auto.ts
 +++ src/application/agents/site-export/catalog-photos-auto.ts
-@@ -4,6 +4,7 @@
+@@ -4,7 +4,10 @@
  import type { SiteExportDeps } from './deps';
  import {
    collectCatalogPhotos,
 +  DUPLICATE_SKU_REASON,
    distinctNames,
++  splitDuplicateSkus,
++  withoutBarcodeSku,
    itemKey,
    pdfNamesOf,
-@@ -94,7 +95,18 @@
+   sendCatalogZip,
+@@ -94,7 +97,11 @@
    const rowsOf = new Map<string, number[]>();
    const items: { sku?: string; name?: string }[] = [];
    const itemOfKey = new Map<string, RowItem>();
+-  for (const row of pending) {
 +  // Один артикул у товаров с разными названиями: фото первого чужому не отдаётся (ложная
 +  // привязка хуже пропуска), остальные строки идут в «не найдено» с причиной.
-+  const nameOfKey = new Map<string, string>();
-+  const duplicates: string[] = [];
-   for (const row of pending) {
-+    const rowName = (row.name ?? '').trim().toLowerCase();
-+    const known = row.sku === undefined ? undefined : nameOfKey.get(itemKey({ sku: row.sku }));
-+    if (row.sku !== undefined && known === undefined) nameOfKey.set(row.sku, rowName);
-+    if (known !== undefined && known !== '' && rowName !== '' && known !== rowName) {
-+      duplicates.push(`${row.sku ?? ''} (${(row.name ?? '').trim()})`);
-+      continue;
-+    }
++  const split = splitDuplicateSkus(pending.map(withoutBarcodeSku));
++  const duplicates = split.duplicates.map((entry) => entry.label);
++  for (const row of split.items) {
      const item = {
        ...(row.sku === undefined ? {} : { sku: row.sku }),
        ...(row.name === undefined ? {} : { name: row.name }),
-@@ -155,10 +167,14 @@
+@@ -104,6 +111,12 @@
+       rowsOf.set(key, []);
+       items.push(item);
+       itemOfKey.set(key, row);
++    } else {
++      // Первая строка без названия, следующая с названием: название берётся у той, где оно есть.
++      const known = items.find((entry) => itemKey(entry) === key);
++      if (known !== undefined && (known.name ?? '').trim() === '' && item.name !== undefined) {
++        known.name = item.name;
++      }
+     }
+     rowsOf.get(key)?.push(row.row);
+   }
+@@ -155,10 +168,14 @@
      for (const run of [...runs].reverse()) {
        for (const entry of run.notFound) reasonOf.set(entry.sku, entry.reason);
      }
@@ -46,7 +56,7 @@
      const edits = photoEdits(structure, slots, rowsOf, found, notFoundKeys, loaded.record.written);
      let workbook: LoadedWorkbook | undefined;
      if (edits.length > 0) {
-@@ -212,12 +228,12 @@
+@@ -212,12 +229,17 @@
      });
      return {
        status: merged.length === 0 ? 'none_found' : 'sent',
@@ -57,7 +67,12 @@
        zipFiles,
        message:
 -        photosSummaryLine(items.length, found.length, notFoundDetailed, zipFiles) +
-+        photosSummaryLine(items.length + duplicates.length, found.length, notFoundDetailed, zipFiles) +
++        photosSummaryLine(
++          items.length + duplicates.length,
++          found.length,
++          notFoundDetailed,
++          zipFiles,
++        ) +
          [...new Set(runs.flatMap((run) => run.readWarnings))].map((text) => ` ${text}`).join(''),
        workbook,
      };

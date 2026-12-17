@@ -11,6 +11,7 @@ import {
   readCentralEntries,
   readEndOfCentralDirectory,
 } from '../../src/outgoing-guard-common';
+import { splitDuplicateSkus } from '../../src/agents/site-export/extract-catalog-photos';
 import { articleBaseOf, namePhotos } from '../../src/agents/site-export/site-photo-names';
 import {
   CROP_PHOTO_MAX_BYTES,
@@ -191,6 +192,94 @@ describe('дубль артикула на пути инструмента', () 
     ]);
     expect(out.found).toHaveLength(1);
     expect(out.notFound).toHaveLength(0);
+  });
+});
+
+async function autoRun(table: string[][]) {
+  const parser = {
+    async parse() {
+      return {
+        text: '', tables: [table], needsOcr: false, hasHiddenContent: false,
+        hiddenSheets: [], truncated: false, warnings: [],
+      };
+    },
+  } as unknown as DocumentParser;
+  const world = await buildTemplateWorld();
+  world.deps.parser = parser;
+  world.deps.catalogImages = {
+    read: async () => ({ text: '', images: [] }),
+    cropByCaptions: cropByCaptionsOf(portOf()),
+  };
+  world.setChatFile('прайс.csv', new Uint8Array([1]));
+  const { workbookId = '' } = await prepareCleanTemplate.execute({}, world.deps, world.ctx);
+  await transferTemplateRows.execute(
+    {
+      workbookId, file: 'прайс.csv', tableIndex: 0, headerRows: 1, overwrite: false,
+      requestedByEmployee: false, stampManager: true,
+      mapping: [{ from: 'Наименование', to: 'Название' }, { from: 'Артикул', to: 'Артикул' }],
+    },
+    world.deps,
+    world.ctx,
+  );
+  world.setChatFile('Каталог.pdf', new Uint8Array([1]));
+  const sent = await sendTemplateFile.execute({ workbookId }, world.deps, world.ctxOf('op-send'));
+  const loaded = await loadWorkbook(world.deps, workbookId);
+  const model = JSON.parse(new TextDecoder().decode(loaded.bytes)) as {
+    cells: Record<string, Record<string, string>>;
+  };
+  const sheet = model.cells[SHEET_MAIN] ?? {};
+  return { sent, photoCells: [12, 13, 14, 15].map((row) => sheet[`J${row}`]) };
+}
+
+describe('дубль артикула: общая проверка на оба пути', () => {
+  const HEAD = ['Наименование', 'Артикул'];
+
+  test('одинаковый штрихкод у двух вариантов: оба по названию, ничего не теряется', async () => {
+    const { sent, photoCells } = await autoRun([
+      HEAD,
+      ['Чайная пара «Лилия»', '4610093055793'],
+      ['Чайная пара «Орхидея»', '4610093055793'],
+    ]);
+    expect(sent.photos).toMatchObject({ requested: 2, found: 2, notFound: [] });
+    expect(photoCells.slice(0, 2)).toEqual([
+      'Чайная пара «Лилия».jpg',
+      'Чайная пара «Орхидея».jpg',
+    ]);
+  });
+
+  test('первая строка без названия не замораживает проверку: B первая, C дубль', async () => {
+    const { sent, photoCells } = await autoRun([
+      HEAD,
+      ['', '104-1010'],
+      ['Чайная пара «Лилия»', '104-1010'],
+      ['Чайная пара «Орхидея»', '104-1010'],
+    ]);
+    expect(sent.photos?.notFound.join('\n')).toContain('Орхидея');
+    expect(sent.photos?.message).toContain('артикул совпадает с другим товаром');
+    expect(photoCells[2]).toBeUndefined();
+  });
+
+  test('регистр, nbsp, кавычки - не дубль; чужая дважды - одна запись', async () => {
+    const { sent } = await autoRun([
+      HEAD,
+      ['Чайная пара «Лилия»', '104-1010a'],
+      ['чайная\u00A0пара "лилия"', '104-1010A'],
+      ['Чайная пара «Орхидея»', '104-1010A'],
+      ['Чайная пара «Орхидея»', '104-1010a'],
+    ]);
+    expect(sent.photos?.notFound).toHaveLength(1);
+    expect(sent.photos).toMatchObject({ requested: 2, found: 1 });
+  });
+
+  test('сравнение названий: ё/е и виды кавычек', () => {
+    const rows = [
+      { sku: 'A-1', name: 'Мёд «Липа»' },
+      { sku: 'a-1', name: 'мед "липа"' },
+      { sku: 'A-1', name: 'Мёд «Гречка»' },
+    ];
+    const out = splitDuplicateSkus(rows);
+    expect(out.items).toHaveLength(2);
+    expect(out.duplicates.map((d) => d.label)).toEqual(['A-1 (Мёд «Гречка»)']);
   });
 });
 
