@@ -36,6 +36,11 @@ const PERCENT = 100;
 const MAX_PERCENT = 1000;
 /** Знаков после запятой не больше этого: длинный «хвост» в ячейке - артефакт разбора. */
 const MAX_PRICE_DECIMALS = 4;
+/** Режимы округления до кратного шага: вверх, вниз, к ближайшему (жалоба 18, 17.12). */
+const ROUND_MODES = ['up', 'down', 'nearest'] as const;
+type RoundMode = (typeof ROUND_MODES)[number];
+/** Точность сравнения долей шага: убирает хвост двоичной дроби (1357,4 / 50 и т.п.). */
+const STEP_EPSILON = 1e-9;
 /** Сколько пропущенных ячеек перечисляем агенту (остальные только числом). */
 const MAX_SKIPPED_LISTED = 50;
 /** Сколько названий шапки показываем в вопросе о неизвестном столбце. */
@@ -59,6 +64,8 @@ interface EditInput {
   fixed?: Array<z.infer<typeof fixedSchema>> | undefined;
   priceColumns?: string[] | undefined;
   decimals?: number | undefined;
+  roundStep?: number | undefined;
+  roundMode?: RoundMode | undefined;
 }
 
 const skippedSchema = z.object({
@@ -217,6 +224,19 @@ export function roundEditedPrice(value: number, decimals: number): number {
   return sign * rounded || 0;
 }
 
+/**
+ * Округление цены до кратного `step` (50, 100, 0,5): вверх, вниз или к ближайшему (половина - от
+ * нуля). Число шагов считается с отсечением двоичного хвоста, чтобы ровная цена не прыгала на шаг.
+ */
+export function roundToStep(value: number, step: number, mode: RoundMode): number {
+  const units = value / step;
+  const clean = Math.round(units / STEP_EPSILON) * STEP_EPSILON;
+  const whole = mode === 'up' ? Math.ceil(clean - STEP_EPSILON) : mode === 'down'
+    ? Math.floor(clean + STEP_EPSILON)
+    : Math.round(clean);
+  return roundEditedPrice(whole * step, MAX_PRICE_DECIMALS);
+}
+
 function sendKey(input: EditInput): string {
   const importId = stagingImportId(input.supplierId, input.fileHash);
   // decimals входит в хеш, только когда задан: ключи запросов без него остаются прежними
@@ -227,6 +247,7 @@ function sendKey(input: EditInput): string {
     input.fixed ?? null,
     input.priceColumns ?? null,
     ...(input.decimals === undefined ? [] : [input.decimals]),
+    ...(input.roundStep === undefined ? [] : [input.roundStep, input.roundMode ?? 'nearest']),
   ]);
   return `prices-edit-source:${importId}:${edit}`;
 }
@@ -398,12 +419,25 @@ function planEdits(
         const cellPlaces = decimalsOf(raw);
         const places = input.decimals ?? cellPlaces;
         // Фиксированная цена округляется, только если сотрудник назвал знаки (иначе как задана)
+        // Округление шагом («кратно 50 вверх») идёт после процента в том же проходе (жалоба 18)
+        const stepped = (value: number): number =>
+          input.roundStep === undefined
+            ? value
+            : roundToStep(value, input.roundStep, input.roundMode ?? 'nearest');
         const next =
           fixed === undefined
-            ? roundEditedPrice(cell.value * (1 + (input.percent ?? 0) / PERCENT), places)
-            : input.decimals === undefined
+            ? roundEditedPrice(stepped(cell.value * (1 + (input.percent ?? 0) / PERCENT)), places)
+            : input.decimals === undefined && input.roundStep === undefined
               ? fixed
-              : roundEditedPrice(fixed, input.decimals);
+              : roundEditedPrice(stepped(fixed), input.decimals ?? places);
+        if (input.roundStep !== undefined && next <= 0 && cell.value > 0) {
+          skipped.push({
+            position: key,
+            row: place.row,
+            reason: 'округление шагом дало 0: ячейка не менялась',
+          });
+          continue;
+        }
         if (next === cell.value) {
           skipped.push({ position: key, row: place.row, reason: 'цена не изменилась' });
           continue;
@@ -501,6 +535,9 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
     'по размеру: передайте совет из message сотруднику, исходный файл новой таблицей не подменять. ' +
     'Число знаков после запятой в новых ценах по умолчанию как в исходной ячейке; если ' +
     'сотрудник просит округлить («до 1 знака», «до целых»), передайте decimals (0-4). ' +
+    'Округление до кратного («до кратного 50», «до сотни вверх») - roundStep (50, 100) и ' +
+    'roundMode (up, down, nearest; без режима - к ближайшему) В ТОМ ЖЕ вызове после percent: ' +
+    'один файл с итоговыми ценами, отдельный файл или .txt с округлёнными не делать. ' +
     'Сообщайте сотруднику message и числа из ответа дословно: сколько изменено и что ' +
     'пропущено. Если сотрудник назвал столбцы цен ' +
     '(«оба», «опт», «розница») - передайте ВСЕ названные в priceColumns по шапке файла ' +
@@ -514,6 +551,8 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
     fixed: z.array(fixedSchema).max(MAX_EDITS).optional(),
     priceColumns: z.array(z.string().min(1)).max(MAX_PRICE_COLUMNS).optional(),
     decimals: z.number().int().min(0).max(MAX_PRICE_DECIMALS).optional(),
+    roundStep: z.number().positive().optional(),
+    roundMode: z.enum(ROUND_MODES).optional(),
   }),
   outputSchema: z.object({
     status: z.enum(STATUSES),
