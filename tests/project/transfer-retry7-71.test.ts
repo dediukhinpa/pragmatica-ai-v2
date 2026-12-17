@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { DocumentParser, ParsedDocument } from '@business-ai/core';
+import { sendTemplateFile } from '../../src/agents/site-export/send-template-file';
 import { prepareCleanTemplate } from '../../src/agents/site-export/prepare-clean-template';
 import { loadWorkbook, saveWorkbook } from '../../src/agents/site-export/template-store';
 import {
@@ -221,5 +222,31 @@ describe('retry7: семь переносов с плывущими параме
     const text = Object.values(cells).map(String).join('|');
     expect(text).not.toContain('Итого');
     expect(text).not.toContain('Коробка-книжка');
+  });
+
+  test('после retry7 без обрезки примеров файл уходит, строк 20', async () => {
+    const { world, workbookId, book, transfer } = await setup();
+    for (const extra of RETRY7) await transfer(extra);
+    expect(filledRows(await book())).toHaveLength(SETS);
+    const sent = await sendTemplateFile.execute({ workbookId }, world.deps, world.ctxOf('op-s'));
+    expect(sent.delivered).toBe(true);
+  });
+
+  test('порции 7-14 и 15 и дальше: 20 строк, файл уходит', async () => {
+    const { world, workbookId, book, transfer } = await setup();
+    await transfer({ headerRows: H, lastRow: 14 });
+    await transfer({ headerRows: H, firstRow: 15 });
+    expect(filledRows(await book())).toHaveLength(SETS);
+    const sent = await sendTemplateFile.execute({ workbookId }, world.deps, world.ctxOf('op-s'));
+    expect(sent.delivered).toBe(true);
+  });
+
+  test('явный startRow у новых строк при привязанных не теряется', async () => {
+    const { book, transfer } = await setup();
+    await transfer({ headerRows: H, lastRow: 14 });
+    await transfer({ headerRows: H, firstRow: 15, startRow: 40 });
+    const rows = filledRows(await book());
+    expect(rows).toContain(40);
+    expect(rows.filter((row) => row >= 40)).toHaveLength(SETS - 6);
   });
 });
