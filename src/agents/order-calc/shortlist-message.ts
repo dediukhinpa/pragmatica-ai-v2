@@ -290,6 +290,11 @@ export function shortlistTitleLines(label: string = DEFAULT_REQUEST_LABEL): stri
   return [bbBold('Шорт-лист поставщиков'), `Заявка: ${bbBold(label)}`];
 }
 
+/** Подтверждение отказа сотрудника: «Учёл: А, Б исключены.» (одно название - «исключён»). */
+export function excludedLine(names: readonly string[]): string {
+  return `Учёл: ${names.join(', ')} ${names.length === 1 ? 'исключён' : 'исключены'}.`;
+}
+
 /**
  * Шапка сообщения о шорт-листе: заголовок, название заявки и строка о числе сравнённых
  * кандидатов. Средней цены в ней нет (решение владельца 01.12.2026, п.6).
@@ -310,7 +315,7 @@ export function shortlistHeaderLines(
     // Отказы сотрудника по заявке: он видит, кого код убрал из подбора (order/60).
     ...(proposal.excludedNames === undefined || proposal.excludedNames.length === 0
       ? []
-      : [`Исключены по вашему отзыву: ${proposal.excludedNames.join(', ')}.`]),
+      : [excludedLine(proposal.excludedNames)]),
     ...(compared === undefined ? [] : [compared]),
   ];
 }

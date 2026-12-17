@@ -243,7 +243,7 @@ describe('отказы сотрудника: «1, 3, 5 - нет вязаных»
     expect(second.excluded?.length).toBe(2);
     const saved = await loadProposal(deps, requestId);
     const lines = shortlistHeaderLines(saved as NonNullable<typeof saved>).join('\n');
-    expect(lines).toContain('Исключены по вашему отзыву');
+    expect(lines).toContain('Учёл:');
   });
 
   test('отказ не трогает другую заявку, а названного сотрудником поставщика не отсеивает', async () => {
