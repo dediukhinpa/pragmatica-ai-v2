@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { readState, writeState } from '@business-ai/core';
-import type { AgentRunOptions, AgentRuntime, Clock, WorkflowStateStore } from '@business-ai/core';
+import type {
+  AgentRunOptions,
+  AgentRuntime,
+  ChatChannel,
+  ChatEvent,
+  Clock,
+  WorkflowStateStore,
+} from '@business-ai/core';
 import { employeeLineOf } from './turn-captions';
 
 /**
@@ -19,12 +26,23 @@ import { employeeLineOf } from './turn-captions';
 export const SITE_FILES_QUESTION = 'Файлы получил, что с ними сделать?';
 /** Ответ на следующие файлы серии: вопрос уже задан, второй не нужен. */
 export const SITE_FILES_MORE = 'Файл добавил. Жду, что с ними сделать.';
+/** Ответ на файлы, за которыми сразу идёт подпись: вопрос не нужен, задание придёт текстом. */
+export const SITE_FILES_ACK = 'Файлы получил, читаю задание.';
 /** Состояние «вопрос про файлы задан»: ключ - тред. */
 export const SITE_FILES_NAMESPACE = 'site-files-first.v1';
 const MS_PER_MINUTE = 60_000;
 const ASK_TTL_MINUTES = 30;
 /** Сколько ждём ответа на вопрос: дальше новый файл снова получает вопрос. */
 export const SITE_FILES_ASK_TTL_MS = ASK_TTL_MINUTES * MS_PER_MINUTE;
+/**
+ * Сколько ждём подпись того же сообщения перед вопросом. Платформа склеивает не больше трёх
+ * событий в ход, поэтому «3 файла + подпись» приходит ходом из одних файлов, а подпись - уже
+ * следующим ходом; адаптер портала отдаёт подпись сразу за файлами.
+ */
+export const SITE_CAPTION_WAIT_MS = 2_000;
+const CAPTION_POLL_MS = 50;
+/** Сколько пар «тред и сотрудник» помним для замера прихода подписи. */
+const INCOMING_TRACKED_MAX = 500;
 /** Сколько имён файлов называется в запросе хода. */
 const NAMES_LISTED_MAX = 20;
 
@@ -71,6 +89,81 @@ export interface SiteFilesFirstConfig {
   hasOpenTask(threadId: string): Promise<boolean>;
   /** Отпечаток выдач файла треда: меняется, когда сотруднику ушёл новый файл. */
   sendSignature(threadId: string): Promise<string>;
+  /** Сколько ждать подпись перед вопросом, мс; не задано - `SITE_CAPTION_WAIT_MS`. */
+  captionWaitMs?: number;
+}
+
+/** Последний файл и последний текст сотрудника в треде: порядковые номера приёма. */
+interface IncomingSeen {
+  fileSeq: number;
+  textSeq: number;
+}
+let incomingSeq = 0;
+const incomingSeen = new Map<string, IncomingSeen>();
+/** Сотрудник, приславший последний файл треда: его подпись ждём, чужой текст не в счёт. */
+const lastFileUser = new Map<string, string>();
+const seenKey = (threadId: string, userId: string): string => `${threadId}\u0000${userId}`;
+
+function trim(map: Map<string, unknown>): void {
+  if (map.size <= INCOMING_TRACKED_MAX) return;
+  const oldest = map.keys().next();
+  if (!oldest.done) map.delete(oldest.value);
+}
+
+/** Событие принято каналом (до очереди хода): запоминаем порядок файлов и текста. */
+export function noteSiteIncoming(event: ChatEvent): void {
+  if (event.kind !== 'file' && event.kind !== 'message') return;
+  const key = seenKey(event.threadId, event.userId);
+  const seen = incomingSeen.get(key) ?? { fileSeq: 0, textSeq: 0 };
+  incomingSeq += 1;
+  if (event.kind === 'file') {
+    seen.fileSeq = incomingSeq;
+    lastFileUser.set(event.threadId, event.userId);
+    trim(lastFileUser);
+  } else {
+    seen.textSeq = incomingSeq;
+  }
+  incomingSeen.delete(key);
+  incomingSeen.set(key, seen);
+  trim(incomingSeen);
+}
+
+const observedChannels = new WeakSet<ChatChannel>();
+
+/**
+ * Подписка на приём событий канала: ход по тексту стоит в очереди ЗА ходом из одних файлов,
+ * поэтому по ходам подпись не увидеть, а по приёму - можно. Платформа не меняется: обёртывается
+ * `onEvent` канала проекта до того, как насос подпишется. Повторный вызов ничего не делает.
+ */
+export function observeSiteIncoming(chat: ChatChannel): void {
+  if (observedChannels.has(chat)) return;
+  observedChannels.add(chat);
+  const original = chat.onEvent.bind(chat);
+  chat.onEvent = (handler) =>
+    original(async (event) => {
+      noteSiteIncoming(event);
+      return handler(event);
+    });
+}
+
+const sleepMs = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** За последним файлом треда принят текст того же сотрудника. */
+function captionSeen(threadId: string): boolean {
+  const user = lastFileUser.get(threadId);
+  const seen = user === undefined ? undefined : incomingSeen.get(seenKey(threadId, user));
+  return seen !== undefined && seen.textSeq > seen.fileSeq;
+}
+
+/** Подождать подпись того же сообщения: пришла - true; срок вышел - false (вопрос остаётся). */
+async function captionComing(config: SiteFilesFirstConfig, threadId: string): Promise<boolean> {
+  const waitMs = config.captionWaitMs ?? SITE_CAPTION_WAIT_MS;
+  const deadline = Date.now() + waitMs;
+  while (!captionSeen(threadId)) {
+    if (Date.now() >= deadline) return false;
+    await sleepMs(Math.min(CAPTION_POLL_MS, Math.max(1, deadline - Date.now())));
+  }
+  return true;
 }
 
 let current: SiteFilesFirstConfig | undefined;
@@ -291,6 +384,9 @@ async function decide(
     return { kind: 'pass', input };
   }
   const series = await seriesOf(config, threadId, []);
+  // Подпись того же сообщения приходит следом (платформа склеила не больше трёх событий):
+  // вопрос не нужен, файлы остаются в серии, а ход по тексту возьмёт их все.
+  const captionIsComing = await captionComing(config, threadId);
   await soft(() =>
     writeAsked(config, threadId, {
       at: config.clock.now().toISOString(),
@@ -299,5 +395,5 @@ async function decide(
       series: series.map((file) => file.key),
     }),
   );
-  return { kind: 'answer', text: SITE_FILES_QUESTION };
+  return { kind: 'answer', text: captionIsComing ? SITE_FILES_ACK : SITE_FILES_QUESTION };
 }

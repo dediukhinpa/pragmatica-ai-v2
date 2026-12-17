@@ -116,7 +116,7 @@ import { withMinpromtorgTools } from '../minpromtorg-tools';
 import { HttpPriceColumnClient } from '../price-column-client';
 import { PRICE_COLUMN_PROMPT } from '../price-column';
 import { configureTurnRuntimeWrap, installSiteFilesWrap } from './turn-runtime-wrap';
-import { configureSiteFilesFirst } from '../site-files-first';
+import { configureSiteFilesFirst, observeSiteIncoming } from '../site-files-first';
 import { hasOpenSiteTask, sendSignature } from '../site-open-task';
 import { CONTACT_VALUES_PROMPT } from '../contact-values-prompt';
 import { IMAGE_CAPABILITY_PROMPT } from './image-capability-prompt';
@@ -509,6 +509,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
       : undefined,
   );
   installSiteFilesWrap();
+  // Приём файлов и подписей виден до очереди ходов: по нему решается, нужен ли вопрос про файлы.
+  observeSiteIncoming(services.chat);
   wireWebAndMail(ctx, { prices, documents, orderCalc, siteExport }, webSearchLimiter);
   wireSiteExport(ctx, siteExport, files);
   wirePrices(ctx, prices);
