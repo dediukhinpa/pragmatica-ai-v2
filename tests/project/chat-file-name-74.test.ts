@@ -32,6 +32,17 @@ describe('имя файла чата исправляет код', () => {
     expect(resolveChatFileName([REAL, other], DISTORTED)).toBe(REAL);
   });
 
+  test('второй живой случай: «Прайс Ромашка» вместо «РОМАШКА»', () => {
+    const real = 'ПРАЙС подарочные наборы РОМАШКА 29.09.2026 (7).xlsx';
+    const asked = 'ПРАЙС подарочные наборы Прайс Ромашка 29.09.2026 (7).xlsx';
+    expect(resolveChatFileName([real], asked)).toBe(real);
+  });
+
+  test('единственный файл того же вида, но другой по словам: отказ, не чужой файл', () => {
+    const asked = 'ПРАЙС подарочные наборы CHOKODELIKA 29.09.2026 (7).xlsx';
+    expect(resolveChatFileName(['Копия прайс чайные пары.xlsx'], asked)).toBeUndefined();
+  });
+
   test('два похожих файла: отказ', () => {
     const near = 'ПРАЙС подарочные наборы CHOKODELIKA 29.09.2026 (8).xlsx';
     expect(resolveChatFileName([REAL, near], 'ПРАЙС подарочные наборы 29.09.2026.xlsx'))
