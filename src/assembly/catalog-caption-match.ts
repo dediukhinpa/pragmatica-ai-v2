@@ -225,10 +225,10 @@ export function matchCells(
   const titles = captions.map((caption) => normalizeTitle(caption.title));
   const claims = new Map<Caption, string[]>();
   for (const cell of cells) {
-    // Короткое название без кавычек (прайс) сравнивается целиком.
-    const wanted = normalizeTitle(QUOTE.exec(cell.name)?.[1] ?? cell.name);
+    const quoted = QUOTE.exec(cell.name)?.[1];
+    const wanted = normalizeTitle(quoted ?? '');
     if (wanted === '') {
-      result.set(cell.key, { status: 'not_found', reason: 'в названии нет текста' });
+      result.set(cell.key, { status: 'not_found', reason: 'в названии нет текста в кавычках' });
       continue;
     }
     let found = captions.filter(

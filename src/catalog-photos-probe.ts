@@ -162,12 +162,7 @@ export async function runCatalogProbe(
       print('в прайсе не найдены ни шапка, ни колонка названий по содержимому');
     }
   }
-  const catalogBytes = await deps.readFile(args.catalog);
-  if (items.length > 0 && deps.reader.cropByCaptions !== undefined) {
-    const done = await probeByCaptions(args, deps, items, catalogBytes, print);
-    if (done) return CATALOG_PROBE_EXIT_OK;
-  }
-  const read = await deps.reader.read(basename(args.catalog), catalogBytes);
+  const read = await deps.reader.read(basename(args.catalog), await deps.readFile(args.catalog));
   const plan = planCatalogPhotos(read, items);
   print(`каталог: ${basename(args.catalog)}; картинок: ${plan.images}`);
   for (const warning of read.warnings ?? []) print(`замечание: ${warning}`);
@@ -206,56 +201,6 @@ export async function runCatalogProbe(
     print(`без фото: ${shown}${rest > 0 ? `; ещё ${rest}` : ''}`);
   }
   return CATALOG_PROBE_EXIT_OK;
-}
-
-/**
- * Проба вырезки по координатам подписей (задача .63): те же названия из прайса, что уйдут в
- * `cropByCaptions` в боте, включая короткие названия без кавычек. `false` - вырезка недоступна
- * (причина выведена), проба продолжается прежней привязкой.
- */
-async function probeByCaptions(
-  args: CatalogProbeArgs,
-  deps: CatalogProbeDeps,
-  items: readonly ProbeItem[],
-  bytes: Uint8Array,
-  print: (line: string) => void,
-): Promise<boolean> {
-  const named = new Map<string, string>();
-  for (const item of items) {
-    if (item.name !== undefined) named.set(item.name, item.name);
-  }
-  if (named.size === 0 || deps.reader.cropByCaptions === undefined) return false;
-  const out = await deps.reader.cropByCaptions(
-    basename(args.catalog),
-    bytes,
-    [...named.values()].map((name) => ({ key: name, name })),
-  );
-  if (out.status === 'unavailable') {
-    print(`вырезка по координатам недоступна: ${out.reason}; прежняя привязка`);
-    return false;
-  }
-  print(`каталог: ${basename(args.catalog)}; вырезка по координатам подписей`);
-  for (const warning of out.warnings) print(`замечание: ${warning}`);
-  print(`позиций с названием: ${named.size}`);
-  print(`найдено фото: ${out.photos.length} из ${named.size}`);
-  print(`не найдено: ${out.notFound.length}`);
-  const reasons = new Map<string, number>();
-  for (const entry of out.notFound) {
-    const reason = entry.reason.replace(/\s*\(.*$/, '');
-    reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
-  }
-  for (const [reason, count] of reasons) print(`  ${count}: ${reason}`);
-  const shown = out.notFound.slice(0, NOT_FOUND_SHOWN).map((entry) => entry.key.slice(0, 80));
-  if (shown.length > 0) print(`без фото: ${shown.join('; ')}`);
-  let number = 0;
-  for (const photo of out.photos.slice(0, SAMPLES_SHOWN)) {
-    number += 1;
-    print(`пара ${number}: ${photo.key.slice(0, 80)} -> ${photo.fileName}`);
-    if (args.samplesDir !== undefined && deps.writeFile !== undefined) {
-      await deps.writeFile(`${args.samplesDir.replace(/\/+$/, '')}/${photo.fileName}`, photo.bytes);
-    }
-  }
-  return true;
 }
 
 /** Пары «позиция - фото»: первые найденные; файлы пишутся только при `--samples=`. */
