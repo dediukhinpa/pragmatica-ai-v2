@@ -108,7 +108,7 @@ ROUTE_ROWS=($'documents\tPOST\t/docx/pdf-layout\troute'
   $'documents\tPOST\t/docx/pdf-crop\troute')
 REFERENCE_SHA256=(
   "compose.yml=dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
-  "compat.env=754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d200"
+  "compat.env=754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"
   "compose.project.yml=9d5b75b5fb953334ff8a7859a79d1845b0aea700d9ce2e630c8f8fe518bb8623"
   "platform/compose.base.yml=ed95d9691bc30d286b5eba0d47d1645361d26c1a13f8aa1b7f722b82cb9dbf40"
   "platform/PLATFORM-VERSION=15cb9acbaf0e8594964047a1dfe206ea5706bdcee38a465ae3b2381fe9306eb0"
