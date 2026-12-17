@@ -11,7 +11,7 @@ import type {
 } from '@business-ai/core';
 import { isServiceRequestText } from '../agents/order-calc/digest-switch';
 import { workbookOfThread } from './model-failure-salvage';
-import { transferTallyOf } from './site-budget-guard';
+import { lastSendOf, transferTallyOf } from './site-budget-guard';
 
 /**
  * Страховка от итога инструмента без вызова инструмента (patch-154), для всех агентов.
@@ -605,7 +605,7 @@ function toolNamesOf(spec: AgentRunSpec): ReadonlySet<string> {
 const RETRY_LIMIT = 2;
 
 /** Граница сессии «после всей истории»: повтор видит только текущий запрос (в БД история цела). */
-const NO_HISTORY_TURN = Number.MAX_SAFE_INTEGER;
+export const NO_HISTORY_TURN = Number.MAX_SAFE_INTEGER;
 
 /**
  * Признаки по фактам хода: вложение этого хода («Сотрудник прислал … файл») либо явная просьба
@@ -615,13 +615,49 @@ const ATTACHED_RE = /(?:прислал\p{L}*|загрузил\p{L}*|прилож
 const FILE_ASK_RE =
   /(?:заполн|покаж|отправ|пришл|вышл|выдай|дай)\p{L}*[^.?!\n]{0,40}(?:файл|шаблон|таблиц|книг)/u;
 
-const FRESH_REQUEST_BLOCK: SystemContextBlock = {
+const FRESH_PREFIX =
+  'Прошлые итоги в истории чата («файл отправлен», числа позиций, готовые сводки) к ЭТОМУ ' +
+  'запросу не относятся';
+const FRESH_WITH_FILES: SystemContextBlock = {
   id: 'fresh_request',
   text:
-    'Прошлые итоги в истории чата («файл отправлен», числа позиций, готовые сводки) к ЭТОМУ ' +
-    'запросу не относятся: запрос и файлы этого хода новые. Начни с вызова инструмента; ' +
+    `${FRESH_PREFIX}: запрос и файлы этого хода новые. Начни с вызова инструмента; ` +
     'пересказывать и копировать прошлые итоги нельзя.',
 };
+const FRESH_NO_FILES: SystemContextBlock = {
+  id: 'fresh_request',
+  text:
+    `${FRESH_PREFIX}: сотрудник просит снова показать, отправить или заполнить файл. Начни с ` +
+    'вызова инструмента; пересказывать и копировать прошлые итоги нельзя.',
+};
+
+/** Ход файловый: вложение, просьба про файл или открытый перенос («продолжай»). */
+function isFileTurn(input: string, threadId: string): boolean {
+  const text = normalized(input);
+  if (ATTACHED_RE.test(text) || FILE_ASK_RE.test(text)) return true;
+  const bookId = workbookOfThread(threadId);
+  return bookId !== undefined && transferTallyOf(bookId)?.nextRow !== undefined;
+}
+
+/**
+ * Только эти семейства повторяются без истории (копирование прошлого итога «файл отправлен»,
+ * «шаблон не заполнен»); остальные (вопрос об остатке, контакты, поиск) зависят от контекста.
+ */
+const NO_HISTORY_FAMILIES = new Set(['action', 'template_refusal']);
+
+/**
+ * Повтор без истории только если: семейство action или template_refusal, в ходе не звался ни
+ * один инструмент и ход файловый. Иначе повтор с историей, как до патча 73.
+ */
+function dropHistoryOnRetry(
+  family: ToolSummaryFamily,
+  threadId: string,
+  input: string,
+): boolean {
+  if (!NO_HISTORY_FAMILIES.has(family.id)) return false;
+  if (calledIn(threadId).size > 0) return false;
+  return isFileTurn(input, threadId);
+}
 
 /** Первая попытка просьбы про файлы: системный блок «прошлые итоги не относятся». */
 function firstOptions(
@@ -630,12 +666,13 @@ function firstOptions(
 ): AgentRunOptions | undefined {
   const text = normalized(input);
   if (!ATTACHED_RE.test(text) && !FILE_ASK_RE.test(text)) return options;
+  const block = ATTACHED_RE.test(text) ? FRESH_WITH_FILES : FRESH_NO_FILES;
   const context = options?.context ?? {};
   return {
     ...options,
     context: {
       ...context,
-      systemContext: [...(context.systemContext ?? []), FRESH_REQUEST_BLOCK],
+      systemContext: [...(context.systemContext ?? []), block],
     },
   };
 }
@@ -670,6 +707,7 @@ async function factsBlock(
   runtime: unknown,
   threadId: string,
   input: string,
+  noHistory: boolean,
 ): Promise<SystemContextBlock> {
   const lines: string[] = [];
   try {
@@ -687,13 +725,20 @@ async function factsBlock(
   }
   const bookId = workbookOfThread(threadId);
   const tally = bookId === undefined ? undefined : transferTallyOf(bookId);
+  const sent = bookId === undefined ? undefined : lastSendOf(bookId);
+  if (sent !== undefined) {
+    lines.push(
+      'Последняя отправленная книга этого чата выдана сотруднику: открой её reopenLastWorkbook.',
+    );
+  }
   if (tally?.nextRow !== undefined) {
     lines.push(`Перенос прайса не закончен: продолжить со строки ${tally.nextRow} источника.`);
   }
   return {
     id: 'retry_facts',
     text:
-      'Повтор идёт без прошлых ответов бота (они могли быть неверны). Факты из кода. ' +
+      `${noHistory ? 'Повтор идёт без прошлых ответов бота (они могли быть неверны). ' : ''}` +
+      'Факты из кода. ' +
       `Текущая просьба сотрудника: ${input.trim().slice(0, FACT_UTTERANCE_CHARS * 2)}. ` +
       `${lines.join(' ')} Выполни ТЕКУЩУЮ просьбу инструментами.`,
   };
@@ -710,6 +755,7 @@ function forcedOptions(
   options: AgentRunOptions | undefined,
   family: ToolSummaryFamily,
   facts?: SystemContextBlock,
+  noHistory = false,
 ): AgentRunOptions {
   const block: SystemContextBlock = { id: `force_${family.id}`, text: family.forceText };
   const context = options?.context ?? {};
@@ -722,7 +768,7 @@ function forcedOptions(
         ...(facts === undefined ? [] : [facts]),
         ...(context.systemContext ?? []),
       ],
-      sessionStartTurn: NO_HISTORY_TURN,
+      ...(noHistory ? { sessionStartTurn: NO_HISTORY_TURN } : {}),
     },
   };
 }
@@ -745,7 +791,7 @@ async function* guardedStream(
   input: string,
   options: AgentRunOptions | undefined,
   open: (runOptions: AgentRunOptions | undefined) => AsyncIterable<AgentEvent>,
-  facts: () => Promise<SystemContextBlock | undefined> = async () => undefined,
+  facts: (noHistory: boolean) => Promise<SystemContextBlock | undefined> = async () => undefined,
 ): AsyncGenerator<AgentEvent> {
   openTurn(threadId);
   let family: ToolSummaryFamily | undefined;
@@ -764,11 +810,11 @@ async function* guardedStream(
   if (family === undefined) return;
   emit(family, 1);
   const onTopic = askedTopic(family, input, required);
-  const factBlock = await facts();
+  const noHistory = dropHistoryOnRetry(family, threadId, input);
+  const factBlock = await facts(noHistory);
   for (let retry = 1; retry <= RETRY_LIMIT; retry += 1) {
-    const held: AgentEvent[] = [];
     let failed = false;
-    for await (const event of open(forcedOptions(options, family, factBlock))) {
+    for await (const event of open(forcedOptions(options, family, factBlock, noHistory))) {
       if (event.type === 'done' && retryFailed(event.result, threadId, family, onTopic)) {
         emit(family, retry + 1);
         failed = true;
@@ -778,13 +824,10 @@ async function* guardedStream(
         }
         break;
       }
-      held.push(event);
+      // События повтора идут сразу (признаки работы), придерживается только итог `done`.
+      yield event;
     }
-    // Подделка повтора сотруднику не уходит: события отдаются, только если повтор прошёл.
-    if (!failed) {
-      yield* held;
-      return;
-    }
+    if (!failed) return;
   }
 }
 
@@ -813,9 +856,10 @@ function install(): void {
     emit(family, 1);
     const onTopic = askedTopic(family, input, required);
     let retry = first;
-    const factBlock = await factsBlock(this, threadId, input);
+    const noHistory = dropHistoryOnRetry(family, threadId, input);
+    const factBlock = await factsBlock(this, threadId, input, noHistory);
     for (let attempt = 1; attempt <= RETRY_LIMIT; attempt += 1) {
-      const forced = forcedOptions(options, family, factBlock);
+      const forced = forcedOptions(options, family, factBlock, noHistory);
       retry = await run.call(this, spec, threadId, input, forced);
       if (!retryFailed(retry, threadId, family, onTopic)) return retry;
       emit(family, attempt + 1);
@@ -839,7 +883,7 @@ function install(): void {
       input,
       options,
       (runOptions) => stream.call(this, spec, threadId, input, runOptions),
-      () => factsBlock(this, threadId, input),
+      (noHistory) => factsBlock(this, threadId, input, noHistory),
     );
   };
   proto[INSTALLED] = true;

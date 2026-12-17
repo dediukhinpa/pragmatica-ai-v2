@@ -1,6 +1,11 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { defineTool, type AgentDeclaration, type AnyToolDefinition } from '@business-ai/core';
+import {
+  defineTool,
+  messagesInTurns,
+  type AgentDeclaration,
+  type AnyToolDefinition,
+} from '@business-ai/core';
 import { callTool, say, scriptedRuntime } from '@business-ai/testing';
 import { noteWorkbook } from '../../src/assembly/model-failure-salvage';
 import {
@@ -8,6 +13,7 @@ import {
   resetTransferTally,
 } from '../../src/assembly/site-budget-guard';
 import {
+  NO_HISTORY_TURN,
   TOOL_SUMMARY_FAKE_EVENT,
   configureToolSummaryGuard,
   withToolCallNotes,
@@ -165,5 +171,104 @@ describe('обычные ходы не меняются', () => {
     ]);
     await runtime.run(spec, THREAD, 'спасибо');
     expect(text(gateway.requests[0])).not.toContain(FRESH_MARK);
+  });
+
+describe('границы повтора без истории', () => {
+  test('граница сессии настоящим messagesInTurns убирает прошлые реплики, не текущую', () => {
+    const history = [
+      { role: 'user' as const, text: 'прошлый запрос' },
+      { role: 'agent' as const, text: PAST_RESULT },
+    ];
+    // История без текущей реплики: после границы не остаётся ничего, а текущий запрос и его
+    // вложения подаются отдельным `input` (проверено через запрос модели в тестах выше).
+    expect(messagesInTurns(history, 1, NO_HISTORY_TURN)).toEqual([]);
+    expect(messagesInTurns(history, 1, 0)).toHaveLength(2);
+  });
+
+  test('заказы: «контакты второго» без файлового хода - повтор с историей', async () => {
+    const { gateway, runtime, spec } = scriptedRuntime(declarationOf('order-calc'), {}, [
+      callTool('c0', 'sendTemplateFile', { name: 'a' }),
+      say(PAST_RESULT),
+      say(FAKE),
+      callTool('c1', 'sendTemplateFile', { name: 'b' }),
+      say(REAL),
+    ]);
+    const thread = 'order/t-73';
+    await runtime.run(spec, thread, 'найди поставщиков');
+    const result = await runtime.run(spec, thread, 'контакты второго');
+    expect(result.output).toBe(REAL);
+    expect(text(gateway.requests[3])).toContain(PAST_RESULT);
+    expect(text(gateway.requests[3])).not.toContain(FRESH_MARK);
+  });
+
+  test('файловый ход, но инструмент уже звался: повтор с историей', async () => {
+    const { gateway, runtime, spec } = scriptedRuntime(declarationOf('site-export'), {}, [
+      callTool('c0', 'sendTemplateFile', { name: 'a' }),
+      say(PAST_RESULT),
+      callTool('c1', 'sendTemplateFile', { name: 'b' }),
+      say('Перенесено 20 из 20 строк. Готово.'),
+    ]);
+    await runtime.run(spec, THREAD, ATTACHED);
+    const second = await runtime.run(spec, THREAD, ATTACHED);
+    expect(second.output).toContain('Готово');
+    expect(gateway.requests).toHaveLength(4);
+  });
+
+  test('stream: события повтора идут до его конца, не после', async () => {
+    let released = false;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = () => {
+        released = true;
+        resolve();
+      };
+    });
+    const slow = defineTool<{ name: string }, { status: string }, unknown>({
+      name: 'sendTemplateFile',
+      description: 'Отправка файла',
+      inputSchema: z.object({ name: z.string() }),
+      outputSchema: z.object({ status: z.string() }),
+      async execute() {
+        await Promise.race([gate, new Promise((resolve) => setTimeout(resolve, 1_500))]);
+        return { status: 'sent' };
+      },
+    });
+    const declaration = withToolCallNotes({
+      id: 'site-export',
+      prompt: 'Тест',
+      tools: [slow as unknown as AnyToolDefinition],
+      validators: [],
+      model: MODEL_ALIAS,
+    });
+    const { runtime, spec } = scriptedRuntime(declaration, {}, [
+      say(FAKE),
+      callTool('c1', 'sendTemplateFile', { name: 'b' }),
+      say(REAL),
+    ]);
+    const done: string[] = [];
+    for await (const event of runtime.stream(spec, THREAD, ATTACHED)) {
+      // Событие инструмента пришло, пока инструмент ещё выполняется: отпускаем его.
+      if (event.type === 'tool_start') release();
+      if (event.type === 'done') done.push(event.result.output);
+    }
+    expect(released).toBe(true);
+    expect(done).toEqual([REAL]);
+  });
+});
+
+  test('файловый ход, но семейство поиска (не action): повтор с историей', async () => {
+    const fake =
+      'Показала 4 новых кандидата; 15 компаний уже есть в базе. Чтобы завести, ' +
+      'напишите «заведи 1, 3».';
+    const { gateway, runtime, spec } = scriptedRuntime(declarationOf('site-export'), {}, [
+      callTool('c0', 'sendTemplateFile', { name: 'a' }),
+      say(PAST_RESULT),
+      say(fake),
+      callTool('c1', 'sendTemplateFile', { name: 'b' }),
+      say(REAL),
+    ]);
+    await runtime.run(spec, THREAD, ATTACHED);
+    await runtime.run(spec, THREAD, ATTACHED);
+    expect(text(gateway.requests[3])).toContain(PAST_RESULT);
   });
 });

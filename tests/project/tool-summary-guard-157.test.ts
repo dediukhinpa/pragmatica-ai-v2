@@ -252,9 +252,9 @@ describe('ход по просьбе о базе', () => {
     }
     expect(done).toEqual([DISCOVERY.failText]);
     expect(gateway.requests).toHaveLength(4);
-    // Патч 73: повтор идёт без прошлых ответов бота (границей сессии), первая попытка - с ними.
+    // Патч 73: поиск (не action) повторяется с историей, как раньше.
     expect(JSON.stringify(gateway.requests[1])).toContain(NONE_NEW);
-    expect(JSON.stringify(gateway.requests[2])).not.toContain(NONE_NEW);
+    expect(JSON.stringify(gateway.requests[2])).toContain(NONE_NEW);
   });
 
   test('после выдуманных «новых нет» в истории вызов в первом проходе - без повтора', async () => {
