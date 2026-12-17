@@ -46,6 +46,14 @@ export interface TransferCall {
   notTransferred: number;
   /** Причины, по которым строки вызова не перенесены (коды кода переноса). */
   reasons?: string[];
+  /**
+   * Не перенесено по-настоящему: без строк, которые уже лежат в книге (`already_written`) и
+   * дублей запроса (`duplicate_in_request`): их в книге нет «пропущенными», итог честен.
+   */
+  pending?: number;
+  /** Диапазон строк источника вызова (если инструмент его вернул). */
+  from?: number;
+  to?: number;
   /** Перенос не дошёл до конца (есть `nextRow` или статус incomplete): знаменатель неполный. */
   open: boolean;
 }
@@ -54,6 +62,28 @@ export interface TransferCall {
 const MAX_CALLS_KEPT = 200;
 const MAX_REASONS_KEPT = 100;
 let callSeq = 0;
+/** Причины, после которых строки в книге есть или не нужны: к «не перенесено» не относятся. */
+const BENIGN_REASONS: ReadonlySet<string> = new Set(['already_written', 'duplicate_in_request']);
+
+function pendingOf(row: Record<string, unknown>, notTransferred: number): number {
+  const list = row['notTransferredByReason'];
+  if (!Array.isArray(list)) return notTransferred;
+  let benign = 0;
+  for (const entry of list) {
+    const item = entry as { reason?: unknown; count?: unknown } | null;
+    if (typeof item?.reason === 'string' && BENIGN_REASONS.has(item.reason)) {
+      benign += numberOf(item.count);
+    }
+  }
+  return Math.max(0, notTransferred - benign);
+}
+
+function rangeOf(row: Record<string, unknown>): { from?: number; to?: number } {
+  const source = row['source'] as { firstRow?: unknown; lastRow?: unknown } | null | undefined;
+  const from = source?.firstRow;
+  const to = source?.lastRow;
+  return typeof from === 'number' && typeof to === 'number' ? { from, to } : {};
+}
 
 /** Номер последнего учтённого вызова переноса (начало хода запоминает его). */
 export function transferSeq(): number {
@@ -143,6 +173,8 @@ export function noteTransfer(workbookId: string, result: unknown): void {
       transferred: numberOf(row['rowsTransferred']),
       notTransferred: numberOf(row['rowsNotTransferred']),
       reasons: reasonsOf(row, ['notTransferredByReason']),
+      pending: pendingOf(row, numberOf(row['rowsNotTransferred'])),
+      ...rangeOf(row),
       open: row['nextRow'] !== undefined || row['status'] === 'incomplete',
     },
   ].slice(-MAX_CALLS_KEPT);

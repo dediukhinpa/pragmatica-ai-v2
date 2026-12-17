@@ -483,3 +483,123 @@ describe('неполный перенос при молчании модели (
     expect(result.output).not.toContain('Внимание');
   });
 });
+
+describe('абзац о не перенесённом: ложные заявления исключены', () => {
+  const SILENT = 'Готово. Файл отправлен.';
+  const PORTION = { rowsRead: 20, rowsTransferred: 17, rowsNotTransferred: 3 };
+  const run = async (text: string, queue: Array<Record<string, unknown>>) => {
+    RESULT.queue = [...queue];
+    const { runtime, spec } = scriptedRuntime(declaration, {}, [
+      ...queue.map((_, index) => callTool(`c${index}`, 'transferTemplateRows', { id: BOOK })),
+      say(text),
+    ]);
+    return runtime.run(spec, THREAD, 'перенеси');
+  };
+
+  test('already_written: честный «20 из 20», последний вызов дал дубли - абзаца нет', async () => {
+    const duplicates = {
+      rowsRead: 3,
+      rowsTransferred: 0,
+      rowsNotTransferred: 3,
+      notTransferredByReason: [{ reason: 'already_written', count: 3 }],
+    };
+    // Предыдущие вызовы хода записали все 20 строк книги: по учёту попытки их 20.
+    configureFinalNumbersGuard({
+      enabled: true,
+      agentId: AGENT_ID,
+      log: (event, fields = {}) => entries.push({ event, fields }),
+      bookRows: async () => 20,
+    });
+    const result = await run('Готово. Перенесено 20 из 20 строк.', [duplicates]);
+    expect(result.output).toBe('Готово. Перенесено 20 из 20 строк.');
+    expect(entries.map((entry) => entry.event)).not.toContain(NOT_MOVED_SILENT_EVENT);
+  });
+
+  test('already_written вперемешку с настоящим пропуском: считается только настоящий', async () => {
+    const mixed = {
+      rowsRead: 20,
+      rowsTransferred: 15,
+      rowsNotTransferred: 5,
+      notTransferredByReason: [
+        { reason: 'already_written', count: 3 },
+        { reason: 'cell_not_empty', count: 2 },
+      ],
+    };
+    const result = await run(SILENT, [mixed]);
+    expect(result.output).toContain(
+      'Внимание: не перенесено 2 из 17 строк источника: ячейки строки шаблона уже заняты.',
+    );
+  });
+
+  test('«Перенесено 17 из 20 строк.» без отрицания - модель итог назвала, абзаца нет', async () => {
+    const result = await run('Перенесено 17 из 20 строк. Файл отправлен.', [PORTION]);
+    expect(result.output).toBe('Перенесено 17 из 20 строк. Файл отправлен.');
+  });
+
+  test('другие формулировки честного ответа не получают абзац', async () => {
+    for (const honest of [
+      'Не удалось перенести 3 строки.',
+      'Файл готов, без 3 строк.',
+      'Осталось 3 пустых строки.',
+      'Три из них: 3 строки остались в источнике.',
+    ]) {
+      const result = await run(honest, [PORTION]);
+      expect(result.output).toBe(honest);
+    }
+  });
+
+  test('случайное число рядом не гасит абзац: «3 колонки»', async () => {
+    const result = await run('Готово. Заполнено 3 колонки. Файл отправлен.', [PORTION]);
+    expect(result.output).toContain('Внимание: не перенесено 3 из 20 строк источника');
+  });
+
+  test('неизвестная причина - общая фраза, известные - словами', async () => {
+    const strange = {
+      ...PORTION,
+      notTransferredByReason: [{ reason: 'weird_code', count: 2 }, { reason: 'value_too_long' }],
+    };
+    const result = await run(SILENT, [strange]);
+    expect(result.output).toContain('причина в таблице; значение слишком длинное');
+  });
+
+  test('перенос порциями: неполная порция не последняя - абзац сохраняется', async () => {
+    const first = { ...PORTION, rowsRead: 10, rowsTransferred: 7, source: range(7, 16) };
+    const second = {
+      rowsRead: 10,
+      rowsTransferred: 10,
+      rowsNotTransferred: 0,
+      source: range(17, 26),
+    };
+    const result = await run(SILENT, [first, second]);
+    expect(result.output).toContain('Внимание: не перенесено 3 из 20 строк источника');
+  });
+
+  test('повтор того же диапазона закрыл остаток - абзаца нет', async () => {
+    const first = { ...PORTION, rowsRead: 10, rowsTransferred: 7, source: range(7, 16) };
+    const retry = {
+      rowsRead: 10,
+      rowsTransferred: 10,
+      rowsNotTransferred: 0,
+      source: range(7, 16),
+    };
+    const result = await run(SILENT, [first, retry]);
+    expect(result.output).toBe(SILENT);
+  });
+
+  test('stream: тот же абзац в done', async () => {
+    RESULT.queue = [PORTION];
+    const { runtime, spec } = scriptedRuntime(declaration, {}, [
+      callTool('c0', 'transferTemplateRows', { id: BOOK }),
+      say(SILENT),
+    ]);
+    let done = '';
+    for await (const event of runtime.stream(spec, THREAD, 'перенеси')) {
+      if (event.type === 'done') done = event.result.output;
+    }
+    expect(done).toContain('Внимание: не перенесено 3 из 20 строк источника');
+  });
+});
+
+function range(first: number, last: number): Record<string, unknown> {
+  return { name: 'прайс.xlsx', tableIndex: 0, dataRows: 20, firstRow: first, lastRow: last };
+}

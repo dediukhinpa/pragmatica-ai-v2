@@ -6,7 +6,13 @@ import type {
   AgentRunSpec,
   AgentRuntime,
 } from '@business-ai/core';
-import { lastSendOf, transferSeq, transferTallyOf, type TransferTally } from './site-budget-guard';
+import {
+  lastSendOf,
+  transferSeq,
+  transferTallyOf,
+  type TransferCall,
+  type TransferTally,
+} from './site-budget-guard';
 import { workbookOfThread } from './model-failure-salvage';
 
 /**
@@ -196,9 +202,10 @@ export function summaryOf(tally: TransferTally, bookRows: number | null = null):
   const last = tally.calls?.at(-1);
   // Строки книги, а не сумма попыток: повтор переноса перезаписывает те же строки.
   const moved = bookRows ?? tally.transferred;
-  const read = bookRows === null ? tally.rowsRead : bookRows + (last?.notTransferred ?? 0);
+  const lastNot = last?.pending ?? last?.notTransferred ?? 0;
+  const read = bookRows === null ? tally.rowsRead : bookRows + lastNot;
   const head = `Перенесено ${moved} из ${read} строк источника`;
-  const not = bookRows === null ? tally.notTransferred : (last?.notTransferred ?? 0);
+  const not = bookRows === null ? tally.notTransferred : lastNot;
   if (not === 0) return `${head}, пропусков нет.`;
   const reasons = (tally.reasons ?? []).slice(0, 5).join('; ');
   const tail = reasons === '' ? '.' : `: ${reasons}.`;
@@ -233,31 +240,73 @@ function covers(spec: AgentRunSpec, options: AgentRunOptions | undefined): boole
 /** Событие журнала: итог модели молчит о не перенесённых строках, код дописал абзац. */
 export const NOT_MOVED_SILENT_EVENT = 'not_moved_silent';
 
-/** Причины переноса словами для сотрудника; неизвестный код не показывается. */
+/** Причины переноса словами для сотрудника. */
 const REASON_WORDS: Readonly<Record<string, string>> = {
   cell_not_empty: 'ячейки строки шаблона уже заняты',
   not_written: 'ячейки не удалось записать',
   not_attempted: 'перенос остановился раньше этой строки',
   not_a_price: 'значение не распознано как цена',
+  cell_state_unknown: 'ячейку не удалось прочитать',
+  row_out_of_range: 'строка вне таблицы',
+  value_too_long: 'значение слишком длинное',
+  row_required: 'для строки не хватает обязательных данных',
+  size_unparsable: 'размер не распознан',
 };
+/** Неизвестный код не молчит и не показывается как есть. */
+const UNKNOWN_REASON_WORDS = 'причина в таблице';
+/** Причины, которые не считаются «не перенесено» (строки уже в книге). */
+const BENIGN_CODES: ReadonlySet<string> = new Set(['already_written', 'duplicate_in_request']);
 
 function reasonWords(codes: readonly string[]): string {
-  const words = codes.flatMap((code) => {
-    const known = REASON_WORDS[code];
-    if (known !== undefined) return [known];
-    return /[а-яё]/iu.test(code) ? [code] : [];
-  });
+  const words = codes
+    .filter((code) => !BENIGN_CODES.has(code))
+    .map((code) => REASON_WORDS[code] ?? (/[а-яё]/iu.test(code) ? code : UNKNOWN_REASON_WORDS));
   return words.length === 0 ? '' : `: ${[...new Set(words)].join('; ')}`;
 }
 
-/** Модель уже сказала, что часть не перенесена: отрицание переноса и верное число рядом. */
-function saysNotMoved(text: string, notMoved: number): boolean {
-  const negation = new RegExp(NOT_MOVED, 'iu');
-  return sentencesOf(text).some(
-    (sentence) =>
-      negation.test(sentence) &&
-      (sentence.match(new RegExp(NUMBER, 'gu')) ?? []).some((value) => toInt(value) === notMoved),
+/** Слова «не перенесено» в широком смысле: отрицание, остаток, пропуск. */
+const SAYS_NEGATION =
+  String.raw`(?:${NOT_MOVED}|не\s+удалос\p{L}*|не\s+хватил\p{L}*|не\s+попал\p{L}*|` +
+  String.raw`не\s+заполн\p{L}*|не\s+добавлен\p{L}*|не\s+внесен\p{L}*|остал\p{L}*|без)`;
+/** Число в трёх словах от отрицания (с любой стороны). */
+function nearNegation(sentence: string, value: number): boolean {
+  const before = new RegExp(
+    String.raw`${SAYS_NEGATION}[^\d.!?\n]{0,25}?(${NUMBER})(?!\d)`, 'giu');
+  const after = new RegExp(
+    String.raw`(${NUMBER})(?!\d)\s+(?:\p{L}+\s+){0,3}?${SAYS_NEGATION}`, 'giu');
+  return [...sentence.matchAll(before), ...sentence.matchAll(after)].some(
+    (match) => toInt(match[1]) === value,
   );
+}
+
+/**
+ * Модель уже назвала не перенесённое: число рядом с отрицанием/остатком («не удалось перенести
+ * 3», «без 3 строк», «осталось 3», «3 строки остались») либо итог «17 из 20» с разницей,
+ * равной числу не перенесённых. Случайное число в предложении не гасит абзац.
+ */
+function saysNotMoved(text: string, notMoved: number): boolean {
+  return sentencesOf(text).some((sentence) => {
+    if (nearNegation(sentence, notMoved)) return true;
+    return [...sentence.matchAll(PAIR_RE)].some((match) => {
+      const done = toInt(match[1]);
+      const total = toInt(match[2]);
+      return done < total && total - done === notMoved;
+    });
+  });
+}
+
+/** Что осталось не перенесённым по ходу: вызовы с остатком, не покрытые более поздними. */
+function unresolvedOf(calls: readonly TransferCall[]): TransferCall[] {
+  return calls.filter((call, index) => {
+    if ((call.pending ?? call.notTransferred) <= 0) return false;
+    const later = calls.slice(index + 1);
+    if (call.from === undefined || call.to === undefined) return later.length === 0;
+    return !later.some(
+      (next) =>
+        next.from !== undefined && next.to !== undefined &&
+        next.from <= (call.from ?? 0) && next.to >= (call.to ?? 0),
+    );
+  });
 }
 
 /** Итог хода с проверкой: при расхождении с книгой вместо текста модели - сводка кода. */
@@ -281,16 +330,18 @@ async function checked(
       // Текст цел; если последний вызов хода оставил не перенесённые строки, а модель об
       // этом молчит (бой start_on_examples: «Готово. Файл отправлен.» при 17 из 20), код
       // дописывает абзац. При сомнении дописывает: повтор лучше молчания.
-      const last = (tally.calls ?? []).filter((call) => call.seq > sinceSeq).at(-1);
-      if (last === undefined || last.notTransferred <= 0) return result;
-      if (saysNotMoved(result.output, last.notTransferred)) return result;
-      current.log?.(NOT_MOVED_SILENT_EVENT, {
-        agent: spec.id,
-        notTransferred: last.notTransferred,
-      });
+      const turnCalls = (tally.calls ?? []).filter((call) => call.seq > sinceSeq);
+      const open = unresolvedOf(turnCalls);
+      const pending = open.reduce(
+        (total, call) => total + (call.pending ?? call.notTransferred),
+        0,
+      );
+      if (pending <= 0 || saysNotMoved(result.output, pending)) return result;
+      const moved = bookRows ?? turnCalls.reduce((total, call) => total + call.transferred, 0);
+      current.log?.(NOT_MOVED_SILENT_EVENT, { agent: spec.id, notTransferred: pending });
       const note =
-        `Внимание: не перенесено ${last.notTransferred} из ${last.rowsRead} строк источника` +
-        `${reasonWords(last.reasons ?? [])}.`;
+        `Внимание: не перенесено ${pending} из ${moved + pending} строк источника` +
+        `${reasonWords(open.flatMap((call) => call.reasons ?? []))}.`;
       return { ...result, output: `${result.output.trimEnd()}\n\n${note}` };
     }
     current.log?.(FINAL_NUMBERS_REPLACED_EVENT, { agent: spec.id, kind });
