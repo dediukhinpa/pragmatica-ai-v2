@@ -1,0 +1,66 @@
+--- src/application/agents/site-export/extract-catalog-photos.ts
++++ src/application/agents/site-export/extract-catalog-photos.ts
+@@ -6,7 +6,13 @@
+ import { sniffImage } from './photo-image';
+ import { markPhotosTurn } from './photo-rows';
+ import { buildZip, splitForZip, uniqueEntryNames } from './photo-zip';
+-import { sanitizePhotoBase, SITE_PHOTO_MAX, SITE_PHOTO_SLOTS } from './site-photo-names';
++import {
++  articleBaseOf,
++  sanitizePhotoBase,
++  SITE_PHOTO_MAX,
++  SITE_PHOTO_SLOTS,
++  slotFileName,
++} from './site-photo-names';
+ 
+ /** Позиций за один вызов. */
+ export const CATALOG_PHOTO_ITEMS_MAX = 300;
+@@ -51,6 +57,8 @@
+ export interface CatalogCropItem {
+   key: string;
+   name: string;
++  /** Артикул позиции: есть (и это не штрихкод) - имя файла по нему, иначе по названию. */
++  sku?: string;
+ }
+ 
+ /** Итог вырезки: фото с именами файлов, позиции без фото с причиной, замечания. */
+@@ -548,7 +556,11 @@
+   const named = new Map<string, CatalogCropItem>();
+   for (const item of items) {
+     const name = (item.name ?? '').trim();
+-    if (name !== '' && !named.has(itemKey(item))) named.set(itemKey(item), { key: itemKey(item), name });
++    if (name !== '' && !named.has(itemKey(item))) named.set(itemKey(item), {
++        key: itemKey(item),
++        name,
++        ...(item.sku === undefined ? {} : { sku: item.sku }),
++      });
+   }
+   if (named.size === 0) return { status: 'unavailable', reason: 'у позиций нет названий', ambiguous: 0 };
+   const outcome = await reader.cropByCaptions(file.name, file.bytes, [...named.values()], signal);
+@@ -642,7 +654,7 @@
+     }
+     // Вырезка сработала, а позиция не найдена: прежняя нарезка её не подбирает (без догадок).
+     const list = (perKey.get(key) ?? []).slice(0, SITE_PHOTO_MAX);
+-    const base = sanitizePhotoBase(item.sku ?? item.name ?? '');
++    const base = articleBaseOf(item.sku) ?? sanitizePhotoBase(item.name ?? '');
+     if (list.length === 0 || base === '') continue;
+     if (total >= maxPhotos) {
+       overLimit.add(key);
+@@ -651,7 +663,7 @@
+     const take = list.slice(0, maxPhotos - total);
+     const photos = take.map((photo, index) => ({
+       slot: SITE_PHOTO_SLOTS[index] ?? `Допфото ${index}`,
+-      fileName: `${base}${index === 0 ? '' : `-${index}`}.${photo.ext}`,
++      fileName: slotFileName(base, index, photo.ext),
+     }));
+     photos.forEach((photo, index) => {
+       files.push({ name: photo.fileName, bytes: take[index]?.bytes ?? new Uint8Array() });
+@@ -669,7 +681,7 @@
+   for (const item of input.items) {
+     const key = itemKey(item);
+     if (item.pageUrl === undefined || used.includes(key)) continue;
+-    const base = sanitizePhotoBase(item.sku ?? item.name ?? '');
++    const base = articleBaseOf(item.sku) ?? sanitizePhotoBase(item.name ?? '');
+     if (base === '' || total >= maxPhotos) continue;
+     if (fetcher === undefined) {
+       siteReasons.set(key, 'загрузка фото с сайта не подключена');

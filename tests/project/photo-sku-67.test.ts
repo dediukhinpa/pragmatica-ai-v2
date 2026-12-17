@@ -1,0 +1,156 @@
+import { describe, expect, test } from 'bun:test';
+import { extractCatalogPhotos } from '../../src/agents/site-export/extract-catalog-photos';
+import { buildTemplateWorld } from '../agents/site-template-support';
+import {
+  findEndOfCentralDirectory,
+  readCentralEntries,
+  readEndOfCentralDirectory,
+} from '../../src/outgoing-guard-common';
+import { articleBaseOf, namePhotos } from '../../src/agents/site-export/site-photo-names';
+import {
+  CROP_PHOTO_MAX_BYTES,
+  cropByCaptionsOf,
+  cropCatalogPhotos,
+} from '../../src/assembly/catalog-photo-cropper';
+import type { PdfLayoutPage, PdfLayoutPort } from '../../src/assembly/pdf-layout-client';
+
+/** Имена фото по артикулу на пути вырезки (задача .67): чайные пары, данные выдуманы. */
+
+const FILE = { name: 'Каталог.pdf', bytes: new Uint8Array([1]) };
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+const TITLES = ['ЛИЛИЯ', 'ОРХИДЕЯ', 'ПИОН'];
+
+function page(): PdfLayoutPage {
+  return {
+    number: 1,
+    width: 842,
+    height: 595,
+    lines: TITLES.map((title, i) => ({
+      text: `Чайная пара «${title}»`,
+      x0: 50 + i * 200,
+      top: 300,
+      x1: 220 + i * 200,
+      bottom: 311,
+    })),
+    images: TITLES.map((_, i) => ({
+      x0: 60 + i * 200, top: 120, x1: 200 + i * 200, bottom: 290, width_px: 400, height_px: 480,
+    })),
+  };
+}
+
+function portOf(bytes: Uint8Array = JPEG): PdfLayoutPort {
+  return {
+    layout: async () => ({ ok: true, pageCount: 1, pages: [page()], truncated: false }),
+    crop: async (_file, regions) => ({
+      ok: true,
+      crops: regions.map((r) => ({
+        id: r.id, status: 'ok' as const, bytes, width: 300, height: 200, dpi: 144,
+      })),
+    }),
+  };
+}
+
+const run = (items: { key: string; name: string; sku?: string }[], bytes?: Uint8Array) =>
+  cropCatalogPhotos(portOf(bytes), FILE, items);
+
+describe('имя фото по артикулу на пути вырезки', () => {
+  test('есть артикул - <артикул>.jpg', async () => {
+    const out = await run([{ key: '104-1010', name: 'Чайная пара «Лилия»', sku: '104-1010' }]);
+    expect(out.status === 'ok' && out.photos.map((p) => p.fileName)).toEqual(['104-1010.jpg']);
+  });
+
+  test('нет артикула - по названию из ячейки', async () => {
+    const out = await run([{ key: 'Чайная пара «Лилия»', name: 'Чайная пара «Лилия»' }]);
+    expect(out.status === 'ok' && out.photos[0]?.fileName).toBe('Чайная пара «Лилия».jpg');
+  });
+
+  test('смешанный прайс: часть с артикулом, часть без', async () => {
+    const out = await run([
+      { key: '104-1010', name: 'Чайная пара «Лилия»', sku: '104-1010' },
+      { key: 'Чайная пара «Орхидея»', name: 'Чайная пара «Орхидея»' },
+      { key: '104-1012', name: 'Чайная пара «Пион»', sku: '104-1012' },
+    ]);
+    expect(out.status === 'ok' && out.photos.map((p) => p.fileName)).toEqual([
+      '104-1010.jpg', 'Чайная пара «Орхидея».jpg', '104-1012.jpg',
+    ]);
+  });
+
+  test('штрихкод артикулом не считается: имя по названию', async () => {
+    const out = await run([
+      { key: '4610093055793', name: 'Чайная пара «Лилия»', sku: '4610093055793' },
+    ]);
+    expect(out.status === 'ok' && out.photos[0]?.fileName).toBe('Чайная пара «Лилия».jpg');
+    expect(articleBaseOf('4610093055793')).toBeUndefined();
+    expect(articleBaseOf('104-1010')).toBe('104-1010');
+    expect(articleBaseOf('104-10100')).toBe('104-10100');
+    expect(articleBaseOf('127824')).toBe('127824');
+    expect(articleBaseOf('123456789')).toBe('123456789');
+    // 8 цифр с неверной контрольной цифрой - артикул, с верной (EAN-8) - штрихкод.
+    expect(articleBaseOf('12345678')).toBe('12345678');
+    expect(articleBaseOf('96385074')).toBeUndefined();
+    expect(articleBaseOf('4 610 093 055 793')).toBe('4_610_093_055_793');
+    expect(articleBaseOf('  ')).toBeUndefined();
+  });
+
+  test('один артикул у двух товаров: второй не перезаписывает, есть предупреждение', async () => {
+    const out = await run([
+      { key: 'a', name: 'Чайная пара «Лилия»', sku: '104-1010' },
+      { key: 'b', name: 'Чайная пара «Орхидея»', sku: '104-1010' },
+    ]);
+    if (out.status !== 'ok') throw new Error('нет ответа');
+    expect(out.photos.map((p) => [p.key, p.fileName])).toEqual([['a', '104-1010.jpg']]);
+    expect(out.notFound).toEqual([
+      { key: 'b', reason: 'артикул совпадает с другим товаром: файл не перезаписан' },
+    ]);
+    expect(out.warnings.join('\n')).toContain('артикул совпадает с другим товаром');
+  });
+
+  test('фото больше 2 МБ не теряется молча: причина и предупреждение', async () => {
+    const big = new Uint8Array(CROP_PHOTO_MAX_BYTES + 1);
+    big.set(JPEG);
+    const out = await run([{ key: 'a', name: 'Чайная пара «Лилия»', sku: '104-1010' }], big);
+    if (out.status !== 'ok') throw new Error('нет ответа');
+    expect(out.photos).toHaveLength(0);
+    expect(out.notFound[0]?.reason).toContain('больше 2 МБ');
+    expect(out.warnings.join('\n')).toContain('больше 2 МБ');
+    expect(CROP_PHOTO_MAX_BYTES).toBe(2 * 1024 * 1024);
+  });
+
+  test('общая основа с site-photo-names: основное и допфото через тире', () => {
+    const [named] = namePhotos([{ sku: '104-1010', photoCount: 3 }]);
+    expect(named?.photos.map((p) => p.fileName)).toEqual([
+      '104-1010.jpg', '104-1010-1.jpg', '104-1010-2.jpg',
+    ]);
+  });
+});
+
+describe('артикул доходит до ZIP и колонки фото', () => {
+  test('имя в ответе и в архиве одно: артикул, штрихкод - по названию', async () => {
+    const world = await buildTemplateWorld();
+    world.deps.catalogImages = {
+      read: async () => ({ text: '', images: [] }),
+      cropByCaptions: cropByCaptionsOf(portOf()),
+    };
+    world.setChatFile('Каталог.pdf', new Uint8Array([1, 2, 3]));
+    const out = await extractCatalogPhotos.execute(
+      {
+        items: [
+          { sku: '104-1010', name: 'Чайная пара «Лилия»' },
+          { sku: '4610093055793', name: 'Чайная пара «Орхидея»' },
+          { name: 'Чайная пара «Пион»' },
+        ],
+      },
+      world.deps,
+      world.ctx,
+    );
+    const columns = out.found.flatMap((entry) => entry.photos.map((p) => p.fileName));
+    const zip = world.deps.chat.outbox.flatMap((r) => ('file' in r ? [r.file] : []))[0];
+    const buf = Buffer.from(zip?.content ?? new Uint8Array());
+    const info = readEndOfCentralDirectory(buf, findEndOfCentralDirectory(buf));
+    const names = readCentralEntries(buf, info.offset, info.total).map((e) => e.name);
+    expect([...columns].sort()).toEqual([
+      '104-1010.jpg', 'Чайная пара «Орхидея».jpg', 'Чайная пара «Пион».jpg',
+    ].sort());
+    expect([...names].sort()).toEqual([...columns].sort());
+  });
+});
