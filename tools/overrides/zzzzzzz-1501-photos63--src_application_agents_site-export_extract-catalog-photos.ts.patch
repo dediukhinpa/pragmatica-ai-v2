@@ -1,0 +1,317 @@
+--- src/application/agents/site-export/extract-catalog-photos.ts
++++ src/application/agents/site-export/extract-catalog-photos.ts
+@@ -34,8 +34,35 @@
+     /** Замечания чтения (например, часть страниц каталога не прочитана): идут в ответ. */
+     warnings?: readonly string[];
+   }>;
++  /**
++   * Фото вырезкой по координатам подписей каталога (задача .63). Нет метода - только прежняя
++   * нарезка. `unavailable` - маршрут недоступен или в каталоге нет подписей «...»: вызывающий
++   * откатывается на `read` с предупреждением.
++   */
++  cropByCaptions?(
++    name: string,
++    bytes: Uint8Array,
++    items: readonly CatalogCropItem[],
++    signal?: AbortSignal,
++  ): Promise<CatalogCropOutcome>;
+ }
+ 
++/** Позиция для привязки к подписи: ключ (`itemKey`) и название ровно из ячейки шаблона. */
++export interface CatalogCropItem {
++  key: string;
++  name: string;
++}
++
++/** Итог вырезки: фото с именами файлов, позиции без фото с причиной, замечания. */
++export type CatalogCropOutcome =
++  | {
++      status: 'ok';
++      photos: { key: string; fileName: string; bytes: Uint8Array }[];
++      notFound: { key: string; reason: string }[];
++      warnings: string[];
++    }
++  | { status: 'unavailable'; reason: string };
++
+ /** Результат загрузки фото с подтверждённой страницы сайта (модуль загрузчика сайта). */
+ export type SitePhotoResult =
+   | { status: 'ok'; bytes: Uint8Array; ext: 'jpg' | 'png' | 'gif' | 'webp' }
+@@ -279,8 +306,8 @@
+   return hits;
+ }
+ 
+-/** Чем фото привязано к позиции: артикулом, названием или как допфото той же позиции. */
+-export type MatchVia = 'sku' | 'name' | 'gallery';
++/** Чем фото привязано к позиции: артикулом или названием. */
++export type MatchVia = 'sku' | 'name';
+ 
+ interface Candidate {
+   /** Ключ позиции (`itemKey`): артикул, а без него название. */
+@@ -393,7 +420,6 @@
+       !skuBound.has(index) &&
+       (info[index]?.skuHits.every((hit) => skuTaken.has(hit.key)) ?? false),
+   );
+-  let last: string | undefined;
+   info.forEach((entry, index) => {
+     const { image } = entry.entry;
+     if (!entry.usable || entry.sniffed === null) {
+@@ -404,7 +430,6 @@
+     const name = nameBound.get(index);
+     const key = sku ?? name;
+     if (key !== undefined) {
+-      last = key;
+       candidates.push({ sku: key, bytes: image.bytes, ext: entry.sniffed.ext, via: sku === undefined ? 'name' : 'sku' });
+       return;
+     }
+@@ -413,7 +438,6 @@
+     const distinct = [...new Set(nearby.map((hit) => hit.key))];
+     const [same] = distinct;
+     if (distinct.length === 1 && same !== undefined) {
+-      last = same;
+       candidates.push({
+         sku: same,
+         bytes: image.bytes,
+@@ -422,11 +446,6 @@
+       });
+       return;
+     }
+-    // Галерея: картинка без текста между ней и предыдущей картинкой - допфото той же позиции.
+-    if (entry.skuHits.length === 0 && entry.nameHits.length === 0 && entry.gap === '' && last !== undefined) {
+-      candidates.push({ sku: last, bytes: image.bytes, ext: entry.sniffed.ext, via: 'gallery' });
+-      return;
+-    }
+     const alive = (entry.skuHits.length > 0 ? entry.skuHits : entry.nameHits).filter(
+       (hit) => !taken.has(hit.key),
+     );
+@@ -461,11 +480,11 @@
+   return names.filter((name) => PDF_EXTENSION.test(name));
+ }
+ 
+-async function readImages(
++async function openCatalogFile(
+   deps: SiteExportDeps,
+   context: ToolContext,
+   input: { file?: string | undefined; fileIndex?: number | undefined },
+-): Promise<{ name: string; read: Awaited<ReturnType<CatalogImageReader['read']>> } | Output> {
++): Promise<{ name: string; bytes: Uint8Array } | Output> {
+   if (deps.catalogImages === undefined) return refused('Чтение картинок каталога не подключено.');
+   const file = await readChatFileBytes(deps, context, {
+     name: input.file,
+@@ -488,7 +507,61 @@
+   if (!PDF_EXTENSION.test(file.name)) {
+     return refused('Фото берутся из PDF-каталога; другой файл для этого не подходит.');
+   }
+-  return { name: file.name, read: await deps.catalogImages.read(file.name, file.bytes) };
++  return { name: file.name, bytes: file.bytes };
++}
++
++/**
++ * Имена записей архива: имена вырезок по координатам (`exact`) остаются как есть (название
++ * ровно из ячейки), остальные - безопасные; повтор без учёта регистра получает суффикс.
++ */
++export function distinctNames(files: readonly { name: string; exact?: boolean }[]): string[] {
++  const used = new Set<string>();
++  const out: string[] = files.map(() => '');
++  const take = (name: string): string => {
++    const dot = name.lastIndexOf('.');
++    const stem = dot > 0 ? name.slice(0, dot) : name;
++    const ext = dot > 0 ? name.slice(dot) : '';
++    let candidate = name;
++    for (let n = 2; used.has(candidate.toLowerCase()); n += 1) candidate = `${stem}_${n}${ext}`;
++    used.add(candidate.toLowerCase());
++    return candidate;
++  };
++  files.forEach((file, index) => {
++    if (file.exact === true) out[index] = take(file.name);
++  });
++  files.forEach((file, index) => {
++    if (file.exact !== true) out[index] = take(uniqueEntryNames([file.name])[0] ?? file.name);
++  });
++  return out;
++}
++
++/** Вырезка по координатам: позиции без названия не ищутся (подпись находится по названию). */
++async function cropPhotos(
++  reader: CatalogImageReader,
++  file: { name: string; bytes: Uint8Array },
++  items: readonly Item[],
++  signal: AbortSignal | undefined,
++): Promise<CatalogCropOutcome & { ambiguous: number }> {
++  if (reader.cropByCaptions === undefined) {
++    return { status: 'unavailable', reason: 'не подключена', ambiguous: 0 };
++  }
++  const named = new Map<string, CatalogCropItem>();
++  for (const item of items) {
++    const name = (item.name ?? '').trim();
++    if (name !== '' && !named.has(itemKey(item))) named.set(itemKey(item), { key: itemKey(item), name });
++  }
++  if (named.size === 0) return { status: 'unavailable', reason: 'у позиций нет названий', ambiguous: 0 };
++  const outcome = await reader.cropByCaptions(file.name, file.bytes, [...named.values()], signal);
++  if (outcome.status === 'unavailable') return { ...outcome, ambiguous: 0 };
++  const nameless = items
++    .filter((item) => !named.has(itemKey(item)))
++    .map((item) => ({ key: itemKey(item), reason: 'у позиции нет названия для поиска подписи' }));
++  const ambiguous = outcome.notFound.filter((entry) => /нескольк|пересека|ближе/.test(entry.reason));
++  return {
++    ...outcome,
++    notFound: [...outcome.notFound, ...nameless],
++    ambiguous: ambiguous.length,
++  };
+ }
+ 
+ /** Итог подбора фото без отправки: файлы архива, найденное и ненайденное. */
+@@ -498,9 +571,9 @@
+   found: Output['found'];
+   notFound: Output['notFound'];
+   /** Файлы архива; имена уникальны и совпадают с `found`. */
+-  files: { name: string; bytes: Uint8Array }[];
++  files: { name: string; bytes: Uint8Array; exact?: boolean }[];
+   skipped: { ambiguous: number; unusable: number; noText: number };
+-  /** Сколько фото привязано артикулом и названием (допфото галереи считаются отдельно). */
++  /** Сколько фото привязано артикулом и названием. */
+   via: Record<MatchVia, number>;
+   /** Замечания чтения каталога (часть страниц не прочитана и т.п.). */
+   readWarnings: string[];
+@@ -519,19 +592,55 @@
+   options: CollectOptions = {},
+ ): Promise<CatalogPhotoRun | Output> {
+   const maxPhotos = options.maxPhotos ?? CATALOG_PHOTOS_MAX;
+-  const opened = await readImages(deps, context, input);
++  const opened = await openCatalogFile(deps, context, input);
+   if ('status' in opened) return opened;
+-  const { perKey, skipped } = planCatalogPhotos(opened.read, input.items);
+-  const via: Record<MatchVia, number> = { sku: 0, name: 0, gallery: 0 };
++  const reader = deps.catalogImages;
++  if (reader === undefined) return refused('Чтение картинок каталога не подключено.');
++  // Сначала вырезка по координатам подписей: одна позиция - одно фото ровно по названию.
++  const cropped = await cropPhotos(reader, opened, input.items, context.signal);
++  const readWarnings: string[] = [];
++  let perKey = new Map<string, Candidate[]>();
++  let skipped = { ambiguous: 0, unusable: 0, noText: 0 };
++  if (cropped.status === 'unavailable') {
++    // Откат на прежнюю нарезку по тексту страниц: сотруднику честно сказано, что точность ниже.
++    const read = await reader.read(opened.name, opened.bytes);
++    ({ perKey, skipped } = planCatalogPhotos(read, input.items));
++    readWarnings.push(
++      'Вырезка фото по координатам подписей недоступна (' +
++        `${cropped.reason}): фото подобраны по тексту страниц, возможны неточности.`,
++      ...(read.warnings ?? []),
++    );
++  } else {
++    readWarnings.push(...cropped.warnings);
++  }
++  const exact = new Map(cropped.status === 'ok' ? cropped.photos.map((p) => [p.key, p]) : []);
++  const via: Record<MatchVia, number> = { sku: 0, name: 0 };
+   for (const list of perKey.values()) for (const candidate of list) via[candidate.via] += 1;
++  via.name += exact.size;
+   const found: Output['found'] = [];
+-  const files: { name: string; bytes: Uint8Array }[] = [];
++  const files: { name: string; bytes: Uint8Array; exact?: boolean }[] = [];
+   const used: string[] = [];
+   const overLimit = new Set<string>();
+   let total = 0;
+   for (const item of input.items) {
+     const key = itemKey(item);
+     if (used.includes(key)) continue;
++    const photo = exact.get(key);
++    if (photo !== undefined) {
++      if (total >= maxPhotos) {
++        overLimit.add(key);
++        continue;
++      }
++      files.push({ name: photo.fileName, bytes: photo.bytes, exact: true });
++      found.push({
++        sku: key,
++        photos: [{ slot: SITE_PHOTO_SLOTS[0] ?? 'Основное фото', fileName: photo.fileName }],
++      });
++      used.push(key);
++      total += 1;
++      continue;
++    }
++    // Вырезка сработала, а позиция не найдена: прежняя нарезка её не подбирает (без догадок).
+     const list = (perKey.get(key) ?? []).slice(0, SITE_PHOTO_MAX);
+     const base = sanitizePhotoBase(item.sku ?? item.name ?? '');
+     if (list.length === 0 || base === '') continue;
+@@ -552,6 +661,10 @@
+     found.push({ sku: key, photos });
+   }
+   const siteReasons = new Map<string, string>();
++  const cropReasons = new Map(
++    cropped.status === 'ok' ? cropped.notFound.map((entry) => [entry.key, entry.reason]) : [],
++  );
++  if (cropped.status === 'ok') skipped = { ...skipped, ambiguous: cropped.ambiguous };
+   const fetcher = deps.sitePhotos?.();
+   for (const item of input.items) {
+     const key = itemKey(item);
+@@ -588,7 +701,7 @@
+     used.push(key);
+     total += 1;
+   }
+-  const unique = uniqueEntryNames(files.map((file) => file.name));
++  const unique = distinctNames(files);
+   // Уникальные имена в ZIP и в колонках должны совпасть: правим и найденное тем же порядком.
+   let cursor = 0;
+   for (const entry of found) {
+@@ -609,10 +722,15 @@
+       reason: overLimit.has(key)
+         ? `фото найдено, но не влезло в предел ${maxPhotos} фото за один раз`
+         : (siteReasons.get(key) ??
++          cropReasons.get(key) ??
+           'ни артикул, ни название позиции не найдены рядом с подходящей картинкой каталога'),
+     });
+   }
+-  const entries = files.map((file, index) => ({ name: unique[index] ?? file.name, bytes: file.bytes }));
++  const entries = files.map((file, index) => ({
++    name: unique[index] ?? file.name,
++    bytes: file.bytes,
++    exact: file.exact === true,
++  }));
+   return {
+     catalog: opened.name,
+     found,
+@@ -620,7 +738,7 @@
+     files: entries,
+     skipped,
+     via,
+-    readWarnings: [...(opened.read.warnings ?? [])],
++    readWarnings,
+   };
+ }
+ 
+@@ -668,12 +786,12 @@
+ >({
+   name: 'extractCatalogPhotos',
+   description:
+-    'Фото позиций из PDF-каталога из чата отдельными файлами. Передай items: артикул (sku) ' +
+-    'и название (name) каждой позиции из прайса или шаблона. Код берёт встроенные картинки ' +
+-    'страниц и привязывает фото к позиции: сначала по артикулу рядом с картинкой, а если ' +
+-    'артикула там нет - по названию позиции на той же странице. Файлы называются ' +
+-    '<артикул>.jpg, <артикул>-1 ... (без артикула - по названию), ZIP отправляется в этот ' +
+-    'чат. В ответе found - имена по слотам колонок «Основное фото», «Допфото 1-3»: запиши ' +
++    'Фото позиций из PDF-каталога из чата отдельными файлами. Передай items: название (name) ' +
++    'каждой позиции ровно как в ячейке шаблона (и артикул sku, если есть). Код сопоставляет ' +
++    'название с подписью «...» в каталоге и вырезает фото над подписью по координатам; ' +
++    'неоднозначное (несколько вариантов, другой вес или тип) не отдаётся. Файл называется ' +
++    'ровно как название в ячейке, ZIP с найденными позициями отправляется в этот ' +
++    'чат. В ответе found - имена по слотам колонок «Основное фото»: запиши ' +
+     'ровно их через fillTemplateRows; notFound - позиции без фото: так и скажи, фото не ' +
+     'придумывай и не подставляй похожее. Скажи «фото отправил» только если delivered=true. ' +
+     'Если фото в чате ещё не отправлялись, sendTemplateFile сделает это сам.',
+@@ -690,11 +808,15 @@
+       status: 'ok',
+       message:
+         run.files.length === 0
+-          ? 'Подходящих фото в каталоге не найдено, архив не отправлялся.'
++          ? 'Подходящих фото в каталоге не найдено, архив не отправлялся.' +
++            run.readWarnings.map((warning) => ` ${warning}`).join('')
+           : `Найдено фото: ${run.files.length} для позиций: ${run.found.length} из ${input.items.length}. ` +
+             `Архив отправлен: ${zipFiles.join(', ')}.` +
+             (run.skipped.ambiguous > 0
+-              ? ` Картинок с несколькими позициями рядом пропущено: ${run.skipped.ambiguous}.`
++              ? ` Позиций с неоднозначной подписью пропущено: ${run.skipped.ambiguous}.`
++              : '') +
++            (run.notFound.length > 0
++              ? ` Без фото: ${run.notFound.map((entry) => entry.sku).join('; ')}.`
+               : '') +
+             run.readWarnings.map((warning) => ` ${warning}`).join(''),
+       found: run.found,

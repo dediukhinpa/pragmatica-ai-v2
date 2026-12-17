@@ -207,6 +207,7 @@ export const SERVICE_TABLE: Readonly<Record<string, FileRule>> = z
     'platform:max/client.ts': { skip: MAX_SKIP_REASON },
     'project:adapters/http-signatory-inflector.ts': { default: PSEUDONYMIZER },
     'project:document-forms-client.ts': { default: DOCUMENTS },
+    'project:assembly/pdf-layout-client.ts': { default: DOCUMENTS },
     'project:docx-pages-client.ts': { default: DOCUMENTS },
     'project:minpromtorg-client.ts': { default: DOCUMENTS },
     'project:price-column-client.ts': { default: DOCUMENTS },
