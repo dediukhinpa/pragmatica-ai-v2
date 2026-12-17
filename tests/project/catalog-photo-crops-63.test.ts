@@ -107,6 +107,12 @@ describe('сопоставление названий с подписями', ()
     expect(got?.status === 'not_found' && got.reason).toContain('9, 10');
   });
 
+  test('короткое название без кавычек сравнивается целиком', () => {
+    const status = (name: string) => matchCells(cells(name), caps).get(name)?.status;
+    expect(status('Лунный свет')).toBe('matched');
+    expect(status('Лунный')).toBe('not_found');
+  });
+
   test('известный другой вес - другой товар даже при одном кандидате', () => {
     const status = (name: string) => matchCells(cells(name), caps).get(name)?.status;
     expect(status('Набор «Лунный свет» 300 г')).toBe('not_found');
