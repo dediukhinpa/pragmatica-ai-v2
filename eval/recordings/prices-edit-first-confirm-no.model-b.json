@@ -15,11 +15,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 9545,
+        "inputTokens": 9684,
         "outputTokens": 15
       },
       "latencyMs": 650,
-      "requestHash": "88e43f2da9e6ff85d916fdbbf293b7271bcd264f829f508b8627ec20d54a63c6"
+      "requestHash": "1f51978fc9766a73efb610377d457e96d1317dc54b9306e770b109617cad2a8f"
     },
     {
       "content": "",
@@ -41,22 +41,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 9636,
+        "inputTokens": 9776,
         "outputTokens": 48
       },
       "latencyMs": 650,
-      "requestHash": "db709a9d4e605265580b518bb5708c0e08bf8aee5b2a21020448a7f35af9d9c7"
+      "requestHash": "af70fd2c1608ecfc480b21c78fb1539788d566f2a0398eb33d7b54f42287983c"
     },
     {
       "content": "Готово, исправленный файл отправил вам. Что изменено: слайд 11, строка «Саморез»: было 680, стало 700. Как называется поставщик? Обновить цены этих позиций в базе?",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 9913,
+        "inputTokens": 10052,
         "outputTokens": 42
       },
       "latencyMs": 650,
-      "requestHash": "44cc166a906b903dbe97efb89dd3bd1aec35987cea719f3b71d6b0c8ac4264e2"
+      "requestHash": "2d34df07a506d0daface557776476954ae7d07cf11ca15f0d8762b49f1e22db4"
     },
     {
       "content": "",
@@ -71,22 +71,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 9606,
+        "inputTokens": 9746,
         "outputTokens": 22
       },
       "latencyMs": 650,
-      "requestHash": "655e8e55ae96b8222d34b3520bad705798d7767b6f379008ed3a61147afcb41d"
+      "requestHash": "b88195ade43d04df72513e8386c28df58419485b4043fa4097092c3b2338779a"
     },
     {
       "content": "Хорошо, цены в базе остались прежними: Саморез по-прежнему 680.",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 9683,
+        "inputTokens": 9822,
         "outputTokens": 17
       },
       "latencyMs": 650,
-      "requestHash": "429467c3ab5063a351659c858c18c78da869c2d7d6234724c1b480c5b843be9b"
+      "requestHash": "5b9e0fbe38c52f22ddc6fe472aacb20a75b82df128435589ba7febd1fd84ff5a"
     }
   ],
   "synthetic": true
