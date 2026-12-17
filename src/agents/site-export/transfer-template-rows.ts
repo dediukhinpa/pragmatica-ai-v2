@@ -703,6 +703,12 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       prevFirst !== undefined &&
       (input.startRow === undefined || input.startRow === prevFirst);
     const startRow = isRetry ? prevFirst : input.startRow;
+    // Строка книги привязана к строке источника (срочная 71): уже перенесённая в этом ходе строка
+    // источника пишется в ТУ ЖЕ строку книги при любых headerRows и firstRow. Решает не текст
+    // ячеек (сервис отдаёт строки книги не целиком), а пары прошлых попыток.
+    const boundRows = new Map<number, number>(
+      sameTurn && !isRetry && prev !== null ? prev.pairs : [],
+    );
     // Перезапись чужих и ручных ячеек при повторе не включается: свои ячейки (метка записанного)
     // перезаписываются и так, всё остальное требует явного overwrite от сотрудника.
     const overwrite = input.overwrite;
@@ -910,7 +916,11 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
         continue;
       }
       items.push({
-        ...(startRow === undefined ? {} : { row: startRow + ordinal }),
+        ...(boundRows.has(rowNumber)
+          ? { row: boundRows.get(rowNumber) }
+          : boundRows.size === 0 && startRow !== undefined
+            ? { row: startRow + ordinal }
+            : {}),
         cells,
       });
       sourceRows.push(rowNumber);
@@ -1045,20 +1055,35 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
         newPairs.push([sourceRow, row]);
       }
     }
+    // Позиция, уже записанная в строку книги (дубль), остаётся привязанной к ней: иначе повтор
+    // стирал пары и следующий вызов с другим firstRow дописывал те же позиции вторым разом.
+    for (const [index, skip] of firstSkip) {
+      const sourceRow = sourceRows[index];
+      const row = rowOfItem[index];
+      if (skip.reason !== 'already_written' || itemsWithWrites.has(index)) continue;
+      if (sourceRow !== undefined && row !== null && row !== undefined) {
+        newPairs.push([sourceRow, row]);
+      }
+    }
     // Пройденный диапазон источника: до строки остановки, иначе весь прочитанный.
     const passedLast = stoppedRow === undefined ? lastRow : stoppedRow - 1;
     const wasRead = (sourceRow: number): boolean => sourceRow >= firstRow && sourceRow <= passedLast;
     // Повтор вызова с начала диапазона (хоть с другим headerRows) заменяет весь его прошлый
     // диапазон; повтор после продолжения (явный firstRow) заменяет только перечитанные строки.
     // Продолжение (вызов с явным firstRow) повтором сверху целиком не заменяется.
-    const sameCall = prev?.lastCall !== undefined && prev.lastCall.explicit !== true;
+    // Только при повторе с начала: при частичном повторе (явный firstRow) заменяются лишь
+    // перечитанные строки, остальные прежние строки книги остаются.
+    const sameCall = isRetry && prev?.lastCall !== undefined && prev.lastCall.explicit !== true;
     const isReplaced = (sourceRow: number): boolean =>
       wasRead(sourceRow) ||
       (sameCall && prev?.lastCall !== undefined && sourceRow <= prev.lastCall.last &&
         sourceRow >= prev.lastCall.first);
     const prevPairs = sameTurn && prev !== null ? prev.pairs : [];
+    // Явный firstRow, пересёкшийся с уже перенесёнными строками, - тоже повтор этих строк.
+    const rebound = sourceRows.some((sourceRow) => boundRows.has(sourceRow));
+    const reconcile = isRetry || rebound;
     let dropPairs = new Set<number>();
-    if (isRetry && prev !== null && wroteRows.length > 0 && stoppedAt === undefined) {
+    if (reconcile && prev !== null && wroteRows.length > 0 && stoppedAt === undefined) {
       const keep = new Set(wroteRows);
       if (prev.pairs.length === 0) {
         warnings.push(
@@ -1085,11 +1110,11 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       }
     }
     const newRows = new Set(newPairs.map(([, row]) => row));
-    const replaced = isRetry && wroteRows.length > 0 && stoppedAt === undefined;
     const pairs = [
-      ...prevPairs.filter(
-        ([src, row]) => !dropPairs.has(row) && !newRows.has(row) && !(replaced && isReplaced(src)),
-      ),
+      // Пара прежней строки уходит, только если строка очищена или перезаписана новой позицией:
+      // иначе (ничего не записано, ячейки не определились) связь строки с источником теряется и
+      // следующий вызов с другим firstRow дописывает те же позиции вторым разом.
+      ...prevPairs.filter(([, row]) => !dropPairs.has(row) && !newRows.has(row)),
       ...newPairs,
     ].sort((a, b) => a[1] - b[1]);
     // Прошлые строки остаются в учёте, если замена не завершена или новая попытка ничего не записала.
@@ -1193,7 +1218,7 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       priceColumns: priceColumns.map((c) => c.target.letter).join(','),
       skuColumn: skuColumn?.target.letter ?? '',
       attempt: attemptNumber,
-      replaced: isRetry,
+      replaced: reconcile,
     });
     return {
       status: incomplete ? 'incomplete' : 'ok',
