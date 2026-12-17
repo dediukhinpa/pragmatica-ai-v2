@@ -1,6 +1,8 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { robotsAllows, robotsRules } from './lead-time-site';
+import { parseSitemap } from './site-page-text';
+import { transliterate } from './supplier-site-map';
 
 /**
  * Фото товара со страницы сайта поставщика. Только подтверждённая страница, только публичные
@@ -15,6 +17,13 @@ export const MAX_PAGES_PER_SESSION = 40;
 export const MAX_IMAGES_PER_SESSION = 40;
 export const HOST_PAUSE_MS = 1000;
 export const REQUEST_TIMEOUT_MS = 15_000;
+/** Поиск страниц товара на названном сайте: файлов карты, страниц-кандидатов на позицию, время. */
+export const FIND_SITEMAP_FILES = 4;
+export const FIND_PAGES_PER_ITEM = 3;
+export const FIND_SESSION_MS = 90_000;
+const SITEMAP_URLS_MAX = 50_000;
+const SLUG_STEM_CHARS = 5;
+const SLUG_MIN_WORD_CHARS = 4;
 const PHOTO_USER_AGENT = 'agentplatformpagereader';
 const DEFAULT_PORTS = new Set(['', '80', '443']);
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
@@ -36,8 +45,27 @@ export type PhotoResult =
   | { status: 'ok'; bytes: Uint8Array; ext: PhotoExt; sourceUrl: string; pageUrl: string }
   | { status: 'not_found' | 'unconfirmed' | 'blocked'; reason: string };
 
+/** Позиция, страницу товара которой ищут на сайте, названном сотрудником. */
+export interface PageFindInput {
+  /** Адрес сайта из просьбы сотрудника (корень или любая страница сайта). */
+  siteUrl: string;
+  sku?: string | undefined;
+  name?: string | undefined;
+}
+
+/** Итог поиска: страница есть, нет, их несколько (сомнение) или поиск не дошёл до неё. */
+export type PageFindResult =
+  | { status: 'found'; pageUrl: string }
+  | { status: 'not_found' | 'unsure' | 'blocked'; reason: string };
+
 export interface SitePhotoFetcher {
   fetch(input: PhotoInput, signal?: AbortSignal): Promise<PhotoResult>;
+  /**
+   * Страница товара на сайте, названном сотрудником: по карте сайта (robots.txt, sitemap.xml), без
+   * поиска сайта. Строго: при артикуле он должен стоять на странице целиком, без артикула
+   * название страницы совпадает с названием позиции; при сомнении страницы нет.
+   */
+  findPage(input: PageFindInput, signal?: AbortSignal): Promise<PageFindResult>;
   readonly pages: number;
   readonly images: number;
 }
@@ -273,6 +301,46 @@ export function nameFitsPosition(position: string, pageName: string): boolean {
   return hit >= Math.ceil(words.length * MIN_SHARE);
 }
 
+/** Слова названия в основах: кириллицей и в обеих транслитерациях (адреса бывают латиницей). */
+function slugStems(name: string): string[] {
+  const stems = new Set<string>();
+  for (const token of tokensOf(name)) {
+    if (token.length < SLUG_MIN_WORD_CHARS || /\d/u.test(token)) continue;
+    const stem = token.slice(0, SLUG_STEM_CHARS);
+    stems.add(stem);
+    stems.add(transliterate(stem, false));
+    stems.add(transliterate(stem, true));
+  }
+  return [...stems].filter((stem) => stem !== '');
+}
+
+/** Название страницы совпадает с названием позиции слово в слово (регистр, кавычки не важны). */
+export function sameProductName(position: string, pageName: string): boolean {
+  const left = tokensOf(position).join(' ');
+  return left !== '' && left === tokensOf(pageName).join(' ');
+}
+
+/** Оценка адреса из карты сайта: артикул в адресе целым словом и слова названия. */
+function addressScore(url: string, sku: string, stems: readonly string[]): number {
+  let path: string;
+  try {
+    path = decodeURIComponent(new URL(url).pathname).toLowerCase();
+  } catch {
+    return 0;
+  }
+  const edge = (c: string | undefined): boolean => c === undefined || !/[\p{L}\p{N}]/u.test(c);
+  const needle = sku.trim().toLowerCase();
+  let score = 0;
+  for (let at = needle.length < 2 ? -1 : path.indexOf(needle); at !== -1; ) {
+    if (edge(path[at - 1]) && edge(path[at + needle.length])) {
+      score += 3;
+      break;
+    }
+    at = path.indexOf(needle, at + 1);
+  }
+  return score + stems.filter((stem) => path.includes(stem)).length;
+}
+
 // ---------- сам загрузчик ----------
 
 class Blocked extends Error {}
@@ -487,12 +555,108 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
     return { status: 'not_found', reason: blocked };
   }
 
+  const siteMaps = new Map<string, Promise<string[]>>();
+  let findDeadline: number | undefined;
+
+  /** Адреса карты сайта (robots.txt -> Sitemap, /sitemap.xml, вложенные), только этого хоста. */
+  function sitemapOf(origin: string, signal?: AbortSignal): Promise<string[]> {
+    let known = siteMaps.get(origin);
+    if (known === undefined) {
+      known = (async (): Promise<string[]> => {
+        const declared: string[] = [];
+        const robotsUrl = `${origin}/robots.txt`;
+        const robotsFile = await get(robotsUrl, 'text/plain', MAX_ROBOTS_BYTES, signal);
+        if (!('status' in robotsFile)) {
+          const text = new TextDecoder().decode(robotsFile.bytes);
+          for (const match of text.matchAll(/^\s*sitemap\s*:\s*(\S+)/gimu)) {
+            declared.push(match[1] ?? '');
+          }
+        }
+        const queue = [...new Set([...declared, `${origin}/sitemap.xml`])];
+        const found = new Set<string>();
+        for (let files = 0; queue.length > 0 && files < FIND_SITEMAP_FILES; ) {
+          const url = queue.shift() ?? '';
+          if (new URL(url, origin).origin !== origin || !(await allowed(url, signal))) continue;
+          files += 1;
+          const file = await get(url, 'application/xml', MAX_PAGE_BYTES, signal);
+          if ('status' in file) continue;
+          const map = parseSitemap(new TextDecoder().decode(file.bytes), SITEMAP_URLS_MAX);
+          if (map.isIndex) queue.unshift(...map.urls);
+          else for (const item of map.urls) found.add(item);
+        }
+        return [...found].filter((item) => item.startsWith(`${origin}/`));
+      })();
+      siteMaps.set(origin, known);
+    }
+    return known;
+  }
+
+  async function findPage(input: PageFindInput, signal?: AbortSignal): Promise<PageFindResult> {
+    const sku = input.sku?.trim() ?? '';
+    const name = input.name?.trim() ?? '';
+    if (sku === '' && name === '') {
+      return { status: 'not_found', reason: 'нет артикула и названия' };
+    }
+    findDeadline ??= now() + FIND_SESSION_MS;
+    if (now() > findDeadline) return { status: 'blocked', reason: 'время поиска страниц вышло' };
+    const origin = (await checkUrl(input.siteUrl)).origin;
+    const urls = await sitemapOf(origin, signal);
+    if (urls.length === 0) {
+      return { status: 'not_found', reason: 'карта сайта недоступна или пуста' };
+    }
+    const stems = slugStems(name);
+    const candidates = urls
+      .map((url, order) => ({ url, order, score: addressScore(url, sku, stems) }))
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score || a.order - b.order)
+      .slice(0, FIND_PAGES_PER_ITEM);
+    if (candidates.length === 0) {
+      return { status: 'not_found', reason: 'в карте сайта нет подходящей страницы' };
+    }
+    const matched = new Set<string>();
+    for (const candidate of candidates) {
+      if (now() > findDeadline) return { status: 'blocked', reason: 'время поиска страниц вышло' };
+      if (!(await allowed(candidate.url, signal))) continue;
+      if (state.pages >= maxPages) return { status: 'blocked', reason: 'лимит страниц сессии' };
+      state.pages += 1;
+      const page = await get(candidate.url, 'text/html', MAX_PAGE_BYTES, signal);
+      if ('status' in page || !/html/iu.test(page.response.headers.get('content-type') ?? '')) {
+        continue;
+      }
+      const html = new TextDecoder().decode(page.bytes);
+      // Артикул на странице целиком; без артикула у позиции - то же название слово в слово.
+      const fits =
+        sku !== ''
+          ? skuOnPage(sku, textOfHtml(html))
+          : sameProductName(name, pageHeading(html));
+      if (fits) matched.add(page.url.href);
+    }
+    if (matched.size === 0) {
+      return {
+        status: 'not_found',
+        reason: 'на сайте нет страницы с этим артикулом или названием',
+      };
+    }
+    if (matched.size > 1) {
+      return { status: 'unsure', reason: 'подходит несколько страниц сайта: фото не взято' };
+    }
+    return { status: 'found', pageUrl: [...matched][0] ?? '' };
+  }
+
   return {
     get pages() {
       return state.pages;
     },
     get images() {
       return state.images;
+    },
+    async findPage(input, signal) {
+      try {
+        return await findPage(input, signal);
+      } catch (error) {
+        if (error instanceof Blocked) return { status: 'blocked', reason: error.message };
+        return { status: 'blocked', reason: 'сбой чтения' };
+      }
     },
     async fetch(input, signal) {
       try {
