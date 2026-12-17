@@ -140,6 +140,49 @@ export function photoColumns(headers: readonly TemplateHeader[]): Map<string, Te
   return slots;
 }
 
+/**
+ * Попытка заполнить книгу в ходе (перенос или запись строк), в том числе неудачная: по ней
+ * отправка файла отличает «чистый шаблон по просьбе» от «заполнение не удалось».
+ */
+export const FILL_ATTEMPT_NAMESPACE = 'site-fill-attempt.v1';
+
+const fillAttemptSchema = z.object({
+  /** Ход сотрудника, в котором была первая попытка заполнить книгу. */
+  turnNumber: z.number().int(),
+  /** Сколько ячеек было записано агентом в книгу к началу той попытки. */
+  writtenBefore: z.number().int().min(0),
+});
+export type FillAttempt = z.infer<typeof fillAttemptSchema>;
+
+/** Отметить попытку заполнения (первая за ход остаётся). Сбой записи ход не ломает. */
+export async function markFillAttempt(
+  deps: SiteExportDeps,
+  workbookId: string,
+  turnNumber: number,
+  writtenBefore: number,
+): Promise<void> {
+  try {
+    const current = await readState(deps.state, FILL_ATTEMPT_NAMESPACE, workbookId, fillAttemptSchema);
+    if (current !== null && current.turnNumber === turnNumber) return;
+    await writeState(
+      deps.state,
+      FILL_ATTEMPT_NAMESPACE,
+      workbookId,
+      { turnNumber, writtenBefore },
+      { done: true },
+    );
+  } catch {
+    // Отметка вторична: без неё отправка работает как раньше.
+  }
+}
+
+export async function readFillAttempt(
+  deps: SiteExportDeps,
+  workbookId: string,
+): Promise<FillAttempt | null> {
+  return readState(deps.state, FILL_ATTEMPT_NAMESPACE, workbookId, fillAttemptSchema);
+}
+
 /** Учёт попыток переноса прайса в книгу: повтор в том же ходе заменяет строки прошлой попытки. */
 export const TRANSFER_ATTEMPT_NAMESPACE = 'site-transfer-attempt.v1';
 

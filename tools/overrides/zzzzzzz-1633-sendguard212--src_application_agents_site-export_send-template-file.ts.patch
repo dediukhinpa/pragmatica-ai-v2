@@ -1,0 +1,64 @@
+--- src/application/agents/site-export/send-template-file.ts
++++ src/application/agents/site-export/send-template-file.ts
+@@ -6,7 +6,7 @@
+ import type { TemplateStructure } from '@business-ai/core';
+ import type { SiteExportDeps } from './deps';
+ import { indexSheet } from './fill-plan';
+-import { readTransferAttempt } from './photo-rows';
++import { readFillAttempt, readTransferAttempt } from './photo-rows';
+ import { readTurnSends, recordSend } from './send-ledger';
+ import { sizeUnresolvedLabels, sizeUnresolvedWarning } from './size-unresolved';
+ import { loadWorkbook, requireWorkbook, WORKBOOK_MIME } from './template-store';
+@@ -47,6 +47,8 @@
+   sizeUnresolved: z.array(z.string()).optional(),
+   /** Готовые предупреждения для итогового сообщения: перенеси их в «Предупреждения» как есть. */
+   warnings: z.array(z.string()).optional(),
++  /** Причина, по которой файл не отправлен (delivered=false): передай сотруднику как есть. */
++  message: z.string().optional(),
+   /** Итог по самой книге: строки с названием, диапазон и строки не из последней попытки. */
+   book: z
+     .object({
+@@ -73,6 +75,13 @@
+     .optional(),
+ });
+ 
++/** Причина отказа отправить книгу, в которую после попытки заполнения ничего не записано. */
++export const UNFILLED_SEND_MESSAGE =
++  'Файл не отправлен: в этом запросе пытались заполнить книгу, но в неё ничего не записано. ' +
++  'Проверь ответы переноса или записи (причины отказа) и повтори с исправленными ' +
++  'параметрами; если заполнить не получилось, скажи сотруднику об этом и о причине. Чистый ' +
++  'шаблон без заполнения отправляется по просьбе сотрудника.';
++
+ /** Предел номеров строк в предупреждении об остатках. */
+ const EXTRA_ROWS_SHOWN = 20;
+ 
+@@ -158,6 +167,29 @@
+     const workbook = requireWorkbook(deps);
+     const loaded = await loadWorkbook(deps, input.workbookId);
+     const previous = await readTurnSends(deps, loaded.id, context.turnNumber);
++    // В этом ходе пытались заполнить книгу, а ни одна ячейка не записана: это не результат, а
++    // незаполненный шаблон. Чистый шаблон по просьбе (без попытки заполнения) уходит как раньше.
++    const fillAttempt = await readFillAttempt(deps, loaded.id);
++    if (
++      fillAttempt !== null &&
++      fillAttempt.turnNumber === context.turnNumber &&
++      loaded.record.written.length <= fillAttempt.writtenBefore
++    ) {
++      deps.fileLog?.('site_template_send_refused_unfilled', {
++        revision: loaded.record.revision,
++        written: loaded.record.written.length,
++      });
++      return {
++        delivered: false,
++        message: UNFILLED_SEND_MESSAGE,
++        fileName: loaded.record.fileName,
++        revision: loaded.record.revision,
++        sizeBytes: loaded.bytes.length,
++        sheets: 0,
++        alreadySent: false,
++        sendsThisRequest: previous?.sends ?? 0,
++      };
++    }
+     const structure = await workbook.inspect({
+       bytes: loaded.bytes,
+       headerRow: loaded.record.headerRow,

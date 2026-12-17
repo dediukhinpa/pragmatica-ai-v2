@@ -1,0 +1,19 @@
+--- src/application/agents/site-export/transfer-template-rows.ts
++++ src/application/agents/site-export/transfer-template-rows.ts
+@@ -20,6 +20,7 @@
+ import { findHeader, lookupColumn, normalizeText, textColumnKinds } from './template-columns';
+ import {
+   forgetRowItems,
++  markFillAttempt,
+   readTransferAttempt,
+   writeTransferAttempt,
+   type TransferAttempt,
+@@ -602,6 +603,8 @@
+ 
+     // 1. Колонки шаблона: до чтения файла, чтобы ошибка названия не стоила разбора.
+     const loaded = await loadWorkbook(deps, input.workbookId);
++    // Попытка заполнить книгу отмечается до разбора файла: отказ тоже попытка (см. отправку).
++    await markFillAttempt(deps, input.workbookId, context.turnNumber, loaded.record.written.length);
+     const structure = await workbook.inspect({
+       bytes: loaded.bytes,
+       headerRow: loaded.record.headerRow,
