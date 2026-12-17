@@ -134,8 +134,9 @@ RUNBOOK_WORDS=(printenv env-before-patch208 --rollback CHAT_DRAFT_STREAMING
   PSEUDONYMIZER_THREAD_PER_CALL check-bots-idle.sh --idle-wait-min --skip-idle-check
   OWNER_CONFIRMED_SKIP_IDLE CHAT_TURN_JOURNAL_ENABLED)
 # Новые имена deploy/.env.example, которые только описывают умолчание кода: compose их app не
-# передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. У .71 таких нет.
-ENV_EXAMPLE_DOC_ONLY=()
+# передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. Бой - до patch-207,
+# поэтому у .71 то же одно имя, что у .70: SITE_FILES_FIRST_ENABLED (src/config.ts, умолч. true).
+ENV_EXAMPLE_DOC_ONLY=(SITE_FILES_FIRST_ENABLED)
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
 # ДОЛЖНЫ совпадать с одноимёнными списками patch.sh (сравниваются построчно, с комментариями).
 # У .71 строк .env и новых переменных app нет.
