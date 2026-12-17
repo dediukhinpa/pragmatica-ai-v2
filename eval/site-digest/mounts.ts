@@ -236,6 +236,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/reject-intent.ts',
   'src/reply-grounding.ts',
   'src/reply-internal-codes.ts',
+  'src/chat-file-name.ts',
   'src/site-files-first.ts',
   'src/site-open-task.ts',
   'src/agents/site-export/photo-rows.ts',
