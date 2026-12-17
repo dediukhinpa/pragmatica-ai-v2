@@ -53,7 +53,7 @@ async function seeded(requirements: string) {
 }
 
 describe('«из Битрикса» в заявке включает фильтр без флага модели', () => {
-  test('дословно: «шорт лист поставщиков вязаных изделий из Битрикса привет. спасибо»', async () => {
+  test('дословно: шорт лист поставщиков вязаных изделий из Битрикса', async () => {
     const deps = await seeded('из Битрикса');
     const out = await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
     expect(out.entries.map((item) => item.supplierId)).toEqual(['knit-a']);
