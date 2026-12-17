@@ -115,7 +115,9 @@ import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
 import { HttpPriceColumnClient } from '../price-column-client';
 import { PRICE_COLUMN_PROMPT } from '../price-column';
-import { configureTurnRuntimeWrap } from './turn-runtime-wrap';
+import { configureTurnRuntimeWrap, installSiteFilesWrap } from './turn-runtime-wrap';
+import { configureSiteFilesFirst } from '../site-files-first';
+import { hasOpenSiteTask } from '../site-open-task';
 import { CONTACT_VALUES_PROMPT } from '../contact-values-prompt';
 import { IMAGE_CAPABILITY_PROMPT } from './image-capability-prompt';
 import { REPLY_LAYOUT_PROMPT } from './reply-layout-prompt';
@@ -489,6 +491,20 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   };
   ctx.markUnconfigured('exportTemplate');
   const botFileAgentIds = wireOrderIntake(ctx, orderCalc, documents, siteExport);
+  // Файлы без задания в боте сайта (.70): вопрос кодом без хода модели; другие боты не затронуты.
+  configureSiteFilesFirst(
+    project.SITE_FILES_FIRST_ENABLED === 'true' && siteExport.botFiles !== undefined
+      ? {
+          agentId: SITE_EXPORT_AGENT_ID,
+          state: siteExport.state,
+          clock: services.clock,
+          recentFileNames: (threadId) =>
+            (siteExport.botFiles?.recent(threadId) ?? []).map((file) => file.name ?? ''),
+          hasOpenTask: (threadId) => hasOpenSiteTask(siteExport, threadId),
+        }
+      : undefined,
+  );
+  installSiteFilesWrap();
   wireWebAndMail(ctx, { prices, documents, orderCalc, siteExport }, webSearchLimiter);
   wireSiteExport(ctx, siteExport, files);
   wirePrices(ctx, prices);
