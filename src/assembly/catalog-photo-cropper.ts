@@ -13,6 +13,7 @@ import {
   type Box,
   type Caption,
 } from './catalog-caption-match';
+import { articleBaseOf, slotFileName } from '../agents/site-export/site-photo-names';
 import { openPdfPages, type PdfPageSource } from './pdf-page-subset';
 import {
   CROPS_TOO_LARGE,
@@ -39,8 +40,8 @@ export const LAYOUT_PORTION_PAGES = 100;
 export const LAYOUT_MAX_CALLS = 60;
 /** Предел вызовов вырезки на один каталог (с делением порций областей). */
 export const CROP_MAX_CALLS = 60;
-/** Предел одного фото, байт: больше - не отдаётся (архив и чат не рассчитаны). */
-export const CROP_PHOTO_MAX_BYTES = 12 * 1024 * 1024;
+/** Предел одного фото, байт: ТЗ шаблона сайта - не больше 2 МБ; больше - не отдаётся. */
+export const CROP_PHOTO_MAX_BYTES = 2 * 1024 * 1024;
 /** Меньшая сторона фото, пикселей: меньше - обрезок, а не фото товара. */
 export const CROP_PHOTO_MIN_SIDE_PX = 40;
 /** Предел длины имени файла без расширения: как у архива (`ZIP_NAME_MAX_CHARS`). */
@@ -280,19 +281,29 @@ function finish(
   const names = new Map<string, string>();
   for (const { item } of kept) {
     const crop = crops.get(item.key);
-    const fileName = photoFileNameOf(item.name);
+    // Артикул (не штрихкод) даёт имя файла по ТЗ шаблона: `<артикул>.jpg`; иначе - название.
+    const article = articleBaseOf(item.sku);
+    const fileName =
+      article === undefined
+        ? photoFileNameOf(item.name)
+        : slotFileName(article, 0, PHOTO_EXTENSION.slice(1));
     const taken = fileName === undefined ? undefined : names.get(fileName.toLowerCase());
     if (crop === undefined || crop.status === 'failed') {
       notFound.set(item.key, 'фото не вырезано');
     } else if (fileName === undefined) {
       notFound.set(item.key, 'название не подходит для имени файла');
-    } else if (
-      crop.bytes.length > CROP_PHOTO_MAX_BYTES ||
-      Math.min(crop.width, crop.height) < CROP_PHOTO_MIN_SIDE_PX
-    ) {
+    } else if (crop.bytes.length > CROP_PHOTO_MAX_BYTES) {
+      notFound.set(item.key, 'фото больше 2 МБ (предел шаблона сайта)');
+      warnings.push(`${displayNameOf(item.name)}: фото больше 2 МБ, в архив не положено.`);
+    } else if (Math.min(crop.width, crop.height) < CROP_PHOTO_MIN_SIDE_PX) {
       notFound.set(item.key, 'вырезка не годится как фото');
     } else if (taken !== undefined && taken !== item.name) {
-      notFound.set(item.key, 'название совпадает с другим по имени файла');
+      const reason =
+        article === undefined
+          ? 'название совпадает с другим по имени файла'
+          : 'артикул совпадает с другим товаром: файл не перезаписан';
+      notFound.set(item.key, reason);
+      warnings.push(`${displayNameOf(item.name)}: ${reason} (${fileName}).`);
     } else {
       names.set(fileName.toLowerCase(), item.name);
       photos.push({ key: item.key, fileName, bytes: crop.bytes });

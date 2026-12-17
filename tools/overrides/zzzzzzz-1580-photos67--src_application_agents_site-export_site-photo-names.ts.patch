@@ -1,0 +1,52 @@
+--- src/application/agents/site-export/site-photo-names.ts
++++ src/application/agents/site-export/site-photo-names.ts
+@@ -42,6 +42,40 @@
+     : SITE_PHOTO_DEFAULT_EXTENSION;
+ }
+ 
++/** Длины штрихкодов: EAN-8, UPC-A, EAN-13, GTIN-14. */
++const BARCODE_LENGTHS: ReadonlySet<number> = new Set([8, 12, 13, 14]);
++/** Вес цифры контрольной суммы GS1 через одну, считая справа от контрольной цифры. */
++const GS1_WEIGHT_ODD = 3;
++const DECIMAL = 10;
++
++/** Штрихкод: только цифры (без дефисов и пробелов), длина 8/12/13/14, контрольная цифра GS1. */
++function isBarcode(raw: string): boolean {
++  if (!/^\d+$/.test(raw) || !BARCODE_LENGTHS.has(raw.length)) return false;
++  const digits = [...raw].map(Number);
++  const check = digits.pop() ?? 0;
++  const sum = digits
++    .reverse()
++    .reduce((total, digit, index) => total + digit * (index % 2 === 0 ? GS1_WEIGHT_ODD : 1), 0);
++  return (DECIMAL - (sum % DECIMAL)) % DECIMAL === check;
++}
++
++/**
++ * Основа имени файла по артикулу или `undefined`: артикул пуст или не годится для имени файла
++ * либо это штрихкод (тогда имя берётся по названию). Пробелы перед проверкой убираются
++ * («4 610 093 055 793»), дефисы нет: в штрихкоде их нет, значит «104-10100» - артикул.
++ */
++export function articleBaseOf(sku: string | undefined): string | undefined {
++  const raw = (sku ?? '').trim();
++  if (raw === '' || isBarcode(raw.replace(/\s+/g, ''))) return undefined;
++  const base = sanitizePhotoBase(raw);
++  return base === '' ? undefined : base;
++}
++
++/** Имя файла слота: основное фото - основа, дальше `основа-1`, `основа-2`. */
++export function slotFileName(base: string, slotIndex: number, extension: string): string {
++  return `${base}${slotIndex === 0 ? '' : `-${slotIndex}`}.${extension}`;
++}
++
+ const itemSchema = z.object({
+   /** Артикул, который назвал человек. Не угадывай его. */
+   sku: z.string().optional(),
+@@ -93,7 +127,7 @@
+     const ext = sanitizeExtension(item.extension);
+     const photos = SITE_PHOTO_SLOTS.slice(0, item.photoCount).map((slot, slotIndex) => ({
+       slot,
+-      fileName: `${unique}${slotIndex === 0 ? '' : `-${slotIndex}`}.${ext}`,
++      fileName: slotFileName(unique, slotIndex, ext),
+     }));
+     return {
+       index,

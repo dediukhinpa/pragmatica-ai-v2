@@ -6,7 +6,13 @@ import type { SiteExportDeps } from './deps';
 import { sniffImage } from './photo-image';
 import { markPhotosTurn } from './photo-rows';
 import { buildZip, splitForZip, uniqueEntryNames } from './photo-zip';
-import { sanitizePhotoBase, SITE_PHOTO_MAX, SITE_PHOTO_SLOTS } from './site-photo-names';
+import {
+  articleBaseOf,
+  sanitizePhotoBase,
+  SITE_PHOTO_MAX,
+  SITE_PHOTO_SLOTS,
+  slotFileName,
+} from './site-photo-names';
 
 /** Позиций за один вызов. */
 export const CATALOG_PHOTO_ITEMS_MAX = 300;
@@ -51,6 +57,8 @@ export interface CatalogImageReader {
 export interface CatalogCropItem {
   key: string;
   name: string;
+  /** Артикул позиции: есть (и это не штрихкод) - имя файла по нему, иначе по названию. */
+  sku?: string;
 }
 
 /** Итог вырезки: фото с именами файлов, позиции без фото с причиной, замечания. */
@@ -548,7 +556,12 @@ async function cropPhotos(
   const named = new Map<string, CatalogCropItem>();
   for (const item of items) {
     const name = (item.name ?? '').trim();
-    if (name !== '' && !named.has(itemKey(item))) named.set(itemKey(item), { key: itemKey(item), name });
+    if (name === '' || named.has(itemKey(item))) continue;
+    named.set(itemKey(item), {
+      key: itemKey(item),
+      name,
+      ...(item.sku === undefined ? {} : { sku: item.sku }),
+    });
   }
   if (named.size === 0) return { status: 'unavailable', reason: 'у позиций нет названий', ambiguous: 0 };
   const outcome = await reader.cropByCaptions(file.name, file.bytes, [...named.values()], signal);
@@ -584,6 +597,73 @@ export interface CollectOptions {
   maxPhotos?: number | undefined;
 }
 
+/** Причина для второй позиции с тем же артикулом, но другим названием. */
+export const DUPLICATE_SKU_REASON = 'артикул совпадает с другим товаром: файл не перезаписан';
+
+/** Название для сравнения: регистр, ё, пробелы (в том числе неразрывные) и виды кавычек. */
+function nameForCompare(name: string | undefined): string {
+  return (name ?? '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[«»„“”"]/g, '"')
+    .replace(/[\s\u00A0]+/g, ' ')
+    .trim();
+}
+
+interface SkuNamed {
+  sku?: string | undefined;
+  name?: string | undefined;
+}
+
+/**
+ * Одна проверка дубля артикула на оба пути (вырезка и авто-фото). Ключ - основа имени файла по
+ * артикулу без регистра (`articleBaseOf`): штрихкод и негодный артикул ключа не дают (файл
+ * называется по названию, перезаписи нет). Первое непустое название задаёт товар; позиция с
+ * тем же артикулом и другим названием - дубль: она выходит из подбора, в «не найдено» идёт с
+ * причиной (одна запись на пару «артикул + название»). Строка без названия ничего не замораживает.
+ */
+export function splitDuplicateSkus<T extends SkuNamed>(
+  items: readonly T[],
+): { items: T[]; duplicates: { label: string; reason: string }[] } {
+  const firstName = new Map<string, string>();
+  const spelling = new Map<string, string>();
+  const kept: T[] = [];
+  const duplicates = new Map<string, { label: string; reason: string }>();
+  for (const item of items) {
+    const skuKey = articleBaseOf(item.sku)?.toLowerCase();
+    const name = nameForCompare(item.name);
+    const first = skuKey === undefined ? undefined : firstName.get(skuKey);
+    if (skuKey !== undefined && name !== '' && (first === undefined || first === '')) {
+      firstName.set(skuKey, name);
+    } else if (skuKey !== undefined && first === undefined) {
+      firstName.set(skuKey, '');
+    }
+    const known = skuKey === undefined ? undefined : firstName.get(skuKey);
+    if (skuKey !== undefined && name !== '' && known !== undefined && known !== name) {
+      const label = `${item.sku ?? ''} (${(item.name ?? '').trim()})`;
+      duplicates.set(`${skuKey}|${name}`, { label, reason: DUPLICATE_SKU_REASON });
+    } else {
+      // Тот же артикул в другом регистре - та же позиция: пишется как в первой строке.
+      const canonical = skuKey === undefined ? undefined : spelling.get(skuKey) ?? item.sku;
+      if (skuKey !== undefined && canonical !== undefined) spelling.set(skuKey, canonical);
+      const same = canonical === undefined || canonical === item.sku;
+      kept.push(same ? item : { ...item, sku: canonical });
+    }
+  }
+  return { items: kept, duplicates: [...duplicates.values()] };
+}
+
+/**
+ * Позиция без «артикула», который артикулом не является (штрихкод): ключ - название, иначе
+ * варианты с одним штрихкодом слились бы в одну позицию. Без названия остаётся как есть.
+ */
+export function withoutBarcodeSku<T extends SkuNamed>(item: T): T {
+  if (item.sku === undefined || articleBaseOf(item.sku) !== undefined) return item;
+  if ((item.name ?? '').trim() === '') return item;
+  const { sku: _barcode, ...rest } = item;
+  return rest as T;
+}
+
 /** Подобрать фото позиций из PDF каталога (и с сайта по ссылке из прайса); ничего не отправляет. */
 export async function collectCatalogPhotos(
   deps: SiteExportDeps,
@@ -594,17 +674,21 @@ export async function collectCatalogPhotos(
   const maxPhotos = options.maxPhotos ?? CATALOG_PHOTOS_MAX;
   const opened = await openCatalogFile(deps, context, input);
   if ('status' in opened) return opened;
+  const split = splitDuplicateSkus(input.items.map(withoutBarcodeSku));
+  const itemsOf = split.items;
   const reader = deps.catalogImages;
   if (reader === undefined) return refused('Чтение картинок каталога не подключено.');
   // Сначала вырезка по координатам подписей: одна позиция - одно фото ровно по названию.
-  const cropped = await cropPhotos(reader, opened, input.items, context.signal);
-  const readWarnings: string[] = [];
+  const cropped = await cropPhotos(reader, opened, itemsOf, context.signal);
+  const readWarnings: string[] = split.duplicates.map(
+    (entry) => `${entry.label}: ${entry.reason}.`,
+  );
   let perKey = new Map<string, Candidate[]>();
   let skipped = { ambiguous: 0, unusable: 0, noText: 0 };
   if (cropped.status === 'unavailable') {
     // Откат на прежнюю нарезку по тексту страниц: сотруднику честно сказано, что точность ниже.
     const read = await reader.read(opened.name, opened.bytes);
-    ({ perKey, skipped } = planCatalogPhotos(read, input.items));
+    ({ perKey, skipped } = planCatalogPhotos(read, itemsOf));
     readWarnings.push(
       'Вырезка фото по координатам подписей недоступна (' +
         `${cropped.reason}): фото подобраны по тексту страниц, возможны неточности.`,
@@ -622,7 +706,7 @@ export async function collectCatalogPhotos(
   const used: string[] = [];
   const overLimit = new Set<string>();
   let total = 0;
-  for (const item of input.items) {
+  for (const item of itemsOf) {
     const key = itemKey(item);
     if (used.includes(key)) continue;
     const photo = exact.get(key);
@@ -642,7 +726,7 @@ export async function collectCatalogPhotos(
     }
     // Вырезка сработала, а позиция не найдена: прежняя нарезка её не подбирает (без догадок).
     const list = (perKey.get(key) ?? []).slice(0, SITE_PHOTO_MAX);
-    const base = sanitizePhotoBase(item.sku ?? item.name ?? '');
+    const base = articleBaseOf(item.sku) ?? sanitizePhotoBase(item.name ?? '');
     if (list.length === 0 || base === '') continue;
     if (total >= maxPhotos) {
       overLimit.add(key);
@@ -651,7 +735,7 @@ export async function collectCatalogPhotos(
     const take = list.slice(0, maxPhotos - total);
     const photos = take.map((photo, index) => ({
       slot: SITE_PHOTO_SLOTS[index] ?? `Допфото ${index}`,
-      fileName: `${base}${index === 0 ? '' : `-${index}`}.${photo.ext}`,
+      fileName: slotFileName(base, index, photo.ext),
     }));
     photos.forEach((photo, index) => {
       files.push({ name: photo.fileName, bytes: take[index]?.bytes ?? new Uint8Array() });
@@ -666,10 +750,10 @@ export async function collectCatalogPhotos(
   );
   if (cropped.status === 'ok') skipped = { ...skipped, ambiguous: cropped.ambiguous };
   const fetcher = deps.sitePhotos?.();
-  for (const item of input.items) {
+  for (const item of itemsOf) {
     const key = itemKey(item);
     if (item.pageUrl === undefined || used.includes(key)) continue;
-    const base = sanitizePhotoBase(item.sku ?? item.name ?? '');
+    const base = articleBaseOf(item.sku) ?? sanitizePhotoBase(item.name ?? '');
     if (base === '' || total >= maxPhotos) continue;
     if (fetcher === undefined) {
       siteReasons.set(key, 'загрузка фото с сайта не подключена');
@@ -713,7 +797,7 @@ export async function collectCatalogPhotos(
   const foundKeys = new Set(used);
   const seenKeys = new Set<string>();
   const notFound: Output['notFound'] = [];
-  for (const item of input.items) {
+  for (const item of itemsOf) {
     const key = itemKey(item);
     if (foundKeys.has(key) || seenKeys.has(key)) continue;
     seenKeys.add(key);
@@ -726,6 +810,17 @@ export async function collectCatalogPhotos(
           'ни артикул, ни название позиции не найдены рядом с подходящей картинкой каталога'),
     });
   }
+  const seenNames = new Set<string>();
+  for (const file of files) {
+    const lower = file.name.toLowerCase();
+    if (seenNames.has(lower)) {
+      readWarnings.push(
+        `${file.name}: имя файла у двух позиций одно, второй добавлен суффикс (_2).`,
+      );
+    }
+    seenNames.add(lower);
+  }
+  notFound.push(...split.duplicates.map((entry) => ({ sku: entry.label, reason: entry.reason })));
   const entries = files.map((file, index) => ({
     name: unique[index] ?? file.name,
     bytes: file.bytes,
