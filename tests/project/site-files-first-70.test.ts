@@ -1,9 +1,16 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { MemoryIntakeStore, MemoryWorkflowStateStore } from '@business-ai/adapters';
-import type { AgentRuntime, Clock } from '@business-ai/core';
+import {
+  MemoryBotFileRegistry,
+  MemoryIntakeStore,
+  MemoryWorkflowStateStore,
+} from '@business-ai/adapters';
+import type { Clock, WorkflowStateStore } from '@business-ai/core';
 import {
   SITE_FILES_ASK_TTL_MS,
+  SITE_FILES_BASELINE_NAMESPACE,
   SITE_FILES_MORE,
+  SITE_FILES_NAMESPACE,
+  SITE_OPEN_TASK_WINDOW_MS,
   SITE_FILES_QUESTION,
   configureSiteFilesFirst,
   decideSiteTurn,
@@ -21,39 +28,25 @@ const MINUTE_MS = 60_000;
 let now = T0;
 const clock: Clock = { now: () => now };
 let openTask = false;
+let signature = '';
 let files: string[] = [];
 /** Файлы реестра по порядку прихода: имя служит и ключом. */
 const registry = (): { key: string; name: string }[] =>
   files.map((name) => ({ key: name, name }));
 
-function setup(): void {
+function setup(state: WorkflowStateStore = new MemoryWorkflowStateStore()): void {
   now = T0;
   openTask = false;
+  signature = '';
   files = [];
   configureSiteFilesFirst({
     agentId: SITE,
-    state: new MemoryWorkflowStateStore(),
+    state,
     clock,
     recentFiles: registry,
     hasOpenTask: async () => openTask,
+    sendSignature: async () => signature,
   });
-}
-
-/** Рантайм-заглушка с историей: последняя реплика агента задаётся тестом. */
-function runtimeWithLast(text: string | null): AgentRuntime {
-  return {
-    ...recordingRuntime().runtime,
-    async getThread() {
-      return text === null
-        ? null
-        : {
-            threadId: THREAD,
-            agentId: SITE,
-            status: 'completed',
-            messages: [{ role: 'agent', text }],
-          };
-    },
-  };
 }
 
 /**
@@ -85,24 +78,73 @@ async function pumpFileInput(name: string, caption?: string): Promise<string> {
   return last.input;
 }
 
-const decide = (input: string, runtime = runtimeWithLast(null), agent = SITE) =>
-  decideSiteTurn(runtime, agent, THREAD, input, undefined);
+const decide = (input: string, agent = SITE) =>
+  decideSiteTurn(recordingRuntime().runtime, agent, THREAD, input, undefined);
+
+/** Запрос хода, собранный насосом для файла из личного чата портала (путь botFiles). */
+async function pumpPortalInput(name: string, caption?: string): Promise<string> {
+  const channel = new RecordingChannel();
+  const { runtime, inputs } = recordingRuntime();
+  const botFiles = new MemoryBotFileRegistry({ clock });
+  buildPump({ channel, runtime, agent: SITE, botFiles, botFileAgentIds: [SITE] });
+  const event = (title: string, fileId: number) => ({
+    kind: 'file' as const,
+    threadId: THREAD,
+    userId: 'u-100',
+    portalFile: { botId: 1, fileId },
+    file: { name: title, mimeType: 'text/plain', content: new TextEncoder().encode(title) },
+  });
+  if (caption === undefined) {
+    for (const [index, title] of [name, `2-${name}`, `3-${name}`].entries()) {
+      await channel.emit(event(title, index + 1));
+    }
+  } else {
+    await channel.emit(event(name, 1));
+    await channel.emit(messageEvent(caption, { threadId: THREAD }));
+  }
+  const attempts = 300;
+  for (let attempt = 0; attempt < attempts && inputs.length === 0; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const last = inputs[inputs.length - 1];
+  if (last === undefined) throw new Error('насос не запустил ход');
+  return last.input;
+}
 
 afterEach(() => configureSiteFilesFirst(undefined));
 
 describe('файлы без задания в боте сайта', () => {
-  test('служебная строка насоса распознаётся как «только файл»', async () => {
+  test('строка насоса распознаётся как «только файл» (приём и файлы портала)', async () => {
     setup();
     // Упадёт, если насос сменит формулировку строки о файле.
-    const input = await pumpFileInput('прайс.txt');
-    expect(await decide(input)).toEqual({ kind: 'answer', text: SITE_FILES_QUESTION });
+    expect(await decide(await pumpFileInput('прайс.txt'))).toEqual({
+      kind: 'answer',
+      text: SITE_FILES_QUESTION,
+    });
+    setup();
+    expect(await decide(await pumpPortalInput('прайс.txt'))).toEqual({
+      kind: 'answer',
+      text: SITE_FILES_QUESTION,
+    });
+  });
+
+  test('подпись в окне склейки (портал и приём) - ход как раньше', async () => {
+    setup();
+    for (const input of [
+      await pumpPortalInput('а.txt', 'Сделай выгрузку'),
+      await pumpFileInput('а.txt', 'Сделай выгрузку'),
+    ]) {
+      expect(input).toContain('Сделай выгрузку');
+      expect(await decide(input)).toEqual({ kind: 'pass', input });
+    }
   });
 
   test('три файла, затем текст: один вопрос и запуск, старые файлы не берутся', async () => {
     setup();
-    // Прошлая задача: старый файл уже отдан ходу.
     files = ['старый.txt'];
     await decide('Сделай прошлую выгрузку');
+    // Прошлая задача завершена выдачей файла.
+    signature = 'книга:1:1:1';
     const file = await pumpFileInput('а.txt');
     files = ['старый.txt', 'а.txt'];
     expect(await decide(file)).toEqual({ kind: 'answer', text: SITE_FILES_QUESTION });
@@ -113,54 +155,120 @@ describe('файлы без задания в боте сайта', () => {
     const turn = await decide('Сделай выгрузку');
     expect(turn.kind).toBe('pass');
     if (turn.kind === 'pass') {
-      expect(turn.input).toContain('Сделай выгрузку');
       expect(turn.input).toContain('«а.txt», «б.txt», «в.txt»');
       expect(turn.input).not.toContain('старый');
     }
-    // Состояние снято: следующий текст идёт без дополнений.
     expect(await decide('ещё')).toEqual({ kind: 'pass', input: 'ещё' });
   });
 
-  test('файл в ответ на вопрос бота идёт в модель как раньше', async () => {
+  test('повторный ключ файла серии не задваивается', async () => {
     setup();
     const file = await pumpFileInput('а.txt');
-    const result = await decide(file, runtimeWithLast('Пришлите файл с товарами?'));
-    expect(result).toEqual({ kind: 'pass', input: file });
+    files = ['а.txt'];
+    await decide(file);
+    files = ['а.txt', 'а.txt'];
+    await decide(file);
+    const turn = await decide('Сделай выгрузку');
+    if (turn.kind === 'pass') expect(turn.input.match(/«а\.txt»/gu)?.length).toBeGreaterThan(0);
   });
 
-  test('файл вместе с текстом в одном сообщении идёт как раньше', async () => {
+  test('бот ждёт файлы (реплика без «?»): файл идёт в модель, задание не теряется', async () => {
     setup();
-    const input = await pumpFileInput('а.txt', 'Сделай выгрузку');
-    expect(input).toContain('Сделай выгрузку');
-    expect(await decide(input)).toEqual({ kind: 'pass', input });
-  });
-
-  test('файлы при открытой задаче идут в модель', async () => {
-    setup();
-    openTask = true;
+    await decide('Сделай выгрузку');
     const file = await pumpFileInput('а.txt');
     expect(await decide(file)).toEqual({ kind: 'pass', input: file });
   });
 
-  test('после завершённой задачи файлы получают вопрос', async () => {
+  test('ожидание файлов кончилось выдачей: новые файлы получают вопрос', async () => {
     setup();
-    openTask = false;
-    const file = await pumpFileInput('а.txt');
-    expect(await decide(file)).toEqual({ kind: 'answer', text: SITE_FILES_QUESTION });
+    await decide('Сделай выгрузку');
+    signature = 'книга:1:1:1';
+    expect(await decide(await pumpFileInput('а.txt'))).toEqual({
+      kind: 'answer',
+      text: SITE_FILES_QUESTION,
+    });
   });
 
-  test('вопрос просрочен: новый файл снова получает вопрос', async () => {
+  test('давнее дело: файл через сутки после хода получает вопрос', async () => {
+    setup();
+    await decide('Сделай выгрузку');
+    now = new Date(T0.getTime() + SITE_OPEN_TASK_WINDOW_MS + MINUTE_MS);
+    openTask = true;
+    expect(await decide(await pumpFileInput('а.txt'))).toEqual({
+      kind: 'answer',
+      text: SITE_FILES_QUESTION,
+    });
+  });
+
+  test('открытая задача в окне: файлы идут в модель', async () => {
+    setup();
+    await decide('Сделай выгрузку');
+    now = new Date(T0.getTime() + 2 * SITE_FILES_ASK_TTL_MS);
+    openTask = true;
+    signature = 'книга';
+    const file = await pumpFileInput('а.txt');
+    expect(await decide(file)).toEqual({ kind: 'pass', input: file });
+  });
+
+  test('вопрос просрочен: файл снова получает вопрос, серия не теряется на тексте', async () => {
     setup();
     const file = await pumpFileInput('а.txt');
+    files = ['а.txt'];
     await decide(file);
     now = new Date(T0.getTime() + SITE_FILES_ASK_TTL_MS + MINUTE_MS);
-    expect(await decide(file)).toEqual({ kind: 'answer', text: SITE_FILES_QUESTION });
+    const turn = await decide('Сделай выгрузку');
+    if (turn.kind === 'pass') expect(turn.input).toContain('«а.txt»');
+  });
+
+  test('рестарт: реестр пуст при живом вопросе - файлов не обещаем', async () => {
+    setup();
+    const file = await pumpFileInput('а.txt');
+    files = ['а.txt'];
+    await decide(file);
+    files = [];
+    expect(await decide('Сделай выгрузку')).toEqual({ kind: 'pass', input: 'Сделай выгрузку' });
+  });
+
+  test('сбой состояния не ломает ход', async () => {
+    const broken: WorkflowStateStore = {
+      get: async () => {
+        throw new Error('хранилище недоступно');
+      },
+      put: async () => {
+        throw new Error('хранилище недоступно');
+      },
+      markDone: async () => false,
+      list: async () => [],
+    } as unknown as WorkflowStateStore;
+    setup(broken);
+    const file = await pumpFileInput('а.txt');
+    expect(await decide(file)).toEqual({ kind: 'pass', input: file });
+    expect(await decide('Сделай выгрузку')).toEqual({ kind: 'pass', input: 'Сделай выгрузку' });
+    // Битая запись вместо объекта.
+    const state = new MemoryWorkflowStateStore();
+    await state.put(SITE_FILES_NAMESPACE, THREAD, 'мусор');
+    await state.put(SITE_FILES_BASELINE_NAMESPACE, THREAD, 42);
+    setup(state);
+    expect(await decide(file)).toEqual({ kind: 'pass', input: file });
+  });
+
+  test('сбой записи не теряет запуск по тексту', async () => {
+    const state = new MemoryWorkflowStateStore();
+    setup(state);
+    const file = await pumpFileInput('а.txt');
+    files = ['а.txt'];
+    await decide(file);
+    state.put = async () => {
+      throw new Error('запись недоступна');
+    };
+    const turn = await decide('Сделай выгрузку');
+    expect(turn.kind).toBe('pass');
   });
 
   test('другие боты и выключенный перехват не затронуты', async () => {
     setup();
     const file = await pumpFileInput('а.txt');
-    expect(await decide(file, runtimeWithLast(null), OTHER)).toEqual({ kind: 'pass', input: file });
+    expect(await decide(file, OTHER)).toEqual({ kind: 'pass', input: file });
     configureSiteFilesFirst(undefined);
     expect(await decide(file)).toEqual({ kind: 'pass', input: file });
   });

@@ -117,7 +117,7 @@ import { HttpPriceColumnClient } from '../price-column-client';
 import { PRICE_COLUMN_PROMPT } from '../price-column';
 import { configureTurnRuntimeWrap, installSiteFilesWrap } from './turn-runtime-wrap';
 import { configureSiteFilesFirst } from '../site-files-first';
-import { hasOpenSiteTask } from '../site-open-task';
+import { hasOpenSiteTask, sendSignature } from '../site-open-task';
 import { CONTACT_VALUES_PROMPT } from '../contact-values-prompt';
 import { IMAGE_CAPABILITY_PROMPT } from './image-capability-prompt';
 import { REPLY_LAYOUT_PROMPT } from './reply-layout-prompt';
@@ -504,6 +504,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
               name: file.name ?? '',
             })),
           hasOpenTask: (threadId) => hasOpenSiteTask(siteExport, threadId),
+          sendSignature: (threadId) => sendSignature(siteExport, threadId),
         }
       : undefined,
   );

@@ -9,6 +9,7 @@ import type {
   AgentRunResult,
   AgentRunSpec,
   AccessPolicy,
+  BotFileRegistry,
   AgentRuntime,
   AuditRepository,
   ChatChannel,
@@ -127,6 +128,9 @@ export function buildPump(options: {
   log?: ServiceLog;
   /** Хранилище приёма файлов; без него файлы насос не принимает. */
   intake?: IntakeStore;
+  /** Реестр файлов личного чата и агенты, чьи файлы идут через него. */
+  botFiles?: BotFileRegistry;
+  botFileAgentIds?: readonly string[];
 }): ChatPump {
   const pump = new ChatPump({
     channel: options.channel,
@@ -149,6 +153,8 @@ export function buildPump(options: {
     ...(options.buttons === undefined ? {} : { buttonHandlers: options.buttons }),
     ...(options.onIncoming === undefined ? {} : { onIncoming: options.onIncoming }),
     ...(options.intake === undefined ? {} : { intake: options.intake }),
+    ...(options.botFiles === undefined ? {} : { botFiles: options.botFiles }),
+    ...(options.botFileAgentIds === undefined ? {} : { botFileAgentIds: options.botFileAgentIds }),
   });
   pump.attach();
   return pump;

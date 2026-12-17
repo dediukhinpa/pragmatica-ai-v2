@@ -17,3 +17,12 @@ export async function hasOpenSiteTask(deps: SiteExportDeps, threadId: string): P
     return true;
   }
 }
+
+/** Отпечаток выдач последней книги треда; книги или выдач нет - пустая строка. */
+export async function sendSignature(deps: SiteExportDeps, threadId: string): Promise<string> {
+  const workbookId = await readLastWorkbookId(deps, threadId);
+  if (workbookId === null) return '';
+  const send = await readLastSend(deps, workbookId);
+  if (send === null) return workbookId;
+  return `${workbookId}:${send.revision}:${send.sends}:${send.turnNumber}`;
+}
