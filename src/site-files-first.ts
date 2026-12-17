@@ -26,8 +26,13 @@ import { employeeLineOf } from './turn-captions';
 export const SITE_FILES_QUESTION = 'Файлы получил, что с ними сделать?';
 /** Ответ на следующие файлы серии: вопрос уже задан, второй не нужен. */
 export const SITE_FILES_MORE = 'Файл добавил. Жду, что с ними сделать.';
-/** Ответ на файлы, за которыми сразу идёт подпись: вопрос не нужен, задание придёт текстом. */
-export const SITE_FILES_ACK = 'Файлы получил, читаю задание.';
+/**
+ * Ответ на файлы, за которыми сразу идёт подпись: вопрос не нужен, задание придёт текстом.
+ * Без обещаний про задание: ход по подписи может не запуститься (повтор, отказ доступа, очередь
+ * полна), тогда сотрудник видит только это подтверждение и пришлёт задание снова; файлы серии
+ * при этом записаны и не теряются.
+ */
+export const SITE_FILES_ACK = 'Файлы получил.';
 /** Состояние «вопрос про файлы задан»: ключ - тред. */
 export const SITE_FILES_NAMESPACE = 'site-files-first.v1';
 const MS_PER_MINUTE = 60_000;
@@ -40,6 +45,8 @@ export const SITE_FILES_ASK_TTL_MS = ASK_TTL_MINUTES * MS_PER_MINUTE;
  * следующим ходом; адаптер портала отдаёт подпись сразу за файлами.
  */
 export const SITE_CAPTION_WAIT_MS = 2_000;
+/** Каждый новый файл сотрудника продлевает ожидание, но не дольше этого срока от начала. */
+export const SITE_CAPTION_CEILING_MS = 15_000;
 const CAPTION_POLL_MS = 50;
 /** Сколько пар «тред и сотрудник» помним для замера прихода подписи. */
 const INCOMING_TRACKED_MAX = 500;
@@ -91,12 +98,16 @@ export interface SiteFilesFirstConfig {
   sendSignature(threadId: string): Promise<string>;
   /** Сколько ждать подпись перед вопросом, мс; не задано - `SITE_CAPTION_WAIT_MS`. */
   captionWaitMs?: number;
+  /** Потолок ожидания от начала, мс; не задано - `SITE_CAPTION_CEILING_MS`. */
+  captionCeilingMs?: number;
 }
 
 /** Последний файл и последний текст сотрудника в треде: порядковые номера приёма. */
 interface IncomingSeen {
   fileSeq: number;
   textSeq: number;
+  /** Когда принят последний файл (мс часов процесса): от него продлевается ожидание. */
+  fileAt: number;
 }
 let incomingSeq = 0;
 const incomingSeen = new Map<string, IncomingSeen>();
@@ -110,14 +121,20 @@ function trim(map: Map<string, unknown>): void {
   if (!oldest.done) map.delete(oldest.value);
 }
 
-/** Событие принято каналом (до очереди хода): запоминаем порядок файлов и текста. */
+/**
+ * Событие дошло до канала (до решения насоса о приёме): запоминаем порядок файлов и текста.
+ * Отклонённый насосом текст тоже засчитается подписью: тогда ответ «Файлы получил.» вместо
+ * вопроса, файлы серии записаны. Тред - сам чат, бот в ключ не входит: ход по треду решает
+ * `decideSiteTurn` того же агента сайта.
+ */
 export function noteSiteIncoming(event: ChatEvent): void {
   if (event.kind !== 'file' && event.kind !== 'message') return;
   const key = seenKey(event.threadId, event.userId);
-  const seen = incomingSeen.get(key) ?? { fileSeq: 0, textSeq: 0 };
+  const seen = incomingSeen.get(key) ?? { fileSeq: 0, textSeq: 0, fileAt: 0 };
   incomingSeq += 1;
   if (event.kind === 'file') {
     seen.fileSeq = incomingSeq;
+    seen.fileAt = Date.now();
     lastFileUser.set(event.threadId, event.userId);
     trim(lastFileUser);
   } else {
@@ -126,6 +143,13 @@ export function noteSiteIncoming(event: ChatEvent): void {
   incomingSeen.delete(key);
   incomingSeen.set(key, seen);
   trim(incomingSeen);
+}
+
+/** Сброс запомненного приёма (тесты): состояние модуля иначе переходит между случаями. */
+export function resetSiteIncoming(): void {
+  incomingSeq = 0;
+  incomingSeen.clear();
+  lastFileUser.clear();
 }
 
 const observedChannels = new WeakSet<ChatChannel>();
@@ -155,13 +179,26 @@ function captionSeen(threadId: string): boolean {
   return seen !== undefined && seen.textSeq > seen.fileSeq;
 }
 
-/** Подождать подпись того же сообщения: пришла - true; срок вышел - false (вопрос остаётся). */
+/** Когда принят последний файл сотрудника, чья подпись ожидается (0 - неизвестно). */
+function lastFileAt(threadId: string): number {
+  const user = lastFileUser.get(threadId);
+  return (user === undefined ? undefined : incomingSeen.get(seenKey(threadId, user)))?.fileAt ?? 0;
+}
+
+/**
+ * Подождать подпись того же сообщения: пришла - true; срок вышел - false (вопрос остаётся).
+ * Каждый новый файл продлевает срок (файлы портала идут с шагом около секунды), потолок - от
+ * начала ожидания.
+ */
 async function captionComing(config: SiteFilesFirstConfig, threadId: string): Promise<boolean> {
   const waitMs = config.captionWaitMs ?? SITE_CAPTION_WAIT_MS;
-  const deadline = Date.now() + waitMs;
+  const started = Date.now();
+  const ceiling = started + (config.captionCeilingMs ?? SITE_CAPTION_CEILING_MS);
   while (!captionSeen(threadId)) {
-    if (Date.now() >= deadline) return false;
-    await sleepMs(Math.min(CAPTION_POLL_MS, Math.max(1, deadline - Date.now())));
+    const deadline = Math.min(ceiling, Math.max(started, lastFileAt(threadId)) + waitMs);
+    const left = deadline - Date.now();
+    if (left <= 0) return false;
+    await sleepMs(Math.min(CAPTION_POLL_MS, left));
   }
   return true;
 }
