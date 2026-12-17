@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   FileShareGuard,
+  HttpPseudonymizer,
   LocalFileSource,
   StaffEmployeeIdentity,
   HttpTemplateWorkbook,
@@ -119,6 +120,7 @@ import { PRICE_COLUMN_PROMPT } from '../price-column';
 import { configureTurnRuntimeWrap, installSiteFilesWrap } from './turn-runtime-wrap';
 import { configureSiteFilesFirst, observeSiteIncoming } from '../site-files-first';
 import { configureSiteFalseDone } from './site-false-done-guard';
+import { configureSystemBlockPii } from './system-block-pii';
 import { hasOpenSiteTask, sendSignature } from '../site-open-task';
 import { CONTACT_VALUES_PROMPT } from '../contact-values-prompt';
 import { IMAGE_CAPABILITY_PROMPT } from './image-capability-prompt';
@@ -652,6 +654,17 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // всех проверок итога (итоговые числа, сводка инструментов): обёртка, поставленная позже,
   // внешняя, и «Файл не отправлен» не перекрывается чужой заменой итога.
   configureSiteFalseDone({ agentId: SITE_EXPORT_AGENT_ID, deps: siteExport, log: services.log });
+  // prices/2508: имя в сводке прошлых сессий, заметках или блоках состояния давало отказ ПДн на
+  // каждом ходу (шлюз системные сообщения не перемаскирует). Блоки проверяются сервисом шлюза.
+  configureSystemBlockPii({
+    pseudonymizer: new HttpPseudonymizer({
+      baseUrl: ctx.config.pseudonymizer.baseUrl,
+      timeoutMs: ctx.config.pseudonymizer.timeoutMs,
+      apiToken: ctx.config.pseudonymizer.apiToken,
+      telemetry: services.telemetry,
+    }),
+    log: services.log,
+  });
   wireAccessAndHandoff(ctx, { prices, documents, orderCalc }, supplierCards?.deps, proposals);
   wireCommon(ctx, [prices, documents, orderCalc, siteExport], parser);
   // Только «Документы»: у заявок и прайсов сканы остаются табличными
