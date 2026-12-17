@@ -305,6 +305,18 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     employeeMailboxEnabled: config.agents.employeeMailboxEnabled,
     bitrix24Configured: config.bitrix24 !== undefined,
   });
+  // prices/2508: имя в сводке прошлых сессий, заметках или блоках состояния давало отказ ПДн на
+  // каждом ходу (шлюз системные сообщения не перемаскирует). Блоки проверяются сервисом шлюза.
+  // Ставится первой: остальные обёртки рантайма внешние, и их блоки тоже проходят проверку.
+  configureSystemBlockPii({
+    pseudonymizer: new HttpPseudonymizer({
+      baseUrl: ctx.config.pseudonymizer.baseUrl,
+      timeoutMs: ctx.config.pseudonymizer.timeoutMs,
+      apiToken: ctx.config.pseudonymizer.apiToken,
+      telemetry: services.telemetry,
+    }),
+    log: services.log,
+  });
   // Пустой итог хода сотрудника не уходит «Готово.»: сообщение об ошибке и событие в журнал
   // (этап 9t). Обёртки рантайма ставятся здесь: до его создания сборка доходит именно через эту
   // функцию, а флаг читается при каждом вызове (false - прежнее поведение платформы).
@@ -654,17 +666,6 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // всех проверок итога (итоговые числа, сводка инструментов): обёртка, поставленная позже,
   // внешняя, и «Файл не отправлен» не перекрывается чужой заменой итога.
   configureSiteFalseDone({ agentId: SITE_EXPORT_AGENT_ID, deps: siteExport, log: services.log });
-  // prices/2508: имя в сводке прошлых сессий, заметках или блоках состояния давало отказ ПДн на
-  // каждом ходу (шлюз системные сообщения не перемаскирует). Блоки проверяются сервисом шлюза.
-  configureSystemBlockPii({
-    pseudonymizer: new HttpPseudonymizer({
-      baseUrl: ctx.config.pseudonymizer.baseUrl,
-      timeoutMs: ctx.config.pseudonymizer.timeoutMs,
-      apiToken: ctx.config.pseudonymizer.apiToken,
-      telemetry: services.telemetry,
-    }),
-    log: services.log,
-  });
   wireAccessAndHandoff(ctx, { prices, documents, orderCalc }, supplierCards?.deps, proposals);
   wireCommon(ctx, [prices, documents, orderCalc, siteExport], parser);
   // Только «Документы»: у заявок и прайсов сканы остаются табличными

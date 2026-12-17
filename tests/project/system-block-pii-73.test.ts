@@ -18,6 +18,8 @@ import { cleanSystemBlocks, resetSystemBlockPii } from '../../src/assembly/syste
 
 const NAME = 'Вымышленов Аркадий';
 const THREAD = 'thread-1';
+/** Сколько аргументов было у каждого вызова check: шлюз зовёт check(text) без треда. */
+const checkCalls: number[] = [];
 
 function fakeService(options: { maskWorks: boolean; failing?: boolean }): Pseudonymizer {
   const has = (text: string): boolean => text.includes(NAME);
@@ -29,7 +31,9 @@ function fakeService(options: { maskWorks: boolean; failing?: boolean }): Pseudo
     async restore(_thread: string, text: string): Promise<string> {
       return text;
     },
-    async check(text: string): Promise<{ hasPii: boolean; types: string[] }> {
+    async check(...args: [string, string?]): Promise<{ hasPii: boolean; types: string[] }> {
+      const [text] = args;
+      checkCalls.push(args.length);
       if (options.failing === true) throw new Error('сервис недоступен');
       return has(text) ? { hasPii: true, types: ['PERSON'] } : { hasPii: false, types: [] };
     },
@@ -71,7 +75,10 @@ async function turn(service: Pseudonymizer, blocks: readonly SystemContextBlock[
   return { reply, sent };
 }
 
-afterEach(() => resetSystemBlockPii());
+afterEach(() => {
+  resetSystemBlockPii();
+  checkCalls.length = 0;
+});
 
 describe('системные блоки хода без имён', () => {
   test('без правки: имя в сводке, которое шлюз не снял, даёт отказ сотруднику', async () => {
@@ -123,5 +130,33 @@ describe('системные блоки хода без имён', () => {
       fakeService({ maskWorks: false }),
     );
     expect(blocks).toEqual([notes]);
+  });
+
+  test('проверка тем же вызовом, что у шлюза: check(text) без треда', async () => {
+    await cleanSystemBlocks([CLEAN_SUMMARY, OLD_SUMMARY], THREAD, fakeService({ maskWorks: true }));
+    expect(checkCalls.length).toBeGreaterThan(0);
+    expect(checkCalls.every((count) => count === 1)).toBe(true);
+  });
+
+  test('допустимый вид ПДн в блоке состояния: блок остаётся как есть', async () => {
+    const state: SystemContextBlock = {
+      id: 'active-request',
+      text: 'Активная заявка. Телефон для связи по справке: 8 800 000-00-00.',
+    };
+    const blocks = await cleanSystemBlocks([state], THREAD, fakeService({ maskWorks: false }));
+    expect(blocks).toEqual([state]);
+  });
+
+  test('блок внешней обёртки (сводка инструментов) не теряется и порядок сохраняется', async () => {
+    const toolSummary: SystemContextBlock = {
+      id: 'tool-summary-guard',
+      text: 'Справка: поиск по базе не вызывался, итог писать нельзя.',
+    };
+    const blocks = await cleanSystemBlocks(
+      [toolSummary, OLD_SUMMARY, CLEAN_SUMMARY],
+      THREAD,
+      fakeService({ maskWorks: false }),
+    );
+    expect(blocks).toEqual([toolSummary, CLEAN_SUMMARY]);
   });
 });

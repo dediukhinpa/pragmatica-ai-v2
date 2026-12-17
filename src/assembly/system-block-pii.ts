@@ -18,6 +18,12 @@ import type {
  * сервисом, что и вторая линия шлюза. Нет находок - блок уходит как есть. Есть - блок
  * псевдонимизируется и проверяется снова; осталось ПДн, сервис не ответил или сбой - блок
  * выбрасывается, а сотрудник получает ответ без него. Проверка перед отправкой в шлюзе остаётся.
+ *
+ * Блок проверяется отдельно, как шлюз: Mastra кладёт каждый блок отдельным системным сообщением
+ * (`addSystem` по одному), `promptToModelMessages` переносит их по одному, а `findPii` шлюза
+ * проверяет `content` каждого сообщения. Обёртка ставится ПЕРВОЙ из обёрток рантайма
+ * (внутренней): блоки, которые добавляют внешние (сводка инструментов при повторе хода), тоже
+ * проходят проверку.
  */
 
 /** Событие журнала: блок заменён маскированным текстом. */
@@ -59,13 +65,15 @@ async function cleanBlock(
   const key = cacheKey(threadId, block);
   if (cleanBlocks.has(key)) return block;
   try {
-    const found = await service.check(block.text, threadId);
+    // Тот же вызов, что у второй линии шлюза: check(text) без треда; допустимых видов у шлюза
+    // агентов нет (ignoredPiiTypes пуст), допустимое решает сам сервис по своему списку слов.
+    const found = await service.check(block.text);
     if (!found.hasPii) {
       remember(key);
       return block;
     }
     const masked = await service.pseudonymize(threadId, block.text);
-    const again = await service.check(masked, threadId);
+    const again = await service.check(masked);
     if (!again.hasPii) {
       log?.(SYSTEM_BLOCK_MASKED_EVENT, { block: block.id, types: found.types.join(',') });
       return { ...block, text: masked };
