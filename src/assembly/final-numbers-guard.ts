@@ -35,17 +35,31 @@ const current: GuardOptions = { enabled: false, agentId: undefined, log: undefin
 
 /** Число с разделителями тысяч («1 200») или простое. */
 const NUMBER = String.raw`\d{1,3}(?:[   ]\d{3})+|\d+`;
-/** «25 из 30» и «25/30» в одном предложении со словом о строках или позициях. */
-const PAIR_RE = new RegExp(String.raw`(${NUMBER})\s*(?:из|/)\s*(${NUMBER})`, 'giu');
-/** Слова о строках: без них «3 из 5 колонок» итогом переноса не считается. */
-const ROWS_RE = /строк|позици|товар|артикул/iu;
+/** «25 из 30» и «25/30»; слово сразу после второго числа (без запятой) попадает в группу 3. */
+const PAIR_RE = new RegExp(
+  String.raw`(${NUMBER})\s*(?:из|/)\s*(${NUMBER})(?:[ \t]+(\p{L}+))?`,
+  'giu',
+);
+/** Слово о строках: основа. */
+const ROWS_WORD = String.raw`(?:строк|позици|товар|артикул)\p{L}*`;
+const ROWS_WORD_RE = new RegExp(`^${ROWS_WORD}$`, 'iu');
+/** Перед первым числом: «строк: 25 из 30», «перенесено строк - 25 из 30». */
+const ROWS_BEFORE_RE = new RegExp(String.raw`${ROWS_WORD}[\s:\-–—]*$`, 'iu');
+/** Слово не о строках: «3 из 5 колонок» итогом переноса не считается. */
+const OTHER_UNIT_RE = /^(?:колон|столб|файл|лист|страниц|ячеек|ячейк|полей|поле)/iu;
+/** Число и слово о строке/столбце перед ним: это номер, а не счётчик. */
+const ORDINAL_BEFORE_RE = /(?:строк|столб|колон|ячейк|лист|страниц)\p{L}*[\s:№#-]*$/iu;
+/** Число, стоящее в перечислении («5, 9», «5 и 9»). */
+// Число после «из»/«/» - знаменатель пары, а не элемент перечисления.
+const LIST_BEFORE_RE = /(?<!(?:из|\/)\s*[\d\u00a0 ]*)\d\s*(?:,|и|;)\s*$/iu;
+const LIST_AFTER_RE = /^[\s]*(?:,|;|и\s)[\s]*\d/iu;
 /** Число перед словом «не перенесено/пропущено» и после него. */
 const NOT_MOVED = String.raw`(?:не\s+перенес|не\s+вошл|не\s+записан|не\s+загружен|пропущ)\p{L}*`;
 const BEFORE_RE = new RegExp(
   String.raw`(${NUMBER})\s+(?:(?:строк|позици|товар)\p{L}*\s+)?${NOT_MOVED}`,
   'iu',
 );
-const AFTER_RE = new RegExp(String.raw`${NOT_MOVED}[^\d.!?\n]{0,25}?(${NUMBER})`, 'iu');
+const AFTER_RE = new RegExp(String.raw`${NOT_MOVED}([^\d.!?\n]{0,25}?)(${NUMBER})`, 'iu');
 /** Начало пояснения причины. */
 const REASON_RE = /(?:потому\s+что|из-за|так\s+как|поскольку|причин\p{L}*[:\s-])\s*([^.!?\n]+)/iu;
 /** Длина основы слова, по которой причина текста сверяется с причиной кода. */
@@ -73,6 +87,8 @@ interface Truth {
   pairs: Array<[number, number]>;
   notMoved: Set<number>;
   reasons: string[];
+  /** Последний вызов не дошёл до конца: знаменатель пар неполный, его не сверяем. */
+  open: boolean;
 }
 
 function truthOf(tally: TransferTally, sinceSeq: number): Truth {
@@ -99,7 +115,40 @@ function truthOf(tally: TransferTally, sinceSeq: number): Truth {
     pairs.push([moved, read], [moved, moved + not]);
     notMoved.add(not);
   }
-  return { pairs, notMoved, reasons: tally.reasons ?? [] };
+  return { pairs, notMoved, reasons: tally.reasons ?? [], open: calls.at(-1)?.open === true };
+}
+
+/** Пара «N из M» о строках, которой нет в журнале (при сомнении - нет). */
+function rowsPairWrong(sentence: string, truth: Truth): boolean {
+  for (const match of sentence.matchAll(PAIR_RE)) {
+    const after = match[3];
+    const before = sentence.slice(0, match.index);
+    const about =
+      after === undefined ? ROWS_BEFORE_RE.test(before) : ROWS_WORD_RE.test(after);
+    if (!about || (after !== undefined && OTHER_UNIT_RE.test(after))) continue;
+    const pair: [number, number] = [toInt(match[1]), toInt(match[2])];
+    if (!truth.pairs.some(([a, b]) => a === pair[0] && b === pair[1])) return true;
+  }
+  return false;
+}
+
+/** Число «не перенесено» без номеров строк и перечислений, которого нет в журнале. */
+function notMovedWrong(sentence: string, truth: Truth): boolean {
+  const before = BEFORE_RE.exec(sentence);
+  if (before?.index !== undefined) {
+    const head = sentence.slice(0, before.index);
+    const rest = sentence.slice(before.index + (before[1] ?? '').length);
+    const single = !ORDINAL_BEFORE_RE.test(head) && !LIST_BEFORE_RE.test(head);
+    if (single && !LIST_AFTER_RE.test(rest) && !truth.notMoved.has(toInt(before[1]))) return true;
+    return false;
+  }
+  const after = AFTER_RE.exec(sentence);
+  if (after === null) return false;
+  const [whole, gap = '', value] = after;
+  const tail = sentence.slice((after.index ?? 0) + whole.length);
+  if (/(?:строк|столб|колон|ячейк|лист|страниц)/iu.test(gap)) return false;
+  if (LIST_AFTER_RE.test(tail) || /,\s*$/u.test(gap)) return false;
+  return !truth.notMoved.has(toInt(value));
 }
 
 /** Что в тексте расходится с книгой; `undefined` - расхождений нет. */
@@ -110,14 +159,8 @@ export function mismatchOf(
 ): string | undefined {
   const truth = truthOf(tally, sinceSeq);
   for (const sentence of sentencesOf(text)) {
-    if (ROWS_RE.test(sentence)) {
-      for (const match of sentence.matchAll(PAIR_RE)) {
-        const pair: [number, number] = [toInt(match[1]), toInt(match[2])];
-        if (!truth.pairs.some(([a, b]) => a === pair[0] && b === pair[1])) return 'rows';
-      }
-    }
-    const claimed = BEFORE_RE.exec(sentence) ?? AFTER_RE.exec(sentence);
-    if (claimed !== null && !truth.notMoved.has(toInt(claimed[1]))) return 'not_moved';
+    if (!truth.open && rowsPairWrong(sentence, truth)) return 'rows';
+    if (notMovedWrong(sentence, truth)) return 'not_moved';
   }
   for (const sentence of sentencesOf(text)) {
     const reason = REASON_RE.exec(sentence)?.[1];
@@ -179,26 +222,33 @@ type WrappedMethods = Pick<AgentRuntime, 'run' | 'stream'>;
 const INSTALLED = Symbol.for('pragmatika.finalNumbersGuard.installed');
 
 /** Поток: текст держится до `done`, чтобы ложные числа не ушли дельтами. */
-async function* guardedStream(
+export async function* guardedStream(
   spec: AgentRunSpec,
   threadId: string,
   inner: AsyncIterable<AgentEvent>,
 ): AsyncGenerator<AgentEvent> {
   const sinceSeq = transferSeq();
   const held: AgentEvent[] = [];
-  for await (const event of inner) {
-    if (event.type === 'text_delta') {
-      held.push(event);
-      continue;
+  try {
+    for await (const event of inner) {
+      if (event.type === 'text_delta') {
+        held.push(event);
+        continue;
+      }
+      if (event.type === 'done') {
+        const result = checked(spec, threadId, event.result, sinceSeq);
+        if (result.output === event.result.output) yield* held;
+        else yield { type: 'text_delta', text: result.output };
+        held.length = 0;
+        yield { type: 'done', result };
+        return;
+      }
+      yield event;
     }
-    if (event.type === 'done') {
-      const result = checked(spec, threadId, event.result, sinceSeq);
-      if (result.output === event.result.output) yield* held;
-      else yield { type: 'text_delta', text: result.output };
-      yield { type: 'done', result };
-      return;
-    }
-    yield event;
+  } catch (error) {
+    // Ошибка рантайма: удержанный текст отдаётся как есть, исключение идёт дальше.
+    yield* held.splice(0);
+    throw error;
   }
   yield* held;
 }

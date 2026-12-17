@@ -44,6 +44,8 @@ export interface TransferCall {
   rowsRead: number;
   transferred: number;
   notTransferred: number;
+  /** Перенос не дошёл до конца (есть `nextRow` или статус incomplete): знаменатель неполный. */
+  open: boolean;
 }
 
 /** Сколько вызовов и причин помним по книге. */
@@ -104,6 +106,7 @@ export function noteTransfer(workbookId: string, result: unknown): void {
       rowsRead: numberOf(row['rowsRead']),
       transferred: numberOf(row['rowsTransferred']),
       notTransferred: numberOf(row['rowsNotTransferred']),
+      open: row['nextRow'] !== undefined || row['status'] === 'incomplete',
     },
   ].slice(-MAX_CALLS_KEPT);
   tally.reasons = [...new Set([...(tally.reasons ?? []), ...reasonsOf(row)])].slice(

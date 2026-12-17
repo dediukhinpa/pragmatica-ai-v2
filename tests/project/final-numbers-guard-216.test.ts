@@ -5,6 +5,7 @@ import { callTool, say, scriptedRuntime } from '@business-ai/testing';
 import {
   FINAL_NUMBERS_REPLACED_EVENT,
   configureFinalNumbersGuard,
+  guardedStream,
   mismatchOf,
   summaryOf,
 } from '../../src/assembly/final-numbers-guard';
@@ -13,7 +14,9 @@ import {
   noteTransfer,
   resetTransferTally,
   transferTallyOf,
+  type TransferTally,
 } from '../../src/assembly/site-budget-guard';
+import type { AgentEvent, AgentRunResult, AgentRunSpec } from '@business-ai/core';
 import { MODEL_ALIAS } from '../agents/support';
 
 /** Числа и причины итога переноса берёт код из книги (бой b5 стенда, дословная фраза). */
@@ -158,5 +161,116 @@ describe('ход агента сайта', () => {
     const { runtime, spec } = scriptedRuntime(declaration, {}, [say(WRONG_TEXT)]);
     const result = await runtime.run(spec, 'site/t-none', 'привет');
     expect(result.output).toBe(WRONG_TEXT);
+  });
+});
+
+/** Журнал книги с итогом переноса `row` (после сброса). */
+function tallyWith(...rows: Array<Record<string, unknown>>): TransferTally {
+  for (const row of rows) noteTransfer(BOOK, row);
+  const tally = transferTallyOf(BOOK);
+  if (tally === undefined) throw new Error('нет журнала');
+  return tally;
+}
+
+describe('ложные срабатывания: честный итог не заменяется', () => {
+  test('«3 из 5 колонок в каждой строке» и «из N файлов» - не итог переноса', () => {
+    const tally = tallyWith({ rowsRead: 20, rowsTransferred: 20, rowsNotTransferred: 0 });
+    for (const text of [
+      'Заполнено 3 из 5 колонок в каждой строке.',
+      'Перенесено 20 строк. Обработано 2 из 3 листов.',
+      'Прочитано 1 из 2 файлов со строками товаров.',
+    ]) {
+      expect(mismatchOf(text, tally, 0)).toBeUndefined();
+    }
+  });
+
+  test('номера строк и столбцов рядом с «не перенесено» - не счётчик', () => {
+    const tally = tallyWith({ rowsRead: 20, rowsTransferred: 20, rowsNotTransferred: 0 });
+    for (const text of [
+      'Не перенесены строки 5, 9.',
+      'Столбец 4 не перенесён.',
+      'Пропущено: строка 12.',
+      'Не перенесены позиции 7 и 11.',
+    ]) {
+      expect(mismatchOf(text, tally, 0)).toBeUndefined();
+    }
+  });
+
+  test('«25 строк из 30» сверяется, верная форма проходит', () => {
+    const tally = tallyWith({ rowsRead: 30, rowsTransferred: 25, rowsNotTransferred: 5 });
+    expect(mismatchOf('Перенесено 25 строк из 30.', tally, 0)).toBeUndefined();
+    expect(mismatchOf('Перенесено 25 из 30 строк.', tally, 0)).toBeUndefined();
+    expect(mismatchOf('Перенесено 24 из 30 строк.', tally, 0)).toBe('rows');
+  });
+
+  test('перенос по частям: «150 из 214, осталось 64» не заменяется', () => {
+    const tally = tallyWith({
+      rowsRead: 150,
+      rowsTransferred: 150,
+      rowsNotTransferred: 0,
+      nextRow: 151,
+    });
+    const text = 'Перенесено 150 из 214, осталось 64. Напишите «продолжи».';
+    expect(mismatchOf(text, tally, 0)).toBeUndefined();
+  });
+
+  test('итог по нескольким ходам: всего 50 из 60 по сумме вызовов', () => {
+    const tally = tallyWith(
+      { rowsRead: 30, rowsTransferred: 25, rowsNotTransferred: 5, nextRow: 31 },
+      { rowsRead: 30, rowsTransferred: 25, rowsNotTransferred: 5 },
+    );
+    expect(mismatchOf('Всего перенесено 50 из 60 строк.', tally, 0)).toBeUndefined();
+    expect(mismatchOf('В этом ходе перенесено 25 из 30 строк.', tally, 1)).toBeUndefined();
+    expect(mismatchOf('Всего перенесено 55 из 60 строк.', tally, 0)).toBe('rows');
+  });
+});
+
+const SPEC = { id: AGENT_ID } as unknown as AgentRunSpec;
+const DONE_RESULT = { threadId: THREAD, status: 'completed', output: TRUE_TEXT } as AgentRunResult;
+
+async function collect(
+  source: AsyncIterable<AgentEvent>,
+): Promise<{ events: AgentEvent[]; error?: unknown }> {
+  const events: AgentEvent[] = [];
+  try {
+    for await (const event of source) events.push(event);
+  } catch (error) {
+    return { events, error };
+  }
+  return { events };
+}
+
+describe('поток охраны', () => {
+  test('верный итог: дельты проходят как были', async () => {
+    noteWorkbook(THREAD, BOOK);
+    noteTransfer(BOOK, RESULT.current);
+    const inner = (async function* () {
+      yield { type: 'text_delta', text: 'Готово. ' } as AgentEvent;
+      yield { type: 'text_delta', text: 'Перенесено 20 из 20 строк.' } as AgentEvent;
+      yield { type: 'done', result: { ...DONE_RESULT, output: TRUE_TEXT } } as AgentEvent;
+    })();
+    const { events } = await collect(guardedStream(SPEC, THREAD, inner));
+    expect(events.map((event) => event.type)).toEqual(['text_delta', 'text_delta', 'done']);
+  });
+
+  test('ошибка рантайма: удержанный текст отдаётся, исключение идёт дальше', async () => {
+    const inner = (async function* () {
+      yield { type: 'text_delta', text: 'Часть ответа' } as AgentEvent;
+      throw new Error('сбой');
+    })();
+    const { events, error } = await collect(guardedStream(SPEC, THREAD, inner));
+    expect(events.map((event) => event.type)).toEqual(['text_delta']);
+    expect(error).toBeInstanceOf(Error);
+  });
+
+  test('отмена потребителем не виснет', async () => {
+    const inner = (async function* () {
+      yield { type: 'text_delta', text: 'a' } as AgentEvent;
+      yield { type: 'text_delta', text: 'b' } as AgentEvent;
+    })();
+    for await (const event of guardedStream(SPEC, THREAD, inner)) {
+      expect(event.type).toBeDefined();
+      break;
+    }
   });
 });
