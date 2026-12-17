@@ -127,6 +127,15 @@ function sentencesOf(output: string): string[] {
     .filter((piece) => piece !== '');
 }
 
+/** Сводка итога переноса («Перенесено 20 из 20»): читается как успех, даже без слов «готово». */
+const TRANSFER_SUMMARY = /перенесено\s+\d+\s+из\s+\d+/iu;
+/** В ответе уже сказано, что файл не ушёл. */
+const FILE_NOT_SENT = /не\s+(?:был\s+)?(?:отправ|выслан|ушёл|ушел)/iu;
+
+function standsAsSuccess(output: string): boolean {
+  return TRANSFER_SUMMARY.test(output) && !FILE_NOT_SENT.test(output);
+}
+
 /** Предложение - заявка на успех: слова об успехе есть, честного отказа и вопроса нет. */
 function isFalseClaim(sentence: string): boolean {
   if (sentence.trimEnd().endsWith('?')) return false;
@@ -198,9 +207,15 @@ export async function correctFalseDone(
   if (config === undefined || start === undefined) return result;
   if (result.status !== 'completed' || result.turnEndedByTool === true) return result;
   try {
-    if (!sentencesOf(result.output).some(isFalseClaim)) return result;
+    const claims = sentencesOf(result.output).some(isFalseClaim);
+    if (!claims && !standsAsSuccess(result.output)) return result;
     const reason = await unsentReason(config.deps, start, threadId);
     if (reason === null) return result;
+    if (!claims) {
+      // Сводка чисел кода без слов об успехе: рядом с неотправленным файлом нужно пояснение.
+      config.log?.(SITE_FALSE_DONE_EVENT, { replaced: 0 });
+      return { ...result, output: `${result.output}\n\n${NOT_SENT_PREFIX}${reason}` };
+    }
     const rest = withoutClaims(result.output);
     const note = `${NOT_SENT_PREFIX}${reason}`;
     config.log?.(SITE_FALSE_DONE_EVENT, { replaced: 1 });
