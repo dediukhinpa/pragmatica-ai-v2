@@ -9,6 +9,7 @@ import type {
   AnyToolDefinition,
   SystemContextBlock,
 } from '@business-ai/core';
+import { pruneTurnReplies, threadMessageCount } from './rejected-reply-prune';
 import { isServiceRequestText } from '../agents/order-calc/digest-switch';
 import { workbookOfThread } from './model-failure-salvage';
 import { openDirectTurn } from './direct-tool-call';
@@ -45,6 +46,9 @@ import { lastSendOf, transferTallyOf } from './site-budget-guard';
 
 /** Событие журнала: итог без вызова инструмента пойман (семейство и попытка). */
 export const TOOL_SUMMARY_FAKE_EVENT = 'tool_summary_without_call';
+
+/** Событие журнала: забракованные ответы не удалось убрать из истории треда (без текста). */
+export const REJECTED_PRUNE_FAILED_EVENT = 'rejected_reply_prune_failed';
 
 /** Событие журнала: не удалось прочитать признаки просьбы до хода (ход идёт без принуждения). */
 export const REQUIRED_FAILED_EVENT = 'tool_summary_required_failed';
@@ -847,6 +851,28 @@ function emit(family: ToolSummaryFamily, attempt: number): void {
   }
 }
 
+/**
+ * Пойманные подделки и лишние копии реплики сотрудника убираются из истории треда (бой
+ * order/2508: три отклонённых «уже собран» записались в messages). `finalText` - то, что ушло
+ * сотруднику вместо ответа модели. Не вышло - событие в журнал, без текста.
+ */
+async function forgetRejected(
+  runtime: unknown,
+  spec: AgentRunSpec,
+  threadId: string,
+  startCount: number | null,
+  finalText?: string,
+  suspended = false,
+): Promise<void> {
+  const done = await pruneTurnReplies(runtime, threadId, startCount, finalText, suspended);
+  if (done) return;
+  try {
+    current.log?.(REJECTED_PRUNE_FAILED_EVENT, { agent: spec.id });
+  } catch {
+    // Журнал вторичен.
+  }
+}
+
 type WrappedMethods = Pick<AgentRuntime, 'run' | 'stream'>;
 const INSTALLED = Symbol.for('pragmatika.toolSummaryGuard.installed');
 
@@ -859,8 +885,10 @@ async function* guardedStream(
   open: (runOptions: AgentRunOptions | undefined) => AsyncIterable<AgentEvent>,
   facts: (noHistory: boolean) => Promise<SystemContextBlock | undefined> = async () => undefined,
   prepare: (runOptions: AgentRunOptions) => Promise<unknown> = async () => undefined,
+  runtime: unknown = undefined,
 ): AsyncGenerator<AgentEvent> {
   openTurn(threadId);
+  const startCount = await threadMessageCount(runtime, threadId);
   let family: ToolSummaryFamily | undefined;
   let required: ToolSummaryFamily | undefined;
   // Просьба о подборе: текст держится до первого вызова инструмента или `done`, чтобы черновик
@@ -922,6 +950,7 @@ async function* guardedStream(
           failed = true;
           if (retry === RETRY_LIMIT || !hasTimeForRetry(options)) {
             const output = failTextOf(family, onTopic);
+            await forgetRejected(runtime, spec, threadId, startCount, output);
             yield { type: 'done', result: { ...event.result, output } };
             return;
           }
@@ -929,6 +958,8 @@ async function* guardedStream(
         }
         // События повтора идут сразу (признаки работы), придерживается только итог `done`.
         if (event.type === 'done') {
+          const asked = event.result.status === 'suspended';
+          await forgetRejected(runtime, spec, threadId, startCount, undefined, asked);
           yield* retryHeld;
           retryHeld = [];
         }
@@ -958,6 +989,7 @@ function install(): void {
       return run.call(this, spec, threadId, input, options);
     }
     openTurn(threadId);
+    const startCount = await threadMessageCount(this, threadId);
     const first = await run.call(this, spec, threadId, input, firstOptions(options, input));
     // Обязательность - после хода (patch-170, см. `guardedStream`).
     const required = await requiredFamily(spec, threadId);
@@ -974,14 +1006,20 @@ function install(): void {
         const forced = forcedOptions(options, family, factBlock, noHistory);
         if (family.id === DUPLICATE_FAMILY_ID) await openDirectTurn(this, spec, threadId, forced);
         retry = await run.call(this, spec, threadId, input, forced);
-        if (!retryFailed(retry, threadId, family, onTopic)) return retry;
+        if (!retryFailed(retry, threadId, family, onTopic)) {
+          const asked = retry.status === 'suspended';
+          await forgetRejected(this, spec, threadId, startCount, undefined, asked);
+          return retry;
+        }
         emit(family, attempt + 1);
         if (!hasTimeForRetry(options)) break;
       }
     } finally {
       clearDuplicateRetry(threadId);
     }
-    return { ...retry, output: failTextOf(family, onTopic) };
+    const failText = failTextOf(family, onTopic);
+    await forgetRejected(this, spec, threadId, startCount, failText);
+    return { ...retry, output: failText };
   };
   proto.stream = function summaryGuardedStream(
     this: AgentRuntime,
@@ -1001,6 +1039,7 @@ function install(): void {
       (runOptions) => stream.call(this, spec, threadId, input, runOptions),
       (noHistory) => factsBlock(this, threadId, input, noHistory),
       (forced) => openDirectTurn(this, spec, threadId, forced),
+      this,
     );
   };
   proto[INSTALLED] = true;
