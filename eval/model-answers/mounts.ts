@@ -242,6 +242,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/agents/site-export/photo-rows.ts',
   'src/agents/site-export/send-template-file.ts',
   'src/agents/site-export/site-photo-names.ts',
+  'src/agents/site-export/site-price.ts',
   'src/agents/site-export/template-source.ts',
   'src/agents/site-export/prompt.ts',
   'src/agents/site-export/read-template-structure.ts',

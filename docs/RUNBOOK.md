@@ -2393,6 +2393,7 @@ measure() {
     -v "$SRC/src/agents/site-export/photo-rows.ts:/app/project/src/agents/site-export/photo-rows.ts:ro" \
     -v "$SRC/src/agents/site-export/send-template-file.ts:/app/project/src/agents/site-export/send-template-file.ts:ro" \
     -v "$SRC/src/agents/site-export/site-photo-names.ts:/app/project/src/agents/site-export/site-photo-names.ts:ro" \
+    -v "$SRC/src/agents/site-export/site-price.ts:/app/project/src/agents/site-export/site-price.ts:ro" \
     -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
     -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro" \
     -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro" \
@@ -2876,6 +2877,7 @@ measure() {
     -v "$SRC/src/agents/site-export/photo-rows.ts:/app/project/src/agents/site-export/photo-rows.ts:ro" \
     -v "$SRC/src/agents/site-export/send-template-file.ts:/app/project/src/agents/site-export/send-template-file.ts:ro" \
     -v "$SRC/src/agents/site-export/site-photo-names.ts:/app/project/src/agents/site-export/site-photo-names.ts:ro" \
+    -v "$SRC/src/agents/site-export/site-price.ts:/app/project/src/agents/site-export/site-price.ts:ro" \
     -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
     -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro" \
     -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro" \
@@ -3312,6 +3314,7 @@ MOUNTS=(
   -v "$SRC/src/agents/site-export/photo-rows.ts:/app/project/src/agents/site-export/photo-rows.ts:ro"
   -v "$SRC/src/agents/site-export/send-template-file.ts:/app/project/src/agents/site-export/send-template-file.ts:ro"
   -v "$SRC/src/agents/site-export/site-photo-names.ts:/app/project/src/agents/site-export/site-photo-names.ts:ro"
+  -v "$SRC/src/agents/site-export/site-price.ts:/app/project/src/agents/site-export/site-price.ts:ro"
   -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro"
   -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro"
   -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro"
