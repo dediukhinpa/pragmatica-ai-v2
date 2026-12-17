@@ -1,0 +1,38 @@
+--- src/application/agents/site-export/extract-catalog-photos.ts
++++ src/application/agents/site-export/extract-catalog-photos.ts
+@@ -93,6 +93,15 @@
+     | { status: 'found'; pageUrl: string }
+     | { status: 'not_found' | 'unsure' | 'blocked'; reason: string }
+   >;
++  /**
++   * Индексы позиций, чей артикул есть в адресах карты сайта: их страницы находятся без лишних
++   * чтений, поэтому они идут первыми. Нет метода - порядок позиций прежний.
++   */
++  mappedBySku?(
++    siteUrl: string,
++    items: readonly { sku?: string | undefined }[],
++    signal?: AbortSignal,
++  ): Promise<number[]>;
+ }
+ 
+ const itemSchema = z
+@@ -796,7 +805,18 @@
+   if (cropped.status === 'ok') skipped = { ...skipped, ambiguous: cropped.ambiguous };
+   const fetcher = deps.sitePhotos?.();
+   const notReachedKeys: string[] = [];
+-  for (const item of itemsOf) {
++  // Сначала позиции с артикулом в адресах карты сайта (страница находится одним чтением),
++  // затем остальные: за вызов с пределом страниц успевает больше позиций. Порядок внутри групп
++  // прежний, набор позиций тот же.
++  let siteOrder = itemsOf;
++  if (fetcher?.mappedBySku !== undefined && input.siteUrl !== undefined) {
++    const mapped = new Set(await fetcher.mappedBySku(input.siteUrl, itemsOf, context.signal));
++    siteOrder = [
++      ...itemsOf.filter((_, index) => mapped.has(index)),
++      ...itemsOf.filter((_, index) => !mapped.has(index)),
++    ];
++  }
++  for (const item of siteOrder) {
+     const key = itemKey(item);
+     if (used.includes(key)) continue;
+     if (item.pageUrl === undefined && input.siteUrl === undefined) continue;

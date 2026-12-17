@@ -22,6 +22,7 @@ export const FIND_SITEMAP_FILES = 4;
 export const FIND_PAGES_PER_ITEM = 3;
 export const FIND_SESSION_MS = 90_000;
 const SITEMAP_URLS_MAX = 50_000;
+const YIELD_EVERY_ITEMS = 20;
 const SLUG_STEM_CHARS = 5;
 const SLUG_MIN_WORD_CHARS = 4;
 const PHOTO_USER_AGENT = 'agentplatformpagereader';
@@ -66,9 +67,28 @@ export interface SitePhotoFetcher {
    * название страницы совпадает с названием позиции; при сомнении страницы нет.
    */
   findPage(input: PageFindInput, signal?: AbortSignal): Promise<PageFindResult>;
+  /**
+   * Позиции, чей артикул есть в адресах карты сайта (страница находится без лишних чтений):
+   * их обрабатывают первыми. Возвращает индексы входного списка; сбой карты - пустой список.
+   */
+  mappedBySku?(
+    siteUrl: string,
+    items: readonly { sku?: string | undefined }[],
+    signal?: AbortSignal,
+  ): Promise<number[]>;
   readonly pages: number;
   readonly images: number;
 }
+
+interface MapEntry {
+  url: string;
+  path: string;
+}
+
+type PageRead =
+  | { kind: 'ok'; html: string; href: string }
+  | { kind: 'status'; code: number }
+  | { kind: 'not_html' };
 
 export interface SitePhotoOptions {
   fetchFn?: typeof fetch;
@@ -345,13 +365,18 @@ export function sameProductName(position: string, pageName: string): boolean {
 const PACKING_TAIL = /\(\s*кор[^)]*\)/giu;
 
 /** Оценка адреса из карты сайта: артикул в адресе целым словом и слова названия. */
-function addressScore(url: string, sku: string, stems: readonly string[]): number {
-  let path: string;
+/** Путь адреса в нижнем регистре (разбор один раз при чтении карты); сбой разбора - пусто. */
+function pathOf(url: string): string {
   try {
-    path = decodeURIComponent(new URL(url).pathname).toLowerCase();
+    return decodeURIComponent(new URL(url).pathname).toLowerCase();
   } catch {
-    return 0;
+    return '';
   }
+}
+
+/** Оценка уже разобранного пути (без разбора адреса на каждую позицию). */
+function pathScore(path: string, sku: string, stems: readonly string[]): number {
+  if (path === '') return 0;
   const edge = (c: string | undefined): boolean => c === undefined || !/[\p{L}\p{N}]/u.test(c);
   const needle = sku.trim().toLowerCase();
   let score = 0;
@@ -528,20 +553,44 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
     return rules !== 'closed' && robotsAllows(rules, `${url.pathname}${url.search}`);
   }
 
+  /**
+   * Страница товара с кэшем в пределах сессии: прочитанная в findPage страница не качается
+   * второй раз в fetch (лишний запрос и секунда паузы на каждую позицию).
+   */
+  const pageCache = new Map<string, PageRead>();
+  async function readPage(
+    target: string,
+    signal?: AbortSignal,
+  ): Promise<PageRead | { limit: true }> {
+    const cached = pageCache.get(target);
+    if (cached !== undefined) return cached;
+    if (state.pages >= maxPages) return { limit: true };
+    state.pages += 1;
+    const page = await get(target, 'text/html', MAX_PAGE_BYTES, signal);
+    let read: PageRead;
+    if ('status' in page) read = { kind: 'status', code: page.status };
+    else if (!/html/iu.test(page.response.headers.get('content-type') ?? '')) {
+      read = { kind: 'not_html' };
+    } else {
+      read = { kind: 'ok', html: new TextDecoder().decode(page.bytes), href: page.url.href };
+    }
+    pageCache.set(target, read);
+    if (read.kind === 'ok') pageCache.set(read.href, read);
+    return read;
+  }
+
   async function run(input: PhotoInput, signal?: AbortSignal): Promise<PhotoResult> {
     if (!(await allowed(input.pageUrl, signal))) {
       return { status: 'blocked', reason: 'robots.txt не разрешает страницу' };
     }
-    if (state.pages >= maxPages) return { status: 'blocked', reason: 'лимит страниц сессии' };
-    state.pages += 1;
-    const page = await get(input.pageUrl, 'text/html', MAX_PAGE_BYTES, signal);
-    if ('status' in page) {
-      return { status: 'not_found', reason: `страница ответила кодом ${page.status}` };
+    const page = await readPage(input.pageUrl, signal);
+    if ('limit' in page) return { status: 'blocked', reason: 'лимит страниц сессии' };
+    if (page.kind === 'status') {
+      return { status: 'not_found', reason: `страница ответила кодом ${page.code}` };
     }
-    const kind = page.response.headers.get('content-type') ?? '';
-    if (!/html/iu.test(kind)) return { status: 'not_found', reason: 'страница не html' };
-    const html = new TextDecoder().decode(page.bytes);
-    const pageUrl = page.url.href;
+    if (page.kind === 'not_html') return { status: 'not_found', reason: 'страница не html' };
+    const html = page.html;
+    const pageUrl = page.href;
     if (input.confirmedByLink !== true) {
       const sku = input.sku?.trim() ?? '';
       const name = input.name?.trim() ?? '';
@@ -579,14 +628,14 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
     return { status: 'not_found', reason: blocked };
   }
 
-  const siteMaps = new Map<string, Promise<string[]>>();
+  const siteMaps = new Map<string, Promise<MapEntry[]>>();
   let findDeadline: number | undefined;
 
   /** Адреса карты сайта (robots.txt -> Sitemap, /sitemap.xml, вложенные), только этого хоста. */
-  function sitemapOf(origin: string, signal?: AbortSignal): Promise<string[]> {
+  function sitemapOf(origin: string, signal?: AbortSignal): Promise<MapEntry[]> {
     let known = siteMaps.get(origin);
     if (known === undefined) {
-      known = (async (): Promise<string[]> => {
+      known = (async (): Promise<MapEntry[]> => {
         const declared: string[] = [];
         const robotsUrl = `${origin}/robots.txt`;
         const robotsFile = await get(robotsUrl, 'text/plain', MAX_ROBOTS_BYTES, signal);
@@ -608,7 +657,9 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
           if (map.isIndex) queue.unshift(...map.urls);
           else for (const item of map.urls) found.add(item);
         }
-        return [...found].filter((item) => item.startsWith(`${origin}/`));
+        return [...found]
+          .filter((item) => item.startsWith(`${origin}/`))
+          .map((url) => ({ url, path: pathOf(url) }));
       })();
       siteMaps.set(origin, known);
     }
@@ -630,11 +681,11 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
     }
     const stems = slugStems(name);
     const scored = urls
-      .map((url, order) => ({
+      .map(({ url, path }, order) => ({
         url,
         order,
-        score: addressScore(url, sku, stems),
-        bySku: sku !== '' && addressScore(url, sku, []) > 0,
+        score: pathScore(path, sku, stems),
+        bySku: sku !== '' && pathScore(path, sku, []) > 0,
       }))
       .filter((item) => item.score > 0)
       .sort((a, b) => b.score - a.score || a.order - b.order);
@@ -650,13 +701,10 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
     for (const candidate of candidates) {
       if (now() > findDeadline) return { status: 'blocked', reason: 'время поиска страниц вышло' };
       if (!(await allowed(candidate.url, signal))) continue;
-      if (state.pages >= maxPages) return { status: 'blocked', reason: 'лимит страниц сессии' };
-      state.pages += 1;
-      const page = await get(candidate.url, 'text/html', MAX_PAGE_BYTES, signal);
-      if ('status' in page || !/html/iu.test(page.response.headers.get('content-type') ?? '')) {
-        continue;
-      }
-      const html = new TextDecoder().decode(page.bytes);
+      const page = await readPage(candidate.url, signal);
+      if ('limit' in page) return { status: 'blocked', reason: 'лимит страниц сессии' };
+      if (page.kind !== 'ok') continue;
+      const html = page.html;
       // Каждое название страницы (заголовок, title, og:title) сверяется отдельно: склейка
       // с цепочкой разделов и кодом товара не годится для точного сравнения.
       const headings = pageHeadings(html);
@@ -666,9 +714,9 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
       if (sku !== '') {
         if (name === '' || !skuOnPage(sku, textOfHtml(html))) continue;
         const share = Math.max(0, ...headings.map((heading) => nameShare(name, heading)));
-        if (share >= MIN_SHARE) matched.set(page.url.href, share);
+        if (share >= MIN_SHARE) matched.set(page.href, share);
       } else if (headings.some((heading) => sameProductName(name, heading))) {
-        matched.set(page.url.href, 1);
+        matched.set(page.href, 1);
       }
     }
     if (matched.size === 0) {
@@ -692,6 +740,22 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
     },
     get images() {
       return state.images;
+    },
+    async mappedBySku(siteUrl, items, signal) {
+      try {
+        const origin = (await checkUrl(siteUrl)).origin;
+        const urls = await sitemapOf(origin, signal);
+        const out: number[] = [];
+        for (const [index, item] of items.entries()) {
+          const sku = item.sku?.trim() ?? '';
+          if (sku !== '' && urls.some(({ path }) => pathScore(path, sku, []) > 0)) out.push(index);
+          // Карта на тысячи адресов: цикл событий уступается, остальные боты не стоят.
+          if ((index + 1) % YIELD_EVERY_ITEMS === 0) await new Promise((r) => setTimeout(r, 0));
+        }
+        return out;
+      } catch {
+        return [];
+      }
     },
     async findPage(input, signal) {
       try {
