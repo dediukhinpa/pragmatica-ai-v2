@@ -376,8 +376,11 @@ function ensureGateway(runtime: unknown): boolean {
   return true;
 }
 
-/** Открыть ход, отданный коду, если для него есть план. */
-async function openDirectTurn(
+/**
+ * Открыть ход, отданный коду, если для него есть план. Охрана итога зовёт и сама перед повтором
+ * (.74): её повтор получает прямой вызов независимо от порядка обёрток на рантайме.
+ */
+export async function openDirectTurn(
   runtime: unknown,
   spec: AgentRunSpec,
   threadId: string,
