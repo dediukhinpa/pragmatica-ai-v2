@@ -332,22 +332,69 @@ function activeTurn(threadId: string): DirectTurn | undefined {
   return turn !== undefined && turn.stage !== 'done' ? turn : undefined;
 }
 
+/** Самый длинный ответ бота, который считается отговоркой (настоящие ответы длиннее или иные). */
+const EXCUSE_MAX_CHARS = 400;
+
+let excuseMatcher: ((text: string) => boolean) | undefined;
+
+/** Задать признак отговорки «список уже собран» (его ставит охрана итога; `undefined` - выкл.). */
+export function setExcuseMatcher(matcher: ((text: string) => boolean) | undefined): void {
+  excuseMatcher = matcher;
+}
+
+const same = (a: string, b: string): boolean => a.trim() === b.trim();
+
+/**
+ * Убрать из истории, которую видит модель, отговорки «шорт-лист уже собран и показан выше» и
+ * стоящую перед ними копию просьбы, если следом идёт такая же просьба (бой order/2508: три
+ * отговорки в базе учили модель отговариваться дальше). Хранилище не трогается: его запись
+ * платформа сопоставляет со сдвигом хвоста, и чистка базы портила историю. Реплики текущего
+ * хода (после последней реплики сотрудника), настоящие ответы и сам список не затрагиваются.
+ */
+export function dropExcuseReplies(
+  messages: readonly ModelMessage[],
+  isExcuse: (text: string) => boolean,
+): ModelMessage[] {
+  const lastUser = messages.map((m) => m.role).lastIndexOf('user');
+  const drop = new Set<number>();
+  for (let at = 1; at < lastUser; at += 1) {
+    const message = messages[at] as ModelMessage;
+    const asked = messages[at - 1] as ModelMessage;
+    const next = messages[at + 1] as ModelMessage | undefined;
+    const isReply =
+      message.role === 'assistant' &&
+      (message.toolCalls ?? []).length === 0 &&
+      message.content.length <= EXCUSE_MAX_CHARS &&
+      isExcuse(message.content);
+    if (!isReply || asked.role !== 'user') continue;
+    drop.add(at);
+    if (next?.role === 'user' && same(next.content, asked.content)) drop.add(at - 1);
+  }
+  return drop.size === 0 ? [...messages] : messages.filter((_, at) => !drop.has(at));
+}
+
+function cleaned(request: ModelRequest): ModelRequest {
+  if (excuseMatcher === undefined) return request;
+  const messages = dropExcuseReplies(request.messages, excuseMatcher);
+  return messages.length === request.messages.length ? request : { ...request, messages };
+}
+
 /** Обёртка шлюза рантайма: шаги хода, отданного коду, отвечает код; прочее - как было. */
 export class DirectCallGateway implements ModelGateway {
   constructor(readonly inner: ModelGateway) {}
 
   complete(request: ModelRequest, options?: ModelStreamOptions): Promise<ModelResponse> {
     const turn = activeTurn(request.threadId);
-    if (turn === undefined) return this.inner.complete(request, options);
+    if (turn === undefined) return this.inner.complete(cleaned(request), options);
     const inner = this.inner;
     return directStep(inner, request, turn, options).then(
-      (response) => response ?? inner.complete(request, options),
+      (response) => response ?? inner.complete(cleaned(request), options),
     );
   }
 
   stream(request: ModelRequest, options?: ModelStreamOptions): AsyncIterable<ModelStreamEvent> {
     const turn = activeTurn(request.threadId);
-    if (turn === undefined) return this.inner.stream(request, options);
+    if (turn === undefined) return this.inner.stream(cleaned(request), options);
     const inner = this.inner;
     return (async function* direct(): AsyncGenerator<ModelStreamEvent> {
       const response = await directStep(inner, request, turn, options);
@@ -423,6 +470,7 @@ function install(): void {
     input: string,
     options?: AgentRunOptions,
   ): Promise<AgentRunResult> {
+    if (isEmployeeTurn(options)) ensureGateway(this);
     await openDirectTurn(this, spec, threadId, options);
     try {
       return await run.call(this, spec, threadId, input, options);
@@ -439,6 +487,7 @@ function install(): void {
   ): AsyncIterable<AgentEvent> {
     const self = this;
     return (async function* direct(): AsyncGenerator<AgentEvent> {
+      if (isEmployeeTurn(options)) ensureGateway(self);
       await openDirectTurn(self, spec, threadId, options);
       try {
         yield* stream.call(self, spec, threadId, input, options);

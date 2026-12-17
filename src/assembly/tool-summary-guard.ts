@@ -11,7 +11,7 @@ import type {
 } from '@business-ai/core';
 import { isServiceRequestText } from '../agents/order-calc/digest-switch';
 import { workbookOfThread } from './model-failure-salvage';
-import { openDirectTurn } from './direct-tool-call';
+import { openDirectTurn, setExcuseMatcher } from './direct-tool-call';
 import { clearDuplicateRetry, markDuplicateRetry } from '../shortlist-reshow';
 import { lastSendOf, transferTallyOf } from './site-budget-guard';
 
@@ -1025,5 +1025,15 @@ export function configureToolSummaryGuard(options: GuardOptions): void {
   current.enabled = options.enabled;
   current.log = options.log;
   current.required = options.required;
+  // Отговорки «список уже собран» из истории чата модели не отдаём (шлюз прямого вызова).
+  const duplicate = TOOL_SUMMARY_FAMILIES.find((item) => item.id === DUPLICATE_FAMILY_ID);
+  setExcuseMatcher(
+    options.enabled && duplicate !== undefined
+      ? (text) => {
+          const lowered = text.toLowerCase().replaceAll('ё', 'е');
+          return duplicate.patterns.some((pattern) => pattern.test(lowered));
+        }
+      : undefined,
+  );
   install();
 }
