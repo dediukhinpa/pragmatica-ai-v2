@@ -1,13 +1,8 @@
 --- src/application/agents/order-calc/ask-manager-to-choose.ts
 +++ src/application/agents/order-calc/ask-manager-to-choose.ts
-@@ -33,6 +33,7 @@
- } from './supplier-card-offer';
- import { requestLabel } from './request-title';
- import {
-+  excludedLine,
-   missingReminderLine,
-   shortlistHeaderLines,
-   shortlistTitleLines,
+@@ -17,1 +17,1 @@
+-import { missingReminderLine, shortlistHeaderLines, shortlistTitleLines, showSuppliers, siteBlockedNotes, sourceLabel, uncheckedNotes } from './shortlist-message';
++import { excludedLine, missingReminderLine, shortlistHeaderLines, shortlistTitleLines, showSuppliers, siteBlockedNotes, sourceLabel, uncheckedNotes } from './shortlist-message';
 @@ -155,6 +156,10 @@
      const empty: ChatMessage = {
        text: [

@@ -30,12 +30,6 @@
      const input = intakeInputOf(raw);
      // Текст: операция на реплику (тред + номер), иначе тот же ввод в другой реплике или на
      // следующий день вернул бы закэшированный результат со старой заявкой.
-@@ -528,7 +542,7 @@
-     excluded: z.array(z.string()).optional(),
-   }),
-   async execute(raw, deps, context) {
+@@ -532,1 +546,1 @@
 -    if (raw.requestId !== undefined) return clarifyRequest(raw, deps, context);
 +    if (continuesRequest(raw)) return clarifyRequest(raw, deps, context);
-     const draft = await draftOf(intakeInputOf(raw), deps, context.threadId, context.signal);
-     const now = deps.clock.now();
-     const fresh = freshMarkOf(raw.source, context.turnNumber, now);
