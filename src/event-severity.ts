@@ -390,6 +390,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   order_digest_sent: 'info',
   // Выключенный тред пропущен сводкой по команде оператора: штатно, не сбой.
   order_digest_thread_off_skipped: 'info',
+  // Цена поставщика не проверена моделью (этап 66): сотрудник видит её без отметки проверки.
+  price_relevance_unverified: 'warning',
   order_mail_index_backfilled: 'info',
   order_reply_legacy_sent_skipped: 'info',
   order_reply_mailbox_not_connected: 'info',
