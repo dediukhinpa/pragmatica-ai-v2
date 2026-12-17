@@ -2467,6 +2467,7 @@ measure() {
     -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro" \
     -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro" \
     -v "$SRC/src/assembly/system-block-pii.ts:/app/project/src/assembly/system-block-pii.ts:ro" \
+    -v "$SRC/src/assembly/rejected-reply-prune.ts:/app/project/src/assembly/rejected-reply-prune.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2953,6 +2954,7 @@ measure() {
     -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro" \
     -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro" \
     -v "$SRC/src/assembly/system-block-pii.ts:/app/project/src/assembly/system-block-pii.ts:ro" \
+    -v "$SRC/src/assembly/rejected-reply-prune.ts:/app/project/src/assembly/rejected-reply-prune.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
 }
@@ -3391,7 +3393,8 @@ MOUNTS=(
   -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro"
   -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro"
   -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro" \
-  -v "$SRC/src/assembly/system-block-pii.ts:/app/project/src/assembly/system-block-pii.ts:ro"
+  -v "$SRC/src/assembly/system-block-pii.ts:/app/project/src/assembly/system-block-pii.ts:ro" \
+  -v "$SRC/src/assembly/rejected-reply-prune.ts:/app/project/src/assembly/rejected-reply-prune.ts:ro"
 )
 measure before-9 "${EVAL[@]}"
 measure after-147 "${EVAL[@]}" "${MOUNTS[@]}" -e SUPPLIER_DIGEST_AGENTIC=true
