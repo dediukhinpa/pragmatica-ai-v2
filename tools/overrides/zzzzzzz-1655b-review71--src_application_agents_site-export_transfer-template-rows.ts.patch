@@ -1,0 +1,34 @@
+--- src/application/agents/site-export/transfer-template-rows.ts
++++ src/application/agents/site-export/transfer-template-rows.ts
+@@ -917,8 +917,8 @@
+       }
+       items.push({
+         ...(boundRows.has(rowNumber)
+-          ? { row: boundRows.get(rowNumber) }
+-          : boundRows.size === 0 && startRow !== undefined
++          ? { row: boundRows.get(rowNumber) as number }
++          : startRow !== undefined
+             ? { row: startRow + ordinal }
+             : {}),
+         cells,
+@@ -1091,7 +1091,19 @@
+             'проверь лишние строки в книге.',
+         );
+       } else {
+-        const stale = prev.pairs.filter(([src, row]) => isReplaced(src) && !keep.has(row));
++        // Строку, чей источник перечитан, но ничего не записал (ячейки не определились,
++        // конфликт значений), не чистим: замены нет, данные пропали бы.
++        const unwritten = new Set<number>();
++        for (const [index, skip] of firstSkip) {
++          const sourceRow = sourceRows[index];
++          if (sourceRow !== undefined && !itemsWithWrites.has(index) &&
++              skip.reason !== 'already_written') {
++            unwritten.add(sourceRow);
++          }
++        }
++        const stale = prev.pairs.filter(
++          ([src, row]) => isReplaced(src) && !keep.has(row) && !unwritten.has(src),
++        );
+         dropPairs = new Set(stale.map(([, row]) => row));
+         if (stale.length > 0) {
+           const staleRows = stale.map(([, row]) => row);

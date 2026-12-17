@@ -82,6 +82,103 @@ export const UNFILLED_SEND_MESSAGE =
   'параметрами; если заполнить не получилось, скажи сотруднику об этом и о причине. Чистый ' +
   'шаблон без заполнения отправляется по просьбе сотрудника.';
 
+/** Служебные строки итогов в книге: это не позиции. */
+// Только «Итого»/«Всего» с необязательным двоеточием и числом: «Итого-комплект» - честное название.
+const SERVICE_ROW_NAME = /^\s*(?:итого|всего)\s*:?\s*\d*\s*$/iu;
+
+/** Сколько номеров строк называем в причине отказа. */
+const PROBLEM_ROWS_SHOWN = 10;
+
+function rowsText(rows: readonly number[]): string {
+  const shown = rows.slice(0, PROBLEM_ROWS_SHOWN).join(', ');
+  return rows.length > PROBLEM_ROWS_SHOWN ? `${shown} и др.` : shown;
+}
+
+/**
+ * Сверка книги с учётом переноса этого хода (срочная 71): у одной строки источника ровно одна
+ * строка книги; после нескольких попыток переноса в книге нет строк не из последней попытки;
+ * служебных строк («Итого») нет. Не сошлось - причина для сотрудника, файл не отправляется.
+ */
+export function bookIntegrityProblem(
+  structure: TemplateStructure,
+  attempt: {
+    attempt: number;
+    rows: readonly number[];
+    pairs: ReadonlyArray<readonly [number, number]>;
+    startRow?: number | undefined;
+  },
+  written: ReadonlySet<string>,
+): { message: string; rows: number[] } | null {
+  const seen = new Map<number, number[]>();
+  for (const [source, row] of attempt.pairs) seen.set(source, [...(seen.get(source) ?? []), row]);
+  const doubled = [...seen.entries()].filter(([, rows]) => rows.length > 1);
+  if (doubled.length > 0) {
+    return {
+      message:
+        `Файл не отправлен: в книге по две строки от одной строки источника (источник ` +
+        `${doubled.map(([source]) => source).slice(0, PROBLEM_ROWS_SHOWN).join(', ')}). ` +
+        'Перенеси прайс заново одним вызовом и проверь книгу.',
+      rows: doubled.flatMap(([, rows]) => rows),
+    };
+  }
+  // Одна строка книги принадлежит одной строке источника.
+  const owners = new Map<number, number>();
+  const shared: number[] = [];
+  for (const [source, row] of attempt.pairs) {
+    if (owners.has(row) && owners.get(row) !== source) shared.push(row);
+    owners.set(row, source);
+  }
+  if (shared.length > 0) {
+    return {
+      message:
+        `Файл не отправлен: в строки книги (${rowsText(shared)}) записаны позиции из разных ` +
+        'строк источника, часть позиций затёрта. Перенеси прайс заново одним вызовом.',
+      rows: shared,
+    };
+  }
+  if (structure.examplesTruncated || structure.nameColumn === null) return null;
+  const index = indexSheet(structure, false);
+  const service: number[] = [];
+  const stale: number[] = [];
+  const own = new Set(attempt.rows);
+  // Остатками прежних попыток считаются только строки с меткой «записано агентом», не ниже
+  // начала переноса: примеры шаблона сотрудника, ручные строки и строки прошлых ходов не в счёт.
+  const staleFrom =
+    attempt.startRow ?? (attempt.rows.length === 0 ? 0 : Math.min(...attempt.rows));
+  for (const ref of index.values.keys()) {
+    const match = /^([A-Z]+)(\d+)$/.exec(ref);
+    if (match === null || match[1] !== structure.nameColumn) continue;
+    const row = Number(match[2]);
+    if (row <= structure.headerRow) continue;
+    if (SERVICE_ROW_NAME.test(String(index.values.get(ref) ?? ''))) service.push(row);
+    else if (
+      attempt.attempt > 1 &&
+      !own.has(row) &&
+      row >= staleFrom &&
+      written.has(`${structure.sheet}!${match[1]}${row}`)
+    ) {
+      stale.push(row);
+    }
+  }
+  if (service.length > 0) {
+    return {
+      message:
+        `Файл не отправлен: в книге служебные строки (${rowsText(service)}), это не позиции.`,
+      rows: service,
+    };
+  }
+  if (stale.length > 0) {
+    stale.sort((a, b) => a - b);
+    return {
+      message:
+        `Файл не отправлен: в книге строки (${rowsText(stale)}) не из последней попытки ` +
+        'переноса: остались от прежних попыток. Перенеси прайс заново.',
+      rows: stale,
+    };
+  }
+  return null;
+}
+
 /** Предел номеров строк в предупреждении об остатках. */
 const EXTRA_ROWS_SHOWN = 20;
 
@@ -231,6 +328,32 @@ export const sendTemplateFile = defineTool<
         sendsThisRequest: previous.sends,
         ...sizeNotice,
       };
+    }
+    // Сверка книги с учётом переноса: не сошлось - файл и фото не отправляются.
+    const checkedAttempt = await readTransferAttempt(deps, loaded.id);
+    if (checkedAttempt !== null && checkedAttempt.turnNumber === context.turnNumber) {
+      const problem = bookIntegrityProblem(
+        structure,
+        checkedAttempt,
+        new Set(loaded.record.written),
+      );
+      if (problem !== null) {
+        deps.fileLog?.('site_template_send_refused_integrity', {
+          revision: loaded.record.revision,
+          attempt: checkedAttempt.attempt,
+          rows: problem.rows.slice(0, PROBLEM_ROWS_SHOWN).join(','),
+        });
+        return {
+          delivered: false,
+          message: problem.message,
+          fileName,
+          revision: loaded.record.revision,
+          sizeBytes: loaded.bytes.length,
+          sheets: structure.sheets.length,
+          alreadySent: false,
+          sendsThisRequest: previous?.sends ?? 0,
+        };
+      }
     }
     // Фото из каталога по умолчанию (патч 214): не по слову сотрудника и не по памяти модели.
     // Шаблон с колонками фото и PDF-каталог в чате - ZIP уходит вместе с файлом, имена файлов

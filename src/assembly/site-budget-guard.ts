@@ -36,11 +36,113 @@ export interface TransferTally {
   nextRow?: number | undefined;
   /** Строк данных в таблице источника (из ответа переноса). */
   dataRows?: number | undefined;
+  /** Итоги отдельных вызовов (последние), по ним сверяется числа итогового текста. */
+  calls?: TransferCall[];
+  /** Причины пропуска (строк и ячеек), которые назвал код, - без счётчиков. */
+  reasons?: string[];
+}
+
+/** Итог одного вызова переноса; `seq` растёт по процессу (ход видит только свои вызовы). */
+export interface TransferCall {
+  seq: number;
+  rowsRead: number;
+  transferred: number;
+  notTransferred: number;
+  /** Причины, по которым строки вызова не перенесены (коды кода переноса). */
+  reasons?: string[];
+  /**
+   * Не перенесено по-настоящему: без строк, которые уже лежат в книге (`already_written`) и
+   * дублей запроса (`duplicate_in_request`): их в книге нет «пропущенными», итог честен.
+   */
+  pending?: number;
+  /** Диапазон строк источника вызова (если инструмент его вернул). */
+  from?: number;
+  to?: number;
+  /** Перенос не дошёл до конца (есть `nextRow` или статус incomplete): знаменатель неполный. */
+  open: boolean;
+}
+
+/** Сколько вызовов и причин помним по книге. */
+const MAX_CALLS_KEPT = 200;
+const MAX_REASONS_KEPT = 100;
+let callSeq = 0;
+/** Причины, после которых строки в книге есть или не нужны: к «не перенесено» не относятся. */
+const BENIGN_REASONS: ReadonlySet<string> = new Set(['already_written', 'duplicate_in_request']);
+
+function pendingOf(row: Record<string, unknown>, notTransferred: number): number {
+  const list = row['notTransferredByReason'];
+  if (!Array.isArray(list)) return notTransferred;
+  let benign = 0;
+  for (const entry of list) {
+    const item = entry as { reason?: unknown; count?: unknown } | null;
+    if (typeof item?.reason === 'string' && BENIGN_REASONS.has(item.reason)) {
+      benign += numberOf(item.count);
+    }
+  }
+  return Math.max(0, notTransferred - benign);
+}
+
+function rangeOf(row: Record<string, unknown>): { from?: number; to?: number } {
+  const source = row['source'] as { firstRow?: unknown; lastRow?: unknown } | null | undefined;
+  const from = source?.firstRow;
+  const to = source?.lastRow;
+  return typeof from === 'number' && typeof to === 'number' ? { from, to } : {};
+}
+
+/** Номер последнего учтённого вызова переноса (начало хода запоминает его). */
+export function transferSeq(): number {
+  return callSeq;
+}
+
+function reasonsOf(
+  row: Record<string, unknown>,
+  keys: readonly string[] = ['notTransferredByReason', 'skippedByReason'],
+): string[] {
+  const found: string[] = [];
+  for (const key of keys) {
+    const list = row[key];
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      const reason = (entry as { reason?: unknown } | null)?.reason;
+      if (typeof reason === 'string' && reason.trim() !== '') found.push(reason);
+    }
+  }
+  return found;
 }
 
 const tallyByBook = new Map<string, TransferTally>();
 /** Сколько книг помним: старые вытесняются первыми. */
 const MAX_TRACKED_BOOKS = 1_000;
+
+/** Выдача книги сотруднику в этом процессе: предупреждения последнего sendTemplateFile. */
+export interface SendNote {
+  seq: number;
+  warnings: string[];
+}
+const sendByBook = new Map<string, SendNote>();
+
+/** Последняя состоявшаяся выдача книги (после `since` - выдача этого хода). */
+export function lastSendOf(workbookId: string, since = 0): SendNote | undefined {
+  const note = sendByBook.get(workbookId);
+  return note !== undefined && note.seq > since ? note : undefined;
+}
+
+/** Учесть итог sendTemplateFile: только состоявшаяся выдача (`delivered`). */
+export function noteSend(workbookId: string, result: unknown): void {
+  if (typeof result !== 'object' || result === null) return;
+  const row = result as Record<string, unknown>;
+  if (row['delivered'] !== true) return;
+  callSeq += 1;
+  const warnings = Array.isArray(row['warnings'])
+    ? row['warnings'].filter((item): item is string => typeof item === 'string')
+    : [];
+  sendByBook.delete(workbookId);
+  sendByBook.set(workbookId, { seq: callSeq, warnings });
+  if (sendByBook.size > MAX_TRACKED_BOOKS) {
+    const oldest = sendByBook.keys().next().value;
+    if (oldest !== undefined) sendByBook.delete(oldest);
+  }
+}
 
 /** Журнал переноса книги; `undefined`, если перенос из файла в ней не шёл. */
 export function transferTallyOf(workbookId: string): TransferTally | undefined {
@@ -50,6 +152,7 @@ export function transferTallyOf(workbookId: string): TransferTally | undefined {
 /** Сбросить журнал (тесты). */
 export function resetTransferTally(): void {
   tallyByBook.clear();
+  sendByBook.clear();
 }
 
 function numberOf(value: unknown): number {
@@ -72,6 +175,23 @@ export function noteTransfer(workbookId: string, result: unknown): void {
     const total = numberOf((source as { dataRows?: unknown }).dataRows);
     if (total > 0) tally.dataRows = total;
   }
+  callSeq += 1;
+  tally.calls = [
+    ...(tally.calls ?? []),
+    {
+      seq: callSeq,
+      rowsRead: numberOf(row['rowsRead']),
+      transferred: numberOf(row['rowsTransferred']),
+      notTransferred: numberOf(row['rowsNotTransferred']),
+      reasons: reasonsOf(row, ['notTransferredByReason']),
+      pending: pendingOf(row, numberOf(row['rowsNotTransferred'])),
+      ...rangeOf(row),
+      open: row['nextRow'] !== undefined || row['status'] === 'incomplete',
+    },
+  ].slice(-MAX_CALLS_KEPT);
+  tally.reasons = [...new Set([...(tally.reasons ?? []), ...reasonsOf(row)])].slice(
+    -MAX_REASONS_KEPT,
+  );
   tallyByBook.delete(workbookId);
   tallyByBook.set(workbookId, tally);
   if (tallyByBook.size > MAX_TRACKED_BOOKS) {
@@ -207,6 +327,10 @@ export function withSiteBudgetTools(declaration: AgentDeclaration): AgentDeclara
             if (id !== undefined) noteTransfer(id, result);
             noteRefusal(context, result);
             return markRepeatedRefusal(context, result) as typeof result;
+          }
+          if (tool.name === 'sendTemplateFile') {
+            const id = workbookIdOf(input);
+            if (id !== undefined) noteSend(id, result);
           }
           if (tool.name !== 'fillTemplateRows') return result;
           return compactFillResult(result) as typeof result;
