@@ -11,6 +11,8 @@ import { buildTemplateWorld } from '../agents/site-template-support';
 
 const SITE = 'https://shop.example';
 const SIDE = 200;
+/** Предел страниц для проверки порций: хватает на часть позиций, не на все. */
+const PORTION_PAGES = 8;
 const PNG_HEAD = [
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
 ];
@@ -60,7 +62,12 @@ const PAGES: Record<string, Page> = {
   [`${SITE}/img/cup.png`]: { type: 'image/png', body: PNG_BYTES },
 };
 
-async function run(items: Array<{ sku?: string; name?: string }>, siteUrl: string | undefined) {
+async function run(
+  items: Array<{ sku?: string; name?: string }>,
+  siteUrl: string | undefined,
+  maxPages?: number,
+  pages: Record<string, Page> = PAGES,
+) {
   const log: string[] = [];
   let clock = 0;
   const world = await buildTemplateWorld();
@@ -68,11 +75,12 @@ async function run(items: Array<{ sku?: string; name?: string }>, siteUrl: strin
     createSitePhotoFetcher({
       fetchFn: (async (url: string) => {
         log.push(url);
-        const page = PAGES[url];
+        const page = pages[url];
         if (page === undefined) return new Response('нет', { status: 404 });
         const body = typeof page.body === 'string' ? page.body : page.body.slice();
         return new Response(body, { status: 200, headers: { 'content-type': page.type } });
       }) as unknown as typeof fetch,
+      ...(maxPages === undefined ? {} : { maxPages }),
       resolve: async () => ['93.184.216.34'],
       sleep: async (ms) => {
         clock += ms;
@@ -133,5 +141,41 @@ describe('фото с названного сайта без PDF-каталог�
     );
     expect(out.photosCount).toBe(0);
     expect(JSON.stringify(out.notFound)).toContain('страницы товара на сайте не указаны');
+  });
+
+  test('прайс больше порции: остаток назван, «продолжай» берёт остальных', async () => {
+    const total = 6;
+    const words = ['альфа', 'бета', 'гамма', 'дельта', 'сигма', 'омега'];
+    const slugs = ['alfa', 'beta', 'gamma', 'delta', 'sigma', 'omega'];
+    const names = words.slice(0, total).map((word) => `Ручка ${word}`);
+    const pages: Record<string, Page> = { ...PAGES };
+    const urls = names.map((_, i) => `${SITE}/catalog/ruchka-${slugs[i]}`);
+    pages[`${SITE}/sitemap.xml`] = {
+      type: 'application/xml',
+      body: `<urlset>${urls.map((u) => `<url><loc>${u}</loc></url>`).join('')}</urlset>`,
+    };
+    urls.forEach((u, i) => {
+      pages[u] = { type: 'text/html', body: card(names[i] ?? '', undefined, `/img/i${i}.png`) };
+      pages[`${SITE}/img/i${i}.png`] = { type: 'image/png', body: PNG_BYTES };
+    });
+    const all = names.map((name) => ({ name }));
+    const first = await run(all, `${SITE}/`, PORTION_PAGES, pages);
+    const done = first.out.found.map((entry) => entry.sku);
+    expect(done.length).toBeGreaterThan(0);
+    expect(done.length).toBeLessThan(total);
+    expect(first.out.remaining?.length).toBe(total - done.length);
+    expect(first.out.message).toContain(`Осталось позиций: ${total - done.length}`);
+    const second = await run(
+      (first.out.remaining ?? []).map((name) => ({ name })),
+      `${SITE}/`,
+      undefined,
+      pages,
+    );
+    const next = second.out.found.map((entry) => entry.sku);
+    expect(next.filter((name) => done.includes(name))).toEqual([]);
+    expect([...done, ...next].sort()).toEqual([...names].sort());
+    expect(second.out.remaining).toBeUndefined();
+    // Фото только с правильной страницы: у каждой позиции своё имя файла.
+    expect(second.out.notFound).toEqual([]);
   });
 });
