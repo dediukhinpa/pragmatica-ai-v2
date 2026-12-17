@@ -118,4 +118,29 @@ describe('одинаковые значения и «по цене» одним 
     const { out } = await run(csv(() => SUPPLIER_PRICE), NAME_SKU, { priceRangeByCost: true });
     expect(out.status).toBe('refused');
   }, 120_000);
+
+  test('стоимость в mapping: priceIncludesVat не нужен', async () => {
+    const { out, column } = await run(
+      csv(() => SUPPLIER_PRICE),
+      [...NAME_SKU, { from: PRICE_COL, to: COST_TO, multiplier: 1 }],
+      { priceRangeByCost: true },
+    );
+    expect(out.status).not.toBe('refused');
+    expect(column('Y').every((value) => value !== undefined)).toBe(true);
+  }, 120_000);
+
+  test('значение вне списка колонки: одно предупреждение на колонку, не 214', async () => {
+    const constants = [{ column: 'Упаковка', value: 'неизвестная упаковка' }];
+    const skipped = await run(csv(() => SUPPLIER_PRICE), NAME_SKU, { constantValues: constants });
+    const own = (skipped.out.warnings ?? []).filter((line) => line.startsWith('Колонка «Упаковка'));
+    expect(own).toHaveLength(1);
+    expect(own[0]).toContain(`строк ${ROWS}`);
+    const requested = await run(csv(() => SUPPLIER_PRICE), NAME_SKU, {
+      constantValues: constants,
+      requestedByEmployee: true,
+      requestQuote: 'упаковка неизвестная упаковка',
+    });
+    const listed = (requested.out.warnings ?? []).filter((line) => line.includes('нет в списке'));
+    expect(listed).toHaveLength(1);
+  }, 120_000);
 });
