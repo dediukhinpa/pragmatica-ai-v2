@@ -312,6 +312,8 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/agents/site-export/send-ledger.ts',
   'src/agents/order-calc/suspicious-file-card.ts',
   'src/assembly/site-budget-guard.ts',
+  'src/assembly/final-numbers-guard.ts',
+  'src/assembly/site-false-done-guard.ts',
 ];
 
 /** Корень проекта в образе app. */
