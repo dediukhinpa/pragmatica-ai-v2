@@ -95,6 +95,26 @@ describe('рассуждения в ответе', () => {
     expect(cut.empty).toBe(false);
   });
 
+  test('рассуждения в конце отчёта: отчёт цел, фразы о себе убраны, код снят', () => {
+    const text =
+      'Файл «прайс.xlsx» отправлен в чат: изменено 41 цена.\n' +
+      '1. Строка 12 без цены (no_price).\nЯ должен был проверить supplierId.';
+    const cut = cleanReasoning(text, REQUEST);
+    expect(cut.text).toBe(
+      'Файл «прайс.xlsx» отправлен в чат: изменено 41 цена.\n1. Строка 12 без цены.',
+    );
+    expect(cut.empty).toBe(false);
+  });
+
+  test('шорт-лист с рассуждением в конце: список цел', () => {
+    const text =
+      'Шорт-лист: 3 поставщика.\n1. Ромашка, Москва.\n2. Василёк, Казань.\n' +
+      'Нужно согласие сотрудника, статус need_consent.';
+    const cut = cleanReasoning(text, 'собери шорт-лист');
+    expect(cut.text).toBe('Шорт-лист: 3 поставщика.\n1. Ромашка, Москва.\n2. Василёк, Казань.');
+    expect(cut.empty).toBe(false);
+  });
+
   test('одни явные рассуждения - пустой итог (вместо него короткий текст)', () => {
     const cut = cleanReasoning(ONLY_REASONING, REQUEST);
     expect(cut.found).toBe(true);

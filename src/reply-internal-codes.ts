@@ -68,6 +68,24 @@ const isSelfTalk = (sentence: string): boolean => SELF_TALK.some((rule) => rule.
 const isSubstantive = (sentence: string): boolean =>
   (sentence.match(CYRILLIC_WORD)?.length ?? 0) >= MIN_WORDS;
 
+/** Строка списка или таблицы: одна фраза целиком («1. Ромашка, Москва.»). */
+const LIST_LINE = /^\s*(?:\d+[.)]\s|[-*•]\s|\|)/u;
+
+/** Отчётная фраза: число, строка списка или таблицы, «Файл … отправлен», «Шорт-лист». */
+const REPORT_MARK = /\d|^\s*(?:[-*•]|\|)|Файл[^.]*отправлен|Шорт-лист/iu;
+const isReport = (sentence: string): boolean => REPORT_MARK.test(sentence);
+
+/** Куски после «Скажу:»: слова после метки, первая буква заглавная. */
+function afterSay(
+  items: ReadonlyArray<{ sentence: string; row: number }>,
+  say: RegExpExecArray,
+): Array<{ sentence: string; row: number }> {
+  const joined = items.map((item) => item.sentence).join(' ');
+  const row = items[items.length - 1]?.row ?? 0;
+  const text = capitalized(joined.slice(say.index + say[0].length));
+  return text.split(SENTENCE_BREAK).map((sentence) => ({ sentence, row }));
+}
+
 /** Первая буква - заглавная (после среза «Скажу:»). */
 function capitalized(text: string): string {
   return text === '' ? text : text.charAt(0).toUpperCase() + text.slice(1);
@@ -97,23 +115,43 @@ export function cleanReasoning(
 ): ReasoningCut {
   const unchanged: ReasoningCut = { text, found: false, empty: false };
   if (text.split('\n').some((line) => FENCE.test(line))) return unchanged;
-  const sentences = text.split(SENTENCE_BREAK).filter((sentence) => sentence.trim() !== '');
+  const parts = text
+    .split('\n')
+    .flatMap((line, row) =>
+      (LIST_LINE.test(line) ? [line] : line.split(SENTENCE_BREAK))
+        .filter((sentence) => sentence.trim() !== '')
+        .map((sentence) => ({ sentence, row })),
+    );
+  const sentences = parts.map((part) => part.sentence);
   const marked = sentences.map(
     (sentence) => hasCode(sentence, request) || hasName(sentence, request),
   );
-  const count = marked.filter(Boolean).length;
+  if (!marked.includes(true)) return unchanged;
   const explicit = sentences.some(isSelfTalk) || SAY_MARK.test(text);
-  if (count === 0) return unchanged;
   let result: string;
   let empty = false;
   if (explicit) {
-    let kept = sentences.slice(marked.lastIndexOf(true) + 1);
-    const tail = kept.join(' ');
-    const say = SAY_MARK.exec(tail);
-    if (say !== null) kept = [capitalized(tail.slice(say.index + say[0].length))];
-    kept = kept.join(' ').split(SENTENCE_BREAK).filter((sentence) => !isSelfTalk(sentence));
-    result = kept.join(' ').trim();
-    empty = !kept.some(isSubstantive);
+    const last = marked.lastIndexOf(true);
+    // До последней пометки уходят рассуждения; отчётные фразы остаются (только без кода).
+    const kept = parts
+      .map((part, index) => ({ ...part, index }))
+      .filter(
+        ({ sentence, index }) =>
+          index > last || (isReport(sentence) && !isSelfTalk(sentence)),
+      )
+      .map(({ sentence, row, index }) => ({
+        row,
+        sentence: index > last ? sentence : withoutCodes(sentence, request),
+      }));
+    const say = SAY_MARK.exec(kept.map((item) => item.sentence).join(' '));
+    const rest = say === null ? kept : afterSay(kept, say);
+    const lines: string[] = [];
+    for (const { sentence, row } of rest) {
+      if (isSelfTalk(sentence)) continue;
+      lines[row] = `${lines[row] ?? ''}${lines[row] === undefined ? '' : ' '}${sentence}`;
+    }
+    result = lines.filter((line) => line.trim() !== '').join('\n').trim();
+    empty = !rest.some((item) => !isSelfTalk(item.sentence) && isSubstantive(item.sentence));
   } else {
     result = withoutCodes(text, request);
     if (result === text) return unchanged;
