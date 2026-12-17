@@ -67,6 +67,9 @@ export async function runDigestRecipients(
     print(`${item.threadId}\t${item.orders}\t${item.off ? 'пропущен (выключена)' : 'уйдёт'}`);
   }
   const skipped = recipients.filter((item) => item.off).length;
-  print(`всего тредов: ${recipients.length}, выключено: ${skipped} (ничего не отправлено и не записано)`);
+  print(
+    `всего тредов: ${recipients.length}, выключено: ${skipped} ` +
+      '(ничего не отправлено и не записано)',
+  );
   return DIGEST_RECIPIENTS_EXIT_OK;
 }
