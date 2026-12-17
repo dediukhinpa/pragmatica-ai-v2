@@ -39,7 +39,7 @@ import {
   type WebDetailKind,
 } from './kit/domain/shortlist-web-details';
 import { isMarketplaceSite } from './kit/domain/marketplace-sites';
-import { otherMaterial, sharesProductWord } from './kit/domain/product-related';
+import { materialsOf, otherMaterial, sharesProductWord } from './kit/domain/product-related';
 import { isPortalHost } from './kit/domain/supplier-registry';
 import { homeVerdict } from './kit/domain/site-stub-page';
 import type { SupplierDigestScheme } from './kit/ports/supplier-digest-scheme';
@@ -305,22 +305,64 @@ const NOT_MATERIAL_WORDS = /^дерев(?:н|ен)/u;
 /** Границы смысловых частей цитаты: запятая, точка с запятой, точка, двоеточие, скобка, тире. */
 const QUOTE_CLAUSE = /[,;.:()–—]+/u;
 /** Слов по обе стороны от слова товара, описывающих его («на пластиковые кружки»). */
-const PRODUCT_WINDOW_WORDS = 2;
+const PRODUCT_WINDOW_WORDS = 3;
+
+/** Предлоги, после которых называют упаковку или принадлежность, а не материал товара. */
+const PACKAGING_PREPOSITIONS: ReadonlySet<string> = new Set(['в', 'во', 'для', 'под']);
+/** Основы упаковки, тары и частей товара: их материал не материал самого товара. */
+const PACKAGING_STEMS: readonly string[] = [
+  'упаков', 'короб', 'тар', 'блистер', 'подложк', 'пакет', 'крышк', 'ручк', 'подставк',
+  'футляр', 'чехл', 'пленк', 'плёнк',
+];
+/** Окончания прилагательных: название товара - существительное, а не «керамические». */
+const ADJECTIVE_ENDING = /(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|его|ых|их|ым|им|ую|юю)$/u;
+/** Предлог или союз в названии позиции: после него идут уточнения, а не сам товар. */
+const POSITION_TAIL = /\s(?:в|на|для|с|со|при|без|по|к|у|от|из)\s/u;
+
+const isPackagingWord = (word: string): boolean =>
+  PACKAGING_STEMS.some((stem) => word.startsWith(stem));
 
 /**
- * Слова цитаты, описывающие сам товар из заявки: слово товара и по два слова рядом с ним в той же
- * смысловой части (до и после: «на пластиковые кружки», «кружка из пластика»). Дальше от товара
- * идут упаковка («кружки в подарочной коробке из дерева»), адрес и хвост: их материал не в счёт.
- * Слова вроде «деревня» материалом не считаются. Товара в цитате нет - пустая строка.
+ * Слова-существительные самого товара в позиции: до первого предлога, без названий материалов и
+ * прилагательных («керамические кружки с логотипом» - «кружки»). Логотип и прочие уточнения
+ * окон в цитате не создают. Ничего не нашлось - пусто (сверки материала нет).
+ */
+function productNounsOf(product: string): string[] {
+  const lower = ` ${product.toLowerCase()} `;
+  const cut = POSITION_TAIL.exec(lower);
+  const head = (cut === null ? lower : lower.slice(0, cut.index)).trim();
+  return head
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word !== '' && materialsOf(word).size === 0)
+    .filter((word) => !ADJECTIVE_ENDING.test(word));
+}
+
+/**
+ * Слова цитаты, описывающие сам товар из заявки: слово товара и по три слова рядом с ним в той же
+ * смысловой части (до и после: «на пластиковые кружки», «кружка из пластика»). Окно обрывается
+ * на предлоге упаковки («кружка в пластиковой упаковке»), слова упаковки и частей товара и
+ * прилагательное перед ними («пластиковой крышкой») в окно не входят. Слова вроде «деревня»
+ * материалом не считаются. Товара в цитате нет - пустая строка.
  */
 function productWindowOf(quote: string, product: string): string {
+  const nouns = productNounsOf(product);
   const picked: string[] = [];
   for (const clause of quote.toLowerCase().split(QUOTE_CLAUSE)) {
     const words = clause.split(/\s+/u).filter((word) => word !== '');
     words.forEach((word, index) => {
-      if (!sharesProductWord(product, word)) return;
+      if (!nouns.some((noun) => sharesProductWord(noun, word))) return;
       const from = Math.max(0, index - PRODUCT_WINDOW_WORDS);
-      picked.push(...words.slice(from, index + PRODUCT_WINDOW_WORDS + 1));
+      const after: string[] = [];
+      for (const next of words.slice(index + 1, index + PRODUCT_WINDOW_WORDS + 1)) {
+        if (PACKAGING_PREPOSITIONS.has(next)) break;
+        after.push(next);
+      }
+      const near = [...words.slice(from, index + 1), ...after];
+      near.forEach((item, position) => {
+        const owner = near[position + 1];
+        if (isPackagingWord(item) || (owner !== undefined && isPackagingWord(owner))) return;
+        picked.push(item);
+      });
     });
   }
   return picked.filter((word) => !NOT_MATERIAL_WORDS.test(word)).join(' ');
@@ -329,7 +371,7 @@ function productWindowOf(quote: string, product: string): string {
 /**
  * Цитаты о товаре без тех, где товар из заявки назван другим материалом («керамические
  * кружки», а цитата «Кружка пластиковая 300 мл» или «…нанесения логотипа на пластиковые
- * кружки»). Материал берётся у слова товара и двух соседних слов, где бы оно ни стояло;
+ * кружки»). Материал берётся у слова товара и трёх соседних слов, где бы оно ни стояло;
  * упаковка («коробка из дерева»), адрес, хвост после запятой и слова вроде «деревня» не в счёт.
  * Несколько материалов, позиция без материала и условия заказа остаются: при сомнении показываем.
  */
