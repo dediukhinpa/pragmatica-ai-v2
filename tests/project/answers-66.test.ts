@@ -20,6 +20,7 @@ import {
 import {
   CARDS_FILE_PROMISE,
   CARDS_FILL_WAIT_MS,
+  cardsFilePromise,
 } from '../../src/agents/order-calc/shortlist-cards-file';
 import { buildShortlistSheets } from '../../src/agents/order-calc/shortlist-xlsx';
 import { MemoryPriceRelevanceChecker } from '../../src/kit/adapters/memory/price-relevance';
@@ -299,6 +300,24 @@ describe('слова материала целиком (ревью .66)', () => 
     expect(supplierMaterialDrops(wanted, mk('Стеклозавод'), '', 'exact')).toBe(false);
   });
 
+  test('эмаль и металл - одно семейство: запрос, строка и поставщик сверяются по нему', () => {
+    const enamelWanted = 'эмалированная кружка';
+    for (const name of ['металлоизделия', 'металлические изделия']) {
+      expect(supplierMaterialVerdict(enamelWanted, mk(name), 'Кружка', 'exact')).toBe('keep');
+    }
+    expect(supplierMaterialVerdict(enamelWanted, mk('Опт'), 'Кружка стальная', 'exact')).toBe(
+      'keep',
+    );
+    // Керамика и эмаль по-прежнему несовместимы.
+    expect(supplierMaterialVerdict(wanted, mk('Эмаль-Трейд'), 'Кружка', 'exact')).toBe('drop');
+    expect(supplierMaterialVerdict(enamelWanted, mk('Керамика Юг'), 'Кружка', 'exact')).toBe(
+      'drop',
+    );
+    expect(supplierMaterialVerdict(wanted, mk('Опт'), 'Кружка эмалированная', 'exact')).toBe(
+      'drop',
+    );
+  });
+
   test('несколько материалов у поставщика без нужного - не «единственный»: остаётся', () => {
     const card = mk('Универсал', ['сталь и стекло, дерево']);
     expect(supplierMaterialVerdict(wanted, card, 'Кружка', 'exact')).toBe('keep');
@@ -314,6 +333,9 @@ describe('отказ по номерам разбирает код (п. 2 дор
     expect(parseRejectedNumbers('кроме 1 и 2')).toEqual([1, 2]);
     expect(parseRejectedNumbers('убери 1 и 2')).toEqual([1, 2]);
     expect(parseRejectedNumbers('Убери 4, 5, найди ещё')).toEqual([4, 5]);
+    expect(parseRejectedNumbers('1 и 2 не подходят, ещё поставщиков')).toEqual([1, 2]);
+    expect(parseRejectedNumbers('1 и 2 не подходят, ещё варианты')).toEqual([1, 2]);
+    expect(parseRejectedNumbers('1 и 2 не подходят, найди других')).toEqual([1, 2]);
   });
 
   test('неоднозначное и не отказ - null', () => {
@@ -421,8 +443,14 @@ describe('отказ вместе с позициями и обещание фа
     expect((out.warnings ?? []).join(' ')).toContain('позиции из вызова не приняты');
   });
 
-  test('срок в обещании файла собран из CARDS_FILL_WAIT_MS', () => {
-    expect(CARDS_FILE_PROMISE).toContain(`${CARDS_FILL_WAIT_MS / 60_000} минут`);
+  test('срок в обещании файла собран из CARDS_FILL_WAIT_MS, склонение минут', () => {
+    expect(CARDS_FILE_PROMISE).toContain(`${CARDS_FILL_WAIT_MS / 60_000} минут,`);
+    const wait = (minutes: number) => cardsFilePromise(minutes * 60_000);
+    expect(wait(1)).toContain('в течение 1 минуты,');
+    expect(wait(2)).toContain('в течение 2 минут,');
+    expect(wait(5)).toContain('в течение 5 минут,');
+    expect(wait(11)).toContain('в течение 11 минут,');
+    expect(wait(21)).toContain('в течение 21 минуты,');
   });
 });
 

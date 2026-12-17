@@ -996,9 +996,26 @@ export async function offerShortlistCards(
  * Строка в конце списка: файл с карточками придёт сам. Срок - предел дозаполнения
  * (`CARDS_FILL_WAIT_MS`, 2 минуты); без файла строки нет.
  */
-export const CARDS_FILE_PROMISE =
-  'Файл с карточками поставщиков соберу и пришлю сюда в течение ' +
-  `${CARDS_FILL_WAIT_MS / MS_PER_MINUTE} минут, писать ничего не нужно.`;
+export function cardsFilePromise(waitMs: number): string {
+  const minutes = Math.round(waitMs / MS_PER_MINUTE);
+  return (
+    'Файл с карточками поставщиков соберу и пришлю сюда в течение ' +
+    `${minutes} ${minutesWord(minutes)}, писать ничего не нужно.`
+  );
+}
+
+/** «минуту» после «в течение 1», «минут» после 2, 5 («в течение 2 минут»: родительный). */
+export function minutesWord(count: number): string {
+  const tail = count % MOD_HUNDRED;
+  if (tail >= TEEN_FROM && tail <= TEEN_TO) return 'минут';
+  return count % MOD_TEN === 1 ? 'минуты' : 'минут';
+}
+const MOD_TEN = 10;
+const MOD_HUNDRED = 100;
+const TEEN_FROM = 11;
+const TEEN_TO = 14;
+
+export const CARDS_FILE_PROMISE = cardsFilePromise(CARDS_FILL_WAIT_MS);
 
 /**
  * Файл будет отправлен после этого показа: модуль карточек включён, ход - сотрудника из чата,

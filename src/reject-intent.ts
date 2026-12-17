@@ -2,6 +2,7 @@ import { activeRequestId } from './agents/order-calc/active-request';
 import type { OrderCalcDeps } from './agents/order-calc/deps';
 import { rejectByNumbers } from './agents/order-calc/request-clarifications';
 import { loadProposal } from './agents/order-calc/state';
+import { MINUTE_MS } from './reply-grounding';
 
 /**
  * Отказ по номерам списка, разобранный кодом (срочная 66). Однозначные формы реплики -
@@ -18,7 +19,8 @@ import { loadProposal } from './agents/order-calc/state';
 const NUMBER = String.raw`\d{1,2}(?![\d,.]*\d)`;
 const NUMBERS = String.raw`(${NUMBER}(?:(?:,\s+|\s+и\s+|,\s+и\s+)${NUMBER})*)`;
 /** Хвост - только команда «найти ещё»: пусто или «найди ещё», «покажи других», «ещё». */
-const MORE = String.raw`(?:ещё|еще|других|другие|других\s+поставщиков|другие\s+варианты)`;
+const MORE = String.raw`(?:ещё|еще|других|другие|других\s+поставщиков|другие\s+варианты|` +
+  String.raw`(?:ещё|еще)\s+(?:поставщиков|варианты|вариантов))`;
 const TAIL = String.raw`(?:\s*[,;.!]?\s*(?:и\s+)?(?:(?:найди|покажи|подбери|дай)\s+)?${MORE})?` +
   String.raw`\s*[.!]?`;
 const PATTERNS: readonly RegExp[] = [
@@ -30,8 +32,9 @@ const PATTERNS: readonly RegExp[] = [
   new RegExp(String.raw`^кроме\s+${NUMBERS}${TAIL}$`, 'iu'),
 ];
 
+const MINUTES_PER_HOUR = 60;
 /** Сколько после сборки список считается последним показанным: час. */
-const REJECT_LIST_MAX_AGE_MS = 60 * 60_000;
+const REJECT_LIST_MAX_AGE_MS = MINUTES_PER_HOUR * MINUTE_MS;
 
 /** Номера отказа из реплики; null - форма неоднозначна или это не отказ. */
 export function parseRejectedNumbers(text: string): number[] | null {

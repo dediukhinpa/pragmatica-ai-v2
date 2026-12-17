@@ -216,16 +216,20 @@ function compoundGroups(word: string): number[] | null {
 /** Материалы, названные в тексте словами целиком (для карточки поставщика и строки прайса). */
 function strictMaterialGroups(text: string): Set<number> {
   const found = new Set<number>();
-  for (const word of foldWords(text)) {
+  // Дефис делит слова: «Эмаль-Трейд» - два слова.
+  for (const word of foldWords(text).flatMap((item) => item.split('-'))) {
     for (const group of compoundGroups(word) ?? []) found.add(group);
   }
   return found;
 }
 
 /** Эмаль - покрытие металла: при проверке «единственного материала» они одно семейство. */
-const ENAMEL_GROUP = 3;
-const METAL_GROUP = 2;
+const groupWith = (stem: string): number =>
+  MATERIAL_STEMS.findIndex((stems) => stems.some((item) => item.startsWith(stem)));
+const ENAMEL_GROUP = groupWith('эмал');
+const METAL_GROUP = groupWith('метал');
 const familyOf = (group: number): number => (group === ENAMEL_GROUP ? METAL_GROUP : group);
+const familiesOf = (groups: ReadonlySet<number>): Set<number> => new Set([...groups].map(familyOf));
 
 /** Слова-модели («kt-275» -> «kt275»): латинские буквы вместе с цифрами. */
 function modelTokens(text: string): Set<string> {
@@ -309,25 +313,25 @@ export function supplierMaterialVerdict(
   rowName: string,
   grade: 'exact' | 'analog',
 ): MaterialVerdict {
-  const wanted = strictMaterialGroups(wantedText);
+  // Сравнение по семействам с обеих сторон: эмаль и металл - одно семейство (покрытие металла).
+  const wanted = familiesOf(strictMaterialGroups(wantedText));
   if (wanted.size === 0) return 'keep';
   // Строка сама называет материал: решает она, а не карточка поставщика («Кружка керамическая»
   // у «Стеклозавода» остаётся; «Кружка стеклянная» при запросе керамики - не показывается).
-  const row = strictMaterialGroups(rowName);
+  const row = familiesOf(strictMaterialGroups(rowName));
   if (row.size > 0) return [...row].some((group) => wanted.has(group)) ? 'keep' : 'drop';
   // Бренды в сверку не входят: слово бренда («Титан») не материал.
-  const own = strictMaterialGroups(
-    [
-      card.name,
-      ...card.supplies.categories,
-      ...card.notes.map((note) => note.text),
-      card.strengths ?? '',
-    ].join(' '),
-  );
+  const ownText = [
+    card.name,
+    ...card.supplies.categories,
+    ...card.notes.map((note) => note.text),
+    card.strengths ?? '',
+  ].join(' ');
+  const own = familiesOf(strictMaterialGroups(ownText));
   if (own.size === 0) return grade === 'analog' ? 'unknown' : 'keep';
-  if ([...own].some((group) => wanted.has(group))) return 'keep';
+  if ([...own].some((family) => wanted.has(family))) return 'keep';
   // Материал поставщика единственный и однозначный (одно семейство) - только тогда он другой.
-  if (new Set([...own].map(familyOf)).size === 1) return 'drop';
+  if (own.size === 1) return 'drop';
   return grade === 'analog' ? 'unknown' : 'keep';
 }
 
