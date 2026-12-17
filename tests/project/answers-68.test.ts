@@ -55,7 +55,7 @@ describe('сообщение сбоя очищается и выпускаетс
     expect(failureOf('site_page', host).message).toBe('ENOTFOUND <host>, затем <host>');
   });
 
-  test('чужая ошибка (JSON, схема) - без сообщения; сетевой код - с очищенным', () => {
+  test('чужая ошибка (JSON, схема) и сетевой код - без сообщения', () => {
     const json = new SyntaxError('Unexpected token в {"name":"Иван","text":"заявка на кружки"}');
     expect(failureOf('site_page', json)).toEqual({
       code: 'SyntaxError',
@@ -65,8 +65,32 @@ describe('сообщение сбоя очищается и выпускаетс
     const network = Object.assign(new Error('getaddrinfo ENOTFOUND shop.ru'), {
       code: 'ENOTFOUND',
     });
-    expect(failureOf('site_page', network).message).toBe('getaddrinfo ENOTFOUND <host>');
+    expect(failureOf('site_page', network)).toEqual({
+      code: 'Error',
+      op: 'site_page',
+      errorName: 'Error',
+    });
     expect(scrubFailureMessage('x'.repeat(500))).toHaveLength(160);
+  });
+
+  test('сообщение не строка - обработчик не падает', () => {
+    const broken = Object.assign(new Error('x'), { code: 'ENOTFOUND', message: undefined });
+    expect(failureOf('site_page', broken).op).toBe('site_page');
+  });
+
+  test('кириллический хост, IP, телефон и почта в доменной ошибке', () => {
+    const text = 'магазин.рф/каталог, 10.0.0.1, fe80::1, +7 (495) 123-45-67, ivan@магазин.рф';
+    const message = failureOf('site_page', new DomainError('conflict', text)).message ?? '';
+    for (const leak of ['магазин', '10.0.0.1', 'fe80', '495', 'ivan']) {
+      expect(message).not.toContain(leak);
+    }
+  });
+
+  test('длинный текст без пробелов очищается быстро (нет квадратичного разбора)', () => {
+    const started = performance.now();
+    expect(scrubFailureMessage('a'.repeat(40_000))).toHaveLength(160);
+    expect(scrubFailureMessage('a.'.repeat(20_000)).length).toBeLessThanOrEqual(160);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
 
@@ -96,9 +120,15 @@ describe('цитаты с сайта сверяются по материалу 
     ];
     const kept = sameMaterialDetails(quotes.map((quote) => detail('product', quote)), products);
     expect(kept).toHaveLength(3);
+    // «Деревенская», «деревня» - не материал; отдельная цитата об упаковке - не о товаре заявки.
+    const loose = ['Подарочная коробка из дерева', 'Деревенская кружка с логотипом'];
+    const looseKept = sameMaterialDetails(loose.map((quote) => detail('product', quote)), products);
+    expect(looseKept).toHaveLength(2);
     // Материал самого товара, назван ли он после «из», по-прежнему скрывает цитату.
     const plastic = detail('product', 'Кружка из пластика 300 мл');
     expect(sameMaterialDetails([plastic], products)).toHaveLength(0);
+    const dashed = detail('product', 'Кружка пластиковая - 300 мл');
+    expect(sameMaterialDetails([dashed], products)).toHaveLength(0);
   });
 
   test('несколько материалов в цитате, позиция без материала, условия заказа - остаются', () => {

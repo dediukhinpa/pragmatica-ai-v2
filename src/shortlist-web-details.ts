@@ -39,7 +39,7 @@ import {
   type WebDetailKind,
 } from './kit/domain/shortlist-web-details';
 import { isMarketplaceSite } from './kit/domain/marketplace-sites';
-import { otherMaterial } from './kit/domain/product-related';
+import { otherMaterial, sharesProductWord } from './kit/domain/product-related';
 import { isPortalHost } from './kit/domain/supplier-registry';
 import { homeVerdict } from './kit/domain/site-stub-page';
 import type { SupplierDigestScheme } from './kit/ports/supplier-digest-scheme';
@@ -242,35 +242,33 @@ interface Need {
 /** Самое длинное сообщение сбоя в журнале (знаки). */
 const FAILURE_MESSAGE_MAX_CHARS = 160;
 const FAILURE_URL = /(?:https?:\/\/|www\.)\S+/giu;
-const FAILURE_EMAIL = /[^\s@]+@[^\s@]+/gu;
+const FAILURE_EMAIL = /[\p{L}\p{N}._+-]{1,64}@[\p{L}\p{N}.-]{1,255}/gu;
 /** Цифровые группы с разделителями: телефоны, номера, даты. */
 const FAILURE_NUMBER_GROUP = /\+?\d[\d\s().-]{5,}\d/gu;
 const FAILURE_DIGITS = /\d{4,}/gu;
 /** Голый хост с путём: «shop.ru/catalog?x=1», «ENOTFOUND shop.ru». */
-const FAILURE_HOST = /[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*\.[a-z]{2,}(?:\/\S*)?/giu;
-/** Известные сетевые коды сбоя: у них сообщение платформы или рантайма без текстов клиента. */
-const NETWORK_ERROR_CODES: ReadonlySet<string> = new Set([
-  'ECONNRESET',
-  'ECONNREFUSED',
-  'ENOTFOUND',
-  'ETIMEDOUT',
-  'EAI_AGAIN',
-  'EPIPE',
-  'UND_ERR_CONNECT_TIMEOUT',
-]);
+const FAILURE_HOST =
+  /[\p{L}\p{N}_-]{1,63}(?:\.[\p{L}\p{N}_-]{1,63}){0,8}\.[a-zа-яё]{2,}(?:\/\S{0,200})?/giu;
+/** Самый длинный вход очистки: длиннее не нужно, а регулярки на длинном тексте медленные. */
+const FAILURE_INPUT_MAX_CHARS = 1000;
+/** IPv4 и IPv6 целиком. */
+const FAILURE_IP = /\b\d{1,3}(?:\.\d{1,3}){3}\b|(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}/giu;
 
-/** Сообщение сбоя разрешено к записи: доменная ошибка или известный сетевой код. */
+/** Сообщение сбоя выпускается только у доменной ошибки; у остальных ошибок - без него. */
 function messageAllowed(error: unknown): error is Error {
-  if (isDomainError(error)) return true;
-  const code = (error as { code?: unknown } | null)?.code;
-  return error instanceof Error && typeof code === 'string' && NETWORK_ERROR_CODES.has(code);
+  return isDomainError(error) && typeof (error as Error).message === 'string';
 }
 
-/** Сообщение без адресов, хостов, почты и цифровых групп, не длиннее предела. */
+/**
+ * Сообщение без адресов, хостов (в том числе кириллических), IP, почты и цифровых групп, не
+ * длиннее предела; вход сначала обрезается (линейное время на любом тексте).
+ */
 export function scrubFailureMessage(message: string): string {
   return message
+    .slice(0, FAILURE_INPUT_MAX_CHARS)
     .replace(FAILURE_URL, '<url>')
     .replace(FAILURE_EMAIL, '<email>')
+    .replace(FAILURE_IP, '<ip>')
     .replace(FAILURE_NUMBER_GROUP, '<n>')
     .replace(FAILURE_HOST, '<host>')
     .replace(FAILURE_DIGITS, '<n>')
@@ -281,9 +279,8 @@ export function scrubFailureMessage(message: string): string {
 
 /**
  * Поля события «детали из интернета не получены»: код ошибки (у доменной - её код, а не имя
- * класса), операция и имя класса. Сообщение - только у доменной ошибки и известных сетевых
- * кодов и всегда очищенное: в чужих ошибках (разбор JSON, схема) бывает текст страницы или
- * заявки.
+ * класса), операция и имя класса. Сообщение - только у доменной ошибки и очищенное: в чужих
+ * ошибках (сеть, разбор JSON, схема) бывает адрес, текст страницы или заявки.
  */
 export function failureOf(operation: string, error: unknown): Record<string, string> {
   const message = messageAllowed(error) ? scrubFailureMessage(error.message) : '';
@@ -304,7 +301,7 @@ const PRODUCT_QUOTE_KINDS: ReadonlySet<WebDetail['kind']> = new Set([
 ]);
 
 /** Слова, которые только начинаются как материал: «деревня» - не дерево. */
-const NOT_MATERIAL_WORDS = /^деревн/u;
+const NOT_MATERIAL_WORDS = /^дерев(?:н|ен)/u;
 /** Первая часть цитаты: до запятой, точки с запятой, точки, двоеточия, скобки или тире. */
 const QUOTE_HEAD = /^[^,;.:(–—]*/u;
 /** Предлоги, после которых идёт упаковка, адрес или хвост, а не материал самого товара. */
@@ -336,11 +333,15 @@ export function sameMaterialDetails(
   products: readonly string[],
 ): WebDetail[] {
   if (products.length === 0) return [...details];
-  return details.filter(
-    (detail) =>
-      !PRODUCT_QUOTE_KINDS.has(detail.kind) ||
-      !products.every((product) => otherMaterial(product, productHeadOf(detail.quote))),
-  );
+  return details.filter((detail) => {
+    if (!PRODUCT_QUOTE_KINDS.has(detail.kind)) return true;
+    const head = productHeadOf(detail.quote);
+    // Материал считается, только если в той же части цитаты есть слово товара из заявки:
+    // отдельная цитата об упаковке («Подарочная коробка из дерева») про другой товар.
+    return !products.every(
+      (product) => sharesProductWord(product, head) && otherMaterial(product, head),
+    );
+  });
 }
 
 /** Поставщик, которому не хватает сведений. */
