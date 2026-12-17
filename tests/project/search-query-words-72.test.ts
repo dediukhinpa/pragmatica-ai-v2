@@ -13,7 +13,9 @@ import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-suppo
  * новые слова сказал сам сотрудник. Данные выдуманные.
  */
 
-const ASK = 'собери шорт-лист на поставщиков вязаных индивидуальных изделий из базы';
+const ASK =
+  'собери шорт-лист на поставщиков вязаных индивидуальных изделий из базы , которые делают ' +
+  'изделия индивидуальные под заказ. корпоративные, с логотипом';
 const THREAD = CTX.threadId;
 
 function card(id: string, name: string, categories: string[]): SupplierCard {

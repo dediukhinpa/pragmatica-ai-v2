@@ -55,7 +55,9 @@ describe('поиск поставщика по ИНН любого из его �
   });
 
   test('ИНН второго юрлица из поля «Все юридические лица» находит ту же карточку', async () => {
-    const out = await lookup({ inn: INN_BETA });
+    // Запрос сотрудника дословно (ИНН выдуманный): ИНН берётся из текста запроса.
+    const ask = `есть ли у ${NAME} ИНН ${INN_BETA} еще Юридические лица?`;
+    const out = await lookup({ inn: /\d{10,12}/u.exec(ask)?.[0] ?? '' });
     expect(out.status).toBe('found');
     expect(out.card?.id).toBe('s1');
   });

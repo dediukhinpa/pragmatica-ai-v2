@@ -50,7 +50,8 @@ describe('жалоба 4 (16.12): «все 200 строк» при 214 в фай
   }, 60_000);
 
   test('lastRow по «200 строк» оставляет 14: не закончено, продолжить с 202', async () => {
-    const out = await run(PRICE_LINES, { lastRow: 201 });
+    // Запрос сотрудника дословно: «все 200 строк» при 214 в файле.
+    const out = await run(PRICE_LINES, { lastRow: 201, requestQuote: 'все 200 строк' });
     expect(out.status).toBe('incomplete');
     expect(out.nextRow).toBe(202);
     expect(out.message).toContain('firstRow=202');
