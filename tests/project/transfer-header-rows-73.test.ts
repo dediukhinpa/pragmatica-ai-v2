@@ -18,7 +18,7 @@ const MAPPING = [
   { from: SKU_COL, to: 'Артикул' },
   { from: PRICE_COL, to: PRICE_TO, multiplier: 1 },
 ];
-/** Шапка в четыре строки: «Артикул» и «(Вместе)» в первой, «Номенклатура» во второй, третья пустая. */
+/** Шапка в четыре строки: «Артикул» в первой, «Номенклатура» во второй, третья пустая. */
 const HEADER = [
   '№,Артикул,(Вместе),,Склад',
   ',,Номенклатура,,',
@@ -80,7 +80,8 @@ describe('строки шапки не переносятся как товар�
   test('продолжение с firstRow: товар без цены «Марка...» не теряется', async () => {
     const rows = [...ROWS, '7,A-106,Марка «Север» набор,,3'];
     const tail = 4 + rows.length;
-    const out = await run(4, { firstRow: tail, startRequestedByEmployee: true, startQuote: 'с последней' }, rows);
+    const resume = { firstRow: tail, startRequestedByEmployee: true, startQuote: 'с последней' };
+    const out = await run(4, resume, rows);
     expect(out.rowsTransferred).toBe(1);
   }, 120_000);
 });
