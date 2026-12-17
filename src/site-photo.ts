@@ -233,12 +233,15 @@ function textOfHtml(html: string): string {
   );
 }
 
-function pageHeading(html: string): string {
+function pageHeadings(html: string): string[] {
   const pick = (re: RegExp): string => decodeAttr(textOfHtml(re.exec(html)?.[1] ?? ''));
   const og = attrsOfFirstMeta(html, 'og:title');
   return [pick(/<h1\b[^>]*>([\s\S]*?)<\/h1>/iu), pick(/<title\b[^>]*>([\s\S]*?)<\/title>/iu), og]
-    .filter((part) => part !== '')
-    .join(' ');
+    .filter((part) => part !== '');
+}
+
+function pageHeading(html: string): string {
+  return pageHeadings(html).join(' ');
 }
 
 function attrsOfFirstMeta(html: string, key: string): string {
@@ -277,10 +280,20 @@ function tokensOf(text: string): string[] {
   return text.toLowerCase().replace(/ё/gu, 'е').match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
-export function nameFitsPosition(position: string, pageName: string): boolean {
+/** Слово кириллицей записано латиницей: «блоссом» -> «blossom» (сайты пишут бренд по-разному). */
+function latinForm(token: string): string {
+  return /[а-я]/u.test(token) ? transliterate(token, false) : token;
+}
+
+/**
+ * Доля слов позиции (основы в 5 знаков), найденных в названии страницы; 0 - числа, коды или
+ * латинские слова не совпали (страница чужая). Латинское слово позиции совпадает и с тем же
+ * словом кириллицей на странице (Blossom - БЛОССОМ).
+ */
+export function nameShare(position: string, pageName: string): number {
   const haveText = tokensOf(pageName);
   const parts = (t: string): string[] => (/\d/u.test(t) ? (t.match(/\d+|[a-z]+/gu) ?? []) : []);
-  const have = new Set(haveText.flatMap((t) => [t, ...parts(t)]));
+  const have = new Set(haveText.flatMap((t) => [t, latinForm(t), ...parts(t)]));
   const exact: string[] = [];
   const words: string[] = [];
   for (const token of tokensOf(position)) {
@@ -289,16 +302,20 @@ export function nameFitsPosition(position: string, pageName: string): boolean {
     else if (/\d/u.test(token)) exact.push(...(token.match(/\d+|[a-z]+/gu) ?? []));
     else if (token.length >= MIN_WORD_CHARS) words.push(token.slice(0, STEM_CHARS));
   }
-  if (!exact.every((token) => have.has(token))) return false;
+  if (!exact.every((token) => have.has(token))) return 0;
   const named = [...position.matchAll(QUOTED)].flatMap((found) =>
     tokensOf(found[1] ?? '').filter(
       (token) => token.length >= QUOTED_MIN_CHARS && !/[\da-z]/u.test(token),
     ),
   );
-  if (named.some((t) => !haveText.some((w) => w.startsWith(t.slice(0, STEM_CHARS))))) return false;
-  if (words.length === 0) return true;
+  if (named.some((t) => !haveText.some((w) => w.startsWith(t.slice(0, STEM_CHARS))))) return 0;
+  if (words.length === 0) return 1;
   const hit = words.filter((stem) => haveText.some((word) => word.startsWith(stem))).length;
-  return hit >= Math.ceil(words.length * MIN_SHARE);
+  return hit / words.length;
+}
+
+export function nameFitsPosition(position: string, pageName: string): boolean {
+  return nameShare(position, pageName) >= MIN_SHARE;
 }
 
 /** Слова названия в основах: кириллицей и в обеих транслитерациях (адреса бывают латиницей). */
@@ -316,9 +333,16 @@ function slugStems(name: string): string[] {
 
 /** Название страницы совпадает с названием позиции слово в слово (регистр, кавычки не важны). */
 export function sameProductName(position: string, pageName: string): boolean {
-  const left = tokensOf(position).join(' ');
-  return left !== '' && left === tokensOf(pageName).join(' ');
+  const same = (text: string): string =>
+    tokensOf(text.replace(PACKING_TAIL, ' '))
+      .map(latinForm)
+      .join(' ');
+  const left = same(position);
+  return left !== '' && left === same(pageName);
 }
+
+/** Хвост упаковки в скобках на сайтах-оптовиках: «(КОР=16НАБ.)»; к названию не относится. */
+const PACKING_TAIL = /\(\s*кор[^)]*\)/giu;
 
 /** Оценка адреса из карты сайта: артикул в адресе целым словом и слова названия. */
 function addressScore(url: string, sku: string, stems: readonly string[]): number {
@@ -605,15 +629,24 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
       return { status: 'not_found', reason: 'карта сайта недоступна или пуста' };
     }
     const stems = slugStems(name);
-    const candidates = urls
-      .map((url, order) => ({ url, order, score: addressScore(url, sku, stems) }))
+    const scored = urls
+      .map((url, order) => ({
+        url,
+        order,
+        score: addressScore(url, sku, stems),
+        bySku: sku !== '' && addressScore(url, sku, []) > 0,
+      }))
       .filter((item) => item.score > 0)
-      .sort((a, b) => b.score - a.score || a.order - b.order)
-      .slice(0, FIND_PAGES_PER_ITEM);
+      .sort((a, b) => b.score - a.score || a.order - b.order);
+    // Артикул есть в адресе карты - страницы только с ним: лишние чтения предел не тратят.
+    const candidates = (scored.some((item) => item.bySku)
+      ? scored.filter((item) => item.bySku)
+      : scored
+    ).slice(0, FIND_PAGES_PER_ITEM);
     if (candidates.length === 0) {
       return { status: 'not_found', reason: 'в карте сайта нет подходящей страницы' };
     }
-    const matched = new Set<string>();
+    const matched = new Map<string, number>();
     for (const candidate of candidates) {
       if (now() > findDeadline) return { status: 'blocked', reason: 'время поиска страниц вышло' };
       if (!(await allowed(candidate.url, signal))) continue;
@@ -624,23 +657,33 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
         continue;
       }
       const html = new TextDecoder().decode(page.bytes);
-      // Артикул на странице целиком; без артикула у позиции - то же название слово в слово.
-      const fits =
-        sku !== ''
-          ? skuOnPage(sku, textOfHtml(html))
-          : sameProductName(name, pageHeading(html));
-      if (fits) matched.add(page.url.href);
+      // Каждое название страницы (заголовок, title, og:title) сверяется отдельно: склейка
+      // с цепочкой разделов и кодом товара не годится для точного сравнения.
+      const headings = pageHeadings(html);
+      // Чужое фото хуже отсутствия: при артикуле нужны и он на странице целиком, и название
+      // страницы, подходящее позиции (артикулы разных поставщиков совпадают случайно). Без
+      // артикула название страницы - то же, что у позиции, слово в слово.
+      if (sku !== '') {
+        if (name === '' || !skuOnPage(sku, textOfHtml(html))) continue;
+        const share = Math.max(0, ...headings.map((heading) => nameShare(name, heading)));
+        if (share >= MIN_SHARE) matched.set(page.url.href, share);
+      } else if (headings.some((heading) => sameProductName(name, heading))) {
+        matched.set(page.url.href, 1);
+      }
     }
     if (matched.size === 0) {
       return {
         status: 'not_found',
-        reason: 'на сайте нет страницы с этим артикулом или названием',
+        reason: 'на сайте нет страницы с этим артикулом и названием',
       };
     }
-    if (matched.size > 1) {
-      return { status: 'unsure', reason: 'подходит несколько страниц сайта: фото не взято' };
+    // Артикул на нескольких страницах (варианты одной модели): берётся та, где названию
+    // соответствуют все слова позиции, если она одна; иначе сомнение - фото не берётся.
+    const exact = [...matched].filter(([, share]) => share >= 1).map(([url]) => url);
+    if (matched.size === 1 || exact.length === 1) {
+      return { status: 'found', pageUrl: exact[0] ?? [...matched.keys()][0] ?? '' };
     }
-    return { status: 'found', pageUrl: [...matched][0] ?? '' };
+    return { status: 'unsure', reason: 'подходит несколько страниц сайта: фото не взято' };
   }
 
   return {
