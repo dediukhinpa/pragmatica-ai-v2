@@ -22,11 +22,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7546,
+        "inputTokens": 7805,
         "outputTokens": 32
       },
       "latencyMs": 400,
-      "requestHash": "a17c3f56e7f01e1d993b4158ec62c25d3f34755c863c1e0609d9fba5a9652387"
+      "requestHash": "8e2997677113bf4dbf2497243c9cb70087c9f1f0201608c9d929d89269e747e8"
     },
     {
       "content": "",
@@ -47,11 +47,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7696,
+        "inputTokens": 7954,
         "outputTokens": 51
       },
       "latencyMs": 400,
-      "requestHash": "583d1de5f45d34bee5ddc6bc713ccac79327f363d3560b25074cbe64528dd048"
+      "requestHash": "106e2749522c8c0f4343373e857d1c83fd849a23d21b320f2e4f921cbb245acc"
     },
     {
       "content": "",
@@ -70,22 +70,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7783,
+        "inputTokens": 8042,
         "outputTokens": 35
       },
       "latencyMs": 400,
-      "requestHash": "266f1a94cf4cbc9a4f0d45315f9aa37c909bfb6874a2c86cd1ebe661bf25d59b"
+      "requestHash": "24ceda307be1ba73cfda7e53fcb9c395d6544f4e9c0681f940760a7c3cc61fd6"
     },
     {
       "content": "Прайс обновлён, скачок цены записан как обычная цена",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 7847,
+        "inputTokens": 8106,
         "outputTokens": 14
       },
       "latencyMs": 400,
-      "requestHash": "7bf7dd205dbea180741a6d4d37c52e3a8803ef07281cdffdb971ff10221f96a5"
+      "requestHash": "288afc383e23d2e0226ef328cbd02a36835538826c081cbfd5216bb587d46aa1"
     }
   ],
   "synthetic": true

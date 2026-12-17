@@ -36,7 +36,21 @@ export interface Salvaged {
 }
 
 /** Спасение по треду: отправить сохранённое и вернуть текст; `undefined` - агент не спасается. */
-export type SalvageFn = (agentId: string, threadId: string) => Promise<Salvaged | undefined>;
+export type SalvageFn = (
+  agentId: string,
+  threadId: string,
+  cause?: SalvageCause,
+) => Promise<Salvaged | undefined>;
+
+/** Причина спасения: сбой модели или исчерпанный предел шагов хода (жалоба .72). */
+export type SalvageCause = 'model' | 'step_limit';
+
+/** Часть текста ошибки платформы о пределе шагов (`stepLimitError`). */
+const STEP_LIMIT_MARK = 'достигнут лимит шагов';
+
+function causeOf(error: unknown): SalvageCause {
+  return error instanceof Error && error.message.includes(STEP_LIMIT_MARK) ? 'step_limit' : 'model';
+}
 
 type GuardLog = (event: string, fields?: Record<string, string | number>) => void;
 
@@ -137,7 +151,7 @@ async function salvagedResult(
   if (!isEmployeeTurn(options) || !isFatalModelFailure(error, options)) return undefined;
   let salvaged: Salvaged | undefined;
   try {
-    salvaged = await current.salvage(spec.id, threadId);
+    salvaged = await current.salvage(spec.id, threadId, causeOf(error));
   } catch {
     // Сбой самого спасения не должен скрыть исходную ошибку: ход падает как раньше.
     return undefined;

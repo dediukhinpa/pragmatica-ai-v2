@@ -72,6 +72,7 @@ import { confirmRowKinds } from './row-kind-confirm';
 import { keepRelatedRows, kindVerdict, sharesProductWord } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
 import { cardFit } from '../../product-phrase';
+import { wordInLastReply } from '../../reply-grounding';
 import { rejectedCards } from '../../card-fit-check';
 import { isSuspiciousFileCard } from './suspicious-file-card';
 
@@ -122,6 +123,8 @@ interface SearchOutput {
    * искала: …» - слова словаря, без значений базы.
    */
   searchedWords?: string | undefined;
+  /** Запрос модели не использован: поиск шёл по названиям позиций (жалоба 10, ревью .72). */
+  queryNote?: string | undefined;
   /** Ничего не найдено: в базе есть похожие категории - возможно опечатка (patch-178). */
   didYouMeanValues?: string[] | undefined;
 }
@@ -134,11 +137,14 @@ const searchOutputSchema = z.object({
   excludedInactive: z.number().int().positive().optional(),
   references: z.array(z.object({ documentId: z.string(), snippet: z.string() })),
   searchedWords: z.string().optional(),
+  queryNote: z.string().optional(),
   didYouMeanValues: z.array(z.string()).optional(),
 });
 
 interface SearchInput {
   requestId: string;
+  /** Внутренний признак (не из схемы): query дополняет названия позиций, а не заменяет их. */
+  withNames?: boolean | undefined;
   /** Свой запрос вместо названий позиций заявки (например, после уточнения менеджера). */
   query?: string | undefined;
 }
@@ -876,8 +882,13 @@ function requirementsForItem(request: PurchaseRequest, name: string): string | u
 
 /** Запросы поиска: переданный агентом либо названия позиций заявки. */
 function queriesOf(request: PurchaseRequest, input: SearchInput): string[] {
+  const names = request.items.map((item) => item.name);
   const queries =
-    input.query === undefined ? request.items.map((item) => item.name) : [input.query];
+    input.query === undefined
+      ? names
+      : input.withNames === true
+        ? [...names, input.query]
+        : [input.query];
   // Пустой запрос совпал бы со всем прайсом и записал в кандидаты всех поставщиков (R4-ALG-5).
   return queries.filter((query) => query.trim() !== '');
 }
@@ -1027,6 +1038,56 @@ async function searchSource(
  * слабее) и документы базы знаний как подсказки. Поставщик со статусом «не работаем»
  * сохраняется в результате с этим статусом (шорт-лист его исключит), в ответе - счётчик.
  */
+/** Сокращение или код с цифрой, которое значимым словом не считается: ПНД, LED, А4, 3D. */
+const SHORT_CODE = /^(?:[\p{Lu}]{2,5}|(?=.*\d)(?=.*\p{L})[\p{L}\p{N}]{2,5})$/u;
+
+/**
+ * Слова запроса, которых нет ни в одной позиции заявки (значимые, по основе слова). Короткие
+ * сокращения и коды (ПНД, LED, А4) тоже считаются: слово короче значимого теряться не должно.
+ */
+function newQueryWords(request: PurchaseRequest, query: string): string[] {
+  return query
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => significantProductTokens(word).length > 0 || SHORT_CODE.test(word))
+    .filter((word) => !request.items.some((item) => sharesProductWord(item.name, word)));
+}
+
+/** Запрос модели не использован: сообщает инструмент, чтобы ответ не ссылался на запрос. */
+const QUERY_NOT_USED_NOTE =
+  'Запрос модели не использован: поиск шёл по названиям позиций заявки. В ответе не пиши ' +
+  '«искал по вашему запросу».';
+
+/**
+ * Жалоба 10 (.72): состав кандидатов не должен зависеть от запроса модели. Первый поиск идёт
+ * только по названиям позиций: query без новых значимых слов игнорируется. Query с новыми
+ * словами учитывается, только если эти слова сказал сам сотрудник (последняя реплика или
+ * уточнение): тогда он ДОПОЛНЯЕТ названия. Чужие слова не берутся; в журнал идёт счётчик.
+ */
+async function withEmployeeWordsOnly(
+  input: KnowledgeSearchInput,
+  deps: OrderCalcDeps,
+  context: ToolContext,
+  note: { ignored: boolean },
+): Promise<KnowledgeSearchInput> {
+  if (input.query === undefined || input.query.trim() === '') return input;
+  const request = await deps.requests.get(input.requestId);
+  if (request === null) return input;
+  // В названиях нет значимых слов («пакеты»: тара): без запроса искать нечего, он остаётся.
+  if (request.items.every((item) => significantProductTokens(item.name).length === 0)) return input;
+  const fresh = newQueryWords(request, input.query);
+  const said: string[] = [];
+  for (const word of fresh) {
+    if (await wordInLastReply(deps.state, context.threadId, deps.clock.now(), word)) {
+      said.push(word);
+    }
+  }
+  if (said.length > 0) return { ...input, withNames: true };
+  deps.log?.('search_query_ignored', { newWords: fresh.length, said: said.length });
+  note.ignored = true;
+  const { query: _ignored, ...rest } = input;
+  return rest;
+}
+
 export const knowledgeSearch = {
   async run(
     input: KnowledgeSearchInput,
@@ -1034,6 +1095,8 @@ export const knowledgeSearch = {
     context: ToolContext,
     options: KnowledgeSearchOptions = {},
   ): Promise<SearchOutput> {
+    const queryUse = { ignored: false };
+    input = await withEmployeeWordsOnly(input, deps, context, queryUse);
     const resultLimit = options.resultLimit ?? SOURCE_RESULT_LIMIT;
     const hints = new Map<string, string>();
     // Закрытый Telegram-канал опрашивается параллельно с базой (этап 216) и пишет свою запись
@@ -1417,7 +1480,8 @@ export const knowledgeSearch = {
     try {
       const output = await withSimilarCategories(await knowledge, input, deps);
       const { searchedWords } = groupNote;
-      return searchedWords === undefined ? output : { ...output, searchedWords };
+      const noted = queryUse.ignored ? { ...output, queryNote: QUERY_NOT_USED_NOTE } : output;
+      return searchedWords === undefined ? noted : { ...noted, searchedWords };
     } finally {
       await telegram;
     }

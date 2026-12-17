@@ -1,6 +1,8 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { robotsAllows, robotsRules } from './lead-time-site';
+import { parseSitemap } from './site-page-text';
+import { transliterate } from './supplier-site-map';
 
 /**
  * Фото товара со страницы сайта поставщика. Только подтверждённая страница, только публичные
@@ -15,6 +17,13 @@ export const MAX_PAGES_PER_SESSION = 40;
 export const MAX_IMAGES_PER_SESSION = 40;
 export const HOST_PAUSE_MS = 1000;
 export const REQUEST_TIMEOUT_MS = 15_000;
+/** Поиск страниц товара на названном сайте: файлов карты, страниц-кандидатов на позицию, время. */
+export const FIND_SITEMAP_FILES = 4;
+export const FIND_PAGES_PER_ITEM = 3;
+export const FIND_SESSION_MS = 90_000;
+const SITEMAP_URLS_MAX = 50_000;
+const SLUG_STEM_CHARS = 5;
+const SLUG_MIN_WORD_CHARS = 4;
 const PHOTO_USER_AGENT = 'agentplatformpagereader';
 const DEFAULT_PORTS = new Set(['', '80', '443']);
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
@@ -36,8 +45,27 @@ export type PhotoResult =
   | { status: 'ok'; bytes: Uint8Array; ext: PhotoExt; sourceUrl: string; pageUrl: string }
   | { status: 'not_found' | 'unconfirmed' | 'blocked'; reason: string };
 
+/** Позиция, страницу товара которой ищут на сайте, названном сотрудником. */
+export interface PageFindInput {
+  /** Адрес сайта из просьбы сотрудника (корень или любая страница сайта). */
+  siteUrl: string;
+  sku?: string | undefined;
+  name?: string | undefined;
+}
+
+/** Итог поиска: страница есть, нет, их несколько (сомнение) или поиск не дошёл до неё. */
+export type PageFindResult =
+  | { status: 'found'; pageUrl: string }
+  | { status: 'not_found' | 'unsure' | 'blocked'; reason: string };
+
 export interface SitePhotoFetcher {
   fetch(input: PhotoInput, signal?: AbortSignal): Promise<PhotoResult>;
+  /**
+   * Страница товара на сайте, названном сотрудником: по карте сайта (robots.txt, sitemap.xml), без
+   * поиска сайта. Строго: при артикуле он должен стоять на странице целиком, без артикула
+   * название страницы совпадает с названием позиции; при сомнении страницы нет.
+   */
+  findPage(input: PageFindInput, signal?: AbortSignal): Promise<PageFindResult>;
   readonly pages: number;
   readonly images: number;
 }
@@ -205,12 +233,15 @@ function textOfHtml(html: string): string {
   );
 }
 
-function pageHeading(html: string): string {
+function pageHeadings(html: string): string[] {
   const pick = (re: RegExp): string => decodeAttr(textOfHtml(re.exec(html)?.[1] ?? ''));
   const og = attrsOfFirstMeta(html, 'og:title');
   return [pick(/<h1\b[^>]*>([\s\S]*?)<\/h1>/iu), pick(/<title\b[^>]*>([\s\S]*?)<\/title>/iu), og]
-    .filter((part) => part !== '')
-    .join(' ');
+    .filter((part) => part !== '');
+}
+
+function pageHeading(html: string): string {
+  return pageHeadings(html).join(' ');
 }
 
 function attrsOfFirstMeta(html: string, key: string): string {
@@ -249,10 +280,20 @@ function tokensOf(text: string): string[] {
   return text.toLowerCase().replace(/ё/gu, 'е').match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
-export function nameFitsPosition(position: string, pageName: string): boolean {
+/** Слово кириллицей записано латиницей: «блоссом» -> «blossom» (сайты пишут бренд по-разному). */
+function latinForm(token: string): string {
+  return /[а-я]/u.test(token) ? transliterate(token, false) : token;
+}
+
+/**
+ * Доля слов позиции (основы в 5 знаков), найденных в названии страницы; 0 - числа, коды или
+ * латинские слова не совпали (страница чужая). Латинское слово позиции совпадает и с тем же
+ * словом кириллицей на странице (Blossom - БЛОССОМ).
+ */
+export function nameShare(position: string, pageName: string): number {
   const haveText = tokensOf(pageName);
   const parts = (t: string): string[] => (/\d/u.test(t) ? (t.match(/\d+|[a-z]+/gu) ?? []) : []);
-  const have = new Set(haveText.flatMap((t) => [t, ...parts(t)]));
+  const have = new Set(haveText.flatMap((t) => [t, latinForm(t), ...parts(t)]));
   const exact: string[] = [];
   const words: string[] = [];
   for (const token of tokensOf(position)) {
@@ -261,16 +302,67 @@ export function nameFitsPosition(position: string, pageName: string): boolean {
     else if (/\d/u.test(token)) exact.push(...(token.match(/\d+|[a-z]+/gu) ?? []));
     else if (token.length >= MIN_WORD_CHARS) words.push(token.slice(0, STEM_CHARS));
   }
-  if (!exact.every((token) => have.has(token))) return false;
+  if (!exact.every((token) => have.has(token))) return 0;
   const named = [...position.matchAll(QUOTED)].flatMap((found) =>
     tokensOf(found[1] ?? '').filter(
       (token) => token.length >= QUOTED_MIN_CHARS && !/[\da-z]/u.test(token),
     ),
   );
-  if (named.some((t) => !haveText.some((w) => w.startsWith(t.slice(0, STEM_CHARS))))) return false;
-  if (words.length === 0) return true;
+  if (named.some((t) => !haveText.some((w) => w.startsWith(t.slice(0, STEM_CHARS))))) return 0;
+  if (words.length === 0) return 1;
   const hit = words.filter((stem) => haveText.some((word) => word.startsWith(stem))).length;
-  return hit >= Math.ceil(words.length * MIN_SHARE);
+  return hit / words.length;
+}
+
+export function nameFitsPosition(position: string, pageName: string): boolean {
+  return nameShare(position, pageName) >= MIN_SHARE;
+}
+
+/** Слова названия в основах: кириллицей и в обеих транслитерациях (адреса бывают латиницей). */
+function slugStems(name: string): string[] {
+  const stems = new Set<string>();
+  for (const token of tokensOf(name)) {
+    if (token.length < SLUG_MIN_WORD_CHARS || /\d/u.test(token)) continue;
+    const stem = token.slice(0, SLUG_STEM_CHARS);
+    stems.add(stem);
+    stems.add(transliterate(stem, false));
+    stems.add(transliterate(stem, true));
+  }
+  return [...stems].filter((stem) => stem !== '');
+}
+
+/** Название страницы совпадает с названием позиции слово в слово (регистр, кавычки не важны). */
+export function sameProductName(position: string, pageName: string): boolean {
+  const same = (text: string): string =>
+    tokensOf(text.replace(PACKING_TAIL, ' '))
+      .map(latinForm)
+      .join(' ');
+  const left = same(position);
+  return left !== '' && left === same(pageName);
+}
+
+/** Хвост упаковки в скобках на сайтах-оптовиках: «(КОР=16НАБ.)»; к названию не относится. */
+const PACKING_TAIL = /\(\s*кор[^)]*\)/giu;
+
+/** Оценка адреса из карты сайта: артикул в адресе целым словом и слова названия. */
+function addressScore(url: string, sku: string, stems: readonly string[]): number {
+  let path: string;
+  try {
+    path = decodeURIComponent(new URL(url).pathname).toLowerCase();
+  } catch {
+    return 0;
+  }
+  const edge = (c: string | undefined): boolean => c === undefined || !/[\p{L}\p{N}]/u.test(c);
+  const needle = sku.trim().toLowerCase();
+  let score = 0;
+  for (let at = needle.length < 2 ? -1 : path.indexOf(needle); at !== -1; ) {
+    if (edge(path[at - 1]) && edge(path[at + needle.length])) {
+      score += 3;
+      break;
+    }
+    at = path.indexOf(needle, at + 1);
+  }
+  return score + stems.filter((stem) => path.includes(stem)).length;
 }
 
 // ---------- сам загрузчик ----------
@@ -487,12 +579,127 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
     return { status: 'not_found', reason: blocked };
   }
 
+  const siteMaps = new Map<string, Promise<string[]>>();
+  let findDeadline: number | undefined;
+
+  /** Адреса карты сайта (robots.txt -> Sitemap, /sitemap.xml, вложенные), только этого хоста. */
+  function sitemapOf(origin: string, signal?: AbortSignal): Promise<string[]> {
+    let known = siteMaps.get(origin);
+    if (known === undefined) {
+      known = (async (): Promise<string[]> => {
+        const declared: string[] = [];
+        const robotsUrl = `${origin}/robots.txt`;
+        const robotsFile = await get(robotsUrl, 'text/plain', MAX_ROBOTS_BYTES, signal);
+        if (!('status' in robotsFile)) {
+          const text = new TextDecoder().decode(robotsFile.bytes);
+          for (const match of text.matchAll(/^\s*sitemap\s*:\s*(\S+)/gimu)) {
+            declared.push(match[1] ?? '');
+          }
+        }
+        const queue = [...new Set([...declared, `${origin}/sitemap.xml`])];
+        const found = new Set<string>();
+        for (let files = 0; queue.length > 0 && files < FIND_SITEMAP_FILES; ) {
+          const url = queue.shift() ?? '';
+          if (new URL(url, origin).origin !== origin || !(await allowed(url, signal))) continue;
+          files += 1;
+          const file = await get(url, 'application/xml', MAX_PAGE_BYTES, signal);
+          if ('status' in file) continue;
+          const map = parseSitemap(new TextDecoder().decode(file.bytes), SITEMAP_URLS_MAX);
+          if (map.isIndex) queue.unshift(...map.urls);
+          else for (const item of map.urls) found.add(item);
+        }
+        return [...found].filter((item) => item.startsWith(`${origin}/`));
+      })();
+      siteMaps.set(origin, known);
+    }
+    return known;
+  }
+
+  async function findPage(input: PageFindInput, signal?: AbortSignal): Promise<PageFindResult> {
+    const sku = input.sku?.trim() ?? '';
+    const name = input.name?.trim() ?? '';
+    if (sku === '' && name === '') {
+      return { status: 'not_found', reason: 'нет артикула и названия' };
+    }
+    findDeadline ??= now() + FIND_SESSION_MS;
+    if (now() > findDeadline) return { status: 'blocked', reason: 'время поиска страниц вышло' };
+    const origin = (await checkUrl(input.siteUrl)).origin;
+    const urls = await sitemapOf(origin, signal);
+    if (urls.length === 0) {
+      return { status: 'not_found', reason: 'карта сайта недоступна или пуста' };
+    }
+    const stems = slugStems(name);
+    const scored = urls
+      .map((url, order) => ({
+        url,
+        order,
+        score: addressScore(url, sku, stems),
+        bySku: sku !== '' && addressScore(url, sku, []) > 0,
+      }))
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score || a.order - b.order);
+    // Артикул есть в адресе карты - страницы только с ним: лишние чтения предел не тратят.
+    const candidates = (scored.some((item) => item.bySku)
+      ? scored.filter((item) => item.bySku)
+      : scored
+    ).slice(0, FIND_PAGES_PER_ITEM);
+    if (candidates.length === 0) {
+      return { status: 'not_found', reason: 'в карте сайта нет подходящей страницы' };
+    }
+    const matched = new Map<string, number>();
+    for (const candidate of candidates) {
+      if (now() > findDeadline) return { status: 'blocked', reason: 'время поиска страниц вышло' };
+      if (!(await allowed(candidate.url, signal))) continue;
+      if (state.pages >= maxPages) return { status: 'blocked', reason: 'лимит страниц сессии' };
+      state.pages += 1;
+      const page = await get(candidate.url, 'text/html', MAX_PAGE_BYTES, signal);
+      if ('status' in page || !/html/iu.test(page.response.headers.get('content-type') ?? '')) {
+        continue;
+      }
+      const html = new TextDecoder().decode(page.bytes);
+      // Каждое название страницы (заголовок, title, og:title) сверяется отдельно: склейка
+      // с цепочкой разделов и кодом товара не годится для точного сравнения.
+      const headings = pageHeadings(html);
+      // Чужое фото хуже отсутствия: при артикуле нужны и он на странице целиком, и название
+      // страницы, подходящее позиции (артикулы разных поставщиков совпадают случайно). Без
+      // артикула название страницы - то же, что у позиции, слово в слово.
+      if (sku !== '') {
+        if (name === '' || !skuOnPage(sku, textOfHtml(html))) continue;
+        const share = Math.max(0, ...headings.map((heading) => nameShare(name, heading)));
+        if (share >= MIN_SHARE) matched.set(page.url.href, share);
+      } else if (headings.some((heading) => sameProductName(name, heading))) {
+        matched.set(page.url.href, 1);
+      }
+    }
+    if (matched.size === 0) {
+      return {
+        status: 'not_found',
+        reason: 'на сайте нет страницы с этим артикулом и названием',
+      };
+    }
+    // Артикул на нескольких страницах (варианты одной модели): берётся та, где названию
+    // соответствуют все слова позиции, если она одна; иначе сомнение - фото не берётся.
+    const exact = [...matched].filter(([, share]) => share >= 1).map(([url]) => url);
+    if (matched.size === 1 || exact.length === 1) {
+      return { status: 'found', pageUrl: exact[0] ?? [...matched.keys()][0] ?? '' };
+    }
+    return { status: 'unsure', reason: 'подходит несколько страниц сайта: фото не взято' };
+  }
+
   return {
     get pages() {
       return state.pages;
     },
     get images() {
       return state.images;
+    },
+    async findPage(input, signal) {
+      try {
+        return await findPage(input, signal);
+      } catch (error) {
+        if (error instanceof Blocked) return { status: 'blocked', reason: error.message };
+        return { status: 'blocked', reason: 'сбой чтения' };
+      }
     },
     async fetch(input, signal) {
       try {

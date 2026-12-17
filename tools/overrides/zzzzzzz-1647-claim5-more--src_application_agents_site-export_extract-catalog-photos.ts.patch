@@ -1,0 +1,83 @@
+--- src/application/agents/site-export/extract-catalog-photos.ts
++++ src/application/agents/site-export/extract-catalog-photos.ts
+@@ -145,6 +145,8 @@
+   photosCount: z.number().int(),
+   zipFiles: z.array(z.string()),
+   delivered: z.boolean(),
++  /** Позиции, до которых за один раз не дошли: для «продолжай» передай только их. */
++  remaining: z.array(z.string()).optional(),
+ });
+ type Output = z.infer<typeof outputSchema>;
+ type Item = z.infer<typeof itemSchema>;
+@@ -608,6 +610,8 @@
+   via: Record<MatchVia, number>;
+   /** Замечания чтения каталога (часть страниц не прочитана и т.п.). */
+   readWarnings: string[];
++  /** Позиции, для которых страницы не искались из-за предела за один раз (жалоба 5). */
++  notReachedKeys?: string[];
+ }
+ 
+ export interface CollectOptions {
+@@ -791,7 +795,7 @@
+   );
+   if (cropped.status === 'ok') skipped = { ...skipped, ambiguous: cropped.ambiguous };
+   const fetcher = deps.sitePhotos?.();
+-  let notReached = 0;
++  const notReachedKeys: string[] = [];
+   for (const item of itemsOf) {
+     const key = itemKey(item);
+     if (used.includes(key)) continue;
+@@ -818,7 +822,7 @@
+         context.signal,
+       );
+       if (located.status !== 'found') {
+-        if (located.status === 'blocked') notReached += 1;
++        if (located.status === 'blocked') notReachedKeys.push(key);
+         siteReasons.set(key, `сайт: ${located.reason}`);
+         continue;
+       }
+@@ -851,10 +855,11 @@
+     used.push(key);
+     total += 1;
+   }
+-  if (notReached > 0) {
++  if (notReachedKeys.length > 0) {
+     readWarnings.push(
+-      `Сайт: страницы не искались для позиций: ${notReached} (предел страниц или времени на ` +
+-        'запрос); они названы в «без фото».',
++      `Осталось позиций: ${notReachedKeys.length} (предел страниц и времени за один раз, ` +
++        'пауза между запросами к сайту прежняя). Предложи сотруднику написать «продолжай» ' +
++        'и повтори вызов с тем же siteUrl и только оставшимися позициями (remaining).',
+     );
+   }
+   const unique = distinctNames(files);
+@@ -906,6 +911,7 @@
+     skipped,
+     via,
+     readWarnings,
++    notReachedKeys,
+   };
+ }
+ 
+@@ -964,7 +970,10 @@
+     'Если фото в чате ещё не отправлялись, sendTemplateFile сделает это сам. Сотрудник просит ' +
+     'фото «с сайта» и называет адрес сайта: передай его в siteUrl (только названный им самим); ' +
+     'PDF-каталог тогда не обязателен, страницы товара код ищет по карте сайта строго по ' +
+-    'артикулу или названию, сомнительное не берёт и называет в notFound.',
++    'артикулу или названию, сомнительное не берёт и называет в notFound. Если в ответе есть ' +
++    'remaining (позиции, до которых за один раз не дошли), назови сотруднику их число и ' +
++    'предложи написать «продолжай»; по «продолжай» вызови инструмент снова с тем же siteUrl ' +
++    'и ТОЛЬКО позициями из remaining (найденные раньше не повторяй); пределы не обходи.',
+   inputSchema,
+   outputSchema,
+   replay: 'confirm',
+@@ -994,6 +1003,9 @@
+       photosCount: run.files.length,
+       zipFiles,
+       delivered: run.files.length > 0,
++      ...(run.notReachedKeys === undefined || run.notReachedKeys.length === 0
++        ? {}
++        : { remaining: run.notReachedKeys }),
+     };
+   },
+ });

@@ -32,6 +32,10 @@ export interface TransferTally {
   rowsRead: number;
   transferred: number;
   notTransferred: number;
+  /** Строка источника, с которой продолжить перенос (последний ответ); нет - дошли до конца. */
+  nextRow?: number | undefined;
+  /** Строк данных в таблице источника (из ответа переноса). */
+  dataRows?: number | undefined;
   /** Итоги отдельных вызовов (последние), по ним сверяется числа итогового текста. */
   calls?: TransferCall[];
   /** Причины пропуска (строк и ячеек), которые назвал код, - без счётчиков. */
@@ -164,6 +168,13 @@ export function noteTransfer(workbookId: string, result: unknown): void {
   tally.rowsRead += numberOf(row['rowsRead']);
   tally.transferred += numberOf(row['rowsTransferred']);
   tally.notTransferred += numberOf(row['rowsNotTransferred']);
+  const next = numberOf(row['nextRow']);
+  tally.nextRow = next > 0 ? next : undefined;
+  const source = row['source'];
+  if (typeof source === 'object' && source !== null) {
+    const total = numberOf((source as { dataRows?: unknown }).dataRows);
+    if (total > 0) tally.dataRows = total;
+  }
   callSeq += 1;
   tally.calls = [
     ...(tally.calls ?? []),
@@ -227,6 +238,76 @@ function workbookIdOf(value: unknown): string | undefined {
   return typeof id === 'string' ? id : undefined;
 }
 
+/** Сколько одинаковых отказов переноса подряд допустимо: на втором бот называет причину и стоп. */
+const SAME_REFUSAL_LIMIT = 2;
+/** Сколько ходов помним для повторов отказов. */
+const MAX_TRACKED_TURNS = 1_000;
+
+interface RefusalRun {
+  message: string;
+  count: number;
+}
+
+const refusalByTurn = new Map<string, RefusalRun>();
+
+/** Сбросить журнал отказов (тесты). */
+export function resetRefusalRuns(): void {
+  refusalByTurn.clear();
+}
+
+function turnKey(context: { threadId: string; turnNumber?: number }): string {
+  return `${context.threadId}:${context.turnNumber ?? 0}`;
+}
+
+/** Текст отказа, если результат - отказ с причиной. */
+function refusalOf(result: unknown): string | undefined {
+  if (typeof result !== 'object' || result === null) return undefined;
+  const row = result as { status?: unknown; message?: unknown };
+  return row.status === 'refused' && typeof row.message === 'string' ? row.message : undefined;
+}
+
+/** Учесть исход переноса хода: отказ с той же причиной подряд считается, иное - сбрасывает. */
+function noteRefusal(context: { threadId: string; turnNumber?: number }, result: unknown): void {
+  const key = turnKey(context);
+  const message = refusalOf(result);
+  if (message === undefined) {
+    refusalByTurn.delete(key);
+    return;
+  }
+  const prev = refusalByTurn.get(key);
+  const count = prev?.message === message ? prev.count + 1 : 1;
+  refusalByTurn.delete(key);
+  refusalByTurn.set(key, { message, count });
+  if (refusalByTurn.size > MAX_TRACKED_TURNS) {
+    const oldest = refusalByTurn.keys().next().value;
+    if (oldest !== undefined) refusalByTurn.delete(oldest);
+  }
+}
+
+const STOP_TEXT =
+  'СТОП: перенос второй раз отказан по той же причине, повтор не поможет и тратит шаги хода. ' +
+  'Не вызывай перенос снова: скажи сотруднику причину своими словами и что нужно изменить; ' +
+  'если в книге уже что-то записано, отправь её с пометкой «не дописано».';
+
+/** Второй отказ подряд с той же причиной: к причине добавляется команда остановиться. */
+function markRepeatedRefusal(
+  context: { threadId: string; turnNumber?: number },
+  result: unknown,
+): unknown {
+  const message = refusalOf(result);
+  if (message === undefined) return result;
+  const run = refusalByTurn.get(turnKey(context));
+  if (run === undefined || run.count < SAME_REFUSAL_LIMIT) return result;
+  return { ...(result as object), message: `${message} ${STOP_TEXT}` };
+}
+
+/** Третий и далее вызов после остановки: перенос не выполняется, ответ тот же стоп. */
+function repeatedRefusal(context: { threadId: string; turnNumber?: number }): unknown {
+  const run = refusalByTurn.get(turnKey(context));
+  if (run === undefined || run.count < SAME_REFUSAL_LIMIT) return undefined;
+  return { status: 'refused', message: `${run.message} ${STOP_TEXT}`, warnings: [] };
+}
+
 /** Обернуть инструменты агента сайта: вне бюджета чтений, сжатый ответ, журнал переноса. */
 export function withSiteBudgetTools(declaration: AgentDeclaration): AgentDeclaration {
   return {
@@ -237,10 +318,15 @@ export function withSiteBudgetTools(declaration: AgentDeclaration): AgentDeclara
         ...tool,
         budgetExempt: true,
         execute: async (input, deps, context) => {
+          const blocked =
+            tool.name === 'transferTemplateRows' ? repeatedRefusal(context) : undefined;
+          if (blocked !== undefined) return blocked as never;
           const result = await tool.execute(input, deps, context);
           if (tool.name === 'transferTemplateRows') {
             const id = workbookIdOf(input);
             if (id !== undefined) noteTransfer(id, result);
+            noteRefusal(context, result);
+            return markRepeatedRefusal(context, result) as typeof result;
           }
           if (tool.name === 'sendTemplateFile') {
             const id = workbookIdOf(input);

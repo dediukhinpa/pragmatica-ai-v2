@@ -279,6 +279,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/task-switch-state.ts',
   'src/site-photo.ts',
   'src/agents/prices/intake-tools.ts',
+  'src/agents/prices/price-edit-source.ts',
   'src/agents/prices/price-sources.ts',
   'src/agents/prices/prompt.ts',
   'src/agents/site-export/batch-limit.ts',

@@ -1,0 +1,16 @@
+--- src/adapters/postgres/supplier-repository.ts
++++ src/adapters/postgres/supplier-repository.ts
+@@ -511,7 +511,12 @@
+     };
+     if (name !== '') conditions.push(startsWord(`replace(lower(s.name), 'ё', 'е')`, name));
+     if (query.inn !== undefined) {
+-      conditions.push(`s.inn = $${bind(normalizeInn(query.inn))}`);
++      // ИНН основного юрлица или любого из «Всех юридических лиц» карточки (жалоба 13)
++      const position = bind(normalizeInn(query.inn));
++      conditions.push(
++        `(s.inn = $${position} OR EXISTS (SELECT 1 FROM supplier_legal_entities e
++           WHERE e.supplier_id = s.id AND e.inn = $${position}))`,
++      );
+     }
+     const email = normalizeEmail(query.email ?? '');
+     if (email !== '') {

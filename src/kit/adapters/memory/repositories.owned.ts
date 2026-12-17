@@ -259,7 +259,9 @@ export class MemorySupplierRepository implements SupplierRepository {
             : foldText(supplier.name).includes(name);
           if (!nameFits) return false;
         }
-        if (inn !== undefined && (inn === '' || supplier.inn !== inn)) return false;
+        // ИНН любого юрлица карточки («Все юридические лица»), не только основного (жалоба 13)
+        const ownInns = [supplier.inn, ...(parts.legalEntities ?? []).map((entity) => entity.inn)];
+        if (inn !== undefined && (inn === '' || !ownInns.some((own) => own === inn))) return false;
         if (email !== '') {
           const keys = findDuplicateKeys(this.cardOf(record));
           if (!keys.emails.includes(email) && normalizeEmail(supplier.email ?? '') !== email) {

@@ -15,11 +15,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 9290,
+        "inputTokens": 9549,
         "outputTokens": 15
       },
       "latencyMs": 400,
-      "requestHash": "a0f1bf782d1531b2cfc382391329c5245274a0e330929bd52ac77918f0adfcc0"
+      "requestHash": "8bec2e46a396ee71eea4dbb514d6e044a78ee62fbb6ae8de7d47259caa402fd8"
     },
     {
       "content": "",
@@ -34,11 +34,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 9380,
+        "inputTokens": 9638,
         "outputTokens": 33
       },
       "latencyMs": 400,
-      "requestHash": "90d3417019e2293050c987d916ab4115122a1e54efa094e346f4591d58ba6d68"
+      "requestHash": "d083bdc4399e0ab4278ce6820cc43306da868aef693ec980630dda5ebdc6d027"
     },
     {
       "content": "",
@@ -54,11 +54,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 9553,
+        "inputTokens": 9811,
         "outputTokens": 36
       },
       "latencyMs": 400,
-      "requestHash": "e94d6b2e71abf4947164702ac9a0947a4481a451da89f43440b2d785d4145f5c"
+      "requestHash": "005e23ac5056ac11d71be5d86aca79ca90bfdf7a299ad3fd2ed71fbe15148811"
     },
     {
       "content": "",
@@ -81,22 +81,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 9787,
+        "inputTokens": 10046,
         "outputTokens": 51
       },
       "latencyMs": 400,
-      "requestHash": "f4598b87a5d27131bb8f4a08a93ce826178ca8b784cea177e03f9f5eab3eb0b3"
+      "requestHash": "30524b869ecc9b716191164558abd8b1261cd050bfde5ba43ce11bf1a6814335"
     },
     {
       "content": "Готово, файл отправил вам. Что изменено: страница 1, текст «Итого за единицу: 1 250,00 USD»: было 1250, стало 1300. Как называется поставщик? Обновить цены этих позиций в базе?",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 10076,
+        "inputTokens": 10335,
         "outputTokens": 45
       },
       "latencyMs": 400,
-      "requestHash": "e274e2f81b84d4f3c79935e46f527c820b0d4f904993f9f79a78a0d3d4cebcab"
+      "requestHash": "f11f8a72700a3237a586fa433a7c58ad4fff17b2abdc3304b2bb87afaa69acbf"
     }
   ],
   "synthetic": true

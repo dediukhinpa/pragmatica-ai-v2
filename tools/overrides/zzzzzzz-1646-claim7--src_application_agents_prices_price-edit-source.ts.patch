@@ -1,0 +1,99 @@
+--- src/application/agents/prices/price-edit-source.ts
++++ src/application/agents/prices/price-edit-source.ts
+@@ -53,6 +53,7 @@
+   percent?: number | undefined;
+   fixed?: Array<z.infer<typeof fixedSchema>> | undefined;
+   priceColumns?: string[] | undefined;
++  allPriceColumns?: boolean | undefined;
+   decimals?: number | undefined;
+   roundStep?: number | undefined;
+   roundMode?: RoundMode | undefined;
+@@ -236,6 +237,7 @@
+     input.percent ?? null,
+     input.fixed ?? null,
+     input.priceColumns ?? null,
++    ...(input.allPriceColumns === true ? ['all-price-columns'] : []),
+     ...(input.decimals === undefined ? [] : [input.decimals]),
+     ...(input.roundStep === undefined ? [] : [input.roundStep, input.roundMode ?? 'nearest']),
+   ]);
+@@ -291,6 +293,51 @@
+   return text.toLowerCase().replace(/\s+/gu, ' ').replace(/[\s.,;:]+$/u, '').trim();
+ }
+ 
++/** Слова шапки, по которым столбец считается ценой (общий признак, без товаров и поставщиков). */
++const PRICE_HEADER_WORD = /цен|price|руб|₽|стоим|тираж/u;
++
++/**
++ * Все столбцы цен таблицы для «все цены в таблице» (жалоба 7): столбцы, найденные разбором, и
++ * столбцы с ценовым словом в шапке, где есть хотя бы одна числовая цена. Артикулы, остатки и
++ * названия без ценового слова не попадают.
++ */
++function resolveAllPriceColumns(
++  items: Readonly<Record<string, readonly CellPlace[]>>,
++  tableOf: (index: number) => Table | undefined,
++): Map<number, number[]> {
++  const firstData = new Map<number, number>();
++  const staged = new Map<number, Set<number>>();
++  for (const places of Object.values(items)) {
++    for (const place of places) {
++      firstData.set(place.table, Math.min(firstData.get(place.table) ?? place.row, place.row));
++      const known = staged.get(place.table) ?? new Set<number>();
++      for (const col of place.cols) known.add(col);
++      staged.set(place.table, known);
++    }
++  }
++  const byTable = new Map<number, number[]>();
++  for (const [index, dataRow] of firstData) {
++    const table = tableOf(index) ?? [];
++    const header = new Map<number, string>();
++    for (const row of table.slice(0, dataRow)) {
++      row.forEach((text, col) => {
++        const norm = normalizeHeader(text);
++        if (norm !== '') header.set(col, header.has(col) ? `${header.get(col)} ${norm}` : norm);
++      });
++    }
++    const cols = new Set<number>(staged.get(index) ?? []);
++    for (const [col, text] of header) {
++      if (!PRICE_HEADER_WORD.test(text)) continue;
++      const numeric = table
++        .slice(dataRow)
++        .some((row) => parsePriceCell(row[col] ?? '').kind === 'ok');
++      if (numeric) cols.add(col);
++    }
++    byTable.set(index, [...cols].sort((a, b) => a - b));
++  }
++  return byTable;
++}
++
+ interface ColumnResolution {
+   /** Столбцы по индексу таблицы: что править вместо столбцов, найденных разбором. */
+   byTable: Map<number, number[]>;
+@@ -532,7 +579,9 @@
+     'пропущено. Если сотрудник назвал столбцы цен ' +
+     '(«оба», «опт», «розница») - передайте ВСЕ названные в priceColumns по шапке файла ' +
+     '(["Цена, руб.", "Цена опт, руб."]) одним вызовом: меняются именно они, независимо от ' +
+-    'разбора. status=unknown_column - спросите сотрудника одним вопросом, имя не выдумывайте.',
++    'разбора. Сотрудник просит «все цены в таблице» (все столбцы цен, тиражи) - передайте ' +
++    'allPriceColumns=true вместо списка: меняются все столбцы цен, о столбцах не спрашивайте. ' +
++    'status=unknown_column - спросите сотрудника одним вопросом, имя не выдумывайте.',
+   inputSchema: z.object({
+     supplierId: z.string().min(1),
+     fileHash: z.string().min(1),
+@@ -540,6 +589,7 @@
+     percent: z.number().optional(),
+     fixed: z.array(fixedSchema).max(MAX_EDITS).optional(),
+     priceColumns: z.array(z.string().min(1)).max(MAX_PRICE_COLUMNS).optional(),
++    allPriceColumns: z.boolean().optional(),
+     decimals: z.number().int().min(0).max(MAX_PRICE_DECIMALS).optional(),
+     roundStep: z.number().positive().optional(),
+     roundMode: z.enum(ROUND_MODES).optional(),
+@@ -586,6 +636,9 @@
+         return { ...empty, status: 'unknown_column' as const, message };
+       }
+       columnsOf = (place) => resolved.byTable.get(place.table) ?? place.cols;
++    } else if (input.allPriceColumns === true) {
++      const all = resolveAllPriceColumns(cells.items, tableOf);
++      columnsOf = (place) => all.get(place.table) ?? place.cols;
+     }
+     const plan = planEdits(input, cells.items, tableOf, columnsOf);
+     // Позиции по координатам: чтобы пропуск сервиса назвать позицией, а не номером строки.

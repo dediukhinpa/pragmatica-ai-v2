@@ -82,6 +82,17 @@ export interface SitePhotoFetcher {
     input: { pageUrl: string; sku?: string; name?: string; confirmedByLink?: boolean },
     signal?: AbortSignal,
   ): Promise<SitePhotoResult>;
+  /**
+   * Страница товара на сайте, названном сотрудником (карта сайта, без поиска сайта; строгое
+   * совпадение артикула или названия). Нет метода - страницы по сайту не ищутся.
+   */
+  findPage?(
+    input: { siteUrl: string; sku?: string | undefined; name?: string | undefined },
+    signal?: AbortSignal,
+  ): Promise<
+    | { status: 'found'; pageUrl: string }
+    | { status: 'not_found' | 'unsure' | 'blocked'; reason: string }
+  >;
 }
 
 const itemSchema = z
@@ -109,6 +120,13 @@ const inputSchema = z.object({
   fileIndex: z.number().int().min(1).optional(),
   /** Позиции: фото ищутся рядом с артикулом (приоритет) или названием в тексте страницы каталога. */
   items: z.array(itemSchema).min(1).max(CATALOG_PHOTO_ITEMS_MAX),
+  /**
+   * Сайт, который сотрудник САМ назвал в этой просьбе («с сайта возьми фото» и адрес): страницы
+   * товара для позиций без ссылки ищутся по карте сайта строго по артикулу или названию. Без
+   * PDF-каталога в чате фото берутся только с этого сайта. Чужие сайты и адреса не из просьбы
+   * не передавай.
+   */
+  siteUrl: z.string().url().max(500).optional(),
   /** Расширение в именах не задаётся: оно берётся из содержимого картинки. */
 });
 
@@ -127,6 +145,8 @@ const outputSchema = z.object({
   photosCount: z.number().int(),
   zipFiles: z.array(z.string()),
   delivered: z.boolean(),
+  /** Позиции, до которых за один раз не дошли: для «продолжай» передай только их. */
+  remaining: z.array(z.string()).optional(),
 });
 type Output = z.infer<typeof outputSchema>;
 type Item = z.infer<typeof itemSchema>;
@@ -590,6 +610,8 @@ export interface CatalogPhotoRun {
   via: Record<MatchVia, number>;
   /** Замечания чтения каталога (часть страниц не прочитана и т.п.). */
   readWarnings: string[];
+  /** Позиции, для которых страницы не искались из-за предела за один раз (жалоба 5). */
+  notReachedKeys?: string[];
 }
 
 export interface CollectOptions {
@@ -598,6 +620,10 @@ export interface CollectOptions {
 }
 
 /** Причина для второй позиции с тем же артикулом, но другим названием. */
+/** Сайт назван, а страницы товара у позиций не указаны и найти их по сайту нечем. */
+export const NO_PAGE_LINK_REASON =
+  'страницы товара на сайте не указаны, нужна ссылка на страницу или раздел каждой позиции';
+
 export const DUPLICATE_SKU_REASON = 'артикул совпадает с другим товаром: файл не перезаписан';
 
 /** Название для сравнения: регистр, ё, пробелы (в том числе неразрывные) и виды кавычек. */
@@ -669,24 +695,42 @@ export function withoutBarcodeSku<T extends SkuNamed>(item: T): T {
 export async function collectCatalogPhotos(
   deps: SiteExportDeps,
   context: ToolContext,
-  input: { file?: string | undefined; fileIndex?: number | undefined; items: readonly Item[] },
+  input: {
+    file?: string | undefined;
+    fileIndex?: number | undefined;
+    items: readonly Item[];
+    siteUrl?: string | undefined;
+  },
   options: CollectOptions = {},
 ): Promise<CatalogPhotoRun | Output> {
   const maxPhotos = options.maxPhotos ?? CATALOG_PHOTOS_MAX;
-  const opened = await openCatalogFile(deps, context, input);
-  if ('status' in opened) return opened;
+  const maybeOpened = await openCatalogFile(deps, context, input);
+  // Сайт назван, PDF-каталога в чате нет (и файл не называли): фото берутся только с сайта.
+  const siteOnly =
+    'status' in maybeOpened &&
+    input.siteUrl !== undefined &&
+    input.file === undefined &&
+    input.fileIndex === undefined &&
+    deps.sitePhotos !== undefined;
+  if ('status' in maybeOpened && !siteOnly) return maybeOpened;
+  const opened = 'status' in maybeOpened ? { name: 'сайт', bytes: new Uint8Array() } : maybeOpened;
   const split = splitDuplicateSkus(input.items.map(withoutBarcodeSku));
   const itemsOf = split.items;
   const reader = deps.catalogImages;
-  if (reader === undefined) return refused('Чтение картинок каталога не подключено.');
+  if (reader === undefined && !siteOnly) {
+    return refused('Чтение картинок каталога не подключено.');
+  }
   // Сначала вырезка по координатам подписей: одна позиция - одно фото ровно по названию.
-  const cropped = await cropPhotos(reader, opened, itemsOf, context.signal);
+  const cropped =
+    siteOnly || reader === undefined
+      ? { status: 'ok' as const, photos: [], notFound: [], warnings: [], ambiguous: 0 }
+      : await cropPhotos(reader, opened, itemsOf, context.signal);
   const readWarnings: string[] = split.duplicates.map(
     (entry) => `${entry.label}: ${entry.reason}.`,
   );
   let perKey = new Map<string, Candidate[]>();
   let skipped = { ambiguous: 0, unusable: 0, noText: 0 };
-  if (cropped.status === 'unavailable') {
+  if (cropped.status === 'unavailable' && reader !== undefined) {
     // Откат на прежнюю нарезку по тексту страниц: сотруднику честно сказано, что точность ниже.
     const read = await reader.read(opened.name, opened.bytes);
     ({ perKey, skipped } = planCatalogPhotos(read, itemsOf));
@@ -695,7 +739,7 @@ export async function collectCatalogPhotos(
         `${cropped.reason}): фото подобраны по тексту страниц, возможны неточности.`,
       ...(read.warnings ?? []),
     );
-  } else {
+  } else if (cropped.status === 'ok') {
     readWarnings.push(...cropped.warnings);
   }
   const exact = new Map(cropped.status === 'ok' ? cropped.photos.map((p) => [p.key, p]) : []);
@@ -751,18 +795,43 @@ export async function collectCatalogPhotos(
   );
   if (cropped.status === 'ok') skipped = { ...skipped, ambiguous: cropped.ambiguous };
   const fetcher = deps.sitePhotos?.();
+  const notReachedKeys: string[] = [];
   for (const item of itemsOf) {
     const key = itemKey(item);
-    if (item.pageUrl === undefined || used.includes(key)) continue;
+    if (used.includes(key)) continue;
+    if (item.pageUrl === undefined && input.siteUrl === undefined) continue;
     const base = articleBaseOf(item.sku) ?? sanitizePhotoBase(item.name ?? '');
     if (base === '' || total >= maxPhotos) continue;
     if (fetcher === undefined) {
       siteReasons.set(key, 'загрузка фото с сайта не подключена');
       continue;
     }
+    let pageUrl = item.pageUrl;
+    if (pageUrl === undefined && input.siteUrl !== undefined) {
+      if (fetcher.findPage === undefined) {
+        siteReasons.set(key, NO_PAGE_LINK_REASON);
+        continue;
+      }
+      // Страница ищется только на сайте из просьбы сотрудника, по карте сайта и строго.
+      const located = await fetcher.findPage(
+        {
+          siteUrl: input.siteUrl,
+          ...(item.sku === undefined ? {} : { sku: item.sku }),
+          ...(item.name === undefined ? {} : { name: item.name }),
+        },
+        context.signal,
+      );
+      if (located.status !== 'found') {
+        if (located.status === 'blocked') notReachedKeys.push(key);
+        siteReasons.set(key, `сайт: ${located.reason}`);
+        continue;
+      }
+      pageUrl = located.pageUrl;
+    }
+    if (pageUrl === undefined) continue;
     const got = await fetcher.fetch(
       {
-        pageUrl: item.pageUrl,
+        pageUrl,
         ...(item.sku === undefined ? {} : { sku: item.sku }),
         ...(item.name === undefined ? {} : { name: item.name }),
         confirmedByLink: true,
@@ -785,6 +854,13 @@ export async function collectCatalogPhotos(
     });
     used.push(key);
     total += 1;
+  }
+  if (notReachedKeys.length > 0) {
+    readWarnings.push(
+      `Осталось позиций: ${notReachedKeys.length} (предел страниц и времени за один раз, ` +
+        'пауза между запросами к сайту прежняя). Предложи сотруднику написать «продолжай» ' +
+        'и повтори вызов с тем же siteUrl и только оставшимися позициями (remaining).',
+    );
   }
   const unique = distinctNames(files);
   // Уникальные имена в ZIP и в колонках должны совпасть: правим и найденное тем же порядком.
@@ -835,6 +911,7 @@ export async function collectCatalogPhotos(
     skipped,
     via,
     readWarnings,
+    notReachedKeys,
   };
 }
 
@@ -890,7 +967,13 @@ export const extractCatalogPhotos = defineTool<
     'чат. В ответе found - имена по слотам колонок «Основное фото»: запиши ' +
     'ровно их через fillTemplateRows; notFound - позиции без фото: так и скажи, фото не ' +
     'придумывай и не подставляй похожее. Скажи «фото отправил» только если delivered=true. ' +
-    'Если фото в чате ещё не отправлялись, sendTemplateFile сделает это сам.',
+    'Если фото в чате ещё не отправлялись, sendTemplateFile сделает это сам. Сотрудник просит ' +
+    'фото «с сайта» и называет адрес сайта: передай его в siteUrl (только названный им самим); ' +
+    'PDF-каталог тогда не обязателен, страницы товара код ищет по карте сайта строго по ' +
+    'артикулу или названию, сомнительное не берёт и называет в notFound. Если в ответе есть ' +
+    'remaining (позиции, до которых за один раз не дошли), назови сотруднику их число и ' +
+    'предложи написать «продолжай»; по «продолжай» вызови инструмент снова с тем же siteUrl ' +
+    'и ТОЛЬКО позициями из remaining (найденные раньше не повторяй); пределы не обходи.',
   inputSchema,
   outputSchema,
   replay: 'confirm',
@@ -920,6 +1003,9 @@ export const extractCatalogPhotos = defineTool<
       photosCount: run.files.length,
       zipFiles,
       delivered: run.files.length > 0,
+      ...(run.notReachedKeys === undefined || run.notReachedKeys.length === 0
+        ? {}
+        : { remaining: run.notReachedKeys }),
     };
   },
 });

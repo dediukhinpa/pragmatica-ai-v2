@@ -36,6 +36,11 @@ const PERCENT = 100;
 const MAX_PERCENT = 1000;
 /** Знаков после запятой не больше этого: длинный «хвост» в ячейке - артефакт разбора. */
 const MAX_PRICE_DECIMALS = 4;
+/** Режимы округления до кратного шага: вверх, вниз, к ближайшему (жалоба 18, 17.12). */
+const ROUND_MODES = ['up', 'down', 'nearest'] as const;
+type RoundMode = (typeof ROUND_MODES)[number];
+/** Точность сравнения долей шага: убирает хвост двоичной дроби (1357,4 / 50 и т.п.). */
+const STEP_EPSILON = 1e-9;
 /** Сколько пропущенных ячеек перечисляем агенту (остальные только числом). */
 const MAX_SKIPPED_LISTED = 50;
 /** Сколько названий шапки показываем в вопросе о неизвестном столбце. */
@@ -58,7 +63,10 @@ interface EditInput {
   percent?: number | undefined;
   fixed?: Array<z.infer<typeof fixedSchema>> | undefined;
   priceColumns?: string[] | undefined;
+  allPriceColumns?: boolean | undefined;
   decimals?: number | undefined;
+  roundStep?: number | undefined;
+  roundMode?: RoundMode | undefined;
 }
 
 const skippedSchema = z.object({
@@ -217,6 +225,19 @@ export function roundEditedPrice(value: number, decimals: number): number {
   return sign * rounded || 0;
 }
 
+/**
+ * Округление цены до кратного `step` (50, 100, 0,5): вверх, вниз или к ближайшему (половина - от
+ * нуля). Число шагов считается с отсечением двоичного хвоста, чтобы ровная цена не прыгала на шаг.
+ */
+export function roundToStep(value: number, step: number, mode: RoundMode): number {
+  const units = value / step;
+  const clean = Math.round(units / STEP_EPSILON) * STEP_EPSILON;
+  const whole = mode === 'up' ? Math.ceil(clean - STEP_EPSILON) : mode === 'down'
+    ? Math.floor(clean + STEP_EPSILON)
+    : Math.round(clean);
+  return roundEditedPrice(whole * step, MAX_PRICE_DECIMALS);
+}
+
 function sendKey(input: EditInput): string {
   const importId = stagingImportId(input.supplierId, input.fileHash);
   // decimals входит в хеш, только когда задан: ключи запросов без него остаются прежними
@@ -226,7 +247,9 @@ function sendKey(input: EditInput): string {
     input.percent ?? null,
     input.fixed ?? null,
     input.priceColumns ?? null,
+    ...(input.allPriceColumns === true ? ['all-price-columns'] : []),
     ...(input.decimals === undefined ? [] : [input.decimals]),
+    ...(input.roundStep === undefined ? [] : [input.roundStep, input.roundMode ?? 'nearest']),
   ]);
   return `prices-edit-source:${importId}:${edit}`;
 }
@@ -278,6 +301,175 @@ type Table = readonly (readonly string[])[];
 /** Название столбца для сравнения: регистр, пробелы и хвостовая пунктуация не важны. */
 function normalizeHeader(text: string): string {
   return text.toLowerCase().replace(/\s+/gu, ' ').replace(/[\s.,;:]+$/u, '').trim();
+}
+
+/** Слова шапки, по которым столбец считается ценой (общий признак, без товаров и поставщиков). */
+const PRICE_HEADER_WORD = /цен|price|руб|₽|стоим|тираж/u;
+/** Слово, прямо называющее цену: при нём единица «шт», НДС и «мин. тираж» цену не отменяют. */
+const PRICE_NAME_WORD = /цен|price|₽|стоим|ррц/u;
+/**
+ * Столбцы с суммами, количествами и долями цену не несут, что бы ни стояло рядом («Сумма, руб.»,
+ * «Наценка, руб.», «Остаток, шт»): их ×1,7 дал бы неверные данные (жалоба 7, ревью .72).
+ * Сомнительное («Цена со скидкой») тоже не пересчитывается, а называется в ответе.
+ */
+const NOT_PRICE_HEADER_WORD =
+  /сумм|итог|всего|наценк|марж|остат|скидк|вес|колич|кол-во|(?<![\p{L}\p{N}])кол\.?(?![\p{L}])/u;
+/** Без прямого названия цены: «Мин. тираж, шт», «Мин. заказ», «Ставка НДС», единица «шт». */
+const NOT_PRICE_UNLESS_NAMED =
+  /(?<![\p{L}])мин(?:\.|имальн)|(?<![\p{L}])шт(?![\p{L}])|ндс|налог|ставк/u;
+
+/** Шапка тиража без слов о цене: «от 100 шт.», «500 шт», под группой «Без сумки». */
+const TIER_HEADER = /(?:^|\s)(?:от\s+)?(\d[\d\s]*)\s*шт\.?(?:\s|$)/u;
+
+/**
+ * Ряды столбцов-тиражей без слова «цена» в шапке (жалоба 7, переписка 16.12: «Без сумки» и «В
+ * сумке-шопере», под каждой «от 100 шт.»…«от 1000 шт.»). Ряд - не менее двух соседних столбцов с
+ * тиражом; внутри группы тираж растёт, а числа в строке слева направо не растут: это цены.
+ * Ряд, не подошедший под признаки, не меняется и называется.
+ */
+function tierSeries(
+  tiers: ReadonlyArray<{ col: number; n: number; known: boolean }>,
+  table: Table,
+  dataRow: number,
+): { accepted: number[]; rejected: number[] } {
+  const accepted: number[] = [];
+  const rejected: number[] = [];
+  const runs: Array<Array<{ col: number; n: number; known: boolean }>> = [];
+  for (const tier of tiers) {
+    const run = runs.at(-1);
+    if (run !== undefined && run.at(-1)?.col === tier.col - 1) run.push(tier);
+    else runs.push([tier]);
+  }
+  for (const run of runs) {
+    const groups: Array<Array<{ col: number; n: number; known: boolean }>> = [];
+    for (const tier of run) {
+      const group = groups.at(-1);
+      if (group !== undefined && (group.at(-1)?.n ?? 0) < tier.n) group.push(tier);
+      else groups.push([tier]);
+    }
+    const valueAt = (row: readonly string[], col: number): number | undefined => {
+      const cell = parsePriceCell(row[col] ?? '');
+      return cell.kind === 'ok' ? cell.value : undefined;
+    };
+    // Столбец ряда уже признан ценой (разбором прайса или шапкой): весь ряд - цены, иначе файл
+    // вернулся бы наполовину пересчитанным.
+    const fits =
+      run.some((tier) => tier.known) ||
+      (run.length >= 2 &&
+        groups.every((group) => group.length >= 2) &&
+        table.slice(dataRow).every((row) => {
+          for (const group of groups) {
+            const values = group.map((tier) => valueAt(row, tier.col));
+            for (let i = 1; i < values.length; i += 1) {
+              const [before, now] = [values[i - 1], values[i]];
+              if (before !== undefined && now !== undefined && now > before) return false;
+            }
+          }
+          return true;
+        }));
+    (fits ? accepted : rejected).push(...run.map((tier) => tier.col));
+  }
+  return { accepted, rejected };
+}
+
+/** Столбцы сумм и итогов: числа в них есть, цены нет; называются в ответе, не умножаются. */
+const SUM_HEADER_WORD = /сумм|итог|всего/u;
+
+/** Столбец с ценовым словом в шапке, но не цена: сумма, количество, минимальный тираж и т. п. */
+function notPriceHeader(text: string): boolean {
+  if (NOT_PRICE_HEADER_WORD.test(text)) return true;
+  return !PRICE_NAME_WORD.test(text) && NOT_PRICE_UNLESS_NAMED.test(text);
+}
+
+interface AllPriceColumns {
+  byTable: Map<number, number[]>;
+  /** Названия пересчитываемых столбцов и пропущенных по шапке: сотрудник видит и то и другое. */
+  changed: string[];
+  skipped: string[];
+}
+
+/** Строка для ответа: оба списка всегда, вопроса «какие столбцы» нет. */
+function allColumnsNote(all: AllPriceColumns | undefined): string {
+  if (all === undefined) return '';
+  const joined = (names: readonly string[]): string => names.map((name) => `«${name}»`).join('; ');
+  return (
+    ` Пересчитаны столбцы: ${all.changed.length === 0 ? 'нет' : joined(all.changed)}.` +
+    ` Не пересчитаны: ${all.skipped.length === 0 ? 'таких столбцов нет' : joined(all.skipped)}` +
+    ' (сумма и итого не умножаются: если в них формула, они пересчитаются сами; наценка, ' +
+    'минимальный тираж, остаток, вес и сомнительные столбцы не менялись).'
+  );
+}
+
+/**
+ * Все столбцы цен таблицы для «все цены в таблице» (жалоба 7): столбцы, найденные разбором, и
+ * столбцы с ценовым словом в шапке, где есть хотя бы одна числовая цена. Артикулы, остатки и
+ * названия без ценового слова не попадают.
+ */
+function isPriceCell(text: string | undefined): boolean {
+  return parsePriceCell(text ?? '').kind === 'ok';
+}
+
+function resolveAllPriceColumns(
+  items: Readonly<Record<string, readonly CellPlace[]>>,
+  tableOf: (index: number) => Table | undefined,
+): AllPriceColumns {
+  const firstData = new Map<number, number>();
+  const staged = new Map<number, Set<number>>();
+  for (const places of Object.values(items)) {
+    for (const place of places) {
+      firstData.set(place.table, Math.min(firstData.get(place.table) ?? place.row, place.row));
+      const known = staged.get(place.table) ?? new Set<number>();
+      for (const col of place.cols) known.add(col);
+      staged.set(place.table, known);
+    }
+  }
+  const byTable = new Map<number, number[]>();
+  const changed: string[] = [];
+  const skipped: string[] = [];
+  const addName = (names: string[], name: string): void => {
+    if (!names.includes(name)) names.push(name);
+  };
+  for (const [index, dataRow] of firstData) {
+    const table = tableOf(index) ?? [];
+    const header = new Map<number, string>();
+    const shown = new Map<number, string>();
+    for (const row of table.slice(0, dataRow)) {
+      row.forEach((text, col) => {
+        const norm = normalizeHeader(text);
+        if (norm === '') return;
+        header.set(col, header.has(col) ? `${header.get(col)} ${norm}` : norm);
+        shown.set(col, shown.has(col) ? `${shown.get(col)} ${text.trim()}` : text.trim());
+      });
+    }
+    const cols = new Set<number>(staged.get(index) ?? []);
+    for (const [col, text] of header) {
+      if (!PRICE_HEADER_WORD.test(text) && !SUM_HEADER_WORD.test(text)) continue;
+      const numeric = table
+        .slice(dataRow)
+        .some((row) => parsePriceCell(row[col] ?? '').kind === 'ok');
+      if (!numeric) continue;
+      if (notPriceHeader(text)) addName(skipped, shown.get(col) ?? text);
+      else cols.add(col);
+    }
+    const tiers = [...header]
+      .filter(([col, text]) => {
+        if (NOT_PRICE_HEADER_WORD.test(text) || /мин/u.test(text)) return false;
+        return TIER_HEADER.test(text) && table.slice(dataRow).some((row) => isPriceCell(row[col]));
+      })
+      .map(([col, text]) => ({
+        col,
+        n: Number((TIER_HEADER.exec(text)?.[1] ?? '0').replace(/\s+/gu, '')),
+        known: cols.has(col),
+      }))
+      .sort((a, b) => a.col - b.col);
+    const series = tierSeries(tiers, table, dataRow);
+    for (const col of series.accepted) cols.add(col);
+    for (const col of series.rejected) addName(skipped, shown.get(col) ?? `столбец ${col + 1}`);
+    const ordered = [...cols].sort((a, b) => a - b);
+    for (const col of ordered) addName(changed, shown.get(col) ?? `столбец ${col + 1}`);
+    byTable.set(index, ordered);
+  }
+  return { byTable, changed, skipped };
 }
 
 interface ColumnResolution {
@@ -398,12 +590,25 @@ function planEdits(
         const cellPlaces = decimalsOf(raw);
         const places = input.decimals ?? cellPlaces;
         // Фиксированная цена округляется, только если сотрудник назвал знаки (иначе как задана)
+        // Округление шагом («кратно 50 вверх») идёт после процента в том же проходе (жалоба 18)
+        const stepped = (value: number): number =>
+          input.roundStep === undefined
+            ? value
+            : roundToStep(value, input.roundStep, input.roundMode ?? 'nearest');
         const next =
           fixed === undefined
-            ? roundEditedPrice(cell.value * (1 + (input.percent ?? 0) / PERCENT), places)
-            : input.decimals === undefined
+            ? roundEditedPrice(stepped(cell.value * (1 + (input.percent ?? 0) / PERCENT)), places)
+            : input.decimals === undefined && input.roundStep === undefined
               ? fixed
-              : roundEditedPrice(fixed, input.decimals);
+              : roundEditedPrice(stepped(fixed), input.decimals ?? places);
+        if (input.roundStep !== undefined && next <= 0 && cell.value > 0) {
+          skipped.push({
+            position: key,
+            row: place.row,
+            reason: 'округление шагом дало 0: ячейка не менялась',
+          });
+          continue;
+        }
         if (next === cell.value) {
           skipped.push({ position: key, row: place.row, reason: 'цена не изменилась' });
           continue;
@@ -501,11 +706,16 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
     'по размеру: передайте совет из message сотруднику, исходный файл новой таблицей не подменять. ' +
     'Число знаков после запятой в новых ценах по умолчанию как в исходной ячейке; если ' +
     'сотрудник просит округлить («до 1 знака», «до целых»), передайте decimals (0-4). ' +
+    'Округление до кратного («до кратного 50», «до сотни вверх») - roundStep (50, 100) и ' +
+    'roundMode (up, down, nearest; без режима - к ближайшему) В ТОМ ЖЕ вызове после percent: ' +
+    'один файл с итоговыми ценами, отдельный файл или .txt с округлёнными не делать. ' +
     'Сообщайте сотруднику message и числа из ответа дословно: сколько изменено и что ' +
     'пропущено. Если сотрудник назвал столбцы цен ' +
     '(«оба», «опт», «розница») - передайте ВСЕ названные в priceColumns по шапке файла ' +
     '(["Цена, руб.", "Цена опт, руб."]) одним вызовом: меняются именно они, независимо от ' +
-    'разбора. status=unknown_column - спросите сотрудника одним вопросом, имя не выдумывайте.',
+    'разбора. Сотрудник просит «все цены в таблице» (все столбцы цен, тиражи) - передайте ' +
+    'allPriceColumns=true вместо списка: меняются все столбцы цен, о столбцах не спрашивайте. ' +
+    'status=unknown_column - спросите сотрудника одним вопросом, имя не выдумывайте.',
   inputSchema: z.object({
     supplierId: z.string().min(1),
     fileHash: z.string().min(1),
@@ -513,7 +723,10 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
     percent: z.number().optional(),
     fixed: z.array(fixedSchema).max(MAX_EDITS).optional(),
     priceColumns: z.array(z.string().min(1)).max(MAX_PRICE_COLUMNS).optional(),
+    allPriceColumns: z.boolean().optional(),
     decimals: z.number().int().min(0).max(MAX_PRICE_DECIMALS).optional(),
+    roundStep: z.number().positive().optional(),
+    roundMode: z.enum(ROUND_MODES).optional(),
   }),
   outputSchema: z.object({
     status: z.enum(STATUSES),
@@ -550,6 +763,7 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
     const parsed = await parseSource(deps.parser, source, deps.turnScope);
     const tableOf = (index: number): Table | undefined => parsed.tables[index];
     let columnsOf: ((place: CellPlace) => readonly number[]) | undefined;
+    let allColumns: AllPriceColumns | undefined;
     if (input.priceColumns !== undefined && input.priceColumns.length > 0) {
       const resolved = resolveColumns(input.priceColumns, cells.items, tableOf);
       if (resolved.unknown.length > 0) {
@@ -557,6 +771,10 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
         return { ...empty, status: 'unknown_column' as const, message };
       }
       columnsOf = (place) => resolved.byTable.get(place.table) ?? place.cols;
+    } else if (input.allPriceColumns === true) {
+      const all = resolveAllPriceColumns(cells.items, tableOf);
+      allColumns = all;
+      columnsOf = (place) => all.byTable.get(place.table) ?? place.cols;
     }
     const plan = planEdits(input, cells.items, tableOf, columnsOf);
     // Позиции по координатам: чтобы пропуск сервиса назвать позицией, а не номером строки.
@@ -633,7 +851,9 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
           ...summary,
           status: 'nothing_changed' as const,
           delivered: false,
-          message: 'Ни одна ячейка не изменена, файл не отправлен: причины в skipped.',
+          message:
+            'Ни одна ячейка не изменена, файл не отправлен: причины в skipped.' +
+            allColumnsNote(allColumns),
         };
       }
       const requesterThread =
@@ -673,6 +893,8 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
           `${skipped.length}. В итоговом ответе скажи сам: сколько ячеек изменено и сколько ` +
           'пропущено, что исходный файл на диске не менялся, цены в базу не попали и внести их ' +
           `нужно самому.${warnings.map((text) => ` ${text}`).join('')}` +
+          // Столбцы названы: сотрудник видит, что пересчитано, а что оставлено как есть.
+          allColumnsNote(allColumns) +
           (edited.convertedFrom === undefined ? '' : ` ${CONVERTED_PPT_NOTE}`),
       };
     } finally {
