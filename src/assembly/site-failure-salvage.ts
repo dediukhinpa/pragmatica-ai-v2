@@ -1,10 +1,11 @@
 import { readState } from '@business-ai/core';
+import { readTransferAttempt } from '../agents/site-export/photo-rows';
 import { z } from 'zod';
 import type { SiteExportDeps } from '../agents/site-export/deps';
 import { TEMPLATE_SEND_NAMESPACE } from '../agents/site-export/send-ledger';
 import { loadWorkbook, WORKBOOK_MIME } from '../agents/site-export/template-store';
 import { templateFileName } from '../agents/site-export/send-template-file';
-import { transferTallyOf } from './site-budget-guard';
+import { transferTallyOf, type TransferTally } from './site-budget-guard';
 import { workbookOfThread, type SalvageFn, type Salvaged } from './model-failure-salvage';
 
 /**
@@ -21,16 +22,21 @@ const PRICES_TEXT =
   'Работа остановилась из-за сбоя модели. Если файл уже пришёл выше, пользуйтесь им: он ' +
   'сохранён до сбоя. Иначе повторите, пожалуйста, просьбу.';
 
-/** Сколько строк с данными в книге (по первой строке под данными и строке шапки). */
-async function filledRows(
+/**
+ * Сколько разных строк книги записано переносом и ещё заполнено (по учёту попытки переноса:
+ * замещённые повтором строки в нём уже убраны). Строки-примеры шаблона под шапкой не входят,
+ * поэтому число не равно «строк под шапкой». Нет учёта попытки - `null`: числа не называем.
+ */
+export async function transferredRows(
   deps: SiteExportDeps,
-  bytes: Uint8Array,
-  headerRow: number,
+  workbookId: string,
 ): Promise<number | null> {
-  if (deps.workbook === undefined) return null;
   try {
-    const structure = await deps.workbook.inspect({ bytes, headerRow });
-    return Math.max(0, structure.nextRowAfterData - headerRow - 1);
+    const attempt = await readTransferAttempt(deps, workbookId);
+    if (attempt === null) return null;
+    const rows = new Set<number>(attempt.rows);
+    for (const [, row] of attempt.pairs) rows.add(row);
+    return rows.size;
   } catch {
     return null;
   }
@@ -60,7 +66,7 @@ async function salvageSiteBook(deps: SiteExportDeps, threadId: string): Promise<
     { name: fileName, mimeType: WORKBOOK_MIME, content: loaded.bytes },
     `site-template-salvage:${id}:${loaded.record.revision}`,
   );
-  const rows = await filledRows(deps, loaded.bytes, loaded.record.headerRow);
+  const rows = await transferredRows(deps, id);
   const count = rows === null ? '' : ` (позиций в нём: ${rows})`;
   return {
     outcome: 'file_sent',
@@ -83,6 +89,15 @@ export function createFailureSalvage(
   };
 }
 
+/** Числа переноса для итога: строки книги по учёту попытки, иначе суммы журнала вызовов. */
+function transferCounts(tally: TransferTally, rows: number | null): string {
+  const not = rows === null ? tally.notTransferred : (tally.calls?.at(-1)?.notTransferred ?? 0);
+  const moved = rows ?? tally.transferred;
+  const read = rows === null ? tally.rowsRead : rows + not;
+  const tail = not > 0 ? `, не перенесено ${not}.` : '.';
+  return ` Перенесено ${moved} из ${read} строк источника${tail}`;
+}
+
 /** Итог хода, в котором исчерпан бюджет результатов: файл не дописан, числа - из журнала. */
 async function budgetFinalSite(deps: SiteExportDeps, threadId: string): Promise<Salvaged> {
   const id = workbookOfThread(threadId);
@@ -103,14 +118,13 @@ async function budgetFinalSite(deps: SiteExportDeps, threadId: string): Promise<
     );
   }
   const tally = transferTallyOf(id);
-  const rows = await filledRows(deps, loaded.bytes, loaded.record.headerRow);
+  const rows = await transferredRows(deps, id);
   const counts =
     tally === undefined
       ? rows === null
         ? ''
         : ` В файле позиций: ${rows}.`
-      : ` Перенесено ${tally.transferred} из ${tally.rowsRead} строк источника` +
-        (tally.notTransferred > 0 ? `, не перенесено ${tally.notTransferred}.` : '.');
+      : transferCounts(tally, rows);
   return {
     outcome: alreadySent ? 'file_already_sent' : 'file_sent',
     text:
@@ -135,6 +149,6 @@ export function createBookRows(
     if (id === undefined) return null;
     const loaded = await loadWorkbook(siteDeps, id).catch(() => null);
     if (loaded === null || loaded.record.revision === 0) return null;
-    return filledRows(siteDeps, loaded.bytes, loaded.record.headerRow);
+    return transferredRows(siteDeps, id);
   };
 }

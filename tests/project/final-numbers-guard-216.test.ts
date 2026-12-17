@@ -17,6 +17,10 @@ import {
   type TransferTally,
 } from '../../src/assembly/site-budget-guard';
 import type { AgentEvent, AgentRunResult, AgentRunSpec } from '@business-ai/core';
+import { writeTransferAttempt } from '../../src/agents/site-export/photo-rows';
+import { transferredRows } from '../../src/assembly/site-failure-salvage';
+import { noteSend } from '../../src/assembly/site-budget-guard';
+import { buildTemplateWorld } from '../agents/site-template-support';
 import { MODEL_ALIAS } from '../agents/support';
 
 /** Числа и причины итога переноса берёт код из книги (бой b5 стенда, дословная фраза). */
@@ -308,6 +312,102 @@ describe('повторы переноса (retry): сверка с числом 
     const { runtime, spec } = scriptedRuntime(declaration, {}, [
       callTool('c0', 'transferTemplateRows', { id: BOOK }),
       say('Готово. Перенесено 6 из 6 строк.'),
+    ]);
+    const result = await runtime.run(spec, THREAD, 'перенеси');
+    expect(result.output).toBe('Перенесено 20 из 20 строк источника, пропусков нет.');
+  });
+});
+
+describe('строки-примеры шаблона не входят в число перенесённых (бой: 23 вместо 20)', () => {
+  const EXAMPLES = [12, 13, 14];
+  const FIRST_TRANSFER_ROW = 15;
+  const MOVED = 20;
+  const attemptOf = (rows: number[]) => ({
+    turnNumber: 1,
+    source: 'прайс.xlsx#0',
+    attempt: 1,
+    rows,
+    sourceRows: rows.map((row) => row - 8),
+    pairs: rows.map((row): [number, number] => [row - 8, row]),
+    coverage: [],
+  });
+  const rowsFrom = (first: number, count: number) =>
+    Array.from({ length: count }, (_, index) => first + index);
+
+  test('учёт попытки: 20 строк переноса при трёх примерах под шапкой - 20, не 23', async () => {
+    const world = await buildTemplateWorld();
+    await writeTransferAttempt(
+      world.deps,
+      BOOK,
+      attemptOf([...rowsFrom(FIRST_TRANSFER_ROW, MOVED)]),
+    );
+    expect(EXAMPLES).toHaveLength(3);
+    expect(await transferredRows(world.deps, BOOK)).toBe(MOVED);
+  });
+
+  test('после замены повтором учёт держит только живые строки: 20', async () => {
+    const world = await buildTemplateWorld();
+    await writeTransferAttempt(world.deps, BOOK, attemptOf(rowsFrom(FIRST_TRANSFER_ROW, MOVED)));
+    expect(await transferredRows(world.deps, BOOK)).toBe(MOVED);
+  });
+
+  test('нет учёта попытки - null (числа не называем)', async () => {
+    const world = await buildTemplateWorld();
+    expect(await transferredRows(world.deps, 'wb-none')).toBeNull();
+  });
+
+  test('сводка «20 из 20» по учёту, а не «23 из 23»', async () => {
+    const world = await buildTemplateWorld();
+    await writeTransferAttempt(world.deps, BOOK, attemptOf(rowsFrom(FIRST_TRANSFER_ROW, MOVED)));
+    configureFinalNumbersGuard({
+      enabled: true,
+      agentId: AGENT_ID,
+      log: () => undefined,
+      bookRows: (threadId) => transferredRows(world.deps, threadId === THREAD ? BOOK : ''),
+    });
+    const { runtime, spec } = scriptedRuntime(declaration, {}, [
+      callTool('c0', 'transferTemplateRows', { id: BOOK }),
+      say('Готово. Перенесено 23 из 23 строк.'),
+    ]);
+    const result = await runtime.run(spec, THREAD, 'перенеси');
+    expect(result.output).toBe('Перенесено 20 из 20 строк источника, пропусков нет.');
+  });
+});
+
+describe('сводка кода несёт факт выдачи файла и предупреждения', () => {
+  const WEIGHT_WARNING = '440 г в прайсе, 540 г в каталоге';
+  const sendTool = defineTool<{ id: string }, { delivered: boolean }, unknown>({
+    name: 'sendTemplateFile',
+    description: 'Отправка',
+    inputSchema: z.object({ id: z.string() }),
+    outputSchema: z.object({ delivered: z.boolean() }),
+    async execute(input) {
+      noteSend(BOOK, { delivered: true, warnings: [WEIGHT_WARNING], input });
+      return { delivered: true };
+    },
+  });
+  const withSend: AgentDeclaration = {
+    ...declaration,
+    tools: [...declaration.tools, sendTool as unknown as AnyToolDefinition],
+  };
+
+  test('файл выдан в этом ходе: «Файл отправлен» и предупреждение о весе', async () => {
+    const { runtime, spec } = scriptedRuntime(withSend, {}, [
+      callTool('c0', 'transferTemplateRows', { id: BOOK }),
+      callTool('c1', 'sendTemplateFile', { id: BOOK }),
+      say(WRONG_TEXT),
+    ]);
+    const result = await runtime.run(spec, THREAD, 'перенеси');
+    expect(result.output).toBe(
+      'Перенесено 20 из 20 строк источника, пропусков нет. Файл отправлен.\n\n' +
+        `Предупреждения:\n- ${WEIGHT_WARNING}`,
+    );
+  });
+
+  test('файл не выдан: сводка без слов об отправке (пояснение ставит внешняя охрана)', async () => {
+    const { runtime, spec } = scriptedRuntime(declaration, {}, [
+      callTool('c0', 'transferTemplateRows', { id: BOOK }),
+      say(WRONG_TEXT),
     ]);
     const result = await runtime.run(spec, THREAD, 'перенеси');
     expect(result.output).toBe('Перенесено 20 из 20 строк источника, пропусков нет.');
