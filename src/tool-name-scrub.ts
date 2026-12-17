@@ -111,6 +111,12 @@ export function scrubInternalIds(text: string): string {
   return out.join('\n');
 }
 
+/** В тексте есть имя инструмента (до замены `scrubToolNames`): признак рассуждения модели. */
+export function hasToolName(text: string): boolean {
+  const found = patternOf();
+  return found !== null && new RegExp(found.source, 'u').test(text);
+}
+
 /** Для тестов: забыть имена. */
 export function resetToolNames(): void {
   known.clear();
