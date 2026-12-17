@@ -307,20 +307,27 @@ const QUOTE_CLAUSE = /[,;.:()–—]+/u;
 /** Слов по обе стороны от слова товара, описывающих его («на пластиковые кружки»). */
 const PRODUCT_WINDOW_WORDS = 3;
 
-/** Предлоги, после которых называют упаковку или принадлежность, а не материал товара. */
-const PACKAGING_PREPOSITIONS: ReadonlySet<string> = new Set(['в', 'во', 'для', 'под']);
-/** Основы упаковки, тары и частей товара: их материал не материал самого товара. */
+/** Слова, на которых описание товара обрывается: за ними идёт другая вещь или принадлежность. */
+const WINDOW_STOPS: ReadonlySet<string> = new Set([
+  'с', 'со', 'и', 'к', 'на', 'в', 'во', 'для', 'под',
+]);
+/** Основы упаковки, тары, принадлежностей и частей товара: их материал не материал товара. */
 const PACKAGING_STEMS: readonly string[] = [
   'упаков', 'короб', 'тар', 'блистер', 'подложк', 'пакет', 'крышк', 'ручк', 'подставк',
-  'футляр', 'чехл', 'пленк', 'плёнк',
+  'футляр', 'чехл', 'пленк', 'плёнк', 'ложк', 'дозатор', 'ситечк', 'трубочк', 'соломин',
+  'обод', 'накладк', 'основани', 'поднос', 'клип', 'наконечник', 'стержн', 'бокал',
 ];
+/** Сколько слов подряд после товара описывают его («кружка из пластика», «кружка пластиковая»). */
+const AFTER_WORDS = 3;
+/** Сколько слов подряд перед товаром описывают его («керамических и пластиковых кружках»). */
+const BEFORE_WORDS = 4;
+/** Длина начала слова, по которой узнаётся то же уточнение позиции («логотипом»). */
+const QUALIFIER_PREFIX = 6;
+
 /** Окончания прилагательных: название товара - существительное, а не «керамические». */
 const ADJECTIVE_ENDING = /(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|его|ых|их|ым|им|ую|юю)$/u;
 /** Предлог или союз в названии позиции: после него идут уточнения, а не сам товар. */
 const POSITION_TAIL = /\s(?:в|на|для|с|со|при|без|по|к|у|от|из)\s/u;
-
-const isPackagingWord = (word: string): boolean =>
-  PACKAGING_STEMS.some((stem) => word.startsWith(stem));
 
 /**
  * Слова-существительные самого товара в позиции: до первого предлога, без названий материалов и
@@ -337,32 +344,53 @@ function productNounsOf(product: string): string[] {
     .filter((word) => !ADJECTIVE_ENDING.test(word));
 }
 
+/** Слова позиции после предлога: уточнения («с логотипом»), которые в цитате не принадлежность. */
+function positionQualifiers(product: string): string[] {
+  const lower = ` ${product.toLowerCase()} `;
+  const cut = POSITION_TAIL.exec(lower);
+  const tail = cut === null ? '' : lower.slice(cut.index);
+  return tail
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word.length >= QUALIFIER_PREFIX)
+    .map((word) => word.slice(0, QUALIFIER_PREFIX));
+}
+
+const isPackagingWord = (word: string): boolean =>
+  PACKAGING_STEMS.some((stem) => word.startsWith(stem));
+
 /**
- * Слова цитаты, описывающие сам товар из заявки: слово товара и по три слова рядом с ним в той же
- * смысловой части (до и после: «на пластиковые кружки», «кружка из пластика»). Окно обрывается
- * на предлоге упаковки («кружка в пластиковой упаковке»), слова упаковки и частей товара и
- * прилагательное перед ними («пластиковой крышкой») в окно не входят. Слова вроде «деревня»
- * материалом не считаются. Товара в цитате нет - пустая строка.
+ * Слова цитаты, описывающие сам товар из заявки, только вплотную к его существительному:
+ * прилагательные перед ним (в том числе через «и»: «керамических и пластиковых кружках»), сразу
+ * после него («кружка пластиковая», «кружка из пластика») и после уточнения позиции («кружка с
+ * логотипом пластиковая»). Описание обрывается на «с/со/и/к/на/в/для/под» и на словах упаковки и
+ * принадлежностей («с пластиковой ложкой», «в пластиковой упаковке»): их материал не материал
+ * товара. Само слово, совпавшее с существительным позиции, списком упаковки не отсекается.
+ * Слова вроде «деревня» материалом не считаются. Товара в цитате нет - пустая строка.
  */
 function productWindowOf(quote: string, product: string): string {
   const nouns = productNounsOf(product);
+  const qualifiers = positionQualifiers(product);
   const picked: string[] = [];
+  const own = (word: string): boolean => nouns.some((noun) => sharesProductWord(noun, word));
   for (const clause of quote.toLowerCase().split(QUOTE_CLAUSE)) {
     const words = clause.split(/\s+/u).filter((word) => word !== '');
     words.forEach((word, index) => {
-      if (!nouns.some((noun) => sharesProductWord(noun, word))) return;
-      const from = Math.max(0, index - PRODUCT_WINDOW_WORDS);
-      const after: string[] = [];
-      for (const next of words.slice(index + 1, index + PRODUCT_WINDOW_WORDS + 1)) {
-        if (PACKAGING_PREPOSITIONS.has(next)) break;
-        after.push(next);
-      }
-      const near = [...words.slice(from, index + 1), ...after];
-      near.forEach((item, position) => {
-        const owner = near[position + 1];
-        if (isPackagingWord(item) || (owner !== undefined && isPackagingWord(owner))) return;
+      if (!own(word)) return;
+      for (let back = index - 1; back >= Math.max(0, index - BEFORE_WORDS); back -= 1) {
+        const item = words[back] ?? '';
+        if (item === 'и') continue;
+        if (WINDOW_STOPS.has(item) || isPackagingWord(item)) break;
         picked.push(item);
-      });
+      }
+      let next = index + 1;
+      // Уточнение позиции («с логотипом») между товаром и материалом не обрывает описание.
+      const prep = words[next] ?? '';
+      const qualifier = (words[next + 1] ?? '').slice(0, QUALIFIER_PREFIX);
+      if ((prep === 'с' || prep === 'со') && qualifiers.includes(qualifier)) next += 2;
+      for (const item of words.slice(next, next + AFTER_WORDS)) {
+        if (WINDOW_STOPS.has(item) || isPackagingWord(item)) break;
+        picked.push(item);
+      }
     });
   }
   return picked.filter((word) => !NOT_MATERIAL_WORDS.test(word)).join(' ');
