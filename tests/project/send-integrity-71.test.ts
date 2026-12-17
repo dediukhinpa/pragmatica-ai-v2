@@ -111,4 +111,13 @@ describe('сверка книги перед отправкой', () => {
     const out = await send();
     expect(out.delivered).toBe(true);
   });
+
+  test('одна строка книги у двух источников: файл не уходит', async () => {
+    const { world, attempt, send } = await book(['Набор А', 'Набор Б']);
+    await attempt([12, 13], [[8, 12], [9, 12], [10, 13]], 1);
+    const out = await send();
+    expect(out.delivered).toBe(false);
+    expect(out.message).toContain('разных строк источника');
+    expect(files(world)).toHaveLength(0);
+  });
 });

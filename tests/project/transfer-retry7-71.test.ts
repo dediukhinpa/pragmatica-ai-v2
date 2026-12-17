@@ -249,4 +249,16 @@ describe('retry7: семь переносов с плывущими параме
     expect(rows).toContain(40);
     expect(rows.filter((row) => row >= 40)).toHaveLength(SETS - 6);
   });
+
+  test('привязанные строки и явный startRow: новая не затирает чужую (20 артикулов)', async () => {
+    const { world, workbookId, book, transfer } = await setup();
+    await transfer({ headerRows: H, lastRow: 14 });
+    await transfer({ headerRows: H, firstRow: 9, startRow: 12 });
+    const cells = await book();
+    const rows = filledRows(cells);
+    expect(rows).toHaveLength(SETS);
+    expect(new Set(rows.map((row) => String(cells[`I${row}`]))).size).toBe(SETS);
+    const sent = await sendTemplateFile.execute({ workbookId }, world.deps, world.ctxOf('op-s'));
+    expect(sent.delivered).toBe(true);
+  });
 });

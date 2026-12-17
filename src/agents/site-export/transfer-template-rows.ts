@@ -709,6 +709,15 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     const boundRows = new Map<number, number>(
       sameTurn && !isRetry && prev !== null ? prev.pairs : [],
     );
+    // Новые строки при привязанных и явном startRow: следующая свободная от startRow, мимо
+    // привязанных строк и уже выданных в этом вызове (ordinal тут затёр бы чужую строку).
+    const takenRows = new Set<number>(boundRows.values());
+    let freeCursor = startRow ?? 0;
+    const nextUnboundRow = (): number => {
+      while (takenRows.has(freeCursor)) freeCursor += 1;
+      takenRows.add(freeCursor);
+      return freeCursor;
+    };
     // Перезапись чужих и ручных ячеек при повторе не включается: свои ячейки (метка записанного)
     // перезаписываются и так, всё остальное требует явного overwrite от сотрудника.
     const overwrite = input.overwrite;
@@ -919,7 +928,7 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
         ...(boundRows.has(rowNumber)
           ? { row: boundRows.get(rowNumber) as number }
           : startRow !== undefined
-            ? { row: startRow + ordinal }
+            ? { row: boundRows.size === 0 ? startRow + ordinal : nextUnboundRow() }
             : {}),
         cells,
       });

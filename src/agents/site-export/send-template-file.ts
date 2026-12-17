@@ -121,6 +121,21 @@ export function bookIntegrityProblem(
       rows: doubled.flatMap(([, rows]) => rows),
     };
   }
+  // Одна строка книги принадлежит одной строке источника.
+  const owners = new Map<number, number>();
+  const shared: number[] = [];
+  for (const [source, row] of attempt.pairs) {
+    if (owners.has(row) && owners.get(row) !== source) shared.push(row);
+    owners.set(row, source);
+  }
+  if (shared.length > 0) {
+    return {
+      message:
+        `Файл не отправлен: в строки книги (${rowsText(shared)}) записаны позиции из разных ` +
+        'строк источника, часть позиций затёрта. Перенеси прайс заново одним вызовом.',
+      rows: shared,
+    };
+  }
   if (structure.examplesTruncated || structure.nameColumn === null) return null;
   const index = indexSheet(structure, false);
   const service: number[] = [];
