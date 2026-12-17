@@ -129,7 +129,16 @@ type CardsDeps = OrderCalcDeps;
  * кого нет карточки, строка собирается из того, что есть в списке, с пометкой источника.
  */
 function listIdsOf(proposal: ShortlistProposal): string[] {
-  return [...new Set(proposal.entries.map((entry) => entry.supplierId))];
+  return [...new Set(visibleEntries(proposal).map((entry) => entry.supplierId))];
+}
+
+/**
+ * Строки списка без отклонённых сотрудником («1 и 2 не подходят»): в нумерованном списке они
+ * остаются (номера сквозные), а в файл карточек не идут.
+ */
+function visibleEntries(proposal: ShortlistProposal): ShortlistEntry[] {
+  const excluded = new Set(proposal.excludedNames ?? []);
+  return proposal.entries.filter((entry) => !excluded.has(entry.name));
 }
 
 /** Id из базы: только по ним читаются карточки (кандидат `ext-…` карточку не получает). */
@@ -837,7 +846,7 @@ async function allowedCardIds(
   const granted = new Set(grant.supplierIds);
   const ids = listIdsOf(proposal).filter((id) => granted.has(id));
   if (ids.length === 0) throw new DomainError('not_found', NO_CARDS_TEXT);
-  return { ids, entries: proposal.entries };
+  return { ids, entries: visibleEntries(proposal) };
 }
 
 /** Запись аудита без данных карточек; сбой журнала виден в логе, файл уже у сотрудника. */
@@ -980,6 +989,29 @@ export async function offerShortlistCards(
   } catch (error) {
     deps.log?.('shortlist_cards_failed', { code: codeOf(error) });
   }
+}
+
+/**
+ * Строка в конце списка: файл с карточками придёт сам. Срок - предел дозаполнения
+ * (`CARDS_FILL_WAIT_MS`, 2 минуты); без файла строки нет.
+ */
+export const CARDS_FILE_PROMISE =
+  'Файл с карточками поставщиков соберу и пришлю сюда в течение 2 минут, писать ничего не нужно.';
+
+/**
+ * Файл будет отправлен после этого показа: модуль карточек включён, ход - сотрудника из чата,
+ * в списке есть поставщики. Обещание в списке даётся только при этом условии.
+ */
+export function isCardsFilePlanned(
+  deps: CardsDeps,
+  context: ToolContext,
+  proposal: ShortlistProposal,
+): boolean {
+  return (
+    deps.supplierCards !== undefined &&
+    isEmployeeChatTurn(context) &&
+    listIdsOf(proposal).length > 0
+  );
 }
 
 /** Код ошибки для журнала: без текста и данных. */

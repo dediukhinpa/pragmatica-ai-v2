@@ -53,6 +53,7 @@ import {
   SHORTLIST_WEB_STEPS_PER_CALL,
   loadPageState,
 } from '../../src/shortlist-paging-state';
+import { loadRejectedSuppliers } from '../../src/agents/order-calc/request-clarifications';
 import { sendShortlistCards } from '../../src/agents/order-calc/shortlist-cards-file';
 import { SEARCH_TIME_RESERVE_MS } from '../../src/agents/order-calc/turn-reserve';
 import { XLSX_NOT_SENT_NOTE } from '../../src/agents/order-calc/shortlist-xlsx';
@@ -1142,6 +1143,47 @@ describe('showMoreSuppliers: карточки показанных страни�
     expect(cardFiles(deps)[1]).toContain('нет в базе поставщиков; источник: веб');
     const sent = await sendShortlistCards.execute({ requestId: REQUEST_ID }, deps, turn(3));
     expect(sent.suppliers).toBe(BASE_LARGE + WEB_AFTER_BASE_LEFTOVER);
+  });
+
+  test('«1 и 2 не подходят, найди ещё»: отказ, файл без них, «Учёл»', async () => {
+    deps = await withCards();
+    await firstPage(deps);
+    const first = await entriesOf(deps);
+    const [one, two, three] = first;
+    const sent = deps.chat.outbox.length;
+    const out = await showMoreSuppliers.execute(
+      { requestId: REQUEST_ID, rejectedNumbers: [1, 2] },
+      deps,
+      turn(2),
+    );
+    expect(out.status).toBe('shown');
+    const rejected = await loadRejectedSuppliers(deps, REQUEST_ID);
+    expect(rejected.map((item) => item.id)).toEqual([
+      one?.supplierId ?? '',
+      two?.supplierId ?? '',
+    ]);
+    expect(sentText(deps, sent)).toContain(`Учёл: ${one?.name}, ${two?.name} исключены.`);
+    const file = cardFiles(deps).at(-1) ?? '';
+    expect(file).not.toContain(one?.name ?? '?');
+    expect(file).not.toContain(two?.name ?? '?');
+    expect(file).toContain(three?.name ?? '?');
+    // Следующая выдача исключённых не повторяет, номера продолжаются.
+    const next = await newPage(deps, first.length);
+    expect(idsOf(next)).not.toContain(one?.supplierId ?? '?');
+  });
+
+  test('в конце списка и страницы «ещё» - строка про файл, только если файл будет', async () => {
+    deps = await withCards();
+    await firstPage(deps);
+    const promise = 'Файл с карточками поставщиков соберу и пришлю сюда в течение 2 минут';
+    expect(sentText(deps, 0)).toContain(`${promise}, писать ничего не нужно.`);
+    const sent = deps.chat.outbox.length;
+    await more(deps, 2);
+    expect(sentText(deps, sent)).toContain(promise);
+    // Модуль карточек не подключён - файла не будет, и обещания тоже.
+    const bare = await setup({ base: 3, web: 0 });
+    await firstPage(bare);
+    expect(sentText(bare, 0)).not.toContain('Файл с карточками');
   });
 
   test('страница не дошла: файл только по прежнему списку', async () => {

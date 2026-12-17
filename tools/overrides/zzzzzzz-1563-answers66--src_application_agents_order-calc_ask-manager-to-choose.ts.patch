@@ -1,0 +1,74 @@
+--- src/application/agents/order-calc/ask-manager-to-choose.ts
++++ src/application/agents/order-calc/ask-manager-to-choose.ts
+@@ -13,7 +13,11 @@
+ import { assertEmployeeChatTurn } from '@business-ai/core';
+ import type { OrderCalcDeps } from './deps';
+ import { assertOrderOwner } from './order-access';
+-import { offerShortlistCards } from './shortlist-cards-file';
++import {
++  CARDS_FILE_PROMISE,
++  isCardsFilePlanned,
++  offerShortlistCards,
++} from './shortlist-cards-file';
+ import {
+   loadChoiceConfirmation,
+   loadOpenChoiceAsks,
+@@ -152,6 +156,7 @@
+   missing: readonly { label: string }[],
+   photoHint?: string,
+   moreInFile = false,
++  cardsFile = false,
+ ): ChoiceParts {
+   const notes = unavailableNote(proposal.sources);
+   if (proposal.entries.length === 0) {
+@@ -170,23 +175,19 @@
+     return { cards: [empty], modelTexts: [empty.text], shortened: false, full: empty };
+   }
+   const header = shortlistHeaderLines(proposal, label);
+-  // Поставщики с непроверенными товарами (хвост списка) идут отдельным блоком под проверенными:
+-  // сотрудник видит короткий список проверенных, а непроверенные - как «могут подойти».
+-  const firstUnchecked = proposal.entries.findIndex((entry) => entry.goodsUnchecked === true);
+-  const uncheckedTail =
+-    firstUnchecked > 0 &&
+-    proposal.entries.slice(firstUnchecked).every((entry) => entry.goodsUnchecked === true);
++  // Поставщики с непроверенными товарами идут отдельным блоком под заголовком: сотрудник видит
++  // проверенных отдельно, а непроверенных - как «могут подойти». Список режется на серии строк
++  // одного вида (обычно непроверенные - сплошной хвост), нумерация сквозная.
+   const spans: Array<{ from: number; to: number; unchecked: boolean }> = [];
+-  const addSpans = (start: number, end: number, unchecked: boolean): void => {
+-    for (let from = start; from < end; from += SHORTLIST_MAX_SIZE) {
+-      spans.push({ from, to: Math.min(from + SHORTLIST_MAX_SIZE, end), unchecked });
++  let runStart = 0;
++  for (let index = 1; index <= proposal.entries.length; index += 1) {
++    const flag = (at: number): boolean => proposal.entries[at]?.goodsUnchecked === true;
++    if (index < proposal.entries.length && flag(index) === flag(runStart)) continue;
++    for (let from = runStart; from < index; from += SHORTLIST_MAX_SIZE) {
++      const to = Math.min(from + SHORTLIST_MAX_SIZE, index);
++      spans.push({ from, to, unchecked: flag(runStart) });
+     }
+-  };
+-  if (uncheckedTail) {
+-    addSpans(0, firstUnchecked, false);
+-    addSpans(firstUnchecked, proposal.entries.length, true);
+-  } else {
+-    addSpans(0, proposal.entries.length, false);
++    runStart = index;
+   }
+   const shown = spans.map((span) =>
+     showSuppliers(
+@@ -211,6 +212,7 @@
+     ...siteBlockedNotes(proposal.entries),
+     ...(reminder === undefined ? [] : [reminder]),
+     ...(photoHint === undefined ? [] : [photoHint]),
++    ...(cardsFile ? [CARDS_FILE_PROMISE] : []),
+     CHOICE_PROMPT,
+   ].join('\n\n');
+   // Пустая строка после шапки и между поставщиками: по ней портал режет длинный текст.
+@@ -286,6 +288,7 @@
+       await missingOfRequest(deps, input.requestId),
+       photoHint,
+       isXlsxPlanned(deps),
++      isCardsFilePlanned(deps, context, proposal),
+     );
+     for (const [index, message] of parts.cards.entries()) {
+       // У первого сообщения прежний ключ; у продолжений свой, чтобы повтор шага их не задвоил.

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { findExternalQueryRisks, readState, writeState } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
+import { loadProposal } from './state';
 
 /**
  * Уточнения сотрудника к заявке (срочная жалоба order/60: «делают индивидуальные под заказ, с
@@ -111,4 +112,33 @@ export async function appendRejectedSuppliers(
   const items = [...own, ...fresh].slice(-REJECTED_SUPPLIERS_MAX);
   await writeState(deps.state, REJECTED_SUPPLIERS_NAMESPACE, requestId, { items });
   return items;
+}
+
+/** Итог записи отказов по номерам показанного списка. */
+export interface RejectByNumbersResult {
+  /** Все отклонённые поставщики заявки (прежние и новые). */
+  rejected: RejectedSupplier[];
+  /** Сколько номеров не нашлось в показанном списке. */
+  unmatched: number;
+}
+
+/**
+ * Единственный путь записи отказов сотрудника («1 и 2 не подходят»): номера - строки
+ * последнего показанного списка заявки (со сквозной нумерацией страниц «ещё»). Им пользуются и
+ * уточнение заявки (`saveIntakeRequest`), и постраничный показ (`showMoreSuppliers`): фраза
+ * «не подходят, найди ещё» идёт вторым путём, и без общего кода отказ там не записывался.
+ */
+export async function rejectByNumbers(
+  deps: OrderCalcDeps,
+  requestId: string,
+  numbers: readonly number[],
+): Promise<RejectByNumbersResult> {
+  const unique = [...new Set(numbers)];
+  const proposal = unique.length === 0 ? null : await loadProposal(deps, requestId);
+  const picked = unique.flatMap((number) => {
+    const entry = proposal?.entries[number - 1];
+    return entry === undefined ? [] : [{ id: entry.supplierId, name: entry.name }];
+  });
+  const rejected = await appendRejectedSuppliers(deps, requestId, picked);
+  return { rejected, unmatched: unique.length - picked.length };
 }

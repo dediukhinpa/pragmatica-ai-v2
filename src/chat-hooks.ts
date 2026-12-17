@@ -28,6 +28,7 @@ import { recordWebConfirmation, parseWebConfirmButton } from './agents/documents
 import { DOCUMENTS_AGENT_ID } from './agents/documents/deps';
 import { noteEmployeeMessage } from './agents/documents/employee-messages';
 import { ORDER_CALC_AGENT_ID } from './agents/order-calc';
+import { noteReplyWords } from './reply-grounding';
 import { activeRequestBlocks } from './agents/order-calc/active-request';
 import {
   loadChoiceSummary,
@@ -547,6 +548,8 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
     await noteShortlistBaseIntent(services.state, event.threadId, event.text, now);
     // «Проверь поставщика», «найди по нему телефон» по показанному списку - вызов кодом.
     await noteShortlistLookup(services.state, event.threadId, event.text, now);
+    // Слова реплик (хэши): атрибуты заявки принимаются только из них.
+    await noteReplyWords(services.state, event.threadId, event.text, now);
     return;
   }
   if (services.agentId !== DOCUMENTS_AGENT_ID || event.userId === '') return;

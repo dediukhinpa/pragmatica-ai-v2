@@ -1,0 +1,42 @@
+--- src/application/agents/order-calc/price-relevance.ts
++++ src/application/agents/order-calc/price-relevance.ts
+@@ -127,12 +127,13 @@
+ /**
+  * Группы материалов по основам слов: строка с материалом другой группы не «тот же товар», даже
+  * если модель оценила её `exact` (вариация материала - `analog`, пометка «похожий товар»).
+- * Эмаль - покрытие металла, поэтому в группе металла.
++ * Эмаль - отдельная группа: покрытие металла не заменяет керамику.
+  */
+ const MATERIAL_STEMS: ReadonlyArray<readonly string[]> = [
+   ['керами', 'фарфор', 'фаянс'],
+   ['стекл'],
+-  ['метал', 'сталь', 'стальн', 'нержав', 'алюмин', 'латун', 'медн', 'титан', 'эмал'],
++  ['метал', 'сталь', 'стальн', 'нержав', 'алюмин', 'латун', 'медн', 'титан'],
++  ['эмал'],
+   ['пластик', 'пластмасс', 'полипропилен', 'акрил', 'тритан'],
+   ['дерев', 'бамбук', 'фанер'],
+   ['ткан', 'хлопк', 'хлопков', 'льнян', 'оксфорд', 'полиэстер', 'войлок', 'фетр', 'нетканы'],
+@@ -483,15 +484,16 @@
+         // Ключ пропущен в ответившей пачке - непроверенное, точной ценой не считается.
+         if (verdict === undefined) graded.push({ row, grade: 'analog' });
+         else if (verdict.grade !== 'wrong') {
+-          // Страховка кодом: материал или модель названия не совпали с позицией - не `exact`.
+-          const conflict =
+-            verdict.grade === 'exact'
+-              ? exactConflictReason(group.position, group.requirements, row.productName)
+-              : null;
++          // Страховка кодом. Материал названия несовместим с названным в позиции (эмаль для
++          // «керамических кружек») - строка не показывается ни как «тот же», ни как «похожий»;
++          // другая модель или артикул - не `exact`, а `analog`.
++          const conflict = exactConflictReason(group.position, group.requirements, row.productName);
++          if (conflict === MATERIAL_CONFLICT_REASON) continue;
++          const demoted = conflict !== null && verdict.grade === 'exact';
+           graded.push({
+             row,
+-            grade: conflict === null ? verdict.grade : 'analog',
+-            reason: conflict ?? verdict.reason,
++            grade: demoted ? 'analog' : verdict.grade,
++            reason: demoted ? conflict : verdict.reason,
+             checked: true,
+           });
+         }
