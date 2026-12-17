@@ -114,7 +114,10 @@ describe('скорость поиска фото на сайте (жалоба 7
     expect(first).toEqual(second);
     expect(log.length).toBe(after);
     expect(fetcher.pages).toBe(1);
-    const photo = await fetcher.fetch({ pageUrl: `${SITE}/catalog/kv-200-mug`, confirmedByLink: true });
+    const photo = await fetcher.fetch({
+      pageUrl: `${SITE}/catalog/kv-200-mug`,
+      confirmedByLink: true,
+    });
     expect(photo.status).toBe('ok');
     expect(fetcher.pages).toBe(1);
   });
@@ -122,7 +125,12 @@ describe('скорость поиска фото на сайте (жалоба 7
   test('сначала позиции с артикулом в карте сайта, остальные после них', async () => {
     const log: string[] = [];
     const fetcher = makeFetcher(log);
-    const items = [{ name: 'Ручка альфа' }, { sku: 'KV-100' }, { sku: 'NO-SUCH' }, { sku: 'KV-200' }];
+    const items = [
+      { name: 'Ручка альфа' },
+      { sku: 'KV-100' },
+      { sku: 'NO-SUCH' },
+      { sku: 'KV-200' },
+    ];
     expect(await fetcher.mappedBySku?.(`${SITE}/`, items)).toEqual([1, 3]);
     // Предел в две страницы: позиции с артикулом успевают первыми, хотя в прайсе стоят позже.
     const got = await run(
