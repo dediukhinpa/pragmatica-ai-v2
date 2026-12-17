@@ -1,18 +1,10 @@
 --- src/application/agents/order-calc/ask-manager-to-choose.ts
 +++ src/application/agents/order-calc/ask-manager-to-choose.ts
-@@ -13,7 +13,11 @@
- import { assertEmployeeChatTurn } from '@business-ai/core';
- import type { OrderCalcDeps } from './deps';
+@@ -11,3 +11,3 @@
  import { assertOrderOwner } from './order-access';
 -import { offerShortlistCards } from './shortlist-cards-file';
-+import {
-+  CARDS_FILE_PROMISE,
-+  isCardsFilePlanned,
-+  offerShortlistCards,
-+} from './shortlist-cards-file';
- import {
-   loadChoiceConfirmation,
-   loadOpenChoiceAsks,
++import { CARDS_FILE_PROMISE, isCardsFilePlanned, offerShortlistCards } from './shortlist-cards-file';
+ import { loadChoiceConfirmation, loadOpenChoiceAsks, loadSimilarAsk, noteUnclearChoiceAnswer, recordChoicePicks, saveChoiceAsk, saveSimilarGroups, type OutsidePickMatch } from './choice-confirmation';
 @@ -152,6 +156,7 @@
    missing: readonly { label: string }[],
    photoHint?: string,

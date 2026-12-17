@@ -61,7 +61,11 @@ import { markWebFields, planWebQueries, webProductName, type WebFound } from './
 import { enrichCandidatesWithinReserve } from './web-details';
 import { TIME_RESERVE_REASON } from './turn-reserve';
 import { refineWebHits } from './web-hits';
-import { filterRelevantPrices, type GradedPriceRow } from './price-relevance';
+import {
+  filterRelevantPrices,
+  supplierMaterialDrops,
+  type GradedPriceRow,
+} from './price-relevance';
 import { confirmRowKinds } from './row-kind-confirm';
 import { keepRelatedRows, kindVerdict, sharesProductWord } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
@@ -1141,11 +1145,41 @@ export const knowledgeSearch = {
           perQuery.map(({ query }) => query),
           related,
         );
+        // Материал запроса и поставщик: в строках прайса материала нет, он назван в названии или
+        // описании поставщика (срочная 66). Несовместимый поставщик в выдачу позиции не идёт.
+        const rowCards = new Map(
+          (
+            await deps.suppliers.getCards([
+              ...new Set(relevant.flat().map(({ row }) => row.supplierId)),
+            ])
+          ).map((card) => [card.id, card]),
+        );
+        const sameMaterial = relevant.map((graded, index) => {
+          const query = perQuery[index]?.query ?? '';
+          const wanted = `${query} ${requirementsForItem(request, query) ?? ''}`;
+          return graded.filter(({ row, grade, unverified }) => {
+            const card = rowCards.get(row.supplierId);
+            // Непроверенная строка «похожей» не названа: её отсекает только явный конфликт.
+            const shown = unverified === true ? 'exact' : grade;
+            if (card === undefined) return true;
+            return !supplierMaterialDrops(wanted, card, row.productName, shown);
+          });
+        });
         const settled = perQuery.map((found, index) => ({
           ...found,
-          ...settlePrices(found.priceSearch, relevant[index] ?? [], resultLimit),
-          cards: withoutRejected(found.cards, rejected[index] ?? new Set<string>()),
-          articles: articleRowsOf(found.query, found.priceSearch, relevant[index] ?? []),
+          ...settlePrices(found.priceSearch, sameMaterial[index] ?? [], resultLimit),
+          cards: new Map(
+            [...withoutRejected(found.cards, rejected[index] ?? new Set<string>())].filter(
+              ([, { card }]) =>
+                !supplierMaterialDrops(
+                  `${found.query} ${requirementsForItem(request, found.query) ?? ''}`,
+                  card,
+                  '',
+                  'exact',
+                ),
+            ),
+          ),
+          articles: articleRowsOf(found.query, found.priceSearch, sameMaterial[index] ?? []),
         }));
         // Неподтверждённые предложения цен (не с диска) по поставщику: только справка.
         const proposalsOf = new Map<string, PriceProposal[]>();
@@ -1233,7 +1267,7 @@ export const knowledgeSearch = {
         const unverifiedIds =
           UNCHECKED_GOODS_POLICY === 'mark_below_checked'
             ? new Set(
-                relevant.flat().flatMap(({ row, unverified }) =>
+                sameMaterial.flat().flatMap(({ row, unverified }) =>
                   unverified === true ? [row.supplierId] : [],
                 ),
               )
@@ -1241,15 +1275,16 @@ export const knowledgeSearch = {
         const uncheckedSuppliers = [...unverifiedIds].filter(
           (id) => !covered.has(id) && !cardsMatched.has(id),
         );
-        const priceCards = new Map(
-          (
-            await deps.suppliers.getCards([
-              ...covered.keys(),
-              ...documentSuppliers,
-              ...uncheckedSuppliers,
-            ])
-          ).map((card) => [card.id, card]),
-        );
+        // Карточки, уже прочитанные для сверки материала, повторно не читаются (один getCards).
+        const missingCards = [
+          ...new Set([...covered.keys(), ...documentSuppliers, ...uncheckedSuppliers]),
+        ].filter((id) => !rowCards.has(id));
+        const priceCards = new Map(rowCards);
+        if (missingCards.length > 0) {
+          for (const card of await deps.suppliers.getCards(missingCards)) {
+            priceCards.set(card.id, card);
+          }
+        }
         // Кандидаты из карточек без оценки: сначала поставщики с ценами прайса, затем
         // поставщики только с карточкой (слабее, чем покрытие позиций прайсом).
         const rawDrafts: CardDraft[] = [];

@@ -219,6 +219,42 @@ export function exactConflictReason(
   return brands.some((brand) => rowCompact.includes(brand)) ? null : MODEL_CONFLICT_REASON;
 }
 
+/** Что код знает о поставщике для сверки материала: название, категории, заметки. */
+export interface SupplierMaterialSource {
+  name: string;
+  supplies: { categories: readonly string[]; brands: readonly string[] };
+  notes: ReadonlyArray<{ text: string }>;
+  strengths?: string | undefined;
+}
+
+/**
+ * Материал запроса и поставщик (срочная 66): в строках прайса материала нет («Кружка без
+ * крышки 0.25»), он назван в названии или описании поставщика («...эмаль»). Запрос называет
+ * материал, поставщик называет несовместимый - его строки не показываются. Материал
+ * поставщика неизвестен, строка оценена моделью `analog` и сама материала не называет - тоже
+ * не показывается: неизвестный материал за «похожий товар» не выдаётся.
+ */
+export function supplierMaterialDrops(
+  wantedText: string,
+  card: SupplierMaterialSource,
+  rowName: string,
+  grade: 'exact' | 'analog',
+): boolean {
+  const wanted = materialGroups(wantedText);
+  if (wanted.size === 0) return false;
+  const own = materialGroups(
+    [
+      card.name,
+      ...card.supplies.categories,
+      ...card.supplies.brands,
+      ...card.notes.map((note) => note.text),
+      card.strengths ?? '',
+    ].join(' '),
+  );
+  if (own.size > 0) return ![...own].some((group) => wanted.has(group));
+  return grade === 'analog' && materialGroups(rowName).size === 0;
+}
+
 /** Название, отправляемое на проверку, и его ключ для модели. */
 export interface NameEntry extends PriceRelevanceName {
   nameKey: string;
@@ -468,6 +504,13 @@ export async function filterRelevantPrices(
       ? await recheckDropped(deps, context, plans, answers, maxNames)
       : undefined;
   let unverifiedRows = 0;
+  // Позиции, чьи названия не вошли в пачки из-за предела вызовов: причина «не проверены» - предел.
+  const overLimit = new Set(
+    calls.slice(allowed.length).flatMap((call) => call.map((piece) => piece.groupIndex)),
+  );
+  // Причина непроверенности по поставщику (код и id поставщика, без текстов): после живого
+  // хода видно, почему поставщик ушёл в «товары не проверены».
+  const unverifiedWhy = new Map<string, { reason: string; rows: number }>();
   const result = groups.map((group, index) => {
     if (!planned.has(index)) return unchanged(group);
     const own = answers.verdicts.get(index) ?? new Map<string, Verdict>();
@@ -503,10 +546,19 @@ export async function filterRelevantPrices(
       if (anyAnswer && !planNames.has(key)) continue;
       // Проверка была нужна и не удалась: не «тот же товар» (аварийная страховка, п.3).
       unverifiedRows += 1;
+      const why = unverifiedWhy.get(row.supplierId) ?? {
+        reason: overLimit.has(index) ? 'call_limit' : 'model_failed',
+        rows: 0,
+      };
+      why.rows += 1;
+      unverifiedWhy.set(row.supplierId, why);
       graded.push({ row, grade: 'analog', unverified: true });
     }
     return graded;
   });
+  for (const [supplierId, why] of unverifiedWhy) {
+    deps.log?.('price_relevance_unverified', { supplierId, reason: why.reason, rows: why.rows });
+  }
   deps.log?.('price_relevance_batches', {
     batches: allowed.length,
     skipped: calls.length - allowed.length,

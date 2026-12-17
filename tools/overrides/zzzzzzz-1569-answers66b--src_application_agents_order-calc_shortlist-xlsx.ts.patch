@@ -1,0 +1,35 @@
+--- src/application/agents/order-calc/shortlist-xlsx.ts
++++ src/application/agents/order-calc/shortlist-xlsx.ts
+@@ -166,7 +166,12 @@
+   proposal: ShortlistProposal,
+   label: string = DEFAULT_REQUEST_LABEL,
+ ): TableSheet[] {
+-  const shown = proposal.entries.length;
++  // Отклонённые сотрудником («1 и 2 не подходят») в файл не идут; номера остаются как в чате.
++  const excluded = new Set(proposal.excludedNames ?? []);
++  const visible = proposal.entries
++    .map((entry, index) => ({ entry, index }))
++    .filter(({ entry }) => !excluded.has(entry.name));
++  const shown = visible.length;
+   const info: TableCell[][] = [
+     ['Заявка', textCell(label)],
+     ['Дата', dateText(proposal.createdAt)],
+@@ -177,15 +182,15 @@
+   ];
+   // Столбец найденного на сайтах есть, только когда есть что показать: функция с ним по
+   // умолчанию выключена, и пустой столбец выглядел бы как «искали и не нашли».
+-  const found = proposal.entries.map(foundCell);
++  const found = visible.map(({ entry }) => foundCell(entry));
+   const hasFound = found.some((text) => text !== '');
+   return [
+     {
+       name: SHORTLIST_SHEET_NAME,
+       columns: hasFound ? [...SHORTLIST_COLUMNS, FOUND_LABEL] : SHORTLIST_COLUMNS,
+-      rows: proposal.entries.map((entry, index) => [
++      rows: visible.map(({ entry, index }, row) => [
+         ...entryRow(entry, index, isContractSelection(proposal.supplyKind?.kind)),
+-        ...(hasFound ? [textCell(found[index] ?? '')] : []),
++        ...(hasFound ? [textCell(found[row] ?? '')] : []),
+       ]),
+     },
+     { name: SHORTLIST_INFO_SHEET_NAME, columns: ['Параметр', 'Значение'], rows: info },
