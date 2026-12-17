@@ -616,6 +616,13 @@ function retryFailed(
   family: ToolSummaryFamily,
   askedTopic: boolean,
 ): boolean {
+  // Отговорка «список уже собран» (.74): повтор, после которого сотрудник не увидел ничего
+  // (показ кодом не отправил текст), не принят - следующий повтор идёт через модель.
+  if (family.id === DUPLICATE_FAMILY_ID) {
+    if (result.output.trim() === '') return true;
+    // Инструмент вызван, но ход не закончен им, а модель всё равно пишет «уже собран».
+    if (result.turnEndedByTool !== true && matches(family, normalized(result.output))) return true;
+  }
   if (!checked(result)) return false;
   // Обещание: повтор прошёл, если больше не кончается обещанием (вызов или вопрос).
   if (family.unconditional === true) return matches(family, normalized(result.output));
@@ -931,9 +938,12 @@ async function* guardedStream(
       let retryHeld: AgentEvent[] = [];
       let retryHolding = holdOnRetry;
       const forced = forcedOptions(options, family, factBlock, noHistory);
-      if (family.id === DUPLICATE_FAMILY_ID) {
+      if (family.id === DUPLICATE_FAMILY_ID && retry === 1) {
+        // Показ кодом - только первым повтором; следующий (если нет текста) идёт через модель.
         markDuplicateRetry(threadId);
         await prepare(forced);
+      } else {
+        clearDuplicateRetry(threadId);
       }
       for await (const event of open(forced)) {
         if (retryHolding && event.type === 'text_delta') {
@@ -1000,11 +1010,15 @@ function install(): void {
     let retry = first;
     const noHistory = dropHistoryOnRetry(family, threadId, input);
     const factBlock = await factsBlock(this, threadId, input, noHistory);
-    if (family.id === DUPLICATE_FAMILY_ID) markDuplicateRetry(threadId);
     try {
       for (let attempt = 1; attempt <= RETRY_LIMIT; attempt += 1) {
         const forced = forcedOptions(options, family, factBlock, noHistory);
-        if (family.id === DUPLICATE_FAMILY_ID) await openDirectTurn(this, spec, threadId, forced);
+        if (family.id === DUPLICATE_FAMILY_ID && attempt === 1) {
+          markDuplicateRetry(threadId);
+          await openDirectTurn(this, spec, threadId, forced);
+        } else {
+          clearDuplicateRetry(threadId);
+        }
         retry = await run.call(this, spec, threadId, input, forced);
         if (!retryFailed(retry, threadId, family, onTopic)) {
           const asked = retry.status === 'suspended';
