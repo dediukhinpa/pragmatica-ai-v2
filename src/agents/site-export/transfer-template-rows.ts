@@ -197,6 +197,11 @@ function chatSource(name: string, bytes: Uint8Array): PriceSource {
   };
 }
 
+/** Кавычки в названии: по тексту в них каталог подбирает фото. */
+const HAS_QUOTES = /[«»"“”„]/u;
+/** Сколько строк без кавычек и цены называется поимённо. */
+const PLAIN_ROWS_SHOWN = 5;
+
 type SourceResult = { source: PriceSource; note?: string } | { refusal: Output };
 
 /** Открыть файл-источник: диск или присланный сотрудником (общий открыватель прайсов) либо чат. */
@@ -496,6 +501,10 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     );
     // Служебные строки прайса (итоги, нули) в шаблон не идут; номера - в предупреждение.
     const serviceRows: number[] = [];
+    // Строки с названием без кавычек и без цены: фото каталога им не выдаётся (нет текста в
+    // кавычках), цены нет - переносятся как есть, номера идут в предупреждение.
+    const plainRows: number[] = [];
+    const hasPriceColumn = columns.some((item) => item.multiplier !== undefined);
     let lostComposition = 0;
     for (let rowNumber = firstRow; rowNumber <= lastRow; rowNumber += 1) {
       const row = table[rowNumber - 1] ?? [];
@@ -508,13 +517,17 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
         serviceRows.push(rowNumber);
         continue;
       }
+      let nameText: string | undefined;
+      let priced = false;
       for (const item of columns) {
         const text = cellText(row[item.col]);
         if (text === null) continue;
         present += 1;
         const multiplier = item.multiplier;
+        if (multiplier !== undefined && parsePrice(text) !== null) priced = true;
         if (multiplier === undefined && item.target.letter === nameLetter) {
           const { name, rest } = splitItemName(text);
+          nameText = name;
           cells.push({ column: item.target.text, value: name });
           if (rest !== '' && descriptionHeader !== undefined && !descriptionMapped) {
             cells.push({ column: descriptionHeader.text, value: rest });
@@ -541,6 +554,9 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
         emptyRows += 1;
         continue;
       }
+      if (hasPriceColumn && !priced && nameText !== undefined && !HAS_QUOTES.test(nameText)) {
+        plainRows.push(rowNumber);
+      }
       if (cells.length === 0) {
         unparsed.push({
           sourceRow: rowNumber,
@@ -562,6 +578,14 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
         `Служебные строки прайса (итоги, нули) не перенесены: ${serviceRows.length} ` +
           `(строки прайса ${serviceRows.slice(0, SERVICE_ROWS_SHOWN).join(', ')}` +
           `${serviceRows.length > SERVICE_ROWS_SHOWN ? ' и др.' : ''}).`,
+      );
+    }
+    for (const rowNumber of plainRows.slice(0, PLAIN_ROWS_SHOWN)) {
+      warnings.push(`Строка ${rowNumber}: название без кавычек и без цены, перенесена как есть.`);
+    }
+    if (plainRows.length > PLAIN_ROWS_SHOWN) {
+      warnings.push(
+        `Ещё строк с названием без кавычек и без цены: ${plainRows.length - PLAIN_ROWS_SHOWN}.`,
       );
     }
     if (lostComposition > 0) {

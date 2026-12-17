@@ -19,6 +19,7 @@ import {
   requirementsForModel,
   siteScopedQueryProblem,
   isWebSearchLimited,
+  isDomainError,
   mapPool,
   runAuditedWebSearch,
 } from '@business-ai/core';
@@ -212,6 +213,9 @@ export async function withTimeout<T>(
  */
 export function codeOf(error: unknown): string {
   if (error instanceof ModelAnswerError) return error.last.code;
+  // Доменная ошибка: её код (`unavailable`, `timeout`...), а не имя класса `DomainError`: по имени
+  // сбой транспорта нельзя было отличить от других причин (журнал 10:28, 5 сбоев подряд).
+  if (isDomainError(error)) return error.code;
   return error instanceof Error ? error.name : 'unexpected';
 }
 

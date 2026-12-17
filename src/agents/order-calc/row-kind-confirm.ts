@@ -73,6 +73,15 @@ export async function confirmRowKinds(
   // товар» и не «похожий», список из-за пустых категорий не пустеет. Судья не участвует.
   let contradicted = 0;
   let unknown = 0;
+  // Причина «неизвестно» по поставщику (код и id, без текстов): после живого хода видно, почему
+  // поставщик ушёл в «товары не проверены» при полном ответе модели по ценам.
+  const unknownWhy = new Map<string, string>();
+  const whyUnknown = (supplierId: string): string =>
+    cardsFailed
+      ? 'cards_failed'
+      : categoriesOf(cards.get(supplierId)).length === 0
+        ? 'no_categories'
+        : 'categories_unrelated';
   const result: GradedPriceRow[][] = [];
   for (const [index, rows] of graded.entries()) {
     const kept: GradedPriceRow[] = [];
@@ -85,11 +94,15 @@ export async function confirmRowKinds(
       if (verdict === 'confirmed') kept.push(entry);
       else if (verdict === 'unknown') {
         unknown += 1;
+        unknownWhy.set(entry.row.supplierId, whyUnknown(entry.row.supplierId));
         kept.push({ ...entry, grade: 'analog', unverified: true });
       } else contradicted += 1;
     }
     result.push(kept);
   }
   if (contradicted + unknown > 0) deps.log?.('row_kind_verdicts', { contradicted, unknown });
+  for (const [supplierId, reason] of unknownWhy) {
+    deps.log?.('row_kind_unknown', { supplierId, reason });
+  }
   return result;
 }

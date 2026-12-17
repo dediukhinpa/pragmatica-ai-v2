@@ -1,6 +1,7 @@
 import {
   WEB_FETCH_RATE_LIMITED,
   WebSearchLimiter,
+  isDomainError,
   isWebSearchLimited,
   mapPool,
   registrableDomain,
@@ -38,6 +39,7 @@ import {
   type WebDetailKind,
 } from './kit/domain/shortlist-web-details';
 import { isMarketplaceSite } from './kit/domain/marketplace-sites';
+import { otherMaterial, sharesProductWord } from './kit/domain/product-related';
 import { isPortalHost } from './kit/domain/supplier-registry';
 import { homeVerdict } from './kit/domain/site-stub-page';
 import type { SupplierDigestScheme } from './kit/ports/supplier-digest-scheme';
@@ -235,6 +237,111 @@ interface Need {
   subjects: readonly QuoteSubject[];
   /** Номер артикула строки, чьё описание ищется (вид `article`, patch-163). */
   article?: number | undefined;
+}
+
+/** Самое длинное сообщение сбоя в журнале (знаки). */
+const FAILURE_MESSAGE_MAX_CHARS = 160;
+const FAILURE_URL = /(?:https?:\/\/|www\.)\S+/giu;
+const FAILURE_EMAIL = /[\p{L}\p{N}._+-]{1,64}@[\p{L}\p{N}.-]{1,255}/gu;
+/** Цифровые группы с разделителями: телефоны, номера, даты. */
+const FAILURE_NUMBER_GROUP = /\+?\d[\d\s().-]{5,}\d/gu;
+const FAILURE_DIGITS = /\d{4,}/gu;
+/** Голый хост с путём: «shop.ru/catalog?x=1», «ENOTFOUND shop.ru». */
+const FAILURE_HOST =
+  /[\p{L}\p{N}_-]{1,63}(?:\.[\p{L}\p{N}_-]{1,63}){0,8}\.[a-zа-яё]{2,}(?:\/\S{0,200})?/giu;
+/** Самый длинный вход очистки: длиннее не нужно, а регулярки на длинном тексте медленные. */
+const FAILURE_INPUT_MAX_CHARS = 1000;
+/** IPv4 и IPv6 целиком. */
+const FAILURE_IP = /\b\d{1,3}(?:\.\d{1,3}){3}\b|(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}/giu;
+
+/** Сообщение сбоя выпускается только у доменной ошибки; у остальных ошибок - без него. */
+function messageAllowed(error: unknown): error is Error {
+  return isDomainError(error) && typeof (error as Error).message === 'string';
+}
+
+/**
+ * Сообщение без адресов, хостов (в том числе кириллических), IP, почты и цифровых групп, не
+ * длиннее предела; вход сначала обрезается (линейное время на любом тексте).
+ */
+export function scrubFailureMessage(message: string): string {
+  return message
+    .slice(0, FAILURE_INPUT_MAX_CHARS)
+    .replace(FAILURE_URL, '<url>')
+    .replace(FAILURE_EMAIL, '<email>')
+    .replace(FAILURE_IP, '<ip>')
+    .replace(FAILURE_NUMBER_GROUP, '<n>')
+    .replace(FAILURE_HOST, '<host>')
+    .replace(FAILURE_DIGITS, '<n>')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, FAILURE_MESSAGE_MAX_CHARS);
+}
+
+/**
+ * Поля события «детали из интернета не получены»: код ошибки (у доменной - её код, а не имя
+ * класса), операция и имя класса. Сообщение - только у доменной ошибки и очищенное: в чужих
+ * ошибках (сеть, разбор JSON, схема) бывает адрес, текст страницы или заявки.
+ */
+export function failureOf(operation: string, error: unknown): Record<string, string> {
+  const message = messageAllowed(error) ? scrubFailureMessage(error.message) : '';
+  return {
+    code: codeOf(error),
+    op: operation,
+    errorName: error instanceof Error ? error.name : 'unexpected',
+    ...(message === '' ? {} : { message }),
+  };
+}
+
+/** Виды цитат о самом товаре: к ним применяется сверка материала с позицией заявки. */
+const PRODUCT_QUOTE_KINDS: ReadonlySet<WebDetail['kind']> = new Set([
+  'stock',
+  'contract',
+  'article',
+  'product',
+]);
+
+/** Слова, которые только начинаются как материал: «деревня» - не дерево. */
+const NOT_MATERIAL_WORDS = /^дерев(?:н|ен)/u;
+/** Первая часть цитаты: до запятой, точки с запятой, точки, двоеточия, скобки или тире. */
+const QUOTE_HEAD = /^[^,;.:(–—]*/u;
+/** Предлоги, после которых идёт упаковка, адрес или хвост, а не материал самого товара. */
+const TAIL_PREPOSITION = /\s(?:в|на|для|с|со|при|без|по|к|у|от)\s/u;
+
+/**
+ * Часть цитаты, где материал относится к самому товару: начало до запятой и до предлога
+ * («кружки в коробке из дерева» - материал упаковки). «Из» не режет: «кружка из пластика».
+ */
+function productHeadOf(quote: string): string {
+  const head = (QUOTE_HEAD.exec(quote.toLowerCase())?.[0] ?? '').trim();
+  const cut = TAIL_PREPOSITION.exec(` ${head} `);
+  const own = cut === null ? head : ` ${head} `.slice(0, cut.index).trim();
+  return own
+    .split(/\s+/u)
+    .filter((word) => !NOT_MATERIAL_WORDS.test(word))
+    .join(' ');
+}
+
+/**
+ * Цитаты о товаре без тех, где название товара называет другой материал, чем в позиции
+ * («керамические кружки», а цитата «Кружка пластиковая 300 мл»). Материал ищется только в начале
+ * цитаты, где назван сам товар; упаковка («коробка из дерева»), адрес, хвост после запятой или
+ * предлога и слова вроде «деревня» не в счёт. Несколько материалов, позиция без материала и
+ * условия заказа тоже остаются: при любом сомнении цитата показывается.
+ */
+export function sameMaterialDetails(
+  details: readonly WebDetail[],
+  products: readonly string[],
+): WebDetail[] {
+  if (products.length === 0) return [...details];
+  return details.filter((detail) => {
+    if (!PRODUCT_QUOTE_KINDS.has(detail.kind)) return true;
+    const head = productHeadOf(detail.quote);
+    // Материал считается, только если в той же части цитаты есть слово товара из заявки:
+    // отдельная цитата об упаковке («Подарочная коробка из дерева») про другой товар.
+    return !products.every(
+      (product) => sharesProductWord(product, head) && otherMaterial(product, head),
+    );
+  });
 }
 
 /** Поставщик, которому не хватает сведений. */
@@ -508,7 +615,7 @@ async function readLinkedCards(
     }
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
-    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    deps.log?.('shortlist_web_details_failed', failureOf('site_cards', error));
   } finally {
     clearTimeout(timeout);
   }
@@ -776,7 +883,7 @@ async function innsOf(
     const cards = await deps.suppliers.getCards(ids);
     return new Map(cards.flatMap((card) => (card.inn === undefined ? [] : [[card.id, card.inn]])));
   } catch (error) {
-    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    deps.log?.('shortlist_web_details_failed', failureOf('inns', error));
     return new Map();
   }
 }
@@ -833,7 +940,7 @@ async function readOwnPages(run: Run, host: string, own: OwnSite): Promise<WebPa
     return [];
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
-    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    deps.log?.('shortlist_web_details_failed', failureOf('site_page', error));
     return [];
   }
 }
@@ -867,7 +974,7 @@ async function readOwnPagesBy(
     return pages;
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
-    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    deps.log?.('shortlist_web_details_failed', failureOf('site_scheme', error));
     return [];
   } finally {
     clearTimeout(timeout);
@@ -918,7 +1025,7 @@ async function readLead(run: Run, host: string, entry: ShortlistEntry): Promise<
     return result;
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
-    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    deps.log?.('shortlist_web_details_failed', failureOf('lead_site', error));
     return { status: 'limited', found: [], pages: 0 };
   } finally {
     clearTimeout(timeout);
@@ -1001,7 +1108,7 @@ async function searchOnSite(
       siteSearches.left = 0;
       onLimited();
     }
-    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    deps.log?.('shortlist_web_details_failed', failureOf('site_search', error));
     return [];
   }
 }
@@ -1072,7 +1179,7 @@ async function findOnSite(
     }
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
-    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    deps.log?.('shortlist_web_details_failed', failureOf('site_details', error));
   } finally {
     clearTimeout(timeout);
     if (site.limited) onLimited();
@@ -1385,7 +1492,7 @@ export function createShortlistWebDetails(
         !parked.has(entry.supplierId) || !entry.supplierId.startsWith(EXTERNAL_SUPPLIER_PREFIX),
     );
     return kept.map((entry) => {
-      const details = found.get(entry.supplierId) ?? [];
+      const details = sameMaterialDetails(found.get(entry.supplierId) ?? [], wanted.products);
       const reason = entry.unchecked ?? unchecked.get(entry.supplierId);
       const block = blocked.get(entry.supplierId);
       return {
