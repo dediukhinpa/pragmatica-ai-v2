@@ -96,9 +96,9 @@ UNCHANGED_DIRS=(db deploy/platform)
 # Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
 # Ревизия, файлы deploy которой лежат на бою после patch-199: prod после слияния patch-199
-# (.62): prod 3e4a56fe (PR#84). Суммы закреплены:
+# (.62): prod c53e1bb7 (PR#85). Суммы закреплены:
 # другая сумма - не тот бой. PLATFORM-VERSION - копия 1.3.4.
-BATTLE_FILES_REV="3e4a56fec92767dd85c3b4a1eb6c188d2ca49357"
+BATTLE_FILES_REV="c53e1bb7349186c4e7cf462e6fb24169819a42f8"
 # Код образа documents (project-documents.Dockerfile): обязан измениться с ревизии боя -
 # .63 несёт новые маршруты; прочие каталоги services/ - не меняться.
 DOCUMENTS_SRC_DIR="services/documents-docx"
@@ -118,7 +118,7 @@ REFERENCE_SHA256=(
 # подменяет её ТОЛЬКО для теста сборщика; пакет с подменой patch.sh всё равно не примет.
 # Источник - ~/reports/pragmatika-p139/lock-199.lock (в репозиторий не копируется).
 KNOWN_LOCK_SUMS=(
-  "1.3.3-pragmatika.62=TODO(200)"
+  "1.3.3-pragmatika.62=ce33be1b47905905b06ef6955dd2f35888f9e9d40b97450f6b1b26bf88529081"
 )
 # documents и app .63 собраны на тех же основах 1.3.4, что .62: меняются оба образа, основы
 # обязаны остаться прежними. ДОЛЖНЫ совпадать с PATCH_LOCK_KEYS и REQUIRED_LOCK_KEYS patch.sh.

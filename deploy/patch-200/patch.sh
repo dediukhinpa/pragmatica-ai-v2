@@ -127,7 +127,7 @@ LOCK_VERSION_TO="1.3.3-pragmatika.63"
 # порядок и комментарии не в счёт). Тот же lock, что в пакете 199 (images.lock); ДОЛЖНА
 # совпадать с KNOWN_LOCK_SUMS в tools/build-patch-200-package.sh (~/reports/pragmatika-p139/
 # lock-199.lock, бой .62 после выкатки 199).
-KNOWN_LOCK_SUM_199="TODO(200)"
+KNOWN_LOCK_SUM_199="ce33be1b47905905b06ef6955dd2f35888f9e9d40b97450f6b1b26bf88529081"
 STATE_HINT="сначала patch-199: патч 200 ставится только поверх боя после patch-199 (lock"
 STATE_HINT+=" ${LOCK_VERSION_FROM}, платформа ${PLATFORM_VERSION})"
 # Прежние версии lock боя, которые называются в отказе (бой до patch-199).
