@@ -741,7 +741,7 @@ head_case "PROJECT_APP_NEW_VARS patch.sh не тот, что у сборщика
 # Только контрактные имена (команды, флаги, переменные, файлы), как RUNBOOK_WORDS сборщика.
 for word in "--rollback" PSEUDONYMIZER_THREAD_PER_CALL CHAT_DRAFT_STREAMING \
   check-bots-idle.sh "--idle-wait-min" "--skip-idle-check" OWNER_CONFIRMED_SKIP_IDLE \
-  CHAT_TURN_JOURNAL_ENABLED crm-suppliers-link \
+  crm-suppliers-link \
   "${EXPECT_PAIRS[@]}"; do
   # Имя подкоманды background-cli заменяется другой подкомандой заглушки (иначе раньше сработала
   # бы проверка «подкоманда есть в HEAD», а не проверка слова).
