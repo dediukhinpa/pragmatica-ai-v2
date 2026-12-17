@@ -8,6 +8,7 @@ import type {
   AgentRuntime,
 } from '@business-ai/core';
 import { dropForeignParagraphs } from '../reply-language';
+import { dropInternalCodeSentences } from '../reply-internal-codes';
 import { decideSiteTurn, finishSiteTurn, siteFilesFirstActive } from '../site-files-first';
 import {
   configureTurnFileBuffer,
@@ -137,7 +138,14 @@ function withoutForeignReasoning(result: AgentRunResult, input: string): AgentRu
   // patch-172: и без имён инструментов (точные имена из объявлений агентов).
   // 1952: и без внутренних id (поля requestId, токены показов): их нет в словаре имён.
   const output = scrubInternalIds(
-    scrubToolNames(dropForeignParagraphs(result.output, input, current.log)),
+    scrubToolNames(
+      // Служебные коды статусов («no_coordinates») - не речь для сотрудника (.74).
+      dropInternalCodeSentences(
+        dropForeignParagraphs(result.output, input, current.log),
+        input,
+        current.log,
+      ),
+    ),
   );
   return output === result.output ? result : { ...result, output };
 }
