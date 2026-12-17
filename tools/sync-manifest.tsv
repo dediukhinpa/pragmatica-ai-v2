@@ -227,7 +227,7 @@ src/agents/site-export/reopen-last-workbook.ts	4576107d0011a9a5671a3ee2015869e06
 src/agents/site-export/report-to-manager.ts	620761eeb00392381d328e4ea2aa4b26f3f1195d931df2a90b90c44e7ddfe965
 src/agents/site-export/run-data-script.ts	a965ed82a1c66973b7380bb3510ec8f101fd6c4dfef8a361a88c059a49e384f8
 src/agents/site-export/send-ledger.ts	3fb52a42616e17ff146dfb685bcdd44cc773c5732d8fed7d9bdf5658e5fe6425
-src/agents/site-export/send-template-file.ts	2a26e02fa45d312bd7c3bd436f33f55cdc497d5e22b56afa519fc415531d4163
+src/agents/site-export/send-template-file.ts	971f9e32e78e23de6f6f9f99d9d5396660d05cd93ac9da6982aa735c0fb09a1e
 src/agents/site-export/site-photo-names.ts	1dd49be596a7a89773930f2e19fa4f3b091c7fd47286f8d50e66cc534cdef6ea
 src/agents/site-export/site-price.ts	6c9f773fee694a1a9870b9058ae69a1f1f2f6ede90295388677de8117b8ee0eb
 src/agents/site-export/size-axes.ts	674ced5c44d020f445185db6a638c187f9d2c3a30af5cc9c42c9a71ae40832d3
