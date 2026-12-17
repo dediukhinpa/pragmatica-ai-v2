@@ -22,6 +22,7 @@ export const FIND_SITEMAP_FILES = 4;
 export const FIND_PAGES_PER_ITEM = 3;
 export const FIND_SESSION_MS = 90_000;
 const SITEMAP_URLS_MAX = 50_000;
+const YIELD_EVERY_ITEMS = 20;
 const SLUG_STEM_CHARS = 5;
 const SLUG_MIN_WORD_CHARS = 4;
 const PHOTO_USER_AGENT = 'agentplatformpagereader';
@@ -77,6 +78,11 @@ export interface SitePhotoFetcher {
   ): Promise<number[]>;
   readonly pages: number;
   readonly images: number;
+}
+
+interface MapEntry {
+  url: string;
+  path: string;
 }
 
 type PageRead =
@@ -359,13 +365,18 @@ export function sameProductName(position: string, pageName: string): boolean {
 const PACKING_TAIL = /\(\s*кор[^)]*\)/giu;
 
 /** Оценка адреса из карты сайта: артикул в адресе целым словом и слова названия. */
-function addressScore(url: string, sku: string, stems: readonly string[]): number {
-  let path: string;
+/** Путь адреса в нижнем регистре (разбор один раз при чтении карты); сбой разбора - пусто. */
+function pathOf(url: string): string {
   try {
-    path = decodeURIComponent(new URL(url).pathname).toLowerCase();
+    return decodeURIComponent(new URL(url).pathname).toLowerCase();
   } catch {
-    return 0;
+    return '';
   }
+}
+
+/** Оценка уже разобранного пути (без разбора адреса на каждую позицию). */
+function pathScore(path: string, sku: string, stems: readonly string[]): number {
+  if (path === '') return 0;
   const edge = (c: string | undefined): boolean => c === undefined || !/[\p{L}\p{N}]/u.test(c);
   const needle = sku.trim().toLowerCase();
   let score = 0;
@@ -617,14 +628,14 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
     return { status: 'not_found', reason: blocked };
   }
 
-  const siteMaps = new Map<string, Promise<string[]>>();
+  const siteMaps = new Map<string, Promise<MapEntry[]>>();
   let findDeadline: number | undefined;
 
   /** Адреса карты сайта (robots.txt -> Sitemap, /sitemap.xml, вложенные), только этого хоста. */
-  function sitemapOf(origin: string, signal?: AbortSignal): Promise<string[]> {
+  function sitemapOf(origin: string, signal?: AbortSignal): Promise<MapEntry[]> {
     let known = siteMaps.get(origin);
     if (known === undefined) {
-      known = (async (): Promise<string[]> => {
+      known = (async (): Promise<MapEntry[]> => {
         const declared: string[] = [];
         const robotsUrl = `${origin}/robots.txt`;
         const robotsFile = await get(robotsUrl, 'text/plain', MAX_ROBOTS_BYTES, signal);
@@ -646,7 +657,9 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
           if (map.isIndex) queue.unshift(...map.urls);
           else for (const item of map.urls) found.add(item);
         }
-        return [...found].filter((item) => item.startsWith(`${origin}/`));
+        return [...found]
+          .filter((item) => item.startsWith(`${origin}/`))
+          .map((url) => ({ url, path: pathOf(url) }));
       })();
       siteMaps.set(origin, known);
     }
@@ -668,11 +681,11 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
     }
     const stems = slugStems(name);
     const scored = urls
-      .map((url, order) => ({
+      .map(({ url, path }, order) => ({
         url,
         order,
-        score: addressScore(url, sku, stems),
-        bySku: sku !== '' && addressScore(url, sku, []) > 0,
+        score: pathScore(path, sku, stems),
+        bySku: sku !== '' && pathScore(path, sku, []) > 0,
       }))
       .filter((item) => item.score > 0)
       .sort((a, b) => b.score - a.score || a.order - b.order);
@@ -733,10 +746,12 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
         const origin = (await checkUrl(siteUrl)).origin;
         const urls = await sitemapOf(origin, signal);
         const out: number[] = [];
-        items.forEach((item, index) => {
+        for (const [index, item] of items.entries()) {
           const sku = item.sku?.trim() ?? '';
-          if (sku !== '' && urls.some((url) => addressScore(url, sku, []) > 0)) out.push(index);
-        });
+          if (sku !== '' && urls.some(({ path }) => pathScore(path, sku, []) > 0)) out.push(index);
+          // Карта на тысячи адресов: цикл событий уступается, остальные боты не стоят.
+          if ((index + 1) % YIELD_EVERY_ITEMS === 0) await new Promise((r) => setTimeout(r, 0));
+        }
         return out;
       } catch {
         return [];
