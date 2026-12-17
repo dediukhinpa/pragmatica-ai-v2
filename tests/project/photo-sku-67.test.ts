@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { extractCatalogPhotos } from '../../src/agents/site-export/extract-catalog-photos';
-import { buildTemplateWorld } from '../agents/site-template-support';
+import type { DocumentParser } from '@business-ai/core';
+import { prepareCleanTemplate } from '../../src/agents/site-export/prepare-clean-template';
+import { sendTemplateFile } from '../../src/agents/site-export/send-template-file';
+import { transferTemplateRows } from '../../src/agents/site-export/transfer-template-rows';
+import { loadWorkbook } from '../../src/agents/site-export/template-store';
+import { SHEET_MAIN, buildTemplateWorld } from '../agents/site-template-support';
 import {
   findEndOfCentralDirectory,
   readCentralEntries,
@@ -186,5 +191,53 @@ describe('дубль артикула на пути инструмента', () 
     ]);
     expect(out.found).toHaveLength(1);
     expect(out.notFound).toHaveLength(0);
+  });
+});
+
+describe('дубль артикула на пути авто-фото', () => {
+  test('вторая строка с тем же артикулом и другим названием не берёт чужое фото', async () => {
+    const table = [
+      ['Наименование', 'Артикул'],
+      ['Чайная пара «Лилия»', '104-1010'],
+      ['Чайная пара «Орхидея»', '104-1010'],
+      ['Чайная пара «Лилия»', '104-1010'],
+    ];
+    const parser = {
+      async parse() {
+        return {
+          text: '', tables: [table], needsOcr: false, hasHiddenContent: false,
+          hiddenSheets: [], truncated: false, warnings: [],
+        };
+      },
+    } as unknown as DocumentParser;
+    const world = await buildTemplateWorld();
+    world.deps.parser = parser;
+    world.deps.catalogImages = {
+      read: async () => ({ text: '', images: [] }),
+      cropByCaptions: cropByCaptionsOf(portOf()),
+    };
+    world.setChatFile('прайс.csv', new Uint8Array([1]));
+    const { workbookId = '' } = await prepareCleanTemplate.execute({}, world.deps, world.ctx);
+    await transferTemplateRows.execute(
+      {
+        workbookId, file: 'прайс.csv', tableIndex: 0, headerRows: 1, overwrite: false,
+        requestedByEmployee: false, stampManager: true,
+        mapping: [{ from: 'Наименование', to: 'Название' }, { from: 'Артикул', to: 'Артикул' }],
+      },
+      world.deps,
+      world.ctx,
+    );
+    world.setChatFile('Каталог.pdf', new Uint8Array([1]));
+    const sent = await sendTemplateFile.execute({ workbookId }, world.deps, world.ctxOf('op-send'));
+    expect(sent.photos).toMatchObject({ requested: 2, found: 1 });
+    expect(sent.photos?.notFound.join('\n')).toContain('Орхидея');
+    expect(sent.photos?.message).toContain('артикул совпадает с другим товаром');
+    const loaded = await loadWorkbook(world.deps, workbookId);
+    const model = JSON.parse(new TextDecoder().decode(loaded.bytes)) as {
+      cells: Record<string, Record<string, string>>;
+    };
+    const sheet = model.cells[SHEET_MAIN] ?? {};
+    const photoCells = [sheet['J12'], sheet['J13'], sheet['J14']];
+    expect(photoCells).toEqual(['104-1010.jpg', undefined, '104-1010.jpg']);
   });
 });

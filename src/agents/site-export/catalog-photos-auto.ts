@@ -4,6 +4,7 @@ import { listChatFiles } from '../order-calc/chat-file-bytes';
 import type { SiteExportDeps } from './deps';
 import {
   collectCatalogPhotos,
+  DUPLICATE_SKU_REASON,
   distinctNames,
   itemKey,
   pdfNamesOf,
@@ -94,7 +95,18 @@ export async function autoCatalogPhotos(
   const rowsOf = new Map<string, number[]>();
   const items: { sku?: string; name?: string }[] = [];
   const itemOfKey = new Map<string, RowItem>();
+  // Один артикул у товаров с разными названиями: фото первого чужому не отдаётся (ложная
+  // привязка хуже пропуска), остальные строки идут в «не найдено» с причиной.
+  const nameOfKey = new Map<string, string>();
+  const duplicates: string[] = [];
   for (const row of pending) {
+    const rowName = (row.name ?? '').trim().toLowerCase();
+    const known = row.sku === undefined ? undefined : nameOfKey.get(itemKey({ sku: row.sku }));
+    if (row.sku !== undefined && known === undefined) nameOfKey.set(row.sku, rowName);
+    if (known !== undefined && known !== '' && rowName !== '' && known !== rowName) {
+      duplicates.push(`${row.sku ?? ''} (${(row.name ?? '').trim()})`);
+      continue;
+    }
     const item = {
       ...(row.sku === undefined ? {} : { sku: row.sku }),
       ...(row.name === undefined ? {} : { name: row.name }),
@@ -155,10 +167,14 @@ export async function autoCatalogPhotos(
     for (const run of [...runs].reverse()) {
       for (const entry of run.notFound) reasonOf.set(entry.sku, entry.reason);
     }
-    const notFoundDetailed = notFoundKeys.map((key, index) => {
-      const reason = reasonOf.get(key);
-      return `${notFoundLabels[index] ?? key}${reason === undefined ? '' : ` (${reason})`}`;
-    });
+    const notFoundDetailed = [
+      ...notFoundKeys.map((key, index) => {
+        const reason = reasonOf.get(key);
+        return `${notFoundLabels[index] ?? key}${reason === undefined ? '' : ` (${reason})`}`;
+      }),
+      ...duplicates.map((entry) => `${entry} (${DUPLICATE_SKU_REASON})`),
+    ];
+    notFoundLabels.push(...duplicates);
     const edits = photoEdits(structure, slots, rowsOf, found, notFoundKeys, loaded.record.written);
     let workbook: LoadedWorkbook | undefined;
     if (edits.length > 0) {
@@ -212,12 +228,12 @@ export async function autoCatalogPhotos(
     });
     return {
       status: merged.length === 0 ? 'none_found' : 'sent',
-      requested: items.length,
+      requested: items.length + duplicates.length,
       found: found.length,
       notFound: notFoundLabels,
       zipFiles,
       message:
-        photosSummaryLine(items.length, found.length, notFoundDetailed, zipFiles) +
+        photosSummaryLine(items.length + duplicates.length, found.length, notFoundDetailed, zipFiles) +
         [...new Set(runs.flatMap((run) => run.readWarnings))].map((text) => ` ${text}`).join(''),
       workbook,
     };
