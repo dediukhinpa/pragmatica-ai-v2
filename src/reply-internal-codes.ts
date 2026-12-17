@@ -1,67 +1,127 @@
 /**
- * Служебные коды не уходят сотруднику (патч .74). Бой prices/2508: модель переписала в ответ
- * свои рассуждения по-русски («no_coordinates - потому что файл не разбирался через …»).
- * Латинская страховка (`reply-language.ts`) их не видит: фраза русская, латиницей в ней только
- * код статуса. Служебные коды (статусы инструментов вида `no_coordinates`) - не речь для
- * сотрудника: предложение с таким кодом убирается, остальной текст не меняется.
+ * Рассуждения модели не уходят сотруднику (патч .74). Бой prices/2508: модель переписала в
+ * ответ свои рассуждения по-русски («no_coordinates - потому что файл не разбирался через
+ * stagePriceRows… Скажу: …»). Латинская страховка (`reply-language.ts`) их не видит: фраза
+ * русская. Признак рассуждения: служебный код статуса (`no_coordinates`), имя инструмента или имя
+ * поля (`supplierId`, `fileHash`) - сотруднику они не нужны. Проверка идёт ДО замены имён
+ * инструментов (`scrubToolNames`).
  */
+import { hasToolName } from './tool-name-scrub';
 
 /** Служебный код: строчная латиница с «_», не часть имени файла, пути, ссылки или кода. */
-const INTERNAL_CODE =
-  /(?<![\p{L}\p{N}_./\\@:=#%-])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\p{L}\p{N}_/\\@:=#%-]|\.[\p{L}\p{N}])/u;
-/** Ограда блока кода: такие абзацы - данные, их не трогаем. */
+const INTERNAL_CODE = new RegExp(
+  '(?<![\\p{L}\\p{N}_./\\\\@:=#%-])[a-z][a-z0-9]*(?:_[a-z0-9]+)+' +
+    '(?![\\p{L}\\p{N}_/\\\\@:=#%-]|\\.[\\p{L}\\p{N}])',
+  'gu',
+);
+/** Имя поля в camelCase: supplierId, fileHash, diffHash. */
+const FIELD_NAME = /(?<![A-Za-z0-9_/.=?&#-])[a-z][a-z0-9]*(?:Ids?|Hash)(?![A-Za-z0-9_/.=?&#-])/u;
+/** Ограда блока кода. */
 const FENCE = /^\s*```/u;
-/** Граница предложений: после «.», «!», «?» и перевод строки. */
+/** Граница предложений: после «.», «!», «?», «…» и перевод строки. */
 const SENTENCE_BREAK = /(?<=[.!?…])[ \t]+|\n/u;
-/** Код в обратных кавычках или ссылка в предложении: данные, не рассуждение. */
+/** Код в обратных кавычках или ссылка: данные, не рассуждение. */
 const DATA_MARK = /`|https?:\/\/|www\./u;
+/** «Скажу: …» - после этого слова идёт то, что модель хотела сказать сотруднику. */
+const SAY_MARK = /(?:^|[.!?…]\s+)(?:Скажу|Отвечу|Напишу|Ответ)\s*:\s*/u;
+/** Фразы модели о себе и о своём плане: сотруднику не нужны. */
+const SELF_TALK: readonly RegExp[] = [
+  /(?:^|\s)я\s+(?:должен|должна|использую|попробую|создам|сначала|предложу)(?![\p{L}])/iu,
+  /согласи[ея]\s+сотрудника/iu,
+  /(?:^|\s)он\s+явно\s+просит/iu,
+  /^\s*Жду\s+ответа/iu,
+];
+/** Слово кириллицей: по ним видно содержательное предложение. */
+const CYRILLIC_WORD = /[А-Яа-яЁё]{3,}/gu;
+/** Сколько слов делает предложение содержательным. */
+const MIN_WORDS = 3;
+
+/** Скобка или слово перед кодом: «(no_price)», «статус unknown_column» уходят вместе с кодом. */
+const CODE_LEAD = '(?:\\(\\s*|(?:статус(?:е|ом)?|код(?:ом)?|ошибк[аиу])\\s+)';
+
+/** Итог очистки. */
+export interface ReasoningCut {
+  text: string;
+  /** Признаки рассуждения были. */
+  found: boolean;
+  /** После очистки нет ни одной содержательной фразы: нужен повтор хода. */
+  empty: boolean;
+}
 
 /** Журнал страховки: только числа. */
 export type InternalCodesLog = (event: string, fields: Record<string, number>) => void;
 
-/** Предложение содержит служебный код, которого сотрудник не называл сам. */
-function hasInternalCode(sentence: string, request: string): boolean {
+/** Служебный код статуса в предложении (сотруднику не нужен нигде). */
+function hasCode(sentence: string, request: string): boolean {
   if (DATA_MARK.test(sentence)) return false;
-  const found = sentence.match(new RegExp(INTERNAL_CODE.source, 'gu')) ?? [];
-  return found.some((code) => !request.includes(code));
+  return (sentence.match(INTERNAL_CODE) ?? []).some((code) => !request.includes(code));
+}
+
+/** Имя инструмента или поля: одно такое упоминание - оговорка (его заменит `scrubToolNames`). */
+function hasName(sentence: string, request: string): boolean {
+  if (DATA_MARK.test(sentence)) return false;
+  const field = sentence.match(FIELD_NAME)?.[0];
+  return hasToolName(sentence) || (field !== undefined && !request.includes(field));
+}
+
+const isSelfTalk = (sentence: string): boolean => SELF_TALK.some((rule) => rule.test(sentence));
+const isSubstantive = (sentence: string): boolean =>
+  (sentence.match(CYRILLIC_WORD)?.length ?? 0) >= MIN_WORDS;
+
+/** Первая буква - заглавная (после среза «Скажу:»). */
+function capitalized(text: string): string {
+  return text === '' ? text : text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Текст без самих кодов: «(no_price)», «статус unknown_column»; строки и числа не трогаются. */
+function withoutCodes(text: string, request: string): string {
+  const known = (code: string): boolean => request.includes(code);
+  const lead = new RegExp(`\\s*${CODE_LEAD}(${INTERNAL_CODE.source})\\s*\\)?`, 'gu');
+  const cleaned = text
+    .replace(lead, (whole, code: string) => (known(code) ? whole : ''))
+    .replace(INTERNAL_CODE, (code) => (known(code) ? code : ''));
+  return cleaned.replace(/[ \t]{2,}/gu, ' ').replace(/[ \t]+([.,;:!?])/gu, '$1');
 }
 
 /**
- * Текст без предложений со служебными кодами. Блоки кода не меняются. Если убрано всё, текст
- * остаётся как был (пустой ответ хуже непонятного; его заменит страховка пустого ответа).
- * Без находок возвращается то же значение.
+ * Ответ без рассуждений. Явные рассуждения - есть признак (служебный код, имя инструмента или
+ * поля) И фраза о себе («я должен…», «нужно согласие сотрудника») либо «Скажу:»: всё от начала
+ * до последней фразы с признаком убирается, после «Скажу:» берётся текст после него, фразы о
+ * себе в остатке убираются. Иначе (обычный отчёт, список, таблица с кодом) удаляются только сами
+ * коды: строки и числа остаются, переводы строк сохраняются. Блоки кода не меняются.
  */
-export function dropInternalCodeSentences(
+export function cleanReasoning(
   text: string,
   request: string,
   log?: InternalCodesLog,
-): string {
-  let fenced = false;
-  let dropped = 0;
-  const lines = text.split('\n').map((line) => {
-    if (FENCE.test(line)) {
-      fenced = !fenced;
-      return line;
-    }
-    if (fenced || !INTERNAL_CODE.test(line)) return line;
-    const kept = line.split(SENTENCE_BREAK).filter((sentence) => {
-      const bad = hasInternalCode(sentence, request);
-      if (bad) dropped += 1;
-      return !bad;
-    });
-    return kept.join(' ');
-  });
-  if (dropped === 0) return text;
-  // Строка, ставшая пустой, уходит вместе с лишним пустым абзацем.
-  const result = lines.join('\n').replace(/\n{3,}/gu, '\n\n').trim();
-  if (result === '') return text;
+): ReasoningCut {
+  const unchanged: ReasoningCut = { text, found: false, empty: false };
+  if (text.split('\n').some((line) => FENCE.test(line))) return unchanged;
+  const sentences = text.split(SENTENCE_BREAK).filter((sentence) => sentence.trim() !== '');
+  const marked = sentences.map(
+    (sentence) => hasCode(sentence, request) || hasName(sentence, request),
+  );
+  const count = marked.filter(Boolean).length;
+  const explicit = sentences.some(isSelfTalk) || SAY_MARK.test(text);
+  if (count === 0) return unchanged;
+  let result: string;
+  let empty = false;
+  if (explicit) {
+    let kept = sentences.slice(marked.lastIndexOf(true) + 1);
+    const tail = kept.join(' ');
+    const say = SAY_MARK.exec(tail);
+    if (say !== null) kept = [capitalized(tail.slice(say.index + say[0].length))];
+    kept = kept.join(' ').split(SENTENCE_BREAK).filter((sentence) => !isSelfTalk(sentence));
+    result = kept.join(' ').trim();
+    empty = !kept.some(isSubstantive);
+  } else {
+    result = withoutCodes(text, request);
+    if (result === text) return unchanged;
+  }
   try {
-    log?.('reply_internal_code_dropped', {
-      sentences: dropped,
-      chars: text.length - result.length,
-    });
+    log?.('reply_internal_code_dropped', { chars: text.length - result.length });
   } catch {
     // Журнал не должен ломать ответ.
   }
-  return result;
+  return { text: result, found: true, empty };
 }

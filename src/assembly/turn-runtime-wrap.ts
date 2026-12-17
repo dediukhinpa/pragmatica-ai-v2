@@ -8,7 +8,7 @@ import type {
   AgentRuntime,
 } from '@business-ai/core';
 import { dropForeignParagraphs } from '../reply-language';
-import { dropInternalCodeSentences } from '../reply-internal-codes';
+import { cleanReasoning } from '../reply-internal-codes';
 import { decideSiteTurn, finishSiteTurn, siteFilesFirstActive } from '../site-files-first';
 import {
   configureTurnFileBuffer,
@@ -129,26 +129,26 @@ async function resultOfStream(events: AsyncIterable<AgentEvent>): Promise<AgentR
 }
 
 /**
- * Итог хода сотрудника без абзацев рассуждений на латинице (patch-147). Ход, закрытый
- * инструментом, и приостановка не трогаются: их текст сотруднику показывает код.
+ * Итог хода сотрудника без абзацев рассуждений на латинице (patch-147) и без рассуждений с
+ * служебными кодами (.74). Ход, закрытый инструментом, и приостановка не трогаются.
  */
 function withoutForeignReasoning(result: AgentRunResult, input: string): AgentRunResult {
   if (current.foreignGuard !== true) return result;
   if (result.status !== 'completed' || result.turnEndedByTool === true) return result;
   // patch-172: и без имён инструментов (точные имена из объявлений агентов).
   // 1952: и без внутренних id (поля requestId, токены показов): их нет в словаре имён.
-  const output = scrubInternalIds(
-    scrubToolNames(
-      // Служебные коды статусов («no_coordinates») - не речь для сотрудника (.74).
-      dropInternalCodeSentences(
-        dropForeignParagraphs(result.output, input, current.log),
-        input,
-        current.log,
-      ),
-    ),
-  );
+  // .74: рассуждения с кодами статусов, именами инструментов и полей вырезаются ДО замены имён.
+  // Повтор хода не делается: инструмент с отправкой файла мог уже сработать (второй файл).
+  const foreign = dropForeignParagraphs(result.output, input, current.log);
+  const cut = cleanReasoning(foreign, input, current.log);
+  const text = cut.found && cut.empty ? REASONING_FALLBACK_TEXT : cut.text;
+  const output = scrubInternalIds(scrubToolNames(text));
   return output === result.output ? result : { ...result, output };
 }
+
+/** Ответ, если от ответа остались одни рассуждения: не пусто и не рассуждения. */
+export const REASONING_FALLBACK_TEXT =
+  'Не получилось оформить ответ по этой просьбе. Повторите её, пожалуйста.';
 
 /** Записать событие; сбой журнала не ломает ход. */
 function emit(event: string, fields?: Record<string, string | number>): void {
@@ -391,7 +391,11 @@ function install(): void {
         }),
       );
     }
-    return guardedRun(options, input, () => run.call(this, spec, threadId, input, options));
+    return guardedRun(
+      options,
+      input,
+      () => run.call(this, spec, threadId, input, options),
+    );
   }
   proto.resume = function turnResume(
     this: AgentRuntime,
@@ -409,7 +413,11 @@ function install(): void {
         }),
       );
     }
-    return guardedRun(options, input, () => resume.call(this, threadId, input, options));
+    return guardedRun(
+      options,
+      input,
+      () => resume.call(this, threadId, input, options),
+    );
   };
   proto.stream = function turnStreamMethod(
     this: AgentRuntime,
