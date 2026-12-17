@@ -120,6 +120,13 @@ const inputSchema = z.object({
    */
   startRequestedByEmployee: z.boolean().default(false),
   startQuote: z.string().optional(),
+  /**
+   * Сотрудник сам просил закончить на `lastRow`, хотя ниже есть строки с данными: нужна цитата в
+   * endQuote. Без этого ответ «не закончен» с nextRow: «все 200 строк» - оценка сотрудника, а
+   * не граница (жалоба 4: в файле 214, перенесено 200).
+   */
+  endRequestedByEmployee: z.boolean().default(false),
+  endQuote: z.string().optional(),
   /** Ставить менеджера и дату корректировки автоматически (по умолчанию да). */
   stampManager: z.boolean().default(true),
 });
@@ -589,7 +596,8 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     'Файлы xls, pdf и фото прайса не берутся: код ответит отказом. Ответ - сводка: rowsRead, rowsTransferred, ' +
     'rowsNotTransferred с причинами, sample (несколько строк для сверки с источником), nextRow ' +
     `(диапазон длиннее ${TRANSFER_ROWS_MAX} строк - сразу повтори с firstRow=nextRow, ничего не ` +
-    'спрашивая у сотрудника). status ' +
+    'спрашивая у сотрудника; так же при lastRow, за которым остались строки с данными: «все 200 ' +
+    'строк» от сотрудника - оценка, lastRow по ней не ставь). status ' +
     `incomplete (не перенесено больше ${NOT_TRANSFERRED_MAX_PERCENT}% строк или файл прочитан ` +
     'не целиком): в итоге назови цифры и причины, «готово» не пиши. Исправленное сопоставление - ' +
     'повторный вызов с тем же startRow (targetRows.first прошлого ответа) и overwrite=true. ' +
@@ -786,6 +794,8 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       const sku = skuColumn === undefined ? null : cellText(row[skuColumn.col]);
       return isServiceRow(filled) || (sku !== null && ZERO_SKU.test(sku));
     };
+    const hasNameText = (rowNumber: number): boolean =>
+      nameColumn !== undefined && cellText((table[rowNumber - 1] ?? [])[nameColumn.col]) !== null;
     const skippedBefore = Array.from(
       { length: Math.max(0, firstRow - input.headerRows - 1) },
       (_, i) => input.headerRows + 1 + i,
@@ -807,6 +817,23 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
         `Строки источника ${skippedBefore[0]}-${skippedBefore[skippedBefore.length - 1]} ` +
           `(с данными ${skippedBefore.length}) не переносились: по просьбе сотрудника перенос ` +
           `начат со строки ${firstRow}.`,
+      );
+    }
+    // Обрыв `lastRow` посреди прайса (жалоба 4: «все 200 строк», в файле 214): строки с данными
+    // ниже него не остаются молча - ответ «не закончен» с продолжением, как у длинного диапазона.
+    // Порционный перенос (lastRow, затем firstRow) этим не ломается: продолжение и так нужно.
+    let cutAt: number | undefined;
+    const cutQuote = (input.endQuote ?? '').trim();
+    if (
+      input.lastRow !== undefined &&
+      lastWanted < table.length &&
+      !(input.endRequestedByEmployee && cutQuote !== '')
+    ) {
+      cutAt = Array.from({ length: table.length - lastWanted }, (_, i) => lastWanted + 1 + i).find(
+        (rowNumber) =>
+          (dataLike(rowNumber) || hasNameText(rowNumber)) &&
+          !wasPassed(rowNumber) &&
+          !isDeliberateSkip(rowNumber),
       );
     }
     const items: FillItem[] = [];
@@ -1159,7 +1186,7 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       );
     }
     // Остановка или недочитанный диапазон: продолжение с этой строки источника без вопросов.
-    const continueFrom = stoppedRow ?? nextRow;
+    const continueFrom = stoppedRow ?? nextRow ?? cutAt;
     const incomplete =
       percent > NOT_TRANSFERRED_MAX_PERCENT || parsed.truncated || continueFrom !== undefined;
     if (parsed.truncated) {
