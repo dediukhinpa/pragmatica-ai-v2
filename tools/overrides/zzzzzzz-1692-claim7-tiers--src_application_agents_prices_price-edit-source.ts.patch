@@ -1,0 +1,95 @@
+--- src/application/agents/prices/price-edit-source.ts
++++ src/application/agents/prices/price-edit-source.ts
+@@ -318,6 +318,60 @@
+ const NOT_PRICE_UNLESS_NAMED =
+   /(?<![\p{L}])мин(?:\.|имальн)|(?<![\p{L}])шт(?![\p{L}])|ндс|налог|ставк/u;
+ 
++/** Шапка тиража без слов о цене: «от 100 шт.», «500 шт», под группой «Без сумки». */
++const TIER_HEADER = /(?:^|\s)(?:от\s+)?(\d[\d\s]*)\s*шт\.?(?:\s|$)/u;
++
++/**
++ * Ряды столбцов-тиражей без слова «цена» в шапке (жалоба 7, переписка 16.12: «Без сумки» и «В
++ * сумке-шопере», под каждой «от 100 шт.»…«от 1000 шт.»). Ряд - не менее двух соседних столбцов с
++ * тиражом; внутри группы тираж растёт, а числа в строке слева направо не растут: это цены.
++ * Ряд, не подошедший под признаки, не меняется и называется.
++ */
++function tierSeries(
++  tiers: ReadonlyArray<{ col: number; n: number; known: boolean }>,
++  table: Table,
++  dataRow: number,
++): { accepted: number[]; rejected: number[] } {
++  const accepted: number[] = [];
++  const rejected: number[] = [];
++  const runs: Array<Array<{ col: number; n: number; known: boolean }>> = [];
++  for (const tier of tiers) {
++    const run = runs.at(-1);
++    if (run !== undefined && run.at(-1)?.col === tier.col - 1) run.push(tier);
++    else runs.push([tier]);
++  }
++  for (const run of runs) {
++    const groups: Array<Array<{ col: number; n: number; known: boolean }>> = [];
++    for (const tier of run) {
++      const group = groups.at(-1);
++      if (group !== undefined && (group.at(-1)?.n ?? 0) < tier.n) group.push(tier);
++      else groups.push([tier]);
++    }
++    const valueAt = (row: readonly string[], col: number): number | undefined => {
++      const cell = parsePriceCell(row[col] ?? '');
++      return cell.kind === 'ok' ? cell.value : undefined;
++    };
++    // Столбец ряда уже признан ценой (разбором прайса или шапкой): весь ряд - цены, иначе файл
++    // вернулся бы наполовину пересчитанным.
++    const fits =
++      run.some((tier) => tier.known) ||
++      (run.length >= 2 &&
++        groups.every((group) => group.length >= 2) &&
++        table.slice(dataRow).every((row) => {
++          for (const group of groups) {
++            const values = group.map((tier) => valueAt(row, tier.col));
++            for (let i = 1; i < values.length; i += 1) {
++              const [before, now] = [values[i - 1], values[i]];
++              if (before !== undefined && now !== undefined && now > before) return false;
++            }
++          }
++          return true;
++        }));
++    (fits ? accepted : rejected).push(...run.map((tier) => tier.col));
++  }
++  return { accepted, rejected };
++}
++
+ /** Столбцы сумм и итогов: числа в них есть, цены нет; называются в ответе, не умножаются. */
+ const SUM_HEADER_WORD = /сумм|итог|всего/u;
+ 
+@@ -351,6 +405,10 @@
+  * столбцы с ценовым словом в шапке, где есть хотя бы одна числовая цена. Артикулы, остатки и
+  * названия без ценового слова не попадают.
+  */
++function isPriceCell(text: string | undefined): boolean {
++  return parsePriceCell(text ?? '').kind === 'ok';
++}
++
+ function resolveAllPriceColumns(
+   items: Readonly<Record<string, readonly CellPlace[]>>,
+   tableOf: (index: number) => Table | undefined,
+@@ -393,6 +451,20 @@
+       if (notPriceHeader(text)) addName(skipped, shown.get(col) ?? text);
+       else cols.add(col);
+     }
++    const tiers = [...header]
++      .filter(([col, text]) => {
++        if (NOT_PRICE_HEADER_WORD.test(text) || /мин/u.test(text)) return false;
++        return TIER_HEADER.test(text) && table.slice(dataRow).some((row) => isPriceCell(row[col]));
++      })
++      .map(([col, text]) => ({
++        col,
++        n: Number((TIER_HEADER.exec(text)?.[1] ?? '0').replace(/\s+/gu, '')),
++        known: cols.has(col),
++      }))
++      .sort((a, b) => a.col - b.col);
++    const series = tierSeries(tiers, table, dataRow);
++    for (const col of series.accepted) cols.add(col);
++    for (const col of series.rejected) addName(skipped, shown.get(col) ?? `столбец ${col + 1}`);
+     const ordered = [...cols].sort((a, b) => a - b);
+     for (const col of ordered) addName(changed, shown.get(col) ?? `столбец ${col + 1}`);
+     byTable.set(index, ordered);

@@ -1072,6 +1072,8 @@ async function withEmployeeWordsOnly(
   if (input.query === undefined || input.query.trim() === '') return input;
   const request = await deps.requests.get(input.requestId);
   if (request === null) return input;
+  // В названиях нет значимых слов («пакеты»: тара): без запроса искать нечего, он остаётся.
+  if (request.items.every((item) => significantProductTokens(item.name).length === 0)) return input;
   const fresh = newQueryWords(request, input.query);
   const said: string[] = [];
   for (const word of fresh) {

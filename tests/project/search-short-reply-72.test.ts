@@ -8,7 +8,7 @@ import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-suppo
 
 /**
  * Ревью .72, жалоба 10: бот спросил «каких искать?», сотрудник ответил коротко («только
- * стеклянные», «ПНД») - короткая реплика считалась подтверждением, слово признавалось чужим, и
+ * игрушки», «ПНД») - короткая реплика считалась подтверждением, слово признавалось чужим, и
  * query терялся. Теперь подтверждение - только «да/ищи/давай» без товарных слов. Данные выдуманные.
  */
 
@@ -26,13 +26,13 @@ function card(id: string, name: string, categories: string[]): SupplierCard {
   };
 }
 const CARDS: Array<[string, string, string[]]> = [
-  ['p1', 'Посуда Опт', ['посуда']],
-  ['p2', 'Домашний Стол', ['посуда для дома']],
-  ['g1', 'Стеклодув', ['стеклянные изделия']],
-  ['b1', 'Упаковка ПНД', ['пакеты ПНД']],
+  ['p1', 'Вязальня Север', ['вязаные изделия']],
+  ['p2', 'Спицы и Нить', ['вязаные изделия под заказ']],
+  ['w1', 'Клубок', ['вязаные игрушки']],
+  ['b1', 'Изделия из полимера', ['изделия из ПНД']],
 ];
 
-async function search(reply: string, query: string, itemName = 'посуда') {
+async function search(reply: string, query: string, itemName = 'вязаные изделия') {
   const request: PurchaseRequest = {
     ...ORDER_REQUEST,
     items: [{ name: itemName, quantity: 1, unit: 'шт' }],
@@ -50,26 +50,28 @@ async function search(reply: string, query: string, itemName = 'посуда') {
 }
 
 describe('короткое уточнение с товарным словом - новый запрос', () => {
-  test('«только стеклянные» после вопроса бота: слово берётся в поиск', async () => {
-    const found = await search('только стеклянные', 'стеклянные');
-    expect(found.ids).toContain('g1');
+  test('«только игрушки» по позиции «вязаные изделия»: слово берётся в поиск', async () => {
+    const found = await search('только игрушки', 'вязаные игрушки');
+    expect(found.ids).toContain('w1');
     expect(found.out.queryNote).toBeUndefined();
   });
 
-  test('«добавь стеклянные» из двух слов - тоже запрос', async () => {
-    expect((await search('добавь стеклянные', 'стеклянные')).ids).toContain('g1');
+  test('«добавь игрушки» из двух слов - тоже запрос', async () => {
+    expect((await search('добавь игрушки', 'вязаные игрушки')).ids).toContain('w1');
   });
 
-  test('сокращение короче значимого слова не теряется: «ПНД»', async () => {
+  test('позиция из слова-тары «пакеты»: запрос «ПНД пакеты» не теряется', async () => {
     const found = await search('пакеты ПНД', 'ПНД пакеты', 'пакеты');
     expect(found.ids).toContain('b1');
   });
 
-  test('подтверждение «да» и «ищи»: query модели не берётся, ответ это сообщает', async () => {
+  test('подтверждение: два разных query на одну реплику дают один состав', async () => {
     for (const reply of ['да', 'ищи', 'давай, ищи']) {
-      const found = await search(reply, 'стеклянные');
-      expect(found.ids).not.toContain('g1');
-      expect(found.out.queryNote).toContain('поиск шёл по названиям позиций');
+      const first = await search(reply, 'вязаные игрушки');
+      const second = await search(reply, 'вязаные шапки');
+      expect(first.ids).toEqual(second.ids);
+      expect(first.ids).not.toContain('w1');
+      expect(first.out.queryNote).toContain('поиск шёл по названиям позиций');
     }
   });
 });
