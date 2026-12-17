@@ -172,6 +172,7 @@ const OWNED_ROOT_FILES = [
   'supplier-contact-autosave.ts',
   // patch-143, Z4: ночное дообогащение поставщиков (очередь, бюджет ночи, проход).
   'chat-failure-watch.ts',
+  'chat-file-name.ts',
   'supplier-auto-enrich.ts',
   'supplier-bitrix-link.ts',
   'site-photo.ts',

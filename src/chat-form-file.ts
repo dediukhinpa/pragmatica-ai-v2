@@ -1,4 +1,5 @@
 import { base64Of, extensionOf, requirePort, sha256HexSync } from '@business-ai/core';
+import { resolveChatFileName } from './chat-file-name';
 import type { AttachmentBundle, BitrixAttachment, ToolContext } from '@business-ai/core';
 import type { DocumentsDeps } from './agents/documents/deps';
 import { attachmentsSignal } from './agents/order-calc/attachment-context';
@@ -114,7 +115,12 @@ async function choose(
     const hash = await copyKeyOf(file);
     byHash.set(hash, [...(byHash.get(hash) ?? []), file]);
   }
-  const name = wanted?.toLowerCase();
+  // Имя, которого нет среди файлов, исправляет код (единственный файл вида или лучший по словам).
+  const fixedName =
+    wanted === undefined
+      ? undefined
+      : resolveChatFileName(bundle.attachments.map((item) => item.name), wanted);
+  const name = (fixedName ?? wanted)?.toLowerCase();
   const named = [...byHash].flatMap(([hash, copies]) => {
     const file = copies.find((item) => name === undefined || item.name.toLowerCase() === name);
     return file === undefined
