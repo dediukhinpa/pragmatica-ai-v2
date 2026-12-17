@@ -3,14 +3,14 @@ import { editPricesInSourceFile } from '../../src/agents/prices/price-edit-sourc
 import { PRICES_PROMPT } from '../../src/agents/prices/prompt';
 import { stagePriceRows } from '../../src/agents/prices/stage-price-rows';
 import type { ToolContext } from '@business-ai/core';
-import { SUPPLIER_ID, putFile } from './support';
+import { SUPPLIER_ID, putFile } from '../agents/support';
 import {
   COLUMNS,
   EMPLOYEE_THREAD,
   buildFullPricesDeps,
   employeeContext,
   type FullPricesDeps,
-} from './prices-support';
+} from '../agents/prices-support';
 
 /**
  * Жалоба 18 (prices/2206, 17.12 05:48-06:07): «+10%, затем округлить до кратного 50 вверх» -

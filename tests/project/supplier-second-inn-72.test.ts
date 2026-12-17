@@ -10,7 +10,7 @@ import {
   buildSupplierWorld,
   turnContext,
   type SupplierWorld,
-} from './suppliers-support';
+} from '../agents/suppliers-support';
 
 /**
  * Жалоба 13 (order/60, 16.12 08:11-08:19): «есть ли у ИП ... ИНН ... еще Юридические лица?» -

@@ -3,13 +3,13 @@ import { editPricesInSourceFile } from '../../src/agents/prices/price-edit-sourc
 import { PRICES_PROMPT } from '../../src/agents/prices/prompt';
 import { stagePriceRows } from '../../src/agents/prices/stage-price-rows';
 import type { ToolContext } from '@business-ai/core';
-import { SUPPLIER_ID, putFile } from './support';
+import { SUPPLIER_ID, putFile } from '../agents/support';
 import {
   EMPLOYEE_THREAD,
   buildFullPricesDeps,
   employeeContext,
   type FullPricesDeps,
-} from './prices-support';
+} from '../agents/prices-support';
 
 /**
  * Жалоба 7 (prices/1952, 16.12 07:09-08:22): «все цены в таблице пересчитай на коэффициент 1,7»

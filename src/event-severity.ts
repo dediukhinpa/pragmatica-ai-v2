@@ -93,6 +93,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // категориям, сотруднику сказано «прайсы проверить не удалось»: деградация, не потеря ответа.
   supplier_filter_prices_failed: 'warning',
   supplier_site_contacts: 'info',
+  // .72 №10: model query без новых слов проигнорирован кодом - счётчик, не ошибка.
+  search_query_ignored: 'info',
   // П.4 и 5: сводка по кандидатам и отраслевые сайты. Сбой не мешает пополнению базы, сводки
   // просто нет. Отброшенные адреса списка - ошибка в настройке, её должен увидеть владелец.
   contact_autosave: 'info',
