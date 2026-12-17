@@ -518,6 +518,8 @@ async function clearStaleRows(
   workbookId: string,
   sheet: string,
   stale: readonly number[],
+  // Метки, бывшие до этого вызова: их ячейки (дозаполнение прошлых ходов) не очищаются.
+  keepMarks: ReadonlySet<string> = new Set(),
 ): Promise<string> {
   const loaded = await loadWorkbook(deps, workbookId);
   const rows = new Set(stale);
@@ -526,6 +528,7 @@ async function clearStaleRows(
   for (const ref of loaded.record.written) {
     const parsed = parseWrittenRef(ref);
     if (parsed === null || parsed.sheet !== sheet || !rows.has(parsed.row)) continue;
+    if (keepMarks.has(ref)) continue;
     edits.push({ sheet: parsed.sheet, row: parsed.row, letter: parsed.letter, value: '' });
     dropped.add(ref);
   }
@@ -712,7 +715,12 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     // Новые строки при привязанных и явном startRow: следующая свободная от startRow, мимо
     // привязанных строк и уже выданных в этом вызове (ordinal тут затёр бы чужую строку).
     const takenRows = new Set<number>(boundRows.values());
-    let freeCursor = startRow ?? 0;
+    // Не раньше строки после последней привязанной: ниже могут лежать примеры шаблона и чужие
+    // строки (стенд partial_then_rest: startRow=12 вёл на строки-примеры 12-14).
+    let freeCursor = Math.max(
+      startRow ?? 0,
+      boundRows.size === 0 ? 0 : Math.max(...boundRows.values()) + 1,
+    );
     const nextUnboundRow = (): number => {
       while (takenRows.has(freeCursor)) freeCursor += 1;
       takenRows.add(freeCursor);
@@ -998,6 +1006,8 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     // продолжать за порциями модель не должна и сотрудника про «остальные» не спрашивает.
     const itemsWithWrites = new Set<number>();
     const firstSkip = new Map<number, { reason: string; message: string }>();
+    const nameBlocked = new Set<number>();
+    const writtenBefore = new Set((await loadWorkbook(deps, input.workbookId)).record.written);
     const rowOfItem: Array<number | null> = [];
     const cellReasons = new Map<string, number>();
     let cellsWritten = 0;
@@ -1033,6 +1043,12 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       for (const index of detail.itemsWithWrites) itemsWithWrites.add(start + index);
       for (const skip of detail.skips) {
         const global = start + skip.itemIndex;
+        // Название не записано, потому что строка книги занята: позиция не перенесена, даже
+        // если в ту же строку попали другие ячейки (вес, цена).
+        if (skip.reason === 'cell_not_empty' && skip.column === nameColumn?.target.text) {
+          nameBlocked.add(global);
+          firstSkip.set(global, { reason: skip.reason, message: skip.message });
+        }
         if (!firstSkip.has(global)) {
           firstSkip.set(global, { reason: skip.reason, message: skip.message });
         }
@@ -1055,6 +1071,49 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     // перечитанные повтором строки источника (по парам), только при завершённой замене и только
     // ячейки, записанные самим агентом (метка записанного). Чужие и ручные правки, а также строки
     // продолжения (их повтор не перечитывал) не трогаем. Сбой очистки не теряет запись попытки.
+    // Позиции с занятой строкой книги: не перенесены, их ячейки в чужой строке очищаются (только
+    // записанные агентом), строка не попадает в учёт попытки.
+    if (nameBlocked.size > 0) {
+      const ownRows = new Set<number>([
+        ...(sameTurn && prev !== null ? prev.rows : []),
+        ...boundRows.values(),
+        ...rowOfItem.flatMap((row, index) =>
+          row === null || row === undefined || nameBlocked.has(index) ? [] : [row],
+        ),
+      ]);
+      const blockedRows = [
+        ...new Set(
+          [...nameBlocked].flatMap((index) => {
+            const row = rowOfItem[index];
+            return row === null || row === undefined || ownRows.has(row) ? [] : [row];
+          }),
+        ),
+      ];
+      for (const index of nameBlocked) {
+        itemsWithWrites.delete(index);
+        rowOfItem[index] = null;
+      }
+      if (blockedRows.length > 0) {
+        try {
+          warnings.push(
+            await clearStaleRows(
+              deps,
+              context,
+              input.workbookId,
+              structure.sheet,
+              blockedRows,
+              writtenBefore,
+            ),
+          );
+        } catch {
+          warnings.push(`Строки книги ${blockedRows.join(', ')} заняты: проверь их ячейки.`);
+        }
+      }
+      warnings.push(
+        `Не перенесено позиций: ${nameBlocked.size} (строка книги занята, название не записано); ` +
+          'они в списке не перенесённых с причиной.',
+      );
+    }
     const wroteRows = rowOfItem.flatMap((row) => (row === null || row === undefined ? [] : [row]));
     const newPairs: Array<[number, number]> = [];
     for (const index of [...itemsWithWrites].sort((a, b) => a - b)) {

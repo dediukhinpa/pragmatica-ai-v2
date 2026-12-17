@@ -285,4 +285,60 @@ describe('retry7: семь переносов с плывущими параме
     const sent = await sendTemplateFile.execute({ workbookId }, world.deps, world.ctxOf('op-s'));
     expect(sent.delivered).toBe(true);
   });
+
+  test('partial_then_rest стенда: примеры 12-14 заняты, startRow=12 на них не пишет', async () => {
+    const { world, workbookId, book, transfer, editByHand } = await setup();
+    for (const [i, ref] of ['12', '13', '14'].entries()) {
+      await editByHand(`H${ref}`, `Пример оператора ${i + 1}`);
+      await editByHand(`I${ref}`, `EX-${i + 1}`);
+    }
+    await transfer({ headerRows: H, lastRow: 14 });
+    await transfer({ headerRows: H, firstRow: 9, startRow: 12 });
+    const cells = await book();
+    const rows = filledRows(cells).filter((row) => row > 14);
+    expect(rows).toHaveLength(SETS);
+    expect(new Set(rows.map((row) => String(cells[`I${row}`]))).size).toBe(SETS);
+    for (const ref of ['12', '13', '14']) expect(String(cells[`H${ref}`])).toContain('Пример');
+    const sent = await sendTemplateFile.execute({ workbookId }, world.deps, world.ctxOf('op-s'));
+    expect(sent.delivered).toBe(true);
+  });
+
+  test('название не записалось (строка занята): не перенесено, чужое цело', async () => {
+    const { book, transfer, editByHand } = await setup();
+    for (const [i, ref] of ['12', '13', '14'].entries()) {
+      await editByHand(`H${ref}`, `Пример оператора ${i + 1}`);
+      await editByHand(`I${ref}`, `EX-${i + 1}`);
+      await editByHand(`AA${ref}`, '1');
+    }
+    const out = (await transfer({ headerRows: H, startRow: 12 })) as {
+      rowsTransferred?: number;
+      rowsNotTransferred?: number;
+      notTransferredByReason?: Array<{ reason: string; count: number }>;
+    };
+    expect(out.rowsNotTransferred).toBe(3);
+    expect(out.rowsTransferred).toBe(SETS - 3);
+    const reasons = out.notTransferredByReason ?? [];
+    expect(reasons.some((entry) => entry.reason === 'cell_not_empty')).toBe(true);
+    const cells = await book();
+    for (const ref of ['12', '13', '14']) {
+      expect(String(cells[`H${ref}`])).toContain('Пример');
+      expect(String(cells[`R${ref}`] ?? '')).toBe('');
+    }
+  });
+
+  test('чужое название и категория прошлого хода: категория остаётся', async () => {
+    const { book, transfer, editByHand, otherSheetMark } = await setup();
+    await editByHand('H12', 'Название сотрудника');
+    await editByHand('I12', 'MAN-1');
+    // Категория, дозаполненная ботом в прошлом ходе: метка записанного уже есть.
+    await otherSheetMark(SHEET_MAIN, 'C12', 'Подарочные наборы');
+    const out = (await transfer({ headerRows: H, startRow: 12 })) as {
+      rowsNotTransferred?: number;
+    };
+    expect(out.rowsNotTransferred).toBe(1);
+    const cells = await book();
+    expect(String(cells.H12)).toBe('Название сотрудника');
+    expect(String(cells.C12)).toBe('Подарочные наборы');
+    expect(String(cells.R12 ?? '')).toBe('');
+  });
 });
