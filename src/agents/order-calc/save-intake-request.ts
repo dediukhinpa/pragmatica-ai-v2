@@ -132,6 +132,20 @@ function isServiceIntake(raw: SaveIntakeRawInput): boolean {
   return texts.some((text) => text !== undefined && isServiceRequestText(text));
 }
 
+/**
+ * Вызов - уточнение к принятой заявке: есть `requestId` и нет позиций, названия и ссылки.
+ * Позиции вместе с `requestId` - самостоятельный запрос, который модель ошибочно привязала к
+ * прежней заявке: он принимается как новая заявка, условия и отказы прежней не переносятся.
+ */
+function continuesRequest(raw: SaveIntakeRawInput): boolean {
+  return (
+    raw.requestId !== undefined &&
+    (raw.items === undefined || raw.items.length === 0) &&
+    raw.name === undefined &&
+    raw.link === undefined
+  );
+}
+
 /** Проверить сочетание полей под источник; неверное - понятная ошибка для модели. */
 function intakeInputOf(raw: SaveIntakeRawInput): SaveIntakeInput {
   const parsed = intakeInputSchema.safeParse(withFlatItem(raw));
@@ -513,7 +527,7 @@ export const saveIntakeRequest = defineTool<
   // операция, а не старый результат. Источник читается и тут, и в `execute` (два чтения).
   idempotencyPredecessor: async (raw, deps, threadId, turnNumber) => {
     // Уточнение к существующей заявке: ключ - тред (позиции не читаются и не пересчитываются).
-    if (raw.requestId !== undefined) return predecessorOf(threadId);
+    if (continuesRequest(raw)) return predecessorOf(threadId);
     const input = intakeInputOf(raw);
     // Текст: операция на реплику (тред + номер), иначе тот же ввод в другой реплике или на
     // следующий день вернул бы закэшированный результат со старой заявкой.
@@ -538,7 +552,7 @@ export const saveIntakeRequest = defineTool<
     // Служебная просьба («не присылай сводку») не заявка: её не записываем ни заявкой, ни
     // уточнением (бой order/1952: «планы каждый день» осели заявкой и задачей на доске).
     if (raw.source === 'text' && isServiceIntake(raw)) throw new DomainError('invalid_input', SERVICE_REQUEST_REFUSAL);
-    if (raw.requestId !== undefined) return clarifyRequest(raw, deps, context);
+    if (continuesRequest(raw)) return clarifyRequest(raw, deps, context);
     const draft = await draftOf(intakeInputOf(raw), deps, context.threadId, context.signal);
     const now = deps.clock.now();
     const fresh = freshMarkOf(raw.source, context.turnNumber, now);

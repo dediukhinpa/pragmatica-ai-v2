@@ -251,6 +251,19 @@ function sentText(deps: PagingDeps, skip: number): string {
 
 let deps: PagingDeps;
 
+describe('showMoreSuppliers: отказы сотрудника на следующей странице', () => {
+  test('строка «Учёл: ... исключены» есть и в сообщении страницы «ещё»', async () => {
+    deps = await setup({ base: 3, web: HITS_PER_SEARCH });
+    await firstPage(deps);
+    const saved = await loadProposal(deps, REQUEST_ID);
+    if (saved === null) throw new Error('шорт-лист не сохранён');
+    await saveProposal(deps, { ...saved, excludedNames: ['Поставщик А', 'Поставщик Б'] });
+    const sentBefore = deps.chat.outbox.length;
+    expect((await more(deps, 2)).status).toBe('shown');
+    expect(sentText(deps, sentBefore)).toContain('Учёл: Поставщик А, Поставщик Б исключены.');
+  });
+});
+
 describe('showMoreSuppliers: соотношение базы и интернета', () => {
   const ratios: Array<{ base: number; first: [number, number]; second: [number, number] }> = [
     { base: 0, first: [0, 10], second: [0, 10] },

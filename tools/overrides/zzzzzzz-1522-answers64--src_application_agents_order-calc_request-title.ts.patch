@@ -1,0 +1,14 @@
+--- src/application/agents/order-calc/request-title.ts
++++ src/application/agents/order-calc/request-title.ts
+@@ -322,6 +322,11 @@
+   if (matches.length === 0) return ref;
+   const [only] = matches;
+   if (matches.length === 1 && only !== undefined) return only.requestId;
++  // Несколько заявок с таким названием: сотрудник говорит про ту, чей шорт-лист показан
++  // последним, - активную в треде. Переспрашивать «какая заявка» нужно, только если активной
++  // среди подходящих нет; явная дата в ссылке («от 23.11») выбирает заявку выше.
++  const active = await activeRequestId(deps, threadId);
++  if (active !== null && matches.some((entry) => entry.requestId === active)) return active;
+   const shown = matches
+     .slice(0, AMBIGUOUS_LISTED_MAX)
+     .map((entry) => `«${labels.get(entry.requestId) ?? entry.title}»`)

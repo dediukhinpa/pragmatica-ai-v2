@@ -1,0 +1,81 @@
+--- src/application/agents/order-calc/ask-manager-to-choose.ts
++++ src/application/agents/order-calc/ask-manager-to-choose.ts
+@@ -125,6 +125,8 @@
+ 
+ /** Заголовок продолжения списка, когда поставщиков больше, чем помещается в одно сообщение. */
+ const LIST_CONTINUED = 'Продолжение списка поставщиков';
++/** Заголовок блока поставщиков, чьи товары не проверены: они идут после проверенных. */
++export const UNCHECKED_BLOCK_TITLE = 'Могут подойти, товары не проверены:';
+ 
+ /** Части итоговой выдачи: карточки, закрывающий абзац и полный текст (для откатов и тестов). */
+ interface ChoiceParts {
+@@ -168,13 +170,35 @@
+     return { cards: [empty], modelTexts: [empty.text], shortened: false, full: empty };
+   }
+   const header = shortlistHeaderLines(proposal, label);
+-  const groups: ShortlistProposal['entries'][] = [];
+-  for (let from = 0; from < proposal.entries.length; from += SHORTLIST_MAX_SIZE) {
+-    groups.push(proposal.entries.slice(from, from + SHORTLIST_MAX_SIZE));
++  // Поставщики с непроверенными товарами (хвост списка) идут отдельным блоком под проверенными:
++  // сотрудник видит короткий список проверенных, а непроверенные - как «могут подойти».
++  const firstUnchecked = proposal.entries.findIndex((entry) => entry.goodsUnchecked === true);
++  const uncheckedTail =
++    firstUnchecked > 0 &&
++    proposal.entries.slice(firstUnchecked).every((entry) => entry.goodsUnchecked === true);
++  const spans: Array<{ from: number; to: number; unchecked: boolean }> = [];
++  const addSpans = (start: number, end: number, unchecked: boolean): void => {
++    for (let from = start; from < end; from += SHORTLIST_MAX_SIZE) {
++      spans.push({ from, to: Math.min(from + SHORTLIST_MAX_SIZE, end), unchecked });
++    }
++  };
++  if (uncheckedTail) {
++    addSpans(0, firstUnchecked, false);
++    addSpans(firstUnchecked, proposal.entries.length, true);
++  } else {
++    addSpans(0, proposal.entries.length, false);
+   }
+-  const shown = groups.map((group, index) =>
+-    showSuppliers(group, index * SHORTLIST_MAX_SIZE, moreInFile, proposal.supplyKind?.kind),
++  const shown = spans.map((span) =>
++    showSuppliers(
++      proposal.entries.slice(span.from, span.to),
++      span.from,
++      moreInFile,
++      proposal.supplyKind?.kind,
++    ),
+   );
++  /** Начало блока непроверенных: у его первого сообщения свой заголовок. */
++  const uncheckedStart = (index: number): boolean =>
++    spans[index]?.unchecked === true && spans[index - 1]?.unchecked !== true;
+   const shortened = shown.some((part) => part.shortened);
+   const reminder = missingReminderLine(missing);
+   // Напоминание и вопрос - отдельным абзацем чата: внутри вложения портал рисует их как часть
+@@ -191,7 +215,13 @@
+   ].join('\n\n');
+   // Пустая строка после шапки и между поставщиками: по ней портал режет длинный текст.
+   const lead = (index: number): string =>
+-    index === 0 ? [...header, CARDS_SEPARATOR].join('\n') : LIST_CONTINUED;
++    index === 0
++      ? [...header, CARDS_SEPARATOR, ...(uncheckedStart(0) ? [UNCHECKED_BLOCK_TITLE] : [])].join(
++          '\n',
++        )
++      : uncheckedStart(index)
++        ? UNCHECKED_BLOCK_TITLE
++        : LIST_CONTINUED;
+   const withLead = (text: string, index: number): string => `${lead(index)}\n\n${text}`;
+   const texts = shown.map((part, index) => withLead(part.text, index));
+   const modelTexts = shown.map((part, index) => withLead(part.modelText, index));
+@@ -200,10 +230,12 @@
+     return { cards: texts.map((text) => ({ text })), modelTexts, shortened, closing, full };
+   }
+   const blocksLead = header.join('\n');
++  const continuation = (index: number): string =>
++    uncheckedStart(index) ? UNCHECKED_BLOCK_TITLE : LIST_CONTINUED;
+   const cards = shown.map((part, index): ChatMessage => ({
+     text: texts[index] ?? part.text,
+     blocks: part.blocks,
+-    blocksLead: index === 0 ? blocksLead : LIST_CONTINUED,
++    blocksLead: index === 0 ? blocksLead : continuation(index),
+   }));
+   const blocks: ChatBlock[] = shown.flatMap((part) => part.blocks);
+   return { cards, modelTexts, shortened, closing, full: { ...full, blocks, blocksLead } };

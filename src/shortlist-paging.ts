@@ -25,6 +25,7 @@ import { offerShortlistCards } from './agents/order-calc/shortlist-cards-file';
 import { orderShortlistPool } from './agents/order-calc/shortlist-compare';
 import { placeArranged, shortlistPlaceOf, type ShortlistPlace } from './shortlist-place';
 import {
+  excludedLine,
   isContractSelection,
   shortlistTitleLines,
   showSuppliers,
@@ -886,6 +887,8 @@ function extendedProposal(
     truncated: remaining,
     sources: proposal.sources,
     ...(proposal.supplyKind === undefined ? {} : { supplyKind: proposal.supplyKind }),
+    // Отказы сотрудника переносятся: без них строка «Учёл: ... исключены» пропадала после «ещё».
+    ...(proposal.excludedNames === undefined ? {} : { excludedNames: proposal.excludedNames }),
     // `compared` и `orderMethod` описывают только первую выдачу: на расширенном списке строка
     // «сравнено N из M» вводила бы в заблуждение, поэтому поля не переносятся.
   };
@@ -924,6 +927,10 @@ async function pageMessage(
   const telegramPart = fromTelegram === 0 ? '' : ` ${TELEGRAM_SOURCE_MARK}: ${fromTelegram},`;
   const header = [
     ...shortlistTitleLines(label),
+    // Отказы сотрудника по заявке видны и на следующих страницах («найди ещё» после отказа).
+    ...(proposal.excludedNames === undefined || proposal.excludedNames.length === 0
+      ? []
+      : [excludedLine(proposal.excludedNames)]),
     `Следующие поставщики: №${offset + 1}–${offset + page.length} (страница ${pageNumber}).`,
     `Из базы знаний: ${fromBase},${telegramPart} из интернета: ${fromWeb}.`,
   ];
