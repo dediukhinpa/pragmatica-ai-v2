@@ -33,6 +33,7 @@ import {
 } from './supplier-card-offer';
 import { requestLabel } from './request-title';
 import {
+  excludedLine,
   missingReminderLine,
   shortlistHeaderLines,
   shortlistTitleLines,
@@ -124,6 +125,8 @@ export function buildChoiceMessage(
 
 /** Заголовок продолжения списка, когда поставщиков больше, чем помещается в одно сообщение. */
 const LIST_CONTINUED = 'Продолжение списка поставщиков';
+/** Заголовок блока поставщиков, чьи товары не проверены: они идут после проверенных. */
+export const UNCHECKED_BLOCK_TITLE = 'Могут подойти, товары не проверены:';
 
 /** Части итоговой выдачи: карточки, закрывающий абзац и полный текст (для откатов и тестов). */
 interface ChoiceParts {
@@ -155,6 +158,10 @@ function buildChoiceParts(
     const empty: ChatMessage = {
       text: [
         ...shortlistTitleLines(label),
+        // Отказы сотрудника видны и при пустой выдаче: после «не подходят» список мог опустеть.
+        ...(proposal.excludedNames === undefined || proposal.excludedNames.length === 0
+          ? []
+          : [excludedLine(proposal.excludedNames)]),
         'Подходящих поставщиков не нашлось.',
         ...notes,
         'Уточните запрос (другие названия или артикулы) или пришлите поставщиков для запроса.',
@@ -163,13 +170,35 @@ function buildChoiceParts(
     return { cards: [empty], modelTexts: [empty.text], shortened: false, full: empty };
   }
   const header = shortlistHeaderLines(proposal, label);
-  const groups: ShortlistProposal['entries'][] = [];
-  for (let from = 0; from < proposal.entries.length; from += SHORTLIST_MAX_SIZE) {
-    groups.push(proposal.entries.slice(from, from + SHORTLIST_MAX_SIZE));
+  // Поставщики с непроверенными товарами (хвост списка) идут отдельным блоком под проверенными:
+  // сотрудник видит короткий список проверенных, а непроверенные - как «могут подойти».
+  const firstUnchecked = proposal.entries.findIndex((entry) => entry.goodsUnchecked === true);
+  const uncheckedTail =
+    firstUnchecked > 0 &&
+    proposal.entries.slice(firstUnchecked).every((entry) => entry.goodsUnchecked === true);
+  const spans: Array<{ from: number; to: number; unchecked: boolean }> = [];
+  const addSpans = (start: number, end: number, unchecked: boolean): void => {
+    for (let from = start; from < end; from += SHORTLIST_MAX_SIZE) {
+      spans.push({ from, to: Math.min(from + SHORTLIST_MAX_SIZE, end), unchecked });
+    }
+  };
+  if (uncheckedTail) {
+    addSpans(0, firstUnchecked, false);
+    addSpans(firstUnchecked, proposal.entries.length, true);
+  } else {
+    addSpans(0, proposal.entries.length, false);
   }
-  const shown = groups.map((group, index) =>
-    showSuppliers(group, index * SHORTLIST_MAX_SIZE, moreInFile, proposal.supplyKind?.kind),
+  const shown = spans.map((span) =>
+    showSuppliers(
+      proposal.entries.slice(span.from, span.to),
+      span.from,
+      moreInFile,
+      proposal.supplyKind?.kind,
+    ),
   );
+  /** Начало блока непроверенных: у его первого сообщения свой заголовок. */
+  const uncheckedStart = (index: number): boolean =>
+    spans[index]?.unchecked === true && spans[index - 1]?.unchecked !== true;
   const shortened = shown.some((part) => part.shortened);
   const reminder = missingReminderLine(missing);
   // Напоминание и вопрос - отдельным абзацем чата: внутри вложения портал рисует их как часть
@@ -186,7 +215,13 @@ function buildChoiceParts(
   ].join('\n\n');
   // Пустая строка после шапки и между поставщиками: по ней портал режет длинный текст.
   const lead = (index: number): string =>
-    index === 0 ? [...header, CARDS_SEPARATOR].join('\n') : LIST_CONTINUED;
+    index === 0
+      ? [...header, CARDS_SEPARATOR, ...(uncheckedStart(0) ? [UNCHECKED_BLOCK_TITLE] : [])].join(
+          '\n',
+        )
+      : uncheckedStart(index)
+        ? UNCHECKED_BLOCK_TITLE
+        : LIST_CONTINUED;
   const withLead = (text: string, index: number): string => `${lead(index)}\n\n${text}`;
   const texts = shown.map((part, index) => withLead(part.text, index));
   const modelTexts = shown.map((part, index) => withLead(part.modelText, index));
@@ -195,10 +230,12 @@ function buildChoiceParts(
     return { cards: texts.map((text) => ({ text })), modelTexts, shortened, closing, full };
   }
   const blocksLead = header.join('\n');
+  const continuation = (index: number): string =>
+    uncheckedStart(index) ? UNCHECKED_BLOCK_TITLE : LIST_CONTINUED;
   const cards = shown.map((part, index): ChatMessage => ({
     text: texts[index] ?? part.text,
     blocks: part.blocks,
-    blocksLead: index === 0 ? blocksLead : LIST_CONTINUED,
+    blocksLead: index === 0 ? blocksLead : continuation(index),
   }));
   const blocks: ChatBlock[] = shown.flatMap((part) => part.blocks);
   return { cards, modelTexts, shortened, closing, full: { ...full, blocks, blocksLead } };

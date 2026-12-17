@@ -1,0 +1,122 @@
+--- src/application/agents/order-calc/price-relevance.ts
++++ src/application/agents/order-calc/price-relevance.ts
+@@ -124,6 +124,100 @@
+   return name.replace(WHITESPACE_RUN, ' ').trim().toLowerCase();
+ }
+ 
++/**
++ * Группы материалов по основам слов: строка с материалом другой группы не «тот же товар», даже
++ * если модель оценила её `exact` (вариация материала - `analog`, пометка «похожий товар»).
++ * Эмаль - покрытие металла, поэтому в группе металла.
++ */
++const MATERIAL_STEMS: ReadonlyArray<readonly string[]> = [
++  ['керами', 'фарфор', 'фаянс'],
++  ['стекл'],
++  ['метал', 'сталь', 'стальн', 'нержав', 'алюмин', 'латун', 'медн', 'титан', 'эмал'],
++  ['пластик', 'пластмасс', 'полипропилен', 'акрил', 'тритан'],
++  ['дерев', 'бамбук', 'фанер'],
++  ['ткан', 'хлопк', 'хлопков', 'льнян', 'оксфорд', 'полиэстер', 'войлок', 'фетр', 'нетканы'],
++  ['бумаж', 'картон'],
++  ['силикон'],
++  ['кожа', 'кожан', 'экокож'],
++];
++/** Причина понижения оценки при несовпадении материала. */
++export const MATERIAL_CONFLICT_REASON = 'другой материал';
++/** Причина понижения оценки при другой модели или артикуле. */
++export const MODEL_CONFLICT_REASON = 'другая модель или артикул';
++/** Модель/артикул: не меньше стольких латинских букв и цифр в одном слове («KT-275»). */
++const MODEL_MIN_LETTERS = 2;
++const MODEL_MIN_DIGITS = 1;
++/** Слово-бренд или серия: латинское слово не короче стольких букв («Multitask»). */
++const BRAND_MIN_LETTERS = 3;
++
++const foldWords = (text: string): string[] =>
++  text.toLowerCase().replace(/ё/g, 'е').split(/[^\p{L}\p{N}-]+/u).filter((word) => word !== '');
++
++function materialGroups(text: string): Set<number> {
++  const found = new Set<number>();
++  for (const word of foldWords(text)) {
++    MATERIAL_STEMS.forEach((stems, group) => {
++      if (stems.some((stem) => word.startsWith(stem))) found.add(group);
++    });
++  }
++  return found;
++}
++
++/** Слова-модели («kt-275» -> «kt275»): латинские буквы вместе с цифрами. */
++function modelTokens(text: string): Set<string> {
++  const found = new Set<string>();
++  for (const word of foldWords(text)) {
++    const letters = (word.match(/[a-z]/g) ?? []).length;
++    const digits = (word.match(/\d/g) ?? []).length;
++    if (letters >= MODEL_MIN_LETTERS && digits >= MODEL_MIN_DIGITS && !/[а-я]/.test(word)) {
++      found.add(word.replace(/[^a-z0-9]/g, ''));
++    }
++  }
++  return found;
++}
++
++/** Латинские слова-названия серии или бренда без цифр («multitask»). */
++function brandWords(text: string): string[] {
++  return foldWords(text).filter(
++    (word) => /^[a-z]+$/.test(word) && word.length >= BRAND_MIN_LETTERS,
++  );
++}
++
++/**
++ * Код страхует оценку модели `exact`: материал, названный в позиции, и другой материал в
++ * названии строки, либо другая модель или артикул при названной в позиции модели или серии -
++ * это не тот же товар. Строка без материала и без модели не понижается. Нет конфликта - null.
++ */
++export function exactConflictReason(
++  position: string,
++  requirements: string | undefined,
++  rowName: string,
++): string | null {
++  const wanted = `${position} ${requirements ?? ''}`;
++  const wantedMaterials = materialGroups(wanted);
++  const rowMaterials = materialGroups(rowName);
++  if (
++    wantedMaterials.size > 0 &&
++    rowMaterials.size > 0 &&
++    ![...rowMaterials].some((group) => wantedMaterials.has(group))
++  ) {
++    return MATERIAL_CONFLICT_REASON;
++  }
++  if (modelTokens(rowName).size === 0) return null;
++  const wantedModels = modelTokens(position);
++  const rowCompact = rowName.toLowerCase().replace(/[^a-z0-9а-я]/g, '');
++  // Названная в позиции модель: строка должна нести её же, иначе модель чужая.
++  if (wantedModels.size > 0) {
++    return [...wantedModels].some((model) => rowCompact.includes(model))
++      ? null
++      : MODEL_CONFLICT_REASON;
++  }
++  // Названа лишь серия или бренд: строка с чужой моделью и без этого слова - другой товар.
++  const brands = brandWords(position);
++  if (brands.length === 0) return null;
++  return brands.some((brand) => rowCompact.includes(brand)) ? null : MODEL_CONFLICT_REASON;
++}
++
+ /** Название, отправляемое на проверку, и его ключ для модели. */
+ export interface NameEntry extends PriceRelevanceName {
+   nameKey: string;
+@@ -389,7 +483,17 @@
+         // Ключ пропущен в ответившей пачке - непроверенное, точной ценой не считается.
+         if (verdict === undefined) graded.push({ row, grade: 'analog' });
+         else if (verdict.grade !== 'wrong') {
+-          graded.push({ row, grade: verdict.grade, reason: verdict.reason, checked: true });
++          // Страховка кодом: материал или модель названия не совпали с позицией - не `exact`.
++          const conflict =
++            verdict.grade === 'exact'
++              ? exactConflictReason(group.position, group.requirements, row.productName)
++              : null;
++          graded.push({
++            row,
++            grade: conflict === null ? verdict.grade : 'analog',
++            reason: conflict ?? verdict.reason,
++            checked: true,
++          });
+         }
+         continue;
+       }

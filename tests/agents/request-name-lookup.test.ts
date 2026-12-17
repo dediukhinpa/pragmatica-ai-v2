@@ -50,6 +50,9 @@ describe('заявка документа ищется по названию', (
   test('несколько заявок: список кандидатов без внутренних id', async () => {
     await save('пледы красные', 'Плед');
     await save('пледы синие', 'Плед синий');
+    // Активной становится последняя заявка; при совпадении названий её выбирают без
+    // вопроса, поэтому активная здесь - посторонняя, вне совпадений.
+    await save('мёд липовый', 'Мёд');
     const error = await documentTool
       .resolveInput?.({ requestId: 'пледы' }, deps, THREAD)
       .catch((e: unknown) => e);
@@ -58,6 +61,15 @@ describe('заявка документа ищется по названию', (
     expect(message).toContain('пледы красные');
     expect(message).toContain('пледы синие');
     expect(message).not.toContain('req-');
+  });
+
+  test('одинаковые названия и дата в ссылке: активная заявка не выбирается, вопрос', async () => {
+    await save('пледы', 'Плед красный');
+    await save('пледы', 'Плед синий');
+    const error = await documentTool
+      .resolveInput?.({ requestId: 'пледы от 23.11' }, deps, THREAD)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(DomainError);
   });
 
   test('нет совпадений: понятное сообщение, а не чужая активная заявка', async () => {

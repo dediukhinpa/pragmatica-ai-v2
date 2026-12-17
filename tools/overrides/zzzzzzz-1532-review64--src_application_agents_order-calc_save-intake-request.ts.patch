@@ -1,0 +1,31 @@
+--- src/application/agents/order-calc/save-intake-request.ts
++++ src/application/agents/order-calc/save-intake-request.ts
+@@ -117,9 +117,12 @@
+ function continuesRequest(raw: SaveIntakeRawInput): boolean {
+   return (
+     raw.requestId !== undefined &&
+-    (raw.items === undefined || raw.items.length === 0) &&
+-    raw.name === undefined &&
+-    raw.link === undefined
++    // Отказы по номерам относятся к показанному шорт-листу этой заявки: не теряем их, даже
++    // если модель приложила позиции или название.
++    ((raw.rejectedNumbers ?? []).length > 0 ||
++      ((raw.items === undefined || raw.items.length === 0) &&
++        raw.name === undefined &&
++        raw.link === undefined))
+   );
+ }
+ 
+@@ -528,7 +531,11 @@
+   async execute(raw, deps, context) {
+     // Служебная просьба («не присылай сводку») не заявка: её не записываем ни заявкой, ни
+     // уточнением (бой order/1952: «планы каждый день» осели заявкой и задачей на доске).
+-    if (raw.source === 'text' && isServiceIntake(raw)) throw new DomainError('invalid_input', SERVICE_REQUEST_REFUSAL);
++    // Только новый запрос без requestId: в уточнении («не присылайте нам напоминания по этому
++    // поставщику») такие слова - обычный текст заявки, а не просьба про сводку.
++    if (raw.requestId === undefined && raw.source === 'text' && isServiceIntake(raw)) {
++      throw new DomainError('invalid_input', SERVICE_REQUEST_REFUSAL);
++    }
+     if (continuesRequest(raw)) return clarifyRequest(raw, deps, context);
+     const draft = await draftOf(intakeInputOf(raw), deps, context.threadId, context.signal);
+     const now = deps.clock.now();

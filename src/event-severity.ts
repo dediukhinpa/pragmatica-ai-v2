@@ -388,6 +388,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   price_source_cells_failed: 'warning',
   order_digest_mailbox_not_connected: 'info',
   order_digest_sent: 'info',
+  // Выключенный тред пропущен сводкой по команде оператора: штатно, не сбой.
+  order_digest_thread_off_skipped: 'info',
   order_mail_index_backfilled: 'info',
   order_reply_legacy_sent_skipped: 'info',
   order_reply_mailbox_not_connected: 'info',

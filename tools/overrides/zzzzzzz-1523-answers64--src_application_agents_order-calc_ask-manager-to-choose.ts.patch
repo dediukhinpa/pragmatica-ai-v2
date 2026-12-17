@@ -1,0 +1,16 @@
+--- src/application/agents/order-calc/ask-manager-to-choose.ts
++++ src/application/agents/order-calc/ask-manager-to-choose.ts
+@@ -17,1 +17,1 @@
+-import { missingReminderLine, shortlistHeaderLines, shortlistTitleLines, showSuppliers, siteBlockedNotes, sourceLabel, uncheckedNotes } from './shortlist-message';
++import { excludedLine, missingReminderLine, shortlistHeaderLines, shortlistTitleLines, showSuppliers, siteBlockedNotes, sourceLabel, uncheckedNotes } from './shortlist-message';
+@@ -155,6 +156,10 @@
+     const empty: ChatMessage = {
+       text: [
+         ...shortlistTitleLines(label),
++        // Отказы сотрудника видны и при пустой выдаче: после «не подходят» список мог опустеть.
++        ...(proposal.excludedNames === undefined || proposal.excludedNames.length === 0
++          ? []
++          : [excludedLine(proposal.excludedNames)]),
+         'Подходящих поставщиков не нашлось.',
+         ...notes,
+         'Уточните запрос (другие названия или артикулы) или пришлите поставщиков для запроса.',

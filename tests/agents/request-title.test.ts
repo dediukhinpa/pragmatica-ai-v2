@@ -156,6 +156,15 @@ describe('поиск заявки по названию', () => {
       items: [{ name: 'Плед', quantity: 2, unit: 'шт' }],
     });
     expect(first.requestId).not.toBe(second.requestId);
+    // Активная в треде - вторая: без даты сотрудник говорит о ней, переспрашивать не нужно.
+    expect(await resolveRequestRef(deps, 'пледы', THREAD)).toBe(second.requestId);
+    // Активная заявка - не из подходящих: вопрос списком, как прежде.
+    const other = await save({
+      source: 'text',
+      title: 'адвент-календарь',
+      items: [{ name: 'Календарь', quantity: 1, unit: 'шт' }],
+    });
+    expect(other.requestId).not.toBe(second.requestId);
     const error = await resolveRequestRef(deps, 'пледы', THREAD).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(DomainError);
     expect((error as DomainError).message).not.toContain('req-');

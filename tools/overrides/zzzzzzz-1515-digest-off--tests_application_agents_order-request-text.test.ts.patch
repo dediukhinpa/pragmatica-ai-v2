@@ -1,0 +1,10 @@
+--- tests/application/agents/order-request-text.test.ts
++++ tests/application/agents/order-request-text.test.ts
+@@ -860,6 +860,7 @@
+     'prepareSupplierRequestText',
+     'scheduleReminder',
+     'remindManager',
++    'setDigestEnabled',
+     'readSupplierReplies',
+     'readReplyAttachment',
+     'routeSupplierMail',

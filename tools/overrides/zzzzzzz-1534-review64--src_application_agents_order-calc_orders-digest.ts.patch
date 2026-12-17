@@ -1,0 +1,11 @@
+--- src/application/agents/order-calc/orders-digest.ts
++++ src/application/agents/order-calc/orders-digest.ts
+@@ -487,6 +487,8 @@
+   for (const [threadId, threadOrders] of [...byThread].sort(([a], [b]) => a.localeCompare(b))) {
+     try {
+       // Сотрудник отказался от сводки (setDigestEnabled): тред пропускается, остальным идёт.
++      // Решает только признак треда-получателя (владелец заявки): общий тред менеджера по
++      // умолчанию не смотрим, иначе отказ владельца молча отключил бы сводку всем.
+       if (await isDigestOff(deps, threadId)) {
+         skippedOff += 1;
+         continue;

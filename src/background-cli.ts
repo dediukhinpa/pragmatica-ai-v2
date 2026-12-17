@@ -53,6 +53,13 @@ import {
   runAddressTransfer,
   type AddressTransferDeps,
 } from './supplier-address-transfer';
+import {
+  DIGEST_SWITCH_COMMAND,
+  DIGEST_SWITCH_EXIT_ERROR,
+  parseDigestSwitchArgs,
+  runDigestSwitch,
+} from './background-digest-switch';
+import { DIGEST_RECIPIENTS_COMMAND, runDigestRecipients } from './background-digest-recipients';
 import { pragmatikaRuntime } from './runtime';
 import {
   CATALOG_PROBE_COMMAND,
@@ -78,6 +85,11 @@ import {
  * - `catalog-photos-probe` - только чтение: сколько позиций прайса получат фото из PDF-каталога
  *   (найдено/нет, по артикулу и по названию); ничего не пишет и не отправляет, моделей не зовёт
  *   (задача 214);
+ * - `orders-digest-switch` - выставить или снять признак «сводка выключена» для треда
+ *   (одна запись workflow_state; без `--apply` пробный, с `--apply` копия, запись, проверка и
+ *   откат `--rollback=`);
+ * - `orders-digest-recipients` - только чтение: кому уйдёт утренняя сводка (тред, число заявок,
+ *   выключена ли); ничего не отправляет и не пишет (проверка до утра);
  * - `supplier-addresses-to-locations` - перенос прежних адреса и сведений для транспортных
  *   компаний в «Адреса»: без `--apply` сухой прогон, запись - после бэкапа (patch-148).
  *
@@ -116,6 +128,8 @@ export const BACKGROUND_COMMAND_NAMES = [
   LINK_COMMAND,
   ADDRESS_TRANSFER_COMMAND,
   CATALOG_PROBE_COMMAND,
+  DIGEST_SWITCH_COMMAND,
+  DIGEST_RECIPIENTS_COMMAND,
 ] as const;
 
 /** Имя одной из команд. */
@@ -277,6 +291,25 @@ export async function runBackgroundCommand(
     return runMergedMapCommand(argv, extraDeps.mergedMap, print);
   }
   if (name === ADDRESS_TRANSFER_COMMAND) return runAddressCommand(argv, extraDeps, print);
+  if (name === DIGEST_SWITCH_COMMAND) {
+    const args = parseDigestSwitchArgs(argv);
+    if ('error' in args) {
+      print(args.error);
+      return DIGEST_SWITCH_EXIT_ERROR;
+    }
+    if (commands.crmState === undefined) {
+      print('хранилище состояния не собрано');
+      return DIGEST_SWITCH_EXIT_ERROR;
+    }
+    return runDigestSwitch(args, { state: commands.crmState, now: () => new Date() }, print);
+  }
+  if (name === DIGEST_RECIPIENTS_COMMAND) {
+    if (commands.crmState === undefined) {
+      print('хранилище состояния не собрано');
+      return DIGEST_SWITCH_EXIT_ERROR;
+    }
+    return runDigestRecipients(commands.crmState, print);
+  }
   if (name === CATALOG_PROBE_COMMAND) {
     return runCatalogProbeCommand(argv, commands, extraDeps, print);
   }

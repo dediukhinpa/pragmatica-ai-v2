@@ -14,6 +14,8 @@ const OWNED_ROOT_FILES = [
   'access-actions.ts',
   'background-cli.ts',
   'background-crm-sync.ts',
+  'background-digest-recipients.ts',
+  'background-digest-switch.ts',
   'background-mail-backfill.ts',
   'background-mail-survey.ts',
   'background-wiring.ts',
