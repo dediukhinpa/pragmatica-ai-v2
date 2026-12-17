@@ -125,3 +125,16 @@ export function createBudgetFinal(siteDeps: SiteExportDeps, siteId: string): Sal
   return async (agentId, threadId) =>
     agentId === siteId ? budgetFinalSite(siteDeps, threadId) : undefined;
 }
+
+/** Строк с данными в рабочей книге треда (по сохранённой книге); `null` - не удалось узнать. */
+export function createBookRows(
+  siteDeps: SiteExportDeps,
+): (threadId: string) => Promise<number | null> {
+  return async (threadId) => {
+    const id = workbookOfThread(threadId);
+    if (id === undefined) return null;
+    const loaded = await loadWorkbook(siteDeps, id).catch(() => null);
+    if (loaded === null || loaded.record.revision === 0) return null;
+    return filledRows(siteDeps, loaded.bytes, loaded.record.headerRow);
+  };
+}

@@ -32,6 +32,43 @@ export interface TransferTally {
   rowsRead: number;
   transferred: number;
   notTransferred: number;
+  /** Итоги отдельных вызовов (последние), по ним сверяется числа итогового текста. */
+  calls?: TransferCall[];
+  /** Причины пропуска (строк и ячеек), которые назвал код, - без счётчиков. */
+  reasons?: string[];
+}
+
+/** Итог одного вызова переноса; `seq` растёт по процессу (ход видит только свои вызовы). */
+export interface TransferCall {
+  seq: number;
+  rowsRead: number;
+  transferred: number;
+  notTransferred: number;
+  /** Перенос не дошёл до конца (есть `nextRow` или статус incomplete): знаменатель неполный. */
+  open: boolean;
+}
+
+/** Сколько вызовов и причин помним по книге. */
+const MAX_CALLS_KEPT = 200;
+const MAX_REASONS_KEPT = 100;
+let callSeq = 0;
+
+/** Номер последнего учтённого вызова переноса (начало хода запоминает его). */
+export function transferSeq(): number {
+  return callSeq;
+}
+
+function reasonsOf(row: Record<string, unknown>): string[] {
+  const found: string[] = [];
+  for (const key of ['notTransferredByReason', 'skippedByReason']) {
+    const list = row[key];
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      const reason = (entry as { reason?: unknown } | null)?.reason;
+      if (typeof reason === 'string' && reason.trim() !== '') found.push(reason);
+    }
+  }
+  return found;
 }
 
 const tallyByBook = new Map<string, TransferTally>();
@@ -61,6 +98,20 @@ export function noteTransfer(workbookId: string, result: unknown): void {
   tally.rowsRead += numberOf(row['rowsRead']);
   tally.transferred += numberOf(row['rowsTransferred']);
   tally.notTransferred += numberOf(row['rowsNotTransferred']);
+  callSeq += 1;
+  tally.calls = [
+    ...(tally.calls ?? []),
+    {
+      seq: callSeq,
+      rowsRead: numberOf(row['rowsRead']),
+      transferred: numberOf(row['rowsTransferred']),
+      notTransferred: numberOf(row['rowsNotTransferred']),
+      open: row['nextRow'] !== undefined || row['status'] === 'incomplete',
+    },
+  ].slice(-MAX_CALLS_KEPT);
+  tally.reasons = [...new Set([...(tally.reasons ?? []), ...reasonsOf(row)])].slice(
+    -MAX_REASONS_KEPT,
+  );
   tallyByBook.delete(workbookId);
   tallyByBook.set(workbookId, tally);
   if (tallyByBook.size > MAX_TRACKED_BOOKS) {

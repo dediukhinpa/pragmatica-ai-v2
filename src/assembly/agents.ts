@@ -67,7 +67,7 @@ import { installModelFormatRetry } from './model-format-retry';
 import { installModelCancelQuiet } from './model-cancel-quiet';
 import { setModelStreamDiagLog } from './model-stream-diag';
 import { configureModelFailureSalvage, withWorkbookNotes } from './model-failure-salvage';
-import { createBudgetFinal, createFailureSalvage } from './site-failure-salvage';
+import { createBookRows, createBudgetFinal, createFailureSalvage } from './site-failure-salvage';
 import { SITE_EXTRA_COLUMNS_PROMPT, withSiteBudgetTools } from './site-budget-guard';
 import { installModelUsageAccounting } from './model-usage';
 import { applyChatDraftStreaming } from './chat-draft-streaming';
@@ -81,6 +81,7 @@ import { configureFillReportGuard } from './fill-report-guard';
 import { withPriceCopyTools } from './price-copy-tools';
 import { RepeatCallGuard } from './repeat-call-guard';
 import { configureInterruptedTurn } from './interrupted-turn-wrap';
+import { configureFinalNumbersGuard } from './final-numbers-guard';
 import { configureToolSummaryGuard, withToolCallNotes } from './tool-summary-guard';
 import {
   ACTIVE_REQUEST_NAMESPACE,
@@ -628,6 +629,14 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     // Бюджет результатов исчерпан: файл «не дописано» и числа из журнала переноса.
     budgetFinal: createBudgetFinal(siteExport, SITE_EXPORT_AGENT_ID),
     log: services.log,
+  });
+  // Числа и причины итога переноса берёт код из книги; расхождение - сводка кода. Вызов ДО
+  // охран ложного успеха: обёртка, поставленная позже, снаружи, и видит уже сверенный итог.
+  configureFinalNumbersGuard({
+    enabled: true,
+    agentId: SITE_EXPORT_AGENT_ID,
+    log: services.log,
+    bookRows: createBookRows(siteExport),
   });
   // patch-154: итог инструмента без его вызова (сочинённая концовка поиска) не уходит сотруднику.
   configureToolSummaryGuard({
