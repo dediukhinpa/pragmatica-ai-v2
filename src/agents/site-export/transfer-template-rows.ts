@@ -25,6 +25,7 @@ import {
   writeTransferAttempt,
   type TransferAttempt,
 } from './photo-rows';
+import { computeSiteCost, pickPriceRange } from './site-price';
 import { loadWorkbook, requireWorkbook, saveWorkbook } from './template-store';
 
 /**
@@ -82,6 +83,16 @@ const mappingSchema = z.object({
   multiplier: z.number().positive().finite().optional(),
 });
 
+/** Не больше колонок с одинаковыми значениями за вызов. */
+const TRANSFER_CONSTANTS_MAX = 30;
+/** Колонка стоимости для «по цене»: по заголовку шаблона. */
+const COST_HEADER = /стоимост/iu;
+const constantSchema = z.object({
+  /** Колонка шаблона: заголовок или буква. */
+  column: z.string().min(1),
+  value: z.union([z.string().min(1), z.number().finite()]),
+});
+
 const inputSchema = z.object({
   workbookId: z.string().min(1),
   /** Имя файла в чате сотрудника (как в списке чата). Не нужно, если файл один или задан path. */
@@ -105,6 +116,24 @@ const inputSchema = z.object({
   /** Последняя строка источника для переноса; по умолчанию - до конца таблицы. */
   lastRow: z.number().int().min(1).optional(),
   mapping: z.array(mappingSchema).min(1).max(TRANSFER_MAPPING_MAX),
+  /**
+   * Одинаковые значения для ВСЕХ переносимых строк (поставщик, упаковка, направления, вид
+   * набора, тираж): колонка шаблона и значение, пишутся тем же вызовом, что и mapping. Значение
+   * берётся из просьбы сотрудника, файла или прежних правил, не выдумывается. Колонка из
+   * mapping здесь не нужна.
+   */
+  constantValues: z.array(constantSchema).max(TRANSFER_CONSTANTS_MAX).optional(),
+  /**
+   * Колонку «по цене» код ставит сам для каждой строки по её стоимости (колонка «Стоимость» из
+   * mapping) и списку значений файла, функцией computeSitePrice. Нет подходящего интервала -
+   * ячейка пуста и одна строка в предупреждении.
+   */
+  priceRangeByCost: z.boolean().default(false),
+  /**
+   * Цена поставщика уже с НДС: обязательно при priceRangeByCost. Нужна, когда стоимость строки
+   * считается кодом из цены поставщика (в mapping нет колонки «Стоимость»).
+   */
+  priceIncludesVat: z.boolean().optional(),
   /**
    * Заменить непустые значения в шаблоне. По умолчанию нет: заполненные ячейки не трогаются.
    * Повторный перенос с исправленным сопоставлением разрешён и идёт с overwrite=true.
@@ -619,6 +648,11 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     'подтверждай сопоставление у сотрудника: спрашивай только когда нет колонки названия или ' +
     'цены либо подходят несколько равных столбцов. Цену переноси с mapping.multiplier ' +
     '(коэффициент ×k, 1 - как есть; результат числом); артикул и название - без multiplier. ' +
+    'Одинаковые для всех строк значения (поставщик, упаковка, направления, вид набора, тираж) ' +
+    'передавай ЗДЕСЬ в constantValues [{column, value}], а не порциями через fillTemplateRows: ' +
+    'значения бери из просьбы сотрудника, файла или прежних правил, не выдумывай. Колонку «по ' +
+    'цене» ставит код: priceRangeByCost=true и обязательно priceIncludesVat (цена поставщика с ' +
+    'НДС или нет); берётся «Стоимость» строки из mapping, иначе считается из цены поставщика. ' +
     'Файлы xls, pdf и фото прайса не берутся: код ответит отказом. Ответ - сводка: rowsRead, rowsTransferred, ' +
     'rowsNotTransferred с причинами, sample (несколько строк для сверки с источником), nextRow ' +
     `(диапазон длиннее ${TRANSFER_ROWS_MAX} строк - сразу повтори с firstRow=nextRow, ничего не ` +
@@ -660,6 +694,35 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     }
     if (new Set(targets.map((header) => header.letter)).size !== targets.length) {
       return refused('Две записи mapping ведут в одну колонку шаблона: сопоставление неоднозначно.');
+    }
+    if (input.priceRangeByCost && input.priceIncludesVat === undefined) {
+      return refused(
+        'priceRangeByCost требует priceIncludesVat (цена поставщика с НДС или без): ' +
+          'спроси сотрудника, если не знаешь. Ничего не записано.',
+      );
+    }
+    // Колонки одинаковых значений: те же правила поиска колонки, что у mapping.
+    const constants: Array<{ header: TemplateHeader; value: string | number }> = [];
+    for (const entry of input.constantValues ?? []) {
+      const found = lookupColumn(structure.headers, entry.column);
+      if (found.status !== 'ok') {
+        return refused(
+          found.status === 'ambiguous'
+            ? `Колонка шаблона «${entry.column}» (constantValues) подходит нескольким: ` +
+                `${found.candidates.join('; ')}. Назови точнее.`
+            : `Колонки шаблона «${entry.column}» (constantValues) нет в шапке.`,
+        );
+      }
+      const letter = found.header.letter;
+      if (
+        targets.some((header) => header.letter === letter) ||
+        constants.some((item) => item.header.letter === letter)
+      ) {
+        return refused(
+          `Колонка «${entry.column}» уже в mapping или constantValues: значение задано дважды.`,
+        );
+      }
+      constants.push({ header: found.header, value: entry.value });
     }
 
     // 2. Источник и его таблица (общий открыватель и разбор с кэшем из агента прайсов).
@@ -1099,6 +1162,58 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
         source: sourceInfo,
         mapping: mappingInfo,
       };
+    }
+
+    // Одинаковые значения и «по цене» добавляются ячейками к каждой позиции: запись и проверки
+    // (списки, защита, чужие ячейки без overwrite) делает то же ядро, одним вызовом.
+    for (const item of items) {
+      for (const constant of constants) {
+        item.cells.push({ column: constant.header.text, value: constant.value });
+      }
+    }
+    if (input.priceRangeByCost) {
+      const rangeHeader = findHeader(structure.headers, 'price_range');
+      const priced = columns.filter((item) => item.multiplier !== undefined);
+      const costHeader = priced.find((item) => COST_HEADER.test(item.target.text))?.target;
+      // Без колонки «Стоимость» берётся цена поставщика: первая сопоставленная ценовая колонка.
+      const supplierHeader = costHeader === undefined ? priced[0]?.target : undefined;
+      const labels = rangeHeader?.allowedValues ?? [];
+      if (rangeHeader === undefined || labels.length === 0) {
+        warnings.push('Колонка «по цене» со списком значений не найдена: диапазон не проставлен.');
+      } else {
+        const numberAt = (item: FillItem, header: TemplateHeader | undefined): number | null => {
+          const value = item.cells.find((cell) => cell.column === header?.text)?.value;
+          return typeof value === 'number' ? value : null;
+        };
+        let noCost = 0;
+        let noInterval = 0;
+        for (const item of items) {
+          let cost = numberAt(item, costHeader);
+          if (cost === null && costHeader === undefined) {
+            const supplier = numberAt(item, supplierHeader);
+            const withVat = input.priceIncludesVat === true;
+            cost = supplier === null ? null : computeSiteCost(supplier, withVat);
+          }
+          if (cost === null) {
+            noCost += 1;
+            continue;
+          }
+          const choice = pickPriceRange(cost, labels);
+          if (choice.status === 'ok') {
+            item.cells.push({ column: rangeHeader.text, value: choice.value });
+          } else {
+            noInterval += 1;
+          }
+        }
+        if (noCost > 0) {
+          warnings.push(`По цене не заполнено: нет стоимости для ${noCost} строк.`);
+        }
+        if (noInterval > 0) {
+          warnings.push(
+            `По цене не заполнено: стоимость не попала в интервалы списка (${noInterval} строк).`,
+          );
+        }
+      }
     }
 
     // 5. Запись общим ядром fillTemplateRows порциями ВНУТРИ кода: правила шаблона едины, а
