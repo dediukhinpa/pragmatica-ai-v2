@@ -305,6 +305,46 @@ function normalizeHeader(text: string): string {
 
 /** Слова шапки, по которым столбец считается ценой (общий признак, без товаров и поставщиков). */
 const PRICE_HEADER_WORD = /цен|price|руб|₽|стоим|тираж/u;
+/** Слово, прямо называющее цену: при нём единица «шт», НДС и «мин. тираж» цену не отменяют. */
+const PRICE_NAME_WORD = /цен|price|₽|стоим|ррц/u;
+/**
+ * Столбцы с суммами, количествами и долями цену не несут, что бы ни стояло рядом («Сумма, руб.»,
+ * «Наценка, руб.», «Остаток, шт»): их ×1,7 дал бы неверные данные (жалоба 7, ревью .72).
+ * Сомнительное («Цена со скидкой») тоже не пересчитывается, а называется в ответе.
+ */
+const NOT_PRICE_HEADER_WORD =
+  /сумм|итог|всего|наценк|марж|остат|скидк|вес|колич|кол-во|(?<![\p{L}\p{N}])кол\.?(?![\p{L}])/u;
+/** Без прямого названия цены: «Мин. тираж, шт», «Мин. заказ», «Ставка НДС», единица «шт». */
+const NOT_PRICE_UNLESS_NAMED =
+  /(?<![\p{L}])мин(?:\.|имальн)|(?<![\p{L}])шт(?![\p{L}])|ндс|налог|ставк/u;
+
+/** Столбцы сумм и итогов: числа в них есть, цены нет; называются в ответе, не умножаются. */
+const SUM_HEADER_WORD = /сумм|итог|всего/u;
+
+/** Столбец с ценовым словом в шапке, но не цена: сумма, количество, минимальный тираж и т. п. */
+function notPriceHeader(text: string): boolean {
+  if (NOT_PRICE_HEADER_WORD.test(text)) return true;
+  return !PRICE_NAME_WORD.test(text) && NOT_PRICE_UNLESS_NAMED.test(text);
+}
+
+interface AllPriceColumns {
+  byTable: Map<number, number[]>;
+  /** Названия пересчитываемых столбцов и пропущенных по шапке: сотрудник видит и то и другое. */
+  changed: string[];
+  skipped: string[];
+}
+
+/** Строка для ответа: оба списка всегда, вопроса «какие столбцы» нет. */
+function allColumnsNote(all: AllPriceColumns | undefined): string {
+  if (all === undefined) return '';
+  const joined = (names: readonly string[]): string => names.map((name) => `«${name}»`).join('; ');
+  return (
+    ` Пересчитаны столбцы: ${all.changed.length === 0 ? 'нет' : joined(all.changed)}.` +
+    ` Не пересчитаны: ${all.skipped.length === 0 ? 'таких столбцов нет' : joined(all.skipped)}` +
+    ' (сумма и итого не умножаются: если в них формула, они пересчитаются сами; наценка, ' +
+    'минимальный тираж, остаток, вес и сомнительные столбцы не менялись).'
+  );
+}
 
 /**
  * Все столбцы цен таблицы для «все цены в таблице» (жалоба 7): столбцы, найденные разбором, и
@@ -314,7 +354,7 @@ const PRICE_HEADER_WORD = /цен|price|руб|₽|стоим|тираж/u;
 function resolveAllPriceColumns(
   items: Readonly<Record<string, readonly CellPlace[]>>,
   tableOf: (index: number) => Table | undefined,
-): Map<number, number[]> {
+): AllPriceColumns {
   const firstData = new Map<number, number>();
   const staged = new Map<number, Set<number>>();
   for (const places of Object.values(items)) {
@@ -326,26 +366,38 @@ function resolveAllPriceColumns(
     }
   }
   const byTable = new Map<number, number[]>();
+  const changed: string[] = [];
+  const skipped: string[] = [];
+  const addName = (names: string[], name: string): void => {
+    if (!names.includes(name)) names.push(name);
+  };
   for (const [index, dataRow] of firstData) {
     const table = tableOf(index) ?? [];
     const header = new Map<number, string>();
+    const shown = new Map<number, string>();
     for (const row of table.slice(0, dataRow)) {
       row.forEach((text, col) => {
         const norm = normalizeHeader(text);
-        if (norm !== '') header.set(col, header.has(col) ? `${header.get(col)} ${norm}` : norm);
+        if (norm === '') return;
+        header.set(col, header.has(col) ? `${header.get(col)} ${norm}` : norm);
+        shown.set(col, shown.has(col) ? `${shown.get(col)} ${text.trim()}` : text.trim());
       });
     }
     const cols = new Set<number>(staged.get(index) ?? []);
     for (const [col, text] of header) {
-      if (!PRICE_HEADER_WORD.test(text)) continue;
+      if (!PRICE_HEADER_WORD.test(text) && !SUM_HEADER_WORD.test(text)) continue;
       const numeric = table
         .slice(dataRow)
         .some((row) => parsePriceCell(row[col] ?? '').kind === 'ok');
-      if (numeric) cols.add(col);
+      if (!numeric) continue;
+      if (notPriceHeader(text)) addName(skipped, shown.get(col) ?? text);
+      else cols.add(col);
     }
-    byTable.set(index, [...cols].sort((a, b) => a - b));
+    const ordered = [...cols].sort((a, b) => a - b);
+    for (const col of ordered) addName(changed, shown.get(col) ?? `столбец ${col + 1}`);
+    byTable.set(index, ordered);
   }
-  return byTable;
+  return { byTable, changed, skipped };
 }
 
 interface ColumnResolution {
@@ -639,6 +691,7 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
     const parsed = await parseSource(deps.parser, source, deps.turnScope);
     const tableOf = (index: number): Table | undefined => parsed.tables[index];
     let columnsOf: ((place: CellPlace) => readonly number[]) | undefined;
+    let allColumns: AllPriceColumns | undefined;
     if (input.priceColumns !== undefined && input.priceColumns.length > 0) {
       const resolved = resolveColumns(input.priceColumns, cells.items, tableOf);
       if (resolved.unknown.length > 0) {
@@ -648,7 +701,8 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
       columnsOf = (place) => resolved.byTable.get(place.table) ?? place.cols;
     } else if (input.allPriceColumns === true) {
       const all = resolveAllPriceColumns(cells.items, tableOf);
-      columnsOf = (place) => all.get(place.table) ?? place.cols;
+      allColumns = all;
+      columnsOf = (place) => all.byTable.get(place.table) ?? place.cols;
     }
     const plan = planEdits(input, cells.items, tableOf, columnsOf);
     // Позиции по координатам: чтобы пропуск сервиса назвать позицией, а не номером строки.
@@ -725,7 +779,9 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
           ...summary,
           status: 'nothing_changed' as const,
           delivered: false,
-          message: 'Ни одна ячейка не изменена, файл не отправлен: причины в skipped.',
+          message:
+            'Ни одна ячейка не изменена, файл не отправлен: причины в skipped.' +
+            allColumnsNote(allColumns),
         };
       }
       const requesterThread =
@@ -765,6 +821,8 @@ export const editPricesInSourceFile = defineTool<EditInput, EditOutput, PricesDe
           `${skipped.length}. В итоговом ответе скажи сам: сколько ячеек изменено и сколько ` +
           'пропущено, что исходный файл на диске не менялся, цены в базу не попали и внести их ' +
           `нужно самому.${warnings.map((text) => ` ${text}`).join('')}` +
+          // Столбцы названы: сотрудник видит, что пересчитано, а что оставлено как есть.
+          allColumnsNote(allColumns) +
           (edited.convertedFrom === undefined ? '' : ` ${CONVERTED_PPT_NOTE}`),
       };
     } finally {

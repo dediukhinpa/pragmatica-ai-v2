@@ -1,0 +1,83 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -123,6 +123,8 @@
+    * искала: …» - слова словаря, без значений базы.
+    */
+   searchedWords?: string | undefined;
++  /** Запрос модели не использован: поиск шёл по названиям позиций (жалоба 10, ревью .72). */
++  queryNote?: string | undefined;
+   /** Ничего не найдено: в базе есть похожие категории - возможно опечатка (patch-178). */
+   didYouMeanValues?: string[] | undefined;
+ }
+@@ -135,6 +137,7 @@
+   excludedInactive: z.number().int().positive().optional(),
+   references: z.array(z.object({ documentId: z.string(), snippet: z.string() })),
+   searchedWords: z.string().optional(),
++  queryNote: z.string().optional(),
+   didYouMeanValues: z.array(z.string()).optional(),
+ });
+ 
+@@ -1035,14 +1038,25 @@
+  * слабее) и документы базы знаний как подсказки. Поставщик со статусом «не работаем»
+  * сохраняется в результате с этим статусом (шорт-лист его исключит), в ответе - счётчик.
+  */
+-/** Слова запроса, которых нет ни в одной позиции заявки (значимые, по основе слова). */
++/** Сокращение или код с цифрой, которое значимым словом не считается: ПНД, LED, А4, 3D. */
++const SHORT_CODE = /^(?:[\p{Lu}]{2,5}|(?=.*\d)(?=.*\p{L})[\p{L}\p{N}]{2,5})$/u;
++
++/**
++ * Слова запроса, которых нет ни в одной позиции заявки (значимые, по основе слова). Короткие
++ * сокращения и коды (ПНД, LED, А4) тоже считаются: слово короче значимого теряться не должно.
++ */
+ function newQueryWords(request: PurchaseRequest, query: string): string[] {
+   return query
+     .split(/[^\p{L}\p{N}]+/u)
+-    .filter((word) => significantProductTokens(word).length > 0)
++    .filter((word) => significantProductTokens(word).length > 0 || SHORT_CODE.test(word))
+     .filter((word) => !request.items.some((item) => sharesProductWord(item.name, word)));
+ }
+ 
++/** Запрос модели не использован: сообщает инструмент, чтобы ответ не ссылался на запрос. */
++const QUERY_NOT_USED_NOTE =
++  'Запрос модели не использован: поиск шёл по названиям позиций заявки. В ответе не пиши ' +
++  '«искал по вашему запросу».';
++
+ /**
+  * Жалоба 10 (.72): состав кандидатов не должен зависеть от запроса модели. Первый поиск идёт
+  * только по названиям позиций: query без новых значимых слов игнорируется. Query с новыми
+@@ -1053,6 +1067,7 @@
+   input: KnowledgeSearchInput,
+   deps: OrderCalcDeps,
+   context: ToolContext,
++  note: { ignored: boolean },
+ ): Promise<KnowledgeSearchInput> {
+   if (input.query === undefined || input.query.trim() === '') return input;
+   const request = await deps.requests.get(input.requestId);
+@@ -1066,6 +1081,7 @@
+   }
+   if (said.length > 0) return { ...input, withNames: true };
+   deps.log?.('search_query_ignored', { newWords: fresh.length, said: said.length });
++  note.ignored = true;
+   const { query: _ignored, ...rest } = input;
+   return rest;
+ }
+@@ -1077,7 +1093,8 @@
+     context: ToolContext,
+     options: KnowledgeSearchOptions = {},
+   ): Promise<SearchOutput> {
+-    input = await withEmployeeWordsOnly(input, deps, context);
++    const queryUse = { ignored: false };
++    input = await withEmployeeWordsOnly(input, deps, context, queryUse);
+     const resultLimit = options.resultLimit ?? SOURCE_RESULT_LIMIT;
+     const hints = new Map<string, string>();
+     // Закрытый Telegram-канал опрашивается параллельно с базой (этап 216) и пишет свою запись
+@@ -1461,7 +1478,8 @@
+     try {
+       const output = await withSimilarCategories(await knowledge, input, deps);
+       const { searchedWords } = groupNote;
+-      return searchedWords === undefined ? output : { ...output, searchedWords };
++      const noted = queryUse.ignored ? { ...output, queryNote: QUERY_NOT_USED_NOTE } : output;
++      return searchedWords === undefined ? noted : { ...noted, searchedWords };
+     } finally {
+       await telegram;
+     }
