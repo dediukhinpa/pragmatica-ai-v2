@@ -54,6 +54,9 @@ export async function threadMessageCount(
  * Оставить в треде от этого хода одну реплику сотрудника (первую) и последний ответ бота;
  * `finalText` (текст, который реально ушёл сотруднику вместо ответа модели) заменяет текст
  * этого ответа. Возвращает true, если тред приведён к виду «реплика + один ответ».
+ * При приостановке (`suspended`) ход кончился вопросом сотруднику, а не ответом: все ответы бота
+ * с начала хода (подделки) убираются, остаётся одна реплика сотрудника. Приостановка остаётся
+ * в записи треда как была.
  * Сбой хранилища ход не ломает: false, запись остаётся как была.
  */
 export async function pruneTurnReplies(
@@ -61,6 +64,7 @@ export async function pruneTurnReplies(
   threadId: string,
   startCount: number | null,
   finalText?: string,
+  suspended = false,
 ): Promise<boolean> {
   if (startCount === null) return false;
   try {
@@ -73,8 +77,9 @@ export async function pruneTurnReplies(
     const firstUser = turn.findIndex((message) => message.role === USER_ROLE);
     const lastAgent = turn.map((message) => message.role).lastIndexOf(AGENT_ROLE);
     if (lastAgent < 0) return false;
+    const keepAgent = suspended ? -1 : lastAgent;
     const kept = turn.flatMap((message, at) => {
-      if (at === lastAgent) {
+      if (at === keepAgent) {
         const text = finalText === undefined ? message.text : finalText;
         return [{ ...message, text }];
       }

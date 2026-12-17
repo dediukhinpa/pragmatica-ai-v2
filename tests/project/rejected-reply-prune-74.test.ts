@@ -1,6 +1,11 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { defineTool, type AgentDeclaration, type AnyToolDefinition } from '@business-ai/core';
+import {
+  ToolSuspension,
+  defineTool,
+  type AgentDeclaration,
+  type AnyToolDefinition,
+} from '@business-ai/core';
 import { callTool, say, scriptedRuntime } from '@business-ai/testing';
 import {
   REJECTED_PRUNE_FAILED_EVENT,
@@ -35,10 +40,23 @@ const readThing = defineTool<{ id: string }, { status: string }, unknown>({
     return { status: 'ok' };
   },
 });
+const askEmployee = defineTool<{ q: string }, { never: string }, unknown>({
+  name: 'askEmployee',
+  description: 'Спросить сотрудника',
+  inputSchema: z.object({ q: z.string() }),
+  outputSchema: z.object({ never: z.string() }),
+  async execute(input) {
+    throw new ToolSuspension(`ждём ответ: ${input.q}`);
+  },
+});
+const ask = callTool('q', 'askEmployee', { q: 'какой номер?' });
 const declaration: AgentDeclaration = withToolCallNotes({
   id: 'prune-agent',
   prompt: 'Тест',
-  tools: [readThing as unknown as AnyToolDefinition],
+  tools: [
+    readThing as unknown as AnyToolDefinition,
+    askEmployee as unknown as AnyToolDefinition,
+  ],
   validators: [],
   model: MODEL_ALIAS,
 });
@@ -114,6 +132,50 @@ describe('история треда после пойманных поддело
       'user: заполни шаблон',
       `agent: ${REAL}`,
     ]);
+  });
+
+  test('run: подделка, затем вопрос сотруднику - в треде её нет, resume работает', async () => {
+    const { runtime, spec } = scriptedRuntime(declaration, {}, [
+      say(OLD_ANSWER),
+      say(PROMISE_1),
+      ask,
+      say(REAL),
+    ]);
+    await runtime.run(spec, THREAD, 'привет');
+    const result = await runtime.run(spec, THREAD, 'заполни шаблон');
+    expect(result.status).toBe('suspended');
+    const texts = await textsOf(runtime);
+    expect(texts.join('|')).not.toContain(PROMISE_1);
+    expect(texts.slice(0, 3)).toEqual([
+      'user: привет',
+      `agent: ${OLD_ANSWER}`,
+      'user: заполни шаблон',
+    ]);
+    expect(texts).toHaveLength(3);
+    const threads = Reflect.get(Object(runtime), 'threads') as {
+      load(id: string): Promise<{ suspension?: unknown } | null>;
+    };
+    expect((await threads.load(THREAD))?.suspension).toBeDefined();
+    const resumed = await runtime.resume(THREAD, '2');
+    expect(resumed.output).toBe(REAL);
+    expect((await textsOf(runtime)).join('|')).not.toContain(PROMISE_1);
+  });
+
+  test('stream: подделка, затем вопрос сотруднику - то же', async () => {
+    const { runtime, spec } = scriptedRuntime(declaration, {}, [
+      say(OLD_ANSWER),
+      say(PROMISE_1),
+      ask,
+      say(REAL),
+    ]);
+    await runtime.run(spec, THREAD, 'привет');
+    let status = '';
+    for await (const event of runtime.stream(spec, THREAD, 'заполни шаблон')) {
+      if (event.type === 'done') status = event.result.status;
+    }
+    expect(status).toBe('suspended');
+    expect((await textsOf(runtime)).join('|')).not.toContain(PROMISE_1);
+    expect((await runtime.resume(THREAD, '2')).output).toBe(REAL);
   });
 
   test('ход без подделки: тред не трогается', async () => {

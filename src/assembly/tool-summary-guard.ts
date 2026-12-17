@@ -862,8 +862,9 @@ async function forgetRejected(
   threadId: string,
   startCount: number | null,
   finalText?: string,
+  suspended = false,
 ): Promise<void> {
-  const done = await pruneTurnReplies(runtime, threadId, startCount, finalText);
+  const done = await pruneTurnReplies(runtime, threadId, startCount, finalText, suspended);
   if (done) return;
   try {
     current.log?.(REJECTED_PRUNE_FAILED_EVENT, { agent: spec.id });
