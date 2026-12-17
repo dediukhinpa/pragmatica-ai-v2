@@ -255,7 +255,7 @@ describe('sendTemplateFile: фото каталога по умолчанию', 
 describe('промпт', () => {
   test('фото из каталога по умолчанию и привязка по названию описаны', () => {
     expect(SITE_EXPORT_PROMPT).toContain('Фото из каталога идут по умолчанию');
-    expect(SITE_EXPORT_PROMPT).toContain('по названию позиции');
+    expect(SITE_EXPORT_PROMPT).toContain('по координатам');
   });
 });
 

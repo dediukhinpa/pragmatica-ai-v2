@@ -182,7 +182,7 @@ export async function runCatalogProbe(
   let byName = 0;
   const notFound: string[] = [];
   for (const [key] of unique) {
-    const first = plan.perKey.get(key)?.find((candidate) => candidate.via !== 'gallery');
+    const first = plan.perKey.get(key)?.[0];
     if (first === undefined) notFound.push(key);
     else if (first.via === 'sku') bySku += 1;
     else byName += 1;
@@ -212,7 +212,7 @@ async function writeSamples(
 ): Promise<void> {
   let number = 0;
   for (const [key, list] of perKey) {
-    const first = list.find((candidate) => candidate.via !== 'gallery');
+    const first = list[0];
     if (first === undefined) continue;
     number += 1;
     if (number > SAMPLES_SHOWN) break;

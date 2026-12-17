@@ -9,6 +9,8 @@ documents	POST	/docx/minpromtorg-fetch	route
 documents	POST	/docx/minpromtorg-index	route
 documents	POST	/docx/pages	route
 documents	POST	/docx/party-block	route
+documents	POST	/docx/pdf-crop	route
+documents	POST	/docx/pdf-layout	route
 documents	POST	/docx/remove-seal	route
 documents	POST	/docx/replace-signatory	route
 documents	POST	/docx/signature-block	route

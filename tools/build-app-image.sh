@@ -357,6 +357,16 @@ label_args() {
 
 build_image() {
   local args=() dirty
+  # Готовый локальный образ (BAI_PREBUILT_IMAGE, собран из нужной ревизии заранее): сборка не
+  # повторяется, образ получает имя версии, дальше - публикация и подпись как обычно.
+  if [[ -n "${BAI_PREBUILT_IMAGE:-}" ]]; then
+    docker image inspect "$BAI_PREBUILT_IMAGE" >/dev/null 2>&1 \
+      || die "нет готового образа $BAI_PREBUILT_IMAGE"
+    docker tag "$BAI_PREBUILT_IMAGE" "$APP_TITLE:$VERSION" >>"$LOG_FILE" 2>&1 \
+      || die "docker tag $APP_TITLE:$VERSION"
+    log "взят готовый образ $BAI_PREBUILT_IMAGE как $APP_TITLE:$VERSION (сборка не повторялась)"
+    return 0
+  fi
   dirty="$(git -C "$PROJECT_DIR" status --porcelain -- "${CONTEXT_PATHS[@]}" | wc -l)"
   if ((dirty > 0)); then
     log "в рабочем дереве есть незакоммиченное ($dirty путей): в образ оно не попадёт"

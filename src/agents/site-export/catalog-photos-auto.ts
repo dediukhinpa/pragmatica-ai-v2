@@ -4,6 +4,7 @@ import { listChatFiles } from '../order-calc/chat-file-bytes';
 import type { SiteExportDeps } from './deps';
 import {
   collectCatalogPhotos,
+  distinctNames,
   itemKey,
   pdfNamesOf,
   sendCatalogZip,
@@ -17,13 +18,12 @@ import {
   photosSentThisTurn,
   type RowItem,
 } from './photo-rows';
-import { uniqueEntryNames } from './photo-zip';
 import { loadWorkbook, requireWorkbook, saveWorkbook, type LoadedWorkbook } from './template-store';
 
 /** Фото за один автоматический шаг: выше - нагрузка на чат и память (см. CATALOG_PHOTOS_MAX). */
 export const AUTO_PHOTOS_MAX = 120;
 /** Сколько позиций без фото называется в сообщении сотруднику. */
-const NOT_FOUND_LISTED_MAX = 10;
+const NOT_FOUND_LISTED_MAX = 100;
 
 /** Итог автоматической выдачи фото каталога вместе с файлом шаблона. */
 export interface AutoPhotosOutcome {
@@ -129,7 +129,7 @@ export async function autoCatalogPhotos(
     // Объединённый архив: одни и те же имена из разных каталогов получают суффикс.
     const found = runs.flatMap((run) => run.found);
     const files = runs.flatMap((run) => run.files);
-    const names = uniqueEntryNames(files.map((file) => file.name));
+    const names = distinctNames(files);
     let cursor = 0;
     for (const entry of found) {
       for (const photo of entry.photos) {

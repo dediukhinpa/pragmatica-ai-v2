@@ -13,7 +13,7 @@ import logging
 import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -58,6 +58,12 @@ from pragmatika_documents.docx_amend import (
 )
 from pragmatika_documents.docx_appendix import extract_appendix
 from pragmatika_documents.docx_pages import document_pages
+from pragmatika_documents.pdf_layout import (
+    PdfLayoutError,
+    Region,
+    pdf_crop,
+    pdf_layout,
+)
 from pragmatika_documents.docx_seal import remove_supplier_seal
 from pragmatika_documents.docx_signature_block import SignatureParty, add_signature_block
 from pragmatika_documents.docx_signatory import SignatoryForms, replace_signatory
@@ -92,6 +98,9 @@ ROUTE_REMOVE_SEAL = "/docx/remove-seal"
 ROUTE_SIGNATURE_BLOCK = "/docx/signature-block"
 ROUTE_CLASSIFY = "/docx/classify"
 ROUTE_PAGES = "/docx/pages"
+# Раскладка страниц PDF-каталога и вырезка областей страницы под фото товаров (задача .63).
+ROUTE_PDF_LAYOUT = "/docx/pdf-layout"
+ROUTE_PDF_CROP = "/docx/pdf-crop"
 # Префикс общий с остальными проектными ручками: по нему их отличают проверки выкатки.
 ROUTE_PRICE_COLUMN = "/docx/xlsx-price-column"
 # Забор реестра Минпромторга с источника и разбор в индекс по ИНН (суточная задача).
@@ -113,6 +122,8 @@ DOCX_ROUTES = (
     ROUTE_SIGNATURE_BLOCK,
     ROUTE_CLASSIFY,
     ROUTE_PAGES,
+    ROUTE_PDF_LAYOUT,
+    ROUTE_PDF_CROP,
     ROUTE_PRICE_COLUMN,
     ROUTE_MINPROMTORG_FETCH,
     ROUTE_MINPROMTORG_INDEX,
@@ -133,6 +144,7 @@ MAX_PRICE_FACTOR = 100
 # Пределы запроса новых ручек; смысл значений проверяют сами операции.
 MAX_SPEC_LINES = 500
 MAX_FORM_VALUES = 300
+MAX_CROP_REGIONS = 400
 MAX_PARAM_CHARS = 4000
 # Параметры /docx/spec-refill, которые без изменений переходят в данные новой сделки.
 DEAL_PARAMS = {
@@ -280,6 +292,44 @@ class PagesRequest(PagesParams):
     content_base64: str
 
 
+class PdfLayoutParams(BaseModel):
+    """Параметры /docx/pdf-layout без файла: имя нужно лишь для журнала."""
+
+    file_name: str = ""
+
+
+class PdfLayoutRequest(PdfLayoutParams):
+    """Тело /docx/pdf-layout: PDF в base64."""
+
+    content_base64: str
+
+
+class CropRegionModel(BaseModel):
+    """Область страницы: пункты PDF, начало слева сверху."""
+
+    id: str = Field(min_length=1, max_length=80)
+    page: int = Field(ge=1)
+    x0: float
+    top: float
+    x1: float
+    bottom: float
+
+
+class PdfCropParams(BaseModel):
+    """Параметры /docx/pdf-crop: области и обрезка светлой подложки."""
+
+    file_name: str = ""
+    regions: list[CropRegionModel] = Field(max_length=MAX_CROP_REGIONS)
+    trim: bool = True
+    format: Literal["png", "jpeg"] = "png"
+
+
+class PdfCropRequest(PdfCropParams):
+    """Тело /docx/pdf-crop: PDF в base64 и области."""
+
+    content_base64: str
+
+
 class PriceColumnParams(BaseModel):
     """Параметры колонки «цена × коэффициент»: имя файла, заголовок и коэффициент."""
 
@@ -420,6 +470,69 @@ def decode_docx(content_base64: str) -> bytes:
         return base64.b64decode(content_base64, validate=True)
     except ValueError as exc:
         raise AmendError(ERR_BAD_REQUEST, "content_base64 не является base64") from exc
+
+
+PDF_MAGIC = b"%PDF-"
+ERR_NOT_PDF = "unsupported_format"
+ERR_PDF_UNREADABLE = "conversion_failed"
+ERR_CROPS_TOO_LARGE = "crops_too_large"
+# Коды отказов вырезки из контракта: остальные причины PdfLayoutError - `bad_request`.
+CROP_REFUSAL_CODES = (ERR_PDF_UNREADABLE, ERR_CROPS_TOO_LARGE)
+
+
+def _require_pdf(data: bytes) -> None:
+    """Принимается только PDF: по сигнатуре в начале файла (допускается мусор до 1024 байт)."""
+    if PDF_MAGIC not in data[:1024]:
+        raise AmendError(ERR_NOT_PDF, "ожидается PDF")
+
+
+def layout_response(data: bytes) -> dict[str, Any]:
+    """Раскладка страниц PDF; отказы разбора - коды `AmendError` (422)."""
+    _require_pdf(data)
+    try:
+        return pdf_layout(data)
+    except PdfLayoutError as exc:
+        raise AmendError(ERR_PDF_UNREADABLE, str(exc)) from exc
+
+
+def crop_response(
+    data: bytes, regions: list[Any], trim: bool, image_format: str = "png"
+) -> dict[str, Any]:
+    """Вырезка областей: `{crops: [{id, status, mime_type, content_base64, ...}]}`."""
+    _require_pdf(data)
+    try:
+        crops = pdf_crop(
+            data,
+            [Region(r.id, r.page, r.x0, r.top, r.x1, r.bottom) for r in regions],
+            trim=trim,
+            image_format=image_format,
+        )
+    except PdfLayoutError as exc:
+        # Код отказа модуля уходит как есть, если он из контракта; остальное - плохой запрос.
+        code = str(exc.args[0]) if exc.args else ERR_BAD_REQUEST
+        if code not in CROP_REFUSAL_CODES:
+            code = ERR_BAD_REQUEST
+        raise AmendError(code, str(exc)) from exc
+    return {
+        "crops": [
+            {
+                "id": crop.region_id,
+                "status": crop.status,
+                **(
+                    {
+                        "mime_type": crop.mime_type,
+                        "content_base64": base64.b64encode(crop.content).decode("ascii"),
+                        "width": crop.width,
+                        "height": crop.height,
+                        "dpi": crop.dpi,
+                    }
+                    if crop.status == "ok"
+                    else {"reason": crop.reason}
+                ),
+            }
+            for crop in crops
+        ]
+    }
 
 
 def _stem(file_name: str) -> str:
@@ -680,6 +793,35 @@ def register_docx_routes(
 
         return await _guarded(
             file_route(request, PagesRequest, PagesParams, decode_docx, run, gate)
+        )
+
+    @app.post(ROUTE_PDF_LAYOUT)
+    async def pdf_layout_route(request: Request) -> Response:
+        """Раскладка страниц PDF: строки текста и рамки картинок с координатами.
+
+        Ответ `{page_count, pages: [{number, width, height, lines, images}], truncated}`.
+        Отказ: 422 `{"detail": {"error": "<код>"}}`. Схема: `CONTRACT-63.md`.
+        """
+
+        def run(data: Source, _body: PdfLayoutParams, _sink: BinaryIO | None) -> dict[str, Any]:
+            return layout_response(read_all(data))
+
+        return await _guarded(
+            file_route(request, PdfLayoutRequest, PdfLayoutParams, decode_docx, run, gate)
+        )
+
+    @app.post(ROUTE_PDF_CROP)
+    async def pdf_crop_route(request: Request) -> Response:
+        """Вырезает заданные области страниц PDF в PNG (разрешение не выше родного).
+
+        Ответ `{crops: [{id, status, ...}]}`. Схема: `CONTRACT-63.md`.
+        """
+
+        def run(data: Source, body: PdfCropParams, _sink: BinaryIO | None) -> dict[str, Any]:
+            return crop_response(read_all(data), body.regions, body.trim, body.format)
+
+        return await _guarded(
+            file_route(request, PdfCropRequest, PdfCropParams, decode_docx, run, gate)
         )
 
     @app.post(ROUTE_APPENDIX)
