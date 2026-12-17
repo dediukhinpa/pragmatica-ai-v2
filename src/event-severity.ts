@@ -267,6 +267,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Итог сверки вида изделия с категориями поставщика (16.12): сколько строк убрано и оставлено
   // без подтверждения; только числа, текста карточек нет.
   row_kind_verdicts: 'info',
+  row_kind_unknown: 'info',
   // Прямой маршрут тредов (patch-145, MODEL_DIRECT_ROUTE_THREADS): тред в списке, а маршрута
   // страниц нет - основной шлюз; эхо ключа не совпало - переспрос, затем прежний путь треда.
   model_direct_route_unavailable: 'warning',

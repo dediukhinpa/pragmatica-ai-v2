@@ -550,8 +550,8 @@ describe('обогащение карточек базы: страницы дл�
       await build(h);
       expect((await entryOf(h))?.webEnrichment?.match).toBe('inn');
       const failed = h.logged.filter((item) => item.event === 'contact_autosave_failed');
-      // Имя класса ошибки, без её текста: в тексте могут быть данные.
-      expect(failed.map((item) => item.fields)).toEqual([{ code: 'DomainError' }]);
+      // Код доменной ошибки, без её текста: в тексте могут быть данные.
+      expect(failed.map((item) => item.fields)).toEqual([{ code: 'conflict' }]);
     }
   });
 });

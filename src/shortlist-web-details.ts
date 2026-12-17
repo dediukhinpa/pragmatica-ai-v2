@@ -38,6 +38,7 @@ import {
   type WebDetailKind,
 } from './kit/domain/shortlist-web-details';
 import { isMarketplaceSite } from './kit/domain/marketplace-sites';
+import { otherMaterial } from './kit/domain/product-related';
 import { isPortalHost } from './kit/domain/supplier-registry';
 import { homeVerdict } from './kit/domain/site-stub-page';
 import type { SupplierDigestScheme } from './kit/ports/supplier-digest-scheme';
@@ -235,6 +236,32 @@ interface Need {
   subjects: readonly QuoteSubject[];
   /** Номер артикула строки, чьё описание ищется (вид `article`, patch-163). */
   article?: number | undefined;
+}
+
+/** Виды цитат о самом товаре: к ним применяется сверка материала с позицией заявки. */
+const PRODUCT_QUOTE_KINDS: ReadonlySet<WebDetail['kind']> = new Set([
+  'stock',
+  'contract',
+  'article',
+  'product',
+]);
+
+/**
+ * Цитаты о товаре без тех, где назван другой материал, чем в позиции («керамические кружки»,
+ * а цитата про пластиковые): такая цитата не про заявленный товар (страница сайта описывает
+ * много товаров). Цитата без материала, с несколькими материалами или позиция без материала
+ * остаются: сомнение - показать. Условия заказа и срок сверке не подлежат.
+ */
+export function sameMaterialDetails(
+  details: readonly WebDetail[],
+  products: readonly string[],
+): WebDetail[] {
+  if (products.length === 0) return [...details];
+  return details.filter(
+    (detail) =>
+      !PRODUCT_QUOTE_KINDS.has(detail.kind) ||
+      !products.every((product) => otherMaterial(product, detail.quote)),
+  );
 }
 
 /** Поставщик, которому не хватает сведений. */
@@ -1385,7 +1412,7 @@ export function createShortlistWebDetails(
         !parked.has(entry.supplierId) || !entry.supplierId.startsWith(EXTERNAL_SUPPLIER_PREFIX),
     );
     return kept.map((entry) => {
-      const details = found.get(entry.supplierId) ?? [];
+      const details = sameMaterialDetails(found.get(entry.supplierId) ?? [], wanted.products);
       const reason = entry.unchecked ?? unchecked.get(entry.supplierId);
       const block = blocked.get(entry.supplierId);
       return {

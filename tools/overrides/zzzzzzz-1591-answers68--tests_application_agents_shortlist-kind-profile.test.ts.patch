@@ -1,0 +1,15 @@
+--- tests/application/agents/shortlist-kind-profile.test.ts
++++ tests/application/agents/shortlist-kind-profile.test.ts
+@@ -99,7 +99,11 @@
+     expect(kept.map((entry) => [entry.row.supplierId, entry.grade, entry.unverified])).toEqual([
+       ['modern', 'analog', true],
+     ]);
+-    expect(logged).toEqual([['row_kind_verdicts', { contradicted: 2, unknown: 1 }]]);
++    // Причина «не проверен» названа кодом и поставщиком: категории общие («трикотаж»), не пустые.
++    expect(logged).toEqual([
++      ['row_kind_verdicts', { contradicted: 2, unknown: 1 }],
++      ['row_kind_unknown', { supplierId: 'modern', reason: 'categories_unrelated' }],
++    ]);
+   });
+ 
+   test('категория называет изделие: «тот же товар» остаётся у четырёх поставщиков', async () => {
