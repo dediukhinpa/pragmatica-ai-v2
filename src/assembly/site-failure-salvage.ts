@@ -37,7 +37,26 @@ export async function transferredRows(
     // Пары «источник -> строка книги» - только то, что перенесено; `rows` ещё хранит строки,
     // дозаполненные fillTemplateRows, поэтому берётся лишь когда пар нет (прежний учёт).
     if (attempt.pairs.length > 0) return new Set(attempt.pairs.map(([, row]) => row)).size;
+    // Вызов переноса был, но ничего не записал (пар и строк источника нет): перенесено 0, а
+    // строки в `rows` - дозаполнение fillTemplateRows. Запись старого формата без пар - по rows.
+    if (attempt.sourceRows.length === 0 && attempt.lastCall !== undefined) return 0;
     return new Set(attempt.rows).size;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Сколько разных строк книги записано в попытке всего: перенос и дозаполнение
+ * (fillTemplateRows). Для текстов «позиций в файле», где важен весь файл, а не перенос.
+ */
+export async function fileRows(deps: SiteExportDeps, workbookId: string): Promise<number | null> {
+  try {
+    const attempt = await readTransferAttempt(deps, workbookId);
+    if (attempt === null) return null;
+    const rows = new Set<number>(attempt.rows);
+    for (const [, row] of attempt.pairs) rows.add(row);
+    return rows.size;
   } catch {
     return null;
   }
@@ -67,7 +86,7 @@ async function salvageSiteBook(deps: SiteExportDeps, threadId: string): Promise<
     { name: fileName, mimeType: WORKBOOK_MIME, content: loaded.bytes },
     `site-template-salvage:${id}:${loaded.record.revision}`,
   );
-  const rows = await transferredRows(deps, id);
+  const rows = await fileRows(deps, id);
   const count = rows === null ? '' : ` (позиций в нём: ${rows})`;
   return {
     outcome: 'file_sent',
@@ -120,11 +139,12 @@ async function budgetFinalSite(deps: SiteExportDeps, threadId: string): Promise<
   }
   const tally = transferTallyOf(id);
   const rows = await transferredRows(deps, id);
+  const inFile = await fileRows(deps, id);
   const counts =
     tally === undefined
-      ? rows === null
+      ? inFile === null
         ? ''
-        : ` В файле позиций: ${rows}.`
+        : ` В файле позиций: ${inFile}.`
       : transferCounts(tally, rows);
   return {
     outcome: alreadySent ? 'file_already_sent' : 'file_sent',

@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { transferredRows } from '../../src/assembly/site-failure-salvage';
+import { mismatchOf } from '../../src/assembly/final-numbers-guard';
+import { writeTransferAttempt } from '../../src/agents/site-export/photo-rows';
+import {
+  noteTransfer,
+  resetTransferTally,
+  transferTallyOf,
+} from '../../src/assembly/site-budget-guard';
+import { fileRows, transferredRows } from '../../src/assembly/site-failure-salvage';
 import type { DocumentParser, ParsedDocument } from '@business-ai/core';
 import { fillTemplateRows } from '../../src/agents/site-export/fill-template-rows';
 import { prepareCleanTemplate } from '../../src/agents/site-export/prepare-clean-template';
@@ -197,7 +204,6 @@ async function withExamples() {
 const FIRST_FILL_ROWS = ['Набор Дополнительный 1', 'Набор Дополнительный 2'];
 const PORTION_END = 14;
 const PARTIAL_START = 9;
-const PARTIAL_START_ROW = 12;
 const MOVED_SMALL = 6;
 
 describe('transferredRows: число строк, перенесённых из источника', () => {
@@ -212,7 +218,6 @@ describe('transferredRows: число строк, перенесённых из 
     await transfer({ headerRows: H, lastRow: PORTION_END });
     await transfer({ headerRows: H, firstRow: PARTIAL_START });
     expect(await transferredRows(world.deps, workbookId)).toBe(SETS);
-    expect(PARTIAL_START_ROW).toBeGreaterThan(0);
   });
 
   test('продолжение порциями: 7-14, затем с 15', async () => {
@@ -244,5 +249,57 @@ describe('transferredRows: число строк, перенесённых из 
       world.ctxOf('op-fill'),
     );
     expect(await transferredRows(world.deps, workbookId)).toBe(MOVED_SMALL);
+  });
+});
+
+describe('перенос ничего не записал, строки дописал fillTemplateRows', () => {
+  const FILLED_ROWS = [15, 16];
+  const FILL_COUNT = 2;
+  const FILE_ROWS_AFTER_FILL = 8;
+  const IN_FILE_TEXT = 'В файле 8 позиций.';
+
+  test('пар нет, вызов переноса был: перенесено 0, в файле 2', async () => {
+    const world = await buildTemplateWorld();
+    await writeTransferAttempt(world.deps, 'wb-zero', {
+      turnNumber: 1,
+      source: 'прайс.xlsx#0',
+      attempt: 1,
+      rows: FILLED_ROWS,
+      sourceRows: [],
+      pairs: [],
+      coverage: [],
+      lastCall: { first: 7, last: 14 },
+    });
+    expect(await transferredRows(world.deps, 'wb-zero')).toBe(0);
+    expect(await fileRows(world.deps, 'wb-zero')).toBe(FILL_COUNT);
+  });
+
+  test('6 перенесено + 2 дозаполнено: в файле 8, перенесено 6', async () => {
+    const { world, workbookId, transfer } = await setup();
+    await transfer({ headerRows: H, lastRow: PORTION_END });
+    await fillTemplateRows.execute(
+      {
+        workbookId,
+        requestedByEmployee: false,
+        confirmedByEmployee: false,
+        overwrite: false,
+        stampManager: true,
+        items: FIRST_FILL_ROWS.map((value) => ({ cells: [{ column: 'Название', value }] })),
+      },
+      world.deps,
+      world.ctxOf('op-fill'),
+    );
+    expect(await transferredRows(world.deps, workbookId)).toBe(MOVED_SMALL);
+    expect(await fileRows(world.deps, workbookId)).toBe(FILE_ROWS_AFTER_FILL);
+  });
+
+  test('верное «в файле 8 позиций» при 6+2 не заменяется сверкой', () => {
+    resetTransferTally();
+    noteTransfer('wb-x', { rowsRead: 6, rowsTransferred: 6, rowsNotTransferred: 0 });
+    const tally = transferTallyOf('wb-x');
+    if (tally === undefined) throw new Error('нет журнала');
+    expect(mismatchOf(IN_FILE_TEXT, tally, 0, MOVED_SMALL)).toBeUndefined();
+    expect(mismatchOf('Перенесено 6 из 6 строк. В файле 8 позиций.', tally, 0, MOVED_SMALL))
+      .toBeUndefined();
   });
 });
