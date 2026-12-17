@@ -23,12 +23,12 @@
 +
 +/**
 + * Основа имени файла по артикулу или `undefined`: артикул пуст или не годится для имени файла
-+ * либо это штрихкод (тогда имя берётся по названию). Дефисы и пробелы не убираются: в штрихкоде
-+ * их нет, значит «104-10100» - артикул.
++ * либо это штрихкод (тогда имя берётся по названию). Пробелы перед проверкой убираются («4 610 093 055 793»), дефисы
++ * нет: в штрихкоде их нет, значит «104-10100» - артикул.
 + */
 +export function articleBaseOf(sku: string | undefined): string | undefined {
 +  const raw = (sku ?? '').trim();
-+  if (raw === '' || isBarcode(raw)) return undefined;
++  if (raw === '' || isBarcode(raw.replace(/\s+/g, ''))) return undefined;
 +  const base = sanitizePhotoBase(raw);
 +  return base === '' ? undefined : base;
 +}

@@ -88,7 +88,8 @@ describe('имя фото по артикулу на пути вырезки', (
     // 8 цифр с неверной контрольной цифрой - артикул, с верной (EAN-8) - штрихкод.
     expect(articleBaseOf('12345678')).toBe('12345678');
     expect(articleBaseOf('96385074')).toBeUndefined();
-    expect(articleBaseOf('4 610 093 055 793')).toBe('4_610_093_055_793');
+    expect(articleBaseOf('4 610 093 055 793')).toBeUndefined();
+    expect(articleBaseOf('4610-0930-55793')).toBe('4610-0930-55793');
     expect(articleBaseOf('  ')).toBeUndefined();
   });
 
@@ -152,5 +153,38 @@ describe('артикул доходит до ZIP и колонки фото', ()
       '104-1010.jpg', 'Чайная пара «Орхидея».jpg', 'Чайная пара «Пион».jpg',
     ].sort());
     expect([...names].sort()).toEqual([...columns].sort());
+  });
+});
+
+describe('дубль артикула на пути инструмента', () => {
+  async function run(items: { sku?: string; name: string }[]) {
+    const world = await buildTemplateWorld();
+    world.deps.catalogImages = {
+      read: async () => ({ text: '', images: [] }),
+      cropByCaptions: cropByCaptionsOf(portOf()),
+    };
+    world.setChatFile('Каталог.pdf', new Uint8Array([1, 2, 3]));
+    return extractCatalogPhotos.execute({ items }, world.deps, world.ctx);
+  }
+
+  test('два товара с одним артикулом: вторая в «не найдено» с причиной, не молча', async () => {
+    const out = await run([
+      { sku: '104-1010', name: 'Чайная пара «Лилия»' },
+      { sku: '104-1010', name: 'Чайная пара «Орхидея»' },
+    ]);
+    expect(out.found.map((f) => f.photos[0]?.fileName)).toEqual(['104-1010.jpg']);
+    expect(out.notFound).toHaveLength(1);
+    expect(out.notFound[0]?.sku).toContain('Орхидея');
+    expect(out.notFound[0]?.reason).toContain('артикул совпадает с другим товаром');
+    expect(out.message).toContain('артикул совпадает с другим товаром');
+  });
+
+  test('тот же товар дважды под одним артикулом - не дубль', async () => {
+    const out = await run([
+      { sku: '104-1010', name: 'Чайная пара «Лилия»' },
+      { sku: '104-1010', name: 'Чайная пара «Лилия»' },
+    ]);
+    expect(out.found).toHaveLength(1);
+    expect(out.notFound).toHaveLength(0);
   });
 });
