@@ -33,6 +33,7 @@ import {
 } from './supplier-card-offer';
 import { requestLabel } from './request-title';
 import {
+  excludedLine,
   missingReminderLine,
   shortlistHeaderLines,
   shortlistTitleLines,
@@ -155,6 +156,10 @@ function buildChoiceParts(
     const empty: ChatMessage = {
       text: [
         ...shortlistTitleLines(label),
+        // Отказы сотрудника видны и при пустой выдаче: после «не подходят» список мог опустеть.
+        ...(proposal.excludedNames === undefined || proposal.excludedNames.length === 0
+          ? []
+          : [excludedLine(proposal.excludedNames)]),
         'Подходящих поставщиков не нашлось.',
         ...notes,
         'Уточните запрос (другие названия или артикулы) или пришлите поставщиков для запроса.',
