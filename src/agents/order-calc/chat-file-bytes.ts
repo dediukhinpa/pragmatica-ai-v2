@@ -23,7 +23,7 @@ export interface ChatFileInfo {
 
 /** Результат запроса байтов файла чата. */
 export type ChatFileBytes =
-  | { status: 'ok'; name: string; mime: string; bytes: Uint8Array }
+  | { status: 'ok'; name: string; mime: string; bytes: Uint8Array; sameNameFiles?: number }
   /** Чтение файлов чата не подключено (нет скачивания или реестра). */
   | { status: 'not_configured' }
   /** В чате нет подходящего файла (нет файлов вообще либо имя не совпало). */
@@ -58,6 +58,12 @@ export interface ChatFileSelector {
   index?: number | undefined;
   /** Расширение для выбора без имени (например, `.xlsx`): прочие файлы чата не считаются. */
   extension?: string | undefined;
+  /**
+   * Несколько файлов с одним и тем же именем - берётся новейший (последний присланный), а не
+   * «неоднозначно»: для прайса, который сотрудник прислал повторно. Разные имена по-прежнему
+   * неоднозначны.
+   */
+  newestOfSameName?: boolean | undefined;
 }
 
 /**
@@ -86,9 +92,14 @@ export async function readChatFileBytes(
   });
   if (matches.length === 0) return { status: 'not_found', available: all };
   // Без имени и номера берём только единственный подходящий файл: угадывать между двумя нельзя.
-  const [file] = matches;
+  const sameName =
+    selector.newestOfSameName === true &&
+    new Set(matches.map((item) => labelOf(item).toLowerCase())).size === 1;
+  const file = sameName ? matches[matches.length - 1] : matches[0];
   if (file === undefined) return { status: 'not_found', available: all };
-  if (matches.length > 1) return { status: 'ambiguous', candidates: matches.map(labelOf) };
+  if (matches.length > 1 && !sameName) {
+    return { status: 'ambiguous', candidates: matches.map(labelOf) };
+  }
   let bundle: AttachmentBundle | undefined;
   try {
     bundle = await deps.attachments.fetchAttachments({
@@ -111,6 +122,7 @@ export async function readChatFileBytes(
         name: downloaded.name,
         mime: downloaded.mime,
         bytes: downloaded.bytes,
+        ...(sameName ? { sameNameFiles: matches.length } : {}),
       };
     }
     const message =
