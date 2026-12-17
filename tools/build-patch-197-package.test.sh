@@ -779,10 +779,11 @@ head_case "в runbook подкоманда, которой нет в background-
 RB_MERGED='echo "docker exec pragmatika-app-1 bun run src/background-cli.ts crm-merged-map" \
   >>"$REPO/deploy/patch-197/OWNER-RUNBOOK.md"'
 head_case "из background-cli.ts пропала подкоманда crm-merged-map" \
-  "нет в HEAD:src/background-cli.ts: crm-merged-map" "$RB_MERGED; write_cli"
+  "нет в HEAD:src/background-cli.ts: crm-merged-map" "$RB_MERGED; write_cli $(echo $RB_CMDS)"
 head_case "подкоманда только в комментарии background-cli.ts" \
   "нет в HEAD:src/background-cli.ts: crm-merged-map" \
-  "$RB_MERGED; write_cli; echo '// crm-merged-map - позже' >>\"\$REPO/src/background-cli.ts\""
+  "$RB_MERGED; write_cli $(echo $RB_CMDS); \\
+   echo '// crm-merged-map - позже' >>\"\$REPO/src/background-cli.ts\""
 # Случай дописывает вызов и убирает точку входа.
 head_case "нет src/background-cli.ts" "в HEAD его нет" \
   "$RB_MERGED; rm \"\$REPO/src/background-cli.ts\""
