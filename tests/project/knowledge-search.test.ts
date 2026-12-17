@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { PgClient } from '@business-ai/adapters';
 import type { Embedder } from '@business-ai/core';
-import { ProjectKnowledgeSearch } from '../../src/adapters/knowledge-search';
+import {
+  ARCHIVE_SCORE_FACTOR,
+  isArchivePath,
+  KNOWLEDGE_SNIPPET_LENGTH,
+  ProjectKnowledgeSearch,
+} from '../../src/adapters/knowledge-search';
 
 /** Запрос, дошедший до заглушки БД. */
 interface Captured {
@@ -98,5 +103,90 @@ describe('ProjectKnowledgeSearch', () => {
     } as unknown as PgClient;
     const hits = await new ProjectKnowledgeSearch(db, embedder).search('цемент', 2);
     expect(hits).toHaveLength(2);
+  });
+
+  test('isArchivePath: каталог «Архив...» в любом месте пути, имя файла не считается', () => {
+    expect(isArchivePath('postavshchiki/Архив/Прайс 2023.xlsx')).toBe(true);
+    expect(isArchivePath('postavshchiki/Архив НЕ БРАТЬ/Прайс.pdf')).toBe(true);
+    expect(isArchivePath('a\\архив 2022\\x.pdf')).toBe(true);
+    expect(isArchivePath('a/ARCHIVE/x.pdf')).toBe(true);
+    expect(isArchivePath('postavshchiki/Прайс архив.xlsx')).toBe(false);
+    expect(isArchivePath('Архив.xlsx')).toBe(false);
+    expect(isArchivePath('postavshchiki/Прайс.xlsx')).toBe(false);
+    expect(isArchivePath(null)).toBe(false);
+  });
+
+  test('документы из папок Архив уходят вниз выдачи, но остаются в ней', async () => {
+    const hitRows = [
+      { document_id: 'old', snippet: 'Multitask 2 - 1900 р', score: '0.9' },
+      { document_id: 'old2', snippet: 'Multitask 2 - 1800 р', score: '0.8' },
+      { document_id: 'fresh', snippet: 'Multitask 2 - 2125 р', score: '0.6' },
+    ];
+    const db = {
+      query: async (sql: string) =>
+        sql.includes('FROM knowledge_chunks')
+          ? [
+              { document_id: 'old', source: 'prais/Архив/Прайс.pdf' },
+              { document_id: 'old2', source: 'prais/Архив НЕ БРАТЬ/Прайс.pdf' },
+              { document_id: 'fresh', source: 'prais/Прайс.pdf' },
+            ]
+          : hitRows,
+    } as unknown as PgClient;
+    const hits = await new ProjectKnowledgeSearch(db, embedder).search('multitask', 3);
+    expect(hits.map((hit) => hit.documentId)).toEqual(['fresh', 'old', 'old2']);
+    expect(hits[1]?.score).toBeCloseTo(0.9 * ARCHIVE_SCORE_FACTOR);
+  });
+
+  test('архивный документ с высоким счётом не вытесняет свежий из limit', async () => {
+    const db = {
+      query: async (sql: string) =>
+        sql.includes('FROM knowledge_chunks')
+          ? [{ document_id: 'old', source: 'Архив/Прайс.pdf' }]
+          : [
+              { document_id: 'old', snippet: 'x', score: 0.9 },
+              { document_id: 'new', snippet: 'y', score: 0.6 },
+            ],
+    } as unknown as PgClient;
+    const hits = await new ProjectKnowledgeSearch(db, embedder).search('q', 1);
+    expect(hits.map((hit) => hit.documentId)).toEqual(['new']);
+  });
+
+  test('во все ветки поиска передаётся длинный сниппет', async () => {
+    for (const scope of [{}, { supplierId: 's' }, { suppliersOnly: true }]) {
+      const { db, calls } = fakeDb([]);
+      await new ProjectKnowledgeSearch(db, embedder).search('цемент', 3, scope);
+      expect(calls[0]?.sql).toContain('snippet_length');
+      expect(calls[0]?.params).toContain(KNOWLEDGE_SNIPPET_LENGTH);
+    }
+    expect(KNOWLEDGE_SNIPPET_LENGTH).toBeGreaterThanOrEqual(700);
+  });
+
+  test('страницы 93 и 95: длинный сниппет содержит название товара рядом с ценой', async () => {
+    // Выдуманные фрагменты: название в начале страницы, цена в конце, ~400 знаков между ними.
+    const filler = 'описание комплектации и условия поставки; '.repeat(10);
+    const page93 = `Multitask Горизонт 1. ${filler}Цена 2350 р`;
+    const page95 = `Multitask 2. ${filler}Цена 2125 р`;
+    const rows = [
+      { document_id: 'prais#p93', snippet: page93, score: 0.8 },
+      { document_id: 'prais#p95', snippet: page95, score: 0.7 },
+    ];
+    const db = {
+      query: async (sql: string, params: readonly unknown[] = []) => {
+        if (sql.includes('FROM knowledge_chunks')) return [];
+        // Заглушка БД режет сниппет так же, как left(content, snippet_length) в SQL.
+        const length = Number(params.find((p) => typeof p === 'number' && p >= 200));
+        return rows.map((row) => ({ ...row, snippet: row.snippet.slice(0, length) }));
+      },
+    } as unknown as PgClient;
+    const hits = await new ProjectKnowledgeSearch(db, embedder).search('Multitask 2 цена', 3);
+    expect(page93.length).toBeGreaterThan(200);
+    expect(page93.length).toBeLessThanOrEqual(KNOWLEDGE_SNIPPET_LENGTH);
+    const p95 = hits.find((hit) => hit.documentId === 'prais#p95');
+    expect(p95?.snippet).toContain('Multitask 2.');
+    expect(p95?.snippet).toContain('2125 р');
+    // На странице 93 название другое: правило промпта запрещает брать её цену для «Multitask 2».
+    const p93 = hits.find((hit) => hit.documentId === 'prais#p93');
+    expect(p93?.snippet).toContain('Multitask Горизонт 1');
+    expect(p93?.snippet).not.toMatch(/Multitask 2\b/u);
   });
 });

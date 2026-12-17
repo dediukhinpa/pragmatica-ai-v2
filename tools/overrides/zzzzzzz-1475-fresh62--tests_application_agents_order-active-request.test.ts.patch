@@ -1,0 +1,30 @@
+--- tests/application/agents/order-active-request.test.ts
++++ tests/application/agents/order-active-request.test.ts
+@@ -101,7 +101,7 @@
+ });
+ 
+ describe('правило «найди N поставщиков» в справке и промпте (order/60)', () => {
+-  test('справка велит продолжать активную заявку без вопроса и сообщать одной строкой', async () => {
++  test('справка: самостоятельный поиск - новая заявка, возврат по отсылке и предложение', async () => {
+     const deps = await buildOrderDeps({ request: null });
+     await saveIntakeRequest.execute(
+       { source: 'text', title: 'пледы', items: [{ name: 'Плед', quantity: 5, unit: 'шт' }] },
+@@ -109,14 +109,15 @@
+       ctxOf(THREAD),
+     );
+     const block = await activeRequestBlock(deps, THREAD);
+-    expect(block?.text).toContain('продолжаю заявку');
+-    expect(block?.text).toContain('без вопроса');
++    expect(block?.text).toContain('НОВАЯ заявка');
++    expect(block?.text).toContain('вернуться к ней?');
++    expect(block?.text).toContain('без вопросов');
+   });
+ 
+   test('оба промпта агента содержат правило шорт-листа по умолчанию', () => {
+     for (const prompt of [ORDER_CALC_PROMPT, ORDER_CALC_MAIL_PROMPT]) {
+       expect(prompt).toContain('сразу шорт-лист по умолчанию');
+-      expect(prompt).toContain('продолжаю заявку');
++      expect(prompt).toContain('вернуться к ней?');
+     }
+   });
+ });

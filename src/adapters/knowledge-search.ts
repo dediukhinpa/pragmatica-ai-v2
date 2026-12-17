@@ -1,6 +1,5 @@
 import {
   assertQueryText,
-  PostgresKnowledgeSearch,
   type PgClient,
 } from '@business-ai/adapters';
 import type { Embedder, KnowledgeHit } from '@business-ai/core';
@@ -9,6 +8,19 @@ import { isSecretFilePath } from '../secret-file-guard';
 
 /** Порог косинусной близости векторной ветки, как у поиска платформы по умолчанию. */
 const DEFAULT_MIN_COSINE = 0.3;
+
+/**
+ * Длина сниппета подсказки, знаков. По умолчанию SQL-функции отдают 200 знаков, и название
+ * товара рядом с ценой (страница прайса) в них не попадает. Бюджет контекста: подсказок
+ * в выдаче бота не больше KNOWLEDGE_REFERENCE_LIMIT (3), то есть до ~2100 знаков.
+ */
+export const KNOWLEDGE_SNIPPET_LENGTH = 700;
+
+/** Множитель оценки документов из папок архива: они уходят вниз выдачи, но не пропадают. */
+export const ARCHIVE_SCORE_FACTOR = 0.5;
+
+/** Признак папки архива: имя каталога начинается с этого слова («Архив», «Архив НЕ БРАТЬ»). */
+const ARCHIVE_FOLDER_PATTERN = /^(архив|archive)/u;
 
 /** Строка выдачи SQL-функций поиска. */
 interface HitRow {
@@ -36,6 +48,18 @@ interface BindingRow {
   scope: string;
 }
 
+/**
+ * Лежит ли файл в папке архива (старые цены): любой каталог пути, но не само имя файла.
+ * Правило общее, по признаку пути; `ё` приравнено к `е`, регистр не важен.
+ */
+export function isArchivePath(path: string | null | undefined): boolean {
+  if (path === undefined || path === null) return false;
+  const parts = path.split(/[\\/]/u).slice(0, -1);
+  return parts.some((part) =>
+    ARCHIVE_FOLDER_PATTERN.test(part.trim().toLowerCase().replace(/ё/gu, 'е')),
+  );
+}
+
 /** Вектор запроса в текстовом виде pgvector. */
 function toVectorLiteral(vector: readonly number[]): string {
   return `[${vector.join(',')}]`;
@@ -44,21 +68,17 @@ function toVectorLiteral(vector: readonly number[]): string {
 /**
  * Поиск по базе знаний с областью проекта: весь раздел поставщиков или один поставщик.
  *
- * Поиск платформы (`PostgresKnowledgeSearch.search`) область не знает, поэтому без этого адаптера
- * подсказки «только из раздела поставщиков» вернули бы всю базу. Без области поиск делает
- * платформенный класс. Привязка фрагмента к поставщику лежит в столбце `scope` (в бою раньше он
+ * Поиск платформы (`PostgresKnowledgeSearch.search`) область не знает и отдаёт сниппет в 200
+ * знаков, поэтому все ветки идут напрямую через SQL-функции с длинным сниппетом. Привязка
+ * фрагмента к поставщику лежит в столбце `scope` (в бою раньше он
  * назывался `supplier_id`, переименован миграцией app/026).
  */
 export class ProjectKnowledgeSearch implements KnowledgeSearch {
-  private readonly base: PostgresKnowledgeSearch;
-
   constructor(
     private readonly db: PgClient,
     private readonly embedder: Embedder,
     private readonly minCosine: number = DEFAULT_MIN_COSINE,
-  ) {
-    this.base = new PostgresKnowledgeSearch(db, embedder, minCosine);
-  }
+  ) {}
 
   /**
    * Порт: без области - вся база; `supplierId` - один поставщик; `suppliersOnly` - раздел.
@@ -68,25 +88,42 @@ export class ProjectKnowledgeSearch implements KnowledgeSearch {
   async search(query: string, limit: number, scope: KnowledgeScope = {}): Promise<KnowledgeHit[]> {
     const wide = Math.min(limit * OVERFETCH_FACTOR, OVERFETCH_MAX);
     const found = await this.rawSearch(query, Math.max(limit, wide), scope);
-    return (await this.withoutSecrets(found)).slice(0, limit);
+    return (await this.refine(found)).slice(0, limit);
   }
 
-  /** Убрать документы с секретным именем или путём; без документов запроса к БД нет. */
-  private async withoutSecrets(hits: KnowledgeHit[]): Promise<KnowledgeHit[]> {
+  /**
+   * Отсев секретных и понижение архивных документов одним чтением источников.
+   * Секретные (по id документа или пути источника) убираются вместе с фрагментом. Документы
+   * из папок архива (по пути источника или id) уходят вниз выдачи: оценка умножается на
+   * ARCHIVE_SCORE_FACTOR, порядок остальных не меняется. Архивный документ остаётся в выдаче,
+   * если свежих мало, но не вытесняет актуальную цену. Без документов запроса к БД нет.
+   */
+  private async refine(hits: KnowledgeHit[]): Promise<KnowledgeHit[]> {
     const visible = hits.filter((hit) => !isSecretFilePath(hit.documentId));
     if (visible.length === 0) return visible;
-    const rows = await this.db.query(
+    const rows = (await this.db.query(
       `SELECT DISTINCT document_id, source
        FROM knowledge_chunks
        WHERE document_id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
       [JSON.stringify(visible.map((hit) => hit.documentId))],
-    );
+    )) as unknown as SourceRow[];
     const secret = new Set(
-      (rows as unknown as SourceRow[])
-        .filter((row) => isSecretFilePath(row.source))
-        .map((row) => row.document_id),
+      rows.filter((row) => isSecretFilePath(row.source)).map((row) => row.document_id),
     );
-    return visible.filter((hit) => !secret.has(hit.documentId));
+    const archived = new Set(
+      rows.filter((row) => isArchivePath(row.source)).map((row) => row.document_id),
+    );
+    const adjusted = visible
+      .filter((hit) => !secret.has(hit.documentId))
+      .map((hit, index) => ({
+        hit:
+          archived.has(hit.documentId) || isArchivePath(hit.documentId)
+            ? { ...hit, score: hit.score * ARCHIVE_SCORE_FACTOR }
+            : hit,
+        index,
+      }));
+    adjusted.sort((x, y) => y.hit.score - x.hit.score || x.index - y.index);
+    return adjusted.map(({ hit }) => hit);
   }
 
   /** Поиск без отсева. */
@@ -95,25 +132,35 @@ export class ProjectKnowledgeSearch implements KnowledgeSearch {
     limit: number,
     scope: KnowledgeScope,
   ): Promise<KnowledgeHit[]> {
-    if (scope.supplierId === undefined && scope.suppliersOnly !== true) {
-      return this.base.search(query, limit);
-    }
     assertQueryText(query);
     const vector = toVectorLiteral(await this.embedder.embedQuery(query));
     if (scope.supplierId !== undefined) {
       const rows = await this.db.query(
         `SELECT document_id, snippet, score
          FROM hybrid_search($1::text, $2::vector, $3::integer, $4::text, $5::text,
-                            min_cosine => $6::double precision)`,
-        [query, vector, limit, null, scope.supplierId, this.minCosine],
+                            snippet_length => $6::integer,
+                            min_cosine => $7::double precision)`,
+        [query, vector, limit, null, scope.supplierId, KNOWLEDGE_SNIPPET_LENGTH, this.minCosine],
+      );
+      return hitsOf(rows as unknown as HitRow[]);
+    }
+    if (scope.suppliersOnly !== true) {
+      // Без области - вся база; то же, что поиск платформы, но с длинным сниппетом.
+      const rows = await this.db.query(
+        `SELECT document_id, snippet, score
+         FROM hybrid_search($1::text, $2::vector, $3::integer,
+                            snippet_length => $4::integer,
+                            min_cosine => $5::double precision)`,
+        [query, vector, limit, KNOWLEDGE_SNIPPET_LENGTH, this.minCosine],
       );
       return hitsOf(rows as unknown as HitRow[]);
     }
     const rows = await this.db.query(
       `SELECT document_id, snippet, score
        FROM hybrid_search_suppliers($1::text, $2::vector, $3::integer,
-                                    min_cosine => $4::double precision)`,
-      [query, vector, limit, this.minCosine],
+                                    snippet_length => $4::integer,
+                                    min_cosine => $5::double precision)`,
+      [query, vector, limit, KNOWLEDGE_SNIPPET_LENGTH, this.minCosine],
     );
     return hitsOf(rows as unknown as HitRow[]);
   }

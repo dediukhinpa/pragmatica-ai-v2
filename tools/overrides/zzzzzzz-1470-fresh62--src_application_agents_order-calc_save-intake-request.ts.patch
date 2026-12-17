@@ -1,0 +1,65 @@
+--- src/application/agents/order-calc/save-intake-request.ts
++++ src/application/agents/order-calc/save-intake-request.ts
+@@ -4,7 +4,7 @@
+ import type { AttachmentBundle } from '@business-ai/core';
+ import { purchaseRequestSchema, type PurchaseRequest, type RequestItem } from '../../../domain/models';
+ import { defineTool } from '@business-ai/core';
+-import { predecessorOf, recordWorkOwner, stableHash } from '@business-ai/core';
++import { predecessorOf, recordWorkOwner, stableHash, turnPredecessor } from '@business-ai/core';
+ import { releaseAttachments } from '../shared/attachment-release';
+ import { workSubject } from '../shared/work-owner.owned';
+ import { setActiveRequest } from './active-request';
+@@ -160,7 +160,7 @@
+ }
+ 
+ /** Отпечаток источника заявки: что и откуда, с каноническими позициями. */
+-function fingerprintOf(draft: DraftRequest): unknown {
++function fingerprintOf(draft: DraftRequest, fresh?: string): unknown {
+   // Короткие запросы - подсказка поиску, а не часть заявки: если модель на повторе сформулирует
+   // их иначе, это не должно давать другой requestId и вторую заявку.
+   // Требования - тоже формулировка модели: на повторе она перепишет их иначе, а заявка та же.
+@@ -177,9 +177,17 @@
+     // Длина записи позиций: дополнительная защита 64-битного отпечатка от случайного совпадения.
+     size: JSON.stringify(items).length,
+     items,
++    // Самостоятельный запрос по тексту - всегда новая заявка: реплика и день входят в id, тот же
++    // товар в другой реплике или на следующий день не возвращает старую заявку с её условиями.
++    ...(fresh === undefined ? {} : { fresh }),
+   };
+ }
+ 
++/** Метка новой заявки по тексту: номер реплики и день (UTC); иные источники - без метки. */
++function freshMarkOf(source: IntakeSource, turnNumber: number, now: Date): string | undefined {
++  return source === 'text' ? `${turnNumber}@${now.toISOString().slice(0, 10)}` : undefined;
++}
++
+ /** Собрать черновик из источника: все данные проверяет и берёт код. */
+ async function draftOf(
+   input: SaveIntakeInput,
+@@ -473,11 +481,13 @@
+   // и заявка в этом треде не появилась бы. Для сделки и задачи в ключ входит ещё отпечаток
+   // источника (позиции, прочитанные из CRM или присланные для задачи): сделку изменили - новая
+   // операция, а не старый результат. Источник читается и тут, и в `execute` (два чтения).
+-  idempotencyPredecessor: async (raw, deps, threadId) => {
++  idempotencyPredecessor: async (raw, deps, threadId, turnNumber) => {
+     // Уточнение к существующей заявке: ключ - тред (позиции не читаются и не пересчитываются).
+     if (raw.requestId !== undefined) return predecessorOf(threadId);
+     const input = intakeInputOf(raw);
+-    if (input.source === 'text') return predecessorOf(threadId);
++    // Текст: операция на реплику (тред + номер), иначе тот же ввод в другой реплике или на
++    // следующий день вернул бы закэшированный результат со старой заявкой.
++    if (input.source === 'text') return turnPredecessor(threadId, turnNumber);
+     const draft = await draftOf(input, deps, threadId);
+     return stableHash({ thread: threadId, source: fingerprintOf(draft) });
+   },
+@@ -497,8 +507,9 @@
+   async execute(raw, deps, context) {
+     if (raw.requestId !== undefined) return clarifyRequest(raw, deps, context);
+     const draft = await draftOf(intakeInputOf(raw), deps, context.threadId, context.signal);
+-    const requestId = `${INTAKE_REQUEST_ID_PREFIX}${stableHash(fingerprintOf(draft))}`;
+     const now = deps.clock.now();
++    const fresh = freshMarkOf(raw.source, context.turnNumber, now);
++    const requestId = `${INTAKE_REQUEST_ID_PREFIX}${stableHash(fingerprintOf(draft, fresh))}`;
+     // Заявка по сделке живёт по времени сделки: создание берётся из CRM, не «сейчас».
+     const candidate: PurchaseRequest = {
+       id: requestId,

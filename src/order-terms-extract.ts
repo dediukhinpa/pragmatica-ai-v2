@@ -55,6 +55,26 @@ const MIN_ORDER = new RegExp(
 );
 
 /**
+ * Порог доставки или скидки («бесплатная доставка при заказе от 50 000 руб.») - не минимальный
+ * заказ: число то же, смысл чужой. Такие фразы минимальным заказом не считаются.
+ */
+const NOT_MIN_ORDER =
+  /(?<!\p{L})(?:достав\p{L}*|самовывоз\p{L}*|бесплатн\p{L}*|скидк\p{L}*|подар\p{L}*)/iu;
+
+/**
+ * Фраза - утверждение о минимальном заказе с числом. Заголовок-вопрос («2.Какие минимальные
+ * тиражи?») значения не содержит, порог доставки или скидки - значение чужое: лучше «нет данных».
+ */
+function isMinOrderValue(sentence: string): boolean {
+  return (
+    MIN_ORDER.test(sentence) &&
+    /\d/u.test(sentence) &&
+    !sentence.includes('?') &&
+    !NOT_MIN_ORDER.test(sentence)
+  );
+}
+
+/**
  * Фразы страницы без сведений о людях и без ПДн. Правило «о человеке» ищет «личн» внутри слова и
  * прячет «наличными» и «различные»: здесь это сочетание из проверки убрано, остальное то же.
  * Очистка не сработала - фраз нет.
@@ -120,7 +140,7 @@ export function orderTermsOf(pageLines: readonly string[]): OrderTerms {
     ),
     PAYMENT_PHRASES_MAX,
   );
-  const minOrder = sentences.find((sentence) => MIN_ORDER.test(sentence) && /\d/u.test(sentence));
+  const minOrder = sentences.find(isMinOrderValue);
   return {
     ...(delivery === undefined ? {} : { delivery }),
     ...(payment === undefined ? {} : { payment }),
