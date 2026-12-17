@@ -125,6 +125,7 @@ const OWNED_ROOT_FILES = [
   'shortlist-paging.ts',
   'reject-intent.ts',
   'reply-grounding.ts',
+  'reply-internal-codes.ts',
   'site-files-first.ts',
   'site-open-task.ts',
   'shortlist-paging-state.ts',
