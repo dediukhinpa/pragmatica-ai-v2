@@ -122,6 +122,31 @@ describe('после отговорки список показывает код
     expect(events).toEqual(['tool_summary_without_call:1']);
   });
 
+  test('товар другой - новая заявка, повтор без прошлых ответов', async () => {
+    items = ['Вазы фарфоровые'];
+    const scripted = scriptedRuntime(declaration, {}, [
+      say(DUP),
+      callTool('c1', 'saveIntakeRequest', { q: 'новая' }),
+      callTool('c2', 'buildShortlist', { q: 'новая' }),
+      say(LIST),
+    ]);
+    expect(await ask(scripted, ASK)).toBe(LIST);
+    expect(shows).toEqual([]);
+    expect(JSON.stringify(scripted.gateway.requests.at(-1))).toContain('без прошлых ответов');
+  });
+
+  test('сохранённой версии нет - повтор без истории, показа кодом нет', async () => {
+    version = null;
+    const scripted = scriptedRuntime(declaration, {}, [
+      say(DUP),
+      callTool('c1', 'saveIntakeRequest', { q: 'новая' }),
+      callTool('c2', 'buildShortlist', { q: 'новая' }),
+      say(LIST),
+    ]);
+    expect(await ask(scripted, ASK)).toBe(LIST);
+    expect(shows).toEqual([]);
+  });
+
   test.each(['что с заявкой?', 'берём 1 и 3', 'какой список ты показывал'])(
     '«%s»: ответ не затронут, код ничего не показывает',
     async (text) => {
