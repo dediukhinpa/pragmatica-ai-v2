@@ -220,6 +220,39 @@ describe('файлы без задания в боте сайта', () => {
     if (turn.kind === 'pass') expect(turn.input).toContain('«а.txt»');
   });
 
+  test('ответ файлом через 31+ минуту после задания: идёт в модель', async () => {
+    setup();
+    await decide('Сделай выгрузку');
+    now = new Date(T0.getTime() + SITE_FILES_ASK_TTL_MS + MINUTE_MS);
+    const file = await pumpFileInput('а.txt');
+    expect(await decide(file)).toEqual({ kind: 'pass', input: file });
+  });
+
+  test('текст после выдачи («спасибо»), затем файлы нового дела: вопрос', async () => {
+    setup();
+    await decide('Сделай выгрузку');
+    signature = 'книга:1:1:1';
+    await decide('спасибо');
+    const file = await pumpFileInput('а.txt');
+    expect(await decide(file)).toEqual({ kind: 'answer', text: SITE_FILES_QUESTION });
+  });
+
+  test('тред до деплоя (нет записи) с книгой: файл идёт в модель', async () => {
+    setup();
+    signature = 'книга';
+    const file = await pumpFileInput('а.txt');
+    expect(await decide(file)).toEqual({ kind: 'pass', input: file });
+  });
+
+  test('очень старый незакрытый вопрос не цепляет файлы к несвязанному тексту', async () => {
+    setup();
+    const file = await pumpFileInput('а.txt');
+    files = ['а.txt'];
+    await decide(file);
+    now = new Date(T0.getTime() + SITE_OPEN_TASK_WINDOW_MS + MINUTE_MS);
+    expect(await decide('Привет')).toEqual({ kind: 'pass', input: 'Привет' });
+  });
+
   test('рестарт: реестр пуст при живом вопросе - файлов не обещаем', async () => {
     setup();
     const file = await pumpFileInput('а.txt');

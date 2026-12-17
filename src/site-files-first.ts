@@ -39,7 +39,12 @@ const askedSchema = z.object({
 /** Файлы, уже отданные ходу: всё, что в реестре на тот момент, к новой серии не относится. */
 const baselineSchema = z.object({ keys: z.array(z.string()) });
 /** Последний ход модели в треде: когда и какой была выдача файла на его начало. */
-const activitySchema = z.object({ at: z.string().min(1), signature: z.string() });
+const activitySchema = z.object({
+  at: z.string().min(1),
+  signature: z.string(),
+  /** Дело не закрыто выдачей: модель может ждать файлы. Старые записи - открыты. */
+  open: z.boolean().default(true),
+});
 export const SITE_FILES_ACTIVITY_NAMESPACE = 'site-files-activity.v1';
 const OPEN_TASK_HOURS = 6;
 const MS_PER_HOUR = 3_600_000;
@@ -102,7 +107,7 @@ async function soft(work: () => Promise<void>): Promise<void> {
   }
 }
 
-/** Запись вопроса про файлы; закрытая запись тоже возвращается (серия нужна и после срока). */
+/** Незакрытая запись вопроса про файлы (в том числе просроченная: серия нужна и после срока). */
 async function readAsked(config: SiteFilesFirstConfig, threadId: string) {
   const record = await readState(config.state, SITE_FILES_NAMESPACE, threadId, askedSchema);
   return record === null || record.closed ? null : record;
@@ -153,37 +158,41 @@ async function seriesOf(
     .filter((file) => known.includes(file.key) || !baseline.has(file.key));
 }
 
-/** Ход модели пошёл: запоминаем время и отпечаток выдач (по нему видно, что дело закрыто). */
+/** Ход модели пошёл: запоминаем время, отпечаток выдач и открыто ли дело. */
 async function touchActivity(
   config: SiteFilesFirstConfig,
   threadId: string,
   signature: string,
+  open: boolean,
 ): Promise<void> {
   const at = config.clock.now().toISOString();
-  await writeState(config.state, SITE_FILES_ACTIVITY_NAMESPACE, threadId, { at, signature }, {
-    done: true,
-  });
+  await writeState(config.state, SITE_FILES_ACTIVITY_NAMESPACE, threadId, {
+    at,
+    signature,
+    open,
+  }, { done: true });
 }
 
-/** Модель ждёт файлы или ведёт открытую задачу: файлы без текста идут к ней, как раньше. */
+async function readActivity(config: SiteFilesFirstConfig, threadId: string) {
+  return readState(config.state, SITE_FILES_ACTIVITY_NAMESPACE, threadId, activitySchema);
+}
+
+/**
+ * Модель ждёт файлы или ведёт открытую задачу: файлы без текста идут к ней, как раньше. Ждём:
+ * последний ход открыл дело (после него выдачи не было) не раньше окна задачи назад. Записи нет
+ * (тред до этой версии): есть книга - как раньше, в модель; нет - это новая работа.
+ */
 async function modelOwnsFiles(
   config: SiteFilesFirstConfig,
   threadId: string,
   signature: string,
 ): Promise<boolean> {
-  const activity = await readState(
-    config.state,
-    SITE_FILES_ACTIVITY_NAMESPACE,
-    threadId,
-    activitySchema,
-  );
-  if (activity === null) return false;
+  const activity = await readActivity(config, threadId);
+  if (activity === null) return signature !== '';
   const age = config.clock.now().getTime() - Date.parse(activity.at);
-  if (!(age >= 0)) return false;
-  // Ждём файлы: недавний ход без выдачи после него.
-  if (age <= SITE_FILES_ASK_TTL_MS && activity.signature === signature) return true;
-  // Открытая задача: книга есть, выдачи нет, движение было в окне.
-  return age <= SITE_OPEN_TASK_WINDOW_MS && (await config.hasOpenTask(threadId));
+  if (!(age >= 0) || age > SITE_OPEN_TASK_WINDOW_MS) return false;
+  if (activity.open && activity.signature === signature) return true;
+  return config.hasOpenTask(threadId);
 }
 
 /** Примечание к запросу: файлы серии; имена как данные. */
@@ -231,14 +240,20 @@ async function decide(
   if (employeeLineOf(input) !== undefined) {
     let result = input;
     if (asked !== null) {
-      // Серия идёт и после срока вопроса: сотрудник мог ответить позже.
-      const series = await seriesOf(config, threadId, asked.series);
+      // Серия идёт и после срока вопроса (сотрудник мог ответить позже), но не бесконечно.
+      const fresh = config.clock.now().getTime() - Date.parse(asked.at) <= SITE_OPEN_TASK_WINDOW_MS;
+      const series = fresh ? await seriesOf(config, threadId, asked.series) : [];
       await soft(() => writeAsked(config, threadId, { ...asked, closed: true }));
+      // Файл с подписью уже назван в запросе: второй раз его не пишем.
+      const names = series.map((file) => file.name).filter((name) => !input.includes(`«${name}»`));
       // Пустая серия (реестр стёрт перезапуском) файлов не обещает.
-      if (series.length > 0) result = `${input}\n\n${filesNote(series.map((file) => file.name))}`;
+      if (names.length > 0) result = `${input}\n\n${filesNote(names)}`;
     }
+    // Выдача после прошлого хода закрыла дело: этот текст («спасибо») ожидания не открывает.
+    const previous = await readActivity(config, threadId);
+    const delivered = previous !== null && previous.signature !== signature;
     await soft(() => markConsumed(config, threadId));
-    await soft(() => touchActivity(config, threadId, signature));
+    await soft(() => touchActivity(config, threadId, signature, !delivered));
     return { kind: 'pass', input: result };
   }
   if (asked !== null && isLive(config, asked.at)) {
@@ -254,7 +269,11 @@ async function decide(
   }
   if (await modelOwnsFiles(config, threadId, signature)) {
     await soft(() => markConsumed(config, threadId));
-    await soft(() => touchActivity(config, threadId, signature));
+    // Ожидание не продлеваем: время и открытость остаются от хода, открывшего дело.
+    const previous = await readActivity(config, threadId);
+    if (previous === null || !previous.open) {
+      await soft(() => touchActivity(config, threadId, signature, true));
+    }
     return { kind: 'pass', input };
   }
   const series = await seriesOf(config, threadId, []);
