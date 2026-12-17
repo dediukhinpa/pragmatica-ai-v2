@@ -32,6 +32,7 @@ import { recordSupplierReply } from './record-supplier-reply';
 import { readChatAttachments, readChatAttachmentsRecorded } from './read-chat-attachments';
 import { readIntakeSource } from './read-intake-source';
 import { saveIntakeRequest } from './save-intake-request';
+import { ORDER_CALC_DIGEST_SWITCH_PROMPT, setDigestEnabled } from './digest-switch';
 import { answerOrderReminder } from './reminder-reply';
 import { ORDER_CALC_REMINDER_REPLY_PROMPT } from './reminder-reply-prompt';
 import { quoteValidator, recordQuote } from './record-quote';
@@ -162,6 +163,7 @@ export function createOrderCalcAgent(options: OrderCalcAgentOptions): AgentDecla
       (completeness ? COMPLETENESS_PROMPT : '') +
       (mail && options.dailyDigest === true ? ORDER_CALC_DIGEST_PROMPT : '') +
       (reminderReply ? ORDER_CALC_REMINDER_REPLY_PROMPT : '') +
+      (mail && options.dailyDigest === true ? ORDER_CALC_DIGEST_SWITCH_PROMPT : '') +
       (supplierCards === undefined ? '' : SUPPLIER_CARDS_PROMPT + SHORTLIST_CARDS_PROMPT) +
       (options.supplierExport === true ? SUPPLIER_EXPORT_PROMPT : '') +
       (options.supplierFiles === true ? FIND_SUPPLIER_FILES_PROMPT : '') +
@@ -233,6 +235,8 @@ export function createOrderCalcAgent(options: OrderCalcAgentOptions): AgentDecla
       // была ошибкой этапа 226 (ответ на напоминание уходил к последней заявке чата).
       // Допустимые заявки инструмент проверяет сам по последней сводке.
       .concat(reminderReply ? [answerOrderReminder] : [])
+      // Без withRequestRef: выключатель сводки относится к чату, а не к заявке.
+      .concat(mail && options.dailyDigest === true ? [setDigestEnabled] : [])
       // Без withRequestRef: у инструментов пополнения базы нет заявки (этап 8z).
       .concat(options.supplierDiscovery === true
         ? [...supplierDiscoveryTools, prepareContactsFromSite]

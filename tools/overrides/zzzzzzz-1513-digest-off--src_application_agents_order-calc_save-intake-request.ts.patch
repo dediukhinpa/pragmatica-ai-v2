@@ -1,0 +1,33 @@
+--- src/application/agents/order-calc/save-intake-request.ts
++++ src/application/agents/order-calc/save-intake-request.ts
+@@ -7,6 +7,7 @@
+ import { predecessorOf, recordWorkOwner, stableHash, turnPredecessor } from '@business-ai/core';
+ import { releaseAttachments } from '../shared/attachment-release';
+ import { workSubject } from '../shared/work-owner.owned';
++import { SERVICE_REQUEST_REFUSAL, isServiceRequestText } from './digest-switch';
+ import { setActiveRequest } from './active-request';
+ import { appendClarification, appendRejectedSuppliers } from './request-clarifications';
+ import { loadProposal } from './state';
+@@ -102,6 +103,12 @@
+   return { ...raw, items: [item] };
+ }
+ 
++/** Все слова сотрудника во входе: названия позиций, плоское название, комментарий, заголовок. */
++function isServiceIntake(raw: SaveIntakeRawInput): boolean {
++  const texts = [raw.name, raw.comment, raw.title, ...(raw.items ?? []).map((item) => item.name)];
++  return texts.some((text) => text !== undefined && isServiceRequestText(text));
++}
++
+ /** Проверить сочетание полей под источник; неверное - понятная ошибка для модели. */
+ function intakeInputOf(raw: SaveIntakeRawInput): SaveIntakeInput {
+   const parsed = intakeInputSchema.safeParse(withFlatItem(raw));
+@@ -505,6 +512,9 @@
+     excluded: z.array(z.string()).optional(),
+   }),
+   async execute(raw, deps, context) {
++    // Служебная просьба («не присылай сводку») не заявка: её не записываем ни заявкой, ни
++    // уточнением (бой order/1952: «планы каждый день» осели заявкой и задачей на доске).
++    if (raw.source === 'text' && isServiceIntake(raw)) throw new DomainError('invalid_input', SERVICE_REQUEST_REFUSAL);
+     if (raw.requestId !== undefined) return clarifyRequest(raw, deps, context);
+     const draft = await draftOf(intakeInputOf(raw), deps, context.threadId, context.signal);
+     const now = deps.clock.now();

@@ -6,6 +6,7 @@ import {
   ORDER_CALC_PROMPT,
 } from '../../src/agents/order-calc/prompt';
 import { createOrderCalcAgent } from '../../src/agents/order-calc/declaration';
+import { ORDER_CALC_DIGEST_SWITCH_PROMPT } from '../../src/agents/order-calc/digest-switch';
 import { saveSent } from '../../src/agents/order-calc/state';
 import { scheduleReminder } from '../../src/agents/order-calc/schedule-reminder';
 import { type AgentDeclaration, FILE_TOOL_PROMPT } from '@business-ai/core';
@@ -103,6 +104,7 @@ describe('Декларация: опция dailyDigest (только вмест�
     expect(declaration.prompt).toBe(
       ORDER_CALC_MAIL_PROMPT +
         ORDER_CALC_DIGEST_PROMPT +
+        ORDER_CALC_DIGEST_SWITCH_PROMPT +
         SESSION_SUMMARY_PROMPT +
         FILE_TOOL_PROMPT,
     );
