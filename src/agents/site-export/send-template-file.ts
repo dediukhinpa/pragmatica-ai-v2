@@ -217,10 +217,8 @@ export const sendTemplateFile = defineTool<
             },
           };
     const attempt = await readTransferAttempt(deps, loaded.id);
-    const book = summarizeBook(
-      structure,
-      attempt !== null && attempt.turnNumber === context.turnNumber ? attempt.rows : null,
-    );
+    const transferredNow = attempt !== null && attempt.turnNumber === context.turnNumber;
+    const book = summarizeBook(structure, transferredNow ? attempt.rows : null);
     const bookWarnings =
       book === null
         ? []
@@ -235,7 +233,7 @@ export const sendTemplateFile = defineTool<
                 ]),
           ];
     const allWarnings = [
-      ...(structure.examplesTruncated
+      ...(structure.examplesTruncated && transferredNow
         ? ['Итог по книге не проверен: строки книги прочитаны не целиком (предел разбора).']
         : []),
       ...bookWarnings,

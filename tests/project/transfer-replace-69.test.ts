@@ -78,9 +78,9 @@ const MAPPING = [
 ];
 const call = { tableIndex: 0, overwrite: false, requestedByEmployee: false, stampManager: true };
 
-async function setup() {
+async function setup(table: string[][] = priceTable()) {
   const world = await buildTemplateWorld();
-  world.deps.parser = parserOf(priceTable());
+  world.deps.parser = parserOf(table);
   world.setChatFile('прайс.xlsx', new Uint8Array([1]));
   const { workbookId = '' } = await prepareCleanTemplate.execute({}, world.deps, world.ctx);
   const book = async () => {
@@ -115,8 +115,30 @@ async function setup() {
       loaded.record.revision,
     );
   };
+  /** Ячейка и метка записанного на другом листе: перенос её трогать не должен. */
+  const otherSheetMark = async (sheet: string, ref: string, value: string) => {
+    const loaded = await loadWorkbook(world.deps, workbookId);
+    const model = JSON.parse(new TextDecoder().decode(loaded.bytes)) as {
+      cells: Record<string, Record<string, string | number>>;
+    };
+    (model.cells[sheet] ??= {})[ref] = value;
+    await saveWorkbook(
+      world.deps,
+      workbookId,
+      { ...loaded.record, bytes: new TextEncoder().encode(JSON.stringify(model)),
+        revision: loaded.record.revision + 1,
+        written: [...loaded.record.written, `${sheet}!${ref}`] },
+      loaded.record.revision,
+    );
+  };
+  const rawBook = async () => {
+    const loaded = await loadWorkbook(world.deps, workbookId);
+    return JSON.parse(new TextDecoder().decode(loaded.bytes)) as {
+      cells: Record<string, Record<string, string | number>>;
+    };
+  };
   const nextTurn = (turn: number) => ({ ...world.ctx, turnNumber: turn });
-  return { world, workbookId, book, transfer, editByHand, nextTurn };
+  return { world, workbookId, book, transfer, editByHand, nextTurn, otherSheetMark, rawBook };
 }
 
 const filledRows = (cells: Record<string, unknown>): number[] =>
@@ -193,7 +215,7 @@ describe('повторный перенос в том же ходе', () => {
       [{ from: 3, to: 'Название' }, { from: 6, to: PRICE_TO, multiplier: 1.7 }],
     );
     expect(out.status).toBe('refused');
-    expect(out.message).toContain('не похож на цену');
+    expect(out.message).toContain('не цена');
     expect(filledRows(await book())).toHaveLength(0);
   });
 
@@ -302,5 +324,82 @@ describe('повторный перенос в том же ходе', () => {
     for (const no of ['Процент', 'Наценка', 'Оценка', 'Рубрика', 'Кол-во']) {
       expect(looksLikePriceHeader(no)).toBe(false);
     }
+  });
+});
+
+describe('шапка цены и перенос с середины прайса', () => {
+  const withHead = (upper: string, lower: string, extra?: (t: string[][]) => void) => {
+    const table = priceTable();
+    (table[5] as string[])[7] = upper;
+    (table[6] as string[])[7] = lower;
+    extra?.(table);
+    return table;
+  };
+
+  test('двухуровневая шапка «Опт | Розница» над «Цена | Цена» не отказывает', async () => {
+    const table = priceTable();
+    (table[5] as string[])[7] = 'Опт';
+    (table[5] as string[])[8] = 'Розница';
+    (table[6] as string[])[7] = 'Цена';
+    (table[6] as string[])[8] = 'Цена';
+    const { transfer } = await setup(table);
+    expect((await transfer({})).status).toBe('ok');
+    expect((await transfer({}, [MAPPING[0]!, { from: 8, to: PRICE_TO, multiplier: 1 }])).status)
+      .not.toBe('refused');
+  });
+
+  test('группа «Цена» над подзаголовками проходит без предупреждения о заголовке', async () => {
+    for (const lower of ['с НДС', 'за шт', 'от 10 шт', 'USD', 'рублей', 'Дилерская']) {
+      const { transfer } = await setup(withHead('Цена', lower));
+      const out = await transfer({});
+      expect(out.status).toBe('ok');
+      expect(out.warnings?.join('\n') ?? '').not.toContain('не подтверждён');
+    }
+  });
+
+  test('неясный заголовок цены - предупреждение, запись идёт', async () => {
+    const { transfer, book } = await setup(withHead('', 'Прочее'));
+    const out = await transfer({});
+    expect(out.status).toBe('ok');
+    expect(out.warnings?.join('\n')).toContain('Заголовок цены не подтверждён: столбец H');
+    expect((await book())['AA12']).toBe(1700);
+  });
+
+  test('«перенеси строки с 13»: с просьбой сотрудника идёт, без неё отказ', async () => {
+    const { transfer } = await setup();
+    const denied = await transfer({ firstRow: 13 });
+    expect(denied.status).toBe('refused');
+    const ok = await transfer({
+      firstRow: 13,
+      requestedByEmployee: true,
+      requestQuote: 'перенеси строки с 13',
+    });
+    expect(ok.status).not.toBe('refused');
+    expect(ok.warnings?.join('\n')).toContain('не переносились');
+  });
+
+  test('повтор не стирает строки продолжения, которые не перечитал', async () => {
+    const { transfer, book } = await setup();
+    await transfer({ lastRow: 14 });
+    await transfer({ firstRow: 15, lastRow: 20 });
+    const before = filledRows(await book());
+    await transfer({ lastRow: 14 });
+    expect(filledRows(await book())).toEqual(before);
+  });
+
+  test('метка записанного на другом листе при очистке не трогается', async () => {
+    const { transfer, otherSheetMark, rawBook } = await setup();
+    await transfer({});
+    await otherSheetMark('Другой', 'H30', 'чужой лист');
+    await transfer({ lastRow: 20 });
+    expect((await rawBook()).cells['Другой']?.['H30']).toBe('чужой лист');
+  });
+
+  test('цена с неразрывным пробелом «1 250,50» разбирается', async () => {
+    const table = priceTable();
+    (table[8] as string[])[7] = '1\u00a0250,50';
+    const { transfer, book } = await setup(table);
+    expect((await transfer({})).status).toBe('ok');
+    expect((await book())['AA12']).toBe(2125.85);
   });
 });

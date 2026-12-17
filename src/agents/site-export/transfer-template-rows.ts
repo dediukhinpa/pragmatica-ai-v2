@@ -216,11 +216,14 @@ function chatSource(name: string, bytes: Uint8Array): PriceSource {
  */
 export const PRICE_HEADER_WORDS: readonly string[] = [
   'цен', 'стоим', 'price', 'прайс', 'cost', 'опт', 'розн', 'ррц', 'мрц', 'тариф', 'ставк',
+  'закуп', 'дилер', 'отпуск', 'базов', 'usd', 'eur', 'рубл',
 ];
 /** Слова-сокращения цены, которые целым словом: «руб», «руб.», «₽» (но не «рубрика»). */
 const PRICE_WHOLE_WORDS: readonly string[] = ['руб', 'rub'];
 /** Начала слов заголовка, по которым столбец - не цена за единицу, если нет слов цены. */
-const NOT_PRICE_WORDS: readonly string[] = ['сумм', 'итог', 'всего', 'срок', 'кол', 'масс', 'вес'];
+const NOT_PRICE_WORDS: readonly string[] = [
+  'сумм', 'итог', 'всего', 'срок', 'кол', 'масс', 'вес', 'артикул', 'штрих', 'нетто', 'брутто',
+];
 /** Слова заголовка цены, перекрывающие «не цена» («Цена, руб. (сумма)»). */
 const STRONG_PRICE_WORDS: readonly string[] = ['цен', 'стоим', 'price', 'ррц', 'мрц', 'тариф'];
 const WORD_START = '(?<![\\p{L}\\p{N}])';
@@ -233,6 +236,15 @@ const PRICE_WHOLE = new RegExp(
   `${WORD_START}(?:${PRICE_WHOLE_WORDS.join('|')})(?![\\p{L}])|₽`,
   'u',
 );
+
+/**
+ * Заголовок ЯВНО не цена: слово количества, срока, суммы, массы, артикула и т.п. без слов цены.
+ * Только по такому заголовку перенос отказывает; неясный заголовок даёт предупреждение.
+ */
+export function isClearlyNotPrice(header: string): boolean {
+  const text = header.toLowerCase();
+  return !STRONG_START.test(text) && NOT_PRICE_START.test(text);
+}
 
 /** Заголовок похож на цену; пустой заголовок решает вызывающий (нет шапки - нет оценки). */
 export function looksLikePriceHeader(header: string): boolean {
@@ -255,7 +267,10 @@ export function isWeightText(text: string): boolean {
   return WEIGHT_VALUE.test(text.trim());
 }
 /** Колонка шаблона «вес» или «объём». */
-const WEIGHT_TARGET = /вес|объ[её]м/i;
+const WEIGHT_TARGET = /(?<![\p{L}\p{N}])(?:вес|объ[её]м)(?![\p{L}])/iu;
+/** Букв в латинском алфавите и код буквы A (имена столбцов источника). */
+const LETTERS_COUNT = 26;
+const LETTER_A = 65;
 /** Артикул из одних нулей - служебная строка. */
 const ZERO_SKU = /^0+(?:[.,]0+)?$/;
 /** Номеров строк и артикулов в сообщении о пропущенных строках. */
@@ -338,23 +353,13 @@ function headerTextOf(table: readonly (readonly string[])[], headerRows: number,
   return parts.join(' ');
 }
 
-/**
- * Заголовок столбца из ближайшей к данным строки шапки (а не склейка всех строк) и признак,
- * что тот же текст стоит в соседних столбцах (объединённая ячейка размножена по столбцам).
- */
-function nearestHeader(
-  table: readonly (readonly string[])[],
-  headerRows: number,
-  col: number,
-): { text: string; replicated: boolean } {
-  const clean = (value: string | undefined): string => (value ?? '').replace(/\s+/g, ' ').trim();
-  for (let row = Math.min(headerRows, table.length) - 1; row >= 0; row -= 1) {
-    const text = clean(table[row]?.[col]);
-    if (text === '') continue;
-    const replicated = clean(table[row]?.[col - 1]) === text || clean(table[row]?.[col + 1]) === text;
-    return { text, replicated };
+/** Буква столбца источника по номеру с нуля: 0 - A, 26 - AA. */
+function columnLetter(col: number): string {
+  let letter = '';
+  for (let n = col + 1; n > 0; n = Math.floor((n - 1) / LETTERS_COUNT)) {
+    letter = String.fromCharCode(LETTER_A + ((n - 1) % LETTERS_COUNT)) + letter;
   }
-  return { text: '', replicated: false };
+  return letter;
 }
 
 /** Ширина таблицы: самая длинная строка (строки разбора бывают разной длины). */
@@ -404,7 +409,7 @@ function resolveSourceColumn(
 
 /** Значение ячейки источника для записи; пусто - null. */
 function cellText(raw: string | undefined): string | null {
-  const text = (raw ?? '').replace(/ /g, ' ').trim();
+  const text = (raw ?? '').replace(/\u00a0/g, ' ').trim();
   return text === '' ? null : text;
 }
 
@@ -449,7 +454,6 @@ function formatRefusal(name: string): string | null {
   return null;
 }
 
-/** Перенос строк файла-источника в рабочую книгу шаблона по сопоставлению колонок. */
 /** Ссылка записанной ячейки «лист!H12» -> буква и строка. */
 function parseWrittenRef(ref: string): { sheet: string; letter: string; row: number } | null {
   const at = ref.lastIndexOf('!');
@@ -488,6 +492,7 @@ async function clearStaleRows(
   deps: SiteExportDeps,
   context: ToolContext,
   workbookId: string,
+  sheet: string,
   stale: readonly number[],
 ): Promise<string> {
   const loaded = await loadWorkbook(deps, workbookId);
@@ -496,7 +501,7 @@ async function clearStaleRows(
   const dropped = new Set<string>();
   for (const ref of loaded.record.written) {
     const parsed = parseWrittenRef(ref);
-    if (parsed === null || !rows.has(parsed.row)) continue;
+    if (parsed === null || parsed.sheet !== sheet || !rows.has(parsed.row)) continue;
     edits.push({ sheet: parsed.sheet, row: parsed.row, letter: parsed.letter, value: '' });
     dropped.add(ref);
   }
@@ -660,7 +665,7 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     // Повторный перенос из того же источника в том же ходе заменяет прошлую попытку, а не
     // добавляет строки: без firstRow (продолжение диапазона) и с тем же началом.
     const nameLetter = findHeader(structure.headers, 'name')?.letter;
-    const sourceKey = `${source.name}:${input.tableIndex}`;
+    const sourceKey = `${source.name}:${source.hash}:${input.tableIndex}`;
     const prev = await readTransferAttempt(deps, input.workbookId);
     const sameTurn =
       prev !== null && prev.turnNumber === context.turnNumber && prev.source === sourceKey;
@@ -712,34 +717,30 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
         warnings,
       );
     }
-    // Цена - только из столбца с ценовым заголовком; сомнение - не писать, а отказать. Колонка
-    // шаблона «цена» определяется по её заголовку, а не только по множителю.
+    // Цена: отказ только при явно не ценовом заголовке (количество, срок, сумма, масса, артикул);
+    // неясный, пустой или повторённый объединённой ячейкой заголовок - предупреждение, запись идёт.
+    // Заголовок столбца - склейка всех непустых строк шапки («Цена» над «с НДС», «Опт» над «Цена»).
     const headerList = (): string =>
       headers.map((text, col) => `${col}: ${text.replace(/\s+/g, ' ').trim()}`).join('; ');
+    const unconfirmed: string[] = [];
     for (const item of columns) {
       if (item.multiplier === undefined && !looksLikePriceHeader(item.target.text)) continue;
-      const head = nearestHeader(table, input.headerRows, item.col);
-      if (head.text === '') {
-        warnings.push(
-          `Заголовок цены не найден (столбец ${item.col}, headerRows=${input.headerRows}): ` +
-            `проверь, что это цена за единицу для «${item.target.text}».`,
-        );
-        continue;
-      }
-      if (head.replicated) {
+      const head = (headers[item.col] ?? '').replace(/\s+/g, ' ').trim();
+      if (looksLikePriceHeader(head)) continue;
+      if (head !== '' && isClearlyNotPrice(head)) {
         return refused(
-          `Заголовок «${head.text}» столбца ${item.col} повторён в соседних столбцах ` +
-            '(объединённая ячейка): цену по нему не определить. Укажи столбец с ценой ' +
-            `по номеру из списка заголовков: ${headerList()}.`,
+          `Столбец ${item.col} «${head}» не цена (заголовок про количество, срок, сумму, массу ` +
+            `или артикул): в «${item.target.text}» ничего не записано. Укажи столбец с ценой ` +
+            `из списка заголовков: ${headerList()}.`,
           warnings,
         );
       }
-      if (looksLikePriceHeader(head.text)) continue;
-      return refused(
-        `Столбец ${item.col} «${head.text}» не похож на цену (заголовок без слов цены): ` +
-          `в «${item.target.text}» ничего не записано. Укажи столбец с ценой из списка ` +
-          `заголовков: ${headerList()}.`,
-        warnings,
+      unconfirmed.push(columnLetter(item.col));
+    }
+    if (unconfirmed.length > 0) {
+      warnings.push(
+        `Заголовок цены не подтверждён: столбец ${unconfirmed.join(', ')} (headerRows=` +
+          `${input.headerRows}); проверь, что это цена за единицу.`,
       );
     }
 
@@ -763,11 +764,20 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       (rowNumber) => dataLike(rowNumber) && !wasPassed(rowNumber) && !isDeliberateSkip(rowNumber),
     );
     if (skippedBefore.length > 0) {
-      return refused(
-        `firstRow=${firstRow} пропускает строки с данными (строки источника ` +
-          `${describeRows(skippedBefore)}), которые код ещё не обрабатывал. Укажи firstRow ` +
-          'без пропуска или перенеси их отдельно. Ничего не записано.',
-        warnings,
+      const quote = (input.requestQuote ?? '').trim();
+      if (!(input.requestedByEmployee && quote !== '')) {
+        return refused(
+          `firstRow=${firstRow} пропускает строки с данными (строки источника ` +
+            `${describeRows(skippedBefore)}), которые код ещё не обрабатывал. Укажи firstRow ` +
+            'без пропуска или перенеси их отдельно; если сотрудник сам просил начать с этой ' +
+            'строки, передай requestedByEmployee=true и цитату в requestQuote. Ничего не записано.',
+          warnings,
+        );
+      }
+      warnings.push(
+        `Строки источника ${skippedBefore[0]}-${skippedBefore[skippedBefore.length - 1]} ` +
+          `(с данными ${skippedBefore.length}) не переносились: по просьбе сотрудника перенос ` +
+          `начат со строки ${firstRow}.`,
       );
     }
     const items: FillItem[] = [];
@@ -861,7 +871,6 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
           reason: 'not_a_price',
           message: 'Значение цены не число (по запросу, диапазон или текст): строка не перенесена.',
         });
-        ordinal += 1;
         continue;
       }
       items.push({
@@ -987,46 +996,92 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       .sort(([, a], [, b]) => b - a)
       .map(([reason, count]) => ({ reason, count }));
     const stoppedRow = stoppedAt === undefined ? undefined : sourceRows[stoppedAt];
-    // Учёт попытки и очистка строк прошлой попытки, которых новая не касается: только при
-    // завершённой замене и только ячейки, записанные самим агентом (метка записанного); чужие и
-    // ручные правки не трогаем. Сбой очистки не должен терять запись попытки.
+    // Учёт попытки и очистка строк прошлой попытки: только строки шаблона, которым соответствуют
+    // перечитанные повтором строки источника (по парам), только при завершённой замене и только
+    // ячейки, записанные самим агентом (метка записанного). Чужие и ручные правки, а также строки
+    // продолжения (их повтор не перечитывал) не трогаем. Сбой очистки не теряет запись попытки.
     const wroteRows = rowOfItem.flatMap((row) => (row === null || row === undefined ? [] : [row]));
-    if (isRetry && prev !== null && wroteRows.length > 0 && stoppedAt === undefined) {
-      const keep = new Set(wroteRows);
-      const stale = prev.rows.filter((row) => !keep.has(row));
-      if (stale.length > 0) {
-        try {
-          warnings.push(await clearStaleRows(deps, context, input.workbookId, stale));
-        } catch (error) {
-          warnings.push(
-            `Строки прошлой попытки (${stale.join(', ')}) не очищены: ${
-              error instanceof Error ? error.message : 'сбой записи'
-            }; проверь их.`,
-          );
-        }
+    const newPairs: Array<[number, number]> = [];
+    for (const index of [...itemsWithWrites].sort((a, b) => a - b)) {
+      const sourceRow = sourceRows[index];
+      const row = rowOfItem[index];
+      if (sourceRow !== undefined && row !== null && row !== undefined) {
+        newPairs.push([sourceRow, row]);
       }
     }
     // Пройденный диапазон источника: до строки остановки, иначе весь прочитанный.
     const passedLast = stoppedRow === undefined ? lastRow : stoppedRow - 1;
-    const coverage = mergeCoverage(prev?.coverage ?? [], sourceKey, firstRow, passedLast);
+    const wasRead = (sourceRow: number): boolean => sourceRow >= firstRow && sourceRow <= passedLast;
+    // Повтор того же вызова (то же начало диапазона) заменяет и весь его прошлый диапазон; повтор
+    // после продолжения (другое начало) заменяет только перечитанные строки.
+    const sameCall = prev?.lastCall !== undefined && prev.lastCall.first === firstRow;
+    const isReplaced = (sourceRow: number): boolean =>
+      wasRead(sourceRow) ||
+      (sameCall && prev?.lastCall !== undefined && sourceRow <= prev.lastCall.last &&
+        sourceRow >= prev.lastCall.first);
+    const prevPairs = sameTurn && prev !== null ? prev.pairs : [];
+    let dropPairs = new Set<number>();
+    if (isRetry && prev !== null && wroteRows.length > 0 && stoppedAt === undefined) {
+      const keep = new Set(wroteRows);
+      if (prev.pairs.length === 0) {
+        warnings.push(
+          'Строки прошлой попытки не очищены: нельзя сопоставить их со строками источника; ' +
+            'проверь лишние строки в книге.',
+        );
+      } else {
+        const stale = prev.pairs.filter(([src, row]) => isReplaced(src) && !keep.has(row));
+        dropPairs = new Set(stale.map(([, row]) => row));
+        if (stale.length > 0) {
+          const staleRows = stale.map(([, row]) => row);
+          try {
+            warnings.push(
+              await clearStaleRows(deps, context, input.workbookId, structure.sheet, staleRows),
+            );
+          } catch (error) {
+            warnings.push(
+              `Строки прошлой попытки (${staleRows.join(', ')}) не очищены: ${
+                error instanceof Error ? error.message : 'сбой записи'
+              }; проверь их.`,
+            );
+          }
+        }
+      }
+    }
+    const newRows = new Set(newPairs.map(([, row]) => row));
+    const replaced = isRetry && wroteRows.length > 0 && stoppedAt === undefined;
+    const pairs = [
+      ...prevPairs.filter(
+        ([src, row]) => !dropPairs.has(row) && !newRows.has(row) && !(replaced && isReplaced(src)),
+      ),
+      ...newPairs,
+    ].sort((a, b) => a[1] - b[1]);
     // Прошлые строки остаются в учёте, если замена не завершена или новая попытка ничего не записала.
     const keepPrev =
       sameTurn && prev !== null && (!isRetry || wroteRows.length === 0 || stoppedAt !== undefined);
-    const rowsNow = wroteRows;
+    const attemptRows = new Set([
+      ...pairs.map(([, row]) => row),
+      ...wroteRows,
+      ...(prev !== null && sameTurn && prev.pairs.length === 0 ? prev.rows : []),
+      ...(keepPrev && prev !== null ? prev.rows.filter((row) => !dropPairs.has(row)) : []),
+    ]);
+    // Строки, в которые ничего не записалось, пройденными не считаются.
+    const attempted = items.length === 0 || itemsWithWrites.size > 0;
+    const coverage = attempted
+      ? mergeCoverage(prev?.coverage ?? [], sourceKey, firstRow, passedLast)
+      : (prev?.coverage ?? []);
     const attempt: TransferAttempt = {
       turnNumber: context.turnNumber,
       source: sourceKey,
       attempt: attemptNumber,
-      rows: [...new Set([...(keepPrev ? prev.rows : []), ...rowsNow])].sort((a, b) => a - b),
-      sourceRows: [
-        ...new Set([
-          ...(keepPrev ? prev.sourceRows : []),
-          ...sourceRows.filter((_, i) => itemsWithWrites.has(i)),
-        ]),
-      ],
+      rows: [...attemptRows].sort((a, b) => a - b),
+      sourceRows: [...new Set(pairs.map(([src]) => src))].sort((a, b) => a - b),
+      pairs,
+      ...(attempted
+        ? { lastCall: { first: firstRow, last: passedLast } }
+        : prev?.lastCall === undefined ? {} : { lastCall: prev.lastCall }),
       startRow: keepPrev
         ? (prev.startRow ?? (prev.rows.length === 0 ? undefined : Math.min(...prev.rows)))
-        : (startRow ?? (rowsNow.length === 0 ? undefined : Math.min(...rowsNow))),
+        : (startRow ?? rowOfItem[0] ?? (wroteRows.length === 0 ? undefined : Math.min(...wroteRows))),
       coverage,
     };
     await writeTransferAttempt(deps, input.workbookId, attempt);

@@ -52,7 +52,7 @@ describe('итог по книге в sendTemplateFile', () => {
     // Последняя попытка отметила только строки 12-14: 15 и 16 - остатки прошлой.
     await writeTransferAttempt(world.deps, workbookId, {
       turnNumber: world.ctx.turnNumber, source: 'прайс.csv:0', attempt: 2,
-      rows: [12, 13, 14], sourceRows: [2, 3, 4], coverage: [],
+      rows: [12, 13, 14], sourceRows: [2, 3, 4], coverage: [], pairs: [],
     });
     const sent = await sendTemplateFile.execute({ workbookId }, world.deps, world.ctxOf('op-s'));
     expect(sent.book?.extraRows).toEqual([15, 16]);
