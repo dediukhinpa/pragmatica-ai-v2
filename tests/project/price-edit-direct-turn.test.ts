@@ -127,6 +127,9 @@ function sentNames(): string[] {
 }
 
 beforeEach(async () => {
+  // Буфер файлов хода - общее состояние модуля: сосед по процессу мог оставить его включённым,
+  // тогда имя без пометки версии и тесты ниже по очереди теряют номер версии.
+  resetTurnFileBufferForTests();
   deps = await buildFullPricesDeps();
   ctx = employeeContext('u-turn', EMPLOYEE_THREAD);
   editor = new RecordingEditor();
