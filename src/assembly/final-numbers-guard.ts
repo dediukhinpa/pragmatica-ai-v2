@@ -6,7 +6,7 @@ import type {
   AgentRunSpec,
   AgentRuntime,
 } from '@business-ai/core';
-import { transferSeq, transferTallyOf, type TransferTally } from './site-budget-guard';
+import { lastSendOf, transferSeq, transferTallyOf, type TransferTally } from './site-budget-guard';
 import { workbookOfThread } from './model-failure-salvage';
 
 /**
@@ -204,6 +204,17 @@ export function summaryOf(tally: TransferTally, bookRows: number | null = null):
   return `${head}, не перенесено ${not}${tail}`;
 }
 
+/**
+ * Факт выдачи файла и предупреждения последнего sendTemplateFile (в том числе о расхождении
+ * веса наборов: их показывать обязательно). Файл в этом ходе не выдан - ничего: пояснение
+ * об этом добавляет охрана ложного успеха, дублировать его нельзя.
+ */
+function sentNote(warnings: readonly string[] | undefined): string {
+  if (warnings === undefined) return '';
+  const lines = warnings.map((warning) => `- ${warning}`).join('\n');
+  return ` Файл отправлен.${lines === '' ? '' : `\n\nПредупреждения:\n${lines}`}`;
+}
+
 function isEmployeeTurn(options: AgentRunOptions | undefined): boolean {
   const context = options?.context;
   if (context === undefined) return true;
@@ -237,7 +248,8 @@ async function checked(
     const kind = mismatchOf(result.output, tally, sinceSeq, bookRows);
     if (kind === undefined) return result;
     current.log?.(FINAL_NUMBERS_REPLACED_EVENT, { agent: spec.id, kind });
-    return { ...result, output: summaryOf(tally, bookRows) };
+    const sent = id === undefined ? undefined : lastSendOf(id, sinceSeq);
+    return { ...result, output: `${summaryOf(tally, bookRows)}${sentNote(sent?.warnings)}` };
   } catch {
     // Сверка вторична: при сбое уходит ответ модели, как раньше.
     return result;

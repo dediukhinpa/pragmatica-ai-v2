@@ -75,6 +75,36 @@ const tallyByBook = new Map<string, TransferTally>();
 /** Сколько книг помним: старые вытесняются первыми. */
 const MAX_TRACKED_BOOKS = 1_000;
 
+/** Выдача книги сотруднику в этом процессе: предупреждения последнего sendTemplateFile. */
+export interface SendNote {
+  seq: number;
+  warnings: string[];
+}
+const sendByBook = new Map<string, SendNote>();
+
+/** Последняя состоявшаяся выдача книги (после `since` - выдача этого хода). */
+export function lastSendOf(workbookId: string, since = 0): SendNote | undefined {
+  const note = sendByBook.get(workbookId);
+  return note !== undefined && note.seq > since ? note : undefined;
+}
+
+/** Учесть итог sendTemplateFile: только состоявшаяся выдача (`delivered`). */
+export function noteSend(workbookId: string, result: unknown): void {
+  if (typeof result !== 'object' || result === null) return;
+  const row = result as Record<string, unknown>;
+  if (row['delivered'] !== true) return;
+  callSeq += 1;
+  const warnings = Array.isArray(row['warnings'])
+    ? row['warnings'].filter((item): item is string => typeof item === 'string')
+    : [];
+  sendByBook.delete(workbookId);
+  sendByBook.set(workbookId, { seq: callSeq, warnings });
+  if (sendByBook.size > MAX_TRACKED_BOOKS) {
+    const oldest = sendByBook.keys().next().value;
+    if (oldest !== undefined) sendByBook.delete(oldest);
+  }
+}
+
 /** Журнал переноса книги; `undefined`, если перенос из файла в ней не шёл. */
 export function transferTallyOf(workbookId: string): TransferTally | undefined {
   return tallyByBook.get(workbookId);
@@ -83,6 +113,7 @@ export function transferTallyOf(workbookId: string): TransferTally | undefined {
 /** Сбросить журнал (тесты). */
 export function resetTransferTally(): void {
   tallyByBook.clear();
+  sendByBook.clear();
 }
 
 function numberOf(value: unknown): number {
@@ -172,6 +203,10 @@ export function withSiteBudgetTools(declaration: AgentDeclaration): AgentDeclara
           if (tool.name === 'transferTemplateRows') {
             const id = workbookIdOf(input);
             if (id !== undefined) noteTransfer(id, result);
+          }
+          if (tool.name === 'sendTemplateFile') {
+            const id = workbookIdOf(input);
+            if (id !== undefined) noteSend(id, result);
           }
           if (tool.name !== 'fillTemplateRows') return result;
           return compactFillResult(result) as typeof result;
