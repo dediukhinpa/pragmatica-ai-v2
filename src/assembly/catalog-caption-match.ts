@@ -256,7 +256,17 @@ export function matchCells(
       sameKind.length === 1 &&
       kinds.has('набор') &&
       lone.kinds.has('набор') &&
-      normalizeTitle(lone.title) === wanted
+      normalizeTitle(lone.title) === wanted &&
+      // Другая строка с тем же названием и другим весом (в любом порядке) - другой товар:
+      // исключение не применяется, иначе обе строки получили бы одно фото.
+      !cells.some(
+        (other) =>
+          other !== cell &&
+          normalizeTitle(QUOTE.exec(other.name)?.[1] ?? '') === wanted &&
+          weightOf(other.name) !== weight,
+      ) &&
+      // Подпись уже занята другой строкой: чужую подпись не берём.
+      !claims.has(lone)
     ) {
       claims.set(lone, [...(claims.get(lone) ?? []), cell.key]);
       result.set(cell.key, {

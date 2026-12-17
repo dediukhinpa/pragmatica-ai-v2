@@ -5,6 +5,7 @@ import { sendTemplateFile } from '../../src/agents/site-export/send-template-fil
 import { isServiceRow, splitItemName } from '../../src/agents/site-export/cell-text';
 import { loadWorkbook } from '../../src/agents/site-export/template-store';
 import { transferTemplateRows } from '../../src/agents/site-export/transfer-template-rows';
+import { captionsOf, matchCells } from '../../src/assembly/catalog-caption-match';
 import { cropByCaptionsOf, photoFileNameOf } from '../../src/assembly/catalog-photo-cropper';
 import type { PdfLayoutPage, PdfLayoutPort } from '../../src/assembly/pdf-layout-client';
 import {
@@ -147,6 +148,26 @@ describe('вес набора и причины', () => {
     );
     expect(out.status === 'ok' && out.photos).toHaveLength(0);
     expect(out.status === 'ok' && out.notFound[0]?.reason).toBe('тип или вес товара другой');
+  });
+
+  test('две строки набора с разным весом при одной подписи: фото только совпавшему', () => {
+    const caps = captionsOf(catalogPage());
+    const exact = 'Подарочный набор «Лунный свет», 500 гр';
+    const other = 'Подарочный набор «Лунный свет», 300 гр';
+    for (const order of [[exact, other], [other, exact]]) {
+      const got = matchCells(order.map((name) => ({ key: name, name })), caps);
+      expect(got.get(exact)?.status).toBe('matched');
+      expect(got.get(other)).toEqual({ status: 'not_found', reason: 'тип или вес товара другой' });
+    }
+    // Вес не совпал ни у одной из двух строк: фото нет ни у одной, причина названа.
+    const a = 'Подарочный набор «Лунный свет», 300 гр';
+    const b = 'Подарочный набор «Лунный свет», 400 гр';
+    const none = matchCells([a, b].map((name) => ({ key: name, name })), caps);
+    expect(none.get(a)?.status).toBe('not_found');
+    expect(none.get(b)?.status).toBe('not_found');
+    // Исключение остаётся для одиночной строки с расходящимся весом.
+    const alone = matchCells([{ key: other, name: other }], caps).get(other);
+    expect(alone?.status).toBe('matched');
   });
 
   test('набор с неполным совпадением названия вес не прощается', async () => {
