@@ -929,10 +929,10 @@ if [[ -f "$BUILDER" ]]; then
   assert "сумма lock 195 у патча и сборщика одна (или обе - заглушки)" \
     "grep -qxF '  \"$VER_FROM=$KNOWN\"' '$BUILDER'"
 fi
-assert "у .59 нет строк .env; одна новая переменная app: CHAT_TURN_JOURNAL_ENABLED=true" \
-  "[[ -z '${ENV_PAIRS[*]}${NEWDEF_PAIRS[*]}${DROP_NAMES[*]}' \
-     && '${NEW_PAIRS[*]}' == 'CHAT_TURN_JOURNAL_ENABLED=true' \
-     && '${EXPECT_PAIRS[*]}' == 'CHAT_TURN_JOURNAL_ENABLED=true' ]]"
+assert "у .59 одна строка .env и одна новая переменная app: CHAT_TURN_JOURNAL_ENABLED=true" \
+  "[[ -z '${NEWDEF_PAIRS[*]}${DROP_NAMES[*]}${EXPECT_PAIRS[*]}' \
+     && '${ENV_PAIRS[*]}' == 'CHAT_TURN_JOURNAL_ENABLED=true' \
+     && '${NEW_PAIRS[*]}' == 'CHAT_TURN_JOURNAL_ENABLED=true' ]]"
 dup=""
 for pair in "${ENV_PAIRS[@]}"; do
   [[ " ${EXPECT_PAIRS[*]%%=*} " != *" ${pair%%=*} "* ]] || dup+=" ${pair%%=*}"

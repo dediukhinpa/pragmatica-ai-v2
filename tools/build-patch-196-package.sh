@@ -141,9 +141,9 @@ ENV_EXAMPLE_DOC_ONLY=()
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
 # ДОЛЖНЫ совпадать с одноимёнными списками patch.sh (сравниваются построчно, с комментариями).
 # У .59 строк .env нет, у app добавлена CHAT_TURN_JOURNAL_ENABLED (умолчание true).
-ENV_LINES=()
+ENV_LINES=("CHAT_TURN_JOURNAL_ENABLED=true")
 ENV_LINES_PAST_ALLOWED=()
-ENV_EXPECT_DEFAULT=("CHAT_TURN_JOURNAL_ENABLED=true")
+ENV_EXPECT_DEFAULT=()
 PROJECT_APP_NEW_VARS=("CHAT_TURN_JOURNAL_ENABLED=true")
 PROJECT_APP_NEW_DEFAULTS=()
 PROJECT_APP_DROPPED_VARS=()
