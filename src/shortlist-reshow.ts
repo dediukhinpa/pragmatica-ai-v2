@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { readState, stableHash, writeState } from '@business-ai/core';
-import type { AgentDeclaration, AnyToolDefinition, WorkflowStateStore } from '@business-ai/core';
+import type {
+  AgentDeclaration,
+  AnyToolDefinition,
+  ToolContext,
+  WorkflowStateStore,
+} from '@business-ai/core';
 import { hasNegation, isQuestion } from './intent-strictness';
 import { normalizeIntentText } from './supplier-discovery-intent';
 
@@ -189,7 +194,28 @@ export function clearReshow(threadId: string): void {
 
 const keyInputSchema = z.object({ requestId: z.string() });
 
-/** Обернуть показ шорт-листа: при повторном показе кодом - свой ключ операции. */
+/**
+ * Канал с меткой повторного показа в ключах отправки (бой/стенд 17.12 .74: канал Битрикса не шлёт
+ * сообщение с уже виденным ключом, и повторный показ той же версии уходил в тишину). Остальное -
+ * методы самого канала без изменений.
+ */
+function reshowChannel<T extends object>(chat: T, mark: string): T {
+  const suffixed = (key: string): string => `${key}:reshow:${mark}`;
+  return new Proxy(chat, {
+    get(target, property, receiver) {
+      const value: unknown = Reflect.get(target, property, receiver);
+      if (typeof value !== 'function') return value;
+      const method = value as (...args: unknown[]) => unknown;
+      if (property === 'reply' || property === 'sendFile') {
+        return (threadId: unknown, payload: unknown, key: unknown) =>
+          method.call(target, threadId, payload, typeof key === 'string' ? suffixed(key) : key);
+      }
+      return method.bind(target);
+    },
+  });
+}
+
+/** Обернуть показ шорт-листа: при повторном показе кодом - свой ключ операции и отправок. */
 export function withShortlistReshow(declaration: AgentDeclaration): AgentDeclaration {
   return {
     ...declaration,
@@ -198,6 +224,17 @@ export function withShortlistReshow(declaration: AgentDeclaration): AgentDeclara
       if (tool.name !== RESHOW_TOOL || key === undefined) return tool;
       return {
         ...tool,
+        // Метка читается один раз в начале показа: все отправки хода получают одну метку.
+        execute: (input: unknown, deps: unknown, context: ToolContext): Promise<unknown> => {
+          const parsed = keyInputSchema.safeParse(input);
+          const mark = parsed.success ? reshowRequests.get(parsed.data.requestId) : undefined;
+          const chat = (deps as { chat?: object } | null)?.chat;
+          if (mark === undefined || chat === undefined) return tool.execute(input, deps, context);
+          const wrapped = Object.create(deps as object, {
+            chat: { value: reshowChannel(chat, mark), enumerable: true },
+          }) as unknown;
+          return tool.execute(input, wrapped, context);
+        },
         idempotencyKey: (input) => {
           const base = key.call(tool, input);
           const parsed = keyInputSchema.safeParse(input);
