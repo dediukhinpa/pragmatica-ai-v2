@@ -2,6 +2,7 @@ import { CancelledError } from '@business-ai/core';
 import type { AttachmentBundle, BotFileRef } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
 import { assertEmployeeChatTurn } from '@business-ai/core';
+import { resolveChatFileName } from '../../chat-file-name';
 import { attachmentInMemory, attachmentTooLargeText } from '../../attachment-files';
 import { attachmentsSignal, safeAttachmentName } from './attachment-context';
 import { releaseAttachments } from '../shared/attachment-release';
@@ -82,7 +83,11 @@ export async function readChatFileBytes(
   }
   const files = deps.botFiles.recent(context.threadId);
   const all = files.map((file) => labelOf(file));
-  const wanted = selector.name?.trim().toLowerCase();
+  // Имя, которого нет среди файлов, исправляет код (единственный файл вида или лучший по словам).
+  const named = selector.name?.trim();
+  const fixedName =
+    named === undefined || named === '' ? undefined : resolveChatFileName(all, named);
+  const wanted = (fixedName ?? named)?.toLowerCase();
   const extension = selector.extension?.toLowerCase();
   const matches = files.filter((file, position) => {
     if (selector.index !== undefined) return position + 1 === selector.index;
