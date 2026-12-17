@@ -15,7 +15,7 @@ describe('xls: xlsx-копия без вопроса', () => {
     const rule = PRICES_PROMPT.slice(PRICES_PROMPT.indexOf('Единственное исключение'));
     expect(rule).toContain('Для xls xlsx-копию с тем же содержимым делай сразу, без вопроса');
     expect(rule).toContain('ТОЛЬКО если он согласится');
-    const step = PRICES_PROMPT.slice(PRICES_PROMPT.indexOf('при unsupported_format для файла xls'));
+    const step = PRICES_PROMPT.slice(PRICES_PROMPT.indexOf('При unsupported_format для файла xls'));
     expect(step).toContain('БЕЗ вопроса о согласии');
     expect(step).toContain('только с согласия сотрудника');
   });
