@@ -1,0 +1,31 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -37,7 +37,7 @@
+ import { keepRelatedRows, kindVerdict, sharesProductWord } from '../../../domain/product-related';
+ import { runTelegramSource } from './telegram-source';
+ import { cardFit } from '../../product-phrase';
+-import { replyGrounding } from '../../reply-grounding';
++import { wordInLastReply } from '../../reply-grounding';
+ import { rejectedCards } from '../../card-fit-check';
+ import { isSuspiciousFileCard } from './suspicious-file-card';
+ 
+@@ -1023,12 +1023,14 @@
+   const request = await deps.requests.get(input.requestId);
+   if (request === null) return input;
+   const fresh = newQueryWords(request, input.query);
+-  const filter = fresh.length === 0
+-    ? null
+-    : await replyGrounding(deps.state, context.threadId, deps.clock.now());
+-  const said = filter === null ? [] : fresh.filter((word) => filter.grounded(word));
++  const said: string[] = [];
++  for (const word of fresh) {
++    if (await wordInLastReply(deps.state, context.threadId, deps.clock.now(), word)) {
++      said.push(word);
++    }
++  }
+   if (said.length > 0) return { ...input, withNames: true };
+-  deps.log?.('search_query_ignored', { newWords: fresh.length, said: 0 });
++  deps.log?.('search_query_ignored', { newWords: fresh.length, said: said.length });
+   const { query: _ignored, ...rest } = input;
+   return rest;
+ }

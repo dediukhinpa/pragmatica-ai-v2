@@ -132,3 +132,23 @@ export function groundedName(name: string, filter: ReplyGrounding | null): strin
   const tail = name.slice(match.index).trim();
   return head === '' || filter.grounded(tail) ? name : head;
 }
+
+/**
+ * Сказал ли сотрудник это слово в ПОСЛЕДНЕЙ реплике (по началу основы). Строже `grounded`:
+ * нет реплики, подтверждение или иное слово - false (жалоба 10: чужие слова в поиск не берутся).
+ */
+export async function wordInLastReply(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+  word: string,
+): Promise<boolean> {
+  const record = await readState(store, REPLY_WORDS_NAMESPACE, threadId, recordSchema);
+  const alive = (record?.replies ?? []).filter(
+    (reply) => now.getTime() - Date.parse(reply.at) <= REPLY_WORDS_MAX_AGE_MS,
+  );
+  const last = alive.at(-1);
+  if (last === undefined || last.hashes.includes('*confirm*')) return false;
+  const own = prefixHashes(word);
+  return own.length > 0 && own.every((hash) => last.hashes.includes(hash));
+}
