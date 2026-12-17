@@ -903,6 +903,7 @@ function extendedProposal(
     ...(proposal.supplyKind === undefined ? {} : { supplyKind: proposal.supplyKind }),
     // Отказы сотрудника переносятся: без них строка «Учёл: ... исключены» пропадала после «ещё».
     ...(proposal.excludedNames === undefined ? {} : { excludedNames: proposal.excludedNames }),
+    ...(proposal.excludedIds === undefined ? {} : { excludedIds: proposal.excludedIds }),
     // `compared` и `orderMethod` описывают только первую выдачу: на расширенном списке строка
     // «сравнено N из M» вводила бы в заблуждение, поэтому поля не переносятся.
   };
@@ -1046,7 +1047,11 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
     const proposal: ShortlistProposal =
       rejected.length === 0
         ? stored
-        : { ...stored, excludedNames: rejected.map((item) => item.name) };
+        : {
+            ...stored,
+            excludedNames: rejected.map((item) => item.name),
+            excludedIds: rejected.map((item) => item.id),
+          };
     const request = await deps.requests.get(input.requestId);
     if (request === null) {
       throw new DomainError('not_found', `Заявка ${input.requestId} не найдена.`);

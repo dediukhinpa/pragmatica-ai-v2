@@ -11,10 +11,16 @@ import { loadProposal } from './agents/order-calc/state';
  * случаи, когда списка или номера в нём нет, остаются модели.
  */
 
-/** Один номер, перечисление через запятую и «и». */
-const NUMBERS = String.raw`(\d{1,2}(?:\s*(?:,|и)\s*\d{1,2})*)`;
-/** Хвост без цифр: «найди ещё», «покажи других». */
-const TAIL = String.raw`(?:\s*[,.;!]?\s*(?:и\s+)?[^\d]*)?`;
+/**
+ * Номера - один или перечисление «1 и 2», «1, 2» (после запятой пробел: «1,5» - не список).
+ * Номер не длиннее двух цифр и не часть дробного числа.
+ */
+const NUMBER = String.raw`\d{1,2}(?![\d,.]*\d)`;
+const NUMBERS = String.raw`(${NUMBER}(?:(?:,\s+|\s+и\s+|,\s+и\s+)${NUMBER})*)`;
+/** Хвост - только команда «найти ещё»: пусто или «найди ещё», «покажи других», «ещё». */
+const MORE = String.raw`(?:ещё|еще|других|другие|других\s+поставщиков|другие\s+варианты)`;
+const TAIL = String.raw`(?:\s*[,;.!]?\s*(?:и\s+)?(?:(?:найди|покажи|подбери|дай)\s+)?${MORE})?` +
+  String.raw`\s*[.!]?`;
 const PATTERNS: readonly RegExp[] = [
   new RegExp(
     String.raw`^${NUMBERS}\s+(?:не\s+(?:подходят|подходит)|не\s+годятся|не\s+нужны)${TAIL}$`,
@@ -23,6 +29,9 @@ const PATTERNS: readonly RegExp[] = [
   new RegExp(String.raw`^(?:убери|убрать|исключи|исключить|удали)\s+${NUMBERS}${TAIL}$`, 'iu'),
   new RegExp(String.raw`^кроме\s+${NUMBERS}${TAIL}$`, 'iu'),
 ];
+
+/** Сколько после сборки список считается последним показанным: час. */
+const REJECT_LIST_MAX_AGE_MS = 60 * 60_000;
 
 /** Номера отказа из реплики; null - форма неоднозначна или это не отказ. */
 export function parseRejectedNumbers(text: string): number[] | null {
@@ -54,6 +63,10 @@ export async function noteRejectionByCode(
   if (proposal === null || numbers.some((number) => number > proposal.entries.length)) {
     return false;
   }
+  // Список должен быть свежим (последний показанный в ходе): давний список - номера могли
+  // относиться к другому, решает модель.
+  const age = deps.clock.now().getTime() - Date.parse(proposal.createdAt);
+  if (!(age >= 0 && age <= REJECT_LIST_MAX_AGE_MS)) return false;
   await rejectByNumbers(deps, requestId, numbers);
   return true;
 }

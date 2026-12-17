@@ -2,7 +2,7 @@ import { DomainError, safeCell } from '@business-ai/core';
 import { labelled } from '../../chat-layout';
 import { SHORTLIST_ARTICLES_MAX } from '../../kit/domain/shortlist-articles';
 import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
-import { type ShortlistProposal } from '../../kit/domain/shortlist';
+import { isExcludedEntry, type ShortlistProposal } from '../../kit/domain/shortlist';
 import type { TableCell, TableSheet } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
 import { SUMMARY_FILE_FORMAT } from './deps';
@@ -167,10 +167,9 @@ export function buildShortlistSheets(
   label: string = DEFAULT_REQUEST_LABEL,
 ): TableSheet[] {
   // Отклонённые сотрудником («1 и 2 не подходят») в файл не идут; номера остаются как в чате.
-  const excluded = new Set(proposal.excludedNames ?? []);
   const visible = proposal.entries
     .map((entry, index) => ({ entry, index }))
-    .filter(({ entry }) => !excluded.has(entry.name));
+    .filter(({ entry }) => !isExcludedEntry(proposal, entry));
   const shown = visible.length;
   const info: TableCell[][] = [
     ['Заявка', textCell(label)],

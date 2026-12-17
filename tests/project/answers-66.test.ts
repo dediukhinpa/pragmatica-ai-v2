@@ -10,7 +10,6 @@ import {
 import type { ShortlistProposal } from '../../src/kit/domain/shortlist';
 import { setActiveRequest } from '../../src/agents/order-calc/active-request';
 import { loadRejectedSuppliers } from '../../src/agents/order-calc/request-clarifications';
-import { saveProposal } from '../../src/agents/order-calc/state';
 import { noteRejectionByCode, parseRejectedNumbers } from '../../src/reject-intent';
 import {
   filterRelevantPrices,
@@ -18,9 +17,13 @@ import {
   supplierMaterialDrops,
   supplierMaterialVerdict,
 } from '../../src/agents/order-calc/price-relevance';
+import {
+  CARDS_FILE_PROMISE,
+  CARDS_FILL_WAIT_MS,
+} from '../../src/agents/order-calc/shortlist-cards-file';
 import { buildShortlistSheets } from '../../src/agents/order-calc/shortlist-xlsx';
 import { MemoryPriceRelevanceChecker } from '../../src/kit/adapters/memory/price-relevance';
-import { loadSourceResult } from '../../src/agents/order-calc/state';
+import { loadProposal, loadSourceResult, saveProposal } from '../../src/agents/order-calc/state';
 import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
 import { CTX } from '../agents/support';
 import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
@@ -37,6 +40,7 @@ const ctxOf = (turn: number) =>
   });
 
 describe('атрибуты заявки только из текста реплики (п. 3)', () => {
+  const previous = 'ищу вязаные изделия под заказ с логотипом';
   const reply = 'сделай шорт-лист поставщиков вязаных изделий из Битрикса';
   const invented = {
     source: 'text' as const,
@@ -51,6 +55,7 @@ describe('атрибуты заявки только из текста репл�
 
   test('«с логотипом, под заказ» из прежней заявки в новую не попадает', async () => {
     const deps = await buildOrderDeps({ request: null });
+    await noteReplyWords(deps.state, THREAD, previous, deps.clock.now());
     await noteReplyWords(deps.state, THREAD, reply, deps.clock.now());
     const saved = await saveIntakeRequest.execute(invented, deps, ctxOf(1));
     const request = await deps.requests.get(saved.requestId);
@@ -65,10 +70,41 @@ describe('атрибуты заявки только из текста репл�
 
   test('если сотрудник сказал «под заказ», оно остаётся', async () => {
     const deps = await buildOrderDeps({ request: null });
+    await noteReplyWords(deps.state, THREAD, previous, deps.clock.now());
     await noteReplyWords(deps.state, THREAD, `${reply}, под заказ`, deps.clock.now());
     const saved = await saveIntakeRequest.execute(invented, deps, ctxOf(1));
     const request = await deps.requests.get(saved.requestId);
     expect(JSON.stringify(request?.items)).toContain('под заказ');
+  });
+
+  test('требование, которого не было в прежних репликах, остаётся', async () => {
+    const deps = await buildOrderDeps({ request: null });
+    await noteReplyWords(deps.state, THREAD, previous, deps.clock.now());
+    const text = 'нужны чашки для кофе, ёмкость 300 мл';
+    await noteReplyWords(deps.state, THREAD, text, deps.clock.now());
+    const saved = await saveIntakeRequest.execute(
+      {
+        source: 'text' as const,
+        items: [{ name: 'Набор для специй', requirements: 'ёмкость 300 мл, объём 300 мл' }],
+      },
+      deps,
+      ctxOf(1),
+    );
+    const [item] = (await deps.requests.get(saved.requestId))?.items ?? [];
+    expect(item?.name).toBe('Набор для специй');
+    expect(item?.requirements ?? '').toContain('ёмкость 300 мл');
+    expect(item?.requirements ?? '').toContain('объём 300 мл');
+  });
+
+  test('короткие ответы «конечно», «нет, не нужно» фильтр отключают', async () => {
+    for (const answer of ['конечно', 'нет, не нужно', 'пойдёт']) {
+      const deps = await buildOrderDeps({ request: null });
+      await noteReplyWords(deps.state, THREAD, previous, deps.clock.now());
+      await noteReplyWords(deps.state, THREAD, answer, deps.clock.now());
+      const saved = await saveIntakeRequest.execute(invented, deps, ctxOf(1));
+      const request = await deps.requests.get(saved.requestId);
+      expect(JSON.stringify(request?.items)).toContain('логотип');
+    }
   });
 
   test('ответ-подтверждение «да» признаки не отфильтровывает', async () => {
@@ -152,6 +188,8 @@ describe('материал поставщика при строках без м�
       ],
       ['plain', 'Универсал', [], ['Кружка без крышки 0.25'], 100],
       ['ceramic', 'Керамика Юг', [], ['Кружка без крышки 0.25'], 120],
+      // Строка сама называет нужный материал: название и заметка поставщика не решают.
+      ['glass', 'Стеклозавод', ['работаем с металлом'], ['Кружка керамическая'], 150],
     ];
     lastDeps = deps;
     for (const [id, name, notes, names, price] of rows) {
@@ -187,6 +225,7 @@ describe('материал поставщика при строках без м�
     expect(ids).not.toContain('steel');
     expect(ids).not.toContain('noted');
     expect(ids).toContain('ceramic');
+    expect(ids).toContain('glass');
   });
 
   test('материал неизвестен, оценка analog: не прячется, пометка «уточните»', () => {
@@ -229,6 +268,43 @@ describe('материал поставщика при строках без м�
   });
 });
 
+describe('слова материала целиком (ревью .66)', () => {
+  const mk = (name: string, notes: string[] = []) => ({
+    name,
+    supplies: { categories: ['кружки'], brands: ['Титан'] },
+    notes: notes.map((text) => ({ text })),
+  });
+  const wanted = 'кружки керамические';
+
+  test('«Металлург», «деревообработка», «стекловата», бренд «Титан» - не материал', () => {
+    for (const name of ['Металлург', 'Деревообработка', 'Стекловата-Опт', 'Титан']) {
+      expect(supplierMaterialVerdict(wanted, mk(name), 'Кружка', 'exact')).toBe('keep');
+    }
+  });
+
+  test('«Стеклозавод» + строка «Кружка керамическая» остаётся, металл в заметке не мешает', () => {
+    const card = mk('Стеклозавод', ['работаем с металлом']);
+    expect(supplierMaterialVerdict(wanted, card, 'Кружка керамическая', 'exact')).toBe('keep');
+    // Строка сама называет другой материал - не показывается.
+    expect(supplierMaterialVerdict(wanted, card, 'Кружка стеклянная', 'exact')).toBe('drop');
+  });
+
+  test('СТАЛЬЭМАЛЬ и строки «Кружка без крышки 0.25» / «Кружка 1»: не в керамике', () => {
+    const card = mk('СТАЛЬЭМАЛЬ');
+    for (const row of ['Кружка без крышки 0.25', 'Кружка 1']) {
+      expect(supplierMaterialVerdict(wanted, card, row, 'exact')).toBe('drop');
+    }
+    // Пути карточек без прайса: тот же вердикт.
+    expect(supplierMaterialDrops(wanted, card, '', 'exact')).toBe(true);
+    expect(supplierMaterialDrops(wanted, mk('Стеклозавод'), '', 'exact')).toBe(false);
+  });
+
+  test('несколько материалов у поставщика без нужного - не «единственный»: остаётся', () => {
+    const card = mk('Универсал', ['сталь и стекло, дерево']);
+    expect(supplierMaterialVerdict(wanted, card, 'Кружка', 'exact')).toBe('keep');
+  });
+});
+
 describe('отказ по номерам разбирает код (п. 2 доработки)', () => {
   test('дословные фразы', () => {
     expect(parseRejectedNumbers('1 и 2 не подходят')).toEqual([1, 2]);
@@ -247,6 +323,20 @@ describe('отказ по номерам разбирает код (п. 2 дор
     expect(parseRejectedNumbers('поставщики 1 и 2 не подходят по цене')).toBeNull();
   });
 
+  test('числа не про номера списка - null', () => {
+    for (const text of [
+      'кроме 5 штук ничего не надо',
+      'убери 10 процентов',
+      'убери 2 позиции',
+      'кроме 1 и 2 — остальные не нужны',
+      '1,5 не подходит',
+      '1.5 не подходит',
+      '100 не подходит',
+    ]) {
+      expect(parseRejectedNumbers(text)).toBeNull();
+    }
+  });
+
   const entry = (n: number) => ({
     supplierId: `s${n}`,
     name: `Поставщик ${n}`,
@@ -262,7 +352,7 @@ describe('отказ по номерам разбирает код (п. 2 дор
       await saveProposal(deps, {
         requestId: REQUEST_ID,
         version: 'v1',
-        createdAt: '2026-12-17T10:00:00.000Z',
+        createdAt: deps.clock.now().toISOString(),
         managerThreadId: THREAD,
         entries: Array.from({ length: count }, (_, i) => entry(i + 1)),
         truncated: 0,
@@ -280,12 +370,59 @@ describe('отказ по номерам разбирает код (п. 2 дор
     expect(rejected.map((item) => item.id)).toEqual(['s1', 's2']);
   });
 
+  test('отказ попадает в сохранённый шорт-лист; тёзка с другим id остаётся', async () => {
+    const deps = await shown(3);
+    const stored = await loadProposal(deps, REQUEST_ID);
+    if (stored === null) throw new Error('нет списка');
+    // Поставщик 3 - тёзка поставщика 1 (другой id).
+    const entries = stored.entries.map((item, i) =>
+      i === 2 ? { ...item, name: item.name.replace('3', '1') } : item,
+    );
+    await saveProposal(deps, { ...stored, entries });
+    expect(await noteRejectionByCode(deps, THREAD, '1 не подходит')).toBe(true);
+    const saved = await loadProposal(deps, REQUEST_ID);
+    expect(saved?.excludedIds).toEqual(['s1']);
+    expect(saved?.excludedNames).toEqual(['Поставщик 1']);
+    const [sheet] = buildShortlistSheets(saved as ShortlistProposal);
+    expect(sheet?.rows.map((row) => row[0])).toEqual([2, 3]);
+  });
+
+  test('давний список (больше часа): код не записывает', async () => {
+    const deps = await shown(3);
+    const stored = await loadProposal(deps, REQUEST_ID);
+    if (stored === null) throw new Error('нет списка');
+    await saveProposal(deps, { ...stored, createdAt: '2020-01-01T00:00:00.000Z' });
+    expect(await noteRejectionByCode(deps, THREAD, '1 и 2 не подходят')).toBe(false);
+  });
+
   test('номера вне списка или списка нет: не пишется', async () => {
     const deps = await shown(3);
     expect(await noteRejectionByCode(deps, THREAD, '1 и 7 не подходят')).toBe(false);
     expect(await loadRejectedSuppliers(deps, REQUEST_ID)).toEqual([]);
     const bare = await shown(0);
     expect(await noteRejectionByCode(bare, THREAD, '1 и 2 не подходят')).toBe(false);
+  });
+});
+
+describe('отказ вместе с позициями и обещание файла (ревью .66)', () => {
+  test('requestId + items + отказ: позиции не теряются молча, есть предупреждение', async () => {
+    const deps = await buildOrderDeps();
+    const out = await saveIntakeRequest.execute(
+      {
+        source: 'text' as const,
+        requestId: REQUEST_ID,
+        rejectedNumbers: [1],
+        items: [{ name: 'вязаные изделия' }],
+      },
+      deps,
+      ctxOf(2),
+    );
+    expect(out.requestId).toBe(REQUEST_ID);
+    expect((out.warnings ?? []).join(' ')).toContain('позиции из вызова не приняты');
+  });
+
+  test('срок в обещании файла собран из CARDS_FILL_WAIT_MS', () => {
+    expect(CARDS_FILE_PROMISE).toContain(`${CARDS_FILL_WAIT_MS / 60_000} минут`);
   });
 });
 

@@ -164,6 +164,69 @@ function materialGroups(text: string): Set<number> {
   return found;
 }
 
+/** Окончания прилагательного и существительного: слово материала целиком, не начало слова. */
+const ADJ_END = '(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|его|ых|их|ым|им|ую|юю|ом|ем|ыми|ими)';
+const NOUN_END = '(?:а|у|ы|е|ой|ом|ов|ам|ами|ах|и|ей|ью|ь|ю|я)?';
+/**
+ * Слова материалов целиком для карточки поставщика (по группам `MATERIAL_STEMS`): «Металлург»,
+ * «деревообработка», «стекловата», «Титан» (бренд) материалом не считаются.
+ */
+const MATERIAL_WORD_PARTS: ReadonlyArray<readonly string[]> = [
+  [`керамик${NOUN_END}`, `керамическ${ADJ_END}`, `фарфор${NOUN_END}`, `фарфоров${ADJ_END}`,
+    `фаянс${NOUN_END}`, `фаянсов${ADJ_END}`],
+  [`стекл(?:о|а|у|е|ом|ам|ами|ах)?`, `стеклянн${ADJ_END}`],
+  [`металл${NOUN_END}`, `металлическ${ADJ_END}`, `нержавеющ${ADJ_END}`, `нержавейк${NOUN_END}`,
+    `стал(?:ь|и|ью)`, `стальн${ADJ_END}`, `алюмини(?:й|я|ю|ем|и)`, `алюминиев${ADJ_END}`,
+    `латун${NOUN_END}`, `мед(?:ь|и|ью)`, `медн${ADJ_END}`, `титанов${ADJ_END}`],
+  [`эмал${NOUN_END}`, `эмалированн${ADJ_END}`, `эмалев${ADJ_END}`],
+  [`пластик${NOUN_END}`, `пластиков${ADJ_END}`, `пластмасс${NOUN_END}`, `пластмассов${ADJ_END}`,
+    `полипропилен${NOUN_END}`, `акрил${NOUN_END}`, `акрилов${ADJ_END}`],
+  [`дерев(?:о|а|у|е|ом|ья|ьев|ьям|ьями|ьях)`, `деревянн${ADJ_END}`, `бамбук${NOUN_END}`,
+    `бамбуков${ADJ_END}`, `фанер${NOUN_END}`],
+  [`ткан(?:ь|и|ью)`, `тканев${ADJ_END}`, `хлопк${NOUN_END}`, `хлопков${ADJ_END}`, `льнян${ADJ_END}`,
+    `войлок`, `фетр${NOUN_END}`, `полиэстер${NOUN_END}`, `оксфорд${NOUN_END}`],
+  [`бумаж${ADJ_END}`, `бумаг${NOUN_END}`, `картон${NOUN_END}`, `картонн${ADJ_END}`],
+  [`силикон${NOUN_END}`, `силиконов${ADJ_END}`],
+  [`кож(?:а|и|у|ей)`, `кожан${ADJ_END}`, `экокож${NOUN_END}`],
+];
+const MATERIAL_WORDS = MATERIAL_WORD_PARTS.map(
+  (parts) => new RegExp(`^(?:${parts.join('|')})$`, 'u'),
+);
+/** Самая короткая часть составного слова («стальэмаль»). */
+const MIN_COMPOUND_PART = 3;
+
+function strictGroupOf(word: string): number | null {
+  const group = MATERIAL_WORDS.findIndex((pattern) => pattern.test(word));
+  return group < 0 ? null : group;
+}
+
+/** Слово целиком из слов материалов («стальэмаль» = сталь + эмаль): группы всех частей. */
+function compoundGroups(word: string): number[] | null {
+  const direct = strictGroupOf(word);
+  if (direct !== null) return [direct];
+  for (let cut = MIN_COMPOUND_PART; cut <= word.length - MIN_COMPOUND_PART; cut += 1) {
+    const head = strictGroupOf(word.slice(0, cut));
+    if (head === null) continue;
+    const tail = compoundGroups(word.slice(cut));
+    if (tail !== null) return [head, ...tail];
+  }
+  return null;
+}
+
+/** Материалы, названные в тексте словами целиком (для карточки поставщика и строки прайса). */
+function strictMaterialGroups(text: string): Set<number> {
+  const found = new Set<number>();
+  for (const word of foldWords(text)) {
+    for (const group of compoundGroups(word) ?? []) found.add(group);
+  }
+  return found;
+}
+
+/** Эмаль - покрытие металла: при проверке «единственного материала» они одно семейство. */
+const ENAMEL_GROUP = 3;
+const METAL_GROUP = 2;
+const familyOf = (group: number): number => (group === ENAMEL_GROUP ? METAL_GROUP : group);
+
 /** Слова-модели («kt-275» -> «kt275»): латинские буквы вместе с цифрами. */
 function modelTokens(text: string): Set<string> {
   const found = new Set<string>();
@@ -246,19 +309,26 @@ export function supplierMaterialVerdict(
   rowName: string,
   grade: 'exact' | 'analog',
 ): MaterialVerdict {
-  const wanted = materialGroups(wantedText);
+  const wanted = strictMaterialGroups(wantedText);
   if (wanted.size === 0) return 'keep';
-  const own = materialGroups(
+  // Строка сама называет материал: решает она, а не карточка поставщика («Кружка керамическая»
+  // у «Стеклозавода» остаётся; «Кружка стеклянная» при запросе керамики - не показывается).
+  const row = strictMaterialGroups(rowName);
+  if (row.size > 0) return [...row].some((group) => wanted.has(group)) ? 'keep' : 'drop';
+  // Бренды в сверку не входят: слово бренда («Титан») не материал.
+  const own = strictMaterialGroups(
     [
       card.name,
       ...card.supplies.categories,
-      ...card.supplies.brands,
       ...card.notes.map((note) => note.text),
       card.strengths ?? '',
     ].join(' '),
   );
-  if (own.size > 0) return [...own].some((group) => wanted.has(group)) ? 'keep' : 'drop';
-  return grade === 'analog' && materialGroups(rowName).size === 0 ? 'unknown' : 'keep';
+  if (own.size === 0) return grade === 'analog' ? 'unknown' : 'keep';
+  if ([...own].some((group) => wanted.has(group))) return 'keep';
+  // Материал поставщика единственный и однозначный (одно семейство) - только тогда он другой.
+  if (new Set([...own].map(familyOf)).size === 1) return 'drop';
+  return grade === 'analog' ? 'unknown' : 'keep';
 }
 
 /** Явно другой материал: строки поставщика не показываются совсем. */
@@ -563,7 +633,9 @@ export async function filterRelevantPrices(
       // Проверка была нужна и не удалась: не «тот же товар» (аварийная страховка, п.3).
       unverifiedRows += 1;
       const why = unverifiedWhy.get(row.supplierId) ?? {
-        reason: overLimit.has(index) ? 'call_limit' : 'model_failed',
+        // Часть названий группы модель оценила, а этого ключа нет - `missing_key`; ответа нет
+        // вовсе - `model_failed`; пачка не вошла в лимит вызовов - `call_limit`.
+        reason: overLimit.has(index) ? 'call_limit' : anyAnswer ? 'missing_key' : 'model_failed',
         rows: 0,
       };
       why.rows += 1;

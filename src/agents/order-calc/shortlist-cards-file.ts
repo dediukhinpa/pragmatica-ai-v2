@@ -16,6 +16,7 @@ import {
 import type { TableCell, TableSheet } from '@business-ai/core';
 import {
   SOURCE_LABELS,
+  isExcludedEntry,
   type ShortlistEntry,
   type ShortlistProposal,
 } from '../../kit/domain/shortlist';
@@ -137,8 +138,7 @@ function listIdsOf(proposal: ShortlistProposal): string[] {
  * остаются (номера сквозные), а в файл карточек не идут.
  */
 function visibleEntries(proposal: ShortlistProposal): ShortlistEntry[] {
-  const excluded = new Set(proposal.excludedNames ?? []);
-  return proposal.entries.filter((entry) => !excluded.has(entry.name));
+  return proposal.entries.filter((entry) => !isExcludedEntry(proposal, entry));
 }
 
 /** Id из базы: только по ним читаются карточки (кандидат `ext-…` карточку не получает). */
@@ -889,6 +889,7 @@ interface CardsSource {
  * Дольше файл уходит без дополнений - зависший источник его не задерживает.
  */
 export const CARDS_FILL_WAIT_MS = 120_000;
+const MS_PER_MINUTE = 60_000;
 /** Дозаполнение не уложилось в `CARDS_FILL_WAIT_MS`. */
 const FILL_TIMEOUT_CODE = 'fill_timeout';
 
@@ -996,7 +997,8 @@ export async function offerShortlistCards(
  * (`CARDS_FILL_WAIT_MS`, 2 минуты); без файла строки нет.
  */
 export const CARDS_FILE_PROMISE =
-  'Файл с карточками поставщиков соберу и пришлю сюда в течение 2 минут, писать ничего не нужно.';
+  'Файл с карточками поставщиков соберу и пришлю сюда в течение ' +
+  `${CARDS_FILL_WAIT_MS / MS_PER_MINUTE} минут, писать ничего не нужно.`;
 
 /**
  * Файл будет отправлен после этого показа: модуль карточек включён, ход - сотрудника из чата,

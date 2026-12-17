@@ -7,9 +7,13 @@ import { wordFormStem } from './kit/domain/product-related';
  * Атрибуты заявки - только из слов реплик сотрудника (срочная 66: в заявку «вязаные изделия»
  * попали «с логотипом, под заказ», которых в реплике нет, и подбор ушёл в контрактную
  * продукцию). Хук входящих пишет хэши основ слов последних реплик (текст не хранится); приём
- * заявки убирает из требований, текста менеджера и названия позиции обороты, ни одно
- * значимое слово которых не звучало в этих репликах. Подтверждение («да», «ок») не фильтруется:
- * признак назвал вопрос бота, а не реплика.
+ * заявки убирает из требований, текста менеджера и названия позиции обороты, перенесённые из
+ * прежних реплик, а не названные в последней.
+ *
+ * Фильтр консервативен: убирается только перенос из прежней реплики - оборот, ВСЕ значимые слова
+ * которого звучали в прежних репликах треда и НИ ОДНО не звучало в последней. Слова, которых не
+ * было нигде («ёмкость 300 мл», «баночки для приправ»), остаются: сомнение - оставить. Короткая
+ * реплика (до трёх слов) - ответ на вопрос бота, она фильтр отключает.
  */
 
 /** Пространство состояния: хэши основ слов последних реплик; ключ - тред чата. */
@@ -23,9 +27,8 @@ const REPLIES_KEPT = 3;
 const MIN_WORD_LENGTH = 4;
 /** Сравнение по началу основы: «логотип» и «логотипом» - одно слово. */
 const PREFIX_LENGTH = 5;
-/** Реплика-подтверждение: не больше стольких слов, начинается с согласия. */
+/** Короткая реплика («да», «конечно», «нет, не нужно»): ответ на вопрос бота, не фильтруется. */
 const CONFIRM_MAX_WORDS = 3;
-const CONFIRM_START = /^(?:да|ок|окей|хорошо|верно|подтверждаю|согласен|согласна|давай)/u;
 /** Обороты названия: «с логотипом», «под заказ», «для детей» отделяются от товара. */
 const NAME_TAIL = /\s(?:с|со|под|для|без)\s/u;
 
@@ -58,7 +61,7 @@ export async function noteReplyWords(
 ): Promise<void> {
   if (threadId === '' || text.trim() === '') return;
   const words = wordsOf(text);
-  const confirm = words.length <= CONFIRM_MAX_WORDS && CONFIRM_START.test(words[0] ?? '');
+  const confirm = words.length <= CONFIRM_MAX_WORDS;
   const known = await readState(store, REPLY_WORDS_NAMESPACE, threadId, recordSchema);
   const alive = (known?.replies ?? []).filter(
     (reply) => now.getTime() - Date.parse(reply.at) <= REPLY_WORDS_MAX_AGE_MS,
@@ -93,11 +96,15 @@ export async function replyGrounding(
   );
   const last = alive.at(-1);
   if (last === undefined || last.hashes.includes('*confirm*')) return null;
-  const heard = new Set(alive.flatMap((reply) => reply.hashes));
+  const latest = new Set(last.hashes);
+  // Прежние реплики: подтверждения без слов в счёт не идут.
+  const earlier = new Set(alive.slice(0, -1).flatMap((reply) => reply.hashes));
   return {
     grounded: (fragment) => {
       const own = prefixHashes(fragment);
-      return own.length === 0 || own.some((hash) => heard.has(hash));
+      if (own.length === 0 || own.some((hash) => latest.has(hash))) return true;
+      // Перенос из прежней реплики: все слова оборота уже звучали раньше, в последней - ни одного.
+      return !own.every((hash) => earlier.has(hash));
     },
   };
 }

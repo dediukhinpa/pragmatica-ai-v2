@@ -149,6 +149,11 @@ function continuesRequest(raw: SaveIntakeRawInput): boolean {
   );
 }
 
+/** В вызове есть поля новой заявки (позиции, название, ссылка). */
+function hasNewRequestFields(raw: SaveIntakeRawInput): boolean {
+  return (raw.items?.length ?? 0) > 0 || raw.name !== undefined || raw.link !== undefined;
+}
+
 /** Проверить сочетание полей под источник; неверное - понятная ошибка для модели. */
 function intakeInputOf(raw: SaveIntakeRawInput): SaveIntakeInput {
   const parsed = intakeInputSchema.safeParse(withFlatItem(raw));
@@ -465,6 +470,11 @@ async function clarifyRequest(
       : []),
     ...(unmatched > 0
       ? ['часть номеров не найдена в показанном шорт-листе: проверьте номера']
+      : []),
+    // Позиции, название или ссылка вместе с отказами не приняты: отказ записан, а новая заявка
+    // создаётся отдельным вызовом без requestId (молча терять позиции нельзя).
+    ...(hasNewRequestFields(raw)
+      ? ['позиции из вызова не приняты: отказы записаны, новую заявку передай отдельным вызовом']
       : []),
   ];
   const excluded = rejected.map((item) => item.name);

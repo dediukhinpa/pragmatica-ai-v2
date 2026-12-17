@@ -492,6 +492,17 @@ export interface ShortlistProposal {
   supplyKind?: RequestSupplyKindDecision | undefined;
   /** Названия поставщиков, исключённых отказом сотрудника по заявке (строка «исключены»). */
   excludedNames?: string[] | undefined;
+  /** Id отклонённых поставщиков: исключение идёт по ним, тёзки с другим id остаются. */
+  excludedIds?: string[] | undefined;
+}
+
+/** Строка исключена отказом сотрудника: по id, а у записей без id отказов - по названию. */
+export function isExcludedEntry(
+  proposal: Pick<ShortlistProposal, 'excludedNames' | 'excludedIds'>,
+  entry: Pick<ShortlistEntry, 'supplierId' | 'name'>,
+): boolean {
+  if (proposal.excludedIds !== undefined) return proposal.excludedIds.includes(entry.supplierId);
+  return (proposal.excludedNames ?? []).includes(entry.name);
 }
 export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef, unknown> =
   z.preprocess(
@@ -508,6 +519,7 @@ export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef,
       orderMethod: z.enum(SHORTLIST_ORDER_METHODS).optional(),
       supplyKind: requestSupplyKindDecisionSchema.optional(),
       excludedNames: z.array(z.string().min(1)).optional(),
+      excludedIds: z.array(z.string().min(1)).optional(),
     }),
   );
 

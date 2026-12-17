@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { findExternalQueryRisks, readState, writeState } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
-import { loadProposal } from './state';
+import { loadProposal, saveProposal } from './state';
 
 /**
  * Уточнения сотрудника к заявке (срочная жалоба order/60: «делают индивидуальные под заказ, с
@@ -140,5 +140,14 @@ export async function rejectByNumbers(
     return entry === undefined ? [] : [{ id: entry.supplierId, name: entry.name }];
   });
   const rejected = await appendRejectedSuppliers(deps, requestId, picked);
+  // Отказ попадает и в сохранённый шорт-лист: вопрос менеджеру, файл карточек и xlsx без
+  // «ещё» не покажут исключённых; исключение по id, а не по названию (тёзки).
+  if (proposal !== null && rejected.length > 0) {
+    await saveProposal(deps, {
+      ...proposal,
+      excludedNames: rejected.map((item) => item.name),
+      excludedIds: rejected.map((item) => item.id),
+    });
+  }
   return { rejected, unmatched: unique.length - picked.length };
 }
