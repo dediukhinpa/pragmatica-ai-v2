@@ -369,10 +369,14 @@ describe('шапка цены и перенос с середины прайса
     const { transfer } = await setup();
     const denied = await transfer({ firstRow: 13 });
     expect(denied.status).toBe('refused');
+    const oldFlags = await transfer({
+      firstRow: 13, requestedByEmployee: true, requestQuote: 'перенеси строки с 13',
+    });
+    expect(oldFlags.status).toBe('refused');
     const ok = await transfer({
       firstRow: 13,
-      requestedByEmployee: true,
-      requestQuote: 'перенеси строки с 13',
+      startRequestedByEmployee: true,
+      startQuote: 'перенеси строки с 13',
     });
     expect(ok.status).not.toBe('refused');
     expect(ok.warnings?.join('\n')).toContain('не переносились');
@@ -401,5 +405,36 @@ describe('шапка цены и перенос с середины прайса
     const { transfer, book } = await setup(table);
     expect((await transfer({})).status).toBe('ok');
     expect((await book())['AA12']).toBe(2125.85);
+  });
+
+  test('группа «Цена» над явно не ценовой нижней строкой - отказ', async () => {
+    const lowers = ['Срок годности', 'Кол-во', 'Кол-во в упак.', 'Масса нетто, г', 'Годность'];
+    for (const lower of lowers) {
+      const { transfer, book } = await setup(withHead('Цены на 01.12', lower));
+      const out = await transfer({});
+      expect(out.status).toBe('refused');
+      expect(filledRows(await book())).toHaveLength(0);
+    }
+  });
+
+  test('многострочный не ценовой заголовок - отказ, «цена за шт» остаётся ценой', async () => {
+    const { transfer } = await setup(withHead('Срок', 'годности'));
+    expect((await transfer({})).status).toBe('refused');
+    const ok = await setup(withHead('', 'Цена за шт.'));
+    expect((await ok.transfer({})).status).toBe('ok');
+  });
+
+  test('просьба начать с середины не открывает запись в нежёлтую колонку', async () => {
+    const { transfer, book } = await setup();
+    const out = await transfer(
+      {
+        firstRow: 13, startRequestedByEmployee: true, startQuote: 'с 13 строки',
+      },
+      [...MAPPING, { from: 10, to: 'Раздел' }],
+    );
+    expect(out.status).not.toBe('refused');
+    const cells = await book();
+    expect(cells['A12'] ?? '').toBe('');
+    expect(cells['A13'] ?? '').toBe('');
   });
 });

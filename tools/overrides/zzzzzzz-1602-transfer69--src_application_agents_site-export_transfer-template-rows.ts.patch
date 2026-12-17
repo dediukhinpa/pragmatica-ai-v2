@@ -29,7 +29,21 @@
  
  /**
   * Перенос строк прайса (файл в чате или на диске) в шаблон сайта кодом, без прохода данных через
-@@ -197,10 +208,79 @@
+@@ -101,6 +112,13 @@
+   /** Сотрудник ЯВНО просил заполнить нежёлтую колонку: тогда нужна цитата в requestQuote. */
+   requestedByEmployee: z.boolean().default(false),
+   requestQuote: z.string().optional(),
++  /**
++   * Сотрудник сам просил начать с середины прайса (firstRow пропускает строки с данными):
++   * нужна цитата в startQuote. Отдельный признак: requestedByEmployee открывает запись в
++   * нежёлтые колонки и перезапись, а пропуск строк их открывать не должен.
++   */
++  startRequestedByEmployee: z.boolean().default(false),
++  startQuote: z.string().optional(),
+   /** Ставить менеджера и дату корректировки автоматически (по умолчанию да). */
+   stampManager: z.boolean().default(true),
+ });
+@@ -197,10 +215,82 @@
    };
  }
  
@@ -49,6 +63,8 @@
 +/** Начала слов заголовка, по которым столбец - не цена за единицу, если нет слов цены. */
 +const NOT_PRICE_WORDS: readonly string[] = [
 +  'сумм', 'итог', 'всего', 'срок', 'кол', 'масс', 'вес', 'артикул', 'штрих', 'нетто', 'брутто',
++  'годност', 'годен', 'остат', 'наличи', 'упак', 'кратност', 'объ[её]м', 'мин\\.? ?заказ', 'заказ',
++  'страна', 'qty', 'quantity', 'weight', 'shelf', 'total', 'amount', 'sku',
 +];
 +/** Слова заголовка цены, перекрывающие «не цена» («Цена, руб. (сумма)»). */
 +const STRONG_PRICE_WORDS: readonly string[] = ['цен', 'стоим', 'price', 'ррц', 'мрц', 'тариф'];
@@ -68,8 +84,9 @@
 + * Только по такому заголовку перенос отказывает; неясный заголовок даёт предупреждение.
 + */
 +export function isClearlyNotPrice(header: string): boolean {
-+  const text = header.toLowerCase();
-+  return !STRONG_START.test(text) && NOT_PRICE_START.test(text);
++  const text = header.toLowerCase().trim();
++  if (STRONG_START.test(text)) return false;
++  return NOT_PRICE_START.test(text) || /^шт\.?$/.test(text);
 +}
 +
 +/** Заголовок похож на цену; пустой заголовок решает вызывающий (нет шапки - нет оценки). */
@@ -110,10 +127,23 @@
  
  type SourceResult = { source: PriceSource; note?: string } | { refusal: Output };
  
-@@ -273,6 +353,15 @@
+@@ -273,6 +363,28 @@
    return parts.join(' ');
  }
  
++/** Заголовок столбца из ближайшей к данным непустой строки шапки (нижняя строка главнее). */
++function nearestHeaderText(
++  table: readonly (readonly string[])[],
++  headerRows: number,
++  col: number,
++): string {
++  for (let row = Math.min(headerRows, table.length) - 1; row >= 0; row -= 1) {
++    const text = (table[row]?.[col] ?? '').replace(/\s+/g, ' ').trim();
++    if (text !== '') return text;
++  }
++  return '';
++}
++
 +/** Буква столбца источника по номеру с нуля: 0 - A, 26 - AA. */
 +function columnLetter(col: number): string {
 +  let letter = '';
@@ -126,7 +156,7 @@
  /** Ширина таблицы: самая длинная строка (строки разбора бывают разной длины). */
  function tableWidth(table: readonly (readonly string[])[]): number {
    return table.reduce((width, row) => Math.max(width, row.length), 0);
-@@ -320,7 +409,7 @@
+@@ -320,7 +432,7 @@
  
  /** Значение ячейки источника для записи; пусто - null. */
  function cellText(raw: string | undefined): string | null {
@@ -135,7 +165,7 @@
    return text === '' ? null : text;
  }
  
-@@ -365,7 +454,99 @@
+@@ -365,7 +477,99 @@
    return null;
  }
  
@@ -236,7 +266,7 @@
  export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
    name: 'transferTemplateRows',
    description:
-@@ -475,13 +656,130 @@
+@@ -475,13 +679,133 @@
      if (new Set(columns.map((item) => item.col)).size !== columns.length) {
        warnings.push('Один столбец источника идёт в несколько колонок шаблона.');
      }
@@ -311,10 +341,13 @@
 +    for (const item of columns) {
 +      if (item.multiplier === undefined && !looksLikePriceHeader(item.target.text)) continue;
 +      const head = (headers[item.col] ?? '').replace(/\s+/g, ' ').trim();
-+      if (looksLikePriceHeader(head)) continue;
-+      if (head !== '' && isClearlyNotPrice(head)) {
++      // Нижняя (ближайшая к данным) строка главнее: «Цены на 01.12» над «Срок годности» - не цена.
++      const near = nearestHeaderText(table, input.headerRows, item.col);
++      const notPrice = near !== '' && isClearlyNotPrice(near) ? near : head;
++      if (notPrice === head && looksLikePriceHeader(head)) continue;
++      if (notPrice !== '' && isClearlyNotPrice(notPrice)) {
 +        return refused(
-+          `Столбец ${item.col} «${head}» не цена (заголовок про количество, срок, сумму, массу ` +
++          `Столбец ${item.col} «${notPrice}» не цена (заголовок про количество, срок, сумму, массу ` +
 +            `или артикул): в «${item.target.text}» ничего не записано. Укажи столбец с ценой ` +
 +            `из списка заголовков: ${headerList()}.`,
 +          warnings,
@@ -349,13 +382,13 @@
 +      (rowNumber) => dataLike(rowNumber) && !wasPassed(rowNumber) && !isDeliberateSkip(rowNumber),
 +    );
 +    if (skippedBefore.length > 0) {
-+      const quote = (input.requestQuote ?? '').trim();
-+      if (!(input.requestedByEmployee && quote !== '')) {
++      const quote = (input.startQuote ?? '').trim();
++      if (!(input.startRequestedByEmployee && quote !== '')) {
 +        return refused(
 +          `firstRow=${firstRow} пропускает строки с данными (строки источника ` +
 +            `${describeRows(skippedBefore)}), которые код ещё не обрабатывал. Укажи firstRow ` +
 +            'без пропуска или перенеси их отдельно; если сотрудник сам просил начать с этой ' +
-+            'строки, передай requestedByEmployee=true и цитату в requestQuote. Ничего не записано.',
++            'строки, передай startRequestedByEmployee=true и цитату в startQuote. Ничего не записано.',
 +          warnings,
 +        );
 +      }
@@ -368,7 +401,7 @@
      const items: FillItem[] = [];
      const sourceRows: number[] = [];
      // Строки, где ни одна ячейка не разобрана как цена: в запись не идут, считаются не перенесёнными.
-@@ -492,7 +790,6 @@
+@@ -492,7 +816,6 @@
      let ordinal = 0;
      // Название позиции - часть ячейки до нумерованного состава (вместе с весом); состав идёт в
      // «Описание», если колонка есть и не сопоставлена вручную, иначе о нём предупреждение (.65).
@@ -376,7 +409,7 @@
      const descriptionHeader = structure.headers.find(
        (header) => textColumnKinds(structure.headers).kinds.get(header.letter) === 'description',
      );
-@@ -503,9 +800,10 @@
+@@ -503,9 +826,10 @@
      const serviceRows: number[] = [];
      // Строки с названием без кавычек и без цены: фото каталога им не выдаётся (нет текста в
      // кавычках), цены нет - переносятся как есть, номера идут в предупреждение.
@@ -388,7 +421,7 @@
      for (let rowNumber = firstRow; rowNumber <= lastRow; rowNumber += 1) {
        const row = table[rowNumber - 1] ?? [];
        const cells: FillItem['cells'] = [];
-@@ -536,6 +834,10 @@
+@@ -536,6 +860,10 @@
            }
            continue;
          }
@@ -399,7 +432,7 @@
          if (multiplier === undefined) {
            cells.push({ column: item.target.text, value: text });
            continue;
-@@ -554,8 +856,14 @@
+@@ -554,8 +882,14 @@
          emptyRows += 1;
          continue;
        }
@@ -415,7 +448,7 @@
        }
        if (cells.length === 0) {
          unparsed.push({
-@@ -563,11 +871,10 @@
+@@ -563,11 +897,10 @@
            reason: 'not_a_price',
            message: 'Значение цены не число (по запросу, диапазон или текст): строка не перенесена.',
          });
@@ -428,7 +461,7 @@
          cells,
        });
        sourceRows.push(rowNumber);
-@@ -575,19 +882,30 @@
+@@ -575,19 +908,30 @@
      }
      if (serviceRows.length > 0) {
        warnings.push(
@@ -462,7 +495,7 @@
      if (lostComposition > 0) {
        warnings.push(
          `Состав из названия не перенесён (нет свободной колонки «Описание»): ${lostComposition}.`,
-@@ -641,7 +959,7 @@
+@@ -641,7 +985,7 @@
              requestedByEmployee: input.requestedByEmployee,
              requestQuote: input.requestQuote,
              confirmedByEmployee: false,
@@ -471,7 +504,7 @@
              stampManager: input.stampManager,
            },
            deps,
-@@ -678,6 +996,95 @@
+@@ -678,6 +1022,95 @@
        .sort(([, a], [, b]) => b - a)
        .map(([reason, count]) => ({ reason, count }));
      const stoppedRow = stoppedAt === undefined ? undefined : sourceRows[stoppedAt];
@@ -567,7 +600,7 @@
  
      // 6. Сводка: что перенесено, что нет и почему, несколько строк для проверки.
      const failedIndexes = items.map((_, index) => index).filter((i) => !itemsWithWrites.has(i));
-@@ -738,6 +1145,18 @@
+@@ -738,6 +1171,18 @@
        transferred,
        notTransferred: failed.length,
        cells: cellsWritten,

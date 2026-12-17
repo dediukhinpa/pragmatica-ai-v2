@@ -112,6 +112,13 @@ const inputSchema = z.object({
   /** Сотрудник ЯВНО просил заполнить нежёлтую колонку: тогда нужна цитата в requestQuote. */
   requestedByEmployee: z.boolean().default(false),
   requestQuote: z.string().optional(),
+  /**
+   * Сотрудник сам просил начать с середины прайса (firstRow пропускает строки с данными):
+   * нужна цитата в startQuote. Отдельный признак: requestedByEmployee открывает запись в
+   * нежёлтые колонки и перезапись, а пропуск строк их открывать не должен.
+   */
+  startRequestedByEmployee: z.boolean().default(false),
+  startQuote: z.string().optional(),
   /** Ставить менеджера и дату корректировки автоматически (по умолчанию да). */
   stampManager: z.boolean().default(true),
 });
@@ -223,6 +230,8 @@ const PRICE_WHOLE_WORDS: readonly string[] = ['руб', 'rub'];
 /** Начала слов заголовка, по которым столбец - не цена за единицу, если нет слов цены. */
 const NOT_PRICE_WORDS: readonly string[] = [
   'сумм', 'итог', 'всего', 'срок', 'кол', 'масс', 'вес', 'артикул', 'штрих', 'нетто', 'брутто',
+  'годност', 'годен', 'остат', 'наличи', 'упак', 'кратност', 'объ[её]м', 'мин\\.? ?заказ', 'заказ',
+  'страна', 'qty', 'quantity', 'weight', 'shelf', 'total', 'amount', 'sku',
 ];
 /** Слова заголовка цены, перекрывающие «не цена» («Цена, руб. (сумма)»). */
 const STRONG_PRICE_WORDS: readonly string[] = ['цен', 'стоим', 'price', 'ррц', 'мрц', 'тариф'];
@@ -242,8 +251,9 @@ const PRICE_WHOLE = new RegExp(
  * Только по такому заголовку перенос отказывает; неясный заголовок даёт предупреждение.
  */
 export function isClearlyNotPrice(header: string): boolean {
-  const text = header.toLowerCase();
-  return !STRONG_START.test(text) && NOT_PRICE_START.test(text);
+  const text = header.toLowerCase().trim();
+  if (STRONG_START.test(text)) return false;
+  return NOT_PRICE_START.test(text) || /^шт\.?$/.test(text);
 }
 
 /** Заголовок похож на цену; пустой заголовок решает вызывающий (нет шапки - нет оценки). */
@@ -351,6 +361,19 @@ function headerTextOf(table: readonly (readonly string[])[], headerRows: number,
     if (text !== '' && !parts.includes(text)) parts.push(text);
   }
   return parts.join(' ');
+}
+
+/** Заголовок столбца из ближайшей к данным непустой строки шапки (нижняя строка главнее). */
+function nearestHeaderText(
+  table: readonly (readonly string[])[],
+  headerRows: number,
+  col: number,
+): string {
+  for (let row = Math.min(headerRows, table.length) - 1; row >= 0; row -= 1) {
+    const text = (table[row]?.[col] ?? '').replace(/\s+/g, ' ').trim();
+    if (text !== '') return text;
+  }
+  return '';
 }
 
 /** Буква столбца источника по номеру с нуля: 0 - A, 26 - AA. */
@@ -726,10 +749,13 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     for (const item of columns) {
       if (item.multiplier === undefined && !looksLikePriceHeader(item.target.text)) continue;
       const head = (headers[item.col] ?? '').replace(/\s+/g, ' ').trim();
-      if (looksLikePriceHeader(head)) continue;
-      if (head !== '' && isClearlyNotPrice(head)) {
+      // Нижняя (ближайшая к данным) строка главнее: «Цены на 01.12» над «Срок годности» - не цена.
+      const near = nearestHeaderText(table, input.headerRows, item.col);
+      const notPrice = near !== '' && isClearlyNotPrice(near) ? near : head;
+      if (notPrice === head && looksLikePriceHeader(head)) continue;
+      if (notPrice !== '' && isClearlyNotPrice(notPrice)) {
         return refused(
-          `Столбец ${item.col} «${head}» не цена (заголовок про количество, срок, сумму, массу ` +
+          `Столбец ${item.col} «${notPrice}» не цена (заголовок про количество, срок, сумму, массу ` +
             `или артикул): в «${item.target.text}» ничего не записано. Укажи столбец с ценой ` +
             `из списка заголовков: ${headerList()}.`,
           warnings,
@@ -764,13 +790,13 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       (rowNumber) => dataLike(rowNumber) && !wasPassed(rowNumber) && !isDeliberateSkip(rowNumber),
     );
     if (skippedBefore.length > 0) {
-      const quote = (input.requestQuote ?? '').trim();
-      if (!(input.requestedByEmployee && quote !== '')) {
+      const quote = (input.startQuote ?? '').trim();
+      if (!(input.startRequestedByEmployee && quote !== '')) {
         return refused(
           `firstRow=${firstRow} пропускает строки с данными (строки источника ` +
             `${describeRows(skippedBefore)}), которые код ещё не обрабатывал. Укажи firstRow ` +
             'без пропуска или перенеси их отдельно; если сотрудник сам просил начать с этой ' +
-            'строки, передай requestedByEmployee=true и цитату в requestQuote. Ничего не записано.',
+            'строки, передай startRequestedByEmployee=true и цитату в startQuote. Ничего не записано.',
           warnings,
         );
       }
