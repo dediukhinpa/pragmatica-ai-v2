@@ -251,6 +251,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/agents/site-export/template-summary.ts',
   'src/agents/site-export/template-store.ts',
   'src/agents/suppliers/pair-notes.ts',
+  'src/chat-file-name.ts',
   'src/chat-form-file.ts',
   'src/documents-paged-reader.ts',
   'src/legacy-tool-texts.ts',
