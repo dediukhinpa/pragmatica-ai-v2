@@ -92,6 +92,7 @@ describe('диспетчер разовых команд', () => {
       'crm-suppliers-sync',
       'mail-info-backfill',
       'mail-trust-survey',
+      'orders-digest-recipients',
       'orders-digest-switch',
       'supplier-addresses-to-locations',
       'supplier-types-bitrix',

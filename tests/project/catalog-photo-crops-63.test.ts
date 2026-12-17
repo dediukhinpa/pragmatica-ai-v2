@@ -109,7 +109,12 @@ describe('сопоставление названий с подписями', ()
 
   test('известный другой вес - другой товар даже при одном кандидате', () => {
     const status = (name: string) => matchCells(cells(name), caps).get(name)?.status;
-    expect(status('Набор «Лунный свет» 300 г')).toBe('not_found');
+    // Набор с полным совпадением названия и единственной подписью - исключение .65 (с пометкой).
+    expect(status('Набор «Лунный свет» 300 г')).toBe('matched');
+    // Не набор: известный другой вес - другой товар.
+    const sweets = captionsOf(framesPage(4, ['Конфеты «ЛУННЫЙ СВЕТ» 500 г']));
+    const sweet = 'Конфеты «Лунный свет» 300 г';
+    expect(matchCells(cells(sweet), sweets).get(sweet)?.status).toBe('not_found');
     expect(status('Набор «Лунный свет» 500 г')).toBe('matched');
     expect(weightOf('Конфеты 50 гр')).toBe(50);
     expect(weightOf('10 кг')).toBeUndefined();

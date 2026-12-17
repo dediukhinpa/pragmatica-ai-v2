@@ -80,7 +80,12 @@ export async function autoCatalogPhotos(
   if (deps.catalogImages === undefined) return null;
   const slots = photoColumns(structure.headers);
   if (slots.size === 0) return null;
-  const catalogs = pdfNamesOf(listChatFiles(deps, context.threadId).map((file) => file.name));
+  // Каталоги берутся по номеру файла от новых к старым: одинаковые имена при повторной отправке
+  // не ошибка, а позиции чаще находятся в самом свежем каталоге (.65).
+  const chatFiles = listChatFiles(deps, context.threadId);
+  const pdfNames = new Set(pdfNamesOf(chatFiles.map((file) => file.name)));
+  const catalogFiles = chatFiles.filter((file) => pdfNames.has(file.name)).reverse();
+  const catalogs = catalogFiles.map((file) => file.name);
   if (catalogs.length === 0) return null;
   if (await photosSentThisTurn(deps, context)) return null;
   const pending = await pendingPhotoRows(deps, loaded.id);
@@ -106,12 +111,12 @@ export async function autoCatalogPhotos(
     const runs: CatalogPhotoRun[] = [];
     let remaining = items;
     let refusal = '';
-    for (const catalog of catalogs) {
+    for (const catalog of catalogFiles) {
       if (remaining.length === 0) break;
       const run = await collectCatalogPhotos(
         deps,
         context,
-        { file: catalog, items: remaining },
+        { fileIndex: catalog.index, items: remaining },
         { maxPhotos: AUTO_PHOTOS_MAX },
       );
       if ('status' in run) {
@@ -143,6 +148,16 @@ export async function autoCatalogPhotos(
     const notFoundLabels = notFoundKeys.map((key) => {
       const item = itemOfKey.get(key);
       return item === undefined ? key : label(item);
+    });
+    // Настоящая причина по каждой позиции без фото: сотруднику нужно «почему», а не общий итог.
+    // Берётся причина из самого свежего каталога, где позиция искалась.
+    const reasonOf = new Map<string, string>();
+    for (const run of [...runs].reverse()) {
+      for (const entry of run.notFound) reasonOf.set(entry.sku, entry.reason);
+    }
+    const notFoundDetailed = notFoundKeys.map((key, index) => {
+      const reason = reasonOf.get(key);
+      return `${notFoundLabels[index] ?? key}${reason === undefined ? '' : ` (${reason})`}`;
     });
     const edits = photoEdits(structure, slots, rowsOf, found, notFoundKeys, loaded.record.written);
     let workbook: LoadedWorkbook | undefined;
@@ -202,7 +217,7 @@ export async function autoCatalogPhotos(
       notFound: notFoundLabels,
       zipFiles,
       message:
-        photosSummaryLine(items.length, found.length, notFoundLabels, zipFiles) +
+        photosSummaryLine(items.length, found.length, notFoundDetailed, zipFiles) +
         [...new Set(runs.flatMap((run) => run.readWarnings))].map((text) => ` ${text}`).join(''),
       workbook,
     };

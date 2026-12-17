@@ -1,0 +1,51 @@
+--- src/application/agents/site-export/cell-text.ts
++++ src/application/agents/site-export/cell-text.ts
+@@ -216,3 +216,48 @@
+ export function violatesInvariants(diff: InvariantDiff, allowDrop: boolean): boolean {
+   return diff.added.length > 0 || (!allowDrop && (diff.dropped.length > 0 || diff.reordered));
+ }
++
++/**
++ * Начало нумерованного состава: пункт «1.» (в начале или после пробела), за которым дальше
++ * идёт пункт «2.» (пробел после точки необязателен: «1.Шоколад»). Один «12. » в названии
++ * («Набор 12. Весна») составом не считается.
++ */
++const COMPOSITION_START = /(?:^|\s)1[.)](?!\d)[\s\S]*?\s2[.)](?!\d)/;
++/** Хвостовые знаки названия после отреза состава: точка после веса и т.п. */
++const TRAILING_MARKS = /[\s.,;:\-–—]+$/;
++
++/**
++ * Название позиции из ячейки прайса, где рядом лежит состав (.65): текст до нумерованного
++ * состава вместе с весом, строки склеены; остальное - состав для описания. Режется ТОЛЬКО по
++ * нумерованному составу: ячейка без него (в том числе многострочная) возвращается как есть.
++ */
++export function splitItemName(raw: string): { name: string; rest: string } {
++  const listAt = raw.search(COMPOSITION_START);
++  if (listAt < 0) return { name: raw.trim(), rest: '' };
++  const head = raw
++    .slice(0, listAt)
++    .split('\n')
++    .map((line) => line.trim())
++    .filter((line) => line !== '')
++    .join(' ')
++    .replace(/\s+/g, ' ')
++    .replace(TRAILING_MARKS, '');
++  const rest = raw.slice(listAt).trim();
++  return head === '' ? { name: raw.trim(), rest: '' } : { name: head, rest };
++}
++
++/** Служебное слово целиком: «Итого», «Всего», «Сумма» (с двоеточием или точкой допустимо). */
++const SERVICE_NAME = /^\s*(?:итого|всего|сумма)\s*[:.\-–—]?\s*$/iu;
++/** Значение «ноль» с валютой или без: «0», «0 ₽», «0,00». */
++const ZERO_VALUE = /^\s*0(?:[.,]0+)?\s*(?:₽|руб\.?|р\.?)?\s*$/iu;
++
++/**
++ * Служебная строка прайса, в шаблон не идёт: слово «Итого/Всего/Сумма» целиком в любой
++ * ячейке либо только нули. Пустые значения не считаются; строка без значений - не служебная.
++ */
++export function isServiceRow(values: readonly string[]): boolean {
++  const filled = values.map((value) => value.trim()).filter((value) => value !== '');
++  if (filled.length === 0) return false;
++  if (filled.some((value) => SERVICE_NAME.test(value))) return true;
++  return filled.every((value) => ZERO_VALUE.test(value));
++}

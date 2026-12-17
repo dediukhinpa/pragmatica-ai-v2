@@ -1,0 +1,39 @@
+--- tests/application/agents/order-clarifications.test.ts
++++ tests/application/agents/order-clarifications.test.ts
+@@ -246,6 +246,36 @@
+     expect(lines).toContain('Учёл:');
+   });
+ 
++  test('отказ по номерам не теряется, даже если модель приложила позицию и название', async () => {
++    const { deps, requestId } = await seeded();
++    const input = { requestId };
++    await searchKnowledgeSuppliers.execute(input, deps, THREAD_CTX);
++    await buildShortlist.execute(input, deps, THREAD_CTX);
++    const out = await saveIntakeRequest.execute(
++      {
++        source: 'text',
++        requestId,
++        name: 'ещё что-то',
++        items: [{ name: 'другой товар', quantity: 1 }],
++        rejectedNumbers: [1],
++      },
++      deps,
++      THREAD_CTX,
++    );
++    expect(out.requestId).toBe(requestId);
++    expect(out.excluded?.length).toBe(1);
++  });
++
++  test('служебные слова в уточнении к заявке - обычный текст, не отказ', async () => {
++    const { deps, requestId } = await seeded();
++    const out = await saveIntakeRequest.execute(
++      { source: 'text', requestId, comment: 'не присылайте нам напоминания по этому поставщику' },
++      deps,
++      THREAD_CTX,
++    );
++    expect(out.requestId).toBe(requestId);
++  });
++
+   test('отказ не трогает другую заявку, а названного сотрудником поставщика не отсеивает', async () => {
+     const { deps, requestId } = await seeded();
+     await appendRejectedSuppliers(deps, requestId, [{ id: 'k-1', name: 'Вязальня' }]);

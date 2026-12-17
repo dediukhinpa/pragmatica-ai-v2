@@ -11,7 +11,8 @@ import { hiddenTableWarnings } from '../prices/sheet-tables';
 import { parsePrice } from '../prices/table-rows';
 import type { SiteExportDeps } from './deps';
 import { FILL_CELLS_PER_ITEM_MAX, runFill, type FillItem } from './fill-template-rows';
-import { lookupColumn, normalizeText } from './template-columns';
+import { isServiceRow, splitItemName } from './cell-text';
+import { findHeader, lookupColumn, normalizeText, textColumnKinds } from './template-columns';
 import { loadWorkbook, requireWorkbook } from './template-store';
 
 /**
@@ -324,6 +325,9 @@ function countBy(reasons: readonly string[]): Array<{ reason: string; count: num
     .map(([reason, count]) => ({ reason, count }));
 }
 
+/** Номеров служебных строк в предупреждении. */
+const SERVICE_ROWS_SHOWN = 20;
+
 const IMAGE_NAME = /\.(jpe?g|png|gif|webp|heic|bmp|tiff?)$/i;
 
 /**
@@ -469,15 +473,44 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     let problemCount = 0;
     let emptyRows = 0;
     let ordinal = 0;
+    // Название позиции - часть ячейки до нумерованного состава (вместе с весом); состав идёт в
+    // «Описание», если колонка есть и не сопоставлена вручную, иначе о нём предупреждение (.65).
+    const nameLetter = findHeader(structure.headers, 'name')?.letter;
+    const descriptionHeader = structure.headers.find(
+      (header) => textColumnKinds(structure.headers).kinds.get(header.letter) === 'description',
+    );
+    const descriptionMapped = columns.some(
+      (item) => item.target.letter === descriptionHeader?.letter,
+    );
+    // Служебные строки прайса (итоги, нули) в шаблон не идут; номера - в предупреждение.
+    const serviceRows: number[] = [];
+    let lostComposition = 0;
     for (let rowNumber = firstRow; rowNumber <= lastRow; rowNumber += 1) {
       const row = table[rowNumber - 1] ?? [];
       const cells: FillItem['cells'] = [];
       let present = 0;
+      const filledValues = columns
+        .map((item) => cellText(row[item.col]))
+        .filter((value): value is string => value !== null);
+      if (isServiceRow(filledValues)) {
+        serviceRows.push(rowNumber);
+        continue;
+      }
       for (const item of columns) {
         const text = cellText(row[item.col]);
         if (text === null) continue;
         present += 1;
         const multiplier = item.multiplier;
+        if (multiplier === undefined && item.target.letter === nameLetter) {
+          const { name, rest } = splitItemName(text);
+          cells.push({ column: item.target.text, value: name });
+          if (rest !== '' && descriptionHeader !== undefined && !descriptionMapped) {
+            cells.push({ column: descriptionHeader.text, value: rest });
+          } else if (rest !== '') {
+            lostComposition += 1;
+          }
+          continue;
+        }
         if (multiplier === undefined) {
           cells.push({ column: item.target.text, value: text });
           continue;
@@ -511,6 +544,18 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       });
       sourceRows.push(rowNumber);
       ordinal += 1;
+    }
+    if (serviceRows.length > 0) {
+      warnings.push(
+        `Служебные строки прайса (итоги, нули) не перенесены: ${serviceRows.length} ` +
+          `(строки прайса ${serviceRows.slice(0, SERVICE_ROWS_SHOWN).join(', ')}` +
+          `${serviceRows.length > SERVICE_ROWS_SHOWN ? ' и др.' : ''}).`,
+      );
+    }
+    if (lostComposition > 0) {
+      warnings.push(
+        `Состав из названия не перенесён (нет свободной колонки «Описание»): ${lostComposition}.`,
+      );
     }
     const sourceInfo = {
       name: source.name,

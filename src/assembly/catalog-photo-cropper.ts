@@ -50,9 +50,24 @@ const FORBIDDEN_IN_NAME = /[\u0000-\u001F\u007F-\u009F<>:"|?*\\/]/g;
 const FORBIDDEN_TAIL = /[. ]+$/;
 const REPLACEMENT = '_';
 
+const FIRST_QUOTE = /[«"]\s*([^»"]+?)\s*[»"]/u;
+
+/**
+ * Название для имени файла: из ячейки как есть; длиннее предела (в ячейку попал состав) -
+ * тип товара и текст в кавычках («Подарочный набор «Радость в коробке»»).
+ */
+export function displayNameOf(cell: string): string {
+  if (cell.length <= PHOTO_FILE_NAME_MAX_CHARS) return cell;
+  const name = cell.replace(/\s+/g, ' ').trim();
+  const quote = FIRST_QUOTE.exec(name);
+  if (quote === null) return name;
+  const type = name.slice(0, quote.index).trim();
+  return `${type === '' ? '' : `${type} `}«${quote[1] ?? ''}»`;
+}
+
 /** Имя файла: название из ячейки, заменены только знаки, запрещённые в именах файлов. */
 export function photoFileNameOf(cell: string): string | undefined {
-  const name = cell
+  const name = displayNameOf(cell)
     .replace(FORBIDDEN_IN_NAME, REPLACEMENT)
     .replace(FORBIDDEN_TAIL, (tail) => REPLACEMENT.repeat(tail.length));
   if (name.trim() === '' || name.length > PHOTO_FILE_NAME_MAX_CHARS) return undefined;
@@ -237,7 +252,13 @@ export async function cropCatalogPhotos(
         crops.set(crop.id, crop);
       }
     }
-    return finish(items, kept, crops, notFound, warnings);
+    const notes = items.flatMap((item) => {
+      const match = matches.get(item.key);
+      return match?.status === 'matched' && match.note !== undefined
+        ? [{ key: item.key, text: `${displayNameOf(item.name)}: ${match.note}` }]
+        : [];
+    });
+    return finish(items, kept, crops, notFound, warnings, notes);
   } catch (error) {
     if (error instanceof CancelledError) throw error;
     if (signal?.aborted === true) throw new CancelledError('Подбор фото отменён.');
@@ -253,6 +274,7 @@ function finish(
   crops: ReadonlyMap<string, CropOutcome>,
   notFound: Map<string, string>,
   warnings: string[],
+  notes: readonly { key: string; text: string }[],
 ): CatalogCropOutcome {
   const photos: { key: string; fileName: string; bytes: Uint8Array }[] = [];
   const names = new Map<string, string>();
@@ -277,6 +299,7 @@ function finish(
     }
   }
   const got = new Set(photos.map((photo) => photo.key));
+  for (const note of notes) if (got.has(note.key)) warnings.push(note.text);
   return {
     status: 'ok',
     photos,

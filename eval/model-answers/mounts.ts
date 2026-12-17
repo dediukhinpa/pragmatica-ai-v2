@@ -233,6 +233,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/agents/site-export/prepare-clean-template.ts',
   'src/agents/site-export/reopen-last-workbook.ts',
   'src/agents/site-export/catalog-photos-auto.ts',
+  'src/agents/site-export/cell-text.ts',
   'src/agents/site-export/photo-rows.ts',
   'src/agents/site-export/send-template-file.ts',
   'src/agents/site-export/template-source.ts',
