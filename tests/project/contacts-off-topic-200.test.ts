@@ -63,7 +63,11 @@ describe('ход не про контакты', () => {
   });
 
   test('повтор снова с масками: честный отказ без слов «показать контакты»', async () => {
-    const { runtime, spec } = scriptedRuntime(declaration, {}, [say(MASKED), say(MASKED)]);
+    const { runtime, spec } = scriptedRuntime(declaration, {}, [
+      say(MASKED),
+      say(MASKED),
+      say(MASKED),
+    ]);
     const result = await runtime.run(
       spec,
       THREAD,
