@@ -316,7 +316,6 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/assembly/final-numbers-guard.ts',
   'src/assembly/site-false-done-guard.ts',
   'src/assembly/system-block-pii.ts',
-  'src/assembly/rejected-reply-prune.ts',
 ];
 
 /** Корень проекта в образе app. */
