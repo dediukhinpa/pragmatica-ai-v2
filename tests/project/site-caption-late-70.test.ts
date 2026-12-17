@@ -30,12 +30,16 @@ const MERGE_MAX_EVENTS = 3;
 const LONG_WAIT_MS = 1_000;
 const WAIT_SLACK_MS = 100;
 const CHECK_STEP_MS = 20;
+const SERIES_STEP_DIVISOR = 4;
+const TEST_TIMEOUT_MS = 30_000;
+const CEILING_FACTOR = 3;
+const CEILING_SLACK_MS = 500;
 const clock: Clock = { now: () => new Date('2026-12-17T08:00:00Z') };
 
 let files: string[] = [];
 let signature = '';
 
-function configure(): void {
+function configure(waitMs = WAIT_MS, ceilingMs?: number): void {
   resetSiteIncoming();
   signature = '';
   files = [];
@@ -46,7 +50,8 @@ function configure(): void {
     recentFiles: () => files.map((name) => ({ key: name, name })),
     hasOpenTask: async () => false,
     sendSignature: async () => signature,
-    captionWaitMs: WAIT_MS,
+    captionWaitMs: waitMs,
+    ...(ceilingMs === undefined ? {} : { captionCeilingMs: ceilingMs }),
   });
 }
 
@@ -157,21 +162,19 @@ describe('подпись того же сообщения не получает 
     await sleep(SETTLE_MS);
     const questions = channel.texts.filter((entry) => entry.text === SITE_FILES_QUESTION);
     expect(questions).toHaveLength(0);
+    // Файлы дошли до модели ходом без текста: они не потеряны.
+    expect(site.modelInputs.some((input) => input.includes('а.txt'))).toBe(true);
   });
+
+  /** Ответ кодом на файлы: подтверждение или вопрос (точные константы, не префикс). */
+  const answeredByCode = (channel: RecordingChannel): boolean =>
+    channel.texts.some(
+      (entry) => entry.text === SITE_FILES_ACK || entry.text === SITE_FILES_QUESTION,
+    );
 
   test('ожидание только перед вопросом: с подписью без задержки, без - после срока', async () => {
     const waitedUntil = async (caption: boolean): Promise<number> => {
-      configure();
-      const config = { captionWaitMs: LONG_WAIT_MS };
-      configureSiteFilesFirst({
-        agentId: SITE,
-        state: new MemoryWorkflowStateStore(),
-        clock,
-        recentFiles: () => files.map((name) => ({ key: name, name })),
-        hasOpenTask: async () => false,
-        sendSignature: async () => '',
-        ...config,
-      });
+      configure(LONG_WAIT_MS);
       const channel = new RecordingChannel();
       observeSiteIncoming(channel);
       const site = siteRuntime();
@@ -179,35 +182,23 @@ describe('подпись того же сообщения не получает 
       const started = Date.now();
       for (const name of ['а.txt', 'б.txt', 'в.txt']) await channel.emit(fileEvent(name));
       if (caption) await channel.emit(messageEvent(CAPTION, { threadId: THREAD }));
-      const answered = (): boolean =>
-        channel.texts.some((entry) => entry.text.startsWith('Файлы получил'));
-      while (!answered()) await sleep(CHECK_STEP_MS);
+      while (!answeredByCode(channel)) await sleep(CHECK_STEP_MS);
       return Date.now() - started;
     };
     expect(await waitedUntil(true)).toBeLessThan(LONG_WAIT_MS / 2);
     expect(await waitedUntil(false)).toBeGreaterThanOrEqual(LONG_WAIT_MS - WAIT_SLACK_MS);
   });
 
-  // Файлы портала идут с шагом около секунды: шаг 1,1 с при ожидании 2 с - в масштабе 0,55.
-  const STEP_RATIO = 0.55;
-  const stepMs = Math.round(WAIT_MS * STEP_RATIO);
-  const ceilingMs = WAIT_MS * 4;
+  // Файлы портала идут с шагом около секунды при ожидании 2 с; в тесте шаг в четыре раза меньше
+  // ожидания, чтобы на загруженной машине запас не исчезал.
+  const stepMs = WAIT_MS / SERIES_STEP_DIVISOR;
+  const ceilingMs = WAIT_MS * CEILING_FACTOR;
 
   async function slowSeries(count: number, caption: boolean) {
-    configure();
+    configure(WAIT_MS, ceilingMs);
     const channel = new RecordingChannel();
     observeSiteIncoming(channel);
     const site = siteRuntime();
-    configureSiteFilesFirst({
-      agentId: SITE,
-      state: new MemoryWorkflowStateStore(),
-      clock,
-      recentFiles: () => files.map((name) => ({ key: name, name })),
-      hasOpenTask: async () => false,
-      sendSignature: async () => '',
-      captionWaitMs: WAIT_MS,
-      captionCeilingMs: ceilingMs,
-    });
     buildPump({ channel, runtime: site.runtime, agent: SITE, intake: new MemoryIntakeStore() });
     for (let index = 0; index < count; index += 1) {
       await channel.emit(fileEvent(`слайс-${index + 1}.txt`));
@@ -233,6 +224,47 @@ describe('подпись того же сообщения не получает 
   test('5 файлов с шагом портала без подписи: ровно один вопрос', async () => {
     const result = await slowSeries(5, false);
     expect(result.questions).toBe(1);
+  });
+
+  test('файлы идут дольше потолка: вопрос не позже потолка с запасом', async () => {
+    configure(WAIT_MS, ceilingMs);
+    const channel = new RecordingChannel();
+    observeSiteIncoming(channel);
+    const site = siteRuntime();
+    buildPump({ channel, runtime: site.runtime, agent: SITE, intake: new MemoryIntakeStore() });
+    const started = Date.now();
+    let questionAt = 0;
+    // Серия тянется втрое дольше потолка; шаг меньше ожидания, поэтому без потолка вопроса нет.
+    const total = Math.ceil((ceilingMs * 3) / stepMs);
+    for (let index = 0; index < total; index += 1) {
+      await channel.emit(fileEvent(`длинная-${index + 1}.txt`));
+      if (questionAt === 0 && channel.texts.some((e) => e.text === SITE_FILES_QUESTION)) {
+        questionAt = Date.now() - started;
+      }
+      await sleep(stepMs);
+    }
+    await sleep(SETTLE_MS);
+    const first = channel.texts.findIndex((entry) => entry.text === SITE_FILES_QUESTION);
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(questionAt).toBeGreaterThan(0);
+    expect(questionAt).toBeLessThanOrEqual(ceilingMs + CEILING_SLACK_MS);
+    expect(site.modelInputs).toHaveLength(0);
+  }, TEST_TIMEOUT_MS);
+
+  test('два сотрудника в одном треде: файл второго не вешает ожидание, итог - вопрос', async () => {
+    // Известное ограничение: подпись ждётся от автора ПОСЛЕДНЕГО файла треда, поэтому при
+    // файлах двоих ожидание первого заканчивается вопросом по сроку, без зависания.
+    configure(WAIT_MS, ceilingMs);
+    const channel = new RecordingChannel();
+    observeSiteIncoming(channel);
+    const site = siteRuntime();
+    buildPump({ channel, runtime: site.runtime, agent: SITE, intake: new MemoryIntakeStore() });
+    for (const name of ['а.txt', 'б.txt', 'в.txt']) await channel.emit(fileEvent(name));
+    await channel.emit(fileEvent('чужой.txt', OTHER_USER));
+    await sleep(ceilingMs + SETTLE_MS);
+    const questions = channel.texts.filter((entry) => entry.text === SITE_FILES_QUESTION);
+    expect(questions.length).toBeGreaterThanOrEqual(1);
+    expect(site.modelInputs).toHaveLength(0);
   });
 
   test('повторные файлы после выполненного задания: снова ровно один вопрос', async () => {
