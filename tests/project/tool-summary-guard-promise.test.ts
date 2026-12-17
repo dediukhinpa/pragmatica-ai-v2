@@ -113,10 +113,11 @@ describe('ход с обещанием вместо действия', () => {
     const { runtime, spec } = scriptedRuntime(declaration, {}, [
       say(PROMISE_TEXT),
       say('Сейчас проверю ещё раз.'),
+      say('Сейчас проверю ещё раз.'),
     ]);
     const result = await runtime.run(spec, THREAD, 'заполни');
     expect(result.output).toBe(PROMISE?.failText ?? '');
-    expect(entries.map((entry) => entry.fields['attempt'])).toEqual([1, 2]);
+    expect(entries.map((entry) => entry.fields['attempt'])).toEqual([1, 2, 3]);
   });
 
   test('run: повтор задаёт вопрос сотруднику - это допустимый конец хода', async () => {

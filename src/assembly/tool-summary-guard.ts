@@ -10,6 +10,8 @@ import type {
   SystemContextBlock,
 } from '@business-ai/core';
 import { isServiceRequestText } from '../agents/order-calc/digest-switch';
+import { workbookOfThread } from './model-failure-salvage';
+import { transferTallyOf } from './site-budget-guard';
 
 /**
  * Страховка от итога инструмента без вызова инструмента (patch-154), для всех агентов.
@@ -30,6 +32,11 @@ import { isServiceRequestText } from '../agents/order-calc/digest-switch';
  * Признаки - утверждения с числами о сделанной работе («показала 4 новых кандидата», «из 21
  * сравнённого кандидата»), а не слова темы: справка «как завести поставщика» не срабатывает.
  * Не трогаются: дочерние ходы, плановые запуски, приостановка, ход, законченный инструментом.
+ * Патч 73 (бой site/2508: модель копирует прошлый итог из истории): ход с вложениями или явной
+ * просьбой про файл получает блок «прошлые итоги не относятся»; повторов до двух (если хватает
+ * времени хода), каждый БЕЗ истории (`sessionStartTurn`) и с блоком фактов из кода (реплики
+ * сотрудника, файлы, строка продолжения переноса). Отложено (решение владельца): чистка
+ * отвергнутых ответов в хранилище треда - они остаются в истории следующих ходов.
  * Ограничение: повтор пишет в историю треда реплику сотрудника второй раз (платформа хранит
  * историю сама); первый, выдуманный ответ сотруднику не уходит.
  */
@@ -594,16 +601,129 @@ function toolNamesOf(spec: AgentRunSpec): ReadonlySet<string> {
   return new Set(spec.tools.map((tool) => tool.name));
 }
 
-/** Параметры повтора: системный блок-принуждение первым (важнейшим). */
+/** Сколько повторов с принуждением даём перед честным отказом (патч 73: два, а не один). */
+const RETRY_LIMIT = 2;
+
+/** Граница сессии «после всей истории»: повтор видит только текущий запрос (в БД история цела). */
+const NO_HISTORY_TURN = Number.MAX_SAFE_INTEGER;
+
+/**
+ * Признаки по фактам хода: вложение этого хода («Сотрудник прислал … файл») либо явная просьба
+ * заполнить/показать/отправить файл. На «спасибо» и вопросы блок не ставится.
+ */
+const ATTACHED_RE = /(?:прислал\p{L}*|загрузил\p{L}*|приложил\p{L}*)[^.\n]{0,40}файл|вложен/u;
+const FILE_ASK_RE =
+  /(?:заполн|покаж|отправ|пришл|вышл|выдай|дай)\p{L}*[^.?!\n]{0,40}(?:файл|шаблон|таблиц|книг)/u;
+
+const FRESH_REQUEST_BLOCK: SystemContextBlock = {
+  id: 'fresh_request',
+  text:
+    'Прошлые итоги в истории чата («файл отправлен», числа позиций, готовые сводки) к ЭТОМУ ' +
+    'запросу не относятся: запрос и файлы этого хода новые. Начни с вызова инструмента; ' +
+    'пересказывать и копировать прошлые итоги нельзя.',
+};
+
+/** Первая попытка просьбы про файлы: системный блок «прошлые итоги не относятся». */
+function firstOptions(
+  options: AgentRunOptions | undefined,
+  input: string,
+): AgentRunOptions | undefined {
+  const text = normalized(input);
+  if (!ATTACHED_RE.test(text) && !FILE_ASK_RE.test(text)) return options;
+  const context = options?.context ?? {};
+  return {
+    ...options,
+    context: {
+      ...context,
+      systemContext: [...(context.systemContext ?? []), FRESH_REQUEST_BLOCK],
+    },
+  };
+}
+
+/** Хранилище тредов рантайма (закрытое поле платформы: читается через `Reflect`, как в сборке). */
+interface ThreadsLike {
+  load(threadId: string): Promise<{
+    state: { messages: Array<{ role: string; text: string }> };
+  } | null>;
+  save(thread: unknown): Promise<void>;
+}
+
+function threadsOf(runtime: unknown): ThreadsLike | undefined {
+  const threads: unknown = Reflect.get(Object(runtime), 'threads');
+  if (typeof threads !== 'object' || threads === null) return undefined;
+  return typeof Reflect.get(threads, 'load') === 'function' ? (threads as ThreadsLike) : undefined;
+}
+
+/** Сколько последних реплик сотрудника и вложений кладём в блок фактов повтора. */
+const FACT_UTTERANCES = 5;
+/** Предел одной реплики в блоке фактов, символов. */
+const FACT_UTTERANCE_CHARS = 300;
+/** Запас времени хода, без которого повтор не запускается, мс (предел хода не превышаем). */
+const MIN_RETRY_MS = 30_000;
+
+/**
+ * Факты ИЗ КОДА для повтора без истории: последние реплики сотрудника и файлы из них, число
+ * строк прайса, с которой продолжить перенос. Ответов бота в блоке нет. Блок проходит очистку
+ * ПДн вместе с остальными системными блоками (она ставится самой внутренней обёрткой рантайма).
+ */
+async function factsBlock(
+  runtime: unknown,
+  threadId: string,
+  input: string,
+): Promise<SystemContextBlock> {
+  const lines: string[] = [];
+  try {
+    const stored = await threadsOf(runtime)?.load(threadId);
+    const said = (stored?.state.messages ?? [])
+      .filter((message) => message.role === 'user')
+      .map((message) => message.text.trim().slice(0, FACT_UTTERANCE_CHARS))
+      .filter((text) => text !== '' && text !== input.trim().slice(0, FACT_UTTERANCE_CHARS));
+    const recent = said.slice(-FACT_UTTERANCES);
+    if (recent.length > 0) lines.push(`Прошлые реплики сотрудника: ${recent.join(' | ')}`);
+    const files = said.filter((text) => ATTACHED_RE.test(normalized(text))).slice(-FACT_UTTERANCES);
+    if (files.length > 0) lines.push(`Файлы, присланные в чат раньше: ${files.join(' | ')}`);
+  } catch {
+    // Факты вторичны: без истории блок короче, повтор идёт.
+  }
+  const bookId = workbookOfThread(threadId);
+  const tally = bookId === undefined ? undefined : transferTallyOf(bookId);
+  if (tally?.nextRow !== undefined) {
+    lines.push(`Перенос прайса не закончен: продолжить со строки ${tally.nextRow} источника.`);
+  }
+  return {
+    id: 'retry_facts',
+    text:
+      'Повтор идёт без прошлых ответов бота (они могли быть неверны). Факты из кода. ' +
+      `Текущая просьба сотрудника: ${input.trim().slice(0, FACT_UTTERANCE_CHARS * 2)}. ` +
+      `${lines.join(' ')} Выполни ТЕКУЩУЮ просьбу инструментами.`,
+  };
+}
+
+/** Хватает ли времени хода на ещё один повтор (нет срока - хватает). */
+function hasTimeForRetry(options: AgentRunOptions | undefined): boolean {
+  const left = options?.context?.deadlineAt?.() ?? options?.context?.deadlineAtMs;
+  return left === undefined || left - Date.now() > MIN_RETRY_MS;
+}
+
+/** Параметры повтора: системный блок-принуждение первым (важнейшим), без прошлой истории. */
 function forcedOptions(
   options: AgentRunOptions | undefined,
   family: ToolSummaryFamily,
+  facts?: SystemContextBlock,
 ): AgentRunOptions {
   const block: SystemContextBlock = { id: `force_${family.id}`, text: family.forceText };
   const context = options?.context ?? {};
   return {
     ...options,
-    context: { ...context, systemContext: [block, ...(context.systemContext ?? [])] },
+    context: {
+      ...context,
+      systemContext: [
+        block,
+        ...(facts === undefined ? [] : [facts]),
+        ...(context.systemContext ?? []),
+      ],
+      sessionStartTurn: NO_HISTORY_TURN,
+    },
   };
 }
 
@@ -618,18 +738,19 @@ function emit(family: ToolSummaryFamily, attempt: number): void {
 type WrappedMethods = Pick<AgentRuntime, 'run' | 'stream'>;
 const INSTALLED = Symbol.for('pragmatika.toolSummaryGuard.installed');
 
-/** Поток с проверкой итога: при подделке - повтор с принуждением, затем честный отказ. */
+/** Поток с проверкой итога: при подделке - повторы с принуждением, затем честный отказ. */
 async function* guardedStream(
   spec: AgentRunSpec,
   threadId: string,
   input: string,
   options: AgentRunOptions | undefined,
   open: (runOptions: AgentRunOptions | undefined) => AsyncIterable<AgentEvent>,
+  facts: () => Promise<SystemContextBlock | undefined> = async () => undefined,
 ): AsyncGenerator<AgentEvent> {
   openTurn(threadId);
   let family: ToolSummaryFamily | undefined;
   let required: ToolSummaryFamily | undefined;
-  for await (const event of open(options)) {
+  for await (const event of open(firstOptions(options, input))) {
     if (event.type === 'done' && current.enabled) {
       // Обязательность - после хода (patch-170): прямой вызов мог снять признаки реплики, когда
       // модель не подтвердила просьбу; тогда и принуждать нечего.
@@ -643,13 +764,27 @@ async function* guardedStream(
   if (family === undefined) return;
   emit(family, 1);
   const onTopic = askedTopic(family, input, required);
-  for await (const event of open(forcedOptions(options, family))) {
-    if (event.type === 'done' && retryFailed(event.result, threadId, family, onTopic)) {
-      emit(family, 2);
-      yield { type: 'done', result: { ...event.result, output: failTextOf(family, onTopic) } };
+  const factBlock = await facts();
+  for (let retry = 1; retry <= RETRY_LIMIT; retry += 1) {
+    const held: AgentEvent[] = [];
+    let failed = false;
+    for await (const event of open(forcedOptions(options, family, factBlock))) {
+      if (event.type === 'done' && retryFailed(event.result, threadId, family, onTopic)) {
+        emit(family, retry + 1);
+        failed = true;
+        if (retry === RETRY_LIMIT || !hasTimeForRetry(options)) {
+          yield { type: 'done', result: { ...event.result, output: failTextOf(family, onTopic) } };
+          return;
+        }
+        break;
+      }
+      held.push(event);
+    }
+    // Подделка повтора сотруднику не уходит: события отдаются, только если повтор прошёл.
+    if (!failed) {
+      yield* held;
       return;
     }
-    yield event;
   }
 }
 
@@ -670,16 +805,22 @@ function install(): void {
       return run.call(this, spec, threadId, input, options);
     }
     openTurn(threadId);
-    const first = await run.call(this, spec, threadId, input, options);
+    const first = await run.call(this, spec, threadId, input, firstOptions(options, input));
     // Обязательность - после хода (patch-170, см. `guardedStream`).
     const required = await requiredFamily(spec, threadId);
     const family = fakeOf(first, threadId, required, toolNamesOf(spec));
     if (family === undefined) return first;
     emit(family, 1);
     const onTopic = askedTopic(family, input, required);
-    const retry = await run.call(this, spec, threadId, input, forcedOptions(options, family));
-    if (!retryFailed(retry, threadId, family, onTopic)) return retry;
-    emit(family, 2);
+    let retry = first;
+    const factBlock = await factsBlock(this, threadId, input);
+    for (let attempt = 1; attempt <= RETRY_LIMIT; attempt += 1) {
+      const forced = forcedOptions(options, family, factBlock);
+      retry = await run.call(this, spec, threadId, input, forced);
+      if (!retryFailed(retry, threadId, family, onTopic)) return retry;
+      emit(family, attempt + 1);
+      if (!hasTimeForRetry(options)) break;
+    }
     return { ...retry, output: failTextOf(family, onTopic) };
   };
   proto.stream = function summaryGuardedStream(
@@ -692,8 +833,13 @@ function install(): void {
     if (!current.enabled || !isEmployeeTurn(options) || !summaryGuardCovers(spec)) {
       return stream.call(this, spec, threadId, input, options);
     }
-    return guardedStream(spec, threadId, input, options, (runOptions) =>
-      stream.call(this, spec, threadId, input, runOptions),
+    return guardedStream(
+      spec,
+      threadId,
+      input,
+      options,
+      (runOptions) => stream.call(this, spec, threadId, input, runOptions),
+      () => factsBlock(this, threadId, input),
     );
   };
   proto[INSTALLED] = true;

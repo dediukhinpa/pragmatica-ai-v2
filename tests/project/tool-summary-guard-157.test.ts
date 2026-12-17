@@ -224,10 +224,14 @@ describe('ход по просьбе о базе', () => {
     for (const second of [NONE_NEW, PLAIN, REAL_ANSWER]) {
       entries = [];
       await noteDiscoveryIntent(store, THREAD, 'кружки с логотипом, 300шт для базы', NOW);
-      const { runtime, spec } = scriptedRuntime(orderCalc, {}, [say(PLAIN), say(second)]);
+      const { runtime, spec } = scriptedRuntime(orderCalc, {}, [
+        say(PLAIN),
+        say(second),
+        say(second),
+      ]);
       const result = await runtime.run(spec, THREAD, 'кружки для базы');
       expect(result.output).toBe(DISCOVERY.failText);
-      expect(entries.map((entry) => entry.fields['attempt'])).toEqual([1, 2]);
+      expect(entries.map((entry) => entry.fields['attempt'])).toEqual([1, 2, 3]);
     }
   });
 
@@ -238,6 +242,7 @@ describe('ход по просьбе о базе', () => {
       say(NONE_NEW),
       say(STILL_NONE),
       say(NONE_NEW),
+      say(NONE_NEW),
     ]);
     // В истории треда уже есть выдуманное «новых нет» прошлого хода (страховки тогда не было).
     await seedFake(runtime, spec);
@@ -246,8 +251,10 @@ describe('ход по просьбе о базе', () => {
       if (event.type === 'done') done.push(event.result.output);
     }
     expect(done).toEqual([DISCOVERY.failText]);
-    expect(gateway.requests).toHaveLength(3);
+    expect(gateway.requests).toHaveLength(4);
+    // Патч 73: повтор идёт без прошлых ответов бота (границей сессии), первая попытка - с ними.
     expect(JSON.stringify(gateway.requests[1])).toContain(NONE_NEW);
+    expect(JSON.stringify(gateway.requests[2])).not.toContain(NONE_NEW);
   });
 
   test('после выдуманных «новых нет» в истории вызов в первом проходе - без повтора', async () => {
