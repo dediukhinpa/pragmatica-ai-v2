@@ -43,6 +43,28 @@ describe('имя файла чата исправляет код', () => {
     expect(resolveChatFileName(['Копия прайс чайные пары.xlsx'], asked)).toBeUndefined();
   });
 
+  test('другой номер в скобках: «(8)» вместо единственного «(7)» - отказ', () => {
+    const asked = 'ПРАЙС подарочные наборы CHOKODELIKA 29.09.2026 (8).xlsx';
+    expect(resolveChatFileName([REAL], asked)).toBeUndefined();
+  });
+
+  test('другая дата при единственном файле - отказ', () => {
+    const asked = 'ПРАЙС подарочные наборы CHOKODELIKA 30.10.2026 (7).xlsx';
+    expect(resolveChatFileName([REAL], asked)).toBeUndefined();
+  });
+
+  test('отличаются только значимые слова: «Счёт Ромашка» против «Счёт Альфа» - отказ', () => {
+    expect(resolveChatFileName(['Счёт Альфа.pdf'], 'Счёт Ромашка.pdf')).toBeUndefined();
+  });
+
+  test('в запросе нет цифр, в имени файла есть: файл берётся', () => {
+    const real = 'ПРАЙС подарочные наборы Ромашка 29.09.2026 (7).xlsx';
+    const asked = 'ПРАЙС подарочные наборы РОМАШКА.xlsx';
+    expect(resolveChatFileName([real], asked)).toBe(real);
+    const distorted = 'ПРАЙС подарочные наборы Прайс Chokodelika.xlsx';
+    expect(resolveChatFileName([REAL], distorted)).toBe(REAL);
+  });
+
   test('два похожих файла: отказ', () => {
     const near = 'ПРАЙС подарочные наборы CHOKODELIKA 29.09.2026 (8).xlsx';
     expect(resolveChatFileName([REAL, near], 'ПРАЙС подарочные наборы 29.09.2026.xlsx'))
