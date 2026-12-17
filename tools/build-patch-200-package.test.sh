@@ -9,7 +9,8 @@
 # закреплённые суммы эталонов, HEAD
 # (package.json 1.3.4; файлы боя без правок; в .env.example новых имён нет; db/, deploy/platform/
 # и services/ вне кода documents без изменений, код documents изменён, маршруты
-# /docx/pdf-layout и /docx/pdf-crop в routes.tsv), пустые списки строк .env и переменных равны спискам patch.sh,
+# /docx/pdf-layout и /docx/pdf-crop в routes.tsv), пустые списки строк .env и переменных
+# равны спискам patch.sh,
 # описания умолчаний кода в .env.example (ENV_EXAMPLE_DOC_ONLY: compose их app не передаёт),
 # runbook (printenv, копия .env, откат, маршруты /docx/pdf-layout и /docx/pdf-crop), подписи
 # обоих новых образов, запрет
