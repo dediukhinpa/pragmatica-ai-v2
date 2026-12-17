@@ -139,6 +139,8 @@ function truthOf(tally: TransferTally, sinceSeq: number, bookRows: number | null
     pairs.length = 0;
     pairs.push([bookRows, bookRows], [bookRows, bookRows + tally.notTransferred]);
     if (last !== undefined) pairs.push([last.transferred, last.rowsRead]);
+    // Перенос не закончен (остался хвост): итог «N из всех строк источника» тоже верен.
+    if (tally.dataRows !== undefined) pairs.push([bookRows, tally.dataRows]);
   }
   return { pairs, notMoved, reasons: tally.reasons ?? [], open: calls.at(-1)?.open === true };
 }
@@ -185,7 +187,9 @@ export function mismatchOf(
 ): string | undefined {
   const truth = truthOf(tally, sinceSeq, bookRows);
   for (const sentence of sentencesOf(text)) {
-    if (!truth.open && rowsPairWrong(sentence, truth)) return 'rows';
+    // Строки книги известны - пары сверяются и при незаконченном переносе (стенд
+    // transfer_then_fill: «8 из 8» при 6 перенесённых пропускалось из-за open).
+    if ((!truth.open || bookRows !== null) && rowsPairWrong(sentence, truth)) return 'rows';
     if (notMovedWrong(sentence, truth)) return 'not_moved';
   }
   for (const sentence of sentencesOf(text)) {
@@ -195,6 +199,15 @@ export function mismatchOf(
     if (![...stemsOf(reason)].some((stem) => known.has(stem))) return 'reason';
   }
   return undefined;
+}
+
+/** Хвост прайса, оставленный незаконченным переносом: с какой строки и как продолжить. */
+export function remainderNote(tally: TransferTally): string {
+  if (tally.calls?.at(-1)?.open !== true || tally.nextRow === undefined) return '';
+  return (
+    ` В прайсе остались не перенесённые строки, начиная со строки ${tally.nextRow}. ` +
+    'Напишите «продолжи», перенесу.'
+  );
 }
 
 /** Сводка кода: числа и причины из журнала переноса. */
@@ -342,11 +355,14 @@ async function checked(
       const note =
         `Внимание: не перенесено ${pending} из ${moved + pending} строк источника` +
         `${reasonWords(open.flatMap((call) => call.reasons ?? []))}.`;
-      return { ...result, output: `${result.output.trimEnd()}\n\n${note}` };
+      return { ...result, output: `${result.output.trimEnd()}\n\n${note}${remainderNote(tally)}` };
     }
     current.log?.(FINAL_NUMBERS_REPLACED_EVENT, { agent: spec.id, kind });
     const sent = id === undefined ? undefined : lastSendOf(id, sinceSeq);
-    return { ...result, output: `${summaryOf(tally, bookRows)}${sentNote(sent?.warnings)}` };
+    return {
+      ...result,
+      output: `${summaryOf(tally, bookRows)}${remainderNote(tally)}${sentNote(sent?.warnings)}`,
+    };
   } catch {
     // Сверка вторична: при сбое уходит ответ модели, как раньше.
     return result;

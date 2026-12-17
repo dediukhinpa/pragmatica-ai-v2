@@ -8,6 +8,7 @@ import {
   configureFinalNumbersGuard,
   guardedStream,
   mismatchOf,
+  remainderNote,
   summaryOf,
 } from '../../src/assembly/final-numbers-guard';
 import { noteWorkbook } from '../../src/assembly/model-failure-salvage';
@@ -603,3 +604,40 @@ describe('абзац о не перенесённом: ложные заявле
 function range(first: number, last: number): Record<string, unknown> {
   return { name: 'прайс.xlsx', tableIndex: 0, dataRows: 20, firstRow: first, lastRow: last };
 }
+
+describe('незаконченный перенос и строки книги (стенд transfer_then_fill)', () => {
+  const OPEN = {
+    rowsRead: 6,
+    rowsTransferred: 6,
+    rowsNotTransferred: 0,
+    nextRow: 15,
+    source: { dataRows: 20 },
+  };
+
+  test('«8 из 8» при 6 строках книги исправляется и при открытом переносе', () => {
+    noteTransfer(BOOK, OPEN);
+    const tally = transferTallyOf(BOOK);
+    if (tally === undefined) throw new Error('нет журнала');
+    const wrong = 'Готово. Перенесено 8 из 8 строк. Файл отправлен.';
+    expect(mismatchOf(wrong, tally, 0, 6)).toBe('rows');
+    expect(mismatchOf('Перенесено 6 из 6 строк.', tally, 0, 6)).toBeUndefined();
+    expect(mismatchOf('Перенесено 6 из 20 строк.', tally, 0, 6)).toBeUndefined();
+  });
+
+  test('к итогу дописывается остаток с номером строки и «продолжи»', () => {
+    noteTransfer(BOOK, OPEN);
+    const tally = transferTallyOf(BOOK);
+    if (tally === undefined) throw new Error('нет журнала');
+    const note = remainderNote(tally);
+    expect(note).toContain('начиная со строки 15');
+    expect(note).toContain('«продолжи»');
+  });
+
+  test('порция дошла до конца: остатка нет', () => {
+    noteTransfer(BOOK, OPEN);
+    noteTransfer(BOOK, { rowsRead: 14, rowsTransferred: 14, rowsNotTransferred: 0 });
+    const tally = transferTallyOf(BOOK);
+    if (tally === undefined) throw new Error('нет журнала');
+    expect(remainderNote(tally)).toBe('');
+  });
+});
