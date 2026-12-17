@@ -85,6 +85,24 @@ export function siteFilesFirstActive(agentId: string): boolean {
   return current !== undefined && current.agentId === agentId;
 }
 
+/**
+ * Ход модели закончился: если за него сотруднику ушёл файл (отпечаток выдач изменился с начала
+ * хода), дело закрыто и ожидания файлов нет. Сбой - запись остаётся открытой (как сейчас).
+ */
+export async function finishSiteTurn(agentId: string, threadId: string): Promise<void> {
+  const config = current;
+  if (config === undefined || config.agentId !== agentId) return;
+  try {
+    const activity = await readActivity(config, threadId);
+    if (activity === null || !activity.open) return;
+    const signature = await config.sendSignature(threadId);
+    if (signature === activity.signature) return;
+    await touchActivity(config, threadId, signature, false);
+  } catch {
+    // Состояние вторично: открытое ожидание безопаснее закрытого.
+  }
+}
+
 /** Решение по ходу: ответить кодом или запустить модель (возможно, с дополненным запросом). */
 export type SiteTurnDecision =
   | { kind: 'answer'; text: string }
@@ -249,11 +267,9 @@ async function decide(
       // Пустая серия (реестр стёрт перезапуском) файлов не обещает.
       if (names.length > 0) result = `${input}\n\n${filesNote(names)}`;
     }
-    // Выдача после прошлого хода закрыла дело: этот текст («спасибо») ожидания не открывает.
-    const previous = await readActivity(config, threadId);
-    const delivered = previous !== null && previous.signature !== signature;
     await soft(() => markConsumed(config, threadId));
-    await soft(() => touchActivity(config, threadId, signature, !delivered));
+    // На старте ход считается открывающим ожидание (безопасно); итог уточняет `finishSiteTurn`.
+    await soft(() => touchActivity(config, threadId, signature, true));
     return { kind: 'pass', input: result };
   }
   if (asked !== null && isLive(config, asked.at)) {
@@ -271,9 +287,7 @@ async function decide(
     await soft(() => markConsumed(config, threadId));
     // Ожидание не продлеваем: время и открытость остаются от хода, открывшего дело.
     const previous = await readActivity(config, threadId);
-    if (previous === null || !previous.open) {
-      await soft(() => touchActivity(config, threadId, signature, true));
-    }
+    if (previous === null) await soft(() => touchActivity(config, threadId, signature, true));
     return { kind: 'pass', input };
   }
   const series = await seriesOf(config, threadId, []);

@@ -8,7 +8,7 @@ import type {
   AgentRuntime,
 } from '@business-ai/core';
 import { dropForeignParagraphs } from '../reply-language';
-import { decideSiteTurn, siteFilesFirstActive } from '../site-files-first';
+import { decideSiteTurn, finishSiteTurn, siteFilesFirstActive } from '../site-files-first';
 import {
   configureTurnFileBuffer,
   createTurnFileStore,
@@ -354,7 +354,12 @@ function install(): void {
       return decideSiteTurn(this, spec.id, threadId, input, options).then((decision) =>
         decision.kind === 'answer'
           ? { threadId, status: 'completed' as const, output: decision.text }
-          : turnRunInner.call(this, spec, threadId, decision.input, options),
+          : turnRunInner
+              .call(this, spec, threadId, decision.input, options)
+              .then(async (result) => {
+                await finishSiteTurn(spec.id, threadId);
+                return result;
+              }),
       );
     }
     return turnRunInner.call(this, spec, threadId, input, options);
@@ -418,6 +423,7 @@ function install(): void {
           return;
         }
         yield* turnStreamInner.call(self, spec, threadId, decision.input, options);
+        await finishSiteTurn(spec.id, threadId);
       })();
     }
     return turnStreamInner.call(this, spec, threadId, input, options);

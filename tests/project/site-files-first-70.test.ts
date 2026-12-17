@@ -13,6 +13,7 @@ import {
   SITE_OPEN_TASK_WINDOW_MS,
   SITE_FILES_QUESTION,
   configureSiteFilesFirst,
+  finishSiteTurn,
   decideSiteTurn,
 } from '../../src/site-files-first';
 import { RecordingChannel, buildPump, messageEvent, recordingRuntime } from './chat-support';
@@ -145,6 +146,7 @@ describe('файлы без задания в боте сайта', () => {
     await decide('Сделай прошлую выгрузку');
     // Прошлая задача завершена выдачей файла.
     signature = 'книга:1:1:1';
+    await finishSiteTurn(SITE, THREAD);
     const file = await pumpFileInput('а.txt');
     files = ['старый.txt', 'а.txt'];
     expect(await decide(file)).toEqual({ kind: 'answer', text: SITE_FILES_QUESTION });
@@ -183,6 +185,7 @@ describe('файлы без задания в боте сайта', () => {
     setup();
     await decide('Сделай выгрузку');
     signature = 'книга:1:1:1';
+    await finishSiteTurn(SITE, THREAD);
     expect(await decide(await pumpFileInput('а.txt'))).toEqual({
       kind: 'answer',
       text: SITE_FILES_QUESTION,
@@ -228,13 +231,41 @@ describe('файлы без задания в боте сайта', () => {
     expect(await decide(file)).toEqual({ kind: 'pass', input: file });
   });
 
-  test('текст после выдачи («спасибо»), затем файлы нового дела: вопрос', async () => {
+  test('«Сделай ещё одну выгрузку» после выдачи, ход без выдачи: файлы идут в модель', async () => {
+    setup();
+    signature = 'книга:1:1:1';
+    await decide('Сделай ещё одну выгрузку');
+    await finishSiteTurn(SITE, THREAD);
+    now = new Date(T0.getTime() + 2 * SITE_FILES_ASK_TTL_MS);
+    const file = await pumpFileInput('а.txt');
+    expect(await decide(file)).toEqual({ kind: 'pass', input: file });
+  });
+
+  test('ход закончился выдачей: файлы получают вопрос', async () => {
     setup();
     await decide('Сделай выгрузку');
     signature = 'книга:1:1:1';
-    await decide('спасибо');
+    await finishSiteTurn(SITE, THREAD);
     const file = await pumpFileInput('а.txt');
     expect(await decide(file)).toEqual({ kind: 'answer', text: SITE_FILES_QUESTION });
+  });
+
+  test('«спасибо» после выдачи (ход без выдачи): файлы идут в модель, консервативно', async () => {
+    setup();
+    signature = 'книга:1:1:1';
+    await decide('спасибо');
+    await finishSiteTurn(SITE, THREAD);
+    const file = await pumpFileInput('а.txt');
+    expect(await decide(file)).toEqual({ kind: 'pass', input: file });
+  });
+
+  test('задание, «пришлите файл», файлы через час: идут в модель', async () => {
+    setup();
+    await decide('Сделай выгрузку');
+    await finishSiteTurn(SITE, THREAD);
+    now = new Date(T0.getTime() + 2 * SITE_FILES_ASK_TTL_MS);
+    const file = await pumpFileInput('а.txt');
+    expect(await decide(file)).toEqual({ kind: 'pass', input: file });
   });
 
   test('тред до деплоя (нет записи) с книгой: файл идёт в модель', async () => {
