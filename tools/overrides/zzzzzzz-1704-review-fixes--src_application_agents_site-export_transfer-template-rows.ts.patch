@@ -1,0 +1,86 @@
+--- src/application/agents/site-export/transfer-template-rows.ts
++++ src/application/agents/site-export/transfer-template-rows.ts
+@@ -130,8 +130,8 @@
+    */
+   priceRangeByCost: z.boolean().default(false),
+   /**
+-   * Цена поставщика уже с НДС: обязательно при priceRangeByCost. Нужна, когда стоимость строки
+-   * считается кодом из цены поставщика (в mapping нет колонки «Стоимость»).
++   * Цена поставщика уже с НДС: обязательно при priceRangeByCost, если в mapping нет колонки
++   * «Стоимость» (стоимость строки считается кодом из цены поставщика).
+    */
+   priceIncludesVat: z.boolean().optional(),
+   /**
+@@ -651,8 +651,8 @@
+     'Одинаковые для всех строк значения (поставщик, упаковка, направления, вид набора, тираж) ' +
+     'передавай ЗДЕСЬ в constantValues [{column, value}], а не порциями через fillTemplateRows: ' +
+     'значения бери из просьбы сотрудника, файла или прежних правил, не выдумывай. Колонку «по ' +
+-    'цене» ставит код: priceRangeByCost=true и обязательно priceIncludesVat (цена поставщика с ' +
+-    'НДС или нет); берётся «Стоимость» строки из mapping, иначе считается из цены поставщика. ' +
++    'цене» ставит код: priceRangeByCost=true; берётся «Стоимость» строки из mapping, иначе ' +
++    'считается из цены поставщика, и тогда нужен priceIncludesVat (определи сам по файлу). ' +
+     'Файлы xls, pdf и фото прайса не берутся: код ответит отказом. Ответ - сводка: rowsRead, rowsTransferred, ' +
+     'rowsNotTransferred с причинами, sample (несколько строк для сверки с источником), nextRow ' +
+     `(диапазон длиннее ${TRANSFER_ROWS_MAX} строк - сразу повтори с firstRow=nextRow, ничего не ` +
+@@ -695,10 +695,17 @@
+     if (new Set(targets.map((header) => header.letter)).size !== targets.length) {
+       return refused('Две записи mapping ведут в одну колонку шаблона: сопоставление неоднозначно.');
+     }
+-    if (input.priceRangeByCost && input.priceIncludesVat === undefined) {
++    // НДС нужен только когда стоимость считается кодом из цены поставщика, то есть колонки
++    // «Стоимость» в mapping нет.
++    const hasCostMapped = input.mapping.some(
++      (entry, index) =>
++        entry.multiplier !== undefined && COST_HEADER.test(targets[index]?.text ?? ''),
++    );
++    if (input.priceRangeByCost && !hasCostMapped && input.priceIncludesVat === undefined) {
+       return refused(
+-        'priceRangeByCost требует priceIncludesVat (цена поставщика с НДС или без): ' +
+-          'спроси сотрудника, если не знаешь. Ничего не записано.',
++        'priceRangeByCost без колонки «Стоимость» в mapping требует priceIncludesVat (цена ' +
++          'поставщика с НДС или без): определи по файлу и материалу, как для computeSitePrice. ' +
++          'Ничего не записано.',
+       );
+     }
+     // Колонки одинаковых значений: те же правила поиска колонки, что у mapping.
+@@ -1224,6 +1231,7 @@
+     const writtenBefore = new Set((await loadWorkbook(deps, input.workbookId)).record.written);
+     const rowOfItem: Array<number | null> = [];
+     const cellReasons = new Map<string, number>();
++    const notInListColumns = new Map<string, number>();
+     let cellsWritten = 0;
+     let revision: number | undefined;
+     let nextFreeRow: number | undefined;
+@@ -1253,7 +1261,18 @@
+         break;
+       }
+       const { output, detail } = result;
+-      warnings.push(...output.warnings);
++      // Значение вне списка колонки даёт предупреждение на каждую строку: сводим до одного на
++      // колонку (число строк в тексте).
++      for (const warning of output.warnings) {
++        const listed = /^Строка \d+, «(.+?)»: «(.+?)» нет в списке файла/u.exec(warning);
++        if (listed?.[1] === undefined) warnings.push(warning);
++        else notInListColumns.set(listed[1], (notInListColumns.get(listed[1]) ?? 0) + 1);
++      }
++      for (const skip of detail.skips) {
++        if (skip.reason === 'not_in_list') {
++          notInListColumns.set(skip.column, (notInListColumns.get(skip.column) ?? 0) + 1);
++        }
++      }
+       for (const index of detail.itemsWithWrites) itemsWithWrites.add(start + index);
+       for (const skip of detail.skips) {
+         const global = start + skip.itemIndex;
+@@ -1277,6 +1296,12 @@
+       revision = output.revision;
+       nextFreeRow = output.nextFreeRow ?? nextFreeRow;
+     }
++    for (const [column, count] of notInListColumns) {
++      warnings.push(
++        `Колонка «${column}»: значение нет в списке файла (строк ${count}); не записано или ` +
++          'записано как назвал сотрудник, сайт может не принять.',
++      );
++    }
+     const skippedByReason = [...cellReasons.entries()]
+       .sort(([, a], [, b]) => b - a)
+       .map(([reason, count]) => ({ reason, count }));
