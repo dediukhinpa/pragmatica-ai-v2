@@ -131,6 +131,25 @@ describe('цитаты с сайта сверяются по материалу 
     expect(sameMaterialDetails([dashed], products)).toHaveLength(0);
   });
 
+  test('дословные цитаты жалобы .71', () => {
+    const wanted = ['керамические кружки с логотипом'];
+    const hidden = detail(
+      'product',
+      'Самая востребованная технология нанесения логотипа на пластиковые кружки — ' +
+        'круговая УФ-печать',
+    );
+    expect(sameMaterialDetails([hidden], wanted)).toHaveLength(0);
+    const shown = detail('product', 'Белые керамические кружки с логотипом; 119 ₽ - 3290 ₽');
+    expect(sameMaterialDetails([shown], wanted)).toHaveLength(1);
+    // Материал стоит после слова товара, в пределах двух слов; смешанные материалы показываются.
+    const after = detail('product', 'Печать на кружках из пластика в наличии');
+    expect(sameMaterialDetails([after], wanted)).toHaveLength(0);
+    const mixed = detail('product', 'Печать на керамических и пластиковых кружках');
+    expect(sameMaterialDetails([mixed], wanted)).toHaveLength(1);
+    const packed = detail('product', 'Нанесение логотипа на кружки в подарочной коробке из дерева');
+    expect(sameMaterialDetails([packed], wanted)).toHaveLength(1);
+  });
+
   test('несколько материалов в цитате, позиция без материала, условия заказа - остаются', () => {
     const mixed = detail('product', 'Кружки керамические и пластиковые');
     expect(sameMaterialDetails([mixed], products)).toHaveLength(1);

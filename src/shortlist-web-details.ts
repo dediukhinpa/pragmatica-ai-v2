@@ -302,31 +302,36 @@ const PRODUCT_QUOTE_KINDS: ReadonlySet<WebDetail['kind']> = new Set([
 
 /** Слова, которые только начинаются как материал: «деревня» - не дерево. */
 const NOT_MATERIAL_WORDS = /^дерев(?:н|ен)/u;
-/** Первая часть цитаты: до запятой, точки с запятой, точки, двоеточия, скобки или тире. */
-const QUOTE_HEAD = /^[^,;.:(–—]*/u;
-/** Предлоги, после которых идёт упаковка, адрес или хвост, а не материал самого товара. */
-const TAIL_PREPOSITION = /\s(?:в|на|для|с|со|при|без|по|к|у|от)\s/u;
+/** Границы смысловых частей цитаты: запятая, точка с запятой, точка, двоеточие, скобка, тире. */
+const QUOTE_CLAUSE = /[,;.:()–—]+/u;
+/** Слов по обе стороны от слова товара, описывающих его («на пластиковые кружки»). */
+const PRODUCT_WINDOW_WORDS = 2;
 
 /**
- * Часть цитаты, где материал относится к самому товару: начало до запятой и до предлога
- * («кружки в коробке из дерева» - материал упаковки). «Из» не режет: «кружка из пластика».
+ * Слова цитаты, описывающие сам товар из заявки: слово товара и по два слова рядом с ним в той же
+ * смысловой части (до и после: «на пластиковые кружки», «кружка из пластика»). Дальше от товара
+ * идут упаковка («кружки в подарочной коробке из дерева»), адрес и хвост: их материал не в счёт.
+ * Слова вроде «деревня» материалом не считаются. Товара в цитате нет - пустая строка.
  */
-function productHeadOf(quote: string): string {
-  const head = (QUOTE_HEAD.exec(quote.toLowerCase())?.[0] ?? '').trim();
-  const cut = TAIL_PREPOSITION.exec(` ${head} `);
-  const own = cut === null ? head : ` ${head} `.slice(0, cut.index).trim();
-  return own
-    .split(/\s+/u)
-    .filter((word) => !NOT_MATERIAL_WORDS.test(word))
-    .join(' ');
+function productWindowOf(quote: string, product: string): string {
+  const picked: string[] = [];
+  for (const clause of quote.toLowerCase().split(QUOTE_CLAUSE)) {
+    const words = clause.split(/\s+/u).filter((word) => word !== '');
+    words.forEach((word, index) => {
+      if (!sharesProductWord(product, word)) return;
+      const from = Math.max(0, index - PRODUCT_WINDOW_WORDS);
+      picked.push(...words.slice(from, index + PRODUCT_WINDOW_WORDS + 1));
+    });
+  }
+  return picked.filter((word) => !NOT_MATERIAL_WORDS.test(word)).join(' ');
 }
 
 /**
- * Цитаты о товаре без тех, где название товара называет другой материал, чем в позиции
- * («керамические кружки», а цитата «Кружка пластиковая 300 мл»). Материал ищется только в начале
- * цитаты, где назван сам товар; упаковка («коробка из дерева»), адрес, хвост после запятой или
- * предлога и слова вроде «деревня» не в счёт. Несколько материалов, позиция без материала и
- * условия заказа тоже остаются: при любом сомнении цитата показывается.
+ * Цитаты о товаре без тех, где товар из заявки назван другим материалом («керамические
+ * кружки», а цитата «Кружка пластиковая 300 мл» или «…нанесения логотипа на пластиковые
+ * кружки»). Материал берётся у слова товара и двух соседних слов, где бы оно ни стояло;
+ * упаковка («коробка из дерева»), адрес, хвост после запятой и слова вроде «деревня» не в счёт.
+ * Несколько материалов, позиция без материала и условия заказа остаются: при сомнении показываем.
  */
 export function sameMaterialDetails(
   details: readonly WebDetail[],
@@ -335,12 +340,11 @@ export function sameMaterialDetails(
   if (products.length === 0) return [...details];
   return details.filter((detail) => {
     if (!PRODUCT_QUOTE_KINDS.has(detail.kind)) return true;
-    const head = productHeadOf(detail.quote);
-    // Материал считается, только если в той же части цитаты есть слово товара из заявки:
-    // отдельная цитата об упаковке («Подарочная коробка из дерева») про другой товар.
-    return !products.every(
-      (product) => sharesProductWord(product, head) && otherMaterial(product, head),
-    );
+    // Цитата без слова товара (упаковка, общая фраза) про другой товар: материал не сверяется.
+    return !products.every((product) => {
+      const window = productWindowOf(detail.quote, product);
+      return window !== '' && otherMaterial(product, window);
+    });
   });
 }
 
