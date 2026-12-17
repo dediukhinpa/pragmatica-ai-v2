@@ -129,7 +129,11 @@ describe('тиражи «от N шт.» без слова «цена» в шап
   });
 
   test('растущие числа, но один столбец ряда разобран как цена: весь ряд меняется', async () => {
-    const rising = TIER_PRICES.map((row) => [row[0], 10, 20, 30, 40, 10, 20, 30, 40, row[9]]);
+    const rising = TIER_PRICES.map((row) => [
+      row[0] ?? '',
+      ...[10, 20, 30, 40, 10, 20, 30, 40],
+      row[9] ?? '',
+    ]);
     const out = await recalc(rising);
     expect(out.status).toBe('sent');
     expect(out.changed).toBe(TIER_COLUMNS * TIER_PRICES.length);
