@@ -94,6 +94,7 @@ export interface ToolSummaryFamily {
 /** Реплика - самостоятельная просьба о подборе: глагол просьбы и тема, без «ещё» и отказов. */
 const PICK_VERB_RE = /(?:собери|найди|подбери|сделай|составь|покажи|дай|нуж(?:ен|н[аоы]))/u;
 const PICK_TOPIC_RE = /(?:шорт-?\s?лист|шортлист|подбор|поставщиков)/u;
+const PICK_LEADING_TOPIC_RE = /^\s*(?:шорт-?\s?лист|шортлист|подбор)/u;
 const PICK_EXCLUDE_RE = new RegExp(
   String.raw`(?:(?<!\p{L})ещ[её](?!\p{L})|не\s+подход|отклон|исключ|убер|берем|возьмем|` +
     String.raw`что\s+с\s+заявк|досье|контакт|письм|запрос\p{L}*\s+(?:поставщик|кп)|подготов|` +
@@ -102,9 +103,9 @@ const PICK_EXCLUDE_RE = new RegExp(
 );
 
 function isStandalonePickRequest(request: string): boolean {
-  return (
-    PICK_VERB_RE.test(request) && PICK_TOPIC_RE.test(request) && !PICK_EXCLUDE_RE.test(request)
-  );
+  // Без глагола тоже просьба, если реплика начинается с темы: «шорт-лист вязаных изделий».
+  const asks = PICK_VERB_RE.test(request) || PICK_LEADING_TOPIC_RE.test(request);
+  return asks && PICK_TOPIC_RE.test(request) && !PICK_EXCLUDE_RE.test(request);
 }
 
 /** Число словами не ловим: модель пишет итоги инструментов цифрами (как в их ответах). */
@@ -850,7 +851,20 @@ async function* guardedStream(
   openTurn(threadId);
   let family: ToolSummaryFamily | undefined;
   let required: ToolSummaryFamily | undefined;
+  // Просьба о подборе: текст держится до первого вызова инструмента или `done`, чтобы черновик
+  // отговорки (бой 17.12: «список выше» перед настоящим списком) не ушёл сотруднику дельтами.
+  let holding = current.enabled && isStandalonePickRequest(normalized(input));
+  let held: AgentEvent[] = [];
   for await (const event of open(firstOptions(options, input))) {
+    if (holding && event.type === 'text_delta') {
+      held.push(event);
+      continue;
+    }
+    if (holding && event.type === 'tool_start') {
+      holding = false;
+      yield* held;
+      held = [];
+    }
     if (event.type === 'done' && current.enabled) {
       // Обязательность - после хода (patch-170): прямой вызов мог снять признаки реплики, когда
       // модель не подтвердила просьбу; тогда и принуждать нечего.
@@ -859,6 +873,10 @@ async function* guardedStream(
       // Итог-подделка сотруднику не отдаётся: `done` - последнее событие потока.
       if (family !== undefined) break;
     }
+    if (event.type === 'done') {
+      yield* held;
+      held = [];
+    }
     yield event;
   }
   if (family === undefined) return;
@@ -866,9 +884,21 @@ async function* guardedStream(
   const onTopic = askedTopic(family, input, required);
   const noHistory = dropHistoryOnRetry(family, threadId, input);
   const factBlock = await facts(noHistory);
+  const holdOnRetry = isStandalonePickRequest(normalized(input));
   for (let retry = 1; retry <= RETRY_LIMIT; retry += 1) {
     let failed = false;
+    let retryHeld: AgentEvent[] = [];
+    let retryHolding = holdOnRetry;
     for await (const event of open(forcedOptions(options, family, factBlock, noHistory))) {
+      if (retryHolding && event.type === 'text_delta') {
+        retryHeld.push(event);
+        continue;
+      }
+      if (retryHolding && event.type === 'tool_start') {
+        retryHolding = false;
+        yield* retryHeld;
+        retryHeld = [];
+      }
       if (event.type === 'done' && retryFailed(event.result, threadId, family, onTopic)) {
         emit(family, retry + 1);
         failed = true;
@@ -879,6 +909,10 @@ async function* guardedStream(
         break;
       }
       // События повтора идут сразу (признаки работы), придерживается только итог `done`.
+      if (event.type === 'done') {
+        yield* retryHeld;
+        retryHeld = [];
+      }
       yield event;
     }
     if (!failed) return;

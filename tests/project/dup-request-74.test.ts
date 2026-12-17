@@ -145,3 +145,21 @@ describe('вопросы и реплики после списка не затр
     expect(gateway.requests).toHaveLength(1);
   });
 });
+
+describe('черновик отговорки не уходит потоком', () => {
+  const asks = [ASK, 'шорт-лист вязаных изделий'];
+  test.each(asks)('«%s»: в потоке только настоящий список', async (ask) => {
+    const { runtime, spec } = scriptedRuntime(declaration, {}, [
+      say(DUP_TEXT),
+      callTool('c1', 'saveIntakeRequest', { q: 'b' }),
+      callTool('c2', 'buildShortlist', { q: 'b' }),
+      say(LIST),
+    ]);
+    let text = '';
+    for await (const event of runtime.stream(spec, THREAD, ask)) {
+      if (event.type === 'text_delta') text += event.text;
+    }
+    expect(text).toContain(LIST);
+    expect(text).not.toContain('уже собран');
+  });
+});
