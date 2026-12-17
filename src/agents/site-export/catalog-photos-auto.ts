@@ -201,7 +201,9 @@ export async function autoCatalogPhotos(
       found: found.length,
       notFound: notFoundLabels,
       zipFiles,
-      message: photosSummaryLine(items.length, found.length, notFoundLabels, zipFiles),
+      message:
+        photosSummaryLine(items.length, found.length, notFoundLabels, zipFiles) +
+        [...new Set(runs.flatMap((run) => run.readWarnings))].map((text) => ` ${text}`).join(''),
       workbook,
     };
   } catch (error) {

@@ -2,6 +2,8 @@ import { HttpDocumentParser, VisionTableDocumentParser } from '@business-ai/adap
 import { isArchiveName } from '@business-ai/core';
 import { withScanTableParser } from '../scan-price-parser';
 import type { CatalogImageReader } from '../agents/site-export/extract-catalog-photos';
+import { readCatalogImages } from './catalog-pdf-reader';
+import type { PdfPageSource } from './pdf-page-subset';
 import type {
   DiskFile,
   DocumentParser,
@@ -184,21 +186,12 @@ export function buildDocumentParsers(
  * картинок и сами картинки из сервиса документов. Не боевой разборщик (заглушка тестов) -
  * `undefined`: инструмент честно откажет, а не станет угадывать.
  */
-export function catalogImageReaderOf(source: DocumentParser): CatalogImageReader | undefined {
+export function catalogImageReaderOf(
+  source: DocumentParser,
+  pageSource?: PdfPageSource,
+): CatalogImageReader | undefined {
   if (!(source instanceof HttpDocumentParser)) return undefined;
-  return {
-    async read(name, bytes) {
-      const { document, images } = await source.parseWithImages(name, bytes);
-      return {
-        text: document.text,
-        images: images.map((image) => ({
-          index: image.index,
-          placeholder: image.placeholder,
-          mime: image.mime,
-          bytes: image.bytes,
-          rendered: image.rendered,
-        })),
-      };
-    },
-  };
+  const parse = (fileName: string, content: Uint8Array) =>
+    source.parseWithImages(fileName, content);
+  return { read: (name, bytes) => readCatalogImages(parse, name, bytes, pageSource) };
 }

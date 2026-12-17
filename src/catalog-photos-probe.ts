@@ -26,6 +26,8 @@ const NAME_HEADER = /(наименован|назван|товар|позици)
 /** Зависимости пробы. */
 export interface CatalogProbeDeps {
   reader: CatalogImageReader;
+  /** Запись образцов фото в каталог `--samples=`; нет - образцы не пишутся. */
+  writeFile?: ((path: string, bytes: Uint8Array) => Promise<void>) | undefined;
   /** Разборщик таблиц прайса (сервис документов); нет - прайс не читается. */
   parser: DocumentParser | undefined;
   readFile: (path: string) => Promise<Uint8Array>;
@@ -34,18 +36,33 @@ export interface CatalogProbeDeps {
 export interface CatalogProbeArgs {
   catalog: string;
   price?: string | undefined;
+  /** Каталог для образцов «позиция - фото» (по умолчанию ничего не пишется). */
+  samplesDir?: string | undefined;
 }
+
+/** Сколько пар «позиция - фото» выводится и пишется как образцы. */
+const SAMPLES_SHOWN = 10;
+const SAMPLES_FLAG = '--samples=';
 
 export function parseCatalogProbeArgs(
   argv: readonly string[],
 ): CatalogProbeArgs | { error: string } {
   const files = argv.filter((arg) => !arg.startsWith('--'));
   const [catalog, price, ...rest] = files;
-  if (argv.some((arg) => arg.startsWith('--'))) return { error: 'у команды нет флагов' };
+  const flags = argv.filter((arg) => arg.startsWith('--'));
+  const samples = flags.find((arg) => arg.startsWith(SAMPLES_FLAG));
+  const samplesDir = samples?.slice(SAMPLES_FLAG.length);
+  if (flags.length > (samples === undefined ? 0 : 1) || samplesDir === '') {
+    return { error: 'из флагов есть только --samples=<каталог>' };
+  }
   if (catalog === undefined || rest.length > 0) {
     return { error: 'использование: catalog-photos-probe <каталог.pdf> [<прайс.xlsx|csv>]' };
   }
-  return { catalog, ...(price === undefined ? {} : { price }) };
+  return {
+    catalog,
+    ...(price === undefined ? {} : { price }),
+    ...(samplesDir === undefined ? {} : { samplesDir }),
+  };
 }
 
 function basename(path: string): string {
@@ -58,9 +75,39 @@ export interface ProbeItem {
   name?: string;
 }
 
+/** Строк с текстом в колонке, чтобы считать её колонкой названий (без шапки). */
+const CONTENT_NAME_MIN_ROWS = 3;
+/** Средняя длина текста колонки названий, знаков: короче - это коды и единицы, не названия. */
+const CONTENT_NAME_MIN_AVG = 8;
+/** Ячейка похожа на число или цену: колонкой названий её не считаем. */
+const NUMERIC_CELL = /^[\s\d.,%\-+/xх×*]*$/u;
+
+/**
+ * Колонка названий по содержимому, когда шапки нет: колонка с самыми длинными текстами
+ * (ячейки-числа не в счёт). Значения короче порога или слишком мало строк - колонки нет.
+ */
+export function nameColumnByContent(table: readonly (readonly string[])[]): number {
+  const width = Math.max(0, ...table.map((row) => row.length));
+  let best = -1;
+  let bestAvg = 0;
+  for (let col = 0; col < width; col += 1) {
+    const texts = table
+      .map((row) => (row[col] ?? '').trim())
+      .filter((cell) => cell !== '' && !NUMERIC_CELL.test(cell));
+    if (texts.length < CONTENT_NAME_MIN_ROWS) continue;
+    const avg = texts.reduce((sum, cell) => sum + cell.length, 0) / texts.length;
+    if (avg >= CONTENT_NAME_MIN_AVG && avg > bestAvg) {
+      best = col;
+      bestAvg = avg;
+    }
+  }
+  return best;
+}
+
 /**
  * Позиции из таблиц прайса: шапка - первая строка с колонкой артикула и/или названия среди
- * первых строк таблицы; значения ниже шапки. Колонок нет - позиций нет.
+ * первых строк таблицы; значения ниже шапки. Шапки нет - колонка названий по содержимому
+ * (самые длинные тексты), артикулов тогда нет.
  */
 export function probeItemsOf(tables: readonly (readonly (readonly string[])[])[]): ProbeItem[] {
   const items: ProbeItem[] = [];
@@ -70,16 +117,19 @@ export function probeItemsOf(tables: readonly (readonly (readonly string[])[])[]
       (row) =>
         row.some((cell) => SKU_HEADER.test(cell)) && row.some((cell) => NAME_HEADER.test(cell)),
     );
-    const fallbackAt =
+    const at =
       headerAt >= 0 ? headerAt : scan.findIndex((row) => row.some((cell) => SKU_HEADER.test(cell)));
-    const at = fallbackAt;
-    if (at < 0) continue;
-    const header = table[at] ?? [];
+    const header = at < 0 ? [] : (table[at] ?? []);
     const skuColumn = header.findIndex((cell) => SKU_HEADER.test(cell));
-    const nameColumn = header.findIndex((cell) => NAME_HEADER.test(cell));
+    let nameColumn = header.findIndex((cell) => NAME_HEADER.test(cell));
+    if (at < 0 || (skuColumn < 0 && nameColumn < 0)) nameColumn = nameColumnByContent(table);
+    if (at < 0 && nameColumn < 0) continue;
     for (const row of table.slice(at + 1)) {
       const sku = skuColumn < 0 ? '' : (row[skuColumn] ?? '').trim();
-      const name = nameColumn < 0 ? '' : (row[nameColumn] ?? '').trim();
+      const text = nameColumn < 0 ? '' : (row[nameColumn] ?? '').trim();
+      // Без шапки позицией считается строка с ценой или числом: заголовки разделов не нужны.
+      const priced = row.some((cell) => /\d/.test(cell) && NUMERIC_CELL.test(cell));
+      const name = at < 0 && (NUMERIC_CELL.test(text) || !priced) ? '' : text;
       if (sku === '' && name === '') continue;
       items.push({
         ...(sku === '' ? {} : { sku }),
@@ -108,11 +158,14 @@ export async function runCatalogProbe(
     }
     const parsed = await deps.parser.parse(basename(args.price), await deps.readFile(args.price));
     items = probeItemsOf(parsed.tables);
-    if (items.length === 0) print('в прайсе не найдена шапка с колонкой «Артикул» или названием');
+    if (items.length === 0) {
+      print('в прайсе не найдены ни шапка, ни колонка названий по содержимому');
+    }
   }
   const read = await deps.reader.read(basename(args.catalog), await deps.readFile(args.catalog));
   const plan = planCatalogPhotos(read, items);
   print(`каталог: ${basename(args.catalog)}; картинок: ${plan.images}`);
+  for (const warning of read.warnings ?? []) print(`замечание: ${warning}`);
   print(
     `отброшено: мелкие, декор или страница целиком ${plan.skipped.unusable}; ` +
       `без места в тексте ${plan.skipped.noText}; ` +
@@ -135,6 +188,7 @@ export async function runCatalogProbe(
     else byName += 1;
   }
   const found = bySku + byName;
+  await writeSamples(args, deps, plan.perKey, print);
   print(
     `позиций в прайсе: ${unique.size} (с артикулом ${withSku}, ` +
       `только с названием ${unique.size - withSku})`,
@@ -147,4 +201,25 @@ export async function runCatalogProbe(
     print(`без фото: ${shown}${rest > 0 ? `; ещё ${rest}` : ''}`);
   }
   return CATALOG_PROBE_EXIT_OK;
+}
+
+/** Пары «позиция - фото»: первые найденные; файлы пишутся только при `--samples=`. */
+async function writeSamples(
+  args: CatalogProbeArgs,
+  deps: CatalogProbeDeps,
+  perKey: ReturnType<typeof planCatalogPhotos>['perKey'],
+  print: (line: string) => void,
+): Promise<void> {
+  let number = 0;
+  for (const [key, list] of perKey) {
+    const first = list.find((candidate) => candidate.via !== 'gallery');
+    if (first === undefined) continue;
+    number += 1;
+    if (number > SAMPLES_SHOWN) break;
+    const file = `${String(number).padStart(2, '0')}.${first.ext}`;
+    print(`пара ${number}: ${key.slice(0, 80)} -> ${file} (${first.via})`);
+    if (args.samplesDir !== undefined && deps.writeFile !== undefined) {
+      await deps.writeFile(`${args.samplesDir.replace(/\/+$/, '')}/${file}`, first.bytes);
+    }
+  }
 }
