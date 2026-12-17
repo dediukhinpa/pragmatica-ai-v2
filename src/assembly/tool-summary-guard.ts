@@ -703,6 +703,8 @@ function isFileTurn(input: string, threadId: string): boolean {
  * Только эти семейства повторяются без истории (копирование прошлого итога «файл отправлен»,
  * «шаблон не заполнен»); остальные (вопрос об остатке, контакты, поиск) зависят от контекста.
  */
+/** Id системного блока сводки сессии платформы (в повторе без истории снимается). */
+const SESSION_SUMMARY_BLOCK_ID = 'session-summary';
 const NO_HISTORY_FAMILIES = new Set(['action', 'template_refusal']);
 
 /**
@@ -714,6 +716,8 @@ function dropHistoryOnRetry(
   threadId: string,
   input: string,
 ): boolean {
+  // Отговорка «список уже собран» (.74): прошлые ответы и сводка сессии её и подпитывают.
+  if (family.id === DUPLICATE_FAMILY_ID) return true;
   if (!NO_HISTORY_FAMILIES.has(family.id)) return false;
   if (calledIn(threadId).size > 0) return false;
   return isFileTurn(input, threadId);
@@ -826,7 +830,9 @@ function forcedOptions(
       systemContext: [
         block,
         ...(facts === undefined ? [] : [facts]),
-        ...(context.systemContext ?? []),
+        ...(noHistory && family.id === DUPLICATE_FAMILY_ID
+          ? (context.systemContext ?? []).filter((item) => item.id !== SESSION_SUMMARY_BLOCK_ID)
+          : (context.systemContext ?? [])),
       ],
       ...(noHistory ? { sessionStartTurn: NO_HISTORY_TURN } : {}),
     },
