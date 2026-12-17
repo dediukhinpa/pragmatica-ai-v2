@@ -735,7 +735,7 @@ head_case "изменён services/ вне кода documents" "services/ вне
 head_case "код documents не менялся с ревизии боя" "services/documents-docx/ не менялся" \
   'git -C "$REPO" show "$BATTLE:services/documents-docx/main.py" \
      >"$REPO/services/documents-docx/main.py"'
-head_case "нет маршрута /docx/pdf-crop в routes.tsv" "нет маршрута documents POST" \
+head_case "нет маршрута /docx/pdf-crop в routes.tsv" "нет маршрута: documents POST" \
   'sed -i "/pdf-crop/d" "$REPO/deploy/cutover/routes.tsv"'
 head_case "миграция платформы в deploy/platform" "deploy/platform/ изменился" \
   'mkdir -p "$REPO/deploy/platform/db" && echo "SELECT 1;" >"$REPO/deploy/platform/db/099.sql"'
