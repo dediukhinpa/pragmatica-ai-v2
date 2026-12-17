@@ -630,7 +630,8 @@ export function splitDuplicateSkus<T extends SkuNamed>(
   const kept: T[] = [];
   const duplicates = new Map<string, { label: string; reason: string }>();
   for (const item of items) {
-    const skuKey = articleBaseOf(item.sku)?.toLowerCase();
+    // AB-12 и AB12 - один артикул: регистр, дефисы и пробелы в ключе не считаются.
+    const skuKey = articleBaseOf(item.sku)?.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
     const name = nameForCompare(item.name);
     const first = skuKey === undefined ? undefined : firstName.get(skuKey);
     if (skuKey !== undefined && name !== '' && (first === undefined || first === '')) {

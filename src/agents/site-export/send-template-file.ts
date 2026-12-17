@@ -3,7 +3,10 @@ import { localDateKey } from '@business-ai/core';
 import { DEFAULT_BUSINESS_TIMEZONE } from '../../kit/domain/monitoring';
 import { defineTool, turnPredecessor } from '@business-ai/core';
 import { assertEmployeeChatTurn } from '@business-ai/core';
+import type { TemplateStructure } from '@business-ai/core';
 import type { SiteExportDeps } from './deps';
+import { indexSheet } from './fill-plan';
+import { readTransferAttempt } from './photo-rows';
 import { readTurnSends, recordSend } from './send-ledger';
 import { sizeUnresolvedLabels, sizeUnresolvedWarning } from './size-unresolved';
 import { loadWorkbook, requireWorkbook, WORKBOOK_MIME } from './template-store';
@@ -44,6 +47,16 @@ const outputSchema = z.object({
   sizeUnresolved: z.array(z.string()).optional(),
   /** Готовые предупреждения для итогового сообщения: перенеси их в «Предупреждения» как есть. */
   warnings: z.array(z.string()).optional(),
+  /** Итог по самой книге: строки с названием, диапазон и строки не из последней попытки. */
+  book: z
+    .object({
+      filledRows: z.number().int(),
+      firstRow: z.number().int(),
+      lastRow: z.number().int(),
+      extraRows: z.array(z.number().int()),
+      summary: z.string(),
+    })
+    .optional(),
   /**
    * Фото из PDF-каталога, выданные кодом вместе с файлом (колонки фото в шаблоне, каталог в чате):
    * сколько позиций с фото, какие без, отправлен ли архив. Только когда шаг выполнялся.
@@ -59,6 +72,52 @@ const outputSchema = z.object({
     })
     .optional(),
 });
+
+/** Предел номеров строк в предупреждении об остатках. */
+const EXTRA_ROWS_SHOWN = 20;
+
+interface BookSummary {
+  filledRows: number;
+  firstRow: number;
+  lastRow: number;
+  extraRows: number[];
+  summary: string;
+}
+
+/**
+ * Итог по самой книге перед отправкой (код, не счётчики попытки): сколько строк с названием
+ * заполнено и в каком диапазоне; строки не из последней попытки переноса этого хода (остатки)
+ * называются отдельно и записанными не считаются. Список строк обрезан сервисом - итога нет.
+ */
+export function summarizeBook(
+  structure: TemplateStructure,
+  attemptRows: readonly number[] | null,
+): BookSummary | null {
+  if (structure.examplesTruncated || structure.nameColumn === null) return null;
+  const index = indexSheet(structure, false);
+  const rows = [...index.values.keys()]
+    .flatMap((ref) => {
+      const match = /^([A-Z]+)(\d+)$/.exec(ref);
+      return match !== null && match[1] === structure.nameColumn ? [Number(match[2])] : [];
+    })
+    .filter((row) => row > structure.headerRow)
+    .sort((a, b) => a - b);
+  if (rows.length === 0) return null;
+  const known = attemptRows === null ? null : new Set(attemptRows);
+  const extraRows = known === null ? [] : rows.filter((row) => !known.has(row));
+  const first = rows[0] ?? 0;
+  const last = rows[rows.length - 1] ?? 0;
+  const owned = rows.length - extraRows.length;
+  return {
+    filledRows: rows.length,
+    firstRow: first,
+    lastRow: last,
+    extraRows,
+    summary:
+      `В книге заполнено строк с названием: ${rows.length} (строки ${first}-${last})` +
+      (extraRows.length === 0 ? '.' : `, из них последней попыткой переноса записано ${owned}.`),
+  };
+}
 
 /** Имя файла: без запрещённых знаков, с расширением .xlsx. */
 export function templateFileName(raw: string | undefined, fallback: string): string {
@@ -157,13 +216,34 @@ export const sendTemplateFile = defineTool<
               message: photos.message,
             },
           };
+    const attempt = await readTransferAttempt(deps, loaded.id);
+    const transferredNow = attempt !== null && attempt.turnNumber === context.turnNumber;
+    const book = summarizeBook(structure, transferredNow ? attempt.rows : null);
+    const bookWarnings =
+      book === null
+        ? []
+        : [
+            ...(book.extraRows.length === 0
+              ? []
+              : [
+                  `Строки ${book.extraRows.slice(0, EXTRA_ROWS_SHOWN).join(', ')}` +
+                    `${book.extraRows.length > EXTRA_ROWS_SHOWN ? ' и др.' : ''} не относятся к ` +
+                    'последней попытке переноса прайса (ручная запись, другой источник или ' +
+                    'прежняя попытка): записанными переносом их не называй, проверь их.',
+                ]),
+          ];
     const allWarnings = [
+      ...(structure.examplesTruncated && transferredNow
+        ? ['Итог по книге не проверен: строки книги прочитаны не целиком (предел разбора).']
+        : []),
+      ...bookWarnings,
       ...(photos === null ? [] : [photos.message]),
       ...('warnings' in sizeNotice && sizeNotice.warnings !== undefined ? sizeNotice.warnings : []),
     ];
     const notices = {
       ...sizeNotice,
       ...photoNotice,
+      ...(book === null ? {} : { book }),
       ...(allWarnings.length === 0 ? {} : { warnings: allWarnings }),
     };
     // Ключ с номером версии, тредом и репликой сотрудника: каждая версия уходит отдельным файлом,

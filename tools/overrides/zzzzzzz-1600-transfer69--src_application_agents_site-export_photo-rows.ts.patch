@@ -1,0 +1,76 @@
+--- src/application/agents/site-export/photo-rows.ts
++++ src/application/agents/site-export/photo-rows.ts
+@@ -139,3 +139,73 @@
+   }
+   return slots;
+ }
++
++/** Учёт попыток переноса прайса в книгу: повтор в том же ходе заменяет строки прошлой попытки. */
++export const TRANSFER_ATTEMPT_NAMESPACE = 'site-transfer-attempt.v1';
++
++const attemptSchema = z.object({
++  /** Ход сотрудника, в котором шла попытка. */
++  turnNumber: z.number().int(),
++  /** Источник: файл и номер таблицы. */
++  source: z.string(),
++  /** Номер попытки в ходе (с 1). */
++  attempt: z.number().int(),
++  /** Строки шаблона, записанные попыткой. */
++  rows: z.array(z.number().int()),
++  /** Строки источника, перенесённые за ход (для проверки пропущенных до firstRow). */
++  sourceRows: z.array(z.number().int()),
++  /** Первая строка шаблона, куда попытка начала писать (для повтора с тем же началом). */
++  startRow: z.number().int().optional(),
++  /** Диапазон строк источника последнего вызова переноса (повтор того же вызова его заменяет). */
++  lastCall: z
++    .object({
++      first: z.number().int(),
++      last: z.number().int(),
++      /** Вызов был с явным firstRow (продолжение), а не с начала диапазона. */
++      explicit: z.boolean().optional(),
++    })
++    .optional(),
++  /** Пары [строка источника, строка шаблона] записанного: по ним повтор очищает свои строки. */
++  pairs: z.array(z.tuple([z.number().int(), z.number().int()])).default([]),
++  /** Пройденные диапазоны строк источника по источникам, независимо от хода. */
++  coverage: z
++    .array(z.object({ source: z.string(), first: z.number().int(), last: z.number().int() }))
++    .default([]),
++});
++export type TransferAttempt = z.infer<typeof attemptSchema>;
++
++export async function readTransferAttempt(
++  deps: SiteExportDeps,
++  workbookId: string,
++): Promise<TransferAttempt | null> {
++  return readState(deps.state, TRANSFER_ATTEMPT_NAMESPACE, workbookId, attemptSchema);
++}
++
++export async function writeTransferAttempt(
++  deps: SiteExportDeps,
++  workbookId: string,
++  attempt: TransferAttempt,
++): Promise<void> {
++  await writeState(deps.state, TRANSFER_ATTEMPT_NAMESPACE, workbookId, attempt, { done: true });
++}
++
++/** Забыть позиции строк (строки прошлой попытки очищены): фото по ним не подбираются. */
++export async function forgetRowItems(
++  deps: SiteExportDeps,
++  workbookId: string,
++  rows: readonly number[],
++): Promise<void> {
++  if (rows.length === 0) return;
++  const current = await readRows(deps, workbookId);
++  const drop = new Set(rows);
++  const kept = Object.fromEntries(
++    Object.entries(current.rows).filter(([row]) => !drop.has(Number(row))),
++  );
++  await writeState(
++    deps.state,
++    TEMPLATE_ROWS_NAMESPACE,
++    workbookId,
++    { rows: kept, attempted: current.attempted.filter((row) => !drop.has(row)) },
++    { done: true },
++  );
++}
