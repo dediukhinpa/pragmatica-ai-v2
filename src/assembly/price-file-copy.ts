@@ -5,6 +5,7 @@ import { chatThreadOf, turnPredecessor } from '@business-ai/core';
 import { stableHash } from '@business-ai/core';
 import type { PricesDeps } from '../agents/prices/deps';
 import { parseSource } from '../agents/prices/parse-cache';
+import { parsePriceCell } from '../agents/prices/table-rows';
 import { openPriceSource } from '../agents/prices/price-sources';
 import { scalePriceText, SCALE_MAX_DECIMALS } from './price-text-scale';
 
@@ -106,17 +107,114 @@ function columnNames(header: readonly string[], width: number): string[] {
   });
 }
 
+/** Сколько первых строк просматриваем в поисках первой строки данных (многострочная шапка). */
+const MAX_HEADER_SCAN_ROWS = 20;
+/** Меньше стольких чисел в строке - это не строка данных (одиночный телефон, индекс). */
+const MIN_DATA_NUMBERS = 2;
+/** Голое число в ячейке: цифры, пробелы-разделители, точка или запятая. */
+const BARE_NUMBER = /^\d[\d\s.,]*$/u;
+/** Название столбца, который не цена: диаметр, артикул, размер, вес, количество, штрихкод. */
+const NOT_PRICE_HEADER =
+  /^(?:диаметр|артикул|размер|вес|масса|кол-во|колич|штрих|код|ean|sku|№)/iu;
+
+/** Шапка таблицы: строки шапки, первая строка данных и тексты над каждым столбцом. */
+interface TableHeader {
+  /** Индекс первой строки данных: строки до неё не правятся. */
+  dataStart: number;
+  /** Для столбца: все названия в шапке над ним (с учётом объединения ячеек). */
+  titles: string[][];
+  /** Для столбца: названия, стоящие в его собственных ячейках (без унаследованных). */
+  ownTitles: string[][];
+  /** Названия самой нижней строки шапки: подписи столбцов в отчёте. */
+  labels: string[];
+  /** Все непустые названия шапки (для вопроса о неизвестном столбце). */
+  all: string[];
+}
+
+/** Ячейка похожа на данные: число либо цена со знаком валюты без «от» и тиража. */
+function isDataCell(text: string): boolean {
+  if (BARE_NUMBER.test(text)) return true;
+  const parsed = parsePriceCell(text);
+  return (
+    parsed.kind === 'ok' &&
+    parsed.currency !== undefined &&
+    parsed.qualifier === undefined &&
+    parsed.minQuantity === undefined
+  );
+}
+
+/** Строка данных: не меньше двух ячеек-данных и они в большинстве среди непустых. */
+function isDataRow(row: readonly string[]): boolean {
+  const filled = row.map((cell) => cell.trim()).filter((cell) => cell !== '');
+  const numbers = filled.filter((cell) => isDataCell(cell)).length;
+  return numbers >= MIN_DATA_NUMBERS && numbers * 2 > filled.length;
+}
+
+/**
+ * Найти шапку: строки перед первой строкой данных. Однострочная шапка (данные со второй
+ * строки или данных с числами не нашли) - это первая строка, как раньше.
+ */
+function headerOf(table: readonly (readonly string[])[], width: number): TableHeader {
+  let dataStart = 1;
+  const limit = Math.min(table.length, MAX_HEADER_SCAN_ROWS);
+  for (let index = 1; index < limit; index += 1) {
+    if (isDataRow((table[index] ?? []).map((cell) => String(cell)))) {
+      dataStart = index;
+      break;
+    }
+  }
+  const filledCount = (row: readonly string[]): number =>
+    row.filter((cell) => cell.trim() !== '').length;
+  let rows = table.slice(0, dataStart).map((row) => row.map((cell) => String(cell).trim()));
+  if (dataStart > 1) {
+    // Одиночные ячейки (адрес, реквизиты, заголовок) шапкой столбцов не считаем
+    const real = rows.filter((row) => filledCount(row) >= MIN_DATA_NUMBERS);
+    rows = real.length > 0 ? real : rows.slice(-1);
+  }
+  const titles: string[][] = Array.from({ length: width }, () => []);
+  const ownTitles: string[][] = Array.from({ length: width }, () => []);
+  const labels: string[] = Array.from({ length: width }, () => '');
+  const all: string[] = [];
+  rows.forEach((row, rowIndex) => {
+    // Пустая ячейка справа наследует название слева (объединённая ячейка)
+    let inherited = '';
+    for (let col = 0; col < width; col += 1) {
+      const own = row[col] ?? '';
+      if (own !== '') {
+        inherited = own;
+        ownTitles[col]?.push(own);
+        all.push(own);
+      }
+      const text = own === '' ? inherited : own;
+      if (text !== '') {
+        titles[col]?.push(text);
+        if (rowIndex === rows.length - 1 || own !== '') labels[col] = text;
+      }
+    }
+  });
+  return { dataStart, titles, ownTitles, labels, all };
+}
+
 /** Столбцы таблицы, в которых правятся цены. */
 function priceColumnsOf(
-  header: readonly string[],
+  header: TableHeader,
   width: number,
   wanted: ReadonlySet<string> | undefined,
+  resolved: Set<string>,
 ): Set<number> {
   const found = new Set<number>();
   for (let index = 0; index < width; index += 1) {
-    const title = normalizeHeader(header[index] ?? '');
-    const match = wanted === undefined ? PRICE_HEADER.test(title) : wanted.has(title);
-    if (match) found.add(index);
+    const titles = (header.titles[index] ?? []).map((text) => normalizeHeader(text));
+    if (wanted !== undefined) {
+      // Названные столбцы: совпадение с любой строкой шапки; одинаковые названия - все
+      const hits = titles.filter((title) => wanted.has(title));
+      if (hits.length > 0) found.add(index);
+      for (const hit of hits) resolved.add(hit);
+      continue;
+    }
+    const own = (header.ownTitles[index] ?? []).map((text) => normalizeHeader(text));
+    if (own.some((title) => NOT_PRICE_HEADER.test(title))) continue;
+    if (titles.some((title) => PRICE_HEADER.test(title))) found.add(index);
   }
   return found;
 }
@@ -226,12 +324,13 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
     const allHeaders: string[] = [];
     parsed.tables.forEach((table, tableIndex) => {
       if (table.length === 0) return;
-      const header = table[0]?.map((cell) => String(cell)) ?? [];
       const width = Math.max(...table.map((row) => row.length));
-      const columns = columnNames(header, width);
-      allHeaders.push(...header.map((title) => title.trim()).filter((title) => title !== ''));
-      const priced = priceColumnsOf(header, width, wanted);
-      for (const index of priced) resolvedNames.add(normalizeHeader(header[index] ?? ''));
+      const header = headerOf(table.map((row) => row.map((cell) => String(cell))), width);
+      // Названия столбцов листа - первая строка, как раньше; подписи в отчёте - из шапки
+      const columns = columnNames(table[0]?.map((cell) => String(cell)) ?? [], width);
+      const labels = columnNames(header.labels, width);
+      allHeaders.push(...header.all);
+      const priced = priceColumnsOf(header, width, wanted, resolvedNames);
       const title = parsed.tableNames?.[tableIndex] ?? `Таблица ${sheets.length + 1}`;
       const sheetName = sheetNameOf(title, names);
       const rows: TableCell[][] = [];
@@ -239,7 +338,8 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
         const cells: TableCell[] = [];
         for (let col = 0; col < width; col += 1) {
           const raw = String(row[col] ?? '');
-          if (!requested) {
+          // Строки шапки (реквизиты, названия столбцов, тиражи) переносятся как есть
+          if (!requested || rowIndex + 1 < header.dataStart) {
             cells.push(raw);
             continue;
           }
@@ -252,14 +352,14 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
           });
           if (outcome.kind === 'scaled') {
             changed += 1;
-            changedColumns.add(columns[col] ?? `Столбец ${col + 1}`);
+            changedColumns.add(labels[col] ?? `Столбец ${col + 1}`);
             cells.push(outcome.cell);
           } else {
             if (outcome.kind === 'skipped') {
               skippedCount += 1;
               if (skipped.length < MAX_SKIPPED_LISTED) {
                 skipped.push({
-                  place: `лист «${sheetName}», строка ${rowIndex + 2}, ${columns[col] ?? col + 1}`,
+                  place: `лист «${sheetName}», строка ${rowIndex + 2}, ${labels[col] ?? col + 1}`,
                   reason: outcome.reason,
                 });
               }

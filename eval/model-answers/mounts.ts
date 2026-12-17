@@ -303,6 +303,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/assembly/model-stream-diag.ts',
   'src/assembly/pdf-layout-client.ts',
   'src/assembly/pdf-page-subset.ts',
+  'src/assembly/price-file-copy.ts',
   'src/assembly/site-failure-salvage.ts',
   'src/chat-failure-watch.ts',
   'src/runtime.ts',

@@ -2455,6 +2455,7 @@ measure() {
     -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro" \
     -v "$SRC/src/assembly/pdf-layout-client.ts:/app/project/src/assembly/pdf-layout-client.ts:ro" \
     -v "$SRC/src/assembly/pdf-page-subset.ts:/app/project/src/assembly/pdf-page-subset.ts:ro" \
+    -v "$SRC/src/assembly/price-file-copy.ts:/app/project/src/assembly/price-file-copy.ts:ro" \
     -v "$SRC/src/assembly/site-failure-salvage.ts:/app/project/src/assembly/site-failure-salvage.ts:ro" \
     -v "$SRC/src/chat-failure-watch.ts:/app/project/src/chat-failure-watch.ts:ro" \
     -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro" \
@@ -2940,6 +2941,7 @@ measure() {
     -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro" \
     -v "$SRC/src/assembly/pdf-layout-client.ts:/app/project/src/assembly/pdf-layout-client.ts:ro" \
     -v "$SRC/src/assembly/pdf-page-subset.ts:/app/project/src/assembly/pdf-page-subset.ts:ro" \
+    -v "$SRC/src/assembly/price-file-copy.ts:/app/project/src/assembly/price-file-copy.ts:ro" \
     -v "$SRC/src/assembly/site-failure-salvage.ts:/app/project/src/assembly/site-failure-salvage.ts:ro" \
     -v "$SRC/src/chat-failure-watch.ts:/app/project/src/chat-failure-watch.ts:ro" \
     -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro" \
@@ -3378,6 +3380,7 @@ MOUNTS=(
   -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro"
   -v "$SRC/src/assembly/pdf-layout-client.ts:/app/project/src/assembly/pdf-layout-client.ts:ro"
   -v "$SRC/src/assembly/pdf-page-subset.ts:/app/project/src/assembly/pdf-page-subset.ts:ro"
+  -v "$SRC/src/assembly/price-file-copy.ts:/app/project/src/assembly/price-file-copy.ts:ro"
   -v "$SRC/src/assembly/site-failure-salvage.ts:/app/project/src/assembly/site-failure-salvage.ts:ro"
   -v "$SRC/src/chat-failure-watch.ts:/app/project/src/chat-failure-watch.ts:ro"
   -v "$SRC/src/runtime.ts:/app/project/src/runtime.ts:ro"
