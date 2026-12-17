@@ -419,7 +419,11 @@ describe('HTTP-клиент маршрутов', () => {
     const ok = await make({ crops: [crop('r', PNG_BYTES)] }).crop(FILE, [region]);
     expect(ok.ok && ok.crops[0]?.status).toBe('ok');
     const notPng = await make({ crops: [crop('r', new Uint8Array([1, 2]))] }).crop(FILE, [region]);
-    expect(notPng.ok && notPng.crops[0]).toEqual({ id: 'r', status: 'failed', reason: 'not_image' });
+    expect(notPng.ok && notPng.crops[0]).toEqual({
+      id: 'r',
+      status: 'failed',
+      reason: 'not_image',
+    });
     const alien = await make({ crops: [crop('zzz', PNG_BYTES)] }).crop(FILE, [region]);
     expect(alien.ok).toBe(false);
   });
