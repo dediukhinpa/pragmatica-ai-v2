@@ -709,6 +709,15 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     const boundRows = new Map<number, number>(
       sameTurn && !isRetry && prev !== null ? prev.pairs : [],
     );
+    // Новые строки при привязанных и явном startRow: следующая свободная от startRow, мимо
+    // привязанных строк и уже выданных в этом вызове (ordinal тут затёр бы чужую строку).
+    const takenRows = new Set<number>(boundRows.values());
+    let freeCursor = startRow ?? 0;
+    const nextUnboundRow = (): number => {
+      while (takenRows.has(freeCursor)) freeCursor += 1;
+      takenRows.add(freeCursor);
+      return freeCursor;
+    };
     // Перезапись чужих и ручных ячеек при повторе не включается: свои ячейки (метка записанного)
     // перезаписываются и так, всё остальное требует явного overwrite от сотрудника.
     const overwrite = input.overwrite;
@@ -917,9 +926,9 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       }
       items.push({
         ...(boundRows.has(rowNumber)
-          ? { row: boundRows.get(rowNumber) }
-          : boundRows.size === 0 && startRow !== undefined
-            ? { row: startRow + ordinal }
+          ? { row: boundRows.get(rowNumber) as number }
+          : startRow !== undefined
+            ? { row: boundRows.size === 0 ? startRow + ordinal : nextUnboundRow() }
             : {}),
         cells,
       });
@@ -1091,7 +1100,19 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
             'проверь лишние строки в книге.',
         );
       } else {
-        const stale = prev.pairs.filter(([src, row]) => isReplaced(src) && !keep.has(row));
+        // Строку, чей источник перечитан, но ничего не записал (ячейки не определились,
+        // конфликт значений), не чистим: замены нет, данные пропали бы.
+        const unwritten = new Set<number>();
+        for (const [index, skip] of firstSkip) {
+          const sourceRow = sourceRows[index];
+          if (sourceRow !== undefined && !itemsWithWrites.has(index) &&
+              skip.reason !== 'already_written') {
+            unwritten.add(sourceRow);
+          }
+        }
+        const stale = prev.pairs.filter(
+          ([src, row]) => isReplaced(src) && !keep.has(row) && !unwritten.has(src),
+        );
         dropPairs = new Set(stale.map(([, row]) => row));
         if (stale.length > 0) {
           const staleRows = stale.map(([, row]) => row);

@@ -3,7 +3,8 @@ import { fillTemplateRows } from '../../src/agents/site-export/fill-template-row
 import { writeTransferAttempt } from '../../src/agents/site-export/photo-rows';
 import { prepareCleanTemplate } from '../../src/agents/site-export/prepare-clean-template';
 import { sendTemplateFile } from '../../src/agents/site-export/send-template-file';
-import { buildTemplateWorld } from '../agents/site-template-support';
+import { loadWorkbook, saveWorkbook } from '../../src/agents/site-export/template-store';
+import { SHEET_MAIN, buildTemplateWorld } from '../agents/site-template-support';
 
 /**
  * Срочная 71, пункт 1: перед отправкой код сверяет книгу с учётом переноса. Две строки книги от
@@ -42,7 +43,7 @@ async function book(names: string[]) {
       coverage: [],
     });
   const send = () => sendTemplateFile.execute({ workbookId }, world.deps, world.ctxOf('op-send'));
-  return { world, attempt, send };
+  return { world, workbookId, attempt, send };
 }
 
 const files = (world: Awaited<ReturnType<typeof book>>['world']) =>
@@ -82,5 +83,41 @@ describe('сверка книги перед отправкой', () => {
     const out = await send();
     expect(out.delivered).toBe(true);
     expect(files(world).length).toBeGreaterThan(0);
+  });
+
+  test('«Итого-комплект» - честное название, файл уходит', async () => {
+    const { world, attempt, send } = await book(['Набор А', 'Итого-комплект 3 предмета']);
+    await attempt([12, 13], [[8, 12], [9, 13]], 1);
+    const out = await send();
+    expect(out.delivered).toBe(true);
+    expect(files(world).length).toBeGreaterThan(0);
+  });
+
+  test('строка без метки «записано агентом» (пример шаблона) отказа не даёт', async () => {
+    const { world, workbookId, attempt, send } = await book(['Набор А', 'Набор Б']);
+    const loaded = await loadWorkbook(world.deps, workbookId);
+    const model = JSON.parse(new TextDecoder().decode(loaded.bytes)) as {
+      cells: Record<string, Record<string, string | number>>;
+    };
+    (model.cells[SHEET_MAIN] ??= {}).H20 = 'Пример сотрудника';
+    await saveWorkbook(
+      world.deps,
+      workbookId,
+      { ...loaded.record, bytes: new TextEncoder().encode(JSON.stringify(model)),
+        revision: loaded.record.revision + 1 },
+      loaded.record.revision,
+    );
+    await attempt([12, 13], [[8, 12], [9, 13]], 3);
+    const out = await send();
+    expect(out.delivered).toBe(true);
+  });
+
+  test('одна строка книги у двух источников: файл не уходит', async () => {
+    const { world, attempt, send } = await book(['Набор А', 'Набор Б']);
+    await attempt([12, 13], [[8, 12], [9, 12], [10, 13]], 1);
+    const out = await send();
+    expect(out.delivered).toBe(false);
+    expect(out.message).toContain('разных строк источника');
+    expect(files(world)).toHaveLength(0);
   });
 });
