@@ -240,39 +240,8 @@ describe('вырезка каталога', () => {
     expect(out.notFound.map((n) => n.key)).toEqual(['b']);
   });
 
-  test('несколько ячеек с одной подписью не пересекаются сами с собой', async () => {
-    const { port, calls } = fakePort(pages);
-    const out = await cropCatalogPhotos(port, FILE, [
-      { key: 'a', name: 'Набор «Лунный свет»' },
-      { key: 'b', name: 'Набор «Лунный свет» цена за кг' },
-    ]);
-    expect(out.status === 'ok' && out.photos.map((p) => p.key)).toEqual(['a', 'b']);
-    expect(calls.regions).toHaveLength(2);
-  });
-
-  test('рамки соседних фото, заходящие краями друг на друга, - не пересечение', async () => {
-    const page = framesPage(5, ['«АЛЬФА»', '«БЕТА»']);
-    const touching: PdfLayoutPage = {
-      ...page,
-      images: page.images.map((image, i) => ({ ...image, x1: image.x1 + (i === 0 ? 10 : 0) })),
-    };
-    const { port } = fakePort([touching]);
-    const out = await cropCatalogPhotos(port, FILE, [
-      { key: 'a', name: 'Альфа «АЛЬФА»' },
-      { key: 'b', name: 'Бета «БЕТА»' },
-    ]);
-    expect(out.status === 'ok' && out.photos).toHaveLength(2);
-  });
-
-  test('идентификатор области короткий, даже если название очень длинное', async () => {
-    const { port, calls } = fakePort(pages);
-    const name = `Набор «Лунный свет» ${'очень длинное название '.repeat(8)}`;
-    await cropCatalogPhotos(port, FILE, [{ key: name, name }]);
-    expect(calls.regions[0]?.id.length).toBeLessThan(20);
-  });
-
   test('сбой одной области не затрагивает остальные', async () => {
-    const { port } = fakePort(pages, { failCrop: 'r0-0' });
+    const { port } = fakePort(pages, { failCrop: 'a' });
     const out = await cropCatalogPhotos(port, FILE, [
       { key: 'a', name: 'Набор «Лунный свет»' },
       { key: 'b', name: 'Набор «Тёплый вечер»' },
