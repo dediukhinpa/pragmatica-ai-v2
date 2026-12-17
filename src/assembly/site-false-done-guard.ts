@@ -6,7 +6,7 @@ import type {
   AgentRunSpec,
   AgentRuntime,
 } from '@business-ai/core';
-import { readFillAttempt } from '../agents/site-export/photo-rows';
+import { readFillAttempt, readTransferAttempt } from '../agents/site-export/photo-rows';
 import { readLastSend } from '../agents/site-export/send-ledger';
 import { readLastWorkbookId } from '../agents/site-export/template-store';
 import type { SiteExportDeps } from '../agents/site-export/deps';
@@ -25,27 +25,45 @@ import type { ReportLog } from '../fill-report';
 /** Событие журнала: слова об успехе заменены пояснением, что файл не отправлен. */
 export const SITE_FALSE_DONE_EVENT = 'site_false_done_replaced';
 
-/** Заявка на успех: готово, отправлено, вот файл. */
-const SUCCESS_CLAIM = new RegExp(
-  [
-    'готов',
-    'отправлен',
-    'отправил',
-    'выслал',
-    'высыла',
-    'вот\\s+(?:ваш\\s+|твой\\s+)?(?:файл|книг|шаблон)',
-    'во\\s+вложени',
-    'прикрепил',
-  ].join('|'),
-  'iu',
-);
-/** Модель уже честно говорит, что файла нет: ответ не меняем. */
+/** Не буква вокруг слова (русские и латинские): границы слов для регулярных выражений. */
+const BEFORE = '(?<![а-яёa-z])';
+const AFTER = '(?![а-яёa-z])';
+const word = (stem: string): string => `${BEFORE}${stem}${AFTER}`;
+
+/**
+ * Слова заявки на успех: готово, отправлено, вот файл. «готов» без границы поймал бы
+ * «подготовлю», поэтому слова заданы с границами.
+ */
+const CLAIM_TERMS = [
+  word('готов(?:о|а)'),
+  word('отправлен(?:о|а|ы)?'),
+  word('отправил(?:а|и)?'),
+  word('отправляю'),
+  word('выслал(?:а|и)?'),
+  word('высылаю'),
+  word('прикрепил(?:а|и)?'),
+  word('прикрепляю'),
+  word('держите'),
+  `${BEFORE}вот\\s+(?:ваш\\s+|твой\\s+)?(?:файл|книг|шаблон|результат|таблиц)`,
+  `${BEFORE}во\\s+вложени`,
+  `${BEFORE}таблица\\s+заполнена`,
+  `\\b(?:done|sent|attached)\\b`,
+];
+const SUCCESS_CLAIM = new RegExp(CLAIM_TERMS.join('|'), 'iu');
+const SUCCESS_CLAIM_ALL = new RegExp(CLAIM_TERMS.join('|'), 'giu');
+/** Модель уже честно говорит, что файла нет или что-то не вышло: такое предложение не трогаем. */
 const HONEST_REFUSAL = new RegExp(
   [
-    'не\\s+(?:был\\s+)?(?:отправ|выслан|удалось|смог|могу|готов|прикреп)',
+    'не\\s+(?:был\\s+|была\\s+|были\\s+)?(?:отправ|выслан|удалось|смог|могу|готов|прикреп)',
+    'не\\s+(?:получилось|вышло)',
+    'ошибк',
     'отказ',
+    'отклонен',
+    'нельзя',
     'не\\s+дошёл',
     'не\\s+дошел',
+    "\\bnot\\s+(?:sent|done|attached)\\b",
+    '\\bfailed\\b',
   ].join('|'),
   'iu',
 );
@@ -95,36 +113,78 @@ function isEmployeeTurn(options: AgentRunOptions | undefined): boolean {
   return context.initiator?.kind !== 'scheduler';
 }
 
-/** Предложения ответа. */
-function sentencesOf(output: string): string[] {
-  return output.split(/(?<=[.!?])\s+|\n+/u).filter((part) => part.trim() !== '');
+/** Кусок ответа: предложение с его разделителем (пробелы и переносы сохраняются). */
+const SENTENCE_PIECE = /[^.!?\n]+[.!?]*[ \t]*|\n+/gu;
+
+function piecesOf(output: string): string[] {
+  return output.match(SENTENCE_PIECE) ?? [];
 }
 
-/** Предложение - заявка на успех: слова об успехе есть, честного отказа в нём нет. */
+/** Предложения ответа без разделителей. */
+function sentencesOf(output: string): string[] {
+  return piecesOf(output)
+    .map((piece) => piece.trim())
+    .filter((piece) => piece !== '');
+}
+
+/** Предложение - заявка на успех: слова об успехе есть, честного отказа и вопроса нет. */
 function isFalseClaim(sentence: string): boolean {
+  if (sentence.trimEnd().endsWith('?')) return false;
   return SUCCESS_CLAIM.test(sentence) && !HONEST_REFUSAL.test(sentence);
 }
 
-/** Ответ без заявок на успех (честные предложения и прочее содержание сохраняются). */
-function withoutClaims(output: string): string {
-  return sentencesOf(output)
-    .filter((part) => !isFalseClaim(part))
-    .join(' ')
+/** Слова об успехе убраны из предложения, а числа, маркер списка и прочее содержание остались. */
+function stripClaimWords(sentence: string): string {
+  const marker = /^\s*(?:[-*•]\s+|\d+[.)]\s+)?/u.exec(sentence)?.[0] ?? '';
+  const body = sentence
+    .slice(marker.length)
+    .replace(SUCCESS_CLAIM_ALL, '')
+    .replace(/^[\s:;,.\-–—!]+/u, '')
+    .replace(/[ \t]{2,}/gu, ' ')
     .trim();
+  return body === '' ? '' : `${marker}${body}`;
 }
 
-/** Причина, если в ходе была попытка заполнения, а файл не ушёл; иначе null. */
+/**
+ * Ответ без заявок на успех: переносы, списки и честные предложения сохраняются. Предложение с
+ * заявкой, в котором есть числа (итог переноса), не пропадает: из него убираются только слова
+ * об успехе.
+ */
+function withoutClaims(output: string): string {
+  const kept = piecesOf(output).map((piece) => {
+    if (piece.trim() === '' || !isFalseClaim(piece.trim())) return piece;
+    const rest = /\d/u.test(piece) ? stripClaimWords(piece) : '';
+    return rest === '' ? '' : `${rest}${piece.endsWith(' ') ? ' ' : ''}`;
+  });
+  return kept.join('').replace(/\n{3,}/gu, '\n\n').trim();
+}
+
+/** Что записано в книгу в этой попытке: заполнение или перенос строк (запись переноса). */
+async function wroteSomething(deps: SiteExportDeps, workbookId: string): Promise<boolean> {
+  const attempt = await readFillAttempt(deps, workbookId);
+  if (attempt?.wrote === true) return true;
+  const transfer = await readTransferAttempt(deps, workbookId);
+  const sameTurn = transfer !== null && transfer.turnNumber === attempt?.turnNumber;
+  return sameTurn && transfer.rows.length > 0;
+}
+
+/**
+ * Причина, если в ходе была попытка заполнения, а файл не ушёл; иначе null. Попытка и выдача
+ * сравниваются по ОДНОЙ книге (той, где случилась попытка): книга, созданная в ходе, начинает с
+ * пустых записей, выдача по прежней книге ей не засчитывается.
+ */
 async function unsentReason(
   deps: SiteExportDeps,
   start: TurnSnapshot,
   threadId: string,
 ): Promise<string | null> {
   const end = await snapshot(deps, threadId);
-  const attempted = end.attemptKey !== '' && end.attemptKey !== start.attemptKey;
-  const sent = end.sendKey !== start.sendKey;
-  if (!attempted || sent || end.workbookId === null) return null;
-  const attempt = await readFillAttempt(deps, end.workbookId);
-  return attempt?.wrote === true
+  if (end.workbookId === null) return null;
+  const sameBook = start.workbookId === end.workbookId;
+  const attempted = end.attemptKey !== '' && end.attemptKey !== (sameBook ? start.attemptKey : '');
+  const sent = end.sendKey !== (sameBook ? start.sendKey : '');
+  if (!attempted || sent) return null;
+  return (await wroteSomething(deps, end.workbookId))
     ? SITE_NOT_SENT_REASONS.notSent
     : SITE_NOT_SENT_REASONS.wroteNothing;
 }
@@ -172,8 +232,10 @@ const INSTALLED = Symbol.for('pragmatika.siteFalseDoneGuard.installed');
 /**
  * Поток: пока в ходе есть попытка заполнения без выданного файла, куски текста удерживаются, а
  * не уходят в черновик ответа, чтобы сотрудник не увидел ложную фразу. Состояние перечитывается
- * после каждого инструмента. В конце ход либо поправлен (удержанное не выдаётся, итог несёт
- * пояснение), либо удержанное выдаётся как есть.
+ * после каждого инструмента (порядок событий: дельты текста после очередного `tool_end` идут
+ * по новому решению). В конце ход либо поправлен (удержанное не выдаётся, вместо него одна
+ * дельта с итогом, как у проверки итоговых чисел), либо удержанное выдаётся как есть. Сбой или
+ * остановка потока выдаёт удержанное до исключения: текст не теряется.
  */
 export async function* guardSiteEvents(
   events: AsyncIterable<AgentEvent>,
@@ -183,30 +245,41 @@ export async function* guardSiteEvents(
   const start = await startPromise;
   let held: AgentEvent[] = [];
   let risky = false;
-  for await (const event of events) {
-    if (event.type === 'done') {
-      const fixed = await correctFalseDone(event.result, start, threadId);
-      if (fixed === event.result) for (const delta of held) yield delta;
-      held = [];
-      yield { type: 'done', result: fixed };
-      continue;
-    }
-    if (event.type === 'text_delta' && risky) {
-      held.push(event);
-      continue;
-    }
-    yield event;
-    if ((event.type === 'tool_end' || event.type === 'tool_blocked') && config !== undefined) {
-      try {
-        risky = start !== undefined && (await unsentReason(config.deps, start, threadId)) !== null;
-      } catch {
-        risky = false;
-      }
-      if (!risky) {
-        for (const delta of held) yield delta;
+  try {
+    for await (const event of events) {
+      if (event.type === 'done') {
+        const fixed = await correctFalseDone(event.result, start, threadId);
+        if (fixed === event.result) {
+          for (const delta of held) yield delta;
+        } else {
+          yield { type: 'text_delta', text: fixed.output };
+        }
         held = [];
+        yield { type: 'done', result: fixed };
+        continue;
+      }
+      if (event.type === 'text_delta' && risky) {
+        held.push(event);
+        continue;
+      }
+      yield event;
+      if ((event.type === 'tool_end' || event.type === 'tool_blocked') && config !== undefined) {
+        try {
+          const reason =
+            start === undefined ? null : await unsentReason(config.deps, start, threadId);
+          risky = reason !== null;
+        } catch {
+          risky = false;
+        }
+        if (!risky) {
+          for (const delta of held) yield delta;
+          held = [];
+        }
       }
     }
+  } catch (error) {
+    for (const delta of held) yield delta;
+    throw error;
   }
 }
 

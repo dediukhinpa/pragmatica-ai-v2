@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { MemoryWorkflowStateStore } from '@business-ai/adapters';
+import { MastraAgentRuntime } from '@business-ai/adapters';
 import type { AgentEvent, AgentRunResult } from '@business-ai/core';
 import type { SiteExportDeps } from '../../src/agents/site-export/deps';
-import { markFillAttempt, markFillWrote } from '../../src/agents/site-export/photo-rows';
+import {
+  markFillAttempt,
+  markFillWrote,
+  writeTransferAttempt,
+} from '../../src/agents/site-export/photo-rows';
 import { recordSend } from '../../src/agents/site-export/send-ledger';
 import { rememberLastWorkbook } from '../../src/agents/site-export/template-store';
 import {
@@ -180,7 +185,10 @@ describe('слова об успехе без выданного файла', ()
   test('поток: ложная фраза не уходит ни в дельтах, ни в итоге', async () => {
     setup();
     const seen = await streamed(() => attempt(FIRST_TURN), LIE);
-    expect(seen.some((event) => event.type === 'text_delta')).toBe(false);
+    // Ложная фраза не уходит: остаётся одна дельта с поправленным итогом.
+    const deltas = seen.filter((event) => event.type === 'text_delta');
+    expect(deltas).toHaveLength(1);
+    expect(deltas.every((event) => !/Готово/u.test(event.text))).toBe(true);
     const done = seen.at(-1);
     expect(done?.type === 'done' ? done.result.output : '').toContain('Файл не отправлен');
   });
@@ -192,5 +200,128 @@ describe('слова об успехе без выданного файла', ()
       await recordSend(deps, BOOK, { turnNumber: FIRST_TURN, revision: 1, sends: 1 });
     }, LIE);
     expect(seen.filter((event) => event.type === 'text_delta')).toHaveLength(1);
+  });
+
+  test('«Подготовлю…» и «Готовы продолжить?» не считаются заявкой на успех', async () => {
+    setup();
+    const honest = ['Подготовлю таблицу позже.', 'Готовы продолжить?', 'Нужно подготовить файл.'];
+    for (const text of honest) {
+      expect(await turn(() => attempt(FIRST_TURN), text)).toBe(text);
+    }
+  });
+
+  test('«Не получилось подготовить файл: нет цен.» честно, причина модели остаётся', async () => {
+    setup();
+    const honest = 'Не получилось подготовить файл: нет цен.';
+    expect(await turn(() => attempt(FIRST_TURN), honest)).toBe(honest);
+  });
+
+  test('списки и переносы сохраняются, числа из строки с успехом не теряются', async () => {
+    setup();
+    const output = await turn(
+      () => attempt(FIRST_TURN, true),
+      '- Готово: перенёс 18 из 20 позиций\n- Пропущено: 2 строки\n\nФайл отправлен.',
+    );
+    expect(output).toContain('- перенёс 18 из 20 позиций');
+    expect(output).toContain('- Пропущено: 2 строки');
+    expect(output).not.toMatch(/Готово|отправлен\./u);
+    expect(output.split('\n').length).toBeGreaterThan(3);
+  });
+
+  test('английские и новые формулировки тоже заменяются', async () => {
+    setup();
+    for (const text of ['Done, file sent.', 'Держите файл.', 'Таблица заполнена и отправлена.']) {
+      const output = await turn(() => attempt(FIRST_TURN), text);
+      expect(output).toContain('Файл не отправлен');
+      configureSiteFalseDone(undefined);
+      setup();
+    }
+  });
+
+  test('книга создана в ходе, выдача была по прежней книге: ложный успех ловится', async () => {
+    setup();
+    await rememberLastWorkbook(deps, THREAD, BOOK);
+    await recordSend(deps, BOOK, { turnNumber: FIRST_TURN, revision: 1, sends: 1 });
+    const output = await turn(async () => {
+      await rememberLastWorkbook(deps, THREAD, 'book-2');
+      await markFillAttempt(deps, 'book-2', SECOND_TURN);
+    }, LIE);
+    expect(output).toContain('Файл не отправлен');
+  });
+
+  test('файл выдан в прошлом ходе, в этом попытка без выдачи: ложный успех ловится', async () => {
+    setup();
+    await attempt(FIRST_TURN, true);
+    await recordSend(deps, BOOK, { turnNumber: FIRST_TURN, revision: 1, sends: 1 });
+    const output = await turn(() => attempt(SECOND_TURN), LIE);
+    expect(output).toContain('Файл не отправлен');
+  });
+
+  test('перенос строк записан, файл не ушёл: причина про отправку, а не про перенос', async () => {
+    setup();
+    const output = await turn(async () => {
+      await attempt(FIRST_TURN);
+      await writeTransferAttempt(deps, BOOK, {
+        turnNumber: FIRST_TURN,
+        source: 'прайс',
+        attempt: 1,
+        rows: [7, 8, 9],
+        sourceRows: [1, 2, 3],
+        firstRow: 7,
+        skipped: [],
+      } as never);
+    }, LIE);
+    expect(output).toContain(SITE_NOT_SENT_REASONS.notSent);
+  });
+
+  test('остановка хода (suspended): ответ не меняется', async () => {
+    setup();
+    const start = await beginSiteTurn({ id: SITE }, THREAD, undefined);
+    await attempt(FIRST_TURN);
+    const suspended: AgentRunResult = { threadId: THREAD, status: 'suspended', output: LIE };
+    expect((await correctFalseDone(suspended, start, THREAD)).output).toBe(LIE);
+  });
+
+  test('поток: сбой выдаёт удержанное до исключения, замена - одной дельтой', async () => {
+    setup();
+    const start = beginSiteTurn({ id: SITE }, THREAD, undefined);
+    async function* broken(): AsyncGenerator<AgentEvent> {
+      await attempt(FIRST_TURN);
+      yield { type: 'tool_end', toolCallId: 't', name: 'send', ok: false, summary: '' };
+      yield { type: 'text_delta', text: 'кусок' };
+      throw new Error('обрыв');
+    }
+    const seen: AgentEvent[] = [];
+    let thrown = false;
+    try {
+      for await (const event of guardSiteEvents(broken(), start, THREAD)) seen.push(event);
+    } catch {
+      thrown = true;
+    }
+    expect(thrown).toBe(true);
+    expect(seen.some((event) => event.type === 'text_delta' && event.text === 'кусок')).toBe(true);
+    // Замена итога: одна дельта с поправленным текстом перед `done`.
+    const events = await (async () => {
+      const list: AgentEvent[] = [];
+      const begun = beginSiteTurn({ id: SITE }, THREAD, undefined);
+      async function* ok(): AsyncGenerator<AgentEvent> {
+        await attempt(SECOND_TURN);
+        yield { type: 'tool_end', toolCallId: 't', name: 'send', ok: false, summary: '' };
+        yield { type: 'done', result: result(LIE) };
+      }
+      for await (const event of guardSiteEvents(ok(), begun, THREAD)) list.push(event);
+      return list;
+    })();
+    const deltas = events.filter((event) => event.type === 'text_delta');
+    expect(deltas).toHaveLength(1);
+  });
+
+  test('обёртки стоят на прототипе рантайма после включения', () => {
+    setup();
+    const proto = MastraAgentRuntime.prototype as unknown as Record<string, unknown>;
+    for (const name of ['run', 'stream', 'resume', 'streamResume']) {
+      expect(typeof proto[name]).toBe('function');
+    }
+    expect((proto.run as { name: string }).name).toBe('siteRun');
   });
 });

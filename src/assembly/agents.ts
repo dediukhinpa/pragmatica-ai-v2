@@ -512,8 +512,6 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   installSiteFilesWrap();
   // Приём файлов и подписей виден до очереди ходов: по нему решается, нужен ли вопрос про файлы.
   observeSiteIncoming(services.chat);
-  // Ложный успех (.71): слова «готово» без выданного файла заменяются причиной.
-  configureSiteFalseDone({ agentId: SITE_EXPORT_AGENT_ID, deps: siteExport, log: services.log });
   wireWebAndMail(ctx, { prices, documents, orderCalc, siteExport }, webSearchLimiter);
   wireSiteExport(ctx, siteExport, files);
   wirePrices(ctx, prices);
@@ -641,6 +639,10 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     required: async (threadId) =>
       (await discoveryCallRequired(state, threadId, clock.now())) ? 'discovery' : undefined,
   });
+  // Ложный успех (.71): слова «готово» без выданного файла заменяются причиной. Ставится ПОСЛЕ
+  // всех проверок итога (итоговые числа, сводка инструментов): обёртка, поставленная позже,
+  // внешняя, и «Файл не отправлен» не перекрывается чужой заменой итога.
+  configureSiteFalseDone({ agentId: SITE_EXPORT_AGENT_ID, deps: siteExport, log: services.log });
   wireAccessAndHandoff(ctx, { prices, documents, orderCalc }, supplierCards?.deps, proposals);
   wireCommon(ctx, [prices, documents, orderCalc, siteExport], parser);
   // Только «Документы»: у заявок и прайсов сканы остаются табличными
