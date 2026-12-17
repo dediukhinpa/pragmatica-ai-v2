@@ -349,7 +349,13 @@ async function checked(
         (total, call) => total + (call.pending ?? call.notTransferred),
         0,
       );
-      if (pending <= 0 || saysNotMoved(result.output, pending)) return result;
+      if (pending <= 0) {
+        // Пропусков нет, но хвост прайса остался (200 из 214): без слов про остаток дописываем.
+        const rest = remainderNote(tally);
+        if (rest === '' || /остал|продолж/iu.test(result.output)) return result;
+        return { ...result, output: `${result.output.trimEnd()}${rest}` };
+      }
+      if (saysNotMoved(result.output, pending)) return result;
       const moved = bookRows ?? turnCalls.reduce((total, call) => total + call.transferred, 0);
       current.log?.(NOT_MOVED_SILENT_EVENT, { agent: spec.id, notTransferred: pending });
       const note =

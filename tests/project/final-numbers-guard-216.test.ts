@@ -640,4 +640,35 @@ describe('незаконченный перенос и строки книги (
     if (tally === undefined) throw new Error('нет журнала');
     expect(remainderNote(tally)).toBe('');
   });
+
+  test('«Готово. Файл отправлен.» при незаконченном переносе: остаток дописан', async () => {
+    const text = 'Готово. Файл отправлен.';
+    const result = { threadId: THREAD, status: 'completed', output: text } as AgentRunResult;
+    const out = await collect(
+      guardedStream(SPEC, THREAD, (async function* () {
+        // Перенос внутри хода: журнал пишется после старта охраны (sinceSeq).
+        noteWorkbook(THREAD, BOOK);
+        noteTransfer(BOOK, { ...OPEN, rowsRead: 200, rowsTransferred: 200, nextRow: 201 });
+        yield { type: 'done', result } as AgentEvent;
+      })()),
+    );
+    const done = out.events.find((event) => event.type === 'done');
+    const output = done?.type === 'done' ? done.result.output : '';
+    expect(output.startsWith(text)).toBe(true);
+    expect(output).toContain('начиная со строки 201');
+  });
+
+  test('перенос до конца: «Готово. Файл отправлен.» не тронут', async () => {
+    const text = 'Готово. Файл отправлен.';
+    const result = { threadId: THREAD, status: 'completed', output: text } as AgentRunResult;
+    const out = await collect(
+      guardedStream(SPEC, THREAD, (async function* () {
+        noteWorkbook(THREAD, BOOK);
+        noteTransfer(BOOK, { rowsRead: 20, rowsTransferred: 20, rowsNotTransferred: 0 });
+        yield { type: 'done', result } as AgentEvent;
+      })()),
+    );
+    const done = out.events.find((event) => event.type === 'done');
+    expect(done?.type === 'done' ? done.result.output : '').toBe(text);
+  });
 });
