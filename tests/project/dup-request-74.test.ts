@@ -4,6 +4,7 @@ import { defineTool, type AgentDeclaration, type AnyToolDefinition } from '@busi
 import { callTool, say, scriptedRuntime } from '@business-ai/testing';
 import {
   TOOL_SUMMARY_FAKE_EVENT,
+  TOOL_SUMMARY_FAMILIES,
   configureToolSummaryGuard,
   withToolCallNotes,
 } from '../../src/assembly/tool-summary-guard';
@@ -85,6 +86,45 @@ describe('повтор запроса на подбор', () => {
     ]);
     const result = await runtime.run(spec, THREAD, ASK);
     expect(result.output).toBe('Не получилось собрать шорт-лист. Повторите, пожалуйста, запрос.');
+  });
+});
+
+const PICK_ASKS = [
+  'собери шорт-лист на поставщиков вязаных индивидуальных изделий из базы',
+  'Найди 5 поставщиков из базы вязаные изделия',
+  'сделай шорт лист поставщиков вязаных изделий из Битрикса привет. спасибо',
+  'нужен шорт-лист по вазам',
+  'подбери поставщиков пледов',
+];
+const NOT_PICK_ASKS = [
+  'найди ещё поставщиков',
+  'собери шорт-лист ещё раз',
+  '1 и 2 не подходят, найди ещё поставщиков',
+  'дай контакты поставщика 3',
+  'покажи досье поставщика',
+  'нужно письмо поставщику',
+  'спасибо',
+  'подготовь запрос, нужны сроки от поставщика 2',
+  'заведи этих поставщиков, дай знать',
+];
+const FAKE_ANSWERS = [
+  'Шорт-лист по этой заявке уже собран и показан выше',
+  'у вас уже есть активная заявка «вязаные изделия» (req-1), по которой шорт-лист ещё не собран',
+  'Я уже собрала шорт-лист по этому запросу, он выше',
+  'Список уже есть в чате, посмотрите выше',
+];
+const family = () => TOOL_SUMMARY_FAMILIES.find((f) => f.id === 'shortlist_duplicate')!;
+const norm = (text: string) => text.toLowerCase().replaceAll('ё', 'е');
+
+describe('границы признака просьбы и ответа', () => {
+  test.each(PICK_ASKS)('просьба о подборе: %s', (ask) => {
+    expect(family().whenAsked!(norm(ask))).toBe(true);
+  });
+  test.each(NOT_PICK_ASKS)('не просьба о подборе: %s', (ask) => {
+    expect(family().whenAsked!(norm(ask))).toBe(false);
+  });
+  test.each(FAKE_ANSWERS)('ответ-отговорка: %s', (answer) => {
+    expect(family().patterns.some((p) => p.test(norm(answer)))).toBe(true);
   });
 });
 
