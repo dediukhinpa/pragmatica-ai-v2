@@ -843,6 +843,8 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       }
       let nameText: string | undefined;
       let priced = false;
+      // Непонятые цены строки учитываются, только если строка не окажется служебной.
+      const rowProblems: Array<{ sourceRow: number; column: string; value: string }> = [];
       for (const item of columns) {
         const text = cellText(row[item.col]);
         if (text === null) continue;
@@ -870,10 +872,11 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
         }
         const price = parsePrice(text);
         if (price === null) {
-          problemCount += 1;
-          if (problems.length < TRANSFER_PROBLEMS_LISTED) {
-            problems.push({ sourceRow: rowNumber, column: item.target.text, value: shortValue(text) });
-          }
+          rowProblems.push({
+            sourceRow: rowNumber,
+            column: item.target.text,
+            value: shortValue(text),
+          });
           continue;
         }
         cells.push({ column: item.target.text, value: scaled(price, multiplier) });
@@ -887,6 +890,10 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       if ((nameColumn !== undefined && nameText === undefined) || zeroSku) {
         serviceRows.push(rowNumber);
         continue;
+      }
+      for (const problem of rowProblems) {
+        problemCount += 1;
+        if (problems.length < TRANSFER_PROBLEMS_LISTED) problems.push(problem);
       }
       if (hasPriceColumn && !priced && nameText !== undefined && !HAS_QUOTES.test(nameText)) {
         plainRows.push({ row: rowNumber, name: nameText });
@@ -1038,9 +1045,10 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     // Пройденный диапазон источника: до строки остановки, иначе весь прочитанный.
     const passedLast = stoppedRow === undefined ? lastRow : stoppedRow - 1;
     const wasRead = (sourceRow: number): boolean => sourceRow >= firstRow && sourceRow <= passedLast;
-    // Повтор того же вызова (то же начало диапазона) заменяет и весь его прошлый диапазон; повтор
-    // после продолжения (другое начало) заменяет только перечитанные строки.
-    const sameCall = prev?.lastCall !== undefined && prev.lastCall.first === firstRow;
+    // Повтор вызова с начала диапазона (хоть с другим headerRows) заменяет весь его прошлый
+    // диапазон; повтор после продолжения (явный firstRow) заменяет только перечитанные строки.
+    // Продолжение (вызов с явным firstRow) повтором сверху целиком не заменяется.
+    const sameCall = prev?.lastCall !== undefined && prev.lastCall.explicit !== true;
     const isReplaced = (sourceRow: number): boolean =>
       wasRead(sourceRow) ||
       (sameCall && prev?.lastCall !== undefined && sourceRow <= prev.lastCall.last &&
@@ -1103,7 +1111,7 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       sourceRows: [...new Set(pairs.map(([src]) => src))].sort((a, b) => a - b),
       pairs,
       ...(attempted
-        ? { lastCall: { first: firstRow, last: passedLast } }
+        ? { lastCall: { first: firstRow, last: passedLast, explicit: input.firstRow !== undefined } }
         : prev?.lastCall === undefined ? {} : { lastCall: prev.lastCall }),
       startRow: keepPrev
         ? (prev.startRow ?? (prev.rows.length === 0 ? undefined : Math.min(...prev.rows)))

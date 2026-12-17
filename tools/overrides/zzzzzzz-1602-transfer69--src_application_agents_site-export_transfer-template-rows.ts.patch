@@ -421,7 +421,16 @@
      for (let rowNumber = firstRow; rowNumber <= lastRow; rowNumber += 1) {
        const row = table[rowNumber - 1] ?? [];
        const cells: FillItem['cells'] = [];
-@@ -536,6 +860,10 @@
+@@ -519,6 +843,8 @@
+       }
+       let nameText: string | undefined;
+       let priced = false;
++      // Непонятые цены строки учитываются, только если строка не окажется служебной.
++      const rowProblems: Array<{ sourceRow: number; column: string; value: string }> = [];
+       for (const item of columns) {
+         const text = cellText(row[item.col]);
+         if (text === null) continue;
+@@ -536,16 +862,21 @@
            }
            continue;
          }
@@ -432,7 +441,22 @@
          if (multiplier === undefined) {
            cells.push({ column: item.target.text, value: text });
            continue;
-@@ -554,8 +882,14 @@
+         }
+         const price = parsePrice(text);
+         if (price === null) {
+-          problemCount += 1;
+-          if (problems.length < TRANSFER_PROBLEMS_LISTED) {
+-            problems.push({ sourceRow: rowNumber, column: item.target.text, value: shortValue(text) });
+-          }
++          rowProblems.push({
++            sourceRow: rowNumber,
++            column: item.target.text,
++            value: shortValue(text),
++          });
+           continue;
+         }
+         cells.push({ column: item.target.text, value: scaled(price, multiplier) });
+@@ -554,8 +885,18 @@
          emptyRows += 1;
          continue;
        }
@@ -442,13 +466,17 @@
 +        serviceRows.push(rowNumber);
 +        continue;
 +      }
++      for (const problem of rowProblems) {
++        problemCount += 1;
++        if (problems.length < TRANSFER_PROBLEMS_LISTED) problems.push(problem);
++      }
        if (hasPriceColumn && !priced && nameText !== undefined && !HAS_QUOTES.test(nameText)) {
 -        plainRows.push(rowNumber);
 +        plainRows.push({ row: rowNumber, name: nameText });
        }
        if (cells.length === 0) {
          unparsed.push({
-@@ -563,11 +897,10 @@
+@@ -563,11 +904,10 @@
            reason: 'not_a_price',
            message: 'Значение цены не число (по запросу, диапазон или текст): строка не перенесена.',
          });
@@ -461,7 +489,7 @@
          cells,
        });
        sourceRows.push(rowNumber);
-@@ -575,19 +908,30 @@
+@@ -575,19 +915,30 @@
      }
      if (serviceRows.length > 0) {
        warnings.push(
@@ -495,7 +523,7 @@
      if (lostComposition > 0) {
        warnings.push(
          `Состав из названия не перенесён (нет свободной колонки «Описание»): ${lostComposition}.`,
-@@ -641,7 +985,7 @@
+@@ -641,7 +992,7 @@
              requestedByEmployee: input.requestedByEmployee,
              requestQuote: input.requestQuote,
              confirmedByEmployee: false,
@@ -504,7 +532,7 @@
              stampManager: input.stampManager,
            },
            deps,
-@@ -678,6 +1022,95 @@
+@@ -678,6 +1029,96 @@
        .sort(([, a], [, b]) => b - a)
        .map(([reason, count]) => ({ reason, count }));
      const stoppedRow = stoppedAt === undefined ? undefined : sourceRows[stoppedAt];
@@ -524,9 +552,10 @@
 +    // Пройденный диапазон источника: до строки остановки, иначе весь прочитанный.
 +    const passedLast = stoppedRow === undefined ? lastRow : stoppedRow - 1;
 +    const wasRead = (sourceRow: number): boolean => sourceRow >= firstRow && sourceRow <= passedLast;
-+    // Повтор того же вызова (то же начало диапазона) заменяет и весь его прошлый диапазон; повтор
-+    // после продолжения (другое начало) заменяет только перечитанные строки.
-+    const sameCall = prev?.lastCall !== undefined && prev.lastCall.first === firstRow;
++    // Повтор вызова с начала диапазона (хоть с другим headerRows) заменяет весь его прошлый
++    // диапазон; повтор после продолжения (явный firstRow) заменяет только перечитанные строки.
++    // Продолжение (вызов с явным firstRow) повтором сверху целиком не заменяется.
++    const sameCall = prev?.lastCall !== undefined && prev.lastCall.explicit !== true;
 +    const isReplaced = (sourceRow: number): boolean =>
 +      wasRead(sourceRow) ||
 +      (sameCall && prev?.lastCall !== undefined && sourceRow <= prev.lastCall.last &&
@@ -589,7 +618,7 @@
 +      sourceRows: [...new Set(pairs.map(([src]) => src))].sort((a, b) => a - b),
 +      pairs,
 +      ...(attempted
-+        ? { lastCall: { first: firstRow, last: passedLast } }
++        ? { lastCall: { first: firstRow, last: passedLast, explicit: input.firstRow !== undefined } }
 +        : prev?.lastCall === undefined ? {} : { lastCall: prev.lastCall }),
 +      startRow: keepPrev
 +        ? (prev.startRow ?? (prev.rows.length === 0 ? undefined : Math.min(...prev.rows)))
@@ -600,7 +629,7 @@
  
      // 6. Сводка: что перенесено, что нет и почему, несколько строк для проверки.
      const failedIndexes = items.map((_, index) => index).filter((i) => !itemsWithWrites.has(i));
-@@ -738,6 +1171,18 @@
+@@ -738,6 +1179,18 @@
        transferred,
        notTransferred: failed.length,
        cells: cellsWritten,

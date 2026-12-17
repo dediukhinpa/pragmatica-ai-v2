@@ -157,7 +157,14 @@ const attemptSchema = z.object({
   /** Первая строка шаблона, куда попытка начала писать (для повтора с тем же началом). */
   startRow: z.number().int().optional(),
   /** Диапазон строк источника последнего вызова переноса (повтор того же вызова его заменяет). */
-  lastCall: z.object({ first: z.number().int(), last: z.number().int() }).optional(),
+  lastCall: z
+    .object({
+      first: z.number().int(),
+      last: z.number().int(),
+      /** Вызов был с явным firstRow (продолжение), а не с начала диапазона. */
+      explicit: z.boolean().optional(),
+    })
+    .optional(),
   /** Пары [строка источника, строка шаблона] записанного: по ним повтор очищает свои строки. */
   pairs: z.array(z.tuple([z.number().int(), z.number().int()])).default([]),
   /** Пройденные диапазоны строк источника по источникам, независимо от хода. */

@@ -437,4 +437,21 @@ describe('шапка цены и перенос с середины прайса
     expect(cells['A12'] ?? '').toBe('');
     expect(cells['A13'] ?? '').toBe('');
   });
+
+  test('повтор с другим headerRows заменяет хвост прошлой попытки', async () => {
+    const { transfer, book } = await setup();
+    await transfer({});
+    await transfer({ headerRows: 8, lastRow: 20 });
+    const rows = filledRows(await book());
+    expect(rows[rows.length - 1]).toBeLessThan(30);
+  });
+
+  test('цена «Итоговая сумма» в служебной строке не считается ошибкой цены', async () => {
+    const table = priceTable();
+    (table[table.length - 1] as string[])[7] = 'Итоговая сумма';
+    const { transfer } = await setup(table);
+    const out = await transfer({});
+    expect(out.status).toBe('ok');
+    expect(out.cellProblems).toBeUndefined();
+  });
 });
