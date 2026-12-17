@@ -100,7 +100,11 @@ function rowsText(rows: readonly number[]): string {
  */
 export function bookIntegrityProblem(
   structure: TemplateStructure,
-  attempt: { attempt: number; rows: readonly number[]; pairs: ReadonlyArray<readonly [number, number]> },
+  attempt: {
+    attempt: number;
+    rows: readonly number[];
+    pairs: ReadonlyArray<readonly [number, number]>;
+  },
 ): string | null {
   const seen = new Map<number, number[]>();
   for (const [source, row] of attempt.pairs) seen.set(source, [...(seen.get(source) ?? []), row]);

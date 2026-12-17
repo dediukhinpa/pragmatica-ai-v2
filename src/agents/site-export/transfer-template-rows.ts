@@ -703,6 +703,10 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       prevFirst !== undefined &&
       (input.startRow === undefined || input.startRow === prevFirst);
     const startRow = isRetry ? prevFirst : input.startRow;
+    // Строка книги привязана к строке источника (срочная 71): уже перенесённая в этом ходе строка
+    // источника пишется в ТУ ЖЕ строку книги при любых headerRows и firstRow. Решает не текст
+    // ячеек (сервис отдаёт строки книги не целиком), а пары прошлых попыток.
+    const boundRows = new Map<number, number>(sameTurn && prev !== null ? prev.pairs : []);
     // Перезапись чужих и ручных ячеек при повторе не включается: свои ячейки (метка записанного)
     // перезаписываются и так, всё остальное требует явного overwrite от сотрудника.
     const overwrite = input.overwrite;
@@ -910,7 +914,11 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
         continue;
       }
       items.push({
-        ...(startRow === undefined ? {} : { row: startRow + ordinal }),
+        ...(boundRows.has(rowNumber)
+          ? { row: boundRows.get(rowNumber) }
+          : boundRows.size === 0 && startRow !== undefined
+            ? { row: startRow + ordinal }
+            : {}),
         cells,
       });
       sourceRows.push(rowNumber);
@@ -1057,8 +1065,11 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       (sameCall && prev?.lastCall !== undefined && sourceRow <= prev.lastCall.last &&
         sourceRow >= prev.lastCall.first);
     const prevPairs = sameTurn && prev !== null ? prev.pairs : [];
+    // Явный firstRow, пересёкшийся с уже перенесёнными строками, - тоже повтор этих строк.
+    const rebound = sourceRows.some((sourceRow) => boundRows.has(sourceRow));
+    const reconcile = isRetry || rebound;
     let dropPairs = new Set<number>();
-    if (isRetry && prev !== null && wroteRows.length > 0 && stoppedAt === undefined) {
+    if (reconcile && prev !== null && wroteRows.length > 0 && stoppedAt === undefined) {
       const keep = new Set(wroteRows);
       if (prev.pairs.length === 0) {
         warnings.push(
@@ -1085,7 +1096,7 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       }
     }
     const newRows = new Set(newPairs.map(([, row]) => row));
-    const replaced = isRetry && wroteRows.length > 0 && stoppedAt === undefined;
+    const replaced = reconcile && wroteRows.length > 0 && stoppedAt === undefined;
     const pairs = [
       ...prevPairs.filter(
         ([src, row]) => !dropPairs.has(row) && !newRows.has(row) && !(replaced && isReplaced(src)),
