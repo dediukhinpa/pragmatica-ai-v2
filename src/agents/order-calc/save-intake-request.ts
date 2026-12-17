@@ -11,6 +11,7 @@ import { defineTool } from '@business-ai/core';
 import { predecessorOf, recordWorkOwner, stableHash, turnPredecessor } from '@business-ai/core';
 import { releaseAttachments } from '../shared/attachment-release';
 import { workSubject } from '../shared/work-owner.owned';
+import { SERVICE_REQUEST_REFUSAL, isServiceRequestText } from './digest-switch';
 import { setActiveRequest } from './active-request';
 import { appendClarification, appendRejectedSuppliers } from './request-clarifications';
 import { loadProposal } from './state';
@@ -123,6 +124,12 @@ function withFlatItem(raw: SaveIntakeRawInput): SaveIntakeRawInput {
   if (name === '') return raw;
   const item = raw.quantity === undefined ? { name } : { name, quantity: raw.quantity };
   return { ...raw, items: [item] };
+}
+
+/** Все слова сотрудника во входе: названия позиций, плоское название, комментарий, заголовок. */
+function isServiceIntake(raw: SaveIntakeRawInput): boolean {
+  const texts = [raw.name, raw.comment, raw.title, ...(raw.items ?? []).map((item) => item.name)];
+  return texts.some((text) => text !== undefined && isServiceRequestText(text));
 }
 
 /** Проверить сочетание полей под источник; неверное - понятная ошибка для модели. */
@@ -528,6 +535,9 @@ export const saveIntakeRequest = defineTool<
     excluded: z.array(z.string()).optional(),
   }),
   async execute(raw, deps, context) {
+    // Служебная просьба («не присылай сводку») не заявка: её не записываем ни заявкой, ни
+    // уточнением (бой order/1952: «планы каждый день» осели заявкой и задачей на доске).
+    if (raw.source === 'text' && isServiceIntake(raw)) throw new DomainError('invalid_input', SERVICE_REQUEST_REFUSAL);
     if (raw.requestId !== undefined) return clarifyRequest(raw, deps, context);
     const draft = await draftOf(intakeInputOf(raw), deps, context.threadId, context.signal);
     const now = deps.clock.now();

@@ -873,6 +873,7 @@ describe('агент «Поиск поставщика» письма не от�
     'prepareSupplierRequestText',
     'scheduleReminder',
     'remindManager',
+    'setDigestEnabled',
     'readSupplierReplies',
     'readReplyAttachment',
     'routeSupplierMail',

@@ -13,8 +13,12 @@
  * Классы реплики: `continue` - продолжение текущей задачи (в том числе «ещё», «собери ещё раз»,
  * «не подходят 1, 2»: всегда к ПОСЛЕДНЕЙ задаче), `answer` - ответ на вопрос бота, `new` -
  * новая задача (другой предмет), `resume` - возврат к отложенной («вернись к вазам»).
- * Неуверенно - `continue`: ложная смена хуже, чем лишний вопрос.
+ * `service` - служебная просьба про настройки (сводка, уведомления, напоминания): это не задача
+ * по предмету, доска не меняется и новая задача не заводится (бой order/1952: «планы каждый
+ * день» осели отложенной задачей). Неуверенно - `continue`: ложная смена хуже, чем лишний вопрос.
  */
+
+import { isServiceRequestText } from './agents/order-calc/digest-switch';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -63,7 +67,7 @@ export function emptyBoard(): TaskBoard {
 }
 
 /** Класс реплики. */
-export type MessageKind = 'continue' | 'new' | 'answer' | 'resume';
+export type MessageKind = 'continue' | 'new' | 'answer' | 'resume' | 'service';
 
 /** Результат классификации. */
 export interface Classification {
@@ -236,6 +240,9 @@ export function classifyMessage(input: ClassifyInput): Classification {
   const current = board.current;
   const answerOrContinue = input.awaitingAnswer === true ? 'answer' : 'continue';
 
+  // Служебная просьба (настройка рассылки) - не предмет и не смена задачи.
+  if (isServiceRequestText(text)) return { kind: 'service', subject: null, reason: 'service' };
+
   const returning = RETURN_WORD.test(normalized);
   const resuming = returning || CONTINUE_WORD.test(normalized);
   if (resuming && board.parked.length > 0) {
@@ -329,6 +336,7 @@ export function applyClassification(
   newId: string,
 ): { board: TaskBoard; change: TaskChange } {
   const { current } = board;
+  if (decision.kind === 'service') return { board, change: { kind: 'none' } };
   if (decision.kind === 'resume') {
     const target = board.parked.find((task) => task.id === decision.resumeId);
     if (target === undefined) return { board, change: { kind: 'none' } };

@@ -28,6 +28,7 @@ import {
   type SupplierProgress,
 } from './order-progress';
 import { ingestInbox } from './reply-ingest';
+import { isDigestOff } from './digest-switch';
 import { isSnoozed, recordDigestShown } from './reminder-reply';
 import { labelsOf, requestLabel, titledRequest, type TitledRequest } from './request-title';
 import { loadProposal, orderRecipient, sentAtFor, sentSchema, type SentRecord } from './state';
@@ -504,8 +505,14 @@ export async function runOrdersDigest(
   for (const order of orders) {
     byThread.set(order.threadId, [...(byThread.get(order.threadId) ?? []), order]);
   }
+  let skippedOff = 0;
   for (const [threadId, threadOrders] of [...byThread].sort(([a], [b]) => a.localeCompare(b))) {
     try {
+      // Сотрудник отказался от сводки (setDigestEnabled): тред пропускается, остальным идёт.
+      if (await isDigestOff(deps, threadId)) {
+        skippedOff += 1;
+        continue;
+      }
       const labels = await labelsFor(deps, threadOrders);
       const text = digestText(threadOrders, labels, now, resolved);
       await deps.chat.reply(
@@ -519,13 +526,15 @@ export async function runOrdersDigest(
       failures.push(error);
     }
   }
+  // Без ПДн: только число пропущенных тредов.
+  if (skippedOff > 0) deps.log?.('order_digest_thread_off_skipped', { threads: skippedOff });
   if (failures.length > 0) {
     deps.log?.('order_digest_send_failed', { failed: failures.length, sent: messages });
     throw failures[0];
   }
   // Слот ставится после отправки: сбой оставляет слот открытым, повтор закрыт ключами сообщений.
   await markSlot(deps.state, DIGEST_DUTY, today, now);
-  if (orders.length === 0) return done('nothing_to_report');
+  if (orders.length === 0 || messages === 0) return done('nothing_to_report');
   deps.log?.('order_digest_sent', {
     messages,
     orders: orders.length,
