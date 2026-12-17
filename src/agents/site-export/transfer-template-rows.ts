@@ -362,6 +362,29 @@ async function openSource(
 }
 
 /** Заголовок столбца источника: непустые ячейки строк шапки через пробел. */
+/** Текст ячейки шапки для сравнения: регистр, пробелы и пунктуация не важны. */
+function normalizedHeaderCell(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/ё/gu, 'е')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/** Слова шапки прайса: ячейка, начинающаяся с такого слова, не названием товара. */
+const HEADER_WORD =
+  /^(?:номенклатура|наименование|название|артикул|цена|ррц|стоимость|остаток|марка|вместе)(?: |$)/u;
+/** Слишком длинная ячейка заголовком не считается (название товара, начатое тем же словом). */
+const HEADER_CELL_MAX_WORDS = 5;
+
+function headerWordLike(normal: string): boolean {
+  return (
+    normal !== '' &&
+    normal.split(' ').length <= HEADER_CELL_MAX_WORDS &&
+    HEADER_WORD.test(normal)
+  );
+}
+
 function headerTextOf(table: readonly (readonly string[])[], headerRows: number, col: number): string {
   const parts: string[] = [];
   for (let row = 0; row < headerRows; row += 1) {
@@ -859,6 +882,33 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
           !isDeliberateSkip(rowNumber),
       );
     }
+    // Строки шапки среди данных (жалоба: headerRows=1 при шапке в 4 строки, одна строка шапки
+    // ушла в шаблон как товар): в начале диапазона строка с текстом заголовка в столбце названия,
+    // артикула или цены и без числа в столбце цены - шапка, а не товар.
+    const headerLikeTexts = (rowNumber: number): boolean => {
+      const row = table[rowNumber - 1] ?? [];
+      const watched = columns
+        .filter(
+          (item) =>
+            item.multiplier !== undefined ||
+            item.target.letter === nameLetter ||
+            item.target.letter === skuLetter,
+        )
+        .map((item) => ({ item, text: cellText(row[item.col]) }));
+      const hasPrice = watched.some(
+        ({ item, text }) =>
+          item.multiplier !== undefined && text !== null && parsePrice(text) !== null,
+      );
+      if (hasPrice) return false;
+      return watched.some(({ item, text }) => {
+        if (text === null) return false;
+        const normal = normalizedHeaderCell(text);
+        const own = normalizedHeaderCell(headers[item.col] ?? '');
+        return headerWordLike(normal) || (normal !== '' && normal === own);
+      });
+    };
+    const headerRowsInData: number[] = [];
+    let leadingRows = true;
     const items: FillItem[] = [];
     const sourceRows: number[] = [];
     // Строки, где ни одна ячейка не разобрана как цена: в запись не идут, считаются не перенесёнными.
@@ -893,6 +943,13 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       if (isServiceRow(filledValues)) {
         serviceRows.push(rowNumber);
         continue;
+      }
+      if (leadingRows && filledValues.length > 0) {
+        if (headerLikeTexts(rowNumber)) {
+          headerRowsInData.push(rowNumber);
+          continue;
+        }
+        leadingRows = false;
       }
       let nameText: string | undefined;
       let priced = false;
@@ -969,6 +1026,12 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       });
       sourceRows.push(rowNumber);
       ordinal += 1;
+    }
+    if (headerRowsInData.length > 0) {
+      warnings.push(
+        `Строки шапки не перенесены как товары: ${describeRows(headerRowsInData)} (headerRows=` +
+          `${input.headerRows} меньше, чем строк в шапке файла).`,
+      );
     }
     if (serviceRows.length > 0) {
       warnings.push(
