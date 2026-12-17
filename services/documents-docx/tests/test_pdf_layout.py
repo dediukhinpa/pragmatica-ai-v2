@@ -178,3 +178,26 @@ def test_crop_jpeg_format() -> None:
     assert crop.content[:3] == b"\xff\xd8\xff"
     with pytest.raises(PdfLayoutError):
         pdf_crop(data, [], image_format="gif")
+
+
+def _huge_page_pdf(side: float) -> bytes:
+    buf = io.BytesIO()
+    pdf = canvas.Canvas(buf, pagesize=(side, side))
+    pdf.setFont(_font(), 10)
+    pdf.drawString(100, 100, "большая страница")
+    pdf.showPage()
+    pdf.save()
+    return buf.getvalue()
+
+
+def test_crop_huge_region_lowers_dpi_or_refuses_before_render() -> None:
+    from pragmatika_documents.pdf_layout import MAX_CROP_PIXELS
+
+    # Страница 8000 пт: при 144 dpi область 16000 px по стороне (256 млн) - dpi падает.
+    data = _huge_page_pdf(8000)
+    crop = pdf_crop(data, [Region("a", 1, 0, 0, 3000, 3000)])[0]
+    assert crop.status == "ok"
+    assert crop.width * crop.height <= MAX_CROP_PIXELS * 1.05
+    # Вся страница даже при 72 dpi (8000x8000 = 64 млн) больше предела: отказ без рендера.
+    refused = pdf_crop(data, [Region("b", 1, 0, 0, 8000, 8000)])[0]
+    assert refused.status == "failed" and refused.reason == "region_too_large"
