@@ -106,10 +106,11 @@ describe('ход с обещанием вместо вызова', () => {
     const { runtime, spec } = scriptedRuntime(declaration, {}, [
       say(BATTLE_TEXT),
       say(DIGEST_OFF_REPLY),
+      say(DIGEST_OFF_REPLY),
     ]);
     const result = await runtime.run(spec, THREAD, ASK_STOP_PLANS);
     expect(result.output).toBe(FAMILY?.failText ?? '');
-    expect(entries.map((entry) => entry.fields['attempt'])).toEqual([1, 2]);
+    expect(entries.map((entry) => entry.fields['attempt'])).toEqual([1, 2, 3]);
   });
 
   test('вызов в том же ходе: ответ уходит сразу, без повтора', async () => {

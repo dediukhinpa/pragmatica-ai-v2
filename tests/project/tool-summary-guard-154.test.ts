@@ -168,11 +168,12 @@ describe('ход с итогом без вызова', () => {
     const { gateway, runtime, spec } = scriptedRuntime(declaration, {}, [
       say(FAKE_DISCOVERY),
       say(FAKE_DISCOVERY),
+      say(FAKE_DISCOVERY),
     ]);
     const result = await runtime.run(spec, THREAD, 'найди поставщиков по кружкам для базы');
     expect(result.output).toBe(DISCOVERY.failText);
-    expect(gateway.requests).toHaveLength(2);
-    expect(entries.map((entry) => entry.fields['attempt'])).toEqual([1, 2]);
+    expect(gateway.requests).toHaveLength(3);
+    expect(entries.map((entry) => entry.fields['attempt'])).toEqual([1, 2, 3]);
   });
 
   test('stream: подделка не уходит, итог - после повтора с вызовом', async () => {

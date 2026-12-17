@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   FileShareGuard,
+  HttpPseudonymizer,
   LocalFileSource,
   StaffEmployeeIdentity,
   HttpTemplateWorkbook,
@@ -119,6 +120,7 @@ import { PRICE_COLUMN_PROMPT } from '../price-column';
 import { configureTurnRuntimeWrap, installSiteFilesWrap } from './turn-runtime-wrap';
 import { configureSiteFilesFirst, observeSiteIncoming } from '../site-files-first';
 import { configureSiteFalseDone } from './site-false-done-guard';
+import { configureSystemBlockPii } from './system-block-pii';
 import { hasOpenSiteTask, sendSignature } from '../site-open-task';
 import { CONTACT_VALUES_PROMPT } from '../contact-values-prompt';
 import { IMAGE_CAPABILITY_PROMPT } from './image-capability-prompt';
@@ -302,6 +304,18 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   assertCrossChecks(project, {
     employeeMailboxEnabled: config.agents.employeeMailboxEnabled,
     bitrix24Configured: config.bitrix24 !== undefined,
+  });
+  // prices/2508: имя в сводке прошлых сессий, заметках или блоках состояния давало отказ ПДн на
+  // каждом ходу (шлюз системные сообщения не перемаскирует). Блоки проверяются сервисом шлюза.
+  // Ставится первой: остальные обёртки рантайма внешние, и их блоки тоже проходят проверку.
+  configureSystemBlockPii({
+    pseudonymizer: new HttpPseudonymizer({
+      baseUrl: ctx.config.pseudonymizer.baseUrl,
+      timeoutMs: ctx.config.pseudonymizer.timeoutMs,
+      apiToken: ctx.config.pseudonymizer.apiToken,
+      telemetry: services.telemetry,
+    }),
+    log: services.log,
   });
   // Пустой итог хода сотрудника не уходит «Готово.»: сообщение об ошибке и событие в журнал
   // (этап 9t). Обёртки рантайма ставятся здесь: до его создания сборка доходит именно через эту

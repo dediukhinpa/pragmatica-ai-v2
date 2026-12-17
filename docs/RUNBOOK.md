@@ -2393,6 +2393,7 @@ measure() {
     -v "$SRC/src/agents/site-export/photo-rows.ts:/app/project/src/agents/site-export/photo-rows.ts:ro" \
     -v "$SRC/src/agents/site-export/send-template-file.ts:/app/project/src/agents/site-export/send-template-file.ts:ro" \
     -v "$SRC/src/agents/site-export/site-photo-names.ts:/app/project/src/agents/site-export/site-photo-names.ts:ro" \
+    -v "$SRC/src/agents/site-export/site-price.ts:/app/project/src/agents/site-export/site-price.ts:ro" \
     -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
     -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro" \
     -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro" \
@@ -2463,6 +2464,7 @@ measure() {
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
     -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro" \
     -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro" \
+    -v "$SRC/src/assembly/system-block-pii.ts:/app/project/src/assembly/system-block-pii.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2875,6 +2877,7 @@ measure() {
     -v "$SRC/src/agents/site-export/photo-rows.ts:/app/project/src/agents/site-export/photo-rows.ts:ro" \
     -v "$SRC/src/agents/site-export/send-template-file.ts:/app/project/src/agents/site-export/send-template-file.ts:ro" \
     -v "$SRC/src/agents/site-export/site-photo-names.ts:/app/project/src/agents/site-export/site-photo-names.ts:ro" \
+    -v "$SRC/src/agents/site-export/site-price.ts:/app/project/src/agents/site-export/site-price.ts:ro" \
     -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro" \
     -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro" \
     -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro" \
@@ -2945,6 +2948,7 @@ measure() {
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
     -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro" \
     -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro" \
+    -v "$SRC/src/assembly/system-block-pii.ts:/app/project/src/assembly/system-block-pii.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
 }
@@ -3310,6 +3314,7 @@ MOUNTS=(
   -v "$SRC/src/agents/site-export/photo-rows.ts:/app/project/src/agents/site-export/photo-rows.ts:ro"
   -v "$SRC/src/agents/site-export/send-template-file.ts:/app/project/src/agents/site-export/send-template-file.ts:ro"
   -v "$SRC/src/agents/site-export/site-photo-names.ts:/app/project/src/agents/site-export/site-photo-names.ts:ro"
+  -v "$SRC/src/agents/site-export/site-price.ts:/app/project/src/agents/site-export/site-price.ts:ro"
   -v "$SRC/src/agents/site-export/template-source.ts:/app/project/src/agents/site-export/template-source.ts:ro"
   -v "$SRC/src/agents/site-export/prompt.ts:/app/project/src/agents/site-export/prompt.ts:ro"
   -v "$SRC/src/agents/site-export/read-template-structure.ts:/app/project/src/agents/site-export/read-template-structure.ts:ro"
@@ -3379,7 +3384,8 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro"
   -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro"
   -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro"
-  -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro"
+  -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro" \
+  -v "$SRC/src/assembly/system-block-pii.ts:/app/project/src/assembly/system-block-pii.ts:ro"
 )
 measure before-9 "${EVAL[@]}"
 measure after-147 "${EVAL[@]}" "${MOUNTS[@]}" -e SUPPLIER_DIGEST_AGENTIC=true

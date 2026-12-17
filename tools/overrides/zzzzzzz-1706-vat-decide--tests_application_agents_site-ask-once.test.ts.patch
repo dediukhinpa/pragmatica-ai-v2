@@ -1,0 +1,14 @@
+--- tests/application/agents/site-ask-once.test.ts
++++ tests/application/agents/site-ask-once.test.ts
+@@ -15,8 +15,8 @@
+     expect(prompt).toContain('не переспрашивай и не проси подтвердить второй раз');
+   });
+ 
+-  test('вопрос про НДС идёт в общее сообщение, а не отдельным кругом', () => {
+-    expect(prompt).toContain('включи этот вопрос в общее сообщение');
+-    expect(prompt).not.toContain('с НДС цена или без, — спроси.');
++  test('НДС не указан: бот определяет сам, вопроса сотруднику нет', () => {
++    expect(prompt).toContain('определи сам по файлу и материалу (вопроса сотруднику нет)');
++    expect(prompt).not.toContain('включи этот вопрос в общее сообщение');
+   });
+ });

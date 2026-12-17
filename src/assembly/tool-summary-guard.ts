@@ -10,6 +10,8 @@ import type {
   SystemContextBlock,
 } from '@business-ai/core';
 import { isServiceRequestText } from '../agents/order-calc/digest-switch';
+import { workbookOfThread } from './model-failure-salvage';
+import { lastSendOf, transferTallyOf } from './site-budget-guard';
 
 /**
  * Страховка от итога инструмента без вызова инструмента (patch-154), для всех агентов.
@@ -30,6 +32,11 @@ import { isServiceRequestText } from '../agents/order-calc/digest-switch';
  * Признаки - утверждения с числами о сделанной работе («показала 4 новых кандидата», «из 21
  * сравнённого кандидата»), а не слова темы: справка «как завести поставщика» не срабатывает.
  * Не трогаются: дочерние ходы, плановые запуски, приостановка, ход, законченный инструментом.
+ * Патч 73 (бой site/2508: модель копирует прошлый итог из истории): ход с вложениями или явной
+ * просьбой про файл получает блок «прошлые итоги не относятся»; повторов до двух (если хватает
+ * времени хода), каждый БЕЗ истории (`sessionStartTurn`) и с блоком фактов из кода (реплики
+ * сотрудника, файлы, строка продолжения переноса). Отложено (решение владельца): чистка
+ * отвергнутых ответов в хранилище треда - они остаются в истории следующих ходов.
  * Ограничение: повтор пишет в историю треда реплику сотрудника второй раз (платформа хранит
  * историю сама); первый, выдуманный ответ сотруднику не уходит.
  */
@@ -77,6 +84,27 @@ export interface ToolSummaryFamily {
   asked?: ((request: string) => boolean) | undefined;
   /** Сотруднику, если реплика не по теме семейства, а повтор всё ещё с признаками подделки. */
   failTextOffTopic?: string | undefined;
+  /**
+   * Семейство ловится только на реплику, для которой признак истинен (по тексту реплики в нижнем
+   * регистре, «ё» -> «е»): текст ответа сам по себе законен для других реплик («что с заявкой»).
+   */
+  whenAsked?: ((request: string) => boolean) | undefined;
+}
+
+/** Реплика - самостоятельная просьба о подборе: глагол просьбы и тема, без «ещё» и отказов. */
+const PICK_VERB_RE = /(?:собери|найди|подбери|сделай|составь|покажи|дай|нуж(?:ен|н[аоы]))/u;
+const PICK_TOPIC_RE = /(?:шорт-?\s?лист|шортлист|подбор|поставщиков)/u;
+const PICK_EXCLUDE_RE = new RegExp(
+  String.raw`(?:(?<!\p{L})ещ[её](?!\p{L})|не\s+подход|отклон|исключ|убер|берем|возьмем|` +
+    String.raw`что\s+с\s+заявк|досье|контакт|письм|запрос\p{L}*\s+(?:поставщик|кп)|подготов|` +
+    String.raw`карточк|презентац|завед|какой\s+(?:список|шорт)|почему|\?)`,
+  'u',
+);
+
+function isStandalonePickRequest(request: string): boolean {
+  return (
+    PICK_VERB_RE.test(request) && PICK_TOPIC_RE.test(request) && !PICK_EXCLUDE_RE.test(request)
+  );
 }
 
 /** Число словами не ловим: модель пишет итоги инструментов цифрами (как в их ответах). */
@@ -213,6 +241,32 @@ export const TOOL_SUMMARY_FAMILIES: readonly ToolSummaryFamily[] = [
       'Прошлый ответ этого хода НЕ показан сотруднику: в нём шорт-лист без вызова ' +
       'buildShortlist. Шорт-лист, числа и цены даёт только инструмент. Сейчас вызови нужные ' +
       'инструменты заявки (поиск, buildShortlist); ответы из истории не пересказывай.',
+    failText: 'Не получилось собрать шорт-лист. Повторите, пожалуйста, запрос.',
+  },
+  {
+    // Бой 15.12 12:44 и 17.12 18:39 (order/60, order/2508): тот же запрос второй раз - «у вас уже
+    // есть активная заявка» / «шорт-лист уже собран и показан выше» без единого вызова.
+    // Каждая просьба о подборе - новая заявка (промпт заказов).
+    id: 'shortlist_duplicate',
+    tools: ['buildShortlist', 'askManagerToChoose', 'showMoreSuppliers'],
+    patterns: [
+      /(?:шорт-?\s?лист|список|подбор)[^.\n]{0,40}?уже\s+(?:собран|показан|готов)/u,
+      new RegExp(
+        String.raw`(?:шорт-?\s?лист|список|подбор|заявк)\p{L}*[^.\n]{0,60}?` +
+          String.raw`(?:собран|показан|есть)\p{L}*[^.\n]{0,40}?выше`,
+        'u',
+      ),
+      // «Я уже собрала шорт-лист по этому запросу, он выше».
+      /уже\s+(?:собрал|показал)\p{L}*\s+(?:шорт-?\s?лист|список|подбор)/u,
+      /уже\s+есть\s+активн\p{L}*\s+заявк/u,
+      /активн\p{L}*\s+заявк\p{L}*[^.\n]{0,20}?уже/u,
+    ],
+    whenAsked: isStandalonePickRequest,
+    forceText:
+      'Прошлый ответ этого хода НЕ показан сотруднику: в нём сказано, что список уже собран или ' +
+      'есть активная заявка, но инструменты не вызывались. Каждая просьба о подборе - НОВАЯ ' +
+      'заявка: сохрани её (saveIntakeRequest) и собери список (buildShortlist) либо вызови ' +
+      'askManagerToChoose с сохранённой версией. Ссылаться на список выше нельзя.',
     failText: 'Не получилось собрать шорт-лист. Повторите, пожалуйста, запрос.',
   },
   {
@@ -375,11 +429,17 @@ export function fakeSummaryFamily(
   families: readonly ToolSummaryFamily[] = TOOL_SUMMARY_FAMILIES,
   /** Инструменты агента: семейства с `onlyWithTools` без них не применяются. */
   agentTools?: ReadonlySet<string>,
+  /** Реплика сотрудника: семейства с `whenAsked` ловятся только по ней (без неё - не ловятся). */
+  request?: string,
 ): ToolSummaryFamily | undefined {
   const text = normalized(output);
+  const asked = request === undefined ? undefined : normalized(request);
   return families.find(
     (family) =>
-      appliesTo(family, agentTools) && !justified(family, called) && matches(family, text),
+      appliesTo(family, agentTools) &&
+      (family.whenAsked === undefined || (asked !== undefined && family.whenAsked(asked))) &&
+      !justified(family, called) &&
+      matches(family, text),
   );
 }
 
@@ -528,11 +588,12 @@ function fakeOf(
   threadId: string,
   required: ToolSummaryFamily | undefined,
   agentTools: ReadonlySet<string>,
+  request: string,
 ): ToolSummaryFamily | undefined {
   if (!checked(result)) return undefined;
   const called = calledIn(threadId);
   if (required !== undefined && !justified(required, called)) return required;
-  return fakeSummaryFamily(result.output, called, TOOL_SUMMARY_FAMILIES, agentTools);
+  return fakeSummaryFamily(result.output, called, TOOL_SUMMARY_FAMILIES, agentTools, request);
 }
 
 /**
@@ -594,16 +655,175 @@ function toolNamesOf(spec: AgentRunSpec): ReadonlySet<string> {
   return new Set(spec.tools.map((tool) => tool.name));
 }
 
-/** Параметры повтора: системный блок-принуждение первым (важнейшим). */
+/** Сколько повторов с принуждением даём перед честным отказом (патч 73: два, а не один). */
+const RETRY_LIMIT = 2;
+
+/** Граница сессии «после всей истории»: повтор видит только текущий запрос (в БД история цела). */
+export const NO_HISTORY_TURN = Number.MAX_SAFE_INTEGER;
+
+/**
+ * Признаки по фактам хода: вложение этого хода («Сотрудник прислал … файл») либо явная просьба
+ * заполнить/показать/отправить файл. На «спасибо» и вопросы блок не ставится.
+ */
+const ATTACHED_RE = /(?:прислал\p{L}*|загрузил\p{L}*|приложил\p{L}*)[^.\n]{0,40}файл|вложен/u;
+const FILE_ASK_RE =
+  /(?:заполн|покаж|отправ|пришл|вышл|выдай|дай)\p{L}*[^.?!\n]{0,40}(?:файл|шаблон|таблиц|книг)/u;
+
+const FRESH_PREFIX =
+  'Прошлые итоги в истории чата («файл отправлен», числа позиций, готовые сводки) к ЭТОМУ ' +
+  'запросу не относятся';
+const FRESH_WITH_FILES: SystemContextBlock = {
+  id: 'fresh_request',
+  text:
+    `${FRESH_PREFIX}: запрос и файлы этого хода новые. Начни с вызова инструмента; ` +
+    'пересказывать и копировать прошлые итоги нельзя.',
+};
+const FRESH_NO_FILES: SystemContextBlock = {
+  id: 'fresh_request',
+  text:
+    `${FRESH_PREFIX}: сотрудник просит снова показать, отправить или заполнить файл. Начни с ` +
+    'вызова инструмента; пересказывать и копировать прошлые итоги нельзя.',
+};
+
+/** Ход файловый: вложение, просьба про файл или открытый перенос («продолжай»). */
+function isFileTurn(input: string, threadId: string): boolean {
+  const text = normalized(input);
+  if (ATTACHED_RE.test(text) || FILE_ASK_RE.test(text)) return true;
+  const bookId = workbookOfThread(threadId);
+  return bookId !== undefined && transferTallyOf(bookId)?.nextRow !== undefined;
+}
+
+/**
+ * Только эти семейства повторяются без истории (копирование прошлого итога «файл отправлен»,
+ * «шаблон не заполнен»); остальные (вопрос об остатке, контакты, поиск) зависят от контекста.
+ */
+const NO_HISTORY_FAMILIES = new Set(['action', 'template_refusal']);
+
+/**
+ * Повтор без истории только если: семейство action или template_refusal, в ходе не звался ни
+ * один инструмент и ход файловый. Иначе повтор с историей, как до патча 73.
+ */
+function dropHistoryOnRetry(
+  family: ToolSummaryFamily,
+  threadId: string,
+  input: string,
+): boolean {
+  if (!NO_HISTORY_FAMILIES.has(family.id)) return false;
+  if (calledIn(threadId).size > 0) return false;
+  return isFileTurn(input, threadId);
+}
+
+/** Первая попытка просьбы про файлы: системный блок «прошлые итоги не относятся». */
+function firstOptions(
+  options: AgentRunOptions | undefined,
+  input: string,
+): AgentRunOptions | undefined {
+  const text = normalized(input);
+  if (!ATTACHED_RE.test(text) && !FILE_ASK_RE.test(text)) return options;
+  const block = ATTACHED_RE.test(text) ? FRESH_WITH_FILES : FRESH_NO_FILES;
+  const context = options?.context ?? {};
+  return {
+    ...options,
+    context: {
+      ...context,
+      systemContext: [...(context.systemContext ?? []), block],
+    },
+  };
+}
+
+/** Хранилище тредов рантайма (закрытое поле платформы: читается через `Reflect`, как в сборке). */
+interface ThreadsLike {
+  load(threadId: string): Promise<{
+    state: { messages: Array<{ role: string; text: string }> };
+  } | null>;
+  save(thread: unknown): Promise<void>;
+}
+
+function threadsOf(runtime: unknown): ThreadsLike | undefined {
+  const threads: unknown = Reflect.get(Object(runtime), 'threads');
+  if (typeof threads !== 'object' || threads === null) return undefined;
+  return typeof Reflect.get(threads, 'load') === 'function' ? (threads as ThreadsLike) : undefined;
+}
+
+/** Сколько последних реплик сотрудника и вложений кладём в блок фактов повтора. */
+const FACT_UTTERANCES = 5;
+/** Предел одной реплики в блоке фактов, символов. */
+const FACT_UTTERANCE_CHARS = 300;
+/** Запас времени хода, без которого повтор не запускается, мс (предел хода не превышаем). */
+const MIN_RETRY_MS = 30_000;
+
+/**
+ * Факты ИЗ КОДА для повтора без истории: последние реплики сотрудника и файлы из них, число
+ * строк прайса, с которой продолжить перенос. Ответов бота в блоке нет. Блок проходит очистку
+ * ПДн вместе с остальными системными блоками (она ставится самой внутренней обёрткой рантайма).
+ */
+async function factsBlock(
+  runtime: unknown,
+  threadId: string,
+  input: string,
+  noHistory: boolean,
+): Promise<SystemContextBlock> {
+  const lines: string[] = [];
+  try {
+    const stored = await threadsOf(runtime)?.load(threadId);
+    const said = (stored?.state.messages ?? [])
+      .filter((message) => message.role === 'user')
+      .map((message) => message.text.trim().slice(0, FACT_UTTERANCE_CHARS))
+      .filter((text) => text !== '' && text !== input.trim().slice(0, FACT_UTTERANCE_CHARS));
+    const recent = said.slice(-FACT_UTTERANCES);
+    if (recent.length > 0) lines.push(`Прошлые реплики сотрудника: ${recent.join(' | ')}`);
+    const files = said.filter((text) => ATTACHED_RE.test(normalized(text))).slice(-FACT_UTTERANCES);
+    if (files.length > 0) lines.push(`Файлы, присланные в чат раньше: ${files.join(' | ')}`);
+  } catch {
+    // Факты вторичны: без истории блок короче, повтор идёт.
+  }
+  const bookId = workbookOfThread(threadId);
+  const tally = bookId === undefined ? undefined : transferTallyOf(bookId);
+  const sent = bookId === undefined ? undefined : lastSendOf(bookId);
+  if (sent !== undefined) {
+    lines.push(
+      'Последняя отправленная книга этого чата выдана сотруднику: открой её reopenLastWorkbook.',
+    );
+  }
+  if (tally?.nextRow !== undefined) {
+    lines.push(`Перенос прайса не закончен: продолжить со строки ${tally.nextRow} источника.`);
+  }
+  return {
+    id: 'retry_facts',
+    text:
+      `${noHistory ? 'Повтор идёт без прошлых ответов бота (они могли быть неверны). ' : ''}` +
+      'Факты из кода. ' +
+      `Текущая просьба сотрудника: ${input.trim().slice(0, FACT_UTTERANCE_CHARS * 2)}. ` +
+      `${lines.join(' ')} Выполни ТЕКУЩУЮ просьбу инструментами.`,
+  };
+}
+
+/** Хватает ли времени хода на ещё один повтор (нет срока - хватает). */
+function hasTimeForRetry(options: AgentRunOptions | undefined): boolean {
+  const left = options?.context?.deadlineAt?.() ?? options?.context?.deadlineAtMs;
+  return left === undefined || left - Date.now() > MIN_RETRY_MS;
+}
+
+/** Параметры повтора: системный блок-принуждение первым (важнейшим), без прошлой истории. */
 function forcedOptions(
   options: AgentRunOptions | undefined,
   family: ToolSummaryFamily,
+  facts?: SystemContextBlock,
+  noHistory = false,
 ): AgentRunOptions {
   const block: SystemContextBlock = { id: `force_${family.id}`, text: family.forceText };
   const context = options?.context ?? {};
   return {
     ...options,
-    context: { ...context, systemContext: [block, ...(context.systemContext ?? [])] },
+    context: {
+      ...context,
+      systemContext: [
+        block,
+        ...(facts === undefined ? [] : [facts]),
+        ...(context.systemContext ?? []),
+      ],
+      ...(noHistory ? { sessionStartTurn: NO_HISTORY_TURN } : {}),
+    },
   };
 }
 
@@ -618,23 +838,24 @@ function emit(family: ToolSummaryFamily, attempt: number): void {
 type WrappedMethods = Pick<AgentRuntime, 'run' | 'stream'>;
 const INSTALLED = Symbol.for('pragmatika.toolSummaryGuard.installed');
 
-/** Поток с проверкой итога: при подделке - повтор с принуждением, затем честный отказ. */
+/** Поток с проверкой итога: при подделке - повторы с принуждением, затем честный отказ. */
 async function* guardedStream(
   spec: AgentRunSpec,
   threadId: string,
   input: string,
   options: AgentRunOptions | undefined,
   open: (runOptions: AgentRunOptions | undefined) => AsyncIterable<AgentEvent>,
+  facts: (noHistory: boolean) => Promise<SystemContextBlock | undefined> = async () => undefined,
 ): AsyncGenerator<AgentEvent> {
   openTurn(threadId);
   let family: ToolSummaryFamily | undefined;
   let required: ToolSummaryFamily | undefined;
-  for await (const event of open(options)) {
+  for await (const event of open(firstOptions(options, input))) {
     if (event.type === 'done' && current.enabled) {
       // Обязательность - после хода (patch-170): прямой вызов мог снять признаки реплики, когда
       // модель не подтвердила просьбу; тогда и принуждать нечего.
       required = await requiredFamily(spec, threadId);
-      family = fakeOf(event.result, threadId, required, toolNamesOf(spec));
+      family = fakeOf(event.result, threadId, required, toolNamesOf(spec), input);
       // Итог-подделка сотруднику не отдаётся: `done` - последнее событие потока.
       if (family !== undefined) break;
     }
@@ -643,13 +864,24 @@ async function* guardedStream(
   if (family === undefined) return;
   emit(family, 1);
   const onTopic = askedTopic(family, input, required);
-  for await (const event of open(forcedOptions(options, family))) {
-    if (event.type === 'done' && retryFailed(event.result, threadId, family, onTopic)) {
-      emit(family, 2);
-      yield { type: 'done', result: { ...event.result, output: failTextOf(family, onTopic) } };
-      return;
+  const noHistory = dropHistoryOnRetry(family, threadId, input);
+  const factBlock = await facts(noHistory);
+  for (let retry = 1; retry <= RETRY_LIMIT; retry += 1) {
+    let failed = false;
+    for await (const event of open(forcedOptions(options, family, factBlock, noHistory))) {
+      if (event.type === 'done' && retryFailed(event.result, threadId, family, onTopic)) {
+        emit(family, retry + 1);
+        failed = true;
+        if (retry === RETRY_LIMIT || !hasTimeForRetry(options)) {
+          yield { type: 'done', result: { ...event.result, output: failTextOf(family, onTopic) } };
+          return;
+        }
+        break;
+      }
+      // События повтора идут сразу (признаки работы), придерживается только итог `done`.
+      yield event;
     }
-    yield event;
+    if (!failed) return;
   }
 }
 
@@ -670,16 +902,23 @@ function install(): void {
       return run.call(this, spec, threadId, input, options);
     }
     openTurn(threadId);
-    const first = await run.call(this, spec, threadId, input, options);
+    const first = await run.call(this, spec, threadId, input, firstOptions(options, input));
     // Обязательность - после хода (patch-170, см. `guardedStream`).
     const required = await requiredFamily(spec, threadId);
-    const family = fakeOf(first, threadId, required, toolNamesOf(spec));
+    const family = fakeOf(first, threadId, required, toolNamesOf(spec), input);
     if (family === undefined) return first;
     emit(family, 1);
     const onTopic = askedTopic(family, input, required);
-    const retry = await run.call(this, spec, threadId, input, forcedOptions(options, family));
-    if (!retryFailed(retry, threadId, family, onTopic)) return retry;
-    emit(family, 2);
+    let retry = first;
+    const noHistory = dropHistoryOnRetry(family, threadId, input);
+    const factBlock = await factsBlock(this, threadId, input, noHistory);
+    for (let attempt = 1; attempt <= RETRY_LIMIT; attempt += 1) {
+      const forced = forcedOptions(options, family, factBlock, noHistory);
+      retry = await run.call(this, spec, threadId, input, forced);
+      if (!retryFailed(retry, threadId, family, onTopic)) return retry;
+      emit(family, attempt + 1);
+      if (!hasTimeForRetry(options)) break;
+    }
     return { ...retry, output: failTextOf(family, onTopic) };
   };
   proto.stream = function summaryGuardedStream(
@@ -692,8 +931,13 @@ function install(): void {
     if (!current.enabled || !isEmployeeTurn(options) || !summaryGuardCovers(spec)) {
       return stream.call(this, spec, threadId, input, options);
     }
-    return guardedStream(spec, threadId, input, options, (runOptions) =>
-      stream.call(this, spec, threadId, input, runOptions),
+    return guardedStream(
+      spec,
+      threadId,
+      input,
+      options,
+      (runOptions) => stream.call(this, spec, threadId, input, runOptions),
+      (noHistory) => factsBlock(this, threadId, input, noHistory),
     );
   };
   proto[INSTALLED] = true;

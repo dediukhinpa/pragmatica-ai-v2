@@ -108,11 +108,15 @@ describe('ход с отказом без вызова', () => {
     ]);
   });
 
-  test('run: повтор снова без вызова - честный отказ кодом, ход повторён один раз', async () => {
-    const { runtime, spec } = scriptedRuntime(siteAgent, {}, [say(REFUSAL), say(REFUSAL)]);
+  test('run: повтор снова без вызова - честный отказ кодом, ход повторён дважды', async () => {
+    const { runtime, spec } = scriptedRuntime(siteAgent, {}, [
+      say(REFUSAL),
+      say(REFUSAL),
+      say(REFUSAL),
+    ]);
     const result = await runtime.run(spec, THREAD, 'заполни 30 шт');
     expect(result.output).toBe(FAMILY?.failText ?? '');
-    expect(entries.map((entry) => entry.fields['attempt'])).toEqual([1, 2]);
+    expect(entries.map((entry) => entry.fields['attempt'])).toEqual([1, 2, 3]);
   });
 
   test('run: вызвал reopenLastWorkbook, получил not_found - просьба прислать законна', async () => {

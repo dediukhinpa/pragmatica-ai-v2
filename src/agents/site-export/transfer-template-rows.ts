@@ -25,6 +25,7 @@ import {
   writeTransferAttempt,
   type TransferAttempt,
 } from './photo-rows';
+import { computeSiteCost, pickPriceRange } from './site-price';
 import { loadWorkbook, requireWorkbook, saveWorkbook } from './template-store';
 
 /**
@@ -82,6 +83,16 @@ const mappingSchema = z.object({
   multiplier: z.number().positive().finite().optional(),
 });
 
+/** Не больше колонок с одинаковыми значениями за вызов. */
+const TRANSFER_CONSTANTS_MAX = 30;
+/** Колонка стоимости для «по цене»: по заголовку шаблона. */
+const COST_HEADER = /стоимост/iu;
+const constantSchema = z.object({
+  /** Колонка шаблона: заголовок или буква. */
+  column: z.string().min(1),
+  value: z.union([z.string().min(1), z.number().finite()]),
+});
+
 const inputSchema = z.object({
   workbookId: z.string().min(1),
   /** Имя файла в чате сотрудника (как в списке чата). Не нужно, если файл один или задан path. */
@@ -105,6 +116,24 @@ const inputSchema = z.object({
   /** Последняя строка источника для переноса; по умолчанию - до конца таблицы. */
   lastRow: z.number().int().min(1).optional(),
   mapping: z.array(mappingSchema).min(1).max(TRANSFER_MAPPING_MAX),
+  /**
+   * Одинаковые значения для ВСЕХ переносимых строк (поставщик, упаковка, направления, вид
+   * набора, тираж): колонка шаблона и значение, пишутся тем же вызовом, что и mapping. Значение
+   * берётся из просьбы сотрудника, файла или прежних правил, не выдумывается. Колонка из
+   * mapping здесь не нужна.
+   */
+  constantValues: z.array(constantSchema).max(TRANSFER_CONSTANTS_MAX).optional(),
+  /**
+   * Колонку «по цене» код ставит сам для каждой строки по её стоимости (колонка «Стоимость» из
+   * mapping) и списку значений файла, функцией computeSitePrice. Нет подходящего интервала -
+   * ячейка пуста и одна строка в предупреждении.
+   */
+  priceRangeByCost: z.boolean().default(false),
+  /**
+   * Цена поставщика уже с НДС: обязательно при priceRangeByCost, если в mapping нет колонки
+   * «Стоимость» (стоимость строки считается кодом из цены поставщика).
+   */
+  priceIncludesVat: z.boolean().optional(),
   /**
    * Заменить непустые значения в шаблоне. По умолчанию нет: заполненные ячейки не трогаются.
    * Повторный перенос с исправленным сопоставлением разрешён и идёт с overwrite=true.
@@ -362,6 +391,29 @@ async function openSource(
 }
 
 /** Заголовок столбца источника: непустые ячейки строк шапки через пробел. */
+/** Текст ячейки шапки для сравнения: регистр, пробелы и пунктуация не важны. */
+function normalizedHeaderCell(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/ё/gu, 'е')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/** Слова шапки прайса: ячейка, начинающаяся с такого слова, не названием товара. */
+const HEADER_WORD =
+  /^(?:номенклатура|наименование|название|артикул|цена|ррц|стоимость|остаток|марка|вместе)(?: |$)/u;
+/** Слишком длинная ячейка заголовком не считается (название товара, начатое тем же словом). */
+const HEADER_CELL_MAX_WORDS = 5;
+
+function headerWordLike(normal: string): boolean {
+  return (
+    normal !== '' &&
+    normal.split(' ').length <= HEADER_CELL_MAX_WORDS &&
+    HEADER_WORD.test(normal)
+  );
+}
+
 function headerTextOf(table: readonly (readonly string[])[], headerRows: number, col: number): string {
   const parts: string[] = [];
   for (let row = 0; row < headerRows; row += 1) {
@@ -596,6 +648,11 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     'подтверждай сопоставление у сотрудника: спрашивай только когда нет колонки названия или ' +
     'цены либо подходят несколько равных столбцов. Цену переноси с mapping.multiplier ' +
     '(коэффициент ×k, 1 - как есть; результат числом); артикул и название - без multiplier. ' +
+    'Одинаковые для всех строк значения (поставщик, упаковка, направления, вид набора, тираж) ' +
+    'передавай ЗДЕСЬ в constantValues [{column, value}], а не порциями через fillTemplateRows: ' +
+    'значения бери из просьбы сотрудника, файла или прежних правил, не выдумывай. Колонку «по ' +
+    'цене» ставит код: priceRangeByCost=true; берётся «Стоимость» строки из mapping, иначе ' +
+    'считается из цены поставщика, и тогда нужен priceIncludesVat (определи сам по файлу). ' +
     'Файлы xls, pdf и фото прайса не берутся: код ответит отказом. Ответ - сводка: rowsRead, rowsTransferred, ' +
     'rowsNotTransferred с причинами, sample (несколько строк для сверки с источником), nextRow ' +
     `(диапазон длиннее ${TRANSFER_ROWS_MAX} строк - сразу повтори с firstRow=nextRow, ничего не ` +
@@ -637,6 +694,42 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     }
     if (new Set(targets.map((header) => header.letter)).size !== targets.length) {
       return refused('Две записи mapping ведут в одну колонку шаблона: сопоставление неоднозначно.');
+    }
+    // НДС нужен только когда стоимость считается кодом из цены поставщика, то есть колонки
+    // «Стоимость» в mapping нет.
+    const hasCostMapped = input.mapping.some(
+      (entry, index) =>
+        entry.multiplier !== undefined && COST_HEADER.test(targets[index]?.text ?? ''),
+    );
+    if (input.priceRangeByCost && !hasCostMapped && input.priceIncludesVat === undefined) {
+      return refused(
+        'priceRangeByCost без колонки «Стоимость» в mapping требует priceIncludesVat (цена ' +
+          'поставщика с НДС или без): определи по файлу и материалу, как для computeSitePrice. ' +
+          'Ничего не записано.',
+      );
+    }
+    // Колонки одинаковых значений: те же правила поиска колонки, что у mapping.
+    const constants: Array<{ header: TemplateHeader; value: string | number }> = [];
+    for (const entry of input.constantValues ?? []) {
+      const found = lookupColumn(structure.headers, entry.column);
+      if (found.status !== 'ok') {
+        return refused(
+          found.status === 'ambiguous'
+            ? `Колонка шаблона «${entry.column}» (constantValues) подходит нескольким: ` +
+                `${found.candidates.join('; ')}. Назови точнее.`
+            : `Колонки шаблона «${entry.column}» (constantValues) нет в шапке.`,
+        );
+      }
+      const letter = found.header.letter;
+      if (
+        targets.some((header) => header.letter === letter) ||
+        constants.some((item) => item.header.letter === letter)
+      ) {
+        return refused(
+          `Колонка «${entry.column}» уже в mapping или constantValues: значение задано дважды.`,
+        );
+      }
+      constants.push({ header: found.header, value: entry.value });
     }
 
     // 2. Источник и его таблица (общий открыватель и разбор с кэшем из агента прайсов).
@@ -859,6 +952,42 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
           !isDeliberateSkip(rowNumber),
       );
     }
+    // Строки шапки среди данных (жалоба: headerRows=1 при шапке в 4 строки, одна строка шапки
+    // ушла в шаблон как товар): в начале диапазона строка с текстом заголовка в столбце названия,
+    // артикула или цены и без числа в столбце цены - шапка, а не товар.
+    const headerLikeTexts = (rowNumber: number): boolean => {
+      const row = table[rowNumber - 1] ?? [];
+      const watched = columns
+        .filter(
+          (item) =>
+            item.multiplier !== undefined ||
+            item.target.letter === nameLetter ||
+            item.target.letter === skuLetter,
+        )
+        .map((item) => ({ item, text: cellText(row[item.col]) }));
+      const looksHeader = (item: { col: number }, text: string): boolean => {
+        const normal = normalizedHeaderCell(text);
+        const own = normalizedHeaderCell(headers[item.col] ?? '');
+        return headerWordLike(normal) || (normal !== '' && normal === own);
+      };
+      // Заголовок с числом («РРЦ 2026», «Цена с 01.12») числом цены не считается.
+      const hasPrice = watched.some(
+        ({ item, text }) =>
+          item.multiplier !== undefined &&
+          text !== null &&
+          parsePrice(text) !== null &&
+          !looksHeader(item, text),
+      );
+      if (hasPrice) return false;
+      return watched.some(({ item, text }) => text !== null && looksHeader(item, text));
+    };
+    const headerRowsInData: number[] = [];
+    // Только если до диапазона в источнике не было строк с данными: у продолжения (firstRow
+    // в глубине прайса) шапки быть не может, товар «Марка...» без цены не должен пропасть.
+    let leadingRows = !Array.from(
+      { length: Math.max(0, firstRow - input.headerRows - 1) },
+      (_, i) => input.headerRows + 1 + i,
+    ).some(dataLike);
     const items: FillItem[] = [];
     const sourceRows: number[] = [];
     // Строки, где ни одна ячейка не разобрана как цена: в запись не идут, считаются не перенесёнными.
@@ -893,6 +1022,13 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       if (isServiceRow(filledValues)) {
         serviceRows.push(rowNumber);
         continue;
+      }
+      if (leadingRows && filledValues.length > 0) {
+        if (headerLikeTexts(rowNumber)) {
+          headerRowsInData.push(rowNumber);
+          continue;
+        }
+        leadingRows = false;
       }
       let nameText: string | undefined;
       let priced = false;
@@ -970,6 +1106,12 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       sourceRows.push(rowNumber);
       ordinal += 1;
     }
+    if (headerRowsInData.length > 0) {
+      warnings.push(
+        `Строки шапки не перенесены как товары: ${describeRows(headerRowsInData)} (headerRows=` +
+          `${input.headerRows} меньше, чем строк в шапке файла).`,
+      );
+    }
     if (serviceRows.length > 0) {
       warnings.push(
         `Служебные строки не перенесены (итоги, пустое название или нулевой артикул): ` +
@@ -1029,6 +1171,58 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       };
     }
 
+    // Одинаковые значения и «по цене» добавляются ячейками к каждой позиции: запись и проверки
+    // (списки, защита, чужие ячейки без overwrite) делает то же ядро, одним вызовом.
+    for (const item of items) {
+      for (const constant of constants) {
+        item.cells.push({ column: constant.header.text, value: constant.value });
+      }
+    }
+    if (input.priceRangeByCost) {
+      const rangeHeader = findHeader(structure.headers, 'price_range');
+      const priced = columns.filter((item) => item.multiplier !== undefined);
+      const costHeader = priced.find((item) => COST_HEADER.test(item.target.text))?.target;
+      // Без колонки «Стоимость» берётся цена поставщика: первая сопоставленная ценовая колонка.
+      const supplierHeader = costHeader === undefined ? priced[0]?.target : undefined;
+      const labels = rangeHeader?.allowedValues ?? [];
+      if (rangeHeader === undefined || labels.length === 0) {
+        warnings.push('Колонка «по цене» со списком значений не найдена: диапазон не проставлен.');
+      } else {
+        const numberAt = (item: FillItem, header: TemplateHeader | undefined): number | null => {
+          const value = item.cells.find((cell) => cell.column === header?.text)?.value;
+          return typeof value === 'number' ? value : null;
+        };
+        let noCost = 0;
+        let noInterval = 0;
+        for (const item of items) {
+          let cost = numberAt(item, costHeader);
+          if (cost === null && costHeader === undefined) {
+            const supplier = numberAt(item, supplierHeader);
+            const withVat = input.priceIncludesVat === true;
+            cost = supplier === null ? null : computeSiteCost(supplier, withVat);
+          }
+          if (cost === null) {
+            noCost += 1;
+            continue;
+          }
+          const choice = pickPriceRange(cost, labels);
+          if (choice.status === 'ok') {
+            item.cells.push({ column: rangeHeader.text, value: choice.value });
+          } else {
+            noInterval += 1;
+          }
+        }
+        if (noCost > 0) {
+          warnings.push(`По цене не заполнено: нет стоимости для ${noCost} строк.`);
+        }
+        if (noInterval > 0) {
+          warnings.push(
+            `По цене не заполнено: стоимость не попала в интервалы списка (${noInterval} строк).`,
+          );
+        }
+      }
+    }
+
     // 5. Запись общим ядром fillTemplateRows порциями ВНУТРИ кода: правила шаблона едины, а
     // продолжать за порциями модель не должна и сотрудника про «остальные» не спрашивает.
     const itemsWithWrites = new Set<number>();
@@ -1037,6 +1231,7 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
     const writtenBefore = new Set((await loadWorkbook(deps, input.workbookId)).record.written);
     const rowOfItem: Array<number | null> = [];
     const cellReasons = new Map<string, number>();
+    const notInListColumns = new Map<string, number>();
     let cellsWritten = 0;
     let revision: number | undefined;
     let nextFreeRow: number | undefined;
@@ -1066,7 +1261,18 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
         break;
       }
       const { output, detail } = result;
-      warnings.push(...output.warnings);
+      // Значение вне списка колонки даёт предупреждение на каждую строку: сводим до одного на
+      // колонку (число строк в тексте).
+      for (const warning of output.warnings) {
+        const listed = /^Строка \d+, «(.+?)»: «(.+?)» нет в списке файла/u.exec(warning);
+        if (listed?.[1] === undefined) warnings.push(warning);
+        else notInListColumns.set(listed[1], (notInListColumns.get(listed[1]) ?? 0) + 1);
+      }
+      for (const skip of detail.skips) {
+        if (skip.reason === 'not_in_list') {
+          notInListColumns.set(skip.column, (notInListColumns.get(skip.column) ?? 0) + 1);
+        }
+      }
       for (const index of detail.itemsWithWrites) itemsWithWrites.add(start + index);
       for (const skip of detail.skips) {
         const global = start + skip.itemIndex;
@@ -1089,6 +1295,12 @@ export const transferTemplateRows = defineTool<Input, Output, SiteExportDeps>({
       cellsWritten += output.written;
       revision = output.revision;
       nextFreeRow = output.nextFreeRow ?? nextFreeRow;
+    }
+    for (const [column, count] of notInListColumns) {
+      warnings.push(
+        `Колонка «${column}»: значение нет в списке файла (строк ${count}); не записано или ` +
+          'записано как назвал сотрудник, сайт может не принять.',
+      );
     }
     const skippedByReason = [...cellReasons.entries()]
       .sort(([, a], [, b]) => b - a)

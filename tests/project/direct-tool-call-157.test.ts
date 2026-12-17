@@ -244,6 +244,8 @@ describe('ход отдаёт код', () => {
       say('{}'),
       say('{"yes":true}'),
       say('{}'),
+      say('{"yes":true}'),
+      say('{}'),
     ]);
     await noteDiscoveryIntent(store, THREAD, 'для базы', NOW);
     const result = await scripted.runtime.run(scripted.spec, THREAD, 'для базы');
@@ -253,7 +255,7 @@ describe('ход отдаёт код', () => {
     // Извлечение и повтор страховки - только JSON-запросы без инструментов.
     // Порядок обёрток в процессе тестов зависит от файла: повтор либо снова извлекает, либо
     // сразу получает отказ хода - но к модели с инструментами не идёт никогда.
-    expect(scripted.gateway.requests.length).toBeLessThanOrEqual(4);
+    expect(scripted.gateway.requests.length).toBeLessThanOrEqual(6);
     for (const request of scripted.gateway.requests) expect(request.tools).toBeUndefined();
   });
 
