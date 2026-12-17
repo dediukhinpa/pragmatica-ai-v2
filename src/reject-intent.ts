@@ -30,6 +30,13 @@ const PATTERNS: readonly RegExp[] = [
   ),
   new RegExp(String.raw`^(?:убери|убрать|исключи|исключить|удали)\s+${NUMBERS}${TAIL}$`, 'iu'),
   new RegExp(String.raw`^кроме\s+${NUMBERS}${TAIL}$`, 'iu'),
+  // «1, 3, 5- у этих поставщиков нет вязаных изделий»: причина словами, без цифр и запятых
+  // (жалоба 11); «а у 2 есть» и прочие смешанные формы остаются модели.
+  new RegExp(
+    String.raw`^${NUMBERS}\s*[-–—]\s*у\s+(?:этих|данных)\s+поставщиков\s+нет\s+` +
+      String.raw`[\p{L}\s]+?${TAIL}$`,
+    'iu',
+  ),
 ];
 
 const MINUTES_PER_HOUR = 60;
