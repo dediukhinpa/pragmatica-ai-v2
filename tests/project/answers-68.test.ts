@@ -5,7 +5,11 @@ import { prepareCleanTemplate } from '../../src/agents/site-export/prepare-clean
 import { transferTemplateRows } from '../../src/agents/site-export/transfer-template-rows';
 import { buildTemplateWorld } from '../agents/site-template-support';
 import { codeOf } from '../../src/agents/order-calc/web-enrichment';
-import { failureOf, sameMaterialDetails } from '../../src/shortlist-web-details';
+import {
+  failureOf,
+  sameMaterialDetails,
+  scrubFailureMessage,
+} from '../../src/shortlist-web-details';
 import type { WebDetail } from '../../src/kit/domain/shortlist-web-details';
 
 /** Срочная правка 68: живой тест .66. Названия и тексты синтетические. */
@@ -43,6 +47,29 @@ describe('диагностика сбоя деталей из интернета
   });
 });
 
+describe('сообщение сбоя очищается и выпускается не для всех ошибок', () => {
+  test('телефоны, голые хосты и ссылки заменены', () => {
+    const phones = new DomainError('conflict', 'звонить +7 (495) 123-45-67 или 8 800 555 35 35');
+    expect(failureOf('site_page', phones).message).toBe('звонить <n> или <n>');
+    const host = new DomainError('conflict', 'ENOTFOUND shop.ru, затем shop.ru/catalog?x=1');
+    expect(failureOf('site_page', host).message).toBe('ENOTFOUND <host>, затем <host>');
+  });
+
+  test('чужая ошибка (JSON, схема) - без сообщения; сетевой код - с очищенным', () => {
+    const json = new SyntaxError('Unexpected token в {"name":"Иван","text":"заявка на кружки"}');
+    expect(failureOf('site_page', json)).toEqual({
+      code: 'SyntaxError',
+      op: 'site_page',
+      errorName: 'SyntaxError',
+    });
+    const network = Object.assign(new Error('getaddrinfo ENOTFOUND shop.ru'), {
+      code: 'ENOTFOUND',
+    });
+    expect(failureOf('site_page', network).message).toBe('getaddrinfo ENOTFOUND <host>');
+    expect(scrubFailureMessage('x'.repeat(500))).toHaveLength(160);
+  });
+});
+
 describe('цитаты с сайта сверяются по материалу позиции', () => {
   const products = ['кружки керамические'];
 
@@ -59,6 +86,19 @@ describe('цитаты с сайта сверяются по материалу 
       'Кружка керамическая 300 мл',
       'Кружка с логотипом в наличии',
     ]);
+  });
+
+  test('материал упаковки, хвоста и адреса цитату не скрывает', () => {
+    const quotes = [
+      'кружки с логотипом, подарочная коробка из дерева',
+      'Кружки в подарочной коробке из дерева',
+      'Склад: деревня Иваново, кружки керамические',
+    ];
+    const kept = sameMaterialDetails(quotes.map((quote) => detail('product', quote)), products);
+    expect(kept).toHaveLength(3);
+    // Материал самого товара, назван ли он после «из», по-прежнему скрывает цитату.
+    const plastic = detail('product', 'Кружка из пластика 300 мл');
+    expect(sameMaterialDetails([plastic], products)).toHaveLength(0);
   });
 
   test('несколько материалов в цитате, позиция без материала, условия заказа - остаются', () => {

@@ -1,6 +1,7 @@
 import {
   WEB_FETCH_RATE_LIMITED,
   WebSearchLimiter,
+  isDomainError,
   isWebSearchLimited,
   mapPool,
   registrableDomain,
@@ -242,25 +243,50 @@ interface Need {
 const FAILURE_MESSAGE_MAX_CHARS = 160;
 const FAILURE_URL = /(?:https?:\/\/|www\.)\S+/giu;
 const FAILURE_EMAIL = /[^\s@]+@[^\s@]+/gu;
+/** Цифровые группы с разделителями: телефоны, номера, даты. */
+const FAILURE_NUMBER_GROUP = /\+?\d[\d\s().-]{5,}\d/gu;
 const FAILURE_DIGITS = /\d{4,}/gu;
+/** Голый хост с путём: «shop.ru/catalog?x=1», «ENOTFOUND shop.ru». */
+const FAILURE_HOST = /[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*\.[a-z]{2,}(?:\/\S*)?/giu;
+/** Известные сетевые коды сбоя: у них сообщение платформы или рантайма без текстов клиента. */
+const NETWORK_ERROR_CODES: ReadonlySet<string> = new Set([
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'ETIMEDOUT',
+  'EAI_AGAIN',
+  'EPIPE',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+
+/** Сообщение сбоя разрешено к записи: доменная ошибка или известный сетевой код. */
+function messageAllowed(error: unknown): error is Error {
+  if (isDomainError(error)) return true;
+  const code = (error as { code?: unknown } | null)?.code;
+  return error instanceof Error && typeof code === 'string' && NETWORK_ERROR_CODES.has(code);
+}
+
+/** Сообщение без адресов, хостов, почты и цифровых групп, не длиннее предела. */
+export function scrubFailureMessage(message: string): string {
+  return message
+    .replace(FAILURE_URL, '<url>')
+    .replace(FAILURE_EMAIL, '<email>')
+    .replace(FAILURE_NUMBER_GROUP, '<n>')
+    .replace(FAILURE_HOST, '<host>')
+    .replace(FAILURE_DIGITS, '<n>')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, FAILURE_MESSAGE_MAX_CHARS);
+}
 
 /**
  * Поля события «детали из интернета не получены»: код ошибки (у доменной - её код, а не имя
- * класса), операция, имя класса и сообщение без адресов, почты и длинных чисел (текстов заявки
- * и клиентов там быть не должно). По ним видно, что именно бросило чтение: лимит, транспорт,
- * разбор или отказ платформы.
+ * класса), операция и имя класса. Сообщение - только у доменной ошибки и известных сетевых
+ * кодов и всегда очищенное: в чужих ошибках (разбор JSON, схема) бывает текст страницы или
+ * заявки.
  */
 export function failureOf(operation: string, error: unknown): Record<string, string> {
-  const message =
-    error instanceof Error
-      ? error.message
-          .replace(FAILURE_URL, '<url>')
-          .replace(FAILURE_EMAIL, '<email>')
-          .replace(FAILURE_DIGITS, '<n>')
-          .replace(/\s+/gu, ' ')
-          .trim()
-          .slice(0, FAILURE_MESSAGE_MAX_CHARS)
-      : '';
+  const message = messageAllowed(error) ? scrubFailureMessage(error.message) : '';
   return {
     code: codeOf(error),
     op: operation,
@@ -277,11 +303,33 @@ const PRODUCT_QUOTE_KINDS: ReadonlySet<WebDetail['kind']> = new Set([
   'product',
 ]);
 
+/** Слова, которые только начинаются как материал: «деревня» - не дерево. */
+const NOT_MATERIAL_WORDS = /^деревн/u;
+/** Первая часть цитаты: до запятой, точки с запятой, точки, двоеточия, скобки или тире. */
+const QUOTE_HEAD = /^[^,;.:(–—]*/u;
+/** Предлоги, после которых идёт упаковка, адрес или хвост, а не материал самого товара. */
+const TAIL_PREPOSITION = /\s(?:в|на|для|с|со|при|без|по|к|у|от)\s/u;
+
 /**
- * Цитаты о товаре без тех, где назван другой материал, чем в позиции («керамические кружки»,
- * а цитата про пластиковые): такая цитата не про заявленный товар (страница сайта описывает
- * много товаров). Цитата без материала, с несколькими материалами или позиция без материала
- * остаются: сомнение - показать. Условия заказа и срок сверке не подлежат.
+ * Часть цитаты, где материал относится к самому товару: начало до запятой и до предлога
+ * («кружки в коробке из дерева» - материал упаковки). «Из» не режет: «кружка из пластика».
+ */
+function productHeadOf(quote: string): string {
+  const head = (QUOTE_HEAD.exec(quote.toLowerCase())?.[0] ?? '').trim();
+  const cut = TAIL_PREPOSITION.exec(` ${head} `);
+  const own = cut === null ? head : ` ${head} `.slice(0, cut.index).trim();
+  return own
+    .split(/\s+/u)
+    .filter((word) => !NOT_MATERIAL_WORDS.test(word))
+    .join(' ');
+}
+
+/**
+ * Цитаты о товаре без тех, где название товара называет другой материал, чем в позиции
+ * («керамические кружки», а цитата «Кружка пластиковая 300 мл»). Материал ищется только в начале
+ * цитаты, где назван сам товар; упаковка («коробка из дерева»), адрес, хвост после запятой или
+ * предлога и слова вроде «деревня» не в счёт. Несколько материалов, позиция без материала и
+ * условия заказа тоже остаются: при любом сомнении цитата показывается.
  */
 export function sameMaterialDetails(
   details: readonly WebDetail[],
@@ -291,7 +339,7 @@ export function sameMaterialDetails(
   return details.filter(
     (detail) =>
       !PRODUCT_QUOTE_KINDS.has(detail.kind) ||
-      !products.every((product) => otherMaterial(product, detail.quote)),
+      !products.every((product) => otherMaterial(product, productHeadOf(detail.quote))),
   );
 }
 
