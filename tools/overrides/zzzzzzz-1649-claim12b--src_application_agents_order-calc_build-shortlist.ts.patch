@@ -1,0 +1,18 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -605,7 +605,14 @@
+ /** Слова сотрудника «из Битрикса», «из Битрикс24», «из CRM» в позициях заявки. */
+ const BITRIX_ONLY_WORDS = /(?:из|в)\s+(?:битрикс|bitrix|crm)/iu;
+ 
+-function requestAsksBitrix(request: PurchaseRequest | null | undefined): boolean {
++interface AskedItem {
++  name: string;
++  requirements?: string | undefined;
++}
++
++function requestAsksBitrix(
++  request: { items: readonly AskedItem[] } | null | undefined,
++): boolean {
+   return (request?.items ?? []).some((item) =>
+     BITRIX_ONLY_WORDS.test(`${item.name} ${item.requirements ?? ''}`),
+   );

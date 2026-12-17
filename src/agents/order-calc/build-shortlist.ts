@@ -394,7 +394,9 @@ export const buildShortlist = defineTool<
     );
     // Задача 201: «только из Битрикса» - кандидаты без связи с компанией отбрасываются до слияния
     // (иначе места шорт-листа заняли бы поставщики вне Битрикса). Названные сотрудником остаются.
-    const scoped = input.bitrixOnly === true ? await keepBitrixCandidates(deps, results) : undefined;
+    // Жалоба 12: «из Битрикса» в тексте заявки включает фильтр и без флага от модели.
+    const bitrixOnly = input.bitrixOnly === true || requestAsksBitrix(request);
+    const scoped = bitrixOnly ? await keepBitrixCandidates(deps, results) : undefined;
     // Поля формы нужны до слияния: «обязательно в X» из них задаёт локацию (order/2466).
     const completeness = await loadCompleteness(deps, input.requestId);
     const place = shortlistPlaceOf(
@@ -628,6 +630,22 @@ export const buildShortlist = defineTool<
  * Битрикс24. Карточки читаются пачкой; сбой чтения - не отбрасывать всё молча, а оставить список
  * как есть с честным замечанием. Кандидаты без id базы (интернет, канал) отбрасываются.
  */
+/** Слова сотрудника «из Битрикса», «из Битрикс24», «из CRM» в позициях заявки. */
+const BITRIX_ONLY_WORDS = /(?:из|в)\s+(?:битрикс|bitrix|crm)/iu;
+
+interface AskedItem {
+  name: string;
+  requirements?: string | undefined;
+}
+
+function requestAsksBitrix(
+  request: { items: readonly AskedItem[] } | null | undefined,
+): boolean {
+  return (request?.items ?? []).some((item) =>
+    BITRIX_ONLY_WORDS.test(`${item.name} ${item.requirements ?? ''}`),
+  );
+}
+
 async function keepBitrixCandidates(
   deps: OrderCalcDeps,
   results: readonly SourceResult[],
