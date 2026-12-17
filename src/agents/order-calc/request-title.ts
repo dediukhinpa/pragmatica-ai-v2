@@ -325,8 +325,11 @@ export async function resolveRequestRef(
   // Несколько заявок с таким названием: сотрудник говорит про ту, чей шорт-лист показан
   // последним, - активную в треде. Переспрашивать «какая заявка» нужно, только если активной
   // среди подходящих нет; явная дата в ссылке («от 23.11») выбирает заявку выше.
-  const active = await activeRequestId(deps, threadId);
-  if (active !== null && matches.some((entry) => entry.requestId === active)) return active;
+  // Точная подпись или дата в ссылке - явный выбор сотрудника: активная заявка его не заменяет.
+  if (exactLabel.length === 0 && !DATE_SUFFIX.test(text)) {
+    const active = await activeRequestId(deps, threadId);
+    if (active !== null && matches.some((entry) => entry.requestId === active)) return active;
+  }
   const shown = matches
     .slice(0, AMBIGUOUS_LISTED_MAX)
     .map((entry) => `«${labels.get(entry.requestId) ?? entry.title}»`)

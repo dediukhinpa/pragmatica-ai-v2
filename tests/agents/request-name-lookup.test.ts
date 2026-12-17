@@ -63,6 +63,15 @@ describe('заявка документа ищется по названию', (
     expect(message).not.toContain('req-');
   });
 
+  test('одинаковые названия и дата в ссылке: активная заявка не выбирается, вопрос', async () => {
+    await save('пледы', 'Плед красный');
+    await save('пледы', 'Плед синий');
+    const error = await documentTool
+      .resolveInput?.({ requestId: 'пледы от 23.11' }, deps, THREAD)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(DomainError);
+  });
+
   test('нет совпадений: понятное сообщение, а не чужая активная заявка', async () => {
     await save('пледы', 'Плед');
     const error = await documentTool

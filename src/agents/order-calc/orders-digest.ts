@@ -99,12 +99,26 @@ export interface OrdersDigestOptions {
 interface DigestOrder {
   progress: OrderProgress;
   threadId: string;
+  /**
+   * Треды, в которых сотрудник мог выключить сводку по заявке: адресат, тред менеджера
+   * шорт-листа и менеджер по умолчанию. Признак пишется по треду хода (`context.threadId`), а
+   * адресат берётся по владельцу работы - они могут разойтись, поэтому смотрим все.
+   */
+  switchThreads: string[];
   /** Дней с первой подготовки/отправки запроса. */
   ageDays: number;
   /** Старше предела: в сводке отдельным блоком старых заказов. */
   stale: boolean;
   /** Ящик владельца недоступен: письма могли не прочитаться. */
   mailboxIssue?: MailboxIssue;
+}
+
+/** Сводка выключена хотя бы в одном из тредов. */
+async function anyDigestOff(deps: OrderCalcDeps, threads: string[]): Promise<boolean> {
+  for (const thread of threads) {
+    if (await isDigestOff(deps, thread)) return true;
+  }
+  return false;
 }
 
 /** Код ошибки для журнала: код доменной ошибки или `unexpected` (без текста и адресов). */
@@ -245,6 +259,7 @@ async function buildOrders(
       UNKNOWN_SUPPLIER_NAME,
     );
     const proposal = await loadProposal(deps, record.requestId);
+    const recipient = await orderRecipient(deps, record.requestId, proposal);
     const mailboxIssue = unreadable.get(record.mailboxOwnerId);
     const ageDays =
       progress.firstSentAt === undefined
@@ -252,7 +267,10 @@ async function buildOrders(
         : daysSince(progress.firstSentAt, now, options.timezone);
     orders.push({
       progress,
-      threadId: await orderRecipient(deps, record.requestId, proposal),
+      threadId: recipient,
+      switchThreads: [
+        ...new Set([recipient, proposal?.managerThreadId, deps.managerThreadId]),
+      ].filter((thread): thread is string => thread !== undefined && thread !== ''),
       ageDays,
       stale: ageDays > options.openMaxDays,
       ...(mailboxIssue === undefined ? {} : { mailboxIssue }),
@@ -509,7 +527,8 @@ export async function runOrdersDigest(
   for (const [threadId, threadOrders] of [...byThread].sort(([a], [b]) => a.localeCompare(b))) {
     try {
       // Сотрудник отказался от сводки (setDigestEnabled): тред пропускается, остальным идёт.
-      if (await isDigestOff(deps, threadId)) {
+      const candidates = new Set(threadOrders.flatMap((order) => order.switchThreads));
+      if (await anyDigestOff(deps, [...candidates])) {
         skippedOff += 1;
         continue;
       }
