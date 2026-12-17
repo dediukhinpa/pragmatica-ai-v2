@@ -2180,8 +2180,12 @@ measure() {
     -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
     -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro" \
     -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
+    -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
     -v "$SRC/src/agents/order-calc/find-supplier-files.ts:/app/project/src/agents/order-calc/find-supplier-files.ts:ro" \
     -v "$SRC/src/adapters/knowledge-search.ts:/app/project/src/adapters/knowledge-search.ts:ro" \
+    -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \
+    -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
     -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
     -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
@@ -2536,7 +2540,9 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
   -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
   -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
+  -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
   -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/shortlist-model-comparer.ts:/app/project/src/kit/adapters/litellm/shortlist-model-comparer.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
@@ -2646,8 +2652,12 @@ measure() {
     -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
     -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro" \
     -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
+    -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
     -v "$SRC/src/agents/order-calc/find-supplier-files.ts:/app/project/src/agents/order-calc/find-supplier-files.ts:ro" \
     -v "$SRC/src/adapters/knowledge-search.ts:/app/project/src/adapters/knowledge-search.ts:ro" \
+    -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \
+    -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
     -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
     -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
@@ -3067,8 +3077,12 @@ MOUNTS=(
   -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro"
   -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro"
   -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
+  -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
   -v "$SRC/src/agents/order-calc/find-supplier-files.ts:/app/project/src/agents/order-calc/find-supplier-files.ts:ro" \
   -v "$SRC/src/adapters/knowledge-search.ts:/app/project/src/adapters/knowledge-search.ts:ro" \
+  -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \
+  -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
   -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
   -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro"
   -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro"
