@@ -475,6 +475,9 @@ def decode_docx(content_base64: str) -> bytes:
 PDF_MAGIC = b"%PDF-"
 ERR_NOT_PDF = "unsupported_format"
 ERR_PDF_UNREADABLE = "conversion_failed"
+ERR_CROPS_TOO_LARGE = "crops_too_large"
+# Коды отказов вырезки из контракта: остальные причины PdfLayoutError - `bad_request`.
+CROP_REFUSAL_CODES = (ERR_PDF_UNREADABLE, ERR_CROPS_TOO_LARGE)
 
 
 def _require_pdf(data: bytes) -> None:
@@ -505,8 +508,10 @@ def crop_response(
             image_format=image_format,
         )
     except PdfLayoutError as exc:
-        unreadable = exc.args[0] == ERR_PDF_UNREADABLE
-        code = ERR_PDF_UNREADABLE if unreadable else ERR_BAD_REQUEST
+        # Код отказа модуля уходит как есть, если он из контракта; остальное - плохой запрос.
+        code = str(exc.args[0]) if exc.args else ERR_BAD_REQUEST
+        if code not in CROP_REFUSAL_CODES:
+            code = ERR_BAD_REQUEST
         raise AmendError(code, str(exc)) from exc
     return {
         "crops": [

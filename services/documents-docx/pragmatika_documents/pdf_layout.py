@@ -26,6 +26,8 @@ MAX_IMAGES_PER_PAGE = 100
 MAX_LINE_CHARS = 300
 MAX_REGIONS = 400
 MAX_CROP_BYTES_TOTAL = 40 * 1024 * 1024
+# Пикселей в одной вырезке до рендера: выше dpi понижается, ниже MIN_DPI область отклоняется.
+MAX_CROP_PIXELS = 25_000_000
 # Разрешение вырезки: не выше родного разрешения картинки под областью, в этих пределах.
 MIN_DPI = 72
 MAX_DPI = 300
@@ -217,6 +219,11 @@ def pdf_crop(
     return crops
 
 
+def _pixels(width_pt: float, height_pt: float, dpi: int) -> float:
+    scale = dpi / POINTS_PER_INCH
+    return width_pt * scale * height_pt * scale
+
+
 def _one(pdf: pdfplumber.PDF, region: Region, trim: bool, image_format: str) -> Crop:
     if not 1 <= region.page <= len(pdf.pages):
         return Crop(region.region_id, "failed", reason="page_out_of_range")
@@ -228,6 +235,12 @@ def _one(pdf: pdfplumber.PDF, region: Region, trim: bool, image_format: str) -> 
     box = (x0, top, x1, bottom)
     try:
         dpi = _native_dpi(page, box)
+        # Пикселей по площади области: огромная страница не должна рендериться в гигантский растр.
+        width_pt, height_pt = x1 - x0, bottom - top
+        while dpi > MIN_DPI and _pixels(width_pt, height_pt, dpi) > MAX_CROP_PIXELS:
+            dpi = max(MIN_DPI, int(dpi * 0.8))
+        if _pixels(width_pt, height_pt, dpi) > MAX_CROP_PIXELS:
+            return Crop(region.region_id, "failed", reason="region_too_large")
         rendered = page.crop(box).to_image(resolution=dpi).original.convert("RGB")
         if trim:
             rendered = trim_light_margins(rendered)
