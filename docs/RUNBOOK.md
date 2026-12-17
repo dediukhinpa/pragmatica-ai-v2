@@ -2431,6 +2431,7 @@ measure() {
     -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro" \
     -v "$SRC/src/site-photo.ts:/app/project/src/site-photo.ts:ro" \
     -v "$SRC/src/agents/prices/intake-tools.ts:/app/project/src/agents/prices/intake-tools.ts:ro" \
+    -v "$SRC/src/agents/prices/price-edit-source.ts:/app/project/src/agents/prices/price-edit-source.ts:ro" \
     -v "$SRC/src/agents/prices/price-sources.ts:/app/project/src/agents/prices/price-sources.ts:ro" \
     -v "$SRC/src/agents/prices/prompt.ts:/app/project/src/agents/prices/prompt.ts:ro" \
     -v "$SRC/src/agents/site-export/batch-limit.ts:/app/project/src/agents/site-export/batch-limit.ts:ro" \
@@ -2912,6 +2913,7 @@ measure() {
     -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro" \
     -v "$SRC/src/site-photo.ts:/app/project/src/site-photo.ts:ro" \
     -v "$SRC/src/agents/prices/intake-tools.ts:/app/project/src/agents/prices/intake-tools.ts:ro" \
+    -v "$SRC/src/agents/prices/price-edit-source.ts:/app/project/src/agents/prices/price-edit-source.ts:ro" \
     -v "$SRC/src/agents/prices/price-sources.ts:/app/project/src/agents/prices/price-sources.ts:ro" \
     -v "$SRC/src/agents/prices/prompt.ts:/app/project/src/agents/prices/prompt.ts:ro" \
     -v "$SRC/src/agents/site-export/batch-limit.ts:/app/project/src/agents/site-export/batch-limit.ts:ro" \
@@ -3346,6 +3348,7 @@ MOUNTS=(
   -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro"
   -v "$SRC/src/site-photo.ts:/app/project/src/site-photo.ts:ro"
   -v "$SRC/src/agents/prices/intake-tools.ts:/app/project/src/agents/prices/intake-tools.ts:ro"
+  -v "$SRC/src/agents/prices/price-edit-source.ts:/app/project/src/agents/prices/price-edit-source.ts:ro"
   -v "$SRC/src/agents/prices/price-sources.ts:/app/project/src/agents/prices/price-sources.ts:ro"
   -v "$SRC/src/agents/prices/prompt.ts:/app/project/src/agents/prices/prompt.ts:ro"
   -v "$SRC/src/agents/site-export/batch-limit.ts:/app/project/src/agents/site-export/batch-limit.ts:ro"
