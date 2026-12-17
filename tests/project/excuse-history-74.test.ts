@@ -21,6 +21,21 @@ const isExcuse = (text: string): boolean => /уже собран/u.test(text);
 const msg = (role: 'user' | 'assistant', content: string) => ({ role, content });
 
 describe('dropExcuseReplies', () => {
+  test('отговорка на 540 знаков скрыта, короткий настоящий список с заголовком нет', () => {
+    const wordy = `Шорт-лист уже собран и показан в этом диалоге. ${'Это заявка. '.repeat(40)}`;
+    const real = `Шорт-лист поставщиков (уже собран выше): 1. Вязаный мир.`;
+    expect(wordy.length).toBeGreaterThan(400);
+    expect(wordy.length).toBeLessThan(700);
+    const history = [
+      msg('user', ASK), msg('assistant', wordy),
+      msg('user', ASK), msg('assistant', real),
+      msg('user', 'что с заявкой?'),
+    ];
+    expect(dropExcuseReplies(history, isExcuse)).toEqual([
+      msg('user', ASK), msg('assistant', real), msg('user', 'что с заявкой?'),
+    ]);
+  });
+
   test('отговорка и копия просьбы перед ней убираются, список остаётся', () => {
     const history = [
       msg('user', ASK), msg('assistant', LIST),

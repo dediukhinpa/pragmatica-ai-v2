@@ -333,7 +333,10 @@ function activeTurn(threadId: string): DirectTurn | undefined {
 }
 
 /** Самый длинный ответ бота, который считается отговоркой (настоящие ответы длиннее или иные). */
-const EXCUSE_MAX_CHARS = 400;
+const EXCUSE_MAX_CHARS = 700;
+
+/** Заголовок настоящего списка: ответ с ним отговоркой не считается (список от 977 знаков). */
+const REAL_LIST_HEADER = 'Шорт-лист поставщиков';
 
 let excuseMatcher: ((text: string) => boolean) | undefined;
 
@@ -365,6 +368,7 @@ export function dropExcuseReplies(
       message.role === 'assistant' &&
       (message.toolCalls ?? []).length === 0 &&
       message.content.length <= EXCUSE_MAX_CHARS &&
+      !message.content.includes(REAL_LIST_HEADER) &&
       isExcuse(message.content);
     if (!isReply || asked.role !== 'user') continue;
     drop.add(at);
