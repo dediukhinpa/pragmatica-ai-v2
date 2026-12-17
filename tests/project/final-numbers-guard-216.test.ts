@@ -4,6 +4,7 @@ import { defineTool, type AgentDeclaration, type AnyToolDefinition } from '@busi
 import { callTool, say, scriptedRuntime } from '@business-ai/testing';
 import {
   FINAL_NUMBERS_REPLACED_EVENT,
+  NOT_MOVED_SILENT_EVENT,
   configureFinalNumbersGuard,
   guardedStream,
   mismatchOf,
@@ -48,11 +49,12 @@ const transfer = defineTool<{ id: string }, { status: string }, unknown>({
   outputSchema: z.object({ status: z.string() }),
   async execute(input) {
     noteWorkbook(THREAD, BOOK);
-    noteTransfer(BOOK, { ...RESULT.current, input });
+    noteTransfer(BOOK, { ...(RESULT.queue.shift() ?? RESULT.current), input });
     return { status: 'ok' };
   },
 });
-const RESULT: { current: Record<string, unknown> } = {
+const RESULT: { current: Record<string, unknown>; queue: Array<Record<string, unknown>> } = {
+  queue: [],
   current: { rowsRead: 20, rowsTransferred: 20, rowsNotTransferred: 0 },
 };
 const declaration: AgentDeclaration = {
@@ -67,6 +69,7 @@ beforeEach(() => {
   entries = [];
   resetTransferTally();
   RESULT.current = { rowsRead: 20, rowsTransferred: 20, rowsNotTransferred: 0 };
+  RESULT.queue = [];
   configureFinalNumbersGuard({
     enabled: true,
     agentId: AGENT_ID,
@@ -411,5 +414,72 @@ describe('сводка кода несёт факт выдачи файла и �
     ]);
     const result = await runtime.run(spec, THREAD, 'перенеси');
     expect(result.output).toBe('Перенесено 20 из 20 строк источника, пропусков нет.');
+  });
+});
+
+describe('неполный перенос при молчании модели (бой start_on_examples)', () => {
+  const PARTIAL = {
+    rowsRead: 20,
+    rowsTransferred: 17,
+    rowsNotTransferred: 3,
+    notTransferredByReason: [{ reason: 'cell_not_empty', count: 3 }],
+  };
+  const FULL = { rowsRead: 3, rowsTransferred: 3, rowsNotTransferred: 0 };
+  const SILENT = 'Готово. Файл отправлен.';
+  const NOTE =
+    'Внимание: не перенесено 3 из 20 строк источника: ячейки строки шаблона уже заняты.';
+  const script = (text: string, queue: Array<Record<string, unknown>> = [PARTIAL]) => {
+    RESULT.queue = [...queue];
+    return scriptedRuntime(declaration, {}, [
+      ...queue.map((_, index) => callTool(`c${index}`, 'transferTemplateRows', { id: BOOK })),
+      say(text),
+    ]);
+  };
+
+  test('run: «Готово. Файл отправлен.» при 17 из 20 - текст цел, абзац дописан', async () => {
+    const { runtime, spec } = script(SILENT);
+    const result = await runtime.run(spec, THREAD, 'перенеси');
+    expect(result.output).toBe(`${SILENT}\n\n${NOTE}`);
+    expect(entries.map((entry) => entry.event)).toEqual([NOT_MOVED_SILENT_EVENT]);
+  });
+
+  test('stream: то же, итог в done и в дельте', async () => {
+    const { runtime, spec } = script(SILENT);
+    let done = '';
+    const deltas: string[] = [];
+    for await (const event of runtime.stream(spec, THREAD, 'перенеси')) {
+      if (event.type === 'text_delta') deltas.push(event.text);
+      if (event.type === 'done') done = event.result.output;
+    }
+    expect(done).toBe(`${SILENT}\n\n${NOTE}`);
+    expect(deltas.join('')).toContain('Внимание: не перенесено 3 из 20');
+  });
+
+  test('честный ответ модели про 3 пропуска не меняется', async () => {
+    const honest = 'Перенесено 17 из 20. Не перенесено 3 строки, ячейки в шаблоне заняты.';
+    const { runtime, spec } = script(honest);
+    const result = await runtime.run(spec, THREAD, 'перенеси');
+    expect(result.output).toBe(honest);
+    expect(entries).toHaveLength(0);
+  });
+
+  test('20 из 20: текст не тронут', async () => {
+    const { runtime, spec } = script(SILENT, [{ rowsRead: 20, rowsTransferred: 20 }]);
+    const result = await runtime.run(spec, THREAD, 'перенеси');
+    expect(result.output).toBe(SILENT);
+  });
+
+  test('повтор дописал недостающие: последний вызов полный - абзаца нет', async () => {
+    const { runtime, spec } = script(SILENT, [PARTIAL, FULL]);
+    const result = await runtime.run(spec, THREAD, 'перенеси');
+    expect(result.output).toBe(SILENT);
+    expect(entries).toHaveLength(0);
+  });
+
+  test('сводка кода при расхождении чисел не дублируется абзацем', async () => {
+    const { runtime, spec } = script('Готово. Перенесено 25 из 30 строк.');
+    const result = await runtime.run(spec, THREAD, 'перенеси');
+    expect(result.output).toContain('Перенесено 17 из 20');
+    expect(result.output).not.toContain('Внимание');
   });
 });

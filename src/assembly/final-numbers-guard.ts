@@ -230,6 +230,36 @@ function covers(spec: AgentRunSpec, options: AgentRunOptions | undefined): boole
   );
 }
 
+/** Событие журнала: итог модели молчит о не перенесённых строках, код дописал абзац. */
+export const NOT_MOVED_SILENT_EVENT = 'not_moved_silent';
+
+/** Причины переноса словами для сотрудника; неизвестный код не показывается. */
+const REASON_WORDS: Readonly<Record<string, string>> = {
+  cell_not_empty: 'ячейки строки шаблона уже заняты',
+  not_written: 'ячейки не удалось записать',
+  not_attempted: 'перенос остановился раньше этой строки',
+  not_a_price: 'значение не распознано как цена',
+};
+
+function reasonWords(codes: readonly string[]): string {
+  const words = codes.flatMap((code) => {
+    const known = REASON_WORDS[code];
+    if (known !== undefined) return [known];
+    return /[а-яё]/iu.test(code) ? [code] : [];
+  });
+  return words.length === 0 ? '' : `: ${[...new Set(words)].join('; ')}`;
+}
+
+/** Модель уже сказала, что часть не перенесена: отрицание переноса и верное число рядом. */
+function saysNotMoved(text: string, notMoved: number): boolean {
+  const negation = new RegExp(NOT_MOVED, 'iu');
+  return sentencesOf(text).some(
+    (sentence) =>
+      negation.test(sentence) &&
+      (sentence.match(new RegExp(NUMBER, 'gu')) ?? []).some((value) => toInt(value) === notMoved),
+  );
+}
+
 /** Итог хода с проверкой: при расхождении с книгой вместо текста модели - сводка кода. */
 async function checked(
   spec: AgentRunSpec,
@@ -247,7 +277,22 @@ async function checked(
     const rows = await current.bookRows?.(threadId).catch(() => null);
     const bookRows = rows ?? null;
     const kind = mismatchOf(result.output, tally, sinceSeq, bookRows);
-    if (kind === undefined) return result;
+    if (kind === undefined) {
+      // Текст цел; если последний вызов хода оставил не перенесённые строки, а модель об
+      // этом молчит (бой start_on_examples: «Готово. Файл отправлен.» при 17 из 20), код
+      // дописывает абзац. При сомнении дописывает: повтор лучше молчания.
+      const last = (tally.calls ?? []).filter((call) => call.seq > sinceSeq).at(-1);
+      if (last === undefined || last.notTransferred <= 0) return result;
+      if (saysNotMoved(result.output, last.notTransferred)) return result;
+      current.log?.(NOT_MOVED_SILENT_EVENT, {
+        agent: spec.id,
+        notTransferred: last.notTransferred,
+      });
+      const note =
+        `Внимание: не перенесено ${last.notTransferred} из ${last.rowsRead} строк источника` +
+        `${reasonWords(last.reasons ?? [])}.`;
+      return { ...result, output: `${result.output.trimEnd()}\n\n${note}` };
+    }
     current.log?.(FINAL_NUMBERS_REPLACED_EVENT, { agent: spec.id, kind });
     const sent = id === undefined ? undefined : lastSendOf(id, sinceSeq);
     return { ...result, output: `${summaryOf(tally, bookRows)}${sentNote(sent?.warnings)}` };

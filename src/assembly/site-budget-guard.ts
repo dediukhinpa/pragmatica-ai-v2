@@ -44,6 +44,8 @@ export interface TransferCall {
   rowsRead: number;
   transferred: number;
   notTransferred: number;
+  /** Причины, по которым строки вызова не перенесены (коды кода переноса). */
+  reasons?: string[];
   /** Перенос не дошёл до конца (есть `nextRow` или статус incomplete): знаменатель неполный. */
   open: boolean;
 }
@@ -58,9 +60,12 @@ export function transferSeq(): number {
   return callSeq;
 }
 
-function reasonsOf(row: Record<string, unknown>): string[] {
+function reasonsOf(
+  row: Record<string, unknown>,
+  keys: readonly string[] = ['notTransferredByReason', 'skippedByReason'],
+): string[] {
   const found: string[] = [];
-  for (const key of ['notTransferredByReason', 'skippedByReason']) {
+  for (const key of keys) {
     const list = row[key];
     if (!Array.isArray(list)) continue;
     for (const entry of list) {
@@ -137,6 +142,7 @@ export function noteTransfer(workbookId: string, result: unknown): void {
       rowsRead: numberOf(row['rowsRead']),
       transferred: numberOf(row['rowsTransferred']),
       notTransferred: numberOf(row['rowsNotTransferred']),
+      reasons: reasonsOf(row, ['notTransferredByReason']),
       open: row['nextRow'] !== undefined || row['status'] === 'incomplete',
     },
   ].slice(-MAX_CALLS_KEPT);
