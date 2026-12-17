@@ -238,6 +238,37 @@ interface Need {
   article?: number | undefined;
 }
 
+/** Самое длинное сообщение сбоя в журнале (знаки). */
+const FAILURE_MESSAGE_MAX_CHARS = 160;
+const FAILURE_URL = /(?:https?:\/\/|www\.)\S+/giu;
+const FAILURE_EMAIL = /[^\s@]+@[^\s@]+/gu;
+const FAILURE_DIGITS = /\d{4,}/gu;
+
+/**
+ * Поля события «детали из интернета не получены»: код ошибки (у доменной - её код, а не имя
+ * класса), операция, имя класса и сообщение без адресов, почты и длинных чисел (текстов заявки
+ * и клиентов там быть не должно). По ним видно, что именно бросило чтение: лимит, транспорт,
+ * разбор или отказ платформы.
+ */
+export function failureOf(operation: string, error: unknown): Record<string, string> {
+  const message =
+    error instanceof Error
+      ? error.message
+          .replace(FAILURE_URL, '<url>')
+          .replace(FAILURE_EMAIL, '<email>')
+          .replace(FAILURE_DIGITS, '<n>')
+          .replace(/\s+/gu, ' ')
+          .trim()
+          .slice(0, FAILURE_MESSAGE_MAX_CHARS)
+      : '';
+  return {
+    code: codeOf(error),
+    op: operation,
+    errorName: error instanceof Error ? error.name : 'unexpected',
+    ...(message === '' ? {} : { message }),
+  };
+}
+
 /** Виды цитат о самом товаре: к ним применяется сверка материала с позицией заявки. */
 const PRODUCT_QUOTE_KINDS: ReadonlySet<WebDetail['kind']> = new Set([
   'stock',
@@ -535,7 +566,7 @@ async function readLinkedCards(
     }
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
-    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    deps.log?.('shortlist_web_details_failed', failureOf('site_cards', error));
   } finally {
     clearTimeout(timeout);
   }
@@ -803,7 +834,7 @@ async function innsOf(
     const cards = await deps.suppliers.getCards(ids);
     return new Map(cards.flatMap((card) => (card.inn === undefined ? [] : [[card.id, card.inn]])));
   } catch (error) {
-    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    deps.log?.('shortlist_web_details_failed', failureOf('inns', error));
     return new Map();
   }
 }
@@ -860,7 +891,7 @@ async function readOwnPages(run: Run, host: string, own: OwnSite): Promise<WebPa
     return [];
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
-    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    deps.log?.('shortlist_web_details_failed', failureOf('site_page', error));
     return [];
   }
 }
@@ -894,7 +925,7 @@ async function readOwnPagesBy(
     return pages;
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
-    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    deps.log?.('shortlist_web_details_failed', failureOf('site_scheme', error));
     return [];
   } finally {
     clearTimeout(timeout);
@@ -945,7 +976,7 @@ async function readLead(run: Run, host: string, entry: ShortlistEntry): Promise<
     return result;
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
-    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    deps.log?.('shortlist_web_details_failed', failureOf('lead_site', error));
     return { status: 'limited', found: [], pages: 0 };
   } finally {
     clearTimeout(timeout);
@@ -1028,7 +1059,7 @@ async function searchOnSite(
       siteSearches.left = 0;
       onLimited();
     }
-    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    deps.log?.('shortlist_web_details_failed', failureOf('site_search', error));
     return [];
   }
 }
@@ -1099,7 +1130,7 @@ async function findOnSite(
     }
   } catch (error) {
     if (context.signal?.aborted === true) throw error;
-    deps.log?.('shortlist_web_details_failed', { code: codeOf(error) });
+    deps.log?.('shortlist_web_details_failed', failureOf('site_details', error));
   } finally {
     clearTimeout(timeout);
     if (site.limited) onLimited();

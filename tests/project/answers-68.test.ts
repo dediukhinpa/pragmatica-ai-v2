@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { DomainError } from '@business-ai/core';
+import type { DocumentParser } from '@business-ai/core';
+import { prepareCleanTemplate } from '../../src/agents/site-export/prepare-clean-template';
+import { transferTemplateRows } from '../../src/agents/site-export/transfer-template-rows';
+import { buildTemplateWorld } from '../agents/site-template-support';
 import { codeOf } from '../../src/agents/order-calc/web-enrichment';
-import { sameMaterialDetails } from '../../src/shortlist-web-details';
+import { failureOf, sameMaterialDetails } from '../../src/shortlist-web-details';
 import type { WebDetail } from '../../src/kit/domain/shortlist-web-details';
 
 /** Срочная правка 68: живой тест .66. Названия и тексты синтетические. */
@@ -18,6 +22,24 @@ describe('код сбоя чтения сайтов в журнале', () => {
     expect(codeOf(new DomainError('conflict', 'нет связи'))).toBe('conflict');
     expect(codeOf(new Error('x'))).toBe('Error');
     expect(codeOf('строка')).toBe('unexpected');
+  });
+});
+
+describe('диагностика сбоя деталей из интернета', () => {
+  test('код, операция, имя класса и сообщение без адресов', () => {
+    const text = 'не открылся https://a.example.test/x?id=1 для a@b.test';
+    const error = new DomainError('conflict', text);
+    expect(failureOf('site_page', error)).toEqual({
+      code: 'conflict',
+      op: 'site_page',
+      errorName: 'DomainError',
+      message: 'не открылся <url> для <email>',
+    });
+    expect(failureOf('inns', 'строка')).toEqual({
+      code: 'unexpected',
+      op: 'inns',
+      errorName: 'unexpected',
+    });
   });
 });
 
@@ -47,5 +69,61 @@ describe('цитаты с сайта сверяются по материалу 
     expect(sameMaterialDetails([plastic], [])).toHaveLength(1);
     const terms = detail('delivery', 'Доставка пластиковых кружек за 3 дня');
     expect(sameMaterialDetails([terms], products)).toHaveLength(1);
+  });
+});
+
+describe('строка прайса без кавычек и без цены: предупреждение с номером', () => {
+  const PRICE = 'Стоимость при минимальном тираже, руб./шт. С НДС';
+  /** Разбор таблицы без csv: названия с запятой, как в боевом прайсе. */
+  const parserOf = (rows: string[][]): DocumentParser =>
+    ({
+      async parse() {
+        return {
+          text: '',
+          tables: [[['Наименование', 'Цена'], ...rows]],
+          needsOcr: false,
+          hasHiddenContent: false,
+          hiddenSheets: [],
+          truncated: false,
+          warnings: [],
+        };
+      },
+    }) as unknown as DocumentParser;
+
+  async function transfer(rows: string[][]) {
+    const world = await buildTemplateWorld();
+    world.deps.parser = parserOf(rows);
+    world.setChatFile('прайс.csv', new Uint8Array([1]));
+    const { workbookId = '' } = await prepareCleanTemplate.execute({}, world.deps, world.ctx);
+    return transferTemplateRows.execute(
+      {
+        workbookId,
+        tableIndex: 0,
+        headerRows: 1,
+        overwrite: false,
+        requestedByEmployee: false,
+        stampManager: true,
+        mapping: [
+          { from: 'Наименование', to: 'Название' },
+          { from: 'Цена', to: PRICE, multiplier: 1 },
+        ],
+      },
+      world.deps,
+      world.ctx,
+    );
+  }
+
+  test('«Коробка-книжка, размер 28х22х5,5см» без цены: номер в предупреждении', async () => {
+    const out = await transfer([
+      ['Набор «Лунный свет»', '100'],
+      ['Коробка-книжка, размер 28х22х5,5см', ''],
+      ['Мешочек', '50'],
+    ]);
+    expect(out.rowsTransferred).toBeGreaterThanOrEqual(2);
+    const text = out.warnings.join('\n');
+    expect(text).toContain('Строка 3: название без кавычек и без цены, перенесена как есть.');
+    // Строки с ценой или с кавычками не затронуты.
+    expect(text).not.toContain('Строка 2:');
+    expect(text).not.toContain('Строка 4:');
   });
 });
