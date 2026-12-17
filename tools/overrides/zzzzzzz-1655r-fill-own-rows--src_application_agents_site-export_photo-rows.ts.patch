@@ -1,0 +1,27 @@
+--- src/application/agents/site-export/photo-rows.ts
++++ src/application/agents/site-export/photo-rows.ts
+@@ -263,6 +263,24 @@
+   await writeState(deps.state, TRANSFER_ATTEMPT_NAMESPACE, workbookId, attempt, { done: true });
+ }
+ 
++/**
++ * Строки, записанные дозаполнением после переноса в этом же ходе, - свои строки попытки:
++ * сверка перед отправкой не считает их остатками прежних попыток. Нет попытки этого хода - ничего.
++ */
++export async function addRowsToTransferAttempt(
++  deps: SiteExportDeps,
++  workbookId: string,
++  turnNumber: number,
++  rows: readonly number[],
++): Promise<void> {
++  if (rows.length === 0) return;
++  const attempt = await readTransferAttempt(deps, workbookId);
++  if (attempt === null || attempt.turnNumber !== turnNumber) return;
++  const merged = [...new Set([...attempt.rows, ...rows])].sort((a, b) => a - b);
++  if (merged.length === attempt.rows.length) return;
++  await writeTransferAttempt(deps, workbookId, { ...attempt, rows: merged });
++}
++
+ /** Забыть позиции строк (строки прошлой попытки очищены): фото по ним не подбираются. */
+ export async function forgetRowItems(
+   deps: SiteExportDeps,
