@@ -105,7 +105,8 @@ function cleanCompanyName(raw: string | null | undefined): string | undefined {
 
 /**
  * Разбор ответа классификатора. Всё, что не по схеме (не объект, не массив, чужой домен,
- * неизвестный тип), отбрасывается: домен без вердикта остаётся в выдаче. Пустая карта - сбой.
+ * неизвестный тип), отбрасывается: домен без вердикта при рабочем классификаторе не
+ * подтверждён. Пустая карта - сбой.
  */
 export function parseWebHitVerdicts(
   raw: unknown,
@@ -258,10 +259,17 @@ export async function refineWebHits(
   const primary: WebFound[] = [];
   const extras: SupplierCandidate[] = [];
   let dropped = 0;
+  let unconfirmed = 0;
   for (const group of groups) {
     const verdict = verdicts?.get(group.domain);
     if (verdict !== undefined && isRejected(verdict)) {
       dropped += 1;
+      continue;
+    }
+    // Классификатор отработал, а про этот сайт промолчал: связь с товаром не подтверждена, в
+    // список поставщиков он не идёт (.76, жалоба 10: сайты шоколада и игрушек в вязаных).
+    if (verdicts !== null && verdict === undefined) {
+      unconfirmed += 1;
       continue;
     }
     const name = verdict?.company ?? companyNameFromDomain(group.domain);
@@ -280,6 +288,7 @@ export async function refineWebHits(
     marketplaceOrForeign: found.length - usable.length,
     domains: groups.length,
     droppedByModel: dropped,
+    unconfirmed,
     kept: primary.length,
   });
   return { primary, extras };
