@@ -11,6 +11,12 @@ import {
 import { cityIn, colorsIn, extractRequestCriteria, volumesMlIn } from '../../src/request-criteria';
 import { withClarifiedCriteria } from '../../src/agents/order-calc/request-criteria-update';
 import { appendClarification } from '../../src/agents/order-calc/request-clarifications';
+import { guessRequestKind } from '../../src/kit/domain/request-forms';
+import { loadCompleteness } from '../../src/agents/order-calc/state';
+import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
+import { checkRequestCompleteness } from '../../src/agents/order-calc/check-request-completeness';
+import { MemoryPortalLinks, MemoryTaskReader } from '@business-ai/adapters';
+import type { OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import { buildOrderDeps } from '../agents/order-support';
 
 /** Ревью 18.12 (пп.1-7, 13): общие правила, синтетика. */
@@ -167,5 +173,125 @@ describe('второе ревью 18.12: нормализация модели �
     expect(extractRequestCriteria('цена 500 р')?.maxPrice).toBe(500);
     expect(colorsIn('чёрно-белые кружки').sort()).toEqual(['белый', 'чёрный']);
     expect(cityIn('в Москву доставить')).toBeUndefined();
+  });
+});
+
+describe('предохранитель формы заявки (живой прогон 18.12)', () => {
+  async function formOf(names: string[], source: 'text' | 'bitrix' = 'text') {
+    const deps = await buildOrderDeps({ request: null });
+    const ctx = createToolContext({ threadId: 'bot/f', agentId: 'a', operationId: 'o' });
+    await noteEmployeeMessage(deps.state, 'bot/f', `нужно найти ${names.join(' и ')}`);
+    const saved = await saveIntakeRequest.execute(
+      { source, items: names.map((name) => ({ name })) } as never,
+      deps,
+      ctx,
+    );
+    return (await loadCompleteness(deps, saved.requestId))?.kind ?? null;
+  }
+  test('календари с объёмными шапками -> квартальный настенный', async () => {
+    expect(await formOf(['календари с объемными шапками'])).toBe('print_wall_calendar');
+  });
+  test('другой однозначный вид из каталога: листовки', async () => {
+    expect(await formOf(['листовки'])).toBe('print_leaflet');
+  });
+  test('неоднозначно (просто «календари») или нет совпадений - форма не ставится', async () => {
+    expect(await formOf(['календари'])).toBeNull();
+    expect(await formOf(['термокружки'])).toBeNull();
+  });
+  test('guessRequestKind: «прочее» не подбирается, пустое - null', () => {
+    expect(guessRequestKind([])).toBeNull();
+    expect(guessRequestKind(['настольные календари домик'])).toBe('print_desk_calendar');
+  });
+});
+
+describe('review-3 п.2: множители «тыс» и «млн»', () => {
+  const said = 'нужен лимит 500 тыс руб';
+  test('«500 тыс руб» не подтверждает «500 ₽», но подтверждает 500000', () => {
+    expect(employeeGroundedText('до 500 ₽', said)).toBe('');
+    expect(employeeGroundedText('до 500000 ₽', said)).toBe('до 500000 ₽');
+    expect(employeeGroundedText('до 500 ₽', 'нужен лимит 500 руб')).toBe('до 500 ₽');
+  });
+});
+
+describe('угаданная форма не основание вида поставки', () => {
+  async function kindOf(name: string, employee: string, model = false) {
+    const deps = await buildOrderDeps({ request: null });
+    const ctx = createToolContext({
+      threadId: 'bot/k',
+      agentId: 'a',
+      operationId: 'o',
+      turnNumber: 1,
+    });
+    await noteEmployeeMessage(deps.state, 'bot/k', employee);
+    const saved = await saveIntakeRequest.execute(
+      { source: 'text', items: [{ name }] } as never,
+      deps,
+      ctx,
+    );
+    if (model) {
+      await checkRequestCompleteness.execute(
+        { requestId: saved.requestId, kind: 'print_wall_calendar', values: {} } as never,
+        deps,
+        ctx,
+      );
+    }
+    const built = await buildShortlist.execute({ requestId: saved.requestId }, deps, ctx);
+    return {
+      form: (await loadCompleteness(deps, saved.requestId))?.kind ?? null,
+      supply: built.supplyKind?.kind,
+      basis: built.supplyKind?.basis,
+    };
+  }
+  test('календари с шапками: форма есть, вид не contract', async () => {
+    const out = await kindOf(
+      'календари с объемными шапками',
+      'Нужно найти поставщиков на календари с объемными шапками',
+    );
+    expect(out.form).toBe('print_wall_calendar');
+    expect(out.supply).not.toBe('contract');
+  });
+  test('ежедневник и блокноты: вид не contract', async () => {
+    const diary = await kindOf(
+      'ежедневник с обложкой синего цвета',
+      'нужен ежедневник с обложкой синего цвета по цене не дороже 550руб\\шт',
+    );
+    expect(diary.supply).not.toBe('contract');
+    const notebooks = await kindOf('блокноты', 'блокноты 100 шт');
+    expect(notebooks.supply).not.toBe('contract');
+  });
+  test('форму выбрала модель (checkRequestCompleteness) - основание form, как на .76', async () => {
+    const out = await kindOf('календари с объемными шапками', 'календари с шапками', true);
+    expect(out.basis).toBe('form');
+    expect(out.supply).toBe('contract');
+  });
+});
+
+describe('заявка из задачи Б24 не получает угаданную форму', () => {
+  test('source=task: записи полноты нет', async () => {
+    const host = 'portal.example.test';
+    const tasks = new MemoryTaskReader();
+    tasks.set({
+      id: '77',
+      title: 'Календари',
+      description: 'календари с объемными шапками, 100 шт',
+      checklist: [],
+    });
+    const base = await buildOrderDeps({ request: null });
+    const deps = {
+      ...base,
+      tasks,
+      links: new MemoryPortalLinks(host),
+    } as OrderCalcDeps;
+    const ctx = createToolContext({ threadId: 'bot/t', agentId: 'a', operationId: 'o' });
+    const saved = await saveIntakeRequest.execute(
+      {
+        source: 'task',
+        link: `https://${host}/company/personal/user/1/tasks/task/view/77/`,
+        items: [{ name: 'календари с объемными шапками', quantity: 100 }],
+      } as never,
+      deps,
+      ctx,
+    );
+    expect(await loadCompleteness(deps, saved.requestId)).toBeNull();
   });
 });
