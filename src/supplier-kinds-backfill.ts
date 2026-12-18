@@ -93,6 +93,23 @@ const CATEGORY_CONTRACT = /контрактн|под заказ|изготовл
 const SITE_BRANDING = /graver|gravir|nanesen|vyshiv|vishiv|tampo|shelko|sublim|embroider|engrav/iu;
 const SITE_CONTRACT = /fabrik|zavod|proizvod|factory|manufactur/iu;
 
+/** Столько товарных групп и больше: список - ассортимент продавца, а не перечень услуг. */
+const SIDE_SERVICE_MIN_CATEGORIES = 5;
+/** Доля групп с «нанесением», до которой оно - побочная услуга продавца товара. */
+const SIDE_SERVICE_MAX_SHARE = 0.2;
+
+/**
+ * «Нанесение» - одна группа из многих (Оазис: 1 из 14): поставщик продаёт готовый товар и
+ * предлагает нанесение дополнительно, исполнителем нанесения (`branding`) он не является.
+ * Разбор 18.12: такой вид уводил складского поставщика из складской группы шорт-листа.
+ */
+export function brandingIsSideService(categories: readonly string[]): boolean {
+  const total = categories.filter((item) => item.trim() !== '').length;
+  if (total < SIDE_SERVICE_MIN_CATEGORIES) return false;
+  const branding = categories.filter((item) => CATEGORY_BRANDING.test(item)).length;
+  return branding / total <= SIDE_SERVICE_MAX_SHARE;
+}
+
 /** Вид каждого правила. */
 const RULE_KIND: Readonly<Record<Exclude<BackfillRule, 'offerings'>, SupplierKind>> = {
   prices_sku_stock: 'stock',
@@ -152,7 +169,10 @@ export function supplierKindsFromFacts(
   const brandingTechnology = [...technologiesOf(categories)].some(
     (id) => !PRINT_TECHNOLOGIES.has(id),
   );
-  if (CATEGORY_BRANDING.test(categories) || brandingTechnology) {
+  if (
+    (CATEGORY_BRANDING.test(categories) && !brandingIsSideService(facts.categories)) ||
+    brandingTechnology
+  ) {
     rules.add('categories_branding');
   }
   if (CATEGORY_CONTRACT.test(categories)) rules.add('categories_contract');

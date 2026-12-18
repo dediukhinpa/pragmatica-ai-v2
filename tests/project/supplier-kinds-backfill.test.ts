@@ -108,6 +108,19 @@ describe('вид по данным', () => {
     expect(verdict.rules).not.toContain('categories_branding');
   });
 
+  test('«нанесение» - одна группа из многих: продавец товара, а не исполнитель нанесения', () => {
+    const goods = ['ручки', 'зонты', 'сумки', 'кружки', 'пледы', 'блокноты', 'нанесение логотипа'];
+    const verdict = supplierKindsFromFacts(facts({ categories: goods }), OPTIONS);
+    expect(verdict.rules).not.toContain('categories_branding');
+    expect(verdict.kinds).toEqual([]);
+    // Короткий список и список из одного «нанесения» - по-прежнему исполнитель.
+    const short = supplierKindsFromFacts(facts({ categories: ['сувениры', 'нанесение'] }), OPTIONS);
+    expect(short.kinds).toEqual(['branding']);
+    // Половина групп про нанесение - исполнитель и в длинном списке.
+    const half = ['нанесение логотипа', 'брендирование', 'гравировка нанесение', 'ручки', 'сумки'];
+    expect(supplierKindsFromFacts(facts({ categories: half }), OPTIONS).kinds).toEqual(['branding']);
+  });
+
   test('признаков нет - вид пустой: не угадывается', () => {
     const verdict = supplierKindsFromFacts(
       facts({ categories: ['Кружки'], website: 'https://shop.example', priceFiles: [file(null)] }),
