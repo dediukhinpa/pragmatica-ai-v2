@@ -400,6 +400,19 @@ export function cardFitsPhrase(
   return phraseFit(phrase, texts)?.fits;
 }
 
+/**
+ * Слова позиции, которые обязана назвать карточка. Общий предмет («изделия», «набор») поставщик
+ * в категориях не пишет - называет вещи («шарфы вязаные»); если у позиции есть определения,
+ * общий предмет не требуется. Нет определений или предмет обычный - все слова, как прежде.
+ */
+export function cardRequiredTokens(phrase: string, tokens: readonly string[]): string[] {
+  const parsed = productPhrase(phrase);
+  const { head } = parsed;
+  if (!parsed.generic || head === undefined || parsed.qualifiers.length === 0) return [...tokens];
+  const rest = tokens.filter((token) => !stemMatchesWord(head, token.toLowerCase()));
+  return rest.length > 0 ? rest : [...tokens];
+}
+
 /** Латинское слово позиции (бренд, модель) от этой длины сверяется с брендами карточки. */
 const BRAND_WORD_MIN = 3;
 const LATIN_WORD = /[a-z][a-z0-9]+/gu;
