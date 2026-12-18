@@ -1,0 +1,27 @@
+--- src/application/agents/documents/amend-counterparty-contract.ts
++++ src/application/agents/documents/amend-counterparty-contract.ts
+@@ -28,6 +28,7 @@
+ import { readRecentEmployeeMessages } from './employee-messages';
+ import { ownRequisitesNotFilledMessage, resolveOwnRequisites } from './own-requisites';
+ import { entityNamedIn } from './template-registry';
++import { resolveChatFileName } from '../../chat-file-name';
+ import { deliverWithReport, reportInstruction } from '../../fill-report';
+ import { findEmptyPlaces } from '../../form-scan';
+ 
+@@ -311,10 +312,13 @@
+ 
+ /** Какой файл дополнять: по имени, либо единственный договор (docx, .doc, RTF) среди присланных. */
+ function pickFile(files: readonly BitrixAttachment[], wanted: string | undefined): Picked {
+-  const named =
++  const fixed =
+     wanted === undefined
+-      ? files
+-      : files.filter((file) => file.name.toLowerCase() === wanted.toLowerCase());
++      ? undefined
++      : resolveChatFileName(files.map((file) => file.name), wanted);
++  const target = (fixed ?? wanted)?.toLowerCase();
++  const named =
++    target === undefined ? files : files.filter((file) => file.name.toLowerCase() === target);
+   const contracts = named.filter(isContractFile);
+   const [only] = contracts;
+   if (contracts.length === 1 && only !== undefined) return { kind: 'file', file: only };

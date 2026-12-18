@@ -86,15 +86,49 @@ export function repeatDoneText(toolName: string): string {
   );
 }
 
+/** Начало вопроса защиты по общей ошибке: по нему тред опознаётся как приостановленный защитой. */
+const GENERIC_QUESTION_PREFIX = 'Не получается продолжить: ';
+/** Конец вопроса защиты по общей ошибке. */
+const GENERIC_QUESTION_SUFFIX =
+  'Уточните, пожалуйста, недостающие данные одним сообщением - и я продолжу.';
+/** Имя инструмента в тексте ошибки (camelCase): сотруднику внутренние имена не показываем. */
+const INTERNAL_NAME = /\b[a-z]+(?:[A-Z][A-Za-z0-9]*)+\b/gu;
+/** Хвостовые знаки препинания причины: после них код сам ставит точку. */
+const TRAILING_PUNCTUATION = /[\s.,;:!?…]+$/u;
+
+/** Причина отказа для сотрудника: без внутренних имён инструментов и без точек на конце. */
+function cleanReason(message: string): string {
+  return message
+    .replace(INTERNAL_NAME, '')
+    .replace(/\s{2,}/gu, ' ')
+    .slice(0, MAX_REASON_CHARS)
+    .trim()
+    .replace(TRAILING_PUNCTUATION, '')
+    .trim();
+}
+
 /** Вопрос сотруднику, которым код заканчивает ход после «остановитесь». */
 export function repeatQuestionText(toolName: string, message: string): string {
   const known = TOOL_QUESTIONS[toolName];
   if (known !== undefined) return known;
-  const reason = message.slice(0, MAX_REASON_CHARS).trim();
+  const reason = cleanReason(message);
   return (
-    'Не получается продолжить: ' +
-    `${reason === '' ? 'действие не выполняется' : reason}. ` +
-    'Уточните, пожалуйста, недостающие данные одним сообщением - и я продолжу.'
+    `${GENERIC_QUESTION_PREFIX}${reason === '' ? 'действие не выполняется' : reason}. ` +
+    GENERIC_QUESTION_SUFFIX
+  );
+}
+
+/**
+ * Приостановка треда вызвана защитой от повторов (а не настоящим вопросом агента): опознаётся
+ * по тексту причины. Работает и для тредов, приостановленных до выкатки.
+ */
+export function isRepeatGuardQuestion(reason: string | undefined): boolean {
+  if (reason === undefined) return false;
+  const text = reason.trim();
+  return (
+    text === DONE_QUESTION_TEXT ||
+    Object.values(TOOL_QUESTIONS).includes(text) ||
+    (text.startsWith(GENERIC_QUESTION_PREFIX) && text.endsWith(GENERIC_QUESTION_SUFFIX))
   );
 }
 

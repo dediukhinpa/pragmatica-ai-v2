@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { resolveChatFileName } from './chat-file-name';
 import { CancelledError, DomainError, assertEmployeeChatTurn, defineTool } from '@business-ai/core';
 import type { AttachmentBundle, BotFileRef, ImageAttachment } from '@business-ai/core';
 import {
@@ -503,6 +504,10 @@ function findFile(files: readonly PagedFile[], query: string): PagedFile {
   const found = exact ?? (loose.length === 1 ? loose[0] : undefined) ??
     (partial.length === 1 ? partial[0] : undefined);
   if (found !== undefined) return found;
+  // Искажённое имя исправляет код: единственный файл того же вида или лучший по словам.
+  const fixed = resolveChatFileName(files.map((file) => file.name), query);
+  const byName = files.find((file) => file.name === fixed);
+  if (byName !== undefined) return byName;
   const names = files.slice(0, NAME_LIST_MAX_ITEMS).map((file) => `«${file.name}»`).join(', ');
   throw new DomainError(
     'invalid_input',

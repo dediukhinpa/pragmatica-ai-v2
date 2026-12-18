@@ -301,3 +301,172 @@ describe('createPriceFileCopy: большой docx, xlsx-копия собира
     ).rejects.toThrow('Файл не доставлен');
   });
 });
+
+/** Тиражи под общей «Ценой»: условные реквизиты и числа, форма как у настоящего листа. */
+const RUN_TITLES = ['от 100 шт.', 'от 300 шт.', 'от 500 шт.', 'от 1000 шт.'];
+const DIAMETERS = ['10', '20', '30'];
+const BASE_PRICES = [
+  [100, 90, 80, 70, 110, 100, 90, 80],
+  [200, 190, 180, 170, 210, 200, 190, 180],
+  [300, 290, 280, 270, 310, 300, 290, 280],
+];
+const SHEET_WIDTH = 9;
+const TIER_FACTOR = 1.7;
+const TIER_PRICES = 24;
+
+/** Пустая строка нужной ширины с заполненными ячейками по индексам. */
+function rowOf(cells: Record<number, string>): string[] {
+  return Array.from({ length: SHEET_WIDTH }, (_, index) => cells[index] ?? '');
+}
+
+/** Многострочная шапка: реквизиты, «Цена» над объединением, группы, тиражи, 3 строки данных. */
+function tieredTable(): string[][] {
+  const tiers = [...RUN_TITLES, ...RUN_TITLES];
+  const requisites = [
+    'ООО «Условная компания», г. Город, ул. Улица, 1',
+    'Тел. 8 000 000 00 00',
+    'info@example.test',
+    'ИНН 0000000000',
+    'Прайс-лист на изделия',
+    'Действует до конца месяца',
+  ];
+  return [
+    ...requisites.map((text) => rowOf({ 0: text })),
+    rowOf({}),
+    rowOf({ 0: 'Диаметр, см', 1: 'Цена за шт., руб.' }),
+    rowOf({}),
+    rowOf({ 1: 'Без сумки', 5: 'В сумке-шопере' }),
+    rowOf(Object.fromEntries(tiers.map((title, index) => [index + 1, title]))),
+    ...BASE_PRICES.map((prices, index) => [DIAMETERS[index] ?? '', ...prices.map(String)]),
+  ];
+}
+
+describe('createPriceFileCopy: многострочная шапка с объединением', () => {
+  test('все 24 цены тиражей умножены, диаметры и строки шапки на месте', async () => {
+    const path = await putDocx();
+    for (const priceColumns of [undefined, ['Цена за шт., руб.'], ['от 100 шт.']]) {
+      sentFiles = [];
+      const out = await createPriceFileCopy.execute(
+        { path, multiplier: TIER_FACTOR, ...(priceColumns === undefined ? {} : { priceColumns }) },
+        { ...deps, parser: parserOf([tieredTable()]) },
+        ctx,
+      );
+      expect(out.status).toBe('sent');
+      const lines = (sentFiles[0]?.text ?? '').split('\n');
+      const data = lines.filter((line) => /^\d+;/u.test(line));
+      expect(data).toHaveLength(BASE_PRICES.length);
+      if (priceColumns?.[0] === 'от 100 шт.') {
+        expect(out.changed).toBe(BASE_PRICES.length * 2);
+        continue;
+      }
+      expect(out.changed).toBe(TIER_PRICES);
+      const first = data[0]?.split(';') ?? [];
+      expect(first[0]).toBe('10');
+      expect(first[1]).toBe(String(Math.round(100 * TIER_FACTOR * 100) / 100));
+      expect(sentFiles[0]?.text).toContain('Диаметр, см');
+      expect(sentFiles[0]?.text).toContain('от 1000 шт.');
+      expect(sentFiles[0]?.text).toContain('Тел. 8 000 000 00 00');
+    }
+  });
+
+  test('неизвестное название при многострочной шапке - вопрос со списком шапки', async () => {
+    const path = await putDocx();
+    const out = await createPriceFileCopy.execute(
+      { path, multiplier: 2, priceColumns: ['Нет такого'] },
+      { ...deps, parser: parserOf([tieredTable()]) },
+      ctx,
+    );
+    expect(out.status).toBe('unknown_column');
+    expect(out.message).toContain('Без сумки');
+  });
+});
+
+describe('createPriceFileCopy: однострочная шапка работает как раньше', () => {
+  test('столбцы «Цена», «Артикул» и числа без валюты', async () => {
+    const path = await putDocx();
+    const table = [
+      ['Товар', 'Цена', 'Артикул'],
+      ['A', '100', '12345'],
+      ['B', '200', '67890'],
+    ];
+    const out = await createPriceFileCopy.execute(
+      { path, multiplier: 2 },
+      { ...deps, parser: parserOf([table]) },
+      ctx,
+    );
+    expect(out.changed).toBe(2);
+    expect(sentFiles[0]?.text).toContain('A;200;12345');
+    expect(sentFiles[0]?.text).toContain('B;400;67890');
+  });
+});
+
+describe('createPriceFileCopy: обычные однострочные шапки не принимают данные за шапку', () => {
+  test('[Название, Артикул, Цена]: изменены все четыре цены', async () => {
+    const path = await putDocx();
+    const table = [
+      ['Название', 'Артикул', 'Цена'],
+      ['Кружка А-12', '1201', '140'],
+      ['Ручка Б-7', '7', '50'],
+      ['Блокнот 4455', '4455', '200'],
+      ['Зонт 7788', '7788', '900'],
+    ];
+    const out = await createPriceFileCopy.execute(
+      { path, multiplier: 2 },
+      { ...deps, parser: parserOf([table]) },
+      ctx,
+    );
+    expect(out.changed).toBe(4);
+    expect(out.skippedCount).toBe(0);
+    expect(sentFiles[0]?.text).toContain('Зонт 7788;7788;1800');
+  });
+
+  test('[Название, Опт, Розница] с текстом и пустыми: изменены все четыре цены', async () => {
+    const path = await putDocx();
+    const table = [
+      ['Название', 'Опт', 'Розница'],
+      ['Кружка', 'по запросу', '140 руб.'],
+      ['Ручка', '', '50 руб.'],
+      ['Блокнот', '150 руб.', '200 руб.'],
+    ];
+    const out = await createPriceFileCopy.execute(
+      { path, multiplier: 2 },
+      { ...deps, parser: parserOf([table]) },
+      ctx,
+    );
+    expect(out.changed).toBe(4);
+    expect(sentFiles[0]?.text).toContain('Блокнот;300 руб.;400 руб.');
+  });
+
+  test('число в ценовом столбце строки шапки не молчит: попадает в skipped', async () => {
+    const path = await putDocx();
+    const table = tieredTable();
+    table[2] = rowOf({ 0: 'Тел.', 1: '8000000000' });
+    const out = await createPriceFileCopy.execute(
+      { path, multiplier: TIER_FACTOR },
+      { ...deps, parser: parserOf([table]) },
+      ctx,
+    );
+    expect(out.changed).toBe(TIER_PRICES);
+    expect(out.skipped.some((item) => item.reason.includes('шапке'))).toBe(true);
+  });
+});
+
+describe('createPriceFileCopy: заголовок со словом цены не исключается', () => {
+  test('«Размер/Цена» и «Код, цена» меняются, «Диаметр, см» и «Артикул» - нет', async () => {
+    const path = await putDocx();
+    const table = [
+      ['Диаметр, см', 'Артикул', 'Размер/Цена', 'Код, цена'],
+      ['10', '1201', '100', '300'],
+      ['20', '1202', '200', '400'],
+    ];
+    const out = await createPriceFileCopy.execute(
+      { path, multiplier: 2 },
+      { ...deps, parser: parserOf([table]) },
+      ctx,
+    );
+    expect(out.changed).toBe(4);
+    expect(sentFiles[0]?.text).toContain('10;1201;200;600');
+    expect(sentFiles[0]?.text).toContain('20;1202;400;800');
+  });
+});
+

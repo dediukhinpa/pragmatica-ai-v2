@@ -15,11 +15,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 9544,
+        "inputTokens": 9683,
         "outputTokens": 15
       },
       "latencyMs": 650,
-      "requestHash": "af4a00bcc48cd75f0eb79cb4590438b979ad54348022b55968d14f1ea6106583"
+      "requestHash": "02d90b7fa5699e8584fbcca2c1b193021f4eb191e8d5c77c7236d2d0ce28206e"
     },
     {
       "content": "",
@@ -34,11 +34,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 9633,
+        "inputTokens": 9772,
         "outputTokens": 33
       },
       "latencyMs": 650,
-      "requestHash": "c3ccaa61e79c74cafe94bcea0742b6b823b98e5ebfa24ef45b3075965b794cdd"
+      "requestHash": "94f03c566af34c8b648554fbcf9d190f871d36d45635a3724ef2ae59f6a18c33"
     },
     {
       "content": "",
@@ -54,11 +54,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 9811,
+        "inputTokens": 9950,
         "outputTokens": 36
       },
       "latencyMs": 650,
-      "requestHash": "6ff75fffb6b1a45c3574e905e96cb996d8cb50feb5b74e10fc0c100bab75a0d2"
+      "requestHash": "059034c5b0615141f3a4b9fbb87a51de17e2cac40390ef4ca04c3694641ae5c7"
     },
     {
       "content": "",
@@ -81,22 +81,22 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 10002,
+        "inputTokens": 10142,
         "outputTokens": 51
       },
       "latencyMs": 650,
-      "requestHash": "0d13e10d8f60bb8b53142061b82737a7054f0e3b2bcfc5a0e9b2d96f5f14f85d"
+      "requestHash": "96ed7c1367e14be2c0df20d4cc101b6789e48770790f71457d0bdcc41184666c"
     },
     {
       "content": "Готово, файл отправил вам. Что изменено: слайд 4, текст «Акция: 680 ₽ на саморез»: было 680, стало 700. Как называется поставщик? Обновить цены этих позиций в базе?",
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 10283,
+        "inputTokens": 10422,
         "outputTokens": 42
       },
       "latencyMs": 650,
-      "requestHash": "e0a8f2e3646e08459d4ca6fcb8cc0cbc3b7f834f066ad125456f172e363e33e5"
+      "requestHash": "d9b371175af17f0e0917599e5494c689078f86617c2c5155edc8c675bb885442"
     }
   ],
   "synthetic": true

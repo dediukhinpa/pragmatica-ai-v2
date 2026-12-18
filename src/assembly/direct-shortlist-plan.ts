@@ -1,5 +1,11 @@
 import type { WorkflowStateStore } from '@business-ai/core';
-import { RESHOW_TOOL, markReshow, takeSameProduct } from '../shortlist-reshow';
+import {
+  RESHOW_TOOL,
+  isDuplicateRetry,
+  looselySameProduct,
+  markReshow,
+  takeSameProduct,
+} from '../shortlist-reshow';
 import { TO_MODEL, type DirectPlan } from './direct-tool-call';
 
 /**
@@ -45,12 +51,18 @@ export async function directShortlistPlan(
   if (names === null || names.length === 0) return undefined;
   const version = await source.shortlistVersion(requestId);
   if (version === null) return undefined;
-  if (!(await takeSameProduct(store, threadId, now, names))) return undefined;
+  // Повтор после отговорки «уже собран» (.74): без подтверждения моделью, товар - по смыслу.
+  const afterExcuse = isDuplicateRetry(threadId);
+  if (afterExcuse) {
+    if (!(await looselySameProduct(store, threadId, now, names))) return undefined;
+  } else if (!(await takeSameProduct(store, threadId, now, names))) {
+    return undefined;
+  }
   markReshow(threadId, requestId);
   return {
     tool: RESHOW_TOOL,
     arguments: { requestId, version },
-    confirm: DIRECT_SHORTLIST_CONFIRM,
+    confirm: afterExcuse ? undefined : DIRECT_SHORTLIST_CONFIRM,
     // Показанный шорт-лист заканчивает ход сам; иначе (не показан) объясняет модель.
     answer: () => TO_MODEL,
     failText: DIRECT_SHORTLIST_FAIL_TEXT,

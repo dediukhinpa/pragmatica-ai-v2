@@ -11,6 +11,8 @@ import type {
 } from '@business-ai/core';
 import { isServiceRequestText } from '../agents/order-calc/digest-switch';
 import { workbookOfThread } from './model-failure-salvage';
+import { openDirectTurn, setExcuseMatcher } from './direct-tool-call';
+import { clearDuplicateRetry, markDuplicateRetry } from '../shortlist-reshow';
 import { lastSendOf, transferTallyOf } from './site-budget-guard';
 
 /**
@@ -91,9 +93,13 @@ export interface ToolSummaryFamily {
   whenAsked?: ((request: string) => boolean) | undefined;
 }
 
+/** Id семейства отговорки «список уже собран». */
+const DUPLICATE_FAMILY_ID = 'shortlist_duplicate';
+
 /** Реплика - самостоятельная просьба о подборе: глагол просьбы и тема, без «ещё» и отказов. */
 const PICK_VERB_RE = /(?:собери|найди|подбери|сделай|составь|покажи|дай|нуж(?:ен|н[аоы]))/u;
 const PICK_TOPIC_RE = /(?:шорт-?\s?лист|шортлист|подбор|поставщиков)/u;
+const PICK_LEADING_TOPIC_RE = /^\s*(?:шорт-?\s?лист|шортлист|подбор)/u;
 const PICK_EXCLUDE_RE = new RegExp(
   String.raw`(?:(?<!\p{L})ещ[её](?!\p{L})|не\s+подход|отклон|исключ|убер|берем|возьмем|` +
     String.raw`что\s+с\s+заявк|досье|контакт|письм|запрос\p{L}*\s+(?:поставщик|кп)|подготов|` +
@@ -102,9 +108,9 @@ const PICK_EXCLUDE_RE = new RegExp(
 );
 
 function isStandalonePickRequest(request: string): boolean {
-  return (
-    PICK_VERB_RE.test(request) && PICK_TOPIC_RE.test(request) && !PICK_EXCLUDE_RE.test(request)
-  );
+  // Без глагола тоже просьба, если реплика начинается с темы: «шорт-лист вязаных изделий».
+  const asks = PICK_VERB_RE.test(request) || PICK_LEADING_TOPIC_RE.test(request);
+  return asks && PICK_TOPIC_RE.test(request) && !PICK_EXCLUDE_RE.test(request);
 }
 
 /** Число словами не ловим: модель пишет итоги инструментов цифрами (как в их ответах). */
@@ -247,7 +253,7 @@ export const TOOL_SUMMARY_FAMILIES: readonly ToolSummaryFamily[] = [
     // Бой 15.12 12:44 и 17.12 18:39 (order/60, order/2508): тот же запрос второй раз - «у вас уже
     // есть активная заявка» / «шорт-лист уже собран и показан выше» без единого вызова.
     // Каждая просьба о подборе - новая заявка (промпт заказов).
-    id: 'shortlist_duplicate',
+    id: DUPLICATE_FAMILY_ID,
     tools: ['buildShortlist', 'askManagerToChoose', 'showMoreSuppliers'],
     patterns: [
       /(?:шорт-?\s?лист|список|подбор)[^.\n]{0,40}?уже\s+(?:собран|показан|готов)/u,
@@ -606,6 +612,13 @@ function retryFailed(
   family: ToolSummaryFamily,
   askedTopic: boolean,
 ): boolean {
+  // Отговорка «список уже собран» (.74): повтор, после которого сотрудник не увидел ничего
+  // (показ кодом не отправил текст), не принят - следующий повтор идёт через модель.
+  if (family.id === DUPLICATE_FAMILY_ID) {
+    if (result.output.trim() === '') return true;
+    // Инструмент вызван, но ход не закончен им, а модель всё равно пишет «уже собран».
+    if (result.turnEndedByTool !== true && matches(family, normalized(result.output))) return true;
+  }
   if (!checked(result)) return false;
   // Обещание: повтор прошёл, если больше не кончается обещанием (вызов или вопрос).
   if (family.unconditional === true) return matches(family, normalized(result.output));
@@ -697,6 +710,8 @@ function isFileTurn(input: string, threadId: string): boolean {
  * Только эти семейства повторяются без истории (копирование прошлого итога «файл отправлен»,
  * «шаблон не заполнен»); остальные (вопрос об остатке, контакты, поиск) зависят от контекста.
  */
+/** Id системного блока сводки сессии платформы (в повторе без истории снимается). */
+const SESSION_SUMMARY_BLOCK_ID = 'session-summary';
 const NO_HISTORY_FAMILIES = new Set(['action', 'template_refusal']);
 
 /**
@@ -708,6 +723,8 @@ function dropHistoryOnRetry(
   threadId: string,
   input: string,
 ): boolean {
+  // Отговорка «список уже собран» (.74): прошлые ответы и сводка сессии её и подпитывают.
+  if (family.id === DUPLICATE_FAMILY_ID) return true;
   if (!NO_HISTORY_FAMILIES.has(family.id)) return false;
   if (calledIn(threadId).size > 0) return false;
   return isFileTurn(input, threadId);
@@ -820,7 +837,9 @@ function forcedOptions(
       systemContext: [
         block,
         ...(facts === undefined ? [] : [facts]),
-        ...(context.systemContext ?? []),
+        ...(noHistory && family.id === DUPLICATE_FAMILY_ID
+          ? (context.systemContext ?? []).filter((item) => item.id !== SESSION_SUMMARY_BLOCK_ID)
+          : (context.systemContext ?? [])),
       ],
       ...(noHistory ? { sessionStartTurn: NO_HISTORY_TURN } : {}),
     },
@@ -846,11 +865,25 @@ async function* guardedStream(
   options: AgentRunOptions | undefined,
   open: (runOptions: AgentRunOptions | undefined) => AsyncIterable<AgentEvent>,
   facts: (noHistory: boolean) => Promise<SystemContextBlock | undefined> = async () => undefined,
+  prepare: (runOptions: AgentRunOptions) => Promise<unknown> = async () => undefined,
 ): AsyncGenerator<AgentEvent> {
   openTurn(threadId);
   let family: ToolSummaryFamily | undefined;
   let required: ToolSummaryFamily | undefined;
+  // Просьба о подборе: текст держится до первого вызова инструмента или `done`, чтобы черновик
+  // отговорки (бой 17.12: «список выше» перед настоящим списком) не ушёл сотруднику дельтами.
+  let holding = current.enabled && isStandalonePickRequest(normalized(input));
+  let held: AgentEvent[] = [];
   for await (const event of open(firstOptions(options, input))) {
+    if (holding && event.type === 'text_delta') {
+      held.push(event);
+      continue;
+    }
+    if (holding && event.type === 'tool_start') {
+      holding = false;
+      yield* held;
+      held = [];
+    }
     if (event.type === 'done' && current.enabled) {
       // Обязательность - после хода (patch-170): прямой вызов мог снять признаки реплики, когда
       // модель не подтвердила просьбу; тогда и принуждать нечего.
@@ -859,6 +892,10 @@ async function* guardedStream(
       // Итог-подделка сотруднику не отдаётся: `done` - последнее событие потока.
       if (family !== undefined) break;
     }
+    if (event.type === 'done') {
+      yield* held;
+      held = [];
+    }
     yield event;
   }
   if (family === undefined) return;
@@ -866,22 +903,51 @@ async function* guardedStream(
   const onTopic = askedTopic(family, input, required);
   const noHistory = dropHistoryOnRetry(family, threadId, input);
   const factBlock = await facts(noHistory);
-  for (let retry = 1; retry <= RETRY_LIMIT; retry += 1) {
-    let failed = false;
-    for await (const event of open(forcedOptions(options, family, factBlock, noHistory))) {
-      if (event.type === 'done' && retryFailed(event.result, threadId, family, onTopic)) {
-        emit(family, retry + 1);
-        failed = true;
-        if (retry === RETRY_LIMIT || !hasTimeForRetry(options)) {
-          yield { type: 'done', result: { ...event.result, output: failTextOf(family, onTopic) } };
-          return;
-        }
-        break;
+  const holdOnRetry = isStandalonePickRequest(normalized(input));
+  try {
+    for (let retry = 1; retry <= RETRY_LIMIT; retry += 1) {
+      let failed = false;
+      let retryHeld: AgentEvent[] = [];
+      let retryHolding = holdOnRetry;
+      const forced = forcedOptions(options, family, factBlock, noHistory);
+      if (family.id === DUPLICATE_FAMILY_ID && retry === 1) {
+        // Показ кодом - только первым повтором; следующий (если нет текста) идёт через модель.
+        markDuplicateRetry(threadId);
+        await prepare(forced);
+      } else {
+        clearDuplicateRetry(threadId);
       }
-      // События повтора идут сразу (признаки работы), придерживается только итог `done`.
-      yield event;
+      for await (const event of open(forced)) {
+        if (retryHolding && event.type === 'text_delta') {
+          retryHeld.push(event);
+          continue;
+        }
+        if (retryHolding && event.type === 'tool_start') {
+          retryHolding = false;
+          yield* retryHeld;
+          retryHeld = [];
+        }
+        if (event.type === 'done' && retryFailed(event.result, threadId, family, onTopic)) {
+          emit(family, retry + 1);
+          failed = true;
+          if (retry === RETRY_LIMIT || !hasTimeForRetry(options)) {
+            const output = failTextOf(family, onTopic);
+            yield { type: 'done', result: { ...event.result, output } };
+            return;
+          }
+          break;
+        }
+        // События повтора идут сразу (признаки работы), придерживается только итог `done`.
+        if (event.type === 'done') {
+          yield* retryHeld;
+          retryHeld = [];
+        }
+        yield event;
+      }
+      if (!failed) return;
     }
-    if (!failed) return;
+  } finally {
+    clearDuplicateRetry(threadId);
   }
 }
 
@@ -912,12 +978,22 @@ function install(): void {
     let retry = first;
     const noHistory = dropHistoryOnRetry(family, threadId, input);
     const factBlock = await factsBlock(this, threadId, input, noHistory);
-    for (let attempt = 1; attempt <= RETRY_LIMIT; attempt += 1) {
-      const forced = forcedOptions(options, family, factBlock, noHistory);
-      retry = await run.call(this, spec, threadId, input, forced);
-      if (!retryFailed(retry, threadId, family, onTopic)) return retry;
-      emit(family, attempt + 1);
-      if (!hasTimeForRetry(options)) break;
+    try {
+      for (let attempt = 1; attempt <= RETRY_LIMIT; attempt += 1) {
+        const forced = forcedOptions(options, family, factBlock, noHistory);
+        if (family.id === DUPLICATE_FAMILY_ID && attempt === 1) {
+          markDuplicateRetry(threadId);
+          await openDirectTurn(this, spec, threadId, forced);
+        } else {
+          clearDuplicateRetry(threadId);
+        }
+        retry = await run.call(this, spec, threadId, input, forced);
+        if (!retryFailed(retry, threadId, family, onTopic)) return retry;
+        emit(family, attempt + 1);
+        if (!hasTimeForRetry(options)) break;
+      }
+    } finally {
+      clearDuplicateRetry(threadId);
     }
     return { ...retry, output: failTextOf(family, onTopic) };
   };
@@ -938,6 +1014,7 @@ function install(): void {
       options,
       (runOptions) => stream.call(this, spec, threadId, input, runOptions),
       (noHistory) => factsBlock(this, threadId, input, noHistory),
+      (forced) => openDirectTurn(this, spec, threadId, forced),
     );
   };
   proto[INSTALLED] = true;
@@ -948,5 +1025,15 @@ export function configureToolSummaryGuard(options: GuardOptions): void {
   current.enabled = options.enabled;
   current.log = options.log;
   current.required = options.required;
+  // Отговорки «список уже собран» из истории чата модели не отдаём (шлюз прямого вызова).
+  const duplicate = TOOL_SUMMARY_FAMILIES.find((item) => item.id === DUPLICATE_FAMILY_ID);
+  setExcuseMatcher(
+    options.enabled && duplicate !== undefined
+      ? (text) => {
+          const lowered = text.toLowerCase().replaceAll('ё', 'е');
+          return duplicate.patterns.some((pattern) => pattern.test(lowered));
+        }
+      : undefined,
+  );
   install();
 }

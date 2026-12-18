@@ -1,0 +1,38 @@
+--- tests/application/agents/order-new-topic.test.ts
++++ tests/application/agents/order-new-topic.test.ts
+@@ -8,6 +8,7 @@
+ import { shortlistFileName } from '../../../src/application/agents/order-calc/shortlist-xlsx';
+ import type { SupplierCard } from '../../../src/domain/supplier-card';
+ import { buildOrderDeps, type OrderTestDeps } from './order-support';
++import { noteReplyWords } from '../../src/reply-grounding';
+ 
+ /**
+  * Бой 16.12 (order/2508): запрос про вязаные изделия искали под активной заявкой «фарфоровые
+@@ -52,6 +53,11 @@
+   await price('knit', 'Изделия вязаные детские');
+ });
+ 
++/** Реплика сотрудника записывается как в настоящем чате: иначе слова запроса считаются чужими. */
++const REPLY_KNIT = 'Найди поставщиков вязаных изделий';
++const sayKnit = (): Promise<void> =>
++  noteReplyWords(deps.state, THREAD, REPLY_KNIT, deps.clock.now());
++
+ const foundIds = async (requestId: string): Promise<string[]> =>
+   ((await loadSourceResult(deps, requestId, 'knowledge'))?.candidates ?? []).map(
+     (candidate) => candidate.supplierId ?? '',
+@@ -59,6 +65,7 @@
+ 
+ describe('другой товар не привязывается к чужой активной заявке', () => {
+   test('ход 1: поиск вязаных изделий под заявкой про вазы отклонён с указанием завести новую', async () => {
++    await sayKnit();
+     const error = await searchKnowledgeSuppliers
+       .execute({ requestId: vaseRequestId, query: KNIT }, deps, CTX)
+       .catch((e: unknown) => e);
+@@ -75,6 +82,7 @@
+ 
+   test('два хода: новая заявка с товаром из запроса, повтор идёт по той же теме и называет файл по ней', async () => {
+     // Ход 1: модель следует отказу и заводит новую заявку.
++    await sayKnit();
+     const created = await saveIntakeRequest.execute(
+       { source: 'text', title: KNIT, items: [{ name: KNIT, quantity: 1, unit: 'шт' }] },
+       deps,

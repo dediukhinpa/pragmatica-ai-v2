@@ -125,6 +125,7 @@ const OWNED_ROOT_FILES = [
   'shortlist-paging.ts',
   'reject-intent.ts',
   'reply-grounding.ts',
+  'reply-internal-codes.ts',
   'site-files-first.ts',
   'site-open-task.ts',
   'shortlist-paging-state.ts',
@@ -171,6 +172,7 @@ const OWNED_ROOT_FILES = [
   'supplier-contact-autosave.ts',
   // patch-143, Z4: ночное дообогащение поставщиков (очередь, бюджет ночи, проход).
   'chat-failure-watch.ts',
+  'chat-file-name.ts',
   'supplier-auto-enrich.ts',
   'supplier-bitrix-link.ts',
   'site-photo.ts',
