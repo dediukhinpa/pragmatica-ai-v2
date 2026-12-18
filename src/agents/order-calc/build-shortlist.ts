@@ -555,6 +555,19 @@ export const buildShortlist = defineTool<
         compared: ordered.compared,
         shown: shown.length,
         webShown: webShownCount(shown),
+        // Стадии отбора (.76, жалоба 10): где число поставщиков уменьшилось. Только числа.
+        limit: input.limit,
+        found: found.reduce((sum, result) => sum + result.candidates.length, 0),
+        scoped: inScope.reduce((sum, result) => sum + result.candidates.length, 0),
+        allowed: allowed.reduce((sum, result) => sum + result.candidates.length, 0),
+        pool: pool?.length ?? 0,
+        baseInPool: pool?.filter((entry) => entry.sources.includes('knowledge')).length ?? 0,
+        uncheckedInPool: pool?.filter((entry) => entry.goodsUnchecked === true).length ?? 0,
+        bitrixOnly: bitrixOnly,
+        rejectedByEmployee: rejectedList.length,
+        namedCount,
+        onlySource: onlySource ?? 'none',
+        sourcesOk: statuses.filter((status) => status.status === 'ok').length,
       });
     }
     // Только автоматически исключённые: названные сотрудником «не работаем» теперь в списке.
