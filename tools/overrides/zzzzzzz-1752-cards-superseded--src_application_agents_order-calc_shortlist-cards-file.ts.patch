@@ -1,0 +1,36 @@
+--- src/application/agents/order-calc/shortlist-cards-file.ts
++++ src/application/agents/order-calc/shortlist-cards-file.ts
+@@ -986,7 +986,7 @@
+     // Строки показа берутся сейчас: пересборка списка за время ожидания файл не отменит. Сбой
+     // чтения - отправка прочтёт их заново и запишет отказ в аудит, если не сможет.
+     const rows = await allowedCardIds(deps, requestId, context).catch(() => undefined);
+-    sendAfterFill(deps, context, requestId, key, rows);
++    sendAfterFill(deps, context, requestId, key, rows, proposal.version);
+   } catch (error) {
+     deps.log?.('shortlist_cards_failed', { code: codeOf(error) });
+   }
+@@ -1063,8 +1063,13 @@
+   requestId: string,
+   key: string,
+   rows: AllowedRows | undefined,
++  version: string,
+ ): void {
+   const { signal: _turnSignal, ...detached } = context;
++  // Список пересобрали, пока шло дозаполнение: сводка прежней версии устарела (.76, жалоба 10:
++  // строка про 2 поставщиков пришла под списком из 10). Файл показанного списка остаётся.
++  const superseded = async (): Promise<boolean> =>
++    (await loadProposal(deps, requestId).catch(() => null))?.version !== version;
+   const run = async (): Promise<void> => {
+     const shown = rows === undefined ? [] : shownRows(rows);
+     const extras = await withinFillWait(
+@@ -1084,6 +1089,10 @@
+       return;
+     }
+     if (extras.size === 0) return;
++    if (await superseded()) {
++      deps.log?.('shortlist_cards_superseded', { stage: 'summary' });
++      return;
++    }
+     // patch-172: одна строка в чат - у скольких поставщиков что записано в карточки и у скольких
+     // нет; она ссылается на файл со сведениями, поэтому идёт только после него.
+     const summary = await deps.supplierListFill
