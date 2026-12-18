@@ -99,7 +99,7 @@ src/agents/order-calc/row-kind-confirm.ts	c13a8027470114346e0f6768be44379464065b
 src/agents/order-calc/run-data-script.ts	0a0899acaa54fdac264960103cbe35b95b4d19652185f87ad0bef55de8dc1a9d
 src/agents/order-calc/save-intake-request.ts	279d65dd5f4c925da4657e7dfb0321092b24212cc8ccd7c72f359c002966dba3
 src/agents/order-calc/schedule-reminder.ts	cd7e7534673667a1f0154ac2d5a9081a1577ff438768609cca961df90d5025ea
-src/agents/order-calc/search-sources.ts	54f4e0cd182e79f5e7e715f983e1df5e73d17d77a8f53b61d2848ad0fb20110d
+src/agents/order-calc/search-sources.ts	552e63c28fd27c3d72c23d1fe417aaa0d5ba9dca6b799309a21a487231e7bf44
 src/agents/order-calc/send-quote-summary.ts	ea7e53ebb9b0ee6aa0ac48ae7a454281d683ad5813ff5cc0dfb567210e380181
 src/agents/order-calc/shortlist-cards-file.ts	2c2d2986ccd217afdfc2f78f26f6be2ebd5a3d51ccc4a38fe5bde9dd0c6272b2
 src/agents/order-calc/shortlist-compare.ts	521012d2519ebe20ac63f9979ac8e2f418f091155253681d16d7c001e6bd9247
@@ -227,7 +227,7 @@ src/agents/site-export/reopen-last-workbook.ts	4576107d0011a9a5671a3ee2015869e06
 src/agents/site-export/report-to-manager.ts	620761eeb00392381d328e4ea2aa4b26f3f1195d931df2a90b90c44e7ddfe965
 src/agents/site-export/run-data-script.ts	a965ed82a1c66973b7380bb3510ec8f101fd6c4dfef8a361a88c059a49e384f8
 src/agents/site-export/send-ledger.ts	3fb52a42616e17ff146dfb685bcdd44cc773c5732d8fed7d9bdf5658e5fe6425
-src/agents/site-export/send-template-file.ts	7de833942d6bea5124d527514d632ba4bfa0d4d8729c850b6f40e5555f0a6610
+src/agents/site-export/send-template-file.ts	30b76758bfbefeeeb4caf088e1866ced010dcc420e2bccff2b72558db24ba242
 src/agents/site-export/site-photo-names.ts	1dd49be596a7a89773930f2e19fa4f3b091c7fd47286f8d50e66cc534cdef6ea
 src/agents/site-export/site-price.ts	4d0f5d347d05a73475d97be28e7de67299dc70640dfc7b685708c128e91fb272
 src/agents/site-export/size-axes.ts	674ced5c44d020f445185db6a638c187f9d2c3a30af5cc9c42c9a71ae40832d3
@@ -540,7 +540,7 @@ tests/agents/order-calc-base-search-relaxed.test.ts	a971d3e4a269e63bb46add8732c3
 tests/agents/order-calc-card-match.test.ts	bb258066e7eea14dc98d28c305ebdbd17d5ba6741a0b39c8d437407c52f6e24e
 tests/agents/order-calc-category-groups.test.ts	942f6611727de43d4ab06b1c35d88cf3f9cad7ba185465fa931cfb1e94ed0857
 tests/agents/order-calc-item-requirements.test.ts	5a8c714946a8b22afe2a446a021140884143aae282e5ba99618d2b87f7841a30
-tests/agents/order-calc-knowledge-search.test.ts	4a46b9e49f13d50f091465c386d97479f73e8ecdfbb9865805229009ca9c94fe
+tests/agents/order-calc-knowledge-search.test.ts	ecc068253fac6554f1c17f5bffc0bc57c4b090cd2c86c816ef2d9eac03f81d22
 tests/agents/order-calc-named-supplier.test.ts	857e668d6bfb23acf2c257a62b1534393b5fdfeab5369e37d17fcb8fdf584758
 tests/agents/order-calc-price-grades.test.ts	6ff420e0b3413257fa9b4de2f375b9ce1ad064e7ea0ab330fd6cd964da68b75d
 tests/agents/order-calc-price-relevance.test.ts	b31c40e29d96ddf94ef34478e9748f33557fa0d004d9754ac5972557e89c4f2a

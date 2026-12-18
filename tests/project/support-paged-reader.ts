@@ -108,9 +108,14 @@ export function buildPagedRig(options: RigOptions): PagedRig {
   });
   const scanPages = new Map<string, number>();
   const attachments: BitrixAttachmentReader = {
-    async fetchAttachments(): Promise<AttachmentBundle> {
+    async fetchAttachments(request): Promise<AttachmentBundle> {
       calls.fetches += 1;
-      const loaded = options.files.map((file) => {
+      // Как портал: отдаются только запрошенные ссылки (fileId - номер файла с 1).
+      const wanted = request?.botFiles?.map((ref) => ref.fileId);
+      const chosen = options.files.filter(
+        (_file, index) => wanted === undefined || wanted.includes(index + 1),
+      );
+      const loaded = chosen.map((file) => {
         const isScan = file.scanPages !== undefined;
         if (isScan) scanPages.set(file.name, file.scanPages ?? 0);
         const body = isScan ? `${SCAN_MARK}${file.name}` : (file.text ?? '');

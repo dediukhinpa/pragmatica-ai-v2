@@ -1,7 +1,13 @@
 import { z } from 'zod';
 import { resolveChatFileName } from './chat-file-name';
 import { CancelledError, DomainError, assertEmployeeChatTurn, defineTool } from '@business-ai/core';
-import type { AttachmentBundle, BotFileRef, ImageAttachment } from '@business-ai/core';
+import type {
+  AttachmentBundle,
+  BitrixAttachment,
+  BotFileRef,
+  ImageAttachment,
+} from '@business-ai/core';
+import { attachmentSha256 } from './attachment-files';
 import {
   attachmentsSignal,
   buildAttachmentContext,
@@ -150,6 +156,11 @@ interface PagedRead {
   imageFailures: AttachmentImageRead[];
   /** Результат можно кэшировать: нет сбоев, которые лечатся повтором. */
   cacheable: boolean;
+  /**
+   * Имена файлов, совпавших по содержимому с другим файлом чата и потому прочитанных один раз
+   * (.75: тот же прайс прислан снова с новым «(N)»): имя -> имя прочитанного файла.
+   */
+  aliases?: Record<string, string>;
 }
 
 interface CacheEntry {
@@ -335,6 +346,38 @@ async function pagesOfSection(
   return annotated.pagesKnown ? { text: annotated.text } : unknown;
 }
 
+/** Имена копий файла (по sha256) -> имя той копии, что попала в прочитанные. */
+async function duplicateNames(
+  attachments: readonly BitrixAttachment[],
+  readNames: ReadonlySet<string>,
+): Promise<Record<string, string>> {
+  const groups = new Map<string, string[]>();
+  for (const file of attachments) {
+    const hash = await attachmentSha256(file);
+    groups.set(hash, [...(groups.get(hash) ?? []), file.name]);
+  }
+  const aliases: Record<string, string> = {};
+  for (const names of groups.values()) {
+    const kept = names.find((name) => readNames.has(name));
+    if (kept === undefined) continue;
+    for (const name of names) if (name !== kept) aliases[name] = kept;
+  }
+  return aliases;
+}
+
+/**
+ * Файл назван по имени из реестра чата: читаем только его. Общий объём текста у всех файлов один
+ * (PAGED_TOTAL_MAX_CHARS), и при чтении всех сразу новый файл после двух больших выпадал из
+ * списка, хотя просили именно его (.75). Имя не определилось - читаются все файлы, как раньше.
+ */
+function refsOfName(refs: readonly BotFileRef[], fileName: string | undefined): BotFileRef[] {
+  if (fileName === undefined) return [...refs];
+  const names = refs.flatMap((ref) => (ref.name === undefined ? [] : [ref.name]));
+  const target = resolveChatFileName(names, fileName);
+  const own = refs.filter((ref) => target !== undefined && ref.name === target);
+  return own.length > 0 ? own : [...refs];
+}
+
 /** Разобрать все файлы чата целиком (скачивание, парсер, распознавание сканов). */
 async function buildRead(
   deps: PagedReaderHost,
@@ -382,6 +425,9 @@ async function buildRead(
       taken.add(name);
       return { ...file, name, readUntil: 0 };
     });
+    // Копии по содержимому читаются один раз, под первым именем; остальные имена запоминаем,
+    // иначе просьба прочитать файл по новому имени не находила его среди прочитанных.
+    const aliases = await duplicateNames(bundle.attachments, new Set(files.map((f) => f.name)));
     const failures = [
       ...bundle.errors.map((error) => error.message),
       ...context.notes.filter((note) => !note.includes(DUPLICATE_NOTE_MARK)),
@@ -394,6 +440,7 @@ async function buildRead(
       imageFailures: fromImages.failed,
       // Сбой скачивания и занятый сервис распознавания лечатся повтором: такое не кэшируем.
       cacheable: bundle.errors.length === 0 && !reads.some((read) => read.busy === true),
+      aliases,
     };
   } catch (error) {
     if (error instanceof CancelledError) throw error;
@@ -496,8 +543,19 @@ function statusOf(file: PagedFile): z.infer<typeof fileStatusSchema> {
 }
 
 /** Найти файл по имени: точно, без учёта регистра, затем по единственному вхождению. */
-function findFile(files: readonly PagedFile[], query: string): PagedFile {
+function findFile(
+  files: readonly PagedFile[],
+  query: string,
+  aliases: Record<string, string> = {},
+): PagedFile {
   const wanted = query.trim().toLowerCase();
+  // Имя копии, прочитанной под другим именем: тот же файл по содержимому.
+  const aliasKey = Object.keys(aliases).find(
+    (name) => name === query.trim() || name.toLowerCase() === wanted,
+  );
+  const keptName = aliasKey === undefined ? undefined : aliases[aliasKey];
+  const aliased = files.find((file) => file.name === keptName);
+  if (aliased !== undefined && !files.some((file) => file.name === query.trim())) return aliased;
   const exact = files.find((file) => file.name === query.trim());
   const loose = files.filter((file) => file.name.toLowerCase() === wanted);
   const partial = files.filter((file) => file.name.toLowerCase().includes(wanted));
@@ -605,12 +663,17 @@ export const readChatAttachmentsPaged = defineTool<Input, Output, PagedReaderHos
     assertEmployeeChatTurn(context);
     const refs = deps.botFiles?.recent(context.threadId) ?? [];
     if (refs.length === 0 || deps.attachments === undefined) return nothingToRead(0);
-    const read = await loadRead(deps, context.threadId, refs, context.signal);
+    const read = await loadRead(
+      deps,
+      context.threadId,
+      refsOfName(refs, input.fileName),
+      context.signal,
+    );
     const [first] = read.files;
     if (first === undefined) return nothingToRead(refs.length, read);
     const file =
       input.fileName !== undefined
-        ? findFile(read.files, input.fileName)
+        ? findFile(read.files, input.fileName, read.aliases)
         : (read.files.find((item) => !isComplete(item)) ?? first);
     const resume = input.fileName === undefined ? file.readUntil : 0;
     // Файл прочитан весь, а вызов без offset: читаем сначала, а не за концом файла.

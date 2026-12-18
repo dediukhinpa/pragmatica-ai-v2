@@ -86,7 +86,9 @@ describe('searchKnowledgeSuppliers: пул, подсказки, пакетные
     const out = await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
     expect(out.status).toBe('ok');
     expect(out.found).toBe(2);
-    expect(events).toEqual([
+    // Диагностическое событие поиска (одно за вызов) сравнению сбоя не мешает
+    expect(events.filter((item) => item.event === 'knowledge_search_done')).toHaveLength(1);
+    expect(events.filter((item) => item.event !== 'knowledge_search_done')).toEqual([
       { event: 'order_calc_card_search_failed', fields: { code: 'external_failure' } },
     ]);
   });
