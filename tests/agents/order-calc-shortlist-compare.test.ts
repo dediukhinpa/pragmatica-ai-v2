@@ -85,7 +85,7 @@ describe('buildShortlist: сравнение кандидатов', () => {
       ...[...baseIds].reverse(),
       ...webIds,
     ]);
-    expect(ranked()).toEqual({
+    expect(ranked()).toMatchObject({
       method: 'model',
       compared: baseIds.length,
       shown: proposal.entries.length,

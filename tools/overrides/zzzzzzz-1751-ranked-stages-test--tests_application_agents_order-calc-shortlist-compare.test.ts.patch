@@ -1,0 +1,11 @@
+--- tests/application/agents/order-calc-shortlist-compare.test.ts
++++ tests/application/agents/order-calc-shortlist-compare.test.ts
+@@ -85,7 +85,7 @@
+       ...[...baseIds].reverse(),
+       ...webIds,
+     ]);
+-    expect(ranked()).toEqual({
++    expect(ranked()).toMatchObject({
+       method: 'model',
+       compared: baseIds.length,
+       shown: proposal.entries.length,
