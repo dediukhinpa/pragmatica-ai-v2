@@ -143,3 +143,29 @@ describe('живые прогоны 18.12', () => {
     expect(out).not.toContain('нанесения');
   });
 });
+
+describe('второе ревью 18.12: нормализация модели сохраняется', () => {
+  test('единицы: «0,7 л» -> «объём 700 мл», «0,5 л» -> «ёмкость 500 мл»', () => {
+    expect(employeeGroundedText('объём 700 мл', 'термокружка 0,7 л')).toBe('объём 700 мл');
+    expect(employeeGroundedText('ёмкость 500 мл', 'бутылка 0,5 л')).toBe('ёмкость 500 мл');
+  });
+  test('размеры: XL и «М» (кириллица) сохраняются', () => {
+    const out = employeeGroundedText('цвет: белый, размер: XL', 'футболки белые XL');
+    expect(out).toContain('размер: XL');
+    expect(employeeGroundedText('размер: M', 'футболки М')).toBe('размер: M');
+  });
+  test('форматы: A4 в требованиях при «А4» у сотрудника', () => {
+    expect(employeeGroundedText('формат A4', 'блокноты А4')).toBe('формат A4');
+  });
+  test('несказанное по-прежнему вырезается', () => {
+    const said = 'термокружка 0,7 л';
+    expect(employeeGroundedText('двойные стенки, нержавеющая сталь', said)).toBe('');
+    expect(employeeGroundedText('без логотипа и нанесения', said)).toBe('');
+  });
+  test('бюджет без «до», чёрно-белые, доставка после города', () => {
+    expect(extractRequestCriteria('бюджет 500 руб')?.maxPrice).toBe(500);
+    expect(extractRequestCriteria('цена 500 р')?.maxPrice).toBe(500);
+    expect(colorsIn('чёрно-белые кружки').sort()).toEqual(['белый', 'чёрный']);
+    expect(cityIn('в Москву доставить')).toBeUndefined();
+  });
+});

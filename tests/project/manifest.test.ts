@@ -42,6 +42,8 @@ describe('манифест Прагматики', () => {
       'suppliers.crm-sync',
       // patch-143, Z4: ночное дообогащение поставщиков.
       'suppliers.auto-enrich',
+      // Разбор 18.12: презентации диска К в портфолио карточек.
+      'suppliers.portfolio-disk-sync',
     ]);
   });
 
@@ -84,6 +86,8 @@ describe('манифест Прагматики', () => {
       SUPPLIER_MAIL_PROPOSALS_ENABLED: 'false',
       CRM_SUPPLIERS_NIGHTLY_ENABLED: 'false',
       SUPPLIER_AUTO_ENRICH_ENABLED: 'false',
+      PORTFOLIO_DISK_SYNC_ENABLED: 'false',
+      SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED: 'false',
       DOCUMENTS_ENABLED_KINDS: undefined,
     } as never);
     expect(described).toBeDefined();
