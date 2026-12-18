@@ -376,7 +376,6 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   web_hit_classify: 'info',
   web_hits_refined: 'info',
   shortlist_ranked: 'info',
-  shortlist_base_soft: 'info',
   // Названные сотрудником поставщики в шорт-листе: только числа итогов по названиям.
   shortlist_named_suppliers: 'info',
   // Этап 141: прежние плановые проверки срока ответа сняты, старые задачи завершаются молча.
