@@ -542,6 +542,14 @@ function statusOf(file: PagedFile): z.infer<typeof fileStatusSchema> {
   };
 }
 
+/**
+ * Присланный файл вышел из реестра чата (ссылки живут около часа и пропадают при перезапуске
+ * службы): честно сказать об этом, а не гадать (жалоба 8).
+ */
+function gone(name: string): string {
+  return `Файл «${name}» больше не доступен в чате: пришлите его заново.`;
+}
+
 /** Найти файл по имени: точно, без учёта регистра, затем по единственному вхождению. */
 function findFile(
   files: readonly PagedFile[],
@@ -567,9 +575,12 @@ function findFile(
   const byName = files.find((file) => file.name === fixed);
   if (byName !== undefined) return byName;
   const names = files.slice(0, NAME_LIST_MAX_ITEMS).map((file) => `«${file.name}»`).join(', ');
+  const ambiguous = loose.length > 1 || partial.length > 1;
   throw new DomainError(
     'invalid_input',
-    `Файл «${query}» не найден или имя неоднозначно. Файлы в чате: ${names}.`,
+    ambiguous
+      ? `Файл «${query}» не найден или имя неоднозначно. Файлы в чате: ${names}.`
+      : `${gone(query)} Файлы в чате сейчас: ${names}.`,
   );
 }
 
@@ -616,7 +627,7 @@ function instructionOf(file: PagedFile, nextOffset: number | null, read: PagedRe
 }
 
 /** Вывод, когда читать нечего (нет файлов или ни один не дал текста). */
-function nothingToRead(filesInChat: number, read?: PagedRead): Output {
+function nothingToRead(filesInChat: number, read?: PagedRead, askedName?: string): Output {
   const unread = read === undefined ? [] : unreadOf(read);
   const notes = read?.notes ?? [];
   const failedImages = read?.imageFailures ?? [];
@@ -628,7 +639,9 @@ function nothingToRead(filesInChat: number, read?: PagedRead): Output {
     ...(notes.length === 0 ? {} : { attachmentNotes: notes }),
     unread,
     instruction:
-      filesInChat === 0
+      filesInChat === 0 && askedName !== undefined
+        ? `${gone(askedName)} Скажи сотруднику одной фразой.`
+        : filesInChat === 0
         ? 'В чате нет файлов: скажи собеседнику «Пришлите, пожалуйста, файл».'
         : 'Ни один файл не дал текста: назови сотруднику причины из unread и попроси ' +
           'прислать другой вариант файла или нужное текстом.',
@@ -662,7 +675,9 @@ export const readChatAttachmentsPaged = defineTool<Input, Output, PagedReaderHos
   async execute(input, deps, context) {
     assertEmployeeChatTurn(context);
     const refs = deps.botFiles?.recent(context.threadId) ?? [];
-    if (refs.length === 0 || deps.attachments === undefined) return nothingToRead(0);
+    if (refs.length === 0 || deps.attachments === undefined) {
+      return nothingToRead(0, undefined, input.fileName);
+    }
     const read = await loadRead(
       deps,
       context.threadId,
