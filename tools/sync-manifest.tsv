@@ -602,7 +602,7 @@ tests/agents/prices-d2-regex-time.test.ts	dccff31260b0e65c7a4193e3d1f74ade803310
 tests/agents/prices-disk-file-name.test.ts	fb238ba55776738e114d4edb4f8f4993108fe22714ab975174414a18fa1d8df5
 tests/agents/prices-disk-source-of-truth.test.ts	f7fe255c553ea836337edcb4e4e33cced6dfbc638ed51ce065a667359f2cdd69
 tests/agents/prices-disk-stream.test.ts	880449238f3d713a00c34dac95388246d2e0363a9f85ddd5e488800a9dc8bdfa
-tests/agents/prices-disk-supplier.test.ts	588c956c37c42ece6fddf2ba668d53102b1357eac25f8584f0eb071227f02163
+tests/agents/prices-disk-supplier.test.ts	f7a94d7c06d56ffe363e5a24ca148fd122207a156e66f05e254743a25eee50da
 tests/agents/prices-disk-sync-close.test.ts	13c873e580b62c0de9b856dae8984bc2b20525b2b2604a91d157b4255aa9c3de
 tests/agents/prices-disk-sync.test.ts	35294504e1dffe2989a5f1b773ada5a71f0150ddf811ad976a72b653598ab04c
 tests/agents/prices-edit-source.test.ts	6a1c743f046920897103eeb2c79dd4c4e02a9a4bb039ba1cc6f2b06841259244
