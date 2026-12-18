@@ -69,6 +69,24 @@ export function writeSupplierAnswer(
   return writeState(state, PRICE_DISK_SYNC_NAMESPACE, `${SUPPLIER_ANSWER_PREFIX}${hash}`, answer);
 }
 
+/** Префикс ключа вопроса «чей прайс» на ПАПКУ (один вопрос на папку, а не на каждый файл). */
+const FOLDER_ASK_PREFIX = 'supplier-folder-ask:';
+
+export function readFolderAsk(
+  state: WorkflowStateStore,
+  folderKey: string,
+): Promise<SupplierAsk | null> {
+  return readState(state, PRICE_DISK_SYNC_NAMESPACE, `${FOLDER_ASK_PREFIX}${folderKey}`, askSchema);
+}
+
+export function writeFolderAsk(
+  state: WorkflowStateStore,
+  folderKey: string,
+  ask: SupplierAsk,
+): Promise<void> {
+  return writeState(state, PRICE_DISK_SYNC_NAMESPACE, `${FOLDER_ASK_PREFIX}${folderKey}`, ask);
+}
+
 /** Ожидающий ответа файл: хэш и запись вопроса. */
 export interface PendingSupplierFile extends SupplierAsk {
   hash: string;
