@@ -1,0 +1,145 @@
+import { describe, expect, test } from 'bun:test';
+import { createToolContext } from '@business-ai/core';
+import { noteEmployeeMessage } from '../../src/agents/documents/employee-messages';
+import { saveIntakeRequest } from '../../src/agents/order-calc/save-intake-request';
+import {
+  criteriaForItem,
+  employeeGroundedText,
+  kindGroundedText,
+  withoutUnsaidQuantity,
+} from '../../src/request-intake-grounding';
+import { cityIn, colorsIn, extractRequestCriteria, volumesMlIn } from '../../src/request-criteria';
+import { withClarifiedCriteria } from '../../src/agents/order-calc/request-criteria-update';
+import { appendClarification } from '../../src/agents/order-calc/request-clarifications';
+import { buildOrderDeps } from '../agents/order-support';
+
+/** Ревью 18.12 (пп.1-7, 13): общие правила, синтетика. */
+
+describe('п.1: признаки вида по семействам', () => {
+  test('«кружки с логотипом» сохраняет «нанесение логотипа»', () => {
+    const out = kindGroundedText('нанесение логотипа, чёрный цвет', 'кружки с логотипом');
+    expect(out).toContain('нанесение логотипа');
+    expect(out).toContain('чёрный');
+  });
+  test('«с лого» и «с гравировкой» подтверждают нанесение', () => {
+    expect(kindGroundedText('нанесение логотипа', 'ручки с лого')).toContain('нанесение');
+    expect(kindGroundedText('лазерная гравировка', 'ручки с гравировкой')).toContain('гравировка');
+  });
+  test('«под заказ» подтверждает «изготовление»', () => {
+    expect(kindGroundedText('изготовление', 'нужны сумки под заказ')).toContain('изготовление');
+  });
+  test('выдуманное нанесение вырезается, остальное остаётся', () => {
+    const out = kindGroundedText('чёрный цвет, нанесение логотипа 1 цвет', 'кружки чёрные');
+    expect(out).toContain('чёрный цвет');
+    expect(out).not.toContain('нанесение');
+  });
+  test('отрицание нанесения не подтверждает его', () => {
+    expect(kindGroundedText('нанесение логотипа', 'кружки без логотипа')).not.toContain(
+      'нанесение',
+    );
+  });
+});
+
+describe('п.3: цвета по границам слов', () => {
+  test('серебро не серый, синтетика не синий, белорусский не белый, чернила не чёрный', () => {
+    expect(colorsIn('серебряная ручка')).toEqual(['серебряный']);
+    expect(colorsIn('синтетическая ткань')).toEqual([]);
+    expect(colorsIn('белорусский товар')).toEqual([]);
+    expect(colorsIn('чернила для принтера')).toEqual([]);
+  });
+  test('цвет в кавычках и в названии организации не критерий', () => {
+    expect(colorsIn('поставщик «Синий кит»')).toEqual([]);
+    expect(colorsIn('ООО Синий Кит, кружки')).toEqual([]);
+    expect(colorsIn('кружки синие')).toEqual(['синий']);
+  });
+});
+
+describe('п.4-5: объём и бюджет', () => {
+  test('«96 л.» и «160 л» не объём, «0,7 л» и «500 мл» объём', () => {
+    expect(volumesMlIn('блокнот 96 л.')).toEqual([]);
+    expect(volumesMlIn('ежедневник 160 л')).toEqual([]);
+    expect(volumesMlIn('термос 0,7 л')).toEqual([700]);
+    expect(volumesMlIn('кружка 500 мл')).toEqual([500]);
+  });
+  test('«5 р.д.» не бюджет, «до 800 руб» бюджет', () => {
+    expect(extractRequestCriteria('срок до 5 р.д.')?.maxPrice).toBeUndefined();
+    expect(extractRequestCriteria('не дороже 800 руб')?.maxPrice).toBe(800);
+  });
+});
+
+describe('п.5: несколько позиций', () => {
+  test('«кружки чёрные, блокноты синие» и «0.7 л» с точкой в числе', () => {
+    const names = ['кружки', 'блокноты'];
+    const text = 'кружки чёрные 0.7 л, блокноты синие';
+    expect(criteriaForItem('кружки', names, [text])?.colors).toEqual(['чёрный']);
+    expect(criteriaForItem('блокноты', names, [text])?.colors).toEqual(['синий']);
+    expect(criteriaForItem('кружки', names, [text])?.volumesMl).toEqual([700]);
+  });
+});
+
+describe('п.13: доставка не место поставщика', () => {
+  test('«доставить в Москву» не город', () => {
+    expect(cityIn('доставить в Москву')).toBeUndefined();
+    expect(cityIn('поставщики в Москве')).toBeDefined();
+  });
+});
+
+describe('п.7: уточнение к принятой заявке обновляет критерии', () => {
+  test('«нет, до 800» заменяет бюджет', async () => {
+    const deps = await buildOrderDeps({ request: null });
+    const ctx = createToolContext({ threadId: 'bot/r', agentId: 'a', operationId: 'o' });
+    await noteEmployeeMessage(deps.state, 'bot/r', 'ежедневники не дороже 1000 руб');
+    const saved = await saveIntakeRequest.execute(
+      { source: 'text', items: [{ name: 'ежедневники' }] } as never,
+      deps,
+      ctx,
+    );
+    const stored = await deps.requests.get(saved.requestId);
+    expect(stored?.items[0]?.criteria?.maxPrice).toBe(1000);
+    await appendClarification(deps, saved.requestId, 'нет, до 800 руб');
+    const fresh = await withClarifiedCriteria(deps, stored!);
+    expect(fresh.items[0]?.criteria?.maxPrice).toBe(800);
+  });
+});
+
+describe('живые прогоны 18.12', () => {
+  test('(а) «0,7 л» не рвётся на «0, 7 л»', async () => {
+    const deps = await buildOrderDeps({ request: null });
+    const ctx = createToolContext({ threadId: 'bot/z', agentId: 'a', operationId: 'o' });
+    await noteEmployeeMessage(deps.state, 'bot/z', 'Найти термокружки черного цвета 0,7 л');
+    const saved = await saveIntakeRequest.execute(
+      {
+        source: 'text',
+        items: [{ name: 'термокружка', requirements: 'чёрный цвет, ёмкость 0,7 л' }],
+      } as never,
+      deps,
+      ctx,
+    );
+    const request = await deps.requests.get(saved.requestId);
+    expect(request?.items[0]?.requirements).toContain('0,7 л');
+    expect(request?.items[0]?.requirements).not.toContain('0, 7');
+  });
+  test('(б) количество без опоры в словах сотрудника не сохраняется', () => {
+    const item: { name: string; quantity?: number } = { name: 'ежедневники', quantity: 1 };
+    const unsaid = withoutUnsaidQuantity(item, 'нужны ежедневники');
+    expect(unsaid).toEqual({ name: 'ежедневники' });
+    expect(withoutUnsaidQuantity({ name: 'x', quantity: 200 }, 'нужно 200 штук').quantity).toBe(
+      200,
+    );
+    expect(withoutUnsaidQuantity({ name: 'x', quantity: 1000 }, 'тираж 1 000 шт').quantity).toBe(
+      1000,
+    );
+  });
+  test('(в) несказанные спецификации вырезаются, сказанные остаются', () => {
+    const said = 'термокружки черного цвета 0,7 л';
+    const out = employeeGroundedText(
+      'чёрный цвет, двойные стенки, нержавеющая сталь, без логотипа и нанесения, 0,7 л',
+      said,
+    );
+    expect(out).toContain('чёрный цвет');
+    expect(out).toContain('0,7 л');
+    expect(out).not.toContain('стенки');
+    expect(out).not.toContain('нержавеющая');
+    expect(out).not.toContain('нанесения');
+  });
+});

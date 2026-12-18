@@ -12,7 +12,11 @@ import { parsePlaceRequest } from './ru-places';
 
 export type { RequestCriteria };
 
-/** Основа слова цвета (с начала слова) и каноническое название. */
+/**
+ * Основа слова цвета и каноническое название. Слово - цвет, только если оно целиком состоит из
+ * основы и окончания прилагательного: «серый» да, «серия», «серьёзный», «серебряный» (это
+ * серебро), «синтетика», «белорусский», «чернила» - нет (ревью 18.12).
+ */
 const COLOR_STEMS: ReadonlyArray<readonly [string, string]> = [
   ['черн', 'чёрный'],
   ['бел', 'белый'],
@@ -21,23 +25,43 @@ const COLOR_STEMS: ReadonlyArray<readonly [string, string]> = [
   ['голуб', 'голубой'],
   ['зелен', 'зелёный'],
   ['желт', 'жёлтый'],
-  ['оранж', 'оранжевый'],
-  ['фиолет', 'фиолетовый'],
+  ['оранжев', 'оранжевый'],
+  ['фиолетов', 'фиолетовый'],
   ['розов', 'розовый'],
   ['сер', 'серый'],
   ['коричнев', 'коричневый'],
-  ['беж', 'бежевый'],
+  ['бежев', 'бежевый'],
   ['золот', 'золотой'],
-  ['серебр', 'серебряный'],
+  ['серебрян', 'серебряный'],
+  ['серебрист', 'серебряный'],
   ['бордов', 'бордовый'],
-  ['бирюз', 'бирюзовый'],
+  ['бирюзов', 'бирюзовый'],
   ['салатов', 'салатовый'],
 ];
-/** Прилагательное: окончание после основы цвета (отсекает «серия», «белок», «синтетика»). */
-const ADJECTIVE_END =
-  /(?:[ыиао]й|[ая]я|[оеу]е|[ыи]е|ого|его|ом|ем|ую|юю|ых|их|ыми|ими)$/u;
-/** Самое короткое слово цвета (основа «сер» + окончание). */
-const COLOR_WORD_MIN = 4;
+/** Окончания прилагательного после основы цвета. */
+const ADJECTIVE_ENDINGS: ReadonlySet<string> = new Set([
+  'ый', 'ий', 'ой', 'ая', 'яя', 'ое', 'ее', 'ые', 'ие', 'ого', 'его', 'ому', 'ему', 'ым', 'им',
+  'ом', 'ем', 'ых', 'их', 'ую', 'юю', 'ыми', 'ими',
+]);
+/** Бесформенные слова цвета целиком. */
+const INDECLINABLE_COLORS: ReadonlyMap<string, string> = new Map([
+  ['беж', 'бежевый'],
+  ['хаки', 'хаки'],
+]);
+/** Организация: форма и следующие слова (цвет в названии фирмы - не критерий). */
+const ORGANIZATION = /(?<!\p{L})(?:ооо|зао|пао|оао|ао|ип)\s+\p{L}+(?:\s+\p{L}+)?/giu;
+/** Текст в кавычках: названия фирм и марок. */
+const QUOTED = /[«"“„][^»"”“]*[»"”]/gu;
+
+/** Слово - цвет целиком (основа и окончание); канонический цвет или `undefined`. */
+function colorOfWord(word: string): string | undefined {
+  const indeclinable = INDECLINABLE_COLORS.get(word);
+  if (indeclinable !== undefined) return indeclinable;
+  for (const [stem, color] of COLOR_STEMS) {
+    if (word.startsWith(stem) && ADJECTIVE_ENDINGS.has(word.slice(stem.length))) return color;
+  }
+  return undefined;
+}
 
 /** Слова текста: нижний регистр, «ё» как «е». */
 function wordsOf(text: string): string[] {
@@ -51,10 +75,10 @@ function wordsOf(text: string): string[] {
 /** Цвета, названные в тексте (канонические названия без повторов). */
 export function colorsIn(text: string): string[] {
   const found = new Set<string>();
-  for (const word of wordsOf(text)) {
-    if (word.length < COLOR_WORD_MIN || !ADJECTIVE_END.test(word)) continue;
-    const hit = COLOR_STEMS.find(([stem]) => word.startsWith(stem));
-    if (hit !== undefined) found.add(hit[1]);
+  const plain = text.replace(QUOTED, ' ').replace(ORGANIZATION, ' ');
+  for (const word of wordsOf(plain)) {
+    const color = colorOfWord(word);
+    if (color !== undefined) found.add(color);
   }
   return [...found];
 }
@@ -62,6 +86,11 @@ export function colorsIn(text: string): string[] {
 /** Число и единица объёма: «0,7 л», «700 мл», «0.5 литра». */
 const VOLUME = /(\d+(?:[.,]\d+)?)\s*(мл|миллилитр\p{L}*|л(?![\p{L}\d])|литр\p{L}*)/giu;
 const ML_IN_LITER = 1000;
+/**
+ * Больше стольких литров - это не объём тары: «96 л.» у блокнота - листы (ревью 18.12).
+ * Миллилитры без предела: «700 мл» однозначно объём.
+ */
+const LITERS_MAX = 50;
 
 /** Объёмы в тексте, мл (без повторов). */
 export function volumesMlIn(text: string): number[] {
@@ -70,6 +99,7 @@ export function volumesMlIn(text: string): number[] {
     const amount = Number((match[1] ?? '').replace(',', '.'));
     if (!Number.isFinite(amount) || amount <= 0) continue;
     const liters = !(match[2] ?? '').startsWith('м');
+    if (liters && amount > LITERS_MAX) continue;
     found.add(Math.round(liters ? amount * ML_IN_LITER : amount));
   }
   return [...found];
@@ -81,7 +111,9 @@ export function volumesMlIn(text: string): number[] {
  */
 const BUDGET = new RegExp(
   String.raw`(?<!\p{L})(?:не\s+дороже|дешевле|не\s+выше|не\s+более|не\s+больше|до|максимум)` +
-    String.raw`\s*(\d[\d\s]{0,12}(?:[.,]\d+)?)\s*(?:₽|р(?![\p{L}])|руб\p{L}*)`,
+    String.raw`\s*(\d[\d\s]{0,12}(?:[.,]\d+)?)\s*` +
+    // «р.д.» - рабочие дни, а не рубли: валюта названа явно, «р» не перед «.д».
+    String.raw`(?:₽|руб\p{L}*|р(?![\p{L}])(?!\.\s*д))`,
   'giu',
 );
 
@@ -98,9 +130,17 @@ export function maxPriceIn(text: string): number | undefined {
 const CITY_WORDS_MAX = 3;
 const CITY_AFTER_PREPOSITION = /(?<!\p{L})(?:в|во|для)\s+([\p{L}-]+(?:\s+[\p{L}-]+){0,2})/giu;
 
+/** Слова доставки перед городом в той же фразе. */
+const DELIVERY_WORDS = /(?<!\p{L})(?:достав|привез|отгруз|отправ|довез|самовывоз|вывоз)\p{L}*/iu;
+/** Сколько знаков перед городом смотрим на слова доставки. */
+const DELIVERY_WINDOW = 40;
+
 /** Город из справочника после «в/во/для»; нет - `undefined`. */
 export function cityIn(text: string): string | undefined {
   for (const match of text.matchAll(CITY_AFTER_PREPOSITION)) {
+    // «доставить в Москву» - адрес доставки, а не место поставщика (ревью 18.12).
+    const before = text.slice(Math.max(0, match.index - DELIVERY_WINDOW), match.index);
+    if (DELIVERY_WORDS.test(before.split(/[.;!?\n]/u).at(-1) ?? '')) continue;
     const words = (match[1] ?? '').split(/\s+/u).slice(0, CITY_WORDS_MAX);
     for (let count = words.length; count >= 1; count -= 1) {
       const parsed = parsePlaceRequest(words.slice(0, count).join(' '));
