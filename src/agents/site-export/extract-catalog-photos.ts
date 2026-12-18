@@ -156,6 +156,8 @@ const outputSchema = z.object({
   delivered: z.boolean(),
   /** Позиции, до которых за один раз не дошли: для «продолжай» передай только их. */
   remaining: z.array(z.string()).optional(),
+  /** Те же позиции целиком (артикул и название): по «Продолжить» передай их как items. */
+  remainingItems: z.array(z.object({ sku: z.string().optional(), name: z.string().optional() })).optional(),
 });
 type Output = z.infer<typeof outputSchema>;
 type Item = z.infer<typeof itemSchema>;
@@ -992,8 +994,9 @@ export const extractCatalogPhotos = defineTool<
     'PDF-каталог тогда не обязателен, страницы товара код ищет по карте сайта строго по ' +
     'артикулу или названию, сомнительное не берёт и называет в notFound. Если в ответе есть ' +
     'remaining (позиции, до которых за один раз не дошли), назови сотруднику их число и ' +
-    'предложи написать «продолжай»; по «продолжай» вызови инструмент снова с тем же siteUrl ' +
-    'и ТОЛЬКО позициями из remaining (найденные раньше не повторяй); пределы не обходи.',
+    'предложи написать «Продолжить»; по «Продолжить» («продолжай») вызови инструмент снова с тем же siteUrl ' +
+    'и ТОЛЬКО позициями из remainingItems (items = remainingItems как есть, найденные раньше не ' +
+    'повторяй); пределы не обходи.',
   inputSchema,
   outputSchema,
   replay: 'confirm',
@@ -1025,7 +1028,16 @@ export const extractCatalogPhotos = defineTool<
       delivered: run.files.length > 0,
       ...(run.notReachedKeys === undefined || run.notReachedKeys.length === 0
         ? {}
-        : { remaining: run.notReachedKeys }),
+        : {
+            remaining: run.notReachedKeys,
+            // Остаток целиком: по ключу (артикулу) страницу без названия не найти.
+            remainingItems: input.items
+              .filter((item) => run.notReachedKeys?.includes(itemKey(item)))
+              .map((item) => ({
+                ...(item.sku === undefined ? {} : { sku: item.sku }),
+                ...(item.name === undefined ? {} : { name: item.name }),
+              })),
+          }),
     };
   },
 });

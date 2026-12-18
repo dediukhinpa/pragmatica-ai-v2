@@ -8,6 +8,7 @@ import type {
 } from '@business-ai/core';
 import {
   lastSendOf,
+  photoTallyOf,
   transferSeq,
   transferTallyOf,
   type TransferCall,
@@ -322,8 +323,52 @@ function unresolvedOf(calls: readonly TransferCall[]): TransferCall[] {
   });
 }
 
-/** Итог хода с проверкой: при расхождении с книгой вместо текста модели - сводка кода. */
+const PHOTO_CONTINUE_SAID = /«?продолжить»?|не\s+проверен/iu;
+
+/**
+ * Число фото в итоге называет код из результатов подбора за ход, а не слова модели (бой
+ * site/2508: «Перенесено 214 из 214… Файл отправлен.» при фото у 16 позиций). Не успели
+ * проверить часть позиций (предел страниц и времени сайта) - итог говорит, что поиск не завершён
+ * и его можно продолжить просьбой.
+ */
+function withPhotoNote(result: AgentRunResult, threadId: string, sinceSeq: number): AgentRunResult {
+  if (result.status !== 'completed') return result;
+  const photos = photoTallyOf(threadId, sinceSeq);
+  if (photos === undefined) return result;
+  const total = photos.found + photos.withoutPhoto + photos.notReached;
+  if (total === 0) return result;
+  const pair = new RegExp(`(?<!\\d)${photos.found}\\s*из\\s*${total}(?!\\d)`, 'u');
+  const countSaid = pair.test(result.output) && /фото/iu.test(result.output);
+  const continueSaid = photos.notReached === 0 || PHOTO_CONTINUE_SAID.test(result.output);
+  if (countSaid && continueSaid) return result;
+  const head =
+    `Фото: найдено для ${photos.found} из ${total} позиций, ` +
+    `без фото: ${photos.withoutPhoto} (на сайте или в каталоге нет).`;
+  const tail =
+    photos.notReached === 0
+      ? ''
+      : ` Ещё не проверено позиций: ${photos.notReached} (предел запросов к сайту за один раз). ` +
+        'Чтобы я продолжил подбор фото по оставшимся позициям, напишите «Продолжить».';
+  return { ...result, output: `${result.output.trimEnd()}\n\n${head}${tail}` };
+}
+
+/** Итог хода с проверкой чисел и числом фото кодом. */
 async function checked(
+  spec: AgentRunSpec,
+  threadId: string,
+  result: AgentRunResult,
+  sinceSeq: number,
+): Promise<AgentRunResult> {
+  const numbers = await checkedNumbers(spec, threadId, result, sinceSeq);
+  try {
+    return withPhotoNote(numbers, threadId, sinceSeq);
+  } catch {
+    return numbers;
+  }
+}
+
+/** Итог хода с проверкой: при расхождении с книгой вместо текста модели - сводка кода. */
+async function checkedNumbers(
   spec: AgentRunSpec,
   threadId: string,
   result: AgentRunResult,
