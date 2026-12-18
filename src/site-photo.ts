@@ -21,6 +21,16 @@ export const REQUEST_TIMEOUT_MS = 15_000;
 export const FIND_SITEMAP_FILES = 4;
 export const FIND_PAGES_PER_ITEM = 3;
 export const FIND_SESSION_MS = 90_000;
+/**
+ * Сессия на весь прайс за один вызов (бот сайта): срок поиска 600 с (меньше срока хода 840 с),
+ * до 300 страниц и картинок; пауза на хост прежняя. Бой site/2508: 90 с и 40 страниц хватало
+ * на ~30 позиций из 214.
+ */
+export const WHOLE_BOOK_SESSION = {
+  findSessionMs: 600_000,
+  maxPages: 300,
+  maxImages: 300,
+} as const;
 const SITEMAP_URLS_MAX = 50_000;
 const YIELD_EVERY_ITEMS = 20;
 const SLUG_STEM_CHARS = 5;
@@ -99,6 +109,8 @@ export interface SitePhotoOptions {
   maxPages?: number;
   maxImages?: number;
   hostPauseMs?: number;
+  /** Срок поиска страниц за сессию, мс (по умолчанию `FIND_SESSION_MS`). */
+  findSessionMs?: number;
 }
 
 // ---------- защита адресов ----------
@@ -366,6 +378,12 @@ const PACKING_TAIL = /\(\s*кор[^)]*\)/giu;
 
 /** Оценка адреса из карты сайта: артикул в адресе целым словом и слова названия. */
 /** Путь адреса в нижнем регистре (разбор один раз при чтении карты); сбой разбора - пусто. */
+/** Сайт без различия «www.»: адрес из просьбы и адреса карты сайта часто расходятся в нём. */
+function siteKey(url: string): string {
+  const parsed = new URL(url);
+  return `${parsed.protocol}//${parsed.hostname.toLowerCase().replace(/^www\./u, '')}`;
+}
+
 function pathOf(url: string): string {
   try {
     return decodeURIComponent(new URL(url).pathname).toLowerCase();
@@ -649,7 +667,8 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
         const found = new Set<string>();
         for (let files = 0; queue.length > 0 && files < FIND_SITEMAP_FILES; ) {
           const url = queue.shift() ?? '';
-          if (new URL(url, origin).origin !== origin || !(await allowed(url, signal))) continue;
+          const sameSite = siteKey(new URL(url, origin).href) === siteKey(origin);
+          if (!sameSite || !(await allowed(url, signal))) continue;
           files += 1;
           const file = await get(url, 'application/xml', MAX_PAGE_BYTES, signal);
           if ('status' in file) continue;
@@ -658,7 +677,7 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
           else for (const item of map.urls) found.add(item);
         }
         return [...found]
-          .filter((item) => item.startsWith(`${origin}/`))
+          .filter((item) => item.startsWith('http') && siteKey(item) === siteKey(origin))
           .map((url) => ({ url, path: pathOf(url) }));
       })();
       siteMaps.set(origin, known);
@@ -672,7 +691,7 @@ export function createSitePhotoFetcher(options: SitePhotoOptions = {}): SitePhot
     if (sku === '' && name === '') {
       return { status: 'not_found', reason: 'нет артикула и названия' };
     }
-    findDeadline ??= now() + FIND_SESSION_MS;
+    findDeadline ??= now() + (options.findSessionMs ?? FIND_SESSION_MS);
     if (now() > findDeadline) return { status: 'blocked', reason: 'время поиска страниц вышло' };
     const origin = (await checkUrl(input.siteUrl)).origin;
     const urls = await sitemapOf(origin, signal);

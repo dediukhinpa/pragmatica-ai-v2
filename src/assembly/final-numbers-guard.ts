@@ -343,7 +343,7 @@ function withPhotoNote(result: AgentRunResult, threadId: string, sinceSeq: numbe
   if (countSaid && continueSaid) return result;
   const head =
     `Фото: найдено для ${photos.found} из ${total} позиций, ` +
-    `без фото: ${photos.withoutPhoto}.`;
+    `без фото: ${photos.withoutPhoto} (на сайте или в каталоге нет).`;
   const tail =
     photos.notReached === 0
       ? ''

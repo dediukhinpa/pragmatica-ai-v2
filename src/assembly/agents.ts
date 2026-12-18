@@ -51,7 +51,7 @@ import { newSupplierCardsOf } from '../adapters/supplier-new-cards';
 import { bitrixPortalOrigin } from '../agents/shared/bitrix-link';
 import { PlatformBackedCrm } from '../adapters/platform-crm';
 import { XlsxFormWorkbook } from '../adapters/xlsx-form-workbook';
-import { createSitePhotoFetcher } from '../site-photo';
+import { WHOLE_BOOK_SESSION, createSitePhotoFetcher } from '../site-photo';
 import { projectWebPageReader } from '../adapters/decoding-web-page-reader';
 import { projectTableExporter } from '../adapters/styled-table-exporter';
 import { assertCrossChecks, type PragmatikaConfig } from '../config';
@@ -161,6 +161,7 @@ import { HttpPdfLayoutClient } from './pdf-layout-client';
 import { attachModelAdapters } from './model-adapters';
 import { supplierTemplateLoader } from './supplier-template-loader';
 import { blankWorkbookReads } from '../template-blank';
+
 
 /** Контекст сборки Прагматики (типизирован предметными переменными проекта). */
 type Context = ProjectContext<PragmatikaConfig>;
@@ -547,7 +548,10 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     ),
   );
   // Фото с сайта: загрузчик на каждый вызов инструмента (счётчики и паузы живут в нём).
-  siteExport.sitePhotos = () => createSitePhotoFetcher();
+  // Фото с сайта клиента: пауза на хост прежняя (1 с), но сессия рассчитана на весь прайс за
+  // один вызов (бой site/2508: 90 с и 40 страниц хватало на ~30 позиций из 214).
+  siteExport.sitePhotos = () =>
+    createSitePhotoFetcher({ ...WHOLE_BOOK_SESSION });
   const mailConnected = isMailConnected(ctx);
   const yandexReady =
     config.yandexSearch?.apiKey !== undefined && config.yandexSearch.folderId !== undefined;

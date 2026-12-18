@@ -1,0 +1,15 @@
+--- src/application/agents/site-export/extract-catalog-photos.ts
++++ src/application/agents/site-export/extract-catalog-photos.ts
+@@ -712,7 +712,11 @@
+   },
+   options: CollectOptions = {},
+ ): Promise<CatalogPhotoRun | Output> {
+-  const maxPhotos = options.maxPhotos ?? CATALOG_PHOTOS_MAX;
++  // Фото с сайта по названному адресу идут на весь прайс за вызов (бой site/2508: 214 позиций,
++  // предел 40 фото обрезал бы архив); архивы режутся на части, один итог в конце.
++  const maxPhotos =
++    options.maxPhotos ??
++    (input.siteUrl === undefined ? CATALOG_PHOTOS_MAX : CATALOG_PHOTO_ITEMS_MAX);
+   const maybeOpened = await openCatalogFile(deps, context, input);
+   // Сайт назван, PDF-каталога в чате нет (и файл не называли): фото берутся только с сайта.
+   const siteOnly =
