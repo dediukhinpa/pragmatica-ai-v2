@@ -2475,6 +2475,8 @@ measure() {
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
+    -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
+    -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro" \
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
@@ -2982,6 +2984,8 @@ measure() {
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
+    -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
+    -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro" \
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
@@ -3439,6 +3443,8 @@ MOUNTS=(
   -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro"
   -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro"
+  -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro"
+  -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro"
   -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro"
   -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro"
   -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro"

@@ -327,6 +327,8 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/agents/site-export/send-ledger.ts',
   'src/agents/order-calc/suspicious-file-card.ts',
   'src/agents/prices/disk-sync-supplier.ts',
+  'src/agents/prices/disk-sync-pending.ts',
+  'src/agents/prices/price-disk-sync.ts',
   'src/agents/suppliers/mail-proposal-decision.ts',
   'src/agents/suppliers/mail-proposals.ts',
   'src/assembly/site-budget-guard.ts',
