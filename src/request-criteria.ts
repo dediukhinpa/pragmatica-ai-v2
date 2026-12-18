@@ -75,7 +75,11 @@ function wordsOf(text: string): string[] {
 /** Цвета, названные в тексте (канонические названия без повторов). */
 export function colorsIn(text: string): string[] {
   const found = new Set<string>();
-  const plain = text.replace(QUOTED, ' ').replace(ORGANIZATION, ' ');
+  // «чёрно-белые» - два цвета: первая часть с «о» на конце приводится к прилагательному.
+  const plain = text
+    .replace(QUOTED, ' ')
+    .replace(ORGANIZATION, ' ')
+    .replace(/(?<!\p{L})(\p{L}+)о-(?=\p{L})/gu, '$1ый ');
   for (const word of wordsOf(plain)) {
     const color = colorOfWord(word);
     if (color !== undefined) found.add(color);
@@ -110,8 +114,9 @@ export function volumesMlIn(text: string): number[] {
  * («до 5 дней», «до 100 шт») бюджетом не считается.
  */
 const BUDGET = new RegExp(
-  String.raw`(?<!\p{L})(?:не\s+дороже|дешевле|не\s+выше|не\s+более|не\s+больше|до|максимум)` +
-    String.raw`\s*(\d[\d\s]{0,12}(?:[.,]\d+)?)\s*` +
+  String.raw`(?<!\p{L})(?:не\s+дороже|дешевле|не\s+выше|не\s+более|не\s+больше|до|максимум|` +
+    String.raw`бюджет|цена|стоимость)` +
+    String.raw`[\s:=-]*(\d[\d\s]{0,12}(?:[.,]\d+)?)\s*` +
     // «р.д.» - рабочие дни, а не рубли: валюта названа явно, «р» не перед «.д».
     String.raw`(?:₽|руб\p{L}*|р(?![\p{L}])(?!\.\s*д))`,
   'giu',
@@ -132,6 +137,11 @@ const CITY_AFTER_PREPOSITION = /(?<!\p{L})(?:в|во|для)\s+([\p{L}-]+(?:\s+[
 
 /** Слова доставки перед городом в той же фразе. */
 const DELIVERY_WORDS = /(?<!\p{L})(?:достав|привез|отгруз|отправ|довез|самовывоз|вывоз)\p{L}*/iu;
+/** Слово доставки сразу после города (одно-два слова между допустимы). */
+const DELIVERY_AFTER = new RegExp(
+  `^\\s*(?:\\p{L}+\\s+)?${DELIVERY_WORDS.source}`,
+  'iu',
+);
 /** Сколько знаков перед городом смотрим на слова доставки. */
 const DELIVERY_WINDOW = 40;
 
@@ -141,6 +151,10 @@ export function cityIn(text: string): string | undefined {
     // «доставить в Москву» - адрес доставки, а не место поставщика (ревью 18.12).
     const before = text.slice(Math.max(0, match.index - DELIVERY_WINDOW), match.index);
     if (DELIVERY_WORDS.test(before.split(/[.;!?\n]/u).at(-1) ?? '')) continue;
+    // «в Москву доставить» - слово доставки сразу после города тоже делает его адресом.
+    const tail = text.slice(match.index, match.index + DELIVERY_WINDOW);
+    const clause = tail.split(/[.;!?\n]/u)[0] ?? '';
+    if (DELIVERY_AFTER.test(clause.replace(/^\S+\s+\S+/u, ''))) continue;
     const words = (match[1] ?? '').split(/\s+/u).slice(0, CITY_WORDS_MAX);
     for (let count = words.length; count >= 1; count -= 1) {
       const parsed = parsePlaceRequest(words.slice(0, count).join(' '));
