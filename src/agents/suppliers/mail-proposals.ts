@@ -14,7 +14,8 @@ import {
   localDateKey,
   localHour,
 } from '@business-ai/core';
-import { type InboxMessage, type MailboxDirectory } from '@business-ai/core';
+import { type InboxMessage } from '@business-ai/core';
+import { parseBindingThread } from '@business-ai/core';
 import { type SupplierMailClassification } from '../../kit/ports/supplier-mail-classifier';
 import {
   failureName,
@@ -53,6 +54,8 @@ import {
   SUPPLIER_MAIL_PROPOSAL_QUOTA_NAMESPACE,
   SUPPLIER_MAIL_PROPOSAL_ROTATION_NAMESPACE,
   ROTATION_KEY,
+  INFO_MAILBOX_STATE_KEY,
+  type MailReader,
   closeSupersededProposal,
   displayLabel,
   displaySubject,
@@ -252,11 +255,15 @@ function emptyResult(status: SupplierMailProposalsResult['status']): SupplierMai
 interface Target {
   userId: string;
   threadId: string;
+  /** Ключ состояния (курсор, черновик, отметки): у сотрудника его id, у info@ - `source:info`. */
+  key: string;
+  /** `info` - письма общего ящика info@ для руководителя закупок (а не ящик сотрудника). */
+  mailSource?: 'info';
 }
 
 /** Сотрудник в проходе: адресат, ящик, наши адреса и накопленный черновик. */
 interface Employee extends Target {
-  mailbox: Awaited<ReturnType<MailboxDirectory['forEmployee']>>;
+  mailbox: MailReader;
   own: OwnAddresses;
   draft: Draft;
 }
@@ -282,6 +289,8 @@ interface RunContext {
   receivedSince: string;
   windowMs: number;
   deadlineMs: number;
+  /** Сотрудники с ящиком: письмо, уже предложенное им, из info@ не предлагается второй раз. */
+  peerOwners: readonly string[];
 }
 
 /** Как закончился обзор одного ящика. */
@@ -358,11 +367,39 @@ async function resolveTargets(
       continue;
     }
     const verdict = await accessVerdict(deps, userId);
-    if (verdict === 'allowed') targets.push({ userId, threadId });
+    if (verdict === 'allowed') targets.push({ userId, threadId, key: userId });
     else if (verdict === 'denied') result.skippedDenied += 1;
     else unavailable += 1;
   }
+  const info = await resolveInfoTarget(ctx);
+  if (info === 'unavailable') unavailable += 1;
+  else if (info !== null) targets.push(info);
   return { targets, unavailable };
+}
+
+/**
+ * Адресат писем общего ящика info@: руководитель закупок (личный тред из настройки отчёта CRM).
+ * Включается флагом; права проверяются как у сотрудника. Нет настройки или права - письма
+ * info@ не читаются. Идёт последним: сначала предлагается то, что видят сотрудники.
+ */
+async function resolveInfoTarget(ctx: RunContext): Promise<Target | 'unavailable' | null> {
+  const { deps, result } = ctx;
+  const source = deps.infoMailbox;
+  if (source === undefined) return null;
+  const binding = parseBindingThread(source.recipientThreadId);
+  if (binding === null) return null;
+  const verdict = await accessVerdict(deps, binding.userId);
+  if (verdict === 'denied') {
+    result.skippedDenied += 1;
+    return null;
+  }
+  if (verdict === 'unavailable') return 'unavailable';
+  return {
+    userId: binding.userId,
+    threadId: source.recipientThreadId,
+    key: INFO_MAILBOX_STATE_KEY,
+    mailSource: 'info',
+  };
 }
 
 /** Записать, сколько оценок потрачено сегодня (до обращения к модели: сбой тоже считается). */
@@ -437,12 +474,25 @@ async function anySupplierKeySeen(
   return false;
 }
 
+/**
+ * Ключи поставщика у сотрудников с ящиками: письмо из info@, уже предложенное (или отклонённое)
+ * кому-то из них, руководителю второй раз не предлагается. У писем самих сотрудников - пусто.
+ */
+function peerKeysOf(
+  ctx: RunContext,
+  emp: Employee,
+  traits: { inn?: string | undefined; domain?: string | undefined; name?: string | undefined },
+): string[] {
+  if (emp.mailSource !== 'info') return [];
+  return ctx.peerOwners.flatMap((owner) => supplierKeysOf(owner, traits));
+}
+
 /** Сохранить черновик сотрудника. */
 function saveDraft(ctx: RunContext, emp: Employee): Promise<void> {
   return writeState(
     ctx.deps.state,
     SUPPLIER_MAIL_PROPOSAL_DRAFT_NAMESPACE,
-    emp.userId,
+    emp.key,
     emp.draft,
   );
 }
@@ -460,7 +510,7 @@ async function closeKnown(
 ): Promise<MessageStep> {
   ctx.result.known += 1;
   await markSupplierKeys(ctx.deps.state, keys, 'known', ctx.now);
-  await markMessage(ctx, emp.userId, messageId, 'known');
+  await markMessage(ctx, emp.key, messageId, 'known');
   return 'ok';
 }
 
@@ -488,7 +538,7 @@ async function classifyLetter(
     deps.log?.('supplier_mail_proposals_classify_failed', { code: failureName(error) });
     const limit = retryLimitOf(error);
     if (limit === null) return { step: await skipAfterFailure(ctx, emp, message.id) };
-    return { step: await deferLetter(ctx, emp.userId, message.id, limit) };
+    return { step: await deferLetter(ctx, emp.key, message.id, limit) };
   }
   // Сведения о поставщике у письма не-поставщика - противоречие, а не вердикт: как сбой.
   if (verdict.hasSupplierInfo && verdict.kind !== 'supplier') {
@@ -497,7 +547,7 @@ async function classifyLetter(
     return {
       step: await deferLetter(
         ctx,
-        emp.userId,
+        emp.key,
         message.id,
         SUPPLIER_MAIL_INVALID_ANSWER_MAX_ATTEMPTS,
       ),
@@ -612,7 +662,7 @@ async function scanLetter(
   const known = await readState(
     deps.state,
     SUPPLIER_MAIL_PROPOSAL_MSG_NAMESPACE,
-    stableHash([emp.userId, message.id]),
+    stableHash([emp.key, message.id]),
     msgSchema,
   );
   if ((known !== null && known.outcome !== 'retry') || emp.draft.items.some(
@@ -624,7 +674,7 @@ async function scanLetter(
   const skip = async (counter: 'skippedOmitted' | 'skippedSystem' | 'skippedOwn' | 'skippedBulk'
     | 'skippedFreeMail'): Promise<MessageStep> => {
     result[counter] += 1;
-    await markMessage(ctx, emp.userId, message.id, 'skipped');
+    await markMessage(ctx, emp.key, message.id, 'skipped');
     return 'ok';
   };
   // Ящик читается предпросмотром: пометка `preview_only` при заполненном теле - обычное письмо.
@@ -648,10 +698,11 @@ async function scanLetter(
   // Ранние ключи - только то, что называет отправителя: его корпоративный домен, а у бесплатной
   // почты (домена нет) - очищенный от нашего ИНН. Название из текста письма тут не берётся: оно
   // могло быть чьим угодно, и совпадение с ним закрыло бы настоящего поставщика.
-  const early = supplierKeysOf(emp.userId, corporate ? { domain } : { inn });
-  if (await anySupplierKeySeen(ctx, emp, early)) {
+  const earlyTraits = corporate ? { domain } : { inn };
+  const early = supplierKeysOf(emp.key, earlyTraits);
+  if (await anySupplierKeySeen(ctx, emp, [...early, ...peerKeysOf(ctx, emp, earlyTraits)])) {
     result.duplicateSuppliers += 1;
-    await markMessage(ctx, emp.userId, message.id, 'duplicate_supplier');
+    await markMessage(ctx, emp.key, message.id, 'duplicate_supplier');
     return 'ok';
   }
   // Поставщик с таким адресом или корпоративным доменом уже в базе: предложение не нужно. Без
@@ -678,7 +729,7 @@ async function scanLetter(
   result.classified += 1;
   if (verdict.kind !== 'supplier' || !verdict.hasSupplierInfo) {
     result.notSupplier += 1;
-    await markMessage(ctx, emp.userId, message.id, 'not_supplier');
+    await markMessage(ctx, emp.key, message.id, 'not_supplier');
     return 'ok';
   }
   return addCandidate(ctx, emp, message, verdict, text, { corporate, domain, sender });
@@ -690,7 +741,7 @@ async function skipAfterFailure(
   emp: Employee,
   messageId: string,
 ): Promise<MessageStep> {
-  await markMessage(ctx, emp.userId, messageId, 'skipped');
+  await markMessage(ctx, emp.key, messageId, 'skipped');
   return 'ok';
 }
 
@@ -707,14 +758,15 @@ async function addCandidate(
   const fields = fieldsOf({ own: emp.own, filter: ctx.filter }, message, verdict, text);
   if (fields.name === undefined) {
     result.noName += 1;
-    await markMessage(ctx, emp.userId, message.id, 'skipped');
+    await markMessage(ctx, emp.key, message.id, 'skipped');
     return 'ok';
   }
-  const keys = supplierKeysOf(emp.userId, {
+  const traits = {
     inn: validInn(fields.inn),
     domain: origin.corporate ? origin.domain : undefined,
     name: fields.name,
-  });
+  };
+  const keys = supplierKeysOf(emp.key, traits);
   const match = await findMatch(
     {
       name: fields.name,
@@ -729,7 +781,7 @@ async function addCandidate(
   );
   if (match.kind !== 'none') {
     const domainKeys = origin.corporate
-      ? supplierKeysOf(emp.userId, { domain: origin.domain })
+      ? supplierKeysOf(emp.key, { domain: origin.domain })
       : [];
     // Оценка модели уже есть: второй раз не спрашиваем, дополняем найденную карточку.
     return closeKnownEnriching(ctx, emp, message, {
@@ -741,9 +793,9 @@ async function addCandidate(
       verdict,
     });
   }
-  if (await anySupplierKeySeen(ctx, emp, keys)) {
+  if (await anySupplierKeySeen(ctx, emp, [...keys, ...peerKeysOf(ctx, emp, traits)])) {
     result.duplicateSuppliers += 1;
-    await markMessage(ctx, emp.userId, message.id, 'duplicate_supplier');
+    await markMessage(ctx, emp.key, message.id, 'duplicate_supplier');
     return 'ok';
   }
   const checkedInn = validInn(fields.inn);
@@ -757,11 +809,12 @@ async function addCandidate(
     sender: origin.sender,
     ...(origin.corporate ? { domain: origin.domain } : {}),
     ...(checkedInn === undefined ? {} : { inn: checkedInn }),
+    ...(emp.mailSource === undefined ? {} : { mailSource: emp.mailSource }),
   };
   emp.draft = { ...emp.draft, items: [...emp.draft.items, candidate] };
   // Черновик пишется раньше отметки письма: сбой между ними даёт повтор оценки, а не потерю.
   await saveDraft(ctx, emp);
-  await markMessage(ctx, emp.userId, message.id, 'candidate');
+  await markMessage(ctx, emp.key, message.id, 'candidate');
   result.candidates += 1;
   return 'ok';
 }
@@ -836,6 +889,7 @@ function candidateOf(item: ProposalItem): Candidate {
     ...(item.sender === undefined ? {} : { sender: item.sender }),
     ...(item.domain === undefined ? {} : { domain: item.domain }),
     ...(item.inn === undefined ? {} : { inn: item.inn }),
+    ...(item.mailSource === undefined ? {} : { mailSource: item.mailSource }),
   };
 }
 
@@ -910,7 +964,7 @@ async function finalize(ctx: RunContext, emp: Employee): Promise<void> {
     return;
   }
   ctx.result.carriedOver += carried.filter((item) => take.includes(item)).length;
-  const id = stableHash([emp.userId, ctx.now.toISOString()]);
+  const id = stableHash([emp.key, ctx.now.toISOString()]);
   const proposal: Proposal = {
     id,
     userId: emp.userId,
@@ -943,10 +997,11 @@ async function scanMailbox(
   emp: Employee,
 ): Promise<EmployeeOutcome | 'draft_full'> {
   const { deps } = ctx;
+  if (emp.mailSource === 'info') return scanInfoMailbox(ctx, emp);
   const saved = await readState(
     deps.state,
     SUPPLIER_MAIL_PROPOSAL_CURSOR_NAMESPACE,
-    emp.userId,
+    emp.key,
     cursorSchema,
   );
   let cursor = saved?.cursor ?? '';
@@ -967,8 +1022,57 @@ async function scanMailbox(
     }
     const moved = page.nextCursor !== cursor;
     cursor = page.nextCursor;
-    await writeState(deps.state, SUPPLIER_MAIL_PROPOSAL_CURSOR_NAMESPACE, emp.userId, { cursor });
+    await writeState(deps.state, SUPPLIER_MAIL_PROPOSAL_CURSOR_NAMESPACE, emp.key, { cursor });
     if (page.messages.length === 0 || !moved) return 'complete';
+  }
+}
+
+/**
+ * Просмотреть общий ящик info@ за окно: страницами заголовков от новых писем к старым, пока в
+ * странице есть письма окна. Курсор не хранится: каждый проход перечитывает окно (заголовки
+ * дёшевы), а разобранные письма закрыты отметками. Тело и вложения читаются только у письма,
+ * которое ещё не разбиралось.
+ */
+async function scanInfoMailbox(
+  ctx: RunContext,
+  emp: Employee,
+): Promise<EmployeeOutcome | 'draft_full'> {
+  const { deps } = ctx;
+  const sinceMs = Date.parse(ctx.receivedSince);
+  let cursor = '';
+  for (;;) {
+    if (overBudget(ctx)) return 'lagging';
+    const page = await emp.mailbox.fetchNew(cursor, MAIL_PAGE_SIZE, {
+      anySender: true,
+      newestFirst: true,
+      receivedSince: ctx.receivedSince,
+    });
+    let inWindow = 0;
+    for (const header of page.messages) {
+      const receivedMs = Date.parse(header.receivedAt);
+      if (Number.isNaN(receivedMs) || receivedMs < sinceMs) continue;
+      inWindow += 1;
+      const known = await readState(
+        deps.state,
+        SUPPLIER_MAIL_PROPOSAL_MSG_NAMESPACE,
+        stableHash([emp.key, header.id]),
+        msgSchema,
+      );
+      if (known !== null && known.outcome !== 'retry') {
+        ctx.result.duplicates += 1;
+        continue;
+      }
+      const message = await emp.mailbox.getMessage(header.id);
+      if (message === null) continue;
+      const step = await scanLetter(ctx, emp, message);
+      if (step === 'lagging') return 'lagging';
+      if (step === 'limit') return 'limit';
+      if (step === 'outage') return 'outage';
+      if (step === 'draft_full') return 'draft_full';
+    }
+    const moved = page.nextCursor !== cursor;
+    cursor = page.nextCursor;
+    if (page.messages.length === 0 || !moved || inWindow === 0) return 'complete';
   }
 }
 
@@ -985,11 +1089,13 @@ function employeeDue(ctx: RunContext, emp: Employee): boolean {
  */
 async function processEmployee(ctx: RunContext, target: Target): Promise<EmployeeOutcome> {
   const { deps } = ctx;
-  const mailbox = await deps.mailboxes.forEmployee(target.userId);
+  const mailbox = target.mailSource === 'info' && deps.infoMailbox !== undefined
+    ? deps.infoMailbox.reader
+    : await deps.mailboxes.forEmployee(target.userId);
   const stored = await readState(
     deps.state,
     SUPPLIER_MAIL_PROPOSAL_DRAFT_NAMESPACE,
-    target.userId,
+    target.key,
     draftSchema,
   );
   const emp: Employee = {
@@ -1103,19 +1209,24 @@ export async function runSupplierMailProposals(
     receivedSince: new Date(now.getTime() - windowMs).toISOString(),
     windowMs,
     deadlineMs: now.getTime() + RUN_BUDGET_MS,
+    peerOwners: deps.mailboxes.employeeIds?.() ?? [],
   };
-  const { targets, unavailable } = await resolveTargets(ctx);
+  const resolved = await resolveTargets(ctx);
+  const { unavailable } = resolved;
+  const targets = resolved.targets.filter((target) => target.mailSource === undefined);
+  const infoTargets = resolved.targets.filter((target) => target.mailSource !== undefined);
   result.accessUnavailable = unavailable;
   // Пока адресатов нет (ящики не подключены, нет права), слот не закрываем: иначе первый тик
   // отложил бы обзор на весь интервал.
-  if (targets.length === 0) return result;
+  if (targets.length === 0 && infoTargets.length === 0) return result;
   const errors: unknown[] = [];
   let complete = unavailable === 0;
   let limited: string | undefined;
-  for (const target of await rotated(ctx, targets)) {
+  // Ящик info@ - после сотрудников: что уже предложено им, руководителю не дублируется.
+  for (const target of [...(await rotated(ctx, targets)), ...infoTargets]) {
     try {
       const outcome = await processEmployee(ctx, target);
-      if (outcome === 'limit') limited ??= target.userId;
+      if (outcome === 'limit' && target.mailSource === undefined) limited ??= target.userId;
       if (outcome !== 'complete') {
         complete = false;
         result.stoppedBy = outcome === 'outage' ? 'classifier_outage' : outcome;

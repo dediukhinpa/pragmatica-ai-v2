@@ -61,6 +61,7 @@ import {
 } from './background-digest-switch';
 import { DIGEST_RECIPIENTS_COMMAND, runDigestRecipients } from './background-digest-recipients';
 import { pragmatikaRuntime } from './runtime';
+import { PORTFOLIO_COMMAND, runPortfolioCommand } from './background-portfolio';
 import {
   CATALOG_PROBE_COMMAND,
   CATALOG_PROBE_EXIT_ERROR,
@@ -90,6 +91,8 @@ import {
  *   откат `--rollback=`);
  * - `orders-digest-recipients` - только чтение: кому уйдёт утренняя сводка (тред, число заявок,
  *   выключена ли); ничего не отправляет и не пишет (проверка до утра);
+ * - `portfolio-disk-fill` - презентации и каталоги диска К в портфолио карточек (Диск Битрикс24):
+ *   без `--apply` сухой прогон со списком, запись - с `--apply`;
  * - `supplier-addresses-to-locations` - перенос прежних адреса и сведений для транспортных
  *   компаний в «Адреса»: без `--apply` сухой прогон, запись - после бэкапа (patch-148).
  *
@@ -130,6 +133,7 @@ export const BACKGROUND_COMMAND_NAMES = [
   CATALOG_PROBE_COMMAND,
   DIGEST_SWITCH_COMMAND,
   DIGEST_RECIPIENTS_COMMAND,
+  PORTFOLIO_COMMAND,
 ] as const;
 
 /** Имя одной из команд. */
@@ -291,6 +295,9 @@ export async function runBackgroundCommand(
     return runMergedMapCommand(argv, extraDeps.mergedMap, print);
   }
   if (name === ADDRESS_TRANSFER_COMMAND) return runAddressCommand(argv, extraDeps, print);
+  if (name === PORTFOLIO_COMMAND) {
+    return runPortfolioCommand(argv, pragmatikaRuntime()?.portfolio?.build(), print);
+  }
   if (name === DIGEST_SWITCH_COMMAND) {
     const args = parseDigestSwitchArgs(argv);
     if ('error' in args) {

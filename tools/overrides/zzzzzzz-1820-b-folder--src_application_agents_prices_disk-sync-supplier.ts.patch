@@ -1,0 +1,145 @@
+--- src/application/agents/prices/disk-sync-supplier.ts
++++ src/application/agents/prices/disk-sync-supplier.ts
+@@ -145,14 +145,14 @@
+ }
+ 
+ /**
+- * Название поставщика по папке диска: первая папка после `produkciya/` (или после заданного
+- * префикса области) при условии, что файл лежит в ней, а не рядом с ней. Нет пригодной
+- * папки - `null`.
++ * Папка-группа каталога диска: имя с порядковым номером («2_Контрактная продукция», «10 Деловая
++ * галантерея_Покровская»). Это раздел каталога, а не поставщик: карточка с таким именем -
++ * мусор (разбор 18.12: «Контрактная продукция», «Готовая продукция»).
+  */
+-export function supplierFolderName(
+-  path: string,
+-  prefixes: readonly string[] = [],
+-): string | null {
++const CATALOG_GROUP_RE = /^\d+[\s_.)-]/u;
++
++/** Части пути под корнем поставщиков (без корня); пусто - файл не лежит в папке. */
++function folderParts(path: string, prefixes: readonly string[]): string[] {
+   const normalized = path.replace(/\\/g, '/').replace(/^\/+/, '');
+   let rest = normalized;
+   const prefix = prefixes
+@@ -164,13 +164,49 @@
+     rest = normalized.slice(rootPrefix.length);
+   }
+   const parts = rest.split('/').filter((part) => part !== '');
+-  // Первая часть - папка поставщика, только если за ней есть ещё и файл.
+-  const folder = parts.length >= 2 ? parts[0] : undefined;
+-  if (folder === undefined) return null;
++  // Последняя часть - сам файл.
++  return parts.slice(0, -1);
++}
++
++/** Очищенное надёжное имя папки или `null` (общее слово, слишком короткое, пустое). */
++function reliableFolderName(folder: string): string | null {
+   const cleaned = supplierSearchName(folder);
+   return cleaned !== '' && isReliableName(cleaned) ? cleaned : null;
+ }
+ 
++/**
++ * Название поставщика по папке диска: первая папка после `produkciya/` (или после заданного
++ * префикса области) при условии, что файл лежит в ней, а не рядом с ней. Папка-группа каталога
++ * (с порядковым номером) поставщиком не считается: карточку по ней не заводят. Нет пригодной
++ * папки - `null`.
++ */
++export function supplierFolderName(
++  path: string,
++  prefixes: readonly string[] = [],
++): string | null {
++  const [folder] = folderParts(path, prefixes);
++  if (folder === undefined || CATALOG_GROUP_RE.test(folder)) return null;
++  return reliableFolderName(folder);
++}
++
++/**
++ * Папки пути, которые могут называть поставщика: от самой глубокой к верхней, без папок-групп
++ * каталога. Нужны только для СОПОСТАВЛЕНИЯ с уже заведённой карточкой; создавать карточку по
++ * ним нельзя - в них бывают и категории («Наборы», «Орехи»), а не поставщики.
++ */
++export function supplierFolderCandidates(
++  path: string,
++  prefixes: readonly string[] = [],
++): string[] {
++  const names: string[] = [];
++  for (const folder of folderParts(path, prefixes).reverse()) {
++    if (CATALOG_GROUP_RE.test(folder)) continue;
++    const name = reliableFolderName(folder);
++    if (name !== null) names.push(name);
++  }
++  return names;
++}
++
+ /** Шапка файла; сбой чтения (скан, битый файл) - пустая шапка: решение тогда по папке. */
+ export async function readDiskFileHeader(
+   deps: PricesDeps,
+@@ -246,7 +282,10 @@
+   judge?: SupplierJudgeBudget | undefined,
+ ): Promise<DiskFileSupplier> {
+   const header = await readDiskFileHeader(deps, entry);
+-  const folder = supplierFolderName(entry.path, deps.staleScan?.prefixes ?? []);
++  const prefixes = deps.staleScan?.prefixes ?? [];
++  // Создавать карточку можно только по первой папке (плоская раскладка) и по шапке файла.
++  const folder = supplierFolderName(entry.path, prefixes);
++  const folderCandidates = supplierFolderCandidates(entry.path, prefixes);
+   const headerName =
+     header.name !== undefined && isReliableName(header.name) ? header.name : undefined;
+   // 1. ИНН: самый точный признак.
+@@ -258,16 +297,20 @@
+   }
+   // 2. Ядро названия: папка и шапка (надёжные), потом имя файла.
+   const index = buildSupplierNameIndex(suppliers);
+-  const reliable = [folder, headerName].filter(
+-    (name): name is string => name !== null && name !== undefined,
+-  );
+   const matched = new Map<string, Supplier>();
+-  for (const name of reliable) {
++  const hitsOf = (name: string): readonly Supplier[] => {
+     const exact = suppliers.filter((item) => coreOf(item.name) === coreOf(name));
+     // Точное совпадение ядра важнее вхождения: «Ромашка» не двусмысленна из-за «Ромашка Опт».
+-    const hits = exact.length > 0 ? exact : index.find(name);
++    return exact.length > 0 ? exact : index.find(name);
++  };
++  // Папки: самая глубокая, у которой есть карточка (выше - категории), потом шапка.
++  for (const name of folderCandidates) {
++    const hits = hitsOf(name);
++    if (hits.length === 0) continue;
+     for (const item of hits) matched.set(item.id, item);
++    break;
+   }
++  if (headerName !== undefined) for (const item of hitsOf(headerName)) matched.set(item.id, item);
+   const fileName = priceFileSupplierName(entry.path);
+   const byFileName = fileName === null ? [] : exactNameMatches(fileName, suppliers);
+   if (matched.size === 1) {
+@@ -281,7 +324,7 @@
+     if (picked.length === 1 && only !== undefined) return { kind: 'found', supplierId: only.id };
+     return askOf([...matched.values()]);
+   }
+-  const name = reliable[0];
++  const name = headerName ?? folder ?? undefined;
+   // 3. Имя файла: точное или нормализованное совпадение - без модели.
+   const [onlyByFileName] = byFileName;
+   if (byFileName.length === 1 && onlyByFileName !== undefined) {
+@@ -290,13 +333,17 @@
+   if (byFileName.length > 1) return askOf(byFileName);
+   if (fileName === null) {
+     if (name !== undefined) return { kind: 'create', name, inn: header.inn };
+-    return askOf(index.find(baseName(entry.path)));
++    const asked = askOf(index.find(baseName(entry.path)));
++    // Карточка по папке-категории не заводится: поставщик не найден - вопрос (доп. 07.12 п.4).
++    const [proposed] = folderCandidates;
++    return proposed === undefined ? asked : { ...asked, proposedName: proposed };
+   }
+   // 4. Имя файла: неточное совпадение - сверка моделью среди кандидатов кода.
+   const verdict = await judgeFileName(deps, fileName, entry.path, suppliers, judge);
+   if (verdict.kind === 'match') return { kind: 'found', supplierId: verdict.supplier.id };
+-  // Папка и шапка надёжнее имени: карточка по ним, как раньше.
+-  if (name !== undefined) return { kind: 'create', name, inn: header.inn };
++  // Модель по имени файла ответила «нет»: папку за имя поставщика не берём (в ней бывает
++  // категория), карточка - только по шапке файла; иначе вопрос сотруднику.
++  if (headerName !== undefined) return { kind: 'create', name: headerName, inn: header.inn };
+   // Только имя файла: вопрос сотруднику с кандидатами кода и вариантом «новый поставщик».
+   // Карточку по одному имени файла код не заводит: в имени бывает товар («Ежедневники 2026»).
+   return { ...askOf(verdict.candidates), proposedName: fileName };

@@ -3638,6 +3638,21 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
 **Откат.** `CHAT_TURN_JOURNAL_ENABLED=false` в `.env`, пересоздание app. Открытые записи журнала
 остаются в БД и уходят по сроку хранения состояния; на ход они больше не влияют.
 
+
+### Портфолио с диска К (разбор 18.12)
+
+Презентации (`pptx`, `ppt`, `key`, `odp`) и каталоги (`pdf` со словом «презентац/каталог/портфолио» в
+имени) из папок диска К, надёжно сопоставленных с карточкой (`supplierFolderCandidates`: самая
+глубокая папка без номера, название ровно одной карточки), загружаются в папку поставщика на
+Диске Битрикс24 (`Портфолио поставщиков/<имя> (<метка>)` внутри папки `BITRIX24_LARGE_UPLOAD_FOLDER_ID`)
+и ссылкой на папку записываются в пустое поле «портфолио». Чужой текст в поле не трогается.
+Файлы: `src/portfolio-disk.ts`, `src/portfolio-disk-sync.ts`, `src/background-portfolio.ts`.
+
+- Флаг службы: `PORTFOLIO_DISK_SYNC_ENABLED` (по умолчанию `false`), тик раз в 6 ч, до 20 загрузок.
+- Нужны `BITRIX24_WEBHOOK_URL` (scope `disk`) и `BITRIX24_LARGE_UPLOAD_MODE=link` с папкой.
+- Дозаполнение: `docker exec pragmatika-app-1 bun run src/background-cli.ts portfolio-disk-fill`
+  (сухой: поставщик, файл, размер) и с `--apply [--limit=N]`.
+
 ## 6. Известные хвосты
 
 - `pragmatika-cert-expiry.service` падает с `203/EXEC` с начала ноября: у
@@ -3655,3 +3670,13 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
   режим 755 в git v2 ставить не на что (см. пункт выше про `203/EXEC`).
 - Проверка «каждый маршрут, который вызывает app, не отвечает 404» (главный урок G6/G7) теперь
   часть preflight `cutover.sh`, `rehearse.sh` и патча G8 (раздел 2.1).
+
+## Письма info@ в обзоре почты (разбор 18.12)
+
+Выключено по умолчанию: `SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true` (нужны
+`SUPPLIER_MAIL_PROPOSALS_ENABLED`, `INFO_MAILBOX_ENRICH_ADDRESS` и `CRM_SUPPLIERS_REPORT_THREAD_ID`:
+получатель - тот же личный тред руководителя закупок, что у отчёта CRM). Тот же проход раз в 3
+суток читает ящик info@ за последние 7 суток на момент прохода (`src/info-mail-reader.ts`: второй
+каталог платформы с ящиком info@ как ящиком сотрудника, состояние в памяти). Состояние info@ -
+ключ `source:info`; поставщик, уже предложенный сотруднику с ящиком, руководителю не шлётся.
+Письма старше окна (например, от 20.10) не возвращаются.
