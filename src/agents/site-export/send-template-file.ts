@@ -238,6 +238,13 @@ export function templateFileName(raw: string | undefined, fallback: string): str
 }
 
 /** Выдать сотруднику рабочую книгу целым файлом: все листы и колонки как в шаблоне. */
+/** Ответ, когда автопоиск фото ничего не нашёл и файл пока не выдан (один файл за ход). */
+const HELD_NO_PHOTOS_MESSAGE =
+  'Файл пока НЕ отправлен: фото из каталога автоматически не найдены (0 позиций). Если фото ' +
+  'нужны, подбери их (sendCatalogPhotos по позициям из книги) и вызови sendTemplateFile ещё раз; ' +
+  'если фото не нужны или их нет в каталоге, вызови sendTemplateFile ещё раз без изменений: файл ' +
+  'уйдёт как есть. Сотруднику за ход должен уйти один файл шаблона, а не два.';
+
 export const sendTemplateFile = defineTool<
   z.infer<typeof inputSchema>,
   z.infer<typeof outputSchema>,
@@ -359,6 +366,30 @@ export const sendTemplateFile = defineTool<
     // Шаблон с колонками фото и PDF-каталог в чате - ZIP уходит вместе с файлом, имена файлов
     // ложатся в колонки, а счёт найдено/нет попадает в ответ. Сбой фото файл не задерживает.
     const photos = await autoCatalogPhotos(deps, context, loaded, structure);
+    // Автопоиск не нашёл ни одного фото: файл без фото не выдаётся первым (потом ушёл бы второй, с
+    // фото, и сотрудник получил бы два шаблона за ход, бой site/2508). Модели возвращается
+    // причина; повторный вызов в этом же ходе отправит файл как есть (автопоиск ход уже отметил).
+    if (photos !== null && photos.status === 'none_found' && photos.requested > 0) {
+      deps.fileLog?.('site_template_held_no_photos', { ...fields, requested: photos.requested });
+      return {
+        delivered: false,
+        message: HELD_NO_PHOTOS_MESSAGE,
+        fileName,
+        revision: loaded.record.revision,
+        sizeBytes: loaded.bytes.length,
+        sheets: structure.sheets.length,
+        alreadySent: false,
+        sendsThisRequest: previous?.sends ?? 0,
+        photos: {
+          status: photos.status,
+          requested: photos.requested,
+          found: photos.found,
+          notFound: photos.notFound,
+          zipFiles: photos.zipFiles,
+          message: photos.message,
+        },
+      };
+    }
     const current = photos?.workbook ?? loaded;
     const photoNotice =
       photos === null
