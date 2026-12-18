@@ -73,6 +73,7 @@ import { SITE_EXTRA_COLUMNS_PROMPT, withSiteBudgetTools } from './site-budget-gu
 import { installModelUsageAccounting } from './model-usage';
 import { applyChatDraftStreaming } from './chat-draft-streaming';
 import { applyChatReplyRedelivery } from './chat-reply-redelivery';
+import { applyPathItalicGuard } from '../reply-path-italic';
 import { configureModelBusyRetry, installModelBusyRetry } from './model-busy-retry';
 import { HttpDocumentFormsClient } from '../document-forms-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
@@ -334,6 +335,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   applyChatDraftStreaming(services.chat, draftStreaming, services.log);
   // Ответ, не принятый порталом с трёх попыток насоса, досылается позже (patch-186).
   applyChatReplyRedelivery(services.chat, services.log);
+  // Жалоба 5 (18.12): пути с `_` не должны становиться курсивом `[i]` платформы.
+  applyPathItalicGuard(services.chat);
   configureSuspendedRelease({ log: services.log });
   // patch-199: сообщение сотрудника с отказом - событие журнала; повтор подряд - сообщение
   // оператору в тред владельца.

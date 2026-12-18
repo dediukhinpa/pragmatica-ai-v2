@@ -9,6 +9,7 @@ import type {
 } from '@business-ai/core';
 import { dropForeignParagraphs } from '../reply-language';
 import { cleanReasoning } from '../reply-internal-codes';
+import { cleanFalseClaims } from '../reply-false-claims';
 import { decideSiteTurn, finishSiteTurn, siteFilesFirstActive } from '../site-files-first';
 import {
   configureTurnFileBuffer,
@@ -142,7 +143,9 @@ function withoutForeignReasoning(result: AgentRunResult, input: string): AgentRu
   const foreign = dropForeignParagraphs(result.output, input, current.log);
   const cut = cleanReasoning(foreign, input, current.log);
   const text = cut.found && cut.empty ? REASONING_FALLBACK_TEXT : cut.text;
-  const output = scrubInternalIds(scrubToolNames(text));
+  // Жалобы 9г и 12 (18.12): выдуманная «1С» и «файлы не читаются, пришлите файл».
+  const claimsFree = cleanFalseClaims(text, input, current.log);
+  const output = scrubInternalIds(scrubToolNames(claimsFree));
   return output === result.output ? result : { ...result, output };
 }
 

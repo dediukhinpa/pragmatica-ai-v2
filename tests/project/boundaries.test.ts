@@ -85,7 +85,9 @@ const OWNED_ROOT_FILES = [
   'file-timeouts.ts',
   // Связка с п.5 платформы (08.12): вложения-таблицы файлом на диске.
   'attachment-files.ts',
+  'reply-false-claims.ts',
   'reply-language.ts',
+  'reply-path-italic.ts',
   'legacy-tool-texts.ts',
   'legacy-tools.ts',
   'chat-hooks.ts',
