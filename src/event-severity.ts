@@ -177,6 +177,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Этап 158: шаблон заказчика. Запись пакета позиций и выдача файла сотруднику (только числа).
   site_template_filled: 'info',
   site_template_sent: 'info',
+  site_template_held_no_photos: 'info',
   site_template_send_failed: 'serious',
   // Этап 167: повторная выдача той же версии в том же ходе пропущена.
   site_template_send_skipped: 'info',
@@ -375,6 +376,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   web_hit_classify: 'info',
   web_hits_refined: 'info',
   shortlist_ranked: 'info',
+  shortlist_base_soft: 'info',
   // Названные сотрудником поставщики в шорт-листе: только числа итогов по названиям.
   shortlist_named_suppliers: 'info',
   // Этап 141: прежние плановые проверки срока ответа сняты, старые задачи завершаются молча.
