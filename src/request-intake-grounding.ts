@@ -223,12 +223,13 @@ export function withoutUnsaidQuantity<T extends { quantity?: number | undefined 
 export function employeeGroundedText(text: string, employeeText: string): string {
   if (employeeText.trim() === '') return text;
   const said = wordsOf(employeeText);
-  const saidNumbers = numbersIn(employeeText);
+  const saidAnchors = anchorsOf(employeeText);
   return text
     .split(FRAGMENT_SPLIT)
     .filter((part) => {
-      // Названное сотрудником число («0,7 л») подтверждает фрагмент при любом названии поля.
-      if ([...numbersIn(part)].some((value) => saidNumbers.has(value))) return true;
+      // Опорное значение (количество с единицей, размер, формат, критерий) подтверждает фрагмент
+      // при любом названии поля: «0,7 л» -> «объём 700 мл», «XL» -> «размер: XL».
+      if ([...anchorsOf(part)].some((anchor) => saidAnchors.has(anchor))) return true;
       const words = wordsOf(part).filter((word) => word.length >= SUPPORT_MIN_WORD);
       if (words.length === 0) return part.trim() !== '';
       return words.some((word) => {
@@ -237,4 +238,53 @@ export function employeeGroundedText(text: string, employeeText: string): string
       });
     })
     .join(', ');
+}
+
+/** Единицы одной величины: приводятся к меньшей (л и мл - мл, кг и г - г, см и мм - мм). */
+const UNIT_FACTORS: ReadonlyArray<readonly [RegExp, string, number]> = [
+  [/^(?:мл|миллилитр\p{L}*)$/u, 'v', 1],
+  [/^(?:л|литр\p{L}*)$/u, 'v', 1000],
+  [/^(?:г|гр|грамм\p{L}*)$/u, 'm', 1],
+  [/^(?:кг|килограмм\p{L}*)$/u, 'm', 1000],
+  [/^мм$/u, 'l', 1],
+  [/^см$/u, 'l', 10],
+  [/^м$/u, 'l', 1000],
+];
+/** Кириллица, похожая на латиницу: «М» и «M» в размере - одно и то же. */
+const HOMOGLYPHS: Readonly<Record<string, string>> = {
+  а: 'a', в: 'b', е: 'e', к: 'k', м: 'm', н: 'h', о: 'o', р: 'p', с: 'c', т: 't', х: 'x',
+};
+/** Короткий значимый токен: размер одежды (S, XL, 2XL), формат (A4) или цифро-буквенный код. */
+const SIZE_TOKEN = /^(?:\d?x{0,3}[sml]|\d?xl|[a-z]\d{1,2}|\d{1,3}[a-z]{1,2})$/u;
+
+function latinOf(word: string): string {
+  return [...word].map((char) => HOMOGLYPHS[char] ?? char).join('');
+}
+
+/**
+ * Опорные значения текста: числа (с единицей - в общих единицах величины), короткие токены
+ * размеров и форматов, значения критериев (цвет, объём, бюджет, город).
+ */
+function anchorsOf(text: string): Set<string> {
+  const anchors = new Set<string>();
+  const lowered = text.toLowerCase().replaceAll('ё', 'е');
+  for (const match of lowered.matchAll(/(\d+(?:[ \u00a0]\d{3})*(?:[.,]\d+)?)\s*(\p{L}*)/gu)) {
+    const amount = Number((match[1] ?? '').replace(/[ \u00a0]/gu, '').replace(',', '.'));
+    if (!Number.isFinite(amount)) continue;
+    anchors.add(`n:${amount}`);
+    const unit = UNIT_FACTORS.find(([pattern]) => pattern.test(match[2] ?? ''));
+    if (unit !== undefined) anchors.add(`${unit[1]}:${Math.round(amount * unit[2])}`);
+  }
+  for (const word of wordsOf(text)) {
+    const latin = latinOf(word);
+    if (latin.length <= 4 && SIZE_TOKEN.test(latin) && !/^\d+$/u.test(latin)) {
+      anchors.add(`t:${latin}`);
+    }
+  }
+  const criteria = extractRequestCriteria(text);
+  for (const color of criteria?.colors ?? []) anchors.add(`c:${color}`);
+  for (const volume of criteria?.volumesMl ?? []) anchors.add(`v:${volume}`);
+  if (criteria?.maxPrice !== undefined) anchors.add(`n:${criteria.maxPrice}`);
+  if (criteria?.city !== undefined) anchors.add(`g:${criteria.city}`);
+  return anchors;
 }
