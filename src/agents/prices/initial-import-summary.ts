@@ -186,14 +186,6 @@ export function buildRetrySummary(
     `Всё ещё не записано: ${skipped.length}.`,
     ...skippedLines(skipped),
   ];
-  if (awaitingSupplier.files > 0) {
-    // Файлы без итога: код не определил поставщика и ждёт ответа «чей прайс» (один вопрос на папку).
-    lines.push(
-      '',
-      `Ждут ответа «чей прайс»: файлов ${awaitingSupplier.files} ` +
-        `(папок ${awaitingSupplier.folders}); после ответа следующий проход возьмёт их в работу.`,
-    );
-  }
   if (truncated) lines.push('', 'Список итогов прочитан не целиком: цифры могут быть занижены.');
   return lines.join('\n');
 }
@@ -261,6 +253,14 @@ export function buildInitialImportSummary(
       'Карточки сразу рабочие; при необходимости дополните их данными.',
       '',
       `У новых карточек (${uniqueDrafts.length}) ${CLARIFY_NEW_CARDS}`,
+    );
+  }
+  if (awaitingSupplier.files > 0) {
+    // Файлы без итога: код не определил поставщика и ждёт ответа «чей прайс» (один вопрос на папку).
+    lines.push(
+      '',
+      `Ждут ответа «чей прайс»: файлов ${awaitingSupplier.files} ` +
+        `(папок ${awaitingSupplier.folders}); после ответа следующий проход возьмёт их в работу.`,
     );
   }
   if (truncated) lines.push('', 'Список итогов прочитан не целиком: цифры могут быть занижены.');
