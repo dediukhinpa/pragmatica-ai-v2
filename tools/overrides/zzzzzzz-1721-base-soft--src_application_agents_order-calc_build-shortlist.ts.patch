@@ -1,0 +1,25 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -13,6 +13,8 @@
+ import { assertOrderOwner } from './order-access';
+ import { loadClarifications, loadRejectedSuppliers } from './request-clarifications';
+ import { sourceFromClarifications } from './supplier-source-intent';
++import { sourceMentionInReplies } from '../../reply-grounding';
++import { baseIsSoft } from '../../shortlist-source-mode';
+ import { orderShortlistPool, webShownCount } from './shortlist-compare';
+ import { loadCompleteness, loadSourceResult, saveProposal } from './state';
+ import { enrichWithinReserve, withWebDetails } from './web-details';
+@@ -348,7 +350,12 @@
+     // источник должны учитывать новые слова (жалоба order/60). Источник, названный словами
+     // («из Битрикса» - наша база), берёт код; явный `source` от модели главнее.
+     const clarifications = await loadClarifications(deps, input.requestId);
+-    const onlySource = input.source ?? sourceFromClarifications(clarifications);
++    const askedSource = input.source ?? sourceFromClarifications(clarifications);
++    // «Из базы» без «только»: база первая, недобор добирают канал и интернет (решение 18.12).
++    const inReplies = await sourceMentionInReplies(deps.state, context.threadId, deps.clock.now());
++    const softBase = askedSource === 'base' && baseIsSoft(inReplies, clarifications);
++    if (softBase) deps.log?.('shortlist_base_soft', {});
++    const onlySource = softBase ? undefined : askedSource;
+     const { statuses, results: found } = await sourceStatuses(
+       deps,
+       input.requestId,
