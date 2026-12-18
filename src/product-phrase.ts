@@ -449,7 +449,40 @@ export function cardFit(
     if (fit.disputed.length === 0) return CLEAN_FIT;
     for (const text of fit.disputed) disputed.add(text);
   }
+  if (disputed.size === 0) {
+    // Жалоба 10б (18.12): предмет позиции («календарь») не назван в категориях, но категории
+    // совпали с её определениями («формованные постеры», «объёмный пластик с печатью»). Это не
+    // отказ, а спорная карточка: решает проверка модели, а не слово предмета.
+    const shared = entriesSharingQualifiers([phrase, ...queryPhrases(phrase, searchQueries)], texts);
+    if (shared.length > 0) return { fits: true, disputed: shared };
+  }
   return disputed.size === 0 ? NO_FIT : { fits: true, disputed: [...disputed] };
+}
+
+/** Сколько разных определений позиции должно найтись в записях карточки, чтобы спорить. */
+const SHARED_QUALIFIERS_MIN = 2;
+
+/**
+ * Записи карточки, в которых названы определения позиции, если вместе их не меньше
+ * `SHARED_QUALIFIERS_MIN` разных (один общий признак - «металлический» - слишком мало).
+ * Пусто - карточка по определениям не подходит.
+ */
+function entriesSharingQualifiers(
+  phrases: readonly ProductPhrase[],
+  texts: readonly string[],
+): string[] {
+  const wanted = [...new Set(phrases.flatMap((phrase) => phrase.qualifiers))];
+  if (wanted.length < SHARED_QUALIFIERS_MIN) return [];
+  const found = new Set<string>();
+  const entries: string[] = [];
+  for (const text of texts.flatMap(listParts)) {
+    const words = wordsOf(text);
+    const hits = wanted.filter((stem) => hasStem(stem, words));
+    if (hits.length === 0) continue;
+    for (const stem of hits) found.add(stem);
+    entries.push(text);
+  }
+  return found.size >= SHARED_QUALIFIERS_MIN ? entries : [];
 }
 
 /** Подходит ли карточка позиции по правилу кода (спорная - тоже подходит). */
