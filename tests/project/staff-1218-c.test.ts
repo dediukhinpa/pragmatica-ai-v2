@@ -221,36 +221,114 @@ describe('жалобы 6, 8, 9а, 9в: поиск файлов', () => {
     expect(result.matchedBy).toBeUndefined();
   });
 
-  test('6: в выдаче ссылка на портфолио поставщика из карточки Битрикс24', async () => {
+  describe('6: портфолио Б24 в выдаче (ревью 10)', () => {
     const link = 'Портфолио: https://example.test/disk/portfolio/coffee-house';
-    const queries: Array<{ query?: string | undefined; category?: string | undefined }> = [];
-    const suppliers = {
-      searchCards: async (q: { query?: string; category?: string }) => {
-        queries.push(q);
-        return q.category === undefined
-          ? []
-          : [
-              { id: 's1', name: 'Кофейный дом', pragmatikaPortfolio: link },
-              { id: 's2', name: 'Без портфолио' },
-            ];
-      },
-    } as unknown as SupplierRepository;
-    const result = await findSupplierFilesOn(
-      source(PATHS),
-      { query: 'презентация поставщика кофе' },
-      'K:',
-      suppliers,
+    const cards = [
+      { id: 's1', name: 'ООО «Кофейный дом»', pragmatikaPortfolio: link },
+      { id: 's2', name: 'Чайная лавка', pragmatikaPortfolio: 'Портфолио: https://example.test/2' },
+    ];
+    const repo = (calls: string[]): SupplierRepository =>
+      ({
+        searchCards: async (q: { query?: string; category?: string }) => {
+          calls.push(`${q.query ?? ''}|${q.category ?? ''}`);
+          return cards;
+        },
+      }) as unknown as SupplierRepository;
+
+    test('запрос про презентацию и название поставщика: только совпавший по названию', async () => {
+      const calls: string[] = [];
+      const result = await findSupplierFilesOn(
+        source(PATHS),
+        { query: 'презентация Кофейного дома' },
+        'K:',
+        repo(calls),
+      );
+      expect(result.portfolio).toEqual([{ supplier: 'ООО «Кофейный дом»', link }]);
+      expect(calls.every((call) => call.endsWith('|'))).toBe(true);
+    });
+
+    test('запрос про категорию или про прайс: чужих портфолио нет', async () => {
+      const queries = ['презентация поставщика кофе', 'прайс на ручки', 'прайс Кофейного дома'];
+      for (const query of queries) {
+        const result = await findSupplierFilesOn(source(PATHS), { query }, 'K:', repo([]));
+        expect(result.portfolio).toBeUndefined();
+      }
+    });
+
+    test('сбой базы не ломает поиск файлов', async () => {
+      const broken = {
+        searchCards: async () => {
+          throw new Error('db down');
+        },
+      } as unknown as SupplierRepository;
+      const safe = await findSupplierFilesOn(
+        source(PATHS),
+        { query: 'каталог Кофейного дома' },
+        'K:',
+        broken,
+      );
+      expect(safe.portfolio).toBeUndefined();
+    });
+  });
+});
+
+describe('ревью 8: ложные утверждения - границы', () => {
+  const PATH = 'K:/a/Прайс_лист.xlsx';
+
+  test('«1 с логотипом» не «1С»; отдельное «1С» и «1C» вырезаются', () => {
+    const price = 'Цена за 1 с логотипом. Всё остальное по прайсу.';
+    expect(cleanFalseClaims(price, 'цена')).toBe(price);
+    expect(cleanFalseClaims('Ищем в 1C? Нет, в базе.', 'найди')).not.toMatch(/1C/u);
+    expect(cleanFalseClaims('Базы 1С нет.\nИтог готов.', 'найди')).not.toMatch(/1С/u);
+  });
+
+  test('правдивое «скан не читается» и «повреждён» остаётся, даже с путём к другому файлу', () => {
+    const scan = `Файл ${PATH} найден. Скан прайса не читается, это картинка. Пришлите файл.`;
+    expect(cleanFalseClaims(scan, 'найди')).toBe(scan);
+    const broken = `Нашёл ${PATH}. Документ не открывается, он повреждён.`;
+    expect(cleanFalseClaims(broken, 'найди')).toBe(broken);
+  });
+
+  test('путь к макету .cdr или без пути диска: «не читаются» не режется', () => {
+    const cdr = 'Нашёл K:/a/Макет.cdr. Файлы на диске не читаются.';
+    expect(cleanFalseClaims(cdr, 'найди')).toBe(cdr);
+    const none = 'Файлы на диске не читаются. Тираж не указан.';
+    expect(cleanFalseClaims(none, 'найди')).toBe(none);
+  });
+
+  test('обрывков нет: вырезанное «…:» уносит свой список', () => {
+    const claim = 'Файлы на диске не читаются, потому что:\n- причина один\n- причина два';
+    const text = `Нашёл ${PATH}\n${claim}\nТираж не указан.`;
+    expect(cleanFalseClaims(text, 'найди')).toBe(`Нашёл ${PATH}\nТираж не указан.`);
+  });
+
+  test('корень диска не зашит: другой диск и папки', () => {
+    const text = 'Путь: P:\\Отдел\\Прайс.xlsx\nФайлы диска не читаются.';
+    expect(cleanFalseClaims(text, 'найди')).toBe('Путь: P:\\Отдел\\Прайс.xlsx');
+  });
+});
+
+describe('ревью 9: граница пути - пробел', () => {
+  test('«Тема_про_цены и _просто курсив_»: курсив остаётся, в блок только слово', () => {
+    const text = 'Тема_про_цены и _просто курсив_';
+    const out = protectPathUnderscores(text);
+    expect(out).toBe('[code]Тема_про_цены[/code] и _просто курсив_');
+    expect(markdownBoldToBbCode(out)).toContain('[i]просто курсив[/i]');
+  });
+
+  test('знаки препинания не расширяют блок', () => {
+    expect(protectPathUnderscores('а файл Альфа_Бета/Гамма_Дельта есть')).toBe(
+      'а файл [code]Альфа_Бета/Гамма_Дельта[/code] есть',
     );
-    expect(result.portfolio).toEqual([{ supplier: 'Кофейный дом', link }]);
-    expect(queries.some((q) => q.category === 'кофе')).toBe(true);
-    // Сбой базы не ломает поиск файлов.
-    const broken = {
-      searchCards: async () => {
-        throw new Error('db down');
-      },
-    } as unknown as SupplierRepository;
-    const safe = await findSupplierFilesOn(source(PATHS), { query: 'каталог кофе' }, 'K:', broken);
-    expect(safe.status).toBe('ok');
-    expect(safe.portfolio).toBeUndefined();
+    expect(protectPathUnderscores('Колонка_а, колонка_б')).toBe(
+      '[code]Колонка_а, колонка_б[/code]',
+    );
+  });
+
+  test('путь с диском и пробелами берётся целиком до расширения', () => {
+    const text = 'Путь: K:/p/Контракт_Один/7 Промо_Болотин/Прайс на связки.xlsx - вот.';
+    expect(markdownBoldToBbCode(protectPathUnderscores(text))).toBe(
+      'Путь: [code]K:/p/Контракт_Один/7 Промо_Болотин/Прайс на связки.xlsx[/code] - вот.',
+    );
   });
 });

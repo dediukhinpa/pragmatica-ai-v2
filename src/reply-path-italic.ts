@@ -21,10 +21,6 @@ const WORD_CHAR = /[\p{L}\p{N}_]/u;
 const CODE_REGION = /\[code\][\s\S]*?\[\/code\]|```[\s\S]*?```/giu;
 /** Начало пути с диском: `K:/`, `C:\`. */
 const DRIVE_START = /(?<![\p{L}\p{N}])[A-Za-z]:[\\/]/u;
-/** Знаки, на которых путь заканчивается (за границей остаётся обычный текст). */
-const UNIT_BREAK = /[`*|«»"“”()•\n\u0001]|:\s|[,;]\s|\.\s|\s[—–-]\s/u;
-/** Хвост, который к пути не относится. */
-const TRAILING_PUNCT = /[.,;:!?]+$/u;
 /** Сколько проходов по строке (каждый защищает один путь; предел от зацикливания). */
 const MAX_PASSES = 20;
 /** Метки готовых блоков платформы: служебные знаки, в тексте их быть не должно. */
@@ -32,21 +28,6 @@ const MAX_PASSES = 20;
 const MASK_CHAR = '\u0001';
 const TAG_OPEN = '[code]';
 const TAG_CLOSE = '[/code]';
-
-/** Правая граница единицы: ближайший разделитель после `from`. */
-function unitEnd(line: string, from: number): number {
-  const rest = line.slice(from);
-  const hit = UNIT_BREAK.exec(rest);
-  return hit === null ? line.length : from + hit.index;
-}
-
-/** Левая граница единицы: сразу после ближайшего разделителя слева от `to`. */
-function unitStart(line: string, to: number): number {
-  const before = new RegExp(UNIT_BREAK.source, 'gu');
-  let start = 0;
-  for (const hit of line.slice(0, to).matchAll(before)) start = hit.index + hit[0].length;
-  return start;
-}
 
 /** Окружение строки: что вокруг пути стоит вплотную (обратные кавычки, `**`) и уйдёт с ним. */
 function hugged(line: string, start: number, end: number): [number, number] {
@@ -62,16 +43,84 @@ function hugged(line: string, start: number, end: number): [number, number] {
   return [from, to];
 }
 
-/** Единица для защиты вокруг ложного курсива `[open, close]`: путь или имя файла целиком. */
+/** Пара обратных кавычек или `**`: внутри них путь с пробелами остаётся одним целым. */
+const QUOTE_PAIRS: readonly RegExp[] = [/`([^`\n]+)`/gu, /\*\*([^*\n]+)\*\*/gu];
+/** Слово, закрывающее имя файла: расширение, за ним допустимы знаки препинания. */
+const EXTENSION_TOKEN = /\.[A-Za-z0-9]{2,5}[.,;:!?)»"']*$/u;
+/** Конец предложения: путь за ним не продолжается. */
+const SENTENCE_END = /[.!?]\s/u;
+/** Сколько слов после закрывающего `_` просматривается в поиске расширения файла. */
+const MAX_PATH_TOKENS = 15;
+/** Знаки по краям слова, которые к пути не относятся. */
+const EDGE_OPEN = /^[(«"'\[]+/u;
+const EDGE_CLOSE = /[.,;:!?)»"'\]]+$/u;
+
+/** Содержимое пары кавычек или `**`, внутри которого лежат обе границы пары `_`. */
+function quotedUnit(line: string, open: number, close: number): [number, number] | undefined {
+  for (const pair of QUOTE_PAIRS) {
+    for (const match of line.matchAll(pair)) {
+      const from = match.index + (match[0].length - (match[1]?.length ?? 0)) / 2;
+      const to = from + (match[1]?.length ?? 0);
+      if (from <= open && close < to) return [from, to];
+    }
+  }
+  return undefined;
+}
+
+/** Начало слова (после пробела) для позиции. */
+function tokenStart(line: string, at: number): number {
+  let index = at;
+  while (index > 0 && !/[\s\u0001]/u.test(line.charAt(index - 1))) index -= 1;
+  return index;
+}
+
+/** Конец слова (до пробела) для позиции. */
+function tokenEnd(line: string, at: number): number {
+  let index = at;
+  while (index < line.length && !/[\s\u0001]/u.test(line.charAt(index))) index += 1;
+  return index;
+}
+
+/** Путь с диском слева в той же фразе: начало блока переносится на `K:/`. */
+function driveStart(line: string, open: number): number | undefined {
+  const head = line.slice(0, open);
+  const hits = [...head.matchAll(new RegExp(DRIVE_START.source, 'gu'))];
+  const last = hits.at(-1);
+  if (last === undefined) return undefined;
+  return SENTENCE_END.test(line.slice(last.index, open)) ? undefined : last.index;
+}
+
+/** Конец пути с пробелами: слово с расширением файла после закрывающего `_`. */
+function extensionEnd(line: string, from: number): number | undefined {
+  let end = tokenEnd(line, from);
+  for (let step = 0; step < MAX_PATH_TOKENS; step += 1) {
+    if (EXTENSION_TOKEN.test(line.slice(tokenStart(line, end - 1), end))) return end;
+    let next = end;
+    while (next < line.length && /\s/u.test(line.charAt(next))) next += 1;
+    if (next >= line.length) return undefined;
+    end = tokenEnd(line, next);
+  }
+  return undefined;
+}
+
+/**
+ * Единица для защиты вокруг ложного курсива `[open, close]`: содержимое кавычек, иначе слова от
+ * открывающего до закрывающего `_` (границы - пробелы, начало и конец строки); путь с диском
+ * слева берётся до слова с расширением файла.
+ */
 function protectedUnit(line: string, open: number, close: number): [number, number] {
-  let start = unitStart(line, open);
-  let end = unitEnd(line, close + 1);
-  const drive = DRIVE_START.exec(line.slice(start, open));
-  if (drive !== null) start += drive.index;
+  const quoted = quotedUnit(line, open, close);
+  if (quoted !== undefined) return quoted;
+  let start = tokenStart(line, open);
+  let end = tokenEnd(line, close);
+  const drive = driveStart(line, open);
+  if (drive !== undefined) {
+    start = drive;
+    end = extensionEnd(line, close) ?? end;
+  }
   const body = line.slice(start, end);
-  const trimmed = body.replace(TRAILING_PUNCT, '');
-  end -= body.length - trimmed.length;
-  while (start < end && /\s/u.test(line.charAt(start))) start += 1;
+  start += EDGE_OPEN.exec(body)?.[0].length ?? 0;
+  end -= EDGE_CLOSE.exec(line.slice(start, end))?.[0].length ?? 0;
   return [start, end];
 }
 
