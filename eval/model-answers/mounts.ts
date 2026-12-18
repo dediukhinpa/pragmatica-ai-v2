@@ -312,10 +312,17 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/thread-health.ts',
   'src/agents/site-export/send-ledger.ts',
   'src/agents/order-calc/suspicious-file-card.ts',
+  'src/agents/prices/disk-sync-supplier.ts',
+  'src/agents/suppliers/mail-proposal-decision.ts',
+  'src/agents/suppliers/mail-proposals.ts',
   'src/assembly/site-budget-guard.ts',
   'src/assembly/final-numbers-guard.ts',
   'src/assembly/site-false-done-guard.ts',
   'src/assembly/system-block-pii.ts',
+  'src/info-mail-reader.ts',
+  'src/portfolio-disk-sync.ts',
+  'src/portfolio-disk.ts',
+  'src/supplier-kinds-backfill.ts',
 ];
 
 /** Корень проекта в образе app. */
