@@ -1,21 +1,27 @@
 --- src/domain/request-supply-kind.ts
 +++ src/domain/request-supply-kind.ts
-@@ -214,6 +214,20 @@
+@@ -214,6 +214,26 @@
    );
  }
  
++/** Семейство признаков вида запроса: изготовление под заказ или нанесение. */
++export type KindMarkerFamily = 'contract' | 'branding';
++
 +/**
-+ * Признаки вида запроса, названные в тексте: контрактные (изготовить, под заказ, по ТЗ...),
-+ * нанесение и технологии. Нужны коду, чтобы проверить, что признак есть в словах сотрудника, а
-+ * не дописан моделью (жалоба 1, 18.12). Отрицаемое нанесение («без логотипа») не признак.
++ * Семейства признаков вида, названные в тексте: контрактное (изготовить, под заказ, по ТЗ...) и
++ * нанесение (логотип, нанесение, гравировка, технологии). Нужны коду, чтобы проверить, что
++ * признак есть в словах сотрудника, а не дописан моделью (жалоба 1, 18.12). Сравнение по
++ * семействам, а не по подписям: «с логотипом» подтверждает и «нанесение логотипа». Отрицаемое
++ * нанесение («без логотипа») не признак.
 + */
-+export function kindMarkerLabels(text: string): string[] {
++export function kindMarkerFamilies(text: string): Set<KindMarkerFamily> {
 +  const clean = cleanText(text);
-+  return [
-+    ...markersIn(clean, CONTRACT_MARKERS),
-+    ...markersIn(clean, BRANDING_MARKERS),
-+    ...technologyLabels(clean),
-+  ];
++  const found = new Set<KindMarkerFamily>();
++  if (markersIn(clean, CONTRACT_MARKERS).length > 0) found.add('contract');
++  if (markersIn(clean, BRANDING_MARKERS).length > 0 || technologyLabels(clean).length > 0) {
++    found.add('branding');
++  }
++  return found;
 +}
 +
  /** Формы полиграфии (11.4): изделие печатается по макету - контрактная продукция. */

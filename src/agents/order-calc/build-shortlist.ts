@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { withClarifiedCriteria } from './request-criteria-update';
 import {
   SHORTLIST_MAX_SIZE,
   SUPPLIER_SOURCES,
@@ -384,7 +385,8 @@ export const buildShortlist = defineTool<
       input.requestId,
       onlySource,
     );
-    const request = await deps.requests.get(input.requestId);
+    const stored = await deps.requests.get(input.requestId);
+    const request = stored === null ? null : await withClarifiedCriteria(deps, stored);
     // Карточки базы для строк канала, которых поиск по базе не вернул.
     const results = withChannelCards(
       found,

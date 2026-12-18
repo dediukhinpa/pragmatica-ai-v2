@@ -28,6 +28,7 @@ import {
   offerShortlistCards,
 } from './agents/order-calc/shortlist-cards-file';
 import { orderShortlistPool } from './agents/order-calc/shortlist-compare';
+import { withClarifiedCriteria } from './agents/order-calc/request-criteria-update';
 import { placeArranged, shortlistPlaceOf, type ShortlistPlace } from './shortlist-place';
 import {
   excludedLine,
@@ -1052,10 +1053,11 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
             excludedNames: rejected.map((item) => item.name),
             excludedIds: rejected.map((item) => item.id),
           };
-    const request = await deps.requests.get(input.requestId);
-    if (request === null) {
+    const storedRequest = await deps.requests.get(input.requestId);
+    if (storedRequest === null) {
       throw new DomainError('not_found', `Заявка ${input.requestId} не найдена.`);
     }
+    const request = await withClarifiedCriteria(deps, storedRequest);
     const now = deps.clock.now();
     const fields = (await loadCompleteness(deps, input.requestId))?.values ?? {};
     const criteriaKey = criteriaKeyOf(request, fields);

@@ -143,7 +143,8 @@ export async function replyGrounding(
 export function groundedFragments(text: string, filter: ReplyGrounding | null): string {
   if (filter === null) return text;
   return text
-    .split(/\s*[;,]\s*/u)
+    // Запятая внутри числа («0,7 л») не разделитель: иначе число рвётся на «0, 7».
+    .split(/\s*(?:;|(?<!\d),|,(?!\d))\s*/u)
     .filter((part) => part.trim() !== '' && filter.grounded(part))
     .join(', ');
 }

@@ -38,6 +38,8 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/agents/order-calc/search-disk-content.ts',
   'src/request-criteria.ts',
   'src/request-intake-grounding.ts',
+  'src/agents/order-calc/request-criteria-update.ts',
+  'src/agents/order-calc/check-request-completeness.ts',
   'src/adapters/knowledge-search.ts',
   'src/secret-file-guard.ts',
   'src/agents/documents/amend-counterparty-contract.ts',

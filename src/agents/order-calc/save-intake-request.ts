@@ -13,10 +13,13 @@ import { releaseAttachments } from '../shared/attachment-release';
 import { workSubject } from '../shared/work-owner.owned';
 import { SERVICE_REQUEST_REFUSAL, isServiceRequestText } from './digest-switch';
 import { groundedFragments, groundedName, replyGrounding } from '../../reply-grounding';
-import { readRecentEmployeeMessages } from '../documents/employee-messages';
+import { readEmployeeText, readRecentEmployeeMessages } from '../documents/employee-messages';
+import { readAttachmentText } from '../suppliers/document-source-text';
 import {
-  EMPLOYEE_MESSAGES_FOR_GROUNDING,
+  EMPLOYEE_MESSAGES_FOR_CRITERIA,
   criteriaForItem,
+  employeeGroundedText,
+  withoutUnsaidQuantity,
   kindGroundedName,
   kindGroundedText,
 } from '../../request-intake-grounding';
@@ -263,28 +266,37 @@ async function draftOf(
     const messages = await readRecentEmployeeMessages(
       deps.state,
       threadId,
-      EMPLOYEE_MESSAGES_FOR_GROUNDING,
+      EMPLOYEE_MESSAGES_FOR_CRITERIA,
     );
-    const said = messages.join(' ');
-    const manager = managerTextOf(kindGroundedText(groundedFragments(input.comment ?? '', filter), said));
+    // Основание признака вида - все слова сотрудника в треде и прочитанные им присланные файлы.
+    const said = [
+      await readEmployeeText(deps.state, threadId),
+      await readAttachmentText(deps.state, threadId),
+    ]
+      .filter((part) => part !== '')
+      .join('\n');
+    const manager = managerTextOf(
+      kindGroundedText(groundedFragments(input.comment ?? '', filter), said),
+    );
     // Дубли от модели объединяем (O24), текст менеджера уходит в требования позиций.
     const taken = normalizeIntake(
       input.items.map((item) => ({
-        ...item,
+        ...withoutUnsaidQuantity(item, said),
         name: kindGroundedName(groundedName(item.name, filter), said),
         ...(item.requirements === undefined
           ? {}
           : {
-              requirements: kindGroundedText(
-                groundedFragments(item.requirements, filter),
+              requirements: employeeGroundedText(
+                kindGroundedText(groundedFragments(item.requirements, filter), said),
                 said,
               ),
             }),
       })),
       'merge',
     );
+    const names = taken.items.map((item) => item.name);
     const withCriteria = taken.items.map((item): RequestItem => {
-      const criteria = criteriaForItem(item.name, messages, taken.items.length);
+      const criteria = criteriaForItem(item.name, names, messages);
       return criteria === undefined ? item : { ...item, criteria };
     });
     return {
