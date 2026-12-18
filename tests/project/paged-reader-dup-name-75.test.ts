@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { pagedReadCache, readChatAttachmentsPaged } from '../../src/documents-paged-reader';
+import {
+  PAGED_FILE_ABSOLUTE_MAX_CHARS,
+  pagedReadCache,
+  readChatAttachmentsPaged,
+} from '../../src/documents-paged-reader';
 import { buildPagedRig } from './support-paged-reader';
 
 /**
@@ -67,4 +71,19 @@ describe('повтор того же файла под новым именем',
     );
     expect(out.part?.text).toContain('цена 200');
   });
+
+  test('два больших файла до нового: общий объём не выбрасывает новый файл', async () => {
+    const big = 'x'.repeat(PAGED_FILE_ABSOLUTE_MAX_CHARS + 10);
+    const rig = rigWith([
+      { name: 'Каталог подарочных наборов (9).pdf', text: big },
+      { name: 'Прайс шоколад (8).xlsx', text: big.replace('x', 'y') },
+      { name: NEW_COPY, text: PRICE_TEXT },
+    ]);
+    const out = await readChatAttachmentsPaged.execute(
+      { fileName: NEW_COPY },
+      rig.deps,
+      rig.context(),
+    );
+    expect(out.part?.text).toContain(PRICE_TEXT);
+  }, 60_000);
 });

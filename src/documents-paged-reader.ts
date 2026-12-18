@@ -365,6 +365,19 @@ async function duplicateNames(
   return aliases;
 }
 
+/**
+ * Файл назван по имени из реестра чата: читаем только его. Общий объём текста у всех файлов один
+ * (PAGED_TOTAL_MAX_CHARS), и при чтении всех сразу новый файл после двух больших выпадал из
+ * списка, хотя просили именно его (.75). Имя не определилось - читаются все файлы, как раньше.
+ */
+function refsOfName(refs: readonly BotFileRef[], fileName: string | undefined): BotFileRef[] {
+  if (fileName === undefined) return [...refs];
+  const names = refs.flatMap((ref) => (ref.name === undefined ? [] : [ref.name]));
+  const target = resolveChatFileName(names, fileName);
+  const own = refs.filter((ref) => target !== undefined && ref.name === target);
+  return own.length > 0 ? own : [...refs];
+}
+
 /** Разобрать все файлы чата целиком (скачивание, парсер, распознавание сканов). */
 async function buildRead(
   deps: PagedReaderHost,
@@ -650,7 +663,12 @@ export const readChatAttachmentsPaged = defineTool<Input, Output, PagedReaderHos
     assertEmployeeChatTurn(context);
     const refs = deps.botFiles?.recent(context.threadId) ?? [];
     if (refs.length === 0 || deps.attachments === undefined) return nothingToRead(0);
-    const read = await loadRead(deps, context.threadId, refs, context.signal);
+    const read = await loadRead(
+      deps,
+      context.threadId,
+      refsOfName(refs, input.fileName),
+      context.signal,
+    );
     const [first] = read.files;
     if (first === undefined) return nothingToRead(refs.length, read);
     const file =
