@@ -447,7 +447,12 @@ export const buildShortlist = defineTool<
     // Вид запроса решает код (решение 08.12.2026); виды поставщиков пула читаются до отбора,
     // чтобы места шорт-листа доставались нужному виду, а не только показ шёл по виду.
     const supplyKind = decideRequestSupplyKind(
-      supplyTextOf(request, completeness, clarifications),
+      // Форма, угаданная кодом, вида не определяет: только выбранная моделью или сотрудником.
+      supplyTextOf(
+        request,
+        completeness?.source === 'code_guess' ? null : completeness,
+        clarifications,
+      ),
       input.supplyKindHint,
     );
     deps.log?.('shortlist_supply_kind', {

@@ -2186,6 +2186,7 @@ measure() {
     -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
     -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
+    -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
     -v "$SRC/src/agents/order-calc/check-request-completeness.ts:/app/project/src/agents/order-calc/check-request-completeness.ts:ro" \
     -v "$SRC/src/adapters/knowledge-search.ts:/app/project/src/adapters/knowledge-search.ts:ro" \
     -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \
@@ -2563,6 +2564,7 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
   -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
   -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
+  -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
   -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/shortlist-model-comparer.ts:/app/project/src/kit/adapters/litellm/shortlist-model-comparer.ts:ro" \
@@ -2682,6 +2684,7 @@ measure() {
     -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
     -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
+    -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
     -v "$SRC/src/agents/order-calc/check-request-completeness.ts:/app/project/src/agents/order-calc/check-request-completeness.ts:ro" \
     -v "$SRC/src/adapters/knowledge-search.ts:/app/project/src/adapters/knowledge-search.ts:ro" \
     -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \
@@ -3129,6 +3132,7 @@ MOUNTS=(
   -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
   -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
   -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
+  -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
   -v "$SRC/src/agents/order-calc/check-request-completeness.ts:/app/project/src/agents/order-calc/check-request-completeness.ts:ro" \
   -v "$SRC/src/adapters/knowledge-search.ts:/app/project/src/adapters/knowledge-search.ts:ro" \
   -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \

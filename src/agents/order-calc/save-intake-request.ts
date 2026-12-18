@@ -546,6 +546,7 @@ async function presetRequestForm(
     values: {},
     declined: false,
     deferred: [],
+    source: 'code_guess',
     updatedAt: deps.clock.now().toISOString(),
   });
 }

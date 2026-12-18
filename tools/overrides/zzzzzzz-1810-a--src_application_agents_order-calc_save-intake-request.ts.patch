@@ -75,7 +75,7 @@
        itemsFrom: 'model',
        warnings: [...taken.warnings, ...manager.warnings],
      };
-@@ -470,6 +508,25 @@
+@@ -470,6 +508,26 @@
    };
  }
  
@@ -94,6 +94,7 @@
 +    values: {},
 +    declined: false,
 +    deferred: [],
++    source: 'code_guess',
 +    updatedAt: deps.clock.now().toISOString(),
 +  });
 +}
@@ -101,7 +102,7 @@
  /**
   * Принять заявку и сохранить её в репозитории заявок. Позиции из текста и задачи проверяет
   * код; из сделки позиции берёт только код (от модели не принимаются). Идентификатор
-@@ -587,6 +644,12 @@
+@@ -587,6 +645,12 @@
      await recordWorkOwner(deps.state, workSubject.order(requestId), context);
      // Следующие ходы треда подставят эту заявку сами: история requestId не хранит.
      await setActiveRequest(deps, context.threadId, requestId);

@@ -41,6 +41,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/request-criteria.ts',
   'src/request-intake-grounding.ts',
   'src/agents/order-calc/request-criteria-update.ts',
+  'src/agents/order-calc/state.ts',
   'src/agents/order-calc/check-request-completeness.ts',
   'src/adapters/knowledge-search.ts',
   'src/secret-file-guard.ts',
