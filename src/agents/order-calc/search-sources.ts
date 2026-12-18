@@ -71,7 +71,7 @@ import {
 import { confirmRowKinds } from './row-kind-confirm';
 import { keepRelatedRows, kindVerdict, sharesProductWord } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
-import { cardFit, cardRequiredTokens } from '../../product-phrase';
+import { cardFit } from '../../product-phrase';
 import { wordInLastReply } from '../../reply-grounding';
 import { rejectedCards } from '../../card-fit-check';
 import { isSuspiciousFileCard } from './suspicious-file-card';
@@ -266,8 +266,7 @@ function cardMatchesProduct(card: SupplierCard, phrases: readonly string[]): boo
   const title = [card.name, ...card.supplies.categories].join(' ');
   const whole = [title, ...card.supplies.brands].join(' ');
   return phrases.some((phrase) => {
-    // Общий предмет («изделия») карточка не называет: нужны определения («вязаные»)
-    const tokens = cardRequiredTokens(phrase, significantProductTokens(phrase));
+    const tokens = significantProductTokens(phrase);
     if (tokens.length === 0) return false;
     if (tokens.every((token) => cardTokenMatches(token, title))) return true;
     const matched = tokens.filter((token) => cardTokenMatches(token, whole)).length;
