@@ -191,6 +191,10 @@ const OWNED_ROOT_FILES = [
   'supplier-identity.ts',
   // П.2 от 07.12: разовое проставление вида поставщика по данным базы.
   'supplier-kinds-backfill.ts',
+  // Разбор 18.12: презентации диска К в портфолио карточек (Диск Битрикс24).
+  'portfolio-disk.ts',
+  'portfolio-disk-sync.ts',
+  'background-portfolio.ts',
   'supplier-kinds-backfill-cli.ts',
   // patch-143 Z6: вид карточек без вида при составлении шорт-листа.
   'shortlist-supplier-kinds.ts',

@@ -118,7 +118,8 @@ describe('вид по данным', () => {
     expect(short.kinds).toEqual(['branding']);
     // Половина групп про нанесение - исполнитель и в длинном списке.
     const half = ['нанесение логотипа', 'брендирование', 'гравировка нанесение', 'ручки', 'сумки'];
-    expect(supplierKindsFromFacts(facts({ categories: half }), OPTIONS).kinds).toEqual(['branding']);
+    const halfVerdict = supplierKindsFromFacts(facts({ categories: half }), OPTIONS);
+    expect(halfVerdict.kinds).toEqual(['branding']);
   });
 
   test('признаков нет - вид пустой: не угадывается', () => {

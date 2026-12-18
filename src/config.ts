@@ -409,6 +409,13 @@ export const pragmatikaConfigSchema = z.object({
    */
   SUPPLIER_AUTO_ENRICH_ENABLED: emptyAsUnset(flag()),
   /**
+   * Презентации и каталоги с диска К -> Диск Битрикс24 (папка поставщика) -> ссылка в поле
+   * «портфолио» карточки (требование владельца 18.12). Пишет в карточки и на портал без
+   * сотрудника, поэтому по умолчанию выключено; нужны `BITRIX24_WEBHOOK_URL` и
+   * `BITRIX24_LARGE_UPLOAD_MODE=link` с `BITRIX24_LARGE_UPLOAD_FOLDER_ID`.
+   */
+  PORTFOLIO_DISK_SYNC_ENABLED: emptyAsUnset(flag()),
+  /**
    * Сводка по каждому новому кандидату пополнения базы (доработки 01.12.2026, п.5): один вызов
    * модели на кандидата, не больше десяти за вызов инструмента. Платных поисков не добавляет.
    */

@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   FileShareGuard,
+  createBitrix24PortalClient,
   HttpPseudonymizer,
   LocalFileSource,
   StaffEmployeeIdentity,
@@ -26,6 +27,7 @@ import type { OrderCalcDeps } from '../agents/order-calc';
 import { createDocumentsAgent } from '../agents/documents/declaration';
 import { parseContractRegistryPath } from '../agents/documents/contract-registry';
 import { guardOutgoingFiles } from '../outgoing-guard';
+import { BitrixMaterialsDisk } from '../portfolio-disk';
 import {
   REPLY_FINAL_ONLY_PROMPT_RULE,
   REPLY_LANGUAGE_PROMPT_RULE,
@@ -151,6 +153,7 @@ import {
 } from '../supplier-auto-enrich-store';
 import {
   setPragmatikaRuntime,
+  type PortfolioRuntime,
   type MailProposalsRuntime,
   type SupplierCardsRuntime,
 } from '../runtime';
@@ -702,6 +705,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     contractors: contractorsOf(ctx.ports.extra),
     // Флаг выключен - зависимостей нет, и задача из очереди ни базу, ни интернет не тронет.
     autoEnrich: autoEnrichOf(ctx, orderCalc),
+    // Клиент портала создаётся только при вызове (тик службы или команда владельца).
+    portfolio: portfolioOf(ctx, files),
     // Флаг выключен - записи нет, и задача из очереди не тронет ни портал, ни базу.
     crmNightly:
       project.CRM_SUPPLIERS_NIGHTLY_ENABLED === 'true' && crmRunner !== undefined
@@ -786,6 +791,29 @@ function autoEnrichOf(ctx: Context, orderCalc: OrderCalcDeps): AutoEnrichDeps | 
     people,
     audit: services.audit,
     log: services.log,
+  };
+}
+
+/**
+ * Портфолио с диска К в Диск Битрикс24. Нет портала или папки больших файлов - `build()` даёт
+ * `undefined`, и тик ничего не делает.
+ */
+function portfolioOf(ctx: Context, files: ProjectFiles): NonNullable<PortfolioRuntime> {
+  return {
+    build: () => {
+      const bitrix = ctx.config.bitrix24;
+      const folderId = bitrix?.largeUpload?.folderId;
+      if (bitrix === undefined || folderId === undefined) return undefined;
+      const portal = createBitrix24PortalClient({ webhookUrl: bitrix.webhookUrl });
+      return {
+        files: files.prices,
+        suppliers: pragmatikaPortsOf(ctx.ports.extra).suppliers,
+        disk: new BitrixMaterialsDisk(portal.client, folderId),
+        state: ctx.services.state,
+        clock: ctx.services.clock,
+        log: ctx.services.log,
+      };
+    },
   };
 }
 

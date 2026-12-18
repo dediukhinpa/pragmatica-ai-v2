@@ -1,3 +1,4 @@
+import type { PortfolioSyncDeps } from './portfolio-disk-sync';
 import type { Clock, ConversationHistorySearch, WorkflowStateStore } from '@business-ai/core';
 import type { BackgroundCommands } from './background-wiring';
 import type { ChatAttachmentArchive } from './chat-attachments';
@@ -81,8 +82,18 @@ export interface PragmatikaRuntime {
    * `SUPPLIER_AUTO_ENRICH_ENABLED=true`: без него задача из очереди ничего не делает.
    */
   autoEnrich?: AutoEnrichDeps | undefined;
+  /**
+   * Портфолио с диска К в Диск Битрикс24: зависимости собираются при вызове (клиент портала не
+   * создаётся при старте); нет портала или папки Диска - `build()` вернёт `undefined`.
+   */
+  portfolio?: PortfolioRuntime | undefined;
   /** Самоисцеление застрявших тредов (patch-199); нет - обязанность не подключена. */
   threadHealth?: ThreadHealthStore | undefined;
+}
+
+/** Портфолио с диска К: сборка зависимостей по требованию. */
+export interface PortfolioRuntime {
+  build(): PortfolioSyncDeps | undefined;
 }
 
 /** Один процесс - одно приложение: последняя сборка и есть действующая. */

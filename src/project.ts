@@ -95,6 +95,7 @@ export const pragmatikaProject = defineProject({
     supplierMailProposals: project.SUPPLIER_MAIL_PROPOSALS_ENABLED,
     crmSuppliersNightly: project.CRM_SUPPLIERS_NIGHTLY_ENABLED,
     supplierAutoEnrich: project.SUPPLIER_AUTO_ENRICH_ENABLED,
+    portfolioDiskSync: project.PORTFOLIO_DISK_SYNC_ENABLED,
     documentKinds: (project.DOCUMENTS_ENABLED_KINDS ?? []).join(',') || 'all',
   }),
   // Допуск отправителей почты по базе поставщиков, как до манифеста (без него - только

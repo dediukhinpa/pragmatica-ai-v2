@@ -3615,6 +3615,21 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
 **Откат.** `CHAT_TURN_JOURNAL_ENABLED=false` в `.env`, пересоздание app. Открытые записи журнала
 остаются в БД и уходят по сроку хранения состояния; на ход они больше не влияют.
 
+
+### Портфолио с диска К (разбор 18.12)
+
+Презентации (`pptx`, `ppt`, `key`, `odp`) и каталоги (`pdf` со словом «презентац/каталог/портфолио» в
+имени) из папок диска К, надёжно сопоставленных с карточкой (`supplierFolderCandidates`: самая
+глубокая папка без номера, название ровно одной карточки), загружаются в папку поставщика на
+Диске Битрикс24 (`Портфолио поставщиков/<имя> (<метка>)` внутри папки `BITRIX24_LARGE_UPLOAD_FOLDER_ID`)
+и ссылкой на папку записываются в пустое поле «портфолио». Чужой текст в поле не трогается.
+Файлы: `src/portfolio-disk.ts`, `src/portfolio-disk-sync.ts`, `src/background-portfolio.ts`.
+
+- Флаг службы: `PORTFOLIO_DISK_SYNC_ENABLED` (по умолчанию `false`), тик раз в 6 ч, до 20 загрузок.
+- Нужны `BITRIX24_WEBHOOK_URL` (scope `disk`) и `BITRIX24_LARGE_UPLOAD_MODE=link` с папкой.
+- Дозаполнение: `docker exec pragmatika-app-1 bun run src/background-cli.ts portfolio-disk-fill`
+  (сухой: поставщик, файл, размер) и с `--apply [--limit=N]`.
+
 ## 6. Известные хвосты
 
 - `pragmatika-cert-expiry.service` падает с `203/EXEC` с начала ноября: у
