@@ -1,0 +1,23 @@
+--- src/domain/request-supply-kind.ts
++++ src/domain/request-supply-kind.ts
+@@ -214,6 +214,20 @@
+   );
+ }
+ 
++/**
++ * Признаки вида запроса, названные в тексте: контрактные (изготовить, под заказ, по ТЗ...),
++ * нанесение и технологии. Нужны коду, чтобы проверить, что признак есть в словах сотрудника, а
++ * не дописан моделью (жалоба 1, 18.12). Отрицаемое нанесение («без логотипа») не признак.
++ */
++export function kindMarkerLabels(text: string): string[] {
++  const clean = cleanText(text);
++  return [
++    ...markersIn(clean, CONTRACT_MARKERS),
++    ...markersIn(clean, BRANDING_MARKERS),
++    ...technologyLabels(clean),
++  ];
++}
++
+ /** Формы полиграфии (11.4): изделие печатается по макету - контрактная продукция. */
+ const PRINT_FORMS: ReadonlySet<RequestKind> = new Set([
+   'print_leaflet',

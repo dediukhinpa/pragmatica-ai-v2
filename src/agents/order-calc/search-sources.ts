@@ -209,6 +209,8 @@ const DOCUMENT_MATCH_WEIGHT = 0.25;
 const DOCUMENT_CANDIDATES_PER_QUERY = 5;
 /** Сколько поставщиков, найденных ТОЛЬКО по документам, попадает в результат (против шума). */
 const DOCUMENT_ONLY_MAX = 5;
+/** Сколько карточек берёт каждый запрос поиска по карточкам (до отбора по товару и оценке). */
+const CARD_SEARCH_LIMIT = 60;
 /** Сколько значимых слов одного запроса используется для поиска по карточкам. */
 const CARD_TOKENS_PER_QUERY = 4;
 
@@ -335,8 +337,12 @@ async function findCards(
   deps: OrderCalcDeps,
   query: string,
   shortQueries: readonly string[] = [],
-  limit: number = SOURCE_RESULT_LIMIT,
+  resultLimit: number = SOURCE_RESULT_LIMIT,
 ): Promise<Map<string, CardMatch>> {
+  // Жалоба 10в (18.12): `searchCards` отдаёт карточки по алфавиту, и предел 10 резал выдачу по
+  // букве названия, а не по близости (3D Folio не попадал). Берём шире: лишнее отсекают
+  // `cardMatchesProduct` и `cardFit`, а предел кандидатов применяется позже, по оценке.
+  const limit = Math.max(resultLimit, CARD_SEARCH_LIMIT);
   const calls: Array<Promise<SupplierCard[]>> = [deps.suppliers.searchCards({ query, limit })];
   for (const token of cardTokens(query)) {
     calls.push(deps.suppliers.searchCards({ category: token, wordStart: true, limit }));

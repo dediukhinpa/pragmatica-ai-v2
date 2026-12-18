@@ -1,3 +1,4 @@
+import type { RequestCriteria } from './kit/domain/models';
 import { parsePlaceRequest } from './ru-places';
 
 /**
@@ -9,17 +10,7 @@ import { parsePlaceRequest } from './ru-places';
  * признак не назван - ниже подтверждённых, цена выше бюджета - строка не берётся.
  */
 
-/** Критерии одной позиции заявки. */
-export interface RequestCriteria {
-  /** Цвета в канонической форме («чёрный»). */
-  colors?: string[] | undefined;
-  /** Объёмы в миллилитрах. */
-  volumesMl?: number[] | undefined;
-  /** Бюджет: цена за единицу не выше, в рублях. */
-  maxPrice?: number | undefined;
-  /** Город, как он назван в справочнике («Челябинск»). */
-  city?: string | undefined;
-}
+export type { RequestCriteria };
 
 /** Основа слова цвета (с начала слова) и каноническое название. */
 const COLOR_STEMS: ReadonlyArray<readonly [string, string]> = [

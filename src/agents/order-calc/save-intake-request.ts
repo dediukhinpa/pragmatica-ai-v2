@@ -13,6 +13,13 @@ import { releaseAttachments } from '../shared/attachment-release';
 import { workSubject } from '../shared/work-owner.owned';
 import { SERVICE_REQUEST_REFUSAL, isServiceRequestText } from './digest-switch';
 import { groundedFragments, groundedName, replyGrounding } from '../../reply-grounding';
+import { readRecentEmployeeMessages } from '../documents/employee-messages';
+import {
+  EMPLOYEE_MESSAGES_FOR_GROUNDING,
+  criteriaForItem,
+  kindGroundedName,
+  kindGroundedText,
+} from '../../request-intake-grounding';
 import { setActiveRequest } from './active-request';
 import { appendClarification, rejectByNumbers } from './request-clarifications';
 import { assertOrderOwner } from './order-access';
@@ -251,23 +258,40 @@ async function draftOf(
     // Атрибуты - только из слов реплик сотрудника: «с логотипом», «под заказ», которых он не
     // говорил, модель могла перенести из прежней заявки или придумать.
     const filter = await replyGrounding(deps.state, threadId, deps.clock.now());
-    const manager = managerTextOf(groundedFragments(input.comment ?? '', filter));
+    // Жалобы 1, 2, 10а (18.12): признак вида (изготовить, нанесение) - только из слов
+    // сотрудника, а критерии (цвет, объём, бюджет, город) код берёт из его же сообщений.
+    const messages = await readRecentEmployeeMessages(
+      deps.state,
+      threadId,
+      EMPLOYEE_MESSAGES_FOR_GROUNDING,
+    );
+    const said = messages.join(' ');
+    const manager = managerTextOf(kindGroundedText(groundedFragments(input.comment ?? '', filter), said));
     // Дубли от модели объединяем (O24), текст менеджера уходит в требования позиций.
     const taken = normalizeIntake(
       input.items.map((item) => ({
         ...item,
-        name: groundedName(item.name, filter),
+        name: kindGroundedName(groundedName(item.name, filter), said),
         ...(item.requirements === undefined
           ? {}
-          : { requirements: groundedFragments(item.requirements, filter) }),
+          : {
+              requirements: kindGroundedText(
+                groundedFragments(item.requirements, filter),
+                said,
+              ),
+            }),
       })),
       'merge',
     );
+    const withCriteria = taken.items.map((item): RequestItem => {
+      const criteria = criteriaForItem(item.name, messages, taken.items.length);
+      return criteria === undefined ? item : { ...item, criteria };
+    });
     return {
       origin: threadId,
       identity: 'text',
       dealRef: `${INTAKE_TEXT_DEAL_PREFIX}${stableHash(threadId)}`,
-      items: withManagerText(taken.items, manager.text),
+      items: withManagerText(withCriteria, manager.text),
       itemsFrom: 'model',
       warnings: [...taken.warnings, ...manager.warnings],
     };
