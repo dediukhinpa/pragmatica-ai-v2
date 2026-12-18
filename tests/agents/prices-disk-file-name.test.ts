@@ -301,13 +301,14 @@ describe('поставщик из имени файла в проходе по �
     expect(names.some((name) => name.includes('Лотос'))).toBe(true);
   });
 
-  test('папка надёжнее имени файла: модель «нет» - карточка по папке, как раньше', async () => {
+  test('модель «нет», шапки нет: папка поставщиком не берётся, вопрос (доп. 07.12 п.4)', async () => {
     put('produkciya/Ромашка/Северный прайс.csv');
     const result = await runPriceDiskSync(deps, scheduler);
-    expect(result).toMatchObject({ enqueued: 1, suppliersCreated: 1, suppliersAsked: 0 });
+    // Раньше карточка заводилась по папке; в папке бывает категория, поэтому теперь вопрос.
+    expect(result).toMatchObject({ enqueued: 0, suppliersCreated: 0, suppliersAsked: 1 });
     expect(calls).toHaveLength(1);
     const names = (await allSuppliers()).map((item) => item.name);
-    expect(names).toContain('Ромашка');
+    expect(names).not.toContain('Ромашка');
     expect(names).not.toContain('Северный');
   });
 

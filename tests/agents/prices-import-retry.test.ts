@@ -51,6 +51,10 @@ const statusOf = async (path: string) =>
 
 /** Первичный импорт 7 файлов за два тика, затем итоги по файлам как после работы агента. */
 async function importedWithMixedOutcomes(): Promise<void> {
+  // Папки - поставщики с карточками: без карточки код после «нет» модели вопрос задаёт, а не заводит.
+  for (const name of ['Записаны', 'Проверка', 'Сканы', 'Зависшие', 'Свежие']) {
+    await deps.suppliers.upsert({ id: `s-${name}`, name });
+  }
   for (const path of ALL) (deps.files as MemoryFileSource).put(path, encode('Наименование,Цена\nБолт,1'), MTIME);
   await runPriceDiskSync(deps, scheduler, INITIAL);
   await runPriceDiskSync(deps, scheduler, INITIAL);
@@ -61,7 +65,8 @@ async function importedWithMixedOutcomes(): Promise<void> {
   await record(REVIEW[1]!, { status: 'skipped', reason: 'needs_review:duplicate_row' });
   await record(SCAN, { status: 'skipped', reason: 'scan_skipped' });
   // Два файла так и остались «в очереди»; один из них свежий (его заново поставили позже).
-  clockOf().advance(INITIAL_IMPORT_RESULT_TIMEOUT_MS + 1);
+  // Полоса очереди сдвигает сроки файлов на несколько интервалов: запас, чтобы все они просрочились.
+  clockOf().advance(INITIAL_IMPORT_RESULT_TIMEOUT_MS + 1 + ALL.length * PRICE_DISK_SYNC_FILE_SPACING_MS);
   await record(FRESH, { status: 'queued' });
 }
 
@@ -236,6 +241,7 @@ describe('догрузка: постановка в очередь', () => {
   test('все файлы попытки ставятся сразу (предела в 5 нет), сроки - в полосе очереди', async () => {
     const total = 7;
     const many = Array.from({ length: total }, (_, i) => `Много/файл ${i}.csv`);
+    await deps.suppliers.upsert({ id: 's-many', name: 'Много' });
     for (const path of many) (deps.files as MemoryFileSource).put(path, encode('x'), MTIME);
     for (let i = 0; i < 3; i += 1) await runPriceDiskSync(deps, scheduler, INITIAL);
     for (const path of many) {

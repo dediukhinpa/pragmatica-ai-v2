@@ -30,6 +30,11 @@ describe('runPriceDiskSync', () => {
     deps = await buildFullPricesDeps();
     files = deps.files as MemoryFileSource;
     scheduler = new MemoryScheduler(ids);
+    // Папки первого уровня - поставщики с карточками: найденного по папке не спрашивают, а
+    // не найденного после «нет» модели код больше не заводит (доп. 07.12 п.4).
+    for (const name of ['Старый', 'Поставщик', 'Новый', 'Альфа', 'Бета', 'Ромашка']) {
+      await deps.suppliers.upsert({ id: `s-${name}`, name });
+    }
     put('Старый/прайс старый.csv', 'Наименование,Цена\nБолт,10');
   });
 

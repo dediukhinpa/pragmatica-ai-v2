@@ -2473,10 +2473,17 @@ measure() {
     -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro" \
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
+    -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
+    -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
+    -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro" \
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
     -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro" \
     -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro" \
     -v "$SRC/src/assembly/system-block-pii.ts:/app/project/src/assembly/system-block-pii.ts:ro" \
+    -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro" \
+    -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro" \
+    -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro" \
+    -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2971,10 +2978,17 @@ measure() {
     -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro" \
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
+    -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
+    -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
+    -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro" \
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
     -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro" \
     -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro" \
     -v "$SRC/src/assembly/system-block-pii.ts:/app/project/src/assembly/system-block-pii.ts:ro" \
+    -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro" \
+    -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro" \
+    -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro" \
+    -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
 }
@@ -3420,10 +3434,17 @@ MOUNTS=(
   -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro"
   -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro"
   -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro"
+  -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro"
+  -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro"
+  -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro"
   -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro"
   -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro"
   -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro" \
   -v "$SRC/src/assembly/system-block-pii.ts:/app/project/src/assembly/system-block-pii.ts:ro"
+  -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro"
+  -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro"
+  -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro"
+  -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro"
 )
 measure before-9 "${EVAL[@]}"
 measure after-147 "${EVAL[@]}" "${MOUNTS[@]}" -e SUPPLIER_DIGEST_AGENTIC=true
