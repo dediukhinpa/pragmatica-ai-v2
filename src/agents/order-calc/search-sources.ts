@@ -941,6 +941,22 @@ function queriesOf(request: PurchaseRequest, input: SearchInput): string[] {
   return queries.filter((query) => query.trim() !== '');
 }
 
+/** Сколько знаков начала названия города проверяем: «Челябинск» ~ «в Челябинске». */
+const CITY_STEM_LENGTH = 6;
+
+/**
+ * Город сотрудника - в каждый веб-запрос (жалоба 3, 18.12): модель его не передавала, и из
+ * интернета приходили не из этого города. Город из справочника, ПДн в нём нет.
+ */
+function withRequestCity(request: PurchaseRequest, queries: readonly string[]): string[] {
+  const city = request.items.find((item) => item.criteria?.city !== undefined)?.criteria?.city;
+  if (city === undefined) return [...queries];
+  const stem = city.toLowerCase().replaceAll('ё', 'е').slice(0, CITY_STEM_LENGTH);
+  return queries.map((query) =>
+    query.toLowerCase().replaceAll('ё', 'е').includes(stem) ? query : `${query} ${city}`,
+  );
+}
+
 /**
  * Запросы во ВНЕШНИЕ сервисы (веб): 1-3 запроса модели, прошедшие проверку кода (длина, нет
  * ПДн и токенов), а без модели - названия позиций заявки без ПДн (R3-SEC-3). Свой `query`
@@ -963,14 +979,17 @@ async function externalQueriesOf(
         'Запрос во внешний поиск должен совпадать с названием позиции заявки.',
       );
     }
-    return [input.query];
+    return withRequestCity(request, [input.query]);
   }
   // Запросы строит модель по заявке и полям формы, код их проверил (ТЗ, разд. 3). Нет
   // составителя, сбой или ни один запрос не прошёл проверку - прежние названия позиций.
   const planned = await planWebQueries(deps, request, signal);
-  if (planned !== null) return planned;
+  if (planned !== null) return withRequestCity(request, planned);
   const names = request.items.map((item) => item.name);
-  return names.filter((name) => externalQueryProblem(name) === null);
+  return withRequestCity(
+    request,
+    names.filter((name) => externalQueryProblem(name) === null),
+  );
 }
 
 /** Оценка по месту в выдаче: первый результат = 1, дальше убывает. */
