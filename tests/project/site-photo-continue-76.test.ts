@@ -76,7 +76,7 @@ async function setup() {
   world.setChatFile('Прайс.csv', new TextEncoder().encode('a,b\n1,2'));
   let turn = 0;
   // Каждое «Продолжить» - новая реплика сотрудника, то есть новый ход (ключ отправки другой).
-  const call = (list: Array<{ sku?: string; name?: string }>) => {
+  const call = (list: Array<{ sku?: string | undefined; name?: string | undefined }>) => {
     turn += 1;
     return extractCatalogPhotos.execute(
       { items: list, siteUrl: `${SITE}/` },
@@ -114,7 +114,7 @@ describe('«Продолжить» берёт остаток', () => {
   test('сколько проходов ни понадобилось, все позиции получают фото ровно один раз', async () => {
     const { call } = await setup();
     const got: string[] = [];
-    let list: Array<{ sku?: string; name?: string }> = items;
+    let list: Array<{ sku?: string | undefined; name?: string | undefined }> = items;
     for (let pass = 0; pass < TOTAL && list.length > 0; pass += 1) {
       const out = await call(list);
       got.push(...out.found.map((entry) => entry.sku));
