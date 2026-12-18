@@ -241,6 +241,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/agents/order-calc/chat-file-bytes.ts',
   'src/reject-intent.ts',
   'src/reply-grounding.ts',
+  'src/shortlist-source-mode.ts',
   'src/reply-internal-codes.ts',
   'src/site-files-first.ts',
   'src/site-open-task.ts',
