@@ -2326,7 +2326,9 @@ measure() {
     -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro" \
     -v "$SRC/src/kit/domain/turnover-entities.ts:/app/project/src/kit/domain/turnover-entities.ts:ro" \
     -v "$SRC/src/page-quotes.ts:/app/project/src/page-quotes.ts:ro" \
+    -v "$SRC/src/reply-false-claims.ts:/app/project/src/reply-false-claims.ts:ro" \
     -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro" \
+    -v "$SRC/src/reply-path-italic.ts:/app/project/src/reply-path-italic.ts:ro" \
     -v "$SRC/src/shortlist-paging-source.ts:/app/project/src/shortlist-paging-source.ts:ro" \
     -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
@@ -2820,7 +2822,9 @@ measure() {
     -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro" \
     -v "$SRC/src/kit/domain/turnover-entities.ts:/app/project/src/kit/domain/turnover-entities.ts:ro" \
     -v "$SRC/src/page-quotes.ts:/app/project/src/page-quotes.ts:ro" \
+    -v "$SRC/src/reply-false-claims.ts:/app/project/src/reply-false-claims.ts:ro" \
     -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro" \
+    -v "$SRC/src/reply-path-italic.ts:/app/project/src/reply-path-italic.ts:ro" \
     -v "$SRC/src/shortlist-paging-source.ts:/app/project/src/shortlist-paging-source.ts:ro" \
     -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
@@ -3265,7 +3269,9 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro"
   -v "$SRC/src/kit/domain/turnover-entities.ts:/app/project/src/kit/domain/turnover-entities.ts:ro"
   -v "$SRC/src/page-quotes.ts:/app/project/src/page-quotes.ts:ro"
+  -v "$SRC/src/reply-false-claims.ts:/app/project/src/reply-false-claims.ts:ro"
   -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro"
+  -v "$SRC/src/reply-path-italic.ts:/app/project/src/reply-path-italic.ts:ro"
   -v "$SRC/src/shortlist-paging-source.ts:/app/project/src/shortlist-paging-source.ts:ro"
   -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro"
   -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro"
