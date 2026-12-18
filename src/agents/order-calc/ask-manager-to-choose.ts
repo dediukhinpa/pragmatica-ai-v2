@@ -47,7 +47,12 @@ import {
   uncheckedNotes,
 } from './shortlist-message';
 import { TIME_RESERVE_REASON } from './turn-reserve';
-import { XLSX_NOT_SENT_NOTE, isXlsxPlanned, sendShortlistXlsx } from './shortlist-xlsx';
+import {
+  XLSX_NOT_SENT_NOTE,
+  isXlsxPlanned,
+  sendShortlistXlsx,
+  shortlistFileName,
+} from './shortlist-xlsx';
 import { markPhotoHintShown, photoHintLine } from './photo-hint';
 import { loadCompleteness, loadProposal } from './state';
 
@@ -213,6 +218,8 @@ function buildChoiceParts(
     ...(reminder === undefined ? [] : [reminder]),
     ...(photoHint === undefined ? [] : [photoHint]),
     ...(cardsFile ? [CARDS_FILE_PROMISE] : []),
+    // Жалоба 4 (18.12): «как скопировать таблицей» - таблица есть, но сотрудник о файле не знал.
+    ...(moreInFile ? [`Таблица — во вложенном файле ${shortlistFileName(label)}`] : []),
     CHOICE_PROMPT,
   ].join('\n\n');
   // Пустая строка после шапки и между поставщиками: по ней портал режет длинный текст.

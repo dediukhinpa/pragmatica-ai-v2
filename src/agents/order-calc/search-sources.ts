@@ -74,6 +74,11 @@ import { confirmRowKinds } from './row-kind-confirm';
 import { keepRelatedRows, kindVerdict, sharesProductWord } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
 import { cardFit } from '../../product-phrase';
+import {
+  CRITERIA_FIT_RANK,
+  rowCriteriaVerdict,
+  type RequestCriteria,
+} from '../../request-criteria';
 import { wordInLastReply } from '../../reply-grounding';
 import { rejectedCards } from '../../card-fit-check';
 import { isSuspiciousFileCard } from './suspicious-file-card';
@@ -553,6 +558,29 @@ function gradeRank(grade: GradedPriceRow['grade']): number {
   return grade === 'exact' ? 0 : 1;
 }
 
+/** Место по критериям сотрудника: подтверждённые раньше неизвестных и несовпавших. */
+function fitRank({ fit }: GradedPriceRow): number {
+  return fit === undefined ? 0 : CRITERIA_FIT_RANK[fit];
+}
+
+/** Пометка строки, цвет или объём которой в прайсе не названы или не совпали. */
+function withCriteria(
+  criteria: RequestCriteria | undefined,
+  rows: readonly GradedPriceRow[],
+): GradedPriceRow[] {
+  if (criteria === undefined) return [...rows];
+  return rows.flatMap((entry) => {
+    const verdict = rowCriteriaVerdict(criteria, entry.row);
+    // Бюджет «не дороже N ₽» - фильтр: дороже - строка не берётся (жалоба 2).
+    if (verdict.overBudget) return [];
+    if (verdict.fit === 'confirmed') return [{ ...entry, fit: 'confirmed' as const }];
+    // Строка без названного цвета или объёма не «тот же товар»: идёт ниже подтверждённых как
+    // «похожий» с пометкой, что уточнить (жалоба 1: «любые цвет и объём» выдавались как точные).
+    const reason = [entry.reason, verdict.note].filter(Boolean).join('; ');
+    return [{ ...entry, grade: 'analog' as const, fit: verdict.fit, reason }];
+  });
+}
+
 /**
  * Лучшая строка каждого поставщика в каждой валюте: по оценке (`exact` раньше `analog`), затем
  * дешевле; при равенстве - выше в выдаче. Прежнее «самая дешёвая из подходящих» ставило на
@@ -572,7 +600,10 @@ function bestPerSupplier(rows: readonly GradedPriceRow[], limit: number): Graded
     if (
       current === undefined ||
       gradeRank(graded.grade) < gradeRank(current.grade) ||
-      (graded.grade === current.grade && graded.row.price < current.row.price)
+      (graded.grade === current.grade && fitRank(graded) < fitRank(current)) ||
+      (graded.grade === current.grade &&
+        fitRank(graded) === fitRank(current) &&
+        graded.row.price < current.row.price)
     ) {
       best.set(key, graded);
     }
@@ -591,6 +622,9 @@ function bestPerSupplier(rows: readonly GradedPriceRow[], limit: number): Graded
     list.sort(
       (a, b) =>
         gradeRank(a.grade) - gradeRank(b.grade) ||
+        // Жалоба 1/2: сначала точность по критериям, потом цена («10 самых дешёвых» ставили
+        // выше строки с чужим цветом и объёмом).
+        fitRank(a) - fitRank(b) ||
         unknownMaterialRank(a) - unknownMaterialRank(b) ||
         a.row.price - b.row.price ||
         compareIds(a.row.supplierId, b.row.supplierId),
@@ -886,6 +920,12 @@ function requirementsForItem(request: PurchaseRequest, name: string): string | u
   const wanted = name.trim().toLowerCase();
   const item = request.items.find((entry) => entry.name.trim().toLowerCase() === wanted);
   return requirementsForModel(item?.requirements);
+}
+
+/** Критерии позиции по её названию (запрос поиска совпадает с названием позиции заявки). */
+function criteriaForItemName(request: PurchaseRequest, name: string): RequestCriteria | undefined {
+  const wanted = name.trim().toLowerCase();
+  return request.items.find((entry) => entry.name.trim().toLowerCase() === wanted)?.criteria;
 }
 
 /** Запросы поиска: переданный агентом либо названия позиций заявки. */
@@ -1283,9 +1323,14 @@ export const knowledgeSearch = {
             return [entry];
           });
         });
+        // Критерии сотрудника (цвет, объём, бюджет): строка с другим или неназванным признаком
+        // идёт ниже подтверждённых, дороже бюджета - не берётся.
+        const byCriteria = sameMaterial.map((graded, index) =>
+          withCriteria(criteriaForItemName(request, perQuery[index]?.query ?? ''), graded),
+        );
         const settled = perQuery.map((found, index) => ({
           ...found,
-          ...settlePrices(found.priceSearch, sameMaterial[index] ?? [], resultLimit),
+          ...settlePrices(found.priceSearch, byCriteria[index] ?? [], resultLimit),
           cards: new Map(
             [...withoutRejected(found.cards, rejected[index] ?? new Set<string>())].filter(
               ([, { card }]) =>
@@ -1297,7 +1342,7 @@ export const knowledgeSearch = {
                 ),
             ),
           ),
-          articles: articleRowsOf(found.query, found.priceSearch, sameMaterial[index] ?? []),
+          articles: articleRowsOf(found.query, found.priceSearch, byCriteria[index] ?? []),
         }));
         stages.cardsKept = new Set(settled.flatMap((found) => [...found.cards.keys()])).size;
         stages.priceKept = new Set(
