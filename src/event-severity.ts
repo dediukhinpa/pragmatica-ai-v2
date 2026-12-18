@@ -95,6 +95,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_site_contacts: 'info',
   // .72 №10: model query без новых слов проигнорирован кодом - счётчик, не ошибка.
   search_query_ignored: 'info',
+  knowledge_search_done: 'info',
   // .74: из ответа сотруднику убран служебный код - счётчик, не ошибка.
   reply_internal_code_dropped: 'info',
   // П.4 и 5: сводка по кандидатам и отраслевые сайты. Сбой не мешает пополнению базы, сводки

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DomainError, isDomainError } from '@business-ai/core';
+import { DomainError, isDomainError, stableHash } from '@business-ai/core';
 import {
   CARD_WEB_MARK_FIELDS,
   SUPPLIER_SOURCES,
@@ -50,6 +50,8 @@ import {
   runAuditedWebSearch,
 } from '@business-ai/core';
 import { saveSourceResult } from './state';
+import { loadClarifications } from './request-clarifications';
+import { sourceFromClarifications } from './supplier-source-intent';
 import {
   findUnconfirmedPrice,
   formatUnconfirmedPrice,
@@ -1067,7 +1069,7 @@ async function withEmployeeWordsOnly(
   input: KnowledgeSearchInput,
   deps: OrderCalcDeps,
   context: ToolContext,
-  note: { ignored: boolean },
+  note: { ignored: boolean; newWords?: number },
 ): Promise<KnowledgeSearchInput> {
   if (input.query === undefined || input.query.trim() === '') return input;
   const request = await deps.requests.get(input.requestId);
@@ -1075,6 +1077,7 @@ async function withEmployeeWordsOnly(
   // В названиях нет значимых слов («пакеты»: тара): без запроса искать нечего, он остаётся.
   if (request.items.every((item) => significantProductTokens(item.name).length === 0)) return input;
   const fresh = newQueryWords(request, input.query);
+  note.newWords = fresh.length;
   const said: string[] = [];
   for (const word of fresh) {
     if (await wordInLastReply(deps.state, context.threadId, deps.clock.now(), word)) {
@@ -1088,6 +1091,9 @@ async function withEmployeeWordsOnly(
   return rest;
 }
 
+/** Длина короткого хэша заявки в событии журнала. */
+const REQUEST_HASH_CHARS = 12;
+
 export const knowledgeSearch = {
   async run(
     input: KnowledgeSearchInput,
@@ -1095,8 +1101,17 @@ export const knowledgeSearch = {
     context: ToolContext,
     options: KnowledgeSearchOptions = {},
   ): Promise<SearchOutput> {
-    const queryUse = { ignored: false };
+    const queryUse: { ignored: boolean; newWords?: number } = { ignored: false };
+    const hadQuery = input.query !== undefined;
     input = await withEmployeeWordsOnly(input, deps, context, queryUse);
+    // Счётчики стадий для события knowledge_search_done: только числа, слов запроса нет.
+    const stages = {
+      cardsFound: 0,
+      cardsKept: 0,
+      priceSuppliers: 0,
+      priceKept: 0,
+      shortQueries: 0,
+    };
     const resultLimit = options.resultLimit ?? SOURCE_RESULT_LIMIT;
     const hints = new Map<string, string>();
     // Закрытый Telegram-канал опрашивается параллельно с базой (этап 216) и пишет свою запись
@@ -1213,6 +1228,16 @@ export const knowledgeSearch = {
             })),
           ),
         ]);
+        stages.cardsFound = new Set(perQuery.flatMap((found) => [...found.cards.keys()])).size;
+        stages.priceSuppliers = new Set(
+          perQuery.flatMap((found) =>
+            rowsToCheck(found.priceSearch).map((row) => row.supplierId),
+          ),
+        ).size;
+        stages.shortQueries = perQuery.reduce(
+          (sum, found) => sum + shortQueriesOf(found.query).length,
+          0,
+        );
         const related = checked.map((graded, index) =>
           keepRelatedRows(perQuery[index]?.query ?? '', graded),
         );
@@ -1268,6 +1293,10 @@ export const knowledgeSearch = {
           ),
           articles: articleRowsOf(found.query, found.priceSearch, sameMaterial[index] ?? []),
         }));
+        stages.cardsKept = new Set(settled.flatMap((found) => [...found.cards.keys()])).size;
+        stages.priceKept = new Set(
+          settled.flatMap((found) => found.items.map((price) => price.supplierId)),
+        ).size;
         // Неподтверждённые предложения цен (не с диска) по поставщику: только справка.
         const proposalsOf = new Map<string, PriceProposal[]>();
         for (const { items: prices } of settled) {
@@ -1480,6 +1509,21 @@ export const knowledgeSearch = {
     try {
       const output = await withSimilarCategories(await knowledge, input, deps);
       const { searchedWords } = groupNote;
+      const named = sourceFromClarifications(await loadClarifications(deps, input.requestId));
+      deps.log?.('knowledge_search_done', {
+        request: stableHash(input.requestId).slice(0, REQUEST_HASH_CHARS),
+        hadQuery,
+        queryDropped: queryUse.ignored,
+        newWords: queryUse.newWords ?? 0,
+        withNames: input.withNames === true,
+        cardsFound: stages.cardsFound,
+        cardsKept: stages.cardsKept,
+        priceSuppliers: stages.priceSuppliers,
+        priceKept: stages.priceKept,
+        shortQueries: stages.shortQueries,
+        candidates: output.found,
+        onlySource: named ?? null,
+      });
       const noted = queryUse.ignored ? { ...output, queryNote: QUERY_NOT_USED_NOTE } : output;
       return searchedWords === undefined ? noted : { ...noted, searchedWords };
     } finally {
