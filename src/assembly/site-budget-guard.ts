@@ -144,6 +144,80 @@ export function noteSend(workbookId: string, result: unknown): void {
   }
 }
 
+/** Результат одного подбора фото (extractCatalogPhotos или автопоиск sendTemplateFile). */
+export interface PhotoCall {
+  seq: number;
+  found: string[];
+  notFound: string[];
+  /** Позиции, до которых за один проход не дошли (предел страниц и времени сайта). */
+  remaining: string[];
+}
+const photosByThread = new Map<string, PhotoCall[]>();
+/** Сколько подборов фото на тред помним. */
+const MAX_PHOTO_CALLS_KEPT = 50;
+
+const stringsOf = (value: unknown, pick: (item: unknown) => unknown): string[] =>
+  Array.isArray(value)
+    ? value.map(pick).filter((item): item is string => typeof item === 'string')
+    : [];
+const skuOfEntry = (item: unknown): unknown => (item as { sku?: unknown } | null)?.sku;
+
+/** Учесть итог подбора фото: `extractCatalogPhotos` или поле `photos` у `sendTemplateFile`. */
+export function notePhotos(
+  threadId: string,
+  tool: 'extractCatalogPhotos' | 'sendTemplateFile',
+  result: unknown,
+): void {
+  if (typeof result !== 'object' || result === null) return;
+  const row = result as Record<string, unknown>;
+  let call: Omit<PhotoCall, 'seq'> | undefined;
+  if (tool === 'extractCatalogPhotos') {
+    if (row['status'] !== 'ok') return;
+    call = {
+      found: stringsOf(row['found'], skuOfEntry),
+      notFound: stringsOf(row['notFound'], skuOfEntry),
+      remaining: stringsOf(row['remaining'], (item) => item),
+    };
+  } else {
+    const photos = row['photos'];
+    if (typeof photos !== 'object' || photos === null) return;
+    const info = photos as Record<string, unknown>;
+    if (info['status'] !== 'sent' && info['status'] !== 'none_found') return;
+    const count = numberOf(info['found']);
+    call = {
+      found: Array.from({ length: count }, (_, index) => `автопоиск-${callSeq + 1}-${index}`),
+      notFound: stringsOf(info['notFound'], (item) => item),
+      remaining: [],
+    };
+  }
+  callSeq += 1;
+  const list = [...(photosByThread.get(threadId) ?? []), { seq: callSeq, ...call }];
+  photosByThread.delete(threadId);
+  photosByThread.set(threadId, list.slice(-MAX_PHOTO_CALLS_KEPT));
+  if (photosByThread.size > MAX_TRACKED_BOOKS) {
+    const oldest = photosByThread.keys().next().value;
+    if (oldest !== undefined) photosByThread.delete(oldest);
+  }
+}
+
+/** Итог подбора фото за ход (после `since`): позиций с фото, без фото и не доставленных. */
+export interface PhotoTally {
+  found: number;
+  withoutPhoto: number;
+  notReached: number;
+}
+
+export function photoTallyOf(threadId: string, since = 0): PhotoTally | undefined {
+  const calls = (photosByThread.get(threadId) ?? []).filter((call) => call.seq > since);
+  const last = calls[calls.length - 1];
+  if (last === undefined) return undefined;
+  const found = new Set(calls.flatMap((call) => call.found));
+  const missing = new Set(calls.flatMap((call) => call.notFound).filter((key) => !found.has(key)));
+  const notReached = new Set(last.remaining.filter((key) => !found.has(key)));
+  for (const key of notReached) missing.delete(key);
+  return { found: found.size, withoutPhoto: missing.size, notReached: notReached.size };
+}
+
 /** Журнал переноса книги; `undefined`, если перенос из файла в ней не шёл. */
 export function transferTallyOf(workbookId: string): TransferTally | undefined {
   return tallyByBook.get(workbookId);
@@ -153,6 +227,7 @@ export function transferTallyOf(workbookId: string): TransferTally | undefined {
 export function resetTransferTally(): void {
   tallyByBook.clear();
   sendByBook.clear();
+  photosByThread.clear();
 }
 
 function numberOf(value: unknown): number {
@@ -313,15 +388,20 @@ export function withSiteBudgetTools(declaration: AgentDeclaration): AgentDeclara
   return {
     ...declaration,
     tools: declaration.tools.map((tool): AnyToolDefinition => {
-      if (!EXEMPT_TOOLS.has(tool.name)) return tool;
+      const exempt = EXEMPT_TOOLS.has(tool.name);
+      if (!exempt && tool.name !== 'extractCatalogPhotos') return tool;
       return {
         ...tool,
-        budgetExempt: true,
+        ...(exempt ? { budgetExempt: true } : {}),
         execute: async (input, deps, context) => {
           const blocked =
             tool.name === 'transferTemplateRows' ? repeatedRefusal(context) : undefined;
           if (blocked !== undefined) return blocked as never;
           const result = await tool.execute(input, deps, context);
+          if (tool.name === 'extractCatalogPhotos') {
+            notePhotos(context.threadId, 'extractCatalogPhotos', result);
+            return result;
+          }
           if (tool.name === 'transferTemplateRows') {
             const id = workbookIdOf(input);
             if (id !== undefined) noteTransfer(id, result);
@@ -331,6 +411,7 @@ export function withSiteBudgetTools(declaration: AgentDeclaration): AgentDeclara
           if (tool.name === 'sendTemplateFile') {
             const id = workbookIdOf(input);
             if (id !== undefined) noteSend(id, result);
+            notePhotos(context.threadId, 'sendTemplateFile', result);
           }
           if (tool.name !== 'fillTemplateRows') return result;
           return compactFillResult(result) as typeof result;
