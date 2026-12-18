@@ -86,6 +86,8 @@ const OWNED_ROOT_FILES = [
   // Связка с п.5 платформы (08.12): вложения-таблицы файлом на диске.
   'attachment-files.ts',
   'reply-language.ts',
+  'request-criteria.ts',
+  'request-intake-grounding.ts',
   'legacy-tool-texts.ts',
   'legacy-tools.ts',
   'chat-hooks.ts',

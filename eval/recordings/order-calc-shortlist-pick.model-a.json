@@ -110,7 +110,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 5462,
+        "inputTokens": 5461,
         "outputTokens": 26
       },
       "latencyMs": 400,

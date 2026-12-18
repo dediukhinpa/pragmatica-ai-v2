@@ -179,7 +179,12 @@ function buildChoiceParts(
     };
     return { cards: [empty], modelTexts: [empty.text], shortened: false, full: empty };
   }
-  const header = shortlistHeaderLines(proposal, label);
+  // Жалоба 4 (18.12): «как скопировать таблицей» - таблица есть, но сотрудник о файле не знал.
+  // Строка в шапке, а не в закрывающем абзаце: там напоминание стоит прямо над вопросом выбора.
+  const header = [
+    ...shortlistHeaderLines(proposal, label),
+    ...(moreInFile ? [`Таблица — во вложенном файле ${shortlistFileName(label)}`] : []),
+  ];
   // Поставщики с непроверенными товарами идут отдельным блоком под заголовком: сотрудник видит
   // проверенных отдельно, а непроверенных - как «могут подойти». Список режется на серии строк
   // одного вида (обычно непроверенные - сплошной хвост), нумерация сквозная.
@@ -218,8 +223,6 @@ function buildChoiceParts(
     ...(reminder === undefined ? [] : [reminder]),
     ...(photoHint === undefined ? [] : [photoHint]),
     ...(cardsFile ? [CARDS_FILE_PROMISE] : []),
-    // Жалоба 4 (18.12): «как скопировать таблицей» - таблица есть, но сотрудник о файле не знал.
-    ...(moreInFile ? [`Таблица — во вложенном файле ${shortlistFileName(label)}`] : []),
     CHOICE_PROMPT,
   ].join('\n\n');
   // Пустая строка после шапки и между поставщиками: по ней портал режет длинный текст.

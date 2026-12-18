@@ -93,8 +93,9 @@ export function criteriaForItem(
   const stems = stemsOf(itemName);
   const pool = [...messages].reverse();
   const named = pool.find((message) => mentions(message, stems));
-  const message =
-    named ?? (itemCount === 1 ? pool.find((text) => wordsOf(text).length >= MIN_REQUEST_WORDS) : undefined);
+  const lastRequest =
+    itemCount === 1 ? pool.find((text) => wordsOf(text).length >= MIN_REQUEST_WORDS) : undefined;
+  const message = named ?? lastRequest;
   if (message === undefined) return undefined;
   if (itemCount === 1) return extractRequestCriteria(message);
   const sentence = message.split(/[.;\n]/u).find((part) => mentions(part, stems)) ?? '';

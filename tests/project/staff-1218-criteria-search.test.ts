@@ -33,7 +33,9 @@ async function run(criteria: RequestCriteria | undefined, rows: Array<[string, s
   await knowledgeSearch.run({ requestId: REQUEST_ID }, deps, CTX, {
     capture: (result) => {
       order = result.candidates.map((c) => c.supplierId ?? c.name);
-      for (const c of result.candidates) reasons.set(c.supplierId ?? c.name, c.prices?.[0]?.gradeReason);
+      for (const c of result.candidates) {
+        reasons.set(c.supplierId ?? c.name, c.prices?.[0]?.gradeReason);
+      }
     },
   });
   return { order, reasons };

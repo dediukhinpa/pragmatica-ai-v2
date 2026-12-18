@@ -453,7 +453,8 @@ export function cardFit(
     // Жалоба 10б (18.12): предмет позиции («календарь») не назван в категориях, но категории
     // совпали с её определениями («формованные постеры», «объёмный пластик с печатью»). Это не
     // отказ, а спорная карточка: решает проверка модели, а не слово предмета.
-    const shared = entriesSharingQualifiers([phrase, ...queryPhrases(phrase, searchQueries)], texts);
+    const phrases = [phrase, ...queryPhrases(phrase, searchQueries)];
+    const shared = entriesSharingQualifiers(phrases, texts);
     if (shared.length > 0) return { fits: true, disputed: shared };
   }
   return disputed.size === 0 ? NO_FIT : { fits: true, disputed: [...disputed] };

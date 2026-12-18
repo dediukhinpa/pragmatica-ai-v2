@@ -30,7 +30,7 @@ async function intake(employee: string, items: Array<Record<string, unknown>>) {
 }
 
 describe('выдуманные признаки вида убираются', () => {
-  test('термокружки: «под заказ», «нанесение логотипа», «stock и contract» не остаются', async () => {
+  test('термокружки: «под заказ», «нанесение», «stock и contract» не остаются', async () => {
     const items = await intake('Найти металлические термокружки черного цвета емкостью 0,7л', [
       {
         name: 'термокружка металлическая',
@@ -42,7 +42,10 @@ describe('выдуманные признаки вида убираются', ()
     const text = `${items[0]?.name} ${items[0]?.requirements ?? ''}`;
     expect(text).not.toMatch(/заказ|нанесени|логотип|stock|contract/iu);
     expect(text).toContain('чёрный цвет');
-    const decision = decideRequestSupplyKind({ products: [items[0]?.name ?? ''], details: [items[0]?.requirements ?? ''] });
+    const decision = decideRequestSupplyKind({
+      products: [items[0]?.name ?? ''],
+      details: [items[0]?.requirements ?? ''],
+    });
     expect(decision.kind).toBe('stock');
   });
 
@@ -55,8 +58,8 @@ describe('выдуманные признаки вида убираются', ()
 });
 
 describe('критерии из слов сотрудника', () => {
-  test('ежедневник: синий и бюджет 550 попадают в заявку, даже если модель их потеряла', async () => {
-    const items = await intake('нужен ежедневник с обложкой синего цвета по цене не дороже 550руб\\шт', [
+  test('ежедневник: синий и бюджет 550 попадают в заявку, модель их не передала', async () => {
+    const items = await intake('ежедневник с обложкой синего цвета не дороже 550руб\\шт', [
       { name: 'ежедневник', quantity: 1 },
     ]);
     expect(items[0]?.criteria).toEqual({ colors: ['синий'], maxPrice: 550 });

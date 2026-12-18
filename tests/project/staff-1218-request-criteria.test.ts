@@ -26,7 +26,8 @@ describe('извлечение критериев', () => {
   });
 
   test('не критерии: серия, белок, «до 5 дней», «в срок»', () => {
-    expect(extractRequestCriteria('серия блокнотов, белок, готово до 5 дней, в срок')).toBeUndefined();
+    const text = 'серия блокнотов, белок, готово до 5 дней, в срок';
+    expect(extractRequestCriteria(text)).toBeUndefined();
   });
 });
 

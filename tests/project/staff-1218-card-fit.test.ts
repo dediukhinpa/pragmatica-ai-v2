@@ -30,7 +30,10 @@ describe('карточка с общими определениями при д�
   });
 
   test('одно общее определение - не повод: «металлический» сам по себе', () => {
-    const shop = { name: 'Студия В', supplies: { categories: ['металлические значки'], brands: [] } };
+    const shop = {
+      name: 'Студия В',
+      supplies: { categories: ['металлические значки'], brands: [] },
+    };
     expect(cardFit(shop, 'календарь металлический настенный').fits).toBe(false);
   });
 

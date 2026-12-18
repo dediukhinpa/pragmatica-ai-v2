@@ -21,7 +21,12 @@ describe('город из слов сотрудника', () => {
   });
 
   test('без города в критериях требования нет', () => {
-    const place = shortlistPlaceOf({ items: [{ name: 'гравировка на металле' }] }, undefined, undefined, []);
+    const place = shortlistPlaceOf(
+      { items: [{ name: 'гравировка на металле' }] },
+      undefined,
+      undefined,
+      [],
+    );
     expect(place.required).toBeUndefined();
   });
 
@@ -38,14 +43,16 @@ describe('город из слов сотрудника', () => {
   test('город добавляется в веб-запрос кодом, если модель его не передала', async () => {
     const request: PurchaseRequest = {
       ...ORDER_REQUEST,
-      items: [{ name: 'лазерная гравировка на металле', unit: 'шт', criteria: { city: 'Челябинск' } }],
+      items: [
+        { name: 'лазерная гравировка на металле', unit: 'шт', criteria: { city: 'Челябинск' } },
+      ],
     };
     const deps = await buildOrderDeps({ request });
     const asked: string[] = [];
     const original = deps.web.search.bind(deps.web);
-    deps.web.search = async (query: string, ...rest: never[]) => {
+    deps.web.search = async (query, limit) => {
       asked.push(query);
-      return original(query, ...rest);
+      return original(query, limit);
     };
     await searchWeb.execute({ requestId: REQUEST_ID }, deps, CTX);
     expect(asked.length).toBeGreaterThan(0);

@@ -569,7 +569,7 @@ function withCriteria(
   rows: readonly GradedPriceRow[],
 ): GradedPriceRow[] {
   if (criteria === undefined) return [...rows];
-  return rows.flatMap((entry) => {
+  return rows.flatMap((entry): GradedPriceRow[] => {
     const verdict = rowCriteriaVerdict(criteria, entry.row);
     // Бюджет «не дороже N ₽» - фильтр: дороже - строка не берётся (жалоба 2).
     if (verdict.overBudget) return [];
