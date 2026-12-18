@@ -658,6 +658,11 @@ export const pragmatikaConfigSchema = z.object({
   /** Обзор почты сотрудников: предложения завести карточки. */
   SUPPLIER_MAIL_PROPOSALS_ENABLED: emptyAsUnset(flag()),
   SUPPLIER_MAIL_PROPOSALS_AUTO_ENRICH_ENABLED: emptyAsUnset(flag()),
+  /**
+   * Письма общего ящика info@ тем же обзором: предложения заводить карточки получает руководитель
+   * закупок (тот же личный тред, что у отчёта CRM, `CRM_SUPPLIERS_REPORT_THREAD_ID`). Выключено.
+   */
+  SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED: emptyAsUnset(flag()),
   /** Раз в сколько суток просматривать почту. */
   SUPPLIER_MAIL_PROPOSALS_INTERVAL_DAYS: emptyAsUnset(
     positiveInt(SUPPLIER_MAIL_PROPOSALS_INTERVAL_DAYS),
@@ -764,6 +769,17 @@ export function crossCheckErrors(project: PragmatikaConfig, platform: PlatformFa
     }
     if ((project.OWN_COMPANY_REQUISITES ?? []).length === 0) {
       errors.push('SUPPLIER_MAIL_PROPOSALS_ENABLED требует OWN_COMPANY_REQUISITES');
+    }
+  }
+  if (project.SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED === 'true') {
+    if (project.SUPPLIER_MAIL_PROPOSALS_ENABLED !== 'true') {
+      errors.push('SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED требует SUPPLIER_MAIL_PROPOSALS_ENABLED');
+    }
+    if (project.CRM_SUPPLIERS_REPORT_THREAD_ID === undefined) {
+      errors.push('SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED требует CRM_SUPPLIERS_REPORT_THREAD_ID');
+    }
+    if (project.INFO_MAILBOX_ENRICH_ADDRESS === undefined) {
+      errors.push('SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED требует INFO_MAILBOX_ENRICH_ADDRESS');
     }
   }
   if (project.CRM_SUPPLIERS_NIGHTLY_ENABLED === 'true') {

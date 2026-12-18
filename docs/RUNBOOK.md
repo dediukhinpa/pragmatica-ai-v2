@@ -3647,3 +3647,13 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
   режим 755 в git v2 ставить не на что (см. пункт выше про `203/EXEC`).
 - Проверка «каждый маршрут, который вызывает app, не отвечает 404» (главный урок G6/G7) теперь
   часть preflight `cutover.sh`, `rehearse.sh` и патча G8 (раздел 2.1).
+
+## Письма info@ в обзоре почты (разбор 18.12)
+
+Выключено по умолчанию: `SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true` (нужны
+`SUPPLIER_MAIL_PROPOSALS_ENABLED`, `INFO_MAILBOX_ENRICH_ADDRESS` и `CRM_SUPPLIERS_REPORT_THREAD_ID`:
+получатель - тот же личный тред руководителя закупок, что у отчёта CRM). Тот же проход раз в 3
+суток читает ящик info@ за последние 7 суток на момент прохода (`src/info-mail-reader.ts`: второй
+каталог платформы с ящиком info@ как ящиком сотрудника, состояние в памяти). Состояние info@ -
+ключ `source:info`; поставщик, уже предложенный сотруднику с ящиком, руководителю не шлётся.
+Письма старше окна (например, от 20.10) не возвращаются.

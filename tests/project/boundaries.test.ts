@@ -194,6 +194,7 @@ const OWNED_ROOT_FILES = [
   // Разбор 18.12: презентации диска К в портфолио карточек (Диск Битрикс24).
   'portfolio-disk.ts',
   'portfolio-disk-sync.ts',
+  'info-mail-reader.ts',
   'background-portfolio.ts',
   'supplier-kinds-backfill-cli.ts',
   // patch-143 Z6: вид карточек без вида при составлении шорт-листа.

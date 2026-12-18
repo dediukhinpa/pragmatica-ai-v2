@@ -43,7 +43,11 @@ import { SITE_EXPORT_AGENT_ID, type SiteExportDeps } from '../agents/site-export
 import { createSupplierCardService } from '../agents/suppliers/card-approval';
 import type { SupplierCardsDeps } from '../agents/suppliers/deps';
 import type { SupplierCardsAgentOptions } from '../agents/suppliers/tools';
-import type { SupplierMailProposalsDeps } from '../agents/suppliers/mail-proposal-store';
+import type {
+  InfoMailSource,
+  SupplierMailProposalsDeps,
+} from '../agents/suppliers/mail-proposal-store';
+import { createInfoMailReader } from '../info-mail-reader';
 import { buildBackgroundCommands, buildCrmRunner } from '../background-wiring';
 import { HttpSignatoryInflector } from '../adapters/http-signatory-inflector';
 import { dealRequestsOf } from '../adapters/deal-request-ports';
@@ -1145,6 +1149,31 @@ function wireSupplierCards(
   };
 }
 
+/** Ящик info@ для руководителя закупок: за флагом; нет настройки или ящика - не подключается. */
+function infoMailSourceOf(ctx: Context): InfoMailSource | undefined {
+  const { project, services } = ctx;
+  const mail = ctx.config.mail;
+  const address = project.INFO_MAILBOX_ENRICH_ADDRESS;
+  const recipientThreadId = project.CRM_SUPPLIERS_REPORT_THREAD_ID;
+  if (project.SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED !== 'true') return undefined;
+  if (mail === undefined || address === undefined || recipientThreadId === undefined) {
+    services.log('mail_proposals_info_ignored', { reason: 'not_configured' });
+    return undefined;
+  }
+  const reader = createInfoMailReader({
+    server: mail.server,
+    mailboxes: mail.mailboxes,
+    address,
+    clock: services.clock,
+    logger: services.log,
+  });
+  if (reader === undefined) {
+    services.log('mail_proposals_info_ignored', { reason: 'mailbox_not_found' });
+    return undefined;
+  }
+  return { recipientThreadId, reader };
+}
+
 /** Обзор почты сотрудников: предложения завести карточки; нужна подключённая почта. */
 function wireMailProposals(
   ctx: Context,
@@ -1175,6 +1204,7 @@ function wireMailProposals(
     log: services.log,
     senderTrust: services.mailSenderTrust,
     autoEnrich: project.SUPPLIER_MAIL_PROPOSALS_AUTO_ENRICH_ENABLED === 'true',
+    infoMailbox: infoMailSourceOf(ctx),
   };
   orderCalc.mailProposals = deps;
   return {

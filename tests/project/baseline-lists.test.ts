@@ -163,6 +163,9 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['INFO_MAILBOX_ENRICH_WINDOW_DAYS', 730],
   ['SUPPLIER_MAIL_PROPOSALS_ENABLED', 'false'],
   ['SUPPLIER_MAIL_PROPOSALS_AUTO_ENRICH_ENABLED', 'false'],
+  // Разбор 18.12: письма info@ руководителю закупок и презентации диска К в портфолио.
+  ['SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED', 'false'],
+  ['PORTFOLIO_DISK_SYNC_ENABLED', 'false'],
   ['SUPPLIER_MAIL_PROPOSALS_INTERVAL_DAYS', 3],
   ['SUPPLIER_MAIL_PROPOSALS_CHECK_HOUR', 10],
   ['SUPPLIER_MAIL_PROPOSALS_WINDOW_DAYS', 7],
