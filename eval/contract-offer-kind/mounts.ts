@@ -212,6 +212,8 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/assembly/reply-layout-prompt.ts',
   'src/chat-layout.ts',
   'src/crm-suppliers-report.ts',
+  'src/kit/domain/models.ts',
+  'src/kit/domain/request-supply-kind.ts',
   'src/kit/domain/request-forms.ts',
   'src/kit/domain/shortlist-reason.ts',
   'src/shortlist-reason-model.ts',

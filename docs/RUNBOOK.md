@@ -2358,6 +2358,8 @@ measure() {
     -v "$SRC/src/assembly/reply-layout-prompt.ts:/app/project/src/assembly/reply-layout-prompt.ts:ro" \
     -v "$SRC/src/chat-layout.ts:/app/project/src/chat-layout.ts:ro" \
     -v "$SRC/src/crm-suppliers-report.ts:/app/project/src/crm-suppliers-report.ts:ro" \
+    -v "$SRC/src/kit/domain/models.ts:/app/project/src/kit/domain/models.ts:ro" \
+    -v "$SRC/src/kit/domain/request-supply-kind.ts:/app/project/src/kit/domain/request-supply-kind.ts:ro" \
     -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-reason.ts:/app/project/src/kit/domain/shortlist-reason.ts:ro" \
     -v "$SRC/src/shortlist-reason-model.ts:/app/project/src/shortlist-reason-model.ts:ro" \
@@ -2569,6 +2571,8 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
   -v "$SRC/src/kit/domain/lead-time.ts:/app/project/src/kit/domain/lead-time.ts:ro" \
   -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
+  -v "$SRC/src/kit/domain/models.ts:/app/project/src/kit/domain/models.ts:ro" \
+  -v "$SRC/src/kit/domain/request-supply-kind.ts:/app/project/src/kit/domain/request-supply-kind.ts:ro" \
   -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
   -v "$out:/out" --entrypoint bun "$IMG" \
@@ -2848,6 +2852,8 @@ measure() {
     -v "$SRC/src/assembly/reply-layout-prompt.ts:/app/project/src/assembly/reply-layout-prompt.ts:ro" \
     -v "$SRC/src/chat-layout.ts:/app/project/src/chat-layout.ts:ro" \
     -v "$SRC/src/crm-suppliers-report.ts:/app/project/src/crm-suppliers-report.ts:ro" \
+    -v "$SRC/src/kit/domain/models.ts:/app/project/src/kit/domain/models.ts:ro" \
+    -v "$SRC/src/kit/domain/request-supply-kind.ts:/app/project/src/kit/domain/request-supply-kind.ts:ro" \
     -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-reason.ts:/app/project/src/kit/domain/shortlist-reason.ts:ro" \
     -v "$SRC/src/shortlist-reason-model.ts:/app/project/src/shortlist-reason-model.ts:ro" \
@@ -3291,6 +3297,8 @@ MOUNTS=(
   -v "$SRC/src/assembly/reply-layout-prompt.ts:/app/project/src/assembly/reply-layout-prompt.ts:ro" \
   -v "$SRC/src/chat-layout.ts:/app/project/src/chat-layout.ts:ro" \
   -v "$SRC/src/crm-suppliers-report.ts:/app/project/src/crm-suppliers-report.ts:ro" \
+  -v "$SRC/src/kit/domain/models.ts:/app/project/src/kit/domain/models.ts:ro" \
+  -v "$SRC/src/kit/domain/request-supply-kind.ts:/app/project/src/kit/domain/request-supply-kind.ts:ro" \
   -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-reason.ts:/app/project/src/kit/domain/shortlist-reason.ts:ro" \
   -v "$SRC/src/shortlist-reason-model.ts:/app/project/src/shortlist-reason-model.ts:ro" \
