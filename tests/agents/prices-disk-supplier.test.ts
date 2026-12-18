@@ -471,7 +471,8 @@ describe('адресат вопроса о поставщике - сотрудн
     access.allow({ userId: newcomer.userId, botId: PRICES_AGENT_ID, action: 'chat.message' });
     access.allow({ userId: newcomer.userId, botId: PRICES_AGENT_ID, action: 'prices.write_base' });
     deps = { ...deps, recipientOpenThread: true, access };
-    put('Разное/Новиков/второй.csv');
+    // Вопрос один на папку, поэтому второй файл лежит в другой папке автора.
+    put('Разное/Новиков/Второй/второй.csv');
     await runPriceDiskSync(deps, scheduler);
     expect(textsOf('prices/u-new')).toHaveLength(1);
     expect(textsOf('prices/u-new')[0]).toContain('второй.csv');
@@ -493,7 +494,8 @@ describe('адресат вопроса о поставщике - сотрудн
       employeeCtx(IVANOV_THREAD, IVANOV.userId),
     );
     expect(out).toMatchObject({ supplierId: SUPPLIER_ID, queued: true });
-    put('Разное/Иванов/второй.csv');
+    // Вопрос один на папку: второй файл - в другой папке автора.
+    put('Разное/Иванов/Второй/второй.csv');
     await runPriceDiskSync(deps, scheduler);
     const second = await answerPriceFileSupplier.execute(
       { file: 'второй.csv', supplierId: SUPPLIER_ID },

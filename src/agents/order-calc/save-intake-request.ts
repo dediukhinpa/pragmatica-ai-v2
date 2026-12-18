@@ -24,6 +24,8 @@ import {
   kindGroundedText,
 } from '../../request-intake-grounding';
 import { setActiveRequest } from './active-request';
+import { loadCompleteness, saveCompleteness } from './state';
+import { guessRequestKind } from '../../kit/domain/request-forms';
 import { appendClarification, rejectByNumbers } from './request-clarifications';
 import { assertOrderOwner } from './order-access';
 import { attachmentsSignal, buildAttachmentContext } from './attachment-context';
@@ -529,6 +531,26 @@ async function clarifyRequest(
   };
 }
 
+/** Поставить форму заявки по каталогу, если её ещё нет и совпадение однозначное. */
+async function presetRequestForm(
+  deps: OrderCalcDeps,
+  requestId: string,
+  names: readonly string[],
+): Promise<void> {
+  if ((await loadCompleteness(deps, requestId)) !== null) return;
+  const kind = guessRequestKind(names);
+  if (kind === null) return;
+  await saveCompleteness(deps, {
+    requestId,
+    kind,
+    values: {},
+    declined: false,
+    deferred: [],
+    source: 'code_guess',
+    updatedAt: deps.clock.now().toISOString(),
+  });
+}
+
 /**
  * Принять заявку и сохранить её в репозитории заявок. Позиции из текста и задачи проверяет
  * код; из сделки позиции берёт только код (от модели не принимаются). Идентификатор
@@ -646,6 +668,12 @@ export const saveIntakeRequest = defineTool<
     await recordWorkOwner(deps.state, workSubject.order(requestId), context);
     // Следующие ходы треда подставят эту заявку сами: история requestId не хранит.
     await setActiveRequest(deps, context.threadId, requestId);
+    // Предохранитель формы (живой прогон 18.12: модель не вызывала checkRequestCompleteness, и
+    // вид в заявке оставался пустым): заявка из текста без формы получает ту, что однозначно
+    // следует из названий позиций по каталогу форм. Заявки из Б24 и задач не трогаем.
+    if (raw.source === 'text' && existing === null) {
+      await presetRequestForm(deps, requestId, draft.items.map((item) => item.name));
+    }
     return {
       requestId,
       title: (await titledRequest(deps, requestId))?.title ?? title,

@@ -189,6 +189,12 @@ const completenessSchema = z.object({
    * ещё не было (или запись прежнего формата).
    */
   askedTurn: z.number().int().positive().optional(),
+  /**
+   * Кто назвал форму: `code_guess` - код по названиям позиций (предохранитель при приёме заявки);
+   * нет поля - форму выбрала модель через checkRequestCompleteness. Угаданная форма не основание
+   * вида поставки: вид решают слова сотрудника (жалоба 1).
+   */
+  source: z.enum(['code_guess']).optional(),
   updatedAt: z.string(),
 });
 export type CompletenessRecord = z.infer<typeof completenessSchema>;

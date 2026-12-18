@@ -1,0 +1,190 @@
+--- src/application/agents/prices/price-disk-sync.ts
++++ src/application/agents/prices/price-disk-sync.ts
+@@ -14,8 +14,11 @@
+ } from './disk-sync-supplier';
+ import { supplierAskThreads } from './disk-sync-ask-recipient';
+ import {
++  listPendingSupplierFiles,
++  readFolderAsk,
+   readSupplierAnswer,
+   readSupplierAsk,
++  writeFolderAsk,
+   writeSupplierAnswer,
+   writeSupplierAsk,
+ } from './disk-sync-pending';
+@@ -361,6 +364,7 @@
+   path: string,
+   candidates: readonly string[],
+   proposedName?: string | undefined,
++  folderFiles: readonly FileEntry[] = [],
+ ): string {
+   const options = candidates.length === 0 ? '' : ` Возможно: ${candidates.join(', ')}.`;
+   const proposal =
+@@ -368,10 +372,32 @@
+       ? ''
+       : ` ${candidates.length === 0 ? 'Вариант' : 'Или'}: новый поставщик «${proposedName}» ` +
+         '(название из имени файла; карточку заведу, только если вы выберете этот вариант).';
+-  return (
+-    `Прайс «${baseName(path)}» на диске: не удалось определить поставщика.${options}${proposal} ` +
+-    'Напишите, чей это прайс, или назовите нового поставщика.'
+-  );
++  const tail = 'Напишите, чей это прайс, или назовите нового поставщика.';
++  if (folderFiles.length > 1) {
++    // Один вопрос на папку: ответ касается всех её файлов, число и примеры имён - для узнавания.
++    const names = folderFiles.slice(0, FOLDER_QUESTION_SAMPLE).map((file) => `«${baseName(file.path)}»`);
++    return (
++      `Прайсы папки «${folderOf(path)}» на диске (файлов: ${folderFiles.length}, ` +
++      `например ${names.join(', ')}): не удалось определить поставщика.${options}${proposal} ` +
++      `${tail} Ответ относится ко всем файлам папки.`
++    );
++  }
++  return `Прайс «${baseName(path)}» на диске: не удалось определить поставщика.${options}${proposal} ${tail}`;
++}
++
++/** Сколько имён файлов папки показывать в вопросе. */
++const FOLDER_QUESTION_SAMPLE = 3;
++
++/** Папка файла (без имени); пусто - файл лежит в корне. */
++function folderOf(path: string): string {
++  const parts = path.replace(/\\/g, '/').split('/').filter((part) => part !== '');
++  return parts.slice(0, -1).join('/');
++}
++
++/** Ключ вопроса: у файла в папке - ключ папки, у файла в корне - его хэш (корень не группируется). */
++function askKeyOf(entry: FileEntry): string {
++  const folder = folderOf(entry.path);
++  return folder === '' ? entry.hash : `f:${stableHash([folder])}`;
+ }
+ 
+ /** Решение по одному файлу: поручение, новая карточка или вопрос сотруднику. */
+@@ -381,6 +407,7 @@
+   entry: FileEntry,
+   result: TickFiles,
+   limits: TickLimits,
++  folderFiles: readonly FileEntry[] = [],
+ ): Promise<void> {
+   const state = requireState(deps);
+   const decision: DiskFileSupplier = await resolveDiskFileSupplier(
+@@ -411,25 +438,43 @@
+     return;
+   }
+   // Без ответа сотрудника карточка не заводится: название из имени файла - только вариант.
+-  const text = supplierQuestionText(entry.path, decision.candidates, decision.proposedName);
+-  // Адресат - сотрудник, положивший файл (этап 148): ему и отвечать за прайс.
+-  const threads = await supplierAskThreads(deps, entry.path);
+-  for (const threadId of threads) {
+-    // Ключ общего адресата прежний (вопросы этапа 145 не дублируются); личный - с тредом.
+-    const key =
+-      threadId === responsibleThread(deps)
+-        ? `prices-supplier-ask:${entry.hash}`
+-        : `prices-supplier-ask:${entry.hash}:${threadId}`;
+-    await deps.chat.reply(threadId, { text }, key);
++  // Вопрос один на папку: если он уже задан (по другому файлу), новый не отправляется.
++  const askKey = askKeyOf(entry);
++  const folderAsk = await readFolderAsk(state, askKey);
++  let threads: string[];
++  if (folderAsk === null) {
++    const text = supplierQuestionText(
++      entry.path,
++      decision.candidates,
++      decision.proposedName,
++      folderFiles,
++    );
++    // Адресат - сотрудник, положивший файл (этап 148): ему и отвечать за прайс.
++    threads = await supplierAskThreads(deps, entry.path);
++    for (const threadId of threads) {
++      // Ключ общего адресата прежний (вопросы этапа 145 не дублируются); личный - с тредом.
++      const key =
++        threadId === responsibleThread(deps)
++          ? `prices-supplier-ask:${askKey}`
++          : `prices-supplier-ask:${askKey}:${threadId}`;
++      await deps.chat.reply(threadId, { text }, key);
++    }
++    // Запись о вопросе пишется ПОСЛЕ успешной отправки: при сбое отправки вопрос не теряется
++    // и уйдёт в следующем тике, а дубль исключает ключ идемпотентности сообщения.
++    await writeFolderAsk(state, askKey, {
++      path: entry.path,
++      askedAt: deps.clock.now().toISOString(),
++      threadIds: threads,
++    });
++    result.asked += 1;
++  } else {
++    threads = folderAsk.threadIds ?? [];
+   }
+-  // Запись о вопросе пишется ПОСЛЕ успешной отправки: при сбое отправки вопрос не теряется
+-  // и уйдёт в следующем тике, а дубль исключает ключ идемпотентности сообщения.
+   await writeSupplierAsk(state, entry.hash, {
+     path: entry.path,
+     askedAt: deps.clock.now().toISOString(),
+     threadIds: threads,
+   });
+-  result.asked += 1;
+   result.waiting.push(entry.path);
+ }
+ 
+@@ -471,8 +516,42 @@
+   const startedAt = deps.clock.now().getTime();
+   let worked = 0;
+   let suppliers: Supplier[] | null = null;
++  // Файлы одной папки: вопрос «чей прайс» один на папку, ответ по одному файлу берут все.
++  const byFolder = new Map<string, FileEntry[]>();
++  for (const entry of prices) {
++    if (folderOf(entry.path) === '') continue;
++    const key = askKeyOf(entry);
++    byFolder.set(key, [...(byFolder.get(key) ?? []), entry]);
++  }
++  const folderAnswers = new Map<string, string | null>();
++  const folderAnswerOf = async (entry: FileEntry): Promise<string | null> => {
++    const key = askKeyOf(entry);
++    const siblings = byFolder.get(key);
++    if (siblings === undefined) return null;
++    if (!folderAnswers.has(key)) {
++      let found: string | null = null;
++      // Ответ на любой файл папки (в том числе заданный до вопроса по папке) - ответ на все.
++      for (const sibling of siblings) {
++        const given = await readSupplierAnswer(state, sibling.hash);
++        if (given !== null) {
++          found = given.supplierId;
++          break;
++        }
++      }
++      folderAnswers.set(key, found);
++    }
++    return folderAnswers.get(key) ?? null;
++  };
+   for (const entry of prices) {
+-    const answer = await readSupplierAnswer(state, entry.hash);
++    let answer = await readSupplierAnswer(state, entry.hash);
++    if (answer === null) {
++      const adopted = await folderAnswerOf(entry);
++      if (adopted !== null) {
++        // Папку уже назвали: файл берётся в работу без повторного вопроса.
++        answer = { supplierId: adopted, answeredAt: deps.clock.now().toISOString() };
++        await writeSupplierAnswer(state, entry.hash, answer);
++      }
++    }
+     const ask = answer === null ? await readSupplierAsk(state, entry.hash) : null;
+     // Вопрос уже задан: ждём ответа, файл не читаем заново и время не расходуем.
+     if (ask !== null) {
+@@ -503,7 +582,7 @@
+     worked += 1;
+     suppliers ??= await listAllSuppliers(deps.suppliers);
+     try {
+-      await decideFile(deps, suppliers, entry, result, limits);
++      await decideFile(deps, suppliers, entry, result, limits, byFolder.get(askKeyOf(entry)) ?? []);
+     } catch (error) {
+       // Сбой одного файла не должен останавливать остальные: файл остаётся «неизвестным» и
+       // будет разобран в следующем тике. В журнал - только код ошибки.
+@@ -530,7 +609,11 @@
+   if (mark === null || !mark.scanComplete || mark.summarySent === true) return;
+   const { outcomes, truncated } = await loadDiskSyncOutcomes(state, mark.startedAt);
+   if (pendingOutcomes(outcomes, deps.clock.now()) > 0) return;
+-  const text = buildInitialImportSummary(outcomes, truncated);
++  const waiting = await listPendingSupplierFiles(state);
++  const text = buildInitialImportSummary(outcomes, truncated, {
++    files: waiting.length,
++    folders: new Set(waiting.map((file) => folderOf(file.path))).size,
++  });
+   await deps.chat.reply(
+     responsibleThread(deps),
+     { text },

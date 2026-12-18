@@ -1,6 +1,6 @@
 --- src/application/agents/order-calc/save-intake-request.ts
 +++ src/application/agents/order-calc/save-intake-request.ts
-@@ -9,6 +9,16 @@
+@@ -9,7 +9,19 @@
  import { workSubject } from '../shared/work-owner.owned';
  import { SERVICE_REQUEST_REFUSAL, isServiceRequestText } from './digest-switch';
  import { groundedFragments, groundedName, replyGrounding } from '../../reply-grounding';
@@ -15,9 +15,12 @@
 +  kindGroundedText,
 +} from '../../request-intake-grounding';
  import { setActiveRequest } from './active-request';
++import { loadCompleteness, saveCompleteness } from './state';
++import { guessRequestKind } from '../../../domain/request-forms';
  import { appendClarification, rejectByNumbers } from './request-clarifications';
  import { assertOrderOwner } from './order-access';
-@@ -228,23 +238,49 @@
+ import { attachmentsSignal, buildAttachmentContext } from './attachment-context';
+@@ -228,23 +240,49 @@
      // Атрибуты - только из слов реплик сотрудника: «с логотипом», «под заказ», которых он не
      // говорил, модель могла перенести из прежней заявки или придумать.
      const filter = await replyGrounding(deps.state, threadId, deps.clock.now());
@@ -72,3 +75,43 @@
        itemsFrom: 'model',
        warnings: [...taken.warnings, ...manager.warnings],
      };
+@@ -470,6 +508,26 @@
+   };
+ }
+ 
++/** Поставить форму заявки по каталогу, если её ещё нет и совпадение однозначное. */
++async function presetRequestForm(
++  deps: OrderCalcDeps,
++  requestId: string,
++  names: readonly string[],
++): Promise<void> {
++  if ((await loadCompleteness(deps, requestId)) !== null) return;
++  const kind = guessRequestKind(names);
++  if (kind === null) return;
++  await saveCompleteness(deps, {
++    requestId,
++    kind,
++    values: {},
++    declined: false,
++    deferred: [],
++    source: 'code_guess',
++    updatedAt: deps.clock.now().toISOString(),
++  });
++}
++
+ /**
+  * Принять заявку и сохранить её в репозитории заявок. Позиции из текста и задачи проверяет
+  * код; из сделки позиции берёт только код (от модели не принимаются). Идентификатор
+@@ -587,6 +645,12 @@
+     await recordWorkOwner(deps.state, workSubject.order(requestId), context);
+     // Следующие ходы треда подставят эту заявку сами: история requestId не хранит.
+     await setActiveRequest(deps, context.threadId, requestId);
++    // Предохранитель формы (живой прогон 18.12: модель не вызывала checkRequestCompleteness, и
++    // вид в заявке оставался пустым): заявка из текста без формы получает ту, что однозначно
++    // следует из названий позиций по каталогу форм. Заявки из Б24 и задач не трогаем.
++    if (raw.source === 'text' && existing === null) {
++      await presetRequestForm(deps, requestId, draft.items.map((item) => item.name));
++    }
+     return {
+       requestId,
+       title: (await titledRequest(deps, requestId))?.title ?? title,

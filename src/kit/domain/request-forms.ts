@@ -468,6 +468,54 @@ export function getRequestForm(kind: RequestKind): RequestForm {
   return form;
 }
 
+/** Длина начала слова при сопоставлении названия позиции со словарём формы. */
+const FORM_STEM_LENGTH = 5;
+/** Слова короче этого в словаре форм не учитываются. */
+const FORM_WORD_MIN = 4;
+
+function formStems(text: string): Set<string> {
+  const stems = new Set<string>();
+  for (const word of text.toLowerCase().replaceAll('ё', 'е').split(/[^\p{L}]+/u)) {
+    if (word.length >= FORM_WORD_MIN) stems.add(word.slice(0, FORM_STEM_LENGTH));
+  }
+  return stems;
+}
+
+/** Словарь формы из каталога: пояснение, названия изделий справки по бумаге, группы полей и
+ * название после двоеточия («квартальный настенный календарь»). Без списка товаров в коде. */
+function formVocabulary(form: RequestForm): Set<string> {
+  const parts: string[] = [];
+  if (form.description !== undefined) parts.push(form.description);
+  const colon = form.title.indexOf(':');
+  if (colon >= 0) parts.push(form.title.slice(colon + 1));
+  for (const key of form.paperGuide) {
+    const entry = PAPER_GUIDE.find((candidate) => candidate.key === key);
+    if (entry !== undefined) parts.push(entry.product);
+  }
+  // Группы полей называют части изделия («Шапка / ТОП», «Обложка») только у форм с изделием из
+  // справки по бумаге; у остальных они общие («Параметры изделия») и товар не определяют.
+  if (form.paperGuide.length > 0) for (const field of form.fields) parts.push(field.group);
+  return formStems(parts.join(' '));
+}
+
+/**
+ * Форма по названиям позиций заявки: сколько слов названий совпало со словарём каждой формы
+ * каталога; форма ставится, только если лучший счёт у одной формы. Ничья («календари» без
+ * уточнения: настенный и настольный) или нет совпадений - `null`, форму выберет модель.
+ * Форма «прочее» не подбирается.
+ */
+export function guessRequestKind(itemNames: readonly string[]): RequestKind | null {
+  const wanted = formStems(itemNames.join(' '));
+  if (wanted.size === 0) return null;
+  const scored = REQUEST_FORMS.filter((form) => form.kind !== OTHER_REQUEST_KIND).map((form) => {
+    const vocabulary = formVocabulary(form);
+    return { kind: form.kind, score: [...wanted].filter((stem) => vocabulary.has(stem)).length };
+  });
+  const best = Math.max(0, ...scored.map((entry) => entry.score));
+  const leaders = scored.filter((entry) => entry.score === best);
+  return best > 0 && leaders.length === 1 ? (leaders[0]?.kind ?? null) : null;
+}
+
 /** Ключи полей формы вида (для проверки значений, пришедших от модели). */
 export function requestFieldKeys(kind: RequestKind): string[] {
   return getRequestForm(kind).fields.map((candidate) => candidate.key);
