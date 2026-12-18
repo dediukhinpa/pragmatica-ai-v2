@@ -540,7 +540,7 @@ tests/agents/order-calc-base-search-relaxed.test.ts	a971d3e4a269e63bb46add8732c3
 tests/agents/order-calc-card-match.test.ts	bb258066e7eea14dc98d28c305ebdbd17d5ba6741a0b39c8d437407c52f6e24e
 tests/agents/order-calc-category-groups.test.ts	942f6611727de43d4ab06b1c35d88cf3f9cad7ba185465fa931cfb1e94ed0857
 tests/agents/order-calc-item-requirements.test.ts	5a8c714946a8b22afe2a446a021140884143aae282e5ba99618d2b87f7841a30
-tests/agents/order-calc-knowledge-search.test.ts	4a46b9e49f13d50f091465c386d97479f73e8ecdfbb9865805229009ca9c94fe
+tests/agents/order-calc-knowledge-search.test.ts	ecc068253fac6554f1c17f5bffc0bc57c4b090cd2c86c816ef2d9eac03f81d22
 tests/agents/order-calc-named-supplier.test.ts	857e668d6bfb23acf2c257a62b1534393b5fdfeab5369e37d17fcb8fdf584758
 tests/agents/order-calc-price-grades.test.ts	6ff420e0b3413257fa9b4de2f375b9ce1ad064e7ea0ab330fd6cd964da68b75d
 tests/agents/order-calc-price-relevance.test.ts	b31c40e29d96ddf94ef34478e9748f33557fa0d004d9754ac5972557e89c4f2a
