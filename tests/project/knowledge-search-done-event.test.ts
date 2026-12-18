@@ -58,7 +58,7 @@ describe('событие knowledge_search_done', () => {
       cardsFound: 2,
       cardsKept: 2,
       candidates: 2,
-      onlySource: null,
+      onlySource: 'none',
     });
     expect(String(events[0]?.fields['request'])).toHaveLength(12);
   });

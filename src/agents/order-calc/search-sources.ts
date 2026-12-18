@@ -1522,7 +1522,7 @@ export const knowledgeSearch = {
         priceKept: stages.priceKept,
         shortQueries: stages.shortQueries,
         candidates: output.found,
-        onlySource: named ?? null,
+        onlySource: named ?? 'none',
       });
       const noted = queryUse.ignored ? { ...output, queryNote: QUERY_NOT_USED_NOTE } : output;
       return searchedWords === undefined ? noted : { ...noted, searchedWords };
