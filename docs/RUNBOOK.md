@@ -2388,7 +2388,6 @@ measure() {
     -v "$SRC/src/agents/order-calc/chat-file-bytes.ts:/app/project/src/agents/order-calc/chat-file-bytes.ts:ro" \
     -v "$SRC/src/reject-intent.ts:/app/project/src/reject-intent.ts:ro" \
     -v "$SRC/src/reply-grounding.ts:/app/project/src/reply-grounding.ts:ro" \
-    -v "$SRC/src/shortlist-source-mode.ts:/app/project/src/shortlist-source-mode.ts:ro" \
     -v "$SRC/src/reply-internal-codes.ts:/app/project/src/reply-internal-codes.ts:ro" \
     -v "$SRC/src/chat-file-name.ts:/app/project/src/chat-file-name.ts:ro" \
     -v "$SRC/src/site-files-first.ts:/app/project/src/site-files-first.ts:ro" \
@@ -2876,7 +2875,6 @@ measure() {
     -v "$SRC/src/agents/order-calc/chat-file-bytes.ts:/app/project/src/agents/order-calc/chat-file-bytes.ts:ro" \
     -v "$SRC/src/reject-intent.ts:/app/project/src/reject-intent.ts:ro" \
     -v "$SRC/src/reply-grounding.ts:/app/project/src/reply-grounding.ts:ro" \
-    -v "$SRC/src/shortlist-source-mode.ts:/app/project/src/shortlist-source-mode.ts:ro" \
     -v "$SRC/src/reply-internal-codes.ts:/app/project/src/reply-internal-codes.ts:ro" \
     -v "$SRC/src/chat-file-name.ts:/app/project/src/chat-file-name.ts:ro" \
     -v "$SRC/src/site-files-first.ts:/app/project/src/site-files-first.ts:ro" \
@@ -3317,7 +3315,6 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/chat-file-bytes.ts:/app/project/src/agents/order-calc/chat-file-bytes.ts:ro"
   -v "$SRC/src/reject-intent.ts:/app/project/src/reject-intent.ts:ro"
   -v "$SRC/src/reply-grounding.ts:/app/project/src/reply-grounding.ts:ro"
-  -v "$SRC/src/shortlist-source-mode.ts:/app/project/src/shortlist-source-mode.ts:ro"
   -v "$SRC/src/reply-internal-codes.ts:/app/project/src/reply-internal-codes.ts:ro"
   -v "$SRC/src/chat-file-name.ts:/app/project/src/chat-file-name.ts:ro"
   -v "$SRC/src/site-files-first.ts:/app/project/src/site-files-first.ts:ro"

@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { readState, stableHash, writeState } from '@business-ai/core';
 import type { WorkflowStateStore } from '@business-ai/core';
 import { wordFormStem } from './kit/domain/product-related';
-import { sourceMentionIn, type SourceMention } from './shortlist-source-mode';
 
 /**
  * Атрибуты заявки - только из слов реплик сотрудника (срочная 66: в заявку «вязаные изделия»
@@ -52,15 +51,7 @@ const SHORT_WORD_PREFIX = 's:';
 const NAME_TAIL = /\s(?:с|со|под|для|без)\s/u;
 
 const recordSchema = z.object({
-  replies: z.array(
-    z.object({
-      at: z.string().min(1),
-      hashes: z.array(z.string()),
-      // Источник, названный сотрудником в реплике, и мягко ли («из базы» без «только»).
-      source: z.enum(['base', 'web', 'telegram']).optional(),
-      soft: z.boolean().optional(),
-    }),
-  ),
+  replies: z.array(z.object({ at: z.string().min(1), hashes: z.array(z.string()) })),
 });
 
 function wordsOf(text: string): string[] {
@@ -105,15 +96,7 @@ export async function noteReplyWords(
   const hashes = confirm
     ? ['*confirm*']
     : [...(short ? [SHORT_MARK] : []), ...prefixHashes(text), ...shortHashes(text)];
-  const mention = sourceMentionIn(text);
-  const replies = [
-    ...alive,
-    {
-      at: now.toISOString(),
-      hashes,
-      ...(mention === undefined ? {} : { source: mention.source, soft: mention.soft }),
-    },
-  ];
+  const replies = [...alive, { at: now.toISOString(), hashes }];
   await writeState(
     store,
     REPLY_WORDS_NAMESPACE,
@@ -195,22 +178,4 @@ export async function wordInLastReply(
   if (own.length > 0) return own.every((hash) => last.hashes.includes(hash));
   const short = shortHashes(word);
   return short.length > 0 && short.every((hash) => last.hashes.includes(hash));
-}
-
-/**
- * Как сотрудник назвал источник в последней из реплик, где он назван; нет такой - undefined.
- * Короткое подтверждение («да», «ищи») названный ранее источник не отменяет.
- */
-export async function sourceMentionInReplies(
-  store: WorkflowStateStore,
-  threadId: string,
-  now: Date,
-): Promise<SourceMention | undefined> {
-  const record = await readState(store, REPLY_WORDS_NAMESPACE, threadId, recordSchema);
-  const alive = (record?.replies ?? []).filter(
-    (reply) => now.getTime() - Date.parse(reply.at) <= REPLY_WORDS_MAX_AGE_MS,
-  );
-  const last = [...alive].reverse().find((reply) => reply.source !== undefined);
-  if (last?.source === undefined) return undefined;
-  return { source: last.source, soft: last.soft === true };
 }
