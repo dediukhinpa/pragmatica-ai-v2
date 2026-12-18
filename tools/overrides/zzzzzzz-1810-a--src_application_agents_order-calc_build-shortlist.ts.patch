@@ -1,0 +1,18 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -1,4 +1,5 @@
+ import { z } from 'zod';
++import { withClarifiedCriteria } from './request-criteria-update';
+ import { SHORTLIST_MAX_SIZE, SUPPLIER_SOURCES, hasExactPrice, mergeCandidates, normalizeSupplierName, type ShortlistProposal, type SourceResult, type SourceStatus, type SupplierSource, webPricesOf } from '../../../domain/shortlist';
+ import { LOCATION_INPUT_MAX_LENGTH, assignedLocation, parseLocations } from '../../../domain/shortlist-location';
+ import { cardChangesFromEnrichment, type CardEditChanges } from '../../../domain/supplier-registry';
+@@ -356,7 +357,8 @@
+       input.requestId,
+       onlySource,
+     );
+-    const request = await deps.requests.get(input.requestId);
++    const stored = await deps.requests.get(input.requestId);
++    const request = stored === null ? null : await withClarifiedCriteria(deps, stored);
+     // Карточки базы для строк канала, которых поиск по базе не вернул.
+     const results = withChannelCards(
+       found,

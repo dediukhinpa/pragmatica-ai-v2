@@ -187,10 +187,31 @@ function portfolioOf(card: SupplierCard): { supplier: string; link: string } | u
     : { supplier: card.name, link: link.slice(0, PORTFOLIO_LINK_MAX_CHARS) };
 }
 
+/** Слова названия поставщика: нижний регистр, ъ=ь, без формы собственности. */
+function nameWords(name: string): string[] {
+  return fold(name)
+    .split(/[^а-яa-z0-9]+/u)
+    .filter((word) => word.length >= MIN_TOKEN_LENGTH && !LEGAL_FORMS.has(word));
+}
+
+/** Форма собственности в названии: по ней поставщика не узнают. */
+const LEGAL_FORMS: ReadonlySet<string> = new Set(['ооо', 'зао', 'оао', 'пао', 'ип', 'ао']);
+/** Сколько первых букв основы слова запроса сверяется с началом слова названия. */
+const NAME_PREFIX_CHARS = 5;
+
+/** Название поставщика совпало со словом запроса (по началу слова, падежи не мешают). */
+function nameMatches(name: string, topicWords: readonly string[]): boolean {
+  const words = nameWords(name);
+  return topicWords.some((topic) => {
+    const prefix = fold(topic).slice(0, NAME_PREFIX_CHARS);
+    return prefix.length >= NAME_PREFIX_CHARS && words.some((word) => word.startsWith(prefix));
+  });
+}
+
 /**
- * Поставщики по словам запроса (название или категория), у которых в карточке есть портфолио
- * на диске Битрикс24: поиск по файлам диска его не видит (жалобы 6 и 8, 18.12). Сбой базы ответ
- * не ломает.
+ * Поставщики, у которых НАЗВАНИЕ совпало со словом запроса и в карточке есть портфолио на диске
+ * Битрикс24: поиск по файлам диска его не видит (жалобы 6 и 8, 18.12). По категории не ищем:
+ * это были бы случайные поставщики товара (ревью). Сбой базы ответ не ломает.
  */
 async function portfolioFor(
   suppliers: SupplierRepository,
@@ -198,13 +219,16 @@ async function portfolioFor(
 ): Promise<Array<{ supplier: string; link: string }>> {
   const found = new Map<string, { supplier: string; link: string }>();
   for (const word of topicWords) {
-    const lists = await Promise.all([
-      suppliers.searchCards({ query: word, wordStart: true, limit: PORTFOLIO_LOOKUP_LIMIT }),
-      suppliers.searchCards({ category: word, wordStart: true, limit: PORTFOLIO_LOOKUP_LIMIT }),
-    ]);
-    for (const card of lists.flat()) {
+    const cards = await suppliers.searchCards({
+      query: word,
+      wordStart: true,
+      limit: PORTFOLIO_LOOKUP_LIMIT,
+    });
+    for (const card of cards) {
       const item = portfolioOf(card);
-      if (item !== undefined && !found.has(card.id)) found.set(card.id, item);
+      if (item !== undefined && nameMatches(card.name, topicWords) && !found.has(card.id)) {
+        found.set(card.id, item);
+      }
     }
   }
   return [...found.values()].slice(0, PORTFOLIO_LIMIT);
@@ -267,12 +291,19 @@ export async function findSupplierFilesOn(
   return result;
 }
 
+/** Запрос про презентацию, каталог или портфолио (про прайс портфолио не показываем). */
+function asksForPresentation(query: string): boolean {
+  const presentation = KIND_GROUPS[0] ?? [];
+  return queryStems(query).some((stem) => kindGroupOf(stem) === presentation);
+}
+
 /** Портфолио без исключений: нет репозитория или сбой - пусто. */
 async function portfolioSafely(
   suppliers: SupplierRepository | undefined,
   query: string,
 ): Promise<Array<{ supplier: string; link: string }>> {
   if (suppliers === undefined || typeof suppliers.searchCards !== 'function') return [];
+  if (!asksForPresentation(query)) return [];
   const words = topicWordsOf(query);
   if (words.length === 0) return [];
   try {
@@ -305,9 +336,11 @@ export const FIND_SUPPLIER_FILES_PROMPT = `
   ${FIND_SUPPLIER_FILES_TOOL} (query: название поставщика или товара и вид файла) и назови
   найденный путь на диске. Файла нет в результате - скажи, что по этим словам на диске ничего
   не нашёл, и предложи другое написание.
-- Просьбы «найди / пришли / скинь / где прайс (презентацию, каталог) на <товар или поставщик>» -
-  это ПОИСК ФАЙЛА: сразу вызови ${FIND_SUPPLIER_FILES_TOOL}, шорт-лист (buildShortlist) НЕ
-  строй. Шорт-лист - только когда просят подобрать поставщиков.
+- Просьбы «найди / пришли / скинь / где прайс (презентацию, каталог, файл) на <товар или
+  поставщик>» - это ПОИСК ФАЙЛА: ПЕРВЫМ делом вызови ${FIND_SUPPLIER_FILES_TOOL} с теми словами,
+  что написал сотрудник, шорт-лист (buildShortlist) НЕ строй. Не переспрашивай, что он имел в
+  виду, и не придумывай смысл слова: уточняющий вопрос - только если файл не нашёлся. Шорт-лист -
+  только когда просят подобрать поставщиков.
 - matchedBy=topic_only: файла нужного вида нет, показаны файлы по теме: так и скажи.
 - В результате есть portfolio - дай ссылку на портфолио поставщика из Битрикс24 рядом с путём.
 - Файл найден - так и ответь. Не пиши, что «файлы на диске не читаются» и не проси прислать

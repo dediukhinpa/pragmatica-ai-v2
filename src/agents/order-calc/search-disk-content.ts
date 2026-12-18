@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { defineTool } from '@business-ai/core';
+import { defineTool, findExternalQueryRisks } from '@business-ai/core';
 import { normalizeSupplierName } from '../../kit/domain/shortlist';
 import { isSecretFilePath, normalizeFileText } from '../../secret-file-guard';
 import type { OrderCalcDeps } from './deps';
@@ -23,6 +23,8 @@ export const DISK_CONTENT_MAX_LIMIT = 15;
 const SNIPPET_MAX_CHARS = 400;
 /** Сколько файлов по имени и пути добавляется к содержимому. */
 const NAME_MATCH_MAX = 5;
+/** Отрывок с ПДн или токенами в ответ не идёт (как запросы во внешние сервисы). */
+const SNIPPET_HIDDEN = '[отрывок скрыт: в нём персональные данные или токены]';
 /** Расширение файла: отличает файл диска от заметки базы. */
 const FILE_EXTENSION = /\.[A-Za-z0-9]{2,5}$/u;
 /** Части названия папки: «2 Полиграфия_Болотин» - «Полиграфия», «Болотин». */
@@ -61,8 +63,25 @@ function displayPath(label: string, path: string): string {
   return `${label}/${path.replaceAll('\\', '/')}`;
 }
 
+/** Корневые папки диска К: по ним документ базы знаний отличается от вложения почты и заметки. */
+const DISK_ROOTS: ReadonlySet<string> = new Set(['produkciya', 'reestr', 'sait', 'zakupki']);
+
+/** Документ лежит на диске: корень пути - папка диска или файл есть в списке диска. */
+function isDiskPath(path: string, listed: ReadonlySet<string>): boolean {
+  const first = path.replaceAll('\\', '/').split('/')[0] ?? '';
+  return listed.has(path) || DISK_ROOTS.has(first.toLowerCase());
+}
+
+/** Путь для показа: префикс диска только у файлов диска. */
+function shownPath(label: string, path: string, listed: ReadonlySet<string>): string {
+  return isDiskPath(path, listed) ? displayPath(label, path) : path;
+}
+
 /** Поставщик по папкам пути: ровно одна карточка с точно совпавшим названием, иначе нет. */
-async function supplierOfPath(deps: OrderCalcDeps, path: string): Promise<string | undefined> {
+async function supplierOfFolders(
+  deps: OrderCalcDeps,
+  path: string,
+): Promise<string | undefined> {
   const parts = path.replaceAll('\\', '/').split('/').slice(1, -1);
   const names = new Set<string>();
   for (const part of parts) {
@@ -83,12 +102,29 @@ async function supplierOfPath(deps: OrderCalcDeps, path: string): Promise<string
   return found.size === 1 ? [...found.values()][0] : undefined;
 }
 
+/** Поставщик по папке пути с памятью: файлы одной папки не ищут карточку заново. */
+function supplierResolver(
+  deps: OrderCalcDeps,
+): (path: string) => Promise<string | undefined> {
+  const known = new Map<string, Promise<string | undefined>>();
+  return (path) => {
+    const folder = path.replaceAll('\\', '/').split('/').slice(0, -1).join('/');
+    const cached = known.get(folder);
+    if (cached !== undefined) return cached;
+    const found = supplierOfFolders(deps, path).catch(() => undefined);
+    known.set(folder, found);
+    return found;
+  };
+}
+
 /** Файлы диска, в имени и пути которых названа хотя бы половина слов запроса. */
-async function pathMatches(deps: OrderCalcDeps, query: string): Promise<string[]> {
+async function pathMatches(
+  query: string,
+  entries: ReadonlyArray<{ path: string }>,
+): Promise<string[]> {
   const stems = queryStems(query);
-  if (deps.diskFiles === undefined || stems.length === 0) return [];
+  if (entries.length === 0 || stems.length === 0) return [];
   const need = Math.max(1, Math.ceil(stems.length / 2));
-  const entries = await deps.diskFiles.list();
   return entries
     .map((entry) => entry.path)
     .filter((path) => !isSecretFilePath(path))
@@ -102,38 +138,54 @@ async function pathMatches(deps: OrderCalcDeps, query: string): Promise<string[]
     .map((item) => item.path);
 }
 
+/** Отрывок в ответ: пробелы схлопнуты, длина ограничена; с ПДн или токенами - скрыт. */
+function snippetOf(text: string): string {
+  const flat = text.replace(/\s+/gu, ' ').trim().slice(0, SNIPPET_MAX_CHARS);
+  return findExternalQueryRisks(flat).length > 0 ? SNIPPET_HIDDEN : flat;
+}
+
 /** Поиск по содержимому и по имени файлов диска; чтение, ничего не пишет. */
 export async function searchDiskContentOn(deps: OrderCalcDeps, input: Input): Promise<Output> {
   const label = deps.diskLabel ?? DEFAULT_DISK_LABEL;
   const limit = input.limit ?? DISK_CONTENT_DEFAULT_LIMIT;
+  const listing = deps.diskFiles === undefined ? [] : await deps.diskFiles.list();
+  const listed: ReadonlySet<string> = new Set(listing.map((entry) => entry.path));
+  const supplierOf = supplierResolver(deps);
   const hits = await deps.knowledge.search(input.query, limit * 2);
   const seen = new Set<string>();
-  const files: Output['files'] = [];
+  const picked: Array<{ path: string; snippet: string }> = [];
   for (const hit of hits) {
     if (seen.has(hit.documentId) || isSecretFilePath(hit.documentId)) continue;
     if (!FILE_EXTENSION.test(hit.documentId)) continue;
     seen.add(hit.documentId);
-    const supplier = await supplierOfPath(deps, hit.documentId);
-    files.push({
-      name: hit.documentId.replaceAll('\\', '/').split('/').at(-1) ?? hit.documentId,
-      path: displayPath(label, hit.documentId),
-      ...(supplier === undefined ? {} : { supplier }),
-      snippet: hit.snippet.replace(/\s+/gu, ' ').trim().slice(0, SNIPPET_MAX_CHARS),
-      found: 'content',
-    });
-    if (files.length >= limit) break;
+    picked.push({ path: hit.documentId, snippet: hit.snippet });
+    if (picked.length >= limit) break;
   }
-  for (const path of await pathMatches(deps, input.query)) {
-    if (seen.has(path)) continue;
-    seen.add(path);
-    const supplier = await supplierOfPath(deps, path);
-    files.push({
-      name: path.replaceAll('\\', '/').split('/').at(-1) ?? path,
-      path: displayPath(label, path),
-      ...(supplier === undefined ? {} : { supplier }),
-      found: 'name',
-    });
-  }
+  const byName = (await pathMatches(input.query, listing)).filter((path) => !seen.has(path));
+  const content = await Promise.all(
+    picked.map(async ({ path, snippet }): Promise<Output['files'][number]> => {
+      const supplier = await supplierOf(path);
+      return {
+        name: path.replaceAll('\\', '/').split('/').at(-1) ?? path,
+        path: shownPath(label, path, listed),
+        ...(supplier === undefined ? {} : { supplier }),
+        snippet: snippetOf(snippet),
+        found: 'content',
+      };
+    }),
+  );
+  const named = await Promise.all(
+    byName.map(async (path): Promise<Output['files'][number]> => {
+      const supplier = await supplierOf(path);
+      return {
+        name: path.replaceAll('\\', '/').split('/').at(-1) ?? path,
+        path: shownPath(label, path, listed),
+        ...(supplier === undefined ? {} : { supplier }),
+        found: 'name',
+      };
+    }),
+  );
+  const files = [...content, ...named];
   return { status: files.length === 0 ? 'not_found' : 'ok', files };
 }
 

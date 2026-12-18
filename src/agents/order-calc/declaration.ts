@@ -167,7 +167,9 @@ export function createOrderCalcAgent(options: OrderCalcAgentOptions): AgentDecla
       (mail && options.dailyDigest === true ? ORDER_CALC_DIGEST_SWITCH_PROMPT : '') +
       (supplierCards === undefined ? '' : SUPPLIER_CARDS_PROMPT + SHORTLIST_CARDS_PROMPT) +
       (options.supplierExport === true ? SUPPLIER_EXPORT_PROMPT : '') +
-      (options.supplierFiles === true ? FIND_SUPPLIER_FILES_PROMPT + SEARCH_DISK_CONTENT_PROMPT : '') +
+      (options.supplierFiles === true
+        ? FIND_SUPPLIER_FILES_PROMPT + SEARCH_DISK_CONTENT_PROMPT
+        : '') +
       (supplierCards?.businessCardPhoto === true && options.intake === true
         ? BUSINESS_CARD_PHOTO_PROMPT
         : '') +
