@@ -11,6 +11,7 @@ import { MemorySupplierRepository } from '../../src/kit/adapters/memory/reposito
 import type { PurchaseRequest } from '../../src/kit/domain/models';
 import type { ShortlistProposal } from '../../src/kit/domain/shortlist';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
+import { noteReplyWords } from '../../src/reply-grounding';
 import { CTX } from '../agents/support';
 import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
 
@@ -145,6 +146,8 @@ describe('фильтр «только из Битрикса»', () => {
   test('bitrixOnly оставляет поставщиков с компанией и сообщает, сколько', async () => {
     const deps = await seeded(true);
     const input = { requestId: REQUEST_ID, bitrixOnly: true };
+    // Сотрудник назвал Битрикс в реплике: флаг модели принимается (.76).
+    await noteReplyWords(deps.state, CTX.threadId, 'только из Битрикса', deps.clock.now());
     const out = await buildShortlist.execute(input, deps, CTX);
     expect(out.entries.map((item) => item.supplierId)).toEqual(['honey']);
     expect(out.warnings?.join('|')).toContain('Только из Битрикса: оставлено кандидатов 1 из 2');
@@ -153,6 +156,8 @@ describe('фильтр «только из Битрикса»', () => {
   test('привязка не выполнялась: список не обнуляется, честное замечание', async () => {
     const deps = await seeded(true, false);
     const input = { requestId: REQUEST_ID, bitrixOnly: true };
+    // Сотрудник назвал Битрикс в реплике: флаг модели принимается (.76).
+    await noteReplyWords(deps.state, CTX.threadId, 'только из Битрикса', deps.clock.now());
     const out = await buildShortlist.execute(input, deps, CTX);
     expect(out.entries.map((item) => item.supplierId).sort()).toEqual(['honey', 'nuts']);
     expect(out.warnings?.join('|')).toContain('Привязка к Битрикс24 ещё не выполнялась');
@@ -171,6 +176,8 @@ describe('фильтр «только из Битрикса»', () => {
       throw new Error('база недоступна');
     };
     const input = { requestId: REQUEST_ID, bitrixOnly: true };
+    // Сотрудник назвал Битрикс в реплике: флаг модели принимается (.76).
+    await noteReplyWords(deps.state, CTX.threadId, 'только из Битрикса', deps.clock.now());
     const out = await buildShortlist.execute(input, deps, CTX);
     expect(out.warnings?.join('|')).toContain('проверить не удалось');
     expect(out.entries.length).toBeGreaterThan(0);

@@ -22,6 +22,7 @@ import {
 } from '../../kit/domain/supplier-registry';
 import { regroupByLocation } from '../../kit/domain/shortlist-compare';
 import { isDomainError } from '@business-ai/core';
+import type { ToolContext } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
 import { recordWorkOwner, resolveRecipientThread, stableHash } from '@business-ai/core';
 import { workSubject } from '../shared/work-owner.owned';
@@ -35,6 +36,7 @@ import {
 import { channelCardCandidates, withChannelCards } from '../../channel-cards';
 import { assertOrderOwner } from './order-access';
 import { loadClarifications, loadRejectedSuppliers } from './request-clarifications';
+import { wordInLastReply } from '../../reply-grounding';
 import { sourceFromClarifications } from './supplier-source-intent';
 import { orderShortlistPool, webShownCount } from './shortlist-compare';
 import { loadCompleteness, loadSourceResult, saveProposal } from './state';
@@ -395,7 +397,17 @@ export const buildShortlist = defineTool<
     // Задача 201: «только из Битрикса» - кандидаты без связи с компанией отбрасываются до слияния
     // (иначе места шорт-листа заняли бы поставщики вне Битрикса). Названные сотрудником остаются.
     // Жалоба 12: «из Битрикса» в тексте заявки включает фильтр и без флага от модели.
-    const bitrixOnly = input.bitrixOnly === true || requestAsksBitrix(request);
+    // .76, жалоба 10: флаг модели без слов сотрудника про Битрикс/CRM не принимается («из базы»
+    // модель поняла как «из Битрикса»: в списке остались 2 из 10). Слова ищутся в заявке, в
+    // уточнениях и в последней реплике сотрудника.
+    const askedBitrix =
+      requestAsksBitrix(request) ||
+      clarifications.some((text) => BITRIX_ONLY_WORDS.test(text)) ||
+      (await bitrixWordInReply(deps, context));
+    if (input.bitrixOnly === true && !askedBitrix) {
+      deps.log?.('shortlist_bitrix_flag_ignored', { requested: true });
+    }
+    const bitrixOnly = askedBitrix;
     const scoped = bitrixOnly ? await keepBitrixCandidates(deps, results) : undefined;
     // Поля формы нужны до слияния: «обязательно в X» из них задаёт локацию (order/2466).
     const completeness = await loadCompleteness(deps, input.requestId);
@@ -657,6 +669,15 @@ function requestAsksBitrix(
   return (request?.items ?? []).some((item) =>
     BITRIX_ONLY_WORDS.test(`${item.name} ${item.requirements ?? ''}`),
   );
+}
+
+/** Назвал ли сотрудник Битрикс или CRM в последней реплике (слова реплик пишет хук входящих). */
+async function bitrixWordInReply(deps: OrderCalcDeps, context: ToolContext): Promise<boolean> {
+  const now = deps.clock.now();
+  for (const word of ['битрикс', 'crm']) {
+    if (await wordInLastReply(deps.state, context.threadId, now, word)) return true;
+  }
+  return false;
 }
 
 async function keepBitrixCandidates(

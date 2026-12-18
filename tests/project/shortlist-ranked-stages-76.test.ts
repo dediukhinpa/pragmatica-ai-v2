@@ -3,6 +3,7 @@ import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
 import type { PurchaseRequest } from '../../src/kit/domain/models';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
+import { noteReplyWords } from '../../src/reply-grounding';
 import { CTX } from '../agents/support';
 import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
 
@@ -52,6 +53,7 @@ async function ranked(bitrixOnly: boolean): Promise<Record<string, unknown>> {
     );
   }
   await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+  if (bitrixOnly) await noteReplyWords(deps.state, CTX.threadId, 'из Битрикса', deps.clock.now());
   await buildShortlist.execute({ requestId: REQUEST_ID, bitrixOnly }, deps, CTX);
   return events[0] ?? {};
 }

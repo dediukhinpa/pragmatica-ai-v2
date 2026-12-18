@@ -332,6 +332,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_bitrix_link_skipped: 'info',
   // Задача 201: «только из Битрикса» не смог прочитать карточки - список остался без ограничения.
   shortlist_bitrix_only_failed: 'warning',
+  shortlist_bitrix_flag_ignored: 'info',
   // Пункты отчёта не потеряны, но их никто не видит: ждут получателя или следующей отправки.
   supplier_crm_report_no_recipient: 'warning',
   supplier_crm_report_failed: 'warning',
