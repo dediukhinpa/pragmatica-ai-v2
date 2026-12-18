@@ -1,0 +1,71 @@
+--- src/application/agents/site-export/send-template-file.ts
++++ src/application/agents/site-export/send-template-file.ts
+@@ -238,6 +238,46 @@
+ }
+ 
+ /** Выдать сотруднику рабочую книгу целым файлом: все листы и колонки как в шаблоне. */
++/** Страниц чтения строк книги сверх первой (защита от зацикливания; 50 x предел сервиса). */
++const INSPECT_PAGES_MAX = 50;
++
++/**
++ * Строки книги читаются до конца: сервис отдаёт за один inspect ограниченное число строк под
++ * шапкой (`examplesTruncated`), и проверка готового файла на 214 строках не доходила до
++ * конца (бой site/2508, предупреждение «строки прочитаны не целиком»). Следующая порция - тот
++ * же inspect с шапкой на последней прочитанной строке: сервис отдаёт строки ниже неё. Шапка и
++ * колонки остаются от первого чтения. Не дочитано (предел страниц, нет продвижения) -
++ * `examplesTruncated` остаётся, как раньше.
++ */
++async function inspectToEnd(
++  workbook: ReturnType<typeof requireWorkbook>,
++  bytes: Uint8Array,
++  first: TemplateStructure,
++  signal: AbortSignal | undefined,
++): Promise<TemplateStructure> {
++  if (!first.examplesTruncated) return first;
++  const rows = [...first.exampleRows];
++  let truncated = true;
++  for (let page = 0; page < INSPECT_PAGES_MAX && truncated; page += 1) {
++    const last = rows[rows.length - 1]?.row;
++    if (last === undefined) break;
++    let next: TemplateStructure;
++    try {
++      next = await workbook.inspect({ bytes, headerRow: last, sheet: first.sheet, signal });
++    } catch {
++      break;
++    }
++    const added = next.exampleRows.filter((row) => row.row > last);
++    if (added.length === 0) {
++      truncated = false;
++      break;
++    }
++    rows.push(...added);
++    truncated = next.examplesTruncated;
++  }
++  return { ...first, exampleRows: rows, examplesTruncated: truncated };
++}
++
+ /** Ответ, когда автопоиск фото ничего не нашёл и файл пока не выдан (один файл за ход). */
+ const HELD_NO_PHOTOS_MESSAGE =
+   'Файл пока НЕ отправлен: фото из каталога автоматически не найдены (0 позиций). Если фото ' +
+@@ -296,11 +336,16 @@
+         sendsThisRequest: previous?.sends ?? 0,
+       };
+     }
+-    const structure = await workbook.inspect({
+-      bytes: loaded.bytes,
+-      headerRow: loaded.record.headerRow,
+-      signal: context.signal,
+-    });
++    const structure = await inspectToEnd(
++      workbook,
++      loaded.bytes,
++      await workbook.inspect({
++        bytes: loaded.bytes,
++        headerRow: loaded.record.headerRow,
++        signal: context.signal,
++      }),
++      context.signal,
++    );
+     const today =
+       deps.clock === undefined
+         ? ''
