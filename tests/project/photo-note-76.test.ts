@@ -72,15 +72,15 @@ describe('число фото в итоге', () => {
     const out = await turn(SHORT);
     expect(out).toContain(SHORT);
     expect(out).toContain('найдено для 16 из 130 позиций, без фото: 14');
-    expect(out).toContain('не успели проверить 100');
-    expect(out).toContain('досмотри фото');
+    expect(out).toContain('Ещё не проверено позиций: 100');
+    expect(out).toContain('напишите «Продолжить»');
   });
 
   test('всё проверено: числа без просьбы продолжить', async () => {
     next = result(16, 14, 0);
     const out = await turn(SHORT);
     expect(out).toContain('найдено для 16 из 30 позиций, без фото: 14');
-    expect(out).not.toContain('не завершён');
+    expect(out).not.toContain('Продолжить');
   });
 
   test('модель сама назвала те же числа: дописывать нечего', async () => {

@@ -323,7 +323,7 @@ function unresolvedOf(calls: readonly TransferCall[]): TransferCall[] {
   });
 }
 
-const PHOTO_CONTINUE_SAID = /не\s+заверш|досмотр|продолж/iu;
+const PHOTO_CONTINUE_SAID = /«?продолжить»?|не\s+проверен/iu;
 
 /**
  * Число фото в итоге называет код из результатов подбора за ход, а не слова модели (бой
@@ -347,9 +347,8 @@ function withPhotoNote(result: AgentRunResult, threadId: string, sinceSeq: numbe
   const tail =
     photos.notReached === 0
       ? ''
-      : ` Поиск фото не завершён: не успели проверить ${photos.notReached} позиций (предел ` +
-        'запросов к сайту за один раз). Напишите «досмотри фото для оставшихся позиций», и ' +
-        'поиск продолжится с них.';
+      : ` Ещё не проверено позиций: ${photos.notReached} (предел запросов к сайту за один раз). ` +
+        'Чтобы я продолжил подбор фото по оставшимся позициям, напишите «Продолжить».';
   return { ...result, output: `${result.output.trimEnd()}\n\n${head}${tail}` };
 }
 
