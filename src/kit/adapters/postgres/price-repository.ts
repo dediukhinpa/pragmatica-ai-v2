@@ -735,12 +735,14 @@ export class PostgresPriceRepository implements PriceRepository {
     if (updates.length === 0) return 0;
     return this.db.transaction(async (tx) => {
       let changed = 0;
-      for (const { sourceFile, state } of updates) {
+      for (const { supplierId, sourceFile, state } of updates) {
+        // Пара (поставщик, путь): тот же путь у другого поставщика решается своим обновлением.
         const rows = await tx.query(
-          `UPDATE price_items SET source_state = $2::text
-           WHERE source_file = $1 AND source_state IS DISTINCT FROM $2::text
+          `UPDATE price_items SET source_state = $3::text
+           WHERE supplier_id = $1 AND source_file = $2
+             AND source_state IS DISTINCT FROM $3::text
            RETURNING supplier_id`,
-          [sourceFile, state],
+          [supplierId, sourceFile, state],
         );
         changed += rows.length;
         // Снимок прайса держит `sourceState` строк: у затронутых поставщиков он устарел.

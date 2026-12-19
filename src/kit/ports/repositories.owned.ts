@@ -176,6 +176,8 @@ export interface PriceSourceInfo {
 
 /** Смена признака источника: `null` снимает признак. */
 export interface PriceSourceStateUpdate {
+  /** Поставщик: один путь бывает источником строк нескольких поставщиков, пары решаются отдельно. */
+  supplierId: string;
   sourceFile: string;
   state: PriceSourceState | null;
 }

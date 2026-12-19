@@ -13,6 +13,7 @@ import {
 } from '../../src/kit/domain/latest-price';
 import type { MarketPriceSample } from '../../src/kit/domain/market-price';
 import type { ShortlistProposal } from '../../src/kit/domain/shortlist';
+import { mergeCandidates } from '../../src/kit/domain/shortlist';
 import { shortlistReasonText } from '../../src/kit/domain/shortlist-reason';
 import { CTX } from './support';
 import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from './order-support';
@@ -96,6 +97,48 @@ describe('показ цены', () => {
       false,
     );
     expect(fine).not.toContain('удалён');
+  });
+
+  test('«Почему в списке»: главная цена с сайта - пометки прайса в причине нет', () => {
+    const base = price(900, { sourceState: 'deleted', priceDate: '2026-03-31T00:00:00.000Z' });
+    const web = price(300);
+    const mixed = mergeCandidates(
+      [
+        {
+          source: 'knowledge' as const,
+          status: 'ok' as const,
+          candidates: [
+            {
+              name: 'Ромашка',
+              supplierId: 's1',
+              website: 'https://romashka.test',
+              score: 0.5,
+              accuracy: 2,
+              accuracyGap: 0.3,
+              prices: [base],
+            },
+          ],
+        },
+        {
+          source: 'web' as const,
+          status: 'ok' as const,
+          candidates: [
+            {
+              name: 'romashka.test',
+              reference: 'https://romashka.test/p/1',
+              score: 0.5,
+              accuracy: 0,
+              webPrices: [web],
+            },
+          ],
+        },
+      ],
+      { limit: 10, externalId: (name: string): string => `ext-${name}` },
+    ).entries[0];
+    expect(mixed).toBeDefined();
+    if (mixed === undefined) return;
+    // Ведёт цена сайта: причина говорит о ней, а не о прайсе, которого нет на диске.
+    expect(shortlistReasonText(mixed, false)).not.toContain(DELETED_TEXT);
   });
 
   test('«Почему в списке»: пометка по любой показанной цене, не только по самой свежей', () => {

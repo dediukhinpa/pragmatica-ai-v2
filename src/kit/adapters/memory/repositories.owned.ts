@@ -393,18 +393,18 @@ export class MemoryPriceRepository implements PriceRepository {
 
   async setSourceStates(updates: readonly PriceSourceStateUpdate[]): Promise<number> {
     let changed = 0;
-    for (const { sourceFile, state } of updates) {
-      for (const [supplierId, items] of this.bySupplier) {
-        this.bySupplier.set(
-          supplierId,
-          items.map((item) => {
-            if (item.sourceFile !== sourceFile || (item.sourceState ?? null) === state) return item;
-            changed += 1;
-            const { sourceState: _old, ...rest } = item;
-            return state === null ? rest : { ...rest, sourceState: state };
-          }),
-        );
-      }
+    for (const { supplierId, sourceFile, state } of updates) {
+      const items = this.bySupplier.get(supplierId);
+      if (items === undefined) continue;
+      this.bySupplier.set(
+        supplierId,
+        items.map((item) => {
+          if (item.sourceFile !== sourceFile || (item.sourceState ?? null) === state) return item;
+          changed += 1;
+          const { sourceState: _old, ...rest } = item;
+          return state === null ? rest : { ...rest, sourceState: state };
+        }),
+      );
     }
     return changed;
   }

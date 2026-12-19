@@ -1,5 +1,6 @@
 import type { FileEntry } from '@business-ai/core';
-import { baseName, stateEntries, writeState } from '@business-ai/core';
+import { baseName, readState, stateEntries, writeState } from '@business-ai/core';
+import { z } from 'zod';
 import type { PriceSourceState } from '../../kit/domain/models';
 import { normalizeProductName } from '../../kit/domain/price-diff';
 import type { PriceSourceInfo, PriceSourceStateUpdate } from '../../kit/ports/repositories.owned';
@@ -21,6 +22,8 @@ import { importMetaSchema } from './price-state';
 /** Пространство состояния прохода и ключ журнала сверки источников. */
 const JOURNAL_NAMESPACE = 'prices:disk-sync';
 const JOURNAL_KEY = 'source-state';
+/** Ключ журнала кандидатов в «удалён»: пары (поставщик, путь), которых не было в прошлом проходе. */
+const CANDIDATES_KEY = 'source-deleted-candidates';
 /** Сколько записей «не разобран» хранится в журнале. */
 const JOURNAL_MAX_ROWS = 300;
 /** Папка архива: имя каталога начинается с этого слова («Архив», «Архив НЕ БРАТЬ», «archive»). */
@@ -50,7 +53,7 @@ export type SourceVerdict =
   | { kind: 'archived'; by: 'path' | 'hash' | 'name'; found: string }
   | { kind: 'deleted' }
   | { kind: 'unresolved'; reason: UnresolvedReason; candidate: string }
-  | { kind: 'skipped'; reason: 'root_unavailable' };
+  | { kind: 'skipped'; reason: 'root_unavailable' | 'not_confirmed' | 'first_pass' };
 
 /** Запись «не разобран» для журнала и таблицы проверки. */
 export interface UnresolvedSource {
@@ -303,6 +306,8 @@ async function loadMetaHashes(deps: PricesDeps): Promise<Map<string, Set<string>
   return found;
 }
 
+const candidatesSchema = z.object({ pairs: z.array(z.string()) });
+
 /** Нужное состояние строк по решению; `undefined` - решение не меняет признак. */
 function targetState(verdict: SourceVerdict): PriceSourceState | null | undefined {
   switch (verdict.kind) {
@@ -350,6 +355,31 @@ function journalOf(
   };
 }
 
+/** Ключ пары (поставщик, путь) для журнала кандидатов. */
+const pairKey = (source: PriceSourceInfo): string =>
+  JSON.stringify([source.supplierId, source.sourceFile]);
+
+/**
+ * Пути, которых нет на диске наверняка: источник сам отвечает, что файл не просто «не виден».
+ * Файл в каталоге, который не удалось прочитать, и файл, который только что пересохранён
+ * (ещё не «стабилен»), в списке `list()` отсутствуют, но и удалёнными не считаются: это
+ * различает `changesSince` (запись `removed` только у пути, которого нет ни среди стабильных,
+ * ни среди ещё меняющихся, ни под нечитаемым каталогом).
+ */
+async function confirmedAbsent(deps: PricesDeps, paths: readonly string[]): Promise<Set<string>> {
+  if (paths.length === 0) return new Set();
+  const asKnown: FileEntry[] = paths.map((path) => ({ path, mtimeMs: 0, hash: '' }));
+  const changes = await deps.files.changesSince(asKnown);
+  return new Set(changes.flatMap((change) => (change.kind === 'removed' ? [change.entry.path] : [])));
+}
+
+/** Кандидаты прошлого прохода (пары, у которых «удалён» уже выходил один раз подряд). */
+async function loadCandidates(deps: PricesDeps): Promise<Set<string>> {
+  if (deps.state === undefined) return new Set();
+  const stored = await readState(deps.state, JOURNAL_NAMESPACE, CANDIDATES_KEY, candidatesSchema);
+  return new Set(stored?.pairs ?? []);
+}
+
 /**
  * Сверить источники строк прайса с диском и записать признак. Ничего не меняет, если список
  * файлов пуст (сбой сетевой папки), если корень источника пропал или обмелел, и для источников
@@ -395,18 +425,43 @@ export async function refreshPriceSourceStates(
   };
   const result: SourceStateResult = { ...EMPTY_RESULT, checked: true, verdicts: [] };
   const updates: PriceSourceStateUpdate[] = [];
+  // Источник судится, только если диск подтвердил отсутствие файла: нечитаемый каталог и файл,
+  // который ещё сохраняется, не «пропали» (D9: недоступность части диска не помечает).
+  const absent = await confirmedAbsent(
+    deps,
+    sources.filter((source) => !disk.byPath.has(source.sourceFile)).map((s) => s.sourceFile),
+  );
+  const previous = await loadCandidates(deps);
+  const candidates = new Set<string>();
   for (const source of sources.sort((a, b) => a.sourceFile.localeCompare(b.sourceFile))) {
-    const verdict: SourceVerdict = healthy.has(rootOf(source.sourceFile))
-      ? await judgeSource(source, context)
-      : { kind: 'skipped', reason: 'root_unavailable' };
+    let verdict: SourceVerdict;
+    if (!healthy.has(rootOf(source.sourceFile))) {
+      verdict = { kind: 'skipped', reason: 'root_unavailable' };
+    } else if (!disk.byPath.has(source.sourceFile) && !absent.has(source.sourceFile)) {
+      verdict = { kind: 'skipped', reason: 'not_confirmed' };
+    } else {
+      verdict = await judgeSource(source, context);
+    }
+    if (verdict.kind === 'deleted') {
+      // «Удалён» - только если файла нет и в прошлом проходе: первый раз это кандидат.
+      candidates.add(pairKey(source));
+      if (!previous.has(pairKey(source))) verdict = { kind: 'skipped', reason: 'first_pass' };
+    }
     result.verdicts.push({ source, verdict });
     result[verdict.kind] += 1;
     const wanted = targetState(verdict);
     if (wanted !== undefined && (source.state ?? null) !== wanted) {
-      updates.push({ sourceFile: source.sourceFile, state: wanted });
+      updates.push({
+        supplierId: source.supplierId,
+        sourceFile: source.sourceFile,
+        state: wanted,
+      });
     }
   }
   if (!apply) return result;
+  if (deps.state !== undefined) {
+    await writeState(deps.state, JOURNAL_NAMESPACE, CANDIDATES_KEY, { pairs: [...candidates] });
+  }
   result.rowsChanged = await deps.prices.setSourceStates(updates);
   deps.log?.('price_source_state', {
     deleted: result.deleted,
