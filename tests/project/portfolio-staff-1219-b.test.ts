@@ -346,3 +346,80 @@ describe('portfolio-disk-fill --folder --supplier', () => {
     expect(lines.at(-1)).toContain('в папке диска 1 / загружено 1 / осталось 0');
   });
 });
+
+describe('режим папки: правки по проверке (коммит 1)', () => {
+  const folder = 'zakupki/Интересное/Модели';
+  const fill = (apply: boolean) =>
+    runPortfolioFolderFill(syncDeps(), { folder, supplierId: 's-dar', apply, maxUploads: 20 });
+
+  beforeEach(async () => {
+    await addCard('s-dar', 'Дарра Один');
+  });
+
+  test('берутся только бланки и портфолио, список расширений печатается', async () => {
+    put(`${folder}/Модель.pptx`);
+    put(`${folder}/Каталог.PDF`);
+    put(`${folder}/Фото.jpg`);
+    put(`${folder}/Расчёт.xlsx`);
+    put(`${folder}/Договор.docx`);
+    put(`${folder}/Архив.zip`);
+    const result = await fill(false);
+    expect(result.inFolder).toBe(3);
+    expect(result.extensions).toContain('pptx');
+    const skipped = result.lines.filter((line) => line.action === 'skipped');
+    expect(skipped).toHaveLength(3);
+    const lines: string[] = [];
+    await runPortfolioCommand(
+      [`--folder=${folder}`, '--supplier=s-dar'],
+      syncDeps(),
+      (line) => lines.push(line),
+    );
+    expect(lines.some((line) => line.includes('расширения') && line.includes('pptx'))).toBe(true);
+  });
+
+  test('второй запуск при идущем первом отклоняется, потом блокировка снята', async () => {
+    put(`${folder}/Модель.pptx`);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const upload = disk.upload.bind(disk);
+    disk.upload = async (target, name, bytes) => {
+      await gate;
+      return upload(target, name, bytes);
+    };
+    const first = fill(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const second = await fill(true);
+    expect(second.error).toContain('уже идёт');
+    release();
+    expect((await first).doneNow).toBe(1);
+    expect(disk.uploads).toBe(1);
+    // Блокировка снята: следующий запуск идёт (файл уже сделан).
+    expect((await fill(true)).error).toBeUndefined();
+  });
+
+  test('сбой на одном файле не роняет проход: остальные загружены, неудачный в итоге', async () => {
+    put(`${folder}/А.pptx`);
+    put(`${folder}/Б_сбой.pptx`);
+    put(`${folder}/В.pptx`);
+    const upload = disk.upload.bind(disk);
+    disk.upload = async (target, name, bytes) => {
+      if (name.includes('сбой')) throw new Error('сеть оборвалась');
+      return upload(target, name, bytes);
+    };
+    const result = await fill(true);
+    expect(result.error).toBeUndefined();
+    expect(result.doneNow).toBe(2);
+    expect(result.failed.map((item) => item.path)).toEqual([`${folder}/Б_сбой.pptx`]);
+    expect(result.remaining).toBe(1);
+    const lines: string[] = [];
+    const code = await runPortfolioCommand(
+      [`--folder=${folder}`, '--supplier=s-dar', '--apply'],
+      syncDeps(),
+      (line) => lines.push(line),
+    );
+    expect(code).not.toBe(0);
+    expect(lines.some((line) => line.includes('Б_сбой.pptx') && line.includes('сеть'))).toBe(true);
+  });
+});

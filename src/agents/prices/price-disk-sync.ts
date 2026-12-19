@@ -31,6 +31,10 @@ import { createAutoSupplierCard } from '../suppliers/draft-card';
 import type { Supplier } from '../../kit/domain/models';
 import type { SourceFileHash } from '../../kit/ports/repositories.owned';
 import { selectImportablePriceFiles } from './stale-price-files';
+import {
+  DEFAULT_PRICE_STALE_EXCLUDE_PATTERN,
+  createPriceStaleScope,
+} from '../../kit/domain/price-stale-scope';
 
 /**
  * Синхронизация цен с диска (решение владельца 26.10.2026: диск - источник правды). Плановая
@@ -332,14 +336,38 @@ export async function runPriceDiskSync(
   };
 }
 
+/** Источник строк не с диска: схема в начале («mail:…», чат и т. п.). */
+const NON_DISK_SOURCE = /^[a-z][a-z0-9+.-]*:/iu;
+
+/** Сколько известных источников в пропавшем каталоге делают пропажу «целиком», а не одиночной. */
+const MIN_FILES_FOR_DIR_LOSS = 2;
+
+/** Каталог пути (всё до последней «/»); у файла в корне - пустая строка. */
+function dirOf(path: string): string {
+  const cut = path.lastIndexOf('/');
+  return cut < 0 ? '' : path.slice(0, cut);
+}
+
+/** Первая часть пути (корень диска). */
+function rootOf(path: string): string {
+  const cut = path.indexOf('/');
+  return cut < 0 ? '' : path.slice(0, cut);
+}
+
 /**
  * Файл переименован или перенесён без изменения содержимого: строки прайса остаются со старым
  * `source_file`, которого на диске нет. Проход находит такие пути по sha256 файла в ключе
- * импорта и переносит строки на новый путь с тем же содержимым. Границы: поставщик и строки не
- * меняются и не удаляются; пустой список диска (сбой сетевой папки) не переносит ничего; у
- * нового пути уже есть строки или старый файл на месте - тоже ничего (копия не загружается и
- * строки не задваиваются); файл с несколькими путями одного содержимого переносится только при
- * однозначной паре.
+ * импорта и переносит строки пары (поставщик, старый путь, sha256) на новый путь. Границы:
+ * - только источники с корнем диска (не «mail:…», не чат);
+ * - поставщик и строки не меняются и не удаляются; строки других поставщиков и других версий
+ *   файла по тому же пути не трогаются;
+ * - пустой список диска, пропавший корень и пропавший целиком каталог файла (сбой
+ *   недоступного подкаталога, а не одиночное переименование) - ничего не переносится;
+ * - цель одна: файлы с тем же содержимым в архиве («архив», «не брать»), в папке, где лежат
+ *   только файлы других поставщиков, и уже занятые путями не считаются; нескольких целей или
+ *   двух претендентов на одну цель - ничего (состояние «в архиве» ведёт другой исполнитель);
+ * - у нового пути уже есть строки или старый файл на месте - тоже ничего (копия не
+ *   загружается и строки не задваиваются).
  */
 async function relocateRenamedSources(deps: PricesDeps): Promise<number> {
   const prices = deps.prices;
@@ -347,24 +375,71 @@ async function relocateRenamedSources(deps: PricesDeps): Promise<number> {
   // Пустой список - скорее сбой диска, чем «все файлы исчезли».
   if (current.length === 0) return 0;
   const onDisk = new Set(current.map((entry) => entry.path));
-  const sources = await prices.listSourceFileHashes();
+  const roots = new Set(current.map((entry) => rootOf(entry.path)));
+  const liveDirs = new Set<string>();
+  for (const entry of current) {
+    // Все каталоги-предки живого файла: каталог «жив», если в нём или под ним есть файл.
+    let dir = dirOf(entry.path);
+    while (dir !== '' && !liveDirs.has(dir)) {
+      liveDirs.add(dir);
+      dir = dirOf(dir);
+    }
+  }
+  const allSources = await prices.listSourceFileHashes();
+  const sources = allSources.filter((source) => !NON_DISK_SOURCE.test(source.sourceFile));
   const used = new Set(sources.map((source) => source.sourceFile));
-  const missing = sources.filter((source) => !onDisk.has(source.sourceFile));
+  const suppliersByDir = new Map<string, Set<string>>();
+  for (const source of sources) {
+    const dir = dirOf(source.sourceFile);
+    suppliersByDir.set(dir, (suppliersByDir.get(dir) ?? new Set()).add(source.supplierId));
+  }
+  const notArchive = createPriceStaleScope({
+    prefixes: [],
+    excludePattern: DEFAULT_PRICE_STALE_EXCLUDE_PATTERN,
+  });
+  // Каталог пропал целиком: в нём известно несколько источников и ни одного живого файла.
+  // Это скорее недоступный подкаталог, чем переименование файлов, - такие не переносятся.
+  const knownInDir = new Map<string, number>();
+  for (const source of sources) {
+    const dir = dirOf(source.sourceFile);
+    knownInDir.set(dir, (knownInDir.get(dir) ?? 0) + 1);
+  }
+  const vanishedDir = (path: string): boolean => {
+    const dir = dirOf(path);
+    return dir !== '' && !liveDirs.has(dir) && (knownInDir.get(dir) ?? 0) >= MIN_FILES_FOR_DIR_LOSS;
+  };
+  const missing = sources.filter(
+    (source) =>
+      !onDisk.has(source.sourceFile) &&
+      roots.has(rootOf(source.sourceFile)) &&
+      !vanishedDir(source.sourceFile),
+  );
   const byHash = new Map<string, string[]>();
   for (const entry of current) {
-    if (used.has(entry.path)) continue;
+    if (used.has(entry.path) || !notArchive(entry.path)) continue;
     byHash.set(entry.hash, [...(byHash.get(entry.hash) ?? []), entry.path]);
   }
-  let moved = 0;
-  const taken = new Set<string>();
-  for (const source of missing.sort((a: SourceFileHash, b: SourceFileHash) =>
-    a.sourceFile.localeCompare(b.sourceFile),
-  )) {
-    const targets = (byHash.get(source.fileHash) ?? []).filter((path) => !taken.has(path)).sort();
+  const plan: Array<{ source: SourceFileHash; target: string }> = [];
+  for (const source of missing) {
+    const targets = (byHash.get(source.fileHash) ?? []).filter((path) => {
+      // Папка, где лежат только файлы других поставщиков, принадлежит им.
+      const owners = suppliersByDir.get(dirOf(path));
+      return owners === undefined || owners.has(source.supplierId);
+    });
     const [target] = targets;
-    if (target === undefined) continue;
-    moved += await prices.moveSourceFile(source.sourceFile, target);
-    taken.add(target);
+    if (target !== undefined && targets.length === 1) plan.push({ source, target });
+  }
+  const claims = new Map<string, number>();
+  for (const { target } of plan) claims.set(target, (claims.get(target) ?? 0) + 1);
+  let moved = 0;
+  for (const { source, target } of plan) {
+    if ((claims.get(target) ?? 0) !== 1) continue;
+    moved += await prices.moveSourceFile(
+      source.supplierId,
+      source.fileHash,
+      source.sourceFile,
+      target,
+    );
   }
   return moved;
 }

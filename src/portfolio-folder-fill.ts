@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { readState, writeState } from '@business-ai/core';
 import {
   PORTFOLIO_FILE_NAMESPACE,
@@ -41,6 +42,7 @@ export interface FillLine {
     | 'skipped'
     | 'excluded'
     | 'read_failed'
+    | 'failed'
     | 'foreign_field';
   reason: string;
 }
@@ -69,8 +71,32 @@ export interface FolderFillResult {
   excluded: number;
   tooLarge: number;
   fieldWritten: number;
+  /** Файлы, на которых проход сорвался (проход продолжился): путь и причина. */
+  failed: Array<{ path: string; reason: string }>;
+  /** Расширения, которые режим берёт (печатается в сухом прогоне). */
+  extensions: string[];
   lines: FillLine[];
 }
+
+/**
+ * Расширения бланков и портфолио: у списка Дарры - только `pptx`; остальные - презентации,
+ * PDF и изображения. Прочее (таблицы, документы, архивы) в режим папки не берётся.
+ */
+export const FOLDER_FILL_EXTENSIONS: readonly string[] = [
+  'pptx', 'ppt', 'pdf', 'jpg', 'jpeg', 'png', 'webp',
+];
+
+/** Блокировка второго запуска по той же карточке: пространство состояния и срок, мс. */
+const LOCK_NAMESPACE = 'suppliers:portfolio-folder-fill-lock.v1';
+const LOCK_TTL_MS = 30 * 60 * 1000;
+const lockSchema = z.object({ at: z.string() });
+/** Запуски этого процесса: защита от гонки, пока запись состояния ещё не видна. */
+const runningHere = new Set<string>();
+
+const extensionOf = (name: string): string => {
+  const cut = name.lastIndexOf('.');
+  return cut < 0 ? '' : name.slice(cut + 1).toLowerCase();
+};
 
 const TEMP_FILE_RE = /^~\$/u;
 
@@ -101,11 +127,40 @@ const emptyResult = (error?: string): FolderFillResult => ({
   excluded: 0,
   tooLarge: 0,
   fieldWritten: 0,
+  failed: [],
+  extensions: [...FOLDER_FILL_EXTENSIONS],
   lines: [],
 });
 
-/** Один проход по папке. Без `apply` ничего не загружается и не пишется. */
+/**
+ * Один проход по папке. Без `apply` ничего не загружается и не пишется. С `apply` второй
+ * запуск по той же карточке, пока идёт первый (срок `LOCK_TTL_MS`), отклоняется: иначе оба
+ * увидели бы файл не загруженным и выложили бы дубль.
+ */
 export async function runPortfolioFolderFill(
+  deps: PortfolioSyncDeps,
+  options: FolderFillOptions,
+): Promise<FolderFillResult> {
+  if (!options.apply) return fillOnce(deps, options);
+  const key = options.supplierId;
+  const now = deps.clock.now();
+  const held = await readState(deps.state, LOCK_NAMESPACE, key, lockSchema);
+  const fresh = held !== null && now.getTime() - Date.parse(held.at) < LOCK_TTL_MS;
+  if (runningHere.has(key) || fresh) {
+    return emptyResult('по этой карточке уже идёт загрузка (повторите позже)');
+  }
+  runningHere.add(key);
+  try {
+    await writeState(deps.state, LOCK_NAMESPACE, key, { at: now.toISOString() });
+    return await fillOnce(deps, options);
+  } finally {
+    runningHere.delete(key);
+    // Блокировка снимается записью давнего времени: хранилище не умеет удалять запись.
+    await writeState(deps.state, LOCK_NAMESPACE, key, { at: new Date(0).toISOString() });
+  }
+}
+
+async function fillOnce(
   deps: PortfolioSyncDeps,
   options: FolderFillOptions,
 ): Promise<FolderFillResult> {
@@ -141,6 +196,15 @@ export async function runPortfolioFolderFill(
         size: undefined,
         action: 'skipped',
         reason: 'временный или секретный файл',
+      });
+      continue;
+    }
+    if (!FOLDER_FILL_EXTENSIONS.includes(extensionOf(name))) {
+      result.lines.push({
+        path: entry.path,
+        size: undefined,
+        action: 'skipped',
+        reason: 'расширение не бланка и не портфолио',
       });
       continue;
     }
@@ -213,15 +277,23 @@ export async function runPortfolioFolderFill(
     const tag = materialTag(card.id, sha256Of(bytes));
     const present = [...onDisk].some((diskName) => diskName.includes(tag));
     const diskName = materialDiskName(name, tag);
-    if (!present) {
-      await deps.disk.upload(target, diskName, bytes);
-      onDisk.add(diskName);
+    try {
+      if (!present) {
+        await deps.disk.upload(target, diskName, bytes);
+        onDisk.add(diskName);
+      }
+      await writeState(deps.state, PORTFOLIO_FILE_NAMESPACE, stateKey(entry), {
+        at: deps.clock.now().toISOString(),
+        supplierId: card.id,
+        outcome: present ? 'present' : 'uploaded',
+      });
+    } catch (error) {
+      // Сбой на одном файле не роняет проход: файл остаётся незагруженным до следующего запуска.
+      const reason = error instanceof Error ? error.message.slice(0, 200) : 'сбой загрузки';
+      result.failed.push({ path: entry.path, reason });
+      result.lines.push({ path: entry.path, size, action: 'failed', reason });
+      continue;
     }
-    await writeState(deps.state, PORTFOLIO_FILE_NAMESPACE, stateKey(entry), {
-      at: deps.clock.now().toISOString(),
-      supplierId: card.id,
-      outcome: present ? 'present' : 'uploaded',
-    });
     processed += 1;
     result.done += 1;
     result.doneNow += 1;
@@ -247,6 +319,7 @@ export async function runPortfolioFolderFill(
     excluded: result.excluded,
     tooLarge: result.tooLarge,
     fieldWritten: result.fieldWritten,
+    failed: result.failed.length,
   });
   return result;
 }
