@@ -34,7 +34,12 @@ import {
   namedSupplierEntries,
   type NamedSupplierOutcome,
 } from './named-suppliers';
-import { channelCardCandidates, withChannelCards } from '../../channel-cards';
+import {
+  channelCardCandidates,
+  webSiteCards,
+  withChannelCards,
+  withWebSiteCards,
+} from '../../channel-cards';
 import { assertOrderOwner } from './order-access';
 import { loadClarifications, loadRejectedSuppliers } from './request-clarifications';
 import { wordInLastReply } from '../../reply-grounding';
@@ -388,7 +393,7 @@ export const buildShortlist = defineTool<
     const stored = await deps.requests.get(input.requestId);
     const request = stored === null ? null : await withClarifiedCriteria(deps, stored);
     // Карточки базы для строк канала, которых поиск по базе не вернул.
-    const results = withChannelCards(
+    const withChannel = withChannelCards(
       found,
       await channelCardCandidates(
         deps,
@@ -396,6 +401,14 @@ export const buildShortlist = defineTool<
         request?.items.map((item) => item.name) ?? [],
       ),
     );
+    // Находки интернета на сайте поставщика из базы сливаются с его карточкой по домену, даже
+    // если поиск по базе её не вернул (карточка по товару пуста): без обращений в интернет.
+    const siteCards = await webSiteCards(
+      deps,
+      withChannel,
+      request?.items.map((item) => item.name) ?? [],
+    );
+    const results = withWebSiteCards(withChannel, siteCards);
     // Задача 201: «только из Битрикса» - кандидаты без связи с компанией отбрасываются до слияния
     // (иначе места шорт-листа заняли бы поставщики вне Битрикса). Названные сотрудником остаются.
     // Жалоба 12: «из Битрикса» в тексте заявки включает фильтр и без флага от модели.
@@ -443,6 +456,7 @@ export const buildShortlist = defineTool<
       limit: input.limit,
       locations,
       externalId,
+      sharedSiteDomains: siteCards.sharedDomains,
     });
     // Вид запроса решает код (решение 08.12.2026); виды поставщиков пула читаются до отбора,
     // чтобы места шорт-листа доставались нужному виду, а не только показ шёл по виду.

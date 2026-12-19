@@ -6,6 +6,7 @@ import { codeOf } from './agents/order-calc/web-enrichment';
 import { isMarketplaceSite } from './kit/domain/marketplace-sites';
 import {
   normalizeSupplierName,
+  ownSiteDomain,
   type SourceResult,
   type SupplierCandidate,
 } from './kit/domain/shortlist';
@@ -222,4 +223,111 @@ export function withChannelCards(
   );
   if (own.length === 0) return [...results];
   return [{ source: 'knowledge', status: 'ok', candidates: own }, ...results];
+}
+
+/** Карточки базы по сайту веб-находок и домены сайтов, записанные у нескольких карточек. */
+export interface WebSiteCards {
+  /** Кандидаты из карточек, которых поиск по базе не вернул (для слияния по домену). */
+  cards: SupplierCandidate[];
+  /** Домены веб-находок, у которых в базе больше одной карточки: по ним не сливать. */
+  sharedDomains: Set<string>;
+  /** Домен -> id единственной карточки с этим сайтом (в том числе уже найденной поиском). */
+  owners: Map<string, string>;
+}
+
+/** Нет веб-находок или сбой базы: ничего не добавляется, слияние идёт по кандидатам. */
+const NO_WEB_SITE_CARDS = (): WebSiteCards => ({
+  cards: [],
+  sharedDomains: new Set(),
+  owners: new Map(),
+});
+
+/** Домены сайтов у веб-находок без карточки: по ним ищется карточка базы. */
+export function webSiteDomains(results: readonly SourceResult[]): Set<string> {
+  return new Set(
+    results
+      .filter((result) => result.source === 'web' && result.status === 'ok')
+      .flatMap((result) => result.candidates)
+      .filter((candidate) => candidate.supplierId === undefined)
+      .flatMap((candidate) => ownSiteDomain(candidate.reference) ?? []),
+  );
+}
+
+/** Идентификаторы карточек у любых кандидатов успешных результатов. */
+function idsInResults(results: readonly SourceResult[]): Set<string> {
+  return new Set(
+    results
+      .filter((result) => result.status === 'ok')
+      .flatMap((result) => result.candidates.flatMap((item) => item.supplierId ?? [])),
+  );
+}
+
+/**
+ * Карточки базы по домену сайта веб-находок. Находка на сайте поставщика из базы - та же
+ * компания, но поиск по базе выдаёт карточки по товару и нужной карточки в результатах может
+ * не быть (по товару в ней ничего нет). Один обход базы без обращений в интернет: карточка с
+ * тем же доменом сайта становится кандидатом базы, и слияние (`mergeCandidates`) присоединяет
+ * к ней находку. Домен у нескольких карточек возвращается в `sharedDomains` и не сливается;
+ * порталы, площадки, соцсети и файлообменники доменом владельца не считаются. Карточки в базе
+ * не меняются; сбой - пусто.
+ */
+export async function webSiteCards(
+  deps: OrderCalcDeps,
+  results: readonly SourceResult[],
+  positions: readonly string[],
+): Promise<WebSiteCards> {
+  const wanted = webSiteDomains(results);
+  if (wanted.size === 0) return NO_WEB_SITE_CARDS();
+  try {
+    const byDomain = new Map<string, SupplierCard[]>();
+    for (let after: string | null = null; ; ) {
+      const page: { id: string }[] = await deps.suppliers.listPage(after, SCAN_PAGE);
+      const last = page[page.length - 1];
+      if (last === undefined) break;
+      for (const card of await deps.suppliers.getCards(page.map((item) => item.id))) {
+        const domain = ownSiteDomain(card.website, true);
+        if (domain === undefined || !wanted.has(domain)) continue;
+        byDomain.set(domain, [...(byDomain.get(domain) ?? []), card]);
+      }
+      after = last.id;
+    }
+    const known = idsInResults(results);
+    const sharedDomains = new Set<string>();
+    const owners = new Map<string, string>();
+    const missing: SupplierCard[] = [];
+    for (const [domain, cards] of byDomain) {
+      const [only] = cards;
+      if (cards.length > 1 || only === undefined) {
+        sharedDomains.add(domain);
+        continue;
+      }
+      owners.set(domain, only.id);
+      if (!known.has(only.id)) missing.push(only);
+    }
+    if (missing.length === 0) return { cards: [], sharedDomains, owners };
+    const ratings = await rateSupplierCards(deps, missing);
+    const now = deps.clock.now();
+    const candidates = await Promise.all(
+      missing.map(async (card) => {
+        const { prices, articles } = await pricesOfCard(deps, card.id, positions);
+        const rating = ratings.get(card.id) ?? { value: null };
+        return candidateOfCard(card, 0, rating, prices, undefined, now, articles);
+      }),
+    );
+    // Только счётчики: названия и адреса в журнал не попадают.
+    deps.log?.('web_site_cards', { domains: wanted.size, added: candidates.length });
+    return { cards: candidates, sharedDomains, owners };
+  } catch (error) {
+    deps.log?.('web_site_cards_failed', { code: codeOf(error) });
+    return NO_WEB_SITE_CARDS();
+  }
+}
+
+/** Карточки по сайту веб-находок - отдельным результатом базы, раньше остальных. */
+export function withWebSiteCards(
+  results: readonly SourceResult[],
+  found: WebSiteCards,
+): SourceResult[] {
+  if (found.cards.length === 0) return [...results];
+  return [{ source: 'knowledge', status: 'ok', candidates: found.cards }, ...results];
 }

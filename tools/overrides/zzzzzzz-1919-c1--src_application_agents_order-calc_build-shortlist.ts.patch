@@ -1,0 +1,48 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -11,7 +11,12 @@
+ import { workSubject } from '../shared/work-owner.owned';
+ import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './deps';
+ import { NAMED_SUPPLIERS_MAX, NAMED_SUPPLIER_MAX_LENGTH, namedSupplierEntries, type NamedSupplierOutcome } from './named-suppliers';
+-import { channelCardCandidates, withChannelCards } from '../../channel-cards';
++import {
++  channelCardCandidates,
++  webSiteCards,
++  withChannelCards,
++  withWebSiteCards,
++} from '../../channel-cards';
+ import { assertOrderOwner } from './order-access';
+ import { loadClarifications, loadRejectedSuppliers } from './request-clarifications';
+ import { wordInLastReply } from '../../reply-grounding';
+@@ -360,7 +365,7 @@
+     const stored = await deps.requests.get(input.requestId);
+     const request = stored === null ? null : await withClarifiedCriteria(deps, stored);
+     // Карточки базы для строк канала, которых поиск по базе не вернул.
+-    const results = withChannelCards(
++    const withChannel = withChannelCards(
+       found,
+       await channelCardCandidates(
+         deps,
+@@ -368,6 +373,14 @@
+         request?.items.map((item) => item.name) ?? [],
+       ),
+     );
++    // Находки интернета на сайте поставщика из базы сливаются с его карточкой по домену, даже
++    // если поиск по базе её не вернул (карточка по товару пуста): без обращений в интернет.
++    const siteCards = await webSiteCards(
++      deps,
++      withChannel,
++      request?.items.map((item) => item.name) ?? [],
++    );
++    const results = withWebSiteCards(withChannel, siteCards);
+     // Задача 201: «только из Битрикса» - кандидаты без связи с компанией отбрасываются до слияния
+     // (иначе места шорт-листа заняли бы поставщики вне Битрикса). Названные сотрудником остаются.
+     // Жалоба 12: «из Битрикса» в тексте заявки включает фильтр и без флага от модели.
+@@ -415,6 +428,7 @@
+       limit: input.limit,
+       locations,
+       externalId,
++      sharedSiteDomains: siteCards.sharedDomains,
+     });
+     // Вид запроса решает код (решение 08.12.2026); виды поставщиков пула читаются до отбора,
+     // чтобы места шорт-листа доставались нужному виду, а не только показ шёл по виду.
