@@ -27,6 +27,10 @@ import type { OrderCalcDeps } from '../agents/order-calc';
 import { createDocumentsAgent } from '../agents/documents/declaration';
 import { parseContractRegistryPath } from '../agents/documents/contract-registry';
 import { guardOutgoingFiles } from '../outgoing-guard';
+import {
+  closeFilesForSupplierSearch,
+  closeKnowledgeForSupplierSearch,
+} from '../supplier-search-closed';
 import { BitrixMaterialsDisk } from '../portfolio-disk';
 import {
   REPLY_FINAL_ONLY_PROMPT_RULE,
@@ -473,7 +477,9 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     requests: own.requests,
     suppliers: own.suppliers,
     prices: own.prices,
-    knowledge: own.knowledge,
+    // D10: договоры, реестры, отчётность и «Маркетинговый бонус» «Поиску поставщика» закрыты
+    // по пути (id и источник документа); агент договоров получает прежние источники.
+    knowledge: closeKnowledgeForSupplierSearch(own.knowledge),
     web: services.webSearch,
     webSearchLimiter,
     webFetchLimiter,
@@ -487,7 +493,9 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     managerThreadId,
     parser,
     // Задача 206: диск только для чтения; без флага инструмента нет, источник не нужен.
-    ...(project.SUPPLIER_FILES_ENABLED === 'true' ? { diskFiles: files.prices } : {}),
+    ...(project.SUPPLIER_FILES_ENABLED === 'true'
+      ? { diskFiles: closeFilesForSupplierSearch(files.prices) }
+      : {}),
     shortlistAttachEnabled: project.SHORTLIST_ATTACH_ENABLED === 'true',
     shortlistXlsxEnabled: project.SHORTLIST_XLSX_ENABLED === 'true',
     senderTrust: services.mailSenderTrust,
@@ -713,7 +721,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     // Флаг выключен - зависимостей нет, и задача из очереди ни базу, ни интернет не тронет.
     autoEnrich: autoEnrichOf(ctx, orderCalc),
     // Клиент портала создаётся только при вызове (тик службы или команда владельца).
-    portfolio: portfolioOf(ctx, files),
+    portfolio: portfolioOf(ctx, files, prices),
     // Флаг выключен - записи нет, и задача из очереди не тронет ни портал, ни базу.
     crmNightly:
       project.CRM_SUPPLIERS_NIGHTLY_ENABLED === 'true' && crmRunner !== undefined
@@ -805,7 +813,11 @@ function autoEnrichOf(ctx: Context, orderCalc: OrderCalcDeps): AutoEnrichDeps | 
  * Портфолио с диска К в Диск Битрикс24. Нет портала или папки больших файлов - `build()` даёт
  * `undefined`, и тик ничего не делает.
  */
-function portfolioOf(ctx: Context, files: ProjectFiles): NonNullable<PortfolioRuntime> {
+function portfolioOf(
+  ctx: Context,
+  files: ProjectFiles,
+  prices: PricesDeps,
+): NonNullable<PortfolioRuntime> {
   return {
     build: () => {
       const bitrix = ctx.config.bitrix24;
@@ -818,6 +830,9 @@ function portfolioOf(ctx: Context, files: ProjectFiles): NonNullable<PortfolioRu
         disk: new BitrixMaterialsDisk(portal.client, folderId),
         state: ctx.services.state,
         clock: ctx.services.clock,
+        // Та же сверка моделью, что у имён файлов прайсов: включена тем же флагом.
+        judge: prices.supplierNameJudge,
+        judgeMaxCalls: prices.supplierNameJudgeMaxCalls,
         log: ctx.services.log,
       };
     },
@@ -1392,11 +1407,17 @@ function declarationsOf(
   // patch-157 (.22): аргументы отправленной анкеты - для «отправь повторно» кодом.
   const withSiteBudget = (declaration: AgentDeclaration): AgentDeclaration =>
     declaration.id === SITE_EXPORT_AGENT_ID ? withSiteBudgetTools(declaration) : declaration;
+  // D10: файлы в карточке поставщика у «Поиска поставщика» - без закрытых папок и договоров;
+  // у остальных агентов список диска прежний.
+  const closedDisk = diskFiles === undefined ? undefined : closeFilesForSupplierSearch(diskFiles);
   const withDiskMaterials = (declaration: AgentDeclaration): AgentDeclaration =>
     diskFiles === undefined
       ? declaration
       : withSupplierDiskMaterials(declaration, {
-          source: diskFiles,
+          source:
+            declaration.id === ORDER_CALC_AGENT_ID && closedDisk !== undefined
+              ? closedDisk
+              : diskFiles,
           log: (event, fields) => services.log(event, fields),
         });
   const guardedTools = (declaration: AgentDeclaration): AgentDeclaration =>

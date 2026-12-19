@@ -1,0 +1,138 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -300,8 +300,15 @@
+ export const COMPOUND_MIN_CHARS = 9;
+ /** Длина начала составного слова для поиска близкой категории. */
+ const COMPOUND_HEAD_CHARS = 5;
+-/** Конец составного слова короче этого не берётся (после отбрасывания окончания). */
++/** Основа конца не длиннее этого (окончание отбрасывается: «сумка» и «сумки» - «сумк»). */
++const COMPOUND_TAIL_MAX_CHARS = 5;
++/** Конец составного слова короче этого не берётся. */
+ const COMPOUND_TAIL_MIN_CHARS = 4;
++/**
++ * Балл карточки близкой категории: ниже любого настоящего совпадения (у него не меньше
++ * 0.5 / число позиций), чтобы при обрезке пула такие карточки не вытесняли найденных по товару.
++ */
++export const CLOSE_CATEGORY_SCORE = 0.001;
+ /** Название «группы» для карточки, найденной по близкой категории (строка «почему в списке»). */
+ const CLOSE_CATEGORY_GROUP: CategoryGroup = {
+   id: 'close_category',
+@@ -312,28 +319,48 @@
+ 
+ /**
+  * Части составного слова позиции: основы начала и конца («термокружки» - «термо»,
+- * «кружк»). Короткое слово или слишком короткая часть - пусто. Общее правило без словаря.
++ * «кружк»; «термосумка» - «термо», «сумк»). Короткое слово или слишком короткая часть - пусто.
+  */
+ export function compoundParts(token: string): { head: string; tail: string } | undefined {
+   if (token.length < COMPOUND_MIN_CHARS) return undefined;
+   const head = token.slice(0, COMPOUND_HEAD_CHARS);
+-  // Основа конца - не длиннее начала: окончание («кружки» - «кружк») не нужно поиску по началу слова.
+-  const tail = token.slice(COMPOUND_HEAD_CHARS, COMPOUND_HEAD_CHARS * 2);
++  // Гласное окончание отбрасывается («сумка», «сумки» - «сумк»); у основы без окончания его нет.
++  const rest = token.slice(COMPOUND_HEAD_CHARS).replace(/[аяуюыиеоэ]$/u, '');
++  const tail = rest.slice(0, COMPOUND_TAIL_MAX_CHARS);
+   return tail.length < COMPOUND_TAIL_MIN_CHARS ? undefined : { head, tail };
+ }
+ 
+-/** Слово категории начинается с одной из частей: начало слова, окончание не требуется. */
+-function startsWithPart(category: string, parts: readonly string[]): boolean {
+-  const words = category.toLowerCase().replaceAll('ё', 'е').split(WORD_SPLIT);
+-  return words.some((word) => parts.some((part) => word.startsWith(part)));
++/** Слова текста в нижнем регистре без «ё». */
++function wordsOf(text: string): string[] {
++  return text.toLowerCase().replaceAll('ё', 'е').split(WORD_SPLIT).filter((word) => word !== '');
++}
++
++/** Есть слово, начинающееся с основы. */
++function hasStem(words: readonly string[], stem: string): boolean {
++  return words.some((word) => word.startsWith(stem));
++}
++
++/** Сила близости карточки: обе основы в одной категории - 2, у одной карточки врозь - 1, иначе 0. */
++export const CLOSE_BOTH_IN_CATEGORY = 2;
++export function closeCategoryStrength(
++  card: { name: string; categories: readonly string[]; brands?: readonly string[] | undefined },
++  parts: { head: string; tail: string },
++): number {
++  const inOne = card.categories.some((category) => {
++    const words = wordsOf(category);
++    return hasStem(words, parts.head) && hasStem(words, parts.tail);
++  });
++  if (inOne) return CLOSE_BOTH_IN_CATEGORY;
++  const all = wordsOf([card.name, ...card.categories, ...(card.brands ?? [])].join(' '));
++  return hasStem(all, parts.head) && hasStem(all, parts.tail) ? 1 : 0;
+ }
+ 
+ /**
+- * Карточки с близкой категорией: у товара-составного слова обе части («термо» и «кружк») -
+- * начала слов реальных категорий базы, и категория карточки начинается с одной из них. Так
+- * находятся склады, у которых записано «термосы и фляги» или «кружки и стаканы», а слова
+- * «термокружка» нет. Части без карточек в базе (обрывок слова) составным слово не делают.
+- * Только запросы к базе, без интернета; результат не больше `room` карточек.
++ * Карточки с близкой категорией: у товара-составного слова («термокружки») обе основы
++ * («термо», «кружк») должны найтись у ОДНОЙ карточки, в категориях, названии или брендах:
++ * «термосы и фляги» + «кружки и стаканы» у склада. Основы по отдельности у разных карточек
++ * составным слово не делают. Карточки идут по силе совпадения (обе основы в одной категории
++ * выше), затем по id; берётся не больше `room`. Только запросы к базе, без интернета.
+  */
+ async function closeCategoryCards(
+   deps: OrderCalcDeps,
+@@ -341,25 +368,27 @@
+   limit: number,
+   room: number,
+ ): Promise<SupplierCard[]> {
+-  const found = new Map<string, SupplierCard>();
++  const found = new Map<string, { card: SupplierCard; strength: number }>();
+   for (const token of tokens) {
+     const parts = compoundParts(token);
+     if (parts === undefined) continue;
+-    const [byHead, byTail] = await Promise.all(
+-      [parts.head, parts.tail].map((part) =>
+-        deps.suppliers.searchCards({ category: part, wordStart: true, limit }),
+-      ),
++    const lists = await Promise.all(
++      [parts.head, parts.tail].map((part) => deps.suppliers.searchCards({ category: part, limit })),
+     );
+-    if (byHead === undefined || byTail === undefined) continue;
+-    if (byHead.length === 0 || byTail.length === 0) continue;
+-    for (const card of [...byHead, ...byTail]) {
+-      const close = card.supplies.categories.some((category) =>
+-        startsWithPart(category, [parts.head, parts.tail]),
++    for (const card of lists.flat()) {
++      const strength = closeCategoryStrength(
++        { name: card.name, categories: card.supplies.categories, brands: card.supplies.brands },
++        parts,
+       );
+-      if (close) found.set(card.id, card);
++      if (strength === 0) continue;
++      const known = found.get(card.id);
++      if (known === undefined || strength > known.strength) found.set(card.id, { card, strength });
+     }
+   }
+-  return [...found.values()].sort((a, b) => compareIds(a.id, b.id)).slice(0, room);
++  return [...found.values()]
++    .sort((a, b) => b.strength - a.strength || compareIds(a.card.id, b.card.id))
++    .slice(0, room)
++    .map(({ card }) => card);
+ }
+ 
+ /**
+@@ -1604,10 +1633,13 @@
+           if (added.has(supplierId)) continue;
+           rawDrafts.push({
+             card,
+-            score: Math.max(
+-              (matched.size / queries.length) * CARD_MATCH_WEIGHT,
+-              confirmedShare(card, matched, queries.length),
+-            ),
++            score:
++              group === CLOSE_CATEGORY_GROUP
++                ? CLOSE_CATEGORY_SCORE
++                : Math.max(
++                    (matched.size / queries.length) * CARD_MATCH_WEIGHT,
++                    confirmedShare(card, matched, queries.length),
++                  ),
+             reference: documentsOf.get(supplierId)?.documentId,
+             ...(group === undefined ? {} : { cardGroup: cardGroupText(group, card) }),
+             // Найден по карточке, а строки его прайса модель не проверила (patch-142, приёмка

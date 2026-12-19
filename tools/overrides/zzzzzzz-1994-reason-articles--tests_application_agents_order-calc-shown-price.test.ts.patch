@@ -1,0 +1,118 @@
+--- tests/application/agents/order-calc-shown-price.test.ts
++++ tests/application/agents/order-calc-shown-price.test.ts
+@@ -32,6 +32,8 @@
+   ...over,
+ });
+ 
++const TWO_ARTICLES = [sample(612, { sku: 'A-1' }), sample(926, { sku: 'A-2' })];
++
+ interface Case {
+   name: string;
+   base: SupplierCandidate;
+@@ -43,6 +45,8 @@
+   compare: number | undefined;
+   exact?: boolean;
+   lead?: true;
++  noArticlesInReason?: true;
++  articlesRange?: string;
+ }
+ 
+ const CASES: Case[] = [
+@@ -96,6 +100,28 @@
+     compare: 300,
+     exact: true,
+   },
++  {
++    name: 'артикулы базы 612 и 926, сайт 321 точный ведёт: причина про 321 из интернета',
++    base: card({ accuracy: 1, articles: TWO_ARTICLES }),
++    web: found({ accuracy: 0, webPrices: [sample(321)] }),
++    chat: 321,
++    chatOrigin: 'web',
++    reason: 321,
++    compare: 321,
++    exact: true,
++    lead: true,
++    noArticlesInReason: true,
++  },
++  {
++    name: 'артикулы базы ведут (сайт неточный): причина про артикулы без пометки',
++    base: card({ accuracy: 0, articles: TWO_ARTICLES }),
++    web: found({ accuracy: 2, webPrices: [sample(321)] }),
++    chat: 612,
++    chatOrigin: undefined,
++    reason: undefined,
++    compare: undefined,
++    articlesRange: 'база',
++  },
+ ];
+ 
+ describe('главная цена строки во всех местах', () => {
+@@ -123,6 +149,13 @@
+             expect(reason).not.toContain(`${other} ₽`);
+           }
+         }
++        if (item.noArticlesInReason === true) expect(reason).not.toContain('артикул');
++        // Ведёт база с одними артикулами: текст прежний, цена сайта в нём не называется.
++        if (item.articlesRange !== undefined) {
++          expect(reason).toBe('Найден в базе по товару заявки.');
++        }
++        // Источник в причине: пометка «из интернета» только когда главная цена с сайта.
++        expect(reason.toLowerCase().includes('из интернета')).toBe(item.chatOrigin === 'web');
+         // Факты сравнения: цена позиции и exact относятся к главной цене.
+         const [candidate] = buildCompareFacts([entry]).facts.candidates;
+         const price = candidate?.prices[0];
+@@ -132,3 +165,54 @@
+     }
+   }
+ });
++
++/** Перебор строк С АРТИКУЛАМИ: первая цена чата = цена в причине, источник верный. */
++describe('перебор строк с артикулами', () => {
++  const ACCURACIES = [undefined, 0, 1, 2];
++  const SUMS = [150, 321, 612, 926];
++  const rated = (accuracy: number | undefined): { accuracy?: number } =>
++    accuracy === undefined ? {} : { accuracy };
++  test('первая цена чата называется в причине, источник верный', () => {
++    for (const baseAcc of ACCURACIES) {
++      for (const webAcc of ACCURACIES) {
++        // Критериев нет совсем: порядок и текст как на cb0984aa, перебор их не меняет.
++        if (baseAcc === undefined && webAcc === undefined) continue;
++        for (const articleCount of [1, 2]) {
++          for (const webFirst of [false, true]) {
++            const articles = SUMS.slice(1, 1 + articleCount).map((amount, index) =>
++              sample(amount, { sku: `A-${index}` }),
++            );
++            const results = [
++              {
++                source: 'knowledge' as const,
++                status: 'ok' as const,
++                candidates: [card({ ...rated(baseAcc), articles })],
++              },
++              {
++                source: 'web' as const,
++                status: 'ok' as const,
++                candidates: [
++                  found({ ...rated(webAcc), webPrices: [sample(150)] }),
++                ],
++              },
++            ];
++            if (webFirst) results.reverse();
++            const [entry] = mergeCandidates(results, OPTIONS).entries;
++            if (entry === undefined) throw new Error('нет строки');
++            const [first] = shownArticles(entry);
++            const reason = shortlistReasonText(entry, true);
++            const label = JSON.stringify({ baseAcc, webAcc, articleCount, webFirst });
++            const amount = String(first?.price.amount);
++            const named = new RegExp(`(^|[^0-9])${amount}([^0-9]|$)`).test(reason);
++            // Цена в причине есть, только когда первая цена чата - цена сайта.
++            expect(`${label} ${named}`).toBe(`${label} ${first?.origin === 'web'}`);
++            if (first?.origin === 'web') expect(reason).not.toMatch(/артикул|612|926/);
++            expect(`${label} ${reason.toLowerCase().includes('из интернета')}`).toBe(
++              `${label} ${first?.origin === 'web'}`,
++            );
++          }
++        }
++      }
++    }
++  });
++});

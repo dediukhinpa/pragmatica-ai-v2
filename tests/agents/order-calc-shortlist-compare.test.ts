@@ -230,3 +230,47 @@ describe('причина выбора в строке шорт-листа', () =
     expect(withReason.join('\n')).toContain('Почему в списке: Найден в базе по товару заявки');
   });
 });
+
+describe('orderShortlistPool: точность по критериям выше порядка модели (D5)', () => {
+  const entryOf = (id: string, accuracy: number, sources: Array<'knowledge' | 'web'>) => ({
+    supplierId: id,
+    name: id,
+    sources,
+    score: 0.5,
+    references: [],
+    accuracy,
+    prices: [{ amount: 100, currency: 'RUB' }],
+  });
+
+  test('модель ставит неточного первым - итог всё равно по точности', async () => {
+    const comparer = new MemoryShortlistComparer((facts: ShortlistCompareFacts) => ({
+      order: [...facts.candidates].reverse().map((item) => item.id),
+    }));
+    deps.shortlistCompare = { comparer };
+    const pool = [
+      entryOf('неточный-а', 2, ['knowledge']),
+      entryOf('неясный-б', 1, ['knowledge']),
+      entryOf('точный-а', 0, ['knowledge']),
+      entryOf('точный-в', 0, ['knowledge']),
+    ];
+    const outcome = await orderShortlistPool(deps, pool, 10, undefined);
+    expect(outcome.method).toBe('model');
+    const names = outcome.entries.map((item) => item.supplierId);
+    expect(names.slice(0, 2).sort()).toEqual(['точный-а', 'точный-в']);
+    expect(names.slice(2)).toEqual(['неясный-б', 'неточный-а']);
+  });
+
+  test('«ещё 10»: остаток пула идёт тем же порядком и не нарушает точность', async () => {
+    const rest = [
+      entryOf('сайт-неясный', 1, ['web']),
+      entryOf('база-неясный', 1, ['knowledge']),
+      entryOf('сайт-точный', 0, ['web']),
+    ];
+    const outcome = await orderShortlistPool(deps, rest, 10, undefined);
+    expect(outcome.entries.map((item) => item.supplierId)).toEqual([
+      'сайт-точный',
+      'база-неясный',
+      'сайт-неясный',
+    ]);
+  });
+});

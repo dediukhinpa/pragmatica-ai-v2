@@ -9,14 +9,24 @@ import {
   writeState,
 } from '@business-ai/core';
 import { z } from 'zod';
-import { supplierFolderCandidates } from './agents/prices/disk-sync-supplier';
-import { nameTokens } from './agents/shared/supplier-name-index';
+import { parseSupplierChoice } from './agents/prices/disk-sync-file-name';
 import { listAllSuppliers } from './agents/shared/supplier-email-index';
 import type { Supplier } from './kit/domain/models';
+import type { PriceFileSupplierJudge } from './kit/ports/price-file-supplier-judge';
 import { normalizeSupplierCard, validateSupplierCard } from './kit/domain/supplier-card';
 import type { SupplierRepository } from './kit/ports/repositories.owned';
 import type { MaterialsDisk, SupplierFolder } from './portfolio-disk';
-import { isSecretFilePath } from './secret-file-guard';
+import {
+  buildPortfolioCardIndex,
+  matchPortfolioSupplier,
+  type MatchCard,
+  type PortfolioMatch,
+} from './portfolio-match';
+import {
+  isCandidateExtension,
+  portfolioFileVerdict,
+  selectPortfolioFiles,
+} from './portfolio-select';
 
 /**
  * Презентации и каталоги с диска К -> папка поставщика на Диске Битрикс24 -> ссылка в поле
@@ -25,9 +35,11 @@ import { isSecretFilePath } from './secret-file-guard';
  * `Портфолио поставщиков/<имя> (<метка>)`, та же метка по id карточки, тот же текст поля, поэтому
  * уже записанные разово карточки не дублируются.
  *
- * Поставщик файла - только надёжное сопоставление: папка пути (от глубокой к верхней, без папок
- * каталога с номером, `supplierFolderCandidates`) совпадает с названием ровно одной карточки.
- * Нет карточки или несколько - файл пропущен (карточку по папке не заводим). Поле, заполненное
+ * Поставщик файла - только надёжное сопоставление (`portfolio-match.ts`): папка пути (от глубокой
+ * к верхней, без папок каталога с номером), имя файла и сайт карточки называют ровно одну карточку.
+ * Нет карточки или несколько («спорно») - файл пропущен (карточку по папке не заводим). Какие файлы
+ * брать, решает `portfolio-select.ts`; корни `zakupki` и `sait` - только командой по папке
+ * (`portfolio-folder-fill.ts`, решение D6). Поле, заполненное
  * человеком чужим текстом, не перезаписывается и файлы такой карточки не загружаются.
  * Идемпотентность: отметка по (путь, хэш) в состоянии и метка файла в имени на Диске.
  * Конкретных поставщиков и слов поставщиков в коде нет.
@@ -35,12 +47,6 @@ import { isSecretFilePath } from './secret-file-guard';
 
 /** Подпись ссылки в поле карточки (как у разового инструмента). */
 export const PORTFOLIO_LABEL = 'Портфолио';
-/** Расширения презентаций: берутся без слов в имени. */
-const PRESENTATION_EXTS: ReadonlySet<string> = new Set(['pptx', 'ppt', 'key', 'odp']);
-/** Расширения, которым нужно слово в имени (иначе это любой pdf). */
-const WORD_EXTS: ReadonlySet<string> = new Set(['pdf']);
-const NAME_WORDS_RE = /презентац|каталог|портфолио|presentation|catalog|portfolio/iu;
-const PRICE_WORDS_RE = /прайс|price/iu;
 /** Предел размера файла: он целиком в памяти. */
 export const PORTFOLIO_MAX_FILE_BYTES = 50 * 1024 * 1024;
 /** Сколько файлов загружается за один тик службы. */
@@ -51,10 +57,15 @@ const FOLDER_NAME_MAX_CHARS = 60;
 const DISK_NAME_FORBIDDEN = /[\\/:*?"<>|[\]]/gu;
 export const PORTFOLIO_ACTOR = 'supplier-portfolio-disk-sync';
 export const PORTFOLIO_FILE_NAMESPACE = 'suppliers:portfolio-disk-file.v1';
-const MIN_FOLDER_WORD_CHARS = 4;
+/** Сколько вызовов сверки моделью за проход, если предел не задан. */
+const DEFAULT_JUDGE_MAX_CALLS = 20;
+/** Сколько ждать ответа модели на сверку одного файла. */
+const JUDGE_TIMEOUT_MS = 30_000;
+/** Сколько карточек читается за один запрос сайтов. */
+const CARD_BATCH = 200;
 const CONFLICT_RETRIES = 1;
 
-const markSchema = z.object({
+export const markSchema = z.object({
   at: z.string().min(1),
   supplierId: z.string().min(1),
   outcome: z.enum(['uploaded', 'present']),
@@ -69,6 +80,14 @@ export interface PortfolioSyncDeps {
   clock: Clock;
   /** Префиксы области диска (как у синхронизации прайсов). */
   prefixes?: readonly string[] | undefined;
+  /**
+   * Сверка моделью для спорного слабого совпадения (одно слово названия): модель выбирает номер
+   * из кандидатов кода или отвечает 0, ответ проверяет код (`parseSupplierChoice`). Не задана -
+   * такие файлы остаются со строкой «спорно».
+   */
+  judge?: PriceFileSupplierJudge | undefined;
+  /** Предел вызовов сверки за проход. */
+  judgeMaxCalls?: number | undefined;
   log?: ((event: string, fields?: Record<string, string | number | boolean>) => void) | undefined;
 }
 
@@ -83,11 +102,27 @@ export interface PortfolioLine {
   supplier: string;
   path: string;
   size: number | undefined;
-  action: 'upload' | 'uploaded' | 'present' | 'too_large' | 'foreign_field' | 'read_failed';
+  action:
+    | 'upload'
+    | 'uploaded'
+    | 'present'
+    | 'too_large'
+    | 'foreign_field'
+    | 'read_failed'
+    | 'rejected'
+    | 'no_supplier'
+    | 'ambiguous';
+  /** Причина для таблицы сухого прогона (у отказов - почему файл не взят). */
+  reason?: string | undefined;
 }
 
 export interface PortfolioSyncResult {
+  /** Файлы, прошедшие отбор. */
   candidates: number;
+  /** PDF и презентации, не прошедшие отбор (строки `rejected`). */
+  rejected: number;
+  /** Файлы без карточки или со спорной карточкой (последние - `ambiguous`). */
+  ambiguous: number;
   noSupplier: number;
   alreadyDone: number;
   uploaded: number;
@@ -99,47 +134,24 @@ const extensionOf = (name: string): string => {
   const dot = name.lastIndexOf('.');
   return dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
 };
-const baseOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+export const baseOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 
-/** Презентация или каталог по расширению и словам имени; прайс и секреты - нет. */
+/** Файл берётся в портфолио по имени и папкам (копии и годы - `selectPortfolioFiles`). */
 export function isPortfolioFile(path: string): boolean {
-  if (isSecretFilePath(path)) return false;
-  const name = baseOf(path);
-  const ext = extensionOf(name);
-  const words = NAME_WORDS_RE.test(name);
-  if (PRICE_WORDS_RE.test(name) && !words) return false;
-  if (PRESENTATION_EXTS.has(ext)) return true;
-  return WORD_EXTS.has(ext) && words;
+  return portfolioFileVerdict(path).take;
 }
 
-const tokensKey = (text: string): string => nameTokens(text).join(' ');
-
 /**
- * Единственная карточка, названная папкой: точное совпадение ядра названия либо слова папки (не
- * короче 4 знаков) целиком входят в название ровно одной карточки. Иначе - `null`.
+ * Единственная карточка, названная папками пути или именем файла; иначе `null` (нет карточки
+ * или их несколько). Правило - `matchPortfolioSupplier`.
  */
-export function matchSupplierByFolders(
+export function matchSupplierByFolders<T extends MatchCard>(
   path: string,
   prefixes: readonly string[],
-  suppliers: readonly Supplier[],
-): Supplier | null {
-  for (const folder of supplierFolderCandidates(path, prefixes)) {
-    const key = tokensKey(folder);
-    if (key === '') continue;
-    const exact = suppliers.filter((item) => tokensKey(item.name) === key);
-    if (exact.length === 1) return exact[0] ?? null;
-    if (exact.length > 1) return null;
-    const words = nameTokens(folder);
-    const long = words.filter((word) => word.length >= MIN_FOLDER_WORD_CHARS);
-    if (long.length === 0 || long.length !== words.length) continue;
-    const part = suppliers.filter((item) => {
-      const have = new Set(nameTokens(item.name));
-      return words.every((word) => have.has(word));
-    });
-    if (part.length === 1) return part[0] ?? null;
-    if (part.length > 1) return null;
-  }
-  return null;
+  suppliers: readonly T[],
+): T | null {
+  const found = matchPortfolioSupplier(path, prefixes, buildPortfolioCardIndex(suppliers));
+  return found.kind === 'match' ? found.supplier : null;
 }
 
 const cleanName = (text: string): string => text.replace(/\s+/gu, ' ').trim();
@@ -169,9 +181,10 @@ export function materialDiskName(fileName: string, tag: string): string {
   return `${short} (${tag})${ext === '' ? '' : `.${ext}`}`;
 }
 
-const sha256Of = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+export const sha256Of = (bytes: Uint8Array): string =>
+  createHash('sha256').update(bytes).digest('hex');
 
-async function sizeOf(files: FileSource, path: string): Promise<number | undefined> {
+export async function sizeOf(files: FileSource, path: string): Promise<number | undefined> {
   if (files.openFile === undefined) return undefined;
   try {
     const handle = await files.openFile(path);
@@ -184,7 +197,7 @@ async function sizeOf(files: FileSource, path: string): Promise<number | undefin
 /** Ссылка записана в пустое поле или поле уже содержит эту ссылку; чужой текст - не трогаем. */
 type FieldState = 'empty' | 'ours' | 'foreign';
 
-function fieldState(value: string | undefined, link: string | null): FieldState {
+export function fieldState(value: string | undefined, link: string | null): FieldState {
   const text = (value ?? '').trim();
   if (text === '') return 'empty';
   // Своя запись: «Портфолио: <ссылка на папку>»; метка папки в ссылке одна и та же.
@@ -192,7 +205,7 @@ function fieldState(value: string | undefined, link: string | null): FieldState 
   return text.startsWith(`${PORTFOLIO_LABEL}:`) ? 'ours' : 'foreign';
 }
 
-async function writeLink(
+export async function writeLink(
   deps: PortfolioSyncDeps,
   supplierId: string,
   link: string,
@@ -220,22 +233,102 @@ async function writeLink(
   }
 }
 
-/** Файлы диска: кандидаты в портфолио без обращения к Диску Б24. */
+/**
+ * Слабое совпадение (одно слово названия): модель выбирает карточку из кандидатов кода, ответ
+ * проверяет код. Модели нет, предел исчерпан, сбой, «нет» или непригодный ответ - `null`.
+ */
+async function judgeWeak(
+  deps: PortfolioSyncDeps,
+  match: Extract<PortfolioMatch<MatchCard>, { kind: 'weak' }>,
+  entry: FileEntry,
+  budget: { calls: number; max: number },
+): Promise<MatchCard | null> {
+  const judge = deps.judge;
+  if (judge === undefined || budget.calls >= budget.max) return null;
+  budget.calls += 1;
+  let answer: string;
+  try {
+    answer = await judge.choose(
+      {
+        fileName: baseOf(entry.path),
+        name: match.text,
+        candidates: match.candidates.map((item) => item.name),
+      },
+      { signal: AbortSignal.timeout(JUDGE_TIMEOUT_MS) },
+    );
+  } catch {
+    deps.log?.('portfolio_disk_judge', { outcome: 'failed' });
+    return null;
+  }
+  const choice = parseSupplierChoice(answer, match.candidates.length);
+  deps.log?.('portfolio_disk_judge', { outcome: choice.kind, candidates: match.candidates.length });
+  return choice.kind === 'match' ? (match.candidates[choice.index] ?? null) : null;
+}
+
+/** Карточки с сайтами: список поставщиков не несёт сайт, его читают пачками. */
+async function cardsWithSites(
+  deps: PortfolioSyncDeps,
+  suppliers: readonly Supplier[],
+): Promise<MatchCard[]> {
+  const sites = new Map<string, string | undefined>();
+  for (let from = 0; from < suppliers.length; from += CARD_BATCH) {
+    const ids = suppliers.slice(from, from + CARD_BATCH).map((item) => item.id);
+    for (const card of await deps.suppliers.getCards(ids)) sites.set(card.id, card.website);
+  }
+  return suppliers.map((item) => ({ id: item.id, name: item.name, website: sites.get(item.id) }));
+}
+
+/** Файлы диска: кандидаты в портфолио без обращения к Диску Б24; отказы идут в строки. */
 async function candidatesOf(
   deps: PortfolioSyncDeps,
   suppliers: readonly Supplier[],
   result: PortfolioSyncResult,
 ): Promise<Array<{ entry: FileEntry; supplier: Supplier }>> {
   const prefixes = deps.prefixes ?? [];
+  const listed = (await deps.files.list()).filter((entry) => isCandidateExtension(entry.path));
+  const verdicts = selectPortfolioFiles(listed.map((entry) => entry.path));
+  const index = buildPortfolioCardIndex(await cardsWithSites(deps, suppliers));
+  const byId = new Map(suppliers.map((item) => [item.id, item]));
   const found: Array<{ entry: FileEntry; supplier: Supplier }> = [];
-  for (const entry of await deps.files.list()) {
-    if (!isPortfolioFile(entry.path)) continue;
-    result.candidates += 1;
-    const supplier = matchSupplierByFolders(entry.path, prefixes, suppliers);
-    if (supplier === null) {
-      result.noSupplier += 1;
+  const budget = { calls: 0, max: deps.judgeMaxCalls ?? DEFAULT_JUDGE_MAX_CALLS };
+  const reject = (
+    entry: FileEntry,
+    action: PortfolioLine['action'],
+    reason: string,
+    supplier = '',
+  ): void => {
+    result.lines.push({ supplier, path: entry.path, size: undefined, action, reason });
+  };
+  for (const entry of listed) {
+    const verdict = verdicts.get(entry.path);
+    if (verdict === undefined || !verdict.take) {
+      result.rejected += 1;
+      reject(entry, 'rejected', verdict?.take === false ? verdict.reason : 'не прошёл отбор');
       continue;
     }
+    result.candidates += 1;
+    const match = matchPortfolioSupplier(entry.path, prefixes, index);
+    if (match.kind === 'none') {
+      result.noSupplier += 1;
+      reject(entry, 'no_supplier', match.reason);
+      continue;
+    }
+    if (match.kind === 'ambiguous') {
+      result.noSupplier += 1;
+      result.ambiguous += 1;
+      reject(entry, 'ambiguous', match.reason);
+      continue;
+    }
+    const chosen =
+      match.kind === 'weak' ? await judgeWeak(deps, match, entry, budget) : match.supplier;
+    if (chosen === null) {
+      result.noSupplier += 1;
+      result.ambiguous += 1;
+      reject(entry, 'ambiguous', match.kind === 'weak' ? match.reason : '');
+      continue;
+    }
+    const supplier = byId.get(chosen.id);
+    if (supplier === undefined) continue;
     const mark = await readState(
       deps.state,
       PORTFOLIO_FILE_NAMESPACE,
@@ -251,7 +344,7 @@ async function candidatesOf(
   return found;
 }
 
-const stateKey = (entry: FileEntry): string =>
+export const stateKey = (entry: FileEntry): string =>
   createHash('sha256').update(JSON.stringify([entry.path, entry.hash])).digest('hex');
 
 /**
@@ -264,6 +357,8 @@ export async function runPortfolioSync(
 ): Promise<PortfolioSyncResult> {
   const result: PortfolioSyncResult = {
     candidates: 0,
+    rejected: 0,
+    ambiguous: 0,
     noSupplier: 0,
     alreadyDone: 0,
     uploaded: 0,

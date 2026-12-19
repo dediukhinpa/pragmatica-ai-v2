@@ -2193,6 +2193,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
     -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+    -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
     -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
     -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro" \
@@ -2475,6 +2476,9 @@ measure() {
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
+    -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro" \
+    -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro" \
+    -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
     -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
@@ -2486,6 +2490,8 @@ measure() {
     -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro" \
     -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro" \
     -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro" \
+    -v "$SRC/src/portfolio-match.ts:/app/project/src/portfolio-match.ts:ro" \
+    -v "$SRC/src/portfolio-select.ts:/app/project/src/portfolio-select.ts:ro" \
     -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
@@ -2583,6 +2589,8 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
   -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
+  -v "$SRC/src/kit/domain/supplier-registry.ts:/app/project/src/kit/domain/supplier-registry.ts:ro" \
+  -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
   -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
   -v "$SRC/src/kit/domain/lead-time.ts:/app/project/src/kit/domain/lead-time.ts:ro" \
   -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
@@ -2702,6 +2710,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
     -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+    -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
     -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
     -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro" \
@@ -2984,6 +2993,9 @@ measure() {
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
+    -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro" \
+    -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro" \
+    -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
     -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
@@ -2995,6 +3007,8 @@ measure() {
     -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro" \
     -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro" \
     -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro" \
+    -v "$SRC/src/portfolio-match.ts:/app/project/src/portfolio-match.ts:ro" \
+    -v "$SRC/src/portfolio-select.ts:/app/project/src/portfolio-select.ts:ro" \
     -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
@@ -3161,6 +3175,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
   -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+  -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
   -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro"
   -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro"
   -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro"
@@ -3443,6 +3458,9 @@ MOUNTS=(
   -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro"
   -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro"
+  -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro"
+  -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro"
+  -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro"
   -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro"
   -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro"
@@ -3454,6 +3472,8 @@ MOUNTS=(
   -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro"
   -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro"
   -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro"
+  -v "$SRC/src/portfolio-match.ts:/app/project/src/portfolio-match.ts:ro"
+  -v "$SRC/src/portfolio-select.ts:/app/project/src/portfolio-select.ts:ro"
   -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro"
 )
 measure before-9 "${EVAL[@]}"
@@ -3710,7 +3730,10 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
 
 ## Письма info@ в обзоре почты (разбор 18.12)
 
-Выключено по умолчанию: `SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true` (нужны
+Выключено по умолчанию (`SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED` передаётся app через
+`compose.project.yml` с .78). Патч 215 (.78) пишет в `.env` боя строку
+`SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true` по решению владельца; откат патча убирает её.
+Включение вручную: `SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true` (нужны
 `SUPPLIER_MAIL_PROPOSALS_ENABLED`, `INFO_MAILBOX_ENRICH_ADDRESS` и `CRM_SUPPLIERS_REPORT_THREAD_ID`:
 получатель - тот же личный тред руководителя закупок, что у отчёта CRM). Тот же проход раз в 3
 суток читает ящик info@ за последние 7 суток на момент прохода (`src/info-mail-reader.ts`: второй

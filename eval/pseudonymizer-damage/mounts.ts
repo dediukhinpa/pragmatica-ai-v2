@@ -37,6 +37,8 @@ export const PSEUDO_MEASURE_FILES: readonly string[] = [
   'src/kit/domain/shortlist.ts',
   'src/kit/domain/supplier-card-full.ts',
   'src/kit/domain/supplier-card.ts',
+  'src/kit/domain/marketplace-sites.ts',
+  'src/kit/domain/supplier-registry.ts',
 ];
 
 /** Корень проекта в образе app. */

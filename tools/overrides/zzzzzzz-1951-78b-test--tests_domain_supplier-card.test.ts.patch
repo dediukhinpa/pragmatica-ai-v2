@@ -1,0 +1,11 @@
+--- tests/domain/supplier-card.test.ts
++++ tests/domain/supplier-card.test.ts
+@@ -224,6 +224,8 @@
+       inn: '7707083893',
+       emails: ['a@b.ru', 'c@d.ru'],
+       name: 'металл торг',
++      // Все имена карточки (`supplierNameKeys`): здесь скобок нет, имя одно.
++      names: ['металл торг'],
+     });
+   });
+ 

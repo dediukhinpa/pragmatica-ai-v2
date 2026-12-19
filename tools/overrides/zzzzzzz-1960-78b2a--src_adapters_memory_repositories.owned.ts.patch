@@ -1,0 +1,48 @@
+--- src/adapters/memory/repositories.owned.ts
++++ src/adapters/memory/repositories.owned.ts
+@@ -317,27 +317,29 @@
+     return found;
+   }
+ 
+-  async moveSourceFile(from: string, to: string): Promise<number> {
++  async moveSourceFile(
++    supplierId: string,
++    fileHash: string,
++    from: string,
++    to: string,
++  ): Promise<number> {
+     if (from === to) return 0;
+     for (const items of this.bySupplier.values()) {
+       if (items.some((item) => item.sourceFile === to)) return 0;
+     }
++    const hashKey = `${supplierId}\u0000${from}`;
++    if (this.fileHashes.get(hashKey) !== fileHash) return 0;
+     let moved = 0;
+-    for (const [supplierId, items] of this.bySupplier) {
+-      this.bySupplier.set(
+-        supplierId,
+-        items.map((item) => {
+-          if (item.sourceFile !== from) return item;
+-          moved += 1;
+-          return { ...item, sourceFile: to };
+-        }),
+-      );
+-      const hash = this.fileHashes.get(`${supplierId}\u0000${from}`);
+-      if (hash !== undefined) {
+-        this.fileHashes.delete(`${supplierId}\u0000${from}`);
+-        this.fileHashes.set(`${supplierId}\u0000${to}`, hash);
+-      }
+-    }
++    this.bySupplier.set(
++      supplierId,
++      (this.bySupplier.get(supplierId) ?? []).map((item) => {
++        if (item.sourceFile !== from) return item;
++        moved += 1;
++        return { ...item, sourceFile: to };
++      }),
++    );
++    this.fileHashes.delete(hashKey);
++    this.fileHashes.set(`${supplierId}\u0000${to}`, fileHash);
+     return moved;
+   }
+ 

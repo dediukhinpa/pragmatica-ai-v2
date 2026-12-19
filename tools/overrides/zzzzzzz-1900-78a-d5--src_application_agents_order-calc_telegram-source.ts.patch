@@ -1,0 +1,19 @@
+--- src/application/agents/order-calc/telegram-source.ts
++++ src/application/agents/order-calc/telegram-source.ts
+@@ -19,6 +19,7 @@
+ import type { OrderCalcDeps } from './deps';
+ import { filterRelevantPrices, type PriceRowsOfItem } from './price-relevance';
+ import { saveSourceResult } from './state';
++import { withAccuracy } from './request-criteria-update';
+ import { linkChannelCards } from '../../channel-cards';
+ import { leadTimeOrUndefined } from '../../../domain/lead-time';
+ import { codeOf, webPricesFields, withTimeout } from './web-enrichment';
+@@ -531,7 +532,7 @@
+     source: 'telegram',
+     status: 'ok',
+     ...(reason === undefined ? {} : { reason }),
+-    candidates,
++    candidates: withAccuracy(request, candidates),
+   };
+ }
+ 
