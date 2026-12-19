@@ -65,7 +65,9 @@ async function counters(entries: readonly ShortlistEntry[]) {
 describe('склады по близкой категории: бюджет обращений', () => {
   const before = [
     ...Array.from({ length: RANKED_WITH_PRICE }, (_, i) => priced(i)),
-    ...Array.from({ length: SHOWN - RANKED_WITH_PRICE }, (_, i) => rowless(i, `Без категории ${i}`)),
+    ...Array.from({ length: SHOWN - RANKED_WITH_PRICE }, (_, i) =>
+      rowless(i, `Без категории ${i}`),
+    ),
   ];
   const after = [
     ...Array.from({ length: RANKED_WITH_PRICE }, (_, i) => priced(i)),
@@ -77,7 +79,6 @@ describe('склады по близкой категории: бюджет об
   test('те же десять строк: обращений столько же и не больше предела на строку', async () => {
     const one = await counters(before);
     const two = await counters(after);
-    console.log('COUNTERS', JSON.stringify({ before: one.searches, after: two.searches, readsBefore: one.reads, readsAfter: two.reads }));
     expect(two.searches).toBe(one.searches);
     expect(two.searches).toBeLessThanOrEqual(SHOWN * SITE_SEARCHES_PER_SUPPLIER);
     expect(two.reads).toBe(one.reads);

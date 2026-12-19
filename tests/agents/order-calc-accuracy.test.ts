@@ -92,3 +92,46 @@ describe('withAccuracy', () => {
     expect(withAccuracy(request(criteria), [two])[0]?.accuracy).toBe(0);
   });
 });
+
+/** Ревью .78, п.1: цена без определимой позиции и позиция без критериев - не «точно». */
+describe('withAccuracy: позиция находки неизвестна', () => {
+  const two = (second: PurchaseRequest['items'][number]['criteria']): PurchaseRequest =>
+    ({
+      id: 'r2',
+      items: [
+        { name: 'термокружка', unit: 'шт', criteria: { colors: ['чёрный'], maxPrice: 300 } },
+        { name: 'блокнот', unit: 'шт', ...(second === undefined ? {} : { criteria: second }) },
+      ],
+    }) as unknown as PurchaseRequest;
+  const web = (amount: number, item?: string): SupplierCandidate => ({
+    name: 'сайт',
+    reference: 'https://site.test',
+    score: 0.5,
+    webPrices: [{ ...(item === undefined ? {} : { item }), amount, currency: 'RUB' }],
+  });
+
+  test('пустое название позиции при нескольких позициях - неизвестно, не точно', () => {
+    const [found] = withAccuracy(two({ maxPrice: 300 }), [web(200)]);
+    expect(found?.accuracy).toBe(1);
+  });
+
+  test('цена выше бюджета каждой позиции при неизвестной позиции - конфликт', () => {
+    const [found] = withAccuracy(two({ maxPrice: 300 }), [web(5000)]);
+    expect(found?.accuracy).toBe(2);
+  });
+
+  test('позиция без критериев в смешанной заявке - не точно', () => {
+    const [found] = withAccuracy(two(undefined), [web(100, 'блокнот')]);
+    expect(found?.accuracy).toBe(1);
+  });
+
+  test('позиция определена и критерии подтверждены - точно (прежнее поведение)', () => {
+    const [found] = withAccuracy(two({ maxPrice: 300 }), [
+      {
+        ...web(200, 'блокнот'),
+        webPrices: [{ item: 'блокнот', offer: 'Блокнот', amount: 200, currency: 'RUB' }],
+      },
+    ]);
+    expect(found?.accuracy).toBe(0);
+  });
+});

@@ -150,6 +150,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   seller_seal_removed: 'info',
   channel_cards: 'info',
   channel_cards_failed: 'warning',
+  web_site_cards: 'info',
+  web_site_cards_failed: 'warning',
   signature_block: 'info',
   signature_block_failed: 'warning',
   // Этап 8y: подписант нашей стороны назван сотрудником для одного договора (запись юрлица не

@@ -1,0 +1,63 @@
+--- src/application/agents/order-calc/request-criteria-update.ts
++++ src/application/agents/order-calc/request-criteria-update.ts
+@@ -58,14 +58,40 @@
+   request: PurchaseRequest,
+   name: string,
+ ): RequestCriteria | undefined {
++  return positionForItemName(request, name)?.criteria;
++}
++
++/** Позиция заявки по названию товара находки; не определена (пусто, несколько) - `undefined`. */
++export function positionForItemName(
++  request: PurchaseRequest,
++  name: string,
++): PurchaseRequest['items'][number] | undefined {
+   const wanted = name.trim().toLowerCase();
+   const exact = request.items.find((entry) => entry.name.trim().toLowerCase() === wanted);
+-  if (exact !== undefined) return exact.criteria;
+-  if (request.items.length === 1) return request.items[0]?.criteria;
++  if (exact !== undefined) return exact;
++  if (request.items.length === 1) return request.items[0];
+   const related = request.items.filter(
+     (item) => sharesProductWord(item.name, name) || sharesProductWord(name, item.name),
+   );
+-  return related.length === 1 ? related[0]?.criteria : undefined;
++  return related.length === 1 ? related[0] : undefined;
++}
++
++/**
++ * Точность цены, чью позицию заявки определить нельзя (пустое название, несколько позиций) или
++ * у позиции нет критериев в заявке, где они у других есть: «неизвестно», а не «точно». Цена выше
++ * любого названного в заявке бюджета - конфликт при любой позиции.
++ */
++function undeterminedAccuracy(
++  request: PurchaseRequest,
++  sample: Parameters<typeof sampleAccuracy>[1],
++): CandidateAccuracy {
++  const budgets = request.items.flatMap((item) => item.criteria?.maxPrice ?? []);
++  const everyBudgeted = budgets.length === request.items.length && budgets.length > 0;
++  if (everyBudgeted) {
++    const widest = sampleAccuracy({ maxPrice: Math.max(...budgets) }, sample);
++    if (widest.rank === ACCURACY_RANKS.conflict) return widest;
++  }
++  return { rank: ACCURACY_RANKS.unknown };
+ }
+ 
+ /** Цена кандидата в виде для оценки точности: товар, цена, ступени, признаки неточности. */
+@@ -114,9 +140,13 @@
+         : [{ amount: candidate.webPrice.amount, currency: candidate.webPrice.currency }]),
+     ];
+     const byPrice = samples
+-      .map((price) =>
+-        sampleAccuracy(criteriaForItemName(request, price.item ?? ''), accuracySampleOf(price)),
+-      )
++      .map((price) => {
++        const sample = accuracySampleOf(price);
++        const criteria = positionForItemName(request, price.item ?? '')?.criteria;
++        return criteria === undefined
++          ? undeterminedAccuracy(request, sample)
++          : sampleAccuracy(criteria, sample);
++      })
+       .reduce<CandidateAccuracy | undefined>(
+         (best, next) => (best === undefined ? next : betterAccuracy(best, next)),
+         undefined,

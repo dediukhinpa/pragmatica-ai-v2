@@ -116,7 +116,7 @@ describe('шорт-лист: находка и карточка по домен�
     expect(await shownNames(deps)).toEqual([]);
   });
 
-  test('домен у двух карточек: находка остаётся отдельной строкой, карточки не добавлены', async () => {
+  test('домен у двух карточек: находка отдельной строкой, карточки не добавлены', async () => {
     const deps = await depsWithCards([
       { id: 'c1', name: 'Первая', website: 'darim.test' },
       { id: 'c2', name: 'Вторая', website: 'https://darim.test/' },
@@ -127,7 +127,8 @@ describe('шорт-лист: находка и карточка по домен�
 
   test('другой домен находки: карточка не причастна', async () => {
     const deps = await depsWithCards([{ id: 'c1', name: 'Дарим', website: 'darim.test' }]);
-    await saveSourceResult(deps, REQUEST_ID, webResult([{ ...FOUND, reference: 'https://x.test/a' }]));
+    const other = { ...FOUND, reference: 'https://x.test/a' };
+    await saveSourceResult(deps, REQUEST_ID, webResult([other]));
     expect(await shownNames(deps)).toEqual(['darim.test'].map(() => 'darim.test'));
   });
 });

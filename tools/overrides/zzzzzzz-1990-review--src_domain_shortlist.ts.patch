@@ -1,0 +1,82 @@
+--- src/domain/shortlist.ts
++++ src/domain/shortlist.ts
+@@ -670,6 +670,9 @@
+   /** Лучшая точность среди кандидатов группы (`accuracy`); нет - критериев не было. */
+   accuracy: number | undefined;
+   accuracyGap: number | undefined;
++  /** Худшая точность находок группы с ценой и лучшая у находок без цены (`adoptAccuracy`). */
++  pricedAccuracy: GroupAccuracy | undefined;
++  plainAccuracy: GroupAccuracy | undefined;
+   rating: number | null | undefined;
+   ratingSource: RatingSource | undefined;
+   ratingRationale: string | undefined;
+@@ -779,6 +782,8 @@
+         goodsUnchecked: false,
+         accuracy: undefined,
+         accuracyGap: undefined,
++        pricedAccuracy: undefined,
++        plainAccuracy: undefined,
+         rating: undefined,
+         ratingSource: undefined,
+         ratingRationale: undefined,
+@@ -946,24 +951,47 @@
+   return entry.cardWebMarks?.includes(field) === true;
+ }
+ 
++/** Точность одной находки группы: ранг и расхождение объёма (нет - бесконечность). */
++interface GroupAccuracy {
++  rank: number;
++  gap: number;
++}
++
++/** Хуже ли `a`, чем `b`: больший ранг, при равном - большее расхождение. */
++function worseAccuracy(a: GroupAccuracy, b: GroupAccuracy): boolean {
++  return a.rank > b.rank || (a.rank === b.rank && a.gap > b.gap);
++}
++
+ /**
+- * Точность группы - лучшая из точностей её кандидатов: один поставщик, найденный и в базе, и в
+- * интернете, оценивается по той находке, что подтверждает критерии лучше. Кандидат без оценки
+- * (источник её не поставил) группу не портит и не улучшает.
++ * Точность группы привязана к тому, что строка показывает: цене. Если у группы есть кандидаты с
++ * ценой (прайс базы, страница сайта), строка берёт ХУДШУЮ из их точностей: показаны все эти
++ * цены, и «точной» строка не станет из-за одной чужой точной цены рядом с неточной (карточка с
++ * неточным товаром за 900 и точная страница её сайта за 300 - строка неточная). Кандидаты без
++ * цены (карточка без прайса) в счёт идут, только когда цен у группы нет: тогда берётся лучшая.
++ * Результат не зависит от порядка кандидатов. Без оценки (источник её не поставил) кандидат
++ * группу не меняет.
+  */
+ function adoptAccuracy(group: Group, candidate: SupplierCandidate): void {
+   if (candidate.accuracy === undefined) return;
+-  const known = group.accuracy;
+-  const knownGap = group.accuracyGap ?? Number.POSITIVE_INFINITY;
+-  const gap = candidate.accuracyGap ?? Number.POSITIVE_INFINITY;
+-  const better =
+-    known === undefined ||
+-    candidate.accuracy < known ||
+-    (candidate.accuracy === known && gap < knownGap);
+-  if (better) {
+-    group.accuracy = candidate.accuracy;
+-    group.accuracyGap = candidate.accuracyGap;
++  const next: GroupAccuracy = {
++    rank: candidate.accuracy,
++    gap: candidate.accuracyGap ?? Number.POSITIVE_INFINITY,
++  };
++  const priced =
++    (candidate.prices?.length ?? 0) > 0 ||
++    (candidate.webPrices?.length ?? 0) > 0 ||
++    candidate.webPrice !== undefined;
++  if (priced) {
++    const known = group.pricedAccuracy;
++    if (known === undefined || worseAccuracy(next, known)) group.pricedAccuracy = next;
++  } else {
++    const known = group.plainAccuracy;
++    if (known === undefined || worseAccuracy(known, next)) group.plainAccuracy = next;
+   }
++  const shown = group.pricedAccuracy ?? group.plainAccuracy;
++  if (shown === undefined) return;
++  group.accuracy = shown.rank;
++  group.accuracyGap = Number.isFinite(shown.gap) ? shown.gap : undefined;
+ }
+ 
+ /** Есть ли у группы хоть одна цена (прайс, страница сайта). */

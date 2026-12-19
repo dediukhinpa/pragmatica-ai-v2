@@ -41,7 +41,7 @@ const REPORT = 'zakupki/Отчетность ОЗ/Отчёт за квартал
 const PRICE = 'produkciya/Подарки/Студия Икс/Прайс 2026.xlsx';
 const SET_PRICE = 'zakupki/Наборы сувенирные/Набор Икс/Прайс набора.xlsx';
 const CERT = 'zakupki/Сертификаты  от поставщиков 2026/Сертификат Икс.pdf';
-const MAIL = 'mail:108:1586498789:223498';
+const MAIL = 'mail:1:1000000000:1';
 
 afterAll(() => {
   removeTempDirs();
