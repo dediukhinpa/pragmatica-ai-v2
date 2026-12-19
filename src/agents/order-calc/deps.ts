@@ -1,6 +1,7 @@
 import type { ShortlistEntry } from '../../kit/domain/shortlist';
 import type { OfferingRequest } from '../../kit/domain/shortlist-profile';
 import type { ContactRole, SupplierCard } from '../../kit/domain/supplier-card';
+import type { DiskFileSendDeps } from '../../disk-file-send';
 import type { SupplierCardsDeps } from '../suppliers/deps';
 import type { SupplierMailProposalsDeps } from '../suppliers/mail-proposal-store';
 import type { ShortlistCompareDeps } from './shortlist-compare';
@@ -161,6 +162,11 @@ export interface OrderCalcDeps extends HandoffCapable,
   diskFiles?: FileSource | undefined;
   /** Как называется диск в ответе сотруднику («K:»); нет - «K:». */
   diskLabel?: string | undefined;
+  /**
+   * Отправка найденных файлов диска в чат по кнопке или просьбе (.79): идентификаторы файлам,
+   * постоянные связи, проверка прав в момент нажатия. Нет - файлы остаются путём текстом.
+   */
+  diskFileLinks?: DiskFileSendDeps | undefined;
   /** Передача задач другим агентам; подключается только при включённом флаге. */
   handoff?: HandoffDeps | undefined;
   /** Синхронный вызов других агентов; подключается только при `AGENT_CALL_ENABLED`. */

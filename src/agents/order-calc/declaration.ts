@@ -21,6 +21,7 @@ import {
 import { INTAKE_PROMPT } from './intake';
 import { prepareSupplierRequestText } from './prepare-supplier-request-text';
 import { FIND_SUPPLIER_FILES_PROMPT, findSupplierFiles } from './find-supplier-files';
+import { SEND_DISK_FILE_PROMPT, sendDiskFile } from '../../disk-file-tool';
 import { SEARCH_DISK_CONTENT_PROMPT, searchDiskContent } from './search-disk-content';
 import {
   ORDER_CALC_DATA_SCRIPT_PROMPT,
@@ -168,7 +169,7 @@ export function createOrderCalcAgent(options: OrderCalcAgentOptions): AgentDecla
       (supplierCards === undefined ? '' : SUPPLIER_CARDS_PROMPT + SHORTLIST_CARDS_PROMPT) +
       (options.supplierExport === true ? SUPPLIER_EXPORT_PROMPT : '') +
       (options.supplierFiles === true
-        ? FIND_SUPPLIER_FILES_PROMPT + SEARCH_DISK_CONTENT_PROMPT
+        ? FIND_SUPPLIER_FILES_PROMPT + SEARCH_DISK_CONTENT_PROMPT + SEND_DISK_FILE_PROMPT
         : '') +
       (supplierCards?.businessCardPhoto === true && options.intake === true
         ? BUSINESS_CARD_PHOTO_PROMPT
@@ -228,7 +229,7 @@ export function createOrderCalcAgent(options: OrderCalcAgentOptions): AgentDecla
       ...(options.dataScript === true ? [runDataScript] : []),
       ...(supplierCards === undefined ? [] : [...supplierCardsTools(), sendShortlistCards]),
       ...(options.supplierExport === true ? supplierExportTools() : []),
-      ...(options.supplierFiles === true ? [findSupplierFiles, searchDiskContent] : []),
+      ...(options.supplierFiles === true ? [findSupplierFiles, searchDiskContent, sendDiskFile] : []),
       ...(options.supplierMailProposals === true ? [recordMailSupplierProposalDecision] : []),
       ...(options.shortlistPaging === true ? [showMoreSuppliers] : []),
       // Сотрудник называет заявку по названию, а не по id: подмена на id до выполнения.

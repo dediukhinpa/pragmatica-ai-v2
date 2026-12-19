@@ -1,0 +1,30 @@
+--- src/application/agents/order-calc/search-disk-content.ts
++++ src/application/agents/order-calc/search-disk-content.ts
+@@ -1,6 +1,7 @@
+ import { z } from 'zod';
+ import { defineTool, findExternalQueryRisks } from '@business-ai/core';
+ import { normalizeSupplierName } from '../../../domain/shortlist';
++import { withDiskFileIds } from '../../disk-file-tool';
+ import { isSecretFilePath, normalizeFileText } from '../../secret-file-guard';
+ import type { OrderCalcDeps } from './deps';
+ import { DEFAULT_DISK_LABEL, queryStems } from './find-supplier-files';
+@@ -53,6 +54,8 @@
+       /** Отрывок содержимого (цены, описание); у найденных по имени его нет. */
+       snippet: z.string().optional(),
+       found: z.enum(['content', 'name']),
++      /** Идентификатор для отправки файла в чат (.79); нет - отправка не поддерживается. */
++      fileId: z.string().optional(),
+     }),
+   ),
+ });
+@@ -198,8 +201,8 @@
+     'заявки.',
+   inputSchema,
+   outputSchema,
+-  async execute(input, deps) {
+-    return searchDiskContentOn(deps, input);
++  async execute(input, deps, context) {
++    return withDiskFileIds(await searchDiskContentOn(deps, input), deps, context);
+   },
+ });
+ 
