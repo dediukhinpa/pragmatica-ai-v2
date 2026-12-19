@@ -104,7 +104,7 @@ NO_PKG_DIRS=(deploy db stack/db deploy/db)
 # последний коммит ветки fix/pkg-215 (файлы deploy на бою после патча - его пакетные); после
 # слияния подставить prod (или дать --battle-rev). Суммы закреплены:
 # другая сумма - не тот бой. PLATFORM-VERSION - копия 1.3.4.
-BATTLE_FILES_REV="4570e90e75a49df12434f53e83d5ec0e05267888"
+BATTLE_FILES_REV="b2a01b551e21535e364f9ec0d6dc70f6ef0c4795"
 REFERENCE_SHA256=(
   "compose.yml=dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
   "compat.env=754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"
