@@ -420,7 +420,9 @@ export class MemoryPriceRepository implements PriceRepository {
       if (items.some((item) => item.sourceFile === to)) return 0;
     }
     const hashKey = `${supplierId}\u0000${from}`;
-    if (this.fileHashes.get(hashKey) !== fileHash) return 0;
+    // Как в Postgres: строки без хэша в ключе (дозаполнение путей) переносятся по хэшу вызывающего.
+    const own = this.fileHashes.get(hashKey);
+    if (own !== undefined && own !== fileHash) return 0;
     let moved = 0;
     this.bySupplier.set(
       supplierId,

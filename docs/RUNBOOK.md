@@ -2317,6 +2317,7 @@ measure() {
     -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
     -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
+    -v "$SRC/src/kit/domain/price-file-stream.ts:/app/project/src/kit/domain/price-file-stream.ts:ro" \
     -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
@@ -2841,6 +2842,7 @@ measure() {
     -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
     -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
+    -v "$SRC/src/kit/domain/price-file-stream.ts:/app/project/src/kit/domain/price-file-stream.ts:ro" \
     -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
@@ -3313,6 +3315,7 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro"
   -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro"
   -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro"
+  -v "$SRC/src/kit/domain/price-file-stream.ts:/app/project/src/kit/domain/price-file-stream.ts:ro"
   -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro"
   -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro"
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro"

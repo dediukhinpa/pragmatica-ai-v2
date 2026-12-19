@@ -165,6 +165,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/kit/domain/market-price.ts',
   'src/kit/domain/marketplace-sites.ts',
   'src/kit/domain/own-legal-entity.ts',
+  'src/kit/domain/price-file-stream.ts',
   'src/kit/domain/product-related.ts',
   'src/kit/domain/shortlist-compare.ts',
   'src/kit/domain/shortlist-web-details.ts',

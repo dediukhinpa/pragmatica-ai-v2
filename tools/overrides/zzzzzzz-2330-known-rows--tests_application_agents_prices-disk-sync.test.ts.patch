@@ -1,0 +1,32 @@
+--- tests/application/agents/prices-disk-sync.test.ts
++++ tests/application/agents/prices-disk-sync.test.ts
+@@ -1,3 +1,4 @@
++import { createHash } from 'node:crypto';
+ import { beforeEach, describe, expect, test } from 'bun:test';
+ import { MemoryFileSource, MemoryScheduler } from '@business-ai/adapters';
+ import {
+@@ -13,6 +14,8 @@
+ let counter = 0;
+ const ids: IdGenerator = { next: (prefix = 'id') => `${prefix}-${(counter += 1)}` };
+ const MTIME = 1_000;
++const OLD_TEXT = 'Наименование,Цена\nБолт,10';
++const OLD_DATE = '2026-10-01T00:00:00.000Z';
+ 
+ /** Синхронизация цен с диска ставит запуски агента только по изменённым прайсам. */
+ describe('runPriceDiskSync', () => {
+@@ -35,7 +38,14 @@
+     for (const name of ['Старый', 'Поставщик', 'Новый', 'Альфа', 'Бета', 'Ромашка']) {
+       await deps.suppliers.upsert({ id: `s-${name}`, name });
+     }
+-    put('Старый/прайс старый.csv', 'Наименование,Цена\nБолт,10');
++    put('Старый/прайс старый.csv', OLD_TEXT);
++    // Файл уже загружен (строки в базе с sha256 в ключе): известный и загруженный не ставится.
++    await deps.prices.saveImport(
++      's-Старый',
++      [{ supplierId: 's-Старый', productName: 'Болт', price: 10, currency: 'RUB', date: OLD_DATE }],
++      `price-import:s-Старый:${createHash('sha256').update(OLD_TEXT).digest('hex')}`,
++      { sourceFile: 'Старый/прайс старый.csv' },
++    );
+   });
+ 
+   test('первый запуск только запоминает диск, дальше - только изменённые прайсы', async () => {

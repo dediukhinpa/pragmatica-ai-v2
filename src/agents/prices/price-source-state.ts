@@ -286,9 +286,16 @@ export function healthyRoots(
   return { healthy, all };
 }
 
-/** Хэши файлов по путям из происхождения импортов (`prices:import-meta`, ключ `<карта>:<sha>`). */
-async function loadMetaHashes(deps: PricesDeps): Promise<Map<string, Set<string>>> {
-  const found = new Map<string, Set<string>>();
+/** Один импорт файла с диска из `prices:import-meta`: поставщик, sha256 файла и путь. */
+export interface DiskImportMeta {
+  supplierId: string;
+  fileHash: string;
+  fileName: string;
+}
+
+/** Импорты файлов с диска по происхождению импортов (ключ `<карта>:<sha>`, `<карта>` - поставщик). */
+export async function loadDiskImportMetas(deps: PricesDeps): Promise<DiskImportMeta[]> {
+  const found: DiskImportMeta[] = [];
   if (deps.state === undefined) return found;
   const entries = stateEntries(deps.state, IMPORT_META_NAMESPACE, {
     pageSize: META_PAGE,
@@ -297,11 +304,25 @@ async function loadMetaHashes(deps: PricesDeps): Promise<Map<string, Set<string>
   for await (const entry of entries) {
     const meta = importMetaSchema.safeParse(entry.value);
     if (!meta.success || meta.data.source !== 'disk' || meta.data.fileName === undefined) continue;
-    const hash = entry.key.slice(entry.key.lastIndexOf(':') + 1);
-    if (!SHA256_PATTERN.test(hash)) continue;
-    const set = found.get(meta.data.fileName) ?? new Set<string>();
-    set.add(hash);
-    found.set(meta.data.fileName, set);
+    const cut = entry.key.lastIndexOf(':');
+    const fileHash = entry.key.slice(cut + 1);
+    if (!SHA256_PATTERN.test(fileHash)) continue;
+    found.push({
+      supplierId: entry.key.slice(0, cut),
+      fileHash,
+      fileName: meta.data.fileName,
+    });
+  }
+  return found;
+}
+
+/** Хэши файлов по путям из происхождения импортов. */
+export async function loadMetaHashes(deps: PricesDeps): Promise<Map<string, Set<string>>> {
+  const found = new Map<string, Set<string>>();
+  for (const meta of await loadDiskImportMetas(deps)) {
+    const set = found.get(meta.fileName) ?? new Set<string>();
+    set.add(meta.fileHash);
+    found.set(meta.fileName, set);
   }
   return found;
 }
