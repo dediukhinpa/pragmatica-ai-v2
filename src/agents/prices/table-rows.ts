@@ -209,6 +209,8 @@ export interface TableRowParams {
   defaultCurrency: string;
   /** Дата цен (ISO), одна на весь импорт. */
   date: string;
+  /** Сегодня (ISO), если `date` - дата из названия файла: от неё считается «будущая» дата остатка. */
+  today?: string | undefined;
   /** Таблица в файле одна: общая фраза об НДС может стоять и под ценами. */
   soleTable?: boolean | undefined;
 }
@@ -1055,7 +1057,7 @@ export function parseTableRows(
   const vatSource = vatSourceOf(table, params, plan);
   let unclearVat = 0;
   // Дата цен - момент разбора: от него же считается «будущая» дата остатка.
-  const today = stockToday(new Date(params.date));
+  const today = stockToday(new Date(params.today ?? params.date));
   const last = Math.min(to, table.length);
   for (let rowIndex = Math.max(from, params.headerRows); rowIndex < last; rowIndex += 1) {
     const row = table[rowIndex] ?? [];

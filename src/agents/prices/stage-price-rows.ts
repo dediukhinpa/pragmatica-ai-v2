@@ -30,7 +30,7 @@ import {
 import { appendSourceCells, discardSourceCells } from './source-cells';
 
 export { stagingImportId } from './staging-source';
-import { sourceSizeOf, type PriceSource } from './price-sources';
+import { importPriceDate, sourceSizeOf, type PriceSource } from './price-sources';
 import {
   loadImportMeta,
   loadMail,
@@ -183,7 +183,8 @@ export const stagePriceRows = defineTool<StageInput, StageOutput, PricesDeps>({
         headerRows: input.headerRows,
         columns: input.columns,
         defaultCurrency: currencyCode,
-        date: deps.clock.now().toISOString(),
+        date: importPriceDate(source, deps.clock.now(), deps.businessTimeZone),
+        today: deps.clock.now().toISOString(),
         soleTable: parsed.tables.length === 1,
       },
       fromRow,

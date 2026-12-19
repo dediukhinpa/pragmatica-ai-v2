@@ -1,0 +1,25 @@
+--- src/application/agents/prices/script-import.ts
++++ src/application/agents/prices/script-import.ts
+@@ -14,7 +14,7 @@
+ import { SCRIPT_UNCONFIRMED_NAMESPACE, type PricesDeps } from './deps';
+ import { recordDiskSyncOutcome } from './disk-sync-outcome';
+ import { issuesToWarnings } from './import-checks';
+-import { assertSourceSupplier, type PriceSource } from './price-sources';
++import { assertSourceSupplier, importPriceDate, type PriceSource } from './price-sources';
+ import { recordSource, releaseUnattended, stagingImportId } from './staging-source';
+ import { TEXT_MAX_CHARS, parseScriptItems, toPriceItems, type ScriptPriceItem } from './script-price-items';
+ import { countSourceDataRows, collapseExactDuplicates, countSourceItemUnits, diffItems, reconcileScriptItems } from './script-reconcile';
+@@ -223,7 +223,12 @@
+   const valid = collapseExactDuplicates(parsedItems, stockReport);
+   const scriptSource = { tables: parsed.tables, names: parsed.tableNames, fileName: source.name };
+   const { items: confirmed, unconfirmed } = confirmScriptStock(
+-    toPriceItems(valid, { supplierId, date: deps.clock.now().toISOString(), stockReport }),
++    toPriceItems(valid, {
++      supplierId,
++      date: importPriceDate(source.price, deps.clock.now(), deps.businessTimeZone),
++      today: deps.clock.now().toISOString(),
++      stockReport,
++    }),
+     scriptSource,
+   );
+   const { items, unclear: unclearVat } = markScriptVat(confirmed, scriptSource);

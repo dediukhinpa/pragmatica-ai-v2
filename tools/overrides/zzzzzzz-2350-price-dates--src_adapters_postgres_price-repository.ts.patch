@@ -1,0 +1,20 @@
+--- src/adapters/postgres/price-repository.ts
++++ src/adapters/postgres/price-repository.ts
+@@ -773,13 +773,15 @@
+ 
+   /**
+    * Версия прайса поставщика: ключ и хэш импорта, файл-источник, число строк и последний id
+-   * (путь входит в версию: перенос файла меняет версию, и снимок других процессов сбрасывается). Один небольшой
++   * (путь и даты цен входят в версию: перенос файла и исправление дат меняют версию, и снимок других
++   * процессов сбрасывается). Один небольшой
+    * ответ вместо выгрузки всех строк; меняется при любой записи в прайс поставщика.
+    */
+   private async versionOf(supplierId: string): Promise<string> {
+     const rows = await this.db.query(
+       `SELECT import_key, import_hash, count(*)::text AS n, max(id)::text AS last_id,
+-              source_file, source_state
++              source_file, source_state, min(price_date)::text AS first_date,
++              max(price_date)::text AS last_date
+        FROM price_items WHERE supplier_id = $1
+        GROUP BY import_key, import_hash, source_file, source_state
+        ORDER BY import_key, import_hash, source_file, source_state`,

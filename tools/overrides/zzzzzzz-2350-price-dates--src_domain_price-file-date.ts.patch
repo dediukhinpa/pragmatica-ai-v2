@@ -1,0 +1,53 @@
+--- src/domain/price-file-date.ts
++++ src/domain/price-file-date.ts
+@@ -254,7 +254,10 @@
+ function scanFullDates(fileName: string): {
+   text: string;
+   best: PriceFileDate | null;
++  /** Все различные найденные даты (`гггг-мм-дд`, для месяца - его последний день). */
++  keys: Set<string>;
+ } {
++  const keys = new Set<string>();
+   let text = baseName(fileName).replace(VALIDITY_DEADLINE, (found) =>
+     MASK_CHAR.repeat(found.length),
+   );
+@@ -268,11 +271,38 @@
+       const start = match.index ?? 0;
+       masked += text.slice(cursor, start) + MASK_CHAR.repeat(match[0].length);
+       cursor = start + match[0].length;
++      keys.add(sortKey(found));
+       if (best === null || sortKey(found) > sortKey(best)) best = found;
+     }
+     text = masked + text.slice(cursor);
+   }
+-  return { text, best };
++  return { text, best, keys };
++}
++
++/** Время суток даты прайса из названия: полдень UTC, чтобы день не сдвигался поясом бизнеса. */
++const NAME_DATE_TIME = 'T12:00:00.000Z';
++
++/**
++ * Дата цен из названия файла для записи в `price_date` (ТЗ §7.1). Берётся только однозначная
++ * полная дата: месяц без дня - последний день месяца; нет даты, несколько разных дат (период,
++ * «с ... по ...»), запись без года (`06_12`, `13.10`) и дата позже сегодняшнего дня бизнеса -
++ * `null` (вызывающий берёт день загрузки).
++ *
++ * @param fileName Имя файла или путь.
++ * @param now Текущий момент.
++ * @param timeZone IANA-пояс бизнеса.
++ * @returns Момент ISO либо null.
++ */
++export function priceDateFromFileName(
++  fileName: string,
++  now: Date,
++  timeZone: string = DEFAULT_BUSINESS_TIMEZONE,
++): string | null {
++  const { keys } = scanFullDates(fileName);
++  const [only] = [...keys];
++  if (keys.size !== 1 || only === undefined) return null;
++  if (only > localDateKey(now, timeZone)) return null;
++  return `${only}${NAME_DATE_TIME}`;
+ }
+ 
+ /**
