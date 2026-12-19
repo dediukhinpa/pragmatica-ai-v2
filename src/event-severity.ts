@@ -348,6 +348,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Разбор 18.12: портфолио с диска К и письма info@ (выключены флагами).
   portfolio_disk_tick: 'info',
   portfolio_disk_sync: 'info',
+  portfolio_disk_fill: 'info',
+  portfolio_disk_judge: 'info',
   portfolio_disk_no_link: 'warning',
   mail_proposals_info_ignored: 'warning',
   supplier_mail_proposals_classify_failed: 'warning',

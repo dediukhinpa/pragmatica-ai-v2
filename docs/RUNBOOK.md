@@ -2486,6 +2486,9 @@ measure() {
     -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro" \
     -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro" \
     -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro" \
+    -v "$SRC/src/portfolio-folder-fill.ts:/app/project/src/portfolio-folder-fill.ts:ro" \
+    -v "$SRC/src/portfolio-match.ts:/app/project/src/portfolio-match.ts:ro" \
+    -v "$SRC/src/portfolio-select.ts:/app/project/src/portfolio-select.ts:ro" \
     -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
@@ -2995,6 +2998,9 @@ measure() {
     -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro" \
     -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro" \
     -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro" \
+    -v "$SRC/src/portfolio-folder-fill.ts:/app/project/src/portfolio-folder-fill.ts:ro" \
+    -v "$SRC/src/portfolio-match.ts:/app/project/src/portfolio-match.ts:ro" \
+    -v "$SRC/src/portfolio-select.ts:/app/project/src/portfolio-select.ts:ro" \
     -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
@@ -3454,6 +3460,9 @@ MOUNTS=(
   -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro"
   -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro"
   -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro"
+  -v "$SRC/src/portfolio-folder-fill.ts:/app/project/src/portfolio-folder-fill.ts:ro"
+  -v "$SRC/src/portfolio-match.ts:/app/project/src/portfolio-match.ts:ro"
+  -v "$SRC/src/portfolio-select.ts:/app/project/src/portfolio-select.ts:ro"
   -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro"
 )
 measure before-9 "${EVAL[@]}"
