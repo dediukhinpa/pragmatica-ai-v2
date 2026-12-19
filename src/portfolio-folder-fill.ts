@@ -55,6 +55,8 @@ export interface FolderFillOptions {
   maxUploads: number;
   /** Имена файлов папки, которые не грузятся (`--exclude-file`); каждое должно быть в папке. */
   exclude?: readonly string[] | undefined;
+  /** Не доверять отметке «загружен ранее»: сверить с Диском Б24 (файл там могли удалить). */
+  recheck?: boolean | undefined;
 }
 
 export interface FolderFillResult {
@@ -174,10 +176,13 @@ async function fillOnce(
   if (inDir.length === 0) return emptyResult('в папке нет файлов (проверьте путь от корня диска)');
   // Имя из списка, которого в папке нет, - ошибка до любой загрузки (опечатка не должна
   // молча превратиться в загрузку файла, который исключали).
+  // Имена сравниваются без различий регистра и формы записи Юникода (NFC): список набирали
+  // вручную, а имя на диске может быть записано иначе.
+  const nameKey = (name: string): string => name.normalize('NFC').toLowerCase();
   const names = (options.exclude ?? []).map((name) => name.trim()).filter((n) => n !== '');
-  const exclude = new Set(names);
-  const present = new Set(inDir.map((entry) => baseOf(entry.path)));
-  const missing = [...exclude].filter((name) => !present.has(name));
+  const exclude = new Set(names.map(nameKey));
+  const present = new Set(inDir.map((entry) => nameKey(baseOf(entry.path))));
+  const missing = names.filter((name) => !present.has(nameKey(name)));
   if (missing.length > 0) {
     return emptyResult(`в папке нет файлов из списка исключений: ${missing.join('; ')}`);
   }
@@ -208,7 +213,7 @@ async function fillOnce(
       });
       continue;
     }
-    if (exclude.has(name)) {
+    if (exclude.has(nameKey(name))) {
       result.excluded += 1;
       result.lines.push({
         path: entry.path,
@@ -220,7 +225,7 @@ async function fillOnce(
     }
     result.inFolder += 1;
     const mark = await readState(deps.state, PORTFOLIO_FILE_NAMESPACE, stateKey(entry), markSchema);
-    if (mark !== null && mark.supplierId === card.id) {
+    if (mark !== null && mark.supplierId === card.id && options.recheck !== true) {
       result.done += 1;
       result.lines.push({
         path: entry.path,
@@ -294,7 +299,8 @@ async function fillOnce(
       result.lines.push({ path: entry.path, size, action: 'failed', reason });
       continue;
     }
-    processed += 1;
+    // С проверкой Диска «уже на Диске» не считается загрузкой и лимит не тратит.
+    if (!present || options.recheck !== true) processed += 1;
     result.done += 1;
     result.doneNow += 1;
     result.lines.push({

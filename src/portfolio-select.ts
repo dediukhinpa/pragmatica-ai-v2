@@ -2,9 +2,12 @@ import { isSecretFilePath } from './secret-file-guard';
 
 /**
  * Отбор файлов диска К для портфолио поставщиков (разбор 19.12). Чистые функции, диск не
- * читается. Берётся любой PDF-каталог и презентация (слова «презентация/каталог» в имени не
- * нужны: «Аксессуары … Pro 2025», «Набор спецзаказов SET 2026», «Новинки …»), кроме служебных
- * документов: сертификатов, договоров и соглашений, прайсов, требований к макету, цветов,
+ * читается. Берётся презентация (pptx, ppt, key, odp) и PDF с признаком портфолио в имени файла
+ * или его папки (презентация, каталог, портфолио, коллекция, бренд, новинки и т. п.); PDF без
+ * признака - «спорно», в загрузку не идёт. Никогда не берутся документы учёта и личные
+ * (паспорт, реквизиты, счёт, акт, УПД, устав, доверенность, лицензия, контракт, оферта, резюме и
+ * т. п.), а также служебные документы: сертификатов, договоров и соглашений, прайсов,
+ * требований к макету, цветов,
  * отчётов, временных файлов Office, архивных папок. Копии и старые годы отбрасываются, если
  * рядом лежит оригинал или новая версия. Корни `zakupki` и `sait` не берутся вовсе: оттуда
  * файлы идут только отдельной командой по одной папке (решение владельца D6).
@@ -30,6 +33,34 @@ const LAYOUT_RE = /макет/iu;
 const COLOR_RE = /(?<![\p{L}])цвет(?:а|ов|ам|ами|ах)?(?![\p{L}])/iu;
 const REPORT_RE = /отчет|report/iu;
 const MANUAL_RE = /инструкц|manual/iu;
+/** Документы учёта и личные документы: в портфолио не берутся никогда. */
+const ACCOUNTING_RE = new RegExp(
+  [
+    'паспорт', 'снилс', 'реквизит', 'доверенност', 'свидетельств', 'егрюл', 'егрип', 'выписк',
+    'декларац', 'контракт', 'оферт', 'согласи', 'резюме', 'спецификац', 'устав', 'лиценз',
+    '(?<![\\p{L}])(?:инн|огрн|упд|акт|акты|сч[её]т|сч[её]та|сч[её]тов)(?![\\p{L}])',
+  ].join('|'),
+  'iu',
+);
+/** Те же документы по имени папки (без слов, часто встречающихся в названиях ассортимента). */
+const ACCOUNTING_FOLDER_RE = new RegExp(
+  [
+    'паспорт', 'снилс', 'реквизит', 'доверенност', 'свидетельств', 'егрюл', 'егрип', 'выписк',
+    'декларац', 'оферт', 'резюме', 'спецификац',
+  ].join('|'),
+  'iu',
+);
+/** Признаки портфолио в имени файла PDF или его папки. */
+const PORTFOLIO_SIGN_RE = new RegExp(
+  [
+    'презентац', 'presentation', 'каталог', 'catalog', 'портфолио', 'portfolio', 'коллекц',
+    'collection', 'lookbook', 'лукбук', 'бренд', 'brand', 'новинк', 'ассортимент', 'буклет',
+    'brochure', 'о компании', 'about',
+  ].join('|'),
+  'iu',
+);
+/** Презентации по самому расширению: файл - презентация, слова в имени не нужны. */
+const PRESENTATION_EXTS: ReadonlySet<string> = new Set(['pptx', 'ppt', 'key', 'odp']);
 const SERVICE_NAME_RE = /^(?:scan|скан|img|dsc|doc|image|photo)[\d _-]*$/iu;
 const ARCHIVE_RE = /архив|archive|устарев|(?<![\p{L}])(?:старые|старое|старый|old)(?![\p{L}])/iu;
 const COPY_RE = /(?<![\p{L}])(?:копия|copy)(?![\p{L}])|\(\d{1,2}\)\s*$/iu;
@@ -40,7 +71,9 @@ const DIGITS_RE = /\d+/gu;
 const NON_LETTER_RE = /[^\p{L}]+/gu;
 
 /** Решение по одному файлу. */
-export type FileVerdict = { take: true } | { take: false; reason: string };
+export type FileVerdict =
+  | { take: true }
+  | { take: false; reason: string; doubtful?: true | undefined };
 
 const normalizeText = (text: string): string => text.toLowerCase().replace(/ё/gu, 'е');
 const parts = (path: string): string[] =>
@@ -74,6 +107,7 @@ function fileNameReason(name: string): string | null {
   if (COLOR_RE.test(stem)) return 'цвета';
   if (REPORT_RE.test(stem)) return 'отчёт';
   if (MANUAL_RE.test(stem)) return 'инструкция';
+  if (ACCOUNTING_RE.test(stem)) return 'документ учёта или личный документ';
   if (SERVICE_NAME_RE.test(stem)) return 'служебное имя файла';
   const letters = stem.match(/\p{L}/gu)?.length ?? 0;
   if (letters < MIN_NAME_LETTERS) return 'в имени нет слов';
@@ -88,6 +122,7 @@ function folderReason(folder: string): string | null {
   if (CONTRACT_RE.test(text)) return 'папка договоров';
   if (REPORT_RE.test(text)) return 'папка отчётов';
   if (LAYOUT_RE.test(text)) return 'папка макетов';
+  if (ACCOUNTING_FOLDER_RE.test(text)) return 'папка документов учёта';
   return null;
 }
 
@@ -109,7 +144,12 @@ export function portfolioFileVerdict(path: string): FileVerdict {
     const byFolder = folderReason(folder);
     if (byFolder !== null) return { take: false, reason: byFolder };
   }
-  return { take: true };
+  // Презентация берётся по расширению; PDF - только с признаком портфолио в имени файла или
+  // его папки, неясное идёт в «спорно» и не загружается.
+  if (PRESENTATION_EXTS.has(extensionOf(name))) return { take: true };
+  const near = normalizeText(`${stemOf(name)} ${all.at(-2) ?? ''}`);
+  if (PORTFOLIO_SIGN_RE.test(near)) return { take: true };
+  return { take: false, doubtful: true, reason: 'спорно: PDF без признаков портфолио в имени' };
 }
 
 /** Версия файла для сравнения: год, затем месяц и день полной даты. */

@@ -57,6 +57,8 @@ const FOLDER_NAME_MAX_CHARS = 60;
 const DISK_NAME_FORBIDDEN = /[\\/:*?"<>|[\]]/gu;
 export const PORTFOLIO_ACTOR = 'supplier-portfolio-disk-sync';
 export const PORTFOLIO_FILE_NAMESPACE = 'suppliers:portfolio-disk-file.v1';
+/** Ответы сверки моделью по файлу: «нет» запоминается, пока файл и кандидаты те же. */
+export const PORTFOLIO_JUDGE_NAMESPACE = 'suppliers:portfolio-disk-judge.v1';
 /** Сколько вызовов сверки моделью за проход, если предел не задан. */
 const DEFAULT_JUDGE_MAX_CALLS = 20;
 /** Сколько ждать ответа модели на сверку одного файла. */
@@ -69,6 +71,12 @@ export const markSchema = z.object({
   at: z.string().min(1),
   supplierId: z.string().min(1),
   outcome: z.enum(['uploaded', 'present']),
+});
+
+const judgeMemoSchema = z.object({
+  at: z.string().min(1),
+  outcome: z.enum(['none', 'match']),
+  supplierId: z.string().min(1).optional(),
 });
 
 /** Зависимости шага. */
@@ -110,6 +118,7 @@ export interface PortfolioLine {
     | 'foreign_field'
     | 'read_failed'
     | 'rejected'
+    | 'doubtful'
     | 'no_supplier'
     | 'ambiguous';
   /** Причина для таблицы сухого прогона (у отказов - почему файл не взят). */
@@ -121,6 +130,8 @@ export interface PortfolioSyncResult {
   candidates: number;
   /** PDF и презентации, не прошедшие отбор (строки `rejected`). */
   rejected: number;
+  /** Файлы, по которым отбор не уверен («спорно», строки `doubtful`): не загружаются. */
+  doubtful: number;
   /** Файлы без карточки или со спорной карточкой (последние - `ambiguous`). */
   ambiguous: number;
   noSupplier: number;
@@ -202,7 +213,10 @@ export function fieldState(value: string | undefined, link: string | null): Fiel
   if (text === '') return 'empty';
   // Своя запись: «Портфолио: <ссылка на папку>»; метка папки в ссылке одна и та же.
   if (link !== null && text.includes(link)) return 'ours';
-  return text.startsWith(`${PORTFOLIO_LABEL}:`) ? 'ours' : 'foreign';
+  if (!text.startsWith(`${PORTFOLIO_LABEL}:`)) return 'foreign';
+  // «Портфолио: <другая ссылка>» вписал человек: она не наша, пока ссылка папки известна.
+  if (link !== null && /https?:\/\//iu.test(text)) return 'foreign';
+  return 'ours';
 }
 
 export async function writeLink(
@@ -242,9 +256,21 @@ async function judgeWeak(
   match: Extract<PortfolioMatch<MatchCard>, { kind: 'weak' }>,
   entry: FileEntry,
   budget: { calls: number; max: number },
+  remember: boolean,
 ): Promise<MatchCard | null> {
   const judge = deps.judge;
-  if (judge === undefined || budget.calls >= budget.max) return null;
+  if (judge === undefined) return null;
+  // Ответ уже был для этого файла и этого набора кандидатов - модель не зовётся.
+  const memoKey = createHash('sha256')
+    .update(JSON.stringify([entry.path, entry.hash, match.candidates.map((c) => c.id).sort()]))
+    .digest('hex');
+  const memo = await readState(deps.state, PORTFOLIO_JUDGE_NAMESPACE, memoKey, judgeMemoSchema);
+  if (memo !== null) {
+    return memo.outcome === 'match'
+      ? (match.candidates.find((item) => item.id === memo.supplierId) ?? null)
+      : null;
+  }
+  if (budget.calls >= budget.max) return null;
   budget.calls += 1;
   let answer: string;
   try {
@@ -262,7 +288,16 @@ async function judgeWeak(
   }
   const choice = parseSupplierChoice(answer, match.candidates.length);
   deps.log?.('portfolio_disk_judge', { outcome: choice.kind, candidates: match.candidates.length });
-  return choice.kind === 'match' ? (match.candidates[choice.index] ?? null) : null;
+  const chosen = choice.kind === 'match' ? (match.candidates[choice.index] ?? null) : null;
+  // В сухом прогоне состояние не пишется; сбой сети не запоминается (выше, до ответа).
+  if (remember) {
+    await writeState(deps.state, PORTFOLIO_JUDGE_NAMESPACE, memoKey, {
+      at: deps.clock.now().toISOString(),
+      outcome: chosen === null ? 'none' : 'match',
+      ...(chosen === null ? {} : { supplierId: chosen.id }),
+    });
+  }
+  return chosen;
 }
 
 /** Карточки с сайтами: список поставщиков не несёт сайт, его читают пачками. */
@@ -283,6 +318,8 @@ async function candidatesOf(
   deps: PortfolioSyncDeps,
   suppliers: readonly Supplier[],
   result: PortfolioSyncResult,
+  apply: boolean,
+  doneSuppliers: Set<string>,
 ): Promise<Array<{ entry: FileEntry; supplier: Supplier }>> {
   const prefixes = deps.prefixes ?? [];
   const listed = (await deps.files.list()).filter((entry) => isCandidateExtension(entry.path));
@@ -302,6 +339,11 @@ async function candidatesOf(
   for (const entry of listed) {
     const verdict = verdicts.get(entry.path);
     if (verdict === undefined || !verdict.take) {
+      if (verdict?.take === false && verdict.doubtful === true) {
+        result.doubtful += 1;
+        reject(entry, 'doubtful', verdict.reason);
+        continue;
+      }
       result.rejected += 1;
       reject(entry, 'rejected', verdict?.take === false ? verdict.reason : 'не прошёл отбор');
       continue;
@@ -320,7 +362,7 @@ async function candidatesOf(
       continue;
     }
     const chosen =
-      match.kind === 'weak' ? await judgeWeak(deps, match, entry, budget) : match.supplier;
+      match.kind === 'weak' ? await judgeWeak(deps, match, entry, budget, apply) : match.supplier;
     if (chosen === null) {
       result.noSupplier += 1;
       result.ambiguous += 1;
@@ -337,6 +379,8 @@ async function candidatesOf(
     );
     if (mark !== null) {
       result.alreadyDone += 1;
+      // Ссылка в поле могла не записаться в тот проход: дописывается следующим.
+      doneSuppliers.add(mark.supplierId);
       continue;
     }
     found.push({ entry, supplier });
@@ -358,6 +402,7 @@ export async function runPortfolioSync(
   const result: PortfolioSyncResult = {
     candidates: 0,
     rejected: 0,
+    doubtful: 0,
     ambiguous: 0,
     noSupplier: 0,
     alreadyDone: 0,
@@ -366,7 +411,8 @@ export async function runPortfolioSync(
     lines: [],
   };
   const suppliers = await listAllSuppliers(deps.suppliers);
-  const todo = await candidatesOf(deps, suppliers, result);
+  const doneBefore = new Set<string>();
+  const todo = await candidatesOf(deps, suppliers, result, options.apply, doneBefore);
   const linked = new Set<string>();
   let uploads = 0;
   for (const { entry, supplier } of todo) {
@@ -430,6 +476,8 @@ export async function runPortfolioSync(
       action: present ? 'present' : 'uploaded',
     });
   }
+  // Поставщики уже сделанных файлов с пустым полем: ссылка дописывается (если не записалась).
+  if (options.apply) for (const supplierId of doneBefore) linked.add(supplierId);
   for (const supplierId of linked) {
     const card = await deps.suppliers.getCard(supplierId);
     if (card === null) continue;

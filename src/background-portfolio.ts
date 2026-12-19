@@ -26,7 +26,15 @@ export interface PortfolioArgs {
   apply: boolean;
   limit: number;
   /** Режим папки: оба значения заданы вместе. */
-  folder?: { path: string; supplierId: string; excludeFile?: string | undefined } | undefined;
+  folder?:
+    | {
+        path: string;
+        supplierId: string;
+        excludeFile?: string | undefined;
+        /** Проверить на Диске Б24 и сделанные ранее файлы (удалённый там догружается). */
+        recheck: boolean;
+      }
+    | undefined;
 }
 
 export function parsePortfolioArgs(argv: readonly string[]): PortfolioArgs | { error: string } {
@@ -35,8 +43,10 @@ export function parsePortfolioArgs(argv: readonly string[]): PortfolioArgs | { e
   let folder: string | undefined;
   let supplier: string | undefined;
   let excludeFile: string | undefined;
+  let recheck = false;
   for (const arg of argv) {
     if (arg === '--apply') apply = true;
+    else if (arg === '--recheck') recheck = true;
     else if (arg.startsWith('--limit=')) {
       const value = Number(arg.slice('--limit='.length));
       if (!Number.isInteger(value) || value < 1) return { error: 'неверный --limit' };
@@ -45,6 +55,9 @@ export function parsePortfolioArgs(argv: readonly string[]): PortfolioArgs | { e
     else if (arg.startsWith('--supplier=')) supplier = arg.slice('--supplier='.length);
     else if (arg.startsWith('--exclude-file=')) excludeFile = arg.slice('--exclude-file='.length);
     else return { error: `неизвестный аргумент: ${arg}` };
+  }
+  if (recheck && (folder === undefined || supplier === undefined)) {
+    return { error: '--recheck работает только в режиме папки' };
   }
   if (excludeFile !== undefined && (folder === undefined || supplier === undefined)) {
     return { error: '--exclude-file работает только в режиме папки' };
@@ -61,7 +74,7 @@ export function parsePortfolioArgs(argv: readonly string[]): PortfolioArgs | { e
     return {
       apply,
       limit: limit ?? cap,
-      folder: { path: folder.trim(), supplierId: supplier.trim(), excludeFile },
+      folder: { path: folder.trim(), supplierId: supplier.trim(), excludeFile, recheck },
     };
   }
   return { apply, limit: limit ?? DEFAULT_APPLY_LIMIT };
@@ -75,6 +88,7 @@ const REASONS: Readonly<Record<PortfolioLine['action'], string>> = {
   foreign_field: 'в поле портфолио карточки чужой текст',
   read_failed: 'файл не прочитан',
   rejected: 'не прошёл отбор',
+  doubtful: 'спорно: нет признаков портфолио',
   no_supplier: 'нет карточки',
   ambiguous: 'спорно',
 };
@@ -131,6 +145,7 @@ export async function runPortfolioCommand(
       apply: args.apply,
       maxUploads: args.limit,
       exclude,
+      recheck: args.folder.recheck,
     });
     if (filled.error !== undefined) {
       print(filled.error);
@@ -161,7 +176,8 @@ export async function runPortfolioCommand(
   print('взят\tкарточка\tпричина\tпуть\tразмер');
   for (const line of result.lines) print(tableRow(line));
   print(
-    `кандидатов ${result.candidates}, не прошло отбор ${result.rejected}, без поставщика ` +
+    `кандидатов ${result.candidates}, не прошло отбор ${result.rejected} ` +
+      `(спорных ${result.doubtful}), без поставщика ` +
       `${result.noSupplier} (спорных ${result.ambiguous}), уже сделано ${result.alreadyDone}, ` +
       `загружено ${result.uploaded}, полей записано ${result.fieldWritten}`,
   );
