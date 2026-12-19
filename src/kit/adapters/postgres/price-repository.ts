@@ -765,10 +765,14 @@ export class PostgresPriceRepository implements PriceRepository {
     return this.db.transaction(async (tx) => {
       const taken = await tx.query('SELECT 1 FROM price_items WHERE source_file = $1 LIMIT 1', [to]);
       if (taken.length > 0) return 0;
-      // Только пара (поставщик, путь, sha256 из ключа импорта): чужие строки того же пути целы.
+      // Только пара (поставщик, путь) и либо sha256 из ключа импорта совпал, либо в ключе хэша нет
+      // (дозаполнение путей): тогда хэш подтвердил вызывающий по происхождению импорта. Строки того
+      // же пути с другим sha256 в ключе целы.
       const moved = await tx.query(
         `UPDATE price_items SET source_file = $3
-         WHERE supplier_id = $1 AND source_file = $2 AND split_part(import_key, ':', 3) = $4
+         WHERE supplier_id = $1 AND source_file = $2
+           AND (split_part(import_key, ':', 3) = $4
+                OR split_part(import_key, ':', 3) !~ '^[0-9a-f]{64}$')
          RETURNING id`,
         [supplierId, from, to, fileHash],
       );
@@ -797,13 +801,15 @@ export class PostgresPriceRepository implements PriceRepository {
 
   /**
    * Версия прайса поставщика: ключ и хэш импорта, файл-источник, число строк и последний id
-   * (путь входит в версию: перенос файла меняет версию, и снимок других процессов сбрасывается). Один небольшой
+   * (путь и даты цен входят в версию: перенос файла и исправление дат меняют версию, и снимок других
+   * процессов сбрасывается). Один небольшой
    * ответ вместо выгрузки всех строк; меняется при любой записи в прайс поставщика.
    */
   private async versionOf(supplierId: string): Promise<string> {
     const rows = await this.db.query(
       `SELECT import_key, import_hash, count(*)::text AS n, max(id)::text AS last_id,
-              source_file, source_state
+              source_file, source_state, min(price_date)::text AS first_date,
+              max(price_date)::text AS last_date
        FROM price_items WHERE supplier_id = $1
        GROUP BY import_key, import_hash, source_file, source_state
        ORDER BY import_key, import_hash, source_file, source_state`,

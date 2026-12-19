@@ -18,7 +18,7 @@ import { priceWriteVerdict } from '../../price-write-right';
 import { SCRIPT_UNCONFIRMED_NAMESPACE, type PricesDeps } from './deps';
 import { recordDiskSyncOutcome } from './disk-sync-outcome';
 import { issuesToWarnings } from './import-checks';
-import { assertSourceSupplier, type PriceSource } from './price-sources';
+import { assertSourceSupplier, importPriceDate, type PriceSource } from './price-sources';
 import { recordSource, releaseUnattended, stagingImportId } from './staging-source';
 import {
   TEXT_MAX_CHARS,
@@ -238,7 +238,12 @@ export async function stageScriptItems(
   const valid = collapseExactDuplicates(parsedItems, stockReport);
   const scriptSource = { tables: parsed.tables, names: parsed.tableNames, fileName: source.name };
   const { items: confirmed, unconfirmed } = confirmScriptStock(
-    toPriceItems(valid, { supplierId, date: deps.clock.now().toISOString(), stockReport }),
+    toPriceItems(valid, {
+      supplierId,
+      date: importPriceDate(source.price, deps.clock.now(), deps.businessTimeZone),
+      today: deps.clock.now().toISOString(),
+      stockReport,
+    }),
     scriptSource,
   );
   const { items, unclear: unclearVat } = markScriptVat(confirmed, scriptSource);

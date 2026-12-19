@@ -89,12 +89,36 @@ export function planSourceReplacement(
       replaceFiles.push(file);
     }
   }
+  // Строки без файла и в истории поставщика более новая версия потока: строки, вероятно, её, и
+  // старый файл их не стирает (D9: старый прайс не затирает новый). Тот же файл по sha256 - не версия.
+  if (hasNull && files.size === 0 && !sameFileProof && newerFile === null) {
+    newerFile = laterHistoryMate(wanted, incoming, history);
+  }
   // Происхождение строк без файла по умолчанию неизвестно - их не трогаем (этап 123: импорт
   // «мешков» стёр строки «сумок» того же поставщика). Замена только при положительном
   // доказательстве, и только если у поставщика нет других файлов.
   const replaceNull =
-    hasNull && files.size === 0 && nullRowsProvenIn(wanted, incoming, history, sameFileProof);
+    hasNull &&
+    files.size === 0 &&
+    newerFile === null &&
+    nullRowsProvenIn(wanted, incoming, history, sameFileProof);
   return { replaceFiles, replaceNull, newerFile };
+}
+
+/** Файл истории того же потока с датой позже даты входящего файла (обе даты в именах есть). */
+function laterHistoryMate(
+  wanted: PriceFileStream,
+  incoming: string,
+  history: readonly string[] | undefined,
+): string | null {
+  if (wanted.date === null) return null;
+  for (const file of history ?? []) {
+    if (file === incoming) continue;
+    const mate = priceFileStream(file);
+    if (mate.key !== wanted.key || mate.date === null) continue;
+    if (dateOrder(mate.date) > dateOrder(wanted.date)) return file;
+  }
+  return null;
 }
 
 /**

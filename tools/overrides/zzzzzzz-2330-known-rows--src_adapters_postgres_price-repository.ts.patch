@@ -1,0 +1,19 @@
+--- src/adapters/postgres/price-repository.ts
++++ src/adapters/postgres/price-repository.ts
+@@ -737,10 +737,14 @@
+     return this.db.transaction(async (tx) => {
+       const taken = await tx.query('SELECT 1 FROM price_items WHERE source_file = $1 LIMIT 1', [to]);
+       if (taken.length > 0) return 0;
+-      // Только пара (поставщик, путь, sha256 из ключа импорта): чужие строки того же пути целы.
++      // Только пара (поставщик, путь) и либо sha256 из ключа импорта совпал, либо в ключе хэша нет
++      // (дозаполнение путей): тогда хэш подтвердил вызывающий по происхождению импорта. Строки того
++      // же пути с другим sha256 в ключе целы.
+       const moved = await tx.query(
+         `UPDATE price_items SET source_file = $3
+-         WHERE supplier_id = $1 AND source_file = $2 AND split_part(import_key, ':', 3) = $4
++         WHERE supplier_id = $1 AND source_file = $2
++           AND (split_part(import_key, ':', 3) = $4
++                OR split_part(import_key, ':', 3) !~ '^[0-9a-f]{64}$')
+          RETURNING id`,
+         [supplierId, from, to, fileHash],
+       );

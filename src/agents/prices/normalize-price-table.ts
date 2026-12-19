@@ -12,7 +12,12 @@ import type { PricesDeps } from './deps';
 import type { MailAccess } from './price-state';
 import { parseSource } from './parse-cache';
 import { hiddenTableWarnings } from './sheet-tables';
-import { assertSourceSupplier, openPriceSource, type PriceSource } from './price-sources';
+import {
+  assertSourceSupplier,
+  importPriceDate,
+  openPriceSource,
+  type PriceSource,
+} from './price-sources';
 import {
   currencyMismatchWarning,
   parseTableRows,
@@ -190,7 +195,8 @@ export async function parsePriceTable(
     headerRows: input.headerRows,
     columns: input.columns,
     defaultCurrency: currency.kind === 'ok' ? currency.currency : currency.header,
-    date: deps.clock.now().toISOString(),
+    date: importPriceDate(source, deps.clock.now(), deps.businessTimeZone),
+    today: deps.clock.now().toISOString(),
     soleTable: parsed.tables.length === 1,
   });
   const currencyConflict =

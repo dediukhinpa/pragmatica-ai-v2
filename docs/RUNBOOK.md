@@ -2185,6 +2185,12 @@ measure() {
     -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
     -v "$SRC/src/agents/order-calc/find-supplier-files.ts:/app/project/src/agents/order-calc/find-supplier-files.ts:ro" \
     -v "$SRC/src/agents/order-calc/search-disk-content.ts:/app/project/src/agents/order-calc/search-disk-content.ts:ro" \
+    -v "$SRC/src/agents/prices/normalize-price-table.ts:/app/project/src/agents/prices/normalize-price-table.ts:ro" \
+    -v "$SRC/src/agents/prices/script-import.ts:/app/project/src/agents/prices/script-import.ts:ro" \
+    -v "$SRC/src/agents/prices/script-price-items.ts:/app/project/src/agents/prices/script-price-items.ts:ro" \
+    -v "$SRC/src/agents/prices/stage-price-rows.ts:/app/project/src/agents/prices/stage-price-rows.ts:ro" \
+    -v "$SRC/src/agents/prices/table-rows.ts:/app/project/src/agents/prices/table-rows.ts:ro" \
+    -v "$SRC/src/kit/domain/price-file-date.ts:/app/project/src/kit/domain/price-file-date.ts:ro" \
     -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
     -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
@@ -2317,6 +2323,7 @@ measure() {
     -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
     -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
+    -v "$SRC/src/kit/domain/price-file-stream.ts:/app/project/src/kit/domain/price-file-stream.ts:ro" \
     -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
@@ -2601,6 +2608,7 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
   -v "$SRC/src/kit/domain/lead-time.ts:/app/project/src/kit/domain/lead-time.ts:ro" \
   -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
+  -v "$SRC/src/kit/domain/price-file-date.ts:/app/project/src/kit/domain/price-file-date.ts:ro" \
   -v "$SRC/src/kit/domain/models.ts:/app/project/src/kit/domain/models.ts:ro" \
   -v "$SRC/src/kit/domain/request-supply-kind.ts:/app/project/src/kit/domain/request-supply-kind.ts:ro" \
   -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
@@ -2709,6 +2717,12 @@ measure() {
     -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
     -v "$SRC/src/agents/order-calc/find-supplier-files.ts:/app/project/src/agents/order-calc/find-supplier-files.ts:ro" \
     -v "$SRC/src/agents/order-calc/search-disk-content.ts:/app/project/src/agents/order-calc/search-disk-content.ts:ro" \
+    -v "$SRC/src/agents/prices/normalize-price-table.ts:/app/project/src/agents/prices/normalize-price-table.ts:ro" \
+    -v "$SRC/src/agents/prices/script-import.ts:/app/project/src/agents/prices/script-import.ts:ro" \
+    -v "$SRC/src/agents/prices/script-price-items.ts:/app/project/src/agents/prices/script-price-items.ts:ro" \
+    -v "$SRC/src/agents/prices/stage-price-rows.ts:/app/project/src/agents/prices/stage-price-rows.ts:ro" \
+    -v "$SRC/src/agents/prices/table-rows.ts:/app/project/src/agents/prices/table-rows.ts:ro" \
+    -v "$SRC/src/kit/domain/price-file-date.ts:/app/project/src/kit/domain/price-file-date.ts:ro" \
     -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
     -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
@@ -2841,6 +2855,7 @@ measure() {
     -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
     -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
     -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro" \
+    -v "$SRC/src/kit/domain/price-file-stream.ts:/app/project/src/kit/domain/price-file-stream.ts:ro" \
     -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
@@ -3181,6 +3196,12 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
   -v "$SRC/src/agents/order-calc/find-supplier-files.ts:/app/project/src/agents/order-calc/find-supplier-files.ts:ro" \
   -v "$SRC/src/agents/order-calc/search-disk-content.ts:/app/project/src/agents/order-calc/search-disk-content.ts:ro" \
+  -v "$SRC/src/agents/prices/normalize-price-table.ts:/app/project/src/agents/prices/normalize-price-table.ts:ro"
+  -v "$SRC/src/agents/prices/script-import.ts:/app/project/src/agents/prices/script-import.ts:ro"
+  -v "$SRC/src/agents/prices/script-price-items.ts:/app/project/src/agents/prices/script-price-items.ts:ro"
+  -v "$SRC/src/agents/prices/stage-price-rows.ts:/app/project/src/agents/prices/stage-price-rows.ts:ro"
+  -v "$SRC/src/agents/prices/table-rows.ts:/app/project/src/agents/prices/table-rows.ts:ro"
+  -v "$SRC/src/kit/domain/price-file-date.ts:/app/project/src/kit/domain/price-file-date.ts:ro"
   -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
   -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
   -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
@@ -3313,6 +3334,7 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro"
   -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro"
   -v "$SRC/src/kit/domain/own-legal-entity.ts:/app/project/src/kit/domain/own-legal-entity.ts:ro"
+  -v "$SRC/src/kit/domain/price-file-stream.ts:/app/project/src/kit/domain/price-file-stream.ts:ro"
   -v "$SRC/src/kit/domain/product-related.ts:/app/project/src/kit/domain/product-related.ts:ro"
   -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro"
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro"

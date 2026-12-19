@@ -1,0 +1,21 @@
+--- src/application/agents/prices/stage-price-rows.ts
++++ src/application/agents/prices/stage-price-rows.ts
+@@ -18,7 +18,7 @@
+ import { appendSourceCells, discardSourceCells } from './source-cells';
+ 
+ export { stagingImportId } from './staging-source';
+-import { sourceSizeOf, type PriceSource } from './price-sources';
++import { importPriceDate, sourceSizeOf, type PriceSource } from './price-sources';
+ import { loadImportMeta, loadMail, parseMailPath, saveImportMeta, saveMail, type ImportMeta } from './price-state';
+ import { hiddenTableWarnings } from './sheet-tables';
+ import { countDataRows, currencyMismatchWarning, parseTableRows, resolveTableCurrency, tierWarnings } from './table-rows';
+@@ -158,7 +158,8 @@
+         headerRows: input.headerRows,
+         columns: input.columns,
+         defaultCurrency: currencyCode,
+-        date: deps.clock.now().toISOString(),
++        date: importPriceDate(source, deps.clock.now(), deps.businessTimeZone),
++        today: deps.clock.now().toISOString(),
+         soleTable: parsed.tables.length === 1,
+       },
+       fromRow,

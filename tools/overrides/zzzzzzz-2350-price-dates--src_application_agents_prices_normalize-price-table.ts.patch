@@ -1,0 +1,26 @@
+--- src/application/agents/prices/normalize-price-table.ts
++++ src/application/agents/prices/normalize-price-table.ts
+@@ -8,7 +8,12 @@
+ import type { MailAccess } from './price-state';
+ import { parseSource } from './parse-cache';
+ import { hiddenTableWarnings } from './sheet-tables';
+-import { assertSourceSupplier, openPriceSource, type PriceSource } from './price-sources';
++import {
++  assertSourceSupplier,
++  importPriceDate,
++  openPriceSource,
++  type PriceSource,
++} from './price-sources';
+ import { currencyMismatchWarning, parseTableRows, resolveTableCurrency, tierWarnings, type ParsedRows } from './table-rows';
+ 
+ /** Номера столбцов (с нуля, как в markdown из readPriceFile). */
+@@ -180,7 +185,8 @@
+     headerRows: input.headerRows,
+     columns: input.columns,
+     defaultCurrency: currency.kind === 'ok' ? currency.currency : currency.header,
+-    date: deps.clock.now().toISOString(),
++    date: importPriceDate(source, deps.clock.now(), deps.businessTimeZone),
++    today: deps.clock.now().toISOString(),
+     soleTable: parsed.tables.length === 1,
+   });
+   const currencyConflict =

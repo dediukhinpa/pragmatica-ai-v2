@@ -1,0 +1,28 @@
+--- src/application/agents/prices/price-sources.ts
++++ src/application/agents/prices/price-sources.ts
+@@ -2,6 +2,7 @@
+ import { DomainError, INTAKE_HASH_CHARS, intakeFileName, isIntakePath } from '@business-ai/core';
+ import { bytesOfBase64 } from '@business-ai/core';
+ import { findEntry, readState, requirePort, stableHash } from '@business-ai/core';
++import { priceDateFromFileName } from '../../../domain/price-file-date';
+ import { fileRefOf, isFileRef } from './file-ref';
+ import { MAIL_FILE_NAMESPACE, type PricesDeps } from './deps';
+ import { loadMail, type MailAccess, mailFileKey, mailFileSchema, parseMailPath, requireState, type ImportMeta, type PriceSourceKind } from './price-state';
+@@ -323,3 +324,17 @@
+     },
+   };
+ }
++
++/**
++ * Дата цен импорта (`price_date`, ТЗ §7.1). Прайс с диска: дата из названия файла (см.
++ * `priceDateFromFileName`), если она однозначна; иначе и для писем, файлов чата и скриптов - момент
++ * загрузки. Столбца «дата цены» в строках файла разбор не знает: дата остатка к цене не относится.
++ */
++export function importPriceDate(
++  source: Pick<PriceSource, 'kind' | 'path'>,
++  now: Date,
++  timeZone?: string,
++): string {
++  if (source.kind !== 'disk') return now.toISOString();
++  return priceDateFromFileName(source.path, now, timeZone) ?? now.toISOString();
++}
