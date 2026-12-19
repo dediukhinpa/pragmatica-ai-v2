@@ -74,7 +74,11 @@ import { confirmRowKinds } from './row-kind-confirm';
 import { keepRelatedRows, kindVerdict, sharesProductWord } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
 import { cardFit } from '../../product-phrase';
-import { withClarifiedCriteria } from './request-criteria-update';
+import {
+  criteriaForItemName,
+  withAccuracy,
+  withClarifiedCriteria,
+} from './request-criteria-update';
 import {
   CRITERIA_FIT_RANK,
   rowCriteriaVerdict,
@@ -595,7 +599,16 @@ function withCriteria(
   if (criteria === undefined) return { rows: [...rows], allOverBudget: false };
   const judged = rows.map((entry) => ({
     entry,
-    verdict: rowCriteriaVerdict(criteria, { ...entry.row, price: lowestPriceOf(entry.row) }),
+    // Обычная цена и ступени передаются как есть: бюджет, который проходит только ступень
+    // тиража или суммы заказа, остаётся в строке с условием, а не считается точным.
+    verdict: rowCriteriaVerdict(criteria, {
+      productName: entry.row.productName,
+      sku: entry.row.sku,
+      price: entry.row.price,
+      currency: entry.row.currency,
+      tiers: entry.row.priceTiers,
+      tierBasis: entry.row.priceTierBasis,
+    }),
   }));
   const within = judged.filter(({ verdict }) => !verdict.overBudget);
   const allOverBudget = within.length === 0 && judged.length > 0;
@@ -609,9 +622,17 @@ function withCriteria(
     if (verdict.fit === 'confirmed' && budgetNote === undefined) {
       return { ...entry, fit: 'confirmed' };
     }
+    // Бюджет сходится только от тиража/суммы заказа, а товар тот же: строка остаётся с пометкой
+    // условия, оценка товара не меняется; она ниже строк без условия (место по `fit`).
+    if (!allOverBudget && verdict.fit === 'unknown' && verdict.note === verdict.budgetCondition) {
+      const reason = [entry.reason, verdict.note].filter(Boolean).join('; ');
+      return { ...entry, fit: 'unknown', reason };
+    }
     // Строка без названного цвета или объёма не «тот же товар»: идёт ниже подтверждённых как
     // «похожий» с пометкой, что уточнить (жалоба 1: «любые цвет и объём» выдавались как точные).
-    const reason = [entry.reason, verdict.note, budgetNote].filter(Boolean).join('; ');
+    const condition =
+      verdict.budgetCondition === verdict.note ? undefined : verdict.budgetCondition;
+    const reason = [entry.reason, verdict.note, condition, budgetNote].filter(Boolean).join('; ');
     return { ...entry, grade: 'analog', fit: allOverBudget ? 'conflict' : verdict.fit, reason };
   });
   return { rows: result, allOverBudget };
@@ -958,22 +979,6 @@ function requirementsForItem(request: PurchaseRequest, name: string): string | u
   return requirementsForModel(item?.requirements);
 }
 
-/**
- * Критерии позиции по запросу поиска. Запрос совпадает с названием позиции - её критерии. Свой
- * запрос модели («термокружка 700 мл чёрная») ищет позицию по общему слову-товару; позиция одна
- * - её критерии; несколько подходящих - критерии не применяются (ревью 18.12, п.2).
- */
-function criteriaForItemName(request: PurchaseRequest, name: string): RequestCriteria | undefined {
-  const wanted = name.trim().toLowerCase();
-  const exact = request.items.find((entry) => entry.name.trim().toLowerCase() === wanted);
-  if (exact !== undefined) return exact.criteria;
-  if (request.items.length === 1) return request.items[0]?.criteria;
-  const related = request.items.filter(
-    (item) => sharesProductWord(item.name, name) || sharesProductWord(name, item.name),
-  );
-  return related.length === 1 ? related[0]?.criteria : undefined;
-}
-
 /** Запросы поиска: переданный агентом либо названия позиций заявки. */
 function queriesOf(request: PurchaseRequest, input: SearchInput): string[] {
   const names = request.items.map((item) => item.name);
@@ -1127,9 +1132,15 @@ async function searchSource(
       throw new DomainError('validation_failed', 'Нет безопасного запроса для внешнего поиска.');
     }
     const found = await find(queries, request);
+    // Точность по критериям запроса (D5) ставится каждой находке по её данным, в любом источнике.
     result = Array.isArray(found)
-      ? { source, status: 'ok', candidates: found }
-      : { source, status: 'ok', reason: found.reason, candidates: found.candidates };
+      ? { source, status: 'ok', candidates: withAccuracy(request, found) }
+      : {
+          source,
+          status: 'ok',
+          reason: found.reason,
+          candidates: withAccuracy(request, found.candidates),
+        };
   } catch (error) {
     const reason = failureReason(error);
     result = { source, status: 'unavailable', reason, candidates: [] };
