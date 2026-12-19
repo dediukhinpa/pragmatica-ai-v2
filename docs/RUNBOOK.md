@@ -2193,6 +2193,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
     -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+    -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
     -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
     -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro" \
@@ -2702,6 +2703,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
     -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+    -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
     -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
     -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro" \
@@ -3161,6 +3163,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
   -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+  -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
   -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro"
   -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro"
   -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro"

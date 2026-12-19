@@ -27,6 +27,10 @@ import type { OrderCalcDeps } from '../agents/order-calc';
 import { createDocumentsAgent } from '../agents/documents/declaration';
 import { parseContractRegistryPath } from '../agents/documents/contract-registry';
 import { guardOutgoingFiles } from '../outgoing-guard';
+import {
+  closeFilesForSupplierSearch,
+  closeKnowledgeForSupplierSearch,
+} from '../supplier-search-closed';
 import { BitrixMaterialsDisk } from '../portfolio-disk';
 import {
   REPLY_FINAL_ONLY_PROMPT_RULE,
@@ -473,7 +477,9 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     requests: own.requests,
     suppliers: own.suppliers,
     prices: own.prices,
-    knowledge: own.knowledge,
+    // D10: договоры, реестры, отчётность и «Маркетинговый бонус» «Поиску поставщика» закрыты
+    // по пути (id и источник документа); агент договоров получает прежние источники.
+    knowledge: closeKnowledgeForSupplierSearch(own.knowledge),
     web: services.webSearch,
     webSearchLimiter,
     webFetchLimiter,
@@ -487,7 +493,9 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     managerThreadId,
     parser,
     // Задача 206: диск только для чтения; без флага инструмента нет, источник не нужен.
-    ...(project.SUPPLIER_FILES_ENABLED === 'true' ? { diskFiles: files.prices } : {}),
+    ...(project.SUPPLIER_FILES_ENABLED === 'true'
+      ? { diskFiles: closeFilesForSupplierSearch(files.prices) }
+      : {}),
     shortlistAttachEnabled: project.SHORTLIST_ATTACH_ENABLED === 'true',
     shortlistXlsxEnabled: project.SHORTLIST_XLSX_ENABLED === 'true',
     senderTrust: services.mailSenderTrust,
@@ -1392,11 +1400,17 @@ function declarationsOf(
   // patch-157 (.22): аргументы отправленной анкеты - для «отправь повторно» кодом.
   const withSiteBudget = (declaration: AgentDeclaration): AgentDeclaration =>
     declaration.id === SITE_EXPORT_AGENT_ID ? withSiteBudgetTools(declaration) : declaration;
+  // D10: файлы в карточке поставщика у «Поиска поставщика» - без закрытых папок и договоров;
+  // у остальных агентов список диска прежний.
+  const closedDisk = diskFiles === undefined ? undefined : closeFilesForSupplierSearch(diskFiles);
   const withDiskMaterials = (declaration: AgentDeclaration): AgentDeclaration =>
     diskFiles === undefined
       ? declaration
       : withSupplierDiskMaterials(declaration, {
-          source: diskFiles,
+          source:
+            declaration.id === ORDER_CALC_AGENT_ID && closedDisk !== undefined
+              ? closedDisk
+              : diskFiles,
           log: (event, fields) => services.log(event, fields),
         });
   const guardedTools = (declaration: AgentDeclaration): AgentDeclaration =>
