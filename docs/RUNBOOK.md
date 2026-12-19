@@ -3830,6 +3830,11 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
   диалог» (`allowedButtons`), поэтому флаг включается только на образе с патчем: без патча старт
   `app` падает с понятным текстом (`assertDiskFileButtonsSupported`), а не шлёт сообщение без
   кнопок. Выкатка «монтированиями» образ не пересобирает - патча в ней нет.
+- Пакет 216 (.79): включает `DISK_FILE_BUTTONS_ENABLED=true` и `PORTFOLIO_DISK_SYNC_ENABLED=true`
+  в `.env`; миграции `app/031` и `app/032` применяются ДО нового образа (копия базы перед ними).
+  Откат образа базу не откатывает: прежний образ работает на базе с миграциями; откат базы -
+  отдельно, `patch.sh --rollback-db` с `OWNER_CONFIRMED_DB_ROLLBACK=yes` (только на прежнем
+  образе). Подробности - `deploy/patch-216/OWNER-RUNBOOK.md`.
 - Новые файлы проекта в боевых монтированиях: `src/disk-file-send.ts`, `src/disk-file-tool.ts`,
   `src/adapters/disk-file-link-store.ts`, `src/adapters/employee-status-bitrix.ts`.
 
