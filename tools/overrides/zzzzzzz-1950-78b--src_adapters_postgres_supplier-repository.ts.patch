@@ -1,0 +1,47 @@
+--- src/adapters/postgres/supplier-repository.ts
++++ src/adapters/postgres/supplier-repository.ts
+@@ -559,7 +559,14 @@
+     const wanted = findDuplicateKeys(candidate);
+     // Для названия SQL берёт только предварительный отбор по самому длинному слову;
+     // точное сравнение нормализованных названий делает код (`normalizeSupplierName`).
+-    const token = [...wanted.name.split(' ')].sort((a, b) => b.length - a.length)[0] ?? '';
++    // Отбор по самому длинному слову каждого имени карточки (название и имена из скобок).
++    const tokens = [
++      ...new Set(
++        wanted.names
++          .map((name) => [...name.split(' ')].sort((a, b) => b.length - a.length)[0] ?? '')
++          .filter((token) => token !== ''),
++      ),
++    ];
+     const select = `SELECT s.id, s.name, s.inn, s.email,
+          COALESCE((SELECT jsonb_agg(lower(c.email)) FROM supplier_contacts c
+                    WHERE c.supplier_id = s.id AND c.email IS NOT NULL), '[]'::jsonb)::text
+@@ -579,16 +586,18 @@
+        ORDER BY s.name, s.id`,
+       [wanted.inn ?? null, jsonParam(wanted.emails), candidate.id ?? null],
+     );
+-    const nameRows =
+-      wanted.name === '' || token === ''
+-        ? []
+-        : await this.db.query(
+-            `${select}
+-             WHERE ${exclude(2)}
+-               AND replace(lower(s.name), 'ё', 'е') LIKE '%' || $1::text || '%'
+-             ORDER BY s.name, s.id LIMIT ${DUPLICATE_SCAN_LIMIT}`,
+-            [likeEscape(token), candidate.id ?? null],
+-          );
++    const nameRows: Awaited<ReturnType<typeof this.db.query>> = [];
++    for (const token of wanted.name === '' ? [] : tokens) {
++      nameRows.push(
++        ...(await this.db.query(
++          `${select}
++           WHERE ${exclude(2)}
++             AND replace(lower(s.name), 'ё', 'е') LIKE '%' || $1::text || '%'
++           ORDER BY s.name, s.id LIMIT ${DUPLICATE_SCAN_LIMIT}`,
++          [likeEscape(token), candidate.id ?? null],
++        )),
++      );
++    }
+     const matches = new Map<string, DuplicateMatch>();
+     const candidates = [
+       ...parseRows(duplicateRow, exactRows),

@@ -1,5 +1,6 @@
 import type { Supplier } from '../../kit/domain/models';
 import { supplierSearchName } from '../../kit/domain/price-draft-name';
+import { supplierNameAliases } from '../../kit/domain/shortlist';
 import { baseName } from '@business-ai/core';
 import {
   buildSupplierNameIndex,
@@ -129,11 +130,16 @@ export function priceFileSupplierName(path: string): string | null {
 export function exactNameMatches(name: string, suppliers: readonly Supplier[]): Supplier[] {
   const core = coreOf(name);
   if (core === '') return [];
-  const exact = suppliers.filter((item) => coreOf(item.name) === core);
+  // Имена карточки: название, часть вне скобок, имена в скобках (`supplierNameAliases`).
+  const hasCore = (item: Supplier): boolean =>
+    supplierNameAliases(item.name).some((alias) => coreOf(alias) === core);
+  const exact = suppliers.filter(hasCore);
   if (exact.length > 0) return exact;
   const compact = compactOf(name);
   if (compact.length < MIN_COMPACT_CHARS) return [];
-  return suppliers.filter((item) => compactOf(item.name) === compact);
+  return suppliers.filter((item) =>
+    supplierNameAliases(item.name).some((alias) => compactOf(alias) === compact),
+  );
 }
 
 /** Пары соседних букв строки (для коэффициента Дайса). */

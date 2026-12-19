@@ -333,6 +333,9 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/info-mail-reader.ts',
   'src/portfolio-disk-sync.ts',
   'src/portfolio-disk.ts',
+  'src/portfolio-folder-fill.ts',
+  'src/portfolio-match.ts',
+  'src/portfolio-select.ts',
   'src/supplier-kinds-backfill.ts',
 ];
 

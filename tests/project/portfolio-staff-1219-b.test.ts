@@ -1,0 +1,348 @@
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { MemoryFileSource } from '@business-ai/adapters';
+import { buildFullPricesDeps, encode, type FullPricesDeps } from '../agents/prices-support';
+import type { DiskEntry, MaterialsDisk, SupplierFolder } from '../../src/portfolio-disk';
+import {
+  PORTFOLIO_LABEL,
+  isPortfolioFile,
+  matchSupplierByFolders,
+  runPortfolioSync,
+  supplierFolderOf,
+} from '../../src/portfolio-disk-sync';
+import { runPortfolioFolderFill } from '../../src/portfolio-folder-fill';
+import { parsePortfolioArgs, runPortfolioCommand } from '../../src/background-portfolio';
+import { selectPortfolioFiles } from '../../src/portfolio-select';
+
+/**
+ * Поток 78-B (19.12): привязка папка -> карточка по общему правилу, отбор файлов, режим
+ * `portfolio-disk-fill --folder --supplier`. Только синтетические названия.
+ */
+
+const LINK_HOST = 'https://portal.test/disk/';
+const BYTES_PER_MB = 1024 * 1024;
+
+class FakeDisk implements MaterialsDisk {
+  readonly folders = new Map<string, Map<string, number>>();
+  uploads = 0;
+  async list(folder: SupplierFolder): Promise<DiskEntry[] | null> {
+    const files = this.folders.get(folder.tag);
+    if (files === undefined) return null;
+    return [...files].map(([name, size]) => ({ name, size, link: null }));
+  }
+  async upload(folder: SupplierFolder, name: string, bytes: Uint8Array): Promise<DiskEntry> {
+    const files = this.folders.get(folder.tag) ?? new Map<string, number>();
+    files.set(name, bytes.length);
+    this.folders.set(folder.tag, files);
+    this.uploads += 1;
+    return { name, size: bytes.length, link: null };
+  }
+  async link(folder: SupplierFolder): Promise<string | null> {
+    return this.folders.has(folder.tag) ? `${LINK_HOST}${folder.tag}` : null;
+  }
+}
+
+let deps: FullPricesDeps;
+let disk: FakeDisk;
+let seq = 0;
+const put = (path: string): void => {
+  seq += 1;
+  (deps.files as MemoryFileSource).put(path, encode(`содержимое ${seq}`), 1_000);
+};
+const syncDeps = () => ({
+  files: deps.files,
+  suppliers: deps.suppliers,
+  disk,
+  state: deps.state,
+  clock: deps.clock,
+});
+const sync = (apply: boolean) => runPortfolioSync(syncDeps(), { apply, maxUploads: 50 });
+const matchOf = async (path: string): Promise<string | null> => {
+  const list = await deps.suppliers.listPage(null, 100);
+  const cards = await deps.suppliers.getCards(list.map((item) => item.id));
+  const all = cards.map((card) => ({ id: card.id, name: card.name, website: card.website }));
+  return matchSupplierByFolders(path, [], all)?.id ?? null;
+};
+const addCard = async (id: string, name: string, website?: string): Promise<void> => {
+  await deps.suppliers.upsert({ id, name });
+  if (website === undefined) return;
+  const card = await deps.suppliers.getCard(id);
+  await deps.suppliers.saveCard({ ...card!, website });
+};
+
+beforeEach(async () => {
+  deps = await buildFullPricesDeps();
+  disk = new FakeDisk();
+});
+
+describe('привязка папки к карточке', () => {
+  test('транслит, слитно и раздельно, пометки и даты в названии папки', async () => {
+    await addCard('s-kol', 'Kolmar Group');
+    await addCard('s-zen', 'Zenit Real');
+    await addCard('s-sv', 'Компания Свет Лайн');
+    await addCard('s-lot', 'Студия «Лото-Лото»');
+    await addCard('s-wil', 'Merlinbird');
+    const kolmar = 'produkciya/5 Еда/Колмар Групп_уточнять цены_17.07/Каталог.pdf';
+    expect(await matchOf(kolmar)).toBe('s-kol');
+    expect(await matchOf('produkciya/Вязаные/Зенит_Вязаные изделия/Презентация.pdf')).toBe('s-zen');
+    expect(await matchOf('produkciya/Свет/СветЛайн/Презентация.pdf')).toBe('s-sv');
+    expect(await matchOf('produkciya/Керамика_Лото-лото/Каталог.pdf')).toBe('s-lot');
+    expect(await matchOf('produkciya/Блокноты/Мерлин берд/Каталог.pdf')).toBe('s-wil');
+  });
+
+  test('домен сайта карточки называет папку, имя файла - карточку без папки', async () => {
+    await addCard('s-dom', 'ООО Северные Промыслы', 'https://www.kruzhok.ru/');
+    await addCard('s-fil', 'Новая Мануфактура');
+    expect(await matchOf('produkciya/Посуда/Кружок/Презентация.pdf')).toBe('s-dom');
+    expect(await matchOf('produkciya/Разное/Каталог_Новая мануфактура_2026.pdf')).toBe('s-fil');
+  });
+
+  test('одного общего слова мало: групп, категория, часть названия того же алфавита', async () => {
+    await addCard('s-kol', 'Kolmar Group');
+    await addCard('s-ak', 'Академия металла');
+    await addCard('s-bog', 'Посуда-Богемия');
+    expect(await matchOf('produkciya/Групп/Каталог.pdf')).toBeNull();
+    expect(await matchOf('produkciya/Академия/Каталог.pdf')).toBeNull();
+    expect(await matchOf('produkciya/Посуда_Иванова/Каталог.pdf')).toBeNull();
+  });
+
+  test('две подходящие карточки - привязки нет; имя файла выбирает из двух', async () => {
+    await addCard('s-a', 'Колмар Опт');
+    await addCard('s-b', 'Колмар Север');
+    expect(await matchOf('produkciya/Колмар/Каталог.pdf')).toBeNull();
+    await addCard('s-lat', 'Stan');
+    await addCard('s-cyr', 'СТАН');
+    expect(await matchOf('produkciya/Стан/Каталог.pdf')).toBeNull();
+    // Имя файла называет вторую карточку точнее.
+    expect(await matchOf('produkciya/Колмар/Презентация_Колмар Север.pdf')).toBe('s-b');
+  });
+
+  test('папка и имя файла называют разные карточки - спорно', async () => {
+    await addCard('s-a', 'Альтаир');
+    await addCard('s-b', 'Борей');
+    expect(await matchOf('produkciya/Альтаир/Презентация_Борей.pdf')).toBeNull();
+    expect(await matchOf('produkciya/Альтаир/Презентация_Альтаир_2026.pdf')).toBe('s-a');
+  });
+
+  test('обратный случай: различные названия не склеиваются', async () => {
+    await addCard('s-a', 'Альтаир');
+    await addCard('s-lav', 'Лаванда');
+    expect(await matchOf('produkciya/Альтор/Каталог.pdf')).toBeNull();
+    expect(await matchOf('produkciya/Лавина/Каталог.pdf')).toBeNull();
+  });
+});
+
+describe('отбор файлов', () => {
+  test('PDF без слов презентация/каталог берётся, опечатки в слове не мешают', () => {
+    expect(isPortfolioFile('produkciya/Лотос/Аксессуары Brand Pro 2025.pdf')).toBe(true);
+    expect(isPortfolioFile('produkciya/Лотос/Набор спецзаказов SET 2026.pdf')).toBe(true);
+    expect(isPortfolioFile('produkciya/Лотос/Презентауия_Лотос.pdf')).toBe(true);
+    expect(isPortfolioFile('produkciya/Лотос/deck.pptx')).toBe(true);
+  });
+
+  test('служебные документы, временные файлы и архивные папки не берутся', () => {
+    const no = [
+      'produkciya/Лотос/Сертификат дилера 2026.pdf',
+      'produkciya/Лотос/Договор поставки.pdf',
+      'produkciya/Лотос/Соглашение.pdf',
+      'produkciya/Лотос/Прайс_2026.pdf',
+      'produkciya/Лотос/Требования к макету.pdf',
+      'produkciya/Лотос/Цвета.pdf',
+      'produkciya/Лотос/Отчёт по выставке.pptx',
+      'produkciya/Лотос/~$Презентация.pptx',
+      'produkciya/Лотос/Архив/Презентация.pdf',
+      'produkciya/Сертификаты 2026/Лотос/Презентация.pptx',
+      'produkciya/Отчеты по Выставкам/Лотос/Презентация.pptx',
+      'produkciya/Лотос/Презентация.docx',
+    ];
+    for (const path of no) expect(isPortfolioFile(path)).toBe(false);
+  });
+
+  test('корни zakupki и sait не берутся вовсе, даже презентации', () => {
+    expect(isPortfolioFile('zakupki/Лотос/Презентация.pptx')).toBe(false);
+    expect(isPortfolioFile('sait/Лотос/Каталог.pdf')).toBe(false);
+    expect(isPortfolioFile('Zakupki/Лотос/Каталог.pdf')).toBe(false);
+  });
+
+  test('копия и старые годы отбрасываются, если есть оригинал и новая версия', () => {
+    const dir = 'produkciya/Лотос';
+    const verdicts = selectPortfolioFiles([
+      `${dir}/Каталог 2025.pdf`,
+      `${dir}/Каталог 2026.pdf`,
+      `${dir}/Каталог 2026 - копия.pdf`,
+      `${dir}/Презентация_01.02.24.pdf`,
+      `${dir}/Презентация_11.03.2025.pdf`,
+      `${dir}/Одинокая копия - копия.pdf`,
+      'produkciya/Другой/Каталог 2025.pdf',
+    ]);
+    const taken = (name: string) => verdicts.get(name)?.take;
+    expect(taken(`${dir}/Каталог 2026.pdf`)).toBe(true);
+    expect(taken(`${dir}/Каталог 2025.pdf`)).toBe(false);
+    expect(taken(`${dir}/Каталог 2026 - копия.pdf`)).toBe(false);
+    expect(taken(`${dir}/Презентация_11.03.2025.pdf`)).toBe(true);
+    expect(taken(`${dir}/Презентация_01.02.24.pdf`)).toBe(false);
+    // Копия без оригинала остаётся; та же страница в другой папке - отдельный файл.
+    expect(taken(`${dir}/Одинокая копия - копия.pdf`)).toBe(true);
+    expect(taken('produkciya/Другой/Каталог 2025.pdf')).toBe(true);
+  });
+});
+
+describe('сухой прогон: таблица по всем кандидатам', () => {
+  test('взят, нет карточки, спорно и отказ - со своей причиной', async () => {
+    await addCard('s-lot', 'ООО «Лотос»');
+    await addCard('s-a', 'Колмар Опт');
+    await addCard('s-b', 'Колмар Север');
+    put('produkciya/Лотос/Аксессуары 2025.pdf');
+    put('produkciya/Лотос/Сертификат.pdf');
+    put('produkciya/Незнакомец/Каталог.pdf');
+    put('produkciya/Колмар/Каталог.pdf');
+    put('zakupki/Лотос/Презентация.pptx');
+    const lines: string[] = [];
+    const code = await runPortfolioCommand([], syncDeps(), (line) => lines.push(line));
+    expect(code).toBe(0);
+    const table = lines.join('\n');
+    expect(table).toContain('взят\tООО «Лотос»');
+    expect(table).toContain('сертификат');
+    expect(table).toContain('нет карточки');
+    expect(table).toContain('спорно');
+    expect(table).toContain('корень zakupki');
+    expect(disk.uploads).toBe(0);
+  });
+
+  test('слабое совпадение: без модели «спорно», модель выбирает только из кандидатов', async () => {
+    await addCard('s-ak', 'Академия металла');
+    put('produkciya/Академия/Каталог.pdf');
+    expect((await sync(false)).lines[0]).toMatchObject({ action: 'ambiguous' });
+    const answers = ['1', '7', 'не знаю'];
+    const judge = { choose: async () => answers.shift() ?? '0' };
+    const picked = await runPortfolioSync(
+      { ...syncDeps(), judge },
+      { apply: false, maxUploads: 5 },
+    );
+    expect(picked.lines[0]).toMatchObject({ action: 'upload', supplier: 'Академия металла' });
+    // Номер вне списка и текст - не привязка.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const bad = await runPortfolioSync({ ...syncDeps(), judge }, { apply: false, maxUploads: 5 });
+      expect(bad.lines[0]).toMatchObject({ action: 'ambiguous' });
+    }
+  });
+});
+
+describe('portfolio-disk-fill --folder --supplier', () => {
+  const folder = 'zakupki/Интересное/Модели';
+  const fill = (apply: boolean, supplierId = 's-dar', maxUploads = 20, path = folder) =>
+    runPortfolioFolderFill(syncDeps(), { folder: path, supplierId, apply, maxUploads });
+
+  beforeEach(async () => {
+    await addCard('s-dar', 'Дарра Один');
+    await addCard('s-dar2', 'Дарра Два');
+  });
+
+  test('аргументы: оба обязательны, предел не больше 20', () => {
+    expect(parsePortfolioArgs(['--folder=a/b'])).toHaveProperty('error');
+    expect(parsePortfolioArgs(['--supplier=x'])).toHaveProperty('error');
+    const tooMany = parsePortfolioArgs(['--folder=a/b', '--supplier=x', '--limit=21']);
+    expect(tooMany).toHaveProperty('error');
+    expect(parsePortfolioArgs(['--folder=a/b', '--supplier=x'])).toMatchObject({
+      folder: { path: 'a/b', supplierId: 'x' },
+      limit: 20,
+    });
+  });
+
+  test('сухой прогон: список без загрузки и записи, привязка по папке а не по имени', async () => {
+    put(`${folder}/Любое имя.pptx`);
+    put(`${folder}/Прайс.pptx`);
+    put(`${folder}/Вложенная/Файл.pptx`);
+    put('zakupki/Другая/Файл.pptx');
+    const result = await fill(false);
+    expect(result).toMatchObject({ inFolder: 2, done: 0, remaining: 2 });
+    expect(result.lines.every((line) => line.action === 'upload')).toBe(true);
+    expect(disk.uploads).toBe(0);
+    expect((await deps.suppliers.getCard('s-dar'))?.pragmatikaPortfolio).toBeUndefined();
+  });
+
+  test('не больше 20 за проход, повтор продолжает без дублей, ссылка один раз', async () => {
+    for (let index = 0; index < 25; index += 1) put(`${folder}/Модель ${index}.pptx`);
+    const first = await fill(true);
+    expect(first).toMatchObject({ inFolder: 25, done: 20, doneNow: 20, remaining: 5 });
+    expect(disk.uploads).toBe(20);
+    const tag = supplierFolderOf({ id: 's-dar', name: 'Дарра Один' }).tag;
+    expect((await deps.suppliers.getCard('s-dar'))?.pragmatikaPortfolio).toBe(
+      `${PORTFOLIO_LABEL}: ${LINK_HOST}${tag}`,
+    );
+    const second = await fill(true);
+    expect(second).toMatchObject({ inFolder: 25, done: 25, doneNow: 5, remaining: 0 });
+    expect(disk.uploads).toBe(25);
+    const third = await fill(true);
+    expect(third).toMatchObject({ done: 25, doneNow: 0, remaining: 0 });
+    expect(disk.uploads).toBe(25);
+  });
+
+  test('файл больше 50 МБ пропущен и назван, остальные грузятся', async () => {
+    const big = new Uint8Array(51 * BYTES_PER_MB);
+    (deps.files as MemoryFileSource).put(`${folder}/Большой.pptx`, big, 1);
+    put(`${folder}/Малый.pptx`);
+    const result = await fill(true);
+    expect(result).toMatchObject({ inFolder: 2, done: 1, tooLarge: 1, remaining: 1 });
+    expect(result.lines.find((line) => line.action === 'too_large')?.path).toContain('Большой');
+  });
+
+  test('заполненное портфолио не перезаписывается: чужой блокирует, своя остаётся', async () => {
+    const card = await deps.suppliers.getCard('s-dar');
+    await deps.suppliers.saveCard({ ...card!, pragmatikaPortfolio: 'см. сайт' });
+    put(`${folder}/Модель.pptx`);
+    const blocked = await fill(true);
+    expect(blocked.lines[0]?.action).toBe('foreign_field');
+    expect(disk.uploads).toBe(0);
+    expect((await deps.suppliers.getCard('s-dar'))?.pragmatikaPortfolio).toBe('см. сайт');
+    // Своя запись: файлы грузятся, текст поля прежний.
+    const other = await deps.suppliers.getCard('s-dar2');
+    const oldLink = `${PORTFOLIO_LABEL}: https://x.test/old`;
+    await deps.suppliers.saveCard({ ...other!, pragmatikaPortfolio: oldLink });
+    const own = await fill(true, 's-dar2');
+    expect(own.doneNow).toBe(1);
+    expect((await deps.suppliers.getCard('s-dar2'))?.pragmatikaPortfolio).toBe(
+      `${PORTFOLIO_LABEL}: https://x.test/old`,
+    );
+  });
+
+  test('список исключений: не грузятся и названы; нет в папке - ошибка до загрузки', async () => {
+    put(`${folder}/Нужный.pptx`);
+    put(`${folder}/Лишний.pptx`);
+    const run = (exclude: string[]) =>
+      runPortfolioFolderFill(syncDeps(), {
+        folder,
+        supplierId: 's-dar',
+        apply: true,
+        maxUploads: 20,
+        exclude,
+      });
+    const wrong = await run(['Лишний.pptx', 'Опечатка.pptx']);
+    expect(wrong.error).toContain('Опечатка.pptx');
+    expect(disk.uploads).toBe(0);
+    const ok = await run(['Лишний.pptx']);
+    expect(ok).toMatchObject({ inFolder: 1, done: 1, excluded: 1, remaining: 0 });
+    expect(ok.lines.find((line) => line.action === 'excluded')?.path).toContain('Лишний');
+    expect(disk.uploads).toBe(1);
+    expect(parsePortfolioArgs(['--exclude-file=x.txt'])).toHaveProperty('error');
+  });
+
+  test('нет карточки или папки - ошибка, ничего не сделано', async () => {
+    put(`${folder}/Модель.pptx`);
+    expect((await fill(true, 'нет-такой')).error).toContain('карточка');
+    expect((await fill(true, 's-dar', 20, 'zakupki/Пустая')).error).toContain('нет файлов');
+    expect((await fill(true, 's-dar', 20, 'zakupki/../x')).error).toContain('недопустим');
+    expect(disk.uploads).toBe(0);
+  });
+
+  test('итог команды: в папке диска / загружено / осталось', async () => {
+    put(`${folder}/Модель.pptx`);
+    const lines: string[] = [];
+    const code = await runPortfolioCommand(
+      [`--folder=${folder}`, '--supplier=s-dar', '--apply'],
+      syncDeps(),
+      (line) => lines.push(line),
+    );
+    expect(code).toBe(0);
+    expect(lines.at(-1)).toContain('в папке диска 1 / загружено 1 / осталось 0');
+  });
+});

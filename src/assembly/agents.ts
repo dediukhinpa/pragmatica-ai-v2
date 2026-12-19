@@ -721,7 +721,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     // Флаг выключен - зависимостей нет, и задача из очереди ни базу, ни интернет не тронет.
     autoEnrich: autoEnrichOf(ctx, orderCalc),
     // Клиент портала создаётся только при вызове (тик службы или команда владельца).
-    portfolio: portfolioOf(ctx, files),
+    portfolio: portfolioOf(ctx, files, prices),
     // Флаг выключен - записи нет, и задача из очереди не тронет ни портал, ни базу.
     crmNightly:
       project.CRM_SUPPLIERS_NIGHTLY_ENABLED === 'true' && crmRunner !== undefined
@@ -813,7 +813,11 @@ function autoEnrichOf(ctx: Context, orderCalc: OrderCalcDeps): AutoEnrichDeps | 
  * Портфолио с диска К в Диск Битрикс24. Нет портала или папки больших файлов - `build()` даёт
  * `undefined`, и тик ничего не делает.
  */
-function portfolioOf(ctx: Context, files: ProjectFiles): NonNullable<PortfolioRuntime> {
+function portfolioOf(
+  ctx: Context,
+  files: ProjectFiles,
+  prices: PricesDeps,
+): NonNullable<PortfolioRuntime> {
   return {
     build: () => {
       const bitrix = ctx.config.bitrix24;
@@ -826,6 +830,9 @@ function portfolioOf(ctx: Context, files: ProjectFiles): NonNullable<PortfolioRu
         disk: new BitrixMaterialsDisk(portal.client, folderId),
         state: ctx.services.state,
         clock: ctx.services.clock,
+        // Та же сверка моделью, что у имён файлов прайсов: включена тем же флагом.
+        judge: prices.supplierNameJudge,
+        judgeMaxCalls: prices.supplierNameJudgeMaxCalls,
         log: ctx.services.log,
       };
     },
