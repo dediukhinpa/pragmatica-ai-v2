@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { MemoryFileSource } from '@business-ai/adapters';
+import { MemoryFileSource, type FixedClock } from '@business-ai/adapters';
+import { MemoryRunLock } from '../../src/adapters/run-lock';
 import { buildFullPricesDeps, encode, type FullPricesDeps } from '../agents/prices-support';
 import type { DiskEntry, MaterialsDisk, SupplierFolder } from '../../src/portfolio-disk';
 import {
@@ -580,5 +581,127 @@ describe('правки по проверке (коммит 2)', () => {
     expect(fieldState(`${PORTFOLIO_LABEL}: https://other.test/x`, link)).toBe('foreign');
     expect(fieldState(`${PORTFOLIO_LABEL}: https://other.test/x`, null)).toBe('ours');
     expect(fieldState('', link)).toBe('empty');
+  });
+});
+
+describe('правки по проверке 79 (C1-C4)', () => {
+  const pdf = 'produkciya/Академия/Каталог.pdf';
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  test('C1: пустой, «не знаю», номер вне списка - сбой: повтор, затем пауза', async () => {
+    await addCard('s-ak', 'Академия металла');
+    put(pdf);
+    for (const answer of ['', 'не знаю', '7', 'Ответ: 1 или 2']) {
+      let calls = 0;
+      const judge = {
+        choose: async () => {
+          calls += 1;
+          return answer;
+        },
+      };
+      const run = () => runPortfolioSync({ ...syncDeps(), judge }, { apply: true, maxUploads: 5 });
+      await run();
+      await run();
+      expect(calls).toBe(2);
+      await run();
+      // Три неудачи подряд: файл не спрашивается, пока не прошла неделя.
+      await run();
+      expect(calls).toBe(3);
+      (deps.clock as FixedClock).advance(8 * DAY_MS);
+      await run();
+      expect(calls).toBe(4);
+      put(pdf);
+    }
+  });
+
+  test('C1: явное «0» по-прежнему запоминается', async () => {
+    await addCard('s-ak', 'Академия металла');
+    put(pdf);
+    let calls = 0;
+    const judge = {
+      choose: async () => {
+        calls += 1;
+        return '0';
+      },
+    };
+    for (let tick = 0; tick < 3; tick += 1) {
+      await runPortfolioSync({ ...syncDeps(), judge }, { apply: true, maxUploads: 5 });
+    }
+    expect(calls).toBe(1);
+  });
+
+  test('C2: тик и режим папки параллельно по одной карточке - одна загрузка', async () => {
+    await addCard('s-lot', 'Лотос');
+    put('produkciya/Лотос/Каталог.pdf');
+    const lock = new MemoryRunLock();
+    const upload = disk.upload.bind(disk);
+    disk.upload = async (target, name, bytes) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return upload(target, name, bytes);
+    };
+    const withLock = { ...syncDeps(), lock };
+    const [tick, fill] = await Promise.all([
+      runPortfolioSync(withLock, { apply: true, maxUploads: 20 }),
+      runPortfolioFolderFill(withLock, {
+        folder: 'produkciya/Лотос',
+        supplierId: 's-lot',
+        apply: true,
+        maxUploads: 20,
+      }),
+    ]);
+    expect(disk.uploads).toBe(1);
+    // Один из двух запусков отказан блокировкой.
+    expect(tick.uploaded + fill.doneNow).toBe(1);
+    expect(
+      tick.lines.some((line) => line.action === 'busy') || fill.error?.includes('уже идёт'),
+    ).toBeTruthy();
+  });
+
+  test('C2: блокировка снимается при сбое загрузки', async () => {
+    await addCard('s-lot', 'Лотос');
+    put('produkciya/Лотос/Каталог.pdf');
+    const lock = new MemoryRunLock();
+    const upload = disk.upload.bind(disk);
+    disk.upload = async () => {
+      throw new Error('сеть');
+    };
+    const withLock = { ...syncDeps(), lock };
+    await runPortfolioSync(withLock, { apply: true, maxUploads: 20 }).catch(() => undefined);
+    disk.upload = upload;
+    const again = await runPortfolioSync(withLock, { apply: true, maxUploads: 20 });
+    expect(again.uploaded).toBe(1);
+  });
+
+  test('C3: ссылка без http:// в поле - чужая, не затирается', async () => {
+    const link = 'https://portal.test/disk/abc';
+    for (const text of ['Портфолио: www.site.ru/portfolio', 'Портфолио: drive.google.com/abc']) {
+      expect(fieldState(text, link)).toBe('foreign');
+      expect(fieldState(text, null)).toBe('foreign');
+    }
+    expect(fieldState(`${PORTFOLIO_LABEL}: ${link}`, link)).toBe('ours');
+    await addCard('s-lot', 'Лотос');
+    const card = await deps.suppliers.getCard('s-lot');
+    await deps.suppliers.saveCard({ ...card!, pragmatikaPortfolio: 'Портфолио: www.site.ru/p' });
+    put('produkciya/Лотос/Каталог.pdf');
+    const result = await sync(true);
+    expect(result.fieldWritten).toBe(0);
+    expect(disk.uploads).toBe(0);
+    expect((await deps.suppliers.getCard('s-lot'))?.pragmatikaPortfolio).toContain('www.site.ru');
+  });
+
+  test('C4: презентация со служебным именем - «спорно», обычная берётся', () => {
+    const names = [
+      'Карточка предприятия', 'Сканы документов директора', 'КП Лотос', 'Скрипт продаж',
+      'Анкета поставщика', 'Обучение менеджеров',
+    ];
+    for (const name of names) {
+      expect(portfolioFileVerdict(`produkciya/Лотос/${name}.pptx`)).toMatchObject({
+        take: false,
+        doubtful: true,
+      });
+    }
+    expect(isPortfolioFile('produkciya/Лотос/Презентация Лотос.pptx')).toBe(true);
+    expect(isPortfolioFile('produkciya/Лотос/Скандинавия.pptx')).toBe(true);
+    expect(isPortfolioFile('produkciya/Лотос/Новая коллекция.pptx')).toBe(true);
   });
 });

@@ -89,6 +89,7 @@ const REASONS: Readonly<Record<PortfolioLine['action'], string>> = {
   read_failed: 'файл не прочитан',
   rejected: 'не прошёл отбор',
   doubtful: 'спорно: нет признаков портфолио',
+  busy: 'карточку сейчас грузит другой запуск',
   no_supplier: 'нет карточки',
   ambiguous: 'спорно',
 };
