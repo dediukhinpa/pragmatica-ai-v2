@@ -344,3 +344,18 @@ describe('parsePriceFileDate: новые форматы', () => {
     );
   });
 });
+
+describe('parsePriceFileDate: срок без слова «действует», период, NFD (ревью 80)', () => {
+  test('«до <даты>» - срок: даты нет, а рядом стоящая дата выпуска остаётся', () => {
+    expect(parsePriceFileDate('Прайс до 30.07.2026.xlsx')).toBeNull();
+    expect(parsePriceFileDate('Прайс 01.07.2026 до 30.07.2026.xlsx')).toEqual(d(2026, 7, 1));
+  });
+
+  test('диапазон «01-15.10.2026» даёт позднюю дату периода, как прежде', () => {
+    expect(parsePriceFileDate('Прайс 01-15.10.2026.xlsx')).toEqual(d(2026, 10, 15));
+  });
+
+  test('месяц словом в разложенной форме (NFD)', () => {
+    expect(parsePriceFileDate('Прайс май 2026.xlsx'.normalize('NFD'))).toEqual(d(2026, 5, null));
+  });
+});

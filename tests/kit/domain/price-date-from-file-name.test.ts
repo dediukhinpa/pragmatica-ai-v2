@@ -39,3 +39,37 @@ describe('priceDateFromFileName', () => {
     expect(priceDateFromFileName('2024.05.20/Прайс.xlsx', NOW)).toBeNull();
   });
 });
+
+describe('priceDateFromFileName: срок, период и разложенное имя (ревью 80)', () => {
+  const noon = (day: string): string => `${day}T12:00:00.000Z`;
+
+  test('«до <даты>» без слова «действует» - срок, а не дата прайса', () => {
+    expect(priceDateFromFileName('Прайс до 30.07.2026.xlsx', NOW)).toBeNull();
+    expect(priceDateFromFileName('Прайс_до_30.07.2026.xlsx', NOW)).toBeNull();
+    expect(priceDateFromFileName('Прайс до 30 июля 2026.xlsx', NOW)).toBeNull();
+    // Дата выпуска рядом со сроком остаётся единственной.
+    expect(priceDateFromFileName('Прайс 01.07.2026 до 30.07.2026.xlsx', NOW)).toBe(noon('2026-07-01'));
+  });
+
+  test('обратный: слово «до» внутри слова и без даты после него даты не прячет', () => {
+    expect(priceDateFromFileName('Прайс видео 30.07.2026.xlsx', NOW)).toBe(noon('2026-07-30'));
+    expect(priceDateFromFileName('Прайс до 500 шт 30.07.2026.xlsx', NOW)).toBe(noon('2026-07-30'));
+  });
+
+  test('диапазон дней «01-15.10.2026» - период, одной даты прайса нет', () => {
+    expect(priceDateFromFileName('Прайс 01-15.10.2026.xlsx', NOW)).toBeNull();
+    expect(priceDateFromFileName('Прайс 1 - 15.10.2026.xlsx', NOW)).toBeNull();
+  });
+
+  test('обратный: обычная дата рядом с дефисом и невозможный диапазон читаются как раньше', () => {
+    expect(priceDateFromFileName('Прайс-01.10.2026.xlsx', NOW)).toBe(noon('2026-10-01'));
+    expect(priceDateFromFileName('Прайс 15-01.10.2026.xlsx', NOW)).toBe(noon('2026-10-01'));
+  });
+
+  test('имя в разложенной форме (NFD) читается так же, как в обычной', () => {
+    const plain = 'Прайс май 2026.xlsx';
+    expect(priceDateFromFileName(plain.normalize('NFD'), NOW)).toBe(noon('2026-05-31'));
+    expect(priceDateFromFileName(plain.normalize('NFD'), NOW)).toBe(priceDateFromFileName(plain, NOW));
+    expect(priceDateFromFileName('Прайс 01.10.2026 й.xlsx'.normalize('NFD'), NOW)).toBe(noon('2026-10-01'));
+  });
+});
