@@ -136,6 +136,7 @@ export async function runPortfolioCommand(
       print(filled.error);
       return PORTFOLIO_EXIT_ERROR;
     }
+    print(`берутся расширения: ${filled.extensions.join(', ')}`);
     const shown = filled.lines.filter((item) => item.action !== 'excluded');
     for (const line of shown) print(fillRow(line));
     const excludedLines = filled.lines.filter((item) => item.action === 'excluded');
@@ -147,8 +148,13 @@ export async function runPortfolioCommand(
       `в папке диска ${filled.inFolder} / загружено ${filled.done} / осталось ${filled.remaining}` +
         ` (в этом проходе ${filled.doneNow}, исключено ${filled.excluded}, ` +
         `больше 50 МБ пропущено ${filled.tooLarge}, ` +
-        `полей записано ${filled.fieldWritten})`,
+        `полей записано ${filled.fieldWritten}, сбоев ${filled.failed.length})`,
     );
+    if (filled.failed.length > 0) {
+      print(`не загружены из-за сбоя (${filled.failed.length}):`);
+      for (const item of filled.failed) print(`  ${item.path}: ${item.reason}`);
+      return PORTFOLIO_EXIT_ERROR;
+    }
     return 0;
   }
   const result = await runPortfolioSync(deps, { apply: args.apply, maxUploads: args.limit });
