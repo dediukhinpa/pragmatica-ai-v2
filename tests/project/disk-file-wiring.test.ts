@@ -211,7 +211,7 @@ describe('обработчик кнопки в насосе чата', () => {
     expect(handler().replay).toBe('manual');
   });
 
-  test('файл со словом «договор» в produkciya: связи нет, кнопка и просьба отказывают', async () => {
+  test('файл со словом «договор» в produkciya: кнопка и просьба отказывают', async () => {
     const closed = 'produkciya/Поставщик А/Договор поставки А.pdf';
     await put(closed, 'договор');
     const { deps, store } = await setup(true);

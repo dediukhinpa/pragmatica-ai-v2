@@ -61,7 +61,9 @@ describe('цены в Postgres', () => {
     const repo = new PostgresPriceRepository(fakeClient([], queries));
     await repo.saveImport('s1', [{ ...ITEM, priceVat: 'none' }, ITEM], 'k1' as never);
     const insert = queries.find((query) => query.sql.includes('INSERT INTO price_items'));
-    expect(insert?.sql).toContain('stock_quantity, stock_date, description, price_vat, source_state) SELECT');
+    expect(insert?.sql).toContain(
+      'stock_quantity, stock_date, description, price_vat, source_state) SELECT',
+    );
     expect(insert?.sql).toContain("e.value->>'description', e.value->>'priceVat', CASE");
     const batch = JSON.parse(String(insert?.params[3])) as Array<Record<string, unknown>>;
     expect(batch[0]?.['priceVat']).toBe('none');
