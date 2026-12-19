@@ -1,6 +1,6 @@
 import type { MarketPriceSample } from './market-price';
 import { REQUEST_ITEM_REQUIREMENTS_MAX_CHARS } from './models';
-import { webPricesOf, type ShortlistEntry } from './shortlist';
+import { shownPricesOf, webPricesOf, type ShortlistEntry } from './shortlist';
 import { groupByLocation, prioritizeByLocation } from './shortlist-location';
 import {
   SUPPLIER_KIND_GROUPS,
@@ -88,18 +88,21 @@ function comparableKey(price: Pick<MarketPriceSample, 'item' | 'currency' | 'uni
   return JSON.stringify([positionKey(price.item), price.currency.trim().toLowerCase(), unit]);
 }
 
-/** Все цены кандидата: из прайсов базы и со страницы сайта (у базы и веба одинаково). */
+/** Все цены кандидата (для покрытия позиций): прайсы базы и страница сайта. */
 function allPricesOf(entry: ShortlistEntry): MarketPriceSample[] {
-  const base = entry.prices ?? [];
-  // Главная цена - цена находки сайта, когда она точнее цен базы (`webPriceLead`).
-  return entry.webPriceLead === true
-    ? [...webPricesOf(entry), ...base]
-    : [...base, ...webPricesOf(entry)];
+  return shownPricesOf(entry).map((item) => item.price);
 }
 
-/** Все точные цены кандидата. */
+/** Главные цены кандидата (`shownPricesOf`): они, а не побочные цены другой группы, сравниваются. */
+function mainPricesOf(entry: ShortlistEntry): MarketPriceSample[] {
+  return shownPricesOf(entry)
+    .filter((item) => item.main)
+    .map((item) => item.price);
+}
+
+/** Все точные главные цены кандидата. */
 function exactPricesOf(entry: ShortlistEntry): MarketPriceSample[] {
-  return allPricesOf(entry).filter(isExactPrice);
+  return mainPricesOf(entry).filter(isExactPrice);
 }
 
 /** Покрытие позиций заявки ценами: сколько позиций с любой ценой и сколько - с точной. */
@@ -915,7 +918,7 @@ export function buildCompareFacts(
     supplierIdByCode.set(id, entry.supplierId);
     // По одной лучшей цене на позицию: у базы и веба покрытие позиций считается одинаково.
     const bestByPosition = new Map<string, MarketPriceSample>();
-    for (const price of allPricesOf(entry)) {
+    for (const price of mainPricesOf(entry)) {
       const key = positionKey(price.item);
       const known = bestByPosition.get(key);
       bestByPosition.set(key, known === undefined ? price : betterPrice(known, price));

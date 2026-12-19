@@ -1,0 +1,11 @@
+--- tests/application/agents/order-calc-shown-price.test.ts
++++ tests/application/agents/order-calc-shown-price.test.ts
+@@ -37,7 +37,7 @@
+   base: SupplierCandidate;
+   web: SupplierCandidate;
+   chat: number;
+-  chatOrigin: string | undefined;
++  chatOrigin: 'web' | 'telegram' | undefined;
+   reason: number | undefined;
+   /** Цена в фактах сравнения; нет - цен в фактах нет. */
+   compare: number | undefined;

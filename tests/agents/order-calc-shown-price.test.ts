@@ -1,20 +1,22 @@
 import { describe, expect, test } from 'bun:test';
 import { shownArticles } from '../../src/agents/order-calc/shortlist-message';
-import {
-  mergeCandidates,
-  type SourceResult,
-  type SupplierCandidate,
-} from '../../src/kit/domain/shortlist';
+import { mergeCandidates, type SupplierCandidate } from '../../src/kit/domain/shortlist';
+import { buildCompareFacts } from '../../src/kit/domain/shortlist-compare';
+import { shortlistReasonText } from '../../src/kit/domain/shortlist-reason';
 
-/** Точность группы и показанная цена (решение D5, поток 78). Данные синтетические. */
+/**
+ * Главная цена строки одна на все места (чат и xlsx - `shownArticles`, «почему в списке», факты
+ * сравнения): одна таблица случаев проверяет их все разом. Данные синтетические.
+ */
 
 const OPTIONS = { limit: 10, externalId: (name: string): string => `ext-${name}` };
 
-const sample = (amount: number, offer: string) => ({
+const sample = (amount: number, over: Record<string, unknown> = {}) => ({
   item: 'кружка',
-  offer,
+  offer: 'Кружка',
   amount,
   currency: 'RUB',
+  ...over,
 });
 const card = (over: Partial<SupplierCandidate>): SupplierCandidate => ({
   name: 'Дарим',
@@ -29,84 +31,104 @@ const found = (over: Partial<SupplierCandidate>): SupplierCandidate => ({
   score: 0.5,
   ...over,
 });
-const base = (...c: SupplierCandidate[]): SourceResult => ({
-  source: 'knowledge',
-  status: 'ok',
-  candidates: c,
-});
-const web = (...c: SupplierCandidate[]): SourceResult => ({
-  source: 'web',
-  status: 'ok',
-  candidates: c,
-});
-const shown = (results: SourceResult[]) => {
-  const [entry] = mergeCandidates(results, OPTIONS).entries;
-  if (entry === undefined) throw new Error('нет строки');
-  return { entry, prices: shownArticles(entry).map((a) => [a.price.amount, a.origin]) };
-};
 
-const EXACT_BASE = card({ accuracy: 0, prices: [sample(285, 'Кружка 700 мл')] });
-const INEXACT_WEB = found({ accuracy: 2, accuracyGap: 0.2, webPrices: [sample(150, 'Кружка')] });
-const INEXACT_BASE = card({ accuracy: 2, accuracyGap: 0.3, prices: [sample(900, 'Кружка')] });
-const EXACT_WEB = found({ accuracy: 0, webPrices: [sample(300, 'Кружка 700 мл')] });
+interface Case {
+  name: string;
+  base: SupplierCandidate;
+  web: SupplierCandidate;
+  chat: number;
+  chatOrigin: 'web' | 'telegram' | undefined;
+  reason: number | undefined;
+  /** Цена в фактах сравнения; нет - цен в фактах нет. */
+  compare: number | undefined;
+  exact?: boolean;
+  lead?: true;
+}
 
-describe('точность группы: лучшая среди находок с ценой, главная цена - её', () => {
-  test('точная 285 в базе и неточная 150 на сайте: точная, показана 285 первой', () => {
-    const { entry, prices } = shown([base(EXACT_BASE), web(INEXACT_WEB)]);
-    expect(entry.accuracy).toBe(0);
-    expect(entry.webPriceLead).toBeUndefined();
-    expect(prices[0]).toEqual([285, undefined]);
-  });
+const CASES: Case[] = [
+  {
+    name: 'база 900 неточная, сайт 300 точный: везде 300',
+    base: card({ accuracy: 2, accuracyGap: 0.3, prices: [sample(900)] }),
+    web: found({ accuracy: 0, webPrices: [sample(300)] }),
+    chat: 300,
+    chatOrigin: 'web',
+    reason: 300,
+    compare: 300,
+    exact: true,
+    lead: true,
+  },
+  {
+    name: 'база 285 точная, сайт 150 неточный: везде 285, exact про 285',
+    base: card({ accuracy: 0, prices: [sample(285)] }),
+    web: found({ accuracy: 2, accuracyGap: 0.2, webPrices: [sample(150)] }),
+    chat: 285,
+    chatOrigin: undefined,
+    reason: 285,
+    compare: 285,
+    exact: true,
+  },
+  {
+    name: 'база: артикул без суммы (цена по запросу), сайт 150 неточный: 150 не главная',
+    base: card({ accuracy: 0, articles: [sample(0, { sku: 'A-1' })] }),
+    web: found({ accuracy: 2, webPrices: [sample(150)] }),
+    chat: 0,
+    chatOrigin: undefined,
+    reason: undefined,
+    compare: undefined,
+  },
+  {
+    name: 'названный поставщик без оценки точности: место за базой, не за сайтом',
+    base: card({ prices: [sample(900)] }),
+    web: found({ accuracy: 2, webPrices: [sample(150)] }),
+    chat: 900,
+    chatOrigin: undefined,
+    reason: 900,
+    compare: 900,
+    exact: true,
+  },
+  {
+    name: 'критериев нет: как раньше (база первой; в сравнении лучшая по сумме)',
+    base: card({ prices: [sample(900)] }),
+    web: found({ webPrices: [sample(300)] }),
+    chat: 900,
+    chatOrigin: undefined,
+    reason: 900,
+    compare: 300,
+    exact: true,
+  },
+];
 
-  test('неточная 900 в базе и точная 300 на сайте: точная, показана 300 из интернета', () => {
-    const { entry, prices } = shown([base(INEXACT_BASE), web(EXACT_WEB)]);
-    expect(entry.accuracy).toBe(0);
-    expect(entry.webPriceLead).toBe(true);
-    expect(prices).toEqual([
-      [300, 'web'],
-      [900, undefined],
-    ]);
-  });
-
-  test('порядок находок и источников на результат не влияет', () => {
-    for (const [one, two] of [
-      [EXACT_BASE, INEXACT_WEB],
-      [INEXACT_BASE, EXACT_WEB],
-    ] as const) {
-      const a = shown([base(one), web(two)]);
-      const b = shown([web(two), base(one)]);
-      expect(b.prices).toEqual(a.prices);
-      expect(b.entry.accuracy).toBe(a.entry.accuracy);
-      expect(b.entry.webPriceLead).toBe(a.entry.webPriceLead);
+describe('главная цена строки во всех местах', () => {
+  for (const item of CASES) {
+    for (const order of ['база, сайт', 'сайт, база'] as const) {
+      test(`${item.name} (${order})`, () => {
+        const results = [
+          { source: 'knowledge' as const, status: 'ok' as const, candidates: [item.base] },
+          { source: 'web' as const, status: 'ok' as const, candidates: [item.web] },
+        ];
+        if (order === 'сайт, база') results.reverse();
+        const [entry] = mergeCandidates(results, OPTIONS).entries;
+        if (entry === undefined) throw new Error('нет строки');
+        expect(entry.webPriceLead).toBe(item.lead);
+        // Чат и xlsx берут одну функцию.
+        const [first] = shownArticles(entry);
+        expect(first?.price.amount).toBe(item.chat);
+        expect(first?.origin).toBe(item.chatOrigin);
+        // Причина называет только главную цену.
+        const reason = shortlistReasonText(entry, true);
+        if (item.reason === undefined) expect(reason).not.toContain('150');
+        else {
+          expect(reason).toContain(`${item.reason} ₽`);
+          for (const other of [900, 300, 285, 150].filter((v) => v !== item.reason)) {
+            expect(reason).not.toContain(`${other} ₽`);
+          }
+        }
+        // Факты сравнения: цена позиции и exact относятся к главной цене.
+        const [candidate] = buildCompareFacts([entry]).facts.candidates;
+        const price = candidate?.prices[0];
+        expect(price?.amount).toBe(item.compare);
+        if (item.exact !== undefined) expect(price?.exact).toBe(item.exact);
+      });
     }
-  });
-
-  test('обе неточные: выбор прежний, цена базы первой, без пометки', () => {
-    const weakWeb = found({ accuracy: 2, accuracyGap: 0.5, webPrices: [sample(150, 'Кружка')] });
-    const { entry, prices } = shown([base(INEXACT_BASE), web(weakWeb)]);
-    expect(entry.accuracy).toBe(2);
-    expect(entry.accuracyGap).toBe(0.3);
-    expect(entry.webPriceLead).toBeUndefined();
-    expect(prices[0]).toEqual([900, undefined]);
-  });
-
-  test('находка без цены точность группы с ценами не повышает', () => {
-    const bare = card({ accuracy: 0 });
-    const { entry } = shown([base(INEXACT_BASE, bare)]);
-    expect(entry.accuracy).toBe(2);
-  });
-
-  test('цен у группы нет: берётся лучшая точность', () => {
-    const { entry } = shown([base(card({ accuracy: 1 })), web(found({ accuracy: 0 }))]);
-    expect(entry.accuracy).toBe(0);
-  });
-
-  test('запрос без критериев: без точности и пометки, порядок цен прежний', () => {
-    const plainBase = card({ prices: [sample(900, 'Кружка')] });
-    const plainWeb = found({ webPrices: [sample(300, 'Кружка')] });
-    const { entry, prices } = shown([base(plainBase), web(plainWeb)]);
-    expect(entry.accuracy).toBeUndefined();
-    expect(entry.webPriceLead).toBeUndefined();
-    expect(prices).toEqual([[900, undefined]]);
-  });
+  }
 });

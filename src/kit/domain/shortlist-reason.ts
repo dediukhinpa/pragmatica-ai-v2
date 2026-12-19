@@ -4,6 +4,7 @@ import { formatPrice, formatPriceAmount, type MarketPriceSample } from './market
 import {
   SHORTLIST_CODE_REASON_MAX_CHARS,
   isCardWebMarked,
+  shownPricesOf,
   webFieldsOfEntry,
   type ShortlistEntry,
 } from './shortlist';
@@ -56,15 +57,9 @@ function isExact(sample: MarketPriceSample): boolean {
 
 /** Все цены строки с источником: прайс базы (канал - по пометке цены) и страница сайта. */
 function pricedSamples(entry: ShortlistEntry): PricedSample[] {
-  const base = (entry.prices ?? []).map(
-    (sample): PricedSample => ({
-      sample,
-      origin: sample.fromTelegram === true ? 'telegram' : 'base',
-    }),
-  );
-  const pages = entry.webPrices ?? (entry.webPrice === undefined ? [] : [entry.webPrice]);
-  const web = pages.map((sample): PricedSample => ({ sample, origin: 'web' }));
-  return entry.webPriceLead === true ? [...web, ...base] : [...base, ...web];
+  return shownPricesOf(entry)
+    .filter((item) => item.main)
+    .map(({ price, origin }): PricedSample => ({ sample: price, origin }));
 }
 
 /** Соответствие заявке: тот же товар и похожий - по числу позиций. */
@@ -93,12 +88,16 @@ const sign = (currency: string): string =>
 const priceKey = (sample: MarketPriceSample): string =>
   JSON.stringify([sample.currency.toUpperCase(), sample.unit ?? '', sample.vat ?? '']);
 
-/** Цены, о которых говорит строка: тот же товар раньше похожего, база и канал раньше сайта. */
+/**
+ * Цены, о которых говорит строка: тот же товар раньше похожего, и только цены той стороны (сайт
+ * или база), чья цена главная - первая в порядке `shownPricesOf`.
+ */
 function shownSamples(samples: readonly PricedSample[]): PricedSample[] {
   const exact = samples.filter((item) => isExact(item.sample));
   const matched = exact.length > 0 ? exact : [...samples];
-  const own = matched.filter((item) => item.origin !== 'web');
-  return own.length > 0 ? own : matched;
+  const [lead] = matched;
+  if (lead === undefined) return [];
+  return matched.filter((item) => (item.origin === 'web') === (lead.origin === 'web'));
 }
 
 /** Цена или диапазон; разные валюты, единицы, НДС и «от» одним диапазоном не называются. */
