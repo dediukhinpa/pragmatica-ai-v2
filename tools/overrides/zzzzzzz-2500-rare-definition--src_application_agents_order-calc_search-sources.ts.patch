@@ -1,0 +1,183 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -38,7 +38,13 @@
+ import { confirmRowKinds } from './row-kind-confirm';
+ import { keepRelatedRows, kindVerdict, sharesProductWord } from '../../../domain/product-related';
+ import { runTelegramSource } from './telegram-source';
+-import { cardFit } from '../../product-phrase';
++import {
++  RARE_DEFINITION_MAX_CARDS,
++  cardFit,
++  definitionProbes,
++  rareDefinitions,
++  type CardFit,
++} from '../../product-phrase';
+ import { criteriaForItemName, withAccuracy, withClarifiedCriteria } from './request-criteria-update';
+ import { CRITERIA_FIT_RANK, rowCriteriaVerdict, type RequestCriteria } from '../../request-criteria';
+ import { wordInLastReply } from '../../reply-grounding';
+@@ -256,6 +262,27 @@
+   disputed?: readonly string[] | undefined;
+   /** Группа спорной карточки: по ней она остаётся, если модель отсеет по товару. */
+   groupIfRejected?: CategoryGroup | undefined;
++  /** Карточка подошла только по редкому определению позиции (предмет в записях не назван). */
++  byDefinition?: true | undefined;
++  /**
++   * Позиция называет редкое определение, которое у других карточек базы есть, а у этой в записях
++   * нет: предмет совпал, определение не подтверждено - карточка ниже подтверждённых.
++   */
++  definitionGap?: true | undefined;
++}
++
++/**
++ * Во сколько раз снижается оценка карточки, у которой не подтверждено редкое определение позиции
++ * (жалоба 10, решение D12): ниже `CARD_MATCH_WEIGHT`, то есть ниже карточки, подошедшей по
++ * определению (предмет там решает проверка), и тем более ниже карточки, где подтверждены и
++ * предмет, и определение. Само по себе слово предмета не должно перекрывать названный критерий.
++ */
++const UNCONFIRMED_DEFINITION_FACTOR = 0.4;
++
++/** Пометка «определение не подтверждено» для карточки, подошедшей по предмету. */
++function definitionGapOf(fit: CardFit, rare: readonly string[]): { definitionGap?: true } {
++  const gap = rare.length > 0 && fit.byDefinition !== true && fit.confirmed === undefined;
++  return gap ? { definitionGap: true } : {};
+ }
+ 
+ /** Убрать карточки, отсеянные моделью; подходящие по товарной группе остаются по ней. */
+@@ -411,6 +438,21 @@
+   // сверх `CARD_FIT_MAX_PAIRS` остаются непроверенными.
+   const limit = Math.max(resultLimit, CARD_SEARCH_LIMIT);
+   const calls: Array<Promise<SupplierCard[]>> = [deps.suppliers.searchCards({ query, limit })];
++  // Определения позиции («объёмные») сверяются с базой на редкость: основа ищется в категориях и
++  // брендах, предел на одну больше порога. Счёт, упёршийся в предел, - «не редкое».
++  const probes = definitionProbes(query, shortQueries);
++  const probeCalls = probes.map(async (stem) => {
++    const lists = await Promise.all(
++      (['category', 'brand'] as const).map((field) =>
++        deps.suppliers.searchCards({
++          [field]: stem,
++          wordStart: true,
++          limit: RARE_DEFINITION_MAX_CARDS + 1,
++        }),
++      ),
++    );
++    return { stem, cards: lists.flat() };
++  });
+   for (const token of cardTokens(query)) {
+     calls.push(deps.suppliers.searchCards({ category: token, wordStart: true, limit }));
+     calls.push(deps.suppliers.searchCards({ brand: token, wordStart: true, limit }));
+@@ -426,21 +468,47 @@
+     calls.push(deps.suppliers.searchCards({ category: phrase, categoryGroups: true, limit }));
+   }
+   const found = new Map<string, CardMatch>();
+-  for (const card of (await Promise.all(calls)).flat()) {
++  const [lists, probed] = await Promise.all([
++    Promise.all(calls),
++    // Сбой проверки редкости не должен убрать найденное: определение считается частым.
++    Promise.all(probeCalls.map((call) => call.catch(() => ({ stem: '', cards: [] })))),
++  ]);
++  const counts = new Map<string, number>();
++  for (const { stem, cards } of probed) {
++    if (stem === '') continue;
++    const ids = new Set(cards.map((card) => card.id));
++    // Каждый из двух запросов брал не больше предела: больше порога - частое определение.
++    counts.set(stem, ids.size);
++  }
++  const rare = rareDefinitions(counts);
++  const rareCards = new Map<string, SupplierCard>();
++  for (const { stem, cards } of probed) {
++    if (rare.includes(stem)) for (const card of cards) rareCards.set(card.id, card);
++  }
++  for (const card of [...lists.flat(), ...rareCards.values()]) {
+     // Слово совпало - нужен ещё предмет позиции с его определениями (разбор order/2466:
+     // «наполнители для диффузоров» нашлись на «бумажный наполнитель для упаковки»). Запросы
+     // поиска позиции - её синонимы («худи» к «толстовкам»): сверяются тоже (разбор e7aa359).
+-    const fit = cardMatchesProduct(card, phrases)
+-      ? cardFit(card, query, shortQueries)
+-      : undefined;
++    // Карточка с редким определением позиции идёт в проверку и без второго слова товара, но
++    // только как карточка по определению: прочие решения кода для неё прежние (отказ).
++    const matches = cardMatchesProduct(card, phrases);
++    const checked =
++      matches || rareCards.has(card.id) ? cardFit(card, query, shortQueries, rare) : undefined;
++    const fit = matches || checked?.byDefinition === true ? checked : undefined;
+     if (fit?.fits === true && fit.disputed.length === 0) {
+-      found.set(card.id, { card });
++      found.set(card.id, { card, ...definitionGapOf(fit, rare) });
+       continue;
+     }
+     // Не подошла по товару - может подойти по товарной группе фразы (только такой фразы).
+     const group = groups.find((item) => cardInCategoryGroup(item.group, card))?.group;
+     if (fit?.fits === true) {
+-      found.set(card.id, { card, disputed: fit.disputed, groupIfRejected: group });
++      found.set(card.id, {
++        card,
++        disputed: fit.disputed,
++        groupIfRejected: group,
++        ...(fit.byDefinition === true ? { byDefinition: true as const } : {}),
++        ...definitionGapOf(fit, rare),
++      });
+       continue;
+     }
+     if (group !== undefined && !found.has(card.id)) found.set(card.id, { card, group });
+@@ -1330,7 +1398,13 @@
+         const articlesOf = new Map<string, MarketPriceSample[]>();
+         const cardsMatched = new Map<
+           string,
+-          { card: SupplierCard; queries: Set<string>; group?: CategoryGroup | undefined }
++          {
++            card: SupplierCard;
++            queries: Set<string>;
++            group?: CategoryGroup | undefined;
++            /** Определение не подтверждено ни по одной из позиций, где карточка нашлась. */
++            definitionGap: boolean;
++          }
+         >();
+         // Товарные группы позиций: по ним карточки искались шире (строка «искала: ...»).
+         const searchedGroups = phraseGroups(
+@@ -1411,8 +1485,10 @@
+             request,
+             perQuery.map(({ query, cards }) => ({
+               query,
+-              cards: [...cards].flatMap(([cardId, { card, disputed }]) =>
+-                disputed === undefined ? [] : [{ cardId, name: card.name, texts: disputed }],
++              cards: [...cards].flatMap(([cardId, { card, disputed, byDefinition }]) =>
++                disputed === undefined
++                  ? []
++                  : [{ cardId, name: card.name, texts: disputed, byDefinition }],
+               ),
+             })),
+           ),
+@@ -1566,12 +1642,14 @@
+           for (const hit of hintsOf[index] ?? []) {
+             if (!hints.has(hit.documentId)) hints.set(hit.documentId, hit.snippet);
+           }
+-          for (const [cardId, { card, group }] of cards) {
++          for (const [cardId, { card, group, definitionGap }] of cards) {
+             const entry = cardsMatched.get(cardId) ?? {
+               card,
+               queries: new Set<string>(),
+               group,
++              definitionGap: true,
+             };
++            entry.definitionGap = entry.definitionGap && definitionGap === true;
+             // Подошла по товару хоть одной позиции - пометка группы не нужна.
+             if (group === undefined) entry.group = undefined;
+             entry.queries.add(query);
+@@ -1631,7 +1709,7 @@
+           });
+           added.add(supplierId);
+         }
+-        for (const [supplierId, { card, queries: matched, group }] of cardsMatched) {
++        for (const [supplierId, { card, queries: matched, group, definitionGap }] of cardsMatched) {
+           if (added.has(supplierId)) continue;
+           rawDrafts.push({
+             card,
+@@ -1641,7 +1719,7 @@
+                 : Math.max(
+                     (matched.size / queries.length) * CARD_MATCH_WEIGHT,
+                     confirmedShare(card, matched, queries.length),
+-                  ),
++                  ) * (definitionGap ? UNCONFIRMED_DEFINITION_FACTOR : 1),
+             reference: documentsOf.get(supplierId)?.documentId,
+             ...(group === undefined ? {} : { cardGroup: cardGroupText(group, card) }),
+             // Найден по карточке, а строки его прайса модель не проверила (patch-142, приёмка

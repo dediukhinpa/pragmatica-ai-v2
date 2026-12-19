@@ -6,6 +6,7 @@
  */
 import { normalizeProductName } from './kit/domain/price-diff';
 import { SERVICE_WORDS, wordStartMatches } from './kit/domain/product-search';
+import { colorsIn } from './request-criteria';
 import { cityMentions, placeTokens, regionMentions } from './ru-places';
 
 /** Предмет и определения позиции в виде основ (без окончаний). */
@@ -369,6 +370,14 @@ export interface CardFit {
    * ли карточка. Пусто - решено кодом.
    */
   disputed: readonly string[];
+  /**
+   * Карточка подошла ТОЛЬКО по редкому определению позиции (предмет в записях не назван): спорные
+   * записи - те, где определение названо, а вопрос к проверке другой - может ли такой поставщик
+   * сделать позицию.
+   */
+  byDefinition?: true;
+  /** Редкие определения позиции, названные записями карточки (подтверждены); нет - поля нет. */
+  confirmed?: readonly string[];
 }
 
 const CLEAN_FIT: CardFit = { fits: true, disputed: [] };
@@ -421,6 +430,20 @@ export function cardFit(
   card: PhraseCard,
   item: string,
   searchQueries: readonly string[] = [],
+  rare: readonly string[] = [],
+): CardFit {
+  const fit = cardFitByWords(card, item, searchQueries, rare);
+  if (rare.length === 0) return fit;
+  const texts = [...card.supplies.categories, ...card.supplies.brands].flatMap(listParts);
+  const confirmed = rare.filter((stem) => texts.some((text) => hasStem(stem, wordsOf(text))));
+  return confirmed.length === 0 ? fit : { ...fit, confirmed };
+}
+
+function cardFitByWords(
+  card: PhraseCard,
+  item: string,
+  searchQueries: readonly string[],
+  rare: readonly string[],
 ): CardFit {
   const brands = card.supplies.brands.map((brand) => normalizeProductName(brand));
   const latin = normalizeProductName(item).match(LATIN_WORD) ?? [];
@@ -454,8 +477,14 @@ export function cardFit(
     // совпали с её определениями («формованные постеры», «объёмный пластик с печатью»). Это не
     // отказ, а спорная карточка: решает проверка модели, а не слово предмета.
     const phrases = [phrase, ...queryPhrases(phrase, searchQueries)];
-    const shared = entriesSharingQualifiers(phrases, texts);
-    if (shared.length > 0) return { fits: true, disputed: shared };
+    const shared = entriesSharingQualifiers(phrases, texts, rare);
+    if (shared.entries.length > 0) {
+      return {
+        fits: true,
+        disputed: shared.entries,
+        ...(shared.onlyRare ? { byDefinition: true as const } : {}),
+      };
+    }
   }
   return disputed.size === 0 ? NO_FIT : { fits: true, disputed: [...disputed] };
 }
@@ -464,16 +493,71 @@ export function cardFit(
 const SHARED_QUALIFIERS_MIN = 2;
 
 /**
- * Записи карточки, в которых названы определения позиции, если вместе их не меньше
- * `SHARED_QUALIFIERS_MIN` разных (один общий признак - «металлический» - слишком мало).
- * Пусто - карточка по определениям не подходит.
+ * Редкое определение: основа есть в категориях или брендах не более чем у стольких карточек
+ * базы. Замер 19.12 по 1090 боевым карточкам: «объёмн» - 4; названия материалов и технологий,
+ * которыми занимаются многие, - «металлическ» 8, «силиконов» 8, «стеклянн» 11, «кожан» 12,
+ * «бумажн» 16, «деревянн» 19. Порог 5 лежит между ними: редкое определение называет почти
+ * единственного изготовителя, и карточку с ним нельзя терять из-за того, что предмет позиции
+ * в записях не назван; частое определение карточек не различает, для него остаётся правило
+ * двух общих определений. Число спорных пар от одного определения ограничено этим же порогом.
+ * Считает вызывающий по данным базы (`rareDefinitions`), не по списку слов.
+ */
+export const RARE_DEFINITION_MAX_CARDS = 5;
+/** Сколько определений позиции сверяется с базой на редкость (по одной паре запросов на каждое). */
+export const DEFINITION_PROBES_MAX = 3;
+/** Основа короче этого на редкость не проверяется: слишком общая («эко», «мини»). */
+const PROBE_STEM_MIN = 4;
+
+/**
+ * Основы слов позиции, у которых есть свой критерий поиска или это число с единицей: цвет и
+ * слова рядом с числом («объёмом 0,5 литра», «до 500 рублей», «А5»). Редкими определениями они
+ * не считаются: объём, цвет и бюджет проверяются своими критериями.
+ */
+function criteriaStems(text: string): Set<string> {
+  const words = wordsOf(text);
+  const stems = new Set<string>();
+  words.forEach((word, at) => {
+    const nextToNumber = [words[at - 1], words[at + 1]].some((near) => /\d/u.test(near ?? ''));
+    if (nextToNumber || colorsIn(word).length > 0) stems.add(phraseStem(word));
+  });
+  return stems;
+}
+
+/**
+ * Определения позиции и её синонимов, которые стоит сверить с базой на редкость: основы
+ * определений без цвета, объёма и бюджета, не больше `DEFINITION_PROBES_MAX`.
+ */
+export function definitionProbes(item: string, searchQueries: readonly string[] = []): string[] {
+  const found: string[] = [];
+  for (const text of [item, ...searchQueries]) {
+    const skip = criteriaStems(text);
+    for (const stem of productPhrase(text).qualifiers) {
+      const own = Array.from(stem).length >= PROBE_STEM_MIN && !skip.has(stem);
+      if (own && !found.includes(stem)) found.push(stem);
+    }
+  }
+  return found.slice(0, DEFINITION_PROBES_MAX);
+}
+
+/** Редкие среди проверенных определений: у карточек есть, но не больше порога. */
+export function rareDefinitions(counts: ReadonlyMap<string, number>): string[] {
+  return [...counts]
+    .filter(([, count]) => count >= 1 && count <= RARE_DEFINITION_MAX_CARDS)
+    .map(([stem]) => stem);
+}
+
+/**
+ * Записи карточки, в которых названы определения позиции: когда их вместе не меньше
+ * `SHARED_QUALIFIERS_MIN` разных (один общий признак - «металлический» - слишком мало) либо
+ * названо хотя бы одно редкое определение (`onlyRare` - двух общих при этом нет). Пусто -
+ * карточка по определениям не подходит.
  */
 function entriesSharingQualifiers(
   phrases: readonly ProductPhrase[],
   texts: readonly string[],
-): string[] {
+  rare: readonly string[],
+): { entries: string[]; onlyRare: boolean } {
   const wanted = [...new Set(phrases.flatMap((phrase) => phrase.qualifiers))];
-  if (wanted.length < SHARED_QUALIFIERS_MIN) return [];
   const found = new Set<string>();
   const entries: string[] = [];
   for (const text of texts.flatMap(listParts)) {
@@ -483,7 +567,11 @@ function entriesSharingQualifiers(
     for (const stem of hits) found.add(stem);
     entries.push(text);
   }
-  return found.size >= SHARED_QUALIFIERS_MIN ? entries : [];
+  if (found.size >= SHARED_QUALIFIERS_MIN) return { entries, onlyRare: false };
+  if (![...found].some((stem) => rare.includes(stem))) return { entries: [], onlyRare: false };
+  // Спорны только записи с редким определением: остальные общие слова редкими не стали.
+  const named = entries.filter((text) => rare.some((stem) => hasStem(stem, wordsOf(text))));
+  return { entries: named, onlyRare: true };
 }
 
 /** Подходит ли карточка позиции по правилу кода (спорная - тоже подходит). */

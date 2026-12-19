@@ -101,7 +101,7 @@ src/agents/order-calc/run-data-script.ts	0a0899acaa54fdac264960103cbe35b95b4d196
 src/agents/order-calc/save-intake-request.ts	9cccf6711048ab51ceb3a05a049a1f431e13cb2ec3ef532f3852cde972d1f313
 src/agents/order-calc/schedule-reminder.ts	cd7e7534673667a1f0154ac2d5a9081a1577ff438768609cca961df90d5025ea
 src/agents/order-calc/search-disk-content.ts	3fcd8eae0a306307071ee8b22875ce77116ee4822f0303a0a742b419aab6ca06
-src/agents/order-calc/search-sources.ts	eec48932e3fdf1e2053be98e199642baee6c99f130103b632d8378a8f4029931
+src/agents/order-calc/search-sources.ts	7fbb7ab83a7b54ab6f1b34b94b2ce56efb61f6c5729936b07a67ea2c5042cfff
 src/agents/order-calc/send-quote-summary.ts	ea7e53ebb9b0ee6aa0ac48ae7a454281d683ad5813ff5cc0dfb567210e380181
 src/agents/order-calc/shortlist-cards-file.ts	08d1af539f1e31e96833e9c46b3ca49d00da4d36026283d038c76428baade96e
 src/agents/order-calc/shortlist-compare.ts	521012d2519ebe20ac63f9979ac8e2f418f091155253681d16d7c001e6bd9247
@@ -550,6 +550,7 @@ tests/agents/order-calc-named-supplier.test.ts	857e668d6bfb23acf2c257a62b1534393
 tests/agents/order-calc-price-grades.test.ts	6ff420e0b3413257fa9b4de2f375b9ce1ad064e7ea0ab330fd6cd964da68b75d
 tests/agents/order-calc-price-relevance.test.ts	b31c40e29d96ddf94ef34478e9748f33557fa0d004d9754ac5972557e89c4f2a
 tests/agents/order-calc-prompt-vat.test.ts	0a82c72dc19c08969e2ef9483a7e8435e9dd7f4d1306b843f77554dcc2a8b67a
+tests/agents/order-calc-rare-definition.test.ts	6c46166e0975d6d533c480b2a3b42b17e7f78d2a832fbd0346a44ed3c5e43ccd
 tests/agents/order-calc-scale.test.ts	f450eb317425a1761c45a50092ce0de9daeb31f9da01a043c77c8012a0e428a5
 tests/agents/order-calc-scenarios.test.ts	4964e30be322bff6d6bd61f6cd2e1e052ef8533cd922642bcb4267977a1ed19f
 tests/agents/order-calc-short-queries.test.ts	2eb8eb41e5f2343a0a614a9e978db64c7798c80125b9c5f717468a91b22aea85
