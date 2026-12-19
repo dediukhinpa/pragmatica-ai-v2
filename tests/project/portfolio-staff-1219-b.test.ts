@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { MemoryFileSource, type FixedClock } from '@business-ai/adapters';
-import { MemoryRunLock } from '../../src/adapters/run-lock';
+import { MemoryRunLock, type RunLease, type RunLock } from '../../src/adapters/run-lock';
 import { buildFullPricesDeps, encode, type FullPricesDeps } from '../agents/prices-support';
 import type { DiskEntry, MaterialsDisk, SupplierFolder } from '../../src/portfolio-disk';
 import {
@@ -655,6 +655,60 @@ describe('правки по проверке 79 (C1-C4)', () => {
     expect(
       tick.lines.some((line) => line.action === 'busy') || fill.error?.includes('уже идёт'),
     ).toBeTruthy();
+  });
+
+  /** Блокировка, чьё продление отвергнуто: другой запуск уже мог её занять (N4). */
+  const losingLock = (): RunLock => ({
+    acquire: async (): Promise<RunLease> => ({
+      renew: async () => false,
+      release: async () => undefined,
+    }),
+  });
+  const slowUpload = (): void => {
+    const upload = disk.upload.bind(disk);
+    disk.upload = async (target, name, bytes) => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      return upload(target, name, bytes);
+    };
+  };
+
+  test('N4: потерянное продление - тик не грузит следующий файл', async () => {
+    await addCard('s-lot', 'Лотос');
+    put('produkciya/Лотос/Каталог.pdf');
+    put('produkciya/Лотос/Презентация.pdf');
+    slowUpload();
+    const lost = { ...syncDeps(), lock: losingLock(), lockRenewMs: 5 };
+    const result = await runPortfolioSync(lost, { apply: true, maxUploads: 20 });
+    expect(disk.uploads).toBe(1);
+    expect(result.lines.some((line) => line.reason?.includes('блокировка карточки потеряна')))
+      .toBe(true);
+  });
+
+  test('N4: потерянное продление - режим папки не грузит следующий файл', async () => {
+    await addCard('s-lot', 'Лотос');
+    put('produkciya/Лотос/Каталог.pdf');
+    put('produkciya/Лотос/Презентация.pdf');
+    slowUpload();
+    const lost = { ...syncDeps(), lock: losingLock(), lockRenewMs: 5 };
+    const result = await runPortfolioFolderFill(lost, {
+      folder: 'produkciya/Лотос',
+      supplierId: 's-lot',
+      apply: true,
+      maxUploads: 20,
+    });
+    expect(disk.uploads).toBe(1);
+    expect(result.lines.some((line) => line.reason?.includes('блокировка карточки потеряна')))
+      .toBe(true);
+  });
+
+  test('N4: продление принято - оба файла загружаются', async () => {
+    await addCard('s-lot', 'Лотос');
+    put('produkciya/Лотос/Каталог.pdf');
+    put('produkciya/Лотос/Презентация.pdf');
+    slowUpload();
+    const kept = { ...syncDeps(), lock: new MemoryRunLock(), lockRenewMs: 5 };
+    await runPortfolioSync(kept, { apply: true, maxUploads: 20 });
+    expect(disk.uploads).toBe(2);
   });
 
   test('C2: блокировка снимается при сбое загрузки', async () => {

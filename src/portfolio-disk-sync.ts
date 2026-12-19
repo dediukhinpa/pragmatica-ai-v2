@@ -80,27 +80,40 @@ const UPLOAD_LOCK_RENEW_MS = 60 * 1000;
 /** Блокировка внутри процесса, если общей нет (тесты, разовые запуски без базы). */
 const processLock = new MemoryRunLock();
 
+/** Снятие блокировки загрузки; `lost()` - продление отвергнуто, блокировка уже не наша. */
+export type UploadLockRelease = (() => Promise<void>) & { lost: () => boolean };
+
 /**
  * Занять загрузку карточки одним условным запросом (`RunLock`): `null` - уже грузит другой
  * проход или режим папки. Возвращает функцию снятия; блокировка продлевается, пока держится,
- * а при сбое процесса истекает сама.
+ * а при сбое процесса истекает сама. Отвергнутое продление (`false`: срок истёк, блокировку
+ * мог взять другой) помечает блокировку потерянной: вызывающий не грузит следующий файл.
+ * Сбой самого запроса продления потерей не считается: срок ещё идёт, следующая попытка через
+ * минуту.
  */
 export async function acquireUploadLock(
-  deps: Pick<PortfolioSyncDeps, 'lock'>,
+  deps: Pick<PortfolioSyncDeps, 'lock' | 'lockRenewMs'>,
   supplierId: string,
-): Promise<(() => Promise<void>) | null> {
+): Promise<UploadLockRelease | null> {
   const lease = await (deps.lock ?? processLock).acquire(
     `portfolio-upload:${supplierId}`,
     UPLOAD_LOCK_TTL_MS,
   );
   if (lease === null) return null;
+  let lost = false;
   const timer = setInterval(() => {
-    lease.renew(UPLOAD_LOCK_TTL_MS).catch(() => undefined);
-  }, UPLOAD_LOCK_RENEW_MS);
-  return async () => {
+    lease
+      .renew(UPLOAD_LOCK_TTL_MS)
+      .then((kept) => {
+        if (!kept) lost = true;
+      })
+      .catch(() => undefined);
+  }, deps.lockRenewMs ?? UPLOAD_LOCK_RENEW_MS);
+  const release = async (): Promise<void> => {
     clearInterval(timer);
     await lease.release().catch(() => undefined);
   };
+  return Object.assign(release, { lost: (): boolean => lost });
 }
 
 /** Сколько неудач сверки подряд, после которых файл не спрашивается неделю. */
@@ -139,6 +152,8 @@ export interface PortfolioSyncDeps {
    * папки не грузят одну карточку одновременно. Не задана - блокировка только в этом процессе.
    */
   lock?: RunLock | undefined;
+  /** Период продления блокировки загрузки, мс; по умолчанию минута (тесты ставят меньше). */
+  lockRenewMs?: number | undefined;
   log?: ((event: string, fields?: Record<string, string | number | boolean>) => void) | undefined;
 }
 
@@ -480,7 +495,7 @@ export async function runPortfolioSync(
   const linked = new Set<string>();
   let uploads = 0;
   // Блокировки загрузки по карточкам: берутся при первом файле карточки, снимаются в конце.
-  const releases = new Map<string, () => Promise<void>>();
+  const releases = new Map<string, UploadLockRelease>();
   const busy = new Set<string>();
   try {
     for (const { entry, supplier } of todo) {
@@ -522,6 +537,17 @@ export async function runPortfolioSync(
         continue;
       }
       if (uploads >= options.maxUploads) break;
+      // Продление блокировки отвергнуто: другой запуск мог начать грузить ту же карточку.
+      if (releases.get(supplier.id)?.lost() === true) {
+        result.lines.push({
+          supplier: supplier.name,
+          path: entry.path,
+          size,
+          action: 'busy',
+          reason: 'блокировка карточки потеряна, загрузка остановлена',
+        });
+        continue;
+      }
       let bytes: Uint8Array;
       try {
         bytes = await deps.files.read(entry.path);
