@@ -88,19 +88,13 @@ const LANE_KEY = 'lane';
 /** Вызовы модели сверки имён в текущем проходе (проход - срез расписания и его продолжения). */
 const MODEL_CALLS_KEY = 'model-calls';
 
-/** Попытки загрузки файлов, чей хэш известен, а строк в базе нет (ключ `unloaded-attempts`). */
-const UNLOADED_ATTEMPTS_KEY = 'unloaded-attempts';
-/** Сколько раз проход ставит один файл (по хэшу): первая загрузка и одна повторная. */
-export const PRICE_DISK_SYNC_MAX_ATTEMPTS = 2;
-/** Не чаще одной повторной постановки файла в сутки: прежняя задача должна успеть отработать. */
-export const PRICE_DISK_SYNC_RETRY_MS = 24 * 60 * MS_PER_MINUTE;
-/** Сколько известных файлов без строк проход ставит за раз (не заливать очередь). */
-export const PRICE_DISK_SYNC_UNLOADED_PER_PASS = 3;
-
-const attemptsSchema = z.object({
-  /** sha256 файла -> число постановок и время последней (ISO). */
-  files: z.record(z.string(), z.object({ count: z.number().int().positive(), at: z.string() })),
-});
+/** Список прайсов без строк в базе, о котором уже написано в журнал (ключ `unloaded-list`). */
+const UNLOADED_LIST_KEY = 'unloaded-list';
+/** Событие журнала: сколько известных прайсов без строк (раз за проход). */
+export const PRICE_DISK_UNLOADED_COUNT_EVENT = 'price_disk_unloaded_count';
+/** Событие журнала: пути прайсов без строк (при изменении списка). */
+export const PRICE_DISK_UNLOADED_LIST_EVENT = 'price_disk_unloaded_list';
+const unloadedListSchema = z.object({ digest: z.string() });
 
 const laneSchema = z.object({ nextAt: z.string() });
 const modelCallsSchema = z.object({ pass: z.string(), calls: z.number().int().nonnegative() });
@@ -285,22 +279,8 @@ export async function runPriceDiskSync(
   const touched = changes.filter((change) => change.kind !== 'removed').map((c) => c.entry);
   // То же содержимое уже было известно под другим путём: импорт и вопросы по нему уже были.
   const knownHashes = new Set(stored.entries.map((entry) => entry.hash));
-  const freshNew = touched.filter((entry) => !knownHashes.has(entry.hash));
-  const attempts = await readState(
-    state,
-    PRICE_DISK_SYNC_NAMESPACE,
-    UNLOADED_ATTEMPTS_KEY,
-    attemptsSchema,
-  );
-  // Известный хэш без строк в базе - не загруженный файл (D9): иначе файл, который «видели», но не
-  // загрузили (не разобран, переименован до загрузки), не берётся никогда.
-  const unloaded = await pickUnloaded(
-    deps,
-    onDiskUnchanged(stored.entries, current),
-    new Set(touched.map((entry) => entry.path)),
-    attempts?.files ?? {},
-  );
-  const prices = [...(await selectImportablePriceFiles(deps, freshNew)), ...unloaded];
+  const fresh = touched.filter((entry) => !knownHashes.has(entry.hash));
+  const prices = await selectImportablePriceFiles(deps, fresh);
   const now = deps.clock.now();
   // Итоги по файлам ведутся только пока идёт первичный импорт (до дочитывания диска).
   const trackedRun = mark !== null && !mark.scanComplete ? mark.startedAt : null;
@@ -310,7 +290,6 @@ export async function runPriceDiskSync(
     budgetMs: options.passBudgetMs ?? PRICE_DISK_SYNC_PASS_BUDGET_MS,
     signal: options.signal,
     judge,
-    quiet: new Set(unloaded.map((entry) => entry.path)),
   });
   if (judge !== undefined && options.passId !== undefined) {
     await writeState(state, PRICE_DISK_SYNC_NAMESPACE, MODEL_CALLS_KEY, {
@@ -347,13 +326,6 @@ export async function runPriceDiskSync(
       `prices-disk-sync:${entry.hash}`,
     );
   }
-  await recordAttempts(
-    state,
-    attempts?.files ?? {},
-    [...taken.map((file) => file.entry.hash), ...tick.unclear],
-    new Set([...stored.entries, ...touched].map((entry) => entry.hash)),
-    now,
-  );
   // Отложенные прайсы остаются «неизвестными»: продолжение прохода увидит их снова.
   // Файлы в ожидании ответа сотрудника тоже остаются «неизвестными», но отложенными не
   // считаются: иначе первичный импорт не дочитывался бы, пока на вопросы не ответят.
@@ -367,6 +339,7 @@ export async function runPriceDiskSync(
     }
   }
   await writeState(state, PRICE_DISK_SYNC_NAMESPACE, KNOWN_KEY, { entries: [...known.values()] });
+  await reportUnloaded(deps, stored.entries, current);
   const initialImport = await advanceInitialImport(deps, mark, deferred.size);
   if (initialImport === 'completed') await sendInitialImportSummary(deps);
   return {
@@ -375,29 +348,24 @@ export async function runPriceDiskSync(
     deferred: deferred.size,
     suppliersCreated: tick.created,
     suppliersAsked: tick.asked,
-    renamed: touched.length - freshNew.length,
+    renamed: touched.length - fresh.length,
     movedRows: moved,
     supplierModelCalls: (judge?.calls ?? 0) - callsBefore,
     ...(initialImport === undefined ? {} : { initialImport }),
   };
 }
 
-/** Записи известного списка, чьи файлы лежат на диске с тем же содержимым. */
-function onDiskUnchanged(known: readonly FileEntry[], current: readonly FileEntry[]): FileEntry[] {
-  const hashes = new Map(current.map((entry): [string, string] => [entry.path, entry.hash]));
-  return known.filter((entry) => hashes.get(entry.path) === entry.hash);
-}
-
-/** Попытки загрузки файлов по sha256 (см. `attemptsSchema`). */
-type AttemptMap = z.infer<typeof attemptsSchema>['files'];
-
-/** sha256 файлов, чьи строки уже лежат в базе (по ключу импорта или по происхождению импорта). */
-async function loadedHashes(deps: PricesDeps): Promise<Set<string>> {
+/** Что уже лежит в базе: sha256 файлов (ключ импорта, происхождение импорта) и пути источников. */
+async function loadedFiles(
+  deps: PricesDeps,
+): Promise<{ hashes: Set<string>; paths: Set<string> }> {
   const sources = await deps.prices.listPriceSources();
   const loaded = new Set<string>();
+  const paths = new Set<string>();
   const suppliersWithRows = new Set<string>();
   for (const source of sources) {
     suppliersWithRows.add(source.supplierId);
+    paths.add(source.sourceFile);
     if (source.fileHash !== undefined) loaded.add(source.fileHash);
   }
   // Строки, записанные без хэша в ключе (дозаполнение путей), помнят файл только в происхождении
@@ -405,66 +373,51 @@ async function loadedHashes(deps: PricesDeps): Promise<Set<string>> {
   for (const meta of await loadDiskImportMetas(deps)) {
     if (suppliersWithRows.has(meta.supplierId)) loaded.add(meta.fileHash);
   }
-  return loaded;
+  return { hashes: loaded, paths };
 }
 
 /**
- * Файлы с «прайс» в имени, которые проход знает по хэшу, но чьих строк в базе нет: ставятся заново, не чаще
- * `PRICE_DISK_SYNC_MAX_ATTEMPTS` раз (отсчёт по хэшу, между попытками не меньше суток) и не больше
- * `PRICE_DISK_SYNC_UNLOADED_PER_PASS` за проход. Файл, не давший строк (не разобран, пуст), так не
- * разбирается каждый проход. Файлы, изменённые в этот проход, берутся обычным порядком.
+ * Известные прайсы (с «прайс» в имени, на диске, с тем же содержимым) без строк в базе: только
+ * журнал. Событие с числом - каждый проход, пути - при изменении списка. Ничего не загружается,
+ * сотрудникам не пишется: файлы могли быть убраны из базы намеренно (тестовые, «Свалка»), разовые
+ * догрузки делает скрипт. Сбой сверки проход не ломает.
  */
-async function pickUnloaded(
+async function reportUnloaded(
   deps: PricesDeps,
   known: readonly FileEntry[],
-  touchedPaths: ReadonlySet<string>,
-  attempts: AttemptMap,
-): Promise<FileEntry[]> {
-  const now = deps.clock.now().getTime();
-  const due = known.filter((entry) => {
-    if (touchedPaths.has(entry.path)) return false;
-    // Только файлы, которые сами называют себя прайсом: остальные известные файлы диска (каталоги,
-    // сметы, презентации) никогда не грузились и грузиться не должны.
-    if (!hasPriceWordInFileName(entry.path)) return false;
-    const done = attempts[entry.hash];
-    return (
-      done === undefined ||
-      (done.count < PRICE_DISK_SYNC_MAX_ATTEMPTS &&
-        now - Date.parse(done.at) >= PRICE_DISK_SYNC_RETRY_MS)
-    );
-  });
-  if (due.length === 0) return [];
-  // Дорогая проверка (чтение списка источников и происхождения импортов) - только если есть кого.
-  const loaded = await loadedHashes(deps);
-  const seen = new Set<string>();
-  const unloaded = due.filter((entry) => {
-    if (loaded.has(entry.hash) || seen.has(entry.hash)) return false;
-    seen.add(entry.hash);
-    return true;
-  });
-  const importable = await selectImportablePriceFiles(deps, unloaded);
-  return importable
-    .sort((a, b) => a.path.localeCompare(b.path))
-    .slice(0, PRICE_DISK_SYNC_UNLOADED_PER_PASS);
-}
-
-/** Записать постановки файлов; хэши, которых больше нет на диске, из записи уходят. */
-async function recordAttempts(
-  state: WorkflowStateStore,
-  attempts: AttemptMap,
-  queued: readonly string[],
-  present: ReadonlySet<string>,
-  now: Date,
+  current: readonly FileEntry[],
 ): Promise<void> {
-  const next: AttemptMap = {};
-  for (const [hash, done] of Object.entries(attempts)) {
-    if (present.has(hash)) next[hash] = done;
+  try {
+    const onDisk = new Map(current.map((entry): [string, string] => [entry.path, entry.hash]));
+    const named = known.filter(
+      (entry) => onDisk.get(entry.path) === entry.hash && hasPriceWordInFileName(entry.path),
+    );
+    const empty = { hashes: new Set<string>(), paths: new Set<string>() };
+    const loaded = named.length === 0 ? empty : await loadedFiles(deps);
+    const paths = (await selectImportablePriceFiles(
+      deps,
+      named.filter(
+        (entry) => !loaded.hashes.has(entry.hash) && !loaded.paths.has(entry.path),
+      ),
+    ))
+      .map((entry) => entry.path)
+      .sort();
+    deps.log?.(PRICE_DISK_UNLOADED_COUNT_EVENT, { count: paths.length });
+    const state = requireState(deps);
+    const digest = stableHash(paths);
+    const seen = await readState(
+      state,
+      PRICE_DISK_SYNC_NAMESPACE,
+      UNLOADED_LIST_KEY,
+      unloadedListSchema,
+    );
+    if (seen?.digest === digest) return;
+    await writeState(state, PRICE_DISK_SYNC_NAMESPACE, UNLOADED_LIST_KEY, { digest });
+    if (paths.length === 0) return;
+    deps.log?.(PRICE_DISK_UNLOADED_LIST_EVENT, { count: paths.length, paths: paths.join('\n') });
+  } catch (error) {
+    deps.log?.('price_disk_unloaded_report_failed', { error: failureName(error) });
   }
-  for (const hash of queued) {
-    next[hash] = { count: (next[hash]?.count ?? 0) + 1, at: now.toISOString() };
-  }
-  if (JSON.stringify(next) === JSON.stringify(attempts)) return;
-  await writeState(state, PRICE_DISK_SYNC_NAMESPACE, UNLOADED_ATTEMPTS_KEY, { files: next });
 }
 
 /** Источник строк не с диска: схема в начале («mail:…», чат и т. п.). */
@@ -627,8 +580,6 @@ interface TickFiles {
   waiting: string[];
   created: number;
   asked: number;
-  /** sha256 файлов повторной загрузки, чей поставщик неясен: в журнал, сотруднику не пишем. */
-  unclear: string[];
 }
 
 /** Происхождение новой карточки в заметке: файл заведён кодом синхронизации диска. */
@@ -641,11 +592,6 @@ interface TickLimits {
   signal?: AbortSignal | undefined;
   /** Предел вызовов модели сверки имён; нет - модель не вызывается. */
   judge?: SupplierJudgeBudget | undefined;
-  /**
-   * Пути файлов повторной загрузки известного файла без строк: неясный поставщик здесь не вопрос
-   * сотруднику и не новая карточка, а запись в журнал (файл не новый, шума быть не должно).
-   */
-  quiet?: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -712,11 +658,6 @@ async function decideFile(
   );
   if (decision.kind === 'found') {
     result.taken.push({ entry, supplierId: decision.supplierId });
-    return;
-  }
-  if (limits.quiet?.has(entry.path) === true) {
-    deps.log?.('price_disk_unloaded_supplier_unclear', { decision: decision.kind });
-    result.unclear.push(entry.hash);
     return;
   }
   if (decision.kind === 'create') {
@@ -817,7 +758,6 @@ async function resolveTickFiles(
     waiting: [],
     created: 0,
     asked: 0,
-    unclear: [],
   };
   const startedAt = deps.clock.now().getTime();
   let worked = 0;
