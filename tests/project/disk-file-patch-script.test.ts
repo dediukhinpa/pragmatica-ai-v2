@@ -1,6 +1,14 @@
-import { describe, expect, test } from 'bun:test';
-import { readFile } from 'node:fs/promises';
-import { NEW_TEXT, OLD_TEXT, patchOutbound } from '../../deploy/docker/apply-adapters-patch';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  NEW_TEXT,
+  OLD_TEXT,
+  applyPatch,
+  patchOutbound,
+  versionAccepted,
+} from '../../deploy/docker/apply-adapters-patch';
 
 /**
  * Скрипт образа (`deploy/docker/apply-adapters-patch.ts`) делает ту же правку, что `bun patch` в
@@ -30,5 +38,44 @@ describe('правка пакета в образе совпадает с bun pa
     const patch = await readFile('patches/@business-ai%2Fadapters@1.3.4.patch', 'utf8');
     expect(patch).toContain('dfile:');
     expect(patch).toContain('^dfile:[0-9a-f]{16}$');
+  });
+
+  test('версия: 1.3.4 и её dev-сборки принимаются, чужие нет', () => {
+    expect(versionAccepted('1.3.4')).toBe(true);
+    expect(versionAccepted('1.3.4-dev.55aba566')).toBe(true);
+    expect(versionAccepted('1.3.0')).toBe(false);
+    expect(versionAccepted('1.3.40')).toBe(false);
+    expect(versionAccepted('1.3.4-dev.')).toBe(false);
+    expect(versionAccepted(undefined)).toBe(false);
+  });
+
+  describe('копия пакета с версией 1.3.4-dev.<хэш>', () => {
+    let copy = '';
+    const FILE = 'src/bitrix24/outbound.ts';
+    async function makeCopy(version: string, outbound: string): Promise<void> {
+      copy = await mkdtemp(join(tmpdir(), 'adapters-copy-'));
+      await mkdir(join(copy, 'src/bitrix24'), { recursive: true });
+      await writeFile(join(copy, 'package.json'), JSON.stringify({ version }));
+      await writeFile(join(copy, FILE), outbound);
+    }
+    afterEach(async () => {
+      await rm(copy, { recursive: true, force: true });
+    });
+
+    test('dev-сборка с исходным текстом: правка применяется', async () => {
+      await makeCopy('1.3.4-dev.0123abcd', `before\n${OLD_TEXT}after\n`);
+      applyPatch(copy);
+      expect(await readFile(join(copy, FILE), 'utf8')).toBe(`before\n${NEW_TEXT}after\n`);
+    });
+
+    test('dev-сборка с другим текстом allowedButtons: сборка падает', async () => {
+      await makeCopy('1.3.4-dev.0123abcd', 'export function allowedButtons() { return []; }\n');
+      expect(() => applyPatch(copy)).toThrow('не применим');
+    });
+
+    test('чужая версия: сборка падает', async () => {
+      await makeCopy('1.3.0', OLD_TEXT);
+      expect(() => applyPatch(copy)).toThrow('версия');
+    });
   });
 });
