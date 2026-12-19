@@ -141,4 +141,29 @@ describe('известный файл без строк в базе', () => {
     expect(result).toMatchObject({ movedRows: 1, enqueued: 0 });
     expect((await deps.prices.listBySupplier('s-Дельта'))[0]?.sourceFile).toBe(MOVE_TO);
   });
+
+  test('поставщик неясен: сотруднику вопрос не уходит, карточка не заводится, запись в журнал', async () => {
+    // Папка «Неизвестный» без карточки: для нового файла это был бы вопрос сотруднику.
+    put('Неизвестный/Прайс неизвестный.csv', 'Наименование,Цена\nБолт,10');
+    const logged: string[] = [];
+    deps.log = (event: string): void => {
+      logged.push(event);
+    };
+    await runPriceDiskSync(deps, scheduler);
+    const before = deps.chat.outbox.length;
+    const result = await runPriceDiskSync(deps, scheduler);
+    expect(result).toMatchObject({ enqueued: 0, suppliersAsked: 0, suppliersCreated: 0 });
+    expect(deps.chat.outbox.length).toBe(before);
+    expect(logged).toContain('price_disk_unloaded_supplier_unclear');
+    // Попытка учтена: следующий проход тот же файл не разбирает.
+    logged.length = 0;
+    await runPriceDiskSync(deps, scheduler);
+    expect(logged).not.toContain('price_disk_unloaded_supplier_unclear');
+  });
+
+  test('файл без слова «прайс» в имени из известных без строк не берётся', async () => {
+    put(`${ROOT}/Дельта/Цены поставщика.csv`, 'Наименование,Цена\nБолт,10');
+    await runPriceDiskSync(deps, scheduler);
+    expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ enqueued: 0 });
+  });
 });

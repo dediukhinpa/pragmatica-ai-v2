@@ -30,6 +30,7 @@ import { exactNameMatches, priceFileSupplierName } from './disk-sync-file-name';
 import { createAutoSupplierCard } from '../suppliers/draft-card';
 import type { Supplier } from '../../kit/domain/models';
 import type { SourceFileHash } from '../../kit/ports/repositories.owned';
+import { hasPriceWordInFileName } from '../../kit/domain/price-table-signal';
 import { selectImportablePriceFiles } from './stale-price-files';
 import {
   loadDiskImportMetas,
@@ -309,6 +310,7 @@ export async function runPriceDiskSync(
     budgetMs: options.passBudgetMs ?? PRICE_DISK_SYNC_PASS_BUDGET_MS,
     signal: options.signal,
     judge,
+    quiet: new Set(unloaded.map((entry) => entry.path)),
   });
   if (judge !== undefined && options.passId !== undefined) {
     await writeState(state, PRICE_DISK_SYNC_NAMESPACE, MODEL_CALLS_KEY, {
@@ -348,7 +350,7 @@ export async function runPriceDiskSync(
   await recordAttempts(
     state,
     attempts?.files ?? {},
-    taken.map((file) => file.entry.hash),
+    [...taken.map((file) => file.entry.hash), ...tick.unclear],
     new Set([...stored.entries, ...touched].map((entry) => entry.hash)),
     now,
   );
@@ -407,7 +409,7 @@ async function loadedHashes(deps: PricesDeps): Promise<Set<string>> {
 }
 
 /**
- * Файлы, которые проход знает по хэшу, но чьих строк в базе нет: ставятся заново, не чаще
+ * Файлы с «прайс» в имени, которые проход знает по хэшу, но чьих строк в базе нет: ставятся заново, не чаще
  * `PRICE_DISK_SYNC_MAX_ATTEMPTS` раз (отсчёт по хэшу, между попытками не меньше суток) и не больше
  * `PRICE_DISK_SYNC_UNLOADED_PER_PASS` за проход. Файл, не давший строк (не разобран, пуст), так не
  * разбирается каждый проход. Файлы, изменённые в этот проход, берутся обычным порядком.
@@ -421,6 +423,9 @@ async function pickUnloaded(
   const now = deps.clock.now().getTime();
   const due = known.filter((entry) => {
     if (touchedPaths.has(entry.path)) return false;
+    // Только файлы, которые сами называют себя прайсом: остальные известные файлы диска (каталоги,
+    // сметы, презентации) никогда не грузились и грузиться не должны.
+    if (!hasPriceWordInFileName(entry.path)) return false;
     const done = attempts[entry.hash];
     return (
       done === undefined ||
@@ -622,6 +627,8 @@ interface TickFiles {
   waiting: string[];
   created: number;
   asked: number;
+  /** sha256 файлов повторной загрузки, чей поставщик неясен: в журнал, сотруднику не пишем. */
+  unclear: string[];
 }
 
 /** Происхождение новой карточки в заметке: файл заведён кодом синхронизации диска. */
@@ -634,6 +641,11 @@ interface TickLimits {
   signal?: AbortSignal | undefined;
   /** Предел вызовов модели сверки имён; нет - модель не вызывается. */
   judge?: SupplierJudgeBudget | undefined;
+  /**
+   * Пути файлов повторной загрузки известного файла без строк: неясный поставщик здесь не вопрос
+   * сотруднику и не новая карточка, а запись в журнал (файл не новый, шума быть не должно).
+   */
+  quiet?: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -700,6 +712,11 @@ async function decideFile(
   );
   if (decision.kind === 'found') {
     result.taken.push({ entry, supplierId: decision.supplierId });
+    return;
+  }
+  if (limits.quiet?.has(entry.path) === true) {
+    deps.log?.('price_disk_unloaded_supplier_unclear', { decision: decision.kind });
+    result.unclear.push(entry.hash);
     return;
   }
   if (decision.kind === 'create') {
@@ -794,7 +811,14 @@ async function resolveTickFiles(
   limits: TickLimits,
 ): Promise<TickFiles> {
   const state = requireState(deps);
-  const result: TickFiles = { taken: [], deferred: [], waiting: [], created: 0, asked: 0 };
+  const result: TickFiles = {
+    taken: [],
+    deferred: [],
+    waiting: [],
+    created: 0,
+    asked: 0,
+    unclear: [],
+  };
   const startedAt = deps.clock.now().getTime();
   let worked = 0;
   let suppliers: Supplier[] | null = null;

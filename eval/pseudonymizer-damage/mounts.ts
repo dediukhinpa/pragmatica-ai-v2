@@ -29,6 +29,7 @@ export const PSEUDO_MEASURE_FILES: readonly string[] = [
   'src/kit/adapters/postgres/supplier-repository.ts',
   'src/kit/domain/lead-time.ts',
   'src/kit/domain/market-price.ts',
+  'src/kit/domain/price-file-date.ts',
   'src/kit/domain/models.ts',
   'src/kit/domain/request-supply-kind.ts',
   'src/kit/domain/request-forms.ts',

@@ -217,6 +217,8 @@ export interface ScriptItemsContext {
   supplierId: string;
   /** Дата цены (ISO), как у разбора таблицы - момент разбора. */
   date: string;
+  /** Сегодня (ISO), если `date` - дата из названия файла: от неё считается «будущая» дата остатка. */
+  today?: string | undefined;
   /** Валюта, если позиция её не назвала; нет - рубли. */
   defaultCurrency?: string | undefined;
   /** Счётчики остатков и описаний, которые не удалось взять (для предупреждений). */
@@ -234,7 +236,7 @@ export function toPriceItems(
 ): PriceItem[] {
   const fallback = context.defaultCurrency ?? DEFAULT_PRICE_CURRENCY;
   const report = context.stockReport ?? emptyStockReport();
-  const today = stockToday(new Date(context.date));
+  const today = stockToday(new Date(context.today ?? context.date));
   return items.map((item): PriceItem => {
     const sku = skuWithVariant(item);
     const tiers = item.tiers === undefined || item.tiers.length === 0 ? undefined : item.tiers;
