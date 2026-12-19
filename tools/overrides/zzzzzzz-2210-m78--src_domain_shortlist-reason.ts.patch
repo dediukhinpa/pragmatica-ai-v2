@@ -7,15 +7,16 @@
  import { formatPrice, formatPriceAmount, type MarketPriceSample } from './market-price';
  import {
    SHORTLIST_CODE_REASON_MAX_CHARS,
-@@ -177,7 +177,12 @@
+@@ -184,7 +184,13 @@
    const latest = freshest(shown);
    const details = [
-     articlesText(entry, range),
+     articlesText(webLeads ? [] : (entry.articles ?? []), range),
 -    ...(latest === undefined ? [] : priceDateNotes(latest.priceDate, latest.priceStale === true)),
 +    ...priceDateNotes(
 +      latest?.priceDate,
 +      latest?.priceStale === true,
-+      // Пометка «файла нет на диске» - по любой показанной цене, не только по самой свежей.
++      // Пометка «файла нет на диске» - по показанным ценам главного источника: когда ведёт
++      // сайт, в `shown` только цены сайта и пометки прайса в причине нет.
 +      worstSourceState(shown.map((item) => item.sample.sourceState)),
 +    ),
    ].filter((part): part is string => part !== undefined);

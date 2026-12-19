@@ -1,7 +1,7 @@
 import {
   SOURCE_LABELS,
   isCardWebMarked,
-  webPricesOf,
+  shownPricesOf,
   type CardWebMarkField,
   type ShortlistProposal,
   type SupplierSource,
@@ -943,14 +943,15 @@ export function shownArticles(entry: Entry): ShownArticle[] {
   if (entry.goodsUnchecked === true) return [];
   const articles = entry.articles ?? [];
   const base = articles.length > 0 ? articles : (entry.prices ?? []);
-  const own = base.map((price) => ({
+  const all = shownPricesOf(entry, base).map(({ price, origin }) => ({
     price,
-    origin: price.fromTelegram === true ? ('telegram' as const) : undefined,
+    origin: origin === 'base' ? undefined : origin,
   }));
-  const web = webPricesOf(entry).map((price) => ({ price, origin: 'web' as const }));
-  // Цена находки сайта точнее цен базы (`webPriceLead`): она главная, цены базы после неё.
-  if (entry.webPriceLead === true && web.length > 0 && own.length > 0) return [...web, ...own];
-  return own.length > 0 ? own : web;
+  // Главная цена - первая (`shownPricesOf`); цены другой группы показываются, только когда главной
+  // оказалась цена сайта (`webPriceLead`): база идёт после неё. Иначе показан один источник.
+  if (entry.webPriceLead === true && all.some((item) => item.origin === 'web')) return all;
+  const own = all.filter((item) => item.origin !== 'web');
+  return own.length > 0 ? own : all;
 }
 
 /** Артикул текстом с пометкой источника (цена со страницы - «ИЗ ИНТЕРНЕТА»). */
