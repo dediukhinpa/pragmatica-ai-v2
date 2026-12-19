@@ -2480,6 +2480,8 @@ measure() {
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
+    -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro" \
+    -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro" \
     -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro" \
@@ -3002,6 +3004,8 @@ measure() {
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
+    -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro" \
+    -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro" \
     -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro" \
@@ -3472,6 +3476,8 @@ MOUNTS=(
   -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro"
   -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro"
+  -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro"
+  -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro"
   -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro"
   -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro"

@@ -326,6 +326,8 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/agents/site-export/send-ledger.ts',
   'src/agents/order-calc/suspicious-file-card.ts',
   'src/agents/prices/disk-sync-supplier.ts',
+  'src/kit/adapters/postgres/rows.owned.ts',
+  'src/kit/domain/latest-price.ts',
   'src/agents/prices/disk-sync-file-name.ts',
   'src/kit/adapters/postgres/price-repository.ts',
   'src/kit/ports/repositories.owned.ts',
