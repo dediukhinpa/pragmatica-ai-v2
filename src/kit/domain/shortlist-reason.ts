@@ -117,11 +117,14 @@ function rangeText(samples: readonly PricedSample[]): string | undefined {
 }
 
 /** Точные артикулы строки: их число называется вместе с ценой. */
-function articlesText(entry: ShortlistEntry, range: string | undefined): string | undefined {
-  const count = (entry.articles ?? []).filter(isExact).length;
+function articlesText(
+  articles: readonly MarketPriceSample[],
+  range: string | undefined,
+): string | undefined {
+  const count = articles.filter(isExact).length;
   if (count === 0) return range === undefined ? undefined : `цена ${range}`;
-  const articles = `${count} ${pluralRu(count, ARTICLE_FORMS)}`;
-  return range === undefined ? articles : `${articles} по цене ${range}`;
+  const named = `${count} ${pluralRu(count, ARTICLE_FORMS)}`;
+  return range === undefined ? named : `${named} по цене ${range}`;
 }
 
 /** Свежая дата прайса среди названных цен (у страницы сайта даты прайса нет). */
@@ -166,16 +169,21 @@ function mainFact(
   const shown = shownSamples(samples);
   const [first] = shown;
   // Диапазон - только по одной позиции: цены разных товаров не складываются.
-  // Есть артикулы тех же товаров - диапазон по ним, иначе по ценам строки.
-  const goods = (entry.articles ?? [])
-    .filter(isExact)
-    .map((sample): PricedSample => ({ sample, origin: first?.origin ?? 'base' }));
+  // Есть артикулы тех же товаров - диапазон по ним, иначе по ценам строки. Артикулы - цены базы
+  // (канала): когда главная цена сайта, они не берутся, чтобы сумма, число артикулов и пометка
+  // источника шли из одного набора `shownPricesOf`.
+  const webLeads = first?.origin === 'web';
+  const goods = webLeads
+    ? []
+    : (entry.articles ?? [])
+        .filter(isExact)
+        .map((sample): PricedSample => ({ sample, origin: first?.origin ?? 'base' }));
   const ranged = goods.length > 0 ? goods : shown;
   const onePosition = new Set(ranged.map((item) => positionKey(item.sample))).size === 1;
   const range = onePosition ? rangeText(ranged) : undefined;
   const latest = freshest(shown);
   const details = [
-    articlesText(entry, range),
+    articlesText(webLeads ? [] : (entry.articles ?? []), range),
     ...(latest === undefined ? [] : priceDateNotes(latest.priceDate, latest.priceStale === true)),
   ].filter((part): part is string => part !== undefined);
   const coverage = coverageText(samples, singlePosition);
