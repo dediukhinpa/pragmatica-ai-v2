@@ -1355,7 +1355,7 @@ assert "успех: нет stop, down, rm, pull, exec (кроме printenv у ap
      | grep -qE '^(rm|pull|volume|network|exec)|compose .* (stop|down|rm|pull|run)( |\$)' \
    && [[ \$(grep -v 'default_transaction_read_only=on' '$TMP/docker-good.log' \
      | grep -c ' exec ') -eq $(n_printenv) ]] \
-   && [[ \$(grep -c ' exec -T app printenv [A-Z_]*\$' '$TMP/docker-good.log') \
+   && [[ \$(grep -c ' exec -T app printenv [A-Z0-9_]*\$' '$TMP/docker-good.log') \
       -eq $(n_printenv) ]]"
 assert "успех: images.lock и compose.project.yml = пакетные (права прежние)" \
   "cmp -s '$PKG/images.lock' '$LIVE/images.lock' \
