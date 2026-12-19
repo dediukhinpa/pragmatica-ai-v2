@@ -33,7 +33,9 @@ import { TELEGRAM_FIELDS, TELEGRAM_SOURCE_MARK, type TelegramField } from './tel
 import { PRICE_VAT_VALUES } from './models';
 import { normalizeUnit } from './units';
 import type { WebPrice } from './web-candidate';
-import type { ValidationIssue } from '@business-ai/core';
+import { registrableDomain, type ValidationIssue } from '@business-ai/core';
+import { isMarketplaceSite } from './marketplace-sites';
+import { isPortalHost } from './supplier-registry';
 
 /**
  * Источники поиска поставщиков (параллельно, по ТЗ процесса 1). `telegram` - закрытый
@@ -532,6 +534,63 @@ export function normalizeSupplierName(name: string): string {
   return (significant.length > 0 ? significant : tokens).join(' ');
 }
 
+/** Соцсети, мессенджеры и файлообменники: страница там не бывает сайтом компании. */
+const NON_SITE_DOMAINS: ReadonlySet<string> = new Set([
+  'instagram.com', 'facebook.com', 'youtube.com', 'youtu.be', 'twitter.com', 'x.com',
+  'linkedin.com', 'tiktok.com', 'pinterest.com', 'wa.me', 'whatsapp.com', 'telegram.org',
+  'max.ru', 'dropbox.com', 'wetransfer.com', 'we.tl', 'mega.nz', 'mediafire.com', 'box.com',
+  'onedrive.live.com', '1drv.ms', 'icloud.com', 'sendspace.com',
+]);
+/** Путь адреса, который ещё означает «весь сайт»: корень и главная страница. */
+const SITE_ROOT_PATH = /^\/(?:index\.(?:html?|php))?$/iu;
+
+/**
+ * Регистрируемый домен сайта компании по адресу; портал, площадка, соцсеть, файлообменник и
+ * не адрес - `undefined`. `rootOnly` - адрес должен вести на корень сайта (так записан сайт
+ * карточки: адрес со страницей внутри чужого сайта сайтом компании не считается).
+ */
+export function ownSiteDomain(raw: string | undefined, rootOnly = false): string | undefined {
+  const text = raw?.trim() ?? '';
+  if (text === '') return undefined;
+  let url: URL;
+  try {
+    url = new URL(/^https?:\/\//iu.test(text) ? text : `https://${text}`);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+  if (rootOnly && (!SITE_ROOT_PATH.test(url.pathname) || url.search !== '')) return undefined;
+  const domain = registrableDomain(url.hostname);
+  if (domain === '' || !domain.includes('.')) return undefined;
+  if (NON_SITE_DOMAINS.has(domain) || isPortalHost(domain) || isMarketplaceSite(domain)) {
+    return undefined;
+  }
+  return domain;
+}
+
+/**
+ * Домен сайта -> единственная карточка базы с этим сайтом среди кандидатов. Домен у двух и
+ * более карточек (или в `sharedDomains`: там это известно по всей базе) - владельца нет.
+ */
+function siteOwners(
+  candidates: readonly SupplierCandidate[],
+  sharedDomains: ReadonlySet<string>,
+): Map<string, string> {
+  const found = new Map<string, Set<string>>();
+  for (const candidate of candidates) {
+    if (candidate.supplierId === undefined) continue;
+    const domain = ownSiteDomain(candidate.website, true);
+    if (domain === undefined || sharedDomains.has(domain)) continue;
+    found.set(domain, (found.get(domain) ?? new Set()).add(candidate.supplierId));
+  }
+  const owners = new Map<string, string>();
+  for (const [domain, ids] of found) {
+    const [only] = ids;
+    if (ids.size === 1 && only !== undefined) owners.set(domain, only);
+  }
+  return owners;
+}
+
 /** Параметры слияния кандидатов. */
 export interface MergeOptions {
   /** Сколько строк оставить в шорт-листе. */
@@ -542,6 +601,11 @@ export interface MergeOptions {
   poolSize?: number | undefined;
   /** Названные сотрудником локации по порядку упоминания: их поставщики идут первыми. */
   locations?: readonly string[] | undefined;
+  /**
+   * Домены сайтов, которые в базе записаны у нескольких карточек (известно по всей базе, а не
+   * только по кандидатам): веб-кандидат по такому домену к карточке не присоединяется.
+   */
+  sharedSiteDomains?: ReadonlySet<string> | undefined;
 }
 
 interface Group {
@@ -627,14 +691,26 @@ export function mergeCandidates(
     const name = normalizeSupplierName(candidate.name);
     cardsOfName.set(name, (cardsOfName.get(name) ?? new Set()).add(candidate.supplierId));
   }
+  // Веб-кандидат, чья страница лежит на сайте карточки базы, - та же компания: присоединяется к
+  // карточке по домену (название у сайта и у карточки часто разное). Данные карточки остаются,
+  // сведения веба берутся только в пустые поля и несут пометку «из интернета».
+  const ownerOfSite = siteOwners(
+    pairs.map((pair) => pair.candidate),
+    options.sharedSiteDomains ?? new Set(),
+  );
   for (const { source, candidate } of pairs) {
     const normalized = normalizeSupplierName(candidate.name);
+    const siteOwner =
+      source === 'web' && candidate.supplierId === undefined
+        ? ownerOfSite.get(ownSiteDomain(candidate.reference) ?? '')
+        : undefined;
     const doubtful =
       source === 'telegram' &&
       candidate.supplierId === undefined &&
       (cardsOfName.get(normalized)?.size ?? 0) > 1;
     const supplierId =
       candidate.supplierId ??
+      siteOwner ??
       (doubtful ? undefined : byName.get(normalized)?.supplierId) ??
       options.externalId(normalized);
     let group = groups.get(supplierId);
