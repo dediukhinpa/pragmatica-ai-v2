@@ -66,8 +66,11 @@ export interface DiskFileLinkStore {
   recordDelivery(entry: DiskFileDelivery): Promise<void>;
 }
 
-/** Статус сотрудника в Битрикс24 на момент вопроса. `unknown` - портал не ответил. */
-export type EmployeeStatus = 'active' | 'inactive' | 'unknown';
+/**
+ * Статус сотрудника в Битрикс24 на момент вопроса. `unknown` - портал не ответил;
+ * `no_active_flag` - запись есть, но признака `ACTIVE` в ней нет (не увольнение: отдельный код).
+ */
+export type EmployeeStatus = 'active' | 'inactive' | 'unknown' | 'no_active_flag';
 
 /** Свежая проверка сотрудника (мимо кэша каталога платформы). */
 export interface EmployeeStatusCheck {
@@ -510,7 +513,11 @@ export async function deliverDiskFile(
     await journal(deps, press, link.path, 'refused_inactive');
     return refusal('dfile_employee_inactive', DISK_FILE_TEXTS.inactive);
   }
-  if (status === 'unknown') {
+  if (status === 'no_active_flag') {
+    await journal(deps, press, link.path, 'refused_active_flag_missing');
+    return refusal('dfile_rights_unavailable', DISK_FILE_TEXTS.unavailableRights);
+  }
+  if (status !== 'active') {
     await journal(deps, press, link.path, 'refused_rights_unavailable');
     return refusal('dfile_rights_unavailable', DISK_FILE_TEXTS.unavailableRights);
   }

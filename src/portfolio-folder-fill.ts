@@ -143,7 +143,7 @@ export async function runPortfolioFolderFill(
     return emptyResult('по этой карточке уже идёт загрузка (повторите позже)');
   }
   try {
-    return await fillOnce(deps, options);
+    return await fillOnce(deps, options, release.lost);
   } finally {
     await release();
   }
@@ -152,6 +152,7 @@ export async function runPortfolioFolderFill(
 async function fillOnce(
   deps: PortfolioSyncDeps,
   options: FolderFillOptions,
+  lockLost: () => boolean = () => false,
 ): Promise<FolderFillResult> {
   const folder = normalizeFolder(options.folder);
   if (folder === null) return emptyResult('недопустимый путь папки');
@@ -243,6 +244,15 @@ async function fillOnce(
     if (!options.apply || processed >= limit) {
       const reason = options.apply ? 'дойдёт до следующего запуска' : 'будет загружен';
       result.lines.push({ path: entry.path, size, action: 'upload', reason });
+      continue;
+    }
+    // Блокировка карточки потеряна (продление отвергнуто): следующий файл не грузится.
+    if (lockLost()) {
+      result.lines.push({
+        path: entry.path, size,
+        action: 'upload',
+        reason: 'блокировка карточки потеряна, загрузка остановлена',
+      });
       continue;
     }
     let bytes: Uint8Array;

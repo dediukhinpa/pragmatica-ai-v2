@@ -601,6 +601,58 @@ describe('проверка сотрудника: не удалось прове�
   });
 });
 
+describe('поле ACTIVE из user.get (N2)', () => {
+  async function statusFor(active: unknown, hasField = true) {
+    const { BitrixEmployeeStatus } = await import('../../src/adapters/employee-status-bitrix');
+    const calls: unknown[][] = [];
+    const check = new BitrixEmployeeStatus({
+      callMethod: async (...args: unknown[]) => {
+        calls.push(args);
+        return [hasField ? { ID: '100', ACTIVE: active } : { ID: '100' }];
+      },
+    } as never);
+    return { status: await check.statusOf(USER), calls };
+  }
+
+  test('запрос просит ID и ACTIVE, как платформа', async () => {
+    const { calls } = await statusFor(true);
+    expect(calls[0]?.[0]).toBe('user.get');
+    expect(calls[0]?.[1]).toEqual({ FILTER: { ID: 100 }, select: ['ID', 'ACTIVE'] });
+  });
+
+  test('явно «действует»: true, Y, true, y, 1, "1"', async () => {
+    for (const value of [true, 'Y', 'true', 'y', 1, '1']) {
+      expect((await statusFor(value)).status).toBe('active');
+    }
+  });
+
+  test('явно «уволен»: false, N', async () => {
+    for (const value of [false, 'N', 'n', 'false']) {
+      expect((await statusFor(value)).status).toBe('inactive');
+    }
+  });
+
+  test('поля нет или форма непонятна: не «действует» и не «уволен»', async () => {
+    expect((await statusFor(undefined, false)).status).toBe('no_active_flag');
+    expect((await statusFor('maybe')).status).toBe('no_active_flag');
+    expect((await statusFor(null)).status).toBe('no_active_flag');
+  });
+
+  test('нет поля: отказ, файл не уходит, в журнале отдельный исход', async () => {
+    await put(NAME, 'данные');
+    const deps = makeDeps(undefined, { employees: { statusOf: async () => 'no_active_flag' } });
+    const link = await issue(deps, NAME);
+    const out = await deliverDiskFile(
+      deps,
+      { linkId: link?.id ?? '', userId: USER, threadId: THREAD },
+      sender,
+    );
+    expect(out.sent).toBe(false);
+    expect(sent).toHaveLength(0);
+    expect(store.deliveries.map((d) => d.outcome)).toEqual(['refused_active_flag_missing']);
+  });
+});
+
 describe('файл только что сохранён (A3)', () => {
   const STABLE_SECONDS = 180;
   const SECOND_MS = 1000;
