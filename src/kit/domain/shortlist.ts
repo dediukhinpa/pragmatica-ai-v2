@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { marketPriceSampleSchema, type MarketPriceSample } from './market-price';
 import {
   SHORTLIST_COMPARE_POOL,
+  accuracyKeyOf,
   SHORTLIST_ORDER_METHODS,
   SHORTLIST_REASON_MAX_CHARS,
   SOURCE_RANKS,
@@ -163,6 +164,14 @@ interface SupplierDetails {
    * интернет-кандидатов, с пометкой «товары не проверены». Решение - `UNCHECKED_GOODS_POLICY`.
    */
   goodsUnchecked?: true | undefined;
+  /**
+   * Точность находки по критериям запроса (D5, 19.12): 0 - все критерии (товар, цвет, объём,
+   * бюджет, город) подтверждены её данными, 1 - что-то неизвестно или условно, 2 - конфликт.
+   * Ставит поиск, когда у запроса есть критерии; нет поля - критериев нет, порядок прежний.
+   */
+  accuracy?: number | undefined;
+  /** Расхождение объёма с нужным (доля нужного) при конфликте: ближайший выше дальнего. */
+  accuracyGap?: number | undefined;
   /** Рейтинг 1..5 по карточке; `null` и отсутствие - «нет оценки» (не ноль). */
   rating?: number | null | undefined;
   /** `model` - оценка модели; нет пометки при наличии оценки - запасное правило. */
@@ -198,6 +207,9 @@ interface SupplierDetails {
    */
   telegramFields?: TelegramField[] | undefined;
 }
+/** Самый низкий (худший) ранг точности: конфликт с критериями запроса. */
+const ACCURACY_RANK_MAX = 2;
+
 const supplierDetailsShape = {
   city: z.string().min(1).optional(),
   address: z.string().min(1).optional(),
@@ -219,6 +231,8 @@ const supplierDetailsShape = {
   specialization: z.string().min(1).optional(),
   cardGroup: z.string().min(1).max(CARD_GROUP_MAX_CHARS).optional(),
   goodsUnchecked: z.literal(true).optional(),
+  accuracy: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
+  accuracyGap: z.number().min(0).optional(),
   rating: z.number().min(CANDIDATE_RATING_MIN).max(CANDIDATE_RATING_MAX).nullable().optional(),
   ratingSource: z.literal(MODEL_RATING_SOURCE).optional(),
   ratingRationale: z.string().min(1).max(SUPPLIER_RATING_RATIONALE_MAX_LENGTH).optional(),
@@ -566,6 +580,9 @@ interface Group {
   specialization: string | undefined;
   cardGroup: string | undefined;
   goodsUnchecked: boolean;
+  /** Лучшая точность среди кандидатов группы (`accuracy`); нет - критериев не было. */
+  accuracy: number | undefined;
+  accuracyGap: number | undefined;
   rating: number | null | undefined;
   ratingSource: RatingSource | undefined;
   ratingRationale: string | undefined;
@@ -661,6 +678,8 @@ export function mergeCandidates(
         specialization: undefined,
         cardGroup: undefined,
         goodsUnchecked: false,
+        accuracy: undefined,
+        accuracyGap: undefined,
         rating: undefined,
         ratingSource: undefined,
         ratingRationale: undefined,
@@ -675,6 +694,7 @@ export function mergeCandidates(
     group.sources.add(source);
     group.score = Math.max(group.score, candidate.score);
     group.fromBase ||= candidate.supplierId !== undefined;
+    adoptAccuracy(group, candidate);
     // Происхождение полей: пометка «ИЗ ИНТЕРНЕТА» ставится только тем полям, значение которых
     // группа взяла именно у веб-кандидата (у базы поле уже есть - остаётся без пометки);
     // «из Telegram-канала» - по тому же правилу для кандидата канала.
@@ -741,6 +761,8 @@ export function mergeCandidates(
       // (решение владельца 01.12.2026): в том же порядке источники идут в пул, чтобы при его
       // обрезке канал не вытеснил базу, а интернет - канал. Внутри источника первыми идут
       // названные локации, чтобы их поставщики не отсеялись.
+      // D5 (19.12): первый ключ - точность по критериям запроса, источник - второй.
+      accuracyKeyOf(a) - accuracyKeyOf(b) ||
       groupSourceRank(a) - groupSourceRank(b) ||
       Number(b.fromBase) - Number(a.fromBase) ||
       locationIndexOf(a, locations) - locationIndexOf(b, locations) ||
@@ -789,6 +811,8 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.cardGroup === undefined ? {} : { cardGroup: group.cardGroup }),
     // Пометка - только у строки без единой цены: цена из другого источника её снимает.
     ...(group.goodsUnchecked && !groupHasPrice(group) ? { goodsUnchecked: true as const } : {}),
+    ...(group.accuracy === undefined ? {} : { accuracy: group.accuracy }),
+    ...(group.accuracyGap === undefined ? {} : { accuracyGap: group.accuracyGap }),
     ...(group.rating === undefined ? {} : { rating: group.rating }),
     ...(group.ratingSource === undefined ? {} : { ratingSource: group.ratingSource }),
     ...(group.ratingRationale === undefined ? {} : { ratingRationale: group.ratingRationale }),
@@ -821,6 +845,26 @@ export function isCardWebMarked(
   field: CardWebMarkField,
 ): boolean {
   return entry.cardWebMarks?.includes(field) === true;
+}
+
+/**
+ * Точность группы - лучшая из точностей её кандидатов: один поставщик, найденный и в базе, и в
+ * интернете, оценивается по той находке, что подтверждает критерии лучше. Кандидат без оценки
+ * (источник её не поставил) группу не портит и не улучшает.
+ */
+function adoptAccuracy(group: Group, candidate: SupplierCandidate): void {
+  if (candidate.accuracy === undefined) return;
+  const known = group.accuracy;
+  const knownGap = group.accuracyGap ?? Number.POSITIVE_INFINITY;
+  const gap = candidate.accuracyGap ?? Number.POSITIVE_INFINITY;
+  const better =
+    known === undefined ||
+    candidate.accuracy < known ||
+    (candidate.accuracy === known && gap < knownGap);
+  if (better) {
+    group.accuracy = candidate.accuracy;
+    group.accuracyGap = candidate.accuracyGap;
+  }
 }
 
 /** Есть ли у группы хоть одна цена (прайс, страница сайта). */

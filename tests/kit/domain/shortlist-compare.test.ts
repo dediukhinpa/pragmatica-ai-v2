@@ -636,3 +636,137 @@ describe('поставщики с непроверенными товарами 
     expect(shown.at(-1)).toBe('u1');
   });
 });
+
+/** D5 (19.12): первый ключ порядка - точность по критериям запроса, второй - источник. */
+describe('порядок шорт-листа: сначала точность, внутри неё источник', () => {
+  const priced = (amount = 100) => [{ amount, currency: 'RUB' }];
+  const baseC = (name: string, accuracy?: number, accuracyGap?: number) => ({
+    name,
+    supplierId: `id-${name}`,
+    score: 0.5,
+    prices: priced(),
+    ...(accuracy === undefined ? {} : { accuracy }),
+    ...(accuracyGap === undefined ? {} : { accuracyGap }),
+  });
+  const webC = (name: string, accuracy?: number) => ({
+    name,
+    reference: `https://${name}.test`,
+    score: 0.5,
+    webPrices: priced(),
+    ...(accuracy === undefined ? {} : { accuracy }),
+  });
+  const run = (candidates: SourceResult[], limit = 10) =>
+    mergeCandidates(candidates, { limit, externalId });
+
+  test('точная находка из интернета выше похожей из базы', () => {
+    const outcome = run([
+      { source: 'knowledge', status: 'ok', candidates: [baseC('похожий', 1)] },
+      { source: 'web', status: 'ok', candidates: [webC('точный', 0)] },
+    ]);
+    expect(outcome.entries.map((item) => item.name)).toEqual(['точный', 'похожий']);
+    expect(outcome.pool?.map((item) => item.name)).toEqual(['точный', 'похожий']);
+  });
+
+  test('места делятся по точности: при лимите 1 побеждает точная из интернета', () => {
+    const outcome = run(
+      [
+        { source: 'knowledge', status: 'ok', candidates: [baseC('похожий', 1)] },
+        { source: 'web', status: 'ok', candidates: [webC('точный', 0)] },
+      ],
+      1,
+    );
+    expect(outcome.entries.map((item) => item.name)).toEqual(['точный']);
+  });
+
+  test('при равной точности порядок прежний: база, канал, интернет', () => {
+    const channel = { name: 'канал', score: 0.5, prices: priced(), accuracy: 0 };
+    const outcome = run([
+      { source: 'web', status: 'ok', candidates: [webC('сайт', 0)] },
+      { source: 'telegram', status: 'ok', candidates: [channel] },
+      { source: 'knowledge', status: 'ok', candidates: [baseC('база', 0)] },
+    ]);
+    expect(outcome.entries.map((item) => item.name)).toEqual(['база', 'канал', 'сайт']);
+  });
+
+  test('без оценок точности (критериев нет) порядок прежний: база выше интернета', () => {
+    const outcome = run([
+      { source: 'web', status: 'ok', candidates: [webC('сайт')] },
+      { source: 'knowledge', status: 'ok', candidates: [baseC('база')] },
+    ]);
+    expect(outcome.entries.map((item) => item.name)).toEqual(['база', 'сайт']);
+  });
+
+  test('конфликт ниже неизвестного, ближайший объём выше дальнего', () => {
+    const outcome = run([
+      {
+        source: 'knowledge',
+        status: 'ok',
+        candidates: [
+          baseC('дальний', 2, 0.36),
+          baseC('неизвестно', 1),
+          baseC('ближний', 2, 0.14),
+          baseC('средний', 2, 0.21),
+        ],
+      },
+    ]);
+    expect(outcome.entries.map((item) => item.name)).toEqual([
+      'неизвестно',
+      'ближний',
+      'средний',
+      'дальний',
+    ]);
+  });
+
+  test('модель в обратном порядке не поднимает менее точного над более точным', () => {
+    const outcome = run([
+      {
+        source: 'knowledge',
+        status: 'ok',
+        candidates: [baseC('точный', 0), baseC('неточный', 2, 0.1), baseC('неясный', 1)],
+      },
+      { source: 'web', status: 'ok', candidates: [webC('сайт точный', 0)] },
+    ]);
+    const pool = outcome.pool ?? [];
+    const plan = planShortlist(compareByCriteria(pool), 10);
+    const reversed = [...pool].reverse();
+    const shown = arrangeShortlist(plan, reversed, 10);
+    expect(shown.map((item) => item.name)).toEqual([
+      'точный',
+      'сайт точный',
+      'неясный',
+      'неточный',
+    ]);
+  });
+
+  test('точность делит места раньше источника и в плане по лимиту (модель видит сводку)', () => {
+    const outcome = run(
+      [
+        {
+          source: 'knowledge',
+          status: 'ok',
+          candidates: [baseC('б1', 1), baseC('б2', 1), baseC('б3', 1)],
+        },
+        { source: 'web', status: 'ok', candidates: [webC('в1', 0), webC('в2', 0)] },
+      ],
+      3,
+    );
+    expect(outcome.entries.map((item) => item.name)).toEqual(['в1', 'в2', 'б1']);
+  });
+
+  test('отдельный запрос: accuracy и gap сохраняются схемой шорт-листа', () => {
+    const outcome = run([
+      { source: 'knowledge', status: 'ok', candidates: [baseC('один', 2, 0.14)] },
+    ]);
+    const proposal = {
+      requestId: 'r1',
+      version: 'v1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      managerThreadId: 't1',
+      entries: outcome.entries,
+      truncated: 0,
+      sources: [],
+    };
+    const parsed = shortlistProposalSchema.parse(proposal);
+    expect(parsed.entries[0]).toMatchObject({ accuracy: 2, accuracyGap: 0.14 });
+  });
+});

@@ -31,6 +31,7 @@ import { externalQueryProblem, mapPool, requirementsForModel } from '@business-a
 import type { OrderCalcDeps } from './deps';
 import { filterRelevantPrices, type PriceRowsOfItem } from './price-relevance';
 import { saveSourceResult } from './state';
+import { withAccuracy } from './request-criteria-update';
 import { linkChannelCards } from '../../channel-cards';
 import { leadTimeOrUndefined } from '../../kit/domain/lead-time';
 import { codeOf, webPricesFields, withTimeout } from './web-enrichment';
@@ -543,7 +544,7 @@ async function candidatesOfPosts(
     source: 'telegram',
     status: 'ok',
     ...(reason === undefined ? {} : { reason }),
-    candidates,
+    candidates: withAccuracy(request, candidates),
   };
 }
 

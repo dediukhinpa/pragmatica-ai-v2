@@ -279,6 +279,37 @@ export function sourceRankOf(entry: Pick<ShortlistEntry, 'sources'>): SourceRank
   return entry.sources.includes('telegram') ? SOURCE_RANKS.channel : SOURCE_RANKS.web;
 }
 
+/** Ранг точности «что-то неизвестно»: его получает находка, у которой оценки точности нет. */
+const ACCURACY_UNKNOWN_RANK = 1;
+/** Ранг точности «конфликт с критериями запроса». */
+const ACCURACY_CONFLICT_RANK = 2;
+/** Шаг полосы расхождения объёма (доля нужного): 5 % и менее - одна полоса. */
+const ACCURACY_GAP_STEP = 0.05;
+/** Число полос расхождения; дальше все находки в одной (самой дальней) полосе. */
+const ACCURACY_GAP_BANDS = 20;
+
+/**
+ * Первый ключ порядка шорт-листа (D5, 19.12): точность по критериям запроса. Меньше - точнее.
+ * Конфликт объёма делится на полосы по расхождению: ближайший объём выше дальнего. Находки без
+ * оценки (критериев в запросе нет) равны между собой: порядок прежний.
+ */
+export function accuracyKeyOf(entry: {
+  accuracy?: number | undefined;
+  accuracyGap?: number | undefined;
+}): number {
+  const rank = entry.accuracy ?? ACCURACY_UNKNOWN_RANK;
+  const band =
+    rank >= ACCURACY_CONFLICT_RANK && entry.accuracyGap !== undefined
+      ? Math.min(Math.floor(entry.accuracyGap / ACCURACY_GAP_STEP), ACCURACY_GAP_BANDS)
+      : 0;
+  return rank * (ACCURACY_GAP_BANDS + 1) + band;
+}
+
+/** Ключи точности строк по возрастанию, без повторов. */
+function accuracyKeysOf(entries: readonly ShortlistEntry[]): number[] {
+  return [...new Set(entries.map(accuracyKeyOf))].sort((a, b) => a - b);
+}
+
 /** Поставщик базы знаний (карточка или подсказка базы), в том числе найденный и вовне. */
 export function isBaseEntry(entry: Pick<ShortlistEntry, 'sources'>): boolean {
   return sourceRankOf(entry) === SOURCE_RANKS.base;
@@ -434,6 +465,12 @@ export interface ShortlistPlan {
   demoted: ReadonlySet<string>;
   /** Вид запроса (решение 08.12.2026): по нему группируются отбор и показ; нет - без вида. */
   supplyKind?: RequestSupplyKind | undefined;
+  /**
+   * Планы по точности (D5): корзины по возрастанию `accuracyKeyOf`, каждая со своим отбором и
+   * местами, оставшимися после более точных. Нет - у всех строк одна точность, план один.
+   * Тогда `baseSelection` - сводка по корзинам для модели, а не самостоятельный отбор.
+   */
+  byAccuracy?: ShortlistPlan[] | undefined;
 }
 
 /** Строки группы видов `group` в прежнем порядке. */
@@ -472,7 +509,12 @@ export function groupByKind(
   ];
 }
 
-/** План: отбор из базы с учётом видов и локаций, затем кандидаты канала и интернета. */
+/**
+ * План: сначала точность по критериям запроса, внутри одной точности - отбор из базы с учётом
+ * видов и локаций, затем кандидаты канала и интернета (D5, 19.12). Корзина точности занимает
+ * места раньше следующей: менее точная находка из базы не вытесняет более точную из интернета.
+ * Проверенные строки идут корзинами, непроверенные товары (`goodsUnchecked`) - после всех.
+ */
 export function planShortlist(
   byRule: readonly ShortlistEntry[],
   limit: number,
@@ -480,11 +522,52 @@ export function planShortlist(
   poolSize: number = SHORTLIST_COMPARE_POOL,
   supplyKind?: RequestSupplyKind | undefined,
 ): ShortlistPlan {
+  const checked = byRule.filter((entry) => entry.goodsUnchecked !== true);
+  const keys = accuracyKeysOf(checked);
+  if (keys.length <= 1) return planOneAccuracy(byRule, limit, locations, poolSize, supplyKind);
+  // Подозрительные «цены от» судятся по всему пулу, а не по корзине.
+  const demoted = suspiciousFromPriceIds(byRule);
+  const parts: ShortlistPlan[] = [];
+  let left = Math.max(0, limit);
+  for (const key of keys) {
+    if (left <= 0) break;
+    const part = checked.filter((entry) => accuracyKeyOf(entry) === key);
+    const plan = planOneAccuracy(part, left, locations, poolSize, supplyKind, demoted);
+    parts.push(plan);
+    left -= arrangeShortlist(plan, part, left, locations).length;
+  }
+  // Сводка для модели: полностью входящие корзины обязательны, спорные - только у той, что
+  // не поместилась (после неё мест нет).
+  const overflow = parts.find((part) => part.baseSelection.contested.length > 0);
+  return {
+    baseSelection: {
+      required: parts.flatMap((part) => part.baseSelection.required),
+      contested: overflow?.baseSelection.contested ?? [],
+      slots: overflow?.baseSelection.slots ?? 0,
+    },
+    channelRule: [],
+    webRule: [],
+    uncheckedRule: byRule.filter((entry) => entry.goodsUnchecked === true),
+    demoted,
+    byAccuracy: parts,
+    ...(supplyKind === undefined ? {} : { supplyKind }),
+  };
+}
+
+/** План для строк одной точности: отбор из базы с учётом видов и локаций, канал и интернет. */
+function planOneAccuracy(
+  byRule: readonly ShortlistEntry[],
+  limit: number,
+  locations: readonly string[],
+  poolSize: number,
+  supplyKind: RequestSupplyKind | undefined,
+  knownDemoted?: ReadonlySet<string> | undefined,
+): ShortlistPlan {
   // Поставщики с непроверенными товарами (patch-142) в отбор базы не входят: они идут после
   // всех проверенных и не вытесняют канал и интернет (живой ход 08.12: `webShown 0`).
   const base = byRule.filter((entry) => isBaseEntry(entry) && entry.goodsUnchecked !== true);
   // Медиана считается по всему пулу, а не по группе локации: в группе из пары записей её нет.
-  const demoted = suspiciousFromPriceIds(byRule);
+  const demoted = knownDemoted ?? suspiciousFromPriceIds(byRule);
   // Вид важнее города: поставщик нужного вида из другого города выше поставщика другого вида
   // из названного; внутри группы вида - прежний приоритет локации.
   const groups = groupByKind(base, supplyKind, limit).flatMap((group) =>
@@ -513,6 +596,23 @@ function arrangeBySource(
   locations: readonly string[],
   supplyKind: RequestSupplyKind | undefined,
 ): ShortlistEntry[] {
+  // Первый ключ - точность по критериям запроса (D5), порядок источников - внутри неё; у строк
+  // без оценки корзина одна, порядок прежний.
+  return accuracyKeysOf(entries).flatMap((key) =>
+    arrangeSources(
+      entries.filter((entry) => accuracyKeyOf(entry) === key),
+      locations,
+      supplyKind,
+    ),
+  );
+}
+
+/** Порядок показа одной корзины точности: источники, виды, локации. */
+function arrangeSources(
+  entries: readonly ShortlistEntry[],
+  locations: readonly string[],
+  supplyKind: RequestSupplyKind | undefined,
+): ShortlistEntry[] {
   return SOURCE_RANK_ORDER.flatMap((rank) => {
     const own = entries.filter((entry) => sourceRankOf(entry) === rank);
     return SUPPLIER_KIND_GROUPS.flatMap((group) =>
@@ -534,6 +634,20 @@ export function arrangeShortlist(
   locations: readonly string[] = [],
 ): ShortlistEntry[] {
   const size = Math.max(0, limit);
+  if (plan.byAccuracy !== undefined) {
+    // Корзины точности по очереди: менее точная получает только оставшиеся места, а порядок
+    // модели внутри корзины сохраняется (поднять менее точного над более точным она не может).
+    const shown: ShortlistEntry[] = [];
+    for (const part of plan.byAccuracy) {
+      shown.push(...arrangeShortlist(part, baseRanked, size - shown.length, locations));
+    }
+    const unchecked = arrangeBySource(
+      plan.uncheckedRule.slice(0, Math.max(0, size - shown.length)),
+      locations,
+      plan.supplyKind,
+    );
+    return [...shown, ...unchecked].slice(0, size);
+  }
   const base = applyTierSelection(plan.baseSelection, baseRanked);
   // Город важен и при нехватке мест: канал из названной локации занимает их первым.
   const channelSelection = selectByTiersGrouped(
