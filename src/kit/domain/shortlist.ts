@@ -175,6 +175,13 @@ interface SupplierDetails {
   /** Расхождение объёма с нужным (доля нужного) при конфликте: ближайший выше дальнего. */
   accuracyGap?: number | undefined;
   /**
+   * Подтверждены и предмет позиции, и редкое определение из слов сотрудника (жалоба 10, D12):
+   * карточка называет их, а у строки прайса определение названо в названии товара. Порядок:
+   * точнее неизвестного, но не точнее подтверждённого по всем критериям (`accuracyKeyOf`). Нет
+   * поля - у позиций заявки нет редкого определения или оно не подтверждено.
+   */
+  definitionConfirmed?: true | undefined;
+  /**
    * Главная цена строки - со страницы сайта (`webPrices`): точность строки взята у находки сайта,
    * а цены базы неточнее. Показ, сравнение и «почему в списке» ставят цены сайта первыми.
    */
@@ -240,6 +247,7 @@ const supplierDetailsShape = {
   goodsUnchecked: z.literal(true).optional(),
   accuracy: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
   accuracyGap: z.number().min(0).optional(),
+  definitionConfirmed: z.literal(true).optional(),
   webPriceLead: z.literal(true).optional(),
   rating: z.number().min(CANDIDATE_RATING_MIN).max(CANDIDATE_RATING_MAX).nullable().optional(),
   ratingSource: z.literal(MODEL_RATING_SOURCE).optional(),
@@ -715,6 +723,7 @@ interface Group {
   /** Лучшая точность среди кандидатов группы (`accuracy`); нет - критериев не было. */
   accuracy: number | undefined;
   accuracyGap: number | undefined;
+  definitionConfirmed: boolean;
   /** Лучшая точность находок с ценой: базы (и канала), сайта; без цены (`adoptAccuracy`). */
   baseAccuracy: GroupAccuracy | undefined;
   webAccuracy: GroupAccuracy | undefined;
@@ -833,6 +842,7 @@ export function mergeCandidates(
         goodsUnchecked: false,
         accuracy: undefined,
         accuracyGap: undefined,
+        definitionConfirmed: false,
         baseAccuracy: undefined,
         webAccuracy: undefined,
         plainAccuracy: undefined,
@@ -882,6 +892,7 @@ export function mergeCandidates(
       group.specialization ??= candidate.specialization;
       group.cardGroup ??= candidate.cardGroup;
       group.goodsUnchecked ||= candidate.goodsUnchecked === true;
+      group.definitionConfirmed ||= candidate.definitionConfirmed === true;
     }
     // Рейтинг, источник и обоснование берутся вместе из одного кандидата. Условие прежнее
     // (`??=`): пока оценки нет (undefined или null), её занимает следующий кандидат, в том
@@ -972,6 +983,7 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.goodsUnchecked && !groupHasPrice(group) ? { goodsUnchecked: true as const } : {}),
     ...(group.accuracy === undefined ? {} : { accuracy: group.accuracy }),
     ...(group.accuracyGap === undefined ? {} : { accuracyGap: group.accuracyGap }),
+    ...(group.definitionConfirmed ? { definitionConfirmed: true as const } : {}),
     ...(group.webLead && (group.prices.size > 0 || group.articles.length > 0)
       ? { webPriceLead: true as const }
       : {}),

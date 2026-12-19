@@ -770,3 +770,68 @@ describe('порядок шорт-листа: сначала точность, �
     expect(parsed.entries[0]).toMatchObject({ accuracy: 2, accuracyGap: 0.14 });
   });
 });
+
+/** D12 (жалоба 10): подтверждены предмет и редкое определение - выше «неизвестно», ниже «точно». */
+describe('порядок шорт-листа: подтверждённое редкое определение', () => {
+  const priced = [{ amount: 100, currency: 'RUB' }];
+  const card = (name: string, status: 'active' | 'other', extra: object = {}) => ({
+    name,
+    supplierId: `id-${name}`,
+    score: 0.5,
+    status,
+    ...extra,
+  });
+  const run = (candidates: object[], limit = 10) =>
+    mergeCandidates(
+      [{ source: 'knowledge', status: 'ok', candidates: candidates as never }],
+      { limit, externalId },
+    ).entries.map((item) => item.name);
+
+  test('подтверждённая карточка со статусом «other» выше «active» без подтверждения', () => {
+    expect(
+      run([card('действующий', 'active'), card('подтверждённый', 'other', { definitionConfirmed: true })]),
+    ).toEqual(['подтверждённый', 'действующий']);
+  });
+
+  test('обратный: без признака порядок прежний (статус решает)', () => {
+    expect(run([card('другой', 'other'), card('действующий', 'active')])).toEqual([
+      'действующий',
+      'другой',
+    ]);
+  });
+
+  test('обратный: строка с ценой, где критерии подтверждены точно (0), остаётся выше', () => {
+    expect(
+      run([
+        card('подтверждённый', 'active', { definitionConfirmed: true }),
+        card('точный', 'other', { accuracy: 0, prices: priced }),
+      ]),
+    ).toEqual(['точный', 'подтверждённый']);
+  });
+
+  test('обратный: конфликт по критериям признаком не спасается', () => {
+    expect(
+      run([
+        card('конфликт', 'active', { definitionConfirmed: true, accuracy: 2, accuracyGap: 0.1, prices: priced }),
+        card('неизвестно', 'other', { accuracy: 1, prices: priced }),
+      ]),
+    ).toEqual(['неизвестно', 'конфликт']);
+  });
+
+  test('строка с ценой, подтверждённая названием товара, не проигрывает карточке', () => {
+    expect(
+      run([
+        card('карточка', 'other', { definitionConfirmed: true }),
+        card('с ценой', 'active', { definitionConfirmed: true, prices: priced }),
+      ]),
+    ).toEqual(['с ценой', 'карточка']);
+  });
+
+  test('признак сохраняется схемой шорт-листа', () => {
+    const [first] = mergeCandidates(
+      [{ source: 'knowledge', status: 'ok', candidates: [card('а', 'other', { definitionConfirmed: true }) as never] }],
+      { limit: 10, externalId },
+    ).entries;
+    expect(first?.definitionConfirmed).toBe(true);
+  });
+});
