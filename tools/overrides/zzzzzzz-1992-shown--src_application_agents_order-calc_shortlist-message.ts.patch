@@ -1,0 +1,30 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -1,4 +1,4 @@
+-import { SOURCE_LABELS, isCardWebMarked, webPricesOf, type CardWebMarkField, type ShortlistProposal, type SupplierSource, type WebField, webFieldsOfEntry } from '../../../domain/shortlist';
++import { SOURCE_LABELS, isCardWebMarked, shownPricesOf, type CardWebMarkField, type ShortlistProposal, type SupplierSource, type WebField, webFieldsOfEntry } from '../../../domain/shortlist';
+ import { WEB_FILL_NOTE } from '../../../domain/supplier-card';
+ import { ENRICH_NAME_MATCH_NOTE, WEB_SOURCE_MARK, enrichmentContactsLine, withWebNote } from '../../../domain/supplier-enrichment';
+ import { TELEGRAM_SOURCE_MARK, withTelegramNote, type TelegramField } from '../../../domain/telegram-source';
+@@ -904,14 +904,15 @@
+   if (entry.goodsUnchecked === true) return [];
+   const articles = entry.articles ?? [];
+   const base = articles.length > 0 ? articles : (entry.prices ?? []);
+-  const own = base.map((price) => ({
++  const all = shownPricesOf(entry, base).map(({ price, origin }) => ({
+     price,
+-    origin: price.fromTelegram === true ? ('telegram' as const) : undefined,
++    origin: origin === 'base' ? undefined : origin,
+   }));
+-  const web = webPricesOf(entry).map((price) => ({ price, origin: 'web' as const }));
+-  // Цена находки сайта точнее цен базы (`webPriceLead`): она главная, цены базы после неё.
+-  if (entry.webPriceLead === true && web.length > 0 && own.length > 0) return [...web, ...own];
+-  return own.length > 0 ? own : web;
++  // Главная цена - первая (`shownPricesOf`); цены другой группы показываются, только когда главной
++  // оказалась цена сайта (`webPriceLead`): база идёт после неё. Иначе показан один источник.
++  if (entry.webPriceLead === true && all.some((item) => item.origin === 'web')) return all;
++  const own = all.filter((item) => item.origin !== 'web');
++  return own.length > 0 ? own : all;
+ }
+ 
+ /** Артикул текстом с пометкой источника (цена со страницы - «ИЗ ИНТЕРНЕТА»). */

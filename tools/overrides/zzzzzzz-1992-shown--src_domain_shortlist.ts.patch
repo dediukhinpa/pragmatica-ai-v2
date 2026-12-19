@@ -1,0 +1,153 @@
+--- src/domain/shortlist.ts
++++ src/domain/shortlist.ts
+@@ -703,6 +703,9 @@
+   plainAccuracy: GroupAccuracy | undefined;
+   /** Главная цена группы - цена находки сайта (она точнее цен базы). */
+   webLead: boolean;
++  /** Находки с ценой, но без оценки точности: базы (канала) и сайта. */
++  baseUnrated: boolean;
++  webUnrated: boolean;
+   rating: number | null | undefined;
+   ratingSource: RatingSource | undefined;
+   ratingRationale: string | undefined;
+@@ -816,6 +819,8 @@
+         webAccuracy: undefined,
+         plainAccuracy: undefined,
+         webLead: false,
++        baseUnrated: false,
++        webUnrated: false,
+         rating: undefined,
+         ratingSource: undefined,
+         ratingRationale: undefined,
+@@ -997,36 +1002,47 @@
+   return a.rank < b.rank || (a.rank === b.rank && a.gap < b.gap);
+ }
+ 
++/** Точность «неизвестно» для находки с ценой, у которой оценки нет (названный поставщик). */
++const UNKNOWN_GROUP_ACCURACY: GroupAccuracy = { rank: 1, gap: Number.POSITIVE_INFINITY };
++
+ /**
+  * Точность группы - лучшая среди находок С ЦЕНОЙ (решение владельца D5: точное совпадение выше
+- * похожего), и главной ценой строки становится цена этой находки. Лучшая у базы или канала -
+- * порядок цен прежний (база, затем сайт); лучшая строго у сайта - строка помечена `webPriceLead`,
+- * цены сайта идут первыми (показ, xlsx, сравнение), цены базы после них и главную не подменяют.
+- * При равной точности выбор прежний (база). Находка без цены точность группы с ценами не
+- * повышает: она считается, только когда цен у группы нет. От порядка находок не зависит.
+- * Без оценки (источник её не поставил) находка группу не меняет.
++ * похожего), и главной ценой строки становится цена этой находки (`shownPricesOf`). Лучшая у базы
++ * или канала - порядок цен прежний (база, затем сайт); лучшая строго у сайта - строка помечена
++ * `webPriceLead`. При равной точности выбор прежний (база). Находка без цены точность группы с
++ * ценами не повышает: она считается, только когда цен у группы нет. Находка базы с ценой, но без
++ * оценки (поставщик назван сотрудником), для сравнения «неизвестна», а не «никакая»: сайт ведёт
++ * вперёд, только если строго лучше. Цена - это и строки прайса, и артикулы. От порядка находок не
++ * зависит. Критериев в запросе нет ни у кого - ничего не ставится.
+  */
+ function adoptAccuracy(group: Group, candidate: SupplierCandidate, source: SupplierSource): void {
+-  if (candidate.accuracy === undefined) return;
+-  const next: GroupAccuracy = {
+-    rank: candidate.accuracy,
+-    gap: candidate.accuracyGap ?? Number.POSITIVE_INFINITY,
+-  };
+   const priced =
+     (candidate.prices?.length ?? 0) > 0 ||
++    (candidate.articles?.length ?? 0) > 0 ||
+     (candidate.webPrices?.length ?? 0) > 0 ||
+     candidate.webPrice !== undefined;
+-  const slot = !priced ? 'plainAccuracy' : source === 'web' ? 'webAccuracy' : 'baseAccuracy';
+-  const known = group[slot];
+-  if (known === undefined || betterGroupAccuracy(next, known)) group[slot] = next;
+-  const { baseAccuracy: base, webAccuracy: web } = group;
+-  group.webLead = web !== undefined && (base === undefined || betterGroupAccuracy(web, base));
+-  const shown =
+-    base === undefined && web === undefined
+-      ? group.plainAccuracy
+-      : group.webLead
+-        ? web
+-        : base;
++  const isWeb = source === 'web';
++  if (candidate.accuracy === undefined) {
++    if (priced && isWeb) group.webUnrated = true;
++    else if (priced) group.baseUnrated = true;
++  } else {
++    const next: GroupAccuracy = {
++      rank: candidate.accuracy,
++      gap: candidate.accuracyGap ?? Number.POSITIVE_INFINITY,
++    };
++    const slot = !priced ? 'plainAccuracy' : isWeb ? 'webAccuracy' : 'baseAccuracy';
++    const known = group[slot];
++    if (known === undefined || betterGroupAccuracy(next, known)) group[slot] = next;
++  }
++  const rated = group.baseAccuracy ?? group.webAccuracy ?? group.plainAccuracy;
++  if (rated === undefined) return;
++  const base = group.baseAccuracy ?? (group.baseUnrated ? UNKNOWN_GROUP_ACCURACY : undefined);
++  const web = group.webAccuracy ?? (group.webUnrated ? UNKNOWN_GROUP_ACCURACY : undefined);
++  group.webLead =
++    group.webAccuracy !== undefined &&
++    web !== undefined &&
++    (base === undefined || betterGroupAccuracy(web, base));
++  const shown = base === undefined && web === undefined ? group.plainAccuracy : group.webLead ? web : base;
+   if (shown === undefined) return;
+   group.accuracy = shown.rank;
+   group.accuracyGap = Number.isFinite(shown.gap) ? shown.gap : undefined;
+@@ -1241,6 +1257,61 @@
+   return issues;
+ }
+ 
++/** Откуда цена строки: прайс базы, Telegram-канал, страница сайта. */
++export type ShownPriceOrigin = 'base' | 'telegram' | 'web';
++
++/** Цена строки с источником; `main` - цена главной группы (см. `shownPricesOf`). */
++export interface ShownPrice {
++  price: MarketPriceSample;
++  origin: ShownPriceOrigin;
++  main: boolean;
++}
++
++const positionOf = (price: MarketPriceSample): string => price.item ?? '';
++
++/**
++ * ЕДИНАЯ точка выбора главной цены строки и порядка остальных: её вызывают показ (чат, xlsx),
++ * «почему в списке», сравнение и всё, что берёт цены строки. `base` - цены базы, которые
++ * показывает вызывающий (прайс или артикулы).
++ *
++ * Критериев в запросе нет (у строки нет `accuracy`) - всё как прежде: база, затем сайт, все цены
++ * главные. Иначе главная группа - та, чья находка точнее (`webPriceLead`: сайт; иначе база, а
++ * если базовых цен нет вовсе - сайт). Цены другой группы идут после главных и главную не
++ * подменяют: главными они становятся только по позициям, которых у главной группы нет. Если у
++ * базы есть артикулы, но цены не названы (цена по запросу), цены сайта главными не становятся:
++ * неточная цена сайта не заменяет базу.
++ */
++export function shownPricesOf(
++  entry: Pick<
++    ShortlistEntry,
++    'accuracy' | 'webPriceLead' | 'prices' | 'articles' | 'webPrice' | 'webPrices'
++  >,
++  base: readonly MarketPriceSample[] = entry.prices ?? [],
++): ShownPrice[] {
++  const own = base.map(
++    (price): ShownPrice => ({
++      price,
++      origin: price.fromTelegram === true ? 'telegram' : 'base',
++      main: true,
++    }),
++  );
++  const web = webPricesOf(entry).map(
++    (price): ShownPrice => ({ price, origin: 'web', main: true }),
++  );
++  if (entry.accuracy === undefined) return [...own, ...web];
++  const baseExists = own.length > 0 || (entry.articles?.length ?? 0) > 0;
++  const webLeads = web.length > 0 && (entry.webPriceLead === true || !baseExists);
++  const lead = webLeads ? web : own;
++  const rest = webLeads ? own : web;
++  const covered = new Set(lead.map((item) => positionOf(item.price)));
++  const fills = lead.length > 0 || !baseExists || webLeads;
++  const demoted = rest.map((item) => ({
++    ...item,
++    main: fills && !covered.has(positionOf(item.price)),
++  }));
++  return [...lead, ...demoted];
++}
++
+ /**
+  * Цены веб-кандидата со страницы для показа и сравнения: по позициям (`webPrices`), у прежних
+  * записей - одна цена без позиции (`webPrice`).
