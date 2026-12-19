@@ -880,6 +880,8 @@ function portfolioOf(
         // Та же сверка моделью, что у имён файлов прайсов: включена тем же флагом.
         judge: prices.supplierNameJudge,
         judgeMaxCalls: prices.supplierNameJudgeMaxCalls,
+        // Общая блокировка в базе: тик по расписанию и команда не грузят карточку вместе.
+        lock: crmSupplierPortsOf(ctx.ports.extra)?.lock,
         log: ctx.services.log,
       };
     },

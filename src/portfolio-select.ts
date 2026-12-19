@@ -50,6 +50,19 @@ const ACCOUNTING_FOLDER_RE = new RegExp(
   ].join('|'),
   'iu',
 );
+/**
+ * Служебные документы, оформленные презентацией или PDF: карточка предприятия, анкета, сканы,
+ * коммерческое предложение, обучение, скрипт продаж и т. п. Такой файл - «спорно», не загрузка.
+ */
+const SERVICE_DOC_RE = new RegExp(
+  [
+    'карточк', 'анкет', 'коммерческ', 'обучен', 'скрипт', 'регламент', 'протокол',
+    'тендер', 'заявк', 'документ',
+    '(?<![\\p{L}])скан(?:ы|ов|ер|ировани\\p{L}*)?(?![\\p{L}])',
+    '(?<![\\p{L}])(?:кп|тз|нда)(?![\\p{L}])',
+  ].join('|'),
+  'iu',
+);
 /** Признаки портфолио в имени файла PDF или его папки. */
 const PORTFOLIO_SIGN_RE = new RegExp(
   [
@@ -146,6 +159,9 @@ export function portfolioFileVerdict(path: string): FileVerdict {
   }
   // Презентация берётся по расширению; PDF - только с признаком портфолио в имени файла или
   // его папки, неясное идёт в «спорно» и не загружается.
+  if (SERVICE_DOC_RE.test(normalizeText(stemOf(name)))) {
+    return { take: false, doubtful: true, reason: 'спорно: имя похоже на служебный документ' };
+  }
   if (PRESENTATION_EXTS.has(extensionOf(name))) return { take: true };
   const near = normalizeText(`${stemOf(name)} ${all.at(-2) ?? ''}`);
   if (PORTFOLIO_SIGN_RE.test(near)) return { take: true };

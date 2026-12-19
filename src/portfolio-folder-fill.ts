@@ -1,7 +1,7 @@
-import { z } from 'zod';
 import { readState, writeState } from '@business-ai/core';
 import {
   PORTFOLIO_FILE_NAMESPACE,
+  acquireUploadLock,
   PORTFOLIO_MAX_FILE_BYTES,
   PORTFOLIO_MAX_UPLOADS_PER_TICK,
   baseOf,
@@ -88,13 +88,6 @@ export const FOLDER_FILL_EXTENSIONS: readonly string[] = [
   'pptx', 'ppt', 'pdf', 'jpg', 'jpeg', 'png', 'webp',
 ];
 
-/** Блокировка второго запуска по той же карточке: пространство состояния и срок, мс. */
-const LOCK_NAMESPACE = 'suppliers:portfolio-folder-fill-lock.v1';
-const LOCK_TTL_MS = 30 * 60 * 1000;
-const lockSchema = z.object({ at: z.string() });
-/** Запуски этого процесса: защита от гонки, пока запись состояния ещё не видна. */
-const runningHere = new Set<string>();
-
 const extensionOf = (name: string): string => {
   const cut = name.lastIndexOf('.');
   return cut < 0 ? '' : name.slice(cut + 1).toLowerCase();
@@ -135,30 +128,24 @@ const emptyResult = (error?: string): FolderFillResult => ({
 });
 
 /**
- * Один проход по папке. Без `apply` ничего не загружается и не пишется. С `apply` второй
- * запуск по той же карточке, пока идёт первый (срок `LOCK_TTL_MS`), отклоняется: иначе оба
- * увидели бы файл не загруженным и выложили бы дубль.
+ * Один проход по папке. Без `apply` ничего не загружается и не пишется. С `apply` берётся та же
+ * блокировка карточки, что у прохода по расписанию (`acquireUploadLock`, одна условная запись в
+ * базе): второй запуск по этой карточке, пока идёт первый, отклоняется, иначе оба увидели бы
+ * файл не загруженным и выложили бы дубль. Блокировка снимается и при сбое.
  */
 export async function runPortfolioFolderFill(
   deps: PortfolioSyncDeps,
   options: FolderFillOptions,
 ): Promise<FolderFillResult> {
   if (!options.apply) return fillOnce(deps, options);
-  const key = options.supplierId;
-  const now = deps.clock.now();
-  const held = await readState(deps.state, LOCK_NAMESPACE, key, lockSchema);
-  const fresh = held !== null && now.getTime() - Date.parse(held.at) < LOCK_TTL_MS;
-  if (runningHere.has(key) || fresh) {
+  const release = await acquireUploadLock(deps, options.supplierId);
+  if (release === null) {
     return emptyResult('по этой карточке уже идёт загрузка (повторите позже)');
   }
-  runningHere.add(key);
   try {
-    await writeState(deps.state, LOCK_NAMESPACE, key, { at: now.toISOString() });
     return await fillOnce(deps, options);
   } finally {
-    runningHere.delete(key);
-    // Блокировка снимается записью давнего времени: хранилище не умеет удалять запись.
-    await writeState(deps.state, LOCK_NAMESPACE, key, { at: new Date(0).toISOString() });
+    await release();
   }
 }
 
