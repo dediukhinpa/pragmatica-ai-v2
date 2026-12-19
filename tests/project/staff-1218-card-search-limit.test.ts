@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { knowledgeSearch } from '../../src/agents/order-calc/search-sources';
+import { RARE_DEFINITION_MAX_CARDS } from '../../src/product-phrase';
 import type { PurchaseRequest } from '../../src/kit/domain/models';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import { CTX } from '../agents/support';
@@ -35,7 +36,8 @@ describe('поиск по карточкам не режет выдачу по �
     const limits: number[] = [];
     const original = deps.suppliers.searchCards.bind(deps.suppliers);
     deps.suppliers.searchCards = async (query) => {
-      limits.push(query.limit);
+      // Пробы редкости определения только считают карточки (предел порога + 1) и в отбор не идут.
+      if (query.limit > RARE_DEFINITION_MAX_CARDS + 1) limits.push(query.limit);
       return original(query);
     };
     await knowledgeSearch.run({ requestId: REQUEST_ID }, deps, CTX, {});

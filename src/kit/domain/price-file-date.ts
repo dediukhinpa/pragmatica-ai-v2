@@ -74,6 +74,8 @@ type Builder = (m: RegExpMatchArray) => PriceFileDate | null;
 interface DatePattern {
   regex: RegExp;
   build: Builder;
+  /** Вторая дата той же записи (начало периода «01-15.10.2026»): тоже находка, но не лучшая. */
+  other?: Builder;
 }
 
 function daysInMonth(year: number, month: number): number {
@@ -151,6 +153,20 @@ const PATTERNS: readonly DatePattern[] = [
     build: buildSolid,
   },
   {
+    // Период дней одного месяца: «01-15.10.2026». Это не дата выпуска в конце периода: находок
+    // две (начало и конец), как у «с 01.10.2026 по 15.10.2026», и однозначной даты нет.
+    regex: new RegExp(
+      `${NO_VERSION_BEFORE}(?<!\\d)(\\d{1,2})\\s*[-\u2013]\\s*(\\d{1,2})` +
+        `(${SEP})(\\d{1,2})\\3(20\\d{2})(?!\\d)`,
+      'gu',
+    ),
+    build: (m) =>
+      num(m[1]) < num(m[2]) && makeDate(num(m[5]), num(m[4]), num(m[1])) !== null
+        ? makeDate(num(m[5]), num(m[4]), num(m[2]))
+        : null,
+    other: (m) => makeDate(num(m[5]), num(m[4]), num(m[1])),
+  },
+  {
     regex: new RegExp(`(?<!\\d)(20\\d{2})(${SEP})(\\d{1,2})\\2(\\d{1,2})(?!\\d)`, 'gu'),
     build: (m) => makeDate(num(m[1]), num(m[3]), num(m[4])),
   },
@@ -204,14 +220,21 @@ const PATTERNS: readonly DatePattern[] = [
 ];
 
 /**
- * Срок действия, а не дата выпуска: «актуально до 30.07.26», «действителен по 01.10.2026».
- * Такая дата в расчёт не идёт (выпуск прайса она не определяет) - файл попадёт в «без даты»
- * и будет проверен вручную.
+ * Дата срока: «30.07.26», «30 июля 2026», «30.07». Сначала запись со словом месяца: иначе
+ * числовая ветка съест только день.
+ */
+const DEADLINE_DATE =
+  `(?:\\d{1,2}[\\s._-]*${MONTH_TOKEN}[\\s._,-]*(?:20\\d{2})?|\\d{1,4}(?:[._\\-/]\\d{1,4}){0,2})`;
+
+/**
+ * Срок действия, а не дата выпуска: «актуально до 30.07.26», «действителен по 01.10.2026» и
+ * просто «до 30.07.2026» (без слова «действует» «до» называет конец срока, а не выпуск прайса).
+ * Такая дата в расчёт не идёт (выпуск прайса она не определяет): остальные даты названия
+ * разбираются как обычно, а если их нет, файл попадёт в «без даты» и будет проверен вручную.
  */
 const VALIDITY_DEADLINE = new RegExp(
-  '(?<!\\p{L})(?:актуал\\p{L}*|действ\\p{L}*|годен|valid)[\\s:_-]*(?:до|по|until|till)\\s*' +
-    // Сначала запись со словом месяца: иначе числовая ветка съест только день.
-    `(?:\\d{1,2}[\\s._-]*${MONTH_TOKEN}[\\s._,-]*(?:20\\d{2})?|\\d{1,2}(?:[._\\-/]\\d{1,2}){0,2})`,
+  '(?<!\\p{L})(?:(?:актуал\\p{L}*|действ\\p{L}*|годен|valid)[\\s:_-]*(?:до|по|until|till)|' +
+    `(?:до|until|till))[\\s_-]*${DEADLINE_DATE}`,
   'giu',
 );
 
@@ -227,7 +250,8 @@ const YEARLESS = new RegExp(
 
 /** Базовое имя без каталогов и расширения (расширение - с буквой, до 5 символов). */
 function baseName(fileName: string): string {
-  const segments = fileName.split(/[\\/]/);
+  // Имя в разложенной форме (NFD: «й» как «и» + знак) месяц словом не читалось: приводим к NFC.
+  const segments = fileName.normalize('NFC').split(/[\\/]/);
   const last = segments[segments.length - 1] ?? '';
   return last.replace(/\.(?=[a-z0-9]*[a-z])[a-z0-9]{1,5}$/iu, '').toLowerCase();
 }
@@ -262,12 +286,14 @@ function scanFullDates(fileName: string): {
     MASK_CHAR.repeat(found.length),
   );
   let best: PriceFileDate | null = null;
-  for (const { regex, build } of PATTERNS) {
+  for (const { regex, build, other } of PATTERNS) {
     let masked = '';
     let cursor = 0;
     for (const match of text.matchAll(regex)) {
       const found = build(match);
       if (found === null) continue;
+      const second = other?.(match);
+      if (second !== undefined && second !== null) keys.add(sortKey(second));
       const start = match.index ?? 0;
       masked += text.slice(cursor, start) + MASK_CHAR.repeat(match[0].length);
       cursor = start + match[0].length;

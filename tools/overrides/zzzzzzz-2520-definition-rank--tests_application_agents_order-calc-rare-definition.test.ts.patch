@@ -1,0 +1,106 @@
+--- tests/application/agents/order-calc-rare-definition.test.ts
++++ tests/application/agents/order-calc-rare-definition.test.ts
+@@ -45,21 +45,34 @@
+   return { checker, asked };
+ }
+ 
+-async function run(
+-  item: { name: string; searchQueries?: string[] },
++type ItemInput = { name: string; searchQueries?: string[] };
++
++async function runFull(
++  input: ItemInput | ItemInput[],
+   cards: readonly SupplierCard[],
+   checker?: CardFitChecker,
+-): Promise<Map<string, number>> {
+-  const request: PurchaseRequest = {
+-    ...ORDER_REQUEST,
+-    items: [{ quantity: 10, unit: 'шт', ...item }],
+-  };
++) {
++  const items = (Array.isArray(input) ? input : [input]).map((item) => ({
++    quantity: 10,
++    unit: 'шт',
++    ...item,
++  }));
++  const request: PurchaseRequest = { ...ORDER_REQUEST, items };
+   const deps = await buildOrderDeps({ request });
+   if (checker !== undefined) deps.cardFit = checker;
+   for (const own of cards) await deps.suppliers.saveCard(own);
+   await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+   const result = await loadSourceResult(deps, REQUEST_ID, 'knowledge');
+-  return new Map((result?.candidates ?? []).map((c) => [c.supplierId ?? '', c.score]));
++  return new Map((result?.candidates ?? []).map((c) => [c.supplierId ?? '', c]));
++}
++
++async function run(
++  item: ItemInput | ItemInput[],
++  cards: readonly SupplierCard[],
++  checker?: CardFitChecker,
++): Promise<Map<string, number>> {
++  const found = await runFull(item, cards, checker);
++  return new Map([...found].map(([id, c]) => [id, c.score]));
+ }
+ 
+ const WORKSHOP = card('workshop', 'Студия А', [
+@@ -91,14 +104,52 @@
+     expect(found.has('workshop')).toBe(true);
+   });
+ 
+-  test('порядок: предмет и определение подтверждены - выше, предмет без определения - ниже', async () => {
+-    const found = await run({ name: POSITION, ...SHORTS }, [WORKSHOP, PUBLISHER, STOCK], judge().checker);
+-    const confirmed = found.get('publisher') ?? 0;
+-    const byDefinition = found.get('workshop') ?? 0;
+-    const subjectOnly = found.get('stock') ?? 0;
+-    expect(confirmed).toBeGreaterThan(byDefinition);
+-    expect(byDefinition).toBeGreaterThan(subjectOnly);
+-    expect(subjectOnly).toBeGreaterThan(0);
++  test('подтверждены предмет и определение - признак подъёма; предмет без определения не понижается', async () => {
++    const found = await runFull({ name: POSITION, ...SHORTS }, [PUBLISHER, STOCK]);
++    expect(found.get('publisher')?.definitionConfirmed).toBe(true);
++    expect(found.get('stock')?.definitionConfirmed).toBeUndefined();
++    // Никого не понижаем: оценка карточки по предмету прежняя, и при выключенной проверке тоже.
++    expect(found.get('stock')?.score).toBe(1);
++    expect(found.get('publisher')?.score).toBe(1);
++  });
++
++  test('карточка по определению (предмет решает модель) не поднимается', async () => {
++    const found = await runFull({ name: POSITION, ...SHORTS }, [WORKSHOP], judge().checker);
++    expect(found.get('workshop')?.definitionConfirmed).toBeUndefined();
++  });
++
++  test('обратный: у позиции нет редкого определения - признака нет ни у кого', async () => {
++    const found = await runFull({ name: 'календарь', searchQueries: ['календарь'] }, [PUBLISHER, STOCK]);
++    expect([...found.values()].some((c) => c.definitionConfirmed === true)).toBe(false);
++  });
++
++  test('несколько позиций: подтверждение по одной другую не поднимает', async () => {
++    const both = [
++      { name: POSITION, ...SHORTS },
++      { name: 'блокнот с объемным тиснением' },
++    ];
++    const notebooks = card('notes', 'Блокнотная', ['блокноты']);
++    const found = await runFull(both, [PUBLISHER, notebooks], judge().checker);
++    // Издательство подтверждено по календарю, но по блокнотам (там тоже «объёмное») - нет.
++    expect(found.get('publisher')?.definitionConfirmed).toBeUndefined();
++    const single = await runFull(both[0]!, [PUBLISHER, notebooks], judge().checker);
++    expect(single.get('publisher')?.definitionConfirmed).toBe(true);
++  });
++
++  test('синонимы модели редких определений не создают', async () => {
++    const found = await runFull(
++      { name: 'календарь', searchQueries: ['календарь с объемными шапками'] },
++      [PUBLISHER, STOCK],
++      judge().checker,
++    );
++    expect([...found.values()].some((c) => c.definitionConfirmed === true)).toBe(false);
++  });
++
++  test('основа прилагательного считает и существительное: «шоколадные» при шести «шоколад» - частое', async () => {
++    const shops = Array.from({ length: 6 }, (_, at) => card(`ch${at}`, `Фирма ${at}`, ['шоколад']));
++    const { checker, asked } = judge();
++    await runFull({ name: 'бомбочки шоколадные' }, [...shops, card('bomb', 'Бомба', ['шоколадные конфеты'])], checker);
++    expect(asked.some((pair) => pair.byDefinition === true)).toBe(false);
+   });
+ 
+   test('отсеянная моделью карточка по определению в выдаче не остаётся', async () => {
