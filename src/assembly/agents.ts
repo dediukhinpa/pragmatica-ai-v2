@@ -55,6 +55,10 @@ import { createInfoMailReader } from '../info-mail-reader';
 import { buildBackgroundCommands, buildCrmRunner } from '../background-wiring';
 import { HttpSignatoryInflector } from '../adapters/http-signatory-inflector';
 import { dealRequestsOf } from '../adapters/deal-request-ports';
+import { diskFileLinkStoreOf } from '../adapters/disk-file-link-store';
+import { BitrixEmployeeStatus } from '../adapters/employee-status-bitrix';
+import { DEFAULT_DISK_LABEL } from '../agents/order-calc/find-supplier-files';
+import type { DiskFileSendDeps } from '../disk-file-send';
 import { contractorsOf } from '../adapters/contractor-ports';
 import { crmSupplierPortsOf } from '../adapters/crm-supplier-ports';
 import { newSupplierCardsOf } from '../adapters/supplier-new-cards';
@@ -496,6 +500,14 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     ...(project.SUPPLIER_FILES_ENABLED === 'true'
       ? { diskFiles: closeFilesForSupplierSearch(files.prices) }
       : {}),
+    // D10: кнопка и просьба «пришли файл» открывают только то, что открыто «Поиску поставщика»:
+    // закрытый документ (договор, реестр, отчётность) не отправляется и по ссылке-кнопке.
+    ...diskFileLinksOf(
+      ctx,
+      project.SUPPLIER_FILES_ENABLED === 'true'
+        ? closeFilesForSupplierSearch(files.prices)
+        : undefined,
+    ),
     shortlistAttachEnabled: project.SHORTLIST_ATTACH_ENABLED === 'true',
     shortlistXlsxEnabled: project.SHORTLIST_XLSX_ENABLED === 'true',
     senderTrust: services.mailSenderTrust,
@@ -806,6 +818,36 @@ function autoEnrichOf(ctx: Context, orderCalc: OrderCalcDeps): AutoEnrichDeps | 
     people,
     audit: services.audit,
     log: services.log,
+  };
+}
+
+/**
+ * Отправка файлов диска К в чат по кнопке или просьбе (.79): нужен источник диска, постоянное
+ * хранилище связей (миграция 031) и (если есть портал) свежая проверка сотрудника. Нет диска или
+ * хранилища - поле не задаётся, файлы остаются путём текстом.
+ */
+function diskFileLinksOf(
+  ctx: Context,
+  diskFiles: FileSource | undefined,
+): { diskFileLinks?: DiskFileSendDeps } {
+  const store = diskFileLinkStoreOf(ctx.ports.extra);
+  if (diskFiles === undefined || store === undefined) return {};
+  const webhookUrl = ctx.config.bitrix24?.webhookUrl;
+  return {
+    diskFileLinks: {
+      store,
+      files: diskFiles,
+      clock: ctx.services.clock,
+      timezone: ctx.project.BUSINESS_TIMEZONE,
+      label: DEFAULT_DISK_LABEL,
+      ...(webhookUrl === undefined
+        ? {}
+        : {
+            employees: new BitrixEmployeeStatus(createBitrix24PortalClient({ webhookUrl }).client),
+          }),
+      buttonsEnabled: ctx.project.DISK_FILE_BUTTONS_ENABLED === 'true',
+      log: ctx.services.log,
+    },
   };
 }
 

@@ -389,6 +389,13 @@ export const pragmatikaConfigSchema = z.object({
   SUPPLIER_EXPORT_ENABLED: flag(),
   /** Поиск файлов поставщика на диске по имени и пути (задача 206), только чтение. */
   SUPPLIER_FILES_ENABLED: flag(),
+  /**
+   * Кнопки с именами файлов под ответом поиска (.79). Платформа 1.3.4 показывает только «Новый
+   * диалог»: кнопки `dfile:` пропускает патч `patches/` (в образе - `deploy/docker/apply-adapters-
+   * patch.ts`). Выключено по умолчанию; включать пакетом после выкатки образа с патчем. Без флага
+   * файл отправляется по просьбе «пришли этот файл» (`sendDiskFile`).
+   */
+  DISK_FILE_BUTTONS_ENABLED: flag(),
   /** «Ещё 10»: следующая выдача без повторов (этап 8z); включено, false - выключатель. */
   SHORTLIST_PAGING_ENABLED: flagOn(),
   /**

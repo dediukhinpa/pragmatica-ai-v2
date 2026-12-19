@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { FileSource } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
+import { withDiskFileIds } from '../../disk-file-tool';
 import { isSecretFilePath, normalizeFileText } from '../../secret-file-guard';
 import type { SupplierCard } from '../../kit/domain/supplier-card';
 import type { SupplierRepository } from '../../kit/ports/repositories.owned';
@@ -95,7 +96,15 @@ type Input = z.infer<typeof inputSchema>;
 
 const outputSchema = z.object({
   status: z.enum(['ok', 'not_found', 'unavailable', 'invalid_query']),
-  files: z.array(z.object({ name: z.string(), folder: z.string(), path: z.string() })),
+  files: z.array(
+    z.object({
+      name: z.string(),
+      folder: z.string(),
+      path: z.string(),
+      /** Идентификатор для отправки файла в чат (.79); нет - отправка не поддерживается. */
+      fileId: z.string().optional(),
+    }),
+  ),
   /** Всего подходящих файлов (в ответе не больше limit). */
   total: z.number().int(),
   /**
@@ -322,9 +331,10 @@ export const findSupplierFiles = defineTool<Input, Output, OrderCalcDeps>({
     'назови его сотруднику; «в карточке нет» не отвечай, пока не искал здесь.',
   inputSchema,
   outputSchema,
-  async execute(input, deps) {
+  async execute(input, deps, context) {
     if (deps.diskFiles === undefined) return { status: 'unavailable', files: [], total: 0 };
-    return findSupplierFilesOn(deps.diskFiles, input, deps.diskLabel, deps.suppliers);
+    const found = await findSupplierFilesOn(deps.diskFiles, input, deps.diskLabel, deps.suppliers);
+    return withDiskFileIds(found, deps, context);
   },
 });
 
@@ -343,7 +353,7 @@ export const FIND_SUPPLIER_FILES_PROMPT = `
   только когда просят подобрать поставщиков.
 - matchedBy=topic_only: файла нужного вида нет, показаны файлы по теме: так и скажи.
 - В результате есть portfolio - дай ссылку на портфолио поставщика из Битрикс24 рядом с путём.
-- Файл найден - так и ответь. Не пиши, что «файлы на диске не читаются» и не проси прислать
+- Файл найден - так и ответь (у файла может быть fileId: просьба «пришли файл» - sendDiskFile). Не пиши, что «файлы на диске не читаются» и не проси прислать
   файл: прайсы диска уже разобраны в базу, цены из них ищет searchKnowledgeSuppliers; ссылку или
   путь сотрудник получает от тебя. Содержимое найденного файла сам не пересказывай.
 - Наша база - карточки поставщиков в Битрикс24, диск К и почта. Другой базы (в том числе «1С»)

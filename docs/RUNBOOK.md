@@ -2178,6 +2178,8 @@ measure() {
     -v "$SRC/src/adapters/decoding-web-page-reader.ts:/app/project/src/adapters/decoding-web-page-reader.ts:ro" \
     -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro" \
     -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
+    -v "$SRC/src/adapters/disk-file-link-store.ts:/app/project/src/adapters/disk-file-link-store.ts:ro" \
+    -v "$SRC/src/adapters/employee-status-bitrix.ts:/app/project/src/adapters/employee-status-bitrix.ts:ro" \
     -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro" \
     -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
     -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
@@ -2250,6 +2252,8 @@ measure() {
     -v "$SRC/src/agents/suppliers/tools.ts:/app/project/src/agents/suppliers/tools.ts:ro" \
     -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro" \
     -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro" \
+    -v "$SRC/src/disk-file-send.ts:/app/project/src/disk-file-send.ts:ro" \
+    -v "$SRC/src/disk-file-tool.ts:/app/project/src/disk-file-tool.ts:ro" \
     -v "$SRC/src/project.ts:/app/project/src/project.ts:ro" \
     -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro" \
     -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro" \
@@ -2696,6 +2700,8 @@ measure() {
     -v "$SRC/src/adapters/decoding-web-page-reader.ts:/app/project/src/adapters/decoding-web-page-reader.ts:ro" \
     -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro" \
     -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
+    -v "$SRC/src/adapters/disk-file-link-store.ts:/app/project/src/adapters/disk-file-link-store.ts:ro" \
+    -v "$SRC/src/adapters/employee-status-bitrix.ts:/app/project/src/adapters/employee-status-bitrix.ts:ro" \
     -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro" \
     -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
     -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
@@ -2768,6 +2774,8 @@ measure() {
     -v "$SRC/src/agents/suppliers/tools.ts:/app/project/src/agents/suppliers/tools.ts:ro" \
     -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro" \
     -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro" \
+    -v "$SRC/src/disk-file-send.ts:/app/project/src/disk-file-send.ts:ro" \
+    -v "$SRC/src/disk-file-tool.ts:/app/project/src/disk-file-tool.ts:ro" \
     -v "$SRC/src/project.ts:/app/project/src/project.ts:ro" \
     -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro" \
     -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro" \
@@ -3162,6 +3170,8 @@ MOUNTS=(
   -v "$SRC/src/adapters/decoding-web-page-reader.ts:/app/project/src/adapters/decoding-web-page-reader.ts:ro"
   -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro"
   -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro"
+  -v "$SRC/src/adapters/disk-file-link-store.ts:/app/project/src/adapters/disk-file-link-store.ts:ro"
+  -v "$SRC/src/adapters/employee-status-bitrix.ts:/app/project/src/adapters/employee-status-bitrix.ts:ro"
   -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro"
   -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
   -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
@@ -3234,6 +3244,8 @@ MOUNTS=(
   -v "$SRC/src/agents/suppliers/tools.ts:/app/project/src/agents/suppliers/tools.ts:ro"
   -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro"
   -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro"
+  -v "$SRC/src/disk-file-send.ts:/app/project/src/disk-file-send.ts:ro"
+  -v "$SRC/src/disk-file-tool.ts:/app/project/src/disk-file-tool.ts:ro"
   -v "$SRC/src/project.ts:/app/project/src/project.ts:ro"
   -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro"
   -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro"
@@ -3763,3 +3775,38 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
 каталог платформы с ящиком info@ как ящиком сотрудника, состояние в памяти). Состояние info@ -
 ключ `source:info`; поставщик, уже предложенный сотруднику с ящиком, руководителю не шлётся.
 Письма старше окна (например, от 20.10) не возвращаются.
+## Файл с диска К в чат (.79): `src/disk-file-send.ts`, `src/disk-file-tool.ts`
+
+Найденному поиском файлу из `produkciya` выдаётся идентификатор (16 hex-знаков); по просьбе
+«пришли этот файл» агент вызывает `sendDiskFile`, по нажатию кнопки `dfile:<идентификатор>`
+файл читает и отправляет код без модели. Адресов скачивания и публичных ссылок нет: файл уходит
+вложением бота. Файлы `zakupki`, `reestr`, `sait`, секретные и `~$...` остаются путём без кнопки.
+
+- Связь «идентификатор -> путь, sha256, время» и журнал выдачи (кто, файл, когда, итог; без
+  содержимого) лежат в таблицах `disk_file_links` и `disk_file_deliveries` (миграция
+  `app/031_disk_file_links`, только добавление; откат образа на .77/.78 базу не трогает, полный
+  откат - `db/app/rollback/031_down.sql`). Состояние процессов (`workflow_state`) платформа
+  чистит, поэтому связь лежит не в нём. Срока у кнопки нет.
+- Права проверяются на момент нажатия: тот же сотрудник и чат, `user.get` в Битрикс24 заново
+  (кэш каталога платформы живёт до 5 минут), право `chat.message` у «Поиска поставщика».
+  Портал не ответил - отказ с текстом, файл не уходит.
+- Файл переименован - поиск по хэшу (перечень диска делит общий обход, ожидание 30 с); обновлён -
+  уходит нынешний с пометкой и датой; пропал - «файла больше нет».
+- `DISK_FILE_BUTTONS_ENABLED=false` по умолчанию: платформа 1.3.4 отбрасывает любые кнопки, кроме
+  «Новый диалог» (`allowedButtons`). Включать после обновления платформы.
+- Новые файлы проекта в боевых монтированиях: `src/disk-file-send.ts`, `src/disk-file-tool.ts`,
+  `src/adapters/disk-file-link-store.ts`, `src/adapters/employee-status-bitrix.ts`.
+
+### Патч платформы для кнопок файлов (.79)
+
+Платформа 1.3.4 показывает только кнопку «Новый диалог». Правка `allowedButtons` пропускает ещё
+кнопку строгого вида `dfile:<16 hex>` (`pick:`, `rfq:`, `scard:` по-прежнему скрыты):
+- разработка и тесты: `patchedDependencies` в `package.json` + `patches/@business-ai%2Fadapters@1.3.4.patch`
+  (штатный `bun patch`; после `bun install` правка в `node_modules`; общий кэш bun не меняется:
+  патч кладётся отдельным вариантом `..._patch_hash=...`). Нужен собственный `node_modules` копии,
+  а не ссылка на чужой;
+- образ `app`: `bun install` там не выполняется, пакеты платформы приходят в базе; правку делает
+  `deploy/docker/apply-adapters-patch.ts` (шаг в `project-app.Dockerfile`), сборка падает, если версия
+  пакета не 1.3.4 или текст функции изменился. Путь пакета в базе `/app/node_modules/@business-ai/adapters`
+  принят по описанию образца Dockerfile и на реальной базе не проверялся;
+- смена версии платформы: пересоздать патч (`bun patch`) и скрипт; сторож - `tests/project/disk-file-channel.test.ts`.

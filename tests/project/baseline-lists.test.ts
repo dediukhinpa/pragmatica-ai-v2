@@ -93,6 +93,8 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['SUPPLIER_CARDS_ENABLED', 'false'],
   ['SUPPLIER_EXPORT_ENABLED', 'false'],
   ['SUPPLIER_FILES_ENABLED', 'false'],
+  // .79: новая переменная кнопок файлов диска (в эталоне прежней сборки её не было).
+  ['DISK_FILE_BUTTONS_ENABLED', 'false'],
   // Этап 8z: по решению владельца включены по умолчанию (false - выключатель).
   ['SHORTLIST_PAGING_ENABLED', 'true'],
   // .70: файлы без задания в боте сайта - вопрос без хода модели (false - выключатель).
