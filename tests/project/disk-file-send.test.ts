@@ -549,3 +549,108 @@ describe('содержимое читается ровно как на диск�
     expect((await readFile(join(root, NAME))).length).toBeGreaterThan(0);
   });
 });
+
+describe('проверка сотрудника: не удалось проверить - отказ (A4)', () => {
+  async function press(deps: DiskFileSendDeps) {
+    await put(NAME, 'данные');
+    const link = await issue(deps, NAME);
+    return deliverDiskFile(
+      deps,
+      { linkId: link?.id ?? '', userId: USER, threadId: THREAD },
+      sender,
+    );
+  }
+
+  test('проверки нет вовсе (нет вебхука): отказ, файл не уходит, запись в журнале', async () => {
+    const out = await press(makeDeps(undefined, { employees: undefined }));
+    expect(out.code).toBe('dfile_rights_unavailable');
+    expect(sent).toHaveLength(0);
+    expect(store.deliveries.map((d) => d.outcome)).toEqual(['refused_rights_unavailable']);
+  });
+
+  test('Битрикс24 молчит дольше предела: отказ', async () => {
+    const hang = { statusOf: (): Promise<EmployeeStatus> => new Promise(() => undefined) };
+    const out = await press(makeDeps(undefined, { employees: hang, employeeTimeoutMs: 20 }));
+    expect(out.code).toBe('dfile_rights_unavailable');
+    expect(sent).toHaveLength(0);
+  });
+
+  test('настоящая проверка: уволенный, пустой ответ и ошибка портала - отказ', async () => {
+    const { BitrixEmployeeStatus } = await import('../../src/adapters/employee-status-bitrix');
+    const portal = (answer: () => unknown) =>
+      new BitrixEmployeeStatus({
+        callMethod: async () => answer(),
+      } as never);
+    const fired = await press(
+      makeDeps(undefined, { employees: portal(() => [{ ID: '100', ACTIVE: false }]) }),
+    );
+    expect(fired.code).toBe('dfile_employee_inactive');
+    resetDiskFileRepeatMemory();
+    const empty = await press(makeDeps(undefined, { employees: portal(() => []) }));
+    expect(empty.code).toBe('dfile_employee_inactive');
+    resetDiskFileRepeatMemory();
+    const broken = await press(
+      makeDeps(undefined, {
+        employees: portal(() => {
+          throw new Error('portal down');
+        }),
+      }),
+    );
+    expect(broken.code).toBe('dfile_rights_unavailable');
+    expect(sent).toHaveLength(0);
+  });
+});
+
+describe('файл только что сохранён (A3)', () => {
+  const STABLE_SECONDS = 180;
+  const SECOND_MS = 1000;
+  const longAgo = new Date(Date.now() - 3600 * SECOND_MS);
+
+  test('содержимое прежнее, файл ещё «свежий»: отдаётся сразу', async () => {
+    await put(NAME, 'данные');
+    await utimes(join(root, NAME), longAgo, longAgo);
+    const files = new LocalFileSource({ root, stableSeconds: STABLE_SECONDS });
+    const deps = makeDeps(files);
+    const link = await issue(deps, NAME);
+    // Менеджер пересохранил тот же файл: mtime свежий, содержимое то же.
+    const now = new Date();
+    await utimes(join(root, NAME), now, now);
+    const out = await deliverDiskFile(
+      deps,
+      { linkId: link?.id ?? '', userId: USER, threadId: THREAD },
+      sender,
+    );
+    expect(out.code).toBe('dfile_sent');
+    expect(sent).toHaveLength(1);
+  });
+
+  test('содержимое меняется: «сейчас обновляется», не «файла больше нет»', async () => {
+    await put(NAME, 'данные');
+    await utimes(join(root, NAME), longAgo, longAgo);
+    const files = new LocalFileSource({ root, stableSeconds: STABLE_SECONDS });
+    const deps = makeDeps(files);
+    const link = await issue(deps, NAME);
+    await writeFile(join(root, NAME), 'новые данные');
+    const out = await deliverDiskFile(
+      deps,
+      { linkId: link?.id ?? '', userId: USER, threadId: THREAD },
+      sender,
+    );
+    expect(out.code).toBe('dfile_updating');
+    expect(out.text).toBe(DISK_FILE_TEXTS.updating);
+    expect(sent).toHaveLength(0);
+  });
+
+  test('файла правда нет: прежний ответ «больше нет»', async () => {
+    await put(NAME, 'данные');
+    const deps = makeDeps();
+    const link = await issue(deps, NAME);
+    await rm(join(root, NAME));
+    const out = await deliverDiskFile(
+      deps,
+      { linkId: link?.id ?? '', userId: USER, threadId: THREAD },
+      sender,
+    );
+    expect(out.code).toBe('dfile_gone');
+  });
+});

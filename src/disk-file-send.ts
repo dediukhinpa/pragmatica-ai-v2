@@ -26,6 +26,8 @@ const LINK_ID_BYTES = 8;
 export const DISK_FILE_REPEAT_WINDOW_MS = 30_000;
 /** Сколько ждём перечня диска при поиске по хэшу (затем «диск недоступен»). */
 export const DISK_FILE_LIST_TIMEOUT_MS = 30_000;
+/** Предел ожидания свежей проверки сотрудника в Битрикс24: нет ответа - отказ. */
+export const DISK_FILE_EMPLOYEE_TIMEOUT_MS = 10_000;
 /** Файл не больше этого читается в память и сверяется по sha256; больше - потоком с диска. */
 export const DISK_FILE_INLINE_MAX_BYTES = 16 * 1024 * 1024;
 /** Предел размера вложения чата портала (платформа: 100 МБ). */
@@ -81,10 +83,12 @@ export interface DiskFileSendDeps {
   timezone: string;
   /** Буква диска в тексте (`K:`). */
   label: string;
-  /** Нет - свежей проверки нет, остаётся проверка платформы. */
+  /** Свежая проверка сотрудника; нет проверки - файл не отправляется (отказ). */
   employees?: EmployeeStatusCheck | undefined;
   /** Кнопки под ответом (платформа должна уметь их показывать, см. отчёт .79). */
   buttonsEnabled?: boolean | undefined;
+  /** Предел ожидания проверки сотрудника; по умолчанию `DISK_FILE_EMPLOYEE_TIMEOUT_MS`. */
+  employeeTimeoutMs?: number | undefined;
   /** Предел ожидания перечня диска при поиске по хэшу; по умолчанию `DISK_FILE_LIST_TIMEOUT_MS`. */
   listTimeoutMs?: number | undefined;
   log?: ((event: string, fields?: Record<string, string | number | boolean>) => void) | undefined;
@@ -235,6 +239,7 @@ export const DISK_FILE_TEXTS = {
     'повторите нажатие чуть позже.',
   repeat: 'Этот файл уже отправляется или был только что отправлен выше.',
   notNow: 'Этот файл нельзя отправить из чата.',
+  updating: 'Файл сейчас обновляется, попробуйте через несколько минут.',
 } as const;
 
 const refusal = (code: string, text: string): DiskFileOutcome => ({ code, text, sent: false });
@@ -302,6 +307,7 @@ async function listWithTimeout(
 type Located =
   | { kind: 'found'; path: string; hash: string; mtimeMs: number; moved: boolean }
   | { kind: 'gone' }
+  | { kind: 'updating' }
   | { kind: 'unavailable' }
   | { kind: 'refused' };
 
@@ -328,9 +334,50 @@ async function locate(deps: DiskFileSendDeps, link: DiskFileLink): Promise<Locat
     diskFileName(link.path),
   );
   const chosen = same.find((entry) => entry.path === best);
-  if (chosen === undefined) return { kind: 'gone' };
+  if (chosen === undefined) return hiddenOrGone(deps, link);
   const { path, hash, mtimeMs } = chosen;
   return { kind: 'found', path, hash, mtimeMs, moved: true };
+}
+
+/**
+ * Файла нет ни по пути, ни по хэшу в перечне. «Удалён» это или «ещё сохраняется» (файл моложе
+ * порога стабильности не виден ни `stat`, ни перечню), различает `changesSince`: запись
+ * `removed` - только у пути, которого нет совсем. Файл есть, но не виден: содержимое прежнее -
+ * отдаётся сразу, иначе «сейчас обновляется».
+ */
+async function hiddenOrGone(deps: DiskFileSendDeps, link: DiskFileLink): Promise<Located> {
+  try {
+    const known = [{ path: link.path, mtimeMs: 0, hash: link.sha256 }];
+    const changes = await deps.files.changesSince(known);
+    if (changes.some((change) => change.kind === 'removed')) return { kind: 'gone' };
+    const bytes = await deps.files.read(link.path);
+    if (createHash('sha256').update(bytes).digest('hex') === link.sha256) {
+      const { path, sha256: hash, mtimeMs } = link;
+      return { kind: 'found', path, hash, mtimeMs, moved: false };
+    }
+    return { kind: 'updating' };
+  } catch (error) {
+    if (isDomainError(error) && error.code === 'not_found') return { kind: 'gone' };
+    return { kind: 'unavailable' };
+  }
+}
+
+/** Свежий статус сотрудника с пределом ожидания; любой сбой и тишина - `unknown`. */
+async function employeeStatus(
+  check: EmployeeStatusCheck,
+  userId: string,
+  timeoutMs: number,
+): Promise<EmployeeStatus> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const silence = new Promise<EmployeeStatus>((resolve) => {
+    timer = setTimeout(() => resolve('unknown'), timeoutMs);
+  });
+  try {
+    const answer = check.statusOf(userId).catch((): EmployeeStatus => 'unknown');
+    return await Promise.race([answer, silence]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Содержимое файла: в памяти или потоком; сбой чтения - код причины. */
@@ -449,18 +496,23 @@ export async function deliverDiskFile(
     await journal(deps, press, link.path, 'refused_chat');
     return refusal('dfile_foreign_chat', DISK_FILE_TEXTS.foreign);
   }
-  if (deps.employees !== undefined) {
-    const status = await deps.employees
-      .statusOf(press.userId)
-      .catch((): EmployeeStatus => 'unknown');
-    if (status === 'inactive') {
-      await journal(deps, press, link.path, 'refused_inactive');
-      return refusal('dfile_employee_inactive', DISK_FILE_TEXTS.inactive);
-    }
-    if (status === 'unknown') {
-      await journal(deps, press, link.path, 'refused_rights_unavailable');
-      return refusal('dfile_rights_unavailable', DISK_FILE_TEXTS.unavailableRights);
-    }
+  // Не удалось проверить, что сотрудник действующий (нет проверки, ошибка, тишина): отказ.
+  if (deps.employees === undefined) {
+    await journal(deps, press, link.path, 'refused_rights_unavailable');
+    return refusal('dfile_rights_unavailable', DISK_FILE_TEXTS.unavailableRights);
+  }
+  const status = await employeeStatus(
+    deps.employees,
+    press.userId,
+    deps.employeeTimeoutMs ?? DISK_FILE_EMPLOYEE_TIMEOUT_MS,
+  );
+  if (status === 'inactive') {
+    await journal(deps, press, link.path, 'refused_inactive');
+    return refusal('dfile_employee_inactive', DISK_FILE_TEXTS.inactive);
+  }
+  if (status === 'unknown') {
+    await journal(deps, press, link.path, 'refused_rights_unavailable');
+    return refusal('dfile_rights_unavailable', DISK_FILE_TEXTS.unavailableRights);
   }
   if (!(await rightAllowed().catch(() => false))) {
     await journal(deps, press, link.path, 'refused_right');
@@ -501,6 +553,10 @@ async function deliverLocated(
   if (where.kind === 'unavailable') {
     await journal(deps, press, link.path, 'disk_unavailable');
     return refusal('dfile_disk_unavailable', unavailableText(shownOld));
+  }
+  if (where.kind === 'updating') {
+    await journal(deps, press, link.path, 'updating');
+    return refusal('dfile_updating', DISK_FILE_TEXTS.updating);
   }
   if (where.kind === 'gone') {
     await journal(deps, press, link.path, 'gone');
