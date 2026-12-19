@@ -3750,3 +3750,17 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
   «Новый диалог» (`allowedButtons`). Включать после обновления платформы.
 - Новые файлы проекта в боевых монтированиях: `src/disk-file-send.ts`, `src/disk-file-tool.ts`,
   `src/adapters/disk-file-link-store.ts`, `src/adapters/employee-status-bitrix.ts`.
+
+### Патч платформы для кнопок файлов (.79)
+
+Платформа 1.3.4 показывает только кнопку «Новый диалог». Правка `allowedButtons` пропускает ещё
+кнопку строгого вида `dfile:<16 hex>` (`pick:`, `rfq:`, `scard:` по-прежнему скрыты):
+- разработка и тесты: `patchedDependencies` в `package.json` + `patches/@business-ai%2Fadapters@1.3.4.patch`
+  (штатный `bun patch`; после `bun install` правка в `node_modules`; общий кэш bun не меняется:
+  патч кладётся отдельным вариантом `..._patch_hash=...`). Нужен собственный `node_modules` копии,
+  а не ссылка на чужой;
+- образ `app`: `bun install` там не выполняется, пакеты платформы приходят в базе; правку делает
+  `deploy/docker/apply-adapters-patch.ts` (шаг в `project-app.Dockerfile`), сборка падает, если версия
+  пакета не 1.3.4 или текст функции изменился. Путь пакета в базе `/app/node_modules/@business-ai/adapters`
+  принят по описанию образца Dockerfile и на реальной базе не проверялся;
+- смена версии платформы: пересоздать патч (`bun patch`) и скрипт; сторож - `tests/project/disk-file-channel.test.ts`.

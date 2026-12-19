@@ -1,0 +1,18 @@
+diff --git a/src/bitrix24/outbound.ts b/src/bitrix24/outbound.ts
+index 58a67e79f48b8816bfadcfec7febae69375932f4..5a79af14b3fd6ee6b571b9200a57323f44364f3c 100644
+--- a/src/bitrix24/outbound.ts
++++ b/src/bitrix24/outbound.ts
+@@ -29,7 +29,12 @@ const MIN_CUT_RATIO = 0.25;
+  * свободный ответ. Защита, если сценарий ещё передаёт кнопки.
+  */
+ export function allowedButtons(buttons: readonly ChatButton[] | undefined): ChatButton[] {
+-  return (buttons ?? []).filter((button) => button.id === NEW_DIALOG_BUTTON_ID);
++  // Патч проекта (.79): помимо «Нового диалога» пропускается ТОЛЬКО кнопка файла диска
++  // строгого вида `dfile:<16 hex>`; прочие кнопки (pick, rfq, scard) остаются скрытыми.
++  const diskFile = /^dfile:[0-9a-f]{16}$/;
++  return (buttons ?? []).filter(
++    (button) => button.id === NEW_DIALOG_BUTTON_ID || diskFile.test(button.id),
++  );
+ }
+ 
+ /**

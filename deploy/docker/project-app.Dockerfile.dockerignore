@@ -6,3 +6,7 @@
 !db/
 !db/app/
 !db/app/**
+# Правка пакета платформы (.79) применяется при сборке.
+!deploy/
+!deploy/docker/
+!deploy/docker/apply-adapters-patch.ts
