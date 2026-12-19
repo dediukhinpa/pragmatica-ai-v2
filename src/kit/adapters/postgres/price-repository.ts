@@ -13,8 +13,10 @@ import { NewerPriceVersionError, PriceBaseChangedError } from '../../domain/erro
 import { fileImportKeyPrefix, planSourceReplacement } from '../../domain/price-file-stream';
 import { priceItemKey, normalizeSku, normalizeProductName } from '../../domain/price-diff';
 import {
+  PRICE_SOURCE_STATES,
   PRICE_VAT_VALUES,
   type PriceItem,
+  type PriceSourceState,
   type PriceTier,
   type PriceVat,
 } from '../../domain/models';
@@ -22,6 +24,8 @@ import { isStockDay, pickStockFields, type PriceStockFields } from '../../domain
 import type { Embedder, IdempotencyKey } from '@business-ai/core';
 import type {
   PriceRepository,
+  PriceSourceInfo,
+  PriceSourceStateUpdate,
   SaveImportOptions,
   SourceFileHash,
   SupplierProductSearchOptions,
@@ -77,6 +81,8 @@ const ROW_COLUMNS: readonly string[] = [
   // Во всех выборках: прайс читают, меняют и пишут целиком, и сверка базы перед записью
   // считает отпечаток по тем же полям. Выборка без признака стирала бы его.
   'price_vat',
+  // Файл прайса удалён или в архиве (миграция 032): код ставит пометку у цены в ответе.
+  'source_state',
 ];
 /** Столбцы как есть: только для CTE и подзапросов, строки которых читает внешняя выборка. */
 const COLUMNS = ROW_COLUMNS.join(', ');
@@ -219,6 +225,7 @@ function toBatchRow(item: PriceItem): Record<string, unknown> {
     ...(item.priceMax === undefined ? {} : { priceMax: item.priceMax }),
     ...(item.sourceFile === undefined ? {} : { sourceFile: item.sourceFile }),
     ...(item.priceVat === undefined ? {} : { priceVat: item.priceVat }),
+    ...(item.sourceState === undefined ? {} : { sourceState: item.sourceState }),
     ...pickStockFields(item),
   };
 }
@@ -275,6 +282,10 @@ function fastPriceItem(row: PgRow): PriceItem | undefined {
   if (vat !== null && vat !== undefined && !isPriceVat(vat)) return undefined;
   const stock = fastStock(row);
   if (stock === 'bad') return undefined;
+  const sourceState = row['source_state'];
+  if (sourceState !== null && sourceState !== undefined && !isSourceState(sourceState)) {
+    return undefined;
+  }
   return {
     supplierId,
     productName,
@@ -288,8 +299,14 @@ function fastPriceItem(row: PgRow): PriceItem | undefined {
     ...qualifierFields,
     ...(typeof sourceFile === 'string' && sourceFile !== '' ? { sourceFile } : {}),
     ...(vat === null || vat === undefined ? {} : { priceVat: vat }),
+    ...(sourceState === null || sourceState === undefined ? {} : { sourceState }),
     ...stock,
   };
+}
+
+/** Значение столбца `source_state` из известных (CHECK миграции 032). */
+function isSourceState(value: unknown): value is PriceSourceState {
+  return PRICE_SOURCE_STATES.some((known) => known === value);
 }
 
 /** Остаток, его дата и описание из строки; неожиданная форма - 'bad' (разбор прежним путём). */
@@ -356,7 +373,9 @@ function fastTiers(raw: unknown): PriceTier[] | undefined | 'bad' {
 
 /** Хэш содержимого импорта: фиксирует, что именно было загружено под ключом. */
 function hashItems(items: readonly PriceItem[]): string {
-  return createHash('sha256').update(JSON.stringify(items)).digest('hex');
+  // Признак источника в хэш не входит: тот же прайс с пометкой и без неё - один импорт.
+  const plain = items.map(({ sourceState: _state, ...item }) => item);
+  return createHash('sha256').update(JSON.stringify(plain)).digest('hex');
 }
 
 /** Копия списка: вызывающий может менять результат, не портя снимок. */
@@ -532,6 +551,8 @@ export class PostgresPriceRepository implements PriceRepository {
       // Пакетами: одна строка на запрос - это тысячи обращений к базе на крупный прайс (R3-MEM-12).
       for (let from = 0; from < items.length; from += PRICE_IMPORT_BATCH_ROWS) {
         const batch = items.slice(from, from + PRICE_IMPORT_BATCH_ROWS);
+        // Признак источника (`source_state`): импорт файла пишет строки без него (файл на месте), а
+        // переписывание прайса целиком (правка сотрудника, $5 пуст) сохраняет признак строк.
         // Пакет одним JSON-параметром: число параметров не зависит от числа строк, порядок
         // вставки сохраняется (id растут вместе с порядком позиций).
         await tx.query(
@@ -539,7 +560,7 @@ export class PostgresPriceRepository implements PriceRepository {
              (supplier_id, product_name, sku, price, currency, price_date,
               import_key, import_hash, price_tiers, price_qualifier, price_max,
               price_tier_basis, source_file, stock_quantity, stock_date, description,
-              price_vat)
+              price_vat, source_state)
            SELECT $1, e.value->>'productName', e.value->>'sku',
                   (e.value->>'price')::numeric, e.value->>'currency',
                   (e.value->>'date')::timestamptz, $2, $3, e.value->'priceTiers',
@@ -547,7 +568,8 @@ export class PostgresPriceRepository implements PriceRepository {
                   COALESCE(e.value->>'priceTierBasis', 'quantity'),
                   COALESCE($5::text, e.value->>'sourceFile'),
                   (e.value->>'stockQuantity')::numeric, (e.value->>'stockDate')::date,
-                  e.value->>'description', e.value->>'priceVat'
+                  e.value->>'description', e.value->>'priceVat',
+                  CASE WHEN $5::text IS NULL THEN e.value->>'sourceState' END
            FROM jsonb_array_elements($4::text::jsonb) WITH ORDINALITY AS e(value, ord)
            ORDER BY e.ord`,
           [
@@ -664,6 +686,75 @@ export class PostgresPriceRepository implements PriceRepository {
     return found;
   }
 
+  async listPriceSources(): Promise<PriceSourceInfo[]> {
+    // sha256 - из ключа импорта `price-import:<поставщик>:<sha256>`; у ручных строк его нет.
+    const rows = await this.db.query(
+      `SELECT source_file, supplier_id, count(*)::int AS n,
+              max(CASE WHEN split_part(import_key, ':', 3) ~ '^[0-9a-f]{64}$'
+                       THEN split_part(import_key, ':', 3) END) AS file_hash,
+              max(source_state) AS state
+       FROM price_items WHERE source_file IS NOT NULL GROUP BY source_file, supplier_id`,
+      [],
+    );
+    const found: PriceSourceInfo[] = [];
+    for (const row of rows) {
+      const { source_file: sourceFile, supplier_id: supplierId } = row;
+      if (typeof sourceFile !== 'string' || typeof supplierId !== 'string') continue;
+      const { file_hash: fileHash, state } = row;
+      found.push({
+        sourceFile,
+        supplierId,
+        rows: Number(row['n']),
+        ...(typeof fileHash === 'string' ? { fileHash } : {}),
+        ...(isSourceState(state) ? { state } : {}),
+      });
+    }
+    return found;
+  }
+
+  async listSourceProducts(
+    sourceFile: string,
+  ): Promise<Array<{ productName: string; sku?: string }>> {
+    const rows = await this.db.query(
+      'SELECT product_name, sku FROM price_items WHERE source_file = $1',
+      [sourceFile],
+    );
+    return rows.flatMap((row) =>
+      typeof row['product_name'] === 'string'
+        ? [
+            {
+              productName: row['product_name'],
+              ...(typeof row['sku'] === 'string' ? { sku: row['sku'] } : {}),
+            },
+          ]
+        : [],
+    );
+  }
+
+  async setSourceStates(updates: readonly PriceSourceStateUpdate[]): Promise<number> {
+    if (updates.length === 0) return 0;
+    return this.db.transaction(async (tx) => {
+      let changed = 0;
+      for (const { supplierId, sourceFile, state } of updates) {
+        // Пара (поставщик, путь): тот же путь у другого поставщика решается своим обновлением.
+        const rows = await tx.query(
+          `UPDATE price_items SET source_state = $3::text
+           WHERE supplier_id = $1 AND source_file = $2
+             AND source_state IS DISTINCT FROM $3::text
+           RETURNING supplier_id`,
+          [supplierId, sourceFile, state],
+        );
+        changed += rows.length;
+        // Снимок прайса держит `sourceState` строк: у затронутых поставщиков он устарел.
+        for (const row of rows) {
+          const supplierId = row['supplier_id'];
+          if (typeof supplierId === 'string') this.dropSnapshot(supplierId);
+        }
+      }
+      return changed;
+    });
+  }
+
   async moveSourceFile(
     supplierId: string,
     fileHash: string,
@@ -712,10 +803,10 @@ export class PostgresPriceRepository implements PriceRepository {
   private async versionOf(supplierId: string): Promise<string> {
     const rows = await this.db.query(
       `SELECT import_key, import_hash, count(*)::text AS n, max(id)::text AS last_id,
-              source_file
+              source_file, source_state
        FROM price_items WHERE supplier_id = $1
-       GROUP BY import_key, import_hash, source_file
-       ORDER BY import_key, import_hash, source_file`,
+       GROUP BY import_key, import_hash, source_file, source_state
+       ORDER BY import_key, import_hash, source_file, source_state`,
       [supplierId],
     );
     return JSON.stringify(rows);

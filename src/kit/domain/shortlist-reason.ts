@@ -1,5 +1,5 @@
 import { pluralRu, type PluralForms } from '@business-ai/core';
-import { priceDateNotes } from './latest-price';
+import { priceDateNotes, worstSourceState } from './latest-price';
 import { formatPrice, formatPriceAmount, type MarketPriceSample } from './market-price';
 import {
   SHORTLIST_CODE_REASON_MAX_CHARS,
@@ -184,7 +184,13 @@ function mainFact(
   const latest = freshest(shown);
   const details = [
     articlesText(webLeads ? [] : (entry.articles ?? []), range),
-    ...(latest === undefined ? [] : priceDateNotes(latest.priceDate, latest.priceStale === true)),
+    ...priceDateNotes(
+      latest?.priceDate,
+      latest?.priceStale === true,
+      // Пометка «файла нет на диске» - по показанным ценам главного источника: когда ведёт
+      // сайт, в `shown` только цены сайта и пометки прайса в причине нет.
+      worstSourceState(shown.map((item) => item.sample.sourceState)),
+    ),
   ].filter((part): part is string => part !== undefined);
   const coverage = coverageText(samples, singlePosition);
   const priced = details.length === 0 ? coverage : `${coverage}: ${details.join(', ')}`;

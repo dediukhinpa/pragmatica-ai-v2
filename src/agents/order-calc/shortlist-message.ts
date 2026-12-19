@@ -29,7 +29,12 @@ import {
 import { roundMoney } from '../../kit/domain/money';
 import { vatRateOn } from '../../kit/domain/vat';
 import { pluralRu, type PluralForms } from '@business-ai/core';
-import { priceDateNotes } from '../../kit/domain/latest-price';
+import {
+  cutKeepingSourceNotes,
+  priceDateNotes,
+  priceSourceNote,
+  worstSourceState,
+} from '../../kit/domain/latest-price';
 import { type PriceVat } from '../../kit/domain/models';
 import { isChannelEntry } from '../../kit/domain/shortlist-compare';
 import {
@@ -209,7 +214,7 @@ export function vatNote(vat: PriceVat | undefined): string {
  * « (прайс старше года)». Менеджер видит, на какой прайс опирается цена (этап 161).
  */
 export function dateNotes(price: MarketPriceSample): string {
-  return priceDateNotes(price.priceDate, price.priceStale === true)
+  return priceDateNotes(price.priceDate, price.priceStale === true, price.sourceState)
     .map((note) => ` (${note})`)
     .join('');
 }
@@ -1085,7 +1090,11 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
       ...(empty ? { tone: 'secondary' as const } : {}),
     });
   };
-  const required = (text: string): string => cutValue(text, view.requiredChars);
+  // Пометка «файла прайса нет на диске» при обрезке остаётся целиком (решение D9).
+  const required = (text: string): string =>
+    view.requiredChars === undefined
+      ? text
+      : cutKeepingSourceNotes(text, view.requiredChars, cutValue);
   add('Срок', required(leadTimeText(entry, forModel, '\n')));
   add('Контакты', required(contactsText(entry) || webContactsText(entry)));
   add('Вид', kindsText(entry.kinds, entry.kindUndetermined));
@@ -1123,7 +1132,16 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
   });
   const restArticles = articles.length - view.articles;
   if (restArticles > 0) {
-    add('Ещё артикулов', `${restArticles}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}`);
+    // Скрытые в чате артикулы с пометкой «файла прайса нет на диске» (D9) не теряют её: в файле
+    // она у каждой цены, а здесь - у части, и менеджер видит это, не открывая файл.
+    const hiddenNote = priceSourceNote(
+      worstSourceState(articles.slice(view.articles).map((hidden) => hidden.price.sourceState)),
+    );
+    add(
+      'Ещё артикулов',
+      `${restArticles}${moreInFile ? ` ${IN_FILE_NOTE}` : ''}` +
+        (hiddenNote === undefined ? '' : `; у части: ${hiddenNote}`),
+    );
   }
   const offeringKinds = OFFERING_KINDS.filter((kind) => kinds.includes(kind));
   for (const kind of offeringKinds) {

@@ -2178,6 +2178,8 @@ measure() {
     -v "$SRC/src/adapters/decoding-web-page-reader.ts:/app/project/src/adapters/decoding-web-page-reader.ts:ro" \
     -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro" \
     -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
+    -v "$SRC/src/adapters/disk-file-link-store.ts:/app/project/src/adapters/disk-file-link-store.ts:ro" \
+    -v "$SRC/src/adapters/employee-status-bitrix.ts:/app/project/src/adapters/employee-status-bitrix.ts:ro" \
     -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro" \
     -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
     -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
@@ -2250,6 +2252,8 @@ measure() {
     -v "$SRC/src/agents/suppliers/tools.ts:/app/project/src/agents/suppliers/tools.ts:ro" \
     -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro" \
     -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro" \
+    -v "$SRC/src/disk-file-send.ts:/app/project/src/disk-file-send.ts:ro" \
+    -v "$SRC/src/disk-file-tool.ts:/app/project/src/disk-file-tool.ts:ro" \
     -v "$SRC/src/project.ts:/app/project/src/project.ts:ro" \
     -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro" \
     -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro" \
@@ -2476,11 +2480,14 @@ measure() {
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
+    -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro" \
+    -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro" \
     -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
     -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
+    -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro" \
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
@@ -2695,6 +2702,8 @@ measure() {
     -v "$SRC/src/adapters/decoding-web-page-reader.ts:/app/project/src/adapters/decoding-web-page-reader.ts:ro" \
     -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro" \
     -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
+    -v "$SRC/src/adapters/disk-file-link-store.ts:/app/project/src/adapters/disk-file-link-store.ts:ro" \
+    -v "$SRC/src/adapters/employee-status-bitrix.ts:/app/project/src/adapters/employee-status-bitrix.ts:ro" \
     -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro" \
     -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
     -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
@@ -2767,6 +2776,8 @@ measure() {
     -v "$SRC/src/agents/suppliers/tools.ts:/app/project/src/agents/suppliers/tools.ts:ro" \
     -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro" \
     -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro" \
+    -v "$SRC/src/disk-file-send.ts:/app/project/src/disk-file-send.ts:ro" \
+    -v "$SRC/src/disk-file-tool.ts:/app/project/src/disk-file-tool.ts:ro" \
     -v "$SRC/src/project.ts:/app/project/src/project.ts:ro" \
     -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro" \
     -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro" \
@@ -2993,11 +3004,14 @@ measure() {
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
+    -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro" \
+    -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro" \
     -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
     -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
+    -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro" \
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
@@ -3160,6 +3174,8 @@ MOUNTS=(
   -v "$SRC/src/adapters/decoding-web-page-reader.ts:/app/project/src/adapters/decoding-web-page-reader.ts:ro"
   -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro"
   -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro"
+  -v "$SRC/src/adapters/disk-file-link-store.ts:/app/project/src/adapters/disk-file-link-store.ts:ro"
+  -v "$SRC/src/adapters/employee-status-bitrix.ts:/app/project/src/adapters/employee-status-bitrix.ts:ro"
   -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro"
   -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
   -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
@@ -3232,6 +3248,8 @@ MOUNTS=(
   -v "$SRC/src/agents/suppliers/tools.ts:/app/project/src/agents/suppliers/tools.ts:ro"
   -v "$SRC/src/background-wiring.ts:/app/project/src/background-wiring.ts:ro"
   -v "$SRC/src/crm-suppliers-run.ts:/app/project/src/crm-suppliers-run.ts:ro"
+  -v "$SRC/src/disk-file-send.ts:/app/project/src/disk-file-send.ts:ro"
+  -v "$SRC/src/disk-file-tool.ts:/app/project/src/disk-file-tool.ts:ro"
   -v "$SRC/src/project.ts:/app/project/src/project.ts:ro"
   -v "$SRC/src/supplier-bitrix-link.ts:/app/project/src/supplier-bitrix-link.ts:ro"
   -v "$SRC/src/agents/suppliers/draft-merge.ts:/app/project/src/agents/suppliers/draft-merge.ts:ro"
@@ -3458,11 +3476,14 @@ MOUNTS=(
   -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro"
   -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro"
+  -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro"
+  -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro"
   -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro"
   -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro"
   -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro"
+  -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro"
   -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro"
   -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro"
   -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro"
@@ -3710,6 +3731,46 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
 - Дозаполнение: `docker exec pragmatika-app-1 bun run src/background-cli.ts portfolio-disk-fill`
   (сухой: поставщик, файл, размер) и с `--apply [--limit=N]`.
 
+## 5э. D9: пометка «файла прайса нет на диске» (миграция 032)
+
+- Миграция `db/app/032_price_items_source_state.sql` (откат `db/app/rollback/032_down.sql`):
+  столбец `price_items.source_state` (`deleted` / `archived` / NULL). Применять ДО выката образа:
+  выборки цен читают столбец. Применение на боевой - только по слову владельца.
+- ПОРЯДОК ВЫКАТКИ ПАКЕТА .79: миграции 031 и 032 применяются ДО образа, не после. Образ .79 на
+  базе без 032 падает в любой выборке цен (`column "source_state" does not exist`); образ .78 на
+  базе с 032 работает (столбец необязательный). `bai update`/`migrate` должен применить 031 и 032
+  до старта нового контейнера `app`; проверка: `migrate --plan` показывает только 031 и 032.
+- Признак считает только ежедневный проход синхронизации диска (`runPriceDiskSync` ->
+  `src/agents/prices/price-source-state.ts`) после УСПЕШНОГО чтения списка файлов. Источник
+  судится, только если диск подтверждает, что файла нет: файл в каталоге, который не удалось
+  прочитать, и файл «пересохранён менее 3 минут назад» (ещё не стабилен) не «удалены» (это
+  различает `changesSince`: запись `removed` бывает только у пути, которого нет совсем).
+  «Удалён» ставится, только если файла нет и в двух проходах подряд: первый раз пара лишь
+  записывается кандидатом (`workflow_state`, `prices:disk-sync` / `source-deleted-candidates`),
+  строки не помечаются. Возврат файла снимает пометку сразу. Признак ставится по паре
+  (поставщик, путь): один путь у двух поставщиков решается по отдельности. Ничего не
+  меняется, если список пуст, диск не читался, корень (`produkciya`, `sait`, `zakupki`, `reestr`)
+  пропал или потерял больше половины файлов прошлого прохода; не дисковые источники (`mail:...`,
+  чат, строки без файла) не трогаются.
+- Состояния: на месте (признак снят), перенесён (путь обновил `relocateRenamedSources` по хэшу),
+  в архиве (хэш или имя файла найдены в папке «Архив...»), удалён (нет ни по пути, ни по хэшу
+  из ключа импорта и `prices:import-meta`, ни под другим именем). Есть похожий файл (та же папка
+  или карточка, общие значимые слова имени или общие позиции) - строки НЕ помечаются, пара
+  записывается в журнал: `workflow_state`, `prices:disk-sync` / `source-state`
+  (`unresolved[]`: файл, карточка, причина, кандидат).
+- Текст пометки - константы в `src/kit/domain/latest-price.ts` (`PRICE_SOURCE_DELETED_NOTE`,
+  `PRICE_SOURCE_ARCHIVED_NOTE`); код ставит её рядом с датой прайса в шорт-листе, Excel и ответе.
+  Модель пометку не получает (`src/shortlist-reason-model.ts`) и не пересказывает.
+- Осторожность: если у поставщика показано несколько цен и файл удалён только у одной, строка
+  помечается целиком (берётся худшее состояние показанных цен). В «Почему в списке» пометка
+  стоит только по ведущему источнику: ведёт цена сайта - пометки прайса в причине нет, а в
+  списке артикулов у цены прайса она остаётся.
+- Источник без записанного хэша судится по пути, имени и похожести; пары без ответа - в журнале
+  `unresolved[]`, оператору стоит просмотреть их до включения для клиента.
+- Проверка после первого прохода: `SELECT source_state, count(*) FROM price_items GROUP BY 1`;
+  журнал: `SELECT value FROM workflow_state WHERE namespace='prices:disk-sync' AND
+  key='source-state'`.
+
 ## 6. Известные хвосты
 
 - `pragmatika-cert-expiry.service` падает с `203/EXEC` с начала ноября: у
@@ -3740,3 +3801,49 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
 каталог платформы с ящиком info@ как ящиком сотрудника, состояние в памяти). Состояние info@ -
 ключ `source:info`; поставщик, уже предложенный сотруднику с ящиком, руководителю не шлётся.
 Письма старше окна (например, от 20.10) не возвращаются.
+## Файл с диска К в чат (.79): `src/disk-file-send.ts`, `src/disk-file-tool.ts`
+
+Найденному поиском файлу из `produkciya` выдаётся идентификатор (16 hex-знаков); по просьбе
+«пришли этот файл» агент вызывает `sendDiskFile`, по нажатию кнопки `dfile:<идентификатор>`
+файл читает и отправляет код без модели. Адресов скачивания и публичных ссылок нет: файл уходит
+вложением бота. Файлы `zakupki`, `reestr`, `sait`, секретные и `~$...` остаются путём без кнопки.
+
+- Связь «идентификатор -> путь, sha256, время» и журнал выдачи (кто, файл, когда, итог; без
+  содержимого) лежат в таблицах `disk_file_links` и `disk_file_deliveries` (миграция
+  `app/031_disk_file_links`, только добавление; откат образа на .77/.78 базу не трогает, полный
+  откат - `db/app/rollback/031_down.sql`). Состояние процессов (`workflow_state`) платформа
+  чистит, поэтому связь лежит не в нём. Срока у кнопки нет.
+- Права проверяются на момент нажатия: тот же сотрудник и чат, `user.get` в Битрикс24 заново
+  (кэш каталога платформы живёт до 5 минут), право `chat.message` у «Поиска поставщика».
+  Не удалось проверить, что сотрудник действующий (нет вебхука портала, ошибка, нет ответа за 10
+  секунд) - отказ с текстом, файл не уходит, исход `refused_rights_unavailable` в журнале
+  `disk_file_deliveries`. Уволенный - отказ `dfile_employee_inactive`.
+- Закрытое для «Поиска поставщика» (договоры, реестры, отчётность, «Маркетинговый бонус») не
+  отправляется ни кнопкой, ни просьбой: проверка пути одна, в `isDeliverablePath`.
+- Файл переименован - поиск по хэшу (перечень диска делит общий обход, ожидание 30 с); обновлён -
+  уходит нынешний с пометкой и датой; пропал - «файла больше нет». Файл пересохранён менее 3
+  минут назад (ещё не виден диску): содержимое прежнее - уходит сразу, меняется - «файл сейчас
+  обновляется, попробуйте через несколько минут».
+- `DISK_FILE_BUTTONS_ENABLED=false` по умолчанию, и это один флаг на всю отправку: выключен -
+  нет инструмента `sendDiskFile`, абзаца промпта, `fileId` в ответах поиска и записей в
+  `disk_file_links` (поведение .78). Платформа 1.3.4 отбрасывает любые кнопки, кроме «Новый
+  диалог» (`allowedButtons`), поэтому флаг включается только на образе с патчем: без патча старт
+  `app` падает с понятным текстом (`assertDiskFileButtonsSupported`), а не шлёт сообщение без
+  кнопок. Выкатка «монтированиями» образ не пересобирает - патча в ней нет.
+- Новые файлы проекта в боевых монтированиях: `src/disk-file-send.ts`, `src/disk-file-tool.ts`,
+  `src/adapters/disk-file-link-store.ts`, `src/adapters/employee-status-bitrix.ts`.
+
+### Патч платформы для кнопок файлов (.79)
+
+Платформа 1.3.4 показывает только кнопку «Новый диалог». Правка `allowedButtons` пропускает ещё
+кнопку строгого вида `dfile:<16 hex>` (`pick:`, `rfq:`, `scard:` по-прежнему скрыты):
+- разработка и тесты: `patchedDependencies` в `package.json` + `patches/@business-ai%2Fadapters@1.3.4.patch`
+  (штатный `bun patch`; после `bun install` правка в `node_modules`; общий кэш bun не меняется:
+  патч кладётся отдельным вариантом `..._patch_hash=...`). Нужен собственный `node_modules` копии,
+  а не ссылка на чужой;
+- образ `app`: `bun install` там не выполняется, пакеты платформы приходят в базе; правку делает
+  `deploy/docker/apply-adapters-patch.ts` (шаг в `project-app.Dockerfile`), сборка падает, если
+  версия пакета не 1.3.4 (принимается и её сборка `1.3.4-dev.<хэш>`, как в боевой базе) или текст
+  функции `allowedButtons` не совпал дословно (настоящая защита - совпадение текста). Путь пакета в базе `/app/node_modules/@business-ai/adapters`
+  принят по описанию образца Dockerfile и на реальной базе не проверялся;
+- смена версии платформы: пересоздать патч (`bun patch`) и скрипт; сторож - `tests/project/disk-file-channel.test.ts`.

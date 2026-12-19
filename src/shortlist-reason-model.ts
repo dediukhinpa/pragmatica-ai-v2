@@ -16,6 +16,7 @@ import { z } from 'zod';
 import { codeOf, withTimeout } from './agents/order-calc/web-enrichment';
 import { persistentThreadIds, type CallThreadIds } from './kit/adapters/litellm/call-thread';
 import { completeWithSchema } from './kit/adapters/litellm/model-schema-call';
+import { sourceNotesIn, withoutSourceNotes } from './kit/domain/latest-price';
 import { answerTokenCeiling } from './kit/domain/model-answer';
 import type { ShortlistEntry } from './kit/domain/shortlist';
 import { REASON_READY_GOODS_NOTE, shortlistReasonFacts } from './kit/domain/shortlist-reason';
@@ -170,7 +171,9 @@ export function rejectReason(
 /** Пометка источника или готового изделия из фактов не должна пропасть из строки. */
 function keepSourceMarks(text: string, facts: readonly string[]): string {
   const source = facts.join(' ');
-  return [WEB_SOURCE_MARK, TELEGRAM_SOURCE_MARK, REASON_READY_GOODS_NOTE]
+  // Пометки «файла прайса нет на диске» (D9) модель не видит и не пересказывает: код дописывает
+  // их дословно, по одной константе на состояние.
+  return [WEB_SOURCE_MARK, TELEGRAM_SOURCE_MARK, REASON_READY_GOODS_NOTE, ...sourceNotesIn(source)]
     .filter((mark) => source.includes(mark) && !text.includes(mark))
     .reduce((out, mark) => `${out} (${mark})`, text);
 }
@@ -212,7 +215,8 @@ export class ModelShortlistReasonWriter implements ShortlistReasonWriter {
     const facts = shortlistReasonFacts(entries, positions, contractSelection);
     const suppliers = entries.map((_entry, index) => ({
       key: `${KEY_PREFIX}${index + 1}`,
-      facts: (facts[index] ?? []).map((fact) => maskDigitSeries(fact)),
+      // Пометки источника модели не отдаются: их допишет `keepSourceMarks`.
+      facts: (facts[index] ?? []).map((fact) => maskDigitSeries(withoutSourceNotes(fact))),
     }));
     if (suppliers.length === 0) return [...entries];
     const started = Date.now();
@@ -271,7 +275,7 @@ export class ModelShortlistReasonWriter implements ShortlistReasonWriter {
         return entry;
       }
       accepted += 1;
-      return { ...entry, reason: keepSourceMarks(text, supplier?.facts ?? []) };
+      return { ...entry, reason: keepSourceMarks(text, facts[index] ?? supplier?.facts ?? []) };
     });
     this.log(SHORTLIST_REASON_LOG_EVENT, {
       suppliers: suppliers.length,

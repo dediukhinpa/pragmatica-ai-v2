@@ -8,3 +8,5 @@ app/028_supplier_other_type_pricing
 platform/021_jobs_daily_schedule
 app/029_supplier_web_marks
 app/030_supplier_bitrix_company_id
+app/031_disk_file_links
+app/032_price_items_source_state

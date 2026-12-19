@@ -9,6 +9,7 @@ import {
   writeState,
 } from '@business-ai/core';
 import { z } from 'zod';
+import { MemoryRunLock, type RunLock } from './adapters/run-lock';
 import { parseSupplierChoice } from './agents/prices/disk-sync-file-name';
 import { listAllSuppliers } from './agents/shared/supplier-email-index';
 import type { Supplier } from './kit/domain/models';
@@ -57,6 +58,8 @@ const FOLDER_NAME_MAX_CHARS = 60;
 const DISK_NAME_FORBIDDEN = /[\\/:*?"<>|[\]]/gu;
 export const PORTFOLIO_ACTOR = 'supplier-portfolio-disk-sync';
 export const PORTFOLIO_FILE_NAMESPACE = 'suppliers:portfolio-disk-file.v1';
+/** Ответы сверки моделью по файлу: «нет» запоминается, пока файл и кандидаты те же. */
+export const PORTFOLIO_JUDGE_NAMESPACE = 'suppliers:portfolio-disk-judge.v1';
 /** Сколько вызовов сверки моделью за проход, если предел не задан. */
 const DEFAULT_JUDGE_MAX_CALLS = 20;
 /** Сколько ждать ответа модели на сверку одного файла. */
@@ -69,6 +72,49 @@ export const markSchema = z.object({
   at: z.string().min(1),
   supplierId: z.string().min(1),
   outcome: z.enum(['uploaded', 'present']),
+});
+
+/** Срок блокировки загрузки и период продления, мс. */
+const UPLOAD_LOCK_TTL_MS = 15 * 60 * 1000;
+const UPLOAD_LOCK_RENEW_MS = 60 * 1000;
+/** Блокировка внутри процесса, если общей нет (тесты, разовые запуски без базы). */
+const processLock = new MemoryRunLock();
+
+/**
+ * Занять загрузку карточки одним условным запросом (`RunLock`): `null` - уже грузит другой
+ * проход или режим папки. Возвращает функцию снятия; блокировка продлевается, пока держится,
+ * а при сбое процесса истекает сама.
+ */
+export async function acquireUploadLock(
+  deps: Pick<PortfolioSyncDeps, 'lock'>,
+  supplierId: string,
+): Promise<(() => Promise<void>) | null> {
+  const lease = await (deps.lock ?? processLock).acquire(
+    `portfolio-upload:${supplierId}`,
+    UPLOAD_LOCK_TTL_MS,
+  );
+  if (lease === null) return null;
+  const timer = setInterval(() => {
+    lease.renew(UPLOAD_LOCK_TTL_MS).catch(() => undefined);
+  }, UPLOAD_LOCK_RENEW_MS);
+  return async () => {
+    clearInterval(timer);
+    await lease.release().catch(() => undefined);
+  };
+}
+
+/** Сколько неудач сверки подряд, после которых файл не спрашивается неделю. */
+const JUDGE_MAX_FAILS = 3;
+const JUDGE_PAUSE_MS = 7 * 24 * 60 * 60 * 1000;
+
+const judgeMemoSchema = z.object({
+  at: z.string().min(1),
+  outcome: z.enum(['none', 'match', 'failed']),
+  supplierId: z.string().min(1).optional(),
+  /** Неудач подряд (пусто, «не знаю», номер вне списка, сбой модели). */
+  fails: z.number().int().optional(),
+  /** До какого времени файл не спрашивается после серии неудач. */
+  pausedUntil: z.string().optional(),
 });
 
 /** Зависимости шага. */
@@ -88,6 +134,11 @@ export interface PortfolioSyncDeps {
   judge?: PriceFileSupplierJudge | undefined;
   /** Предел вызовов сверки за проход. */
   judgeMaxCalls?: number | undefined;
+  /**
+   * Общая блокировка загрузки по карточке (в базе, между процессами): тик по расписанию и режим
+   * папки не грузят одну карточку одновременно. Не задана - блокировка только в этом процессе.
+   */
+  lock?: RunLock | undefined;
   log?: ((event: string, fields?: Record<string, string | number | boolean>) => void) | undefined;
 }
 
@@ -110,6 +161,8 @@ export interface PortfolioLine {
     | 'foreign_field'
     | 'read_failed'
     | 'rejected'
+    | 'doubtful'
+    | 'busy'
     | 'no_supplier'
     | 'ambiguous';
   /** Причина для таблицы сухого прогона (у отказов - почему файл не взят). */
@@ -121,6 +174,8 @@ export interface PortfolioSyncResult {
   candidates: number;
   /** PDF и презентации, не прошедшие отбор (строки `rejected`). */
   rejected: number;
+  /** Файлы, по которым отбор не уверен («спорно», строки `doubtful`): не загружаются. */
+  doubtful: number;
   /** Файлы без карточки или со спорной карточкой (последние - `ambiguous`). */
   ambiguous: number;
   noSupplier: number;
@@ -202,7 +257,11 @@ export function fieldState(value: string | undefined, link: string | null): Fiel
   if (text === '') return 'empty';
   // Своя запись: «Портфолио: <ссылка на папку>»; метка папки в ссылке одна и та же.
   if (link !== null && text.includes(link)) return 'ours';
-  return text.startsWith(`${PORTFOLIO_LABEL}:`) ? 'ours' : 'foreign';
+  if (!text.startsWith(`${PORTFOLIO_LABEL}:`)) return 'foreign';
+  // Своя запись - только со ссылкой нашей папки. Любое другое значение после метки (с «http»
+  // или без: «www…», «site.ru/…») вписал человек - оно чужое. Ссылки папки пока нет (папку на
+  // Диске удалили): своей считается прежняя запись нашего вида, с адресом «http».
+  return link === null && /https?:\/\//iu.test(text) ? 'ours' : 'foreign';
 }
 
 export async function writeLink(
@@ -242,10 +301,41 @@ async function judgeWeak(
   match: Extract<PortfolioMatch<MatchCard>, { kind: 'weak' }>,
   entry: FileEntry,
   budget: { calls: number; max: number },
+  remember: boolean,
 ): Promise<MatchCard | null> {
   const judge = deps.judge;
-  if (judge === undefined || budget.calls >= budget.max) return null;
+  if (judge === undefined) return null;
+  // Ответ уже был для этого файла и этого набора кандидатов - модель не зовётся.
+  const memoKey = createHash('sha256')
+    .update(JSON.stringify([entry.path, entry.hash, match.candidates.map((c) => c.id).sort()]))
+    .digest('hex');
+  const memo = await readState(deps.state, PORTFOLIO_JUDGE_NAMESPACE, memoKey, judgeMemoSchema);
+  const nowMs = deps.clock.now().getTime();
+  if (memo !== null && memo.outcome !== 'failed') {
+    return memo.outcome === 'match'
+      ? (match.candidates.find((item) => item.id === memo.supplierId) ?? null)
+      : null;
+  }
+  // Серия неудач подряд: до конца паузы файл не спрашивается.
+  if (memo?.pausedUntil !== undefined && Date.parse(memo.pausedUntil) > nowMs) return null;
+  if (budget.calls >= budget.max) return null;
   budget.calls += 1;
+  // Не «нет», а неудача (сбой модели, пусто, «не знаю», номер вне списка): повтор в следующий
+  // проход, но не бесконечно - после `JUDGE_MAX_FAILS` подряд пауза на неделю.
+  const failed = async (kind: string): Promise<null> => {
+    deps.log?.('portfolio_disk_judge', { outcome: kind });
+    if (!remember) return null;
+    const fails = (memo?.fails ?? 0) + 1;
+    await writeState(deps.state, PORTFOLIO_JUDGE_NAMESPACE, memoKey, {
+      at: deps.clock.now().toISOString(),
+      outcome: 'failed',
+      fails,
+      ...(fails >= JUDGE_MAX_FAILS
+        ? { pausedUntil: new Date(nowMs + JUDGE_PAUSE_MS).toISOString() }
+        : {}),
+    });
+    return null;
+  };
   let answer: string;
   try {
     answer = await judge.choose(
@@ -257,12 +347,21 @@ async function judgeWeak(
       { signal: AbortSignal.timeout(JUDGE_TIMEOUT_MS) },
     );
   } catch {
-    deps.log?.('portfolio_disk_judge', { outcome: 'failed' });
-    return null;
+    return failed('failed');
   }
   const choice = parseSupplierChoice(answer, match.candidates.length);
+  if (choice.kind === 'invalid') return failed('invalid');
   deps.log?.('portfolio_disk_judge', { outcome: choice.kind, candidates: match.candidates.length });
-  return choice.kind === 'match' ? (match.candidates[choice.index] ?? null) : null;
+  const chosen = choice.kind === 'match' ? (match.candidates[choice.index] ?? null) : null;
+  // В сухом прогоне состояние не пишется. Запоминается только явное «0» или выбор.
+  if (remember) {
+    await writeState(deps.state, PORTFOLIO_JUDGE_NAMESPACE, memoKey, {
+      at: deps.clock.now().toISOString(),
+      outcome: chosen === null ? 'none' : 'match',
+      ...(chosen === null ? {} : { supplierId: chosen.id }),
+    });
+  }
+  return chosen;
 }
 
 /** Карточки с сайтами: список поставщиков не несёт сайт, его читают пачками. */
@@ -283,6 +382,8 @@ async function candidatesOf(
   deps: PortfolioSyncDeps,
   suppliers: readonly Supplier[],
   result: PortfolioSyncResult,
+  apply: boolean,
+  doneSuppliers: Set<string>,
 ): Promise<Array<{ entry: FileEntry; supplier: Supplier }>> {
   const prefixes = deps.prefixes ?? [];
   const listed = (await deps.files.list()).filter((entry) => isCandidateExtension(entry.path));
@@ -302,6 +403,11 @@ async function candidatesOf(
   for (const entry of listed) {
     const verdict = verdicts.get(entry.path);
     if (verdict === undefined || !verdict.take) {
+      if (verdict?.take === false && verdict.doubtful === true) {
+        result.doubtful += 1;
+        reject(entry, 'doubtful', verdict.reason);
+        continue;
+      }
       result.rejected += 1;
       reject(entry, 'rejected', verdict?.take === false ? verdict.reason : 'не прошёл отбор');
       continue;
@@ -320,7 +426,7 @@ async function candidatesOf(
       continue;
     }
     const chosen =
-      match.kind === 'weak' ? await judgeWeak(deps, match, entry, budget) : match.supplier;
+      match.kind === 'weak' ? await judgeWeak(deps, match, entry, budget, apply) : match.supplier;
     if (chosen === null) {
       result.noSupplier += 1;
       result.ambiguous += 1;
@@ -337,6 +443,8 @@ async function candidatesOf(
     );
     if (mark !== null) {
       result.alreadyDone += 1;
+      // Ссылка в поле могла не записаться в тот проход: дописывается следующим.
+      doneSuppliers.add(mark.supplierId);
       continue;
     }
     found.push({ entry, supplier });
@@ -358,6 +466,7 @@ export async function runPortfolioSync(
   const result: PortfolioSyncResult = {
     candidates: 0,
     rejected: 0,
+    doubtful: 0,
     ambiguous: 0,
     noSupplier: 0,
     alreadyDone: 0,
@@ -366,70 +475,101 @@ export async function runPortfolioSync(
     lines: [],
   };
   const suppliers = await listAllSuppliers(deps.suppliers);
-  const todo = await candidatesOf(deps, suppliers, result);
+  const doneBefore = new Set<string>();
+  const todo = await candidatesOf(deps, suppliers, result, options.apply, doneBefore);
   const linked = new Set<string>();
   let uploads = 0;
-  for (const { entry, supplier } of todo) {
-    const card = await deps.suppliers.getCard(supplier.id);
-    if (card === null) continue;
-    const folder = supplierFolderOf(card);
-    const existingLink = await deps.disk.link(folder);
-    if (fieldState(card.pragmatikaPortfolio, existingLink) === 'foreign') {
-      result.lines.push({
-        supplier: supplier.name,
-        path: entry.path,
-        size: undefined,
-        action: 'foreign_field',
+  // Блокировки загрузки по карточкам: берутся при первом файле карточки, снимаются в конце.
+  const releases = new Map<string, () => Promise<void>>();
+  const busy = new Set<string>();
+  try {
+    for (const { entry, supplier } of todo) {
+      const card = await deps.suppliers.getCard(supplier.id);
+      if (card === null) continue;
+      if (options.apply && !releases.has(supplier.id)) {
+        const release = busy.has(supplier.id) ? null : await acquireUploadLock(deps, supplier.id);
+        if (release === null) {
+          busy.add(supplier.id);
+          result.lines.push({
+            supplier: supplier.name,
+            path: entry.path,
+            size: undefined,
+            action: 'busy',
+            reason: 'карточку сейчас грузит другой запуск',
+          });
+          continue;
+        }
+        releases.set(supplier.id, release);
+      }
+      const folder = supplierFolderOf(card);
+      const existingLink = await deps.disk.link(folder);
+      if (fieldState(card.pragmatikaPortfolio, existingLink) === 'foreign') {
+        result.lines.push({
+          supplier: supplier.name,
+          path: entry.path,
+          size: undefined,
+          action: 'foreign_field',
+        });
+        continue;
+      }
+      const size = await sizeOf(deps.files, entry.path);
+      if (size !== undefined && size > PORTFOLIO_MAX_FILE_BYTES) {
+        result.lines.push({ supplier: supplier.name, path: entry.path, size, action: 'too_large' });
+        continue;
+      }
+      if (!options.apply) {
+        result.lines.push({ supplier: supplier.name, path: entry.path, size, action: 'upload' });
+        continue;
+      }
+      if (uploads >= options.maxUploads) break;
+      let bytes: Uint8Array;
+      try {
+        bytes = await deps.files.read(entry.path);
+      } catch {
+        result.lines.push({
+          supplier: supplier.name,
+          path: entry.path,
+          size,
+          action: 'read_failed',
+        });
+        continue;
+      }
+      if (bytes.length > PORTFOLIO_MAX_FILE_BYTES) {
+        result.lines.push({
+          supplier: supplier.name,
+          path: entry.path,
+          size: bytes.length,
+          action: 'too_large',
+        });
+        continue;
+      }
+      const tag = materialTag(supplier.id, sha256Of(bytes));
+      const onDisk = (await deps.disk.list(folder)) ?? [];
+      const present = onDisk.some((item) => item.name.includes(tag));
+      if (!present) {
+        await deps.disk.upload(folder, materialDiskName(baseOf(entry.path), tag), bytes);
+        uploads += 1;
+        result.uploaded += 1;
+      }
+      await writeState(deps.state, PORTFOLIO_FILE_NAMESPACE, stateKey(entry), {
+        at: deps.clock.now().toISOString(),
+        supplierId: supplier.id,
+        outcome: present ? 'present' : 'uploaded',
       });
-      continue;
-    }
-    const size = await sizeOf(deps.files, entry.path);
-    if (size !== undefined && size > PORTFOLIO_MAX_FILE_BYTES) {
-      result.lines.push({ supplier: supplier.name, path: entry.path, size, action: 'too_large' });
-      continue;
-    }
-    if (!options.apply) {
-      result.lines.push({ supplier: supplier.name, path: entry.path, size, action: 'upload' });
-      continue;
-    }
-    if (uploads >= options.maxUploads) break;
-    let bytes: Uint8Array;
-    try {
-      bytes = await deps.files.read(entry.path);
-    } catch {
-      result.lines.push({ supplier: supplier.name, path: entry.path, size, action: 'read_failed' });
-      continue;
-    }
-    if (bytes.length > PORTFOLIO_MAX_FILE_BYTES) {
+      linked.add(supplier.id);
       result.lines.push({
         supplier: supplier.name,
         path: entry.path,
         size: bytes.length,
-        action: 'too_large',
+        action: present ? 'present' : 'uploaded',
       });
-      continue;
     }
-    const tag = materialTag(supplier.id, sha256Of(bytes));
-    const onDisk = (await deps.disk.list(folder)) ?? [];
-    const present = onDisk.some((item) => item.name.includes(tag));
-    if (!present) {
-      await deps.disk.upload(folder, materialDiskName(baseOf(entry.path), tag), bytes);
-      uploads += 1;
-      result.uploaded += 1;
-    }
-    await writeState(deps.state, PORTFOLIO_FILE_NAMESPACE, stateKey(entry), {
-      at: deps.clock.now().toISOString(),
-      supplierId: supplier.id,
-      outcome: present ? 'present' : 'uploaded',
-    });
-    linked.add(supplier.id);
-    result.lines.push({
-      supplier: supplier.name,
-      path: entry.path,
-      size: bytes.length,
-      action: present ? 'present' : 'uploaded',
-    });
+  } finally {
+    for (const release of releases.values()) await release();
   }
+
+  // Поставщики уже сделанных файлов с пустым полем: ссылка дописывается (если не записалась).
+  if (options.apply) for (const supplierId of doneBefore) linked.add(supplierId);
   for (const supplierId of linked) {
     const card = await deps.suppliers.getCard(supplierId);
     if (card === null) continue;

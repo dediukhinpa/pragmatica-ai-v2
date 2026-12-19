@@ -144,9 +144,11 @@ interface Form {
   coreCompact: string;
   /** Домен сайта: совпадает только целиком. */
   domain: boolean;
+  /** Другое имя карточки (скобки, «/», кавычки), а не название целиком. */
+  alias: boolean;
 }
 
-function formOf(text: string, domain = false): Form | null {
+function formOf(text: string, domain = false, alias = false): Form | null {
   const words = wordsOf(text);
   const core = words.filter((word) => !word.generic);
   // Название из одних общих слов («Студия», «Group») поставщика не называет.
@@ -156,6 +158,7 @@ function formOf(text: string, domain = false): Form | null {
     full: words.map((word) => word.skeleton).join(''),
     coreCompact: core.map((word) => word.skeleton).join(''),
     domain,
+    alias,
   };
 }
 
@@ -186,7 +189,7 @@ function nameForms(name: string): Form[] {
     ...(name.match(/«([^»]*)»/gu) ?? []),
   ];
   for (const piece of pieces) {
-    const form = formOf(piece);
+    const form = formOf(piece, false, true);
     if (form !== null && !forms.some((item) => item.full === form.full)) forms.push(form);
   }
   return forms;
@@ -243,13 +246,19 @@ function tierOf(
   form: Form,
   df: ReadonlyMap<string, number>,
 ): number {
-  if (segment.full.length >= MIN_COMPACT_CHARS && segment.full === form.full) return TIER_FULL;
+  // Одно слово привязывает только к названию карточки целиком: слово из скобок, из «/» или из
+  // части названия («Рене» - «Rene Real», «Премьер» в скобках другой карточки) - лишь для сверки.
+  const lone = segment.core.length === 1;
+  const sure = (tier: number): number => (lone && form.alias ? TIER_WEAK : tier);
+  if (segment.full.length >= MIN_COMPACT_CHARS && segment.full === form.full) {
+    return sure(TIER_FULL);
+  }
   if (form.domain) return 0;
   if (
     segment.coreCompact.length >= MIN_COMPACT_CHARS &&
     segment.coreCompact === form.coreCompact
   ) {
-    return TIER_CORE;
+    return sure(TIER_CORE);
   }
   const dfOf = (word: Word): number => df.get(word.skeleton) ?? 0;
   // Часть названия карточки: слова строки идут подряд среди значимых слов названия.
@@ -261,15 +270,11 @@ function tierOf(
   ) {
     const limit = segment.core.length === 1 ? MAX_DF_SINGLE : MAX_DF_MULTI;
     if (segment.core.some((word) => dfOf(word) <= limit)) {
-      // Уверенно - когда часть покрывает не меньше половины значимых слов названия и это не
-      // одно слово того же алфавита: «Рене» - «Rene Real» (бренд), а «Посуда» - «Посуда-Богемия»
-      // и «Академия» - «Академия металла» скорее категория: такое решает только сверка.
-      const [only] = segment.core;
-      const sameScript = form.core.some(
-        (word) => word.skeleton === only?.skeleton && word.latin === only.latin,
-      );
+      // Уверенно - когда часть из нескольких слов покрывает не меньше половины значимых слов
+      // названия. Одно слово («Рене» - «Rene Real», «Посуда» - «Посуда-Богемия») решает только
+      // сверка или «спорно».
       const covers = form.core.length <= segment.core.length * MAX_CORE_RATIO;
-      return covers && (segment.core.length > 1 || !sameScript) ? TIER_PART : TIER_WEAK;
+      return covers && segment.core.length > 1 ? TIER_PART : TIER_WEAK;
     }
   }
   // Название карточки внутри длинной строки («Аксессуары Brand Pro 2025»).
@@ -336,6 +341,14 @@ function bestCards<T extends MatchCard>(
   }
   const top = Math.max(0, ...[...found.values()].map((item) => item.tier));
   const cards = [...found.values()].filter((item) => item.tier === top).map((item) => item.card);
+  // Слабое совпадение другой карточки (то же слово в скобках чужого названия) не решает выбор
+  // само, но и не скрывается: рядом с уверенной карточкой оно делает привязку спорной.
+  if (top > TIER_WEAK && cards.length === 1) {
+    const weakOthers = [...found.values()]
+      .filter((item) => item.tier === TIER_WEAK)
+      .map((item) => item.card);
+    if (weakOthers.length > 0) return { tier: top, cards: [...cards, ...weakOthers] };
+  }
   if (top <= TIER_WEAK || top >= TIER_FULL || cards.length !== 1) return { tier: top, cards };
   const shared = new Map<string, T>();
   for (const item of perSegment.filter((entry) => entry.tier === top)) {

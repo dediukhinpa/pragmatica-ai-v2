@@ -1,0 +1,65 @@
+--- tests/application/agents/prices-source-state.test.ts
++++ tests/application/agents/prices-source-state.test.ts
+@@ -86,7 +86,13 @@
+     (await deps.prices.listBySupplier(supplierId))[0]?.sourceState;
+   const pathOf = async (supplierId: string): Promise<string | undefined> =>
+     (await deps.prices.listBySupplier(supplierId))[0]?.sourceFile;
+-  const sync = (): Promise<unknown> => runPriceDiskSync(deps, scheduler);
++  /** Один проход: «удалён» здесь может быть только кандидатом (нужны два прохода подряд). */
++  const syncOnce = (): Promise<unknown> => runPriceDiskSync(deps, scheduler);
++  /** Два прохода подряд: кандидат подтверждается. */
++  const sync = async (): Promise<unknown> => {
++    await syncOnce();
++    return syncOnce();
++  };
+ 
+   beforeEach(async () => {
+     deps = await buildFullPricesDeps();
+@@ -332,6 +338,47 @@
+     expect(await stateOf(card)).toBe('deleted');
+   });
+ 
++  test('удалён только на втором проходе подряд; возврат файла снимает пометку сразу', async () => {
++    const gone = await seed(`${ROOT}/Омега/Прайс омега.csv`, 'омега,1');
++    await syncOnce();
++    files.remove(`${ROOT}/Омега/Прайс омега.csv`);
++    // Первый проход без файла - кандидат: строки не помечаются.
++    await syncOnce();
++    expect(await stateOf(gone)).toBeUndefined();
++    await syncOnce();
++    expect(await stateOf(gone)).toBe('deleted');
++    // Файл вернулся: пометка снимается в том же проходе.
++    put(`${ROOT}/Омега/Прайс омега.csv`, 'омега,1');
++    await syncOnce();
++    expect(await stateOf(gone)).toBeUndefined();
++  });
++
++  test('кандидат сбрасывается, если между проходами файл вернулся', async () => {
++    const card = await seed(`${ROOT}/Сигма/Прайс сигма.csv`, 'сигма,1');
++    await syncOnce();
++    files.remove(`${ROOT}/Сигма/Прайс сигма.csv`);
++    await syncOnce();
++    put(`${ROOT}/Сигма/Прайс сигма.csv`, 'сигма,1');
++    await syncOnce();
++    files.remove(`${ROOT}/Сигма/Прайс сигма.csv`);
++    // Снова первый проход без файла: подряд двух не было.
++    await syncOnce();
++    expect(await stateOf(card)).toBeUndefined();
++  });
++
++  test('один путь у двух поставщиков: решение по паре, а не по пути', async () => {
++    const path = `${ROOT}/Общая/Прайс общий.csv`;
++    put(path, 'общий,1');
++    const first = await seedRows(path, 'общий,1', { card: 'pair-a', product: 'Товар А' });
++    const second = await seedRows(path, 'другое,2', { card: 'pair-b', product: 'Товар Б' });
++    await deps.prices.setSourceStates([{ supplierId: first, sourceFile: path, state: 'deleted' }]);
++    expect(await stateOf(first)).toBe('deleted');
++    expect(await stateOf(second)).toBeUndefined();
++    await deps.prices.setSourceStates([{ supplierId: second, sourceFile: path, state: 'archived' }]);
++    expect(await stateOf(first)).toBe('deleted');
++    expect(await stateOf(second)).toBe('archived');
++  });
++
+   test('повторный проход без изменений не пишет в базу', async () => {
+     await seedGone();
+     await sync();

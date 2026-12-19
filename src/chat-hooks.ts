@@ -29,6 +29,7 @@ import { DOCUMENTS_AGENT_ID } from './agents/documents/deps';
 import { noteEmployeeMessage } from './agents/documents/employee-messages';
 import { ORDER_CALC_AGENT_ID } from './agents/order-calc';
 import { noteRejectionByCode } from './reject-intent';
+import { deliverDiskFile, DISK_FILE_PREFIX, parseDiskFileButton } from './disk-file-send';
 import { noteReplyWords } from './reply-grounding';
 import { activeRequestBlocks } from './agents/order-calc/active-request';
 import {
@@ -500,6 +501,38 @@ const supplierCardButton = chatButtonHandler<SupplierCardPress>({
   },
 });
 
+/** Право писать боту «Поиск поставщика»: то же, что даёт доступ к самим файлам диска. */
+const DISK_FILE_RIGHT_ACTION = 'chat.message';
+const CHAT_DISK_FILE_NOT_READY_TEXT = 'Отправка файлов с диска сейчас не подключена.';
+
+/**
+ * Кнопка файла диска К (.79): файл читает и отправляет код, агент не запускается. Права
+ * проверяются на момент нажатия (сотрудник тот же и чат тот же, статус в Битрикс24 свежий).
+ * Повтор после сбоя хода - только по решению человека (`manual`): иначе файл ушёл бы дважды.
+ */
+const diskFileButton = chatButtonHandler<string>({
+  prefix: DISK_FILE_PREFIX,
+  replay: 'manual',
+  parse: parseDiskFileButton,
+  async handle(linkId, context) {
+    const send = pragmatikaRuntime()?.orderCalc.diskFileLinks;
+    if (send === undefined) {
+      await context.say(CHAT_DISK_FILE_NOT_READY_TEXT);
+      return 'project_not_ready';
+    }
+    const foreign = await rejectForeign(context, ORDER_CALC_AGENT_ID);
+    if (foreign !== null) return foreign;
+    const outcome = await deliverDiskFile(
+      send,
+      { linkId, userId: context.userId, threadId: context.threadId },
+      (file) => context.sendFile(file),
+      async () => (await context.check(DISK_FILE_RIGHT_ACTION, ORDER_CALC_AGENT_ID)).allowed,
+    );
+    await context.say(outcome.text);
+    return outcome.code;
+  },
+});
+
 /** Кнопки проекта в порядке разбора (префиксы не повторяются и не занимают платформенные). */
 export const PROJECT_BUTTONS: readonly ChatButtonHandler[] = [
   pickDoneButton,
@@ -508,6 +541,7 @@ export const PROJECT_BUTTONS: readonly ChatButtonHandler[] = [
   quoteReplaceButton,
   webConfirmButton,
   supplierCardButton,
+  diskFileButton,
   retiredPriceJumpButton,
 ];
 

@@ -534,6 +534,8 @@ export function priceSampleOf(item: string, price: PriceItem, now: Date): Market
     // Дата прайса из будущего (ошибка разбора) не показывается как «прайс от ...».
     ...(priceDateNotInFuture(price.date, now) === undefined ? {} : { priceDate: price.date }),
     ...(isStalePrice(price.date, now) ? { priceStale: true as const } : {}),
+    // Файла прайса нет на диске: пометку у цены ставит код (шорт-лист, Excel, ответ о ценах).
+    ...(price.sourceState === undefined ? {} : { sourceState: price.sourceState }),
   };
 }
 

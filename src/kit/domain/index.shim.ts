@@ -216,14 +216,22 @@ export {
 } from './item-data';
 export {
   DatedPriceRow,
+  PRICE_SOURCE_ARCHIVED_NOTE,
+  PRICE_SOURCE_DELETED_NOTE,
+  PRICE_SOURCE_NOTES,
   STALE_PRICE_MONTHS,
   STALE_PRICE_NOTE,
+  cutKeepingSourceNotes,
   formatPriceDate,
   isFresherPrice,
   isStalePrice,
   latestPerLine,
   priceDateNotes,
   priceLineKey,
+  priceSourceNote,
+  sourceNotesIn,
+  withoutSourceNotes,
+  worstSourceState,
 } from './latest-price';
 export { leadTimeOrUndefined, looksLikeLeadTime, priceDateNotInFuture } from './lead-time';
 export {
@@ -249,11 +257,13 @@ export {
   MAX_PRICE_TIERS,
   MAX_VAT_RATE_PERCENT,
   PRICE_QUALIFIERS,
+  PRICE_SOURCE_STATES,
   PRICE_TIER_BASES,
   PRICE_VAT_VALUES,
   PriceFormCounts,
   PriceItem,
   PriceQualifier,
+  PriceSourceState,
   PriceTier,
   PriceTierBasis,
   PriceVat,

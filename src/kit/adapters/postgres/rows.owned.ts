@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   PRICE_QUALIFIERS,
+  PRICE_SOURCE_STATES,
   PRICE_TIER_BASES,
   PRICE_VAT_VALUES,
   priceTierSchema,
@@ -66,6 +67,8 @@ export const priceRow = z
     supplier_id: z.string(),
     // Файл прайса (миграция 001, заполняется импортом с диска); NULL - строка без файла.
     source_file: z.string().nullable().optional(),
+    // Файл прайса удалён или в архиве (миграция 032); NULL - на месте.
+    source_state: z.enum(PRICE_SOURCE_STATES).nullable().optional(),
     // Момент записи строки: выбирается только поиском цен (этап 161), в остальных запросах нет.
     created_at: isoTimestamp.nullable().optional(),
     ...priceFields,
@@ -75,6 +78,7 @@ export const priceRow = z
       supplierId: row.supplier_id,
       ...mapPriceFields(row),
       ...(row.source_file == null ? {} : { sourceFile: row.source_file }),
+      ...(row.source_state == null ? {} : { sourceState: row.source_state }),
       ...(row.created_at == null ? {} : { createdAt: row.created_at }),
     }),
   );

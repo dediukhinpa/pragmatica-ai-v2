@@ -1,0 +1,90 @@
+--- src/domain/latest-price.ts
++++ src/domain/latest-price.ts
+@@ -1,4 +1,5 @@
+ import { normalizeProductName } from './price-diff';
++import type { PriceSourceState } from './models';
+ import { priceSourceRank } from './product-search';
+ 
+ /**
+@@ -89,9 +90,78 @@
+   return date.getTime() < limit.getTime();
+ }
+ 
+-/** Пометка для строки шорт-листа: «прайс от 31.03.2025» и, если устарела, «прайс старше года». */
+-export function priceDateNotes(iso: string | undefined, stale: boolean): string[] {
++/**
++ * Пометки прайса, файла которого нет на диске (решение владельца 19.12, D9). Текст и состояние -
++ * в одном месте: код ставит пометку у цены в шорт-листе, Excel и ответе о ценах, модель её не
++ * пересказывает и не теряет. Внутренняя: поставщику и клиенту она не уходит.
++ */
++export const PRICE_SOURCE_DELETED_NOTE =
++  'файл прайса удалён с диска К, поэтому уточните цену у поставщика';
++export const PRICE_SOURCE_ARCHIVED_NOTE =
++  'прайс перенесён в архив, поэтому уточните цену у поставщика';
++export const PRICE_SOURCE_NOTES: Readonly<Record<PriceSourceState, string>> = {
++  deleted: PRICE_SOURCE_DELETED_NOTE,
++  archived: PRICE_SOURCE_ARCHIVED_NOTE,
++};
++
++/** Пометка по состоянию источника; `undefined` - файл на месте. */
++export function priceSourceNote(state: PriceSourceState | undefined): string | undefined {
++  return state === undefined ? undefined : PRICE_SOURCE_NOTES[state];
++}
++
++/** Худшее состояние источника среди цен: «удалён» важнее «в архиве»; нет - у всех на месте. */
++export function worstSourceState(
++  states: Iterable<PriceSourceState | undefined>,
++): PriceSourceState | undefined {
++  let worst: PriceSourceState | undefined;
++  for (const state of states) {
++    if (state === 'deleted') return 'deleted';
++    if (state === 'archived') worst = 'archived';
++  }
++  return worst;
++}
++
++/** Пометки источника, найденные в тексте (по константам). */
++export function sourceNotesIn(text: string): string[] {
++  return Object.values(PRICE_SOURCE_NOTES).filter((note) => text.includes(note));
++}
++
++/** Текст без пометок источника: вместе с разделителем перед ними («, » или «: »). */
++export function withoutSourceNotes(text: string): string {
++  return Object.values(PRICE_SOURCE_NOTES).reduce(
++    (out, note) => out.replaceAll(`, ${note}`, '').replaceAll(`: ${note}`, '').replaceAll(note, ''),
++    text,
++  );
++}
++
++/**
++ * Обрезать текст по пределу знаков, не теряя пометку источника: пометка остаётся целиком, режется
++ * только остальное.
++ */
++export function cutKeepingSourceNotes(
++  text: string,
++  limit: number,
++  cut: (value: string, limit: number) => string,
++): string {
++  const notes = sourceNotesIn(text);
++  if (notes.length === 0) return cut(text, limit);
++  const tail = notes.map((note) => `, ${note}`).join('');
++  const head = withoutSourceNotes(text).replace(/[.,;:\s]+$/u, '');
++  return `${cut(head, Math.max(1, limit - Array.from(tail).length))}${tail}`;
++}
++
++/**
++ * Пометки для строки шорт-листа: «прайс от 31.03.2025», при давности больше года «прайс старше
++ * года» и, если файла нет на диске, пометка источника (всегда последняя).
++ */
++export function priceDateNotes(
++  iso: string | undefined,
++  stale: boolean,
++  sourceState?: PriceSourceState | undefined,
++): string[] {
+   const text = iso === undefined ? '' : formatPriceDate(iso);
+   const notes = text === '' ? [] : [`прайс от ${text}`];
+-  return stale && text !== '' ? [...notes, STALE_PRICE_NOTE] : notes;
++  const dated = stale && text !== '' ? [...notes, STALE_PRICE_NOTE] : notes;
++  const source = priceSourceNote(sourceState);
++  return source === undefined ? dated : [...dated, source];
+ }

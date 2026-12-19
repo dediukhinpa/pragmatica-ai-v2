@@ -15,6 +15,12 @@ USER root
 WORKDIR /app
 # Свои зависимости проекта (если есть): ставятся рядом с пакетами платформы по lock-файлу базы.
 RUN if [ -n "$PROJECT_EXTRA_DEPS" ]; then bun add --production --no-save $PROJECT_EXTRA_DEPS; fi
+# Патч .79 пакета @business-ai/adapters (кнопки файлов `dfile:`). `bun install` в образе не
+# выполняется, поэтому штатный patchedDependencies здесь не действует: ту же правку делает
+# скрипт, и сборка падает, если версия пакета сменилась или текст функции другой.
+COPY deploy/docker/apply-adapters-patch.ts /tmp/apply-adapters-patch.ts
+RUN bun run /tmp/apply-adapters-patch.ts /app/node_modules/@business-ai/adapters \
+  && rm /tmp/apply-adapters-patch.ts
 WORKDIR /app/project
 COPY package.json /app/project/package.json
 COPY src /app/project/src
