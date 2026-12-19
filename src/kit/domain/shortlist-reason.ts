@@ -64,7 +64,7 @@ function pricedSamples(entry: ShortlistEntry): PricedSample[] {
   );
   const pages = entry.webPrices ?? (entry.webPrice === undefined ? [] : [entry.webPrice]);
   const web = pages.map((sample): PricedSample => ({ sample, origin: 'web' }));
-  return [...base, ...web];
+  return entry.webPriceLead === true ? [...web, ...base] : [...base, ...web];
 }
 
 /** Соответствие заявке: тот же товар и похожий - по числу позиций. */

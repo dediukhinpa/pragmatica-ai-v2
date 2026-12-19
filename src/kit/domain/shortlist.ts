@@ -174,6 +174,11 @@ interface SupplierDetails {
   accuracy?: number | undefined;
   /** Расхождение объёма с нужным (доля нужного) при конфликте: ближайший выше дальнего. */
   accuracyGap?: number | undefined;
+  /**
+   * Главная цена строки - со страницы сайта (`webPrices`): точность строки взята у находки сайта,
+   * а цены базы неточнее. Показ, сравнение и «почему в списке» ставят цены сайта первыми.
+   */
+  webPriceLead?: true | undefined;
   /** Рейтинг 1..5 по карточке; `null` и отсутствие - «нет оценки» (не ноль). */
   rating?: number | null | undefined;
   /** `model` - оценка модели; нет пометки при наличии оценки - запасное правило. */
@@ -235,6 +240,7 @@ const supplierDetailsShape = {
   goodsUnchecked: z.literal(true).optional(),
   accuracy: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
   accuracyGap: z.number().min(0).optional(),
+  webPriceLead: z.literal(true).optional(),
   rating: z.number().min(CANDIDATE_RATING_MIN).max(CANDIDATE_RATING_MAX).nullable().optional(),
   ratingSource: z.literal(MODEL_RATING_SOURCE).optional(),
   ratingRationale: z.string().min(1).max(SUPPLIER_RATING_RATIONALE_MAX_LENGTH).optional(),
@@ -688,9 +694,12 @@ interface Group {
   /** Лучшая точность среди кандидатов группы (`accuracy`); нет - критериев не было. */
   accuracy: number | undefined;
   accuracyGap: number | undefined;
-  /** Худшая точность находок группы с ценой и лучшая у находок без цены (`adoptAccuracy`). */
-  pricedAccuracy: GroupAccuracy | undefined;
+  /** Лучшая точность находок с ценой: базы (и канала), сайта; без цены (`adoptAccuracy`). */
+  baseAccuracy: GroupAccuracy | undefined;
+  webAccuracy: GroupAccuracy | undefined;
   plainAccuracy: GroupAccuracy | undefined;
+  /** Главная цена группы - цена находки сайта (она точнее цен базы). */
+  webLead: boolean;
   rating: number | null | undefined;
   ratingSource: RatingSource | undefined;
   ratingRationale: string | undefined;
@@ -800,8 +809,10 @@ export function mergeCandidates(
         goodsUnchecked: false,
         accuracy: undefined,
         accuracyGap: undefined,
-        pricedAccuracy: undefined,
+        baseAccuracy: undefined,
+        webAccuracy: undefined,
         plainAccuracy: undefined,
+        webLead: false,
         rating: undefined,
         ratingSource: undefined,
         ratingRationale: undefined,
@@ -816,7 +827,7 @@ export function mergeCandidates(
     group.sources.add(source);
     group.score = Math.max(group.score, candidate.score);
     group.fromBase ||= candidate.supplierId !== undefined;
-    adoptAccuracy(group, candidate);
+    adoptAccuracy(group, candidate, source);
     // Происхождение полей: пометка «ИЗ ИНТЕРНЕТА» ставится только тем полям, значение которых
     // группа взяла именно у веб-кандидата (у базы поле уже есть - остаётся без пометки);
     // «из Telegram-канала» - по тому же правилу для кандидата канала.
@@ -935,6 +946,9 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.goodsUnchecked && !groupHasPrice(group) ? { goodsUnchecked: true as const } : {}),
     ...(group.accuracy === undefined ? {} : { accuracy: group.accuracy }),
     ...(group.accuracyGap === undefined ? {} : { accuracyGap: group.accuracyGap }),
+    ...(group.webLead && (group.prices.size > 0 || group.articles.length > 0)
+      ? { webPriceLead: true as const }
+      : {}),
     ...(group.rating === undefined ? {} : { rating: group.rating }),
     ...(group.ratingSource === undefined ? {} : { ratingSource: group.ratingSource }),
     ...(group.ratingRationale === undefined ? {} : { ratingRationale: group.ratingRationale }),
@@ -975,21 +989,21 @@ interface GroupAccuracy {
   gap: number;
 }
 
-/** Хуже ли `a`, чем `b`: больший ранг, при равном - большее расхождение. */
-function worseAccuracy(a: GroupAccuracy, b: GroupAccuracy): boolean {
-  return a.rank > b.rank || (a.rank === b.rank && a.gap > b.gap);
+/** Лучше ли `a`, чем `b`: меньший ранг, при равном - меньшее расхождение объёма. */
+function betterGroupAccuracy(a: GroupAccuracy, b: GroupAccuracy): boolean {
+  return a.rank < b.rank || (a.rank === b.rank && a.gap < b.gap);
 }
 
 /**
- * Точность группы привязана к тому, что строка показывает: цене. Если у группы есть кандидаты с
- * ценой (прайс базы, страница сайта), строка берёт ХУДШУЮ из их точностей: показаны все эти
- * цены, и «точной» строка не станет из-за одной чужой точной цены рядом с неточной (карточка с
- * неточным товаром за 900 и точная страница её сайта за 300 - строка неточная). Кандидаты без
- * цены (карточка без прайса) в счёт идут, только когда цен у группы нет: тогда берётся лучшая.
- * Результат не зависит от порядка кандидатов. Без оценки (источник её не поставил) кандидат
- * группу не меняет.
+ * Точность группы - лучшая среди находок С ЦЕНОЙ (решение владельца D5: точное совпадение выше
+ * похожего), и главной ценой строки становится цена этой находки. Лучшая у базы или канала -
+ * порядок цен прежний (база, затем сайт); лучшая строго у сайта - строка помечена `webPriceLead`,
+ * цены сайта идут первыми (показ, xlsx, сравнение), цены базы после них и главную не подменяют.
+ * При равной точности выбор прежний (база). Находка без цены точность группы с ценами не
+ * повышает: она считается, только когда цен у группы нет. От порядка находок не зависит.
+ * Без оценки (источник её не поставил) находка группу не меняет.
  */
-function adoptAccuracy(group: Group, candidate: SupplierCandidate): void {
+function adoptAccuracy(group: Group, candidate: SupplierCandidate, source: SupplierSource): void {
   if (candidate.accuracy === undefined) return;
   const next: GroupAccuracy = {
     rank: candidate.accuracy,
@@ -999,14 +1013,17 @@ function adoptAccuracy(group: Group, candidate: SupplierCandidate): void {
     (candidate.prices?.length ?? 0) > 0 ||
     (candidate.webPrices?.length ?? 0) > 0 ||
     candidate.webPrice !== undefined;
-  if (priced) {
-    const known = group.pricedAccuracy;
-    if (known === undefined || worseAccuracy(next, known)) group.pricedAccuracy = next;
-  } else {
-    const known = group.plainAccuracy;
-    if (known === undefined || worseAccuracy(known, next)) group.plainAccuracy = next;
-  }
-  const shown = group.pricedAccuracy ?? group.plainAccuracy;
+  const slot = !priced ? 'plainAccuracy' : source === 'web' ? 'webAccuracy' : 'baseAccuracy';
+  const known = group[slot];
+  if (known === undefined || betterGroupAccuracy(next, known)) group[slot] = next;
+  const { baseAccuracy: base, webAccuracy: web } = group;
+  group.webLead = web !== undefined && (base === undefined || betterGroupAccuracy(web, base));
+  const shown =
+    base === undefined && web === undefined
+      ? group.plainAccuracy
+      : group.webLead
+        ? web
+        : base;
   if (shown === undefined) return;
   group.accuracy = shown.rank;
   group.accuracyGap = Number.isFinite(shown.gap) ? shown.gap : undefined;

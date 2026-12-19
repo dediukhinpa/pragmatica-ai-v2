@@ -1,0 +1,11 @@
+--- src/domain/shortlist-reason.ts
++++ src/domain/shortlist-reason.ts
+@@ -64,7 +64,7 @@
+   );
+   const pages = entry.webPrices ?? (entry.webPrice === undefined ? [] : [entry.webPrice]);
+   const web = pages.map((sample): PricedSample => ({ sample, origin: 'web' }));
+-  return [...base, ...web];
++  return entry.webPriceLead === true ? [...web, ...base] : [...base, ...web];
+ }
+ 
+ /** Соответствие заявке: тот же товар и похожий - по числу позиций. */

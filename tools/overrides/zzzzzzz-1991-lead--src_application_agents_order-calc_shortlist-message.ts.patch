@@ -1,0 +1,24 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -904,13 +904,14 @@
+   if (entry.goodsUnchecked === true) return [];
+   const articles = entry.articles ?? [];
+   const base = articles.length > 0 ? articles : (entry.prices ?? []);
+-  if (base.length > 0) {
+-    return base.map((price) => ({
+-      price,
+-      origin: price.fromTelegram === true ? ('telegram' as const) : undefined,
+-    }));
+-  }
+-  return webPricesOf(entry).map((price) => ({ price, origin: 'web' as const }));
++  const own = base.map((price) => ({
++    price,
++    origin: price.fromTelegram === true ? ('telegram' as const) : undefined,
++  }));
++  const web = webPricesOf(entry).map((price) => ({ price, origin: 'web' as const }));
++  // Цена находки сайта точнее цен базы (`webPriceLead`): она главная, цены базы после неё.
++  if (entry.webPriceLead === true && web.length > 0 && own.length > 0) return [...web, ...own];
++  return own.length > 0 ? own : web;
+ }
+ 
+ /** Артикул текстом с пометкой источника (цена со страницы - «ИЗ ИНТЕРНЕТА»). */

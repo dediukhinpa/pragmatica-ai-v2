@@ -90,7 +90,11 @@ function comparableKey(price: Pick<MarketPriceSample, 'item' | 'currency' | 'uni
 
 /** Все цены кандидата: из прайсов базы и со страницы сайта (у базы и веба одинаково). */
 function allPricesOf(entry: ShortlistEntry): MarketPriceSample[] {
-  return [...(entry.prices ?? []), ...webPricesOf(entry)];
+  const base = entry.prices ?? [];
+  // Главная цена - цена находки сайта, когда она точнее цен базы (`webPriceLead`).
+  return entry.webPriceLead === true
+    ? [...webPricesOf(entry), ...base]
+    : [...base, ...webPricesOf(entry)];
 }
 
 /** Все точные цены кандидата. */
