@@ -1,0 +1,50 @@
+--- src/domain/shortlist.ts
++++ src/domain/shortlist.ts
+@@ -515,6 +515,47 @@
+   return (significant.length > 0 ? significant : tokens).join(' ');
+ }
+ 
++/** Скобки без вложенных скобок. */
++const PAREN_RE = /\(([^()]*)\)/gu;
++/** «ТМ Бренд», «торговая марка Бренд» в скобках. */
++const TRADEMARK_RE = /^(?:тм|t\.?\s?m\.?|торговая\s+марка)\s+(.+)$/iu;
++/** Наименьшее число букв в имени-псевдониме. */
++const MIN_ALIAS_LETTERS = 3;
++
++/**
++ * Другие имена одной карточки (для поиска дублей и сопоставления прайса): название целиком,
++ * часть вне скобок, имена из скобок через запятую («Бренд (Имя, Имя2)») и «ТМ Бренд» в скобках.
++ * Город, юрформа и пояснение товара в скобках («(полотенца)», «(российское представительство)»)
++ * именем не считаются: единственное слово или фраза в скобках без запятой и без «ТМ» - не имя.
++ */
++export function supplierNameAliases(name: string): string[] {
++  const found = [name];
++  const outside = name.replace(PAREN_RE, ' ').replace(/\s+/gu, ' ').trim();
++  if (outside !== '' && outside !== name) found.push(outside);
++  for (const match of name.matchAll(PAREN_RE)) {
++    const items = (match[1] ?? '')
++      .split(',')
++      .map((item) => item.trim())
++      .filter((item) => item !== '');
++    for (const item of items) {
++      const mark = TRADEMARK_RE.exec(item);
++      if (mark?.[1] !== undefined) found.push(mark[1]);
++      else if (items.length >= 2) found.push(item);
++    }
++  }
++  return found;
++}
++
++/** Нормализованные ключи имён карточки (без повторов и слишком коротких). */
++export function supplierNameKeys(name: string): string[] {
++  const keys = new Set<string>();
++  for (const alias of supplierNameAliases(name)) {
++    const key = normalizeSupplierName(alias);
++    if ((key.match(/\p{L}/gu)?.length ?? 0) >= MIN_ALIAS_LETTERS) keys.add(key);
++  }
++  return [...keys];
++}
++
+ /** Параметры слияния кандидатов. */
+ export interface MergeOptions {
+   /** Сколько строк оставить в шорт-листе. */

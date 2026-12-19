@@ -4,6 +4,7 @@ import { normalizeSupplierName } from '../../kit/domain/shortlist';
 import { isSecretFilePath, normalizeFileText } from '../../secret-file-guard';
 import type { OrderCalcDeps } from './deps';
 import { DEFAULT_DISK_LABEL, queryStems } from './find-supplier-files';
+import { isCatalogGroupFolder } from '../prices/disk-sync-supplier';
 
 /**
  * Поиск по СОДЕРЖИМОМУ диска вне заявки (жалоба 11, 18.12): «на диске К цены на календарь с
@@ -85,6 +86,10 @@ async function supplierOfFolders(
   const parts = path.replaceAll('\\', '/').split('/').slice(1, -1);
   const names = new Set<string>();
   for (const part of parts) {
+    // Нумерованная папка-группа («2_Контрактная продукция») - раздел каталога, не поставщик:
+    // то же правило, что у проверки диска (`supplierFolderName`). Карточка с таким названием -
+    // папка раздела, а не поставщик.
+    if (isCatalogGroupFolder(part)) continue;
     for (const piece of [part, ...part.split(FOLDER_SPLIT)]) {
       const cleaned = piece.replace(/^\d+\s*/u, '').trim();
       if (cleaned.length >= FOLDER_NAME_MIN) names.add(cleaned);

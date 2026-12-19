@@ -1,0 +1,66 @@
+--- src/application/agents/prices/disk-sync-supplier.ts
++++ src/application/agents/prices/disk-sync-supplier.ts
+@@ -1,6 +1,7 @@
+ import { normalizePriceStalePrefix } from '../../../domain/price-stale-scope';
+ import { supplierSearchName } from '../../../domain/price-draft-name';
+ import { type Supplier } from '../../../domain/models';
++import { supplierNameAliases } from '../../../domain/shortlist';
+ import type { FileEntry } from '@business-ai/core';
+ import { baseName, failureName } from '@business-ai/core';
+ import { buildSupplierNameIndex, nameTokens } from '../shared/supplier-name-index';
+@@ -151,6 +152,28 @@
+  */
+ const CATALOG_GROUP_RE = /^\d+[\s_.)-]/u;
+ 
++/** Папка-группа каталога: порядковый номер в начале имени, а не поставщик. */
++export function isCatalogGroupFolder(folder: string): boolean {
++  return CATALOG_GROUP_RE.test(folder);
++}
++
++/** Номер в начале имени папки-группы: «2_Контрактная продукция». */
++const GROUP_NUMBER_PREFIX_RE = /^\d+[\s_.)-]+/u;
++
++/**
++ * Ядра названий папок-разделов пути («2_Контрактная продукция» -> «контрактная продукция»).
++ * Под разделом лежат многие поставщики: карточка с таким названием (папка-раздел, не
++ * поставщик) файлу поставщиком быть не может, даже если она есть в базе.
++ */
++function sectionCores(path: string, prefixes: readonly string[]): Set<string> {
++  const normalized = path.replace(/\\/g, '/').replace(/^\/+/, '');
++  const parts = folderParts(path, prefixes);
++  const all = normalized.split('/').slice(0, -1);
++  // Корень диска и сами разделы: любая папка пути с номером в начале (раздел каталога).
++  const sections = [...new Set([...parts, ...all])].filter((part) => CATALOG_GROUP_RE.test(part));
++  return new Set(sections.map((part) => coreOf(part.replace(GROUP_NUMBER_PREFIX_RE, ''))));
++}
++
+ /** Части пути под корнем поставщиков (без корня); пусто - файл не лежит в папке. */
+ function folderParts(path: string, prefixes: readonly string[]): string[] {
+   const normalized = path.replace(/\\/g, '/').replace(/^\/+/, '');
+@@ -277,10 +300,13 @@
+  */
+ export async function resolveDiskFileSupplier(
+   deps: PricesDeps,
+-  suppliers: readonly Supplier[],
++  allSuppliers: readonly Supplier[],
+   entry: FileEntry,
+   judge?: SupplierJudgeBudget | undefined,
+ ): Promise<DiskFileSupplier> {
++  // Карточка-папка раздела («Контрактная продукция») не поставщик: ни по ИНН, ни по имени.
++  const sections = sectionCores(entry.path, deps.staleScan?.prefixes ?? []);
++  const suppliers = allSuppliers.filter((item) => !sections.has(coreOf(item.name)));
+   const header = await readDiskFileHeader(deps, entry);
+   const prefixes = deps.staleScan?.prefixes ?? [];
+   // Создавать карточку можно только по первой папке (плоская раскладка) и по шапке файла.
+@@ -299,7 +325,10 @@
+   const index = buildSupplierNameIndex(suppliers);
+   const matched = new Map<string, Supplier>();
+   const hitsOf = (name: string): readonly Supplier[] => {
+-    const exact = suppliers.filter((item) => coreOf(item.name) === coreOf(name));
++    const wanted = coreOf(name);
++    const exact = suppliers.filter((item) =>
++      supplierNameAliases(item.name).some((alias) => coreOf(alias) === wanted),
++    );
+     // Точное совпадение ядра важнее вхождения: «Ромашка» не двусмысленна из-за «Ромашка Опт».
+     return exact.length > 0 ? exact : index.find(name);
+   };
