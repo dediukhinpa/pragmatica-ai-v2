@@ -13,7 +13,11 @@ import {
 } from '../../src/agents/prices/price-disk-sync';
 import { answerPriceFileSupplier } from '../../src/agents/prices/answer-price-file-supplier';
 import { cardFollowUps } from '../../src/agents/suppliers/card-follow-ups';
-import { extractPriceHeader, supplierFolderName } from '../../src/agents/prices/disk-sync-supplier';
+import {
+  extractPriceHeader,
+  supplierFolderCandidates,
+  supplierFolderName,
+} from '../../src/agents/prices/disk-sync-supplier';
 import { fileRefOf } from '../../src/agents/prices/file-ref';
 import { recordEmployeeContact } from '@business-ai/core';
 import { isDomainError, type StaffPerson } from '@business-ai/core';
@@ -82,6 +86,32 @@ describe('поставщик файла с диска определяет ко�
     expect(await deps.suppliers.getCard(draft?.id ?? '')).not.toHaveProperty('isDraft');
     expect((await queued())[0]).toContain(`supplierId=${draft?.id}`);
     expect(questions()).toEqual([]);
+  });
+
+  test('папка-группа каталога («2_...»): карточка не заводится, вопрос с вариантом', async () => {
+    put('produkciya/2_Контрактная продукция/6 Продукты_Иванова/Наборы/Прайс_.csv');
+    const before = (await allSuppliers()).length;
+    const result = await runPriceDiskSync(deps, scheduler);
+    expect(result).toMatchObject({ enqueued: 0, suppliersCreated: 0, suppliersAsked: 1 });
+    expect(await allSuppliers()).toHaveLength(before);
+    expect(questions()[0]).toContain('не удалось определить поставщика');
+  });
+
+  test('глубокая папка поставщика находит существующую карточку, группы пропускаются', async () => {
+    await deps.suppliers.upsert({ id: 's-deep', name: 'Тасти Сторис' });
+    put('produkciya/2_Контрактная продукция/6 Продукты_Иванова/Орехи/Тасти Сторис/Прайс_.csv');
+    const result = await runPriceDiskSync(deps, scheduler);
+    expect(result).toMatchObject({ enqueued: 1, suppliersCreated: 0, suppliersAsked: 0 });
+    expect((await queued())[0]).toContain('supplierId=s-deep');
+  });
+
+  test('модель сказала «нет»: папка поставщиком не берётся, вопрос', async () => {
+    await deps.suppliers.upsert({ id: 's-near', name: 'Ромашкин Дом' });
+    put('produkciya/Лютик/Прайс Ромашкин.csv');
+    const before = (await allSuppliers()).length;
+    const result = await runPriceDiskSync(deps, scheduler);
+    expect(result.suppliersCreated).toBe(0);
+    expect(await allSuppliers()).toHaveLength(before);
   });
 
   test('нет, название и ИНН из шапки: черновик с ИНН', async () => {
@@ -307,6 +337,12 @@ describe('признаки поставщика (чистые функции)', 
     expect(supplierFolderName('produkciya/Прайсы/файл.xlsx')).toBeNull();
   });
 
+  test('папка-группа с номером не поставщик, кандидаты - от глубокой к верхней', () => {
+    const path = 'produkciya/2_Контрактная продукция/10 Галантерея_Иванова/Кожа/Премьер/прайс.xlsx';
+    expect(supplierFolderName(path)).toBeNull();
+    expect(supplierFolderCandidates(path)).toEqual(['Премьер', 'Кожа']);
+  });
+
   test('слово «опт» в имени папки срезается: «Ромашка» и «Ромашка Опт» - одна карточка', () => {
     expect(supplierFolderName('produkciya/Ромашка Опт/прайс.xlsx')).toBe('Ромашка');
     expect(supplierFolderName('produkciya/Ромашка опт./прайс.xlsx')).toBe('Ромашка');
@@ -435,7 +471,8 @@ describe('адресат вопроса о поставщике - сотрудн
     access.allow({ userId: newcomer.userId, botId: PRICES_AGENT_ID, action: 'chat.message' });
     access.allow({ userId: newcomer.userId, botId: PRICES_AGENT_ID, action: 'prices.write_base' });
     deps = { ...deps, recipientOpenThread: true, access };
-    put('Разное/Новиков/второй.csv');
+    // Вопрос один на папку, поэтому второй файл лежит в другой папке автора.
+    put('Разное/Новиков/Второй/второй.csv');
     await runPriceDiskSync(deps, scheduler);
     expect(textsOf('prices/u-new')).toHaveLength(1);
     expect(textsOf('prices/u-new')[0]).toContain('второй.csv');
@@ -457,7 +494,8 @@ describe('адресат вопроса о поставщике - сотрудн
       employeeCtx(IVANOV_THREAD, IVANOV.userId),
     );
     expect(out).toMatchObject({ supplierId: SUPPLIER_ID, queued: true });
-    put('Разное/Иванов/второй.csv');
+    // Вопрос один на папку: второй файл - в другой папке автора.
+    put('Разное/Иванов/Второй/второй.csv');
     await runPriceDiskSync(deps, scheduler);
     const second = await answerPriceFileSupplier.execute(
       { file: 'второй.csv', supplierId: SUPPLIER_ID },

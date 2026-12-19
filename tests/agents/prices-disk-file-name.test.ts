@@ -21,7 +21,11 @@ import {
   type FullPricesDeps,
 } from './prices-support';
 import { SUPPLIER_ID } from './support';
-import { listPendingSupplierFiles } from '../../src/agents/prices/disk-sync-pending';
+import { buildInitialImportSummary } from '../../src/agents/prices/initial-import-summary';
+import {
+  writeSupplierAnswer,
+  listPendingSupplierFiles,
+} from '../../src/agents/prices/disk-sync-pending';
 
 /**
  * П.4 доработок 07.12: поставщик в имени файла прайса. Точное и нормализованное совпадение -
@@ -301,13 +305,14 @@ describe('поставщик из имени файла в проходе по �
     expect(names.some((name) => name.includes('Лотос'))).toBe(true);
   });
 
-  test('папка надёжнее имени файла: модель «нет» - карточка по папке, как раньше', async () => {
+  test('модель «нет», шапки нет: папка поставщиком не берётся, вопрос (доп. 07.12 п.4)', async () => {
     put('produkciya/Ромашка/Северный прайс.csv');
     const result = await runPriceDiskSync(deps, scheduler);
-    expect(result).toMatchObject({ enqueued: 1, suppliersCreated: 1, suppliersAsked: 0 });
+    // Раньше карточка заводилась по папке; в папке бывает категория, поэтому теперь вопрос.
+    expect(result).toMatchObject({ enqueued: 0, suppliersCreated: 0, suppliersAsked: 1 });
     expect(calls).toHaveLength(1);
     const names = (await allSuppliers()).map((item) => item.name);
-    expect(names).toContain('Ромашка');
+    expect(names).not.toContain('Ромашка');
     expect(names).not.toContain('Северный');
   });
 
@@ -368,5 +373,53 @@ describe('переименование файла, который ждёт от�
     await deps.suppliers.upsert({ id: 's-p', name: 'Прайс' });
     expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ enqueued: 0 });
     expect(await listPendingSupplierFiles(deps.state!)).toHaveLength(1);
+  });
+});
+
+describe('вопрос «чей прайс» один на папку (ревью 3, п.3-4)', () => {
+  const FOLDER = 'produkciya/Берёза';
+  const FILES = [1, 2, 3, 4].map((n) => `${FOLDER}/Северный прайс ${n}.csv`);
+
+  test('4 файла одной папки: один вопрос с числом и именами, повторов нет', async () => {
+    for (const path of FILES) put(path);
+    const first = await runPriceDiskSync(deps, scheduler);
+    expect(first).toMatchObject({ enqueued: 0, suppliersAsked: 1, suppliersCreated: 0 });
+    expect(questions()).toHaveLength(1);
+    expect(questions()[0]).toContain('файлов: 4');
+    expect(questions()[0]).toContain('«Северный прайс 1.csv»');
+    expect(questions()[0]).not.toContain('Северный прайс 4.csv');
+    // Все четыре файла ждут ответа, повторный тик вопросов не добавляет.
+    expect(await listPendingSupplierFiles(deps.state!)).toHaveLength(4);
+    expect(await runPriceDiskSync(deps, scheduler)).toMatchObject({ suppliersAsked: 0 });
+    expect(questions()).toHaveLength(1);
+  });
+
+  test('ответ по одному файлу: следующий проход ставит в работу все файлы папки', async () => {
+    for (const path of FILES) put(path);
+    await runPriceDiskSync(deps, scheduler);
+    const [one] = await listPendingSupplierFiles(deps.state!);
+    await writeSupplierAnswer(deps.state!, one?.hash ?? '', {
+      supplierId: NORTH_ID,
+      answeredAt: deps.clock.now().toISOString(),
+    });
+    const result = await runPriceDiskSync(deps, scheduler);
+    expect(result).toMatchObject({ enqueued: 4, suppliersAsked: 0 });
+    expect((await queued()).filter((payload) => payload.includes(`supplierId=${NORTH_ID}`))).toHaveLength(4);
+    expect(await listPendingSupplierFiles(deps.state!)).toHaveLength(0);
+    expect(questions()).toHaveLength(1);
+  });
+
+  test('файлы разных папок - отдельные вопросы', async () => {
+    put('produkciya/Берёза/Северный прайс 1.csv');
+    put('produkciya/Ель/Северный прайс 2.csv');
+    const result = await runPriceDiskSync(deps, scheduler);
+    expect(result).toMatchObject({ suppliersAsked: 2 });
+    expect(questions()).toHaveLength(2);
+  });
+
+  test('сводка первичного импорта называет число файлов, ждущих ответа', () => {
+    const text = buildInitialImportSummary([], false, { files: 4, folders: 1 });
+    expect(text).toContain('Ждут ответа «чей прайс»: файлов 4 (папок 1)');
+    expect(buildInitialImportSummary([], false)).not.toContain('Ждут ответа');
   });
 });

@@ -1198,7 +1198,7 @@ MAX, канал выключен) и `compose.project.yml` (16 переменн�
   случае ~4900 руб. в сутки). Страницы других сайтов при проверке строк считаются отдельно: за ход
   30 x `WEB_INDUSTRY_PAGES_PER_SUPPLIER` (60), за 10 минут - 600. Кэша нет, повторная сборка
   тратит поиски снова. Строки, до которых проверка не дошла, под списком: «Не успели проверить в
-  интернете (проверка прервана)» - слов о лимите запросов в чате нет.
+  интернете (отведённое время вышло)» - слов о лимите запросов в чате нет.
 - События: `shortlist_web_details` (числа за показ), `shortlist_web_details_failed`.
 
 **«Ещё 10» и Telegram-канал (п.14).** Канал отложен владельцем, его флаг не включать. Пока
@@ -2182,6 +2182,12 @@ measure() {
     -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
     -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
     -v "$SRC/src/agents/order-calc/find-supplier-files.ts:/app/project/src/agents/order-calc/find-supplier-files.ts:ro" \
+    -v "$SRC/src/agents/order-calc/search-disk-content.ts:/app/project/src/agents/order-calc/search-disk-content.ts:ro" \
+    -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
+    -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
+    -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
+    -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
+    -v "$SRC/src/agents/order-calc/check-request-completeness.ts:/app/project/src/agents/order-calc/check-request-completeness.ts:ro" \
     -v "$SRC/src/adapters/knowledge-search.ts:/app/project/src/adapters/knowledge-search.ts:ro" \
     -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
@@ -2323,7 +2329,9 @@ measure() {
     -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro" \
     -v "$SRC/src/kit/domain/turnover-entities.ts:/app/project/src/kit/domain/turnover-entities.ts:ro" \
     -v "$SRC/src/page-quotes.ts:/app/project/src/page-quotes.ts:ro" \
+    -v "$SRC/src/reply-false-claims.ts:/app/project/src/reply-false-claims.ts:ro" \
     -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro" \
+    -v "$SRC/src/reply-path-italic.ts:/app/project/src/reply-path-italic.ts:ro" \
     -v "$SRC/src/shortlist-paging-source.ts:/app/project/src/shortlist-paging-source.ts:ro" \
     -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
@@ -2355,6 +2363,8 @@ measure() {
     -v "$SRC/src/assembly/reply-layout-prompt.ts:/app/project/src/assembly/reply-layout-prompt.ts:ro" \
     -v "$SRC/src/chat-layout.ts:/app/project/src/chat-layout.ts:ro" \
     -v "$SRC/src/crm-suppliers-report.ts:/app/project/src/crm-suppliers-report.ts:ro" \
+    -v "$SRC/src/kit/domain/models.ts:/app/project/src/kit/domain/models.ts:ro" \
+    -v "$SRC/src/kit/domain/request-supply-kind.ts:/app/project/src/kit/domain/request-supply-kind.ts:ro" \
     -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-reason.ts:/app/project/src/kit/domain/shortlist-reason.ts:ro" \
     -v "$SRC/src/shortlist-reason-model.ts:/app/project/src/shortlist-reason-model.ts:ro" \
@@ -2464,10 +2474,19 @@ measure() {
     -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro" \
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
+    -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
+    -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
+    -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
+    -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
+    -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro" \
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
     -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro" \
     -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro" \
     -v "$SRC/src/assembly/system-block-pii.ts:/app/project/src/assembly/system-block-pii.ts:ro" \
+    -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro" \
+    -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro" \
+    -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro" \
+    -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
 }
@@ -2556,6 +2575,7 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
   -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
   -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
+  -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
   -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/shortlist-model-comparer.ts:/app/project/src/kit/adapters/litellm/shortlist-model-comparer.ts:ro" \
@@ -2566,6 +2586,8 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
   -v "$SRC/src/kit/domain/lead-time.ts:/app/project/src/kit/domain/lead-time.ts:ro" \
   -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
+  -v "$SRC/src/kit/domain/models.ts:/app/project/src/kit/domain/models.ts:ro" \
+  -v "$SRC/src/kit/domain/request-supply-kind.ts:/app/project/src/kit/domain/request-supply-kind.ts:ro" \
   -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
   -v "$out:/out" --entrypoint bun "$IMG" \
@@ -2669,6 +2691,12 @@ measure() {
     -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
     -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
     -v "$SRC/src/agents/order-calc/find-supplier-files.ts:/app/project/src/agents/order-calc/find-supplier-files.ts:ro" \
+    -v "$SRC/src/agents/order-calc/search-disk-content.ts:/app/project/src/agents/order-calc/search-disk-content.ts:ro" \
+    -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
+    -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
+    -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
+    -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
+    -v "$SRC/src/agents/order-calc/check-request-completeness.ts:/app/project/src/agents/order-calc/check-request-completeness.ts:ro" \
     -v "$SRC/src/adapters/knowledge-search.ts:/app/project/src/adapters/knowledge-search.ts:ro" \
     -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
@@ -2810,7 +2838,9 @@ measure() {
     -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro" \
     -v "$SRC/src/kit/domain/turnover-entities.ts:/app/project/src/kit/domain/turnover-entities.ts:ro" \
     -v "$SRC/src/page-quotes.ts:/app/project/src/page-quotes.ts:ro" \
+    -v "$SRC/src/reply-false-claims.ts:/app/project/src/reply-false-claims.ts:ro" \
     -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro" \
+    -v "$SRC/src/reply-path-italic.ts:/app/project/src/reply-path-italic.ts:ro" \
     -v "$SRC/src/shortlist-paging-source.ts:/app/project/src/shortlist-paging-source.ts:ro" \
     -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro" \
     -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro" \
@@ -2842,6 +2872,8 @@ measure() {
     -v "$SRC/src/assembly/reply-layout-prompt.ts:/app/project/src/assembly/reply-layout-prompt.ts:ro" \
     -v "$SRC/src/chat-layout.ts:/app/project/src/chat-layout.ts:ro" \
     -v "$SRC/src/crm-suppliers-report.ts:/app/project/src/crm-suppliers-report.ts:ro" \
+    -v "$SRC/src/kit/domain/models.ts:/app/project/src/kit/domain/models.ts:ro" \
+    -v "$SRC/src/kit/domain/request-supply-kind.ts:/app/project/src/kit/domain/request-supply-kind.ts:ro" \
     -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
     -v "$SRC/src/kit/domain/shortlist-reason.ts:/app/project/src/kit/domain/shortlist-reason.ts:ro" \
     -v "$SRC/src/shortlist-reason-model.ts:/app/project/src/shortlist-reason-model.ts:ro" \
@@ -2951,10 +2983,19 @@ measure() {
     -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro" \
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
+    -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
+    -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
+    -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
+    -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
+    -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro" \
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
     -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro" \
     -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro" \
     -v "$SRC/src/assembly/system-block-pii.ts:/app/project/src/assembly/system-block-pii.ts:ro" \
+    -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro" \
+    -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro" \
+    -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro" \
+    -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
 }
@@ -3109,6 +3150,12 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
   -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
   -v "$SRC/src/agents/order-calc/find-supplier-files.ts:/app/project/src/agents/order-calc/find-supplier-files.ts:ro" \
+  -v "$SRC/src/agents/order-calc/search-disk-content.ts:/app/project/src/agents/order-calc/search-disk-content.ts:ro" \
+  -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
+  -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
+  -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
+  -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
+  -v "$SRC/src/agents/order-calc/check-request-completeness.ts:/app/project/src/agents/order-calc/check-request-completeness.ts:ro" \
   -v "$SRC/src/adapters/knowledge-search.ts:/app/project/src/adapters/knowledge-search.ts:ro" \
   -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \
   -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
@@ -3250,7 +3297,9 @@ MOUNTS=(
   -v "$SRC/src/kit/domain/telegram-query.ts:/app/project/src/kit/domain/telegram-query.ts:ro"
   -v "$SRC/src/kit/domain/turnover-entities.ts:/app/project/src/kit/domain/turnover-entities.ts:ro"
   -v "$SRC/src/page-quotes.ts:/app/project/src/page-quotes.ts:ro"
+  -v "$SRC/src/reply-false-claims.ts:/app/project/src/reply-false-claims.ts:ro"
   -v "$SRC/src/reply-language.ts:/app/project/src/reply-language.ts:ro"
+  -v "$SRC/src/reply-path-italic.ts:/app/project/src/reply-path-italic.ts:ro"
   -v "$SRC/src/shortlist-paging-source.ts:/app/project/src/shortlist-paging-source.ts:ro"
   -v "$SRC/src/shortlist-paging.ts:/app/project/src/shortlist-paging.ts:ro"
   -v "$SRC/src/shortlist-web-details.ts:/app/project/src/shortlist-web-details.ts:ro"
@@ -3282,6 +3331,8 @@ MOUNTS=(
   -v "$SRC/src/assembly/reply-layout-prompt.ts:/app/project/src/assembly/reply-layout-prompt.ts:ro" \
   -v "$SRC/src/chat-layout.ts:/app/project/src/chat-layout.ts:ro" \
   -v "$SRC/src/crm-suppliers-report.ts:/app/project/src/crm-suppliers-report.ts:ro" \
+  -v "$SRC/src/kit/domain/models.ts:/app/project/src/kit/domain/models.ts:ro" \
+  -v "$SRC/src/kit/domain/request-supply-kind.ts:/app/project/src/kit/domain/request-supply-kind.ts:ro" \
   -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-reason.ts:/app/project/src/kit/domain/shortlist-reason.ts:ro" \
   -v "$SRC/src/shortlist-reason-model.ts:/app/project/src/shortlist-reason-model.ts:ro" \
@@ -3391,10 +3442,19 @@ MOUNTS=(
   -v "$SRC/src/thread-health.ts:/app/project/src/thread-health.ts:ro"
   -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro"
   -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro"
+  -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro"
+  -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro"
+  -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro"
+  -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro"
+  -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro"
   -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro"
   -v "$SRC/src/assembly/final-numbers-guard.ts:/app/project/src/assembly/final-numbers-guard.ts:ro"
   -v "$SRC/src/assembly/site-false-done-guard.ts:/app/project/src/assembly/site-false-done-guard.ts:ro" \
   -v "$SRC/src/assembly/system-block-pii.ts:/app/project/src/assembly/system-block-pii.ts:ro"
+  -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro"
+  -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro"
+  -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro"
+  -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro"
 )
 measure before-9 "${EVAL[@]}"
 measure after-147 "${EVAL[@]}" "${MOUNTS[@]}" -e SUPPLIER_DIGEST_AGENTIC=true
@@ -3615,6 +3675,21 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
 **Откат.** `CHAT_TURN_JOURNAL_ENABLED=false` в `.env`, пересоздание app. Открытые записи журнала
 остаются в БД и уходят по сроку хранения состояния; на ход они больше не влияют.
 
+
+### Портфолио с диска К (разбор 18.12)
+
+Презентации (`pptx`, `ppt`, `key`, `odp`) и каталоги (`pdf` со словом «презентац/каталог/портфолио» в
+имени) из папок диска К, надёжно сопоставленных с карточкой (`supplierFolderCandidates`: самая
+глубокая папка без номера, название ровно одной карточки), загружаются в папку поставщика на
+Диске Битрикс24 (`Портфолио поставщиков/<имя> (<метка>)` внутри папки `BITRIX24_LARGE_UPLOAD_FOLDER_ID`)
+и ссылкой на папку записываются в пустое поле «портфолио». Чужой текст в поле не трогается.
+Файлы: `src/portfolio-disk.ts`, `src/portfolio-disk-sync.ts`, `src/background-portfolio.ts`.
+
+- Флаг службы: `PORTFOLIO_DISK_SYNC_ENABLED` (по умолчанию `false`), тик раз в 6 ч, до 20 загрузок.
+- Нужны `BITRIX24_WEBHOOK_URL` (scope `disk`) и `BITRIX24_LARGE_UPLOAD_MODE=link` с папкой.
+- Дозаполнение: `docker exec pragmatika-app-1 bun run src/background-cli.ts portfolio-disk-fill`
+  (сухой: поставщик, файл, размер) и с `--apply [--limit=N]`.
+
 ## 6. Известные хвосты
 
 - `pragmatika-cert-expiry.service` падает с `203/EXEC` с начала ноября: у
@@ -3632,3 +3707,13 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
   режим 755 в git v2 ставить не на что (см. пункт выше про `203/EXEC`).
 - Проверка «каждый маршрут, который вызывает app, не отвечает 404» (главный урок G6/G7) теперь
   часть preflight `cutover.sh`, `rehearse.sh` и патча G8 (раздел 2.1).
+
+## Письма info@ в обзоре почты (разбор 18.12)
+
+Выключено по умолчанию: `SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true` (нужны
+`SUPPLIER_MAIL_PROPOSALS_ENABLED`, `INFO_MAILBOX_ENRICH_ADDRESS` и `CRM_SUPPLIERS_REPORT_THREAD_ID`:
+получатель - тот же личный тред руководителя закупок, что у отчёта CRM). Тот же проход раз в 3
+суток читает ящик info@ за последние 7 суток на момент прохода (`src/info-mail-reader.ts`: второй
+каталог платформы с ящиком info@ как ящиком сотрудника, состояние в памяти). Состояние info@ -
+ключ `source:info`; поставщик, уже предложенный сотруднику с ящиком, руководителю не шлётся.
+Письма старше окна (например, от 20.10) не возвращаются.

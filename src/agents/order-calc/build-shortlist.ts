@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { withClarifiedCriteria } from './request-criteria-update';
 import {
   SHORTLIST_MAX_SIZE,
   SUPPLIER_SOURCES,
@@ -384,7 +385,8 @@ export const buildShortlist = defineTool<
       input.requestId,
       onlySource,
     );
-    const request = await deps.requests.get(input.requestId);
+    const stored = await deps.requests.get(input.requestId);
+    const request = stored === null ? null : await withClarifiedCriteria(deps, stored);
     // Карточки базы для строк канала, которых поиск по базе не вернул.
     const results = withChannelCards(
       found,
@@ -445,7 +447,12 @@ export const buildShortlist = defineTool<
     // Вид запроса решает код (решение 08.12.2026); виды поставщиков пула читаются до отбора,
     // чтобы места шорт-листа доставались нужному виду, а не только показ шёл по виду.
     const supplyKind = decideRequestSupplyKind(
-      supplyTextOf(request, completeness, clarifications),
+      // Форма, угаданная кодом, вида не определяет: только выбранная моделью или сотрудником.
+      supplyTextOf(
+        request,
+        completeness?.source === 'code_guess' ? null : completeness,
+        clarifications,
+      ),
       input.supplyKindHint,
     );
     deps.log?.('shortlist_supply_kind', {

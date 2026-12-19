@@ -1,0 +1,117 @@
+--- src/application/agents/order-calc/save-intake-request.ts
++++ src/application/agents/order-calc/save-intake-request.ts
+@@ -9,7 +9,19 @@
+ import { workSubject } from '../shared/work-owner.owned';
+ import { SERVICE_REQUEST_REFUSAL, isServiceRequestText } from './digest-switch';
+ import { groundedFragments, groundedName, replyGrounding } from '../../reply-grounding';
++import { readEmployeeText, readRecentEmployeeMessages } from '../documents/employee-messages';
++import { readAttachmentText } from '../suppliers/document-source-text';
++import {
++  EMPLOYEE_MESSAGES_FOR_CRITERIA,
++  criteriaForItem,
++  employeeGroundedText,
++  withoutUnsaidQuantity,
++  kindGroundedName,
++  kindGroundedText,
++} from '../../request-intake-grounding';
+ import { setActiveRequest } from './active-request';
++import { loadCompleteness, saveCompleteness } from './state';
++import { guessRequestKind } from '../../../domain/request-forms';
+ import { appendClarification, rejectByNumbers } from './request-clarifications';
+ import { assertOrderOwner } from './order-access';
+ import { attachmentsSignal, buildAttachmentContext } from './attachment-context';
+@@ -228,23 +240,49 @@
+     // Атрибуты - только из слов реплик сотрудника: «с логотипом», «под заказ», которых он не
+     // говорил, модель могла перенести из прежней заявки или придумать.
+     const filter = await replyGrounding(deps.state, threadId, deps.clock.now());
+-    const manager = managerTextOf(groundedFragments(input.comment ?? '', filter));
++    // Жалобы 1, 2, 10а (18.12): признак вида (изготовить, нанесение) - только из слов
++    // сотрудника, а критерии (цвет, объём, бюджет, город) код берёт из его же сообщений.
++    const messages = await readRecentEmployeeMessages(
++      deps.state,
++      threadId,
++      EMPLOYEE_MESSAGES_FOR_CRITERIA,
++    );
++    // Основание признака вида - все слова сотрудника в треде и прочитанные им присланные файлы.
++    const said = [
++      await readEmployeeText(deps.state, threadId),
++      await readAttachmentText(deps.state, threadId),
++    ]
++      .filter((part) => part !== '')
++      .join('\n');
++    const manager = managerTextOf(
++      kindGroundedText(groundedFragments(input.comment ?? '', filter), said),
++    );
+     // Дубли от модели объединяем (O24), текст менеджера уходит в требования позиций.
+     const taken = normalizeIntake(
+       input.items.map((item) => ({
+-        ...item,
+-        name: groundedName(item.name, filter),
++        ...withoutUnsaidQuantity(item, said),
++        name: kindGroundedName(groundedName(item.name, filter), said),
+         ...(item.requirements === undefined
+           ? {}
+-          : { requirements: groundedFragments(item.requirements, filter) }),
++          : {
++              requirements: employeeGroundedText(
++                kindGroundedText(groundedFragments(item.requirements, filter), said),
++                said,
++              ),
++            }),
+       })),
+       'merge',
+     );
++    const names = taken.items.map((item) => item.name);
++    const withCriteria = taken.items.map((item): RequestItem => {
++      const criteria = criteriaForItem(item.name, names, messages);
++      return criteria === undefined ? item : { ...item, criteria };
++    });
+     return {
+       origin: threadId,
+       identity: 'text',
+       dealRef: `${INTAKE_TEXT_DEAL_PREFIX}${stableHash(threadId)}`,
+-      items: withManagerText(taken.items, manager.text),
++      items: withManagerText(withCriteria, manager.text),
+       itemsFrom: 'model',
+       warnings: [...taken.warnings, ...manager.warnings],
+     };
+@@ -470,6 +508,26 @@
+   };
+ }
+ 
++/** Поставить форму заявки по каталогу, если её ещё нет и совпадение однозначное. */
++async function presetRequestForm(
++  deps: OrderCalcDeps,
++  requestId: string,
++  names: readonly string[],
++): Promise<void> {
++  if ((await loadCompleteness(deps, requestId)) !== null) return;
++  const kind = guessRequestKind(names);
++  if (kind === null) return;
++  await saveCompleteness(deps, {
++    requestId,
++    kind,
++    values: {},
++    declined: false,
++    deferred: [],
++    source: 'code_guess',
++    updatedAt: deps.clock.now().toISOString(),
++  });
++}
++
+ /**
+  * Принять заявку и сохранить её в репозитории заявок. Позиции из текста и задачи проверяет
+  * код; из сделки позиции берёт только код (от модели не принимаются). Идентификатор
+@@ -587,6 +645,12 @@
+     await recordWorkOwner(deps.state, workSubject.order(requestId), context);
+     // Следующие ходы треда подставят эту заявку сами: история requestId не хранит.
+     await setActiveRequest(deps, context.threadId, requestId);
++    // Предохранитель формы (живой прогон 18.12: модель не вызывала checkRequestCompleteness, и
++    // вид в заявке оставался пустым): заявка из текста без формы получает ту, что однозначно
++    // следует из названий позиций по каталогу форм. Заявки из Б24 и задач не трогаем.
++    if (raw.source === 'text' && existing === null) {
++      await presetRequestForm(deps, requestId, draft.items.map((item) => item.name));
++    }
+     return {
+       requestId,
+       title: (await titledRequest(deps, requestId))?.title ?? title,

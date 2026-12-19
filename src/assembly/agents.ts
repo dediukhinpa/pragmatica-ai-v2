@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   FileShareGuard,
+  createBitrix24PortalClient,
   HttpPseudonymizer,
   LocalFileSource,
   StaffEmployeeIdentity,
@@ -26,6 +27,7 @@ import type { OrderCalcDeps } from '../agents/order-calc';
 import { createDocumentsAgent } from '../agents/documents/declaration';
 import { parseContractRegistryPath } from '../agents/documents/contract-registry';
 import { guardOutgoingFiles } from '../outgoing-guard';
+import { BitrixMaterialsDisk } from '../portfolio-disk';
 import {
   REPLY_FINAL_ONLY_PROMPT_RULE,
   REPLY_LANGUAGE_PROMPT_RULE,
@@ -41,7 +43,11 @@ import { SITE_EXPORT_AGENT_ID, type SiteExportDeps } from '../agents/site-export
 import { createSupplierCardService } from '../agents/suppliers/card-approval';
 import type { SupplierCardsDeps } from '../agents/suppliers/deps';
 import type { SupplierCardsAgentOptions } from '../agents/suppliers/tools';
-import type { SupplierMailProposalsDeps } from '../agents/suppliers/mail-proposal-store';
+import type {
+  InfoMailSource,
+  SupplierMailProposalsDeps,
+} from '../agents/suppliers/mail-proposal-store';
+import { createInfoMailReader } from '../info-mail-reader';
 import { buildBackgroundCommands, buildCrmRunner } from '../background-wiring';
 import { HttpSignatoryInflector } from '../adapters/http-signatory-inflector';
 import { dealRequestsOf } from '../adapters/deal-request-ports';
@@ -73,6 +79,7 @@ import { SITE_EXTRA_COLUMNS_PROMPT, withSiteBudgetTools } from './site-budget-gu
 import { installModelUsageAccounting } from './model-usage';
 import { applyChatDraftStreaming } from './chat-draft-streaming';
 import { applyChatReplyRedelivery } from './chat-reply-redelivery';
+import { applyPathItalicGuard } from '../reply-path-italic';
 import { configureModelBusyRetry, installModelBusyRetry } from './model-busy-retry';
 import { HttpDocumentFormsClient } from '../document-forms-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
@@ -151,6 +158,7 @@ import {
 } from '../supplier-auto-enrich-store';
 import {
   setPragmatikaRuntime,
+  type PortfolioRuntime,
   type MailProposalsRuntime,
   type SupplierCardsRuntime,
 } from '../runtime';
@@ -334,6 +342,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   applyChatDraftStreaming(services.chat, draftStreaming, services.log);
   // Ответ, не принятый порталом с трёх попыток насоса, досылается позже (patch-186).
   applyChatReplyRedelivery(services.chat, services.log);
+  // Жалоба 5 (18.12): пути с `_` не должны становиться курсивом `[i]` платформы.
+  applyPathItalicGuard(services.chat);
   configureSuspendedRelease({ log: services.log });
   // patch-199: сообщение сотрудника с отказом - событие журнала; повтор подряд - сообщение
   // оператору в тред владельца.
@@ -702,6 +712,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     contractors: contractorsOf(ctx.ports.extra),
     // Флаг выключен - зависимостей нет, и задача из очереди ни базу, ни интернет не тронет.
     autoEnrich: autoEnrichOf(ctx, orderCalc),
+    // Клиент портала создаётся только при вызове (тик службы или команда владельца).
+    portfolio: portfolioOf(ctx, files),
     // Флаг выключен - записи нет, и задача из очереди не тронет ни портал, ни базу.
     crmNightly:
       project.CRM_SUPPLIERS_NIGHTLY_ENABLED === 'true' && crmRunner !== undefined
@@ -786,6 +798,29 @@ function autoEnrichOf(ctx: Context, orderCalc: OrderCalcDeps): AutoEnrichDeps | 
     people,
     audit: services.audit,
     log: services.log,
+  };
+}
+
+/**
+ * Портфолио с диска К в Диск Битрикс24. Нет портала или папки больших файлов - `build()` даёт
+ * `undefined`, и тик ничего не делает.
+ */
+function portfolioOf(ctx: Context, files: ProjectFiles): NonNullable<PortfolioRuntime> {
+  return {
+    build: () => {
+      const bitrix = ctx.config.bitrix24;
+      const folderId = bitrix?.largeUpload?.folderId;
+      if (bitrix === undefined || folderId === undefined) return undefined;
+      const portal = createBitrix24PortalClient({ webhookUrl: bitrix.webhookUrl });
+      return {
+        files: files.prices,
+        suppliers: pragmatikaPortsOf(ctx.ports.extra).suppliers,
+        disk: new BitrixMaterialsDisk(portal.client, folderId),
+        state: ctx.services.state,
+        clock: ctx.services.clock,
+        log: ctx.services.log,
+      };
+    },
   };
 }
 
@@ -1117,6 +1152,31 @@ function wireSupplierCards(
   };
 }
 
+/** Ящик info@ для руководителя закупок: за флагом; нет настройки или ящика - не подключается. */
+function infoMailSourceOf(ctx: Context): InfoMailSource | undefined {
+  const { project, services } = ctx;
+  const mail = ctx.config.mail;
+  const address = project.INFO_MAILBOX_ENRICH_ADDRESS;
+  const recipientThreadId = project.CRM_SUPPLIERS_REPORT_THREAD_ID;
+  if (project.SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED !== 'true') return undefined;
+  if (mail === undefined || address === undefined || recipientThreadId === undefined) {
+    services.log('mail_proposals_info_ignored', { reason: 'not_configured' });
+    return undefined;
+  }
+  const reader = createInfoMailReader({
+    server: mail.server,
+    mailboxes: mail.mailboxes,
+    address,
+    clock: services.clock,
+    logger: services.log,
+  });
+  if (reader === undefined) {
+    services.log('mail_proposals_info_ignored', { reason: 'mailbox_not_found' });
+    return undefined;
+  }
+  return { recipientThreadId, reader };
+}
+
 /** Обзор почты сотрудников: предложения завести карточки; нужна подключённая почта. */
 function wireMailProposals(
   ctx: Context,
@@ -1147,6 +1207,7 @@ function wireMailProposals(
     log: services.log,
     senderTrust: services.mailSenderTrust,
     autoEnrich: project.SUPPLIER_MAIL_PROPOSALS_AUTO_ENRICH_ENABLED === 'true',
+    infoMailbox: infoMailSourceOf(ctx),
   };
   orderCalc.mailProposals = deps;
   return {

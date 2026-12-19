@@ -594,7 +594,7 @@ describe('showMoreSuppliers: дополнение с сайтов и время 
     expect([...(asked[0] ?? [])].sort()).toEqual([...idsOf(page2)].sort());
     const number = page1.length + 1 + page2.findIndex((row) => row.unchecked === 'limit');
     expect(sentText(deps, sentBefore)).toContain(
-      `Не успели проверить в интернете (проверка прервана): №${number}.`,
+      `Не успели проверить в интернете (отведённое время вышло): №${number}.`,
     );
     expect((await entriesOf(deps)).slice(0, page1.length)).toEqual(page1);
   });

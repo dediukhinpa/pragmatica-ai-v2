@@ -10,6 +10,7 @@ import {
 import type { ToolContext } from '@business-ai/core';
 import { externalQueryProblem, mapPool } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
+import type { CriteriaFit } from '../../request-criteria';
 import { failureFields, withTimeout } from './web-enrichment';
 
 /**
@@ -96,6 +97,12 @@ export interface GradedPriceRow {
    * (проверяющего нет, позиция пропущена) и `exact` означает лишь «проверять нечем».
    */
   checked?: true | undefined;
+  /**
+   * Сверка с критериями сотрудника (цвет, объём): `confirmed` - названы и совпали, `unknown` -
+   * не названы в строке, `conflict` - названо другое. Порядок показа: точность по критериям
+   * раньше цены (жалобы 1, 2, 18.12).
+   */
+  fit?: CriteriaFit | undefined;
   /**
    * Проверка была нужна, но не удалась: пачка не ответила и после повтора и деления (или не
    * вошла в предел пачек). Такая строка - не «тот же товар» и не цена: показывать её нельзя,

@@ -1,0 +1,302 @@
+import type { RequestCriteria } from './kit/domain/models';
+import { kindMarkerFamilies, type KindMarkerFamily } from './kit/domain/request-supply-kind';
+import { extractRequestCriteria } from './request-criteria';
+
+/**
+ * Основания заявки в словах сотрудника (жалобы 1, 2, 10а, решение 07.12 п.2: вид запроса - по
+ * запросу сотрудника). Модель дописывала в требования «изготовление под заказ, нанесение
+ * логотипа, stock и contract», которых сотрудник не писал, и подбор уходил в контрактную
+ * продукцию. Код оставляет признак вида (контракт, нанесение, технология) только если его
+ * семейство названо в словах сотрудника: во всех его сообщениях треда или прочитанных файлах.
+ * Нет текста сообщений - проверять нечем, ничего не убираем.
+ */
+
+/** Сколько последних сообщений просматривается при поиске критериев позиции. */
+export const EMPLOYEE_MESSAGES_FOR_CRITERIA = 12;
+
+/** Внутренние слова разбора («stock», «contract») - не речь сотрудника. */
+const INTERNAL_KIND_WORDS = /(?<![\p{L}])(?:stock|contract)(?![\p{L}])/giu;
+/** Части требований: по запятой, точке с запятой и точке, но не внутри числа («0,7 л»). */
+const FRAGMENT_SPLIT = /\s*(?:;|(?<!\d),|,(?!\d)|(?<!\d)\.|\.(?!\d))\s*/u;
+
+/** Слова нанесения (широко: и слова самого сотрудника, и обороты модели). */
+const BRANDING_WORD =
+  String.raw`(?:нанес|нанос|логотип|лого|брендир|персонал|персониф|гравир|печат|вышив|тиснен|` +
+  String.raw`символик|принт|шелкограф|сублимац|тампо|деколь|флок)\p{L}*`;
+/** Слова изготовления под заказ. */
+const CONTRACT_WORD =
+  String.raw`(?:изготов|под\s+заказ|по\s+(?:нашему\s+)?(?:тз|техзадани)|пошив|отшив|` +
+  String.raw`контрактн|индивидуальн\p{L}*\s+(?:дизайн|форм)|нестандартн\p{L}*\s+(?:дизайн|форм))` +
+  String.raw`\p{L}*`;
+/** Предлог перед словом признака уходит вместе с ним. */
+const LEAD_PREPOSITION = String.raw`(?:(?:с|со|для|на|и|или)\s+)?`;
+const FAMILY_WORDS: Readonly<Record<KindMarkerFamily, RegExp>> = {
+  branding: new RegExp(
+    String.raw`${LEAD_PREPOSITION}(?<!\p{L})${BRANDING_WORD}(?:\s+${BRANDING_WORD})*`,
+    'giu',
+  ),
+  contract: new RegExp(String.raw`${LEAD_PREPOSITION}(?<!\p{L})${CONTRACT_WORD}`, 'giu'),
+};
+/** Отрицание нанесения: «без логотипа» признак не подтверждает. */
+const NEGATION = /(?<!\p{L})(?:без|кроме)\s+(?:\p{L}+\s+)?\p{L}+/giu;
+
+/** Что осталось от фрагмента после вырезания: хвостовые союзы и пустые скобки убираются. */
+function tidy(text: string): string {
+  return text
+    .replace(/\(\s*\)/gu, ' ')
+    .replace(/(?:\s+(?:с\s+возможностью|или|и|с|со|для|на|под))+\s*$/giu, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
+/** Семейства признаков в словах сотрудника: строгие правила вида и широкие слова. */
+function employeeFamiliesOf(text: string): Set<KindMarkerFamily> {
+  const found = kindMarkerFamilies(text);
+  const lowered = text.toLowerCase().replaceAll('ё', 'е').replace(NEGATION, ' ');
+  for (const family of ['branding', 'contract'] as const) {
+    FAMILY_WORDS[family].lastIndex = 0;
+    if (FAMILY_WORDS[family].test(lowered)) found.add(family);
+  }
+  return found;
+}
+
+/**
+ * Фрагмент без слов признаков, которых сотрудник не называл (по семействам: «с логотипом»
+ * подтверждает «нанесение логотипа»). Вырезаются только эти слова, остальное остаётся
+ * («нанесение логотипа 1 цвет» -> «1 цвет»); ничего не осталось - пусто.
+ */
+function strippedFragment(fragment: string, said: ReadonlySet<KindMarkerFamily>): string {
+  let result = fragment.replace(INTERNAL_KIND_WORDS, ' ');
+  const own = kindMarkerFamilies(result);
+  for (const family of ['branding', 'contract'] as const) {
+    if (!own.has(family) || said.has(family)) continue;
+    result = result.replace(FAMILY_WORDS[family], ' ');
+  }
+  return tidy(result);
+}
+
+/** Требования без слов признаков вида, которых сотрудник не называл. */
+export function kindGroundedText(text: string, employeeText: string): string {
+  if (employeeText.trim() === '') return text;
+  const said = employeeFamiliesOf(employeeText);
+  return text
+    .split(FRAGMENT_SPLIT)
+    .map((part) => strippedFragment(part, said))
+    .filter((part) => part !== '')
+    .join(', ');
+}
+
+/** Оборот названия «с …», «под …» - отделяется от товара. */
+const NAME_TAIL = /\s(?:с|со|под|для|без)\s/u;
+
+/** Название позиции без оборота с признаком вида, которого сотрудник не называл. */
+export function kindGroundedName(name: string, employeeText: string): string {
+  if (employeeText.trim() === '') return name;
+  const match = NAME_TAIL.exec(name);
+  if (match === null) return name;
+  const head = name.slice(0, match.index).trim();
+  const tail = name.slice(match.index);
+  const said = employeeFamiliesOf(employeeText);
+  const kept = strippedFragment(tail, said);
+  return head === '' || kept === tidy(tail) ? name : head;
+}
+
+/** Слова короче этого - не основа названия позиции. */
+const STEM_MIN_WORD = 4;
+/** Длина начала слова для поиска позиции в сообщении. */
+const STEM_LENGTH = 5;
+/** Сообщение короче стольких слов - ответ на вопрос бота, не источник критериев. */
+const MIN_REQUEST_WORDS = 4;
+
+function wordsOf(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/ё/gu, 'е')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word !== '');
+}
+
+/** Основы значимых слов названия позиции. */
+function stemsOf(name: string): string[] {
+  return wordsOf(name)
+    .filter((word) => word.length >= STEM_MIN_WORD)
+    .map((word) => word.slice(0, STEM_LENGTH));
+}
+
+/** Сообщение называет позицию (хотя бы одно значимое слово названия). */
+function mentions(message: string, stems: readonly string[]): boolean {
+  const words = wordsOf(message);
+  return stems.some((stem) => words.some((word) => word.startsWith(stem)));
+}
+
+/** Конец предложения; точка внутри числа («0.7 л») предложение не заканчивает. */
+const SENTENCE_END = /(?:[;!?\n]|(?<!\d)\.|\.(?!\d))/u;
+/** Части перечня внутри предложения: запятая вне числа и союз «и». */
+const CLAUSE_SPLIT = /(?:(?<!\d),|,(?!\d)|\s+и\s+)/u;
+
+/** Какая из позиций названа в тексте: первая по порядку; нет - `undefined`. */
+function itemMentioned(text: string, stems: ReadonlyArray<readonly string[]>): number | undefined {
+  const at = stems.findIndex((own) => own.length > 0 && mentions(text, own));
+  return at < 0 ? undefined : at;
+}
+
+/**
+ * Критерии позиции из слов сотрудника: берётся последнее сообщение, называющее позицию (при
+ * одной позиции - последнее содержательное). При нескольких позициях предложение делится на
+ * части по запятой и «и»: часть относится к позиции, названной в ней, а часть без названия
+ * (признаки «500 мл, красные») - к ближайшей названной слева. Город относится ко всей заявке.
+ */
+export function criteriaForItem(
+  itemName: string,
+  allNames: readonly string[],
+  messages: readonly string[],
+): RequestCriteria | undefined {
+  const stems = stemsOf(itemName);
+  const pool = [...messages].reverse();
+  const named = pool.find((message) => mentions(message, stems));
+  const lastRequest =
+    allNames.length === 1
+      ? pool.find((text) => wordsOf(text).length >= MIN_REQUEST_WORDS)
+      : undefined;
+  const message = named ?? lastRequest;
+  if (message === undefined) return undefined;
+  if (allNames.length === 1) return extractRequestCriteria(message);
+  const all = allNames.map(stemsOf);
+  const mine = Math.max(0, allNames.indexOf(itemName));
+  const parts: string[] = [];
+  for (const sentence of message.split(SENTENCE_END)) {
+    let current: number | undefined;
+    for (const clause of sentence.split(CLAUSE_SPLIT)) {
+      current = itemMentioned(clause, all) ?? current;
+      if (current === mine) parts.push(clause);
+    }
+  }
+  const own = extractRequestCriteria(parts.join(' '));
+  const city = extractRequestCriteria(message)?.city;
+  const merged: RequestCriteria = { ...(own ?? {}), ...(city === undefined ? {} : { city }) };
+  return Object.keys(merged).length === 0 ? undefined : merged;
+}
+
+/** Длина начала слова при сверке требований со словами сотрудника. */
+const SUPPORT_STEM = 4;
+/** Фрагмент без единого значимого слова (числа, единицы) не проверяется по словам. */
+const SUPPORT_MIN_WORD = 4;
+
+/** Слово числительного: количество можно назвать словами («двести штук»). */
+const NUMERAL_WORD = new RegExp(
+  String.raw`(?<!\p{L})(?:сто|двест\p{L}*|трист\p{L}*|пятьсот|тысяч\p{L}*|тыс|десят\p{L}*|` +
+    String.raw`пятьдесят|сорок|штук)(?!\p{L})`,
+  'iu',
+);
+
+/** Числа, названные цифрами («1 000», «200»). */
+function numbersIn(text: string): Set<number> {
+  const found = new Set<number>();
+  for (const match of text.matchAll(/(\d+(?:[ \u00a0]\d{3})*(?:[.,]\d+)?)\s*(тыс\p{L}*|млн)?/gu)) {
+    const value = Number((match[1] ?? '').replace(/[ \u00a0]/gu, '').replace(',', '.'));
+    found.add(match[2] === undefined ? value : value * (match[2] === 'млн' ? 1e6 : 1e3));
+  }
+  return found;
+}
+
+/**
+ * Количество без опоры в словах сотрудника не сохраняется: модель подставляла 1, когда тираж
+ * не называли (ревью живых прогонов 18.12). Нет текста сотрудника - проверять нечем, оставляем.
+ */
+export function withoutUnsaidQuantity<T extends { quantity?: number | undefined }>(
+  item: T,
+  employeeText: string,
+): T {
+  if (item.quantity === undefined || employeeText.trim() === '') return item;
+  if (numbersIn(employeeText).has(item.quantity) || NUMERAL_WORD.test(employeeText)) return item;
+  const { quantity: _unsaid, ...rest } = item;
+  return rest as T;
+}
+
+/**
+ * Требования без фрагментов, в которых нет ни одного слова сотрудника («двойные стенки»,
+ * «нержавеющая сталь», «без логотипа и нанесения», когда он этого не писал). Общее правило без
+ * списка товаров: фрагмент остаётся, если его значимое слово (по началу в 4 буквы) есть в речи
+ * сотрудника; фрагмент из одних чисел и единиц остаётся. Граница: фрагмент, где есть хоть одно
+ * сказанное слово, остаётся целиком; синонимы сотрудника («стальная» вместо «металлическая»)
+ * не распознаются и вырезаются.
+ */
+export function employeeGroundedText(text: string, employeeText: string): string {
+  if (employeeText.trim() === '') return text;
+  const said = wordsOf(employeeText);
+  const saidAnchors = anchorsOf(employeeText);
+  return text
+    .split(FRAGMENT_SPLIT)
+    .filter((part) => {
+      // Опорное значение (количество с единицей, размер, формат, критерий) подтверждает фрагмент
+      // при любом названии поля: «0,7 л» -> «объём 700 мл», «XL» -> «размер: XL».
+      if ([...anchorsOf(part)].some((anchor) => saidAnchors.has(anchor))) return true;
+      const words = wordsOf(part).filter((word) => word.length >= SUPPORT_MIN_WORD);
+      if (words.length === 0) return part.trim() !== '' && anchorsOf(part).size === 0;
+      return words.some((word) => {
+        const stem = word.slice(0, SUPPORT_STEM);
+        return said.some((own) => own.startsWith(stem));
+      });
+    })
+    .join(', ');
+}
+
+/** Единицы одной величины: приводятся к меньшей (л и мл - мл, кг и г - г, см и мм - мм). */
+const UNIT_FACTORS: ReadonlyArray<readonly [RegExp, string, number]> = [
+  [/^(?:мл|миллилитр\p{L}*)$/u, 'v', 1],
+  [/^(?:л|литр\p{L}*)$/u, 'v', 1000],
+  [/^(?:г|гр|грамм\p{L}*)$/u, 'm', 1],
+  [/^(?:кг|килограмм\p{L}*)$/u, 'm', 1000],
+  [/^мм$/u, 'l', 1],
+  [/^см$/u, 'l', 10],
+  [/^м$/u, 'l', 1000],
+];
+/** Множители числа: «тыс», «млн». */
+const MULTIPLIERS: ReadonlyArray<readonly [RegExp, number]> = [
+  [/^(?:тыс|тысяч\p{L}*|к)$/u, 1000],
+  [/^(?:млн|миллион\p{L}*)$/u, 1000000],
+];
+/** Кириллица, похожая на латиницу: «М» и «M» в размере - одно и то же. */
+const HOMOGLYPHS: Readonly<Record<string, string>> = {
+  а: 'a', в: 'b', е: 'e', к: 'k', м: 'm', н: 'h', о: 'o', р: 'p', с: 'c', т: 't', х: 'x',
+};
+/** Короткий значимый токен: размер одежды (S, XL, 2XL), формат (A4) или цифро-буквенный код. */
+const SIZE_TOKEN = /^(?:\d?x{0,3}[sml]|\d?xl|[a-z]\d{1,2}|\d{1,3}[a-z]{1,2})$/u;
+
+function latinOf(word: string): string {
+  return [...word].map((char) => HOMOGLYPHS[char] ?? char).join('');
+}
+
+/**
+ * Опорные значения текста: числа (с единицей - в общих единицах величины), короткие токены
+ * размеров и форматов, значения критериев (цвет, объём, бюджет, город).
+ */
+function anchorsOf(text: string): Set<string> {
+  const anchors = new Set<string>();
+  const lowered = text.toLowerCase().replaceAll('ё', 'е');
+  for (const match of lowered.matchAll(/(\d+(?:[ \u00a0]\d{3})*(?:[.,]\d+)?)\s*(\p{L}*)/gu)) {
+    const amount = Number((match[1] ?? '').replace(/[ \u00a0]/gu, '').replace(',', '.'));
+    if (!Number.isFinite(amount)) continue;
+    // «500 тыс» - это 500000, а не 500: множитель меняет число, голое «500» не опора.
+    const multiplier = MULTIPLIERS.find(([pattern]) => pattern.test(match[2] ?? ''));
+    if (multiplier !== undefined) {
+      anchors.add(`n:${amount * multiplier[1]}`);
+      continue;
+    }
+    anchors.add(`n:${amount}`);
+    const unit = UNIT_FACTORS.find(([pattern]) => pattern.test(match[2] ?? ''));
+    if (unit !== undefined) anchors.add(`${unit[1]}:${Math.round(amount * unit[2])}`);
+  }
+  for (const word of wordsOf(text)) {
+    const latin = latinOf(word);
+    if (latin.length <= 4 && SIZE_TOKEN.test(latin) && !/^\d+$/u.test(latin)) {
+      anchors.add(`t:${latin}`);
+    }
+  }
+  const criteria = extractRequestCriteria(text);
+  for (const color of criteria?.colors ?? []) anchors.add(`c:${color}`);
+  for (const volume of criteria?.volumesMl ?? []) anchors.add(`v:${volume}`);
+  if (criteria?.maxPrice !== undefined) anchors.add(`n:${criteria.maxPrice}`);
+  if (criteria?.city !== undefined) anchors.add(`g:${criteria.city}`);
+  return anchors;
+}

@@ -30,6 +30,18 @@ export const REQUEST_ITEM_SEARCH_QUERY_MAX_CHARS = 80;
 /** Предел длины требований к позиции: свойства товара, а не пересказ задачи; лишнее обрезается. */
 export const REQUEST_ITEM_REQUIREMENTS_MAX_CHARS = 500;
 
+/** Критерии позиции из слов сотрудника (см. `request-criteria.ts`). */
+export interface RequestCriteria {
+  /** Цвета в канонической форме («чёрный»). */
+  colors?: string[] | undefined;
+  /** Объёмы в миллилитрах. */
+  volumesMl?: number[] | undefined;
+  /** Бюджет: цена за единицу не выше, в рублях. */
+  maxPrice?: number | undefined;
+  /** Город, как он назван в справочнике («Челябинск»). */
+  city?: string | undefined;
+}
+
 /** Позиция заявки на расчёт. */
 export interface RequestItem {
   name: string;
@@ -49,7 +61,18 @@ export interface RequestItem {
    * Старые заявки поля не имеют - тогда шаги работают по названию.
    */
   requirements?: string | undefined;
+  /**
+   * Критерии из слов сотрудника (цвет, объём, бюджет, город): их извлекает код при приёме
+   * заявки (`extractRequestCriteria`), а не модель. Решают отбор и порядок строк прайса.
+   */
+  criteria?: RequestCriteria | undefined;
 }
+const requestCriteriaSchema: z.ZodType<RequestCriteria, z.ZodTypeDef, unknown> = z.object({
+  colors: z.array(z.string().min(1)).max(5).optional(),
+  volumesMl: z.array(z.number().positive()).max(5).optional(),
+  maxPrice: z.number().positive().optional(),
+  city: z.string().min(1).max(100).optional(),
+});
 const requestItemSchema: z.ZodType<RequestItem, z.ZodTypeDef, unknown> = z.object({
   name: z.string().min(1),
   sku: z.string().min(1).optional(),
@@ -60,6 +83,7 @@ const requestItemSchema: z.ZodType<RequestItem, z.ZodTypeDef, unknown> = z.objec
     .max(REQUEST_ITEM_SEARCH_QUERIES_MAX)
     .optional(),
   requirements: z.string().min(1).max(REQUEST_ITEM_REQUIREMENTS_MAX_CHARS).optional(),
+  criteria: requestCriteriaSchema.optional(),
 });
 
 /** Заявка на расчёт. */

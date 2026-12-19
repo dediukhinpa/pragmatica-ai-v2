@@ -1,0 +1,13 @@
+--- tests/application/agents/prices-null-rows-history.test.ts
++++ tests/application/agents/prices-null-rows-history.test.ts
+@@ -22,8 +22,8 @@
+ const MTIME = 1_000;
+ const COLUMNS = { name: 0, price: 1 };
+ const SUPPLIER = 'sup-mida';
+-const BAGS = 'Mida/сумки.csv';
+-const SACKS = 'Mida/мешки.csv';
++const BAGS = 'Mida Vaneri/сумки.csv';
++const SACKS = 'Mida Vaneri/мешки.csv';
+ 
+ const diskCtx = (path: string): ToolContext =>
+   createToolContext({

@@ -24,6 +24,7 @@ import { auditChatAttachments, CHAT_ATTACHMENTS_PURGE_ACTION } from './assembly/
 import type { PragmatikaConfig } from './config';
 import { runCrmSuppliersNightly } from './crm-suppliers-nightly';
 import { runSupplierAutoEnrichTick } from './supplier-auto-enrich';
+import { PORTFOLIO_MAX_UPLOADS_PER_TICK, runPortfolioSync } from './portfolio-disk-sync';
 import { pragmatikaRuntime } from './runtime';
 import { THREAD_HEALTH_DUTY, runThreadHealthDuty } from './thread-health';
 import { PRICE_DISK_SYNC_TIME_ZONE, priceDiskSyncAt } from './price-disk-schedule';
@@ -66,6 +67,9 @@ export const SUPPLIER_MAIL_PROPOSALS_TICK_INTERVAL_MS = HOUR_MS;
  * в ночные часы, остальные тики ничего не читают.
  */
 export const SUPPLIER_AUTO_ENRICH_JOB = 'suppliers.auto-enrich';
+/** Презентации с диска К в портфолио карточек (за флагом `PORTFOLIO_DISK_SYNC_ENABLED`). */
+export const PORTFOLIO_DISK_SYNC_JOB = 'suppliers.portfolio-disk-sync';
+export const PORTFOLIO_DISK_SYNC_TICK_INTERVAL_MS = 6 * HOUR_MS;
 /** Как часто тикает задача: тик работает до 12 минут, между тиками очередь свободна. */
 export const SUPPLIER_AUTO_ENRICH_TICK_INTERVAL_MS = HOUR_MS / 2;
 
@@ -403,6 +407,22 @@ function supplierCrmSyncHandler(options: DefaultJobsOptions): JobHandler {
   };
 }
 
+/** Тик переноса презентаций в портфолио; в журнал - только числа. */
+function portfolioDiskSyncHandler(options: DefaultJobsOptions): JobHandler {
+  return async () => {
+    const deps = pragmatikaRuntime()?.portfolio?.build();
+    if (deps === undefined) return;
+    const result = await runPortfolioSync(deps, {
+      apply: true,
+      maxUploads: PORTFOLIO_MAX_UPLOADS_PER_TICK,
+    });
+    options.log?.('portfolio_disk_tick', {
+      uploaded: result.uploaded,
+      fieldWritten: result.fieldWritten,
+    });
+  };
+}
+
 /**
  * Ночное дообогащение поставщиков. Флаг выключен - ничего не делает и базу не читает. В журнал
  * идут только числа; вне ночных часов тик молчит.
@@ -469,5 +489,11 @@ export const PROJECT_SCHEDULES: readonly ProjectSchedule[] = [
     handler: supplierAutoEnrichHandler,
     repeat: { everyMs: SUPPLIER_AUTO_ENRICH_TICK_INTERVAL_MS },
     enabled: (config) => projectOf(config).SUPPLIER_AUTO_ENRICH_ENABLED === 'true',
+  },
+  {
+    name: PORTFOLIO_DISK_SYNC_JOB,
+    handler: portfolioDiskSyncHandler,
+    repeat: { everyMs: PORTFOLIO_DISK_SYNC_TICK_INTERVAL_MS },
+    enabled: (config) => projectOf(config).PORTFOLIO_DISK_SYNC_ENABLED === 'true',
   },
 ];

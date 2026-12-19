@@ -80,6 +80,19 @@ export function requiredPlaceOf(
   return undefined;
 }
 
+/** Требование места из критериев позиций (город, названный сотрудником). */
+function requiredFromCriteria(
+  request: PlaceRequestSource | null | undefined,
+): RequiredPlace | undefined {
+  for (const item of request?.items ?? []) {
+    const city = item.criteria?.city;
+    if (city === undefined) continue;
+    const parsed = parsePlaceRequest(city);
+    if (parsed.kind === 'target') return { target: parsed.target };
+  }
+  return undefined;
+}
+
 /** Всё, что шорт-лист знает о месте поставщика. */
 export interface EntryPlaceFacts {
   city?: string | undefined;
@@ -295,7 +308,12 @@ export function confirmedCount(
 
 /** Заявка для поиска требования места: названия и требования позиций. */
 export interface PlaceRequestSource {
-  items: ReadonlyArray<{ name: string; requirements?: string | undefined }>;
+  items: ReadonlyArray<{
+    name: string;
+    requirements?: string | undefined;
+    /** Город из слов сотрудника (критерии заявки): обязателен, решение владельца 18.12. */
+    criteria?: { city?: string | undefined } | undefined;
+  }>;
 }
 
 /** Локации шорт-листа и проверяемое место. */
@@ -326,7 +344,9 @@ export function shortlistPlaceOf(
     ...(request?.items ?? []).flatMap((item) => [item.name, item.requirements]),
     ...Object.values(fields ?? {}),
   ];
-  const required = requiredPlaceOf(texts);
+  // Жалоба 3 (18.12): «гравировка в Челябинске» без слова «только» - тоже требование: критерий
+  // из запроса всегда в приоритете, подтверждённые в городе идут первыми, остальные с пометкой.
+  const required = requiredPlaceOf(texts) ?? requiredFromCriteria(request);
   if (required === undefined) return { locations: [...parsedLocations] };
   const locations = parsedLocations.length > 0 ? [...parsedLocations] : [required.target.label];
   return { locations, required };

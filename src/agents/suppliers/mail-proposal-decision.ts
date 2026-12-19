@@ -240,7 +240,13 @@ async function createFromItem(
 ): Promise<ItemOutcome> {
   let mailbox;
   try {
-    mailbox = await deps.mailboxes.forEmployee(userId);
+    // Письмо info@ перечитывается тем же читателем, что и при просмотре, а не ящиком сотрудника.
+    if (item.mailSource === 'info') {
+      if (deps.infoMailbox === undefined) return { result: 'unavailable' };
+      mailbox = deps.infoMailbox.reader;
+    } else {
+      mailbox = await deps.mailboxes.forEmployee(userId);
+    }
   } catch (error) {
     if (isMailboxNotConnectedError(error)) return { result: 'unavailable' };
     throw error;

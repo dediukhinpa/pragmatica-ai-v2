@@ -74,6 +74,12 @@ import { confirmRowKinds } from './row-kind-confirm';
 import { keepRelatedRows, kindVerdict, sharesProductWord } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
 import { cardFit } from '../../product-phrase';
+import { withClarifiedCriteria } from './request-criteria-update';
+import {
+  CRITERIA_FIT_RANK,
+  rowCriteriaVerdict,
+  type RequestCriteria,
+} from '../../request-criteria';
 import { wordInLastReply } from '../../reply-grounding';
 import { rejectedCards } from '../../card-fit-check';
 import { isSuspiciousFileCard } from './suspicious-file-card';
@@ -129,6 +135,8 @@ interface SearchOutput {
   queryNote?: string | undefined;
   /** Ничего не найдено: в базе есть похожие категории - возможно опечатка (patch-178). */
   didYouMeanValues?: string[] | undefined;
+  /** Все цены выше бюджета сотрудника: показаны ближайшие, об этом надо сказать (ревью п.6). */
+  budgetNote?: string | undefined;
 }
 
 const searchOutputSchema = z.object({
@@ -141,6 +149,7 @@ const searchOutputSchema = z.object({
   searchedWords: z.string().optional(),
   queryNote: z.string().optional(),
   didYouMeanValues: z.array(z.string()).optional(),
+  budgetNote: z.string().optional(),
 });
 
 interface SearchInput {
@@ -209,6 +218,8 @@ const DOCUMENT_MATCH_WEIGHT = 0.25;
 const DOCUMENT_CANDIDATES_PER_QUERY = 5;
 /** Сколько поставщиков, найденных ТОЛЬКО по документам, попадает в результат (против шума). */
 const DOCUMENT_ONLY_MAX = 5;
+/** Сколько карточек берёт каждый запрос поиска по карточкам (до отбора по товару и оценке). */
+const CARD_SEARCH_LIMIT = 60;
 /** Сколько значимых слов одного запроса используется для поиска по карточкам. */
 const CARD_TOKENS_PER_QUERY = 4;
 
@@ -335,8 +346,14 @@ async function findCards(
   deps: OrderCalcDeps,
   query: string,
   shortQueries: readonly string[] = [],
-  limit: number = SOURCE_RESULT_LIMIT,
+  resultLimit: number = SOURCE_RESULT_LIMIT,
 ): Promise<Map<string, CardMatch>> {
+  // Жалоба 10в (18.12): `searchCards` отдаёт карточки по алфавиту, и предел 10 резал выдачу по
+  // букве названия, а не по близости (чужой предмет не попадал). Берём шире: лишнее отсекают
+  // `cardMatchesProduct` и `cardFit`. Поздней отсечки по оценке нет: все подошедшие карточки
+  // становятся кандидатами (число выросло, лишних отсекает проверка пригодности), а спорные
+  // сверх `CARD_FIT_MAX_PAIRS` остаются непроверенными.
+  const limit = Math.max(resultLimit, CARD_SEARCH_LIMIT);
   const calls: Array<Promise<SupplierCard[]>> = [deps.suppliers.searchCards({ query, limit })];
   for (const token of cardTokens(query)) {
     calls.push(deps.suppliers.searchCards({ category: token, wordStart: true, limit }));
@@ -547,6 +564,59 @@ function gradeRank(grade: GradedPriceRow['grade']): number {
   return grade === 'exact' ? 0 : 1;
 }
 
+/** Место по критериям сотрудника: подтверждённые раньше неизвестных и несовпавших. */
+function fitRank({ fit }: GradedPriceRow): number {
+  return fit === undefined ? 0 : CRITERIA_FIT_RANK[fit];
+}
+
+/** Сколько ближайших по цене строк остаётся, когда все дороже бюджета. */
+const OVER_BUDGET_KEPT = 5;
+
+/** Самая низкая цена строки: основная и ступени тиража (бюджет сравнивается с ней). */
+function lowestPriceOf(row: GradedPriceRow['row']): number {
+  return Math.min(row.price, ...(row.priceTiers ?? []).map((tier) => tier.price));
+}
+
+/** Строки с пометкой по критериям сотрудника и признак «все дороже бюджета». */
+interface CriteriaApplied {
+  rows: GradedPriceRow[];
+  allOverBudget: boolean;
+}
+
+/**
+ * Пометка строк по критериям сотрудника (цвет, объём, бюджет). Дороже бюджета - строка не берётся
+ * (жалоба 2); если дороже все, молча не прячем: остаются ближайшие по цене с пометкой «дороже
+ * бюджета N ₽» (ревью 18.12, п.6).
+ */
+function withCriteria(
+  criteria: RequestCriteria | undefined,
+  rows: readonly GradedPriceRow[],
+): CriteriaApplied {
+  if (criteria === undefined) return { rows: [...rows], allOverBudget: false };
+  const judged = rows.map((entry) => ({
+    entry,
+    verdict: rowCriteriaVerdict(criteria, { ...entry.row, price: lowestPriceOf(entry.row) }),
+  }));
+  const within = judged.filter(({ verdict }) => !verdict.overBudget);
+  const allOverBudget = within.length === 0 && judged.length > 0;
+  const kept = allOverBudget
+    ? [...judged]
+        .sort((a, b) => lowestPriceOf(a.entry.row) - lowestPriceOf(b.entry.row))
+        .slice(0, OVER_BUDGET_KEPT)
+    : within;
+  const result = kept.map(({ entry, verdict }): GradedPriceRow => {
+    const budgetNote = allOverBudget ? `дороже бюджета ${criteria.maxPrice} ₽` : undefined;
+    if (verdict.fit === 'confirmed' && budgetNote === undefined) {
+      return { ...entry, fit: 'confirmed' };
+    }
+    // Строка без названного цвета или объёма не «тот же товар»: идёт ниже подтверждённых как
+    // «похожий» с пометкой, что уточнить (жалоба 1: «любые цвет и объём» выдавались как точные).
+    const reason = [entry.reason, verdict.note, budgetNote].filter(Boolean).join('; ');
+    return { ...entry, grade: 'analog', fit: allOverBudget ? 'conflict' : verdict.fit, reason };
+  });
+  return { rows: result, allOverBudget };
+}
+
 /**
  * Лучшая строка каждого поставщика в каждой валюте: по оценке (`exact` раньше `analog`), затем
  * дешевле; при равенстве - выше в выдаче. Прежнее «самая дешёвая из подходящих» ставило на
@@ -566,7 +636,10 @@ function bestPerSupplier(rows: readonly GradedPriceRow[], limit: number): Graded
     if (
       current === undefined ||
       gradeRank(graded.grade) < gradeRank(current.grade) ||
-      (graded.grade === current.grade && graded.row.price < current.row.price)
+      (graded.grade === current.grade && fitRank(graded) < fitRank(current)) ||
+      (graded.grade === current.grade &&
+        fitRank(graded) === fitRank(current) &&
+        graded.row.price < current.row.price)
     ) {
       best.set(key, graded);
     }
@@ -585,6 +658,9 @@ function bestPerSupplier(rows: readonly GradedPriceRow[], limit: number): Graded
     list.sort(
       (a, b) =>
         gradeRank(a.grade) - gradeRank(b.grade) ||
+        // Жалоба 1/2: сначала точность по критериям, потом цена («10 самых дешёвых» ставили
+        // выше строки с чужим цветом и объёмом).
+        fitRank(a) - fitRank(b) ||
         unknownMaterialRank(a) - unknownMaterialRank(b) ||
         a.row.price - b.row.price ||
         compareIds(a.row.supplierId, b.row.supplierId),
@@ -882,6 +958,22 @@ function requirementsForItem(request: PurchaseRequest, name: string): string | u
   return requirementsForModel(item?.requirements);
 }
 
+/**
+ * Критерии позиции по запросу поиска. Запрос совпадает с названием позиции - её критерии. Свой
+ * запрос модели («термокружка 700 мл чёрная») ищет позицию по общему слову-товару; позиция одна
+ * - её критерии; несколько подходящих - критерии не применяются (ревью 18.12, п.2).
+ */
+function criteriaForItemName(request: PurchaseRequest, name: string): RequestCriteria | undefined {
+  const wanted = name.trim().toLowerCase();
+  const exact = request.items.find((entry) => entry.name.trim().toLowerCase() === wanted);
+  if (exact !== undefined) return exact.criteria;
+  if (request.items.length === 1) return request.items[0]?.criteria;
+  const related = request.items.filter(
+    (item) => sharesProductWord(item.name, name) || sharesProductWord(name, item.name),
+  );
+  return related.length === 1 ? related[0]?.criteria : undefined;
+}
+
 /** Запросы поиска: переданный агентом либо названия позиций заявки. */
 function queriesOf(request: PurchaseRequest, input: SearchInput): string[] {
   const names = request.items.map((item) => item.name);
@@ -893,6 +985,25 @@ function queriesOf(request: PurchaseRequest, input: SearchInput): string[] {
         : [input.query];
   // Пустой запрос совпал бы со всем прайсом и записал в кандидаты всех поставщиков (R4-ALG-5).
   return queries.filter((query) => query.trim() !== '');
+}
+
+/** Сколько знаков начала названия города проверяем: «Челябинск» ~ «в Челябинске». */
+const CITY_STEM_LENGTH = 6;
+
+/**
+ * Город сотрудника - в каждый веб-запрос (жалоба 3, 18.12): модель его не передавала, и из
+ * интернета приходили не из этого города. Город из справочника, ПДн в нём нет.
+ */
+function withRequestCity(request: PurchaseRequest, queries: readonly string[]): string[] {
+  const city = request.items.find((item) => item.criteria?.city !== undefined)?.criteria?.city;
+  if (city === undefined) return [...queries];
+  const stem = city.toLowerCase().replaceAll('ё', 'е').slice(0, CITY_STEM_LENGTH);
+  return queries.map((query) => {
+    if (query.toLowerCase().replaceAll('ё', 'е').includes(stem)) return query;
+    const withCity = `${query} ${city}`;
+    // Предел длины запроса во внешний сервис (120 знаков): длинный запрос остаётся как был.
+    return externalQueryProblem(withCity) === null ? withCity : query;
+  });
 }
 
 /**
@@ -917,14 +1028,17 @@ async function externalQueriesOf(
         'Запрос во внешний поиск должен совпадать с названием позиции заявки.',
       );
     }
-    return [input.query];
+    return withRequestCity(request, [input.query]);
   }
   // Запросы строит модель по заявке и полям формы, код их проверил (ТЗ, разд. 3). Нет
   // составителя, сбой или ни один запрос не прошёл проверку - прежние названия позиций.
   const planned = await planWebQueries(deps, request, signal);
-  if (planned !== null) return planned;
+  if (planned !== null) return withRequestCity(request, planned);
   const names = request.items.map((item) => item.name);
-  return names.filter((name) => externalQueryProblem(name) === null);
+  return withRequestCity(
+    request,
+    names.filter((name) => externalQueryProblem(name) === null),
+  );
 }
 
 /** Оценка по месту в выдаче: первый результат = 1, дальше убывает. */
@@ -976,7 +1090,7 @@ function assertQueryFitsRequest(request: PurchaseRequest, query: string): void {
 async function loadRequest(deps: OrderCalcDeps, requestId: string): Promise<PurchaseRequest> {
   const request = await deps.requests.get(requestId);
   if (request === null) throw new DomainError('not_found', `Заявка ${requestId} не найдена.`);
-  return request;
+  return withClarifiedCriteria(deps, request);
 }
 
 /**
@@ -1111,6 +1225,7 @@ export const knowledgeSearch = {
       priceSuppliers: 0,
       priceKept: 0,
       shortQueries: 0,
+      budgetNote: undefined as string | undefined,
     };
     const resultLimit = options.resultLimit ?? SOURCE_RESULT_LIMIT;
     const hints = new Map<string, string>();
@@ -1277,9 +1392,23 @@ export const knowledgeSearch = {
             return [entry];
           });
         });
+        // Критерии сотрудника (цвет, объём, бюджет): строка с другим или неназванным признаком
+        // идёт ниже подтверждённых, дороже бюджета - не берётся.
+        const criteriaApplied = sameMaterial.map((graded, index) =>
+          withCriteria(criteriaForItemName(request, perQuery[index]?.query ?? ''), graded),
+        );
+        const byCriteria = criteriaApplied.map((applied) => applied.rows);
+        const overBudget = criteriaApplied.some((applied) => applied.allOverBudget);
+        const budget = request.items.find((item) => item.criteria?.maxPrice !== undefined)
+          ?.criteria?.maxPrice;
+        if (overBudget && budget !== undefined) {
+          stages.budgetNote =
+            `Все найденные цены выше бюджета ${budget} ₽: показаны ближайшие по цене с пометкой ` +
+            '«дороже бюджета». Скажи об этом сотруднику.';
+        }
         const settled = perQuery.map((found, index) => ({
           ...found,
-          ...settlePrices(found.priceSearch, sameMaterial[index] ?? [], resultLimit),
+          ...settlePrices(found.priceSearch, byCriteria[index] ?? [], resultLimit),
           cards: new Map(
             [...withoutRejected(found.cards, rejected[index] ?? new Set<string>())].filter(
               ([, { card }]) =>
@@ -1291,7 +1420,7 @@ export const knowledgeSearch = {
                 ),
             ),
           ),
-          articles: articleRowsOf(found.query, found.priceSearch, sameMaterial[index] ?? []),
+          articles: articleRowsOf(found.query, found.priceSearch, byCriteria[index] ?? []),
         }));
         stages.cardsKept = new Set(settled.flatMap((found) => [...found.cards.keys()])).size;
         stages.priceKept = new Set(
@@ -1524,7 +1653,11 @@ export const knowledgeSearch = {
         candidates: output.found,
         onlySource: named ?? 'none',
       });
-      const noted = queryUse.ignored ? { ...output, queryNote: QUERY_NOT_USED_NOTE } : output;
+      const budgeted =
+        stages.budgetNote === undefined ? output : { ...output, budgetNote: stages.budgetNote };
+      const noted = queryUse.ignored
+        ? { ...budgeted, queryNote: QUERY_NOT_USED_NOTE }
+        : budgeted;
       return searchedWords === undefined ? noted : { ...noted, searchedWords };
     } finally {
       await telegram;

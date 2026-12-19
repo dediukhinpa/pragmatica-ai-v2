@@ -84,6 +84,8 @@ export const msgSchema = z.object({
 
 /** Кандидат: письмо о поставщике, который ещё не предложен. */
 const proposalCandidateSchema = z.object({
+  /** Письмо общего ящика info@ (читается через `infoMailbox`, а не ящик сотрудника). */
+  mailSource: z.literal('info').optional(),
   messageId: z.string().min(1),
   /** Название поставщика из письма (для показа сотруднику); после закрытия предложения пусто. */
   label: z.string(),
@@ -160,6 +162,23 @@ export type Proposal = z.infer<typeof proposalSchema>;
 
 const pointerSchema = z.object({ id: z.string().min(1) });
 
+/** Ключ состояния прохода по общему ящику info@ (вместо id сотрудника). */
+export const INFO_MAILBOX_STATE_KEY = 'source:info';
+
+/** Читатель ящика: адрес, страницы писем и письмо по id (то, что проход берёт у ящика). */
+export type MailReader = Pick<
+  Awaited<ReturnType<MailboxDirectory['forEmployee']>>,
+  'address' | 'fetchNew' | 'getMessage'
+>;
+
+/** Общий ящик info@ как источник предложений руководителю закупок. */
+export interface InfoMailSource {
+  /** Личный тред руководителя закупок (`CRM_SUPPLIERS_REPORT_THREAD_ID`). */
+  recipientThreadId: string;
+  /** Читатель ящика с `getMessage` (письма окна, а не только после подключения). */
+  reader: MailReader;
+}
+
 /** Зависимости обзора и ответа сотрудника. */
 export interface SupplierMailProposalsDeps {
   suppliers: SupplierRepository;
@@ -169,6 +188,8 @@ export interface SupplierMailProposalsDeps {
   classifier: SupplierMailClassifier;
   /** Каталог ящиков сотрудников (только чтение писем). */
   mailboxes: MailboxDirectory;
+  /** Ящик info@ для руководителя закупок; не задан - проход читает только ящики сотрудников. */
+  infoMailbox?: InfoMailSource | undefined;
   /** Канал чата: предложение уходит в тред сотрудника с ботом-адресатом. */
   chat: ChatChannel;
   /**

@@ -85,7 +85,11 @@ const OWNED_ROOT_FILES = [
   'file-timeouts.ts',
   // Связка с п.5 платформы (08.12): вложения-таблицы файлом на диске.
   'attachment-files.ts',
+  'reply-false-claims.ts',
   'reply-language.ts',
+  'reply-path-italic.ts',
+  'request-criteria.ts',
+  'request-intake-grounding.ts',
   'legacy-tool-texts.ts',
   'legacy-tools.ts',
   'chat-hooks.ts',
@@ -191,6 +195,11 @@ const OWNED_ROOT_FILES = [
   'supplier-identity.ts',
   // П.2 от 07.12: разовое проставление вида поставщика по данным базы.
   'supplier-kinds-backfill.ts',
+  // Разбор 18.12: презентации диска К в портфолио карточек (Диск Битрикс24).
+  'portfolio-disk.ts',
+  'portfolio-disk-sync.ts',
+  'info-mail-reader.ts',
+  'background-portfolio.ts',
   'supplier-kinds-backfill-cli.ts',
   // patch-143 Z6: вид карточек без вида при составлении шорт-листа.
   'shortlist-supplier-kinds.ts',

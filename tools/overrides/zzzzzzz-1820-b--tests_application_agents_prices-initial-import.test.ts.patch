@@ -1,0 +1,21 @@
+--- tests/application/agents/prices-initial-import.test.ts
++++ tests/application/agents/prices-initial-import.test.ts
+@@ -50,6 +50,9 @@
+   });
+ 
+   test('сводка уходит ответственному один раз, когда у всех файлов есть итог', async () => {
++    // «Скан» - карточка есть (по имени файла «скан» код после «нет» модели папку не берёт);
++    // «Ромашка» заводится по папке: в имени файла поставщика нет.
++    await deps.suppliers.upsert({ id: 's-scan', name: 'Скан' });
+     const written = 'Ромашка/прайс.csv';
+     const scan = 'Скан/прайс скан.csv';
+     put(written, 'Наименование,Цена\nБолт,10\nГайка,5');
+@@ -106,7 +109,7 @@
+     expect(summary).toContain('скан без текста');
+     expect(summary).toContain('прайс скан.csv');
+     expect(summary).toContain('«Ромашка»');
+-    expect(summary).toContain('У новых карточек (2) нужно уточнить тип и вид поставщика');
++    expect(summary).toContain('У новых карточек (1) нужно уточнить тип и вид поставщика');
+ 
+     // Повторный тик сводку не дублирует.
+     await runPriceDiskSync(deps, scheduler, INITIAL);

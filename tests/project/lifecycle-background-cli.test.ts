@@ -94,6 +94,7 @@ describe('диспетчер разовых команд', () => {
       'mail-trust-survey',
       'orders-digest-recipients',
       'orders-digest-switch',
+      'portfolio-disk-fill',
       'supplier-addresses-to-locations',
       'supplier-types-bitrix',
     ]);

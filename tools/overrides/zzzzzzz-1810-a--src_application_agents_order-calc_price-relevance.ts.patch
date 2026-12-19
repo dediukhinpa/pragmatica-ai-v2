@@ -1,0 +1,23 @@
+--- src/application/agents/order-calc/price-relevance.ts
++++ src/application/agents/order-calc/price-relevance.ts
+@@ -5,6 +5,7 @@
+ import type { ToolContext } from '@business-ai/core';
+ import { externalQueryProblem, mapPool } from '@business-ai/core';
+ import type { OrderCalcDeps } from './deps';
++import type { CriteriaFit } from '../../request-criteria';
+ import { failureFields, withTimeout } from './web-enrichment';
+ 
+ /**
+@@ -92,6 +93,12 @@
+    */
+   checked?: true | undefined;
+   /**
++   * Сверка с критериями сотрудника (цвет, объём): `confirmed` - названы и совпали, `unknown` -
++   * не названы в строке, `conflict` - названо другое. Порядок показа: точность по критериям
++   * раньше цены (жалобы 1, 2, 18.12).
++   */
++  fit?: CriteriaFit | undefined;
++  /**
+    * Проверка была нужна, но не удалась: пачка не ответила и после повтора и деления (или не
+    * вошла в предел пачек). Такая строка - не «тот же товар» и не цена: показывать её нельзя,
+    * поставщик идёт без строк с пометкой «товары не проверены» (patch-142, п.3). Оценка у неё
