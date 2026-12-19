@@ -398,6 +398,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Тема 4 этапа 151: акционное вложение письма пропущено при индексации.
   price_mail_promo_skipped: 'info',
   price_disk_supplier_failed: 'warning',
+  // Пометка «файла прайса нет на диске» (D9): итог прохода и сбой сверки источников.
+  price_source_state: 'info',
+  price_source_state_failed: 'warning',
   price_disk_ask_recipient_failed: 'warning',
   // Этап 155: координаты цен не сохранены, правка в исходном файле для импорта недоступна.
   price_source_cells_failed: 'warning',

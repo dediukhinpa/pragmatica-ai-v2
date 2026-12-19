@@ -2478,6 +2478,7 @@ measure() {
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
     -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
+    -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro" \
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
@@ -2991,6 +2992,7 @@ measure() {
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
     -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
+    -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro" \
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
@@ -3454,6 +3456,7 @@ MOUNTS=(
   -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro"
   -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro"
+  -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro"
   -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro"
   -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro"
   -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro"
@@ -3701,6 +3704,29 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
 - Нужны `BITRIX24_WEBHOOK_URL` (scope `disk`) и `BITRIX24_LARGE_UPLOAD_MODE=link` с папкой.
 - Дозаполнение: `docker exec pragmatika-app-1 bun run src/background-cli.ts portfolio-disk-fill`
   (сухой: поставщик, файл, размер) и с `--apply [--limit=N]`.
+
+## 5э. D9: пометка «файла прайса нет на диске» (миграция 032)
+
+- Миграция `db/app/032_price_items_source_state.sql` (откат `db/app/rollback/032_down.sql`):
+  столбец `price_items.source_state` (`deleted` / `archived` / NULL). Применять ДО выката образа:
+  выборки цен читают столбец. Применение на боевой - только по слову владельца.
+- Признак считает только ежедневный проход синхронизации диска (`runPriceDiskSync` ->
+  `src/agents/prices/price-source-state.ts`) после УСПЕШНОГО чтения списка файлов. Ничего не
+  меняется, если список пуст, диск не читался, корень (`produkciya`, `sait`, `zakupki`, `reestr`)
+  пропал или потерял больше половины файлов прошлого прохода; не дисковые источники (`mail:...`,
+  чат, строки без файла) не трогаются.
+- Состояния: на месте (признак снят), перенесён (путь обновил `relocateRenamedSources` по хэшу),
+  в архиве (хэш или имя файла найдены в папке «Архив...»), удалён (нет ни по пути, ни по хэшу
+  из ключа импорта и `prices:import-meta`, ни под другим именем). Есть похожий файл (та же папка
+  или карточка, общие значимые слова имени или общие позиции) - строки НЕ помечаются, пара
+  записывается в журнал: `workflow_state`, `prices:disk-sync` / `source-state`
+  (`unresolved[]`: файл, карточка, причина, кандидат).
+- Текст пометки - константы в `src/kit/domain/latest-price.ts` (`PRICE_SOURCE_DELETED_NOTE`,
+  `PRICE_SOURCE_ARCHIVED_NOTE`); код ставит её рядом с датой прайса в шорт-листе, Excel и ответе.
+  Модель пометку не получает (`src/shortlist-reason-model.ts`) и не пересказывает.
+- Проверка после первого прохода: `SELECT source_state, count(*) FROM price_items GROUP BY 1`;
+  журнал: `SELECT value FROM workflow_state WHERE namespace='prices:disk-sync' AND
+  key='source-state'`.
 
 ## 6. Известные хвосты
 

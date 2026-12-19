@@ -31,6 +31,7 @@ import { createAutoSupplierCard } from '../suppliers/draft-card';
 import type { Supplier } from '../../kit/domain/models';
 import type { SourceFileHash } from '../../kit/ports/repositories.owned';
 import { selectImportablePriceFiles } from './stale-price-files';
+import { refreshPriceSourceStates } from './price-source-state';
 
 /**
  * Синхронизация цен с диска (решение владельца 26.10.2026: диск - источник правды). Плановая
@@ -253,7 +254,11 @@ export async function runPriceDiskSync(
     return { status: 'baseline', enqueued: 0, deferred: 0 };
   }
   const changes = await deps.files.changesSince(stored.entries);
-  const moved = await relocateRenamedSources(deps);
+  const current = await deps.files.list();
+  const moved = await relocateRenamedSources(deps, current);
+  // Признак «файла прайса нет на диске»: только после успешного чтения диска, ошибка сверки
+  // проход не ломает (признак пересчитается в следующий).
+  await refreshSourceStates(deps, current, stored.entries);
   const touched = changes.filter((change) => change.kind !== 'removed').map((c) => c.entry);
   // То же содержимое уже было известно под другим путём: импорт и вопросы по нему уже были.
   const knownHashes = new Set(stored.entries.map((entry) => entry.hash));
@@ -341,9 +346,11 @@ export async function runPriceDiskSync(
  * строки не задваиваются); файл с несколькими путями одного содержимого переносится только при
  * однозначной паре.
  */
-async function relocateRenamedSources(deps: PricesDeps): Promise<number> {
+async function relocateRenamedSources(
+  deps: PricesDeps,
+  current: readonly FileEntry[],
+): Promise<number> {
   const prices = deps.prices;
-  const current = await deps.files.list();
   // Пустой список - скорее сбой диска, чем «все файлы исчезли».
   if (current.length === 0) return 0;
   const onDisk = new Set(current.map((entry) => entry.path));
@@ -367,6 +374,19 @@ async function relocateRenamedSources(deps: PricesDeps): Promise<number> {
     taken.add(target);
   }
   return moved;
+}
+
+/** Пересчитать признак источников; сбой сверки только в журнал (синхронизация цен важнее). */
+async function refreshSourceStates(
+  deps: PricesDeps,
+  current: readonly FileEntry[],
+  known: readonly FileEntry[],
+): Promise<void> {
+  try {
+    await refreshPriceSourceStates(deps, current, known);
+  } catch (error) {
+    deps.log?.('price_source_state_failed', { error: failureName(error) });
+  }
 }
 
 /** Файл тика с определённым кодом поставщиком. */

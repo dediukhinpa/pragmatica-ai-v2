@@ -330,6 +330,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/agents/prices/disk-sync-supplier.ts',
   'src/agents/prices/disk-sync-pending.ts',
   'src/agents/prices/price-disk-sync.ts',
+  'src/agents/prices/price-source-state.ts',
   'src/agents/suppliers/mail-proposal-decision.ts',
   'src/agents/suppliers/mail-proposals.ts',
   'src/assembly/site-budget-guard.ts',
