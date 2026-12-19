@@ -166,6 +166,26 @@ export class ProjectKnowledgeSearch implements KnowledgeSearch {
   }
 
   /**
+   * Источник (путь) документов: по нему обёртка закрытых папок («Поиск поставщика») отсеивает
+   * документы, чей id не говорит о папке. Документов без источника в результате нет.
+   */
+  async sourcesOf(documentIds: readonly string[]): Promise<Map<string, string>> {
+    const result = new Map<string, string>();
+    if (documentIds.length === 0) return result;
+    const rows = await this.db.query(
+      `SELECT DISTINCT document_id, source
+       FROM knowledge_chunks
+       WHERE document_id IN (SELECT jsonb_array_elements_text($1::jsonb))
+         AND source IS NOT NULL`,
+      [JSON.stringify(documentIds)],
+    );
+    for (const row of rows as unknown as SourceRow[]) {
+      if (row.source !== null) result.set(row.document_id, row.source);
+    }
+    return result;
+  }
+
+  /**
    * Поставщик документа: только документы с ОДНОЗНАЧНОЙ привязкой (все фрагменты одного
    * поставщика); остальные в результате отсутствуют.
    */

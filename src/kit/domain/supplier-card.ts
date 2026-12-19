@@ -8,7 +8,7 @@ import {
   prepareSupplierForWrite,
   REQUISITE_LABELS,
 } from './requisites';
-import { normalizeSupplierName } from './shortlist';
+import { normalizeSupplierName, supplierNameKeys } from './shortlist';
 import {
   normalizeFullParts,
   pickFullParts,
@@ -676,6 +676,8 @@ export interface DuplicateKeys {
   emails: string[];
   /** Нормализованное название (`normalizeSupplierName`); пустая строка - сравнивать нельзя. */
   name: string;
+  /** Все имена карточки (`supplierNameKeys`): название, часть вне скобок, имена в скобках. */
+  names: string[];
 }
 
 /** Всё, из чего берутся ключи дублей: карточка, прежний `Supplier` или набор полей. */
@@ -702,6 +704,7 @@ export function findDuplicateKeys(candidate: DuplicateCandidate): DuplicateKeys 
     inn: innDigits === '' ? undefined : innDigits,
     emails: [...emails],
     name: normalizeSupplierName(candidate.name),
+    names: supplierNameKeys(candidate.name),
   };
 }
 
@@ -710,7 +713,9 @@ export function duplicateReasons(a: DuplicateKeys, b: DuplicateKeys): DuplicateR
   const reasons: DuplicateReason[] = [];
   if (a.inn !== undefined && a.inn === b.inn) reasons.push('inn');
   if (a.emails.some((email) => b.emails.includes(email))) reasons.push('email');
-  if (a.name !== '' && a.name === b.name) reasons.push('name');
+  if ((a.name !== '' && a.name === b.name) || a.names.some((key) => b.names.includes(key))) {
+    reasons.push('name');
+  }
   return reasons;
 }
 

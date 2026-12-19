@@ -2193,6 +2193,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
     -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+    -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
     -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
     -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro" \
@@ -2486,6 +2487,9 @@ measure() {
     -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro" \
     -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro" \
     -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro" \
+    -v "$SRC/src/portfolio-folder-fill.ts:/app/project/src/portfolio-folder-fill.ts:ro" \
+    -v "$SRC/src/portfolio-match.ts:/app/project/src/portfolio-match.ts:ro" \
+    -v "$SRC/src/portfolio-select.ts:/app/project/src/portfolio-select.ts:ro" \
     -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/model-answers/measure.ts --out /out --calls relevance "$@"
@@ -2702,6 +2706,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
     -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+    -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
     -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
     -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro" \
@@ -2995,6 +3000,9 @@ measure() {
     -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro" \
     -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro" \
     -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro" \
+    -v "$SRC/src/portfolio-folder-fill.ts:/app/project/src/portfolio-folder-fill.ts:ro" \
+    -v "$SRC/src/portfolio-match.ts:/app/project/src/portfolio-match.ts:ro" \
+    -v "$SRC/src/portfolio-select.ts:/app/project/src/portfolio-select.ts:ro" \
     -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro" \
     -v "$EXPECT:/expect.tsv:ro" -v "$out:/out" --entrypoint bun "$IMG" \
     eval/contract-offer-kind/measure.ts --out /out "$@"
@@ -3161,6 +3169,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
   -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+  -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
   -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro"
   -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro"
   -v "$SRC/src/agents/documents/declaration.ts:/app/project/src/agents/documents/declaration.ts:ro"
@@ -3454,6 +3463,9 @@ MOUNTS=(
   -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro"
   -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro"
   -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro"
+  -v "$SRC/src/portfolio-folder-fill.ts:/app/project/src/portfolio-folder-fill.ts:ro"
+  -v "$SRC/src/portfolio-match.ts:/app/project/src/portfolio-match.ts:ro"
+  -v "$SRC/src/portfolio-select.ts:/app/project/src/portfolio-select.ts:ro"
   -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro"
 )
 measure before-9 "${EVAL[@]}"

@@ -1,0 +1,91 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -296,6 +296,72 @@
+   return words === '' ? `«${group.name}»` : `«${group.name}»: ${words}`;
+ }
+ 
++/** Составное слово («термокружка») делится на начало и конец, если оно не короче. */
++export const COMPOUND_MIN_CHARS = 9;
++/** Длина начала составного слова для поиска близкой категории. */
++const COMPOUND_HEAD_CHARS = 5;
++/** Конец составного слова короче этого не берётся (после отбрасывания окончания). */
++const COMPOUND_TAIL_MIN_CHARS = 4;
++/** Название «группы» для карточки, найденной по близкой категории (строка «почему в списке»). */
++const CLOSE_CATEGORY_GROUP: CategoryGroup = {
++  id: 'close_category',
++  name: 'близкая категория',
++  triggers: [],
++  members: [],
++};
++
++/**
++ * Части составного слова позиции: основы начала и конца («термокружки» - «термо»,
++ * «кружк»). Короткое слово или слишком короткая часть - пусто. Общее правило без словаря.
++ */
++export function compoundParts(token: string): { head: string; tail: string } | undefined {
++  if (token.length < COMPOUND_MIN_CHARS) return undefined;
++  const head = token.slice(0, COMPOUND_HEAD_CHARS);
++  // Основа конца - не длиннее начала: окончание («кружки» - «кружк») не нужно поиску по началу слова.
++  const tail = token.slice(COMPOUND_HEAD_CHARS, COMPOUND_HEAD_CHARS * 2);
++  return tail.length < COMPOUND_TAIL_MIN_CHARS ? undefined : { head, tail };
++}
++
++/** Слово категории начинается с одной из частей: начало слова, окончание не требуется. */
++function startsWithPart(category: string, parts: readonly string[]): boolean {
++  const words = category.toLowerCase().replaceAll('ё', 'е').split(WORD_SPLIT);
++  return words.some((word) => parts.some((part) => word.startsWith(part)));
++}
++
++/**
++ * Карточки с близкой категорией: у товара-составного слова обе части («термо» и «кружк») -
++ * начала слов реальных категорий базы, и категория карточки начинается с одной из них. Так
++ * находятся склады, у которых записано «термосы и фляги» или «кружки и стаканы», а слова
++ * «термокружка» нет. Части без карточек в базе (обрывок слова) составным слово не делают.
++ * Только запросы к базе, без интернета; результат не больше `room` карточек.
++ */
++async function closeCategoryCards(
++  deps: OrderCalcDeps,
++  tokens: readonly string[],
++  limit: number,
++  room: number,
++): Promise<SupplierCard[]> {
++  const found = new Map<string, SupplierCard>();
++  for (const token of tokens) {
++    const parts = compoundParts(token);
++    if (parts === undefined) continue;
++    const [byHead, byTail] = await Promise.all(
++      [parts.head, parts.tail].map((part) =>
++        deps.suppliers.searchCards({ category: part, wordStart: true, limit }),
++      ),
++    );
++    if (byHead === undefined || byTail === undefined) continue;
++    if (byHead.length === 0 || byTail.length === 0) continue;
++    for (const card of [...byHead, ...byTail]) {
++      const close = card.supplies.categories.some((category) =>
++        startsWithPart(category, [parts.head, parts.tail]),
++      );
++      if (close) found.set(card.id, card);
++    }
++  }
++  return [...found.values()].sort((a, b) => compareIds(a.id, b.id)).slice(0, room);
++}
++
+ /**
+  * Карточки, подходящие запросу: по названию (весь запрос и его слова), категории и бренду
+  * (слова запроса) и по коротким запросам модели. Найденное отсеивается `cardMatchesProduct`:
+@@ -350,6 +416,15 @@
+     }
+     if (group !== undefined && !found.has(card.id)) found.set(card.id, { card, group });
+   }
++  // Складам без слова товара в категориях место остаётся, только пока основной поиск не набрал
++  // предел позиции: уже найденное не вытесняется, обращений в интернет это не добавляет.
++  const room = resultLimit - found.size;
++  if (room > 0) {
++    const tokens = [query, ...shortQueries].flatMap((phrase) => cardTokens(phrase));
++    for (const card of await closeCategoryCards(deps, tokens, limit, room)) {
++      if (!found.has(card.id)) found.set(card.id, { card, group: CLOSE_CATEGORY_GROUP });
++    }
++  }
+   return found;
+ }
+ 

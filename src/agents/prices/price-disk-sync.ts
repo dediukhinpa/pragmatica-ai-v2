@@ -29,6 +29,7 @@ import {
 import { exactNameMatches, priceFileSupplierName } from './disk-sync-file-name';
 import { createAutoSupplierCard } from '../suppliers/draft-card';
 import type { Supplier } from '../../kit/domain/models';
+import type { SourceFileHash } from '../../kit/ports/repositories.owned';
 import { selectImportablePriceFiles } from './stale-price-files';
 
 /**
@@ -139,6 +140,8 @@ export interface PriceDiskSyncResult {
   initialImport?: 'running' | 'completed' | undefined;
   /** Переименованные или перенесённые файлы с уже известным содержимым: пропущены. */
   renamed?: number | undefined;
+  /** Строк прайса, у которых `source_file` обновлён на новый путь переименованного файла. */
+  movedRows?: number | undefined;
   /** Вызовов модели сверки имён за этот запуск. */
   supplierModelCalls?: number | undefined;
 }
@@ -250,6 +253,7 @@ export async function runPriceDiskSync(
     return { status: 'baseline', enqueued: 0, deferred: 0 };
   }
   const changes = await deps.files.changesSince(stored.entries);
+  const moved = await relocateRenamedSources(deps);
   const touched = changes.filter((change) => change.kind !== 'removed').map((c) => c.entry);
   // То же содержимое уже было известно под другим путём: импорт и вопросы по нему уже были.
   const knownHashes = new Set(stored.entries.map((entry) => entry.hash));
@@ -322,9 +326,47 @@ export async function runPriceDiskSync(
     suppliersCreated: tick.created,
     suppliersAsked: tick.asked,
     renamed: touched.length - fresh.length,
+    movedRows: moved,
     supplierModelCalls: (judge?.calls ?? 0) - callsBefore,
     ...(initialImport === undefined ? {} : { initialImport }),
   };
+}
+
+/**
+ * Файл переименован или перенесён без изменения содержимого: строки прайса остаются со старым
+ * `source_file`, которого на диске нет. Проход находит такие пути по sha256 файла в ключе
+ * импорта и переносит строки на новый путь с тем же содержимым. Границы: поставщик и строки не
+ * меняются и не удаляются; пустой список диска (сбой сетевой папки) не переносит ничего; у
+ * нового пути уже есть строки или старый файл на месте - тоже ничего (копия не загружается и
+ * строки не задваиваются); файл с несколькими путями одного содержимого переносится только при
+ * однозначной паре.
+ */
+async function relocateRenamedSources(deps: PricesDeps): Promise<number> {
+  const prices = deps.prices;
+  const current = await deps.files.list();
+  // Пустой список - скорее сбой диска, чем «все файлы исчезли».
+  if (current.length === 0) return 0;
+  const onDisk = new Set(current.map((entry) => entry.path));
+  const sources = await prices.listSourceFileHashes();
+  const used = new Set(sources.map((source) => source.sourceFile));
+  const missing = sources.filter((source) => !onDisk.has(source.sourceFile));
+  const byHash = new Map<string, string[]>();
+  for (const entry of current) {
+    if (used.has(entry.path)) continue;
+    byHash.set(entry.hash, [...(byHash.get(entry.hash) ?? []), entry.path]);
+  }
+  let moved = 0;
+  const taken = new Set<string>();
+  for (const source of missing.sort((a: SourceFileHash, b: SourceFileHash) =>
+    a.sourceFile.localeCompare(b.sourceFile),
+  )) {
+    const targets = (byHash.get(source.fileHash) ?? []).filter((path) => !taken.has(path)).sort();
+    const [target] = targets;
+    if (target === undefined) continue;
+    moved += await prices.moveSourceFile(source.sourceFile, target);
+    taken.add(target);
+  }
+  return moved;
 }
 
 /** Файл тика с определённым кодом поставщиком. */

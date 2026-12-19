@@ -154,6 +154,14 @@ export interface SaveImportOptions {
   fileHash?: string | undefined;
 }
 /** Цены. */
+/** Файл-источник строк прайса. */
+export interface SourceFileHash {
+  sourceFile: string;
+  supplierId: string;
+  /** sha256 файла в момент импорта. */
+  fileHash: string;
+}
+
 export interface PriceRepository {
   /**
    * Заменить прайс поставщика результатом импорта. Идемпотентно по ключу импорта; записи
@@ -172,6 +180,18 @@ export interface PriceRepository {
    * `import_key`). Нужно проверке импорта: область замены считается так же, как при записи.
    */
   hasNullRowsFromFile(supplierId: string, fileHash: string): Promise<boolean>;
+  /**
+   * Файлы, из которых записаны строки прайса: путь, поставщик и sha256 файла (из `import_key`).
+   * Нужно проходу по диску: найти строки, чей файл переименован или перенесён.
+   */
+  listSourceFileHashes(): Promise<SourceFileHash[]>;
+  /**
+   * Перенести строки с прежнего пути файла на новый (файл переименован или перенесён без
+   * изменения содержимого). Поставщик и сами строки не меняются, ничего не удаляется. Если у
+   * нового пути уже есть строки, ничего не делается (иначе строки задвоились бы). Возвращает
+   * число перенесённых строк.
+   */
+  moveSourceFile(from: string, to: string): Promise<number>;
   /** Цены поставщика. */
   listBySupplier(supplierId: string): Promise<PriceItem[]>;
   /** Поиск цен по подстроке названия товара или артикулу. */

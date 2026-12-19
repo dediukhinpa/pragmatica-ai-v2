@@ -187,10 +187,17 @@ export type CriteriaFit = 'confirmed' | 'unknown' | 'conflict';
 
 export interface RowCriteriaVerdict {
   fit: CriteriaFit;
-  /** Строка дороже бюджета: не берётся. */
+  /** Строка дороже бюджета даже по самой низкой ступени: не берётся. */
   overBudget: boolean;
   /** Пометка для строки: что не совпало или не названо. */
   note?: string | undefined;
+  /** Насколько ближайший объём строки далёк от нужного (доля нужного); только при конфликте. */
+  volumeGap?: number | undefined;
+  /**
+   * Обычная цена выше бюджета, а проходит только ступень тиража или суммы заказа: с какого
+   * тиража/суммы цена укладывается («в бюджет от 100 шт»). Строка остаётся, но не точная.
+   */
+  budgetCondition?: string | undefined;
 }
 
 /** Место в порядке: подтверждённые раньше неизвестных, неизвестные раньше конфликтующих. */
@@ -203,19 +210,61 @@ export const CRITERIA_FIT_RANK: Readonly<Record<CriteriaFit, number>> = {
 /** Валюты, в которых бюджет сравнивается с ценой строки. */
 const BUDGET_CURRENCIES: ReadonlySet<string> = new Set(['RUB', 'RUR']);
 
+/** Ступень цены строки: от какого тиража (штук) или суммы заказа (₽) действует цена. */
+export interface CriteriaPriceTier {
+  minQuantity: number;
+  price: number;
+}
+
+/** Строка прайса для сверки с критериями. */
+export interface CriteriaRow {
+  productName: string;
+  sku?: string | undefined;
+  /** Обычная цена (минимального тиража). */
+  price: number;
+  currency: string;
+  /** Ступени тиража или суммы заказа; бюджет проходит и по ним, но с пометкой условия. */
+  tiers?: readonly CriteriaPriceTier[] | undefined;
+  /** Основание порогов ступеней: `order_sum` - суммы заказа в рублях, иначе штуки. */
+  tierBasis?: string | undefined;
+}
+
+/** Основание ступеней «сумма заказа» (то же значение, что у цены в шорт-листе). */
+const ORDER_SUM_BASIS = 'order_sum';
+
+/** Условие, с которого цена укладывается в бюджет: первая ступень не дороже бюджета. */
+function budgetConditionOf(row: CriteriaRow, maxPrice: number): string | undefined {
+  const tier = [...(row.tiers ?? [])]
+    .sort((a, b) => a.minQuantity - b.minQuantity)
+    .find((candidate) => candidate.price <= maxPrice);
+  if (tier === undefined) return undefined;
+  return row.tierBasis === ORDER_SUM_BASIS
+    ? `в бюджет от заказа на ${tier.minQuantity} ₽`
+    : `в бюджет от ${tier.minQuantity} шт`;
+}
+
+/** Ближайшее расхождение объёмов строки с нужными, доля нужного объёма; нет объёмов - ничего. */
+function volumeGapOf(own: readonly number[], wanted: readonly number[]): number | undefined {
+  const gaps = own.flatMap((value) => wanted.map((target) => Math.abs(value - target) / target));
+  return gaps.length === 0 ? undefined : Math.min(...gaps);
+}
+
 /**
  * Сверить строку прайса (название, артикул, цена) с критериями позиции. Цвет и объём - по
  * названию строки: назван другой - конфликт, не назван - неизвестно, назван нужный -
- * подтверждено. Бюджет - по цене строки в рублях. Без критериев - подтверждено.
+ * подтверждено. Бюджет - по цене строки в рублях: дороже даже по низшей ступени - `overBudget`;
+ * дороже по обычной цене, но проходит ступень - подтверждение снимается и ставится условие.
+ * Без критериев - подтверждено.
  */
 export function rowCriteriaVerdict(
   criteria: RequestCriteria | undefined,
-  row: { productName: string; sku?: string | undefined; price: number; currency: string },
+  row: CriteriaRow,
 ): RowCriteriaVerdict {
   if (criteria === undefined) return { fit: 'confirmed', overBudget: false };
   const text = `${row.productName} ${row.sku ?? ''}`;
   const conflicts: string[] = [];
   const unknowns: string[] = [];
+  let volumeGap: number | undefined;
   if (criteria.colors !== undefined) {
     const own = colorsIn(text);
     if (own.length === 0) unknowns.push('цвет не указан');
@@ -233,15 +282,86 @@ export function rowCriteriaVerdict(
       )
     ) {
       conflicts.push('другой объём');
+      volumeGap = volumeGapOf(own, wanted);
     }
   }
-  const overBudget =
-    criteria.maxPrice !== undefined &&
-    BUDGET_CURRENCIES.has(row.currency.trim().toUpperCase()) &&
-    row.price > criteria.maxPrice;
-  if (conflicts.length > 0) return { fit: 'conflict', overBudget, note: conflicts.join(', ') };
+  const inRubles = BUDGET_CURRENCIES.has(row.currency.trim().toUpperCase());
+  const lowest = Math.min(row.price, ...(row.tiers ?? []).map((tier) => tier.price));
+  const overBudget = criteria.maxPrice !== undefined && inRubles && lowest > criteria.maxPrice;
+  const budgetCondition =
+    criteria.maxPrice !== undefined && inRubles && row.price > criteria.maxPrice
+      ? budgetConditionOf(row, criteria.maxPrice)
+      : undefined;
+  const extra = { ...(budgetCondition === undefined ? {} : { budgetCondition }) };
+  if (conflicts.length > 0) {
+    return { fit: 'conflict', overBudget, note: conflicts.join(', '), volumeGap, ...extra };
+  }
   if (unknowns.length > 0) {
-    return { fit: 'unknown', overBudget, note: `${unknowns.join(', ')}, уточните` };
+    return { fit: 'unknown', overBudget, note: `${unknowns.join(', ')}, уточните`, ...extra };
+  }
+  if (budgetCondition !== undefined && !overBudget) {
+    // Условная цена не делает строку точной: пометка - с какого тиража/суммы бюджет сходится.
+    return { fit: 'unknown', overBudget, note: budgetCondition, ...extra };
   }
   return { fit: 'confirmed', overBudget };
+}
+
+/** Точность кандидата по критериям запроса: место и расхождение объёма при конфликте. */
+export interface CandidateAccuracy {
+  /** 0 - все критерии подтверждены; 1 - что-то неизвестно или условно; 2 - есть конфликт. */
+  rank: number;
+  /** Расхождение объёма (доля нужного), только при конфликте; меньше - ближе. */
+  gap?: number | undefined;
+}
+
+/** Цена, найденная у кандидата (прайс базы, канал, страница сайта), для оценки точности. */
+export interface AccuracySample {
+  /** Товар, как он назван у источника. */
+  offer?: string | undefined;
+  amount: number;
+  currency: string;
+  tiers?: readonly CriteriaPriceTier[] | undefined;
+  tierBasis?: string | undefined;
+  /** Товар «похожий» или найден по части слов: не тот же. */
+  inexact: boolean;
+  /** Цена словами («от», диапазон): нижняя граница, не точная цена. */
+  qualified: boolean;
+}
+
+/** Место точности «всё подтверждено», «что-то неизвестно», «конфликт». */
+export const ACCURACY_RANKS = { exact: 0, unknown: 1, conflict: 2 } as const;
+
+/**
+ * Точность одной находки. «Точное» - только когда товар тот же и все названные критерии (цвет,
+ * объём, бюджет) подтверждены её данными; неизвестный признак - не точное, конфликт ниже
+ * неизвестного. Цена словами и сумма заказа при бюджете - неизвестно; бюджет не в рублях - тоже.
+ */
+export function sampleAccuracy(
+  criteria: RequestCriteria | undefined,
+  sample: AccuracySample,
+): CandidateAccuracy {
+  const verdict = rowCriteriaVerdict(criteria, {
+    productName: sample.offer ?? '',
+    price: sample.amount,
+    currency: sample.currency,
+    tiers: sample.tiers,
+    tierBasis: sample.tierBasis,
+  });
+  if (verdict.overBudget || verdict.fit === 'conflict') {
+    return { rank: ACCURACY_RANKS.conflict, gap: verdict.volumeGap };
+  }
+  const budgeted = criteria?.maxPrice !== undefined;
+  const budgetUnsure =
+    budgeted &&
+    (sample.qualified ||
+      sample.tierBasis === ORDER_SUM_BASIS ||
+      !BUDGET_CURRENCIES.has(sample.currency.trim().toUpperCase()));
+  const unsure = sample.inexact || verdict.fit === 'unknown' || budgetUnsure;
+  return { rank: unsure ? ACCURACY_RANKS.unknown : ACCURACY_RANKS.exact };
+}
+
+/** Лучшая из двух точностей: меньший ранг, при конфликте - меньшее расхождение объёма. */
+export function betterAccuracy(a: CandidateAccuracy, b: CandidateAccuracy): CandidateAccuracy {
+  if (a.rank !== b.rank) return a.rank < b.rank ? a : b;
+  return (b.gap ?? Number.POSITIVE_INFINITY) < (a.gap ?? Number.POSITIVE_INFINITY) ? b : a;
 }

@@ -1,6 +1,16 @@
 import type { PurchaseRequest, RequestCriteria } from '../../kit/domain/models';
+import type { MarketPriceSample } from '../../kit/domain/market-price';
+import { sharesProductWord } from '../../kit/domain/product-related';
+import type { SupplierCandidate } from '../../kit/domain/shortlist';
+import { matchesLocation } from '../../kit/domain/shortlist-location';
 import { criteriaForItem } from '../../request-intake-grounding';
-import { extractRequestCriteria } from '../../request-criteria';
+import {
+  ACCURACY_RANKS,
+  betterAccuracy,
+  extractRequestCriteria,
+  sampleAccuracy,
+  type CandidateAccuracy,
+} from '../../request-criteria';
 import type { OrderCalcDeps } from './deps';
 import { loadClarifications } from './request-clarifications';
 
@@ -37,4 +47,117 @@ export async function withClarifiedCriteria(
     return criteria === undefined ? item : { ...item, criteria };
   });
   return { ...request, items };
+}
+
+/**
+ * Критерии позиции по запросу поиска. Запрос совпадает с названием позиции - её критерии. Свой
+ * запрос модели («термокружка 700 мл чёрная») ищет позицию по общему слову-товару; позиция одна
+ * - её критерии; несколько подходящих - критерии не применяются (ревью 18.12, п.2).
+ */
+export function criteriaForItemName(
+  request: PurchaseRequest,
+  name: string,
+): RequestCriteria | undefined {
+  return positionForItemName(request, name)?.criteria;
+}
+
+/** Позиция заявки по названию товара находки; не определена (пусто, несколько) - `undefined`. */
+export function positionForItemName(
+  request: PurchaseRequest,
+  name: string,
+): PurchaseRequest['items'][number] | undefined {
+  const wanted = name.trim().toLowerCase();
+  const exact = request.items.find((entry) => entry.name.trim().toLowerCase() === wanted);
+  if (exact !== undefined) return exact;
+  if (request.items.length === 1) return request.items[0];
+  const related = request.items.filter(
+    (item) => sharesProductWord(item.name, name) || sharesProductWord(name, item.name),
+  );
+  return related.length === 1 ? related[0] : undefined;
+}
+
+/**
+ * Точность цены, чью позицию заявки определить нельзя (пустое название, несколько позиций) или
+ * у позиции нет критериев в заявке, где они у других есть: «неизвестно», а не «точно». Цена выше
+ * любого названного в заявке бюджета - конфликт при любой позиции.
+ */
+function undeterminedAccuracy(
+  request: PurchaseRequest,
+  sample: Parameters<typeof sampleAccuracy>[1],
+): CandidateAccuracy {
+  const budgets = request.items.flatMap((item) => item.criteria?.maxPrice ?? []);
+  const everyBudgeted = budgets.length === request.items.length && budgets.length > 0;
+  if (everyBudgeted) {
+    const widest = sampleAccuracy({ maxPrice: Math.max(...budgets) }, sample);
+    if (widest.rank === ACCURACY_RANKS.conflict) return widest;
+  }
+  return { rank: ACCURACY_RANKS.unknown };
+}
+
+/** Цена кандидата в виде для оценки точности: товар, цена, ступени, признаки неточности. */
+function accuracySampleOf(price: MarketPriceSample): Parameters<typeof sampleAccuracy>[1] {
+  return {
+    offer: price.offer,
+    amount: price.amount,
+    currency: price.currency,
+    tiers: price.tiers,
+    tierBasis: price.tierBasis,
+    inexact: price.similar === true || price.approximate === true,
+    qualified: price.qualifier !== undefined,
+  };
+}
+
+/** Точность места поставщика: город назван, а у находки его нет - неизвестно, другой - конфликт. */
+function placeAccuracy(
+  city: string,
+  place: { city?: string | undefined; address?: string | undefined },
+): CandidateAccuracy {
+  const known = (place.city ?? '').trim() !== '' || (place.address ?? '').trim() !== '';
+  if (!known) return { rank: ACCURACY_RANKS.unknown };
+  return { rank: matchesLocation(place, city) ? ACCURACY_RANKS.exact : ACCURACY_RANKS.conflict };
+}
+
+/**
+ * Точность кандидата по критериям запроса (D5, 19.12): «точное» - только когда ВСЕ критерии
+ * (товар, цвет, объём, бюджет, город) подтверждены данными самой находки; неизвестный признак -
+ * не точное, конфликт ниже неизвестного. Одно правило для базы, канала и интернета: каждая
+ * находка сверяется по своим данным (название товара у источника, цена и её ступени, город).
+ * У поставщика несколько цен - берётся лучшая. Без цены (одна карточка) товар не подтверждён.
+ * Критериев в запросе нет - кандидат остаётся как был, порядок прежний.
+ */
+export function withAccuracy(
+  request: PurchaseRequest,
+  candidates: readonly SupplierCandidate[],
+): SupplierCandidate[] {
+  if (request.items.every((item) => item.criteria === undefined)) return [...candidates];
+  const city = request.items.find((item) => item.criteria?.city !== undefined)?.criteria?.city;
+  return candidates.map((candidate) => {
+    const samples: MarketPriceSample[] = [
+      ...(candidate.prices ?? []),
+      ...(candidate.webPrices ?? []),
+      ...(candidate.webPrice === undefined
+        ? []
+        : [{ amount: candidate.webPrice.amount, currency: candidate.webPrice.currency }]),
+    ];
+    const byPrice = samples
+      .map((price) => {
+        const sample = accuracySampleOf(price);
+        const criteria = positionForItemName(request, price.item ?? '')?.criteria;
+        return criteria === undefined
+          ? undeterminedAccuracy(request, sample)
+          : sampleAccuracy(criteria, sample);
+      })
+      .reduce<CandidateAccuracy | undefined>(
+        (best, next) => (best === undefined ? next : betterAccuracy(best, next)),
+        undefined,
+      ) ?? { rank: ACCURACY_RANKS.unknown };
+    const place = city === undefined ? undefined : placeAccuracy(city, candidate);
+    const rank = Math.max(byPrice.rank, place?.rank ?? ACCURACY_RANKS.exact);
+    const gap = rank === byPrice.rank ? byPrice.gap : undefined;
+    return {
+      ...candidate,
+      accuracy: rank,
+      ...(gap === undefined ? {} : { accuracyGap: gap }),
+    };
+  });
 }

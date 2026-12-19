@@ -74,7 +74,11 @@ import { confirmRowKinds } from './row-kind-confirm';
 import { keepRelatedRows, kindVerdict, sharesProductWord } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
 import { cardFit } from '../../product-phrase';
-import { withClarifiedCriteria } from './request-criteria-update';
+import {
+  criteriaForItemName,
+  withAccuracy,
+  withClarifiedCriteria,
+} from './request-criteria-update';
 import {
   CRITERIA_FIT_RANK,
   rowCriteriaVerdict,
@@ -335,6 +339,101 @@ function cardGroupText(group: CategoryGroup, card: SupplierCard): string {
   return words === '' ? `«${group.name}»` : `«${group.name}»: ${words}`;
 }
 
+/** Составное слово («термокружка») делится на начало и конец, если оно не короче. */
+export const COMPOUND_MIN_CHARS = 9;
+/** Длина начала составного слова для поиска близкой категории. */
+const COMPOUND_HEAD_CHARS = 5;
+/** Основа конца не длиннее этого (окончание отбрасывается: «сумка» и «сумки» - «сумк»). */
+const COMPOUND_TAIL_MAX_CHARS = 5;
+/** Конец составного слова короче этого не берётся. */
+const COMPOUND_TAIL_MIN_CHARS = 4;
+/**
+ * Балл карточки близкой категории: ниже любого настоящего совпадения (у него не меньше
+ * 0.5 / число позиций), чтобы при обрезке пула такие карточки не вытесняли найденных по товару.
+ */
+export const CLOSE_CATEGORY_SCORE = 0.001;
+/** Название «группы» для карточки, найденной по близкой категории (строка «почему в списке»). */
+const CLOSE_CATEGORY_GROUP: CategoryGroup = {
+  id: 'close_category',
+  name: 'близкая категория',
+  triggers: [],
+  members: [],
+};
+
+/**
+ * Части составного слова позиции: основы начала и конца («термокружки» - «термо»,
+ * «кружк»; «термосумка» - «термо», «сумк»). Короткое слово или слишком короткая часть - пусто.
+ */
+export function compoundParts(token: string): { head: string; tail: string } | undefined {
+  if (token.length < COMPOUND_MIN_CHARS) return undefined;
+  const head = token.slice(0, COMPOUND_HEAD_CHARS);
+  // Гласное окончание отбрасывается («сумка», «сумки» - «сумк»); у основы без окончания его нет.
+  const rest = token.slice(COMPOUND_HEAD_CHARS).replace(/[аяуюыиеоэ]$/u, '');
+  const tail = rest.slice(0, COMPOUND_TAIL_MAX_CHARS);
+  return tail.length < COMPOUND_TAIL_MIN_CHARS ? undefined : { head, tail };
+}
+
+/** Слова текста в нижнем регистре без «ё». */
+function wordsOf(text: string): string[] {
+  return text.toLowerCase().replaceAll('ё', 'е').split(WORD_SPLIT).filter((word) => word !== '');
+}
+
+/** Есть слово, начинающееся с основы. */
+function hasStem(words: readonly string[], stem: string): boolean {
+  return words.some((word) => word.startsWith(stem));
+}
+
+/** Сила близости карточки: обе основы в одной категории - 2, у одной карточки врозь - 1, иначе 0. */
+export const CLOSE_BOTH_IN_CATEGORY = 2;
+export function closeCategoryStrength(
+  card: { name: string; categories: readonly string[]; brands?: readonly string[] | undefined },
+  parts: { head: string; tail: string },
+): number {
+  const inOne = card.categories.some((category) => {
+    const words = wordsOf(category);
+    return hasStem(words, parts.head) && hasStem(words, parts.tail);
+  });
+  if (inOne) return CLOSE_BOTH_IN_CATEGORY;
+  const all = wordsOf([card.name, ...card.categories, ...(card.brands ?? [])].join(' '));
+  return hasStem(all, parts.head) && hasStem(all, parts.tail) ? 1 : 0;
+}
+
+/**
+ * Карточки с близкой категорией: у товара-составного слова («термокружки») обе основы
+ * («термо», «кружк») должны найтись у ОДНОЙ карточки, в категориях, названии или брендах:
+ * «термосы и фляги» + «кружки и стаканы» у склада. Основы по отдельности у разных карточек
+ * составным слово не делают. Карточки идут по силе совпадения (обе основы в одной категории
+ * выше), затем по id; берётся не больше `room`. Только запросы к базе, без интернета.
+ */
+async function closeCategoryCards(
+  deps: OrderCalcDeps,
+  tokens: readonly string[],
+  limit: number,
+  room: number,
+): Promise<SupplierCard[]> {
+  const found = new Map<string, { card: SupplierCard; strength: number }>();
+  for (const token of tokens) {
+    const parts = compoundParts(token);
+    if (parts === undefined) continue;
+    const lists = await Promise.all(
+      [parts.head, parts.tail].map((part) => deps.suppliers.searchCards({ category: part, limit })),
+    );
+    for (const card of lists.flat()) {
+      const strength = closeCategoryStrength(
+        { name: card.name, categories: card.supplies.categories, brands: card.supplies.brands },
+        parts,
+      );
+      if (strength === 0) continue;
+      const known = found.get(card.id);
+      if (known === undefined || strength > known.strength) found.set(card.id, { card, strength });
+    }
+  }
+  return [...found.values()]
+    .sort((a, b) => b.strength - a.strength || compareIds(a.card.id, b.card.id))
+    .slice(0, room)
+    .map(({ card }) => card);
+}
+
 /**
  * Карточки, подходящие запросу: по названию (весь запрос и его слова), категории и бренду
  * (слова запроса) и по коротким запросам модели. Найденное отсеивается `cardMatchesProduct`:
@@ -388,6 +487,15 @@ async function findCards(
       continue;
     }
     if (group !== undefined && !found.has(card.id)) found.set(card.id, { card, group });
+  }
+  // Складам без слова товара в категориях место остаётся, только пока основной поиск не набрал
+  // предел позиции: уже найденное не вытесняется, обращений в интернет это не добавляет.
+  const room = resultLimit - found.size;
+  if (room > 0) {
+    const tokens = [query, ...shortQueries].flatMap((phrase) => cardTokens(phrase));
+    for (const card of await closeCategoryCards(deps, tokens, limit, room)) {
+      if (!found.has(card.id)) found.set(card.id, { card, group: CLOSE_CATEGORY_GROUP });
+    }
   }
   return found;
 }
@@ -595,7 +703,16 @@ function withCriteria(
   if (criteria === undefined) return { rows: [...rows], allOverBudget: false };
   const judged = rows.map((entry) => ({
     entry,
-    verdict: rowCriteriaVerdict(criteria, { ...entry.row, price: lowestPriceOf(entry.row) }),
+    // Обычная цена и ступени передаются как есть: бюджет, который проходит только ступень
+    // тиража или суммы заказа, остаётся в строке с условием, а не считается точным.
+    verdict: rowCriteriaVerdict(criteria, {
+      productName: entry.row.productName,
+      sku: entry.row.sku,
+      price: entry.row.price,
+      currency: entry.row.currency,
+      tiers: entry.row.priceTiers,
+      tierBasis: entry.row.priceTierBasis,
+    }),
   }));
   const within = judged.filter(({ verdict }) => !verdict.overBudget);
   const allOverBudget = within.length === 0 && judged.length > 0;
@@ -609,9 +726,17 @@ function withCriteria(
     if (verdict.fit === 'confirmed' && budgetNote === undefined) {
       return { ...entry, fit: 'confirmed' };
     }
+    // Бюджет сходится только от тиража/суммы заказа, а товар тот же: строка остаётся с пометкой
+    // условия, оценка товара не меняется; она ниже строк без условия (место по `fit`).
+    if (!allOverBudget && verdict.fit === 'unknown' && verdict.note === verdict.budgetCondition) {
+      const reason = [entry.reason, verdict.note].filter(Boolean).join('; ');
+      return { ...entry, fit: 'unknown', reason };
+    }
     // Строка без названного цвета или объёма не «тот же товар»: идёт ниже подтверждённых как
     // «похожий» с пометкой, что уточнить (жалоба 1: «любые цвет и объём» выдавались как точные).
-    const reason = [entry.reason, verdict.note, budgetNote].filter(Boolean).join('; ');
+    const condition =
+      verdict.budgetCondition === verdict.note ? undefined : verdict.budgetCondition;
+    const reason = [entry.reason, verdict.note, condition, budgetNote].filter(Boolean).join('; ');
     return { ...entry, grade: 'analog', fit: allOverBudget ? 'conflict' : verdict.fit, reason };
   });
   return { rows: result, allOverBudget };
@@ -958,22 +1083,6 @@ function requirementsForItem(request: PurchaseRequest, name: string): string | u
   return requirementsForModel(item?.requirements);
 }
 
-/**
- * Критерии позиции по запросу поиска. Запрос совпадает с названием позиции - её критерии. Свой
- * запрос модели («термокружка 700 мл чёрная») ищет позицию по общему слову-товару; позиция одна
- * - её критерии; несколько подходящих - критерии не применяются (ревью 18.12, п.2).
- */
-function criteriaForItemName(request: PurchaseRequest, name: string): RequestCriteria | undefined {
-  const wanted = name.trim().toLowerCase();
-  const exact = request.items.find((entry) => entry.name.trim().toLowerCase() === wanted);
-  if (exact !== undefined) return exact.criteria;
-  if (request.items.length === 1) return request.items[0]?.criteria;
-  const related = request.items.filter(
-    (item) => sharesProductWord(item.name, name) || sharesProductWord(name, item.name),
-  );
-  return related.length === 1 ? related[0]?.criteria : undefined;
-}
-
 /** Запросы поиска: переданный агентом либо названия позиций заявки. */
 function queriesOf(request: PurchaseRequest, input: SearchInput): string[] {
   const names = request.items.map((item) => item.name);
@@ -1127,9 +1236,15 @@ async function searchSource(
       throw new DomainError('validation_failed', 'Нет безопасного запроса для внешнего поиска.');
     }
     const found = await find(queries, request);
+    // Точность по критериям запроса (D5) ставится каждой находке по её данным, в любом источнике.
     result = Array.isArray(found)
-      ? { source, status: 'ok', candidates: found }
-      : { source, status: 'ok', reason: found.reason, candidates: found.candidates };
+      ? { source, status: 'ok', candidates: withAccuracy(request, found) }
+      : {
+          source,
+          status: 'ok',
+          reason: found.reason,
+          candidates: withAccuracy(request, found.candidates),
+        };
   } catch (error) {
     const reason = failureReason(error);
     result = { source, status: 'unavailable', reason, candidates: [] };
@@ -1561,10 +1676,13 @@ export const knowledgeSearch = {
           if (added.has(supplierId)) continue;
           rawDrafts.push({
             card,
-            score: Math.max(
-              (matched.size / queries.length) * CARD_MATCH_WEIGHT,
-              confirmedShare(card, matched, queries.length),
-            ),
+            score:
+              group === CLOSE_CATEGORY_GROUP
+                ? CLOSE_CATEGORY_SCORE
+                : Math.max(
+                    (matched.size / queries.length) * CARD_MATCH_WEIGHT,
+                    confirmedShare(card, matched, queries.length),
+                  ),
             reference: documentsOf.get(supplierId)?.documentId,
             ...(group === undefined ? {} : { cardGroup: cardGroupText(group, card) }),
             // Найден по карточке, а строки его прайса модель не проверила (patch-142, приёмка

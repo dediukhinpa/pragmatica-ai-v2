@@ -39,6 +39,7 @@ import { type PriceItem, type PurchaseRequest, type Supplier } from '../../domai
 import type { IdempotencyKey } from '@business-ai/core';
 import type {
   PriceRepository,
+  SourceFileHash,
   PurchaseRequestRepository,
   SaveCardOptions,
   SaveImportOptions,
@@ -328,6 +329,8 @@ export class MemoryPriceRepository implements PriceRepository {
   private readonly imports = new Set<IdempotencyKey>();
   /** Ключи импортов, записавших строки без файла (аналог `import_key` в Postgres). */
   private readonly nullRowKeys = new Map<string, Set<string>>();
+  /** sha256 файла по (поставщик, путь): из ключа импорта, как `import_key` в Postgres. */
+  private readonly fileHashes = new Map<string, string>();
 
   async hasNullRowsFromFile(supplierId: string, fileHash: string): Promise<boolean> {
     const prefix = fileImportKeyPrefix(supplierId, fileHash);
@@ -336,6 +339,43 @@ export class MemoryPriceRepository implements PriceRepository {
     return [...(this.nullRowKeys.get(supplierId) ?? [])].some(
       (key) => key === prefix || key.startsWith(`${prefix}:base:`),
     );
+  }
+
+  async listSourceFileHashes(): Promise<SourceFileHash[]> {
+    const found: SourceFileHash[] = [];
+    for (const [supplierId, items] of this.bySupplier) {
+      for (const sourceFile of new Set(items.map((item) => item.sourceFile))) {
+        const fileHash = this.fileHashes.get(`${supplierId}\u0000${sourceFile ?? ''}`);
+        if (sourceFile !== undefined && fileHash !== undefined) {
+          found.push({ sourceFile, supplierId, fileHash });
+        }
+      }
+    }
+    return found;
+  }
+
+  async moveSourceFile(from: string, to: string): Promise<number> {
+    if (from === to) return 0;
+    for (const items of this.bySupplier.values()) {
+      if (items.some((item) => item.sourceFile === to)) return 0;
+    }
+    let moved = 0;
+    for (const [supplierId, items] of this.bySupplier) {
+      this.bySupplier.set(
+        supplierId,
+        items.map((item) => {
+          if (item.sourceFile !== from) return item;
+          moved += 1;
+          return { ...item, sourceFile: to };
+        }),
+      );
+      const hash = this.fileHashes.get(`${supplierId}\u0000${from}`);
+      if (hash !== undefined) {
+        this.fileHashes.delete(`${supplierId}\u0000${from}`);
+        this.fileHashes.set(`${supplierId}\u0000${to}`, hash);
+      }
+    }
+    return moved;
   }
 
   async saveImport(
@@ -351,6 +391,11 @@ export class MemoryPriceRepository implements PriceRepository {
       throw new PriceBaseChangedError(supplierId);
     }
     const { sourceFile } = options;
+    // Хэш файла - из ключа импорта `price-import:<поставщик>:<sha256>`, как у `import_key`.
+    const keyHash = String(key).split(':')[2];
+    if (sourceFile !== undefined && keyHash !== undefined && /^[0-9a-f]{64}$/u.test(keyHash)) {
+      this.fileHashes.set(`${supplierId}\u0000${sourceFile}`, keyHash);
+    }
     if (sourceFile === undefined) {
       this.imports.add(key);
       this.bySupplier.set(supplierId, items.map((item) => ({ ...item })));

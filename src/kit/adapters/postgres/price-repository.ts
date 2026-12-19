@@ -23,6 +23,7 @@ import type { Embedder, IdempotencyKey } from '@business-ai/core';
 import type {
   PriceRepository,
   SaveImportOptions,
+  SourceFileHash,
   SupplierProductSearchOptions,
 } from '../../ports/repositories.owned';
 import { toVectorLiteral, type PgClient, type PgParam, type PgRow } from '@business-ai/adapters';
@@ -643,6 +644,42 @@ export class PostgresPriceRepository implements PriceRepository {
       [supplierId, prefix],
     );
     return rows.length > 0;
+  }
+
+  async listSourceFileHashes(): Promise<SourceFileHash[]> {
+    // Ключ импорта: `price-import:<поставщик>:<sha256>[:base:...]`; хэш - третья часть.
+    const rows = await this.db.query(
+      `SELECT DISTINCT source_file, supplier_id, split_part(import_key, ':', 3) AS file_hash
+       FROM price_items WHERE source_file IS NOT NULL`,
+      [],
+    );
+    const found: SourceFileHash[] = [];
+    for (const row of rows) {
+      const { source_file: sourceFile, supplier_id: supplierId, file_hash: fileHash } = row;
+      if (typeof sourceFile !== 'string' || typeof supplierId !== 'string') continue;
+      if (typeof fileHash === 'string' && /^[0-9a-f]{64}$/u.test(fileHash)) {
+        found.push({ sourceFile, supplierId, fileHash });
+      }
+    }
+    return found;
+  }
+
+  async moveSourceFile(from: string, to: string): Promise<number> {
+    if (from === to) return 0;
+    return this.db.transaction(async (tx) => {
+      const taken = await tx.query('SELECT 1 FROM price_items WHERE source_file = $1 LIMIT 1', [to]);
+      if (taken.length > 0) return 0;
+      const moved = await tx.query(
+        'UPDATE price_items SET source_file = $2 WHERE source_file = $1 RETURNING supplier_id',
+        [from, to],
+      );
+      // Снимок прайса держит `sourceFile` строк: у затронутых поставщиков он устарел.
+      for (const row of moved) {
+        const supplierId = row['supplier_id'];
+        if (typeof supplierId === 'string') this.dropSnapshot(supplierId);
+      }
+      return moved.length;
+    });
   }
 
   async listBySupplier(supplierId: string): Promise<PriceItem[]> {

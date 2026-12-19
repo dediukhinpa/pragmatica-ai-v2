@@ -14,7 +14,15 @@ import {
 import type { ToolContext, WebSearchHit } from '@business-ai/core';
 import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './agents/order-calc/deps';
 import { checkShownSites } from './agents/order-calc/site-check';
-import { channelCardCandidates, withChannelCards } from './channel-cards';
+import {
+  channelCardCandidates,
+  webSiteCards,
+  webSiteDomains,
+  withChannelCards,
+  withWebSiteCards,
+  type WebSiteCards,
+} from './channel-cards';
+import { ownSiteDomain } from './kit/domain/shortlist';
 import { withShortlistReasons } from './kit/domain/shortlist-reason';
 import { knowledgeSearch } from './agents/order-calc/search-sources';
 import { loadChoiceConfirmation, saveChoiceAsk } from './agents/order-calc/choice-confirmation';
@@ -339,6 +347,10 @@ interface Work {
   stored: SourceResult[];
   /** Карточки базы для строк канала, которых поиск по базе не вернул. */
   channelCards: SupplierCandidate[];
+  /** Карточки базы по сайту веб-находок и домены для слияния (см. `webSiteCards`). */
+  webCards: WebSiteCards;
+  /** Домены веб-находок, для которых `webCards` уже посчитаны: повторный обход базы не нужен. */
+  webCardsFor: string;
   shown: SupplierIdentitySet;
   shownIds: Set<string>;
   /**
@@ -469,6 +481,16 @@ function isShown(work: Work, candidate: SupplierCandidate): boolean {
   return work.shown.has(candidateIdentity(candidate));
 }
 
+/**
+ * Веб-находка на сайте карточки, которая уже показана: слияние по домену отнесло бы её к этой
+ * карточке, а карточку из пула убрали как показанную, - находка не должна вернуться строкой.
+ */
+function isOfShownSite(work: Work, candidate: SupplierCandidate): boolean {
+  if (candidate.supplierId !== undefined || candidate.reference === undefined) return false;
+  const owner = work.webCards.owners.get(ownSiteDomain(candidate.reference) ?? '');
+  return owner !== undefined && work.shownIds.has(owner);
+}
+
 /** Находки дополнительного запроса к каналу. Канал выключили посреди выдачи - их нет. */
 function channelExtra(work: Work): SourceResult[] {
   const extra = work.state.telegramExtra;
@@ -482,9 +504,12 @@ function poolResults(work: Work): SourceResult[] {
   if (work.state.webCache.candidates.length > 0) all.push(work.state.webCache);
   // Страница одного источника (patch-155): остальные в пул не входят и мест не занимают.
   const own = all.filter((result) => isPoolResultOf(work.source, result));
-  return withChannelCards(own, work.channelCards).map((result) => ({
+  const withCards = withWebSiteCards(withChannelCards(own, work.channelCards), work.webCards);
+  return withCards.map((result) => ({
     ...result,
-    candidates: result.candidates.filter((candidate) => !isShown(work, candidate)),
+    candidates: result.candidates.filter(
+      (candidate) => !isShown(work, candidate) && !isOfShownSite(work, candidate),
+    ),
   }));
 }
 
@@ -497,11 +522,27 @@ async function loadChannelCards(work: Work): Promise<void> {
   );
 }
 
+/** Карточки базы по сайту веб-находок пула; обход базы - только когда домены новые. */
+async function loadWebCards(work: Work): Promise<void> {
+  const results = [...work.stored, ...channelExtra(work)];
+  if (work.state.baseExtra !== undefined) results.push(work.state.baseExtra);
+  if (work.state.webCache.candidates.length > 0) results.push(work.state.webCache);
+  const key = [...webSiteDomains(results)].sort().join(' ');
+  if (key === work.webCardsFor) return;
+  work.webCards = await webSiteCards(
+    work.deps,
+    withChannelCards(results, work.channelCards),
+    work.request.items.map((item) => item.name),
+  );
+  work.webCardsFor = key;
+}
+
 /** Слияние пула тем же правилом, что у первой выдачи: база, затем канал, затем интернет. */
 function mergePool(work: Work, results: readonly SourceResult[]): MergeOutcome {
   return mergeCandidates(results, {
     limit: work.count,
     locations: work.locations,
+    sharedSiteDomains: work.webCards.sharedDomains,
     externalId: (normalized) => `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`,
   });
 }
@@ -832,6 +873,7 @@ async function buildPage(work: Work): Promise<PageBuild> {
   ) {
     steps += 1;
     limited = (await freshWebStep(work)).limited;
+    await loadWebCards(work);
     merged = mergePool(work, poolResults(work));
   }
   if (merged.entries.length < count && limited === undefined && !canSearchWeb(state)) {
@@ -1104,12 +1146,15 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       fields,
       stored: await loadStoredResults(deps, input.requestId),
       channelCards: [],
+      webCards: { cards: [], sharedDomains: new Set(), owners: new Map() },
+      webCardsFor: '',
       shown,
       shownIds: new Set(state.shownIds),
       supplyKind: proposal.supplyKind?.kind,
       source,
     };
     await loadChannelCards(work);
+    await loadWebCards(work);
     const built = await buildPage(work);
     // «Почему в списке» - по итоговым данным страницы, тем же правилом, что у первой выдачи.
     const contractSelection = isContractSelection(proposal.supplyKind?.kind);

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { marketPriceSampleSchema, type MarketPriceSample } from './market-price';
 import {
   SHORTLIST_COMPARE_POOL,
+  accuracyKeyOf,
   SHORTLIST_ORDER_METHODS,
   SHORTLIST_REASON_MAX_CHARS,
   SOURCE_RANKS,
@@ -33,7 +34,9 @@ import { TELEGRAM_FIELDS, TELEGRAM_SOURCE_MARK, type TelegramField } from './tel
 import { PRICE_VAT_VALUES } from './models';
 import { normalizeUnit } from './units';
 import type { WebPrice } from './web-candidate';
-import type { ValidationIssue } from '@business-ai/core';
+import { registrableDomain, type ValidationIssue } from '@business-ai/core';
+import { isMarketplaceSite } from './marketplace-sites';
+import { isPortalHost } from './supplier-registry';
 
 /**
  * Источники поиска поставщиков (параллельно, по ТЗ процесса 1). `telegram` - закрытый
@@ -163,6 +166,19 @@ interface SupplierDetails {
    * интернет-кандидатов, с пометкой «товары не проверены». Решение - `UNCHECKED_GOODS_POLICY`.
    */
   goodsUnchecked?: true | undefined;
+  /**
+   * Точность находки по критериям запроса (D5, 19.12): 0 - все критерии (товар, цвет, объём,
+   * бюджет, город) подтверждены её данными, 1 - что-то неизвестно или условно, 2 - конфликт.
+   * Ставит поиск, когда у запроса есть критерии; нет поля - критериев нет, порядок прежний.
+   */
+  accuracy?: number | undefined;
+  /** Расхождение объёма с нужным (доля нужного) при конфликте: ближайший выше дальнего. */
+  accuracyGap?: number | undefined;
+  /**
+   * Главная цена строки - со страницы сайта (`webPrices`): точность строки взята у находки сайта,
+   * а цены базы неточнее. Показ, сравнение и «почему в списке» ставят цены сайта первыми.
+   */
+  webPriceLead?: true | undefined;
   /** Рейтинг 1..5 по карточке; `null` и отсутствие - «нет оценки» (не ноль). */
   rating?: number | null | undefined;
   /** `model` - оценка модели; нет пометки при наличии оценки - запасное правило. */
@@ -198,6 +214,9 @@ interface SupplierDetails {
    */
   telegramFields?: TelegramField[] | undefined;
 }
+/** Самый низкий (худший) ранг точности: конфликт с критериями запроса. */
+const ACCURACY_RANK_MAX = 2;
+
 const supplierDetailsShape = {
   city: z.string().min(1).optional(),
   address: z.string().min(1).optional(),
@@ -219,6 +238,9 @@ const supplierDetailsShape = {
   specialization: z.string().min(1).optional(),
   cardGroup: z.string().min(1).max(CARD_GROUP_MAX_CHARS).optional(),
   goodsUnchecked: z.literal(true).optional(),
+  accuracy: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
+  accuracyGap: z.number().min(0).optional(),
+  webPriceLead: z.literal(true).optional(),
   rating: z.number().min(CANDIDATE_RATING_MIN).max(CANDIDATE_RATING_MAX).nullable().optional(),
   ratingSource: z.literal(MODEL_RATING_SOURCE).optional(),
   ratingRationale: z.string().min(1).max(SUPPLIER_RATING_RATIONALE_MAX_LENGTH).optional(),
@@ -532,6 +554,104 @@ export function normalizeSupplierName(name: string): string {
   return (significant.length > 0 ? significant : tokens).join(' ');
 }
 
+/** Соцсети, мессенджеры и файлообменники: страница там не бывает сайтом компании. */
+const NON_SITE_DOMAINS: ReadonlySet<string> = new Set([
+  'instagram.com', 'facebook.com', 'youtube.com', 'youtu.be', 'twitter.com', 'x.com',
+  'linkedin.com', 'tiktok.com', 'pinterest.com', 'wa.me', 'whatsapp.com', 'telegram.org',
+  'max.ru', 'dropbox.com', 'wetransfer.com', 'we.tl', 'mega.nz', 'mediafire.com', 'box.com',
+  'onedrive.live.com', '1drv.ms', 'icloud.com', 'sendspace.com',
+]);
+/** Путь адреса, который ещё означает «весь сайт»: корень и главная страница. */
+const SITE_ROOT_PATH = /^\/(?:index\.(?:html?|php))?$/iu;
+
+/**
+ * Регистрируемый домен сайта компании по адресу; портал, площадка, соцсеть, файлообменник и
+ * не адрес - `undefined`. `rootOnly` - адрес должен вести на корень сайта (так записан сайт
+ * карточки: адрес со страницей внутри чужого сайта сайтом компании не считается).
+ */
+export function ownSiteDomain(raw: string | undefined, rootOnly = false): string | undefined {
+  const text = raw?.trim() ?? '';
+  if (text === '') return undefined;
+  let url: URL;
+  try {
+    url = new URL(/^https?:\/\//iu.test(text) ? text : `https://${text}`);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+  if (rootOnly && (!SITE_ROOT_PATH.test(url.pathname) || url.search !== '')) return undefined;
+  const domain = registrableDomain(url.hostname);
+  if (domain === '' || !domain.includes('.')) return undefined;
+  if (NON_SITE_DOMAINS.has(domain) || isPortalHost(domain) || isMarketplaceSite(domain)) {
+    return undefined;
+  }
+  return domain;
+}
+
+/**
+ * Домен сайта -> единственная карточка базы с этим сайтом среди кандидатов. Домен у двух и
+ * более карточек (или в `sharedDomains`: там это известно по всей базе) - владельца нет.
+ */
+function siteOwners(
+  candidates: readonly SupplierCandidate[],
+  sharedDomains: ReadonlySet<string>,
+): Map<string, string> {
+  const found = new Map<string, Set<string>>();
+  for (const candidate of candidates) {
+    if (candidate.supplierId === undefined) continue;
+    const domain = ownSiteDomain(candidate.website, true);
+    if (domain === undefined || sharedDomains.has(domain)) continue;
+    found.set(domain, (found.get(domain) ?? new Set()).add(candidate.supplierId));
+  }
+  const owners = new Map<string, string>();
+  for (const [domain, ids] of found) {
+    const [only] = ids;
+    if (ids.size === 1 && only !== undefined) owners.set(domain, only);
+  }
+  return owners;
+}
+
+/** Скобки без вложенных скобок. */
+const PAREN_RE = /\(([^()]*)\)/gu;
+/** «ТМ Бренд», «торговая марка Бренд» в скобках. */
+const TRADEMARK_RE = /^(?:тм|t\.?\s?m\.?|торговая\s+марка)\s+(.+)$/iu;
+/** Наименьшее число букв в имени-псевдониме. */
+const MIN_ALIAS_LETTERS = 3;
+
+/**
+ * Другие имена одной карточки (для поиска дублей и сопоставления прайса): название целиком,
+ * часть вне скобок, имена из скобок через запятую («Бренд (Имя, Имя2)») и «ТМ Бренд» в скобках.
+ * Город, юрформа и пояснение товара в скобках («(полотенца)», «(российское представительство)»)
+ * именем не считаются: единственное слово или фраза в скобках без запятой и без «ТМ» - не имя.
+ */
+export function supplierNameAliases(name: string): string[] {
+  const found = [name];
+  const outside = name.replace(PAREN_RE, ' ').replace(/\s+/gu, ' ').trim();
+  if (outside !== '' && outside !== name) found.push(outside);
+  for (const match of name.matchAll(PAREN_RE)) {
+    const items = (match[1] ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item !== '');
+    for (const item of items) {
+      const mark = TRADEMARK_RE.exec(item);
+      if (mark?.[1] !== undefined) found.push(mark[1]);
+      else if (items.length >= 2) found.push(item);
+    }
+  }
+  return found;
+}
+
+/** Нормализованные ключи имён карточки (без повторов и слишком коротких). */
+export function supplierNameKeys(name: string): string[] {
+  const keys = new Set<string>();
+  for (const alias of supplierNameAliases(name)) {
+    const key = normalizeSupplierName(alias);
+    if ((key.match(/\p{L}/gu)?.length ?? 0) >= MIN_ALIAS_LETTERS) keys.add(key);
+  }
+  return [...keys];
+}
+
 /** Параметры слияния кандидатов. */
 export interface MergeOptions {
   /** Сколько строк оставить в шорт-листе. */
@@ -542,6 +662,11 @@ export interface MergeOptions {
   poolSize?: number | undefined;
   /** Названные сотрудником локации по порядку упоминания: их поставщики идут первыми. */
   locations?: readonly string[] | undefined;
+  /**
+   * Домены сайтов, которые в базе записаны у нескольких карточек (известно по всей базе, а не
+   * только по кандидатам): веб-кандидат по такому домену к карточке не присоединяется.
+   */
+  sharedSiteDomains?: ReadonlySet<string> | undefined;
 }
 
 interface Group {
@@ -566,6 +691,15 @@ interface Group {
   specialization: string | undefined;
   cardGroup: string | undefined;
   goodsUnchecked: boolean;
+  /** Лучшая точность среди кандидатов группы (`accuracy`); нет - критериев не было. */
+  accuracy: number | undefined;
+  accuracyGap: number | undefined;
+  /** Лучшая точность находок с ценой: базы (и канала), сайта; без цены (`adoptAccuracy`). */
+  baseAccuracy: GroupAccuracy | undefined;
+  webAccuracy: GroupAccuracy | undefined;
+  plainAccuracy: GroupAccuracy | undefined;
+  /** Главная цена группы - цена находки сайта (она точнее цен базы). */
+  webLead: boolean;
   rating: number | null | undefined;
   ratingSource: RatingSource | undefined;
   ratingRationale: string | undefined;
@@ -627,14 +761,26 @@ export function mergeCandidates(
     const name = normalizeSupplierName(candidate.name);
     cardsOfName.set(name, (cardsOfName.get(name) ?? new Set()).add(candidate.supplierId));
   }
+  // Веб-кандидат, чья страница лежит на сайте карточки базы, - та же компания: присоединяется к
+  // карточке по домену (название у сайта и у карточки часто разное). Данные карточки остаются,
+  // сведения веба берутся только в пустые поля и несут пометку «из интернета».
+  const ownerOfSite = siteOwners(
+    pairs.map((pair) => pair.candidate),
+    options.sharedSiteDomains ?? new Set(),
+  );
   for (const { source, candidate } of pairs) {
     const normalized = normalizeSupplierName(candidate.name);
+    const siteOwner =
+      source === 'web' && candidate.supplierId === undefined
+        ? ownerOfSite.get(ownSiteDomain(candidate.reference) ?? '')
+        : undefined;
     const doubtful =
       source === 'telegram' &&
       candidate.supplierId === undefined &&
       (cardsOfName.get(normalized)?.size ?? 0) > 1;
     const supplierId =
       candidate.supplierId ??
+      siteOwner ??
       (doubtful ? undefined : byName.get(normalized)?.supplierId) ??
       options.externalId(normalized);
     let group = groups.get(supplierId);
@@ -661,6 +807,12 @@ export function mergeCandidates(
         specialization: undefined,
         cardGroup: undefined,
         goodsUnchecked: false,
+        accuracy: undefined,
+        accuracyGap: undefined,
+        baseAccuracy: undefined,
+        webAccuracy: undefined,
+        plainAccuracy: undefined,
+        webLead: false,
         rating: undefined,
         ratingSource: undefined,
         ratingRationale: undefined,
@@ -675,6 +827,7 @@ export function mergeCandidates(
     group.sources.add(source);
     group.score = Math.max(group.score, candidate.score);
     group.fromBase ||= candidate.supplierId !== undefined;
+    adoptAccuracy(group, candidate, source);
     // Происхождение полей: пометка «ИЗ ИНТЕРНЕТА» ставится только тем полям, значение которых
     // группа взяла именно у веб-кандидата (у базы поле уже есть - остаётся без пометки);
     // «из Telegram-канала» - по тому же правилу для кандидата канала.
@@ -741,6 +894,8 @@ export function mergeCandidates(
       // (решение владельца 01.12.2026): в том же порядке источники идут в пул, чтобы при его
       // обрезке канал не вытеснил базу, а интернет - канал. Внутри источника первыми идут
       // названные локации, чтобы их поставщики не отсеялись.
+      // D5 (19.12): первый ключ - точность по критериям запроса, источник - второй.
+      accuracyKeyOf(a) - accuracyKeyOf(b) ||
       groupSourceRank(a) - groupSourceRank(b) ||
       Number(b.fromBase) - Number(a.fromBase) ||
       locationIndexOf(a, locations) - locationIndexOf(b, locations) ||
@@ -789,6 +944,11 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.cardGroup === undefined ? {} : { cardGroup: group.cardGroup }),
     // Пометка - только у строки без единой цены: цена из другого источника её снимает.
     ...(group.goodsUnchecked && !groupHasPrice(group) ? { goodsUnchecked: true as const } : {}),
+    ...(group.accuracy === undefined ? {} : { accuracy: group.accuracy }),
+    ...(group.accuracyGap === undefined ? {} : { accuracyGap: group.accuracyGap }),
+    ...(group.webLead && (group.prices.size > 0 || group.articles.length > 0)
+      ? { webPriceLead: true as const }
+      : {}),
     ...(group.rating === undefined ? {} : { rating: group.rating }),
     ...(group.ratingSource === undefined ? {} : { ratingSource: group.ratingSource }),
     ...(group.ratingRationale === undefined ? {} : { ratingRationale: group.ratingRationale }),
@@ -821,6 +981,52 @@ export function isCardWebMarked(
   field: CardWebMarkField,
 ): boolean {
   return entry.cardWebMarks?.includes(field) === true;
+}
+
+/** Точность одной находки группы: ранг и расхождение объёма (нет - бесконечность). */
+interface GroupAccuracy {
+  rank: number;
+  gap: number;
+}
+
+/** Лучше ли `a`, чем `b`: меньший ранг, при равном - меньшее расхождение объёма. */
+function betterGroupAccuracy(a: GroupAccuracy, b: GroupAccuracy): boolean {
+  return a.rank < b.rank || (a.rank === b.rank && a.gap < b.gap);
+}
+
+/**
+ * Точность группы - лучшая среди находок С ЦЕНОЙ (решение владельца D5: точное совпадение выше
+ * похожего), и главной ценой строки становится цена этой находки. Лучшая у базы или канала -
+ * порядок цен прежний (база, затем сайт); лучшая строго у сайта - строка помечена `webPriceLead`,
+ * цены сайта идут первыми (показ, xlsx, сравнение), цены базы после них и главную не подменяют.
+ * При равной точности выбор прежний (база). Находка без цены точность группы с ценами не
+ * повышает: она считается, только когда цен у группы нет. От порядка находок не зависит.
+ * Без оценки (источник её не поставил) находка группу не меняет.
+ */
+function adoptAccuracy(group: Group, candidate: SupplierCandidate, source: SupplierSource): void {
+  if (candidate.accuracy === undefined) return;
+  const next: GroupAccuracy = {
+    rank: candidate.accuracy,
+    gap: candidate.accuracyGap ?? Number.POSITIVE_INFINITY,
+  };
+  const priced =
+    (candidate.prices?.length ?? 0) > 0 ||
+    (candidate.webPrices?.length ?? 0) > 0 ||
+    candidate.webPrice !== undefined;
+  const slot = !priced ? 'plainAccuracy' : source === 'web' ? 'webAccuracy' : 'baseAccuracy';
+  const known = group[slot];
+  if (known === undefined || betterGroupAccuracy(next, known)) group[slot] = next;
+  const { baseAccuracy: base, webAccuracy: web } = group;
+  group.webLead = web !== undefined && (base === undefined || betterGroupAccuracy(web, base));
+  const shown =
+    base === undefined && web === undefined
+      ? group.plainAccuracy
+      : group.webLead
+        ? web
+        : base;
+  if (shown === undefined) return;
+  group.accuracy = shown.rank;
+  group.accuracyGap = Number.isFinite(shown.gap) ? shown.gap : undefined;
 }
 
 /** Есть ли у группы хоть одна цена (прайс, страница сайта). */

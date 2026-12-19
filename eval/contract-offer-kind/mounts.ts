@@ -49,6 +49,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/agents/order-calc/check-request-completeness.ts',
   'src/adapters/knowledge-search.ts',
   'src/secret-file-guard.ts',
+  'src/supplier-search-closed.ts',
   'src/agents/documents/amend-counterparty-contract.ts',
   'src/agents/documents/contract-registry.ts',
   'src/agents/documents/declaration.ts',
@@ -338,6 +339,9 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/info-mail-reader.ts',
   'src/portfolio-disk-sync.ts',
   'src/portfolio-disk.ts',
+  'src/portfolio-folder-fill.ts',
+  'src/portfolio-match.ts',
+  'src/portfolio-select.ts',
   'src/supplier-kinds-backfill.ts',
 ];
 

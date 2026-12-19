@@ -1,0 +1,39 @@
+--- src/domain/supplier-card.ts
++++ src/domain/supplier-card.ts
+@@ -3,7 +3,7 @@
+ import { isoInstantSchema } from './iso-datetime';
+ import type { Supplier } from './models';
+ import { checkSupplierRequisites, isValidInn, prepareSupplierForWrite, REQUISITE_LABELS } from './requisites';
+-import { normalizeSupplierName } from './shortlist';
++import { normalizeSupplierName, supplierNameKeys } from './shortlist';
+ import { normalizeFullParts, pickFullParts, SUPPLIER_FULL_KEYS, validateFullParts, type SupplierFullParts } from './supplier-card-full';
+ import type { ValidationIssue } from '@business-ai/core';
+ 
+@@ -665,6 +665,8 @@
+   emails: string[];
+   /** Нормализованное название (`normalizeSupplierName`); пустая строка - сравнивать нельзя. */
+   name: string;
++  /** Все имена карточки (`supplierNameKeys`): название, часть вне скобок, имена в скобках. */
++  names: string[];
+ }
+ 
+ /** Всё, из чего берутся ключи дублей: карточка, прежний `Supplier` или набор полей. */
+@@ -691,6 +693,7 @@
+     inn: innDigits === '' ? undefined : innDigits,
+     emails: [...emails],
+     name: normalizeSupplierName(candidate.name),
++    names: supplierNameKeys(candidate.name),
+   };
+ }
+ 
+@@ -699,7 +702,9 @@
+   const reasons: DuplicateReason[] = [];
+   if (a.inn !== undefined && a.inn === b.inn) reasons.push('inn');
+   if (a.emails.some((email) => b.emails.includes(email))) reasons.push('email');
+-  if (a.name !== '' && a.name === b.name) reasons.push('name');
++  if ((a.name !== '' && a.name === b.name) || a.names.some((key) => b.names.includes(key))) {
++    reasons.push('name');
++  }
+   return reasons;
+ }
+ 
