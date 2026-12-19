@@ -39,6 +39,8 @@ import { type PriceItem, type PurchaseRequest, type Supplier } from '../../domai
 import type { IdempotencyKey } from '@business-ai/core';
 import type {
   PriceRepository,
+  PriceSourceInfo,
+  PriceSourceStateUpdate,
   SourceFileHash,
   PurchaseRequestRepository,
   SaveCardOptions,
@@ -354,6 +356,59 @@ export class MemoryPriceRepository implements PriceRepository {
     return found;
   }
 
+  async listPriceSources(): Promise<PriceSourceInfo[]> {
+    const found: PriceSourceInfo[] = [];
+    for (const [supplierId, items] of this.bySupplier) {
+      const files = new Set(
+        items.flatMap((item) => (item.sourceFile === undefined ? [] : [item.sourceFile])),
+      );
+      for (const sourceFile of files) {
+        const own = items.filter((item) => item.sourceFile === sourceFile);
+        const fileHash = this.fileHashes.get(`${supplierId}\u0000${sourceFile}`);
+        const state = own.find((item) => item.sourceState !== undefined)?.sourceState;
+        found.push({
+          sourceFile,
+          supplierId,
+          rows: own.length,
+          ...(fileHash === undefined ? {} : { fileHash }),
+          ...(state === undefined ? {} : { state }),
+        });
+      }
+    }
+    return found;
+  }
+
+  async listSourceProducts(
+    sourceFile: string,
+  ): Promise<Array<{ productName: string; sku?: string }>> {
+    return [...this.bySupplier.values()].flatMap((items) =>
+      items
+        .filter((item) => item.sourceFile === sourceFile)
+        .map((item) => ({
+          productName: item.productName,
+          ...(item.sku === undefined ? {} : { sku: item.sku }),
+        })),
+    );
+  }
+
+  async setSourceStates(updates: readonly PriceSourceStateUpdate[]): Promise<number> {
+    let changed = 0;
+    for (const { supplierId, sourceFile, state } of updates) {
+      const items = this.bySupplier.get(supplierId);
+      if (items === undefined) continue;
+      this.bySupplier.set(
+        supplierId,
+        items.map((item) => {
+          if (item.sourceFile !== sourceFile || (item.sourceState ?? null) === state) return item;
+          changed += 1;
+          const { sourceState: _old, ...rest } = item;
+          return state === null ? rest : { ...rest, sourceState: state };
+        }),
+      );
+    }
+    return changed;
+  }
+
   async moveSourceFile(
     supplierId: string,
     fileHash: string,
@@ -432,7 +487,8 @@ export class MemoryPriceRepository implements PriceRepository {
     if (plan.replaceNull) this.nullRowKeys.delete(supplierId);
     this.bySupplier.set(supplierId, [
       ...kept,
-      ...items.map((item) => ({ ...item, sourceFile })),
+      // Новый импорт файла: файл на месте, признак прежних строк не наследуется.
+      ...items.map(({ sourceState: _state, ...item }) => ({ ...item, sourceFile })),
     ]);
   }
 

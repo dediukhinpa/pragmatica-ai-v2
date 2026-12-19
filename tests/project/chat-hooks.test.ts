@@ -58,7 +58,7 @@ function fakeContext(options: { agentId?: string; allowed?: boolean; userId?: st
 }
 
 /** Префиксы живых кнопок проекта. */
-const LIVE_PREFIXES = ['dwebc', 'pick', 'pickdone', 'qrepl', 'rfq', 'scard'];
+const LIVE_PREFIXES = ['dfile', 'dwebc', 'pick', 'pickdone', 'qrepl', 'rfq', 'scard'];
 
 function handlerOf(prefix: string) {
   const found = PROJECT_BUTTONS.find((handler) => handler.prefix === prefix);

@@ -26,6 +26,7 @@ import { buildDealRequestPorts } from './adapters/deal-request-ports';
 import { buildContractorPorts } from './adapters/contractor-ports';
 import { buildCrmSupplierPorts } from './adapters/crm-supplier-ports';
 import { buildBitrixLinkPorts } from './adapters/supplier-bitrix-link-store';
+import { buildDiskFileLinkPorts } from './adapters/disk-file-link-store';
 import { buildNewSupplierCardsPorts } from './adapters/supplier-new-cards';
 import { diskSyncJobHooks, pricesWaitThreadOf } from './lifecycle-disk-sync';
 import { senderAllowlistOf } from './mail-sender-lookup';
@@ -82,6 +83,8 @@ export const pragmatikaProject = defineProject({
     ...buildNewSupplierCardsPorts(env),
     // Привязка поставщиков к компаниям Битрикс24 по ИНН (задача 201): запись одного столбца.
     ...buildBitrixLinkPorts(env),
+    // Постоянные связи «кнопка -> файл диска К» и журнал выдачи (.79, миграция 031).
+    ...buildDiskFileLinkPorts(env),
   }),
   migrationsDir: 'db/app',
   eval: pragmatikaEval,

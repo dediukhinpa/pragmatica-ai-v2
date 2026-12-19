@@ -193,6 +193,14 @@ export const priceTierSchema: z.ZodType<PriceTier, z.ZodTypeDef, unknown> = z
 export const PRICE_VAT_VALUES = ['included', 'excluded', 'none', 'unknown'] as const;
 export type PriceVat = (typeof PRICE_VAT_VALUES)[number];
 
+/**
+ * Что с файлом прайса на диске, когда его нет по записанному пути (миграция 032): удалён или
+ * перенесён в архив. Нет значения - файл на месте, источник не с диска или судьба не выяснена.
+ * Признак ставит только проход синхронизации диска (`price-source-state`), модель его не пишет.
+ */
+export const PRICE_SOURCE_STATES = ['deleted', 'archived'] as const;
+export type PriceSourceState = (typeof PRICE_SOURCE_STATES)[number];
+
 export interface PriceItem extends PriceStockFields {
   supplierId: string;
   productName: string;
@@ -226,6 +234,8 @@ export interface PriceItem extends PriceStockFields {
    * прежние позиции и их сравнение не меняются.
    */
   priceVat?: PriceVat | undefined;
+  /** Файла прайса нет на диске: удалён или в архиве (`source_state`); нет - файл на месте. */
+  sourceState?: PriceSourceState | undefined;
   /**
    * Момент записи строки в базу (`created_at`). Только читается поиском цен: нужен, чтобы при
    * равной дате прайса выбрать более позднюю запись (этап 161). Нет - строка из других путей.
@@ -246,6 +256,7 @@ export const priceItemSchema: z.ZodType<PriceItem, z.ZodTypeDef, unknown> = z
     priceMax: z.number().positive().optional(),
     sourceFile: z.string().min(1).optional(),
     priceVat: z.enum(PRICE_VAT_VALUES).optional(),
+    sourceState: z.enum(PRICE_SOURCE_STATES).optional(),
     ...priceStockShape,
   })
   // Как CHECK миграции 034: основание суммы заказа без тиражей ничего не значит.

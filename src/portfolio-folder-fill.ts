@@ -1,7 +1,7 @@
-import { z } from 'zod';
 import { readState, writeState } from '@business-ai/core';
 import {
   PORTFOLIO_FILE_NAMESPACE,
+  acquireUploadLock,
   PORTFOLIO_MAX_FILE_BYTES,
   PORTFOLIO_MAX_UPLOADS_PER_TICK,
   baseOf,
@@ -55,6 +55,8 @@ export interface FolderFillOptions {
   maxUploads: number;
   /** Имена файлов папки, которые не грузятся (`--exclude-file`); каждое должно быть в папке. */
   exclude?: readonly string[] | undefined;
+  /** Не доверять отметке «загружен ранее»: сверить с Диском Б24 (файл там могли удалить). */
+  recheck?: boolean | undefined;
 }
 
 export interface FolderFillResult {
@@ -85,13 +87,6 @@ export interface FolderFillResult {
 export const FOLDER_FILL_EXTENSIONS: readonly string[] = [
   'pptx', 'ppt', 'pdf', 'jpg', 'jpeg', 'png', 'webp',
 ];
-
-/** Блокировка второго запуска по той же карточке: пространство состояния и срок, мс. */
-const LOCK_NAMESPACE = 'suppliers:portfolio-folder-fill-lock.v1';
-const LOCK_TTL_MS = 30 * 60 * 1000;
-const lockSchema = z.object({ at: z.string() });
-/** Запуски этого процесса: защита от гонки, пока запись состояния ещё не видна. */
-const runningHere = new Set<string>();
 
 const extensionOf = (name: string): string => {
   const cut = name.lastIndexOf('.');
@@ -133,36 +128,31 @@ const emptyResult = (error?: string): FolderFillResult => ({
 });
 
 /**
- * Один проход по папке. Без `apply` ничего не загружается и не пишется. С `apply` второй
- * запуск по той же карточке, пока идёт первый (срок `LOCK_TTL_MS`), отклоняется: иначе оба
- * увидели бы файл не загруженным и выложили бы дубль.
+ * Один проход по папке. Без `apply` ничего не загружается и не пишется. С `apply` берётся та же
+ * блокировка карточки, что у прохода по расписанию (`acquireUploadLock`, одна условная запись в
+ * базе): второй запуск по этой карточке, пока идёт первый, отклоняется, иначе оба увидели бы
+ * файл не загруженным и выложили бы дубль. Блокировка снимается и при сбое.
  */
 export async function runPortfolioFolderFill(
   deps: PortfolioSyncDeps,
   options: FolderFillOptions,
 ): Promise<FolderFillResult> {
   if (!options.apply) return fillOnce(deps, options);
-  const key = options.supplierId;
-  const now = deps.clock.now();
-  const held = await readState(deps.state, LOCK_NAMESPACE, key, lockSchema);
-  const fresh = held !== null && now.getTime() - Date.parse(held.at) < LOCK_TTL_MS;
-  if (runningHere.has(key) || fresh) {
+  const release = await acquireUploadLock(deps, options.supplierId);
+  if (release === null) {
     return emptyResult('по этой карточке уже идёт загрузка (повторите позже)');
   }
-  runningHere.add(key);
   try {
-    await writeState(deps.state, LOCK_NAMESPACE, key, { at: now.toISOString() });
-    return await fillOnce(deps, options);
+    return await fillOnce(deps, options, release.lost);
   } finally {
-    runningHere.delete(key);
-    // Блокировка снимается записью давнего времени: хранилище не умеет удалять запись.
-    await writeState(deps.state, LOCK_NAMESPACE, key, { at: new Date(0).toISOString() });
+    await release();
   }
 }
 
 async function fillOnce(
   deps: PortfolioSyncDeps,
   options: FolderFillOptions,
+  lockLost: () => boolean = () => false,
 ): Promise<FolderFillResult> {
   const folder = normalizeFolder(options.folder);
   if (folder === null) return emptyResult('недопустимый путь папки');
@@ -174,10 +164,13 @@ async function fillOnce(
   if (inDir.length === 0) return emptyResult('в папке нет файлов (проверьте путь от корня диска)');
   // Имя из списка, которого в папке нет, - ошибка до любой загрузки (опечатка не должна
   // молча превратиться в загрузку файла, который исключали).
+  // Имена сравниваются без различий регистра и формы записи Юникода (NFC): список набирали
+  // вручную, а имя на диске может быть записано иначе.
+  const nameKey = (name: string): string => name.normalize('NFC').toLowerCase();
   const names = (options.exclude ?? []).map((name) => name.trim()).filter((n) => n !== '');
-  const exclude = new Set(names);
-  const present = new Set(inDir.map((entry) => baseOf(entry.path)));
-  const missing = [...exclude].filter((name) => !present.has(name));
+  const exclude = new Set(names.map(nameKey));
+  const present = new Set(inDir.map((entry) => nameKey(baseOf(entry.path))));
+  const missing = names.filter((name) => !present.has(nameKey(name)));
   if (missing.length > 0) {
     return emptyResult(`в папке нет файлов из списка исключений: ${missing.join('; ')}`);
   }
@@ -208,7 +201,7 @@ async function fillOnce(
       });
       continue;
     }
-    if (exclude.has(name)) {
+    if (exclude.has(nameKey(name))) {
       result.excluded += 1;
       result.lines.push({
         path: entry.path,
@@ -220,7 +213,7 @@ async function fillOnce(
     }
     result.inFolder += 1;
     const mark = await readState(deps.state, PORTFOLIO_FILE_NAMESPACE, stateKey(entry), markSchema);
-    if (mark !== null && mark.supplierId === card.id) {
+    if (mark !== null && mark.supplierId === card.id && options.recheck !== true) {
       result.done += 1;
       result.lines.push({
         path: entry.path,
@@ -251,6 +244,15 @@ async function fillOnce(
     if (!options.apply || processed >= limit) {
       const reason = options.apply ? 'дойдёт до следующего запуска' : 'будет загружен';
       result.lines.push({ path: entry.path, size, action: 'upload', reason });
+      continue;
+    }
+    // Блокировка карточки потеряна (продление отвергнуто): следующий файл не грузится.
+    if (lockLost()) {
+      result.lines.push({
+        path: entry.path, size,
+        action: 'upload',
+        reason: 'блокировка карточки потеряна, загрузка остановлена',
+      });
       continue;
     }
     let bytes: Uint8Array;
@@ -294,7 +296,8 @@ async function fillOnce(
       result.lines.push({ path: entry.path, size, action: 'failed', reason });
       continue;
     }
-    processed += 1;
+    // С проверкой Диска «уже на Диске» не считается загрузкой и лимит не тратит.
+    if (!present || options.recheck !== true) processed += 1;
     result.done += 1;
     result.doneNow += 1;
     result.lines.push({

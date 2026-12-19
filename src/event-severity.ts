@@ -10,6 +10,12 @@ import type { Severity } from '@business-ai/adapters';
  * Прагматики; события платформы отсюда исключены.
  */
 export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
+  // .79: файл диска К по кнопке. Выдача - обычное событие; сбой журнала, выдачи идентификатора
+  // или кнопок файл не отменяет (путь остаётся текстом), но человеку стоит увидеть.
+  disk_file_delivery: 'info',
+  disk_file_issue_failed: 'warning',
+  disk_file_journal_failed: 'warning',
+  disk_file_buttons_failed: 'warning',
   // Лимит чтений страниц - штатная защита, а не сбой: в прежнем ядре `info` (в платформе
   // `warning`, из-за чего разбор считал бы работу «с проблемами»). Замена разрешена ниже.
   web_fetch_rate_limited: 'info',
@@ -400,6 +406,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   // Тема 4 этапа 151: акционное вложение письма пропущено при индексации.
   price_mail_promo_skipped: 'info',
   price_disk_supplier_failed: 'warning',
+  // Пометка «файла прайса нет на диске» (D9): итог прохода и сбой сверки источников.
+  price_source_state: 'info',
+  price_source_state_failed: 'warning',
   price_disk_ask_recipient_failed: 'warning',
   // Этап 155: координаты цен не сохранены, правка в исходном файле для импорта недоступна.
   price_source_cells_failed: 'warning',

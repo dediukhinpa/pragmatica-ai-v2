@@ -55,6 +55,11 @@ import { createInfoMailReader } from '../info-mail-reader';
 import { buildBackgroundCommands, buildCrmRunner } from '../background-wiring';
 import { HttpSignatoryInflector } from '../adapters/http-signatory-inflector';
 import { dealRequestsOf } from '../adapters/deal-request-ports';
+import { diskFileLinkStoreOf } from '../adapters/disk-file-link-store';
+import { BitrixEmployeeStatus } from '../adapters/employee-status-bitrix';
+import { DEFAULT_DISK_LABEL } from '../agents/order-calc/find-supplier-files';
+import type { DiskFileSendDeps } from '../disk-file-send';
+import { assertDiskFileButtonsSupported } from '../disk-file-tool';
 import { contractorsOf } from '../adapters/contractor-ports';
 import { crmSupplierPortsOf } from '../adapters/crm-supplier-ports';
 import { newSupplierCardsOf } from '../adapters/supplier-new-cards';
@@ -317,6 +322,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     employeeMailboxEnabled: config.agents.employeeMailboxEnabled,
     bitrix24Configured: config.bitrix24 !== undefined,
   });
+  // .79: кнопки файлов без патча платформы не показываются; лучше остановить старт.
+  assertDiskFileButtonsSupported(project.DISK_FILE_BUTTONS_ENABLED === 'true');
   // prices/2508: имя в сводке прошлых сессий, заметках или блоках состояния давало отказ ПДн на
   // каждом ходу (шлюз системные сообщения не перемаскирует). Блоки проверяются сервисом шлюза.
   // Ставится первой: остальные обёртки рантайма внешние, и их блоки тоже проходят проверку.
@@ -496,6 +503,14 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     ...(project.SUPPLIER_FILES_ENABLED === 'true'
       ? { diskFiles: closeFilesForSupplierSearch(files.prices) }
       : {}),
+    // D10: кнопка и просьба «пришли файл» открывают только то, что открыто «Поиску поставщика»:
+    // закрытый документ (договор, реестр, отчётность) не отправляется и по ссылке-кнопке.
+    ...diskFileLinksOf(
+      ctx,
+      project.SUPPLIER_FILES_ENABLED === 'true'
+        ? closeFilesForSupplierSearch(files.prices)
+        : undefined,
+    ),
     shortlistAttachEnabled: project.SHORTLIST_ATTACH_ENABLED === 'true',
     shortlistXlsxEnabled: project.SHORTLIST_XLSX_ENABLED === 'true',
     senderTrust: services.mailSenderTrust,
@@ -810,6 +825,38 @@ function autoEnrichOf(ctx: Context, orderCalc: OrderCalcDeps): AutoEnrichDeps | 
 }
 
 /**
+ * Отправка файлов диска К в чат по кнопке или просьбе (.79): нужен источник диска, постоянное
+ * хранилище связей (миграция 031) и (если есть портал) свежая проверка сотрудника. Нет диска или
+ * хранилища - поле не задаётся, файлы остаются путём текстом.
+ */
+export function diskFileLinksOf(
+  ctx: Context,
+  diskFiles: FileSource | undefined,
+): { diskFileLinks?: DiskFileSendDeps } {
+  // Флаг выключен: ни связей в базе, ни fileId в ответах поиска (поведение .78).
+  if (ctx.project.DISK_FILE_BUTTONS_ENABLED !== 'true') return {};
+  const store = diskFileLinkStoreOf(ctx.ports.extra);
+  if (diskFiles === undefined || store === undefined) return {};
+  const webhookUrl = ctx.config.bitrix24?.webhookUrl;
+  return {
+    diskFileLinks: {
+      store,
+      files: diskFiles,
+      clock: ctx.services.clock,
+      timezone: ctx.project.BUSINESS_TIMEZONE,
+      label: DEFAULT_DISK_LABEL,
+      ...(webhookUrl === undefined
+        ? {}
+        : {
+            employees: new BitrixEmployeeStatus(createBitrix24PortalClient({ webhookUrl }).client),
+          }),
+      buttonsEnabled: ctx.project.DISK_FILE_BUTTONS_ENABLED === 'true',
+      log: ctx.services.log,
+    },
+  };
+}
+
+/**
  * Портфолио с диска К в Диск Битрикс24. Нет портала или папки больших файлов - `build()` даёт
  * `undefined`, и тик ничего не делает.
  */
@@ -833,6 +880,8 @@ function portfolioOf(
         // Та же сверка моделью, что у имён файлов прайсов: включена тем же флагом.
         judge: prices.supplierNameJudge,
         judgeMaxCalls: prices.supplierNameJudgeMaxCalls,
+        // Общая блокировка в базе: тик по расписанию и команда не грузят карточку вместе.
+        lock: crmSupplierPortsOf(ctx.ports.extra)?.lock,
         log: ctx.services.log,
       };
     },
@@ -1368,6 +1417,8 @@ function declarationsOf(
       // Только у агента «Поиск поставщика»; кросс-проверка гарантирует включённые карточки.
       supplierExport: project.SUPPLIER_EXPORT_ENABLED === 'true',
       supplierFiles: project.SUPPLIER_FILES_ENABLED === 'true',
+      // Отправка файлов (.79) целиком за одним флагом: выключен - всё как в .78.
+      diskFileSend: project.DISK_FILE_BUTTONS_ENABLED === 'true',
     }),
     createSiteExportAgent({
       model: ctx.modelOf(SITE_EXPORT_AGENT_ID),

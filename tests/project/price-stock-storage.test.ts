@@ -107,11 +107,11 @@ describe('PostgresPriceRepository: запись и выборки', () => {
     const insert = queries.find((query) => query.sql.includes('INSERT INTO price_items'));
     const sql = insert?.sql.replace(/\s+/g, ' ') ?? '';
     expect(sql).toContain(
-      'source_file, stock_quantity, stock_date, description, price_vat) SELECT',
+      'source_file, stock_quantity, stock_date, description, price_vat, source_state) SELECT',
     );
     expect(sql).toContain(
       "COALESCE($5::text, e.value->>'sourceFile'), (e.value->>'stockQuantity')::numeric, " +
-        "(e.value->>'stockDate')::date, e.value->>'description', e.value->>'priceVat' FROM",
+        "(e.value->>'stockDate')::date, e.value->>'description', e.value->>'priceVat', CASE",
     );
     const batch = JSON.parse(String(insert?.params[3])) as Array<Record<string, unknown>>;
     expect(batch[0]).toMatchObject(STOCK_FIELDS);
