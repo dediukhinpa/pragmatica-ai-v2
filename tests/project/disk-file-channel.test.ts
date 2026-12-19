@@ -102,7 +102,7 @@ function hookContext(channel: Bitrix24ChatChannel, userId: string): ChatHookCont
   };
 }
 
-type Keyboarded = { keyboard: { BUTTONS: Array<{ COMMAND_PARAMS?: string }> } | null };
+type Keyboarded = { keyboard: { BUTTONS: Array<{ COMMAND_PARAMS?: string | undefined }> } | null };
 const keyboardParams = (message: Keyboarded): string[] =>
   (message.keyboard?.BUTTONS ?? []).flatMap((b) =>
     b.COMMAND_PARAMS === undefined ? [] : [b.COMMAND_PARAMS],
