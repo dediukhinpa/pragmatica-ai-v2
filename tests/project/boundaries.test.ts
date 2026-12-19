@@ -54,6 +54,8 @@ const OWNED_ROOT_FILES = [
   // patch-137: файл слитых при чистке 26.11 и Word по несопоставленным компаниям.
   'crm-merged-map-read.ts',
   'crm-suppliers-unmatched.ts',
+  'disk-file-send.ts',
+  'disk-file-tool.ts',
   'ordinal-confirm-prompt.ts',
   'pdf-price-fallback-prompt.ts',
   'minpromtorg-client.ts',

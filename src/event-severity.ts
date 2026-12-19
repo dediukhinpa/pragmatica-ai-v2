@@ -10,6 +10,12 @@ import type { Severity } from '@business-ai/adapters';
  * Прагматики; события платформы отсюда исключены.
  */
 export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
+  // .79: файл диска К по кнопке. Выдача - обычное событие; сбой журнала, выдачи идентификатора
+  // или кнопок файл не отменяет (путь остаётся текстом), но человеку стоит увидеть.
+  disk_file_delivery: 'info',
+  disk_file_issue_failed: 'warning',
+  disk_file_journal_failed: 'warning',
+  disk_file_buttons_failed: 'warning',
   // Лимит чтений страниц - штатная защита, а не сбой: в прежнем ядре `info` (в платформе
   // `warning`, из-за чего разбор считал бы работу «с проблемами»). Замена разрешена ниже.
   web_fetch_rate_limited: 'info',
