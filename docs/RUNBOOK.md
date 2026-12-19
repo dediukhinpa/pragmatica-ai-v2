@@ -3722,7 +3722,10 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
 
 ## Письма info@ в обзоре почты (разбор 18.12)
 
-Выключено по умолчанию: `SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true` (нужны
+Выключено по умолчанию (`SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED` передаётся app через
+`compose.project.yml` с .78). Патч 215 (.78) пишет в `.env` боя строку
+`SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true` по решению владельца; откат патча убирает её.
+Включение вручную: `SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true` (нужны
 `SUPPLIER_MAIL_PROPOSALS_ENABLED`, `INFO_MAILBOX_ENRICH_ADDRESS` и `CRM_SUPPLIERS_REPORT_THREAD_ID`:
 получатель - тот же личный тред руководителя закупок, что у отчёта CRM). Тот же проход раз в 3
 суток читает ящик info@ за последние 7 суток на момент прохода (`src/info-mail-reader.ts`: второй
