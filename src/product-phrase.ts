@@ -524,19 +524,40 @@ function criteriaStems(text: string): Set<string> {
 }
 
 /**
- * Определения позиции и её синонимов, которые стоит сверить с базой на редкость: основы
- * определений без цвета, объёма и бюджета, не больше `DEFINITION_PROBES_MAX`.
+ * Определения позиции, которые стоит сверить с базой на редкость: основы определений из слов
+ * сотрудника (название позиции; синонимы модели не берутся) без цвета, объёма и бюджета, не
+ * больше `DEFINITION_PROBES_MAX`.
  */
-export function definitionProbes(item: string, searchQueries: readonly string[] = []): string[] {
-  const found: string[] = [];
-  for (const text of [item, ...searchQueries]) {
-    const skip = criteriaStems(text);
-    for (const stem of productPhrase(text).qualifiers) {
-      const own = Array.from(stem).length >= PROBE_STEM_MIN && !skip.has(stem);
-      if (own && !found.includes(stem)) found.push(stem);
-    }
-  }
-  return found.slice(0, DEFINITION_PROBES_MAX);
+export function definitionProbes(item: string): string[] {
+  const skip = criteriaStems(item);
+  return productPhrase(item)
+    .qualifiers.filter((stem) => Array.from(stem).length >= PROBE_STEM_MIN && !skip.has(stem))
+    .slice(0, DEFINITION_PROBES_MAX);
+}
+
+/** Суффиксы прилагательного после корня: «шоколадн-» - «шоколад», «металлическ-» - «металл». */
+const ADJECTIVE_SUFFIX = /(?:ическ|ск|ов|ев|ен|ян|н)$/u;
+
+/**
+ * Корень короче этого не берётся: слово до 4 знаков ищется базой только как целое слово с
+ * окончанием («кожа» не находит «кожаные»), и счёт по корню оказался бы меньше счёта по основе.
+ */
+const PROBE_ROOT_MIN = 5;
+
+/**
+ * Корень основы для счёта в базе: без суффикса прилагательного, не короче `PROBE_ROOT_MIN`.
+ * Основа «шоколадн» не находит записи с существительным «шоколад», и определение казалось
+ * бы редким; корень - начало основы, поэтому его счёт не меньше (оценка частоты сверху).
+ */
+export function probeRootOf(stem: string): string {
+  const root = stem.replace(ADJECTIVE_SUFFIX, '');
+  return Array.from(root).length >= PROBE_ROOT_MIN ? root : stem;
+}
+
+/** Называет ли текст (название товара в прайсе) одно из определений. */
+export function namesDefinition(stems: readonly string[], text: string): boolean {
+  const words = wordsOf(text);
+  return stems.some((stem) => hasStem(stem, words));
 }
 
 /** Редкие среди проверенных определений: у карточек есть, но не больше порога. */

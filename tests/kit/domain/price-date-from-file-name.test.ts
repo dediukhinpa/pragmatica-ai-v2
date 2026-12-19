@@ -51,6 +51,11 @@ describe('priceDateFromFileName: срок, период и разложенно�
     expect(priceDateFromFileName('Прайс 01.07.2026 до 30.07.2026.xlsx', NOW)).toBe(noon('2026-07-01'));
   });
 
+  test('срок с датой ISO: маска съедает год целиком', () => {
+    expect(priceDateFromFileName('Прайс 2026-10-01 до 2026-10-15.xlsx', NOW)).toBe(noon('2026-10-01'));
+    expect(priceDateFromFileName('Прайс до 2026-10-15.xlsx', NOW)).toBeNull();
+  });
+
   test('обратный: слово «до» внутри слова и без даты после него даты не прячет', () => {
     expect(priceDateFromFileName('Прайс видео 30.07.2026.xlsx', NOW)).toBe(noon('2026-07-30'));
     expect(priceDateFromFileName('Прайс до 500 шт 30.07.2026.xlsx', NOW)).toBe(noon('2026-07-30'));

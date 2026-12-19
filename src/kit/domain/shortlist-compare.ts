@@ -303,8 +303,15 @@ const ACCURACY_GAP_BANDS = 20;
 export function accuracyKeyOf(entry: {
   accuracy?: number | undefined;
   accuracyGap?: number | undefined;
+  definitionConfirmed?: boolean | undefined;
 }): number {
   const rank = entry.accuracy ?? ACCURACY_UNKNOWN_RANK;
+  // Подтверждены предмет и редкое определение позиции (D12): место сразу после «точно по всем
+  // критериям» (ключ 0) и перед «неизвестно». Строка с ценой, где критерии подтверждены точно,
+  // остаётся выше; конфликт и прежний порядок без этого признака не меняются.
+  if (entry.definitionConfirmed === true && rank === ACCURACY_UNKNOWN_RANK) {
+    return ACCURACY_UNKNOWN_RANK * (ACCURACY_GAP_BANDS + 1) - 1;
+  }
   const band =
     rank >= ACCURACY_CONFLICT_RANK && entry.accuracyGap !== undefined
       ? Math.min(Math.floor(entry.accuracyGap / ACCURACY_GAP_STEP), ACCURACY_GAP_BANDS)

@@ -17,6 +17,8 @@ import {
   RARE_DEFINITION_MAX_CARDS,
   cardFit,
   definitionProbes,
+  namesDefinition,
+  probeRootOf,
   rareDefinitions,
 } from '../../src/product-phrase';
 
@@ -94,14 +96,25 @@ describe('definitionProbes и rareDefinitions', () => {
     expect(definitionProbes('блокнот до 500 рублей')).toEqual([]);
   });
 
-  test('определение синонима тоже проверяется, без повторов и не больше предела', () => {
-    const probes = definitionProbes('ручка', [
-      'ручка деревянная',
-      'ручка бамбуковая гравированная',
-    ]);
-    expect(probes.length).toBeLessThanOrEqual(DEFINITION_PROBES_MAX);
-    expect(new Set(probes).size).toBe(probes.length);
-    expect(probes).toContain('деревянн');
+  test('проба только по словам сотрудника: синонимы модели определений не добавляют', () => {
+    expect(definitionProbes('ручка деревянная')).toEqual(['деревянн']);
+    expect(definitionProbes('ручка')).toEqual([]);
+    expect(definitionProbes('ручка')).toEqual([]);
+  });
+
+  test('корень основы для счёта: прилагательное «шоколадн» считает и «шоколад»', () => {
+    expect(probeRootOf('шоколадн')).toBe('шоколад');
+    expect(probeRootOf('металлическ')).toBe('металл');
+    expect(probeRootOf('объемн')).toBe('объем');
+    // Слишком короткий корень не берётся: «кожа» база ищет только целым словом.
+    expect(probeRootOf('кожан')).toBe('кожан');
+    expect(probeRootOf('мужск')).toBe('мужск');
+    expect(probeRootOf('шапк')).toBe('шапк');
+  });
+
+  test('определение названо в названии товара', () => {
+    expect(namesDefinition(['объемн'], 'Календарь с объёмной шапкой')).toBe(true);
+    expect(namesDefinition(['объемн'], 'Календарь настенный')).toBe(false);
   });
 
   test('редкое: от одной карточки до порога включительно', () => {
