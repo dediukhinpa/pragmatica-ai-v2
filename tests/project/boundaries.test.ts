@@ -138,6 +138,8 @@ const OWNED_ROOT_FILES = [
   'ru-places-data.ts',
   'ru-places.ts',
   'supplier-place.ts',
+  // D10: закрытые для «Поиска поставщика» договоры, реестры и отчётность.
+  'supplier-search-closed.ts',
   // fix/candidate-region-2: фраза товара карточки и обязательный город шорт-листа.
   'product-phrase.ts',
   // Спорные карточки подбора проверяет модель (SUPPLIER_CARD_FIT_MODEL_ENABLED).
