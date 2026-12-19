@@ -4,7 +4,7 @@ import type {
   SupplierCard,
   SupplierNote,
 } from '../domain/supplier-card';
-import type { PriceItem, PurchaseRequest, Supplier } from '../domain/models';
+import type { PriceItem, PriceSourceState, PurchaseRequest, Supplier } from '../domain/models';
 import type { IdempotencyKey } from '@business-ai/core';
 
 /** Поставщики. */
@@ -162,6 +162,24 @@ export interface SourceFileHash {
   fileHash: string;
 }
 
+/** Источник строк прайса с диска для проверки «файл на месте» (D9). */
+export interface PriceSourceInfo {
+  sourceFile: string;
+  supplierId: string;
+  /** sha256 файла из ключа импорта; нет у строк, записанных без хэша (ручные, дозаполнение). */
+  fileHash?: string | undefined;
+  /** Строк с этим источником. */
+  rows: number;
+  /** Признак, записанный прежним проходом; нет - файл на месте или не выяснено. */
+  state?: PriceSourceState | undefined;
+}
+
+/** Смена признака источника: `null` снимает признак. */
+export interface PriceSourceStateUpdate {
+  sourceFile: string;
+  state: PriceSourceState | null;
+}
+
 export interface PriceRepository {
   /**
    * Заменить прайс поставщика результатом импорта. Идемпотентно по ключу импорта; записи
@@ -198,6 +216,18 @@ export interface PriceRepository {
     from: string,
     to: string,
   ): Promise<number>;
+  /**
+   * Все источники строк прайса (путь, поставщик, sha256 из ключа импорта, число строк и признак
+   * `sourceState`). Почтовые и прочие не дисковые пути отбирает вызывающий по корням диска.
+   */
+  listPriceSources(): Promise<PriceSourceInfo[]>;
+  /** Названия и артикулы строк источника: нужны сверке «файл под другим именем». */
+  listSourceProducts(sourceFile: string): Promise<Array<{ productName: string; sku?: string }>>;
+  /**
+   * Поставить или снять признак источника у строк файла (только изменившиеся). Возвращает число
+   * изменённых строк; цены, пути и поставщики не меняются.
+   */
+  setSourceStates(updates: readonly PriceSourceStateUpdate[]): Promise<number>;
   /** Цены поставщика. */
   listBySupplier(supplierId: string): Promise<PriceItem[]>;
   /** Поиск цен по подстроке названия товара или артикулу. */

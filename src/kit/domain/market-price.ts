@@ -2,9 +2,11 @@ import { z } from 'zod';
 import {
   PRICE_QUALIFIERS,
   PRICE_TIER_BASES,
+  PRICE_SOURCE_STATES,
   PRICE_VAT_VALUES,
   priceTierSchema,
   type PriceQualifier,
+  type PriceSourceState,
   type PriceTier,
   type PriceTierBasis,
   type PriceVat,
@@ -102,6 +104,8 @@ export interface MarketPriceSample extends PriceStockFields {
   priceDate?: string | undefined;
   /** Прайс старше `STALE_PRICE_MONTHS` месяцев: в строке пометка «прайс старше года». */
   priceStale?: true | undefined;
+  /** Файла прайса нет на диске: к цене код добавляет пометку «уточните у поставщика». */
+  sourceState?: PriceSourceState | undefined;
   /** Короткая причина оценки модели - только для ранжирования, в показ менеджеру не идёт. */
   gradeReason?: string | undefined;
   /**
@@ -137,6 +141,7 @@ export const marketPriceSampleSchema: z.ZodType<MarketPriceSample, z.ZodTypeDef,
     similar: z.literal(true).optional(),
     priceDate: z.string().min(1).optional(),
     priceStale: z.literal(true).optional(),
+    sourceState: z.enum(PRICE_SOURCE_STATES).optional(),
     gradeReason: z.string().min(1).max(GRADE_REASON_MAX_CHARS).optional(),
     offer: z.string().min(1).optional(),
     note: z.string().min(1).optional(),

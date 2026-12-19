@@ -1,0 +1,23 @@
+--- src/domain/shortlist-reason.ts
++++ src/domain/shortlist-reason.ts
+@@ -1,5 +1,5 @@
+ import { pluralRu, type PluralForms } from '@business-ai/core';
+-import { priceDateNotes } from './latest-price';
++import { priceDateNotes, worstSourceState } from './latest-price';
+ import { formatPrice, formatPriceAmount, type MarketPriceSample } from './market-price';
+ import {
+   SHORTLIST_CODE_REASON_MAX_CHARS,
+@@ -177,7 +177,12 @@
+   const latest = freshest(shown);
+   const details = [
+     articlesText(entry, range),
+-    ...(latest === undefined ? [] : priceDateNotes(latest.priceDate, latest.priceStale === true)),
++    ...priceDateNotes(
++      latest?.priceDate,
++      latest?.priceStale === true,
++      // Пометка «файла нет на диске» - по любой показанной цене, не только по самой свежей.
++      worstSourceState(shown.map((item) => item.sample.sourceState)),
++    ),
+   ].filter((part): part is string => part !== undefined);
+   const coverage = coverageText(samples, singlePosition);
+   const priced = details.length === 0 ? coverage : `${coverage}: ${details.join(', ')}`;

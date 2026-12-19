@@ -31,6 +31,7 @@ import { createAutoSupplierCard } from '../suppliers/draft-card';
 import type { Supplier } from '../../kit/domain/models';
 import type { SourceFileHash } from '../../kit/ports/repositories.owned';
 import { selectImportablePriceFiles } from './stale-price-files';
+import { refreshPriceSourceStates } from './price-source-state';
 import {
   DEFAULT_PRICE_STALE_EXCLUDE_PATTERN,
   createPriceStaleScope,
@@ -258,6 +259,9 @@ export async function runPriceDiskSync(
   }
   const changes = await deps.files.changesSince(stored.entries);
   const moved = await relocateRenamedSources(deps);
+  // Признак «файла прайса нет на диске»: после переноса путей и только по успешно прочитанному
+  // диску; ошибка сверки проход не ломает (признак пересчитается в следующий).
+  await refreshSourceStates(deps, await deps.files.list(), stored.entries);
   const touched = changes.filter((change) => change.kind !== 'removed').map((c) => c.entry);
   // То же содержимое уже было известно под другим путём: импорт и вопросы по нему уже были.
   const knownHashes = new Set(stored.entries.map((entry) => entry.hash));
@@ -442,6 +446,19 @@ async function relocateRenamedSources(deps: PricesDeps): Promise<number> {
     );
   }
   return moved;
+}
+
+/** Пересчитать признак источников; сбой сверки только в журнал (синхронизация цен важнее). */
+async function refreshSourceStates(
+  deps: PricesDeps,
+  current: readonly FileEntry[],
+  known: readonly FileEntry[],
+): Promise<void> {
+  try {
+    await refreshPriceSourceStates(deps, current, known);
+  } catch (error) {
+    deps.log?.('price_source_state_failed', { error: failureName(error) });
+  }
 }
 
 /** Файл тика с определённым кодом поставщиком. */
