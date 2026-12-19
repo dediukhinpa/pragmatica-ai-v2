@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { defineTool, employeeOfThread } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
@@ -11,6 +13,44 @@ import {
 
 /** Имя инструмента отправки файла с диска К в чат. */
 export const SEND_DISK_FILE_TOOL = 'sendDiskFile';
+
+/** Файл пакета платформы, где `allowedButtons` решает, какие кнопки доходят до чата. */
+const OUTBOUND_FILE = './bitrix24/outbound.ts';
+/** Признак патча проекта в тексте `allowedButtons`: пропускается кнопка вида `dfile:<16 hex>`. */
+const PATCH_MARK = 'dfile:';
+
+/**
+ * В пакете платформы есть патч проекта, пропускающий кнопку файла (`apply-adapters-patch.ts` в
+ * образе, `bun patch` в разработке). Нет патча - платформа отбросит клавиатуру, и сотрудник
+ * увидел бы «нажмите на файл» без кнопок. Не удалось прочитать пакет - считаем, что патча нет.
+ */
+export function diskFileButtonsPatched(): boolean {
+  try {
+    const index = fileURLToPath(import.meta.resolve('@business-ai/adapters'));
+    const outbound = new URL(OUTBOUND_FILE, `file://${index}`);
+    return readFileSync(fileURLToPath(outbound), 'utf8').includes(PATCH_MARK);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Старт приложения: `DISK_FILE_BUTTONS_ENABLED=true` без патча в образе - ошибка с понятным
+ * текстом, а не молчаливое сообщение без кнопок.
+ *
+ * @param enabled Значение флага.
+ * @param patched Есть ли патч в пакете (по умолчанию проверяется пакет).
+ */
+export function assertDiskFileButtonsSupported(
+  enabled: boolean,
+  patched: boolean = diskFileButtonsPatched(),
+): void {
+  if (!enabled || patched) return;
+  throw new Error(
+    'DISK_FILE_BUTTONS_ENABLED=true, но в пакете @business-ai/adapters нет патча кнопки файла ' +
+      '(deploy/docker/apply-adapters-patch.ts): соберите образ с патчем или выключите флаг.',
+  );
+}
 
 /** Текст над кнопками файлов. */
 export const DISK_FILE_BUTTONS_TEXT = 'Нажмите на файл, чтобы получить его в этот чат:';

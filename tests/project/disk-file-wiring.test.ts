@@ -20,6 +20,9 @@ import {
 } from '../../src/disk-file-send';
 import { SEND_DISK_FILE_TOOL, sendDiskFile } from '../../src/disk-file-tool';
 import { closeFilesForSupplierSearch } from '../../src/supplier-search-closed';
+import { diskFileLinksOf } from '../../src/assembly/agents';
+import { DISK_FILE_LINK_PORTS_KEY } from '../../src/adapters/disk-file-link-store';
+import { assertDiskFileButtonsSupported, diskFileButtonsPatched } from '../../src/disk-file-tool';
 import { clearPragmatikaRuntime, setPragmatikaRuntime } from '../../src/runtime';
 import { buildOrderDeps } from '../agents/order-support';
 
@@ -155,11 +158,20 @@ describe('«пришли этот файл» - инструмент sendDiskFile
 
   test('инструмент и промпт включаются только вместе с поиском файлов', async () => {
     const deps = await buildOrderDeps({ request: null });
-    const on = createOrderCalcAgent({ supplierFiles: true } as never);
+    const on = createOrderCalcAgent({ supplierFiles: true, diskFileSend: true } as never);
     const off = createOrderCalcAgent({} as never);
     void deps;
     expect(JSON.stringify(on.tools?.map((tool) => tool.name))).toContain(SEND_DISK_FILE_TOOL);
     expect(JSON.stringify(off.tools?.map((tool) => tool.name))).not.toContain(SEND_DISK_FILE_TOOL);
+  });
+
+  test('флаг отправки выключен (как в .78): поиск файлов есть, инструмента и абзаца нет', () => {
+    const files = createOrderCalcAgent({ supplierFiles: true } as never);
+    const names = JSON.stringify(files.tools?.map((tool) => tool.name));
+    expect(names).toContain('findSupplierFiles');
+    expect(names).not.toContain(SEND_DISK_FILE_TOOL);
+    expect(files.prompt).not.toContain(SEND_DISK_FILE_TOOL);
+    expect(files.prompt).not.toContain('fileId');
   });
 });
 
@@ -302,5 +314,35 @@ describe('постоянное хранилище и миграция', () => {
     }
     const down = await readFile('db/app/rollback/031_down.sql', 'utf8');
     expect(down).toContain('DROP TABLE IF EXISTS disk_file_links');
+  });
+});
+
+describe('один флаг DISK_FILE_BUTTONS_ENABLED на всю отправку файлов (.79)', () => {
+  const store = new PostgresDiskFileLinkStore({} as never);
+  const contextOf = (flag: string) =>
+    ({
+      project: { DISK_FILE_BUTTONS_ENABLED: flag, BUSINESS_TIMEZONE: 'Europe/Moscow' },
+      ports: { extra: { [DISK_FILE_LINK_PORTS_KEY]: store } },
+      config: {},
+      services: { clock: new FixedClock(), log: () => undefined },
+    }) as never;
+  const disk = new LocalFileSource({ root: tmpdir(), stableSeconds: 0 });
+
+  test('флаг выключен: связей нет (ни fileId, ни записей в базе)', () => {
+    expect(diskFileLinksOf(contextOf('false'), disk)).toEqual({});
+  });
+
+  test('флаг включён: связи собраны', () => {
+    expect(diskFileLinksOf(contextOf('true'), disk).diskFileLinks?.buttonsEnabled).toBe(true);
+  });
+
+  test('флаг включён, а патча платформы нет: ошибка старта с понятным текстом', () => {
+    expect(() => assertDiskFileButtonsSupported(true, false)).toThrow('нет патча кнопки файла');
+    expect(() => assertDiskFileButtonsSupported(false, false)).not.toThrow();
+    expect(() => assertDiskFileButtonsSupported(true, true)).not.toThrow();
+  });
+
+  test('в разработке патч пакета на месте', () => {
+    expect(diskFileButtonsPatched()).toBe(true);
   });
 });
