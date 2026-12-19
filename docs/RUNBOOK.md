@@ -2476,6 +2476,9 @@ measure() {
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
+    -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro" \
+    -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro" \
+    -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
     -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
@@ -2487,7 +2490,6 @@ measure() {
     -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro" \
     -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro" \
     -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro" \
-    -v "$SRC/src/portfolio-folder-fill.ts:/app/project/src/portfolio-folder-fill.ts:ro" \
     -v "$SRC/src/portfolio-match.ts:/app/project/src/portfolio-match.ts:ro" \
     -v "$SRC/src/portfolio-select.ts:/app/project/src/portfolio-select.ts:ro" \
     -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro" \
@@ -2587,6 +2589,8 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
   -v "$SRC/src/kit/domain/supplier-card.ts:/app/project/src/kit/domain/supplier-card.ts:ro" \
+  -v "$SRC/src/kit/domain/supplier-registry.ts:/app/project/src/kit/domain/supplier-registry.ts:ro" \
+  -v "$SRC/src/kit/domain/marketplace-sites.ts:/app/project/src/kit/domain/marketplace-sites.ts:ro" \
   -v "$SRC/src/kit/adapters/postgres/supplier-repository.ts:/app/project/src/kit/adapters/postgres/supplier-repository.ts:ro" \
   -v "$SRC/src/kit/domain/lead-time.ts:/app/project/src/kit/domain/lead-time.ts:ro" \
   -v "$SRC/src/kit/domain/market-price.ts:/app/project/src/kit/domain/market-price.ts:ro" \
@@ -2989,6 +2993,9 @@ measure() {
     -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro" \
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
+    -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro" \
+    -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro" \
+    -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
     -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
@@ -3000,7 +3007,6 @@ measure() {
     -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro" \
     -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro" \
     -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro" \
-    -v "$SRC/src/portfolio-folder-fill.ts:/app/project/src/portfolio-folder-fill.ts:ro" \
     -v "$SRC/src/portfolio-match.ts:/app/project/src/portfolio-match.ts:ro" \
     -v "$SRC/src/portfolio-select.ts:/app/project/src/portfolio-select.ts:ro" \
     -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro" \
@@ -3452,6 +3458,9 @@ MOUNTS=(
   -v "$SRC/src/agents/site-export/send-ledger.ts:/app/project/src/agents/site-export/send-ledger.ts:ro"
   -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro"
+  -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro"
+  -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro"
+  -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro"
   -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro"
   -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro"
@@ -3463,7 +3472,6 @@ MOUNTS=(
   -v "$SRC/src/info-mail-reader.ts:/app/project/src/info-mail-reader.ts:ro"
   -v "$SRC/src/portfolio-disk-sync.ts:/app/project/src/portfolio-disk-sync.ts:ro"
   -v "$SRC/src/portfolio-disk.ts:/app/project/src/portfolio-disk.ts:ro"
-  -v "$SRC/src/portfolio-folder-fill.ts:/app/project/src/portfolio-folder-fill.ts:ro"
   -v "$SRC/src/portfolio-match.ts:/app/project/src/portfolio-match.ts:ro"
   -v "$SRC/src/portfolio-select.ts:/app/project/src/portfolio-select.ts:ro"
   -v "$SRC/src/supplier-kinds-backfill.ts:/app/project/src/supplier-kinds-backfill.ts:ro"

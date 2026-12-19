@@ -617,6 +617,26 @@ const PAREN_RE = /\(([^()]*)\)/gu;
 const TRADEMARK_RE = /^(?:тм|t\.?\s?m\.?|торговая\s+марка)\s+(.+)$/iu;
 /** Наименьшее число букв в имени-псевдониме. */
 const MIN_ALIAS_LETTERS = 3;
+/**
+ * Основы слов, называющих вид организации, а не поставщика («Типография», «Студия», «Фабрика»):
+ * одно такое слово вне скобок не имя карточки. Это виды организаций, не товары и не фирмы.
+ */
+const ORG_KIND_STEMS: readonly string[] = [
+  'типограф', 'студи', 'фабрик', 'завод', 'мастерск', 'компани', 'ателье', 'цех', 'производств',
+  'агентств', 'салон', 'магазин', 'центр', 'торгов', 'групп', 'холдинг', 'артел', 'предприяти',
+  'организаци', 'корпораци', 'объединени', 'лаборатори', 'склад', 'база',
+];
+
+/** Состоит ли часть вне скобок только из слов вида организации и юрформ. */
+function isGenericOutside(outside: string): boolean {
+  const words = (outside.toLowerCase().match(NAME_TOKEN) ?? []).filter(
+    (word) => !LEGAL_FORMS.has(word),
+  );
+  return (
+    words.length === 0 ||
+    words.every((word) => ORG_KIND_STEMS.some((stem) => word.startsWith(stem)))
+  );
+}
 
 /**
  * Другие имена одной карточки (для поиска дублей и сопоставления прайса): название целиком,
@@ -627,7 +647,8 @@ const MIN_ALIAS_LETTERS = 3;
 export function supplierNameAliases(name: string): string[] {
   const found = [name];
   const outside = name.replace(PAREN_RE, ' ').replace(/\s+/gu, ' ').trim();
-  if (outside !== '' && outside !== name) found.push(outside);
+  // Общее слово с пояснением в скобках («Типография (5050.ru)») именем карточки не становится.
+  if (outside !== '' && outside !== name && !isGenericOutside(outside)) found.push(outside);
   for (const match of name.matchAll(PAREN_RE)) {
     const items = (match[1] ?? '')
       .split(',')
