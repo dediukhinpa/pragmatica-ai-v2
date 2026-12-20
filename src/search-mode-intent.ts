@@ -7,7 +7,9 @@ import type { OrderCalcDeps } from './agents/order-calc/deps';
 import { appendClarification } from './agents/order-calc/request-clarifications';
 import { kindMarkerFamilies, makerAskObjects } from './kit/domain/request-supply-kind';
 import { bareBudgetIn, extractRequestCriteria } from './request-criteria';
-import type { IncomingReading } from './incoming-reading';
+import { asksAboutShownList, type IncomingReading } from './incoming-reading';
+
+export { asksAboutShownList };
 import type { ReadingDirective } from './reading-directive';
 import { rulesModeOf, searchModeOf } from './search-mode';
 import type { IncomingOutcome } from './task-switch-state';
@@ -122,23 +124,6 @@ export async function noteSearchMode(
     at: now.toISOString(),
   };
   await writeState(store, SEARCH_MODE_NAMESPACE, threadId, pending);
-}
-
-/** Ссылка на уже показанный список: «из них», «у этих», «кто из», «первый». */
-const LIST_REFERENCE = new RegExp(
-  String.raw`(?<!\p{L})(?:из них|из этих|из показанных|из списка|у них|у этих|кто из|` +
-    String.raw`которы[йхе] из|они|они все|перв\p{L}+|втор\p{L}+|трет\p{L}+)(?!\p{L})`,
-  'iu',
-);
-/** Явная просьба искать: вопрос с ней - уже не вопрос о списке. */
-const SEARCH_CUE =
-  /(?<!\p{L})(?:ищи\p{L}*|найд\p{L}+|подбер\p{L}+|поищ\p{L}+|покажи|загугл\p{L}+)/iu;
-
-/** Вопрос о показанном списке без просьбы искать заново («а кто из них в Екатеринбурге?»). */
-export function asksAboutShownList(text: string): boolean {
-  const asks = /^\s*(?:а\s+)?(?:кто|какой|какие|сколько|есть ли)/iu.test(text);
-  const question = text.includes('?') || asks;
-  return question && LIST_REFERENCE.test(text) && !SEARCH_CUE.test(text);
 }
 
 /** Текст принуждения хода по виду уточнения. */

@@ -64,6 +64,8 @@ export interface ReadingContext {
    * пересечение с ней «новое» не отменяет.
    */
   otherAuthorsCurrent?: boolean;
+  /** По заявке уже показан список поставщиков (есть сохранённый шорт-лист). */
+  listShown?: boolean;
 }
 
 const KEEP_ALL: Readonly<Record<ReadingMode, ReadingSetting>> = {
@@ -220,6 +222,23 @@ function settingOf(value: unknown): ReadingSetting {
   return value === 'on' || value === 'off' ? value : 'keep';
 }
 
+/** Ссылка на уже показанный список: «из них», «у этих», «кто из», «первый». */
+const LIST_REFERENCE = new RegExp(
+  String.raw`(?<!\p{L})(?:из них|из этих|из показанных|из списка|у них|у этих|кто из|` +
+    String.raw`которы[йхе] из|они|они все|перв\p{L}+|втор\p{L}+|трет\p{L}+)(?!\p{L})`,
+  'iu',
+);
+/** Явная просьба искать: вопрос с ней - уже не вопрос о списке. */
+const SEARCH_CUE =
+  /(?<!\p{L})(?:ищи\p{L}*|найд\p{L}+|подбер\p{L}+|поищ\p{L}+|покажи|загугл\p{L}+)/iu;
+
+/** Вопрос о показанном списке без просьбы искать заново («а кто из них в Екатеринбурге?»). */
+export function asksAboutShownList(text: string): boolean {
+  const asks = /^\s*(?:а\s+)?(?:кто|какой|какие|сколько|есть ли)/iu.test(text);
+  const question = text.includes('?') || asks;
+  return question && LIST_REFERENCE.test(text) && !SEARCH_CUE.test(text);
+}
+
 const asRecord = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 
@@ -228,14 +247,57 @@ const asRecord = (value: unknown): Record<string, unknown> =>
  * путь. Иначе поля проверены, негодные отброшены и названы в `rejected`.
  */
 export function validateReading(raw: unknown, context: ReadingContext): IncomingReading | null {
-  const first = validateOnce(raw, context);
-  if (first === null || first.link !== 'action') return first;
+  // Список показан, а в вопросе ссылка на показанных («из них», «у второго»): это вопрос о
+  // списке, и город, режимы и подбор он не меняет, что бы ни ответила модель. Просьба в форме
+  // вопроса без такой ссылки («а можно только из Томска?») остаётся уточнением.
+  const asked = context.listShown === true && asksAboutShownList(context.text);
+  const first = validateOnce(asked ? { ...asRecord(raw), link: 'list_question' } : raw, context);
+  if (first === null) return first;
+  if (first.link === 'clarify' && isBareNumber(context.text)) {
+    // Одно число - ответ на вопрос бота: идёт прежним путём (.81), а не новым подбором.
+    return { ...first, link: 'action', rejected: [...first.rejected, 'clarify'] };
+  }
+  if (first.link === 'clarify' && !hasContent(first) && isPaging(context.text)) {
+    // Листание списка («покажи ещё 10») - не уточнение и не новый подбор.
+    return { ...first, link: 'action', rejected: [...first.rejected, 'clarify'] };
+  }
+  if (first.link !== 'action') return first;
   // Действие, в котором названо условие поиска, не пропадает: это уточнение.
   const condition = conditionIn(context.text);
   if (condition === null) return first;
   const asClarify = { ...asRecord(raw), link: 'clarify', city: condition.city };
   const lowered = validateOnce(asClarify, context);
   return lowered === null ? first : { ...lowered, rejected: [...lowered.rejected, 'action'] };
+}
+
+/** Чтение несёт хотя бы одно условие поиска. */
+function hasContent(reading: IncomingReading): boolean {
+  return (
+    reading.product !== null ||
+    reading.maker !== 'none' ||
+    reading.city !== null ||
+    reading.excludedCities.length > 0 ||
+    reading.budget !== null ||
+    reading.quantity !== null ||
+    READING_MODES.some((key) => reading.modes[key] !== 'keep')
+  );
+}
+
+/** Просьба листать показанный список: «покажи ещё», «следующие», «дальше». */
+const PAGING = new RegExp(
+  String.raw`(?:(?<!\p{L})(?:покажи|показать|выведи|давай)\s+` +
+    String.raw`(?:ещ[её]|следующ\p{L}*|дальше|остальн\p{L}*)|` +
+    String.raw`^\s*(?:ещ[её]|дальше|следующ\p{L}*)(?!\p{L}))`,
+  'iu',
+);
+
+function isPaging(text: string): boolean {
+  return PAGING.test(text);
+}
+
+/** Реплика - одно число («800», «500 шт»): ответ на вопрос бота, путь прежний (.81). */
+function isBareNumber(text: string): boolean {
+  return /^\s*\d[\d\s.,]*\s*(?:р|руб\p{L}*|₽|шт\p{L}*)?\.?\s*$/iu.test(text);
 }
 
 /** Условие поиска в реплике: город, источник или бюджет; нет (или голое имя города) - `null`. */

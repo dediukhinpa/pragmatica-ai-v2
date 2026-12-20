@@ -18,7 +18,7 @@ import { readingAnswerSchema } from './incoming-reading';
 /** Тред вызова (в `CEILED_THREAD_IDS`: потолок вывода берётся из запроса). */
 export const INCOMING_READING_THREAD_ID = 'incoming-reading';
 /** Предел ожидания на всё вместе с повтором: дольше реплика не ждёт, идёт запасной путь. */
-export const INCOMING_READING_TIMEOUT_MS = 3_000;
+export const INCOMING_READING_TIMEOUT_MS = 5_000;
 /** Событие журнала: числа и коды, без текстов. */
 export const INCOMING_READING_LOG_EVENT = 'incoming_reading';
 /** Событие журнала по каждому обращению к модели: время, знаки и стоимость. */
@@ -39,6 +39,8 @@ export interface ReadingInput {
   currentItems: readonly string[];
   /** Подписи отложенных задач, от последней. */
   parked: readonly string[];
+  /** По заявке уже показан список поставщиков. */
+  listShown?: boolean;
 }
 
 /** Читатель реплик. */
@@ -61,7 +63,9 @@ export const INCOMING_READING_SYSTEM_PROMPT = [
   '  бота, выбор поставщика, листание, письмо, договор, прайс или файл (product тогда null).',
   '  new - просьба подобрать ДРУГОЙ товар, которого нет в текущей заявке. return - вернуться',
   '  к отложенной заявке. list_question - вопрос о поставщиках из показанного списка (о всех,',
-  '  об одном, о сравнении), даже короткий. other - благодарность, приветствие, постороннее.',
+  '  об одном, о сравнении), даже короткий; при listShown true любой вопрос о «них», «этих»,',
+  '  «всех» или «втором» - list_question, критерии не меняются.',
+  '  other - благодарность, приветствие, постороннее.',
   '  Вопрос «есть ли это в нашей базе или в 1С» - clarify, modes.base on.',
   '- product: товар ДОСЛОВНО из реплики, если назван; иначе null (вид поставщика, источник,',
   '  город и сама просьба товаром не являются). returnTo: название отложенной заявки из',
@@ -101,6 +105,7 @@ export class ModelIncomingReader implements IncomingReader {
       current: input.currentSubject,
       items: input.currentItems.slice(0, CONTEXT_NAMES_MAX),
       parked: input.parked.slice(0, CONTEXT_NAMES_MAX),
+      listShown: input.listShown === true,
     };
     const content = `Данные (JSON):\n<<<${JSON.stringify(data)}>>>`;
     const started = Date.now();
