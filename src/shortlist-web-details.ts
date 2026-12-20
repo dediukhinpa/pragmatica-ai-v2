@@ -18,6 +18,7 @@ import {
   type ShortlistWebDetails,
 } from './agents/order-calc/deps';
 import { siteUrlVariants } from './agents/order-calc/site-check';
+import { otherWwwHost } from './card-site-proof';
 import { withinTurnReserve } from './agents/order-calc/turn-reserve';
 import { codeOf } from './agents/order-calc/web-enrichment';
 import { siteHostOf } from './agents/order-calc/web-page-facts';
@@ -1104,11 +1105,6 @@ async function readLead(run: Run, host: string, entry: ShortlistEntry): Promise<
   } finally {
     clearTimeout(timeout);
   }
-}
-
-/** Второй вид имени хоста: с «www.» и без него. */
-export function otherWwwHost(host: string): string {
-  return host.startsWith('www.') ? host.slice('www.'.length) : `www.${host}`;
 }
 
 /** Исходы чтения, после которых имеет смысл открыть второй вид адреса. */

@@ -461,6 +461,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   shortlist_web_details_failed: 'warning',
   shortlist_site_product: 'info',
   shortlist_site_fact: 'info',
+  card_site_proof: 'info',
+  card_site_proof_limited: 'info',
   shortlist_site_host_swapped: 'info',
   // patch-147: SUPPLIER_DIGEST_SHORTLIST включён, а схема v2 не собрана - прежнее чтение.
   shortlist_site_scheme_missing: 'warning',

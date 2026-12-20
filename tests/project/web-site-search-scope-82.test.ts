@@ -107,6 +107,12 @@ describe('R13 (D22): адрес с «www.» и без него - один сай
     ]);
   });
 
+  test('в карточке без www, открывается с www: сайт читается', async () => {
+    // Это направление закрывает и чтение сроков (добавляет www само), и повтор хоста.
+    const outcomes = await outcomeFor('https://alpha.test', 'www.alpha.test');
+    expect(outcomes[0]).toBe('product_not_on_site');
+  });
+
   test('не открывается ни так, ни так: сайт не читается', async () => {
     expect(await outcomeFor('https://www.alpha.test', 'other.test')).toEqual(['site_unreadable']);
   });
