@@ -79,13 +79,40 @@ function flat(text: string): string {
   return ` ${words} `;
 }
 
-/** Цитата буквально есть в реплике (с точностью до регистра, «ё» и знаков). */
+/** Слово короче этого значимым не считается: предлоги и частицы цитату не подтверждают. */
+const SIGNIFICANT_MIN_CHARS = 3;
+/** Общее начало слов, достаточное для одной основы («блокноты» и «блокнотам»). */
+const STEM_PREFIX_CHARS = 5;
+
+/** Значимые слова текста: без регистра, «ё» и знаков, без предлогов. */
+function significantWords(text: string): string[] {
+  return flat(text)
+    .split(' ')
+    .filter((word) => word.length >= SIGNIFICANT_MIN_CHARS);
+}
+
+/** Слова одной основы: общее начало не короче пяти знаков (у коротких - всего слова). */
+function sameStem(left: string, right: string): boolean {
+  const need = Math.min(STEM_PREFIX_CHARS, left.length, right.length);
+  let common = 0;
+  while (common < need && left[common] === right[common]) common += 1;
+  // Одна буква расхождения в конце («зонты» и «зонтам») той же основы не меняет.
+  const shorter = Math.min(left.length, right.length);
+  return common >= need || (shorter >= SIGNIFICANT_MIN_CHARS + 1 && common >= shorter - 1);
+}
+
+/**
+ * Цитата есть в реплике: каждое значимое слово цитаты встречается в реплике той же основой
+ * («блокноты» в цитате, «блокнотам» в реплике). Придуманное слово основы в реплике не найдёт.
+ */
 export function quotedIn(quote: unknown, text: string): string | null {
   if (typeof quote !== 'string') return null;
   const trimmed = quote.trim();
   if (trimmed === '' || trimmed.length > QUOTE_MAX_CHARS) return null;
-  const needle = flat(trimmed);
-  return needle.trim() !== '' && flat(text).includes(needle) ? trimmed : null;
+  const wanted = significantWords(trimmed);
+  if (wanted.length === 0) return null;
+  const have = significantWords(text);
+  return wanted.every((word) => have.some((other) => sameStem(word, other))) ? trimmed : null;
 }
 /** Самая длинная цитата, знаков: длиннее - это пересказ, а не цитата. */
 const QUOTE_MAX_CHARS = 80;
@@ -196,9 +223,12 @@ export function validateReading(raw: unknown, context: ReadingContext): Incoming
     }
   }
   if (link === 'return' && answer['returnTo'] != null && returnTo === null) {
-    // Названа отложенная заявка, но цитаты нет в реплике: к чужой заявке не возвращаем.
-    reject('return');
-    finalLink = 'clarify';
+    // Названное не подтверждено репликой. Другого товара в реплике нет («прошлая заявка»):
+    // возвращаем последнюю отложенную, как прежний код; иначе к чужой заявке не возвращаем.
+    if (product !== null || board.parked.length === 0) {
+      reject('return');
+      finalLink = 'clarify';
+    }
   } else if (link === 'return') {
     const named =
       returnTo === null
