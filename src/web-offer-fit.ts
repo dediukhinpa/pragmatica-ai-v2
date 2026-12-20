@@ -3,7 +3,7 @@ import type { WebSearchHit } from '@business-ai/core';
 
 import type { PurchaseRequest } from './kit/domain/models';
 import type { SupplierCandidate } from './kit/domain/shortlist';
-import { positionHasSubject, rowSubjectOf, titleSubjectOf } from './product-phrase';
+import { positionHasSubject, productPhrase, rowSubjectOf, titleSubjectOf } from './product-phrase';
 import {
   colorsIn,
   rowCriteriaVerdict,
@@ -147,6 +147,79 @@ export function withTitleProofs(
       return { ...candidate, siteProof: 'exact', siteProofNote: proofNoteOf(proof) };
     }
     return candidate;
+  });
+}
+
+/** Основа определения короче этого не сверяется: слишком много случайных совпадений. */
+const QUALIFIER_CHECK_MIN_CHARS = 4;
+/** Сколько букв основы определения сверяется с названием товара. */
+const QUALIFIER_CHECK_STEM_CHARS = 5;
+
+/**
+ * R31: заметные свойства позиции (прилагательные, материал, «с шапкой»), которых нет в названии
+ * товара. Назначение («для чая») не свойство. Пусто - у позиции нет таких определений.
+ */
+function qualifierStemsOf(position: string): string[] {
+  const phrase = productPhrase(position);
+  return phrase.qualifiers.filter(
+    (stem) =>
+      Array.from(stem).length >= QUALIFIER_CHECK_MIN_CHARS && !phrase.purposes.includes(stem),
+  );
+}
+
+/** Слова позиции, которым принадлежат основы (для пометки: «объемными», «шапками»). */
+function wordsOfStems(position: string, stems: readonly string[]): string[] {
+  const words = plain(position).match(/\p{L}+/gu) ?? [];
+  return stems.map(
+    (stem) =>
+      words.find((word) => word.startsWith(stem.slice(0, QUALIFIER_CHECK_MIN_CHARS))) ?? stem,
+  );
+}
+
+/**
+ * R31: цена с сайта, у которой название товара не называет НИ ОДНОГО определения позиции
+ * («объемными шапками» - в названии ни «объемный», ни «шапка»), - не «тот же товар»: подтверждать
+ * нечем, и модель, и код видят лишь предмет. Такая цена становится «похожей» с пометкой, чего на
+ * сайте не указано. Граница D30: у позиции есть измеримый критерий (цвет, объём) - решает сверка
+ * критериев, неназванное прочее идёт пометкой «проверьте», точность не снижается. Названо хотя бы
+ * одно определение - цена остаётся как есть.
+ */
+export function withQualifierCheck(
+  candidates: readonly SupplierCandidate[],
+  items: readonly RequestItem[],
+): SupplierCandidate[] {
+  return candidates.map((candidate) => {
+    if (candidate.webPrices === undefined) return candidate;
+    let changed = false;
+    const webPrices = candidate.webPrices.map((price) => {
+      const offer = price.offer;
+      if (price.similar === true || price.approximate === true || offer === undefined) return price;
+      if (price.gradeReason !== undefined) return price;
+      const item = items.find((entry) => entry.name === price.item);
+      if (item === undefined || !positionHasSubject(item.name) || hasMeasurable(item.criteria)) {
+        return price;
+      }
+      const stems = qualifierStemsOf(item.name);
+      if (stems.length === 0) return price;
+      const haystack = plain(`${offer} ${price.note ?? ''}`);
+      const named = stems.some((stem) =>
+        haystack.includes(stem.slice(0, QUALIFIER_CHECK_STEM_CHARS)),
+      );
+      if (named) return price;
+      changed = true;
+      const words = wordsOfStems(item.name, stems).slice(0, QUALIFIERS_SHOWN);
+      const note = noteWith(
+        price.note,
+        `на сайте не указано: ${words.map((word) => `«${word}»`).join(', ')}`,
+      );
+      return {
+        ...price,
+        approximate: true as const,
+        similar: true as const,
+        ...(note === undefined ? {} : { note }),
+      };
+    });
+    return changed ? { ...candidate, webPrices } : candidate;
   });
 }
 

@@ -218,7 +218,16 @@ describe('весь путь: точный товар без названия п�
     const MUG = 'металлические термокружки черного цвета емкостью 0,7л';
     const request: PurchaseRequest = {
       ...ORDER_REQUEST,
-      items: [{ name: MUG, quantity: 100, unit: 'шт' }],
+      // Как после приёма заявки: цвет и объём вынесены в критерии (R31: без них неназванные
+      // определения понижали бы «Арктика 700»).
+      items: [
+        {
+          name: MUG,
+          quantity: 100,
+          unit: 'шт',
+          criteria: { colors: ['чёрный'], volumesMl: [700] },
+        },
+      ],
     };
     const answers: Record<string, unknown[]> = {
       'gifts.test': [{ ...price(MUG, 'Santorini 700, черная', 1200), exact: true }],

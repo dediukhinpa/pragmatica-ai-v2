@@ -74,8 +74,10 @@ import {
   placeArranged,
   placeCheckOf,
   shortlistPlaceOf,
+  readyOnlyGrounds,
   splitByMadeToOrder,
   splitByRequiredCity,
+  withoutReadyRows,
   type PlaceCheck,
   type PlaceRequestSource,
   type RequiredPlace,
@@ -510,7 +512,7 @@ export const buildShortlist = defineTool<
     // Фильтры по отказам сотрудника (R16, R29): один общий шаг до сортировки и отсечения по
     // пределу. Названные сотрудником поставщики не режутся.
     const refusals = await refusalScreenOf(deps, request, place.required, allowed, namedIds);
-    const merged = mergeCandidates(allowed, {
+    const merged = mergeCandidates(refusals.strip(allowed), {
       limit: input.limit,
       locations,
       externalId,
@@ -816,7 +818,15 @@ export interface RefusalScreen {
   cityOnly: boolean;
   /** Действует отказ от готового складского. */
   madeToOrderOnly: boolean;
+  /**
+   * Результаты поиска без строк готового (R29): у поставщика «склад и изготовление» строки прайса
+   * - готовые изделия, под отказ они не показываются. Звать до слияния; без отказа - как есть.
+   */
+  strip: (results: readonly SourceResult[]) => SourceResult[];
 }
+
+/** Результаты без изменений (нет отказа от готового). */
+const keepResults = (results: readonly SourceResult[]): SourceResult[] => [...results];
 
 /** Виды поставщиков кандидатов по карточкам базы (только для отказа от готового). */
 async function candidateKindsOf(
@@ -855,7 +865,7 @@ export async function refusalScreenOf(
   const cityRequired = cityOnlyOf(request) ? required : undefined;
   const madeToOrderOnly = madeToOrderOnlyOf(request);
   if (cityRequired === undefined && !madeToOrderOnly) {
-    return { screen: undefined, cityOnly: false, madeToOrderOnly: false };
+    return { screen: undefined, cityOnly: false, madeToOrderOnly: false, strip: keepResults };
   }
   const kinds = madeToOrderOnly
     ? await candidateKindsOf(deps, results)
@@ -870,10 +880,24 @@ export async function refusalScreenOf(
     if (madeToOrderOnly) {
       const sorted = splitByMadeToOrder([{ kinds: kinds.get(entry.supplierId) }]);
       if (sorted.removed.length > 0) return HIDDEN_READY;
+      // Строки готового сняты, других оснований держать поставщика в списке нет.
+      const own = kinds.get(entry.supplierId);
+      if (own !== undefined && readyOnlyGrounds(entry, own)) return HIDDEN_READY;
     }
     return undefined;
   };
-  return { screen, cityOnly: cityRequired !== undefined, madeToOrderOnly };
+  const strip = (all: readonly SourceResult[]): SourceResult[] =>
+    !madeToOrderOnly
+      ? keepResults(all)
+      : all.map((result) => ({
+          ...result,
+          candidates: result.candidates.map((candidate) =>
+            candidate.supplierId === undefined || exempt.has(candidate.supplierId)
+              ? candidate
+              : withoutReadyRows(candidate, kinds.get(candidate.supplierId)),
+          ),
+        }));
+  return { screen, cityOnly: cityRequired !== undefined, madeToOrderOnly, strip };
 }
 
 /** Поля шорт-листа о скрытом фильтрами: поле есть, если соответствующий отказ действовал. */

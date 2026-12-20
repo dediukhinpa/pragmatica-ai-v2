@@ -560,7 +560,7 @@ async function mergePool(work: Work, results: readonly SourceResult[]): Promise<
     results,
     new Set(),
   );
-  return mergeCandidates(results, {
+  return mergeCandidates(refusals.strip(results), {
     limit: work.count,
     locations: work.locations,
     screen: refusals.screen,
