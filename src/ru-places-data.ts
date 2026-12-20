@@ -786,7 +786,7 @@ export const RU_CITY_ROWS: readonly string[] = [
   'Корсаков|sakhalin|||g',
   'Холмск|sakhalin',
   'Оха|sakhalin|||g',
-  'Екатеринбург|sverdlovsk||екатеринбургск',
+  'Екатеринбург|sverdlovsk||екатеринбургск||екб,ебург',
   'Нижний Тагил|sverdlovsk|3435|тагильск',
   'Каменск-Уральский|sverdlovsk',
   'Первоуральск|sverdlovsk',

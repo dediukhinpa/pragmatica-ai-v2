@@ -1,3 +1,4 @@
+import type { IncomingReading } from './incoming-reading';
 import { authorTextKey } from './request-intake-grounding';
 import { writeState } from '@business-ai/core';
 import type { SystemContextBlock, WorkflowStateStore } from '@business-ai/core';
@@ -110,6 +111,7 @@ export async function noteTaskSwitch(
   text: string,
   now: Date,
   userId = '',
+  reading?: IncomingReading,
 ): Promise<IncomingOutcome | null> {
   const agent = TASK_SWITCH_AGENTS[agentId];
   if (agent === undefined) return null;
@@ -117,6 +119,7 @@ export async function noteTaskSwitch(
   if (isOrder) await syncOrderTask(orderDeps, threadId, now);
   const outcome = await noteIncoming(store, threadId, text, now, {
     ...(agent.ignoreWords === undefined ? {} : { ignoreWords: agent.ignoreWords }),
+    ...(reading === undefined ? {} : { reading }),
   });
   if (!isOrder || outcome === null) return outcome;
   const { change } = outcome;

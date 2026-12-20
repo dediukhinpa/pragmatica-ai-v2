@@ -4,6 +4,7 @@ import type { OrderCalcDeps } from '../agents/order-calc';
 import type { IndustrySitesSettings } from '../agents/order-calc/deps';
 import { TelegramPostCache } from '../agents/order-calc/telegram-source';
 import { ModelCardFitChecker } from '../card-fit-check';
+import { ModelIncomingReader, setIncomingReader } from '../incoming-reading-model';
 import { ModelShortlistReasonWriter } from '../shortlist-reason-model';
 import type { PricesDeps } from '../agents/prices';
 import type { SiteExportDeps } from '../agents/site-export';
@@ -145,6 +146,11 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
       threadIds,
     );
   }
+  // D19: чтение реплики сотрудника моделью; флага нет, поведение решено владельцем. Тот же шлюз
+  // с псевдонимизацией и алиас агента заказов; сбой - запасной путь словарных правил.
+  setIncomingReader(
+    new ModelIncomingReader(models, orderCalcModel, input.services.log, threadIds),
+  );
   // Проверка строк прайсов моделью.
   if (project.PRICE_RELEVANCE_ENABLED === 'true') {
     attachPriceRelevanceChecker(input, orderCalcModel);

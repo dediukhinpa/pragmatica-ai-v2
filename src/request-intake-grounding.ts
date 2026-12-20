@@ -5,6 +5,7 @@ import {
   type KindMarkerFamily,
 } from './kit/domain/request-supply-kind';
 import type { WorkflowStateStaleScope, WorkflowStateStore } from '@business-ai/core';
+import { directiveIn } from './reading-directive';
 import { EMPLOYEE_TEXT_NAMESPACE } from './agents/documents/employee-messages';
 import { extractRequestCriteria } from './request-criteria';
 
@@ -184,7 +185,12 @@ export function makerAskForItem(
   allNames: readonly string[],
   messages: readonly string[],
 ): boolean {
-  const objects = messages.flatMap(makerAskObjects);
+  // Вид запроса из проверенного чтения (поле maker), а не из слов реплики; нет чтения - правила.
+  const objects = messages.flatMap((message) => {
+    const read = directiveIn(message);
+    if (read === undefined || read.fallback === true) return makerAskObjects(message);
+    return read.makerFor === undefined ? [] : [read.makerFor];
+  });
   if (objects.length === 0) return false;
   if (allNames.length <= 1) return true;
   const stems = stemsOf(itemName);

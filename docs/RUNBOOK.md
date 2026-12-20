@@ -2312,6 +2312,10 @@ measure() {
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
     -v "$SRC/src/search-mode-intent.ts:/app/project/src/search-mode-intent.ts:ro" \
+    -v "$SRC/src/incoming-reading.ts:/app/project/src/incoming-reading.ts:ro" \
+    -v "$SRC/src/incoming-reading-flow.ts:/app/project/src/incoming-reading-flow.ts:ro" \
+    -v "$SRC/src/incoming-reading-model.ts:/app/project/src/incoming-reading-model.ts:ro" \
+    -v "$SRC/src/reading-directive.ts:/app/project/src/reading-directive.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro" \
     -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro" \
@@ -2850,6 +2854,10 @@ measure() {
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
     -v "$SRC/src/search-mode-intent.ts:/app/project/src/search-mode-intent.ts:ro" \
+    -v "$SRC/src/incoming-reading.ts:/app/project/src/incoming-reading.ts:ro" \
+    -v "$SRC/src/incoming-reading-flow.ts:/app/project/src/incoming-reading-flow.ts:ro" \
+    -v "$SRC/src/incoming-reading-model.ts:/app/project/src/incoming-reading-model.ts:ro" \
+    -v "$SRC/src/reading-directive.ts:/app/project/src/reading-directive.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro" \
     -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro" \
@@ -3333,7 +3341,11 @@ MOUNTS=(
   -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro"
   -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro"
   -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
-  -v "$SRC/src/search-mode-intent.ts:/app/project/src/search-mode-intent.ts:ro"
+  -v "$SRC/src/search-mode-intent.ts:/app/project/src/search-mode-intent.ts:ro" \
+  -v "$SRC/src/incoming-reading.ts:/app/project/src/incoming-reading.ts:ro" \
+  -v "$SRC/src/incoming-reading-flow.ts:/app/project/src/incoming-reading-flow.ts:ro" \
+  -v "$SRC/src/incoming-reading-model.ts:/app/project/src/incoming-reading-model.ts:ro" \
+  -v "$SRC/src/reading-directive.ts:/app/project/src/reading-directive.ts:ro"
   -v "$SRC/src/config.ts:/app/project/src/config.ts:ro"
   -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro"
   -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro"
