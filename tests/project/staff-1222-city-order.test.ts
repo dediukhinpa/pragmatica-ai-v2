@@ -117,8 +117,8 @@ describe('шапка списка: нет подходящих в городе',
   test('ни одного подтверждённого: шапка говорит об этом прямо', () => {
     const shown = placeArranged([entry('a', { city: 'Пермь' })], 0, required);
     const text = shortlistHeaderLines(proposalOf(shown, 'в Екатеринбурге')).join('\n');
-    expect(text).toContain('в Екатеринбурге');
-    expect(text).toContain('не найдено');
+    expect(text).toContain('В Екатеринбурге подходящих не нашли');
+    expect(text).toContain('город каждого указан в строке');
   });
 
   test('есть подтверждённый: строки нет; места не требовали: строки нет', () => {
@@ -127,10 +127,10 @@ describe('шапка списка: нет подходящих в городе',
       0,
       required,
     );
-    expect(shortlistHeaderLines(proposalOf(shown, 'в Екатеринбурге')).join('\n')).not.toContain(
-      'не найдено',
-    );
-    expect(shortlistHeaderLines(proposalOf([entry('a')])).join('\n')).not.toContain('не найдено');
+    const withCity = shortlistHeaderLines(proposalOf(shown, 'в Екатеринбурге')).join('\n');
+    expect(withCity).not.toContain('подходящих не нашли');
+    const noPlace = shortlistHeaderLines(proposalOf([entry('a')])).join('\n');
+    expect(noPlace).not.toContain('подходящих не нашли');
   });
 });
 

@@ -314,12 +314,15 @@ export interface SourceResult {
   status: 'ok' | 'unavailable';
   /** Код причины недоступности (не текст с деталями). */
   reason?: string | undefined;
+  /** Поиск в интернете отверг все найденные сайты и повтор не помог (ставит поиск, не сборка). */
+  webAllRejected?: true | undefined;
   candidates: SupplierCandidate[];
 }
 export const sourceResultSchema: z.ZodType<SourceResult, z.ZodTypeDef, unknown> = z.object({
   source: z.enum(SUPPLIER_SOURCES),
   status: z.enum(['ok', 'unavailable']),
   reason: z.string().optional(),
+  webAllRejected: z.literal(true).optional(),
   candidates: z.array(supplierCandidateSchema),
 });
 
@@ -544,6 +547,16 @@ export interface ShortlistProposal {
   excludedNames?: string[] | undefined;
   /** Id отклонённых поставщиков: исключение идёт по ним, тёзки с другим id остаются. */
   excludedIds?: string[] | undefined;
+  /**
+   * Отказ от других регионов (R16): сколько поставщиков из других городов и сколько с
+   * неподтверждённым городом или товаром скрыто. Поле есть - отказ действовал (даже при 0).
+   */
+  hiddenOther?: number | undefined;
+  hiddenUnknown?: number | undefined;
+  /** Отказ от готового (R29): сколько складских скрыто; поле есть - отказ действовал. */
+  hiddenReady?: number | undefined;
+  /** Поиск в интернете отверг все сайты и повтор не помог: строка «в интернете не нашли». */
+  webAllRejected?: true | undefined;
 }
 
 /** Строка исключена отказом сотрудника: по id, а у записей без id отказов - по названию. */
@@ -571,6 +584,10 @@ export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef,
       placeWhere: z.string().min(1).max(200).optional(),
       excludedNames: z.array(z.string().min(1)).optional(),
       excludedIds: z.array(z.string().min(1)).optional(),
+      hiddenOther: z.number().int().nonnegative().optional(),
+      hiddenUnknown: z.number().int().nonnegative().optional(),
+      hiddenReady: z.number().int().nonnegative().optional(),
+      webAllRejected: z.literal(true).optional(),
     }),
   );
 
@@ -717,6 +734,13 @@ export interface MergeOptions {
    * только по кандидатам): веб-кандидат по такому домену к карточке не присоединяется.
    */
   sharedSiteDomains?: ReadonlySet<string> | undefined;
+  /**
+   * Фильтр по отказам сотрудника (R16, R29): возвращает причину, по которой строку нельзя
+   * показывать («другой город», «готовое»), или `undefined`. Применяется ДО сортировки и
+   * отсечения по пределу, поэтому скрытые не занимают места и не возвращаются на следующих
+   * страницах; число скрытых по причинам - в `hidden`.
+   */
+  screen?: ((entry: ShortlistEntry) => string | undefined) | undefined;
 }
 
 interface Group {
@@ -782,6 +806,8 @@ export interface MergeOutcome {
   truncated: number;
   /** Сколько поставщиков исключено, потому что у карточки статус «не работаем» (нет - 0). */
   excludedInactive?: number | undefined;
+  /** Сколько строк скрыл фильтр `screen`, по причинам; нет поля - фильтра не было. */
+  hidden?: Record<string, number> | undefined;
 }
 
 /**
@@ -958,7 +984,17 @@ export function mergeCandidates(
   // без цены): фиксированных мест веба нет, он добирает то, чего не хватило базе (решение
   // владельца, этап 135). Внутри яруса - больше источников, «действующий» выше «нового».
   const locations = options.locations ?? [];
-  const ranked = active.sort(
+  // Фильтр по отказам сотрудника - до сортировки и отсечения по пределу (R16, R29).
+  const hidden: Record<string, number> = {};
+  const visible =
+    options.screen === undefined
+      ? active
+      : active.filter((group) => {
+          const reason = options.screen?.(entryOf.get(group.supplierId) ?? toEntry(group));
+          if (reason !== undefined) hidden[reason] = (hidden[reason] ?? 0) + 1;
+          return reason === undefined;
+        });
+  const ranked = visible.sort(
     (a, b) =>
       // Топ собирается из базы, канал добирает места после неё, интернет - после канала
       // (решение владельца 01.12.2026): в том же порядке источники идут в пул, чтобы при его
@@ -988,6 +1024,7 @@ export function mergeCandidates(
     entries: kept,
     ...(pool.length === 0 ? {} : { pool }),
     truncated: ranked.length - kept.length,
+    ...(options.screen === undefined ? {} : { hidden }),
     ...(all.length > active.length ? { excludedInactive: all.length - active.length } : {}),
   };
 }

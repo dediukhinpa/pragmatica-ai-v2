@@ -62,6 +62,12 @@ import { SUPPLIER_KIND_LABELS, type SupplierKind } from '../../kit/domain/suppli
 import { maskDigitSeries, redactTextRisks } from '@business-ai/core';
 import type { ChatBlock, ChatBlockRow } from '@business-ai/core';
 import { bold, bullets } from '../../chat-layout';
+import {
+  NO_MADE_TO_ORDER_TEXT,
+  madeToOrderLine,
+  noPlaceMatchText,
+  otherPlacesLine,
+} from '../../shortlist-place';
 
 /**
  * Тексты шорт-листа для менеджера (ТЗ, разд. 4). Строит код, не модель: контакты поставщиков
@@ -312,9 +318,37 @@ function noPlaceMatchLines(proposal: ShortlistProposal): string[] {
     (entry) => entry.locationGroup !== undefined && entry.placeNote === undefined,
   );
   if (confirmed) return [];
+  return [noPlaceMatchText(where, true)];
+}
+
+/** Первая строка, когда поиск в интернете отверг все сайты (R14: честно, а не пустой список). */
+export const WEB_ALL_REJECTED_TEXT = 'В интернете подходящих не нашли.';
+
+/** Строки о скрытом по отказам сотрудника («ещё N», «готовые не показаны») и об интернете. */
+function hiddenLines(proposal: ShortlistProposal): string[] {
+  const other = otherPlacesLine({
+    other: proposal.hiddenOther ?? 0,
+    unknown: proposal.hiddenUnknown ?? 0,
+  });
+  const ready = madeToOrderLine(proposal.hiddenReady ?? 0);
+  return [...(other === undefined ? [] : [other]), ...(ready === undefined ? [] : [ready])];
+}
+
+/**
+ * Строки пустого ответа: первая говорит, почему пусто (город, готовое, интернет), затем строки о
+ * скрытом. Причин нет - прежняя общая фраза.
+ */
+export function emptyShortlistLines(proposal: ShortlistProposal): string[] {
+  const first = [
+    ...(proposal.placeWhere !== undefined && proposal.hiddenOther !== undefined
+      ? [noPlaceMatchText(proposal.placeWhere, false)]
+      : []),
+    ...(proposal.hiddenReady !== undefined ? [NO_MADE_TO_ORDER_TEXT] : []),
+    ...(proposal.webAllRejected === true ? [WEB_ALL_REJECTED_TEXT] : []),
+  ];
   return [
-    `Подходящих поставщиков ${where} не найдено: ниже поставщики из других мест, ` +
-      'город каждого указан в строке.',
+    ...(first.length === 0 ? ['Подходящих поставщиков не нашлось.'] : first),
+    ...hiddenLines(proposal),
   ];
 }
 
@@ -337,6 +371,9 @@ export function shortlistHeaderLines(
     ...(proposal.supplyKind === undefined ? [] : [supplyKindLine(proposal.supplyKind)]),
     // .82: место требовали, а подтверждённых в нём нет - говорит код, не модель.
     ...noPlaceMatchLines(proposal),
+    // Скрытое по отказам сотрудника и итог поиска в интернете - тоже слова кода (R16, R29).
+    ...hiddenLines(proposal),
+    ...(proposal.webAllRejected === true ? [WEB_ALL_REJECTED_TEXT] : []),
     // Отказы сотрудника по заявке: он видит, кого код убрал из подбора (order/60).
     ...(proposal.excludedNames === undefined || proposal.excludedNames.length === 0
       ? []
