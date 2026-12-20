@@ -2068,7 +2068,10 @@ export const knowledgeSearch = {
           const card = priceCards.get(supplierId) ?? cardsMatched.get(supplierId)?.card;
           return (
             card !== undefined &&
-            queries.every((query) => kindVerdict(query, card.supplies.categories) === 'confirmed')
+            // D17, ключ 1: точная категория хотя бы одной позиции заявки - точная; «подвесы и
+            // обвесы»: карточка с категорией «обвесы» не отбрасывается в «не проверенное»
+            // только потому, что подвесов у неё нет.
+            queries.some((query) => kindVerdict(query, card.supplies.categories) === 'confirmed')
           );
         };
         const rawDrafts: CardDraft[] = [];
