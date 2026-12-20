@@ -116,9 +116,9 @@ const MODEL_RATING_SOURCE = 'model';
 type RatingSource = typeof MODEL_RATING_SOURCE;
 
 /** Предел пометки «по товарной группе» у строки: группа и несколько слов словаря. */
-export /** Длина пометки о причине отсутствия цены. */
+export const CARD_GROUP_MAX_CHARS = 200;
+/** Длина пометки о причине отсутствия цены. */
 const PRICE_NOTE_MAX_CHARS = 200;
-const CARD_GROUP_MAX_CHARS = 200;
 
 /**
  * Сведения о поставщике для строки шорт-листа (ТЗ, разд. 4). Все поля необязательны: старые
@@ -316,6 +316,8 @@ export interface SourceResult {
   reason?: string | undefined;
   /** Поиск в интернете отверг все найденные сайты и повтор не помог (ставит поиск, не сборка). */
   webAllRejected?: true | undefined;
+  /** Проверка найденных сайтов не сработала даже после повтора (D20): сайты не показываются. */
+  webCheckFailed?: true | undefined;
   candidates: SupplierCandidate[];
 }
 export const sourceResultSchema: z.ZodType<SourceResult, z.ZodTypeDef, unknown> = z.object({
@@ -323,6 +325,7 @@ export const sourceResultSchema: z.ZodType<SourceResult, z.ZodTypeDef, unknown> 
   status: z.enum(['ok', 'unavailable']),
   reason: z.string().optional(),
   webAllRejected: z.literal(true).optional(),
+  webCheckFailed: z.literal(true).optional(),
   candidates: z.array(supplierCandidateSchema),
 });
 
@@ -557,6 +560,8 @@ export interface ShortlistProposal {
   hiddenReady?: number | undefined;
   /** Поиск в интернете отверг все сайты и повтор не помог: строка «в интернете не нашли». */
   webAllRejected?: true | undefined;
+  /** Проверка найденных сайтов не сработала (D20): строка «повторите запрос». */
+  webCheckFailed?: true | undefined;
 }
 
 /** Строка исключена отказом сотрудника: по id, а у записей без id отказов - по названию. */
@@ -588,6 +593,7 @@ export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef,
       hiddenUnknown: z.number().int().nonnegative().optional(),
       hiddenReady: z.number().int().nonnegative().optional(),
       webAllRejected: z.literal(true).optional(),
+      webCheckFailed: z.literal(true).optional(),
     }),
   );
 
