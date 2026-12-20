@@ -25,6 +25,7 @@ import {
 } from '../../kit/domain/category-groups';
 import {
   productQueryWithoutPackaging,
+  rankedSearchTokens,
   significantProductTokens,
   splitProductParts,
   wordStartMatches,
@@ -755,6 +756,8 @@ interface PriceFind {
 
 /** Сколько строк прайсов берётся на позицию заявки до проверки моделью. */
 const PRICE_ROWS_PER_ITEM = 100;
+/** Строк по пути файла-источника на часть запроса (R27). */
+const PATH_ROWS_PER_ITEM = 40;
 
 /** Поиск по прайсам для одной позиции: строки гибридного поиска либо запасной результат. */
 interface PriceSearch {
@@ -973,8 +976,39 @@ async function searchPrices(
       ranked.push(item);
     }
   }
+  // R27: слова товара названы в папке или имени файла-источника, а в названиях строк их нет.
+  for (const item of await rowsByPath(deps, parts, ranked)) {
+    const key = priceRowKey(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    ranked.push(item);
+  }
   if (ranked.length > 0) return { ranked, fallback: emptyPriceFind() };
   return { ranked, fallback: await findPricesByWordStart(deps, query, limit) };
+}
+
+/**
+ * Строки, найденные по пути файла-источника, когда ни одна найденная строка не называет все слова
+ * части запроса в своём названии. Общее правило: слова папки и файла - тоже слова прайса.
+ */
+async function rowsByPath(
+  deps: OrderCalcDeps,
+  parts: readonly string[],
+  ranked: readonly PriceItem[],
+): Promise<PriceItem[]> {
+  const search = deps.prices.searchProductsBySourcePath?.bind(deps.prices);
+  if (search === undefined) return [];
+  const found: PriceItem[] = [];
+  for (const part of parts) {
+    const tokens = rankedSearchTokens(part);
+    if (tokens.length === 0) continue;
+    const named = ranked.some((item) =>
+      tokens.every((token) => wordStartMatches(token, item.productName, item.sku)),
+    );
+    if (named) continue;
+    found.push(...(await search(part, PATH_ROWS_PER_ITEM).catch(() => [])));
+  }
+  return found;
 }
 
 function emptyPriceFind(): PriceFind {
