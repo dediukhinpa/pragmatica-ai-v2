@@ -123,6 +123,28 @@ function stemsOf(name: string): string[] {
     .map((word) => word.slice(0, STEM_LENGTH));
 }
 
+/** Сколько последних реплик берётся, когда ни одна не называет позиции заявки. */
+const WINDOW_FALLBACK_MESSAGES = 2;
+
+/**
+ * Реплики текущей заявки: от самой ранней из последних реплик, называющих позиции заявки, и до
+ * конца треда (уточнения «изготовить под заказ» идут следом за репликой с товаром). Реплики
+ * прежних заявок, где названы другие товары, вида новой заявки не подтверждают. Ни одна реплика
+ * позиций не называет (модель переименовала товар) - берутся последние реплики. Без позиций -
+ * все реплики, как прежде.
+ */
+export function currentRequestMessages(
+  messages: readonly string[],
+  itemNames: readonly string[],
+): string[] {
+  const stems = itemNames.map(stemsOf).filter((own) => own.length > 0);
+  if (stems.length === 0) return [...messages];
+  const starts = stems.map((own) => messages.findLastIndex((message) => mentions(message, own)));
+  const named = starts.filter((index) => index >= 0);
+  if (named.length === 0) return messages.slice(-WINDOW_FALLBACK_MESSAGES);
+  return messages.slice(Math.min(...named));
+}
+
 /** Сообщение называет позицию (хотя бы одно значимое слово названия). */
 function mentions(message: string, stems: readonly string[]): boolean {
   const words = wordsOf(message);

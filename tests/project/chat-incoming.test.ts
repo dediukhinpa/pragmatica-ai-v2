@@ -53,10 +53,13 @@ describe('projectOnIncoming: текст сотрудника для агента
     expect(await readEmployeeText(state, DOCS_THREAD)).toBe(text.toLowerCase());
   });
 
-  test('другой агент, пустой userId, пустой текст: записи нет', async () => {
+  test('агент заказов пишет текст (.82), прочие агенты, пустой userId, пустой текст - нет', async () => {
     const other = services(ORDER_CALC_AGENT_ID);
     await projectOnIncoming(incoming('текст', DOCS), other.given);
-    expect(await readEmployeeText(other.state, DOCS_THREAD)).toBe('');
+    expect(await readEmployeeText(other.state, DOCS_THREAD)).toBe('текст');
+    const stranger = services('another-agent');
+    await projectOnIncoming(incoming('текст', DOCS), stranger.given);
+    expect(await readEmployeeText(stranger.state, DOCS_THREAD)).toBe('');
     const docs = services(DOCUMENTS_AGENT_ID);
     await projectOnIncoming(incoming('текст', { ...DOCS, userId: '' }), docs.given);
     await projectOnIncoming(incoming('   ', DOCS), docs.given);
@@ -77,7 +80,7 @@ describe('projectOnIncoming: текст сотрудника для агента
 });
 
 describe('насос чата: агент видит записанный текст уже на первом вызове', () => {
-  test('сообщение агенту документов: запись до хода, другому агенту записи нет', async () => {
+  test('сообщение агенту документов и агенту заказов: запись до хода (.82)', async () => {
     const state = new MemoryWorkflowStateStore();
     const channel = new RecordingChannel();
     const seenByAgent: Record<string, string> = {};
@@ -100,7 +103,7 @@ describe('насос чата: агент видит записанный тек
       [DOCUMENTS_AGENT_ID, ORDER_CALC_AGENT_ID].sort(),
     );
     expect(seenByAgent[DOCS_THREAD]).toBe(text.toLowerCase());
-    expect(seenByAgent[ORDERS_THREAD]).toBe('');
+    expect(seenByAgent[ORDERS_THREAD]).toBe('про заказ');
   });
 
   test('агент треда определяет платформа: бот по умолчанию без таблицы ботов', async () => {

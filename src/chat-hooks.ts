@@ -552,11 +552,28 @@ export const PROJECT_BUTTONS: readonly ChatButtonHandler[] = [
  * документе прислал сам сотрудник. Служебное событие без автора не пишется. Сбой записи хук
  * не ловит: платформа сама пишет `chat_hook_failed` с кодом, ход агента не ломается.
  *
- * Агенту «Поиск поставщика» (patch-147) пишутся только признаки реплики для маршрута
- * «пополнение базы или заявка» (`supplier-discovery-intent.ts`), без текста. Пишется каждое
- * сообщение, в том числе без автора: прежняя просьба о базе не должна пережить новую реплику.
+ * Агенту «Поиск поставщика» (patch-147) пишутся признаки реплики для маршрута «пополнение базы
+ * или заявка» (`supplier-discovery-intent.ts`): каждое сообщение, в том числе без автора (прежняя
+ * просьба о базе не должна пережить новую реплику). С .82 ему же пишется и текст сообщения
+ * сотрудника (с автором): по нему приём заявки берёт критерии и подтверждает вид.
  */
 export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
+  // .82: слова сотрудника пишутся первыми и для агента заказов: по ним приём заявки берёт
+  // критерии (цвет, объём, бюджет, город) и сверяет вид. Прежде ветка заказов выходила раньше
+  // записи и текст order-тредов не накапливался ни разу. Сбой записи не отменяет остальные
+  // записи хука (признаки реплики нужны маршрутам независимо): ошибка отдаётся в конце, чтобы
+  // платформа записала chat_hook_failed.
+  let wordsError: unknown;
+  const noteWords =
+    (services.agentId === DOCUMENTS_AGENT_ID || services.agentId === ORDER_CALC_AGENT_ID) &&
+    event.userId !== '';
+  if (noteWords) {
+    try {
+      await noteEmployeeMessage(services.state, event.threadId, event.text);
+    } catch (error) {
+      wordsError = error;
+    }
+  }
   // fix/urgent-215: человек бросил старую задачу и пишет о другой - прежняя откладывается.
   // Без платных вызовов; сбой классификации ход не ломает (платформа пишет chat_hook_failed).
   const switchNow = pragmatikaRuntime()?.clock.now() ?? new Date();
@@ -589,10 +606,8 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
     );
     // Слова реплик (хэши): атрибуты заявки принимаются только из них.
     await noteReplyWords(services.state, event.threadId, event.text, now);
-    return;
   }
-  if (services.agentId !== DOCUMENTS_AGENT_ID || event.userId === '') return;
-  await noteEmployeeMessage(services.state, event.threadId, event.text);
+  if (wordsError !== undefined) throw wordsError;
 };
 
 /** Содержимое файла для разбора: диск читаем целиком, только если разборщик не умеет по пути. */

@@ -18,6 +18,7 @@ import { readAttachmentText } from '../suppliers/document-source-text';
 import {
   EMPLOYEE_MESSAGES_FOR_CRITERIA,
   criteriaForItem,
+  currentRequestMessages,
   employeeGroundedText,
   withoutUnsaidQuantity,
   kindGroundedName,
@@ -271,25 +272,33 @@ async function draftOf(
       EMPLOYEE_MESSAGES_FOR_CRITERIA,
     );
     // Основание признака вида - все слова сотрудника в треде и прочитанные им присланные файлы.
-    const said = [
-      await readEmployeeText(deps.state, threadId),
-      await readAttachmentText(deps.state, threadId),
+    const threadText = await readEmployeeText(deps.state, threadId);
+    const attachmentText = await readAttachmentText(deps.state, threadId);
+    const said = [threadText, attachmentText].filter((part) => part !== '').join('\n');
+    // Признак вида подтверждают только реплики текущей заявки: «изготовить» из прежней заявки
+    // длинного треда вид новой не подтверждает (.82). Количество и прочие значения - по всему тексту.
+    const kindSaid = [
+      ...currentRequestMessages(
+        threadText === '' ? [] : threadText.split('\n'),
+        input.items.map((item) => item.name),
+      ),
+      attachmentText,
     ]
       .filter((part) => part !== '')
       .join('\n');
     const manager = managerTextOf(
-      kindGroundedText(groundedFragments(input.comment ?? '', filter), said),
+      kindGroundedText(groundedFragments(input.comment ?? '', filter), kindSaid),
     );
     // Дубли от модели объединяем (O24), текст менеджера уходит в требования позиций.
     const taken = normalizeIntake(
       input.items.map((item) => ({
         ...withoutUnsaidQuantity(item, said),
-        name: kindGroundedName(groundedName(item.name, filter), said),
+        name: kindGroundedName(groundedName(item.name, filter), kindSaid),
         ...(item.requirements === undefined
           ? {}
           : {
               requirements: employeeGroundedText(
-                kindGroundedText(groundedFragments(item.requirements, filter), said),
+                kindGroundedText(groundedFragments(item.requirements, filter), kindSaid),
                 said,
               ),
             }),
