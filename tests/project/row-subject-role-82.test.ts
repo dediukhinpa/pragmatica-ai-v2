@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { rowSubjectOf } from '../../src/product-phrase';
+import { rowSubjectOf, sameRowsFirst } from '../../src/product-phrase';
 
 /**
  * R13/дефект 13 (.82): слово позиции в строке прайса может быть предметом строки, дополнением
@@ -37,4 +37,18 @@ describe('роль слова позиции в строке прайса', () =
       expect(rowSubjectOf(position, title).kind).toBe(kind);
     });
   }
+});
+
+describe('порядок отправки модели', () => {
+  test('свои строки раньше «с лентой», порядок внутри групп прежний', () => {
+    const rows = ['Пакет с лентой', 'Лента V2', 'Подарок с лентой', 'Ленты для бейджа'].map(
+      (productName) => ({ productName }),
+    );
+    expect(sameRowsFirst('ленты', rows).map((row) => row.productName)).toEqual([
+      'Лента V2',
+      'Ленты для бейджа',
+      'Пакет с лентой',
+      'Подарок с лентой',
+    ]);
+  });
 });

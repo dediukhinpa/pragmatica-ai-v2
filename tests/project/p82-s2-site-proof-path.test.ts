@@ -73,7 +73,7 @@ const NO_SITE = card('nosite', ['объёмный пластик с печать
 const WWW = card('wwwstudio', ['формованные объёмные постеры'], 'https://www.studio.test');
 
 describe('D22: карточка по редкому определению и сайт', () => {
-  test('студия с календарём на сайте в списке; упаковочная, без сайта, мёртвый сайт - нет', async () => {
+  test('студия с календарём в списке; упаковочная, без сайта, мёртвый сайт - нет', async () => {
     const ids = await shown([STUDIO, PACK, DEAD, NO_SITE], false);
     expect(ids).toContain('studio');
     for (const foreign of ['pack', 'dead', 'nosite']) expect(ids).not.toContain(foreign);

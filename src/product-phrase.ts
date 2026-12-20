@@ -927,3 +927,20 @@ export function withSubjectChecked<T extends SubjectGraded>(
     return [{ ...entry, grade: 'analog' as const, reason }];
   });
 }
+
+/**
+ * Строки позиции в порядке отправки модели: сначала те, где предмет позиции назван предметом
+ * строки (`same`), затем остальные; порядок внутри групп прежний. Предел названий и вызовов
+ * тратится на свои строки, а не на «с лентой» и названия коллекций (дефект 13, .82).
+ */
+export function sameRowsFirst<T extends { productName: string }>(
+  position: string,
+  rows: readonly T[],
+): T[] {
+  const own: T[] = [];
+  const rest: T[] = [];
+  for (const row of rows) {
+    (rowSubjectOf(position, row.productName).kind === 'same' ? own : rest).push(row);
+  }
+  return [...own, ...rest];
+}
