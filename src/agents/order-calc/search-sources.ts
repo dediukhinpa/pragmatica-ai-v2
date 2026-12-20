@@ -25,7 +25,7 @@ import {
 } from '../../kit/domain/category-groups';
 import {
   productQueryWithoutPackaging,
-  rankedSearchTokens,
+  pathTokensOf,
   significantProductTokens,
   splitProductParts,
   wordStartMatches,
@@ -1000,7 +1000,7 @@ async function rowsByPath(
   if (search === undefined) return [];
   const found: PriceItem[] = [];
   for (const part of parts) {
-    const tokens = rankedSearchTokens(part);
+    const tokens = pathTokensOf(part);
     if (tokens.length === 0) continue;
     const named = ranked.some((item) =>
       tokens.every((token) => wordStartMatches(token, item.productName, item.sku)),

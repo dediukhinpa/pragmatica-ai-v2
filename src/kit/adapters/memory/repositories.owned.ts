@@ -30,6 +30,8 @@ import { prepareSupplierForWrite } from '../../domain/requisites';
 import { cardInCategoryGroup, categoryGroupOf } from '../../domain/category-groups';
 import {
   pathMatchesTokens,
+  pathTokensOf,
+  spreadByFile,
   priceSourceRank,
   productMatchesTokens,
   wordStartMatches,
@@ -555,7 +557,7 @@ export class MemoryPriceRepository implements PriceRepository {
   }
 
   async searchProductsBySourcePath(query: string, limit: number): Promise<PriceItem[]> {
-    const tokens = rankedSearchTokens(query);
+    const tokens = pathTokensOf(query);
     if (tokens.length === 0) return [];
     const found: PriceItem[] = [];
     for (const items of this.bySupplier.values()) {
@@ -565,7 +567,7 @@ export class MemoryPriceRepository implements PriceRepository {
         if (pathMatchesTokens(tokens, path)) found.push({ ...item });
       }
     }
-    return found.slice(0, limit);
+    return spreadByFile(found, limit);
   }
 
   async listBySku(sku: string, limit: number): Promise<PriceItem[]> {

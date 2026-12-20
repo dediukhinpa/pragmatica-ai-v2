@@ -73,3 +73,53 @@ describe('R27: слово папки находит прайс', () => {
     expect(await shown('обвесы', 'produkciya/Посуда/Прайс.xlsx')).not.toContain('mk');
   });
 });
+
+describe('R27: путь файла - только слова товара, поровну от файлов', () => {
+  const seed = async (files: Array<{ supplier: string; file: string; rows: number }>) => {
+    const deps = await buildOrderDeps({ request: request('обвесы') });
+    for (const { supplier, file, rows } of files) {
+      await deps.suppliers.saveCard(card(supplier, supplier));
+      await deps.prices.saveImport(
+        supplier,
+        Array.from({ length: rows }, (_, at) => ({
+          supplierId: supplier,
+          productName: `Позиция ${at}`,
+          price: 10 + at,
+          currency: 'RUB',
+          date: DATE,
+        })) as never,
+        `seed-${supplier}`,
+        { sourceFile: file } as never,
+      );
+    }
+    return deps.prices;
+  };
+
+  test('папка с сотнями строк не забирает все места: есть строки каждого файла', async () => {
+    const prices = await seed([
+      { supplier: 'big', file: 'produkciya/А/Обвесы/Большой.xlsx', rows: 200 },
+      { supplier: 'small', file: 'produkciya/Б/Обвесы/Малый.xlsx', rows: 3 },
+      { supplier: 'third', file: 'produkciya/В/Обвесы/Третий.xlsx', rows: 5 },
+    ]);
+    const found = await prices.searchProductsBySourcePath?.('обвесы', 20);
+    const suppliers = new Set(found?.map((item) => item.supplierId));
+    expect(suppliers).toEqual(new Set(['big', 'small', 'third']));
+    expect(found?.filter((item) => item.supplierId === 'big').length).toBeLessThanOrEqual(6);
+  });
+
+  test('«_» и другие знаки делят слова пути (Прайс_пазлы_фанера)', async () => {
+    const prices = await seed([
+      { supplier: 'pz', file: 'produkciya/Х/Прайс_пазлы_фанера.xlsx', rows: 2 },
+    ]);
+    expect((await prices.searchProductsBySourcePath?.('пазлы', 10))?.length).toBe(2);
+  });
+
+  test('слова-названия документов по пути не ищутся: «прайс», «каталог», «цены»', async () => {
+    const prices = await seed([
+      { supplier: 'any', file: 'produkciya/Х/Прайс каталог цены.xlsx', rows: 4 },
+    ]);
+    for (const word of ['прайс', 'каталог', 'цены', 'презентация']) {
+      expect(await prices.searchProductsBySourcePath?.(word, 10)).toEqual([]);
+    }
+  });
+});

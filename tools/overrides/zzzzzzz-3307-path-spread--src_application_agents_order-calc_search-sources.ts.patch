@@ -1,0 +1,20 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -7,7 +7,7 @@
+ import { contactsLineOf } from '../../../domain/contact-phone';
+ import { cardPlace } from '../../../domain/supplier-card-extra';
+ import { cardInCategoryGroup, categoryGroupOf, categoryGroupSentence, matchedCategoryGroupLabels, shortWordList, type CategoryGroup } from '../../../domain/category-groups';
+-import { productQueryWithoutPackaging, rankedSearchTokens, significantProductTokens, splitProductParts, wordStartMatches, wordStartShare } from '../../../domain/product-search';
++import { productQueryWithoutPackaging, pathTokensOf, significantProductTokens, splitProductParts, wordStartMatches, wordStartShare } from '../../../domain/product-search';
+ import { type PriceItem, type PriceTier, type PurchaseRequest } from '../../../domain/models';
+ import { ADJECTIVE_SUBJECT_MARK } from '../../../domain/shortlist-compare';
+ import { formatPriceAmount, type MarketPriceSample } from '../../../domain/market-price';
+@@ -960,7 +960,7 @@
+   if (search === undefined) return [];
+   const found: PriceItem[] = [];
+   for (const part of parts) {
+-    const tokens = rankedSearchTokens(part);
++    const tokens = pathTokensOf(part);
+     if (tokens.length === 0) continue;
+     const named = ranked.some((item) =>
+       tokens.every((token) => wordStartMatches(token, item.productName, item.sku)),
