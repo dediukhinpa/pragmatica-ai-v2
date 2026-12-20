@@ -340,10 +340,20 @@ export function orderRuleLines(proposal: ShortlistProposal): string[] {
   const keys = [
     'точность совпадения с товаром и критериями заявки',
     ...(proposal.placeWhere === undefined ? [] : ['город']),
-    ...(proposal.supplyKind === undefined ? [] : ['вид поставщика']),
+    ...(proposal.supplyKind === undefined
+      ? []
+      : ['вид поставщика (без указанного вида - позже)']),
     'источник (база, канал, интернет)',
   ];
   return [`Порядок: ${keys.join(', затем ')}.`];
+}
+
+/**
+ * Строка о виде запроса без фразы о порядке: порядок в шапке называет одна строка
+ * (`orderRuleLines`), иначе «сначала поставщики этого вида» спорило бы с точностью (D17).
+ */
+function supplyKindHeadLine(decision: NonNullable<ShortlistProposal['supplyKind']>): string {
+  return `${supplyKindLine(decision).replace(/;.*$/u, '')}.`;
 }
 
 /** Первая строка, когда поиск в интернете отверг все сайты (R14: честно, а не пустой список). */
@@ -365,7 +375,9 @@ function hiddenLines(proposal: ShortlistProposal): string[] {
     unknown: proposal.hiddenUnknown ?? 0,
   });
   const ready = madeToOrderLine(proposal.hiddenReady ?? 0);
-  return [...(other === undefined ? [] : [other]), ...(ready === undefined ? [] : [ready])];
+  // Строка стоит отдельно в шапке: с заглавной буквы.
+  const capital = (line: string): string => `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
+  return [other, ready].filter((line): line is string => line !== undefined).map(capital);
 }
 
 /**
@@ -402,7 +414,7 @@ export function shortlistHeaderLines(
   return [
     ...shortlistTitleLines(label),
     // Вид запроса (решение 08.12.2026): у записей, сохранённых раньше, его нет - строки нет.
-    ...(proposal.supplyKind === undefined ? [] : [supplyKindLine(proposal.supplyKind)]),
+    ...(proposal.supplyKind === undefined ? [] : [supplyKindHeadLine(proposal.supplyKind)]),
     // .82: место требовали, а подтверждённых в нём нет - говорит код, не модель.
     ...noPlaceMatchLines(proposal),
     ...orderRuleLines(proposal),

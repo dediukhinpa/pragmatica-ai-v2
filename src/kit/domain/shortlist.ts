@@ -169,6 +169,14 @@ interface SupplierDetails {
    */
   goodsUnchecked?: true | undefined;
   /**
+   * Проверка товара на сайте самого поставщика (D22): `awaiting` - карточка подошла только по
+   * редкому слову, товар на сайте ещё не подтверждён: строка не показывается нигде и места не
+   * занимает; `exact` - товар на сайте есть (полоса точности 0); `similar` - похожий (полоса 1).
+   * Нет поля - проверки не было, строка читается как раньше. Слияние: обычное доказательство
+   * (строка прайса, точная категория) от `awaiting` не страдает.
+   */
+  siteProof?: SiteProof | undefined;
+  /**
    * Точность находки по критериям запроса (D5, 19.12): 0 - все критерии (товар, цвет, объём,
    * бюджет, город) подтверждены её данными, 1 - что-то неизвестно или условно, 2 - конфликт.
    * Ставит поиск, когда у запроса есть критерии; нет поля - критериев нет, порядок прежний.
@@ -210,6 +218,12 @@ interface SupplierDetails {
    */
   noContacts?: true | undefined;
   /**
+   * Происхождение строки из файла-раздела (R18, D23): в карточке-разделе лежат файлы разных
+   * поставщиков, и строка идёт от файла, а не от карточки. Поставщик файла может быть неизвестен
+   * (`supplier` нет): такая строка в порядке ниже. Нет поля - обычная строка карточки.
+   */
+  fileOrigin?: FileOrigin | undefined;
+  /**
    * Сведения, найденные в интернете для поставщика базы с неполной карточкой. В карточку без
    * подтверждения сотрудника не записываются; в списке идут с пометкой «из интернета».
    */
@@ -236,6 +250,46 @@ interface SupplierDetails {
 /** Самый низкий (худший) ранг точности: конфликт с критериями запроса. */
 const ACCURACY_RANK_MAX = 2;
 
+/** Поставщик файла-раздела: имя, уверенность, основание и карточка (если нашлась). */
+export interface FileOriginSupplier {
+  name: string;
+  confidence: 'high' | 'medium';
+  basis: string;
+  cardId?: string | undefined;
+}
+
+/** Происхождение строки из файла-раздела (R18, D23). */
+export interface FileOrigin {
+  file: string;
+  section: string;
+  supplier?: FileOriginSupplier | undefined;
+}
+
+/** Предел основания определения поставщика файла. */
+const FILE_ORIGIN_BASIS_MAX_CHARS = 300;
+
+export const fileOriginSchema: z.ZodType<FileOrigin, z.ZodTypeDef, unknown> = z.object({
+  file: z.string().min(1),
+  section: z.string().min(1),
+  supplier: z
+    .object({
+      name: z.string().min(1),
+      confidence: z.enum(['high', 'medium']),
+      basis: z.string().min(1).max(FILE_ORIGIN_BASIS_MAX_CHARS),
+      cardId: z.string().min(1).optional(),
+    })
+    .optional(),
+});
+
+/** Ключ порядка: строка из файла без известного поставщика - ниже остальных (после источника). */
+export function fileOriginRank(entry: { fileOrigin?: FileOrigin | undefined }): number {
+  return entry.fileOrigin !== undefined && entry.fileOrigin.supplier === undefined ? 1 : 0;
+}
+
+/** Исход проверки товара на сайте поставщика (D22). */
+export const SITE_PROOFS = ['awaiting', 'exact', 'similar'] as const;
+export type SiteProof = (typeof SITE_PROOFS)[number];
+
 const supplierDetailsShape = {
   city: z.string().min(1).optional(),
   address: z.string().min(1).optional(),
@@ -257,6 +311,7 @@ const supplierDetailsShape = {
   specialization: z.string().min(1).optional(),
   cardGroup: z.string().min(1).max(CARD_GROUP_MAX_CHARS).optional(),
   goodsUnchecked: z.literal(true).optional(),
+  siteProof: z.enum(SITE_PROOFS).optional(),
   accuracy: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
   accuracyGap: z.number().min(0).optional(),
   accuracyByGoods: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
@@ -268,6 +323,7 @@ const supplierDetailsShape = {
   ratingSource: z.literal(MODEL_RATING_SOURCE).optional(),
   ratingRationale: z.string().min(1).max(SUPPLIER_RATING_RATIONALE_MAX_LENGTH).optional(),
   noContacts: z.literal(true).optional(),
+  fileOrigin: fileOriginSchema.optional(),
   webEnrichment: supplierEnrichmentSchema.optional(),
   webFields: z.array(z.enum(WEB_FIELDS)).min(1).optional(),
   cardWebMarks: z.array(z.enum(CARD_WEB_MARK_FIELDS)).min(1).optional(),
@@ -771,6 +827,9 @@ interface Group {
   specialization: string | undefined;
   cardGroup: string | undefined;
   goodsUnchecked: boolean;
+  /** Кандидаты группы без `siteProof` (обычные) и их пометки проверки сайта. */
+  plainCandidates: number;
+  siteProofs: Set<SiteProof>;
   /** Лучшая точность среди кандидатов группы (`accuracy`); нет - критериев не было. */
   accuracy: number | undefined;
   accuracyGap: number | undefined;
@@ -791,6 +850,7 @@ interface Group {
   ratingSource: RatingSource | undefined;
   ratingRationale: string | undefined;
   noContacts: true | undefined;
+  fileOrigin: FileOrigin | undefined;
   /** Поля, чьё значение взято у веб-кандидата (см. `webFields` строки). */
   webFields: Set<WebField>;
   /** Сайт и срок группы, взятые у карточки с пометкой «из интернета» (`cardWebMarks`). */
@@ -896,6 +956,8 @@ export function mergeCandidates(
         specialization: undefined,
         cardGroup: undefined,
         goodsUnchecked: false,
+        plainCandidates: 0,
+        siteProofs: new Set(),
         accuracy: undefined,
         accuracyGap: undefined,
         accuracyByGoods: undefined,
@@ -912,6 +974,7 @@ export function mergeCandidates(
         ratingSource: undefined,
         ratingRationale: undefined,
         noContacts: undefined,
+        fileOrigin: undefined,
         webFields: new Set(),
         cardWebMarks: new Set(),
         telegramFields: new Set(),
@@ -939,6 +1002,7 @@ export function mergeCandidates(
     group.webPrice ??= candidate.webPrice;
     group.webPrices ??= candidate.webPrices;
     group.noContacts ??= candidate.noContacts;
+    group.fileOrigin ??= candidate.fileOrigin;
     const hadLeadTime = group.leadTime !== undefined;
     adoptField(group, 'leadTime', candidate.leadTime, origin('leadTime'));
     // Пометка карточки идёт за значением: срок взят у этого кандидата - и пометка его.
@@ -951,6 +1015,8 @@ export function mergeCandidates(
       group.specialization ??= candidate.specialization;
       group.cardGroup ??= candidate.cardGroup;
       group.goodsUnchecked ||= candidate.goodsUnchecked === true;
+      if (candidate.siteProof === undefined) group.plainCandidates += 1;
+      else group.siteProofs.add(candidate.siteProof);
       group.definitionConfirmed ||= candidate.definitionConfirmed === true;
       group.categoryConfirmed ||= candidate.categoryConfirmed === true;
       group.priceNote ??= candidate.priceNote;
@@ -976,7 +1042,10 @@ export function mergeCandidates(
     }
   }
   const all = [...groups.values()];
-  const active = all.filter((group) => group.status !== 'inactive');
+  // `awaiting` (D22): ждёт проверки сайта - нигде не показывается, места и счётчиков не берёт.
+  const active = all.filter(
+    (group) => group.status !== 'inactive' && siteProofOfGroup(group) !== 'awaiting',
+  );
   const entryOf = new Map(active.map((group) => [group.supplierId, toEntry(group)]));
   const accuracyKeyOfGroup = (group: Group): number => {
     // Ключ считается по строке показа, а не по группе: у группы источники - множество, а не список.
@@ -1011,6 +1080,7 @@ export function mergeCandidates(
       groupSourceRank(a) - groupSourceRank(b) ||
       Number(b.fromBase) - Number(a.fromBase) ||
       locationIndexOf(a, locations) - locationIndexOf(b, locations) ||
+      fileOriginRank(a) - fileOriginRank(b) ||
       tierOf(b) - tierOf(a) ||
       // Внутри яруса поставщик с карточкой в базе выше веб-кандидата (в хвосте без цен тоже).
       Number(b.fromBase) - Number(a.fromBase) ||
@@ -1035,6 +1105,18 @@ export function mergeCandidates(
   };
 }
 
+/**
+ * Итог проверки сайта по группе: обычное доказательство другого кандидата (строка прайса, точная
+ * категория) не ухудшается `awaiting` и `similar`; `exact` его повышает. Без обычного
+ * доказательства: exact, затем similar, затем awaiting. Проверки не было - `undefined`.
+ */
+function siteProofOfGroup(group: Group): SiteProof | undefined {
+  if (group.siteProofs.has('exact')) return 'exact';
+  if (group.plainCandidates > 0) return undefined;
+  if (group.siteProofs.has('similar')) return 'similar';
+  return group.siteProofs.has('awaiting') ? 'awaiting' : undefined;
+}
+
 /** Строка шорт-листа из группы слияния. */
 function toEntry(group: Group): ShortlistEntry {
   return {
@@ -1057,6 +1139,7 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.cardGroup === undefined ? {} : { cardGroup: group.cardGroup }),
     // Пометка - только у строки без единой цены: цена из другого источника её снимает.
     ...(group.goodsUnchecked && !groupHasPrice(group) ? { goodsUnchecked: true as const } : {}),
+    ...(siteProofOfGroup(group) === undefined ? {} : { siteProof: siteProofOfGroup(group) }),
     ...(group.accuracy === undefined ? {} : { accuracy: group.accuracy }),
     ...(group.accuracyGap === undefined ? {} : { accuracyGap: group.accuracyGap }),
     ...(group.accuracyByGoods === undefined ? {} : { accuracyByGoods: group.accuracyByGoods }),
@@ -1070,6 +1153,7 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.ratingSource === undefined ? {} : { ratingSource: group.ratingSource }),
     ...(group.ratingRationale === undefined ? {} : { ratingRationale: group.ratingRationale }),
     ...(group.noContacts === undefined ? {} : { noContacts: group.noContacts }),
+    ...(group.fileOrigin === undefined ? {} : { fileOrigin: group.fileOrigin }),
     ...(group.webFields.size === 0
       ? {}
       : { webFields: WEB_FIELDS.filter((field) => group.webFields.has(field)) }),

@@ -308,9 +308,20 @@ function peersOf(entries: readonly ShortlistEntry[], contractSelection: boolean)
   };
 }
 
+/** Товар найден на сайте самого поставщика (D22): причина и ссылка. */
+function siteProofFact(entry: ShortlistEntry): string | undefined {
+  if (entry.siteProof !== 'exact' && entry.siteProof !== 'similar') return undefined;
+  const text =
+    entry.siteProof === 'exact'
+      ? 'товар есть на сайте поставщика'
+      : 'на сайте поставщика есть похожий товар';
+  return entry.website === undefined ? text : `${text} (${entry.website})`;
+}
+
 /** Подпись полосы точности (D17): место строки в списке объяснено её же причиной (R33). */
 export const REASON_CRITERIA_DIFFER = 'по части критериев заявки расходится';
-export const REASON_CRITERIA_UNCHECKED = 'критерии заявки не проверены';
+// Цену это не оспаривает: речь о критериях заявки, которых в строке прайса нет.
+export const REASON_CRITERIA_UNCHECKED = 'часть критериев заявки в прайсе не указана';
 
 /**
  * Поставщик с критериями запроса, но не в первой полосе точности: причина называет, почему он
@@ -343,6 +354,7 @@ function factsOf(
     : undefined;
   return [
     mainFact(entry, singlePosition, contractSelection),
+    siteProofFact(entry),
     bandFact(entry),
     peers.cheapest === entry ? 'самая низкая цена среди этих поставщиков' : undefined,
     peers.newest === entry ? 'самый свежий прайс среди этих поставщиков' : undefined,
