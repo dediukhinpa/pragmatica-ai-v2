@@ -107,6 +107,7 @@ import {
   markTurnInterrupted,
 } from '../agents/order-calc/active-request';
 import { discoveryCallRequired } from '../supplier-discovery-intent';
+import { REFINE_FAMILY_ID, directRefinePlan, refineRebuildRequired } from './refine-rebuild';
 import { configureDirectToolCall } from './direct-tool-call';
 import { directDiscoveryPlan } from './direct-discovery-plan';
 import { directFormPlan, withFormArgsMemory } from './direct-form-plan';
@@ -642,6 +643,14 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
       const now = clock.now();
       const discovery = await directDiscoveryPlan(state, threadId, now);
       if (discovery !== undefined || spec.id !== ORDER_CALC_AGENT_ID) return discovery;
+      // S6.3: повтор по уточнению заявки - пересбор подбора вызовами кода (отметку ставит охрана).
+      const refine = await directRefinePlan(
+        state,
+        threadId,
+        now,
+        new Set(spec.tools.map((tool) => tool.name)),
+      );
+      if (refine !== undefined) return refine;
       const active = (id: string): Promise<string | null> => activeRequestId(orderCalc, id);
       return (
         // patch-165 (.29): «досье» - файл собирает и отправляет код, модель его не пишет.
@@ -697,7 +706,12 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     // patch-157: просьба «для базы» / «повторно» обязывает ход позвать findSuppliersForBase -
     // принуждение по просьбе сотрудника, а не по словам ответа.
     required: async (threadId) =>
-      (await discoveryCallRequired(state, threadId, clock.now())) ? 'discovery' : undefined,
+      (await discoveryCallRequired(state, threadId, clock.now()))
+        ? 'discovery'
+        : // .82 (S6.3): уточнение заявки обязывает ход пересобрать подбор (buildShortlist).
+          (await refineRebuildRequired(state, orderCalc, threadId, clock.now())) !== undefined
+          ? REFINE_FAMILY_ID
+          : undefined,
   });
   // Ложный успех (.71): слова «готово» без выданного файла заменяются причиной. Ставится ПОСЛЕ
   // всех проверок итога (итоговые числа, сводка инструментов): обёртка, поставленная позже,

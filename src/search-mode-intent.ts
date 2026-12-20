@@ -33,9 +33,11 @@ const pendingSchema = z.object({
   requestId: z.string().min(1),
   kind: z.enum(['web', 'base', 'refine']),
   oneC: z.boolean().optional(),
+  /** Реплика назвала только источник «база»: условия подбора она не меняла. */
+  sourceOnly: z.literal(true).optional(),
   at: z.string().min(1),
 });
-type Pending = z.infer<typeof pendingSchema>;
+export type Pending = z.infer<typeof pendingSchema>;
 
 /** Снять запись: новая реплика отменяет прежнее принуждение. */
 async function clearPending(store: WorkflowStateStore, threadId: string): Promise<void> {
@@ -117,10 +119,20 @@ export async function noteSearchMode(
   // Запасной путь: спорная реплика сохранена в уточнениях, но подбор она не запускает.
   if (!meaningful) return;
   const kind = mode.webOnly === 'set' ? 'web' : mode.base === 'set' ? 'base' : 'refine';
+  // Реплика меняет только источник («начнём с 1С»): условия подбора те же, показанный по ним
+  // список «только база» пересобирать не обязательно (`refineRebuildRequired`).
+  const sourceOnly =
+    kind === 'base' &&
+    !Object.values(criteria ?? {}).some((value) => value !== undefined) &&
+    bareBudgetIn(text) === undefined &&
+    !kindWords &&
+    mode.cityOnly === undefined &&
+    mode.madeToOrderOnly === undefined;
   const pending: Pending = {
     requestId,
     kind,
     ...(mode.oneC === true ? { oneC: true } : {}),
+    ...(sourceOnly ? { sourceOnly: true as const } : {}),
     at: now.toISOString(),
   };
   await writeState(store, SEARCH_MODE_NAMESPACE, threadId, pending);
@@ -166,6 +178,21 @@ export function searchModeForceText(
     `buildShortlist(requestId: ${pending.requestId})) и покажи новый список. Прежний список ` +
     'не пересказывай.'
   );
+}
+
+/** Свежее непринятое уточнение треда (тот же срок, что у блока хода) или `null`. */
+export async function freshPending(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+): Promise<Pending | null> {
+  const pending = await readState(store, SEARCH_MODE_NAMESPACE, threadId, pendingSchema).catch(
+    () => null,
+  );
+  if (pending === null) return null;
+  const at = Date.parse(pending.at);
+  if (Number.isNaN(at) || now.getTime() - at > SEARCH_MODE_MAX_AGE_MS) return null;
+  return pending;
 }
 
 /** Блок хода, пока уточнение свежее и не заменено новой репликой; иначе `null`. */
