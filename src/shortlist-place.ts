@@ -4,6 +4,13 @@
  * сайтом), идут первыми из всех источников; у остальных - честная пометка «другой город: X» или
  * «город не подтверждён». Справочник мест общий с поиском кандидатов (`ru-places`).
  */
+import { accuracyKeyOf } from './kit/domain/shortlist-compare';
+import {
+  supplierKindGroupOf,
+  supplierKindRank,
+  type RequestSupplyKind,
+} from './kit/domain/request-supply-kind';
+import type { SupplierKind } from './kit/domain/supplier-card-full';
 import {
   cityMentions,
   parsePlaceRequest,
@@ -264,7 +271,39 @@ export function entryPlaceVerdict(entry: EntryPlaceFacts, target: PlaceTarget): 
 }
 
 /** Строка шорт-листа, которую можно отнести к локации. */
-type PlaceEntry = EntryPlaceFacts & { locationGroup?: string | undefined };
+type PlaceEntry = EntryPlaceFacts & {
+  locationGroup?: string | undefined;
+  /** Признаки пригодности товара: город сортирует только внутри одной полосы пригодности. */
+  accuracy?: number | undefined;
+  accuracyGap?: number | undefined;
+  definitionConfirmed?: boolean | undefined;
+  goodsUnchecked?: boolean | undefined;
+  kinds?: readonly SupplierKind[] | undefined;
+};
+
+/**
+ * Полоса пригодности строки (меньше - выше): точность по критериям запроса, затем товар
+ * (проверенный раньше непроверенного), затем вид поставщика. Решение владельца: подходящий товар
+ * обязателен, город сортирует среди подходящих - чужой товар из нужного города не стоит выше
+ * точного товара из другого города.
+ */
+function fitBandOf(entry: PlaceEntry, wantedKind: RequestSupplyKind | undefined): number[] {
+  const kinds = entry.kinds === undefined ? undefined : [...entry.kinds];
+  return [
+    accuracyKeyOf(entry),
+    entry.goodsUnchecked === true ? 1 : 0,
+    supplierKindRank(supplierKindGroupOf(kinds, wantedKind)),
+  ];
+}
+
+/** Сравнение полос пригодности по элементам. */
+function compareBands(a: readonly number[], b: readonly number[]): number {
+  for (const [index, value] of a.entries()) {
+    const diff = value - (b[index] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
 
 /** Строка без отнесения к локации: прежнее правило могло отнести одноимённый город. */
 function withoutLocation<T extends PlaceEntry>(entry: T): T {
@@ -284,6 +323,7 @@ export type WithPlaceNote<T> = T & { placeNote?: string | undefined };
 export function arrangeByRequiredPlace<T extends PlaceEntry>(
   entries: readonly T[],
   required: RequiredPlace,
+  wantedKind?: RequestSupplyKind | undefined,
 ): Array<WithPlaceNote<T>> {
   const marked = entries.map((entry, index) => {
     const verdict = entryPlaceVerdict(entry, required.target);
@@ -291,9 +331,16 @@ export function arrangeByRequiredPlace<T extends PlaceEntry>(
       verdict.status === 'local'
         ? { ...entry, locationGroup: entry.locationGroup ?? required.target.label }
         : { ...withoutLocation(entry), placeNote: verdict.note };
-    return { entry: withNote, order: STATUS_ORDER[verdict.status], index };
+    return {
+      entry: withNote,
+      order: STATUS_ORDER[verdict.status],
+      band: fitBandOf(entry, wantedKind),
+      index,
+    };
   });
-  marked.sort((a, b) => a.order - b.order || a.index - b.index);
+  marked.sort(
+    (a, b) => compareBands(a.band, b.band) || a.order - b.order || a.index - b.index,
+  );
   return marked.map((item) => item.entry);
 }
 
@@ -360,11 +407,12 @@ export function placeArranged<T extends PlaceEntry>(
   entries: readonly T[],
   namedCount: number,
   required: RequiredPlace | undefined,
+  wantedKind?: RequestSupplyKind | undefined,
 ): Array<WithPlaceNote<T>> {
   if (required === undefined) return [...entries];
   return [
     ...entries.slice(0, namedCount),
-    ...arrangeByRequiredPlace(entries.slice(namedCount), required),
+    ...arrangeByRequiredPlace(entries.slice(namedCount), required, wantedKind),
   ];
 }
 

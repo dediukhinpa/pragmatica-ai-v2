@@ -918,7 +918,7 @@ async function buildPage(work: Work): Promise<PageBuild> {
     return group === undefined ? entry : { ...entry, locationGroup: group };
   });
   // Названное место - требование и на следующих страницах (order/2466).
-  const arranged = placeArranged(located, 0, work.place.required);
+  const arranged = placeArranged(located, 0, work.place.required, work.supplyKind);
   return {
     page: arranged,
     remaining: merged.truncated,
@@ -944,6 +944,7 @@ function extendedProposal(
     truncated: remaining,
     sources: proposal.sources,
     ...(proposal.supplyKind === undefined ? {} : { supplyKind: proposal.supplyKind }),
+    ...(proposal.placeWhere === undefined ? {} : { placeWhere: proposal.placeWhere }),
     // Отказы сотрудника переносятся: без них строка «Учёл: ... исключены» пропадала после «ещё».
     ...(proposal.excludedNames === undefined ? {} : { excludedNames: proposal.excludedNames }),
     ...(proposal.excludedIds === undefined ? {} : { excludedIds: proposal.excludedIds }),
