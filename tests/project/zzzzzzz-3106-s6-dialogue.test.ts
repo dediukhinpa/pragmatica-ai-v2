@@ -123,6 +123,64 @@ describe('R19: подпись вида не противоречит слова�
   test('подпись «по смыслу разговора» не говорит, что слов об изготовлении нет', async () => {
     const { supplyKindLine } = await import('../../src/kit/domain/request-supply-kind');
     const line = supplyKindLine({ kind: 'contract', basis: 'model', markers: [] });
-    expect(line).not.toContain('нет слов об изготовлении');
+    expect(line).not.toContain('нет слов');
+    const dflt = supplyKindLine({ kind: 'stock', basis: 'default', markers: [] });
+    expect(dflt).not.toContain('нет слов');
+  });
+});
+
+describe('R29: отказ от готового снимает складские товары', () => {
+  const REFUSALS = [
+    STEP_3,
+    'готовые не нужны',
+    'нам не со склада',
+    'без готовых, только под заказ',
+  ];
+  for (const phrase of REFUSALS) {
+    test(`ставит madeToOrderOnly: ${phrase}`, async () => {
+      const requestId = await startRequest();
+      await say(phrase);
+      const { withClarifiedCriteria } = await import(
+        '../../src/agents/order-calc/request-criteria-update'
+      );
+      const clarified = await withClarifiedCriteria(deps, (await deps.requests.get(requestId))!);
+      expect(clarified.items[0]?.criteria?.madeToOrderOnly).toBe(true);
+    });
+  }
+
+  test('обратная просьба снимает; один makerAsk не ставит', async () => {
+    const { withClarifiedCriteria } = await import(
+      '../../src/agents/order-calc/request-criteria-update'
+    );
+    const requestId = await startRequest();
+    await say('кто делает календари с объемной шапкой');
+    let clarified = await withClarifiedCriteria(deps, (await deps.requests.get(requestId))!);
+    expect(clarified.items[0]?.criteria?.madeToOrderOnly).toBeUndefined();
+    await say('готовые не нужны');
+    await say('покажи и готовые тоже');
+    clarified = await withClarifiedCriteria(deps, (await deps.requests.get(requestId))!);
+    expect(clarified.items[0]?.criteria?.madeToOrderOnly).toBeUndefined();
+  });
+
+  test('разделение пула: складские уходят, изготовители и неизвестный вид остаются', async () => {
+    const { splitByMadeToOrder, madeToOrderLine, madeToOrderOnlyOf } = await import(
+      '../../src/shortlist-place'
+    );
+    const split = splitByMadeToOrder([
+      { id: 'a', kinds: ['stock'] as const },
+      { id: 'b', kinds: ['contract'] as const },
+      { id: 'c', kinds: ['stock', 'contract'] as const },
+      { id: 'd' },
+      { id: 'e', kinds: [] as const },
+      { id: 'f', kinds: ['branding'] as const },
+    ]);
+    expect(split.removed.map((e) => e.id)).toEqual(['a']);
+    expect(split.kept.map((e) => e.id)).toEqual(['b', 'c', 'd', 'e', 'f']);
+    expect(madeToOrderLine(1)).toContain('«покажи и готовые»');
+    expect(madeToOrderLine(0)).toBeUndefined();
+    expect(madeToOrderOnlyOf({ items: [{ name: 'x', criteria: { madeToOrderOnly: true } }] })).toBe(
+      true,
+    );
+    expect(madeToOrderOnlyOf({ items: [{ name: 'x' }] })).toBe(false);
   });
 });

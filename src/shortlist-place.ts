@@ -420,7 +420,13 @@ export interface PlaceRequestSource {
     name: string;
     requirements?: string | undefined;
     /** Город из слов сотрудника (критерии заявки): обязателен, решение владельца 18.12. */
-    criteria?: { city?: string | undefined; cityOnly?: true | undefined } | undefined;
+    criteria?:
+      | {
+          city?: string | undefined;
+          cityOnly?: true | undefined;
+          madeToOrderOnly?: true | undefined;
+        }
+      | undefined;
   }>;
 }
 
@@ -558,3 +564,45 @@ export function noPlaceMatchText(where: string, othersShown: boolean): string {
     ? `${head}: ниже поставщики из других мест, город каждого указан в строке.`
     : `${head}.`;
 }
+
+/** Отказ сотрудника от готового складского (критерий `madeToOrderOnly`) хотя бы у одной позиции. */
+export function madeToOrderOnlyOf(request: PlaceRequestSource | null | undefined): boolean {
+  return (request?.items ?? []).some((item) => item.criteria?.madeToOrderOnly === true);
+}
+
+/** Результат разделения пула при отказе от готового: что остаётся и сколько убрано. */
+export interface MadeToOrderSplit<T> {
+  kept: T[];
+  /** Известны только как складские или магазины: в список не идут. */
+  removed: T[];
+}
+
+/**
+ * Разделить пул при отказе от готового (R29, .82). Убираются поставщики, у которых вид указан и
+ * среди видов нет изготовления и нанесения (только склад). Изготовители, нанесение и поставщики
+ * с неизвестным видом остаются: неизвестный вид не доказывает, что товар готовый. Зовётся ДО
+ * сортировки и отсечения по пределу списка; названные сотрудником поставщики в пул не входят.
+ */
+export function splitByMadeToOrder<T extends { kinds?: readonly SupplierKind[] | undefined }>(
+  entries: readonly T[],
+): MadeToOrderSplit<T> {
+  const split: MadeToOrderSplit<T> = { kept: [], removed: [] };
+  for (const entry of entries) {
+    const kinds = entry.kinds ?? [];
+    const onlyReady = kinds.length > 0 && !kinds.some((kind) => kind !== 'stock');
+    (onlyReady ? split.removed : split.kept).push(entry);
+  }
+  return split;
+}
+
+/** Строка о скрытых готовых; нечего скрывать - `undefined`. Команда снятия - слова сотрудника. */
+export function madeToOrderLine(removed: number): string | undefined {
+  if (removed <= 0) return undefined;
+  return `Готовые складские товары (${removed}) не показаны, как вы просили; ` +
+    'напишите «покажи и готовые», чтобы вернуть.';
+}
+
+/** Первая строка ответа, когда после отказа от готового не осталось никого. */
+export const NO_MADE_TO_ORDER_TEXT =
+  'Изготовителей под заказ по этой заявке в базе не нашли; готовые складские товары скрыты, ' +
+  'как вы просили. Напишите «покажи и готовые», если они всё же подойдут.';
