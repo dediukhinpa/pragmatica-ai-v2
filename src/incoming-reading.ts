@@ -59,6 +59,11 @@ export interface ReadingContext {
   board: TaskBoard;
   /** Позиции заявки, которую уточнят (заявка автора): «новое» сверяется и с ними. */
   requestItems?: readonly string[];
+  /**
+   * Автор без своей заявки в общем чате: текущая задача доски принадлежит другому автору, и
+   * пересечение с ней «новое» не отменяет.
+   */
+  otherAuthorsCurrent?: boolean;
 }
 
 const KEEP_ALL: Readonly<Record<ReadingMode, ReadingSetting>> = {
@@ -277,7 +282,7 @@ function validateOnce(raw: unknown, context: ReadingContext): IncomingReading | 
   let finalLink: ReadingLink = link;
   if (link === 'new') {
     const currentStems = [
-      ...(board.current?.subject.stems ?? []),
+      ...(context.otherAuthorsCurrent === true ? [] : (board.current?.subject.stems ?? [])),
       ...(context.requestItems ?? []).flatMap((name) => subjectOfProduct(name).stems),
     ];
     const stems = product === null ? [] : subjectOfProduct(product).stems;

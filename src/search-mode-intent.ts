@@ -68,6 +68,9 @@ export async function noteSearchMode(
   const marked = text;
   const used = reading?.link === 'action' ? undefined : directive;
   const read = reading !== undefined && reading.link !== 'action' ? reading : undefined;
+  // Без чтения моделью (нет читателя, сбой, действие): вопрос о показанном списке подбор не
+  // запускает, сомнение - не запускать. Явная просьба искать вопросом о списке не считается.
+  if (read === undefined && asksAboutShownList(text)) return;
   const mode = searchModeOf(marked, extractRequestCriteria(marked, used)?.city !== undefined, used);
   // Просьба искать «в базе» или «в 1С» может нести описание товара текущей заявки («в нашей базе
   // нет производителей календарей с топом?»): это тот же предмет, а не новая заявка.
@@ -119,6 +122,23 @@ export async function noteSearchMode(
     at: now.toISOString(),
   };
   await writeState(store, SEARCH_MODE_NAMESPACE, threadId, pending);
+}
+
+/** Ссылка на уже показанный список: «из них», «у этих», «кто из», «первый». */
+const LIST_REFERENCE = new RegExp(
+  String.raw`(?<!\p{L})(?:из них|из этих|из показанных|из списка|у них|у этих|кто из|` +
+    String.raw`которы[йхе] из|они|они все|перв\p{L}+|втор\p{L}+|трет\p{L}+)(?!\p{L})`,
+  'iu',
+);
+/** Явная просьба искать: вопрос с ней - уже не вопрос о списке. */
+const SEARCH_CUE =
+  /(?<!\p{L})(?:ищи\p{L}*|найд\p{L}+|подбер\p{L}+|поищ\p{L}+|покажи|загугл\p{L}+)/iu;
+
+/** Вопрос о показанном списке без просьбы искать заново («а кто из них в Екатеринбурге?»). */
+export function asksAboutShownList(text: string): boolean {
+  const asks = /^\s*(?:а\s+)?(?:кто|какой|какие|сколько|есть ли)/iu.test(text);
+  const question = text.includes('?') || asks;
+  return question && LIST_REFERENCE.test(text) && !SEARCH_CUE.test(text);
 }
 
 /** Текст принуждения хода по виду уточнения. */

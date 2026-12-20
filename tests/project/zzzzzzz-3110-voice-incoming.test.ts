@@ -11,6 +11,9 @@ import { ChatPump } from '@business-ai/core/compose';
 import { ORDER_CALC_AGENT_ID } from '../../src/agents/order-calc';
 import { EMPLOYEE_TEXT_NAMESPACE } from '../../src/agents/documents/employee-messages';
 import { projectOnIncoming } from '../../src/chat-hooks';
+import { readEmployeeReadings } from '../../src/agents/documents/employee-messages';
+import { authorTextKey } from '../../src/request-intake-grounding';
+import { setIncomingReader } from '../../src/incoming-reading-model';
 import { installVoiceIncoming } from '../../src/assembly/voice-incoming';
 import { RecordingChannel, messageEvent, recordingRuntime, runSpec } from './chat-support';
 
@@ -95,5 +98,39 @@ describe('голосовое проходит вход чата', () => {
     expect(text.split('\n').filter((line) => line.includes('блокноты'))).toHaveLength(1);
     // Обёртка текст не дублирует: хук вызван один раз, а не по разу от насоса и от обёртки.
     expect(hookCalls).toBe(1);
+  });
+
+  test('голосовое читает модель один раз, чтение лежит рядом со словами автора', async () => {
+    installVoiceIncoming();
+    let reads = 0;
+    setIncomingReader({
+      read: async () => {
+        reads += 1;
+        return {
+          link: 'new',
+          product: 'ручки',
+          returnTo: null,
+          maker: 'none',
+          modes: {},
+          city: null,
+          excludedCities: [],
+          budget: 80,
+          budgetBasis: 'per_item',
+          quantity: null,
+        };
+      },
+    });
+    try {
+      const state = new MemoryWorkflowStateStore();
+      const channel = build(state);
+      await channel.emit(voiceEvent());
+      const text = await wordsOf(state);
+      expect(reads).toBe(1);
+      expect(hookCalls).toBe(1);
+      const readingOf = await readEmployeeReadings(state, authorTextKey(THREAD, 'u-100'));
+      expect(readingOf(text.split('\n')[0] ?? '')?.budget).toBe(80);
+    } finally {
+      setIncomingReader(undefined);
+    }
   });
 });
