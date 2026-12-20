@@ -1,0 +1,63 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -207,6 +207,16 @@
+     : `${formatPriceWithQualifier({ ...price, currency })}${tiers}`;
+ }
+ 
++/** Пометка цены, которую файл поставщика называет ориентировочной (R34). */
++export const ROUGH_PRICE_NOTE = 'ориентировочно';
++const ROUGH_WORD = /ориентиров/iu;
++
++/** Файл называет цену ориентировочной в описании или условиях; условие уже в скобках - без повтора. */
++function isRoughFromFile(price: MarketPriceSample): boolean {
++  if (price.note !== undefined && ROUGH_WORD.test(price.note)) return false;
++  return ROUGH_WORD.test(price.description ?? '');
++}
++
+ /** Пометка цены, когда товар лишь похож на позицию заявки (сайт или оценка `analog`). */
+ export const SIMILAR_NOTE = 'похожий товар';
+ 
+@@ -282,6 +292,21 @@
+   return [noPlaceMatchText(where, true)];
+ }
+ 
++/**
++ * Одна строка о правиле порядка (R33): по каким ключам стоят поставщики. Только когда есть что
++ * упорядочивать; про город и вид - только если их назвал сотрудник.
++ */
++export function orderRuleLines(proposal: ShortlistProposal): string[] {
++  if (proposal.entries.length < 2) return [];
++  const keys = [
++    'точность совпадения с товаром и критериями заявки',
++    ...(proposal.placeWhere === undefined ? [] : ['город']),
++    ...(proposal.supplyKind === undefined ? [] : ['вид поставщика']),
++    'источник (база, канал, интернет)',
++  ];
++  return [`Порядок: ${keys.join(', затем ')}.`];
++}
++
+ /** Первая строка, когда поиск в интернете отверг все сайты (R14: честно, а не пустой список). */
+ export const WEB_ALL_REJECTED_TEXT = 'В интернете подходящих не нашли.';
+ 
+@@ -332,6 +357,7 @@
+     ...(proposal.supplyKind === undefined ? [] : [supplyKindLine(proposal.supplyKind)]),
+     // .82: место требовали, а подтверждённых в нём нет - говорит код, не модель.
+     ...noPlaceMatchLines(proposal),
++    ...orderRuleLines(proposal),
+     // Скрытое по отказам сотрудника и итог поиска в интернете - тоже слова кода (R16, R29).
+     ...hiddenLines(proposal),
+     ...(proposal.webAllRejected === true ? [WEB_ALL_REJECTED_TEXT] : []),
+@@ -796,10 +822,12 @@
+   const pair = counterpart === undefined ? '' : ` / ${counterpart}`;
+   // Условия цены («от 32 кг») и справка о неподтверждённой цене - как были у «Стоимости».
+   const terms = price.note === undefined ? '' : ` (${price.note})`;
++  // R34: «цены ориентировочные» из файла видны рядом с ценой, а не только в описании.
++  const roughFromFile = isRoughFromFile(price) ? ` (${ROUGH_PRICE_NOTE})` : '';
+   const unconfirmed = price.unconfirmed === undefined ? '' : ` (${price.unconfirmed})`;
+   const parts = [
+     `${sku}${name}: ${priceValueText(price, currency)}${dateNotes(price)}, ` +
+-      `${vatNote(price.vat)}${pair}${terms}${unconfirmed}${rough}${ready}`,
++      `${vatNote(price.vat)}${pair}${terms}${roughFromFile}${unconfirmed}${rough}${ready}`,
+     ...stockParts(price, forModel),
+   ];
+   if (options.description) {

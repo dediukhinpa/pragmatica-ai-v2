@@ -246,6 +246,16 @@ function priceValueText(price: MarketPriceSample, currency: string): string {
     : `${formatPriceWithQualifier({ ...price, currency })}${tiers}`;
 }
 
+/** Пометка цены, которую файл поставщика называет ориентировочной (R34). */
+export const ROUGH_PRICE_NOTE = 'ориентировочно';
+const ROUGH_WORD = /ориентиров/iu;
+
+/** Файл называет цену ориентировочной в описании или условиях; условие уже в скобках - без повтора. */
+function isRoughFromFile(price: MarketPriceSample): boolean {
+  if (price.note !== undefined && ROUGH_WORD.test(price.note)) return false;
+  return ROUGH_WORD.test(price.description ?? '');
+}
+
 /** Пометка цены, когда товар лишь похож на позицию заявки (сайт или оценка `analog`). */
 export const SIMILAR_NOTE = 'похожий товар';
 
@@ -321,8 +331,32 @@ function noPlaceMatchLines(proposal: ShortlistProposal): string[] {
   return [noPlaceMatchText(where, true)];
 }
 
+/**
+ * Одна строка о правиле порядка (R33): по каким ключам стоят поставщики. Только когда есть что
+ * упорядочивать; про город и вид - только если их назвал сотрудник.
+ */
+export function orderRuleLines(proposal: ShortlistProposal): string[] {
+  if (proposal.entries.length < 2) return [];
+  const keys = [
+    'точность совпадения с товаром и критериями заявки',
+    ...(proposal.placeWhere === undefined ? [] : ['город']),
+    ...(proposal.supplyKind === undefined ? [] : ['вид поставщика']),
+    'источник (база, канал, интернет)',
+  ];
+  return [`Порядок: ${keys.join(', затем ')}.`];
+}
+
 /** Первая строка, когда поиск в интернете отверг все сайты (R14: честно, а не пустой список). */
 export const WEB_ALL_REJECTED_TEXT = 'В интернете подходящих не нашли.';
+
+/** Проверка найденных сайтов не сработала даже после повтора (D20): сайты не показываются. */
+export const WEB_CHECK_FAILED_TEXT = 'Найденные сайты проверить не удалось, повторите запрос.';
+
+/** Строка о веб-поиске: приоритет у «не удалось проверить», затем «не нашли». */
+function webOutcomeLines(proposal: ShortlistProposal): string[] {
+  if (proposal.webCheckFailed === true) return [WEB_CHECK_FAILED_TEXT];
+  return proposal.webAllRejected === true ? [WEB_ALL_REJECTED_TEXT] : [];
+}
 
 /** Строки о скрытом по отказам сотрудника («ещё N», «готовые не показаны») и об интернете. */
 function hiddenLines(proposal: ShortlistProposal): string[] {
@@ -344,7 +378,7 @@ export function emptyShortlistLines(proposal: ShortlistProposal): string[] {
       ? [noPlaceMatchText(proposal.placeWhere, false)]
       : []),
     ...(proposal.hiddenReady !== undefined ? [NO_MADE_TO_ORDER_TEXT] : []),
-    ...(proposal.webAllRejected === true ? [WEB_ALL_REJECTED_TEXT] : []),
+    ...webOutcomeLines(proposal),
   ];
   return [
     ...(first.length === 0 ? ['Подходящих поставщиков не нашлось.'] : first),
@@ -371,9 +405,10 @@ export function shortlistHeaderLines(
     ...(proposal.supplyKind === undefined ? [] : [supplyKindLine(proposal.supplyKind)]),
     // .82: место требовали, а подтверждённых в нём нет - говорит код, не модель.
     ...noPlaceMatchLines(proposal),
+    ...orderRuleLines(proposal),
     // Скрытое по отказам сотрудника и итог поиска в интернете - тоже слова кода (R16, R29).
     ...hiddenLines(proposal),
-    ...(proposal.webAllRejected === true ? [WEB_ALL_REJECTED_TEXT] : []),
+    ...webOutcomeLines(proposal),
     // Отказы сотрудника по заявке: он видит, кого код убрал из подбора (order/60).
     ...(proposal.excludedNames === undefined || proposal.excludedNames.length === 0
       ? []
@@ -835,10 +870,12 @@ export function articleText(
   const pair = counterpart === undefined ? '' : ` / ${counterpart}`;
   // Условия цены («от 32 кг») и справка о неподтверждённой цене - как были у «Стоимости».
   const terms = price.note === undefined ? '' : ` (${price.note})`;
+  // R34: «цены ориентировочные» из файла видны рядом с ценой, а не только в описании.
+  const roughFromFile = isRoughFromFile(price) ? ` (${ROUGH_PRICE_NOTE})` : '';
   const unconfirmed = price.unconfirmed === undefined ? '' : ` (${price.unconfirmed})`;
   const parts = [
     `${sku}${name}: ${priceValueText(price, currency)}${dateNotes(price)}, ` +
-      `${vatNote(price.vat)}${pair}${terms}${unconfirmed}${rough}${ready}`,
+      `${vatNote(price.vat)}${pair}${terms}${roughFromFile}${unconfirmed}${rough}${ready}`,
     ...stockParts(price, forModel),
   ];
   if (options.description) {

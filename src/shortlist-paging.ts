@@ -979,6 +979,7 @@ function extendedProposal(
     ...(proposal.hiddenUnknown === undefined ? {} : { hiddenUnknown: proposal.hiddenUnknown }),
     ...(proposal.hiddenReady === undefined ? {} : { hiddenReady: proposal.hiddenReady }),
     ...(proposal.webAllRejected === undefined ? {} : { webAllRejected: proposal.webAllRejected }),
+    ...(proposal.webCheckFailed === undefined ? {} : { webCheckFailed: proposal.webCheckFailed }),
     // Отказы сотрудника переносятся: без них строка «Учёл: ... исключены» пропадала после «ещё».
     ...(proposal.excludedNames === undefined ? {} : { excludedNames: proposal.excludedNames }),
     ...(proposal.excludedIds === undefined ? {} : { excludedIds: proposal.excludedIds }),
