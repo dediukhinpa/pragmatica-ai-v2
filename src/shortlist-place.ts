@@ -567,6 +567,31 @@ export function noPlaceMatchText(where: string, othersShown: boolean): string {
     : `${head}.`;
 }
 
+/** Первая строка ответа: в нужном городе есть только похожее, точного товара нет. */
+export function noExactPlaceText(where: string): string {
+  const head = `${where.charAt(0).toUpperCase()}${where.slice(1)} подходящих не нашли`;
+  return `${head}: ниже похожее, проверьте товар.`;
+}
+
+/** Строка, подтверждённая в городе (метка локации без пометки места). */
+type NotedEntry = PlaceEntry & { placeNote?: string | undefined };
+
+function localEntry(entry: NotedEntry): boolean {
+  return entry.locationGroup !== undefined && entry.placeNote === undefined;
+}
+
+/**
+ * Что сказать первой строкой о городе: `none` - подтверждённых в городе нет, `similar` - есть,
+ * но товар только похожий (полоса не выше точной категории), `exact` - точный товар в городе есть.
+ */
+export function placeVerdictLine(
+  entries: readonly NotedEntry[],
+): 'none' | 'similar' | 'exact' {
+  const local = entries.filter(localEntry);
+  if (local.length === 0) return 'none';
+  return local.some((entry) => goodsBandOf(entry) <= FIT_BANDS.exactCategory) ? 'exact' : 'similar';
+}
+
 /** Отказ сотрудника от готового складского (критерий `madeToOrderOnly`) хотя бы у одной позиции. */
 export function madeToOrderOnlyOf(request: PlaceRequestSource | null | undefined): boolean {
   return (request?.items ?? []).some((item) => item.criteria?.madeToOrderOnly === true);

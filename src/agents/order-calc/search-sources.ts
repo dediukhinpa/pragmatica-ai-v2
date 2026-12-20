@@ -53,7 +53,7 @@ import {
   runAuditedWebSearch,
 } from '@business-ai/core';
 import { saveSourceResult } from './state';
-import { loadClarifications } from './request-clarifications';
+import { loadClarificationReadings, loadClarifications } from './request-clarifications';
 import { sourceFromClarifications } from './supplier-source-intent';
 import {
   findUnconfirmedPrice,
@@ -2214,7 +2214,10 @@ export const knowledgeSearch = {
     try {
       const output = await withSimilarCategories(await knowledge, input, deps);
       const { searchedWords } = groupNote;
-      const named = sourceFromClarifications(await loadClarifications(deps, input.requestId));
+      const named = sourceFromClarifications(
+        await loadClarifications(deps, input.requestId),
+        await loadClarificationReadings(deps, input.requestId),
+      );
       deps.log?.('knowledge_search_done', {
         request: stableHash(input.requestId).slice(0, REQUEST_HASH_CHARS),
         hadQuery,

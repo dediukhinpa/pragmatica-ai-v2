@@ -299,6 +299,23 @@ function madeToOrderMode(norm: string, text: string): ModeChange {
   return result;
 }
 
+/** Изготовление названо прямо: «под заказ», «на заказ», «индивидуальный пошив/изготовление». */
+const ONLY_MADE = new RegExp(
+  String.raw`(?<!\p{L})(?:(?:под|на)\s+заказ|индивидуальн\p{L}*\s+` +
+    String.raw`(?:пошив|изготовлен|производств|заказ))(?!\p{L})`,
+  'u',
+);
+
+/**
+ * След отказа от готового в реплике: отказ рядом со словом «готовое» (правила `madeToOrderMode`)
+ * или прямое «под заказ», «индивидуальный пошив». Просьба найти производителя следом не
+ * считается: это вид поставщика (порядок, а не отсев).
+ */
+export function hasMadeToOrderTrace(text: string): boolean {
+  const norm = normalized(text);
+  return madeToOrderMode(norm, text) === 'set' || ONLY_MADE.test(norm);
+}
+
 /** Просьба искать в базе или в «1С»: база названа в части без отрицания, не вопрос «зачем». */
 function baseRequested(norm: string, text: string): boolean {
   if (!clausesOf(text).some((clause) => clause.base && !clause.negated)) return false;
