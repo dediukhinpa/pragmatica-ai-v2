@@ -6,6 +6,12 @@ import { isSecretFilePath, isServiceFilePath, normalizeFileText } from '../../se
 import type { OrderCalcDeps } from './deps';
 import { DEFAULT_DISK_LABEL, queryStems } from './find-supplier-files';
 import { isCatalogGroupFolder } from '../prices/disk-sync-supplier';
+import {
+  asksAboutPrice,
+  sectionExcerpt,
+  withoutPriceNumbers,
+  type SectionAwareKnowledge,
+} from '../../knowledge-section';
 
 /**
  * Поиск по СОДЕРЖИМОМУ диска вне заявки (жалоба 11, 18.12): «на диске К цены на календарь с
@@ -23,6 +29,13 @@ export const DISK_CONTENT_DEFAULT_LIMIT = 8;
 export const DISK_CONTENT_MAX_LIMIT = 15;
 /** Длина отрывка в ответе, знаков. */
 const SNIPPET_MAX_CHARS = 400;
+/** Отрывок раздела (слайд, лист) целиком, знаков: потолок на один файл. */
+const SECTION_MAX_CHARS = 1400;
+/**
+ * Общий потолок добавки к отрывкам на один ответ, знаков: сверх прежних 400 на файл. Файлы
+ * идут по порядку выдачи; когда бюджет выбран, остальные получают прежний короткий отрывок.
+ */
+const SECTION_EXTRA_TOTAL_CHARS = 2400;
 /** Сколько файлов по имени и пути добавляется к содержимому. */
 const NAME_MATCH_MAX = 5;
 /** Отрывок с ПДн или токенами в ответ не идёт (как запросы во внешние сервисы). */
@@ -149,7 +162,44 @@ async function pathMatches(
 /** Отрывок в ответ: пробелы схлопнуты, длина ограничена; с ПДн или токенами - скрыт. */
 function snippetOf(text: string): string {
   const flat = text.replace(/\s+/gu, ' ').trim().slice(0, SNIPPET_MAX_CHARS);
-  return findExternalQueryRisks(flat).length > 0 ? SNIPPET_HIDDEN : flat;
+  return hasRisks(flat) ? SNIPPET_HIDDEN : flat;
+}
+
+/** Есть ли в отрывке ПДн или токены; ряд цен с копейками за телефон не считается. */
+function hasRisks(text: string): boolean {
+  return findExternalQueryRisks(withoutPriceNumbers(text)).length > 0;
+}
+
+/**
+ * Отрывки найденных файлов: раздел (слайд, лист) целиком из соседних фрагментов с тем же
+ * заголовком, а не один лучший фрагмент: цена может лежать в соседнем. Спрашивают о цене -
+ * строка цены не отрезается. Добавка к прежним 400 знакам на файл ограничена общим потолком
+ * `SECTION_EXTRA_TOTAL_CHARS`. Порт без раздела или ошибка чтения - прежний короткий отрывок.
+ * Проверка на ПДн и токены идёт по готовому отрывку.
+ */
+async function snippetsOf(
+  knowledge: SectionAwareKnowledge,
+  query: string,
+  picked: ReadonlyArray<{ path: string; snippet: string }>,
+): Promise<string[]> {
+  const wantsPrice = asksAboutPrice(query);
+  let extra = SECTION_EXTRA_TOTAL_CHARS;
+  const result: string[] = [];
+  for (const { path, snippet } of picked) {
+    const section =
+      knowledge.sectionOf === undefined || extra <= 0
+        ? undefined
+        : await knowledge.sectionOf(path, snippet).catch(() => undefined);
+    if (section === undefined) {
+      result.push(snippetOf(snippet));
+      continue;
+    }
+    const room = Math.min(SECTION_MAX_CHARS, SNIPPET_MAX_CHARS + extra);
+    const text = sectionExcerpt(section, room, wantsPrice);
+    extra -= Math.max(0, text.length - SNIPPET_MAX_CHARS);
+    result.push(hasRisks(text) ? SNIPPET_HIDDEN : text);
+  }
+  return result;
 }
 
 /** Поиск по содержимому и по имени файлов диска; чтение, ничего не пишет. */
@@ -171,14 +221,15 @@ export async function searchDiskContentOn(deps: OrderCalcDeps, input: Input): Pr
     if (picked.length >= limit) break;
   }
   const byName = (await pathMatches(input.query, listing)).filter((path) => !seen.has(path));
+  const snippets = await snippetsOf(deps.knowledge, input.query, picked);
   const content = await Promise.all(
-    picked.map(async ({ path, snippet }): Promise<Output['files'][number]> => {
+    picked.map(async ({ path }, at): Promise<Output['files'][number]> => {
       const supplier = await supplierOf(path);
       return {
         name: path.replaceAll('\\', '/').split('/').at(-1) ?? path,
         path: shownPath(label, path, listed),
         ...(supplier === undefined ? {} : { supplier }),
-        snippet: snippetOf(snippet),
+        snippet: snippets[at] ?? '',
         found: 'content',
       };
     }),

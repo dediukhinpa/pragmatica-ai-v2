@@ -1,6 +1,7 @@
 import { DomainError } from '@business-ai/core';
 import type { DiskFile, FileChange, FileEntry, FileSource, KnowledgeHit } from '@business-ai/core';
 import type { KnowledgeScope, KnowledgeSearch } from './kit/ports/knowledge-search.owned';
+import type { SectionAwareKnowledge } from './knowledge-section';
 
 /**
  * Закрытые для «Поиска поставщика» документы диска (решение владельца D10, 19.12): договоры,
@@ -94,7 +95,7 @@ export function isClosedForSupplierSearch(path: string | null | undefined): bool
 }
 
 /** Порт знаний, который умеет отдать источник (путь) документов; нужен для отсева по нему. */
-export interface SourceAwareKnowledge extends KnowledgeSearch {
+export interface SourceAwareKnowledge extends KnowledgeSearch, SectionAwareKnowledge {
   sourcesOf?(documentIds: readonly string[]): Promise<Map<string, string>>;
 }
 
@@ -131,6 +132,12 @@ export function closeKnowledgeForSupplierSearch(inner: SourceAwareKnowledge): Kn
   if (supplierIdsOf !== undefined) {
     wrapped.supplierIdsOf = async (ids) =>
       supplierIdsOf(ids.filter((id) => !isClosedForSupplierSearch(id)));
+  }
+  const sectionOf = inner.sectionOf?.bind(inner);
+  if (sectionOf !== undefined) {
+    // Раздел закрытого файла не отдаётся (хиты закрытых уже отсеяны, здесь вторая защита).
+    wrapped.sectionOf = async (id, snippet) =>
+      isClosedForSupplierSearch(id) ? undefined : sectionOf(id, snippet);
   }
   return wrapped;
 }

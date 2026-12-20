@@ -1,0 +1,33 @@
+--- src/application/agents/order-calc/search-disk-content.ts
++++ src/application/agents/order-calc/search-disk-content.ts
+@@ -9,6 +9,7 @@
+ import {
+   asksAboutPrice,
+   sectionExcerpt,
++  withoutPriceNumbers,
+   type SectionAwareKnowledge,
+ } from '../../knowledge-section';
+ 
+@@ -161,7 +162,12 @@
+ /** Отрывок в ответ: пробелы схлопнуты, длина ограничена; с ПДн или токенами - скрыт. */
+ function snippetOf(text: string): string {
+   const flat = text.replace(/\s+/gu, ' ').trim().slice(0, SNIPPET_MAX_CHARS);
+-  return findExternalQueryRisks(flat).length > 0 ? SNIPPET_HIDDEN : flat;
++  return hasRisks(flat) ? SNIPPET_HIDDEN : flat;
++}
++
++/** Есть ли в отрывке ПДн или токены; ряд цен с копейками за телефон не считается. */
++function hasRisks(text: string): boolean {
++  return findExternalQueryRisks(withoutPriceNumbers(text)).length > 0;
+ }
+ 
+ /**
+@@ -191,7 +197,7 @@
+     const room = Math.min(SECTION_MAX_CHARS, SNIPPET_MAX_CHARS + extra);
+     const text = sectionExcerpt(section, room, wantsPrice);
+     extra -= Math.max(0, text.length - SNIPPET_MAX_CHARS);
+-    result.push(findExternalQueryRisks(text).length > 0 ? SNIPPET_HIDDEN : text);
++    result.push(hasRisks(text) ? SNIPPET_HIDDEN : text);
+   }
+   return result;
+ }

@@ -5,6 +5,11 @@ import {
 import type { Embedder, KnowledgeHit } from '@business-ai/core';
 import type { KnowledgeScope, KnowledgeSearch } from '../kit/ports/knowledge-search.owned';
 import { isSecretFilePath } from '../secret-file-guard';
+import {
+  SECTION_NEIGHBOR_WINDOW,
+  sectionText,
+  type SectionAwareKnowledge,
+} from '../knowledge-section';
 
 /** Порог косинусной близости векторной ветки, как у поиска платформы по умолчанию. */
 const DEFAULT_MIN_COSINE = 0.3;
@@ -73,7 +78,7 @@ function toVectorLiteral(vector: readonly number[]): string {
  * фрагмента к поставщику лежит в столбце `scope` (в бою раньше он
  * назывался `supplier_id`, переименован миграцией app/026).
  */
-export class ProjectKnowledgeSearch implements KnowledgeSearch {
+export class ProjectKnowledgeSearch implements KnowledgeSearch, SectionAwareKnowledge {
   constructor(
     private readonly db: PgClient,
     private readonly embedder: Embedder,
@@ -183,6 +188,32 @@ export class ProjectKnowledgeSearch implements KnowledgeSearch {
       if (row.source !== null) result.set(row.document_id, row.source);
     }
     return result;
+  }
+
+  /**
+   * Раздел найденного фрагмента (слайд, лист) целиком: фрагмент документа по началу текста
+   * сниппета и его соседи с тем же заголовком. Чтение `knowledge_chunks`, функции поиска и
+   * индекс не затронуты. Фрагмент не найден или без заголовка - undefined.
+   */
+  async sectionOf(documentId: string, snippet: string): Promise<string | undefined> {
+    if (isSecretFilePath(documentId) || snippet === '') return undefined;
+    const rows = (await this.db.query(
+      `WITH hit AS (
+         SELECT min(chunk_index) AS idx FROM knowledge_chunks
+         WHERE document_id = $1 AND left(content, char_length($2::text)) = $2::text)
+       SELECT c.chunk_index, c.content, hit.idx
+       FROM knowledge_chunks c, hit
+       WHERE c.document_id = $1 AND hit.idx IS NOT NULL
+         AND c.chunk_index BETWEEN hit.idx - $3::integer AND hit.idx + $3::integer
+       ORDER BY c.chunk_index`,
+      [documentId, snippet, SECTION_NEIGHBOR_WINDOW],
+    )) as unknown as Array<{ chunk_index: number | string; content: string; idx: number | string }>;
+    const first = rows[0];
+    if (first === undefined) return undefined;
+    return sectionText(
+      rows.map((row) => ({ index: Number(row.chunk_index), content: row.content })),
+      Number(first.idx),
+    );
   }
 
   /**
