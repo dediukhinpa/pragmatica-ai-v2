@@ -24,6 +24,10 @@ export interface WebQueryPlanInput {
   /** Вид запроса (код формы) либо пусто. */
   kind?: string | undefined;
   fields: Readonly<Record<string, string>>;
+  /** Запросы, которые уже выполнялись (повтор поиска): нужны другие слова для того же предмета. */
+  avoid?: string[] | undefined;
+  /** Сотрудник просит найти изготовителя: нужны слова производства. */
+  makerAsk?: true | undefined;
 }
 
 export interface WebModelOptions {

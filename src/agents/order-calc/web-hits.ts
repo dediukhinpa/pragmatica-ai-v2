@@ -306,10 +306,11 @@ export async function refineWebHits(
       unconfirmed += 1;
       continue;
     }
-    // R9: заголовок страницы проходит ту же сверку предмета, что строка прайса. Только близкое
-    // слово другого предмета («подвеска» при «подвес») - сайт в список не идёт.
+    // R9: заголовок страницы проходит ту же сверку предмета, что строка прайса. Близкое слово
+    // другого предмета («подвеска» при «подвес»): отказ модели убирает сайт всегда, вердикт
+    // «подходит» оставляет его «похожим» без подтверждения (D4, R10), без вердикта - убираем.
     const subject = subjectOfTitle(request, group.best.hit.title);
-    if (subject === 'close') {
+    if (subject === 'close' && verdict === undefined) {
       dropped += 1;
       continue;
     }
@@ -327,6 +328,7 @@ export async function refineWebHits(
       verdict !== undefined &&
       verdict.relevant &&
       subject !== 'adjective' &&
+      subject !== 'close' &&
       !(makerAsk && verdict.type === 'магазин');
     primary.push({
       candidate: {
