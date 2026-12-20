@@ -203,16 +203,38 @@ export function compareByCriteria(entries: readonly ShortlistEntry[]): Shortlist
   );
   const coveredOf = (entry: ShortlistEntry): PriceCoverage =>
     coverage.get(entry.supplierId) ?? { covered: 0, exact: 0 };
+  // Без точной цены и без подтверждённой категории («похожий» товар, голая карточка) - ниже:
+  // карточка с точной категорией выше случайного совпадения слова в строке прайса (D5).
+  const weak = (entry: ShortlistEntry): number => {
+    const tier = shortlistTierOf(entry);
+    return tier === SHORTLIST_TIERS.approximate || tier === SHORTLIST_TIERS.none ? 1 : 0;
+  };
   return [...entries].sort(
     (a, b) =>
+      weak(a) - weak(b) ||
       coveredOf(b).covered - coveredOf(a).covered ||
       coveredOf(b).exact - coveredOf(a).exact ||
       ascendingKnownFirst(prices.get(a.supplierId), prices.get(b.supplierId)) ||
+      groupRank(a) - groupRank(b) ||
       Number(hasContactsOf(b)) - Number(hasContactsOf(a)) ||
       minorDataCount(b) - minorDataCount(a) ||
       ascendingKnownFirst(days.get(a.supplierId), days.get(b.supplierId)) ||
       ascendingKnownFirst(negated(ratingValue(a)), negated(ratingValue(b))),
   );
+}
+
+/** Слов группы в строке «по какой группе найден» (после двоеточия), которые показываются. */
+const GROUP_WORDS_CAP = 8;
+
+/**
+ * Место карточки, найденной только по товарной группе: чем больше слов группы названо в её
+ * категориях («брелоки, шармы»), тем она ближе к запросу; найденные по товару идут раньше всех.
+ */
+function groupRank(entry: Pick<ShortlistEntry, 'cardGroup'>): number {
+  if (entry.cardGroup === undefined) return 0;
+  const words = entry.cardGroup.split(': ')[1]?.split(', ') ?? [];
+  const named = words.filter((word) => word !== '…').length;
+  return 1 + GROUP_WORDS_CAP - Math.min(named, GROUP_WORDS_CAP);
 }
 
 /**
@@ -350,6 +372,9 @@ export const SHORTLIST_TIERS = {
   approximate: 2,
   webExact: 3,
   baseExact: 4,
+  // Категория карточки называет предмет, точной цены нет: между точной ценой и «похожим».
+  // Число - только метка, порядок ярусов задаёт список в `selectByTiers`.
+  categoryOnly: 5,
 } as const;
 export type ShortlistTier = (typeof SHORTLIST_TIERS)[keyof typeof SHORTLIST_TIERS];
 
@@ -360,12 +385,17 @@ function isTierExact(price: MarketPriceSample): boolean {
 
 /** Ярус кандидата по его ценам и источнику. */
 export function shortlistTierOf(
-  entry: Pick<ShortlistEntry, 'sources' | 'prices' | 'webPrice' | 'webPrices'>,
+  entry: Pick<
+    ShortlistEntry,
+    'sources' | 'prices' | 'webPrice' | 'webPrices' | 'categoryConfirmed'
+  >,
 ): ShortlistTier {
   const base = entry.prices ?? [];
   const web = webPricesOf(entry);
   if (!isWebOnlyEntry(entry) && base.some(isTierExact)) return SHORTLIST_TIERS.baseExact;
   if (web.some(isTierExact)) return SHORTLIST_TIERS.webExact;
+  // Точной цены нет, но категория поставщика называет предмет: выше случайного слова в строке.
+  if (entry.categoryConfirmed === true && !isWebOnlyEntry(entry)) return SHORTLIST_TIERS.categoryOnly;
   return base.length + web.length > 0 ? SHORTLIST_TIERS.approximate : SHORTLIST_TIERS.none;
 }
 
@@ -395,6 +425,7 @@ export function selectByTiers(
   const tiers = [
     SHORTLIST_TIERS.baseExact,
     SHORTLIST_TIERS.webExact,
+    SHORTLIST_TIERS.categoryOnly,
     SHORTLIST_TIERS.approximate,
     SHORTLIST_TIERS.none,
   ];
@@ -487,13 +518,26 @@ export interface ShortlistPlan {
   byAccuracy?: ShortlistPlan[] | undefined;
 }
 
+/**
+ * Группа вида строки. Пустой вид карточки - «не знаем», а не «не тот»: если категория карточки
+ * называет предмет заявки (`categoryConfirmed`), вид её не отсеивает и не отодвигает в хвост за
+ * поставщиками другого вида (пределом длины списка она терялась). Прочие без вида - как раньше.
+ */
+function kindGroupOfEntry(
+  entry: Pick<ShortlistEntry, 'kinds' | 'categoryConfirmed'>,
+  wanted: RequestSupplyKind | undefined,
+): SupplierKindGroup {
+  if ((entry.kinds ?? []).length === 0 && entry.categoryConfirmed === true) return 'match';
+  return supplierKindGroupOf(entry.kinds, wanted);
+}
+
 /** Строки группы видов `group` в прежнем порядке. */
 function inKindGroup(
   entries: readonly ShortlistEntry[],
   group: SupplierKindGroup,
   wanted: RequestSupplyKind | undefined,
 ): ShortlistEntry[] {
-  return entries.filter((entry) => supplierKindGroupOf(entry.kinds, wanted) === group);
+  return entries.filter((entry) => kindGroupOfEntry(entry, wanted) === group);
 }
 
 /**
@@ -877,6 +921,7 @@ function siteOf(entry: ShortlistEntry): string | undefined {
 const PRICE_TIER_LABELS: Readonly<Record<ShortlistTier, CompareFactsCandidate['priceTier']>> = {
   [SHORTLIST_TIERS.baseExact]: 'base_exact',
   [SHORTLIST_TIERS.webExact]: 'web_exact',
+  [SHORTLIST_TIERS.categoryOnly]: 'no_price',
   [SHORTLIST_TIERS.approximate]: 'analog_only',
   [SHORTLIST_TIERS.none]: 'no_price',
 };
