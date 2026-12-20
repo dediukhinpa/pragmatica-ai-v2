@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   REQUEST_SUPPLY_MARKERS_MAX,
   decideRequestSupplyKind,
+  makerAskObjects,
   requestSupplyKindDecisionSchema,
   splitKindSlots,
   supplierKindGroupOf,
@@ -204,5 +205,19 @@ describe('строка шапки', () => {
         expect(line.toLowerCase()).not.toContain('вид запроса');
       }
     }
+  });
+});
+
+describe('просьба об изготовителе: услуга или условие - не изделие', () => {
+  test('«кто делает доставку кружек» и «скидку на ручки» просьбой не являются', () => {
+    for (const text of [
+      'кто делает доставку кружек',
+      'кто делает скидку на ручки',
+      'кто делает гарантию на блокноты',
+      'кто делает упаковку кружек',
+    ]) {
+      expect(makerAskObjects(text)).toEqual([]);
+    }
+    expect(makerAskObjects('кто делает кружки').length).toBe(1);
   });
 });

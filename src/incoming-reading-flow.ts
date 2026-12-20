@@ -44,23 +44,32 @@ export async function readIncoming(
     const { board } = await loadBoard(store, threadId, now);
     // R37: уточнение идёт в заявку автора (своей нет - в активную общую): модели и сверке
     // «нового товара» передаётся именно она.
-    const requestId =
-      deps === undefined
+    const ownId =
+      deps === undefined || userId === ''
         ? null
-        : ((userId === '' ? null : await activeRequestId(deps, authorTextKey(threadId, userId))) ??
-          (await activeRequestId(deps, threadId)));
+        : await activeRequestId(deps, authorTextKey(threadId, userId));
+    const sharedId = deps === undefined ? null : await activeRequestId(deps, threadId);
+    const requestId = ownId ?? sharedId;
+    // Своей заявки у автора нет, а в треде уже есть чужая: задача доски принадлежит другому.
+    const otherAuthors = userId !== '' && ownId === null && sharedId !== null;
     const request =
       requestId === null || deps === undefined ? null : await deps.requests.get(requestId);
-    const items = (request?.items ?? []).map((item) => item.name);
+    // Чужая заявка модели не передаётся: для автора без своей заявки текущей нет.
+    const items = otherAuthors ? [] : (request?.items ?? []).map((item) => item.name);
     const input: ReadingInput = {
       text,
-      currentSubject: items[0] ?? board.current?.subject.label ?? null,
+      currentSubject: otherAuthors ? null : (items[0] ?? board.current?.subject.label ?? null),
       currentItems: items,
       parked: board.parked.map((task) => task.subject.label),
     };
     const raw = await reader.read(input);
     if (raw === null) return { fallback: true };
-    const reading = validateReading(raw, { text, board, requestItems: items });
+    const reading = validateReading(raw, {
+      text,
+      board,
+      requestItems: items,
+      otherAuthorsCurrent: otherAuthors,
+    });
     if (reading === null) return { fallback: true };
     log(INCOMING_READING_CHECK_EVENT, { link: reading.link, rejected: reading.rejected.length });
     return { reading: { ...reading, currentLabel: input.currentSubject }, fallback: false };

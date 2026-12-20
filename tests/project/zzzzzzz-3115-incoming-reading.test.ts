@@ -10,6 +10,7 @@ import { createToolContext } from '@business-ai/core';
 import { projectOnIncoming } from '../../src/chat-hooks';
 import { numbersIn, quotedIn, validateReading } from '../../src/incoming-reading';
 import { searchModeOf } from '../../src/search-mode';
+import { asksAboutShownList } from '../../src/search-mode-intent';
 import { readEmployeeReadings } from '../../src/agents/documents/employee-messages';
 import { authorTextKey } from '../../src/request-intake-grounding';
 import {
@@ -703,5 +704,29 @@ describe('заявка автора и рассуждения', () => {
     const request = inner.requests[0] as ModelRequest & Record<string, unknown>;
     expect(request.maxTokens).toBeGreaterThan(0);
     expect(Object.keys(request).some((key) => /think|reason/iu.test(key))).toBe(false);
+  });
+});
+
+describe('вопрос о показанном списке без модели не запускает подбор', () => {
+  test('нет читателя: «а кто из них в Екатеринбурге?» заявку не меняет', async () => {
+    setIncomingReader(undefined);
+    await say('нужны ручки');
+    const request = await save(['ручки']);
+    for (const text of ['а кто из них в Екатеринбурге?', 'Какой из этих дешевле?']) {
+      await say(text);
+      const items = await loadClarifications(deps, request.id);
+      expect(items).toEqual([]);
+      const pending = await readState(
+        deps.state,
+        SEARCH_MODE_NAMESPACE,
+        THREAD,
+        z.object({ kind: z.string() }).passthrough(),
+      ).catch(() => null);
+      expect(pending?.kind).toBeUndefined();
+    }
+    // Явная просьба искать вопросом о списке не считается.
+    expect(asksAboutShownList('найди из них тех, кто в Екатеринбурге?')).toBe(false);
+    expect(asksAboutShownList('в нашей базе нет производителей календарей?')).toBe(false);
+    expect(asksAboutShownList('они все присылают образцы?')).toBe(true);
   });
 });
