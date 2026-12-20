@@ -158,9 +158,9 @@ const OWNED_ROOT_FILES = [
   'supplier-search-closed.ts',
   // fix/candidate-region-2: фраза товара карточки и обязательный город шорт-листа.
   'product-phrase.ts',
-  // Спорные карточки подбора проверяет модель (SUPPLIER_CARD_FIT_MODEL_ENABLED).
   // Различие двух правок одной карточки (D28): поле, было, стало.
   'card-edit-diff.ts',
+  // Спорные карточки подбора проверяет модель (SUPPLIER_CARD_FIT_MODEL_ENABLED).
   'card-fit-check.ts',
   // .82, D22: подтверждение товара карточки по её сайту.
   'site-product-proof.ts',
