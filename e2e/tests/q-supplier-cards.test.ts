@@ -877,7 +877,8 @@ describe('сценарий q1: добавить поставщика текст�
     expect(found).toContain(`"innLast4":"${INN_MAIN.slice(-4)}"`);
     expect(found).not.toContain(INN_MAIN);
     expect(found).not.toContain(SEEDED_EMAIL);
-    expect(found).toContain('o***@romashka-test.example');
+    // Маска по первой букве засеянного адреса (SEEDED_EMAIL начинается с «z»).
+    expect(found).toContain(`${SEEDED_EMAIL.slice(0, 1)}***@romashka-test.example`);
     expectNoLeak();
   });
 
