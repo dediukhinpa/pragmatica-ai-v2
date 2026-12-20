@@ -516,7 +516,8 @@ function basisText(decision: RequestSupplyKindDecision): string {
     case 'form':
       return `по форме заявки: ${decision.markers.join(', ')}`;
     case 'model':
-      return 'по разговору: в заявке нет слов об изготовлении и нанесении';
+      // Вид подсказала модель по смыслу разговора: «слов нет» было бы неправдой, если вид - изготовление.
+      return 'по смыслу разговора: прямых слов о виде в тексте заявки нет';
     case 'default':
       return 'в заявке нет слов об изготовлении и нанесении';
   }

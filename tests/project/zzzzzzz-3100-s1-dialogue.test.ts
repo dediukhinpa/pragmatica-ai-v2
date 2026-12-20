@@ -209,7 +209,7 @@ describe('перефразировки: отказ от других регио�
 });
 
 describe('слова поиска не съедают товары сувенирки (точные формы, не маски)', () => {
-  test('нашивки, городки, сетки, сайтбуки, областные и местные товары остаются предметом', async () => {
+  test('нашивки, городки, сетки, местные товары остаются предметом', async () => {
     const { subjectOf } = await import('../../src/task-switch');
     for (const text of [
       'нужны нашивки',
@@ -247,11 +247,38 @@ describe('отрицание и вопрос не включают «тольк�
     });
   }
 
-  test('«не ищи в интернете» снимает прежний режим, «не в базе, а в интернете» включает', async () => {
+  test('«не ищи в интернете» снимает режим, «не в базе, а в интернете» включает', async () => {
     const { searchModeOf } = await import('../../src/search-mode');
     expect(searchModeOf('не ищи в интернете', false).webOnly).toBe('release');
     expect(searchModeOf('ищи не в базе, а в интернете', false).webOnly).toBe('set');
     expect(searchModeOf('можешь поискать в интернете?', false).webOnly).toBe('set');
     expect(searchModeOf('ищи в гугле', false).webOnly).toBe('set');
   });
+});
+
+describe('отрицание относится к источнику своей части фразы', () => {
+  const SET = [
+    'не нашёл в базе - ищи в интернете',
+    'мне не база нужна, а интернет',
+    'а в интернете посмотришь?',
+    'в базе нет - тогда ищи в интернете',
+    'ищи не в базе, а в интернете',
+  ];
+  const RELEASE = [
+    'не ищи в интернете, а в базе',
+    'не нужен интернет, ищи в базе',
+    'поищи в базе и в интернете',
+  ];
+  for (const phrase of SET) {
+    test(`включает: ${phrase}`, async () => {
+      const { searchModeOf } = await import('../../src/search-mode');
+      expect(searchModeOf(phrase, false).webOnly).toBe('set');
+    });
+  }
+  for (const phrase of RELEASE) {
+    test(`снимает: ${phrase}`, async () => {
+      const { searchModeOf } = await import('../../src/search-mode');
+      expect(searchModeOf(phrase, false).webOnly).toBe('release');
+    });
+  }
 });

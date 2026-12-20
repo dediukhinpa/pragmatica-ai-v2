@@ -16,7 +16,14 @@ import {
  * Синтетика.
  */
 function entry(id: string, extra: Partial<ShortlistEntry> = {}): ShortlistEntry {
-  return { supplierId: id, name: `Поставщик ${id}`, sources: ['knowledge'], score: 1, references: [], ...extra };
+  return {
+    supplierId: id,
+    name: `Поставщик ${id}`,
+    sources: ['knowledge'],
+    score: 1,
+    references: [],
+    ...extra,
+  };
 }
 const request = {
   items: [{ name: 'подвесы', criteria: { city: 'Екатеринбург', cityOnly: true as const } }],
@@ -71,6 +78,8 @@ describe('отказ от других регионов: фильтр до со�
 
   test('первая строка, когда в городе подходящих нет', () => {
     expect(noPlaceMatchText('в Екатеринбурге', false)).toBe('В Екатеринбурге подходящих не нашли.');
-    expect(noPlaceMatchText('в Екатеринбурге', true)).toContain('В Екатеринбурге подходящих не нашли');
+    expect(noPlaceMatchText('в Екатеринбурге', true)).toContain(
+      'В Екатеринбурге подходящих не нашли',
+    );
   });
 });

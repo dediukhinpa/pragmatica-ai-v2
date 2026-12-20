@@ -20,6 +20,10 @@ export interface SearchMode {
   /** Город рядом со словом «только/именно» (запасной, если справочник по «в» не нашёл). */
   exclusiveCity?: string | undefined;
   webOnly?: ModeChange;
+  /** Сотрудник просит искать в нашей базе («в базе», «в 1С»): подбор по текущей заявке из базы. */
+  base?: 'set' | undefined;
+  /** В реплике названа «1С»: её у нас нет, об этом говорится одной фразой. */
+  oneC?: true | undefined;
 }
 
 /** Нормализация: регистр, «ё», знаки препинания - пробелы. */
@@ -101,7 +105,7 @@ const REQUEST_CUE =
     String.raw`^(?:ищи|ищите|поищи|поищите|искать|поискать|найди|найдите|найти|смотри` +
     String.raw`|смотрите|проверь|проверьте|давай|давайте|пробуй|попробуй|попробуйте` +
     String.raw`|можешь|можете|можно|сможешь|сможете|только|исключительно|лишь|через` +
-    String.raw`|нужно|надо|нужен|нужны|нужна|хочу|хотим|прошу|пожалуйста|ищем|ищу)$`,
+    String.raw`|нужно|надо|нужен|нужны|нужна|хочу|хотим|прошу|пожалуйста|ищем|ищу|тогда)$`,
     'u',
   );
 /** Вопрос о причине или способе: «зачем ты ищешь в интернете?» - не команда. */
@@ -111,7 +115,7 @@ const QUESTION_WORD = new RegExp(
   'u',
 );
 /** Отрицание: «не ищи», «интернета не надо», «без интернета», «хватит». */
-const NEGATION_WORD = /^(?:не|ни|без|нельзя|хватит|прекрати|перестань|отмени|кроме)$/u;
+const NEGATION_WORD = /^(?:не|ни|нет|без|нельзя|хватит|прекрати|перестань|отмени|кроме)$/u;
 /** Короткая реплика из названия источника («в интернете», «только интернет»): команда. */
 const SHORT_COMMAND_WORDS = 3;
 /** После «интернет» идёт вид магазина, а не источник: «интернет-магазины». */
@@ -131,6 +135,9 @@ const NOT_BASE_BUT_WEB = new RegExp(
   String.raw`|онлайн|веб|web)`,
   'u',
 );
+
+/** «1С» латиницей или кириллицей, в том числе «1 с». */
+const ONE_C = /(?<![\p{L}\p{N}])1\s?[сc](?![\p{L}\p{N}])/iu;
 
 /** Интернет назван источником поиска (не «интернет-магазин»; поисковик - со словом поиска). */
 function webNamed(words: readonly string[]): boolean {
@@ -182,29 +189,69 @@ function cityMode(
   return {};
 }
 
-/** Режим интернета: только он, снять или не трогать. */
+/** Граница части фразы: знак, тире с пробелами, «а», «но», «зато», «иначе». */
+const CLAUSE_BREAK =
+  /[,;:.!?—–()]|\s-\s|(?<!\p{L})(?:а|но|зато|поэтому|иначе)(?!\p{L})/u;
+/** База названа словом («база», «в базе», «в битриксе», «в 1С»), в том числе без предлога. */
+const BASE_WORD =
+  /(?<!\p{L})(?:баз[аыуеой]|битрикс\p{L}*|bitrix\p{L}*|crm|црм)(?!\p{L})/u;
+/** Вежливая просьба в будущем времени: «посмотришь», «поищешь», «проверишь», «найдёшь». */
+const POLITE_FUTURE = /^(?:по|про|на|вы|при)\p{L}{3,}(?:ишь|ешь|ете|ите)$/u;
+
+/** Что сказано об источниках в одной части фразы. */
+interface ClauseSources {
+  web: boolean;
+  base: boolean;
+  negated: boolean;
+  cue: boolean;
+}
+
+/** Части фразы с источниками: отрицание относится к источнику своей части. */
+function clausesOf(text: string): ClauseSources[] {
+  return text
+    .split(CLAUSE_BREAK)
+    .map((part) => normalized(part))
+    .filter((part) => part !== '')
+    .map((part) => {
+      const words = part.split(' ');
+      return {
+        web: webNamed(words),
+        base: BASE_WORD.test(part) || BASE_SOURCE.test(part) || ONE_C.test(part),
+        negated: words.some((word) => NEGATION_WORD.test(word)),
+        cue: words.some((word) => REQUEST_CUE.test(word) || POLITE_FUTURE.test(word)),
+      };
+    });
+}
+
+/**
+ * Режим интернета: только он, снять или не трогать. Отрицание относится к источнику своей части
+ * фразы: «не нашёл в базе - ищи в интернете» и «не база нужна, а интернет» выбирают интернет,
+ * «не ищи в интернете» - снимает.
+ */
 function webMode(norm: string, text: string): ModeChange {
   const words = norm.split(' ');
-  if (!webNamed(words)) return BASE_SOURCE.test(norm) ? 'release' : undefined;
+  const clauses = clausesOf(text);
+  const webClauses = clauses.filter((clause) => clause.web);
+  const baseAsked = clauses.some((clause) => clause.base && !clause.negated);
+  if (webClauses.length === 0) return baseAsked ? 'release' : undefined;
   // Вопрос о причине («зачем ты ищешь в интернете?») режим не меняет.
   const questionWord = QUESTION_WORD.test(words[0] ?? '') || QUESTION_WORD.test(words[1] ?? '');
-  if (questionWord && words.length > 2) {
-    return undefined;
-  }
-  const base = BASE_SOURCE.test(norm);
-  // Отрицание: «не ищи в интернете», «интернета не надо» - только интернет больше не действует.
-  // Исключение: «не в базе, а в интернете» - интернет как раз выбран.
-  if (words.some((word) => NEGATION_WORD.test(word))) {
-    return NOT_BASE_BUT_WEB.test(norm) ? 'set' : 'release';
-  }
-  if (base || ALSO_WORD.test(norm)) return 'release';
+  if (questionWord && words.length > 2) return undefined;
+  if (webClauses.some((clause) => clause.negated)) return 'release';
+  // Интернет без отрицания: «и из базы» или «тоже» делают его добавкой, а не единственным.
+  if (baseAsked || ALSO_WORD.test(norm)) return 'release';
+  const cue = clauses.some((clause) => clause.cue);
   // Вопрос без слова просьбы («ты ищешь в интернете?») - не команда.
-  const asksQuestion = text.includes('?');
-  const cue = words.some((word) => REQUEST_CUE.test(word));
-  const command = cue || words.length <= SHORT_COMMAND_WORDS;
-  if (!command) return undefined;
-  if (asksQuestion && !cue) return undefined;
-  return 'set';
+  if (text.includes('?') && !cue) return undefined;
+  return cue || words.length <= SHORT_COMMAND_WORDS ? 'set' : undefined;
+}
+
+/** Просьба искать в базе или в «1С»: база названа в части без отрицания, не вопрос «зачем». */
+function baseRequested(norm: string, text: string): boolean {
+  if (!clausesOf(text).some((clause) => clause.base && !clause.negated)) return false;
+  const words = norm.split(' ');
+  const questionWord = QUESTION_WORD.test(words[0] ?? '') || QUESTION_WORD.test(words[1] ?? '');
+  return !(questionWord && words.length > 2);
 }
 
 /**
@@ -216,5 +263,13 @@ export function searchModeOf(text: string, cityNamed: boolean): SearchMode {
   if (norm === '') return {};
   const city = cityMode(text, norm, cityNamed);
   const web = webMode(norm, text);
-  return { ...city, ...(web === undefined ? {} : { webOnly: web }) };
+  // Только база: интернет в той же фразе без отрицания («в базе и в интернете») - не «только база».
+  const base =
+    baseRequested(norm, text) && !clausesOf(text).some((clause) => clause.web && !clause.negated);
+  return {
+    ...city,
+    ...(web === undefined ? {} : { webOnly: web }),
+    ...(base ? { base: 'set' as const } : {}),
+    ...(ONE_C.test(text) ? { oneC: true as const } : {}),
+  };
 }
