@@ -310,6 +310,53 @@ export async function planWebQueries(
   request: PurchaseRequest,
   signal: AbortSignal | undefined,
 ): Promise<string[] | null> {
+  return planQueries(deps, request, signal, undefined);
+}
+
+/** Сколько прежних запросов показываем модели при повторе. */
+const WEB_RETRY_AVOID_MAX = 10;
+/** Сколько запросов даёт повтор поиска: поиск платный. */
+export const WEB_RETRY_MAX_QUERIES = 2;
+
+/** Ключ запроса для сравнения с прежними: без регистра, знаков, служебных слов и опоры смысла. */
+function queryKey(query: string): string {
+  const context = new Set(SOUVENIR_CONTEXT_WORDS.split(' '));
+  return (query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+    .filter((word) => !QUERY_NOISE.has(word) && !context.has(word))
+    .sort()
+    .join(' ');
+}
+
+/**
+ * Повтор поиска, когда все найденные сайты отвергнуты (R7): другие слова для того же предмета, смысл
+ * сувениров, город из критериев, для просьбы об изготовителе - слова производства. Запрос,
+ * повторяющий уже выполненный (после нормализации), отбрасывается. `null` - других слов нет
+ * (повтора не будет, ответ честный) или нет планировщика.
+ */
+export async function planRetryWebQueries(
+  deps: OrderCalcDeps,
+  request: PurchaseRequest,
+  usedQueries: readonly string[],
+  signal: AbortSignal | undefined,
+): Promise<string[] | null> {
+  const planned = await planQueries(deps, request, signal, usedQueries);
+  if (planned === null) return null;
+  const used = new Set(usedQueries.map(queryKey));
+  const fresh = planned.filter((query) => {
+    const key = queryKey(query);
+    if (used.has(key)) return false;
+    used.add(key);
+    return true;
+  });
+  return fresh.length === 0 ? null : fresh.slice(0, WEB_RETRY_MAX_QUERIES);
+}
+
+async function planQueries(
+  deps: OrderCalcDeps,
+  request: PurchaseRequest,
+  signal: AbortSignal | undefined,
+  avoid: readonly string[] | undefined,
+): Promise<string[] | null> {
   const planner = deps.webQueryPlanner;
   if (planner === undefined) return null;
   try {
@@ -320,6 +367,7 @@ export async function planWebQueries(
         value.slice(0, FIELD_VALUE_MAX_CHARS),
       ]),
     );
+    const makerAsk = request.items.some((item) => item.makerAsk === true);
     const raw = await withTimeout(
       (inner) =>
         planner.plan(
@@ -336,6 +384,8 @@ export async function planWebQueries(
             }),
             ...(completeness === null ? {} : { kind: completeness.kind }),
             fields,
+            ...(avoid === undefined ? {} : { avoid: avoid.slice(0, WEB_RETRY_AVOID_MAX) }),
+            ...(makerAsk && avoid !== undefined ? { makerAsk: true as const } : {}),
           },
           { signal: inner },
         ),
@@ -345,6 +395,7 @@ export async function planWebQueries(
     deps.log?.('web_query_plan', {
       proposed: Array.isArray(raw) ? raw.length : 0,
       kept: queries.length,
+      retry: avoid !== undefined,
     });
     return queries.length === 0 ? null : queries;
   } catch (error) {

@@ -182,12 +182,46 @@ describe('R9: строка из интернета проходит сверку
     expect(fields.webPrices?.[0]?.similar).toBeUndefined();
   });
 
-  test('сайт с заголовком про другой предмет не попадает в список', async () => {
-    const out = await refined(requestFor('подвесы'), HITS, (input) => ({
-      results: input.hits.map((h) => ({ domain: h.domain, relevant: true, type: 'производитель' })),
-    }));
+  const near = hit(
+    'real',
+    'Подвески сувенирные на заказ, производство',
+    'https://podveski-fabrika.test/',
+    'Производим сувенирные подвески с логотипом (собрано)',
+  );
+  const furniture = HITS.find((item) => item.title === 'Подвеска мебельная') as Hit;
+  const verdictModel = (relevantOf: (url: string) => boolean) => (input: {
+    hits: { domain: string }[];
+  }) => ({
+    results: input.hits.map((h) => ({
+      domain: h.domain,
+      relevant: relevantOf(h.domain),
+      type: 'производитель',
+    })),
+  });
+
+  test('близкое слово: отказ модели - убираем; relevant - остаётся похожим', async () => {
+    const out = await refined(
+      requestFor('подвесы'),
+      [furniture, near],
+      verdictModel((domain) => domain === 'podveski-fabrika.test'),
+    );
     const titles = out.primary.map((item) => item.hit.title);
-    expect(titles).not.toContain('Подвеска мебельная');
+    expect(titles).toEqual([near.title]);
+    // Остаётся «похожим»: подтверждённой по категории не считается.
+    expect(out.primary[0]?.candidate.categoryConfirmed).toBeUndefined();
+  });
+
+  test('близкое слово без вердикта (модель не работает) - убираем', async () => {
+    const out = await refined(requestFor('подвесы'), [furniture, near], () => {
+      throw new Error('boom');
+    });
+    expect(out.primary).toEqual([]);
+  });
+
+  test('близкое слово, relevant у обоих: остаются оба, без подтверждения', async () => {
+    const out = await refined(requestFor('подвесы'), [furniture, near], verdictModel(() => true));
+    expect(out.primary).toHaveLength(2);
+    expect(out.primary.every((item) => item.candidate.categoryConfirmed === undefined)).toBe(true);
   });
 });
 
