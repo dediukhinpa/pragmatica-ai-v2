@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { MAX_PRICE_TIERS } from '../../src/kit/domain/models';
 import { parseScriptItems, toPriceItems } from '../../src/agents/prices/script-price-items';
-import { parseTableRows, tierWarnings, type PriceColumns } from '../../src/agents/prices/table-rows';
+import {
+  parseTableRows,
+  tierWarnings,
+  type PriceColumns,
+} from '../../src/agents/prices/table-rows';
 
 /** .82, R35: тираж сверх MAX_PRICE_TIERS дописывается в описание позиции, а не теряется. */
 
