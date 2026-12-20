@@ -607,6 +607,7 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
       event.text,
       switchOutcome,
       switchNow,
+      event.userId,
     ).catch(() => undefined);
   }
   if (services.agentId === ORDER_CALC_AGENT_ID) {

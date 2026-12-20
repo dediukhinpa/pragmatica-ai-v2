@@ -49,7 +49,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7294,
+        "inputTokens": 7295,
         "outputTokens": 18
       },
       "latencyMs": 650,
@@ -68,7 +68,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7353,
+        "inputTokens": 7354,
         "outputTokens": 20
       },
       "latencyMs": 650,
@@ -88,7 +88,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7478,
+        "inputTokens": 7479,
         "outputTokens": 27
       },
       "latencyMs": 650,
