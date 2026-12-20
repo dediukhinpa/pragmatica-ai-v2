@@ -95,9 +95,11 @@ describe('order/2466: товар по фразе и обязательный г�
     );
     const ids = entries.map((entry) => entry.supplierId);
     expect(ids).not.toContain('c-candle');
-    expect(ids).toEqual(['c-ekb', 'c-none', 'c-perm']);
-    expect(entries[1]?.placeNote).toBe('город не подтверждён');
-    expect(entries[2]?.placeNote).toBe('другой город: Пермь');
+    // .82: город сортирует среди подходящих по товару. Пермский упаковщик подтверждает
+    // определение «для упаковки», у «Упаковки без города» только общая категория - он ниже.
+    expect(ids).toEqual(['c-ekb', 'c-perm', 'c-none']);
+    expect(entries[1]?.placeNote).toBe('другой город: Пермь');
+    expect(entries[2]?.placeNote).toBe('город не подтверждён');
     expect(built.placeCheck).toMatchObject({ where: 'в Екатеринбурге', confirmed: 1, shown: 3 });
   });
 
