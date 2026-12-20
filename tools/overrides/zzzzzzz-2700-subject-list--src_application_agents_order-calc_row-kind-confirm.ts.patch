@@ -1,0 +1,46 @@
+--- src/application/agents/order-calc/row-kind-confirm.ts
++++ src/application/agents/order-calc/row-kind-confirm.ts
+@@ -6,6 +6,7 @@
+   nameConfirmsKind,
+ } from '../../../domain/product-related';
+ import type { KindVerdict } from '../../../domain/product-related';
++import { itemSubjects } from '../../product-phrase';
+ import type { SupplierCard } from '../../../domain/supplier-card';
+ import type { OrderCalcDeps } from './deps';
+ import type { GradedPriceRow } from './price-relevance';
+@@ -42,9 +43,12 @@
+     rows.map((entry) => {
+       if (entry.unverified === true) return false;
+       const position = positions[index] ?? '';
++      // Перечень предметов («подвесы и обвесы»): строка сомнительна, только если не подтверждает
++      // ни один предмет; «подтверждает» - тот, чей вид название называет.
++      const subjects = itemSubjects(position);
+       return entry.grade === 'analog'
+-        ? !nameConfirmsKind(position, entry.row.productName)
+-        : isDoubtfulKind(position, entry.row.productName);
++        ? !subjects.some((subject) => nameConfirmsKind(subject, entry.row.productName))
++        : subjects.every((subject) => isDoubtfulKind(subject, entry.row.productName));
+     }),
+   );
+   const supplierIds = [
+@@ -63,10 +67,16 @@
+     cardsFailed = true;
+     deps.log?.('row_kind_cards_failed', { code: error instanceof Error ? error.name : 'unexpected' });
+   }
+-  const verdictOf = (index: number, supplierId: string): KindVerdict =>
+-    cardsFailed
+-      ? 'unknown'
+-      : kindVerdict(positions[index] ?? '', categoriesOf(cards.get(supplierId)));
++  const verdictOf = (index: number, supplierId: string): KindVerdict => {
++    if (cardsFailed) return 'unknown';
++    const categories = categoriesOf(cards.get(supplierId));
++    // Перечень: лучший из исходов по предметам (подтвердил один - подтверждено).
++    const verdicts = itemSubjects(positions[index] ?? '').map((subject) =>
++      kindVerdict(subject, categories),
++    );
++    if (verdicts.includes('confirmed')) return 'confirmed';
++    return verdicts.includes('unknown') ? 'unknown' : (verdicts[0] ?? 'unknown');
++  };
+   // Три исхода (решение владельца 16.12): подтверждено - строка остаётся как есть; противоречит
+   // (категории есть и все про другое) - строка убирается, в журнал уходят только числа; неизвестно
+   // (категорий нет) - поставщик остаётся в конце с пометкой «товары не проверены»: не «тот же
