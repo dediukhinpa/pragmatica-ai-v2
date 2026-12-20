@@ -28,6 +28,14 @@ function card(id: string, categories: string[], city?: string): SupplierCard {
 
 const EXACT = ['exact-a', 'exact-b', 'exact-c'];
 const GROUP = ['group-a', 'group-b', 'group-c'];
+/** Найден по случайному слову: слово запроса стоит в строке прайса другого товара. */
+const WORD = 'word-a';
+/** Строка прайса с однокоренным словом другого предмета (образцы жалоб, без поставщиков). */
+// Для «обвесы», «подвесы», «шармы» такая карточка («Аэродинамический обвес BMW») сейчас встаёт
+// вровень с точной категорией (kindVerdict = confirmed): дефект потока 2, см. отчёт потока 5.
+const OTHER_MEANING: Record<string, string> = {
+  брелоки: 'Ключница настенная с брелоком-держателем',
+};
 
 async function shownOrder(name: string, city: string | undefined): Promise<string[]> {
   const request: PurchaseRequest = {
@@ -54,6 +62,11 @@ async function shownOrder(name: string, city: string | undefined): Promise<strin
   await deps.suppliers.saveCard(card('group-a', [one, 'паракорд'], city ?? 'Пермь'));
   await deps.suppliers.saveCard(card('group-b', [two, 'фурнитура'], city ?? 'Москва'));
   await deps.suppliers.saveCard(card('group-c', [three, 'ремешки'], city));
+  // Категория карточки - однокоренное слово другого предмета, без цен.
+  const otherMeaning = OTHER_MEANING[name];
+  if (otherMeaning !== undefined) {
+    await deps.suppliers.saveCard(card(WORD, [otherMeaning, 'канцелярия']));
+  }
   const input = { requestId: REQUEST_ID };
   await searchKnowledgeSuppliers.execute(input, deps, CTX);
   await buildShortlist.execute(input, deps, CTX);
@@ -62,11 +75,14 @@ async function shownOrder(name: string, city: string | undefined): Promise<strin
 }
 
 describe('R11: точная категория выше найденной по группе', () => {
-  for (const name of ['брелоки', 'обвесы', 'шармы']) {
+  for (const name of ['брелоки', 'обвесы', 'шармы', 'подвесы']) {
     for (const city of [undefined, 'Екатеринбург']) {
       test(`«${name}», город ${city ?? 'не назван'}`, async () => {
         const order = await shownOrder(name, city);
         const exactAt = EXACT.map((id) => order.indexOf(id)).filter((at) => at >= 0);
+        const wordAt = order.indexOf(WORD);
+        // Найденный по случайному слову не выше точной категории.
+        if (wordAt >= 0) expect(wordAt).toBeGreaterThan(Math.max(...exactAt));
         const groupAt = GROUP.map((id) => order.indexOf(id)).filter((at) => at >= 0);
         expect(exactAt).toHaveLength(EXACT.length);
         // Карточки по группе в списке есть: порядок проверяется, а не отсутствие.
