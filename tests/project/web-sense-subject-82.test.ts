@@ -16,18 +16,74 @@ import { ORDER_REQUEST, buildOrderDeps } from '../agents/order-support';
 
 type Hit = WebSearchHit & { kind: 'real' | 'furniture' | 'tuning' | 'light' | 'build' | 'shop' };
 
+function hit(kind: Hit['kind'], title: string, url: string, snippet: string): Hit {
+  return { kind, title, url, snippet };
+}
+
 const HITS: Hit[] = [
-  { kind: 'real', title: 'Обвесы и брелоки оптом', url: 'https://askstudio.ru/catalog/obvesy/', snippet: 'Брелоки и обвесы для сувениров с логотипом (собрано)' },
-  { kind: 'real', title: 'Брелоки, обвесы', url: 'https://braslet-service.ru/breloki-obvesy/', snippet: 'Производство обвесов для брелоков (собрано)' },
-  { kind: 'furniture', title: 'Подвеска мебельная', url: 'https://optoring.ru/mebelnaya-furnitura/podveski_mebelnue/', snippet: 'Мебельная фурнитура оптом, подвеска шкафа (собрано)' },
-  { kind: 'furniture', title: 'Подвес прямой 60х27', url: 'https://furn-hang.test/podves/', snippet: 'Подвес для навесного шкафа, фурнитура (собрано)' },
-  { kind: 'tuning', title: 'Аэродинамический обвес', url: 'https://tune-body.test/obves/', snippet: 'Обвесы для автомобилей, тюнинг кузова (собрано)' },
-  { kind: 'light', title: 'Светильник подвесной', url: 'https://light-shop.test/podvesnye/', snippet: 'Подвесные светильники для интерьера (собрано)' },
-  { kind: 'build', title: 'Подвес для профиля', url: 'https://stroy-krep.test/podves/', snippet: 'Стройкрепёж: прямой подвес для профиля (собрано)' },
+  hit(
+    'real',
+    'Обвесы и брелоки оптом',
+    'https://askstudio.ru/catalog/obvesy/',
+    'Брелоки и обвесы для сувениров с логотипом (собрано)',
+  ),
+
+  hit(
+    'real',
+    'Брелоки, обвесы',
+    'https://braslet-service.ru/breloki-obvesy/',
+    'Производство обвесов для брелоков (собрано)',
+  ),
+
+  hit(
+    'furniture',
+    'Подвеска мебельная',
+    'https://optoring.ru/mebelnaya-furnitura/podveski_mebelnue/',
+    'Мебельная фурнитура оптом, подвеска шкафа (собрано)',
+  ),
+
+  hit(
+    'furniture',
+    'Подвес прямой 60х27',
+    'https://furn-hang.test/podves/',
+    'Подвес для навесного шкафа, фурнитура (собрано)',
+  ),
+
+  hit(
+    'tuning',
+    'Аэродинамический обвес',
+    'https://tune-body.test/obves/',
+    'Обвесы для автомобилей, тюнинг кузова (собрано)',
+  ),
+
+  hit(
+    'light',
+    'Светильник подвесной',
+    'https://light-shop.test/podvesnye/',
+    'Подвесные светильники для интерьера (собрано)',
+  ),
+
+  hit(
+    'build',
+    'Подвес для профиля',
+    'https://stroy-krep.test/podves/',
+    'Стройкрепёж: прямой подвес для профиля (собрано)',
+  ),
+
 ];
 
-const shop: Hit = { kind: 'shop', title: 'Сувениры в розницу', url: 'https://roznitsa.test/', snippet: 'Магазин сувениров (собрано)' };
-const maker: Hit = { kind: 'real', title: 'Фабрика сувениров', url: 'https://fabrika.test/', snippet: 'Производство на заказ (собрано)' };
+const shop = hit(
+  'shop',
+  'Сувениры в розницу',
+  'https://roznitsa.test/',
+  'Магазин сувениров (собрано)',
+);
+const maker = hit(
+  'real',
+  'Фабрика сувениров',
+  'https://fabrika.test/',
+  'Производство на заказ (собрано)',
+);
 
 HITS.push(shop, maker);
 
@@ -71,8 +127,12 @@ describe('R8: смысл сувениров, чужие значения сло�
 
   test('поисковый запрос получает опору «сувенирная продукция», если её нет', () => {
     const request = requestFor('обвесы');
-    expect(withQueryContext(['обвесы оптом'], request)).toEqual(['обвесы оптом сувенирная продукция']);
-    expect(withQueryContext(['купить пины сувенирные'], request)).toEqual(['купить пины сувенирные']);
+    expect(withQueryContext(['обвесы оптом'], request)).toEqual([
+      'обвесы оптом сувенирная продукция',
+    ]);
+    expect(withQueryContext(['купить пины сувенирные'], request)).toEqual([
+      'купить пины сувенирные',
+    ]);
     expect(withQueryContext(['ленты для бейджей'], request)).toEqual([
       'ленты для бейджей сувенирная продукция',
     ]);
@@ -87,7 +147,7 @@ describe('R8: смысл сувениров, чужие значения сло�
 });
 
 describe('R9: строка из интернета проходит сверку предмета', () => {
-  test('цена с названием другого предмета с той же основой не берётся', () => {
+  test('цена с названием другого предмета с той же основой - только похожий товар', () => {
     for (const [position, offer] of [
       ['подвесы', 'Подвеска мебельная'],
       ['магниты', 'Магнитола автомобильная'],
@@ -96,7 +156,8 @@ describe('R9: строка из интернета проходит сверку
         { prices: [{ item: position, offer, amount: 100, currency: 'RUB' }] },
         [position],
       );
-      expect(fields.webPrices ?? []).toEqual([]);
+      expect(fields.webPrices?.[0]?.similar).toBe(true);
+      expect(fields.webPrices?.[0]?.approximate).toBe(true);
     }
   });
 
@@ -111,7 +172,11 @@ describe('R9: строка из интернета проходит сверку
 
   test('сам предмет остаётся точной ценой', () => {
     const fields = webPricesFields(
-      { prices: [{ item: 'подвесы', offer: 'Подвесы для брелоков', amount: 100, currency: 'RUB' }] },
+      {
+        prices: [
+          { item: 'подвесы', offer: 'Подвесы для брелоков', amount: 100, currency: 'RUB' },
+        ],
+      },
       ['подвесы'],
     );
     expect(fields.webPrices?.[0]?.similar).toBeUndefined();
@@ -119,7 +184,7 @@ describe('R9: строка из интернета проходит сверку
 
   test('сайт с заголовком про другой предмет не попадает в список', async () => {
     const out = await refined(requestFor('подвесы'), HITS, (input) => ({
-      results: input.hits.map((hit) => ({ domain: hit.domain, relevant: true, type: 'производитель' })),
+      results: input.hits.map((h) => ({ domain: h.domain, relevant: true, type: 'производитель' })),
     }));
     const titles = out.primary.map((item) => item.hit.title);
     expect(titles).not.toContain('Подвеска мебельная');
@@ -140,7 +205,11 @@ describe('R12: просят изготовителя - производител�
 describe('R7: отказы не теряются, непроверенное не подтверждено', () => {
   test('первый ответ отверг 3 из 6, повтор упал: отказы остаются', async () => {
     let call = 0;
-    const hits: Hit[] = HITS.slice(0, 6).map((hit, i) => ({ ...hit, url: `https://s${i}.test/`, title: `Сайт ${i}` }));
+    const hits: Hit[] = HITS.slice(0, 6).map((h, i) => ({
+      ...h,
+      url: `https://s${i}.test/`,
+      title: `Сайт ${i}`,
+    }));
     const out = await refined(requestFor('обвесы'), hits, (input) => {
       if (call++ > 0) throw new Error('boom');
       return {

@@ -252,6 +252,13 @@ function sentText(deps: PagingDeps, skip: number): string {
 
 let deps: PagingDeps;
 
+/** Запрос плана с опорными словами смысла: «Арматура» и «Арматура сувенирная продукция оптом». */
+function isQuery(query: string, head: string, wholesale: boolean): boolean {
+  const own = query === head || query.startsWith(`${head} `);
+  const other = head === 'Арматура' && query.startsWith('Арматура сетка');
+  return own && !other && query.endsWith('оптом') === wholesale;
+}
+
 describe('showMoreSuppliers: отказы сотрудника на следующей странице', () => {
   test('строка «Учёл: ... исключены» есть и в сообщении страницы «ещё»', async () => {
     deps = await setup({ base: 3, web: HITS_PER_SEARCH });
@@ -694,9 +701,9 @@ describe('showMoreSuppliers: повторы, кэш и пределы', () => {
     const planned = ['Арматура', 'Арматура сетка'];
     const answer = (query: string): WebSearchHit[] => {
       if (query.startsWith('site:')) return [];
-      if (query === 'Арматура') return hitsOf('i', HITS_PER_SEARCH);
-      if (query === 'Арматура оптом') return hitsOf('a', HITS_PER_SEARCH);
-      if (query === 'Арматура сетка оптом') return hitsOf('b', HITS_PER_SEARCH);
+      if (isQuery(query, 'Арматура', false)) return hitsOf('i', HITS_PER_SEARCH);
+      if (isQuery(query, 'Арматура', true)) return hitsOf('a', HITS_PER_SEARCH);
+      if (isQuery(query, 'Арматура сетка', true)) return hitsOf('b', HITS_PER_SEARCH);
       return [];
     };
     deps = await setup({ base: 0, web: 0, answer });
@@ -957,9 +964,9 @@ describe('showMoreSuppliers: показ, выбор и обогащение', ()
     const planned = ['Арматура', 'Арматура сетка'];
     const answer = (query: string): WebSearchHit[] => {
       if (query.startsWith('site:')) return [];
-      if (query === 'Арматура') return hitsOf('i', HITS_PER_SEARCH);
-      if (query === 'Арматура оптом') return hitsOf('a', HITS_PER_SEARCH);
-      if (query === 'Арматура сетка оптом') return hitsOf('b', HITS_PER_SEARCH);
+      if (isQuery(query, 'Арматура', false)) return hitsOf('i', HITS_PER_SEARCH);
+      if (isQuery(query, 'Арматура', true)) return hitsOf('a', HITS_PER_SEARCH);
+      if (isQuery(query, 'Арматура сетка', true)) return hitsOf('b', HITS_PER_SEARCH);
       return [];
     };
     deps = await setup({ base: 0, web: 0, answer });

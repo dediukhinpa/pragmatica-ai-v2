@@ -42,7 +42,10 @@ describe('R23: поиск по домену поставщика', () => {
         if (name === 'shortlist_web_details_failed') failures.push(JSON.stringify(data ?? {}));
       };
       const details = createShortlistWebDetails(world.deps, {});
-      await details.add(employeeContext(), [row('alpha')], { products: [position], technology: '' });
+      await details.add(employeeContext(), [row('alpha')], {
+        products: [position],
+        technology: '',
+      });
       expect(world.searches.length).toBeGreaterThan(0);
       for (const query of world.searches) expect(query.startsWith('site:alpha.test ')).toBe(true);
       expect(failures.filter((item) => item.includes('одному сайту'))).toEqual([]);
