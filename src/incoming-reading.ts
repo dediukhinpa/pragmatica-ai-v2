@@ -101,6 +101,35 @@ function sameStem(left: string, right: string): boolean {
   return common >= need || (shorter >= SIGNIFICANT_MIN_CHARS + 1 && common >= shorter - 1);
 }
 
+/** Слова, которые товаром не бывают: ход разговора, а не предмет. */
+const NOT_A_PRODUCT = /^(?:заяв|задач|поставщ|предыдущ|прошл|послед|ранее|вариант)/u;
+
+/** Следы режимов в реплике: без них поле ответа модели отбрасывается. */
+const MODE_TRACE: Readonly<Record<'web' | 'base' | 'madeToOrderOnly', RegExp>> = {
+  web: new RegExp(
+    String.raw`(?:интернет|(?<!\p{L})сет[иью](?!\p{L})|сайт|гугл|googl|яндекс|онлайн|веб|` +
+      String.raw`(?<!\p{L})web(?!\p{L}))`,
+    'u',
+  ),
+  base: /(?:(?<!\p{L})баз|(?<!\p{L})1\s?[сc](?!\p{L}))/u,
+  madeToOrderOnly: new RegExp(
+    '(?:изгот|пошив|шьет|шить|сшит|под заказ|индивидуал|производ|склад|готов|серийн|' +
+      'полк|чертеж|нанес)',
+    'u',
+  ),
+};
+/** Отрицание рядом со словами изготовления: «ничего изготавливать не надо». */
+const NEGATION_NEAR = new RegExp(
+  String.raw`(?:изгот|пошив|шить|шьет|производ)\p{L}*(?:\s+\p{L}+){0,2}\s+(?:не|нет)(?!\p{L})|` +
+    String.raw`(?:(?<!\p{L})не|(?<!\p{L})без|ничего|(?<!\p{L})ни)\s+(?:\p{L}+\s+){0,2}` +
+    String.raw`(?:изгот|пошив|шить|производ)`,
+  'u',
+);
+
+function negatedNear(text: string): boolean {
+  return NEGATION_NEAR.test(flat(text));
+}
+
 /**
  * Цитата есть в реплике: каждое значимое слово цитаты встречается в реплике той же основой
  * («блокноты» в цитате, «блокнотам» в реплике). Придуманное слово основы в реплике не найдёт.
@@ -194,6 +223,38 @@ const asRecord = (value: unknown): Record<string, unknown> =>
  * путь. Иначе поля проверены, негодные отброшены и названы в `rejected`.
  */
 export function validateReading(raw: unknown, context: ReadingContext): IncomingReading | null {
+  const first = validateOnce(raw, context);
+  if (first === null || first.link !== 'action') return first;
+  // Действие, в котором названо условие поиска, не пропадает: это уточнение.
+  const condition = conditionIn(context.text);
+  if (condition === null) return first;
+  const asClarify = { ...asRecord(raw), link: 'clarify', city: condition.city };
+  const lowered = validateOnce(asClarify, context);
+  return lowered === null ? first : { ...lowered, rejected: [...lowered.rejected, 'action'] };
+}
+
+/** Условие поиска в реплике: город, источник или бюджет; нет (или голое имя города) - `null`. */
+function conditionIn(text: string): { city: string | null } | null {
+  const words = significantWords(text);
+  let city: string | null = null;
+  for (const size of [2, 1]) {
+    for (let at = 0; city === null && at + size <= words.length; at += 1) {
+      const parsed = parsePlaceRequest(words.slice(at, at + size).join(' '));
+      if (parsed.kind === 'target' && parsed.target.cities.length > 0) city = parsed.target.label;
+    }
+  }
+  // Голое имя города в ответ на вопрос бота идёт прежним путём (.81).
+  if (city !== null && words.length <= 1) return null;
+  const flatText = flat(text);
+  const source = MODE_TRACE.web.test(flatText) || MODE_TRACE.base.test(flatText);
+  const budget = numbersIn(text).size > 0 && BUDGET_WORDS.test(flatText);
+  return city !== null || source || budget ? { city } : null;
+}
+
+/** Слова цены рядом с числом: «до 800», «не дороже», «бюджет». */
+const BUDGET_WORDS = /(?:(?<!\p{L})до(?!\p{L})|руб|бюджет|дешев|дорож|цен)/u;
+
+function validateOnce(raw: unknown, context: ReadingContext): IncomingReading | null {
   const answer = asRecord(raw);
   const link = READING_LINKS.find((item) => item === answer['link']);
   if (link === undefined) return null;
@@ -204,6 +265,10 @@ export function validateReading(raw: unknown, context: ReadingContext): Incoming
   };
 
   let product = quotedIn(answer['product'], text);
+  // «Заявка», «поставщик» и подобные - не товар: реплика о ходе разговора, а не о предмете.
+  if (product !== null && significantWords(product).every((w) => NOT_A_PRODUCT.test(w))) {
+    product = null;
+  }
   if (answer['product'] != null && product === null) reject('product');
   let returnTo = quotedIn(answer['returnTo'], text);
   if (answer['returnTo'] != null && returnTo === null) reject('returnTo');
@@ -284,6 +349,18 @@ export function validateReading(raw: unknown, context: ReadingContext): Incoming
   if (modes.cityOnly === 'on' && city === null) {
     reject('cityOnly');
     modes.cityOnly = 'keep';
+  }
+  // Режим меняется только при следах в реплике (как цитата): об интернете, базе или
+  // изготовлении в ней нет ни слова - поле отбрасывается; отрицание при словах изготовления
+  // не может включать «только под заказ».
+  for (const key of ['web', 'base', 'madeToOrderOnly'] as const) {
+    if (modes[key] === 'keep') continue;
+    const traced = MODE_TRACE[key].test(flat(text));
+    const denied = key === 'madeToOrderOnly' && modes[key] === 'on' && negatedNear(text);
+    if (!traced || denied) {
+      reject(key);
+      modes[key] = 'keep';
+    }
   }
   if (!talks) product = null;
 

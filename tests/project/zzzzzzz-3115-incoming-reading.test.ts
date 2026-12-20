@@ -187,6 +187,55 @@ describe('проверки кода над ответом модели', () => {
     expect(place?.city).toBe('Новосибирск');
   });
 
+  test('режим без следа в реплике отбрасывается, отрицание изготовления не включает его', () => {
+    const wrong = validateReading(
+      answer({ link: 'clarify', modes: { web: 'off', madeToOrderOnly: 'on' } }),
+      { text: 'Склад подойдёт, ничего изготавливать не надо', board },
+    );
+    expect(wrong?.modes.web).toBe('keep');
+    expect(wrong?.modes.madeToOrderOnly).toBe('keep');
+    const right = validateReading(answer({ link: 'clarify', modes: { madeToOrderOnly: 'off' } }), {
+      text: 'Склад подойдёт, ничего изготавливать не надо',
+      board,
+    });
+    expect(right?.modes.madeToOrderOnly).toBe('off');
+    for (const text of ['ищи в сети', 'загугли это', 'поищи на сайтах']) {
+      const web = validateReading(answer({ link: 'clarify', modes: { web: 'on' } }), {
+        text,
+        board,
+      });
+      expect(web?.modes.web).toBe('on');
+    }
+    const base = validateReading(answer({ link: 'clarify', modes: { base: 'on' } }), {
+      text: 'нужен красный цвет',
+      board,
+    });
+    expect(base?.modes.base).toBe('keep');
+  });
+
+  test('действие с условием поиска понижается до уточнения, голый город - нет', () => {
+    const city = validateReading(answer({ link: 'action' }), {
+      text: 'Ищем в Перми и ближайших городах',
+      board,
+    });
+    expect(city?.link).toBe('clarify');
+    expect(city?.city).toBe('Пермь');
+    const budget = validateReading(answer({ link: 'action' }), { text: 'до 800 рублей', board });
+    expect(budget?.link).toBe('clarify');
+    const bare = validateReading(answer({ link: 'action' }), { text: 'Казань', board });
+    expect(bare?.link).toBe('action');
+    const plain = validateReading(answer({ link: 'action' }), { text: 'второй', board });
+    expect(plain?.link).toBe('action');
+  });
+
+  test('«заявка» в product не товар: возврат к прошлой остаётся возвратом', () => {
+    const back = validateReading(
+      answer({ link: 'return', product: 'заявкой', returnTo: 'диваны' }),
+      { text: 'Продолжим с предыдущей заявкой', board },
+    );
+    expect(back?.link).toBe('return');
+  });
+
   test('возврат без названия - к последней отложенной, с чужим названием - уточнение', () => {
     expect(validateReading(answer({ link: 'return' }), { text: 'вернись к прошлой', board })?.link)
       .toBe('return');
@@ -430,7 +479,10 @@ describe('адаптер: данные, маскировка ПДн, преде�
 
   test('предел ожидания: зависший шлюз отпускает реплику', async () => {
     const hang: ModelGateway = {
-      complete: (_request, options) =>
+      complete: (
+        _request: Parameters<ModelGateway['complete']>[0],
+        options?: Parameters<ModelGateway['complete']>[1],
+      ) =>
         new Promise((_resolve, reject) => {
           options?.signal?.addEventListener('abort', () => reject(options.signal?.reason));
         }),
