@@ -17,6 +17,7 @@ import { readEmployeeText, readRecentEmployeeMessages } from '../documents/emplo
 import { readAttachmentText } from '../suppliers/document-source-text';
 import {
   EMPLOYEE_MESSAGES_FOR_CRITERIA,
+  authorTextKey,
   criteriaForItem,
   currentRequestMessages,
   employeeGroundedText,
@@ -254,12 +255,30 @@ function freshMarkOf(source: IntakeSource, turnNumber: number, now: Date): strin
   return source === 'text' ? `${turnNumber}@${now.toISOString().slice(0, 10)}` : undefined;
 }
 
+/**
+ * Своя последняя заявка автора в треде (R37): в общем чате уточнение автора идёт в его заявку, а
+ * не в чужую, ставшую активной позже. Запись лежит рядом с активной заявкой, ключом автора.
+ */
+async function setAuthorRequest(
+  deps: OrderCalcDeps,
+  context: ToolContext,
+  requestId: string,
+): Promise<void> {
+  if (context.initiator.kind !== 'user') return;
+  await setActiveRequest(
+    deps,
+    authorTextKey(context.threadId, context.initiator.userId),
+    requestId,
+  );
+}
+
 /** Собрать черновик из источника: все данные проверяет и берёт код. */
 async function draftOf(
   input: SaveIntakeInput,
   deps: OrderCalcDeps,
   threadId: string,
   signal?: AbortSignal,
+  userId = '',
 ): Promise<DraftRequest> {
   if (input.source === 'text') {
     // Атрибуты - только из слов реплик сотрудника: «с логотипом», «под заказ», которых он не
@@ -267,19 +286,27 @@ async function draftOf(
     const filter = await replyGrounding(deps.state, threadId, deps.clock.now());
     // Жалобы 1, 2, 10а (18.12): признак вида (изготовить, нанесение) - только из слов
     // сотрудника, а критерии (цвет, объём, бюджет, город) код берёт из его же сообщений.
-    const messages = await readRecentEmployeeMessages(
+    // R37: в общем чате критерии берутся из слов автора заявки, слова другого автора их не
+    // затирают и не дополняют; у автора нет своих слов - слова треда, как раньше.
+    const own = await readRecentEmployeeMessages(
       deps.state,
-      threadId,
+      authorTextKey(threadId, userId),
       EMPLOYEE_MESSAGES_FOR_CRITERIA,
     );
+    const messages =
+      own.length > 0
+        ? own
+        : await readRecentEmployeeMessages(deps.state, threadId, EMPLOYEE_MESSAGES_FOR_CRITERIA);
     // Основание признака вида - все слова сотрудника в треде и прочитанные им присланные файлы.
     const threadText = await readEmployeeText(deps.state, threadId);
     const attachmentText = await readAttachmentText(deps.state, threadId);
     const said = [threadText, attachmentText].filter((part) => part !== '').join('\n');
     // Признак вида подтверждают только реплики текущей заявки: «изготовить» из прежней заявки
     // длинного треда вид новой не подтверждает (.82). Количество и прочие значения - по всему тексту.
+    const ownText = await readEmployeeText(deps.state, authorTextKey(threadId, userId));
+    const kindText = ownText === '' ? threadText : ownText;
     const kindMessages = currentRequestMessages(
-      threadText === '' ? [] : threadText.split('\n'),
+      kindText === '' ? [] : kindText.split('\n'),
       input.items.map((item) => item.name),
     );
     const kindSaid = [...kindMessages, attachmentText]
@@ -529,6 +556,7 @@ async function clarifyRequest(
   ];
   const excluded = rejected.map((item) => item.name);
   await setActiveRequest(deps, context.threadId, requestId);
+  await setAuthorRequest(deps, context, requestId);
   return {
     requestId,
     title: (await titledRequest(deps, requestId))?.title ?? requestId,
@@ -647,7 +675,13 @@ export const saveIntakeRequest = defineTool<
       throw new DomainError('invalid_input', SERVICE_REQUEST_REFUSAL);
     }
     if (continuesRequest(raw)) return clarifyRequest(raw, deps, context);
-    const draft = await draftOf(intakeInputOf(raw), deps, context.threadId, context.signal);
+    const draft = await draftOf(
+      intakeInputOf(raw),
+      deps,
+      context.threadId,
+      context.signal,
+      context.initiator.kind === 'user' ? context.initiator.userId : '',
+    );
     const now = deps.clock.now();
     const fresh = freshMarkOf(raw.source, context.turnNumber, now);
     const requestId = `${INTAKE_REQUEST_ID_PREFIX}${stableHash(fingerprintOf(draft, fresh))}`;
@@ -680,6 +714,7 @@ export const saveIntakeRequest = defineTool<
     await recordWorkOwner(deps.state, workSubject.order(requestId), context);
     // Следующие ходы треда подставят эту заявку сами: история requestId не хранит.
     await setActiveRequest(deps, context.threadId, requestId);
+    await setAuthorRequest(deps, context, requestId);
     // Предохранитель формы (живой прогон 18.12: модель не вызывала checkRequestCompleteness, и
     // вид в заявке оставался пустым): заявка из текста без формы получает ту, что однозначно
     // следует из названий позиций по каталогу форм. Заявки из Б24 и задач не трогаем.

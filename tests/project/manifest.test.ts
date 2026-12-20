@@ -64,12 +64,13 @@ describe('манифест Прагматики', () => {
   test('сроки хранения: общий учёт и запросы карточек', () => {
     const scopes = pragmatikaProject.staleScopes.map((item) => item.scope);
     expect(scopes).toContain(WORKFLOW_STATE_STALE_SCOPE);
-    expect(scopes).toHaveLength(2);
+    expect(scopes).toHaveLength(3);
     const withDays = pragmatikaProject.staleScopes.filter(
       (item) => item.retentionDays !== undefined,
     );
-    expect(withDays).toHaveLength(1);
-    expect(withDays[0]?.retentionDays).toBeGreaterThan(0);
+    // Запросы карточек и слова сотрудника (R36).
+    expect(withDays).toHaveLength(2);
+    for (const item of withDays) expect(item.retentionDays).toBeGreaterThan(0);
   });
 
   test('снятая тема недельной проверки и слова-исключения ПДн', () => {

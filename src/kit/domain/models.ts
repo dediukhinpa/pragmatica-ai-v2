@@ -51,6 +51,12 @@ export interface RequestCriteria {
    * заявке идёт только из интернета. Ставит код; просьба искать в базе или новая заявка снимает.
    */
   webOnly?: true | undefined;
+  /**
+   * Сотрудник отказался от готового («а не продаёт готовые», «не со склада»): в подборе только
+   * изготовители и поставщики без указанного вида. Ставит код; обратная просьба или новая заявка
+   * снимает.
+   */
+  madeToOrderOnly?: true | undefined;
 }
 
 /** Позиция заявки на расчёт. */
@@ -91,6 +97,7 @@ const requestCriteriaSchema: z.ZodType<RequestCriteria, z.ZodTypeDef, unknown> =
   city: z.string().min(1).max(100).optional(),
   cityOnly: z.literal(true).optional(),
   webOnly: z.literal(true).optional(),
+  madeToOrderOnly: z.literal(true).optional(),
 });
 const requestItemSchema: z.ZodType<RequestItem, z.ZodTypeDef, unknown> = z.object({
   name: z.string().min(1),

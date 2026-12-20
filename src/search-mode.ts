@@ -20,6 +20,8 @@ export interface SearchMode {
   /** Город рядом со словом «только/именно» (запасной, если справочник по «в» не нашёл). */
   exclusiveCity?: string | undefined;
   webOnly?: ModeChange;
+  /** Отказ от готового («а не продаёт готовые», «не со склада») или обратная просьба. */
+  madeToOrderOnly?: ModeChange;
   /** Сотрудник просит искать в нашей базе («в базе», «в 1С»): подбор по текущей заявке из базы. */
   base?: 'set' | undefined;
   /** В реплике названа «1С»: её у нас нет, об этом говорится одной фразой. */
@@ -103,7 +105,8 @@ const SEARCH_VERB =
 const REQUEST_CUE =
   new RegExp(
     String.raw`^(?:ищи|ищите|поищи|поищите|искать|поискать|найди|найдите|найти|смотри` +
-    String.raw`|смотрите|проверь|проверьте|давай|давайте|пробуй|попробуй|попробуйте` +
+    String.raw`|смотрите|посмотри|посмотрите|глянь|глядь|загляни|загляните|погляди|поглядите` +
+    String.raw`|проверь|проверьте|давай|давайте|пробуй|попробуй|попробуйте` +
     String.raw`|можешь|можете|можно|сможешь|сможете|только|исключительно|лишь|через` +
     String.raw`|нужно|надо|нужен|нужны|нужна|хочу|хотим|прошу|пожалуйста|ищем|ищу|тогда)$`,
     'u',
@@ -115,7 +118,11 @@ const QUESTION_WORD = new RegExp(
   'u',
 );
 /** Отрицание: «не ищи», «интернета не надо», «без интернета», «хватит». */
-const NEGATION_WORD = /^(?:не|ни|нет|без|нельзя|хватит|прекрати|перестань|отмени|кроме)$/u;
+const NEGATION_WORD = new RegExp(
+  String.raw`^(?:не|ни|нет|нету|пусто|пуст|ничего|нечего|без|нельзя|хватит|прекрати` +
+    String.raw`|перестань|отмени|кроме)$`,
+  'u',
+);
 /** Короткая реплика из названия источника («в интернете», «только интернет»): команда. */
 const SHORT_COMMAND_WORDS = 3;
 /** После «интернет» идёт вид магазина, а не источник: «интернет-магазины». */
@@ -246,6 +253,44 @@ function webMode(norm: string, text: string): ModeChange {
   return cue || words.length <= SHORT_COMMAND_WORDS ? 'set' : undefined;
 }
 
+/**
+ * Слова готового складского товара: «готовые» (именно полные формы: «готов ждать» и «готовы
+ * платить» - про человека, «готовность» - срок), «со склада», «в наличии», «серийные».
+ */
+const READY_WORD = new RegExp(
+  String.raw`^(?:готов(?:ый|ая|ое|ые|ую|ых|ым|ыми|ому|ой)|склад|склада|складе|складу|складом` +
+    String.raw`|склад(?:ской|ская|ское|ские|ских|ским)|наличи(?:е|и|я|ю|ем)` +
+    String.raw`|серийн(?:ый|ая|ое|ые|ых|ым))$`,
+  'u',
+);
+/** Отказ: только явные «не», «без», «ни», «кроме»; «нет готовых» - рассказ о наличии, не отказ. */
+const REFUSAL_WORD = /^(?:не|без|ни|кроме|никаких)$/u;
+/** Любое отрицание: два в одной части фразы («без наличия не предлагай») - обратный смысл. */
+const ANY_NEGATION_WORD = /^(?:не|без|ни|кроме|никаких|нет|нету|нельзя|нечего|ничего)$/u;
+/** Рассказ о результате («не нашёл готовых», «не вижу»): это не отказ от готового. */
+const RESULT_WORD =
+  /^(?:нашл\p{L}*|нашел|нашла|нашли|вижу|видно|показал\p{L}*|было|получил\p{L}*)$/u;
+/** Готовое названо как допустимое: «готовые тоже подойдут», «покажи и готовые». */
+const READY_ALLOWED_WORD = /^(?:тоже|также|подойд\p{L}*|покаж\p{L}*|можно|допустим\p{L}*)$/u;
+/** Не «только»: «не только готовые» - готовое допускается. */
+const NOT_ONLY = /(?<!\p{L})не\s+(?:только|обязательно)(?!\p{L})|необязательно/u;
+
+/** Отказ от готового товара в своей части фразы; разрешение готового снимает отказ. */
+function madeToOrderMode(norm: string, text: string): ModeChange {
+  if (NOT_ONLY.test(norm)) return 'release';
+  let result: ModeChange;
+  for (const part of text.split(CLAUSE_BREAK)) {
+    const words = normalized(part).split(' ').filter((word) => word !== '');
+    if (!words.some((word) => READY_WORD.test(word))) continue;
+    const negations = words.filter((word) => ANY_NEGATION_WORD.test(word)).length;
+    // Сомнительное (два отрицания) поле не ставит: оно вырезает поставщиков.
+    const refused = words.some((word) => REFUSAL_WORD.test(word)) && negations === 1;
+    if (refused && !words.some((word) => RESULT_WORD.test(word))) return 'set';
+    if (!refused && words.some((word) => READY_ALLOWED_WORD.test(word))) result = 'release';
+  }
+  return result;
+}
+
 /** Просьба искать в базе или в «1С»: база названа в части без отрицания, не вопрос «зачем». */
 function baseRequested(norm: string, text: string): boolean {
   if (!clausesOf(text).some((clause) => clause.base && !clause.negated)) return false;
@@ -263,12 +308,14 @@ export function searchModeOf(text: string, cityNamed: boolean): SearchMode {
   if (norm === '') return {};
   const city = cityMode(text, norm, cityNamed);
   const web = webMode(norm, text);
+  const made = madeToOrderMode(norm, text);
   // Только база: интернет в той же фразе без отрицания («в базе и в интернете») - не «только база».
   const base =
     baseRequested(norm, text) && !clausesOf(text).some((clause) => clause.web && !clause.negated);
   return {
     ...city,
     ...(web === undefined ? {} : { webOnly: web }),
+    ...(made === undefined ? {} : { madeToOrderOnly: made }),
     ...(base ? { base: 'set' as const } : {}),
     ...(ONE_C.test(text) ? { oneC: true as const } : {}),
   };

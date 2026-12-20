@@ -2453,6 +2453,7 @@ measure() {
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
     -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
+    -v "$SRC/src/assembly/voice-incoming.ts:/app/project/src/assembly/voice-incoming.ts:ro" \
     -v "$SRC/src/task-switch-wiring.ts:/app/project/src/task-switch-wiring.ts:ro" \
     -v "$SRC/src/task-switch.ts:/app/project/src/task-switch.ts:ro" \
     -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro" \
@@ -2990,6 +2991,7 @@ measure() {
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
     -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
+    -v "$SRC/src/assembly/voice-incoming.ts:/app/project/src/assembly/voice-incoming.ts:ro" \
     -v "$SRC/src/task-switch-wiring.ts:/app/project/src/task-switch-wiring.ts:ro" \
     -v "$SRC/src/task-switch.ts:/app/project/src/task-switch.ts:ro" \
     -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro" \
@@ -3472,7 +3474,8 @@ MOUNTS=(
   -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro"
   -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro"
   -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro"
-  -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro"
+  -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
+  -v "$SRC/src/assembly/voice-incoming.ts:/app/project/src/assembly/voice-incoming.ts:ro"
   -v "$SRC/src/task-switch-wiring.ts:/app/project/src/task-switch-wiring.ts:ro"
   -v "$SRC/src/task-switch.ts:/app/project/src/task-switch.ts:ro"
   -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro"

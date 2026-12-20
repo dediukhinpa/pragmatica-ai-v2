@@ -5,6 +5,7 @@ import {
   planShortlist,
   regroupByLocation,
 } from '../../src/kit/domain/shortlist-compare';
+import { mergeCandidates } from '../../src/kit/domain/shortlist';
 import { arrangeByRequiredPlace } from '../../src/shortlist-place';
 import { requiredPlaceOf } from '../../src/shortlist-place';
 
@@ -17,7 +18,8 @@ const price = (extra: Record<string, unknown> = {}): never =>
   ({ item: 'x', amount: 5, currency: 'RUB', ...extra }) as never;
 
 function entry(id: string, patch: Partial<ShortlistEntry>): ShortlistEntry {
-  return { supplierId: id, name: id, sources: ['knowledge'], score: 1, references: [], ...patch } as ShortlistEntry;
+  const base = { supplierId: id, name: id, sources: ['knowledge'], score: 1, references: [] };
+  return { ...base, ...patch } as ShortlistEntry;
 }
 
 const exactPriced = (id: string, extra: Partial<ShortlistEntry> = {}): ShortlistEntry =>
@@ -35,7 +37,11 @@ const webExact = (id: string, extra: Partial<ShortlistEntry> = {}): ShortlistEnt
     ...extra,
   });
 
-function shown(pool: ShortlistEntry[], kind?: 'contract' | 'stock', locations: string[] = []): string[] {
+function shown(
+  pool: ShortlistEntry[],
+  kind?: 'contract' | 'stock',
+  locations: string[] = [],
+): string[] {
   const plan = planShortlist(pool, LIMIT, locations, undefined, kind);
   return arrangeShortlist(plan, pool, LIMIT, locations).map((e) => e.supplierId);
 }
@@ -64,7 +70,7 @@ describe('D17: полоса точности выше города, вида и 
     expect(shown([near, far], undefined, ['Екатеринбург'])).toEqual(['far', 'near']);
   });
 
-  test('без критериев: точная категория карточки - точное, карточка по группе - непроверенное', () => {
+  test('без критериев: точная категория - точное, карточка по группе - непроверенное', () => {
     const cat = entry('cat', { categoryConfirmed: true, city: 'Пермь' });
     const group = entry('group', { cardGroup: 'группа', city: 'Екатеринбург' });
     expect(shown([group, cat], undefined, ['Екатеринбург'])).toEqual(['cat', 'group']);
@@ -111,5 +117,48 @@ describe('D17: показ по требованию места', () => {
       ['Екатеринбург'],
     ).map((x) => x.supplierId);
     expect(out).toEqual(['e', 'u']);
+  });
+});
+
+describe('D17: полоса одного кандидата одна в наборе пула и при показе', () => {
+  const sample = { item: 'x', amount: 5, currency: 'RUB' };
+  const candidate = (name: string, supplierId: string, patch: Record<string, unknown>) =>
+    ({ name, supplierId, score: 1, prices: [sample], ...patch }) as never;
+
+  test('при обрезке пула остаётся подтверждённое точное, а не расходящееся', () => {
+    const merged = mergeCandidates(
+      [
+        {
+          source: 'knowledge',
+          status: 'ok',
+          candidates: [
+            candidate('conflict', 'c', { accuracy: 2, accuracyByGoods: 2, accuracyGap: 0.14 }),
+            candidate('exact', 'e', { accuracy: 0, accuracyByGoods: 0 }),
+          ],
+        },
+      ],
+      { limit: 1, externalId: (name: string) => `external:${name}` },
+    );
+    expect(merged.entries.map((e) => e.supplierId)).toEqual(['e']);
+  });
+
+  test('порядок набора совпадает с порядком показа', () => {
+    const merged = mergeCandidates(
+      [
+        {
+          source: 'knowledge',
+          status: 'ok',
+          candidates: [
+            candidate('unknown', 'u', { accuracy: 1, accuracyByGoods: 1 }),
+            candidate('conflict', 'c', { accuracy: 2, accuracyByGoods: 2, accuracyGap: 0.14 }),
+            candidate('exact', 'e', { accuracy: 0, accuracyByGoods: 0 }),
+          ],
+        },
+      ],
+      { limit: LIMIT, externalId: (name: string) => `external:${name}` },
+    );
+    const pool = merged.entries;
+    expect(shown(pool)).toEqual(['e', 'c', 'u']);
+    expect(pool.map((e) => e.supplierId)).toEqual(['e', 'c', 'u']);
   });
 });
