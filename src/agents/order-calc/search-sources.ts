@@ -81,6 +81,7 @@ import {
   namesDefinition,
   probeRootOf,
   rareDefinitions,
+  withSubjectChecked,
   type CardFit,
 } from '../../product-phrase';
 import {
@@ -1548,8 +1549,13 @@ export const knowledgeSearch = {
           (sum, found) => sum + shortQueriesOf(found.query).length,
           0,
         );
+        // Предмет позиции в строке сверяется кодом поверх ответа модели: «подвесной фонарь» - не
+        // «подвес», «подвеска» - не «тот же товар» (жалоба 23.12).
         const related = checked.map((graded, index) =>
-          keepRelatedRows(perQuery[index]?.query ?? '', graded),
+          keepRelatedRows(
+            perQuery[index]?.query ?? '',
+            withSubjectChecked(perQuery[index]?.query ?? '', graded),
+          ),
         );
         // Вид изделия подтверждается несколькими признаками, а не одним общим словом
         // названия (жалоба order/60); сомнительные строки - категории поставщика, затем судья.

@@ -23,7 +23,8 @@ export interface ProductPhrase {
   materials: string[];
   /**
    * Основы остальных предметов перечня («подвесы и обвесы» - `head` подвес, здесь обвес). Каждый
-   * из них - тоже предмет позиции: карточке достаточно подойти хотя бы одному. Нет перечня - поля нет.
+   * из них - тоже предмет позиции: карточке достаточно подойти хотя бы одному. Нет перечня -
+   * поля нет.
    */
   others?: string[];
 }
@@ -737,4 +738,88 @@ function queryPhrases(item: ProductPhrase, queries: readonly string[]): ProductP
     });
   }
   return out;
+}
+
+/** Окончания формы того же существительного: «подвес» - «подвесы», «подвесов», «подвесом». */
+const NOUN_FORM_ENDINGS: ReadonlySet<string> = new Set(['', ...NOUN_ENDINGS]);
+/**
+ * Уменьшительные суффиксы: «подвесик», «вазочка» - то же изделие. «-ка» сюда не входит:
+ * «подвеска» - другое существительное с той же основой.
+ */
+const DIMINUTIVE_SUFFIXES: readonly string[] = ['очк', 'ечк', 'ичк', 'ушк', 'юшк', 'ышк', 'ик'];
+
+/** Чем слово строки прайса приходится предмету позиции. */
+export type RowSubjectKind = 'same' | 'close' | 'adjective' | 'unrelated';
+
+/** Итог сверки строки с предметом позиции; `word` - слово строки при `close` и `adjective`. */
+export interface RowSubject {
+  kind: RowSubjectKind;
+  word?: string;
+}
+
+/** Слово - форма существительного с этой основой (с окончанием или уменьшительным суффиксом). */
+function isNounFormOf(rest: string): boolean {
+  if (NOUN_FORM_ENDINGS.has(rest)) return true;
+  return DIMINUTIVE_SUFFIXES.some(
+    (suffix) => rest.startsWith(suffix) && NOUN_FORM_ENDINGS.has(rest.slice(suffix.length)),
+  );
+}
+
+/**
+ * Как слова строки прайса соотносятся с предметом позиции (заявка «подвесы», модель назвала
+ * точными «Фонарь подвесной», «Подвеска на ёлку»). Сверяются словоформы существительного, а не
+ * начало слова: `same` - в строке есть сам предмет (любая форма, уменьшительное, часть слова
+ * через дефис: «брелок-обвес»); `close` - нет его, но есть другое существительное с той же основой
+ * («подвеска» при «подвес»); `adjective` - только прилагательное от основы («подвесной фонарь»:
+ * предмет строки другой); `unrelated` - слов с этой основой нет, решает оценка модели (синонимы
+ * «худи» и «толстовка»). Перечень предметов: `same`, если назван любой из них. Предмет не выделен
+ * или общий («набор», «изделие») - `unrelated`: правило не применяется.
+ */
+export function rowSubjectOf(position: string, productName: string): RowSubject {
+  const phrase = productPhrase(position);
+  if (phrase.generic) return { kind: 'unrelated' };
+  const heads = headsOf(phrase).filter((stem) => Array.from(stem).length >= MIN_STEM);
+  if (heads.length === 0) return { kind: 'unrelated' };
+  let close: string | undefined;
+  let adjective: string | undefined;
+  for (const word of wordsOf(productName)) {
+    for (const stem of heads) {
+      if (!word.startsWith(stem)) continue;
+      const rest = word.slice(stem.length);
+      if (isNounFormOf(rest)) return { kind: 'same' };
+      if (isAdjective(word)) adjective ??= word;
+      else close ??= word;
+    }
+  }
+  if (close !== undefined) return { kind: 'close', word: close };
+  if (adjective !== undefined) return { kind: 'adjective', word: adjective };
+  return { kind: 'unrelated' };
+}
+
+/** Оценённая строка прайса: то, что нужно для сверки предмета (структурно, без слоя агентов). */
+interface SubjectGraded {
+  grade: 'exact' | 'analog';
+  row: { productName: string };
+  reason?: string | undefined;
+  unverified?: true | undefined;
+}
+
+/**
+ * Код поверх ответа модели о строках позиции (`rowSubjectOf`): строка, где предмет назван только
+ * прилагательным («подвесной фонарь»), убирается; строка с близким существительным не выше
+ * «похожего», причина - честная подпись вместо ответа модели. Остальные не меняются. Непроверенные
+ * (`unverified`) строки не трогаются: они и так не цены.
+ */
+export function withSubjectChecked<T extends SubjectGraded>(
+  position: string,
+  graded: readonly T[],
+): T[] {
+  return graded.flatMap((entry) => {
+    if (entry.unverified === true) return [entry];
+    const subject = rowSubjectOf(position, entry.row.productName);
+    if (subject.kind === 'adjective') return [];
+    if (subject.kind !== 'close' || entry.grade === 'analog') return [entry];
+    const reason = `близкое слово «${subject.word}», а не предмет заявки`;
+    return [{ ...entry, grade: 'analog' as const, reason }];
+  });
 }

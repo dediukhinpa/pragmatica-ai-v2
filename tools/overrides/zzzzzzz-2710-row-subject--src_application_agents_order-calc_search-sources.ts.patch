@@ -1,0 +1,25 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -46,6 +46,7 @@
+   namesDefinition,
+   probeRootOf,
+   rareDefinitions,
++  withSubjectChecked,
+   type CardFit,
+ } from '../../product-phrase';
+ import { criteriaForItemName, withAccuracy, withClarifiedCriteria } from './request-criteria-update';
+@@ -1505,8 +1506,13 @@
+           (sum, found) => sum + shortQueriesOf(found.query).length,
+           0,
+         );
++        // Предмет позиции в строке сверяется кодом поверх ответа модели: «подвесной фонарь» - не
++        // «подвес», «подвеска» - не «тот же товар» (жалоба 23.12).
+         const related = checked.map((graded, index) =>
+-          keepRelatedRows(perQuery[index]?.query ?? '', graded),
++          keepRelatedRows(
++            perQuery[index]?.query ?? '',
++            withSubjectChecked(perQuery[index]?.query ?? '', graded),
++          ),
+         );
+         // Вид изделия подтверждается несколькими признаками, а не одним общим словом
+         // названия (жалоба order/60); сомнительные строки - категории поставщика, затем судья.
