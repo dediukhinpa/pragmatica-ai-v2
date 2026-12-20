@@ -430,7 +430,10 @@ describe('адаптер: данные, маскировка ПДн, преде�
 
   test('предел ожидания: зависший шлюз отпускает реплику', async () => {
     const hang: ModelGateway = {
-      complete: (_request, options) =>
+      complete: (
+        _request: Parameters<ModelGateway['complete']>[0],
+        options?: Parameters<ModelGateway['complete']>[1],
+      ) =>
         new Promise((_resolve, reject) => {
           options?.signal?.addEventListener('abort', () => reject(options.signal?.reason));
         }),
