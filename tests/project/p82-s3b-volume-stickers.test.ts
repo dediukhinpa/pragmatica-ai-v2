@@ -8,7 +8,7 @@ import { MANAGER_THREAD } from '../agents/support';
 
 /** .82, R32: определение запроса («объёмные») подтверждает карточка, а не только предмет. */
 async function order(name: string, cards: Array<{ id: string; categories: string[] }>) {
-  const deps = await buildOrderDeps({ request: { ...ORDER_REQUEST, items: [{ name }] } });
+  const deps = await buildOrderDeps({ request: { ...ORDER_REQUEST, items: [{ name, quantity: 10, unit: 'шт' }] } });
   for (const card of cards) {
     await deps.suppliers.saveCard({
       id: card.id,
