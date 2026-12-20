@@ -1,12 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { type PgClient } from '@business-ai/adapters';
+import { PostgresWorkflowStateStore, type PgClient } from '@business-ai/adapters';
 import { PostgresPriceRepository } from '../../src/kit/adapters/postgres/price-repository';
 import { PostgresPurchaseRequestRepository } from '../../src/kit/adapters/postgres/purchase-request-repository';
 import { PostgresSupplierRepository } from '../../src/kit/adapters/postgres/supplier-repository';
 import { ORDER_CALC_AGENT_ID } from '../../src/agents/order-calc/deps';
 import { normalizeEmployeeText } from '../../src/kit/domain/employee-text';
+import { forgetEmployeeText } from '../../src/request-intake-grounding';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import {
   BOT_ORDERS,
@@ -437,9 +438,21 @@ describe('o: шесть запросов подряд в одном чате ч�
         'SELECT key, value::text AS value FROM workflow_state WHERE namespace = $1',
         [EMPLOYEE_TEXT_NAMESPACE],
       );
-      expect(rows).toHaveLength(1);
-      const stored = JSON.parse(String(rows[0]?.['value'])) as { text: string };
-      expect(stored.text.split('\n')).toEqual(QUERIES.map(normalizeEmployeeText));
+      // R37: ровно две записи (тред и автор), третьего ключа нет; в обеих все шесть реплик.
+      const keys = rows.map((row) => String(row['key']));
+      console.log(`[e2e-o-dialogue] ключи слов сотрудника: ${JSON.stringify(keys)}`);
+      const threadKey = keys.find((key) => !key.includes('#author:')) ?? '';
+      expect(threadKey).not.toBe('');
+      expect([...keys].sort()).toEqual([threadKey, `${threadKey}#author:${USER}`].sort());
+      const expectedLines = QUERIES.map(normalizeEmployeeText);
+      for (const row of rows) {
+        const stored = JSON.parse(String(row['value'])) as { text: string };
+        expect(stored.text.split('\n')).toEqual(expectedLines);
+        console.log(
+          `[e2e-o-dialogue] значение ${String(row['key']).includes('#author:') ? 'автора' : 'треда'}: ` +
+            `поля ${JSON.stringify(Object.keys(stored))}, реплик ${stored.text.split('\n').length}`,
+        );
+      }
 
       // Порядок шорт-листа и город.
       const makerList = shown[Q_MAKER] ?? '';
@@ -480,4 +493,49 @@ describe('o: шесть запросов подряд в одном чате ч�
     },
     TEST_TIMEOUT_MS,
   );
+});
+
+/** Слова сотрудников при «Новом диалоге» (R36) на настоящем Postgres: порядок ключей и страницы. */
+describe('R36: удаление слов сотрудника треда на Postgres стенда', () => {
+  const THREAD = 'e2e-r36-a';
+  const OTHER = 'e2e-r36-b';
+  /** Больше страницы удаления (AUTHOR_KEYS_PAGE = 100): проверяет переход между страницами. */
+  const AUTHORS = 130;
+  const keysOf = async (): Promise<string[]> => {
+    const rows = await db.query(
+      'SELECT key FROM workflow_state WHERE namespace = $1 AND key LIKE $2 ORDER BY key',
+      [EMPLOYEE_TEXT_NAMESPACE, 'e2e-r36-%'],
+    );
+    return rows.map((row) => String(row['key']));
+  };
+
+  test('после «Нового диалога» записей треда нет, чужие целы; сортировка стенда', async () => {
+    const store = new PostgresWorkflowStateStore(db);
+    await db.query('DELETE FROM workflow_state WHERE namespace = $1 AND key LIKE $2', [
+      EMPLOYEE_TEXT_NAMESPACE,
+      'e2e-r36-%',
+    ]);
+    const value = { text: 'слова', at: '2026-12-20T00:00:00.000Z' };
+    const mine = [THREAD];
+    for (let i = 0; i < AUTHORS; i += 1) mine.push(`${THREAD}#author:${1000 + i}`);
+    // Чужие: другой тред, его автор, тред с общим началом имени и ключ с «#» в иной позиции.
+    const foreign = [OTHER, `${OTHER}#author:1001`, `${THREAD}2`, `${THREAD}2#author:1001`];
+    for (const key of [...mine, ...foreign]) await store.put(EMPLOYEE_TEXT_NAMESPACE, key, value);
+    expect(await keysOf()).toHaveLength(mine.length + foreign.length);
+
+    await forgetEmployeeText(store, THREAD);
+
+    const left = await keysOf();
+    expect(left.filter((key) => key === THREAD || key.startsWith(`${THREAD}#author:`))).toEqual([]);
+    expect([...left].sort()).toEqual([...foreign].sort());
+    // Для отчёта: правило сортировки базы стенда (на бою C.UTF-8; list сравнивает ключи по "C").
+    const collation = await db.query(
+      'SELECT datcollate FROM pg_database WHERE datname = current_database()',
+    );
+    console.log(`[e2e-o-dialogue] datcollate стенда: ${String(collation[0]?.['datcollate'])}`);
+    await db.query('DELETE FROM workflow_state WHERE namespace = $1 AND key LIKE $2', [
+      EMPLOYEE_TEXT_NAMESPACE,
+      'e2e-r36-%',
+    ]);
+  });
 });
