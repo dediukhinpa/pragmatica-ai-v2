@@ -62,6 +62,7 @@ import { SUPPLIER_KIND_LABELS, type SupplierKind } from '../../kit/domain/suppli
 import { maskDigitSeries, redactTextRisks } from '@business-ai/core';
 import type { ChatBlock, ChatBlockRow } from '@business-ai/core';
 import { bold, bullets } from '../../chat-layout';
+import { fileOriginHeading } from '../../file-origin-note';
 import {
   NO_MADE_TO_ORDER_TEXT,
   madeToOrderLine,
@@ -1182,6 +1183,10 @@ interface EntryField {
  * карточку нет: карточки отдаются файлом. Единый источник для текстового отката и карточек
  * чата: они не расходятся.
  */
+const FILE_LABEL = 'Файл';
+const SITE_PROOF_LABEL = 'На сайте поставщика';
+const ORIGIN_NOTE_LABEL = 'Основание';
+
 function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
   const { view, moreInFile, forModel } = show;
   const fields: EntryField[] = [];
@@ -1201,6 +1206,14 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
     view.requiredChars === undefined
       ? text
       : cutKeepingSourceNotes(text, view.requiredChars, cutValue);
+  // R18: строка из файла-раздела: основание определения поставщика и файл отдельными строками.
+  if (entry.fileOrigin !== undefined) {
+    const note = fileOriginHeading(entry.fileOrigin).note;
+    if (note !== undefined) add(ORIGIN_NOTE_LABEL, note);
+    add(FILE_LABEL, entry.fileOrigin.file);
+  }
+  // D22: товар найден на сайте самого поставщика - цитата и ссылка (готовый текст поиска).
+  if (entry.siteProofNote !== undefined) add(SITE_PROOF_LABEL, entry.siteProofNote);
   add('Срок', required(leadTimeText(entry, forModel, '\n')));
   add('Контакты', required(contactsText(entry) || webContactsText(entry)));
   add('Вид', kindsText(entry.kinds, entry.kindUndetermined));
@@ -1299,6 +1312,11 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
   return fields;
 }
 
+/** Заголовок строки: у строки из файла-раздела - по определению поставщика файла (R18). */
+function entryTitle(entry: Entry): string {
+  return entry.fileOrigin === undefined ? entry.name : fileOriginHeading(entry.fileOrigin).title;
+}
+
 /** Строки одного поставщика (текстовый откат): заголовок и заполненные поля. */
 export function entryLines(
   entry: Entry,
@@ -1307,7 +1325,7 @@ export function entryLines(
 ): string[] {
   const sources = entry.sources.map((source) => sourceLabel(source)).join(', ');
   const notes = `${namedNote(entry)}${locationNote(entry)}`;
-  const header = `${bold(`${index + 1}. Поставщик: ${entry.name}`)} (${sources})${notes}`;
+  const header = `${bold(`${index + 1}. Поставщик: ${entryTitle(entry)}`)} (${sources})${notes}`;
   const body = entryFields(entry, show).map((field) => {
     // Пункты многострочного значения стоят с отступом под своей подписью.
     // В текстовом откате кликабельной ссылки нет: адрес компании Битрикса идёт в самой строке.
@@ -1348,7 +1366,7 @@ export function entryCardBlocks(
     {
       kind: 'message',
       text:
-        `[B]${index + 1}. ${bbSafe(entry.name)}[/B] · ${sources}${namedNote(entry)}` +
+        `[B]${index + 1}. ${bbSafe(entryTitle(entry))}[/B] · ${sources}${namedNote(entry)}` +
         bbSafe(locationNote(entry)),
     },
     { kind: 'grid', rows },
