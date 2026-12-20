@@ -650,6 +650,8 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
         (await directConfirmPlan(state, threadId, now, async (id) =>
           // 1952: название правки для перечня - из карточки базы.
           ((await orderCalc.suppliers.getCard(id))?.name ?? null),
+        // D28: карточка для строк «поле: было -> стало» по каждой правке одной карточки.
+        (id) => orderCalc.suppliers.getCard(id),
         )) ??
         (await directFormPlan(state, threadId, now)) ??
         (await directLetterPlan(state, threadId, now, active)) ??
