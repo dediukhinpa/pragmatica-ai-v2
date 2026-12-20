@@ -8,7 +8,13 @@ import {
 } from '../../kit/domain/shortlist';
 import type { ChatBlock, ChatMessage } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
-import { predecessorOf, recordWorkOwner } from '@business-ai/core';
+import {
+  predecessorOf,
+  readState,
+  recordWorkOwner,
+  turnPredecessor,
+  writeState,
+} from '@business-ai/core';
 import { workSubject } from '../shared/work-owner.owned';
 import { assertEmployeeChatTurn } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
@@ -275,6 +281,10 @@ export const askManagerToChoose = defineTool<AskInput, { asked: boolean }, Order
   inputSchema: z.object({ requestId: z.string().min(1), version: z.string().min(1) }),
   outputSchema: z.object({ asked: z.boolean() }),
   idempotencyKey: (input) => askKey(input),
+  // Ключ «на ход»: новая реплика сотрудника с той же версией списка показывает его снова, а
+  // повтор того же хода (сбой, повторная доставка, второй вызов) - нет (S1.4).
+  idempotencyPredecessor: async (_input, _deps, threadId, turnNumber) =>
+    turnPredecessor(threadId, turnNumber),
   async execute(input, deps, context) {
     const proposal = await loadProposal(deps, input.requestId);
     if (proposal === null) {
@@ -293,6 +303,19 @@ export const askManagerToChoose = defineTool<AskInput, { asked: boolean }, Order
     await saveChoiceAsk(deps.state, deps.clock, context.threadId, proposal);
     // Фраза о фото, которые не прочитались, - один раз на заявку; повторный показ её не несёт.
     const photoHint = await photoHintLine(deps.state, context.threadId, input.requestId);
+    // Ход: повтор того же хода не задваивает сообщения, новая реплика показывает список снова.
+    const turn = turnPredecessor(context.threadId, context.turnNumber);
+    const shown = await readState(deps.state, SHOWN_NAMESPACE, input.requestId, shownSchema).catch(
+      () => null,
+    );
+    if (shown !== null && shown.version === input.version && shown.turn !== turn) {
+      await deps.chat.reply(
+        context.threadId,
+        { text: SHORTLIST_UNCHANGED_LINE },
+        `${askKey(input, turn)}:unchanged`,
+      );
+      context.noteShown?.(SHORTLIST_UNCHANGED_LINE);
+    }
     const parts = buildChoiceParts(
       proposal,
       deps.shortlistAttachEnabled !== false,
@@ -304,7 +327,7 @@ export const askManagerToChoose = defineTool<AskInput, { asked: boolean }, Order
     );
     for (const [index, message] of parts.cards.entries()) {
       // У первого сообщения прежний ключ; у продолжений свой, чтобы повтор шага их не задвоил.
-      const key = index === 0 ? askKey(input) : `${askKey(input)}:${index + 1}`;
+      const key = index === 0 ? askKey(input, turn) : `${askKey(input, turn)}:${index + 1}`;
       await deps.chat.reply(context.threadId, message, key);
       // В историю хода идёт показанное сотруднику, но чужие тексты (описания, артикулы,
       // предложения) замаскированы: история уходит в модель.
@@ -312,15 +335,19 @@ export const askManagerToChoose = defineTool<AskInput, { asked: boolean }, Order
     }
     // Свой ключ повторной отправки: повтор шага не задваивает вопрос.
     if (parts.closing !== undefined) {
-      await deps.chat.reply(context.threadId, { text: parts.closing }, closingKey(input));
+      await deps.chat.reply(context.threadId, { text: parts.closing }, closingKey(input, turn));
       context.noteShown?.(parts.closing);
       // Отмечаем после отправки: сбой отправки не «съедает» фразу, повтор шага её покажет.
       if (photoHint !== undefined) {
         await markPhotoHintShown(deps.state, context.threadId, input.requestId);
       }
     }
+    await writeState(deps.state, SHOWN_NAMESPACE, input.requestId, {
+      version: input.version,
+      turn,
+    }).catch(() => undefined);
     // Файл Excel - дополнение к шорт-листу: его сбой ход не роняет (ловится и пишется в журнал).
-    const file = await sendShortlistXlsx(deps, context.threadId, proposal, askKey(input));
+    const file = await sendShortlistXlsx(deps, context.threadId, proposal, askKey(input, turn));
     if (isXlsxPlanned(deps) && parts.shortened && file !== 'sent') {
       // Сообщение сослалось на файл, которого нет: сотрудник должен это знать. Пометка - такое же
       // дополнение, как сам файл: шорт-лист уже показан, и сбой портала на ней не должен ронять
@@ -329,7 +356,7 @@ export const askManagerToChoose = defineTool<AskInput, { asked: boolean }, Order
         await deps.chat.reply(
           context.threadId,
           { text: XLSX_NOT_SENT_NOTE },
-          `${askKey(input)}:xlsx-failed`,
+          `${askKey(input, turn)}:xlsx-failed`,
         );
         context.noteShown?.(XLSX_NOT_SENT_NOTE);
       } catch (error) {
@@ -341,7 +368,7 @@ export const askManagerToChoose = defineTool<AskInput, { asked: boolean }, Order
     // Карточки показанных поставщиков базы (ответ 2 владельца): право и файл - после показа.
     await offerShortlistCards(deps, context, proposal);
     // Файлы-источники строк из прайса диска К: кнопки (имя файла в строке уже есть).
-    await offerFileOriginButtons(proposal, deps, context, `${askKey(input)}:file-origin`);
+    await offerFileOriginButtons(proposal, deps, context, `${askKey(input, turn)}:file-origin`);
     return { asked: true };
   },
 });
@@ -359,13 +386,21 @@ async function missingOfRequest(
   return findMissingFields(stored.kind, stored.values, stored.deferred);
 }
 
-function closingKey(input: AskInput): string {
-  return `order-ask-closing:${input.requestId}:${input.version}`;
+function closingKey(input: AskInput, turn = ''): string {
+  return `order-ask-closing:${input.requestId}:${input.version}${turn === '' ? '' : `:${turn}`}`;
 }
 
-function askKey(input: AskInput): string {
-  return `order-ask:${input.requestId}:${input.version}`;
+/** Ключ показа списка; `turn` - ход (тред и номер реплики): одна реплика - один показ. */
+function askKey(input: AskInput, turn = ''): string {
+  return `order-ask:${input.requestId}:${input.version}${turn === '' ? '' : `:${turn}`}`;
 }
+
+/** Где помнится, какую версию списка и в каком ходу уже показали по заявке (ключ - заявка). */
+const SHOWN_NAMESPACE = 'order-calc:shortlist-shown';
+const shownSchema = z.object({ version: z.string(), turn: z.string() });
+
+/** Строка перед повторно показанным списком, когда версия не изменилась с прошлой реплики. */
+export const SHORTLIST_UNCHANGED_LINE = 'Список не изменился: новых подходящих поставщиков нет.';
 
 /** Решение сотрудника по вопросу «кому готовить запросы» (смысл ответа читает модель). */
 const CHOICE_DECISIONS = ['picked', 'decline', 'unclear'] as const;
