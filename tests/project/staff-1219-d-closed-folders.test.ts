@@ -27,6 +27,10 @@ import {
 import { resetTurnFileBufferForTests } from '../../src/turn-file-buffer';
 import { buildOrderDeps } from '../agents/order-support';
 import { nullDb, pragmatikaEnv } from './support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * D10 (19.12): договоры, реестры, отчётность и «Маркетинговый бонус» закрыты для «Поиска

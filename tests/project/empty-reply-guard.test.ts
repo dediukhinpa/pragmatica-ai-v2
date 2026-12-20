@@ -5,6 +5,10 @@ import {
   EMPTY_REPLY_TEXT,
   configureEmptyReplyGuard,
 } from '../../src/assembly/empty-reply-guard';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** Запись журнала: имя события и поля. */
 interface LogEntry {

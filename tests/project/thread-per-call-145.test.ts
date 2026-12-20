@@ -36,6 +36,10 @@ import {
 import { SUPPLIER_RATING_FACTS_VERSION } from '../../src/kit/domain/supplier-rating-facts';
 import { PlatformModelGateway } from '../../src/model-clients';
 import { setIncomingReader } from '../../src/incoming-reading-model';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 // Сборка адаптеров ставит читателя реплик на весь процесс: следующим файлам он не нужен.
 afterAll(() => setIncomingReader(undefined));

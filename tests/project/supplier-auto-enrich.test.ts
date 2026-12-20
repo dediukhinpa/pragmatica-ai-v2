@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import {
   FixedClock,
   MemoryAuditRepository,
@@ -41,6 +41,10 @@ import {
 } from '../../src/supplier-auto-enrich-store';
 import { nullDb, pragmatikaEnv } from './support';
 import { INN_ALPHA, INN_BETA } from './supplier-discovery-support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * Ночное дообогащение поставщиков (patch-143, Z4): очередь новых карточек, проход по пустым

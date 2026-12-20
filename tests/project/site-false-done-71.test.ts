@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { MemoryWorkflowStateStore } from '@business-ai/adapters';
 import { MastraAgentRuntime } from '@business-ai/adapters';
 import type { AgentEvent, AgentRunResult } from '@business-ai/core';
@@ -18,6 +18,10 @@ import {
   correctFalseDone,
   guardSiteEvents,
 } from '../../src/assembly/site-false-done-guard';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * Ложный успех (.71): ответы бота со стенда b5 (shifted_columns, send_after_refusal) -

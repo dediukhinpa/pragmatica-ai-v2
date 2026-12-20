@@ -10,6 +10,10 @@ import {
   scrubToolNames,
 } from '../../src/tool-name-scrub';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * patch-172: имена инструментов не уходят собеседнику; остальной текст ответа не меняется.

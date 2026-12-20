@@ -16,6 +16,10 @@ import {
 } from '../../src/assembly/tool-summary-guard';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** patch-163: контакты поставщика показывает код, модель видит только число. */
 

@@ -42,6 +42,10 @@ import type { SiteTextEditRequest } from '../../src/kit/ports/site-text-editor';
 import { sanitizeWebPageText } from '@business-ai/core';
 import { PlatformModelGateway } from '../../src/model-clients';
 import { setIncomingReader } from '../../src/incoming-reading-model';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 // Сборка адаптеров ставит читателя реплик на весь процесс: следующим файлам он не нужен.
 afterAll(() => setIncomingReader(undefined));

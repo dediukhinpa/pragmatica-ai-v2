@@ -10,6 +10,10 @@ import {
   withToolCallNotes,
 } from '../../src/assembly/tool-summary-guard';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** Бой site/1952, 16.12: «это не шаблон, пришлите шаблон» без попытки открыть книгу. */
 

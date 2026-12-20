@@ -11,6 +11,10 @@ import {
 } from '../../src/assembly/tool-summary-guard';
 import { DIGEST_OFF_REPLY, DIGEST_ON_REPLY } from '../../src/agents/order-calc/digest-switch';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** Охрана ответа: «сводка отключена / включена» без вызова setDigestEnabled не уходит. */
 

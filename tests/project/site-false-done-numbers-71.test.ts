@@ -11,6 +11,10 @@ import { noteWorkbook } from '../../src/assembly/model-failure-salvage';
 import { configureSiteFalseDone } from '../../src/assembly/site-false-done-guard';
 import { noteTransfer, resetTransferTally } from '../../src/assembly/site-budget-guard';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * Обе проверки итога вместе, в порядке сборки агентов (итоговые числа, затем ложный успех

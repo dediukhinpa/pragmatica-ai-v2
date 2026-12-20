@@ -35,6 +35,10 @@ import { PlatformModelGateway } from '../../src/model-clients';
 import { CTX } from '../agents/support';
 import { buildOrderDeps } from '../agents/order-support';
 import { setIncomingReader } from '../../src/incoming-reading-model';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 // Сборка адаптеров ставит читателя реплик на весь процесс: следующим файлам он не нужен.
 afterAll(() => setIncomingReader(undefined));

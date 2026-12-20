@@ -37,6 +37,10 @@ import { saveProposal } from '../../src/agents/order-calc/state';
 import { scrubInternalIds } from '../../src/tool-name-scrub';
 import type { ShortlistEntry } from '../../src/kit/domain/shortlist';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * 1952 (бой .32): «добавь в базу компании с 1-7» по номерам шорт-листа и «да сохранять все» по

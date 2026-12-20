@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import {
   FixedClock,
   MemoryChatChannel,
@@ -38,6 +38,10 @@ import { FakeCrmPortal } from './crm-portal-fake';
 import { nullDb, pragmatikaEnv } from './support';
 import { allCards, build, company, seed } from '../agents/suppliers-crm-sync-support';
 import { INN_ALPHA, INN_BETA } from '../agents/suppliers-support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** Запуск прохода с блокировкой, ночной тик, отчёт и пробный проход без единой записи. */
 

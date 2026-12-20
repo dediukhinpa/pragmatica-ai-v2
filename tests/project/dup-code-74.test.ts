@@ -14,6 +14,10 @@ import {
 } from '../../src/assembly/tool-summary-guard';
 import { clearReshow, noteProductWords, withShortlistReshow } from '../../src/shortlist-reshow';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * Патч 74 (код показывает список): бой 17.12 19:38, order/2508 - модель трижды ответила «уже
