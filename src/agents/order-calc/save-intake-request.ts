@@ -13,7 +13,11 @@ import { releaseAttachments } from '../shared/attachment-release';
 import { workSubject } from '../shared/work-owner.owned';
 import { SERVICE_REQUEST_REFUSAL, isServiceRequestText } from './digest-switch';
 import { groundedFragments, groundedName, replyGrounding } from '../../reply-grounding';
-import { readEmployeeText, readRecentEmployeeMessages } from '../documents/employee-messages';
+import {
+  readEmployeeReadings,
+  readEmployeeText,
+  readRecentEmployeeMessages,
+} from '../documents/employee-messages';
 import { readAttachmentText } from '../suppliers/document-source-text';
 import {
   EMPLOYEE_MESSAGES_FOR_CRITERIA,
@@ -297,6 +301,10 @@ async function draftOf(
       own.length > 0
         ? own
         : await readRecentEmployeeMessages(deps.state, threadId, EMPLOYEE_MESSAGES_FOR_CRITERIA);
+    // D19: чтение реплик из тех же записей, что и слова: автор первым, затем тред.
+    const authorReadings = await readEmployeeReadings(deps.state, authorTextKey(threadId, userId));
+    const threadReadings = await readEmployeeReadings(deps.state, threadId);
+    const readingOf = (message: string) => authorReadings(message) ?? threadReadings(message);
     // Основание признака вида - все слова сотрудника в треде и прочитанные им присланные файлы.
     const threadText = await readEmployeeText(deps.state, threadId);
     const attachmentText = await readAttachmentText(deps.state, threadId);
@@ -333,10 +341,10 @@ async function draftOf(
     );
     const names = taken.items.map((item) => item.name);
     const withCriteria = taken.items.map((item): RequestItem => {
-      const criteria = criteriaForItem(item.name, names, messages);
+      const criteria = criteriaForItem(item.name, names, messages, readingOf);
       const withCriteriaItem = criteria === undefined ? item : { ...item, criteria };
       // Просьба найти изготовителя («кто делает ...») - из реплик текущей заявки, не от модели.
-      return makerAskForItem(item.name, names, kindMessages)
+      return makerAskForItem(item.name, names, kindMessages, readingOf)
         ? { ...withCriteriaItem, makerAsk: true as const }
         : withCriteriaItem;
     });

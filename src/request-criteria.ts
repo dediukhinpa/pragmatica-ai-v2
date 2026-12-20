@@ -1,6 +1,6 @@
 import type { RequestCriteria } from './kit/domain/models';
 import { parsePlaceRequest } from './ru-places';
-import { directiveIn } from './reading-directive';
+import type { ReadingDirective } from './reading-directive';
 import { hasRefusal, placeLabelOf, searchModeOf } from './search-mode';
 
 /**
@@ -198,15 +198,17 @@ export function cityIn(text: string): string | undefined {
  * `webOnly`) тоже здесь: включает слово сотрудника, снимает обратная просьба - тогда поле
  * стоит с `undefined`, и при наложении уточнения на заявку прежнее значение затирается.
  */
-export function extractRequestCriteria(text: string): RequestCriteria | undefined {
+export function extractRequestCriteria(
+  text: string,
+  directive?: ReadingDirective,
+): RequestCriteria | undefined {
   const colors = colorsIn(text);
   const volumesMl = volumesMlIn(text);
   // D19: после чтения реплики моделью город и бюджет берутся из проверенной пометки, а не из
   // слов («из Москвы не надо, нужен Екб»: Москва не становится нужной).
-  const directive = directiveIn(text);
   if (directive?.inert === true) return undefined;
   const maxPrice = directive?.budget ?? maxPriceIn(text);
-  const mode = searchModeOf(text, cityIn(text) !== undefined);
+  const mode = searchModeOf(text, cityIn(text) !== undefined, directive);
   // Запасной путь: город рядом с отказом («из Москвы не надо») нужным не записывается.
   const cityByWords =
     directive?.fallback === true && hasRefusal(text) ? undefined : cityIn(text);

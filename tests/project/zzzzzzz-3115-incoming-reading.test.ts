@@ -9,7 +9,9 @@ import { saveIntakeRequest } from '../../src/agents/order-calc/save-intake-reque
 import { createToolContext } from '@business-ai/core';
 import { projectOnIncoming } from '../../src/chat-hooks';
 import { numbersIn, validateReading } from '../../src/incoming-reading';
-import { clearDirectives, registerDirective } from '../../src/reading-directive';
+import { searchModeOf } from '../../src/search-mode';
+import { readEmployeeReadings } from '../../src/agents/documents/employee-messages';
+import { authorTextKey } from '../../src/request-intake-grounding';
 import {
   INCOMING_READING_SYSTEM_PROMPT,
   ModelIncomingReader,
@@ -97,7 +99,6 @@ beforeEach(async () => {
     orderCalc: deps,
   } as unknown as PragmatikaRuntime);
   setIncomingReader(stubReader);
-  clearDirectives();
   script = [];
   seen = [];
   inputs = [];
@@ -265,7 +266,9 @@ describe('проводка в хук входящих', () => {
       z.object({ text: z.string() }).passthrough(),
     ).catch(() => null);
     expect(stored === null || typeof stored.text === 'string').toBe(true);
-    expect(makerAskForItem('кружки', ['кружки'], [(stored?.text ?? '')])).toBe(true);
+    const readingOf = await readEmployeeReadings(deps.state, authorTextKey(THREAD, USER));
+    expect(makerAskForItem('кружки', ['кружки'], [stored?.text ?? ''], readingOf)).toBe(true);
+    expect(makerAskForItem('кружки', ['кружки'], [stored?.text ?? ''])).toBe(false);
   });
 
   test('уточнение без своего поля идёт в заявку и запускает подбор', async () => {
@@ -436,18 +439,12 @@ describe('модель упала: ничего не меняется молча
 
   test('однозначная фраза запасного пути ставит режим', async () => {
     const { extractRequestCriteria } = await import('../../src/request-criteria');
-    for (const text of [
-      'ищи только в интернете',
-      'ищи в интернете, готовые не предлагай',
-      'из москвы не надо',
-    ]) {
-      registerDirective(text, { fallback: true });
-    }
-    expect(extractRequestCriteria('ищи только в интернете')?.webOnly).toBe(true);
+    const fallback = { fallback: true };
+    expect(extractRequestCriteria('ищи только в интернете', fallback)?.webOnly).toBe(true);
     expect(
-      extractRequestCriteria('ищи в интернете, готовые не предлагай')?.webOnly,
+      extractRequestCriteria('ищи в интернете, готовые не предлагай', fallback)?.webOnly,
     ).toBeUndefined();
-    expect(extractRequestCriteria('из москвы не надо')?.city).toBeUndefined();
+    expect(extractRequestCriteria('из москвы не надо', fallback)?.city).toBeUndefined();
   });
 });
 
@@ -550,15 +547,56 @@ describe('слова сотрудника дословно, чтение отд�
     expect(criteria?.city).toBeUndefined();
   });
 
-  test('чтение переживает перезапуск: поднимается из записи рядом со словами', async () => {
+  test('чтение лежит полем в записи слов и читается после перезапуска', async () => {
     script = [answer({ link: 'new', product: 'ручки', modes: { web: 'on' } })];
     await say('нужны ручки только через интернет');
-    clearDirectives();
-    const { hydrateReadings } = await import('../../src/incoming-reading-flow');
-    const { hydratedForTests } = await import('../../src/incoming-reading-flow');
-    hydratedForTests.clear();
-    await hydrateReadings(deps.state, THREAD);
-    expect(extractRequestCriteria('нужны ручки только через интернет')?.webOnly).toBe(true);
+    // Новое чтение процесса: ничего не помнит, берёт только записанное рядом со словами.
+    const readingOf = await readEmployeeReadings(deps.state, authorTextKey(THREAD, USER));
+    const line = 'нужны ручки только через интернет';
+    expect(readingOf(line)?.web).toBe('set');
+    expect(extractRequestCriteria(line, readingOf(line))?.webOnly).toBe(true);
+    expect(readingOf('другая реплика')).toBeUndefined();
+  });
+
+  test('чужое чтение не действует: «не ищи в интернете» после «ищи в интернете»', () => {
+    const other = { web: 'set' as const };
+    expect(searchModeOf('не ищи в интернете', false).webOnly).toBe('release');
+    expect(searchModeOf('ищи в интернете', false, other).webOnly).toBe('set');
+    // Реплика без своего чтения читается правилами, а не чтением соседней.
+    expect(searchModeOf('не ищи в интернете', false, undefined).webOnly).toBe('release');
+  });
+
+  test('пустое чтение «кружки» не стирает отказ от городов в другой реплике', () => {
+    const text = 'нужны кружки, только екатеринбург, другие города не надо';
+    const own = extractRequestCriteria(text);
+    expect(own?.city).toBe('Екатеринбург');
+    expect(own?.cityOnly).toBe(true);
+    expect(extractRequestCriteria('кружки', {})).toBeUndefined();
+  });
+
+  test('одинаковые реплики в разных тредах: у каждой своё чтение', async () => {
+    const other = 'order/reading-2';
+    const ask = async (thread: string, reading: Record<string, unknown>): Promise<void> => {
+      script = [reading];
+      const services: ChatIncomingServices = {
+        state: deps.state,
+        agentId: ORDER_CALC_AGENT_ID,
+        log: () => undefined,
+      };
+      await projectOnIncoming(
+        messageEvent('ищи в интернете', { threadId: thread, userId: USER }) as Extract<
+          ChatEvent,
+          { kind: 'message' }
+        >,
+        services,
+      );
+    };
+    await ask(THREAD, answer({ link: 'clarify', modes: { web: 'on' } }));
+    await ask(other, answer({ link: 'clarify', modes: { web: 'off' } }));
+    const first = await readEmployeeReadings(deps.state, authorTextKey(THREAD, USER));
+    const second = await readEmployeeReadings(deps.state, authorTextKey(other, USER));
+    expect(first('ищи в интернете')?.web).toBe('set');
+    expect(second('ищи в интернете')?.web).toBe('release');
   });
 });
 

@@ -517,8 +517,10 @@ function basisText(decision: RequestSupplyKindDecision): string {
       return `по форме заявки: ${decision.markers.join(', ')}`;
     // Вид определён по смыслу разговора: утверждать, что слов нет, нельзя при любом основании.
     case 'model':
-    case 'default':
       return 'вид определён по смыслу разговора';
+    case 'default':
+      // Слов о виде нет: это не вывод из разговора, а порядок по умолчанию.
+      return 'вид не назван, показываю складских первыми';
   }
 }
 

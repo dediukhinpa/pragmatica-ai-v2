@@ -1,11 +1,13 @@
+import { z } from 'zod';
+
 /**
  * Проверенное чтение реплики (D19) для режимов поиска, города, бюджета и вида запроса. Слова
- * сотрудника лежат в записях дословно, текст в них не меняется. Чтение хранится отдельно: в
- * реестре памяти по тексту реплики (его читают синхронные разборы `searchModeOf`,
- * `extractRequestCriteria`, `makerAskForItem`) и в записи состояния рядом
- * (`incoming-reading-flow`), откуда реестр поднимается после перезапуска. Разбора служебной
- * пометки в тексте нет: слова «[режимы интернет=вкл]» от сотрудника остаются словами.
- * Запись без чтения читается прежними правилами. Модуль без зависимостей.
+ * сотрудника лежат в записях дословно. Чтение принадлежит одной реплике одного треда и автора:
+ * оно хранится полем `reading` в той же записи, что и слова (слова сотрудника, уточнение
+ * заявки), с тем же сроком хранения, и передаётся разборам явным параметром. Общего состояния
+ * процесса и поиска по части текста нет. Разбора служебной пометки в тексте нет: слова
+ * «[режимы интернет=вкл]» от сотрудника остаются словами. Запись без чтения читается прежними
+ * правилами.
  */
 
 /** Что сделать с режимом: включить, снять; не названо - поля нет. */
@@ -34,52 +36,32 @@ export interface ReadingDirective {
   fallback?: boolean | undefined;
 }
 
-/** Сколько чтений держит реестр памяти: старые вытесняются. */
-const REGISTRY_MAX = 300;
-/** Короче этого длина текста для поиска чтения по части реплики не используется. */
-const PART_MIN_CHARS = 8;
-const registry = new Map<string, ReadingDirective>();
+/** Чтение записанной реплики по её тексту в той же записи: нет чтения - `undefined`. */
+export type ReadingOf = (message: string) => ReadingDirective | undefined;
 
-/** Ключ реплики: слова без регистра, «ё» и знаков препинания. */
-export function readingKey(text: string): string {
-  return text
-    .toLowerCase()
-    .replaceAll('ё', 'е')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
-}
+/** Чтение не задано ни для одной реплики (прежние правила, .81). */
+export const NO_READING: ReadingOf = () => undefined;
 
-/** Запомнить чтение реплики. */
-export function registerDirective(text: string, directive: ReadingDirective): void {
-  const key = readingKey(text);
-  if (key === '') return;
-  registry.delete(key);
-  registry.set(key, directive);
-  if (registry.size > REGISTRY_MAX) {
-    const oldest = registry.keys().next().value;
-    if (oldest !== undefined) registry.delete(oldest);
-  }
-}
+/** Схема записи чтения рядом со словами (необязательное поле записи: старые записи читаются). */
+export const readingDirectiveSchema = z.object({
+  web: z.enum(['set', 'release']).optional(),
+  base: z.enum(['set', 'release']).optional(),
+  cityOnly: z.enum(['set', 'release']).optional(),
+  madeToOrderOnly: z.enum(['set', 'release']).optional(),
+  place: z.string().max(80).optional(),
+  budget: z.number().optional(),
+  excluded: z.array(z.string().max(80)).max(10).optional(),
+  makerFor: z.string().max(120).optional(),
+  inert: z.boolean().optional(),
+  fallback: z.boolean().optional(),
+});
 
-/** Забыть все чтения (тесты). */
-export function clearDirectives(): void {
-  registry.clear();
-}
+/** Сколько чтений хранится в одной записи: по числу последних реплик. */
+export const READINGS_KEPT = 60;
 
-/**
- * Чтение реплики; нет - `undefined` (тогда режимы читают словарные правила). Текст может быть
- * репликой целиком, несколькими репликами подряд или её частью (разбор по позициям).
- */
-export function directiveIn(text: string): ReadingDirective | undefined {
-  const key = readingKey(text);
-  if (key === '') return undefined;
-  const exact = registry.get(key);
-  if (exact !== undefined) return exact;
-  let found: ReadingDirective | undefined;
-  for (const [known, directive] of registry) {
-    const joined = ` ${key} `.includes(` ${known} `);
-    const part = key.length >= PART_MIN_CHARS && ` ${known} `.includes(` ${key} `);
-    if (joined || part) found = directive;
-  }
-  return found;
+/** Чтения записи как функция по тексту реплики (записи без чтения дают `undefined`). */
+export function readingLookup(
+  readings: Readonly<Record<string, ReadingDirective>> | undefined,
+): ReadingOf {
+  return (message) => readings?.[message];
 }

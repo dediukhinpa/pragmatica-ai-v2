@@ -3,6 +3,13 @@ import { appendEmployeeText, normalizeEmployeeText } from '../../kit/domain/empl
 import { recordTurnCaptions, turnCaptionSource } from '../../turn-captions';
 import type { WorkflowStateStore } from '@business-ai/core';
 import { readState, writeState } from '@business-ai/core';
+import {
+  READINGS_KEPT,
+  readingDirectiveSchema,
+  readingLookup,
+  type ReadingDirective,
+  type ReadingOf,
+} from '../../reading-directive';
 
 /**
  * Текст сообщений сотрудника по треду агента «Подготовка документов». По нему код решает, что
@@ -18,7 +25,12 @@ export const EMPLOYEE_TEXT_NAMESPACE = 'documents:employee-text';
 const EMPLOYEE_TEXT_MAX_CHARS = 40_000;
 
 /** `lastAt` - время последней реплики, записанной хуком входящих (старые записи его не имеют). */
-const employeeTextSchema = z.object({ text: z.string(), lastAt: z.string().optional() });
+const employeeTextSchema = z.object({
+  text: z.string(),
+  lastAt: z.string().optional(),
+  /** D19: проверенное чтение реплик (ключ - строка текста); у старых записей поля нет. */
+  readings: z.record(z.string(), readingDirectiveSchema).optional(),
+});
 
 /** Параметры записи сообщения. */
 export interface NoteEmployeeOptions {
@@ -26,6 +38,8 @@ export interface NoteEmployeeOptions {
   at?: Date | undefined;
   /** Подпись хода, который был раньше последней реплики: встаёт перед ней, а не после. */
   beforeLast?: boolean | undefined;
+  /** Проверенное чтение этой реплики: пишется в той же записи рядом со словами. */
+  reading?: ReadingDirective | undefined;
 }
 
 /** Запомнить сообщение сотрудника в треде. Пустой текст и отсутствие хранилища - без записи. */
@@ -43,11 +57,35 @@ export async function noteEmployeeMessage(
     options.beforeLast === true
       ? insertBeforeLast(knownText, text)
       : appendEmployeeText(knownText, text, EMPLOYEE_TEXT_MAX_CHARS);
-  if (next === knownText && lastAt === known?.lastAt) return;
+  const readings = readingsAfter(known?.readings, text, options.reading);
+  if (next === knownText && lastAt === known?.lastAt && readings === known?.readings) return;
   await writeState(state, EMPLOYEE_TEXT_NAMESPACE, threadId, {
     text: next,
     ...(lastAt === undefined ? {} : { lastAt }),
+    ...(readings === undefined ? {} : { readings }),
   });
+}
+
+/** Чтения записи с новым чтением реплики; без нового - те же. Хранятся последние реплики. */
+function readingsAfter(
+  known: Record<string, ReadingDirective> | undefined,
+  text: string,
+  reading: ReadingDirective | undefined,
+): Record<string, ReadingDirective> | undefined {
+  if (reading === undefined) return known;
+  const key = normalizeEmployeeText(text);
+  const rest = Object.entries(known ?? {}).filter(([line]) => line !== key);
+  return Object.fromEntries([...rest, [key, reading]].slice(-READINGS_KEPT));
+}
+
+/** Чтение реплик записи этого треда (или автора): по строке текста; старые записи - пусто. */
+export async function readEmployeeReadings(
+  state: WorkflowStateStore | undefined,
+  threadId: string | undefined,
+): Promise<ReadingOf> {
+  if (state === undefined || threadId === undefined) return readingLookup(undefined);
+  const stored = await readState(state, EMPLOYEE_TEXT_NAMESPACE, threadId, employeeTextSchema);
+  return readingLookup(stored?.readings);
 }
 
 /** Более позднее из записанного времени реплики и нового (подпись времени не двигает). */

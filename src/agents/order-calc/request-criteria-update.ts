@@ -13,7 +13,7 @@ import {
   type CandidateAccuracy,
 } from '../../request-criteria';
 import type { OrderCalcDeps } from './deps';
-import { loadClarifications } from './request-clarifications';
+import { loadClarificationReadings, loadClarifications } from './request-clarifications';
 
 /**
  * Критерии заявки с уточнениями сотрудника (ревью 18.12, п.7): «нет, не дороже 800 руб» после
@@ -54,14 +54,15 @@ export async function withClarifiedCriteria(
 ): Promise<PurchaseRequest> {
   const clarifications = await loadClarifications(deps, request.id);
   if (clarifications.length === 0) return request;
+  const readingOf = await loadClarificationReadings(deps, request.id);
   const names = request.items.map((item) => item.name);
   const items = request.items.map((item) => {
     let criteria = item.criteria;
     for (const text of clarifications) {
       const found =
         names.length === 1
-          ? extractRequestCriteria(text)
-          : criteriaForItem(item.name, names, [text]);
+          ? extractRequestCriteria(text, readingOf(text))
+          : criteriaForItem(item.name, names, [text], readingOf);
       // «нет, до 800» без валюты: бюджет уже есть у заявки, реплика - его уточнение. При
       // нескольких позициях: если реплика называет позицию - её; иначе позиция с бюджетом
       // (единственная или все, у кого он есть: «нет, до 800» к позиции без бюджета не относится).

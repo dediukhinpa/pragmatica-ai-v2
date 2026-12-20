@@ -9,7 +9,7 @@
  * - `webOnly`: искать только в интернете; снимает просьба искать в базе или в базе и интернете.
  * Просто названный город («найди ... в Екатеринбурге») режим города НЕ включает.
  */
-import { directiveIn, type ReadingDirective } from './reading-directive';
+import type { ReadingDirective } from './reading-directive';
 import { parsePlaceRequest } from './ru-places';
 
 /** Что делает реплика с режимом: включает, снимает или не трогает (`undefined`). */
@@ -311,11 +311,14 @@ function baseRequested(norm: string, text: string): boolean {
  * Режимы поиска из реплики. `cityNamed` - справочник нашёл в реплике город (решает вызывающий:
  * так модуль не зависит от разбора критериев). Пустой результат - режимы не названы.
  */
-export function searchModeOf(text: string, cityNamed: boolean): SearchMode {
+export function searchModeOf(
+  text: string,
+  cityNamed: boolean,
+  directive?: ReadingDirective,
+): SearchMode {
   const norm = normalized(text);
   if (norm === '') return {};
   // D19: реплику прочитала модель, ответ проверен кодом: слова правил здесь не решают.
-  const directive = directiveIn(text);
   if (directive?.inert === true) return {};
   if (directive !== undefined && directive.fallback !== true) {
     return modeFromDirective(directive, text);
