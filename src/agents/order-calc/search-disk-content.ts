@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { defineTool, findExternalQueryRisks } from '@business-ai/core';
 import { normalizeSupplierName } from '../../kit/domain/shortlist';
 import { withDiskFileIds } from '../../disk-file-tool';
-import { isSecretFilePath, normalizeFileText } from '../../secret-file-guard';
+import { isSecretFilePath, isServiceFilePath, normalizeFileText } from '../../secret-file-guard';
 import type { OrderCalcDeps } from './deps';
 import { DEFAULT_DISK_LABEL, queryStems } from './find-supplier-files';
 import { isCatalogGroupFolder } from '../prices/disk-sync-supplier';
@@ -135,7 +135,7 @@ async function pathMatches(
   const need = Math.max(1, Math.ceil(stems.length / 2));
   return entries
     .map((entry) => entry.path)
-    .filter((path) => !isSecretFilePath(path))
+    .filter((path) => !isSecretFilePath(path) && !isServiceFilePath(path))
     .map((path) => {
       const folded = normalizeFileText(path).replaceAll('ъ', 'ь');
       return { path, hits: stems.filter((stem) => folded.includes(stem)).length };
@@ -164,6 +164,7 @@ export async function searchDiskContentOn(deps: OrderCalcDeps, input: Input): Pr
   const picked: Array<{ path: string; snippet: string }> = [];
   for (const hit of hits) {
     if (seen.has(hit.documentId) || isSecretFilePath(hit.documentId)) continue;
+    if (isServiceFilePath(hit.documentId)) continue;
     if (!FILE_EXTENSION.test(hit.documentId)) continue;
     seen.add(hit.documentId);
     picked.push({ path: hit.documentId, snippet: hit.snippet });
