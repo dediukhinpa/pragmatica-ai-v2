@@ -378,7 +378,8 @@ export function accuracyKeyOf(
 
 /** Минимальная полоса точности ключа: вид не тот не даёт полосы выше `band` (D17). */
 export function capPrecisionKey(key: number, band: number): number {
-  return Math.max(key, band * PRECISION_BAND_STEP);
+  // Поднятый в более низкую полосу встаёт в её конец: тонкий ключ родной полосы к нему не относится.
+  return key < band * PRECISION_BAND_STEP ? (band + 1) * PRECISION_BAND_STEP - 1 : key;
 }
 
 /** Тонкий ключ точности внутри полосы: ранг по критериям и расхождение объёма. */
