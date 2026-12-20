@@ -1,0 +1,23 @@
+--- src/adapters/memory/repositories.owned.ts
++++ src/adapters/memory/repositories.owned.ts
+@@ -514,6 +514,20 @@
+       .slice(0, limit);
+   }
+ 
++  async searchProductsBySourcePath(query: string, limit: number): Promise<PriceItem[]> {
++    const tokens = rankedSearchTokens(query);
++    if (tokens.length === 0) return [];
++    const found: PriceItem[] = [];
++    for (const items of this.bySupplier.values()) {
++      for (const item of items) {
++        const path = item.sourceFile;
++        if (path === undefined || path === '') continue;
++        if (tokens.every((token) => wordStartMatches(token, path))) found.push({ ...item });
++      }
++    }
++    return found.slice(0, limit);
++  }
++
+   async listBySku(sku: string, limit: number): Promise<PriceItem[]> {
+     const wanted = normalizeSku(sku);
+     if (wanted === '') return [];

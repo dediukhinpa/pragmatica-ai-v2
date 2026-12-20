@@ -288,3 +288,38 @@ export function priceSourceRank(sourceFile: string | undefined | null): number {
     ? DISK_SOURCE_RANK
     : OTHER_SOURCE_RANK;
 }
+
+/** Доля слов запроса, названных в пути файла-источника (папки, имя файла): не меньше половины. */
+export const PATH_MATCH_MIN_SHARE = 0.5;
+/** Слово запроса короче этого (знаков) в пути ищется только как целое начало слова. */
+export const PATH_TOKEN_MIN_LENGTH = 4;
+
+/** Слова пути файла: нижний регистр, без «ё», по небуквенным разделителям. */
+export function pathWordsOf(path: string): string[] {
+  return path
+    .toLowerCase()
+    .replaceAll('ё', 'е')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word !== '');
+}
+
+/** Сколько слов запроса нужно найти в пути: половина, не меньше одного. */
+export function pathMatchNeeded(tokenCount: number): number {
+  return Math.max(1, Math.ceil(tokenCount * PATH_MATCH_MIN_SHARE));
+}
+
+/**
+ * Путь файла-источника называет слова запроса (R27): слово запроса - начало слова пути
+ * («обвес» и «обвесы» находят папку «Паракорды обвесы»). Нужно не меньше половины слов запроса,
+ * слова-просьбы («нужны») остаются без пары.
+ */
+export function pathMatchesTokens(tokens: readonly string[], path: string): boolean {
+  if (tokens.length === 0) return false;
+  const words = pathWordsOf(path);
+  const matched = tokens.filter(
+    (token) =>
+      Array.from(token).length >= PATH_TOKEN_MIN_LENGTH &&
+      words.some((word) => word.startsWith(token)),
+  ).length;
+  return matched >= pathMatchNeeded(tokens.length);
+}

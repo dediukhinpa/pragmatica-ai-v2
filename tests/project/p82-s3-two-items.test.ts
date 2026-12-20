@@ -31,7 +31,8 @@ describe('R10: «X и Y» - два товара, перефразировки', 
   });
 
   test('строка с прилагательным остаётся «похожей» с подписью, не удаляется', () => {
-    const rows = [{ grade: 'exact' as const, row: { productName: 'Магнитная рамка' }, reason: undefined }];
+    const row = { productName: 'Магнитная рамка' };
+    const rows = [{ grade: 'exact' as const, row, reason: undefined }];
     const [kept] = withSubjectChecked('магниты', rows);
     expect(kept?.grade).toBe('analog');
   });

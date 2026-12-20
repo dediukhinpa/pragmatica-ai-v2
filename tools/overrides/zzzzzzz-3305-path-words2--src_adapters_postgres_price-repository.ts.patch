@@ -1,0 +1,39 @@
+--- src/adapters/postgres/price-repository.ts
++++ src/adapters/postgres/price-repository.ts
+@@ -1,5 +1,5 @@
+ import { createHash } from 'node:crypto';
+-import { MIN_STEM_WORD_LENGTH, WORD_START_SEPARATORS, productSearchTokens, rankedSearchTokens, DISK_PRICE_SOURCE_PREFIX, DISK_SOURCE_RANK, OTHER_SOURCE_RANK, wordStartPattern } from '../../domain/product-search';
++import { PATH_TOKEN_MIN_LENGTH, pathMatchNeeded, MIN_STEM_WORD_LENGTH, WORD_START_SEPARATORS, productSearchTokens, rankedSearchTokens, DISK_PRICE_SOURCE_PREFIX, DISK_SOURCE_RANK, OTHER_SOURCE_RANK, wordStartPattern } from '../../domain/product-search';
+ import { NewerPriceVersionError, PriceBaseChangedError } from '../../domain/errors.owned';
+ import { fileImportKeyPrefix, planSourceReplacement } from '../../domain/price-file-stream';
+ import { priceItemKey, normalizeSku, normalizeProductName } from '../../domain/price-diff';
+@@ -975,16 +975,21 @@
+     const tokens = rankedSearchTokens(query);
+     if (tokens.length === 0) return [];
+     const params: PgParam[] = [];
+-    // Путь файла - как текст с единым пробелом между словами; начало слова, как в `wordStartShare`.
+-    const conditions = tokens.map((token) => {
+-      params.push(wordStartPattern(token));
+-      return `(' ' || regexp_replace(replace(lower(source_file), 'ё', 'е'), ` +
+-        `'${WORD_START_SEPARATORS}', ' ', 'g') || ' ') ~ $${params.length}::text`;
+-    });
+-    params.push(limit);
++    // Путь файла - текст с единым пробелом между словами; слово запроса - начало слова пути.
++    const spaced = `(' ' || regexp_replace(replace(lower(source_file), 'ё', 'е'), ` +
++      `'${WORD_START_SEPARATORS}', ' ', 'g'))`;
++    const hits = tokens
++      .filter((token) => Array.from(token).length >= PATH_TOKEN_MIN_LENGTH)
++      .map((token) => {
++        params.push(` ${token}`);
++        return `(position($${params.length}::text in ${spaced}) > 0)::int`;
++      });
++    if (hits.length === 0) return [];
++    params.push(pathMatchNeeded(tokens.length), limit);
++    const needed = `$${params.length - 1}::int`;
+     const rows = await this.db.query(
+       `SELECT ${SELECT_COLUMNS} FROM price_items
+-       WHERE source_file IS NOT NULL AND ${conditions.join(' AND ')}
++       WHERE source_file IS NOT NULL AND (${hits.join(' + ')}) >= ${needed}
+        ORDER BY id LIMIT $${params.length}::int`,
+       params,
+     );
