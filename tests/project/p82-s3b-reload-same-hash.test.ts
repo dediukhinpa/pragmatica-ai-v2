@@ -68,7 +68,7 @@ describe('R35: повторная загрузка файла с прежним 
     }
   });
 
-  test('тот же вызов дважды подряд (тот же прайс до записи): второй - повтор, не запись', async () => {
+  test('тот же вызов дважды подряд: второй - повтор, не запись', async () => {
     const read = await normalizePriceTable.execute(
       normalizePriceTable.inputSchema.parse(readInput),
       deps,
