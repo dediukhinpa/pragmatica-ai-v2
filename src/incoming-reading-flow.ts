@@ -8,6 +8,7 @@ import type { WorkflowStateStore } from '@business-ai/core';
 import { isServiceRequestText } from './agents/order-calc/digest-switch';
 import { activeRequestId } from './agents/order-calc/active-request';
 import type { OrderCalcDeps } from './agents/order-calc/deps';
+import { loadProposal } from './agents/order-calc/state';
 import { directiveOfReading, validateReading, type IncomingReading } from './incoming-reading';
 import { authorTextKey } from './request-intake-grounding';
 import type { ReadingDirective } from './reading-directive';
@@ -55,12 +56,18 @@ export async function readIncoming(
     const request =
       requestId === null || deps === undefined ? null : await deps.requests.get(requestId);
     // Чужая заявка модели не передаётся: для автора без своей заявки текущей нет.
+    // Список показан, если по заявке есть сохранённый шорт-лист.
+    const listShown =
+      !otherAuthors && deps !== undefined && requestId !== null
+        ? (await loadProposal(deps, requestId)) !== null
+        : false;
     const items = otherAuthors ? [] : (request?.items ?? []).map((item) => item.name);
     const input: ReadingInput = {
       text,
       currentSubject: otherAuthors ? null : (items[0] ?? board.current?.subject.label ?? null),
       currentItems: items,
       parked: board.parked.map((task) => task.subject.label),
+      listShown,
     };
     const raw = await reader.read(input);
     if (raw === null) return { fallback: true };
@@ -69,6 +76,7 @@ export async function readIncoming(
       board,
       requestItems: items,
       otherAuthorsCurrent: otherAuthors,
+      listShown,
     });
     if (reading === null) return { fallback: true };
     log(INCOMING_READING_CHECK_EVENT, { link: reading.link, rejected: reading.rejected.length });

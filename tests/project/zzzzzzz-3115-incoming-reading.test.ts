@@ -730,3 +730,43 @@ describe('вопрос о показанном списке без модели 
     expect(asksAboutShownList('они все присылают образцы?')).toBe(true);
   });
 });
+
+describe('показанный список: вопрос о нём не меняет условий', () => {
+  const shown = { board: emptyBoard(), listShown: true };
+  const ask = (text: string, patch: Record<string, unknown>) =>
+    validateReading(answer(patch), { text, ...shown });
+
+  test('ссылка на показанных при listShown даёт list_question и снимает поля', () => {
+    const city = ask('А кто из них в Томске?', { city: 'Томск', modes: { cityOnly: 'on' } });
+    expect(city?.link).toBe('list_question');
+    expect(city?.city).toBeNull();
+    expect(city?.modes.cityOnly).toBe('keep');
+    expect(ask('Какой из этих дешевле всех?', { link: 'action' })?.link).toBe('list_question');
+    expect(ask('Сколько у второго минимальный заказ?', {})?.link).toBe('list_question');
+  });
+
+  test('просьба в форме вопроса без ссылки на показанных остаётся уточнением', () => {
+    const wish = ask('А можно только из Томска?', {
+      city: 'Томск',
+      modes: { cityOnly: 'on' },
+    });
+    expect(wish?.link).toBe('clarify');
+    expect(wish?.city).toBe('Томск');
+  });
+
+  test('без показанного списка вопрос читается как обычно', () => {
+    const none = validateReading(answer({ city: 'Томск' }), {
+      text: 'А кто из них в Томске?',
+      board: emptyBoard(),
+    });
+    expect(none?.link).toBe('clarify');
+  });
+
+  test('«Покажи ещё 10» и «800» - не уточнение и не новый подбор', () => {
+    expect(ask('Покажи ещё 10', {})?.link).toBe('action');
+    expect(ask('800', {})?.link).toBe('action');
+    expect(ask('800', { budget: 800, budgetBasis: 'per_item' })?.link).toBe('action');
+    // Уточнение без своего поля, но не листание, остаётся уточнением.
+    expect(ask('лучше красные', {})?.link).toBe('clarify');
+  });
+});
