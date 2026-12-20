@@ -49,7 +49,7 @@ async function clarified(requestId: string) {
 
 async function blockText(): Promise<string> {
   const blocks = await projectStateBlock(THREAD, ORDER_CALC_AGENT_ID);
-  return (blocks ?? []).map((block) => block.text).join('\n');
+  return [blocks ?? []].flat().map((block) => block.text).join('\n');
 }
 
 beforeEach(async () => {
@@ -205,5 +205,53 @@ describe('перефразировки: отказ от других регио�
     expect((await board()).parked).toEqual([]);
     expect((await clarified(requestId)).items[0]?.criteria?.maxPrice).toBe(800);
     expect(await blockText()).toContain(`requestId: ${requestId}`);
+  });
+});
+
+describe('слова поиска не съедают товары сувенирки (точные формы, не маски)', () => {
+  test('нашивки, городки, сетки, сайтбуки, областные и местные товары остаются предметом', async () => {
+    const { subjectOf } = await import('../../src/task-switch');
+    for (const text of [
+      'нужны нашивки',
+      'городки деревянные',
+      'нужны сетки для мячей',
+      'нужны региональные сувениры',
+      'нужны местные сувениры',
+      'нужны любопытные игрушки',
+      'нужны яндексовые кружки',
+      'нужны сайдбокс органайзеры',
+    ]) {
+      expect(subjectOf(text)).not.toBeNull();
+    }
+    expect(subjectOf('городки деревянные')?.label).toContain('городки');
+    expect(subjectOf('нужны нашивки')?.label).toContain('нашивки');
+  });
+});
+
+describe('отрицание и вопрос не включают «только интернет»', () => {
+  const NOT_SET = [
+    'не ищи в интернете',
+    'не надо из интернета',
+    'интернета не надо',
+    'ищи без интернета',
+    'зачем ты ищешь в интернете?',
+    'ты ищешь в интернете?',
+    'нужны кружки с логотипом яндекса',
+    'найди кружки с логотипом яндекса',
+    'нужны интернет-магазины кружек',
+  ];
+  for (const phrase of NOT_SET) {
+    test(phrase, async () => {
+      const { searchModeOf } = await import('../../src/search-mode');
+      expect(searchModeOf(phrase, false).webOnly).not.toBe('set');
+    });
+  }
+
+  test('«не ищи в интернете» снимает прежний режим, «не в базе, а в интернете» включает', async () => {
+    const { searchModeOf } = await import('../../src/search-mode');
+    expect(searchModeOf('не ищи в интернете', false).webOnly).toBe('release');
+    expect(searchModeOf('ищи не в базе, а в интернете', false).webOnly).toBe('set');
+    expect(searchModeOf('можешь поискать в интернете?', false).webOnly).toBe('set');
+    expect(searchModeOf('ищи в гугле', false).webOnly).toBe('set');
   });
 });

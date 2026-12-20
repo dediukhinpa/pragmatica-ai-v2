@@ -124,7 +124,8 @@ function wordsOf(text: string): string[] {
 function stemsOf(name: string): string[] {
   return wordsOf(name)
     .filter((word) => word.length >= STEM_MIN_WORD)
-    .map((word) => word.slice(0, STEM_LENGTH));
+    // Пятибуквенное слово теряет последнюю букву: «ручка» находит «ручки», «сумка» - «сумки».
+    .map((word) => word.slice(0, Math.min(STEM_LENGTH, Math.max(STEM_MIN_WORD, word.length - 1))));
 }
 
 /**

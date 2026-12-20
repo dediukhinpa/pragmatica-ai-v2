@@ -40,8 +40,9 @@ describe('агент заказов: вазы -> вязаные -> возвра�
   test('новая задача отключает прежнюю заявку, возврат включает её обратно', async () => {
     const store = new MemoryWorkflowStateStore();
     const deps = ordersOf(store, { 'req-vase': 'Вазы фарфоровые' });
-    const say = (text: string, minute: number): Promise<void> =>
-      noteTaskSwitch(store, deps, 'order-calc', THREAD, text, at(minute));
+    const say = async (text: string, minute: number): Promise<void> => {
+      await noteTaskSwitch(store, deps, 'order-calc', THREAD, text, at(minute));
+    };
 
     await say('нужны вазы фарфоровые', 0);
     await setActive(store, 'req-vase');
@@ -73,8 +74,9 @@ describe('агент заказов: вазы -> вязаные -> возвра�
 describe('агент сайта и прочие', () => {
   test('сайт: книга по шаблону -> чайные пары, слова бота не предмет', async () => {
     const store = new MemoryWorkflowStateStore();
-    const say = (text: string, minute: number): Promise<void> =>
-      noteTaskSwitch(store, undefined, 'site-export', THREAD, text, at(minute));
+    const say = async (text: string, minute: number): Promise<void> => {
+      await noteTaskSwitch(store, undefined, 'site-export', THREAD, text, at(minute));
+    };
     await say('заполни книгу по шаблону CHOKODELIKA', 0);
     await say('теперь чайные пары', 1);
     const [block] = await taskSwitchBlocks(store, 'site-export', THREAD, at(2));
