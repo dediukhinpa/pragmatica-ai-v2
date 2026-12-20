@@ -90,6 +90,7 @@ import {
   namesDefinition,
   probeRootOf,
   rareDefinitions,
+  sameRowsFirst,
   withSubjectChecked,
   type CardFit,
 } from '../../product-phrase';
@@ -1775,7 +1776,9 @@ export const knowledgeSearch = {
               return {
                 position: found.query,
                 ...(requirements === undefined ? {} : { requirements }),
-                rows: rowsToCheck(found.priceSearch),
+                // Свои строки (предмет позиции - предмет строки) идут первыми: предел названий и
+                // вызовов не тратится на «с лентой» и названия коллекций.
+                rows: sameRowsFirst(found.query, rowsToCheck(found.priceSearch)),
               };
             }),
           ),
