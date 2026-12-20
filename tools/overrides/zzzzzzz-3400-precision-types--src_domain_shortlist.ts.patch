@@ -1,0 +1,13 @@
+--- src/domain/shortlist.ts
++++ src/domain/shortlist.ts
+@@ -929,8 +929,8 @@
+   const active = all.filter((group) => group.status !== 'inactive');
+   const entryOf = new Map(active.map((group) => [group.supplierId, toEntry(group)]));
+   const accuracyKeyOfGroup = (group: Group): number => {
+-    const entry = entryOf.get(group.supplierId);
+-    return entry === undefined ? accuracyKeyOf(group) : accuracyKeyOf(entry);
++    // Ключ считается по строке показа, а не по группе: у группы источники - множество, а не список.
++    return accuracyKeyOf(entryOf.get(group.supplierId) ?? toEntry(group));
+   };
+   const tierOf = (group: Group): number => {
+     const entry = entryOf.get(group.supplierId);
