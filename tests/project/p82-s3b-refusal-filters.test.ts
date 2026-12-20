@@ -123,7 +123,7 @@ describe('R16: отказ от других регионов (S1, шаг 2)', ()
       expect(built.hiddenUnknown).toBe(1);
       expect(proposal.hiddenOther).toBe(2);
       const header = shortlistHeaderLines(proposal).join('\n');
-      expect(header).toContain('в других городах есть ещё 2');
+      expect(header).toContain('В других городах есть ещё 2');
       expect(header).toContain('покажи другие города');
     });
   }

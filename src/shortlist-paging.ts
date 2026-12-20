@@ -1007,7 +1007,9 @@ function hiddenNotesOf(proposal: ShortlistProposal): string[] {
     unknown: proposal.hiddenUnknown ?? 0,
   });
   const ready = madeToOrderLine(proposal.hiddenReady ?? 0);
-  return [...(other === undefined ? [] : [other]), ...(ready === undefined ? [] : [ready])];
+  // Строка стоит отдельно в шапке: с заглавной буквы.
+  const capital = (line: string): string => `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
+  return [other, ready].filter((line): line is string => line !== undefined).map(capital);
 }
 
 /** Сообщения страницы и текст карточек для истории модели (чужие тексты замаскированы). */

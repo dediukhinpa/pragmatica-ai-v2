@@ -310,7 +310,8 @@ function peersOf(entries: readonly ShortlistEntry[], contractSelection: boolean)
 
 /** Подпись полосы точности (D17): место строки в списке объяснено её же причиной (R33). */
 export const REASON_CRITERIA_DIFFER = 'по части критериев заявки расходится';
-export const REASON_CRITERIA_UNCHECKED = 'критерии заявки не проверены';
+// Цену это не оспаривает: речь о критериях заявки, которых в строке прайса нет.
+export const REASON_CRITERIA_UNCHECKED = 'часть критериев заявки в прайсе не указана';
 
 /**
  * Поставщик с критериями запроса, но не в первой полосе точности: причина называет, почему он

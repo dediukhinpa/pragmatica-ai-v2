@@ -81,7 +81,7 @@ describe('R33: правило порядка в шапке', () => {
     );
     expect(a).not.toContain('критери');
     expect(b).toContain('расходится');
-    expect(c).toContain('не проверены');
+    expect(c).toContain('в прайсе не указана');
   });
 });
 
