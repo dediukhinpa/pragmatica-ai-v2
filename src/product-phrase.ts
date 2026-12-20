@@ -783,6 +783,55 @@ function isNounFormOf(rest: string): boolean {
   );
 }
 
+/** Предлоги, после которых слово названия - дополнение к другому предмету («с лентой»). */
+const COMPLEMENT_PREPOSITIONS = new Set([
+  'с', 'со', 'на', 'в', 'во', 'из', 'без', 'под', 'для', 'по', 'от', 'к',
+]);
+/** Слово, написанное заглавными (не короче двух букв): название, а не предмет («ПИН»). */
+const CAPS_WORD = /^\p{Lu}{2,}$/u;
+/** Токены названия строки: кавычки и скобки, границы частей, слова. */
+const TITLE_TOKEN = /[«»"“”]|[:;]|[\p{L}\p{N}][\p{L}\p{N}-]*/gu;
+
+/**
+ * Слова названия строки, которые служат ДОПОЛНЕНИЕМ или названием, а не предметом: слово после
+ * предлога («с лентой», «на кольцах», «для бейджа»), в кавычках («Чайник "Шарм"»; скобки не
+ * берутся: «Огурец (подвес)» - предмет), заглавными среди обычных слов («Варежки ... ПИН»),
+ * если в той же части названия уже есть другой предмет. Часть названия начинается с его
+ * начала и после «:» или «;». Слово, у которого хотя бы одно вхождение - предмет, в результат
+ * не входит. Общее правило по роли слова, без списков слов и товаров.
+ */
+function complementWords(productName: string): Set<string> {
+  const complement = new Set<string>();
+  const subject = new Set<string>();
+  let quoted = false;
+  let earlier = 0;
+  let preposition = false;
+  for (const raw of productName.match(TITLE_TOKEN) ?? []) {
+    if (/^[«»"“”]$/u.test(raw)) {
+      // Прямая кавычка открывает и закрывает; парные - каждая своё.
+      quoted = raw === '"' ? !quoted : raw === '«' || raw === '“';
+      continue;
+    }
+    if (raw === ':' || raw === ';') {
+      earlier = 0;
+      preposition = false;
+      continue;
+    }
+    const word = wordsOf(raw).join(' ');
+    if (word === '' || /\d/u.test(word)) continue;
+    if (COMPLEMENT_PREPOSITIONS.has(word)) {
+      if (earlier > 0) preposition = true;
+      continue;
+    }
+    const named = CAPS_WORD.test(raw) && productName !== productName.toUpperCase();
+    const role = earlier > 0 && (preposition || quoted || named) ? complement : subject;
+    role.add(word);
+    if (Array.from(word).length >= 3) earlier += 1;
+  }
+  for (const word of subject) complement.delete(word);
+  return complement;
+}
+
 /**
  * Как слова строки прайса соотносятся с предметом позиции (заявка «подвесы», модель назвала
  * точными «Фонарь подвесной», «Подвеска на ёлку»). Сверяются словоформы существительного, а не
@@ -807,11 +856,17 @@ export function rowSubjectOf(position: string, productName: string): RowSubject 
   if (all.some((word) => Array.from(word).length > FUSED_WORD_MIN)) return { kind: 'unrelated' };
   const compounds = compoundFirstParts(productName);
   const group = categoryGroupOf(position);
+  const complements = complementWords(productName);
   for (const word of all) {
     for (const stem of heads) {
       if (!word.startsWith(stem)) continue;
       const rest = word.slice(stem.length);
       if (isNounFormOf(rest)) {
+        // Слово - дополнение или название («с лентой», «Чайник "Шарм"»): предмет строки другой.
+        if (complements.has(word)) {
+          close ??= word;
+          continue;
+        }
         // «Фильтр-пакеты» при «пакеты»: впереди другое существительное - изделие другое. Своё
         // слово позиции или слово её товарной группы («брелок-обвес») предмета не меняет.
         const first = compounds.get(word);
