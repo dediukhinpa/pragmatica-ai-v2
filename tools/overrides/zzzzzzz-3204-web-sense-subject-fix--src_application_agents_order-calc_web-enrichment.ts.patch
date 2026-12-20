@@ -1,0 +1,47 @@
+--- src/application/agents/order-calc/web-enrichment.ts
++++ src/application/agents/order-calc/web-enrichment.ts
+@@ -164,13 +164,15 @@
+       positionOfPrice(price, positions);
+     if (item === undefined || taken.has(item)) return [];
+     // R9: цена с сайта проходит ту же сверку предмета, что строка прайса. Другое существительное
+-    // с той же основой («подвеска» при «подвес») - не наш товар, цены нет; прилагательное вместо
+-    // предмета - только «похожий» товар с подписью.
++    // с той же основой («подвеска» при «подвес») и прилагательное вместо предмета - не «тот же
++    // товар», а похожий с подписью: в минимальную цену он не входит.
+     const subject = price.offer === undefined ? undefined : rowSubjectOf(item, price.offer);
+-    if (subject?.kind === 'close') return [];
+     taken.add(item);
+-    if (subject?.kind === 'adjective') {
+-      const gradeReason = `${ADJECTIVE_SUBJECT_MARK} «${subject.word}», предмет заявки не назван`;
++    if (subject?.kind === 'adjective' || subject?.kind === 'close') {
++      const gradeReason =
++        subject.kind === 'adjective'
++          ? `${ADJECTIVE_SUBJECT_MARK} «${subject.word}», предмет заявки не назван`
++          : `близкое слово «${subject.word}», а не предмет заявки`;
+       return [{ ...price, item, approximate: true as const, similar: true as const, gradeReason }];
+     }
+     return [{ ...price, item }];
+@@ -263,12 +265,22 @@
+       const next = `${result} ${extra}`;
+       if (externalQueryProblem(next) === null) result = next;
+     };
+-    if (!SOUVENIR_CONTEXT.test(result)) extend(SOUVENIR_CONTEXT_WORDS);
++    if (!SOUVENIR_CONTEXT.test(result) && isShortQuery(result)) extend(SOUVENIR_CONTEXT_WORDS);
+     if (city !== undefined && !result.toLowerCase().includes(cityStem(city))) extend(city);
+     return result;
+   });
+ }
+ 
++/** Служебные слова запроса, которые предмет не уточняют. */
++const QUERY_NOISE = new Set(['оптом', 'купить', 'цена', 'цены', 'заказать']);
++/** Короткий запрос (до трёх слов предмета) многозначен; длинный уже уточнён материалом и т. п. */
++const SHORT_QUERY_MAX_WORDS = 3;
++
++function isShortQuery(query: string): boolean {
++  const words = query.toLowerCase().split(/\s+/u).filter((word) => !QUERY_NOISE.has(word));
++  return words.length <= SHORT_QUERY_MAX_WORDS;
++}
++
+ function cityStem(city: string): string {
+   return city.toLowerCase().slice(0, CITY_STEM_CHARS);
+ }
