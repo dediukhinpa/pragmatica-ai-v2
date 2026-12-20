@@ -148,7 +148,8 @@ describe('R18: заголовок строки из файла-раздела', 
     const lines = entryLines(medium as ShortlistEntry, 0).join('\n');
     expect(lines).toContain('Поставщик: вероятно, Имя');
     expect(lines).toContain('Основание: в шапке файла');
-    expect(lines).toContain('Файл: Диск К/Раздел/прайс.xlsx');
+    expect(lines).toContain('Файл: прайс.xlsx');
+    expect(lines).not.toContain('Диск К/Раздел');
     const high = mergeCandidates(
       [
         source([
