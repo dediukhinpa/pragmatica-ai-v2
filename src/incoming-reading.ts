@@ -1,0 +1,303 @@
+/**
+ * Чтение реплики сотрудника (D19): смысл реплики читает модель, код проверяет каждое поле ответа
+ * и только проверенное применяет. Модуль чистый: схема ответа, проверки, пометка для записи слов
+ * и запасной путь. Словарных списков товаров тут нет; слова реплики нужны только для сверки
+ * цитат и чисел. Любое нарушение отбрасывает поле, а у «новая заявка» и «возврат» превращает
+ * реплику в продолжение: заявка, отложенная по ошибке, хуже лишнего уточнения.
+ */
+import { z } from 'zod';
+import { directiveText, FALLBACK_MARK, type ReadingDirective } from './reading-directive';
+import { parsePlaceRequest } from './ru-places';
+import { overlapCount, subjectOfProduct, type TaskBoard } from './task-switch';
+
+/** Связь реплики с заявкой. */
+export const READING_LINKS = ['clarify', 'new', 'return', 'list_question', 'other'] as const;
+export type ReadingLink = (typeof READING_LINKS)[number];
+/** Кого ищут. */
+export type ReadingMaker = 'maker' | 'any' | 'none';
+/** Что делать с режимом. */
+export type ReadingSetting = 'on' | 'off' | 'keep';
+/** Режимы поиска, которыми модель управляет. */
+export const READING_MODES = ['web', 'base', 'cityOnly', 'madeToOrderOnly'] as const;
+export type ReadingMode = (typeof READING_MODES)[number];
+
+/** Проверенное чтение реплики. */
+export interface IncomingReading {
+  link: ReadingLink;
+  /** Товар, названный в реплике (цитата), если есть. */
+  product: string | null;
+  /** Отложенная задача, к которой возвращаются (цитата); пусто - последняя отложенная. */
+  returnTo: string | null;
+  maker: ReadingMaker;
+  modes: Readonly<Record<ReadingMode, ReadingSetting>>;
+  /** Нужный город (подпись справочника). */
+  city: string | null;
+  /** Города, которые сотрудник исключил (подписи справочника). */
+  excludedCities: readonly string[];
+  /** Бюджет за единицу, ₽. */
+  budget: number | null;
+  quantity: number | null;
+  /** Подпись текущей заявки на момент чтения (ставит вызывающий код). */
+  currentLabel?: string | null;
+  /** Какие поля ответа отброшены проверкой (для журнала: только имена полей). */
+  rejected: readonly string[];
+}
+
+/** Ответ модели: сырой объект, поля проверяет код. */
+export const readingAnswerSchema = z.record(z.string(), z.unknown());
+
+/** Что код знает о заявке и доске треда: по этому проверяется ответ. */
+export interface ReadingContext {
+  text: string;
+  board: TaskBoard;
+}
+
+const KEEP_ALL: Readonly<Record<ReadingMode, ReadingSetting>> = {
+  web: 'keep',
+  base: 'keep',
+  cityOnly: 'keep',
+  madeToOrderOnly: 'keep',
+};
+
+/** Нормализация для сверки цитат: регистр, «ё», знаки - пробелы. */
+function flat(text: string): string {
+  const words = text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replaceAll('ё', 'е')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+  return ` ${words} `;
+}
+
+/** Цитата буквально есть в реплике (с точностью до регистра, «ё» и знаков). */
+export function quotedIn(quote: unknown, text: string): string | null {
+  if (typeof quote !== 'string') return null;
+  const trimmed = quote.trim();
+  if (trimmed === '' || trimmed.length > QUOTE_MAX_CHARS) return null;
+  const needle = flat(trimmed);
+  return needle.trim() !== '' && flat(text).includes(needle) ? trimmed : null;
+}
+/** Самая длинная цитата, знаков: длиннее - это пересказ, а не цитата. */
+const QUOTE_MAX_CHARS = 80;
+
+const UNITS: Readonly<Record<string, number>> = {
+  один: 1, одна: 1, одну: 1, два: 2, две: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7,
+  восемь: 8, девять: 9, десять: 10, одиннадцать: 11, двенадцать: 12, тринадцать: 13,
+  четырнадцать: 14, пятнадцать: 15, шестнадцать: 16, семнадцать: 17, восемнадцать: 18,
+  девятнадцать: 19, двадцать: 20, тридцать: 30, сорок: 40, пятьдесят: 50, шестьдесят: 60,
+  семьдесят: 70, восемьдесят: 80, девяносто: 90, сто: 100, двести: 200, триста: 300,
+  четыреста: 400, пятьсот: 500, шестьсот: 600, семьсот: 700, восемьсот: 800, девятьсот: 900,
+  полторы: 1.5,
+};
+/** Множители чисел: «тыс», «млн». */
+const THOUSAND_FACTOR = 1_000;
+const MILLION = 1_000_000;
+const THOUSAND = /^тыс(?:яча|ячи|яч|\.)?$|^тысяч\p{L}*$/u;
+
+/** Числа реплики после приведения: «1,5 тысяч», «800р», «1 200», «восемьсот», «две тысячи». */
+export function numbersIn(text: string): Set<number> {
+  const found = new Set<number>();
+  const norm = text.normalize('NFKC').toLowerCase().replaceAll('ё', 'е');
+  const digits = new RegExp(
+    String.raw`(\d{1,3}(?:[ \u00a0]\d{3})+|\d+)(?:[.,](\d+))?` +
+      String.raw`(?:\s*(тыс\p{L}*\.?|млн\p{L}*)|(к|k)(?![\p{L}\d]))?`,
+    'gu',
+  );
+  for (const match of norm.matchAll(digits)) {
+    const whole = (match[1] ?? '').replace(/[ \u00a0]/gu, '');
+    const value = Number(match[2] === undefined ? whole : `${whole}.${match[2]}`);
+    const long = match[3];
+    let factor = 1;
+    if (long !== undefined) factor = long.startsWith('млн') ? MILLION : THOUSAND_FACTOR;
+    else if (match[4] !== undefined) factor = THOUSAND_FACTOR;
+    if (Number.isFinite(value)) found.add(Math.round(value * factor * 100) / 100);
+  }
+  // Числа прописью: подряд идущие числительные собираются в одно число; разбор один.
+  const words = norm.split(/[^\p{L}]+/u).filter((word) => word !== '');
+  let total = 0;
+  let current = 0;
+  let open = false;
+  const flush = (): void => {
+    if (open) found.add(total + current);
+    total = 0;
+    current = 0;
+    open = false;
+  };
+  for (const word of words) {
+    const unit = UNITS[word];
+    if (unit !== undefined) {
+      current += unit;
+      open = true;
+    } else if (THOUSAND.test(word) && (open || total > 0)) {
+      total += (current === 0 ? 1 : current) * 1000;
+      current = 0;
+    } else flush();
+  }
+  flush();
+  return found;
+}
+
+/** Город из цитаты по справочнику ru-places (сокращения и падежи - тем же распознавателем). */
+function cityLabel(quote: unknown, text: string): string | null {
+  const quoted = quotedIn(quote, text);
+  if (quoted === null) return null;
+  const parsed = parsePlaceRequest(quoted);
+  return parsed.kind === 'target' && parsed.target.cities.length > 0 ? parsed.target.label : null;
+}
+
+function settingOf(value: unknown): ReadingSetting {
+  return value === 'on' || value === 'off' ? value : 'keep';
+}
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+
+/**
+ * Проверить ответ модели. `null` - ответ негоден целиком (нет связи с заявкой): идёт запасной
+ * путь. Иначе поля проверены, негодные отброшены и названы в `rejected`.
+ */
+export function validateReading(raw: unknown, context: ReadingContext): IncomingReading | null {
+  const answer = asRecord(raw);
+  const link = READING_LINKS.find((item) => item === answer['link']);
+  if (link === undefined) return null;
+  const { text, board } = context;
+  const rejected: string[] = [];
+  const reject = (field: string): void => {
+    rejected.push(field);
+  };
+
+  let product = quotedIn(answer['product'], text);
+  if (answer['product'] != null && product === null) reject('product');
+  let returnTo = quotedIn(answer['returnTo'], text);
+  if (answer['returnTo'] != null && returnTo === null) reject('returnTo');
+
+  // Любая оговорка снижает «новую заявку» до уточнения: ложная смена хуже лишнего вопроса.
+  let finalLink: ReadingLink = link;
+  if (link === 'new') {
+    const currentStems = board.current?.subject.stems ?? [];
+    const stems = product === null ? [] : subjectOfProduct(product).stems;
+    const sameAsCurrent = overlapCount(stems, currentStems) > 0;
+    if (product === null || sameAsCurrent) {
+      reject('new');
+      finalLink = board.current === null && product !== null ? 'new' : 'clarify';
+    }
+  }
+  if (link === 'return' && answer['returnTo'] != null && returnTo === null) {
+    // Названа отложенная заявка, но цитаты нет в реплике: к чужой заявке не возвращаем.
+    reject('return');
+    finalLink = 'clarify';
+  } else if (link === 'return') {
+    const named =
+      returnTo === null
+        ? board.parked[0]
+        : board.parked.find(
+            (task) =>
+              overlapCount(subjectOfProduct(returnTo as string).stems, task.subject.stems) > 0,
+          );
+    if (named === undefined) {
+      reject('return');
+      finalLink = 'clarify';
+      returnTo = null;
+    }
+  }
+  if (link === 'clarify' && product !== null && board.current === null) finalLink = 'new';
+
+  const talks = finalLink === 'clarify' || finalLink === 'new' || finalLink === 'return';
+  const numbers = numbersIn(text);
+  const excluded = (Array.isArray(answer['excludedCities']) ? answer['excludedCities'] : [])
+    .map((quote) => cityLabel(quote, text))
+    .filter((label): label is string => label !== null);
+  let city = talks ? cityLabel(answer['city'], text) : null;
+  if (answer['city'] != null && city === null) reject('city');
+  if (city !== null && excluded.includes(city)) {
+    reject('city');
+    city = null;
+  }
+
+  const quantityRaw = answer['quantity'];
+  let quantity: number | null = null;
+  if (typeof quantityRaw === 'number') {
+    if (numbers.has(quantityRaw) && quantityRaw > 0) quantity = quantityRaw;
+    else reject('quantity');
+  }
+  const budgetRaw = answer['budget'];
+  let budget: number | null = null;
+  if (typeof budgetRaw === 'number') {
+    const basis = answer['budgetBasis'];
+    if (!numbers.has(budgetRaw) || budgetRaw <= 0) reject('budget');
+    else if (basis === 'total') {
+      // «На всё»: за единицу - только при названном тираже и целой цене; иначе прежняя трактовка.
+      const each = quantity === null ? 0 : Math.round(budgetRaw / quantity);
+      if (each > 0) budget = each;
+      else reject('budget');
+    } else budget = budgetRaw;
+  }
+
+  const modesIn = asRecord(answer['modes']);
+  const modes = { ...KEEP_ALL } as Record<ReadingMode, ReadingSetting>;
+  if (talks) {
+    for (const key of READING_MODES) modes[key] = settingOf(modesIn[key]);
+  }
+  if (modes.cityOnly === 'on' && city === null) {
+    reject('cityOnly');
+    modes.cityOnly = 'keep';
+  }
+  if (!talks) product = null;
+
+  const makerRaw = answer['maker'];
+  let maker: ReadingMaker = makerRaw === 'maker' || makerRaw === 'any' ? makerRaw : 'none';
+  if (!talks) maker = 'none';
+  if (maker === 'maker' && product === null && board.current === null) {
+    reject('maker');
+    maker = 'none';
+  }
+  return {
+    link: finalLink,
+    product,
+    returnTo,
+    maker,
+    modes,
+    city,
+    excludedCities: excluded,
+    budget,
+    quantity,
+    rejected,
+  };
+}
+
+/** Пометка проверенных режимов, города, исключённых городов и бюджета. */
+export function directiveOfReading(reading: IncomingReading): ReadingDirective {
+  const directive: ReadingDirective = {};
+  const pick = (mode: ReadingSetting): 'set' | 'release' | undefined =>
+    mode === 'on' ? 'set' : mode === 'off' ? 'release' : undefined;
+  directive.web = pick(reading.modes.web);
+  directive.base = pick(reading.modes.base);
+  directive.cityOnly = pick(reading.modes.cityOnly);
+  directive.madeToOrderOnly = pick(reading.modes.madeToOrderOnly);
+  if (reading.city !== null) directive.place = reading.city;
+  if (reading.budget !== null) directive.budget = reading.budget;
+  if (reading.excludedCities.length > 0) directive.excluded = reading.excludedCities;
+  return directive;
+}
+
+/**
+ * Текст реплики для записи слов сотрудника: сама реплика, пометка проверенных полей и, если
+ * ищут изготовителя, строка «кто делает <товар>» теми словами, которые знает распознавание
+ * вида (R2). Строки пишет код; текста модели в них нет.
+ */
+export function storedTextOf(
+  text: string,
+  reading: IncomingReading | undefined,
+  currentLabel: string | null,
+  fallback = false,
+): string {
+  // Модель не ответила: слова сохраняются, режимы читает осторожный запасной разбор.
+  if (reading === undefined) return fallback ? `${FALLBACK_MARK} ${text}` : text;
+  // Служебная часть - в начале: уточнение к заявке усекается с хвоста, пометка не теряется.
+  const parts = [directiveText(directiveOfReading(reading))];
+  const subject = reading.product ?? reading.currentLabel ?? currentLabel;
+  if (reading.maker === 'maker' && subject !== null) parts.push(`кто делает ${subject}.`);
+  parts.push(text);
+  return parts.join(' ');
+}

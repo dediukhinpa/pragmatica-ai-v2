@@ -1,6 +1,7 @@
 import type { RequestCriteria } from './kit/domain/models';
 import { parsePlaceRequest } from './ru-places';
-import { searchModeOf } from './search-mode';
+import { directiveIn } from './reading-directive';
+import { hasRefusal, placeLabelOf, searchModeOf } from './search-mode';
 
 /**
  * Критерии поиска из слов сотрудника (жалобы 1, 2, 3, решение владельца 18.12: «если сотрудник
@@ -200,9 +201,18 @@ export function cityIn(text: string): string | undefined {
 export function extractRequestCriteria(text: string): RequestCriteria | undefined {
   const colors = colorsIn(text);
   const volumesMl = volumesMlIn(text);
-  const maxPrice = maxPriceIn(text);
+  // D19: после чтения реплики моделью город и бюджет берутся из проверенной пометки, а не из
+  // слов («из Москвы не надо, нужен Екб»: Москва не становится нужной).
+  const directive = directiveIn(text);
+  const maxPrice = directive?.budget ?? maxPriceIn(text);
   const mode = searchModeOf(text, cityIn(text) !== undefined);
-  const city = cityIn(text) ?? (mode.cityOnly === 'set' ? mode.exclusiveCity : undefined);
+  // Запасной путь: город рядом с отказом («из Москвы не надо») нужным не записывается.
+  const cityByWords =
+    directive?.fallback === true && hasRefusal(text) ? undefined : cityIn(text);
+  const city =
+    directive === undefined || directive.fallback === true
+      ? (cityByWords ?? (mode.cityOnly === 'set' ? mode.exclusiveCity : undefined))
+      : (placeLabelOf(directive.place) ?? namedCity(text, directive.excluded));
   const criteria: RequestCriteria = {
     ...(colors.length === 0 ? {} : { colors }),
     ...(volumesMl.length === 0 ? {} : { volumesMl }),
@@ -215,6 +225,14 @@ export function extractRequestCriteria(text: string): RequestCriteria | undefine
       : { madeToOrderOnly: mode.madeToOrderOnly === 'set' || undefined }),
   };
   return Object.keys(criteria).length === 0 ? undefined : criteria;
+}
+
+/** Город из слов реплики, если сотрудник его не исключил («из Москвы не надо»). */
+function namedCity(text: string, excluded: readonly string[] | undefined): string | undefined {
+  const found = cityIn(text);
+  if (found === undefined) return undefined;
+  const skip = (excluded ?? []).map((name) => placeLabelOf(name) ?? name.toLowerCase());
+  return skip.some((name) => name.toLowerCase() === found.toLowerCase()) ? undefined : found;
 }
 
 /** Допуск сравнения объёма: 0,7 л и 700 мл - один объём, 650 мл - другой. */
