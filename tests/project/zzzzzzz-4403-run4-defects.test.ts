@@ -80,7 +80,7 @@ describe('C: полная новая формулировка снимает р�
   test('источник подбора: прежнее «через интернет» обрывает чтение со снятым режимом', () => {
     const said = ['Ищи через интернет', S14];
     expect(sourceFromClarifications(said)).toBe('web');
-    const released = (text: string) => (text === S14 ? { web: 'release' } : undefined);
+    const released = (text: string) => (text === S14 ? { web: 'release' as const } : undefined);
     expect(sourceFromClarifications(said, released)).toBeUndefined();
   });
 });
@@ -107,8 +107,12 @@ describe('B: первая строка, когда в городе только 
     } as never).join('\n');
   const SIMILAR_LINE = 'В Екатеринбурге подходящих не нашли: ниже похожее, проверьте товар.';
 
-  test('в городе только похожее - строка есть', () => {
-    expect(header([entry({})])).toContain(SIMILAR_LINE);
+  test('в городе только найденное по группе - строка есть', () => {
+    expect(header([entry({ cardGroup: 'брелоки' })])).toContain(SIMILAR_LINE);
+  });
+  test('данных о товаре нет - бот не называет запись похожей: строки нет', () => {
+    expect(header([entry({})])).not.toContain('подходящих не нашли');
+    expect(header([entry({ cardGroup: 'брелоки' }), entry({})])).not.toContain('проверьте товар');
   });
   test('точный товар в городе есть - строки нет', () => {
     const text = header([entry({ categoryConfirmed: true })]);
