@@ -236,6 +236,22 @@ describe('R12: просят изготовителя - производител�
   }
 });
 
+describe('R12: вес типа сайта при просьбе изготовителя', () => {
+  test('магазин с лучшим местом в выдаче уступает производителю с худшим', async () => {
+    const deps = await buildOrderDeps();
+    deps.webClassifier = new MemoryWebHitClassifier(sensibleModel);
+    const found = [
+      { hit: shop, candidate: { name: shop.title, reference: shop.url, score: 0.95 } },
+      { hit: maker, candidate: { name: maker.title, reference: maker.url, score: 0.5 } },
+    ];
+    const asked = await refineWebHits(deps, CTX, requestFor('брелоки', { makerAsk: true }), found);
+    expect(asked.primary.map((item) => item.hit.url)).toEqual([maker.url, shop.url]);
+    // Без просьбы изготовителя тот же магазин остаётся выше: вес типа меньше.
+    const plain = await refineWebHits(deps, CTX, requestFor('брелоки'), found);
+    expect(plain.primary.map((item) => item.hit.url)).toEqual([shop.url, maker.url]);
+  });
+});
+
 describe('R7: отказы не теряются, непроверенное не подтверждено', () => {
   test('первый ответ отверг 3 из 6, повтор упал: отказы остаются', async () => {
     let call = 0;
@@ -258,11 +274,13 @@ describe('R7: отказы не теряются, непроверенное н�
     expect(out.primary).toEqual([]);
   });
 
-  test('классификатор не работает вовсе: кандидаты остаются, но не «подтверждены»', async () => {
-    const out = await refined(requestFor('обвесы'), HITS.slice(0, 2), () => {
+  test('классификатор не работает вовсе: чужие сайты не возвращаются (D20)', async () => {
+    // Выдача с автотюнингом, мебельной фурнитурой и настоящими сайтами: ни одного не показываем.
+    const out = await refined(requestFor('обвесы'), HITS, () => {
       throw new Error('boom');
     });
-    expect(out.primary).toHaveLength(2);
-    expect(out.primary.every((item) => item.candidate.categoryConfirmed === undefined)).toBe(true);
+    expect(out.primary).toEqual([]);
+    expect(out.extras).toEqual([]);
+    expect(out.checkFailed).toBe(true);
   });
 });
