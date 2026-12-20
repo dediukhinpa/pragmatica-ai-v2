@@ -23,6 +23,7 @@ import {
   mapPool,
   runAuditedWebSearch,
 } from '@business-ai/core';
+import { ADJECTIVE_SUBJECT_MARK, rowSubjectOf } from '../../product-phrase';
 import { loadCompleteness } from './state';
 import type { OrderCalcDeps, WebEnrichBudget } from './deps';
 import { pageFactsCoverKeyFields, readCandidatePageTexts } from './web-page-facts';
@@ -178,7 +179,16 @@ export function webPricesFields(
       (price.item === undefined ? undefined : byKey.get(itemKey(price.item))) ??
       positionOfPrice(price, positions);
     if (item === undefined || taken.has(item)) return [];
+    // R9: цена с сайта проходит ту же сверку предмета, что строка прайса. Другое существительное
+    // с той же основой («подвеска» при «подвес») - не наш товар, цены нет; прилагательное вместо
+    // предмета - только «похожий» товар с подписью.
+    const subject = price.offer === undefined ? undefined : rowSubjectOf(item, price.offer);
+    if (subject?.kind === 'close') return [];
     taken.add(item);
+    if (subject?.kind === 'adjective') {
+      const gradeReason = `${ADJECTIVE_SUBJECT_MARK} «${subject.word}», предмет заявки не назван`;
+      return [{ ...price, item, approximate: true as const, similar: true as const, gradeReason }];
+    }
     return [{ ...price, item }];
   });
   if (prices.length > 0) return { webPrices: prices };
@@ -247,6 +257,38 @@ export function validateWebQueries(raw: unknown): string[] {
   return result;
 }
 
+/** Слова, по которым запрос уже говорит о сувенирах и корпоративных подарках. */
+const SOUVENIR_CONTEXT = /сувенир|подар|рекламн|корпоратив|промо/iu;
+/** Смысловая опора запроса: многозначное слово («обвес», «пин») читается как сувенир (R8). */
+export const SOUVENIR_CONTEXT_WORDS = 'сувенирная продукция';
+/** Сколько букв города достаточно, чтобы узнать его в другой падежной форме. */
+const CITY_STEM_CHARS = 5;
+
+/**
+ * Опорные слова запросов: (1) смысл сувениров и корпоративных подарков, если запрос его не
+ * называет (R8: «обвесы» - не автотюнинг, «подвесы» - не мебельная фурнитура); (2) город из
+ * критериев, когда сотрудник просит только свой город или только интернет (R6). Запрос не
+ * удлиняется сверх предела; не прошедший проверку остаётся прежним.
+ */
+export function withQueryContext(queries: readonly string[], request: PurchaseRequest): string[] {
+  const criteria = request.items.map((item) => item.criteria).find((c) => c?.city !== undefined);
+  const city = criteria?.cityOnly === true || criteria?.webOnly === true ? criteria?.city : undefined;
+  return queries.map((query) => {
+    let result = query;
+    const extend = (extra: string): void => {
+      const next = `${result} ${extra}`;
+      if (externalQueryProblem(next) === null) result = next;
+    };
+    if (!SOUVENIR_CONTEXT.test(result)) extend(SOUVENIR_CONTEXT_WORDS);
+    if (city !== undefined && !result.toLowerCase().includes(cityStem(city))) extend(city);
+    return result;
+  });
+}
+
+function cityStem(city: string): string {
+  return city.toLowerCase().slice(0, CITY_STEM_CHARS);
+}
+
 /**
  * Веб-запросы по заявке и полям формы. Нет составителя, сбой модели или все запросы не
  * прошли проверку - `null`: вызывающий код берёт прежние запросы по названиям позиций.
@@ -287,7 +329,7 @@ export async function planWebQueries(
         ),
       signal,
     );
-    const queries = validateWebQueries(raw);
+    const queries = withQueryContext(validateWebQueries(raw), request);
     deps.log?.('web_query_plan', {
       proposed: Array.isArray(raw) ? raw.length : 0,
       kept: queries.length,
