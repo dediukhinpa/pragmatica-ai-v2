@@ -4,9 +4,11 @@ import { z } from 'zod';
 import { defineTool, employeeOfThread } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
 import type { OrderCalcDeps } from './agents/order-calc/deps';
+import type { ShortlistProposal } from './kit/domain/shortlist';
 import {
   deliverDiskFile,
   diskFileButtonId,
+  isDeliverablePath,
   issueDiskFileLinks,
   type DiskFileSendDeps,
 } from './disk-file-send';
@@ -107,6 +109,63 @@ export async function withDiskFileIds<F extends FoundFile, T extends { files: F[
       .catch(() => send.log?.('disk_file_buttons_failed', {}));
   }
   return { ...result, files };
+}
+
+/** Что добавить под кнопками, когда файлов больше, чем кнопок (имена файлов видны в строках). */
+export const DISK_FILE_MORE_HINT =
+  'Остальные файлы из списка можно получить так: напишите «пришли файл» и его название.';
+
+/**
+ * R18 (.82): кнопки файлов, из которых взяты строки шорт-листа (`fileOrigin.file`). В строке
+ * только имя файла, полный путь не показывается (в путях бывают фамилии сотрудников). Кнопки -
+ * первые файлы по порядку списка, не больше пяти; права проверяются при
+ * нажатии. Остальные файлы получают подсказку «пришли файл ...». Кнопки выключены, файлов нет
+ * или сбой - ничего не шлётся: шорт-лист уже показан.
+ *
+ * @returns Сколько кнопок отправлено.
+ */
+export async function offerFileOriginButtons(
+  proposal: Pick<ShortlistProposal, 'entries'>,
+  deps: OrderCalcDeps,
+  context: Pick<ToolContext, 'threadId' | 'operationId'>,
+  key: string,
+): Promise<number> {
+  const send = deps.diskFileLinks;
+  if (send === undefined || send.buttonsEnabled !== true) return 0;
+  const prefix = `${send.label}/`;
+  const files = [
+    ...new Set(
+      proposal.entries.flatMap((entry) =>
+        entry.fileOrigin === undefined
+          ? []
+          : [
+              entry.fileOrigin.file.startsWith(prefix)
+                ? entry.fileOrigin.file.slice(prefix.length)
+                : entry.fileOrigin.file,
+            ],
+      ),
+    ),
+  ];
+  if (files.length === 0) return 0;
+  const issued = await issueDiskFileLinks(
+    send,
+    context.threadId,
+    employeeOfThread(context.threadId),
+    files,
+  );
+  if (issued.length === 0) return 0;
+  const more = files.filter(isDeliverablePath).length > issued.length;
+  await deps.chat
+    .reply(
+      context.threadId,
+      {
+        text: more ? `${DISK_FILE_BUTTONS_TEXT}\n${DISK_FILE_MORE_HINT}` : DISK_FILE_BUTTONS_TEXT,
+        buttons: issued.map((item) => ({ id: diskFileButtonId(item.id), label: item.name })),
+      },
+      key,
+    )
+    .catch(() => send.log?.('disk_file_buttons_failed', {}));
+  return issued.length;
 }
 
 const inputSchema = z.object({

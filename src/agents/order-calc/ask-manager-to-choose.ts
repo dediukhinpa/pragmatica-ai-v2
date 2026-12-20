@@ -36,6 +36,7 @@ import {
   registerCardOffer,
 } from './supplier-card-offer';
 import { requestLabel } from './request-title';
+import { offerFileOriginButtons } from '../../disk-file-tool';
 import {
   emptyShortlistLines,
   excludedLine,
@@ -339,6 +340,8 @@ export const askManagerToChoose = defineTool<AskInput, { asked: boolean }, Order
     }
     // Карточки показанных поставщиков базы (ответ 2 владельца): право и файл - после показа.
     await offerShortlistCards(deps, context, proposal);
+    // Файлы-источники строк из прайса диска К: кнопки (имя файла в строке уже есть).
+    await offerFileOriginButtons(proposal, deps, context, `${askKey(input)}:file-origin`);
     return { asked: true };
   },
 });
