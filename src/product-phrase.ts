@@ -5,7 +5,11 @@
  * упаковки» по одному общему слову. Правило грамматическое: ни товаров, ни поставщиков в нём нет.
  */
 import { normalizeProductName } from './kit/domain/price-diff';
+import { categoryGroupOf, categoryValueInGroup } from './kit/domain/category-groups';
 import { SERVICE_WORDS, wordStartMatches } from './kit/domain/product-search';
+import { ADJECTIVE_SUBJECT_MARK } from './kit/domain/shortlist-compare';
+
+export { ADJECTIVE_SUBJECT_MARK };
 import { colorsIn } from './request-criteria';
 import { cityMentions, placeTokens, regionMentions } from './ru-places';
 
@@ -759,6 +763,18 @@ export interface RowSubject {
   word?: string;
 }
 
+/** Слово длиннее этого (знаков) - слитное написание нескольких слов. */
+const FUSED_WORD_MIN = 25;
+/** Первое слово составного через дефис, по второму: «фильтр-пакеты» -> пакеты: фильтр. */
+function compoundFirstParts(text: string): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const match of normalizeProductName(text).matchAll(/([\p{L}]{3,})-([\p{L}]{3,})/gu)) {
+    const [, first, second] = match;
+    if (first !== undefined && second !== undefined) found.set(second, first);
+  }
+  return found;
+}
+
 /** Слово - форма существительного с этой основой (с окончанием или уменьшительным суффиксом). */
 function isNounFormOf(rest: string): boolean {
   if (NOUN_FORM_ENDINGS.has(rest)) return true;
@@ -785,11 +801,28 @@ export function rowSubjectOf(position: string, productName: string): RowSubject 
   if (heads.length === 0) return { kind: 'unrelated' };
   let close: string | undefined;
   let adjective: string | undefined;
-  for (const word of wordsOf(productName)) {
+  const all = wordsOf(productName);
+  // Слитное написание («НаушникибеспроводныеJBL...») по словам не разобрать: правило не применяется.
+  if (all.some((word) => Array.from(word).length > FUSED_WORD_MIN)) return { kind: 'unrelated' };
+  const compounds = compoundFirstParts(productName);
+  const group = categoryGroupOf(position);
+  for (const word of all) {
     for (const stem of heads) {
       if (!word.startsWith(stem)) continue;
       const rest = word.slice(stem.length);
-      if (isNounFormOf(rest)) return { kind: 'same' };
+      if (isNounFormOf(rest)) {
+        // «Фильтр-пакеты» при «пакеты»: впереди другое существительное - изделие другое. Своё
+        // слово позиции или слово её товарной группы («брелок-обвес») предмета не меняет.
+        const first = compounds.get(word);
+        const foreign =
+          first !== undefined &&
+          !isAdjective(first) &&
+          !heads.some((own) => first.startsWith(own)) &&
+          !(group !== undefined && categoryValueInGroup(group, first));
+        if (!foreign) return { kind: 'same' };
+        close ??= `${first}-${word}`;
+        continue;
+      }
       if (isAdjective(word)) adjective ??= word;
       else close ??= word;
     }
@@ -815,7 +848,7 @@ interface SubjectGraded {
 
 /**
  * Код поверх ответа модели о строках позиции (`rowSubjectOf`): строка, где предмет назван только
- * прилагательным («подвесной фонарь»), убирается; строка с близким существительным не выше
+ * прилагательным («подвесной фонарь»), понижается до «похожего» с меткой (идёт после всех прочих); строка с близким существительным не выше
  * «похожего», причина - честная подпись вместо ответа модели. Остальные не меняются. Непроверенные
  * (`unverified`) строки не трогаются: они и так не цены.
  */
@@ -826,7 +859,12 @@ export function withSubjectChecked<T extends SubjectGraded>(
   return graded.flatMap((entry) => {
     if (entry.unverified === true) return [entry];
     const subject = rowSubjectOf(position, entry.row.productName);
-    if (subject.kind === 'adjective') return [];
+    // Прилагательное вместо предмета - не «тот же товар», но и не мусор («магнитная рамка» при
+    // «магниты»): строка остаётся «похожей» с подписью и идёт после всех прочих.
+    if (subject.kind === 'adjective') {
+      const reason = `${ADJECTIVE_SUBJECT_MARK} «${subject.word}», предмет заявки не назван`;
+      return [{ ...entry, grade: 'analog' as const, reason }];
+    }
     if (subject.kind !== 'close' || entry.grade === 'analog') return [entry];
     const reason = `близкое слово «${subject.word}», а не предмет заявки`;
     return [{ ...entry, grade: 'analog' as const, reason }];

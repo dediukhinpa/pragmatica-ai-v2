@@ -69,14 +69,17 @@ describe('withSubjectChecked: поверх ответа модели', () => {
   }
   const exact = (productName: string): Row => ({ grade: 'exact', row: { productName } });
 
-  test('прилагательное убирается, близкое существительное - не выше «похожего»', () => {
+  // Приёмка D4: прилагательное не убирается, а понижается до «похожего» с меткой.
+  test('прилагательное и близкое существительное - не выше «похожего»', () => {
     const graded = ['Фонарь подвесной', 'Подвеска на ёлку', 'Подвес 1'].map(exact);
     const result = withSubjectChecked('подвесы', graded);
     expect(result.map((entry) => [entry.row.productName, entry.grade])).toEqual([
+      ['Фонарь подвесной', 'analog'],
       ['Подвеска на ёлку', 'analog'],
       ['Подвес 1', 'exact'],
     ]);
-    expect(result[0]?.reason).toContain('подвеска');
+    expect(result[0]?.reason).toContain('прилагательное');
+    expect(result[1]?.reason).toContain('подвеска');
   });
 
   test('«похожий» остаётся похожим, непроверенный не трогается', () => {
@@ -117,7 +120,7 @@ const allExact = (input: PriceRelevanceInput): unknown => ({
 });
 
 describe('поиск: оценка строк после модели', () => {
-  test('подвесной фонарь отброшен, подвеска не точная, подвес и подвесик точные', async () => {
+  test('подвесной фонарь и подвеска - «похожие», подвес и подвесик точные, подвес и подвесик точные', async () => {
     const request: PurchaseRequest = {
       ...ORDER_REQUEST,
       items: [{ name: 'подвесы', quantity: 10, unit: 'не указана' }],
@@ -135,7 +138,8 @@ describe('поиск: оценка строк после модели', () => {
     await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
     const result = await loadSourceResult(deps, REQUEST_ID, 'knowledge');
     const byId = new Map((result?.candidates ?? []).map((c) => [c.supplierId ?? '', c]));
-    expect(byId.has('lamp')).toBe(false);
+    expect(byId.get('lamp')?.prices?.[0]?.similar).toBe(true);
+    expect(byId.get('lamp')?.prices?.[0]?.gradeReason).toContain('прилагательное');
     for (const id of ['tree', 'horse', 'toy']) {
       expect(byId.get(id)?.prices?.[0]?.similar).toBe(true);
       expect(byId.get(id)?.prices?.[0]?.gradeReason).toContain('близкое слово');

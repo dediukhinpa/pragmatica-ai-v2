@@ -31,6 +31,7 @@ import {
   wordStartShare,
 } from '../../kit/domain/product-search';
 import { type PriceItem, type PriceTier, type PurchaseRequest } from '../../kit/domain/models';
+import { ADJECTIVE_SUBJECT_MARK } from '../../kit/domain/shortlist-compare';
 import { type MarketPriceSample } from '../../kit/domain/market-price';
 import { pickStockFields } from '../../kit/domain/price-stock';
 import { articleDescription, pickArticles } from '../../kit/domain/shortlist-articles';
@@ -774,6 +775,11 @@ function gradeRank(grade: GradedPriceRow['grade']): number {
   return grade === 'exact' ? 0 : 1;
 }
 
+/** Строка, где предмет заявки назван лишь прилагательным: после всех прочих «похожих». */
+function weakRank({ reason }: GradedPriceRow): number {
+  return reason?.includes(ADJECTIVE_SUBJECT_MARK) === true ? 1 : 0;
+}
+
 /** Место по критериям сотрудника: подтверждённые раньше неизвестных и несовпавших. */
 function fitRank({ fit }: GradedPriceRow): number {
   return fit === undefined ? 0 : CRITERIA_FIT_RANK[fit];
@@ -875,11 +881,16 @@ function bestPerSupplier(
     if (
       current === undefined ||
       gradeRank(graded.grade) < gradeRank(current.grade) ||
-      (graded.grade === current.grade && fitRank(graded) < fitRank(current)) ||
+      (graded.grade === current.grade && weakRank(graded) < weakRank(current)) ||
       (graded.grade === current.grade &&
+        weakRank(graded) === weakRank(current) &&
+        fitRank(graded) < fitRank(current)) ||
+      (graded.grade === current.grade &&
+        weakRank(graded) === weakRank(current) &&
         fitRank(graded) === fitRank(current) &&
         coverage(graded) > coverage(current)) ||
       (graded.grade === current.grade &&
+        weakRank(graded) === weakRank(current) &&
         fitRank(graded) === fitRank(current) &&
         coverage(graded) === coverage(current) &&
         graded.row.price < current.row.price)
@@ -901,6 +912,7 @@ function bestPerSupplier(
     list.sort(
       (a, b) =>
         gradeRank(a.grade) - gradeRank(b.grade) ||
+        weakRank(a) - weakRank(b) ||
         // Жалоба 1/2: сначала точность по критериям, потом цена («10 самых дешёвых» ставили
         // выше строки с чужим цветом и объёмом).
         fitRank(a) - fitRank(b) ||

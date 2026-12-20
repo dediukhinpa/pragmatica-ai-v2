@@ -207,6 +207,7 @@ export function compareByCriteria(entries: readonly ShortlistEntry[]): Shortlist
   // карточка с точной категорией выше случайного совпадения слова в строке прайса (D5).
   const weak = (entry: ShortlistEntry): number => {
     const tier = shortlistTierOf(entry);
+    if (tier === SHORTLIST_TIERS.weakSubject) return 2;
     return tier === SHORTLIST_TIERS.approximate || tier === SHORTLIST_TIERS.none ? 1 : 0;
   };
   return [...entries].sort(
@@ -375,7 +376,12 @@ export const SHORTLIST_TIERS = {
   // Категория карточки называет предмет, точной цены нет: между точной ценой и «похожим».
   // Число - только метка, порядок ярусов задаёт список в `selectByTiers`.
   categoryOnly: 5,
+  // Все цены - от строк, где предмет заявки назван лишь прилагательным («подвесной фонарь» при
+  // «подвесы»): после всех прочих, в том числе карточек по товарной группе.
+  weakSubject: 0,
 } as const;
+/** Метка причины строки, где предмет заявки назван только прилагательным (ставит код). */
+export const ADJECTIVE_SUBJECT_MARK = 'только прилагательное';
 export type ShortlistTier = (typeof SHORTLIST_TIERS)[keyof typeof SHORTLIST_TIERS];
 
 /** Точная ли цена в смысле яруса: не помечена приблизительной (`approximate`/`similar`). */
@@ -396,6 +402,10 @@ export function shortlistTierOf(
   if (web.some(isTierExact)) return SHORTLIST_TIERS.webExact;
   // Точной цены нет, но категория поставщика называет предмет: выше случайного слова в строке.
   if (entry.categoryConfirmed === true && !isWebOnlyEntry(entry)) return SHORTLIST_TIERS.categoryOnly;
+  const all = [...(isWebOnlyEntry(entry) ? [] : base), ...web];
+  if (all.length > 0 && all.every((price) => price.gradeReason?.includes(ADJECTIVE_SUBJECT_MARK))) {
+    return SHORTLIST_TIERS.weakSubject;
+  }
   return base.length + web.length > 0 ? SHORTLIST_TIERS.approximate : SHORTLIST_TIERS.none;
 }
 
@@ -428,6 +438,7 @@ export function selectByTiers(
     SHORTLIST_TIERS.categoryOnly,
     SHORTLIST_TIERS.approximate,
     SHORTLIST_TIERS.none,
+    SHORTLIST_TIERS.weakSubject,
   ];
   // Подозрительные записи («от N» за услугу) идут отдельной группой после всех ярусов:
   // места достаются им, только если иначе список короче нужного.
@@ -924,6 +935,7 @@ const PRICE_TIER_LABELS: Readonly<Record<ShortlistTier, CompareFactsCandidate['p
   [SHORTLIST_TIERS.categoryOnly]: 'no_price',
   [SHORTLIST_TIERS.approximate]: 'analog_only',
   [SHORTLIST_TIERS.none]: 'no_price',
+  [SHORTLIST_TIERS.weakSubject]: 'analog_only',
 };
 
 /** Факты для модели и соответствие кодов `c1..cN` поставщикам шорт-листа. */
