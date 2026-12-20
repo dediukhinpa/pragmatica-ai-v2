@@ -754,6 +754,18 @@ const DIMINUTIVE_SUFFIXES: readonly string[] = [
   'очк', 'ечк', 'ичк', 'ушк', 'юшк', 'ышк', 'чик', 'ик',
 ];
 
+/** Согласные, после которых «к» на конце основы даёт беглую гласную: значк - значок. */
+const FLEETING_BEFORE_K = /[бвгджзлмнпрстфхцчшщ]к$/u;
+/**
+ * Основа и её единственное число с беглой гласной («значки» - «значок», «замки» - «замок»,
+ * «рамки» - «рамок»): без неё строка «Значок металлический» не узнавалась предметом позиции.
+ */
+function withFleetingVowel(stem: string): string[] {
+  if (!FLEETING_BEFORE_K.test(stem)) return [stem];
+  const body = stem.slice(0, -1);
+  return [stem, `${body}ок`, `${body}ек`];
+}
+
 /** Чем слово строки прайса приходится предмету позиции. */
 export type RowSubjectKind = 'same' | 'close' | 'adjective' | 'unrelated';
 
@@ -850,7 +862,9 @@ export function rowSubjectOf(
 ): RowSubject {
   const phrase = productPhrase(position);
   if (phrase.generic) return { kind: 'unrelated' };
-  const heads = headsOf(phrase).filter((stem) => Array.from(stem).length >= MIN_STEM);
+  const heads = headsOf(phrase)
+    .filter((stem) => Array.from(stem).length >= MIN_STEM)
+    .flatMap(withFleetingVowel);
   if (heads.length === 0) return { kind: 'unrelated' };
   let close: string | undefined;
   let adjective: string | undefined;

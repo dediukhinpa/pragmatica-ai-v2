@@ -831,6 +831,8 @@ interface PriceFind {
 
 /** Сколько строк прайсов берётся на позицию заявки до проверки моделью. */
 const PRICE_ROWS_PER_ITEM = 100;
+/** Сколько строк запрашивается у поиска, чтобы из них отобрать `PRICE_ROWS_PER_ITEM` своих. */
+const PRICE_ROWS_FETCHED_PER_ITEM = 300;
 /** Строк по пути файла-источника на часть запроса (R27). */
 const PATH_ROWS_PER_ITEM = 40;
 
@@ -1044,7 +1046,10 @@ async function searchPrices(
   // Короткие запросы модели - добавка к полному названию: длинное название в векторном поиске
   // даёт лишь часть поставщиков. Объединение строк по ключу; заявки без запросов идут как прежде.
   for (const part of [...parts, ...shortQueries]) {
-    for (const item of await deps.prices.searchRankedProducts(part, PRICE_ROWS_PER_ITEM)) {
+    // Берётся шире предела, затем свои по предмету строки идут первыми: чужие («с лентой»,
+    // названия коллекций) не съедают предел, а подходящие не вытесняются ими (R15, .82).
+    const wide = await deps.prices.searchRankedProducts(part, PRICE_ROWS_FETCHED_PER_ITEM);
+    for (const item of sameRowsFirst(part, wide).slice(0, PRICE_ROWS_PER_ITEM)) {
       const key = priceRowKey(item);
       if (seen.has(key)) continue;
       seen.add(key);
