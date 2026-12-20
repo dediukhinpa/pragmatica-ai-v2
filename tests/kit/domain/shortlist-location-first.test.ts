@@ -97,11 +97,21 @@ describe('приоритет локации в порядке', () => {
   });
 
   test('локация не вытесняется более выгодным из другого города при нехватке мест', () => {
+    // Равная точность (предмет подтверждён у всех): город выше цены (D17, ключ 2).
+    const pool = [
+      ...Array.from({ length: 3 }, (_, i) => entry(`o${i}`, { city: 'Тверь', prices: price(1) })),
+      entry('m', { city: 'Москва', prices: price(50) }),
+    ];
+    expect(ids(orderShortlistByRule(pool, 2, ['Москва']))[0]).toBe('m');
+  });
+
+  test('разная точность: подтверждённый предмет из другого города выше непроверенного местного', () => {
+    // У московской строки предмет не подтверждён (ни цены, ни категории): полоса точности ниже.
     const pool = [
       ...Array.from({ length: 3 }, (_, i) => entry(`o${i}`, { city: 'Тверь', prices: price(1) })),
       entry('m', { city: 'Москва' }),
     ];
-    expect(ids(orderShortlistByRule(pool, 2, ['Москва']))[0]).toBe('m');
+    expect(ids(orderShortlistByRule(pool, 2, ['Москва']))).not.toContain('m');
   });
 });
 
@@ -146,14 +156,26 @@ describe('топ-10 из базы, интернет только добирае�
     expect(outcome.entries).toHaveLength(SHORTLIST_MAX_SIZE);
   });
 
-  test('база без цен всё равно впереди интернета с ценами', () => {
+  test('база с подтверждённой категорией, но без цен, впереди интернета с ценами', () => {
+    // Предмет подтверждён у обоих (категория карточки, цена сайта): полоса одна, база выше.
+    const noPrice: SourceResult = {
+      source: 'knowledge',
+      status: 'ok',
+      candidates: [{ name: 'Без цены', supplierId: 'np', score: 0.5, categoryConfirmed: true }],
+    };
+    const outcome = mergeCandidates([noPrice, webCandidates(3)], options);
+    expect(outcome.entries[0]?.supplierId).toBe('np');
+  });
+
+  test('база без цен и без категории стоит после интернета с ценами (D17: не проверено)', () => {
     const noPrice: SourceResult = {
       source: 'knowledge',
       status: 'ok',
       candidates: [{ name: 'Без цены', supplierId: 'np', score: 0.5 }],
     };
     const outcome = mergeCandidates([noPrice, webCandidates(3)], options);
-    expect(outcome.entries[0]?.supplierId).toBe('np');
+    expect(outcome.entries[0]?.supplierId).not.toBe('np');
+    expect(ids(outcome.entries)).toContain('np');
   });
 
   test('слияние и orderShortlistByRule дают один порядок', () => {

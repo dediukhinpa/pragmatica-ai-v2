@@ -1,0 +1,33 @@
+--- tests/domain/shortlist-location-first.test.ts
++++ tests/domain/shortlist-location-first.test.ts
+@@ -146,16 +146,28 @@
+     expect(outcome.entries).toHaveLength(SHORTLIST_MAX_SIZE);
+   });
+ 
+-  test('база без цен всё равно впереди интернета с ценами', () => {
++  test('база с подтверждённой категорией, но без цен, впереди интернета с ценами', () => {
++    // Предмет подтверждён у обоих (категория карточки, цена сайта): полоса одна, база выше.
+     const noPrice: SourceResult = {
+       source: 'knowledge',
+       status: 'ok',
+-      candidates: [{ name: 'Без цены', supplierId: 'np', score: 0.5 }],
++      candidates: [{ name: 'Без цены', supplierId: 'np', score: 0.5, categoryConfirmed: true }],
+     };
+     const outcome = mergeCandidates([noPrice, webCandidates(3)], options);
+     expect(outcome.entries[0]?.supplierId).toBe('np');
+   });
+ 
++  test('база без цен и без категории стоит после интернета с ценами (D17: не проверено)', () => {
++    const noPrice: SourceResult = {
++      source: 'knowledge',
++      status: 'ok',
++      candidates: [{ name: 'Без цены', supplierId: 'np', score: 0.5 }],
++    };
++    const outcome = mergeCandidates([noPrice, webCandidates(3)], options);
++    expect(outcome.entries[0]?.supplierId).not.toBe('np');
++    expect(ids(outcome.entries)).toContain('np');
++  });
++
+   test('слияние и orderShortlistByRule дают один порядок', () => {
+     const outcome = mergeCandidates(
+       [baseCandidates(7), webCandidates(5)],
