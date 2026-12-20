@@ -52,10 +52,10 @@ const OLD_FILE_MTIME_SEC = 1_700_000_000;
 /** Дословные запросы сотрудников (отчёт жалоб 13-18.12 и живой запрос order/8 от 20.12). */
 const Q_MAKER = 'найди мне кто в екатеринбурге делает подвесы и обвесы';
 const Q_MUG = 'Найти металлические термокружки черного цвета емкостью 0,7л';
-const Q_ENGRAVING = 'где сделать лазерную гравировку на металле в Челябинске?';
+const Q_ENGRAVING = 'где сделать лазерную гравирвку на  металле в Челябинске?';
 const Q_DIARY = 'нужен ежедневник с обложкой синего цвета по цене не дороже 550руб\\шт';
 const Q_PRICE_FILE = 'Найди мне прайс на обвесы';
-const Q_DISK = 'На диске К цены на календарь с постером из объёмного пластика';
+const Q_DISK = 'Найди на диске К информацию с ценами на календарь с постером из объемного пластика';
 const QUERIES = [Q_MAKER, Q_MUG, Q_ENGRAVING, Q_DIARY, Q_PRICE_FILE, Q_DISK];
 
 /** Что модель-имитатор передаёт в `saveIntakeRequest`: ТОЛЬКО название предмета. */
@@ -92,10 +92,13 @@ const DIARY_RED = 'Дневник Красный';
 const PII: PiiSet = { names: [USER_NAME.name, USER_NAME.lastName], phones: [], emails: [] };
 
 const stub = new DualLlmStub();
+/** Сколько первых букв предмета сверяет имитатор проверки товаров. */
+const STEM_CHARS = 8;
+
 let db: PgClient;
 let rules = '';
 const worlds: BitrixWorld[] = [];
-/** Номер заявки, сохранённой в ходе запроса (по тексту запроса). */
+/** Номер заявки запроса из базы: в истории модели номер замаскирован. */
 const savedIds = new Map<string, string>();
 /** Какие инструменты вызвала модель в ходе запроса (по тексту запроса). */
 const toolsOf = new Map<string, string[]>();
@@ -160,10 +163,38 @@ function pathsOf(result: unknown): string[] {
   return files.flatMap((file) => (isRecord(file) ? [String(file['path'])] : []));
 }
 
+/**
+ * Проверка строк прайса: предмет строки совпал с позицией по первым буквам - «тот же товар».
+ * Цвет, объём и цену имитатор не оценивает: их обязан сверить код. Прочие вызовы - пустой ответ.
+ */
+function gradesReply(body: Record<string, unknown>): string {
+  const text = userTexts(body).join('\n');
+  const start = text.indexOf('{');
+  let payload: unknown;
+  try {
+    payload = JSON.parse(text.slice(start, text.lastIndexOf('}') + 1));
+  } catch {
+    return '{}';
+  }
+  const items = isRecord(payload) && Array.isArray(payload['items']) ? payload['items'] : [];
+  const results = items.flatMap((item) => {
+    if (!isRecord(item) || !Array.isArray(item['names'])) return [];
+    const subject = String(item['position'] ?? '').toLowerCase().slice(0, STEM_CHARS);
+    const grades = item['names'].flatMap((entry) => {
+      if (!isRecord(entry)) return [];
+      const same = String(entry['name']).toLowerCase().startsWith(subject);
+      const verdict = same ? { grade: 'exact' } : { grade: 'wrong', reason: 'другой товар' };
+      return [{ key: entry['key'], ...verdict }];
+    });
+    return [{ item: item['item'], grades }];
+  });
+  return results.length === 0 ? '{}' : JSON.stringify({ results });
+}
+
 const script: DualHandler = ({ model, raw, body }) => {
   if (model !== ORDER_CALC_MODEL) throw new Error(`неизвестная модель ${model}`);
   // Вспомогательные вызовы модели (без инструментов) в этом сценарии не нужны.
-  if (!raw.includes('"tools"')) return { kind: 'text', text: '{}' };
+  if (!raw.includes('"tools"')) return { kind: 'text', text: gradesReply(body) };
   const tail = tailOf(body);
   const query = tail.tool === null ? tail.human : currentQuery(body);
   const known = QUERIES.find((item) => query.includes(item)) ?? '';
@@ -184,7 +215,6 @@ const script: DualHandler = ({ model, raw, body }) => {
     case 'searchDiskContent':
       return { kind: 'text', text: `${FILES_FOUND} ${pathsOf(tail.result).join('; ')}` };
     case 'saveIntakeRequest':
-      savedIds.set(known, requestId());
       note(known, 'searchKnowledgeSuppliers');
       return { kind: 'tool', name: 'searchKnowledgeSuppliers', input: { requestId: requestId() } };
     case 'searchKnowledgeSuppliers':
@@ -298,6 +328,11 @@ function placeOf(shown: string, name: string): number {
   return at < 0 ? Number.POSITIVE_INFINITY : at;
 }
 
+async function countRequests(): Promise<number> {
+  const rows = await db.query('SELECT count(*) AS n FROM purchase_requests');
+  return Number(rows[0]?.['n']);
+}
+
 async function start(): Promise<BitrixWorld> {
   const world = await startBitrixWorld({
     rules,
@@ -353,8 +388,13 @@ describe('o: шесть запросов подряд в одном чате ч�
         await world.idle(QUIET_MS);
         shown[query] = shownSince(world, since);
         expect(shown[query]).toContain(SHORTLIST_TITLE);
+        const created = await db.query('SELECT id FROM purchase_requests ORDER BY created_at, id');
+        expect(created).toHaveLength(savedIds.size + 1);
+        const known = new Set(savedIds.values());
+        const fresh = created.map((row) => String(row['id'])).find((id) => !known.has(id));
+        if (fresh !== undefined) savedIds.set(query, fresh);
       }
-      const requestCount = Number((await db.query('SELECT count(*) AS n FROM purchase_requests'))[0]?.['n']);
+      const requestCount = await countRequests();
 
       // Запросы на поиск файлов: ответ - пути файлов, шорт-листа и новой заявки нет.
       for (const query of [Q_PRICE_FILE, Q_DISK]) {
@@ -423,8 +463,7 @@ describe('o: шесть запросов подряд в одном чате ч�
       expect(shown[Q_DISK]).toContain('Календари с постером из объёмного пластика.pdf');
       expect(shown[Q_PRICE_FILE]).not.toContain(SHORTLIST_TITLE);
       expect(shown[Q_DISK]).not.toContain(SHORTLIST_TITLE);
-      const after = Number((await db.query('SELECT count(*) AS n FROM purchase_requests'))[0]?.['n']);
-      expect(after).toBe(requestCount);
+      expect(await countRequests()).toBe(requestCount);
 
       console.log(`[e2e-o-dialogue] инструменты: ${JSON.stringify([...toolsOf])}`);
       expect(stub.errors).toEqual([]);
