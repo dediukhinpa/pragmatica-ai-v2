@@ -355,6 +355,9 @@ function withoutLocation<T extends PlaceEntry>(entry: T): T {
   return copy;
 }
 
+/** Пометка строки, найденной по группе в нужном городе: предмет заявки не подтверждён. */
+export const NOT_CONFIRMED_SUBJECT_NOTE = 'в городе, но товар заявки не подтверждён';
+
 /** Строка шорт-листа с пометкой места. */
 export type WithPlaceNote<T> = T & { placeNote?: string | undefined };
 
@@ -370,10 +373,15 @@ export function arrangeByRequiredPlace<T extends PlaceEntry>(
 ): Array<WithPlaceNote<T>> {
   const marked = entries.map((entry, index) => {
     const verdict = entryPlaceVerdict(entry, required.target);
+    // R16: город «подтверждён» только для подходящих по предмету; карточка, найденная лишь по
+    // товарной группе, в городе, но предмет не подтверждён - в счёт города не идёт.
     const withNote: WithPlaceNote<T> =
-      verdict.status === 'local'
+      verdict.status === 'local' && goodsBandOf(entry) !== FIT_BANDS.groupOnly
         ? { ...entry, locationGroup: entry.locationGroup ?? required.target.label }
-        : { ...withoutLocation(entry), placeNote: verdict.note };
+        : {
+            ...withoutLocation(entry),
+            placeNote: verdict.status === 'local' ? NOT_CONFIRMED_SUBJECT_NOTE : verdict.note,
+          };
     const conflict = kindConflict(entry, wish);
     return {
       entry: withNote,
@@ -412,7 +420,13 @@ export interface PlaceRequestSource {
     name: string;
     requirements?: string | undefined;
     /** Город из слов сотрудника (критерии заявки): обязателен, решение владельца 18.12. */
-    criteria?: { city?: string | undefined } | undefined;
+    criteria?:
+      | {
+          city?: string | undefined;
+          cityOnly?: true | undefined;
+          madeToOrderOnly?: true | undefined;
+        }
+      | undefined;
   }>;
 }
 
@@ -492,3 +506,103 @@ export function placeCheckOf(
     'называйте.';
   return { placeCheck: { where, confirmed, shown: entries.length, note } };
 }
+
+/** Отказ сотрудника от других регионов (критерий `cityOnly`) хотя бы у одной позиции заявки. */
+export function cityOnlyOf(request: PlaceRequestSource | null | undefined): boolean {
+  return (request?.items ?? []).some((item) => item.criteria?.cityOnly === true);
+}
+
+/** Строки пула по требуемому городу: подходящие по предмету и в городе, прочие по причине. */
+export interface CitySplit<T> {
+  /** Подтверждены в городе и подходят по предмету. */
+  local: T[];
+  /** Город узнан и он другой. */
+  other: T[];
+  /** Город не подтверждён (не указан, одноимённый) или в городе только по группе. */
+  unknown: T[];
+}
+
+/**
+ * Разбить пул по требуемому городу (R16, D17 ключ 2). Зовётся ДО сортировки и отсечения по
+ * пределу списка: при отказе от других регионов в список идёт только `local`, остальные
+ * считаются в строку «ещё N» (`otherPlacesLine`). Названные сотрудником поставщики в пул не
+ * входят - их вызывающий не режет.
+ */
+export function splitByRequiredCity<T extends EntryPlaceFacts & PlaceEntry>(
+  entries: readonly T[],
+  required: RequiredPlace,
+): CitySplit<T> {
+  const split: CitySplit<T> = { local: [], other: [], unknown: [] };
+  for (const entry of entries) {
+    const verdict = entryPlaceVerdict(entry, required.target);
+    if (verdict.status === 'local' && goodsBandOf(entry) !== FIT_BANDS.groupOnly) {
+      split.local.push(entry);
+    } else if (verdict.status === 'other') split.other.push(entry);
+    else split.unknown.push(entry);
+  }
+  return split;
+}
+
+/**
+ * Строка «ещё N» при отказе от других регионов; нет скрытых - `undefined`. Точная фраза
+ * сотрудника для команды снятия: «покажи другие города».
+ */
+export function otherPlacesLine(hidden: { other: number; unknown: number }): string | undefined {
+  const parts: string[] = [];
+  if (hidden.other > 0) parts.push(`в других городах есть ещё ${hidden.other}`);
+  if (hidden.unknown > 0) {
+    parts.push(`ещё ${hidden.unknown} - город не подтверждён или товар не подтверждён`);
+  }
+  if (parts.length === 0) return undefined;
+  return `${parts.join('; ')}, напишите «покажи другие города».`;
+}
+
+/** Первая строка ответа, когда в нужном городе подходящих нет. */
+export function noPlaceMatchText(where: string, othersShown: boolean): string {
+  const head = `${where.charAt(0).toUpperCase()}${where.slice(1)} подходящих не нашли`;
+  return othersShown
+    ? `${head}: ниже поставщики из других мест, город каждого указан в строке.`
+    : `${head}.`;
+}
+
+/** Отказ сотрудника от готового складского (критерий `madeToOrderOnly`) хотя бы у одной позиции. */
+export function madeToOrderOnlyOf(request: PlaceRequestSource | null | undefined): boolean {
+  return (request?.items ?? []).some((item) => item.criteria?.madeToOrderOnly === true);
+}
+
+/** Результат разделения пула при отказе от готового: что остаётся и сколько убрано. */
+export interface MadeToOrderSplit<T> {
+  kept: T[];
+  /** Известны только как складские или магазины: в список не идут. */
+  removed: T[];
+}
+
+/**
+ * Разделить пул при отказе от готового (R29, .82). Убираются поставщики, у которых вид указан и
+ * среди видов нет изготовления и нанесения (только склад). Изготовители, нанесение и поставщики
+ * с неизвестным видом остаются: неизвестный вид не доказывает, что товар готовый. Зовётся ДО
+ * сортировки и отсечения по пределу списка; названные сотрудником поставщики в пул не входят.
+ */
+export function splitByMadeToOrder<T extends { kinds?: readonly SupplierKind[] | undefined }>(
+  entries: readonly T[],
+): MadeToOrderSplit<T> {
+  const split: MadeToOrderSplit<T> = { kept: [], removed: [] };
+  for (const entry of entries) {
+    const kinds = entry.kinds ?? [];
+    const onlyReady = kinds.length > 0 && !kinds.some((kind) => kind !== 'stock');
+    (onlyReady ? split.removed : split.kept).push(entry);
+  }
+  return split;
+}
+
+/** Строка о скрытых готовых; нечего скрывать - `undefined`. Команда снятия - слова сотрудника. */
+export function madeToOrderLine(removed: number): string | undefined {
+  if (removed <= 0) return undefined;
+  return `Готовые складские товары (${removed}) не показаны, как вы просили; ` +
+    'напишите «покажи и готовые», чтобы вернуть.';
+}
+
+/** Первая строка ответа, когда после отказа от готового не осталось никого. */
+export const NO_MADE_TO_ORDER_TEXT =
+  'Изготовителей под заказ по этой заявке в базе не нашли; готовые складские товары скрыты, ' +
+  'как вы просили. Напишите «покажи и готовые», если они всё же подойдут.';

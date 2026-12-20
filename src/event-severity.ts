@@ -391,6 +391,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_lookup_unavailable: 'warning',
   web_query_plan: 'info',
   web_hit_classify: 'info',
+  web_hit_classify_done: 'info',
   web_hits_refined: 'info',
   shortlist_ranked: 'info',
   // Названные сотрудником поставщики в шорт-листе: только числа итогов по названиям.

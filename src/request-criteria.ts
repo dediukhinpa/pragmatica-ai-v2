@@ -1,5 +1,6 @@
 import type { RequestCriteria } from './kit/domain/models';
 import { parsePlaceRequest } from './ru-places';
+import { searchModeOf } from './search-mode';
 
 /**
  * Критерии поиска из слов сотрудника (жалобы 1, 2, 3, решение владельца 18.12: «если сотрудник
@@ -191,17 +192,27 @@ export function cityIn(text: string): string | undefined {
   return undefined;
 }
 
-/** Критерии из текста сотрудника; ничего не названо - `undefined`. */
+/**
+ * Критерии из текста сотрудника; ничего не названо - `undefined`. Режимы поиска (`cityOnly`,
+ * `webOnly`) тоже здесь: включает слово сотрудника, снимает обратная просьба - тогда поле
+ * стоит с `undefined`, и при наложении уточнения на заявку прежнее значение затирается.
+ */
 export function extractRequestCriteria(text: string): RequestCriteria | undefined {
   const colors = colorsIn(text);
   const volumesMl = volumesMlIn(text);
   const maxPrice = maxPriceIn(text);
-  const city = cityIn(text);
+  const mode = searchModeOf(text, cityIn(text) !== undefined);
+  const city = cityIn(text) ?? (mode.cityOnly === 'set' ? mode.exclusiveCity : undefined);
   const criteria: RequestCriteria = {
     ...(colors.length === 0 ? {} : { colors }),
     ...(volumesMl.length === 0 ? {} : { volumesMl }),
     ...(maxPrice === undefined ? {} : { maxPrice }),
     ...(city === undefined ? {} : { city }),
+    ...(mode.cityOnly === undefined ? {} : { cityOnly: mode.cityOnly === 'set' || undefined }),
+    ...(mode.webOnly === undefined ? {} : { webOnly: mode.webOnly === 'set' || undefined }),
+    ...(mode.madeToOrderOnly === undefined
+      ? {}
+      : { madeToOrderOnly: mode.madeToOrderOnly === 'set' || undefined }),
   };
   return Object.keys(criteria).length === 0 ? undefined : criteria;
 }

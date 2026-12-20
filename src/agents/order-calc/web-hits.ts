@@ -46,11 +46,10 @@ const TYPE_SHARE = 1 - RANK_SHARE;
 /** Сколько доменов уходит на классификацию за вызов (лучшие по месту в выдаче). */
 export const WEB_CLASSIFY_MAX_DOMAINS = 40;
 /** Пределы текстов хита в запросе к модели (знаки): экономия токенов и меньше чужого текста. */
-/**
- * Если классификатор отсеял больше этой доли доменов (или все), ответ недостоверен: шорт-лист
- * из веба не должен опустеть из-за сбойного ответа модели, откат на результат без модели.
- */
+/** Устарело (R7): доля отказов больше не признак сбоя; константа оставлена для совместимости. */
 export const WEB_CLASSIFY_MAX_DROP_SHARE = 0.8;
+/** Сколько раз спрашиваем модель про сайты без вердикта (первый вызов и один повтор). */
+const WEB_CLASSIFY_ATTEMPTS = 2;
 const DIGEST_TITLE_MAX_CHARS = 120;
 const DIGEST_SNIPPET_MAX_CHARS = 240;
 /** Самое длинное название компании от модели (знаки). */
@@ -199,25 +198,38 @@ async function classifyDomains(
     });
   if (items.length === 0) return null;
   const sent = groups.slice(0, WEB_CLASSIFY_MAX_DOMAINS);
-  const hits: WebHitDigest[] = sent.map((group) => ({
+  const digestOf = (group: DomainGroup): WebHitDigest => ({
     domain: group.domain,
     title: digestText(group.best.hit.title, DIGEST_TITLE_MAX_CHARS),
     snippet: digestText(group.best.hit.snippet, DIGEST_SNIPPET_MAX_CHARS),
-  }));
+  });
+  const verdicts = new Map<string, WebHitVerdict>();
   try {
-    const raw = await withTimeout(
-      (signal) => classifier.classify({ items, hits }, { signal }),
-      context.signal,
-    );
-    const verdicts = parseWebHitVerdicts(raw, new Set(sent.map((group) => group.domain)));
-    deps.log?.('web_hit_classify', { sent: hits.length, answered: verdicts.size });
-    if (verdicts.size === 0) return null;
-    const rejected = [...verdicts.values()].filter(isRejected).length;
-    // Доля считается от отправленных доменов: без вердикта домен остаётся в выдаче.
-    if (rejected === sent.length || rejected / sent.length > WEB_CLASSIFY_MAX_DROP_SHARE) {
-      deps.log?.('web_hit_classify_implausible', { sent: sent.length, rejected });
+    // Сбой - пустой ответ, ответ не по схеме или вердикты не на все сайты: недостающие спрашиваем
+    // ещё раз. Много отказов сбоем не считается: вердикт «не подходит» - тоже вердикт (R7).
+    for (let attempt = 0; attempt < WEB_CLASSIFY_ATTEMPTS; attempt += 1) {
+      const pending = sent.filter((group) => !verdicts.has(group.domain));
+      if (pending.length === 0) break;
+      const hits = pending.map(digestOf);
+      const raw = await withTimeout(
+        (signal) => classifier.classify({ items, hits }, { signal }),
+        context.signal,
+      );
+      const answered = parseWebHitVerdicts(raw, new Set(pending.map((group) => group.domain)));
+      for (const [domain, verdict] of answered) verdicts.set(domain, verdict);
+      deps.log?.('web_hit_classify', {
+        sent: hits.length,
+        answered: answered.size,
+        attempt: attempt + 1,
+      });
+    }
+    // Ни одного вердикта после повтора: классификатор не работает, кандидаты остаются как есть.
+    if (verdicts.size === 0) {
+      deps.log?.('web_hit_classify_failed', { code: 'empty_answer' });
       return null;
     }
+    const rejected = [...verdicts.values()].filter(isRejected).length;
+    deps.log?.('web_hit_classify_done', { sent: sent.length, rejected });
     return verdicts;
   } catch (error) {
     deps.log?.('web_hit_classify_failed', { code: codeOf(error) });
@@ -231,6 +243,8 @@ export interface RefinedWebHits {
   primary: WebFound[];
   /** Остальные ссылки тех же сайтов: кандидаты с тем же названием, при слиянии копят ссылки. */
   extras: SupplierCandidate[];
+  /** Модель ответила про все сайты и отвергла все: «в интернете подходящих не нашли». */
+  allRejected: boolean;
 }
 
 /**
@@ -291,5 +305,6 @@ export async function refineWebHits(
     unconfirmed,
     kept: primary.length,
   });
-  return { primary, extras };
+  const allRejected = verdicts !== null && groups.length > 0 && primary.length === 0;
+  return { primary, extras, allRejected };
 }

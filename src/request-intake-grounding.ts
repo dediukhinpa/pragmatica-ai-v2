@@ -4,6 +4,8 @@ import {
   makerAskObjects,
   type KindMarkerFamily,
 } from './kit/domain/request-supply-kind';
+import type { WorkflowStateStaleScope, WorkflowStateStore } from '@business-ai/core';
+import { EMPLOYEE_TEXT_NAMESPACE } from './agents/documents/employee-messages';
 import { extractRequestCriteria } from './request-criteria';
 
 /**
@@ -124,7 +126,8 @@ function wordsOf(text: string): string[] {
 function stemsOf(name: string): string[] {
   return wordsOf(name)
     .filter((word) => word.length >= STEM_MIN_WORD)
-    .map((word) => word.slice(0, STEM_LENGTH));
+    // Пятибуквенное слово теряет последнюю букву: «ручка» находит «ручки», «сумка» - «сумки».
+    .map((word) => word.slice(0, Math.min(STEM_LENGTH, Math.max(STEM_MIN_WORD, word.length - 1))));
 }
 
 /**
@@ -218,7 +221,10 @@ export function criteriaForItem(
       ? pool.find((text) => wordsOf(text).length >= MIN_REQUEST_WORDS)
       : undefined;
   const message = named ?? lastRequest;
-  if (message === undefined) return undefined;
+  if (message === undefined) {
+    // Одна реплика без названия позиции - уточнение к заявке: общие признаки берутся из неё.
+    return messages.length === 1 ? requestWideCriteria(messages[0] ?? '') : undefined;
+  }
   if (allNames.length === 1) return extractRequestCriteria(message);
   const all = allNames.map(stemsOf);
   const mine = Math.max(0, allNames.indexOf(itemName));
@@ -231,9 +237,24 @@ export function criteriaForItem(
     }
   }
   const own = extractRequestCriteria(parts.join(' '));
-  const city = extractRequestCriteria(message)?.city;
-  const merged: RequestCriteria = { ...(own ?? {}), ...(city === undefined ? {} : { city }) };
+  const merged: RequestCriteria = { ...(own ?? {}), ...(requestWideCriteria(message) ?? {}) };
   return Object.keys(merged).length === 0 ? undefined : merged;
+}
+
+/** Критерии, общие для всех позиций заявки. */
+const REQUEST_WIDE_KEYS = ['city', 'cityOnly', 'webOnly', 'madeToOrderOnly'] as const;
+
+/**
+ * Признаки всей заявки из реплики: город и режимы поиска. Режим, снятый обратной просьбой,
+ * приходит ключом без значения и затирает прежний при наложении уточнения.
+ */
+function requestWideCriteria(message: string): RequestCriteria | undefined {
+  const whole = extractRequestCriteria(message);
+  const wide: RequestCriteria = {};
+  for (const key of REQUEST_WIDE_KEYS) {
+    if (whole !== undefined && key in whole) Object.assign(wide, { [key]: whole[key] });
+  }
+  return Object.keys(wide).length === 0 ? undefined : wide;
 }
 
 /** Длина начала слова при сверке требований со словами сотрудника. */
@@ -358,4 +379,47 @@ function anchorsOf(text: string): Set<string> {
   if (criteria?.maxPrice !== undefined) anchors.add(`n:${criteria.maxPrice}`);
   if (criteria?.city !== undefined) anchors.add(`g:${criteria.city}`);
   return anchors;
+}
+
+/**
+ * Ключ слов одного автора в треде (R37): в общем чате слова двух авторов не смешиваются.
+ * Пустой автор - ключ треда. Лежит в том же пространстве, что слова треда, поэтому чистится по
+ * тому же сроку.
+ */
+export function authorTextKey(threadId: string, userId: string): string {
+  return userId === '' ? threadId : `${threadId}#author:${userId}`;
+}
+
+/** Срок хранения слов сотрудника (R36), дней без новой реплики: не дольше самой переписки. */
+export const EMPLOYEE_TEXT_RETENTION_DAYS = 30;
+
+/** Область чистки по сроку: слова треда и слова авторов (одно пространство состояния). */
+export const EMPLOYEE_TEXT_STALE_SCOPE: WorkflowStateStaleScope = {
+  namespaces: [EMPLOYEE_TEXT_NAMESPACE],
+  namespacePrefixes: [],
+};
+
+/** Сколько записей авторов треда читаем за раз при удалении. */
+const AUTHOR_KEYS_PAGE = 100;
+
+/**
+ * Удалить слова сотрудника треда вместе с перепиской (R36): ключ треда и ключи авторов.
+ * Зовётся при «Новом диалоге»; по сроку остальное убирает чистка `EMPLOYEE_TEXT_STALE_SCOPE`.
+ */
+export async function forgetEmployeeText(
+  state: WorkflowStateStore | undefined,
+  threadId: string,
+): Promise<void> {
+  if (state === undefined || threadId === '') return;
+  await state.delete(EMPLOYEE_TEXT_NAMESPACE, threadId);
+  const prefix = authorTextKey(threadId, 'x').slice(0, -1);
+  let after: string | null = prefix;
+  for (;;) {
+    const page = await state.list(EMPLOYEE_TEXT_NAMESPACE, after, AUTHOR_KEYS_PAGE);
+    const own = page.filter((entry) => entry.key.startsWith(prefix));
+    for (const entry of own) await state.delete(EMPLOYEE_TEXT_NAMESPACE, entry.key);
+    if (own.length < AUTHOR_KEYS_PAGE || page.length < AUTHOR_KEYS_PAGE) return;
+    after = own[own.length - 1]?.key ?? null;
+    if (after === null) return;
+  }
 }

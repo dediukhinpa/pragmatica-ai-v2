@@ -27,6 +27,7 @@ import {
 import { recordWebConfirmation, parseWebConfirmButton } from './agents/documents/web-confirmation';
 import { DOCUMENTS_AGENT_ID } from './agents/documents/deps';
 import { noteEmployeeMessage } from './agents/documents/employee-messages';
+import { authorTextKey } from './request-intake-grounding';
 import { ORDER_CALC_AGENT_ID } from './agents/order-calc';
 import { noteRejectionByCode } from './reject-intent';
 import { deliverDiskFile, DISK_FILE_PREFIX, parseDiskFileButton } from './disk-file-send';
@@ -83,6 +84,7 @@ import { noteDossierIntent } from './supplier-dossier-intent';
 import { noteProductWords } from './shortlist-reshow';
 import { noteShortlistLookup } from './shortlist-lookup-intent';
 import { noteShortlistBaseIntent } from './shortlist-base';
+import { noteSearchMode, searchModeBlock } from './search-mode-intent';
 import { noteTaskSwitch, taskSwitchBlocks } from './task-switch-wiring';
 
 /** Тексты отказов и ответов на кнопки (как были в насосе чата до манифеста). */
@@ -570,9 +572,17 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
   if (noteWords) {
     try {
       // Время реплики нужно, чтобы подпись более раннего хода с файлом не встала после неё.
-      await noteEmployeeMessage(services.state, event.threadId, event.text, {
-        at: pragmatikaRuntime()?.clock.now() ?? new Date(),
-      });
+      const at = pragmatikaRuntime()?.clock.now() ?? new Date();
+      await noteEmployeeMessage(services.state, event.threadId, event.text, { at });
+      // R37: те же слова отдельно по автору, чтобы заявка автора не брала слова другого.
+      if (services.agentId === ORDER_CALC_AGENT_ID) {
+        await noteEmployeeMessage(
+          services.state,
+          authorTextKey(event.threadId, event.userId),
+          event.text,
+          { at },
+        );
+      }
     } catch (error) {
       wordsError = error;
     }
@@ -580,14 +590,25 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
   // fix/urgent-215: человек бросил старую задачу и пишет о другой - прежняя откладывается.
   // Без платных вызовов; сбой классификации ход не ломает (платформа пишет chat_hook_failed).
   const switchNow = pragmatikaRuntime()?.clock.now() ?? new Date();
-  await noteTaskSwitch(
+  const switchOutcome = await noteTaskSwitch(
     services.state,
     pragmatikaRuntime()?.orderCalc,
     services.agentId,
     event.threadId,
     event.text,
     switchNow,
-  ).catch(() => undefined);
+  ).catch(() => null);
+  // .82 (R5, R6): уточнение без нового предмета меняет текущую заявку, ход - сразу новый подбор.
+  if (services.agentId === ORDER_CALC_AGENT_ID) {
+    await noteSearchMode(
+      services.state,
+      pragmatikaRuntime()?.orderCalc,
+      event.threadId,
+      event.text,
+      switchOutcome,
+      switchNow,
+    ).catch(() => undefined);
+  }
   if (services.agentId === ORDER_CALC_AGENT_ID) {
     const now = pragmatikaRuntime()?.clock.now() ?? new Date();
     await noteDiscoveryIntent(services.state, event.threadId, event.text, now);
@@ -738,7 +759,13 @@ export const projectStateBlock: ChatStateBlock = async (threadId, agentId) => {
       ? [{ id: FORM_FORCE_BLOCK_ID, text: FORM_FORCE_TEXT }]
       : []),
   ];
-  const blocks: SystemContextBlock[] = [...force, ...switchBlocks, ...active];
+  const mode = await searchModeBlock(runtime.state, threadId, now).catch(() => null);
+  const blocks: SystemContextBlock[] = [
+    ...(mode === null ? [] : [mode]),
+    ...force,
+    ...switchBlocks,
+    ...active,
+  ];
   if (runtime.mailProposals !== undefined) {
     const offer = await openMailProposalBlock(runtime.mailProposals.deps, threadId);
     if (offer !== null) blocks.push(offer);

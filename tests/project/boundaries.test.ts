@@ -126,6 +126,8 @@ const OWNED_ROOT_FILES = [
   'schedules.ts',
   'seal-confirmations.ts',
   'seal-request-intent.ts',
+  'search-mode-intent.ts',
+  'search-mode.ts',
   'secret-file-guard.ts',
   // Этап 8z: общие ключи идентичности поставщика.
   'signatory-nominative.ts',

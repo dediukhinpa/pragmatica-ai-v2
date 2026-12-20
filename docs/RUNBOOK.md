@@ -2192,6 +2192,7 @@ measure() {
     -v "$SRC/src/agents/prices/table-rows.ts:/app/project/src/agents/prices/table-rows.ts:ro" \
     -v "$SRC/src/kit/domain/price-file-date.ts:/app/project/src/kit/domain/price-file-date.ts:ro" \
     -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
+    -v "$SRC/src/search-mode.ts:/app/project/src/search-mode.ts:ro" \
     -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
     -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
@@ -2310,6 +2311,7 @@ measure() {
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
+    -v "$SRC/src/search-mode-intent.ts:/app/project/src/search-mode-intent.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro" \
     -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro" \
@@ -2451,6 +2453,7 @@ measure() {
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
     -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
+    -v "$SRC/src/assembly/voice-incoming.ts:/app/project/src/assembly/voice-incoming.ts:ro" \
     -v "$SRC/src/task-switch-wiring.ts:/app/project/src/task-switch-wiring.ts:ro" \
     -v "$SRC/src/task-switch.ts:/app/project/src/task-switch.ts:ro" \
     -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro" \
@@ -2727,6 +2730,7 @@ measure() {
     -v "$SRC/src/agents/prices/table-rows.ts:/app/project/src/agents/prices/table-rows.ts:ro" \
     -v "$SRC/src/kit/domain/price-file-date.ts:/app/project/src/kit/domain/price-file-date.ts:ro" \
     -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
+    -v "$SRC/src/search-mode.ts:/app/project/src/search-mode.ts:ro" \
     -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
     -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
@@ -2845,6 +2849,7 @@ measure() {
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
+    -v "$SRC/src/search-mode-intent.ts:/app/project/src/search-mode-intent.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro" \
     -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro" \
@@ -2986,6 +2991,7 @@ measure() {
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
     -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
+    -v "$SRC/src/assembly/voice-incoming.ts:/app/project/src/assembly/voice-incoming.ts:ro" \
     -v "$SRC/src/task-switch-wiring.ts:/app/project/src/task-switch-wiring.ts:ro" \
     -v "$SRC/src/task-switch.ts:/app/project/src/task-switch.ts:ro" \
     -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro" \
@@ -3208,6 +3214,7 @@ MOUNTS=(
   -v "$SRC/src/agents/prices/table-rows.ts:/app/project/src/agents/prices/table-rows.ts:ro"
   -v "$SRC/src/kit/domain/price-file-date.ts:/app/project/src/kit/domain/price-file-date.ts:ro"
   -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
+  -v "$SRC/src/search-mode.ts:/app/project/src/search-mode.ts:ro" \
   -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
   -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
   -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
@@ -3325,7 +3332,8 @@ MOUNTS=(
   -v "$SRC/src/assembly/direct-lookup-plan.ts:/app/project/src/assembly/direct-lookup-plan.ts:ro"
   -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro"
   -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro"
-  -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro"
+  -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
+  -v "$SRC/src/search-mode-intent.ts:/app/project/src/search-mode-intent.ts:ro"
   -v "$SRC/src/config.ts:/app/project/src/config.ts:ro"
   -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro"
   -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro"
@@ -3466,7 +3474,8 @@ MOUNTS=(
   -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro"
   -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro"
   -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro"
-  -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro"
+  -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
+  -v "$SRC/src/assembly/voice-incoming.ts:/app/project/src/assembly/voice-incoming.ts:ro"
   -v "$SRC/src/task-switch-wiring.ts:/app/project/src/task-switch-wiring.ts:ro"
   -v "$SRC/src/task-switch.ts:/app/project/src/task-switch.ts:ro"
   -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro"
