@@ -1,0 +1,26 @@
+--- tests/domain/shortlist-location-first.test.ts
++++ tests/domain/shortlist-location-first.test.ts
+@@ -87,12 +87,22 @@
+   });
+ 
+   test('локация не вытесняется более выгодным из другого города при нехватке мест', () => {
++    // Равная точность (предмет подтверждён у всех): город выше цены (D17, ключ 2).
+     const pool = [
+       ...Array.from({ length: 3 }, (_, i) => entry(`o${i}`, { city: 'Тверь', prices: price(1) })),
+-      entry('m', { city: 'Москва' }),
++      entry('m', { city: 'Москва', prices: price(50) }),
+     ];
+     expect(ids(orderShortlistByRule(pool, 2, ['Москва']))[0]).toBe('m');
+   });
++
++  test('разная точность: подтверждённый предмет из другого города выше непроверенного местного', () => {
++    // У московской строки предмет не подтверждён (ни цены, ни категории): полоса точности ниже.
++    const pool = [
++      ...Array.from({ length: 3 }, (_, i) => entry(`o${i}`, { city: 'Тверь', prices: price(1) })),
++      entry('m', { city: 'Москва' }),
++    ];
++    expect(ids(orderShortlistByRule(pool, 2, ['Москва']))).not.toContain('m');
++  });
+ });
+ 
+ describe('топ-10 из базы, интернет только добирает', () => {
