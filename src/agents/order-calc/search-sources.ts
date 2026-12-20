@@ -30,7 +30,7 @@ import {
   wordStartMatches,
   wordStartShare,
 } from '../../kit/domain/product-search';
-import { type PriceItem, type PurchaseRequest } from '../../kit/domain/models';
+import { type PriceItem, type PriceTier, type PurchaseRequest } from '../../kit/domain/models';
 import { type MarketPriceSample } from '../../kit/domain/market-price';
 import { pickStockFields } from '../../kit/domain/price-stock';
 import { articleDescription, pickArticles } from '../../kit/domain/shortlist-articles';
@@ -86,6 +86,7 @@ import {
 } from '../../product-phrase';
 import {
   criteriaForItemName,
+  positionForItemName,
   withAccuracy,
   withClarifiedCriteria,
 } from './request-criteria-update';
@@ -585,19 +586,50 @@ function contactsLine(card: SupplierCard): string | undefined {
   return contactsLineOf(card.contacts);
 }
 
+/**
+ * Ступень цены для тиража заявки: самая высокая ступень, порог которой не больше тиража. Нет
+ * тиража, нет ступеней, порог по сумме заказа или тираж ниже первой ступени - `undefined`: цена
+ * остаётся основной ценой строки (цена минимального тиража).
+ */
+export function tierForQuantity(price: PriceItem, quantity: number | undefined): PriceTier | undefined {
+  if (quantity === undefined || price.priceTiers === undefined) return undefined;
+  if (price.priceTierBasis === 'order_sum') return undefined;
+  let found: PriceTier | undefined;
+  for (const tier of price.priceTiers) {
+    if (tier.minQuantity <= quantity && (found === undefined || tier.minQuantity > found.minQuantity)) {
+      found = tier;
+    }
+  }
+  return found;
+}
+
 /** Цена строки прайса в форме шорт-листа (общая для поиска и названных поставщиков). */
-export function priceSampleOf(item: string, price: PriceItem, now: Date): MarketPriceSample {
+export function priceSampleOf(
+  item: string,
+  price: PriceItem,
+  now: Date,
+  quantity?: number,
+): MarketPriceSample {
+  const tier = tierForQuantity(price, quantity);
   return {
     item,
     // Товар, как он назван в прайсе: показывается вместо позиции заявки
     offer: price.productName,
-    amount: price.price,
+    // Цена ступени тиража заявки; без тиража или ниже первой ступени - основная цена строки.
+    amount: tier?.price ?? price.price,
     currency: price.currency,
     ...(price.priceTiers === undefined ? {} : { tiers: price.priceTiers }),
     ...(price.priceTierBasis === undefined ? {} : { tierBasis: price.priceTierBasis }),
     ...(price.priceVat === undefined ? {} : { vat: price.priceVat }),
-    ...(price.priceQualifier === undefined ? {} : { qualifier: price.priceQualifier }),
-    ...(price.priceMax === undefined ? {} : { max: price.priceMax }),
+    ...(tier !== undefined
+      ? {
+          ...(tier.qualifier === undefined ? {} : { qualifier: tier.qualifier }),
+          ...(tier.max === undefined ? {} : { max: tier.max }),
+        }
+      : {
+          ...(price.priceQualifier === undefined ? {} : { qualifier: price.priceQualifier }),
+          ...(price.priceMax === undefined ? {} : { max: price.priceMax }),
+        }),
     // Дата прайса из будущего (ошибка разбора) не показывается как «прайс от ...».
     ...(priceDateNotInFuture(price.date, now) === undefined ? {} : { priceDate: price.date }),
     ...(isStalePrice(price.date, now) ? { priceStale: true as const } : {}),
@@ -615,6 +647,7 @@ export function articleSampleOf(
   price: PriceItem,
   now: Date,
   similar = false,
+  quantity?: number,
 ): MarketPriceSample {
   const { description: full, ...stock } = pickStockFields(price);
   const sku = (price.sku ?? '').trim();
@@ -623,7 +656,7 @@ export function articleSampleOf(
   // поставщика сверяет `stockArticlesOf`, когда известна карточка.
   const link = linkInPriceRow([full, price.productName, price.sku]);
   return {
-    ...priceSampleOf(item, price, now),
+    ...priceSampleOf(item, price, now, quantity),
     ...(sku === '' ? {} : { sku }),
     ...(link === undefined ? {} : { link }),
     ...stock,
@@ -818,7 +851,19 @@ function withCriteria(
  * Порядок поставщиков - по месту внутри валюты (точные раньше близких): USD и RUB по числу цены
  * не сравниваются, лимит режет поставщиков, а не строки.
  */
-function bestPerSupplier(rows: readonly GradedPriceRow[], limit: number): GradedPriceRow[] {
+function bestPerSupplier(
+  rows: readonly GradedPriceRow[],
+  limit: number,
+  query = '',
+  keep: ReadonlySet<string> = new Set(),
+): GradedPriceRow[] {
+  const parts = splitProductParts(productQueryWithoutPackaging(query)).map((part) =>
+    significantProductTokens(part),
+  );
+  // Доля слов позиции, покрытых названием строки (лучшая по частям перечня): точное название
+  // выше случайного слова; цена решает лишь при равном покрытии (приёмка .82, D3).
+  const coverage = ({ row }: GradedPriceRow): number =>
+    Math.max(0, ...parts.map((tokens) => wordStartShare(tokens, row.productName, row.sku)));
   const best = new Map<string, GradedPriceRow>();
   // Этап 161: прежде чем выбирать лучшую позицию поставщика, по каждой позиции остаётся строка
   // самого свежего прайса. Иначе старая дешёвая строка выигрывала у актуальной цены того же
@@ -833,6 +878,10 @@ function bestPerSupplier(rows: readonly GradedPriceRow[], limit: number): Graded
       (graded.grade === current.grade && fitRank(graded) < fitRank(current)) ||
       (graded.grade === current.grade &&
         fitRank(graded) === fitRank(current) &&
+        coverage(graded) > coverage(current)) ||
+      (graded.grade === current.grade &&
+        fitRank(graded) === fitRank(current) &&
+        coverage(graded) === coverage(current) &&
         graded.row.price < current.row.price)
     ) {
       best.set(key, graded);
@@ -855,6 +904,7 @@ function bestPerSupplier(rows: readonly GradedPriceRow[], limit: number): Graded
         // Жалоба 1/2: сначала точность по критериям, потом цена («10 самых дешёвых» ставили
         // выше строки с чужим цветом и объёмом).
         fitRank(a) - fitRank(b) ||
+        coverage(b) - coverage(a) ||
         unknownMaterialRank(a) - unknownMaterialRank(b) ||
         a.row.price - b.row.price ||
         compareIds(a.row.supplierId, b.row.supplierId),
@@ -867,7 +917,14 @@ function bestPerSupplier(rows: readonly GradedPriceRow[], limit: number): Graded
       compareIds(a.graded.row.currency, b.graded.row.currency) ||
       compareIds(a.graded.row.supplierId, b.graded.row.supplierId),
   );
-  return placed.slice(0, limit).map(({ graded }) => graded);
+  const shown = placed.slice(0, limit).map(({ graded }) => graded);
+  // Поставщик, найденный и по карточке, лучшей строкой не теряется из-за предела: иначе его
+  // карточка шла бы с подписью «цены нет» при загруженной цене (приёмка .82, D3).
+  const cut = placed
+    .slice(limit)
+    .map(({ graded }) => graded)
+    .filter(({ row }) => keep.has(row.supplierId));
+  return [...shown, ...cut];
 }
 
 /**
@@ -956,11 +1013,13 @@ function settlePrices(
   search: PriceSearch,
   allGraded: readonly GradedPriceRow[],
   limit: number = SOURCE_RESULT_LIMIT,
+  query = '',
+  keep: ReadonlySet<string> = new Set(),
 ): PriceFind {
   if (search.ranked.length === 0) return checkedFallback(search.fallback, allGraded);
   // Строки, проверка которых не удалась (patch-142), ценами не становятся.
   const graded = allGraded.filter((entry) => entry.unverified !== true);
-  const best = bestPerSupplier(graded, limit);
+  const best = bestPerSupplier(graded, limit, query, keep);
   const items = best.map(({ row }) => row);
   const analogs = new Map(
     best.filter(({ grade }) => grade === 'analog').map(({ row, reason }) => [row, reason]),
@@ -1613,7 +1672,13 @@ export const knowledgeSearch = {
         }
         const settled = perQuery.map((found, index) => ({
           ...found,
-          ...settlePrices(found.priceSearch, byCriteria[index] ?? [], resultLimit),
+          ...settlePrices(
+            found.priceSearch,
+            byCriteria[index] ?? [],
+            resultLimit,
+            found.query,
+            new Set(found.cards.keys()),
+          ),
           cards: new Map(
             [...withoutRejected(found.cards, rejected[index] ?? new Set<string>())].filter(
               ([, { card }]) =>
@@ -1639,6 +1704,9 @@ export const knowledgeSearch = {
             proposalsOf.set(price.supplierId, await listProposals(deps.state, price.supplierId));
           }
         }
+        // Тираж позиции заявки: цена в списке - ступень этого тиража (приёмка .82, D3).
+        const quantityOf = (query: string): number | undefined =>
+          positionForItemName(request, query)?.quantity;
         // Слияние строго в порядке позиций заявки: результат не зависит от гонки задач.
         // Поставщик -> позиции заявки и документ-подсказка (первый по порядку позиций).
         const documentsOf = new Map<string, { queries: Set<string>; documentId: string }>();
@@ -1656,7 +1724,9 @@ export const knowledgeSearch = {
           } = found;
           for (const { row, grade } of articles) {
             const list = articlesOf.get(row.supplierId) ?? [];
-            list.push(articleSampleOf(query, row, deps.clock.now(), grade === 'analog'));
+            list.push(
+              articleSampleOf(query, row, deps.clock.now(), grade === 'analog', quantityOf(query)),
+            );
             articlesOf.set(row.supplierId, list);
           }
           // Строка прайса, ставшая ценой, - тоже артикул (п.9, patch-142): цена по части слов
@@ -1668,7 +1738,7 @@ export const knowledgeSearch = {
             if (articleRows.has(price)) continue;
             const list = articlesOf.get(price.supplierId) ?? [];
             list.push({
-              ...articleSampleOf(query, price, deps.clock.now(), analogs.has(price)),
+              ...articleSampleOf(query, price, deps.clock.now(), analogs.has(price), quantityOf(query)),
               ...(approximate.has(price) ? { approximate: true as const } : {}),
             });
             articlesOf.set(price.supplierId, list);
@@ -1685,7 +1755,7 @@ export const knowledgeSearch = {
             const own = pricesOf.get(price.supplierId) ?? [];
             const ref = findUnconfirmedPrice(proposalsOf.get(price.supplierId) ?? [], price);
             own.push({
-              ...priceSampleOf(query, price, deps.clock.now()),
+              ...priceSampleOf(query, price, deps.clock.now(), quantityOf(query)),
               ...(approximate.has(price) ? { approximate: true as const } : {}),
               // Пометка «похожий товар» - только у оценки модели `analog`, не у запасного поиска.
               ...(analogs.has(price) ? { similar: true as const } : {}),
