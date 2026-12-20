@@ -79,3 +79,35 @@ describe('R14: «сайт не читается» и «товара на сай�
     expect(await outcomeOf('Скоро открытие')).toEqual(['site_unreadable']);
   });
 });
+
+describe('R13 (D22): адрес с «www.» и без него - один сайт', () => {
+  async function outcomeFor(website: string, readable: string): Promise<string[]> {
+    const world = await buildDiscoveryWorld({
+      hitsBySearch: [],
+      pages: { [readable]: [{ url: `https://${readable}/`, text: HOME }] },
+    });
+    const outcomes: string[] = [];
+    const swaps: string[] = [];
+    world.deps.log = (name: string, data?: Record<string, unknown>) => {
+      if (name === 'shortlist_site_fact') outcomes.push(String(data?.outcome));
+      if (name === 'shortlist_site_host_swapped') swaps.push(`${data?.from}>${data?.to}`);
+    };
+    const details = createShortlistWebDetails(world.deps, {});
+    await details.add(employeeContext(), [{ ...row('alpha'), website }], {
+      products: ['Кружка керамическая'],
+      technology: '',
+    });
+    return [...outcomes, ...swaps];
+  }
+
+  test('в карточке www, открывается без www: сайт читается', async () => {
+    expect(await outcomeFor('https://www.alpha.test', 'alpha.test')).toEqual([
+      'product_not_on_site',
+      'www.alpha.test>alpha.test',
+    ]);
+  });
+
+  test('не открывается ни так, ни так: сайт не читается', async () => {
+    expect(await outcomeFor('https://www.alpha.test', 'other.test')).toEqual(['site_unreadable']);
+  });
+});
