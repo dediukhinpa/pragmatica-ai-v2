@@ -63,6 +63,14 @@ describe('siteProofOf: что доказывает сайт карточки', (
     expect(siteProofOf(POSITION, [page])).toBe('exact');
   });
 
+  test('запятая: чужое определение - similar, часть с предлогом - exact', () => {
+    const proof = (text: string) => siteProofOf(POSITION, [text]);
+    expect(proof('Печатаем календари, визитки, объемные буквы и стенды')).toBe('similar');
+    expect(proof('Выпускаем календари, объемные наклейки')).toBe('similar');
+    expect(proof('Выпускаем объемные календари и визитки')).toBe('exact');
+    expect(proof('Выпускаем календари, визитки с объемной печатью')).toBe('exact');
+  });
+
   test('нет текста страниц - none', () => {
     expect(siteProofOf(POSITION, [])).toBe('none');
   });

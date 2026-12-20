@@ -14,18 +14,31 @@ export const PROOF_WINDOW_WORDS = 20;
 /** Границы пунктов и предложений: через них слова одним товаром не служат. */
 const SEGMENT_BREAK = /[\n\r.;|•·!?()[\]{}]+/u;
 
-/** Окна из подряд идущих слов одного пункта или фразы. */
-function windowsOf(text: string): string[] {
-  const windows: string[] = [];
-  for (const segment of text.split(SEGMENT_BREAK)) {
-    const words = segment.split(/\s+/u).filter((word) => word !== '');
-    if (words.length === 0) continue;
-    const last = Math.max(0, words.length - PROOF_WINDOW_WORDS);
-    for (let from = 0; from <= last; from += 1) {
-      windows.push(words.slice(from, from + PROOF_WINDOW_WORDS).join(' '));
-    }
-  }
-  return windows;
+/**
+ * Предлоги, которыми часть предложения присоединяется к предмету: «..., настенные с постерами
+ * из объёмного пластика», «..., визитки с объёмной печатью». Часть без предлога, где определение
+ * стоит при своём слове («..., объёмные буквы»), начинает новый товар.
+ */
+const ATTACHING_PREPOSITIONS = new Set(['с', 'со', 'из', 'на', 'в', 'во', 'без', 'под', 'для']);
+
+/** Слова части предложения (запятая - граница части). */
+function wordsOfPart(part: string): string[] {
+  return part.split(/\s+/u).filter((word) => word !== '');
+}
+
+/** Окна из подряд идущих слов одной части. */
+function windowsOf(words: readonly string[]): string[] {
+  const last = Math.max(0, words.length - PROOF_WINDOW_WORDS);
+  return Array.from({ length: last + 1 }, (_, from) =>
+    words.slice(from, from + PROOF_WINDOW_WORDS).join(' '),
+  );
+}
+
+/** Определение стоит в части после предлога, присоединяющего её к предмету. */
+function attachedByPreposition(words: readonly string[], qualifiers: readonly string[]): boolean {
+  const at = words.findIndex((word) => namesDefinition(qualifiers, word));
+  const before = words.slice(0, Math.max(0, at));
+  return at > 0 && before.some((word) => ATTACHING_PREPOSITIONS.has(word.toLowerCase()));
 }
 
 /** Вывод по страницам сайта: уровень и фраза, на которой он держится (для строки «на сайте»). */
@@ -53,17 +66,28 @@ export function siteProofDetail(
   let best: SiteProofDetail = { proof: 'none' };
   for (const { text, url } of pages) {
     if (!namesDefinition(heads, text)) continue;
-    const windows = windowsOf(text);
-    if (phrase.qualifiers.length === 0) {
-      return { proof: 'exact', quote: windows.find((w) => namesDefinition(heads, w)), url };
+    let similar: string | undefined;
+    for (const sentence of text.split(SEGMENT_BREAK)) {
+      const parts = sentence.split(',').map(wordsOfPart);
+      for (const [at, words] of parts.entries()) {
+        const named = windowsOf(words).find((window) => namesDefinition(heads, window));
+        if (named === undefined) continue;
+        similar ??= named;
+        if (phrase.qualifiers.length === 0) return { proof: 'exact', quote: named, url };
+        const near = windowsOf(words).find(
+          (window) => namesDefinition(heads, window) && namesDefinition(phrase.qualifiers, window),
+        );
+        if (near !== undefined) return { proof: 'exact', quote: near, url };
+        // Определение в следующей части через запятую: только если часть присоединена предлогом.
+        const attached = parts
+          .slice(at + 1)
+          .find((later) => attachedByPreposition(later, phrase.qualifiers));
+        if (attached !== undefined) {
+          return { proof: 'exact', quote: `${words.join(' ')}, ${attached.join(' ')}`, url };
+        }
+      }
     }
-    const near = windows.find(
-      (window) => namesDefinition(heads, window) && namesDefinition(phrase.qualifiers, window),
-    );
-    if (near !== undefined) return { proof: 'exact', quote: near, url };
-    if (best.proof === 'none') {
-      best = { proof: 'similar', quote: windows.find((w) => namesDefinition(heads, w)), url };
-    }
+    if (best.proof === 'none') best = { proof: 'similar', quote: similar, url };
   }
   return best;
 }
