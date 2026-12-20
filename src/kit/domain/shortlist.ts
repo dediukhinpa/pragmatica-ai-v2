@@ -169,13 +169,14 @@ interface SupplierDetails {
    */
   goodsUnchecked?: true | undefined;
   /**
-   * Проверка товара на сайте самого поставщика (D22): `awaiting` - карточка подошла только по
-   * редкому слову, товар на сайте ещё не подтверждён: строка не показывается нигде и места не
-   * занимает; `exact` - товар на сайте есть (полоса точности 0); `similar` - похожий (полоса 1).
-   * Нет поля - проверки не было, строка читается как раньше. Слияние: обычное доказательство
-   * (строка прайса, точная категория) от `awaiting` не страдает.
+   * Проверка товара на сайте самого поставщика (D22): `exact` - товар на сайте есть (полоса
+   * точности 0); `similar` - похожий (полоса 1). Неподтверждённая карточка наружу не выходит
+   * (проверку делает поиск). Нет поля - проверки не было, строка читается как раньше.
+   * Слияние: обычное доказательство (строка прайса, точная категория) не ухудшается.
    */
   siteProof?: SiteProof | undefined;
+  /** Готовый текст проверки сайта: цитата и ссылка; показывается в строке поставщика. */
+  siteProofNote?: string | undefined;
   /**
    * Точность находки по критериям запроса (D5, 19.12): 0 - все критерии (товар, цвет, объём,
    * бюджет, город) подтверждены её данными, 1 - что-то неизвестно или условно, 2 - конфликт.
@@ -287,7 +288,9 @@ export function fileOriginRank(entry: { fileOrigin?: FileOrigin | undefined }): 
 }
 
 /** Исход проверки товара на сайте поставщика (D22). */
-export const SITE_PROOFS = ['awaiting', 'exact', 'similar'] as const;
+export const SITE_PROOFS = ['exact', 'similar'] as const;
+/** Предел готового текста проверки сайта. */
+const SITE_PROOF_NOTE_MAX_CHARS = 400;
 export type SiteProof = (typeof SITE_PROOFS)[number];
 
 const supplierDetailsShape = {
@@ -312,6 +315,7 @@ const supplierDetailsShape = {
   cardGroup: z.string().min(1).max(CARD_GROUP_MAX_CHARS).optional(),
   goodsUnchecked: z.literal(true).optional(),
   siteProof: z.enum(SITE_PROOFS).optional(),
+  siteProofNote: z.string().min(1).max(SITE_PROOF_NOTE_MAX_CHARS).optional(),
   accuracy: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
   accuracyGap: z.number().min(0).optional(),
   accuracyByGoods: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
@@ -830,6 +834,7 @@ interface Group {
   /** Кандидаты группы без `siteProof` (обычные) и их пометки проверки сайта. */
   plainCandidates: number;
   siteProofs: Set<SiteProof>;
+  siteProofNote: string | undefined;
   /** Лучшая точность среди кандидатов группы (`accuracy`); нет - критериев не было. */
   accuracy: number | undefined;
   accuracyGap: number | undefined;
@@ -958,6 +963,7 @@ export function mergeCandidates(
         goodsUnchecked: false,
         plainCandidates: 0,
         siteProofs: new Set(),
+        siteProofNote: undefined,
         accuracy: undefined,
         accuracyGap: undefined,
         accuracyByGoods: undefined,
@@ -1016,7 +1022,10 @@ export function mergeCandidates(
       group.cardGroup ??= candidate.cardGroup;
       group.goodsUnchecked ||= candidate.goodsUnchecked === true;
       if (candidate.siteProof === undefined) group.plainCandidates += 1;
-      else group.siteProofs.add(candidate.siteProof);
+      else {
+        group.siteProofs.add(candidate.siteProof);
+        group.siteProofNote ??= candidate.siteProofNote;
+      }
       group.definitionConfirmed ||= candidate.definitionConfirmed === true;
       group.categoryConfirmed ||= candidate.categoryConfirmed === true;
       group.priceNote ??= candidate.priceNote;
@@ -1042,10 +1051,7 @@ export function mergeCandidates(
     }
   }
   const all = [...groups.values()];
-  // `awaiting` (D22): ждёт проверки сайта - нигде не показывается, места и счётчиков не берёт.
-  const active = all.filter(
-    (group) => group.status !== 'inactive' && siteProofOfGroup(group) !== 'awaiting',
-  );
+  const active = all.filter((group) => group.status !== 'inactive');
   const entryOf = new Map(active.map((group) => [group.supplierId, toEntry(group)]));
   const accuracyKeyOfGroup = (group: Group): number => {
     // Ключ считается по строке показа, а не по группе: у группы источники - множество, а не список.
@@ -1107,14 +1113,13 @@ export function mergeCandidates(
 
 /**
  * Итог проверки сайта по группе: обычное доказательство другого кандидата (строка прайса, точная
- * категория) не ухудшается `awaiting` и `similar`; `exact` его повышает. Без обычного
- * доказательства: exact, затем similar, затем awaiting. Проверки не было - `undefined`.
+ * категория) не ухудшается `similar`; `exact` его повышает. Без обычного доказательства:
+ * exact, затем similar. Проверки не было - `undefined`.
  */
 function siteProofOfGroup(group: Group): SiteProof | undefined {
   if (group.siteProofs.has('exact')) return 'exact';
   if (group.plainCandidates > 0) return undefined;
-  if (group.siteProofs.has('similar')) return 'similar';
-  return group.siteProofs.has('awaiting') ? 'awaiting' : undefined;
+  return group.siteProofs.has('similar') ? 'similar' : undefined;
 }
 
 /** Строка шорт-листа из группы слияния. */
@@ -1140,6 +1145,9 @@ function toEntry(group: Group): ShortlistEntry {
     // Пометка - только у строки без единой цены: цена из другого источника её снимает.
     ...(group.goodsUnchecked && !groupHasPrice(group) ? { goodsUnchecked: true as const } : {}),
     ...(siteProofOfGroup(group) === undefined ? {} : { siteProof: siteProofOfGroup(group) }),
+    ...(siteProofOfGroup(group) === undefined || group.siteProofNote === undefined
+      ? {}
+      : { siteProofNote: group.siteProofNote }),
     ...(group.accuracy === undefined ? {} : { accuracy: group.accuracy }),
     ...(group.accuracyGap === undefined ? {} : { accuracyGap: group.accuracyGap }),
     ...(group.accuracyByGoods === undefined ? {} : { accuracyByGoods: group.accuracyByGoods }),
