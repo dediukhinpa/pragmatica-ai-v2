@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { MemoryModelGateway } from '@business-ai/adapters';
 import type { ModelGateway, ModelRequest } from '@business-ai/core';
 
@@ -18,6 +18,10 @@ import {
   SHORTLIST_REASON_THREAD_ID,
   rejectReason,
 } from '../../src/shortlist-reason-model';
+import { setIncomingReader } from '../../src/incoming-reading-model';
+
+// Сборка адаптеров ставит читателя реплик на весь процесс: следующим файлам он не нужен.
+afterAll(() => setIncomingReader(undefined));
 
 /** «Почему в списке»: факты и запасной текст кода, проверка фразы модели (patch-188). */
 

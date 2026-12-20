@@ -1,10 +1,14 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import type { OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import { attachModelAdapters, type ModelAdapterInput } from '../../src/assembly/model-adapters';
 import { pragmatikaConfigSchema } from '../../src/config';
 import {
   ModelSupplierReplyMatcher,
 } from '../../src/kit/adapters/litellm/supplier-reply-model-matcher';
+import { setIncomingReader } from '../../src/incoming-reading-model';
+
+// Сборка адаптеров ставит читателя реплик на весь процесс: следующим файлам он не нужен.
+afterAll(() => setIncomingReader(undefined));
 
 /**
  * Сверка ответа поставщика с запросами по смыслу (метки заявки в письме нет, решение владельца

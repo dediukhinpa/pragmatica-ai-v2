@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { MemoryModelGateway, WEB_PAGE_ROUTE } from '@business-ai/adapters';
 import type { OrderCalcDeps } from '../../src/agents/order-calc/deps';
 import {
@@ -34,6 +34,10 @@ import type {
 import { PlatformModelGateway } from '../../src/model-clients';
 import { CTX } from '../agents/support';
 import { buildOrderDeps } from '../agents/order-support';
+import { setIncomingReader } from '../../src/incoming-reading-model';
+
+// Сборка адаптеров ставит читателя реплик на весь процесс: следующим файлам он не нужен.
+afterAll(() => setIncomingReader(undefined));
 
 /**
  * patch-144: проверка строк прайсов без ложных отсевов - правило «сомнение - оставить» в
