@@ -321,8 +321,12 @@ const ACCURACY_GAP_BANDS = 20;
 
 /** Вес полосы точности в ключе: тонкий ключ (ранг и расхождение) всегда меньше шага. */
 export const PRECISION_BAND_STEP = 1000;
-/** Полосы точности (D17): подтверждённое точное, подтверждённое похожее, непроверенное. */
-export const PRECISION_BANDS = { exact: 0, similar: 1, unchecked: 2 } as const;
+/**
+ * Полосы точности (D17, D30): подтверждённое точное, подтверждённое похожее, непроверенное, а
+ * последней - известное расхождение по названному критерию (жёлтая вместо чёрной, 500 мл вместо
+ * 700): оно ниже «критерий не указан», при любой цене и виде поставщика.
+ */
+export const PRECISION_BANDS = { exact: 0, similar: 1, unchecked: 2, conflict: 3 } as const;
 
 /** Поля строки, по которым считается полоса точности (у голых фактов места их нет). */
 type PrecisionFields = {
@@ -368,7 +372,7 @@ function ownPrecisionBandOf(entry: PrecisionFields): number {
   // Сайт, который делает именно это (интернет-строка без цен, категория подтверждена).
   const webCategory = isWebOnlyEntry({ sources }) && entry.categoryConfirmed === true;
   if (!subjectExact && !subjectSimilar && !webCategory) return PRECISION_BANDS.unchecked;
-  if (rank !== undefined && rank >= ACCURACY_CONFLICT_RANK) return PRECISION_BANDS.similar;
+  if (rank !== undefined && rank >= ACCURACY_CONFLICT_RANK) return PRECISION_BANDS.conflict;
   if (rank === ACCURACY_UNKNOWN_RANK) return PRECISION_BANDS.unchecked;
   return subjectSimilar ? PRECISION_BANDS.similar : PRECISION_BANDS.exact;
 }

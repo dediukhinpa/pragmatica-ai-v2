@@ -105,6 +105,7 @@ import {
   rowCriteriaVerdict,
   type RequestCriteria,
 } from '../../request-criteria';
+import { withConfirmedOffers, withTitleProofs } from '../../web-offer-fit';
 import { wordInLastReply } from '../../reply-grounding';
 import { rejectedCards } from '../../card-fit-check';
 import { confirmCardsOnSite } from '../../card-site-proof';
@@ -2383,7 +2384,13 @@ export const searchWeb = defineTool<SearchInput, SearchOutput, OrderCalcDeps>({
             return requirements === undefined ? [] : [{ name: item.name, requirements }];
           }),
         );
-        const candidates = [...enriched.candidates, ...refined.extras].map(markWebFields);
+        // D30: заголовок найденной страницы называет товар заявки с цветом и объёмом - точный товар
+        // (цена не нужна); цена, где название подтверждает все критерии, перестаёт быть «похожей».
+        const candidates = withTitleProofs(
+          withConfirmedOffers([...enriched.candidates, ...refined.extras], request.items),
+          found.map((entry) => entry.hit),
+          request.items,
+        ).map(markWebFields);
         // Время вышло раньше, чем прочитаны все сайты: менеджер увидит это под списком.
         // Признаки взаимоисключающие; сбой проверки сильнее (сайты не видны, а не отвергнуты).
         const rejectedMark = checkFailed

@@ -55,13 +55,13 @@ describe('D17: полоса точности выше города, вида и 
     expect(out[0]).toBe('web-exact');
   });
 
-  test('порядок полос: точное, похожее с подписью расхождения, непроверенное', () => {
+  test('порядок полос (D30): точное, непроверенное, известное расхождение последним', () => {
     const pool = [
       unknownCriterion('unknown'),
       conflictPriced('conflict'),
       exactPriced('exact', { sources: ['web'], webPrice: price() as never, prices: undefined }),
     ];
-    expect(shown(pool)).toEqual(['exact', 'conflict', 'unknown']);
+    expect(shown(pool)).toEqual(['exact', 'unknown', 'conflict']);
   });
 
   test('город не поднимает менее точное над более точным', () => {
@@ -107,8 +107,9 @@ describe('D17: показ по требованию места', () => {
       required,
       { kind: 'contract', basis: 'rule' },
     ).map((e) => e.supplierId);
-    // Магазин из полосы 0 опущен в полосу 1; изготовитель с расхождением там же и выше по виду.
-    expect(out).toEqual(['maker', 'shop']);
+    // Магазин из полосы 0 опущен в полосу 1; изготовитель с известным расхождением (D30) -
+    // последний при любом виде поставщика.
+    expect(out).toEqual(['shop', 'maker']);
   });
 
   test('regroupByLocation сохраняет порядок полос', () => {
@@ -158,7 +159,8 @@ describe('D17: полоса одного кандидата одна в набо
       { limit: LIMIT, externalId: (name: string) => `external:${name}` },
     );
     const pool = merged.entries;
-    expect(shown(pool)).toEqual(['e', 'c', 'u']);
-    expect(pool.map((e) => e.supplierId)).toEqual(['e', 'c', 'u']);
+    // D30: расхождение по названному критерию - после «критерий не указан».
+    expect(shown(pool)).toEqual(['e', 'u', 'c']);
+    expect(pool.map((e) => e.supplierId)).toEqual(['e', 'u', 'c']);
   });
 });

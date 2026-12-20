@@ -1030,6 +1030,12 @@ export function mergeCandidates(
       group.categoryConfirmed ||= candidate.categoryConfirmed === true;
       group.priceNote ??= candidate.priceNote;
     }
+    // D30: проверка по заголовку найденной страницы (интернет-кандидат): товар назван, цвет и объём
+    // подтверждены. Она доходит до строки и при слиянии с карточкой базы; обычных кандидатов не считает.
+    if (source === 'web' && candidate.siteProof !== undefined) {
+      group.siteProofs.add(candidate.siteProof);
+      group.siteProofNote ??= candidate.siteProofNote;
+    }
     // Рейтинг, источник и обоснование берутся вместе из одного кандидата. Условие прежнее
     // (`??=`): пока оценки нет (undefined или null), её занимает следующий кандидат, в том
     // числе пустым значением; от этого зависит состав записи и отпечаток шорт-листа.
