@@ -1,3 +1,7 @@
+import {
+  EMPLOYEE_TEXT_RETENTION_DAYS,
+  EMPLOYEE_TEXT_STALE_SCOPE,
+} from './request-intake-grounding';
 import { defineProject } from '@business-ai/core';
 import { PROJECT_ACCESS_ACTIONS, PROJECT_ACCESS_RESTRICTIONS } from './access-actions';
 import { assemblePragmatikaAgents } from './assembly/agents';
@@ -117,6 +121,8 @@ export const pragmatikaProject = defineProject({
   jobHooks: diskSyncJobHooks,
   staleScopes: [
     { scope: WORKFLOW_STATE_STALE_SCOPE },
+    // R36: слова сотрудника хранятся короче общего срока: не дольше самой переписки.
+    { scope: EMPLOYEE_TEXT_STALE_SCOPE, retentionDays: EMPLOYEE_TEXT_RETENTION_DAYS },
     // Брошенные запросы карточек содержат ПДн контактов: чистятся вскоре после срока кнопки.
     {
       scope: SUPPLIER_REQUEST_STALE_SCOPE,
