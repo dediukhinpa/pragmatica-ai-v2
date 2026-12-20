@@ -11,6 +11,7 @@ import { parseNumberText } from '../../kit/domain/number-text';
 import { priceItemKey } from '../../kit/domain/price-diff';
 import {
   emptyStockReport,
+  extraTiersNote,
   hasOtherStockUnit,
   isNotStockDateHeader,
   isNotStockHeader,
@@ -22,6 +23,8 @@ import {
   stockFieldsOf,
   stockToday,
   stockWarnings,
+  withExtraTiersNote,
+  type ExtraTier,
   type StockDateCell,
   type StockReading,
 } from '../../kit/domain/price-stock';
@@ -126,8 +129,25 @@ export function tierWarnings(columns: PriceColumns): string[] {
   if (dropped <= 0) return [];
   return [
     `Тиражей в файле больше ${MAX_PRICE_TIERS}: взяты первые ${MAX_PRICE_TIERS} по возрастанию ` +
-      `тиража, отброшено: ${dropped}.`,
+      `тиража, отброшено: ${dropped} (их цены дописаны в описание позиции).`,
   ];
+}
+
+/** Столбцы тиражей сверх `MAX_PRICE_TIERS` (по возрастанию тиража): их цены идут в описание. */
+function extraTierColumns(columns: PriceColumns): PriceTierColumn[] {
+  return [...(columns.priceTiers ?? [])]
+    .sort((a, b) => a.minQuantity - b.minQuantity)
+    .slice(MAX_PRICE_TIERS);
+}
+
+/** Приписка к описанию строки: цены её тиражей сверх предела (пусто, если таких нет). */
+function extraTiersOfRow(row: string[], columns: PriceColumns, currency: string): string {
+  const found: ExtraTier[] = [];
+  for (const tier of extraTierColumns(columns)) {
+    const cell = parsePriceCell(cellOf(row, tier.column));
+    if (cell.kind === 'ok') found.push({ minQuantity: tier.minQuantity, price: cell.value });
+  }
+  return extraTiersNote(found, currency, columns.tierBasis);
 }
 
 /**
@@ -1093,6 +1113,11 @@ export function parseTableRows(
       if (planned.stockConflict || planned.descriptionConflict) stockReport.conflicts += 1;
       if (planned.stockConflict) reading.quantity = { kind: 'empty' };
       if (planned.descriptionConflict) reading.description = '';
+      // R35: тираж сверх MAX_PRICE_TIERS не теряется, его цена дописывается в описание.
+      reading.description = withExtraTiersNote(
+        reading.description,
+        extraTiersOfRow(row, params.columns, currency),
+      );
       let vat =
         vatSource === undefined
           ? undefined
