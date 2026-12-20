@@ -1107,8 +1107,11 @@ async function readLead(run: Run, host: string, entry: ShortlistEntry): Promise<
   }
 }
 
-/** Исходы чтения, после которых имеет смысл открыть второй вид адреса. */
-const WWW_RETRY_STATUSES: ReadonlySet<LeadSiteStatus> = new Set(['unread', 'broken']);
+/**
+ * Исход, после которого читается второй вид адреса: сайт не открылся вовсе (связь, сертификат,
+ * домен). Ответ без нужного, заглушка защиты и сбой по времени - это ответ сайта, повтор не нужен.
+ */
+const WWW_RETRY_STATUSES: ReadonlySet<LeadSiteStatus> = new Set(['broken']);
 
 /**
  * Читает сайт поставщика; не открылся (сертификат, соединение) - пробует тот же сайт с «www.»
