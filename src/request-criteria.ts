@@ -208,8 +208,8 @@ export function extractRequestCriteria(text: string): RequestCriteria | undefine
     ...(volumesMl.length === 0 ? {} : { volumesMl }),
     ...(maxPrice === undefined ? {} : { maxPrice }),
     ...(city === undefined ? {} : { city }),
-    ...(mode.cityOnly === undefined ? {} : { cityOnly: mode.cityOnly === 'set' ? true : undefined }),
-    ...(mode.webOnly === undefined ? {} : { webOnly: mode.webOnly === 'set' ? true : undefined }),
+    ...(mode.cityOnly === undefined ? {} : { cityOnly: mode.cityOnly === 'set' || undefined }),
+    ...(mode.webOnly === undefined ? {} : { webOnly: mode.webOnly === 'set' || undefined }),
   };
   return Object.keys(criteria).length === 0 ? undefined : criteria;
 }

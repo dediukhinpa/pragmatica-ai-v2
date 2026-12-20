@@ -4,6 +4,7 @@ import type { SystemContextBlock, WorkflowStateStore } from '@business-ai/core';
 import { activeRequestId } from './agents/order-calc/active-request';
 import type { OrderCalcDeps } from './agents/order-calc/deps';
 import { appendClarification } from './agents/order-calc/request-clarifications';
+import { kindMarkerFamilies, makerAskObjects } from './kit/domain/request-supply-kind';
 import { bareBudgetIn, extractRequestCriteria } from './request-criteria';
 import { searchModeOf } from './search-mode';
 import type { IncomingOutcome } from './task-switch-state';
@@ -25,7 +26,8 @@ const SEARCH_MODE_MAX_AGE_MS = 30 * 60_000;
 
 const pendingSchema = z.object({
   requestId: z.string().min(1),
-  kind: z.enum(['web', 'refine']),
+  kind: z.enum(['web', 'base', 'refine']),
+  oneC: z.boolean().optional(),
   at: z.string().min(1),
 });
 type Pending = z.infer<typeof pendingSchema>;
@@ -50,28 +52,51 @@ export async function noteSearchMode(
   if (threadId === '') return;
   await clearPending(store, threadId);
   if (deps === undefined || outcome === null) return;
+  const mode = searchModeOf(text, extractRequestCriteria(text)?.city !== undefined);
+  // Просьба искать «в базе» или «в 1С» может нести описание товара текущей заявки («в нашей базе
+  // нет производителей календарей с топом?»): это тот же предмет, а не новая заявка.
+  const sameSubject =
+    outcome.decision.kind === 'continue' &&
+    (outcome.decision.reason === 'same_subject' || outcome.decision.reason === 'attribute_only');
   // Новый предмет или смена задачи - это новая заявка, а не уточнение текущей.
   const refinement =
     outcome.change.kind === 'none' &&
-    outcome.decision.subject === null &&
-    (outcome.decision.kind === 'continue' || outcome.decision.kind === 'answer');
+    (outcome.decision.kind === 'continue' || outcome.decision.kind === 'answer') &&
+    (outcome.decision.subject === null || (mode.base === 'set' && sameSubject));
   if (!refinement) return;
+  // Слова о виде поставщика («кто делает по индивидуальному дизайну, а не продаёт готовые»)
+  // меняют вид запроса заявки: вид пересчитывается по уточнениям при сборке списка.
+  const kindWords = kindMarkerFamilies(text).size > 0 || makerAskObjects(text).length > 0;
   const criteria = extractRequestCriteria(text);
-  if (criteria === undefined && bareBudgetIn(text) === undefined) return;
+  const meaningful =
+    criteria !== undefined ||
+    bareBudgetIn(text) !== undefined ||
+    kindWords ||
+    mode.base === 'set' ||
+    mode.webOnly !== undefined;
+  if (!meaningful) return;
   const requestId = await activeRequestId(deps, threadId);
   if (requestId === null) return;
   await appendClarification(deps, requestId, text);
-  const web = searchModeOf(text, criteria?.city !== undefined).webOnly === 'set';
-  const pending: Pending = { requestId, kind: web ? 'web' : 'refine', at: now.toISOString() };
+  const kind = mode.webOnly === 'set' ? 'web' : mode.base === 'set' ? 'base' : 'refine';
+  const pending: Pending = {
+    requestId,
+    kind,
+    ...(mode.oneC === true ? { oneC: true } : {}),
+    at: now.toISOString(),
+  };
   await writeState(store, SEARCH_MODE_NAMESPACE, threadId, pending);
 }
 
 /** Текст принуждения хода по виду уточнения. */
-export function searchModeForceText(pending: Pick<Pending, 'requestId' | 'kind'>): string {
+export function searchModeForceText(
+  pending: Pick<Pending, 'requestId' | 'kind' | 'oneC'>,
+): string {
   const head =
     '[Справка системы: сотрудник уточнил ТЕКУЩУЮ заявку, его слова уже записаны в неё кодом ' +
     `(requestId: ${pending.requestId}).] Это не новая заявка и не новая задача: ` +
-    'saveIntakeRequest без requestId не вызывай, строку «Новая задача…» не пиши, встречных вопросов не задавай ' +
+    'saveIntakeRequest без requestId не вызывай, строку «Новая задача…» не пиши, встречных ' +
+    'вопросов не задавай ' +
     '(«по какой заявке», «уточните товар»). Товар, город и вид запроса остаются прежними, ' +
     'меняется только то, что сказал сотрудник. ';
   if (pending.kind === 'web') {
@@ -81,6 +106,20 @@ export function searchModeForceText(pending: Pick<Pending, 'requestId' | 'kind'>
       `buildShortlist(requestId: ${pending.requestId}, source: 'web') и покажи список. В списке ` +
       'только находки из интернета. Нашлось пусто - скажи честно, что в интернете подходящих ' +
       'не нашли, и предложи поискать в базе.'
+    );
+  }
+  if (pending.kind === 'base') {
+    const oneC =
+      pending.oneC === true
+        ? 'Одной фразой скажи, что «1С» у нас не подключена, поиск идёт по нашей базе ' +
+          '(карточки Битрикс24, прайсы и файлы диска); вопросов об этом не задавай. '
+        : '';
+    return (
+      head +
+      oneC +
+      'Он просит искать в нашей базе: вызови searchKnowledgeSuppliers по этой заявке, затем ' +
+      `buildShortlist(requestId: ${pending.requestId}, source: 'base') и покажи список. ` +
+      'Интернет и канал в этом подборе не используются.'
     );
   }
   return (
