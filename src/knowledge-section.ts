@@ -131,14 +131,47 @@ export function sectionExcerpt(section: string, maxChars: number, wantsPrice: bo
   return `${rest.slice(0, room).trimEnd()}${GAP}${price}`.slice(0, maxChars);
 }
 
-/** Цена с копейками («1743,00», «1 743,00»): ряд таких чисел похож на телефон. */
-const PRICE_NUMBER = /\d{1,3}(?:[ \u00a0]\d{3})*,\d{2}(?!\d)|\d+,\d{2}(?!\d)/gu;
+/** Целая часть цены: до 6 цифр, тысячи через пробел («1 743», «12 500»). */
+const PRICE_WHOLE = '(?:\\d{1,3}(?:[ \u00a0]\\d{3})+|\\d{1,6})';
+/**
+ * Отдельно стоящая цена с копейками. Слева не цифра, не «+», «-», «(», «)» и не цифра через
+ * пробел (хвост телефона «8 912 345 67 89,10»), кроме соседней цены ряда; справа не цифра
+ * и не дефис.
+ */
+const PRICE_NUMBER = new RegExp(
+  `(?<![\\d+\\-()])(?:(?<!\\d[ \u00a0])|(?<=,\\d{2}[ \u00a0]))${PRICE_WHOLE},\\d{2}(?![\\d-])`,
+  'gu',
+);
+/** За ценой через пробел идёт другая цена с копейками - ряд цен таблицы. */
+const NEXT_PRICE = new RegExp(`^[ \u00a0]+${PRICE_WHOLE},\\d{2}(?![\\d-])`, 'u');
+/** За ценой через пробел идёт число без копеек: цена это или часть номера - неясно. */
+const NEXT_DIGITS = /^[ \u00a0]+\d/u;
+/** Метка отсутствующей цены: слово без цифр. */
+const PRICE_WORD = 'цена';
+
+/** Текст без цен и признак сомнения. */
+export interface MaskedPrices {
+  text: string;
+  /** Цена с числом через пробел следом: отрывок скрывается при любой проверке. */
+  doubtful: boolean;
+}
 
 /**
- * Текст для проверки на ПДн и токены: цены с копейками заменены словом. Таблица цен
- * («1743,00 | 1607,00 | 1471,00») иначе выглядит как телефон, и отрывок с ценами скрывался;
- * номера телефонов и токены на запятую с двумя знаками не похожи и проверку проходят как раньше.
+ * Текст для проверки на ПДн и токены: отдельно стоящие цены с копейками заменены словом.
+ * Таблица цен («1743,00 | 1607,00 | 1471,00») иначе выглядит как телефон. Строго: число
+ * внутри номера («89123456789,15», «8-912-345-67-89,10», «8 912 345 67 89,10») ценой не
+ * считается и остаётся как есть; за ценой число без копеек («912 345,67 89») - сомнение,
+ * отрывок скрывается.
  */
-export function withoutPriceNumbers(text: string): string {
-  return text.replace(PRICE_NUMBER, 'цена');
+export function maskPrices(text: string): MaskedPrices {
+  let doubtful = false;
+  const masked = text.replace(PRICE_NUMBER, (match, offset: number) => {
+    const rest = text.slice(offset + match.length);
+    if (NEXT_DIGITS.test(rest) && !NEXT_PRICE.test(rest)) {
+      doubtful = true;
+      return match;
+    }
+    return PRICE_WORD;
+  });
+  return { text: masked, doubtful };
 }

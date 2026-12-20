@@ -125,4 +125,44 @@ describe('S6.2: раздел целиком', () => {
     const out = await searchDiskContentOn(deps, { query: QUERY });
     expect(out.files[0]?.snippet).toContain('скрыт');
   });
+
+  /** Отрывок инструмента для раздела с заданной строкой. */
+  async function excerptFor(line: string): Promise<string> {
+    const deps = await setup(true);
+    deps.knowledge = {
+      search: async () => [{ documentId: FILE, snippet: FIRST, score: 1 }],
+      sectionOf: async () => `${HEAD}\n${line}`,
+    } as SectionAwareKnowledge;
+    const out = await searchDiskContentOn(deps, { query: QUERY });
+    return out.files[0]?.snippet ?? '';
+  }
+  const HIDDEN = 'скрыт';
+
+  test('R25: числа внутри телефонов не считаются ценой - отрывок скрыт', async () => {
+    const phones = [
+      'каб. 89123456789,15 каб.',
+      '8-912-345-67-89,10',
+      '8 912 345 67 89,10',
+      '+7 (912) 345-67-89,00',
+      '912 345,67 89',
+      'тел 1743,00 и 8 912 345 67 89',
+    ];
+    for (const line of phones) expect(await excerptFor(line)).toContain(HIDDEN);
+  });
+
+  test('R25: отдельно стоящие цены показываются', async () => {
+    for (const line of ['1743,00 1607,00 1471,00', '| 1 743,00 | 12 500,00 |']) {
+      const text = await excerptFor(line);
+      expect(text).not.toContain(HIDDEN);
+      expect(text).toContain(line.includes('|') ? '12 500,00' : '1471,00');
+    }
+  });
+
+  test('R25: почта и токен рядом с ценами - скрыты', async () => {
+    const mixed = [
+      '1743,00 1607,00 ivan@example.com',
+      '1743,00 1607,00 [PERSON_1]',
+    ];
+    for (const line of mixed) expect(await excerptFor(line)).toContain(HIDDEN);
+  });
 });

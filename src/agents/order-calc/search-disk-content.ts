@@ -9,7 +9,7 @@ import { isCatalogGroupFolder } from '../prices/disk-sync-supplier';
 import {
   asksAboutPrice,
   sectionExcerpt,
-  withoutPriceNumbers,
+  maskPrices,
   type SectionAwareKnowledge,
 } from '../../knowledge-section';
 
@@ -167,7 +167,8 @@ function snippetOf(text: string): string {
 
 /** Есть ли в отрывке ПДн или токены; ряд цен с копейками за телефон не считается. */
 function hasRisks(text: string): boolean {
-  return findExternalQueryRisks(withoutPriceNumbers(text)).length > 0;
+  const masked = maskPrices(text);
+  return masked.doubtful || findExternalQueryRisks(masked.text).length > 0;
 }
 
 /**
