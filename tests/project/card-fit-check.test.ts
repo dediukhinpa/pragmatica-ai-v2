@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { MemoryModelGateway } from '@business-ai/adapters';
 import type { ModelRequest } from '@business-ai/core';
 
@@ -23,6 +23,10 @@ import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import { cardFit, cardFitsItem, cardFitsPhrase, productPhrase } from '../../src/product-phrase';
 import { CTX } from '../agents/support';
 import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
+import { setIncomingReader } from '../../src/incoming-reading-model';
+
+// Сборка адаптеров ставит читателя реплик на весь процесс: следующим файлам он не нужен.
+afterAll(() => setIncomingReader(undefined));
 
 /**
  * Спорные карточки подбора (`SUPPLIER_CARD_FIT_MODEL_ENABLED`): у записи есть назначение или

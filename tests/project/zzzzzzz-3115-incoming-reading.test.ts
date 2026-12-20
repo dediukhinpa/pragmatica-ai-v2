@@ -770,3 +770,29 @@ describe('показанный список: вопрос о нём не мен�
     expect(ask('лучше красные', {})?.link).toBe('clarify');
   });
 });
+
+describe('читатель не хранит состояния между сотрудниками', () => {
+  test('два чтения одновременно: каждое получает ответ на свою реплику', async () => {
+    const gateway = new MemoryModelGateway((request) => {
+      const user = String(request.messages[1]?.content ?? '');
+      const web = user.includes('интернет');
+      return JSON.stringify({
+        link: 'clarify',
+        modes: { web: web ? 'on' : 'off' },
+      });
+    });
+    const reader = new ModelIncomingReader(gateway, 'alias', () => undefined, (id) => id);
+    const make = (text: string): ReadingInput => ({
+      text,
+      currentSubject: 'ручки',
+      currentItems: ['ручки'],
+      parked: [],
+    });
+    const [first, second] = await Promise.all([
+      reader.read(make('ищи в интернете')),
+      reader.read(make('не нужно')),
+    ]);
+    expect((first as { modes: { web: string } }).modes.web).toBe('on');
+    expect((second as { modes: { web: string } }).modes.web).toBe('off');
+  });
+});
