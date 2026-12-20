@@ -10,6 +10,7 @@ import {
   diskFileButtonId,
   isDeliverablePath,
   issueDiskFileLinks,
+  orderForButtons,
   type DiskFileSendDeps,
 } from './disk-file-send';
 
@@ -84,11 +85,17 @@ export async function withDiskFileIds<F extends FoundFile, T extends { files: F[
   const prefix = `${send.label}/`;
   const rawOf = (shown: string): string =>
     shown.startsWith(prefix) ? shown.slice(prefix.length) : '';
+  // Кнопки - по одному файлу из каждой папки (новейший), затем остальные (R20, S10).
+  const deliverable = result.files.map((file) => rawOf(file.path)).filter(isDeliverablePath);
+  const mtimes = new Map<string, number>();
+  for (const path of deliverable) {
+    mtimes.set(path, (await send.files.stat(path).catch(() => null))?.mtimeMs ?? 0);
+  }
   const issued = await issueDiskFileLinks(
     send,
     context.threadId,
     employeeOfThread(context.threadId),
-    result.files.map((file) => rawOf(file.path)),
+    orderForButtons(deliverable, (path) => mtimes.get(path) ?? 0),
   );
   if (issued.length === 0) return result;
   const idByPath = new Map(issued.map((item) => [item.path, item.id]));
@@ -97,11 +104,13 @@ export async function withDiskFileIds<F extends FoundFile, T extends { files: F[
     return id === undefined ? file : { ...file, fileId: id };
   });
   if (send.buttonsEnabled === true) {
+    // Файлов больше, чем кнопок: та же подсказка, что у кнопок шорт-листа.
+    const more = deliverable.length > issued.length;
     await deps.chat
       .reply(
         context.threadId,
         {
-          text: DISK_FILE_BUTTONS_TEXT,
+          text: more ? `${DISK_FILE_BUTTONS_TEXT}\n${DISK_FILE_MORE_HINT}` : DISK_FILE_BUTTONS_TEXT,
           buttons: issued.map((item) => ({ id: diskFileButtonId(item.id), label: item.name })),
         },
         `disk-file-buttons/${context.operationId}`,

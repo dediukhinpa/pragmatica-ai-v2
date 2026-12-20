@@ -1,0 +1,20 @@
+--- src/application/agents/order-calc/find-supplier-files.ts
++++ src/application/agents/order-calc/find-supplier-files.ts
+@@ -2,7 +2,7 @@
+ import type { FileSource } from '@business-ai/core';
+ import { defineTool } from '@business-ai/core';
+ import { withDiskFileIds } from '../../disk-file-tool';
+-import { isSecretFilePath, normalizeFileText } from '../../secret-file-guard';
++import { isSecretFilePath, isServiceFilePath, normalizeFileText } from '../../secret-file-guard';
+ import type { SupplierCard } from '../../../domain/supplier-card';
+ import type { SupplierRepository } from '../../../ports/repositories.owned';
+ import type { OrderCalcDeps } from './deps';
+@@ -153,7 +153,7 @@
+ function matchingPaths(paths: readonly string[], parsed: Parsed, strict: boolean): string[] {
+   const exact = parsed.exactKinds;
+   const scored = paths
+-    .filter((path) => !isSecretFilePath(path))
++    .filter((path) => !isSecretFilePath(path) && !isServiceFilePath(path))
+     .map((path) => ({ path, folded: fold(path), name: fold(baseName(path)) }))
+     .filter(({ folded }) => {
+       if (!parsed.topic.every((stem) => folded.includes(stem))) return false;

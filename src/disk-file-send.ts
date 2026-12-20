@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { isDomainError } from '@business-ai/core';
 import type { ChatFile, Clock, FileSource } from '@business-ai/core';
-import { isSecretFilePath } from './secret-file-guard';
+import { isSecretFilePath, isServiceFilePath } from './secret-file-guard';
 import { isClosedForSupplierSearch } from './supplier-search-closed';
 
 /**
@@ -132,10 +132,49 @@ export function isDeliverablePath(path: string): boolean {
   if (parts.some((part) => part === '' || part === '.' || part === '..')) return false;
   if (parts.length < 2 || parts[0] !== DISK_FILE_ROOT) return false;
   if (isTempName(diskFileName(path)) || isSecretFilePath(path)) return false;
+  // R20 (.82): служебные файлы (журналы, Thumbs.db, ярлыки) ни кнопкой, ни просьбой.
+  if (isServiceFilePath(path)) return false;
   // D10: закрытое для «Поиска поставщика» (договоры, реестры, отчётность) не отправляется ни
   // кнопкой, ни просьбой, даже если связь выдана раньше или поддельна: проверка здесь одна.
   if (isClosedForSupplierSearch(path)) return false;
   return true;
+}
+
+/** Год 20xx в имени файла: «2027_презентация», «Портобелло 2026». */
+const NAME_YEAR = /(?<!\d)(20\d{2})(?!\d)/gu;
+
+/** Самый поздний год в имени файла; нет года - 0. */
+function newestYearOf(path: string): number {
+  const years = [...diskFileName(path).matchAll(NAME_YEAR)].map((match) => Number(match[1]));
+  return years.length === 0 ? 0 : Math.max(...years);
+}
+
+/**
+ * Порядок файлов для кнопок (R20, S10): сначала по одному файлу из каждой папки (папка =
+ * поставщик или раздел), в папке - новейший (год в имени, затем дата файла, затем порядок
+ * результата); потом остальные в прежнем порядке. Так четыре года одной фирмы не отнимают
+ * кнопки у других фирм. Состав файлов не меняется, только порядок.
+ */
+export function orderForButtons(
+  paths: readonly string[],
+  mtimeOf: (path: string) => number,
+): string[] {
+  const folders = new Map<string, string[]>();
+  for (const path of paths) {
+    const folder = path.split('/').slice(0, -1).join('/');
+    folders.set(folder, [...(folders.get(folder) ?? []), path]);
+  }
+  const best = [...folders.values()].map(
+    (list) =>
+      [...list].sort(
+        (a, b) =>
+          newestYearOf(b) - newestYearOf(a) ||
+          mtimeOf(b) - mtimeOf(a) ||
+          paths.indexOf(a) - paths.indexOf(b),
+      )[0] ?? '',
+  );
+  const first = new Set(best);
+  return [...best, ...paths.filter((path) => !first.has(path))];
 }
 
 /** Идентификатор кнопки по идентификатору связи. */
