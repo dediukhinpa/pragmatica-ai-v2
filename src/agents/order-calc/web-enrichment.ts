@@ -23,7 +23,7 @@ import {
   mapPool,
   runAuditedWebSearch,
 } from '@business-ai/core';
-import { ADJECTIVE_SUBJECT_MARK, rowSubjectOf } from '../../product-phrase';
+import { ADJECTIVE_SUBJECT_MARK, positionHasSubject, rowSubjectOf } from '../../product-phrase';
 import { loadCompleteness } from './state';
 import type { OrderCalcDeps, WebEnrichBudget } from './deps';
 import { pageFactsCoverKeyFields, readCandidatePageTexts } from './web-page-facts';
@@ -168,9 +168,33 @@ function positionOfPrice(
  * заявки: точно либо по словам названия и предложения; чужие позиции отбрасываются), иначе
  * прежняя одна цена без позиции. По одной цене на позицию - первая в ответе страницы.
  */
+/** Ключ строки цены для сверки с вердиктом модели: позиция и название товара. */
+function exactOfferKey(item: unknown, offer: unknown): string {
+  return `${itemKey(String(item ?? ''))}|${String(offer ?? '').trim().toLowerCase()}`;
+}
+
+/**
+ * Строки цен, по которым модель ответила `exact: true` (товар страницы - тот же, что позиция).
+ * Разбор ответа (`parseWebPageFacts`) эту отметку не хранит, а решение о названии без предмета
+ * ею и принимается: модель видит заголовок результата, адрес и текст страницы, то есть раздел.
+ */
+export function exactOfferKeys(raw: unknown): Set<string> {
+  const rows =
+    typeof raw === 'object' && raw !== null ? (raw as { prices?: unknown }).prices : undefined;
+  const keys = new Set<string>();
+  if (!Array.isArray(rows)) return keys;
+  for (const row of rows) {
+    if (typeof row !== 'object' || row === null) continue;
+    const { item, offer, exact } = row as Record<string, unknown>;
+    if (exact === true) keys.add(exactOfferKey(item, offer));
+  }
+  return keys;
+}
+
 export function webPricesFields(
   facts: WebPageFacts,
   positions: readonly string[],
+  modelExact: ReadonlySet<string> = new Set<string>(),
 ): Pick<SupplierCandidate, 'webPrice' | 'webPrices'> {
   const byKey = new Map(positions.map((name) => [itemKey(name), name]));
   const taken = new Set<string>();
@@ -179,16 +203,41 @@ export function webPricesFields(
       (price.item === undefined ? undefined : byKey.get(itemKey(price.item))) ??
       positionOfPrice(price, positions);
     if (item === undefined || taken.has(item)) return [];
-    // R9: цена с сайта проходит ту же сверку предмета, что строка прайса. Другое существительное
-    // с той же основой («подвеска» при «подвес») и прилагательное вместо предмета - не «тот же
-    // товар», а похожий с подписью: в минимальную цену он не входит.
-    const subject = price.offer === undefined ? undefined : rowSubjectOf(item, price.offer);
+    // R9: цена с сайта проходит ту же сверку предмета, что строка прайса, по ВСЕМ позициям заявки.
+    // Предмет назван (`same`) - тот же товар. Близкое слово или прилагательное при любой позиции
+    // («подвеска» при «подвесы» - и при соседней «обвесы»), а также название без предмета
+    // («Амулет», «Мышка») - похожий товар с подписью: в минимальную цену не входит, но и из списка
+    // не пропадает (синоним «худи» при «толстовки»). Решает код, ответ модели «точная» названия
+    // без предмета тем же товаром не делает.
+    const offer = price.offer;
+    const own = offer === undefined ? undefined : rowSubjectOf(item, offer);
     taken.add(item);
-    if (subject?.kind === 'adjective' || subject?.kind === 'close') {
+    // Позиция без предмета для сверки (общее слово) назвать «не названным» нечем: цена как была.
+    // Модель уже назвала цену неточной (`approximate`): подпись «похожий» уже есть.
+    // Предмет в названии не назван (`unrelated`): решает ответ модели по этой строке. «Точная» -
+    // тот же товар (на бою «Santorini 700» на «термокружки»: раздел страницы называет товар);
+    // ответа нет - похожий. Близкое слово (`close`) и прилагательное вердиктом не снимаются.
+    const nearOther = offer !== undefined && positions.some((position) => {
+      const kind = rowSubjectOf(position, offer).kind;
+      return kind === 'adjective' || kind === 'close';
+    });
+    const unnamed =
+      own?.kind === 'unrelated' &&
+      !nearOther &&
+      (!positionHasSubject(item) ||
+        price.approximate === true ||
+        modelExact.has(exactOfferKey(price.item, offer)));
+    if (offer !== undefined && own?.kind !== 'same' && !unnamed) {
+      const other = positions
+        .map((position) => rowSubjectOf(position, offer))
+        .find((kind) => kind.kind === 'adjective' || kind.kind === 'close');
+      const near = own?.kind === 'adjective' || own?.kind === 'close' ? own : other;
       const gradeReason =
-        subject.kind === 'adjective'
-          ? `${ADJECTIVE_SUBJECT_MARK} «${subject.word}», предмет заявки не назван`
-          : `близкое слово «${subject.word}», а не предмет заявки`;
+        near === undefined || !('word' in near)
+          ? 'предмет заявки в названии не назван'
+          : near.kind === 'adjective'
+            ? `${ADJECTIVE_SUBJECT_MARK} «${near.word}», предмет заявки не назван`
+            : `близкое слово «${near.word}», а не предмет заявки`;
       return [{ ...price, item, approximate: true as const, similar: true as const, gradeReason }];
     }
     return [{ ...price, item }];
@@ -567,7 +616,7 @@ export async function enrichWebCandidates(
           );
       const facts = parseWebPageFacts(raw);
       const contacts = webContactsLine(facts);
-      const priceFields = webPricesFields(facts, positions);
+      const priceFields = webPricesFields(facts, positions, exactOfferKeys(raw));
       // Модель могла вернуть заметку не о сроке («ожидалась в сентябре 2025») - не показываем.
       const leadTime = leadTimeOrUndefined(facts.leadTime, deps.clock.now());
       // Только счётчики, без текстов: видно, вернула ли модель цены и сколько отбросил код

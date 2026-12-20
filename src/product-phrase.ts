@@ -995,3 +995,14 @@ function withoutBrandNames(position: string, title: string): string {
 export function titleSubjectOf(position: string, title: string): RowSubject {
   return rowSubjectOf(position, withoutBrandNames(position, title), false);
 }
+
+/**
+ * Назван ли в позиции предмет, по которому строку можно сверить (`rowSubjectOf`): общий предмет
+ * («набор», «изделие») или позиция без предмета сверки не допускают, и «предмет не назван» про
+ * них не говорится.
+ */
+export function positionHasSubject(position: string): boolean {
+  const phrase = productPhrase(position);
+  if (phrase.generic) return false;
+  return headsOf(phrase).some((stem) => Array.from(stem).length >= MIN_STEM);
+}
