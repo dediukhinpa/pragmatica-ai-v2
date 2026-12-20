@@ -135,7 +135,13 @@ describe('R4: S2-S5 одним тредом через вход чата', () =>
   test('голый бюджет: у нескольких позиций бюджеты - называется позиция', async () => {
     await say('нужны ежедневники не дороже 550 руб и ручки не дороже 50 руб');
     const id = await save([{ name: 'ежедневник' }, { name: 'ручка' }]);
+    // Реплика называет товар: уточнение к заявке сохраняет модель (comment), как на бою.
     await say('ручки до 80');
+    await saveIntakeRequest.execute(
+      { source: 'text', requestId: id, comment: 'ручки до 80' } as never,
+      deps,
+      ctx,
+    );
     const items = (await clarified(id)).items;
     expect(items[0]?.criteria?.maxPrice).toBe(550);
     expect(items[1]?.criteria?.maxPrice).toBe(80);

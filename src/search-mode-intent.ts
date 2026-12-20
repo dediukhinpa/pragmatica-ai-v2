@@ -70,8 +70,8 @@ export async function noteSearchMode(
 export function searchModeForceText(pending: Pick<Pending, 'requestId' | 'kind'>): string {
   const head =
     '[Справка системы: сотрудник уточнил ТЕКУЩУЮ заявку, его слова уже записаны в неё кодом ' +
-    `(requestId: ${pending.requestId}).] Это не новая заявка и не новая задача: saveIntakeRequest ` +
-    'без requestId не вызывай, строку «Новая задача…» не пиши, встречных вопросов не задавай ' +
+    `(requestId: ${pending.requestId}).] Это не новая заявка и не новая задача: ` +
+    'saveIntakeRequest без requestId не вызывай, строку «Новая задача…» не пиши, встречных вопросов не задавай ' +
     '(«по какой заявке», «уточните товар»). Товар, город и вид запроса остаются прежними, ' +
     'меняется только то, что сказал сотрудник. ';
   if (pending.kind === 'web') {
