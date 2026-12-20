@@ -843,7 +843,11 @@ function complementWords(productName: string): Set<string> {
  * Перечень предметов: `same`, если назван любой из них. Предмет не выделен
  * или общий («набор», «изделие») - `unrelated`: правило не применяется.
  */
-export function rowSubjectOf(position: string, productName: string): RowSubject {
+export function rowSubjectOf(
+  position: string,
+  productName: string,
+  byRole: boolean = true,
+): RowSubject {
   const phrase = productPhrase(position);
   if (phrase.generic) return { kind: 'unrelated' };
   const heads = headsOf(phrase).filter((stem) => Array.from(stem).length >= MIN_STEM);
@@ -856,7 +860,8 @@ export function rowSubjectOf(position: string, productName: string): RowSubject 
   if (all.some((word) => Array.from(word).length > FUSED_WORD_MIN)) return { kind: 'unrelated' };
   const compounds = compoundFirstParts(productName);
   const group = categoryGroupOf(position);
-  const complements = complementWords(productName);
+  // Название сайта («Печать на кружках») роли слов не разбираются: это услуга для предмета.
+  const complements = byRole ? complementWords(productName) : new Set<string>();
   for (const word of all) {
     for (const stem of heads) {
       if (!word.startsWith(stem)) continue;
@@ -943,4 +948,50 @@ export function sameRowsFirst<T extends { productName: string }>(
     (rowSubjectOf(position, row.productName).kind === 'same' ? own : rest).push(row);
   }
   return [...own, ...rest];
+}
+
+/**
+ * Словообразовательные суффиксы существительных: «подвеска», «чайник», «кружевница». Слово
+ * основы с таким суффиксом - обычное другое слово языка, а не придуманное название фирмы.
+ */
+const WORD_FORMING_SUFFIX =
+  /^(?:к|ок|ник|ниц|ец|иц|ств|ост|тел|щик|чик|н)?(?:а|у|ы|е|ой|ом|ов|ам|ами|ах|и|ей|ью|ь|ю|я)?$/u;
+/** Заглавная буква внутри слова: «МёдОпт». */
+const INNER_CAPITAL = /\p{Ll}\p{Lu}/u;
+/** Слово из кириллицы и латиницы вперемешку: «Брелокоff». */
+const MIXED_SCRIPT = /(?=.*\p{Script=Cyrillic})(?=.*\p{Script=Latin})/u;
+
+/**
+ * Название фирмы в заголовке сайта: слово начинается с основы предмета, но дальше идёт не
+ * окончание и не словообразовательный суффикс, а придуманный хвост («МёдОпт», «КружкаМаркет»,
+ * «Блокнотофф», «Кружкин», «Брелокоff»). Признак - заглавная внутри слова, смесь алфавитов или
+ * слово с заглавной буквы с таким хвостом. «Подвеска» при «подвес» и «Чайник» при «чай» -
+ * обычные слова: остаются близким предметом.
+ */
+function withoutBrandNames(position: string, title: string): string {
+  const stems = headsOf(productPhrase(position)).filter(
+    (stem) => Array.from(stem).length >= MIN_STEM,
+  );
+  if (stems.length === 0) return title;
+  return title.replace(/[\p{L}\p{N}][\p{L}\p{N}-]*/gu, (token) => {
+    const word = wordsOf(token).join('');
+    const brand = stems.some((stem) => {
+      if (!word.startsWith(stem)) return false;
+      const rest = word.slice(stem.length);
+      if (rest === '' || isNounFormOf(rest) || isAdjective(word)) return false;
+      const strong = INNER_CAPITAL.test(token) || MIXED_SCRIPT.test(token);
+      const capitalized = /^\p{Lu}/u.test(token) && !WORD_FORMING_SUFFIX.test(rest);
+      return strong || capitalized;
+    });
+    return brand ? ' ' : token;
+  });
+}
+
+/**
+ * Сверка заголовка сайта с предметом позиции (R9). Как `rowSubjectOf`, но слово-название фирмы
+ * («МёдОпт») чужим предметом не считается: сайт решает вердикт модели, подтверждение не
+ * снимается. Строки прайса и карточки идут через `rowSubjectOf` без этого послабления.
+ */
+export function titleSubjectOf(position: string, title: string): RowSubject {
+  return rowSubjectOf(position, withoutBrandNames(position, title), false);
 }
