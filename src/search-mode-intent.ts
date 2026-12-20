@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { readState, writeState } from '@business-ai/core';
 import type { SystemContextBlock, WorkflowStateStore } from '@business-ai/core';
 import { activeRequestId } from './agents/order-calc/active-request';
+import { authorTextKey } from './request-intake-grounding';
 import type { OrderCalcDeps } from './agents/order-calc/deps';
 import { appendClarification } from './agents/order-calc/request-clarifications';
 import { kindMarkerFamilies, makerAskObjects } from './kit/domain/request-supply-kind';
@@ -48,6 +49,7 @@ export async function noteSearchMode(
   text: string,
   outcome: IncomingOutcome | null,
   now: Date,
+  userId = '',
 ): Promise<void> {
   if (threadId === '') return;
   await clearPending(store, threadId);
@@ -75,7 +77,10 @@ export async function noteSearchMode(
     mode.base === 'set' ||
     mode.webOnly !== undefined;
   if (!meaningful) return;
-  const requestId = await activeRequestId(deps, threadId);
+  // R37: уточнение автора идёт в его последнюю заявку; своей нет - в активную общую.
+  const requestId =
+    (userId === '' ? null : await activeRequestId(deps, authorTextKey(threadId, userId))) ??
+    (await activeRequestId(deps, threadId));
   if (requestId === null) return;
   await appendClarification(deps, requestId, text);
   const kind = mode.webOnly === 'set' ? 'web' : mode.base === 'set' ? 'base' : 'refine';

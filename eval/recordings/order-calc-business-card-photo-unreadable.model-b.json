@@ -26,7 +26,7 @@
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 9409,
+        "inputTokens": 9410,
         "outputTokens": 30
       },
       "latencyMs": 650,

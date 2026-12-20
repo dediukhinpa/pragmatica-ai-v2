@@ -1155,6 +1155,11 @@ function leadDetailsOf(
   );
 }
 
+/** Отмена хода: функция, а не прямое чтение, чтобы проверка после await не сужала тип. */
+function isAborted(context: ToolContext): boolean {
+  return context.signal?.aborted === true;
+}
+
 /** Адреса из поиска по домену; лимит исчерпан - поиски хода кончаются, сбой - пусто. */
 async function searchOnSite(
   run: Run,
@@ -1165,7 +1170,7 @@ async function searchOnSite(
 ): Promise<string[]> {
   const { deps, siteSearches } = run;
   // Время хода вышло: новый платный поиск не начинаем (ответ сайта мог прийти после срока).
-  if (context.signal?.aborted === true) return [];
+  if (isAborted(context)) return [];
   if (siteSearches.left <= 0) {
     onLimited();
     return [];
@@ -1181,7 +1186,7 @@ async function searchOnSite(
     });
     return hits.map((hit) => hit.url);
   } catch (error) {
-    if (context.signal?.aborted === true) throw error;
+    if (isAborted(context)) throw error;
     if (isWebSearchLimited(error)) {
       siteSearches.left = 0;
       onLimited();
