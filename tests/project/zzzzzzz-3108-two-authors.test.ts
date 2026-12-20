@@ -36,7 +36,7 @@ async function save(userId: string, names: string[]) {
     threadId: THREAD,
     agentId: 'test-agent',
     operationId: `op-${userId}`,
-    userId,
+    initiator: { kind: 'user', userId },
   });
   const saved = await saveIntakeRequest.execute(
     { source: 'text', items: names.map((name) => ({ name })) } as never,

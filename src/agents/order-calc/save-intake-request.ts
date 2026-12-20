@@ -662,7 +662,7 @@ export const saveIntakeRequest = defineTool<
       deps,
       context.threadId,
       context.signal,
-      context.userId,
+      context.initiator.kind === 'user' ? context.initiator.userId : '',
     );
     const now = deps.clock.now();
     const fresh = freshMarkOf(raw.source, context.turnNumber, now);
