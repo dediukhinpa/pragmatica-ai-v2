@@ -384,14 +384,18 @@ export const buildShortlist = defineTool<
     // источник должны учитывать новые слова (жалоба order/60). Источник, названный словами
     // («из Битрикса» - наша база), берёт код; явный `source` от модели главнее.
     const clarifications = await loadClarifications(deps, input.requestId);
-    const onlySource = input.source ?? sourceFromClarifications(clarifications);
+    const stored = await deps.requests.get(input.requestId);
+    const request = stored === null ? null : await withClarifiedCriteria(deps, stored);
+    // R6: «ищи через интернет» - поле заявки `criteria.webOnly`: база и канал не берутся, в
+    // списке только находки интернета. Явный `source` от модели главнее.
+    const onlySource =
+      input.source ??
+      (requestAsksWebOnly(request) ? 'web' : sourceFromClarifications(clarifications));
     const { statuses, results: found } = await sourceStatuses(
       deps,
       input.requestId,
       onlySource,
     );
-    const stored = await deps.requests.get(input.requestId);
-    const request = stored === null ? null : await withClarifiedCriteria(deps, stored);
     // Карточки базы для строк канала, которых поиск по базе не вернул.
     const withChannel = withChannelCards(
       found,
@@ -750,6 +754,22 @@ async function keepBitrixCandidates(
     results: kept,
     note: `Только из Битрикса: оставлено кандидатов ${after} из ${before}.`,
   };
+}
+
+/** Сотрудник просил искать только в интернете: поле `criteria.webOnly` любой позиции заявки. */
+export function requestAsksWebOnly(
+  request: { items: ReadonlyArray<{ criteria?: unknown }> } | null | undefined,
+): boolean {
+  return (
+    request?.items.some((item) => {
+      const criteria = item.criteria;
+      return (
+        typeof criteria === 'object' &&
+        criteria !== null &&
+        (criteria as { webOnly?: unknown }).webOnly === true
+      );
+    }) ?? false
+  );
 }
 
 /**

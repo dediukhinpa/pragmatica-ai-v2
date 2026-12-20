@@ -4,7 +4,13 @@
  * сайтом), идут первыми из всех источников; у остальных - честная пометка «другой город: X» или
  * «город не подтверждён». Справочник мест общий с поиском кандидатов (`ru-places`).
  */
-import { accuracyKeyOf, FIT_BANDS, fitBandOf } from './kit/domain/shortlist-compare';
+import {
+  accuracyKeyOf,
+  capPrecisionKey,
+  FIT_BANDS,
+  fitBandOf,
+  PRECISION_BANDS,
+} from './kit/domain/shortlist-compare';
 import {
   supplierKindGroupOf,
   type RequestSupplyKind,
@@ -308,8 +314,13 @@ export interface PlaceKindWish {
  * сортирует среди подходящих - чужой товар из нужного города не стоит выше точного товара из
  * другого города.
  */
-function placeBandOf(entry: PlaceEntry): number[] {
-  return [accuracyKeyOf(entry), goodsBandOf(entry), entry.goodsUnchecked === true ? 1 : 0];
+function placeBandOf(entry: PlaceEntry, wish?: PlaceKindWish | undefined): number[] {
+  // D17: вид, названный сотрудником, входит в точность: заведомо другой вид не выше полосы 1.
+  const key =
+    kindSaidByEmployee(wish) && kindConflict(entry, wish) === 1
+      ? capPrecisionKey(accuracyKeyOf(entry), PRECISION_BANDS.similar)
+      : accuracyKeyOf(entry);
+  return [key, goodsBandOf(entry), entry.goodsUnchecked === true ? 1 : 0];
 }
 
 /** Сравнение полос пригодности по элементам. */
@@ -366,7 +377,7 @@ export function arrangeByRequiredPlace<T extends PlaceEntry>(
     const conflict = kindConflict(entry, wish);
     return {
       entry: withNote,
-      band: placeBandOf(entry),
+      band: placeBandOf(entry, wish),
       // Вид решён словами сотрудника: сначала подошедшие и по виду, и по городу, затем вид,
       // затем город. Вид по умолчанию или от модели: город важнее вида.
       keys: kindSaidByEmployee(wish)
