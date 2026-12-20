@@ -410,6 +410,39 @@ export function shortlistTierOf(
 }
 
 /**
+ * Полосы пригодности товара (меньше - выше): точный товар с ценой, точная категория карточки,
+ * похожее, карточка только по товарной группе, цены лишь по прилагательному вместо предмета.
+ * Полоса - главный ключ отбора и показа: вид и город сортируют внутри неё, а не поверх
+ * (приёмка .82, D2).
+ */
+export const FIT_BANDS = {
+  exactPrice: 0,
+  exactCategory: 1,
+  similar: 2,
+  groupOnly: 3,
+  weakSubject: 4,
+} as const;
+export const FIT_BAND_ORDER: readonly number[] = Object.values(FIT_BANDS);
+
+/** Полоса пригодности кандидата по его ценам, категории и находке по группе. */
+export function fitBandOf(
+  entry: Pick<
+    ShortlistEntry,
+    'sources' | 'prices' | 'webPrice' | 'webPrices' | 'categoryConfirmed' | 'cardGroup'
+  >,
+): number {
+  const tier = shortlistTierOf(entry);
+  if (tier === SHORTLIST_TIERS.baseExact || tier === SHORTLIST_TIERS.webExact) {
+    return FIT_BANDS.exactPrice;
+  }
+  if (tier === SHORTLIST_TIERS.categoryOnly) return FIT_BANDS.exactCategory;
+  if (tier === SHORTLIST_TIERS.weakSubject) return FIT_BANDS.weakSubject;
+  return entry.cardGroup !== undefined && tier === SHORTLIST_TIERS.none
+    ? FIT_BANDS.groupOnly
+    : FIT_BANDS.similar;
+}
+
+/**
  * Состав шорт-листа по ярусам: `required` входят в любом случае (их ярусы целиком помещаются в
  * `limit`), из `contested` - кандидатов пограничного яруса - модель или правило выбирают `slots`
  * мест. Порядок внутри групп - как в `ordered`.
@@ -639,8 +672,14 @@ function planOneAccuracy(
   const demoted = knownDemoted ?? suspiciousFromPriceIds(byRule);
   // Вид важнее города: поставщик нужного вида из другого города выше поставщика другого вида
   // из названного; внутри группы вида - прежний приоритет локации.
-  const groups = groupByKind(base, supplyKind, limit).flatMap((group) =>
-    groupByLocation(group, locations),
+  // Полоса пригодности товара - выше вида и города: точная категория из другого города стоит выше
+  // карточки, найденной лишь по товарной группе из названного (приёмка .82, D2).
+  const groups = FIT_BAND_ORDER.flatMap((band) =>
+    groupByKind(
+      base.filter((entry) => fitBandOf(entry) === band),
+      supplyKind,
+      limit,
+    ).flatMap((group) => groupByLocation(group, locations)),
   );
   return {
     baseSelection: selectByTiersGrouped(groups, limit, poolSize, demoted),
@@ -684,9 +723,12 @@ function arrangeSources(
 ): ShortlistEntry[] {
   return SOURCE_RANK_ORDER.flatMap((rank) => {
     const own = entries.filter((entry) => sourceRankOf(entry) === rank);
-    return SUPPLIER_KIND_GROUPS.flatMap((group) =>
-      prioritizeByLocation(inKindGroup(own, group, supplyKind), locations),
-    );
+    return FIT_BAND_ORDER.flatMap((band) => {
+      const inBand = own.filter((entry) => fitBandOf(entry) === band);
+      return SUPPLIER_KIND_GROUPS.flatMap((group) =>
+        prioritizeByLocation(inKindGroup(inBand, group, supplyKind), locations),
+      );
+    });
   });
 }
 

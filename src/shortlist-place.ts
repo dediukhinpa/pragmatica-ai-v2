@@ -4,11 +4,7 @@
  * сайтом), идут первыми из всех источников; у остальных - честная пометка «другой город: X» или
  * «город не подтверждён». Справочник мест общий с поиском кандидатов (`ru-places`).
  */
-import {
-  accuracyKeyOf,
-  SHORTLIST_TIERS,
-  shortlistTierOf,
-} from './kit/domain/shortlist-compare';
+import { accuracyKeyOf, FIT_BANDS, fitBandOf } from './kit/domain/shortlist-compare';
 import {
   supplierKindGroupOf,
   type RequestSupplyKind,
@@ -293,23 +289,11 @@ type PlaceEntry = EntryPlaceFacts & {
   cardGroup?: string | undefined;
 };
 
-/** Ярусы пригодности внутри полосы точности (меньше - выше). */
-const FIT_TIER = { exactPrice: 0, exactCategory: 1, similar: 2, groupOnly: 3 } as const;
-
-/**
- * Ярус пригодности товара: точная цена, точная категория карточки, похожее, карточка только по
- * товарной группе. Город сортирует внутри яруса, а не поверх него (приёмка .82, D2).
- */
-function fitTierOf(entry: PlaceEntry): number {
-  if (entry.sources === undefined) return FIT_TIER.similar;
-  const tier = shortlistTierOf({ ...entry, sources: entry.sources });
-  if (tier === SHORTLIST_TIERS.baseExact || tier === SHORTLIST_TIERS.webExact) {
-    return FIT_TIER.exactPrice;
-  }
-  if (tier === SHORTLIST_TIERS.categoryOnly) return FIT_TIER.exactCategory;
-  return entry.cardGroup !== undefined && tier === SHORTLIST_TIERS.none
-    ? FIT_TIER.groupOnly
-    : FIT_TIER.similar;
+/** Полоса пригодности товара строки; нет данных о ценах и источнике (голые факты места) - «похожее». */
+function goodsBandOf(entry: PlaceEntry): number {
+  return entry.sources === undefined
+    ? FIT_BANDS.similar
+    : fitBandOf({ ...entry, sources: entry.sources });
 }
 
 /** Вид запроса и кто его решил: от этого зависит, что важнее - вид поставщика или город. */
@@ -324,8 +308,8 @@ export interface PlaceKindWish {
  * сортирует среди подходящих - чужой товар из нужного города не стоит выше точного товара из
  * другого города.
  */
-function fitBandOf(entry: PlaceEntry): number[] {
-  return [accuracyKeyOf(entry), fitTierOf(entry), entry.goodsUnchecked === true ? 1 : 0];
+function placeBandOf(entry: PlaceEntry): number[] {
+  return [accuracyKeyOf(entry), goodsBandOf(entry), entry.goodsUnchecked === true ? 1 : 0];
 }
 
 /** Сравнение полос пригодности по элементам. */
@@ -382,7 +366,7 @@ export function arrangeByRequiredPlace<T extends PlaceEntry>(
     const conflict = kindConflict(entry, wish);
     return {
       entry: withNote,
-      band: fitBandOf(entry),
+      band: placeBandOf(entry),
       // Вид решён словами сотрудника: сначала подошедшие и по виду, и по городу, затем вид,
       // затем город. Вид по умолчанию или от модели: город важнее вида.
       keys: kindSaidByEmployee(wish)
@@ -407,7 +391,7 @@ export function confirmedCount(
   return entries.filter(
     (entry) =>
       entryPlaceVerdict(entry, required.target).status === 'local' &&
-      fitTierOf(entry) !== FIT_TIER.groupOnly,
+      goodsBandOf(entry) !== FIT_BANDS.groupOnly,
   ).length;
 }
 

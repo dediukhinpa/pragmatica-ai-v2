@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
+import { withAccuracy } from '../../src/agents/order-calc/request-criteria-update';
+import type { PurchaseRequest } from '../../src/kit/domain/models';
 import type { ShortlistEntry } from '../../src/kit/domain/shortlist';
-import { arrangeShortlist, planShortlist } from '../../src/kit/domain/shortlist-compare';
+import {
+  accuracyKeyOf,
+  arrangeShortlist,
+  planShortlist,
+} from '../../src/kit/domain/shortlist-compare';
 
 /**
  * Приёмка .82, D2: полоса пригодности (точная цена, точная категория, похожее, только группа) -
@@ -68,5 +74,49 @@ describe('полоса пригодности выше вида и города 
     expect(shown[0]).toBe('priced');
     expect(shown.indexOf('similar')).toBeGreaterThan(shown.indexOf('cat-branding'));
     expect(shown.indexOf('similar')).toBeLessThan(shown.indexOf('group0'));
+  });
+});
+
+/**
+ * Город входит в точность находки (D5: поле `accuracy` не меняется), но порядок отбора берёт точность
+ * по товару и критериям без города: «другой город» не уводит точную категорию за карточки по группе.
+ */
+describe('точность без города', () => {
+  const placeConflict = (id: string, extra: Partial<ShortlistEntry>): ShortlistEntry =>
+    entry(id, { accuracy: 2, accuracyByGoods: 1, ...extra });
+
+  test('accuracyKeyOf берёт ранг без города, когда он известен', () => {
+    expect(accuracyKeyOf(placeConflict('a', {}))).toBe(accuracyKeyOf(entry('b', { accuracy: 1 })));
+    // Конфликт по самим критериям (нет accuracyByGoods) остаётся конфликтом.
+    expect(accuracyKeyOf(entry('c', { accuracy: 2 }))).toBeGreaterThan(
+      accuracyKeyOf(entry('d', { accuracy: 1 })),
+    );
+  });
+
+  test('точная категория из другого города выше карточки по группе с неизвестным городом', () => {
+    const pool = [
+      ...Array.from({ length: GROUP_ONLY_COUNT }, (_, at) =>
+        entry(`group${at}`, { accuracy: 1, cardGroup: GROUP, kinds: ['contract'] }),
+      ),
+      placeConflict('cat-far', { city: 'Санкт-Петербург', categoryConfirmed: true }),
+      placeConflict('cat-branding', { categoryConfirmed: true, kinds: ['branding'] }),
+    ];
+    const plan = planShortlist(pool, LIMIT, ['Екатеринбург'], undefined, 'contract');
+    const shown = arrangeShortlist(plan, pool, LIMIT, ['Екатеринбург']).map((e) => e.supplierId);
+    expect(shown.slice(0, 2).sort()).toEqual(['cat-branding', 'cat-far']);
+  });
+
+  test('withAccuracy: город поднимает accuracy, но accuracyByGoods остаётся рангом товара', () => {
+    const request = {
+      id: 'r1',
+      items: [{ name: 'обвесы', unit: 'шт', criteria: { city: 'Екатеринбург' } }],
+    } as unknown as PurchaseRequest;
+    const far = { name: 'Дальний', supplierId: 'far', score: 1, city: 'Пермь' };
+    const near = { name: 'Свой', supplierId: 'near', score: 1, city: 'Екатеринбург' };
+    const [farOut, nearOut] = withAccuracy(request, [far, near]);
+    expect(farOut?.accuracy).toBe(2);
+    expect(farOut?.accuracyByGoods).toBe(1);
+    expect(nearOut?.accuracy).toBe(1);
+    expect(nearOut?.accuracyByGoods).toBeUndefined();
   });
 });
