@@ -23,7 +23,7 @@ import {
   mapPool,
   runAuditedWebSearch,
 } from '@business-ai/core';
-import { ADJECTIVE_SUBJECT_MARK, rowSubjectOf } from '../../product-phrase';
+import { ADJECTIVE_SUBJECT_MARK, positionHasSubject, rowSubjectOf } from '../../product-phrase';
 import { loadCompleteness } from './state';
 import type { OrderCalcDeps, WebEnrichBudget } from './deps';
 import { pageFactsCoverKeyFields, readCandidatePageTexts } from './web-page-facts';
@@ -179,16 +179,30 @@ export function webPricesFields(
       (price.item === undefined ? undefined : byKey.get(itemKey(price.item))) ??
       positionOfPrice(price, positions);
     if (item === undefined || taken.has(item)) return [];
-    // R9: цена с сайта проходит ту же сверку предмета, что строка прайса. Другое существительное
-    // с той же основой («подвеска» при «подвес») и прилагательное вместо предмета - не «тот же
-    // товар», а похожий с подписью: в минимальную цену он не входит.
-    const subject = price.offer === undefined ? undefined : rowSubjectOf(item, price.offer);
+    // R9: цена с сайта проходит ту же сверку предмета, что строка прайса, по ВСЕМ позициям заявки.
+    // Предмет назван (`same`) - тот же товар. Близкое слово или прилагательное при любой позиции
+    // («подвеска» при «подвесы» - и при соседней «обвесы»), а также название без предмета
+    // («Амулет», «Мышка») - похожий товар с подписью: в минимальную цену не входит, но и из списка
+    // не пропадает (синоним «худи» при «толстовки»). Решает код, ответ модели «точная» названия
+    // без предмета тем же товаром не делает.
+    const offer = price.offer;
+    const own = offer === undefined ? undefined : rowSubjectOf(item, offer);
     taken.add(item);
-    if (subject?.kind === 'adjective' || subject?.kind === 'close') {
+    // Позиция без предмета для сверки (общее слово) назвать «не названным» нечем: цена как была.
+    // Модель уже назвала цену неточной (`approximate`): подпись «похожий» уже есть.
+    const unnamed =
+      own?.kind === 'unrelated' && (!positionHasSubject(item) || price.approximate === true);
+    if (offer !== undefined && own?.kind !== 'same' && !unnamed) {
+      const other = positions
+        .map((position) => rowSubjectOf(position, offer))
+        .find((kind) => kind.kind === 'adjective' || kind.kind === 'close');
+      const near = own?.kind === 'adjective' || own?.kind === 'close' ? own : other;
       const gradeReason =
-        subject.kind === 'adjective'
-          ? `${ADJECTIVE_SUBJECT_MARK} «${subject.word}», предмет заявки не назван`
-          : `близкое слово «${subject.word}», а не предмет заявки`;
+        near === undefined || !('word' in near)
+          ? 'предмет заявки в названии не назван'
+          : near.kind === 'adjective'
+            ? `${ADJECTIVE_SUBJECT_MARK} «${near.word}», предмет заявки не назван`
+            : `близкое слово «${near.word}», а не предмет заявки`;
       return [{ ...price, item, approximate: true as const, similar: true as const, gradeReason }];
     }
     return [{ ...price, item }];
