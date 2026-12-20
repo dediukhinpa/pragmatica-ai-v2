@@ -1,0 +1,29 @@
+--- src/domain/models.ts
++++ src/domain/models.ts
+@@ -40,6 +40,17 @@
+   maxPrice?: number | undefined;
+   /** Город, как он назван в справочнике («Челябинск»). */
+   city?: string | undefined;
++  /**
++   * Сотрудник отказался от других регионов («мне нужно в Екатеринбурге», «другие регионы не
++   * нужны»): в списке остаются подтверждённые в городе, прочие считаются в строку «ещё N».
++   * Ставит код по словам сотрудника; «покажи другие города» признак снимает.
++   */
++  cityOnly?: true | undefined;
++  /**
++   * Сотрудник просит искать только в интернете («ищи через интернет»): подбор по текущей
++   * заявке идёт только из интернета. Ставит код; просьба искать в базе или новая заявка снимает.
++   */
++  webOnly?: true | undefined;
+ }
+ 
+ /** Позиция заявки на расчёт. */
+@@ -78,6 +89,8 @@
+   volumesMl: z.array(z.number().positive()).max(5).optional(),
+   maxPrice: z.number().positive().optional(),
+   city: z.string().min(1).max(100).optional(),
++  cityOnly: z.literal(true).optional(),
++  webOnly: z.literal(true).optional(),
+ });
+ const requestItemSchema: z.ZodType<RequestItem, z.ZodTypeDef, unknown> = z.object({
+   name: z.string().min(1),

@@ -10,6 +10,7 @@ import { SITE_EXPORT_AGENT_ID } from './agents/site-export/deps';
 import { subjectOf, type TaskBoard } from './task-switch';
 import {
   attachTaskRef,
+  type IncomingOutcome,
   loadBoard,
   noteIncoming,
   saveBoard,
@@ -97,7 +98,8 @@ async function syncOrderTask(
 /**
  * Хук входящих: классифицировать реплику и применить смену. Агент заказов: новая задача
  * отключает прежнюю заявку (модель заведёт новую), возврат включает отложенную. Бот не из
- * списка - ничего не делает.
+ * списка - ничего не делает. Возвращает итог классификации (для режимов поиска), `null` - реплика
+ * доску не трогала.
  */
 export async function noteTaskSwitch(
   store: WorkflowStateStore,
@@ -106,15 +108,15 @@ export async function noteTaskSwitch(
   threadId: string,
   text: string,
   now: Date,
-): Promise<void> {
+): Promise<IncomingOutcome | null> {
   const agent = TASK_SWITCH_AGENTS[agentId];
-  if (agent === undefined) return;
+  if (agent === undefined) return null;
   const isOrder = agentId === ORDER_CALC_AGENT_ID && orderDeps !== undefined;
   if (isOrder) await syncOrderTask(orderDeps, threadId, now);
   const outcome = await noteIncoming(store, threadId, text, now, {
     ...(agent.ignoreWords === undefined ? {} : { ignoreWords: agent.ignoreWords }),
   });
-  if (!isOrder || outcome === null) return;
+  if (!isOrder || outcome === null) return outcome;
   const { change } = outcome;
   if (change.kind === 'switched') {
     await writeActiveRequest(store, threadId, NO_ACTIVE_REQUEST, now);
@@ -122,6 +124,7 @@ export async function noteTaskSwitch(
     const target = change.to.refs[REQUEST_REF_KEY] ?? NO_ACTIVE_REQUEST;
     await writeActiveRequest(store, threadId, target, now);
   }
+  return outcome;
 }
 
 /** Блоки хода по смене задачи: предмет текущей, отложенные, объявление смены. */

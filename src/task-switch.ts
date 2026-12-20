@@ -19,6 +19,7 @@
  */
 
 import { isServiceRequestText } from './agents/order-calc/digest-switch';
+import { parsePlaceRequest } from './ru-places';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -126,6 +127,14 @@ const SERVICE_WORDS = new RegExp(
       'сколько', 'стои\\p{L}*', 'цен\\p{L}*', 'срок\\p{L}*', 'почему', 'зачем', 'можно',
       'можете', 'сможете', 'будет', 'будут', 'когда', 'какой', 'какие', 'какая',
       'переключ\\p{L}*', 'бросай\\p{L}*', 'забуд\\p{L}*', 'отлож\\p{L}*', 'работ\\p{L}*',
+      // .82 (R5, R6): слова о способе и месте поиска («ищи через интернет», «другие регионы не
+      // нужны», «нет, до 800») говорят, КАК искать, а не ЧТО: предмета в них нет.
+      'ищи', 'ищите', 'иска\\p{L}*', 'поиск\\p{L}*', 'интернет\\p{L}*', 'инете', 'сет[иь]',
+      'онлайн', 'веб', 'сайт\\p{L}*', 'только', 'именно', 'исключительно', 'через', 'регион\\p{L}*',
+      'город\\p{L}*', 'област\\p{L}*', 'нет', 'да', 'ага', 'угу', 'нужен', 'мне', 'акцент\\p{L}*',
+      'смотр\\p{L}*', 'проверь\\p{L}*', 'учитыв\\p{L}*', 'предлага\\p{L}*', 'предложи\\p{L}*',
+      'гугл\\p{L}*', 'яндекс\\p{L}*', 'google', 'web', 'наш\\p{L}*', 'мест\\p{L}*',
+      'росси\\p{L}*', 'любо\\p{L}*', 'лишь', 'строго',
     ].join('|') +
     ')$',
   'u',
@@ -181,11 +190,41 @@ function overlapCount(a: readonly string[], b: readonly string[]): number {
   return a.filter((stem) => b.some((other) => stemsMatch(stem, other))).length;
 }
 
+/** Слова, после которых называют место («в Казани», «только Омск», «нужен Екатеринбург»). */
+const PLACE_PREPOSITIONS = new Set([
+  'в', 'во', 'из', 'по', 'для', 'около', 'под', 'именно', 'только', 'лишь', 'исключительно',
+  'нужен', 'нужно', 'нужна', 'нужны',
+]);
+/** Сколько слов подряд бывает в названии города («нижний новгород»). */
+const PLACE_WORDS_MAX = 3;
+
+/**
+ * Индексы слов-городов: слова после предлога, которые справочник мест признаёт городом. Город
+ * называет место поиска, а не предмет задачи (R5: «мне нужно в Екатеринбурге» - уточнение).
+ */
+function cityWordIndexes(words: readonly string[]): Set<number> {
+  const found = new Set<number>();
+  for (let at = 0; at < words.length; at += 1) {
+    if (!PLACE_PREPOSITIONS.has(words[at] ?? '')) continue;
+    for (let count = Math.min(PLACE_WORDS_MAX, words.length - at - 1); count >= 1; count -= 1) {
+      const parsed = parsePlaceRequest(words.slice(at + 1, at + 1 + count).join(' '));
+      if (parsed.kind === 'target' && parsed.target.cities.length > 0) {
+        for (let index = at + 1; index <= at + count; index += 1) found.add(index);
+        break;
+      }
+    }
+  }
+  return found;
+}
+
 /** Предмет реплики: слова без цифр, служебных слов и слов бота; пустой предмет - `null`. */
 export function subjectOf(text: string, ignoreWords?: RegExp): TaskSubject | null {
   const seen = new Set<string>();
   const words: string[] = [];
-  for (const word of wordsOf(text)) {
+  const all = wordsOf(text);
+  const cityWords = cityWordIndexes(all);
+  for (const [index, word] of all.entries()) {
+    if (cityWords.has(index)) continue;
     if (word.length < MIN_WORD_LENGTH || /\d/u.test(word)) continue;
     if (SERVICE_WORDS.test(word) || ignoreWords?.test(word) === true) continue;
     const stem = stemOf(word);
