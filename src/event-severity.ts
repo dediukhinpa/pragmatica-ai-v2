@@ -10,6 +10,12 @@ import type { Severity } from '@business-ai/adapters';
  * Прагматики; события платформы отсюда исключены.
  */
 export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
+  // D19: чтение реплики моделью. Сбой чтения не ломает ход (идёт запасной путь), поэтому
+  // события обычные; сбой записи слов голосового сообщения - предупреждение.
+  incoming_reading: 'info',
+  incoming_reading_call: 'info',
+  incoming_reading_checked: 'info',
+  voice_incoming_hook_failed: 'warning',
   // .79: файл диска К по кнопке. Выдача - обычное событие; сбой журнала, выдачи идентификатора
   // или кнопок файл не отменяет (путь остаётся текстом), но человеку стоит увидеть.
   disk_file_delivery: 'info',
@@ -455,6 +461,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   shortlist_web_details_failed: 'warning',
   shortlist_site_product: 'info',
   shortlist_site_fact: 'info',
+  card_site_proof: 'info',
+  card_site_proof_limited: 'info',
+  shortlist_site_host_swapped: 'info',
   // patch-147: SUPPLIER_DIGEST_SHORTLIST включён, а схема v2 не собрана - прежнее чтение.
   shortlist_site_scheme_missing: 'warning',
   shortlist_time_reserve: 'warning',

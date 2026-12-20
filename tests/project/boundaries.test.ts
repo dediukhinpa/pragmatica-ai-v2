@@ -127,6 +127,10 @@ const OWNED_ROOT_FILES = [
   'seal-confirmations.ts',
   'seal-request-intent.ts',
   'search-mode-intent.ts',
+  'incoming-reading.ts',
+  'incoming-reading-flow.ts',
+  'incoming-reading-model.ts',
+  'reading-directive.ts',
   'search-mode.ts',
   'secret-file-guard.ts',
   // Этап 8z: общие ключи идентичности поставщика.

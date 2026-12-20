@@ -7,7 +7,8 @@ import type { OrderCalcDeps } from './agents/order-calc/deps';
 import { appendClarification } from './agents/order-calc/request-clarifications';
 import { kindMarkerFamilies, makerAskObjects } from './kit/domain/request-supply-kind';
 import { bareBudgetIn, extractRequestCriteria } from './request-criteria';
-import { searchModeOf } from './search-mode';
+import type { IncomingReading } from './incoming-reading';
+import { rulesModeOf, searchModeOf } from './search-mode';
 import type { IncomingOutcome } from './task-switch-state';
 
 /**
@@ -50,11 +51,21 @@ export async function noteSearchMode(
   outcome: IncomingOutcome | null,
   now: Date,
   userId = '',
+  reading?: IncomingReading,
+  fallback = false,
 ): Promise<void> {
   if (threadId === '') return;
   await clearPending(store, threadId);
   if (deps === undefined || outcome === null) return;
-  const mode = searchModeOf(text, extractRequestCriteria(text)?.city !== undefined);
+  // Вопрос о показанном списке и прочее: подбор не запускается, заявка не меняется.
+  if (reading !== undefined && (reading.link === 'list_question' || reading.link === 'other')) {
+    return;
+  }
+  // Проверенное чтение лежит в реестре по тексту реплики (`noteReading`): режимы, город и
+  // бюджет решает оно; слова остаются дословными. `action` и нет чтения - прежние правила (.81).
+  const marked = text;
+  const read = reading !== undefined && reading.link !== 'action' ? reading : undefined;
+  const mode = searchModeOf(marked, extractRequestCriteria(marked)?.city !== undefined);
   // Просьба искать «в базе» или «в 1С» может нести описание товара текущей заявки («в нашей базе
   // нет производителей календарей с топом?»): это тот же предмет, а не новая заявка.
   const sameSubject =
@@ -68,21 +79,35 @@ export async function noteSearchMode(
   if (!refinement) return;
   // Слова о виде поставщика («кто делает по индивидуальному дизайну, а не продаёт готовые»)
   // меняют вид запроса заявки: вид пересчитывается по уточнениям при сборке списка.
-  const kindWords = kindMarkerFamilies(text).size > 0 || makerAskObjects(text).length > 0;
-  const criteria = extractRequestCriteria(text);
+  const kindWords =
+    read === undefined
+      ? kindMarkerFamilies(text).size > 0 || makerAskObjects(text).length > 0
+      : read.maker === 'maker';
+  const criteria = extractRequestCriteria(marked);
+  // Уточнение без своего поля («лучше красные», «подешевле») тоже меняет заявку: текст пишется
+  // в уточнения и запускает подбор; не запускают его только вопрос о списке и прочее (выше).
   const meaningful =
     criteria !== undefined ||
     bareBudgetIn(text) !== undefined ||
     kindWords ||
     mode.base === 'set' ||
-    mode.webOnly !== undefined;
-  if (!meaningful) return;
+    mode.webOnly !== undefined ||
+    (read !== undefined && read.link === 'clarify');
+  // Спорная реплика запасного пути (в ней есть режим, но однозначным он не признан) сохраняется
+  // в уточнениях, чтобы слова не пропали; режим при этом не меняется.
+  const raw = rulesModeOf(text, false);
+  const disputed =
+    fallback &&
+    [raw.cityOnly, raw.webOnly, raw.madeToOrderOnly, raw.base].some((value) => value !== undefined);
+  if (!meaningful && !disputed) return;
   // R37: уточнение автора идёт в его последнюю заявку; своей нет - в активную общую.
   const requestId =
     (userId === '' ? null : await activeRequestId(deps, authorTextKey(threadId, userId))) ??
     (await activeRequestId(deps, threadId));
   if (requestId === null) return;
-  await appendClarification(deps, requestId, text);
+  await appendClarification(deps, requestId, marked);
+  // Запасной путь: спорная реплика сохранена в уточнениях, но подбор она не запускает.
+  if (!meaningful) return;
   const kind = mode.webOnly === 'set' ? 'web' : mode.base === 'set' ? 'base' : 'refine';
   const pending: Pending = {
     requestId,

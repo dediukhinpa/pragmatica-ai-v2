@@ -18,6 +18,7 @@ import {
   type ShortlistWebDetails,
 } from './agents/order-calc/deps';
 import { siteUrlVariants } from './agents/order-calc/site-check';
+import { otherWwwHost } from './card-site-proof';
 import { withinTurnReserve } from './agents/order-calc/turn-reserve';
 import { codeOf } from './agents/order-calc/web-enrichment';
 import { siteHostOf } from './agents/order-calc/web-page-facts';
@@ -1106,6 +1107,31 @@ async function readLead(run: Run, host: string, entry: ShortlistEntry): Promise<
   }
 }
 
+/** Исходы чтения, после которых имеет смысл открыть второй вид адреса. */
+const WWW_RETRY_STATUSES: ReadonlySet<LeadSiteStatus> = new Set(['unread', 'broken']);
+
+/**
+ * Читает сайт поставщика; не открылся (сертификат, соединение) - пробует тот же сайт с «www.»
+ * или без. Возвращает хост, который открылся, чтобы дальнейшие чтения шли на него же.
+ */
+async function readLeadEitherHost(
+  run: Run,
+  host: string,
+  entry: ShortlistEntry,
+): Promise<{ host: string; site: LeadSiteResult }> {
+  const first = await readLead(run, host, entry);
+  if (!WWW_RETRY_STATUSES.has(first.status) || run.context.signal?.aborted === true) {
+    return { host, site: first };
+  }
+  const other = otherWwwHost(host);
+  const second = await readLead(run, other, entry);
+  if (second.status === 'read') {
+    run.deps.log?.('shortlist_site_host_swapped', { from: host, to: other });
+    return { host: other, site: second };
+  }
+  return { host, site: first };
+}
+
 /** Цитата срока с видом, регионом и условием. */
 function leadDetail({ finding, url }: LeadOnPage, checkedAt: string): WebDetail {
   const { stage, negotiable, region, condition } = finding;
@@ -1312,13 +1338,17 @@ async function checkSupplier(
     }
     save(found);
   };
-  const host = ownHostOf(deps, entry);
   const wantsLead = needs.some((need) => need.kind === 'leadTime');
+  const ownHost = ownHostOf(deps, entry);
   // Срок - своим чтением разделов сайта (177); домен истёк - сайта поставщика больше нет.
   const started = deps.clock.now().getTime();
   // Разделы условий читаются у каждой строки со своим сайтом (14.12): доставка, оплата и
   // минимальный заказ нужны и тогда, когда срок есть в карточке.
-  const site = host !== '' ? await readLead(run, host, entry) : undefined;
+  // R13/D22: адрес с www и без него - один сайт; при ошибке сертификата или соединения читается
+  // второй вид адреса (проверка сертификата остаётся включённой, меняется только имя хоста).
+  const opened = ownHost !== '' ? await readLeadEitherHost(run, ownHost, entry) : undefined;
+  const host = opened?.host ?? ownHost;
+  const site = opened?.site;
   if (site !== undefined) {
     found.push(...termDetails(site, entry, checkedAt));
     save(found);

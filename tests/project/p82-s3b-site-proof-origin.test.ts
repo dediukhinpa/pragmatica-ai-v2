@@ -6,6 +6,7 @@ import {
   type SourceResult,
   type SupplierCandidate,
 } from '../../src/kit/domain/shortlist';
+import { entryLines } from '../../src/agents/order-calc/shortlist-message';
 import { precisionBandOf } from '../../src/kit/domain/shortlist-compare';
 import { shortlistReasonText } from '../../src/kit/domain/shortlist-reason';
 
@@ -28,34 +29,27 @@ const idsOf = (candidates: SupplierCandidate[], limit = 10): string[] =>
   mergeCandidates([source(candidates)], { ...OPTIONS, limit }).entries.map((e) => e.supplierId);
 
 describe('D22: siteProof', () => {
-  test('awaiting не показывается и места в пределе не занимает', () => {
-    const merged = mergeCandidates(
+  test('текст проверки сайта идёт в строку поставщика', () => {
+    const [entry] = mergeCandidates(
       [
         source([
-          card('wait', { siteProof: 'awaiting' }),
-          card('a', { prices: [PRICE] }),
-          card('b', { prices: [PRICE] }),
+          card('n', {
+            siteProof: 'exact',
+            siteProofNote: 'на странице: «календарь», https://n.test/p',
+          }),
         ]),
       ],
-      { ...OPTIONS, limit: 2 },
-    );
-    expect(merged.entries.map((e) => e.supplierId).sort()).toEqual(['a', 'b']);
-    expect(merged.truncated).toBe(0);
-    expect(merged.pool?.map((e) => e.supplierId)).not.toContain('wait');
-  });
-
-  test('одна awaiting - пустой список без «ещё N»', () => {
-    const merged = mergeCandidates([source([card('wait', { siteProof: 'awaiting' })])], OPTIONS);
-    expect(merged.entries).toEqual([]);
-    expect(merged.pool).toBeUndefined();
-    expect(merged.truncated).toBe(0);
+      OPTIONS,
+    ).entries;
+    const text = entryLines(entry as ShortlistEntry, 0).join('\n');
+    expect(text).toContain('На сайте поставщика: на странице: «календарь», https://n.test/p');
   });
 
   test('обычное доказательство из другого источника awaiting не ухудшает', () => {
     const merged = mergeCandidates(
       [
         source([card('x', { prices: [PRICE] })]),
-        { source: 'web', status: 'ok', candidates: [card('x', { siteProof: 'awaiting' })] },
+        { source: 'web', status: 'ok', candidates: [card('x', { siteProof: 'similar' })] },
       ],
       OPTIONS,
     );
@@ -130,5 +124,41 @@ describe('D23: fileOrigin', () => {
         entries: [{ ...entry[0], fileOrigin: { file: '', section: 'x' } }],
       }),
     ).toThrow();
+  });
+});
+
+describe('R18: заголовок строки из файла-раздела', () => {
+  const file = { file: 'Диск К/Раздел/прайс.xlsx', section: 'Раздел' };
+  test('поставщик не указан, вероятный с основанием, определённый', () => {
+    const none = mergeCandidates([source([card('a', { fileOrigin: file })])], OPTIONS).entries[0];
+    expect(entryLines(none as ShortlistEntry, 0)[0]).toContain('поставщик не указан');
+    const medium = mergeCandidates(
+      [
+        source([
+          card('b', {
+            fileOrigin: {
+              ...file,
+              supplier: { name: 'Имя', confidence: 'medium', basis: 'в шапке файла' },
+            },
+          }),
+        ]),
+      ],
+      OPTIONS,
+    ).entries[0];
+    const lines = entryLines(medium as ShortlistEntry, 0).join('\n');
+    expect(lines).toContain('Поставщик: вероятно, Имя');
+    expect(lines).toContain('Основание: в шапке файла');
+    expect(lines).toContain('Файл: Диск К/Раздел/прайс.xlsx');
+    const high = mergeCandidates(
+      [
+        source([
+          card('c', {
+            fileOrigin: { ...file, supplier: { name: 'Имя', confidence: 'high', basis: 'x' } },
+          }),
+        ]),
+      ],
+      OPTIONS,
+    ).entries[0];
+    expect(entryLines(high as ShortlistEntry, 0)[0]).toContain('Поставщик: Имя');
   });
 });
