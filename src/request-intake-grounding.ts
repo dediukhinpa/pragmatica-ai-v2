@@ -240,7 +240,7 @@ export function criteriaForItem(
 }
 
 /** Критерии, общие для всех позиций заявки. */
-const REQUEST_WIDE_KEYS = ['city', 'cityOnly', 'webOnly'] as const;
+const REQUEST_WIDE_KEYS = ['city', 'cityOnly', 'webOnly', 'madeToOrderOnly'] as const;
 
 /**
  * Признаки всей заявки из реплики: город и режимы поиска. Режим, снятый обратной просьбой,
