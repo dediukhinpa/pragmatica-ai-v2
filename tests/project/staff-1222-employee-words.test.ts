@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { createToolContext } from '@business-ai/core';
-import type { ChatEvent, ChatIncomingServices } from '@business-ai/core';
+import type { ChatEvent } from '@business-ai/core';
+import type { ChatIncomingServices } from '@business-ai/core/compose';
 import { readEmployeeText } from '../../src/agents/documents/employee-messages';
 import { ORDER_CALC_AGENT_ID } from '../../src/agents/order-calc';
 import { withClarifiedCriteria } from '../../src/agents/order-calc/request-criteria-update';

@@ -143,7 +143,12 @@ export function currentRequestMessages(
 ): string[] {
   const stems = itemNames.map(stemsOf).filter((own) => own.length > 0);
   if (stems.length === 0) return [...messages];
-  const starts = stems.map((own) => messages.findLastIndex((message) => mentions(message, own)));
+  const starts = stems.map((own) => {
+    for (let at = messages.length - 1; at >= 0; at -= 1) {
+      if (mentions(messages[at] ?? '', own)) return at;
+    }
+    return -1;
+  });
   const named = starts.filter((index) => index >= 0);
   if (named.length === 0) return messages.slice(-WINDOW_FALLBACK_MESSAGES);
   return messages.slice(Math.min(...named));
