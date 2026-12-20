@@ -175,6 +175,12 @@ interface SupplierDetails {
   /** Расхождение объёма с нужным (доля нужного) при конфликте: ближайший выше дальнего. */
   accuracyGap?: number | undefined;
   /**
+   * Ранг точности без города: есть, только когда город поднял `accuracy` («другой город» - 2 при
+   * точности товара 1). Порядок отбора берёт его (`accuracyKeyOf`): город сортирует внутри
+   * полосы пригодности, а не уводит точную категорию в конец (приёмка .82, D2).
+   */
+  accuracyByGoods?: number | undefined;
+  /**
    * Подтверждены и предмет позиции, и редкое определение из слов сотрудника (жалоба 10, D12):
    * карточка называет их, а у строки прайса определение названо в названии товара. Порядок:
    * точнее неизвестного, но не точнее подтверждённого по всем критериям (`accuracyKeyOf`). Нет
@@ -249,6 +255,7 @@ const supplierDetailsShape = {
   goodsUnchecked: z.literal(true).optional(),
   accuracy: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
   accuracyGap: z.number().min(0).optional(),
+  accuracyByGoods: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
   definitionConfirmed: z.literal(true).optional(),
   categoryConfirmed: z.literal(true).optional(),
   webPriceLead: z.literal(true).optional(),
@@ -732,6 +739,7 @@ interface Group {
   /** Лучшая точность среди кандидатов группы (`accuracy`); нет - критериев не было. */
   accuracy: number | undefined;
   accuracyGap: number | undefined;
+  accuracyByGoods: number | undefined;
   definitionConfirmed: boolean;
   categoryConfirmed: boolean;
   /** Лучшая точность находок с ценой: базы (и канала), сайта; без цены (`adoptAccuracy`). */
@@ -852,6 +860,7 @@ export function mergeCandidates(
         goodsUnchecked: false,
         accuracy: undefined,
         accuracyGap: undefined,
+        accuracyByGoods: undefined,
         definitionConfirmed: false,
         categoryConfirmed: false,
         baseAccuracy: undefined,
@@ -995,6 +1004,7 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.goodsUnchecked && !groupHasPrice(group) ? { goodsUnchecked: true as const } : {}),
     ...(group.accuracy === undefined ? {} : { accuracy: group.accuracy }),
     ...(group.accuracyGap === undefined ? {} : { accuracyGap: group.accuracyGap }),
+    ...(group.accuracyByGoods === undefined ? {} : { accuracyByGoods: group.accuracyByGoods }),
     ...(group.definitionConfirmed ? { definitionConfirmed: true as const } : {}),
     ...(group.categoryConfirmed ? { categoryConfirmed: true as const } : {}),
     ...(group.webLead && (group.prices.size > 0 || group.articles.length > 0)
@@ -1038,6 +1048,8 @@ export function isCardWebMarked(
 interface GroupAccuracy {
   rank: number;
   gap: number;
+  /** Ранг без города, если город поднял `rank`. */
+  goods?: number | undefined;
 }
 
 /** Лучше ли `a`, чем `b`: меньший ранг, при равном - меньшее расхождение объёма. */
@@ -1072,6 +1084,7 @@ function adoptAccuracy(group: Group, candidate: SupplierCandidate, source: Suppl
     const next: GroupAccuracy = {
       rank: candidate.accuracy,
       gap: candidate.accuracyGap ?? Number.POSITIVE_INFINITY,
+      goods: candidate.accuracyByGoods,
     };
     const slot = !priced ? 'plainAccuracy' : isWeb ? 'webAccuracy' : 'baseAccuracy';
     const known = group[slot];
@@ -1089,6 +1102,7 @@ function adoptAccuracy(group: Group, candidate: SupplierCandidate, source: Suppl
   if (shown === undefined) return;
   group.accuracy = shown.rank;
   group.accuracyGap = Number.isFinite(shown.gap) ? shown.gap : undefined;
+  group.accuracyByGoods = shown.goods;
 }
 
 /** Есть ли у группы хоть одна цена (прайс, страница сайта). */

@@ -166,6 +166,8 @@ export function withAccuracy(
       ...candidate,
       accuracy: rank,
       ...(gap === undefined ? {} : { accuracyGap: gap }),
+      // Город поднял ранг: порядок отбора берёт ранг без него.
+      ...(rank > byPrice.rank ? { accuracyByGoods: byPrice.rank } : {}),
     };
   });
 }

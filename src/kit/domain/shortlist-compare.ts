@@ -326,9 +326,11 @@ const ACCURACY_GAP_BANDS = 20;
 export function accuracyKeyOf(entry: {
   accuracy?: number | undefined;
   accuracyGap?: number | undefined;
+  accuracyByGoods?: number | undefined;
   definitionConfirmed?: boolean | undefined;
 }): number {
-  const rank = entry.accuracy ?? ACCURACY_UNKNOWN_RANK;
+  // Город в порядок отбора не входит: он сортирует внутри полосы пригодности (D2).
+  const rank = entry.accuracyByGoods ?? entry.accuracy ?? ACCURACY_UNKNOWN_RANK;
   // Подтверждены предмет и редкое определение позиции (D12): место сразу после «точно по всем
   // критериям» (ключ 0) и перед «неизвестно». Строка с ценой, где критерии подтверждены точно,
   // остаётся выше; конфликт и прежний порядок без этого признака не меняются.
