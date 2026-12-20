@@ -35,9 +35,16 @@ import {
   isCardsFilePlanned,
   offerShortlistCards,
 } from './agents/order-calc/shortlist-cards-file';
+import { refusalScreenOf } from './agents/order-calc/build-shortlist';
 import { orderShortlistPool } from './agents/order-calc/shortlist-compare';
 import { withClarifiedCriteria } from './agents/order-calc/request-criteria-update';
-import { placeArranged, shortlistPlaceOf, type ShortlistPlace } from './shortlist-place';
+import {
+  madeToOrderLine,
+  otherPlacesLine,
+  placeArranged,
+  shortlistPlaceOf,
+  type ShortlistPlace,
+} from './shortlist-place';
 import {
   excludedLine,
   isContractSelection,
@@ -543,10 +550,20 @@ async function loadWebCards(work: Work): Promise<void> {
 }
 
 /** Слияние пула тем же правилом, что у первой выдачи: база, затем канал, затем интернет. */
-function mergePool(work: Work, results: readonly SourceResult[]): MergeOutcome {
+async function mergePool(work: Work, results: readonly SourceResult[]): Promise<MergeOutcome> {
+  // Те же отказы сотрудника, что у первой выдачи (R16, R29): скрытые не возвращаются по «ещё».
+  // Показанные ранее (в том числе названные) в `results` уже не входят.
+  const refusals = await refusalScreenOf(
+    work.deps,
+    work.request,
+    work.place.required,
+    results,
+    new Set(),
+  );
   return mergeCandidates(results, {
     limit: work.count,
     locations: work.locations,
+    screen: refusals.screen,
     sharedSiteDomains: work.webCards.sharedDomains,
     externalId: (normalized) => `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`,
   });
@@ -848,13 +865,13 @@ interface PageBuild {
  */
 async function buildPage(work: Work): Promise<PageBuild> {
   const { state, count } = work;
-  let merged = mergePool(work, poolResults(work));
+  let merged = await mergePool(work, poolResults(work));
   let baseUnavailable = false;
   const baseShort = baseCountOf(merged.entries) < count;
   const wantsBase = usesSource(work.source, 'base');
   if (wantsBase && !state.baseExhausted && state.baseExtra === undefined && baseShort) {
     baseUnavailable = !(await researchBase(work));
-    merged = mergePool(work, poolResults(work));
+    merged = await mergePool(work, poolResults(work));
   }
   // Веб-кандидаты в счёт не идут: у канала приоритет и над уже найденным в интернете.
   const beforeWeb = merged.entries.filter((entry) => !isWebOnlyEntry(entry)).length;
@@ -863,7 +880,7 @@ async function buildPage(work: Work): Promise<PageBuild> {
   if (wantsChannel && state.telegramExtra === undefined && beforeWeb < count) {
     await askChannelOnce(work);
     await loadChannelCards(work);
-    merged = mergePool(work, poolResults(work));
+    merged = await mergePool(work, poolResults(work));
   }
   let steps = 0;
   let limited: string | undefined;
@@ -879,7 +896,7 @@ async function buildPage(work: Work): Promise<PageBuild> {
     steps += 1;
     limited = (await freshWebStep(work)).limited;
     await loadWebCards(work);
-    merged = mergePool(work, poolResults(work));
+    merged = await mergePool(work, poolResults(work));
   }
   if (merged.entries.length < count && limited === undefined && !canSearchWeb(state)) {
     state.webExhausted = true;
@@ -957,6 +974,11 @@ function extendedProposal(
     sources: proposal.sources,
     ...(proposal.supplyKind === undefined ? {} : { supplyKind: proposal.supplyKind }),
     ...(proposal.placeWhere === undefined ? {} : { placeWhere: proposal.placeWhere }),
+    // Скрытое по отказам сотрудника остаётся скрытым и на следующих страницах.
+    ...(proposal.hiddenOther === undefined ? {} : { hiddenOther: proposal.hiddenOther }),
+    ...(proposal.hiddenUnknown === undefined ? {} : { hiddenUnknown: proposal.hiddenUnknown }),
+    ...(proposal.hiddenReady === undefined ? {} : { hiddenReady: proposal.hiddenReady }),
+    ...(proposal.webAllRejected === undefined ? {} : { webAllRejected: proposal.webAllRejected }),
     // Отказы сотрудника переносятся: без них строка «Учёл: ... исключены» пропадала после «ещё».
     ...(proposal.excludedNames === undefined ? {} : { excludedNames: proposal.excludedNames }),
     ...(proposal.excludedIds === undefined ? {} : { excludedIds: proposal.excludedIds }),
@@ -975,6 +997,16 @@ interface PageNotes {
   cardsFile?: boolean | undefined;
   /** Строка «это все» для страницы одного источника (вместо общей). */
   exhaustedText?: string | undefined;
+}
+
+/** Строки о скрытом по отказам сотрудника (R16, R29); скрытого нет - пусто. */
+function hiddenNotesOf(proposal: ShortlistProposal): string[] {
+  const other = otherPlacesLine({
+    other: proposal.hiddenOther ?? 0,
+    unknown: proposal.hiddenUnknown ?? 0,
+  });
+  const ready = madeToOrderLine(proposal.hiddenReady ?? 0);
+  return [...(other === undefined ? [] : [other]), ...(ready === undefined ? [] : [ready])];
 }
 
 /** Сообщения страницы и текст карточек для истории модели (чужие тексты замаскированы). */
@@ -1004,6 +1036,8 @@ async function pageMessage(
     ...(proposal.excludedNames === undefined || proposal.excludedNames.length === 0
       ? []
       : [excludedLine(proposal.excludedNames)]),
+    // Скрытые отказом сотрудника напоминаются и на следующих страницах.
+    ...hiddenNotesOf(proposal),
     `Следующие поставщики: №${offset + 1}–${offset + page.length} (страница ${pageNumber}).`,
     `Из базы знаний: ${fromBase},${telegramPart} из интернета: ${fromWeb}.`,
   ];

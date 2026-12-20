@@ -37,6 +37,7 @@ import {
 } from './supplier-card-offer';
 import { requestLabel } from './request-title';
 import {
+  emptyShortlistLines,
   excludedLine,
   missingReminderLine,
   shortlistHeaderLines,
@@ -172,7 +173,7 @@ function buildChoiceParts(
         ...(proposal.excludedNames === undefined || proposal.excludedNames.length === 0
           ? []
           : [excludedLine(proposal.excludedNames)]),
-        'Подходящих поставщиков не нашлось.',
+        ...emptyShortlistLines(proposal),
         ...notes,
         'Уточните запрос (другие названия или артикулы) или пришлите поставщиков для запроса.',
       ].join('\n'),
