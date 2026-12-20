@@ -127,14 +127,24 @@ function stemsOf(name: string): string[] {
     .map((word) => word.slice(0, STEM_LENGTH));
 }
 
-/** Сколько последних реплик берётся, когда ни одна не называет позиции заявки. */
-const WINDOW_FALLBACK_MESSAGES = 2;
+/**
+ * Запасное окно, когда ни одна реплика не называет позиции заявки: только последняя реплика.
+ * Предыдущая обычно - прошлая заявка, её признаки («кто делает») новой не принадлежат. Если
+ * последняя реплика сама уточнение без предмета («в екатеринбурге», «нет, до 800»), заявка та же
+ * и незавершённая - тогда берётся и предыдущая.
+ */
+function fallbackWindow(messages: readonly string[]): string[] {
+  const last = messages[messages.length - 1];
+  if (last === undefined) return [];
+  const refinement = wordsOf(last).length < MIN_REQUEST_WORDS;
+  return messages.slice(refinement ? -2 : -1);
+}
 
 /**
  * Реплики текущей заявки: от самой ранней из последних реплик, называющих позиции заявки, и до
  * конца треда (уточнения «изготовить под заказ» идут следом за репликой с товаром). Реплики
  * прежних заявок, где названы другие товары, вида новой заявки не подтверждают. Ни одна реплика
- * позиций не называет (модель переименовала товар) - берутся последние реплики. Без позиций -
+ * позиций не называет (модель переименовала товар) - берётся последняя реплика (`fallbackWindow`). Без позиций -
  * все реплики, как прежде.
  */
 export function currentRequestMessages(
@@ -150,7 +160,7 @@ export function currentRequestMessages(
     return -1;
   });
   const named = starts.filter((index) => index >= 0);
-  if (named.length === 0) return messages.slice(-WINDOW_FALLBACK_MESSAGES);
+  if (named.length === 0) return fallbackWindow(messages);
   return messages.slice(Math.min(...named));
 }
 
