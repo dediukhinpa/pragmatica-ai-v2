@@ -79,7 +79,8 @@ export function unconfirmedWordsOf(position: string, text: string): string[] {
 export function unconfirmedNoteOf(position: string, text: string): string | undefined {
   const words = unconfirmedWordsOf(position, text);
   if (words.length === 0) return undefined;
-  return `на сайте не указано: ${words.map((word) => `«${word}»`).join(', ')}, проверьте`;
+  // Сверка идёт с названием товара, а не со всем сайтом: пишем ровно это.
+  return `в названии товара не указано: ${words.map((word) => `«${word}»`).join(', ')}, проверьте`;
 }
 
 /** Ключ сайта для сопоставления находки поиска и кандидата. */
@@ -210,7 +211,7 @@ export function withQualifierCheck(
       const words = wordsOfStems(item.name, stems).slice(0, QUALIFIERS_SHOWN);
       const note = noteWith(
         price.note,
-        `на сайте не указано: ${words.map((word) => `«${word}»`).join(', ')}`,
+        `в названии товара не указано: ${words.map((word) => `«${word}»`).join(', ')}, проверьте`,
       );
       return {
         ...price,

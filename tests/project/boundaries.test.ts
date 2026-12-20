@@ -86,6 +86,7 @@ const OWNED_ROOT_FILES = [
   'price-spots-tool.ts',
   'price-spots.ts',
   'price-table-places.ts',
+  'price-unit-evidence.ts',
   'price-write-right.ts',
   'documents-template-sender.ts',
   'outgoing-guard.ts',

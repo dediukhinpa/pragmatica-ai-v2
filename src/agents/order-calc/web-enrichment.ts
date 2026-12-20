@@ -24,6 +24,7 @@ import {
   runAuditedWebSearch,
 } from '@business-ai/core';
 import { ADJECTIVE_SUBJECT_MARK, positionHasSubject, rowSubjectOf } from '../../product-phrase';
+import { UNIT_UNCLEAR_NOTE, unitUnclearOnPage } from '../../price-unit-evidence';
 import { loadCompleteness } from './state';
 import type { OrderCalcDeps, WebEnrichBudget } from './deps';
 import { pageFactsCoverKeyFields, readCandidatePageTexts } from './web-page-facts';
@@ -195,6 +196,8 @@ export function webPricesFields(
   facts: WebPageFacts,
   positions: readonly string[],
   modelExact: ReadonlySet<string> = new Set<string>(),
+  /** Тексты страницы: по ним проверяется, названа ли единица у суммы «от N». */
+  pageTexts: readonly string[] = [],
 ): Pick<SupplierCandidate, 'webPrice' | 'webPrices'> {
   const byKey = new Map(positions.map((name) => [itemKey(name), name]));
   const taken = new Set<string>();
@@ -242,7 +245,16 @@ export function webPricesFields(
     }
     return [{ ...price, item }];
   });
-  if (prices.length > 0) return { webPrices: prices };
+  // Сумма стоит после «от», а «за шт» рядом нет: единицу назвала модель, страница её не называет.
+  // Цена показывается как «от N» без единицы и в сравнение цен не входит (есть признак «от»).
+  const checked = prices.map((price): typeof price => {
+    if (!unitUnclearOnPage(price.amount, pageTexts)) return price;
+    const { unit: _unit, ...rest } = price;
+    const note =
+      price.note === undefined ? UNIT_UNCLEAR_NOTE : `${UNIT_UNCLEAR_NOTE}; ${price.note}`;
+    return { ...rest, qualifier: 'from' as const, note };
+  });
+  if (checked.length > 0) return { webPrices: checked };
   return facts.price === undefined ? {} : { webPrice: facts.price };
 }
 
@@ -616,7 +628,7 @@ export async function enrichWebCandidates(
           );
       const facts = parseWebPageFacts(raw);
       const contacts = webContactsLine(facts);
-      const priceFields = webPricesFields(facts, positions, exactOfferKeys(raw));
+      const priceFields = webPricesFields(facts, positions, exactOfferKeys(raw), allTexts);
       // Модель могла вернуть заметку не о сроке («ожидалась в сентябре 2025») - не показываем.
       const leadTime = leadTimeOrUndefined(facts.leadTime, deps.clock.now());
       // Только счётчики, без текстов: видно, вернула ли модель цены и сколько отбросил код
