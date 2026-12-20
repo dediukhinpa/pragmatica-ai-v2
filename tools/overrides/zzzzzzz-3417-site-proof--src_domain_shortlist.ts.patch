@@ -1,0 +1,103 @@
+--- src/domain/shortlist.ts
++++ src/domain/shortlist.ts
+@@ -151,6 +151,14 @@
+    */
+   goodsUnchecked?: true | undefined;
+   /**
++   * Проверка товара на сайте самого поставщика (D22): `awaiting` - карточка подошла только по
++   * редкому слову, товар на сайте ещё не подтверждён: строка не показывается нигде и места не
++   * занимает; `exact` - товар на сайте есть (полоса точности 0); `similar` - похожий (полоса 1).
++   * Нет поля - проверки не было, строка читается как раньше. Слияние: обычное доказательство
++   * (строка прайса, точная категория) от `awaiting` не страдает.
++   */
++  siteProof?: SiteProof | undefined;
++  /**
+    * Точность находки по критериям запроса (D5, 19.12): 0 - все критерии (товар, цвет, объём,
+    * бюджет, город) подтверждены её данными, 1 - что-то неизвестно или условно, 2 - конфликт.
+    * Ставит поиск, когда у запроса есть критерии; нет поля - критериев нет, порядок прежний.
+@@ -218,6 +226,10 @@
+ /** Самый низкий (худший) ранг точности: конфликт с критериями запроса. */
+ const ACCURACY_RANK_MAX = 2;
+ 
++/** Исход проверки товара на сайте поставщика (D22). */
++export const SITE_PROOFS = ['awaiting', 'exact', 'similar'] as const;
++export type SiteProof = (typeof SITE_PROOFS)[number];
++
+ const supplierDetailsShape = {
+   city: z.string().min(1).optional(),
+   address: z.string().min(1).optional(),
+@@ -239,6 +251,7 @@
+   specialization: z.string().min(1).optional(),
+   cardGroup: z.string().min(1).max(CARD_GROUP_MAX_CHARS).optional(),
+   goodsUnchecked: z.literal(true).optional(),
++  siteProof: z.enum(SITE_PROOFS).optional(),
+   accuracy: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
+   accuracyGap: z.number().min(0).optional(),
+   accuracyByGoods: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
+@@ -753,6 +766,9 @@
+   specialization: string | undefined;
+   cardGroup: string | undefined;
+   goodsUnchecked: boolean;
++  /** Кандидаты группы без `siteProof` (обычные) и их пометки проверки сайта. */
++  plainCandidates: number;
++  siteProofs: Set<SiteProof>;
+   /** Лучшая точность среди кандидатов группы (`accuracy`); нет - критериев не было. */
+   accuracy: number | undefined;
+   accuracyGap: number | undefined;
+@@ -878,6 +894,8 @@
+         specialization: undefined,
+         cardGroup: undefined,
+         goodsUnchecked: false,
++        plainCandidates: 0,
++        siteProofs: new Set(),
+         accuracy: undefined,
+         accuracyGap: undefined,
+         accuracyByGoods: undefined,
+@@ -933,6 +951,8 @@
+       group.specialization ??= candidate.specialization;
+       group.cardGroup ??= candidate.cardGroup;
+       group.goodsUnchecked ||= candidate.goodsUnchecked === true;
++      if (candidate.siteProof === undefined) group.plainCandidates += 1;
++      else group.siteProofs.add(candidate.siteProof);
+       group.definitionConfirmed ||= candidate.definitionConfirmed === true;
+       group.categoryConfirmed ||= candidate.categoryConfirmed === true;
+       group.priceNote ??= candidate.priceNote;
+@@ -958,7 +978,10 @@
+     }
+   }
+   const all = [...groups.values()];
+-  const active = all.filter((group) => group.status !== 'inactive');
++  // `awaiting` (D22): ждёт проверки сайта - нигде не показывается, места и счётчиков не берёт.
++  const active = all.filter(
++    (group) => group.status !== 'inactive' && siteProofOfGroup(group) !== 'awaiting',
++  );
+   const entryOf = new Map(active.map((group) => [group.supplierId, toEntry(group)]));
+   const accuracyKeyOfGroup = (group: Group): number => {
+     // Ключ считается по строке показа, а не по группе: у группы источники - множество, а не список.
+@@ -1017,6 +1040,18 @@
+   };
+ }
+ 
++/**
++ * Итог проверки сайта по группе: обычное доказательство другого кандидата (строка прайса, точная
++ * категория) не ухудшается `awaiting` и `similar`; `exact` его повышает. Без обычного
++ * доказательства: exact, затем similar, затем awaiting. Проверки не было - `undefined`.
++ */
++function siteProofOfGroup(group: Group): SiteProof | undefined {
++  if (group.siteProofs.has('exact')) return 'exact';
++  if (group.plainCandidates > 0) return undefined;
++  if (group.siteProofs.has('similar')) return 'similar';
++  return group.siteProofs.has('awaiting') ? 'awaiting' : undefined;
++}
++
+ /** Строка шорт-листа из группы слияния. */
+ function toEntry(group: Group): ShortlistEntry {
+   return {
+@@ -1039,6 +1074,7 @@
+     ...(group.cardGroup === undefined ? {} : { cardGroup: group.cardGroup }),
+     // Пометка - только у строки без единой цены: цена из другого источника её снимает.
+     ...(group.goodsUnchecked && !groupHasPrice(group) ? { goodsUnchecked: true as const } : {}),
++    ...(siteProofOfGroup(group) === undefined ? {} : { siteProof: siteProofOfGroup(group) }),
+     ...(group.accuracy === undefined ? {} : { accuracy: group.accuracy }),
+     ...(group.accuracyGap === undefined ? {} : { accuracyGap: group.accuracyGap }),
+     ...(group.accuracyByGoods === undefined ? {} : { accuracyByGoods: group.accuracyByGoods }),

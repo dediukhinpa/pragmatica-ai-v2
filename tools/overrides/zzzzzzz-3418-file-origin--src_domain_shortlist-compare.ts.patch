@@ -1,0 +1,18 @@
+--- src/domain/shortlist-compare.ts
++++ src/domain/shortlist-compare.ts
+@@ -1,6 +1,6 @@
+ import type { MarketPriceSample } from './market-price';
+ import { REQUEST_ITEM_REQUIREMENTS_MAX_CHARS } from './models';
+-import { shownPricesOf, webPricesOf, type ShortlistEntry } from './shortlist';
++import { fileOriginRank, shownPricesOf, webPricesOf, type ShortlistEntry } from './shortlist';
+ import { groupByLocation, prioritizeByLocation } from './shortlist-location';
+ import {
+   SUPPLIER_KIND_GROUPS,
+@@ -212,6 +212,7 @@
+   };
+   return [...entries].sort(
+     (a, b) =>
++      fileOriginRank(a) - fileOriginRank(b) ||
+       weak(a) - weak(b) ||
+       coveredOf(b).covered - coveredOf(a).covered ||
+       coveredOf(b).exact - coveredOf(a).exact ||

@@ -1,0 +1,25 @@
+--- src/domain/shortlist-compare.ts
++++ src/domain/shortlist-compare.ts
+@@ -334,6 +334,7 @@
+   categoryConfirmed?: true | undefined;
+   cardGroup?: string | undefined;
+   goodsUnchecked?: boolean | undefined;
++  siteProof?: ShortlistEntry['siteProof'] | undefined;
+ };
+ 
+ /**
+@@ -344,6 +345,14 @@
+  * неизвестен. Город и вид полосу не меняют (город - ключ 2, вид - ключ 3).
+  */
+ export function precisionBandOf(entry: PrecisionFields): number {
++  const own = ownPrecisionBandOf(entry);
++  // Проверка сайта (D22) только повышает: «товар есть на сайте» - полоса 0, «похожий» - 1.
++  if (entry.siteProof === 'exact') return PRECISION_BANDS.exact;
++  if (entry.siteProof === 'similar') return Math.min(own, PRECISION_BANDS.similar);
++  return own;
++}
++
++function ownPrecisionBandOf(entry: PrecisionFields): number {
+   const sources = entry.sources;
+   if (sources === undefined) return PRECISION_BANDS.exact;
+   if (entry.goodsUnchecked === true) return PRECISION_BANDS.unchecked;

@@ -17,7 +17,7 @@ import {
   type RequestSupplyKindBasis,
 } from './kit/domain/request-supply-kind';
 import type { SupplierKind } from './kit/domain/supplier-card-full';
-import type { ShortlistEntry } from './kit/domain/shortlist';
+import { fileOriginRank, type ShortlistEntry } from './kit/domain/shortlist';
 import {
   cityMentions,
   parsePlaceRequest,
@@ -285,6 +285,8 @@ type PlaceEntry = EntryPlaceFacts & {
   accuracyGap?: number | undefined;
   definitionConfirmed?: boolean | undefined;
   goodsUnchecked?: boolean | undefined;
+  /** Файл-раздел без известного поставщика (R18): после города, вида и источника. */
+  fileOrigin?: ShortlistEntry['fileOrigin'] | undefined;
   kinds?: readonly SupplierKind[] | undefined;
   /** Ярус по цене и категории: у строк шорт-листа есть, у голых фактов места - нет. */
   sources?: ShortlistEntry['sources'] | undefined;
@@ -389,8 +391,8 @@ export function arrangeByRequiredPlace<T extends PlaceEntry>(
       // Вид решён словами сотрудника: сначала подошедшие и по виду, и по городу, затем вид,
       // затем город. Вид по умолчанию или от модели: город важнее вида.
       keys: kindSaidByEmployee(wish)
-        ? [conflict, STATUS_ORDER[verdict.status]]
-        : [STATUS_ORDER[verdict.status], conflict],
+        ? [conflict, STATUS_ORDER[verdict.status], fileOriginRank(entry)]
+        : [STATUS_ORDER[verdict.status], conflict, fileOriginRank(entry)],
       index,
     };
   });
