@@ -130,7 +130,8 @@ describe('сайт поставщика', () => {
     // Остальные поля строки прежние, карточка не меняется.
     const { webDetails: _details, ...rest } = row;
     expect(rest).toEqual(entry('alpha', { leadTime: undefined }));
-    expect(world.searches).toEqual([]);
+    // Платный поиск остался только по домену самого поставщика (карточка товара, условия).
+    expect(world.searches.every((query) => query.startsWith('site:alpha.test '))).toBe(true);
     expect(await world.deps.suppliers.getCards(['alpha'])).toEqual([]);
   });
 
@@ -593,9 +594,11 @@ describe('нехватка времени', () => {
     };
     const list = await world.details.add(contextWith(world, 30), [entry('alpha')], WANTED);
     expect(list[0]?.unchecked).toBe('time');
+    // Поиски по домену до срока допустимы (R23: раньше их молча отклоняла платформа).
+    const before = searches;
     answer();
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(searches).toBe(0);
+    expect(searches).toBe(before);
   });
 
   test('отмена самого хода пробрасывается, а не выдаётся за нехватку времени', async () => {
