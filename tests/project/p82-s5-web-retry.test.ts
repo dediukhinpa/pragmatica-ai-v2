@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { WebSearchLimiter } from '@business-ai/core';
-import type { WebSearch, WebSearchHit } from '@business-ai/core';
+import { MemoryWebSearch } from '@business-ai/adapters';
+import type { WebSearchHit } from '@business-ai/core';
 
 import { searchWeb } from '../../src/agents/order-calc/search-sources';
 import { loadSourceResult } from '../../src/agents/order-calc/state';
@@ -25,6 +26,21 @@ const hitsOf = (prefix: string, count: number): WebSearchHit[] =>
     snippet: `Предложения ${prefix} ${i}`,
   }));
 
+/** Поиск по сценарию: запрос записывается, выдача зависит от номера обращения (с 1). */
+class ScriptedWebSearch extends MemoryWebSearch {
+  constructor(
+    private readonly queries: string[],
+    private readonly answer: (call: number) => WebSearchHit[],
+  ) {
+    super([]);
+  }
+
+  override async search(query: string): Promise<WebSearchHit[]> {
+    this.queries.push(query);
+    return this.answer(this.queries.length);
+  }
+}
+
 const requestOf = (name: string): PurchaseRequest => ({
   ...ORDER_REQUEST,
   items: [{ ...(ORDER_REQUEST.items[0] as PurchaseRequest['items'][number]), name }],
@@ -48,13 +64,7 @@ interface Setup {
 async function run(setup: Setup) {
   const deps = await buildOrderDeps({ request: requestOf(setup.item ?? 'Брелок металлический') });
   const searches: string[] = [];
-  const web: WebSearch = {
-    async search(query: string): Promise<WebSearchHit[]> {
-      searches.push(query);
-      return setup.rounds[searches.length - 1] ?? [];
-    },
-  };
-  deps.web = web as typeof deps.web;
+  deps.web = new ScriptedWebSearch(searches, (call) => setup.rounds[call - 1] ?? []);
   if (setup.limiter !== undefined) deps.webSearchLimiter = setup.limiter;
   const planner = new MemoryWebQueryPlanner((input) =>
     input.avoid === undefined ? (setup.first ?? ['брелоки металлические']) : (setup.retry ?? null),
@@ -149,12 +159,7 @@ describe('R7: повтор поиска, когда отвергнуты все 
   test('сбой классификатора - не «все отвергнуты»: повтора нет', async () => {
     const deps = await buildOrderDeps({ request: requestOf('Брелок металлический') });
     const searches: string[] = [];
-    deps.web = {
-      async search(query: string) {
-        searches.push(query);
-        return hitsOf('bad', 3);
-      },
-    } as typeof deps.web;
+    deps.web = new ScriptedWebSearch(searches, () => hitsOf('bad', 3));
     deps.webQueryPlanner = new MemoryWebQueryPlanner(() => ['брелоки металлические']);
     deps.webClassifier = new MemoryWebHitClassifier(() => 'не по схеме');
     await searchWeb.execute({ requestId: REQUEST_ID }, deps, CTX);
@@ -166,12 +171,7 @@ describe('R7: повтор поиска, когда отвергнуты все 
   test('сбой проверки: webCheckFailed, без повтора и без webAllRejected', async () => {
     const deps = await buildOrderDeps({ request: requestOf('Брелок металлический') });
     const searches: string[] = [];
-    deps.web = {
-      async search(query: string) {
-        searches.push(query);
-        return hitsOf('bad', 3);
-      },
-    } as typeof deps.web;
+    deps.web = new ScriptedWebSearch(searches, () => hitsOf('bad', 3));
     deps.webQueryPlanner = new MemoryWebQueryPlanner(() => ['брелоки металлические']);
     deps.webClassifier = new MemoryWebHitClassifier(() => 'не по схеме');
     await searchWeb.execute({ requestId: REQUEST_ID }, deps, CTX);
@@ -185,12 +185,9 @@ describe('R7: повтор поиска, когда отвергнуты все 
   test('повтор закончился сбоем проверки: webCheckFailed, не webAllRejected', async () => {
     const deps = await buildOrderDeps({ request: requestOf('Брелок металлический') });
     const searches: string[] = [];
-    deps.web = {
-      async search(query: string) {
-        searches.push(query);
-        return searches.length === 1 ? hitsOf('bad', 3) : hitsOf('next', 2);
-      },
-    } as typeof deps.web;
+    deps.web = new ScriptedWebSearch(searches, (call) =>
+      call === 1 ? hitsOf('bad', 3) : hitsOf('next', 2),
+    );
     deps.webQueryPlanner = new MemoryWebQueryPlanner((input) =>
       input.avoid === undefined ? ['брелоки металлические'] : ['подвески для ключей на заказ'],
     );
