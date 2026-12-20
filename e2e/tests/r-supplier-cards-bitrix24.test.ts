@@ -81,9 +81,7 @@ const INN_ALPHA = makeInn('001234501');
 const INN_NEW = makeInn('001234502');
 const SEEDED_ID = 'sup-e2e-r-romashka';
 const SEEDED_NAME = 'ООО Ромашка-Тест';
-// Локальная часть не должна совпадать со словами из схемы инструментов («office»): иначе проверка
-// утечки находит её в каждом теле запроса к модели.
-const SEEDED_EMAIL = 'zakupki-romashka@romashka-test.example';
+const SEEDED_EMAIL = 'office@romashka-test.example';
 const NEW_NAME = 'ООО Новая-Ромашка';
 const CONTACT_PERSON = 'Кузнецов Андрей Петрович';
 /** Телефоны только из диапазона, выделенного для примеров: +7 495 555-01-xx. */

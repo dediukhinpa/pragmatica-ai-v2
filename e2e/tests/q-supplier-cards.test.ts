@@ -78,20 +78,7 @@ const CARD_UPDATED = 'Карточка поставщика обновлена.'
 const CANCELLED = 'Отменено, в базу ничего не записано.';
 const DUPLICATE_MARK = 'Похоже на существующего';
 const REPORT_MARK = 'Проверка файла поставщиков:';
-// Подчёркивание перед именем инструмента: страховка ответа (tool-name-scrub) заменяет имена
-// инструментов и поля вида requestId, а имя после «_» не трогает. Без него эхо результата
-// инструмента доходило до сотрудника как «Итог инструмент: …» и сценарии не находили метку.
-const ECHO_PREFIX = 'Итог _';
-/** Поля-идентификаторы в JSON эха: перед именем «_», чтобы страховка их не вырезала. */
-const ID_KEY = /"([a-z][a-z0-9]*Ids?)":/gu;
-const ID_KEY_ESCAPED = /"_([a-z][a-z0-9]*Ids?)":/gu;
-// Страховка patch-163 (tool-summary-guard, семейство contacts) считает «маски контактов» в
-// тексте ответа подделкой итога и просит модель повторить ход: так и задумано, сотруднику маски
-// из карточки для модели не показывают. Эхо результата поиска карточки содержит такие маски,
-// поэтому «*» и слово «(скрыт…)» в эхо подменяются безвредными знаками и возвращаются при
-// разборе.
-const ZWSP = '\u200b';
-const STAR_ECHO = '\u2217';
+const ECHO_PREFIX = 'Итог ';
 
 /** Подписи старых кнопок приветствия и их id: прежние сообщения ещё могут их нести. */
 const BTN_HELP = 'Помощь по поставщикам';
@@ -148,9 +135,7 @@ const INN_ALPHA = makeInn('771234501');
 const INN_NEW = makeInn('781234502');
 const SEEDED_ID = 'sup-e2e-q-romashka';
 const SEEDED_NAME = 'ООО Ромашка-Тест';
-// Имя ящика не «office»: это слово есть в схеме инструментов (вид адреса «офис»), и проверка утечек
-// принимала его за адрес сотрудника в каждом теле запроса к модели.
-const SEEDED_EMAIL = 'zakupki-romashka@romashka-test.example';
+const SEEDED_EMAIL = 'office@romashka-test.example';
 
 /** Контакт нового поставщика из текста сотрудника: проходит через псевдонимизацию. */
 const CONTACT_PERSON = 'Кузнецов Андрей Петрович';
@@ -363,14 +348,7 @@ const script: DualHandler = ({ model, raw, body }) => {
         input: { supplierId: cardIdOf(last.value), text: 'Отгрузка по четвергам.' },
       };
     }
-    // Результат в обратных кавычках: для страховки .74 (reply-internal-codes) это данные, а не
-    // рассуждение, иначе служебные коды статуса вырезаются из ответа.
-    const payload = JSON.stringify(last.value)
-      .replace(ID_KEY, '"_$1":')
-      .replaceAll('*', STAR_ECHO)
-      .replaceAll('(скрыт', `(скры${ZWSP}т`)
-      .replaceAll('только в', `только${ZWSP} в`);
-    return { kind: 'text', text: `${ECHO_PREFIX}${last.name}: \`${payload}\`` };
+    return { kind: 'text', text: `${ECHO_PREFIX}${last.name}: ${JSON.stringify(last.value)}` };
   }
   // Решение сотрудника текстом (кнопок нет, решение владельца 26.10.2026).
   if (text.startsWith('сохрани, но телефон')) {
@@ -585,14 +563,7 @@ function lastWith(run: Running, thread: string, mark: string): string {
 /** Результат инструмента, который «модель» вернула сотруднику в итоговом тексте. */
 function echoed(run: Running, thread: string, tool: string): Record<string, unknown> {
   const line = lastWith(run, thread, `${ECHO_PREFIX}${tool}: `);
-  const parsed: unknown = JSON.parse(
-    line
-      .slice(`${ECHO_PREFIX}${tool}: `.length)
-      .replace(/^`|`$/gu, '')
-      .replaceAll(ZWSP, '')
-      .replaceAll(STAR_ECHO, '*')
-      .replace(ID_KEY_ESCAPED, '"$1":'),
-  );
+  const parsed: unknown = JSON.parse(line.slice(`${ECHO_PREFIX}${tool}: `.length));
   if (!isRecord(parsed)) throw new Error(`результат ${tool} не объект`);
   return parsed;
 }
@@ -665,7 +636,7 @@ const FILL_SCRIPT = [
   'book = load_workbook(template)',
   'sheet = book["Поставщики"]',
   'for row in json.load(open(rows_path, encoding="utf-8")):',
-  '    sheet.append([row.get(str(cell.value), "") for cell in sheet[1]])',
+  '    sheet.append(row)',
   'book.save(target)',
 ].join('\n');
 
@@ -688,12 +659,8 @@ async function buildBatchFile(rows: readonly TemplateRow[]): Promise<Uint8Array>
   const target = `${out}/q-batch-${batchCounter}.xlsx`;
   const rowsPath = `${out}/q-batch-${batchCounter}.json`;
   const scriptPath = `${out}/q-fill.py`;
-  // Значения по заголовкам: файл шаблона короче полного списка колонок (patch-148 убрал дубли
-  // адресов), позиционная раскладка сдвигала значения и «бренды», «оборот» терялись.
   const table = rows.map((row) =>
-    Object.fromEntries(
-      SUPPLIER_TEMPLATE_COLUMNS.map((column) => [column.header, row[column.key] ?? '']),
-    ),
+    SUPPLIER_TEMPLATE_COLUMNS.map((column) => row[column.key] ?? ''),
   );
   await writeFile(rowsPath, JSON.stringify(table), 'utf8');
   await writeFile(scriptPath, FILL_SCRIPT, 'utf8');
