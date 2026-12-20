@@ -8,6 +8,7 @@ import {
 } from '../../kit/domain/models';
 import {
   emptyStockReport,
+  extraTiersNote,
   parseStockCell,
   parseStockDate,
   sameDescription,
@@ -15,6 +16,7 @@ import {
   stockFieldsOf,
   stockOfNumber,
   stockToday,
+  withExtraTiersNote,
   type StockReading,
   type StockReport,
 } from '../../kit/domain/price-stock';
@@ -100,8 +102,27 @@ function trimExtraTiers(value: unknown): { value: unknown; dropped: number } {
   }
   const tiers: unknown = (value as { tiers?: unknown }).tiers;
   if (!Array.isArray(tiers) || tiers.length <= MAX_PRICE_TIERS) return { value, dropped: 0 };
+  // R35: отброшенные тиражи не теряются, их цены дописываются в описание позиции.
+  const extra = tiers.slice(MAX_PRICE_TIERS).flatMap((tier: unknown) => {
+    const parsed = scriptTierSchema.safeParse(tier);
+    return parsed.success
+      ? [{ minQuantity: parsed.data.min_quantity, price: parsed.data.price }]
+      : [];
+  });
+  const fields = value as { currency?: unknown; tier_basis?: unknown; description?: unknown };
+  const currency =
+    typeof fields.currency === 'string' && CURRENCY_CODE.test(fields.currency)
+      ? fields.currency
+      : DEFAULT_PRICE_CURRENCY;
+  const basis = fields.tier_basis === 'order_sum' ? ('order_sum' as const) : undefined;
+  const own = typeof fields.description === 'string' ? fields.description : '';
+  const description = withExtraTiersNote(own, extraTiersNote(extra, currency, basis));
   return {
-    value: { ...value, tiers: tiers.slice(0, MAX_PRICE_TIERS) },
+    value: {
+      ...value,
+      tiers: tiers.slice(0, MAX_PRICE_TIERS),
+      ...(description === '' ? {} : { description }),
+    },
     dropped: tiers.length - MAX_PRICE_TIERS,
   };
 }
