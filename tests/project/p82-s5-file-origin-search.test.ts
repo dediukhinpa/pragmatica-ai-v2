@@ -123,7 +123,7 @@ describe('R18: происхождение строки из карточки-р�
     expect(origin?.supplier?.name).toBe('Второй');
   });
 
-  test('запрос по двум файлам: чужая цена под именем другого поставщика не показывается', async () => {
+  test('запрос по двум файлам: чужая цена под другим поставщиком не показывается', async () => {
     const deps = await world('шнур плетёный', ['лента атласная']);
     await saveFileSupplier(deps.state, FILE_A, { name: 'Первый', confidence: 'high', basis: 'а' });
     await saveFileSupplier(deps.state, FILE_B, { name: 'Второй', confidence: 'high', basis: 'б' });
