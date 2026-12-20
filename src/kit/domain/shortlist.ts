@@ -181,6 +181,8 @@ interface SupplierDetails {
    * поля - у позиций заявки нет редкого определения или оно не подтверждено.
    */
   definitionConfirmed?: true | undefined;
+  /** Категория карточки называет предмет каждой позиции (код): ярус выше «похожего» товара. */
+  categoryConfirmed?: true | undefined;
   /**
    * Главная цена строки - со страницы сайта (`webPrices`): точность строки взята у находки сайта,
    * а цены базы неточнее. Показ, сравнение и «почему в списке» ставят цены сайта первыми.
@@ -248,6 +250,7 @@ const supplierDetailsShape = {
   accuracy: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
   accuracyGap: z.number().min(0).optional(),
   definitionConfirmed: z.literal(true).optional(),
+  categoryConfirmed: z.literal(true).optional(),
   webPriceLead: z.literal(true).optional(),
   rating: z.number().min(CANDIDATE_RATING_MIN).max(CANDIDATE_RATING_MAX).nullable().optional(),
   ratingSource: z.literal(MODEL_RATING_SOURCE).optional(),
@@ -724,6 +727,7 @@ interface Group {
   accuracy: number | undefined;
   accuracyGap: number | undefined;
   definitionConfirmed: boolean;
+  categoryConfirmed: boolean;
   /** Лучшая точность находок с ценой: базы (и канала), сайта; без цены (`adoptAccuracy`). */
   baseAccuracy: GroupAccuracy | undefined;
   webAccuracy: GroupAccuracy | undefined;
@@ -843,6 +847,7 @@ export function mergeCandidates(
         accuracy: undefined,
         accuracyGap: undefined,
         definitionConfirmed: false,
+        categoryConfirmed: false,
         baseAccuracy: undefined,
         webAccuracy: undefined,
         plainAccuracy: undefined,
@@ -893,6 +898,7 @@ export function mergeCandidates(
       group.cardGroup ??= candidate.cardGroup;
       group.goodsUnchecked ||= candidate.goodsUnchecked === true;
       group.definitionConfirmed ||= candidate.definitionConfirmed === true;
+      group.categoryConfirmed ||= candidate.categoryConfirmed === true;
     }
     // Рейтинг, источник и обоснование берутся вместе из одного кандидата. Условие прежнее
     // (`??=`): пока оценки нет (undefined или null), её занимает следующий кандидат, в том
@@ -984,6 +990,7 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.accuracy === undefined ? {} : { accuracy: group.accuracy }),
     ...(group.accuracyGap === undefined ? {} : { accuracyGap: group.accuracyGap }),
     ...(group.definitionConfirmed ? { definitionConfirmed: true as const } : {}),
+    ...(group.categoryConfirmed ? { categoryConfirmed: true as const } : {}),
     ...(group.webLead && (group.prices.size > 0 || group.articles.length > 0)
       ? { webPriceLead: true as const }
       : {}),

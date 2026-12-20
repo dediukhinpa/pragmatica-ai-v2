@@ -370,7 +370,7 @@ export function kindVerdict(
   if (categoriesConfirmKind(subject, named)) return 'confirmed';
   const umbrella = [
     ...(options.umbrella ?? UMBRELLA_CATEGORY_STEMS),
-    ...CATEGORY_GROUPS.flatMap((group) => group.triggers),
+    ...CATEGORY_GROUPS.filter((group) => group.narrow !== true).flatMap((group) => group.triggers),
   ];
   const heads = headStems(subject, umbrella);
   const words = named.map((category) => wordsOf(category).map(wordFormStem));

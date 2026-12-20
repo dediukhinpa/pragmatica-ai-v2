@@ -1086,6 +1086,8 @@ interface CardDraft {
   cardGroup?: string | undefined;
   /** Подтверждены предмет и редкое определение по всем позициям, где оно названо (D12). */
   definitionConfirmed?: true | undefined;
+  /** Категория карточки называет предмет каждой позиции заявки (`kindVerdict`). */
+  categoryConfirmed?: true | undefined;
   /** Строки прайса есть, но модель их не проверила (patch-142): без цен, с пометкой. */
   goodsUnchecked?: true | undefined;
 }
@@ -1134,6 +1136,8 @@ function mergeDuplicateDrafts(drafts: readonly CardDraft[]): CardDraft[] {
     }
     winner.definitionConfirmed =
       winner.definitionConfirmed === true || other.definitionConfirmed === true ? true : undefined;
+    winner.categoryConfirmed =
+      winner.categoryConfirmed === true || other.categoryConfirmed === true ? true : undefined;
     if (other.card.status === 'inactive' && winner.card.status !== 'inactive') {
       winner.card = { ...winner.card, status: 'inactive' };
     }
@@ -1750,6 +1754,16 @@ export const knowledgeSearch = {
           }
           return any;
         };
+        // Категория карточки называет предмет КАЖДОЙ позиции заявки (решает код, без модели): такая
+        // карточка без цены или с ценой только «похожего» товара идёт выше случайного совпадения
+        // слова в строке прайса (D5: точное выше похожего).
+        const categoryConfirmedEverywhere = (supplierId: string): boolean => {
+          const card = priceCards.get(supplierId) ?? cardsMatched.get(supplierId)?.card;
+          return (
+            card !== undefined &&
+            queries.every((query) => kindVerdict(query, card.supplies.categories) === 'confirmed')
+          );
+        };
         const rawDrafts: CardDraft[] = [];
         const added = new Set<string>();
         for (const [supplierId, matched] of covered) {
@@ -1773,6 +1787,7 @@ export const knowledgeSearch = {
             articles: articlesOf.get(supplierId),
             reference: documentsOf.get(supplierId)?.documentId,
             ...(confirmedEverywhere(supplierId) ? { definitionConfirmed: true as const } : {}),
+            ...(categoryConfirmedEverywhere(supplierId) ? { categoryConfirmed: true as const } : {}),
           });
           added.add(supplierId);
         }
@@ -1790,6 +1805,9 @@ export const knowledgeSearch = {
             reference: documentsOf.get(supplierId)?.documentId,
             ...(group === undefined && confirmedEverywhere(supplierId)
               ? { definitionConfirmed: true as const }
+              : {}),
+            ...(group === undefined && categoryConfirmedEverywhere(supplierId)
+              ? { categoryConfirmed: true as const }
               : {}),
             ...(group === undefined ? {} : { cardGroup: cardGroupText(group, card) }),
             // Найден по карточке, а строки его прайса модель не проверила (patch-142, приёмка
@@ -1847,6 +1865,7 @@ export const knowledgeSearch = {
           ),
           ...(draft.goodsUnchecked === true ? { goodsUnchecked: true as const } : {}),
           ...(draft.definitionConfirmed === true ? { definitionConfirmed: true as const } : {}),
+          ...(draft.categoryConfirmed === true ? { categoryConfirmed: true as const } : {}),
           // Задача 207: карточка из файла с именем-обрывком и без ИНН, сайта и контактов в подбор
           // не берётся (как «не работаем»); в базе она остаётся для ручного разбора.
           ...(isSuspiciousFileCard(draft.card) ? { status: 'inactive' as const } : {}),

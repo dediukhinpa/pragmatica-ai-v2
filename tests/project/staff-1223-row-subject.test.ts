@@ -26,6 +26,7 @@ describe('rowSubjectOf: предмет позиции в названии стр
     expect(kind('подвесы и обвесы', 'Брелок-обвес белый')).toBe('same');
     expect(kind('подвесы и обвесы', 'Подвес-обвес для сумки')).toBe('same');
     expect(kind('вазы', 'Вазочка стеклянная')).toBe('same');
+    expect(kind('стаканы', 'Стаканчик бумажный')).toBe('same');
   });
 
   test('близкое существительное и прилагательное от той же основы - не предмет', () => {
@@ -40,6 +41,11 @@ describe('rowSubjectOf: предмет позиции в названии стр
       word: 'подвесной',
     });
     expect(kind('подвесы', 'Светильники подвесные')).toBe('adjective');
+    // Другие слова позиции в строке есть: прилагательное случайное, строка - «похожий» товар.
+    expect(kind('подвесы для телефона', 'Ремешок для телефона без подвесного элемента')).toBe(
+      'close',
+    );
+    expect(kind('подвесы для телефона', 'Фонарь подвесной')).toBe('adjective');
     // Предмет назван и существительным, и прилагательным: решает существительное.
     expect(kind('подвесы', 'Подвес для подвесной конструкции')).toBe('same');
   });
@@ -55,7 +61,13 @@ describe('rowSubjectOf: предмет позиции в названии стр
 });
 
 describe('withSubjectChecked: поверх ответа модели', () => {
-  const exact = (productName: string) => ({ grade: 'exact' as const, row: { productName } });
+  interface Row {
+    grade: 'exact' | 'analog';
+    row: { productName: string };
+    reason?: string;
+    unverified?: true;
+  }
+  const exact = (productName: string): Row => ({ grade: 'exact', row: { productName } });
 
   test('прилагательное убирается, близкое существительное - не выше «похожего»', () => {
     const graded = ['Фонарь подвесной', 'Подвеска на ёлку', 'Подвес 1'].map(exact);

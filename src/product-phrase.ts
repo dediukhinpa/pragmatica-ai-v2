@@ -301,7 +301,7 @@ function parsePhrase(name: string): ParsedPhrase {
       (!listByMark || sinceSubject === 0) &&
       others.length + 1 < SUBJECTS_MAX;
     if (secondSubject) {
-      if (stem !== head && !others.includes(stem)) {
+      if (stem !== head && !others.includes(stem) && listAt !== undefined) {
         others.push(stem);
         cuts.push(listAt);
       }
@@ -746,7 +746,9 @@ const NOUN_FORM_ENDINGS: ReadonlySet<string> = new Set(['', ...NOUN_ENDINGS]);
  * Уменьшительные суффиксы: «подвесик», «вазочка» - то же изделие. «-ка» сюда не входит:
  * «подвеска» - другое существительное с той же основой.
  */
-const DIMINUTIVE_SUFFIXES: readonly string[] = ['очк', 'ечк', 'ичк', 'ушк', 'юшк', 'ышк', 'ик'];
+const DIMINUTIVE_SUFFIXES: readonly string[] = [
+  'очк', 'ечк', 'ичк', 'ушк', 'юшк', 'ышк', 'чик', 'ик',
+];
 
 /** Чем слово строки прайса приходится предмету позиции. */
 export type RowSubjectKind = 'same' | 'close' | 'adjective' | 'unrelated';
@@ -770,9 +772,10 @@ function isNounFormOf(rest: string): boolean {
  * точными «Фонарь подвесной», «Подвеска на ёлку»). Сверяются словоформы существительного, а не
  * начало слова: `same` - в строке есть сам предмет (любая форма, уменьшительное, часть слова
  * через дефис: «брелок-обвес»); `close` - нет его, но есть другое существительное с той же основой
- * («подвеска» при «подвес»); `adjective` - только прилагательное от основы («подвесной фонарь»:
- * предмет строки другой); `unrelated` - слов с этой основой нет, решает оценка модели (синонимы
- * «худи» и «толстовка»). Перечень предметов: `same`, если назван любой из них. Предмет не выделен
+ * («подвеска» при «подвес») либо прилагательное от основы при других общих словах позиции;
+ * `adjective` - только прилагательное от основы («подвесной фонарь»: предмет строки другой);
+ * `unrelated` - слов с этой основой нет, решает оценка модели (синонимы «худи» и «толстовка»).
+ * Перечень предметов: `same`, если назван любой из них. Предмет не выделен
  * или общий («набор», «изделие») - `unrelated`: правило не применяется.
  */
 export function rowSubjectOf(position: string, productName: string): RowSubject {
@@ -792,7 +795,13 @@ export function rowSubjectOf(position: string, productName: string): RowSubject 
     }
   }
   if (close !== undefined) return { kind: 'close', word: close };
-  if (adjective !== undefined) return { kind: 'adjective', word: adjective };
+  if (adjective !== undefined) {
+    // Строка называет и другие слова позиции («ремешок для телефона» при «подвесы для телефона»):
+    // прилагательное там случайное, строку не убираем - она «похожий» товар.
+    const words = wordsOf(productName);
+    const shared = phrase.qualifiers.some((stem) => hasStem(stem, words));
+    return shared ? { kind: 'close', word: adjective } : { kind: 'adjective', word: adjective };
+  }
   return { kind: 'unrelated' };
 }
 
