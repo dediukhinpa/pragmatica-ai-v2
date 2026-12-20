@@ -68,6 +68,7 @@ describe('R7: большая доля отказов - не сбой', () => {
     const { out, urls } = await refined(6, keepFirst(0));
     expect(urls).toEqual([]);
     expect(out.allRejected).toBe(true);
+    expect(out.checkFailed).toBe(false);
   });
 
   test('часть сайтов без вердикта: повтор по недостающим, второй вердикт учитывается', async () => {
@@ -80,10 +81,12 @@ describe('R7: большая доля отказов - не сбой', () => {
     expect(urls).toEqual(['https://site-1.test/']);
   });
 
-  test('ответ не по схеме: повтор, затем без модели (честный сбой, не отсев)', async () => {
-    const { urls, calls, events } = await refined(4, () => ({ oops: true }));
+  test('ответ не по схеме: повтор, затем сбой - сайтов нет, признак checkFailed', async () => {
+    const { out, urls, calls, events } = await refined(4, () => ({ oops: true }));
     expect(calls).toBe(2);
     expect(events).toContain('web_hit_classify_failed');
-    expect(urls).toHaveLength(4);
+    expect(urls).toEqual([]);
+    expect(out.checkFailed).toBe(true);
+    expect(out.allRejected).toBe(false);
   });
 });

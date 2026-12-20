@@ -22,7 +22,8 @@ import { codeOf, withTimeout, type WebFound } from './web-enrichment';
  * код (1) отсеивает площадки и зарубежные домены, (2) склеивает хиты одного сайта в одного
  * кандидата со всеми ссылками, (3) одним вызовом модели отсеивает «не тот товар» и тару и
  * называет компанию. Модель тут только классифицирует и только через шлюз псевдонимизации;
- * сбой модели не убирает кандидатов (остаются после шагов кода, название - по домену).
+ * сбой модели (ни одного вердикта) оставляет выдачу пустой с признаком `checkFailed`: сайты без
+ * проверки не показываются (D20); без классификатора в сборке отбор делает только код.
  */
 
 /** Типы сайта в ответе классификатора. */
@@ -171,19 +172,27 @@ function isRejected(verdict: WebHitVerdict): boolean {
   return !verdict.relevant || verdict.type === DROPPED_TYPE;
 }
 
+/** Итог классификации: вердикты, либо `null` - модель не вызывали; `failed` - проверка не удалась. */
+interface Classified {
+  verdicts: Map<string, WebHitVerdict> | null;
+  /** Классификатор вызывали, но ни одного вердикта не получили (D20): сайты не показываем. */
+  failed: boolean;
+}
+
 /**
- * Классификация доменов одним вызовом. `null` - не вызывали или сбой/невалидный ответ:
- * вызывающий код оставляет кандидатов как есть. Позиции с ПДн в запрос не берутся (та же
- * проверка, что у веб-запросов); не осталось ни одной - модель не вызывается.
+ * Классификация доменов одним вызовом. `verdicts: null` - не вызывали (нет классификатора,
+ * позиции с ПДн, нет доменов): кандидатов отбирает код. Вызывали, но вердиктов нет совсем -
+ * `failed`: кандидатов из интернета нет, а не «все сайты как есть» (D20).
  */
 async function classifyDomains(
   deps: OrderCalcDeps,
   context: ToolContext,
   request: PurchaseRequest,
   groups: readonly DomainGroup[],
-): Promise<Map<string, WebHitVerdict> | null> {
+): Promise<Classified> {
+  const notCalled: Classified = { verdicts: null, failed: false };
   const classifier = deps.webClassifier;
-  if (classifier === undefined || groups.length === 0) return null;
+  if (classifier === undefined || groups.length === 0) return notCalled;
   const items = request.items
     .filter((item) => externalQueryProblem(item.name) === null)
     .map((item) => {
@@ -195,7 +204,7 @@ async function classifyDomains(
         ...(requirements === undefined ? {} : { requirements }),
       };
     });
-  if (items.length === 0) return null;
+  if (items.length === 0) return notCalled;
   const sent = groups.slice(0, WEB_CLASSIFY_MAX_DOMAINS);
   const digestOf = (group: DomainGroup): WebHitDigest => ({
     domain: group.domain,
@@ -222,18 +231,18 @@ async function classifyDomains(
         attempt: attempt + 1,
       });
     }
-    // Ни одного вердикта после повтора: классификатор не работает, кандидаты остаются как есть.
+    // Ни одного вердикта после повтора: проверка не удалась, сайты не показываем (D20).
     if (verdicts.size === 0) {
       deps.log?.('web_hit_classify_failed', { code: 'empty_answer' });
-      return null;
+      return { verdicts: null, failed: true };
     }
     const rejected = [...verdicts.values()].filter(isRejected).length;
     deps.log?.('web_hit_classify_done', { sent: sent.length, rejected });
-    return verdicts;
+    return { verdicts, failed: false };
   } catch (error) {
     deps.log?.('web_hit_classify_failed', { code: codeOf(error) });
     // Уже полученные вердикты (в том числе отказы) не теряются из-за упавшего повтора.
-    return verdicts.size > 0 ? verdicts : null;
+    return verdicts.size > 0 ? { verdicts, failed: false } : { verdicts: null, failed: true };
   }
 }
 
@@ -264,6 +273,8 @@ export interface RefinedWebHits {
   extras: SupplierCandidate[];
   /** Модель ответила про все сайты и отвергла все: «в интернете подходящих не нашли». */
   allRejected: boolean;
+  /** Проверка сайтов моделью не удалась (нет ни одного вердикта): честная строка вместо списка. */
+  checkFailed: boolean;
 }
 
 /**
@@ -288,13 +299,13 @@ export async function refineWebHits(
     return allowForeign || !isForeignHost(host);
   });
   const groups = groupByDomain(usable);
-  const verdicts = await classifyDomains(deps, context, request, groups);
+  const { verdicts, failed: checkFailed } = await classifyDomains(deps, context, request, groups);
   const primary: WebFound[] = [];
   const extras: SupplierCandidate[] = [];
   let dropped = 0;
   let unconfirmed = 0;
   const makerAsk = request.items.some((item) => item.makerAsk === true);
-  for (const group of groups) {
+  for (const group of checkFailed ? [] : groups) {
     const verdict = verdicts?.get(group.domain);
     if (verdict !== undefined && isRejected(verdict)) {
       dropped += 1;
@@ -357,6 +368,7 @@ export async function refineWebHits(
     unconfirmed,
     kept: primary.length,
   });
-  const allRejected = verdicts !== null && groups.length > 0 && primary.length === 0;
-  return { primary, extras, allRejected };
+  const allRejected =
+    !checkFailed && verdicts !== null && groups.length > 0 && primary.length === 0;
+  return { primary, extras, allRejected, checkFailed };
 }

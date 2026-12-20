@@ -157,7 +157,7 @@ describe('searchWeb: хиты -> компании', () => {
   });
 });
 
-describe('searchWeb: сбой модели - прежнее поведение', () => {
+describe('searchWeb: сбой модели - сайты не показываются (D20)', () => {
   test.each([
     [
       'исключение',
@@ -167,14 +167,14 @@ describe('searchWeb: сбой модели - прежнее поведение',
     ],
     ['невалидный ответ', () => 'не json-объект'],
     ['чужая структура', () => ({ results: [{ domain: 'bashkirpaseki.ru', type: 'что-то' }] })],
-  ])('%s: кандидаты остаются, название по домену, площадки отсеяны', async (_name, answer) => {
+  ])('%s: проверка не удалась - сайтов из интернета нет', async (_name, answer) => {
     deps.webClassifier = new MemoryWebHitClassifier(answer);
     const out = await searchWeb.execute({ requestId: REQUEST_ID }, deps, CTX);
     expect(out.status).toBe('ok');
     await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
     const names = (await loadProposal(deps, REQUEST_ID))?.entries.map((entry) => entry.name) ?? [];
-    expect(names).toContain('Bashkirpaseki (bashkirpaseki.ru)');
-    expect(names).toContain('Medrossii (medrossii.ru)');
+    expect(names).not.toContain('Bashkirpaseki (bashkirpaseki.ru)');
+    expect(names).not.toContain('Medrossii (medrossii.ru)');
     expect(names.some((name) => name.toLowerCase().includes('ozon'))).toBe(false);
     expect(names.some((name) => name.includes('prom.ua'))).toBe(false);
   });

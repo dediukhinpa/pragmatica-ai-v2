@@ -39,8 +39,8 @@ describe('сайт без подтверждения классификатор�
     expect(urls).toEqual(['https://knit-one.test/']);
   });
 
-  test('классификатор не ответил вовсе (сбой): кандидаты остаются как раньше', async () => {
+  test('классификатор не ответил вовсе (сбой): сайты не показываются (D20)', async () => {
     const urls = await refined(() => ({ results: [] }));
-    expect(urls).toHaveLength(hits.length);
+    expect(urls).toEqual([]);
   });
 });
