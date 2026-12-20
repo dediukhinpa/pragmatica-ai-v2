@@ -1,16 +1,17 @@
 /**
- * Пометка прочитанной реплики (D19): модель читает смысл реплики, а режимы поиска, город и бюджет
- * записывает код. Пометка (в том числе пустая) - короткая строка в нижнем регистре, которую код
- * дописывает к тексту
- * реплики перед записью слов сотрудника: `[режимы интернет=вкл база=откл ...]`. Модуль без
- * зависимостей: им пользуются распознаватель режимов, критерии и сам разбор реплики. Пометка
- * ставится только после проверки ответа модели; текста модели в ней нет, только коды и числа.
+ * Проверенное чтение реплики (D19) для режимов поиска, города, бюджета и вида запроса. Слова
+ * сотрудника лежат в записях дословно, текст в них не меняется. Чтение хранится отдельно: в
+ * реестре памяти по тексту реплики (его читают синхронные разборы `searchModeOf`,
+ * `extractRequestCriteria`, `makerAskForItem`) и в записи состояния рядом
+ * (`incoming-reading-flow`), откуда реестр поднимается после перезапуска. Разбора служебной
+ * пометки в тексте нет: слова «[режимы интернет=вкл]» от сотрудника остаются словами.
+ * Запись без чтения читается прежними правилами. Модуль без зависимостей.
  */
 
-/** Что сделать с режимом: включить, снять; не названо - поля в пометке нет. */
+/** Что сделать с режимом: включить, снять; не названо - поля нет. */
 export type DirectiveSetting = 'set' | 'release';
 
-/** Разобранная пометка. */
+/** Проверенное чтение, сведённое к полям, которые читают разборы. */
 export interface ReadingDirective {
   web?: DirectiveSetting | undefined;
   base?: DirectiveSetting | undefined;
@@ -22,6 +23,10 @@ export interface ReadingDirective {
   budget?: number | undefined;
   /** Города, которые сотрудник исключил: словарное правило не делает их нужными. */
   excluded?: readonly string[] | undefined;
+  /** Реплика - вопрос о показанном списке или прочее: критериев и режимов она не задаёт. */
+  inert?: boolean | undefined;
+  /** Товар, чьего изготовителя ищут (вид запроса из чтения, а не из слов реплики). */
+  makerFor?: string | undefined;
   /**
    * Модель не ответила вовремя: режимы ставятся только по однозначной словарной фразе, город с
    * отказом («не надо») не записывается, спорное остаётся как было.
@@ -29,61 +34,52 @@ export interface ReadingDirective {
   fallback?: boolean | undefined;
 }
 
-/** Пометка запасного пути: модель не ответила. */
-export const FALLBACK_MARK = '[режимы запас]';
-const DIRECTIVE = /\[режимы([^\]]*)\]/u;
-const WORDS: Readonly<Record<string, DirectiveSetting>> = { вкл: 'set', откл: 'release' };
-const WORD_OF: Readonly<Record<DirectiveSetting, string>> = { set: 'вкл', release: 'откл' };
-const FIELDS: ReadonlyArray<readonly [keyof ReadingDirective, string]> = [
-  ['web', 'интернет'],
-  ['base', 'база'],
-  ['cityOnly', 'город'],
-  ['madeToOrderOnly', 'заказ'],
-];
+/** Сколько чтений держит реестр памяти: старые вытесняются. */
+const REGISTRY_MAX = 300;
+/** Короче этого длина текста для поиска чтения по части реплики не используется. */
+const PART_MIN_CHARS = 8;
+const registry = new Map<string, ReadingDirective>();
 
-/** Строка пометки; нет ни одного поля - пустая строка. */
-export function directiveText(directive: ReadingDirective): string {
-  const parts: string[] = [];
-  if (directive.fallback === true) return FALLBACK_MARK;
-  for (const [key, label] of FIELDS) {
-    const value = directive[key] as DirectiveSetting | undefined;
-    if (value !== undefined) parts.push(`${label}=${WORD_OF[value]}`);
-  }
-  if (directive.place !== undefined) {
-    parts.push(`место=${directive.place.toLowerCase().replaceAll('ё', 'е').replace(/\s+/gu, '_')}`);
-  }
-  if (directive.budget !== undefined) parts.push(`бюджет=${directive.budget}`);
-  if (directive.excluded !== undefined && directive.excluded.length > 0) {
-    const names = directive.excluded.map((name) =>
-      name.toLowerCase().replaceAll('ё', 'е').replace(/\s+/gu, '_'),
-    );
-    parts.push(`исключено=${names.join(',')}`);
-  }
-  // Пустая пометка тоже значима: модель прочитала реплику и режимов в ней не нашла.
-  return `[режимы${parts.length === 0 ? '' : ` ${parts.join(' ')}`}]`;
+/** Ключ реплики: слова без регистра, «ё» и знаков препинания. */
+export function readingKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replaceAll('ё', 'е')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
 }
 
-/** Пометка в тексте; нет - `undefined` (тогда режимы читают словарные правила). */
-export function directiveIn(text: string): ReadingDirective | undefined {
-  const match = DIRECTIVE.exec(text);
-  if (match === null) return undefined;
-  const out: ReadingDirective = {};
-  for (const item of (match[1] ?? '').trim().split(/\s+/u)) {
-    const [key = '', value = ''] = item.split('=');
-    if (key === 'запас') {
-      out.fallback = true;
-      continue;
-    }
-    const field = FIELDS.find(([, label]) => label === key)?.[0];
-    if (field !== undefined) {
-      Object.assign(out, { [field]: WORDS[value] });
-    } else if (key === 'место' && value !== '') {
-      out.place = value.replaceAll('_', ' ');
-    } else if (key === 'бюджет' && Number.isFinite(Number(value))) {
-      out.budget = Number(value);
-    } else if (key === 'исключено' && value !== '') {
-      out.excluded = value.split(',').map((name) => name.replaceAll('_', ' '));
-    }
+/** Запомнить чтение реплики. */
+export function registerDirective(text: string, directive: ReadingDirective): void {
+  const key = readingKey(text);
+  if (key === '') return;
+  registry.delete(key);
+  registry.set(key, directive);
+  if (registry.size > REGISTRY_MAX) {
+    const oldest = registry.keys().next().value;
+    if (oldest !== undefined) registry.delete(oldest);
   }
-  return out;
+}
+
+/** Забыть все чтения (тесты). */
+export function clearDirectives(): void {
+  registry.clear();
+}
+
+/**
+ * Чтение реплики; нет - `undefined` (тогда режимы читают словарные правила). Текст может быть
+ * репликой целиком, несколькими репликами подряд или её частью (разбор по позициям).
+ */
+export function directiveIn(text: string): ReadingDirective | undefined {
+  const key = readingKey(text);
+  if (key === '') return undefined;
+  const exact = registry.get(key);
+  if (exact !== undefined) return exact;
+  let found: ReadingDirective | undefined;
+  for (const [known, directive] of registry) {
+    const joined = ` ${key} `.includes(` ${known} `);
+    const part = key.length >= PART_MIN_CHARS && ` ${known} `.includes(` ${key} `);
+    if (joined || part) found = directive;
+  }
+  return found;
 }

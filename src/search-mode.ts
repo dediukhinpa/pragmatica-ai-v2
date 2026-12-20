@@ -316,6 +316,7 @@ export function searchModeOf(text: string, cityNamed: boolean): SearchMode {
   if (norm === '') return {};
   // D19: реплику прочитала модель, ответ проверен кодом: слова правил здесь не решают.
   const directive = directiveIn(text);
+  if (directive?.inert === true) return {};
   if (directive !== undefined && directive.fallback !== true) {
     return modeFromDirective(directive, text);
   }
@@ -333,6 +334,11 @@ function cautiousMode(rules: SearchMode, text: string): SearchMode {
   ).length;
   if (changed <= 1 && !text.includes('?')) return rules;
   return ONE_C.test(text) ? { oneC: true } : {};
+}
+
+/** Режимы по словарным правилам, без чтения моделью. */
+export function rulesModeOf(text: string, cityNamed: boolean): SearchMode {
+  return modeByRules(text, normalized(text), cityNamed);
 }
 
 /** Есть отказ («не надо», «без», «кроме»): названный рядом город может быть исключённым. */

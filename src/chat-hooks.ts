@@ -66,8 +66,7 @@ import {
 import { openMailProposalBlock } from './agents/suppliers/mail-proposal-store';
 import { SUPPLIER_HELP_TEXT } from './agents/suppliers/prompt';
 import { retiredPriceJumpButton } from './kit/app/chat-pump.owned';
-import { storedTextOf } from './incoming-reading';
-import { readIncoming } from './incoming-reading-flow';
+import { hydrateReadings, noteReading, readIncoming } from './incoming-reading-flow';
 import { pragmatikaRuntime, type PragmatikaRuntime } from './runtime';
 import {
   DISCOVERY_FORCE_BLOCK_ID,
@@ -578,10 +577,17 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
           event.text,
           pragmatikaRuntime()?.clock.now() ?? new Date(),
           services.log,
+          event.userId,
         )
       : { fallback: false };
   const reading = read.reading;
-  const wordsText = storedTextOf(event.text, reading, null, read.fallback);
+  // Слова сотрудника пишутся дословно; чтение лежит отдельно (реестр и запись рядом) и не
+  // выдаётся за слова. Сбой записи чтения не мешает остальным записям хука.
+  const wordsText = event.text;
+  if (services.agentId === ORDER_CALC_AGENT_ID) {
+    await hydrateReadings(services.state, event.threadId).catch(() => undefined);
+    await noteReading(services.state, event.threadId, event.text, read).catch(() => undefined);
+  }
   const noteWords =
     (services.agentId === DOCUMENTS_AGENT_ID || services.agentId === ORDER_CALC_AGENT_ID) &&
     event.userId !== '';

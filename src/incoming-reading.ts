@@ -6,12 +6,19 @@
  * реплику в продолжение: заявка, отложенная по ошибке, хуже лишнего уточнения.
  */
 import { z } from 'zod';
-import { directiveText, FALLBACK_MARK, type ReadingDirective } from './reading-directive';
+import type { ReadingDirective } from './reading-directive';
 import { parsePlaceRequest } from './ru-places';
 import { overlapCount, subjectOfProduct, type TaskBoard } from './task-switch';
 
 /** Связь реплики с заявкой. */
-export const READING_LINKS = ['clarify', 'new', 'return', 'list_question', 'other'] as const;
+export const READING_LINKS = [
+  'clarify',
+  'new',
+  'return',
+  'action',
+  'list_question',
+  'other',
+] as const;
 export type ReadingLink = (typeof READING_LINKS)[number];
 /** Кого ищут. */
 export type ReadingMaker = 'maker' | 'any' | 'none';
@@ -50,6 +57,8 @@ export const readingAnswerSchema = z.record(z.string(), z.unknown());
 export interface ReadingContext {
   text: string;
   board: TaskBoard;
+  /** Позиции заявки, которую уточнят (заявка автора): «новое» сверяется и с ними. */
+  requestItems?: readonly string[];
 }
 
 const KEEP_ALL: Readonly<Record<ReadingMode, ReadingSetting>> = {
@@ -175,7 +184,10 @@ export function validateReading(raw: unknown, context: ReadingContext): Incoming
   // Любая оговорка снижает «новую заявку» до уточнения: ложная смена хуже лишнего вопроса.
   let finalLink: ReadingLink = link;
   if (link === 'new') {
-    const currentStems = board.current?.subject.stems ?? [];
+    const currentStems = [
+      ...(board.current?.subject.stems ?? []),
+      ...(context.requestItems ?? []).flatMap((name) => subjectOfProduct(name).stems),
+    ];
     const stems = product === null ? [] : subjectOfProduct(product).stems;
     const sameAsCurrent = overlapCount(stems, currentStems) > 0;
     if (product === null || sameAsCurrent) {
@@ -278,26 +290,7 @@ export function directiveOfReading(reading: IncomingReading): ReadingDirective {
   if (reading.city !== null) directive.place = reading.city;
   if (reading.budget !== null) directive.budget = reading.budget;
   if (reading.excludedCities.length > 0) directive.excluded = reading.excludedCities;
+  const subject = reading.product ?? reading.currentLabel ?? null;
+  if (reading.maker === 'maker' && subject !== null) directive.makerFor = subject;
   return directive;
-}
-
-/**
- * Текст реплики для записи слов сотрудника: сама реплика, пометка проверенных полей и, если
- * ищут изготовителя, строка «кто делает <товар>» теми словами, которые знает распознавание
- * вида (R2). Строки пишет код; текста модели в них нет.
- */
-export function storedTextOf(
-  text: string,
-  reading: IncomingReading | undefined,
-  currentLabel: string | null,
-  fallback = false,
-): string {
-  // Модель не ответила: слова сохраняются, режимы читает осторожный запасной разбор.
-  if (reading === undefined) return fallback ? `${FALLBACK_MARK} ${text}` : text;
-  // Служебная часть - в начале: уточнение к заявке усекается с хвоста, пометка не теряется.
-  const parts = [directiveText(directiveOfReading(reading))];
-  const subject = reading.product ?? reading.currentLabel ?? currentLabel;
-  if (reading.maker === 'maker' && subject !== null) parts.push(`кто делает ${subject}.`);
-  parts.push(text);
-  return parts.join(' ');
 }

@@ -204,6 +204,7 @@ export function extractRequestCriteria(text: string): RequestCriteria | undefine
   // D19: после чтения реплики моделью город и бюджет берутся из проверенной пометки, а не из
   // слов («из Москвы не надо, нужен Екб»: Москва не становится нужной).
   const directive = directiveIn(text);
+  if (directive?.inert === true) return undefined;
   const maxPrice = directive?.budget ?? maxPriceIn(text);
   const mode = searchModeOf(text, cityIn(text) !== undefined);
   // Запасной путь: город рядом с отказом («из Москвы не надо») нужным не записывается.
