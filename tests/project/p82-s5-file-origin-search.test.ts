@@ -33,10 +33,10 @@ function card(id: string, name: string, extra: Partial<SupplierCard> = {}): Supp
   };
 }
 
-async function world(itemName: string) {
+async function world(itemName: string, more: string[] = []) {
   const request: PurchaseRequest = {
     ...ORDER_REQUEST,
-    items: [{ name: itemName, quantity: 10, unit: 'шт' }],
+    items: [itemName, ...more].map((name) => ({ name, quantity: 10, unit: 'шт' })),
   };
   const deps = await buildOrderDeps({ request });
   const price = (supplierId: string, productName: string, sourceFile: string) => ({
@@ -121,6 +121,21 @@ describe('R18: происхождение строки из карточки-р�
     const origin = found.get('sec')?.fileOrigin;
     expect(origin?.file).toBe(FILE_B);
     expect(origin?.supplier?.name).toBe('Второй');
+  });
+
+  test('запрос по двум файлам: чужая цена под другим поставщиком не показывается', async () => {
+    const deps = await world('шнур плетёный', ['лента атласная']);
+    await saveFileSupplier(deps.state, FILE_A, { name: 'Первый', confidence: 'high', basis: 'а' });
+    await saveFileSupplier(deps.state, FILE_B, { name: 'Второй', confidence: 'high', basis: 'б' });
+    const found = await candidatesOf(deps);
+    const secondary = found.get('sec');
+    const origin = secondary?.fileOrigin;
+    expect(origin).toBeDefined();
+    const shown = (secondary?.prices ?? []).map((price) => price.offer ?? '');
+    expect(shown.length).toBeGreaterThan(0);
+    // Все показанные цены лежат в файле, чьё имя поставщика в заголовке.
+    const own = origin?.file === FILE_A ? 'Шнур' : 'Лента';
+    for (const offer of shown) expect(offer).toContain(own);
   });
 
   test('в шорт-листе и тексте: «вероятно» с основанием; без записи - «не указан»', async () => {

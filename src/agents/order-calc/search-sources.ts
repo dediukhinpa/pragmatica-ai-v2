@@ -1589,17 +1589,26 @@ async function withEmployeeWordsOnly(
 /** Длина короткого хэша заявки в событии журнала. */
 const REQUEST_HASH_CHARS = 12;
 
+/** Происхождение строки из карточки-раздела и проверка «эта цена из того же файла». */
+interface SectionView {
+  origin: FileOrigin;
+  /** Цена показана под поставщиком этого файла: чужие файлы раздела не показываются. */
+  owns: (sample: MarketPriceSample) => boolean;
+}
+
 /**
  * R18 (D23): происхождение строки из карточки-раздела диска К. Раздел - карточка из файла без
- * следов компании, у которой есть цены с путём файла (`isFolderSectionCard`). Файл - тот, из
- * которого взята показанная цена (по названию строки), иначе файл с наибольшим числом строк;
- * поставщика файла назвала запись `loadFileSupplier`, нет записи - поставщик не указан.
+ * следов компании, у которой есть цены с путём файла (`isFolderSectionCard`). В разделе лежат
+ * файлы разных поставщиков, поэтому строка показывается от ОДНОГО файла: того, из которого взято
+ * больше показанных цен (при равенстве - первой по порядку), иначе самого большого. Цены других
+ * файлов раздела под его поставщиком не показываются (`owns`). Поставщика файла назвала запись
+ * `loadFileSupplier`; нет записи - поставщик не указан.
  */
-async function fileOriginOf(
+async function sectionViewOf(
   deps: OrderCalcDeps,
   card: SupplierCard,
   shown: readonly MarketPriceSample[] | undefined,
-): Promise<FileOrigin | undefined> {
+): Promise<SectionView | undefined> {
   if (!isFolderSectionCard(card, true)) return undefined;
   let rows: Awaited<ReturnType<OrderCalcDeps['prices']['listBySupplier']>>;
   try {
@@ -1608,22 +1617,34 @@ async function fileOriginOf(
     return undefined;
   }
   const sizes = new Map<string, number>();
+  const filesOf = new Map<string, Set<string>>();
   for (const row of rows) {
     if (row.sourceFile === undefined) continue;
     sizes.set(row.sourceFile, (sizes.get(row.sourceFile) ?? 0) + 1);
+    const files = filesOf.get(row.productName) ?? new Set<string>();
+    files.add(row.sourceFile);
+    filesOf.set(row.productName, files);
   }
   if (sizes.size === 0) return undefined;
-  const names = new Set<string>();
-  for (const price of shown ?? []) if (price.offer !== undefined) names.add(price.offer);
-  const matched = rows.find((row) => row.sourceFile !== undefined && names.has(row.productName));
+  const votes = new Map<string, number>();
+  for (const price of shown ?? []) {
+    for (const file of filesOf.get(price.offer ?? '') ?? []) {
+      votes.set(file, (votes.get(file) ?? 0) + 1);
+    }
+  }
+  const best = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
   const largest = [...sizes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-  const file = matched?.sourceFile ?? largest;
+  const file = best ?? largest;
   if (file === undefined) return undefined;
   const record = await loadFileSupplier(deps.state, file);
+  const single = sizes.size === 1;
   return {
-    file,
-    section: sectionOfFile(file, card.name),
-    ...(record === null ? {} : { supplier: record }),
+    origin: {
+      file,
+      section: sectionOfFile(file, card.name),
+      ...(record === null ? {} : { supplier: record }),
+    },
+    owns: (sample) => single || (filesOf.get(sample.offer ?? '')?.has(file) ?? false),
   };
 }
 
@@ -2159,12 +2180,21 @@ export const knowledgeSearch = {
           ...(isSuspiciousFileCard(draft.card) ? { status: 'inactive' as const } : {}),
         }));
         // R18: карточка-раздел диска К не называется поставщиком; кто он - по записи файла.
-        const origins = await Promise.all(
-          drafts.map((draft) => fileOriginOf(deps, draft.card, draft.prices)),
+        const views = await Promise.all(
+          drafts.map((draft) => sectionViewOf(deps, draft.card, draft.prices)),
         );
         return candidates.map((candidate, at) => {
-          const fileOrigin = origins[at];
-          return fileOrigin === undefined ? candidate : { ...candidate, fileOrigin };
+          const view = views[at];
+          if (view === undefined) return candidate;
+          const { prices, articles, ...rest } = candidate;
+          const ownPrices = (prices ?? []).filter(view.owns);
+          const ownArticles = (articles ?? []).filter(view.owns);
+          return {
+            ...rest,
+            ...(ownPrices.length === 0 ? {} : { prices: ownPrices }),
+            ...(ownArticles.length === 0 ? {} : { articles: ownArticles }),
+            fileOrigin: view.origin,
+          };
         });
       },
       () => [...hints].slice(0, KNOWLEDGE_REFERENCE_LIMIT).map(([documentId, snippet]) => ({

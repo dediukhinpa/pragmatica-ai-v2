@@ -90,6 +90,8 @@ export function isFolderSectionCard(
   hasPrices: boolean,
 ): boolean {
   if (card.source !== 'file' || !hasPrices) return false;
+  // Контакты не загружены (карточка не целиком): разделом не считается, поставщика не затираем.
+  if (!Array.isArray(card.contacts)) return false;
   if (filled(card.inn) || filled(card.ogrn) || filled(card.email) || filled(card.website)) {
     return false;
   }

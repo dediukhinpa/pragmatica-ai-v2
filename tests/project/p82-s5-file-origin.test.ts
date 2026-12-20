@@ -72,6 +72,9 @@ describe('признак карточки-раздела', () => {
   test('из файла, без следов компании, с ценами - раздел', () => {
     expect(isFolderSectionCard(base, true)).toBe(true);
   });
+  test('контакты не загружены - не раздел', () => {
+    expect(isFolderSectionCard({ source: 'file' } as never, true)).toBe(false);
+  });
   test('без цен не раздел', () => {
     expect(isFolderSectionCard(base, false)).toBe(false);
   });
