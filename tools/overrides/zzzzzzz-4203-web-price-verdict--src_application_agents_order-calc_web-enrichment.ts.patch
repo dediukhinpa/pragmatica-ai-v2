@@ -1,0 +1,66 @@
+--- src/application/agents/order-calc/web-enrichment.ts
++++ src/application/agents/order-calc/web-enrichment.ts
+@@ -152,9 +152,33 @@
+  * заявки: точно либо по словам названия и предложения; чужие позиции отбрасываются), иначе
+  * прежняя одна цена без позиции. По одной цене на позицию - первая в ответе страницы.
+  */
++/** Ключ строки цены для сверки с вердиктом модели: позиция и название товара. */
++function exactOfferKey(item: unknown, offer: unknown): string {
++  return `${itemKey(String(item ?? ''))}|${String(offer ?? '').trim().toLowerCase()}`;
++}
++
++/**
++ * Строки цен, по которым модель ответила `exact: true` (товар страницы - тот же, что позиция).
++ * Разбор ответа (`parseWebPageFacts`) эту отметку не хранит, а решение о названии без предмета
++ * ею и принимается: модель видит заголовок результата, адрес и текст страницы, то есть раздел.
++ */
++export function exactOfferKeys(raw: unknown): Set<string> {
++  const rows =
++    typeof raw === 'object' && raw !== null ? (raw as { prices?: unknown }).prices : undefined;
++  const keys = new Set<string>();
++  if (!Array.isArray(rows)) return keys;
++  for (const row of rows) {
++    if (typeof row !== 'object' || row === null) continue;
++    const { item, offer, exact } = row as Record<string, unknown>;
++    if (exact === true) keys.add(exactOfferKey(item, offer));
++  }
++  return keys;
++}
++
+ export function webPricesFields(
+   facts: WebPageFacts,
+   positions: readonly string[],
++  modelExact: ReadonlySet<string> = new Set<string>(),
+ ): Pick<SupplierCandidate, 'webPrice' | 'webPrices'> {
+   const byKey = new Map(positions.map((name) => [itemKey(name), name]));
+   const taken = new Set<string>();
+@@ -174,8 +198,19 @@
+     taken.add(item);
+     // Позиция без предмета для сверки (общее слово) назвать «не названным» нечем: цена как была.
+     // Модель уже назвала цену неточной (`approximate`): подпись «похожий» уже есть.
++    // Предмет в названии не назван (`unrelated`): решает ответ модели по этой строке. «Точная» -
++    // тот же товар (на бою «Santorini 700» на «термокружки»: раздел страницы называет товар);
++    // ответа нет - похожий. Близкое слово (`close`) и прилагательное вердиктом не снимаются.
++    const nearOther = offer !== undefined && positions.some((position) => {
++      const kind = rowSubjectOf(position, offer).kind;
++      return kind === 'adjective' || kind === 'close';
++    });
+     const unnamed =
+-      own?.kind === 'unrelated' && (!positionHasSubject(item) || price.approximate === true);
++      own?.kind === 'unrelated' &&
++      !nearOther &&
++      (!positionHasSubject(item) ||
++        price.approximate === true ||
++        modelExact.has(exactOfferKey(price.item, offer)));
+     if (offer !== undefined && own?.kind !== 'same' && !unnamed) {
+       const other = positions
+         .map((position) => rowSubjectOf(position, offer))
+@@ -565,7 +600,7 @@
+           );
+       const facts = parseWebPageFacts(raw);
+       const contacts = webContactsLine(facts);
+-      const priceFields = webPricesFields(facts, positions);
++      const priceFields = webPricesFields(facts, positions, exactOfferKeys(raw));
+       // Модель могла вернуть заметку не о сроке («ожидалась в сентябре 2025») - не показываем.
+       const leadTime = leadTimeOrUndefined(facts.leadTime, deps.clock.now());
+       // Только счётчики, без текстов: видно, вернула ли модель цены и сколько отбросил код
