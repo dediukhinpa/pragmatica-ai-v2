@@ -2238,20 +2238,33 @@ export const knowledgeSearch = {
   },
 };
 
+/** Сколько позиций заявки проверяется на опечатку при пустой выдаче. */
+const SIMILAR_ITEMS_MAX = 3;
+
 /**
- * Свой запрос сотрудника (query) ничего не нашёл в базе (patch-178): похожие категории карточек.
- * Запросы по позициям заявки не трогаются - их слова сотрудник в этом ходе не набирал.
+ * Ничего не найдено в базе (patch-178): похожие категории карточек. Свой запрос сотрудника
+ * проверяется как есть; если запрос отброшен (17.12: слова те же, что в позициях заявки),
+ * проверяются названия позиций - опечатку в них сотрудник набрал сам.
  */
 async function withSimilarCategories(
   output: SearchOutput,
   input: KnowledgeSearchInput,
   deps: OrderCalcDeps,
 ): Promise<SearchOutput> {
-  if (input.query === undefined || output.status !== 'ok' || output.found > 0) return output;
-  const values = await similarSupplyValues(deps.suppliers, input.query, 'categories').catch(
-    () => [],
-  );
-  return values.length === 0 ? output : { ...output, didYouMeanValues: values };
+  if (output.status !== 'ok' || output.found > 0) return output;
+  // Запрос не использован (слова те же, что в позициях заявки): опечатку в самой позиции
+  // сотрудник набрал сам, поэтому подсказка нужна и здесь («мармилад» - «мармелад»).
+  const request = input.query === undefined ? await deps.requests.get(input.requestId) : null;
+  const queries =
+    input.query !== undefined
+      ? [input.query]
+      : (request?.items ?? []).slice(0, SIMILAR_ITEMS_MAX).map((item) => item.name);
+  const found: string[] = [];
+  for (const query of queries) {
+    const values = await similarSupplyValues(deps.suppliers, query, 'categories').catch(() => []);
+    for (const value of values) if (!found.includes(value)) found.push(value);
+  }
+  return found.length === 0 ? output : { ...output, didYouMeanValues: found };
 }
 
 /** Поиск в базе знаний как инструмент агента; тело - `knowledgeSearch.run`. */
