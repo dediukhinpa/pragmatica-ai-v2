@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import {
-  PATH_TOKEN_MIN_LENGTH,
+  PATH_ROWS_PER_FILE,
+  PATH_SQL_SEPARATORS,
   pathMatchNeeded,
+  pathTokensOf,
   MIN_STEM_WORD_LENGTH,
   WORD_START_SEPARATORS,
   productSearchTokens,
@@ -1002,25 +1004,32 @@ ORDER BY r.part, r.ord, p.id`;
 
   async searchProductsBySourcePath(query: string, limit: number): Promise<PriceItem[]> {
     assertQueryText(query);
-    const tokens = rankedSearchTokens(query);
+    const tokens = pathTokensOf(query);
     if (tokens.length === 0) return [];
     const params: PgParam[] = [];
-    // Путь файла - текст с единым пробелом между словами; слово запроса - начало слова пути.
-    const spaced = `(' ' || regexp_replace(replace(lower(source_file), 'ё', 'е'), ` +
-      `'${WORD_START_SEPARATORS}', ' ', 'g'))`;
-    const hits = tokens
-      .filter((token) => Array.from(token).length >= PATH_TOKEN_MIN_LENGTH)
-      .map((token) => {
-        params.push(` ${token}`);
-        return `(position($${params.length}::text in ${spaced}) > 0)::int`;
-      });
-    if (hits.length === 0) return [];
-    params.push(pathMatchNeeded(tokens.length), limit);
-    const needed = `$${params.length - 1}::int`;
+    // Путь файла - текст с единым пробелом между словами (разделители те же, что у памяти:
+    // «_» и прочие знаки); слово запроса - начало слова пути.
+    const spaced =
+      `(' ' || regexp_replace(replace(lower(source_file), 'ё', 'е'), ` +
+      `'${PATH_SQL_SEPARATORS}', ' ', 'g'))`;
+    const hits = tokens.map((token) => {
+      params.push(` ${token}`);
+      return `(position($${params.length}::text in ${spaced}) > 0)::int`;
+    });
+    params.push(pathMatchNeeded(tokens.length), PATH_ROWS_PER_FILE, limit);
+    const needed = `$${params.length - 2}::int`;
+    const perFile = `$${params.length - 1}::int`;
+    // Не больше PATH_ROWS_PER_FILE строк с файла; первыми - по одной строке каждого файла, чтобы
+    // в выдачу попали разные прайсы и поставщики, а не начало первого файла.
     const rows = await this.db.query(
-      `SELECT ${SELECT_COLUMNS} FROM price_items
-       WHERE source_file IS NOT NULL AND (${hits.join(' + ')}) >= ${needed}
-       ORDER BY id LIMIT $${params.length}::int`,
+      `WITH hit AS (
+         SELECT id, row_number() OVER (PARTITION BY source_file ORDER BY id) AS k
+         FROM price_items
+         WHERE source_file IS NOT NULL AND (${hits.join(' + ')}) >= ${needed}
+       )
+       SELECT ${selectList(ROW_COLUMNS, 'p.')} FROM hit h JOIN price_items p ON p.id = h.id
+       WHERE h.k <= ${perFile}
+       ORDER BY h.k, p.id LIMIT $${params.length}::int`,
       params,
     );
     return parseRows(priceRow, rows);

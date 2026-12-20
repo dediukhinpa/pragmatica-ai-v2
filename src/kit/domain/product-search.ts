@@ -294,6 +294,49 @@ export const PATH_MATCH_MIN_SHARE = 0.5;
 /** Слово запроса короче этого (знаков) в пути ищется только как целое начало слова. */
 export const PATH_TOKEN_MIN_LENGTH = 4;
 
+/** Строк с одного файла-источника в выдаче по пути: разные файлы и поставщики попадают в список. */
+export const PATH_ROWS_PER_FILE = 6;
+/** Разделители слов пути в SQL: всё, кроме латиницы, кириллицы (после «ё»->«е») и цифр. */
+export const PATH_SQL_SEPARATORS = '[^a-zа-я0-9]+';
+/**
+ * Основы слов, называющих вид документа, а не товар («прайс», «каталог», «цены», «презентация»):
+ * по пути их не ищут, иначе под слово совпадает весь диск.
+ */
+const PATH_DOCUMENT_STEMS: readonly string[] = [
+  'прай', 'катал', 'цен', 'презен', 'предлож', 'файл', 'докум', 'табл', 'отчет', 'отчёт',
+  'xlsx', 'xls', 'pdf', 'docx', 'ссылк', 'папк', 'список',
+];
+
+/** Слова запроса для поиска по пути: значимые слова товара, без названий документов. */
+export function pathTokensOf(query: string): string[] {
+  return rankedSearchTokens(query).filter(
+    (token) =>
+      Array.from(token).length >= PATH_TOKEN_MIN_LENGTH &&
+      !PATH_DOCUMENT_STEMS.some((stem) => token.startsWith(stem) || stem.startsWith(token)),
+  );
+}
+
+/**
+ * Оставить не больше `PATH_ROWS_PER_FILE` строк с одного файла (в порядке `items`), затем взять
+ * первые `limit`: слово из папки с тысячами строк не отдаёт все места первому прайсу.
+ */
+export function spreadByFile<T extends { sourceFile?: string | undefined }>(
+  items: readonly T[],
+  limit: number,
+): T[] {
+  const perFile = new Map<string, number>();
+  const ranked: Array<{ item: T; rank: number; at: number }> = [];
+  items.forEach((item, at) => {
+    const file = item.sourceFile ?? '';
+    const rank = perFile.get(file) ?? 0;
+    perFile.set(file, rank + 1);
+    if (rank < PATH_ROWS_PER_FILE) ranked.push({ item, rank, at });
+  });
+  // Первыми - по одной строке каждого файла, затем вторые строки и так далее.
+  ranked.sort((a, b) => a.rank - b.rank || a.at - b.at);
+  return ranked.slice(0, limit).map(({ item }) => item);
+}
+
 /** Слова пути файла: нижний регистр, без «ё», по небуквенным разделителям. */
 export function pathWordsOf(path: string): string[] {
   return path
