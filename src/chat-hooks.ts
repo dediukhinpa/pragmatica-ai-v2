@@ -66,7 +66,7 @@ import {
 import { openMailProposalBlock } from './agents/suppliers/mail-proposal-store';
 import { SUPPLIER_HELP_TEXT } from './agents/suppliers/prompt';
 import { retiredPriceJumpButton } from './kit/app/chat-pump.owned';
-import { hydrateReadings, noteReading, readIncoming } from './incoming-reading-flow';
+import { directiveOfRead, readIncoming } from './incoming-reading-flow';
 import { pragmatikaRuntime, type PragmatikaRuntime } from './runtime';
 import {
   DISCOVERY_FORCE_BLOCK_ID,
@@ -584,10 +584,8 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
   // Слова сотрудника пишутся дословно; чтение лежит отдельно (реестр и запись рядом) и не
   // выдаётся за слова. Сбой записи чтения не мешает остальным записям хука.
   const wordsText = event.text;
-  if (services.agentId === ORDER_CALC_AGENT_ID) {
-    await hydrateReadings(services.state, event.threadId).catch(() => undefined);
-    await noteReading(services.state, event.threadId, event.text, read).catch(() => undefined);
-  }
+  // Чтение пишется полем той же записи, что и слова (`reading`): общего состояния нет.
+  const directive = directiveOfRead(read);
   const noteWords =
     (services.agentId === DOCUMENTS_AGENT_ID || services.agentId === ORDER_CALC_AGENT_ID) &&
     event.userId !== '';
@@ -595,14 +593,17 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
     try {
       // Время реплики нужно, чтобы подпись более раннего хода с файлом не встала после неё.
       const at = pragmatikaRuntime()?.clock.now() ?? new Date();
-      await noteEmployeeMessage(services.state, event.threadId, wordsText, { at });
+      await noteEmployeeMessage(services.state, event.threadId, wordsText, {
+        at,
+        ...(directive === undefined ? {} : { reading: directive }),
+      });
       // R37: те же слова отдельно по автору, чтобы заявка автора не брала слова другого.
       if (services.agentId === ORDER_CALC_AGENT_ID) {
         await noteEmployeeMessage(
           services.state,
           authorTextKey(event.threadId, event.userId),
           wordsText,
-          { at },
+          { at, ...(directive === undefined ? {} : { reading: directive }) },
         );
       }
     } catch (error) {
@@ -633,7 +634,7 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
       switchNow,
       event.userId,
       reading,
-      read.fallback,
+      directive,
     ).catch(() => undefined);
   }
   if (services.agentId === ORDER_CALC_AGENT_ID) {

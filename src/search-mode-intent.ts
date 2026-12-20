@@ -8,6 +8,7 @@ import { appendClarification } from './agents/order-calc/request-clarifications'
 import { kindMarkerFamilies, makerAskObjects } from './kit/domain/request-supply-kind';
 import { bareBudgetIn, extractRequestCriteria } from './request-criteria';
 import type { IncomingReading } from './incoming-reading';
+import type { ReadingDirective } from './reading-directive';
 import { rulesModeOf, searchModeOf } from './search-mode';
 import type { IncomingOutcome } from './task-switch-state';
 
@@ -52,8 +53,9 @@ export async function noteSearchMode(
   now: Date,
   userId = '',
   reading?: IncomingReading,
-  fallback = false,
+  directive?: ReadingDirective,
 ): Promise<void> {
+  const fallback = directive?.fallback === true;
   if (threadId === '') return;
   await clearPending(store, threadId);
   if (deps === undefined || outcome === null) return;
@@ -64,8 +66,9 @@ export async function noteSearchMode(
   // Проверенное чтение лежит в реестре по тексту реплики (`noteReading`): режимы, город и
   // бюджет решает оно; слова остаются дословными. `action` и нет чтения - прежние правила (.81).
   const marked = text;
+  const used = reading?.link === 'action' ? undefined : directive;
   const read = reading !== undefined && reading.link !== 'action' ? reading : undefined;
-  const mode = searchModeOf(marked, extractRequestCriteria(marked)?.city !== undefined);
+  const mode = searchModeOf(marked, extractRequestCriteria(marked, used)?.city !== undefined, used);
   // Просьба искать «в базе» или «в 1С» может нести описание товара текущей заявки («в нашей базе
   // нет производителей календарей с топом?»): это тот же предмет, а не новая заявка.
   const sameSubject =
@@ -83,7 +86,7 @@ export async function noteSearchMode(
     read === undefined
       ? kindMarkerFamilies(text).size > 0 || makerAskObjects(text).length > 0
       : read.maker === 'maker';
-  const criteria = extractRequestCriteria(marked);
+  const criteria = extractRequestCriteria(marked, used);
   // Уточнение без своего поля («лучше красные», «подешевле») тоже меняет заявку: текст пишется
   // в уточнения и запускает подбор; не запускают его только вопрос о списке и прочее (выше).
   const meaningful =
@@ -105,7 +108,7 @@ export async function noteSearchMode(
     (userId === '' ? null : await activeRequestId(deps, authorTextKey(threadId, userId))) ??
     (await activeRequestId(deps, threadId));
   if (requestId === null) return;
-  await appendClarification(deps, requestId, marked);
+  await appendClarification(deps, requestId, marked, used);
   // Запасной путь: спорная реплика сохранена в уточнениях, но подбор она не запускает.
   if (!meaningful) return;
   const kind = mode.webOnly === 'set' ? 'web' : mode.base === 'set' ? 'base' : 'refine';

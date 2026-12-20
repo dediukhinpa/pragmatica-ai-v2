@@ -41,7 +41,11 @@ import {
   withWebSiteCards,
 } from '../../channel-cards';
 import { assertOrderOwner } from './order-access';
-import { loadClarifications, loadRejectedSuppliers } from './request-clarifications';
+import {
+  loadClarificationReadings,
+  loadClarifications,
+  loadRejectedSuppliers,
+} from './request-clarifications';
 import { wordInLastReply } from '../../reply-grounding';
 import { sourceFromClarifications } from './supplier-source-intent';
 import { orderShortlistPool, webShownCount } from './shortlist-compare';
@@ -406,6 +410,7 @@ export const buildShortlist = defineTool<
     // источник должны учитывать новые слова (жалоба order/60). Источник, названный словами
     // («из Битрикса» - наша база), берёт код; явный `source` от модели главнее.
     const clarifications = await loadClarifications(deps, input.requestId);
+    const clarificationReadings = await loadClarificationReadings(deps, input.requestId);
     const stored = await deps.requests.get(input.requestId);
     const request = stored === null ? null : await withClarifiedCriteria(deps, stored);
     // R6: «ищи через интернет» - поле заявки `criteria.webOnly`: база и канал не берутся, в
@@ -518,6 +523,7 @@ export const buildShortlist = defineTool<
         request,
         completeness?.source === 'code_guess' ? null : completeness,
         clarifications,
+        clarifications.some((text) => clarificationReadings(text)?.makerFor !== undefined),
       ),
       input.supplyKindHint,
     );

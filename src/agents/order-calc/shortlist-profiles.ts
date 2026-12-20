@@ -163,6 +163,8 @@ export function supplyTextOf(
   form: { kind: RequestKind; values: Readonly<Record<string, string>> } | null,
   /** Уточнения сотрудника к заявке (`request-clarifications`): слова вида идут в «прочее». */
   clarifications: readonly string[] = [],
+  /** Чтение уточнений моделью: в них просят найти изготовителя (D19, R2). */
+  makerAskRead = false,
 ): RequestSupplyText {
   const items = request?.items ?? [];
   const fields = Object.entries(form?.values ?? {}).filter(
@@ -180,7 +182,7 @@ export function supplyTextOf(
     ],
     ...(form === null ? {} : { formKind: form.kind }),
     // Просьба найти изготовителя из слов сотрудника, записанная кодом при приёме заявки.
-    ...(items.some((item) => item.makerAsk === true) ? { makerAsk: true } : {}),
+    ...(makerAskRead || items.some((item) => item.makerAsk === true) ? { makerAsk: true } : {}),
   };
 }
 
