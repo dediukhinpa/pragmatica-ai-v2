@@ -6,6 +6,7 @@ import {
   isCardWebMarked,
   shownPricesOf,
   webFieldsOfEntry,
+  webPricesOf,
   type ShortlistEntry,
 } from './shortlist';
 import { PRECISION_BANDS, precisionBandOf } from './shortlist-compare';
@@ -311,9 +312,11 @@ function peersOf(entries: readonly ShortlistEntry[], contractSelection: boolean)
 /** Товар найден на сайте самого поставщика (D22): причина и ссылка. */
 function siteProofFact(entry: ShortlistEntry): string | undefined {
   if (entry.siteProof !== 'exact' && entry.siteProof !== 'similar') return undefined;
+  // D30: точный товар без цены остаётся в списке и говорит об этом прямо.
+  const noPrice = (entry.prices ?? []).length === 0 && webPricesOf(entry).length === 0;
   const text =
     entry.siteProof === 'exact'
-      ? 'товар есть на сайте поставщика'
+      ? `товар есть на сайте поставщика${noPrice ? ', цена на сайте не указана' : ''}`
       : 'на сайте поставщика есть похожий товар';
   return entry.website === undefined ? text : `${text} (${entry.website})`;
 }
@@ -331,7 +334,9 @@ function bandFact(entry: ShortlistEntry): string | undefined {
   if (entry.accuracy === undefined && entry.accuracyByGoods === undefined) return undefined;
   if (entry.goodsUnchecked === true) return undefined;
   const band = precisionBandOf(entry);
-  if (band === PRECISION_BANDS.similar) return REASON_CRITERIA_DIFFER;
+  if (band === PRECISION_BANDS.similar || band === PRECISION_BANDS.conflict) {
+    return REASON_CRITERIA_DIFFER;
+  }
   return band === PRECISION_BANDS.unchecked ? REASON_CRITERIA_UNCHECKED : undefined;
 }
 

@@ -241,6 +241,29 @@ function namedCity(text: string, excluded: readonly string[] | undefined): strin
 /** Допуск сравнения объёма: 0,7 л и 700 мл - один объём, 650 мл - другой. */
 const VOLUME_TOLERANCE = 0.02;
 
+/** Голое число из трёх-четырёх цифр: «Santorini 700», но не «19383.30» и не «2690,5». */
+const BARE_NUMBER = /(?<![\p{L}\d.,-])(\d{3,4})(?![\p{L}\d]|[.,]\d)/gu;
+/** После числа стоит другая единица (штуки, размер, деньги): это не объём. */
+const OTHER_UNIT_AFTER = /^\s*(?:шт|мм|см|гр?(?![\p{L}])|кг|₽|руб|р(?![\p{L}])|%|[xх×])/iu;
+
+/**
+ * Голое число в названии, равное нужному объёму в мл («Термокружка Santorini 700»): когда в
+ * позиции назван объём, такое число у посуды и есть объём. Работает, только если в названии нет
+ * объёма с единицей, а у числа нет другой единицы («700 шт»).
+ */
+export function bareVolumeIn(title: string, wanted: readonly number[]): number | undefined {
+  if (volumesMlIn(title).length > 0) return undefined;
+  for (const match of title.matchAll(BARE_NUMBER)) {
+    const value = Number(match[1]);
+    const rest = title.slice((match.index ?? 0) + match[0].length);
+    if (OTHER_UNIT_AFTER.test(rest)) continue;
+    if (wanted.some((target) => Math.abs(value - target) <= target * VOLUME_TOLERANCE)) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
 /** Итог сверки строки прайса с критериями. */
 export type CriteriaFit = 'confirmed' | 'unknown' | 'conflict';
 
@@ -332,8 +355,10 @@ export function rowCriteriaVerdict(
     }
   }
   if (criteria.volumesMl !== undefined) {
-    const own = volumesMlIn(text);
     const wanted = criteria.volumesMl;
+    // D30: голое число, равное нужному объёму в мл, у названия без единиц - это объём.
+    const bare = bareVolumeIn(text, wanted);
+    const own = bare === undefined ? volumesMlIn(text) : [bare];
     if (own.length === 0) unknowns.push('объём не указан');
     else if (
       !own.some((value) =>

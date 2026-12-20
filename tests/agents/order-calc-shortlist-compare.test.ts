@@ -257,8 +257,8 @@ describe('orderShortlistPool: точность по критериям выше 
     expect(outcome.method).toBe('model');
     const names = outcome.entries.map((item) => item.supplierId);
     expect(names.slice(0, 2).sort()).toEqual(['точный-а', 'точный-в']);
-    // D17: подтверждённое похожее (расхождение критерия) выше непроверенного (критерий неизвестен).
-    expect(names.slice(2)).toEqual(['неточный-а', 'неясный-б']);
+    // D30: известное расхождение критерия - после непроверенного (критерий не указан).
+    expect(names.slice(2)).toEqual(['неясный-б', 'неточный-а']);
   });
 
   test('«ещё 10»: остаток пула идёт тем же порядком и не нарушает точность', async () => {
