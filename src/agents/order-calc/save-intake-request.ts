@@ -20,6 +20,7 @@ import {
   criteriaForItem,
   currentRequestMessages,
   employeeGroundedText,
+  makerAskForItem,
   withoutUnsaidQuantity,
   kindGroundedName,
   kindGroundedText,
@@ -277,13 +278,11 @@ async function draftOf(
     const said = [threadText, attachmentText].filter((part) => part !== '').join('\n');
     // Признак вида подтверждают только реплики текущей заявки: «изготовить» из прежней заявки
     // длинного треда вид новой не подтверждает (.82). Количество и прочие значения - по всему тексту.
-    const kindSaid = [
-      ...currentRequestMessages(
-        threadText === '' ? [] : threadText.split('\n'),
-        input.items.map((item) => item.name),
-      ),
-      attachmentText,
-    ]
+    const kindMessages = currentRequestMessages(
+      threadText === '' ? [] : threadText.split('\n'),
+      input.items.map((item) => item.name),
+    );
+    const kindSaid = [...kindMessages, attachmentText]
       .filter((part) => part !== '')
       .join('\n');
     const manager = managerTextOf(
@@ -308,7 +307,11 @@ async function draftOf(
     const names = taken.items.map((item) => item.name);
     const withCriteria = taken.items.map((item): RequestItem => {
       const criteria = criteriaForItem(item.name, names, messages);
-      return criteria === undefined ? item : { ...item, criteria };
+      const withCriteriaItem = criteria === undefined ? item : { ...item, criteria };
+      // Просьба найти изготовителя («кто делает ...») - из реплик текущей заявки, не от модели.
+      return makerAskForItem(item.name, names, kindMessages)
+        ? { ...withCriteriaItem, makerAsk: true as const }
+        : withCriteriaItem;
     });
     return {
       origin: threadId,

@@ -1,5 +1,9 @@
 import type { RequestCriteria } from './kit/domain/models';
-import { kindMarkerFamilies, type KindMarkerFamily } from './kit/domain/request-supply-kind';
+import {
+  kindMarkerFamilies,
+  makerAskObjects,
+  type KindMarkerFamily,
+} from './kit/domain/request-supply-kind';
 import { extractRequestCriteria } from './request-criteria';
 
 /**
@@ -149,6 +153,23 @@ export function currentRequestMessages(
 function mentions(message: string, stems: readonly string[]): boolean {
   const words = wordsOf(message);
   return stems.some((stem) => words.some((word) => word.startsWith(stem)));
+}
+
+/**
+ * Просил ли сотрудник найти изготовителя этой позиции («кто делает ...»). Реплики - текущей
+ * заявки (`currentRequestMessages`). Одна позиция - любая такая просьба относится к ней;
+ * несколько - просьба должна называть позицию (её основа есть в объекте просьбы).
+ */
+export function makerAskForItem(
+  itemName: string,
+  allNames: readonly string[],
+  messages: readonly string[],
+): boolean {
+  const objects = messages.flatMap(makerAskObjects);
+  if (objects.length === 0) return false;
+  if (allNames.length <= 1) return true;
+  const stems = stemsOf(itemName);
+  return objects.some((object) => mentions(object, stems));
 }
 
 /** Конец предложения; точка внутри числа («0.7 л») предложение не заканчивает. */

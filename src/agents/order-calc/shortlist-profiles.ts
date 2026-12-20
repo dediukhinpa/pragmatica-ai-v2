@@ -179,6 +179,8 @@ export function supplyTextOf(
       ...clarifications,
     ],
     ...(form === null ? {} : { formKind: form.kind }),
+    // Просьба найти изготовителя из слов сотрудника, записанная кодом при приёме заявки.
+    ...(items.some((item) => item.makerAsk === true) ? { makerAsk: true } : {}),
   };
 }
 

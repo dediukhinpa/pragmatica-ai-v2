@@ -1,0 +1,23 @@
+--- src/domain/models.ts
++++ src/domain/models.ts
+@@ -66,6 +66,12 @@
+    * заявки (`extractRequestCriteria`), а не модель. Решают отбор и порядок строк прайса.
+    */
+   criteria?: RequestCriteria | undefined;
++  /**
++   * Сотрудник просит найти изготовителя («кто делает ...»): признак берёт код из его слов при
++   * приёме заявки (`makerAskForItem`), модель его не ставит. Решает вид запроса - контрактная
++   * продукция. Старые заявки поля не имеют.
++   */
++  makerAsk?: true | undefined;
+ }
+ const requestCriteriaSchema: z.ZodType<RequestCriteria, z.ZodTypeDef, unknown> = z.object({
+   colors: z.array(z.string().min(1)).max(5).optional(),
+@@ -84,6 +90,7 @@
+     .optional(),
+   requirements: z.string().min(1).max(REQUEST_ITEM_REQUIREMENTS_MAX_CHARS).optional(),
+   criteria: requestCriteriaSchema.optional(),
++  makerAsk: z.literal(true).optional(),
+ });
+ 
+ /** Заявка на расчёт. */

@@ -1,0 +1,67 @@
+--- src/domain/request-supply-kind.ts
++++ src/domain/request-supply-kind.ts
+@@ -70,6 +70,8 @@
+   details: readonly string[];
+   /** Форма 11.x, если проверка полноты была. */
+   formKind?: RequestKind | undefined;
++  /** Сотрудник просил найти изготовителя («кто делает ...»): признак хранится в заявке. */
++  makerAsk?: boolean | undefined;
+ }
+ 
+ /** Признак: подпись для сотрудника и слова, по которым он узнаётся. */
+@@ -94,6 +96,45 @@
+   ['контрактная', /(?<!\p{L})контрактн\p{L}*/giu],
+ ];
+ 
++/** Подпись признака «просьба найти изготовителя» (идёт в шапку списка как объяснение вида). */
++export const MAKER_ASK_LABEL = 'просьба найти изготовителя';
++
++/**
++ * Глаголы изготовителя после «кто»: делает, изготавливает, производит, шьёт, печатает и др.
++ * «кто может сделать» не берётся: без товара это чаще нанесение («кто может сделать гравировку»).
++ */
++const MAKER_VERB =
++  String.raw`(?:дела(?:ет|ют)|изготавлива(?:ет|ют)|изготовля(?:ет|ют)|производ(?:ит|ят)|` +
++  String.raw`шь(?:ет|ют)|печата(?:ет|ют)|выпуска(?:ет|ют)|штампу(?:ет|ют))`;
++/** «кто [в городе / у нас / ещё] делает <объект>»: между «кто» и глаголом до трёх слов. */
++const MAKER_ASK = new RegExp(
++  String.raw`(?<!\p{L})кто\s+(?:\p{L}+\s+){0,3}?${MAKER_VERB}(?!\p{L})\s+([^.,;:!?\n]+)`,
++  'giu',
++);
++/** Слова после глагола, которые не называют товар: предлог («печатает на ...»), местоимение. */
++const MAKER_NOT_OBJECT = new Set([
++  'на', 'по', 'с', 'со', 'в', 'во', 'для', 'из', 'под', 'при', 'это', 'такое', 'такие', 'такой',
++  'так', 'все', 'всё', 'их', 'его', 'ее', 'что', 'чего', 'они', 'он', 'она',
++]);
++
++/**
++ * Объекты просьбы «кто делает ...» в тексте: что именно просят сделать (остаток предложения
++ * после глагола). Просьба о нанесении («делает нанесение», «делает гравировку»), предлог или
++ * местоимение вместо товара - не просьба найти изготовителя. «кто продаёт», «сделай подборку» и
++ * «что делать» не подходят по самой форме: нужны «кто» и глагол изготовителя.
++ */
++export function makerAskObjects(text: string): string[] {
++  const lowered = text.toLowerCase().replaceAll('ё', 'е');
++  const found: string[] = [];
++  for (const match of lowered.matchAll(MAKER_ASK)) {
++    const object = (match[1] ?? '').trim();
++    const first = object.match(WORD)?.[0] ?? '';
++    if (first === '' || MAKER_NOT_OBJECT.has(first) || !namesProduct(first)) continue;
++    found.push(object);
++  }
++  return found;
++}
++
+ /** Признаки нанесения словами (технологии узнаёт `technologiesOf`). */
+ const BRANDING_MARKERS: readonly Marker[] = [
+   ['нанесение', /(?<!\p{L})(?:нанес|нанос)\p{L}*/giu],
+@@ -278,7 +319,8 @@
+   const details = request.details.filter((value) => !NOTHING_VALUE.test(value));
+   const text = cleanText([...request.products, ...details].join('\n'));
+   const formMarker = request.formKind === undefined ? undefined : FORM_MARKERS[request.formKind];
+-  const contract = markersIn(text, CONTRACT_MARKERS);
++  const makerAsk = request.makerAsk === true || makerAskObjects(text).length > 0;
++  const contract = [...markersIn(text, CONTRACT_MARKERS), ...(makerAsk ? [MAKER_ASK_LABEL] : [])];
+   const branding = [...markersIn(text, BRANDING_MARKERS), ...technologyLabels(text)];
+   if (request.formKind !== undefined && PRINT_FORMS.has(request.formKind)) {
+     return decision('contract', 'form', [formMarker ?? '', ...contract].filter(Boolean));

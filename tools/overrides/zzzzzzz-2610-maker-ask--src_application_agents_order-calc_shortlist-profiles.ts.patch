@@ -1,0 +1,11 @@
+--- src/application/agents/order-calc/shortlist-profiles.ts
++++ src/application/agents/order-calc/shortlist-profiles.ts
+@@ -175,6 +175,8 @@
+       ...clarifications,
+     ],
+     ...(form === null ? {} : { formKind: form.kind }),
++    // Просьба найти изготовителя из слов сотрудника, записанная кодом при приёме заявки.
++    ...(items.some((item) => item.makerAsk === true) ? { makerAsk: true } : {}),
+   };
+ }
+ 
