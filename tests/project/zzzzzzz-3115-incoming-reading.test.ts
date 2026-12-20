@@ -8,7 +8,7 @@ import { loadClarifications } from '../../src/agents/order-calc/request-clarific
 import { saveIntakeRequest } from '../../src/agents/order-calc/save-intake-request';
 import { createToolContext } from '@business-ai/core';
 import { projectOnIncoming } from '../../src/chat-hooks';
-import { numbersIn, validateReading } from '../../src/incoming-reading';
+import { numbersIn, quotedIn, validateReading } from '../../src/incoming-reading';
 import { searchModeOf } from '../../src/search-mode';
 import { readEmployeeReadings } from '../../src/agents/documents/employee-messages';
 import { authorTextKey } from '../../src/request-intake-grounding';
@@ -153,6 +153,38 @@ describe('проверки кода над ответом модели', () => {
     });
     expect(reading?.link).toBe('new');
     expect(reading?.product).toBe('кружки');
+  });
+
+  test('цитата сверяется по основам слов: падеж и число не мешают, выдумка не проходит', () => {
+    const back = validateReading(answer({ link: 'return', returnTo: 'блокноты' }), {
+      text: 'Вернись к блокнотам',
+      board,
+    });
+    expect(back?.link).toBe('return');
+    expect(back?.returnTo).toBe('блокноты');
+    const last = validateReading(answer({ link: 'return', returnTo: 'блокноты' }), {
+      text: 'Вернись к прошлой заявке',
+      board,
+    });
+    expect(last?.link).toBe('return');
+    expect(last?.rejected).toContain('returnTo');
+    const fresh = validateReading(answer({ link: 'new', product: 'пластиковые карты' }), {
+      text: 'Добрый день, ищу поставщика пластиковых карт',
+      board,
+    });
+    expect(fresh?.link).toBe('new');
+    const invented = validateReading(answer({ link: 'new', product: 'сувенирные магниты' }), {
+      text: 'Добрый день, ищу поставщика пластиковых карт',
+      board,
+    });
+    expect(invented?.link).toBe('clarify');
+    expect(quotedIn('кружка', 'нужны кружки')).toBe('кружка');
+    expect(quotedIn('рубашки', 'нужен рубль')).toBeNull();
+    const place = validateReading(answer({ link: 'clarify', city: 'Новосибирск' }), {
+      text: 'Лучше в Новосибирске, но не принципиально',
+      board,
+    });
+    expect(place?.city).toBe('Новосибирск');
   });
 
   test('возврат без названия - к последней отложенной, с чужим названием - уточнение', () => {
