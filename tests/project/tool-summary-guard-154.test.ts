@@ -26,6 +26,10 @@ import {
 import { MODEL_ALIAS } from '../agents/support';
 import { buildPragmatika } from './support';
 import { configureTurnRuntimeWrap } from '../../src/assembly/turn-runtime-wrap';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** patch-154: итог инструмента без вызова инструмента не уходит сотруднику. */
 

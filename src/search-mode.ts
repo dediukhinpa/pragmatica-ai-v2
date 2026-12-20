@@ -344,6 +344,20 @@ export function rulesModeOf(text: string, cityNamed: boolean): SearchMode {
   return modeByRules(text, normalized(text), cityNamed);
 }
 
+/**
+ * След отказа от других мест или исключительности в реплике: противопоставление («а мне
+ * нужно», «только», «именно»), отказ рядом со словами «другие регионы» или слово
+ * исключительности перед городом. Просто названный город следом не считается.
+ */
+export function hasCityOnlyTrace(text: string): boolean {
+  const norm = normalized(text);
+  return (
+    CONTRAST.test(norm) ||
+    (OTHER_PLACES.test(norm) && REFUSAL.test(norm)) ||
+    exclusiveCityIn(text) !== undefined
+  );
+}
+
 /** Есть отказ («не надо», «без», «кроме»): названный рядом город может быть исключённым. */
 export function hasRefusal(text: string): boolean {
   return REFUSAL.test(normalized(text));

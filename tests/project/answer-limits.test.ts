@@ -30,6 +30,10 @@ import {
   configureEmptyReplyGuard,
   guardResult,
 } from '../../src/assembly/empty-reply-guard';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 const THREAD = 'bot/limits';
 const AGENT_MAX_TOKENS = 64_000;

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MemoryChatChannel, MemoryCrm, MemoryMailboxDirectory } from '@business-ai/adapters';
@@ -7,6 +7,10 @@ import type { ProductionConfig } from '@business-ai/core/compose';
 import { pragmatikaProject, type PragmatikaConfig } from '../../src';
 import { clearPragmatikaRuntime, pragmatikaRuntime } from '../../src/runtime';
 import { nullDb, pragmatikaEnv } from './support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * Разовые команды владельца (проход по общему ящику, обследование доверия, проход по CRM) берут

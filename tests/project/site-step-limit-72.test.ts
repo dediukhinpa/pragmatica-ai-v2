@@ -23,6 +23,10 @@ import {
 import { createFailureSalvage } from '../../src/assembly/site-failure-salvage';
 import { buildTemplateWorld, THREAD_ID } from '../agents/site-template-support';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * Предел шагов хода (.72, site-export): ход, который упёрся в предел шагов, не молчит: файл

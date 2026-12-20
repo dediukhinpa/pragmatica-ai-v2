@@ -20,6 +20,10 @@ import { FILL_REPORT_PROMPT, FILL_REPORT_REPLY_PROMPT } from '../../src/document
 import { SYSTEM_CONTRACT_DATE_LINE } from '../../src/template-fill-report';
 import { createDocumentsAgent } from '../../src/agents/documents/declaration';
 import { FlakyChat, encode } from './document-forms-support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * Режим DOCUMENTS_FILL_REPORT_MODE=reply (patch-147): список «заполнено / осталось» идёт одним

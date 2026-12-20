@@ -9,6 +9,10 @@ import {
 } from '../../src/assembly/tool-summary-guard';
 import { showSupplierContacts } from '../../src/supplier-contacts-show';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * Бой 16.12 08:18: вопрос про юрлица по ИНН не должен давать отказ «не получилось показать

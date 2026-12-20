@@ -24,6 +24,10 @@ import {
   resetTurnFileBufferForTests,
   turnFileChat,
 } from '../../src/turn-file-buffer';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 const THREAD = 'thread-wrap-1';
 const PRICES_ID = 'prices-agent';

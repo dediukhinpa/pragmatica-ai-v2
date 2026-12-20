@@ -21,6 +21,10 @@ import { buildOrderDeps } from '../agents/order-support';
 import { MODEL_ALIAS } from '../agents/support';
 import { buildPragmatika } from './support';
 import { configureTurnRuntimeWrap } from '../../src/assembly/turn-runtime-wrap';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** patch-152: петля одинаковых вызовов с той же ошибкой останавливается кодом. */
 

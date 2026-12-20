@@ -17,6 +17,10 @@ import {
 } from '../../src/assembly/tool-summary-guard';
 import { hasLetterMarker, noteLetterIntent } from '../../src/supplier-letter-intent';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** patch-157 (.22): письмо поставщику по активной заявке готовит код, а не пересказ модели. */
 

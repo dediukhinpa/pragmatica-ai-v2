@@ -16,6 +16,10 @@ import { configureFillReportGuard } from '../../src/assembly/fill-report-guard';
 import { configureTurnRuntimeWrap } from '../../src/assembly/turn-runtime-wrap';
 import { resetTurnFileBufferForTests } from '../../src/turn-file-buffer';
 import { nullDb, pragmatikaEnv } from './support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 afterAll(() => {
   removeTempDirs();

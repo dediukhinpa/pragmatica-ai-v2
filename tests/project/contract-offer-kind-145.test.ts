@@ -39,6 +39,10 @@ import type { PriceRelevanceInput } from '../../src/kit/ports/price-relevance';
 import { PlatformModelGateway } from '../../src/model-clients';
 import { parseKindExpect, type ExpectPair } from '../../eval/contract-offer-kind/expect';
 import { setIncomingReader } from '../../src/incoming-reading-model';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 // Сборка адаптеров ставит читателя реплик на весь процесс: следующим файлам он не нужен.
 afterAll(() => setIncomingReader(undefined));

@@ -18,6 +18,10 @@ import {
   withLastSegmentKept,
 } from '../../src/assembly/turn-runtime-wrap';
 import { resetTurnFileBufferForTests } from '../../src/turn-file-buffer';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * patch-147: текст шагов отделяется у всех агентов и на всех путях (`stream`, `run`, `resume`,

@@ -23,6 +23,10 @@ import {
 import { notePendingSupplierRequest } from '../../src/agents/suppliers/card-request';
 import { SUPPLIER_CARD_REQUEST_NAMESPACE } from '../../src/agents/suppliers/deps';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** patch-157 (.22): «да» / «нет» на карточки, показанные кодом по «заведи N», пишет код. */
 

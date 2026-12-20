@@ -20,6 +20,10 @@ import {
 } from '../../src/supplier-discovery-intent';
 import { newDiscoveryState, saveDiscoveryState } from '../../src/supplier-discovery-state';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * patch-157: принуждение по ПРОСЬБЕ сотрудника («для базы», «повторно» по списку базы), а не по

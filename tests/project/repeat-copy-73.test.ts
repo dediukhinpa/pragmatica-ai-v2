@@ -19,6 +19,10 @@ import {
   withToolCallNotes,
 } from '../../src/assembly/tool-summary-guard';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * Патч 73 (бой site/2508): тот же запрос с теми же файлами второй раз - модель копирует прошлый

@@ -19,6 +19,10 @@ import { DOCUMENTS_AGENT_ID } from '../../src/agents/documents/deps';
 import { ORDER_CALC_AGENT_ID } from '../../src/agents/order-calc';
 import { PRICES_AGENT_ID } from '../../src/agents/prices/deps';
 import { nullDb, pragmatikaEnv } from './support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 afterAll(removeTempDirs);
 
