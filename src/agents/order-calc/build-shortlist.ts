@@ -170,6 +170,8 @@ interface BuildShortlistOutput {
   hiddenReady?: number | undefined;
   /** Поиск в интернете отверг все сайты: сказать «в интернете подходящих не нашли». */
   webAllRejected?: true | undefined;
+  /** Проверка найденных сайтов не сработала: сказать «повторите запрос». */
+  webCheckFailed?: true | undefined;
 }
 
 /** Правка карточки по найденному в интернете (форма входа `prepareSupplierCardEdit`). */
@@ -374,6 +376,7 @@ export const buildShortlist = defineTool<
     hiddenUnknown: z.number().int().nonnegative().optional(),
     hiddenReady: z.number().int().nonnegative().optional(),
     webAllRejected: z.literal(true).optional(),
+    webCheckFailed: z.literal(true).optional(),
     placeCheck: z
       .object({
         where: z.string(),
@@ -657,9 +660,12 @@ export const buildShortlist = defineTool<
       supplyKind,
       ...(place.required === undefined ? {} : { placeWhere: place.required.target.where }),
       ...hiddenFieldsOf(refusals, merged.hidden),
-      // Поиск (поток 3) ставит признак в результат веба: модель отвергла все сайты, повтор не помог.
+      // Поиск ставит признак в результат веба: модель отвергла все сайты, повтор не помог.
       ...(found.some((result) => result.source === 'web' && result.webAllRejected === true)
         ? { webAllRejected: true as const }
+        : {}),
+      ...(found.some((result) => result.source === 'web' && result.webCheckFailed === true)
+        ? { webCheckFailed: true as const }
         : {}),
       ...(rejectedList.length === 0
         ? {}
@@ -704,6 +710,7 @@ export const buildShortlist = defineTool<
       ...(proposal.hiddenUnknown === undefined ? {} : { hiddenUnknown: proposal.hiddenUnknown }),
       ...(proposal.hiddenReady === undefined ? {} : { hiddenReady: proposal.hiddenReady }),
       ...(proposal.webAllRejected === true ? { webAllRejected: true as const } : {}),
+      ...(proposal.webCheckFailed === true ? { webCheckFailed: true as const } : {}),
       ...onlySourceFields(deps, onlySource, statuses),
     };
   },
@@ -842,7 +849,9 @@ export async function refusalScreenOf(
   if (cityRequired === undefined && !madeToOrderOnly) {
     return { screen: undefined, cityOnly: false, madeToOrderOnly: false };
   }
-  const kinds = madeToOrderOnly ? await candidateKindsOf(deps, results) : new Map<string, SupplierKind[]>();
+  const kinds = madeToOrderOnly
+    ? await candidateKindsOf(deps, results)
+    : new Map<string, SupplierKind[]>();
   const screen = (entry: ShortlistEntry): string | undefined => {
     if (exempt.has(entry.supplierId)) return undefined;
     if (cityRequired !== undefined) {

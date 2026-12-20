@@ -1,0 +1,58 @@
+--- src/domain/shortlist-reason.ts
++++ src/domain/shortlist-reason.ts
+@@ -8,6 +8,7 @@
+   webFieldsOfEntry,
+   type ShortlistEntry,
+ } from './shortlist';
++import { PRECISION_BANDS, precisionBandOf } from './shortlist-compare';
+ import { webDetailsOfKind } from './shortlist-web-details';
+ import { WEB_FILL_NOTE } from './supplier-card';
+ import { withWebNote } from './supplier-enrichment';
+@@ -282,10 +283,14 @@
+ function newestOf(entries: readonly ShortlistEntry[]): ShortlistEntry | undefined {
+   const priced = entries.filter((entry) => pricedSamples(entry).length > 0);
+   const dated = priced.flatMap((entry) => {
+-    const date = freshest(shownSamples(pricedSamples(entry)))?.priceDate;
++    const latest = freshest(shownSamples(pricedSamples(entry)));
++    const date = latest?.priceDate;
+     return date === undefined ? [] : [{ entry, value: date.slice(0, 'YYYY-MM-DD'.length) }];
+   });
+-  return dated.length === priced.length ? strictBest(dated, (a, b) => a > b) : undefined;
++  const best = dated.length === priced.length ? strictBest(dated, (a, b) => a > b) : undefined;
++  // «Самый свежий» не говорится о прайсе, который в той же строке назван старше года.
++  const latest = best === undefined ? undefined : freshest(shownSamples(pricedSamples(best)));
++  return latest?.priceStale === true ? undefined : best;
+ }
+ 
+ function peersOf(entries: readonly ShortlistEntry[], contractSelection: boolean): Peers {
+@@ -303,6 +308,22 @@
+   };
+ }
+ 
++/** Подпись полосы точности (D17): место строки в списке объяснено её же причиной (R33). */
++export const REASON_CRITERIA_DIFFER = 'по части критериев заявки расходится';
++export const REASON_CRITERIA_UNCHECKED = 'критерии заявки не проверены';
++
++/**
++ * Поставщик с критериями запроса, но не в первой полосе точности: причина называет, почему он
++ * ниже. Без оценки по критериям (критериев в запросе нет) подписи нет.
++ */
++function bandFact(entry: ShortlistEntry): string | undefined {
++  if (entry.accuracy === undefined && entry.accuracyByGoods === undefined) return undefined;
++  if (entry.goodsUnchecked === true) return undefined;
++  const band = precisionBandOf(entry);
++  if (band === PRECISION_BANDS.similar) return REASON_CRITERIA_DIFFER;
++  return band === PRECISION_BANDS.unchecked ? REASON_CRITERIA_UNCHECKED : undefined;
++}
++
+ /** Факты строки: первый - главный (совпадение), дальше - что ещё интересно под запрос. */
+ function factsOf(
+   entry: ShortlistEntry,
+@@ -322,6 +343,7 @@
+     : undefined;
+   return [
+     mainFact(entry, singlePosition, contractSelection),
++    bandFact(entry),
+     peers.cheapest === entry ? 'самая низкая цена среди этих поставщиков' : undefined,
+     peers.newest === entry ? 'самый свежий прайс среди этих поставщиков' : undefined,
+     contract,

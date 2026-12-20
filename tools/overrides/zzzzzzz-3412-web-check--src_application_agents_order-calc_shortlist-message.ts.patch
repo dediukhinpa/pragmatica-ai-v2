@@ -1,0 +1,36 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -310,6 +310,15 @@
+ /** Первая строка, когда поиск в интернете отверг все сайты (R14: честно, а не пустой список). */
+ export const WEB_ALL_REJECTED_TEXT = 'В интернете подходящих не нашли.';
+ 
++/** Проверка найденных сайтов не сработала даже после повтора (D20): сайты не показываются. */
++export const WEB_CHECK_FAILED_TEXT = 'Найденные сайты проверить не удалось, повторите запрос.';
++
++/** Строка о веб-поиске: приоритет у «не удалось проверить», затем «не нашли». */
++function webOutcomeLines(proposal: ShortlistProposal): string[] {
++  if (proposal.webCheckFailed === true) return [WEB_CHECK_FAILED_TEXT];
++  return proposal.webAllRejected === true ? [WEB_ALL_REJECTED_TEXT] : [];
++}
++
+ /** Строки о скрытом по отказам сотрудника («ещё N», «готовые не показаны») и об интернете. */
+ function hiddenLines(proposal: ShortlistProposal): string[] {
+   const other = otherPlacesLine({
+@@ -330,7 +339,7 @@
+       ? [noPlaceMatchText(proposal.placeWhere, false)]
+       : []),
+     ...(proposal.hiddenReady !== undefined ? [NO_MADE_TO_ORDER_TEXT] : []),
+-    ...(proposal.webAllRejected === true ? [WEB_ALL_REJECTED_TEXT] : []),
++    ...webOutcomeLines(proposal),
+   ];
+   return [
+     ...(first.length === 0 ? ['Подходящих поставщиков не нашлось.'] : first),
+@@ -360,7 +369,7 @@
+     ...orderRuleLines(proposal),
+     // Скрытое по отказам сотрудника и итог поиска в интернете - тоже слова кода (R16, R29).
+     ...hiddenLines(proposal),
+-    ...(proposal.webAllRejected === true ? [WEB_ALL_REJECTED_TEXT] : []),
++    ...webOutcomeLines(proposal),
+     // Отказы сотрудника по заявке: он видит, кого код убрал из подбора (order/60).
+     ...(proposal.excludedNames === undefined || proposal.excludedNames.length === 0
+       ? []
