@@ -1164,6 +1164,8 @@ async function searchOnSite(
   onLimited: () => void,
 ): Promise<string[]> {
   const { deps, siteSearches } = run;
+  // Время хода вышло: новый платный поиск не начинаем (ответ сайта мог прийти после срока).
+  if (context.signal?.aborted === true) return [];
   if (siteSearches.left <= 0) {
     onLimited();
     return [];
@@ -1171,7 +1173,9 @@ async function searchOnSite(
   // Списывается до await: параллельные поставщики не превысят предел хода.
   siteSearches.left -= 1;
   try {
-    const { hits } = await runAuditedWebSearch(deps, context, query, {
+    // Платформа принимает только `site:<домен> <слова>`: префикс строит код, а не вызывающий.
+    const scoped = query.startsWith(`site:${domain} `) ? query : `site:${domain} ${query}`;
+    const { hits } = await runAuditedWebSearch(deps, context, scoped, {
       limit: SITE_SEARCH_HITS,
       siteDomain: domain,
     });
