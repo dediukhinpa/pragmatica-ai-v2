@@ -102,7 +102,7 @@ describe('весь путь: поиск в интернете, шорт-лист
   };
 
   async function listText(): Promise<string> {
-    const all = { ...SITES, 'adverti.test': CONTROL };
+    const all: typeof SITES = { ...SITES, 'adverti.test': CONTROL };
     const hosts = Object.keys(all);
     const world = await buildDiscoveryWorld({
       hitsBySearch: [hosts.map((host) => hit(host, host.split('.')[0] ?? host, 'Сувениры оптом'))],
