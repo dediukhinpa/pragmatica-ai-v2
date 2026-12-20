@@ -8,7 +8,7 @@
 import { z } from 'zod';
 import type { ReadingDirective } from './reading-directive';
 import { parsePlaceRequest } from './ru-places';
-import { hasCityOnlyTrace } from './search-mode';
+import { hasCityOnlyTrace, hasMadeToOrderTrace } from './search-mode';
 import { overlapCount, subjectOfProduct, type TaskBoard } from './task-switch';
 
 /** Связь реплики с заявкой. */
@@ -72,6 +72,10 @@ export interface ReadingContext {
 /** Слова «город нужен» в уточнении существующей заявки: «мне нужно в…», «надо в…». */
 const CITY_NEEDED =
   /(?<!\p{L})(?:нужн\p{L}*|нужен|надо|необходим\p{L}*|обязательн\p{L}*)(?!\p{L})/u;
+
+/** Просьба найти или подобрать: признак полной формулировки, а не короткого уточнения. */
+const ASKS_TO_FIND =
+  /(?<!\p{L})(?:най\p{L}*|ищ\p{L}*|иска\p{L}*|подбер\p{L}*|подбор\p{L}*|поиск\p{L}*|покаж\p{L}*)/u;
 
 const KEEP_ALL: Readonly<Record<ReadingMode, ReadingSetting>> = {
   web: 'keep',
@@ -440,10 +444,27 @@ function validateOnce(raw: unknown, context: ReadingContext): IncomingReading | 
   for (const key of ['web', 'base', 'madeToOrderOnly'] as const) {
     if (modes[key] === 'keep') continue;
     const traced = MODE_TRACE[key].test(flat(text));
-    const denied = key === 'madeToOrderOnly' && modes[key] === 'on' && negatedNear(text);
+    // «Найти производителей» - вид поставщика, а не отказ от готового: отсев только со следом.
+    const madeOn = key === 'madeToOrderOnly' && modes[key] === 'on';
+    const denied = madeOn && (!hasMadeToOrderTrace(text) || negatedNear(text));
     if (!traced || denied) {
       reject(key);
       modes[key] = 'keep';
+    }
+  }
+  // D26: полная новая формулировка той же просьбы (назван товар текущей заявки и есть просьба
+  // найти) снимает режим источника, если источник в реплике не назван. Короткое уточнение без
+  // товара режим сохраняет; отказ от городов и готового здесь не трогается.
+  const sameRequestLink = finalLink === 'clarify' || finalLink === 'new';
+  if (sameRequestLink && product !== null && ASKS_TO_FIND.test(flat(text))) {
+    const here = [
+      ...(context.otherAuthorsCurrent === true ? [] : (board.current?.subject.stems ?? [])),
+      ...(context.requestItems ?? []).flatMap((name) => subjectOfProduct(name).stems),
+    ];
+    if (overlapCount(subjectOfProduct(product).stems, here) > 0) {
+      for (const key of ['web', 'base'] as const) {
+        if (modes[key] === 'keep' && !MODE_TRACE[key].test(flat(text))) modes[key] = 'off';
+      }
     }
   }
   if (!talks) product = null;

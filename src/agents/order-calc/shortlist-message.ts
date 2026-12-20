@@ -66,8 +66,10 @@ import { fileOriginHeading } from '../../file-origin-note';
 import {
   NO_MADE_TO_ORDER_TEXT,
   madeToOrderLine,
+  noExactPlaceText,
   noPlaceMatchText,
   otherPlacesLine,
+  placeVerdictLine,
 } from '../../shortlist-place';
 
 /**
@@ -325,11 +327,10 @@ export function excludedLine(names: readonly string[]): string {
 function noPlaceMatchLines(proposal: ShortlistProposal): string[] {
   const where = proposal.placeWhere;
   if (where === undefined || proposal.entries.length === 0) return [];
-  const confirmed = proposal.entries.some(
-    (entry) => entry.locationGroup !== undefined && entry.placeNote === undefined,
-  );
-  if (confirmed) return [];
-  return [noPlaceMatchText(where, true)];
+  // Подтверждённые в городе есть, но товар в них только похожий: честная первая строка (R16).
+  const verdict = placeVerdictLine(proposal.entries);
+  if (verdict === 'exact') return [];
+  return [verdict === 'similar' ? noExactPlaceText(where) : noPlaceMatchText(where, true)];
 }
 
 /**

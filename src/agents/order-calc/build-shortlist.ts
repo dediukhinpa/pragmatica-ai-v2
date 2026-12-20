@@ -417,7 +417,9 @@ export const buildShortlist = defineTool<
     // списке только находки интернета. Явный `source` от модели главнее.
     const onlySource =
       input.source ??
-      (requestAsksWebOnly(request) ? 'web' : sourceFromClarifications(clarifications));
+      (requestAsksWebOnly(request)
+        ? 'web'
+        : sourceFromClarifications(clarifications, clarificationReadings));
     const { statuses, results: found } = await sourceStatuses(
       deps,
       input.requestId,
