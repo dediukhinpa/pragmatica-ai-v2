@@ -258,6 +258,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   web_enrich_page_fallback: 'warning',
   web_enrich_search_failed: 'warning',
   web_query_plan_failed: 'warning',
+  // Повтор веб-поиска (R7) оборван лимитом или сбоем поиска: проверяется найденное, ход цел.
+  web_retry_search_stopped: 'warning',
   // Классификация хитов: сбой модели оставляет кандидатов как есть (название по домену).
   web_hit_classify_failed: 'warning',
   // Этап 121: гибридный поиск по прайсам. Сбой эмбеддингов - поиск по словам, импорт цел.

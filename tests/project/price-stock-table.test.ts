@@ -155,7 +155,8 @@ describe('разбор строк', () => {
       ...priceTiers.map((tier) => `от ${tier.minQuantity}`),
     ]);
     expect(many.items).toHaveLength(1);
-    expect(many.items.map(stockOf)).toEqual([{}]);
+    // Остаток не взят из столбца цен; описание - только приписка о тираже сверх предела (R35).
+    expect(many.items.map(stockOf)).toEqual([{ description: '90 шт - 82 ₽' }]);
     // Один столбец не может быть и остатком, и описанием.
     const twice = parse(rows, { name: 0, price: 1, stock: 3, description: 3 }, head);
     expect(stockOf(twice.items[0])).toEqual({ stockQuantity: 3 });

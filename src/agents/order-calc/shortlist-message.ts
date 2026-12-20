@@ -1210,7 +1210,8 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
   if (entry.fileOrigin !== undefined) {
     const note = fileOriginHeading(entry.fileOrigin).note;
     if (note !== undefined) add(ORIGIN_NOTE_LABEL, note);
-    add(FILE_LABEL, entry.fileOrigin.file);
+    // Только имя файла: в полном пути бывают фамилии сотрудников; файл - кнопкой под списком.
+    add(FILE_LABEL, entry.fileOrigin.file.split('/').at(-1) ?? entry.fileOrigin.file);
   }
   // D22: товар найден на сайте самого поставщика - цитата и ссылка (готовый текст поиска).
   if (entry.siteProofNote !== undefined) add(SITE_PROOF_LABEL, entry.siteProofNote);

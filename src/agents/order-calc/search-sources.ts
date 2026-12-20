@@ -7,6 +7,7 @@ import {
   type CardWebMarkField,
   normalizeSupplierName,
   type SourceResult,
+  type FileOrigin,
   type SupplierCandidate,
   type SupplierSource,
 } from '../../kit/domain/shortlist';
@@ -89,6 +90,7 @@ import {
   namesDefinition,
   probeRootOf,
   rareDefinitions,
+  sameRowsFirst,
   withSubjectChecked,
   type CardFit,
 } from '../../product-phrase';
@@ -105,7 +107,10 @@ import {
 } from '../../request-criteria';
 import { wordInLastReply } from '../../reply-grounding';
 import { rejectedCards } from '../../card-fit-check';
+import { confirmCardsOnSite } from '../../card-site-proof';
 import { isSuspiciousFileCard } from './suspicious-file-card';
+import { sectionOfFile } from '../../file-origin-note';
+import { isFolderSectionCard, loadFileSupplier } from '../../price-file-supplier';
 
 /** Код причины недоступности, если ошибка не доменная. */
 const UNEXPECTED_REASON = 'unexpected';
@@ -146,6 +151,14 @@ function hostKeyOf(url: string): string {
 }
 
 /**
+ * Ход отменён. Отдельная функция: отмена приходит во время `await`, а повторная проверка поля
+ * в одной функции сужается компилятором до `false`.
+ */
+function isAborted(context: ToolContext): boolean {
+  return context.signal?.aborted === true;
+}
+
+/**
  * Повтор веб-поиска другими словами (R7), когда модель отвергла все сайты первой выдачи. Запросы
  * строит `planRetryWebQueries` (прежние ей показаны), число поисков не больше остатка лимита хода
  * (`room`), находки проверяет тот же `refineWebHits`. Отмена хода, исчерпанный лимит, отсутствие
@@ -159,13 +172,13 @@ async function retryRejectedWebSearch(
   usedQueries: readonly string[],
   room: number,
 ): Promise<RefinedWebHits | null> {
-  if (room <= 0 || context.signal?.aborted === true) return null;
+  if (room <= 0 || isAborted(context)) return null;
   const planned = await planRetryWebQueries(deps, request, usedQueries, context.signal);
-  if (planned === null || context.signal?.aborted === true) return null;
+  if (planned === null || isAborted(context)) return null;
   const seen = new Set(tried.map(({ hit }) => hostKeyOf(hit.url)));
   const again: WebFound[] = [];
   for (const query of withRequestCity(request, planned).slice(0, room)) {
-    if (context.signal?.aborted === true) return null;
+    if (isAborted(context)) return null;
     let hits: Awaited<ReturnType<typeof runAuditedWebSearch>>['hits'];
     try {
       ({ hits } = await runAuditedWebSearch(deps, context, query, { limit: SOURCE_RESULT_LIMIT }));
@@ -184,7 +197,7 @@ async function retryRejectedWebSearch(
       });
     });
   }
-  if (again.length === 0 || context.signal?.aborted === true) return null;
+  if (again.length === 0 || isAborted(context)) return null;
   return refineWebHits(deps, context, request, again);
 }
 
@@ -1577,6 +1590,65 @@ async function withEmployeeWordsOnly(
 /** Длина короткого хэша заявки в событии журнала. */
 const REQUEST_HASH_CHARS = 12;
 
+/** Происхождение строки из карточки-раздела и проверка «эта цена из того же файла». */
+interface SectionView {
+  origin: FileOrigin;
+  /** Цена показана под поставщиком этого файла: чужие файлы раздела не показываются. */
+  owns: (sample: MarketPriceSample) => boolean;
+}
+
+/**
+ * R18 (D23): происхождение строки из карточки-раздела диска К. Раздел - карточка из файла без
+ * следов компании, у которой есть цены с путём файла (`isFolderSectionCard`). В разделе лежат
+ * файлы разных поставщиков, поэтому строка показывается от ОДНОГО файла: того, из которого взято
+ * больше показанных цен (при равенстве - первой по порядку), иначе самого большого. Цены других
+ * файлов раздела под его поставщиком не показываются (`owns`). Поставщика файла назвала запись
+ * `loadFileSupplier`; нет записи - поставщик не указан.
+ */
+async function sectionViewOf(
+  deps: OrderCalcDeps,
+  card: SupplierCard,
+  shown: readonly MarketPriceSample[] | undefined,
+): Promise<SectionView | undefined> {
+  if (!isFolderSectionCard(card, true)) return undefined;
+  let rows: Awaited<ReturnType<OrderCalcDeps['prices']['listBySupplier']>>;
+  try {
+    rows = await deps.prices.listBySupplier(card.id);
+  } catch {
+    return undefined;
+  }
+  const sizes = new Map<string, number>();
+  const filesOf = new Map<string, Set<string>>();
+  for (const row of rows) {
+    if (row.sourceFile === undefined) continue;
+    sizes.set(row.sourceFile, (sizes.get(row.sourceFile) ?? 0) + 1);
+    const files = filesOf.get(row.productName) ?? new Set<string>();
+    files.add(row.sourceFile);
+    filesOf.set(row.productName, files);
+  }
+  if (sizes.size === 0) return undefined;
+  const votes = new Map<string, number>();
+  for (const price of shown ?? []) {
+    for (const file of filesOf.get(price.offer ?? '') ?? []) {
+      votes.set(file, (votes.get(file) ?? 0) + 1);
+    }
+  }
+  const best = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const largest = [...sizes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const file = best ?? largest;
+  if (file === undefined) return undefined;
+  const record = await loadFileSupplier(deps.state, file);
+  const single = sizes.size === 1;
+  return {
+    origin: {
+      file,
+      section: sectionOfFile(file, card.name),
+      ...(record === null ? {} : { supplier: record }),
+    },
+    owns: (sample) => single || (filesOf.get(sample.offer ?? '')?.has(file) ?? false),
+  };
+}
+
 export const knowledgeSearch = {
   async run(
     input: KnowledgeSearchInput,
@@ -1693,6 +1765,8 @@ export const knowledgeSearch = {
         // Одна проверка моделью на всю сборку: какие найденные строки - тот же товар. Затем код
         // убирает чужой материал и «похожие» без общего слова-товара (patch-163).
         // Спорные карточки всех позиций - одним вызовом, рядом с проверкой строк.
+        const awaitingSite: Set<string>[] = perQuery.map(() => new Set<string>());
+        const siteProofs = new Map<string, 'exact' | 'similar'>();
         const [checked, rejected] = await Promise.all([
           filterRelevantPrices(
             deps,
@@ -1702,7 +1776,9 @@ export const knowledgeSearch = {
               return {
                 position: found.query,
                 ...(requirements === undefined ? {} : { requirements }),
-                rows: rowsToCheck(found.priceSearch),
+                // Свои строки (предмет позиции - предмет строки) идут первыми: предел названий и
+                // вызовов не тратится на «с лентой» и названия коллекций.
+                rows: sameRowsFirst(found.query, rowsToCheck(found.priceSearch)),
               };
             }),
           ),
@@ -1715,11 +1791,40 @@ export const knowledgeSearch = {
               cards: [...cards].flatMap(([cardId, { card, disputed, byDefinition }]) =>
                 disputed === undefined
                   ? []
-                  : [{ cardId, name: card.name, texts: disputed, byDefinition }],
+                  : [{ cardId, name: card.name, texts: disputed, byDefinition, website: card.website }],
               ),
             })),
+            awaitingSite,
           ),
         ]);
+        // D22: карточка по редкому определению с сайтом не вычёркивается сразу, а проверяется по
+        // страницам своего сайта ДО показа (после отбора страницы проверять поздно: она уже
+        // собрана). Подтверждена - идёт кандидатом с пометкой siteProof; не открылся сайт, товара
+        // на нём нет или не хватило лимита и времени хода - вычёркивается, как и раньше.
+        const siteTargets = new Map<string, { website: string; positions: string[] }>();
+        awaitingSite.forEach((ids, index) =>
+          ids.forEach((cardId) => {
+            const website = perQuery[index]?.cards.get(cardId)?.card.website;
+            const query = perQuery[index]?.query;
+            if (website === undefined || query === undefined) return;
+            const target = siteTargets.get(cardId) ?? { website, positions: [] };
+            target.positions.push(query);
+            siteTargets.set(cardId, target);
+          }),
+        );
+        if (siteTargets.size > 0) {
+          const confirmed = await confirmCardsOnSite(
+            deps,
+            context,
+            [...siteTargets].map(([cardId, target]) => ({ cardId, ...target })),
+          );
+          for (const [cardId, proof] of confirmed) siteProofs.set(cardId, proof.proof);
+          awaitingSite.forEach((ids, index) =>
+            ids.forEach((cardId) => {
+              if (!confirmed.has(cardId)) rejected[index]?.add(cardId);
+            }),
+          );
+        }
         stages.cardsFound = new Set(perQuery.flatMap((found) => [...found.cards.keys()])).size;
         stages.priceSuppliers = new Set(
           perQuery.flatMap((found) =>
@@ -2071,11 +2176,29 @@ export const knowledgeSearch = {
             : {}),
           ...(draft.definitionConfirmed === true ? { definitionConfirmed: true as const } : {}),
           ...(draft.categoryConfirmed === true ? { categoryConfirmed: true as const } : {}),
+          // D22: товар подтверждён страницами сайта самой карточки (ссылка - её сайт в причине).
+          ...(siteProofs.has(draft.card.id) ? { siteProof: siteProofs.get(draft.card.id) } : {}),
           // Задача 207: карточка из файла с именем-обрывком и без ИНН, сайта и контактов в подбор
           // не берётся (как «не работаем»); в базе она остаётся для ручного разбора.
           ...(isSuspiciousFileCard(draft.card) ? { status: 'inactive' as const } : {}),
         }));
-        return candidates;
+        // R18: карточка-раздел диска К не называется поставщиком; кто он - по записи файла.
+        const views = await Promise.all(
+          drafts.map((draft) => sectionViewOf(deps, draft.card, draft.prices)),
+        );
+        return candidates.map((candidate, at) => {
+          const view = views[at];
+          if (view === undefined) return candidate;
+          const { prices, articles, ...rest } = candidate;
+          const ownPrices = (prices ?? []).filter(view.owns);
+          const ownArticles = (articles ?? []).filter(view.owns);
+          return {
+            ...rest,
+            ...(ownPrices.length === 0 ? {} : { prices: ownPrices }),
+            ...(ownArticles.length === 0 ? {} : { articles: ownArticles }),
+            fileOrigin: view.origin,
+          };
+        });
       },
       () => [...hints].slice(0, KNOWLEDGE_REFERENCE_LIMIT).map(([documentId, snippet]) => ({
         documentId,
