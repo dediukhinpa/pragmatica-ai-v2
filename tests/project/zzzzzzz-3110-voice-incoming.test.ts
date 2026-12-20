@@ -43,7 +43,11 @@ function voiceEvent(): ChatEvent {
   } as ChatEvent;
 }
 
+/** Сколько раз платформа позвала хук входящих (повторный вызов дал бы двойную запись). */
+let hookCalls = 0;
+
 function build(state: MemoryWorkflowStateStore) {
+  hookCalls = 0;
   const channel = new RecordingChannel();
   const { runtime } = recordingRuntime();
   const pump = new ChatPump({
@@ -57,7 +61,10 @@ function build(state: MemoryWorkflowStateStore) {
     log: () => undefined,
     state,
     idempotency: new MemoryIdempotencyStore(),
-    onIncoming: projectOnIncoming,
+    onIncoming: async (event, services) => {
+      hookCalls += 1;
+      await projectOnIncoming(event, services);
+    },
     voice: {
       speechToText: {
         transcribe: async () => ({ text: SPOKEN, durationSec: 3 }),
@@ -75,6 +82,8 @@ describe('голосовое проходит вход чата', () => {
     const channel = build(state);
     await channel.emit(voiceEvent());
     expect(await wordsOf(state)).toContain('зеленые');
+    // Хук вызван на расшифровку ровно один раз.
+    expect(hookCalls).toBe(1);
   });
 
   test('текстовое сообщение записывается один раз', async () => {
@@ -84,5 +93,7 @@ describe('голосовое проходит вход чата', () => {
     await channel.emit(messageEvent('нужны блокноты', { threadId: THREAD }));
     const text = await wordsOf(state);
     expect(text.split('\n').filter((line) => line.includes('блокноты'))).toHaveLength(1);
+    // Обёртка текст не дублирует: хук вызван один раз, а не по разу от насоса и от обёртки.
+    expect(hookCalls).toBe(1);
   });
 });

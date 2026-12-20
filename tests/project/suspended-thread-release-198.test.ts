@@ -1,5 +1,12 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { z } from 'zod';
+import { MemoryWorkflowStateStore } from '@business-ai/adapters';
+import {
+  EMPLOYEE_TEXT_NAMESPACE,
+  noteEmployeeMessage,
+} from '../../src/agents/documents/employee-messages';
+import { clearPragmatikaRuntime, setPragmatikaRuntime } from '../../src/runtime';
+import type { PragmatikaRuntime } from '../../src/runtime';
 import { MemorySessionStore, MemoryThreadStore } from '@business-ai/adapters';
 import {
   SessionSummarizer,
@@ -159,5 +166,22 @@ describe('«Новый диалог» в приостановленном тре
     const result = await summarizer.closeSession(THREAD, { rejectRunning: true });
     expect(result.status).not.toBe('suspended');
     expect((await threads.load(THREAD))?.suspension).toBeUndefined();
+  });
+
+  test('R36: ручная кнопка стирает слова треда, автосессия их не трогает', async () => {
+    const state = new MemoryWorkflowStateStore();
+    setPragmatikaRuntime({ state } as unknown as PragmatikaRuntime);
+    try {
+      await noteEmployeeMessage(state, THREAD, 'нужны кружки');
+      const { threads } = await suspendedWithOldSpec();
+      const summarizer = await summarizerOver(threads);
+      await summarizer.closeSession(THREAD, {});
+      expect(await state.get(EMPLOYEE_TEXT_NAMESPACE, THREAD)).not.toBeNull();
+      const again = await summarizerOver(threads);
+      await again.closeSession(THREAD, { rejectRunning: true });
+      expect(await state.get(EMPLOYEE_TEXT_NAMESPACE, THREAD)).toBeNull();
+    } finally {
+      clearPragmatikaRuntime();
+    }
   });
 });
