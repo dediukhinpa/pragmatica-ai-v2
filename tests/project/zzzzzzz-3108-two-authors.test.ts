@@ -126,3 +126,31 @@ describe('уточнение идёт в заявку своего автора'
     expect(forA.join(' ')).toContain('до 800');
   });
 });
+
+describe('личный чат: возврат к прежней заявке и отложенная заявка', () => {
+  async function clarificationsOf(request: { id: string }): Promise<string> {
+    const { loadClarifications } = await import(
+      '../../src/agents/order-calc/request-clarifications'
+    );
+    return (await loadClarifications(deps, request.id)).join(' ');
+  }
+
+  test('вернулся к первой заявке: «нет, до 800» идёт в первую, не во вторую', async () => {
+    await say(AUTHOR_A, 'нужны ручки зелёные');
+    const first = await save(AUTHOR_A, ['ручки']);
+    await say(AUTHOR_A, 'нужны блокноты в клетку');
+    const second = await save(AUTHOR_A, ['блокноты']);
+    await say(AUTHOR_A, 'вернёмся к ручкам');
+    await say(AUTHOR_A, 'нет, до 800');
+    expect(await clarificationsOf(first)).toContain('до 800');
+    expect(await clarificationsOf(second)).not.toContain('800');
+  });
+
+  test('отложенная заявка не получает уточнений через запись автора', async () => {
+    await say(AUTHOR_A, 'нужны ручки зелёные');
+    const first = await save(AUTHOR_A, ['ручки']);
+    await say(AUTHOR_A, 'нужны блокноты в клетку');
+    await say(AUTHOR_A, 'до 800');
+    expect(await clarificationsOf(first)).not.toContain('800');
+  });
+});
