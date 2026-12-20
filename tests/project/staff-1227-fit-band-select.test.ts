@@ -118,6 +118,23 @@ describe('точность без города', () => {
     const far = { name: 'Дальний', supplierId: 'far', score: 1, city: 'Пермь' };
     const near = { name: 'Свой', supplierId: 'near', score: 1, city: 'Екатеринбург' };
     const [farOut, nearOut] = withAccuracy(request, [far, near]);
+    // D17, ключ 1: критериев товара нет (город - не критерий товара), точная категория - ранг 0.
+    expect(farOut?.accuracy).toBe(2);
+    expect(farOut?.accuracyByGoods).toBe(0);
+    expect(nearOut?.accuracy).toBe(0);
+    expect(nearOut?.accuracyByGoods).toBeUndefined();
+  });
+
+  test('withAccuracy: цвет назван - ранг товара «неизвестно», город его не меняет', () => {
+    const request = {
+      id: 'r1',
+      items: [
+        { name: 'обвесы', unit: 'шт', criteria: { city: 'Екатеринбург', colors: ['красный'] } },
+      ],
+    } as unknown as PurchaseRequest;
+    const far = { name: 'Дальний', supplierId: 'far', score: 1, city: 'Пермь' };
+    const near = { name: 'Свой', supplierId: 'near', score: 1, city: 'Екатеринбург' };
+    const [farOut, nearOut] = withAccuracy(request, [far, near]);
     expect(farOut?.accuracy).toBe(2);
     expect(farOut?.accuracyByGoods).toBe(1);
     expect(nearOut?.accuracy).toBe(1);
