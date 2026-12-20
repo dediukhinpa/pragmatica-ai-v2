@@ -1,0 +1,11 @@
+--- src/domain/request-supply-kind.ts
++++ src/domain/request-supply-kind.ts
+@@ -118,7 +118,7 @@
+ ]);
+ 
+ /** Объект, начинающийся со слова нанесения, - просьба о нанесении, а не об изготовителе. */
+-const MAKER_NOT_OBJECT_START = new RegExp(`^${BRANDING_STEMS}`, 'u');
++const MAKER_NOT_OBJECT_START = /^(?:логотип|лого|нанес|нанос|персонал|персониф|брендир|гравир|печат|вышив|символик)/u;
+ /** Сколько первых слов объекта просматривается в поисках товара. */
+ const MAKER_OBJECT_WORDS = 3;
+ 
