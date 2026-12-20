@@ -184,3 +184,24 @@ describe('R29: отказ от готового снимает складски�
     expect(madeToOrderOnlyOf({ items: [{ name: 'x' }] })).toBe(false);
   });
 });
+
+describe('R29: обманки, которые не должны ставить madeToOrderOnly', () => {
+  const DECOYS = [
+    'есть в наличии? без наличия не предлагай',
+    'не готов ждать месяц',
+    'срок готовности не важен',
+    'мы не готовы платить больше 500',
+    'заказ не готов, когда ждать?',
+    'не ждите готовности',
+    'нет в наличии - не страшно',
+    'без склада не работаем',
+    'не нашел готовых',
+    'не отправляй до готовности',
+  ];
+  for (const phrase of DECOYS) {
+    test(`не ставит: ${phrase}`, async () => {
+      const { searchModeOf } = await import('../../src/search-mode');
+      expect(searchModeOf(phrase, false).madeToOrderOnly).toBeUndefined();
+    });
+  }
+});

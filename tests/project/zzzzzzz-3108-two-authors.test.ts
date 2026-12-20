@@ -1,0 +1,85 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { createToolContext } from '@business-ai/core';
+import type { ChatEvent } from '@business-ai/core';
+import type { ChatIncomingServices } from '@business-ai/core/compose';
+import { ORDER_CALC_AGENT_ID } from '../../src/agents/order-calc';
+import { saveIntakeRequest } from '../../src/agents/order-calc/save-intake-request';
+import { projectOnIncoming } from '../../src/chat-hooks';
+import { clearPragmatikaRuntime, setPragmatikaRuntime } from '../../src/runtime';
+import type { PragmatikaRuntime } from '../../src/runtime';
+import { buildOrderDeps, type OrderTestDeps } from '../agents/order-support';
+import { messageEvent } from './chat-support';
+
+/**
+ * .82 R37 (поток 1): в общем чате критерии двух авторов не смешиваются. А просит зелёные ручки,
+ * Б - красные ручки до 80 и блокноты: заявка А берёт слова А, заявка Б - слова Б. Синтетика.
+ */
+const THREAD = 'order/shared';
+const AUTHOR_A = 'user-a';
+const AUTHOR_B = 'user-b';
+let deps: OrderTestDeps;
+
+async function say(userId: string, text: string): Promise<void> {
+  const services: ChatIncomingServices = {
+    state: deps.state,
+    agentId: ORDER_CALC_AGENT_ID,
+    log: () => undefined,
+  };
+  await projectOnIncoming(
+    messageEvent(text, { threadId: THREAD, userId }) as Extract<ChatEvent, { kind: 'message' }>,
+    services,
+  );
+}
+
+async function save(userId: string, names: string[]) {
+  const ctx = createToolContext({
+    threadId: THREAD,
+    agentId: 'test-agent',
+    operationId: `op-${userId}`,
+    userId,
+  });
+  const saved = await saveIntakeRequest.execute(
+    { source: 'text', items: names.map((name) => ({ name })) } as never,
+    deps,
+    ctx,
+  );
+  return (await deps.requests.get(saved.requestId))!;
+}
+
+beforeEach(async () => {
+  deps = await buildOrderDeps({ request: null });
+  setPragmatikaRuntime({
+    clock: deps.clock,
+    state: deps.state,
+    orderCalc: deps,
+  } as unknown as PragmatikaRuntime);
+});
+afterEach(() => clearPragmatikaRuntime());
+
+describe('два автора в одном треде', () => {
+  test('один товар у обоих: критерии каждого остаются при нём', async () => {
+    await say(AUTHOR_A, 'нужны ручки зелёные');
+    await say(AUTHOR_B, 'нужны ручки красные до 80 рублей');
+    const requestA = await save(AUTHOR_A, ['ручки']);
+    const criteriaA = requestA.items[0]?.criteria;
+    expect(criteriaA?.colors).toEqual(['зелёный']);
+    expect(criteriaA?.maxPrice).toBeUndefined();
+    const requestB = await save(AUTHOR_B, ['ручки']);
+    expect(requestB.items[0]?.criteria?.colors).toEqual(['красный']);
+    expect(requestB.items[0]?.criteria?.maxPrice).toBe(80);
+  });
+
+  test('разные товары: бюджет Б не попадает в заявку А', async () => {
+    await say(AUTHOR_A, 'нужны ручки зелёные');
+    await say(AUTHOR_B, 'нужны блокноты до 100 рублей');
+    const requestA = await save(AUTHOR_A, ['ручки']);
+    expect(requestA.items[0]?.criteria?.colors).toEqual(['зелёный']);
+    expect(requestA.items[0]?.criteria?.maxPrice).toBeUndefined();
+  });
+
+  test('автор без своих слов в треде: берутся слова треда, как раньше', async () => {
+    await say(AUTHOR_B, 'нужны ручки красные');
+    const request = await save('user-c', ['ручки']);
+    expect(request.items[0]?.criteria?.colors).toEqual(['красный']);
+  });
+});

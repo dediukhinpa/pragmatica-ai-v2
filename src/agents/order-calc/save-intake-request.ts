@@ -17,6 +17,7 @@ import { readEmployeeText, readRecentEmployeeMessages } from '../documents/emplo
 import { readAttachmentText } from '../suppliers/document-source-text';
 import {
   EMPLOYEE_MESSAGES_FOR_CRITERIA,
+  authorTextKey,
   criteriaForItem,
   currentRequestMessages,
   employeeGroundedText,
@@ -260,6 +261,7 @@ async function draftOf(
   deps: OrderCalcDeps,
   threadId: string,
   signal?: AbortSignal,
+  userId = '',
 ): Promise<DraftRequest> {
   if (input.source === 'text') {
     // Атрибуты - только из слов реплик сотрудника: «с логотипом», «под заказ», которых он не
@@ -267,19 +269,27 @@ async function draftOf(
     const filter = await replyGrounding(deps.state, threadId, deps.clock.now());
     // Жалобы 1, 2, 10а (18.12): признак вида (изготовить, нанесение) - только из слов
     // сотрудника, а критерии (цвет, объём, бюджет, город) код берёт из его же сообщений.
-    const messages = await readRecentEmployeeMessages(
+    // R37: в общем чате критерии берутся из слов автора заявки, слова другого автора их не
+    // затирают и не дополняют; у автора нет своих слов - слова треда, как раньше.
+    const own = await readRecentEmployeeMessages(
       deps.state,
-      threadId,
+      authorTextKey(threadId, userId),
       EMPLOYEE_MESSAGES_FOR_CRITERIA,
     );
+    const messages =
+      own.length > 0
+        ? own
+        : await readRecentEmployeeMessages(deps.state, threadId, EMPLOYEE_MESSAGES_FOR_CRITERIA);
     // Основание признака вида - все слова сотрудника в треде и прочитанные им присланные файлы.
     const threadText = await readEmployeeText(deps.state, threadId);
     const attachmentText = await readAttachmentText(deps.state, threadId);
     const said = [threadText, attachmentText].filter((part) => part !== '').join('\n');
     // Признак вида подтверждают только реплики текущей заявки: «изготовить» из прежней заявки
     // длинного треда вид новой не подтверждает (.82). Количество и прочие значения - по всему тексту.
+    const ownText = await readEmployeeText(deps.state, authorTextKey(threadId, userId));
+    const kindText = ownText === '' ? threadText : ownText;
     const kindMessages = currentRequestMessages(
-      threadText === '' ? [] : threadText.split('\n'),
+      kindText === '' ? [] : kindText.split('\n'),
       input.items.map((item) => item.name),
     );
     const kindSaid = [...kindMessages, attachmentText]
@@ -647,7 +657,13 @@ export const saveIntakeRequest = defineTool<
       throw new DomainError('invalid_input', SERVICE_REQUEST_REFUSAL);
     }
     if (continuesRequest(raw)) return clarifyRequest(raw, deps, context);
-    const draft = await draftOf(intakeInputOf(raw), deps, context.threadId, context.signal);
+    const draft = await draftOf(
+      intakeInputOf(raw),
+      deps,
+      context.threadId,
+      context.signal,
+      context.userId,
+    );
     const now = deps.clock.now();
     const fresh = freshMarkOf(raw.source, context.turnNumber, now);
     const requestId = `${INTAKE_REQUEST_ID_PREFIX}${stableHash(fingerprintOf(draft, fresh))}`;

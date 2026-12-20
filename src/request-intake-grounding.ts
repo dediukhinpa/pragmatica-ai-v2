@@ -378,3 +378,12 @@ function anchorsOf(text: string): Set<string> {
   if (criteria?.city !== undefined) anchors.add(`g:${criteria.city}`);
   return anchors;
 }
+
+/**
+ * Ключ слов одного автора в треде (R37): в общем чате слова двух авторов не смешиваются.
+ * Пустой автор - ключ треда. Лежит в том же пространстве, что слова треда, поэтому чистится по
+ * тому же сроку.
+ */
+export function authorTextKey(threadId: string, userId: string): string {
+  return userId === '' ? threadId : `${threadId}#author:${userId}`;
+}

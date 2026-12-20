@@ -27,6 +27,7 @@ import {
 import { recordWebConfirmation, parseWebConfirmButton } from './agents/documents/web-confirmation';
 import { DOCUMENTS_AGENT_ID } from './agents/documents/deps';
 import { noteEmployeeMessage } from './agents/documents/employee-messages';
+import { authorTextKey } from './request-intake-grounding';
 import { ORDER_CALC_AGENT_ID } from './agents/order-calc';
 import { noteRejectionByCode } from './reject-intent';
 import { deliverDiskFile, DISK_FILE_PREFIX, parseDiskFileButton } from './disk-file-send';
@@ -571,9 +572,17 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
   if (noteWords) {
     try {
       // Время реплики нужно, чтобы подпись более раннего хода с файлом не встала после неё.
-      await noteEmployeeMessage(services.state, event.threadId, event.text, {
-        at: pragmatikaRuntime()?.clock.now() ?? new Date(),
-      });
+      const at = pragmatikaRuntime()?.clock.now() ?? new Date();
+      await noteEmployeeMessage(services.state, event.threadId, event.text, { at });
+      // R37: те же слова отдельно по автору, чтобы заявка автора не брала слова другого.
+      if (services.agentId === ORDER_CALC_AGENT_ID) {
+        await noteEmployeeMessage(
+          services.state,
+          authorTextKey(event.threadId, event.userId),
+          event.text,
+          { at },
+        );
+      }
     } catch (error) {
       wordsError = error;
     }
