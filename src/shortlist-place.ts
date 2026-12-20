@@ -637,6 +637,55 @@ export function splitByMadeToOrder<T extends { kinds?: readonly SupplierKind[] |
   return split;
 }
 
+/** Складской поставщик, который ещё и изготавливает: строки его прайса - готовые изделия. */
+function sellsReadyToo(kinds: readonly SupplierKind[] | undefined): boolean {
+  return (kinds ?? []).includes('stock') && (kinds ?? []).some((kind) => kind !== 'stock');
+}
+
+/**
+ * R29, S6.4: при отказе от готового у поставщика «склад и изготовление» остаётся карточка, но не
+ * строки прайса: цена готового изделия под отказ не показывается. Остальные поля не меняются.
+ */
+export function withoutReadyRows<T extends { prices?: unknown; articles?: unknown }>(
+  candidate: T,
+  kinds: readonly SupplierKind[] | undefined,
+): T {
+  if (!sellsReadyToo(kinds)) return candidate;
+  if (candidate.prices === undefined && candidate.articles === undefined) return candidate;
+  const copy = { ...candidate };
+  delete copy.prices;
+  delete copy.articles;
+  return copy;
+}
+
+/** Основания, кроме строк прайса, по которым строка остаётся в списке при отказе от готового. */
+interface ReadyGrounds {
+  categoryConfirmed?: true | undefined;
+  siteProof?: unknown;
+  webPrice?: unknown;
+  webPrices?: readonly unknown[] | undefined;
+  sources?: readonly string[] | undefined;
+}
+
+/**
+ * Поставщик «склад и изготовление» после снятия строк готового держался только на них (категория
+ * карточки предмет не называет, сайт и цены интернета не нашли): его место - в «готовые не
+ * показаны». Нет вида «склад» или есть иное основание - `false`.
+ */
+export function readyOnlyGrounds(
+  entry: ReadyGrounds,
+  kinds: readonly SupplierKind[] | undefined,
+): boolean {
+  if (!sellsReadyToo(kinds)) return false;
+  return (
+    entry.categoryConfirmed !== true &&
+    entry.siteProof === undefined &&
+    entry.webPrice === undefined &&
+    (entry.webPrices ?? []).length === 0 &&
+    !(entry.sources ?? []).includes('web')
+  );
+}
+
 /** Строка о скрытых готовых; нечего скрывать - `undefined`. Команда снятия - слова сотрудника. */
 export function madeToOrderLine(removed: number): string | undefined {
   if (removed <= 0) return undefined;
