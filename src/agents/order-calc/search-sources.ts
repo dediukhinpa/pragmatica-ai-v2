@@ -906,6 +906,8 @@ function withCriteria(
       currency: entry.row.currency,
       tiers: entry.row.priceTiers,
       tierBasis: entry.row.priceTierBasis,
+      // «От N» в прайсе бюджет не подтверждает: итоговая цена может быть выше.
+      qualified: entry.row.priceQualifier !== undefined,
     }),
   }));
   const within = judged.filter(({ verdict }) => !verdict.overBudget);

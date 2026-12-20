@@ -43,7 +43,7 @@ export interface OfferFit {
 export function offerFitOf(
   criteria: RequestCriteria | undefined,
   offer: string,
-  price?: { amount: number; currency: string },
+  price?: { amount: number; currency: string; qualified?: boolean | undefined },
 ): OfferFit {
   if (criteria?.maxPrice !== undefined && price === undefined) {
     return { fit: 'unknown', note: 'цена не указана, бюджет не проверить' };
@@ -52,6 +52,7 @@ export function offerFitOf(
     productName: offer,
     price: price?.amount ?? 1,
     currency: price?.currency ?? 'RUB',
+    qualified: price?.qualified,
   });
   if (verdict.overBudget) return { fit: 'conflict', note: 'дороже бюджета' };
   return { fit: verdict.fit, note: verdict.note };
@@ -256,7 +257,12 @@ export function withConfirmedOffers(
         return price;
       }
       if (rowSubjectOf(item.name, offer).kind !== 'same') return price;
-      const paid = { amount: price.amount, currency: price.currency };
+      const paid = {
+        amount: price.amount,
+        currency: price.currency,
+        // «От N» бюджет не подтверждает: итоговая цена может быть выше.
+        qualified: price.qualifier !== undefined,
+      };
       const fit = offerFitOf(item.criteria, offer, paid);
       if (fit.fit === 'conflict') {
         const note = noteWith(price.note, `отличие от заявки: ${fit.note ?? 'критерий'}`);

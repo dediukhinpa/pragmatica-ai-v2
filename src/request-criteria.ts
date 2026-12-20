@@ -309,6 +309,12 @@ export interface CriteriaRow {
   tiers?: readonly CriteriaPriceTier[] | undefined;
   /** Основание порогов ступеней: `order_sum` - суммы заказа в рублях, иначе штуки. */
   tierBasis?: string | undefined;
+  /**
+   * Цена словами («от N», диапазон) или без ясной единицы: это нижняя граница, итог может быть
+   * выше. Бюджет такая цена подтвердить не может: «не проверить»; нижняя граница выше бюджета -
+   * «дороже бюджета».
+   */
+  qualified?: boolean | undefined;
 }
 
 /** Основание ступеней «сумма заказа» (то же значение, что у цены в шорт-листе). */
@@ -383,6 +389,15 @@ export function rowCriteriaVerdict(
   if (unknowns.length > 0) {
     return { fit: 'unknown', overBudget, note: `${unknowns.join(', ')}, уточните`, ...extra };
   }
+  if (row.qualified === true && criteria.maxPrice !== undefined && inRubles && !overBudget) {
+    // «От N» при бюджете: нижняя граница в бюджете, а итоговая цена может быть выше.
+    return {
+      fit: 'unknown',
+      overBudget,
+      note: `не проверить, цена от ${row.price}`,
+      ...extra,
+    };
+  }
   if (budgetCondition !== undefined && !overBudget) {
     // Условная цена не делает строку точной: пометка - с какого тиража/суммы бюджет сходится.
     return { fit: 'unknown', overBudget, note: budgetCondition, ...extra };
@@ -430,6 +445,7 @@ export function sampleAccuracy(
     currency: sample.currency,
     tiers: sample.tiers,
     tierBasis: sample.tierBasis,
+    qualified: sample.qualified,
   });
   if (verdict.overBudget || verdict.fit === 'conflict') {
     return { rank: ACCURACY_RANKS.conflict, gap: verdict.volumeGap };
