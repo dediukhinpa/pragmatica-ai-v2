@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { MemoryPriceRelevanceChecker } from '../../src/kit/adapters/memory/price-relevance';
 import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { loadProposal } from '../../src/agents/order-calc/state';
+import { pathTokensOf } from '../../src/kit/domain/product-search';
 import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
 import type { PurchaseRequest } from '../../src/kit/domain/models';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
@@ -71,6 +72,23 @@ describe('R27: слово папки находит прайс', () => {
 
   test('слово есть только в чужом пути: поставщик не находится', async () => {
     expect(await shown('обвесы', 'produkciya/Посуда/Прайс.xlsx')).not.toContain('mk');
+  });
+});
+
+describe('R27: слова запроса для поиска по пути', () => {
+  test('слово-документ отбрасывается при слове товара, одно - не ищется', () => {
+    expect(pathTokensOf('прайс на ленты')).toEqual(pathTokensOf('ленты'));
+    expect(pathTokensOf('прайс на ленты').length).toBeGreaterThan(0);
+    expect(pathTokensOf('каталог кружек').some((token) => token.startsWith('катал'))).toBe(false);
+    expect(pathTokensOf('каталог кружек').length).toBeGreaterThan(0);
+    expect(pathTokensOf('прайс')).toEqual([]);
+    expect(pathTokensOf('каталог цены')).toEqual([]);
+  });
+
+  test('«папка», «таблички», «список» - товары, ищутся как обычные слова', () => {
+    expect(pathTokensOf('папка адресная').length).toBe(2);
+    expect(pathTokensOf('таблички').length).toBe(1);
+    expect(pathTokensOf('ценник').length).toBe(1);
   });
 });
 

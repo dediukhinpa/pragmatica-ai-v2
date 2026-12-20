@@ -1,0 +1,37 @@
+--- src/domain/product-search.ts
++++ src/domain/product-search.ts
+@@ -303,17 +303,27 @@
+  * по пути их не ищут, иначе под слово совпадает весь диск.
+  */
+ const PATH_DOCUMENT_STEMS: readonly string[] = [
+-  'прай', 'катал', 'цен', 'презен', 'предлож', 'файл', 'докум', 'табл', 'отчет', 'отчёт',
+-  'xlsx', 'xls', 'pdf', 'docx', 'ссылк', 'папк', 'список',
++  'прай', 'катал', 'презен', 'предлож', 'докум', 'отчет', 'xlsx', 'pdf', 'docx', 'ссылк',
+ ];
++/** Слова-документы целиком: короткие основы («цен») по началу слова не берутся, «ценник» - товар. */
++const PATH_DOCUMENT_WORDS: ReadonlySet<string> = new Set(['цены', 'цена', 'цену', 'цен']);
+ 
+-/** Слова запроса для поиска по пути: значимые слова товара, без названий документов. */
++/** Слово запроса называет вид документа (а не товар): прайс, каталог, презентация. */
++function isDocumentToken(token: string): boolean {
++  if (PATH_DOCUMENT_WORDS.has(token)) return true;
++  return PATH_DOCUMENT_STEMS.some((stem) => token.startsWith(stem));
++}
++
++/**
++ * Слова запроса для поиска по пути. Названия документов («прайс на ленты», «каталог кружек»)
++ * отбрасываются, если рядом есть слово товара; одни названия документов по пути не ищутся
++ * (им отвечает весь диск). «Папка», «табличка», «список» - товары, их ищут как обычные слова.
++ */
+ export function pathTokensOf(query: string): string[] {
+-  return rankedSearchTokens(query).filter(
+-    (token) =>
+-      Array.from(token).length >= PATH_TOKEN_MIN_LENGTH &&
+-      !PATH_DOCUMENT_STEMS.some((stem) => token.startsWith(stem) || stem.startsWith(token)),
++  const all = rankedSearchTokens(query).filter(
++    (token) => Array.from(token).length >= PATH_TOKEN_MIN_LENGTH || PATH_DOCUMENT_WORDS.has(token),
+   );
++  return all.filter((token) => !isDocumentToken(token));
+ }
+ 
+ /**
