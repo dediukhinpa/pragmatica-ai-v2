@@ -41,7 +41,10 @@ describe('разбор TSV', () => {
     ['уверенность не из списка', `${HEADER}\np/a.xlsx\tОдин\tlow\tоснование\t`],
     ['пустое имя', `${HEADER}\np/a.xlsx\t\thigh\tоснование\t`],
     ['пустое основание', `${HEADER}\np/a.xlsx\tОдин\thigh\t\t`],
-    ['файл дважды', `${HEADER}\np/a.xlsx\tОдин\thigh\tоснование\t\np/a.xlsx\tДва\thigh\tоснование\t`],
+    [
+      'файл дважды',
+      `${HEADER}\np/a.xlsx\tОдин\thigh\tоснование\t\np/a.xlsx\tДва\thigh\tоснование\t`,
+    ],
   ] as const) {
     test(`ошибка: ${label}`, () => {
       expect(parseFillTsv(text).errors.length).toBeGreaterThan(0);
@@ -76,7 +79,9 @@ describe('проход', () => {
   test('--apply без копии отказывает, существующая копия не перезаписывается', async () => {
     const state = new MemoryWorkflowStateStore();
     const rows = parseFillTsv(TSV).rows;
-    await expect(runFileSupplierFill(state, rows, { apply: true, cardExists, now })).rejects.toThrow();
+    await expect(
+      runFileSupplierFill(state, rows, { apply: true, cardExists, now }),
+    ).rejects.toThrow();
     const backupPath = join(dir, 'exists.json');
     await runFileSupplierFill(state, rows, { apply: true, backupPath, cardExists, now });
     await expect(
@@ -86,10 +91,19 @@ describe('проход', () => {
 
   test('запись, повтор без изменений, замена и откат до прежнего', async () => {
     const state = new MemoryWorkflowStateStore();
-    await saveFileSupplier(state, 'p/b.xlsx', { name: 'Старое', confidence: 'high', basis: 'было' });
+    await saveFileSupplier(state, 'p/b.xlsx', {
+      name: 'Старое',
+      confidence: 'high',
+      basis: 'было',
+    });
     const rows = parseFillTsv(TSV).rows;
     const backupPath = join(dir, 'one.json');
-    const done = await runFileSupplierFill(state, rows, { apply: true, backupPath, cardExists, now });
+    const done = await runFileSupplierFill(state, rows, {
+      apply: true,
+      backupPath,
+      cardExists,
+      now,
+    });
     expect(done.counts).toEqual({ add: 1, replace: 1, same: 0, bad_card: 1 });
     expect((await loadFileSupplier(state, 'p/a.xlsx'))?.name).toBe('Один');
     expect((await loadFileSupplier(state, 'p/b.xlsx'))?.name).toBe('Два');

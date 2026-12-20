@@ -7,6 +7,7 @@ import {
   type CardWebMarkField,
   normalizeSupplierName,
   type SourceResult,
+  type FileOrigin,
   type SupplierCandidate,
   type SupplierSource,
 } from '../../kit/domain/shortlist';
@@ -106,6 +107,8 @@ import {
 import { wordInLastReply } from '../../reply-grounding';
 import { rejectedCards } from '../../card-fit-check';
 import { isSuspiciousFileCard } from './suspicious-file-card';
+import { sectionOfFile } from '../../file-origin-note';
+import { isFolderSectionCard, loadFileSupplier } from '../../price-file-supplier';
 
 /** Код причины недоступности, если ошибка не доменная. */
 const UNEXPECTED_REASON = 'unexpected';
@@ -146,6 +149,14 @@ function hostKeyOf(url: string): string {
 }
 
 /**
+ * Ход отменён. Отдельная функция: отмена приходит во время `await`, а повторная проверка поля
+ * в одной функции сужается компилятором до `false`.
+ */
+function isAborted(context: ToolContext): boolean {
+  return context.signal?.aborted === true;
+}
+
+/**
  * Повтор веб-поиска другими словами (R7), когда модель отвергла все сайты первой выдачи. Запросы
  * строит `planRetryWebQueries` (прежние ей показаны), число поисков не больше остатка лимита хода
  * (`room`), находки проверяет тот же `refineWebHits`. Отмена хода, исчерпанный лимит, отсутствие
@@ -159,13 +170,13 @@ async function retryRejectedWebSearch(
   usedQueries: readonly string[],
   room: number,
 ): Promise<RefinedWebHits | null> {
-  if (room <= 0 || context.signal?.aborted === true) return null;
+  if (room <= 0 || isAborted(context)) return null;
   const planned = await planRetryWebQueries(deps, request, usedQueries, context.signal);
-  if (planned === null || context.signal?.aborted === true) return null;
+  if (planned === null || isAborted(context)) return null;
   const seen = new Set(tried.map(({ hit }) => hostKeyOf(hit.url)));
   const again: WebFound[] = [];
   for (const query of withRequestCity(request, planned).slice(0, room)) {
-    if (context.signal?.aborted === true) return null;
+    if (isAborted(context)) return null;
     let hits: Awaited<ReturnType<typeof runAuditedWebSearch>>['hits'];
     try {
       ({ hits } = await runAuditedWebSearch(deps, context, query, { limit: SOURCE_RESULT_LIMIT }));
@@ -184,7 +195,7 @@ async function retryRejectedWebSearch(
       });
     });
   }
-  if (again.length === 0 || context.signal?.aborted === true) return null;
+  if (again.length === 0 || isAborted(context)) return null;
   return refineWebHits(deps, context, request, again);
 }
 
@@ -1577,6 +1588,44 @@ async function withEmployeeWordsOnly(
 /** Длина короткого хэша заявки в событии журнала. */
 const REQUEST_HASH_CHARS = 12;
 
+/**
+ * R18 (D23): происхождение строки из карточки-раздела диска К. Раздел - карточка из файла без
+ * следов компании, у которой есть цены с путём файла (`isFolderSectionCard`). Файл - тот, из
+ * которого взята показанная цена (по названию строки), иначе файл с наибольшим числом строк;
+ * поставщика файла назвала запись `loadFileSupplier`, нет записи - поставщик не указан.
+ */
+async function fileOriginOf(
+  deps: OrderCalcDeps,
+  card: SupplierCard,
+  shown: readonly MarketPriceSample[] | undefined,
+): Promise<FileOrigin | undefined> {
+  if (!isFolderSectionCard(card, true)) return undefined;
+  let rows: Awaited<ReturnType<OrderCalcDeps['prices']['listBySupplier']>>;
+  try {
+    rows = await deps.prices.listBySupplier(card.id);
+  } catch {
+    return undefined;
+  }
+  const sizes = new Map<string, number>();
+  for (const row of rows) {
+    if (row.sourceFile === undefined) continue;
+    sizes.set(row.sourceFile, (sizes.get(row.sourceFile) ?? 0) + 1);
+  }
+  if (sizes.size === 0) return undefined;
+  const names = new Set<string>();
+  for (const price of shown ?? []) if (price.offer !== undefined) names.add(price.offer);
+  const matched = rows.find((row) => row.sourceFile !== undefined && names.has(row.productName));
+  const largest = [...sizes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const file = matched?.sourceFile ?? largest;
+  if (file === undefined) return undefined;
+  const record = await loadFileSupplier(deps.state, file);
+  return {
+    file,
+    section: sectionOfFile(file, card.name),
+    ...(record === null ? {} : { supplier: record }),
+  };
+}
+
 export const knowledgeSearch = {
   async run(
     input: KnowledgeSearchInput,
@@ -2075,7 +2124,14 @@ export const knowledgeSearch = {
           // не берётся (как «не работаем»); в базе она остаётся для ручного разбора.
           ...(isSuspiciousFileCard(draft.card) ? { status: 'inactive' as const } : {}),
         }));
-        return candidates;
+        // R18: карточка-раздел диска К не называется поставщиком; кто он - по записи файла.
+        const origins = await Promise.all(
+          drafts.map((draft) => fileOriginOf(deps, draft.card, draft.prices)),
+        );
+        return candidates.map((candidate, at) => {
+          const fileOrigin = origins[at];
+          return fileOrigin === undefined ? candidate : { ...candidate, fileOrigin };
+        });
       },
       () => [...hints].slice(0, KNOWLEDGE_REFERENCE_LIMIT).map(([documentId, snippet]) => ({
         documentId,
