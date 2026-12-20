@@ -1328,8 +1328,24 @@ async function checkSupplier(
   }
   if (lead?.status === 'limited') limited = true;
   // Защита от роботов, заглушка, запрет robots.txt и мёртвый домен дальше не обходятся.
+  if (target.product && (site === undefined || SITE_CLOSED.has(site.status))) {
+    // R14: «сайт не читается» - не то же самое, что «товара на сайте нет»; в журнале разные исходы.
+    deps.log?.('shortlist_site_fact', {
+      supplierId: entry.supplierId,
+      outcome: 'site_unreadable',
+      status: site?.status ?? 'none',
+    });
+  }
   if (site !== undefined && !SITE_CLOSED.has(site.status)) {
     const finds = await findOnSite(run, host, target, site, checkedAt, onLimited);
+    if (target.product) {
+      deps.log?.('shortlist_site_fact', {
+        supplierId: entry.supplierId,
+        outcome: finds.product.some((item) => item.kind === 'product')
+          ? 'product_on_site'
+          : 'product_not_on_site',
+      });
+    }
     // Срок с карточки товара точнее общего срока сайта: он идёт первым.
     found.unshift(...finds.product);
     found.push(...finds.terms.filter((detail) => !found.some((own) => own.kind === detail.kind)));

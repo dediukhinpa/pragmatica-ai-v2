@@ -1,0 +1,11 @@
+--- src/application/agents/order-calc/save-intake-request.ts
++++ src/application/agents/order-calc/save-intake-request.ts
+@@ -639,7 +639,7 @@
+       deps,
+       context.threadId,
+       context.signal,
+-      context.userId,
++      context.initiator.kind === 'user' ? context.initiator.userId : '',
+     );
+     const now = deps.clock.now();
+     const fresh = freshMarkOf(raw.source, context.turnNumber, now);

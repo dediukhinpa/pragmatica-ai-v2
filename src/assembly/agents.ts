@@ -93,6 +93,7 @@ import { configureModelBusyRetry, installModelBusyRetry } from './model-busy-ret
 import { HttpDocumentFormsClient } from '../document-forms-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { configureSuspendedRelease } from './suspended-thread-release';
+import { installVoiceIncoming } from './voice-incoming';
 import { watchChatFailures } from '../chat-failure-watch';
 import { configureFillReportGuard } from './fill-report-guard';
 import { withPriceCopyTools } from './price-copy-tools';
@@ -356,6 +357,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   // Жалоба 5 (18.12): пути с `_` не должны становиться курсивом `[i]` платформы.
   applyPathItalicGuard(services.chat);
   configureSuspendedRelease({ log: services.log });
+  installVoiceIncoming();
   // patch-199: сообщение сотрудника с отказом - событие журнала; повтор подряд - сообщение
   // оператору в тред владельца.
   watchChatFailures(services.audit, {

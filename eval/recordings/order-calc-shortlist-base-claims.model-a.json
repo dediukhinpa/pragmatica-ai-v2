@@ -72,7 +72,7 @@
         "outputTokens": 20
       },
       "latencyMs": 400,
-      "requestHash": "388ee0fb39ea5c95718164c5ec6ec3139aaec523e8c78ebb06a118d70154146a"
+      "requestHash": "0ae091efe5446c089864ad3368012783629244aa726bf4cfa47626a22eb1c2eb"
     },
     {
       "content": "",
@@ -82,17 +82,17 @@
           "name": "askManagerToChoose",
           "arguments": {
             "requestId": "req-26",
-            "version": "kyvtmmkkgrpgzzmm"
+            "version": "rqrmtjkmmyvhtpph"
           }
         }
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 7511,
+        "inputTokens": 7478,
         "outputTokens": 27
       },
       "latencyMs": 400,
-      "requestHash": "3cd0087ef262c6f048eac55aa0f62e45af668033e22e357bf3c400370851f2a3"
+      "requestHash": "d681d14181d18bc320c4ade44348b6cda2810f04bc6523252b28000968c928e5"
     }
   ],
   "synthetic": true

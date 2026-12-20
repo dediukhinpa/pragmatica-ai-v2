@@ -1101,7 +1101,6 @@ export {
 export {
   RefinedWebHits,
   WEB_CLASSIFY_MAX_DOMAINS,
-  WEB_CLASSIFY_MAX_DROP_SHARE,
   WEB_HIT_TYPES,
   parseWebHitVerdicts,
   refineWebHits,

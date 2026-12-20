@@ -1,0 +1,30 @@
+--- src/adapters/postgres/price-repository.ts
++++ src/adapters/postgres/price-repository.ts
+@@ -970,6 +970,27 @@
+     }
+   }
+ 
++  async searchProductsBySourcePath(query: string, limit: number): Promise<PriceItem[]> {
++    assertQueryText(query);
++    const tokens = rankedSearchTokens(query);
++    if (tokens.length === 0) return [];
++    const params: PgParam[] = [];
++    // Путь файла - как текст с единым пробелом между словами; начало слова, как в `wordStartShare`.
++    const conditions = tokens.map((token) => {
++      params.push(wordStartPattern(token));
++      return `(' ' || regexp_replace(replace(lower(source_file), 'ё', 'е'), ` +
++        `'${WORD_START_SEPARATORS}', ' ', 'g') || ' ') ~ $${params.length}::text`;
++    });
++    params.push(limit);
++    const rows = await this.db.query(
++      `SELECT ${SELECT_COLUMNS} FROM price_items
++       WHERE source_file IS NOT NULL AND ${conditions.join(' AND ')}
++       ORDER BY id LIMIT $${params.length}::int`,
++      params,
++    );
++    return parseRows(priceRow, rows);
++  }
++
+   async listBySku(sku: string, limit: number): Promise<PriceItem[]> {
+     const wanted = normalizeSku(sku);
+     if (wanted === '') return [];

@@ -1,6 +1,8 @@
 import { MastraAgentRuntime } from '@business-ai/adapters';
 import { DomainError, SessionSummarizer, toRunSpec } from '@business-ai/core';
 import { isRepeatGuardQuestion } from './repeat-call-guard';
+import { forgetEmployeeText } from '../request-intake-grounding';
+import { pragmatikaRuntime } from '../runtime';
 import type {
   AgentDeclaration,
   AgentEvent,
@@ -294,6 +296,10 @@ function installNewDialog(): void {
     options?: Parameters<CloseSession>[1],
   ): ReturnType<CloseSession> {
     const result = await closeSession.call(this, threadId, options);
+    // R36: «Новый диалог» (ручная кнопка) стирает слова сотрудника этого треда вместе с перепиской.
+    if (options?.rejectRunning === true) {
+      await forgetEmployeeText(pragmatikaRuntime()?.state, threadId).catch(() => undefined);
+    }
     // Только ручная кнопка (`rejectRunning`); автосессия приостановленный тред не трогает.
     if (result.status !== 'suspended' || options?.rejectRunning !== true) return result;
     try {

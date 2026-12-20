@@ -253,10 +253,20 @@ function webMode(norm: string, text: string): ModeChange {
   return cue || words.length <= SHORT_COMMAND_WORDS ? 'set' : undefined;
 }
 
-/** Слова готового складского товара: «готовые», «со склада», «в наличии», «серийные». */
-const READY_WORD = /^(?:готов\p{L}*|склад\p{L}*|наличи\p{L}*|серийн\p{L}*)$/u;
+/**
+ * Слова готового складского товара: «готовые» (именно полные формы: «готов ждать» и «готовы
+ * платить» - про человека, «готовность» - срок), «со склада», «в наличии», «серийные».
+ */
+const READY_WORD = new RegExp(
+  String.raw`^(?:готов(?:ый|ая|ое|ые|ую|ых|ым|ыми|ому|ой)|склад|склада|складе|складу|складом` +
+    String.raw`|склад(?:ской|ская|ское|ские|ских|ским)|наличи(?:е|и|я|ю|ем)` +
+    String.raw`|серийн(?:ый|ая|ое|ые|ых|ым))$`,
+  'u',
+);
 /** Отказ: только явные «не», «без», «ни», «кроме»; «нет готовых» - рассказ о наличии, не отказ. */
 const REFUSAL_WORD = /^(?:не|без|ни|кроме|никаких)$/u;
+/** Любое отрицание: два в одной части фразы («без наличия не предлагай») - обратный смысл. */
+const ANY_NEGATION_WORD = /^(?:не|без|ни|кроме|никаких|нет|нету|нельзя|нечего|ничего)$/u;
 /** Рассказ о результате («не нашёл готовых», «не вижу»): это не отказ от готового. */
 const RESULT_WORD =
   /^(?:нашл\p{L}*|нашел|нашла|нашли|вижу|видно|показал\p{L}*|было|получил\p{L}*)$/u;
@@ -272,7 +282,9 @@ function madeToOrderMode(norm: string, text: string): ModeChange {
   for (const part of text.split(CLAUSE_BREAK)) {
     const words = normalized(part).split(' ').filter((word) => word !== '');
     if (!words.some((word) => READY_WORD.test(word))) continue;
-    const refused = words.some((word) => REFUSAL_WORD.test(word));
+    const negations = words.filter((word) => ANY_NEGATION_WORD.test(word)).length;
+    // Сомнительное (два отрицания) поле не ставит: оно вырезает поставщиков.
+    const refused = words.some((word) => REFUSAL_WORD.test(word)) && negations === 1;
     if (refused && !words.some((word) => RESULT_WORD.test(word))) return 'set';
     if (!refused && words.some((word) => READY_ALLOWED_WORD.test(word))) result = 'release';
   }
