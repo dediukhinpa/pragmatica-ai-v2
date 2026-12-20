@@ -18,6 +18,7 @@ import {
   type ShortlistWebDetails,
 } from './agents/order-calc/deps';
 import { siteUrlVariants } from './agents/order-calc/site-check';
+import { otherWwwHost } from './card-site-proof';
 import { withinTurnReserve } from './agents/order-calc/turn-reserve';
 import { codeOf } from './agents/order-calc/web-enrichment';
 import { siteHostOf } from './agents/order-calc/web-page-facts';
@@ -1106,6 +1107,34 @@ async function readLead(run: Run, host: string, entry: ShortlistEntry): Promise<
   }
 }
 
+/**
+ * Исход, после которого читается второй вид адреса: сайт не открылся вовсе (связь, сертификат,
+ * домен). Ответ без нужного, заглушка защиты и сбой по времени - это ответ сайта, повтор не нужен.
+ */
+const WWW_RETRY_STATUSES: ReadonlySet<LeadSiteStatus> = new Set(['broken']);
+
+/**
+ * Читает сайт поставщика; не открылся (сертификат, соединение) - пробует тот же сайт с «www.»
+ * или без. Возвращает хост, который открылся, чтобы дальнейшие чтения шли на него же.
+ */
+async function readLeadEitherHost(
+  run: Run,
+  host: string,
+  entry: ShortlistEntry,
+): Promise<{ host: string; site: LeadSiteResult }> {
+  const first = await readLead(run, host, entry);
+  if (!WWW_RETRY_STATUSES.has(first.status) || run.context.signal?.aborted === true) {
+    return { host, site: first };
+  }
+  const other = otherWwwHost(host);
+  const second = await readLead(run, other, entry);
+  if (second.status === 'read') {
+    run.deps.log?.('shortlist_site_host_swapped', { from: host, to: other });
+    return { host: other, site: second };
+  }
+  return { host, site: first };
+}
+
 /** Цитата срока с видом, регионом и условием. */
 function leadDetail({ finding, url }: LeadOnPage, checkedAt: string): WebDetail {
   const { stage, negotiable, region, condition } = finding;
@@ -1155,6 +1184,11 @@ function leadDetailsOf(
   );
 }
 
+/** Отмена хода: функция, а не прямое чтение, чтобы проверка после await не сужала тип. */
+function isAborted(context: ToolContext): boolean {
+  return context.signal?.aborted === true;
+}
+
 /** Адреса из поиска по домену; лимит исчерпан - поиски хода кончаются, сбой - пусто. */
 async function searchOnSite(
   run: Run,
@@ -1165,7 +1199,7 @@ async function searchOnSite(
 ): Promise<string[]> {
   const { deps, siteSearches } = run;
   // Время хода вышло: новый платный поиск не начинаем (ответ сайта мог прийти после срока).
-  if (context.signal?.aborted === true) return [];
+  if (isAborted(context)) return [];
   if (siteSearches.left <= 0) {
     onLimited();
     return [];
@@ -1181,7 +1215,7 @@ async function searchOnSite(
     });
     return hits.map((hit) => hit.url);
   } catch (error) {
-    if (context.signal?.aborted === true) throw error;
+    if (isAborted(context)) throw error;
     if (isWebSearchLimited(error)) {
       siteSearches.left = 0;
       onLimited();
@@ -1307,13 +1341,17 @@ async function checkSupplier(
     }
     save(found);
   };
-  const host = ownHostOf(deps, entry);
   const wantsLead = needs.some((need) => need.kind === 'leadTime');
+  const ownHost = ownHostOf(deps, entry);
   // Срок - своим чтением разделов сайта (177); домен истёк - сайта поставщика больше нет.
   const started = deps.clock.now().getTime();
   // Разделы условий читаются у каждой строки со своим сайтом (14.12): доставка, оплата и
   // минимальный заказ нужны и тогда, когда срок есть в карточке.
-  const site = host !== '' ? await readLead(run, host, entry) : undefined;
+  // R13/D22: адрес с www и без него - один сайт; при ошибке сертификата или соединения читается
+  // второй вид адреса (проверка сертификата остаётся включённой, меняется только имя хоста).
+  const opened = ownHost !== '' ? await readLeadEitherHost(run, ownHost, entry) : undefined;
+  const host = opened?.host ?? ownHost;
+  const site = opened?.site;
   if (site !== undefined) {
     found.push(...termDetails(site, entry, checkedAt));
     save(found);
@@ -1328,8 +1366,24 @@ async function checkSupplier(
   }
   if (lead?.status === 'limited') limited = true;
   // Защита от роботов, заглушка, запрет robots.txt и мёртвый домен дальше не обходятся.
+  if (target.product && (site === undefined || SITE_CLOSED.has(site.status))) {
+    // R14: «сайт не читается» - не то же самое, что «товара на сайте нет»; в журнале разные исходы.
+    deps.log?.('shortlist_site_fact', {
+      supplierId: entry.supplierId,
+      outcome: 'site_unreadable',
+      status: site?.status ?? 'none',
+    });
+  }
   if (site !== undefined && !SITE_CLOSED.has(site.status)) {
     const finds = await findOnSite(run, host, target, site, checkedAt, onLimited);
+    if (target.product) {
+      deps.log?.('shortlist_site_fact', {
+        supplierId: entry.supplierId,
+        outcome: finds.product.some((item) => item.kind === 'product')
+          ? 'product_on_site'
+          : 'product_not_on_site',
+      });
+    }
     // Срок с карточки товара точнее общего срока сайта: он идёт первым.
     found.unshift(...finds.product);
     found.push(...finds.terms.filter((detail) => !found.some((own) => own.kind === detail.kind)));

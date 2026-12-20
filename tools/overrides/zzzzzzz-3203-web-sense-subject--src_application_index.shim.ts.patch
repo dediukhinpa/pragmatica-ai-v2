@@ -1,0 +1,11 @@
+--- src/application/index.shim.ts
++++ src/application/index.shim.ts
+@@ -83,7 +83,7 @@
+ export { SupplierRequestCheckInput, SupplierRequestsPreparedRecord, checkSupplierRequest, recordSupplierRequestsPrepared } from './agents/order-calc/supplier-request-shared';
+ export { TELEGRAM_SEARCH_MAX_POSTS_DEFAULT, TELEGRAM_SEARCH_MAX_POSTS_LIMIT, TELEGRAM_SEARCH_PARTIAL_REASON, TELEGRAM_SOURCE_BUDGET_REASON, TelegramChannelDeps, TelegramPostCache, TelegramPostCacheOptions, TelegramSearchInput, runTelegramSource } from './agents/order-calc/telegram-source';
+ export { WEB_ENRICH_CONCURRENCY, WEB_ENRICH_MAX_CANDIDATES, WEB_ENRICH_MAX_QUERIES, WEB_PLAN_MAX_QUERIES, WEB_SEARCH_PER_TURN_WITH_ENRICH, WebFound, WebItemRequirements, codeOf, enrichWebCandidates, enrichmentQuery, markWebFields, planWebQueries, validateWebQueries, webItemNames, webPricesFields, webProductName, withTimeout } from './agents/order-calc/web-enrichment';
+-export { RefinedWebHits, WEB_CLASSIFY_MAX_DOMAINS, WEB_CLASSIFY_MAX_DROP_SHARE, WEB_HIT_TYPES, parseWebHitVerdicts, refineWebHits } from './agents/order-calc/web-hits';
++export { RefinedWebHits, WEB_CLASSIFY_MAX_DOMAINS, WEB_HIT_TYPES, parseWebHitVerdicts, refineWebHits } from './agents/order-calc/web-hits';
+ export { answerPriceFileSupplier } from './agents/prices/answer-price-file-supplier';
+ export { commitPriceImport, stagedImportValidator } from './agents/prices/commit-price-import';
+ export { ImportJumps, importJumps, loadConfirmedPrices, saveConfirmedPrices } from './agents/prices/confirmed-prices';

@@ -8,6 +8,7 @@ import {
 } from '@business-ai/core';
 import { isMarketplaceSite } from '../../kit/domain/marketplace-sites';
 import { type PurchaseRequest } from '../../kit/domain/models';
+import { titleSubjectOf } from '../../product-phrase';
 import { type SupplierCandidate } from '../../kit/domain/shortlist';
 import type { WebHitDigest } from '../../kit/ports/web-candidate-model';
 import type { ToolContext } from '@business-ai/core';
@@ -21,7 +22,8 @@ import { codeOf, withTimeout, type WebFound } from './web-enrichment';
  * код (1) отсеивает площадки и зарубежные домены, (2) склеивает хиты одного сайта в одного
  * кандидата со всеми ссылками, (3) одним вызовом модели отсеивает «не тот товар» и тару и
  * называет компанию. Модель тут только классифицирует и только через шлюз псевдонимизации;
- * сбой модели не убирает кандидатов (остаются после шагов кода, название - по домену).
+ * сбой модели (ни одного вердикта) оставляет выдачу пустой с признаком `checkFailed`: сайты без
+ * проверки не показываются (D20); без классификатора в сборке отбор делает только код.
  */
 
 /** Типы сайта в ответе классификатора. */
@@ -46,8 +48,6 @@ const TYPE_SHARE = 1 - RANK_SHARE;
 /** Сколько доменов уходит на классификацию за вызов (лучшие по месту в выдаче). */
 export const WEB_CLASSIFY_MAX_DOMAINS = 40;
 /** Пределы текстов хита в запросе к модели (знаки): экономия токенов и меньше чужого текста. */
-/** Устарело (R7): доля отказов больше не признак сбоя; константа оставлена для совместимости. */
-export const WEB_CLASSIFY_MAX_DROP_SHARE = 0.8;
 /** Сколько раз спрашиваем модель про сайты без вердикта (первый вызов и один повтор). */
 const WEB_CLASSIFY_ATTEMPTS = 2;
 const DIGEST_TITLE_MAX_CHARS = 120;
@@ -172,19 +172,27 @@ function isRejected(verdict: WebHitVerdict): boolean {
   return !verdict.relevant || verdict.type === DROPPED_TYPE;
 }
 
+/** Итог классификации: вердикты, либо `null` - модель не вызывали; `failed` - проверка не удалась. */
+interface Classified {
+  verdicts: Map<string, WebHitVerdict> | null;
+  /** Классификатор вызывали, но ни одного вердикта не получили (D20): сайты не показываем. */
+  failed: boolean;
+}
+
 /**
- * Классификация доменов одним вызовом. `null` - не вызывали или сбой/невалидный ответ:
- * вызывающий код оставляет кандидатов как есть. Позиции с ПДн в запрос не берутся (та же
- * проверка, что у веб-запросов); не осталось ни одной - модель не вызывается.
+ * Классификация доменов одним вызовом. `verdicts: null` - не вызывали (нет классификатора,
+ * позиции с ПДн, нет доменов): кандидатов отбирает код. Вызывали, но вердиктов нет совсем -
+ * `failed`: кандидатов из интернета нет, а не «все сайты как есть» (D20).
  */
 async function classifyDomains(
   deps: OrderCalcDeps,
   context: ToolContext,
   request: PurchaseRequest,
   groups: readonly DomainGroup[],
-): Promise<Map<string, WebHitVerdict> | null> {
+): Promise<Classified> {
+  const notCalled: Classified = { verdicts: null, failed: false };
   const classifier = deps.webClassifier;
-  if (classifier === undefined || groups.length === 0) return null;
+  if (classifier === undefined || groups.length === 0) return notCalled;
   const items = request.items
     .filter((item) => externalQueryProblem(item.name) === null)
     .map((item) => {
@@ -196,7 +204,7 @@ async function classifyDomains(
         ...(requirements === undefined ? {} : { requirements }),
       };
     });
-  if (items.length === 0) return null;
+  if (items.length === 0) return notCalled;
   const sent = groups.slice(0, WEB_CLASSIFY_MAX_DOMAINS);
   const digestOf = (group: DomainGroup): WebHitDigest => ({
     domain: group.domain,
@@ -223,18 +231,38 @@ async function classifyDomains(
         attempt: attempt + 1,
       });
     }
-    // Ни одного вердикта после повтора: классификатор не работает, кандидаты остаются как есть.
+    // Ни одного вердикта после повтора: проверка не удалась, сайты не показываем (D20).
     if (verdicts.size === 0) {
       deps.log?.('web_hit_classify_failed', { code: 'empty_answer' });
-      return null;
+      return { verdicts: null, failed: true };
     }
     const rejected = [...verdicts.values()].filter(isRejected).length;
     deps.log?.('web_hit_classify_done', { sent: sent.length, rejected });
-    return verdicts;
+    return { verdicts, failed: false };
   } catch (error) {
     deps.log?.('web_hit_classify_failed', { code: codeOf(error) });
-    return null;
+    // Уже полученные вердикты (в том числе отказы) не теряются из-за упавшего повтора.
+    return verdicts.size > 0 ? { verdicts, failed: false } : { verdicts: null, failed: true };
   }
+}
+
+/** Доля типа сайта в оценке, когда просят изготовителя: производитель выше магазина (R12). */
+const MAKER_TYPE_SHARE = 0.8;
+
+/**
+ * Как заголовок страницы соотносится с предметами заявки: `same` - назван сам предмет, `close` -
+ * только другое существительное с той же основой, `adjective` - только прилагательное. Если хоть
+ * одна позиция называет предмет или решение не принято (`unrelated`), сайт не отвергается.
+ */
+function subjectOfTitle(
+  request: PurchaseRequest,
+  title: string,
+): 'same' | 'close' | 'adjective' | 'unrelated' {
+  const kinds = request.items.map((item) => titleSubjectOf(item.name, title).kind);
+  for (const kind of ['same', 'unrelated', 'adjective'] as const) {
+    if (kinds.includes(kind)) return kind;
+  }
+  return kinds.length === 0 ? 'unrelated' : 'close';
 }
 
 /** Итог обработки выдачи. */
@@ -245,6 +273,8 @@ export interface RefinedWebHits {
   extras: SupplierCandidate[];
   /** Модель ответила про все сайты и отвергла все: «в интернете подходящих не нашли». */
   allRejected: boolean;
+  /** Проверка сайтов моделью не удалась (нет ни одного вердикта): честная строка вместо списка. */
+  checkFailed: boolean;
 }
 
 /**
@@ -269,12 +299,13 @@ export async function refineWebHits(
     return allowForeign || !isForeignHost(host);
   });
   const groups = groupByDomain(usable);
-  const verdicts = await classifyDomains(deps, context, request, groups);
+  const { verdicts, failed: checkFailed } = await classifyDomains(deps, context, request, groups);
   const primary: WebFound[] = [];
   const extras: SupplierCandidate[] = [];
   let dropped = 0;
   let unconfirmed = 0;
-  for (const group of groups) {
+  const makerAsk = request.items.some((item) => item.makerAsk === true);
+  for (const group of checkFailed ? [] : groups) {
     const verdict = verdicts?.get(group.domain);
     if (verdict !== undefined && isRejected(verdict)) {
       dropped += 1;
@@ -286,17 +317,49 @@ export async function refineWebHits(
       unconfirmed += 1;
       continue;
     }
+    // R9: заголовок страницы проходит ту же сверку предмета, что строка прайса. Близкое слово
+    // другого предмета («подвеска» при «подвес»): отказ модели убирает сайт всегда, вердикт
+    // «подходит» оставляет его «похожим» без подтверждения (D4, R10), без вердикта - убираем.
+    const subject = subjectOfTitle(request, group.best.hit.title);
+    if (subject === 'close' && verdict === undefined) {
+      dropped += 1;
+      continue;
+    }
     const name = verdict?.company ?? companyNameFromDomain(group.domain);
+    // Просят изготовителя: тип сайта решает порядок сильнее места в выдаче (R12).
+    const typeShare = makerAsk ? MAKER_TYPE_SHARE : TYPE_SHARE;
     const score =
       verdict === undefined
         ? group.score
-        : group.score * RANK_SHARE + TYPE_WEIGHT[verdict.type] * TYPE_SHARE;
+        : group.score * (1 - typeShare) + TYPE_WEIGHT[verdict.type] * typeShare;
+    // Сайт, который по вердикту модели делает именно это, - «подтверждённый по категории»
+    // (D17). Без вердикта, с прилагательным вместо предмета и магазин на просьбу изготовить -
+    // не подтверждённые: полоса 2, ниже подтверждённых.
+    const confirmed =
+      verdict !== undefined &&
+      verdict.relevant &&
+      subject !== 'adjective' &&
+      subject !== 'close' &&
+      !(makerAsk && verdict.type === 'магазин');
     primary.push({
-      candidate: { name, reference: group.best.hit.url, score },
+      candidate: {
+        name,
+        reference: group.best.hit.url,
+        score,
+        ...(confirmed ? { categoryConfirmed: true as const } : {}),
+      },
       hit: group.best.hit,
     });
-    for (const url of group.urls.slice(1)) extras.push({ name, reference: url, score });
+    for (const url of group.urls.slice(1)) {
+      extras.push({
+        name,
+        reference: url,
+        score,
+        ...(confirmed ? { categoryConfirmed: true as const } : {}),
+      });
+    }
   }
+  if (makerAsk) primary.sort((a, b) => b.candidate.score - a.candidate.score);
   deps.log?.('web_hits_refined', {
     hits: found.length,
     marketplaceOrForeign: found.length - usable.length,
@@ -305,6 +368,7 @@ export async function refineWebHits(
     unconfirmed,
     kept: primary.length,
   });
-  const allRejected = verdicts !== null && groups.length > 0 && primary.length === 0;
-  return { primary, extras, allRejected };
+  const allRejected =
+    !checkFailed && verdicts !== null && groups.length > 0 && primary.length === 0;
+  return { primary, extras, allRejected, checkFailed };
 }

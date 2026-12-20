@@ -23,6 +23,10 @@ import {
 } from '../../src/assembly/tool-summary-guard';
 import { noteFormIntent } from '../../src/supplier-form-intent';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** patch-157 (.22): «анкета» / «отправь повторно» - выгрузку анкеты вызывает код. */
 

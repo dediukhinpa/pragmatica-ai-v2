@@ -7,6 +7,7 @@ import {
   type CardWebMarkField,
   normalizeSupplierName,
   type SourceResult,
+  type FileOrigin,
   type SupplierCandidate,
   type SupplierSource,
 } from '../../kit/domain/shortlist';
@@ -52,7 +53,7 @@ import {
   runAuditedWebSearch,
 } from '@business-ai/core';
 import { saveSourceResult } from './state';
-import { loadClarifications } from './request-clarifications';
+import { loadClarificationReadings, loadClarifications } from './request-clarifications';
 import { sourceFromClarifications } from './supplier-source-intent';
 import {
   findUnconfirmedPrice,
@@ -61,10 +62,16 @@ import {
   type PriceProposal,
 } from '../prices/price-proposals';
 import { rateSupplierCards, type CardRating } from './supplier-rating';
-import { markWebFields, planWebQueries, webProductName, type WebFound } from './web-enrichment';
+import {
+  markWebFields,
+  planRetryWebQueries,
+  planWebQueries,
+  webProductName,
+  type WebFound,
+} from './web-enrichment';
 import { enrichCandidatesWithinReserve } from './web-details';
 import { TIME_RESERVE_REASON } from './turn-reserve';
-import { refineWebHits } from './web-hits';
+import { refineWebHits, type RefinedWebHits } from './web-hits';
 import {
   filterRelevantPrices,
   MATERIAL_UNKNOWN_NOTE,
@@ -83,6 +90,7 @@ import {
   namesDefinition,
   probeRootOf,
   rareDefinitions,
+  sameRowsFirst,
   withSubjectChecked,
   type CardFit,
 } from '../../product-phrase';
@@ -99,7 +107,10 @@ import {
 } from '../../request-criteria';
 import { wordInLastReply } from '../../reply-grounding';
 import { rejectedCards } from '../../card-fit-check';
+import { confirmCardsOnSite } from '../../card-site-proof';
 import { isSuspiciousFileCard } from './suspicious-file-card';
+import { sectionOfFile } from '../../file-origin-note';
+import { isFolderSectionCard, loadFileSupplier } from '../../price-file-supplier';
 
 /** Код причины недоступности, если ошибка не доменная. */
 const UNEXPECTED_REASON = 'unexpected';
@@ -123,7 +134,71 @@ function failureCode(error: unknown): string {
 /** Результат поиска по источнику: кандидаты и, если выдача неполная, код причины. */
 interface PartialFind {
   candidates: SupplierCandidate[];
-  reason: string;
+  reason?: string | undefined;
+  /** Модель отвергла все найденные сайты, повтор поиска тоже ничего не дал (R7). */
+  webAllRejected?: true | undefined;
+  /** Проверка найденных сайтов моделью не сработала: сайты не показаны, повтор не нужен. */
+  webCheckFailed?: true | undefined;
+}
+
+/** Хост ссылки без `www.`: по нему повтор отличает сайты, уже отвергнутые первой выдачей. */
+function hostKeyOf(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * Ход отменён. Отдельная функция: отмена приходит во время `await`, а повторная проверка поля
+ * в одной функции сужается компилятором до `false`.
+ */
+function isAborted(context: ToolContext): boolean {
+  return context.signal?.aborted === true;
+}
+
+/**
+ * Повтор веб-поиска другими словами (R7), когда модель отвергла все сайты первой выдачи. Запросы
+ * строит `planRetryWebQueries` (прежние ей показаны), число поисков не больше остатка лимита хода
+ * (`room`), находки проверяет тот же `refineWebHits`. Отмена хода, исчерпанный лимит, отсутствие
+ * новых слов - повтора нет (`null`): вызывающий код отвечает «подходящих не нашли».
+ */
+async function retryRejectedWebSearch(
+  deps: OrderCalcDeps,
+  context: ToolContext,
+  request: PurchaseRequest,
+  tried: readonly WebFound[],
+  usedQueries: readonly string[],
+  room: number,
+): Promise<RefinedWebHits | null> {
+  if (room <= 0 || isAborted(context)) return null;
+  const planned = await planRetryWebQueries(deps, request, usedQueries, context.signal);
+  if (planned === null || isAborted(context)) return null;
+  const seen = new Set(tried.map(({ hit }) => hostKeyOf(hit.url)));
+  const again: WebFound[] = [];
+  for (const query of withRequestCity(request, planned).slice(0, room)) {
+    if (isAborted(context)) return null;
+    let hits: Awaited<ReturnType<typeof runAuditedWebSearch>>['hits'];
+    try {
+      ({ hits } = await runAuditedWebSearch(deps, context, query, { limit: SOURCE_RESULT_LIMIT }));
+    } catch (error) {
+      // Лимит или сбой посреди повтора: что набрано - проверяется, дальше не ищем.
+      deps.log?.('web_retry_search_stopped', { code: webSearchLimitReason(error) ?? 'error' });
+      break;
+    }
+    hits.forEach((hit, index) => {
+      const host = hostKeyOf(hit.url);
+      if (hit.title.trim() === '' || seen.has(host)) return;
+      seen.add(host);
+      again.push({
+        candidate: { name: hit.title, reference: hit.url, score: rankScore(index, hits.length) },
+        hit,
+      });
+    });
+  }
+  if (again.length === 0 || isAborted(context)) return null;
+  return refineWebHits(deps, context, request, again);
 }
 
 /** Код причины недоступности источника: лимит веб-поиска назван своим кодом. */
@@ -1432,7 +1507,9 @@ async function searchSource(
       : {
           source,
           status: 'ok',
-          reason: found.reason,
+          ...(found.reason === undefined ? {} : { reason: found.reason }),
+          ...(found.webAllRejected === true ? { webAllRejected: true as const } : {}),
+          ...(found.webCheckFailed === true ? { webCheckFailed: true as const } : {}),
           candidates: withAccuracy(request, found.candidates),
         };
   } catch (error) {
@@ -1512,6 +1589,65 @@ async function withEmployeeWordsOnly(
 
 /** Длина короткого хэша заявки в событии журнала. */
 const REQUEST_HASH_CHARS = 12;
+
+/** Происхождение строки из карточки-раздела и проверка «эта цена из того же файла». */
+interface SectionView {
+  origin: FileOrigin;
+  /** Цена показана под поставщиком этого файла: чужие файлы раздела не показываются. */
+  owns: (sample: MarketPriceSample) => boolean;
+}
+
+/**
+ * R18 (D23): происхождение строки из карточки-раздела диска К. Раздел - карточка из файла без
+ * следов компании, у которой есть цены с путём файла (`isFolderSectionCard`). В разделе лежат
+ * файлы разных поставщиков, поэтому строка показывается от ОДНОГО файла: того, из которого взято
+ * больше показанных цен (при равенстве - первой по порядку), иначе самого большого. Цены других
+ * файлов раздела под его поставщиком не показываются (`owns`). Поставщика файла назвала запись
+ * `loadFileSupplier`; нет записи - поставщик не указан.
+ */
+async function sectionViewOf(
+  deps: OrderCalcDeps,
+  card: SupplierCard,
+  shown: readonly MarketPriceSample[] | undefined,
+): Promise<SectionView | undefined> {
+  if (!isFolderSectionCard(card, true)) return undefined;
+  let rows: Awaited<ReturnType<OrderCalcDeps['prices']['listBySupplier']>>;
+  try {
+    rows = await deps.prices.listBySupplier(card.id);
+  } catch {
+    return undefined;
+  }
+  const sizes = new Map<string, number>();
+  const filesOf = new Map<string, Set<string>>();
+  for (const row of rows) {
+    if (row.sourceFile === undefined) continue;
+    sizes.set(row.sourceFile, (sizes.get(row.sourceFile) ?? 0) + 1);
+    const files = filesOf.get(row.productName) ?? new Set<string>();
+    files.add(row.sourceFile);
+    filesOf.set(row.productName, files);
+  }
+  if (sizes.size === 0) return undefined;
+  const votes = new Map<string, number>();
+  for (const price of shown ?? []) {
+    for (const file of filesOf.get(price.offer ?? '') ?? []) {
+      votes.set(file, (votes.get(file) ?? 0) + 1);
+    }
+  }
+  const best = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const largest = [...sizes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const file = best ?? largest;
+  if (file === undefined) return undefined;
+  const record = await loadFileSupplier(deps.state, file);
+  const single = sizes.size === 1;
+  return {
+    origin: {
+      file,
+      section: sectionOfFile(file, card.name),
+      ...(record === null ? {} : { supplier: record }),
+    },
+    owns: (sample) => single || (filesOf.get(sample.offer ?? '')?.has(file) ?? false),
+  };
+}
 
 export const knowledgeSearch = {
   async run(
@@ -1629,6 +1765,8 @@ export const knowledgeSearch = {
         // Одна проверка моделью на всю сборку: какие найденные строки - тот же товар. Затем код
         // убирает чужой материал и «похожие» без общего слова-товара (patch-163).
         // Спорные карточки всех позиций - одним вызовом, рядом с проверкой строк.
+        const awaitingSite: Set<string>[] = perQuery.map(() => new Set<string>());
+        const siteProofs = new Map<string, 'exact' | 'similar'>();
         const [checked, rejected] = await Promise.all([
           filterRelevantPrices(
             deps,
@@ -1638,7 +1776,9 @@ export const knowledgeSearch = {
               return {
                 position: found.query,
                 ...(requirements === undefined ? {} : { requirements }),
-                rows: rowsToCheck(found.priceSearch),
+                // Свои строки (предмет позиции - предмет строки) идут первыми: предел названий и
+                // вызовов не тратится на «с лентой» и названия коллекций.
+                rows: sameRowsFirst(found.query, rowsToCheck(found.priceSearch)),
               };
             }),
           ),
@@ -1651,11 +1791,40 @@ export const knowledgeSearch = {
               cards: [...cards].flatMap(([cardId, { card, disputed, byDefinition }]) =>
                 disputed === undefined
                   ? []
-                  : [{ cardId, name: card.name, texts: disputed, byDefinition }],
+                  : [{ cardId, name: card.name, texts: disputed, byDefinition, website: card.website }],
               ),
             })),
+            awaitingSite,
           ),
         ]);
+        // D22: карточка по редкому определению с сайтом не вычёркивается сразу, а проверяется по
+        // страницам своего сайта ДО показа (после отбора страницы проверять поздно: она уже
+        // собрана). Подтверждена - идёт кандидатом с пометкой siteProof; не открылся сайт, товара
+        // на нём нет или не хватило лимита и времени хода - вычёркивается, как и раньше.
+        const siteTargets = new Map<string, { website: string; positions: string[] }>();
+        awaitingSite.forEach((ids, index) =>
+          ids.forEach((cardId) => {
+            const website = perQuery[index]?.cards.get(cardId)?.card.website;
+            const query = perQuery[index]?.query;
+            if (website === undefined || query === undefined) return;
+            const target = siteTargets.get(cardId) ?? { website, positions: [] };
+            target.positions.push(query);
+            siteTargets.set(cardId, target);
+          }),
+        );
+        if (siteTargets.size > 0) {
+          const confirmed = await confirmCardsOnSite(
+            deps,
+            context,
+            [...siteTargets].map(([cardId, target]) => ({ cardId, ...target })),
+          );
+          for (const [cardId, proof] of confirmed) siteProofs.set(cardId, proof.proof);
+          awaitingSite.forEach((ids, index) =>
+            ids.forEach((cardId) => {
+              if (!confirmed.has(cardId)) rejected[index]?.add(cardId);
+            }),
+          );
+        }
         stages.cardsFound = new Set(perQuery.flatMap((found) => [...found.cards.keys()])).size;
         stages.priceSuppliers = new Set(
           perQuery.flatMap((found) =>
@@ -1899,7 +2068,10 @@ export const knowledgeSearch = {
           const card = priceCards.get(supplierId) ?? cardsMatched.get(supplierId)?.card;
           return (
             card !== undefined &&
-            queries.every((query) => kindVerdict(query, card.supplies.categories) === 'confirmed')
+            // D17, ключ 1: точная категория хотя бы одной позиции заявки - точная; «подвесы и
+            // обвесы»: карточка с категорией «обвесы» не отбрасывается в «не проверенное»
+            // только потому, что подвесов у неё нет.
+            queries.some((query) => kindVerdict(query, card.supplies.categories) === 'confirmed')
           );
         };
         const rawDrafts: CardDraft[] = [];
@@ -2007,11 +2179,29 @@ export const knowledgeSearch = {
             : {}),
           ...(draft.definitionConfirmed === true ? { definitionConfirmed: true as const } : {}),
           ...(draft.categoryConfirmed === true ? { categoryConfirmed: true as const } : {}),
+          // D22: товар подтверждён страницами сайта самой карточки (ссылка - её сайт в причине).
+          ...(siteProofs.has(draft.card.id) ? { siteProof: siteProofs.get(draft.card.id) } : {}),
           // Задача 207: карточка из файла с именем-обрывком и без ИНН, сайта и контактов в подбор
           // не берётся (как «не работаем»); в базе она остаётся для ручного разбора.
           ...(isSuspiciousFileCard(draft.card) ? { status: 'inactive' as const } : {}),
         }));
-        return candidates;
+        // R18: карточка-раздел диска К не называется поставщиком; кто он - по записи файла.
+        const views = await Promise.all(
+          drafts.map((draft) => sectionViewOf(deps, draft.card, draft.prices)),
+        );
+        return candidates.map((candidate, at) => {
+          const view = views[at];
+          if (view === undefined) return candidate;
+          const { prices, articles, ...rest } = candidate;
+          const ownPrices = (prices ?? []).filter(view.owns);
+          const ownArticles = (articles ?? []).filter(view.owns);
+          return {
+            ...rest,
+            ...(ownPrices.length === 0 ? {} : { prices: ownPrices }),
+            ...(ownArticles.length === 0 ? {} : { articles: ownArticles }),
+            fileOrigin: view.origin,
+          };
+        });
       },
       () => [...hints].slice(0, KNOWLEDGE_REFERENCE_LIMIT).map(([documentId, snippet]) => ({
         documentId,
@@ -2024,7 +2214,10 @@ export const knowledgeSearch = {
     try {
       const output = await withSimilarCategories(await knowledge, input, deps);
       const { searchedWords } = groupNote;
-      const named = sourceFromClarifications(await loadClarifications(deps, input.requestId));
+      const named = sourceFromClarifications(
+        await loadClarifications(deps, input.requestId),
+        await loadClarificationReadings(deps, input.requestId),
+      );
       deps.log?.('knowledge_search_done', {
         request: stableHash(input.requestId).slice(0, REQUEST_HASH_CHARS),
         hadQuery,
@@ -2051,20 +2244,33 @@ export const knowledgeSearch = {
   },
 };
 
+/** Сколько позиций заявки проверяется на опечатку при пустой выдаче. */
+const SIMILAR_ITEMS_MAX = 3;
+
 /**
- * Свой запрос сотрудника (query) ничего не нашёл в базе (patch-178): похожие категории карточек.
- * Запросы по позициям заявки не трогаются - их слова сотрудник в этом ходе не набирал.
+ * Ничего не найдено в базе (patch-178): похожие категории карточек. Свой запрос сотрудника
+ * проверяется как есть; если запрос отброшен (17.12: слова те же, что в позициях заявки),
+ * проверяются названия позиций - опечатку в них сотрудник набрал сам.
  */
 async function withSimilarCategories(
   output: SearchOutput,
   input: KnowledgeSearchInput,
   deps: OrderCalcDeps,
 ): Promise<SearchOutput> {
-  if (input.query === undefined || output.status !== 'ok' || output.found > 0) return output;
-  const values = await similarSupplyValues(deps.suppliers, input.query, 'categories').catch(
-    () => [],
-  );
-  return values.length === 0 ? output : { ...output, didYouMeanValues: values };
+  if (output.status !== 'ok' || output.found > 0) return output;
+  // Запрос не использован (слова те же, что в позициях заявки): опечатку в самой позиции
+  // сотрудник набрал сам, поэтому подсказка нужна и здесь («мармилад» - «мармелад»).
+  const request = input.query === undefined ? await deps.requests.get(input.requestId) : null;
+  const queries =
+    input.query !== undefined
+      ? [input.query]
+      : (request?.items ?? []).slice(0, SIMILAR_ITEMS_MAX).map((item) => item.name);
+  const found: string[] = [];
+  for (const query of queries) {
+    const values = await similarSupplyValues(deps.suppliers, query, 'categories').catch(() => []);
+    for (const value of values) if (!found.includes(value)) found.push(value);
+  }
+  return found.length === 0 ? output : { ...output, didYouMeanValues: found };
 }
 
 /** Поиск в базе знаний как инструмент агента; тело - `knowledgeSearch.run`. */
@@ -2141,7 +2347,25 @@ export const searchWeb = defineTool<SearchInput, SearchOutput, OrderCalcDeps>({
           });
         }
         // Хиты -> компании: отсев площадок и тары, склейка по сайту, название компании.
-        const refined = await refineWebHits(deps, context, request, found);
+        let refined = await refineWebHits(deps, context, request, found);
+        // R7: модель отвергла все сайты - один повтор другими словами в пределах лимита хода;
+        // снова ничего - источник помечается, ответ скажет «в интернете подходящих не нашли».
+        // Сбой проверки сайтов моделью (нет вердиктов) - не отказ: повтор поиска не поможет.
+        let allRejected = false;
+        let checkFailed = refined.checkFailed;
+        if (!checkFailed && refined.allRejected) {
+          const again = await retryRejectedWebSearch(
+            deps,
+            context,
+            request,
+            found,
+            planned,
+            WEB_SEARCH_MAX_PER_TURN - planned.length,
+          );
+          if (again?.checkFailed === true) checkFailed = true;
+          else if (again !== null && again.primary.length > 0) refined = again;
+          else allRejected = true;
+        }
         // Город, контакты, цена и срок со страницы лучших кандидатов (ТЗ, разд. 4); прочие
         // ссылки сайтов добавляются после, чтобы не занимать места обогащения.
         const enriched = await enrichCandidatesWithinReserve(
@@ -2156,8 +2380,18 @@ export const searchWeb = defineTool<SearchInput, SearchOutput, OrderCalcDeps>({
         );
         const candidates = [...enriched.candidates, ...refined.extras].map(markWebFields);
         // Время вышло раньше, чем прочитаны все сайты: менеджер увидит это под списком.
-        if (enriched.pending.size > 0) return { candidates, reason: TIME_RESERVE_REASON };
-        if (partialReason !== undefined) return { candidates, reason: partialReason };
+        // Признаки взаимоисключающие; сбой проверки сильнее (сайты не видны, а не отвергнуты).
+        const rejectedMark = checkFailed
+          ? { webCheckFailed: true as const }
+          : allRejected
+            ? { webAllRejected: true as const }
+            : {};
+        if (enriched.pending.size > 0) {
+          return { candidates, reason: TIME_RESERVE_REASON, ...rejectedMark };
+        }
+        if (partialReason !== undefined || allRejected || checkFailed) {
+          return { candidates, reason: partialReason, ...rejectedMark };
+        }
         return candidates;
       },
       undefined,

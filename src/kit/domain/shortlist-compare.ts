@@ -1,6 +1,6 @@
 import type { MarketPriceSample } from './market-price';
 import { REQUEST_ITEM_REQUIREMENTS_MAX_CHARS } from './models';
-import { shownPricesOf, webPricesOf, type ShortlistEntry } from './shortlist';
+import { fileOriginRank, shownPricesOf, webPricesOf, type ShortlistEntry } from './shortlist';
 import { groupByLocation, prioritizeByLocation } from './shortlist-location';
 import {
   SUPPLIER_KIND_GROUPS,
@@ -212,6 +212,7 @@ export function compareByCriteria(entries: readonly ShortlistEntry[]): Shortlist
   };
   return [...entries].sort(
     (a, b) =>
+      fileOriginRank(a) - fileOriginRank(b) ||
       weak(a) - weak(b) ||
       coveredOf(b).covered - coveredOf(a).covered ||
       coveredOf(b).exact - coveredOf(a).exact ||
@@ -334,6 +335,7 @@ type PrecisionFields = {
   categoryConfirmed?: true | undefined;
   cardGroup?: string | undefined;
   goodsUnchecked?: boolean | undefined;
+  siteProof?: ShortlistEntry['siteProof'] | undefined;
 };
 
 /**
@@ -344,9 +346,18 @@ type PrecisionFields = {
  * неизвестен. Город и вид полосу не меняют (город - ключ 2, вид - ключ 3).
  */
 export function precisionBandOf(entry: PrecisionFields): number {
-  if (entry.sources === undefined) return PRECISION_BANDS.exact;
+  const own = ownPrecisionBandOf(entry);
+  // Проверка сайта (D22) только повышает: «товар есть на сайте» - полоса 0, «похожий» - 1.
+  if (entry.siteProof === 'exact') return PRECISION_BANDS.exact;
+  if (entry.siteProof === 'similar') return Math.min(own, PRECISION_BANDS.similar);
+  return own;
+}
+
+function ownPrecisionBandOf(entry: PrecisionFields): number {
+  const sources = entry.sources;
+  if (sources === undefined) return PRECISION_BANDS.exact;
   if (entry.goodsUnchecked === true) return PRECISION_BANDS.unchecked;
-  const tier = shortlistTierOf({ ...entry, sources: entry.sources });
+  const tier = shortlistTierOf({ ...entry, sources });
   const rank = entry.accuracyByGoods ?? entry.accuracy;
   const subjectExact =
     tier === SHORTLIST_TIERS.baseExact ||
@@ -355,7 +366,7 @@ export function precisionBandOf(entry: PrecisionFields): number {
   const subjectSimilar =
     tier === SHORTLIST_TIERS.approximate || tier === SHORTLIST_TIERS.weakSubject;
   // Сайт, который делает именно это (интернет-строка без цен, категория подтверждена).
-  const webCategory = isWebOnlyEntry(entry) && entry.categoryConfirmed === true;
+  const webCategory = isWebOnlyEntry({ sources }) && entry.categoryConfirmed === true;
   if (!subjectExact && !subjectSimilar && !webCategory) return PRECISION_BANDS.unchecked;
   if (rank !== undefined && rank >= ACCURACY_CONFLICT_RANK) return PRECISION_BANDS.similar;
   if (rank === ACCURACY_UNKNOWN_RANK) return PRECISION_BANDS.unchecked;

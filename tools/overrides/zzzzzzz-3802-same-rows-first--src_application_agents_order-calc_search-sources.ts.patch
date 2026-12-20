@@ -1,0 +1,21 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -53,6 +53,7 @@
+   namesDefinition,
+   probeRootOf,
+   rareDefinitions,
++  sameRowsFirst,
+   withSubjectChecked,
+   type CardFit,
+ } from '../../product-phrase';
+@@ -1665,7 +1666,9 @@
+               return {
+                 position: found.query,
+                 ...(requirements === undefined ? {} : { requirements }),
+-                rows: rowsToCheck(found.priceSearch),
++                // Свои строки (предмет позиции - предмет строки) идут первыми: предел названий и
++                // вызовов не тратится на «с лентой» и названия коллекций.
++                rows: sameRowsFirst(found.query, rowsToCheck(found.priceSearch)),
+               };
+             }),
+           ),

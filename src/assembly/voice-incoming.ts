@@ -49,7 +49,14 @@ async function notifyVoiceText(
     const agentOf = Reflect.get(pump, 'agentOf') as ((e: ChatEvent) => unknown) | undefined;
     if (typeof notify !== 'function' || typeof agentOf !== 'function') return;
     await notify.call(pump, event, agentOf.call(pump, event));
-  } catch {
-    // Расшифровка уходит агенту и без записи слов: хук - добавка, а не условие хода.
+  } catch (error) {
+    // Расшифровка уходит агенту и без записи слов: хук - добавка, а не условие хода. Сбой
+    // записывается событием без текста реплики: только код причины.
+    const options = Reflect.get(pump, 'options') as
+      | { log?: (event: string, fields: Record<string, string | number>) => void }
+      | undefined;
+    options?.log?.('voice_incoming_hook_failed', {
+      code: error instanceof Error ? error.name : 'unexpected',
+    });
   }
 }

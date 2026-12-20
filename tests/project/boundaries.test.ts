@@ -12,6 +12,11 @@ const OWNED_ROOT_FILES = [
   // Учёт расхода модели (10.12.2026): таблица цен алиаса шлюза, MODEL_PRICES_FILE.
   'model-prices.json',
   'access-actions.ts',
+  // R18 (.82): итоги разбора файлов прайсов диска К, подпись раздела, заполнение из TSV.
+  'file-origin-note.ts',
+  'price-file-supplier-fill-cli.ts',
+  'price-file-supplier-fill.ts',
+  'price-file-supplier.ts',
   'background-cli.ts',
   'background-crm-sync.ts',
   'background-digest-recipients.ts',
@@ -127,6 +132,10 @@ const OWNED_ROOT_FILES = [
   'seal-confirmations.ts',
   'seal-request-intent.ts',
   'search-mode-intent.ts',
+  'incoming-reading.ts',
+  'incoming-reading-flow.ts',
+  'incoming-reading-model.ts',
+  'reading-directive.ts',
   'search-mode.ts',
   'secret-file-guard.ts',
   // Этап 8z: общие ключи идентичности поставщика.
@@ -151,6 +160,9 @@ const OWNED_ROOT_FILES = [
   'product-phrase.ts',
   // Спорные карточки подбора проверяет модель (SUPPLIER_CARD_FIT_MODEL_ENABLED).
   'card-fit-check.ts',
+  // .82, D22: подтверждение товара карточки по её сайту.
+  'site-product-proof.ts',
+  'card-site-proof.ts',
   'shortlist-place.ts',
   'supplier-site-contacts.ts',
   'contact-values-prompt.ts',

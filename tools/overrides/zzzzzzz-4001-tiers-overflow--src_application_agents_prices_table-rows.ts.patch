@@ -1,0 +1,52 @@
+--- src/application/agents/prices/table-rows.ts
++++ src/application/agents/prices/table-rows.ts
+@@ -3,7 +3,7 @@
+ import { readVat, type VatText } from '../../../domain/price-vat';
+ import { parseNumberText } from '../../../domain/number-text';
+ import { priceItemKey } from '../../../domain/price-diff';
+-import { emptyStockReport, hasOtherStockUnit, isNotStockDateHeader, isNotStockHeader, parseStockCell, parseStockDate, sameDescription, sameStock, stockDateInHeader, stockFieldsOf, stockToday, stockWarnings, type StockDateCell, type StockReading } from '../../../domain/price-stock';
++import { emptyStockReport, extraTiersNote, hasOtherStockUnit, isNotStockDateHeader, isNotStockHeader, parseStockCell, parseStockDate, sameDescription, sameStock, stockDateInHeader, stockFieldsOf, stockToday, stockWarnings, withExtraTiersNote, type ExtraTier, type StockDateCell, type StockReading } from '../../../domain/price-stock';
+ import { PRICE_CELL_MAX_CHARS, PRICE_WITH_PREFIX, PRICE_WITH_SUFFIX, currenciesInHeader, currencyOfMark, normalizePriceCell } from './currencies';
+ import { columnHeaders, headHeaders, isTitleRow, mentionsVat, neighbourVat, resolveVat, sameHeaderVat, tableVatOf, unclearVatWarnings, vatNeighbours, type TableVat } from './table-vat';
+ import { DEFAULT_PRICE_CURRENCY } from './deps';
+@@ -86,10 +86,27 @@
+   if (dropped <= 0) return [];
+   return [
+     `Тиражей в файле больше ${MAX_PRICE_TIERS}: взяты первые ${MAX_PRICE_TIERS} по возрастанию ` +
+-      `тиража, отброшено: ${dropped}.`,
++      `тиража, отброшено: ${dropped} (их цены дописаны в описание позиции).`,
+   ];
+ }
+ 
++/** Столбцы тиражей сверх `MAX_PRICE_TIERS` (по возрастанию тиража): их цены идут в описание. */
++function extraTierColumns(columns: PriceColumns): PriceTierColumn[] {
++  return [...(columns.priceTiers ?? [])]
++    .sort((a, b) => a.minQuantity - b.minQuantity)
++    .slice(MAX_PRICE_TIERS);
++}
++
++/** Приписка к описанию строки: цены её тиражей сверх предела (пусто, если таких нет). */
++function extraTiersOfRow(row: string[], columns: PriceColumns, currency: string): string {
++  const found: ExtraTier[] = [];
++  for (const tier of extraTierColumns(columns)) {
++    const cell = parsePriceCell(cellOf(row, tier.column));
++    if (cell.kind === 'ok') found.push({ minQuantity: tier.minQuantity, price: cell.value });
++  }
++  return extraTiersNote(found, currency, columns.tierBasis);
++}
++
+ /**
+  * Столбцы цен в порядке возрастания тиража (для одной цены - один элемент без тиража).
+  * Бросает `invalid_input`, если не указан ни `price`, ни `priceTiers`, указаны оба или тиражи
+@@ -1053,6 +1070,11 @@
+       if (planned.stockConflict || planned.descriptionConflict) stockReport.conflicts += 1;
+       if (planned.stockConflict) reading.quantity = { kind: 'empty' };
+       if (planned.descriptionConflict) reading.description = '';
++      // R35: тираж сверх MAX_PRICE_TIERS не теряется, его цена дописывается в описание.
++      reading.description = withExtraTiersNote(
++        reading.description,
++        extraTiersOfRow(row, params.columns, currency),
++      );
+       let vat =
+         vatSource === undefined
+           ? undefined

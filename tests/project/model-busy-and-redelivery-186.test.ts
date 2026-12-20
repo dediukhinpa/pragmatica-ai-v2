@@ -29,6 +29,10 @@ import { installModelUsageAccounting } from '../../src/assembly/model-usage';
 import { IMAGE_CAPABILITY_PROMPT } from '../../src/assembly/image-capability-prompt';
 import { RecordingChannel, buildPump, messageEvent, recordingRuntime } from './chat-support';
 import { nullDb, pragmatikaEnv } from './support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * patch-186: занятый шлюз модели (429) пережидается по подсказке сервера; ответ сотруднику,

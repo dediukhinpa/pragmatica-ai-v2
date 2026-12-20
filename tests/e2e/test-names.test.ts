@@ -22,6 +22,8 @@ const PROJECT_ONLY_FILES: ReadonlySet<string> = new Set([
   'tests/s-chat-attachments.test.ts',
   // Пакет .82: разговор из шести запросов подряд через настоящий вход (свой сценарий проекта).
   'tests/o-shortlist-dialogue.test.ts',
+  'tests/s-r18-fill-rehearsal.test.ts',
+  'tests/s-r35-reload-postgres.test.ts',
 ]);
 
 describe('tools/e2e-test-names: разбор имён', () => {

@@ -30,6 +30,10 @@ import {
   configureEmptyReplyGuard,
   guardResult,
 } from '../../src/assembly/empty-reply-guard';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 const THREAD = 'bot/limits';
 const AGENT_MAX_TOKENS = 64_000;
@@ -205,8 +209,8 @@ describe('вызовы со схемой: свой потолок вывода (
       GUARDED_ROUTE_MAX_TOKENS,
     ]);
     // Проверка строк, сравнение, обогащение, сводка, подбор контрактных предложений (patch-145)
-    // проверка спорных карточек подбора и «Почему в списке».
-    expect(CEILED_THREAD_IDS.size).toBe(7);
+    // проверка спорных карточек подбора, «Почему в списке» и чтение реплики (D19).
+    expect(CEILED_THREAD_IDS.size).toBe(8);
     expect(CEILED_THREAD_IDS.has(CONTRACT_OFFER_KIND_THREAD_ID)).toBe(true);
   });
 });

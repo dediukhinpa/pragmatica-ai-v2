@@ -34,6 +34,8 @@ const HAND_WRITTEN = [
   'e2e/tests/s-chat-attachments.test.ts',
   // Пакет .82: разговор из шести запросов подряд через настоящий вход.
   'e2e/tests/o-shortlist-dialogue.test.ts',
+  'e2e/tests/s-r18-fill-rehearsal.test.ts',
+  'e2e/tests/s-r35-reload-postgres.test.ts',
   'e2e/register-project.ts',
   'e2e/bunfig.toml',
   'e2e/run.sh',

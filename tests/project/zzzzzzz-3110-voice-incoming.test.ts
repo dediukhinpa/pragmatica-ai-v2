@@ -11,6 +11,9 @@ import { ChatPump } from '@business-ai/core/compose';
 import { ORDER_CALC_AGENT_ID } from '../../src/agents/order-calc';
 import { EMPLOYEE_TEXT_NAMESPACE } from '../../src/agents/documents/employee-messages';
 import { projectOnIncoming } from '../../src/chat-hooks';
+import { readEmployeeReadings } from '../../src/agents/documents/employee-messages';
+import { authorTextKey } from '../../src/request-intake-grounding';
+import { setIncomingReader } from '../../src/incoming-reading-model';
 import { installVoiceIncoming } from '../../src/assembly/voice-incoming';
 import { RecordingChannel, messageEvent, recordingRuntime, runSpec } from './chat-support';
 
@@ -43,7 +46,11 @@ function voiceEvent(): ChatEvent {
   } as ChatEvent;
 }
 
+/** Сколько раз платформа позвала хук входящих (повторный вызов дал бы двойную запись). */
+let hookCalls = 0;
+
 function build(state: MemoryWorkflowStateStore) {
+  hookCalls = 0;
   const channel = new RecordingChannel();
   const { runtime } = recordingRuntime();
   const pump = new ChatPump({
@@ -57,7 +64,10 @@ function build(state: MemoryWorkflowStateStore) {
     log: () => undefined,
     state,
     idempotency: new MemoryIdempotencyStore(),
-    onIncoming: projectOnIncoming,
+    onIncoming: async (event, services) => {
+      hookCalls += 1;
+      await projectOnIncoming(event, services);
+    },
     voice: {
       speechToText: {
         transcribe: async () => ({ text: SPOKEN, durationSec: 3 }),
@@ -75,6 +85,8 @@ describe('голосовое проходит вход чата', () => {
     const channel = build(state);
     await channel.emit(voiceEvent());
     expect(await wordsOf(state)).toContain('зеленые');
+    // Хук вызван на расшифровку ровно один раз.
+    expect(hookCalls).toBe(1);
   });
 
   test('текстовое сообщение записывается один раз', async () => {
@@ -84,5 +96,41 @@ describe('голосовое проходит вход чата', () => {
     await channel.emit(messageEvent('нужны блокноты', { threadId: THREAD }));
     const text = await wordsOf(state);
     expect(text.split('\n').filter((line) => line.includes('блокноты'))).toHaveLength(1);
+    // Обёртка текст не дублирует: хук вызван один раз, а не по разу от насоса и от обёртки.
+    expect(hookCalls).toBe(1);
+  });
+
+  test('голосовое читает модель один раз, чтение лежит рядом со словами автора', async () => {
+    installVoiceIncoming();
+    let reads = 0;
+    setIncomingReader({
+      read: async () => {
+        reads += 1;
+        return {
+          link: 'new',
+          product: 'ручки',
+          returnTo: null,
+          maker: 'none',
+          modes: {},
+          city: null,
+          excludedCities: [],
+          budget: 80,
+          budgetBasis: 'per_item',
+          quantity: null,
+        };
+      },
+    });
+    try {
+      const state = new MemoryWorkflowStateStore();
+      const channel = build(state);
+      await channel.emit(voiceEvent());
+      const text = await wordsOf(state);
+      expect(reads).toBe(1);
+      expect(hookCalls).toBe(1);
+      const readingOf = await readEmployeeReadings(state, authorTextKey(THREAD, 'u-100'));
+      expect(readingOf(text.split('\n')[0] ?? '')?.budget).toBe(80);
+    } finally {
+      setIncomingReader(undefined);
+    }
   });
 });

@@ -27,6 +27,10 @@ import {
 import { MODEL_ALIAS } from '../agents/support';
 import { buildPagedRig, type PagedRig } from './support-paged-reader';
 import { nullDb, pragmatikaEnv } from './support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * patch-172: файл из чата дочитывается целиком частями у всех агентов с чтением файлов чата.

@@ -257,7 +257,7 @@ describe('orderShortlistPool: точность по критериям выше 
     expect(outcome.method).toBe('model');
     const names = outcome.entries.map((item) => item.supplierId);
     expect(names.slice(0, 2).sort()).toEqual(['точный-а', 'точный-в']);
-    // D17: подтверждённое «похожее» (конфликт критерия) выше «критерий неизвестен».
+    // D17: подтверждённое похожее (расхождение критерия) выше непроверенного (критерий неизвестен).
     expect(names.slice(2)).toEqual(['неточный-а', 'неясный-б']);
   });
 

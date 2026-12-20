@@ -1,3 +1,4 @@
+import type { IncomingReading } from './incoming-reading';
 import { z } from 'zod';
 import { readState, writeState } from '@business-ai/core';
 import type { WorkflowStateStore } from '@business-ai/core';
@@ -95,6 +96,8 @@ export interface NoteIncomingOptions {
   awaitingAnswer?: boolean;
   /** Служебные слова бота (его объекты), не предмет. */
   ignoreWords?: RegExp;
+  /** Проверенное чтение реплики моделью (D19). */
+  reading?: IncomingReading;
   /** Идентификатор новой задачи; по умолчанию - от времени реплики. */
   newId?: string;
 }
@@ -125,6 +128,7 @@ export async function noteIncoming(
     board,
     ...(options.awaitingAnswer === undefined ? {} : { awaitingAnswer: options.awaitingAnswer }),
     ...(options.ignoreWords === undefined ? {} : { ignoreWords: options.ignoreWords }),
+    ...(options.reading === undefined ? {} : { reading: options.reading }),
   });
   const newId = options.newId ?? `task-${now.getTime().toString(36)}`;
   const applied = applyClassification(board, decision, now, newId);

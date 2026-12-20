@@ -1,5 +1,12 @@
 import { z } from 'zod';
 import { findExternalQueryRisks, readState, writeState } from '@business-ai/core';
+import {
+  READINGS_KEPT,
+  readingDirectiveSchema,
+  readingLookup,
+  type ReadingDirective,
+  type ReadingOf,
+} from '../../reading-directive';
 import type { OrderCalcDeps } from './deps';
 import { loadProposal, saveProposal } from './state';
 
@@ -18,6 +25,8 @@ export const CLARIFICATION_MAX_CHARS = 300;
 
 const clarificationsSchema = z.object({
   items: z.array(z.string().min(1).max(CLARIFICATION_MAX_CHARS)).max(CLARIFICATIONS_MAX),
+  /** D19: проверенное чтение уточнений (ключ - текст уточнения); у старых записей поля нет. */
+  readings: z.record(z.string(), readingDirectiveSchema).optional(),
 });
 
 /** Привести текст к записи: пробелы схлопнуты, длина ограничена. */
@@ -39,6 +48,20 @@ export async function loadClarifications(
   return record?.items ?? [];
 }
 
+/** Чтение уточнений заявки по тексту уточнения; старые записи и уточнения без чтения - пусто. */
+export async function loadClarificationReadings(
+  deps: Pick<OrderCalcDeps, 'state'>,
+  requestId: string,
+): Promise<ReadingOf> {
+  const record = await readState(
+    deps.state,
+    REQUEST_CLARIFICATIONS_NAMESPACE,
+    requestId,
+    clarificationsSchema,
+  );
+  return readingLookup(record?.readings);
+}
+
 /** Итог добавления уточнения. */
 export interface ClarificationResult {
   /** Уточнение записано (false: пусто, повтор или в тексте персональные данные). */
@@ -55,8 +78,15 @@ export async function appendClarification(
   deps: Pick<OrderCalcDeps, 'state'>,
   requestId: string,
   text: string,
+  reading?: ReadingDirective,
 ): Promise<ClarificationResult> {
-  const own = await loadClarifications(deps, requestId);
+  const record = await readState(
+    deps.state,
+    REQUEST_CLARIFICATIONS_NAMESPACE,
+    requestId,
+    clarificationsSchema,
+  );
+  const own = record?.items ?? [];
   const clean = tidy(text);
   const lower = clean.toLowerCase();
   if (clean === '' || findExternalQueryRisks(clean).length > 0) {
@@ -64,7 +94,16 @@ export async function appendClarification(
   }
   if (own.some((item) => item.toLowerCase() === lower)) return { added: false, count: own.length };
   const items = [...own, clean].slice(-CLARIFICATIONS_MAX);
-  await writeState(deps.state, REQUEST_CLARIFICATIONS_NAMESPACE, requestId, { items });
+  // Чтение лежит рядом с текстом уточнения и живёт столько же; у вытесненных уточнений его нет.
+  const readings = Object.fromEntries(
+    [...Object.entries(record?.readings ?? {}), ...(reading === undefined ? [] : [[clean, reading]])]
+      .filter(([line]) => items.includes(line as string))
+      .slice(-READINGS_KEPT),
+  ) as Record<string, ReadingDirective>;
+  await writeState(deps.state, REQUEST_CLARIFICATIONS_NAMESPACE, requestId, {
+    items,
+    ...(Object.keys(readings).length === 0 ? {} : { readings }),
+  });
   return { added: true, count: items.length };
 }
 

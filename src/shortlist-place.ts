@@ -17,7 +17,7 @@ import {
   type RequestSupplyKindBasis,
 } from './kit/domain/request-supply-kind';
 import type { SupplierKind } from './kit/domain/supplier-card-full';
-import type { ShortlistEntry } from './kit/domain/shortlist';
+import { fileOriginRank, type ShortlistEntry } from './kit/domain/shortlist';
 import {
   cityMentions,
   parsePlaceRequest,
@@ -285,6 +285,8 @@ type PlaceEntry = EntryPlaceFacts & {
   accuracyGap?: number | undefined;
   definitionConfirmed?: boolean | undefined;
   goodsUnchecked?: boolean | undefined;
+  /** Файл-раздел без известного поставщика (R18): после города, вида и источника. */
+  fileOrigin?: ShortlistEntry['fileOrigin'] | undefined;
   kinds?: readonly SupplierKind[] | undefined;
   /** Ярус по цене и категории: у строк шорт-листа есть, у голых фактов места - нет. */
   sources?: ShortlistEntry['sources'] | undefined;
@@ -389,8 +391,8 @@ export function arrangeByRequiredPlace<T extends PlaceEntry>(
       // Вид решён словами сотрудника: сначала подошедшие и по виду, и по городу, затем вид,
       // затем город. Вид по умолчанию или от модели: город важнее вида.
       keys: kindSaidByEmployee(wish)
-        ? [conflict, STATUS_ORDER[verdict.status]]
-        : [STATUS_ORDER[verdict.status], conflict],
+        ? [conflict, STATUS_ORDER[verdict.status], fileOriginRank(entry)]
+        : [STATUS_ORDER[verdict.status], conflict, fileOriginRank(entry)],
       index,
     };
   });
@@ -563,6 +565,31 @@ export function noPlaceMatchText(where: string, othersShown: boolean): string {
   return othersShown
     ? `${head}: ниже поставщики из других мест, город каждого указан в строке.`
     : `${head}.`;
+}
+
+/** Первая строка ответа: в нужном городе есть только похожее, точного товара нет. */
+export function noExactPlaceText(where: string): string {
+  const head = `${where.charAt(0).toUpperCase()}${where.slice(1)} подходящих не нашли`;
+  return `${head}: ниже похожее, проверьте товар.`;
+}
+
+/** Строка, подтверждённая в городе (метка локации без пометки места). */
+type NotedEntry = PlaceEntry & { placeNote?: string | undefined };
+
+function localEntry(entry: NotedEntry): boolean {
+  return entry.locationGroup !== undefined && entry.placeNote === undefined;
+}
+
+/**
+ * Что сказать первой строкой о городе: `none` - подтверждённых в городе нет, `similar` - есть,
+ * но товар только похожий (полоса не выше точной категории), `exact` - точный товар в городе есть.
+ */
+export function placeVerdictLine(
+  entries: readonly NotedEntry[],
+): 'none' | 'similar' | 'exact' {
+  const local = entries.filter(localEntry);
+  if (local.length === 0) return 'none';
+  return local.some((entry) => goodsBandOf(entry) <= FIT_BANDS.exactCategory) ? 'exact' : 'similar';
 }
 
 /** Отказ сотрудника от готового складского (критерий `madeToOrderOnly`) хотя бы у одной позиции. */

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { amendCounterpartyContract } from '../../src/agents/documents/amend-counterparty-contract';
 import { handoffForReview } from '../../src/agents/documents/handoff-for-review';
 import { saveDocument } from '../../src/agents/documents/save-document';
@@ -9,6 +9,10 @@ import { sendSpecification, sendSpecificationFromFile } from '../../src/specific
 import type { AmendedContract, ContractAmender } from '../../src/kit/ports/contract-amender';
 import { SUPPLIER_ID, buildDocument } from '../agents/support';
 import { DOCX, buildFormsWorld, encode, type FormsWorld } from './document-forms-support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * Список «заполнено / осталось» на всех маршрутах (п.11): доходит без участия модели, а при

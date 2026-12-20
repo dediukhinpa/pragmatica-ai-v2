@@ -8,6 +8,7 @@ import { saveIntakeRequest } from '../../src/agents/order-calc/save-intake-reque
 import { supplyTextOf } from '../../src/agents/order-calc/shortlist-profiles';
 import { projectOnIncoming, projectStateBlock } from '../../src/chat-hooks';
 import { decideRequestSupplyKind } from '../../src/kit/domain/request-supply-kind';
+import { setIncomingReader } from '../../src/incoming-reading-model';
 import { clearPragmatikaRuntime, setPragmatikaRuntime } from '../../src/runtime';
 import type { PragmatikaRuntime } from '../../src/runtime';
 import { loadBoard } from '../../src/task-switch-state';
@@ -49,6 +50,8 @@ const STEP_4 =
 const STEP_5 = 'давай начнем с 1С';
 
 beforeEach(async () => {
+  // Диалог идёт по словарным правилам: читатель реплик другого файла здесь не нужен.
+  setIncomingReader(undefined);
   deps = await buildOrderDeps({ request: null });
   setPragmatikaRuntime({
     clock: deps.clock,

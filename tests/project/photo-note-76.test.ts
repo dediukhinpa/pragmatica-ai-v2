@@ -10,6 +10,10 @@ import {
   withSiteBudgetTools,
 } from '../../src/assembly/site-budget-guard';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** Число фото в итоге называет код из результатов подбора (бой site/2508: фото у 16 из 214). */
 

@@ -303,6 +303,8 @@ export interface DisputedCardsOfQuery {
     texts: readonly string[];
     /** Карточка подошла только по редкому определению (`CardFit.byDefinition`). */
     byDefinition?: true | undefined;
+    /** Есть сайт: карточка по определению ждёт подтверждения товара на нём (R13, D22). */
+    website?: string | undefined;
   }>;
 }
 
@@ -322,6 +324,7 @@ export async function rejectedCards(
   context: ToolContext,
   request: PurchaseRequest,
   queries: readonly DisputedCardsOfQuery[],
+  awaiting?: Set<string>[],
 ): Promise<Set<string>[]> {
   const result = queries.map(() => new Set<string>());
   // Карточки по определению, пока не получен ответ «подходит»: их вычёркивает `finish`.
@@ -330,7 +333,16 @@ export async function rejectedCards(
       new Set(cards.flatMap(({ cardId, byDefinition }) => (byDefinition === true ? [cardId] : []))),
   );
   const finish = (): Set<string>[] => {
-    unverified.forEach((ids, index) => ids.forEach((id) => result[index]?.add(id)));
+    unverified.forEach((ids, index) =>
+      ids.forEach((id) => {
+        // D22: карточка по определению с сайтом не вычёркивается, а ждёт проверки товара на сайте;
+        // вызывающий без места для ожидающих получает прежний результат.
+        const site = queries[index]?.cards.find((card) => card.cardId === id)?.website;
+        if (awaiting?.[index] !== undefined && site !== undefined && site.trim() !== '') {
+          awaiting[index].add(id);
+        } else result[index]?.add(id);
+      }),
+    );
     return result;
   };
   const checker = deps.cardFit;

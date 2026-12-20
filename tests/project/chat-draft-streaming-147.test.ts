@@ -45,6 +45,10 @@ import { PROJECT_EVENT_SEVERITY } from '../../src/event-severity';
 import { guardReplyLanguage } from '../../src/reply-language';
 import { resetTurnFileBufferForTests, turnFileChat } from '../../src/turn-file-buffer';
 import { nullDb, pragmatikaEnv } from './support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * patch-147, шаг 2: `CHAT_DRAFT_STREAMING`. При `false` у канала насоса чата нет `updateMessage`

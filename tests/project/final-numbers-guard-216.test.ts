@@ -24,6 +24,10 @@ import { transferredRows } from '../../src/assembly/site-failure-salvage';
 import { noteSend } from '../../src/assembly/site-budget-guard';
 import { buildTemplateWorld } from '../agents/site-template-support';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** Числа и причины итога переноса берёт код из книги (бой b5 стенда, дословная фраза). */
 

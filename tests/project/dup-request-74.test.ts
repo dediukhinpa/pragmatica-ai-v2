@@ -9,6 +9,10 @@ import {
   withToolCallNotes,
 } from '../../src/assembly/tool-summary-guard';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * Патч 74: тот же запрос на подбор второй раз - ответ «шорт-лист уже собран и показан выше» / «у

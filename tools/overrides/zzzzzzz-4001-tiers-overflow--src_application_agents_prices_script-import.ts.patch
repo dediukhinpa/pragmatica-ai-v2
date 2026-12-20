@@ -1,0 +1,11 @@
+--- src/application/agents/prices/script-import.ts
++++ src/application/agents/prices/script-import.ts
+@@ -274,7 +274,7 @@
+       : []),
+     ...((tiersDropped ?? 0) > 0
+       ? [`Тиражей больше ${MAX_PRICE_TIERS}: у позиций оставлены первые ${MAX_PRICE_TIERS}, ` +
+-        `отброшено тиражей: ${tiersDropped}.`]
++        `отброшено тиражей: ${tiersDropped} (их цены дописаны в описание позиции).`]
+       : []),
+     ...stockNotes,
+   ];

@@ -8,6 +8,14 @@ import { pragmatikaRuntime } from '../../src/runtime';
 import { SiteDigestSchemeV2 } from '../../src/supplier-digest-v2';
 import { employeeContext } from './supplier-discovery-support';
 import { buildPragmatika } from './support';
+import { setIncomingReader } from '../../src/incoming-reading-model';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
+
+// Сборка адаптеров ставит читателя реплик на весь процесс: следующим файлам он не нужен.
+afterAll(() => setIncomingReader(undefined));
 
 afterAll(removeTempDirs);
 

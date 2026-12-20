@@ -21,6 +21,10 @@ import {
   withShortlistReshow,
 } from '../../src/shortlist-reshow';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** patch-163: повторная просьба по тому же товару - сохранённый шорт-лист показывает код. */
 

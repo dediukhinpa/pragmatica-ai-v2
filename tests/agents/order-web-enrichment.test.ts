@@ -75,7 +75,11 @@ describe('searchWeb: запросы модели', () => {
     expect(out.status).toBe('ok');
     expect(planner.seen[0]?.fields).toEqual({ material: 'сталь А500С' });
     expect(planner.seen[0]?.items[0]?.name).toBe('Арматура');
-    expect(searched).toEqual(['арматура сталь А500С', 'арматура Центр']);
+    // К коротким запросам код добавляет смысловую опору (R8).
+    expect(searched).toEqual([
+      'арматура сталь А500С сувенирная продукция',
+      'арматура Центр сувенирная продукция',
+    ]);
   });
 
   test('все запросы модели небезопасны - запасной путь: названия позиций', async () => {

@@ -5,6 +5,7 @@ import {
   type KindMarkerFamily,
 } from './kit/domain/request-supply-kind';
 import type { WorkflowStateStaleScope, WorkflowStateStore } from '@business-ai/core';
+import { NO_READING, type ReadingOf } from './reading-directive';
 import { EMPLOYEE_TEXT_NAMESPACE } from './agents/documents/employee-messages';
 import { extractRequestCriteria } from './request-criteria';
 
@@ -183,8 +184,14 @@ export function makerAskForItem(
   itemName: string,
   allNames: readonly string[],
   messages: readonly string[],
+  readingOf: ReadingOf = NO_READING,
 ): boolean {
-  const objects = messages.flatMap(makerAskObjects);
+  // Вид запроса из проверенного чтения (поле maker), а не из слов реплики; нет чтения - правила.
+  const objects = messages.flatMap((message) => {
+    const read = readingOf(message);
+    if (read === undefined || read.fallback === true) return makerAskObjects(message);
+    return read.makerFor === undefined ? [] : [read.makerFor];
+  });
   if (objects.length === 0) return false;
   if (allNames.length <= 1) return true;
   const stems = stemsOf(itemName);
@@ -212,6 +219,7 @@ export function criteriaForItem(
   itemName: string,
   allNames: readonly string[],
   messages: readonly string[],
+  readingOf: ReadingOf = NO_READING,
 ): RequestCriteria | undefined {
   const stems = stemsOf(itemName);
   const pool = [...messages].reverse();
@@ -223,9 +231,11 @@ export function criteriaForItem(
   const message = named ?? lastRequest;
   if (message === undefined) {
     // Одна реплика без названия позиции - уточнение к заявке: общие признаки берутся из неё.
-    return messages.length === 1 ? requestWideCriteria(messages[0] ?? '') : undefined;
+    return messages.length === 1
+      ? requestWideCriteria(messages[0] ?? '', readingOf)
+      : undefined;
   }
-  if (allNames.length === 1) return extractRequestCriteria(message);
+  if (allNames.length === 1) return extractRequestCriteria(message, readingOf(message));
   const all = allNames.map(stemsOf);
   const mine = Math.max(0, allNames.indexOf(itemName));
   const parts: string[] = [];
@@ -237,7 +247,8 @@ export function criteriaForItem(
     }
   }
   const own = extractRequestCriteria(parts.join(' '));
-  const merged: RequestCriteria = { ...(own ?? {}), ...(requestWideCriteria(message) ?? {}) };
+  const wide = requestWideCriteria(message, readingOf);
+  const merged: RequestCriteria = { ...(own ?? {}), ...(wide ?? {}) };
   return Object.keys(merged).length === 0 ? undefined : merged;
 }
 
@@ -248,8 +259,8 @@ const REQUEST_WIDE_KEYS = ['city', 'cityOnly', 'webOnly', 'madeToOrderOnly'] as 
  * Признаки всей заявки из реплики: город и режимы поиска. Режим, снятый обратной просьбой,
  * приходит ключом без значения и затирает прежний при наложении уточнения.
  */
-function requestWideCriteria(message: string): RequestCriteria | undefined {
-  const whole = extractRequestCriteria(message);
+function requestWideCriteria(message: string, readingOf: ReadingOf): RequestCriteria | undefined {
+  const whole = extractRequestCriteria(message, readingOf(message));
   const wide: RequestCriteria = {};
   for (const key of REQUEST_WIDE_KEYS) {
     if (whole !== undefined && key in whole) Object.assign(wide, { [key]: whole[key] });

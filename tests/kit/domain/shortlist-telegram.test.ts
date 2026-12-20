@@ -290,13 +290,15 @@ describe('место канала в шорт-листе (решение вла�
     ...extra,
   });
 
+  // D17: источник - четвёртый ключ, при равной точности. Строка базы по умолчанию с такой же
+  // подтверждённой ценой, как у канала и интернета; без цены (`prices: undefined`) она
+  // «не проверенное» и стоит ниже подтверждённых (отдельный тест ниже).
   const baseOf = (count: number, extra: Partial<SupplierCandidate> = {}): SupplierCandidate[] =>
     Array.from({ length: count }, (_, i) => ({
       name: `База ${i}`,
       supplierId: `s${i}`,
       score: 0.1,
-      // Категория карточки называет предмет: полоса точности (D17) та же, что у строк с ценой.
-      categoryConfirmed: true as const,
+      prices: [PRICE],
       ...extra,
     }));
   const channels = (count: number): SupplierCandidate[] =>
@@ -317,6 +319,15 @@ describe('место канала в шорт-листе (решение вла�
   const repeat = (label: string, count: number): string[] =>
     Array.from({ length: count }, () => label);
 
+  test('точность выше источника: база без подтверждения ниже канала с точной ценой (D17)', () => {
+    const results = [
+      source('web', webs(1)),
+      source('telegram', channels(1)),
+      source('knowledge', baseOf(2, { prices: undefined })),
+    ];
+    expect(shown(results)).toEqual(['канал', 'веб', 'база', 'база']);
+  });
+
   test('база набрала все места: канала и интернета в списке нет, даже если они дешевле', () => {
     const base = baseOf(10, { prices: [{ ...PRICE, amount: 999 }] });
     const results = [
@@ -328,7 +339,7 @@ describe('место канала в шорт-листе (решение вла�
   });
 
   test('6 из базы, 3 из канала, остальное интернет: строго в этом порядке', () => {
-    // У базы цен нет, у канала и интернета точные и ниже: порядок источников всё равно прежний.
+    // У всех равная точная цена: при равной точности порядок источников прежний.
     const results = [
       source('web', webs(5)),
       source('telegram', channels(3)),
@@ -378,7 +389,7 @@ describe('место канала в шорт-листе (решение вла�
       name: 'Подсказка',
       reference: 'doc-1',
       score: 0.1,
-      categoryConfirmed: true,
+      prices: [PRICE],
     };
     const merged = mergeCandidates(
       [source('telegram', channels(5)), source('knowledge', [hint])],

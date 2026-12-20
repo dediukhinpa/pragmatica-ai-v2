@@ -9,6 +9,10 @@ import {
 } from '../../src/assembly/tool-summary-guard';
 import { DIGEST_OFF_REPLY, isServiceRequestText } from '../../src/agents/order-calc/digest-switch';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * Жалоба 15 (order/1952, 17.12 04:48): «Запомнить: не присылать утреннюю сводку» - бот ответил

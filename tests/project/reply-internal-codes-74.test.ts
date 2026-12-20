@@ -8,6 +8,10 @@ import {
 import { cleanReasoning } from '../../src/reply-internal-codes';
 import { rememberToolNames, resetToolNames } from '../../src/tool-name-scrub';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * .74: рассуждения модели, служебные коды, имена инструментов и полей не уходят сотруднику.

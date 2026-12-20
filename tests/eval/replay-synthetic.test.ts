@@ -1,4 +1,4 @@
-import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { loadCases } from '@business-ai/eval';
 import { DEFAULT_CASES_DIR, DEFAULT_RECORDINGS_DIR } from '../../eval/paths';
 import { readRecording } from '@business-ai/eval';
@@ -8,6 +8,7 @@ import { DictionaryPseudonymizer } from '@business-ai/eval';
 import { SCENARIOS, SYNTHETIC_MODELS } from '../../eval/synthetic/scenarios';
 import { recordSynthetic } from '../../eval/synthetic';
 import { ReplayGateway } from '@business-ai/eval';
+import { resetAssemblyGuards } from '../project/guards-reset';
 
 /** Тест перезаписывает все синтетические записи: на загруженном хосте дольше 5 с. */
 const SLOW_TEST_MS = 60_000;
@@ -33,6 +34,10 @@ const MODEL_B_FAILURES: Readonly<Record<string, readonly string[]>> = {
 
 const failedNames = (run: RunResult): string[] =>
   run.checks.filter((check) => !check.passed).map((check) => check.name);
+
+// Явное исходное состояние глобальных охран: файлы, собравшие проект с боевыми флагами раньше,
+// оставляют их включёнными на весь процесс и сдвигают запросы (токены) относительно записей.
+beforeAll(resetAssemblyGuards);
 
 describe('синтетические кейсы в режиме replay', () => {
   test('есть сценарий и запись под каждый кейс и алиас, минимум 8 кейсов', () => {

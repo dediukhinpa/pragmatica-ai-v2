@@ -1,0 +1,39 @@
+--- src/application/agents/prices/script-price-items.ts
++++ src/application/agents/prices/script-price-items.ts
+@@ -1,6 +1,6 @@
+ import { z } from 'zod';
+ import { MAX_PRICE_TIERS, PRICE_QUALIFIERS, PRICE_TIER_BASES, type PriceItem, type PriceTier } from '../../../domain/models';
+-import { emptyStockReport, parseStockCell, parseStockDate, sameDescription, sameStock, stockFieldsOf, stockOfNumber, stockToday, type StockReading, type StockReport } from '../../../domain/price-stock';
++import { emptyStockReport, extraTiersNote, parseStockCell, parseStockDate, sameDescription, sameStock, stockFieldsOf, stockOfNumber, stockToday, withExtraTiersNote, type StockReading, type StockReport } from '../../../domain/price-stock';
+ import { DEFAULT_PRICE_CURRENCY } from './deps';
+ 
+ /**
+@@ -83,8 +83,27 @@
+   }
+   const tiers: unknown = (value as { tiers?: unknown }).tiers;
+   if (!Array.isArray(tiers) || tiers.length <= MAX_PRICE_TIERS) return { value, dropped: 0 };
++  // R35: отброшенные тиражи не теряются, их цены дописываются в описание позиции.
++  const extra = tiers.slice(MAX_PRICE_TIERS).flatMap((tier: unknown) => {
++    const parsed = scriptTierSchema.safeParse(tier);
++    return parsed.success
++      ? [{ minQuantity: parsed.data.min_quantity, price: parsed.data.price }]
++      : [];
++  });
++  const fields = value as { currency?: unknown; tier_basis?: unknown; description?: unknown };
++  const currency =
++    typeof fields.currency === 'string' && CURRENCY_CODE.test(fields.currency)
++      ? fields.currency
++      : DEFAULT_PRICE_CURRENCY;
++  const basis = fields.tier_basis === 'order_sum' ? ('order_sum' as const) : undefined;
++  const own = typeof fields.description === 'string' ? fields.description : '';
++  const description = withExtraTiersNote(own, extraTiersNote(extra, currency, basis));
+   return {
+-    value: { ...value, tiers: tiers.slice(0, MAX_PRICE_TIERS) },
++    value: {
++      ...value,
++      tiers: tiers.slice(0, MAX_PRICE_TIERS),
++      ...(description === '' ? {} : { description }),
++    },
+     dropped: tiers.length - MAX_PRICE_TIERS,
+   };
+ }

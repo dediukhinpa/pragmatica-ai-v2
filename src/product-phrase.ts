@@ -783,6 +783,55 @@ function isNounFormOf(rest: string): boolean {
   );
 }
 
+/** Предлоги, после которых слово названия - дополнение к другому предмету («с лентой»). */
+const COMPLEMENT_PREPOSITIONS = new Set([
+  'с', 'со', 'на', 'в', 'во', 'из', 'без', 'под', 'для', 'по', 'от', 'к',
+]);
+/** Слово, написанное заглавными (не короче двух букв): название, а не предмет («ПИН»). */
+const CAPS_WORD = /^\p{Lu}{2,}$/u;
+/** Токены названия строки: кавычки и скобки, границы частей, слова. */
+const TITLE_TOKEN = /[«»"“”]|[:;]|[\p{L}\p{N}][\p{L}\p{N}-]*/gu;
+
+/**
+ * Слова названия строки, которые служат ДОПОЛНЕНИЕМ или названием, а не предметом: слово после
+ * предлога («с лентой», «на кольцах», «для бейджа»), в кавычках («Чайник "Шарм"»; скобки не
+ * берутся: «Огурец (подвес)» - предмет), заглавными среди обычных слов («Варежки ... ПИН»),
+ * если в той же части названия уже есть другой предмет. Часть названия начинается с его
+ * начала и после «:» или «;». Слово, у которого хотя бы одно вхождение - предмет, в результат
+ * не входит. Общее правило по роли слова, без списков слов и товаров.
+ */
+function complementWords(productName: string): Set<string> {
+  const complement = new Set<string>();
+  const subject = new Set<string>();
+  let quoted = false;
+  let earlier = 0;
+  let preposition = false;
+  for (const raw of productName.match(TITLE_TOKEN) ?? []) {
+    if (/^[«»"“”]$/u.test(raw)) {
+      // Прямая кавычка открывает и закрывает; парные - каждая своё.
+      quoted = raw === '"' ? !quoted : raw === '«' || raw === '“';
+      continue;
+    }
+    if (raw === ':' || raw === ';') {
+      earlier = 0;
+      preposition = false;
+      continue;
+    }
+    const word = wordsOf(raw).join(' ');
+    if (word === '' || /\d/u.test(word)) continue;
+    if (COMPLEMENT_PREPOSITIONS.has(word)) {
+      if (earlier > 0) preposition = true;
+      continue;
+    }
+    const named = CAPS_WORD.test(raw) && productName !== productName.toUpperCase();
+    const role = earlier > 0 && (preposition || quoted || named) ? complement : subject;
+    role.add(word);
+    if (Array.from(word).length >= 3) earlier += 1;
+  }
+  for (const word of subject) complement.delete(word);
+  return complement;
+}
+
 /**
  * Как слова строки прайса соотносятся с предметом позиции (заявка «подвесы», модель назвала
  * точными «Фонарь подвесной», «Подвеска на ёлку»). Сверяются словоформы существительного, а не
@@ -794,7 +843,11 @@ function isNounFormOf(rest: string): boolean {
  * Перечень предметов: `same`, если назван любой из них. Предмет не выделен
  * или общий («набор», «изделие») - `unrelated`: правило не применяется.
  */
-export function rowSubjectOf(position: string, productName: string): RowSubject {
+export function rowSubjectOf(
+  position: string,
+  productName: string,
+  byRole: boolean = true,
+): RowSubject {
   const phrase = productPhrase(position);
   if (phrase.generic) return { kind: 'unrelated' };
   const heads = headsOf(phrase).filter((stem) => Array.from(stem).length >= MIN_STEM);
@@ -807,11 +860,18 @@ export function rowSubjectOf(position: string, productName: string): RowSubject 
   if (all.some((word) => Array.from(word).length > FUSED_WORD_MIN)) return { kind: 'unrelated' };
   const compounds = compoundFirstParts(productName);
   const group = categoryGroupOf(position);
+  // Название сайта («Печать на кружках») роли слов не разбираются: это услуга для предмета.
+  const complements = byRole ? complementWords(productName) : new Set<string>();
   for (const word of all) {
     for (const stem of heads) {
       if (!word.startsWith(stem)) continue;
       const rest = word.slice(stem.length);
       if (isNounFormOf(rest)) {
+        // Слово - дополнение или название («с лентой», «Чайник "Шарм"»): предмет строки другой.
+        if (complements.has(word)) {
+          close ??= word;
+          continue;
+        }
         // «Фильтр-пакеты» при «пакеты»: впереди другое существительное - изделие другое. Своё
         // слово позиции или слово её товарной группы («брелок-обвес») предмета не меняет.
         const first = compounds.get(word);
@@ -871,4 +931,78 @@ export function withSubjectChecked<T extends SubjectGraded>(
     const reason = `близкое слово «${subject.word}», а не предмет заявки`;
     return [{ ...entry, grade: 'analog' as const, reason }];
   });
+}
+
+/**
+ * Строки позиции в порядке отправки модели: сначала те, где предмет позиции назван предметом
+ * строки (`same`), затем остальные; порядок внутри групп прежний. Предел названий и вызовов
+ * тратится на свои строки, а не на «с лентой» и названия коллекций (дефект 13, .82).
+ */
+export function sameRowsFirst<T extends { productName: string }>(
+  position: string,
+  rows: readonly T[],
+): T[] {
+  const own: T[] = [];
+  const rest: T[] = [];
+  for (const row of rows) {
+    (rowSubjectOf(position, row.productName).kind === 'same' ? own : rest).push(row);
+  }
+  return [...own, ...rest];
+}
+
+/**
+ * Словообразовательные суффиксы существительных: «подвеска», «чайник», «кружевница». Слово
+ * основы с таким суффиксом - обычное другое слово языка, а не придуманное название фирмы.
+ */
+const WORD_FORMING_SUFFIX =
+  /^(?:к|ок|ник|ниц|ец|иц|ств|ост|тел|щик|чик|н)?(?:а|у|ы|е|ой|ом|ов|ам|ами|ах|и|ей|ью|ь|ю|я)?$/u;
+/** Заглавная буква внутри слова: «МёдОпт». */
+const INNER_CAPITAL = /\p{Ll}\p{Lu}/u;
+/** Слово из кириллицы и латиницы вперемешку: «Брелокоff». */
+const MIXED_SCRIPT = /(?=.*\p{Script=Cyrillic})(?=.*\p{Script=Latin})/u;
+
+/**
+ * Название фирмы в заголовке сайта: слово начинается с основы предмета, но дальше идёт не
+ * окончание и не словообразовательный суффикс, а придуманный хвост («МёдОпт», «КружкаМаркет»,
+ * «Блокнотофф», «Кружкин», «Брелокоff»). Признак - заглавная внутри слова, смесь алфавитов или
+ * слово с заглавной буквы с таким хвостом. «Подвеска» при «подвес» и «Чайник» при «чай» -
+ * обычные слова: остаются близким предметом.
+ */
+function withoutBrandNames(position: string, title: string): string {
+  const stems = headsOf(productPhrase(position)).filter(
+    (stem) => Array.from(stem).length >= MIN_STEM,
+  );
+  if (stems.length === 0) return title;
+  return title.replace(/[\p{L}\p{N}][\p{L}\p{N}-]*/gu, (token) => {
+    const word = wordsOf(token).join('');
+    const brand = stems.some((stem) => {
+      if (!word.startsWith(stem)) return false;
+      const rest = word.slice(stem.length);
+      if (rest === '' || isNounFormOf(rest) || isAdjective(word)) return false;
+      const strong = INNER_CAPITAL.test(token) || MIXED_SCRIPT.test(token);
+      const capitalized = /^\p{Lu}/u.test(token) && !WORD_FORMING_SUFFIX.test(rest);
+      return strong || capitalized;
+    });
+    return brand ? ' ' : token;
+  });
+}
+
+/**
+ * Сверка заголовка сайта с предметом позиции (R9). Как `rowSubjectOf`, но слово-название фирмы
+ * («МёдОпт») чужим предметом не считается: сайт решает вердикт модели, подтверждение не
+ * снимается. Строки прайса и карточки идут через `rowSubjectOf` без этого послабления.
+ */
+export function titleSubjectOf(position: string, title: string): RowSubject {
+  return rowSubjectOf(position, withoutBrandNames(position, title), false);
+}
+
+/**
+ * Назван ли в позиции предмет, по которому строку можно сверить (`rowSubjectOf`): общий предмет
+ * («набор», «изделие») или позиция без предмета сверки не допускают, и «предмет не назван» про
+ * них не говорится.
+ */
+export function positionHasSubject(position: string): boolean {
+  const phrase = productPhrase(position);
+  if (phrase.generic) return false;
+  return headsOf(phrase).some((stem) => Array.from(stem).length >= MIN_STEM);
 }

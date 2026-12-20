@@ -13,7 +13,7 @@ import {
   type CandidateAccuracy,
 } from '../../request-criteria';
 import type { OrderCalcDeps } from './deps';
-import { loadClarifications } from './request-clarifications';
+import { loadClarificationReadings, loadClarifications } from './request-clarifications';
 
 /**
  * Критерии заявки с уточнениями сотрудника (ревью 18.12, п.7): «нет, не дороже 800 руб» после
@@ -54,14 +54,15 @@ export async function withClarifiedCriteria(
 ): Promise<PurchaseRequest> {
   const clarifications = await loadClarifications(deps, request.id);
   if (clarifications.length === 0) return request;
+  const readingOf = await loadClarificationReadings(deps, request.id);
   const names = request.items.map((item) => item.name);
   const items = request.items.map((item) => {
     let criteria = item.criteria;
     for (const text of clarifications) {
       const found =
         names.length === 1
-          ? extractRequestCriteria(text)
-          : criteriaForItem(item.name, names, [text]);
+          ? extractRequestCriteria(text, readingOf(text))
+          : criteriaForItem(item.name, names, [text], readingOf);
       // «нет, до 800» без валюты: бюджет уже есть у заявки, реплика - его уточнение. При
       // нескольких позициях: если реплика называет позицию - её; иначе позиция с бюджетом
       // (единственная или все, у кого он есть: «нет, до 800» к позиции без бюджета не относится).
@@ -117,6 +118,32 @@ function undeterminedAccuracy(
     if (widest.rank === ACCURACY_RANKS.conflict) return widest;
   }
   return { rank: ACCURACY_RANKS.unknown };
+}
+
+/**
+ * В позициях названы критерии самого товара (цвет, объём, бюджет, свойство). Город, «только
+ * в городе», «только в интернете», «только под заказ» критериями товара не считаются.
+ */
+function hasProductCriteria(request: PurchaseRequest): boolean {
+  return request.items.some((item) => {
+    const criteria = item.criteria;
+    return (
+      item.requirements !== undefined ||
+      (criteria?.colors?.length ?? 0) > 0 ||
+      (criteria?.volumesMl?.length ?? 0) > 0 ||
+      criteria?.maxPrice !== undefined
+    );
+  });
+}
+
+/**
+ * Точность по товару у кандидата без цены (D17, ключ 1): критериев товара в заявке нет - точная
+ * категория карточки тоже точное, и тонкий ключ равен «тому же товару», иначе город и вид не
+ * сработают; критерии есть, а у карточки они неизвестны - «неизвестно». Группу и случайное слово
+ * сюда не пускает полоса точности: она смотрит на ярус кандидата раньше этого ранга.
+ */
+function withoutPriceAccuracy(request: PurchaseRequest): CandidateAccuracy {
+  return { rank: hasProductCriteria(request) ? ACCURACY_RANKS.unknown : ACCURACY_RANKS.exact };
 }
 
 /** Цена кандидата в виде для оценки точности: товар, цена, ступени, признаки неточности. */
@@ -175,7 +202,7 @@ export function withAccuracy(
       .reduce<CandidateAccuracy | undefined>(
         (best, next) => (best === undefined ? next : betterAccuracy(best, next)),
         undefined,
-      ) ?? { rank: ACCURACY_RANKS.unknown };
+      ) ?? withoutPriceAccuracy(request);
     const place = city === undefined ? undefined : placeAccuracy(city, candidate);
     const rank = Math.max(byPrice.rank, place?.rank ?? ACCURACY_RANKS.exact);
     const gap = rank === byPrice.rank ? byPrice.gap : undefined;

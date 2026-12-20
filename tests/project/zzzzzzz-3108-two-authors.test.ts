@@ -31,6 +31,10 @@ async function say(userId: string, text: string): Promise<void> {
   );
 }
 
+function requestIdOf(request: { id: string }): string {
+  return request.id;
+}
+
 async function save(userId: string, names: string[]) {
   const ctx = createToolContext({
     threadId: THREAD,
@@ -81,5 +85,72 @@ describe('два автора в одном треде', () => {
     await say(AUTHOR_B, 'нужны ручки красные');
     const request = await save('user-c', ['ручки']);
     expect(request.items[0]?.criteria?.colors).toEqual(['красный']);
+  });
+});
+
+describe('уточнение идёт в заявку своего автора', () => {
+  test('А сделал заявку, потом Б; «нет, до 800» от А уходит в заявку А, не Б', async () => {
+    const { loadClarifications } = await import(
+      '../../src/agents/order-calc/request-clarifications'
+    );
+    await say(AUTHOR_A, 'нужны ручки зелёные');
+    const requestA = await save(AUTHOR_A, ['ручки']);
+    await say(AUTHOR_B, 'нужны блокноты в клетку');
+    const requestB = await save(AUTHOR_B, ['блокноты']);
+    await say(AUTHOR_A, 'нет, до 800');
+    const forA = await loadClarifications(deps, requestIdOf(requestA));
+    const forB = await loadClarifications(deps, requestIdOf(requestB));
+    expect(forA.join(' ')).toContain('до 800');
+    expect(forB.join(' ')).not.toContain('800');
+  });
+
+  test('у автора своей заявки нет: уточнение идёт в активную общую', async () => {
+    const { loadClarifications } = await import(
+      '../../src/agents/order-calc/request-clarifications'
+    );
+    await say(AUTHOR_B, 'нужны блокноты в клетку');
+    const requestB = await save(AUTHOR_B, ['блокноты']);
+    await say(AUTHOR_A, 'до 800');
+    const forB = await loadClarifications(deps, requestIdOf(requestB));
+    expect(forB.join(' ')).toContain('до 800');
+  });
+
+  test('личный чат: уточнение идёт в свою активную заявку, как раньше', async () => {
+    const { loadClarifications } = await import(
+      '../../src/agents/order-calc/request-clarifications'
+    );
+    await say(AUTHOR_A, 'нужны ручки зелёные');
+    const requestA = await save(AUTHOR_A, ['ручки']);
+    await say(AUTHOR_A, 'до 800');
+    const forA = await loadClarifications(deps, requestIdOf(requestA));
+    expect(forA.join(' ')).toContain('до 800');
+  });
+});
+
+describe('личный чат: возврат к прежней заявке и отложенная заявка', () => {
+  async function clarificationsOf(request: { id: string }): Promise<string> {
+    const { loadClarifications } = await import(
+      '../../src/agents/order-calc/request-clarifications'
+    );
+    return (await loadClarifications(deps, request.id)).join(' ');
+  }
+
+  test('вернулся к первой заявке: «нет, до 800» идёт в первую, не во вторую', async () => {
+    await say(AUTHOR_A, 'нужны ручки зелёные');
+    const first = await save(AUTHOR_A, ['ручки']);
+    await say(AUTHOR_A, 'нужны блокноты в клетку');
+    const second = await save(AUTHOR_A, ['блокноты']);
+    await say(AUTHOR_A, 'вернёмся к ручкам');
+    await say(AUTHOR_A, 'нет, до 800');
+    expect(await clarificationsOf(first)).toContain('до 800');
+    expect(await clarificationsOf(second)).not.toContain('800');
+  });
+
+  test('отложенная заявка не получает уточнений через запись автора', async () => {
+    await say(AUTHOR_A, 'нужны ручки зелёные');
+    const first = await save(AUTHOR_A, ['ручки']);
+    await say(AUTHOR_A, 'нужны блокноты в клетку');
+    await say(AUTHOR_A, 'до 800');
+    expect(await clarificationsOf(first)).not.toContain('800');
   });
 });

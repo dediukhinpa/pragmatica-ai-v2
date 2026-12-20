@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import {
   MemoryBotFileRegistry,
   MemoryIntakeStore,
@@ -17,6 +17,10 @@ import {
   decideSiteTurn,
 } from '../../src/site-files-first';
 import { RecordingChannel, buildPump, messageEvent, recordingRuntime } from './chat-support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** Файлы без задания в боте сайта (.70): вопрос кодом, один запуск на текст со всеми файлами. */
 

@@ -9,6 +9,7 @@
  * - `webOnly`: искать только в интернете; снимает просьба искать в базе или в базе и интернете.
  * Просто названный город («найди ... в Екатеринбурге») режим города НЕ включает.
  */
+import type { ReadingDirective } from './reading-directive';
 import { parsePlaceRequest } from './ru-places';
 
 /** Что делает реплика с режимом: включает, снимает или не трогает (`undefined`). */
@@ -205,6 +206,9 @@ const BASE_WORD =
 /** Вежливая просьба в будущем времени: «посмотришь», «поищешь», «проверишь», «найдёшь». */
 const POLITE_FUTURE = /^(?:по|про|на|вы|при)\p{L}{3,}(?:ишь|ешь|ете|ите)$/u;
 
+/** Слова-ответы в начале части: «нет», «нету». */
+const ANSWER_PARTICLE = /^(?:нет|нету)$/u;
+
 /** Что сказано об источниках в одной части фразы. */
 interface ClauseSources {
   web: boolean;
@@ -221,11 +225,15 @@ function clausesOf(text: string): ClauseSources[] {
     .filter((part) => part !== '')
     .map((part) => {
       const words = part.split(' ');
+      const cue = words.some((word) => REQUEST_CUE.test(word) || POLITE_FUTURE.test(word));
+      // «Нет ищи в интернете» (без запятой): первое «нет» - ответ на прежний вопрос, а не
+      // отрицание источника, если в той же части есть просьба.
+      const rest = cue && ANSWER_PARTICLE.test(words[0] ?? '') ? words.slice(1) : words;
       return {
         web: webNamed(words),
         base: BASE_WORD.test(part) || BASE_SOURCE.test(part) || ONE_C.test(part),
-        negated: words.some((word) => NEGATION_WORD.test(word)),
-        cue: words.some((word) => REQUEST_CUE.test(word) || POLITE_FUTURE.test(word)),
+        negated: rest.some((word) => NEGATION_WORD.test(word)),
+        cue,
       };
     });
 }
@@ -291,6 +299,23 @@ function madeToOrderMode(norm: string, text: string): ModeChange {
   return result;
 }
 
+/** Изготовление названо прямо: «под заказ», «на заказ», «индивидуальный пошив/изготовление». */
+const ONLY_MADE = new RegExp(
+  String.raw`(?<!\p{L})(?:(?:под|на)\s+заказ|индивидуальн\p{L}*\s+` +
+    String.raw`(?:пошив|изготовлен|производств|заказ))(?!\p{L})`,
+  'u',
+);
+
+/**
+ * След отказа от готового в реплике: отказ рядом со словом «готовое» (правила `madeToOrderMode`)
+ * или прямое «под заказ», «индивидуальный пошив». Просьба найти производителя следом не
+ * считается: это вид поставщика (порядок, а не отсев).
+ */
+export function hasMadeToOrderTrace(text: string): boolean {
+  const norm = normalized(text);
+  return madeToOrderMode(norm, text) === 'set' || ONLY_MADE.test(norm);
+}
+
 /** Просьба искать в базе или в «1С»: база названа в части без отрицания, не вопрос «зачем». */
 function baseRequested(norm: string, text: string): boolean {
   if (!clausesOf(text).some((clause) => clause.base && !clause.negated)) return false;
@@ -303,9 +328,59 @@ function baseRequested(norm: string, text: string): boolean {
  * Режимы поиска из реплики. `cityNamed` - справочник нашёл в реплике город (решает вызывающий:
  * так модуль не зависит от разбора критериев). Пустой результат - режимы не названы.
  */
-export function searchModeOf(text: string, cityNamed: boolean): SearchMode {
+export function searchModeOf(
+  text: string,
+  cityNamed: boolean,
+  directive?: ReadingDirective,
+): SearchMode {
   const norm = normalized(text);
   if (norm === '') return {};
+  // D19: реплику прочитала модель, ответ проверен кодом: слова правил здесь не решают.
+  if (directive?.inert === true) return {};
+  if (directive !== undefined && directive.fallback !== true) {
+    return modeFromDirective(directive, text);
+  }
+  const rules = modeByRules(text, norm, cityNamed);
+  return directive?.fallback === true ? cautiousMode(rules, text) : rules;
+}
+
+/**
+ * Запасной путь (модель не ответила): меняется не больше одного режима, и только в реплике без
+ * вопроса; несколько режимов сразу или вопрос - неоднозначно, всё остаётся как было.
+ */
+function cautiousMode(rules: SearchMode, text: string): SearchMode {
+  const changed = [rules.cityOnly, rules.webOnly, rules.madeToOrderOnly, rules.base].filter(
+    (value) => value !== undefined,
+  ).length;
+  if (changed <= 1 && !text.includes('?')) return rules;
+  return ONE_C.test(text) ? { oneC: true } : {};
+}
+
+/** Режимы по словарным правилам, без чтения моделью. */
+export function rulesModeOf(text: string, cityNamed: boolean): SearchMode {
+  return modeByRules(text, normalized(text), cityNamed);
+}
+
+/**
+ * След отказа от других мест или исключительности в реплике: противопоставление («а мне
+ * нужно», «только», «именно»), отказ рядом со словами «другие регионы» или слово
+ * исключительности перед городом. Просто названный город следом не считается.
+ */
+export function hasCityOnlyTrace(text: string): boolean {
+  const norm = normalized(text);
+  return (
+    CONTRAST.test(norm) ||
+    (OTHER_PLACES.test(norm) && REFUSAL.test(norm)) ||
+    exclusiveCityIn(text) !== undefined
+  );
+}
+
+/** Есть отказ («не надо», «без», «кроме»): названный рядом город может быть исключённым. */
+export function hasRefusal(text: string): boolean {
+  return REFUSAL.test(normalized(text));
+}
+
+function modeByRules(text: string, norm: string, cityNamed: boolean): SearchMode {
   const city = cityMode(text, norm, cityNamed);
   const web = webMode(norm, text);
   const made = madeToOrderMode(norm, text);
@@ -317,6 +392,30 @@ export function searchModeOf(text: string, cityNamed: boolean): SearchMode {
     ...(web === undefined ? {} : { webOnly: web }),
     ...(made === undefined ? {} : { madeToOrderOnly: made }),
     ...(base ? { base: 'set' as const } : {}),
+    ...(ONE_C.test(text) ? { oneC: true as const } : {}),
+  };
+}
+
+/** Подпись города справочника из пометки; не распознан - `undefined`. */
+export function placeLabelOf(place: string | undefined): string | undefined {
+  if (place === undefined) return undefined;
+  const parsed = parsePlaceRequest(place);
+  return parsed.kind === 'target' && parsed.target.cities.length > 0
+    ? parsed.target.label
+    : undefined;
+}
+
+/** Режимы из проверенной пометки реплики. */
+function modeFromDirective(directive: ReadingDirective, text: string): SearchMode {
+  const exclusiveCity = placeLabelOf(directive.place);
+  return {
+    ...(directive.cityOnly === undefined ? {} : { cityOnly: directive.cityOnly }),
+    ...(exclusiveCity === undefined ? {} : { exclusiveCity }),
+    ...(directive.web === undefined ? {} : { webOnly: directive.web }),
+    ...(directive.madeToOrderOnly === undefined
+      ? {}
+      : { madeToOrderOnly: directive.madeToOrderOnly }),
+    ...(directive.base === 'set' ? { base: 'set' as const } : {}),
     ...(ONE_C.test(text) ? { oneC: true as const } : {}),
   };
 }

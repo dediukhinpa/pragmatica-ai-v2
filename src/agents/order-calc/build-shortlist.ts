@@ -41,7 +41,11 @@ import {
   withWebSiteCards,
 } from '../../channel-cards';
 import { assertOrderOwner } from './order-access';
-import { loadClarifications, loadRejectedSuppliers } from './request-clarifications';
+import {
+  loadClarificationReadings,
+  loadClarifications,
+  loadRejectedSuppliers,
+} from './request-clarifications';
 import { wordInLastReply } from '../../reply-grounding';
 import { sourceFromClarifications } from './supplier-source-intent';
 import { orderShortlistPool, webShownCount } from './shortlist-compare';
@@ -65,11 +69,19 @@ import {
 import { withShortlistReasons } from '../../kit/domain/shortlist-reason';
 import { isContractSelection } from './shortlist-message';
 import {
+  cityOnlyOf,
+  madeToOrderOnlyOf,
   placeArranged,
   placeCheckOf,
   shortlistPlaceOf,
+  splitByMadeToOrder,
+  splitByRequiredCity,
   type PlaceCheck,
+  type PlaceRequestSource,
+  type RequiredPlace,
 } from '../../shortlist-place';
+import type { ShortlistEntry } from '../../kit/domain/shortlist';
+import type { SupplierKind } from '../../kit/domain/supplier-card-full';
 
 interface BuildShortlistInput {
   requestId: string;
@@ -155,6 +167,15 @@ interface BuildShortlistOutput {
   namedSuppliers?: NamedSupplierOutcome[] | undefined;
   /** Место названо: сколько показанных подтверждено в нём; нет поля - место не проверялось. */
   placeCheck?: PlaceCheck | undefined;
+  /** Отказ от других регионов: сколько скрыто (другой город; город или товар не подтверждены). */
+  hiddenOther?: number | undefined;
+  hiddenUnknown?: number | undefined;
+  /** Отказ от готового: сколько складских скрыто. */
+  hiddenReady?: number | undefined;
+  /** Поиск в интернете отверг все сайты: сказать «в интернете подходящих не нашли». */
+  webAllRejected?: true | undefined;
+  /** Проверка найденных сайтов не сработала: сказать «повторите запрос». */
+  webCheckFailed?: true | undefined;
 }
 
 /** Правка карточки по найденному в интернете (форма входа `prepareSupplierCardEdit`). */
@@ -355,6 +376,11 @@ export const buildShortlist = defineTool<
       }),
     ),
     warnings: z.array(z.string()).optional(),
+    hiddenOther: z.number().int().nonnegative().optional(),
+    hiddenUnknown: z.number().int().nonnegative().optional(),
+    hiddenReady: z.number().int().nonnegative().optional(),
+    webAllRejected: z.literal(true).optional(),
+    webCheckFailed: z.literal(true).optional(),
     placeCheck: z
       .object({
         where: z.string(),
@@ -384,13 +410,16 @@ export const buildShortlist = defineTool<
     // источник должны учитывать новые слова (жалоба order/60). Источник, названный словами
     // («из Битрикса» - наша база), берёт код; явный `source` от модели главнее.
     const clarifications = await loadClarifications(deps, input.requestId);
+    const clarificationReadings = await loadClarificationReadings(deps, input.requestId);
     const stored = await deps.requests.get(input.requestId);
     const request = stored === null ? null : await withClarifiedCriteria(deps, stored);
     // R6: «ищи через интернет» - поле заявки `criteria.webOnly`: база и канал не берутся, в
     // списке только находки интернета. Явный `source` от модели главнее.
     const onlySource =
       input.source ??
-      (requestAsksWebOnly(request) ? 'web' : sourceFromClarifications(clarifications));
+      (requestAsksWebOnly(request)
+        ? 'web'
+        : sourceFromClarifications(clarifications, clarificationReadings));
     const { statuses, results: found } = await sourceStatuses(
       deps,
       input.requestId,
@@ -456,11 +485,37 @@ export const buildShortlist = defineTool<
                 ),
             ),
           }));
+    // Названные сотрудником поставщики - первыми и вне лимита: выбрать можно только из
+    // шорт-листа, а ранжирование оставляло дешёвых и вытесняло названного (бой 29.10).
+    // Порядок и состав остальных не меняются, только убирается повтор названного.
+    const namedNames = (input.namedSuppliers ?? []).map((name) =>
+      name.slice(0, NAMED_SUPPLIER_MAX_LENGTH).trim(),
+    );
+    const warnings = [
+      ...(namedNames.some((name, index) => name !== input.namedSuppliers?.[index])
+        ? [`название поставщика длиннее ${NAMED_SUPPLIER_MAX_LENGTH} знаков обрезано: проверьте`]
+        : []),
+      ...(scoped === undefined ? [] : [scoped.note]),
+    ];
+    const named =
+      namedNames.length === 0
+        ? undefined
+        : await namedSupplierEntries(
+            deps,
+            namedNames,
+            results,
+            request?.items.map((item) => item.name) ?? [],
+          );
+    const namedIds = new Set((named?.entries ?? []).map((entry) => entry.supplierId));
+    // Фильтры по отказам сотрудника (R16, R29): один общий шаг до сортировки и отсечения по
+    // пределу. Названные сотрудником поставщики не режутся.
+    const refusals = await refusalScreenOf(deps, request, place.required, allowed, namedIds);
     const merged = mergeCandidates(allowed, {
       limit: input.limit,
       locations,
       externalId,
       sharedSiteDomains: siteCards.sharedDomains,
+      screen: refusals.screen,
     });
     // Вид запроса решает код (решение 08.12.2026); виды поставщиков пула читаются до отбора,
     // чтобы места шорт-листа доставались нужному виду, а не только показ шёл по виду.
@@ -470,6 +525,7 @@ export const buildShortlist = defineTool<
         request,
         completeness?.source === 'code_guess' ? null : completeness,
         clarifications,
+        clarifications.some((text) => clarificationReadings(text)?.makerFor !== undefined),
       ),
       input.supplyKindHint,
     );
@@ -503,28 +559,6 @@ export const buildShortlist = defineTool<
               supplyKind: supplyKind.kind,
             },
           );
-    // Названные сотрудником поставщики - первыми и вне лимита: выбрать можно только из
-    // шорт-листа, а ранжирование оставляло дешёвых и вытесняло названного (бой 29.10).
-    // Порядок и состав остальных не меняются, только убирается повтор названного.
-    const namedNames = (input.namedSuppliers ?? []).map((name) =>
-      name.slice(0, NAMED_SUPPLIER_MAX_LENGTH).trim(),
-    );
-    const warnings = [
-      ...(namedNames.some((name, index) => name !== input.namedSuppliers?.[index])
-        ? [`название поставщика длиннее ${NAMED_SUPPLIER_MAX_LENGTH} знаков обрезано: проверьте`]
-        : []),
-      ...(scoped === undefined ? [] : [scoped.note]),
-    ];
-    const named =
-      namedNames.length === 0
-        ? undefined
-        : await namedSupplierEntries(
-            deps,
-            namedNames,
-            results,
-            request?.items.map((item) => item.name) ?? [],
-          );
-    const namedIds = new Set((named?.entries ?? []).map((entry) => entry.supplierId));
     const ranked = (ordered?.entries ?? merged.entries).filter(
       (entry) => !namedIds.has(entry.supplierId),
     );
@@ -633,6 +667,14 @@ export const buildShortlist = defineTool<
         : { compared: ordered.compared, orderMethod: ordered.method }),
       supplyKind,
       ...(place.required === undefined ? {} : { placeWhere: place.required.target.where }),
+      ...hiddenFieldsOf(refusals, merged.hidden),
+      // Поиск ставит признак в результат веба: модель отвергла все сайты, повтор не помог.
+      ...(found.some((result) => result.source === 'web' && result.webAllRejected === true)
+        ? { webAllRejected: true as const }
+        : {}),
+      ...(found.some((result) => result.source === 'web' && result.webCheckFailed === true)
+        ? { webCheckFailed: true as const }
+        : {}),
       ...(rejectedList.length === 0
         ? {}
         : {
@@ -671,6 +713,12 @@ export const buildShortlist = defineTool<
       ...(named === undefined ? {} : { namedSuppliers: named.outcomes }),
       ...(warnings.length === 0 ? {} : { warnings }),
       ...placeCheckOf(proposal.entries, place.required),
+      // Скрытое фильтрами по отказам и честная первая строка пустого ответа (R16, R29).
+      ...(proposal.hiddenOther === undefined ? {} : { hiddenOther: proposal.hiddenOther }),
+      ...(proposal.hiddenUnknown === undefined ? {} : { hiddenUnknown: proposal.hiddenUnknown }),
+      ...(proposal.hiddenReady === undefined ? {} : { hiddenReady: proposal.hiddenReady }),
+      ...(proposal.webAllRejected === true ? { webAllRejected: true as const } : {}),
+      ...(proposal.webCheckFailed === true ? { webCheckFailed: true as const } : {}),
       ...onlySourceFields(deps, onlySource, statuses),
     };
   },
@@ -753,6 +801,94 @@ async function keepBitrixCandidates(
   return {
     results: kept,
     note: `Только из Битрикса: оставлено кандидатов ${after} из ${before}.`,
+  };
+}
+
+/** Причины скрытия строки фильтром по отказам сотрудника (ключи `hidden` слияния). */
+const HIDDEN_OTHER = 'other';
+const HIDDEN_UNKNOWN = 'unknown';
+const HIDDEN_READY = 'ready';
+
+/** Фильтр по отказам сотрудника и признаки действующих отказов. */
+export interface RefusalScreen {
+  screen: ((entry: ShortlistEntry) => string | undefined) | undefined;
+  /** Действует отказ от других регионов (место известно коду). */
+  cityOnly: boolean;
+  /** Действует отказ от готового складского. */
+  madeToOrderOnly: boolean;
+}
+
+/** Виды поставщиков кандидатов по карточкам базы (только для отказа от готового). */
+async function candidateKindsOf(
+  deps: OrderCalcDeps,
+  results: readonly SourceResult[],
+): Promise<Map<string, SupplierKind[]>> {
+  const ids = new Set(
+    results.flatMap((result) => result.candidates.map((candidate) => candidate.supplierId)),
+  );
+  const stubs = [...ids]
+    .filter((id): id is string => id !== undefined)
+    .map((supplierId) => ({
+      supplierId,
+      name: supplierId,
+      sources: ['knowledge' as const],
+      score: 0,
+      references: [],
+    }));
+  const withKinds = await withPoolKinds(deps, stubs);
+  return new Map(withKinds.map((entry) => [entry.supplierId, entry.kinds ?? []]));
+}
+
+/**
+ * Общий шаг «фильтры по отказам сотрудника» (R16, R29): строка скрывается, если отказ от других
+ * регионов и город не подтверждён, либо отказ от готового и вид известен только как склад.
+ * Один поставщик считается один раз (город проверяется первым). Поставщики из `exempt`
+ * (названные сотрудником) не режутся. Зовётся и первой выдачей, и страницами «ещё».
+ */
+export async function refusalScreenOf(
+  deps: OrderCalcDeps,
+  request: PlaceRequestSource | null | undefined,
+  required: RequiredPlace | undefined,
+  results: readonly SourceResult[],
+  exempt: ReadonlySet<string>,
+): Promise<RefusalScreen> {
+  const cityRequired = cityOnlyOf(request) ? required : undefined;
+  const madeToOrderOnly = madeToOrderOnlyOf(request);
+  if (cityRequired === undefined && !madeToOrderOnly) {
+    return { screen: undefined, cityOnly: false, madeToOrderOnly: false };
+  }
+  const kinds = madeToOrderOnly
+    ? await candidateKindsOf(deps, results)
+    : new Map<string, SupplierKind[]>();
+  const screen = (entry: ShortlistEntry): string | undefined => {
+    if (exempt.has(entry.supplierId)) return undefined;
+    if (cityRequired !== undefined) {
+      const split = splitByRequiredCity([entry], cityRequired);
+      if (split.other.length > 0) return HIDDEN_OTHER;
+      if (split.unknown.length > 0) return HIDDEN_UNKNOWN;
+    }
+    if (madeToOrderOnly) {
+      const sorted = splitByMadeToOrder([{ kinds: kinds.get(entry.supplierId) }]);
+      if (sorted.removed.length > 0) return HIDDEN_READY;
+    }
+    return undefined;
+  };
+  return { screen, cityOnly: cityRequired !== undefined, madeToOrderOnly };
+}
+
+/** Поля шорт-листа о скрытом фильтрами: поле есть, если соответствующий отказ действовал. */
+export function hiddenFieldsOf(
+  refusals: Pick<RefusalScreen, 'cityOnly' | 'madeToOrderOnly'>,
+  hidden: Record<string, number> | undefined,
+): Pick<ShortlistProposal, 'hiddenOther' | 'hiddenUnknown' | 'hiddenReady'> {
+  return {
+    ...(refusals.cityOnly
+      ? {
+          hiddenOther: hidden?.[HIDDEN_OTHER] ?? 0,
+          hiddenUnknown: hidden?.[HIDDEN_UNKNOWN] ?? 0,
+        }
+      : {}),
+    ...(refusals.madeToOrderOnly ? { hiddenReady: hidden?.[HIDDEN_READY] ?? 0 } : {}),
   };
 }
 

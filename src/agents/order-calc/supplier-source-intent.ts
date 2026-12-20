@@ -30,13 +30,20 @@ export function sourceNamedIn(text: string): NamedSource | undefined {
   return found.size === 1 ? [...found][0] : undefined;
 }
 
-/** Источник по последнему уточнению, в котором он назван (позднее уточнение главнее). */
+/**
+ * Источник по последнему уточнению, в котором он назван (позднее уточнение главнее). D26: позднее
+ * уточнение, чьё чтение сняло режим источника (полная новая формулировка без источника), обрывает
+ * поиск: прежнее «ищи через интернет» больше не действует.
+ */
 export function sourceFromClarifications(
   clarifications: readonly string[],
+  readingOf?: (message: string) => { web?: string; base?: string } | undefined,
 ): NamedSource | undefined {
   for (const text of [...clarifications].reverse()) {
     const source = sourceNamedIn(text);
     if (source !== undefined) return source;
+    const reading = readingOf?.(text);
+    if (reading?.web === 'release' || reading?.base === 'release') return undefined;
   }
   return undefined;
 }

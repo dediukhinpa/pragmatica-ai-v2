@@ -66,6 +66,7 @@ import {
 import { openMailProposalBlock } from './agents/suppliers/mail-proposal-store';
 import { SUPPLIER_HELP_TEXT } from './agents/suppliers/prompt';
 import { retiredPriceJumpButton } from './kit/app/chat-pump.owned';
+import { directiveOfRead, readIncoming } from './incoming-reading-flow';
 import { pragmatikaRuntime, type PragmatikaRuntime } from './runtime';
 import {
   DISCOVERY_FORCE_BLOCK_ID,
@@ -566,6 +567,25 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
   // записи хука (признаки реплики нужны маршрутам независимо): ошибка отдаётся в конце, чтобы
   // платформа записала chat_hook_failed.
   let wordsError: unknown;
+  // D19: смысл реплики читает модель ДО записи слов и смены задачи; нет ответа - запасной путь.
+  const read =
+    services.agentId === ORDER_CALC_AGENT_ID && event.userId !== ''
+      ? await readIncoming(
+          services.state,
+          pragmatikaRuntime()?.orderCalc,
+          event.threadId,
+          event.text,
+          pragmatikaRuntime()?.clock.now() ?? new Date(),
+          services.log,
+          event.userId,
+        )
+      : { fallback: false };
+  const reading = read.reading;
+  // Слова сотрудника пишутся дословно; чтение лежит отдельно (реестр и запись рядом) и не
+  // выдаётся за слова. Сбой записи чтения не мешает остальным записям хука.
+  const wordsText = event.text;
+  // Чтение пишется полем той же записи, что и слова (`reading`): общего состояния нет.
+  const directive = directiveOfRead(read);
   const noteWords =
     (services.agentId === DOCUMENTS_AGENT_ID || services.agentId === ORDER_CALC_AGENT_ID) &&
     event.userId !== '';
@@ -573,14 +593,17 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
     try {
       // Время реплики нужно, чтобы подпись более раннего хода с файлом не встала после неё.
       const at = pragmatikaRuntime()?.clock.now() ?? new Date();
-      await noteEmployeeMessage(services.state, event.threadId, event.text, { at });
+      await noteEmployeeMessage(services.state, event.threadId, wordsText, {
+        at,
+        ...(directive === undefined ? {} : { reading: directive }),
+      });
       // R37: те же слова отдельно по автору, чтобы заявка автора не брала слова другого.
       if (services.agentId === ORDER_CALC_AGENT_ID) {
         await noteEmployeeMessage(
           services.state,
           authorTextKey(event.threadId, event.userId),
-          event.text,
-          { at },
+          wordsText,
+          { at, ...(directive === undefined ? {} : { reading: directive }) },
         );
       }
     } catch (error) {
@@ -597,6 +620,8 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
     event.threadId,
     event.text,
     switchNow,
+    event.userId,
+    reading,
   ).catch(() => null);
   // .82 (R5, R6): уточнение без нового предмета меняет текущую заявку, ход - сразу новый подбор.
   if (services.agentId === ORDER_CALC_AGENT_ID) {
@@ -607,6 +632,9 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
       event.text,
       switchOutcome,
       switchNow,
+      event.userId,
+      reading,
+      directive,
     ).catch(() => undefined);
   }
   if (services.agentId === ORDER_CALC_AGENT_ID) {

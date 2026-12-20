@@ -8,6 +8,7 @@ import {
   webFieldsOfEntry,
   type ShortlistEntry,
 } from './shortlist';
+import { PRECISION_BANDS, precisionBandOf } from './shortlist-compare';
 import { webDetailsOfKind } from './shortlist-web-details';
 import { WEB_FILL_NOTE } from './supplier-card';
 import { withWebNote } from './supplier-enrichment';
@@ -282,10 +283,14 @@ function cheapestOf(entries: readonly ShortlistEntry[]): ShortlistEntry | undefi
 function newestOf(entries: readonly ShortlistEntry[]): ShortlistEntry | undefined {
   const priced = entries.filter((entry) => pricedSamples(entry).length > 0);
   const dated = priced.flatMap((entry) => {
-    const date = freshest(shownSamples(pricedSamples(entry)))?.priceDate;
+    const latest = freshest(shownSamples(pricedSamples(entry)));
+    const date = latest?.priceDate;
     return date === undefined ? [] : [{ entry, value: date.slice(0, 'YYYY-MM-DD'.length) }];
   });
-  return dated.length === priced.length ? strictBest(dated, (a, b) => a > b) : undefined;
+  const best = dated.length === priced.length ? strictBest(dated, (a, b) => a > b) : undefined;
+  // «Самый свежий» не говорится о прайсе, который в той же строке назван старше года.
+  const latest = best === undefined ? undefined : freshest(shownSamples(pricedSamples(best)));
+  return latest?.priceStale === true ? undefined : best;
 }
 
 function peersOf(entries: readonly ShortlistEntry[], contractSelection: boolean): Peers {
@@ -301,6 +306,33 @@ function peersOf(entries: readonly ShortlistEntry[], contractSelection: boolean)
     onlyContract: only('contract'),
     onlyBranding: only('branding'),
   };
+}
+
+/** Товар найден на сайте самого поставщика (D22): причина и ссылка. */
+function siteProofFact(entry: ShortlistEntry): string | undefined {
+  if (entry.siteProof !== 'exact' && entry.siteProof !== 'similar') return undefined;
+  const text =
+    entry.siteProof === 'exact'
+      ? 'товар есть на сайте поставщика'
+      : 'на сайте поставщика есть похожий товар';
+  return entry.website === undefined ? text : `${text} (${entry.website})`;
+}
+
+/** Подпись полосы точности (D17): место строки в списке объяснено её же причиной (R33). */
+export const REASON_CRITERIA_DIFFER = 'по части критериев заявки расходится';
+// Цену это не оспаривает: речь о критериях заявки, которых в строке прайса нет.
+export const REASON_CRITERIA_UNCHECKED = 'часть критериев заявки в прайсе не указана';
+
+/**
+ * Поставщик с критериями запроса, но не в первой полосе точности: причина называет, почему он
+ * ниже. Без оценки по критериям (критериев в запросе нет) подписи нет.
+ */
+function bandFact(entry: ShortlistEntry): string | undefined {
+  if (entry.accuracy === undefined && entry.accuracyByGoods === undefined) return undefined;
+  if (entry.goodsUnchecked === true) return undefined;
+  const band = precisionBandOf(entry);
+  if (band === PRECISION_BANDS.similar) return REASON_CRITERIA_DIFFER;
+  return band === PRECISION_BANDS.unchecked ? REASON_CRITERIA_UNCHECKED : undefined;
 }
 
 /** Факты строки: первый - главный (совпадение), дальше - что ещё интересно под запрос. */
@@ -322,6 +354,8 @@ function factsOf(
     : undefined;
   return [
     mainFact(entry, singlePosition, contractSelection),
+    siteProofFact(entry),
+    bandFact(entry),
     peers.cheapest === entry ? 'самая низкая цена среди этих поставщиков' : undefined,
     peers.newest === entry ? 'самый свежий прайс среди этих поставщиков' : undefined,
     contract,

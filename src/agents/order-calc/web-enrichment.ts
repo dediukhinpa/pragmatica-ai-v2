@@ -23,6 +23,7 @@ import {
   mapPool,
   runAuditedWebSearch,
 } from '@business-ai/core';
+import { ADJECTIVE_SUBJECT_MARK, positionHasSubject, rowSubjectOf } from '../../product-phrase';
 import { loadCompleteness } from './state';
 import type { OrderCalcDeps, WebEnrichBudget } from './deps';
 import { pageFactsCoverKeyFields, readCandidatePageTexts } from './web-page-facts';
@@ -167,9 +168,33 @@ function positionOfPrice(
  * заявки: точно либо по словам названия и предложения; чужие позиции отбрасываются), иначе
  * прежняя одна цена без позиции. По одной цене на позицию - первая в ответе страницы.
  */
+/** Ключ строки цены для сверки с вердиктом модели: позиция и название товара. */
+function exactOfferKey(item: unknown, offer: unknown): string {
+  return `${itemKey(String(item ?? ''))}|${String(offer ?? '').trim().toLowerCase()}`;
+}
+
+/**
+ * Строки цен, по которым модель ответила `exact: true` (товар страницы - тот же, что позиция).
+ * Разбор ответа (`parseWebPageFacts`) эту отметку не хранит, а решение о названии без предмета
+ * ею и принимается: модель видит заголовок результата, адрес и текст страницы, то есть раздел.
+ */
+export function exactOfferKeys(raw: unknown): Set<string> {
+  const rows =
+    typeof raw === 'object' && raw !== null ? (raw as { prices?: unknown }).prices : undefined;
+  const keys = new Set<string>();
+  if (!Array.isArray(rows)) return keys;
+  for (const row of rows) {
+    if (typeof row !== 'object' || row === null) continue;
+    const { item, offer, exact } = row as Record<string, unknown>;
+    if (exact === true) keys.add(exactOfferKey(item, offer));
+  }
+  return keys;
+}
+
 export function webPricesFields(
   facts: WebPageFacts,
   positions: readonly string[],
+  modelExact: ReadonlySet<string> = new Set<string>(),
 ): Pick<SupplierCandidate, 'webPrice' | 'webPrices'> {
   const byKey = new Map(positions.map((name) => [itemKey(name), name]));
   const taken = new Set<string>();
@@ -178,7 +203,43 @@ export function webPricesFields(
       (price.item === undefined ? undefined : byKey.get(itemKey(price.item))) ??
       positionOfPrice(price, positions);
     if (item === undefined || taken.has(item)) return [];
+    // R9: цена с сайта проходит ту же сверку предмета, что строка прайса, по ВСЕМ позициям заявки.
+    // Предмет назван (`same`) - тот же товар. Близкое слово или прилагательное при любой позиции
+    // («подвеска» при «подвесы» - и при соседней «обвесы»), а также название без предмета
+    // («Амулет», «Мышка») - похожий товар с подписью: в минимальную цену не входит, но и из списка
+    // не пропадает (синоним «худи» при «толстовки»). Решает код, ответ модели «точная» названия
+    // без предмета тем же товаром не делает.
+    const offer = price.offer;
+    const own = offer === undefined ? undefined : rowSubjectOf(item, offer);
     taken.add(item);
+    // Позиция без предмета для сверки (общее слово) назвать «не названным» нечем: цена как была.
+    // Модель уже назвала цену неточной (`approximate`): подпись «похожий» уже есть.
+    // Предмет в названии не назван (`unrelated`): решает ответ модели по этой строке. «Точная» -
+    // тот же товар (на бою «Santorini 700» на «термокружки»: раздел страницы называет товар);
+    // ответа нет - похожий. Близкое слово (`close`) и прилагательное вердиктом не снимаются.
+    const nearOther = offer !== undefined && positions.some((position) => {
+      const kind = rowSubjectOf(position, offer).kind;
+      return kind === 'adjective' || kind === 'close';
+    });
+    const unnamed =
+      own?.kind === 'unrelated' &&
+      !nearOther &&
+      (!positionHasSubject(item) ||
+        price.approximate === true ||
+        modelExact.has(exactOfferKey(price.item, offer)));
+    if (offer !== undefined && own?.kind !== 'same' && !unnamed) {
+      const other = positions
+        .map((position) => rowSubjectOf(position, offer))
+        .find((kind) => kind.kind === 'adjective' || kind.kind === 'close');
+      const near = own?.kind === 'adjective' || own?.kind === 'close' ? own : other;
+      const gradeReason =
+        near === undefined || !('word' in near)
+          ? 'предмет заявки в названии не назван'
+          : near.kind === 'adjective'
+            ? `${ADJECTIVE_SUBJECT_MARK} «${near.word}», предмет заявки не назван`
+            : `близкое слово «${near.word}», а не предмет заявки`;
+      return [{ ...price, item, approximate: true as const, similar: true as const, gradeReason }];
+    }
     return [{ ...price, item }];
   });
   if (prices.length > 0) return { webPrices: prices };
@@ -247,6 +308,48 @@ export function validateWebQueries(raw: unknown): string[] {
   return result;
 }
 
+/** Слова, по которым запрос уже говорит о сувенирах и корпоративных подарках. */
+const SOUVENIR_CONTEXT = /сувенир|подар|рекламн|корпоратив|промо/iu;
+/** Смысловая опора запроса: многозначное слово («обвес», «пин») читается как сувенир (R8). */
+export const SOUVENIR_CONTEXT_WORDS = 'сувенирная продукция';
+/** Сколько букв города достаточно, чтобы узнать его в другой падежной форме. */
+const CITY_STEM_CHARS = 5;
+
+/**
+ * Опорные слова запросов: (1) смысл сувениров и корпоративных подарков, если запрос его не
+ * называет (R8: «обвесы» - не автотюнинг, «подвесы» - не мебельная фурнитура); (2) город из
+ * критериев, когда сотрудник просит только свой город или только интернет (R6). Запрос не
+ * удлиняется сверх предела; не прошедший проверку остаётся прежним.
+ */
+export function withQueryContext(queries: readonly string[], request: PurchaseRequest): string[] {
+  const criteria = request.items.map((item) => item.criteria).find((c) => c?.city !== undefined);
+  const city = criteria?.cityOnly === true || criteria?.webOnly === true ? criteria?.city : undefined;
+  return queries.map((query) => {
+    let result = query;
+    const extend = (extra: string): void => {
+      const next = `${result} ${extra}`;
+      if (externalQueryProblem(next) === null) result = next;
+    };
+    if (!SOUVENIR_CONTEXT.test(result) && isShortQuery(result)) extend(SOUVENIR_CONTEXT_WORDS);
+    if (city !== undefined && !result.toLowerCase().includes(cityStem(city))) extend(city);
+    return result;
+  });
+}
+
+/** Служебные слова запроса, которые предмет не уточняют. */
+const QUERY_NOISE = new Set(['оптом', 'купить', 'цена', 'цены', 'заказать']);
+/** Короткий запрос (до трёх слов предмета) многозначен; длинный уже уточнён материалом и т. п. */
+const SHORT_QUERY_MAX_WORDS = 3;
+
+function isShortQuery(query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/u).filter((word) => !QUERY_NOISE.has(word));
+  return words.length <= SHORT_QUERY_MAX_WORDS;
+}
+
+function cityStem(city: string): string {
+  return city.toLowerCase().slice(0, CITY_STEM_CHARS);
+}
+
 /**
  * Веб-запросы по заявке и полям формы. Нет составителя, сбой модели или все запросы не
  * прошли проверку - `null`: вызывающий код берёт прежние запросы по названиям позиций.
@@ -255,6 +358,53 @@ export async function planWebQueries(
   deps: OrderCalcDeps,
   request: PurchaseRequest,
   signal: AbortSignal | undefined,
+): Promise<string[] | null> {
+  return planQueries(deps, request, signal, undefined);
+}
+
+/** Сколько прежних запросов показываем модели при повторе. */
+const WEB_RETRY_AVOID_MAX = 10;
+/** Сколько запросов даёт повтор поиска: поиск платный. */
+export const WEB_RETRY_MAX_QUERIES = 2;
+
+/** Ключ запроса для сравнения с прежними: без регистра, знаков, служебных слов и опоры смысла. */
+function queryKey(query: string): string {
+  const context = new Set(SOUVENIR_CONTEXT_WORDS.split(' '));
+  return (query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+    .filter((word) => !QUERY_NOISE.has(word) && !context.has(word))
+    .sort()
+    .join(' ');
+}
+
+/**
+ * Повтор поиска, когда все найденные сайты отвергнуты (R7): другие слова для того же предмета, смысл
+ * сувениров, город из критериев, для просьбы об изготовителе - слова производства. Запрос,
+ * повторяющий уже выполненный (после нормализации), отбрасывается. `null` - других слов нет
+ * (повтора не будет, ответ честный) или нет планировщика.
+ */
+export async function planRetryWebQueries(
+  deps: OrderCalcDeps,
+  request: PurchaseRequest,
+  usedQueries: readonly string[],
+  signal: AbortSignal | undefined,
+): Promise<string[] | null> {
+  const planned = await planQueries(deps, request, signal, usedQueries);
+  if (planned === null) return null;
+  const used = new Set(usedQueries.map(queryKey));
+  const fresh = planned.filter((query) => {
+    const key = queryKey(query);
+    if (used.has(key)) return false;
+    used.add(key);
+    return true;
+  });
+  return fresh.length === 0 ? null : fresh.slice(0, WEB_RETRY_MAX_QUERIES);
+}
+
+async function planQueries(
+  deps: OrderCalcDeps,
+  request: PurchaseRequest,
+  signal: AbortSignal | undefined,
+  avoid: readonly string[] | undefined,
 ): Promise<string[] | null> {
   const planner = deps.webQueryPlanner;
   if (planner === undefined) return null;
@@ -266,6 +416,7 @@ export async function planWebQueries(
         value.slice(0, FIELD_VALUE_MAX_CHARS),
       ]),
     );
+    const makerAsk = request.items.some((item) => item.makerAsk === true);
     const raw = await withTimeout(
       (inner) =>
         planner.plan(
@@ -282,15 +433,18 @@ export async function planWebQueries(
             }),
             ...(completeness === null ? {} : { kind: completeness.kind }),
             fields,
+            ...(avoid === undefined ? {} : { avoid: avoid.slice(0, WEB_RETRY_AVOID_MAX) }),
+            ...(makerAsk && avoid !== undefined ? { makerAsk: true as const } : {}),
           },
           { signal: inner },
         ),
       signal,
     );
-    const queries = validateWebQueries(raw);
+    const queries = withQueryContext(validateWebQueries(raw), request);
     deps.log?.('web_query_plan', {
       proposed: Array.isArray(raw) ? raw.length : 0,
       kept: queries.length,
+      retry: avoid !== undefined,
     });
     return queries.length === 0 ? null : queries;
   } catch (error) {
@@ -462,7 +616,7 @@ export async function enrichWebCandidates(
           );
       const facts = parseWebPageFacts(raw);
       const contacts = webContactsLine(facts);
-      const priceFields = webPricesFields(facts, positions);
+      const priceFields = webPricesFields(facts, positions, exactOfferKeys(raw));
       // Модель могла вернуть заметку не о сроке («ожидалась в сентябре 2025») - не показываем.
       const leadTime = leadTimeOrUndefined(facts.leadTime, deps.clock.now());
       // Только счётчики, без текстов: видно, вернула ли модель цены и сколько отбросил код

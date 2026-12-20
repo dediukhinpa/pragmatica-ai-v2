@@ -1,0 +1,106 @@
+--- src/domain/shortlist.ts
++++ src/domain/shortlist.ts
+@@ -200,6 +200,12 @@
+    */
+   noContacts?: true | undefined;
+   /**
++   * Происхождение строки из файла-раздела (R18, D23): в карточке-разделе лежат файлы разных
++   * поставщиков, и строка идёт от файла, а не от карточки. Поставщик файла может быть неизвестен
++   * (`supplier` нет): такая строка в порядке ниже. Нет поля - обычная строка карточки.
++   */
++  fileOrigin?: FileOrigin | undefined;
++  /**
+    * Сведения, найденные в интернете для поставщика базы с неполной карточкой. В карточку без
+    * подтверждения сотрудника не записываются; в списке идут с пометкой «из интернета».
+    */
+@@ -226,6 +232,42 @@
+ /** Самый низкий (худший) ранг точности: конфликт с критериями запроса. */
+ const ACCURACY_RANK_MAX = 2;
+ 
++/** Поставщик файла-раздела: имя, уверенность, основание и карточка (если нашлась). */
++export interface FileOriginSupplier {
++  name: string;
++  confidence: 'high' | 'medium';
++  basis: string;
++  cardId?: string | undefined;
++}
++
++/** Происхождение строки из файла-раздела (R18, D23). */
++export interface FileOrigin {
++  file: string;
++  section: string;
++  supplier?: FileOriginSupplier | undefined;
++}
++
++/** Предел основания определения поставщика файла. */
++const FILE_ORIGIN_BASIS_MAX_CHARS = 300;
++
++export const fileOriginSchema: z.ZodType<FileOrigin, z.ZodTypeDef, unknown> = z.object({
++  file: z.string().min(1),
++  section: z.string().min(1),
++  supplier: z
++    .object({
++      name: z.string().min(1),
++      confidence: z.enum(['high', 'medium']),
++      basis: z.string().min(1).max(FILE_ORIGIN_BASIS_MAX_CHARS),
++      cardId: z.string().min(1).optional(),
++    })
++    .optional(),
++});
++
++/** Ключ порядка: строка из файла без известного поставщика - ниже остальных (после источника). */
++export function fileOriginRank(entry: { fileOrigin?: FileOrigin | undefined }): number {
++  return entry.fileOrigin !== undefined && entry.fileOrigin.supplier === undefined ? 1 : 0;
++}
++
+ /** Исход проверки товара на сайте поставщика (D22). */
+ export const SITE_PROOFS = ['awaiting', 'exact', 'similar'] as const;
+ export type SiteProof = (typeof SITE_PROOFS)[number];
+@@ -263,6 +305,7 @@
+   ratingSource: z.literal(MODEL_RATING_SOURCE).optional(),
+   ratingRationale: z.string().min(1).max(SUPPLIER_RATING_RATIONALE_MAX_LENGTH).optional(),
+   noContacts: z.literal(true).optional(),
++  fileOrigin: fileOriginSchema.optional(),
+   webEnrichment: supplierEnrichmentSchema.optional(),
+   webFields: z.array(z.enum(WEB_FIELDS)).min(1).optional(),
+   cardWebMarks: z.array(z.enum(CARD_WEB_MARK_FIELDS)).min(1).optional(),
+@@ -789,6 +832,7 @@
+   ratingSource: RatingSource | undefined;
+   ratingRationale: string | undefined;
+   noContacts: true | undefined;
++  fileOrigin: FileOrigin | undefined;
+   /** Поля, чьё значение взято у веб-кандидата (см. `webFields` строки). */
+   webFields: Set<WebField>;
+   /** Сайт и срок группы, взятые у карточки с пометкой «из интернета» (`cardWebMarks`). */
+@@ -912,6 +956,7 @@
+         ratingSource: undefined,
+         ratingRationale: undefined,
+         noContacts: undefined,
++        fileOrigin: undefined,
+         webFields: new Set(),
+         cardWebMarks: new Set(),
+         telegramFields: new Set(),
+@@ -939,6 +984,7 @@
+     group.webPrice ??= candidate.webPrice;
+     group.webPrices ??= candidate.webPrices;
+     group.noContacts ??= candidate.noContacts;
++    group.fileOrigin ??= candidate.fileOrigin;
+     const hadLeadTime = group.leadTime !== undefined;
+     adoptField(group, 'leadTime', candidate.leadTime, origin('leadTime'));
+     // Пометка карточки идёт за значением: срок взят у этого кандидата - и пометка его.
+@@ -1016,6 +1062,7 @@
+       groupSourceRank(a) - groupSourceRank(b) ||
+       Number(b.fromBase) - Number(a.fromBase) ||
+       locationIndexOf(a, locations) - locationIndexOf(b, locations) ||
++      fileOriginRank(a) - fileOriginRank(b) ||
+       tierOf(b) - tierOf(a) ||
+       // Внутри яруса поставщик с карточкой в базе выше веб-кандидата (в хвосте без цен тоже).
+       Number(b.fromBase) - Number(a.fromBase) ||
+@@ -1088,6 +1135,7 @@
+     ...(group.ratingSource === undefined ? {} : { ratingSource: group.ratingSource }),
+     ...(group.ratingRationale === undefined ? {} : { ratingRationale: group.ratingRationale }),
+     ...(group.noContacts === undefined ? {} : { noContacts: group.noContacts }),
++    ...(group.fileOrigin === undefined ? {} : { fileOrigin: group.fileOrigin }),
+     ...(group.webFields.size === 0
+       ? {}
+       : { webFields: WEB_FIELDS.filter((field) => group.webFields.has(field)) }),

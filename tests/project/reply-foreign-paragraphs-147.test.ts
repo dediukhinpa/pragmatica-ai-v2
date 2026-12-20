@@ -16,6 +16,10 @@ import {
   dropForeignParagraphs,
 } from '../../src/reply-language';
 import { buildPragmatika } from './support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * patch-147: рассуждения модели на латинице не доходят до сотрудника. Тексты синтетические:

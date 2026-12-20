@@ -1,0 +1,24 @@
+--- e2e/tests/q-supplier-cards.test.ts
++++ e2e/tests/q-supplier-cards.test.ts
+@@ -1422,7 +1422,8 @@
+ 
+ const DRAFT_NAME = 'Ромашка Черновик';
+ // Подпись непроверенной карточки без слова «черновик» (коммит 08b4df4e).
+-const TURNOVER_TEXT = 'Оборот по годам: 2025 - 160 000 000 руб.; 2024 - 150 000 000 руб.';
++// Формат черновика после списков в чате: заголовок и по строке на год (оба года и обе суммы).
++const TURNOVER_LINES = ['Оборот по годам:', '2025 - 160 000 000 руб.', '2024 - 150 000 000 руб.'];
+ const PRICE_DATE = '2026-10-01T00:00:00.000Z';
+ 
+ describe('сценарий q9: поиск, оборот по годам, черновик карточки', () => {
+@@ -1457,7 +1458,10 @@
+     const turnoverPart = 'оборот 2024=150, 2025=160 млн';
+     await say(run, BOT_PRICES, USER_A, `${addText(NEW_NAME, INN_NEW, false)} ${turnoverPart}`);
+     await waitCount(run, threadA, CARD_SHOWN);
+-    expect(lastWith(run, threadA, CARD_SHOWN)).toContain(TURNOVER_TEXT);
++    const shownDraft = lastWith(run, threadA, CARD_SHOWN);
++    for (const line of TURNOVER_LINES) expect(shownDraft).toContain(line);
++    // Новый год выше старого.
++    expect(shownDraft.indexOf('2025 - ')).toBeLessThan(shownDraft.indexOf('2024 - '));
+     await confirmSave(run, BOT_PRICES, USER_A);
+     const card = await cardByName('Новая-Ромашка');
+     expect(card?.turnoverByYear).toEqual([

@@ -20,6 +20,10 @@ import {
   protectPathUnderscores,
 } from '../../src/reply-path-italic';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * Этап «жалобы сотрудников 13-18.12», поток C (вывод и ответы): жалобы 4, 5, 8, 9а, 9в, 9г, 12.
