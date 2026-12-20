@@ -1,3 +1,4 @@
+import { authorTextKey } from './request-intake-grounding';
 import { writeState } from '@business-ai/core';
 import type { SystemContextBlock, WorkflowStateStore } from '@business-ai/core';
 import { ORDER_CALC_AGENT_ID } from './agents/order-calc';
@@ -108,6 +109,7 @@ export async function noteTaskSwitch(
   threadId: string,
   text: string,
   now: Date,
+  userId = '',
 ): Promise<IncomingOutcome | null> {
   const agent = TASK_SWITCH_AGENTS[agentId];
   if (agent === undefined) return null;
@@ -118,11 +120,16 @@ export async function noteTaskSwitch(
   });
   if (!isOrder || outcome === null) return outcome;
   const { change } = outcome;
+  // R37: смену задачи делает автор реплики, поэтому его запись о своей заявке идёт за тредом:
+  // в личном чате они совпадают, а в общем чужая заявка автора не подменяется.
+  const authorKey = userId === '' ? null : authorTextKey(threadId, userId);
   if (change.kind === 'switched') {
     await writeActiveRequest(store, threadId, NO_ACTIVE_REQUEST, now);
+    if (authorKey !== null) await writeActiveRequest(store, authorKey, NO_ACTIVE_REQUEST, now);
   } else if (change.kind === 'resumed') {
     const target = change.to.refs[REQUEST_REF_KEY] ?? NO_ACTIVE_REQUEST;
     await writeActiveRequest(store, threadId, target, now);
+    if (authorKey !== null) await writeActiveRequest(store, authorKey, target, now);
   }
   return outcome;
 }

@@ -597,6 +597,7 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
     event.threadId,
     event.text,
     switchNow,
+    event.userId,
   ).catch(() => null);
   // .82 (R5, R6): уточнение без нового предмета меняет текущую заявку, ход - сразу новый подбор.
   if (services.agentId === ORDER_CALC_AGENT_ID) {
