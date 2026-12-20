@@ -255,6 +255,23 @@ function freshMarkOf(source: IntakeSource, turnNumber: number, now: Date): strin
   return source === 'text' ? `${turnNumber}@${now.toISOString().slice(0, 10)}` : undefined;
 }
 
+/**
+ * Своя последняя заявка автора в треде (R37): в общем чате уточнение автора идёт в его заявку, а
+ * не в чужую, ставшую активной позже. Запись лежит рядом с активной заявкой, ключом автора.
+ */
+async function setAuthorRequest(
+  deps: OrderCalcDeps,
+  context: ToolContext,
+  requestId: string,
+): Promise<void> {
+  if (context.initiator.kind !== 'user') return;
+  await setActiveRequest(
+    deps,
+    authorTextKey(context.threadId, context.initiator.userId),
+    requestId,
+  );
+}
+
 /** Собрать черновик из источника: все данные проверяет и берёт код. */
 async function draftOf(
   input: SaveIntakeInput,
@@ -539,6 +556,7 @@ async function clarifyRequest(
   ];
   const excluded = rejected.map((item) => item.name);
   await setActiveRequest(deps, context.threadId, requestId);
+  await setAuthorRequest(deps, context, requestId);
   return {
     requestId,
     title: (await titledRequest(deps, requestId))?.title ?? requestId,
@@ -696,6 +714,7 @@ export const saveIntakeRequest = defineTool<
     await recordWorkOwner(deps.state, workSubject.order(requestId), context);
     // Следующие ходы треда подставят эту заявку сами: история requestId не хранит.
     await setActiveRequest(deps, context.threadId, requestId);
+    await setAuthorRequest(deps, context, requestId);
     // Предохранитель формы (живой прогон 18.12: модель не вызывала checkRequestCompleteness, и
     // вид в заявке оставался пустым): заявка из текста без формы получает ту, что однозначно
     // следует из названий позиций по каталогу форм. Заявки из Б24 и задач не трогаем.
