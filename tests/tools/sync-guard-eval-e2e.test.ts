@@ -32,6 +32,8 @@ const HAND_WRITTEN = [
   'e2e/tests/z-documents-employee-requisites-chat.test.ts',
   // Сценарий проекта этапа 9s: архив файлов чатов в настоящей сборке.
   'e2e/tests/s-chat-attachments.test.ts',
+  // Пакет .82: разговор из шести запросов подряд через настоящий вход.
+  'e2e/tests/o-shortlist-dialogue.test.ts',
   'e2e/register-project.ts',
   'e2e/bunfig.toml',
   'e2e/run.sh',
