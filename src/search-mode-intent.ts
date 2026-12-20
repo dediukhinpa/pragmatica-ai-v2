@@ -1,0 +1,107 @@
+import { z } from 'zod';
+import { readState, writeState } from '@business-ai/core';
+import type { SystemContextBlock, WorkflowStateStore } from '@business-ai/core';
+import { activeRequestId } from './agents/order-calc/active-request';
+import type { OrderCalcDeps } from './agents/order-calc/deps';
+import { appendClarification } from './agents/order-calc/request-clarifications';
+import { bareBudgetIn, extractRequestCriteria } from './request-criteria';
+import { searchModeOf } from './search-mode';
+import type { IncomingOutcome } from './task-switch-state';
+
+/**
+ * Уточнение и команда поиска к текущей заявке (.82, R5, R6). Реплика без нового предмета, но с
+ * критерием или режимом («мне нужно в Екатеринбурге», «нет, до 800», «ищи через интернет»)
+ * меняет ТЕКУЩУЮ заявку: код дописывает её слова в уточнения заявки сам (модель их теряла и
+ * переспрашивала) и ставит блок-принуждение хода: сразу новый подбор, без вопросов и без
+ * строки «Новая задача». Реплика с новым предметом сюда не попадает: это новая заявка.
+ */
+
+/** Пространство записи ожидающего уточнения (одна запись на тред). */
+export const SEARCH_MODE_NAMESPACE = 'search-mode:pending';
+/** Идентификатор блока хода для журнала счётчиков. */
+export const SEARCH_MODE_BLOCK_ID = 'search_mode';
+/** Сколько живёт непринятое уточнение: дольше хода оно уже не относится к реплике. */
+const SEARCH_MODE_MAX_AGE_MS = 30 * 60_000;
+
+const pendingSchema = z.object({
+  requestId: z.string().min(1),
+  kind: z.enum(['web', 'refine']),
+  at: z.string().min(1),
+});
+type Pending = z.infer<typeof pendingSchema>;
+
+/** Снять запись: новая реплика отменяет прежнее принуждение. */
+async function clearPending(store: WorkflowStateStore, threadId: string): Promise<void> {
+  await writeState(store, SEARCH_MODE_NAMESPACE, threadId, { cleared: true });
+}
+
+/**
+ * Хук входящих: реплика-уточнение к текущей заявке. `deps` - заказы (нет - ничего не делаем);
+ * `outcome` - итог классификации смены задачи этой же реплики. Сбой уточнения не ломает ход.
+ */
+export async function noteSearchMode(
+  store: WorkflowStateStore,
+  deps: Pick<OrderCalcDeps, 'state' | 'requests'> | undefined,
+  threadId: string,
+  text: string,
+  outcome: IncomingOutcome | null,
+  now: Date,
+): Promise<void> {
+  if (threadId === '') return;
+  await clearPending(store, threadId);
+  if (deps === undefined || outcome === null) return;
+  // Новый предмет или смена задачи - это новая заявка, а не уточнение текущей.
+  const refinement =
+    outcome.change.kind === 'none' &&
+    outcome.decision.subject === null &&
+    (outcome.decision.kind === 'continue' || outcome.decision.kind === 'answer');
+  if (!refinement) return;
+  const criteria = extractRequestCriteria(text);
+  if (criteria === undefined && bareBudgetIn(text) === undefined) return;
+  const requestId = await activeRequestId(deps, threadId);
+  if (requestId === null) return;
+  await appendClarification(deps, requestId, text);
+  const web = searchModeOf(text, criteria?.city !== undefined).webOnly === 'set';
+  const pending: Pending = { requestId, kind: web ? 'web' : 'refine', at: now.toISOString() };
+  await writeState(store, SEARCH_MODE_NAMESPACE, threadId, pending);
+}
+
+/** Текст принуждения хода по виду уточнения. */
+export function searchModeForceText(pending: Pick<Pending, 'requestId' | 'kind'>): string {
+  const head =
+    '[Справка системы: сотрудник уточнил ТЕКУЩУЮ заявку, его слова уже записаны в неё кодом ' +
+    `(requestId: ${pending.requestId}).] Это не новая заявка и не новая задача: saveIntakeRequest ` +
+    'без requestId не вызывай, строку «Новая задача…» не пиши, встречных вопросов не задавай ' +
+    '(«по какой заявке», «уточните товар»). Товар, город и вид запроса остаются прежними, ' +
+    'меняется только то, что сказал сотрудник. ';
+  if (pending.kind === 'web') {
+    return (
+      head +
+      'Он просит искать ТОЛЬКО в интернете: сразу вызови searchWeb по этой заявке, затем ' +
+      `buildShortlist(requestId: ${pending.requestId}, source: 'web') и покажи список. В списке ` +
+      'только находки из интернета. Нашлось пусто - скажи честно, что в интернете подходящих ' +
+      'не нашли, и предложи поискать в базе.'
+    );
+  }
+  return (
+    head +
+    'Сразу пересобери подбор по этой заявке (searchKnowledgeSuppliers и searchWeb заново, затем ' +
+    `buildShortlist(requestId: ${pending.requestId})) и покажи новый список. Прежний список ` +
+    'не пересказывай.'
+  );
+}
+
+/** Блок хода, пока уточнение свежее и не заменено новой репликой; иначе `null`. */
+export async function searchModeBlock(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+): Promise<SystemContextBlock | null> {
+  const pending = await readState(store, SEARCH_MODE_NAMESPACE, threadId, pendingSchema).catch(
+    () => null,
+  );
+  if (pending === null) return null;
+  const at = Date.parse(pending.at);
+  if (Number.isNaN(at) || now.getTime() - at > SEARCH_MODE_MAX_AGE_MS) return null;
+  return { id: SEARCH_MODE_BLOCK_ID, text: searchModeForceText(pending) };
+}

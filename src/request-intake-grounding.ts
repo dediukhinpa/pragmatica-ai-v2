@@ -218,7 +218,10 @@ export function criteriaForItem(
       ? pool.find((text) => wordsOf(text).length >= MIN_REQUEST_WORDS)
       : undefined;
   const message = named ?? lastRequest;
-  if (message === undefined) return undefined;
+  if (message === undefined) {
+    // Одна реплика без названия позиции - уточнение к заявке: общие признаки берутся из неё.
+    return messages.length === 1 ? requestWideCriteria(messages[0] ?? '') : undefined;
+  }
   if (allNames.length === 1) return extractRequestCriteria(message);
   const all = allNames.map(stemsOf);
   const mine = Math.max(0, allNames.indexOf(itemName));
@@ -231,9 +234,24 @@ export function criteriaForItem(
     }
   }
   const own = extractRequestCriteria(parts.join(' '));
-  const city = extractRequestCriteria(message)?.city;
-  const merged: RequestCriteria = { ...(own ?? {}), ...(city === undefined ? {} : { city }) };
+  const merged: RequestCriteria = { ...(own ?? {}), ...(requestWideCriteria(message) ?? {}) };
   return Object.keys(merged).length === 0 ? undefined : merged;
+}
+
+/** Критерии, общие для всех позиций заявки. */
+const REQUEST_WIDE_KEYS = ['city', 'cityOnly', 'webOnly'] as const;
+
+/**
+ * Признаки всей заявки из реплики: город и режимы поиска. Режим, снятый обратной просьбой,
+ * приходит ключом без значения и затирает прежний при наложении уточнения.
+ */
+function requestWideCriteria(message: string): RequestCriteria | undefined {
+  const whole = extractRequestCriteria(message);
+  const wide: RequestCriteria = {};
+  for (const key of REQUEST_WIDE_KEYS) {
+    if (whole !== undefined && key in whole) Object.assign(wide, { [key]: whole[key] });
+  }
+  return Object.keys(wide).length === 0 ? undefined : wide;
 }
 
 /** Длина начала слова при сверке требований со словами сотрудника. */
