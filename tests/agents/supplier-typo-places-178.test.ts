@@ -122,6 +122,9 @@ describe('searchKnowledgeSuppliers: свой запрос с опечаткой'
     );
     expect(typo.found).toBe(0);
     expect(typo.didYouMeanValues).toEqual(['мармелад']);
+    // Без query (поиск по позиции с опечаткой) подсказка та же.
+    const byTypoItem = await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+    expect(byTypoItem.didYouMeanValues).toEqual(['мармелад']);
     const exactDeps = await buildOrderDeps();
     for (const item of CARDS) await exactDeps.suppliers.saveCard(item);
     const byItems = await searchKnowledgeSuppliers.execute(
